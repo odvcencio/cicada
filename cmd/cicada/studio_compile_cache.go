@@ -53,7 +53,7 @@ func (s *studio) compiledSnapshot(source []byte, fileDiagnostics bool) *studioCo
 	if cached := s.compileCache; cached != nil && cached.matches(s, source, fileDiagnostics) {
 		return cached
 	}
-	p, sources, diagnostics, parseErr := compileStudioSourceDetailed(s.path, source, nil, fileDiagnostics)
+	p, sources, diagnostics, parseErr := s.workspaceCompile(source, fileDiagnostics)
 	manifestPath := filepath.Join(filepath.Dir(s.path), "cicada.mod")
 	if sources != nil && sources.ManifestPath != "" {
 		manifestPath = sources.ManifestPath

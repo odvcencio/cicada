@@ -33,6 +33,9 @@ type StateOptions struct {
 	// build compiles the engine without validating the project again. A
 	// non-nil error refuses the state with that error. nil applies none.
 	Rules func(p *Project, sources *Sources, build EngineBuilder) error
+	// Diagnostics locates a rules failure in the score or checks for further
+	// host-specific diagnostics on success. Errors refuse the state.
+	Diagnostics func(*Project, *notation.Score, error) []notation.Diagnostic
 }
 
 // State is the compiled form of one exact set of source bytes, the
@@ -235,12 +238,21 @@ func (s *State) compile() {
 		build := func(sampleRate, maxBlock int, assets []engine.AudioAsset) (engine.Config, error) {
 			return compileEngineWith(p, sampleRate, maxBlock, assets, nil, compilePlayback, engineInputs{validated: true, instruments: s.instruments})
 		}
-		if err := s.opts.Rules(p, s.sources, build); err != nil {
-			s.compileErr = err
-			return
+		s.compileErr = s.opts.Rules(p, s.sources, build)
+	}
+	if s.opts.Diagnostics != nil {
+		host := s.opts.Diagnostics(p, score, s.compileErr)
+		s.diagnostics = append(s.diagnostics, host...)
+		for _, d := range host {
+			if d.Severity == "error" {
+				s.compileErr = fmt.Errorf("%d:%d %s: %s", d.Position.Line, d.Position.Column, d.Code, d.Text())
+				return
+			}
 		}
 	}
-	s.project = p
+	if s.compileErr == nil {
+		s.project = p
+	}
 }
 
 // Project returns the compiled project, or the error Studio's edit service
