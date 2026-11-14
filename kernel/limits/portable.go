@@ -1,4 +1,4 @@
-//go:build (tinygo || js) && !band
+//go:build (tinygo || (js && !cicada_native_limits)) && !band
 
 package limits
 
