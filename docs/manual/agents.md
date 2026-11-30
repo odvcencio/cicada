@@ -1362,8 +1362,8 @@ URI is error -32602 (-32002 after `initialize`).
 | `apply` | `score`, `revision`, `intents`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --json`) — previews or writes revision-checked edits and records undo history |
 | `undo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --undo --json`) — previews or restores the score before its last written edit |
 | `redo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --redo --json`) — previews or reapplies the last undone edit |
-| `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `normalize`, `export` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root` |
-| `audition` | `score`, `from`, `bars`, `tracks`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness and true peaks |
+| `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `normalize`, `export`, `macros`, `state` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root`, optionally with `--macro` / `--state` overrides |
+| `audition` | `score`, `from`, `bars`, `tracks`, `against`, `macros`, `state`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness, true peaks, and optional reference WAV comparison (`--against`) |
 
 Every argument is optional except where the table says "or". A tool returns
 its document in `structuredContent` and the same JSON as the one text block.
