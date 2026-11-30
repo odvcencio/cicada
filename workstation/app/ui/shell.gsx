@@ -377,9 +377,11 @@ type CenterProps struct {
 	ArrangeHref  string
 	SessionHref  string
 	MixerHref    string
+	CreateHref   string
 	ArrangeShown bool
 	SessionShown bool
 	MixerShown   bool
+	CreateShown  bool
 }
 
 component Center(props: CenterProps) {
@@ -389,6 +391,7 @@ component Center(props: CenterProps) {
 				<Tab ID="view-tab-arrange" Value="arrange" Href={props.ArrangeHref} Panel="view-panel-arrange" Selected={props.ArrangeShown}>Arrange</Tab>
 				<Tab ID="view-tab-session" Value="session" Href={props.SessionHref} Panel="view-panel-session" Selected={props.SessionShown}>Session</Tab>
 				<Tab ID="view-tab-mixer" Value="mixer" Href={props.MixerHref} Panel="view-panel-mixer" Selected={props.MixerShown}>Mixer</Tab>
+				<Tab ID="view-tab-create" Value="create" Href={props.CreateHref} Panel="view-panel-create" Selected={props.CreateShown}>Create</Tab>
 			</nav>
 			<div class="shell-scroll">{children}</div>
 		</div>

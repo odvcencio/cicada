@@ -1287,6 +1287,26 @@ serialized with the history request. Browser AudioWorklet playback is reported
 asynchronously in qualification mode, so its start is not covered by the native
 transport's commit lock.
 
+## Studio Create Mode endpoints
+
+The same revision-checked edit loop backs Studio's Create tab through five JSON
+endpoints:
+
+- `GET /api/create/starters` lists the curated edition-2 starter songs
+  (`id`, `title`, `genre`, `bpm`, `key`, `description`, `tracks`).
+- `POST /api/create/starter` takes `{"revision","id","dryRun"}` and replaces
+  the score with the named starter via `replacetext` as one Undo step.
+- `POST /api/create/shape` takes `{"revision","track","direction","strength","dryRun"}`
+  for plain-English directions (`brighter`, `darker`, `punchier`, `softer`,
+  `longer`, `tighter`, `louder`, `quieter`) resolved against `internal/controls`
+  and applied as bounded `setparam` intents.
+- `POST /api/create/progression` takes `{"revision","source_revision","pattern","key","preset","octave","dryRun"}`
+  and places a 4-chord scale-locked progression (`dreamy`, `driving`, `lift`,
+  `tension`) via `setchord`.
+- `POST /api/create/polish` takes `{"revision","dryRun","confirmUpgrade"}`, runs
+  `host/scoreaudition`, adds a `-1 dBTP` master limiter if missing, trims peak
+  overloads, lifts masked tracks, and commits the fixes as one Undo step.
+
 ## The MCP server
 
 `cicada mcp [--root <dir>] [--allow-user-library]` serves the read-only tools

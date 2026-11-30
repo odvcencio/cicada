@@ -561,14 +561,14 @@ test('arrow keys, Home and End move between tabs inside the tab list', async () 
   await page.keyboard.press('ArrowRight');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'view-tab-session');
   await page.keyboard.press('End');
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'view-tab-mixer');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'view-tab-create');
   await page.keyboard.press('Home');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'view-tab-arrange');
   await page.keyboard.press('ArrowLeft');
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'view-tab-mixer', 'Left wraps');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'view-tab-create', 'Left wraps');
   await page.keyboard.press('Enter');
-  await page.locator('#view-tab-mixer[aria-selected="true"]').waitFor();
-  assert.ok(await page.locator('#view-panel-mixer').isVisible());
+  await page.locator('#view-tab-create[aria-selected="true"]').waitFor();
+  assert.ok(await page.locator('#view-panel-create').isVisible());
   // One tab stop: Tab leaves the tab list instead of visiting each tab.
   await page.keyboard.press('Tab');
   assert.ok(!(await page.evaluate(() => document.activeElement.closest('[role="tablist"]'))));
