@@ -90,6 +90,22 @@ func submitPlacementCommand(ctx context.Context, root js.Value, id string) strin
 	switch id {
 	case "edit.duplicate":
 		button = inspector.Call("querySelector", "[data-placement-command=duplicate]")
+	case "edit.split":
+		form := inspector.Call("querySelector", "form[action$='/__actions/split-placement']")
+		if !workspacePresent(form) {
+			return "The selected placement has no internal pattern boundary to split."
+		}
+		if details := form.Call("closest", "details"); workspacePresent(details) {
+			details.Set("open", true)
+		}
+		if picker := form.Call("querySelector", "select[name=at_tick]"); workspacePresent(picker) && picker.Get("value").String() == "" {
+			if value := middleSplitBoundaryValue(picker); value != "" {
+				picker.Set("value", value)
+			} else {
+				return "The selected placement has no internal pattern boundary to split."
+			}
+		}
+		button = form.Call("querySelector", "button[type=submit]")
 	case "edit.delete":
 		if root.Call("querySelectorAll", "#view-panel-arrange [data-placement-block]").Length() <= 1 {
 			return "The song's only placement cannot be removed."
@@ -136,4 +152,19 @@ func submitPlacementCommand(ctx context.Context, root js.Value, id string) strin
 		form.Call("requestSubmit", button)
 	}
 	return ""
+}
+
+func middleSplitBoundaryValue(picker js.Value) string {
+	options := picker.Get("options")
+	length := options.Get("length").Int()
+	candidates := make([]string, 0, length)
+	for i := 0; i < length; i++ {
+		if value := options.Index(i).Get("value").String(); value != "" {
+			candidates = append(candidates, value)
+		}
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+	return candidates[len(candidates)/2]
 }
