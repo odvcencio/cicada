@@ -54,6 +54,10 @@ type Options struct {
 	// render.AutoJobs picks the automatic count. Every value gives the same
 	// stems and the same report.
 	Jobs int
+	// Macros overrides named live-block macros (normalized 0..1).
+	Macros map[string]float64
+	// State holds a named live-block state's scene steady.
+	State string
 	// Against, when non-empty, compares the rendered mix against this reference WAV file.
 	Against string
 }
@@ -323,6 +327,9 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := render.ResolveLiveProject(p, opts.Macros, opts.State); err != nil {
+		return nil, err
+	}
 	events, err := project.CompileSchedule(p)
 	if err != nil {
 		return nil, err
@@ -353,7 +360,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	}
 	defer os.RemoveAll(tmp)
 	stemDir := filepath.Join(tmp, "stems")
-	ropts := render.Options{SampleRate: rate, Bits: 32, From: opts.From, Bars: bars, AssetRoot: opts.AssetDir, AssetDir: opts.AssetDir, MaxResidentPCM: opts.MaxResidentPCM, NoteTap: notes.tap, Jobs: opts.Jobs, StemTracks: opts.Tracks, StemBuses: len(opts.Tracks) > 0, TrackStemsOnly: true}
+	ropts := render.Options{SampleRate: rate, Bits: 32, From: opts.From, Bars: bars, AssetRoot: opts.AssetDir, AssetDir: opts.AssetDir, MaxResidentPCM: opts.MaxResidentPCM, NoteTap: notes.tap, Jobs: opts.Jobs, StemTracks: opts.Tracks, StemBuses: len(opts.Tracks) > 0, TrackStemsOnly: true, Macros: opts.Macros, State: opts.State}
 	if _, err := render.Stems(score, ropts, stemDir); err != nil {
 		return nil, err
 	}

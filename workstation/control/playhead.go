@@ -36,6 +36,7 @@ type PlaybackState struct {
 }
 
 type PlaybackRange struct {
+	Kind   string `json:"kind"`
 	Start  int64  `json:"startTick"`
 	End    int64  `json:"endTick"`
 	Loop   bool   `json:"loop"`

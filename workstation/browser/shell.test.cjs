@@ -645,6 +645,51 @@ test('shell Space toggles actual playback, Home returns to start, and Audio unlo
   await page.close();
 });
 
+test('shell queues Play then Stop in click order without closing open Arrange drafts (#394)', async () => {
+  const {page} = await openShell('?tab=arrange');
+  await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
+
+  const details = page.locator('#arrangement details').filter({has: page.locator('input[name=title]')}).first();
+  if (!(await details.evaluate(node => node.open))) {
+    await details.locator('summary').click();
+  }
+  const titleInput = details.locator('input[name=title]');
+  await titleInput.fill('Unsaved Draft Title');
+
+  const sentActions = [];
+  let releaseFirst;
+  const firstInFlight = new Promise(resolve => { releaseFirst = resolve; });
+  let releaseWait;
+  const firstArrived = new Promise(resolve => { releaseWait = resolve; });
+
+  await page.route('**/__actions/transport', async route => {
+    const req = route.request();
+    const data = await actionValues(req);
+    sentActions.push(data.action);
+    if (sentActions.length === 1) {
+      releaseWait();
+      await firstInFlight;
+    }
+    await route.continue();
+  });
+
+  await page.locator('#transport-form button[value=play]').click();
+  await firstArrived;
+  await page.locator('#transport-form button[value=stop]').click();
+  releaseFirst();
+
+  await waitUntil(async () => sentActions.length === 2, 'second transport command must be sent while first is pending');
+  assert.deepEqual(sentActions, ['play', 'stop']);
+  await waitUntil(async () => {
+    const res = await page.request.get(new URL('/api/transport', process.env.CICADA_STUDIO_URL).href);
+    const state = await res.json();
+    return state.playing === false;
+  }, 'transport should end stopped');
+  assert.equal(await details.evaluate(node => node.open), true, 'open Arrange popover must stay open');
+  assert.equal(await titleInput.inputValue(), 'Unsaved Draft Title', 'open Arrange draft must not be replaced');
+  await page.close();
+});
+
 test('Mac record shortcut starts and finishes the chosen vocal take', async () => {
   const {page} = await openShell('', undefined, 'MacIntel');
   await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();

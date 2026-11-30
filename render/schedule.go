@@ -42,6 +42,10 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 	if p == nil {
 		return report, fmt.Errorf("invalid scheduled score: %+v", ds)
 	}
+	liveCmds, err := ResolveLiveProject(p, opts.Macros, opts.State)
+	if err != nil {
+		return report, err
+	}
 	root := opts.AssetRoot
 	if root == "" {
 		root = "."
@@ -151,7 +155,7 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 	replay := false
 	var inL, inR []float32
 	if opts.MasterCache != nil && stemsDir == "" && opts.NoteTap == nil {
-		key := masterCacheKey{score: score, sampleRate: opts.SampleRate, block: opts.Block, from: opts.From, bars: opts.Bars, tailSec: opts.TailSec, assetRoot: opts.AssetRoot, assetDir: opts.AssetDir, baseline: opts.SamplerBaseline}
+		key := masterCacheKey{score: score, sampleRate: opts.SampleRate, block: opts.Block, from: opts.From, bars: opts.Bars, tailSec: opts.TailSec, assetRoot: opts.AssetRoot, assetDir: opts.AssetDir, baseline: opts.SamplerBaseline, macrosKey: canonicalMacrosKey(opts.Macros), state: opts.State}
 		use, replaying, err := opts.MasterCache.begin(key, totalFrames, cfg.MasterProcessor)
 		if err != nil {
 			return report, err
@@ -171,6 +175,11 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 		// bytes. A replay synthesizes nothing and starts no lanes.
 		if err := player.EnableOfflineParallel(jobs); err != nil {
 			return report, err
+		}
+		for _, c := range liveCmds {
+			if !player.Push(c) {
+				return report, fmt.Errorf("apply live render setup command %v", c.Op)
+			}
 		}
 		player.Push(cmd.Command{Op: cmd.OpPlay, Track: 0xff})
 	}

@@ -18,6 +18,8 @@ Flags:
   --sampler-baseline           compare one recorded layer/take and 2 ms release
   --max-resident-pcm <size>    cap on decoded sampler-pack PCM held in memory, such as 512MiB (default 1GiB)
   --export <name>              use a named export profile
+  --macro <name=value>         override a live macro value (0 to 1, repeatable), settled from frame 0
+  --state <name>               hold a named live state's scene steady
   --jobs auto|<n>              render lanes: tracks synthesized at once; absent or 1 renders serially, auto picks the smaller of 4 and half the CPUs, <n> is honoured up to the number of CPUs
   --json                       write what was rendered as JSON (schema cicada.render.v1); on failure, an error with a reason code
   --cpuprofile <file>          write a Go CPU profile of the command to file
