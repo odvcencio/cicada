@@ -121,9 +121,9 @@ async function openClip(pattern) {
   };
 }
 
-// quantizeOnce runs one quantize gesture, checks one POST, one history entry
+// noteEditOnce runs one note edit, checks one POST, one history entry
 // and the expected source, then presses Undo and checks the exact bytes.
-async function quantizeOnce(view, gesture, verify, label) {
+async function noteEditOnce(view, gesture, verify, label) {
   const {page} = view;
   const baseline = await view.source(), posts = view.notePosts(), entries = (await view.history()).length;
   await gesture();
@@ -166,12 +166,12 @@ test('a played performance quantizes from the Clip tab by button and by Mod+U, o
     assert.match(await form.getByRole('button', {name: 'Quantize', exact: true}).getAttribute('aria-keyshortcuts'), /Control\+U/);
     if (process.env.CICADA_NOTES_PROOF_DIR) await page.locator('.notes-quantize').screenshot({path: path.join(process.env.CICADA_NOTES_PROOF_DIR, 'note-editor-clip-1440.png')});
 
-    const button = await quantizeOnce(view, () => form.getByRole('button', {name: 'Quantize', exact: true}).click(), expectTakeOnGrid, 'Quantize button');
+    const button = await noteEditOnce(view, () => form.getByRole('button', {name: 'Quantize', exact: true}).click(), expectTakeOnGrid, 'Quantize button');
     assert.equal(button.history[0].label, 'Notes · take · 16 notes quantized to 1/16', 'the newest history entry names the batch');
     checks.push('the Quantize button puts all 16 played notes on the 1/16 grid with one POST, one history entry and one exact Undo');
 
     await page.evaluate(() => document.activeElement?.blur());
-    await quantizeOnce(view, () => page.keyboard.press('Control+u'), expectTakeOnGrid, 'Mod+U');
+    await noteEditOnce(view, () => page.keyboard.press('Control+u'), expectTakeOnGrid, 'Mod+U');
     checks.push('Mod+U submits the same Quantize form, with one POST, one history entry and one exact Undo');
 
     // Quantizing notes already on the grid says so and writes no history.
@@ -201,7 +201,7 @@ test('a played performance quantizes from the Clip tab by button and by Mod+U, o
       await page.keyboard.press('Control+u');
       await show();
       await view.ready();
-      await quantizeOnce(view, () => form.getByRole('button', {name: 'Quantize', exact: true}).click(), expectTakeOnGrid, `${label}, then the button`);
+      await noteEditOnce(view, () => form.getByRole('button', {name: 'Quantize', exact: true}).click(), expectTakeOnGrid, `${label}, then the button`);
       assert.equal(view.notePosts(), before + 1, `${label}: Mod+U submitted a quantize`);
       assert.equal(await view.source(), original);
     };
@@ -223,6 +223,30 @@ test('a played performance quantizes from the Clip tab by button and by Mod+U, o
   }
 });
 
+test('a keyboard velocity gesture selects its held note and makes one undoable edit', {timeout: 60_000}, async () => {
+  const view = await openClip('riff');
+  try {
+    assert.ok((await view.source()).includes(marker));
+    const lane = view.page.getByRole('group', {name: 'Note velocity'});
+    const onset = lane.getByRole('slider', {name: 'riff step 10 velocity', exact: true});
+    assert.equal(await lane.getByRole('slider').count(), 4);
+    assert.equal(await onset.inputValue(), '100');
+    await noteEditOnce(view, async () => {
+      await onset.focus();
+      await view.page.keyboard.press('ArrowDown');
+      await view.page.keyboard.press('ArrowDown');
+      await until(async () => (await view.page.locator('#step-inspector h3').innerText()) === 'Step 10', 'the inspector follows the edited bar');
+    }, source => {
+      assert.match(source, /g4 -/);
+      assert.match(source, /velocity:[^\n]*98/);
+    }, 'held note velocity');
+    assert.equal(await onset.inputValue(), '100');
+    assert.deepEqual(view.errors, []);
+  } finally {
+    await view.page.close();
+  }
+});
+
 test('a step pattern and drum lanes quantize to the beat with one Undo each', {timeout: 120_000}, async () => {
   for (const [pattern, before, after] of [
     ['riff', 'c4 . . e4 . . . . . g4 - . . c5 . . // keep this riff', 'c4 . . . e4 . . . g4 - . . c5 . . . // keep this riff'],
@@ -235,7 +259,7 @@ test('a step pattern and drum lanes quantize to the beat with one Undo each', {t
       const form = view.page.locator('#notes-quantize');
       assert.equal(await form.locator('select[name=grid]').inputValue(), '960', 'Beat is the default for a 1/16 step grid');
       assert.equal(await form.locator('input[name=strength]').count(), 0, 'step grids quantize at full strength');
-      const {history} = await quantizeOnce(view, () => form.getByRole('button', {name: 'Quantize', exact: true}).click(), source => {
+      const {history} = await noteEditOnce(view, () => form.getByRole('button', {name: 'Quantize', exact: true}).click(), source => {
         assert.equal(source, original.replace(before, after), `${pattern}: only the moved steps change`);
       }, `${pattern} Quantize`);
       assert.match(history[0].label, new RegExp(`^Notes · ${pattern} · \\d+ notes? quantized to 1 beat$`));

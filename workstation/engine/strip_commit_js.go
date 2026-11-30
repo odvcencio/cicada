@@ -158,6 +158,12 @@ func bindStripCommit() func() {
 // "centre", "35% left" or "35% right" as its aria-valuetext; a level reads
 // with one decimal.
 func showStripValue(input js.Value) {
+	if cell := input.Call("closest", ".velocity-cell"); workspacePresent(cell) {
+		value := input.Get("value").String()
+		cell.Get("style").Call("setProperty", "--velocity", value)
+		cell.Call("setAttribute", "data-value", value)
+		return
+	}
 	value, err := strconv.ParseFloat(input.Get("value").String(), 64)
 	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
 		return

@@ -33,3 +33,11 @@ func TestNextPlacementZoomOrdersFitByWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestArrangementMeter(t *testing.T) {
+	for signature, ticks := range map[string]int64{"3/4": 2880, "7/8": 3360, "4/4": 3840, "": 3840} {
+		if got := arrangementMeter(signature).BarStart(1); got != ticks {
+			t.Errorf("%q bar 2 at %d, want %d", signature, got, ticks)
+		}
+	}
+}
