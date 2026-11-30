@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/cicada/host/scoreaudition"
+	"m31labs.dev/cicada/internal/controls"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/render"
 )
@@ -43,6 +45,14 @@ func postCreateJSON(t *testing.T, handler http.Handler, method, path string, pay
 }
 
 func TestStudioCreateStartersValidateAndRenderLoudness(t *testing.T) {
+	if len(createStarters) != 7 {
+		t.Fatalf("expected 7 curated starters, got %d", len(createStarters))
+	}
+	ukg, ok := findCreateStarter("ukg")
+	if !ok || ukg.Title != "Classic UK Garage" || ukg.BPM != 132 || ukg.Key != "G minor" {
+		t.Fatalf("unexpected ukg starter metadata: ok=%v meta=%+v", ok, ukg.createStarterMeta)
+	}
+
 	dir := t.TempDir()
 	for _, starter := range createStarters {
 		starter := starter
@@ -51,15 +61,55 @@ func TestStudioCreateStartersValidateAndRenderLoudness(t *testing.T) {
 			if err := os.WriteFile(scorePath, []byte(starter.Source), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			var checkOut, checkErr bytes.Buffer
+			if err := checkPathsProfile([]string{scorePath}, profileDesktop, &checkOut, &checkErr); err != nil {
+				t.Fatalf("starter %s desktop check failed: %v\nout:\n%s\nerr:\n%s", starter.ID, err, checkOut.String(), checkErr.String())
+			}
 			inspection, err := inspectScore(scorePath)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, d := range inspection.diagnostics {
-				if d.Severity == "error" {
-					t.Fatalf("starter %s diagnostic error: %+v", starter.ID, d)
+				t.Fatalf("starter %s unexpected diagnostic (%s): %+v", starter.ID, d.Severity, d)
+			}
+			if !hasMasterLimiter(inspection.score) {
+				t.Fatalf("starter %s missing master limiter", starter.ID)
+			}
+			if _, err := controls.PlanTrackShape(inspection.score, "bass", "brighter", "medium"); err != nil {
+				t.Fatalf("starter %s bass shape failed: %v", starter.ID, err)
+			}
+			if _, err := controls.PlanTrackShape(inspection.score, "keys", "louder", "medium"); err != nil {
+				t.Fatalf("starter %s keys shape failed: %v", starter.ID, err)
+			}
+
+			analysis, err := scoreaudition.Analyze(inspection.score, scoreaudition.Options{
+				Bars:    4,
+				TempDir: dir,
+				NoBands: false,
+			})
+			if err != nil {
+				t.Fatalf("starter %s audition error: %v", starter.ID, err)
+			}
+			if analysis.Report.Mismatches != 0 {
+				t.Fatalf("starter %s harmony_mismatches=%d, want 0 (bars=%+v)", starter.ID, analysis.Report.Mismatches, analysis.Report.Bars)
+			}
+			if analysis.Report.MaskedBars != 0 {
+				t.Fatalf("starter %s masked_bars=%d, want 0", starter.ID, analysis.Report.MaskedBars)
+			}
+			for _, tr := range analysis.Report.Tracks {
+				if !tr.Silent && tr.Masked {
+					t.Fatalf("starter %s track %s is masked (band_vs_mix_db=%.1f)", starter.ID, tr.ID, tr.BandVsMixDB)
 				}
 			}
+
+			intents, _, summary, err := planMixPolish(scorePath, inspection.score, false)
+			if err != nil {
+				t.Fatalf("starter %s Fix My Mix failed: %v", starter.ID, err)
+			}
+			if len(intents) != 0 {
+				t.Fatalf("starter %s should already be balanced out of the box, got intents=%d (%s)", starter.ID, len(intents), summary)
+			}
+
 			outWAV := filepath.Join(dir, starter.ID+".wav")
 			opts := render.Options{SampleRate: 48000, Bits: 24, Bars: 2, TailSec: 1}
 			target := renderTargetOptions{LoudnessTarget: -14, TruePeakMaxDBTP: -1, Tolerance: 0.5, Loudness: true}
@@ -114,8 +164,8 @@ song { main*2 }
 		t.Fatalf("GET /api/create/starters status=%d resp=%v", code, listResp)
 	}
 	startersList, _ := listResp["starters"].([]any)
-	if len(startersList) != 6 {
-		t.Fatalf("expected 6 starters, got %d", len(startersList))
+	if len(startersList) != 7 {
+		t.Fatalf("expected 7 starters, got %d", len(startersList))
 	}
 
 	readRev := func() (string, string) {
@@ -220,6 +270,35 @@ song { main*2 }
 	code, _ = postCreateJSON(t, handler, http.MethodPost, "/api/undo", map[string]any{"revision": rev}, "")
 	if code != http.StatusOK {
 		t.Fatalf("undo after starter failed: %d", code)
+	}
+
+	// 5. Test Classic UK Garage starter + Co-Producer flow + Undo.
+	rev, _ = readRev()
+	code, ukgResp := postCreateJSON(t, handler, http.MethodPost, "/api/create/starter", map[string]any{
+		"revision": rev,
+		"id":       "ukg",
+	}, "")
+	if code != http.StatusOK || ukgResp["valid"] != true {
+		t.Fatalf("ukg starter apply failed: %d %v", code, ukgResp)
+	}
+	afterUKG, _ := os.ReadFile(scorePath)
+	if !strings.Contains(string(afterUKG), `title "Classic UK Garage"`) || !strings.Contains(string(afterUKG), `swing = 61%`) {
+		t.Fatalf("expected Classic UK Garage starter source with 61%% swing, got:\n%s", string(afterUKG))
+	}
+	rev, srcRev = readRev()
+	code, progUKG := postCreateJSON(t, handler, http.MethodPost, "/api/create/progression", map[string]any{
+		"revision":        rev,
+		"source_revision": srcRev,
+		"pattern":         "garage_chords",
+		"preset":          "dreamy",
+	}, srcRev)
+	if code != http.StatusOK || progUKG["valid"] != true {
+		t.Fatalf("ukg progression apply failed: %d %v", code, progUKG)
+	}
+	rev, _ = readRev()
+	code, _ = postCreateJSON(t, handler, http.MethodPost, "/api/undo", map[string]any{"revision": rev}, "")
+	if code != http.StatusOK {
+		t.Fatalf("undo after ukg progression failed: %d", code)
 	}
 }
 
@@ -347,5 +426,24 @@ song { main*2 }
 	}
 	if afterStarter, _ := os.ReadFile(scorePath); !strings.Contains(string(afterStarter), `title "Midnight Lo-Fi"`) {
 		t.Fatalf("expected Midnight Lo-Fi starter source")
+	}
+
+	// 5. Classic UK Garage prompt aliases route to ukg.
+	for _, prompt := range []string{"ukg", "load uk garage", "2-step beat"} {
+		rev, _ = readRev()
+		code, ukgPromptResp := postCreateJSON(t, handler, http.MethodPost, "/api/create/prompt", map[string]any{
+			"revision": rev,
+			"prompt":   prompt,
+		}, "")
+		if code != http.StatusOK || ukgPromptResp["valid"] != true || ukgPromptResp["action"] != "starter" {
+			t.Fatalf("ukg prompt %q failed: status=%d resp=%v", prompt, code, ukgPromptResp)
+		}
+		starterMeta, _ := ukgPromptResp["starter"].(map[string]any)
+		if starterMeta["id"] != "ukg" {
+			t.Fatalf("ukg prompt %q routed to %v, want ukg", prompt, starterMeta["id"])
+		}
+		if afterUKG, _ := os.ReadFile(scorePath); !strings.Contains(string(afterUKG), `title "Classic UK Garage"`) {
+			t.Fatalf("expected Classic UK Garage starter source for prompt %q", prompt)
+		}
 	}
 }

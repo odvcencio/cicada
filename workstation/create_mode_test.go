@@ -52,7 +52,13 @@ song { main*2 }
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"schema": "cicada.create.starters.v1",
 				"starters": []createStarterCard{
-					{ID: "midnight-lofi", Title: "Midnight Lo-Fi", Genre: "Lo-Fi Beats", BPM: 82, Key: "A minor", Description: "Warm EP", Tracks: []string{"drums", "bass", "keys"}},
+					{ID: "midnight-lofi", Title: "Midnight Lo-Fi", Genre: "Lo-Fi Beats", BPM: 82, Key: "A minor", Description: "Swung boom-bap pocket, dusty Rhodes 9ths, warm sub-bass, and tape echo glue.", Tracks: []string{"drums", "bass", "keys"}},
+					{ID: "acid-warehouse", Title: "Acid Warehouse", Genre: "Acid Techno", BPM: 128, Key: "C minor", Description: "Saturated 303 bassline anchored by tight punch drums, dark 7th stabs, and bus glue.", Tracks: []string{"drums", "bass", "keys"}},
+					{ID: "dreamy-synthpop", Title: "Dreamy Synthpop", Genre: "Synthpop", BPM: 112, Key: "D major", Description: "Warm-filtered polysynth 7th chords, swung octave pulse bass, and airy pop drums.", Tracks: []string{"drums", "bass", "keys"}},
+					{ID: "warm-acoustic", Title: "Warm Acoustic", Genre: "Acoustic Chill", BPM: 96, Key: "G major", Description: "Intimate plucked arpeggios, brushed rim-shot swing, warm piano 7ths, and upright bass.", Tracks: []string{"drums", "bass", "guitar", "keys"}},
+					{ID: "funk-groove", Title: "Funk Groove", Genre: "Nu-Funk", BPM: 108, Key: "E minor", Description: "Swung pocket drums with ghost snares, compressed slap-ready bass, and bright clav 7ths.", Tracks: []string{"drums", "bass", "keys"}},
+					{ID: "cinematic-ambient", Title: "Cinematic Ambient", Genre: "Ambient Score", BPM: 72, Key: "D minor", Description: "Wide blooming pads, warm resonant bass anchors, delicate felt-piano motifs, and airy master glue.", Tracks: []string{"bass", "pad", "keys"}},
+					{ID: "ukg", Title: "Classic UK Garage", Genre: "UK Garage", BPM: 132, Key: "G minor", Description: "61% swung 2-step drums, M1 organ bass, soulful Rhodes chords, and deep sub glue.", Tracks: []string{"drums", "bass", "organ", "keys"}},
 				},
 			})
 		case "/api/create/starter", "/api/create/shape", "/api/create/progression", "/api/create/polish", "/api/create/prompt":
@@ -123,6 +129,14 @@ func TestStudioCreateTabAndManagedActions(t *testing.T) {
 		`id="create-prompt-chips"`,
 		`action="/__actions/create-prompt"`,
 		`data-create-starter="midnight-lofi"`,
+		`data-create-starter="acid-warehouse"`,
+		`data-create-starter="dreamy-synthpop"`,
+		`data-create-starter="warm-acoustic"`,
+		`data-create-starter="funk-groove"`,
+		`data-create-starter="cinematic-ambient"`,
+		`data-create-starter="ukg"`,
+		`UK Garage · 132 BPM · G minor`,
+		`Load UK garage`,
 		`action="/__actions/create-starter"`,
 		`action="/__actions/create-progression"`,
 		`action="/__actions/create-shape"`,
@@ -165,16 +179,20 @@ func TestStudioCreateTabAndManagedActions(t *testing.T) {
 	}
 
 	submit("create-starter", url.Values{"id": {"midnight-lofi"}})
+	submit("create-starter", url.Values{"id": {"ukg"}})
 	submit("create-progression", url.Values{"source_revision": {"src-1"}, "pattern": {"chords_a"}, "preset": {"dreamy"}})
 	submit("create-shape", url.Values{"track": {"bass"}, "direction": {"brighter"}, "strength": {"medium"}})
 	submit("create-polish", url.Values{})
 	submit("create-prompt", url.Values{"source_revision": {"src-1"}, "track": {"bass"}, "pattern": {"chords_a"}, "prompt": {"make bass brighter"}})
+	submit("create-prompt", url.Values{"source_revision": {"src-1"}, "track": {"bass"}, "pattern": {"chords_a"}, "prompt": {"Load UK garage"}})
 
 	wantPaths := []string{
+		"/api/create/starter",
 		"/api/create/starter",
 		"/api/create/progression",
 		"/api/create/shape",
 		"/api/create/polish",
+		"/api/create/prompt",
 		"/api/create/prompt",
 	}
 	if len(*paths) != len(wantPaths) {
@@ -185,13 +203,19 @@ func TestStudioCreateTabAndManagedActions(t *testing.T) {
 			t.Fatalf("path[%d] = %s, want %s", i, (*paths)[i], want)
 		}
 	}
-	if (*payloads)[1]["source_revision"] != "src-1" {
-		t.Fatalf("progression missing source_revision: %+v", (*payloads)[1])
+	if (*payloads)[1]["id"] != "ukg" {
+		t.Fatalf("ukg starter payload mismatch: %+v", (*payloads)[1])
 	}
-	if (*payloads)[2]["direction"] != "brighter" {
-		t.Fatalf("shape missing direction: %+v", (*payloads)[2])
+	if (*payloads)[2]["source_revision"] != "src-1" {
+		t.Fatalf("progression missing source_revision: %+v", (*payloads)[2])
 	}
-	if (*payloads)[4]["prompt"] != "make bass brighter" || (*payloads)[4]["track"] != "bass" || (*payloads)[4]["pattern"] != "chords_a" {
-		t.Fatalf("prompt payload mismatch: %+v", (*payloads)[4])
+	if (*payloads)[3]["direction"] != "brighter" {
+		t.Fatalf("shape missing direction: %+v", (*payloads)[3])
+	}
+	if (*payloads)[5]["prompt"] != "make bass brighter" || (*payloads)[5]["track"] != "bass" || (*payloads)[5]["pattern"] != "chords_a" {
+		t.Fatalf("prompt payload mismatch: %+v", (*payloads)[5])
+	}
+	if (*payloads)[6]["prompt"] != "Load UK garage" {
+		t.Fatalf("ukg prompt payload mismatch: %+v", (*payloads)[6])
 	}
 }
