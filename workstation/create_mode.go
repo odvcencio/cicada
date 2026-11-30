@@ -105,7 +105,7 @@ func (s *studioApp) createView(ctx *server.Context, v workspace, csrf string) go
 	if len(notesPatterns) > 0 {
 		firstPattern = notesPatterns[0]
 	}
-	chips := []string{"Make bass brighter", "Dreamy chords", "Fix my mix", "Load lo-fi vibe"}
+	chips := []string{"Make bass brighter", "Dreamy chords", "Fix my mix", "Load lo-fi vibe", "Load UK garage"}
 	chipNodes := make([]gosx.Node, len(chips))
 	for i, chip := range chips {
 		chipNodes[i] = gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "prompt"), gosx.Attr("value", chip)), gosx.Text(chip))

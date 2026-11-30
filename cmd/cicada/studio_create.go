@@ -40,7 +40,7 @@ var createStarters = []createStarter{
 			Genre:       "Lo-Fi Beats",
 			BPM:         82,
 			Key:         "A minor",
-			Description: "Dusty Rhodes chords, warm sub-bass, and laid-back boom-bap groove.",
+			Description: "Swung boom-bap pocket, dusty Rhodes 9ths, warm sub-bass, and tape echo glue.",
 			Tracks:      []string{"drums", "bass", "keys"},
 		},
 		Source: `cicada 2
@@ -49,26 +49,81 @@ title "Midnight Lo-Fi"
 tempo 82
 key a minor
 
-track drums drums { level = -4dB }
-track bass fm_bass { octave = 2 level = -3dB }
-track keys tine_ep { octave = 4 level = -5dB }
+fx room reverb { size = 0.85 decay = 1.6s damp = 4800Hz highpass = 220Hz predelay = 22ms mix = 1 }
+fx tape_echo tape { time = 1/8. feedback = 0.24 wow = 0.45 flutter = 0.22 saturation = 0.28 damp = 3200Hz highpass = 240Hz }
+fx bass_warm eq { type = lowpass frequency = 620Hz q = 0.707 }
+fx keys_floor eq { type = highpass frequency = 210Hz q = 0.707 }
+fx glue comp { threshold = -16dB ratio = 2 knee = 6dB attack = 24ms release = 180ms makeup = 4dB mix = 0.65 }
+fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 120ms }
+
+track drums drums {
+  level = -12dB
+  send room = -14dB
+  bd_tune = 46Hz
+  bd_decay = 250ms
+  bd_click = 0.14
+  bd_drive = 0.22
+  sd_tune = 0.9
+  sd_tone = 0.72
+  sd_decay = 120ms
+  sd_snappy = 130ms
+  ch_tone = 5600Hz
+  ch_decay = 36ms
+  ch_level = -8dB
+  oh_tone = 5800Hz
+  oh_decay = 180ms
+  oh_level = -10dB
+  rs_level = -8dB
+}
+track bass fm_bass {
+  octave = 2
+  level = -2dB
+  insert = bass_warm
+  op3_level = 1.4
+  op4_level = 0.4
+  op1_decay = 1200ms
+  op1_release = 140ms
+}
+track keys tine_ep {
+  octave = 4
+  level = -3dB
+  pan = -0.08
+  insert = keys_floor
+  send room = -11dB
+  send tape_echo = -15dB
+  hammer_felt = 0.74
+  pickup_distance = 0.84
+  release = 320ms
+  drive = 0.08
+  tremolo = 0.16
+  tremolo_rate = 1.3Hz
+  auto_pan = 0.2
+}
 
 pattern beat drums {
-  bd: X... ..x. .... .x..
-  sd: .... X... .... X...
-  ch: x.x. x.x. x.x. x.x.
+  swing = 58%
+  bd: X... ..x6. .... .x5..
+  sd: .... X... .x3.. x9...
+  ch: x6.x3. x7.x4. x6.x3. x7.x4.
+  rs: .... .... ..x4. ....
 }
 
 pattern bass_a {
+  swing = 58%
   1 - . . 1 . 5, . 6, - . . 5, - . .
+  velocity: 108 . . . 84 . 88 . 104 . . . 94 . . .
 }
 
 pattern chords_a {
-  [1 3 5 7] - - - - - - . [6, 1 3 5] - - - - - - .
+  swing = 58%
+  [3 5 7 2'] - - - - - - . [1 3 5 7] - - - - - - .
+  velocity: 92 . . . . . . . 84 . . . . . . .
 }
 
 pattern chords_b {
-  [4, 6, 1 3] - - - - - - . [5, 7, 2 4] - - - - - - .
+  swing = 58%
+  [6, 1 3 5] - - - - - - . [7, 2 4 6] - - - - - - .
+  velocity: 90 . . . . . . . 86 . . . . . . .
 }
 
 scene chill { drums = beat bass = bass_a keys = chords_a }
@@ -76,8 +131,7 @@ scene glow { drums = beat bass = bass_a keys = chords_b }
 
 song { chill*4 glow*4 }
 
-fx ceiling limiter { ceiling = -1dBTP }
-master { insert = ceiling }
+master { insert = glue -> ceiling }
 `,
 	},
 	{
@@ -87,7 +141,7 @@ master { insert = ceiling }
 			Genre:       "Acid Techno",
 			BPM:         128,
 			Key:         "C minor",
-			Description: "Squelchy 303 bassline anchored by four-on-the-floor kick and dark stabs.",
+			Description: "Saturated 303 bassline anchored by tight punch drums, dark 7th stabs, and bus glue.",
 			Tracks:      []string{"drums", "bass", "keys"},
 		},
 		Source: `cicada 2
@@ -96,32 +150,110 @@ title "Acid Warehouse"
 tempo 128
 key c minor
 
-track drums drums { level = -3dB }
-track bass acid { octave = 2 cutoff = 850Hz reso = 0.62 level = -4dB }
-track keys poly_keys { octave = 3 level = -8dB }
+fx room reverb { size = 0.95 decay = 1.5s damp = 5400Hz highpass = 240Hz predelay = 16ms mix = 1 }
+fx echo delay { time = 1/8. feedback = 0.28 damp = 4200Hz pingpong = true width = 0.9 highpass = 260Hz mix = 1 }
+fx acid_drive drive { shape = soft gain = 11dB tone = 4600Hz mix = 0.7 }
+fx acid_comp comp { threshold = -18dB ratio = 3 knee = 4dB attack = 6ms release = 90ms makeup = 6dB mix = 0.9 }
+fx keys_hp eq { type = highpass frequency = 240Hz q = 0.707 }
+fx glue comp { threshold = -15dB ratio = 2.2 knee = 6dB attack = 18ms release = 140ms makeup = 4dB mix = 0.65 }
+fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 110ms }
+
+track drums drums {
+  level = -15dB
+  send room = -16dB
+  bd_tune = 52Hz
+  bd_decay = 195ms
+  bd_sweep = 4.6
+  bd_sweep_time = 24ms
+  bd_click = 0.32
+  bd_drive = 0.34
+  sd_tune = 1.05
+  sd_decay = 95ms
+  sd_snappy = 140ms
+  ch_tone = 8200Hz
+  ch_decay = 28ms
+  ch_metal = on
+  ch_level = -7dB
+  oh_tone = 8000Hz
+  oh_decay = 160ms
+  oh_metal = on
+  oh_level = -9dB
+  cp_tone = 1200Hz
+  cp_decay = 105ms
+  cp_level = -7dB
+}
+track bass acid {
+  octave = 2
+  cutoff = 760Hz
+  reso = 0.62
+  envmod = 0.68
+  decay = 320ms
+  accent = 0.85
+  drive = 0.35
+  sub = 0.45
+  level = 3dB
+  insert = acid_drive -> acid_comp
+  send echo = -16dB
+}
+track keys poly_keys {
+  octave = 3
+  level = -1dB
+  insert = keys_hp
+  send room = -11dB
+  send echo = -14dB
+  saw = 0.55
+  pulse = 0.45
+  sub = 0
+  detune = 8
+  cutoff = 1200Hz
+  resonance = 0.2
+  filter_env = 1.5
+  attack = 8ms
+  decay = 280ms
+  amp_sustain = 0.22
+  release = 220ms
+  chorus = 0.35
+}
+
+pattern beat_intro drums {
+  swing = 54%
+  bd: X... X... X... X...
+  ch: ..x6. ..x5. ..x6. ..x5.
+  oh: .... .... ..x4. ....
+}
 
 pattern beat drums {
+  swing = 54%
   bd: X... X... X... X...
-  sd: .... X... .... X...
-  ch: ..x. ..x. ..x. ..x.
-  oh: .... .... ..x. ....
+  sd: .... x8... .... x8...
+  cp: .... x7... .... x7...
+  ch: x3.x7. x3.x6. x3.x7. x3.x6.
+  oh: ..x5. ..x5. ..x6. ..x5.
 }
 
 pattern acid_riff {
-  1^ . 1~ 3 . 5^ . 1 . 6,~ . 5 . 4 .
+  swing = 54%
+  1^ . 1~ 3 . 5^ . 1 . 7,~ 5 . 3~ 5 . 1
+}
+
+pattern stab_intro {
+  swing = 54%
+  [1 3 5 7] - . . . . . . . . . . . . . .
+  velocity: 68 . . . . . . . . . . . . . . .
 }
 
 pattern stab {
-  [1 3 5] - . . . . . . [6, 1 3] - . . . . . .
+  swing = 54%
+  [1 3 5] - . . . . . . [1 3 5 7] - . . [1 3 5] - . .
+  velocity: 108 . . . . . . . 94 . . . 92 . . .
 }
 
+scene strip { drums = beat_intro bass = acid_riff keys = stab_intro }
 scene drive { drums = beat bass = acid_riff keys = stab }
-scene strip { drums = beat bass = acid_riff keys = stop }
 
-song { strip*4 drive*4 }
+song { strip*2 drive*6 }
 
-fx ceiling limiter { ceiling = -1dBTP }
-master { insert = ceiling }
+master { insert = glue -> ceiling }
 `,
 	},
 	{
@@ -131,7 +263,7 @@ master { insert = ceiling }
 			Genre:       "Synthpop",
 			BPM:         112,
 			Key:         "D major",
-			Description: "Lush polysynth chords, crisp gated pulse bass, and bright pop drums.",
+			Description: "Warm-filtered polysynth 7th chords, swung octave pulse bass, and airy pop drums.",
 			Tracks:      []string{"drums", "bass", "keys"},
 		},
 		Source: `cicada 2
@@ -140,31 +272,97 @@ title "Dreamy Synthpop"
 tempo 112
 key d major
 
-track drums drums { level = -4dB }
-track bass fm_bass { octave = 2 level = -4dB }
-track keys poly_keys { octave = 4 level = -5dB }
+fx room reverb { size = 1.05 decay = 2.1s damp = 5600Hz highpass = 240Hz predelay = 24ms mix = 1 }
+fx echo delay { time = 1/8. feedback = 0.28 damp = 4400Hz pingpong = true width = 1 highpass = 260Hz mix = 1 }
+fx keys_hp eq { type = highpass frequency = 230Hz q = 0.707 }
+fx air eq { type = high_shelf frequency = 9kHz q = 0.707 gain = 1dB }
+fx glue comp { threshold = -16dB ratio = 1.8 knee = 6dB attack = 26ms release = 175ms makeup = 4dB mix = 0.6 }
+fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 130ms }
 
-pattern beat drums {
+track drums drums {
+  level = -11dB
+  send room = -13dB
+  bd_tune = 55Hz
+  bd_decay = 230ms
+  bd_click = 0.24
+  sd_tune = 1.04
+  sd_decay = 135ms
+  sd_snappy = 200ms
+  ch_tone = 7800Hz
+  ch_decay = 36ms
+  ch_level = -8dB
+  oh_decay = 210ms
+  oh_level = -10dB
+  cp_level = -8dB
+}
+track bass fm_bass {
+  octave = 2
+  level = -1dB
+  op3_level = 2.0
+  op4_level = 0.8
+  op1_decay = 1000ms
+  op1_release = 110ms
+}
+track keys poly_keys {
+  octave = 4
+  level = -5dB
+  insert = keys_hp
+  send room = -10dB
+  send echo = -14dB
+  saw = 0.6
+  pulse = 0.45
+  pwm = 0.18
+  detune = 9
+  cutoff = 1350Hz
+  resonance = 0.18
+  filter_env = 1.3
+  attack = 18ms
+  decay = 620ms
+  amp_sustain = 0.55
+  release = 460ms
+  chorus = 0.45
+}
+
+pattern beat_verse drums {
+  swing = 55%
   bd: X... .... X... ....
   sd: .... X... .... X...
-  ch: x.x. x.x. x.x. x.xx
+  ch: x6.x3. x7.x3. x6.x3. x7.x4.
+}
+
+pattern beat_lift drums {
+  swing = 55%
+  bd: X... ..x5. X... ....
+  sd: .... X... .... X...
+  cp: .... x6... .... x6...
+  ch: x6.x4. x7.x4. x6.x4. x7.x5.
+  oh: .... .... ..x4. ....
 }
 
 pattern pulse {
-  1 . 1 . 5, . 5, . 6, . 6, . 4, . 4, .
+  swing = 55%
+  1 . 1' . 5, . 5 . 6, . 6 . 4, . 4 .
+  velocity: 114 . 80 . 106 . 76 . 110 . 78 . 102 . 74 .
 }
 
 pattern hook_chords {
-  [1 3 5] - - - [5, 7, 2] - - - [6, 1 3] - - - [4, 6, 1] - - -
+  swing = 55%
+  [1 3 5 7] - - - [5, 7, 2 3] - - - [6, 1 3 5] - - - [4, 6, 1 3] - - -
+  velocity: 94 . . . 86 . . . 92 . . . 84 . . .
 }
 
-scene verse { drums = beat bass = pulse keys = hook_chords }
-scene lift { drums = beat bass = pulse keys = hook_chords }
+pattern lift_chords {
+  swing = 55%
+  [1 3 5 7] - . [1 3 5 7] [5, 7, 2 3] - . [5, 7, 2 3] [6, 1 3 5] - . [6, 1 3 5] [4, 6, 1 3] - - -
+  velocity: 100 . . 78 92 . . 74 96 . . 78 88 . . .
+}
+
+scene verse { drums = beat_verse bass = pulse keys = hook_chords }
+scene lift { drums = beat_lift bass = pulse keys = lift_chords }
 
 song { verse*4 lift*4 }
 
-fx ceiling limiter { ceiling = -1dBTP }
-master { insert = ceiling }
+master { insert = air -> glue -> ceiling }
 `,
 	},
 	{
@@ -174,7 +372,7 @@ master { insert = ceiling }
 			Genre:       "Acoustic Chill",
 			BPM:         96,
 			Key:         "G major",
-			Description: "Intimate plucked guitar arpeggios layered with felt piano and upright bass.",
+			Description: "Intimate plucked arpeggios, brushed rim-shot swing, warm piano 7ths, and upright bass.",
 			Tracks:      []string{"drums", "bass", "guitar", "keys"},
 		},
 		Source: `cicada 2
@@ -183,35 +381,91 @@ title "Warm Acoustic"
 tempo 96
 key g major
 
-track drums drums { level = -6dB }
-track bass fm_bass { octave = 2 level = -4dB }
-track guitar tine_bell { octave = 4 level = -5dB }
-track keys piano { octave = 4 level = -6dB }
+fx room reverb { size = 0.92 decay = 1.65s damp = 4600Hz highpass = 220Hz predelay = 20ms mix = 1 }
+fx echo delay { time = 1/8. feedback = 0.2 damp = 3600Hz pingpong = true width = 0.7 highpass = 240Hz mix = 1 }
+fx bass_warm eq { type = lowpass frequency = 950Hz q = 0.707 }
+fx guitar_hp eq { type = highpass frequency = 280Hz q = 0.707 }
+fx piano_warm eq { type = lowpass frequency = 3200Hz q = 0.707 }
+fx piano_hp eq { type = highpass frequency = 260Hz q = 0.707 }
+fx glue comp { threshold = -16dB ratio = 1.8 knee = 6dB attack = 28ms release = 180ms makeup = 4dB mix = 0.55 }
+fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 140ms }
+
+track drums drums {
+  level = -7dB
+  send room = -12dB
+  bd_tune = 56Hz
+  bd_decay = 180ms
+  bd_click = 0.22
+  bd_level = -8dB
+  sd_tune = 1.0
+  sd_mix = 0.55
+  sd_snappy = 120ms
+  sd_decay = 95ms
+  sd_level = -3dB
+  ch_tone = 5600Hz
+  ch_decay = 34ms
+  ch_level = -9dB
+  rs_level = -6dB
+}
+track bass fm_bass {
+  octave = 2
+  level = -2dB
+  insert = bass_warm
+  op3_level = 1.9
+  op4_level = 0.6
+  op1_decay = 1600ms
+  op1_release = 160ms
+}
+track guitar tine_bell {
+  octave = 4
+  level = -3dB
+  pan = -0.22
+  insert = guitar_hp
+  send room = -9dB
+  send echo = -15dB
+  pickup_position = 0.28
+  hammer_felt = 0.58
+  release = 280ms
+}
+track keys piano {
+  octave = 4
+  level = -6dB
+  pan = 0.18
+  insert = piano_hp -> piano_warm
+  send room = -9dB
+}
 
 pattern brush drums {
-  bd: X... .... x... ....
-  sd: .... x... .... x...
-  ch: x.x. x.x. x.x. x.x.
+  swing = 56%
+  bd: X... .... x6... .x4..
+  sd: .... x6... .... x6...
+  rs: .... x4... .... ....
+  ch: x5.x3. x6.x3. x5.x3. x6.x4.
 }
 
 pattern root_line {
+  swing = 56%
   1 - . . 5, - . . 6, - . . 4, - . .
+  velocity: 106 . . . 96 . . . 102 . . . 94 . . .
 }
 
 pattern pluck {
+  swing = 56%
   1 . 3 . 5 . 3 . 6, . 1 . 4 . 1 .
+  velocity: 100 . 76 . 96 . 78 . 102 . 80 . 98 . 76 .
 }
 
 pattern piano_pad {
-  [1 3 5] - - - - - - . [4, 6, 1] - - - - - - .
+  swing = 56%
+  [1 3 5 7] - - - [5, 7, 2 3] - - - [6, 1 3 5] - - - [4, 6, 1 3] - - -
+  velocity: 88 . . . 80 . . . 86 . . . 82 . . .
 }
 
 scene morning { drums = brush bass = root_line guitar = pluck keys = piano_pad }
 
 song { morning*4 }
 
-fx ceiling limiter { ceiling = -1dBTP }
-master { insert = ceiling }
+master { insert = glue -> ceiling }
 `,
 	},
 	{
@@ -221,7 +475,7 @@ master { insert = ceiling }
 			Genre:       "Nu-Funk",
 			BPM:         108,
 			Key:         "E minor",
-			Description: "Syncopated slap-ready bass pocket, tight snare crack, and choppy clav chords.",
+			Description: "Swung pocket drums with ghost snares, compressed slap-ready bass, and bright clav 7ths.",
 			Tracks:      []string{"drums", "bass", "keys"},
 		},
 		Source: `cicada 2
@@ -230,30 +484,81 @@ title "Funk Groove"
 tempo 108
 key e minor
 
-track drums drums { level = -3dB }
-track bass fm_bass { octave = 2 level = -3dB }
-track keys clav { octave = 3 level = -6dB }
+fx room reverb { size = 0.72 decay = 900ms damp = 5800Hz highpass = 240Hz predelay = 14ms mix = 1 }
+fx bass_comp comp { threshold = -14dB ratio = 3 knee = 4dB attack = 8ms release = 90ms makeup = 3dB mix = 0.85 }
+fx clav_hp eq { type = highpass frequency = 230Hz q = 0.707 }
+fx glue comp { threshold = -15dB ratio = 2.2 knee = 6dB attack = 18ms release = 140ms makeup = 4dB mix = 0.65 }
+fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 110ms }
+
+track drums drums {
+  level = -11dB
+  send room = -15dB
+  bd_tune = 56Hz
+  bd_decay = 185ms
+  bd_click = 0.34
+  sd_tune = 1.08
+  sd_decay = 85ms
+  sd_snappy = 140ms
+  ch_tone = 7800Hz
+  ch_decay = 28ms
+  ch_level = -7dB
+  oh_decay = 155ms
+  oh_level = -9dB
+}
+track bass fm_bass {
+  octave = 2
+  level = 0dB
+  insert = bass_comp
+  op3_level = 3.2
+  op4_level = 1.6
+  op4_decay = 280ms
+  op1_decay = 900ms
+  op1_release = 90ms
+}
+track keys clav {
+  octave = 3
+  level = 1dB
+  pan = 0.14
+  insert = clav_hp
+  send room = -14dB
+  pickup = both
+  click = 0.42
+  drive = 0.16
+  gain = 1.2
+}
 
 pattern pocket drums {
-  bd: X..x .... x... .x..
-  sd: .... X..x .... X...
-  ch: xxxx xxxx xxxx xxxx
+  swing = 57%
+  bd: X..x6 .... x8... .x5..
+  sd: .... X..x3 .x3.. X...
+  ch: x7x3x6x3 x7x3x6x4 x7x3x6x3 x7x3x5.
+  oh: .... .... .... ...x5
 }
 
 pattern bounce {
+  swing = 57%
   1 . . 1 5, . 7, . 1 . . 3 4 . 5 .
+  velocity: 118 . . 84 106 . 88 . 112 . . 82 94 . 98 .
 }
 
 pattern stabs {
-  [1 3 5] . . . [1 3 5] . . [7, 2 4] - . . . [6, 1 3] . . .
+  swing = 57%
+  [1 3 5 7] . . . [1 3 5 7] . . [7, 2 4 6] - . . . [6, 1 3 5] . . .
+  velocity: 112 . . . 86 . . 98 . . . . 96 . . .
+}
+
+pattern stabs_turn {
+  swing = 57%
+  [1 3 5 7] . . . [4, 6, 1 3] . . [5, 7, 2 4] - . . . [7, 2 4 6] . . .
+  velocity: 112 . . . 94 . . 102 . . . . 88 . . .
 }
 
 scene groove { drums = pocket bass = bounce keys = stabs }
+scene turnaround { drums = pocket bass = bounce keys = stabs_turn }
 
-song { groove*4 }
+song { groove*3 turnaround*1 }
 
-fx ceiling limiter { ceiling = -1dBTP }
-master { insert = ceiling }
+master { insert = glue -> ceiling }
 `,
 	},
 	{
@@ -263,7 +568,7 @@ master { insert = ceiling }
 			Genre:       "Ambient Score",
 			BPM:         72,
 			Key:         "D minor",
-			Description: "Slow blooming pads, deep resonant bass anchors, and delicate piano motifs.",
+			Description: "Wide blooming pads, warm resonant bass anchors, delicate felt-piano motifs, and airy master glue.",
 			Tracks:      []string{"bass", "pad", "keys"},
 		},
 		Source: `cicada 2
@@ -272,28 +577,210 @@ title "Cinematic Ambient"
 tempo 72
 key d minor
 
-track bass fm_bass { octave = 2 level = -1dB }
-track pad soft_pad { octave = 3 level = -1dB }
-track keys piano { octave = 4 level = 0dB }
+fx room reverb { size = 1.25 decay = 3.2s damp = 4800Hz highpass = 240Hz predelay = 28ms mix = 1 }
+fx echo delay { time = 1/8. feedback = 0.34 damp = 3600Hz pingpong = true width = 1 highpass = 260Hz mix = 1 }
+fx bass_lp eq { type = lowpass frequency = 1100Hz q = 0.707 }
+fx pad_hp eq { type = highpass frequency = 340Hz q = 0.707 }
+fx piano_hp eq { type = highpass frequency = 260Hz q = 0.707 }
+fx air eq { type = high_shelf frequency = 9kHz q = 0.707 gain = 1dB }
+fx glue comp { threshold = -16dB ratio = 1.6 knee = 6dB attack = 32ms release = 210ms makeup = 4dB mix = 0.55 }
+fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 150ms }
+
+track bass fm_bass {
+  octave = 2
+  level = 0dB
+  insert = bass_lp
+  op3_level = 2.6
+  op4_level = 0.9
+  op1_decay = 2200ms
+  op1_release = 260ms
+}
+track pad soft_pad {
+  octave = 4
+  level = -9dB
+  pan = -0.14
+  insert = pad_hp
+  send room = -6dB
+  sub = 0
+  cutoff = 1100Hz
+  attack = 450ms
+  release = 1400ms
+  chorus = 0.68
+}
+track keys piano {
+  octave = 4
+  level = -3dB
+  pan = 0.14
+  insert = piano_hp
+  send room = -6dB
+  send echo = -11dB
+}
 
 pattern pedal {
   1 - - - - - - - 6, - - - - - - -
+  velocity: 102 . . . . . . . 98 . . . . . . .
 }
 
 pattern horizon {
-  [1 3 5] - - - - - - - [6, 1 3] - - - - - - -
+  [1 3 5 2'] - - - - - - - [6, 1 3 5] - - - - - - -
+  velocity: 88 . . . . . . . 82 . . . . . . .
 }
 
 pattern motif {
+  swing = 54%
   5 . 3 . 1 . 2 . 3 - . . 5 . 1' .
+  velocity: 86 . 74 . 96 . 72 . 98 . . . 90 . 110 .
 }
 
 scene drift { bass = pedal pad = horizon keys = motif }
 
 song { drift*4 }
 
-fx ceiling limiter { ceiling = -1dBTP }
-master { insert = ceiling }
+master { insert = air -> glue -> ceiling }
+`,
+	},
+	{
+		createStarterMeta: createStarterMeta{
+			ID:          "ukg",
+			Title:       "Classic UK Garage",
+			Genre:       "UK Garage",
+			BPM:         132,
+			Key:         "G minor",
+			Description: "61% swung 2-step drums, M1 organ bass, soulful Rhodes chords, and deep sub glue.",
+			Tracks:      []string{"drums", "bass", "organ", "keys"},
+		},
+		Source: `cicada 2
+
+title "Classic UK Garage"
+tempo 132
+key g minor
+
+fx room reverb { size = 0.72 decay = 780ms damp = 6200Hz highpass = 240Hz predelay = 14ms mix = 1 }
+fx echo delay { time = 1/8. feedback = 0.24 damp = 4200Hz pingpong = true width = 0.85 highpass = 260Hz mix = 1 }
+fx sub_lp eq { type = lowpass frequency = 540Hz q = 0.707 }
+fx organ_hp eq { type = highpass frequency = 180Hz q = 0.707 }
+fx organ_comp comp { threshold = -14dB ratio = 3 knee = 4dB attack = 6ms release = 95ms makeup = 2dB mix = 0.85 }
+fx keys_hp eq { type = highpass frequency = 240Hz q = 0.707 }
+fx glue comp { threshold = -15dB ratio = 2 knee = 6dB attack = 22ms release = 150ms makeup = 4dB mix = 0.62 }
+fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 120ms }
+
+track drums drums {
+  level = -12dB
+  send room = -15dB
+  bd_tune = 58Hz
+  bd_decay = 175ms
+  bd_sweep = 4.6
+  bd_sweep_time = 24ms
+  bd_click = 0.32
+  bd_drive = 0.25
+  sd_tune = 1.12
+  sd_decay = 80ms
+  sd_snappy = 125ms
+  ch_tone = 8200Hz
+  ch_decay = 24ms
+  ch_metal = on
+  ch_level = -7dB
+  oh_tone = 8000Hz
+  oh_decay = 155ms
+  oh_metal = on
+  oh_level = -9dB
+  cp_tone = 1250Hz
+  cp_decay = 95ms
+  cp_level = -7dB
+  rs_tune = 1.18
+  rs_decay = 10ms
+  rs_level = -7dB
+}
+track bass fm_bass {
+  octave = 2
+  level = -1dB
+  insert = sub_lp
+  op3_level = 1.5
+  op4_level = 0.35
+  op1_decay = 900ms
+  op1_release = 90ms
+}
+track organ organ_jazz {
+  octave = 3
+  level = -3dB
+  insert = organ_hp -> organ_comp
+  drawbar1 = 8
+  drawbar2 = 0
+  drawbar3 = 8
+  drawbar4 = 6
+  drawbar5 = 0
+  drawbar6 = 3
+  drawbar7 = 0
+  drawbar8 = 0
+  drawbar9 = 0
+  percussion = third
+  percussion_fast = fast
+  percussion_soft = normal
+  scanner = off
+  rotary_mix = 0.12
+  click = 0.42
+  drive = 0.14
+}
+track keys tine_ep {
+  octave = 4
+  level = -3dB
+  pan = 0.12
+  insert = keys_hp
+  send room = -11dB
+  send echo = -14dB
+  hammer_felt = 0.65
+  pickup_distance = 0.72
+  release = 240ms
+  drive = 0.1
+  tremolo = 0.18
+  tremolo_rate = 2.4Hz
+  auto_pan = 0.24
+}
+
+pattern beat_2step drums {
+  swing = 61%
+  bd: X... ..x7. .... ....
+  sd: .... X... .x3.. X...
+  cp: .... x8... .... x8...
+  rs: ..x5. .... .... ..x4.
+  ch: x7.x4. x8.x3. x7.x4. x8.x5.
+  oh: ..x5. .... ..x6. ....
+}
+
+pattern beat_skip drums {
+  swing = 61%
+  bd: X... ..x7. .x4.. ....
+  sd: .... X... .x3.. X..x3
+  cp: .... x8... .... x8...
+  rs: ..x5. .... ..x5. ....
+  ch: x7.x4. x8.x3. x7.x4. x8.x5.
+  oh: ..x5. .... ..x6. ....
+}
+
+pattern ukg_sub {
+  swing = 61%
+  1 - . . . . 1 . 6, - . . . . 5, .
+  velocity: 112 . . . . . 86 . 108 . . . . . 94 .
+}
+
+pattern m1_organ {
+  swing = 61%
+  1 . . 1 . . 3 . 6, . . 6, . 5, . 7,
+  velocity: 114 . . 88 . . 98 . 112 . . 88 . 98 . 90
+}
+
+pattern garage_chords {
+  swing = 61%
+  . . [1 3 5 7] . . [1 3 5 7] . . . . [6, 1 3 5] . . [5, 7, 2 4] . .
+  velocity: 96 . 98 . . 74 . . . . 96 . . 84 . .
+}
+
+scene step { drums = beat_2step bass = ukg_sub organ = m1_organ keys = garage_chords }
+scene skip { drums = beat_skip bass = ukg_sub organ = m1_organ keys = garage_chords }
+
+song { step*4 skip*4 }
+
+master { insert = glue -> ceiling }
 `,
 	},
 }
@@ -793,6 +1280,12 @@ func matchPromptStarter(lower string) string {
 		{"funk", "funk-groove"},
 		{"ambient", "cinematic-ambient"},
 		{"cinematic", "cinematic-ambient"},
+		{"uk garage", "ukg"},
+		{"ukg", "ukg"},
+		{"garage", "ukg"},
+		{"2-step", "ukg"},
+		{"2 step", "ukg"},
+		{"two-step", "ukg"},
 	}
 	for _, entry := range aliases {
 		if strings.Contains(lower, entry.keyword) {
@@ -1035,7 +1528,7 @@ func hasMasterLimiter(score *notation.Score) bool {
 	}
 	for _, p := range score.Master {
 		if p.Name == "insert" {
-			for _, field := range strings.Fields(p.Value) {
+			for _, field := range strings.Fields(strings.ReplaceAll(p.Value, "->", " ")) {
 				if limiterNames[field] {
 					return true
 				}
