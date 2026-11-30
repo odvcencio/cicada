@@ -31,6 +31,8 @@ type studioApp struct {
 	notes          *noteStore
 	bootstrapMu    sync.Mutex
 	bootstrapToken string
+	startersMu     sync.Mutex
+	startersCache  []createStarterCard
 }
 
 type workspaceOptions struct {

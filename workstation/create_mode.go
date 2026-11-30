@@ -24,11 +24,22 @@ func (s *studioApp) createStarters(ctx *server.Context) []createStarterCard {
 	if s.backend == nil {
 		return nil
 	}
+	s.startersMu.Lock()
+	cached := s.startersCache
+	s.startersMu.Unlock()
+	if len(cached) > 0 {
+		return cached
+	}
 	var payload struct {
 		Starters []createStarterCard `json:"starters"`
 	}
 	if err := s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/create/starters", nil, &payload); err != nil {
 		return nil
+	}
+	if len(payload.Starters) > 0 {
+		s.startersMu.Lock()
+		s.startersCache = payload.Starters
+		s.startersMu.Unlock()
 	}
 	return payload.Starters
 }
