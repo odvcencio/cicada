@@ -29,7 +29,7 @@ const (
 )
 
 var (
-	shellTabs   = []string{"arrange", "session", "mixer"}
+	shellTabs   = []string{"arrange", "session", "mixer", "create"}
 	shellDocks  = []string{"clip", "device", "automation", "takes"}
 	shellPhones = []string{"center", "browser", "detail", "code"}
 )
@@ -177,7 +177,7 @@ func (p *shellPage) regionContent(id string) (gosx.Node, bool) {
 // shellPanelRegions are the update regions that hold one panel each.
 var shellPanelRegions = []struct{ id, panel string }{
 	{"browser-instruments", "instruments"}, {"browser-generate", "generator"}, {"browser-takes", "takes"}, {"browser-sampler", "sampler"},
-	{"center-arrange", "session"}, {"center-session", "live"}, {"center-mixer", "mixer"},
+	{"center-arrange", "session"}, {"center-session", "live"}, {"center-mixer", "mixer"}, {"center-create", "create"},
 	{"dock-clip", "patterns"}, {"dock-device", "device"}, {"dock-automation", "automation"}, {"dock-takes", "vocal-dock"},
 	{"dialog-history", "history"}, {"dialog-audio", "audio"}, {"dialog-export", "export"},
 }
@@ -186,7 +186,7 @@ var shellPanelRegions = []struct{ id, panel string }{
 var shellRegionIDs = []string{
 	"project", "transport", "tempo", "actions",
 	"browser-instruments", "browser-generate", "browser-takes", "browser-sampler",
-	"center-arrange", "center-session", "center-mixer",
+	"center-arrange", "center-session", "center-mixer", "center-create",
 	"dock-header", "dock-clip", "dock-device", "dock-automation", "dock-takes", "code", "status",
 	"dialog-history", "dialog-audio", "dialog-export",
 }
@@ -290,9 +290,9 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 	)
 	center := ui.Center(ui.CenterProps{
 		View:        tab,
-		ArrangeHref: shellLink(current, "tab", "arrange"), SessionHref: shellLink(current, "tab", "session"), MixerHref: shellLink(current, "tab", "mixer"),
-		ArrangeShown: tab == "arrange", SessionShown: tab == "session", MixerShown: tab == "mixer",
-	}, centerPanel("arrange"), centerPanel("session"), centerPanel("mixer"))
+		ArrangeHref: shellLink(current, "tab", "arrange"), SessionHref: shellLink(current, "tab", "session"), MixerHref: shellLink(current, "tab", "mixer"), CreateHref: shellLink(current, "tab", "create"),
+		ArrangeShown: tab == "arrange", SessionShown: tab == "session", MixerShown: tab == "mixer", CreateShown: tab == "create",
+	}, centerPanel("arrange"), centerPanel("session"), centerPanel("mixer"), centerPanel("create"))
 
 	detail := ui.DetailDock(ui.DetailDockProps{
 		ClipHref: shellLink(current, "dock", "clip"), DeviceHref: shellLink(current, "dock", "device"),
@@ -635,7 +635,7 @@ var shellNeedsScore = map[string]bool{
 }
 
 var shellPanelTitles = map[string]string{
-	"session": "Arrange", "live": "Session", "mixer": "Mixer", "patterns": "Clip", "instruments": "Instruments",
+	"session": "Arrange", "live": "Session", "mixer": "Mixer", "create": "Create", "patterns": "Clip", "instruments": "Instruments",
 	"vocal-dock": "Takes", "generator": "Generate", "takes": "Takes", "sampler": "Sampler", "device": "Device", "automation": "Automation",
 }
 
@@ -672,6 +672,8 @@ func (s *studioApp) shellPanel(ctx *server.Context, v workspace, csrf, name stri
 		return s.deviceDock(ctx, v, csrf)
 	case "automation":
 		return s.automationDock(ctx, v, csrf)
+	case "create":
+		return s.createView(ctx, v, csrf)
 	default:
 		return s.panel(ctx, v, csrf, name)
 	}
