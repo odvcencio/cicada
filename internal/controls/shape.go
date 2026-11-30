@@ -347,11 +347,19 @@ func computeShapeValue(tc TrackControl, sign int, strength string) (before, afte
 			next = cur / ratio
 		}
 	} else if strings.EqualFold(tc.Unit, "dB") || strings.EqualFold(tc.Unit, "dBTP") {
-		next = cur + float64(sign)*dbStep
+		if sign > 0 {
+			next = cur + dbStep
+		} else {
+			next = cur - dbStep
+		}
 	} else {
 		span := maxVal - minVal
-		step := span * stepFrac
-		next = cur + float64(sign)*step
+		step := float64(span * stepFrac)
+		if sign > 0 {
+			next = cur + step
+		} else {
+			next = cur - step
+		}
 	}
 
 	if next > maxVal {
