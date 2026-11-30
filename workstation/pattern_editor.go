@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/patternmachine"
 	"m31labs.dev/cicada/project"
@@ -591,8 +592,19 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 	}
 	var ruler []gosx.Node
 	ruler = append(ruler, gosx.El("span", gosx.Attrs(gosx.Attr("class", "roll-label")), gosx.Text("STEP")))
+	meter := v.Project.MeterMap()
+	gridLines := make([]string, p.Steps)
 	for i := 1; i <= int(p.Steps); i++ {
 		attrs := gosx.Attrs(gosx.Attr("href", contextURL(patternURL(p.ID, i, lane, octave))), gosx.Attr("class", "step-number"))
+		bar, offset := meter.BarAt(int64(i-1) * patternStepTicks(p))
+		beat := meter.BeatTicks(bar)
+		if offset%beat == 0 {
+			gridLines[i-1] = "beat"
+			if offset == 0 {
+				gridLines[i-1] = "bar"
+			}
+			attrs = append(attrs, gosx.Attr("data-grid-line", gridLines[i-1]), gosx.Attr("title", fmt.Sprintf("Bar %d, beat %d · step %d", bar+1, offset/beat+1, i)))
+		}
 		if i == step {
 			attrs = append(attrs, gosx.Attr("aria-current", "true"))
 		}
@@ -610,22 +622,37 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 				if note != nil {
 					text = "×"
 				}
-				buttons = append(buttons, rollButton(i+1, fmt.Sprintf("%s %s step %d", p.ID, name, i+1), text, note, note != nil, i+1 == step && name == lane))
+				buttons = append(buttons, rollButton(i+1, fmt.Sprintf("%s %s step %d", p.ID, name, i+1), text, gridLines[i], note, note != nil, false, i+1 == step && name == lane, "", false))
 			}
 			rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-row drum-row"), gosx.Attr("data-gosx-key", "lane-"+name)), form("pattern", buttons...)))
 		}
 	} else {
 		viewport = gosx.El("form", gosx.Attrs(gosx.Attr("method", "get"), gosx.Attr("action", "/"), gosx.Attr("class", "actions")), hidden("panel", "patterns"), hidden("pattern", p.ID), hidden("step", strconv.Itoa(step)), hidden("track", track), hidden("scene", scene), hidden("placement", placement), field("Lowest octave", wholeInput("octave", base/12-1, -1, 8)), submit("", "", "View register"))
+		refs := make([]edit.NoteRef, len(p.Data))
+		for i := range p.Data {
+			refs[i], _ = gridVelocityRef(p, i)
+		}
 		for pitch := ceiling; pitch >= base; pitch-- {
 			buttons := []gosx.Node{hidden("action", "pitch"), hidden("pattern", p.ID), hidden("pitch", strconv.Itoa(pitch)), hidden("octave", octave), gosx.El("span", gosx.Attrs(gosx.Attr("class", "roll-label")), gosx.Text(noteName(pitch)))}
+			sounding := false
+			var ref edit.NoteRef
 			for i := 0; i < int(p.Steps); i++ {
 				note := p.Data[i]
 				active := stepHasPitch(note, pitch)
+				held := note != nil && note.Tie && sounding
+				sounding = active || held
 				text := ""
 				if active {
 					text = "●"
+					ref = refs[i]
+					ref.Pitch = pitch
 				}
-				buttons = append(buttons, rollButton(i+1, fmt.Sprintf("%s step %d %s", p.ID, i+1, noteName(pitch)), text, note, active, i+1 == step))
+				raw := ""
+				if (active || held) && !strings.Contains(p.ID, ".") && ctx.Request.URL.Path == "/studio" {
+					raw = rollNoteJSON(ref)
+				}
+				finalCell := int64(i+1)*patternStepTicks(p) == ref.At+ref.Length
+				buttons = append(buttons, rollButton(i+1, fmt.Sprintf("%s step %d %s", p.ID, i+1, noteName(pitch)), text, gridLines[i], note, active, held, i+1 == step, raw, finalCell))
 			}
 			class := "roll-row"
 			if strings.Contains(noteNames[pitch%12], "♯") {
@@ -644,6 +671,7 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 			ties = append(ties, gosx.El("a", gosx.Attrs(gosx.Attr("class", "tie-step"), gosx.Attr("href", contextURL(patternURL(p.ID, i+1, "", octave)))), gosx.Text(text)))
 		}
 		rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-row ruler"), gosx.Attr("data-gosx-key", "ties")), gosx.Fragment(ties...)))
+		rows = append(rows, gridVelocityLane(p, step, gridLines, form, func(i int) string { return contextURL(patternURL(p.ID, i, "", octave)) }))
 		if outside > 0 {
 			viewport = gosx.Fragment(viewport, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(fmt.Sprintf("%d notes are outside this register. View another octave to edit them.", outside))))
 		}
@@ -664,6 +692,10 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 	shared := gosx.El("small", gosx.Attrs(gosx.Attr("id", "pattern-shared-note"), gosx.Attr("class", "muted")), gosx.Text("Edits affect every use of this pattern."))
 	heading := gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), gosx.El("h3", gosx.Text(p.ID+" · "+rollTitle)), shared, viewport, patternMachineLink(q.Get("track"), p.ID, q.Get("scene")))
 	timing := patternGridTiming(v.Project.MeterMap(), p)
+	var velocityStatus gosx.Node = gosx.Fragment()
+	if state := action.States(ctx.Request)["notes"]; !state.OK() && state.Value("op") == "velocity" && state.Value("pattern") == p.ID {
+		velocityStatus = gosx.El("p", gosx.Attrs(gosx.Attr("class", "form-status"), gosx.Attr("role", "alert")), gosx.Text(state.Message()))
+	}
 	preview := s.patternPreview(ctx, v, csrf, p)
 	var toolbar gosx.Node = gosx.Fragment()
 	if shell {
@@ -672,11 +704,22 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 		timing, preview = gosx.Fragment(), gosx.Fragment()
 		tools = gosx.Fragment()
 	}
+	gridAttrs := gosx.Attrs(gosx.Attr("class", "grid-scroll piano-roll"), gosx.Attr("role", "group"), gosx.Attr("aria-label", rollTitle),
+		gosx.Attr("aria-describedby", "pattern-shared-note"), gosx.Attr("data-pattern-kind", p.Kind), gosx.Attr("data-pattern-id", p.ID))
+	grid := gosx.El("div", gridAttrs, gosx.Fragment(rows...))
+	if shell && p.Kind != "drums" {
+		gridAttrs[0] = gosx.Attr("class", "grid-scroll piano-roll clip-pitched-roll step-roll")
+		gridAttrs = append(gridAttrs, rollPlaybackAttrs(p, v.Project, track, placement)...)
+		gridAttrs = append(gridAttrs, gosx.Attr("data-roll-step", patternStepTicks(p)), gosx.Attr("style", fmt.Sprintf("--roll-rows:%d;--roll-steps:%d", ceiling-base+1, p.Steps)))
+		grid = gosx.El("div", gosx.Attrs(gosx.Attr("class", "clip-roll-wrap")), pianoRollTools(false, strings.Contains(p.ID, ".")),
+			gosx.El("div", gridAttrs, gosx.El("div", gosx.Attrs(gosx.Attr("class", "step-world"), gosx.BoolAttr("data-roll-world")), gosx.Fragment(rows...), rollPlayhead())),
+			pianoRollEdit(v, csrf, contextURL(patternURL(p.ID, step, lane, octave)), p.ID))
+	}
 	roll := gosx.El("section", gosx.Attrs(gosx.Attr("class", "pattern-workspace")),
-		heading, timing,
+		heading, timing, velocityStatus,
 		gosx.El("a", gosx.Attrs(gosx.Attr("class", "skip"), gosx.Attr("href", "#pattern-controls"), gosx.Attr("data-gosx-native", "true")), gosx.Text("Skip grid to listening and quantize")),
 		tools,
-		gosx.El("div", gosx.Attrs(gosx.Attr("class", "pattern-canvas")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "grid-scroll piano-roll"), gosx.Attr("role", "group"), gosx.Attr("aria-label", rollTitle), gosx.Attr("aria-describedby", "pattern-shared-note"), gosx.Attr("data-pattern-kind", p.Kind), gosx.Attr("data-pattern-id", p.ID)), gosx.Fragment(rows...)), s.stepInspector(ctx, p, step, lane, v.Revision, v.Project.Key, form)),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "pattern-canvas")), grid, s.stepInspector(ctx, p, step, lane, v.Revision, v.Project.Key, form)),
 		func() gosx.Node {
 			if shell {
 				return viewport
@@ -708,7 +751,7 @@ func (s *studioApp) clipToolbar(ctx *server.Context, v workspace, csrf string, p
 	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "clip-toolbar")), picker, shared, facts, notice, preview, tools, gosx.El("span", gosx.Attrs(gosx.Attr("class", "clip-toolbar-spacer"))), s.patternCreation(ctx, v, csrf, "", true), patternMachineLink(q.Get("track"), p.ID, q.Get("scene")), s.patternManagement(ctx, v, csrf, p, true))
 }
 
-func rollButton(step int, label, text string, note *project.Step, active, selected bool) gosx.Node {
+func rollButton(step int, label, text, gridLine string, note *project.Step, active, held, selected bool, ref string, lastCell bool) gosx.Node {
 	class := "roll-cell"
 	if active && note != nil && note.Accent {
 		text = "◆"
@@ -716,7 +759,19 @@ func rollButton(step int, label, text string, note *project.Step, active, select
 	if active && note != nil && note.Slide {
 		text = "↗"
 	}
+	if held {
+		label += ", held"
+	}
 	attrs := gosx.Attrs(gosx.Attr("class", class), gosx.Attr("type", "submit"), gosx.Attr("name", "step"), gosx.Attr("value", strconv.Itoa(step)), gosx.Attr("aria-label", label), gosx.Attr("aria-pressed", active), gosx.Attr("data-active", active), gosx.Attr("data-selected", selected))
+	if held {
+		attrs = append(attrs, gosx.Attr("data-held", "true"))
+	}
+	if gridLine != "" {
+		attrs = append(attrs, gosx.Attr("data-grid-line", gridLine))
+	}
+	if ref != "" {
+		attrs = append(attrs, gosx.Attr("data-roll-note", ref), gosx.Attr("data-roll-end", lastCell))
+	}
 	if active && note != nil {
 		attrs = append(attrs, gosx.Attr("title", fmt.Sprintf("Velocity %d · ratchet %d · chance %d%%", note.Velocity, note.Ratchet, note.Probability)), gosx.Attr("style", fmt.Sprintf("--velocity:%g", float64(note.Velocity)/127)))
 	}
@@ -783,7 +838,15 @@ func (s *studioApp) stepInspector(ctx *server.Context, p project.Pattern, step i
 	if p.Kind == "notes" {
 		articulation = gosx.El("details", gosx.Attrs(gosx.Attr("class", "pattern-management"), gosx.Attr("data-gosx-key", "step-articulation"), gosx.Attr("open", articulationFailed || ctx.Request.URL.Path == "/studio")), gosx.El("summary", gosx.Text("Articulation")), articulation)
 	}
-	return gosx.El("section", gosx.Attrs(gosx.Attr("class", "step-inspector"), gosx.Attr("id", "step-inspector")), gosx.El("h3", gosx.Text(title)), articulation, s.chordEditor(ctx, p, step, revision, key, form))
+	var velocityEdit gosx.Node = gosx.Fragment()
+	if ref, ok := gridVelocityRef(p, step-1); ok && !strings.Contains(p.ID, ".") {
+		label := "Note velocity"
+		if len(p.Data[step-1].Notes) > 1 {
+			label = "Chord velocity"
+		}
+		velocityEdit = gridVelocityForm(form, p.ID, step, ref, field(label, wholeInput("velocity", ref.Velocity, 1, 127)), submit("", "", "Set velocity"))
+	}
+	return gosx.El("section", gosx.Attrs(gosx.Attr("class", "step-inspector"), gosx.Attr("id", "step-inspector")), gosx.El("h3", gosx.Text(title)), articulation, velocityEdit, s.chordEditor(ctx, p, step, revision, key, form))
 }
 
 func nextPatternName(p *project.Project, id string) string {

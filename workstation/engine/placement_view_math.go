@@ -3,7 +3,19 @@ package main
 import (
 	"math"
 	"strconv"
+	"strings"
+
+	"m31labs.dev/cicada/kernel/seq"
 )
+
+// The arrangement ruler and the native transport use the saved song's meter.
+func arrangementMeter(signature string) seq.MeterMap {
+	beatsText, unitText, _ := strings.Cut(signature, "/")
+	beats, _ := strconv.ParseInt(beatsText, 10, 64)
+	unit, _ := strconv.ParseInt(unitText, 10, 64)
+	m, _ := seq.NewMeterMap([]seq.MeterChange{{Meter: seq.Meter{Beats: beats, Unit: unit}}})
+	return m
+}
 
 // placementPlayheadFraction is the playhead's place along the lanes: its tick
 // over the length the lanes span, both in the same ticks. The transport's

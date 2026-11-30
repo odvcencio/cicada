@@ -14,13 +14,26 @@ import (
 
 func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf string, p project.Pattern, library []gosx.Node) gosx.Node {
 	performance := p.Performance
-	selected, _ := strconv.Atoi(ctx.Request.URL.Query().Get("note"))
+	q := ctx.Request.URL.Query()
+	selected, _ := strconv.Atoi(q.Get("note"))
+	if at, err := strconv.ParseInt(q.Get("noteAt"), 10, 64); err == nil {
+		pitch, _ := strconv.Atoi(q.Get("notePitch"))
+		for i, note := range performance.Notes {
+			if note.Tick == at && int(note.Note) == pitch {
+				selected = i
+				break
+			}
+		}
+	}
 	selected = min(max(0, selected), len(performance.Notes))
 	contextURL := func(raw string) string {
 		q := ctx.Request.URL.Query()
 		return samePatternPlacementURL(patternContextURL(raw, q.Get("track"), q.Get("scene")), q.Get("pattern"), q.Get("placement"))
 	}
-	returnTo := contextURL(patternURL(p.ID, 1, "", "") + "&note=" + strconv.Itoa(selected))
+	noteURL := func(index int) string {
+		return contextURL(patternURL(p.ID, 1, "", "") + "&note=" + strconv.Itoa(index))
+	}
+	returnTo := noteURL(selected)
 	form := func(operation string, children ...gosx.Node) gosx.Node {
 		children = append(children, performanceFormStatus(ctx, p.ID, operation))
 		return ui.Form(ui.FormProps{Action: "/__actions/pattern", CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form"}, append([]gosx.Node{hidden("pattern", p.ID), hidden("action", operation), hidden("source_revision", v.SourceRevision), hidden("track", ctx.Request.URL.Query().Get("track")), hidden("scene", ctx.Request.URL.Query().Get("scene")), hidden("context_placement", placementForPattern(ctx.Request.URL.Query(), p.ID))}, children...)...)
@@ -29,7 +42,7 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 	var rows []gosx.Node
 	for index, note := range performance.Notes {
 		notes = append(notes, control.Note{Tick: note.Tick, EndTick: note.EndTick, Note: int(note.Note) + int(p.Transpose), Velocity: int(note.Velocity)})
-		url := contextURL(patternURL(p.ID, 1, "", "") + "&note=" + strconv.Itoa(index))
+		url := noteURL(index)
 		attrs := gosx.Attrs(gosx.Attr("href", url))
 		if selected == index {
 			attrs = append(attrs, gosx.Attr("aria-current", "true"))
@@ -79,10 +92,18 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 	preview := s.patternPreview(ctx, v, csrf, p)
 	facts := gosx.El("p", gosx.Attrs(gosx.Attr("class", "take-summary")), gosx.Text(fmt.Sprintf("%d notes · %s loop", len(notes), performanceDuration(performance.LengthTicks))))
 	var toolbar gosx.Node = gosx.Fragment()
+	var roll gosx.Node = notePerformanceTrace(v.Project.MeterMap(), notes, p.ID)
+	noteFields := gosx.El("div", gosx.Attrs(gosx.Attr("class", "performance-content")),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "take-table-scroll"), gosx.Attr("tabindex", "0"), gosx.Attr("role", "region"), gosx.Attr("aria-label", "Performed notes")),
+			gosx.El("table", gosx.El("thead", gosx.El("tr", gosx.Fragment(heads...))), gosx.El("tbody", gosx.Fragment(rows...))),
+			gosx.El("a", gosx.Attrs(gosx.Attr("href", noteURL(len(notes)))), gosx.Text("Add a note"))), inspector)
 	if ctx.Request.URL.Path == "/studio" {
 		shared := gosx.El("small", gosx.Attrs(gosx.Attr("id", "pattern-shared-note"), gosx.Attr("class", "muted")), gosx.Text("Edits affect every use of this pattern."))
 		toolbar = s.clipToolbar(ctx, v, csrf, p, library, shared, facts, preview, gosx.Fragment())
 		heading, preview, facts = gosx.Fragment(), gosx.Fragment(), gosx.Fragment()
+		roll = performedRoll(v, csrf, p, selected, q.Get("track"), placementForPattern(q, p.ID), returnTo, noteURL)
+		noteFields = gosx.El("details", gosx.Attrs(gosx.Attr("class", "played-note-fields"), gosx.BoolAttr("open")),
+			gosx.El("summary", gosx.Text("Note list and exact values")), noteFields)
 	}
 	workspace := gosx.El("section", gosx.Attrs(gosx.Attr("class", "pattern-workspace performance-workspace"), gosx.Attr("aria-describedby", func() string {
 		if ctx.Request.URL.Path == "/studio" {
@@ -91,14 +112,11 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 		return ""
 	}())),
 		heading, preview, facts,
-		notePerformanceTrace(v.Project.MeterMap(), notes, p.ID), transpose,
+		roll, transpose,
 		s.noteQuantize(ctx, v, csrf, p, returnTo),
+		noteFields,
 		s.performancePitch(ctx, v, csrf, p, selected),
 		s.performanceTime(ctx, v, csrf, p, selected),
-		gosx.El("div", gosx.Attrs(gosx.Attr("class", "performance-content")),
-			gosx.El("div", gosx.Attrs(gosx.Attr("class", "take-table-scroll"), gosx.Attr("tabindex", "0"), gosx.Attr("role", "region"), gosx.Attr("aria-label", "Performed notes")),
-				gosx.El("table", gosx.El("thead", gosx.El("tr", gosx.Fragment(heads...))), gosx.El("tbody", gosx.Fragment(rows...))),
-				gosx.El("a", gosx.Attrs(gosx.Attr("href", contextURL(patternURL(p.ID, 1, "", "")+"&note="+strconv.Itoa(len(notes))))), gosx.Text("Add a note"))), inspector),
 		s.performanceGestures(ctx, v, csrf, p, selected),
 		s.sharedGestures(ctx, v, csrf, p, selected),
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("960 ticks per beat. Each note keeps its own gate, velocity and gestures; changes are saved in the score with Undo. Notes of the same pitch need separate tracks when their gates overlap.")),
