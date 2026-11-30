@@ -29,8 +29,12 @@ type liveProps struct {
 	ExpressionTracks map[string]bool       `json:"expressionTracks"`
 	NativeMIDI       bool                  `json:"nativeMIDI"`
 	PersistentNotes  bool                  `json:"persistentNotes"`
+	Preview          string                `json:"preview"`
 	PortableMIDI     *control.PortableMIDI `json:"portableMIDI"`
 	DrumTracks       map[string]bool       `json:"drumTracks"`
+	OverdubTrack     string                `json:"overdubTrack"`
+	OverdubPlacement string                `json:"overdubPlacement"`
+	ArmOverdub       bool                  `json:"armOverdub"`
 }
 type liveMapping struct {
 	Device     string `json:"device"`
@@ -91,6 +95,8 @@ type liveUI struct {
 	finishing            bool
 	checkingTake         bool
 	recording            bool
+	overdub              *liveOverdub
+	armDeadline          time.Time
 	clockEpoch           uint64
 	playhead             control.Playhead
 	playing              bool
@@ -101,6 +107,8 @@ type liveUI struct {
 	descriptors          map[string]control.Descriptor
 	addresses            map[string]string
 	midi                 js.Value
+	midiWatcher          js.Func
+	midiRequest          bool
 	midiEvents           []liveEvent
 	webMIDIPorts         map[string]bool
 	nativeMIDICancel     context.CancelFunc
@@ -131,6 +139,16 @@ func mountLive(host enginewasm.Context) (enginewasm.Handle, error) {
 	}
 	u.checkpointWake = make(chan struct{}, 1)
 	u.loadSettings()
+	if props.OverdubTrack != "" {
+		selectTrack := u.query("[data-live-acid]")
+		options := selectTrack.Get("options")
+		for i := 0; i < options.Length(); i++ {
+			if options.Index(i).Get("value").String() == props.OverdubTrack {
+				selectTrack.Set("value", props.OverdubTrack)
+				break
+			}
+		}
+	}
 	u.midiNotes.Mode = u.selected("[data-live-midimode]")
 	u.refreshPatterns()
 	watch := signal.Watch(func() { root.Call("querySelector", "[data-live-status]").Set("textContent", u.status.Get()) })
@@ -142,10 +160,15 @@ func mountLive(host enginewasm.Context) (enginewasm.Handle, error) {
 	u.bindControls()
 	u.renderMappings()
 	u.restoreTake()
+	if props.ArmOverdub && len(u.takes) == 0 {
+		u.armDeadline = time.Now().Add(6 * time.Second)
+		u.status.Set("Starting the clip loop…")
+	}
 	u.syncControls()
 	go u.runCommands()
 	go u.poll()
 	go u.checkpointNotes()
+	u.resumeMIDI()
 	releaseUnsaved := holdUnsavedWork("live", func() bool { return len(u.takes) > 0 || u.recording || len(u.held) > 0 })
 	heldLiveNotes.Store(u.lease, func() bool { return len(u.held) > 0 })
 	return enginewasm.HandleFunc(func() {
@@ -159,7 +182,12 @@ func mountLive(host enginewasm.Context) (enginewasm.Handle, error) {
 			u.nativeMIDICancel()
 		}
 		u.saveTake()
-		for _, e := range append(u.events, u.midiEvents...) {
+		u.clearWebMIDIPorts()
+		if !u.midi.IsUndefined() {
+			u.midi.Call("removeEventListener", "statechange", u.midiWatcher)
+			u.midiWatcher.Release()
+		}
+		for _, e := range u.events {
 			e.Target.Call("removeEventListener", e.Name, e.Callback)
 			e.Callback.Release()
 		}
@@ -229,7 +257,7 @@ func (u *liveUI) releaseMount() {
 	}()
 	for id, encoded := range u.active {
 		i, n := encoded/1024, encoded%1024
-		u.takes[i].Notes[n].End(control.NoteTime{Tick: u.tick()})
+		u.takes[i].Notes[n].End(u.takeReleaseTime(control.NoteTime{Tick: u.tick()}))
 		delete(u.active, id)
 	}
 	u.midiNotes.Reset(u.midiNotes.Mode)
@@ -313,18 +341,20 @@ func (u *liveUI) runCommands() {
 					TakeID string `json:"takeId"`
 				}
 				if json.Unmarshal(data, &retained) == nil && retained.TakeID != "" {
+					u.props.Preview = retained.TakeID
 					location := js.Global().Get("URL").New(js.Global().Get("location").Get("href"))
 					location.Get("searchParams").Call("set", "notePreview", retained.TakeID)
 					js.Global().Get("history").Call("replaceState", nil, "", location.Get("href"))
 				}
 				u.takes = nil
+				u.overdub = nil
 				u.takeID, u.takeRevision = "", ""
 				u.takeSourceRevision = ""
 				u.takeSequence, u.takeDirty, u.finishing = 0, false, false
 				u.active = map[string]int{}
 				u.saveTake()
 				u.syncControls()
-				u.status.Set("Note take retained for review. Commit it to patterns, or discard it.")
+				u.status.Set("Note take retained for review.")
 				workspaceRefreshRequested.Set(workspaceRefreshRequested.Get() + 1)
 			}
 			if err == nil && job.Action == "midi-learn" && !u.closed.Load() {
@@ -427,6 +457,8 @@ func (u *liveUI) poll() {
 			}
 			u.syncMIDIClock(t.MIDIClockEpoch)
 			u.playhead, u.playing, u.sampled = t.Playhead(control.GridMeterMap()), t.Playing, time.Now()
+			u.advanceOverdub()
+			u.armClipOverdub()
 			launch := "Scene: " + t.Scene
 			if t.PendingScene != "" {
 				launch += " · queued: " + t.PendingScene
@@ -477,6 +509,12 @@ func (u *liveUI) syncMIDIClock(epoch uint64) {
 	if epoch <= u.clockEpoch {
 		return
 	}
+	if u.overdub != nil && u.recording {
+		// A normal loop wrap advances the native MIDI epoch. The pass
+		// watches the range and cycle and handles that boundary itself.
+		u.clockEpoch = epoch
+		return
+	}
 	if u.clockEpoch != 0 {
 		u.closeNotes()
 		if u.recording {
@@ -499,7 +537,7 @@ func (u *liveUI) noteInputOnAt(id, track string, note, velocity int, wireID uint
 		u.status.Set("Select a track and press Play before sending notes.")
 		return
 	}
-	if u.recording {
+	if u.recording && u.overdub == nil {
 		selected := u.selected("[data-live-acid]")
 		if u.props.DrumTracks[track] {
 			selected = u.selected("[data-live-drums]")
@@ -526,10 +564,17 @@ func (u *liveUI) noteInputOnAt(id, track string, note, velocity int, wireID uint
 		}
 		u.queue("live", message)
 	}
-	if u.recording {
+	if u.recording && u.overdubWithin() && (u.overdub == nil || u.overdub.track == track) {
 		pattern := u.selected("[data-live-pattern]")
 		if track == u.selected("[data-live-drums]") {
 			pattern = u.selected("[data-live-drumpattern]")
+		}
+		var loop *control.NoteLoop
+		if u.overdub != nil {
+			loop = &u.overdub.loop
+			if pattern == "" {
+				pattern = track
+			}
 		}
 		if pattern == "" {
 			u.status.Set("Choose a pattern on the selected track before recording.")
@@ -548,13 +593,16 @@ func (u *liveUI) noteInputOnAt(id, track string, note, velocity int, wireID uint
 			u.status.Set("512-note limit reached. Finish this take.")
 			return
 		}
-		if i < 0 {
-			i = len(u.takes)
-			u.takes = append(u.takes, control.Recording{Track: track, Pattern: pattern})
-		}
 		timing := control.NoteTime{Tick: u.tick()}
 		if at != nil {
 			timing = *at
+		}
+		if loop != nil && (timing.Tick < loop.Start || timing.Tick >= loop.End) {
+			return
+		}
+		if i < 0 {
+			i = len(u.takes)
+			u.takes = append(u.takes, control.Recording{Track: track, Pattern: pattern, Loop: loop})
 		}
 		n := len(u.takes[i].Notes)
 		u.takes[i].Notes = append(u.takes[i].Notes, control.Note{Tick: timing.Tick, EndTick: timing.Tick, Note: note, Velocity: velocity, NoteID: wireID, Channel: channel, Input: timing.Input})
@@ -599,7 +647,7 @@ func (u *liveUI) noteOffAt(id string, at *control.NoteTime) {
 			if at != nil {
 				timing = *at
 			}
-			note.End(timing)
+			note.End(u.takeReleaseTime(timing))
 		}
 		delete(u.active, id)
 		u.saveTake()
@@ -619,7 +667,30 @@ func (u *liveUI) syncControls() {
 	}
 	u.query("[data-live-control=record]").Set("disabled", u.query("[data-live-control=record]").Call("getAttribute", "data-record-unavailable").String() == "true" || !u.playing || u.recording || len(u.takes) > 0)
 	u.query("[data-live-control=record]").Call("setAttribute", "aria-pressed", strconv.FormatBool(u.recording))
-	u.query("[data-live-control=finish]").Set("disabled", len(u.takes) == 0 || u.finishing || u.checkingTake)
+	if overdub := u.query("[data-live-control=overdub]"); workspacePresent(overdub) {
+		overdub.Set("disabled", !u.armDeadline.IsZero() || !u.overdubReady())
+		overdub.Call("setAttribute", "aria-pressed", strconv.FormatBool(u.recording && u.overdub != nil))
+	}
+	finish := u.query("[data-live-control=finish]")
+	cancel := u.props.OverdubPlacement != "" && (u.recording || !u.armDeadline.IsZero()) && len(u.takes) == 0
+	finish.Set("disabled", !cancel && len(u.takes) == 0 || u.finishing || u.checkingTake)
+	if u.props.OverdubPlacement != "" {
+		state := "ready"
+		switch {
+		case u.props.Preview != "" || u.finishing:
+			state = "review"
+		case u.overdub != nil && u.overdub.started && u.recording:
+			state = "recording"
+		case u.recording || !u.armDeadline.IsZero():
+			state = "waiting"
+		}
+		u.root.Call("setAttribute", "data-pass-state", state)
+		label := "Finish pass"
+		if cancel {
+			label = "Cancel pass"
+		}
+		finish.Set("textContent", label)
+	}
 	buttons := u.root.Call("querySelectorAll", "[data-live-note],[data-live-drum]")
 	for i := 0; i < buttons.Length(); i++ {
 		track, note := u.buttonNote(buttons.Index(i))
@@ -755,35 +826,15 @@ func (u *liveUI) bindControls() {
 			u.status.Set("Finish the retained take before recording another.")
 			return
 		}
-		u.recording = true
-		u.gesturePoints = 0
-		u.pendingShared = nil
-		u.takeID = strings.ReplaceAll(js.Global().Get("crypto").Call("randomUUID").String(), "-", "")
-		u.takeRevision, u.takeSequence = u.props.Revision, 0
-		u.takeSourceRevision = u.sourceRevision
+		u.beginNoteTake()
+		u.overdub = nil
 		u.syncControls()
 		u.status.Set("Recording notes. Finish the take to review it before committing.")
 	})
-	button("finish", func() {
-		if u.finishing || u.checkingTake {
-			return
-		}
-		u.closeNotes()
-		u.recording = false
-		if err := control.ValidateRecordings(u.takes); err != nil {
-			u.status.Set(err.Error())
-			return
-		}
-		data, _ := json.Marshal(u.takes)
-		u.finishing = true
-		u.takeSequence++
-		u.finishing = u.queue("note-preview", map[string]string{"revision": u.takeBaseRevision(), "source_revision": u.takeSourceRevision, "recordings": string(data), "takeId": u.takeID, "sequence": strconv.FormatUint(u.takeSequence, 10)})
-		u.persistTakeStorage()
-		u.syncControls()
-		if u.finishing {
-			u.status.Set("Retaining note take for review…")
-		}
-	})
+	if workspacePresent(u.query("[data-live-control=overdub]")) {
+		button("overdub", u.armOverdub)
+	}
+	button("finish", u.finishNotes)
 	button("midi", u.enableMIDI)
 	button("learn", func() {
 		u.query("[data-live-midi-setup]").Set("open", true)
@@ -799,6 +850,42 @@ func (u *liveUI) bindControls() {
 		u.renderMappings()
 		u.status.Set("Browser MIDI mappings cleared; score mappings are unchanged.")
 	})
+}
+
+func (u *liveUI) finishNotes() {
+	if u.finishing || u.checkingTake {
+		return
+	}
+	u.closeNotes()
+	u.recording = false
+	if u.props.OverdubPlacement != "" && len(u.takes) == 0 {
+		u.armDeadline, u.overdub = time.Time{}, nil
+		u.syncControls()
+		u.status.Set("Pass canceled. The clip loop is still playing.")
+		return
+	}
+	if err := control.ValidateRecordings(u.takes); err != nil {
+		u.status.Set(err.Error())
+		return
+	}
+	data, _ := json.Marshal(u.takes)
+	u.finishing = true
+	u.takeSequence++
+	u.finishing = u.queue("note-preview", map[string]string{"revision": u.takeBaseRevision(), "source_revision": u.takeSourceRevision, "recordings": string(data), "takeId": u.takeID, "sequence": strconv.FormatUint(u.takeSequence, 10)})
+	u.persistTakeStorage()
+	u.syncControls()
+	if u.finishing {
+		u.status.Set("Retaining note take for review…")
+	}
+}
+
+func (u *liveUI) beginNoteTake() {
+	u.recording = true
+	u.gesturePoints = 0
+	u.pendingShared = nil
+	u.takeID = strings.ReplaceAll(js.Global().Get("crypto").Call("randomUUID").String(), "-", "")
+	u.takeRevision, u.takeSequence = u.props.Revision, 0
+	u.takeSourceRevision = u.sourceRevision
 }
 
 func (u *liveUI) storage() js.Value {
@@ -1036,14 +1123,41 @@ func (u *liveUI) syncMIDIState() {
 	u.query("[data-live-midi-state]").Set("textContent", state)
 }
 
+const liveMIDISession = "cicada.live.midi"
+
+func (u *liveUI) resumeMIDI() {
+	defer func() { _ = recover() }()
+	if u.props.Preview == "" && js.Global().Get("sessionStorage").Call("getItem", liveMIDISession).String() == "on" {
+		u.enableMIDI()
+	}
+}
+
+func rememberLiveMIDI(connected bool) {
+	defer func() { _ = recover() }()
+	storage := js.Global().Get("sessionStorage")
+	if connected {
+		storage.Call("setItem", liveMIDISession, "on")
+	} else {
+		storage.Call("removeItem", liveMIDISession)
+	}
+}
+
+func (u *liveUI) midiStatus(message string) {
+	if inline := u.query("[data-live-midi-message]"); workspacePresent(inline) {
+		inline.Set("textContent", message)
+	}
+	u.status.Set(message)
+}
+
 func (u *liveUI) enableMIDI() {
 	u.query("[data-live-midi-setup]").Set("open", true)
 	if u.nativeMIDICancel != nil {
+		rememberLiveMIDI(false)
 		u.nativeMIDICancel()
 		u.releaseMIDIPrefix("midi:native:")
 		u.query("[data-live-control=midi]").Set("textContent", "Disconnecting MIDI…")
 		u.query("[data-live-control=midi]").Set("disabled", true)
-		u.status.Set("Closing MIDI inputs…")
+		u.midiStatus("Closing MIDI inputs…")
 		return
 	}
 	if u.props.NativeMIDI {
@@ -1056,16 +1170,22 @@ func (u *liveUI) enableMIDI() {
 		return
 	}
 	if !u.midi.IsUndefined() {
-		u.status.Set("MIDI is already enabled.")
+		u.bindMIDI()
 		return
 	}
-	u.status.Set("Requesting MIDI input access…")
+	if u.midiRequest {
+		return
+	}
+	u.midiRequest = true
+	u.midiStatus("Requesting MIDI input access…")
 	promise := n.Call("requestMIDIAccess", map[string]any{"sysex": false})
 	go func() {
 		access, err := awaitPromise(u.ctx, promise)
+		u.midiRequest = false
 		if err != nil {
 			if !u.closed.Load() {
-				u.status.Set(err.Error())
+				rememberLiveMIDI(false)
+				u.midiStatus(err.Error())
 			}
 			return
 		}
@@ -1073,19 +1193,28 @@ func (u *liveUI) enableMIDI() {
 			return
 		}
 		u.midi = access
+		rememberLiveMIDI(true)
 		u.midiReady = true
 		u.syncMIDIState()
 		u.bindMIDI()
-		u.on(access, "statechange", func(js.Value) { u.bindMIDI() })
+		u.midiWatcher = js.FuncOf(func(js.Value, []js.Value) any {
+			u.bindMIDI()
+			return nil
+		})
+		access.Call("addEventListener", "statechange", u.midiWatcher)
 	}()
 }
-func (u *liveUI) bindMIDI() {
-	clear(u.midiPickups)
+func (u *liveUI) clearWebMIDIPorts() {
 	for _, e := range u.midiEvents {
 		e.Target.Call("removeEventListener", e.Name, e.Callback)
 		e.Callback.Release()
 	}
 	u.midiEvents = nil
+}
+
+func (u *liveUI) bindMIDI() {
+	clear(u.midiPickups)
+	u.clearWebMIDIPorts()
 	iter := u.midi.Get("inputs").Call("values")
 	ports := map[string]bool{}
 	count := 0
@@ -1119,7 +1248,7 @@ func (u *liveUI) bindMIDI() {
 	}
 	u.webMIDIPorts = ports
 	u.renderMIDIPortDevices()
-	u.status.Set(fmt.Sprintf("MIDI enabled · %d inputs · no system-exclusive access", count))
+	u.midiStatus(fmt.Sprintf("MIDI enabled · %d inputs · no system-exclusive access", count))
 }
 func (u *liveUI) midiMessage(device string, data js.Value) {
 	u.midiMessageAt(device, data, nil)

@@ -112,12 +112,7 @@ func (p Playhead) ClockFresh(elapsed, limit time.Duration) bool {
 }
 
 func (p Playhead) at(elapsed, limit time.Duration) float64 {
-	tick := float64(p.Tick)
-	if p.Playing && p.Age >= 0 {
-		age := min(p.Age, limit)
-		total := age + min(max(0, elapsed), limit-age)
-		tick += musictime.ObservedAdvance(p.Tick, p.Tempo, int64(total), p.NextTempo)
-	}
+	tick := p.unwrappedAt(elapsed, limit)
 	if r := p.Range; r != nil && r.End > r.Start {
 		if r.Loop && tick >= float64(r.End) {
 			tick = float64(r.Start) + math.Mod(tick-float64(r.Start), float64(r.End-r.Start))
@@ -126,6 +121,30 @@ func (p Playhead) at(elapsed, limit time.Duration) float64 {
 		}
 	}
 	return tick
+}
+
+func (p Playhead) unwrappedAt(elapsed, limit time.Duration) float64 {
+	tick := float64(p.Tick)
+	if p.Playing && p.Age >= 0 {
+		age := min(p.Age, limit)
+		total := age + min(max(0, elapsed), limit-age)
+		tick += musictime.ObservedAdvance(p.Tick, p.Tempo, int64(total), p.NextTempo)
+	}
+	return tick
+}
+
+// LoopCycle includes a boundary crossed since the rendered observation.
+// Note capture disarms after one pass even between transport polls.
+func (p Playhead) LoopCycle(elapsed time.Duration) uint64 {
+	r := p.Range
+	if r == nil || !r.Loop || r.End <= r.Start {
+		return 0
+	}
+	tick := p.unwrappedAt(elapsed, 250*time.Millisecond)
+	if tick < float64(r.End) {
+		return r.Cycles
+	}
+	return r.Cycles + uint64((tick-float64(r.Start))/float64(r.End-r.Start))
 }
 
 // NoteTick uses the audio clock's sub-step position and current tempo. Older

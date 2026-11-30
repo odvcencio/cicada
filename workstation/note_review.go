@@ -19,6 +19,9 @@ func (s *studioApp) noteTakeReview(v workspace, csrf, key string, d draft) gosx.
 	if json.Unmarshal([]byte(d.Source), &takes) != nil || control.ValidateRecordings(takes) != nil {
 		return failure(fmt.Errorf("this retained note take could not be read"))
 	}
+	if takes[0].Loop != nil {
+		return overdubReview(v, csrf, key, d, takes[0])
+	}
 	count := 0
 	form := func(nodes ...gosx.Node) gosx.Node {
 		return s.form(v, csrf, "live", "note-commit", append([]gosx.Node{hidden("takeId", key), hidden("source_revision", v.SourceRevision)}, nodes...)...)
@@ -153,7 +156,9 @@ func noteRecordingReview(meterMap seq.MeterMap, take control.Recording, pattern 
 			}
 		}
 		placement := "Target unavailable"
-		if pattern != nil && pattern.Performance != nil {
+		if take.Loop != nil {
+			placement = "New layer"
+		} else if pattern != nil && pattern.Performance != nil {
 			placement = "Played timing"
 		}
 		if steps > 0 {
@@ -179,14 +184,18 @@ func noteRecordingReview(meterMap seq.MeterMap, take control.Recording, pattern 
 		heads = append(heads, gosx.El("th", gosx.Attrs(gosx.Attr("scope", "col")), gosx.Text(text)))
 	}
 	destination := "Target pattern is no longer available."
-	if pattern != nil && pattern.Performance != nil {
+	target := take.Track + " → " + take.Pattern
+	if take.Loop != nil {
+		target = take.Track + " → new layer"
+		destination = "Played timing"
+	} else if pattern != nil && pattern.Performance != nil {
 		destination = "Played timing · " + performanceDuration(pattern.Performance.LengthTicks) + " loop"
 	}
 	if steps > 0 {
 		destination = fmt.Sprintf("%d steps · %s per step", steps, performanceDuration(stepTicks))
 	}
 	table := gosx.El("table",
-		gosx.El("caption", gosx.Text("Captured notes for "+take.Track+" → "+take.Pattern)),
+		gosx.El("caption", gosx.Text("Captured notes for "+target)),
 		gosx.El("thead", gosx.El("tr", gosx.Fragment(heads...))),
 		gosx.El("tbody", gosx.Fragment(rows...)),
 	)
@@ -203,8 +212,8 @@ func noteRecordingReview(meterMap seq.MeterMap, take control.Recording, pattern 
 		inspection = gosx.Fragment(inspection, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(message)))
 	}
 	return gosx.El("article", gosx.Attrs(gosx.Attr("class", "take-recording")),
-		gosx.El("div", gosx.Attrs(gosx.Attr("class", "take-destination")), gosx.El("h4", gosx.Text(take.Track+" → "+take.Pattern)), gosx.El("span", gosx.Text(noteCount(len(notes))+" · "+destination))),
-		notePerformanceTrace(meterMap, notes, take.Track),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "take-destination")), gosx.El("h4", gosx.Text(target)), gosx.El("span", gosx.Text(noteCount(len(notes))+" · "+destination))),
+		notePerformanceTrace(meterMap, notes, take.Track, take.Loop),
 		noteSharedReview(meterMap, take),
 		inspection,
 	)
@@ -256,7 +265,7 @@ func noteSharedReview(meterMap seq.MeterMap, take control.Recording) gosx.Node {
 			gosx.El("table", gosx.El("caption", gosx.Text("Captured shared MIDI controls for "+take.Track)), gosx.El("thead", gosx.El("tr", gosx.Fragment(heads...))), gosx.El("tbody", gosx.Fragment(rows...)))))
 }
 
-func notePerformanceTrace(meterMap seq.MeterMap, notes []control.Note, track string) gosx.Node {
+func notePerformanceTrace(meterMap seq.MeterMap, notes []control.Note, track string, loop *control.NoteLoop) gosx.Node {
 	start, end, low, high := notes[0].Tick, notes[0].EndTick, notes[0].Note, notes[0].Note
 	for _, n := range notes {
 		start = min(start, n.Tick)
@@ -266,15 +275,27 @@ func notePerformanceTrace(meterMap seq.MeterMap, notes []control.Note, track str
 	}
 	originBar, _ := meterMap.BarAt(start)
 	origin := meterMap.BarStart(originBar)
-	bars := meterMap.BarsUntil(end) - originBar
-	span := max(meterMap.BarTicks(originBar), meterMap.BarStart(originBar+bars)-origin)
-	x := func(tick int64) float64 { return 24 + 912*float64(tick-origin)/float64(span) }
+	endBar := meterMap.BarsUntil(end)
+	limit := max(origin+meterMap.BarTicks(originBar), meterMap.BarStart(endBar))
+	timeLabel := "Bar " + strconv.FormatInt(originBar+1, 10) + " onward · "
+	if loop != nil {
+		origin, limit = loop.Start, loop.End
+		originBar, _ = meterMap.BarAt(origin)
+		endBar = meterMap.BarsUntil(limit)
+		timeLabel = ""
+	}
+	span := max(1, limit-origin)
+	x := func(tick int64) float64 { return 36 + 888*float64(tick-origin)/float64(span) }
 	number := func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
 	var marks []gosx.Node
-	spacing := max(int64(1), (bars+7)/8)
-	for bar := int64(0); bar <= bars; bar += spacing {
-		position := number(x(meterMap.BarStart(originBar + bar)))
-		marks = append(marks, gosx.El("line", gosx.Attrs(gosx.Attr("x1", position), gosx.Attr("x2", position), gosx.Attr("y1", "28"), gosx.Attr("y2", "130"))), gosx.El("text", gosx.Attrs(gosx.Attr("x", position), gosx.Attr("y", "22")), gosx.Text(fmt.Sprintf("%d", originBar+bar+1))))
+	spacing := max(int64(1), (endBar-originBar+7)/8)
+	for bar := originBar; bar <= endBar; bar += spacing {
+		tick := meterMap.BarStart(bar)
+		if tick < origin || tick > limit {
+			continue
+		}
+		position := number(x(tick))
+		marks = append(marks, gosx.El("line", gosx.Attrs(gosx.Attr("x1", position), gosx.Attr("x2", position), gosx.Attr("y1", "28"), gosx.Attr("y2", "130"))), gosx.El("text", gosx.Attrs(gosx.Attr("x", position), gosx.Attr("y", "25"), gosx.Attr("text-anchor", "middle")), gosx.Text(fmt.Sprintf("%d", bar+1))))
 	}
 	for _, n := range notes {
 		y := float64(76)
@@ -286,6 +307,6 @@ func notePerformanceTrace(meterMap seq.MeterMap, notes []control.Note, track str
 	graph := gosx.El("svg", gosx.Attrs(gosx.Attr("viewBox", "0 0 960 142"), gosx.Attr("role", "img"), gosx.Attr("aria-label", track+" performance: "+noteCount(len(notes))+", "+performancePitch(low)+" to "+performancePitch(high))), gosx.Fragment(marks...))
 	return gosx.El("figure", gosx.Attrs(gosx.Attr("class", "take-trace")),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "take-trace-scroll"), gosx.Attr("tabindex", "0"), gosx.Attr("role", "region"), gosx.Attr("aria-label", track+" performance timeline")), graph),
-		gosx.El("figcaption", gosx.Text(performancePitch(low)+"–"+performancePitch(high)+" · Bar "+strconv.FormatInt(originBar+1, 10)+" onward · Line length is held time; brightness is velocity.")),
+		gosx.El("figcaption", gosx.Text(performancePitch(low)+"–"+performancePitch(high)+" · "+timeLabel+"Note length shows held time. Brightness shows velocity.")),
 	)
 }

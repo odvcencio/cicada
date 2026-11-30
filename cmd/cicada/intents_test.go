@@ -19,7 +19,7 @@ import (
 func catalogFixture(kind string) string {
 	switch kind {
 	case "addmarker", "addplacement", "copyplacement", "deleteclip", "duplicateclip", "moveclip",
-		"placesamplerprint", "removearrangementtempo", "removemarker", "removeplacement", "resizeclip",
+		"placesamplerprint", "recordoverdub", "removearrangementtempo", "removemarker", "removeplacement", "resizeclip",
 		"setarrangementtempo", "setmarker", "splitclip", "updateplacement", "varyplacement":
 		return "arrange.cicada"
 	case "convertsongtoarrange":

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strconv"
 	"strings"
@@ -184,7 +185,9 @@ func (s *studioApp) previewNotes(ctx *action.Context) error {
 		s.draftMu.Unlock()
 	}
 	session.Current(ctx.Request).Set("note-preview", key)
-	s.checkNoteDraft(ctx, key, ctx.FormData["revision"], ctx.FormData["source_revision"], takes)
+	if takes[0].Loop == nil {
+		s.checkNoteDraft(ctx, key, ctx.FormData["revision"], ctx.FormData["source_revision"], takes)
+	}
 	ctx.FormData = nil
 	if action.WantsJSON(ctx.Request) {
 		return ctx.Success("Take retained for review.", map[string]string{"takeId": key})
@@ -209,6 +212,13 @@ func (s *studioApp) commitNotes(ctx *action.Context) error {
 		delete(s.drafts, key)
 		s.draftMu.Unlock()
 		store.Delete("note-preview")
+		if from, ok := shellOrigin(ctx.Request); ok && from.Query().Get("clipPass") != "" {
+			q := from.Query()
+			q.Del("notePreview")
+			q.Del("armPass")
+			ctx.RedirectWithMessage("/studio?"+q.Encode(), "Pass discarded.")
+			return nil
+		}
 		ctx.RedirectBackWithMessage("/?panel=live", "Note take discarded.")
 		return nil
 	}
@@ -220,24 +230,36 @@ func (s *studioApp) commitNotes(ctx *action.Context) error {
 	if err := json.Unmarshal([]byte(d.Source), &takes); err != nil {
 		return err
 	}
-	if ctx.FormData["intent"] == "check" {
+	intent := ctx.FormData["intent"]
+	if (intent == "overdub") != (len(takes) == 1 && takes[0].Loop != nil) {
+		return action.Validation("Choose the commit action for this type of take.", nil, nil)
+	}
+	if intent == "check" {
 		s.checkNoteDraft(ctx, key, ctx.FormData["revision"], ctx.FormData["source_revision"], takes)
 		ctx.RedirectBackWithMessage("/?panel=live", "Pattern check updated. Your performance is unchanged.")
 		return nil
 	}
 	revision, sourceRevision := d.Revision, d.SourceRevision
-	if ctx.FormData["intent"] == "rebase" || ctx.FormData["intent"] == "played" {
+	if intent == "rebase" || intent == "played" {
 		revision = ctx.FormData["revision"]
 		sourceRevision = ctx.FormData["source_revision"]
 	}
 	timing := "grid"
-	if ctx.FormData["intent"] == "played" {
+	if intent == "played" {
 		timing = "played"
 	}
-	if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/record", map[string]any{"revision": revision, "source_revision": sourceRevision, "timing": timing, "recordings": takes}, nil); err != nil {
+	message := "Recorded notes committed. Undo restores the previous patterns."
+	var name string
+	if intent == "overdub" {
+		var err error
+		name, err = s.keepOverdub(ctx, d, takes[0])
+		if err != nil {
+			return err
+		}
+		message = "Overdub kept on " + name + ". Undo removes the layer."
+	} else if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/record", map[string]any{"revision": revision, "source_revision": sourceRevision, "timing": timing, "recordings": takes}, nil); err != nil {
 		return domainActionError(err)
 	}
-	message := "Recorded notes committed. Undo restores the previous patterns."
 	if s.notes != nil && d.SavedNoteID != "" {
 		if err := s.notes.archive(d.Owner, d.SavedNoteID, "applied"); err != nil {
 			message = "Notes committed. The recovery copy could not be marked as applied; inspect your patterns before applying it again."
@@ -248,6 +270,11 @@ func (s *studioApp) commitNotes(ctx *action.Context) error {
 	s.draftMu.Unlock()
 	store.Delete("note-preview")
 	ctx.FormData = nil
+	if name != "" {
+		q := url.Values{"panel": {"patterns"}, "dock": {"clip"}, "pattern": {name}, "placement": {name}, "track": {name}, "region": {"detail"}}
+		ctx.RedirectWithMessage(shellRedirect(ctx.Request, "/?"+q.Encode()), message)
+		return nil
+	}
 	ctx.RedirectBackWithMessage("/?panel=live", message)
 	return nil
 }
@@ -265,6 +292,10 @@ func notePreviewKey(r *http.Request) string {
 }
 
 func (s *studioApp) live(ctx *server.Context, v workspace, csrf string) gosx.Node {
+	return s.renderLive(ctx, v, csrf, nil)
+}
+
+func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, place *project.Placement) gosx.Node {
 	if v.Project == nil {
 		return failure(fmt.Errorf("save a valid score before live performance"))
 	}
@@ -360,7 +391,7 @@ func (s *studioApp) live(ctx *server.Context, v workspace, csrf string) gosx.Nod
 	}
 	_, meterOff := meterNotice(v.Project.Meter)
 	button := func(id, label string) gosx.Node {
-		return gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("disabled", id == "record" || id == "finish"), gosx.Attr("data-record-unavailable", id == "record" && meterOff), gosx.Attr("data-live-control", id)), gosx.Text(label))
+		return gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("disabled", id == "record" || id == "overdub" || id == "finish"), gosx.Attr("data-record-unavailable", (id == "record" || id == "overdub") && meterOff), gosx.Attr("data-live-control", id)), gosx.Text(label))
 	}
 	patternsFor := func(tracks []string) gosx.Node {
 		var choices []gosx.Node
@@ -390,7 +421,11 @@ func (s *studioApp) live(ctx *server.Context, v workspace, csrf string) gosx.Nod
 		}
 		return gosx.El("div", attrs, gosx.El("span", gosx.Text(label+" play")), selectTarget(trackHook, trackLabel, options(tracks)), gosx.El("span", gosx.Text("into")), selectTarget(patternHook, patternLabel, patternsFor(tracks)))
 	}
-	controls := gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions live-targets")), group("Keys", pitched, "data-live-acid", "data-live-pattern", "Keys play: pitched track", "Keys play into: pitched pattern"), group("Pads", drums, "data-live-drums", "data-live-drumpattern", "Pads play: drum track", "Pads play into: drum pattern"), button("record", "Record notes"), button("finish", "Finish note take"), button("panic", "Release notes"), button("midi", "Enable MIDI"))
+	overdubLabel, finishLabel := "Record into loop", "Finish note take"
+	if place != nil {
+		overdubLabel, finishLabel = "Record another pass", "Finish pass"
+	}
+	controls := gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions live-targets")), group("Keys", pitched, "data-live-acid", "data-live-pattern", "Keys play: pitched track", "Keys play into: pitched pattern"), group("Pads", drums, "data-live-drums", "data-live-drumpattern", "Pads play: drum track", "Pads play into: drum pattern"), button("overdub", overdubLabel), button("record", "Record notes"), button("finish", finishLabel), button("panic", "Release notes"), button("midi", "Enable MIDI"))
 	var quantize []gosx.Node
 	for _, q := range []struct{ value, label string }{{"-1", "Score default"}, {"1", "Next beat"}, {"2", "Next bar"}, {"5", "1 bar"}, {"6", "2 bars"}, {"8", "4 bars"}} {
 		quantize = append(quantize, gosx.El("option", gosx.Attrs(gosx.Attr("value", q.value), gosx.Attr("selected", q.value == "-1")), gosx.Text(q.label)))
@@ -425,10 +460,19 @@ func (s *studioApp) live(ctx *server.Context, v workspace, csrf string) gosx.Nod
 		macros = gosx.El("section", gosx.El("h3", gosx.Text("Macros")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), gosx.Fragment(macroControls...)))
 	}
 	previewKey := notePreviewKey(ctx.Request)
-	if d, ok := s.draft(previewKey, workspaceOwner(ctx.Request)); ok && d.Kind == "notes" {
+	d, hasReview := s.draft(previewKey, workspaceOwner(ctx.Request))
+	hasReview = hasReview && d.Kind == "notes"
+	if hasReview {
 		preview = s.noteTakeReview(v, csrf, previewKey, d)
+	} else {
+		previewKey = ""
 	}
-	props, _ := json.Marshal(map[string]any{"csrf": csrf, "revision": v.Revision, "bpm": float64(v.Project.TempoMilli) / 1000, "trackPatterns": trackPatterns, "libraryPatterns": libraryPatterns, "expressionTracks": expressionTracks, "nativeMIDI": runtime.GOOS == "darwin", "preview": previewKey, "persistentNotes": s.notes != nil, "portableMIDI": v.Project.MIDI, "drumTracks": drumTracks})
+	propsFields := map[string]any{"csrf": csrf, "revision": v.Revision, "bpm": float64(v.Project.TempoMilli) / 1000, "trackPatterns": trackPatterns, "libraryPatterns": libraryPatterns, "expressionTracks": expressionTracks, "nativeMIDI": runtime.GOOS == "darwin", "preview": previewKey, "persistentNotes": s.notes != nil, "portableMIDI": v.Project.MIDI, "drumTracks": drumTracks}
+	if place != nil {
+		propsFields["overdubTrack"], propsFields["overdubPlacement"] = place.Track, place.ID
+		propsFields["armOverdub"] = consumeClipArm(ctx.Request) && !hasReview
+	}
+	props, _ := json.Marshal(propsFields)
 	// SSR controls are the engine's owned subtree. GoSX can preserve that
 	// subtree when props are unchanged without retaining detached listeners.
 	destination := func(hook string, tracks []string) gosx.Node {
@@ -441,8 +485,19 @@ func (s *studioApp) live(ctx *server.Context, v workspace, csrf string) gosx.Nod
 	header := gosx.El("div", gosx.Attrs(gosx.Attr("class", "live-input-heading")), gosx.Text("Live input · "), destination("data-live-destination-pitched", pitched), gosx.Text(" · "), destination("data-live-destination-drums", drums), gosx.Text(" · "), gosx.El("span", gosx.Attrs(gosx.Attr("data-live-midi-state", "")), gosx.Text("MIDI off")))
 	midiSetup := gosx.El("details", gosx.Attrs(gosx.Attr("data-live-midi-setup", "")), gosx.El("summary", gosx.Text("MIDI setup")), midi, midiPorts, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Declare a logical MIDI port in the score and bind a device on this machine to save learned mappings with the score. Without a MIDI block, learned mappings stay in this browser. Edit score mappings in Code.")), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Bend, pressure and timbre follow individual held notes on authored synths, and acid follows bend. The piano and the modeled keyboards play notes without gestures. Auto keeps ordinary keyboard bend ranges and follows MPE setup messages; choose a zone when your controller does not send setup. Sustain holds notes until pedal release.")))
 	reason, _ := meterNotice(v.Project.Meter)
-	content := gosx.Fragment(macros, header, controls, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(reason)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "live-keyboard")), gosx.Fragment(keys...)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "live-drums")), gosx.Fragment(pads...)), midiSetup, gosx.El("p", gosx.Attrs(gosx.Attr("data-live-status", ""), gosx.Attr("role", "status")), gosx.Text("Live input requires a browser with WebAssembly enabled. Launch forms remain available.")), gosx.El("ul", gosx.Attrs(gosx.Attr("data-live-mappings", ""))))
+	var midiMessage gosx.Node = gosx.Fragment()
+	if place != nil {
+		midiMessage = gosx.El("span", gosx.Attrs(gosx.BoolAttr("data-live-midi-message"), gosx.Attr("role", "status"), gosx.Attr("class", "muted")))
+	}
+	content := gosx.Fragment(macros, header, controls, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(reason)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "live-keyboard")), gosx.Fragment(keys...)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "live-drums")), gosx.Fragment(pads...)), midiSetup, gosx.El("p", gosx.Attrs(gosx.Attr("data-live-status", ""), gosx.Attr("role", "status")), gosx.Text("Live input requires a browser with WebAssembly enabled. Launch forms remain available.")), midiMessage, gosx.El("ul", gosx.Attrs(gosx.Attr("data-live-mappings", ""))))
 	surface := meterEngine(ctx, engine.Config{Name: "CicadaLive", Kind: engine.KindSurface, MountID: "cicada-live", Runtime: engine.RuntimeGoWASM, Props: props, Capabilities: []engine.Capability{engine.CapFetch, engine.CapKeyboard, engine.CapPointer, engine.CapStorage}, RequiredCapabilities: []engine.Capability{engine.CapWASM, engine.CapFetch}}, content)
+	if place != nil {
+		meter := v.Project.MeterMap()
+		caption := fmt.Sprintf("%s · %s to %s", place.Track, performancePosition(meter, place.AtTick), performancePosition(meter, place.AtTick+place.LengthTicks))
+		exit := gosx.El("a", gosx.Attrs(gosx.Attr("href", clipPassExit(ctx.Request.URL.Query())), gosx.Attr("class", "button-link clip-pass-exit")), gosx.Text("Back to clip"))
+		return gosx.El("div", gosx.Attrs(gosx.BoolAttr("data-clip-pass"), gosx.Attr("data-pass-review", hasReview)),
+			ui.Panel(ui.PanelProps{ID: "live", Title: "Record over clip", Description: caption}, surface, preview, exit))
+	}
 	return ui.Panel(ui.PanelProps{ID: "live", Title: "Live performance", Description: "Keyboard and MIDI play the piano, modeled keyboards, authored instruments, acid, and drums. Retain a take, then keep played timing or snap starts to a step pattern."}, s.liveLaunch(v, csrf), surface,
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.BoolAttr("data-live-destination-hint")), gosx.Text("Choose a pattern on this track or an unused compatible pattern from the library. Keeping a take replaces that pattern; unused patterns stay in the library until you arrange or assign them.")),
 		s.patternCreationForTracks(ctx, v, csrf, "", recordingTracks, true, ""), preview, s.noteRecovery(v, csrf, workspaceOwner(ctx.Request), previewKey, ctx.Request.URL.Query().Get("noteHistory") == "on"))

@@ -142,6 +142,12 @@ func (s *studio) editPattern(w http.ResponseWriter, r *http.Request) {
 		intent = in
 	case "duplicate":
 		intent = &edits.DuplicatePattern{Entity: entity, Name: edit.NewName, Track: edit.Track}
+	case "delete":
+		if edit.Revision == "" || edit.SourceRevision == "" {
+			studioJSON(w, http.StatusConflict, map[string]string{"error": "refresh the score before deleting a pattern"})
+			return
+		}
+		intent = &edits.DeletePattern{Pattern: edit.Pattern, Cascade: edit.Cascade, Reseed: edit.Reseed}
 	case "range":
 		in := &edits.SetRange{Entity: entity, Lane: edit.Lane, First: -1, Shared: "pattern"}
 		if edit.Range != nil {
@@ -182,10 +188,10 @@ func (s *studio) editPattern(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	env.Intents = []edits.Intent{intent}
-	if edit.Action != "notes" {
+	if edit.Action != "notes" && edit.Action != "delete" {
 		edit.Label = studioEditLabel(edit)
 	}
-	// A note batch is labeled by its intent, which counts the notes it changed.
+	// These intents count the notes or pattern references they changed.
 	s.applyIntents(w, edit, env, edits.ParamWriterAuto, nil)
 }
 

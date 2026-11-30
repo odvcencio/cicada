@@ -84,6 +84,9 @@
 .shell #detail-panel-clip .step-inspector { margin:0; padding:4px 6px; overflow-x:auto; }
 .shell #detail-panel-clip .step-inspector .action-form { flex-wrap:nowrap; gap:6px; width:max-content; }
 .shell #detail-panel-clip .step-inspector > .pattern-management { display:inline-block; vertical-align:middle; margin:0; padding:0; border:0; }
+.editor-fields .pattern-delete .action-form { display:grid; justify-items:start; gap:8px; padding:6px 0; }
+.pattern-delete label { display:flex; gap:8px; align-items:center; text-align:start; }
+.pattern-delete input[type=checkbox] { min-height:18px; height:18px; width:18px; flex:none; margin:0; }
 .shell #detail-panel-clip .step-inspector .field { width:auto; min-width:70px; max-width:140px; margin:0; }
 .shell #detail-panel-clip .step-inspector h3 { display:inline; margin-right:6px; }
 .shell #detail-panel-clip .clip-toolbar .machine-open { white-space:nowrap; }
@@ -159,10 +162,41 @@
   position:fixed; z-index:100; pointer-events:none; box-sizing:border-box; border:1px solid var(--amber);
   border-radius:3px; background:color-mix(in srgb,var(--amber) 32%,transparent);
 }
+.clip-overdub-form { flex:none; margin:0; }
+.clip-overdub-form button { border-color:var(--coral); white-space:nowrap; }
+[data-clip-pass] #live { margin:0 0 8px; padding:8px; border-color:var(--border); }
+[data-clip-pass] .panel-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; margin-bottom:4px; }
+[data-clip-pass] .panel-heading h2 { font-size:14px; }
+[data-clip-pass] .panel-heading p { margin:0; color:var(--muted); font:12px var(--mono); }
+[data-clip-pass] :is(.live-input-heading,.live-target-group,.live-drums,[data-live-midi-setup],[data-live-mappings],#cicada-live > section,[data-live-control=record],[data-live-control=panic]) { display:none; }
+[data-clip-pass] #cicada-live { display:flex; flex-direction:column; gap:6px; }
+[data-clip-pass] [data-live-status] { order:-1; margin:0; font-size:13px; }
+[data-live-midi-message]:empty, [data-clip-pass] .muted:empty { display:none; }
+[data-pass-state=waiting] [data-live-status] { color:var(--amber); }
+[data-pass-state=recording] [data-live-status] { color:var(--coral); }
+[data-clip-pass] .live-targets { margin:0; }
+[data-clip-pass] [data-live-control]:disabled { display:none; }
+[data-clip-pass]:has(:is([data-pass-state=waiting],[data-pass-state=recording])) .clip-pass-exit { display:none; }
+[data-clip-pass] .live-keyboard { display:grid; grid-template-columns:repeat(13,minmax(0,1fr)); gap:3px; margin:0; }
+[data-clip-pass] .live-keyboard button { width:100%; min-width:0; min-height:48px; padding:2px; font-size:12px; }
+[data-clip-pass] .live-keyboard button small { display:block; }
+[data-clip-pass] .clip-pass-exit { margin-top:4px; }
+[data-clip-pass][data-pass-review=true] #cicada-live { display:none; }
+[data-clip-pass] .note-preview { margin:4px 0; }
+[data-clip-pass] .note-preview > .action-form { margin:4px 0; }
+@media (min-width:800px) {
+  .shell .gsx-dock:has(#detail-panel-clip:not([hidden]) [data-clip-pass]) {
+    --studio-center-min:120px;
+    --studio-dock-min:min(58dvh,420px);
+  }
+}
 @media (max-width:799px) {
   .shell #detail-tabs:has(#detail-tab-clip[aria-current="page"]) { grid-template-columns:minmax(0,1fr); }
   .shell #detail-tabs:has(#detail-tab-clip[aria-current="page"]) .shell-dock-selection { display:none; }
   .shell #detail-panel-clip .piano-roll.clip-pitched-roll { --roll-row:19px; max-height:clamp(160px,44dvh,420px); }
+  [data-clip-pass] .live-keyboard { grid-template-columns:repeat(7,minmax(0,1fr)); }
+  .clip-overdub-form button, [data-clip-pass] .live-targets button, [data-clip-pass] .note-preview button { min-height:44px; }
+  #detail-panel-clip [data-clip-pass] + #patterns .clip-toolbar { display:none; }
 }
 .shell[data-roll-expanded] #studio-detail { position:fixed; z-index:25; inset:5vh 3vw; height:auto; background:var(--bg); border:1px solid var(--border); box-shadow:0 0 0 200vmax #0008; }
 .shell[data-roll-expanded] #detail-panel-clip .piano-roll.clip-pitched-roll { --roll-row:clamp(17px,calc((75dvh - 152px) / var(--roll-rows)),28px); max-height:calc(78dvh - 100px); }
