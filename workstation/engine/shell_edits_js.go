@@ -480,6 +480,7 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 		// The response names the selection; the address keeps its fragment.
 		js.Global().Get("history").Call("replaceState", js.Global().Get("history").Get("state"), "", location.RequestURI()+js.Global().Get("location").Get("hash").String())
 	}
+	syncShellLocation(u.root, shellCurrentURL())
 	workspaceUpdated.run()
 	document.Call("dispatchEvent", js.Global().Get("Event").New("cicada:workspace-updated"))
 	u.reloadIfNeeded()

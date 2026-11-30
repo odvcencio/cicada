@@ -489,11 +489,6 @@ func (u *workspaceUI) submit(event js.Value) {
 			u.status.Set("Studio is updating. Check the tempo step and submit again.")
 			return
 		}
-		if transport {
-			// GoSX's managed form sends it at once, without a stale-region hold.
-			// A second press while its request is pending is not sent.
-			return
-		}
 		if u.edits > 0 && workspaceActionPath(workspaceAttr(form, "action")) == "/__actions/arrange" {
 			workspaceStop(event)
 			u.statusGeneration++
@@ -534,7 +529,7 @@ func (u *workspaceUI) submit(event js.Value) {
 			u.refreshThenSubmit(region, form, submitter)
 			return
 		}
-		if !shellCaptures(form, submitter) {
+		if !transport && !shellCaptures(form, submitter) {
 			return
 		}
 	}
@@ -1482,7 +1477,14 @@ func (u *workspaceUI) runTransport(command workspaceTransport) {
 		return
 	}
 	u.transportError.Set("")
-	if location != workspaceLocation() {
+	if u.shell {
+		// Transport changes no score, so the shell must never replace regions
+		// that hold open Arrange panels or unsaved drafts. Notify live readers.
+		if !u.closed.Load() {
+			workspaceUpdated.run()
+			js.Global().Get("document").Call("dispatchEvent", js.Global().Get("Event").New("cicada:workspace-updated"))
+		}
+	} else if location != workspaceLocation() {
 		u.queue(workspaceJob{method: methodGet, current: true, form: js.Undefined()})
 	} else if !u.busy.Load() && len(u.jobs) == 0 && !u.closed.Load() && projection.Revision == u.revision.Get() && projection.SourceRevision == u.sourceRevision {
 		_ = u.apply(projection, job)
