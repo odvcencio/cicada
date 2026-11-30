@@ -356,26 +356,41 @@ func (s *studio) applyCreateStarter(w http.ResponseWriter, r *http.Request) {
 		studioJSON(w, http.StatusBadRequest, map[string]any{"error": "missing revision"})
 		return
 	}
-	starter, ok := findCreateStarter(req.ID)
+	s.execCreateStarter(w, req.Revision, req.ID, req.DryRun, nil)
+}
+
+func mergeCreateResponse(res *edits.Result, fields, extra map[string]any) {
+	resp := make(map[string]any, len(res.Response)+len(fields)+len(extra))
+	for k, v := range res.Response {
+		resp[k] = v
+	}
+	for k, v := range fields {
+		resp[k] = v
+	}
+	for k, v := range extra {
+		resp[k] = v
+	}
+	res.Response = resp
+}
+
+func (s *studio) execCreateStarter(w http.ResponseWriter, revision, id string, dryRun bool, extra map[string]any) {
+	starter, ok := findCreateStarter(id)
 	if !ok {
-		studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": fmt.Sprintf("unknown starter %q", req.ID)})
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": fmt.Sprintf("unknown starter %q", id)})
 		return
 	}
 	env := edits.Envelope{
 		Version:  edits.EnvelopeVersion,
-		Revision: req.Revision,
-		DryRun:   req.DryRun,
+		Revision: revision,
+		DryRun:   dryRun,
 		Intents:  []edits.Intent{&edits.ReplaceText{Source: starter.Source}},
 	}
-	edit := studioEdit{Revision: req.Revision, Label: "Load vibe: " + starter.Title}
+	edit := studioEdit{Revision: revision, Label: "Load vibe: " + starter.Title}
 	s.applyPreparedIntents(w, edit, env, edits.ParamWriterAuto, nil, func(res *edits.Result) error {
-		resp := map[string]any{}
-		for k, v := range res.Response {
-			resp[k] = v
-		}
-		resp["starter"] = starter.createStarterMeta
-		resp["summary"] = "Loaded starter: " + starter.Title
-		res.Response = resp
+		mergeCreateResponse(res, map[string]any{
+			"starter": starter.createStarterMeta,
+			"summary": "Loaded starter: " + starter.Title,
+		}, extra)
 		return nil
 	}, nil)
 }
@@ -395,7 +410,11 @@ func (s *studio) shapeTrackSound(w http.ResponseWriter, r *http.Request) {
 		studioJSON(w, http.StatusBadRequest, map[string]any{"error": "missing revision"})
 		return
 	}
-	if strings.TrimSpace(req.Track) == "" {
+	s.execCreateShape(w, req.Revision, req.Track, req.Direction, req.Strength, req.DryRun, nil)
+}
+
+func (s *studio) execCreateShape(w http.ResponseWriter, revision, track, direction, strength string, dryRun bool, extra map[string]any) {
+	if strings.TrimSpace(track) == "" {
 		studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "choose a track to shape"})
 		return
 	}
@@ -409,7 +428,7 @@ func (s *studio) shapeTrackSound(w http.ResponseWriter, r *http.Request) {
 		if score == nil || hasDiagnosticErrors(ds) {
 			return edits.Envelope{}, fmt.Errorf("score must validate before shaping a track")
 		}
-		planned, err := controls.PlanTrackShape(score, req.Track, req.Direction, req.Strength)
+		planned, err := controls.PlanTrackShape(score, track, direction, strength)
 		if err != nil {
 			return edits.Envelope{}, err
 		}
@@ -427,25 +446,22 @@ func (s *studio) shapeTrackSound(w http.ResponseWriter, r *http.Request) {
 		}
 		return edits.Envelope{
 			Version:  edits.EnvelopeVersion,
-			Revision: req.Revision,
-			DryRun:   req.DryRun,
+			Revision: revision,
+			DryRun:   dryRun,
 			Intents:  intents,
 		}, nil
 	}
 
 	edit := studioEdit{
-		Revision: req.Revision,
-		Label:    fmt.Sprintf("Shape %s (%s)", req.Track, strings.TrimSpace(req.Direction)),
+		Revision: revision,
+		Label:    fmt.Sprintf("Shape %s (%s)", track, strings.TrimSpace(direction)),
 	}
-	env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: req.Revision, DryRun: req.DryRun}
+	env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: revision, DryRun: dryRun}
 	s.applyPreparedIntents(w, edit, env, edits.ParamWriterAuto, prepare, func(res *edits.Result) error {
-		resp := map[string]any{}
-		for k, v := range res.Response {
-			resp[k] = v
-		}
-		resp["shape"] = plan
-		resp["summary"] = plan.Summary
-		res.Response = resp
+		mergeCreateResponse(res, map[string]any{
+			"shape":   plan,
+			"summary": plan.Summary,
+		}, extra)
 		return nil
 	}, nil)
 }
@@ -471,8 +487,11 @@ func (s *studio) buildCreateProgression(w http.ResponseWriter, r *http.Request) 
 	if sourceRev == "" {
 		sourceRev = strings.TrimSpace(r.Header.Get("X-Cicada-Source-Revision"))
 	}
+	s.execCreateProgression(w, req.Revision, sourceRev, req.Pattern, req.Key, req.Preset, req.Octave, req.DryRun, nil)
+}
 
-	presetName := strings.ToLower(strings.TrimSpace(req.Preset))
+func (s *studio) execCreateProgression(w http.ResponseWriter, revision, sourceRev, pattern, key, preset string, octaveReq int, dryRun bool, extra map[string]any) {
+	presetName := strings.ToLower(strings.TrimSpace(preset))
 	if presetName == "" {
 		presetName = "dreamy"
 	}
@@ -486,7 +505,7 @@ func (s *studio) buildCreateProgression(w http.ResponseWriter, r *http.Request) 
 		if score == nil || hasDiagnosticErrors(ds) {
 			return edits.Envelope{}, fmt.Errorf("score must validate before building a progression")
 		}
-		target := findNotesPattern(score, req.Pattern)
+		target := findNotesPattern(score, pattern)
 		if target == nil {
 			return edits.Envelope{}, fmt.Errorf("choose a notes pattern for the progression")
 		}
@@ -494,11 +513,11 @@ func (s *studio) buildCreateProgression(w http.ResponseWriter, r *http.Request) 
 			return edits.Envelope{}, fmt.Errorf("pattern %q needs at least 4 steps", target.Name)
 		}
 
-		rootName, scaleName, err := resolveProgressionKey(score, req.Key)
+		rootName, scaleName, err := resolveProgressionKey(score, key)
 		if err != nil {
 			return edits.Envelope{}, err
 		}
-		octave := req.Octave
+		octave := octaveReq
 		if octave == 0 {
 			octave = inferPatternOctave(score, target.Name)
 		}
@@ -530,30 +549,25 @@ func (s *studio) buildCreateProgression(w http.ResponseWriter, r *http.Request) 
 		summary = fmt.Sprintf("Set %s on %s (%s %s: %s)", target.Name, rootName, scaleName, presetName, label)
 		return edits.Envelope{
 			Version:  edits.EnvelopeVersion,
-			Revision: req.Revision,
-			DryRun:   req.DryRun,
+			Revision: revision,
+			DryRun:   dryRun,
 			Intents:  intents,
 		}, nil
 	}
 
 	edit := studioEdit{
-		Revision:       req.Revision,
+		Revision:       revision,
 		SourceRevision: sourceRev,
 		Label:          "Build chord progression (" + presetName + ")",
 	}
 	env := edits.Envelope{
 		Version:  edits.EnvelopeVersion,
-		Revision: req.Revision,
-		DryRun:   req.DryRun,
+		Revision: revision,
+		DryRun:   dryRun,
 		Intents:  []edits.Intent{&edits.SetChord{}},
 	}
 	s.applyPreparedIntents(w, edit, env, edits.ParamWriterAuto, prepare, func(res *edits.Result) error {
-		resp := map[string]any{}
-		for k, v := range res.Response {
-			resp[k] = v
-		}
-		resp["summary"] = summary
-		res.Response = resp
+		mergeCreateResponse(res, map[string]any{"summary": summary}, extra)
 		return nil
 	}, nil)
 }
@@ -571,6 +585,10 @@ func (s *studio) polishMix(w http.ResponseWriter, r *http.Request) {
 		studioJSON(w, http.StatusBadRequest, map[string]any{"error": "missing revision"})
 		return
 	}
+	s.execCreatePolish(w, req.Revision, req.DryRun, req.ConfirmUpgrade, nil)
+}
+
+func (s *studio) execCreatePolish(w http.ResponseWriter, revision string, dryRun, confirmUpgrade bool, extra map[string]any) {
 	if studioRecoveryConflictErr := studioRecoveryConflict(s.path); studioRecoveryConflictErr != nil {
 		studioJSON(w, http.StatusConflict, map[string]any{"error": studioRecoveryConflictErr.Error()})
 		return
@@ -588,7 +606,7 @@ func (s *studio) polishMix(w http.ResponseWriter, r *http.Request) {
 		studioJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	if studioRevision(current) != req.Revision {
+	if studioRevision(current) != revision {
 		playingRev := studioRevision(s.lastGoodSource)
 		s.mu.Unlock()
 		studioJSON(w, http.StatusConflict, map[string]any{
@@ -616,40 +634,276 @@ func (s *studio) polishMix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	intents, findings, summary, err := planMixPolish(s.path, score, req.ConfirmUpgrade)
+	intents, findings, summary, err := planMixPolish(s.path, score, confirmUpgrade)
 	if err != nil {
 		studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
 		return
 	}
 	if len(intents) == 0 {
-		studioJSON(w, http.StatusOK, map[string]any{
+		resp := map[string]any{
 			"ok":              true,
 			"written":         false,
 			"alreadyBalanced": true,
-			"revision":        req.Revision,
+			"revision":        revision,
 			"findings":        findings,
 			"summary":         summary,
+		}
+		for k, v := range extra {
+			resp[k] = v
+		}
+		studioJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	edit := studioEdit{Revision: revision, Label: "Fix my mix"}
+	env := edits.Envelope{
+		Version:  edits.EnvelopeVersion,
+		Revision: revision,
+		DryRun:   dryRun,
+		Intents:  intents,
+	}
+	s.applyPreparedIntents(w, edit, env, edits.ParamWriterMixer, nil, func(res *edits.Result) error {
+		mergeCreateResponse(res, map[string]any{
+			"findings": findings,
+			"summary":  summary,
+		}, extra)
+		return nil
+	}, nil)
+}
+
+const createPromptHelp = `Try: "make bass brighter", "dreamy chords", "load lo-fi vibe", or "fix my mix".`
+
+func (s *studio) runCreatePrompt(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Revision       string `json:"revision"`
+		SourceRevision string `json:"source_revision"`
+		Prompt         string `json:"prompt"`
+		Track          string `json:"track"`
+		Pattern        string `json:"pattern"`
+		DryRun         bool   `json:"dryRun"`
+		ConfirmUpgrade bool   `json:"confirmUpgrade"`
+	}
+	if !decodeCreateJSON(w, r, &req) {
+		return
+	}
+	if req.Revision == "" {
+		studioJSON(w, http.StatusBadRequest, map[string]any{"error": "missing revision"})
+		return
+	}
+	trimmed := strings.TrimSpace(req.Prompt)
+	if trimmed == "" {
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "Enter a prompt. " + createPromptHelp})
+		return
+	}
+	sourceRev := strings.TrimSpace(req.SourceRevision)
+	if sourceRev == "" {
+		sourceRev = strings.TrimSpace(r.Header.Get("X-Cicada-Source-Revision"))
+	}
+	lower := strings.ToLower(trimmed)
+
+	// 1. Mix polish keywords.
+	for _, kw := range []string{"fix my mix", "fix mix", "polish", "master", "balance", "limiter", "clean up", "headroom"} {
+		if strings.Contains(lower, kw) {
+			s.execCreatePolish(w, req.Revision, req.DryRun, req.ConfirmUpgrade, map[string]any{"action": "polish"})
+			return
+		}
+	}
+
+	// 2. Explicit chord / progression request.
+	if hasAnyPromptKeyword(lower, "chord", "progression", "voicing") {
+		preset := promptProgressionPreset(lower)
+		if preset == "" {
+			preset = "dreamy"
+		}
+		s.execCreateProgression(w, req.Revision, sourceRev, req.Pattern, "", preset, 0, req.DryRun, map[string]any{"action": "progression", "preset": preset})
+		return
+	}
+
+	// 3. Starter / vibe request.
+	if starterID := matchPromptStarter(lower); starterID != "" {
+		s.execCreateStarter(w, req.Revision, starterID, req.DryRun, map[string]any{"action": "starter"})
+		return
+	}
+
+	// 4. Bare progression preset keyword.
+	if preset := promptProgressionPreset(lower); preset != "" {
+		s.execCreateProgression(w, req.Revision, sourceRev, req.Pattern, "", preset, 0, req.DryRun, map[string]any{"action": "progression", "preset": preset})
+		return
+	}
+
+	// 5. Sound shaping request.
+	if dir, ok := promptShapeDirection(lower); ok {
+		strength := promptShapeStrength(lower)
+		targetTrack, err := s.resolvePromptTrack(lower, req.Track)
+		if err != nil {
+			studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
+			return
+		}
+		s.execCreateShape(w, req.Revision, targetTrack, dir, strength, req.DryRun, map[string]any{
+			"action":    "shape",
+			"track":     targetTrack,
+			"direction": dir,
 		})
 		return
 	}
 
-	edit := studioEdit{Revision: req.Revision, Label: "Fix my mix"}
-	env := edits.Envelope{
-		Version:  edits.EnvelopeVersion,
-		Revision: req.Revision,
-		DryRun:   req.DryRun,
-		Intents:  intents,
-	}
-	s.applyPreparedIntents(w, edit, env, edits.ParamWriterMixer, nil, func(res *edits.Result) error {
-		resp := map[string]any{}
-		for k, v := range res.Response {
-			resp[k] = v
+	studioJSON(w, http.StatusUnprocessableEntity, map[string]any{
+		"error": "Could not match that request. " + createPromptHelp,
+	})
+}
+
+func hasAnyPromptKeyword(lower string, keywords ...string) bool {
+	for _, kw := range keywords {
+		if strings.Contains(lower, kw) {
+			return true
 		}
-		resp["findings"] = findings
-		resp["summary"] = summary
-		res.Response = resp
-		return nil
-	}, nil)
+	}
+	return false
+}
+
+func promptProgressionPreset(lower string) string {
+	switch {
+	case strings.Contains(lower, "driving"):
+		return "driving"
+	case strings.Contains(lower, "uplift") || strings.Contains(lower, "lift"):
+		return "lift"
+	case strings.Contains(lower, "tension") || strings.Contains(lower, "tense"):
+		return "tension"
+	case strings.Contains(lower, "dreamy"):
+		return "dreamy"
+	default:
+		return ""
+	}
+}
+
+func matchPromptStarter(lower string) string {
+	aliases := []struct {
+		keyword string
+		id      string
+	}{
+		{"lo-fi", "midnight-lofi"},
+		{"lofi", "midnight-lofi"},
+		{"midnight", "midnight-lofi"},
+		{"acid", "acid-warehouse"},
+		{"techno", "acid-warehouse"},
+		{"warehouse", "acid-warehouse"},
+		{"synthpop", "dreamy-synthpop"},
+		{"synth pop", "dreamy-synthpop"},
+		{"acoustic", "warm-acoustic"},
+		{"funk", "funk-groove"},
+		{"ambient", "cinematic-ambient"},
+		{"cinematic", "cinematic-ambient"},
+	}
+	for _, entry := range aliases {
+		if strings.Contains(lower, entry.keyword) {
+			return entry.id
+		}
+	}
+	for _, starter := range createStarters {
+		if strings.Contains(lower, strings.ToLower(starter.ID)) || strings.Contains(lower, strings.ToLower(starter.Title)) {
+			return starter.ID
+		}
+	}
+	return ""
+}
+
+func promptShapeDirection(lower string) (string, bool) {
+	rules := []struct {
+		direction string
+		keywords  []string
+	}{
+		{"brighter", []string{"brighter", "bright", "crisp", "airy"}},
+		{"darker", []string{"darker", "dark", "warmer", "warm", "mellow"}},
+		{"punchier", []string{"punchier", "punchy", "snappy"}},
+		{"softer", []string{"softer", "soft", "gentle", "smooth"}},
+		{"longer", []string{"longer", "sustain", "bigger"}},
+		{"tighter", []string{"tighter", "tight", "short", "dry"}},
+		{"louder", []string{"louder", "boost"}},
+		{"quieter", []string{"quieter", "tuck"}},
+	}
+	for _, r := range rules {
+		if hasAnyPromptKeyword(lower, r.keywords...) {
+			return r.direction, true
+		}
+	}
+	return "", false
+}
+
+func promptShapeStrength(lower string) string {
+	switch {
+	case hasAnyPromptKeyword(lower, "subtle", "slightly", "little"):
+		return "subtle"
+	case hasAnyPromptKeyword(lower, "strong", "much", "very"):
+		return "strong"
+	default:
+		return "medium"
+	}
+}
+
+func (s *studio) resolvePromptTrack(lower, fallback string) (string, error) {
+	s.mu.Lock()
+	current, err := os.ReadFile(s.path)
+	if err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
+	opts, err := s.editOptions(current, nil)
+	s.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	score, ds, err := opts.ParseProject(current, nil)
+	if err != nil {
+		return "", err
+	}
+	if score == nil || hasDiagnosticErrors(ds) {
+		return "", fmt.Errorf("score must validate before shaping a track")
+	}
+
+	bestBoundary, bestSubstring := "", ""
+	for _, tr := range score.Tracks {
+		name := strings.ToLower(tr.Name)
+		if name == "" {
+			continue
+		}
+		if hasWordToken(lower, name) && len(tr.Name) > len(bestBoundary) {
+			bestBoundary = tr.Name
+		} else if strings.Contains(lower, name) && len(tr.Name) > len(bestSubstring) {
+			bestSubstring = tr.Name
+		}
+	}
+	if bestBoundary != "" {
+		return bestBoundary, nil
+	}
+	if bestSubstring != "" {
+		return bestSubstring, nil
+	}
+	if strings.TrimSpace(fallback) != "" {
+		return strings.TrimSpace(fallback), nil
+	}
+	if len(score.Tracks) > 0 {
+		return score.Tracks[0].Name, nil
+	}
+	return "", fmt.Errorf("load a vibe or add a track before shaping sound")
+}
+
+func hasWordToken(text, word string) bool {
+	for i := 0; i <= len(text)-len(word); i++ {
+		if text[i:i+len(word)] != word {
+			continue
+		}
+		beforeOK := i == 0 || !isIdentChar(text[i-1])
+		afterEnd := i + len(word)
+		afterOK := afterEnd == len(text) || !isIdentChar(text[afterEnd])
+		if beforeOK && afterOK {
+			return true
+		}
+	}
+	return false
+}
+
+func isIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
 }
 
 func planMixPolish(path string, score *notation.Score, confirmUpgrade bool) ([]edits.Intent, []string, string, error) {

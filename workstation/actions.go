@@ -768,5 +768,18 @@ func (s *studioApp) actions() map[string]action.Handler {
 		"create-polish": s.mutation("/api/create/polish", func(f map[string]string) (any, error) {
 			return map[string]any{"revision": f["revision"]}, nil
 		}),
+		"create-prompt": s.mutation("/api/create/prompt", func(f map[string]string) (any, error) {
+			prompt := strings.TrimSpace(f["prompt"])
+			if prompt == "" {
+				return nil, fmt.Errorf("enter a request for the Co-Producer")
+			}
+			return map[string]any{
+				"revision":        f["revision"],
+				"source_revision": f["source_revision"],
+				"prompt":          prompt,
+				"track":           f["track"],
+				"pattern":         f["pattern"],
+			}, nil
+		}),
 	}
 }

@@ -55,7 +55,7 @@ song { main*2 }
 					{ID: "midnight-lofi", Title: "Midnight Lo-Fi", Genre: "Lo-Fi Beats", BPM: 82, Key: "A minor", Description: "Warm EP", Tracks: []string{"drums", "bass", "keys"}},
 				},
 			})
-		case "/api/create/starter", "/api/create/shape", "/api/create/progression", "/api/create/polish":
+		case "/api/create/starter", "/api/create/shape", "/api/create/progression", "/api/create/polish", "/api/create/prompt":
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)
@@ -118,6 +118,10 @@ func TestStudioCreateTabAndManagedActions(t *testing.T) {
 		`id="view-tab-create"`,
 		`aria-selected="true"`,
 		`id="create-mode"`,
+		`data-create-section="coproducer"`,
+		`id="create-prompt-form"`,
+		`id="create-prompt-chips"`,
+		`action="/__actions/create-prompt"`,
 		`data-create-starter="midnight-lofi"`,
 		`action="/__actions/create-starter"`,
 		`action="/__actions/create-progression"`,
@@ -164,12 +168,14 @@ func TestStudioCreateTabAndManagedActions(t *testing.T) {
 	submit("create-progression", url.Values{"source_revision": {"src-1"}, "pattern": {"chords_a"}, "preset": {"dreamy"}})
 	submit("create-shape", url.Values{"track": {"bass"}, "direction": {"brighter"}, "strength": {"medium"}})
 	submit("create-polish", url.Values{})
+	submit("create-prompt", url.Values{"source_revision": {"src-1"}, "track": {"bass"}, "pattern": {"chords_a"}, "prompt": {"make bass brighter"}})
 
 	wantPaths := []string{
 		"/api/create/starter",
 		"/api/create/progression",
 		"/api/create/shape",
 		"/api/create/polish",
+		"/api/create/prompt",
 	}
 	if len(*paths) != len(wantPaths) {
 		t.Fatalf("backend paths = %v, want %v", *paths, wantPaths)
@@ -184,5 +190,8 @@ func TestStudioCreateTabAndManagedActions(t *testing.T) {
 	}
 	if (*payloads)[2]["direction"] != "brighter" {
 		t.Fatalf("shape missing direction: %+v", (*payloads)[2])
+	}
+	if (*payloads)[4]["prompt"] != "make bass brighter" || (*payloads)[4]["track"] != "bass" || (*payloads)[4]["pattern"] != "chords_a" {
+		t.Fatalf("prompt payload mismatch: %+v", (*payloads)[4])
 	}
 }

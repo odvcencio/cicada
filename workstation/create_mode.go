@@ -97,6 +97,57 @@ func (s *studioApp) createView(ctx *server.Context, v workspace, csrf string) go
 		}
 	}
 
+	firstTrack := ""
+	if len(trackNames) > 0 {
+		firstTrack = trackNames[0]
+	}
+	firstPattern := ""
+	if len(notesPatterns) > 0 {
+		firstPattern = notesPatterns[0]
+	}
+	chips := []string{"Make bass brighter", "Dreamy chords", "Fix my mix", "Load lo-fi vibe"}
+	chipNodes := make([]gosx.Node, len(chips))
+	for i, chip := range chips {
+		chipNodes[i] = gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "prompt"), gosx.Attr("value", chip)), gosx.Text(chip))
+	}
+	coProducerCard := gosx.El("section", gosx.Attrs(gosx.Attr("class", "create-card"), gosx.Attr("data-create-section", "coproducer")),
+		gosx.El("h3", gosx.Text("Co-Producer")),
+		gosx.El("p", gosx.Text("Describe the musical change you want in plain English. Every edit keeps one-step Undo.")),
+		ui.ActionForm(ui.ActionFormProps{
+			ID:       "create-prompt-form",
+			Action:   "/__actions/create-prompt",
+			CSRF:     csrf,
+			Revision: v.Revision,
+			ReturnTo: returnTo,
+		},
+			ui.HiddenField(ui.HiddenFieldProps{Name: "source_revision", Value: v.SourceRevision}),
+			ui.HiddenField(ui.HiddenFieldProps{Name: "track", Value: firstTrack}),
+			ui.HiddenField(ui.HiddenFieldProps{Name: "pattern", Value: firstPattern}),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "create-prompt-row")),
+				gosx.El("input", gosx.Attrs(
+					gosx.Attr("type", "text"),
+					gosx.Attr("name", "prompt"),
+					gosx.Attr("placeholder", `Try "make bass brighter", "dreamy chords", "load lo-fi vibe", or "fix my mix"`),
+					gosx.Attr("autocomplete", "off"),
+					gosx.Attr("aria-label", "Co-Producer request"),
+				)),
+				gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit")), gosx.Text("Ask Co-Producer")),
+			),
+		),
+		ui.ActionForm(ui.ActionFormProps{
+			ID:       "create-prompt-chips",
+			Action:   "/__actions/create-prompt",
+			CSRF:     csrf,
+			Revision: v.Revision,
+			ReturnTo: returnTo,
+		},
+			ui.HiddenField(ui.HiddenFieldProps{Name: "source_revision", Value: v.SourceRevision}),
+			ui.HiddenField(ui.HiddenFieldProps{Name: "track", Value: firstTrack}),
+			ui.HiddenField(ui.HiddenFieldProps{Name: "pattern", Value: firstPattern}),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "create-chips")), gosx.Fragment(chipNodes...)),
+		),
+	)
+
 	var progressionBody gosx.Node
 	if len(notesPatterns) > 0 {
 		patternOpts := make([]gosx.Node, len(notesPatterns))
@@ -209,6 +260,7 @@ func (s *studioApp) createView(ctx *server.Context, v workspace, csrf string) go
 		Title:       "Create",
 		Description: "Vibe starters, scale-locked chords, plain-English sound shaping, and mix polish",
 	}, gosx.El("div", gosx.Attrs(gosx.Attr("class", "create-sections")),
+		coProducerCard,
 		startersCard,
 		progressionCard,
 		shapeCard,
