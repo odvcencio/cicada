@@ -113,7 +113,7 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 	for name, choices := range map[string][]string{"view": {"arrange", "session", "mixer", "create"}, "dock": {"clip", "device", "automation", "takes"}, "layout.libraryTab": {"sounds", "samples", "takes"}} {
 		release, err := host.SubscribeSignal("$"+name, func(raw json.RawMessage) {
 			var value string
-			if json.Unmarshal(raw, &value) != nil || !root.Get("isConnected").Bool() {
+			if json.Unmarshal(raw, &value) != nil || !root.Get("isConnected").Bool() || domHas(root, "data-layout-recalling") {
 				return
 			}
 			for _, choice := range choices {
@@ -161,6 +161,7 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 		restorePendingShellChoice(host, root)
 		if pendingScenePatternURL != "" && root.Get("isConnected").Bool() && shellCurrentURL().Get("href").String() == pendingScenePatternURL {
 			_ = host.SetSignal("$dock", "clip")
+			_ = host.SetSignal("$layout.detailOpen", true)
 			root.Call("setAttribute", "data-phone-region", "detail")
 		}
 		pendingScenePatternURL = ""
@@ -281,11 +282,16 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 		// before following the catalog-selected amp curve link.
 		if workspacePresent(target.Call("closest", "[data-amp-automation-link]")) {
 			_ = host.SetSignal("$dock", "automation")
+			_ = host.SetSignal("$layout.detailOpen", true)
 			return nil
+		}
+		if workspacePresent(target.Call("closest", "[data-arrange-pattern-open], [data-placement-open], [data-code-show-clip]")) {
+			_ = host.SetSignal("$layout.detailOpen", true)
 		}
 		// A Mixer strip's name opens that channel in Device.
 		if choice := target.Call("closest", "[data-mixer-select]"); workspacePresent(choice) {
 			_ = host.SetSignal("$dock", "device")
+			_ = host.SetSignal("$layout.detailOpen", true)
 			if js.Global().Get("innerWidth").Float() < 800 {
 				root.Call("setAttribute", "data-phone-region", "detail")
 				url := shellCurrentURL()
@@ -337,6 +343,9 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 				}
 				if region == "code" {
 					_ = host.SetSignal("$layout.codeOpen", true)
+				}
+				if region == "detail" {
+					_ = host.SetSignal("$layout.detailOpen", true)
 				}
 				root.Call("setAttribute", "data-phone-region", region)
 				url := shellCurrentURL()
