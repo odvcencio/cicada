@@ -376,6 +376,7 @@ func routedEffects(score *notation.Score) []notation.Effect {
 	for _, bus := range score.Buses {
 		visit(bus.Params)
 	}
+	visit(score.Master)
 	effects := make([]notation.Effect, 0, len(score.Effects))
 	for _, effect := range score.Effects {
 		if score.Origins[effect.Name].Library == "" || routed[effect.Name] {

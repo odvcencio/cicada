@@ -747,3 +747,60 @@ func TestReturnNamesThatCollideWithSendPathsAreRefused(t *testing.T) {
 		})
 	}
 }
+
+func TestLibraryEffectsKeepBuiltinKindsUnqualified(t *testing.T) {
+	libSource := `fx d drive {}
+fx del delay {}
+fx rev reverb {}
+fx c comp {}
+fx air eq { type = high_shelf frequency = 10kHz q = 0.7 gain = 1.5dB }
+fx trans transient {}
+fx wid width {}
+fx lim limiter {}
+fx conv convolution { asset = ir }
+fx deess deesser {}
+fx amp ampcab {}
+fx cho chorus {}
+fx echo tape {}
+`
+	scoreSource := `cicada 2
+import "demo/fx"
+asset ir "ir.wav" { sha256 = "0000000000000000000000000000000000000000000000000000000000000000" frames = 64 rate = 48000Hz channels = 1 format = wav }
+track lead acid { insert = fx.d }
+pattern p { c3 }
+scene main { lead = p }
+song { main }
+`
+	files := []SourceFile{
+		{Path: "main.cicada", Source: []byte(scoreSource), Bindings: map[string]string{"fx": "demo.fx"}, Edition: 2},
+		{Path: "lib/demo/fx/fx.cicada", Source: []byte(libSource), Library: "demo/fx", Edition: 2},
+	}
+	score, _ := ParseFiles(files, 2)
+	if score == nil {
+		t.Fatal("ParseFiles returned nil score")
+	}
+	want := map[string]string{
+		"demo.fx.d":     "drive",
+		"demo.fx.del":   "delay",
+		"demo.fx.rev":   "reverb",
+		"demo.fx.c":     "comp",
+		"demo.fx.air":   "eq",
+		"demo.fx.trans": "transient",
+		"demo.fx.wid":   "width",
+		"demo.fx.lim":   "limiter",
+		"demo.fx.conv":  "convolution",
+		"demo.fx.deess": "deesser",
+		"demo.fx.amp":   "ampcab",
+		"demo.fx.cho":   "chorus",
+		"demo.fx.echo":  "tape",
+	}
+	got := map[string]string{}
+	for _, effect := range score.Effects {
+		got[effect.Name] = effect.Kind
+	}
+	for name, kind := range want {
+		if got[name] != kind {
+			t.Errorf("effect %s kind = %q, want %q", name, got[name], kind)
+		}
+	}
+}
