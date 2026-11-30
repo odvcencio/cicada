@@ -397,7 +397,7 @@ var intentDocs = map[string]typeDoc{
 		Meaning: "adds an admitted pack whose manifest is inside the project",
 		Notes:   "With a track it changes that track's sound in the same edit. Without a track it creates a new track with the sampler's name. Set update_existing to replace only the pack path and pin of a local sampler. Set from_sha256 to upgrade one track from that exact pin and retain the sampler settings. Name then identifies the track's current sampler.",
 		Examples: []string{
-			"{\"kind\":\"installsamplepack\",\"name\":\"grand\",\"track\":\"keys\",\"manifest\":\"packs/grand/manifest.json\",\"sha256\":\"1b70f0fa6c7d79636cf4efd9540ada3923a3d689303d49a631715d917de2d25a\"}",
+			"{\"kind\":\"installsamplepack\",\"name\":\"grand\",\"track\":\"keys\",\"manifest\":\"packs/grand/manifest.json\",\"sha256\":\"2d76fcecf9dcc93220793543b689ea832949f4e4041c9bcb0e4908632eeaa803\"}",
 		},
 		Fields: map[string]string{
 			"AcceptChanges":  "allow a reviewed change to tracks sharing the previous voice",
@@ -1116,7 +1116,7 @@ var intentDocs = map[string]typeDoc{
 		Meaning: "moves selected tracks from an exact pinned version to another admitted map in their project",
 		Notes:   "Sampler settings stay with each track. The edit gives selected tracks their own sampler when the original also serves other tracks, kits, or presets.",
 		Examples: []string{
-			"{\"kind\":\"updatesoundpack\",\"tracks\":[\"keys\",\"pad\"],\"from_sha256\":\"1b70f0fa6c7d79636cf4efd9540ada3923a3d689303d49a631715d917de2d25a\",\"manifest\":\"packs/felt/manifest.json\",\"sha256\":\"121aaa8e78d8300fe66098979c1f3329e63e5dd84189aadaa9f86b0e8f463526\"}",
+			"{\"kind\":\"updatesoundpack\",\"tracks\":[\"keys\",\"pad\"],\"from_sha256\":\"2d76fcecf9dcc93220793543b689ea832949f4e4041c9bcb0e4908632eeaa803\",\"manifest\":\"packs/felt/manifest.json\",\"sha256\":\"5af9461bc03c8c8d6be6887d9466b001d1c4e89d5ccf5f65303ae0d1bccb7c4e\"}",
 		},
 		Fields: map[string]string{
 			"FromSHA256": "exact pin every selected track currently uses",

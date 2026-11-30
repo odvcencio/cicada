@@ -40,11 +40,11 @@ func catalogProject(t *testing.T, kind string) string {
 	}
 	dir := t.TempDir()
 	if kind == "installsamplepack" {
-		testpack.Write(t, dir, testpack.Options{ID: "grand"})
+		testpack.Write(t, dir, testpack.Options{ID: "grand", Uncompressed: true})
 	}
 	if kind == "updatesoundpack" {
-		grand := testpack.Write(t, dir, testpack.Options{ID: "grand"})
-		testpack.Write(t, dir, testpack.Options{ID: "felt", Frames: 2048})
+		grand := testpack.Write(t, dir, testpack.Options{ID: "grand", Uncompressed: true})
+		testpack.Write(t, dir, testpack.Options{ID: "felt", Frames: 2048, Uncompressed: true})
 		source = []byte(strings.Replace(string(source), "track keys piano {}", grand.Sampler("grand", 8)+"track keys grand {}\ntrack pad grand {}", 1))
 	}
 	score := filepath.Join(dir, "catalog.cicada")

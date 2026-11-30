@@ -186,7 +186,8 @@ func renderSoundpackMix(ctx context.Context, p *project.Project, root string, pa
 		return audition.Audio{}, err
 	}
 	defer e.Close()
-	if passage.tick > 0 && !e.Push(cmd.Command{Op: cmd.OpSeek, Track: 0xff, Arg0: uint32(passage.tick / cmd.SeekUnit), Arg1: uint32(passage.tick % cmd.SeekUnit)}) ||
+	arg0, arg1 := cmd.SeekArgs(passage.tick)
+	if passage.tick > 0 && !e.Push(cmd.Command{Op: cmd.OpSeek, Track: 0xff, Arg0: arg0, Arg1: arg1}) ||
 		!e.Push(cmd.Command{Op: cmd.OpPlay, Track: 0xff}) {
 		return audition.Audio{}, fmt.Errorf("could not start the mix audition")
 	}

@@ -50,9 +50,9 @@ func renderInstrumentSample(declaration string, root, velocity, gateMS int) (str
 	if err != nil {
 		return "", nil, err
 	}
-	const barTicks = 4 * seq.PPQ
+	meter, _ := seq.NewMeterMap([]seq.MeterChange{{Bar: 0, Meter: seq.Meter{Beats: 4, Unit: 4}}})
 	ticks := (int64(gateMS)*2*seq.PPQ + 500) / 1000 // 120 BPM
-	bars := int((ticks + barTicks - 1) / barTicks)
+	bars := int(max(1, meter.BarsUntil(ticks)))
 	notes := fmt.Sprintf("note %d at=0ticks length=%dticks velocity=%d;", root, ticks, velocity)
 	wav, err := renderInstrumentDraftScore(declaration, definition.Name, notes, bars)
 	return definition.Name, wav, err
@@ -107,7 +107,8 @@ func renderInstrumentDraftScore(declaration, name, notes string, bars int) ([]by
 
 func instrumentDraftScore(declaration, name, notes string, bars int) []byte {
 	var source bytes.Buffer
-	ticks := int64(bars) * 4 * seq.PPQ
+	meter, _ := seq.NewMeterMap([]seq.MeterChange{{Bar: 0, Meter: seq.Meter{Beats: 4, Unit: 4}}})
+	ticks := meter.BarsTicks(0, int64(bars))
 	fmt.Fprintf(&source, "cicada 2\ntempo 120\n%s\ntrack probe %s {}\npattern audition_notes performance length=%dticks {%s\n}\narrange { place probe_notes probe audition_notes { at=0ticks length=%dticks } }\n", declaration, name, ticks, notes, ticks)
 	return source.Bytes()
 }

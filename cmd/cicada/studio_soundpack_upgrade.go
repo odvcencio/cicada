@@ -263,7 +263,8 @@ func auditionSoundpackVersion(ctx context.Context, p *project.Project, score *no
 	start := soundpackPatternOnset(pattern)
 	// Leave a short lead-in before the first played note.
 	start = max(0, start-seq.TicksPerStep)
-	if start > 0 && !audio.Push(cmd.Command{Op: cmd.OpSeek, Track: 0xff, Arg0: uint32(start / cmd.SeekUnit), Arg1: uint32(start % cmd.SeekUnit)}) {
+	arg0, arg1 := cmd.SeekArgs(start)
+	if start > 0 && !audio.Push(cmd.Command{Op: cmd.OpSeek, Track: 0xff, Arg0: arg0, Arg1: arg1}) {
 		return audition.Audio{}, "", fmt.Errorf("could not seek to the audition notes")
 	}
 	if !audio.Push(cmd.Command{Op: cmd.OpPlay, Track: 0xff}) {
