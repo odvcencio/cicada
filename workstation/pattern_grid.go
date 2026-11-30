@@ -9,11 +9,15 @@ import (
 	"m31labs.dev/gosx"
 )
 
-func patternGridTiming(meterMap seq.MeterMap, pattern project.Pattern) gosx.Node {
-	step := int64(pattern.StepTicks)
-	if step == 0 {
-		step = seq.TicksPerStep
+func patternStepTicks(pattern project.Pattern) int64 {
+	if pattern.StepTicks == 0 {
+		return seq.TicksPerStep
 	}
+	return int64(pattern.StepTicks)
+}
+
+func patternGridTiming(meterMap seq.MeterMap, pattern project.Pattern) gosx.Node {
+	step := patternStepTicks(pattern)
 	length := pattern.DurationTicks()
 	duration := patternBeatLength(length)
 	if bars, whole := meterMap.WholeBars(0, length); whole {

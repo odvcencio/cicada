@@ -129,12 +129,14 @@ func bindShellEdits(ctx context.Context, root js.Value, props workspaceProps) fu
 	}
 	domSet(root, "data-shell-edits", "ready")
 	shellUI = u
+	releasePianoRoll := bindPianoRoll(u)
 	go u.run()
 	return func() {
 		if u.closed.Swap(true) {
 			return
 		}
 		u.cancel()
+		releasePianoRoll()
 		if u.idle != nil {
 			u.idle.Stop()
 		}
@@ -162,8 +164,10 @@ func shellCaptures(form, submitter js.Value) bool {
 		workspacePresent(submitter) && (workspaceAttr(submitter, "formaction") != "" || workspaceAttr(submitter, "formmethod") != "") {
 		return false
 	}
-	if path := workspaceActionPath(workspaceAttr(form, "action")); path == "/__actions/track-rename" || path == "/__actions/revert" || path == "/__actions/split-placement" {
+	if path := workspaceActionPath(workspaceAttr(form, "action")); path == "/__actions/track-rename" || path == "/__actions/revert" || path == "/__actions/split-placement" || path == "/__actions/preset-save" {
 		return true
+	} else if path == "/__actions/notes" {
+		return workspaceFieldValue(form, "op") == "velocity" || workspacePresent(domCall(form, "closest", "[data-roll-edit]"))
 	}
 	if id := workspaceAttr(form, "id"); id == "undo-form" || id == "redo-form" {
 		return true

@@ -31,7 +31,8 @@
 .shell #detail-panel-clip .black-key .roll-label { background:#1f2732; border-bottom-color:var(--border); color:var(--muted); }
 .shell #detail-panel-clip .roll-cell { width:30px; min-width:30px; height:22px; min-height:22px; flex:1 0 30px; border-right:1px solid var(--line); border-bottom:1px solid var(--line); background:var(--bg); color:transparent; }
 .shell #detail-panel-clip .black-key .roll-cell { background:var(--ruler); }
-.shell #detail-panel-clip .roll-cell:nth-of-type(4n+1) { border-left:1px solid var(--grid-strong); }
+.shell #detail-panel-clip .piano-roll [data-grid-line] { border-left:1px solid var(--grid-strong); }
+.shell #detail-panel-clip .piano-roll [data-grid-line=bar] { border-left:2px solid var(--muted); }
 .shell #detail-panel-clip .roll-cell[data-active=true] { background:color-mix(in srgb,var(--mint) 52%,var(--bg)); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--mint) 80%,var(--bg)); color:transparent; }
 .shell #detail-panel-clip .roll-cell[data-selected=true] { border-left-color:var(--amber); border-right-color:var(--amber); }
 .shell #detail-panel-clip .roll-cell[data-active=true][data-selected=true] { background:color-mix(in srgb,var(--amber) 55%,var(--bg)); }
@@ -39,11 +40,13 @@
 .shell #detail-panel-clip :is(.step-number,.tie-step) { width:30px; min-width:30px; height:24px; flex:1 0 30px; color:var(--muted); font:10px/24px var(--mono); }
 .shell #detail-panel-clip .ruler:first-child { background:var(--panel); }
 .shell #detail-panel-clip .step-number[aria-current] { background:var(--amber); color:var(--bg); }
+.shell #detail-panel-clip .roll-cell[data-held] { background:linear-gradient(to bottom,transparent 36%,color-mix(in srgb,var(--mint) 68%,var(--bg)) 36% 64%,transparent 64%); }
+.shell #detail-panel-clip .velocity-lane .roll-label { height:100%; background:var(--panel); color:var(--muted); border:0; }
+.shell #detail-panel-clip .velocity-cell { flex-basis:30px; min-width:30px; }
 
 /* Drum grid: rounded step cells, hits in mint with the step number. */
 .shell #detail-panel-clip .drum-row .roll-label { height:32px; justify-content:flex-start; background:var(--panel); border-bottom-color:var(--border); color:var(--text); font:11px var(--mono); }
 .shell #detail-panel-clip .drum-row .roll-cell { height:28px; min-height:28px; margin:2px 1px; border:1px solid var(--border); border-radius:3px; background:var(--raised); color:var(--muted); font:11px var(--mono); }
-.shell #detail-panel-clip .drum-row .roll-cell:nth-of-type(4n+1) { border-left:1px solid var(--grid-strong); margin-left:4px; }
 .shell #detail-panel-clip .drum-row .roll-cell[data-active=true] { background:color-mix(in srgb,var(--mint) 38%,var(--bg)); border-color:color-mix(in srgb,var(--mint) 70%,var(--bg)); box-shadow:none; color:var(--amber); }
 
 /* Step inspector beside the grid. */
@@ -74,6 +77,10 @@
 .shell #detail-panel-clip .clip-toolbar #cicada-pattern-preview [data-sound-status] { margin:0; font-size:11px; }
 .shell #detail-panel-clip .pattern-canvas { grid-template-columns:minmax(0,1fr); gap:4px; margin:0 0 6px; }
 .shell #detail-panel-clip .piano-roll { min-height:138px; max-height:150px; }
+.shell #detail-panel-clip .piano-roll:has(.velocity-lane) { max-height:clamp(150px,calc(var(--gsx-dock-bottom,304px) - 96px),440px); }
+@media (max-width:799px) {
+  .shell #detail-panel-clip .piano-roll:has(.velocity-lane) { max-height:45dvh; }
+}
 .shell #detail-panel-clip .step-inspector { margin:0; padding:4px 6px; overflow-x:auto; }
 .shell #detail-panel-clip .step-inspector .action-form { flex-wrap:nowrap; gap:6px; width:max-content; }
 .shell #detail-panel-clip .step-inspector > .pattern-management { display:inline-block; vertical-align:middle; margin:0; padding:0; border:0; }
@@ -86,4 +93,84 @@
 }
 @container (max-width: 700px) {
   .shell #detail-panel-clip .clip-toolbar { width:max-content; min-width:100%; }
+}
+
+.clip-roll-wrap { --roll-key:58px; min-width:0; }
+.roll-view { display:flex; gap:4px 8px; flex-wrap:wrap; align-items:center; margin:3px 0 5px; }
+.roll-view button { font-size:11px; padding:2px 7px; }
+.roll-snap { display:flex; align-items:center; gap:4px; color:var(--muted); font-size:11px; }
+.shell .gsx-dock:has(#detail-panel-clip:not([hidden]) .clip-pitched-roll) {
+  --clip-dock-min:clamp(220px,48dvh,350px);
+  grid-template-rows:auto minmax(var(--studio-center-min,200px),1fr) var(--studio-detail-row,minmax(max(var(--studio-dock-min,120px),var(--clip-dock-min)),var(--gsx-dock-bottom,304px))) auto;
+}
+.shell #detail-panel-clip .piano-roll.clip-pitched-roll {
+  --roll-available: max(var(--gsx-dock-bottom, 280px),var(--clip-dock-min, 220px));
+  --roll-row:clamp(14px,calc((var(--roll-available) - 158px) / var(--roll-rows)),24px);
+  min-height:0;
+  max-height:clamp(148px,calc(var(--roll-available) - 118px),470px);
+  isolation:isolate;
+  overscroll-behavior:contain;
+}
+.clip-pitched-roll .played-world, .clip-pitched-roll .step-world {
+  position:relative; width:calc(100% * var(--roll-zoom, 1)); min-width:100%;
+}
+.shell #detail-panel-clip .clip-pitched-roll .roll-label {
+  position:sticky; left:0; z-index:3; flex:0 0 var(--roll-key); width:var(--roll-key); min-width:var(--roll-key); height:var(--roll-row);
+}
+.shell #detail-panel-clip .step-roll :is(.roll-cell,.step-number,.tie-step,.velocity-cell) {
+  flex:1 0 0; width:0; min-width:0; padding:0;
+}
+.shell #detail-panel-clip .step-roll :is(.step-number,.tie-step) { overflow:hidden; }
+.shell #detail-panel-clip .step-roll .roll-cell {
+  height:var(--roll-row); min-height:var(--roll-row);
+}
+.clip-pitched-roll .roll-row, .clip-pitched-roll .roll-row > .action-form { width:100%; min-width:0; }
+.clip-pitched-roll :is(.played-ruler,.step-world > .ruler:first-child) {
+  position:sticky; top:0; z-index:5; background:var(--panel);
+}
+.shell #detail-panel-clip .clip-pitched-roll :is(.played-ruler,.ruler) .roll-label { height:24px; }
+.clip-pitched-roll .velocity-lane, .clip-pitched-roll .played-velocity {
+  position:sticky; bottom:0; z-index:4; background:var(--panel);
+}
+.clip-pitched-roll .roll-cell[data-roll-note], .performed-roll-note { touch-action:none; cursor:grab; user-select:none; }
+.clip-pitched-roll .roll-cell[data-roll-note]:focus-visible, .performed-roll-note:focus-visible { outline:2px solid var(--amber); outline-offset:-1px; z-index:2; }
+.clip-pitched-roll [data-roll-end=true]::after {
+  content:""; position:absolute; inset:20% 1px 20% auto; width:2px;
+  background:currentColor; opacity:.65; pointer-events:none;
+}
+.clip-pitched-roll .roll-cell[data-roll-end=true] { position:relative; }
+.clip-pitched-roll .roll-cell[data-roll-end=true]::after { color:var(--mint); }
+.played-roll .roll-row { display:flex; }
+.played-roll .roll-time { position:relative; flex:1; min-width:0; height:var(--roll-row); border-bottom:1px solid var(--line); }
+.played-roll .black-key .roll-time { background:color-mix(in srgb,var(--ruler) 70%,transparent); }
+.played-roll .played-ruler .roll-time { height:24px; color:var(--muted); font:11px/24px var(--mono); overflow:hidden; }
+.played-ruler .roll-time span { position:absolute; padding-left:4px; }
+.played-guides { position:absolute; inset:24px 0 38px var(--roll-key); pointer-events:none; z-index:1; }
+.played-guides i { position:absolute; inset-block:0; width:1px; background:var(--line); }
+.played-guides i[data-bar=true] { background:var(--grid-strong); }
+.performed-roll-note {
+  position:absolute; inset-block:2px; min-width:4px; z-index:2;
+  border:1px solid var(--mint); border-radius:3px; color:var(--mint); background:color-mix(in srgb,var(--mint) 44%,var(--bg));
+}
+.performed-roll-note[aria-current] { border-color:var(--amber); color:var(--amber); background:color-mix(in srgb,var(--amber) 44%,var(--bg)); z-index:3; }
+.played-roll .played-velocity .roll-time { height:38px; }
+.shell #detail-panel-clip .played-velocity .roll-label,
+.shell #detail-panel-clip .clip-pitched-roll .velocity-lane .roll-label { height:100%; min-height:38px; }
+.played-velocity .performed-velocity { position:absolute; width:clamp(8px, 2%, 16px); min-width:0; inset-block:0; }
+.played-velocity .performed-velocity:focus-within, .played-velocity .performed-velocity[data-selected=true] { z-index:1; }
+.roll-playhead { position:absolute; top:24px; bottom:0; z-index:3; width:1px; background:var(--amber); pointer-events:none; }
+.roll-gesture-preview {
+  position:fixed; z-index:100; pointer-events:none; box-sizing:border-box; border:1px solid var(--amber);
+  border-radius:3px; background:color-mix(in srgb,var(--amber) 32%,transparent);
+}
+@media (max-width:799px) {
+  .shell .gsx-dock:has(#detail-panel-clip:not([hidden]) .clip-pitched-roll) { grid-template-rows:auto minmax(0,1fr) auto; }
+  .shell #detail-tabs:has(#detail-tab-clip[aria-current="page"]) { grid-template-columns:minmax(0,1fr); }
+  .shell #detail-tabs:has(#detail-tab-clip[aria-current="page"]) .shell-dock-selection { display:none; }
+  .shell #detail-panel-clip .piano-roll.clip-pitched-roll { --roll-row:19px; max-height:clamp(160px,44dvh,420px); }
+}
+.shell[data-roll-expanded] #studio-detail { position:fixed; z-index:25; inset:5vh 3vw; height:auto; background:var(--bg); border:1px solid var(--border); box-shadow:0 0 0 200vmax #0008; }
+.shell[data-roll-expanded] #detail-panel-clip .piano-roll.clip-pitched-roll { --roll-row:clamp(17px,calc((75dvh - 152px) / var(--roll-rows)),28px); max-height:calc(78dvh - 100px); }
+@media (max-width:799px) {
+  .shell[data-roll-expanded] #studio-detail { inset:0; }
 }

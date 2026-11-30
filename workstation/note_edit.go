@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -21,8 +22,8 @@ import (
 
 // The typed notes action carries one batch note edit to the Studio service
 // (/api/pattern, action "notes"), which writes it as one commit and one Undo
-// step. Engines send the batch as the JSON string field "edit"; the Clip tab's
-// Quantize form sends op, grid and strength as plain fields.
+// step. Engines send the batch as the JSON string field "edit". The grid
+// also has ordinary forms for a single onset's velocity and for quantizing.
 
 // noteEditPayload is the "edit" field: the batch plus its version.
 type noteEditPayload struct {
@@ -50,26 +51,88 @@ func noteEditFromForm(f map[string]string) (*edit.EditNotes, error) {
 		in = payload.EditNotes
 	} else {
 		in.Op = f["op"]
-		if in.Op != "quantize" {
-			return nil, fmt.Errorf("choose a note operation")
-		}
-		grid, err := integer(f, "grid")
-		if err != nil {
-			return nil, fmt.Errorf("choose a quantize grid")
-		}
-		in.Grid = int64(grid)
-		if f["strength"] != "" {
-			strength, err := integer(f, "strength")
-			if err != nil || strength < 1 || strength > 100 {
-				return nil, fmt.Errorf("quantize strength must be 1–100%%")
+		switch in.Op {
+		case "velocity":
+			var note edit.NoteRef
+			if err := json.Unmarshal([]byte(f["note"]), &note); err != nil || note.Length <= 0 || note.Velocity < 1 {
+				return nil, fmt.Errorf("choose a sounding note to change its velocity")
 			}
-			in.Strength = strength
+			value, err := integer(f, "velocity")
+			if err != nil || value < 1 || value > 127 {
+				return nil, fmt.Errorf("velocity must be a whole number from 1 to 127")
+			}
+			in.Notes, in.Velocity = []edit.NoteRef{note}, value
+		case "quantize":
+			grid, err := integer(f, "grid")
+			if err != nil {
+				return nil, fmt.Errorf("choose a quantize grid")
+			}
+			in.Grid = int64(grid)
+			if f["strength"] != "" {
+				strength, err := integer(f, "strength")
+				if err != nil || strength < 1 || strength > 100 {
+					return nil, fmt.Errorf("quantize strength must be 1–100%%")
+				}
+				in.Strength = strength
+			}
+		default:
+			return nil, fmt.Errorf("choose a note operation")
 		}
 	}
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
 	return &in, nil
+}
+
+// gridVelocityRef names an onset exactly as EditNotes sees it, before swing,
+// gate or humanize. All pitches at the same grid step share one velocity.
+func gridVelocityRef(p project.Pattern, index int) (edit.NoteRef, bool) {
+	if index < 0 || index >= len(p.Data) {
+		return edit.NoteRef{}, false
+	}
+	pitches := stepPitches(p.Data[index])
+	if len(pitches) == 0 {
+		return edit.NoteRef{}, false
+	}
+	end := index + 1
+	for end < len(p.Data) && p.Data[end] != nil && p.Data[end].Tie {
+		end++
+	}
+	ticks := patternStepTicks(p)
+	return edit.NoteRef{At: int64(index) * ticks, Pitch: pitches[0], Length: int64(end-index) * ticks, Velocity: int(p.Data[index].Velocity)}, true
+}
+
+func gridVelocityForm(form func(string, ...gosx.Node) gosx.Node, pattern string, step int, ref edit.NoteRef, controls ...gosx.Node) gosx.Node {
+	data, _ := json.Marshal(ref)
+	fields := []gosx.Node{hidden("op", "velocity"), hidden("pattern", pattern), hidden("step", strconv.Itoa(step)), hidden("note", string(data))}
+	return form("notes", append(fields, controls...)...)
+}
+
+func gridVelocityLane(p project.Pattern, selected int, gridLines []string, form func(string, ...gosx.Node) gosx.Node, stepURL func(int) string) gosx.Node {
+	cells := []gosx.Node{gosx.El("span", gosx.Attrs(gosx.Attr("class", "roll-label")), gosx.Text("Velocity"))}
+	for i := range gridLines {
+		ref, ok := gridVelocityRef(p, i)
+		attrs := gosx.Attrs(gosx.Attr("class", "velocity-cell"), gosx.Attr("data-gosx-key", fmt.Sprintf("velocity-%d", i+1)))
+		if gridLines[i] != "" {
+			attrs = append(attrs, gosx.Attr("data-grid-line", gridLines[i]))
+		}
+		if !ok {
+			cells = append(cells, gosx.El("div", attrs))
+			continue
+		}
+		label := fmt.Sprintf("%s step %d velocity", p.ID, i+1)
+		value := strconv.Itoa(ref.Velocity)
+		attrs = append(attrs, gosx.Attr("style", "--velocity:"+value), gosx.Attr("data-value", value), gosx.Attr("data-selected", i+1 == selected))
+		link := gosx.El("a", gosx.Attrs(gosx.Attr("href", stepURL(i+1)), gosx.Attr("aria-label", label+" "+value), gosx.Attr("title", label+" "+value)))
+		var slider gosx.Node = gosx.Fragment()
+		if !strings.Contains(p.ID, ".") {
+			control := gosx.El("input", gosx.Attrs(gosx.Attr("type", "range"), gosx.Attr("name", "velocity"), gosx.Attr("min", "1"), gosx.Attr("max", "127"), gosx.Attr("step", "1"), gosx.Attr("value", value), gosx.Attr("aria-label", label), gosx.Attr("aria-orientation", "vertical"), gosx.Attr("data-commit", "settle")))
+			slider = gridVelocityForm(form, p.ID, i+1, ref, control)
+		}
+		cells = append(cells, gosx.El("div", attrs, link, slider))
+	}
+	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-row velocity-lane"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Note velocity"), gosx.Attr("data-gosx-key", "velocity-lane")), gosx.Fragment(cells...))
 }
 
 func (s *studioApp) notesAction(ctx *action.Context) error {
@@ -101,8 +164,50 @@ func (s *studioApp) notesAction(ctx *action.Context) error {
 	ctx.FormData = nil
 	message := ""
 	if reply.Unchanged {
-		// "Already on the grid." No history entry was written.
 		message = reply.Message
+	}
+	if f["roll_at"] != "" || f["roll_step"] != "" {
+		current := f["__cicada_location"]
+		if current == "" {
+			current = f[action.ReturnTargetField]
+		}
+		if safe, err := workspaceLocation(current); err == nil {
+			target, _ := url.Parse(safe)
+			q := target.Query()
+			q.Set("pattern", f["pattern"])
+			if at, atErr := strconv.ParseInt(f["roll_at"], 10, 64); atErr == nil && at >= 0 {
+				if pitch, pitchErr := strconv.Atoi(f["roll_pitch"]); pitchErr == nil && pitch >= 0 && pitch < 128 {
+					q.Set("noteAt", f["roll_at"])
+					q.Set("notePitch", f["roll_pitch"])
+				}
+			}
+			if step, stepErr := strconv.Atoi(f["roll_step"]); stepErr == nil && step >= 1 && step <= 64 {
+				q.Set("step", f["roll_step"])
+			}
+			target.RawQuery = q.Encode()
+			ctx.RedirectWithMessage(shellRedirect(ctx.Request, target.String()), message)
+			return nil
+		}
+	}
+	// Editing a bar selects its onset in the inspector. Preserve the active
+	// shell tab, placement and register, including a selection made in place.
+	if step, err := integer(f, "step"); f["op"] == "velocity" && err == nil && step >= 1 && step <= 64 {
+		current := f["__cicada_location"]
+		if current == "" {
+			current = f[action.ReturnTargetField]
+		}
+		if safe, err := workspaceLocation(current); err == nil {
+			target, _ := url.Parse(safe)
+			q := target.Query()
+			if target.Path == "/" {
+				q.Set("panel", "patterns")
+			}
+			q.Set("pattern", f["pattern"])
+			q.Set("step", strconv.Itoa(step))
+			target.RawQuery = q.Encode()
+			ctx.RedirectWithMessage(shellRedirect(ctx.Request, target.String()), message)
+			return nil
+		}
 	}
 	ctx.RedirectBackWithMessage(shellRedirect(ctx.Request, "/"), message)
 	return nil
@@ -173,7 +278,7 @@ func (s *studioApp) noteQuantize(ctx *server.Context, v workspace, csrf string, 
 	}
 	state := action.States(ctx.Request)["notes"]
 	message := ""
-	if !state.OK() && state.Value("pattern") == p.ID {
+	if !state.OK() && state.Value("pattern") == p.ID && state.Value("op") != "velocity" {
 		message = state.Message()
 		if value := state.Value("grid"); value != "" {
 			grid = value

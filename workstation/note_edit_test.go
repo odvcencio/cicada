@@ -101,6 +101,42 @@ func notesProject() *project.Project {
 		}}
 }
 
+func TestGridVelocityKeepsChordTimingAndSkipsHolds(t *testing.T) {
+	proj := notesProject()
+	p := &proj.Patterns[2]
+	p.StepTicks = 480
+	p.Data[2] = &project.Step{Note: 74, Notes: []int{74, 77}, Velocity: 101}
+	p.Data[3] = &project.Step{Tie: true}
+	ref, ok := gridVelocityRef(*p, 2)
+	if !ok || ref.At != 960 || ref.Length != 960 || ref.Pitch != 74 || ref.Velocity != 101 {
+		t.Fatalf("chord onset = %+v, %t", ref, ok)
+	}
+	for _, i := range []int{1, 3} {
+		if _, ok := gridVelocityRef(*p, i); ok {
+			t.Fatalf("rest or hold at index %d has a velocity control", i)
+		}
+	}
+	address, client, _ := testAppWorkspace(t, &workspace{Revision: "current", SourceRevision: "sources", Valid: true, Project: proj})
+	page := getPage(t, client, address+"/studio?dock=clip&pattern=riff&step=3")
+	for _, want := range []string{`aria-label="riff step 3 velocity"`, `>Chord velocity<`, `aria-label="riff step 4 D5, held"`, `aria-label="riff step 4 F5, held"`, `title="Bar 2, beat 1 · step 9"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing grid control or timing %s", want)
+		}
+	}
+	raw, _ := json.Marshal(ref)
+	fields := map[string]string{"op": "velocity", "note": string(raw), "velocity": "72"}
+	batch, err := noteEditFromForm(fields)
+	if err != nil || batch.Velocity != 72 || len(batch.Notes) != 1 || batch.Notes[0] != ref {
+		t.Fatalf("velocity edit = %+v, %v", batch, err)
+	}
+	for _, value := range []string{"0", "128", "72.5", ""} {
+		fields["velocity"] = value
+		if _, err := noteEditFromForm(fields); err == nil {
+			t.Errorf("accepted velocity %q", value)
+		}
+	}
+}
+
 func notesQuantizeForm(page string) string {
 	return regexp.MustCompile(`(?s)<div[^>]*class="notes-quantize".*?</p>`).FindString(page)
 }
