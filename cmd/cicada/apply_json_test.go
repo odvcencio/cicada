@@ -123,3 +123,78 @@ func TestApplyRefusesAnEffectNoChainHolds(t *testing.T) {
 		t.Fatalf("declare then route: %v %+v", err, result.Error)
 	}
 }
+
+func TestApplyJSONUndoRedoRoundTripAndMismatch(t *testing.T) {
+	dir := t.TempDir()
+	score := filepath.Join(dir, "song.cicada")
+	orig := "// header comment\n" + applyJSONScore
+	if err := os.WriteFile(score, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCmd := func(args ...string) (applyJSONResult, error) {
+		var stdout bytes.Buffer
+		err := applyCommandWithHooks(append(args, "--json"), &stdout, nil)
+		var res applyJSONResult
+		if decErr := json.Unmarshal(stdout.Bytes(), &res); decErr != nil {
+			t.Fatalf("apply --json output invalid: %v\n%s", decErr, stdout.String())
+		}
+		return res, err
+	}
+
+	// Undo with no history fails with nothing_to_undo.
+	if res, err := runCmd(score, "--undo"); err == nil || res.Error == nil || res.Error.Code != "nothing_to_undo" {
+		t.Fatalf("empty undo got err=%v res=%+v", err, res.Error)
+	}
+
+	// Apply an edit on disk.
+	envPath := filepath.Join(dir, "edit.json")
+	if err := os.WriteFile(envPath, []byte(`{"version":1,"intents":[{"kind":"setparam","entity":"param:bass.cutoff","value":"900Hz"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := runCmd(score, envPath, "--write")
+	if err != nil || !res.OK || !res.Written {
+		t.Fatalf("apply write failed: %v %+v", err, res.Error)
+	}
+	afterEdit, _ := os.ReadFile(score)
+	if !strings.Contains(string(afterEdit), "900Hz") {
+		t.Fatalf("score missing 900Hz:\n%s", afterEdit)
+	}
+
+	// Preview undo (no --write) leaves disk unchanged.
+	preview, err := runCmd(score, "--undo")
+	if err != nil || !preview.OK || preview.Written || !preview.Changed || preview.Diff == "" {
+		t.Fatalf("undo preview: %v %+v", err, preview)
+	}
+	stillEdited, _ := os.ReadFile(score)
+	if string(stillEdited) != string(afterEdit) {
+		t.Fatal("undo preview modified disk")
+	}
+
+	// Write undo restores exact original bytes.
+	undone, err := runCmd(score, "--undo", "--write")
+	if err != nil || !undone.OK || !undone.Written || undone.RevisionAfter != edits.Revision([]byte(orig)) {
+		t.Fatalf("undo write: %v %+v", err, undone)
+	}
+	restored, _ := os.ReadFile(score)
+	if string(restored) != orig {
+		t.Fatalf("undo did not restore byte-exact source:\n%s", restored)
+	}
+
+	// Write redo restores exact edited bytes.
+	redone, err := runCmd(score, "--redo", "--write")
+	if err != nil || !redone.OK || !redone.Written || redone.RevisionAfter != edits.Revision(afterEdit) {
+		t.Fatalf("redo write: %v %+v", err, redone)
+	}
+	reapplied, _ := os.ReadFile(score)
+	if string(reapplied) != string(afterEdit) {
+		t.Fatalf("redo did not restore byte-exact edited source:\n%s", reapplied)
+	}
+
+	// External modification triggers revision_mismatch on undo.
+	if err := os.WriteFile(score, []byte(orig+"// tampered\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if mismatch, err := runCmd(score, "--undo", "--write"); err == nil || mismatch.Error == nil || mismatch.Error.Code != "revision_mismatch" {
+		t.Fatalf("expected revision_mismatch, got err=%v res=%+v", err, mismatch.Error)
+	}
+}
