@@ -95,6 +95,15 @@ grammar-check:
 
 build: build-core build-workstation
 
+.PHONY: build-clap-freeze
+# Optional desktop freeze pilot. CLAP_INCLUDE points to the CLAP SDK's
+# include directory (the directory containing clap/clap.h).
+build-clap-freeze:
+	test -f "$(CLAP_INCLUDE)/clap/clap.h"
+	mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -I"$(CLAP_INCLUDE)" tools/clap-freeze/worker.c -ldl -o build/cicada-clap-worker
+	go build -o build/cicada-clap-freeze ./cmd/cicada-clap-freeze
+
 build-core:
 	mkdir -p build
 	GOFLAGS=-buildvcs=false go build -o build/cicada ./cmd/cicada
