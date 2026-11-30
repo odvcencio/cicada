@@ -38,12 +38,11 @@ type Zone struct {
 // Options shape a pack. The zero value is one mono asset of 1,024 frames and
 // one zone over MIDI 48 to 72 at every velocity.
 type Options struct {
-	ID           string // directory under packs/; default "synthetic"
-	Assets       int    // number of assets; default 1
-	Frames       int    // frames in each asset; default 1,024
-	Channels     int    // 1 or 2; default 1
-	Zones        []Zone // zone i plays asset i modulo Assets
-	Uncompressed bool   // use gzip.NoCompression for Go-version-independent hashes
+	ID       string // directory under packs/; default "synthetic"
+	Assets   int    // number of assets; default 1
+	Frames   int    // frames in each asset; default 1,024
+	Channels int    // 1 or 2; default 1
+	Zones    []Zone // zone i plays asset i modulo Assets
 }
 
 // Pack describes a pack that Write made.
@@ -64,14 +63,9 @@ type encoded struct {
 	wavBytes      int64
 }
 
-type assetCacheKey struct {
-	frames, channels int
-	uncompressed     bool
-}
-
 var (
 	cacheMu sync.Mutex
-	cache   = map[assetCacheKey]encoded{}
+	cache   = map[[2]int]encoded{}
 )
 
 func digest(data []byte) string {
@@ -81,21 +75,17 @@ func digest(data []byte) string {
 
 // asset encodes one WAV once per size, so a test that writes several packs of
 // one size builds the WAV a single time.
-func asset(t testing.TB, frames, channels int, uncompressed bool) encoded {
+func asset(t testing.TB, frames, channels int) encoded {
 	t.Helper()
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
-	key := assetCacheKey{frames: frames, channels: channels, uncompressed: uncompressed}
+	key := [2]int{frames, channels}
 	if cached, ok := cache[key]; ok {
 		return cached
 	}
 	wav := testwav.Bytes(48000, channels, 16, frames, 1)
-	level := gzip.BestSpeed
-	if uncompressed {
-		level = gzip.NoCompression
-	}
 	var packed bytes.Buffer
-	writer, err := gzip.NewWriterLevel(&packed, level)
+	writer, err := gzip.NewWriterLevel(&packed, gzip.BestSpeed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +117,7 @@ func Write(t testing.TB, dir string, o Options) Pack {
 	if len(o.Zones) == 0 {
 		o.Zones = []Zone{{KeyLow: 48, KeyHigh: 72}}
 	}
-	data := asset(t, o.Frames, o.Channels, o.Uncompressed)
+	data := asset(t, o.Frames, o.Channels)
 	root := filepath.Join(dir, "packs", o.ID)
 	if err := os.MkdirAll(filepath.Join(root, "samples"), 0o700); err != nil {
 		t.Fatal(err)
