@@ -182,6 +182,17 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 		{"params", `{}`},
 		{"params", `{"voice":"acid","control":"acid.cutoff"}`},
 		{"params", `{"scope":"not-a-scope"}`},
+		{"new_song", `{"path":"sketch.cicada"}`},
+		{"new_song", `{"path":"sketch.cicada"}`},
+		{"apply", `{"score":"sketch.cicada","intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}],"write":true}`},
+		{"apply", `{"score":"sketch.cicada","revision":"bad","intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}]}`},
+		{"undo", `{"score":"sketch.cicada","write":true}`},
+		{"undo", `{"score":"sketch.cicada"}`},
+		{"redo", `{"score":"sketch.cicada","write":true}`},
+		{"render", `{"score":"sketch.cicada","output":"mix.wav","bars":1,"tail":"0s"}`},
+		{"render", `{"score":"broken.cicada","output":"bad.wav"}`},
+		{"audition", `{"score":"sketch.cicada","bars":1,"no_bands":true}`},
+		{"audition", `{"score":"../outside.cicada"}`},
 	}
 	for _, call := range calls {
 		document, _ := mcpDocument(t, call.tool, call.arguments)

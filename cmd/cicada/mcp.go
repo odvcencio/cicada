@@ -11,13 +11,17 @@ import (
 	"path"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 
+	edits "m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/edition"
+	"m31labs.dev/cicada/host/scoreaudition"
 	"m31labs.dev/cicada/internal/agentguide"
 	"m31labs.dev/cicada/internal/controls"
 	"m31labs.dev/cicada/internal/mcpwire"
+	"m31labs.dev/cicada/notation"
 )
 
 const mcpUsage = "usage: cicada mcp [--root <dir>] [--allow-user-library]"
@@ -155,7 +159,7 @@ func cicadaVersion() string {
 	return "(devel)"
 }
 
-const mcpInstructions = "Cicada turns a text score into audio. Read the resource " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " when you need a command, edit intent or diagnostic code. Every tool returns one JSON document of the cicada command line (its schema field names the format, such as cicada.check.v1), in structuredContent and as text; isError is true when the command would exit with an error, and the document's error.code says why. Paths are relative to the server's root. A result over 256 KiB is refused with too_large."
+const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover both inspection (song, check, intents, explain, library, params, audition) and closed-loop authoring inside --root (new_song, apply, undo, redo, render). Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
 
 // mcpCapNote ends every tool's description.
 const mcpCapNote = " A result over 256 KiB is refused with too_large."
@@ -171,6 +175,10 @@ type mcpTool struct {
 
 func readOnly() *mcpwire.Annotations {
 	return &mcpwire.Annotations{ReadOnlyHint: true, IdempotentHint: true}
+}
+
+func readWrite() *mcpwire.Annotations {
+	return &mcpwire.Annotations{}
 }
 
 var mcpScoreProperty = map[string]any{"type": "string", "description": "a score, relative to the root, ending in .cicada"}
@@ -198,9 +206,27 @@ func mcpToolTable() []mcpTool {
 		{mcpwire.Tool{Name: "library", Title: "List or show libraries", Description: "Without path: the libraries the project can import, each with where it resolves (cicada.library.v1). With path, such as std/drums: its manifest, declarations, audio files and content hash." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"path": map[string]any{"type": "string"}}), OutputSchema: mcpLibrarySchema(), Annotations: readOnly()}, mcpLibrary, librarySchema,
 			"show one library at a time"},
-		{mcpwire.Tool{Name: "params", Title: "List the sound controls", Description: "Without arguments: every voice, patch, effect and mixer strip that has controls, with its kind, family and number of controls (cicada.params_index.v1, about 19 KB). With voice (fm_bass, or a family such as fm), scope (an owner kind) or control (an ID or its start, such as fm_bass.op2): those controls with range, unit, default, meaning and which way each moves level, brightness, attack and decay (cicada.params.v1, as cicada params --json prints it; one patch is up to 70 KB)." + mcpCapNote,
+		{mcpwire.Tool{Name: "params", Title: "List the sound controls", Description: "Without arguments: every voice, patch, effect and mixer strip that has controls (cicada.params_index.v1). With voice, scope or control: matching controls with range, unit, default, meaning and measured acoustic directions (cicada.params.v1)." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"voice": map[string]any{"type": "string"}, "scope": map[string]any{"enum": controls.Scopes}, "control": map[string]any{"type": "string"}}), OutputSchema: mcpParamsSchema(), Annotations: readOnly()}, mcpParams, paramsSchema,
 			"give voice, such as fm_bass, or control; params without arguments lists the voices"},
+		{mcpwire.Tool{Name: "new_song", Title: "Create a new score", Description: "Create a valid edition-2 starter score inside the root without overwriting existing files; returns path and revision (cicada.new_song.v1)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"path": mcpScoreProperty, "title": map[string]any{"type": "string"}, "limiter": map[string]any{"type": "boolean"}}), OutputSchema: mcpNewSongSchema(), Annotations: readWrite()}, mcpNewSong, newSongSchema,
+			"pass a relative .cicada path inside the root"},
+		{mcpwire.Tool{Name: "apply", Title: "Apply edit intents", Description: "Preview or write revision-checked edit intents to a score (cicada.apply.v1). Set write:true to persist and record undo history." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "revision": map[string]any{"type": "string"}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpApply, applySchema,
+			"apply fewer intents per batch"},
+		{mcpwire.Tool{Name: "undo", Title: "Undo last score edit", Description: "Preview or apply byte-exact undo of the last edit recorded for a score (cicada.apply.v1)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpUndo, applySchema,
+			"inspect one score at a time"},
+		{mcpwire.Tool{Name: "redo", Title: "Redo last undone edit", Description: "Preview or apply byte-exact redo of an undone score edit (cicada.apply.v1)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpRedo, applySchema,
+			"inspect one score at a time"},
+		{mcpwire.Tool{Name: "render", Title: "Render a score to WAV", Description: "Render a score inside the root to a WAV inside the root, optionally targeting loudness (cicada.render.v1)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "output": map[string]any{"type": "string", "description": "output path inside the root ending in .wav"}, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tail": map[string]any{"type": "string"}, "rate": map[string]any{"type": "integer"}, "bits": map[string]any{"type": "integer"}, "loudness": map[string]any{"type": "number"}, "true_peak_max": map[string]any{"type": "number"}, "normalize": map[string]any{"type": "boolean"}, "export": map[string]any{"type": "string"}}), OutputSchema: mcpRenderSchema(), Annotations: readWrite()}, mcpRender, renderSchema,
+			"render fewer bars"},
+		{mcpwire.Tool{Name: "audition", Title: "Measure what a score sounds like", Description: "Analyze heard key, harmony mismatches, masking, brightness, loudness and true peaks of a score (cicada.audition.v1)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tracks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "peaks": map[string]any{"type": "integer"}, "detail": map[string]any{"type": "boolean"}, "no_bands": map[string]any{"type": "boolean"}}), OutputSchema: mcpAuditionSchema(), Annotations: readOnly()}, mcpAudition, scoreaudition.Schema,
+			"omit detail, set no_bands:true, or analyze fewer bars/tracks"},
 	}
 }
 
@@ -425,6 +451,211 @@ func mcpParams(arguments json.RawMessage) (any, bool) {
 		return mcpRefusal(paramsSchema, code, err)
 	}
 	return document, false
+}
+
+const newSongSchema = "cicada.new_song.v1"
+
+type newSongDocument struct {
+	Schema   string     `json:"schema"`
+	Score    string     `json:"score,omitempty"`
+	Revision string     `json:"revision,omitempty"`
+	Error    *jsonError `json:"error,omitempty"`
+}
+
+func mcpNewSong(arguments json.RawMessage) (any, bool) {
+	var in struct {
+		Path    string `json:"path"`
+		Title   string `json:"title"`
+		Limiter *bool  `json:"limiter"`
+	}
+	if err := mcpArguments(arguments, &in); err != nil {
+		return mcpRefusal(newSongSchema, "usage", err)
+	}
+	if err := mcpPath(in.Path, ".cicada"); err != nil {
+		return mcpRefusal(newSongSchema, "path_outside_root", err)
+	}
+	clean := path.Clean(filepath.ToSlash(in.Path))
+	if _, err := os.Stat(clean); err == nil {
+		return mcpRefusal(newSongSchema, "destination_exists", fmt.Errorf("%s already exists", clean))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return mcpRefusal(newSongSchema, "write", err)
+	}
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		title = strings.TrimSuffix(filepath.Base(clean), ".cicada")
+	}
+	source := fmt.Sprintf("cicada 2\ntitle %q\n%s", title, strings.TrimPrefix(starterBody, "\n"))
+	if in.Limiter == nil || *in.Limiter {
+		source += "\nfx ceiling limiter { ceiling = -1dBTP }\nmaster { insert = ceiling }\n"
+	}
+	if doc, docErr := notation.ParseDocument([]byte(source)); docErr == nil {
+		if formatted, fmtErr := notation.Format(doc); fmtErr == nil {
+			source = string(formatted)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(clean), 0o755); err != nil {
+		return mcpRefusal(newSongSchema, "write", err)
+	}
+	if err := os.WriteFile(clean, []byte(source), 0o644); err != nil {
+		return mcpRefusal(newSongSchema, "write", err)
+	}
+	return newSongDocument{Schema: newSongSchema, Score: clean, Revision: edits.Revision([]byte(source))}, false
+}
+
+func mcpApply(arguments json.RawMessage) (any, bool) {
+	var in struct {
+		Score    string            `json:"score"`
+		Revision string            `json:"revision"`
+		Intents  []json.RawMessage `json:"intents"`
+		Write    bool              `json:"write"`
+		Author   string            `json:"author"`
+		Session  string            `json:"session"`
+	}
+	if err := mcpArguments(arguments, &in); err != nil {
+		return mcpRefusal(applySchema, "usage", err)
+	}
+	if err := mcpPath(in.Score, ".cicada"); err != nil {
+		return mcpRefusal(applySchema, "path_outside_root", err)
+	}
+	if len(in.Intents) == 0 {
+		return mcpRefusal(applySchema, "usage", errors.New("intents must be non-empty"))
+	}
+	rawEnv, err := json.Marshal(map[string]any{
+		"version":  edits.EnvelopeVersion,
+		"revision": in.Revision,
+		"intents":  in.Intents,
+	})
+	if err != nil {
+		return mcpRefusal(applySchema, "decode", err)
+	}
+	var env edits.Envelope
+	if err := json.Unmarshal(rawEnv, &env); err != nil {
+		res, _ := runApplyEnvelope(in.Score, env, false, in.Author, in.Session, nil)
+		return applyResultDocument(res, &applyFailure{stage: "decode", err: err}), true
+	}
+	res, applyErr := runApplyEnvelope(in.Score, env, in.Write, in.Author, in.Session, nil)
+	return applyResultDocument(res, applyErr), applyErr != nil
+}
+
+func mcpUndo(arguments json.RawMessage) (any, bool) {
+	return mcpUndoRedo(arguments, false)
+}
+
+func mcpRedo(arguments json.RawMessage) (any, bool) {
+	return mcpUndoRedo(arguments, true)
+}
+
+func mcpUndoRedo(arguments json.RawMessage, redo bool) (any, bool) {
+	var in struct {
+		Score   string `json:"score"`
+		Write   bool   `json:"write"`
+		Author  string `json:"author"`
+		Session string `json:"session"`
+	}
+	if err := mcpArguments(arguments, &in); err != nil {
+		return mcpRefusal(applySchema, "usage", err)
+	}
+	if err := mcpPath(in.Score, ".cicada"); err != nil {
+		return mcpRefusal(applySchema, "path_outside_root", err)
+	}
+	res, err := runUndoRedo(in.Score, redo, in.Write, in.Author, in.Session, nil)
+	return applyResultDocument(res, err), err != nil
+}
+
+func mcpRender(arguments json.RawMessage) (any, bool) {
+	var in struct {
+		Score       string   `json:"score"`
+		Output      string   `json:"output"`
+		From        *int     `json:"from"`
+		Bars        *int     `json:"bars"`
+		Tail        string   `json:"tail"`
+		Rate        *int     `json:"rate"`
+		Bits        *int     `json:"bits"`
+		Loudness    *float64 `json:"loudness"`
+		TruePeakMax *float64 `json:"true_peak_max"`
+		Normalize   *bool    `json:"normalize"`
+		Export      string   `json:"export"`
+	}
+	if err := mcpArguments(arguments, &in); err != nil {
+		return mcpRefusal(renderSchema, "usage", err)
+	}
+	if err := mcpPath(in.Score, ".cicada"); err != nil {
+		return mcpRefusal(renderSchema, "path_outside_root", err)
+	}
+	if err := mcpPath(in.Output, ".wav"); err != nil {
+		return mcpRefusal(renderSchema, "path_outside_root", err)
+	}
+	args := []string{in.Score, "-o", in.Output}
+	if in.From != nil {
+		args = append(args, "--from", strconv.Itoa(*in.From))
+	}
+	if in.Bars != nil {
+		args = append(args, "--bars", strconv.Itoa(*in.Bars))
+	}
+	if in.Tail != "" {
+		args = append(args, "--tail", in.Tail)
+	}
+	if in.Rate != nil {
+		args = append(args, "--rate", strconv.Itoa(*in.Rate))
+	}
+	if in.Bits != nil {
+		args = append(args, "--bits", strconv.Itoa(*in.Bits))
+	}
+	if in.Loudness != nil {
+		args = append(args, "--loudness", strconv.FormatFloat(*in.Loudness, 'g', -1, 64))
+	}
+	if in.TruePeakMax != nil {
+		args = append(args, "--true-peak-max", strconv.FormatFloat(*in.TruePeakMax, 'g', -1, 64))
+	}
+	if in.Normalize != nil && *in.Normalize {
+		args = append(args, "--normalize=true")
+	}
+	if in.Export != "" {
+		args = append(args, "--export", in.Export)
+	}
+	var stdout bytes.Buffer
+	code := renderJSONMain("render", args, &stdout, io.Discard)
+	return jsonDocument(stdout.Bytes()), code != 0
+}
+
+func mcpAudition(arguments json.RawMessage) (any, bool) {
+	var in struct {
+		Score   string   `json:"score"`
+		From    *int     `json:"from"`
+		Bars    *int     `json:"bars"`
+		Tracks  []string `json:"tracks"`
+		Peaks   *int     `json:"peaks"`
+		Detail  bool     `json:"detail"`
+		NoBands bool     `json:"no_bands"`
+	}
+	if err := mcpArguments(arguments, &in); err != nil {
+		return mcpRefusal(scoreaudition.Schema, "usage", err)
+	}
+	if err := mcpPath(in.Score, ".cicada"); err != nil {
+		return mcpRefusal(scoreaudition.Schema, "path_outside_root", err)
+	}
+	args := []string{in.Score, "--json"}
+	if in.From != nil {
+		args = append(args, "--from", strconv.Itoa(*in.From))
+	}
+	if in.Bars != nil {
+		args = append(args, "--bars", strconv.Itoa(*in.Bars))
+	}
+	if len(in.Tracks) > 0 {
+		args = append(args, "--tracks", strings.Join(in.Tracks, ","))
+	}
+	if in.Peaks != nil {
+		args = append(args, "--peaks", strconv.Itoa(*in.Peaks))
+	}
+	if in.Detail {
+		args = append(args, "--detail")
+	}
+	if in.NoBands {
+		args = append(args, "--no-bands")
+	}
+	var stdout bytes.Buffer
+	err := auditionCommand(args, &stdout, io.Discard)
+	return jsonDocument(stdout.Bytes()), err != nil
 }
 
 // mcpResources lists the guide pages: the same text cicada agents and cicada
