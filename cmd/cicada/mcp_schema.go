@@ -233,3 +233,15 @@ func mcpRenderSchema() json.RawMessage {
 func mcpAuditionSchema() json.RawMessage {
 	return mcpOutputSchema(nil, scoreaudition.Report{Schema: scoreaudition.Schema})
 }
+
+func mcpStudioStatusSchema() json.RawMessage {
+	return mcpOutputSchema(nil, studioStatusDocument{Schema: studioStatusSchema})
+}
+
+func mcpStudioProposeSchema() json.RawMessage {
+	return mcpOutputSchema(nil, studioProposeDocument{Schema: studioProposeSchema})
+}
+
+func mcpStudioApplySchema() json.RawMessage {
+	return mcpOutputSchema(nil, studioApplyDocument{Schema: studioApplySchema})
+}

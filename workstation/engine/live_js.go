@@ -1145,9 +1145,8 @@ func rememberLiveMIDI(connected bool) {
 func (u *liveUI) midiStatus(message string) {
 	if inline := u.query("[data-live-midi-message]"); workspacePresent(inline) {
 		inline.Set("textContent", message)
-	} else {
-		u.status.Set(message)
 	}
+	u.status.Set(message)
 }
 
 func (u *liveUI) enableMIDI() {
@@ -1171,16 +1170,7 @@ func (u *liveUI) enableMIDI() {
 		return
 	}
 	if !u.midi.IsUndefined() {
-		rememberLiveMIDI(false)
-		u.releaseMIDIPrefix("midi:web:")
-		u.clearWebMIDIPorts()
-		u.midi.Call("removeEventListener", "statechange", u.midiWatcher)
-		u.midiWatcher.Release()
-		u.midi, u.midiReady, u.webMIDIPorts = js.Undefined(), false, nil
-		u.syncMIDIState()
-		u.renderMIDIPortDevices()
-		u.query("[data-live-control=midi]").Set("textContent", "Enable MIDI")
-		u.midiStatus("MIDI disconnected.")
+		u.bindMIDI()
 		return
 	}
 	if u.midiRequest {
@@ -1206,7 +1196,6 @@ func (u *liveUI) enableMIDI() {
 		rememberLiveMIDI(true)
 		u.midiReady = true
 		u.syncMIDIState()
-		u.query("[data-live-control=midi]").Set("textContent", "Disconnect MIDI")
 		u.bindMIDI()
 		u.midiWatcher = js.FuncOf(func(js.Value, []js.Value) any {
 			u.bindMIDI()
@@ -1259,7 +1248,7 @@ func (u *liveUI) bindMIDI() {
 	}
 	u.webMIDIPorts = ports
 	u.renderMIDIPortDevices()
-	u.midiStatus(fmt.Sprintf("MIDI enabled · Inputs %d", count))
+	u.midiStatus(fmt.Sprintf("MIDI enabled · %d inputs · no system-exclusive access", count))
 }
 func (u *liveUI) midiMessage(device string, data js.Value) {
 	u.midiMessageAt(device, data, nil)

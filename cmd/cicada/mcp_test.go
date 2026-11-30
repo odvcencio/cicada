@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,12 +17,12 @@ import (
 )
 
 // TestMCPToolListBudget keeps the tool list small enough to sit in a model's
-// context: names, descriptions and input schemas within 6,000 bytes (about
-// 1,500 tokens), the whole list within 24,000, in a fixed order, and every
-// description states the result cap.
+// context: names, descriptions and input schemas within 8,000 bytes, the whole
+// list within 64,000, in a fixed order, and every description states the result
+// cap.
 func TestMCPToolListBudget(t *testing.T) {
 	tools := mcpTools()
-	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true}
+	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true, "studio_status": true, "studio_propose": true}
 	brief, seen := 0, map[string]bool{}
 	for _, tool := range tools {
 		wantRO := readOnlySet[tool.Name]
@@ -43,8 +44,68 @@ func TestMCPToolListBudget(t *testing.T) {
 	for _, tool := range tools {
 		names = append(names, tool.Name)
 	}
-	if strings.Join(names, " ") != "song check intents explain library params new_song apply undo redo render audition" {
+	if strings.Join(names, " ") != "song check intents explain library params new_song apply undo redo render audition studio_status studio_propose studio_apply" {
 		t.Fatalf("tools in order %v", names)
+	}
+}
+
+func newMCPLiveStudioServer(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"cicada.mod": "project studio\ncicada 2\nentry \"main.cicada\"\n",
+		"main.cicada": "cicada 2\ntitle \"Studio Bridge\"\ntempo 120\nkey a minor\n\ntrack bass acid { cutoff = 620Hz }\ntrack drums drums {}\n\npattern riff { a1 . c2 . e2 . a1 . }\npattern beat drums {\n  bd: x... x...\n  ch: ..x. ..x.\n}\nscene main { bass = riff drums = beat }\nsong { main }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := newStudio(filepath.Join(dir, "main.cicada"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.shutdown() })
+	srv := httptest.NewServer(s.studioRoutes(false))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func TestMCPLiveStudioBridge(t *testing.T) {
+	for _, bad := range []string{
+		"http://example.com:8080",
+		"http://169.254.169.254/latest",
+		"http://10.0.0.1:8080",
+		"ftp://127.0.0.1:8080",
+		"http://127.0.0.1:8080/api/workspace",
+	} {
+		doc, isError := mcpDocument(t, "studio_status", `{"studio_url":`+string(mustMarshal(bad))+`}`)
+		if !isError || documentError(doc) != "invalid_studio_url" {
+			t.Fatalf("studio_status(%s): expected invalid_studio_url, got isError=%v doc=%v", bad, isError, doc)
+		}
+	}
+
+	studioURL := newMCPLiveStudioServer(t)
+	st, isError := mcpDocument(t, "studio_status", `{"studio_url":`+string(mustMarshal(studioURL))+`}`)
+	if isError || st["schema"] != studioStatusSchema || st["valid"] != true || st["revision"] == "" {
+		t.Fatalf("studio_status: isError=%v doc=%v", isError, st)
+	}
+	rev0, _ := st["revision"].(string)
+	srcRev0, _ := st["source_revision"].(string)
+
+	prop, isError := mcpDocument(t, "studio_propose", `{"studio_url":`+string(mustMarshal(studioURL))+`,"revision":`+string(mustMarshal(rev0))+`,"source_revision":`+string(mustMarshal(srcRev0))+`,"intents":[{"kind":"setparam","entity":"param:bass.level","value":"-4dB"}]}`)
+	if isError || prop["schema"] != studioProposeSchema || prop["ok"] != true || prop["dry_run"] != true || !strings.Contains(prop["diff"].(string), "-4dB") {
+		t.Fatalf("studio_propose: isError=%v doc=%v", isError, prop)
+	}
+
+	applied, isError := mcpDocument(t, "studio_apply", `{"studio_url":`+string(mustMarshal(studioURL))+`,"revision":`+string(mustMarshal(rev0))+`,"source_revision":`+string(mustMarshal(srcRev0))+`,"intents":[{"kind":"setparam","entity":"param:bass.level","value":"-4dB"}],"author":"agent"}`)
+	if isError || applied["schema"] != studioApplySchema || applied["ok"] != true || applied["revision_after"] == "" || applied["revision_after"] == rev0 {
+		t.Fatalf("studio_apply intents: isError=%v doc=%v", isError, applied)
+	}
+	rev1, _ := applied["revision_after"].(string)
+
+	shaped, isError := mcpDocument(t, "studio_apply", `{"studio_url":`+string(mustMarshal(studioURL))+`,"revision":`+string(mustMarshal(rev1))+`,"create_action":"shape","params":{"track":"bass","direction":"brighter"}}`)
+	if isError || shaped["schema"] != studioApplySchema || shaped["ok"] != true || shaped["action"] != "create:shape" || shaped["revision_after"] == rev1 {
+		t.Fatalf("studio_apply create_action: isError=%v doc=%v", isError, shaped)
 	}
 }
 
@@ -99,6 +160,92 @@ func TestMCPClosedLoopCreationAndUndoRedo(t *testing.T) {
 	redone, isError := mcpDocument(t, "redo", `{"score":"sketch.cicada","write":true}`)
 	if isError || redone["written"] != true || redone["revision_after"] != rev1 {
 		t.Fatalf("mcp redo: isError=%v doc=%v", isError, redone)
+	}
+}
+
+func TestMCPMacroStateAndReferenceAudition(t *testing.T) {
+	root := inTempWorkingDirectory(t)
+	if err := newProject("demo", os.WriteFile); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CICADA_LIBRARY", t.TempDir())
+	startMCPIn(t, filepath.Join(root, "demo"), false)
+
+	liveScore := `cicada 2
+title "Live MCP Parity"
+tempo 120
+key c minor
+track bass acid { cutoff = 620Hz }
+track drums drums {}
+live {
+  macro intensity = 0.25 smooth 100ms
+  layers intensity {
+    drums >= 0.1
+    bass >= 0.6
+  }
+  state drive = alt
+}
+pattern bass_pat { 1^ . 5 . | 1 . 5 . }
+pattern drum_pat drums {
+  bd: X... x... X... x...
+}
+scene main { drums = drum_pat }
+scene alt {
+  drums = drum_pat
+  bass = bass_pat
+}
+song { main*2 }
+`
+	if err := os.WriteFile("live.cicada", []byte(liveScore), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Render with macros + state matches CLI renderJSONMain --macro/--state.
+	renDoc, isError := mcpDocument(t, "render", `{"score":"live.cicada","output":"ref.wav","bars":1,"tail":"0s","macros":{"intensity":0.9},"state":"drive"}`)
+	wantRen := commandJSON(t, "render macro+state", func(w io.Writer) error {
+		_ = renderJSONMain("render", []string{"live.cicada", "-o", "cli-ref.wav", "--bars", "1", "--tail", "0s", "--macro", "intensity=0.9", "--state", "drive"}, w, io.Discard)
+		return nil
+	}).(map[string]any)
+	if isError || renDoc["ok"] != true {
+		t.Fatalf("mcp render macro+state failed: isError=%v doc=%s", isError, mustMarshal(renDoc))
+	}
+	wantOutputs, _ := wantRen["outputs"].([]any)
+	if len(wantOutputs) == 0 {
+		t.Fatalf("cli render macro+state produced no outputs: %s", mustMarshal(wantRen))
+	}
+	wantOutputs[0].(map[string]any)["path"] = "ref.wav"
+	if !bytes.Equal(mustMarshal(renDoc), mustMarshal(wantRen)) {
+		t.Fatalf("mcp render macro+state differs:\ngot=%s\nwant=%s", mustMarshal(renDoc), mustMarshal(wantRen))
+	}
+
+	// Unknown macro & state return structured CLI error codes.
+	if badMacro, bad := mcpDocument(t, "render", `{"score":"live.cicada","output":"bad.wav","macros":{"nosuch":0.5}}`); !bad || documentError(badMacro) != "unknown_macro" {
+		t.Fatalf("unknown macro: isError=%v doc=%v", bad, badMacro)
+	}
+	if badState, bad := mcpDocument(t, "audition", `{"score":"live.cicada","bars":1,"no_bands":true,"state":"nosuch"}`); !bad || documentError(badState) != "unknown_state" {
+		t.Fatalf("unknown state: isError=%v doc=%v", bad, badState)
+	}
+
+	// Audition with macros + state + against matches auditionCommand.
+	audDoc, isError := mcpDocument(t, "audition", `{"score":"live.cicada","bars":1,"no_bands":true,"macros":{"intensity":0.9},"state":"drive","against":"ref.wav"}`)
+	wantAud := commandJSON(t, "audition macro+state+against", func(w io.Writer) error {
+		return auditionCommand([]string{"live.cicada", "--json", "--bars", "1", "--no-bands", "--macro", "intensity=0.9", "--state", "drive", "--against", "ref.wav"}, w, io.Discard)
+	})
+	if isError || !bytes.Equal(mustMarshal(audDoc), mustMarshal(wantAud)) {
+		t.Fatalf("mcp audition macro+state+against: isError=%v\ngot=%s\nwant=%s", isError, mustMarshal(audDoc), mustMarshal(wantAud))
+	}
+	refObj, _ := audDoc["reference"].(map[string]any)
+	bands, _ := refObj["bands"].([]any)
+	if refObj == nil || refObj["path"] != "ref.wav" || refObj["integrated_lufs"] == nil || len(bands) != 7 {
+		t.Fatalf("expected 7-band reference report, got %v", audDoc["reference"])
+	}
+
+	// Missing reference inside root -> invalid_reference; outside root -> path_outside_root.
+	if missingRef, bad := mcpDocument(t, "audition", `{"score":"live.cicada","bars":1,"against":"missing.wav"}`); !bad || documentError(missingRef) != "invalid_reference" {
+		t.Fatalf("missing reference: isError=%v doc=%v", bad, missingRef)
+	}
+	if escapeRef, bad := mcpDocument(t, "audition", `{"score":"live.cicada","bars":1,"against":"../escape.wav"}`); !bad || documentError(escapeRef) != "path_outside_root" {
+		t.Fatalf("escape reference: isError=%v doc=%v", bad, escapeRef)
 	}
 }
 

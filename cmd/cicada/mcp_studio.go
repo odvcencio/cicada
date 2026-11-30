@@ -1,0 +1,404 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	edits "m31labs.dev/cicada/edit"
+)
+
+const (
+	studioStatusSchema  = "cicada.studio_status.v1"
+	studioProposeSchema = "cicada.studio_propose.v1"
+	studioApplySchema   = "cicada.studio_apply.v1"
+)
+
+type studioStatusDocument struct {
+	Schema         string   `json:"schema"`
+	URL            string   `json:"url"`
+	Filename       string   `json:"filename"`
+	Revision       string   `json:"revision"`
+	SourceRevision string   `json:"source_revision,omitempty"`
+	Valid          bool     `json:"valid"`
+	Title          string   `json:"title"`
+	TempoMilli     int      `json:"tempo_milli"`
+	Key            string   `json:"key"`
+	Tracks         []string `json:"tracks"`
+	Patterns       []string `json:"patterns"`
+	Playing        bool     `json:"playing"`
+	ErrorText      string   `json:"error_text,omitempty"`
+}
+
+type studioProposeDocument struct {
+	Schema        string `json:"schema"`
+	URL           string `json:"url"`
+	OK            bool   `json:"ok"`
+	DryRun        bool   `json:"dry_run"`
+	Revision      string `json:"revision"`
+	Diff          string `json:"diff"`
+	Convertible   *bool  `json:"convertible,omitempty"`
+	Cause         string `json:"cause,omitempty"`
+	RefusalReason string `json:"refusal_reason,omitempty"`
+	Message       string `json:"message,omitempty"`
+}
+
+type studioApplyDocument struct {
+	Schema         string   `json:"schema"`
+	URL            string   `json:"url"`
+	OK             bool     `json:"ok"`
+	Action         string   `json:"action"`
+	RevisionBefore string   `json:"revision_before"`
+	RevisionAfter  string   `json:"revision_after"`
+	SourceRevision string   `json:"source_revision,omitempty"`
+	Label          string   `json:"label,omitempty"`
+	Warnings       []string `json:"warnings,omitempty"`
+	Message        string   `json:"message,omitempty"`
+}
+
+var createNoteScaleNames = []string{"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}
+
+// validateLoopbackStudioURL parses raw and enforces a strict loopback HTTP(S)
+// target (localhost, 127.0.0.1, or ::1) so MCP Studio bridge tools cannot be
+// aimed at LAN, external, or cloud-metadata endpoints.
+func validateLoopbackStudioURL(raw string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, fmt.Errorf("studio_url is required")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("invalid studio_url %q: %w", raw, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, fmt.Errorf("studio_url must use http or https")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("studio_url cannot carry credentials, query parameters, or fragments")
+	}
+	if u.Path != "" && u.Path != "/" {
+		return nil, fmt.Errorf("studio_url must point to the Studio server origin, not path %q", u.Path)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return nil, fmt.Errorf("studio_url must include a loopback host")
+	}
+	if !strings.EqualFold(host, "localhost") {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return nil, fmt.Errorf("studio_url host %q is not loopback (localhost, 127.0.0.1, or ::1)", host)
+		}
+	}
+	u.Path, u.RawPath = "", ""
+	return u, nil
+}
+
+func studioBridgeClient() *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func studioBridgeDo(method string, base *url.URL, endpoint string, sourceRev string, payload any) (int, http.Header, []byte, error) {
+	var body io.Reader
+	if payload != nil {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequest(method, base.String()+endpoint, body)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", base.String())
+	}
+	if sourceRev != "" {
+		req.Header.Set("X-Cicada-Source-Revision", sourceRev)
+	}
+	resp, err := studioBridgeClient().Do(req)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return resp.StatusCode, resp.Header, nil, err
+	}
+	return resp.StatusCode, resp.Header, data, nil
+}
+
+func studioBridgeError(schema string, status int, data []byte) (any, bool) {
+	var body struct {
+		Error  string `json:"error"`
+		Code   string `json:"code"`
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(data, &body)
+	code := body.Code
+	if code == "" {
+		switch status {
+		case http.StatusConflict:
+			code = "revision_mismatch"
+		case http.StatusUnprocessableEntity:
+			code = "intent_refused"
+		default:
+			code = fmt.Sprintf("http_%d", status)
+		}
+	}
+	msg := body.Error
+	if msg == "" {
+		msg = fmt.Sprintf("Studio returned HTTP %d", status)
+	}
+	if body.Reason != "" && !strings.Contains(msg, body.Reason) {
+		msg = fmt.Sprintf("%s (%s)", msg, body.Reason)
+	}
+	return mcpRefusal(schema, code, errors.New(msg))
+}
+
+func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
+	var in struct {
+		StudioURL string `json:"studio_url"`
+	}
+	if err := mcpArguments(arguments, &in); err != nil {
+		return mcpRefusal(studioStatusSchema, "usage", err)
+	}
+	base, err := validateLoopbackStudioURL(in.StudioURL)
+	if err != nil {
+		return mcpRefusal(studioStatusSchema, "invalid_studio_url", err)
+	}
+	status, _, data, err := studioBridgeDo(http.MethodGet, base, "/api/workspace", "", nil)
+	if err != nil {
+		return mcpRefusal(studioStatusSchema, "studio_unreachable", err)
+	}
+	if status != http.StatusOK {
+		return studioBridgeError(studioStatusSchema, status, data)
+	}
+	var ws struct {
+		Filename       string `json:"filename"`
+		Revision       string `json:"revision"`
+		SourceRevision string `json:"source_revision"`
+		Valid          bool   `json:"valid"`
+		Error          string `json:"error"`
+		Project        *struct {
+			Title      string `json:"title"`
+			TempoMilli int    `json:"tempo_milli"`
+			Key        struct {
+				Root  uint8  `json:"root"`
+				Scale string `json:"scale"`
+			} `json:"key"`
+			Tracks   []struct{ ID string `json:"id"` } `json:"tracks"`
+			Patterns []struct{ ID string `json:"id"` } `json:"patterns"`
+		} `json:"project"`
+	}
+	if err := json.Unmarshal(data, &ws); err != nil {
+		return mcpRefusal(studioStatusSchema, "invalid_response", err)
+	}
+	doc := studioStatusDocument{
+		Schema:         studioStatusSchema,
+		URL:            base.String(),
+		Filename:       ws.Filename,
+		Revision:       ws.Revision,
+		SourceRevision: ws.SourceRevision,
+		Valid:          ws.Valid,
+		Tracks:         []string{},
+		Patterns:       []string{},
+		ErrorText:      ws.Error,
+	}
+	if ws.Project != nil {
+		doc.Title = ws.Project.Title
+		doc.TempoMilli = ws.Project.TempoMilli
+		if ws.Project.Key.Scale != "" {
+			doc.Key = fmt.Sprintf("%s %s", createNoteScaleNames[int(ws.Project.Key.Root)%len(createNoteScaleNames)], ws.Project.Key.Scale)
+		}
+		for _, tr := range ws.Project.Tracks {
+			doc.Tracks = append(doc.Tracks, tr.ID)
+		}
+		for _, pat := range ws.Project.Patterns {
+			doc.Patterns = append(doc.Patterns, pat.ID)
+		}
+	}
+	if tStatus, _, tData, tErr := studioBridgeDo(http.MethodGet, base, "/api/transport", "", nil); tErr == nil && tStatus == http.StatusOK {
+		var tr struct {
+			Playing bool `json:"playing"`
+		}
+		if json.Unmarshal(tData, &tr) == nil {
+			doc.Playing = tr.Playing
+		}
+	}
+	return doc, false
+}
+
+func mcpStudioPropose(arguments json.RawMessage) (any, bool) {
+	var in struct {
+		StudioURL      string            `json:"studio_url"`
+		Revision       string            `json:"revision"`
+		SourceRevision string            `json:"source_revision"`
+		Intents        []json.RawMessage `json:"intents"`
+		Author         string            `json:"author"`
+		Session        string            `json:"session"`
+	}
+	if err := mcpArguments(arguments, &in); err != nil {
+		return mcpRefusal(studioProposeSchema, "usage", err)
+	}
+	base, err := validateLoopbackStudioURL(in.StudioURL)
+	if err != nil {
+		return mcpRefusal(studioProposeSchema, "invalid_studio_url", err)
+	}
+	if in.Revision == "" || len(in.Intents) == 0 {
+		return mcpRefusal(studioProposeSchema, "usage", errors.New("revision and non-empty intents are required"))
+	}
+	body := map[string]any{
+		"version":  edits.EnvelopeVersion,
+		"revision": in.Revision,
+		"dryRun":   true,
+		"intents":  in.Intents,
+	}
+	if in.Author != "" {
+		body["author"] = in.Author
+	}
+	if in.Session != "" {
+		body["session"] = in.Session
+	}
+	status, _, data, err := studioBridgeDo(http.MethodPost, base, "/api/intents", in.SourceRevision, body)
+	if err != nil {
+		return mcpRefusal(studioProposeSchema, "studio_unreachable", err)
+	}
+	if status != http.StatusOK {
+		return studioBridgeError(studioProposeSchema, status, data)
+	}
+	var resp struct {
+		Diff        string `json:"diff"`
+		Revision    string `json:"revision"`
+		Valid       bool   `json:"valid"`
+		Convertible *bool  `json:"convertible"`
+		Cause       string `json:"cause"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return mcpRefusal(studioProposeSchema, "invalid_response", err)
+	}
+	ok := resp.Valid
+	if !ok && resp.Convertible != nil && *resp.Convertible {
+		ok = true
+	}
+	return studioProposeDocument{
+		Schema:      studioProposeSchema,
+		URL:         base.String(),
+		OK:          ok,
+		DryRun:      true,
+		Revision:    resp.Revision,
+		Diff:        resp.Diff,
+		Convertible: resp.Convertible,
+		Cause:       resp.Cause,
+	}, false
+}
+
+func mcpStudioApply(arguments json.RawMessage) (any, bool) {
+	var in struct {
+		StudioURL      string            `json:"studio_url"`
+		Revision       string            `json:"revision"`
+		SourceRevision string            `json:"source_revision"`
+		Intents        []json.RawMessage `json:"intents"`
+		CreateAction   string            `json:"create_action"`
+		Params         map[string]any    `json:"params"`
+		Author         string            `json:"author"`
+		Session        string            `json:"session"`
+	}
+	if err := mcpArguments(arguments, &in); err != nil {
+		return mcpRefusal(studioApplySchema, "usage", err)
+	}
+	base, err := validateLoopbackStudioURL(in.StudioURL)
+	if err != nil {
+		return mcpRefusal(studioApplySchema, "invalid_studio_url", err)
+	}
+	if in.Revision == "" {
+		return mcpRefusal(studioApplySchema, "usage", errors.New("revision is required"))
+	}
+	hasIntents := len(in.Intents) > 0
+	hasCreate := in.CreateAction != ""
+	if hasIntents == hasCreate {
+		return mcpRefusal(studioApplySchema, "usage", errors.New("give exactly one of intents or create_action"))
+	}
+	var endpoint, actionLabel string
+	var reqBody map[string]any
+	if hasIntents {
+		endpoint, actionLabel = "/api/intents", "intents"
+		reqBody = map[string]any{
+			"version":  edits.EnvelopeVersion,
+			"revision": in.Revision,
+			"dryRun":   false,
+			"intents":  in.Intents,
+		}
+		if in.Author != "" {
+			reqBody["author"] = in.Author
+		}
+		if in.Session != "" {
+			reqBody["session"] = in.Session
+		}
+	} else {
+		switch in.CreateAction {
+		case "starter", "shape", "progression", "polish":
+			endpoint = "/api/create/" + in.CreateAction
+			actionLabel = "create:" + in.CreateAction
+		default:
+			return mcpRefusal(studioApplySchema, "usage", fmt.Errorf("unknown create_action %q", in.CreateAction))
+		}
+		reqBody = map[string]any{"revision": in.Revision}
+		for k, v := range in.Params {
+			if k != "revision" {
+				reqBody[k] = v
+			}
+		}
+		if in.SourceRevision != "" {
+			if _, exists := reqBody["source_revision"]; !exists {
+				reqBody["source_revision"] = in.SourceRevision
+			}
+		}
+	}
+	status, hdr, data, err := studioBridgeDo(http.MethodPost, base, endpoint, in.SourceRevision, reqBody)
+	if err != nil {
+		return mcpRefusal(studioApplySchema, "studio_unreachable", err)
+	}
+	if status != http.StatusOK {
+		return studioBridgeError(studioApplySchema, status, data)
+	}
+	var resp struct {
+		Revision       string   `json:"revision"`
+		SourceRevision string   `json:"source_revision"`
+		Label          string   `json:"label"`
+		Message        string   `json:"message"`
+		Warnings       []string `json:"warnings"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return mcpRefusal(studioApplySchema, "invalid_response", err)
+	}
+	srcRev := resp.SourceRevision
+	if srcRev == "" {
+		srcRev = hdr.Get("X-Cicada-Write-Source-Revision")
+	}
+	return studioApplyDocument{
+		Schema:         studioApplySchema,
+		URL:            base.String(),
+		OK:             true,
+		Action:         actionLabel,
+		RevisionBefore: in.Revision,
+		RevisionAfter:  resp.Revision,
+		SourceRevision: srcRev,
+		Label:          resp.Label,
+		Warnings:       resp.Warnings,
+		Message:        resp.Message,
+	}, false
+}
