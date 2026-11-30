@@ -349,7 +349,7 @@ func (s *studioApp) mixerStrip(v workspace, csrf string, c mixerChannel, link st
 		meter = stripMeter(c.Meter, c.Name)
 	}
 	level := c.Strip.Fields["level"]
-	fader := s.mixerFader(v, csrf, c.Name, level)
+	fader := s.mixerFader(v, csrf, c.Name, level, link != "")
 	if !mixerFaderShows(v, level) {
 		var content gosx.Node = gosx.Fragment()
 		if level.Supported && level.Value != nil {

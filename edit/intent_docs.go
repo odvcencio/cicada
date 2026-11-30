@@ -343,6 +343,29 @@ var intentDocs = map[string]typeDoc{
 			"Velocity": "velocity: the new value instead of dv, 1–127",
 		},
 	},
+	"EditPlacementSelection": {
+		Meaning: "moves or duplicates named placements together on their tracks",
+		Notes:   "The earliest selected placement starts at At. A duplicate without At starts after the whole selection on the first compatible tick.",
+		Examples: []string{
+			"{\"kind\":\"editplacementselection\",\"placements\":[\"drum-verse\",\"bass-verse\"],\"action\":\"duplicate\",\"at\":\"@9.1.1\"}",
+		},
+		Fields: map[string]string{
+			"Action":     "move or duplicate",
+			"At":         "destination of the earliest placement",
+			"Placements": "selected placement names",
+		},
+	},
+	"EditTimelineTime": {
+		Meaning: "inserts, deletes, or duplicates whole bars across every track of a named arrangement, including its markers and controls",
+		Examples: []string{
+			"{\"kind\":\"edittimelinetime\",\"action\":\"duplicate\",\"bar\":5,\"bars\":4}",
+		},
+		Fields: map[string]string{
+			"Action": "insert, delete, or duplicate",
+			"Bar":    "one-based first bar",
+			"Bars":   "length of the edit, in bars",
+		},
+	},
 	"InsertLibraryItem": {
 		Meaning: "imports a library and binds a track to one of its items",
 		Notes:   "On an existing track a new voice goes through settrackvoice's checks that look at the voice: drum lanes and the rows and marks it ignores, with acceptchanges, and refusals with the same reasons. Accepting changes requires the revision of the score whose changes were reviewed. The host resolves the library first. PresetInstance names an effect instance when Reference is an effect preset. cicada apply does not pin libraries: the project's cicada.sum must already pin the library, or the edit is refused with CICADA-LIB-HASH (Studio pins it before applying).",

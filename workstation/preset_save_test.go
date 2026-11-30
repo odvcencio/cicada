@@ -17,6 +17,10 @@ func TestPresetSaveRequiresFullSourceRevision(t *testing.T) {
 			t.Fatalf("missing preset control %q", want)
 		}
 	}
+	device := getPage(t, client, address+"/studio?tab=mixer&dock=device&deviceTrack=lead")
+	if strings.Count(device, "data-preset-save") != 1 || !strings.Contains(device, "Save lead as a preset") {
+		t.Fatal("the selected channel must have one preset form in Device")
+	}
 	fields := url.Values{"csrf_token": {tokenFromPage(t, page)}, "revision": {"current"}, "source_revision": {"all-sources"}, "track": {"bass"}, "name": {"bright"}}
 	r := post(t, client, address+"/__actions/preset-save", fields, false, address)
 	r.Body.Close()

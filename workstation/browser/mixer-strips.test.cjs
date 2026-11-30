@@ -358,8 +358,8 @@ test('each strip shows only direct controls, in rows that line up, with the mast
       return {
         kinds: strips.map(strip => [strip.dataset.mixerStrip, strip.querySelector('.strip-kind').textContent]),
         names: strips.map(strip => strip.querySelector('.strip-name a')?.getAttribute('aria-label') || ''),
-        // What left the face: Set forms, the out select, effect fields and chains.
-        leftovers: panel.querySelectorAll('.strips .mixer-control, .strips .effect-chain, .strips select, .strips input[type=number], .strips input[type=text]').length,
+        // Exact dB entry lives inside its strip disclosure. Routing and chains live in Device.
+        leftovers: panel.querySelectorAll('.strips .mixer-control, .strips .effect-chain, .strips select, .strips input[type=number]:not(.strip-precision input), .strips input[type=text]').length,
         refusal: panel.innerHTML.includes('CICADA-UNSUPPORTED') || panel.innerText.includes('not implemented'),
         rows: rows.map(row => strips.map(strip => { const cell = strip.querySelector(':scope > ' + row); return cell ? [Math.round(box(cell).top), Math.round(box(cell).height)] : null; })),
         edges: strips.map(strip => [Math.round(box(strip).left), Math.round(box(strip).right)]),
@@ -367,7 +367,7 @@ test('each strip shows only direct controls, in rows that line up, with the mast
         selected: strips.filter(strip => strip.dataset.mixerSelected === 'true').map(strip => strip.dataset.mixerStrip),
       };
     });
-    assert.equal(face.leftovers, 0, 'no exact-value form, select or chain editor is on a strip face');
+    assert.equal(face.leftovers, 0, 'routing and chain editors stay off the strip face');
     assert.equal(face.refusal, false, 'the Mixer view prints no raw refusal');
     assert.deepEqual(face.kinds[0], ['track', 'acid'], 'a track names its instrument kind');
     assert.ok(face.kinds.some(([kind, label]) => kind === 'bus' && label === 'Bus'), 'a bus says it is a bus');
@@ -512,6 +512,26 @@ test('a strip name opens the bus, the master and a track in Device, where exact 
     };
     // The dock shows Clip until a strip is chosen.
     assert.equal(await page.locator('#detail-tab-device').getAttribute('aria-selected'), 'false');
+
+    // Reach Mixer from Arrange so a save must preserve the live tab selection.
+    await page.locator('#view-tab-arrange').click();
+    await page.locator('#view-tab-mixer').click();
+    const stripLevel = page.locator('#view-panel-mixer .strip[data-mixer-strip=track] .strip-precision').first();
+    await stripLevel.locator('summary').click();
+    await stripLevel.getByRole('spinbutton').fill('-8.5');
+    let levelRevision = await revision();
+    await stripLevel.getByRole('spinbutton').press('Enter');
+    await settled(levelRevision);
+    assert.equal(await page.locator('#view-tab-mixer').getAttribute('aria-selected'), 'true');
+    assert.match(await stripLevel.locator('.strip-readout').innerText(), /-8\.5/);
+    const quieter = await source();
+    levelRevision = await revision();
+    await stripLevel.getByRole('button', {name: /to 0 dB/}).click();
+    await settled(levelRevision);
+    assert.match(await stripLevel.locator('.strip-readout').innerText(), /^0\.0/);
+    await page.getByRole('button', {name: 'Undo', exact: true}).click();
+    await until(async () => await source() === quieter, 'Undo restores the exact typed gain');
+    await undo('a second Undo restores the original strip level');
 
     // A bus.
     const busName = page.getByRole('link', {name: 'Open music in Device', exact: true});

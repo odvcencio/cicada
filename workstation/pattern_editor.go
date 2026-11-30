@@ -420,6 +420,32 @@ var noteNames = [...]string{"C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G�
 
 func noteName(pitch int) string { return fmt.Sprintf("%s%d", noteNames[pitch%12], pitch/12-1) }
 
+// editorPattern resolves the same part for the Clip header and the editor.
+// A named pattern takes precedence over a placement. A stale selection or
+// an audio clip leaves the pattern editor on its ordinary library fallback.
+func editorPattern(p *project.Project, q url.Values) (part project.Pattern, inferredTrack string, hasContext bool) {
+	id := q.Get("pattern")
+	if id == "" {
+		if place := arrangementSelection(p, q.Get("placement")); place != nil {
+			for _, track := range p.Tracks {
+				if track.ID == place.Track && track.Kind != "audio" {
+					id, inferredTrack = place.Content, place.Track
+					break
+				}
+			}
+		}
+	}
+	for _, candidate := range p.Patterns {
+		if candidate.ID == id {
+			return candidate, inferredTrack, true
+		}
+	}
+	if len(p.Patterns) > 0 {
+		part = p.Patterns[0]
+	}
+	return part, "", false
+}
+
 func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx.Node {
 	if v.Project == nil {
 		return failure(fmt.Errorf("save a valid score to open the pattern editor"))
@@ -438,62 +464,26 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 		return ui.Panel(ui.PanelProps{ID: "patterns", Title: "Pattern editor", Description: "Create your first pattern, then draw notes or drum hits in its grid."}, patternMachineLink(ctx.Request.URL.Query().Get("track"), "", ctx.Request.URL.Query().Get("scene")), s.patternCreation(ctx, v, csrf, ""))
 	}
 	q := ctx.Request.URL.Query()
-	patternID, selectedTrack := q.Get("pattern"), ""
-	placementID := q.Get("placement")
-	if patternID == "" && placementID == "" && v.Project.Arrange != nil && len(v.Project.Arrange.Placements) > 0 {
-		placements := v.Project.Arrange.Placements
-		first := placements[0]
-		for _, placement := range placements[1:] {
-			if placement.AtTick < first.AtTick {
-				first = placement
-			}
-		}
-		placementID = first.ID
-	}
-	if patternID == "" && placementID != "" && v.Project.Arrange != nil {
-		for _, placement := range v.Project.Arrange.Placements {
-			if placement.ID != placementID {
-				continue
-			}
-			for _, track := range v.Project.Tracks {
-				if track.ID == placement.Track && track.Kind != "audio" {
-					for _, candidate := range v.Project.Patterns {
-						if candidate.ID == placement.Content {
-							patternID, selectedTrack = candidate.ID, track.ID
-						}
-					}
-				}
-			}
-		}
-	}
+	p, selectedTrack, hasContext := editorPattern(v.Project, q)
 	if selectedTrack != "" {
 		// Give every editor the same context as an explicit placement open.
 		originalRequest := ctx.Request
 		defer func() { ctx.Request = originalRequest }()
 		requestCopy := *ctx.Request
 		urlCopy := *ctx.Request.URL
-		q.Set("pattern", patternID)
+		q.Set("pattern", p.ID)
 		q.Set("track", selectedTrack)
 		urlCopy.RawQuery = q.Encode()
 		requestCopy.URL = &urlCopy
 		ctx.Request = &requestCopy
 	}
-	p := v.Project.Patterns[0]
-	for _, candidate := range v.Project.Patterns {
-		if candidate.ID == patternID {
-			p = candidate
-		}
-	}
 	track, scene, placement := "", "", ""
-	if patternID == p.ID {
+	if hasContext {
 		track, scene, placement = q.Get("track"), q.Get("scene"), q.Get("placement")
-		if selectedTrack != "" {
-			track = selectedTrack
-		}
 	}
 	contextURL := func(raw string) string {
 		target, err := url.Parse(raw)
-		if err != nil || target.Query().Get("pattern") != p.ID || patternID != p.ID {
+		if err != nil || target.Query().Get("pattern") != p.ID || !hasContext {
 			return raw
 		}
 		return samePatternPlacementURL(patternContextURL(raw, track, scene), p.ID, placement)
@@ -747,7 +737,7 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 func (s *studioApp) clipToolbar(ctx *server.Context, v workspace, csrf string, p project.Pattern, library []gosx.Node, shared, facts, preview, tools gosx.Node) gosx.Node {
 	q := ctx.Request.URL.Query()
 	picker := gosx.El("details", gosx.Attrs(gosx.Attr("class", "clip-picker"), gosx.Attr("name", "clip-toolbar")), gosx.El("summary", gosx.Text(p.ID+" · "+p.Kind)), gosx.El("nav", gosx.Attrs(gosx.Attr("class", "pattern-library clip-menu-content"), gosx.Attr("aria-label", "Pattern library")), gosx.Fragment(library...)))
-	tools = gosx.Fragment(tools, clipOverdubForm(v, csrf, q, p.ID))
+	tools = gosx.Fragment(tools, clipCodeLink(v, q, p), clipOverdubForm(v, csrf, q, p.ID))
 	var notice gosx.Node = gosx.Fragment()
 	if strings.Contains(p.ID, ".") {
 		notice = gosx.El("span", gosx.Attrs(gosx.Attr("class", "clip-library-notice")), gosx.Text("Library pattern "), gosx.El("a", gosx.Attrs(gosx.Attr("href", "#pattern-variation")), gosx.Text("Make a variation to edit")))

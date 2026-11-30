@@ -82,6 +82,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 	entry := "cicada 2\n" + strings.Repeat("// entry sentinel "+strings.Repeat("x", 180)+"\n", strings.Count(part, "\n")+5)
 	declaration := "sampler captured { asset=wave root=c4 mode=oneshot voices=4 }"
 	fixtures := map[string]edits.Intent{
+		"editplacementselection": &edits.EditPlacementSelection{Placements: []string{"original"}, Action: "move", At: "7680ticks"},
 		"setmidimapping":         &edits.SetMIDIMapping{Port: "controller", Message: "cc", Channel: 1, Number: 74, Target: "lead.cutoff"},
 		"setchord":               &edits.SetChord{Entity: "step:keys-line/0", Notes: []int{60, 64, 67}, Hold: 2, Shared: "pattern"},
 		"createpattern":          &edits.CreatePattern{Name: "new-phrase", Track: "keys", Steps: 16, Scene: "main"},
@@ -152,6 +153,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"removemarker":           &edits.RemoveMarker{Entity: "marker:foreign"},
 		"setarrangementtempo":    &edits.SetArrangementTempo{At: "@2.1.1", Value: "96"},
 		"removearrangementtempo": &edits.RemoveArrangementTempo{At: "@2.1.1"},
+		"edittimelinetime":       &edits.EditTimelineTime{Action: "insert", Bar: 1, Bars: 1},
 		"setautomationpoint":     &edits.SetAutomationPoint{Entity: "param:lead.level", At: "@2.1.1", Value: "-3dB"},
 		"removeautomationpoint":  &edits.RemoveAutomationPoint{Entity: "param:lead.level", At: "@2.1.1"},
 		"addmodulator":           &edits.AddModulator{SourceKind: "lfo", Name: "drift", Rate: "1/4", Wave: "sine"},
@@ -181,7 +183,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%q/host=%v", kind, newline, injected), func(t *testing.T) {
 					main := []byte(strings.ReplaceAll(entry, "\n", newline))
 					owned := part
-					if kind == "recordoverdub" {
+					if kind == "recordoverdub" || kind == "editplacementselection" || kind == "edittimelinetime" {
 						owned = strings.Replace(part, "song { main*2 other recording }", "arrange { place original lead melody { at = 0ticks length = 7680ticks } }", 1)
 					}
 					other := []byte(strings.ReplaceAll(owned, "\n", newline))
@@ -214,6 +216,18 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 						t.Fatal("intent mutated a supplied source buffer")
 					}
 					switch kind {
+					case "edittimelinetime":
+						want := bytes.Replace(other, []byte("at = 0ticks"), []byte("at = @2.1.1"), 1)
+						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 ||
+							result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || !bytes.Equal(result.Files[0].After, want) {
+							t.Fatalf("time edit crossed file ownership: candidate=%v error=%v", result != nil, err)
+						}
+					case "editplacementselection":
+						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 ||
+							result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) ||
+							!bytes.Contains(result.Files[0].After, []byte("place original lead melody { at = 7680ticks length = 7680ticks }")) {
+							t.Fatalf("placement selection crossed file ownership: candidate=%v error=%v", result != nil, err)
+						}
 					case "togglestep", "setpitch", "togglemodifier", "cyclestep", "setdrumvelocity", "setstep", "setpatternsettings", "setrange", "resizepattern", "setchord", "setmidimapping", "editnotes":
 						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || bytes.Equal(result.Files[0].After, other) {
 							t.Fatalf("grid edit did not change only its owning source: kind=%s candidate=%v error=%v", kind, result != nil, err)

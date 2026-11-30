@@ -233,8 +233,10 @@ func (s *studioApp) actions() map[string]action.Handler {
 		"track-delete":    s.structureAction("track-delete"),
 		"song-convert":    s.structureAction("song-convert"),
 
-		"split-placement": s.splitPlacement,
-		"add-effect":      s.addEffect,
+		"split-placement":     s.splitPlacement,
+		"placement-selection": s.editPlacementSelection,
+		"timeline-time":       s.editTimelineTime,
+		"add-effect":          s.addEffect,
 		"midi-learn":      s.learnPortableMIDI,
 		"midi-bind":       s.bindPortableMIDI,
 		"preset-save": s.mutation("/api/library/save", func(f map[string]string) (any, error) {

@@ -16,14 +16,15 @@ package ui
 // stays in the normal Tab order.
 
 type ShellFrameProps struct {
-	Region     string
-	Message    string
-	HasMessage bool
-	Href       string
+	Region          string
+	Message         string
+	HasMessage      bool
+	Href            string
+	DetailCollapsed bool
 }
 
 component ShellFrame(props: ShellFrameProps) {
-	return <div id="studio-shell" class="shell" data-phone-region={props.Region}>
+	return <div id="studio-shell" class="shell" data-phone-region={props.Region} data-detail-collapsed={props.DetailCollapsed}>
 		<a class="skip" href="#studio-center">Skip to workspace</a>
 		<div class="studio-startup" data-studio-startup-status role="status" aria-live="polite" hidden>
 			<span data-studio-startup-message>Opening Studio controls…</span>

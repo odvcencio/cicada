@@ -17,15 +17,23 @@ func arrangementMeter(signature string) seq.MeterMap {
 	return m
 }
 
-// placementPlayheadFraction is the playhead's place along the lanes: its tick
-// over the length the lanes span, both in the same ticks. The transport's
-// position is in real song ticks (a 3/4 bar is 2880), so a scene song passes
-// its real length and the placement editor the length of its 4/4 grid.
 func placementPlayheadFraction(tick, total float64) float64 {
 	if total <= 0 {
 		return 0
 	}
 	return math.Min(1, math.Max(0, tick/total))
+}
+
+// Choose the most detailed available view that keeps the entire clip in the
+// visible time area. A little space on both sides leaves its edges editable.
+func placementClipZoom(clipBars, songBars, width float64) string {
+	available := width - 32
+	for _, px := range []int{384, 192, 96, 48} {
+		if float64(px)*clipBars <= available && float64(px)*songBars >= width {
+			return strconv.Itoa(px)
+		}
+	}
+	return "fit"
 }
 
 func nextPlacementZoom(current string, fit float64, in bool) string {

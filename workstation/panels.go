@@ -65,10 +65,18 @@ func (s *studioApp) code(ctx *server.Context, v workspace, csrf string) gosx.Nod
 	if fileRevision == "" {
 		fileRevision = v.Revision
 	}
-	returnTo := "/?panel=code&file=" + url.QueryEscape(v.File)
-	if v.SourceDraft.ID != "" {
-		returnTo += "&codeDraft=" + url.QueryEscape(v.SourceDraft.ID)
+	returnQuery := url.Values{"panel": {"code"}, "file": {v.File}}
+	if ctx.Request.URL.Path == "/studio" {
+		for _, key := range []string{"pattern", "placement", "track", "scene", "step", "note"} {
+			if value := ctx.Request.URL.Query().Get(key); value != "" {
+				returnQuery.Set(key, value)
+			}
+		}
 	}
+	if v.SourceDraft.ID != "" {
+		returnQuery.Set("codeDraft", v.SourceDraft.ID)
+	}
+	returnTo := "/?" + returnQuery.Encode()
 	var fileLinks []gosx.Node
 	var diagnostics []gosx.Node
 	for _, file := range v.Files {
@@ -123,7 +131,11 @@ func (s *studioApp) code(ctx *server.Context, v workspace, csrf string) gosx.Nod
 	if s.notes != nil {
 		status = gosx.El("p", gosx.Attrs(gosx.BoolAttr("data-source-recovery-status"), gosx.Attr("role", "status"), gosx.Attr("class", "muted")), gosx.Text("Code edits can be kept as private recovery copies. Use Save file to apply them to the song."))
 	}
-	return ui.Panel(ui.PanelProps{ID: "score", Title: "Score", Description: "Check or save your score."}, gosx.El("nav", gosx.Attrs(gosx.Attr("class", "toolbar"), gosx.Attr("aria-label", "Project files")), gosx.Fragment(fileLinks...)), gosx.El("ul", gosx.Fragment(diagnostics...)), conflict, recovery, copies, gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("class", "error")), gosx.Text(v.RecoveryError)), status, e.Render())
+	var clipLink gosx.Node = gosx.Fragment()
+	if ctx.Request.URL.Path == "/studio" {
+		clipLink = codeClipLink(v, ctx.Request.URL.Query())
+	}
+	return ui.Panel(ui.PanelProps{ID: "score", Title: "Score", Description: "Check or save your score."}, gosx.El("nav", gosx.Attrs(gosx.Attr("class", "toolbar"), gosx.Attr("aria-label", "Project files")), gosx.Fragment(fileLinks...)), gosx.El("ul", gosx.Fragment(diagnostics...)), conflict, recovery, copies, gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("class", "error")), gosx.Text(v.RecoveryError)), status, clipLink, e.Render())
 }
 
 // Map parser byte positions to the editor's UTF-16 positions in one pass.
@@ -241,11 +253,9 @@ func mixerFaderShows(v workspace, f mixerField) bool {
 }
 
 // mixerFader shows a strip's level as a vertical fader. The engine saves it once
-// per gesture (strip_commit_js.go), through the same mixer action as the
-// channel's numeric level field in Device, which stays for exact values and
-// for "off". Edition 1 scores confirm an upgrade with each mixer change, so
-// they keep only the field.
-func (s *studioApp) mixerFader(v workspace, csrf, name string, f mixerField) gosx.Node {
+// per gesture (strip_commit_js.go). Its readout opens exact entry and a
+// unity reset, using the same mixer action as Device.
+func (s *studioApp) mixerFader(v workspace, csrf, name string, f mixerField, inlineEntry bool) gosx.Node {
 	d := f.Descriptor
 	if !mixerFaderShows(v, f) {
 		return gosx.Fragment()
@@ -274,8 +284,29 @@ func (s *studioApp) mixerFader(v workspace, csrf, name string, f mixerField) gos
 		return gosx.El("div", gosx.Attrs(gosx.Attr("class", "strip-fader")), gosx.El("input", attrs), level)
 	}
 	attrs = append(attrs, gosx.Attr("aria-label", name+" level fader"), gosx.Attr("data-commit", "settle"))
-	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "strip-fader"), gosx.Attr("data-mixer-fader", f.Path)),
-		s.form(v, csrf, "mixer", "mixer", hidden("path", f.Path), hidden("valueType", "number"), gosx.El("input", attrs)), level)
+	levelForm := func(controls ...gosx.Node) gosx.Node {
+		fields := []gosx.Node{hidden("path", f.Path), hidden("valueType", "number")}
+		return s.form(v, csrf, "mixer", "mixer", append(fields, controls...)...)
+	}
+	faderAttrs := gosx.Attrs(gosx.Attr("class", "strip-fader"), gosx.Attr("data-mixer-fader", f.Path))
+	slider := levelForm(gosx.El("input", attrs))
+	if !inlineEntry {
+		// The panel page already displays the exact level field below the fader.
+		return gosx.El("div", faderAttrs, slider, level)
+	}
+	exact := ""
+	if numeric {
+		exact = strconv.FormatFloat(value, 'f', -1, 64)
+	}
+	input := gosx.El("input", gosx.Attrs(gosx.Attr("type", "number"), gosx.Attr("name", "value"), gosx.Attr("value", exact), gosx.Attr("placeholder", "off"), gosx.Attr("step", "any"), gosx.Attr("min", strconv.FormatFloat(d.Min, 'f', -1, 64)), gosx.Attr("max", strconv.FormatFloat(d.Max, 'f', -1, 64)), gosx.BoolAttr("required"), gosx.Attr("aria-label", name+" level in dB")))
+	var unity gosx.Node = gosx.Fragment()
+	if d.Min <= 0 && d.Max >= 0 {
+		unity = levelForm(hidden("value", "0"), gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("aria-label", "Reset "+name+" level to 0 dB")), gosx.Text("0 dB")))
+	}
+	precise := gosx.El("details", gosx.Attrs(gosx.Attr("class", "strip-precision"), gosx.Attr("name", "mixer-precision"), gosx.Attr("data-gosx-key", f.Path+"-precision")),
+		gosx.El("summary", gosx.Attrs(gosx.Attr("aria-label", fmt.Sprintf("Edit %s level, %s %s", name, readout, d.Unit)), gosx.Attr("title", "Edit "+name+" level")), level),
+		levelForm(input, submit("", "", "Set")), unity)
+	return gosx.El("div", faderAttrs, slider, precise)
 }
 
 // mixerToggle is a one-click mute or solo button. It posts the opposite of the

@@ -74,3 +74,17 @@ arrange {
 		}
 	}
 }
+
+func TestMarkerSectionsBoundTiesAndKeepSourceOrder(t *testing.T) {
+	a := Arrangement{Markers: []Marker{{"end", 1700}, {"bridge", 850}, {"intro", 0}, {"alias", 850}, {"past", 2000}}}
+	want := []Section{{Marker{"intro", 0}, 850}, {Marker{"bridge", 850}, 1700}, {Marker{"alias", 850}, 1700}, {Marker{"end", 1700}, 1700}, {Marker{"past", 2000}, 2000}}
+	got := a.Sections(1700)
+	for i, s := range want {
+		if got[i] != s {
+			t.Errorf("section %d: %+v, want %+v", i, got[i], s)
+		}
+	}
+	if a.Markers[0].ID != "end" {
+		t.Fatal("rendering a ruler reordered the score")
+	}
+}

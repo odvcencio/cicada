@@ -74,7 +74,7 @@ func TestMixerPanSavesOncePerGestureAndResetsToCentre(t *testing.T) {
 		t.Fatalf("panText(0.5) = %q", got)
 	}
 	// The engine saves a slider once per gesture, so no range input may submit on every change.
-	for _, html := range []string{html, gosx.RenderHTML(s.mixerFader(workspace{Edition: 2}, "token", "keys", mixerField{Path: "keys.level", Value: -6.0, Supported: true, Descriptor: paramdefs.Descriptor{Min: -60, Max: 6}}))} {
+	for _, html := range []string{html, gosx.RenderHTML(s.mixerFader(workspace{Edition: 2}, "token", "keys", mixerField{Path: "keys.level", Value: -6.0, Supported: true, Descriptor: paramdefs.Descriptor{Min: -60, Max: 6}}, true))} {
 		if strings.Contains(html, "data-gosx-submit-on") || !strings.Contains(html, `data-commit="settle"`) {
 			t.Fatalf("range inputs commit through the engine: %s", html)
 		}
@@ -236,7 +236,7 @@ func TestArrangeRailShowsMuteAndSoloPerTrack(t *testing.T) {
 		app := &studioApp{backend: backend}
 		rail := app.trackRail(&gosxserver.Context{Request: httptest.NewRequest(http.MethodGet, "/studio", nil)}, workspace{}, "token")
 		p := &project.Project{Tracks: []project.Track{{ID: "voice", Kind: "audio"}}, Arrange: &project.Arrangement{}}
-		html := gosx.RenderHTML(placementTimeline(p, nil, "", 3840, rail))
+		html := gosx.RenderHTML((&studioApp{}).placementTimeline(workspace{Project: p}, "", nil, "", nil, 3840, rail, nil))
 		if edition == 1 {
 			if strings.Contains(html, "strip-toggle") {
 				t.Errorf("edition 1 rail has one-click buttons: %s", html)
@@ -307,10 +307,10 @@ func TestMixerRendersOneStripPerReturnAndListsLooseEffects(t *testing.T) {
 	}
 }
 
-func TestMixerStripFaceHasNoSetFormsAndNoRawRefusals(t *testing.T) {
+func TestMixerStripOffersExactLevelAndLeavesRoutingInDevice(t *testing.T) {
 	html := mixerPageHTML(t, 2)
-	// The exact-value forms and the routing, insert and effect editors are in Device.
-	for _, banned := range []string{`class="mixer-control`, `class="effect-chain"`, ">Set<", "Add vocal chain", `name="path" value="keys.out"`, `name="path" value="keys.send.echo"`, `name="path" value="tone.hp"`, `name="path" value="echo.time"`} {
+	// Routing, inserts and effect parameters still belong in Device.
+	for _, banned := range []string{`class="mixer-control`, `class="effect-chain"`, "Add vocal chain", `name="path" value="keys.out"`, `name="path" value="keys.send.echo"`, `name="path" value="tone.hp"`, `name="path" value="echo.time"`} {
 		if strings.Contains(html, banned) {
 			t.Errorf("the strip face still holds %s", banned)
 		}
@@ -324,9 +324,13 @@ func TestMixerStripFaceHasNoSetFormsAndNoRawRefusals(t *testing.T) {
 	if music := mixerStripHTML(t, html, "bus:music"); !strings.Contains(music, `<span class="strip-none">No pan</span>`) || strings.Contains(music, "data-mixer-pan") {
 		t.Errorf("a bus without pan says so plainly: %s", music)
 	}
-	// One form per direct control: the M and S buttons, the fader, and the pan
-	// slider with its centre button.
-	for path, want := range map[string]int{"keys.mute": 1, "keys.solo": 1, "keys.level": 1, "keys.pan": 2, "music.mute": 1, "music.level": 0, "master.level": 1} {
+	for _, want := range []string{`aria-label="keys level in dB"`, `aria-label="Reset keys level to 0 dB"`, `class="strip-precision"`} {
+		if !strings.Contains(mixerStripHTML(t, html, "keys"), want) {
+			t.Errorf("missing exact level control %s", want)
+		}
+	}
+	// Continuous levels have a fader, exact entry and unity reset.
+	for path, want := range map[string]int{"keys.mute": 1, "keys.solo": 1, "keys.level": 3, "keys.pan": 2, "music.mute": 1, "music.level": 0, "master.level": 3} {
 		if got := strings.Count(html, `name="path" value="`+path+`"`); got != want {
 			t.Errorf("%s has %d forms on the face, want %d", path, got, want)
 		}

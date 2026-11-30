@@ -498,7 +498,7 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 		return gosx.El("div", gosx.Attrs(gosx.BoolAttr("data-clip-pass"), gosx.Attr("data-pass-review", hasReview)),
 			ui.Panel(ui.PanelProps{ID: "live", Title: "Record over clip", Description: caption}, surface, preview, exit))
 	}
-	return ui.Panel(ui.PanelProps{ID: "live", Title: "Live performance", Description: "Keyboard and MIDI play the piano, modeled keyboards, authored instruments, acid, and drums. Retain a take, then keep played timing or snap starts to a step pattern."}, s.liveLaunch(v, csrf), surface,
+	return ui.Panel(ui.PanelProps{ID: "live", Title: "Live performance", Description: "Keyboard and MIDI play the piano, modeled keyboards, authored instruments, acid, and drums. Retain a take, then keep played timing or snap starts to a step pattern."}, s.liveLaunch(v, csrf, ctx.Request.URL.Path == "/studio"), surface,
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.BoolAttr("data-live-destination-hint")), gosx.Text("Choose a pattern on this track or an unused compatible pattern from the library. Keeping a take replaces that pattern; unused patterns stay in the library until you arrange or assign them.")),
 		s.patternCreationForTracks(ctx, v, csrf, "", recordingTracks, true, ""), preview, s.noteRecovery(v, csrf, workspaceOwner(ctx.Request), previewKey, ctx.Request.URL.Query().Get("noteHistory") == "on"))
 }
@@ -566,7 +566,7 @@ func (s *studioApp) launchAction(ctx *action.Context) error {
 	})(ctx)
 }
 
-func (s *studioApp) liveLaunch(v workspace, csrf string) gosx.Node {
+func (s *studioApp) liveLaunch(v workspace, csrf string, shell bool) gosx.Node {
 	var heads, rows []gosx.Node
 	button := func(label string, command liveLaunchCommand) gosx.Node {
 		data, _ := json.Marshal(command)
@@ -606,6 +606,14 @@ func (s *studioApp) liveLaunch(v workspace, csrf string) gosx.Node {
 			cells = append(cells, gosx.El("td", append(color(i), gosx.Attr("data-live-slot", pattern), gosx.Attr("data-live-track", track.ID)), gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "command"), gosx.Attr("value", string(data))), name)))
 		}
 		rows = append(rows, gosx.El("tr", gosx.Fragment(cells...)))
+	}
+	if len(v.Project.Scenes) == 0 && v.Project.Arrange != nil && len(v.Project.Arrange.Placements) > 0 {
+		arrange := gosx.El("a", gosx.Attrs(gosx.Attr("href", "/?panel=session")), gosx.Text("Open arrangement"))
+		if shell {
+			arrange = gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-gosx-command", "view.arrange")), gosx.Text("Open arrangement"))
+		}
+		rows = append(rows, gosx.El("tr", gosx.El("td", gosx.Attrs(gosx.Attr("class", "live-arrangement-link"), gosx.Attr("colspan", strconv.Itoa(1+len(tracks)))),
+			gosx.Text("This song plays its clips from the timeline. "), arrange)))
 	}
 	stops := []gosx.Node{gosx.El("th", gosx.Attrs(gosx.Attr("scope", "row")), gosx.Text("Stop track"))}
 	for i, track := range tracks {

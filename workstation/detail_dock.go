@@ -26,12 +26,12 @@ func deviceTrack(p *project.Project, query url.Values) *project.Track {
 		return nil
 	}
 	selected := query.Get("deviceTrack")
-	if selected == "" && p.Arrange != nil {
-		for _, placement := range p.Arrange.Placements {
-			if placement.ID == query.Get("placement") {
-				selected = placement.Track
-				break
-			}
+	if selected == "" {
+		selected = query.Get("track")
+	}
+	if selected == "" && (query.Get("placement") != "" || query.Get("pattern") == "") {
+		if place := arrangementSelection(p, query.Get("placement")); place != nil {
+			selected = place.Track
 		}
 	}
 	for i := range p.Tracks {
@@ -89,7 +89,9 @@ func (s *studioApp) deviceDock(ctx *server.Context, v workspace, csrf string) go
 		attrs = append(attrs, gosx.Attr("data-device-track", channel.ID))
 		// Sound forms carry the workspace revision; the mixer forms below carry
 		// the revision the mixer state was read at.
-		groups = append(groups, group("Sound", s.deviceSound(v, csrf, channel.ID)))
+		preset := s.trackPreset(v, csrf, "Save "+channel.ID+" as a preset", hidden("track", channel.ID))
+		sound := append([]gosx.Node{preset}, s.deviceSound(v, csrf, channel.ID)...)
+		groups = append(groups, group("Sound", sound))
 	}
 	if mixerErr == nil {
 		v.Revision, v.Edition = mixer.Revision, mixer.Edition

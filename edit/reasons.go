@@ -13,6 +13,7 @@ func init() {
 	declareReasons("deletetrack", "last_track", "reseeds_random_choices", "result_invalid", "score_invalid", "track_in_use", "unknown_track")
 	declareReasons("duplicatescene", "invalid_name", "name_taken", "result_invalid", "score_invalid", "unknown_scene")
 	declareReasons("editnotes", "gesture-cut", "invalid-note", "no-lanes", "note-changed", "outside-loop", "overlap", "pitch-range", "too-short")
+	declareReasons("edittimelinetime", "automation_boundary", "clip_boundary", "empty_arrangement", "invalid_action", "invalid_value", "requires_named_arrangement", "time_range", "value_out_of_range")
 	declareReasons("insertlibraryitem", "revision_required", "voice_change_invalid", "voice_changes_sound", "voice_input_unmodeled", "voice_params_unsupported")
 	declareReasons("placevocalcomp", "invalid_value", "value_out_of_range")
 	declareReasons("recordoverdub", "invalid_name", "name_taken", "score_invalid")

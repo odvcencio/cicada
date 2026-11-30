@@ -23,9 +23,9 @@ import (
 
 // Shell regions start at these sizes, in CSS pixels, until a stored layout loads.
 const (
-	shellBrowserWidth = 232
-	shellCodeWidth    = 360
-	shellDockHeight   = 240
+	shellBrowserWidth = 288
+	shellCodeWidth    = 416
+	shellDockHeight   = 304
 )
 
 var (
@@ -225,6 +225,7 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 	}
 	state := p.transport()
 	browserOpen, codeOpen := shellPanes(ctx.Request)
+	detailOpen := shellDetailOpen(ctx.Request)
 	if query.Get("reveal") == "sampler" || query.Get("reveal") == "takes" {
 		browserOpen = true
 	}
@@ -234,7 +235,7 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 	} else if query.Get("reveal") == "takes" {
 		libraryTab = "takes"
 	}
-	registerShell(ctx, tab, dock, libraryTab, browserOpen, codeOpen)
+	registerShell(ctx, tab, dock, libraryTab, browserOpen, codeOpen, detailOpen)
 	registerArrangementTempos(ctx)
 
 	keys := func(id string) string {
@@ -245,6 +246,7 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 		}
 		return ""
 	}
+	_, role := s.collaboration.member(ctx.Request, false)
 	top := ui.TopBar(p.region("project"), ui.TransportBar(
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "shell-playback")),
 			p.region("transport"),
@@ -255,8 +257,10 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 		),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "shell-actions")),
 			p.region("actions"),
+			desktopLayoutMenu(role == "owner"),
 			ui.PaneToggle(ui.PaneToggleProps{Show: "layout.library.show", Hide: "layout.library.hide", Label: "Library", Pane: "library"}),
 			ui.PaneToggle(ui.PaneToggleProps{Show: "layout.code.show", Hide: "layout.code.hide", Label: "Code", Pane: "code"}),
+			ui.PaneToggle(ui.PaneToggleProps{Show: "layout.detail.show", Hide: "layout.detail.hide", Label: "Detail", Pane: "detail"}),
 			ui.DialogTrigger(ui.DialogTriggerProps{Target: "#export-dialog", Controls: "export-dialog", Label: "Export"}),
 			ui.IconDialogTrigger(ui.IconDialogTriggerProps{Target: "#palette", Controls: "palette", Label: "Shortcuts", Glyph: "?"}),
 		),
@@ -332,7 +336,7 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 		ID: "studio-workbench", LeftSignal: "$layout.browserWidth", RightSignal: "$layout.codeWidth", BottomSignal: "$layout.dockHeight",
 		Left: strconv.Itoa(shellBrowserWidth), Right: strconv.Itoa(shellCodeWidth), Bottom: strconv.Itoa(shellDockHeight),
 	}, top, browser, center, code, detail, status)
-	return ui.ShellFrame(ui.ShellFrameProps{Region: region, Message: message, HasMessage: hasMessage, Href: ctx.Request.URL.RequestURI()}, workbench, phone, dialogs, ui.EditFeedback()), view, true
+	return ui.ShellFrame(ui.ShellFrameProps{Region: region, Message: message, HasMessage: hasMessage, Href: ctx.Request.URL.RequestURI(), DetailCollapsed: !detailOpen}, workbench, phone, dialogs, ui.EditFeedback()), view, true
 }
 
 type dockClip struct{ name, detail string }
@@ -347,12 +351,7 @@ func dockSelection(v workspace, query url.Values) (dockClip, string) {
 	}
 	var clip dockClip
 	if len(v.Project.Patterns) > 0 {
-		p := v.Project.Patterns[0]
-		for _, candidate := range v.Project.Patterns {
-			if candidate.ID == query.Get("pattern") {
-				p = candidate
-			}
-		}
+		p, _, _ := editorPattern(v.Project, query)
 		// The tracks that play the pattern, in track order, from the scene
 		// matrix or the placement lanes.
 		var tracks []string
@@ -445,24 +444,37 @@ func shortcuts() gosx.Node {
 }
 
 // shellPanes is whether Library and Code open, from the cookie the shell engine
-// writes when either changes: two characters, Library then Code, "1" for open.
+// writes on pane changes: Library, Code, then Detail, "1" for open.
 // Without it Library opens and Code stays one gesture away.
 func shellPanes(r *http.Request) (library, code bool) {
 	library, code = true, false
-	if cookie, err := r.Cookie("cicada_panes"); err == nil && len(cookie.Value) == 2 {
-		library, code = cookie.Value[0] == '1', cookie.Value[1] == '1'
+	if panes := shellPaneCookie(r); panes != "" {
+		library, code = panes[0] == '1', panes[1] == '1'
 	}
 	return library, code
 }
 
+func shellDetailOpen(r *http.Request) bool {
+	panes := shellPaneCookie(r)
+	return len(panes) != 3 || panes[2] == '1'
+}
+
+func shellPaneCookie(r *http.Request) string {
+	cookie, err := r.Cookie("cicada_panes")
+	if err != nil || len(cookie.Value) != 2 && len(cookie.Value) != 3 || strings.Trim(cookie.Value, "01") != "" {
+		return ""
+	}
+	return cookie.Value
+}
+
 // registerShell declares the shell's shared signals, persisted layout and commands.
-func registerShell(ctx *server.Context, tab, dock, libraryTab string, browserOpen, codeOpen bool) {
+func registerShell(ctx *server.Context, tab, dock, libraryTab string, browserOpen, codeOpen, detailOpen bool) {
 	runtime := ctx.Runtime()
 	layout := func(name string, initial any) controller.Output {
 		return controller.Output{Name: name, Signal: "$layout." + name, Initial: initial}
 	}
 	var save, load []controller.StorageSlot
-	for _, name := range []string{"browserWidth", "codeWidth", "dockHeight", "browserOpen", "codeOpen", "instrumentsOpen", "presetSaveOpen", "instrumentRecordOpen", "generateOpen", "takesOpen", "samplerOpen"} {
+	for _, name := range []string{"browserWidth", "codeWidth", "dockHeight", "browserOpen", "codeOpen", "detailOpen", "instrumentsOpen", "presetSaveOpen", "instrumentRecordOpen", "generateOpen", "takesOpen", "samplerOpen"} {
 		slot := controller.StorageSlot{Key: name, Signal: "$layout." + name}
 		save, load = append(save, slot), append(load, slot)
 	}
@@ -475,8 +487,9 @@ func registerShell(ctx *server.Context, tab, dock, libraryTab string, browserOpe
 			{Name: "tool", Signal: "$tool", Initial: "select"},
 			{Name: "selectionActive", Signal: "$selectionActive", Initial: false},
 			{Name: "placementSelectionActive", Signal: "$placementSelectionActive", Initial: false},
+			{Name: "placementGroupActive", Signal: "$placementGroupActive", Initial: false},
 			layout("browserWidth", shellBrowserWidth), layout("codeWidth", shellCodeWidth), layout("dockHeight", shellDockHeight),
-			layout("browserOpen", browserOpen), layout("codeOpen", codeOpen), layout("libraryTab", libraryTab),
+			layout("browserOpen", browserOpen), layout("codeOpen", codeOpen), layout("detailOpen", detailOpen), layout("libraryTab", libraryTab),
 			layout("instrumentsOpen", false), layout("presetSaveOpen", false), layout("instrumentRecordOpen", false), layout("generateOpen", false), layout("takesOpen", false), layout("samplerOpen", false),
 		},
 		Storage: &controller.Storage{Area: "local", Namespace: "studio:layout", Load: load, Save: save},

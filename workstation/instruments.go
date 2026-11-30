@@ -77,18 +77,18 @@ func (s *studioApp) instruments(ctx *server.Context, v workspace, csrf string) g
 			gosx.El("section", gosx.Attrs(gosx.Attr("class", "selected-sound")), gosx.El("h3", gosx.Text("Selected sound")), gosx.Fragment(details...),
 				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-sound-stop", ""), gosx.BoolAttr("disabled")), gosx.Text("Stop preview")),
 				gosx.El("p", gosx.Attrs(gosx.Attr("data-sound-status", ""), gosx.Attr("role", "status"), gosx.Attr("aria-live", "polite")), gosx.Text("Preparing sound previews…")))))
-	var savePreset gosx.Node = gosx.El("details", gosx.Attrs(gosx.Attr("data-preset-save", ""), gosx.Attr("data-gosx-collapsible", "$layout.presetSaveOpen")), gosx.El("summary", gosx.Text("Save a track as a preset")), gosx.El("p", gosx.Text("Add a track first.")))
-	if len(p.Tracks) > 0 {
+	var savePreset gosx.Node
+	// The standalone instrument panel has no Device dock to hold this action.
+	if ctx.Request.URL.Path == "/" {
 		trackIDs := make([]string, 0, len(p.Tracks))
 		for _, track := range p.Tracks {
 			trackIDs = append(trackIDs, track.ID)
 		}
-		savePreset = gosx.El("details", gosx.Attrs(gosx.Attr("data-preset-save", ""), gosx.Attr("data-gosx-collapsible", "$layout.presetSaveOpen")),
-			gosx.El("summary", gosx.Text("Save a track as a preset")),
-			gosx.El("p", gosx.Text("Save the track’s current sound settings in the score. Undo restores the previous score.")),
-			s.form(v, csrf, "instruments", "preset-save", hidden("source_revision", v.SourceRevision),
-				field("Track", selectInput("track", trackIDs[0], trackIDs)),
-				field("Preset name", textInput("name", "")), submit("", "", "Save preset")))
+		var target gosx.Node
+		if len(trackIDs) > 0 {
+			target = field("Track", selectInput("track", trackIDs[0], trackIDs))
+		}
+		savePreset = s.trackPreset(v, csrf, "Save a track as a preset", target)
 	}
 	return gosx.Fragment(ui.Panel(ui.PanelProps{ID: "instrument-library", Title: "Choose a sound", Description: "Try each sound on its own in your song’s key and tempo. Then add it and make it yours."}, sounds),
 		gosx.El("nav", gosx.Attrs(gosx.Attr("class", "library-files"), gosx.Attr("aria-label", "Project library and MIDI files")),
@@ -97,6 +97,16 @@ func (s *studioApp) instruments(ctx *server.Context, v workspace, csrf string) g
 		gosx.El("details", gosx.Attrs(gosx.Attr("data-gosx-collapsible", "$layout.instrumentsOpen")), gosx.El("summary", gosx.Text("Project instruments")), ui.Panel(ui.PanelProps{ID: "project-instruments", Title: "Your instruments", Description: "Shape each track with the declared controls. Use default removes its override; Undo restores any setting."}, gosx.El("div", gosx.Attrs(gosx.Attr("class", "strips")), gosx.Fragment(tracks...)), gosx.El("p", gosx.El("a", gosx.Attrs(gosx.Attr("href", "/?panel=code")), gosx.Text("Edit the shared instrument graph in Score"))))),
 		savePreset,
 		gosx.El("details", gosx.Attrs(gosx.Attr("data-gosx-collapsible", "$layout.instrumentRecordOpen")), gosx.El("summary", gosx.Text("Record an instrument")), s.recorded(ctx, v, csrf)))
+}
+
+func (s *studioApp) trackPreset(v workspace, csrf, label string, track gosx.Node) gosx.Node {
+	content := gosx.El("p", gosx.Text("Add a track first."))
+	if len(v.Project.Tracks) > 0 {
+		content = gosx.Fragment(gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Save the instrument settings, level and pan. Set up sends and inserts on the destination track.")),
+			s.form(v, csrf, "instruments", "preset-save", hidden("source_revision", v.SourceRevision),
+				track, field("Preset name", textInput("name", "")), submit("", "", "Save preset")))
+	}
+	return gosx.El("details", gosx.Attrs(gosx.Attr("data-preset-save", ""), gosx.Attr("data-gosx-collapsible", "$layout.presetSaveOpen")), gosx.El("summary", gosx.Text(label)), content)
 }
 
 func instrumentUnit(unit string) string {

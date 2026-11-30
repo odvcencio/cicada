@@ -14,6 +14,8 @@
 .shell #arrangement .session-listening button { min-height:27px; padding:0 10px; white-space:nowrap; }
 .shell #arrangement .session-listening .field { display:flex; align-items:center; gap:6px; margin:0; }
 .shell #arrangement .session-listening .field span { white-space:nowrap; }
+.session-listening .section-record-link { display:inline-flex; align-items:center; padding:3px 9px; min-height:27px; border:1px solid var(--border); border-radius:4px; background:var(--control); color:var(--text); text-decoration:none; white-space:nowrap; }
+.session-listening .section-record-link:hover { background:var(--raised); border-color:var(--amber); }
 .shell #arrangement .session-listening details { margin:0; }
 .shell #arrangement .session-listening details > summary { color:var(--muted); font-size:12px; cursor:pointer; }
 .shell #arrangement .session-listening details[open] { flex-basis:100%; }
@@ -27,7 +29,7 @@
 [data-arrange-tool="draw"] [data-draw-track]:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 
 /* Timeline: a two-row ruler (sections, bars), the pinned track rail, lanes. */
-.shell #arrangement :is(.timeline,.placement-scroll) { margin:0; max-height:none; overflow:auto; border:0; border-radius:0; }
+.shell #arrangement .timeline { margin:0; max-height:none; overflow:auto; border:0; border-radius:0; }
 .shell #arrangement .timeline-row { min-height:64px; border-bottom:1px solid var(--border); }
 .shell #arrangement .timeline-row:first-child { min-height:0; background:var(--panel); }
 .shell #arrangement .timeline-row:first-child > .timeline-track { display:flex; align-items:end; padding:0 8px 6px; color:var(--muted); font:500 10px var(--mono); letter-spacing:.1em; text-transform:uppercase; }
@@ -76,7 +78,9 @@
 .shell #arrangement > .actions .field { margin:0; }
 
 /* Placement lanes share the rail, palette and previews. */
-.shell #arrangement .placement-row > .placement-track { display:grid; grid-template-columns:6px minmax(0,1fr); align-content:center; gap:1px 8px; padding:6px 8px; background:var(--chrome); box-shadow:none; }
+.shell #arrangement .placement-scroll { margin-inline:0; }
+.shell #arrangement .placement-row > .placement-ruler-label { display:flex; padding-inline:10px; white-space:nowrap; }
+.shell #arrangement .placement-row[data-arrange-kind] > .placement-track { display:grid; grid-template-columns:6px minmax(0,1fr); align-content:center; gap:1px 8px; padding:6px 8px; background:var(--chrome); box-shadow:none; }
 .shell #arrangement .placement-row[data-arrange-kind] > .placement-track::before { content:""; grid-row:1/3; width:6px; height:28px; align-self:center; border-radius:2px; background:var(--arrange-kind); }
 .shell #arrangement .placement-track strong { grid-column:2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:650; line-height:1.2; }
 .shell #arrangement .placement-track small { grid-column:2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:10px var(--mono); }
@@ -87,6 +91,31 @@
 .shell #arrangement .placement-select { justify-content:flex-start; gap:2px; padding:5px 18px 4px 7px; }
 .shell #arrangement .placement-select strong { font-size:12px; font-weight:650; }
 .shell #arrangement .placement-select .clip-preview { display:block; width:100%; height:22px; flex:1; min-height:10px; fill:var(--arrange-kind); opacity:.85; }
+
+.placement-edit-tools { display:flex; flex-wrap:wrap; gap:5px 8px; padding:5px 10px; border-block:1px solid var(--border); background:var(--panel); }
+.placement-edit-tools > details { position:relative; min-width:0; margin:0; }
+.placement-edit-tools > details[open] { flex-basis:100%; }
+.placement-edit-tools > details > summary { width:fit-content; padding:4px 7px; border:1px solid var(--border); border-radius:4px; background:var(--control); cursor:pointer; }
+.placement-edit-tools > details[open] > summary { border-color:var(--amber); }
+.placement-selection .action-form { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:8px 0 4px; }
+.placement-selection .field { display:flex; flex-direction:row; align-items:center; gap:6px; width:auto; margin:0; }
+.placement-selection input[name=at] { box-sizing:border-box; width:16ch; }
+.placement-selection-count { min-width:12ch; color:var(--amber); font-variant-numeric:tabular-nums; }
+.placement-selection-hint { margin:5px 0 2px; font-size:12px; }
+.placement-pick { display:none; }
+[data-placement-navigation]:has(.placement-selection[open]) .placement-pick { position:absolute; inset:0; z-index:1; display:flex; justify-content:end; align-items:start; padding:4px; cursor:pointer; }
+.placement-pick input { margin:0; width:15px; height:15px; accent-color:var(--amber); }
+[data-placement-navigation]:has(.placement-selection[open]) [data-placement-resize] { display:none; }
+[data-placement-navigation]:has(.placement-selection[open]) .placement-select { pointer-events:none; }
+.shell #arrangement [data-placement-navigation]:has(.placement-selection[open]) .placement-block[data-placement-selected=true]:not(:has(input:checked)) { border-color:color-mix(in srgb,var(--arrange-kind) 46%,var(--bg)); box-shadow:inset 3px 0 0 var(--arrange-kind); }
+.shell #arrangement [data-placement-navigation]:has(.placement-selection[open]) .placement-block:has(.placement-pick input:checked) { border-color:var(--amber); background:color-mix(in srgb,var(--arrange-kind) 28%,var(--bg)); }
+.placement-block:has(.placement-pick input:focus-visible) { outline:2px solid var(--text); outline-offset:-3px; }
+[data-placement-navigation]:has(.placement-selection[open]) :is([data-placement-edit-status], [data-draw-hint], .placement-follow:has([name=placementCopy]), [data-placement-view=selected], [data-placement-view=zoom-clip]) { display:none; }
+@media (min-width:800px) {
+  .placement-selection[open] > summary { position:absolute; inset:1px auto auto 0; }
+  .placement-selection .action-form { min-height:30px; margin:0 0 4px; padding-inline-start:112px; }
+  .placement-selection-hint { margin-inline-start:112px; }
+}
 
 /* Mute and solo under each track name in the rail. */
 .shell #arrangement .rail-toggles { grid-column:2; display:grid; grid-template-columns:22px 22px minmax(22px,1fr); gap:4px; margin-top:3px; }
@@ -187,3 +216,10 @@
 /* Keep structure forms within floating panels at narrow widths. */
 .shell #arrangement .arrange-popover-panel :is(.action-form, .field, input, select) { min-width:0; max-width:100%; box-sizing:border-box; }
 .shell #arrangement .arrange-popover-panel .action-form { margin-top:8px; }
+.timeline-time p { margin:5px 0 2px; font-size:12px; }
+.timeline-time form { display:flex; flex-wrap:wrap; align-items:end; gap:6px 10px; margin:8px 0 4px; }
+.timeline-time .field { margin:0; }
+.timeline-time :is(input[type=number],select) { box-sizing:border-box; max-width:100%; }
+.timeline-time input[type=number] { width:8ch; }
+.timeline-time [role=status]:empty { display:none; }
+.placement-edit-range { position:absolute; bottom:7px; height:4px; background:var(--amber); pointer-events:none; }
