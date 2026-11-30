@@ -174,15 +174,18 @@ func driveMCPServer(t *testing.T, bin string) {
 		t.Fatalf("server/discover: %v", discover)
 	}
 	tools := c.modern("tools/list", nil)["result"].(map[string]any)["tools"].([]any)
+	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true}
 	var names []string
 	for _, tool := range tools {
 		tool := tool.(map[string]any)
-		names = append(names, tool["name"].(string))
-		if tool["inputSchema"] == nil || tool["outputSchema"] == nil || tool["annotations"].(map[string]any)["readOnlyHint"] != true {
-			t.Fatalf("tool %v lacks a schema or the read-only hint", tool["name"])
+		name := tool["name"].(string)
+		names = append(names, name)
+		ann := tool["annotations"].(map[string]any)
+		if tool["inputSchema"] == nil || tool["outputSchema"] == nil || ann["readOnlyHint"] != readOnlySet[name] {
+			t.Fatalf("tool %v lacks a schema or expected readOnlyHint (%v)", name, ann["readOnlyHint"])
 		}
 	}
-	if mustJSONString(names) != `["song","check","intents","explain","library","params"]` {
+	if mustJSONString(names) != `["song","check","intents","explain","library","params","new_song","apply","undo","redo","render","audition"]` {
 		t.Fatalf("tools/list: %v", names)
 	}
 
@@ -251,8 +254,38 @@ func driveMCPServer(t *testing.T, bin string) {
 	if failure, _ := document["error"].(map[string]any); !isError || document["schema"] != "cicada.check.v1" || failure["code"] != "path_outside_root" {
 		t.Fatalf("a path out of the root: %v %v", isError, document)
 	}
-	if failure, _ := c.modern("tools/call", map[string]any{"name": "render", "arguments": map[string]any{}})["error"].(map[string]any); failure["code"] != float64(-32602) {
+	if failure, _ := c.modern("tools/call", map[string]any{"name": "nosuchtool", "arguments": map[string]any{}})["error"].(map[string]any); failure["code"] != float64(-32602) {
 		t.Fatalf("an unknown tool: %v", failure)
+	}
+	// Closed-loop authoring via MCP: new_song -> apply -> audition -> render -> undo -> redo.
+	nsDoc, nsErr := c.call(c.modern("tools/call", map[string]any{"name": "new_song", "arguments": map[string]any{"path": "mcp-song.cicada", "title": "Loop"}}))
+	if nsErr || nsDoc["schema"] != "cicada.new_song.v1" || nsDoc["revision"] == "" {
+		t.Fatalf("mcp new_song: %v %v", nsErr, nsDoc)
+	}
+	rev0 := nsDoc["revision"].(string)
+	apDoc, apErr := c.call(c.modern("tools/call", map[string]any{"name": "apply", "arguments": map[string]any{
+		"score": "mcp-song.cicada", "revision": rev0, "write": true,
+		"intents": []map[string]any{{"kind": "setparam", "entity": "param:bass.level", "value": "-3dB"}},
+	}}))
+	if apErr || apDoc["written"] != true {
+		t.Fatalf("mcp apply: %v %v", apErr, apDoc)
+	}
+	rev1 := apDoc["revision_after"].(string)
+	auDoc, auErr := c.call(c.modern("tools/call", map[string]any{"name": "audition", "arguments": map[string]any{"score": "mcp-song.cicada", "bars": 2, "no_bands": true}}))
+	if auErr || auDoc["schema"] != "cicada.audition.v1" {
+		t.Fatalf("mcp audition: %v %v", auErr, auDoc)
+	}
+	rnDoc, rnErr := c.call(c.modern("tools/call", map[string]any{"name": "render", "arguments": map[string]any{"score": "mcp-song.cicada", "output": "mcp-mix.wav", "bars": 2, "tail": "0s", "loudness": -14}}))
+	if rnErr || rnDoc["ok"] != true {
+		t.Fatalf("mcp render: %v %v", rnErr, rnDoc)
+	}
+	unDoc, unErr := c.call(c.modern("tools/call", map[string]any{"name": "undo", "arguments": map[string]any{"score": "mcp-song.cicada", "write": true}}))
+	if unErr || unDoc["revision_after"] != rev0 {
+		t.Fatalf("mcp undo: %v %v", unErr, unDoc)
+	}
+	reDoc, reErr := c.call(c.modern("tools/call", map[string]any{"name": "redo", "arguments": map[string]any{"score": "mcp-song.cicada", "write": true}}))
+	if reErr || reDoc["revision_after"] != rev1 {
+		t.Fatalf("mcp redo: %v %v", reErr, reDoc)
 	}
 	old := c.send("tools/list", map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": map[string]any{}}}, false)
 	if failure, _ := old["error"].(map[string]any); failure["code"] != float64(-32022) {
@@ -267,7 +300,7 @@ func driveMCPServer(t *testing.T, bin string) {
 		t.Fatalf("initialize: %v", initialized)
 	}
 	legacy.send("notifications/initialized", nil, true)
-	if list := legacy.send("tools/list", nil, false)["result"].(map[string]any); len(list["tools"].([]any)) != 6 {
+	if list := legacy.send("tools/list", nil, false)["result"].(map[string]any); len(list["tools"].([]any)) != 12 {
 		t.Fatalf("legacy tools/list: %v", list)
 	}
 	if document, isError := legacy.call(legacy.send("tools/call", map[string]any{"name": "check", "arguments": map[string]any{"score": "main.cicada"}}, false)); isError || !bytes.Equal(mustJSON(document), mustJSON(cli)) {

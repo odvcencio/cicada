@@ -152,8 +152,9 @@ A refusal exits non-zero; `apply` and `render` give `error` with a stable
   `start.line`, `start.column`, often a `hint`, and sometimes a `fix` whose
   `intents` you apply with `fix.revision`.
 - `apply`: `error.code` is <!-- apply-error-codes -->`intent_refused`,
-  `invalid_result` (the result does not check), `revision_mismatch`, `decode`,
-  `read`, `write` or `usage`<!-- /apply-error-codes -->. `error.index` (from
+  `invalid_result` (the result does not check), `revision_mismatch`,
+  `nothing_to_undo`, `nothing_to_redo`, `decode`, `read`, `write` or
+  `usage`<!-- /apply-error-codes -->. `error.index` (from
   0), `error.kind` and, when known, `error.field` name the intent at fault, and
   `error.reason` a stable code for why. Nothing is written; resend the batch.
 - `render`: `error.code` names the cause. A missed target still writes its

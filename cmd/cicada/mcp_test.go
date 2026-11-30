@@ -21,10 +21,12 @@ import (
 // description states the result cap.
 func TestMCPToolListBudget(t *testing.T) {
 	tools := mcpTools()
+	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true}
 	brief, seen := 0, map[string]bool{}
 	for _, tool := range tools {
-		if seen[tool.Name] || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.Annotations.DestructiveHint || tool.Annotations.OpenWorldHint {
-			t.Errorf("tool %s: repeated or not marked read-only and closed-world", tool.Name)
+		wantRO := readOnlySet[tool.Name]
+		if seen[tool.Name] || tool.Annotations == nil || tool.Annotations.ReadOnlyHint != wantRO || tool.Annotations.DestructiveHint || tool.Annotations.OpenWorldHint {
+			t.Errorf("tool %s: repeated or unexpected annotations %+v (want ReadOnly=%v)", tool.Name, tool.Annotations, wantRO)
 		}
 		if !strings.Contains(tool.Description, "256 KiB") || !strings.Contains(tool.Description, "too_large") {
 			t.Errorf("tool %s: the description does not state the result cap", tool.Name)
@@ -34,15 +36,69 @@ func TestMCPToolListBudget(t *testing.T) {
 	}
 	whole, _ := json.Marshal(tools)
 	t.Logf("tools/list: %d tools, %d bytes of names, descriptions and input schemas, %d bytes in all", len(tools), brief, len(whole))
-	if brief > 6000 || len(whole) > 24000 {
-		t.Fatalf("tool list is %d bytes brief, %d whole; budgets 6000 and 24000", brief, len(whole))
+	if brief > 8000 || len(whole) > 64000 {
+		t.Fatalf("tool list is %d bytes brief, %d whole; budgets 8000 and 64000", brief, len(whole))
 	}
 	names := []string{}
 	for _, tool := range tools {
 		names = append(names, tool.Name)
 	}
-	if strings.Join(names, " ") != "song check intents explain library params" {
+	if strings.Join(names, " ") != "song check intents explain library params new_song apply undo redo render audition" {
 		t.Fatalf("tools in order %v", names)
+	}
+}
+
+func TestMCPClosedLoopCreationAndUndoRedo(t *testing.T) {
+	root := inTempWorkingDirectory(t)
+	if err := newProject("demo", os.WriteFile); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CICADA_LIBRARY", t.TempDir())
+	startMCPIn(t, filepath.Join(root, "demo"), false)
+
+	created, isError := mcpDocument(t, "new_song", `{"path":"sketch.cicada","title":"MCP Sketch"}`)
+	if isError || created["schema"] != newSongSchema || created["score"] != "sketch.cicada" || created["revision"] == "" {
+		t.Fatalf("new_song: isError=%v doc=%v", isError, created)
+	}
+	rev0, _ := created["revision"].(string)
+
+	// Duplicate new_song refuses without overwriting.
+	dup, isError := mcpDocument(t, "new_song", `{"path":"sketch.cicada"}`)
+	if !isError || documentError(dup) != "destination_exists" {
+		t.Fatalf("duplicate new_song: isError=%v doc=%v", isError, dup)
+	}
+
+	// Path traversal out of root is refused on render and apply.
+	badRender, isError := mcpDocument(t, "render", `{"score":"sketch.cicada","output":"../escape.wav"}`)
+	if !isError || documentError(badRender) != "path_outside_root" {
+		t.Fatalf("render outside root: isError=%v doc=%v", isError, badRender)
+	}
+
+	// Apply an edit via MCP with revision check.
+	applied, isError := mcpDocument(t, "apply", `{"score":"sketch.cicada","revision":"`+rev0+`","intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}],"write":true,"author":"mcp-test"}`)
+	if isError || applied["schema"] != applySchema || applied["written"] != true || applied["changed"] != true {
+		t.Fatalf("mcp apply: isError=%v doc=%v", isError, applied)
+	}
+	rev1, _ := applied["revision_after"].(string)
+
+	// Audition and render inside root.
+	aud, isError := mcpDocument(t, "audition", `{"score":"sketch.cicada","bars":2,"no_bands":true}`)
+	if isError || aud["schema"] != "cicada.audition.v1" {
+		t.Fatalf("mcp audition: isError=%v doc=%v", isError, aud)
+	}
+	ren, isError := mcpDocument(t, "render", `{"score":"sketch.cicada","output":"mix.wav","bars":2,"tail":"0s","loudness":-14}`)
+	if isError || ren["schema"] != renderSchema || ren["ok"] != true {
+		t.Fatalf("mcp render: isError=%v doc=%v", isError, ren)
+	}
+
+	// Undo & redo restore exact revisions.
+	undone, isError := mcpDocument(t, "undo", `{"score":"sketch.cicada","write":true}`)
+	if isError || undone["written"] != true || undone["revision_after"] != rev0 {
+		t.Fatalf("mcp undo: isError=%v doc=%v", isError, undone)
+	}
+	redone, isError := mcpDocument(t, "redo", `{"score":"sketch.cicada","write":true}`)
+	if isError || redone["written"] != true || redone["revision_after"] != rev1 {
+		t.Fatalf("mcp redo: isError=%v doc=%v", isError, redone)
 	}
 }
 

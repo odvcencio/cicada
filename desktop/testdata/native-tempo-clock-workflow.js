@@ -28,6 +28,7 @@
       view.setUint32(22, 120000, true);
       view.setInt32(52, 1, true); view.setInt32(56, 4, true); view.setInt32(60, active === 'on' ? 768 : 864, true);
       value.frames.transport = btoa(String.fromCharCode(...raw));
+      value.frameTick = 2880 + (active === 'on' ? 768 : 864);
       value.frameAgeNanos = 250000000;
       value.nextTempo = {afterNanos:active === 'on' ? 100000000 : 50000000,tick:3840,bpmMilli:60000};
       seen++;
