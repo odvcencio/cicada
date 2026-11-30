@@ -14,7 +14,7 @@ import (
 // their tracks. The earliest selected placement starts at At. A duplicate
 // without At starts after the whole selection on the first compatible tick.
 //
-// Example: {"kind":"editplacementselection","placements":["drum-verse","bass-verse"],"action":"duplicate","at":"@9.1.1"}
+// Example: {"kind":"editplacementselection","placements":["intro","verse"],"action":"duplicate","at":"@5.1.1"}
 type EditPlacementSelection struct {
 	Placements []string `json:"placements" cicada:"required"` // selected placement names
 	Action     string   `json:"action" cicada:"required"`     // move or duplicate

@@ -612,31 +612,40 @@ test('a saved write whose view cannot be confirmed keeps its paint pending until
 });
 
 test('a hidden region is marked stale and refreshed when it opens', async () => {
-  const {page, posts, reads, cell, region, revisionOf, confirmed, settled, noNavigation} = await studio();
+  const {page, posts, cell, region, revisionOf, confirmed, settled, noNavigation} = await studio();
   // Background reads may refresh hidden regions while the queue is idle.
   // Refuse those here, so only the reveal can refresh the Session view.
+  const allowedReads = [];
   await page.route('**/__studio/regions**', route => {
-    const ids = new URL(route.request().url()).searchParams.get('ids') || '';
-    return /(^|,)dialog-history:/.test(ids) ? route.abort() : route.continue();
+    const target = new URL(route.request().url());
+    const ids = target.searchParams.get('ids') || '';
+    if (/(^|,)dialog-history:/.test(ids)) {
+      return route.abort();
+    }
+    allowedReads.push(target);
+    return route.continue();
   });
-  const start = posts.length;
-  await page.locator(cell(23)).click();
-  await settled(start + 1);
-  const revision = posts[start].result.data.revision;
-  await confirmed(cell(23), true, revision);
-  await until(async () => await region('center-session').getAttribute('data-region-stale') !== null, 'the hidden Session view was not marked stale');
-  assert.notEqual(await revisionOf('center-session'), revision, 'a region not rendered at the new revision advanced (rule R1)');
-  const readsBefore = reads.length;
-  await page.keyboard.press('Alt+Shift+Digit2');
-  await page.locator('#view-tab-session[aria-selected="true"]').waitFor();
-  await until(async () => await region('center-session').getAttribute('data-region-stale') === null, 'the revealed Session view stayed stale');
-  assert.equal(await revisionOf('center-session'), revision);
-  const reveal = reads.slice(readsBefore).find(target => /(^|,)center-session:/.test(target.searchParams.get('ids')));
-  assert.ok(reveal, 'the reveal did not read the Session view');
-  assert.doesNotMatch(reveal.searchParams.get('ids'), /(^|,)dialog-history:/, 'the reveal read regions that are still hidden');
-  const inputs = await page.locator('#update-center-session input[type=hidden][name=revision]').evaluateAll(nodes => nodes.map(node => node.value));
-  for (const value of inputs) assert.equal(value, revision, 'the refreshed region kept an old revision field');
-  await page.unroute('**/__studio/regions**');
+  try {
+    const start = posts.length;
+    await page.locator(cell(23)).click();
+    await settled(start + 1);
+    const revision = posts[start].result.data.revision;
+    await confirmed(cell(23), true, revision);
+    await until(async () => await region('center-session').getAttribute('data-region-stale') !== null, 'the hidden Session view was not marked stale');
+    assert.notEqual(await revisionOf('center-session'), revision, 'a region not rendered at the new revision advanced (rule R1)');
+    const readsBefore = allowedReads.length;
+    await page.keyboard.press('Alt+Shift+Digit2');
+    await page.locator('#view-tab-session[aria-selected="true"]').waitFor();
+    await until(async () => await region('center-session').getAttribute('data-region-stale') === null, 'the revealed Session view stayed stale');
+    assert.equal(await revisionOf('center-session'), revision);
+    const reveal = allowedReads.slice(readsBefore).find(target => /(^|,)center-session:/.test(target.searchParams.get('ids')));
+    assert.ok(reveal, 'the reveal did not read the Session view');
+    assert.doesNotMatch(reveal.searchParams.get('ids'), /(^|,)(center-mixer|dock-device|browser-takes|dialog-history):/, 'the reveal read regions that are still hidden');
+    const inputs = await page.locator('#update-center-session input[type=hidden][name=revision]').evaluateAll(nodes => nodes.map(node => node.value));
+    for (const value of inputs) assert.equal(value, revision, 'the refreshed region kept an old revision field');
+  } finally {
+    await page.unroute('**/__studio/regions**');
+  }
   await page.keyboard.press('Alt+Shift+Digit1');
   await page.locator('#view-tab-arrange[aria-selected="true"]').waitFor();
   await noNavigation();

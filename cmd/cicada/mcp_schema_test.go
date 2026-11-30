@@ -192,8 +192,21 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 		{"render", `{"score":"sketch.cicada","output":"mix.wav","bars":1,"tail":"0s"}`},
 		{"render", `{"score":"broken.cicada","output":"bad.wav"}`},
 		{"audition", `{"score":"sketch.cicada","bars":1,"no_bands":true}`},
+		{"audition", `{"score":"sketch.cicada","bars":1,"no_bands":true,"against":"mix.wav"}`},
+		{"audition", `{"score":"sketch.cicada","bars":1,"against":"missing.wav"}`},
 		{"audition", `{"score":"../outside.cicada"}`},
+		{"studio_status", `{"studio_url":"http://example.com"}`},
+		{"studio_propose", `{"studio_url":"http://example.com","revision":"abc","intents":[{"kind":"setparam"}]}`},
+		{"studio_apply", `{"studio_url":"http://example.com","revision":"abc","create_action":"shape"}`},
 	}
+	studioURL := newMCPLiveStudioServer(t)
+	stDoc, _ := mcpDocument(t, "studio_status", `{"studio_url":`+string(mustMarshal(studioURL))+`}`)
+	rev, _ := stDoc["revision"].(string)
+	calls = append(calls,
+		struct{ tool, arguments string }{"studio_status", `{"studio_url":` + string(mustMarshal(studioURL)) + `}`},
+		struct{ tool, arguments string }{"studio_propose", `{"studio_url":` + string(mustMarshal(studioURL)) + `,"revision":` + string(mustMarshal(rev)) + `,"intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}]}`},
+		struct{ tool, arguments string }{"studio_apply", `{"studio_url":` + string(mustMarshal(studioURL)) + `,"revision":` + string(mustMarshal(rev)) + `,"intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}]}`},
+	)
 	for _, call := range calls {
 		document, _ := mcpDocument(t, call.tool, call.arguments)
 		for _, problem := range validateSchema(schemas[call.tool], document, call.tool) {
