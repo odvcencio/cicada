@@ -192,6 +192,8 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 		{"render", `{"score":"sketch.cicada","output":"mix.wav","bars":1,"tail":"0s"}`},
 		{"render", `{"score":"broken.cicada","output":"bad.wav"}`},
 		{"audition", `{"score":"sketch.cicada","bars":1,"no_bands":true}`},
+		{"audition", `{"score":"sketch.cicada","bars":1,"no_bands":true,"against":"mix.wav"}`},
+		{"audition", `{"score":"sketch.cicada","bars":1,"against":"missing.wav"}`},
 		{"audition", `{"score":"../outside.cicada"}`},
 	}
 	for _, call := range calls {

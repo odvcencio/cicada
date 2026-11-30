@@ -102,6 +102,92 @@ func TestMCPClosedLoopCreationAndUndoRedo(t *testing.T) {
 	}
 }
 
+func TestMCPMacroStateAndReferenceAudition(t *testing.T) {
+	root := inTempWorkingDirectory(t)
+	if err := newProject("demo", os.WriteFile); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CICADA_LIBRARY", t.TempDir())
+	startMCPIn(t, filepath.Join(root, "demo"), false)
+
+	liveScore := `cicada 2
+title "Live MCP Parity"
+tempo 120
+key c minor
+track bass acid { cutoff = 620Hz }
+track drums drums {}
+live {
+  macro intensity = 0.25 smooth 100ms
+  layers intensity {
+    drums >= 0.1
+    bass >= 0.6
+  }
+  state drive = alt
+}
+pattern bass_pat { 1^ . 5 . | 1 . 5 . }
+pattern drum_pat drums {
+  bd: X... x... X... x...
+}
+scene main { drums = drum_pat }
+scene alt {
+  drums = drum_pat
+  bass = bass_pat
+}
+song { main*2 }
+`
+	if err := os.WriteFile("live.cicada", []byte(liveScore), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Render with macros + state matches CLI renderJSONMain --macro/--state.
+	renDoc, isError := mcpDocument(t, "render", `{"score":"live.cicada","output":"ref.wav","bars":1,"tail":"0s","macros":{"intensity":0.9},"state":"drive"}`)
+	wantRen := commandJSON(t, "render macro+state", func(w io.Writer) error {
+		_ = renderJSONMain("render", []string{"live.cicada", "-o", "cli-ref.wav", "--bars", "1", "--tail", "0s", "--macro", "intensity=0.9", "--state", "drive"}, w, io.Discard)
+		return nil
+	}).(map[string]any)
+	if isError || renDoc["ok"] != true {
+		t.Fatalf("mcp render macro+state failed: isError=%v doc=%s", isError, mustMarshal(renDoc))
+	}
+	wantOutputs, _ := wantRen["outputs"].([]any)
+	if len(wantOutputs) == 0 {
+		t.Fatalf("cli render macro+state produced no outputs: %s", mustMarshal(wantRen))
+	}
+	wantOutputs[0].(map[string]any)["path"] = "ref.wav"
+	if !bytes.Equal(mustMarshal(renDoc), mustMarshal(wantRen)) {
+		t.Fatalf("mcp render macro+state differs:\ngot=%s\nwant=%s", mustMarshal(renDoc), mustMarshal(wantRen))
+	}
+
+	// Unknown macro & state return structured CLI error codes.
+	if badMacro, bad := mcpDocument(t, "render", `{"score":"live.cicada","output":"bad.wav","macros":{"nosuch":0.5}}`); !bad || documentError(badMacro) != "unknown_macro" {
+		t.Fatalf("unknown macro: isError=%v doc=%v", bad, badMacro)
+	}
+	if badState, bad := mcpDocument(t, "audition", `{"score":"live.cicada","bars":1,"no_bands":true,"state":"nosuch"}`); !bad || documentError(badState) != "unknown_state" {
+		t.Fatalf("unknown state: isError=%v doc=%v", bad, badState)
+	}
+
+	// Audition with macros + state + against matches auditionCommand.
+	audDoc, isError := mcpDocument(t, "audition", `{"score":"live.cicada","bars":1,"no_bands":true,"macros":{"intensity":0.9},"state":"drive","against":"ref.wav"}`)
+	wantAud := commandJSON(t, "audition macro+state+against", func(w io.Writer) error {
+		return auditionCommand([]string{"live.cicada", "--json", "--bars", "1", "--no-bands", "--macro", "intensity=0.9", "--state", "drive", "--against", "ref.wav"}, w, io.Discard)
+	})
+	if isError || !bytes.Equal(mustMarshal(audDoc), mustMarshal(wantAud)) {
+		t.Fatalf("mcp audition macro+state+against: isError=%v\ngot=%s\nwant=%s", isError, mustMarshal(audDoc), mustMarshal(wantAud))
+	}
+	refObj, _ := audDoc["reference"].(map[string]any)
+	bands, _ := refObj["bands"].([]any)
+	if refObj == nil || refObj["path"] != "ref.wav" || refObj["integrated_lufs"] == nil || len(bands) != 7 {
+		t.Fatalf("expected 7-band reference report, got %v", audDoc["reference"])
+	}
+
+	// Missing reference inside root -> invalid_reference; outside root -> path_outside_root.
+	if missingRef, bad := mcpDocument(t, "audition", `{"score":"live.cicada","bars":1,"against":"missing.wav"}`); !bad || documentError(missingRef) != "invalid_reference" {
+		t.Fatalf("missing reference: isError=%v doc=%v", bad, missingRef)
+	}
+	if escapeRef, bad := mcpDocument(t, "audition", `{"score":"live.cicada","bars":1,"against":"../escape.wav"}`); !bad || documentError(escapeRef) != "path_outside_root" {
+		t.Fatalf("escape reference: isError=%v doc=%v", bad, escapeRef)
+	}
+}
+
 // mcpDocument calls a tool in process and returns its document.
 func mcpDocument(t *testing.T, name, arguments string) (map[string]any, bool) {
 	t.Helper()
