@@ -102,7 +102,7 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 		toolbar = s.clipToolbar(ctx, v, csrf, p, library, shared, facts, preview, gosx.Fragment())
 		heading, preview, facts = gosx.Fragment(), gosx.Fragment(), gosx.Fragment()
 		roll = performedRoll(v, csrf, p, selected, q.Get("track"), placementForPattern(q, p.ID), returnTo, noteURL)
-		noteFields = gosx.El("details", gosx.Attrs(gosx.Attr("class", "played-note-fields")),
+		noteFields = gosx.El("details", gosx.Attrs(gosx.Attr("class", "played-note-fields"), gosx.BoolAttr("open")),
 			gosx.El("summary", gosx.Text("Note list and exact values")), noteFields)
 	}
 	workspace := gosx.El("section", gosx.Attrs(gosx.Attr("class", "pattern-workspace performance-workspace"), gosx.Attr("aria-describedby", func() string {
