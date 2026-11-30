@@ -6,6 +6,7 @@ import (
 	"math"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"m31labs.dev/cicada/kernel/loudness"
 )
@@ -284,7 +285,15 @@ func (r *Report) writeReference(w io.Writer) {
 	if c == nil {
 		return
 	}
-	fmt.Fprintf(w, "\nreference comparison (%s, %d Hz, %.2f s):\n", filepath.Base(c.Path), c.SampleRate, c.DurationS)
+	if genre, ok := strings.CutPrefix(c.Path, "builtin:"); ok {
+		if t, found := LookupTarget(genre); found {
+			fmt.Fprintf(w, "\ntarget comparison (%s — %s):\n", t.Name, t.Summary)
+		} else {
+			fmt.Fprintf(w, "\ntarget comparison (%s):\n", genre)
+		}
+	} else {
+		fmt.Fprintf(w, "\nreference comparison (%s, %d Hz, %.2f s):\n", filepath.Base(c.Path), c.SampleRate, c.DurationS)
+	}
 	fmt.Fprintf(w, "  integrated: %s vs %s LUFS (delta %s LU)  LRA: %s vs %s LU  true peak: %s vs %s dBTP\n",
 		lufsText(c.IntegratedLUFS.Song), lufsText(c.IntegratedLUFS.Reference), lufsText(c.IntegratedLUFS.Delta),
 		lufsText(c.LoudnessRangeLU.Song), lufsText(c.LoudnessRangeLU.Reference),
