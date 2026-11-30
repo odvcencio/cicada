@@ -1384,6 +1384,9 @@ URI is error -32602 (-32002 after `initialize`).
 | `redo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --redo --json`) — previews or reapplies the last undone edit |
 | `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `normalize`, `export`, `macros`, `state` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root`, optionally with `--macro` / `--state` overrides |
 | `audition` | `score`, `from`, `bars`, `tracks`, `against`, `macros`, `state`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness, true peaks, and optional reference WAV comparison (`--against`) |
+| `studio_status` | `studio_url` | `cicada.studio_status.v1` — reads current revision, tracks, patterns, and transport status from a running loopback Studio instance |
+| `studio_propose` | `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session` | `cicada.studio_propose.v1` — dry-runs revision-checked intents on a running loopback Studio instance via `POST /api/intents` (`dryRun: true`) |
+| `studio_apply` | `studio_url`, `revision`, `source_revision`, `intents`, `create_action`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents or a Create Mode action (`starter`, `shape`, `progression`, `polish`) to a loopback Studio instance as one Undo step |
 
 Every argument is optional except where the table says "or". A tool returns
 its document in `structuredContent` and the same JSON as the one text block.
@@ -1405,7 +1408,10 @@ JSON that is not a request object, an `id` that is not a string or a number,
 or a missing or non-string `method` gets -32600, with the request's `id` when
 it can be read; a line over 4 MiB is skipped and gets -32600. A tool that fails unexpectedly gets -32603 for that request alone, and its stack goes to
 standard error. Every file read or written by `new_song`, `apply`, `undo`, `redo`,
-`render`, and `audition` stays confined inside `--root` via `mcpPath`.
+`render`, and `audition` stays confined inside `--root` via `mcpPath`. The
+live-coediting tools (`studio_status`, `studio_propose`, `studio_apply`) validate
+`studio_url` as strict loopback HTTP(S) (`localhost`, `127.0.0.1`, or `::1`),
+refuse redirects, and apply every edit through Studio's single-step undo history.
 
 ## The agent task suite
 

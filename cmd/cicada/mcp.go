@@ -160,7 +160,7 @@ func cicadaVersion() string {
 	return "(devel)"
 }
 
-const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover both inspection (song, check, intents, explain, library, params, audition) and closed-loop authoring inside --root (new_song, apply, undo, redo, render). Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
+const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and loopback Studio co-editing (studio_status, studio_propose, studio_apply). Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
 
 // mcpCapNote ends every tool's description.
 const mcpCapNote = " A result over 256 KiB is refused with too_large."
@@ -228,6 +228,15 @@ func mcpToolTable() []mcpTool {
 		{mcpwire.Tool{Name: "audition", Title: "Measure what a score sounds like", Description: "Analyze heard key, harmony mismatches, masking, brightness, loudness and true peaks of a score (cicada.audition.v1)." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tracks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "against": map[string]any{"type": "string", "description": "reference WAV path inside the root ending in .wav"}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}, "peaks": map[string]any{"type": "integer"}, "detail": map[string]any{"type": "boolean"}, "no_bands": map[string]any{"type": "boolean"}}), OutputSchema: mcpAuditionSchema(), Annotations: readOnly()}, mcpAudition, scoreaudition.Schema,
 			"omit detail, set no_bands:true, or analyze fewer bars/tracks"},
+		{mcpwire.Tool{Name: "studio_status", Title: "Inspect running Studio", Description: "Read revision, tracks, patterns and transport from a loopback Studio URL (cicada.studio_status.v1)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"studio_url": map[string]any{"type": "string"}}), OutputSchema: mcpStudioStatusSchema(), Annotations: readOnly()}, mcpStudioStatus, studioStatusSchema,
+			"target a loopback Studio instance"},
+		{mcpwire.Tool{Name: "studio_propose", Title: "Dry-run Studio intents", Description: "Preview revision-checked intents on a loopback Studio via /api/intents dryRun (cicada.studio_propose.v1)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"studio_url": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioProposeSchema(), Annotations: readOnly()}, mcpStudioPropose, studioProposeSchema,
+			"propose fewer intents"},
+		{mcpwire.Tool{Name: "studio_apply", Title: "Apply to running Studio", Description: "Apply intents or a create_action (starter, shape, progression, polish) to a loopback Studio as one Undo step (cicada.studio_apply.v1)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"studio_url": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "create_action": map[string]any{"enum": []string{"starter", "shape", "progression", "polish"}}, "params": map[string]any{"type": "object"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioApplySchema(), Annotations: readWrite()}, mcpStudioApply, studioApplySchema,
+			"apply fewer intents per call"},
 	}
 }
 
