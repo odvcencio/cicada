@@ -470,6 +470,17 @@ var intentDocs = map[string]typeDoc{
 			"Track":       "the new track's name (default: the sampler's name)",
 		},
 	},
+	"RecordOverdub": {
+		Meaning: "places one performed pass on a new track with the source track's sound and mix settings",
+		Notes:   "Note and shared gesture ticks are absolute song ticks, measured from the same clock as StartTick.",
+		Examples: []string{
+			"{\"kind\":\"recordoverdub\",\"track\":\"bass\",\"name\":\"bass-take-1\",\"start_tick\":0,\"length_ticks\":3840,\"notes\":[{\"tick\":0,\"endtick\":460,\"note\":64,\"velocity\":87}]}",
+		},
+		Fields: map[string]string{
+			"Name":  "new track, pattern and placement name",
+			"Track": "track whose sound is used",
+		},
+	},
 	"RecordTake": {
 		Meaning: "commits all recorded patterns as one validated edit",
 		Notes:   "Grid timing writes the notes onto each pattern's steps; played timing writes a performance that keeps the exact ticks.",

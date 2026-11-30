@@ -1,5 +1,21 @@
 /* Library rail: a compact list in the shell's left pane. Panels keep their
    content and actions; the rail drops their card chrome and long copy. */
+.library-files { display:grid; gap:6px; margin:12px 0; }
+.score-tool { max-width:48rem; margin:auto; padding:clamp(16px,4vw,42px); }
+.score-tool h1 { margin:16px 0; font-size:clamp(22px,4vw,32px); }
+.score-tool form { display:grid; gap:12px; margin:16px 0; padding:16px; background:var(--chrome); border:1px solid var(--border); border-radius:6px; }
+.score-tool .field { min-width:0; margin:0; }
+.score-tool :is(input,select,textarea) { width:100%; min-width:0; }
+.score-tool textarea { margin-top:10px; padding:8px; font:12px/1.5 var(--mono); }
+.score-tool button { justify-self:start; }
+.score-tool select[size] { padding:4px; }
+.score-tool select[size] option { padding:5px 8px; }
+.score-tool .tool-search { grid-template-columns:minmax(0,2fr) minmax(6rem,1fr) auto; align-items:end; }
+.import-counts { display:grid; grid-template-columns:repeat(auto-fit,minmax(8rem,1fr)); gap:1px; border:1px solid var(--border); background:var(--border); }
+.import-counts div { padding:10px; background:var(--chrome); }
+.import-counts dt { color:var(--muted); }
+.import-counts dd { margin:2px 0 0; font:600 18px var(--mono); }
+@media (max-width:480px) { .score-tool .tool-search { grid-template-columns:1fr; } }
 .shell #studio-browser { background:var(--chrome); border-right:1px solid var(--border); }
 .shell #studio-browser > .shell-collapsible { border:0; }
 .shell #studio-browser > .shell-collapsible > summary { display:flex; align-items:center; justify-content:space-between; height:40px; padding:0 10px; background:var(--chrome); border-bottom:0; font-size:13px; font-weight:650; list-style:none; }

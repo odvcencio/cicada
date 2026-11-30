@@ -92,7 +92,7 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 	preview := s.patternPreview(ctx, v, csrf, p)
 	facts := gosx.El("p", gosx.Attrs(gosx.Attr("class", "take-summary")), gosx.Text(fmt.Sprintf("%d notes · %s loop", len(notes), performanceDuration(performance.LengthTicks))))
 	var toolbar gosx.Node = gosx.Fragment()
-	var roll gosx.Node = notePerformanceTrace(v.Project.MeterMap(), notes, p.ID)
+	var roll gosx.Node = notePerformanceTrace(v.Project.MeterMap(), notes, p.ID, nil)
 	noteFields := gosx.El("div", gosx.Attrs(gosx.Attr("class", "performance-content")),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "take-table-scroll"), gosx.Attr("tabindex", "0"), gosx.Attr("role", "region"), gosx.Attr("aria-label", "Performed notes")),
 			gosx.El("table", gosx.El("thead", gosx.El("tr", gosx.Fragment(heads...))), gosx.El("tbody", gosx.Fragment(rows...))),

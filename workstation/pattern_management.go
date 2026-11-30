@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -23,7 +24,7 @@ func (s *studioApp) patternManagement(ctx *server.Context, v workspace, csrf str
 		return ui.Form(ui.FormProps{Action: "/__actions/" + name, CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form"}, append([]gosx.Node{hidden("source_revision", v.SourceRevision)}, children...)...)
 	}
 	state := action.States(ctx.Request)["pattern"]
-	failed := !state.OK() && state.Value("pattern") == pattern.ID && (state.Value("action") == "duplicate" || state.Value("action") == "bind")
+	failed := !state.OK() && state.Value("pattern") == pattern.ID && (state.Value("action") == "duplicate" || state.Value("action") == "bind" || state.Value("action") == "delete")
 	value := func(operation, name, fallback string) string {
 		if failed && state.Value("action") == operation {
 			return state.Value(name)
@@ -92,13 +93,52 @@ func (s *studioApp) patternManagement(ctx *server.Context, v workspace, csrf str
 		destination = form("pattern", hidden("action", "bind"), hidden("pattern", pattern.ID), field("Scene", selectInput("scene", value("bind", "scene", q.Get("scene")), scenes)), field("Track", selectInput("track", value("bind", "track", preferred), tracks)), submit("binding", "play", "Assign to scene"), submit("binding", "off", "Stop in this scene"), submit("binding", "keep", "Carry previous pattern"), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Assign replaces this track’s pattern wherever the scene is used. Scene choices carry forward until changed or stopped. Stop releases this track; Carry keeps its earlier selection. Undo restores the previous assignment.")))
 	}
 	isToolbar := len(toolbar) > 0 && toolbar[0]
+	var removal gosx.Node
+	if !strings.Contains(pattern.ID, ".") {
+		option := func(name, label string) gosx.Node {
+			return gosx.El("label", checkInput(name, value("delete", name, "") == "on"), gosx.El("span", gosx.Text(label)))
+		}
+		removal = gosx.El("details", gosx.Attrs(gosx.Attr("class", "pattern-delete"), gosx.Attr("open", failed && state.Value("action") == "delete")),
+			gosx.El("summary", gosx.Text("Delete pattern")),
+			form("pattern", hidden("action", "delete"), hidden("pattern", pattern.ID), hidden("track", preferred), hidden("scene", q.Get("scene")),
+				option("cascade", "Also remove its placements and stop its scene bindings"),
+				option("reseed", "Allow other patterns’ chance or humanize choices to change"),
+				submit("", "", "Delete "+pattern.ID)))
+	}
 	attrs := gosx.Attrs(gosx.Attr("class", "pattern-management"), gosx.Attr("data-pattern-management", pattern.ID), gosx.Attr("data-gosx-key", "pattern-management-"+pattern.ID), gosx.Attr("open", failed || (!isToolbar && strings.Contains(pattern.ID, "."))))
 	summary := "Use this pattern"
 	if isToolbar {
 		attrs = append(attrs, gosx.Attr("name", "clip-toolbar"))
 		summary = "More"
 	}
-	return gosx.El("details", attrs, gosx.El("summary", gosx.Text(summary)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields clip-menu-content")), variation, destination))
+	return gosx.El("details", attrs, gosx.El("summary", gosx.Text(summary)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields clip-menu-content")), variation, destination, removal))
+}
+
+func patternDeleteRefusal(failure *backendError, form map[string]string) string {
+	var reason struct {
+		Reason string
+		Uses   []string
+	}
+	if json.Unmarshal(failure.Data, &reason) != nil || len(reason.Uses) == 0 {
+		return failure.Message
+	}
+	switch reason.Reason {
+	case "pattern_in_use":
+		message := form["pattern"] + " is used by " + strings.Join(reason.Uses, ", ") + "."
+		if form["cascade"] == "on" {
+			return message + " Edit those references before deleting this pattern."
+		}
+		return message + " To include placements and scene bindings in the deletion, select that option."
+	case "reseeds_random_choices":
+		for i, use := range reason.Uses {
+			// The intent lists each affected track and pattern, followed by
+			// its slot movement. The editor needs the musical destinations.
+			reason.Uses[i], _, _ = strings.Cut(use, ": ")
+		}
+		return "Deleting " + form["pattern"] + " changes chance or humanize choices for " + strings.Join(reason.Uses, ", ") + ". Select the chance and humanize option to accept."
+	default:
+		return failure.Message
+	}
 }
 
 func patternPlacementName(p *project.Project, pattern string) string {

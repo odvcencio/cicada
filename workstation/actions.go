@@ -34,6 +34,9 @@ func (s *studioApp) mutation(path string, payload func(map[string]string) (any, 
 			var failure *backendError
 			if errors.As(err, &failure) {
 				result := action.Error(failure.Status, failure.Message)
+				if path == "/api/pattern" && ctx.FormData["action"] == "delete" {
+					result.Result.Message = patternDeleteRefusal(failure, ctx.FormData)
+				}
 				if path == "/api/source" || path == "/api/files" {
 					result.Result.Values = s.preserveDraft(ctx)
 				} else {
@@ -349,6 +352,7 @@ func (s *studioApp) actions() map[string]action.Handler {
 		"launch":          s.launchAction,
 		"note-preview":    s.previewNotes,
 		"note-commit":     s.commitNotes,
+		"overdub-start":   s.startClipOverdub,
 		"note-checkpoint": s.checkpointNotes,
 		"note-restore":    s.restoreNotes,
 		"loudness-reset":  s.mutation("/api/loudness/reset", func(f map[string]string) (any, error) { return edit(f), nil }),

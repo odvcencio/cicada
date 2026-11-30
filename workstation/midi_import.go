@@ -1,0 +1,166 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"mime"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strings"
+
+	"m31labs.dev/cicada/notation"
+	"m31labs.dev/cicada/smf"
+	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/action"
+	"m31labs.dev/gosx/server"
+	"m31labs.dev/gosx/session"
+)
+
+const midiImportPath = "/studio/import-midi"
+
+func (s *studioApp) importMIDIPage(ctx *server.Context) gosx.Node {
+	r := ctx.Request
+	v, _, problem, ok := s.loadWorkspace(ctx, "", nil)
+	if !ok {
+		return problem
+	}
+	// Parse the upload under the same 64 MiB MIDI limit as the CLI. The app
+	// bounds the multipart envelope and removes temporary files on return.
+	if r.Method == http.MethodPost && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			ctx.SetStatus(http.StatusBadRequest)
+			return studioToolPage("Import MIDI", "/studio", toolStatus("Choose a MIDI file up to 64 MiB."))
+		}
+	}
+	back, csrf := studioToolBack(r), session.Token(r)
+	revision, sources := r.PostFormValue("revision"), r.PostFormValue("source_revision")
+	if r.Method == http.MethodGet {
+		revision, sources = v.Revision, v.SourceRevision
+	}
+	grid := r.PostFormValue("grid")
+	if grid == "" {
+		grid = "Exact onsets"
+	}
+	upload := gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", midiImportPath), gosx.Attr("enctype", "multipart/form-data")),
+		hidden("csrf_token", csrf), hidden("back", back), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision),
+		field("MIDI file", gosx.El("input", gosx.Attrs(gosx.Attr("type", "file"), gosx.Attr("name", "midi"), gosx.Attr("accept", ".mid,.midi,audio/midi"), gosx.BoolAttr("required")))),
+		field("Onset grid", selectInput("grid", grid, []string{"Exact onsets", "1/32", "1/16t", "1/16", "1/8t", "1/8", "1/4"}, "Onset grid")), submit("", "", "Preview import"))
+	if r.Method == http.MethodGet {
+		return studioToolPage("Import MIDI", back, gosx.El("p", gosx.Text("Choose a type 0 or 1 MIDI file in fixed-tempo 4/4 to preview it as an editable score.")), upload)
+	}
+	_, role := s.collaboration.member(r, false)
+	if role != "owner" && role != "editor" {
+		ctx.SetStatus(http.StatusForbidden)
+		return studioToolPage("Import MIDI", back, toolStatus("Editing access is required to import a MIDI file."))
+	}
+	if r.PostFormValue("intent") == "replace" {
+		source := importFormSource(r)
+		var err error
+		switch {
+		case revision == "" || sources == "" || revision != v.Revision || sources != v.SourceRevision:
+			err = &backendError{Status: http.StatusConflict, Message: "The song changed since this preview. Preview the MIDI file against the current song before replacing it."}
+		case source == "":
+			err = fmt.Errorf("choose and preview a MIDI file first")
+		default:
+			var pending bool
+			pending, err = s.hasRetainedNoteWork(&action.Context{Request: r})
+			if err == nil && pending {
+				err = fmt.Errorf("commit or discard retained note takes before replacing the song")
+			}
+			if err == nil {
+				err = s.backend.call(r.Context(), http.MethodPost, "/api/source", map[string]string{"revision": revision, "source_revision": sources, "source": source, "label": "Song imported from MIDI"}, nil)
+			}
+		}
+		if err != nil {
+			var refusal *backendError
+			if errors.As(err, &refusal) {
+				ctx.SetStatus(refusal.Status)
+			} else {
+				ctx.SetStatus(http.StatusUnprocessableEntity)
+			}
+			return studioToolPage("Import MIDI", back, toolStatus(err.Error()), upload)
+		}
+		// Track, pattern and placement identifiers belong to the previous song.
+		target, _ := url.Parse(back)
+		q := url.Values{}
+		for _, key := range []string{"tab", "dock", "library", "region", "panel"} {
+			if value := target.Query().Get(key); value != "" {
+				q.Set(key, value)
+			}
+		}
+		target.RawQuery, target.Fragment = q.Encode(), ""
+		return studioToolRedirect(ctx, target.String(), "Imported MIDI into "+v.Filename+". Undo restores the previous song.")
+	}
+	f, header, err := r.FormFile("midi")
+	if err != nil {
+		ctx.SetStatus(http.StatusUnprocessableEntity)
+		return studioToolPage("Import MIDI", back, toolStatus("Choose a MIDI file to preview."), upload)
+	}
+	defer f.Close()
+	var options smf.ImportOptions
+	if grid != "Exact onsets" {
+		options.GridTicks, err = notation.GridTicks(grid)
+	}
+	var source []byte
+	var report smf.ImportReport
+	if err == nil {
+		var file smf.File
+		file, err = smf.Decode(f)
+		if err == nil {
+			source, report, err = smf.ImportSource(file, options)
+		}
+	}
+	if err != nil {
+		ctx.SetStatus(http.StatusUnprocessableEntity)
+		message := strings.NewReplacer("select --quantize 1/16 or 1/8t", "choose 1/16 or 1/8t in Onset grid", "select --quantize explicitly", "choose a division in Onset grid").Replace(err.Error())
+		return studioToolPage("Import MIDI", back, toolStatus(message), upload)
+	}
+	stats := []struct {
+		label string
+		value int
+	}{
+		{"Notes", report.Notes}, {"Tracks", report.Tracks}, {"Bars", report.Bars}, {"Ticks per step", int(report.GridTicks)},
+		{"Onsets moved", report.QuantizedOnsets}, {"Durations rounded", report.QuantizedDurations}, {"Velocities changed", report.QuantizedVelocities},
+		{"Cross-bar retriggers", report.SplitNotes}, {"Drum hits merged", report.MergedHits},
+	}
+	var counts []gosx.Node
+	for _, stat := range stats {
+		counts = append(counts, gosx.El("div", gosx.El("dt", gosx.Text(stat.label)), gosx.El("dd", gosx.Text(fmt.Sprint(stat.value)))))
+	}
+	return studioToolPage("MIDI import preview", back,
+		gosx.El("p", gosx.Text(header.Filename)), gosx.El("dl", gosx.Attrs(gosx.Attr("class", "import-counts")), gosx.Fragment(counts...)),
+		gosx.El("p", gosx.Text("Melodic parts use piano. Channel 10 uses the built-in drums.")),
+		gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", midiImportPath)),
+			hidden("csrf_token", csrf), hidden("back", back), hidden("revision", revision), hidden("source_revision", sources), hidden("filename", header.Filename),
+			gosx.El("details", gosx.El("summary", gosx.Text("Generated score")), gosx.El("textarea", gosx.Attrs(gosx.Attr("name", "source"), gosx.Attr("aria-label", "Generated score"), gosx.BoolAttr("readonly"), gosx.Attr("rows", 12)), gosx.Text(string(source)))),
+			gosx.El("p", gosx.Text("Download a separate score, or replace "+v.Filename+" in one Undo step.")),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")),
+				gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("formaction", midiImportPath+"/download")), gosx.Text("Download .cicada")),
+				submit("intent", "replace", "Replace open score"))))
+}
+
+// Native form submissions convert textarea line endings to CRLF. Keep the
+// imported score identical to the CLI output on every host.
+func importFormSource(r *http.Request) string {
+	return strings.ReplaceAll(r.PostFormValue("source"), "\r\n", "\n")
+}
+
+func (s *studioApp) downloadMIDIImport(w http.ResponseWriter, r *http.Request) {
+	_, role := s.collaboration.member(r, false)
+	if role != "owner" && role != "editor" {
+		http.Error(w, "Editing access is required to import a MIDI file.", http.StatusForbidden)
+		return
+	}
+	source := importFormSource(r)
+	if source == "" {
+		http.Error(w, "Preview a MIDI file first.", http.StatusUnprocessableEntity)
+		return
+	}
+	name := filepath.Base(r.PostFormValue("filename"))
+	name = strings.TrimSuffix(name, filepath.Ext(name)) + ".cicada"
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write([]byte(source))
+}

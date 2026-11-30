@@ -128,7 +128,8 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 			if r.URL.Path == "/__actions/note-checkpoint" || r.URL.Path == "/__actions/note-preview" {
 				limit = 32 << 20
 			}
-			if r.URL.Path == "/__instrument/import" || r.URL.Path == "/__sampler/import" {
+			if r.URL.Path == "/__instrument/import" || r.URL.Path == "/__sampler/import" ||
+				(r.URL.Path == midiImportPath && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")) {
 				limit = 65 << 20
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -151,6 +152,11 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	if b == nil {
 		return &workspaceHandler{Handler: app.Build(), startupPath: startupPath}, nil
 	}
+	app.Page("GET /studio/libraries", s.projectLibraryPage)
+	app.Page("POST /studio/libraries", s.projectLibraryPage)
+	app.Page("GET /studio/import-midi", s.importMIDIPage)
+	app.Page("POST /studio/import-midi", s.importMIDIPage)
+	app.Mount("POST /studio/import-midi/download", http.HandlerFunc(s.downloadMIDIImport))
 	if s.bootstrapToken != "" {
 		app.Mount("GET /__local/{token}", http.HandlerFunc(s.bootstrapLocalOwner))
 		app.Mount("GET /__local/{token}/studio", http.HandlerFunc(s.bootstrapNativeOwner))
@@ -291,6 +297,11 @@ func (s *studioApp) loadWorkspace(ctx *server.Context, panel string, saved *work
 		}
 	}
 	ctx.SetMetadata(server.Metadata{Title: server.Title{Absolute: props.Title + " · Cicada Studio"}})
+	for _, entry := range session.FlashValues(ctx.Request)["score-tool"] {
+		if message, ok := entry.(string); ok {
+			props.Message, props.HasMessage = message, true
+		}
+	}
 	for name, state := range action.States(ctx.Request) {
 		if state.Message() != "" {
 			props.Message = state.Message()

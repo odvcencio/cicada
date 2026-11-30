@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"m31labs.dev/cicada/host/midi"
+	"m31labs.dev/cicada/kernel/seq"
 )
 
 type Descriptor struct {
@@ -77,6 +78,13 @@ type Recording struct {
 	Pattern string          `json:"pattern"`
 	Notes   []Note          `json:"notes"`
 	Groups  []RecordedGroup `json:"groups,omitempty"`
+	Loop    *NoteLoop       `json:"loop,omitempty"`
+}
+
+// NoteLoop anchors a retained pass to the song's exclusive loop range.
+type NoteLoop struct {
+	Start int64 `json:"startTick"`
+	End   int64 `json:"endTick"`
 }
 
 type RecordedGroup struct {
@@ -96,6 +104,23 @@ func ValidateRecordings(takes []Recording) error {
 	for _, take := range takes {
 		if take.Track == "" || take.Pattern == "" || len(take.Notes) == 0 {
 			return fmt.Errorf("each recording needs a track, pattern, and notes")
+		}
+		if loop := take.Loop; loop != nil {
+			if len(takes) != 1 || loop.Start < 0 || loop.Start%seq.TicksPerStep != 0 || loop.End-loop.Start < 30 || loop.End > 1<<40 {
+				return fmt.Errorf("a loop take needs one track and a valid song range")
+			}
+			for _, note := range take.Notes {
+				if note.Tick < loop.Start || note.Tick >= loop.End || note.EndTick > loop.End {
+					return fmt.Errorf("a recorded note is outside the loop")
+				}
+			}
+			for _, group := range take.Groups {
+				for _, point := range group.Points {
+					if point.Tick < loop.Start || point.Tick >= loop.End {
+						return fmt.Errorf("a recorded gesture is outside the loop")
+					}
+				}
+			}
 		}
 		count += len(take.Notes)
 		if len(take.Groups) > 512 {

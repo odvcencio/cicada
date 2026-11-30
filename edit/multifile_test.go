@@ -130,6 +130,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"insertlibraryitem":      &edits.InsertLibraryItem{Track: "lead", ImportPath: "part.cicada", Reference: "voice", ItemKind: "instrument"},
 		"savepreset":             &edits.SavePreset{Track: "lead", Name: "bright", Declaration: "\npreset bright { instrument=acid cutoff=900Hz }\n"},
 		"recordtake":             &edits.RecordTake{Recordings: []edits.Recording{{Track: "lead", Pattern: "empty", Notes: []edits.TakeNote{{Note: 60, Velocity: 90, EndTick: 120, Expressions: []edits.TakeExpression{{PitchCents: 50, Timbre: .5}}}}}}},
+		"recordoverdub":          &edits.RecordOverdub{Track: "lead", Name: "lead-take", StartTick: 3840, LengthTicks: 3840, Notes: []edits.TakeNote{{Tick: 3857, EndTick: 4120, Note: 60, Velocity: 90}}},
 		"selecttake":             &edits.SelectTake{ID: "selected", Track: "vox", Scene: "main", Rate: 48000, Channels: 1, Asset: edits.TakeAsset{Name: "selected", Path: "selected.wav", SHA256: strings.Repeat("b", 64), Frames: 480, RateHz: 48000, Channels: 1}},
 		"publishrecorded":        &edits.PublishRecorded{Name: "captured", Declaration: declaration, Scene: "main", ScenePath: "part.cicada", Level: "-6dB", Note: "c4"},
 		"setprojectsettings":     &edits.SetProjectSettings{Title: "Edited", TempoMilli: 130000, Root: "a", Scale: "minor"},
@@ -179,7 +180,11 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 			for _, injected := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%q/host=%v", kind, newline, injected), func(t *testing.T) {
 					main := []byte(strings.ReplaceAll(entry, "\n", newline))
-					other := []byte(strings.ReplaceAll(part, "\n", newline))
+					owned := part
+					if kind == "recordoverdub" {
+						owned = strings.Replace(part, "song { main*2 other recording }", "arrange { place original lead melody { at = 0ticks length = 7680ticks } }", 1)
+					}
+					other := []byte(strings.ReplaceAll(owned, "\n", newline))
 					files := []notation.SourceFile{{Path: "main.cicada", Source: main}, {Path: "part.cicada", Source: other}}
 					compiler := multiFileCompiler{path: "main.cicada", files: files}
 					input := main
@@ -216,6 +221,14 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 					case "recordtake":
 						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || !bytes.Contains(result.Files[0].After, []byte("bend: 50ct")) {
 							t.Fatalf("recording did not edit its owned source: candidate=%v error=%v", result != nil, err)
+						}
+					case "recordoverdub":
+						header, comments, _ := bytes.Cut(main, []byte(newline))
+						if err != nil || result == nil || !bytes.HasPrefix(result.Source, header) || !bytes.Contains(result.Source, comments) ||
+							!bytes.Contains(result.Source, []byte("pattern lead-take performance")) || len(result.Files) != 1 ||
+							result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) ||
+							!bytes.Contains(result.Files[0].After, []byte("place lead-take lead-take lead-take")) {
+							t.Fatalf("edit crossed file ownership: kind=%s candidate=%v error=%v", kind, result != nil, err)
 						}
 					case "setperformednote", "resizeperformance", "setperformedexpression", "setperformancegroup", "bindperformedgroup", "setsharedexpression":
 						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || bytes.Equal(result.Files[0].After, other) {

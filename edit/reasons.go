@@ -15,6 +15,7 @@ func init() {
 	declareReasons("editnotes", "gesture-cut", "invalid-note", "no-lanes", "note-changed", "outside-loop", "overlap", "pitch-range", "too-short")
 	declareReasons("insertlibraryitem", "revision_required", "voice_change_invalid", "voice_changes_sound", "voice_input_unmodeled", "voice_params_unsupported")
 	declareReasons("placevocalcomp", "invalid_value", "value_out_of_range")
+	declareReasons("recordoverdub", "invalid_name", "name_taken", "score_invalid")
 	declareReasons("removeautomationpoint", "invalid_value", "value_out_of_range")
 	declareReasons("removeeffect", "declared_in_other_file", "effect_in_use", "route_in_other_file", "score_invalid", "unknown_effect")
 	declareReasons("removescenesetting", "invalid_value", "value_out_of_range")

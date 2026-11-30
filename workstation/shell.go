@@ -113,6 +113,17 @@ func (p *shellPage) panel(name string) gosx.Node {
 	if name == "code" {
 		v = p.codeView
 	}
+	if place := overdubPlacement(v.Project, p.query.Get("clipPass")); place != nil {
+		switch name {
+		case "live":
+			q := p.ctx.Request.URL.Query()
+			q.Set("region", "detail")
+			return ui.Panel(ui.PanelProps{ID: "session-pass", Title: "Recording is open in Clip"},
+				gosx.El("a", gosx.Attrs(gosx.Attr("href", "/studio?"+q.Encode())), gosx.Text("Open recording controls")))
+		case "patterns":
+			return shellLinks(p.ctx.Request.URL, gosx.Fragment(p.s.renderLive(p.ctx, v, p.csrf, place), p.s.shellPanel(p.ctx, v, p.csrf, name)))
+		}
+	}
 	return shellPanelLinks(p.ctx.Request.URL, p.s.shellPanel(p.ctx, v, p.csrf, name), name == "session")
 }
 

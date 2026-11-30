@@ -318,6 +318,11 @@ func (s *studio) intents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	edit := studioEdit{Revision: env.Revision, SourceRevision: r.Header.Get("X-Cicada-Source-Revision"), Author: env.Author, Session: env.Session}
+	for _, intent := range env.Intents {
+		if _, ok := intent.(*edits.RecordOverdub); ok && !env.DryRun {
+			edit.recordedTake = true
+		}
+	}
 	// A full render comparison can outlive the request. Check for cancellation
 	// after preparing the edit and before committing it to the score and history.
 	s.applyPreparedIntents(w, edit, env, edits.ParamWriterAuto, nil, func(*edits.Result) error {
@@ -335,7 +340,7 @@ func sourceReceiptRequired(env edits.Envelope) bool {
 		switch intent.(type) {
 		case *edits.ToggleStep, *edits.SetPitch, *edits.ToggleModifier, *edits.CycleStep,
 			*edits.SetDrumVelocity, *edits.SetStep, *edits.SetChord, *edits.SetPatternSettings, *edits.EditNotes,
-			*edits.SetRange, *edits.ResizePattern, *edits.RecordTake, *edits.SetPerformedNote, *edits.ResizePerformance, *edits.SetPerformedExpression,
+			*edits.SetRange, *edits.ResizePattern, *edits.RecordTake, *edits.RecordOverdub, *edits.SetPerformedNote, *edits.ResizePerformance, *edits.SetPerformedExpression,
 			*edits.SetPerformanceGroup, *edits.BindPerformedGroup, *edits.SetSharedExpression,
 			*edits.ScalePerformance, *edits.ShapePerformancePitch,
 			*edits.AddModulator, *edits.EditModulator, *edits.ModulationRoute, *edits.SetMIDIMapping:
@@ -380,7 +385,7 @@ func (s *studio) applyPreparedIntents(w http.ResponseWriter, edit studioEdit, en
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if sourceReceiptRequired(env) && edit.SourceRevision == "" {
-		studioJSON(w, http.StatusConflict, map[string]any{"error": "refresh Studio before editing this phrase"})
+		studioJSON(w, http.StatusConflict, map[string]any{"error": "refresh Studio before editing the project"})
 		return
 	}
 	if writer == edits.ParamWriterMixer && s.captureID != "" {
