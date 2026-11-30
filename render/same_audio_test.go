@@ -84,6 +84,8 @@ func TestSameAudioComparesEveryOption(t *testing.T) {
 		"NoteTap":         func(o *Options) { o.NoteTap = func(int, seq.Event) {} },
 		"Jobs":            func(o *Options) { o.Jobs = 3 },
 		"TrackStemsOnly":  func(o *Options) { o.TrackStemsOnly = true },
+		"Macros":          func(o *Options) { o.Macros = map[string]float64{"bright": 0.75} },
+		"State":           func(o *Options) { o.State = "drop" },
 	}
 	// StemTracks and StemBuses choose which stem files Stems writes and never the audio.
 	ignored := map[string]bool{"MasterGainDB": true, "MasterCache": true, "StemTracks": true, "StemBuses": true}
