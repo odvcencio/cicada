@@ -401,6 +401,7 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("POST /api/create/shape", s.shapeTrackSound)
 	mux.HandleFunc("POST /api/create/progression", s.buildCreateProgression)
 	mux.HandleFunc("POST /api/create/polish", s.polishMix)
+	mux.HandleFunc("POST /api/create/prompt", s.runCreatePrompt)
 	mux.HandleFunc("GET /studio-library.js", s.libraryScript)
 	if qualification {
 		mux.HandleFunc("GET /", s.page)

@@ -1011,6 +1011,9 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .create-controls-row .field { margin:0; min-width:160px; }
 .create-pairs { display:flex; flex-wrap:wrap; gap:8px; }
 .create-pair { display:inline-flex; gap:4px; }
+.create-prompt-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.create-prompt-row input[type=text] { flex:1 1 240px; min-width:0; }
+.create-chips { display:flex; flex-wrap:wrap; gap:6px; }
 
 /* Arrange: the ruler and track lanes are the dominant surface. The listening
    controls form the tool strip above them; block editing and project settings

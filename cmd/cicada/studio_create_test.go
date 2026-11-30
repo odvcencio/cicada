@@ -222,3 +222,130 @@ song { main*2 }
 		t.Fatalf("undo after starter failed: %d", code)
 	}
 }
+
+func TestStudioCreatePromptEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	initial := `cicada 2
+
+title "Draft"
+tempo 120
+key a minor
+
+track drums drums { level = -4dB }
+track bass acid { octave = 2 cutoff = 700Hz level = -3dB }
+track keys piano { octave = 4 level = -20dB }
+
+pattern beat drums {
+  bd: X... X... X... X...
+  sd: .... X... .... X...
+}
+pattern riff { 1 . . . 5, . . . }
+pattern chords_a { [1 3 5] - - - - - - . [6, 1 3] - - - - - - . }
+
+scene main { drums = beat bass = riff keys = chords_a }
+song { main*2 }
+`
+	scorePath := filepath.Join(dir, "main.cicada")
+	if err := os.WriteFile(scorePath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := newStudio(scorePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.takes != nil {
+		t.Cleanup(func() { _ = s.takes.Close() })
+	}
+	handler := s.routes()
+
+	readRev := func() (string, string) {
+		c, st := postCreateJSON(t, handler, http.MethodGet, "/api/workspace", nil, "")
+		if c != http.StatusOK {
+			t.Fatalf("GET /api/workspace failed: %d", c)
+		}
+		rev, _ := st["revision"].(string)
+		srcRev, _ := st["source_revision"].(string)
+		return rev, srcRev
+	}
+
+	// Empty & unrecognized prompts fail cleanly with HTTP 422 guidance.
+	rev, srcRev := readRev()
+	for _, badPrompt := range []string{"   ", "add kazoo solo in 7/8"} {
+		code, resp := postCreateJSON(t, handler, http.MethodPost, "/api/create/prompt", map[string]any{
+			"revision": rev,
+			"prompt":   badPrompt,
+		}, srcRev)
+		if code != http.StatusUnprocessableEntity {
+			t.Fatalf("prompt %q status=%d, want 422 (%v)", badPrompt, code, resp)
+		}
+		errMsg, _ := resp["error"].(string)
+		if !strings.Contains(errMsg, "make bass brighter") {
+			t.Fatalf("expected helpful example hint for %q, got %q", badPrompt, errMsg)
+		}
+	}
+
+	// 1. Mix polish prompt + single-step Undo restores initial score.
+	code, polishResp := postCreateJSON(t, handler, http.MethodPost, "/api/create/prompt", map[string]any{
+		"revision": rev,
+		"prompt":   "fix my mix",
+	}, srcRev)
+	if code != http.StatusOK || polishResp["valid"] != true || polishResp["action"] != "polish" {
+		t.Fatalf("polish prompt failed: status=%d resp=%v", code, polishResp)
+	}
+	afterPolish, _ := os.ReadFile(scorePath)
+	if parsed, _ := notation.Parse(afterPolish); !hasMasterLimiter(parsed) {
+		t.Fatalf("expected polish prompt to add master limiter")
+	}
+	rev, _ = readRev()
+	code, _ = postCreateJSON(t, handler, http.MethodPost, "/api/undo", map[string]any{"revision": rev}, "")
+	if code != http.StatusOK {
+		t.Fatalf("undo after prompt polish failed: %d", code)
+	}
+	if reverted, _ := os.ReadFile(scorePath); string(reverted) != initial {
+		t.Fatalf("undo did not restore initial score after prompt edit")
+	}
+
+	// 2. Track shaping prompts resolve track + direction synonyms.
+	rev, _ = readRev()
+	code, warmResp := postCreateJSON(t, handler, http.MethodPost, "/api/create/prompt", map[string]any{
+		"revision": rev,
+		"prompt":   "make bass warmer",
+	}, "")
+	if code != http.StatusOK || warmResp["valid"] != true || warmResp["action"] != "shape" || warmResp["track"] != "bass" || warmResp["direction"] != "darker" {
+		t.Fatalf("warm bass prompt failed: status=%d resp=%v", code, warmResp)
+	}
+
+	rev, _ = readRev()
+	code, loudResp := postCreateJSON(t, handler, http.MethodPost, "/api/create/prompt", map[string]any{
+		"revision": rev,
+		"prompt":   "make keys louder",
+	}, "")
+	if code != http.StatusOK || loudResp["valid"] != true || loudResp["action"] != "shape" || loudResp["track"] != "keys" || loudResp["direction"] != "louder" {
+		t.Fatalf("loud keys prompt failed: status=%d resp=%v", code, loudResp)
+	}
+
+	// 3. Chord progression prompt.
+	rev, srcRev = readRev()
+	code, chordResp := postCreateJSON(t, handler, http.MethodPost, "/api/create/prompt", map[string]any{
+		"revision":        rev,
+		"source_revision": srcRev,
+		"pattern":         "chords_a",
+		"prompt":          "dreamy chords",
+	}, srcRev)
+	if code != http.StatusOK || chordResp["valid"] != true || chordResp["action"] != "progression" || chordResp["preset"] != "dreamy" {
+		t.Fatalf("dreamy chords prompt failed: status=%d resp=%v", code, chordResp)
+	}
+
+	// 4. Starter vibe prompt.
+	rev, _ = readRev()
+	code, starterResp := postCreateJSON(t, handler, http.MethodPost, "/api/create/prompt", map[string]any{
+		"revision": rev,
+		"prompt":   "load lo-fi vibe",
+	}, "")
+	if code != http.StatusOK || starterResp["valid"] != true || starterResp["action"] != "starter" {
+		t.Fatalf("lo-fi vibe prompt failed: status=%d resp=%v", code, starterResp)
+	}
+	if afterStarter, _ := os.ReadFile(scorePath); !strings.Contains(string(afterStarter), `title "Midnight Lo-Fi"`) {
+		t.Fatalf("expected Midnight Lo-Fi starter source")
+	}
+}
