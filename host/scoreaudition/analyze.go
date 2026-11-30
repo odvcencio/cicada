@@ -60,6 +60,9 @@ type Options struct {
 	State string
 	// Against, when non-empty, compares the rendered mix against this reference WAV file.
 	Against string
+	// Target, when non-empty, compares the rendered mix against a built-in genre target
+	// (ambient, house, jungle, neosoul, ukg). Mutually exclusive with Against.
+	Target string
 }
 
 type Report struct {
@@ -290,6 +293,9 @@ func round(x float64, places int) float64 {
 func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	if score == nil {
 		return nil, fmt.Errorf("nil score")
+	}
+	if err := ValidateTargetOptions(opts.Against, opts.Target); err != nil {
+		return nil, err
 	}
 	if opts.SampleRate == 0 {
 		opts.SampleRate = 48000
@@ -827,8 +833,15 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	if err != nil {
 		return nil, err
 	}
-	if opts.Against != "" {
+	switch {
+	case opts.Against != "":
 		ref, refErr := compareReference(mix, rate, r.Loudness, opts.Against)
+		if refErr != nil {
+			return nil, refErr
+		}
+		r.Reference = ref
+	case opts.Target != "":
+		ref, refErr := compareTarget(mix, rate, r.Loudness, opts.Target)
 		if refErr != nil {
 			return nil, refErr
 		}

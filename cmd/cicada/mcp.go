@@ -226,7 +226,7 @@ func mcpToolTable() []mcpTool {
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "output": map[string]any{"type": "string", "description": "output path inside the root ending in .wav"}, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tail": map[string]any{"type": "string"}, "rate": map[string]any{"type": "integer"}, "bits": map[string]any{"type": "integer"}, "loudness": map[string]any{"type": "number"}, "true_peak_max": map[string]any{"type": "number"}, "normalize": map[string]any{"type": "boolean"}, "export": map[string]any{"type": "string"}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}}), OutputSchema: mcpRenderSchema(), Annotations: readWrite()}, mcpRender, renderSchema,
 			"render fewer bars"},
 		{mcpwire.Tool{Name: "audition", Title: "Measure what a score sounds like", Description: "Analyze heard key, harmony mismatches, masking, brightness, loudness and true peaks of a score (cicada.audition.v1)." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tracks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "against": map[string]any{"type": "string", "description": "reference WAV path inside the root ending in .wav"}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}, "peaks": map[string]any{"type": "integer"}, "detail": map[string]any{"type": "boolean"}, "no_bands": map[string]any{"type": "boolean"}}), OutputSchema: mcpAuditionSchema(), Annotations: readOnly()}, mcpAudition, scoreaudition.Schema,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tracks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "against": map[string]any{"type": "string", "description": "reference WAV path inside the root ending in .wav"}, "target": map[string]any{"type": "string", "enum": scoreaudition.ValidTargetGenres()}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}, "peaks": map[string]any{"type": "integer"}, "detail": map[string]any{"type": "boolean"}, "no_bands": map[string]any{"type": "boolean"}}), OutputSchema: mcpAuditionSchema(), Annotations: readOnly()}, mcpAudition, scoreaudition.Schema,
 			"omit detail, set no_bands:true, or analyze fewer bars/tracks"},
 		{mcpwire.Tool{Name: "studio_status", Title: "Inspect running Studio", Description: "Read revision, tracks, patterns and transport from a loopback Studio URL (cicada.studio_status.v1)." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"studio_url": map[string]any{"type": "string"}}), OutputSchema: mcpStudioStatusSchema(), Annotations: readOnly()}, mcpStudioStatus, studioStatusSchema,
@@ -655,6 +655,7 @@ func mcpAudition(arguments json.RawMessage) (any, bool) {
 		Bars    *int               `json:"bars"`
 		Tracks  []string           `json:"tracks"`
 		Against string             `json:"against"`
+		Target  string             `json:"target"`
 		Macros  map[string]float64 `json:"macros"`
 		State   string             `json:"state"`
 		Peaks   *int               `json:"peaks"`
@@ -684,6 +685,9 @@ func mcpAudition(arguments json.RawMessage) (any, bool) {
 	}
 	if in.Against != "" {
 		args = append(args, "--against", in.Against)
+	}
+	if in.Target != "" {
+		args = append(args, "--target", in.Target)
 	}
 	args = mcpMacroStateArgs(args, in.Macros, in.State)
 	if in.Peaks != nil {
