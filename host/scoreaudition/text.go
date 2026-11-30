@@ -98,6 +98,7 @@ func (r *Report) WriteText(w io.Writer) {
 	r.writeBands(w)
 	r.writeActivity(w)
 	r.writePeaks(w)
+	r.writeReference(w)
 	if len(r.Images) > 0 {
 		fmt.Fprintf(w, "\nimages: %s\n", strings.Join(r.Images, ", "))
 	}

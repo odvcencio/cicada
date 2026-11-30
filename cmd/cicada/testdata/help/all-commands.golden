@@ -23,14 +23,14 @@ The quick start teaches the loop (new, check, render, audition, apply), enough o
 ### mcp
 cicada mcp [--root <dir>] [--allow-user-library]
 
-serve the read-only tools to an MCP client over stdio
+serve Cicada tools to an MCP client over stdio
 
 Flags:
-  --root <dir>          the project folder the tools read (default: the working folder)
+  --root <dir>          the project folder the tools operate inside (default: the working folder)
   --allow-user-library  also read the user library outside the root (default: off)
   --help                show this help
 
-Speaks the Model Context Protocol on standard input and output, one JSON-RPC message per line: revision 2026-07-28 (stateless, server/discover) and, after an initialize request, 2025-11-25 or 2025-06-18. The tools song, check, intents, explain, library and params return the documents of song --json, check --json, intents --json, diagnostics --json, explain --json, lib --json and params; the resources cicada://guide/quickstart and cicada://guide/reference are what cicada agents and cicada agents reference print. A result over 256 KiB is refused with too_large. The root must be a project's own folder, not a folder inside one or a library. Nothing is written but an empty temporary folder that stands in for the user library, and no connection is opened. See docs/manual/agents.md.
+Speaks the Model Context Protocol on standard input and output, one JSON-RPC message per line: revision 2026-07-28 (stateless, server/discover) and, after an initialize request, 2025-11-25 or 2025-06-18. Read-only tools (song, check, intents, explain, library, params, audition) and workspace-confined authoring tools (new_song, apply, undo, redo, render) return the JSON documents of the CLI commands; the resources cicada://guide/quickstart and cicada://guide/reference are what cicada agents and cicada agents reference print. A result over 256 KiB is refused with too_large. All file paths stay confined inside --root. See docs/manual/agents.md.
 
 ### bundle
 cicada bundle <score.cicada> <bundle.zip>
@@ -45,19 +45,21 @@ Flags:
 Copies score sources, referenced audio, pinned libraries, and recovery versions into a ZIP with a SHA-256 file inventory. Existing output files are refused. Restore preserves the extracted originals and refuses conflicting recovery files.
 
 ### apply
-cicada apply <score.cicada> <intents.json> [--write] [--json] [--author <name>] [--session <id>]
+cicada apply <score.cicada> (<intents.json> | --undo | --redo) [--write] [--json] [--author <name>] [--session <id>]
 
-apply typed edit intents to a score
+apply, undo or redo typed edit intents on a score
 
 Flags:
-  --write         write the validated edits (default: print a diff only)
-  --json          write the result as JSON (schema cicada.apply.v1): revisions, diff, each intent's label, or the error with the failing intent's index, kind and field
+  --undo           preview or restore the score before its last written apply
+  --redo           preview or reapply the last undone write
+  --write          write the validated edit, undo or redo (default: print a diff only)
+  --json           write the result as JSON (schema cicada.apply.v1): revisions, diff, each intent's label, or the error with the failing intent's index, kind and field
   --author <name>  commit author (default: envelope author or cli)
   --session <id>   commit session
   --cpuprofile <file>  write a Go CPU profile of the command to file
-  --help          show this help
+  --help           show this help
 
-A supplied revision must match the score. Writes also check for concurrent saves. An envelope with dryrun:true never writes. An error names the failing intent as intents[<index>].<field> (<kind>); run cicada intents for every kind and its fields.
+A supplied revision must match the score. Writes also check for concurrent saves and record reversible snapshots under .cicada/snapshots so --undo and --redo restore byte-exact scores. An envelope with dryrun:true never writes. An error names the failing intent as intents[<index>].<field> (<kind>); run cicada intents for every kind and its fields.
 
 ### intents
 cicada intents [--json] [--index | kind]
@@ -338,6 +340,7 @@ Flags:
   --from <bar>               one-based start bar (default 1)
   --bars <n>                 bars to analyze; 0 means through song end
   --tracks <a,b>             analyze only these tracks and the mix; an unknown name fails with the valid names
+  --against <ref.wav>        compare the rendered mix against a reference WAV file (loudness, 7-band tonal tilt, stereo image)
   --peaks <n>                true-peak moments of the mix to list, 0 to 100 (default 3; 0 lists none)
   --detail                   add the detail behind the JSON's summaries: per bar the band owners, sounding tracks, track levels and sample peak; per beat the short-term loudness; each track's band levels; collision bars per section and band
   --no-bands                 skip band ownership, which takes about an eighth of the CPU time
@@ -348,7 +351,7 @@ Flags:
   --cpuprofile <file>        write a Go CPU profile of the command to file
   --help                     show this help
 
-Renders the mix and stems, then reports heard key, written and heard chords per bar, per-track level, brightness, attack, decay and rhythm, the mix's loudness per bar, beat and section (BS.1770), which track owns each of seven frequency bands per bar and where two collide, which tracks sound in each bar, repeated bars, silences, and the highest true peaks with the tracks that set them. See docs/manual/audition.md. CICADA_MAX_RESIDENT_PCM sets the sampler-pack cap when the option is omitted.
+Renders the mix and stems, then reports heard key, written and heard chords per bar, per-track level, brightness, attack, decay and rhythm, the mix's loudness per bar, beat and section (BS.1770), which track owns each of seven frequency bands per bar and where two collide, which tracks sound in each bar, repeated bars, silences, and the highest true peaks with the tracks that set them. With --against <ref.wav>, adds a reference comparison of loudness, 7-band spectral balance, and stereo width. See docs/manual/audition.md. CICADA_MAX_RESIDENT_PCM sets the sampler-pack cap when the option is omitted.
 
 ### verify-wav
 cicada verify-wav <file.wav> [flags]

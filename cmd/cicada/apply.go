@@ -18,7 +18,7 @@ import (
 	"m31labs.dev/cicada/internal/filetarget"
 )
 
-const applyUsage = "usage: cicada apply <score.cicada> <intents.json> [--write] [--json] [--author <name>] [--session <id>]"
+const applyUsage = "usage: cicada apply <score.cicada> (<intents.json> | --undo | --redo) [--write] [--json] [--author <name>] [--session <id>]"
 
 func applyCommand(args []string) error {
 	return applyCommandWithHooks(args, os.Stdout, nil)
@@ -81,7 +81,7 @@ func (e *applyFailure) Unwrap() error { return e.err }
 
 func applyCommandWithHooks(args []string, stdout io.Writer, beforeSwap func()) error {
 	var paths []string
-	var write, asJSON bool
+	var write, asJSON, undo, redo bool
 	var author, session string
 	var usageErr error
 	for i := 0; i < len(args) && usageErr == nil; i++ {
@@ -90,6 +90,10 @@ func applyCommandWithHooks(args []string, stdout io.Writer, beforeSwap func()) e
 			write = true
 		case "--json":
 			asJSON = true
+		case "--undo":
+			undo = true
+		case "--redo":
+			redo = true
 		case "--author", "--session":
 			flag := args[i]
 			i++
@@ -110,13 +114,20 @@ func applyCommandWithHooks(args []string, stdout io.Writer, beforeSwap func()) e
 			paths = append(paths, args[i])
 		}
 	}
-	if usageErr == nil && len(paths) != 2 {
+	if usageErr == nil && undo && redo {
+		usageErr = errors.New("--undo and --redo cannot be combined")
+	}
+	if usageErr == nil && (undo || redo) && len(paths) != 1 {
+		usageErr = fmt.Errorf("%s", applyUsage)
+	} else if usageErr == nil && !undo && !redo && len(paths) != 2 {
 		usageErr = fmt.Errorf("%s", applyUsage)
 	}
 	var result applyResult
 	var err error
 	if usageErr != nil {
 		err = &applyFailure{stage: "usage", err: usageErr}
+	} else if undo || redo {
+		result, err = runUndoRedo(paths[0], redo, write, author, session, beforeSwap)
 	} else {
 		result, err = runApply(paths[0], paths[1], write, author, session, beforeSwap)
 	}
@@ -138,11 +149,6 @@ func runApply(scorePath, intentsPath string, write bool, author, session string,
 	fail := func(stage string, err error) (applyResult, error) {
 		return result, &applyFailure{stage: stage, err: err}
 	}
-	target, err := filetarget.Resolve(scorePath, filetarget.Existing)
-	if err != nil {
-		return fail("read", err)
-	}
-	path := target.Logical
 	data, err := os.ReadFile(intentsPath)
 	if err != nil {
 		return fail("read", err)
@@ -151,7 +157,19 @@ func runApply(scorePath, intentsPath string, write bool, author, session string,
 	if err := json.Unmarshal(data, &env); err != nil {
 		return fail("decode", err)
 	}
-	result.intents, result.dryRun = env.Intents, env.DryRun
+	return runApplyEnvelope(scorePath, env, write, author, session, beforeSwap)
+}
+
+func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, session string, beforeSwap func()) (applyResult, error) {
+	result := applyResult{path: scorePath, intents: env.Intents, dryRun: env.DryRun}
+	fail := func(stage string, err error) (applyResult, error) {
+		return result, &applyFailure{stage: stage, err: err}
+	}
+	target, err := filetarget.Resolve(scorePath, filetarget.Existing)
+	if err != nil {
+		return fail("read", err)
+	}
+	path := target.Logical
 	before, err := os.ReadFile(path)
 	if err != nil {
 		return fail("read", err)
@@ -236,12 +254,101 @@ func runApply(scorePath, intentsPath string, write bool, author, session string,
 		return fail("write", fmt.Errorf("source auxiliary write failed: %w", err))
 	}
 	result.written = true
-	record, err := editlog.Commit(env, revision, edits.Revision(applied.Source), applied.Label, time.Now().UTC())
+	now := time.Now().UTC()
+	record, err := editlog.Commit(env, revision, result.revisionAfter, applied.Label, now)
+	if err == nil {
+		err = editlog.AppendCommit(editlog.Path(path), record)
+	}
+	if err == nil {
+		err = editlog.RecordApply(path, before, applied.Source, applied.Label, env.Author, env.Session, now)
+	}
+	if err != nil {
+		return fail("write", fmt.Errorf("score written; edit log failed: %w", err))
+	}
+	return result, nil
+}
+
+func runUndoRedo(scorePath string, redo, write bool, author, session string, beforeSwap func()) (applyResult, error) {
+	result := applyResult{path: scorePath}
+	fail := func(stage string, err error) (applyResult, error) {
+		return result, &applyFailure{stage: stage, err: err}
+	}
+	target, err := filetarget.Resolve(scorePath, filetarget.Existing)
+	if err != nil {
+		return fail("read", err)
+	}
+	path := target.Logical
+	before, err := os.ReadFile(path)
+	if err != nil {
+		return fail("read", err)
+	}
+	result.revisionBefore = edits.Revision(before)
+
+	var entry editlog.HistoryEntry
+	var restored []byte
+	if redo {
+		entry, restored, err = editlog.PeekRedo(path, before)
+	} else {
+		entry, restored, err = editlog.PeekUndo(path, before)
+	}
+	if err != nil {
+		var mismatch *editlog.HistoryMismatchError
+		switch {
+		case errors.Is(err, editlog.ErrNothingToUndo):
+			return fail("nothing_to_undo", err)
+		case errors.Is(err, editlog.ErrNothingToRedo):
+			return fail("nothing_to_redo", err)
+		case errors.As(err, &mismatch):
+			return fail("revision_mismatch", err)
+		default:
+			return fail("read", err)
+		}
+	}
+	root, _ := filepath.Abs(filepath.Dir(path))
+	result.diff = intentDiff(before, &edits.Result{Source: restored}, filepath.Base(path), root)
+	result.revisionAfter = edits.Revision(restored)
+	result.unchanged = bytes.Equal(before, restored)
+	verb := "undo"
+	if redo {
+		verb = "redo"
+	}
+	label := verb
+	if entry.Label != "" {
+		label = verb + ": " + entry.Label
+	}
+	result.labels = []string{label}
+	if !write || result.unchanged {
+		return result, nil
+	}
+	if err := studioRecoveryConflict(path); err != nil {
+		return fail("write", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fail("write", err)
+	}
+	if err := writeFixedRevisionChecked(path, before, restored, info.Mode().Perm(), beforeSwap, nil); err != nil {
+		return fail("write", err)
+	}
+	if redo {
+		err = editlog.CommitRedo(path)
+	} else {
+		err = editlog.CommitUndo(path)
+	}
+	if err != nil {
+		return fail("write", fmt.Errorf("score restored; edit history update failed: %w", err))
+	}
+	result.written = true
+	if author == "" {
+		author = "cli"
+	}
+	env := edits.Envelope{Version: edits.EnvelopeVersion, Author: author, Session: session}
+	record, err := editlog.Commit(env, result.revisionBefore, result.revisionAfter, label, time.Now().UTC())
 	if err == nil {
 		err = editlog.AppendCommit(editlog.Path(path), record)
 	}
 	if err != nil {
-		return fail("write", fmt.Errorf("score written; edit log failed: %w", err))
+		return fail("write", fmt.Errorf("score restored; edit log failed: %w", err))
 	}
 	return result, nil
 }
@@ -304,9 +411,9 @@ type applyErrorJSON struct {
 
 // applyErrorCodes are the codes of apply --json errors; docs/manual/agents.md
 // lists them.
-var applyErrorCodes = []string{"usage", "read", "decode", "revision_mismatch", "intent_refused", "invalid_result", "write"}
+var applyErrorCodes = []string{"usage", "read", "decode", "revision_mismatch", "intent_refused", "invalid_result", "nothing_to_undo", "nothing_to_redo", "write"}
 
-func writeApplyJSON(w io.Writer, result applyResult, err error) error {
+func applyResultDocument(result applyResult, err error) applyDocument {
 	document := applyDocument{Schema: applySchema, Score: jsonPath(result.path), OK: err == nil, Written: result.written, DryRun: result.dryRun, Changed: result.revisionAfter != "" && !result.unchanged, RevisionBefore: result.revisionBefore, RevisionAfter: result.revisionAfter, Intents: []applyIntentJSON{}, Files: result.files, FileRevisions: result.fileRevisions, Diff: result.diff}
 	for i, intent := range result.intents {
 		entry := applyIntentJSON{Index: i, Kind: intent.Kind()}
@@ -353,6 +460,11 @@ func writeApplyJSON(w io.Writer, result applyResult, err error) error {
 		}
 		document.Error = failure
 	}
+	return document
+}
+
+func writeApplyJSON(w io.Writer, result applyResult, err error) error {
+	document := applyResultDocument(result, err)
 	data, marshalErr := marshalAgentJSON(document)
 	if marshalErr != nil {
 		return marshalErr
