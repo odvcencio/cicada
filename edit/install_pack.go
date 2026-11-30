@@ -15,7 +15,7 @@ import (
 // Set from_sha256 to upgrade one track from that exact pin and retain
 // the sampler settings. Name then identifies the track's current sampler.
 //
-// Example: {"kind":"installsamplepack","name":"grand","track":"keys","manifest":"packs/grand/manifest.json","sha256":"5a855ea43df8db4ca9f60f24d973bcb1707dff3a69b8cf4048a2f993f72085f2"}
+// Example: {"kind":"installsamplepack","name":"grand","track":"keys","manifest":"packs/grand/manifest.json","sha256":"1b70f0fa6c7d79636cf4efd9540ada3923a3d689303d49a631715d917de2d25a"}
 type InstallSamplePack struct {
 	Name           string `json:"name" cicada:"required"`
 	Track          string `json:"track,omitempty"`

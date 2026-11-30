@@ -21,7 +21,7 @@ import (
 // VocalSegment is one take region inside a vocal comp. The JSON names are
 // also the names in the comp's metadata comment, so they keep their spelling.
 type VocalSegment struct {
-	Take   string  `json:"take"`
+	Take   string  `json:"take" cicada:"required"`
 	Start  int64   `json:"startTick"`
 	End    int64   `json:"endTick" cicada:"required"`
 	GainDB float64 `json:"gainDB,omitempty"`

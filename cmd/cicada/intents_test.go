@@ -42,6 +42,11 @@ func catalogProject(t *testing.T, kind string) string {
 	if kind == "installsamplepack" {
 		testpack.Write(t, dir, testpack.Options{ID: "grand"})
 	}
+	if kind == "updatesoundpack" {
+		grand := testpack.Write(t, dir, testpack.Options{ID: "grand"})
+		testpack.Write(t, dir, testpack.Options{ID: "felt", Frames: 2048})
+		source = []byte(strings.Replace(string(source), "track keys piano {}", grand.Sampler("grand", 8)+"track keys grand {}\ntrack pad grand {}", 1))
+	}
 	score := filepath.Join(dir, "catalog.cicada")
 	if err := os.WriteFile(score, source, 0o644); err != nil {
 		t.Fatal(err)

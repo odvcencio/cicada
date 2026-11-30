@@ -13,7 +13,7 @@ import (
 // track. The edit gives selected tracks their own sampler when the original
 // also serves other tracks, kits, or presets.
 //
-// Example: {"kind":"updatesoundpack","tracks":["keys","pad"],"from_sha256":"5a855ea43df8db4ca9f60f24d973bcb1707dff3a69b8cf4048a2f993f72085f2","manifest":"packs/felt/manifest.json","sha256":"6a855ea43df8db4ca9f60f24d973bcb1707dff3a69b8cf4048a2f993f72085f2"}
+// Example: {"kind":"updatesoundpack","tracks":["keys","pad"],"from_sha256":"1b70f0fa6c7d79636cf4efd9540ada3923a3d689303d49a631715d917de2d25a","manifest":"packs/felt/manifest.json","sha256":"121aaa8e78d8300fe66098979c1f3329e63e5dd84189aadaa9f86b0e8f463526"}
 type UpdateSoundpack struct {
 	Tracks     []string `json:"tracks" cicada:"required"`      // IDs of the selected tracks
 	FromSHA256 string   `json:"from_sha256" cicada:"required"` // exact pin every selected track currently uses
