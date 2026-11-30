@@ -33,3 +33,74 @@ fx comp comp {
   makeup = 0dB
   mix = 1
 }
+
+fx master-air eq {
+  type = high_shelf
+  frequency = 10kHz
+  q = 0.7
+  gain = 1.5dB
+}
+
+fx master-glue comp {
+  detect = rms
+  threshold = -14dB
+  ratio = 2
+  knee = 6dB
+  attack = 30ms
+  release = 250ms
+  makeup = 0dB
+  mix = 1
+}
+
+fx drum-punch comp {
+  detect = peak
+  threshold = -18dB
+  ratio = 4
+  knee = 4dB
+  attack = 8ms
+  release = 90ms
+  makeup = 2dB
+  mix = 0.85
+}
+
+fx warm-drive drive {
+  shape = soft
+  gain = 4dB
+  tone = 6.5kHz
+  mix = 0.45
+}
+
+fx sub-clean eq {
+  type = lowpass
+  frequency = 900Hz
+  q = 0.707
+  gain = 0dB
+}
+
+fx pump-sidechain comp {
+  detect = peak
+  threshold = -22dB
+  ratio = 4
+  knee = 4dB
+  attack = 2ms
+  release = 140ms
+  makeup = 0dB
+  mix = 0.85
+}
+
+fx wide-chorus chorus {
+  voices = 3
+  rate = 0.45Hz
+  depth = 4.2ms
+  spread = 1
+  mix = 0.35
+}
+
+fx slap-delay delay {
+  time = 105ms
+  feedback = 0.22
+  damp = 4.2kHz
+  pingpong = false
+  width = 0.65
+  mix = 1
+}

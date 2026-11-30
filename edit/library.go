@@ -124,7 +124,7 @@ func insertLibraryItem(ctx *Context, intent Intent) error {
 			if err == nil {
 				updated, err = librarySetting(updated, ctx.Options.Path, "track_decl", in.Track, "out", "music")
 			}
-		case "delay", "reverb":
+		case "delay", "tape", "reverb":
 			updated, err = librarySetting(updated, ctx.Options.Path, "track_decl", in.Track, "send "+ref, "0.4")
 		default:
 			updated, err = librarySetting(updated, ctx.Options.Path, "track_decl", in.Track, "insert", ref)

@@ -410,10 +410,21 @@ func (w *loweringWalker) kitTarget(target *gts.Node) string {
 	return w.reference(target)
 }
 
+func isBuiltinEffectKind(kind string) bool {
+	switch kind {
+	case "drive", "delay", "reverb", "comp", "eq", "transient", "width", "limiter", "convolution", "deesser", "ampcab", "chorus", "tape":
+		return true
+	}
+	return false
+}
+
 func parseEffect(w *loweringWalker, n *gts.Node) Effect {
 	e := Effect{Name: w.declaration(w.Field(n, "name")), Kind: w.reference(w.Field(n, "kind")), Position: w.position(n)}
-	if w.Field(n, "kind") != nil && !strings.Contains(w.Text(w.Field(n, "kind")), ".") && (w.Text(w.Field(n, "kind")) == "delay" || w.Text(w.Field(n, "kind")) == "reverb" || w.Text(w.Field(n, "kind")) == "drive" || w.Text(w.Field(n, "kind")) == "comp") {
-		e.Kind = w.Text(w.Field(n, "kind"))
+	if kindNode := w.Field(n, "kind"); kindNode != nil {
+		rawKind := w.Text(kindNode)
+		if !strings.Contains(rawKind, ".") && isBuiltinEffectKind(rawKind) {
+			e.Kind = rawKind
+		}
 	}
 	if e.Kind == "" { // edition-1 shorthand: fx delay { ... }
 		e.Kind = w.Text(w.Field(n, "name"))

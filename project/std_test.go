@@ -109,6 +109,13 @@ func TestStdUpgradeRequiresRepinning(t *testing.T) {
 
 func TestStdFixturesCoverEveryExport(t *testing.T) {
 	t.Setenv("CICADA_LIBRARY", t.TempDir())
+	recordInserts := func(used map[string]bool, value string) {
+		for _, stage := range strings.Split(value, "->") {
+			if name := strings.TrimSpace(stage); name != "" {
+				used[name] = true
+			}
+		}
+	}
 	for _, name := range []string{"synth", "drums", "fx", "presets"} {
 		sources, err := ReadSources(filepath.Join("..", "examples", "std-"+name, "main.cicada"), nil)
 		if err != nil {
@@ -119,23 +126,42 @@ func TestStdFixturesCoverEveryExport(t *testing.T) {
 			t.Fatal(ds)
 		}
 		used := map[string]bool{}
-		for _, track := range score.Tracks {
-			used[track.Kind] = true
-			for _, param := range track.Params {
-				if param.Name == "insert" {
-					used[param.Value] = true
+		collectFixtureExports := func(s *notation.Score) {
+			for _, track := range s.Tracks {
+				used[track.Kind] = true
+				for _, param := range track.Params {
+					if param.Name == "insert" {
+						recordInserts(used, param.Value)
+					}
+					if param.Name == "send" {
+						used[param.Target] = true
+					}
 				}
-				if param.Name == "send" {
-					used[param.Target] = true
+			}
+			for _, bus := range s.Buses {
+				for _, param := range bus.Params {
+					if param.Name == "insert" {
+						recordInserts(used, param.Value)
+					}
+				}
+			}
+			for _, param := range s.Master {
+				if param.Name == "insert" {
+					recordInserts(used, param.Value)
 				}
 			}
 		}
-		for _, bus := range score.Buses {
-			for _, param := range bus.Params {
-				if param.Name == "insert" {
-					used[param.Value] = true
-				}
+		collectFixtureExports(score)
+		for _, extraSource := range stdProFixtureSources[name] {
+			root := t.TempDir()
+			libraryWrite(t, root, "cicada.mod", "project std-fixture\ncicada 2\nentry \"main.cicada\"\n")
+			libraryWrite(t, root, "main.cicada", extraSource)
+			extraSources := pinLibraryFixture(t, root)
+			extraScore, extraDS := extraSources.Parse()
+			if extraScore == nil || len(extraDS) != 0 {
+				t.Fatal(extraDS)
 			}
+			collectFixtureExports(extraScore)
 		}
 		lib := sources.Libraries["std/"+name]
 		for export := range notation.DeclarationNames(lib.Files) {
@@ -148,16 +174,25 @@ func TestStdFixturesCoverEveryExport(t *testing.T) {
 
 func TestStdEffectsCompileIndependently(t *testing.T) {
 	t.Setenv("CICADA_LIBRARY", t.TempDir())
-	for _, test := range []struct{ effect, routing string }{
-		{"drive", "insert = fx.drive"},
-		{"delay", "send fx.delay = 0.3"},
-		{"reverb", "send fx.reverb = 0.3"},
-		{"", ""},
+	for _, test := range []struct{ effect, routing, extra string }{
+		{"drive", "insert = fx.drive", ""},
+		{"delay", "send fx.delay = 0.3", ""},
+		{"reverb", "send fx.reverb = 0.3", ""},
+		{"comp", "", "bus music { insert = fx.comp }\n"},
+		{"master-air", "", "master { insert = fx.master-air }\n"},
+		{"master-glue", "", "master { insert = fx.master-glue }\n"},
+		{"drum-punch", "insert = fx.drum-punch", ""},
+		{"warm-drive", "insert = fx.warm-drive", ""},
+		{"sub-clean", "insert = fx.sub-clean", ""},
+		{"pump-sidechain", "", "bus music { insert = fx.pump-sidechain }\n"},
+		{"wide-chorus", "insert = fx.wide-chorus", ""},
+		{"slap-delay", "send fx.slap-delay = 0.3", ""},
+		{"", "", ""},
 	} {
 		t.Run(test.effect, func(t *testing.T) {
 			root := t.TempDir()
 			libraryWrite(t, root, "cicada.mod", "project effects\ncicada 2\nentry \"main.cicada\"\n")
-			libraryWrite(t, root, "main.cicada", "import \"std/fx\"\ntrack bass acid { "+test.routing+" }\npattern riff { 1 . 5 . }\nscene main { bass = riff }\nsong { main }\n")
+			libraryWrite(t, root, "main.cicada", "import \"std/fx\"\ntrack bass acid { "+test.routing+" }\npattern riff { 1 . 5 . }\nscene main { bass = riff }\nsong { main }\n"+test.extra)
 			sources := pinLibraryFixture(t, root)
 			score, ds := sources.Parse()
 			if score == nil || len(ds) != 0 {
@@ -177,7 +212,7 @@ func TestStdEffectsCompileIndependently(t *testing.T) {
 			if want == 1 && compiled.Effects[0].ID != "std.fx."+test.effect {
 				t.Fatal(compiled.Effects)
 			}
-			if len(score.Effects) != 4 {
+			if len(score.Effects) != len(notation.DeclarationNames(sources.Libraries["std/fx"].Files)) {
 				t.Fatal("compilation changed imported definitions")
 			}
 		})

@@ -61,3 +61,42 @@ preset kit-lofi {
   ch_decay = 45ms
   ch_level = -12dB
 }
+
+preset kit-ukg {
+  instrument = drums
+  bd_tune = 52Hz
+  bd_decay = 210ms
+  bd_click = 0.45
+  bd_drive = 0.28
+  sd_snappy = 140ms
+  sd_decay = 85ms
+  sd_mix = 0.7
+  ch_decay = 35ms
+  ch_metal = on
+  oh_decay = 190ms
+  oh_metal = on
+  cp_decay = 110ms
+  rs_decay = 10ms
+}
+
+preset glass-bell {
+  instrument = builtin.bell_keys
+  op2_ratio = 2
+  op3_pan = 0
+  op4_ratio = 4
+  op5_ratio = 3
+  op5_output = 0
+}
+
+preset m1-organ-bass {
+  instrument = builtin.organ_jazz
+  octave = 2
+  drawbar1 = 8
+  drawbar2 = 0
+  drawbar3 = 8
+  drawbar4 = 6
+  drawbar6 = 0
+  percussion = second
+  percussion_fast = fast
+  rotary_mix = 0.10
+}

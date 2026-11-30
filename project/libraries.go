@@ -470,6 +470,14 @@ var supersededStdPins = map[string]map[string]string{
 	"std/drum-machines": {
 		"86c5317c6fca18853fc495e34acd8aabee6ae6ad91f7be3acf69829c3b3dad16": "0e87651e1cae4266ef2f3ed52e0899c3621bbf045e7e7fb26667e6c8656b1bda",
 	},
+	// Before std/fx added curated mix, bus, and mastering effect presets.
+	"std/fx": {
+		"06ec933ba9fe6f58b3f5f4c9ff2caae1b82449ee94a3347b893ce3f4ab883b22": "896e38206fd1d005708666e1ad0866b7182dddea5765ad91d7249ab1461a0ecd",
+	},
+	// Before std/presets added kit-ukg, glass-bell, and m1-organ-bass.
+	"std/presets": {
+		"ab12d7a5ac56f9164e4df9548a79b48bd0561c849d73bf26c2568ffdbd98dce6": "517b30d5760ec0318144abc2e24777f8a83e729b384e7f16b1c6d2daae2ef18c",
+	},
 }
 
 func supersededStdPin(path string, pin, current LibraryPin) bool {
