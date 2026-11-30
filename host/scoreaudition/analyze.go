@@ -58,6 +58,8 @@ type Options struct {
 	Macros map[string]float64
 	// State holds a named live-block state's scene steady.
 	State string
+	// Against, when non-empty, compares the rendered mix against this reference WAV file.
+	Against string
 }
 
 type Report struct {
@@ -86,7 +88,8 @@ type Report struct {
 	Activity       *ActivityReport `json:"activity,omitempty"`
 	Peaks          []PeakReport    `json:"peaks"`
 	// Pictures lists every image file written to -o, with its bar range.
-	Pictures []Picture `json:"pictures,omitempty"`
+	Pictures  []Picture            `json:"pictures,omitempty"`
+	Reference *ReferenceComparison `json:"reference,omitempty"`
 
 	rhythmGroups []int
 }
@@ -823,6 +826,13 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if opts.Against != "" {
+		ref, refErr := compareReference(mix, rate, r.Loudness, opts.Against)
+		if refErr != nil {
+			return nil, refErr
+		}
+		r.Reference = ref
 	}
 	if len(opts.Tracks) > 0 {
 		var chosen []TrackReport

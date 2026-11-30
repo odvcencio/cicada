@@ -14,7 +14,7 @@ import (
 	"m31labs.dev/cicada/render"
 )
 
-const auditionUsage = "usage: cicada audition <score.cicada> [-o <dir>] [--from <bar>] [--bars <n>] [--tracks <a,b>] [--macro <name=value>] [--state <name>] [--peaks <n>] [--detail] [--no-bands] [--image-width <px>] [--json] [--max-resident-pcm <size>] [--jobs auto|<n>]"
+const auditionUsage = "usage: cicada audition <score.cicada> [-o <dir>] [--from <bar>] [--bars <n>] [--tracks <a,b>] [--macro <name=value>] [--state <name>] [--against <ref.wav>] [--peaks <n>] [--detail] [--no-bands] [--image-width <px>] [--json] [--max-resident-pcm <size>] [--jobs auto|<n>]"
 
 // auditionErrorDocument is what audition --json prints when it fails.
 type auditionErrorDocument struct {
@@ -88,6 +88,7 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 	imageWidth := flags.Int("image-width", scoreaudition.DefaultImageWidth, "widest picture in pixels; 0 keeps one full strip")
 	detail := flags.Bool("detail", false, "add the per-bar and per-beat matrices to the JSON")
 	noBands := flags.Bool("no-bands", false, "skip band ownership, about an eighth of the CPU time")
+	against := flags.String("against", "", "compare rendered mix against a reference WAV file")
 	jobsText := flags.String("jobs", "", "render lanes: auto or a count; absent renders serially")
 	var macros macroFlagValue
 	flags.Var(&macros, "macro", "override a live macro value as name=value (0 to 1, repeatable)")
@@ -148,11 +149,15 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 	if failed {
 		return &codedError{"invalid_score", fmt.Errorf("%s has errors", path)}
 	}
-	analysis, err := scoreaudition.Analyze(inspection.score, scoreaudition.Options{From: fromBar, Bars: *bars, AssetDir: inspection.root(path), MaxResidentPCM: residentPCM, Jobs: jobs, Tracks: splitTrackList(*tracks), Peaks: peakCount, NoBands: *noBands, Macros: macros.values, State: *state})
+	analysis, err := scoreaudition.Analyze(inspection.score, scoreaudition.Options{From: fromBar, Bars: *bars, AssetDir: inspection.root(path), MaxResidentPCM: residentPCM, Jobs: jobs, Tracks: splitTrackList(*tracks), Peaks: peakCount, NoBands: *noBands, Macros: macros.values, State: *state, Against: *against})
 	if err != nil {
 		var unknown *render.UnknownTrackError
 		if errors.As(err, &unknown) {
 			return &codedError{"unknown_track", err}
+		}
+		var refErr *scoreaudition.ReferenceError
+		if errors.As(err, &refErr) {
+			return &codedError{"invalid_reference", err}
 		}
 		var list *render.TrackListError
 		if errors.As(err, &list) {
