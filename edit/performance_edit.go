@@ -15,13 +15,14 @@ import (
 //
 // Example: {"kind":"setperformednote","entity":"pattern:phrase","index":1,"tick":960,"end_tick":1920,"pitch":62,"velocity":100}
 type SetPerformedNote struct {
-	Entity   EntityID `json:"entity" cicada:"required"`                // the performance pattern, as pattern:<name>
-	Index    int      `json:"index"`                                   // the note's index, from 0, in start order
-	Tick     int64    `json:"tick" unit:"ticks"`                       // the note's start in the loop, 960 per beat
-	EndTick  int64    `json:"end_tick" unit:"ticks" cicada:"required"` // the note's end
-	Pitch    int      `json:"pitch"`                                   // MIDI pitch 0–127
-	Velocity int      `json:"velocity" cicada:"required"`              // MIDI velocity 1–127
-	Remove   bool     `json:"remove,omitempty"`                        // remove the note instead
+	Entity       EntityID `json:"entity" cicada:"required"`                // the performance pattern, as pattern:<name>
+	Index        int      `json:"index"`                                   // the note's index, from 0, in start order
+	Tick         int64    `json:"tick" unit:"ticks"`                       // the note's start in the loop, 960 per beat
+	EndTick      int64    `json:"end_tick" unit:"ticks" cicada:"required"` // the note's end
+	Pitch        int      `json:"pitch"`                                   // MIDI pitch 0–127
+	Velocity     int      `json:"velocity" cicada:"required"`              // MIDI velocity 1–127
+	Articulation string   `json:"articulation,omitempty"`                  // sustain, legato, or staccato for a sample pack; omission keeps it
+	Remove       bool     `json:"remove,omitempty"`                        // remove the note instead
 }
 
 func (SetPerformedNote) Kind() string { return "setperformednote" }
@@ -270,11 +271,21 @@ func editPerformance(ctx *Context, intent Intent) error {
 				return fmt.Errorf("performed pitch must be 0 to 127 and velocity 1 to 127")
 			}
 			note := seq.PerformedNote{Tick: in.Tick, EndTick: in.EndTick, Note: uint8(in.Pitch), Velocity: uint8(in.Velocity)}
+			if in.Articulation != "" {
+				articulation, ok := expression.ParseArticulation(in.Articulation)
+				if !ok {
+					return fmt.Errorf("choose sustain, legato, or staccato")
+				}
+				note.Articulation = articulation
+			}
 			if in.Index == len(performance.Notes) {
 				performance.Notes = append(performance.Notes, note)
 			} else {
 				note.Expressions = performance.Notes[in.Index].Expressions
 				note.Group = performance.Notes[in.Index].Group
+				if in.Articulation == "" {
+					note.Articulation = performance.Notes[in.Index].Articulation
+				}
 				performance.Notes[in.Index] = note
 			}
 		}

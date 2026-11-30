@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"m31labs.dev/cicada/host/midi"
+	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/kernel/seq"
 )
 
@@ -69,6 +70,7 @@ type Note struct {
 	NoteID       uint16           `json:"noteId,omitempty"`
 	Channel      uint8            `json:"channel,omitempty"`
 	Group        uint16           `json:"group,omitempty"`
+	Articulation string           `json:"articulation,omitempty"`
 	Expressions  []NoteExpression `json:"expressions,omitempty"`
 	Input        *midi.NoteTiming `json:"input,omitempty"`
 	EndEstimated bool             `json:"endEstimated,omitempty"`
@@ -142,6 +144,9 @@ func ValidateRecordings(takes []Recording) error {
 			points += len(group.Points)
 		}
 		for _, n := range take.Notes {
+			if _, ok := expression.ParseArticulation(n.Articulation); !ok {
+				return fmt.Errorf("choose sustain, legato, or staccato")
+			}
 			if n.Tick < 0 || n.EndTick < n.Tick || n.EndTick > 1<<60 || n.Note < 0 || n.Note > 127 || n.Velocity < 1 || n.Velocity > 127 || n.NoteID == 65535 || n.Channel > 15 || int(n.Group) > len(take.Groups) {
 				return fmt.Errorf("recorded note range or timing is invalid")
 			}

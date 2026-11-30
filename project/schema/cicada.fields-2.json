@@ -2194,6 +2194,20 @@
     },
     {
       "construct": "performed_note",
+      "name": "articulation",
+      "required": false,
+      "type": "string",
+      "unit": null,
+      "range": null,
+      "default": "sustain",
+      "meaning": "Sample pack articulation: sustain, legato, or staccato",
+      "order": 5,
+      "introduced": "cicada.project/1",
+      "profile": "M0",
+      "layer": "semantic"
+    },
+    {
+      "construct": "performed_note",
       "name": "expressions",
       "required": false,
       "type": "array\u003cperformed_expression\u003e",
@@ -2201,7 +2215,7 @@
       "range": "0..65536",
       "default": null,
       "meaning": "Played controller samples relative to this note",
-      "order": 5,
+      "order": 6,
       "introduced": "cicada.project/1",
       "profile": "M0",
       "layer": "semantic"
@@ -2215,7 +2229,7 @@
       "range": "0..512",
       "default": null,
       "meaning": "Shared gesture lane ordinal; zero is unbound",
-      "order": 6,
+      "order": 7,
       "introduced": "cicada.project/1",
       "profile": "M0",
       "layer": "semantic"

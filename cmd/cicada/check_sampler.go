@@ -218,6 +218,20 @@ func notesOutsideEveryZone(p *project.Project, score *notation.Score, packs map[
 				continue
 			}
 			pattern := patterns[*id]
+			if performance := pattern.Performance; performance != nil {
+				for i, n := range performance.Notes {
+					note := int(n.Note) + int(pattern.Transpose)
+					if note < 0 || note > 127 || admitted.zones.HasAttackZone(uint8(note), n.Velocity) {
+						continue
+					}
+					message := outOfZoneMessage(admitted, track, *id, nil, midiPitchName(note), note, n.Velocity)
+					diagnostics = append(diagnostics, notation.Diagnostic{
+						Code: samplerZoneCode, Severity: "error", Position: steps.sources[*id].Position,
+						Message: fmt.Sprintf("performed note %d, %s", i+1, message),
+					})
+				}
+				continue
+			}
 			for i, step := range pattern.Data {
 				// A rest, a tie and a zero velocity start no sound.
 				if step == nil || step.Tie || step.Velocity == 0 {

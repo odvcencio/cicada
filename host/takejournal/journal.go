@@ -99,6 +99,16 @@ type Timeline struct {
 	// Meter is the song meter the take was recorded in; nil is 4/4, as for
 	// every take recorded before songs could declare one.
 	Meter *TimelineMeter `json:"meter,omitempty"`
+	Loop  *SectionLoop   `json:"sectionLoop,omitempty"`
+}
+
+// SectionLoop identifies a pass in a named-section recording. Group is the
+// first take's ID and SourceRevision pins the arrangement used during capture.
+type SectionLoop struct {
+	Marker         string `json:"marker"`
+	Group          string `json:"group"`
+	Pass           int    `json:"pass"`
+	SourceRevision string `json:"sourceRevision"`
 }
 
 // TimelineMeter is a recorded song meter: Beats beats of a 1/Unit note.
@@ -108,7 +118,23 @@ type TimelineMeter struct {
 }
 
 func (v Timeline) Valid() bool {
-	return v.StartTick >= 0 && v.EndTick > v.StartTick && v.PlaybackStartTick >= 0 && v.PlaybackStartTick <= v.StartTick && v.TempoMilli >= 20000 && v.TempoMilli <= 300000 && v.EndTick <= 1<<40 && musictime.ValidateTempoChanges(v.TempoChanges) == nil && v.meterValid()
+	return v.StartTick >= 0 && v.EndTick > v.StartTick && v.PlaybackStartTick >= 0 && v.PlaybackStartTick <= v.StartTick && v.TempoMilli >= 20000 && v.TempoMilli <= 300000 && v.EndTick <= 1<<40 && musictime.ValidateTempoChanges(v.TempoChanges) == nil && v.meterValid() && v.loopValid()
+}
+
+func (v Timeline) loopValid() bool {
+	l := v.Loop
+	return l == nil || validID(l.Marker) && l.Pass >= 1 && l.Pass <= 8 &&
+		(l.Group == "" && l.Pass == 1 || validID(l.Group)) &&
+		len(l.SourceRevision) == 64 && v.PlaybackStartTick == v.StartTick
+}
+
+func (v Timeline) clone() *Timeline {
+	v.TempoChanges = append([]musictime.TempoChange(nil), v.TempoChanges...)
+	if v.Loop != nil {
+		loop := *v.Loop
+		v.Loop = &loop
+	}
+	return &v
 }
 
 func (v *Timeline) Clock(rate int) (*project.TempoMap, error) {
@@ -491,9 +517,10 @@ func (s *Store) BeginTimeline(track, scene, expected string, rate, channels int,
 	}
 	t := &Take{ID: "take-" + hex.EncodeToString(id[:]), Track: track, Scene: scene, Expected: expected, Rate: rate, Channels: channels, Created: time.Now().UTC()}
 	if timeline != nil {
-		v := *timeline
-		v.TempoChanges = append([]musictime.TempoChange(nil), timeline.TempoChanges...)
-		t.Timeline = &v
+		t.Timeline = timeline.clone()
+		if loop := t.Timeline.Loop; loop != nil && loop.Group == "" {
+			loop.Group = t.ID
+		}
 	}
 	f, err := s.root.OpenFile(s.rawPath(t.ID), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
@@ -513,9 +540,7 @@ func (s *Store) BeginTimeline(track, scene, expected string, rate, channels int,
 func clone(t *Take) Take {
 	v := *t
 	if t.Timeline != nil {
-		timeline := *t.Timeline
-		timeline.TempoChanges = append([]musictime.TempoChange(nil), t.Timeline.TempoChanges...)
-		v.Timeline = &timeline
+		v.Timeline = t.Timeline.clone()
 	}
 	if t.FirstBlock != nil {
 		b := *t.FirstBlock

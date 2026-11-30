@@ -8,6 +8,7 @@ import (
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/kernel/seq"
+	"m31labs.dev/cicada/kernel/voice/sample"
 )
 
 func performedFixture() *seq.Performance {
@@ -71,6 +72,64 @@ func TestPerformedPianoPCMMatchesIndependentLiveGates(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestPerformedPackMatchesIndependentLiveGates(t *testing.T) {
+	pcm := make([]float32, 512)
+	for i := range pcm {
+		pcm[i] = float32(i%32-16) / 128
+	}
+	pack := &PackFactory{Config: sample.DefaultInstrumentConfig(), Zones: []sample.Zone{{
+		Region: sample.Region{Left: pcm, SampleRate: 48000, RootKey: 60, End: len(pcm), Loop: true, LoopEnd: len(pcm)},
+		KeyLow: 48, KeyHigh: 72, VelocityLow: 1, VelocityHigh: 127, Layer: 64, Count: 1, Gain: 1,
+	}}}
+	pack.Config.Voices = 4
+	performance := performedFixture()
+	cfg := Config{SampleRate: 48000, MaxBlock: 256, Tracks: 1, BPMMilli: 120000, MaxVoices: 4}
+	cfg.Track[0] = TrackConfig{Kind: VoicePrepared, Prepared: pack}
+	scheduled, err := New(performanceConfig(cfg, performance))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []*Engine{scheduled, keys} {
+		e.Push(cmd.Command{Op: cmd.OpPlay, Track: 255})
+		// Play the same pitch over a scored note. Releasing the scored gate
+		// must leave this separately held input sounding.
+		e.Push(cmd.Command{Op: cmd.OpNoteOn, Arg1: cmd.LiveIdentity, Index: 20, Arg0: 60 | 95<<8, Tick: 300})
+		e.Push(cmd.Command{Op: cmd.OpNoteOff, Arg1: cmd.LiveIdentity, Index: 20, Tick: 1000})
+	}
+	scheduled.Push(cmd.Command{Op: cmd.OpSelectPattern})
+	for i, note := range performance.Notes {
+		keys.Push(cmd.Command{Op: cmd.OpNoteOn, Arg1: cmd.LiveIdentity, Index: uint16(i + 1), Arg0: uint32(note.Note) | uint32(note.Velocity)<<8, Tick: note.Tick})
+		keys.Push(cmd.Command{Op: cmd.OpNoteOff, Arg1: cmd.LiveIdentity, Index: uint16(i + 1), Tick: note.EndTick})
+	}
+	var l, r, wantL, wantR [256]float32
+	var audible bool
+	for frame := 0; frame < 48000; frame += len(l) {
+		scheduled.Render(l[:], r[:])
+		keys.Render(wantL[:], wantR[:])
+		if l != wantL || r != wantR {
+			t.Fatalf("performed and live sample-pack gates differ at block starting at frame %d", frame)
+		}
+		for _, value := range l {
+			audible = audible || value != 0
+		}
+		for _, e := range []*Engine{scheduled, keys} {
+			var message cmd.Message
+			for e.Poll(&message) {
+				if message.Kind == cmd.Fault {
+					t.Fatal(message)
+				}
+			}
+		}
+	}
+	if !audible {
+		t.Fatal("the pack was silent")
 	}
 }
 

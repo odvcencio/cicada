@@ -31,23 +31,24 @@ const MaxPCMBytes = 256 << 20
 const MaxManifestBytes = 2 << 20
 
 type Asset struct {
-	ID           string  `json:"id"`
-	Path         string  `json:"path"`
-	SHA256       string  `json:"sha256"`
-	Bytes        int64   `json:"bytes"`
-	WAVSHA256    string  `json:"wav_sha256,omitempty"`
-	WAVBytes     int64   `json:"wav_bytes,omitempty"`
-	Encoding     string  `json:"encoding,omitempty"`
-	PCMHash      string  `json:"pcm_sha256,omitempty"`
-	Scale        float32 `json:"scale,omitempty"`
-	Frames       int     `json:"frames"`
-	Rate         int     `json:"rate"`
-	Channels     int     `json:"channels"`
-	SourceURL    string  `json:"source_url"`
-	SourceSHA256 string  `json:"source_sha256"`
-	License      string  `json:"license"`
-	LicenseURL   string  `json:"license_url"`
-	Attribution  string  `json:"attribution,omitempty"`
+	ID           string       `json:"id"`
+	Path         string       `json:"path"`
+	SHA256       string       `json:"sha256"`
+	Bytes        int64        `json:"bytes"`
+	WAVSHA256    string       `json:"wav_sha256,omitempty"`
+	WAVBytes     int64        `json:"wav_bytes,omitempty"`
+	Encoding     string       `json:"encoding,omitempty"`
+	PCMHash      string       `json:"pcm_sha256,omitempty"`
+	Scale        float32      `json:"scale,omitempty"`
+	Frames       int          `json:"frames"`
+	Rate         int          `json:"rate"`
+	Channels     int          `json:"channels"`
+	SourceURL    string       `json:"source_url"`
+	SourceSHA256 string       `json:"source_sha256"`
+	License      string       `json:"license"`
+	LicenseURL   string       `json:"license_url"`
+	Attribution  string       `json:"attribution,omitempty"`
+	Generated    *GraphSample `json:"generated,omitempty"`
 }
 
 func (a Asset) encodedAudio() audioencoding.Asset {
@@ -81,6 +82,7 @@ type Zone struct {
 	Gain, TuneCents                           float64
 	Start, End, LoopStart, LoopEnd, Crossfade int
 	Loop                                      bool
+	GraphBounds                               *GraphBounds `json:"graph_bounds,omitempty"`
 }
 
 type Manifest struct {
@@ -90,6 +92,7 @@ type Manifest struct {
 	Config      sample.InstrumentConfig `json:"config"`
 	Assets      []Asset                 `json:"assets"`
 	Zones       []Zone                  `json:"zones"`
+	Recipe      *GraphRecipe            `json:"graph_recipe,omitempty"`
 }
 
 type Prepared struct {
@@ -140,10 +143,28 @@ func DecodeManifest(data []byte) (Manifest, error) {
 		return m, fmt.Errorf("invalid instrument manifest")
 	}
 	ids := map[string]bool{}
+	var recipeSHA string
+	if m.Recipe != nil {
+		if err := m.Recipe.Validate(); err != nil {
+			return m, err
+		}
+		recipeSHA = m.Recipe.SHA256()
+	}
 	var total int64
+	generated := 0
 	for _, a := range m.Assets {
 		if a.ID == "" || ids[a.ID] || !ValidPath(a.Path) || !a.validEncoding() || !validHash(a.SHA256) || !validHash(a.SourceSHA256) || a.Bytes < 1 || a.Bytes > MaxPCMBytes || a.Frames < 1 || a.Frames > 8<<20 || a.Rate < 8000 || a.Rate > 192000 || a.Channels < 1 || a.Channels > 2 || !validLicense(a) {
 			return m, fmt.Errorf("invalid asset or licence: %s", a.ID)
+		}
+		if g := a.Generated; g != nil {
+			if m.Recipe == nil || g.RecipeSHA256 != recipeSHA && m.Recipe.PreviousDeclarations[g.RecipeSHA256] == "" ||
+				!m.Recipe.contains(*g) || a.Rate != GraphSampleRate || a.Channels != 2 || a.Frames != m.Recipe.Frames() {
+				return m, fmt.Errorf("sample %q differs from its graph recipe. Use Source graph to rerender it", a.ID)
+			}
+			generated++
+			if generated > GraphRenderSlots {
+				return m, fmt.Errorf("a graph soundpack can have at most %d generated recordings", GraphRenderSlots)
+			}
 		}
 		ids[a.ID] = true
 		total += int64(a.Frames) * int64(a.Channels) * 4
@@ -204,6 +225,15 @@ func Open(dir, manifestPath, pin string) (*Pack, error) {
 	f.Close()
 	if err != nil {
 		return nil, err
+	}
+	return OpenDocument(dir, manifestPath, pin, data)
+}
+
+// OpenDocument checks a draft manifest whose assets live alongside the given
+// project-relative manifest path. It does not write the document to disk.
+func OpenDocument(dir, manifestPath, pin string, data []byte) (*Pack, error) {
+	if !ValidPath(manifestPath) {
+		return nil, fmt.Errorf("invalid pack path")
 	}
 	sum := digest(data)
 	if pin != "" && sum != pin {

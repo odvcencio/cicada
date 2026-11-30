@@ -225,6 +225,7 @@ type voiceSlot struct {
 	graphHeld                      bool
 	prepared                       StereoVoice
 	preparedClip                   bool
+	packNotes                      preparedNoteVoice
 	poly                           *graph.Pool
 	modal                          *modal.Voice
 	sampler                        *sample.Pool
@@ -400,9 +401,18 @@ func (e *Engine) TrackSamplerNotePlayable(track int, note uint8) bool {
 	return track >= 0 && track < e.tracks && e.voices[track].sampler != nil && e.voices[track].sampler.Playable(note)
 }
 
+// TrackPackNoteValidator returns the immutable attack map for host admission.
+// A nil result means the track is not backed by a pitched sample pack.
+func (e *Engine) TrackPackNoteValidator(track int) func(note, velocity uint8) bool {
+	if track < 0 || track >= e.tracks || e.voices[track].packNotes == nil {
+		return nil
+	}
+	return e.voices[track].packNotes.playable
+}
+
 // TrackPolyphonic reports an immutable voice-mode capability to native hosts.
 func (e *Engine) TrackPolyphonic(track int) bool {
-	return track >= 0 && track < e.tracks && (e.voices[track].poly != nil || e.voices[track].legacyPoly != nil || sampleExpressionEnabled && e.voices[track].sampler != nil)
+	return track >= 0 && track < e.tracks && (e.voices[track].poly != nil || e.voices[track].legacyPoly != nil || e.voices[track].packNotes != nil || sampleExpressionEnabled && e.voices[track].sampler != nil)
 }
 
 // MacroValue reports the current and target values for a macro ID. Invalid IDs return zero values.
@@ -850,6 +860,7 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 			if err == nil && v.prepared == nil {
 				return 0, engineError("prepared audio factory returned no voice")
 			}
+			v.packNotes, _ = v.prepared.(preparedNoteVoice)
 		default:
 			return 0, engineError("unknown voice kind")
 		}
@@ -1502,7 +1513,7 @@ func commandPriority(op cmd.Op) int {
 		return 1
 	case cmd.OpNoteOn:
 		return 3
-	case cmd.OpNoteExpression, cmd.OpBindNoteGroup:
+	case cmd.OpNoteExpression, cmd.OpNoteVibrato, cmd.OpBindNoteGroup:
 		return 4
 	case cmd.OpSetLiveGroup:
 		return 5
@@ -1740,9 +1751,19 @@ func (e *Engine) apply(c cmd.Command) {
 		e.bindLiveGroup(c)
 	case cmd.OpSetLiveGroup:
 		e.setGroupControls(int(c.Track), liveGroup(c.Index), expression.Controls{PitchCents: math.Float32frombits(c.Arg0), Pressure: math.Float32frombits(c.Arg1), Timbre: math.Float32frombits(c.Pad)})
+	case cmd.OpNoteVibrato:
+		v := &e.voices[c.Track]
+		if !sampleExpressionEnabled || v.packNotes == nil {
+			e.fault(FaultVoiceUnsupported)
+			return
+		}
+		params := expression.Params{Set: true, Timbre: .5, VibratoDepthCents: math.Float32frombits(c.Arg0), VibratoRateHz: math.Float32frombits(c.Arg1)}
+		if v.packNotes.setCohortExpression(liveCohort(c.Index), params) != nil {
+			e.fault(FaultVoiceUnsupported)
+		}
 	case cmd.OpNoteExpression:
 		v := &e.voices[c.Track]
-		if v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys || !sampleExpressionEnabled && v.kind == VoiceSample {
+		if v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys || !sampleExpressionEnabled && v.kind == VoiceSample || v.packNotes != nil {
 			e.fault(FaultVoiceUnsupported)
 			return
 		}

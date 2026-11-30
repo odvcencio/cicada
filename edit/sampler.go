@@ -28,10 +28,12 @@ type PrintAsset struct {
 //
 // Example: {"kind":"placesamplerprint","name":"print","track":"vox","at":"@1.1.1","asset":{"path":"audio/print.wav","sha256":"1eec39f9a101d87239cf2a787086c9000256ee2594d9f3051c3c99cf65d543f1","frames":4800,"ratehz":48000}}
 type PlaceSamplerPrint struct {
-	Name  string     `json:"name" cicada:"required"`  // the placement's name; the clip and asset names derive from it
-	Track string     `json:"track" cicada:"required"` // the audio track, created when missing
-	At    string     `json:"at" cicada:"required"`    // the placement's start, such as "@1.1.1"
-	Asset PrintAsset `json:"asset" cicada:"required"` // the printed file
+	Name          string     `json:"name" cicada:"required"`              // the placement's name; the clip and asset names derive from it
+	Track         string     `json:"track" cicada:"required"`             // the audio track, created when missing
+	At            string     `json:"at" cicada:"required"`                // the placement's start, such as "@1.1.1"
+	Asset         PrintAsset `json:"asset" cicada:"required"`             // the printed file
+	LengthTicks   int64      `json:"length_ticks,omitempty" unit:"ticks"` // an exact duration calculated against song tempo changes
+	PreserveEdges bool       `json:"preserve_edges,omitempty"`            // keep the file's first and last samples without a pad-print fade
 }
 
 func (PlaceSamplerPrint) Kind() string { return "placesamplerprint" }
@@ -39,12 +41,17 @@ func (PlaceSamplerPrint) Kind() string { return "placesamplerprint" }
 func init() {
 	Register("placesamplerprint", func() Intent { return &PlaceSamplerPrint{} })
 	Handle("placesamplerprint", func(ctx *Context, intent Intent) error {
-		updated, err := samplerPrintSource(ctx, *intent.(*PlaceSamplerPrint))
+		in := intent.(*PlaceSamplerPrint)
+		updated, err := samplerPrintSource(ctx, *in)
 		if err != nil {
 			return err
 		}
 		ctx.Source, ctx.plan = updated, nil
-		ctx.SetLabel("Resample pads into Session")
+		if in.PreserveEdges {
+			ctx.SetLabel("Place audio · " + in.Name)
+		} else {
+			ctx.SetLabel("Resample pads into Session")
+		}
 		return nil
 	})
 }
@@ -84,13 +91,20 @@ func samplerPrintSource(ctx *Context, in PlaceSamplerPrint) ([]byte, error) {
 	}
 	assetName, clipName := in.Name+"-audio", in.Name+"-clip"
 	a := in.Asset
-	declarations := fmt.Sprintf("\nasset %s %s { sha256 = %s format = wav frames = %d rate = %dHz channels = 2 }\nclip %s %s { start = 0frames end = %dframes fade_in = 240frames fade_out = 240frames }\n", assetName, strconv.Quote(a.Path), strconv.Quote(a.SHA256), a.Frames, a.RateHz, clipName, assetName, a.Frames)
+	fade := 240
+	if in.PreserveEdges {
+		fade = 0
+	}
+	declarations := fmt.Sprintf("\nasset %s %s { sha256 = %s format = wav frames = %d rate = %dHz channels = 2 }\nclip %s %s { start = 0frames end = %dframes fade_in = %dframes fade_out = %dframes }\n", assetName, strconv.Quote(a.Path), strconv.Quote(a.SHA256), a.Frames, a.RateHz, clipName, assetName, a.Frames, fade, fade)
 	// Add declarations without rewriting the musician's existing score.
 	if owner != file {
 		declarations = strings.ReplaceAll(declarations, "\n", Newline(source))
 	}
 	source = append(append([]byte(nil), source...), []byte(declarations)...)
-	length := int64(math.Ceil(float64(a.Frames) * float64(plan.TempoMilli) * float64(seq.PPQ) / (float64(a.RateHz) * 60000)))
+	length := in.LengthTicks
+	if length == 0 {
+		length = int64(math.Ceil(float64(a.Frames) * float64(plan.TempoMilli) * float64(seq.PPQ) / (float64(a.RateHz) * 60000)))
+	}
 	if owner == file {
 		arrangement = source
 	}

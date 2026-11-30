@@ -67,13 +67,13 @@ func TestVoiceInputsMatchTheEngine(t *testing.T) {
 		notation.InputTranspose:   "transpose = 5 " + base,
 		notation.InputHumanize:    "humanize = 9 " + base,
 	}
+	plainPerformed := "note 45 at=0ticks length=900ticks velocity=100; note 48 at=1920ticks length=900ticks velocity=100;"
 	performed := "note 45 at=0ticks length=900ticks velocity=100 { gesture at=0ticks bend=0ct pressure=0.5 timbre=0.5; gesture at=400ticks bend=0ct pressure=0.5 timbre=0.5; } note 48 at=1920ticks length=900ticks velocity=100;"
 	performances := map[string]string{
-		notation.InputPerformedVelocity: strings.Replace(performed, "velocity=100 {", "velocity=20 {", 1),
-		notation.InputGestureBend:       strings.Replace(performed, "at=400ticks bend=0ct", "at=400ticks bend=300ct", 1),
-		notation.InputGesturePressure:   strings.Replace(performed, "at=400ticks bend=0ct pressure=0.5", "at=400ticks bend=0ct pressure=1", 1),
-		notation.InputGestureTimbre:     strings.Replace(performed, "pressure=0.5 timbre=0.5; }", "pressure=0.5 timbre=1; }", 1),
-		notation.InputGestureVibrato:    strings.Replace(performed, "pressure=0.5 timbre=0.5; }", "pressure=0.5 timbre=0.5 vibrato=80ct rate=6Hz; }", 1),
+		notation.InputGestureBend:     strings.Replace(performed, "at=400ticks bend=0ct", "at=400ticks bend=300ct", 1),
+		notation.InputGesturePressure: strings.Replace(performed, "at=400ticks bend=0ct pressure=0.5", "at=400ticks bend=0ct pressure=1", 1),
+		notation.InputGestureTimbre:   strings.Replace(performed, "pressure=0.5 timbre=0.5; }", "pressure=0.5 timbre=1; }", 1),
+		notation.InputGestureVibrato:  strings.Replace(performed, "pressure=0.5 timbre=0.5; }", "pressure=0.5 timbre=0.5 vibrato=80ct rate=6Hz; }", 1),
 	}
 	beat := "bd: x . . . x . . . sd: . . x . . . x ."
 	drums := map[string]string{
@@ -139,17 +139,21 @@ func TestVoiceInputsMatchTheEngine(t *testing.T) {
 						t.Errorf("%s: %s is not described", voice.name, input)
 						continue
 					}
+					baseline, variant := c.base, c.variants[input]
+					if input == notation.InputPerformedVelocity {
+						baseline, variant = plainPerformed, strings.Replace(plainPerformed, "velocity=100;", "velocity=20;", 1)
+					}
 					changed, refused := false, false
 					for _, extra := range []string{"", engine} {
 						score := func(body string) string {
 							return head + extra + "pattern p " + c.kind + " { " + body + " }\nscene main { t = p }\nsong { main }\n"
 						}
-						without, err := render(score(c.base))
+						without, err := render(score(baseline))
 						if err != nil {
 							refused = true
 							continue
 						}
-						with, err := render(score(c.variants[input]))
+						with, err := render(score(variant))
 						if err != nil {
 							refused = true
 							continue

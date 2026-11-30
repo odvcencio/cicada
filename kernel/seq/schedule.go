@@ -1,5 +1,7 @@
 package seq
 
+import "m31labs.dev/cicada/kernel/expression"
+
 // Event is one note transition with both musical and absolute sample positions.
 // On is zero so the original onset-only API remains compatible.
 type EventKind uint8
@@ -13,6 +15,7 @@ const (
 
 type Event struct {
 	Kind            EventKind
+	Articulation    expression.Articulation
 	NoteID          int64
 	Tick            int64
 	Sample          int64

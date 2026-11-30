@@ -15,6 +15,8 @@ import (
 
 	"github.com/tetratelabs/wazero"
 	"m31labs.dev/cicada/host/kernelimage"
+	"m31labs.dev/cicada/host/schedule"
+	"m31labs.dev/cicada/internal/testpack"
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/notation"
@@ -37,6 +39,38 @@ func TestChordWASMPerformanceNativeGatesAndActualWorklet(t *testing.T) {
 	testPerformedReactor(t, performedReactorSource, 48000, 128)
 }
 
+func TestChordWASMPerformedSamplePack(t *testing.T) {
+	root := t.TempDir()
+	pack := testpack.Write(t, root, testpack.Options{Frames: 48000, Channels: 2})
+	const graph = "instrument glass { voice poly { out=sine(pitch)*env(gate,300ms)*velocity*0.1 } }\n"
+	source := "cicada 2\n" + strings.Replace(performedReactorSource, graph, pack.Sampler("glass", 4), 1)
+	testPerformedReactorVoices(t, source, 48000, 128, 0, root)
+}
+
+func TestChordWASMArticulatedPackNativeAndWorklet(t *testing.T) {
+	module := os.Getenv("CICADA_MODULAR_WASM_PATH")
+	if module == "" {
+		t.Skip("set CICADA_MODULAR_WASM_PATH")
+	}
+	t.Setenv("CICADA_CHORD_WASM_PATH", module)
+	root := t.TempDir()
+	pack := testpack.Write(t, root, testpack.Options{Frames: 24000, Zones: []testpack.Zone{{KeyLow: 48, KeyHigh: 72, Loop: true}}})
+	source := "cicada 2\ntempo 120\n" + pack.Sampler("reeds", 4) + `track lead reeds {}
+pattern phrase performance length=3840ticks {
+ note 60 at=0ticks length=960ticks velocity=90;
+ note 64 at=928ticks length=960ticks velocity=82 articulation=legato {
+  gesture at=0ticks bend=0ct pressure=0 timbre=0.5;
+  gesture at=384ticks bend=3ct pressure=0.1 timbre=0.5 vibrato=18ct rate=5.5Hz;
+  gesture at=758ticks bend=0ct pressure=0 timbre=0.5;
+ }
+ note 67 at=2400ticks length=240ticks velocity=101 articulation=staccato;
+}
+scene main { lead=phrase }
+song { main*2 }
+`
+	testPerformedReactorVoices(t, source, 48000, 128, 0, root)
+}
+
 func TestChordWASMPerformedGesturesNativeAndWorklet(t *testing.T) {
 	source := strings.Replace(performedReactorSource, "*velocity*0.1", "*velocity*(0.1+pressure*0.1+timbre*0.1)", 1)
 	source = strings.Replace(source, "note 60 at=17ticks length=703ticks velocity=82;", `note 60 at=17ticks length=703ticks velocity=82 {
@@ -54,7 +88,7 @@ func TestChordWASMPerformedGesturesNativeAndWorklet(t *testing.T) {
 }
 
 func testPerformedReactor(t *testing.T, source string, rate, block int) {
-	testPerformedReactorVoices(t, source, rate, block, 0)
+	testPerformedReactorVoices(t, source, rate, block, 0, "")
 }
 
 func TestChordWASMSharedGesturesNativeAndWorklet(t *testing.T) {
@@ -79,12 +113,12 @@ scene main { keys=phrase }
 song { main*2 }`
 	for _, voices := range []int{4, 8} {
 		for _, config := range []struct{ rate, block int }{{44100, 127}, {48000, 128}, {96000, 1024}} {
-			t.Run(fmt.Sprintf("%d-%d-%d", voices, config.rate, config.block), func(t *testing.T) { testPerformedReactorVoices(t, source, config.rate, config.block, voices) })
+			t.Run(fmt.Sprintf("%d-%d-%d", voices, config.rate, config.block), func(t *testing.T) { testPerformedReactorVoices(t, source, config.rate, config.block, voices, "") })
 		}
 	}
 }
 
-func testPerformedReactorVoices(t *testing.T, source string, rate, block, voices int) {
+func testPerformedReactorVoices(t *testing.T, source string, rate, block, voices int, packRoot string) {
 	wasmPath, err := filepath.Abs(os.Getenv("CICADA_CHORD_WASM_PATH"))
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +132,12 @@ func testPerformedReactorVoices(t *testing.T, source string, rate, block, voices
 	if p == nil {
 		t.Fatal(ds)
 	}
-	cfg, err := project.CompileEngine(p, rate, block)
+	var cfg engine.Config
+	if packRoot == "" {
+		cfg, err = project.CompileEngine(p, rate, block)
+	} else {
+		cfg, err = schedule.CompileResident(p, packRoot, rate, block)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,6 +178,7 @@ func testPerformedReactorVoices(t *testing.T, source string, rate, block, voices
 		t.Fatal("gesture capability missing")
 	}
 	shared := strings.Contains(source, "gesture-group")
+	exact := shared || packRoot != ""
 	if shared && (binary.LittleEndian.Uint16(image[4:6]) != 18 || call("gosx_audio_capabilities")&uint64(kernelimage.CapabilitySharedControls) == 0) {
 		t.Fatal("shared gesture image or capability missing")
 	}
@@ -171,6 +211,7 @@ func testPerformedReactorVoices(t *testing.T, source string, rate, block, voices
 	pcm := make([]byte, frames*8)
 	left, right := make([]float32, block), make([]float32, block)
 	var message cmd.Message
+	var audible bool
 	for frame := 0; frame < frames; frame += block {
 		n := min(block, frames-frame)
 		native.Render(left[:n], right[:n])
@@ -182,9 +223,10 @@ func testPerformedReactorVoices(t *testing.T, source string, rate, block, voices
 		for i := range left[:n] {
 			for channel, want := range []float32{left[i], right[i]} {
 				got := math.Float32frombits(binary.LittleEndian.Uint32(out[(channel*n+i)*4:]))
-				if math.IsNaN(float64(got)) || math.Abs(float64(got-want)) > 1e-6 || shared && math.Float32bits(got) != math.Float32bits(want) {
+				if math.IsNaN(float64(got)) || math.Abs(float64(got-want)) > 1e-6 || exact && math.Float32bits(got) != math.Float32bits(want) {
 					t.Fatalf("performed PCM mismatch at %d channel %d: %g / %g", frame+i, channel, got, want)
 				}
+				audible = audible || want != 0
 				binary.LittleEndian.PutUint32(pcm[((frame+i)*2+channel)*4:], math.Float32bits(want))
 			}
 		}
@@ -206,6 +248,9 @@ func testPerformedReactorVoices(t *testing.T, source string, rate, block, voices
 				}
 			}
 		}
+	}
+	if !audible {
+		t.Fatal("performed notes produced silence")
 	}
 	if after := call("gosx_audio_allocation_count"); after != before {
 		t.Fatalf("WASM rendering allocated: %d -> %d", before, after)

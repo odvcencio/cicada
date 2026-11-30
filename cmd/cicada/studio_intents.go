@@ -340,7 +340,7 @@ func sourceReceiptRequired(env edits.Envelope) bool {
 		switch intent.(type) {
 		case *edits.ToggleStep, *edits.SetPitch, *edits.ToggleModifier, *edits.CycleStep,
 			*edits.SetDrumVelocity, *edits.SetStep, *edits.SetChord, *edits.SetPatternSettings, *edits.EditNotes,
-			*edits.SetRange, *edits.ResizePattern, *edits.RecordTake, *edits.RecordOverdub, *edits.SetPerformedNote, *edits.ResizePerformance, *edits.SetPerformedExpression,
+			*edits.SetRange, *edits.ResizePattern, *edits.RecordTake, *edits.RecordOverdub, *edits.InstallSamplePack, *edits.UpdateSoundpack, *edits.AddInstrument, *edits.SetPerformedNote, *edits.ResizePerformance, *edits.SetPerformedExpression,
 			*edits.SetPerformanceGroup, *edits.BindPerformedGroup, *edits.SetSharedExpression,
 			*edits.ScalePerformance, *edits.ShapePerformancePitch,
 			*edits.AddModulator, *edits.EditModulator, *edits.ModulationRoute, *edits.SetMIDIMapping,
@@ -494,17 +494,24 @@ func (s *studio) applyPreparedIntents(w http.ResponseWriter, edit studioEdit, en
 		return
 	}
 	if !env.DryRun {
-		elastic, elasticErr := s.elasticTempoIntents(result)
-		if elasticErr != nil {
-			studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": elasticErr.Error()})
+		replacesText := false
+		for _, intent := range env.Intents {
+			if _, ok := intent.(*edits.ReplaceText); ok {
+				replacesText = true
+				break
+			}
+		}
+		refresh, refreshErr := s.vocalRefreshIntents(current, result, edit.SourceRevision, replacesText)
+		if refreshErr != nil {
+			status := http.StatusUnprocessableEntity
+			if errors.Is(refreshErr, edits.ErrProjectChanged) || errors.Is(refreshErr, errVocalCompDuringCapture) {
+				status = http.StatusConflict
+			}
+			studioJSON(w, status, map[string]any{"error": refreshErr.Error()})
 			return
 		}
-		if len(elastic) > 0 {
-			if edit.SourceRevision == "" {
-				studioJSON(w, http.StatusConflict, map[string]any{"error": "refresh Studio before changing an elastic vocal's tempo"})
-				return
-			}
-			env.Intents = append(env.Intents, elastic...)
+		if len(refresh) > 0 {
+			env.Intents = append(env.Intents, refresh...)
 			result, err = edits.Apply(current, env, opts)
 			if err != nil {
 				studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})

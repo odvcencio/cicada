@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	edits "m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/internal/testpack"
 	"m31labs.dev/cicada/internal/testwav"
 )
 
@@ -38,6 +39,9 @@ func catalogProject(t *testing.T, kind string) string {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	if kind == "installsamplepack" {
+		testpack.Write(t, dir, testpack.Options{ID: "grand"})
+	}
 	score := filepath.Join(dir, "catalog.cicada")
 	if err := os.WriteFile(score, source, 0o644); err != nil {
 		t.Fatal(err)

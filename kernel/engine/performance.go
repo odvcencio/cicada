@@ -41,16 +41,37 @@ func (e *Engine) preparePerformedTrack(track int, pattern *seq.Pattern) error {
 	switch {
 	case v.poly != nil:
 	case sampleExpressionEnabled && v.sampler != nil:
+	case v.packNotes != nil:
 	case v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys:
 	case v.kind == VoiceAcid || v.kind == VoiceGraph || v.kind == VoiceGraphPoly:
 	default:
 		return engineError("performed notes need a pitched live-note voice")
 	}
 	for _, note := range pattern.Performance.Notes {
+		pitch := int(note.Note) + int(pattern.Transpose)
+		if v.packNotes != nil {
+			if len(pattern.Performance.Groups) > 0 {
+				return engineError("sample packs need per-note gestures")
+			}
+			if !sampleExpressionEnabled && (len(note.Expressions) > 0 || note.Articulation != expression.Sustain) {
+				return engineError("sample pack expression and articulation require the modular kernel")
+			}
+			for _, point := range note.Expressions {
+				if point.Params.Timbre != .5 {
+					return engineError("sample pack timbre expression is not supported")
+				}
+			}
+			if pitch < 0 || pitch > 127 || !v.packNotes.playable(uint8(pitch), note.Velocity) {
+				return engineError("performed sample-pack note is outside its mapped key or velocity range")
+			}
+			continue
+		}
+		if note.Articulation != expression.Sustain {
+			return engineError("legato and staccato require a sample-pack voice")
+		}
 		if len(note.Expressions) > 0 && v.kind != VoiceAcid && v.kind != VoiceGraph && !(sampleExpressionEnabled && v.kind == VoiceSample) && !(v.kind == VoiceGraphPoly && len(pattern.Performance.Groups) > 0) {
 			return engineError("gestures need acid or an authored synth")
 		}
-		pitch := int(note.Note) + int(pattern.Transpose)
 		if (v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys) && (pitch < keyboard.MinNote || pitch > keyboard.MaxNote) {
 			return engineError("performed keyboard notes must stay in MIDI range 21 to 108")
 		}
@@ -188,6 +209,8 @@ func (e *Engine) performedEvent(track int, item patternEvent) {
 		*gate = performedGate{}
 		if sampleExpressionEnabled && v.sampler != nil {
 			v.sampler.ReleaseCohort(sampleCohort(cohort))
+		} else if v.packNotes != nil {
+			v.packNotes.releaseCohort(cohort)
 		} else if v.poly != nil {
 			v.poly.Release(cohort)
 		} else if v.kind == VoiceGraphPoly && state.live[event.Note/64]&(uint64(1)<<(event.Note%64)) == 0 {
@@ -211,6 +234,11 @@ func (e *Engine) performedEvent(track int, item patternEvent) {
 	}
 	v.expressionGroup = expression.Group{}
 	switch {
+	case v.packNotes != nil:
+		if err := v.packNotes.noteOnCohort(event.Note, event.Velocity, cohort, event.Articulation); err != nil {
+			e.fault(FaultPreparedVoice)
+			return
+		}
 	case sampleExpressionEnabled && v.sampler != nil:
 		if _, err := v.sampler.NoteOnCohort(event.Note, event.Velocity, sampleCohort(cohort)); err != nil {
 			e.fault(FaultScheduledNote)
@@ -257,7 +285,11 @@ func (e *Engine) performedEvent(track int, item patternEvent) {
 
 func (e *Engine) performedExpression(track int, gate performedGate, params seq.Expression) {
 	v, state := &e.voices[track], e.patterns[track].performed
-	if sampleExpressionEnabled && v.sampler != nil {
+	if sampleExpressionEnabled && v.packNotes != nil {
+		if params.Set && v.packNotes.setCohortExpression(graph.Cohort{NoteID: gate.id, Generation: uint64(gate.generation)}, params) != nil {
+			e.fault(FaultVoiceUnsupported)
+		}
+	} else if sampleExpressionEnabled && v.sampler != nil {
 		if err := v.sampler.SetCohortExpression(sampleCohort(graph.Cohort{NoteID: gate.id, Generation: uint64(gate.generation)}), params); err != nil {
 			e.fault(FaultVoiceUnsupported)
 		}
@@ -318,8 +350,8 @@ func (e *Engine) chasePerformed(track int) {
 		if (base+note.Tick < clock.AnchorTick || clock.SampleAtTick(base+note.Tick) < sample) && clock.SampleAtTick(base+note.EndTick) > sample {
 			e.performedEvent(track, patternEvent{generation: p.generation, event: seq.Event{
 				Kind: seq.NoteOn, NoteID: iteration*seq.MaxPerformanceNotes + int64(ordinal) + 1,
-				Group: note.Group,
-				Tick:  e.transport.Tick(), Sample: sample, Track: uint8(track), Slot: uint8(p.active),
+				Group: note.Group, Articulation: note.Articulation,
+				Tick: e.transport.Tick(), Sample: sample, Track: uint8(track), Slot: uint8(p.active),
 				Note: uint8(int(note.Note) + int(pattern.Transpose)), Velocity: note.Velocity,
 			}})
 			lo, hi := 0, len(note.Expressions)

@@ -129,7 +129,7 @@ func (s *studioApp) sharedGestures(ctx *server.Context, v workspace, csrf string
 		heads = append(heads, gosx.El("th", gosx.Attrs(gosx.Attr("scope", "col")), gosx.Text(title)))
 	}
 	children = append(children,
-		gestureTraceLabeled(points, p.Performance.LengthTicks, pointIndex, group.Name+" · shared values in loop time · release tails follow this lane", "Shared bend, pressure and timbre over the pattern loop"),
+		gestureTraceLabeled(points, p.Performance.LengthTicks, pointIndex, group.Name+" · shared values in loop time · release tails follow this lane", "Shared bend, pressure and timbre over the pattern loop", false),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "gesture-content")), gosx.El("div", gosx.El("div", gosx.Attrs(gosx.Attr("class", "take-table-scroll"), gosx.Attr("role", "region"), gosx.Attr("tabindex", "0"), gosx.Attr("aria-label", "Shared gesture points")), gosx.El("table", gosx.El("caption", gosx.Text(fmt.Sprintf("Points %d–%d of %d", min(start+1, end), end, len(points)))), gosx.El("thead", gosx.El("tr", gosx.Fragment(heads...))), gosx.El("tbody", gosx.Fragment(rows...)))), gosx.El("nav", gosx.Attrs(gosx.Attr("class", "actions"), gosx.Attr("aria-label", "Shared gesture pages")), gosx.Fragment(pages...))), form(link(pointIndex), "shared-gesture", fields...)),
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Each point holds until the next. A new loop starts with neutral values unless a point sets them at tick 0. Saving, binding and removing have Undo. Unbind a lane’s notes before removing it.")))
 	return gosx.El("section", gosx.Attrs(gosx.Attr("id", "shared-gestures"), gosx.Attr("class", "performance-gestures")), gosx.Fragment(children...))

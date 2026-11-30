@@ -286,7 +286,7 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if pass := s.automationRecording; pass != nil && pass.Prepared {
-			if edit.Recording == nil || edit.Recording.Passes > 1 || !strings.HasPrefix(pass.Path, edit.Track+".") {
+			if edit.Recording == nil || edit.Recording.Passes > 1 || edit.Recording.Section != "" || !strings.HasPrefix(pass.Path, edit.Track+".") {
 				fail(errors.New("prepared live amp Write needs the matching audio track and a single-pass recording range"))
 				return
 			}
@@ -306,9 +306,14 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 		}
 		var timeline *takejournal.Timeline
 		if edit.Recording != nil {
-			p, e := compileStudioSource(s.path, source)
+			p, sources, e := compileStudioSourceSnapshot(s.path, source, nil)
 			if e != nil {
 				fail(e)
+				return
+			}
+			section := edit.Recording.Section
+			if section != "" && (edit.SourceRevision == "" || edit.SourceRevision != sources.ScoreRevision()) {
+				fail(fmt.Errorf("%w: refresh Arrange before recording the section", errTakeRevision))
 				return
 			}
 			timeline, err = recordingTimeline(p, edit.Recording)
@@ -327,7 +332,10 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			edit.Scene = "session"
-			if edit.Recording.Passes > 1 {
+			if section != "" {
+				timeline.Loop = &takejournal.SectionLoop{Marker: section, Pass: 1, SourceRevision: edit.SourceRevision}
+			}
+			if timeline.Loop != nil || edit.Recording.Passes > 1 {
 				// Loop passes use one initial count-in, then repeat only the
 				// requested range, without another pre-roll each cycle.
 				timeline.PlaybackStartTick = timeline.StartTick
@@ -346,9 +354,9 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 		responseTake = id
 		writer := s.takes.Writer(id)
 		var loop *vocalLoopCapture
-		if timeline != nil && edit.Recording.Passes > 1 {
+		if timeline != nil && (timeline.Loop != nil || edit.Recording.Passes > 1) {
 			take, _ := s.takes.Get(id)
-			loop = newVocalLoopCapture(s.takes, take, edit.Recording.Passes)
+			loop = newVocalLoopCapture(s.takes, take, max(1, edit.Recording.Passes))
 			writer = loop.write
 		}
 		slots, periodFrames := s.transport.takeCaptureBufferShape(rate)
@@ -375,6 +383,9 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 		}
 		if edit.Action == "record" {
 			if err := s.startAudioTake(); err != nil {
+				if timeline != nil && timeline.Loop != nil {
+					_ = s.finishVocalCapture(id)
+				}
 				fail(err)
 				return
 			}
@@ -385,6 +396,9 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.startAudioTake(); err != nil {
+			if s.vocalLoop != nil && s.vocalLoop.template.Timeline.Loop != nil {
+				_ = s.finishVocalCapture(s.captureID)
+			}
 			fail(err)
 			return
 		}
@@ -426,6 +440,10 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 		}
 		if t.Frames == 0 {
 			fail(errors.New("take has no durable PCM"))
+			return
+		}
+		if t.Timeline != nil && t.Timeline.Loop != nil && edit.SourceRevision == "" {
+			fail(fmt.Errorf("%w: refresh Arrange before choosing a section take", errTakeRevision))
 			return
 		}
 		var candidate []byte

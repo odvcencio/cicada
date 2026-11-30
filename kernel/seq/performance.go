@@ -1,5 +1,7 @@
 package seq
 
+import "m31labs.dev/cicada/kernel/expression"
+
 // Performance stores independent gates in musical time. It is prepared and
 // validated before playback, then remains immutable in the audio callback.
 type Performance struct {
@@ -14,6 +16,7 @@ const MaxPerformanceExpressions = 65536
 type PerformedNote struct {
 	Tick, EndTick  int64
 	Note, Velocity uint8
+	Articulation   expression.Articulation
 	Expressions    []PerformedExpression
 	Group          uint16
 }
@@ -61,7 +64,7 @@ func (p *Performance) Validate() error {
 		if int(note.Group) > len(p.Groups) {
 			return validationError("note refers to an unknown shared gesture lane")
 		}
-		if note.Tick < 0 || note.EndTick <= note.Tick || note.EndTick > p.LengthTicks || note.Note > 127 || note.Velocity < 1 || note.Velocity > 127 {
+		if note.Tick < 0 || note.EndTick <= note.Tick || note.EndTick > p.LengthTicks || note.Note > 127 || note.Velocity < 1 || note.Velocity > 127 || note.Articulation > expression.Staccato {
 			return validationError("performed note pitch, velocity or gate is invalid")
 		}
 		for _, other := range p.Notes[:i] {
@@ -119,7 +122,7 @@ func PerformanceEventsInBlock(p *Performance, clock Clock, track, slot uint8, st
 					overflow = true
 					continue
 				}
-				dst[written] = Event{Kind: kind, Group: note.Group, NoteID: iteration*MaxPerformanceNotes + int64(i) + 1,
+				dst[written] = Event{Kind: kind, Group: note.Group, Articulation: note.Articulation, NoteID: iteration*MaxPerformanceNotes + int64(i) + 1,
 					Tick: tick, Sample: sample, Offset: int32(sample - startSample), Track: track, Slot: slot,
 					Note: uint8(int(note.Note) + int(transpose)), Velocity: note.Velocity}
 				written++

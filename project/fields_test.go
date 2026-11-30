@@ -119,6 +119,12 @@ func TestFieldCatalogMatchesCheckedInArtifact(t *testing.T) {
 			}
 			continue
 		}
+		if field.Construct == "performed_note" && field.Name == "articulation" {
+			if field.Required || field.Default == nil || *field.Default != "sustain" {
+				t.Errorf("performed articulation must default to sustain: %+v", field)
+			}
+			continue
+		}
 		if field.Construct == "performance" && field.Name == "groups" || field.Construct == "performed_note" && field.Name == "group" {
 			if field.Required || field.Range == nil || *field.Range != "0..512" {
 				t.Errorf("shared gestures must remain optional and bounded: %+v", field)

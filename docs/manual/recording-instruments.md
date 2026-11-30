@@ -1,5 +1,177 @@
 # Record your own instrument
 
+## Generate a sample from a synth graph
+
+Open **Sounds → Build an instrument**, load a synth starter, and edit its
+graph. Expand **Generate a sample** and choose a root MIDI note, velocity, and
+hold time. **Render into Visual Sampler** opens the generated waveform with a
+zone mapped around its root. Trim, slice, or loop it, then save the map to a
+track or the soundpack library. **Edit source graph** reopens the graph and
+generation settings from the 30-minute draft. **Add to song** saves the graph
+as an editable instrument in the score.
+
+## Generate a soundpack from a synth graph
+
+Expand **Generate soundpack** under the instrument graph. Set the MIDI key
+range, root spacing, recorded velocities, and hold and release times. The
+velocities are the strengths Cicada plays when it records each root. The map
+covers every key in the range and blends neighboring velocity layers during
+playback. **Render soundpack** opens the mapped recordings in Visual Sampler.
+
+Use **Save to library** to keep a version in **Sounds → Saved soundpacks** or
+**Save sample map** to use the instrument in the song. The source graph and its
+render settings travel with every saved version and downloaded ZIP. Choose a
+saved version and select **Edit soundpack**, or open **Edit sample map** from
+the track.
+
+In **Source graph**, edit the graph and choose **Rerender audio**. Rerendering
+keeps the current key and velocity mappings, trim points, slices, loops, and
+imported recordings. It uses the saved hold and release times so frame edits
+still refer to the same positions. Use **Play prior render** in **Map** to
+compare the same key and velocity. Save the result to the song with one Undo
+step or save it as another library version. Older songs keep their original pins.
+
+### Rerender selected recordings
+
+In **Source graph**, open **Recordings to rerender**. Clear the selection,
+then check a recorded root, a velocity column, or individual cells. Each cell
+shows its graph revision and how many zones use the recording. Slices that
+share that recording all get the updated audio, with their own mappings and
+waveform edits intact.
+
+Edit the graph and choose **Rerender selected**. A pack can keep recordings
+from several graph revisions. Use **View earlier graph** to inspect an older
+source, or select its recordings and rerender them with the current graph.
+
+**Audition rerendered recording** opens a mapped region in Waveform. Use
+**Audition zone** and **Audition prior zone** to compare the same trim and
+loop. In **Map**, **Play prior render** compares a note in context with the
+whole bank. **Restore prior render** rolls back the last rerender while
+keeping any waveform edits you made during audition.
+
+### Extend a graph soundpack
+
+Open **Source graph → Extend soundpack**. Enter a wider MIDI range, additional
+recorded velocities separated by commas, or both. **Preview expansion** shows
+which recordings will be added and which velocity bands will split.
+
+New keys fill empty keys beyond the previous range. Studio uses the saved
+root spacing where the sampler can reach every new key. An added velocity
+splits the automatic band that contains it, keeping
+that band's root, recording, trims and loop. Customized key and velocity
+mappings, imported zones, slices, and gaps from removed zones are kept. The
+preview lists the keys it skips.
+
+Choose **Render new recordings**, then **Audition an added layer**. The new
+zones are marked in **Map**, where you can also play the prior render. Save to
+the song in one Undo step or save a new library version. You can discard the
+expansion draft before making further map edits.
+
+## Visual Sampler
+
+Open **Visual sampler** in Sounds, Device, or a pitched Clip. Drop a mono or
+stereo WAV up to 64 MiB, choose **Add WAV files**, or record up to 60 seconds
+with **Record microphone**. Capture keeps the whole sample and uses the
+browser's microphone permission. The first sample maps around the note in its
+filename, such as `Bell_C4.wav`, or around C4. A drop on a piano key maps to
+that key.
+
+The map puts semitones on the horizontal axis and MIDI velocity on the vertical
+axis. Select a zone to set its root, key span, velocity range, and One shot
+setting. Drag a selected zone's edges on a wider screen. On phones, scroll the
+keyboard and set exact values in **Zones**. To map a second strength to the same
+keys, choose a different sample and select **Split velocity**. Play the keyboard
+or try **Soft**, **Medium**, and **Hard**. Audition labels unmapped keys and
+velocities. A conflicting overlap identifies both zones.
+
+**Code** edits the same `cicada.instrument-pack/1` JSON as the map. Switch back
+to **Map** to see the changes. **Save sample map** pins the map in the score and
+returns to the originating clip, or opens a blank clip when you create a track.
+Use **Record over clip** to play a new layer with that sound. Reopen **Edit
+sample map** from Clip or Device. Each save takes one Undo, including the new
+track and clip when created together. Earlier pins and imported sample audio
+stay in the project for Undo and offline playback.
+
+### Edit the waveform
+
+Select a zone and open **Waveform**. Drag the amber trim handles or enter
+exact source-frame bounds. **Zoom to trim** lets you see the selected audio
+more closely. Turn on **Loop while held** to add a sustain loop, then move the
+mint loop handles and set the crossfade in frames. **Audition zone** plays the
+selected edit and holds a loop long enough to hear the seam and release.
+
+Tap or click the waveform to place the slice marker. **Create two slices**
+maps the halves of the current trim to two unused adjacent keys as one-shots.
+The original zone and both slices reference the same recording. Change the
+slice keys and ranges in Map or Code. Trim and loop points are source-file
+frames and end points are exclusive. **Save sample map** applies the edits
+to the song in one Undo step.
+
+### Perform legato, staccato, and vibrato
+
+On a sample-pack track, open **Live** or **Record over clip**. The
+**Articulation** selector applies to new notes in the take. **Legato** blends
+from an overlapping or adjacent looped note into the next note's sustain.
+**Staccato** gives the note a quicker release while keeping its played duration.
+
+Move **Vibrato depth** while holding a note, or use an unassigned MIDI
+mod wheel (CC1). Studio records changes per note at 5 Hz. Use **Keep played
+timing** in Live or **Keep as new layer** after a clip pass. Select a note in
+Clip to set its articulation. In **Note gestures**, edit vibrato depth and
+rate, or edit the same `articulation` and gesture values in Code.
+
+### Reuse the instrument in another song
+
+Choose **Save to library** in Visual Sampler. In any edition-2 song, open
+**Sounds → Saved soundpacks** to search by name or description. Select an
+instrument and choose **Preview**. If a name has several saved versions, the
+latest is selected first. Choose a different one in **Saved version**.
+
+Under **Load on**, choose a pitched track or **New track**, then select
+**Load soundpack**. The song gets its own copy of the chosen version for
+offline playback. One Undo restores the track's previous sound or removes the
+new track. Open **Edit sample map** from Device or Clip to keep editing it.
+
+**Save soundpack** downloads a `.cicada-pack.zip` with the current map and its
+WAVs. Both save buttons can use a draft before you apply it to the song.
+To add an existing ZIP, select **Import soundpack** and keep **Keep in Saved
+soundpacks** checked. The library belongs to the local Studio owner's profile.
+
+### Organize saved soundpacks
+
+Select a pack and use the star to favorite it. The **Favorites** button shows
+your starred packs. Open **Manage soundpack** to rename the pack in the
+library or enter comma-separated tags. Search matches names, descriptions,
+and tags. Select a tag chip or use **Filter by tag** to narrow the list.
+
+To remove a version, choose it in **Saved version**, select **Remove version**,
+then confirm **Remove from library**. Use **Removed versions** to restore the
+exact version with its pack details. Songs use their own pinned copies, so
+library changes apply across your library without rewriting a song.
+
+### Compare versions in the mix
+
+Choose a **Saved version**, then open **Song and track usage**. Studio checks
+saved songs opened in this profile, including closed songs, and counts scores
+it could not read. Reopen older songs in Studio to include them. Under
+**Removed versions**, use **Usage** to check a removed version.
+
+Choose **Compare & update** and select the tracks to change. **Hear current**
+and **Hear newer** audition the same passage through the saved mixer. Studio
+looks for a bar where the selected tracks play together. Set **Start bar** to
+hear a different passage. The preview plays up to eight seconds and keeps
+the song's effects, levels and mute settings. Starting an audition pauses
+song playback.
+
+For one track, switch **Playback** to **Solo track** to compare its pattern
+at matched peaks. A track without notes plays a short demo from its map.
+
+Choose **Update tracks** when the selection is ready. Studio checks the new
+map against the song's notes and updates the selected sampler tracks together.
+One **Undo** restores all their previous pins and sampler declarations.
+
+## Slice a recording into hits
+
 In the Windows app, open **Instruments → Record an instrument**. Enable input
 in **Audio**, then choose **Record microphone**. Record several clear taps,
 from soft to loud, and choose **Stop and review hits**. The default instrument

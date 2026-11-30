@@ -168,20 +168,14 @@ func prepareStudioListening(p *project.Project, v studioListening) (*project.Pro
 			return nil, nil, fmt.Errorf("this score has song blocks instead of section markers")
 		}
 		found := false
-		for _, marker := range p.Arrange.Markers {
-			if marker.ID == v.Name {
-				v.StartTick, found = marker.AtTick, true
+		for _, section := range p.Arrange.Sections(end) {
+			if section.ID == v.Name {
+				v.StartTick, v.EndTick, found = section.AtTick, section.EndTick, true
 				break
 			}
 		}
 		if !found {
 			return nil, nil, fmt.Errorf("section marker %q is no longer in the score", v.Name)
-		}
-		v.EndTick = end
-		for _, marker := range p.Arrange.Markers {
-			if marker.AtTick > v.StartTick {
-				v.EndTick = min(v.EndTick, marker.AtTick)
-			}
 		}
 	case "song":
 		if p.Arrange != nil || v.Entry < 0 || v.Entry >= len(p.Song) || p.Song[v.Entry].Scene != v.Name {

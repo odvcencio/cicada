@@ -51,7 +51,8 @@ func (s *studioApp) performanceGestures(ctx *server.Context, v workspace, csrf s
 		rows = append(rows, gosx.El("tr", gosx.El("th", gosx.Attrs(gosx.Attr("scope", "row")), gosx.El("a", attrs, gosx.Text(fmt.Sprintf("%d ticks", point.Tick)))),
 			gosx.El("td", gosx.Text(fmt.Sprintf("%+g ct", point.Value.PitchCents))),
 			gosx.El("td", gosx.Text(fmt.Sprintf("%g", point.Value.Pressure))),
-			gosx.El("td", gosx.Text(fmt.Sprintf("%g", point.Value.Timbre)))))
+			gosx.El("td", gosx.Text(fmt.Sprintf("%g", point.Value.Timbre))),
+			gosx.El("td", gosx.Text(fmt.Sprintf("%g ct · %g Hz", point.Value.VibratoDepthCents, point.VibratoRateHz)))))
 	}
 	var navigation []gosx.Node
 	if start > 0 {
@@ -95,12 +96,12 @@ func (s *studioApp) performanceGestures(ctx *server.Context, v workspace, csrf s
 	}
 	children = append(children, performanceFormStatus(ctx, p.ID, "performed-gesture"))
 	var heads []gosx.Node
-	for _, title := range []string{"Select point", "Bend", "Pressure", "Timbre"} {
+	for _, title := range []string{"Select point", "Bend", "Pressure", "Timbre", "Vibrato"} {
 		heads = append(heads, gosx.El("th", gosx.Attrs(gosx.Attr("scope", "col")), gosx.Text(title)))
 	}
 	return gosx.El("section", gosx.Attrs(gosx.Attr("id", "note-gestures"), gosx.Attr("class", "performance-gestures")),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "gesture-heading")), gosx.El("h3", gosx.Text(performancePitch(int(note.Note)+int(p.Transpose))+" · Note gestures")), gosx.El("span", gosx.Text(fmt.Sprintf("%d points · %d ticks held", len(points), duration)))),
-		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Each point holds until the next. Times are relative to this note, so moving the note carries its gestures. Authored synths can play these controls, and acid follows bend and vibrato; pressure and timbre need a sound that uses them.")),
+		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Each point holds until the next. Moving the note carries its gestures. Sample packs play bend, pressure, and vibrato. Keep timbre at 0.5 for a sample pack.")),
 		gestureTrace(points, duration, selected),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "gesture-content")),
 			gosx.El("div", gosx.El("div", gosx.Attrs(gosx.Attr("class", "take-table-scroll"), gosx.Attr("tabindex", "0"), gosx.Attr("role", "region"), gosx.Attr("aria-label", "Note gesture points")),
@@ -110,7 +111,7 @@ func (s *studioApp) performanceGestures(ctx *server.Context, v workspace, csrf s
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("960 ticks per beat. Saving or removing a point has Undo. Shortening a note refuses to discard gesture points. WAV and stems keep the rendered sound; MIDI exports channel-isolated MPE controls with MIDI 1 precision.")))
 }
 
-// Bound the overview while retaining each bucket's extrema in all three lanes.
+// Bound the overview while retaining each bucket's extrema.
 // This affects only the picture; the table, editor and audio use every point.
 func gestureOverviewIndices(points []project.PerformedExpression, selected int) []int {
 	if len(points) <= 512 {
@@ -124,13 +125,16 @@ func gestureOverviewIndices(points []project.PerformedExpression, selected int) 
 	if selected < len(points) {
 		keep[selected] = true
 	}
-	values := func(i int) [3]float32 { p := points[i].Value; return [3]float32{p.PitchCents, p.Pressure, p.Timbre} }
+	values := func(i int) [4]float32 {
+		p := points[i].Value
+		return [4]float32{p.PitchCents, p.Pressure, p.Timbre, p.VibratoDepthCents}
+	}
 	for bucket := 0; bucket < 64; bucket++ {
 		start, end := len(points)*bucket/64, len(points)*(bucket+1)/64
-		low, high := [3]int{start, start, start}, [3]int{start, start, start}
+		low, high := [4]int{start, start, start, start}, [4]int{start, start, start, start}
 		for i := start + 1; i < end; i++ {
 			v := values(i)
-			for lane := 0; lane < 3; lane++ {
+			for lane := range v {
 				if v[lane] < values(low[lane])[lane] {
 					low[lane] = i
 				}
@@ -139,7 +143,7 @@ func gestureOverviewIndices(points []project.PerformedExpression, selected int) 
 				}
 			}
 		}
-		for lane := 0; lane < 3; lane++ {
+		for lane := range low {
 			keep[low[lane]], keep[high[lane]] = true, true
 		}
 	}
@@ -152,18 +156,23 @@ func gestureOverviewIndices(points []project.PerformedExpression, selected int) 
 }
 
 func gestureTrace(points []project.PerformedExpression, duration int64, selected int) gosx.Node {
-	return gestureTraceLabeled(points, duration, selected, "Held controller values · note starts at 0 ticks", "Bend, pressure and timbre over this note")
+	return gestureTraceLabeled(points, duration, selected, "Held controller values · note starts at 0 ticks", "Bend, pressure, timbre and vibrato over this note", true)
 }
 
-func gestureTraceLabeled(points []project.PerformedExpression, duration int64, selected int, caption, label string) gosx.Node {
+func gestureTraceLabeled(points []project.PerformedExpression, duration int64, selected int, caption, label string, vibrato bool) gosx.Node {
 	indices := gestureOverviewIndices(points, selected)
-	span := float64(100)
+	span, depth := 100.0, 60.0
 	for _, p := range points {
 		span = math.Max(span, math.Abs(float64(p.Value.PitchCents)))
+		depth = max(depth, float64(p.Value.VibratoDepthCents))
 	}
 	x := func(tick int64) float64 { return 96 + 888*float64(tick)/float64(duration) }
 	var lanes []gosx.Node
-	for lane, title := range []string{"Bend · ct", "Pressure", "Timbre"} {
+	titles := []string{"Bend · ct", "Pressure", "Timbre"}
+	if vibrato {
+		titles = append(titles, "Vibrato · ct")
+	}
+	for lane, title := range titles {
 		top := float64(16 + lane*76)
 		y := func(value float64) float64 {
 			if lane == 0 {
@@ -179,9 +188,8 @@ func gestureTraceLabeled(points []project.PerformedExpression, duration int64, s
 		fmt.Fprintf(&path, "M %.2f %.2f", x(0), y(value))
 		for _, i := range indices {
 			p := points[i]
-			next := []float32{p.Value.PitchCents, p.Value.Pressure, p.Value.Timbre}[lane]
-			fmt.Fprintf(&path, " H %.2f V %.2f", x(p.Tick), y(float64(next)))
-			value = float64(next)
+			next := [...]float64{float64(p.Value.PitchCents), float64(p.Value.Pressure), float64(p.Value.Timbre), float64(p.Value.VibratoDepthCents) / depth}[lane]
+			fmt.Fprintf(&path, " H %.2f V %.2f", x(p.Tick), y(next))
 		}
 		fmt.Fprintf(&path, " H %.2f", x(duration))
 		lanes = append(lanes, gosx.El("text", gosx.Attrs(gosx.Attr("x", "8"), gosx.Attr("y", fmt.Sprintf("%.0f", top+30))), gosx.Text(title)),
@@ -189,10 +197,10 @@ func gestureTraceLabeled(points []project.PerformedExpression, duration int64, s
 			gosx.El("path", gosx.Attrs(gosx.Attr("class", fmt.Sprintf("gesture-curve gesture-lane-%d", lane)), gosx.Attr("d", path.String()))))
 	}
 	if selected < len(points) {
-		lanes = append(lanes, gosx.El("path", gosx.Attrs(gosx.Attr("class", "gesture-cursor"), gosx.Attr("d", fmt.Sprintf("M %.2f 8V224", x(points[selected].Tick))))))
+		lanes = append(lanes, gosx.El("path", gosx.Attrs(gosx.Attr("class", "gesture-cursor"), gosx.Attr("d", fmt.Sprintf("M %.2f 8V%d", x(points[selected].Tick), len(titles)*76-4)))))
 	}
 	if len(points) > 512 {
 		caption += " · overview keeps extrema; use the paged table for every point"
 	}
-	return gosx.El("figure", gosx.Attrs(gosx.Attr("class", "gesture-trace")), gosx.El("svg", gosx.Attrs(gosx.Attr("viewBox", "0 0 1000 240"), gosx.Attr("role", "img"), gosx.Attr("aria-label", label)), gosx.El("title", gosx.Text(caption)), gosx.Fragment(lanes...)), gosx.El("figcaption", gosx.Text(caption)))
+	return gosx.El("figure", gosx.Attrs(gosx.Attr("class", "gesture-trace")), gosx.El("svg", gosx.Attrs(gosx.Attr("viewBox", fmt.Sprintf("0 0 1000 %d", len(titles)*76+12)), gosx.Attr("role", "img"), gosx.Attr("aria-label", label)), gosx.El("title", gosx.Text(caption)), gosx.Fragment(lanes...)), gosx.El("figcaption", gosx.Text(caption)))
 }

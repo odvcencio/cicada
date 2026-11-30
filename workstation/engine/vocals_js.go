@@ -383,6 +383,9 @@ func (u *vocalLanesUI) renderSelection(draft bool) {
 		area.Call("querySelector", "[data-vocal-move]").Set("hidden", area.Call("getBoundingClientRect").Get("width").Float() < 64)
 	}
 	forms := u.root.Call("querySelectorAll", "form")
+	if id := u.root.Call("querySelector", "[data-vocal-code-take]"); workspacePresent(id) {
+		id.Set("value", u.selected)
+	}
 	for i := 0; i < forms.Length(); i++ {
 		form := forms.Index(i)
 		id := form.Call("querySelector", "input[name=takeId]")
@@ -572,6 +575,7 @@ func (u *vocalLanesUI) click(e js.Value) {
 	if workspacePresent(target.Call("closest", "[data-vocal-punch]")) && !u.busy() {
 		panel := u.root.Call("closest", "#cicada-vocals")
 		form := panel.Call("querySelector", ".vocal-record form")
+		setTakeSection(form, "")
 		for name, tick := range map[string]int64{"recordStart": u.region.Start, "recordEnd": u.region.End} {
 			input := workspaceField(form, name)
 			input.Set("value", vocalPos(tick))

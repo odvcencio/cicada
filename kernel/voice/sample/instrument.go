@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"m31labs.dev/cicada/kernel/dsp/detmath"
+	"m31labs.dev/cicada/kernel/expression"
 )
 
 // Envelope times are milliseconds; Sustain is linear amplitude. Zero times
@@ -97,6 +98,7 @@ type instrumentVoice struct {
 	gain                                  [2]float64
 	releaseGain                           [2]float64
 	amp, filter                           envState
+	attackMS, releaseMS                   float64
 	active, off, deferred, releaseStarted bool
 	delay, age                            int
 	cutoffLow, cutoffHigh                 float64
@@ -315,8 +317,9 @@ func (p *Instrument) velocityScale(velocity, softest uint8, layered bool) [2]flo
 	return [2]float64{1, 1}
 }
 
-// attackCovers reports whether an attack zone maps note at velocity.
-func (p *Instrument) attackCovers(note, velocity uint8) bool {
+// HasAttackZone reports whether an attack zone maps the note at its velocity.
+// It reads only the immutable zone map and can be used to admit live input.
+func (p *Instrument) HasAttackZone(note, velocity uint8) bool {
 	for _, z := range p.zones {
 		if !z.Release && note >= z.KeyLow && note <= z.KeyHigh && velocity >= z.VelocityLow && velocity <= z.VelocityHigh {
 			return true
@@ -362,6 +365,16 @@ func (p *Instrument) NoteOn(note, velocity uint8) (Handle, error) {
 // uses it to give each lane its own level and balance from one shared voice pool,
 // so that the pack's choke groups still span the lanes.
 func (p *Instrument) NoteOnMix(note, velocity uint8, gainL, gainR float64) (Handle, error) {
+	return p.noteOn(note, velocity, gainL, gainR, expression.Sustain, Handle{})
+}
+
+// NoteOnArticulated joins a preceding looped voice or uses a short release.
+// The gate length and the selected dynamic layers still follow the score.
+func (p *Instrument) NoteOnArticulated(note, velocity uint8, articulation expression.Articulation, preceding Handle) (Handle, error) {
+	return p.noteOn(note, velocity, 1, 1, articulation, preceding)
+}
+
+func (p *Instrument) noteOn(note, velocity uint8, gainL, gainR float64, articulation expression.Articulation, preceding Handle) (Handle, error) {
 	if note > 127 || velocity > 127 || p.serial == ^uint64(0) {
 		return Handle{}, validationError("sample note, velocity or ID out of range")
 	}
@@ -384,7 +397,7 @@ func (p *Instrument) NoteOnMix(note, velocity uint8, gainL, gainR float64) (Hand
 	// Humanization cannot escape a mapped velocity range. A pack with recorded
 	// dynamics blends layers across groups, so it checks the range itself.
 	zs, weights, scale, ok := p.selectZones(note, vel, false, p.rr[group])
-	if !ok || !p.recorded && p.zones[zs[0]].Group != uint8(group) || p.recorded && !p.attackCovers(note, vel) {
+	if !ok || !p.recorded && p.zones[zs[0]].Group != uint8(group) || p.recorded && !p.HasAttackZone(note, vel) {
 		vel = velocity
 		zs, weights, scale, _ = p.selectZones(note, vel, false, p.rr[group])
 	}
@@ -425,11 +438,28 @@ func (p *Instrument) NoteOnMix(note, velocity uint8, gainL, gainR float64) (Hand
 		}
 	}
 	v := &p.voices[slot]
+	joined := false
+	if sampleExpressionEnabled && articulation == expression.Legato && slot != preceding.Slot {
+		if old := p.owned(preceding); old != nil && old.delay == 0 && !old.releaseStarted &&
+			(!old.off || old.amp.age <= p.rate/50) && p.loopedLayers(old.zones) && p.loopedLayers(zs) {
+			const joinMS = 36
+			old.off, old.deferred, old.releaseMS = true, false, joinMS
+			old.amp.stage, old.amp.age, old.amp.start = 3, 0, old.amp.level
+			joined = true
+		}
+	}
 	tl, tr, tail := v.lastL, v.lastR, 0
 	if v.active || v.tail > 0 {
 		tail = p.rate / 500
 	}
 	*v = instrumentVoice{active: true, note: note, velocity: vel, tuneCents: cents, zones: zs, delay: delay, cycle: p.rr[group], tailL: tl, tailR: tr, tail: tail, mixL: gainL, mixR: gainR}
+	if sampleExpressionEnabled {
+		if joined {
+			v.attackMS, v.delay = 36, 0
+		} else if articulation == expression.Staccato {
+			v.releaseMS = min(42, max(1, p.config.Amp.Release))
+		}
+	}
 	p.serial++
 	v.id = p.serial
 	v.cutoffLow = 1 - detmath.Exp(-2*math.Pi*p.config.Cutoff/float64(p.rate))
@@ -439,6 +469,13 @@ func (p *Instrument) NoteOnMix(note, velocity uint8, gainL, gainR float64) (Hand
 			continue
 		}
 		z := p.zones[index]
+		if sampleExpressionEnabled && z.Region.Loop {
+			if joined {
+				z.Region.Start = z.Region.LoopStart
+			} else if articulation == expression.Staccato {
+				z.Region.Start = min(z.Region.LoopStart, z.Region.Start+z.Region.SampleRate/30)
+			}
+		}
 		v.attack[i].configure(p.rate, z.Region)
 		v.attack[i].params = Params{Gain: 1, FineTuneCents: float64(p.config.TuneCents+z.TuneCents) + float64(cents)}
 		_ = v.attack[i].NoteOn(note, 127)
@@ -446,6 +483,29 @@ func (p *Instrument) NoteOnMix(note, velocity uint8, gainL, gainR float64) (Hand
 	}
 	p.rr[group]++
 	return Handle{Slot: slot, ID: v.id}, nil
+}
+
+func (p *Instrument) loopedLayers(layers [2]int) bool {
+	for _, index := range layers {
+		if index >= 0 && !p.zones[index].Region.Loop {
+			return false
+		}
+	}
+	return true
+}
+
+// SetExpression updates the two recorded layers of one still-held note.
+func (p *Instrument) SetExpression(h Handle, params expression.Params) error {
+	if v := p.owned(h); v != nil && !v.off {
+		for i, index := range v.zones {
+			if index >= 0 {
+				if err := v.attack[i].SetExpression(params); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (p *Instrument) owned(h Handle) *instrumentVoice {
@@ -487,7 +547,7 @@ func (p *Instrument) NoteOff(h Handle) bool {
 	if v == nil {
 		return false
 	}
-	if p.zones[v.zones[0]].OneShot {
+	if p.zones[v.zones[0]].OneShot && (!sampleExpressionEnabled || v.releaseMS == 0) {
 		return true
 	}
 	if p.pedal {
@@ -565,6 +625,14 @@ func (p *Instrument) NextStereo() (float32, float32) {
 			v.delay--
 		} else if v.active {
 			ampParams := p.config.Amp
+			if sampleExpressionEnabled {
+				if v.attackMS != 0 {
+					ampParams.Attack = v.attackMS
+				}
+				if v.releaseMS != 0 {
+					ampParams.Release = v.releaseMS
+				}
+			}
 			if v.choked {
 				ampParams.Release = 2
 			}

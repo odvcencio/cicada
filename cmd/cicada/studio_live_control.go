@@ -144,9 +144,9 @@ func (s *studio) liveControl(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		if message.Type == "note-expression" {
+		if message.Type == "note-expression" || message.Type == "note-vibrato" {
 			identity, id, err := audioNoteKey(message)
-			if err != nil || id == 0 {
+			if err != nil || id == 0 && message.Type == "note-expression" {
 				studioJSON(w, 422, map[string]any{"error": "expression needs a valid note identity"})
 				return
 			}

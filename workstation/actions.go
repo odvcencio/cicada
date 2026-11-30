@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -73,6 +74,29 @@ func (s *studioApp) mutation(path string, payload func(map[string]string) (any, 
 		}
 		// Explicit redirect gives native and enhanced forms the same refreshed
 		// projection. Never put full score text into a cookie-backed flash.
+		if path == "/api/takes" && ctx.FormData["action"] == "record" && ctx.FormData["timeline"] == "on" {
+			choice := vocalRecordingChoice{Track: ctx.FormData["track"], Section: ctx.FormData["recordSection"], Passes: ctx.FormData["passes"]}
+			session.Current(ctx.Request).Set("vocal-recording-range", choice)
+			if choice.Section != "" {
+				session.Current(ctx.Request).Delete("vocal-range")
+				session.Current(ctx.Request).Delete("vocal-audition")
+			}
+		}
+		if path == "/api/takes" && ctx.FormData["action"] == "record" && ctx.FormData["recordSection"] != "" {
+			track, section := ctx.FormData["track"], ctx.FormData["recordSection"]
+			target := "/?panel=session&vocalTrack=" + url.QueryEscape(track) + "&recordSection=" + url.QueryEscape(section)
+			if from, ok := shellOrigin(ctx.Request); ok {
+				query := from.Query()
+				query.Set("vocalTrack", track)
+				query.Set("recordSection", section)
+				query.Set("dock", "takes")
+				query.Set("region", "detail")
+				target = "/studio?" + query.Encode()
+			}
+			ctx.FormData = nil
+			ctx.Redirect(target)
+			return nil
+		}
 		if path == "/api/takes" && ctx.FormData["timeline"] == "on" && ctx.FormData["takeId"] != "" {
 			// Keep an auditioned phrase selected when the refreshed projection
 			// arrives, so Hear in song -> Use this range uses the same interval.
@@ -237,8 +261,8 @@ func (s *studioApp) actions() map[string]action.Handler {
 		"placement-selection": s.editPlacementSelection,
 		"timeline-time":       s.editTimelineTime,
 		"add-effect":          s.addEffect,
-		"midi-learn":      s.learnPortableMIDI,
-		"midi-bind":       s.bindPortableMIDI,
+		"midi-learn":          s.learnPortableMIDI,
+		"midi-bind":           s.bindPortableMIDI,
 		"preset-save": s.mutation("/api/library/save", func(f map[string]string) (any, error) {
 			if f["source_revision"] == "" {
 				return nil, fmt.Errorf("refresh Studio before saving a preset")
@@ -253,6 +277,11 @@ func (s *studioApp) actions() map[string]action.Handler {
 		"transcription-apply":   s.applyTranscription,
 		"transcription-discard": s.discardTranscription,
 		"sample-pack":           s.downloadSamplePack,
+		"sample-pack-use":       s.useSamplePack,
+		"soundpack-load":        s.loadSavedSoundpack,
+		"sample-pack-import":    s.importSamplePack,
+		"sample-pack-acoustic":  s.prepareAcousticPack,
+		"place-audio":           s.placeAudioAction,
 		"instrument-capture": s.mutation("/api/instrument-capture", func(f map[string]string) (any, error) {
 			return map[string]any{"revision": f["revision"], "action": f["action"], "newName": f["newName"]}, nil
 		}),
@@ -554,6 +583,9 @@ func (s *studioApp) actions() map[string]action.Handler {
 			p["takeId"] = f["takeId"]
 			if f["timeline"] == "on" {
 				settings := map[string]any{"start": f["recordStart"], "end": f["recordEnd"]}
+				if f["recordSection"] != "" {
+					settings = map[string]any{"section": f["recordSection"]}
+				}
 				if f["elasticPresent"] == "on" {
 					settings["elastic"] = f["elastic"] == "on"
 				}

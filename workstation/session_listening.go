@@ -1,7 +1,10 @@
 package main
 
 import (
+	"net/url"
+
 	"m31labs.dev/cicada/project"
+
 	"m31labs.dev/cicada/workstation/ui"
 	"m31labs.dev/gosx"
 )
@@ -34,7 +37,9 @@ func (s *studioApp) sessionListening(v workspace, csrf, selected string, end int
 			}
 		}
 		if len(names) > 0 {
-			section = s.listeningForm(v, csrf, selected, hidden("action", "loopSection"), field("Section", selectInput("section", chosen, names, "Section")), submit("", "", "Loop section"))
+			record := gosx.El("a", gosx.Attrs(gosx.Attr("href", "/studio?tab=arrange&dock=takes&region=detail&recordSection="+url.QueryEscape(chosen)),
+				gosx.Attr("class", "section-record-link"), gosx.BoolAttr("data-reveal-vocals"), gosx.BoolAttr("data-record-section"), gosx.Attr("data-gosx-native", "true")), gosx.Text("Record section"))
+			section = s.listeningForm(v, csrf, selected, hidden("action", "loopSection"), field("Section", selectInput("section", chosen, names, "Section")), submit("", "", "Loop section"), record)
 		}
 	}
 	exact := s.listeningForm(v, csrf, selected, hidden("action", "loop"), field("Loop start", textInput("start", placementLiteral(v.Project.MeterMap(), start, true))), field("Loop end", textInput("end", placementLiteral(v.Project.MeterMap(), finish, true))), submit("", "", "Loop range"))

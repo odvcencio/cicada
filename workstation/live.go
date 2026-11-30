@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"strings"
 
 	"m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/kernel/voice/keyboard"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/cicada/workstation/control"
@@ -24,6 +26,23 @@ import (
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/session"
 )
+
+const liveOctaveScriptPath = "/live-octave.js"
+
+//go:embed assets/live-octave.js
+var liveOctaveScript []byte
+
+func serveLiveOctaveScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	_, _ = w.Write(liveOctaveScript)
+}
+
+func articulationSelect(attrs gosx.AttrList, value string) gosx.Node {
+	return gosx.El("select", append(attrs, gosx.Attr("aria-label", "Articulation")),
+		gosx.El("option", gosx.Attrs(gosx.Attr("value", "sustain"), gosx.Attr("selected", value == "" || value == "sustain")), gosx.Text("Sustain")),
+		gosx.El("option", gosx.Attrs(gosx.Attr("value", "legato"), gosx.Attr("selected", value == "legato")), gosx.Text("Legato")),
+		gosx.El("option", gosx.Attrs(gosx.Attr("value", "staccato"), gosx.Attr("selected", value == "staccato")), gosx.Text("Staccato")))
+}
 
 func (s *studioApp) liveAction(ctx *action.Context) error {
 	if err := actionValues(ctx); err != nil {
@@ -72,7 +91,7 @@ func (s *studioApp) liveAction(ctx *action.Context) error {
 func liveMessage(f map[string]string) (map[string]any, error) {
 	p := map[string]any{"type": f["type"], "track": f["track"], "address": f["address"]}
 	switch f["type"] {
-	case "note", "note-expression", "note-group", "group-expression":
+	case "note", "note-expression", "note-group", "group-expression", "note-vibrato":
 		if f["type"] == "note-group" || f["type"] == "group-expression" {
 			id, err := strconv.ParseUint(f["groupId"], 10, 64)
 			if err != nil || id == 0 {
@@ -80,7 +99,7 @@ func liveMessage(f map[string]string) (map[string]any, error) {
 			}
 			p["groupId"] = strconv.FormatUint(id, 10)
 		}
-		if f["type"] != "group-expression" && (f["noteId"] != "" || f["type"] != "note") {
+		if f["type"] != "group-expression" && (f["noteId"] != "" || f["type"] == "note-expression" || f["type"] == "note-group") {
 			id, e := integer(f, "noteId")
 			if e != nil || id < 1 || id > 65534 {
 				return nil, action.Validation("note identity must be 1 to 65534", nil, nil)
@@ -88,6 +107,20 @@ func liveMessage(f map[string]string) (map[string]any, error) {
 			p["noteId"] = id
 		}
 		if f["type"] == "note-group" {
+			break
+		}
+		if f["type"] == "note-vibrato" {
+			depth, depthErr := finiteNumber(f, "depth")
+			rate, rateErr := finiteNumber(f, "rate")
+			note, noteErr := integer(f, "note")
+			if depthErr != nil || rateErr != nil || depth < 0 || depth > 9600 || rate < 0 || rate > 100 ||
+				f["noteId"] == "" && (noteErr != nil || note < 0 || note > 127) {
+				return nil, action.Validation("vibrato needs a note identity or pitch, depth in cents, and rate in Hz", nil, nil)
+			}
+			p["depth"], p["rate"] = depth, rate
+			if f["noteId"] == "" {
+				p["note"] = note
+			}
 			break
 		}
 		if f["type"] == "note-expression" || f["type"] == "group-expression" {
@@ -115,6 +148,12 @@ func liveMessage(f map[string]string) (map[string]any, error) {
 			return nil, action.Validation("note state must be true or false", nil, nil)
 		}
 		p["on"] = on
+		if style := f["articulation"]; style != "" {
+			if _, ok := expression.ParseArticulation(style); !ok {
+				return nil, action.Validation("choose sustain, legato, or staccato", nil, nil)
+			}
+			p["articulation"] = style
+		}
 	case "param":
 		if f["value"] == "off" {
 			p["value"] = nil
@@ -307,20 +346,25 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 		libraryPatterns[pattern.ID] = true
 	}
 	expressionTracks := map[string]bool{}
+	packTracks := map[string]bool{}
 	for _, t := range v.Project.Tracks {
 		canRecord := false
 		authored := false
 		for _, voice := range v.Project.Instruments {
 			authored = authored || voice.ID == t.Kind
 		}
-		sampler := false
+		sampler, pack := false, false
 		for _, voice := range v.Project.Samplers {
 			sampler = sampler || voice.Name == t.Kind && voice.Pack == ""
+			pack = pack || voice.Name == t.Kind && voice.Pack != ""
 		}
-		if authored || sampler || t.Kind == "acid" || t.Kind == "piano" || keyboard.ID(t.Kind) != 0 {
+		if authored || sampler || pack || t.Kind == "acid" || t.Kind == "piano" || keyboard.ID(t.Kind) != 0 {
 			canRecord = true
 			pitched = append(pitched, t.ID)
 			expressionTracks[t.ID] = authored || sampler || t.Kind == "acid"
+			if pack {
+				packTracks[t.ID] = true
+			}
 		}
 		if t.Kind == "drums" {
 			canRecord = true
@@ -369,7 +413,14 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 		}
 	}
 	var keys []gosx.Node
+	var octaveSelect gosx.Node = gosx.Fragment()
 	if len(pitched) > 0 {
+		ctx.Runtime().ManagedScript(liveOctaveScriptPath, server.ManagedScriptOptions{Role: server.ManagedScriptRoleLifecycle}, gosx.BoolAttr("defer"))
+		var octaves []gosx.Node
+		for octave := -1; octave <= 8; octave++ {
+			octaves = append(octaves, gosx.El("option", gosx.Attrs(gosx.Attr("value", octave), gosx.Attr("selected", octave == 3)), gosx.Text(fmt.Sprintf("C%d–C%d", octave, octave+1))))
+		}
+		octaveSelect = field("Keyboard octave", gosx.El("select", gosx.Attrs(gosx.BoolAttr("data-live-octave"), gosx.BoolAttr("data-studio-view-control")), gosx.Fragment(octaves...)))
 		for i, key := range []string{"a", "w", "s", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k"} {
 			pitch := 48 + i
 			name := noteName(pitch)
@@ -377,7 +428,7 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 			if strings.Contains(name, "♯") {
 				class = "sharp"
 			}
-			keys = append(keys, gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("disabled"), gosx.Attr("class", class), gosx.Attr("data-live-note", pitch), gosx.Attr("aria-label", fmt.Sprintf("%s, note %d, keyboard %s", name, pitch, key))), gosx.El("span", gosx.Text(name)), gosx.El("small", gosx.Text(key))))
+			keys = append(keys, gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("disabled"), gosx.Attr("class", class), gosx.Attr("data-live-key", key), gosx.Attr("data-live-note", pitch), gosx.Attr("aria-label", fmt.Sprintf("%s, note %d, keyboard %s", name, pitch, key))), gosx.El("span", gosx.Text(name)), gosx.El("small", gosx.Text(key))))
 		}
 	}
 	var pads []gosx.Node
@@ -425,7 +476,17 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 	if place != nil {
 		overdubLabel, finishLabel = "Record another pass", "Finish pass"
 	}
-	controls := gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions live-targets")), group("Keys", pitched, "data-live-acid", "data-live-pattern", "Keys play: pitched track", "Keys play into: pitched pattern"), group("Pads", drums, "data-live-drums", "data-live-drumpattern", "Pads play: drum track", "Pads play into: drum pattern"), button("overdub", overdubLabel), button("record", "Record notes"), button("finish", finishLabel), button("panic", "Release notes"), button("midi", "Enable MIDI"))
+	var packControls gosx.Node = gosx.Fragment()
+	if len(packTracks) != 0 {
+		track := pitched[0]
+		if place != nil {
+			track = place.Track
+		}
+		packControls = gosx.El("div", gosx.Attrs(gosx.BoolAttr("data-live-pack-expression"), gosx.Attr("hidden", !packTracks[track])),
+			field("Articulation", articulationSelect(gosx.Attrs(gosx.BoolAttr("data-live-articulation"), gosx.BoolAttr("data-studio-view-control")), "")),
+			field("Vibrato depth · cents", gosx.El("input", gosx.Attrs(gosx.Attr("type", "range"), gosx.Attr("min", 0), gosx.Attr("max", 60), gosx.Attr("value", 0), gosx.BoolAttr("data-live-vibrato"), gosx.BoolAttr("data-studio-view-control")))))
+	}
+	controls := gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions live-targets")), group("Keys", pitched, "data-live-acid", "data-live-pattern", "Keys play: pitched track", "Keys play into: pitched pattern"), group("Pads", drums, "data-live-drums", "data-live-drumpattern", "Pads play: drum track", "Pads play into: drum pattern"), octaveSelect, packControls, button("overdub", overdubLabel), button("record", "Record notes"), button("finish", finishLabel), button("panic", "Release notes"), button("midi", "Enable MIDI"))
 	var quantize []gosx.Node
 	for _, q := range []struct{ value, label string }{{"-1", "Score default"}, {"1", "Next beat"}, {"2", "Next bar"}, {"5", "1 bar"}, {"6", "2 bars"}, {"8", "4 bars"}} {
 		quantize = append(quantize, gosx.El("option", gosx.Attrs(gosx.Attr("value", q.value), gosx.Attr("selected", q.value == "-1")), gosx.Text(q.label)))
@@ -468,6 +529,9 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 		previewKey = ""
 	}
 	propsFields := map[string]any{"csrf": csrf, "revision": v.Revision, "bpm": float64(v.Project.TempoMilli) / 1000, "trackPatterns": trackPatterns, "libraryPatterns": libraryPatterns, "expressionTracks": expressionTracks, "nativeMIDI": runtime.GOOS == "darwin", "preview": previewKey, "persistentNotes": s.notes != nil, "portableMIDI": v.Project.MIDI, "drumTracks": drumTracks}
+	if len(packTracks) > 0 {
+		propsFields["packTracks"] = packTracks
+	}
 	if place != nil {
 		propsFields["overdubTrack"], propsFields["overdubPlacement"] = place.Track, place.ID
 		propsFields["armOverdub"] = consumeClipArm(ctx.Request) && !hasReview
@@ -489,7 +553,7 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 	if place != nil {
 		midiMessage = gosx.El("span", gosx.Attrs(gosx.BoolAttr("data-live-midi-message"), gosx.Attr("role", "status"), gosx.Attr("class", "muted")))
 	}
-	content := gosx.Fragment(macros, header, controls, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(reason)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "live-keyboard")), gosx.Fragment(keys...)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "live-drums")), gosx.Fragment(pads...)), midiSetup, gosx.El("p", gosx.Attrs(gosx.Attr("data-live-status", ""), gosx.Attr("role", "status")), gosx.Text("Live input requires a browser with WebAssembly enabled. Launch forms remain available.")), midiMessage, gosx.El("ul", gosx.Attrs(gosx.Attr("data-live-mappings", ""))))
+	content := gosx.Fragment(macros, header, controls, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(reason)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "live-keyboard")), gosx.Fragment(keys...)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "live-drums")), gosx.Fragment(pads...)), midiSetup, gosx.El("p", gosx.Attrs(gosx.Attr("data-live-status", ""), gosx.Attr("role", "status")), gosx.Text("Live input requires a browser with WebAssembly enabled.")), midiMessage, gosx.El("ul", gosx.Attrs(gosx.Attr("data-live-mappings", ""))))
 	surface := meterEngine(ctx, engine.Config{Name: "CicadaLive", Kind: engine.KindSurface, MountID: "cicada-live", Runtime: engine.RuntimeGoWASM, Props: props, Capabilities: []engine.Capability{engine.CapFetch, engine.CapKeyboard, engine.CapPointer, engine.CapStorage}, RequiredCapabilities: []engine.Capability{engine.CapWASM, engine.CapFetch}}, content)
 	if place != nil {
 		meter := v.Project.MeterMap()
@@ -498,7 +562,8 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 		return gosx.El("div", gosx.Attrs(gosx.BoolAttr("data-clip-pass"), gosx.Attr("data-pass-review", hasReview)),
 			ui.Panel(ui.PanelProps{ID: "live", Title: "Record over clip", Description: caption}, surface, preview, exit))
 	}
-	return ui.Panel(ui.PanelProps{ID: "live", Title: "Live performance", Description: "Keyboard and MIDI play the piano, modeled keyboards, authored instruments, acid, and drums. Retain a take, then keep played timing or snap starts to a step pattern."}, s.liveLaunch(v, csrf, ctx.Request.URL.Path == "/studio"), surface,
+	return ui.Panel(ui.PanelProps{ID: "live", Title: "Live performance", Description: "Play with typing keys, a MIDI controller, or the on-screen keyboard."},
+		s.liveLaunch(v, csrf, ctx.Request.URL.Path == "/studio"), surface,
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.BoolAttr("data-live-destination-hint")), gosx.Text("Choose a pattern on this track or an unused compatible pattern from the library. Keeping a take replaces that pattern; unused patterns stay in the library until you arrange or assign them.")),
 		s.patternCreationForTracks(ctx, v, csrf, "", recordingTracks, true, ""), preview, s.noteRecovery(v, csrf, workspaceOwner(ctx.Request), previewKey, ctx.Request.URL.Query().Get("noteHistory") == "on"))
 }

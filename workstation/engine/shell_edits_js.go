@@ -22,6 +22,10 @@ import (
 
 const shellIdleRefresh = 250 * time.Millisecond
 
+func usesShownPlacement(path string) bool {
+	return path == "/__actions/split-placement" || path == "/__actions/placement-selection" || path == "/__actions/timeline-time"
+}
+
 // shellUI is the bound shell's edit queue; shellSay shows a message in its
 // status line, so a keyboard command that does nothing can say why.
 var shellUI *workspaceUI
@@ -156,17 +160,19 @@ func bindShellEdits(ctx context.Context, root js.Value, props workspaceProps) fu
 	}
 }
 
-// shellCaptures reports whether the queue owns a submission: a piano-roll
-// cell, a track rename, Undo or Redo, inside an update region without a submitter that
-// redirects it.
+// shellCaptures reports whether the queue can apply a form in place. A strip
+// or velocity edit should keep the current view, selection and scroll position.
 func shellCaptures(form, submitter js.Value) bool {
 	if !workspacePresent(domCall(form, "closest", "[data-update-region]")) || !strings.EqualFold(workspaceAttr(form, "method"), "post") ||
 		workspacePresent(submitter) && (workspaceAttr(submitter, "formaction") != "" || workspaceAttr(submitter, "formmethod") != "") {
 		return false
 	}
-	if path := workspaceActionPath(workspaceAttr(form, "action")); path == "/__actions/track-rename" || path == "/__actions/revert" || path == "/__actions/split-placement" || path == "/__actions/preset-save" {
+	switch workspaceActionPath(workspaceAttr(form, "action")) {
+	case "/__actions/track-rename", "/__actions/revert", "/__actions/split-placement", "/__actions/placement-selection", "/__actions/timeline-time", "/__actions/preset-save", "/__actions/soundpack-load":
 		return true
-	} else if path == "/__actions/notes" {
+	case "/__actions/mixer":
+		return workspacePresent(domCall(form, "closest", "#view-panel-mixer .strip"))
+	case "/__actions/notes":
 		return workspaceFieldValue(form, "op") == "velocity" || workspacePresent(domCall(form, "closest", "[data-roll-edit]"))
 	}
 	if id := workspaceAttr(form, "id"); id == "undo-form" || id == "redo-form" {
@@ -482,7 +488,15 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 	}
 	if location, safe := workspaceURL(projection.Location); safe && job.method == methodPost {
 		// The response names the selection; the address keeps its fragment.
-		js.Global().Get("history").Call("replaceState", js.Global().Get("history").Get("state"), "", location.RequestURI()+js.Global().Get("location").Get("hash").String())
+		current := shellCurrentURL()
+		if job.layoutGeneration != workspaceAttr(u.root, "data-layout-generation") {
+			target := js.Global().Get("URL").New(location.RequestURI(), current.Get("href"))
+			copyShellContext(target, current)
+			target.Set("hash", current.Get("hash"))
+			syncShellLocation(u.root, target)
+		} else {
+			js.Global().Get("history").Call("replaceState", js.Global().Get("history").Get("state"), "", location.RequestURI()+current.Get("hash").String())
+		}
 	}
 	syncShellLocation(u.root, shellCurrentURL())
 	workspaceUpdated.run()

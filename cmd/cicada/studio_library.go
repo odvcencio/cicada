@@ -466,6 +466,11 @@ func studioSavedPresetDeclaration(scorePath string, source []byte, track, name s
 		fmt.Fprintf(&out, "\npreset %s {\n  instrument = %s\n", name, target)
 		descriptors := notation.PresetDescriptors(score, targetKind)
 		for _, p := range t.Params {
+			// A named send is a route to a return in this song. A preset
+			// parameter cannot encode its destination or pre/post tap.
+			if p.Name == "send" && p.Target != "" {
+				continue
+			}
 			values[p.Name] = p.Value
 		}
 		seen := map[string]bool{}

@@ -11,6 +11,7 @@ import (
 	webhost "m31labs.dev/cicada/host/web"
 	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/analysis"
+	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/project"
 	"math"
 	"net/http"
@@ -68,20 +69,23 @@ func (s *studio) liveProject() (*project.Project, []byte, error) {
 }
 
 type audioClientMessage struct {
-	Type       string          `json:"type"`
-	Address    string          `json:"address"`
-	Track      string          `json:"track"`
-	Value      json.RawMessage `json:"value"`
-	Note       *int            `json:"note,omitempty"`
-	Velocity   *int            `json:"velocity,omitempty"`
-	On         *bool           `json:"on,omitempty"`
-	NoteID     any             `json:"noteId,omitempty"`
-	GroupID    string          `json:"groupId,omitempty"`
-	Channel    *int            `json:"channel,omitempty"`
-	PitchCents *float32        `json:"pitchCents,omitempty"`
-	Pressure   *float32        `json:"pressure,omitempty"`
-	Timbre     *float32        `json:"timbre,omitempty"`
-	owner      string
+	Type         string          `json:"type"`
+	Address      string          `json:"address"`
+	Track        string          `json:"track"`
+	Value        json.RawMessage `json:"value"`
+	Note         *int            `json:"note,omitempty"`
+	Velocity     *int            `json:"velocity,omitempty"`
+	On           *bool           `json:"on,omitempty"`
+	NoteID       any             `json:"noteId,omitempty"`
+	GroupID      string          `json:"groupId,omitempty"`
+	Channel      *int            `json:"channel,omitempty"`
+	PitchCents   *float32        `json:"pitchCents,omitempty"`
+	Pressure     *float32        `json:"pressure,omitempty"`
+	Timbre       *float32        `json:"timbre,omitempty"`
+	Articulation string          `json:"articulation,omitempty"`
+	Depth        *float32        `json:"depth,omitempty"`
+	Rate         *float32        `json:"rate,omitempty"`
+	owner        string
 }
 
 type audioErrorMessage struct {
@@ -238,11 +242,11 @@ func audioErrorResponse(message audioClientMessage, err error) audioErrorMessage
 	if address == "" && (message.Type == "mute" || message.Type == "solo") {
 		address = message.Track + "." + message.Type
 	}
-	if address == "" && (message.Type == "note" || message.Type == "note-expression") {
+	if address == "" && (message.Type == "note" || message.Type == "note-expression" || message.Type == "note-vibrato") {
 		address = message.Track
 	}
 	code := "CICADA-PARAM"
-	if message.Type == "note" || message.Type == "note-expression" {
+	if message.Type == "note" || message.Type == "note-expression" || message.Type == "note-vibrato" {
 		code = "CICADA-NOTE"
 	}
 	return audioErrorMessage{Type: "error", Code: code, Message: err.Error(), Address: address}
@@ -342,7 +346,7 @@ func (s *studio) applyAudioMessage(message audioClientMessage) error {
 		s.transport.resetLoudness()
 		return nil
 	}
-	if message.Type == "note" || message.Type == "note-expression" {
+	if message.Type == "note" || message.Type == "note-expression" || message.Type == "note-vibrato" {
 		owner, noteID, err := audioNoteIdentity(message.NoteID)
 		if err != nil {
 			return err
@@ -352,6 +356,22 @@ func (s *studio) applyAudioMessage(message audioClientMessage) error {
 		}
 		if message.Channel != nil && (*message.Channel < 0 || *message.Channel > 15) {
 			return fmt.Errorf("MIDI channel must be from 0 to 15")
+		}
+		if message.Type == "note-vibrato" {
+			if message.Depth == nil || message.Rate == nil || noteID == 0 && (message.Note == nil || *message.Note < 0 || *message.Note > 127) {
+				return fmt.Errorf("vibrato needs a note identity or pitch, depth, and rate")
+			}
+			s.transport.mu.Lock()
+			stream := s.transport.stream
+			s.transport.mu.Unlock()
+			if stream == nil {
+				return fmt.Errorf("audio transport is not running")
+			}
+			note := -1
+			if message.Note != nil {
+				note = *message.Note
+			}
+			return stream.NoteVibratoOwner(message.Track, note, noteID, owner, *message.Depth, *message.Rate)
 		}
 		if message.Type == "note-expression" {
 			if noteID == 0 || message.PitchCents == nil || message.Pressure == nil || message.Timbre == nil {
@@ -371,6 +391,10 @@ func (s *studio) applyAudioMessage(message audioClientMessage) error {
 		if err := validateAudioNote(message); err != nil {
 			return err
 		}
+		articulation, ok := expression.ParseArticulation(message.Articulation)
+		if !ok {
+			return fmt.Errorf("choose sustain, legato, or staccato")
+		}
 		s.transport.mu.Lock()
 		stream := s.transport.stream
 		s.transport.mu.Unlock()
@@ -378,7 +402,11 @@ func (s *studio) applyAudioMessage(message audioClientMessage) error {
 			return fmt.Errorf("audio transport is not running")
 		}
 		if owner != "" {
-			return stream.NoteOwnerID(message.Track, *message.Note, *message.Velocity, *message.On, owner, noteID)
+			return stream.NoteOwnerArticulated(message.Track, *message.Note, *message.Velocity, *message.On, owner, noteID, articulation)
+		}
+		if articulation != expression.Sustain {
+			owner := fmt.Sprintf("legacy:%s:%d", message.Track, *message.Note)
+			return stream.NoteOwnerArticulated(message.Track, *message.Note, *message.Velocity, *message.On, owner, 0, articulation)
 		}
 		return stream.NoteWithID(message.Track, *message.Note, *message.Velocity, *message.On, noteID)
 	}

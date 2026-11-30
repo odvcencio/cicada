@@ -81,14 +81,15 @@ func init() {
 // TakeNote is one recorded note. Ticks count from the start of the take, 960
 // per beat.
 type TakeNote struct {
-	Tick        int64            `json:"tick" unit:"ticks"`          // the note's start
-	EndTick     int64            `json:"endtick" unit:"ticks"`       // the note's end
-	Note        int              `json:"note"`                       // MIDI pitch 0–127
-	Velocity    int              `json:"velocity" cicada:"required"` // MIDI velocity 1–127
-	NoteID      uint16           `json:"noteid,omitempty"`
-	Channel     uint8            `json:"channel,omitempty"`
-	Group       uint16           `json:"group,omitempty"`
-	Expressions []TakeExpression `json:"expressions,omitempty"`
+	Tick         int64            `json:"tick" unit:"ticks"`          // the note's start
+	EndTick      int64            `json:"endtick" unit:"ticks"`       // the note's end
+	Note         int              `json:"note"`                       // MIDI pitch 0–127
+	Velocity     int              `json:"velocity" cicada:"required"` // MIDI velocity 1–127
+	NoteID       uint16           `json:"noteid,omitempty"`
+	Channel      uint8            `json:"channel,omitempty"`
+	Group        uint16           `json:"group,omitempty"`
+	Articulation string           `json:"articulation,omitempty"`
+	Expressions  []TakeExpression `json:"expressions,omitempty"`
 }
 
 // TakeExpression is one controller sample of a recorded note or shared lane.
@@ -121,6 +122,11 @@ type recordedStep struct {
 }
 
 func recordedTakeSource(ctx *Context, trackID, patternID string, take []TakeNote) ([]byte, error) {
+	for _, note := range take {
+		if note.Articulation != "" && note.Articulation != "sustain" {
+			return nil, fmt.Errorf("articulated notes need Keep played timing")
+		}
+	}
 	if trackID == "" || patternID == "" || len(take) == 0 {
 		return nil, fmt.Errorf("track, pattern, and at least one recorded note are required")
 	}

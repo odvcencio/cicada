@@ -250,6 +250,7 @@ func Cicada() *grammargen.Grammar {
 		str("length"), str("="), field("length", sym("tick_count")),
 		str("velocity"), str("="), field("velocity", sym("integer")),
 		optional(seq(str("group"), str("="), field("group", sym("identifier")))),
+		optional(seq(str("articulation"), str("="), field("articulation", sym("identifier")))),
 		optional(choice(str(";"), seq(str("{"), sym("performed_expression"), repeat(sym("performed_expression")), str("}")))),
 	))
 	g.Define("performed_expression", seq(

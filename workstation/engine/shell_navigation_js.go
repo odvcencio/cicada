@@ -113,7 +113,7 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 	for name, choices := range map[string][]string{"view": {"arrange", "session", "mixer", "create"}, "dock": {"clip", "device", "automation", "takes"}, "layout.libraryTab": {"sounds", "samples", "takes"}} {
 		release, err := host.SubscribeSignal("$"+name, func(raw json.RawMessage) {
 			var value string
-			if json.Unmarshal(raw, &value) != nil || !root.Get("isConnected").Bool() {
+			if json.Unmarshal(raw, &value) != nil || !root.Get("isConnected").Bool() || domHas(root, "data-layout-recalling") {
 				return
 			}
 			for _, choice := range choices {
@@ -161,6 +161,7 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 		restorePendingShellChoice(host, root)
 		if pendingScenePatternURL != "" && root.Get("isConnected").Bool() && shellCurrentURL().Get("href").String() == pendingScenePatternURL {
 			_ = host.SetSignal("$dock", "clip")
+			_ = host.SetSignal("$layout.detailOpen", true)
 			root.Call("setAttribute", "data-phone-region", "detail")
 		}
 		pendingScenePatternURL = ""
@@ -281,11 +282,16 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 		// before following the catalog-selected amp curve link.
 		if workspacePresent(target.Call("closest", "[data-amp-automation-link]")) {
 			_ = host.SetSignal("$dock", "automation")
+			_ = host.SetSignal("$layout.detailOpen", true)
 			return nil
+		}
+		if workspacePresent(target.Call("closest", "[data-arrange-pattern-open], [data-placement-open], [data-code-show-clip]")) {
+			_ = host.SetSignal("$layout.detailOpen", true)
 		}
 		// A Mixer strip's name opens that channel in Device.
 		if choice := target.Call("closest", "[data-mixer-select]"); workspacePresent(choice) {
 			_ = host.SetSignal("$dock", "device")
+			_ = host.SetSignal("$layout.detailOpen", true)
 			if js.Global().Get("innerWidth").Float() < 800 {
 				root.Call("setAttribute", "data-phone-region", "detail")
 				url := shellCurrentURL()
@@ -306,12 +312,16 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 		// tab switch and mistake that fragment for a different page. Reveal
 		// these mounted workspaces directly, as the Record command does, so
 		// moving within Arrange never disposes engines or unsaved drafts.
-		jump := target.Call("closest", ".arrange-workspace-nav a[href]")
+		jump := target.Call("closest", "a[data-reveal-vocals], .arrange-workspace-nav a[href]")
 		if workspacePresent(jump) {
 			href := workspaceAttr(jump, "href")
 			if workspacePresent(domCall(jump, "closest", "[data-reveal-vocals]")) {
 				event.Call("preventDefault")
-				go revealVocalWorkspace(context.Background(), host, root, event.Get("detail").Int() == 0)
+				section := ""
+				if domHas(jump, "data-record-section") {
+					section = workspaceFieldValue(jump.Call("closest", "form"), "section")
+				}
+				go revealVocalWorkspace(context.Background(), host, root, event.Get("detail").Int() == 0, section)
 			} else if href == "#arrangement" {
 				pane := root.Call("querySelector", href)
 				if workspacePresent(pane) {
@@ -337,6 +347,9 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 				}
 				if region == "code" {
 					_ = host.SetSignal("$layout.codeOpen", true)
+				}
+				if region == "detail" {
+					_ = host.SetSignal("$layout.detailOpen", true)
 				}
 				root.Call("setAttribute", "data-phone-region", region)
 				url := shellCurrentURL()
@@ -400,7 +413,7 @@ func rememberRevealActivation(event js.Value) {
 	}
 	url := js.Global().Get("URL").New(link.Get("href"), js.Global().Get("location").Get("href"))
 	panel := url.Get("searchParams").Call("get", "reveal")
-	if panel.IsNull() || (panel.String() != "sampler" && panel.String() != "takes") {
+	if panel.IsNull() || (panel.String() != "sampler" && panel.String() != "takes" && panel.String() != "sounds") {
 		js.Global().Set("__cicadaRevealActivation", js.Undefined())
 		return
 	}
@@ -419,15 +432,15 @@ func revealShellBrowserDestination(host enginewasm.Context, root js.Value) {
 	}
 	url := shellCurrentURL()
 	panel := url.Get("searchParams").Call("get", "reveal")
-	if panel.IsNull() || (panel.String() != "sampler" && panel.String() != "takes") {
+	if panel.IsNull() || (panel.String() != "sampler" && panel.String() != "takes" && panel.String() != "sounds") {
 		js.Global().Set("__cicadaRevealActivation", js.Undefined())
 		return
 	}
 	activation := js.Global().Get("__cicadaRevealActivation")
 	js.Global().Set("__cicadaRevealActivation", js.Undefined())
 	_ = host.SetSignal("$layout.browserOpen", true)
-	libraryTab := "takes"
-	if panel.String() == "sampler" {
+	libraryTab := panel.String()
+	if libraryTab == "sampler" {
 		libraryTab = "samples"
 	}
 	_ = host.SetSignal("$layout.libraryTab", libraryTab)
@@ -487,6 +500,14 @@ func syncShellLocation(root, url js.Value) {
 		// A scene clip opens its pattern in the Clip dock, whichever dock or
 		// phone region is showing now.
 		if link.Call("hasAttribute", "data-scene-pattern-open").Bool() {
+			target.Get("searchParams").Call("set", "dock", "clip")
+			target.Get("searchParams").Call("set", "region", "detail")
+		}
+		if link.Call("hasAttribute", "data-clip-show-code").Bool() {
+			target.Get("searchParams").Call("set", "dock", "clip")
+			target.Get("searchParams").Call("set", "region", "code")
+		}
+		if link.Call("hasAttribute", "data-code-show-clip").Bool() {
 			target.Get("searchParams").Call("set", "dock", "clip")
 			target.Get("searchParams").Call("set", "region", "detail")
 		}

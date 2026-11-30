@@ -41,11 +41,27 @@ func (l *vocalLoopCapture) snapshot() any {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	section := ""
+	if loop := l.template.Timeline.Loop; loop != nil {
+		section = loop.Marker
+	}
 	return struct {
 		Passes  int      `json:"passes"`
 		Pass    int      `json:"pass"`
 		TakeIDs []string `json:"takeIds"`
-	}{l.passes, l.index + 1, append([]string(nil), l.ids...)}
+		Section string   `json:"section,omitempty"`
+	}{l.passes, l.index + 1, append([]string(nil), l.ids...), section}
+}
+
+func (l *vocalLoopCapture) beginNext() (string, error) {
+	timeline := l.template.Timeline
+	if timeline.Loop != nil {
+		next, pass := *timeline, *timeline.Loop
+		pass.Pass = l.index + 2
+		next.Loop = &pass
+		timeline = &next
+	}
+	return l.store.BeginTimeline(l.template.Track, l.template.Scene, l.template.Expected, l.template.Rate, l.template.Channels, timeline)
 }
 
 func (l *vocalLoopCapture) publishCurrent(incomplete bool) error {
@@ -87,7 +103,7 @@ func (l *vocalLoopCapture) write(record capture.RecordedBlock, pcm [][]float32) 
 		// Retain the accepted input, including its declared hole, before stopping
 		// the repetition. It remains auditionable even when timing is unreliable.
 		if l.complete && l.index+1 < l.passes {
-			id, e := l.store.BeginTimeline(l.template.Track, l.template.Scene, l.template.Expected, l.template.Rate, l.template.Channels, l.template.Timeline)
+			id, e := l.beginNext()
 			if e != nil {
 				return e
 			}
@@ -115,7 +131,7 @@ func (l *vocalLoopCapture) write(record capture.RecordedBlock, pcm [][]float32) 
 			if mapped != int64(l.index+1)*l.duration {
 				return fmt.Errorf("loop recording timing changed between passes")
 			}
-			id, err := l.store.BeginTimeline(l.template.Track, l.template.Scene, l.template.Expected, l.template.Rate, l.template.Channels, l.template.Timeline)
+			id, err := l.beginNext()
 			if err != nil {
 				return err
 			}
@@ -179,6 +195,9 @@ func (s *studio) finishVocalLoop(l *vocalLoopCapture, snapshot capture.Snapshot,
 	}
 	if snapshot.Incomplete || drainErr != nil || l.fault != nil {
 		return fmt.Errorf("loop passes retained with input gaps; audition them before choosing a vocal")
+	}
+	if l.template.Timeline.Loop != nil {
+		return nil
 	}
 	id := l.ids[l.index]
 	take, err := l.store.Get(id)

@@ -29,6 +29,7 @@ import (
 )
 
 type studioRecordingSettings struct {
+	Section      string   `json:"section,omitempty"`
 	Elastic      *bool    `json:"elastic,omitempty"`
 	Start        string   `json:"start"`
 	End          string   `json:"end"`
@@ -190,6 +191,16 @@ func recordingTimeline(p *project.Project, settings *studioRecordingSettings) (*
 		if err != nil {
 			return nil, err
 		}
+	}
+	if settings != nil && settings.Section != "" {
+		if settings.Start != "" || settings.End != "" {
+			return nil, fmt.Errorf("choose a named section or an exact punch range")
+		}
+		_, section, err := prepareStudioListening(p, studioListening{Kind: "section", Name: settings.Section, Loop: true})
+		if err != nil {
+			return nil, err
+		}
+		start, end = section.StartTick, section.EndTick
 	}
 	if start < 0 || end <= start || end > studioArrangementEnd(p) {
 		return nil, fmt.Errorf("choose a recording range within the full song")
@@ -395,7 +406,7 @@ func (s *studio) printVocalComp(c vocalComp, rate int, meterMap seq.MeterMap) (p
 	for _, seg := range c.Segments {
 		take, err := s.takes.Get(seg.Take)
 		if err != nil {
-			return result, err
+			return result, fmt.Errorf("vocal comp %s needs take %s: %w", c.Track, seg.Take, err)
 		}
 		if c.Elastic {
 			take, err = s.elasticVocalTake(take, c, meterMap)
@@ -408,13 +419,13 @@ func (s *studio) printVocalComp(c vocalComp, rate int, meterMap seq.MeterMap) (p
 		}
 		a, b := takeCoverage(take)
 		if seg.Start < a || seg.End > b {
-			return result, fmt.Errorf("comp region exceeds retained take")
+			return result, fmt.Errorf("comp region exceeds retained take %s (%s to %s)", seg.Take, listeningPosition(meterMap, a), listeningPosition(meterMap, b))
 		}
 		stream := streams[take.ID]
 		if stream == nil {
 			stream, err = sampleasset.OpenStream(takeRoot(s.path), take.Asset)
 			if err != nil {
-				return result, err
+				return result, fmt.Errorf("vocal comp %s cannot read take %s: %w", c.Track, seg.Take, err)
 			}
 			streams[take.ID] = stream
 		}
@@ -674,9 +685,13 @@ func (s *studio) startAudioTake() error {
 	if studioRevision(source) != take.Expected {
 		return errTakeRevision
 	}
-	p, err := compileStudioSource(s.path, source)
+	p, sources, err := compileStudioSourceSnapshot(s.path, source, nil)
 	if err != nil {
 		return err
+	}
+	section := take.Timeline.Loop
+	if section != nil && sources.ScoreRevision() != section.SourceRevision {
+		return fmt.Errorf("%w: the section changed before recording began. Refresh Arrange and try again", errTakeRevision)
 	}
 	pass := s.automationRecording
 	var initialTargets ampcab.Params
@@ -694,7 +709,17 @@ func (s *studio) startAudioTake() error {
 	}
 	// The armed track's previous comp must not mask the new input.
 	copyProject := *p
-	if p.Arrange != nil {
+	if section != nil {
+		// Keep the named range and tempo map intact even if the recording
+		// track supplies the last or only placement in the arrangement.
+		copyProject.Tracks = slices.Clone(p.Tracks)
+		for i := range copyProject.Tracks {
+			if copyProject.Tracks[i].ID == take.Track {
+				copyProject.Tracks[i].Mixer.Mute = true
+				break
+			}
+		}
+	} else if p.Arrange != nil {
 		arrangement := *p.Arrange
 		arrangement.Placements = nil
 		for _, place := range p.Arrange.Placements {
@@ -726,11 +751,19 @@ func (s *studio) startAudioTake() error {
 		}
 	}()
 	listening := &studioListening{Kind: "range", Name: "Recording", StartTick: take.Timeline.PlaybackStartTick, EndTick: take.Timeline.EndTick, Loop: s.vocalLoop != nil}
+	if section != nil {
+		listening.Kind, listening.Name = "section", section.Marker
+	}
 	r := listening.playbackRange()
 	prepared.Range = &r
 	fingerprint, err := playSourceHashBytes(s.path, source)
 	if err != nil {
 		return err
+	}
+	if section != nil {
+		if err := checkStudioSourceRevision(s.path, section.SourceRevision); err != nil {
+			return fmt.Errorf("%w: %v", errTakeRevision, err)
+		}
 	}
 	s.transport.stop()
 	clock, err := takeClock(take)

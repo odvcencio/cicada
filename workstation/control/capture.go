@@ -11,6 +11,7 @@ type CaptureState struct {
 		Passes  int      `json:"passes"`
 		Pass    int      `json:"pass"`
 		TakeIDs []string `json:"takeIds"`
+		Section string   `json:"section"`
 	} `json:"loopRecording"`
 }
 type CaptureSnapshot struct {

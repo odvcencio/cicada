@@ -29,6 +29,12 @@ strictly after its start and no later than the loop end, and has MIDI pitch
 An authored transpose must keep every pitch in range. Instrument-specific
 admission still applies; modeled keyboards require MIDI 21–108.
 
+On sample-pack tracks with the `SamplerExpressionFlag` in the 32-bit header
+flags, the high bits of pitch and velocity form a two-bit articulation field.
+Pitch carries the low bit and velocity carries the high bit. Values are
+0 for sustain, 1 for legato, and 2 for staccato. Load these images with the
+modular kernel. Ordinary notes have zero in both bits.
+
 Every start and release is scheduled independently at 960 PPQ using the
 integer clock. Releases precede new starts at equal samples, including a loop
 boundary. The engine admits event and message storage before rendering and

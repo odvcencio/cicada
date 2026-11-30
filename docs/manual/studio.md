@@ -32,6 +32,25 @@ panel heading to collapse it into a narrow rail; select the rail to reopen it.
 Below 800 pixels wide, the region bar shows one full-width workspace at a time.
 These view choices preserve your score and unsaved text.
 
+### Save and recall desktop layouts
+
+Open **Layouts** in the desktop toolbar.
+
+- **Arrange** gives the timeline the main workspace with Library at the side.
+- **Piano Roll** opens a large Clip editor below the arrangement.
+- **Mix** gives the Mixer the main workspace and folds the detail dock.
+- **Code** widens the score editor beside the arrangement.
+
+Recall these layouts with **Ctrl+Alt+1** through **Ctrl+Alt+4**. On Mac, use
+**Command+Option+1** through **Command+Option+4**. Use **Detail** or click a
+detail tab to open the folded dock.
+
+Set the panes, tabs, and splitter sizes you want, then give the layout a
+name and choose **Save current layout**. Named layouts are available in
+other songs opened in your Studio profile. Recall a named layout, adjust
+it, and choose **Update** followed by its name to save those changes.
+Recall keeps the current track, clip, playhead, and unsaved Code draft.
+
 **Sampler** adds sixteen stereo pads, waveform chopping, pitch and reverse,
 effects, and performance resampling. A placement's **Sample into pads** link
 opens it as a source; printed performances become regular arrangement audio
@@ -86,6 +105,20 @@ On a narrow window, choose **Center** for the
 ## Transport, Arrange, and Session
 
 In Arrange, choose **Draw** and pick a pattern from its track. A click in a scene cell assigns the pattern wherever that scene plays. A click in an empty placement lane adds one pattern at the snap position, ending earlier if another placement starts. Focus a lane and press Enter to use its first gap. Each draw has one Undo step. **Select** restores ordinary clip selection and dragging.
+
+For a named arrangement, open **Edit time** in Arrange. Choose a named
+**Section** with bar-aligned boundaries, or set **First bar** and **Bars**.
+**Insert bars** makes space before the first bar. **Duplicate bars** repeats
+the range immediately after it. **Delete bars** closes the range. The edit
+applies across all tracks, including tempo, automation and markers, and one
+Undo restores the whole arrangement. A loop on a retained section follows
+its marker as the edit lands.
+
+Clips crossing a cut can become two placements. Audio continuations reference
+the original recording at the new start frame. A cut that would change an
+existing fade, automation ramp or pattern phase can require a different bar
+line. Studio names the boundary in its message when the score cannot express
+the cut.
 
 **Play**, **Pause**, **Stop**, and **Return to start** control native playback.
 The bar, step, backend, and errors update through GoSX live bindings. Valid
@@ -142,6 +175,21 @@ cancels. Edges always trim, including in Copy drag mode. Overlapping pattern
 copies are rejected with the usual form error and no score change. Snap step
 and Copy drag stay in place through saves, Undo, and Arrange/Session switches.
 
+Use **Select clips** above the timeline to work with several placements.
+Click the clips across tracks, or focus their checkboxes and press Space.
+Enter the new position of the earliest clip in **Start at**, then choose
+**Move selected** or **Duplicate selected**. Leaving **Start at** empty
+duplicates just after the selection. With clips selected, **Command-D**
+on Mac or **Control-D** elsewhere duplicates the selection.
+
+All selected clips keep their tracks, lengths, and timing relative to each
+other, including audio clips between grid lines. A selection that includes
+patterns moves in whole sixteenth-note increments. If a pattern would overlap
+another on its track, Studio refuses the whole edit. The copied clips become
+the new selection, and one Undo restores the previous arrangement.
+Copies reuse the original pattern or audio clip. Use **Vary this phrase**
+when a copied pattern needs independent notes.
+
 While dragging or trimming, hold the pointer near either timeline edge to
 scroll through the song. Scrolling starts after a brief pause and gets faster
 closer to the edge; the placement preview follows your held pointer. Move
@@ -156,7 +204,9 @@ at 1× in a phone-width window. Hold Ctrl or Cmd and turn the wheel over the
 timeline to zoom around the pointer. The playhead shows the transport position.
 **Follow song** advances the view near its edge. A manual scroll or zoom at the
 pointer pauses Follow; click it once to resume. Dragging a block or pressing
-**Show selected** turns Follow off. Placements also offer **Snap step** and
+**Show selected** reveals the selected placement at the current zoom.
+**Zoom to clip** centers it at the most detailed zoom level that fits its full
+length. Both controls turn Follow off. Placements also offer **Snap step** and
 **Copy drag**. Each view (the scene arrangement and the placement editor)
 remembers its zoom, Follow and scroll position in the current window. These
 controls leave the score and unsaved Code drafts unchanged.
@@ -188,8 +238,10 @@ placement in song context; repeat the command to stop the loop. These commands
 respect text/editor focus, unsaved work, and active recording. Use Undo to
 restore a duplicated or removed placement.
 
-Choose a **Section** and **Loop section** to repeat from its marker to the next
-marker, or the arrangement end. For scene-based songs, **Loop block** repeats
+Click a section name in the placement ruler, or focus it and press **Enter**,
+to loop from that marker to the next marker or the end of the arrangement.
+The ruler marks the active section and brackets the exact loop range. The
+**Section** picker and **Loop section** reach the same markers at any zoom. For scene-based songs, **Loop block** repeats
 the selected song block. **Loop an exact range** accepts `@bar.beat.step` or
 ticks for both boundaries; the end is exclusive. A loop can start between bars
 and can be shorter than a bar.
@@ -322,6 +374,13 @@ the pattern's timing and preview controls; **New** creates a pattern,
 song placement or scene assignment controls. The grid fills the dock below.
 Select a step to edit its fields below the grid.
 
+**More → Delete pattern** removes a local pattern in one Undo step. If the
+pattern is in use, Studio names the references. Select the placements and
+scene bindings option to remove those placements and set the bindings to
+`off`. Track chains, stingers, and MIDI mappings must be edited first. A
+separate option accepts changes to chance or humanize choices in other
+patterns. Undo restores the definition and its references together.
+
 Use **New** in the Clip tab (or **Create pattern** in the pattern editor) to start a new grid. Choose its
 track, name, and length (1–64 steps). The track supplies the appropriate notes,
 acid, or drum pattern type, including a custom kit's lanes. Choose a scene to
@@ -364,6 +423,24 @@ forward until a later scene changes or stops them. Each assignment has Undo.
 Choose a pattern from the library. The piano roll shows pitched patterns;
 drum patterns show their authored lanes.
 
+Both step patterns and played takes open in **Clip**. **Fit clip** shows the
+whole phrase across the available width. **Zoom in** makes short notes easier
+to grab. **Expand roll** gives the editor most of the window. Close it with
+Escape. On a phone, open the **Edit** region to reach these controls.
+
+Drag a note to move it, or drag the handle at its right edge to change its
+length. Step patterns move by authored steps. Played notes keep their
+original timing offset when moved with **Snap**. Choose **Off** or hold
+Shift while dragging for tick-by-tick movement. In a played pattern, use
+**Draw notes** to add by tapping, or open **Note list and exact values** for
+numeric edits. Arrow keys nudge a focused played note. Shift with Left or
+Right changes its length. One Undo restores the whole gesture.
+
+**Show in Code** reveals the selected note or step in its owning score file.
+A pattern that calls a shared phrase reveals its declaration. In Code,
+place the cursor inside a pattern and select **Show clip at cursor**. Save
+the draft first so the source coordinates match the saved clip.
+
 With browser scripting on, the **Piano-roll tools** start on **Select**. Click
 a cell to inspect its step without changing it, or double-click an empty cell
 to add a note or hit. Choose **Draw (B)** and a click writes or erases a cell.
@@ -374,6 +451,14 @@ up and down arrows transpose it by a semitone; hold **Shift** for an octave.
 Without browser scripting there are no tools: a click on a cell writes or
 clears it. In either mode, choose a step number (starting at **1**) to inspect
 that step without changing it.
+
+The **Velocity** lane sits beneath the pitches. Each bar lines up with a note
+onset. Drag a bar or focus it and use the arrow keys to set its MIDI velocity
+from 1 to 127. Editing the bar selects its step. For an exact value, use
+**Set velocity** in the step inspector. Chord tones at one step share a
+velocity. Held notes extend along their pitch rows. Grid lines mark beats and
+bars at the pattern's step resolution. Drag the top edge of the Detail dock
+upward to see more pitches while keeping the velocity lane in view.
 
 **View register** moves the piano roll to another octave; the editor reports
 notes outside the displayed register.
@@ -465,9 +550,9 @@ It checks the original revision; it cannot overwrite another editor's save.
 ![GoSX Live performance with scene launches, note input, and MIDI learning.](screenshots/studio-live-1440.png)
 
 **Live** plays the track you choose under **Keys play** from the A/W/S/E/D/F/T/G/Y/H/U/J/K
-keys or the onscreen keyboard. That list offers the piano, the modeled
-keyboards, authored instrument tracks, and acid tracks; audio and sampler tracks
-are not offered. The named drum pads play the track you choose under **Pads play** and show their General MIDI
+keys or the onscreen keyboard. That list offers piano, modeled keyboards,
+authored instruments, acid, and pitched samplers. The named drum pads play
+the track you choose under **Pads play** and show their General MIDI
 note numbers. The live input header shows the selected destinations and MIDI state. Press **Play** first; changing tracks, leaving the panel, or losing focus
 releases held notes, and **Release notes** releases them on demand.
 The launch matrix queues scenes or individual slots with the selected timing;
@@ -496,9 +581,34 @@ channel controls from MPE member and master controls. The native input requests
 MIDI 1 protocol conversion from CoreMIDI; it does not claim MIDI 2 expression
 support. Web MIDI also supplies MIDI 1 packets. System-exclusive messages are ignored.
 
-Single-asset sampler tracks support live pitch bend and pressure as well as
-recorded expression; sampler timbre/CC74 and sample-pack expression are not
-available yet. Playback speed saturates at the sampler's supported limits.
+Single-asset sampler tracks support live and recorded pitch bend and pressure.
+Playback speed saturates at the sampler's supported limits. Sample-pack tracks
+support note articulation and per-note vibrato capture with the depth slider
+or an unassigned MIDI mod wheel. [Perform legato, staccato, and vibrato](recording-instruments.md#perform-legato-staccato-and-vibrato)
+
+#### Record over a loop
+
+1. Select a pitched placement in Clip and choose **Record over clip**. Studio
+   starts the backing loop and opens recording controls above the piano roll.
+2. Play when the loop restarts. The next restart ends the pass and releases
+   held notes at the boundary. You can also select **Finish pass** early.
+3. Review the captured notes in Clip, then choose **Keep as new layer**.
+   Studio adds a companion track with the selected
+   track's sound and opens the performed clip. The clip starts at the
+   loop's start so late entries keep their place in the song. Record again
+   to keep another layer. Each kept pass has one Undo entry.
+
+For a loop you set in Arrange, open Session, choose a pitched track and use
+**Record into loop** and **Finish note take**.
+
+For a scene-based song, Studio first checks that converting the arrangement
+to placements preserves the backing audio. If the check fails, the take
+stays available for review. **Record notes** remains available when you
+want to replace a destination pattern.
+
+For microphone or instrument audio, select **Use song loop** in Takes to
+copy the range into Punch in and Punch out. The audio recorder uses its
+usual count-in and pass controls.
 
 #### Record and Arm
 
@@ -679,7 +789,8 @@ a separate shared address; old tails retain their last controls. The saved lane
 uses the same layering during playback and export.
 
 Played timing supports modeled keyboards and piano, authored pitched
-instruments, single-asset samplers, and acid, using each instrument's existing mono or polyphonic voice policy.
+instruments, samplers, sample packs, and acid. Each uses its voice's mono or
+polyphonic policy.
 It supports up to 512 notes and 65,536 gesture samples per pattern, subject
 to playback density limits. Acid keeps pitch and vibrato; authored synths
 also expose pressure and timbre to their graph. Polyphonic authored synths
@@ -689,7 +800,7 @@ Both timing choices write each destination in its owning project file, including
 takes spanning several files. One Undo restores the whole take. Imported library
 sources remain read-only; create a local variation before recording into them.
 Overlapping gates of the same pitch need separate
-tracks. Drum, sample-pack, and unsupported expression performances are refused
+tracks. Drum performances and unsupported expression are refused
 with the retained take intact. Values hold between gesture points. Capture
 coalesces samples at the same musical tick to their final state while the
 private raw take keeps every original sample. For step patterns, expand **Snap to the
@@ -709,13 +820,61 @@ history remains private to the workspace owner.
 
 ## Mixer and instruments
 
+Use **Visual sampler** to record or drop your own WAV sounds and map them to
+keys and velocity layers. Its Code view edits the same map. Save and return to
+Clip to record over it with the new sound. [Visual Sampler](recording-instruments.md#visual-sampler)
+
+**Saved soundpacks** in Sounds searches the Studio owner's local instrument
+library. Filter by tags or favorites, preview a saved version, and load it
+onto a track in the open song.
+[Reuse a sampled instrument](recording-instruments.md#reuse-the-instrument-in-another-song)
+
+In **Sounds → Sample packs**, prepare a recorded acoustic instrument. The
+catalog includes concert flute, French horn, pizzicato upright bass, cello
+section, staccato clarinet, and marimba. Studio shows the playable range,
+articulation, and download size. Use **Choose a sample pack** in Device to
+keep that track selected as the destination. The preview favors a note with
+recorded dynamics near the middle of the range. It plays three velocities
+and holds the last note longer on looped instruments. Previews match peak
+levels across packs. The score uses the pack's saved gain.
+[Recorded acoustic packs](../sampler/packs.md#recorded-acoustic-packs)
+**Use sample pack** installs the pinned sound and applies
+it to an eligible track or creates a new track. The full kit maps the
+standard drum lanes and uses Cicada's clap and cowbell for those two
+unrecorded lanes. Installing a sound is one Undo step.
+If another track shares the old sound, Studio reports any change to that
+track. Check the notice before applying it under **Review playback changes**.
+The octave selector beside the Keys destination in Live and Record over clip
+shifts the typing keys and on-screen keyboard together. Use it to reach the
+flute's upper register or the upright bass's low notes. MIDI keeps the pitches
+sent by your controller.
+
+**Use another catalog** accepts a catalog URL and its SHA-256 pin. Use `grand`
+with the piano catalog, or `full-kit` with the drum catalog to prepare both
+banks together.
+
+**Import an SFZ instrument** in the same panel prepares mapped WAV samples
+from a project-relative SFZ file. Preview the result and apply it through the
+same controls. See the [SFZ support list](../sampler/packs.md#sfz-import).
+
+Choose **Build an instrument** in Sounds to edit a native `instrument` graph.
+Start with a synth patch or paste your own declaration. **Preview sound**
+prepares a velocity ladder with two octaves or a held note with its release.
+Play the preview in that view. **Add to song** writes the graph and its new
+track in one Undo step and opens the track in Device. The graph stays editable
+in Code. Save the track as a preset to reuse the sound in another song.
+For a sound made from your own audio, open **Record an instrument** alongside
+the builder and record hits or import WAVs.
+
 **Mixer** shows one strip for each track, bus and return, with the master
 pinned at the right end while the others scroll. Every strip has the same rows,
 lined up across strips: its name, what it is (a track's instrument, **Bus**,
 **Return** or **Master**), its inserts in order, its sends with their levels,
 **M** and **S**, pan, then the meter beside the fader and its dB value. The
 fader, the pan slider, **M** and **S** save as you use them, one Undo step for
-each gesture. A bus level takes only the values the score supports, so its
+each gesture. Open a channel's dB readout, type an exact level and press
+Enter or **Set**. **0 dB** restores unity gain. Each level change has its own
+Undo step. A bus level takes only the values the score supports, so its
 fader shows the level and does not move; set it in Device.
 
 Above the strips, **Show** limits the view to tracks or to buses and returns,
@@ -904,6 +1063,12 @@ History changes also check the disk revision.
 
 ## Audio, takes, and export
 
+Open **Takes → Place a stereo WAV** to add a project-relative WAV to the
+timeline. Choose an audio track name and the start position. Studio pins
+the file by SHA-256 and sets the clip length using the song's tempo changes.
+Use this for a [frozen CLAP instrument](exporting.md#freeze-a-clap-instrument)
+or other rendered stems alongside their editable parts.
+
 **Audio** names the selected microphone and playback output and explains missing
 or disconnected devices. **Refresh devices** checks the current list without
 changing your routing; a disconnected saved choice stays selected until you
@@ -997,6 +1162,19 @@ count-in or pre-roll. Every pass becomes a retained take lane. Stop saves the
 current partial pass, and clean completion chooses the last usable pass while
 keeping the earlier passes available for comping.
 
+For a named section in **Arrange**, choose it in the **Section** picker and
+click **Record section**. This opens the Takes dock on that range. **Loop
+section** lets you hear the backing first. Choose an audio track and the
+number of **Passes**, then click **Record take**. Each pass gets a labeled
+lane at the section's song position. The recorder uses one count-in and
+**Finish take** keeps any recorded part of the current pass.
+
+Named-section capture keeps the saved comp available for playback. Drag a
+phrase in a take lane, use **Hear selection** or **Loop selection** to compare
+it in the mix, then click **Use selection** to commit that phrase. One Undo
+restores that choice and its playback audio. Repeating the section adds lanes
+to the same track.
+
 A clean completed pass replaces only its covered range in the vocal. Each take
 remains under **Choose the best phrases**, in a waveform lane aligned to the
 song's bars. Drag across a waveform to select a phrase. Drag either edge to trim
@@ -1050,6 +1228,20 @@ Escape or a canceled touch gesture restores the range before a drag. **Exact
 positions** retains the numerical range controls. Zoom, snap and unsaved
 selection and uncommitted gain survive auditions and panel changes within the
 browser tab. Undo/Redo restore the chosen phrase's saved level.
+
+Open **Edit comp in Code** under the chosen phrases and open the entry score.
+Edit the `segments` array on its `// cicada-vocal-comp` line. Copy the
+selected lane's **Take ID for Code** from **Exact positions**. Each phrase
+specifies its take and a start and exclusive end in song ticks, at 960 ticks
+per quarter note. Optional `gainDB`, `offsetMS`, `fadeMS` and
+`crossfadeMS` match the phrase controls. Keep phrases in song order and
+within their takes' recorded ranges.
+
+**Save file** validates the choices and rebuilds the pinned comp audio. Keep
+the generated asset, clip and placement around the recipe. Undo restores the
+previous recipe and audio together, including when the arrangement lives in
+another source file. If a take is missing or a range overlaps, Studio keeps
+the draft and reports the error. The saved comp remains playable.
 
 Waveforms use bounded peak summaries of the same mono signal as the comp,
 excluding count-in and pre-roll and keeping punch takes at their song position.
@@ -1143,7 +1335,7 @@ playing from a later block reconstructs an inherited clip's elapsed position.
 Clips play once at their source rate; they are not stretched to fit scene bars.
 Sampler patterns use the declared root pitch, voice budget, and oneshot or loop
 mode; note gates release their voices. Supported playback ratios are 0.125–8.
-**Live** does not offer sampler tracks; see [Live performance](#live-performance).
+Sampler and sample-pack tracks are available in [Live](#live-performance).
 
 Assets are verified before playback, confined to the project directory, and
 shared immutably between regions. Native playback streams long clip assets;
@@ -1174,6 +1366,12 @@ The same controls fit [phone screens](screenshots/studio-producer-vocal-timing-3
 
 ### Library
 
+In the Studio shell, open **Library → Sounds → Browse project libraries**.
+Search by name or path, filter by kind, then choose an item and type or select
+its target track. **Insert on track** returns to the same song selection. If a
+voice changes how the track plays, review the specific changes before choosing
+**Accept changes and insert**. Undo restores the track and its library pins.
+
 The Library panel lists public instruments, kits, FX chains and presets from
 standard, project and user libraries. Filter by kind or search by name and
 library path. Select a track, or enter a new track name, then choose **Insert**.
@@ -1198,10 +1396,25 @@ transport or switching audio mode stops it. Stop playback and recording before
 previewing. Browser previews use the same kernel and AudioWorklet processor as
 score playback.
 
-To save a selected track's stored values, enter a preset name and choose
-**Save as preset**. Studio resolves any existing preset and writes the current
-non-default registry values into a new declaration in the score. Source edits
+To save a track's sound, select its Mixer strip, open **Device → Sound**, and
+expand **Save … as a preset**. Enter the preset name and choose **Save preset**.
+Studio resolves any existing preset and writes the current instrument settings
+and non-default mix values into a new declaration in the score. Set up sends,
+buses and inserts on the destination track. Source edits
 and preset saves support History undo and redo. Pins remain available for redo.
+
+### Import MIDI
+
+Open **Library → Sounds → Import MIDI file** and choose a fixed-tempo 4/4 MIDI
+file. **Exact onsets** is the default. Choose a grid division to allow timing
+changes. **Preview import** shows the generated score and counts moved onsets,
+rounded durations, changed velocities, cross-bar retriggers, and merged drum hits.
+Melodic parts use piano, and channel 10 plays the built-in drums.
+
+**Download .cicada** saves a separate editable score. **Replace open score**
+applies the preview to the entry file in one Undo step. A change to the entry
+or its project sources requires a fresh preview. The command-line equivalent
+and format limits are in [MIDI interchange](exporting.md).
 
 ### Export
 

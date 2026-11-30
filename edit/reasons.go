@@ -6,6 +6,7 @@ package edit
 // list, derived from the handlers' code.
 func init() {
 	declareReasons("addeffect", "convolution_needs_asset", "declared_in_other_file", "edition_upgrade_needed", "effect_is_return", "effect_needs_insert", "effect_route", "effect_single_instance", "insert_anchor_ambiguous", "insert_chain_full", "insert_position_conflict", "invalid_name", "invalid_value", "music_insert_taken", "name_taken", "settings_invalid", "sidechain_unavailable", "unknown_asset", "unknown_effect_kind", "unknown_insert_anchor", "unknown_insert_target", "unknown_setting", "unknown_sidechain_track", "value_out_of_range")
+	declareReasons("addinstrument", "instrument_without_preset", "invalid_name", "name_taken", "reseeds_random_choices", "result_invalid", "score_invalid", "track_limit", "unknown_preset", "voice_and_preset", "voice_invalid")
 	declareReasons("addscene", "invalid_name", "name_taken", "result_invalid", "score_invalid")
 	declareReasons("addtrack", "instrument_without_preset", "invalid_name", "name_taken", "reseeds_random_choices", "result_invalid", "score_invalid", "track_limit", "unknown_preset", "voice_and_preset", "voice_invalid")
 	declareReasons("deletepattern", "last_pattern", "pattern_in_use", "reseeds_random_choices", "result_invalid", "score_invalid", "unknown_pattern")
@@ -15,6 +16,7 @@ func init() {
 	declareReasons("editnotes", "gesture-cut", "invalid-note", "no-lanes", "note-changed", "outside-loop", "overlap", "pitch-range", "too-short")
 	declareReasons("edittimelinetime", "automation_boundary", "clip_boundary", "empty_arrangement", "invalid_action", "invalid_value", "requires_named_arrangement", "time_range", "value_out_of_range")
 	declareReasons("insertlibraryitem", "revision_required", "voice_change_invalid", "voice_changes_sound", "voice_input_unmodeled", "voice_params_unsupported")
+	declareReasons("installsamplepack", "instrument_without_preset", "invalid_name", "name_taken", "reseeds_random_choices", "result_invalid", "revision_required", "score_invalid", "soundpack_pin_changed", "track_limit", "unknown_preset", "unknown_track", "voice_and_preset", "voice_change_invalid", "voice_changes_sound", "voice_input_unmodeled", "voice_invalid", "voice_params_unsupported", "voice_unchanged")
 	declareReasons("placevocalcomp", "invalid_value", "value_out_of_range")
 	declareReasons("recordoverdub", "invalid_name", "name_taken", "score_invalid")
 	declareReasons("removeautomationpoint", "invalid_value", "value_out_of_range")
@@ -26,4 +28,5 @@ func init() {
 	declareReasons("setprojectsettings", "invalid_meter")
 	declareReasons("setscenesetting", "invalid_value", "value_out_of_range")
 	declareReasons("settrackvoice", "revision_required", "score_invalid", "unknown_track", "voice_change_invalid", "voice_changes_sound", "voice_input_unmodeled", "voice_invalid", "voice_params_unsupported", "voice_unchanged")
+	declareReasons("updatesoundpack", "result_invalid", "revision_required", "score_invalid", "soundpack_pin_changed", "unknown_track")
 }

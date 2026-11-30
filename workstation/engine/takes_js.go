@@ -11,6 +11,22 @@ import (
 	"m31labs.dev/gosx/signal"
 )
 
+func setTakeSection(form js.Value, section string) bool {
+	picker := workspaceField(form, "recordSection")
+	if !workspacePresent(picker) || picker.Get("disabled").Bool() {
+		return false
+	}
+	picker.Set("value", section)
+	if picker.Get("value").String() != section {
+		picker.Set("value", "")
+		return false
+	}
+	if section != "" && workspaceFieldValue(form, "passes") == "1" {
+		workspaceField(form, "passes").Set("value", "3")
+	}
+	return true
+}
+
 func mountTakes(host enginewasm.Context) (enginewasm.Handle, error) {
 	var props struct {
 		HasAudioTracks bool   `json:"hasAudioTracks"`
@@ -39,12 +55,26 @@ func mountTakes(host enginewasm.Context) (enginewasm.Handle, error) {
 		if target.Get("closest").Type() != js.TypeFunction {
 			return nil
 		}
-		button := target.Call("closest", "[data-capture-full-song]")
+		button := target.Call("closest", "[data-capture-full-song],[data-capture-loop]")
 		if !workspacePresent(button) || button.Get("disabled").Bool() {
 			return nil
 		}
+		start, end := "@1.1.1", workspaceAttr(button, "data-capture-full-song")
 		form := button.Call("closest", "form")
-		for name, value := range map[string]string{"recordStart": "@1.1.1", "recordEnd": workspaceAttr(button, "data-capture-full-song")} {
+		if domHas(button, "data-capture-loop") {
+			update := nativePlayback.Get()
+			loop := update.State.Range
+			if !update.Ready || loop == nil || !loop.Loop || loop.Kind == "pattern" || loop.Mode == "solo" {
+				status.Set("Start a loop in the song to use it for this take.")
+				return nil
+			}
+			if loop.Kind == "section" && setTakeSection(form, loop.Name) {
+				return nil
+			}
+			start, end = fmt.Sprintf("%dticks", loop.Start), fmt.Sprintf("%dticks", loop.End)
+		}
+		setTakeSection(form, "")
+		for name, value := range map[string]string{"recordStart": start, "recordEnd": end} {
 			input := form.Call("querySelector", "[name="+name+"]")
 			input.Set("value", value)
 			input.Call("dispatchEvent", js.Global().Get("Event").New("input", map[string]any{"bubbles": true}))
@@ -64,6 +94,7 @@ func mountTakes(host enginewasm.Context) (enginewasm.Handle, error) {
 		audio.Call("addEventListener", "error", audioError)
 	}
 	releaseCapture := capturePublisher.acquire()
+	releasePlayback := playbackPublisher.acquire()
 	lastActive := props.Active
 	releaseUnsaved := func() {}
 	if js.Global().Get("location").Get("pathname").String() == "/studio" {
@@ -133,9 +164,15 @@ func mountTakes(host enginewasm.Context) (enginewasm.Handle, error) {
 			}
 			if state.Capture != nil && state.Capture.Completed {
 				text = "Saving take and updating your vocal…"
+				if state.Loop != nil && state.Loop.Section != "" {
+					text = "Saving the section takes…"
+				}
 			}
 			if state.Loop != nil && active {
 				text = fmt.Sprintf("Pass %d of %d · %s", state.Loop.Pass, state.Loop.Passes, text)
+				if state.Loop.Section != "" {
+					text = state.Loop.Section + " · " + text
+				}
 			}
 			if state.Capture != nil && state.Capture.Incomplete {
 				text += " · incomplete input; the durable take will be retained"
@@ -144,6 +181,9 @@ func mountTakes(host enginewasm.Context) (enginewasm.Handle, error) {
 				text += " · " + state.Capture.Error
 			}
 			if button := root.Call("querySelector", "[data-capture-full-song]"); workspacePresent(button) {
+				button.Set("disabled", active)
+			}
+			if button := root.Call("querySelector", "[data-capture-loop]"); workspacePresent(button) {
 				button.Set("disabled", active)
 			}
 			renderInputMeter(root, update)
@@ -169,6 +209,7 @@ func mountTakes(host enginewasm.Context) (enginewasm.Handle, error) {
 		releaseUpdated()
 		releaseUnsaved()
 		releaseCapture()
+		releasePlayback()
 		captureWatch.Dispose()
 		watch.Dispose()
 		root.Call("removeEventListener", "click", fullSong)

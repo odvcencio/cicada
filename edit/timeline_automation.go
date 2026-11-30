@@ -3,7 +3,6 @@ package edit
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/taproot/walk"
 	"m31labs.dev/cicada/internal/paramdefs"
+	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/notation"
 )
 
@@ -181,7 +181,7 @@ func timelineAutomationDefault(path string, plan *Plan, first string) (string, e
 		if value == 0 {
 			return "off", nil
 		}
-		value = 20 * math.Log10(value)
+		value = 20 * detmath.Log10(value)
 		if value < paramdefs.SendMinDB || value > paramdefs.SendMaxDB {
 			return "", missing
 		}
