@@ -212,7 +212,6 @@ func (u *liveUI) readNativeMIDI(ctx context.Context, generation uint64) (message
 		}
 		switch event.Type {
 		case "devices":
-			rememberLiveMIDI(true)
 			u.midiReady = true
 			u.syncMIDIState()
 			for _, id := range event.Removed {
