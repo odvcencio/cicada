@@ -11,6 +11,7 @@ import (
 	"syscall/js"
 	"time"
 
+	"m31labs.dev/cicada/workstation/control"
 	enginewasm "m31labs.dev/gosx/engine/wasm"
 )
 
@@ -56,13 +57,19 @@ func mountShell(host enginewasm.Context) (enginewasm.Handle, error) {
 	releasePlacementCommands := watchPlacementCommands(host, root)
 	releaseExportBusy := watchExportBusy(root)
 	var busy atomic.Bool
+	var lastSnap string
 	command := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		if len(args) == 0 || ctx.Err() != nil {
 			return nil
 		}
 		id := workspaceString(args[0].Get("detail"), "id")
 		switch id {
-		case "transport.toggle", "transport.home", "transport.record", "transport.loop", "edit.undo", "edit.redo", "edit.save", "edit.duplicate", "edit.delete":
+		case "zoom.selection", "zoom.back", "grid.narrower", "grid.wider", "grid.triplet", "grid.snap":
+			if message := runLocalArrangeCommand(root, id, &lastSnap); message != "" {
+				shellSay(message)
+			}
+			return nil
+		case "transport.toggle", "transport.home", "transport.record", "transport.loop", "edit.undo", "edit.redo", "edit.save", "edit.duplicate", "edit.split", "edit.delete":
 		default:
 			if !strings.HasPrefix(id, "live.scene.") {
 				return nil
@@ -74,7 +81,7 @@ func mountShell(host enginewasm.Context) (enginewasm.Handle, error) {
 		}
 		go func() {
 			defer busy.Store(false)
-			if id == "transport.loop" || id == "edit.duplicate" || id == "edit.delete" {
+			if id == "transport.loop" || id == "edit.duplicate" || id == "edit.split" || id == "edit.delete" {
 				if message := submitPlacementCommand(ctx, root, id); message != "" {
 					shellSay(message)
 				}
@@ -172,4 +179,60 @@ func mountShell(host enginewasm.Context) (enginewasm.Handle, error) {
 
 func readNativeProjection(ctx context.Context, path string, target any) bool {
 	return readNativeJSON(ctx, path, 2*time.Second, 64<<10, target) == nil
+}
+
+func runLocalArrangeCommand(root js.Value, id string, lastSnap *string) string {
+	switch id {
+	case "zoom.selection":
+		button := root.Call("querySelector", "[data-placement-view=zoom-clip]")
+		if !workspacePresent(button) {
+			return "Select a placement to zoom to selection."
+		}
+		if button.Get("disabled").Bool() {
+			return "Select a placement first."
+		}
+		button.Call("click")
+		return ""
+	case "zoom.back":
+		button := root.Call("querySelector", "[data-placement-view=fit]")
+		if !workspacePresent(button) {
+			return "Fit view control is unavailable."
+		}
+		button.Call("click")
+		return ""
+	case "grid.narrower", "grid.wider", "grid.triplet", "grid.snap":
+		snapSelect := root.Call("querySelector", "[name=placementSnap]")
+		if !workspacePresent(snapSelect) {
+			return "Grid snap control is unavailable."
+		}
+		enabled := snapSelectOptions(snapSelect)
+		current := snapSelect.Get("value").String()
+		var next string
+		switch id {
+		case "grid.narrower":
+			next = control.StepSnap(current, enabled, 1)
+		case "grid.wider":
+			next = control.StepSnap(current, enabled, -1)
+		case "grid.triplet":
+			next = control.ToggleTripletSnap(current, enabled)
+		case "grid.snap":
+			next, *lastSnap = control.ToggleSnapEnabled(current, *lastSnap, enabled)
+		}
+		if next != "" && next != current {
+			snapSelect.Set("value", next)
+			snapSelect.Call("dispatchEvent", js.Global().Get("Event").New("change", map[string]any{"bubbles": true}))
+		}
+		return ""
+	}
+	return ""
+}
+
+func snapSelectOptions(selectEl js.Value) []string {
+	options := selectEl.Get("options")
+	length := options.Get("length").Int()
+	values := make([]string, 0, length)
+	for i := 0; i < length; i++ {
+		values = append(values, options.Index(i).Get("value").String())
+	}
+	return values
 }

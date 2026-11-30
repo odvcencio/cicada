@@ -179,14 +179,66 @@ func TestShellRegistersEveryCommandInTheTable(t *testing.T) {
 			t.Errorf("command %s keys=%v, want %s", id, got[id].Keys, keys)
 		}
 	}
-	for _, id := range []string{"transport.resume", "edit.split", "zoom.selection", "grid.snap", "arrange.consolidate", "arrange.group", "notes.quantize.elsewhere"} {
+	for _, id := range []string{
+		"transport.resume",
+		"edit.rename",
+		"edit.split.elsewhere",
+		"zoom.selection.elsewhere",
+		"zoom.back.elsewhere",
+		"grid.narrower.elsewhere",
+		"grid.wider.elsewhere",
+		"grid.triplet.elsewhere",
+		"grid.snap.elsewhere",
+		"arrange.consolidate",
+		"arrange.group",
+		"notes.quantize.elsewhere",
+	} {
 		if !got[id].Reserved {
 			t.Errorf("command %s must stay reserved", id)
 		}
 	}
-	for _, id := range []string{"edit.save", "edit.undo", "edit.redo", "edit.duplicate", "edit.delete", "transport.loop", "notes.quantize"} {
+	for _, id := range []string{
+		"edit.save",
+		"edit.undo",
+		"edit.redo",
+		"edit.duplicate",
+		"edit.split",
+		"edit.delete",
+		"zoom.selection",
+		"zoom.back",
+		"grid.narrower",
+		"grid.wider",
+		"grid.triplet",
+		"grid.snap",
+		"transport.loop",
+		"notes.quantize",
+	} {
 		if got[id].Reserved {
-			t.Errorf("command %s must submit its working form", id)
+			t.Errorf("command %s must run live instead of staying reserved", id)
+		}
+	}
+	for id := range shellToggleMirrors {
+		spec, ok := got[id]
+		if !ok {
+			t.Errorf("toggle mirror %s is missing from shellCommands", id)
+			continue
+		}
+		if strings.HasSuffix(id, ".elsewhere") && !spec.Reserved {
+			t.Errorf("elsewhere mirror %s must be reserved", id)
+		}
+	}
+	for _, id := range []string{
+		"edit.split.elsewhere",
+		"zoom.selection.elsewhere",
+		"zoom.back.elsewhere",
+		"grid.narrower.elsewhere",
+		"grid.wider.elsewhere",
+		"grid.triplet.elsewhere",
+		"grid.snap.elsewhere",
+		"notes.quantize.elsewhere",
+	} {
+		if !shellToggleMirrors[id] {
+			t.Errorf("elsewhere mirror %s must be listed in shellToggleMirrors", id)
 		}
 	}
 	// Mod+U quantizes the Clip tab's pattern; elsewhere its reserved mirror
