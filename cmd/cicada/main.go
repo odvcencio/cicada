@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"m31labs.dev/cicada/instrument"
@@ -1607,7 +1608,13 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 	exportName := flags.String("export", "", "named export settings block")
 	tracks := flags.String("tracks", "", "stems only: write only these tracks' stems and master.wav")
 	jobsText := flags.String("jobs", "", "render lanes: auto or a count; absent renders serially")
+	var macros macroFlagValue
+	flags.Var(&macros, "macro", "override a live macro value as name=value (0 to 1, repeatable)")
+	state := flags.String("state", "", "hold a named live state's scene steady")
 	if err := flags.Parse(args); err != nil || *output == "" || len(flags.Args()) != 0 || (*bits != 16 && *bits != 24 && *bits != 32) || (wantBits != 32 && *tracks != "") {
+		if macros.rangeErr != nil {
+			return "", render.Options{}, nil, macros.rangeErr
+		}
 		return "", render.Options{}, nil, errUsage
 	}
 	// An empty or repeated name is a malformed list, a usage error; an
@@ -1670,7 +1677,39 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 			}
 		})
 	}
-	return *output, render.Options{SampleRate: *rate, Bits: *bits, Bars: *bars, From: fromBar, TailSec: duration.Seconds(), Dither: dither, Normalize: *normalize, Block: *block, SamplerBaseline: *samplerBaseline, MaxResidentPCM: residentPCM, Jobs: jobs, StemTracks: splitTrackList(*tracks)}, target, nil
+	return *output, render.Options{SampleRate: *rate, Bits: *bits, Bars: *bars, From: fromBar, TailSec: duration.Seconds(), Dither: dither, Normalize: *normalize, Block: *block, SamplerBaseline: *samplerBaseline, MaxResidentPCM: residentPCM, Jobs: jobs, StemTracks: splitTrackList(*tracks), Macros: macros.values, State: *state}, target, nil
+}
+
+type macroFlagValue struct {
+	values   map[string]float64
+	rangeErr *flagRangeError
+}
+
+func (m *macroFlagValue) String() string { return "" }
+
+func (m *macroFlagValue) Set(arg string) error {
+	name, raw, ok := strings.Cut(arg, "=")
+	name, raw = strings.TrimSpace(name), strings.TrimSpace(raw)
+	if !ok || name == "" || raw == "" {
+		return fmt.Errorf("--macro requires name=value")
+	}
+	val, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
+		return fmt.Errorf("--macro %s: invalid number %q", name, raw)
+	}
+	if val < 0 || val > 1 {
+		bound, limit := "maximum", "1"
+		if val < 0 {
+			bound, limit = "minimum", "0"
+		}
+		m.rangeErr = &flagRangeError{flag: "--macro", value: raw, bound: bound, limit: limit, takes: "0 to 1"}
+		return m.rangeErr
+	}
+	if m.values == nil {
+		m.values = map[string]float64{}
+	}
+	m.values[name] = val
+	return nil
 }
 
 func verifyWAVCommand(args []string) {

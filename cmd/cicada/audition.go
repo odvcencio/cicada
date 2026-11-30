@@ -14,7 +14,7 @@ import (
 	"m31labs.dev/cicada/render"
 )
 
-const auditionUsage = "usage: cicada audition <score.cicada> [-o <dir>] [--from <bar>] [--bars <n>] [--tracks <a,b>] [--peaks <n>] [--detail] [--no-bands] [--image-width <px>] [--json] [--max-resident-pcm <size>] [--jobs auto|<n>]"
+const auditionUsage = "usage: cicada audition <score.cicada> [-o <dir>] [--from <bar>] [--bars <n>] [--tracks <a,b>] [--macro <name=value>] [--state <name>] [--peaks <n>] [--detail] [--no-bands] [--image-width <px>] [--json] [--max-resident-pcm <size>] [--jobs auto|<n>]"
 
 // auditionErrorDocument is what audition --json prints when it fails.
 type auditionErrorDocument struct {
@@ -89,6 +89,9 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 	detail := flags.Bool("detail", false, "add the per-bar and per-beat matrices to the JSON")
 	noBands := flags.Bool("no-bands", false, "skip band ownership, about an eighth of the CPU time")
 	jobsText := flags.String("jobs", "", "render lanes: auto or a count; absent renders serially")
+	var macros macroFlagValue
+	flags.Var(&macros, "macro", "override a live macro value as name=value (0 to 1, repeatable)")
+	state := flags.String("state", "", "hold a named live state's scene steady")
 	// Accept the score before or after the flags.
 	var path string
 	rest := args
@@ -96,6 +99,9 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 		path, rest = rest[0], rest[1:]
 	}
 	if err := flags.Parse(rest); err != nil {
+		if macros.rangeErr != nil {
+			return &codedError{"usage", macros.rangeErr}
+		}
 		return &codedError{"usage", fmt.Errorf("%s", auditionUsage)}
 	}
 	if path == "" && len(flags.Args()) == 1 {
@@ -142,7 +148,7 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 	if failed {
 		return &codedError{"invalid_score", fmt.Errorf("%s has errors", path)}
 	}
-	analysis, err := scoreaudition.Analyze(inspection.score, scoreaudition.Options{From: fromBar, Bars: *bars, AssetDir: inspection.root(path), MaxResidentPCM: residentPCM, Jobs: jobs, Tracks: splitTrackList(*tracks), Peaks: peakCount, NoBands: *noBands})
+	analysis, err := scoreaudition.Analyze(inspection.score, scoreaudition.Options{From: fromBar, Bars: *bars, AssetDir: inspection.root(path), MaxResidentPCM: residentPCM, Jobs: jobs, Tracks: splitTrackList(*tracks), Peaks: peakCount, NoBands: *noBands, Macros: macros.values, State: *state})
 	if err != nil {
 		var unknown *render.UnknownTrackError
 		if errors.As(err, &unknown) {
@@ -151,6 +157,10 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 		var list *render.TrackListError
 		if errors.As(err, &list) {
 			return &codedError{"usage", err}
+		}
+		var liveErr *render.LiveOptionError
+		if errors.As(err, &liveErr) {
+			return &codedError{liveErr.Code, err}
 		}
 		return err
 	}

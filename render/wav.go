@@ -97,6 +97,11 @@ type Options struct {
 	// in its peak remainder using the bus stems. Without it, Stems refuses
 	// such a score.
 	TrackStemsOnly bool
+	// Macros overrides named live-block macros (normalized 0..1) for the whole
+	// render, settled from frame 0.
+	Macros map[string]float64
+	// State holds a named live-block state's scene steady for the render.
+	State string
 }
 
 type Report struct {
@@ -566,6 +571,8 @@ func scheduledEngineReason(score *notation.Score, opts Options) string {
 		return "sampler expression rows"
 	case extraReverbReturns(score):
 		return "more than one reverb return"
+	case len(opts.Macros) > 0 || opts.State != "":
+		return "live macro or state"
 	}
 	return ""
 }

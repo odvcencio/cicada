@@ -65,6 +65,13 @@ options to `verify-wav`.
 mixer or 256 tempo changes. The score remains valid; render shorter ranges
 with `--from` and `--bars`.
 
+Scores with a `live` block also accept repeatable `--macro <name>=<value>`
+(normalized `0` to `1`) and `--state <name>` on `render`, `stems`, and
+`audition`. Macro layer gates and parameter mappings start settled at frame 0
+without ramping in, and `--state` holds the named state's scene steady across
+the song's bar length. When neither flag is given, offline renders stay
+unchanged.
+
 The render summary reports duration, pre-limiter peak, limiter activity, and
 output clipping. `verify-wav` checks sample rate, bit depth, duration, peak,
 DC offset, finite float data, and full-scale integer samples.

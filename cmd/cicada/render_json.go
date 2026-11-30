@@ -172,7 +172,8 @@ type renderRemedyJSON struct {
 // keeps the lists equal.
 var renderErrorCodes = []string{
 	"usage", "flag_out_of_range", "unreadable_score", "invalid_score", "export_settings", "output_exists", "output_not_writable",
-	"sampler_memory", "unknown_track", "render_failed", "true_peak_and_dc_unmet", "loudness_unmeasurable",
+	"sampler_memory", "unknown_track", "no_live_block", "unknown_macro", "unknown_state", "macro_out_of_range", "state_requires_scenes",
+	"render_failed", "true_peak_and_dc_unmet", "loudness_unmeasurable",
 	"true_peak_over_ceiling", "limiter_reduction_over_maximum", "loudness_shortfall_at_limiter_maximum",
 	"loudness_shortfall_at_input_gain_cap", "loudness_shortfall_at_true_peak_ceiling", "loudness_shortfall_at_gain_maximum",
 	"loudness_target_missed_at_pass_limit", "loudness_target_missed",
@@ -384,6 +385,10 @@ func renderErrorFor(err error, path string, inspection scoreInspection) *renderE
 	var unknown *render.UnknownTrackError
 	if errors.As(err, &unknown) {
 		return &renderErrorJSON{Code: "unknown_track", Message: err.Error(), ValidTracks: unknown.Valid}
+	}
+	var liveErr *render.LiveOptionError
+	if errors.As(err, &liveErr) {
+		return &renderErrorJSON{Code: liveErr.Code, Message: liveErr.Message}
 	}
 	var list *render.TrackListError
 	if errors.As(err, &list) {
