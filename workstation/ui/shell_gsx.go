@@ -256,13 +256,15 @@ type CenterProps struct {
 	ArrangeHref  string
 	SessionHref  string
 	MixerHref    string
+	CreateHref   string
 	ArrangeShown bool
 	SessionShown bool
 	MixerShown   bool
+	CreateShown  bool
 }
 
 func Center(props CenterProps, children ...gosx.Node) gosx.Node {
-	return gosx.El("main", gosx.Attrs(gosx.Attr("id", "studio-center"), gosx.Attr("class", "gsx-dock__center shell-region"), gosx.Attr("data-studio-region", props.View)), gosx.El("div", gosx.Attrs(gosx.Attr("id", "view-tabs"), gosx.BoolAttr("data-gosx-tabs"), gosx.Attr("data-gosx-tabs-signal", "$view"), gosx.Attr("class", "shell-tabs")), gosx.El("nav", gosx.Attrs(gosx.Attr("class", "gsx-tabs__list"), gosx.Attr("role", "tablist"), gosx.Attr("aria-orientation", "horizontal"), gosx.Attr("aria-label", "Views")), Tab(TabProps{ID: "view-tab-arrange", Value: "arrange", Href: props.ArrangeHref, Panel: "view-panel-arrange", Selected: props.ArrangeShown}, gosx.Text("Arrange")), Tab(TabProps{ID: "view-tab-session", Value: "session", Href: props.SessionHref, Panel: "view-panel-session", Selected: props.SessionShown}, gosx.Text("Session")), Tab(TabProps{ID: "view-tab-mixer", Value: "mixer", Href: props.MixerHref, Panel: "view-panel-mixer", Selected: props.MixerShown}, gosx.Text("Mixer"))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "shell-scroll")), gosx.Expr(children))))
+	return gosx.El("main", gosx.Attrs(gosx.Attr("id", "studio-center"), gosx.Attr("class", "gsx-dock__center shell-region"), gosx.Attr("data-studio-region", props.View)), gosx.El("div", gosx.Attrs(gosx.Attr("id", "view-tabs"), gosx.BoolAttr("data-gosx-tabs"), gosx.Attr("data-gosx-tabs-signal", "$view"), gosx.Attr("class", "shell-tabs")), gosx.El("nav", gosx.Attrs(gosx.Attr("class", "gsx-tabs__list"), gosx.Attr("role", "tablist"), gosx.Attr("aria-orientation", "horizontal"), gosx.Attr("aria-label", "Views")), Tab(TabProps{ID: "view-tab-arrange", Value: "arrange", Href: props.ArrangeHref, Panel: "view-panel-arrange", Selected: props.ArrangeShown}, gosx.Text("Arrange")), Tab(TabProps{ID: "view-tab-session", Value: "session", Href: props.SessionHref, Panel: "view-panel-session", Selected: props.SessionShown}, gosx.Text("Session")), Tab(TabProps{ID: "view-tab-mixer", Value: "mixer", Href: props.MixerHref, Panel: "view-panel-mixer", Selected: props.MixerShown}, gosx.Text("Mixer")), Tab(TabProps{ID: "view-tab-create", Value: "create", Href: props.CreateHref, Panel: "view-panel-create", Selected: props.CreateShown}, gosx.Text("Create"))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "shell-scroll")), gosx.Expr(children))))
 }
 
 type DetailDockProps struct {

@@ -174,7 +174,7 @@ func driveMCPServer(t *testing.T, bin string) {
 		t.Fatalf("server/discover: %v", discover)
 	}
 	tools := c.modern("tools/list", nil)["result"].(map[string]any)["tools"].([]any)
-	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true}
+	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true, "studio_status": true, "studio_propose": true}
 	var names []string
 	for _, tool := range tools {
 		tool := tool.(map[string]any)
@@ -185,7 +185,7 @@ func driveMCPServer(t *testing.T, bin string) {
 			t.Fatalf("tool %v lacks a schema or expected readOnlyHint (%v)", name, ann["readOnlyHint"])
 		}
 	}
-	if mustJSONString(names) != `["song","check","intents","explain","library","params","new_song","apply","undo","redo","render","audition"]` {
+	if mustJSONString(names) != `["song","check","intents","explain","library","params","new_song","apply","undo","redo","render","audition","studio_status","studio_propose","studio_apply"]` {
 		t.Fatalf("tools/list: %v", names)
 	}
 
@@ -300,7 +300,7 @@ func driveMCPServer(t *testing.T, bin string) {
 		t.Fatalf("initialize: %v", initialized)
 	}
 	legacy.send("notifications/initialized", nil, true)
-	if list := legacy.send("tools/list", nil, false)["result"].(map[string]any); len(list["tools"].([]any)) != 12 {
+	if list := legacy.send("tools/list", nil, false)["result"].(map[string]any); len(list["tools"].([]any)) != 15 {
 		t.Fatalf("legacy tools/list: %v", list)
 	}
 	if document, isError := legacy.call(legacy.send("tools/call", map[string]any{"name": "check", "arguments": map[string]any{"score": "main.cicada"}}, false)); isError || !bytes.Equal(mustJSON(document), mustJSON(cli)) {
