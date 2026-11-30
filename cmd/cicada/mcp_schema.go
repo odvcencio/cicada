@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 
+	"m31labs.dev/cicada/host/scoreaudition"
 	"m31labs.dev/cicada/instrument"
 	"m31labs.dev/cicada/project"
 )
@@ -60,7 +61,13 @@ func schemaOfType(t reflect.Type, path string, notes map[string]string, open map
 		schema["type"] = "number"
 	case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
 		schema["type"] = "array"
-		schema["items"] = schemaOfType(t.Elem(), path, notes, open)
+		elem := schemaOfType(t.Elem(), path, notes, open)
+		if t.Elem().Kind() == reflect.Pointer {
+			if kind, ok := elem["type"].(string); ok {
+				elem["type"] = []string{kind, "null"}
+			}
+		}
+		schema["items"] = elem
 	case t.Kind() == reflect.Map:
 		schema["type"] = "object"
 	case t.Kind() == reflect.Struct && open[t]:
@@ -209,4 +216,20 @@ func mcpExplainSchema() json.RawMessage {
 
 func mcpLibrarySchema() json.RawMessage {
 	return mcpOutputSchema(mcpLibraryNotes, libraryDocument{Schema: librarySchema})
+}
+
+func mcpNewSongSchema() json.RawMessage {
+	return mcpOutputSchema(nil, newSongDocument{Schema: newSongSchema})
+}
+
+func mcpApplySchema() json.RawMessage {
+	return mcpOutputSchema(nil, applyDocument{Schema: applySchema})
+}
+
+func mcpRenderSchema() json.RawMessage {
+	return mcpOutputSchema(nil, renderDocument{Schema: renderSchema})
+}
+
+func mcpAuditionSchema() json.RawMessage {
+	return mcpOutputSchema(nil, scoreaudition.Report{Schema: scoreaudition.Schema})
 }
