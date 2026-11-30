@@ -27,6 +27,9 @@ func keyboardOwner() string {
 			return keysSampler
 		}
 	}
+	if pass := document.Call("querySelector", "#detail-panel-clip [data-clip-pass]"); !pass.IsNull() && pass.Call("getClientRects").Length() > 0 {
+		return keysLive
+	}
 	if session := document.Call("getElementById", "view-panel-session"); !session.IsNull() && !session.Get("hidden").Bool() {
 		return keysLive
 	}

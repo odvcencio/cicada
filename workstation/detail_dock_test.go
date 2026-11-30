@@ -511,3 +511,31 @@ func TestDeviceKeepsEdition1SetFormsWithTheUpgradeConfirmation(t *testing.T) {
 		t.Fatalf("edition 1 mute: status=%d edits=%+v", response.StatusCode, *edits)
 	}
 }
+
+func TestClipAndDeviceSelectionWithDifferentPatternAndPlacementOrder(t *testing.T) {
+	p := &project.Project{
+		Patterns: []project.Pattern{{ID: "beat", Kind: "drums"}, {ID: "chords", Kind: "notes"}},
+		Tracks:   []project.Track{{ID: "kit", Kind: "drums"}, {ID: "piano", Kind: "keys"}, {ID: "tape", Kind: "audio"}},
+		Arrange: &project.Arrangement{Placements: []project.Placement{
+			{ID: "later", AtTick: 3840, Track: "kit", Content: "beat"},
+			{ID: "intro", Track: "piano", Content: "chords"},
+			{ID: "also-first", Track: "kit", Content: "beat"},
+			{ID: "overdub", AtTick: 7680, Track: "tape", Content: "take"},
+		}},
+	}
+	for _, test := range []struct{ query, pattern, track string }{
+		{"", "chords", "piano"}, {"placement=later", "beat", "kit"},
+		{"placement=intro&deviceTrack=kit", "chords", "kit"}, {"pattern=beat&track=kit&placement=intro", "beat", "kit"},
+		{"placement=overdub", "beat", "tape"}, {"placement=deleted", "beat", "kit"},
+	} {
+		q, err := url.ParseQuery(test.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		part, _, _ := editorPattern(p, q)
+		clip, device := dockSelection(workspace{Project: p}, q)
+		if part.ID != test.pattern || clip.name != part.ID || deviceTrack(p, q).ID != test.track || !strings.HasPrefix(device, test.track+" · ") {
+			t.Errorf("%q editor=%s header=%s device=%s", test.query, part.ID, clip.name, device)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,8 +21,45 @@ func (s *studioApp) placementForm(v workspace, csrf, id string, children ...gosx
 	return ui.Form(ui.FormProps{Action: "/__actions/arrange", CSRF: csrf, Revision: v.Revision, ReturnTo: placementURL(id), Class: "action-form"}, children...)
 }
 
-func placementTimeline(p *project.Project, placements []project.Placement, selected string, end int64, rail func(string) gosx.Node) gosx.Node {
+// The ruler and the Section picker use the same revision-checked transport
+// action. Markers at one tick share their space and keep their own names.
+func (s *studioApp) placementMarkerLane(v workspace, csrf, selected string, sections []project.Section, ticks int64) gosx.Node {
+	var groups []gosx.Node
+	meter := v.Project.MeterMap()
+	for first := 0; first < len(sections); {
+		next := first + 1
+		for next < len(sections) && sections[next].AtTick == sections[first].AtTick {
+			next++
+		}
+		start, limit := sections[first].AtTick, ticks
+		if next < len(sections) {
+			limit = sections[next].AtTick
+		}
+		if sections[first].EndTick > start {
+			limit = sections[first].EndTick
+		}
+		var marks []gosx.Node
+		for _, mark := range sections[first:next] {
+			name := mark.ID + " " + placementPosition(meter, start)
+			if mark.EndTick == start {
+				marks = append(marks, gosx.El("span", gosx.Attrs(gosx.Attr("class", "placement-marker"), gosx.Attr("title", name)), gosx.Text(mark.ID)))
+				continue
+			}
+			name = "Loop " + mark.ID + " from " + placementPosition(meter, start) + " to " + placementPosition(meter, mark.EndTick)
+			button := gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("class", "placement-marker"), gosx.Attr("data-loop-section", mark.ID), gosx.Attr("aria-label", name), gosx.Attr("title", name)), gosx.Text(mark.ID))
+			marks = append(marks, s.listeningForm(v, csrf, selected, hidden("action", "loopSection"), hidden("section", mark.ID), button))
+		}
+		style := fmt.Sprintf("left:%.6f%%;width:%.6f%%", 100*float64(start)/float64(ticks), 100*float64(limit-start)/float64(ticks))
+		groups = append(groups, gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-marker-group"), gosx.Attr("style", style)), gosx.Fragment(marks...)))
+		first = next
+	}
+	return gosx.Fragment(groups...)
+}
+
+func (s *studioApp) placementTimeline(v workspace, csrf string, placements []project.Placement, selected string, selection []string, end int64, rail func(string) gosx.Node, sections []project.Section) gosx.Node {
+	p := v.Project
 	meterMap := p.MeterMap()
+	editTime := timelineTimeControls(v, csrf, selected, end, sections)
 	for _, marker := range p.Arrange.Markers {
 		end = max(end, marker.AtTick+meterMap.BarsTicks(marker.AtTick, 1))
 	}
@@ -35,15 +73,9 @@ func placementTimeline(p *project.Project, placements []project.Placement, selec
 	for bar := int64(0); bar < bars; bar += stride {
 		ruler = append(ruler, gosx.El("span", gosx.Attrs(gosx.Attr("class", "placement-bar"), gosx.Attr("data-placement-bar", strconv.FormatInt(bar+1, 10)), gosx.Attr("style", "left:"+position(meterMap.BarStart(bar)))), gosx.Text(strconv.FormatInt(bar+1, 10))))
 	}
-	for _, marker := range p.Arrange.Markers {
-		room := ticks - marker.AtTick
-		for _, next := range p.Arrange.Markers {
-			if next.AtTick > marker.AtTick {
-				room = min(room, next.AtTick-marker.AtTick)
-			}
-		}
-		ruler = append(ruler, gosx.El("span", gosx.Attrs(gosx.Attr("class", "placement-marker"), gosx.Attr("style", "left:"+position(marker.AtTick)+";max-width:calc("+position(room)+" - 3px)"), gosx.Attr("title", marker.ID+" "+placementPosition(p.MeterMap(), marker.AtTick))), gosx.Text(marker.ID)))
-	}
+	ruler = append(ruler, s.placementMarkerLane(v, csrf, selected, sections, ticks))
+	ruler = append(ruler, gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-loop-range"), gosx.BoolAttr("hidden"), gosx.Attr("aria-hidden", "true"))))
+	ruler = append(ruler, gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-edit-range"), gosx.BoolAttr("hidden"), gosx.Attr("aria-hidden", "true"))))
 	if rail == nil {
 		rail = func(string) gosx.Node { return gosx.Fragment() }
 	}
@@ -51,7 +83,7 @@ func placementTimeline(p *project.Project, placements []project.Placement, selec
 	// scene arrangement. It sits in an element, not a bare text node: the rail
 	// cell is a grid whose first column is the 6 px colour bar, and bare text
 	// would be laid out in that column, one letter to a line.
-	rows := []gosx.Node{gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-row")), gosx.El("span", gosx.Attrs(gosx.Attr("class", "placement-track")), gosx.El("small", gosx.Text("Tracks"))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-ruler"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Bars")), gosx.Fragment(ruler...)))}
+	rows := []gosx.Node{gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-row")), gosx.El("span", gosx.Attrs(gosx.Attr("class", "placement-track placement-ruler-label")), gosx.El("small", gosx.Text("Tracks"))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-ruler"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Bars")), gosx.Fragment(ruler...)))}
 	for trackIndex, track := range p.Tracks {
 		placementHint := "Select this pattern placement to edit it. Drag to move; Option/Alt-drag copies. Shift-drag moves freely. Arrow keys use Snap step; Shift changes one bar. Escape cancels."
 		placementAction := "pattern"
@@ -83,6 +115,7 @@ func placementTimeline(p *project.Project, placements []project.Placement, selec
 				gosx.Attr("data-placement-kind", track.Kind), gosx.Attr("data-placement-track", placement.Track), gosx.Attr("data-placement-content", placement.Content), gosx.Attr("data-placement-length", strconv.FormatInt(placement.LengthTicks, 10)),
 				gosx.Attr("data-placement-selected", strconv.FormatBool(placement.ID == selected)),
 				gosx.Attr("style", fmt.Sprintf("left:%s;width:%s;top:%dpx", position(placement.AtTick), position(placement.LengthTicks), 8+lane*68))),
+				placementSelectionItem(placement.ID, track.ID, slices.Contains(selection, placement.ID)),
 				gosx.El("a", gosx.Attrs(gosx.Attr("class", "placement-select"), gosx.Attr("href", placementURL(placement.ID)), gosx.Attr("draggable", "false"), gosx.Attr("title", placementHint), gosx.Attr("aria-label", "Edit placement "+placement.ID+": "+placementAction+" "+placement.Content)), gosx.El("strong", gosx.Text(placement.ID)), gosx.El("span", gosx.Text(placement.Content)), clipPreview(p, placement.Content, phase, placement.LengthTicks)),
 				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("data-placement-resize"), gosx.Attr("aria-label", "Resize placement "+placement.ID), gosx.Attr("title", "Drag or use arrow keys to resize")), gosx.El("span", gosx.Attrs(gosx.Attr("aria-hidden", "true")), gosx.Text("⋮")))))
 		}
@@ -91,7 +124,7 @@ func placementTimeline(p *project.Project, placements []project.Placement, selec
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-lane"), gosx.Attr("data-draw-track", track.ID), gosx.Attr("data-placement-ticks", strconv.FormatInt(ticks, 10)), gosx.Attr("style", fmt.Sprintf("height:%dpx", max(1, len(laneEnds))*68+8)), gosx.Attr("role", "group"), gosx.Attr("aria-label", track.ID+" placements")), gosx.Fragment(blocks...))))
 	}
 
-	navigation := gosx.Attrs(gosx.BoolAttr("data-placement-navigation"), gosx.Attr("data-placement-bars", strconv.FormatInt(bars, 10)), gosx.Attr("data-placement-ticks", strconv.FormatInt(ticks, 10)))
+	navigation := gosx.Attrs(gosx.BoolAttr("data-placement-navigation"), gosx.Attr("data-timeline-meter", meterName(p.Meter)), gosx.Attr("data-placement-bars", strconv.FormatInt(bars, 10)), gosx.Attr("data-timeline-ticks", strconv.FormatInt(ticks, 10)))
 	meter := ""
 	if p.Meter != nil {
 		// Shift+Arrow moves one 4/4 bar in the browser; explain why it is
@@ -101,6 +134,7 @@ func placementTimeline(p *project.Project, placements []project.Placement, selec
 	}
 	return gosx.El("section", navigation,
 		arrangementTools(p, true, meterMap.BarTicks(0), meterMap.BeatTicks(0), meter),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-edit-tools")), placementSelectionBar(v, csrf, selected, selection), editTime),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "grid-scroll placement-scroll"), gosx.Attr("aria-label", "Placement editor")),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-timeline"), gosx.Attr("style", fmt.Sprintf("--placement-bars:%d", bars))),
 				gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-playhead"), gosx.BoolAttr("data-placement-playhead"), gosx.BoolAttr("hidden"), gosx.Attr("aria-hidden", "true"))), gosx.Fragment(rows...))))

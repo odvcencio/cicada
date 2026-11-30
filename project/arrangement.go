@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"m31labs.dev/cicada/musictime"
 	"m31labs.dev/cicada/notation"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -24,6 +25,30 @@ type Placement struct {
 type Marker struct {
 	ID     string `json:"id" cicada:"Stable marker identity"`
 	AtTick int64  `json:"at_tick" cicada:"Absolute marker tick" unit:"tick"`
+}
+
+// Section is the listening range starting at a marker, with an exclusive end.
+type Section struct {
+	Marker
+	EndTick int64
+}
+
+// Sections returns markers in timeline order. Coincident markers name the
+// same range. A marker at or past the music's end has no playable range.
+func (a *Arrangement) Sections(songEnd int64) []Section {
+	sections := make([]Section, len(a.Markers))
+	for i, marker := range a.Markers {
+		sections[i].Marker = marker
+	}
+	sort.SliceStable(sections, func(i, j int) bool { return sections[i].AtTick < sections[j].AtTick })
+	end := songEnd
+	for i := len(sections) - 1; i >= 0; i-- {
+		sections[i].EndTick = max(sections[i].AtTick, end)
+		if i == 0 || sections[i-1].AtTick < sections[i].AtTick {
+			end = min(end, sections[i].AtTick)
+		}
+	}
+	return sections
 }
 
 func arrangementPlacements(p *Project) []Placement {

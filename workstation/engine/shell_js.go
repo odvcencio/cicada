@@ -48,8 +48,10 @@ func mountShell(host enginewasm.Context) (enginewasm.Handle, error) {
 		return nil, err
 	}
 	releaseDetailsDiscard := bindDetailsDiscard(root)
+	releaseDesktopLayouts := bindDesktopLayouts(ctx, host, root, recoveryProps.CSRF)
 	releasePlacementEditor := bindShellPlacementEditor(host, root)
 	releaseClipToolbar := bindClipToolbar(root)
+	releaseClipSource := bindClipSource(host, root)
 	releaseStripCommit := bindStripCommit()
 	releasePlacementCommands := watchPlacementCommands(host, root)
 	releaseExportBusy := watchExportBusy(root)
@@ -153,7 +155,9 @@ func mountShell(host enginewasm.Context) (enginewasm.Handle, error) {
 		releaseLayoutFit()
 		releasePlacementCommands()
 		releaseDetailsDiscard()
+		releaseDesktopLayouts()
 		releaseClipToolbar()
+		releaseClipSource()
 		releasePlacementEditor()
 		releaseStripCommit()
 		releaseExportBusy()

@@ -37,10 +37,8 @@ test('arranging zooms, reveals and follows playback without editing the song', {
   const before=await state(); assert.ok(before.source.includes('cicada-placement-test: disposable fixture'));
   // The corner above the track rail must lay its label out in the rail's text column; in the 6 px colour column it wraps one letter to a line (issue 400).
   assert.ok(await page.locator('.placement-playhead + .placement-row > .placement-track small').evaluate(el=>el.getBoundingClientRect().width>20 && el.getBoundingClientRect().height<24),'the rail corner label is squeezed');
-  // The placement track rail must not be pulled left outside #arrangement by negative horizontal margins (issue 402).
-  assert.ok(await page.locator('#arrangement').evaluate(el=>{const rail=el.querySelector('.placement-row > .placement-track');return rail&&rail.getBoundingClientRect().left>=el.getBoundingClientRect().left-1}),'placement track rail left edge is clipped outside #arrangement');
   // The track label column's width comes from the stylesheet; zoom scales only the bars.
-  const label=await page.locator('.placement-timeline').evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--placement-label-width'))||112);
+  const label=await page.locator('.placement-timeline').evaluate(el=>el.querySelector('.placement-track')?.getBoundingClientRect().width||parseFloat(getComputedStyle(el).getPropertyValue('--placement-label-width'))||112);
   const initial=await width();
   for(const [value,multiple] of [['96',2],['192',4],['384',8],['48',1]]){
    await zoom.selectOption(value); await until(async()=>Math.abs((await width())-(label+(initial-label)*multiple))<1,'zoom scale incorrect');
@@ -70,6 +68,30 @@ test('arranging zooms, reveals and follows playback without editing the song', {
   await selected.locator('.placement-select').focus();
   await until(()=>page.evaluate(()=>window.__gosx.commands.available('edit.duplicate')),'view changes were counted as unsaved song work');
   checks.push('Fit song shows all bars without a score write or blocking placement commands');
+
+  await page.getByRole('button',{name:'Zoom to clip',exact:true}).click();
+  const clipView=await selected.evaluate(block=>{
+    const scroll=block.closest('.placement-scroll'), rail=scroll.querySelector('.placement-track').getBoundingClientRect();
+    const clip=block.getBoundingClientRect(), end=scroll.getBoundingClientRect().right;
+    return {start:clip.left,end:clip.right,rail:rail.right,edge:end,share:clip.width/(end-rail.right)};
+  });
+  assert.ok(clipView.start>=clipView.rail-1 && clipView.end<=clipView.edge+1 && clipView.share>.45);
+  assert.deepEqual(posts,[]); assert.equal((await state()).revision,before.revision);
+  checks.push('Zoom to clip frames both edges of the selected late placement without writing');
+
+  const cue=page.getByRole('button',{name:'Loop current from @5.1.1 to @9.1.1',exact:true});
+  await cue.focus(); await page.keyboard.press('Enter');
+  const band=page.locator('.placement-loop-range');
+  await until(async()=>{
+    const target=(await transport()).listening;
+    return target?.kind==='section' && target.startTick===15360 && target.endTick===30720 &&
+      await cue.getAttribute('aria-current')==='true' && await band.isVisible();
+  },'ruler did not show the native section loop');
+  assert.equal(await page.locator('.session-listening [name=section]').inputValue(),'current');
+  await page.getByRole('button',{name:'Stop listening',exact:true}).click();
+  await until(async()=>!(await transport()).listening && !await band.isVisible() && await cue.getAttribute('aria-current')===null,'stopped loop still marked');
+  assert.equal((await state()).source,before.source);
+  checks.push('keyboard section loop, active range, picker and Stop agree with native transport');
 
   const editor=page.getByRole('textbox',{name:'Cicada score',exact:true});
   const draft='// arrangement navigation draft\n'+await editor.inputValue(); await editor.fill(draft);

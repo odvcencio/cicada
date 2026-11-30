@@ -1,6 +1,7 @@
 package main
 
 import (
+	"m31labs.dev/cicada/host/studiolayout"
 	"m31labs.dev/gosx/command"
 )
 
@@ -38,6 +39,8 @@ func shellCommands() []command.Command {
 		{ID: "layout.library.hide", Title: "Hide Library", Group: "View", Action: command.Action{Signal: "$layout.browserOpen", Value: false}},
 		{ID: "layout.code.show", Title: "Show Code", Group: "View", Action: command.Action{Signal: "$layout.codeOpen", Value: true}},
 		{ID: "layout.code.hide", Title: "Hide Code", Group: "View", Action: command.Action{Signal: "$layout.codeOpen", Value: false}},
+		{ID: "layout.detail.show", Title: "Show Detail", Group: "View", Action: command.Action{Signal: "$layout.detailOpen", Value: true}},
+		{ID: "layout.detail.hide", Title: "Hide Detail", Group: "View", Action: command.Action{Signal: "$layout.detailOpen", Value: false}},
 
 		// The shell engine submits the existing managed forms, retaining their
 		// CSRF token, displayed revision, file and normal conflict handling.
@@ -45,6 +48,7 @@ func shellCommands() []command.Command {
 		{ID: "edit.undo", Title: "Undo", Group: "Edit", Keys: []string{"Mod+Z"}, Action: command.Action{Signal: "$edit", Value: "undo"}},
 		{ID: "edit.redo", Title: "Redo", Group: "Edit", Keys: []string{"Mod+Shift+Z"}, Action: command.Action{Signal: "$edit", Value: "redo"}},
 		{ID: "edit.duplicate", Title: "Duplicate selected placement", Group: "Edit", Keys: []string{"Mod+D"}, When: map[string]any{"$view": "arrange", "$placementSelectionActive": true}, Action: command.Action{Signal: "$edit", Value: "duplicate"}},
+		{ID: "edit.duplicate-selection", Title: "Duplicate selected clips", Group: "Edit", Keys: []string{"Mod+D"}, AllowEditable: true, When: map[string]any{"$view": "arrange", "$placementGroupActive": true}, Action: command.Action{Submit: "#placement-selection-form button[value=duplicate]"}},
 		{ID: "edit.split", Title: "Split clip", Group: "Edit", Keys: []string{"Mod+E"}, Reserved: true},
 		{ID: "edit.rename", Title: "Rename selection", Group: "Edit", Keys: []string{"Mod+R"}, Reserved: true},
 		{ID: "edit.delete", Title: "Remove selected placement", Group: "Edit", Keys: []string{"Delete", "Backspace"}, When: map[string]any{"$view": "arrange", "$placementSelectionActive": true}, Action: command.Action{Signal: "$edit", Value: "delete"}},
@@ -66,6 +70,10 @@ func shellCommands() []command.Command {
 		// stay above its mirror (TestQuantizeCommandPrecedesItsMirror).
 		{ID: "notes.quantize", Title: "Quantize notes", Group: "Arrange", Keys: []string{"Mod+U"}, When: map[string]any{"$dock": "clip", "$notesVisible": true}, Action: command.Action{Submit: "#notes-quantize button[type=submit]"}},
 		{ID: "notes.quantize.elsewhere", Title: "Quantize notes", Group: "Arrange", Keys: []string{"Mod+U"}, Reserved: true},
+	}
+	for _, preset := range studiolayout.Presets {
+		cmds = append(cmds, command.Command{ID: "layout.recall." + preset.ID, Title: "Recall " + preset.Name + " layout", Group: "Layouts",
+			Keys: []string{preset.Shortcut}, AllowEditable: true, Action: command.Action{Signal: "$layout.recall", Value: preset.ID}})
 	}
 	// Arrow keys move the selection only while a grid cell or clip is selected;
 	// otherwise they keep scrolling and focus movement. The Clip view (S4) sets
@@ -92,4 +100,4 @@ func shellCommands() []command.Command {
 // reserved mirror of a guarded chord, and the keyless pane toggles behind the
 // top bar's Library and Code buttons. The shortcuts dialog lists a pair once
 // and leaves the pane toggles out.
-var shellToggleMirrors = map[string]bool{"tool.select": true, "layout.library.show": true, "layout.library.hide": true, "layout.code.show": true, "layout.code.hide": true, "notes.quantize.elsewhere": true}
+var shellToggleMirrors = map[string]bool{"tool.select": true, "layout.library.show": true, "layout.library.hide": true, "layout.code.show": true, "layout.code.hide": true, "layout.detail.show": true, "layout.detail.hide": true, "notes.quantize.elsewhere": true}

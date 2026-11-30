@@ -8,16 +8,18 @@ import (
 
 func TestShellPanesFollowTheLayoutCookie(t *testing.T) {
 	for _, test := range []struct {
-		cookie        string
-		library, code bool
+		cookie                string
+		library, code, detail bool
 	}{
-		{"", true, false}, // no preference yet: Library open, Code closed
-		{"10", true, false},
-		{"11", true, true},
-		{"01", false, true},
-		{"00", false, false},
-		{"1", true, false}, // malformed values keep the defaults
-		{"abc", true, false},
+		{"", true, false, true},
+		{"10", true, false, true},
+		{"11", true, true, true},
+		{"01", false, true, true},
+		{"00", false, false, true},
+		{"010", false, true, false},
+		{"111", true, true, true},
+		{"1", true, false, true},
+		{"abc", true, false, true},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/studio", nil)
 		if test.cookie != "" {
@@ -25,6 +27,9 @@ func TestShellPanesFollowTheLayoutCookie(t *testing.T) {
 		}
 		if library, code := shellPanes(r); library != test.library || code != test.code {
 			t.Errorf("cookie %q: library %v code %v, want %v %v", test.cookie, library, code, test.library, test.code)
+		}
+		if detail := shellDetailOpen(r); detail != test.detail {
+			t.Errorf("cookie %q: detail %v, want %v", test.cookie, detail, test.detail)
 		}
 	}
 }

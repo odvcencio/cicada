@@ -47,7 +47,7 @@ func TestGesturesThatMoveMusicAreOffInAnotherMeter(t *testing.T) {
 		}
 		ctx := &server.Context{Request: httptest.NewRequest("GET", "http://localhost/studio", nil)}
 		curve := gosx.RenderHTML((&studioApp{}).continuousAutomation(ctx, workspace{Project: p, Revision: "r", SourceRevision: "s"}, "csrf"))
-		timeline := gosx.RenderHTML(placementTimeline(p, p.Arrange.Placements, "verse", p.MeterMap().BarStart(2), nil))
+		timeline := gosx.RenderHTML((&studioApp{}).placementTimeline(workspace{Project: p}, "", p.Arrange.Placements, "verse", nil, p.MeterMap().BarStart(2), nil, nil))
 		curveOff := strings.Contains(curve, "data-automation-curve-off") && strings.Contains(curve, "Drawing, dragging and recording points are off in this 3/4 song") && !strings.Contains(curve, "CicadaAutomationCurve") && regexp.MustCompile(`data-automation-new[^>]*disabled`).MatchString(curve)
 		barOff := strings.Contains(timeline, "Bar (off until Studio draws 3/4)") && !strings.Contains(timeline, "Beat (off")
 		shiftOff := strings.Contains(timeline, "data-placement-bar-moves-off") && strings.Contains(timeline, "Shift+Arrow moves by a 4/4 bar, so it is off in this 3/4 song")
@@ -98,7 +98,7 @@ func TestPlacementTimelineRealTickLength(t *testing.T) {
 	if p == nil {
 		t.Fatal(ds)
 	}
-	html := gosx.RenderHTML(placementTimeline(p, p.Arrange.Placements, "", 5*2880, nil))
+	html := gosx.RenderHTML((&studioApp{}).placementTimeline(workspace{Project: p}, "", p.Arrange.Placements, "", nil, 5*2880, nil, nil))
 	if !strings.Contains(html, `data-placement-ticks="14400"`) {
 		t.Fatalf("missing real span: %s", html)
 	}

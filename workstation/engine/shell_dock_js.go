@@ -60,7 +60,7 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 		current, err := enginewasm.ReadSignal[float64](host, "$layout.dockHeight")
 		invalid := err != nil || math.IsNaN(current) || math.IsInf(current, 0)
 		if invalid {
-			current = 240
+			current = 304
 		}
 		value := max(minimum, min(maximum, current))
 		if invalid || value != current {
@@ -82,23 +82,22 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 		queued = true
 		frame = window.Call("requestAnimationFrame", frameFn).Int()
 	}
-	// Mirror the side panes' open state into a cookie. The server renders the
-	// panes from it, so a reload (the shell reloads after every saved edit)
-	// paints Library and Code as the user left them instead of moving them after
-	// the first paint. The server reads the same name and format in shell.go.
+	// Paint the same pane state on the server when the shell next loads.
 	rememberPanes := func() {
 		library, libraryErr := enginewasm.ReadSignal[bool](host, "$layout.browserOpen")
 		code, codeErr := enginewasm.ReadSignal[bool](host, "$layout.codeOpen")
-		if libraryErr != nil || codeErr != nil {
+		detail, detailErr := enginewasm.ReadSignal[bool](host, "$layout.detailOpen")
+		if libraryErr != nil || codeErr != nil || detailErr != nil {
 			return
 		}
+		domSet(root, "data-detail-collapsed", strconv.FormatBool(!detail))
 		value := map[bool]string{true: "1", false: "0"}
-		js.Global().Get("document").Set("cookie", "cicada_panes="+value[library]+value[code]+"; Path=/; Max-Age=31536000; SameSite=Strict")
+		js.Global().Get("document").Set("cookie", "cicada_panes="+value[library]+value[code]+value[detail]+"; Path=/; Max-Age=31536000; SameSite=Strict")
 	}
 	rememberPanes()
 	var releaseSignals []enginewasm.HandleFunc
-	for _, name := range []string{"dockHeight", "browserWidth", "codeWidth", "browserOpen", "codeOpen"} {
-		pane := name == "browserOpen" || name == "codeOpen"
+	for _, name := range []string{"dockHeight", "browserWidth", "codeWidth", "browserOpen", "codeOpen", "detailOpen"} {
+		pane := name == "browserOpen" || name == "codeOpen" || name == "detailOpen"
 		release, err := host.SubscribeSignal("$layout."+name, func(json.RawMessage) {
 			if pane {
 				rememberPanes()

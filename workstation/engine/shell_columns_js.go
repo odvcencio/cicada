@@ -24,8 +24,8 @@ func fitShellColumns(host enginewasm.Context, workbench js.Value) error {
 		handle                           js.Value
 	}
 	panes := []pane{
-		{signal: "browserWidth", minimum: 160, maximum: 640, current: 280},
-		{signal: "codeWidth", minimum: 240, maximum: 720, current: 360},
+		{signal: "browserWidth", minimum: 160, maximum: 640, current: 288},
+		{signal: "codeWidth", minimum: 240, maximum: 720, current: 416},
 	}
 	selectors := []string{"#studio-browser", "#studio-code"}
 	used, minima := 0.0, 0.0

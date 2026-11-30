@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sync"
 
+	"m31labs.dev/cicada/internal/appdirs"
 	"m31labs.dev/cicada/internal/audiobackend"
 )
 
@@ -36,7 +37,7 @@ func findStudioWorkstation() (string, error) {
 }
 
 func studioWorkstationStateDir(score string) (string, error) {
-	settings, err := studioAudioSettingsPath(audiobackend.Null)
+	profile, err := studioProfileDir()
 	if err != nil {
 		return "", err
 	}
@@ -45,11 +46,18 @@ func studioWorkstationStateDir(score string) (string, error) {
 		return "", err
 	}
 	identity := sha256.Sum256([]byte(canonical))
-	profile := filepath.Dir(settings)
-	if os.Getenv("CICADA_AUDIO_SETTINGS_DIR") != "" {
-		profile = filepath.Dir(profile)
-	}
 	return filepath.Join(profile, "workspaces", hex.EncodeToString(identity[:])), nil
+}
+
+func studioProfileDir() (string, error) {
+	if os.Getenv("CICADA_AUDIO_SETTINGS_DIR") == "" {
+		return appdirs.StateDir()
+	}
+	settings, err := studioAudioSettingsPath(audiobackend.Null)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(filepath.Dir(settings)), nil
 }
 
 func launchStudioWorkstation(path, backend, address, token, stateDir string, output io.Writer) (func(), <-chan error, error) {

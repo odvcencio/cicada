@@ -782,11 +782,18 @@ func TestShellResampleReceiptStaysSmallForALargeScore(t *testing.T) {
 	// The Code lens holds the whole source, so a shell projection grows with the
 	// score. The sampler reads this response through a 1 MiB cap and treats a
 	// failed read as a failed save, so the shell must answer with a receipt.
-	big := "title \"Big\"\n" + strings.Repeat("// padding line to make the score large\n", 70000) // about 2.7 MiB
-	reply := &workspace{Revision: "current", Filename: "big.cicada", Source: big, Valid: true, Project: &project.Project{Title: "Big", TempoMilli: 120000, Key: project.Key{Scale: "minor"}}}
+	big := "cicada 2\ntitle \"Big\"\n" + strings.Repeat("// padding line to make the score large\n", 70000) + "pattern sparse notes steps=4 { c4 . . . }\n" // about 2.7 MiB
+	reply := &workspace{Revision: "current", Filename: "big.cicada", Source: big, Valid: true, Project: &project.Project{
+		Title: "Big", Edition: 2, TempoMilli: 120000, Key: project.Key{Scale: "minor"},
+		Patterns: []project.Pattern{{ID: "sparse", Kind: "notes", Steps: 4, Data: []*project.Step{{Note: 60}, nil, nil, nil}}},
+	}}
 	address, client, edits := testAppWorkspace(t, reply)
-	if page := getPage(t, client, address+"/studio?tab=session"); len(page) < 1<<20 {
+	page := getPage(t, client, address+"/studio?tab=session")
+	if len(page) < 1<<20 {
 		t.Fatalf("the shell page is %d bytes; the test needs a page past the sampler's 1 MiB cap", len(page))
+	}
+	if !strings.Contains(page, "Show clip at cursor") {
+		t.Fatal("the large score lost its Code-to-Clip link")
 	}
 	csrf := tokenFromPage(t, getPage(t, client, address+"/studio?tab=session"))
 	body, _ := json.Marshal(map[string]string{

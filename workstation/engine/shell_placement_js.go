@@ -9,9 +9,9 @@ import (
 	enginewasm "m31labs.dev/gosx/engine/wasm"
 )
 
-// Placement commands are available only in Arrange. Focused text editors and
-// other engines retain their own keys, including Delete in the piano roll.
-func selectedPlacementInspector(root js.Value) js.Value {
+// Focused editors and other engines retain their keys, including Delete in
+// the piano roll.
+func placementCommandArrange(root js.Value) js.Value {
 	if !workspacePresent(root) || !root.Get("isConnected").Bool() || nativeCapture.Get().State.Active != "" {
 		return js.Undefined()
 	}
@@ -20,7 +20,14 @@ func selectedPlacementInspector(root js.Value) js.Value {
 		return js.Undefined()
 	}
 	active := js.Global().Get("document").Get("activeElement")
-	if workspacePresent(active) && active.Get("closest").Type() == js.TypeFunction && workspacePresent(active.Call("closest", "input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox], .piano-roll, #studio-detail, #studio-browser, #studio-code, [role=dialog]")) {
+	if workspacePresent(active) && active.Get("closest").Type() == js.TypeFunction && workspacePresent(active.Call("closest", "input:not([form=placement-selection-form]), textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox], .piano-roll, #studio-detail, #studio-browser, #studio-code, [role=dialog]")) {
+		return js.Undefined()
+	}
+	return arrange
+}
+
+func selectedPlacementInspector(arrange js.Value) js.Value {
+	if !workspacePresent(arrange) || workspacePresent(arrange.Call("querySelector", ".placement-selection[open]")) {
 		return js.Undefined()
 	}
 	blocks := arrange.Call("querySelectorAll", "[data-placement-block][data-placement-selected=true]")
@@ -43,7 +50,14 @@ func selectedPlacementInspector(root js.Value) js.Value {
 func watchPlacementCommands(host enginewasm.Context, root js.Value) func() {
 	document := js.Global().Get("document")
 	update := func() {
-		_ = host.SetSignal("$placementSelectionActive", workspacePresent(selectedPlacementInspector(root)))
+		arrange := placementCommandArrange(root)
+		_ = host.SetSignal("$placementSelectionActive", workspacePresent(selectedPlacementInspector(arrange)))
+		active := false
+		if workspacePresent(arrange) {
+			active = workspacePresent(arrange.Call("querySelector", ".placement-selection[open]")) &&
+				workspacePresent(arrange.Call("querySelector", ".placement-pick input:checked"))
+		}
+		_ = host.SetSignal("$placementGroupActive", active)
 	}
 	callback := js.FuncOf(func(js.Value, []js.Value) any { update(); return nil })
 	for _, name := range []string{"focusin", "pointerdown", "keydown", "input", "change"} {
@@ -68,7 +82,7 @@ const placementNeeded = "This command needs one selected placement in the Arrang
 // submitPlacementCommand runs a keyboard command on the selected placement.
 // A command that cannot run returns why, for the shell's status line.
 func submitPlacementCommand(ctx context.Context, root js.Value, id string) string {
-	inspector := selectedPlacementInspector(root)
+	inspector := selectedPlacementInspector(placementCommandArrange(root))
 	if !workspacePresent(inspector) {
 		return placementNeeded
 	}
@@ -96,7 +110,7 @@ func submitPlacementCommand(ctx context.Context, root js.Value, id string) strin
 		// inspector again (same placement: use the new one) or changed the
 		// selection, form revision, or focused editor in the meantime.
 		name := workspaceAttr(inspector, "data-placement-inspector")
-		if inspector = selectedPlacementInspector(root); workspaceAttr(inspector, "data-placement-inspector") != name {
+		if inspector = selectedPlacementInspector(placementCommandArrange(root)); workspaceAttr(inspector, "data-placement-inspector") != name {
 			return "Loop did not start: the selection changed while it was starting."
 		}
 		if state.Listening != nil && state.Listening.Kind == "placement" && state.Listening.Name == workspaceAttr(inspector, "data-placement-inspector") && state.Listening.Loop {

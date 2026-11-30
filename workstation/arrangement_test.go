@@ -139,7 +139,7 @@ func TestPlacementTimelineShowsOverlappingAudioOnSeparateRows(t *testing.T) {
 		{ID: "second", Track: "voice", Content: "take-b", AtTick: 320, LengthTicks: 3840},
 	}
 	p := &project.Project{Tracks: []project.Track{{ID: "voice", Kind: "audio"}}, Arrange: &project.Arrangement{Placements: placements}}
-	page := gosx.RenderHTML(placementTimeline(p, placements, "second", 4160, nil))
+	page := gosx.RenderHTML((&studioApp{}).placementTimeline(workspace{Project: p}, "", placements, "second", nil, 4160, nil, nil))
 	for _, want := range []string{`data-placement-block="first"`, `data-placement-block="second"`, `data-placement-at="320"`, `top:8px`, `top:76px`, `height:144px`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("overlapping audio timeline missing %s: %s", want, page)
@@ -184,5 +184,37 @@ func assertArrangementViewTools(t *testing.T, page string, placement bool) {
 	}
 	if !placement && !strings.Contains(strip, "Snap: whole bars") {
 		t.Error("missing scene snap label")
+	}
+}
+
+func TestSectionRulerGroupsCoincidentMarkersAndLabelsSongEnd(t *testing.T) {
+	p := &project.Project{Arrange: &project.Arrangement{Markers: []project.Marker{
+		{ID: "alias", AtTick: 0}, {ID: "intro", AtTick: 0}, {ID: "after-end", AtTick: 7680},
+	}}}
+	html := gosx.RenderHTML((&studioApp{}).placementMarkerLane(workspace{Project: p, Revision: "r1"}, "csrf", "intro-1", p.Arrange.Sections(3840), 11520))
+	if strings.Count(html, `class="placement-marker-group"`) != 2 || strings.Count(html, `data-loop-section=`) != 2 || strings.Contains(html, `data-loop-section="after-end"`) {
+		t.Fatalf("unexpected section targets: %s", html)
+	}
+	for _, want := range []string{`Loop alias from @1.1.1 to @2.1.1`, `Loop intro from @1.1.1 to @2.1.1`, `width:33.333333%`, `title="after-end @3.1.1"`, `value="r1"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestSessionPointsPlacementOnlyScoresToArrange(t *testing.T) {
+	p := &project.Project{Tracks: []project.Track{{ID: "keys"}}, Arrange: &project.Arrangement{Placements: []project.Placement{{ID: "intro"}}}}
+	render := func(shell bool) string {
+		return gosx.RenderHTML((&studioApp{}).liveLaunch(workspace{Project: p}, "csrf", shell))
+	}
+	if got := render(false); !strings.Contains(got, `colspan="2"`) || !strings.Contains(got, `href="/?panel=session">Open arrangement</a>`) {
+		t.Fatal("missing route from empty scene matrix to the placement lanes")
+	}
+	if !strings.Contains(render(true), `data-gosx-command="view.arrange"`) {
+		t.Fatal("shell must switch the mounted view")
+	}
+	p.Scenes = []project.Scene{{ID: "head"}}
+	if strings.Contains(render(true), "Open arrangement") {
+		t.Fatal("a populated launch matrix showed the empty state")
 	}
 }

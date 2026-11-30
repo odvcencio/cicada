@@ -220,13 +220,13 @@ func (s *studioApp) arrangementView(ctx *server.Context, v workspace, csrf, sele
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "arrange-tools-spacer"))),
 			panel("Add section", addSection...),
 			panel("Project", settings, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Changing the key retunes scale-degree notes. Explicit letter pitches retain their pitch.")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "arrange-convert")), gosx.El("h3", gosx.Text("Convert to placements")), gosx.El("p", gosx.Text("Sections become placements on a timeline that can be moved and trimmed freely. Undo reverts this change.")), convert)))
-		return ui.Panel(ui.PanelProps{ID: "arrangement", Title: "Arrangement"}, gosx.El("div", gosx.Attrs(gosx.BoolAttr("data-scene-navigation"), gosx.Attr("data-placement-bars", strconv.Itoa(bar-1))), tools,
+		return ui.Panel(ui.PanelProps{ID: "arrangement", Title: "Arrangement"}, gosx.El("div", gosx.Attrs(gosx.BoolAttr("data-scene-navigation"), gosx.Attr("data-timeline-meter", meterName(p.Meter)), gosx.Attr("data-timeline-ticks", strconv.FormatInt(tickStart, 10)), gosx.Attr("data-placement-bars", strconv.Itoa(bar-1))), tools,
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "grid-scroll timeline"), gosx.Attr("aria-label", "Song timeline"), gosx.Attr("data-scene-ticks", strconv.FormatInt(tickStart, 10))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "scene-timeline"), gosx.Attr("style", fmt.Sprintf("--placement-bars:%d", bar-1))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-playhead"), gosx.BoolAttr("data-placement-playhead"), gosx.BoolAttr("hidden"), gosx.Attr("aria-hidden", "true"))), gosx.Fragment(rows...)))),
 			gosx.El("p", gosx.Attrs(gosx.Attr("class", "arrange-status")), gosx.Text(length+" · Click a clip to edit it below. ↳ carries the previous pattern. After a song edit, choose Edit again to continue.")),
 			gosx.El("p", gosx.Attrs(gosx.BoolAttr("data-scene-open-status"), gosx.Attr("role", "status"), gosx.Attr("aria-live", "polite"), gosx.Attr("class", "scene-open-status"))), selectionNotice,
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "arrangement-blocks"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Section inspector")), gosx.Fragment(blocks...)))
 	}
-	return ui.Panel(ui.PanelProps{ID: "arrangement", Title: "Arrangement", Description: length}, gosx.El("div", gosx.Attrs(gosx.Attr("class", "grid-scroll timeline"), gosx.Attr("aria-label", "Song timeline")), gosx.Fragment(rows...)), gosx.El("p", gosx.Attrs(gosx.BoolAttr("data-scene-open-status"), gosx.Attr("role", "status"), gosx.Attr("aria-live", "polite"), gosx.Attr("class", "scene-open-status"))), s.sessionListening(v, csrf, selected, p.MeterMap().BarStart(int64(bar-1))), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Click a scene name to play from that block, or Edit to change the block. After a song edit, choose Edit again to continue. Click a clip to edit its pattern. ↳ carries the previous pattern.")), selectionNotice, gosx.El("div", gosx.Attrs(gosx.Attr("class", "arrangement-blocks")), gosx.Fragment(blocks...)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), appendBlock), gosx.El("details", gosx.Attrs(gosx.Attr("class", "pattern-management")), gosx.El("summary", gosx.Text("Project settings")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields")), settings), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Changing the key retunes scale-degree notes. Explicit letter pitches retain their pitch."))))
+	return ui.Panel(ui.PanelProps{ID: "arrangement", Title: "Arrangement", Description: length}, gosx.El("div", gosx.Attrs(gosx.Attr("class", "grid-scroll timeline"), gosx.Attr("aria-label", "Song timeline")), gosx.Fragment(rows...)), gosx.El("p", gosx.Attrs(gosx.BoolAttr("data-scene-open-status"), gosx.Attr("role", "status"), gosx.Attr("aria-live", "polite"), gosx.Attr("class", "scene-open-status"))), s.sessionListening(v, csrf, selected, p.MeterMap().BarStart(int64(bar-1)), nil), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Click a scene name to play from that block, or Edit to change the block. After a song edit, choose Edit again to continue. Click a clip to edit its pattern. ↳ carries the previous pattern.")), selectionNotice, gosx.El("div", gosx.Attrs(gosx.Attr("class", "arrangement-blocks")), gosx.Fragment(blocks...)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), appendBlock), gosx.El("details", gosx.Attrs(gosx.Attr("class", "pattern-management")), gosx.El("summary", gosx.Text("Project settings")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields")), settings), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Changing the key retunes scale-degree notes. Explicit letter pitches retain their pitch."))))
 }
 
 // silentSongScenes contains only scenes whose every song occurrence is
@@ -291,6 +291,25 @@ func barRuler(first, bars int) gosx.Node {
 	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "timeline-bars"), gosx.Attr("aria-hidden", "true"), gosx.Attr("style", "grid-template-columns:repeat("+strconv.Itoa(bars)+",minmax(0,1fr))")), gosx.Fragment(labels...))
 }
 
+// A fresh arrangement selects its earliest placement. Source order breaks a tie.
+func arrangementSelection(p *project.Project, id string) *project.Placement {
+	if p.Arrange == nil {
+		return nil
+	}
+	var first *project.Placement
+	for i := range p.Arrange.Placements {
+		place := &p.Arrange.Placements[i]
+		if id != "" {
+			if place.ID == id {
+				return place
+			}
+		} else if first == nil || place.AtTick < first.AtTick {
+			first = place
+		}
+	}
+	return first
+}
+
 // Named placements are a separate arrangement authority. Showing song controls
 // for these projects reports an empty timeline and offers invalid song writes.
 func (s *studioApp) placementArrangement(ctx *server.Context, v workspace, csrf, selected string) gosx.Node {
@@ -298,8 +317,18 @@ func (s *studioApp) placementArrangement(ctx *server.Context, v workspace, csrf,
 	meterMap := p.MeterMap()
 	placements := slices.Clone(p.Arrange.Placements)
 	sort.SliceStable(placements, func(i, j int) bool { return placements[i].AtTick < placements[j].AtTick })
-	if selected == "" && len(placements) > 0 {
-		selected = placements[0].ID
+	if place := arrangementSelection(p, selected); place != nil {
+		selected = place.ID
+	}
+	var selection []string
+	if ctx != nil {
+		ctx.Runtime().ManagedScript(placementSelectionScriptPath, server.ManagedScriptOptions{Role: server.ManagedScriptRoleLifecycle}, gosx.BoolAttr("defer"))
+		requested := ctx.Request.URL.Query()[placementSelectionQuery]
+		for _, place := range placements {
+			if slices.Contains(requested, place.ID) {
+				selection = append(selection, place.ID)
+			}
+		}
 	}
 	tracks := map[string]string{}
 	for _, track := range p.Tracks {
@@ -329,10 +358,9 @@ func (s *studioApp) placementArrangement(ctx *server.Context, v workspace, csrf,
 	for _, label := range []string{"Placement", "Track", "Pattern or clip", "Start", "End", "Length"} {
 		headers = append(headers, gosx.El("th", gosx.Attrs(gosx.Attr("scope", "col")), gosx.Text(label)))
 	}
-	markers := slices.Clone(p.Arrange.Markers)
-	sort.SliceStable(markers, func(i, j int) bool { return markers[i].AtTick < markers[j].AtTick })
+	sections := p.Arrange.Sections(end)
 	var labels []string
-	for _, marker := range markers {
+	for _, marker := range sections {
 		labels = append(labels, marker.ID+" "+placementPosition(v.Project.MeterMap(), marker.AtTick))
 	}
 	var markerList gosx.Node
@@ -350,10 +378,10 @@ func (s *studioApp) placementArrangement(ctx *server.Context, v workspace, csrf,
 	}
 	settings := s.form(v, csrf, "session", "project", field("Title", textInput("title", p.Title)), field("Tempo (BPM)", numberInput("tempo", strconv.FormatFloat(float64(p.TempoMilli)/1000, 'f', -1, 64), "20", "300")), field("Key", selectInput("root", phraseKeys[p.Key.Root], phraseKeys)), field("Scale", selectInput("scale", p.Key.Scale, phraseScales)), submit("", "", "Save project settings"))
 	return ui.Panel(ui.PanelProps{ID: "arrangement", Title: "Arrangement", Description: description},
-		placementTimeline(p, placements, selected, end, s.trackRail(ctx, v, csrf)),
+		s.placementTimeline(v, csrf, placements, selected, selection, end, s.trackRail(ctx, v, csrf), sections),
 		markerList,
 		s.arrangementTempos(v, csrf, selected, end),
-		s.sessionListening(v, csrf, selected, end),
+		s.sessionListening(v, csrf, selected, end, sections),
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Select a block to edit it. Drag to move or drag its right edge to resize. Arrow keys use the selected snap step. End is exclusive.")),
 		s.placementEditors(ctx, v, csrf, placements, selected, end),
 		gosx.El("details", gosx.Attrs(gosx.Attr("class", "placement-list")), gosx.El("summary", gosx.Text("Placement list")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "grid-scroll")), gosx.El("table", gosx.Attrs(gosx.Attr("aria-label", "Named placement timeline")), gosx.El("thead", gosx.El("tr", gosx.Fragment(headers...))), gosx.El("tbody", gosx.Fragment(rows...))))),

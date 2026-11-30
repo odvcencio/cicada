@@ -82,6 +82,7 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
 		if !blocked() {
 			selectPlacement(root, block)
 			_ = host.SetSignal("$dock", "clip")
+			_ = host.SetSignal("$layout.detailOpen", true)
 			root.Call("setAttribute", "data-phone-region", "detail")
 			location := shellCurrentURL()
 			location.Get("searchParams").Call("set", "dock", "clip")

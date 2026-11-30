@@ -21,6 +21,11 @@ const Tags = "gosx_runtime_core"
 // The size report links without -s to keep function names for attribution.
 const ReleaseLDFlags = "-s -w"
 
+// The UI engine makes frequent calls to browser and GoSX wrappers. Keeping
+// those calls out of line avoids duplicating their code throughout the module.
+// The audio renderer and GoSX runtime are built with their normal flags.
+const uiGCFlags = "m31labs.dev/cicada/workstation/engine=-l"
+
 // MaxBytes is the working limit on the raw bytes of the shipped engine file;
 // `go generate` fails above it.
 //
@@ -50,7 +55,7 @@ func Command(output, ldflags string, extra ...string) *exec.Cmd {
 // CommandFor is Command for another main package, built the same way. The
 // size report uses it for its runtime-floor programs.
 func CommandFor(pkg, output, ldflags string, extra ...string) *exec.Cmd {
-	args := []string{"build", "-trimpath", "-buildvcs=false", "-tags=" + Tags, "-ldflags=" + ldflags, "-o", output}
+	args := []string{"build", "-trimpath", "-buildvcs=false", "-tags=" + Tags, "-ldflags=" + ldflags, "-gcflags=" + uiGCFlags, "-o", output}
 	args = append(args, extra...)
 	args = append(args, pkg)
 	command := exec.Command("go", args...)

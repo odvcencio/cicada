@@ -26,11 +26,11 @@ test('save a track as a preset and undo it in GoSX Studio', {timeout:180000}, as
   const page = await (await browser.newContext()).newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(base.href);
-  await page.goto(new URL('/studio?tab=session', base).href);
+  await page.goto(new URL('/studio?tab=mixer&dock=device&deviceTrack=bass', base).href);
   await page.locator('#studio-shell[data-shell-actions=ready]').waitFor({timeout:90000});
-  const panel = page.locator('[data-preset-save]');
+  const panel = page.locator('#detail-panel-device [data-preset-save]');
   await panel.locator('summary').click();
-  await panel.locator('select[name=track]').selectOption('bass');
+  assert.equal(await panel.locator('input[name=track]').inputValue(), 'bass');
   await panel.locator('input[name=name]').fill('bright');
   const oldRevision = await page.locator('#undo-form input[name=revision]').inputValue();
   const proof = process.env.CICADA_PRESET_PROOF_DIR;
@@ -49,6 +49,8 @@ test('save a track as a preset and undo it in GoSX Studio', {timeout:180000}, as
   assert.match(saved, /cutoff\s*=\s*900Hz/);
   assert.match(saved, /pan\s*=\s*0\.2/);
   await page.waitForFunction(old => document.querySelector('#undo-form input[name=revision]')?.value !== old, oldRevision, {timeout:30000});
+  assert.equal(new URL(page.url()).searchParams.get('deviceTrack'), 'bass');
+  assert.equal(new URL(page.url()).searchParams.get('dock'), 'device');
   await page.locator('#undo-form button').click();
   await until(() => fs.readFileSync(score,'utf8') === before, 'undo restored the exact score');
   assert.deepEqual(errors, []);

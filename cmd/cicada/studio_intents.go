@@ -343,7 +343,8 @@ func sourceReceiptRequired(env edits.Envelope) bool {
 			*edits.SetRange, *edits.ResizePattern, *edits.RecordTake, *edits.RecordOverdub, *edits.SetPerformedNote, *edits.ResizePerformance, *edits.SetPerformedExpression,
 			*edits.SetPerformanceGroup, *edits.BindPerformedGroup, *edits.SetSharedExpression,
 			*edits.ScalePerformance, *edits.ShapePerformancePitch,
-			*edits.AddModulator, *edits.EditModulator, *edits.ModulationRoute, *edits.SetMIDIMapping:
+			*edits.AddModulator, *edits.EditModulator, *edits.ModulationRoute, *edits.SetMIDIMapping,
+			*edits.EditPlacementSelection, *edits.EditTimelineTime:
 			return true
 		}
 	}
@@ -395,6 +396,14 @@ func (s *studio) applyPreparedIntents(w http.ResponseWriter, edit studioEdit, en
 	if s.captureID != "" && editsNotes(env) {
 		studioJSON(w, http.StatusConflict, map[string]any{"error": errNotesDuringCapture.Error()})
 		return
+	}
+	if s.captureID != "" && !env.DryRun {
+		for _, intent := range env.Intents {
+			if _, ok := intent.(*edits.EditPlacementSelection); ok {
+				studioJSON(w, http.StatusConflict, map[string]any{"error": "Finish the take before editing the clip selection."})
+				return
+			}
+		}
 	}
 	if err := studioRecoveryConflict(s.path); err != nil {
 		studioJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})

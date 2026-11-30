@@ -83,8 +83,9 @@ type workspaceJob struct {
 	transport *workspaceTransport
 	// submitter is the button or link the user pressed; label names a job
 	// with no such control (a keyboard Undo). See workspaceJobLabel.
-	submitter js.Value
-	label     string
+	submitter        js.Value
+	label            string
+	layoutGeneration string
 }
 
 // workspaceTransport is a transport command sent beside the edit queue
@@ -1165,12 +1166,12 @@ func (u *workspaceUI) runJob(job workspaceJob) bool {
 	// On /studio a form in a fresh update region holds the last confirmed
 	// revision; one in a stale region keeps its own, and the service refuses it.
 	fresh := u.shell && workspacePresent(job.form) && !workspacePresent(job.form.Call("closest", "[data-region-stale]"))
-	if revision, exists := job.values["revision"]; job.target != "/__actions/split-placement" && exists && (revision == job.confirmed || fresh) {
+	if revision, exists := job.values["revision"]; !usesShownPlacement(job.target) && exists && (revision == job.confirmed || fresh) {
 		// Only advance our own queued gestures. A form already stale when
 		// queued keeps its stale revision for authoritative rejection.
 		job.values["revision"] = u.revision.Get()
 	}
-	if source, exists := job.values["source_revision"]; job.target != "/__actions/split-placement" && exists && (source == job.confirmedSource || fresh) {
+	if source, exists := job.values["source_revision"]; !usesShownPlacement(job.target) && exists && (source == job.confirmedSource || fresh) {
 		job.values["source_revision"] = u.sourceRevision
 	}
 	if job.method == methodPost {
@@ -1214,6 +1215,7 @@ func (u *workspaceUI) runJob(job workspaceJob) bool {
 	if job.target == "/__actions/audio" && job.values["inputEnabled"] == "on" {
 		u.status.Set("Checking microphone permission…")
 	}
+	job.layoutGeneration = workspaceAttr(u.root, "data-layout-generation")
 	projection, message, err := u.request(job)
 	if u.closed.Load() {
 		workspacePending(job, -1)
@@ -2249,6 +2251,12 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 	}
 	workspaceFormKeys = make([]workspaceFormKey, 0, 32)
 	defer func() { workspaceFormKeys = nil }()
+	// Native modals must release the top layer before a patch can remove
+	// their open attribute. Removing it alone can leave the workspace inert.
+	dialogs := current.Call("querySelectorAll", "dialog[open]")
+	for i := 0; i < dialogs.Length(); i++ {
+		dialogs.Index(i).Call("close")
+	}
 	// Browser-native serialization is one boundary crossing. Parse and walk the
 	// snapshots in Go so a large piano roll does not require thousands of DOM
 	// property reads for every queued note.

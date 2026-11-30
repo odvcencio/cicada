@@ -11,6 +11,7 @@ import (
 	"syscall/js"
 	"time"
 
+	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/workstation/control"
 )
 
@@ -27,6 +28,12 @@ type placementView struct {
 	key                 string
 	paused, playing     bool
 	expectedLeft        float64
+	meter               seq.MeterMap
+	signature           string
+	loopBand            js.Value
+	loopStart, loopEnd  int64
+	loopTicks           int64
+	loopName            string
 	wheelCallback       js.Func
 	wheelDelta          float64
 	wheelAt             time.Time
@@ -92,6 +99,9 @@ func (v *placementView) find() bool {
 	}
 	changed := !workspacePresent(v.root) || !v.root.Equal(root)
 	v.root = root
+	if signature := workspaceAttr(root, "data-timeline-meter"); signature != v.signature {
+		v.signature, v.meter = signature, arrangementMeter(signature)
+	}
 	key := placementViewStorage
 	scrollSelector, worldSelector := ".placement-scroll", ".placement-timeline"
 	if root.Call("hasAttribute", "data-scene-navigation").Bool() {
@@ -245,7 +255,7 @@ func (v *placementView) event(event js.Value) {
 	if (!workspacePresent(v.root) || !root.Equal(v.root)) && !v.find() {
 		return
 	}
-	if v.drawTool && workspacePresent(drawTarget) && (event.Get("type").String() == "click" || event.Get("type").String() == "keydown" && event.Get("key").String() == "Enter" && target.Equal(drawTarget)) {
+	if v.drawTool && workspacePresent(drawTarget) && !workspacePresent(root.Call("querySelector", ".placement-selection[open]")) && (event.Get("type").String() == "click" || event.Get("type").String() == "keydown" && event.Get("key").String() == "Enter" && target.Equal(drawTarget)) {
 		workspaceStop(event)
 		if !event.Get("repeat").Truthy() {
 			v.paintPattern(event, drawTarget)
@@ -257,6 +267,9 @@ func (v *placementView) event(event js.Value) {
 		switch workspaceAttr(target, "name") {
 		case "arrangeTool":
 			v.drawTool = value == "draw"
+			if group := root.Call("querySelector", ".placement-selection[open]"); v.drawTool && workspacePresent(group) {
+				group.Set("open", false)
+			}
 			v.showArrangeTool()
 		case "arrangeBrush":
 			v.brush = value
@@ -290,13 +303,25 @@ func (v *placementView) event(event js.Value) {
 			v.zoom = "fit"
 			v.root.Call("querySelector", "[name=placementZoom]").Set("value", v.zoom)
 			v.scale(false)
-		case "selected":
+		case "selected", "zoom-clip":
 			block := root.Call("querySelector", "[data-placement-selected=true]")
-			if workspacePresent(block) {
+			ticks := float64(placementTicks(root, "data-timeline-ticks"))
+			if workspacePresent(block) && ticks > 0 {
 				v.stopFollow()
-				ticks := float64(placementTicks(v.root, "data-placement-ticks"))
+				length := float64(placementTicks(block, "data-placement-length"))
+				available := v.scroll.Get("clientWidth").Float() - v.labelWidth()
+				zoomClip := workspaceAttr(button, "data-placement-view") == "zoom-clip"
+				if zoomClip {
+					v.zoom = placementClipZoom(length*v.bars()/ticks, v.bars(), available)
+					v.root.Call("querySelector", "[name=placementZoom]").Set("value", v.zoom)
+					v.scale(false)
+				}
 				width := v.world.Call("getBoundingClientRect").Get("width").Float() - v.labelWidth()
-				v.setScroll(math.Max(0, float64(placementTicks(block, "data-placement-at"))*width/ticks-16))
+				margin := 16.
+				if zoomClip {
+					margin = math.Max(0, (available-length*width/ticks)/2)
+				}
+				v.setScroll(float64(placementTicks(block, "data-placement-at"))*width/ticks - margin)
 			}
 		}
 	case "wheel":
@@ -333,6 +358,56 @@ func (v *placementView) event(event js.Value) {
 	v.remember()
 }
 
+// The native listening selection owns the highlight, including after Pause,
+// an edit to a marker, or a loop started from another control.
+func (v *placementView) showLoop(r *control.PlaybackRange, ready bool) {
+	band := v.root.Call("querySelector", ".placement-loop-range")
+	if !workspacePresent(band) {
+		return
+	}
+	var start, end int64
+	name := ""
+	if ready && r != nil && r.Loop && (r.Kind == "section" || r.Kind == "range" || r.Kind == "placement") {
+		start, end = r.Start, r.End
+		if r.Kind == "section" {
+			name = r.Name
+		}
+	}
+	timelineTicks := placementTicks(v.root, "data-timeline-ticks")
+	if band.Equal(v.loopBand) && start == v.loopStart && end == v.loopEnd && name == v.loopName && timelineTicks == v.loopTicks {
+		return
+	}
+	v.loopBand, v.loopStart, v.loopEnd, v.loopName, v.loopTicks = band, start, end, name, timelineTicks
+	ticks := float64(timelineTicks)
+	if end > start && ticks > 0 {
+		band.Get("style").Set("left", fmt.Sprintf("%.6f%%", 100*float64(start)/ticks))
+		band.Get("style").Set("width", fmt.Sprintf("%.6f%%", 100*float64(end-start)/ticks))
+		band.Set("hidden", false)
+	} else {
+		band.Set("hidden", true)
+	}
+	if name != "" {
+		// Sync when the native target changes. Leave a pending choice in the
+		// picker alone while the same section continues playing.
+		panel := v.root.Call("closest", "#arrangement")
+		if workspacePresent(panel) {
+			picker := panel.Call("querySelector", ".session-listening [name=section]")
+			if workspacePresent(picker) {
+				picker.Set("value", name)
+			}
+		}
+	}
+	buttons := v.root.Call("querySelectorAll", "[data-loop-section]")
+	for i := 0; i < buttons.Length(); i++ {
+		button := buttons.Index(i)
+		if name != "" && workspaceAttr(button, "data-loop-section") == name {
+			button.Call("setAttribute", "aria-current", "true")
+		} else {
+			button.Call("removeAttribute", "aria-current")
+		}
+	}
+}
+
 func (v *placementView) draw() {
 	if !v.find() {
 		return
@@ -340,7 +415,7 @@ func (v *placementView) draw() {
 	defer v.remember()
 	update := nativePlayback.Get()
 	line := v.root.Call("querySelector", "[data-placement-playhead]")
-	head := update.State.Playhead(control.GridMeterMap())
+	head := update.State.Playhead(v.meter)
 	if update.Ready {
 		if head.Playing && !v.playing {
 			v.paused = false
@@ -349,6 +424,7 @@ func (v *placementView) draw() {
 		v.playing = head.Playing
 	}
 	ready := update.Ready && time.Since(update.At) < time.Second && head.ClockFresh(time.Since(update.At), time.Second)
+	v.showLoop(head.Range, ready)
 	line.Set("hidden", !ready)
 	if !ready {
 		status := v.root.Call("querySelector", "[data-placement-playback-status]")
@@ -362,11 +438,7 @@ func (v *placementView) draw() {
 		}
 		return
 	}
-	ticks := float64(placementTicks(v.root, "data-placement-ticks"))
-	if v.key != placementViewStorage {
-		// A scene song's lanes span its real length, in the song's meter.
-		ticks = float64(placementTicks(v.scroll, "data-scene-ticks"))
-	}
+	ticks := float64(placementTicks(v.root, "data-timeline-ticks"))
 	if ticks <= 0 {
 		return
 	}
@@ -379,7 +451,8 @@ func (v *placementView) draw() {
 		line.Get("style").Set("left", leftStyle)
 	}
 	line.Call("setAttribute", "data-playhead-tick", strconv.FormatInt(int64(tick), 10))
-	text := fmt.Sprintf("%s · %s", map[bool]string{true: "Playing", false: "Stopped"}[head.Playing], vocalPos(int64(tick)/240*240))
+	bar, beat, step, _ := v.meter.Position(int64(tick))
+	text := fmt.Sprintf("%s · @%d.%d.%d", map[bool]string{true: "Playing", false: "Stopped"}[head.Playing], bar, beat, step)
 	status := v.root.Call("querySelector", "[data-placement-playback-status]")
 	status.Call("removeAttribute", "data-playback-unavailable")
 	if status.Get("textContent").String() != text {

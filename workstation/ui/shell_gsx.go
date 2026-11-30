@@ -18,14 +18,15 @@ import gosx "m31labs.dev/gosx"
 // Enter/Space keys; the server sets no tabindex, so without the chunk every tab
 // stays in the normal Tab order.
 type ShellFrameProps struct {
-	Region     string
-	Message    string
-	HasMessage bool
-	Href       string
+	Region          string
+	Message         string
+	HasMessage      bool
+	Href            string
+	DetailCollapsed bool
 }
 
 func ShellFrame(props ShellFrameProps, children ...gosx.Node) gosx.Node {
-	return gosx.El("div", gosx.Attrs(gosx.Attr("id", "studio-shell"), gosx.Attr("class", "shell"), gosx.Attr("data-phone-region", props.Region)), gosx.El("a", gosx.Attrs(gosx.Attr("class", "skip"), gosx.Attr("href", "#studio-center")), gosx.Text("Skip to workspace")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "studio-startup"), gosx.BoolAttr("data-studio-startup-status"), gosx.Attr("role", "status"), gosx.Attr("aria-live", "polite"), gosx.BoolAttr("hidden")), gosx.El("span", gosx.Attrs(gosx.BoolAttr("data-studio-startup-message")), gosx.Text("Opening Studio controls…")), gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("data-studio-startup-reload"), gosx.BoolAttr("hidden")), gosx.Text("Reload Studio"))), gosx.El("p", gosx.Attrs(gosx.Attr("id", "studio-refresh-notice"), gosx.Attr("class", "notice"), gosx.Attr("role", "status"), gosx.BoolAttr("hidden")), gosx.Text("The score changed while you have unsaved changes here. Save or copy them, then "), gosx.El("a", gosx.Attrs(gosx.Attr("href", props.Href)), gosx.Text("refresh this page")), gosx.Text(". Saving now is refused because the score moved on.")), gosx.If(props.HasMessage, gosx.Fragment(gosx.El("p", gosx.Attrs(gosx.Attr("class", "notice"), gosx.Attr("role", "status")), gosx.Expr(props.Message)))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "notices"), gosx.BoolAttr("data-gosx-toast-host"), gosx.Attr("role", "status"), gosx.Attr("aria-live", "polite"))), gosx.Expr(children))
+	return gosx.El("div", gosx.Attrs(gosx.Attr("id", "studio-shell"), gosx.Attr("class", "shell"), gosx.Attr("data-phone-region", props.Region), gosx.Attr("data-detail-collapsed", props.DetailCollapsed)), gosx.El("a", gosx.Attrs(gosx.Attr("class", "skip"), gosx.Attr("href", "#studio-center")), gosx.Text("Skip to workspace")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "studio-startup"), gosx.BoolAttr("data-studio-startup-status"), gosx.Attr("role", "status"), gosx.Attr("aria-live", "polite"), gosx.BoolAttr("hidden")), gosx.El("span", gosx.Attrs(gosx.BoolAttr("data-studio-startup-message")), gosx.Text("Opening Studio controls…")), gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("data-studio-startup-reload"), gosx.BoolAttr("hidden")), gosx.Text("Reload Studio"))), gosx.El("p", gosx.Attrs(gosx.Attr("id", "studio-refresh-notice"), gosx.Attr("class", "notice"), gosx.Attr("role", "status"), gosx.BoolAttr("hidden")), gosx.Text("The score changed while you have unsaved changes here. Save or copy them, then "), gosx.El("a", gosx.Attrs(gosx.Attr("href", props.Href)), gosx.Text("refresh this page")), gosx.Text(". Saving now is refused because the score moved on.")), gosx.If(props.HasMessage, gosx.Fragment(gosx.El("p", gosx.Attrs(gosx.Attr("class", "notice"), gosx.Attr("role", "status")), gosx.Expr(props.Message)))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "notices"), gosx.BoolAttr("data-gosx-toast-host"), gosx.Attr("role", "status"), gosx.Attr("aria-live", "polite"))), gosx.Expr(children))
 }
 
 type DockProps struct {

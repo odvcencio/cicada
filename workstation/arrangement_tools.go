@@ -42,7 +42,7 @@ func arrangementTools(p *project.Project, placement bool, barTicks, beatTicks in
 		class = "placement-navigation"
 		snap = field("Snap step", gosx.El("select", gosx.Attrs(gosx.Attr("name", "placementSnap"), gosx.BoolAttr("data-studio-view-control"), gosx.Attr("aria-label", "Snap step"), gosx.Attr("title", "Move and trim increments preserve timing offsets. T = triplet. Pattern starts remain on sixteenths. Shift-drag bypasses snap within those limits.")), gosx.Fragment(snapOptions...)))
 		placementExtras = gosx.Fragment(gosx.El("label", gosx.Attrs(gosx.Attr("class", "placement-follow")), gosx.El("input", gosx.Attrs(gosx.Attr("type", "checkbox"), gosx.Attr("name", "placementCopy"), gosx.Attr("aria-label", "Copy on drag"), gosx.BoolAttr("data-studio-view-control"))), gosx.Text("Copy drag")),
-			viewButton("selected", "Show selected"))
+			viewButton("selected", "Show selected"), viewButton("zoom-clip", "Zoom to clip"))
 		editStatus = gosx.El("span", gosx.Attrs(gosx.BoolAttr("data-placement-edit-status"), gosx.Attr("role", "status"), gosx.Attr("aria-live", "polite"), gosx.Attr("class", "muted placement-edit-status")), gosx.Text("Drag moves · Option/Alt-drag copies · Shift-drag is free · hold edges to scroll"))
 	}
 	return gosx.El("div", gosx.Attrs(gosx.Attr("class", class), gosx.Attr("aria-label", "Arrangement navigation")),

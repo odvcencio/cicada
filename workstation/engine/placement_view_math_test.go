@@ -34,7 +34,18 @@ func TestNextPlacementZoomOrdersFitByWidth(t *testing.T) {
 	}
 }
 
-func TestArrangementMeter(t *testing.T) {
+func TestPlacementClipZoomAndRulerMeter(t *testing.T) {
+	for _, test := range []struct {
+		length, bars, width float64
+		want                string
+	}{
+		{4, 64, 1000, "192"}, {1, 64, 1000, "384"}, {64, 64, 1000, "fit"},
+		{4, 64, 280, "48"}, {20, 24, 280, "fit"}, {1, 1, 1200, "fit"},
+	} {
+		if got := placementClipZoom(test.length, test.bars, test.width); got != test.want {
+			t.Errorf("clip %g bars of %g at %g px: got %s, want %s", test.length, test.bars, test.width, got, test.want)
+		}
+	}
 	for signature, ticks := range map[string]int64{"3/4": 2880, "7/8": 3360, "4/4": 3840, "": 3840} {
 		if got := arrangementMeter(signature).BarStart(1); got != ticks {
 			t.Errorf("%q bar 2 at %d, want %d", signature, got, ticks)

@@ -76,6 +76,15 @@
 .shell #view-panel-mixer .strip-fader input[type=range]:disabled { opacity:.45; cursor:default; }
 .shell #view-panel-mixer .strip-readout { grid-column:2; justify-self:end; color:var(--text); font:600 13px var(--mono); }
 .shell #view-panel-mixer .strip-readout small { display:block; color:var(--muted); font:10px var(--mono); text-align:right; }
+.shell #view-panel-mixer .strip-precision { grid-column:2; width:100%; min-width:0; margin:0; padding:0; border:0; }
+.shell #view-panel-mixer .strip-precision summary { display:flex; justify-content:flex-end; padding:3px 5px; border:1px solid var(--border); border-radius:3px; background:var(--bg); cursor:pointer; }
+.shell #view-panel-mixer .strip-precision summary::-webkit-details-marker { display:none; }
+.shell #view-panel-mixer .strip-precision summary:is(:hover,:focus-visible),.shell #view-panel-mixer .strip-precision[open] summary { border-color:var(--track-color,var(--amber)); }
+.shell #view-panel-mixer .strip-precision .action-form { margin-top:4px; }
+.shell #view-panel-mixer .strip-precision :is(input,button) { box-sizing:border-box; width:100%; min-width:0; min-height:24px; padding:2px 3px; font:11px var(--mono); }
+.shell #view-panel-mixer .strip-precision input[type=number] { appearance:textfield; }
+.shell #view-panel-mixer .strip-precision input::-webkit-inner-spin-button { appearance:none; }
+.shell #view-panel-mixer .strip-precision input + button { margin-top:3px; }
 
 /* Mute and solo: one-click toggles; the pressed state is the saved state. */
 .shell .strip-toggles { display:flex; gap:6px; }

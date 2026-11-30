@@ -1,9 +1,7 @@
 package main
 
 import (
-	"slices"
-	"sort"
-
+	"m31labs.dev/cicada/project"
 	"m31labs.dev/cicada/workstation/ui"
 	"m31labs.dev/gosx"
 )
@@ -12,7 +10,7 @@ func (s *studioApp) listeningForm(v workspace, csrf, selected string, children .
 	return ui.Form(ui.FormProps{Action: "/__actions/transport", CSRF: csrf, Revision: v.Revision, ReturnTo: placementURL(selected), Class: "action-form"}, children...)
 }
 
-func (s *studioApp) sessionListening(v workspace, csrf, selected string, end int64) gosx.Node {
+func (s *studioApp) sessionListening(v workspace, csrf, selected string, end int64, sections []project.Section) gosx.Node {
 	start, finish := int64(0), min(end, v.Project.MeterMap().BarStart(4))
 	if v.Project.Arrange != nil {
 		for _, place := range v.Project.Arrange.Placements {
@@ -23,17 +21,15 @@ func (s *studioApp) sessionListening(v workspace, csrf, selected string, end int
 		}
 	}
 	var section gosx.Node = gosx.Fragment()
-	if v.Project.Arrange != nil && len(v.Project.Arrange.Markers) > 0 {
-		markers := slices.Clone(v.Project.Arrange.Markers)
-		sort.SliceStable(markers, func(i, j int) bool { return markers[i].AtTick < markers[j].AtTick })
+	if len(sections) > 0 {
 		var names []string
 		chosen := ""
-		for _, marker := range markers {
-			if marker.AtTick >= end {
+		for _, marker := range sections {
+			if marker.AtTick == marker.EndTick {
 				continue
 			}
 			names = append(names, marker.ID)
-			if chosen == "" || marker.AtTick <= start {
+			if marker.AtTick <= start && start < marker.EndTick {
 				chosen = marker.ID
 			}
 		}
