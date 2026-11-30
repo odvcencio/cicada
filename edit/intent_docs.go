@@ -347,7 +347,7 @@ var intentDocs = map[string]typeDoc{
 		Meaning: "moves or duplicates named placements together on their tracks",
 		Notes:   "The earliest selected placement starts at At. A duplicate without At starts after the whole selection on the first compatible tick.",
 		Examples: []string{
-			"{\"kind\":\"editplacementselection\",\"placements\":[\"drum-verse\",\"bass-verse\"],\"action\":\"duplicate\",\"at\":\"@9.1.1\"}",
+			"{\"kind\":\"editplacementselection\",\"placements\":[\"intro\",\"verse\"],\"action\":\"duplicate\",\"at\":\"@5.1.1\"}",
 		},
 		Fields: map[string]string{
 			"Action":     "move or duplicate",
@@ -358,7 +358,7 @@ var intentDocs = map[string]typeDoc{
 	"EditTimelineTime": {
 		Meaning: "inserts, deletes, or duplicates whole bars across every track of a named arrangement, including its markers and controls",
 		Examples: []string{
-			"{\"kind\":\"edittimelinetime\",\"action\":\"duplicate\",\"bar\":5,\"bars\":4}",
+			"{\"kind\":\"edittimelinetime\",\"action\":\"duplicate\",\"bar\":1,\"bars\":2}",
 		},
 		Fields: map[string]string{
 			"Action": "insert, delete, or duplicate",

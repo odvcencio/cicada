@@ -14,7 +14,7 @@ import (
 // EditTimelineTime inserts, deletes, or duplicates whole bars across every
 // track of a named arrangement, including its markers and controls.
 //
-// Example: {"kind":"edittimelinetime","action":"duplicate","bar":5,"bars":4}
+// Example: {"kind":"edittimelinetime","action":"duplicate","bar":1,"bars":2}
 type EditTimelineTime struct {
 	Action string `json:"action" cicada:"required"` // insert, delete, or duplicate
 	Bar    int    `json:"bar" cicada:"required"`    // one-based first bar
