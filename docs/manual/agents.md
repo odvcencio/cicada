@@ -126,14 +126,22 @@ and is absent for a switch. `cicada help <command> --json` gives one command.
     },
     {
       "name": "apply",
-      "summary": "apply typed edit intents to a score",
+      "summary": "apply, undo or redo typed edit intents on a score",
       "usage": [
-        "cicada apply <score.cicada> <intents.json> [--write] [--json] [--author <name>] [--session <id>]"
+        "cicada apply <score.cicada> (<intents.json> | --undo | --redo) [--write] [--json] [--author <name>] [--session <id>]"
       ],
       "flags": [
         {
+          "name": "--undo",
+          "description": "preview or restore the score before its last written apply"
+        },
+        {
+          "name": "--redo",
+          "description": "preview or reapply the last undone write"
+        },
+        {
           "name": "--write",
-          "description": "write the validated edits (default: print a diff only)"
+          "description": "write the validated edit, undo or redo (default: print a diff only)"
         }
       ]
     }
@@ -586,11 +594,19 @@ When the batch fails, `error.code` is one of:
 - `usage`: the arguments are wrong.
 - `read`: the score or the intents file cannot be read.
 - `decode`: the JSON does not match the envelope or an intent's kind.
-- `revision_mismatch`: the envelope's `revision` is not the score's.
+- `revision_mismatch`: the envelope's `revision` (or the disk revision for `--undo`/`--redo`) is not the score's.
 - `intent_refused`: an intent is refused.
 - `invalid_result`: the edited score does not compile.
+- `nothing_to_undo`: no prior written edit exists in history for `--undo`.
+- `nothing_to_redo`: no undone edit exists in history for `--redo`.
 - `write`: the edit could not be written.
 <!-- /apply-error-codes -->
+
+Passing `--undo` or `--redo` instead of `<intents.json>` previews or restores
+byte-exact snapshots recorded by `apply --write` (stored under
+`.cicada/snapshots` with a per-score cursor). Without `--write`, only the
+unified diff is returned; with `--write`, exact bytes are restored atomically
+if the disk revision matches the cursor.
 
 `index`, `kind` and, where the code knows it, `field` name the intent at
 fault. When an intent states why it refused, `reason` carries a stable code
@@ -1289,8 +1305,8 @@ transport's commit lock.
 
 ## The MCP server
 
-`cicada mcp [--root <dir>] [--allow-user-library]` serves the read-only tools
-and the guide to an agent host that speaks the Model Context Protocol (MCP).
+`cicada mcp [--root <dir>] [--allow-user-library]` serves the Cicada toolset
+and guide resources to an agent host that speaks the Model Context Protocol (MCP).
 The host starts it as a subprocess and talks to it on standard input and
 output, one JSON-RPC message per line, for example with this entry in the
 host's server list:
@@ -1333,6 +1349,12 @@ URI is error -32602 (-32002 after `initialize`).
 | `explain` | `diagnostic` or `construct` | `cicada.diagnostics.v1` (`diagnostics --json`) or `cicada.explain.v1` (`explain --json`) |
 | `library` | `path` | `cicada.library.v1` (`lib list --json`, `lib show --json`) |
 | `params` | `voice`, `scope`, `control` | `cicada.params_index.v1` without arguments (`params --json --index`, about 19 KB), `cicada.params.v1` with them (`params --json --voice <voice> --scope <kind> <control>`) |
+| `new_song` | `path`, `title`, `limiter` | `cicada.new_song.v1` — scaffolds a valid edition-2 score inside `--root` without overwriting existing files |
+| `apply` | `score`, `revision`, `intents`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --json`) — previews or writes revision-checked edits and records undo history |
+| `undo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --undo --json`) — previews or restores the score before its last written edit |
+| `redo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --redo --json`) — previews or reapplies the last undone edit |
+| `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `normalize`, `export` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root` |
+| `audition` | `score`, `from`, `bars`, `tracks`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness and true peaks |
 
 Every argument is optional except where the table says "or". A tool returns
 its document in `structuredContent` and the same JSON as the one text block.
@@ -1352,12 +1374,9 @@ that are not an object, is a JSON-RPC error (-32602).
 Malformed input does not stop the server. A line that is not JSON gets -32700;
 JSON that is not a request object, an `id` that is not a string or a number,
 or a missing or non-string `method` gets -32600, with the request's `id` when
-it can be read; a line over 4 MiB is skipped and gets -32600. A tool that
-fails unexpectedly gets -32603 for that request alone, and its stack goes to
-standard error. The server writes nothing but its empty stand-in for the user
-library, opens no connection, and exits when its input closes. Editing,
-rendering and listening (`apply`, `render`, `audition`) are not served yet:
-run those commands directly.
+it can be read; a line over 4 MiB is skipped and gets -32600. A tool that fails unexpectedly gets -32603 for that request alone, and its stack goes to
+standard error. Every file read or written by `new_song`, `apply`, `undo`, `redo`,
+`render`, and `audition` stays confined inside `--root` via `mcpPath`.
 
 ## The agent task suite
 
