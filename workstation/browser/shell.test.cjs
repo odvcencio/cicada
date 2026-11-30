@@ -646,10 +646,10 @@ test('shell Space toggles actual playback, Home returns to start, and Audio unlo
 });
 
 test('shell queues Play then Stop in click order without closing open Arrange drafts (#394)', async () => {
-  const {page} = await openShell();
+  const {page} = await openShell('?tab=arrange');
   await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
 
-  const details = page.locator('#arrangement details.arrange-popover').filter({has: page.getByText('Project', {exact: true})});
+  const details = page.locator('#arrangement details').filter({has: page.locator('input[name=title]')}).first();
   if (!(await details.evaluate(node => node.open))) {
     await details.locator('summary').click();
   }
@@ -678,10 +678,10 @@ test('shell queues Play then Stop in click order without closing open Arrange dr
   await page.locator('#transport-form button[value=stop]').click();
   releaseFirst();
 
-  await until(async () => sentActions.length === 2, 'second transport command must be sent while first is pending');
+  await waitUntil(async () => sentActions.length === 2, 'second transport command must be sent while first is pending');
   assert.deepEqual(sentActions, ['play', 'stop']);
-  await until(async () => {
-    const res = await page.request.get(new URL('/api/transport', page.url()).href);
+  await waitUntil(async () => {
+    const res = await page.request.get(new URL('/api/transport', process.env.CICADA_STUDIO_URL).href);
     const state = await res.json();
     return state.playing === false;
   }, 'transport should end stopped');
