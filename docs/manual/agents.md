@@ -1230,9 +1230,13 @@ key, chords, levels, loudness per bar and section, band owners and
 collisions, where each track sounds, repeats, silences and the highest peaks
 split into the stems that make them. [Audition](audition.md) describes every
 field. The default document is a summary small enough to read whole;
-`--detail` adds the per-bar and per-beat detail. An unknown `--tracks` name
-fails with `unknown_track` and `valid_tracks`; an empty or repeated one with
-`usage`.
+`--detail` adds the per-bar and per-beat detail. Pass `--against <ref.wav>` to
+compare the rendered mix's integrated loudness, true peak, loudness range,
+7-band spectral tilt, centroid, and stereo width against any 16/24/32-bit PCM or
+float32 reference WAV (added under `reference`). An unknown `--tracks` name
+fails with `unknown_track` and `valid_tracks`; an unreadable or invalid
+`--against` file fails with `invalid_reference`; an empty or repeated track name
+fails with `usage`.
 
 This example reads the page's score after the edit above. The rules the
 report applies are in `bands` and `activity`, so a client need not hard-code
