@@ -911,6 +911,11 @@ command prints and, when the documentation gives a fix for that cause, a
   that writes to `-o`.
 - `sampler_memory`: the sampler packs exceed the resident PCM cap.
 - `unknown_track`: `stems --tracks` names a track the score does not have; `valid_tracks` lists the score's tracks.
+- `no_live_block`: `--macro` or `--state` was passed for a score without a `live` block.
+- `unknown_macro`: `--macro` names a macro the score's `live` block does not declare.
+- `unknown_state`: `--state` names a state the score's `live` block does not declare.
+- `macro_out_of_range`: `--macro` value is outside 0 to 1.
+- `state_requires_scenes`: `--state` was passed for a score that uses an `arrange` block instead of scenes.
 - `render_failed`: another render or write error; the message says which.
 - `true_peak_and_dc_unmet`: no pass met the true-peak ceiling and the DC limit.
 - `loudness_unmeasurable`: the render has no measurable loudness.

@@ -1,6 +1,7 @@
 package render
 
 import (
+	"maps"
 	"math"
 
 	"m31labs.dev/cicada/kernel/engine"
@@ -70,5 +71,7 @@ func sameNonGainOptions(a, b Options) bool {
 		a.Block == b.Block && math.Float32bits(a.MasterBiasL) == math.Float32bits(b.MasterBiasL) &&
 		math.Float32bits(a.MasterBiasR) == math.Float32bits(b.MasterBiasR) && a.MaxResidentPCM == b.MaxResidentPCM &&
 		a.Jobs == b.Jobs &&
-		a.TrackStemsOnly == b.TrackStemsOnly
+		a.TrackStemsOnly == b.TrackStemsOnly &&
+		maps.Equal(a.Macros, b.Macros) &&
+		a.State == b.State
 }

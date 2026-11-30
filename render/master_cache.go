@@ -108,6 +108,8 @@ type masterCacheKey struct {
 	assetRoot  string
 	assetDir   string
 	baseline   bool
+	macrosKey  string
+	state      string
 	atPoint    bool // the signal is the one at the chain's gain point
 }
 
