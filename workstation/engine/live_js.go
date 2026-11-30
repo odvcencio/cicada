@@ -1145,9 +1145,8 @@ func rememberLiveMIDI(connected bool) {
 func (u *liveUI) midiStatus(message string) {
 	if inline := u.query("[data-live-midi-message]"); workspacePresent(inline) {
 		inline.Set("textContent", message)
-	} else {
-		u.status.Set(message)
 	}
+	u.status.Set(message)
 }
 
 func (u *liveUI) enableMIDI() {
@@ -1259,7 +1258,7 @@ func (u *liveUI) bindMIDI() {
 	}
 	u.webMIDIPorts = ports
 	u.renderMIDIPortDevices()
-	u.midiStatus(fmt.Sprintf("MIDI enabled · Inputs %d", count))
+	u.midiStatus(fmt.Sprintf("MIDI enabled · %d inputs · no system-exclusive access", count))
 }
 func (u *liveUI) midiMessage(device string, data js.Value) {
 	u.midiMessageAt(device, data, nil)
