@@ -194,6 +194,24 @@ func TestStudioLibrarySavePresetValuesAndUndo(t *testing.T) {
 	}
 }
 
+func TestStudioLibrarySavePresetOnTrackWithNamedSends(t *testing.T) {
+	h, filename := libraryStudio(t)
+	score := strings.Replace(studioLibraryScore, "track lead acid { cutoff=900Hz pan=0.2 }",
+		"fx room reverb {}\nfx echo delay {}\ntrack lead acid { cutoff=900Hz pan=0.2 send room = -16dB send echo = -23dB }", 1)
+	if err := os.WriteFile(filename, []byte(score), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := studioCall(t, h, "/api/library/save", studioEdit{Revision: studioRevision([]byte(score)), SourceRevision: studioProjectReceipt(t, filename), Track: "lead", Name: "bright"})
+	current, err := os.ReadFile(filename)
+	if err != nil || r.Code != http.StatusOK {
+		t.Fatalf("save preset: %v %d %s", err, r.Code, r.Body)
+	}
+	_, preset, found := strings.Cut(string(current), "preset bright")
+	if !found || strings.Contains(preset, "send") || !strings.Contains(preset, "cutoff = 900Hz") || !strings.Contains(string(current), "send echo = -23dB") {
+		t.Fatalf("preset or track routing changed unexpectedly:\n%s", current)
+	}
+}
+
 func studioLibraryPCMEqual(t *testing.T, filename string, a, b []byte) {
 	t.Helper()
 	for _, rate := range []int{44100, 48000} {

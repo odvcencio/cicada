@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"m31labs.dev/cicada/host/recording"
 	"m31labs.dev/cicada/internal/paramdefs"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
@@ -90,6 +91,11 @@ func (b *backend) request(ctx context.Context, method, path string, input any) (
 		copy.Timeout = 60 * time.Second // a placement variation or mix polish checks rendered sound
 		client = &copy
 	}
+	if method == http.MethodPost && path == "/api/instrument-draft/soundpack" {
+		copy := *client
+		copy.Timeout = 3*time.Minute + 5*time.Second
+		client = &copy
+	}
 	if payload, ok := input.(map[string]any); ok && method == http.MethodPost && path == "/api/pattern" && payload["action"] == "duplicate" {
 		copy := *client
 		copy.Timeout = 60 * time.Second // material copies check the original song's sound
@@ -126,6 +132,9 @@ func (b *backend) call(ctx context.Context, method, path string, input, output a
 	limit := int64(8 << 20)
 	if path == "/api/workspace" || path == "/api/intents" || path == "/api/record" {
 		limit = 32 << 20
+	}
+	if strings.HasPrefix(path, "/api/visual-sampler/map?") {
+		limit = recording.VisualMapRequestLimit
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {

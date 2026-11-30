@@ -28,6 +28,8 @@
 .shell #view-panel-session #live td.live-keep { display:table-cell; height:52px; padding:6px 10px; border:1px dashed var(--border); border-radius:4px; color:var(--muted); font-size:12px; font-weight:650; vertical-align:middle; }
 .shell #view-panel-session #live tr.live-stop-row :is(th,td) { padding-top:4px; color:var(--muted); font:500 10px var(--mono); letter-spacing:.08em; text-transform:uppercase; vertical-align:middle; }
 .shell #view-panel-session #live tr.live-stop-row button { min-height:27px; flex-direction:row; align-items:center; font:500 11px system-ui,sans-serif; color:var(--muted); background:none; }
+.shell #view-panel-session #live td.live-arrangement-link { padding:12px 8px; color:var(--muted); font-size:12px; }
+.shell #view-panel-session #live .live-arrangement-link button { display:inline; width:auto; min-height:24px; padding:0 6px; border:0; background:none; color:var(--mint); text-decoration:underline; font:inherit; }
 /* Live input below the matrix. */
 .shell #view-panel-session #live > :not(details):not(.panel-heading) { margin-inline:12px; }
 .shell #view-panel-session #live .live-keyboard,

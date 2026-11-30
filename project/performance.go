@@ -17,12 +17,13 @@ type Performance struct {
 }
 
 type PerformedNote struct {
-	Tick        int64                 `json:"tick" cicada:"Inclusive note start" unit:"ticks" range:"0..1099511627775"`
-	EndTick     int64                 `json:"end_tick" cicada:"Exclusive note end" unit:"ticks" range:"1..1099511627776"`
-	Note        uint8                 `json:"note" cicada:"MIDI pitch" range:"0..127"`
-	Velocity    uint8                 `json:"velocity" cicada:"Played note velocity" range:"1..127"`
-	Expressions []PerformedExpression `json:"expressions,omitempty" cicada:"Played controller samples relative to this note" range:"0..65536"`
-	Group       uint16                `json:"group,omitempty" cicada:"Shared gesture lane ordinal; zero is unbound" range:"0..512"`
+	Tick         int64                 `json:"tick" cicada:"Inclusive note start" unit:"ticks" range:"0..1099511627775"`
+	EndTick      int64                 `json:"end_tick" cicada:"Exclusive note end" unit:"ticks" range:"1..1099511627776"`
+	Note         uint8                 `json:"note" cicada:"MIDI pitch" range:"0..127"`
+	Velocity     uint8                 `json:"velocity" cicada:"Played note velocity" range:"1..127"`
+	Articulation string                `json:"articulation,omitempty" cicada:"Sample pack articulation: sustain, legato, or staccato" default:"sustain"`
+	Expressions  []PerformedExpression `json:"expressions,omitempty" cicada:"Played controller samples relative to this note" range:"0..65536"`
+	Group        uint16                `json:"group,omitempty" cicada:"Shared gesture lane ordinal; zero is unbound" range:"0..512"`
 }
 
 type ControlGroup struct {
@@ -49,7 +50,8 @@ func (p *Performance) Kernel() *seq.Performance {
 	}
 	out := &seq.Performance{LengthTicks: p.LengthTicks, Notes: make([]seq.PerformedNote, len(p.Notes))}
 	for i, note := range p.Notes {
-		out.Notes[i] = seq.PerformedNote{Tick: note.Tick, EndTick: note.EndTick, Note: note.Note, Velocity: note.Velocity, Group: note.Group}
+		articulation, _ := expression.ParseArticulation(note.Articulation)
+		out.Notes[i] = seq.PerformedNote{Tick: note.Tick, EndTick: note.EndTick, Note: note.Note, Velocity: note.Velocity, Group: note.Group, Articulation: articulation}
 		for _, point := range note.Expressions {
 			value := point.Value
 			params := seq.Expression{Set: true, PitchCents: value.PitchCents, Pressure: value.Pressure, Timbre: value.Timbre, VibratoDepthCents: value.VibratoDepthCents, VibratoRateHz: point.VibratoRateHz}
@@ -72,7 +74,7 @@ func projectPerformance(p *seq.Performance) *Performance {
 	}
 	out := &Performance{LengthTicks: p.LengthTicks, Notes: make([]PerformedNote, len(p.Notes))}
 	for i, note := range p.Notes {
-		out.Notes[i] = PerformedNote{Tick: note.Tick, EndTick: note.EndTick, Note: note.Note, Velocity: note.Velocity, Group: note.Group}
+		out.Notes[i] = PerformedNote{Tick: note.Tick, EndTick: note.EndTick, Note: note.Note, Velocity: note.Velocity, Group: note.Group, Articulation: note.Articulation.String()}
 		for _, point := range note.Expressions {
 			value := point.Params
 			out.Notes[i].Expressions = append(out.Notes[i].Expressions, PerformedExpression{Tick: point.Tick, Value: NoteExpression{PitchCents: value.PitchCents, Pressure: value.Pressure, Timbre: value.Timbre, VibratoDepthCents: value.VibratoDepthCents}, VibratoRateHz: value.VibratoRateHz})
@@ -159,15 +161,24 @@ func validatePerformedTrack(p *Project, track Track, pattern Pattern) error {
 			return fmt.Errorf("performed notes need a pitched instrument on track %s", track.ID)
 		}
 	}
-	samplerTrack := false
+	samplerTrack, packTrack := false, false
 	for _, sampler := range p.Samplers {
 		if sampler.Name != track.Kind {
 			continue
 		}
 		if sampler.Pack != "" {
-			return fmt.Errorf("performed notes for sample packs are not supported yet")
+			packTrack = true
+			if len(pattern.Performance.Groups) > 0 {
+				return fmt.Errorf("CICADA-UNSUPPORTED: sample packs do not support shared gestures on track %s", track.ID)
+			}
 		}
 		samplerTrack = true
+	}
+	for _, note := range pattern.Performance.Notes {
+		articulation, ok := expression.ParseArticulation(note.Articulation)
+		if !ok || articulation != expression.Sustain && !packTrack {
+			return fmt.Errorf("CICADA-UNSUPPORTED: track %s needs a sample pack for legato or staccato", track.ID)
+		}
 	}
 	modeled := isModeledPiano(p, track.Kind) || isModeledKeys(p, track.Kind)
 	pitched := track.Kind == "acid" || modeled || samplerTrack

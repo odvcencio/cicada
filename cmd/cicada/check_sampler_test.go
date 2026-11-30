@@ -124,6 +124,22 @@ func TestCheckReportsAVelocityNoZoneCovers(t *testing.T) {
 	}
 }
 
+func TestCheckSamplerPackPerformedVelocity(t *testing.T) {
+	quiet := testpack.Options{Zones: []testpack.Zone{{KeyLow: 48, KeyHigh: 72, VelocityHigh: 60}}}
+	for _, velocity := range []int{60, 100} {
+		pattern := fmt.Sprintf("pattern melody performance length=3840ticks { note 60 at=17ticks length=701ticks velocity=%d; }\n", velocity)
+		path, _, _ := writeSamplerProject(t, quiet, pattern)
+		var stdout, stderr bytes.Buffer
+		err := checkPaths([]string{path}, &stdout, &stderr)
+		if velocity == 60 && err != nil {
+			t.Fatalf("a mapped performed note was refused: %v\n%s", err, stderr.String())
+		}
+		if velocity == 100 && (err == nil || !strings.Contains(stderr.String(), "CICADA-SAMPLER-ZONE: performed note 1, pitch c4 (MIDI 60) at velocity 100 on track lead")) {
+			t.Fatalf("wanted a performed velocity range error: %v\n%s", err, stderr.String())
+		}
+	}
+}
+
 // Humanize moves a step's velocity by up to its amount, so check tests every
 // velocity it can reach.
 func TestCheckReportsAVelocityOnlyHumanizeReaches(t *testing.T) {

@@ -13,34 +13,35 @@ import (
 // syntax the grammar has as one of these or as structure, and a test keeps
 // that classification complete.
 const (
-	InputAccent            = "accent"             // a step's ^
-	InputSlide             = "slide"              // a step's ~
-	InputRatchet           = "ratchet"            // a step's or hit's *N
-	InputChance            = "chance"             // a step's or hit's ?N
-	InputBrackets          = "brackets"           // [a2 c3 e3]: a tuplet on acid, a chord elsewhere
-	InputVelocityRow       = "velocity row"       // velocity:
-	InputPressureRow       = "pressure row"       // pressure:
-	InputTimbreRow         = "timbre row"         // timbre:
-	InputBendRow           = "bend row"           // bend:
-	InputVibratoRow        = "vibrato row"        // vibrato:
-	InputSwing             = "swing"              // swing =
-	InputGate              = "gate"               // gate =
-	InputTranspose         = "transpose"          // transpose =
-	InputHumanize          = "humanize"           // humanize =
-	InputPerformedVelocity = "performed velocity" // a performed note's velocity =
-	InputGestureBend       = "gesture bend"       // a gesture's bend
-	InputGesturePressure   = "gesture pressure"   // a gesture's pressure
-	InputGestureTimbre     = "gesture timbre"     // a gesture's timbre
-	InputGestureVibrato    = "gesture vibrato"    // a gesture's vibrato and rate
-	InputHitAccent         = "accented hit"       // a drum hit X
-	InputHitVelocity       = "hit velocity"       // a drum hit x1 to x9
+	InputAccent                = "accent"             // a step's ^
+	InputSlide                 = "slide"              // a step's ~
+	InputRatchet               = "ratchet"            // a step's or hit's *N
+	InputChance                = "chance"             // a step's or hit's ?N
+	InputBrackets              = "brackets"           // [a2 c3 e3]: a tuplet on acid, a chord elsewhere
+	InputVelocityRow           = "velocity row"       // velocity:
+	InputPressureRow           = "pressure row"       // pressure:
+	InputTimbreRow             = "timbre row"         // timbre:
+	InputBendRow               = "bend row"           // bend:
+	InputVibratoRow            = "vibrato row"        // vibrato:
+	InputSwing                 = "swing"              // swing =
+	InputGate                  = "gate"               // gate =
+	InputTranspose             = "transpose"          // transpose =
+	InputHumanize              = "humanize"           // humanize =
+	InputPerformedVelocity     = "performed velocity" // a performed note's velocity =
+	InputPerformedArticulation = "performed articulation"
+	InputGestureBend           = "gesture bend"     // a gesture's bend
+	InputGesturePressure       = "gesture pressure" // a gesture's pressure
+	InputGestureTimbre         = "gesture timbre"   // a gesture's timbre
+	InputGestureVibrato        = "gesture vibrato"  // a gesture's vibrato and rate
+	InputHitAccent             = "accented hit"     // a drum hit X
+	InputHitVelocity           = "hit velocity"     // a drum hit x1 to x9
 )
 
 // MelodicInputs, PerformedInputs and DrumInputs list the inputs of each kind
 // of pattern.
 var (
 	MelodicInputs   = []string{InputAccent, InputSlide, InputRatchet, InputChance, InputBrackets, InputVelocityRow, InputPressureRow, InputTimbreRow, InputBendRow, InputVibratoRow, InputSwing, InputGate, InputTranspose, InputHumanize}
-	PerformedInputs = []string{InputPerformedVelocity, InputGestureBend, InputGesturePressure, InputGestureTimbre, InputGestureVibrato}
+	PerformedInputs = []string{InputPerformedVelocity, InputPerformedArticulation, InputGestureBend, InputGesturePressure, InputGestureTimbre, InputGestureVibrato}
 	DrumInputs      = []string{InputHitAccent, InputHitVelocity, InputRatchet, InputChance, InputSwing, InputGate, InputTranspose, InputHumanize}
 )
 
@@ -86,7 +87,7 @@ var PatternSyntax = map[string]string{
 	"*": InputRatchet, "?": InputChance, "%": InputChance, "use": "structure", "transpose": InputTranspose, "+": InputTranspose,
 	"velocity": InputPerformedVelocity, "gesture-group": "structure", "gesture": "structure", "note": "structure", "at": "structure",
 	"length": "structure", "group": "structure", "bend": InputGestureBend, "pressure": InputGesturePressure, "timbre": InputGestureTimbre,
-	"vibrato": InputGestureVibrato, "rate": InputGestureVibrato,
+	"vibrato": InputGestureVibrato, "rate": InputGestureVibrato, "articulation": InputPerformedArticulation,
 	// fields
 	"name": "structure", "value": "structure", "repeat": "structure",
 	// the expression rows the label allows
@@ -173,6 +174,9 @@ func PatternInputs(p Pattern) ([]string, error) {
 	if performance := p.Performance; performance != nil {
 		for _, note := range performance.Notes {
 			carried[InputPerformedVelocity] = true
+			if note.Articulation != 0 {
+				carried[InputPerformedArticulation] = true
+			}
 			for _, point := range note.Expressions {
 				gesture(carried, point.Params.PitchCents, point.Params.VibratoDepthCents)
 			}
@@ -261,10 +265,13 @@ func VoiceInputs(s *Score, kind string) map[string]string {
 		return row
 	}
 	common := func() map[string]string {
-		return map[string]string{InputSlide: p, InputRatchet: p, InputChance: p, InputSwing: p, InputGate: p, InputTranspose: p}
+		return map[string]string{InputSlide: p, InputRatchet: p, InputChance: p, InputSwing: p, InputGate: p, InputTranspose: p, InputPerformedArticulation: r}
 	}
 	gestures := func(effect string) map[string]string {
 		return map[string]string{InputPerformedVelocity: effect, InputGestureBend: effect, InputGesturePressure: effect, InputGestureTimbre: effect, InputGestureVibrato: effect}
+	}
+	pitchedWithoutGestures := func() map[string]string {
+		return with(with(common(), gestures(r)), map[string]string{InputAccent: i, InputBrackets: EffectChord, InputVelocityRow: p, InputPressureRow: r, InputTimbreRow: r, InputBendRow: r, InputVibratoRow: r, InputHumanize: p, InputPerformedVelocity: p})
 	}
 	_, isModal := modal.ParseTrackKind(kind)
 	switch {
@@ -272,7 +279,7 @@ func VoiceInputs(s *Score, kind string) map[string]string {
 		return with(common(), map[string]string{InputAccent: p, InputBrackets: EffectTuplet, InputVelocityRow: i, InputPressureRow: i, InputTimbreRow: i, InputBendRow: p, InputVibratoRow: p, InputHumanize: r,
 			InputPerformedVelocity: p, InputGestureBend: p, InputGesturePressure: i, InputGestureTimbre: i, InputGestureVibrato: p})
 	case kind == "piano" || keyboard.ID(kind) != 0 && !declaresInstrument(s, kind):
-		return with(with(common(), gestures(r)), map[string]string{InputAccent: i, InputBrackets: EffectChord, InputVelocityRow: p, InputPressureRow: r, InputTimbreRow: r, InputBendRow: r, InputVibratoRow: r, InputHumanize: p})
+		return pitchedWithoutGestures()
 	case isModal || kind == "guitar":
 		gate := p
 		if isModal {
@@ -282,6 +289,9 @@ func VoiceInputs(s *Score, kind string) map[string]string {
 	}
 	for _, sampler := range s.Samplers {
 		if sampler.Name == kind {
+			if sampler.Pack != "" {
+				return with(pitchedWithoutGestures(), map[string]string{InputPerformedArticulation: p, InputGestureBend: p, InputGesturePressure: p, InputGestureVibrato: p})
+			}
 			return with(common(), map[string]string{InputAccent: i, InputBrackets: EffectChord, InputVelocityRow: p, InputPressureRow: p, InputTimbreRow: r, InputBendRow: p, InputVibratoRow: p, InputHumanize: p,
 				InputPerformedVelocity: p, InputGestureBend: p, InputGesturePressure: p, InputGestureTimbre: r, InputGestureVibrato: p})
 		}

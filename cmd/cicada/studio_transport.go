@@ -1053,6 +1053,10 @@ func (t *studioTransport) poll() {
 		return
 	}
 	t.mu.Lock()
+	if t.listening != nil && t.listening.Kind == "section" && t.captureRunningLocked() {
+		t.mu.Unlock()
+		return
+	}
 	if fingerprint == t.last {
 		t.mu.Unlock()
 		// The files equal the playing score, so a take armed for other content

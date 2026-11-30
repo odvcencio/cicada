@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"m31labs.dev/cicada/host/recording"
 	"m31labs.dev/cicada/workstation/ui"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/action"
@@ -134,6 +135,21 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 				(r.URL.Path == midiImportPath && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")) {
 				limit = 65 << 20
 			}
+			if r.URL.Path == visualSampleUpload {
+				limit = recording.MaxInputBytes
+			}
+			if r.URL.Path == visualSamplerPath {
+				limit = visualMapFormLimit
+			}
+			if r.URL.Path == visualSampleAudition || r.URL.Path == visualSoundpackExport || r.URL.Path == savedSoundpackSavePath || r.URL.Path == visualGraphExtend {
+				limit = recording.VisualMapRequestLimit
+			}
+			if r.URL.Path == visualGraphRerender {
+				limit = recording.VisualMapRequestLimit + (2 << 20)
+			}
+			if r.URL.Path == visualSoundpackUpload {
+				limit = recording.VisualSoundpackLimit
+			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			defer func() {
 				if r.MultipartForm != nil {
@@ -156,6 +172,50 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	}
 	app.Page("GET /studio/libraries", s.projectLibraryPage)
 	app.Page("POST /studio/libraries", s.projectLibraryPage)
+	app.Page("GET "+instrumentBuilderPath, s.buildInstrumentPage)
+	app.Page("POST "+instrumentBuilderPath, s.buildInstrumentPage)
+	app.Mount("GET "+instrumentDraftMedia, http.HandlerFunc(s.serveInstrumentDraft))
+	app.Page("GET "+visualSamplerPath, s.visualSamplerPage)
+	app.Page("POST "+visualSamplerPath, s.visualSamplerPage)
+	app.Mount("POST "+visualSampleUpload, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.visualSamplerMedia(w, r, "/api/visual-sampler/sample")
+	}))
+	app.Mount("POST "+visualSampleAudition, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.visualSamplerMedia(w, r, "/api/visual-sampler/audition")
+	}))
+	app.Mount("POST "+visualGraphRerender, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.visualSamplerMedia(w, r, "/api/visual-sampler/rerender-graph")
+	}))
+	app.Mount("POST "+visualGraphExtend, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.visualSamplerMedia(w, r, "/api/visual-sampler/extend-graph")
+	}))
+	app.Mount("POST "+visualWaveformPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.visualSamplerMedia(w, r, "/api/visual-sampler/waveform")
+	}))
+	app.Mount("POST "+visualSoundpackExport, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.visualSamplerMedia(w, r, "/api/visual-sampler/export")
+	}))
+	app.Page("GET "+visualSoundpackImport, s.visualSoundpackPage)
+	app.Mount("POST "+visualSoundpackUpload, http.HandlerFunc(s.uploadVisualSoundpack))
+	app.Mount("GET "+savedSoundpackScriptPath, http.HandlerFunc(serveSavedSoundpackScript))
+	app.Mount("GET "+savedSoundpackListPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.serveSavedSoundpack(w, r, "/api/soundpack-library")
+	}))
+	app.Mount("GET "+savedSoundpackPreviewPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.serveSavedSoundpack(w, r, "/api/soundpack-library/preview")
+	}))
+	app.Mount("GET "+savedSoundpackUsagePath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.serveSavedSoundpack(w, r, "/api/soundpack-library/usage")
+	}))
+	app.Mount("POST "+savedSoundpackAuditionPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.visualSamplerMedia(w, r, "/api/soundpack-library/audition")
+	}))
+	app.Mount("POST "+savedSoundpackSavePath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.visualSamplerMedia(w, r, "/api/soundpack-library/save")
+	}))
+	app.Mount("POST "+savedSoundpackManagePath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.visualSamplerMedia(w, r, "/api/soundpack-library/manage")
+	}))
 	app.Page("GET /studio/import-midi", s.importMIDIPage)
 	app.Page("POST /studio/import-midi", s.importMIDIPage)
 	app.Mount("POST /studio/import-midi/download", http.HandlerFunc(s.downloadMIDIImport))
@@ -189,11 +249,13 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	}))
 	app.Mount("GET /media/instrument-hit", http.HandlerFunc(s.instrumentMedia))
 	app.Mount("GET /media/instrument", http.HandlerFunc(s.instrumentMedia))
+	app.Mount("GET /media/sample-pack", http.HandlerFunc(s.samplePackMedia))
 	app.Mount("GET /__workspace", http.HandlerFunc(s.workspaceProjection))
 	app.Mount("GET /__studio/regions", http.HandlerFunc(s.serveShellRegions))
 	app.Mount("GET "+desktopLayoutPath, http.HandlerFunc(s.serveDesktopLayouts))
 	app.Mount("POST "+desktopLayoutPath, http.HandlerFunc(s.serveDesktopLayouts))
 	app.Mount("GET /studio-startup.js", http.HandlerFunc(serveStartupScript))
+	app.Mount("GET "+liveOctaveScriptPath, http.HandlerFunc(serveLiveOctaveScript))
 	app.Mount("GET "+placementSelectionScriptPath, http.HandlerFunc(servePlacementSelectionScript))
 	app.Mount("GET /studio.css", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")

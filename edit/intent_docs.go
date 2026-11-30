@@ -45,6 +45,17 @@ var intentDocs = map[string]typeDoc{
 			"Settings":       "initial settings, field to value, such as {\"ceiling\":\"-2dBTP\"}; a convolution needs its asset",
 		},
 	},
+	"AddInstrument": {
+		Meaning: "publishes one checked instrument graph and a pitched track that plays it",
+		Notes:   "The submitted graph stays editable in the score.",
+		Examples: []string{
+			"{\"kind\":\"addinstrument\",\"track\":\"handmade\",\"declaration\":\"instrument hand_voice { voice poly { out = sine(pitch) * adsr(gate, 5ms, 200ms, 0.6, 180ms) * velocity * 0.08 } }\"}",
+		},
+		Fields: map[string]string{
+			"Declaration": "one self-contained instrument declaration",
+			"Track":       "name of the new pitched track",
+		},
+	},
 	"AddMarker": {
 		Meaning: "appends a marker at the end of the arrange block",
 		Examples: []string{
@@ -382,6 +393,19 @@ var intentDocs = map[string]typeDoc{
 			"Track":          "the track to bind, or the name of a new track",
 		},
 	},
+	"InstallSamplePack": {
+		Meaning: "adds an admitted pack whose manifest is inside the project",
+		Notes:   "With a track it changes that track's sound in the same edit. Without a track it creates a new track with the sampler's name. Set update_existing to replace only the pack path and pin of a local sampler. Set from_sha256 to upgrade one track from that exact pin and retain the sampler settings. Name then identifies the track's current sampler.",
+		Examples: []string{
+			"{\"kind\":\"installsamplepack\",\"name\":\"grand\",\"track\":\"keys\",\"manifest\":\"packs/grand/manifest.json\",\"sha256\":\"1b70f0fa6c7d79636cf4efd9540ada3923a3d689303d49a631715d917de2d25a\"}",
+		},
+		Fields: map[string]string{
+			"AcceptChanges":  "allow a reviewed change to tracks sharing the previous voice",
+			"FromSHA256":     "replace this track's current pin, splitting a shared sampler",
+			"MetalManifest":  "full acoustic kit's second bank",
+			"UpdateExisting": "update the named sampler for every track that uses it",
+		},
+	},
 	"ModulationRoute": {
 		Meaning: "adds, changes the depth of, or removes one identified route",
 		Notes:   "Source, target and mode identify a route even when a pair has both modes.",
@@ -438,10 +462,12 @@ var intentDocs = map[string]typeDoc{
 			"{\"kind\":\"placesamplerprint\",\"name\":\"print\",\"track\":\"vox\",\"at\":\"@1.1.1\",\"asset\":{\"path\":\"audio/print.wav\",\"sha256\":\"1eec39f9a101d87239cf2a787086c9000256ee2594d9f3051c3c99cf65d543f1\",\"frames\":4800,\"ratehz\":48000}}",
 		},
 		Fields: map[string]string{
-			"Asset": "the printed file",
-			"At":    "the placement's start, such as \"@1.1.1\"",
-			"Name":  "the placement's name; the clip and asset names derive from it",
-			"Track": "the audio track, created when missing",
+			"Asset":         "the printed file",
+			"At":            "the placement's start, such as \"@1.1.1\"",
+			"LengthTicks":   "an exact duration calculated against song tempo changes",
+			"Name":          "the placement's name; the clip and asset names derive from it",
+			"PreserveEdges": "keep the file's first and last samples without a pad-print fade",
+			"Track":         "the audio track, created when missing",
 		},
 	},
 	"PlaceVocalComp": {
@@ -850,13 +876,14 @@ var intentDocs = map[string]typeDoc{
 			"{\"kind\":\"setperformednote\",\"entity\":\"pattern:phrase\",\"index\":1,\"tick\":960,\"end_tick\":1920,\"pitch\":62,\"velocity\":100}",
 		},
 		Fields: map[string]string{
-			"EndTick":  "the note's end",
-			"Entity":   "the performance pattern, as pattern:<name>",
-			"Index":    "the note's index, from 0, in start order",
-			"Pitch":    "MIDI pitch 0–127",
-			"Remove":   "remove the note instead",
-			"Tick":     "the note's start in the loop, 960 per beat",
-			"Velocity": "MIDI velocity 1–127",
+			"Articulation": "sustain, legato, or staccato for a sample pack; omission keeps it",
+			"EndTick":      "the note's end",
+			"Entity":       "the performance pattern, as pattern:<name>",
+			"Index":        "the note's index, from 0, in start order",
+			"Pitch":        "MIDI pitch 0–127",
+			"Remove":       "remove the note instead",
+			"Tick":         "the note's start in the loop, 960 per beat",
+			"Velocity":     "MIDI velocity 1–127",
 		},
 	},
 	"SetPitch": {
@@ -1083,6 +1110,17 @@ var intentDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Entity":   "the placement, as placement:<name>",
 			"Settings": "the fields to change; an empty field stays as it is",
+		},
+	},
+	"UpdateSoundpack": {
+		Meaning: "moves selected tracks from an exact pinned version to another admitted map in their project",
+		Notes:   "Sampler settings stay with each track. The edit gives selected tracks their own sampler when the original also serves other tracks, kits, or presets.",
+		Examples: []string{
+			"{\"kind\":\"updatesoundpack\",\"tracks\":[\"keys\",\"pad\"],\"from_sha256\":\"1b70f0fa6c7d79636cf4efd9540ada3923a3d689303d49a631715d917de2d25a\",\"manifest\":\"packs/felt/manifest.json\",\"sha256\":\"121aaa8e78d8300fe66098979c1f3329e63e5dd84189aadaa9f86b0e8f463526\"}",
+		},
+		Fields: map[string]string{
+			"FromSHA256": "exact pin every selected track currently uses",
+			"Tracks":     "IDs of the selected tracks",
 		},
 	},
 	"VaryPlacement": {

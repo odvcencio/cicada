@@ -41,7 +41,7 @@ func (u *liveUI) checkpointSnapshot() []control.Recording {
 	for _, encoded := range u.active {
 		i, n := encoded/1024, encoded%1024
 		if i < len(copy) && n < len(copy[i].Notes) {
-			copy[i].Notes[n].End(control.NoteTime{Tick: u.tick()})
+			copy[i].Notes[n].End(u.takeReleaseTime(control.NoteTime{Tick: u.tick()}))
 			copy[i].Notes[n].EndEstimated = true
 		}
 	}

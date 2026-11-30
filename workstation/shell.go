@@ -226,7 +226,7 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 	state := p.transport()
 	browserOpen, codeOpen := shellPanes(ctx.Request)
 	detailOpen := shellDetailOpen(ctx.Request)
-	if query.Get("reveal") == "sampler" || query.Get("reveal") == "takes" {
+	if query.Get("reveal") == "sampler" || query.Get("reveal") == "takes" || query.Get("reveal") == "sounds" {
 		browserOpen = true
 	}
 	libraryTab := oneOf(query.Get("library"), []string{"sounds", "samples", "takes"})
@@ -234,6 +234,8 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 		libraryTab = "samples"
 	} else if query.Get("reveal") == "takes" {
 		libraryTab = "takes"
+	} else if query.Get("reveal") == "sounds" {
+		libraryTab = "sounds"
 	}
 	registerShell(ctx, tab, dock, libraryTab, browserOpen, codeOpen, detailOpen)
 	registerArrangementTempos(ctx)

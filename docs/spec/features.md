@@ -538,7 +538,13 @@ rendering; [image version 17](kernel-image-v17.md) specifies the portable limit.
 **Voice support:** Acid applies bend and vibrato. Authored synths also expose
 pressure and timbre to their graphs, retaining mono priority or four-voice
 polyphony. Modeled keys and piano accept performed notes without gestures.
-Drum and sampler performances remain unsupported. Unsupported voices,
+Samplers and sample packs apply bend, pressure, and vibrato. Sample-pack
+gestures use neutral timbre (0.5). A sample-pack note needs an attack zone at
+its pitch and velocity. It can add `articulation=legato` or
+`articulation=staccato` after velocity and any group field. Legato crossfades
+between the sustain regions of neighboring looped notes. Staccato shortens
+the release envelope. The default `sustain` articulation uses the recorded
+attack and the pack's envelope. Unsupported voices,
 non-finite controls, duplicate ticks, and edits that discard held data report
 errors. Studio keeps the raw captured take available when an edit is refused.
 

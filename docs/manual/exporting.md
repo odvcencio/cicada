@@ -65,13 +65,6 @@ options to `verify-wav`.
 mixer or 256 tempo changes. The score remains valid; render shorter ranges
 with `--from` and `--bars`.
 
-Scores with a `live` block also accept repeatable `--macro <name>=<value>`
-(normalized `0` to `1`) and `--state <name>` on `render`, `stems`, and
-`audition`. Macro layer gates and parameter mappings start settled at frame 0
-without ramping in, and `--state` holds the named state's scene steady across
-the song's bar length. When neither flag is given, offline renders stay
-unchanged.
-
 The render summary reports duration, pre-limiter peak, limiter activity, and
 output clipping. `verify-wav` checks sample rate, bit depth, duration, peak,
 DC offset, finite float data, and full-scale integer samples.
@@ -196,14 +189,16 @@ note's velocity; other overlapping notes get another piano track, such as
 row per built-in lane; two hits of one drum in the same step keep the louder,
 and `merged_hits` counts them. Each MIDI channel of a track gets its own score
 tracks. A MIDI track whose kit or chords would need more than 16 distinct bar
-patterns is split instead into a track per drum and single-note tracks; other
-MIDI tracks keep their kits and chords. A
+patterns is split into a track per drum and single-note tracks. Other MIDI
+tracks keep their kits and chords. If the one-bar phrases still exceed the
+track's 16 slots, the importer tries longer phrases of up to 64 grid steps. The
+final phrase ends at the song's last bar. A
 track name the score cannot use falls back to `midi-N` for that track only.
 The import report counts onset and duration edits, cross-bar note retriggers,
 and velocity edits.
 
 Import supports fixed tempo, 4/4 meter, 60–960 ticks per cell, at most 64
-tracks within the 256-voice native budget, 256 bars, and 16 distinct bar patterns per track. Pitch spellings
+tracks within the 256-voice native budget, 256 bars, and 16 distinct patterns per track. Pitch spellings
 support MIDI 12–95; the modeled piano supports 21–95 in imported scores.
 Controller, program and expression events are outside this note importer.
 Files containing them are refused instead of importing a performance that
@@ -253,3 +248,37 @@ The [semantic model](../spec/semantic-model.md#semantic-json) documents the
 schema, field catalog, and round-trip rules.
 
 Pattern `step` divisions, including `1/8t` and `1/16t`, export on exact integer ticks at 960 PPQ. Divisions such as `1/28` are rejected because they do not fit that clock.
+
+## Freeze a CLAP instrument
+
+The Linux CLAP pilot renders a selected score track through a separate
+instrument process. It writes a stereo 48 kHz float WAV. Its JSON report
+includes the plugin ID, file hash, applied latency compensation, and saved
+plugin state path when the instrument supports state.
+
+Build the optional helper with a local copy of the
+[CLAP SDK](https://github.com/free-audio/clap/releases/tag/1.2.7) headers:
+
+```sh
+make build-clap-freeze CLAP_INCLUDE=/path/to/clap/include
+build/cicada-clap-freeze -list -plugin /path/to/instrument.clap
+build/cicada-clap-freeze -track keys -plugin /path/to/instrument.clap \
+  -o my-song/frozen-keys.wav my-song/main.cicada
+```
+
+The helper takes the track's scheduled pitches, gates, and velocities,
+including song tempo changes. It accepts CLAP note events or MIDI 1 on input
+note port 0. It renders the main mono or stereo output and supplies buffers
+for auxiliary outputs. Hybrid instruments can expose one audio input, which
+the worker feeds silence. The worker selects offline quality when the plugin
+exposes a render mode. If the file contains
+more than one instrument, use `-list` to find the ID and pass it with `-id`.
+Pass `-state` to recall saved CLAP state and `-tail` to set the release time.
+Use an external host for plugin GUIs, live monitoring, or controller
+automation.
+
+In Studio, open the same project and choose **Takes → Place a stereo WAV**.
+Enter `frozen-keys.wav` and a new audio track name. Place the frozen track
+at the start of the song. Mute or solo the editable note track to compare
+the two sounds. The project can play the pinned WAV on another machine with
+the WAV file present.

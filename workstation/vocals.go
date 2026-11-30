@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -79,6 +80,10 @@ func vocalPunchInput(name, value string, meterOff bool) gosx.Node {
 	return gosx.El("input", gosx.Attrs(gosx.Attr("name", name), gosx.Attr("value", value), gosx.Attr("disabled", meterOff), gosx.Attr("data-meter-unavailable", meterOff)))
 }
 
+type vocalRecordingChoice struct {
+	Track, Section, Passes string
+}
+
 // vocalTrack follows the recording panel's requested or default track.
 func vocalTrack(v workspace, requested string) string {
 	if requested != "" {
@@ -135,12 +140,19 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 	} else {
 		end = p.SongEndTick()
 	}
-	chosen := vocalTrack(v, ctx.Request.URL.Query().Get("vocalTrack"))
+	var lastRecording vocalRecordingChoice
+	session.Current(ctx.Request).Decode("vocal-recording-range", &lastRecording)
+	requestedTrack := ctx.Request.URL.Query().Get("vocalTrack")
+	if requestedTrack == "" && slices.Contains(tracks, lastRecording.Track) {
+		requestedTrack = lastRecording.Track
+	}
+	chosen := vocalTrack(v, requestedTrack)
 	button := func(action, label string, disabled bool) gosx.Node {
 		return gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "action"), gosx.Attr("value", action), gosx.Attr("data-capture-control", action), gosx.Attr("disabled", disabled), gosx.Attr("class", map[bool]string{true: "primary", false: ""}[action == "record"])), gosx.Text(label))
 	}
 	active := state.Active != ""
 	fullSong := gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-capture-full-song", vocalPosition(v.Project.MeterMap(), end)), gosx.Attr("disabled", active)), gosx.Text("Full song"))
+	useLoop := gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("data-capture-loop"), gosx.Attr("disabled", active)), gosx.Text("Use song loop"))
 	defaultElastic := true
 	for _, comp := range state.Comps {
 		if comp.Track == chosen {
@@ -158,7 +170,39 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 	}
 	meterReason, meterOff := meterNotice(p.Meter)
 
-	controls := ui.Form(ui.FormProps{Action: "/__actions/take", CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form"}, hidden("timeline", "on"), hidden("elasticPresent", "on"), followControl, field("Vocal track", selectInput("track", chosen, tracks, "Vocal track")), field("Punch in", vocalPunchInput("recordStart", "@1.1.1", meterOff)), field("Punch out", vocalPunchInput("recordEnd", vocalPosition(v.Project.MeterMap(), end), meterOff)), field("Passes", selectInput("passes", "1", []string{"1", "2", "3", "4", "5", "6", "7", "8"}, "Passes")), button("record", "Record take", active || len(tracks) == 0), button("stop", "Finish take", !active), fullSong)
+	var sectionPicker gosx.Node
+	section, passes := ctx.Request.URL.Query().Get("recordSection"), "1"
+	if section == "" && lastRecording.Track == chosen {
+		section = lastRecording.Section
+	}
+	if p.Arrange != nil {
+		options := []gosx.Node{gosx.El("option", gosx.Attrs(gosx.Attr("value", "")), gosx.Text("Custom punch range"))}
+		for _, span := range p.Arrange.Sections(end) {
+			if span.EndTick <= span.AtTick {
+				continue
+			}
+			selected := span.ID == section
+			if selected {
+				passes = "3"
+				if lastRecording.Section == section && lastRecording.Passes != "" {
+					passes = lastRecording.Passes
+				}
+			}
+			label := span.ID + " · " + vocalPosition(p.MeterMap(), span.AtTick) + " → " + vocalPosition(p.MeterMap(), span.EndTick)
+			options = append(options, gosx.El("option", gosx.Attrs(gosx.Attr("value", span.ID), gosx.Attr("selected", selected)), gosx.Text(label)))
+		}
+		if len(options) > 1 {
+			sectionPicker = field("Recording range", gosx.El("select", gosx.Attrs(gosx.Attr("name", "recordSection"), gosx.Attr("disabled", active), gosx.BoolAttr("data-studio-view-control")), gosx.Fragment(options...)))
+		}
+	}
+	punchFields := gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-custom-punch")), followControl,
+		field("Punch in", vocalPunchInput("recordStart", "@1.1.1", meterOff)),
+		field("Punch out", vocalPunchInput("recordEnd", vocalPosition(p.MeterMap(), end), meterOff)))
+	controls := ui.Form(ui.FormProps{Action: "/__actions/take", CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form"},
+		hidden("timeline", "on"), hidden("source_revision", v.SourceRevision), hidden("elasticPresent", "on"),
+		field("Vocal track", selectInput("track", chosen, tracks, "Vocal track")), sectionPicker, punchFields,
+		field("Passes", selectInput("passes", passes, []string{"1", "2", "3", "4", "5", "6", "7", "8"}, "Passes")),
+		button("record", "Record take", active || len(tracks) == 0), button("stop", "Finish take", !active), fullSong, useLoop)
 	add := s.form(v, csrf, "session", "clip", hidden("action", "audio-track"), field("New vocal track", textInput("newName", "danilo")), submit("", "", "Add vocal track"))
 	var audio audioState
 	audioError := s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/audio/config", nil, &audio)
@@ -261,11 +305,23 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 	}
 	var compRows []gosx.Node
 	takeNames := map[string]string{}
+	loopRuns, markerRuns := map[string]int{}, map[string]int{}
 	n := 0
 	for _, take := range state.Takes {
-		if take.Timeline != nil && take.Track == chosen {
+		if take.Timeline != nil && take.Track == chosen && take.Frames > 0 && take.Asset.Path != "" {
 			n++
 			takeNames[take.ID] = fmt.Sprintf("Take %d", n)
+			if loop := take.Timeline.Loop; loop != nil {
+				if loopRuns[loop.Group] == 0 {
+					markerRuns[loop.Marker]++
+					loopRuns[loop.Group] = markerRuns[loop.Marker]
+				}
+				label := fmt.Sprintf("%s · Pass %d", loop.Marker, loop.Pass)
+				if run := loopRuns[loop.Group]; run > 1 {
+					label = fmt.Sprintf("%s · Recording %d, pass %d", loop.Marker, run, loop.Pass)
+				}
+				takeNames[take.ID] = label
+			}
 		}
 	}
 	for _, comp := range state.Comps {
@@ -301,7 +357,14 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 	}
 	var current gosx.Node = gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Your chosen vocal phrases will appear here. Every pass stays available below."))
 	if len(compRows) > 0 {
-		current = gosx.El("ol", gosx.Attrs(gosx.Attr("class", "vocal-comp"), gosx.Attr("aria-label", "Chosen vocal regions")), gosx.Fragment(compRows...))
+		openCode := gosx.El("a", gosx.Attrs(gosx.Attr("href", "/?panel=code")), gosx.Text("Open Code"))
+		if ctx.Request.URL.Path == "/studio" {
+			openCode = gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-gosx-command", "layout.code.show")), gosx.Text("Open Code"))
+		}
+		current = gosx.Fragment(gosx.El("ol", gosx.Attrs(gosx.Attr("class", "vocal-comp"), gosx.Attr("aria-label", "Chosen vocal regions")), gosx.Fragment(compRows...)),
+			gosx.El("details", gosx.Attrs(gosx.Attr("class", "vocal-comp-code")), gosx.El("summary", gosx.Text("Edit comp in Code")),
+				gosx.El("p", gosx.Text("In the entry score, edit the take IDs, ticks, gain or fades in "), gosx.El("code", gosx.Text("// cicada-vocal-comp")), gosx.Text(". Save file to rebuild the audio.")),
+				openCode))
 	}
 	status := idle
 	if active {
@@ -318,6 +381,13 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 		want := ctx.Request.URL.Query().Get("vocalTake")
 		if want == "" {
 			want = selectedRange.TakeID
+		}
+		if want == "" && section != "" {
+			for _, take := range state.Takes {
+				if take.Track == chosen && take.Timeline != nil && take.Timeline.Loop != nil && take.Timeline.Loop.Marker == section {
+					want = take.ID
+				}
+			}
 		}
 		for _, lane := range lanes {
 			if lane.ID == want {
@@ -340,7 +410,13 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 		}
 		laneEditor = s.vocalLanes(ctx, v, csrf, chosen, lanes, state.Comps, vocalLanesProps{Revision: v.Revision, End: end, Selected: selected.ID, Start: lo, Stop: hi, Lanes: lanes, Track: chosen, Phrases: phrases}, active, button)
 	}
-	content := gosx.Fragment(gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-record"), gosx.Attr("data-capture-idle", idle)), controls, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(meterReason)), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("To link amp movements while recording, prepare them first in Automation and choose one pass."))), inputMeter(), gosx.El("p", gosx.Attrs(gosx.Attr("data-capture-status", ""), gosx.Attr("role", "status")), gosx.Text(status)), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(scoreCountInLabel(v.Project)+", then backing pre-roll before the punch. Recording stops at Punch out. A clean pass updates that range in your vocal; Undo restores the previous choices.")), setup, guitar, gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-choices")), gosx.El("h3", gosx.Text("Choose the best phrases")), gosx.El("nav", gosx.Attrs(gosx.Attr("class", "actions"), gosx.Attr("aria-label", "Vocal tracks")), gosx.Fragment(trackLinks...)), current, laneEditor), s.sceneTakes(v, csrf, chosen, state.Takes, active))
+	sectionHelp := gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted vocal-section-help")), gosx.Text(scoreCountInLabel(p)+". Each pass gets a take lane. Choose a phrase to update the comp."))
+	punchHelp := gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted vocal-punch-help")), gosx.Text(scoreCountInLabel(p)+", then backing pre-roll before the punch. Recording stops at Punch out. A clean pass updates that range in your vocal; Undo restores the previous choices."))
+	recordingControls := gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-record"), gosx.Attr("data-capture-idle", idle)), controls,
+		gosx.El("p", gosx.Attrs(gosx.Attr("data-capture-status", ""), gosx.Attr("role", "status")), gosx.Text(status)),
+		sectionHelp, punchHelp, placeAudioForm(v, csrf, returnTo), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(meterReason)),
+		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted vocal-punch-help")), gosx.Text("To link amp movements while recording, prepare them first in Automation and choose one pass.")))
+	content := gosx.Fragment(recordingControls, inputMeter(), setup, guitar, gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-choices")), gosx.El("h3", gosx.Text("Choose the best phrases")), gosx.El("nav", gosx.Attrs(gosx.Attr("class", "actions"), gosx.Attr("aria-label", "Vocal tracks")), gosx.Fragment(trackLinks...)), current, laneEditor), s.sceneTakes(v, csrf, chosen, state.Takes, active))
 	surface := meterEngine(ctx, engine.Config{Name: "CicadaTakes", Kind: engine.KindSurface, MountID: "cicada-vocals", Runtime: engine.RuntimeGoWASM, Props: props, Capabilities: []engine.Capability{engine.CapFetch, engine.CapAudio}, RequiredCapabilities: []engine.Capability{engine.CapWASM, engine.CapFetch}}, content)
 	return ui.Panel(ui.PanelProps{ID: "vocals", Title: "Record vocals", Description: "Full-song takes, punch-ins and your chosen vocal phrases."}, surface)
 }
@@ -384,8 +460,13 @@ func (s *studioApp) vocalLanes(ctx *server.Context, v workspace, csrf, track str
 		wave := gosx.El("svg", gosx.Attrs(gosx.Attr("class", "vocal-wave"), gosx.Attr("data-vocal-wave-svg", lane.ID), gosx.Attr("data-gosx-key", "vocal-wave-"+lane.ID), gosx.Attr("viewBox", "0 0 8192 96"), gosx.Attr("preserveAspectRatio", "none"), gosx.Attr("aria-hidden", "true"), gosx.Attr("style", "left:"+percent(lane.Start)+";width:"+percent(lane.End-lane.Start))), gosx.El("path", gosx.Attrs(gosx.Attr("data-vocal-wave-path", ""))))
 		rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-row"), gosx.Attr("data-vocal-take", lane.ID), gosx.Attr("data-vocal-selected", lane.ID == props.Selected)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-label")), gosx.El("a", gosx.Attrs(gosx.Attr("href", pickURL), gosx.Attr("data-gosx-link", "false"), gosx.Attr("data-vocal-pick", lane.ID), gosx.Attr("title", "Recorded "+lane.Stamp)), gosx.Text(label)), gosx.El("small", gosx.Text(vocalPosition(v.Project.MeterMap(), lane.Start)+" → "+vocalPosition(v.Project.MeterMap(), lane.End)))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-track"), gosx.Attr("data-vocal-wave", lane.ID), gosx.Attr("tabindex", "0"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Select a phrase from "+lane.Label+" waveform")), gosx.Fragment(chosen...), wave, gosx.El("span", gosx.Attrs(gosx.Attr("class", "vocal-wave-status"), gosx.Attr("data-vocal-wave-status", "")), gosx.Text("Loading waveform…")), selection)))
 	}
+	returnTo := "/?panel=session&vocalTrack=" + url.QueryEscape(track)
+	if ctx.Request.URL.Path == "/studio" {
+		returnTo = shellLink(ctx.Request.URL.Query(), "vocalTrack", track)
+	}
 	form := func(children ...gosx.Node) gosx.Node {
-		return ui.Form(ui.FormProps{Action: "/__actions/take", CSRF: csrf, Revision: v.Revision, ReturnTo: "/?panel=session&vocalTrack=" + url.QueryEscape(track), Class: "action-form"}, children...)
+		return ui.Form(ui.FormProps{Action: "/__actions/take", CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form"},
+			append([]gosx.Node{hidden("source_revision", v.SourceRevision)}, children...)...)
 	}
 	props.GainDB = control.VocalPhraseGain(props.Phrases, props.Selected, control.VocalRange{Start: props.Start, End: props.Stop})
 	props.Edits = control.VocalPhraseEdits(props.Phrases, props.Selected, control.VocalRange{Start: props.Start, End: props.Stop})
@@ -431,7 +512,7 @@ func (s *studioApp) vocalLanes(ctx *server.Context, v workspace, csrf, track str
 		follow = draft.Elastic == "on"
 	}
 	elastic := field("Follow song tempo (keep pitch)", gosx.El("input", gosx.Attrs(gosx.Attr("type", "checkbox"), gosx.Attr("name", "elastic"), gosx.Attr("value", "on"), gosx.Attr("checked", follow), gosx.Attr("disabled", active))))
-	selection := form(hidden("takeId", props.Selected), hidden("timeline", "on"), hidden("elasticPresent", "on"), elastic, gosx.El("p", gosx.Attrs(gosx.Attr("class", "vocal-selection-readout"), gosx.Attr("data-vocal-readout", ""), gosx.Attr("role", "status")), gosx.Text(names[props.Selected]+" · "+vocalPosition(v.Project.MeterMap(), props.Start)+" → "+vocalPosition(v.Project.MeterMap(), props.Stop))), level, phraseTiming(props.Edits, active), button("listen", "Hear selection", active), button("listen-loop", "Loop selection", active), button("comp", "Use selection", active), gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-vocal-punch", ""), gosx.Attr("disabled", active)), gosx.Text("Set punch range")), gosx.El("details", gosx.Attrs(gosx.Attr("class", "vocal-exact")), gosx.El("summary", gosx.Text("Exact positions")), field("Range start", textInput("recordStart", vocalPosition(v.Project.MeterMap(), props.Start))), field("Range end", textInput("recordEnd", vocalPosition(v.Project.MeterMap(), props.Stop)))))
+	selection := form(hidden("takeId", props.Selected), hidden("timeline", "on"), hidden("elasticPresent", "on"), elastic, gosx.El("p", gosx.Attrs(gosx.Attr("class", "vocal-selection-readout"), gosx.Attr("data-vocal-readout", ""), gosx.Attr("role", "status")), gosx.Text(names[props.Selected]+" · "+vocalPosition(v.Project.MeterMap(), props.Start)+" → "+vocalPosition(v.Project.MeterMap(), props.Stop))), level, phraseTiming(props.Edits, active), button("listen", "Hear selection", active), button("listen-loop", "Loop selection", active), button("comp", "Use selection", active), gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-vocal-punch", ""), gosx.Attr("disabled", active)), gosx.Text("Set punch range")), gosx.El("details", gosx.Attrs(gosx.Attr("class", "vocal-exact")), gosx.El("summary", gosx.Text("Exact positions")), field("Range start", textInput("recordStart", vocalPosition(v.Project.MeterMap(), props.Start))), field("Range end", textInput("recordEnd", vocalPosition(v.Project.MeterMap(), props.Stop))), field("Take ID for Code", gosx.El("input", gosx.Attrs(gosx.BoolAttr("readonly"), gosx.BoolAttr("data-vocal-code-take"), gosx.Attr("value", props.Selected))))))
 	whole := form(hidden("takeId", props.Selected), hidden("timeline", "on"), button("select", "Use whole take", active))
 	controls := gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-tools")), field("Zoom", selectInput("vocalZoom", "song", []string{"song", "16 bars", "8 bars", "4 bars", "1 bar"}, "Zoom")), field("Snap", selectInput("vocalSnap", "1/16", []string{"1/16", "beat", "bar", "free"}, "Snap")), gosx.El("span", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Drag a phrase. Trim its edges, or drag ↔ to move it.")), field("Follow playback", gosx.El("input", gosx.Attrs(gosx.Attr("type", "checkbox"), gosx.Attr("name", "vocalFollow"), gosx.Attr("aria-label", "Follow playback")))))
 	content := gosx.Fragment(controls, gosx.El("p", gosx.Attrs(gosx.Attr("class", "vocal-playback-status muted"), gosx.Attr("data-vocal-playback-status", ""), gosx.Attr("aria-live", "off")), gosx.Text("Hear a phrase once, or loop it until you stop. Space on a waveform hears or stops the selection.")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-scroll"), gosx.Attr("data-vocal-scroll", "")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-world"), gosx.Attr("data-vocal-world", "")), gosx.Fragment(rows...), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-playhead"), gosx.Attr("data-vocal-playhead", ""), gosx.Attr("hidden", true), gosx.Attr("aria-hidden", "true"))))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-selection-actions"), gosx.Attr("data-vocal-selection-actions", "")), selection, whole, ui.Form(ui.FormProps{Action: "/__actions/transport", CSRF: csrf, Revision: v.Revision, ReturnTo: "/?panel=session&vocalTrack=" + url.QueryEscape(track), Class: "action-form"}, gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "action"), gosx.Attr("value", "stop"), gosx.Attr("data-vocal-stop", ""), gosx.Attr("data-capture-control", "audition-stop"), gosx.Attr("disabled", active)), gosx.Text("Stop audition")))), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Amber marks chosen phrases. Arrow keys on a selection edge trim it; Shift moves four steps. Escape cancels a drag. Waveforms are scaled for visibility.")))

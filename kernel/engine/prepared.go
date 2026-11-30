@@ -1,5 +1,10 @@
 package engine
 
+import (
+	"m31labs.dev/cicada/kernel/expression"
+	"m31labs.dev/cicada/kernel/graph"
+)
+
 // StereoVoiceFactory holds immutable, host-prepared audio. Each Engine gets a
 // separate voice owner. Construction may allocate; voice methods must neither
 // allocate nor perform I/O. PCM remains immutable for the engine's lifetime.
@@ -17,6 +22,16 @@ type StereoVoice interface {
 	Reset()
 	SelectSlot(slot uint8, elapsedFrames int64, playing bool) error
 	Play() error
+}
+
+// preparedNoteVoice gives each performed or live note its own gate. Prepared
+// audio clips still use only StereoVoice.
+type preparedNoteVoice interface {
+	playable(note, velocity uint8) bool
+	noteOnCohort(note, velocity uint8, owner graph.Cohort, articulation expression.Articulation) error
+	setCohortExpression(owner graph.Cohort, params expression.Params) error
+	releaseCohort(owner graph.Cohort)
+	releaseLive()
 }
 
 // Reconstruct a clip's origin across keep, off, and repeated assignments. A

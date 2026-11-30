@@ -2,6 +2,7 @@ package kernelimage
 
 import (
 	"m31labs.dev/cicada/kernel/engine"
+	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/kernel/seq"
 )
 
@@ -26,6 +27,11 @@ func validatePortablePerformances(cfg *engine.Config) error {
 			if p := cfg.Patterns[track].Slots[slot].Performance; p != nil {
 				if err := p.Validate(); err != nil {
 					return err
+				}
+				for _, note := range p.Notes {
+					if note.Articulation != expression.Sustain && cfg.Track[track].Kind != engine.VoicePrepared {
+						return imageError("articulation requires a sample-pack track")
+					}
 				}
 				busiest = max(busiest, (2*int64(len(p.Notes))*window+p.LengthTicks-1)/p.LengthTicks)
 				controllers = max(controllers, p.PeakEvents(window+1, false))
@@ -52,8 +58,8 @@ func writePerformedExpressions(w *writer, cfg *engine.Config, shared bool) error
 			if p := cfg.Patterns[track].Slots[slot].Performance; p != nil {
 				for _, note := range p.Notes {
 					if len(note.Expressions) > 0 {
-						if cfg.Track[track].Kind != engine.VoiceAcid && cfg.Track[track].Kind != engine.VoiceGraph && !(shared && cfg.Track[track].Kind == engine.VoiceGraphPoly) {
-							return imageError("gestures need acid or an authored synth")
+						if !performedGestureVoice(cfg.Track[track].Kind, shared, true) {
+							return imageError("gestures need acid, an authored synth, or a sample pack")
 						}
 						count++
 						points += len(note.Expressions)
@@ -93,7 +99,12 @@ func writePerformedExpressions(w *writer, cfg *engine.Config, shared bool) error
 	return nil
 }
 
-func readPerformedExpressions(r *reader, cfg *engine.Config, shared bool) error {
+func performedGestureVoice(kind engine.VoiceKind, shared, samplerControls bool) bool {
+	return kind == engine.VoiceAcid || kind == engine.VoiceGraph || shared && kind == engine.VoiceGraphPoly ||
+		modularFlags != 0 && samplerControls && kind == engine.VoicePrepared
+}
+
+func readPerformedExpressions(r *reader, cfg *engine.Config, shared, samplerControls bool) error {
 	count, err := r.u32()
 	if err != nil || count == 0 && !shared || count > seq.MaxPerformanceExpressions {
 		return imageError("invalid gesture data")
@@ -112,7 +123,7 @@ func readPerformedExpressions(r *reader, cfg *engine.Config, shared bool) error 
 		if err != nil {
 			return err
 		}
-		if int(track) >= cfg.Tracks || slot >= 16 || (cfg.Track[track].Kind != engine.VoiceAcid && cfg.Track[track].Kind != engine.VoiceGraph && !(shared && cfg.Track[track].Kind == engine.VoiceGraphPoly)) {
+		if int(track) >= cfg.Tracks || slot >= 16 || !performedGestureVoice(cfg.Track[track].Kind, shared, samplerControls) {
 			return imageError("invalid gesture data")
 		}
 		performance := cfg.Patterns[track].Slots[slot].Performance
@@ -173,15 +184,17 @@ func writePerformances(w *writer, cfg *engine.Config) error {
 			for _, note := range p.Notes {
 				w.u64(uint64(note.Tick))
 				w.u64(uint64(note.EndTick))
-				w.byte(note.Note)
-				w.byte(note.Velocity)
+				// MIDI notes and velocities occupy seven bits. The two
+				// reserved bits carry articulation in expressive pack images.
+				w.byte(note.Note | byte(note.Articulation&1)<<7)
+				w.byte(note.Velocity | byte(note.Articulation&2)<<6)
 			}
 		}
 	}
 	return nil
 }
 
-func readPerformances(r *reader, cfg *engine.Config) error {
+func readPerformances(r *reader, cfg *engine.Config, samplerControls bool) error {
 	count, err := r.u16()
 	if err != nil || int(count) > cfg.Tracks*16 {
 		return imageError("invalid performance table count")
@@ -225,7 +238,12 @@ func readPerformances(r *reader, cfg *engine.Config) error {
 			if err != nil {
 				return err
 			}
-			p.Notes[n] = seq.PerformedNote{Tick: int64(at), EndTick: int64(end), Note: pitch, Velocity: velocity}
+			articulation := expression.Sustain
+			if modularFlags != 0 && samplerControls && cfg.Track[track].Kind == engine.VoicePrepared {
+				articulation = expression.Articulation(pitch>>7 | velocity>>7<<1)
+				pitch, velocity = pitch&127, velocity&127
+			}
+			p.Notes[n] = seq.PerformedNote{Tick: int64(at), EndTick: int64(end), Note: pitch, Velocity: velocity, Articulation: articulation}
 		}
 		if err := p.Validate(); err != nil {
 			return err

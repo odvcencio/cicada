@@ -27,6 +27,7 @@ type liveProps struct {
 	TrackPatterns    map[string][]string   `json:"trackPatterns"`
 	LibraryPatterns  map[string]bool       `json:"libraryPatterns"`
 	ExpressionTracks map[string]bool       `json:"expressionTracks"`
+	PackTracks       map[string]bool       `json:"packTracks"`
 	NativeMIDI       bool                  `json:"nativeMIDI"`
 	PersistentNotes  bool                  `json:"persistentNotes"`
 	Preview          string                `json:"preview"`
@@ -75,6 +76,7 @@ type liveUI struct {
 	expressionJobs       map[string]*liveJob
 	midiNotes            midi.NoteInput
 	wireIDs              map[string]uint16
+	vibratoDepth         float64
 	gesturePoints        int
 	pendingShared        map[uint64][]control.NoteExpression
 	monitorGroups        map[uint64]liveMIDIGroup
@@ -226,7 +228,7 @@ func (u *liveUI) queue(action string, values map[string]string) bool {
 		values["sequence"] = strconv.FormatUint(u.sequence, 10)
 	}
 	job := &liveJob{action, values}
-	if action == "live" && (values["type"] == "note-expression" || values["type"] == "group-expression" || values["type"] == "macro") {
+	if action == "live" && (values["type"] == "note-expression" || values["type"] == "note-vibrato" || values["type"] == "group-expression" || values["type"] == "macro") {
 		key := expressionJobKey(values)
 		if previous := u.expressionJobs[key]; previous != nil {
 			values["sequence"] = previous.Values["sequence"]
@@ -391,7 +393,7 @@ func (u *liveUI) consumeExpression(job *liveJob) {
 	}
 }
 func expressionJobKey(values map[string]string) string {
-	return values["type"] + ":" + values["track"] + ":" + values["noteId"] + ":" + values["groupId"] + ":" + values["address"]
+	return values["type"] + ":" + values["track"] + ":" + values["noteId"] + ":" + values["note"] + ":" + values["groupId"] + ":" + values["address"]
 }
 
 func (u *liveUI) poll() {
@@ -552,6 +554,12 @@ func (u *liveUI) noteInputOnAt(id, track string, note, velocity int, wireID uint
 	}
 	defer u.syncControls()
 	h := liveHeld{track, note}
+	articulation := ""
+	if u.props.PackTracks[track] {
+		if value := u.selected("[data-live-articulation]"); value != "sustain" {
+			articulation = value
+		}
+	}
 	u.held[id] = h
 	u.counts[h]++
 	if wireID != 0 {
@@ -562,7 +570,13 @@ func (u *liveUI) noteInputOnAt(id, track string, note, velocity int, wireID uint
 		if wireID != 0 {
 			message["noteId"] = strconv.Itoa(int(wireID))
 		}
+		if articulation != "" {
+			message["articulation"] = articulation
+		}
 		u.queue("live", message)
+	}
+	if u.props.PackTracks[track] && u.vibratoDepth != 0 {
+		u.sendPackVibrato(id, h, u.vibratoDepth)
 	}
 	if u.recording && u.overdubWithin() && (u.overdub == nil || u.overdub.track == track) {
 		pattern := u.selected("[data-live-pattern]")
@@ -605,8 +619,11 @@ func (u *liveUI) noteInputOnAt(id, track string, note, velocity int, wireID uint
 			u.takes = append(u.takes, control.Recording{Track: track, Pattern: pattern, Loop: loop})
 		}
 		n := len(u.takes[i].Notes)
-		u.takes[i].Notes = append(u.takes[i].Notes, control.Note{Tick: timing.Tick, EndTick: timing.Tick, Note: note, Velocity: velocity, NoteID: wireID, Channel: channel, Input: timing.Input})
+		u.takes[i].Notes = append(u.takes[i].Notes, control.Note{Tick: timing.Tick, EndTick: timing.Tick, Note: note, Velocity: velocity, NoteID: wireID, Channel: channel, Input: timing.Input, Articulation: articulation})
 		u.active[id] = i*1024 + n
+		if u.props.PackTracks[track] && u.vibratoDepth != 0 {
+			u.capturePackVibrato(u.active[id], timing.Tick, u.vibratoDepth)
+		}
 		u.saveTake()
 		label := "notes"
 		if total == 0 {
@@ -665,6 +682,9 @@ func (u *liveUI) syncControls() {
 	if u.closed.Load() {
 		return
 	}
+	if controls := u.query("[data-live-pack-expression]"); !controls.IsNull() {
+		controls.Set("hidden", !u.props.PackTracks[u.selected("[data-live-acid]")])
+	}
 	u.query("[data-live-control=record]").Set("disabled", u.query("[data-live-control=record]").Call("getAttribute", "data-record-unavailable").String() == "true" || !u.playing || u.recording || len(u.takes) > 0)
 	u.query("[data-live-control=record]").Call("setAttribute", "aria-pressed", strconv.FormatBool(u.recording))
 	if overdub := u.query("[data-live-control=overdub]"); workspacePresent(overdub) {
@@ -722,7 +742,14 @@ func (u *liveUI) bindControls() {
 		})
 	}
 	window := js.Global().Get("window")
-	keys := map[string]int{"a": 48, "w": 49, "s": 50, "e": 51, "d": 52, "f": 53, "t": 54, "g": 55, "y": 56, "h": 57, "u": 58, "j": 59, "k": 60}
+	if octave := u.query("[data-live-octave]"); !octave.IsNull() {
+		u.on(octave, "change", func(js.Value) { u.syncControls() })
+	}
+	if vibrato := u.query("[data-live-vibrato]"); !vibrato.IsNull() {
+		u.on(vibrato, "input", func(js.Value) {
+			u.setPackVibrato(vibrato.Get("valueAsNumber").Float(), nil)
+		})
+	}
 	u.on(window, "keydown", func(e js.Value) {
 		if e.Get("repeat").Bool() || e.Get("ctrlKey").Bool() || e.Get("metaKey").Bool() || e.Get("altKey").Bool() {
 			return
@@ -744,9 +771,12 @@ func (u *liveUI) bindControls() {
 				return
 			}
 		}
-		if note, ok := keys[key]; ok {
-			e.Call("preventDefault")
-			u.noteOn("key:"+key, u.selected("[data-live-acid]"), note, 100)
+		if len(key) == 1 && strings.Contains("awsedftgyhujk", key) {
+			if button := u.query("[data-live-key=" + key + "]"); !button.IsNull() {
+				e.Call("preventDefault")
+				track, note := u.buttonNote(button)
+				u.noteOn("key:"+key, track, note, 100)
+			}
 		}
 	})
 	u.on(window, "keyup", func(e js.Value) { u.noteOff("key:" + strings.ToLower(e.Get("key").String())) })

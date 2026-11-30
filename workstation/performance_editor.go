@@ -84,6 +84,18 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 		children = append(children, submit("intent", "remove", "Remove note"))
 	}
 	inspector := gosx.El("section", gosx.Attrs(gosx.Attr("class", "step-inspector performance-inspector")), gosx.El("h3", gosx.Text(label)), form("performed-note", children...))
+	var articulation gosx.Node = gosx.Fragment()
+	if selected < len(performance.Notes) {
+		note := performance.Notes[selected]
+		if note.Articulation != "" || hasPerformancePack(v.Project, p.ID, q.Get("track")) {
+			articulation = form("performed-note",
+				hidden("index", strconv.Itoa(selected)), hidden("pitch", strconv.Itoa(pitch)),
+				hidden("tick", strconv.FormatInt(tick, 10)), hidden("end_tick", strconv.FormatInt(end, 10)),
+				hidden("velocity", strconv.Itoa(velocity)), targetField(performedNoteKey(performance.Notes, selected)),
+				field("Articulation", articulationSelect(gosx.Attrs(gosx.Attr("name", "articulation")), note.Articulation)),
+				submit("intent", "save", "Save articulation"))
+		}
+	}
 	var transpose gosx.Node = gosx.Fragment()
 	if p.Transpose != 0 {
 		transpose = gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(fmt.Sprintf("The chart includes the pattern’s %+d semitone transpose. MIDI pitch edits use the stored pitch before transpose.", p.Transpose)))
@@ -112,7 +124,7 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 		return ""
 	}())),
 		heading, preview, facts,
-		roll, transpose,
+		roll, transpose, articulation,
 		s.noteQuantize(ctx, v, csrf, p, returnTo),
 		noteFields,
 		s.performancePitch(ctx, v, csrf, p, selected),
@@ -125,4 +137,33 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 		return ui.Panel(ui.PanelProps{ID: "patterns", Title: "Pattern editor"}, toolbar, workspace)
 	}
 	return ui.Panel(ui.PanelProps{ID: "patterns", Title: "Pattern editor", Description: "Played timing, independent gates, and a score you can edit."}, s.patternCreation(ctx, v, csrf, ""), gosx.El("div", gosx.Attrs(gosx.Attr("class", "pattern-editor")), gosx.El("nav", gosx.Attrs(gosx.Attr("class", "pattern-library"), gosx.Attr("aria-label", "Pattern library")), gosx.Fragment(library...)), workspace), s.patternManagement(ctx, v, csrf, p))
+}
+
+func hasPerformancePack(p *project.Project, pattern, track string) bool {
+	for _, t := range p.Tracks {
+		if track != "" && track != t.ID {
+			continue
+		}
+		for _, sampler := range p.Samplers {
+			if sampler.Name != t.Kind || sampler.Pack == "" {
+				continue
+			}
+			if track != "" {
+				return true
+			}
+			for _, slot := range t.Slots {
+				if slot != nil && *slot == pattern {
+					return true
+				}
+			}
+			if p.Arrange != nil {
+				for _, place := range p.Arrange.Placements {
+					if place.Track == t.ID && place.Content == pattern {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }

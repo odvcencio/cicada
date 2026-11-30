@@ -21,7 +21,7 @@ import (
 // VocalSegment is one take region inside a vocal comp. The JSON names are
 // also the names in the comp's metadata comment, so they keep their spelling.
 type VocalSegment struct {
-	Take   string  `json:"take"`
+	Take   string  `json:"take" cicada:"required"`
 	Start  int64   `json:"startTick"`
 	End    int64   `json:"endTick" cicada:"required"`
 	GainDB float64 `json:"gainDB,omitempty"`
@@ -113,9 +113,12 @@ func ValidateVocalComp(c VocalComp) error {
 	if !patternName.MatchString(c.Track) || len(c.Segments) > 4096 || c.Tempo < 20000 || c.Tempo > 300000 {
 		return fmt.Errorf("invalid vocal comp metadata")
 	}
-	for _, seg := range c.Segments {
-		if seg.Start < 0 || seg.End <= seg.Start || seg.End > 1<<40 {
-			return fmt.Errorf("invalid vocal comp region")
+	for i, seg := range c.Segments {
+		if seg.Take == "" || seg.Start < 0 || seg.End <= seg.Start || seg.End > 1<<40 {
+			return fmt.Errorf("vocal comp %s has an invalid take or range in phrase %d", c.Track, i+1)
+		}
+		if i > 0 && seg.Start < c.Segments[i-1].End {
+			return fmt.Errorf("vocal comp %s phrase %d overlaps or precedes the previous phrase", c.Track, i+1)
 		}
 		if err := ValidateVocalGain(seg.GainDB); err != nil {
 			return fmt.Errorf("invalid vocal comp metadata: %w", err)

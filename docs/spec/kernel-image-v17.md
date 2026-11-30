@@ -19,7 +19,9 @@ installing a project or sample bank.
 | Float order | Pitch cents, pressure, timbre, vibrato rate Hz, vibrato depth cents |
 
 Targets must identify distinct existing performed notes on acid or authored
-graph tracks. A table contains at most 65,536 samples in total. Positions
+graph tracks, or on sample-pack tracks in modular images carrying
+`SamplerExpressionFlag`. Sample-pack points use timbre 0.5. A table
+contains at most 65,536 samples in total. Positions
 must increase strictly and fall between zero and the note's duration,
 inclusive. Endpoint samples remain in source and images but cannot affect
 a released or replacement note. Every decoded sample has `Set=true`.

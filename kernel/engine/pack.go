@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"m31labs.dev/cicada/kernel/expression"
+	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/kernel/voice/drum"
 	"m31labs.dev/cicada/kernel/voice/sample"
 )
@@ -32,24 +34,73 @@ func (p *PackFactory) NewStereoVoice(rate int) (StereoVoice, error) {
 
 type packVoice struct {
 	instrument *sample.Instrument
-	handles    [32]sample.Handle
-	next       int
+	notes      [sample.MaxVoices]packNote
+	last       packNote
+}
+
+type packNote struct {
+	handle sample.Handle
+	owner  graph.Cohort
 }
 
 func (v *packVoice) NextStereo() (float32, float32) { return v.instrument.NextStereo() }
+func (v *packVoice) playable(note, velocity uint8) bool {
+	return v.instrument.HasAttackZone(note, velocity)
+}
 func (v *packVoice) NoteOn(note, velocity uint8) error {
-	h, err := v.instrument.NoteOn(note, velocity)
-	if err == nil {
-		v.handles[v.next] = h
-		v.next = (v.next + 1) % len(v.handles)
+	return v.noteOnCohort(note, velocity, graph.Cohort{}, expression.Sustain)
+}
+func (v *packVoice) noteOnCohort(note, velocity uint8, owner graph.Cohort, articulation expression.Articulation) error {
+	var preceding sample.Handle
+	if sampleExpressionEnabled && articulation == expression.Legato && v.last.owner.Generation == owner.Generation {
+		preceding = v.last.handle
+	}
+	h, err := v.instrument.NoteOnArticulated(note, velocity, articulation, preceding)
+	if err == nil && h.ID != 0 {
+		// A stolen slot takes its new owner immediately. A late release can
+		// only match the original cohort and cannot stop the replacement.
+		entry := packNote{handle: h, owner: owner}
+		v.notes[h.Slot] = entry
+		if sampleExpressionEnabled {
+			v.last = entry
+		}
 	}
 	return err
 }
-func (v *packVoice) NoteOff() {
-	for i := range v.handles {
-		v.instrument.NoteOff(v.handles[i])
+func (v *packVoice) setCohortExpression(owner graph.Cohort, params expression.Params) error {
+	for _, note := range v.notes {
+		if note.handle.ID != 0 && note.owner == owner {
+			return v.instrument.SetExpression(note.handle, params)
+		}
+	}
+	return nil
+}
+func (v *packVoice) NoteOff() { v.releaseCohort(graph.Cohort{}) }
+func (v *packVoice) releaseCohort(owner graph.Cohort) {
+	for i := range v.notes {
+		note := &v.notes[i]
+		if note.handle.ID != 0 && note.owner == owner {
+			v.instrument.NoteOff(note.handle)
+			*note = packNote{}
+		}
 	}
 }
-func (v *packVoice) Reset()                              { v.instrument.Reset(); v.handles = [32]sample.Handle{}; v.next = 0 }
+func (v *packVoice) releaseLive() {
+	for i := range v.notes {
+		note := &v.notes[i]
+		if note.handle.ID != 0 && note.owner.Generation == graph.LiveGeneration {
+			v.instrument.NoteOff(note.handle)
+			*note = packNote{}
+		}
+	}
+	if sampleExpressionEnabled && v.last.owner.Generation == graph.LiveGeneration {
+		v.last = packNote{}
+	}
+}
+func (v *packVoice) Reset() {
+	v.instrument.Reset()
+	clear(v.notes[:])
+	v.last = packNote{}
+}
 func (v *packVoice) SelectSlot(uint8, int64, bool) error { return nil }
 func (v *packVoice) Play() error                         { return nil }

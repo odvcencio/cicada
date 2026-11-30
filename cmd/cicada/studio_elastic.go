@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"sort"
 
@@ -16,16 +18,32 @@ import (
 	"m31labs.dev/cicada/project"
 )
 
-// Tempo edits and their derived audio are published by the same existing
-// revision-checked transaction, so Undo restores both sources and old prints.
-func (s *studio) elasticTempoIntents(result *edits.Result) ([]edits.Intent, error) {
+var errVocalCompDuringCapture = errors.New("finish recording before changing the vocal comp")
+
+// A Code edit to a recipe and an elastic tempo edit both produce a new print
+// in the same transaction as the score. Undo restores the old recipe and pin.
+func (s *studio) vocalRefreshIntents(current []byte, result *edits.Result, sourceRevision string, replacesText bool) ([]edits.Intent, error) {
 	comps, err := vocalComps(result.Source)
 	if err != nil {
 		return nil, err
 	}
+	var previous []vocalComp
+	repairingRecipe := false
+	if replacesText {
+		previous, err = vocalComps(current)
+		repairingRecipe = err != nil
+	}
+	old := make(map[string]vocalComp, len(previous))
+	for _, c := range previous {
+		old[c.Track] = c
+	}
+	changedRecipe := func(c vocalComp) bool {
+		a, ok := old[c.Track]
+		return repairingRecipe || ok && (c.Elastic != a.Elastic || !reflect.DeepEqual(c.Segments, a.Segments))
+	}
 	found := false
 	for _, c := range comps {
-		found = found || c.Elastic
+		found = found || c.Elastic || changedRecipe(c)
 	}
 	if !found {
 		return nil, nil
@@ -39,9 +57,32 @@ func (s *studio) elasticTempoIntents(result *edits.Result) ([]edits.Intent, erro
 		return nil, err
 	}
 	var intents []edits.Intent
+	tempoChanges := project.SongTempoChanges(p)
 	for _, c := range comps {
-		if !c.Elastic || c.Tempo == int64(p.TempoMilli) && slices.Equal(c.TempoChanges, project.SongTempoChanges(p)) {
+		changed := changedRecipe(c)
+		tempoChanged := c.Tempo != int64(p.TempoMilli) || !slices.Equal(c.TempoChanges, tempoChanges)
+		if !changed && (!c.Elastic || !tempoChanged) {
 			continue
+		}
+		if sourceRevision == "" {
+			return nil, fmt.Errorf("%w: refresh Studio before updating the vocal comp", edits.ErrProjectChanged)
+		}
+		if s.captureID != "" {
+			return nil, errVocalCompDuringCapture
+		}
+		if changed {
+			bound := p.Arrange != nil && slices.ContainsFunc(p.Arrange.Placements, func(place project.Placement) bool {
+				return place.ID == "vocal-"+c.Track && place.Track == c.Track && place.Content == c.Asset+"-clip"
+			})
+			if !bound {
+				return nil, fmt.Errorf("vocal comp %s needs its generated clip and placement. Restore them before editing its phrases", c.Track)
+			}
+			if len(c.Segments) == 0 || c.Segments[len(c.Segments)-1].End > studioArrangementEnd(p) {
+				return nil, fmt.Errorf("choose one or more vocal comp phrases within the arrangement on %s", c.Track)
+			}
+			if !c.Elastic && tempoChanged {
+				return nil, fmt.Errorf("vocal comp %s uses a different tempo map. Enable Follow song tempo or restore the recording tempo", c.Track)
+			}
 		}
 		previous := c.Asset
 		rate := 0
@@ -51,9 +92,9 @@ func (s *studio) elasticTempoIntents(result *edits.Result) ([]edits.Intent, erro
 			}
 		}
 		if rate == 0 {
-			return nil, fmt.Errorf("elastic vocal %s has no retained print", c.Track)
+			return nil, fmt.Errorf("vocal comp %s has no retained print", c.Track)
 		}
-		c.Tempo, c.TempoChanges = int64(p.TempoMilli), project.SongTempoChanges(p)
+		c.Tempo, c.TempoChanges = int64(p.TempoMilli), tempoChanges
 		asset, err := s.printVocalComp(c, rate, p.MeterMap())
 		if err != nil {
 			return nil, err

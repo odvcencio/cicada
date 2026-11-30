@@ -10,6 +10,9 @@ import (
 func (e *Engine) releaseLiveIdentities(track int) {
 	v := &e.voices[track]
 	v.expressionGroup = expression.Group{}
+	if v.packNotes != nil {
+		v.packNotes.releaseLive()
+	}
 	if sampleExpressionEnabled && v.sampler != nil {
 		v.sampler.ReleaseGeneration(graph.LiveGeneration)
 		v.sampler.DetachGroups()
@@ -30,14 +33,26 @@ func liveCohort(id uint16) graph.Cohort {
 
 func (e *Engine) liveIdentityNote(c cmd.Command) {
 	v := &e.voices[c.Track]
-	if v.poly == nil && v.legacyPoly == nil && (!sampleExpressionEnabled || v.sampler == nil) {
+	if v.poly == nil && v.legacyPoly == nil && v.packNotes == nil && (!sampleExpressionEnabled || v.sampler == nil) {
 		e.fault(FaultVoiceUnsupported)
 		return
 	}
 	kind := cmd.NoteOff
 	if c.Op == cmd.OpNoteOn {
 		kind = cmd.NoteOn
-		if sampleExpressionEnabled && v.sampler != nil {
+		articulation := expression.Articulation(c.Arg0 >> cmd.NoteArticulationShift)
+		if articulation != expression.Sustain && (!sampleExpressionEnabled || v.packNotes == nil) {
+			e.fault(FaultVoiceUnsupported)
+			return
+		}
+		if v.packNotes != nil {
+			cohort := liveCohort(c.Index)
+			v.packNotes.releaseCohort(cohort)
+			if err := v.packNotes.noteOnCohort(uint8(c.Arg0), uint8(c.Arg0>>8), cohort, articulation); err != nil {
+				e.fault(FaultPreparedVoice)
+				return
+			}
+		} else if sampleExpressionEnabled && v.sampler != nil {
 			cohort := sampleCohort(liveCohort(c.Index))
 			v.sampler.ReleaseCohort(cohort)
 			if _, err := v.sampler.NoteOnCohort(uint8(c.Arg0), uint8(c.Arg0>>8), cohort); err != nil {
@@ -52,6 +67,12 @@ func (e *Engine) liveIdentityNote(c cmd.Command) {
 			}
 		} else {
 			v.legacyPoly.NoteOnIdentity(uint8(c.Arg0), uint8(c.Arg0>>8), c.Index)
+		}
+	} else if v.packNotes != nil {
+		if c.Index == 65535 {
+			v.packNotes.releaseLive()
+		} else {
+			v.packNotes.releaseCohort(liveCohort(c.Index))
 		}
 	} else if sampleExpressionEnabled && v.sampler != nil {
 		if c.Index == 65535 {

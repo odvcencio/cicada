@@ -29,6 +29,9 @@ func (p *Player) allocateLiveIdentity() uint16 {
 }
 
 func liveExpressionCommand(track uint8, note *noteInput) cmd.Command {
+	if note.Vibrato {
+		return cmd.Command{Op: cmd.OpNoteVibrato, Track: track, Index: note.KernelID, Arg0: math.Float32bits(note.VibratoDepth), Arg1: math.Float32bits(note.VibratoRate)}
+	}
 	return cmd.Command{Op: cmd.OpNoteExpression, Track: track, Index: note.KernelID, Arg0: math.Float32bits(note.PitchCents), Arg1: math.Float32bits(note.Pressure), Pad: math.Float32bits(note.Timbre)}
 }
 
@@ -57,7 +60,7 @@ func (p *Player) addOwnedFinal(c cmd.Command) {
 		p.ownedFinal[i] = ownedNoteCommands{}
 		p.ownedFinalCount++
 	}
-	if c.Op == cmd.OpNoteExpression {
+	if c.Op == cmd.OpNoteExpression || c.Op == cmd.OpNoteVibrato {
 		p.ownedFinal[i].controls = c
 	} else if c.Op == cmd.OpBindNoteGroup {
 		p.ownedFinal[i].group = c

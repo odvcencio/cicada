@@ -73,7 +73,7 @@ type sourcedNote struct {
 // score. Each MIDI track keeps its own score tracks, named after it: notes that
 // start together with one length become a chord, other overlapping notes get
 // another piano track, and drum notes share one drums track. Notes that cross
-// a bar are split and retriggered; the report counts every timing edit.
+// a pattern boundary are split and retriggered; the report counts timing edits.
 func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error) {
 	var report ImportReport
 	var meterMap seq.MeterMap // the import accepts 4/4 files and writes a 4/4 song
@@ -169,16 +169,24 @@ func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error
 		}
 		return notes[i].Note.Note < notes[j].Note.Note
 	})
+	source, converted, err := importPhrases(file, notes, bpm, grid, 1, report)
+	// Keep the existing one-bar layout whenever it fits. A longer song can
+	// use several bars per pattern, up to the score's 64-step grid limit.
+	var full patternLimitError
+	barsPerPattern := min(report.Bars, int(64*grid/meterMap.BarTicks(0)))
+	if errors.As(err, &full) && barsPerPattern > 1 {
+		return importPhrases(file, notes, bpm, grid, barsPerPattern, report)
+	}
+	return source, converted, err
+}
+
+func importPhrases(file File, notes []sourcedNote, bpm, grid int64, barsPerPattern int, report ImportReport) ([]byte, ImportReport, error) {
 	// A drum kit on one track and chords read best, but they can need more
 	// than 16 distinct bar patterns where single drums and single notes do
 	// not; then the import splits them, as earlier imports did.
-	var source []byte
-	var attempt ImportReport
-	var err error
 	split := map[int]bool{} // MIDI tracks whose kit and chords are split
-	for attempts := 0; attempts <= len(file.Tracks); attempts++ {
-		var lanes []importLane
-		lanes, err = allocateLanes(notes, split)
+	for {
+		lanes, err := allocateLanes(notes, split)
 		if err != nil {
 			return nil, report, err
 		}
@@ -190,7 +198,7 @@ func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error
 			}
 			return lanes[i].channel < lanes[j].channel
 		})
-		attempt = report
+		attempt := report
 		attempt.Tracks = len(lanes)
 		for _, lane := range lanes {
 			for _, e := range lane.events {
@@ -201,22 +209,16 @@ func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error
 				}
 			}
 		}
-		counted := attempt
-		source, err = writeImport(file, lanes, importTrackNames(file, lanes), bpm, grid, &attempt)
+		source, err := writeImport(file, lanes, importTrackNames(file, lanes), bpm, grid, barsPerPattern, &attempt)
 		if err == nil {
-			break
+			return source, attempt, nil
 		}
-		attempt = counted
 		var limit patternLimitError
 		if !errors.As(err, &limit) || split[limit.source] {
 			return nil, report, err
 		}
 		split[limit.source] = true
 	}
-	if err != nil {
-		return nil, report, err
-	}
-	return source, attempt, nil
 }
 
 // allocateLanes puts notes on score tracks. Each lane holds notes of one MIDI
@@ -306,13 +308,13 @@ func allocateLanes(notes []sourcedNote, splitSources map[int]bool) ([]importLane
 
 // writeImport spells the lanes as a formatted, validated score. names holds
 // one track ID per lane; report gathers the timing edits it makes.
-func writeImport(file File, lanes []importLane, names []string, bpm, grid int64, report *ImportReport) ([]byte, error) {
+func writeImport(file File, lanes []importLane, names []string, bpm, grid int64, barsPerPattern int, report *ImportReport) ([]byte, error) {
 	fail := func(message string) ([]byte, error) {
 		return nil, fmt.Errorf("MIDI import: %s", message)
 	}
 	var output strings.Builder
 	fmt.Fprintf(&output, "cicada 2\ntitle %q\ntempo %d.%03d\n", importTitle(file), bpm/1000, bpm%1000)
-	bindings := make([][]string, report.Bars)
+	bindings := make([][]string, (report.Bars+barsPerPattern-1)/barsPerPattern)
 	for ti, lane := range lanes {
 		trackID := names[ti]
 		kind := "piano"
@@ -329,16 +331,20 @@ func writeImport(file File, lanes []importLane, names []string, bpm, grid int64,
 		}
 		pool := map[string]string{}
 		var meterMap seq.MeterMap // the import writes a 4/4 song
-		for bar := 0; bar < report.Bars; bar++ {
-			barEnd := meterMap.BarStart(int64(bar + 1))
-			cells := make([]string, int(meterMap.BarTicks(int64(bar))/grid))
+		for phrase := range bindings {
+			bar := phrase * barsPerPattern
+			start := meterMap.BarStart(int64(bar))
+			// Scene grids follow the song clock. Pad the last grid to the
+			// same period so it starts at step one even on a partial phrase.
+			// The song entry below still ends at the imported bar count.
+			barEnd := meterMap.BarStart(int64(bar + barsPerPattern))
+			cells := make([]string, int((barEnd-start)/grid))
 			velocities := make([]string, len(cells))
 			for i := range cells {
 				cells[i] = "."
 				velocities[i] = "100"
 			}
 			rows := map[string][]string{}
-			start := meterMap.BarStart(int64(bar))
 			// Two hits of one drum in one step keep the louder. Choose those
 			// first, so the report counts edits only for hits that play.
 			winner := map[string]int{} // drum and cell -> event index
@@ -438,15 +444,20 @@ func writeImport(file File, lanes []importLane, names []string, bpm, grid int64,
 				}
 				fmt.Fprintf(&output, " {\n step = %d/3840\n gate = %d%%\n %s\n}\n", grid, gate, body)
 			}
-			bindings[bar] = append(bindings[bar], trackID+" = "+id)
+			bindings[phrase] = append(bindings[phrase], trackID+" = "+id)
 		}
 	}
-	for bar, assignments := range bindings {
-		fmt.Fprintf(&output, "scene midi-bar-%d { %s }\n", bar+1, strings.Join(assignments, " "))
+	for phrase, assignments := range bindings {
+		fmt.Fprintf(&output, "scene midi-bar-%d { %s }\n", phrase*barsPerPattern+1, strings.Join(assignments, " "))
 	}
 	output.WriteString("song { ")
-	for bar := range bindings {
-		fmt.Fprintf(&output, "midi-bar-%d ", bar+1)
+	for phrase := range bindings {
+		bar := phrase * barsPerPattern
+		fmt.Fprintf(&output, "midi-bar-%d", bar+1)
+		if length := min(barsPerPattern, report.Bars-bar); length > 1 {
+			fmt.Fprintf(&output, "*%d", length)
+		}
+		output.WriteByte(' ')
 	}
 	output.WriteString("}\n")
 	source := []byte(output.String())

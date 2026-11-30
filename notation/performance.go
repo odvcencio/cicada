@@ -59,6 +59,9 @@ func PerformedNoteSource(note seq.PerformedNote, groups ...seq.ControlGroup) str
 		// never silently export an unbound note with a different sound.
 		fmt.Fprintf(&out, " group=missing-shared-lane-%d", note.Group)
 	}
+	if note.Articulation != expression.Sustain {
+		fmt.Fprintf(&out, " articulation=%s", note.Articulation)
+	}
 	if len(note.Expressions) == 0 {
 		out.WriteString(";\n")
 		return out.String()

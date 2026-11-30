@@ -130,7 +130,7 @@ func (u *liveUI) enableNativeMIDI() {
 	u.nativeMIDIGeneration++
 	generation := u.nativeMIDIGeneration
 	u.query("[data-live-control=midi]").Set("textContent", "Disconnect MIDI")
-	u.status.Set("Connecting MIDI inputs…")
+	u.midiStatus("Connecting MIDI inputs…")
 	go func() {
 		message, stalled := u.readNativeMIDI(ctx, generation)
 		canceled := ctx.Err() != nil
@@ -153,10 +153,10 @@ func (u *liveUI) enableNativeMIDI() {
 			// A silent stream holds the controller hostage: say so and open a
 			// new one, as a user clicking Enable MIDI again would.
 			u.enableNativeMIDI()
-			u.status.Set(message)
+			u.midiStatus(message)
 			return
 		}
-		u.status.Set(message + " Keyboard and pointer notes remain available.")
+		u.midiStatus(message + " Keyboard and pointer notes remain available.")
 	}()
 }
 
@@ -227,9 +227,9 @@ func (u *liveUI) readNativeMIDI(ctx context.Context, generation uint64) (message
 			u.nativeMIDINames = names
 			u.renderMIDIPortDevices()
 			if len(names) == 0 {
-				u.status.Set("MIDI ready. Connect a controller; inputs appear automatically.")
+				u.midiStatus("MIDI ready. Connect a controller; inputs appear automatically.")
 			} else {
-				u.status.Set("MIDI connected · " + strings.Join(names, ", "))
+				u.midiStatus("MIDI connected · " + strings.Join(names, ", "))
 			}
 		case "reset":
 			if current {

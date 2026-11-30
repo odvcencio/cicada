@@ -9,6 +9,26 @@ import (
 const modeledKitBody = "kit band_kit { bd = model.kick ch = model.hat_closed }\npattern beat drums steps=4 { bd: x... ch: x.x. }\n"
 const modeledKitUse = "track drums %s {}\nscene main { drums = %s }\nsong { main }\n"
 
+func TestLocalSamplerKitKeepsItsPitchesWithAnImport(t *testing.T) {
+	const source = `cicada 2
+sampler shells { pack = "packs/shells/manifest.json" sha256 = "0000000000000000000000000000000000000000000000000000000000000000" root = c4 voices = 3 }
+kit band_kit { bd = shells.c2 rs = shells.c#2 sd = shells.eb2 }
+pattern beat drums { bd: x... }
+track drums band_kit {}
+scene main { drums = beat }
+song { main }
+`
+	score, ds := ParseFiles([]SourceFile{{Path: "main.cicada", Edition: 2, Bindings: map[string]string{"fx": "std.fx"}, Source: []byte(source)}}, 2)
+	if score == nil || len(ds) != 0 {
+		t.Fatal(ds)
+	}
+	for i, want := range []string{"shells.c2", "shells.c#2", "shells.eb2"} {
+		if got := score.Kits[0].Bindings[i].Target; got != want {
+			t.Fatalf("kit target %q, want %q", got, want)
+		}
+	}
+}
+
 func TestModeledKitTargetsResolveInEveryScope(t *testing.T) {
 	use := func(kit, pattern string) string { return fmt.Sprintf(modeledKitUse, kit, pattern) }
 	library := func(bindings map[string]string) SourceFile {

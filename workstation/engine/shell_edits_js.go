@@ -160,16 +160,15 @@ func bindShellEdits(ctx context.Context, root js.Value, props workspaceProps) fu
 	}
 }
 
-// shellCaptures reports whether the queue owns a submission: a piano-roll
-// cell, a track rename, Undo or Redo, inside an update region without a submitter that
-// redirects it.
+// shellCaptures reports whether the queue can apply a form in place. A strip
+// or velocity edit should keep the current view, selection and scroll position.
 func shellCaptures(form, submitter js.Value) bool {
 	if !workspacePresent(domCall(form, "closest", "[data-update-region]")) || !strings.EqualFold(workspaceAttr(form, "method"), "post") ||
 		workspacePresent(submitter) && (workspaceAttr(submitter, "formaction") != "" || workspaceAttr(submitter, "formmethod") != "") {
 		return false
 	}
 	switch workspaceActionPath(workspaceAttr(form, "action")) {
-	case "/__actions/track-rename", "/__actions/revert", "/__actions/split-placement", "/__actions/placement-selection", "/__actions/timeline-time", "/__actions/preset-save":
+	case "/__actions/track-rename", "/__actions/revert", "/__actions/split-placement", "/__actions/placement-selection", "/__actions/timeline-time", "/__actions/preset-save", "/__actions/soundpack-load":
 		return true
 	case "/__actions/mixer":
 		return workspacePresent(domCall(form, "closest", "#view-panel-mixer .strip"))
@@ -499,6 +498,7 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 			js.Global().Get("history").Call("replaceState", js.Global().Get("history").Get("state"), "", location.RequestURI()+current.Get("hash").String())
 		}
 	}
+	syncShellLocation(u.root, shellCurrentURL())
 	workspaceUpdated.run()
 	document.Call("dispatchEvent", js.Global().Get("Event").New("cicada:workspace-updated"))
 	u.reloadIfNeeded()

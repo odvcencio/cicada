@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -38,6 +40,14 @@ func catalogProject(t *testing.T, kind string) string {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	if kind == "installsamplepack" {
+		copyCatalogPack(t, dir, "grand")
+	}
+	if kind == "updatesoundpack" {
+		grandSHA := copyCatalogPack(t, dir, "grand")
+		copyCatalogPack(t, dir, "felt")
+		source = []byte(strings.Replace(string(source), "track keys piano {}", fmt.Sprintf("sampler grand {\n  pack = %q\n  sha256 = %q\n  root = c4\n  voices = 8\n}\ntrack keys grand {}\ntrack pad grand {}", "packs/grand/manifest.json", grandSHA), 1))
+	}
 	score := filepath.Join(dir, "catalog.cicada")
 	if err := os.WriteFile(score, source, 0o644); err != nil {
 		t.Fatal(err)
@@ -66,6 +76,31 @@ func catalogProject(t *testing.T, kind string) string {
 		}
 	}
 	return score
+}
+
+func copyCatalogPack(t *testing.T, dir, id string) string {
+	t.Helper()
+	srcRoot := filepath.Join("testdata", "intent-catalog", "packs", id)
+	dstRoot := filepath.Join(dir, "packs", id)
+	if err := os.MkdirAll(filepath.Join(dstRoot, "samples"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(srcRoot, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dstRoot, "manifest.json"), manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	take, err := os.ReadFile(filepath.Join(srcRoot, "samples", "take0.wav.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dstRoot, "samples", "take0.wav.gz"), take, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(manifest)
+	return hex.EncodeToString(sum[:])
 }
 
 // applyCatalogPayload runs one intent through cicada apply as a dry run and

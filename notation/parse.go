@@ -13,6 +13,7 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/taproot/walk"
 	"m31labs.dev/cicada/internal/applycount"
+	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/kernel/seq"
 )
 
@@ -390,10 +391,23 @@ func parseKit(w *loweringWalker, n *gts.Node) Kit {
 			continue
 		}
 		k.Bindings = append(k.Bindings, KitBinding{
-			Lane: w.Text(w.Field(binding, "lane")), Target: w.reference(w.Field(binding, "target")), Position: w.position(binding),
+			Lane: w.Text(w.Field(binding, "lane")), Target: w.kitTarget(w.Field(binding, "target")), Position: w.position(binding),
 		})
 	}
 	return k
+}
+
+func (w *loweringWalker) kitTarget(target *gts.Node) string {
+	name := strings.Join(strings.Fields(w.Text(target)), "")
+	owner, pitch, dotted := cutLast(name, ".")
+	if dotted && w.declarations[owner] && w.bindings[owner] == "" && !w.declarations[name] {
+		if _, ok := ParseSamplerPitch(pitch); ok {
+			// In shells.c2 the sampler is the declaration and c2 is a note.
+			// Adding an unrelated library must not turn shells into an alias.
+			return w.referenceText(owner, w.position(target)) + "." + pitch
+		}
+	}
+	return w.reference(target)
 }
 
 func parseEffect(w *loweringWalker, n *gts.Node) Effect {
@@ -652,6 +666,14 @@ func parsePattern(w *loweringWalker, n *gts.Node) Pattern {
 				continue
 			}
 			note := seq.PerformedNote{Tick: at, EndTick: at + length, Note: uint8(pitch), Velocity: uint8(velocity)}
+			if field := w.Field(c, "articulation"); field != nil {
+				articulation, ok := expression.ParseArticulation(w.Text(field))
+				if !ok {
+					*w.diagnostics = append(*w.diagnostics, Diagnostic{Code: "CICADA-PERFORMANCE", Severity: "error", Message: "choose sustain, legato, or staccato", Position: w.position(field)})
+					continue
+				}
+				note.Articulation = articulation
+			}
 			if ref := w.Field(c, "group"); ref != nil {
 				name := w.Text(ref)
 				id, ok := groups[name]

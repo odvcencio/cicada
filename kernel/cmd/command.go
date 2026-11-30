@@ -28,6 +28,11 @@ func SeekArgs(tick int64) (arg0, arg1 uint32) {
 // Arg1=0 retains the legacy routing. In this mode Index is 1..65534, with
 // 65535 on NoteOff releasing live notes only. Hosts negotiate bit 20 first.
 const LiveIdentity uint32 = 1
+const NoteArticulationShift = 18
+
+// MaxNoteArticulation is the highest valid articulation code (matches
+// expression.Staccato; kernel/cmd cannot import kernel/expression).
+const MaxNoteArticulation uint32 = 2
 
 type Error string
 
@@ -91,6 +96,9 @@ const (
 	// Hosts negotiate live shared controls (bit 22) before using either opcode.
 	OpBindNoteGroup Op = 32
 	OpSetLiveGroup  Op = 33
+	// OpNoteVibrato targets a held sample-pack identity in Index. Arg0 is
+	// depth in cents and Arg1 is rate in Hz, both float32.
+	OpNoteVibrato Op = 34
 )
 
 type Quantize uint32
@@ -197,7 +205,7 @@ func (c Command) Validate(tracks uint8) error {
 	if tracks < 1 || tracks > limits.MaxTracks {
 		return validationError("track count exceeds runtime capacity")
 	}
-	if c.Op < OpPlay || c.Op > OpSetLiveGroup || c.Op == OpRetire || c.Op == OpSetLoop {
+	if c.Op < OpPlay || c.Op > OpNoteVibrato || c.Op == OpRetire || c.Op == OpSetLoop {
 		return validationError("unknown command opcode")
 	}
 	if c.Op == OpCue {
@@ -302,7 +310,9 @@ func (c Command) Validate(tracks uint8) error {
 			return validationError("chain entry is out of range")
 		}
 	case OpNoteOn:
-		if c.Arg0&0xff >= 128 || c.Arg0>>8&0xff >= 128 || c.Arg0>>18 != 0 || c.Arg1 > LiveIdentity || c.Arg1 == LiveIdentity && (c.Index == 0 || c.Index == 65535 || c.Arg0&(1<<17) != 0) {
+		articulation := c.Arg0 >> NoteArticulationShift
+		if c.Arg0&0xff >= 128 || c.Arg0>>8&0xff >= 128 || articulation > MaxNoteArticulation || c.Arg1 > LiveIdentity ||
+			articulation != 0 && c.Arg1 != LiveIdentity || c.Arg1 == LiveIdentity && (c.Index == 0 || c.Index == 65535 || c.Arg0&(1<<17) != 0) {
 			return validationError("live note is out of range")
 		}
 	case OpNoteOff:
@@ -320,6 +330,11 @@ func (c Command) Validate(tracks uint8) error {
 		pitch, pressure, timbre := math.Float32frombits(c.Arg0), math.Float32frombits(c.Arg1), math.Float32frombits(c.Pad)
 		if math.IsNaN(float64(pitch)) || math.IsInf(float64(pitch), 0) || pitch < -9600 || pitch > 9600 || math.IsNaN(float64(pressure)) || pressure < 0 || pressure > 1 || math.IsNaN(float64(timbre)) || timbre < 0 || timbre > 1 {
 			return validationError("note expression is out of range")
+		}
+	case OpNoteVibrato:
+		depth, rate := math.Float32frombits(c.Arg0), math.Float32frombits(c.Arg1)
+		if c.Index == 0 || c.Index == 65535 || !(depth >= 0 && depth <= 9600 && rate >= 0 && rate <= 100) {
+			return validationError("live vibrato identity, depth or rate is out of range")
 		}
 	case OpSetLayerMask:
 		if (uint64(c.Arg0)|uint64(c.Arg1)<<32)>>tracks != 0 || limits.MaxTracks <= 32 && c.Arg1 != 0 {

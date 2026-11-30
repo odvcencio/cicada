@@ -117,6 +117,38 @@ func TestImportRejectsTempoChanges(t *testing.T) {
 	}
 }
 
+// Nineteen unique bars exceed a track's launch slots. Longer phrases must
+// finish on the partial last phrase and export the original notes exactly.
+func TestImportLongPhrasesPreserveNotesAndFinalBar(t *testing.T) {
+	const bars = 19
+	chunk := TrackChunk{Name: "flute", EndTick: bars * 3840}
+	for bar := range bars {
+		chunk.Notes = append(chunk.Notes, Note{Tick: int64(bar*3840 + (bar%3)*240), Dur: 240, Note: uint8(52 + bar), Vel: uint8(80 + bar)})
+	}
+	source, report, err := ImportSource(File{PPQ: 960, Tracks: []TrackChunk{chunk}}, ImportOptions{GridTicks: 240})
+	if err != nil || report.Bars != bars || report.Tracks != 1 || report.Notes != bars || report.QuantizedOnsets+report.QuantizedDurations+report.SplitNotes != 0 {
+		t.Fatalf("import: %+v %v", report, err)
+	}
+	score, ds := notation.Parse(source)
+	if importErrors(ds) {
+		t.Fatal(ds)
+	}
+	p, ds := project.FromScore(score)
+	if p == nil || len(p.Scenes) != 5 || len(p.Patterns) != 5 {
+		t.Fatalf("grouped phrases: %v\n%s", ds, source)
+	}
+	exported, err := FromProject(p, 0)
+	if err != nil || len(exported.Tracks) != 2 || exported.Tracks[1].EndTick != chunk.EndTick || len(exported.Tracks[1].Notes) != bars {
+		t.Fatalf("export did not keep %d bars and notes: %v", bars, err)
+	}
+	for i, got := range exported.Tracks[1].Notes {
+		want := chunk.Notes[i]
+		if got.Tick != want.Tick || got.Dur != want.Dur || got.Vel != want.Vel || got.Note != want.Note {
+			t.Fatalf("note %d: got %+v, want %+v", i, got, want)
+		}
+	}
+}
+
 // A drum kit whose rows repeat on different cycles needs more than 16 bar
 // patterns as one track; the import then splits it into a track per drum.
 func TestImportSplitsAKitThatNeedsTooManyBarPatterns(t *testing.T) {

@@ -90,8 +90,21 @@ func (s *studioApp) deviceDock(ctx *server.Context, v workspace, csrf string) go
 		// Sound forms carry the workspace revision; the mixer forms below carry
 		// the revision the mixer state was read at.
 		preset := s.trackPreset(v, csrf, "Save "+channel.ID+" as a preset", hidden("track", channel.ID))
-		sound := append([]gosx.Node{preset}, s.deviceSound(v, csrf, channel.ID)...)
-		groups = append(groups, group("Sound", sound))
+		sound := []gosx.Node{preset}
+		if overdubCapableTrack(v.Project, channel.ID) {
+			sound = append(sound, visualSamplerLink(v.Project, target, channel.ID))
+		}
+		for _, track := range v.Project.Tracks {
+			if track.ID == channel.ID && track.Kind != "audio" {
+				browse := ctx.Request.URL.Query()
+				browse.Set("deviceTrack", channel.ID)
+				browse.Set("reveal", "sounds")
+				browse.Set("soundPacks", "open")
+				sound = append(sound, gosx.El("a", gosx.Attrs(gosx.Attr("class", "button-link"), gosx.Attr("href", "/studio?"+browse.Encode())), gosx.Text("Choose a sample pack")))
+				break
+			}
+		}
+		groups = append(groups, group("Sound", append(sound, s.deviceSound(v, csrf, channel.ID)...)))
 	}
 	if mixerErr == nil {
 		v.Revision, v.Edition = mixer.Revision, mixer.Edition

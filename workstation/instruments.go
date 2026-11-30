@@ -23,9 +23,9 @@ func (s *studioApp) instruments(ctx *server.Context, v workspace, csrf string) g
 	for i, patch := range instrument.Patches() {
 		instrumentName := availableInstrumentName(p, patch.ID)
 		trackName := availableInstrumentTrack(p, patch.ID)
-		voices := "8-note polyphony"
+		voices := "Synth · 8 voices"
 		if patch.Mode == "mono" {
-			voices = "Monophonic"
+			voices = "Synth · mono"
 		}
 		form := s.form(v, csrf, "instruments", "instrument", hidden("action", "add-preset"), hidden("pattern", patch.ID), field("Instrument name", textInput("newName", instrumentName)), field("New track name", textInput("track", trackName)), submit("", "", "Add instrument and track"))
 		listen := gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-sound-preview", patch.ID), gosx.Attr("data-sound-name", patch.Name), gosx.Attr("aria-label", "Audition "+patch.Name), gosx.Attr("aria-pressed", "false"), gosx.BoolAttr("disabled")), gosx.Text("Audition"))
@@ -90,13 +90,17 @@ func (s *studioApp) instruments(ctx *server.Context, v workspace, csrf string) g
 		}
 		savePreset = s.trackPreset(v, csrf, "Save a track as a preset", target)
 	}
-	return gosx.Fragment(ui.Panel(ui.PanelProps{ID: "instrument-library", Title: "Choose a sound", Description: "Try each sound on its own in your song’s key and tempo. Then add it and make it yours."}, sounds),
+	return gosx.Fragment(ui.Panel(ui.PanelProps{ID: "instrument-library", Title: "Choose a sound", Description: "Try each sound on its own in your song’s key and tempo. Then add it and make it yours."},
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "instrument-build-link")), visualSamplerLink(p, ctx.Request.URL.RequestURI(), "")),
+		s.savedSoundpacks(ctx, v, csrf),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "instrument-build-link")), instrumentBuilderLink(ctx.Request.URL.RequestURI())),
+		gosx.El("details", gosx.Attrs(gosx.Attr("data-gosx-collapsible", "$layout.instrumentRecordOpen")), gosx.El("summary", gosx.Text("Record an instrument")), s.recorded(ctx, v, csrf)),
+		gosx.El("details", gosx.Attrs(gosx.Attr("open", selectedSamplePack(ctx.Request).Manifest != "" || ctx.Request.URL.Query().Get("soundPacks") == "open")), gosx.El("summary", gosx.Text("Sample packs")), s.samplePackPanel(ctx, v, csrf, "instruments")), sounds),
 		gosx.El("nav", gosx.Attrs(gosx.Attr("class", "library-files"), gosx.Attr("aria-label", "Project library and MIDI files")),
 			studioToolLink(ctx.Request, "/studio/libraries", "Browse project libraries"),
 			studioToolLink(ctx.Request, "/studio/import-midi", "Import MIDI file")),
 		gosx.El("details", gosx.Attrs(gosx.Attr("data-gosx-collapsible", "$layout.instrumentsOpen")), gosx.El("summary", gosx.Text("Project instruments")), ui.Panel(ui.PanelProps{ID: "project-instruments", Title: "Your instruments", Description: "Shape each track with the declared controls. Use default removes its override; Undo restores any setting."}, gosx.El("div", gosx.Attrs(gosx.Attr("class", "strips")), gosx.Fragment(tracks...)), gosx.El("p", gosx.El("a", gosx.Attrs(gosx.Attr("href", "/?panel=code")), gosx.Text("Edit the shared instrument graph in Score"))))),
-		savePreset,
-		gosx.El("details", gosx.Attrs(gosx.Attr("data-gosx-collapsible", "$layout.instrumentRecordOpen")), gosx.El("summary", gosx.Text("Record an instrument")), s.recorded(ctx, v, csrf)))
+		savePreset)
 }
 
 func (s *studioApp) trackPreset(v workspace, csrf, label string, track gosx.Node) gosx.Node {

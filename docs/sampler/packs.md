@@ -2,6 +2,71 @@
 
 A pack is a pinned JSON map plus encoded audio. New downloads default to scaled PCM16 FLAC; the exact tier uses FLAC with gzip WAV fallbacks for float32 recordings that integer FLAC cannot preserve. Existing gzip packs remain supported. All file access, hashing, decompression and map validation finish before playback. The core kernel stays unchanged. `cmd/cicada-sampler-wasm` is an optional 64 KiB-budget kernel for one prepared bank per instance; the same DSP renders offline.
 
+## Graph-generated soundpacks
+
+A generated Visual Sampler map carries `graph_recipe` version 1. It stores the
+instrument `declaration`, inclusive `key_low` and `key_high`, `key_step`,
+recorded `velocities`, `hold_ms`, and `release_ms`. Each `generated` asset
+stores its original MIDI `note`, `velocity`, and `recipe_sha256`. The hash
+is SHA-256 over the typed recipe encoded as compact JSON in field order.
+Generated WAVs are stereo at 48 kHz with `(hold_ms + release_ms) × 48`
+frames. The recipe and origin fields are optional for existing packs.
+
+Rerender edits the declaration and replaces recordings by asset ID. Zone
+references, bounds, and configuration carry forward into the new version as
+authored. The manifest pin covers the graph as well as the audio and map.
+[Generate and edit a graph in Studio](../manual/recording-instruments.md#generate-a-soundpack-from-a-synth-graph).
+
+An expanded recipe includes an optional `extension` object with the current
+range, added `roots`, and new recorded `velocities`. The `recipe_sha256` hash
+uses the original recipe fields. The manifest pin covers the extension as
+well. Optional `graph_bounds` on newly placed or split zones record their
+last automatic bounds so later expansion can recognize user mapping edits.
+
+After a selective rerender, `graph_recipe.declaration` is the current graph.
+Optional `previous_declarations` stores earlier declarations under their
+`recipe_sha256` for recordings that still use them. The hash uses the original
+recipe fields with the declaration for that revision. The extension and
+earlier sources are included in the manifest pin.
+
+## Recorded acoustic packs
+
+Find these instruments in **Sounds → Sample packs → Recorded acoustic instruments**.
+**Prepare** downloads the source WAVs and verifies their exact bytes. **Use sample
+pack** writes the pinned sampler to the score. The installed bank plays offline.
+
+| Instrument | Playable range | Response |
+| --- | --- | --- |
+| Concert flute | C4–A6 | Two recorded dynamics, with a crossfaded sustain and keyed release |
+| French horn | C2–E4 | Two recorded dynamics, with a crossfaded sustain and keyed release |
+| Pizzicato upright bass | E1–B3 | Two alternate takes per layer, with two recorded layers in the low register |
+
+The flute and horn play the recorded attack before entering a loop in the steady
+part of the tone. The bass keeps its plucked decay and damps on key release.
+The zone map pins the tuning, trim, and loop points alongside the original
+recording hashes. The flute and horn retain the original PCM through the end
+of each loop to reduce the memory used in playback. [Versilian recordings and credits](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e) · [CC0 license](https://github.com/sgossner/VSCO-2-CE/blob/440300901dfe9275fd84e0b7763af1f8443ae62e/LICENSE)
+
+## SFZ import
+
+In Studio, open **Sounds → Sample packs → Import an SFZ instrument**.
+Give the SFZ path relative to the project, including its WAV folder, and
+choose a sound name. Studio lists an unsupported header or opcode before
+installing the sound. The imported WAVs are stored losslessly with their
+source checksums. Sample use and distribution follow the source license.
+
+The importer accepts `<global>`, `<group>`, `<region>`, and
+`<control> default_path`. It supports `sample`, `key`, `lokey`,
+`hikey`, `pitch_keycenter`, `lovel`, `hivel`, `seq_length`,
+`seq_position`, `tune`, `offset`, `end`, `trigger=attack`,
+`trigger=release`, and the loop modes `no_loop`, `one_shot`, and
+`loop_continuous`. Continuous loops need `loop_start` and `loop_end`.
+Use standard MIDI numbering or key names such as `c4` for MIDI 60.
+Cicada uses each velocity band's midpoint for its normal layer blending.
+
+Includes, macros, switches, and arbitrary SFZ processing opcodes require
+another SFZ host.
+
 ```cicada
 cicada 2
 sampler grand {

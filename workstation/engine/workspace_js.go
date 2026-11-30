@@ -72,6 +72,7 @@ type workspaceJob struct {
 	focusStep          string
 	pendingCell        js.Value
 	placementSelection string
+	layoutGeneration   string // the desktop layout last recalled when this edit was sent
 	// The /studio shell's update regions this job names ("id:digest,…"), and a
 	// context that lets an edit cancel a background read of stale regions.
 	regions string
@@ -83,9 +84,8 @@ type workspaceJob struct {
 	transport *workspaceTransport
 	// submitter is the button or link the user pressed; label names a job
 	// with no such control (a keyboard Undo). See workspaceJobLabel.
-	submitter        js.Value
-	label            string
-	layoutGeneration string
+	submitter js.Value
+	label     string
 }
 
 // workspaceTransport is a transport command sent beside the edit queue
@@ -476,6 +476,12 @@ func (u *workspaceUI) submit(event js.Value) {
 	submitter := event.Get("submitter")
 	transport := workspaceTransportFree(form, submitter)
 	if u.shell {
+		path := workspaceActionPath(workspaceAttr(form, "action"))
+		if (path == "/__actions/placement-selection" || path == "/__actions/timeline-time") && (hasUnsavedWork() || nativeCapture.Get().State.Active != "" || u.edits > 0) {
+			workspaceStop(event)
+			u.status.Set("Finish the take, save drafts, or wait for the current edit before changing the arrangement.")
+			return
+		}
 		// Tempo forms use GoSX navigation rather than this queue. Do not send
 		// their old target and source revision while a queued edit is still
 		// changing the score or applying its projection.
@@ -513,9 +519,9 @@ func (u *workspaceUI) submit(event js.Value) {
 		if region := domCall(form, "closest", "[data-update-region]"); strings.EqualFold(workspaceAttr(form, "method"), "post") && workspaceAttr(form, "id") != "transport-form" && workspacePresent(region) && (domHas(region, "data-region-stale") || u.edits > 0 && !shellCaptures(form, submitter)) && !domHas(region, "data-region-reload") && !shellHeld(region) {
 			// The split form is captured during an edit; here its region is stale
 			// because the arrangement changed under the form.
-			if workspaceActionPath(workspaceAttr(form, "action")) == "/__actions/split-placement" {
+			if usesShownPlacement(path) {
 				workspaceStop(event)
-				u.status.Set("The arrangement changed. Check the refreshed placement before splitting it.")
+				u.status.Set("The arrangement changed. Check the refreshed clips before trying again.")
 				u.refreshStale(regionsVisibleStale)
 				return
 			}
@@ -1261,10 +1267,18 @@ func (u *workspaceUI) runJob(job workspaceJob) bool {
 			}
 			return true
 		}
+		inline := js.Undefined()
+		if workspacePresent(job.form) {
+			inline = domCall(job.form, "querySelector", "[data-workspace-action-error]")
+		}
 		if refused && (rejected.status == statusBadRequest || rejected.status == statusUnprocessableEntity) {
 			// Validation has not mutated the score. Keep the draft editable
 			// and let a corrected submission use the same revision.
-			u.status.Set(err.Error())
+			if workspacePresent(inline) {
+				inline.Set("textContent", err.Error())
+			} else {
+				u.status.Set(err.Error())
+			}
 			if u.shell {
 				u.dropHistory()
 			}
@@ -1278,7 +1292,11 @@ func (u *workspaceUI) runJob(job workspaceJob) bool {
 		if u.shell && !saved {
 			u.restoreAll()
 		}
-		u.status.Set(err.Error() + " Refresh the workspace; your drafts are retained." + workspaceNotSent(dropped))
+		message := err.Error() + " Refresh the workspace; your drafts are retained." + workspaceNotSent(dropped)
+		if workspacePresent(inline) {
+			inline.Set("textContent", message)
+		}
+		u.status.Set(message)
 		return true
 	}
 	notice := ""
@@ -1528,6 +1546,16 @@ func (u *workspaceUI) request(job workspaceJob) (workspaceProjection, string, er
 	}
 	if job.method == methodPost && (job.target == "/__actions/note-commit" || job.target == "/__actions/arrange" && job.values["action"] == "vary" || job.target == "/__actions/pattern" && job.values["action"] == "duplicate") {
 		timeout = 60 * time.Second // sound checks plus the confirmed workspace projection
+	}
+	if job.method == methodPost {
+		switch job.target {
+		case "/__actions/sample-pack-acoustic", "/__actions/sample-pack-import":
+			timeout = 125 * time.Second
+		case "/__actions/soundpack-load":
+			timeout = 155 * time.Second // validate and copy the pack, then pin it in the score
+		case "/__actions/sample-pack":
+			timeout = 10*time.Minute + 5*time.Second
+		}
 	}
 	if job.method == methodPost && job.target == "/__actions/audio" && job.values["inputEnabled"] == "on" {
 		// Native permission waits for a human response. Closing this workspace

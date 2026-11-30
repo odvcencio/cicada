@@ -16,7 +16,7 @@ const stripSettle = 400 * time.Millisecond
 
 const stripRangeSelector = `input[type="range"][data-commit="settle"]`
 
-// bindStripCommit saves mixer sliders once per gesture. The sliders are plain
+// bindStripCommit saves mixer and note velocity sliders once per gesture. They are plain
 // range inputs inside managed forms and carry data-commit="settle"; this
 // handler listens on the document, so it keeps working after a re-render.
 //

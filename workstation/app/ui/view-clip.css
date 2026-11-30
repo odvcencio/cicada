@@ -55,7 +55,7 @@
 .shell #detail-panel-clip .pattern-workspace > details { margin:6px 0; }
 .shell #detail-panel-clip .pattern-workspace > details > summary { color:var(--muted); font-size:12px; cursor:pointer; }
 .shell #detail-panel-clip #patterns { position:relative; min-width:0; container-type:inline-size; }
-.shell #detail-panel-clip .clip-toolbar { display:flex; flex-wrap:nowrap; align-items:center; gap:4px 8px; position:relative; z-index:5; min-width:0; padding-bottom:4px; }
+.shell #detail-panel-clip .clip-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; position:relative; z-index:5; min-width:0; padding-bottom:4px; }
 .shell #detail-panel-clip .clip-toolbar > p { margin:0; font-size:11px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .shell #detail-panel-clip .clip-toolbar > small { font-size:10px; flex-shrink:0; white-space:nowrap; }
 /* A library pattern cannot be edited, so its notice keeps its full width and the shared-pattern note gives way. */
@@ -95,7 +95,118 @@
   .shell #detail-panel-clip .clip-toolbar > p { display:none; }
 }
 @container (max-width: 700px) {
-  .shell #detail-panel-clip .clip-toolbar { width:max-content; min-width:100%; }
+  .shell #detail-panel-clip .clip-toolbar-spacer { display:none; }
+}
+
+.shell #detail-panel-clip .clip-toolbar > .button-link { flex:none; white-space:nowrap; font-size:12px; }
+.clip-roll-wrap { --roll-key:58px; min-width:0; }
+.roll-view { display:flex; gap:4px 8px; flex-wrap:wrap; align-items:center; margin:3px 0 5px; }
+.roll-view button { font-size:11px; padding:2px 7px; }
+.roll-snap { display:flex; align-items:center; gap:4px; color:var(--muted); font-size:11px; }
+.shell #detail-panel-clip .piano-roll.clip-pitched-roll {
+  --roll-available: var(--gsx-dock-bottom, 304px);
+  --roll-row:clamp(14px,calc((var(--roll-available) - 158px) / var(--roll-rows)),24px);
+  min-height:0;
+  max-height:clamp(148px,calc(var(--roll-available) - 118px),470px);
+  isolation:isolate;
+  overscroll-behavior:contain;
+}
+.clip-pitched-roll .played-world, .clip-pitched-roll .step-world {
+  position:relative; width:calc(100% * var(--roll-zoom, 1)); min-width:100%;
+}
+.shell #detail-panel-clip .clip-pitched-roll .roll-label {
+  position:sticky; left:0; z-index:3; flex:0 0 var(--roll-key); width:var(--roll-key); min-width:var(--roll-key); height:var(--roll-row);
+}
+.shell #detail-panel-clip .step-roll :is(.roll-cell,.step-number,.tie-step,.velocity-cell) {
+  flex:1 0 0; width:0; min-width:0; padding:0;
+}
+.shell #detail-panel-clip .step-roll :is(.step-number,.tie-step) { overflow:hidden; }
+.shell #detail-panel-clip .step-roll .roll-cell {
+  height:var(--roll-row); min-height:var(--roll-row);
+}
+.clip-pitched-roll .roll-row, .clip-pitched-roll .roll-row > .action-form { width:100%; min-width:0; }
+.clip-pitched-roll :is(.played-ruler,.step-world > .ruler:first-child) {
+  position:sticky; top:0; z-index:5; background:var(--panel);
+}
+.shell #detail-panel-clip .clip-pitched-roll :is(.played-ruler,.ruler) .roll-label { height:24px; }
+.clip-pitched-roll .velocity-lane, .clip-pitched-roll .played-velocity {
+  position:sticky; bottom:0; z-index:4; background:var(--panel);
+}
+.clip-pitched-roll .roll-cell[data-roll-note], .performed-roll-note { touch-action:none; cursor:grab; user-select:none; }
+.clip-pitched-roll .roll-cell[data-roll-note]:focus-visible, .performed-roll-note:focus-visible { outline:2px solid var(--amber); outline-offset:-1px; z-index:2; }
+.clip-pitched-roll [data-roll-end=true]::after {
+  content:""; position:absolute; inset:20% 1px 20% auto; width:2px;
+  background:currentColor; opacity:.65; pointer-events:none;
+}
+.clip-pitched-roll .roll-cell[data-roll-end=true] { position:relative; }
+.clip-pitched-roll .roll-cell[data-roll-end=true]::after { color:var(--mint); }
+.played-roll .roll-row { display:flex; }
+.played-roll .roll-time { position:relative; flex:1; min-width:0; height:var(--roll-row); border-bottom:1px solid var(--line); }
+.played-roll .black-key .roll-time { background:color-mix(in srgb,var(--ruler) 70%,transparent); }
+.played-roll .played-ruler .roll-time { height:24px; color:var(--muted); font:11px/24px var(--mono); overflow:hidden; }
+.played-ruler .roll-time span { position:absolute; padding-left:4px; }
+.played-guides { position:absolute; inset:24px 0 38px var(--roll-key); pointer-events:none; z-index:1; }
+.played-guides i { position:absolute; inset-block:0; width:1px; background:var(--line); }
+.played-guides i[data-bar=true] { background:var(--grid-strong); }
+.performed-roll-note {
+  position:absolute; inset-block:2px; min-width:4px; z-index:2;
+  border:1px solid var(--mint); border-radius:3px; color:var(--mint); background:color-mix(in srgb,var(--mint) 44%,var(--bg));
+}
+.performed-roll-note[aria-current] { border-color:var(--amber); color:var(--amber); background:color-mix(in srgb,var(--amber) 44%,var(--bg)); z-index:3; }
+.played-roll .played-velocity .roll-time { height:38px; }
+.shell #detail-panel-clip .played-velocity .roll-label,
+.shell #detail-panel-clip .clip-pitched-roll .velocity-lane .roll-label { height:100%; min-height:38px; }
+.played-velocity .performed-velocity { position:absolute; width:clamp(8px, 2%, 16px); min-width:0; inset-block:0; }
+.played-velocity .performed-velocity:focus-within, .played-velocity .performed-velocity[data-selected=true] { z-index:1; }
+.roll-playhead { position:absolute; top:24px; bottom:0; z-index:3; width:1px; background:var(--amber); pointer-events:none; }
+.roll-gesture-preview {
+  position:fixed; z-index:100; pointer-events:none; box-sizing:border-box; border:1px solid var(--amber);
+  border-radius:3px; background:color-mix(in srgb,var(--amber) 32%,transparent);
+}
+.clip-overdub-form { flex:none; margin:0; }
+.clip-overdub-form button { border-color:var(--coral); white-space:nowrap; }
+[data-clip-pass] #live { margin:0 0 8px; padding:8px; border-color:var(--border); }
+[data-clip-pass] .panel-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; margin-bottom:4px; }
+[data-clip-pass] .panel-heading h2 { font-size:14px; }
+[data-clip-pass] .panel-heading p { margin:0; color:var(--muted); font:12px var(--mono); }
+[data-clip-pass] :is(.live-input-heading,.live-target-group,.live-drums,[data-live-midi-setup],[data-live-mappings],#cicada-live > section,[data-live-control=record],[data-live-control=panic]) { display:none; }
+[data-clip-pass] #cicada-live { display:flex; flex-direction:column; gap:6px; }
+[data-clip-pass] [data-live-status] { order:-1; margin:0; font-size:13px; }
+[data-live-midi-message]:empty, [data-clip-pass] .muted:empty { display:none; }
+[data-pass-state=waiting] [data-live-status] { color:var(--amber); }
+[data-pass-state=recording] [data-live-status] { color:var(--coral); }
+[data-clip-pass] .live-targets { margin:0; }
+[data-clip-pass] [data-live-control]:disabled { display:none; }
+[data-clip-pass]:has(:is([data-pass-state=waiting],[data-pass-state=recording])) .clip-pass-exit { display:none; }
+[data-clip-pass] .live-keyboard { display:grid; grid-template-columns:repeat(13,minmax(0,1fr)); gap:3px; margin:0; }
+[data-clip-pass] .live-keyboard button { width:100%; min-width:0; min-height:48px; padding:2px; font-size:12px; }
+[data-clip-pass] .live-keyboard button small { display:block; }
+[data-clip-pass] .clip-pass-exit { margin-top:4px; }
+[data-clip-pass][data-pass-review=true] #cicada-live { display:none; }
+[data-clip-pass] .note-preview { margin:4px 0; }
+[data-clip-pass] .note-preview > .action-form { margin:4px 0; }
+@media (min-width:800px) {
+  .shell .gsx-dock:has(#detail-panel-clip:not([hidden]) [data-clip-pass]) {
+    --studio-center-min:120px;
+    --studio-dock-min:min(58dvh,420px);
+  }
+}
+@media (max-width:799px) {
+  .shell .gsx-dock:has(#detail-panel-clip:not([hidden]) .clip-pitched-roll) { grid-template-rows:auto minmax(0,1fr) auto; }
+  .shell #detail-tabs:has(#detail-tab-clip[aria-current="page"]) { grid-template-columns:minmax(0,1fr); }
+  .shell #detail-tabs:has(#detail-tab-clip[aria-current="page"]) .shell-dock-selection { display:none; }
+  .shell #detail-panel-clip .piano-roll.clip-pitched-roll { --roll-row:19px; max-height:clamp(160px,44dvh,420px); }
+  .shell #detail-panel-clip .clip-toolbar #cicada-pattern-preview { min-width:0; max-width:100%; }
+  .shell #detail-panel-clip .clip-toolbar #cicada-pattern-preview .actions { flex-wrap:wrap; }
+  .shell #detail-panel-clip .clip-toolbar #cicada-pattern-preview select { min-width:0; max-width:min(54vw,15rem); text-overflow:ellipsis; }
+  [data-clip-pass] .live-keyboard { grid-template-columns:repeat(7,minmax(0,1fr)); }
+  .clip-overdub-form button, [data-clip-pass] .live-targets button, [data-clip-pass] .note-preview button { min-height:44px; }
+  #detail-panel-clip [data-clip-pass] + #patterns .clip-toolbar { display:none; }
+}
+.shell[data-roll-expanded] #studio-detail { position:fixed; z-index:25; inset:5vh 3vw; height:auto; background:var(--bg); border:1px solid var(--border); box-shadow:0 0 0 200vmax #0008; }
+.shell[data-roll-expanded] #detail-panel-clip .piano-roll.clip-pitched-roll { --roll-row:clamp(17px,calc((75dvh - 152px) / var(--roll-rows)),28px); max-height:calc(78dvh - 100px); }
+@media (max-width:799px) {
+  .shell[data-roll-expanded] #studio-detail { inset:0; }
 }
 
 .clip-roll-wrap { --roll-key:58px; min-width:0; }

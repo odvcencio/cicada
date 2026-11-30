@@ -199,6 +199,9 @@ func (s *studioApp) patternAction(ctx *action.Context) error {
 				}
 				n[key] = value
 			}
+			if style := f["articulation"]; style != "" {
+				n["articulation"] = style
+			}
 			p["performanceNote"] = n
 		case "performance-length":
 			length, err := strconv.ParseInt(f["length_ticks"], 10, 64)
@@ -738,6 +741,9 @@ func (s *studioApp) clipToolbar(ctx *server.Context, v workspace, csrf string, p
 	q := ctx.Request.URL.Query()
 	picker := gosx.El("details", gosx.Attrs(gosx.Attr("class", "clip-picker"), gosx.Attr("name", "clip-toolbar")), gosx.El("summary", gosx.Text(p.ID+" · "+p.Kind)), gosx.El("nav", gosx.Attrs(gosx.Attr("class", "pattern-library clip-menu-content"), gosx.Attr("aria-label", "Pattern library")), gosx.Fragment(library...)))
 	tools = gosx.Fragment(tools, clipCodeLink(v, q, p), clipOverdubForm(v, csrf, q, p.ID))
+	if track := q.Get("track"); v.Project.Edition == 2 && overdubCapableTrack(v.Project, track) {
+		tools = gosx.Fragment(tools, visualSamplerLink(v.Project, ctx.Request.URL.RequestURI(), track))
+	}
 	var notice gosx.Node = gosx.Fragment()
 	if strings.Contains(p.ID, ".") {
 		notice = gosx.El("span", gosx.Attrs(gosx.Attr("class", "clip-library-notice")), gosx.Text("Library pattern "), gosx.El("a", gosx.Attrs(gosx.Attr("href", "#pattern-variation")), gosx.Text("Make a variation to edit")))

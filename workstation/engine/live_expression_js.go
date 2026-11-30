@@ -38,7 +38,7 @@ func (u *liveUI) midiNote(event midi.NoteMessage, at *control.NoteTime) {
 			return
 		}
 		u.noteInputOnAt(id, track, int(event.Note), int(event.Velocity), event.ID, event.Channel, at)
-		if encoded, ok := u.active[id]; ok && event.Shared != nil && u.gesturePoints < control.MaxExpressionPoints {
+		if encoded, ok := u.active[id]; ok && !u.props.PackTracks[track] && event.Shared != nil && u.gesturePoints < control.MaxExpressionPoints {
 			i, n := encoded/1024, encoded%1024
 			u.capturedPoints(u.takes[i].BindShared(n, *event.Shared, u.pendingShared[event.Shared.ID]...))
 			delete(u.pendingShared, event.Shared.ID)
@@ -48,7 +48,7 @@ func (u *liveUI) midiNote(event midi.NoteMessage, at *control.NoteTime) {
 		return
 	}
 	h, ok := u.held[id]
-	if !ok {
+	if !ok || u.props.PackTracks[h.Track] {
 		return
 	}
 	local := midi.NoteControls{PitchCents: event.PitchCents, Pressure: event.Pressure, Timbre: event.Timbre}
@@ -92,6 +92,9 @@ func (u *liveUI) midiNote(event midi.NoteMessage, at *control.NoteTime) {
 		if at != nil {
 			tick = at.Tick
 		}
+		if take := u.overdub; take != nil && (!u.overdubWithin() || tick >= take.loop.End) {
+			return
+		}
 		u.takes[i].Notes[n].AddExpression(control.NoteExpression{Tick: tick, PitchCents: local.PitchCents, Pressure: local.Pressure, Timbre: local.Timbre})
 		u.capturedPoints(1)
 	}
@@ -119,6 +122,9 @@ func (u *liveUI) midiShared(value midi.SharedControls, at *control.NoteTime) {
 	tick := u.tick()
 	if at != nil {
 		tick = at.Tick
+	}
+	if take := u.overdub; take != nil && (!u.overdubWithin() || tick < take.loop.Start || tick >= take.loop.End) {
+		return
 	}
 	matched := false
 	for index := range u.takes {
@@ -155,7 +161,49 @@ func (u *liveUI) monitorShared(value midi.SharedControls) {
 	}
 }
 
+func (u *liveUI) sendPackVibrato(id string, held liveHeld, depth float64) {
+	message := map[string]string{"type": "note-vibrato", "track": held.Track, "note": strconv.Itoa(held.Note),
+		"depth": strconv.FormatFloat(depth, 'f', -1, 32), "rate": "5"}
+	if wire := u.wireIDs[id]; wire != 0 {
+		message["noteId"] = strconv.Itoa(int(wire))
+	}
+	u.queue("live", message)
+}
+
+func (u *liveUI) capturePackVibrato(encoded int, tick int64, depth float64) {
+	if u.gesturePoints >= control.MaxExpressionPoints || u.overdub != nil && tick >= u.overdub.loop.End {
+		return
+	}
+	u.takes[encoded/1024].Notes[encoded%1024].AddExpression(control.NoteExpression{Tick: tick, Timbre: .5, VibratoDepthCents: &depth})
+	u.capturedPoints(1)
+}
+
+func (u *liveUI) setPackVibrato(depth float64, at *control.NoteTime) {
+	if depth == u.vibratoDepth {
+		return
+	}
+	u.vibratoDepth = depth
+	track, tick := u.selected("[data-live-acid]"), u.tick()
+	if at != nil {
+		tick = at.Tick
+	}
+	for id, held := range u.held {
+		if held.Track == track && u.props.PackTracks[track] {
+			u.sendPackVibrato(id, held, depth)
+			if encoded, ok := u.active[id]; ok && u.recording && u.overdubWithin() {
+				u.capturePackVibrato(encoded, tick, depth)
+			}
+		}
+	}
+}
+
 func (u *liveUI) processMIDIAt(device string, data []byte, at *control.NoteTime) {
+	if len(data) == 3 && data[0]&0xf0 == 0xb0 && data[1] == 1 && u.props.PackTracks[u.selected("[data-live-acid]")] {
+		depth := float64(int(data[2]) * 60 / 127)
+		u.query("[data-live-vibrato]").Set("valueAsNumber", depth)
+		u.setPackVibrato(depth, at)
+		return
+	}
 	notes, shared, err := u.midiNotes.ProcessEvents(device, data)
 	if err != nil {
 		u.status.Set(err.Error())

@@ -17,10 +17,12 @@ import (
 	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/engine"
+	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/kernel/seq"
 )
 
 const blockFrames = 256
+const packTrackKind = "sample-pack"
 
 // Human-readable note names are prepared once, outside the audio reader.
 var liveNoteNames = func() [128]string {
@@ -60,6 +62,7 @@ type trackNameSnapshot struct {
 	kinds         [engine.MaxTracks]string
 	poly          [engine.MaxTracks]bool
 	sampleNotes   [engine.MaxTracks][2]uint64
+	packNotes     [engine.MaxTracks]func(note, velocity uint8) bool
 	count         uint8
 	macros        []MacroControl
 	macroTargets  [16]atomic.Uint32
@@ -196,6 +199,9 @@ type noteInput struct {
 	KernelID                     uint16
 	HasControls                  bool
 	Expression                   bool
+	Vibrato                      bool
+	Articulation                 expression.Articulation
+	VibratoDepth, VibratoRate    float32
 	Group                        string
 	BindGroup                    bool
 	PitchCents, Pressure, Timbre float32
@@ -649,6 +655,10 @@ func makeTrackNames(score Score) *trackNameSnapshot {
 		}
 		if score.Engine != nil {
 			snapshot.poly[index] = score.Engine.TrackPolyphonic(index)
+			if playable := score.Engine.TrackPackNoteValidator(index); playable != nil {
+				snapshot.kinds[index] = packTrackKind
+				snapshot.packNotes[index] = playable
+			}
 		}
 	}
 	if score.Engine != nil {
@@ -909,7 +919,7 @@ func (p *Player) OverrideValue(track uint8, id kernel.ParamID) (float32, bool) {
 	return override.value, override.active && override.version != overrides.state.retiredVersions[id].Load()
 }
 
-// Note queues a live note for an acid, authored instrument, or drum track. Requests are
+// Note queues a live note for a pitched instrument or drum track. Requests are
 // resolved and applied by Read, so the control path never touches engine state.
 func (p *Player) Note(track string, note, velocity int, on bool) error {
 	return p.NoteID(track, note, velocity, on, fmt.Sprintf("legacy:%s:%d", track, note))
@@ -917,6 +927,9 @@ func (p *Player) Note(track string, note, velocity int, on bool) error {
 
 // NoteWithID preserves the numeric identity of an expressive note.
 func (p *Player) NoteWithID(track string, note, velocity int, on bool, noteID uint16) error {
+	if noteID == 0 {
+		return p.Note(track, note, velocity, on)
+	}
 	return p.NoteOwnerID(track, note, velocity, on, fmt.Sprintf("mpe:%s:%d", track, noteID), noteID)
 }
 
@@ -927,6 +940,10 @@ func (p *Player) NoteID(track string, note, velocity int, on bool, id string) er
 
 // NoteOwnerID retains both session ownership and the expressive command identity.
 func (p *Player) NoteOwnerID(track string, note, velocity int, on bool, id string, noteID uint16) error {
+	return p.NoteOwnerArticulated(track, note, velocity, on, id, noteID, expression.Sustain)
+}
+
+func (p *Player) NoteOwnerArticulated(track string, note, velocity int, on bool, id string, noteID uint16, articulation expression.Articulation) error {
 	pressEpoch := p.noteEpoch.Load()
 	if id == "" || len(id) > 1024 {
 		return fmt.Errorf("note owner ID is required and must be bounded")
@@ -952,6 +969,9 @@ func (p *Player) NoteOwnerID(track string, note, velocity int, on bool, id strin
 			continue
 		}
 		kind := snapshot.kinds[index]
+		if articulation > expression.Staccato || articulation != expression.Sustain && kind != packTrackKind {
+			return fmt.Errorf("legato and staccato need a sample-pack track")
+		}
 		if kind == "drums" {
 			if _, ok := GMDrumLane(note); !ok {
 				return fmt.Errorf("MIDI drum note %d is not in the General MIDI map", note)
@@ -960,15 +980,35 @@ func (p *Player) NoteOwnerID(track string, note, velocity int, on bool, id strin
 			if note < 21 || note > 108 {
 				return fmt.Errorf("%s note must be in MIDI range 21–108", kind)
 			}
+		} else if kind == packTrackKind {
+			if on && velocity != 0 && !snapshot.packNotes[index](uint8(note), uint8(velocity)) {
+				return fmt.Errorf("sample pack on track %s has no attack zone for MIDI note %d at velocity %d", track, note, velocity)
+			}
 		} else if kind == "sampler" && on && velocity != 0 && snapshot.sampleNotes[index][note/64]&(uint64(1)<<(note%64)) == 0 {
 			return fmt.Errorf("sampler note %d is outside its supported playback range", note)
 		} else if kind != "acid" && kind != "graph" && kind != "poly" && kind != "sampler" {
 			return fmt.Errorf("track %q does not accept live notes", track)
 		}
-		input := noteInput{ID: id, Track: track, Note: uint8(note), Velocity: uint8(velocity), On: on, NoteID: noteID}
+		input := noteInput{ID: id, Track: track, Note: uint8(note), Velocity: uint8(velocity), On: on, NoteID: noteID, Articulation: articulation}
 		return p.queueOwnedNote(input, pressEpoch)
 	}
 	return fmt.Errorf("track %q is not in the playing score", track)
+}
+
+// NoteVibratoOwner updates one held sample-pack note. A zero note identity
+// addresses the legacy typing or pointer gate by pitch within the live lease.
+func (p *Player) NoteVibratoOwner(track string, note int, noteID uint16, owner string, depth, rate float32) error {
+	if owner == "" && noteID == 0 && note >= 0 && note <= 127 {
+		owner = fmt.Sprintf("legacy:%s:%d", track, note)
+	}
+	if owner == "" || len(owner) > 1024 || noteID == 65535 || !(depth >= 0 && depth <= 9600 && rate >= 0 && rate <= 100) {
+		return fmt.Errorf("vibrato needs a held note, depth from 0 to 9600 cents, and rate from 0 to 100 Hz")
+	}
+	if _, kind, found := findTrack(p.trackNames.Load(), track); !found || kind != packTrackKind {
+		return fmt.Errorf("live vibrato needs a sample-pack track")
+	}
+	return p.queueOwnedNote(noteInput{ID: owner, Track: track, NoteID: noteID, Expression: true, Vibrato: true,
+		VibratoDepth: depth, VibratoRate: rate}, p.noteEpoch.Load())
 }
 
 // NoteExpression queues a complete expression snapshot for one note. Values
@@ -996,6 +1036,9 @@ func (p *Player) NoteExpressionOwner(track string, noteID uint16, owner string, 
 	_, kind, found := findTrack(snapshot, track)
 	if found && kind == "keys" {
 		return fmt.Errorf("CICADA-UNSUPPORTED: modeled keyboards do not support per-note expression")
+	}
+	if kind == packTrackKind {
+		return fmt.Errorf("CICADA-UNSUPPORTED: sample packs do not support per-note expression")
 	}
 	if kind == "sampler" && timbre != .5 {
 		return fmt.Errorf("CICADA-UNSUPPORTED: sampler timbre expression is not supported")
@@ -2100,6 +2143,10 @@ func (p *Player) queueLiveNotes() {
 			p.emit(Event{Track: input.Track, Name: "track is no longer in the playing score", Kind: "note-error"})
 			continue
 		}
+		if playable := snapshot.packNotes[track]; playable != nil && input.On && input.Velocity != 0 && !playable(input.Note, input.Velocity) {
+			p.emit(Event{Track: input.Track, Name: "sample pack no longer maps the queued note and velocity", Kind: "note-error"})
+			continue
+		}
 		poly := snapshot.poly[track] || kind == "poly"
 		if input.Group != "" {
 			p.queueLiveGroup(track, input)
@@ -2110,11 +2157,12 @@ func (p *Player) queueLiveNotes() {
 				p.emit(Event{Track: input.Track, Name: "CICADA-UNSUPPORTED: modeled keyboards do not support per-note expression", Kind: "note-error"})
 				continue
 			}
-			if kind == "acid" || kind == "graph" || kind == "poly" || kind == "sampler" {
+			if input.Vibrato && kind == packTrackKind || !input.Vibrato && (kind == "acid" || kind == "graph" || kind == "poly" || kind == "sampler") {
 				for i := range p.heldNotes {
 					held := &p.heldNotes[i]
 					if p.heldOrder[i] != 0 && held.ID == input.ID && held.Track == input.Track && held.NoteID == input.NoteID {
 						held.PitchCents, held.Pressure, held.Timbre, held.HasControls = input.PitchCents, input.Pressure, input.Timbre, true
+						held.Vibrato, held.VibratoDepth, held.VibratoRate = input.Vibrato, input.VibratoDepth, input.VibratoRate
 						p.addOwnedFinal(liveExpressionCommand(track, held))
 						break
 					}
@@ -2156,6 +2204,10 @@ func (p *Player) queueLiveNotes() {
 			}
 		}
 		if input.On {
+			if input.Articulation != expression.Sustain && kind != packTrackKind {
+				p.emit(Event{Track: input.Track, Name: "legato and staccato need a sample-pack track", Kind: "note-error"})
+				continue
+			}
 			if slot >= 0 {
 				continue
 			} // Duplicate press never changes its owner.
@@ -2164,7 +2216,7 @@ func (p *Player) queueLiveNotes() {
 				continue
 			}
 			p.noteOrder++
-			if kind == "acid" || kind == "graph" || kind == "poly" || kind == "sampler" {
+			if kind == "acid" || kind == "graph" || kind == "poly" || kind == "sampler" || kind == packTrackKind {
 				input.KernelID = p.allocateLiveIdentity()
 			}
 			p.heldNotes[free], p.heldOrder[free] = input, p.noteOrder
@@ -2188,14 +2240,14 @@ func (p *Player) queueLiveNotes() {
 			}
 		}
 		command := cmd.Command{Track: track, Index: input.KernelID}
-		if kind == "acid" || kind == "piano" || kind == "keys" || kind == "graph" || kind == "poly" || kind == "sampler" {
+		if kind == "acid" || kind == "piano" || kind == "keys" || kind == "graph" || kind == "poly" || kind == "sampler" || kind == packTrackKind {
 			if (kind == "piano" || kind == "keys") && (input.Note < 21 || input.Note > 108) {
 				p.emit(Event{Track: input.Track, Name: fmt.Sprintf("%s note must be in MIDI range 21–108", kind), Kind: "note-error"})
 				continue
 			}
 			if input.On {
 				command.Op = cmd.OpNoteOn
-				command.Arg0 = uint32(input.Note) | uint32(input.Velocity)<<8
+				command.Arg0 = uint32(input.Note) | uint32(input.Velocity)<<8 | uint32(input.Articulation)<<cmd.NoteArticulationShift
 			} else {
 				command.Op, command.Index = cmd.OpNoteOff, 0xffff
 				if kind == "piano" || kind == "keys" || kind == "poly" {

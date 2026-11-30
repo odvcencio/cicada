@@ -1496,12 +1496,12 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 		}
 	}
 	if version >= PerformanceImageVersion {
-		if err := readPerformances(&r, cfg); err != nil {
+		if err := readPerformances(&r, cfg, flags&SamplerExpressionFlag != 0); err != nil {
 			return err
 		}
 	}
 	if version >= GestureImageVersion {
-		if err := readPerformedExpressions(&r, cfg, version >= SharedImageVersion); err != nil {
+		if err := readPerformedExpressions(&r, cfg, version >= SharedImageVersion, flags&SamplerExpressionFlag != 0); err != nil {
 			return err
 		}
 	}

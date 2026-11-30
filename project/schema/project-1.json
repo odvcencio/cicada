@@ -293,6 +293,11 @@
           "minimum": 1,
           "maximum": 127
         },
+        "articulation": {
+          "type": "string",
+          "enum": ["sustain", "legato", "staccato"],
+          "default": "sustain"
+        },
         "expressions": {
           "type": "array",
           "maxItems": 65536,

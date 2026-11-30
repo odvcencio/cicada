@@ -119,7 +119,11 @@ func recordingPerformance(recording Recording, origin, length int64) (*seq.Perfo
 		groups[index+1] = uint16(len(performance.Groups))
 	}
 	for _, note := range recording.Notes {
-		performed := seq.PerformedNote{Tick: note.Tick - origin, EndTick: max(note.EndTick, note.Tick+1) - origin, Note: uint8(note.Note), Velocity: uint8(note.Velocity), Group: groups[note.Group]}
+		articulation, ok := expression.ParseArticulation(note.Articulation)
+		if !ok {
+			return nil, fmt.Errorf("choose sustain, legato, or staccato")
+		}
+		performed := seq.PerformedNote{Tick: note.Tick - origin, EndTick: max(note.EndTick, note.Tick+1) - origin, Note: uint8(note.Note), Velocity: uint8(note.Velocity), Group: groups[note.Group], Articulation: articulation}
 		for _, point := range note.Expressions {
 			value := seq.PerformedExpression{Tick: point.Tick - note.Tick, Params: seq.Expression{Set: true, PitchCents: float32(point.PitchCents), Pressure: float32(point.Pressure), Timbre: float32(point.Timbre)}}
 			if point.VibratoDepthCents != nil && *point.VibratoDepthCents != 0 {
