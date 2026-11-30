@@ -127,6 +127,7 @@ performed_group ::= "gesture-group" , identifier , "{" , performed_expression ,
                     { performed_expression } , "}" ;
 performed_note ::= "note" , integer , "at" , "=" , tick_count , "length" , "=" , tick_count ,
                    "velocity" , "=" , integer , [ "group" , "=" , identifier ] ,
+                   [ "articulation" , "=" , identifier ] ,
                    [ ";" | "{" , performed_expression , { performed_expression } , "}" ] ;
 performed_expression ::= "gesture" , "at" , "=" , tick_count , "bend" , "=" , expression_number ,
                          "pressure" , "=" , expression_number , "timbre" , "=" , expression_number ,

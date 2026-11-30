@@ -8,7 +8,7 @@ pattern phrase performance length=3840ticks {
   note 60 at=17ticks length=703ticks velocity=103 group=breath {
     gesture at=0ticks bend=25ct pressure=0.2 timbre=0.7;
   }
-  note 64 at=19ticks length=1301ticks velocity=87 group=breath;
+  note 64 at=19ticks length=1301ticks velocity=87 group=breath articulation=legato;
 }
 scene main { lead=phrase }
 song { main }

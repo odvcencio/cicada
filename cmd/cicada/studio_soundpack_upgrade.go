@@ -41,7 +41,7 @@ func (s *studio) librarySoundpackAudition(w http.ResponseWriter, r *http.Request
 	s.soundpackVersionAction(w, r, false)
 }
 
-func (s *studio) soundpackVersionAction(w http.ResponseWriter, r *http.Request, apply bool) {
+func (s *studio) soundpackVersionAction(w http.ResponseWriter, r *http.Request, upgrade bool) {
 	if !studioSameOrigin(r) {
 		studioJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin requests are not allowed"})
 		return
@@ -50,7 +50,7 @@ func (s *studio) soundpackVersionAction(w http.ResponseWriter, r *http.Request, 
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&input); err != nil || d.Decode(new(any)) != io.EOF || input.Version != 1 ||
-		apply && input.Action != "apply" || !apply && input.Action != "current" && input.Action != "newer" {
+		upgrade && input.Action != "apply" || !upgrade && input.Action != "current" && input.Action != "newer" {
 		visualSamplerError(w, fmt.Errorf("send one soundpack update request, version 1"))
 		return
 	}
@@ -71,7 +71,7 @@ func (s *studio) soundpackVersionAction(w http.ResponseWriter, r *http.Request, 
 			input.Mode = "solo"
 		}
 	}
-	if !apply && (input.Mode != "mix" && (input.Mode != "solo" || len(input.Tracks) != 1) ||
+	if !upgrade && (input.Mode != "mix" && (input.Mode != "solo" || len(input.Tracks) != 1) ||
 		input.FromBar < 0 || input.FromBar > 1<<20 || input.Mode == "solo" && input.FromBar != 0) {
 		visualSamplerError(w, fmt.Errorf("choose Full mix or one solo track and a valid song bar"))
 		return
