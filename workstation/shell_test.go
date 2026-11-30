@@ -278,8 +278,8 @@ func TestShellTabsFollowTheARIATabPattern(t *testing.T) {
 		}
 	}
 	tabs := regexp.MustCompile(`<a[^>]*role="tab"[^>]*>`).FindAllString(body, -1)
-	if len(tabs) != 10 {
-		t.Fatalf("got %d tabs, want 10 (three Views, four Detail, three Library)", len(tabs))
+	if len(tabs) != 11 {
+		t.Fatalf("got %d tabs, want 11 (four Views, four Detail, three Library)", len(tabs))
 	}
 	attr := func(tag, name string) string {
 		match := regexp.MustCompile(`\s` + name + `="([^"]*)"`).FindStringSubmatch(tag)

@@ -698,5 +698,37 @@ func (s *studioApp) actions() map[string]action.Handler {
 			}
 			return p, nil
 		}),
+		"create-starter": s.mutation("/api/create/starter", func(f map[string]string) (any, error) {
+			if strings.TrimSpace(f["id"]) == "" {
+				return nil, fmt.Errorf("choose a starter vibe")
+			}
+			return map[string]any{"revision": f["revision"], "id": f["id"]}, nil
+		}),
+		"create-shape": s.mutation("/api/create/shape", func(f map[string]string) (any, error) {
+			if strings.TrimSpace(f["track"]) == "" || strings.TrimSpace(f["direction"]) == "" {
+				return nil, fmt.Errorf("choose a track and shaping direction")
+			}
+			return map[string]any{
+				"revision":  f["revision"],
+				"track":     f["track"],
+				"direction": f["direction"],
+				"strength":  f["strength"],
+			}, nil
+		}),
+		"create-progression": s.mutation("/api/create/progression", func(f map[string]string) (any, error) {
+			if f["source_revision"] == "" {
+				return nil, fmt.Errorf("refresh Studio before changing chord patterns")
+			}
+			return map[string]any{
+				"revision":        f["revision"],
+				"source_revision": f["source_revision"],
+				"pattern":         f["pattern"],
+				"key":             f["key"],
+				"preset":          f["preset"],
+			}, nil
+		}),
+		"create-polish": s.mutation("/api/create/polish", func(f map[string]string) (any, error) {
+			return map[string]any{"revision": f["revision"]}, nil
+		}),
 	}
 }

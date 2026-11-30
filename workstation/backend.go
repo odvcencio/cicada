@@ -85,9 +85,9 @@ func (b *backend) request(ctx context.Context, method, path string, input any) (
 		}
 		client = &copy
 	}
-	if method == http.MethodPost && path == "/api/arrange" {
+	if method == http.MethodPost && (path == "/api/arrange" || path == "/api/create/polish") {
 		copy := *client
-		copy.Timeout = 60 * time.Second // a placement variation checks its rendered sound
+		copy.Timeout = 60 * time.Second // a placement variation or mix polish checks rendered sound
 		client = &copy
 	}
 	if payload, ok := input.(map[string]any); ok && method == http.MethodPost && path == "/api/pattern" && payload["action"] == "duplicate" {

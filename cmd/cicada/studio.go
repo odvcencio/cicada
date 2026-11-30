@@ -367,6 +367,11 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("POST /api/library/preview", s.libraryPreview)
 	mux.HandleFunc("POST /api/library/insert", s.libraryInsert)
 	mux.HandleFunc("POST /api/library/save", s.librarySavePreset)
+	mux.HandleFunc("GET /api/create/starters", s.listCreateStarters)
+	mux.HandleFunc("POST /api/create/starter", s.applyCreateStarter)
+	mux.HandleFunc("POST /api/create/shape", s.shapeTrackSound)
+	mux.HandleFunc("POST /api/create/progression", s.buildCreateProgression)
+	mux.HandleFunc("POST /api/create/polish", s.polishMix)
 	mux.HandleFunc("GET /studio-library.js", s.libraryScript)
 	if qualification {
 		mux.HandleFunc("GET /", s.page)
