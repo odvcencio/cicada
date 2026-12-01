@@ -154,8 +154,9 @@ type TrackReport struct {
 	RMSdBFS           float64   `json:"rms_dbfs"`
 	LevelVsLoudestDB  float64   `json:"level_vs_loudest_db"`
 	EnergySharePct    float64   `json:"energy_share_pct"`
-	BandVsMixDB       float64   `json:"band_vs_mix_db"` // 125 Hz-2 kHz energy re the whole mix
-	Masked            bool      `json:"masked"`         // band_vs_mix_db below -15
+	BandVsMixDB       float64   `json:"band_vs_mix_db"`          // energy in the track's active mixing bands (or 125 Hz-2 kHz with NoBands) re the whole mix
+	Masked            bool      `json:"masked"`                  // band_vs_mix_db below -15
+	MaskingBands      []string  `json:"masking_bands,omitempty"` // active bands measured for band_vs_mix_db (absent with NoBands)
 	CentroidHz        float64   `json:"centroid_hz"`
 	AttackMs          float64   `json:"attack_ms"`
 	Decay20Ms         float64   `json:"decay20_ms"`
@@ -493,6 +494,10 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	}
 	layout := newBandLayout(barStarts)
 	bandFrames := make([][][numBands]float64, len(p.Tracks))
+	var mixBandEnergy [numBands]float64
+	if !opts.NoBands {
+		mixBandEnergy = sumBandPower(bandPower(mix, chromaPlan, binBand, layout))
+	}
 	var mixBand, pitchedBand []float64
 	a.chroma, pitchedBand = chromaOf(pitchedMix)
 	var mixChroma [][12]float64
@@ -656,7 +661,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 		maxEnergy = math.Max(maxEnergy, energy)
 		env := onsetEnvelope(s, onsetPlan)
-		peaks := pickPeaks(env)
+		peaks := pickPeaks(env, rate)
 		tr.Onsets = len(peaks)
 		for _, pk := range peaks {
 			// Flux peaks on the first frame that sees the attack, up to a
@@ -676,9 +681,16 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		tr.ActiveBars = activeBars
 		tr.OnsetsPerBar = round(float64(tr.Onsets)/float64(activeBars), 2)
 		tr.CentroidHz = round(trackCentroid(s, rate), 0)
-		tr.BandVsMixDB = round(bandDB(trackBand(s), allM), 1)
 		if !opts.NoBands {
 			bandFrames[ti] = bandPower(s, chromaPlan, binBand, layout)
+			if v, bands, ok := registerBandVsMixDB(sumBandPower(bandFrames[ti]), mixBandEnergy); ok {
+				tr.BandVsMixDB = round(v, 1)
+				tr.MaskingBands = bands
+			} else {
+				tr.BandVsMixDB = round(bandDB(trackBand(s), allM), 1)
+			}
+		} else {
+			tr.BandVsMixDB = round(bandDB(trackBand(s), allM), 1)
 		}
 		tr.Masked = tr.BandVsMixDB < maskedBelowDB
 		tr.AttackMs, tr.Decay20Ms, tr.Decay20LowerBound = noteShape(s, peaks, rate)
@@ -894,17 +906,42 @@ func onsetEnvelope(s stereo, plan *fftPlan) []float64 {
 	return env
 }
 
-// pickPeaks returns env indexes of local maxima above 30 percent of the maximum.
-func pickPeaks(env []float64) []int {
+// pickPeaks returns env indexes of onset peaks: local maxima above 30 percent
+// of the global maximum that stand clearly above the surrounding ±0.12 s local
+// mean (suppressing chorus/ensemble modulation ripples on sustained parts),
+// separated by at least a 35 ms refractory window (keeping the stronger peak).
+func pickPeaks(env []float64, rate int) []int {
 	var top float64
 	for _, v := range env {
 		top = math.Max(top, v)
 	}
+	if len(env) < 3 || top <= 0 {
+		return nil
+	}
+	prefix := make([]float64, len(env)+1)
+	for i, v := range env {
+		prefix[i+1] = prefix[i] + v
+	}
+	halfWin := max(2, int(0.12*float64(rate)/onsetHop))
+	minGap := max(1, int(0.035*float64(rate)/onsetHop))
 	var out []int
 	for i := 1; i+1 < len(env); i++ {
-		if env[i] > env[i-1] && env[i] >= env[i+1] && env[i] > top*0.3 {
-			out = append(out, i)
+		if env[i] <= env[i-1] || env[i] < env[i+1] || env[i] <= top*0.3 {
+			continue
 		}
+		lo := max(0, i-halfWin)
+		hi := min(len(env)-1, i+halfWin)
+		localMean := (prefix[hi+1] - prefix[lo]) / float64(hi-lo+1)
+		if env[i] <= localMean*1.6 || env[i]-localMean <= top*0.15 {
+			continue
+		}
+		if len(out) > 0 && i-out[len(out)-1] < minGap {
+			if env[i] > env[out[len(out)-1]] {
+				out[len(out)-1] = i
+			}
+			continue
+		}
+		out = append(out, i)
 	}
 	return out
 }

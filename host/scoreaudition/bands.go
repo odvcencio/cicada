@@ -146,6 +146,54 @@ func bandPower(s stereo, plan *fftPlan, binBand []int8, layout bandLayout) [][nu
 	return out
 }
 
+// sumBandPower sums bandPower frames into one total per band.
+func sumBandPower(frames [][numBands]float64) [numBands]float64 {
+	var total [numBands]float64
+	for _, fr := range frames {
+		for k, e := range fr {
+			total[k] += e
+		}
+	}
+	return total
+}
+
+// registerBandVsMixDB computes a track's energy relative to the mix (in dB,
+// floored at -120) across the track's own active bands: every band holding at
+// least 10% of the track's total band energy, or its single loudest band when
+// none reaches 10%. Returns ok=false when totalTrack <= 0.
+func registerBandVsMixDB(trackEnergy, mixEnergy [numBands]float64) (dbVal float64, bands []string, ok bool) {
+	var totalTrack float64
+	for _, e := range trackEnergy {
+		totalTrack += e
+	}
+	if totalTrack <= 0 {
+		return 0, nil, false
+	}
+	var activeTrack, activeMix float64
+	for k := 0; k < numBands; k++ {
+		if trackEnergy[k] >= 0.10*totalTrack {
+			activeTrack += trackEnergy[k]
+			activeMix += mixEnergy[k]
+			bands = append(bands, bandNames[k])
+		}
+	}
+	if len(bands) == 0 {
+		best := 0
+		for k := 1; k < numBands; k++ {
+			if trackEnergy[k] > trackEnergy[best] {
+				best = k
+			}
+		}
+		activeTrack = trackEnergy[best]
+		activeMix = mixEnergy[best]
+		bands = append(bands, bandNames[best])
+	}
+	if activeTrack <= 0 || activeMix <= 0 {
+		return -120, bands, true
+	}
+	return math.Max(-120, 10*detmath.Log10(activeTrack/activeMix)), bands, true
+}
+
 // binBands maps each bin of an n-point FFT to its band, or -1.
 func binBands(n, rate int) []int8 {
 	out := make([]int8, n/2+1)
