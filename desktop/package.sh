@@ -4,6 +4,13 @@
 # --target picks the platform. The default follows the machine: darwin on macOS,
 # windows anywhere else.
 #
+# Linux: builds cicada, cicada-studio, and cicada-workstation (with the GoSX
+# runtime when TinyGo and wasm-opt are available) and stages a self-contained
+# cicada-studio-linux-<arch> directory and .tar.gz archive containing
+# cicada.desktop and run-studio.sh.
+#
+#   desktop/package.sh --target linux [--version 0.1.0] [--arch amd64|arm64] [--output dist/linux]
+#
 # Windows x64: builds the executables and packages them with
 # `gosx desktop package` (Setup.exe, portable ZIP, signed latest.json).
 #
@@ -44,10 +51,12 @@ desktop_shortcut=false
 output=""
 gosx=""
 target=""
+arch=""
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--target) target="$2"; shift 2 ;;
 	--version) version="$2"; shift 2 ;;
+	--arch) arch="$2"; shift 2 ;;
 	--public-key) public_key="$2"; shift 2 ;;
 	--manifest-key) manifest_key="$2"; shift 2 ;;
 	--publisher) publisher="$2"; shift 2 ;;
@@ -66,12 +75,13 @@ if [[ -z "$target" ]]; then
 	esac
 fi
 case "$target" in
-windows | darwin) ;;
-*) echo "unknown --target: $target (use windows or darwin)" >&2; exit 2 ;;
+windows | darwin | linux) ;;
+*) echo "unknown --target: $target (use windows, darwin, or linux)" >&2; exit 2 ;;
 esac
 if [[ "$target" == windows && ( -z "$version" || -z "$public_key" || -z "$manifest_key" ) ]]; then
 	echo "usage: desktop/package.sh [--target windows] --version X.Y.Z --public-key KEY --manifest-key FILE [--output DIR] [--publisher NAME]" >&2
 	echo "       desktop/package.sh --target darwin [--version X.Y.Z] [--output DIR]" >&2
+	echo "       desktop/package.sh --target linux [--version X.Y.Z] [--arch amd64|arm64] [--output DIR]" >&2
 	exit 2
 fi
 
@@ -233,8 +243,160 @@ PLIST
 	echo "Cicada Studio $version packaged at $out/Cicada Studio.app"
 }
 
+normalize_arch() {
+	case "$1" in
+	x86_64 | amd64) echo "amd64" ;;
+	aarch64 | arm64) echo "arm64" ;;
+	*) return 1 ;;
+	esac
+}
+
+package_linux() {
+	version="${version:-0.0.0-dev}"
+	if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z][0-9A-Za-z.+-]*)?$ ]]; then
+		echo "invalid --version: $version (use X.Y.Z with an optional prerelease or build suffix)" >&2
+		exit 2
+	fi
+	local raw_arch host_arch
+	host_arch="$(normalize_arch "$(uname -m)" 2>/dev/null || echo "")"
+	raw_arch="${arch:-${GOARCH:-$host_arch}}"
+	if ! arch="$(normalize_arch "$raw_arch" 2>/dev/null)"; then
+		echo "unsupported --arch: $raw_arch (use amd64 or arm64)" >&2
+		exit 2
+	fi
+	local tool
+	for tool in go tar; do
+		if ! command -v "$tool" >/dev/null 2>&1; then
+			echo "$tool not found: Linux packaging requires Go and tar" >&2
+			exit 1
+		fi
+	done
+
+	work="$(mktemp -d)"
+	trap 'rm -rf -- "$work"' EXIT
+
+	local out bundle_name stage tarball
+	out="${output:-$repo/dist/linux}"
+	mkdir -p -- "$out"
+	out="$(cd -- "$out" && pwd)"
+	bundle_name="cicada-studio-linux-$arch"
+	stage="$work/$bundle_name"
+	tarball="$work/$bundle_name.tar.gz"
+	mkdir -p -- "$stage"
+
+	(cd "$repo" && GOWORK=off GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
+		-ldflags="-s -w" \
+		-o "$stage/cicada" ./cmd/cicada)
+	(cd "$repo/desktop" && GOWORK=off GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
+		-ldflags="-s -w -X main.buildVersion=$version" \
+		-o "$stage/cicada-studio" .)
+
+	local wasm_opt="${WASMOPT:-wasm-opt}"
+	if command -v tinygo >/dev/null 2>&1 && command -v "$wasm_opt" >/dev/null 2>&1; then
+		(cd "$repo/workstation" && env -u GOOS -u GOARCH GOWORK=off CGO_ENABLED=0 go run -trimpath -mod=mod m31labs.dev/gosx/cmd/gosx build --prod .)
+		mkdir -p -- "$stage/workstation"
+		cp "$repo/workstation/dist/build.json" "$stage/workstation/"
+		cp -R "$repo/workstation/dist/assets" "$repo/workstation/dist/public" \
+			"$stage/workstation/"
+		if [[ "$(uname -s)" == Linux && "$host_arch" == "$arch" ]]; then
+			cp "$repo/workstation/dist/server/app" "$stage/cicada-workstation"
+		else
+			(cd "$repo/workstation" && GOWORK=off GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
+				-ldflags="-s -w" \
+				-o "$stage/cicada-workstation" .)
+		fi
+	else
+		(cd "$repo/workstation" && GOWORK=off GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
+			-ldflags="-s -w" \
+			-o "$stage/cicada-workstation" .)
+	fi
+
+	chmod 0755 "$stage/cicada" "$stage/cicada-studio" "$stage/cicada-workstation"
+
+	if [[ -f "$repo/LICENSE" ]]; then
+		cp "$repo/LICENSE" "$stage/LICENSE"
+	fi
+
+	cat >"$stage/cicada.desktop" <<'DESKTOP'
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Cicada Studio
+Comment=Text-score music workstation
+Exec=run-studio.sh %f
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+MimeType=text/x-cicada;
+DESKTOP
+
+	cat >"$stage/run-studio.sh" <<'LAUNCHER'
+#!/bin/sh
+set -eu
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export PATH="$here:$PATH"
+
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)
+      exec "$here/cicada" studio "$@"
+      ;;
+  esac
+done
+
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+  fifo_dir=$(mktemp -d)
+  fifo="$fifo_dir/studio.out"
+  mkfifo "$fifo"
+  studio_pid=""
+  cleanup() {
+    if [ -n "$studio_pid" ]; then
+      kill "$studio_pid" 2>/dev/null || true
+    fi
+    rm -rf "$fifo_dir"
+  }
+  trap cleanup EXIT INT TERM
+  "$here/cicada" studio "$@" >"$fifo" &
+  studio_pid=$!
+  opened=0
+  while IFS= read -r line; do
+    printf '%s\n' "$line"
+    if [ "$opened" -eq 0 ]; then
+      case "$line" in
+        "Cicada Studio: http://"*)
+          url="${line#Cicada Studio: }"
+          opened=1
+          xdg-open "$url" >/dev/null 2>&1 || true
+          ;;
+      esac
+    fi
+  done <"$fifo"
+  wait "$studio_pid"
+else
+  exec "$here/cicada" studio "$@"
+fi
+LAUNCHER
+	chmod 0755 "$stage/run-studio.sh"
+
+	if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+		tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf "$work/$bundle_name.tar" -C "$work" "$bundle_name"
+		gzip -n -f "$work/$bundle_name.tar"
+	else
+		tar -czf "$tarball" -C "$work" "$bundle_name"
+	fi
+
+	rm -rf -- "$out/$bundle_name" "$out/$bundle_name.tar.gz"
+	mv -- "$stage" "$out/$bundle_name"
+	mv -- "$tarball" "$out/$bundle_name.tar.gz"
+	echo "Cicada Studio $version packaged at $out/$bundle_name ($out/$bundle_name.tar.gz)"
+}
+
 if [[ "$target" == darwin ]]; then
 	package_darwin
+	exit 0
+fi
+if [[ "$target" == linux ]]; then
+	package_linux
 	exit 0
 fi
 
