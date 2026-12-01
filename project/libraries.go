@@ -470,13 +470,23 @@ var supersededStdPins = map[string]map[string]string{
 	"std/drum-machines": {
 		"86c5317c6fca18853fc495e34acd8aabee6ae6ad91f7be3acf69829c3b3dad16": "0e87651e1cae4266ef2f3ed52e0899c3621bbf045e7e7fb26667e6c8656b1bda",
 	},
-	// Before std/fx added curated mix, bus, and mastering effect presets.
-	"std/fx": {
-		"06ec933ba9fe6f58b3f5f4c9ff2caae1b82449ee94a3347b893ce3f4ab883b22": "896e38206fd1d005708666e1ad0866b7182dddea5765ad91d7249ab1461a0ecd",
+	// Before std/drums added UKG, 808, 909, and DnB voices and kits.
+	"std/drums": {
+		"c7bafbb604ec8a3039ace6dd7bd6709b6e34174235b36cfabae86c7734e5ced0": "c7036edfbf6b022398a2936ee484a5cf3f5bfc38ef3216edf8decb4d1f36884f",
 	},
-	// Before std/presets added kit-ukg, glass-bell, and m1-organ-bass.
+	// Before std/synth added vox-chop, reese-bass, sub-808, warm-pluck, and supersaw-lead.
+	"std/synth": {
+		"8207d64f5a94663dd9603238b9e482545e97d4970ad0758c8d1feddaaddbaab3": "3cf889cfa26f25cf50ab30ca208d7222f3bbb6a097defd3105256d91f5dccd4b",
+	},
+	// Before std/fx added curated mix, bus, return, and mastering effect presets.
+	"std/fx": {
+		"06ec933ba9fe6f58b3f5f4c9ff2caae1b82449ee94a3347b893ce3f4ab883b22": "47bf4059f46154ff2234ab6fb52bbeb17d938149a581ee3e61a133f4f4f3a0a1",
+		"896e38206fd1d005708666e1ad0866b7182dddea5765ad91d7249ab1461a0ecd": "47bf4059f46154ff2234ab6fb52bbeb17d938149a581ee3e61a133f4f4f3a0a1",
+	},
+	// Before std/presets added studio bass, keys, pad, lead, and drum kit presets.
 	"std/presets": {
-		"ab12d7a5ac56f9164e4df9548a79b48bd0561c849d73bf26c2568ffdbd98dce6": "517b30d5760ec0318144abc2e24777f8a83e729b384e7f16b1c6d2daae2ef18c",
+		"ab12d7a5ac56f9164e4df9548a79b48bd0561c849d73bf26c2568ffdbd98dce6": "dbcaf8ac2712afda535f982e7047c77ef07b80b01a67c3a4c749c4d6ff9a2d81",
+		"517b30d5760ec0318144abc2e24777f8a83e729b384e7f16b1c6d2daae2ef18c": "dbcaf8ac2712afda535f982e7047c77ef07b80b01a67c3a4c749c4d6ff9a2d81",
 	},
 }
 

@@ -100,3 +100,332 @@ preset m1-organ-bass {
   percussion_fast = fast
   rotary_mix = 0.10
 }
+
+preset sub-808 {
+  instrument = builtin.fm_bass
+  octave = 2
+  stereo_spread = 0
+  op1_decay = 950ms
+  op1_amp_sustain = 0.12
+  op1_release = 220ms
+  op2_output = 0
+  op3_level = 0.65
+  op3_decay = 65ms
+  op3_amp_sustain = 0
+  op4_level = 0.35
+  op4_decay = 22ms
+}
+
+preset reese-fm {
+  instrument = builtin.fm_bass
+  octave = 2
+  stereo_spread = 0.55
+  op1_detune = -14
+  op1_pan = -0.6
+  op2_ratio = 1
+  op2_detune = 14
+  op2_pan = 0.6
+  op3_level = 2.4
+  op3_feedback = 0.45
+  op3_amp_sustain = 0.4
+  op5_ratio = 1
+  op5_level = 1.9
+  op5_amp_sustain = 0.35
+}
+
+preset slap-fm {
+  instrument = builtin.fm_bass
+  octave = 2
+  stereo_spread = 0.25
+  op1_decay = 380ms
+  op1_amp_sustain = 0.08
+  op3_ratio = 2
+  op3_level = 3.8
+  op3_decay = 140ms
+  op3_amp_sustain = 0
+  op4_ratio = 6
+  op4_level = 2.6
+  op4_decay = 55ms
+}
+
+preset ukg-sub {
+  instrument = builtin.fm_bass
+  octave = 2
+  stereo_spread = 0
+  op1_decay = 520ms
+  op1_amp_sustain = 0.25
+  op1_release = 90ms
+  op2_output = 0.45
+  op3_level = 1.15
+  op3_decay = 180ms
+  op3_amp_sustain = 0.05
+  op4_level = 0.5
+  op4_decay = 45ms
+}
+
+preset suitcase-rhodes {
+  instrument = builtin.tine_ep
+  voices = 6
+  pickup_position = 0.14
+  pickup_distance = 0.72
+  hammer_felt = 0.65
+  decay = 14s
+  release = 240ms
+  drive = 0.14
+  tremolo = 0.22
+  tremolo_rate = 3.2Hz
+  auto_pan = 0.45
+}
+
+preset dusty-wurli {
+  instrument = builtin.reed_ep
+  voices = 6
+  pickup_position = 0.42
+  pickup_distance = 0.48
+  hammer_felt = 0.44
+  decay = 3.2s
+  release = 140ms
+  drive = 0.28
+  tremolo = 0.34
+  tremolo_rate = 4.8Hz
+  auto_pan = 0.2
+}
+
+preset juno-pad {
+  instrument = builtin.soft_pad
+  voices = 6
+  saw = 0.5
+  pulse = 0.75
+  pwm = 0.26
+  pwm_rate = 0.35Hz
+  sub = 0.25
+  detune = 11
+  drift = 3.5
+  cutoff = 1250Hz
+  resonance = 0.16
+  filter_env = 1.4
+  attack = 420ms
+  decay = 1400ms
+  amp_sustain = 0.84
+  release = 1300ms
+  chorus = 0.78
+  filter = ladder
+  output = -11dB
+}
+
+preset solina-strings {
+  instrument = builtin.string_machine
+  voices = 6
+  octave16 = 0.22
+  octave8 = 0.78
+  octave4 = 0.36
+  attack = 220ms
+  release = 950ms
+  cutoff = 5200Hz
+  ensemble = 0.88
+  ensemble_rate = 1.05
+  output = -10dB
+}
+
+preset prophet-stabs {
+  instrument = builtin.poly_keys
+  voices = 6
+  saw = 0.85
+  pulse = 0.45
+  pulse_width = 0.38
+  detune = 14
+  drift = 2.5
+  cutoff = 920Hz
+  resonance = 0.28
+  filter_env = 3.2
+  drive = 0.22
+  attack = 6ms
+  decay = 260ms
+  amp_sustain = 0.24
+  release = 140ms
+  chorus = 0.18
+  filter = ladder
+  output = -9dB
+}
+
+preset warm-brass {
+  instrument = builtin.brass_stab
+  voices = 6
+  saw = 1
+  pulse = 0.22
+  sub = 0.2
+  detune = 9
+  drift = 2
+  cutoff = 680Hz
+  resonance = 0.22
+  filter_env = 3.4
+  drive = 0.18
+  attack = 28ms
+  decay = 480ms
+  amp_sustain = 0.62
+  release = 200ms
+  chorus = 0.24
+  filter = ladder
+  output = -9dB
+}
+
+preset mono-lead {
+  instrument = acid
+  octave = 4
+  wave = 0.15
+  sub = 0.2
+  detune = 8
+  cutoff = 1150Hz
+  reso = 0.42
+  envmod = 0.55
+  decay = 420ms
+  release = 120ms
+  slide = 65ms
+  accent = 0.6
+  drive = 0.22
+  filter = ladder
+}
+
+preset velvet-piano {
+  instrument = builtin.fm_ep
+  voices = 6
+  stereo_spread = 0.45
+  op1_decay = 3200ms
+  op1_release = 340ms
+  op2_level = 0.55
+  op3_output = 0.35
+  op4_level = 0.22
+  op4_decay = 90ms
+  op5_output = 0.35
+}
+
+preset kit-909 {
+  instrument = drums
+  bd_tune = 56Hz
+  bd_decay = 240ms
+  bd_sweep = 4.8
+  bd_sweep_time = 24ms
+  bd_click = 0.55
+  bd_drive = 0.36
+  sd_tune = 1.05
+  sd_tone = 1.15
+  sd_mix = 0.65
+  sd_snappy = 165ms
+  sd_decay = 95ms
+  ch_decay = 30ms
+  ch_tone = 8200Hz
+  ch_metal = on
+  oh_decay = 240ms
+  oh_tone = 8200Hz
+  oh_metal = on
+  cp_decay = 115ms
+  cp_tone = 1350Hz
+  cp_spread = 9ms
+  rs_decay = 11ms
+  cy_decay = 1400ms
+  cy_tone = 1
+}
+
+preset kit-808 {
+  instrument = drums
+  bd_tune = 48Hz
+  bd_decay = 620ms
+  bd_sweep = 3.6
+  bd_sweep_time = 26ms
+  bd_click = 0.22
+  bd_drive = 0.18
+  sd_tune = 0.96
+  sd_tone = 0.88
+  sd_mix = 0.55
+  sd_snappy = 155ms
+  sd_decay = 85ms
+  ch_decay = 38ms
+  ch_tone = 7200Hz
+  ch_metal = on
+  oh_decay = 360ms
+  oh_tone = 7200Hz
+  oh_metal = on
+  cp_decay = 145ms
+  cp_tone = 1050Hz
+  cp_spread = 11ms
+  cb_tune = 1
+  cb_decay = 110ms
+  lt_decay = 240ms
+  ht_decay = 165ms
+}
+
+preset kit-boom-bap {
+  instrument = drums
+  bd_tune = 50Hz
+  bd_decay = 260ms
+  bd_sweep = 3.4
+  bd_sweep_time = 28ms
+  bd_click = 0.35
+  bd_drive = 0.34
+  sd_tune = 0.92
+  sd_tone = 0.72
+  sd_mix = 0.58
+  sd_snappy = 190ms
+  sd_decay = 125ms
+  ch_decay = 42ms
+  ch_tone = 5600Hz
+  ch_level = -8dB
+  oh_decay = 260ms
+  oh_tone = 5800Hz
+  oh_level = -9dB
+  cp_decay = 130ms
+  cp_tone = 950Hz
+  rs_decay = 14ms
+}
+
+preset kit-jungle {
+  instrument = drums
+  bd_tune = 62Hz
+  bd_decay = 155ms
+  bd_sweep = 4.2
+  bd_sweep_time = 18ms
+  bd_click = 0.5
+  bd_drive = 0.28
+  sd_tune = 1.14
+  sd_tone = 1.35
+  sd_mix = 0.75
+  sd_snappy = 210ms
+  sd_decay = 105ms
+  ch_decay = 24ms
+  ch_tone = 8800Hz
+  ch_metal = on
+  oh_decay = 190ms
+  oh_tone = 8400Hz
+  oh_metal = on
+  rs_tune = 1.15
+  rs_decay = 9ms
+  cy_decay = 950ms
+  cy_tone = 1.05
+}
+
+preset kit-neosoul {
+  instrument = drums
+  bd_tune = 46Hz
+  bd_decay = 280ms
+  bd_sweep = 2.8
+  bd_sweep_time = 32ms
+  bd_click = 0.18
+  bd_drive = 0.14
+  sd_tune = 0.94
+  sd_tone = 0.78
+  sd_mix = 0.48
+  sd_snappy = 145ms
+  sd_decay = 105ms
+  ch_decay = 36ms
+  ch_tone = 6200Hz
+  ch_level = -9dB
+  oh_decay = 280ms
+  oh_tone = 6400Hz
+  oh_level = -10dB
+  rs_tune = 0.96
+  rs_decay = 14ms
+  cy_tune = 1
+  cy_decay = 1100ms
+  cy_tone = 0.9
+  cy_level = -12dB
+}

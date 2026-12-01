@@ -39,3 +39,293 @@ kit circuit {
   sd = snare
   ch = hat
 }
+
+// Analog UKG voices and kit.
+instrument ukg-kick {
+  octave = 2
+  voice mono {
+    let amp = env(gate, 195ms)
+    let sweep = 1 + env(gate, 19ms) * 2.1
+    let body = sine(52Hz * sweep) * amp
+    let click = highpass(lowpass(noise(), 4400Hz), 1500Hz) * env(gate, 3ms) * 0.14
+    out = tanh((body + click) * 1.45) * velocity * 0.72
+  }
+}
+
+instrument ukg-snare {
+  octave = 2
+  voice mono {
+    let drop = 1 + env(gate, 6ms) * 0.25
+    let shell = sine(196Hz * drop) * env(gate, 68ms) + sine(348Hz * drop) * env(gate, 42ms) * 0.45
+    let wire = highpass(lowpass(noise(), 9800Hz), 1900Hz) * env(gate, 105ms)
+    out = tanh(shell * 0.56 + wire * 0.85) * velocity * 0.82
+  }
+}
+
+instrument ukg-clap {
+  octave = 2
+  voice mono {
+    let band = highpass(lowpass(noise(), 3200Hz), 950Hz)
+    let tap = band * env(gate, 3ms)
+    let burst = tap + delay(tap, 9ms) * 0.9 + delay(tap, 18ms) * 0.8 + delay(tap, 29ms) * 0.72
+    let tail = band * env(gate, 110ms) * 0.34
+    out = tanh((burst + tail) * 1.15) * velocity * 0.85
+  }
+}
+
+instrument ukg-rim {
+  octave = 2
+  voice mono {
+    let stick = sine(1820Hz) * env(gate, 2ms) + sine(510Hz) * env(gate, 10ms) * 0.78
+    let tap = highpass(lowpass(noise(), 5200Hz), 2200Hz) * env(gate, 2ms) * 0.12
+    out = (stick + tap) * velocity * 0.6
+  }
+}
+
+instrument ukg-ch {
+  octave = 2
+  voice mono {
+    let metal = (pulse(205.3Hz, 0.5) + pulse(304.4Hz, 0.5) + pulse(369.6Hz, 0.5) + pulse(522.7Hz, 0.5) + pulse(540Hz, 0.5) + pulse(800Hz, 0.5)) / 6
+    let bright = highpass(lowpass(metal, 11500Hz), 6800Hz)
+    out = bright * env(gate, 34ms) * velocity * 2.7
+  }
+}
+
+instrument ukg-oh {
+  octave = 2
+  voice mono {
+    let metal = (pulse(205.3Hz, 0.5) + pulse(304.4Hz, 0.5) + pulse(369.6Hz, 0.5) + pulse(522.7Hz, 0.5) + pulse(540Hz, 0.5) + pulse(800Hz, 0.5)) / 6
+    let bright = highpass(lowpass(metal, 11500Hz), 6800Hz)
+    out = bright * env(gate, 195ms) * velocity * 2.6
+  }
+}
+
+instrument ukg-tom {
+  octave = 2
+  voice mono {
+    let body = sine(pitch * (1 + env(gate, 26ms) * 0.45)) * env(gate, 185ms)
+    let skin = highpass(lowpass(noise(), 3800Hz), 700Hz) * env(gate, 5ms) * 0.1
+    out = tanh((body + skin) * 1.3) * velocity * 0.7
+  }
+}
+
+kit ukg {
+  bd = ukg-kick
+  sd = ukg-snare
+  cp = ukg-clap
+  rs = ukg-rim
+  ch = ukg-ch
+  oh = ukg-oh
+  lt = ukg-tom
+  mt = ukg-tom
+  ht = ukg-tom
+}
+
+// Classic 808 voices and kit.
+instrument kick-808 {
+  octave = 2
+  voice mono {
+    let amp = env(gate, 460ms)
+    let body = sine(48Hz * (1 + env(gate, 20ms) * 1.15)) * amp
+    let tap = lowpass(noise(), 1600Hz) * env(gate, 2ms) * 0.06
+    out = tanh((body + tap) * 1.24) * velocity * 0.74
+  }
+}
+
+instrument snare-808 {
+  octave = 2
+  voice mono {
+    let shell = sine(185Hz) * env(gate, 75ms) + sine(342Hz) * env(gate, 48ms) * 0.45
+    let wire = highpass(lowpass(noise(), 7200Hz), 1400Hz) * env(gate, 155ms)
+    out = tanh(shell * 0.48 + wire * 0.72) * velocity * 0.8
+  }
+}
+
+instrument clap-808 {
+  octave = 2
+  voice mono {
+    let band = highpass(lowpass(noise(), 2400Hz), 800Hz)
+    let tap = band * env(gate, 4ms)
+    let burst = tap + delay(tap, 10ms) * 0.92 + delay(tap, 20ms) * 0.84 + delay(tap, 31ms) * 0.75
+    let tail = band * env(gate, 130ms) * 0.28
+    out = (burst + tail) * velocity * 0.95
+  }
+}
+
+instrument ch-808 {
+  octave = 2
+  voice mono {
+    let metal = (pulse(205.3Hz, 0.5) + pulse(304.4Hz, 0.5) + pulse(369.6Hz, 0.5) + pulse(522.7Hz, 0.5) + pulse(540Hz, 0.5) + pulse(800Hz, 0.5)) / 6
+    let bright = highpass(lowpass(metal, 11000Hz), 6500Hz)
+    out = bright * env(gate, 38ms) * velocity * 2.8
+  }
+}
+
+instrument oh-808 {
+  octave = 2
+  voice mono {
+    let metal = (pulse(205.3Hz, 0.5) + pulse(304.4Hz, 0.5) + pulse(369.6Hz, 0.5) + pulse(522.7Hz, 0.5) + pulse(540Hz, 0.5) + pulse(800Hz, 0.5)) / 6
+    let bright = highpass(lowpass(metal, 11000Hz), 6500Hz)
+    out = bright * env(gate, 310ms) * velocity * 2.7
+  }
+}
+
+instrument cb-808 {
+  octave = 2
+  voice mono {
+    let metal = pulse(540Hz, 0.5) + pulse(800Hz, 0.5)
+    let ring = highpass(lowpass(metal, 3000Hz), 380Hz)
+    out = ring * env(gate, 105ms) * velocity * 0.48
+  }
+}
+
+instrument lt-808 {
+  octave = 2
+  voice mono {
+    let body = sine(88Hz * (1 + env(gate, 24ms) * 0.15)) * env(gate, 235ms)
+    let skin = lowpass(noise(), 2400Hz) * env(gate, 30ms) * 0.055
+    out = (body + skin) * velocity * 0.68
+  }
+}
+
+instrument ht-808 {
+  octave = 2
+  voice mono {
+    let body = sine(188Hz * (1 + env(gate, 22ms) * 0.14)) * env(gate, 160ms)
+    let skin = lowpass(noise(), 2600Hz) * env(gate, 25ms) * 0.055
+    out = (body + skin) * velocity * 0.68
+  }
+}
+
+kit kit-808 {
+  bd = kick-808
+  sd = snare-808
+  cp = clap-808
+  ch = ch-808
+  oh = oh-808
+  cb = cb-808
+  lt = lt-808
+  ht = ht-808
+}
+
+// Classic 909 club voices and kit.
+instrument kick-909 {
+  octave = 2
+  voice mono {
+    let amp = env(gate, 235ms)
+    let body = sine(56Hz * (1 + env(gate, 23ms) * 2.45)) * amp
+    let knock = highpass(lowpass(noise(), 5200Hz), 1800Hz) * env(gate, 3ms) * 0.16
+    out = tanh((body + knock) * 1.8) * velocity * 0.7
+  }
+}
+
+instrument snare-909 {
+  octave = 2
+  voice mono {
+    let drop = 1 + env(gate, 7ms) * 0.32
+    let shell = sine(185Hz * drop) * env(gate, 90ms) + sine(330Hz * drop) * env(gate, 55ms) * 0.55
+    let wire = highpass(lowpass(noise(), 10500Hz), 2200Hz) * env(gate, 130ms)
+    out = tanh(shell * 0.6 + wire * 0.9) * velocity * 0.82
+  }
+}
+
+instrument clap-909 {
+  octave = 2
+  voice mono {
+    let band = highpass(lowpass(noise(), 3400Hz), 1100Hz)
+    let tap = band * env(gate, 3ms)
+    let burst = tap + delay(tap, 8ms) * 0.9 + delay(tap, 16ms) * 0.8 + delay(tap, 25ms) * 0.7
+    let tail = band * env(gate, 95ms) * 0.35
+    out = (burst + tail) * velocity * 0.95
+  }
+}
+
+instrument ch-909 {
+  octave = 2
+  voice mono {
+    let ring = sine(6200Hz) + sine(8370Hz) * 0.52 + sine(10430Hz) * 0.28
+    let metal = highpass(lowpass(noise(), 12000Hz), 7200Hz) * 0.8 + ring * 0.17
+    out = tanh(metal * 1.4) * env(gate, 28ms) * velocity * 0.78
+  }
+}
+
+instrument oh-909 {
+  octave = 2
+  voice mono {
+    let ring = sine(6200Hz) + sine(8370Hz) * 0.52 + sine(10430Hz) * 0.28
+    let metal = highpass(lowpass(noise(), 12000Hz), 7200Hz) * 0.8 + ring * 0.17
+    out = tanh(metal * 1.4) * env(gate, 210ms) * velocity * 0.76
+  }
+}
+
+instrument rd-909 {
+  octave = 2
+  voice mono {
+    let bell = sine(3100Hz) + sine(4723Hz) * 0.55 + sine(6437Hz) * 0.3 + sine(8291Hz) * 0.2
+    let wash = highpass(lowpass(noise(), 11000Hz), 4400Hz) * env(gate, 380ms) * 0.33
+    out = (bell * env(gate, 270ms) * 0.24 + wash) * velocity * 0.7
+  }
+}
+
+kit kit-909 {
+  bd = kick-909
+  sd = snare-909
+  cp = clap-909
+  ch = ch-909
+  oh = oh-909
+  cy = rd-909
+}
+
+// Breakbeat / DnB voices and kit.
+instrument kick-dnb {
+  octave = 2
+  voice mono {
+    let amp = env(gate, 145ms)
+    let body = sine(62Hz * (1 + env(gate, 16ms) * 2.2)) * amp
+    let punch = highpass(lowpass(noise(), 4800Hz), 1600Hz) * env(gate, 3ms) * 0.18
+    out = tanh((body + punch) * 1.75) * velocity * 0.72
+  }
+}
+
+instrument snare-dnb {
+  octave = 2
+  voice mono {
+    let drop = 1 + env(gate, 6ms) * 0.35
+    let shell = sine(205Hz * drop) * env(gate, 72ms) + sine(372Hz * drop) * env(gate, 45ms) * 0.55
+    let wire = highpass(lowpass(noise(), 11500Hz), 1900Hz) * env(gate, 130ms)
+    out = tanh(shell * 0.62 + wire * 0.95) * velocity * 0.84
+  }
+}
+
+instrument ch-dnb {
+  octave = 2
+  voice mono {
+    let crisp = highpass(lowpass(noise(), 13000Hz), 7600Hz) * 0.82 + sine(8420Hz) * 0.14
+    out = crisp * env(gate, 22ms) * velocity * 0.75
+  }
+}
+
+instrument oh-dnb {
+  octave = 2
+  voice mono {
+    let crisp = highpass(lowpass(noise(), 12500Hz), 6800Hz) * 0.82 + sine(7910Hz) * 0.14
+    out = crisp * env(gate, 165ms) * velocity * 0.72
+  }
+}
+
+instrument ghost-dnb {
+  octave = 2
+  voice mono {
+    let shell = sine(220Hz) * env(gate, 32ms) * 0.3
+    let brush = highpass(lowpass(noise(), 7200Hz), 1600Hz) * env(gate, 55ms) * 0.75
+    out = (shell + brush) * velocity * 0.42
+  }
+}
+
+kit kit-dnb {
+  bd = kick-dnb
+  sd = snare-dnb
+  ch = ch-dnb
+  oh = oh-dnb
+  rs = ghost-dnb
+}

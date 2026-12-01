@@ -104,3 +104,102 @@ fx slap-delay delay {
   width = 0.65
   mix = 1
 }
+
+fx master-clip drive {
+  shape = soft
+  gain = 2.5dB
+  tone = 18kHz
+  mix = 0.75
+}
+
+fx master-limiter limiter {
+  ceiling = -1dBTP
+  lookahead = 4ms
+  release = 100ms
+}
+
+fx master-width width {
+  amount = 1.08
+  bass_mono = 115Hz
+}
+
+fx master-clean eq {
+  type = highpass
+  frequency = 28Hz
+  q = 0.707
+}
+
+fx drum-glue comp {
+  detect = rms
+  threshold = -16dB
+  ratio = 3
+  knee = 6dB
+  attack = 15ms
+  release = 80ms
+  makeup = 1.5dB
+  mix = 0.7
+}
+
+fx drum-snap transient {
+  attack = 2.5dB
+  sustain = -1dB
+  fast = 1ms
+  slow = 30ms
+  release = 120ms
+}
+
+fx track-wide width {
+  amount = 1.25
+  bass_mono = 160Hz
+}
+
+fx vocal-deess deesser {
+  frequency = 6500Hz
+  threshold = -22dB
+  ratio = 4.5
+  range = 8dB
+  attack = 1ms
+  release = 70ms
+  mix = 1
+}
+
+fx vocal-presence eq {
+  type = peak
+  frequency = 3200Hz
+  q = 1.1
+  gain = 2.5dB
+}
+
+fx mud-cut eq {
+  type = highpass
+  frequency = 220Hz
+  q = 0.707
+}
+
+fx tape-dub tape {
+  time = 1/8.
+  feedback = 0.48
+  wow = 0.35
+  flutter = 0.18
+  saturation = 0.38
+  damp = 4.2kHz
+  highpass = 180Hz
+}
+
+fx plate-room reverb {
+  size = 0.75
+  decay = 1.15s
+  damp = 9.5kHz
+  highpass = 180Hz
+  predelay = 12ms
+  mix = 1
+}
+
+fx lush-hall reverb {
+  size = 1.25
+  decay = 3.8s
+  damp = 6.2kHz
+  highpass = 150Hz
+  predelay = 32ms
+  mix = 1
+}
