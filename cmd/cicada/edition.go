@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"m31labs.dev/cicada/edition"
@@ -39,27 +40,26 @@ func parseScoreForPath(path string, source []byte) (*notation.Score, []notation.
 // newSchema names the format of cicada new --json.
 const newSchema = "cicada.new.v1"
 
-const newUsage = "usage: cicada new [--json] <name>"
+const newUsage = "usage: cicada new [--template <id>] [--json] <name>\n       cicada new --list-templates [--json]"
 
 // newDocument is cicada new --json: the project folder, its score, every file
 // written (sorted), and whether one of them is the project's AGENTS.md.
 type newDocument struct {
-	Schema          string     `json:"schema"`
-	Project         string     `json:"project,omitempty"`
-	Score           string     `json:"score,omitempty"`
-	Files           []string   `json:"files,omitempty"`
-	AgentsMDWritten bool       `json:"agents_md_written"`
-	Error           *jsonError `json:"error,omitempty"`
+	Schema          string              `json:"schema"`
+	Project         string              `json:"project,omitempty"`
+	Score           string              `json:"score,omitempty"`
+	Template        string              `json:"template,omitempty"`
+	Templates       []createStarterMeta `json:"templates,omitempty"`
+	Files           []string            `json:"files,omitempty"`
+	AgentsMDWritten bool                `json:"agents_md_written"`
+	Error           *jsonError          `json:"error,omitempty"`
 }
 
 func newCommand(args []string) error {
 	asJSON := hasJSONFlag(args)
+	listTemplates := false
+	templateQuery := ""
 	var names []string
-	for _, arg := range args {
-		if arg != "--json" && arg != "--json=true" {
-			names = append(names, arg)
-		}
-	}
 	fail := func(code string, err error) error {
 		if asJSON {
 			if writeErr := writeAgentJSON(os.Stdout, newDocument{Schema: newSchema, Error: &jsonError{Code: code, Message: err.Error()}}); writeErr != nil {
@@ -68,11 +68,54 @@ func newCommand(args []string) error {
 		}
 		return err
 	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--json" || arg == "--json=true":
+			continue
+		case arg == "--list-templates" || arg == "--list-templates=true":
+			listTemplates = true
+		case arg == "--template":
+			if i+1 >= len(args) {
+				return fail("usage", fmt.Errorf("%s", newUsage))
+			}
+			i++
+			templateQuery = args[i]
+		case strings.HasPrefix(arg, "--template="):
+			templateQuery = strings.TrimPrefix(arg, "--template=")
+		default:
+			names = append(names, arg)
+		}
+	}
+	if listTemplates {
+		if len(names) != 0 || templateQuery != "" {
+			return fail("usage", fmt.Errorf("%s", newUsage))
+		}
+		metas := make([]createStarterMeta, len(createStarters))
+		for i, s := range createStarters {
+			metas[i] = s.createStarterMeta
+		}
+		if asJSON {
+			return writeAgentJSON(os.Stdout, newDocument{Schema: newSchema, Templates: metas})
+		}
+		for _, m := range metas {
+			fmt.Printf("%-18s  %-20s  %3d BPM  %-9s  %s\n", m.ID, m.Title, m.BPM, m.Key, m.Description)
+		}
+		return nil
+	}
 	if len(names) != 1 || strings.HasPrefix(names[0], "-") {
 		return fail("usage", fmt.Errorf("%s", newUsage))
 	}
+	starterID := ""
+	if strings.TrimSpace(templateQuery) != "" {
+		starter, ok := resolveStarterTemplate(templateQuery)
+		if !ok {
+			return fail("unknown_template", fmt.Errorf("unknown template %q; run cicada new --list-templates", templateQuery))
+		}
+		starterID = starter.ID
+	}
 	name := names[0]
-	files, err := newProjectFiles(name, os.WriteFile)
+	files, err := newProjectFilesWithTemplate(name, starterID, os.WriteFile)
 	if err != nil {
 		switch {
 		case !edition.ValidProjectName(name):
@@ -86,13 +129,42 @@ func newCommand(args []string) error {
 		fmt.Println(filepath.Join(name, "main.cicada"))
 		return nil
 	}
-	document := newDocument{Schema: newSchema, Project: jsonPath(name), Score: jsonPath(filepath.Join(name, "main.cicada"))}
+	document := newDocument{Schema: newSchema, Project: jsonPath(name), Score: jsonPath(filepath.Join(name, "main.cicada")), Template: starterID}
 	for _, file := range files {
 		document.Files = append(document.Files, jsonPath(file))
 		document.AgentsMDWritten = document.AgentsMDWritten || filepath.Base(file) == "AGENTS.md"
 	}
 	sort.Strings(document.Files)
 	return writeAgentJSON(os.Stdout, document)
+}
+
+func resolveStarterTemplate(query string) (createStarter, bool) {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return createStarter{}, false
+	}
+	if starter, ok := findCreateStarter(trimmed); ok {
+		return starter, true
+	}
+	if matched := matchPromptStarter(strings.ToLower(trimmed)); matched != "" {
+		return findCreateStarter(matched)
+	}
+	return createStarter{}, false
+}
+
+func renderStarterTemplateSource(starter createStarter, title string) string {
+	src := starter.Source
+	if strings.TrimSpace(title) != "" {
+		lines := strings.Split(src, "\n")
+		for i, line := range lines {
+			if strings.HasPrefix(strings.TrimSpace(line), "title ") {
+				lines[i] = "title " + strconv.Quote(strings.TrimSpace(title))
+				break
+			}
+		}
+		src = strings.Join(lines, "\n")
+	}
+	return src
 }
 
 // starterBody is the score `cicada new` writes after its title line: drums, an
@@ -153,8 +225,24 @@ func newProject(name string, writeFile func(string, []byte, os.FileMode) error) 
 
 // newProjectFiles creates the project and returns the files it wrote.
 func newProjectFiles(name string, writeFile func(string, []byte, os.FileMode) error) ([]string, error) {
+	return newProjectFilesWithTemplate(name, "", writeFile)
+}
+
+// newProjectFilesWithTemplate creates the project using either the default
+// browser-safe starter or a named curated template.
+func newProjectFilesWithTemplate(name, templateID string, writeFile func(string, []byte, os.FileMode) error) ([]string, error) {
 	if !edition.ValidProjectName(name) {
 		return nil, fmt.Errorf("project name must use letters, digits, hyphen, or underscore")
+	}
+	var main []byte
+	if templateID != "" {
+		starter, ok := resolveStarterTemplate(templateID)
+		if !ok {
+			return nil, fmt.Errorf("unknown template %q", templateID)
+		}
+		main = []byte(renderStarterTemplateSource(starter, name))
+	} else {
+		main = []byte("title \"" + name + "\"\n" + starterBody)
 	}
 	target, err := filetarget.Create(name)
 	if err != nil {
@@ -175,7 +263,6 @@ func newProjectFiles(name string, writeFile func(string, []byte, os.FileMode) er
 		}
 	}()
 	manifest := []byte("project " + name + "\ncicada 2\n")
-	main := []byte("title \"" + name + "\"\n" + starterBody)
 	document, err := notation.ParseDocument(main)
 	if err != nil {
 		return nil, err

@@ -12,7 +12,7 @@ import (
 
 func TestValidTargetGenresAndProfiles(t *testing.T) {
 	got := ValidTargetGenres()
-	want := []string{"ambient", "house", "jungle", "neosoul", "ukg"}
+	want := []string{"acoustic", "ambient", "house", "jungle", "lofi", "neosoul", "synthpop", "techno", "trap", "ukg"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("ValidTargetGenres() = %v, want %v", got, want)
 	}
@@ -56,7 +56,7 @@ func TestAnalyzeTargetValidation(t *testing.T) {
 	if !errors.As(err, &targetErr) || targetErr.Code != "unknown_target" {
 		t.Fatalf("expected TargetError(unknown_target), got %v", err)
 	}
-	wantList := "ambient, house, jungle, neosoul, ukg"
+	wantList := "acoustic, ambient, house, jungle, lofi, neosoul, synthpop, techno, trap, ukg"
 	if !strings.Contains(err.Error(), wantList) {
 		t.Fatalf("unknown target error %q does not list sorted valid genres %q", err.Error(), wantList)
 	}

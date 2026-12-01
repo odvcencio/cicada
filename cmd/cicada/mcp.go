@@ -211,7 +211,7 @@ func mcpToolTable() []mcpTool {
 			InputSchema: inputSchema(map[string]any{"voice": map[string]any{"type": "string"}, "scope": map[string]any{"enum": controls.Scopes}, "control": map[string]any{"type": "string"}}), OutputSchema: mcpParamsSchema(), Annotations: readOnly()}, mcpParams, paramsSchema,
 			"give voice, such as fm_bass, or control; params without arguments lists the voices"},
 		{mcpwire.Tool{Name: "new_song", Title: "Create a new score", Description: "Create a valid edition-2 starter score inside the root without overwriting existing files; returns path and revision (cicada.new_song.v1)." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"path": mcpScoreProperty, "title": map[string]any{"type": "string"}, "limiter": map[string]any{"type": "boolean"}}), OutputSchema: mcpNewSongSchema(), Annotations: readWrite()}, mcpNewSong, newSongSchema,
+			InputSchema: inputSchema(map[string]any{"path": mcpScoreProperty, "title": map[string]any{"type": "string"}, "limiter": map[string]any{"type": "boolean"}, "template": map[string]any{"type": "string", "description": "optional starter ID or genre"}}), OutputSchema: mcpNewSongSchema(), Annotations: readWrite()}, mcpNewSong, newSongSchema,
 			"pass a relative .cicada path inside the root"},
 		{mcpwire.Tool{Name: "apply", Title: "Apply edit intents", Description: "Preview or write revision-checked edit intents to a score (cicada.apply.v1). Set write:true to persist and record undo history." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "revision": map[string]any{"type": "string"}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpApply, applySchema,
@@ -474,9 +474,10 @@ type newSongDocument struct {
 
 func mcpNewSong(arguments json.RawMessage) (any, bool) {
 	var in struct {
-		Path    string `json:"path"`
-		Title   string `json:"title"`
-		Limiter *bool  `json:"limiter"`
+		Path     string `json:"path"`
+		Title    string `json:"title"`
+		Limiter  *bool  `json:"limiter"`
+		Template string `json:"template"`
 	}
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(newSongSchema, "usage", err)
@@ -490,13 +491,22 @@ func mcpNewSong(arguments json.RawMessage) (any, bool) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return mcpRefusal(newSongSchema, "write", err)
 	}
-	title := strings.TrimSpace(in.Title)
-	if title == "" {
-		title = strings.TrimSuffix(filepath.Base(clean), ".cicada")
-	}
-	source := fmt.Sprintf("cicada 2\ntitle %q\n%s", title, strings.TrimPrefix(starterBody, "\n"))
-	if in.Limiter == nil || *in.Limiter {
-		source += "\nfx ceiling limiter { ceiling = -1dBTP }\nmaster { insert = ceiling }\n"
+	var source string
+	if strings.TrimSpace(in.Template) != "" {
+		starter, ok := resolveStarterTemplate(in.Template)
+		if !ok {
+			return mcpRefusal(newSongSchema, "unknown_template", fmt.Errorf("unknown template %q", in.Template))
+		}
+		source = renderStarterTemplateSource(starter, in.Title)
+	} else {
+		title := strings.TrimSpace(in.Title)
+		if title == "" {
+			title = strings.TrimSuffix(filepath.Base(clean), ".cicada")
+		}
+		source = fmt.Sprintf("cicada 2\ntitle %q\n%s", title, strings.TrimPrefix(starterBody, "\n"))
+		if in.Limiter == nil || *in.Limiter {
+			source += "\nfx ceiling limiter { ceiling = -1dBTP }\nmaster { insert = ceiling }\n"
+		}
 	}
 	if doc, docErr := notation.ParseDocument([]byte(source)); docErr == nil {
 		if formatted, fmtErr := notation.Format(doc); fmtErr == nil {

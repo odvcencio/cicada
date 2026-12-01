@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -168,5 +169,64 @@ func TestManualMixingExampleWorksInFreshProject(t *testing.T) {
 	}
 	if wav.Len() < 44 {
 		t.Fatalf("render returned only %d WAV bytes", wav.Len())
+	}
+}
+
+func TestNewCommandTemplatesAndList(t *testing.T) {
+	root := inTempWorkingDirectory(t)
+
+	// --list-templates --json returns all 10 templates.
+	origStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	cmdErr := newCommand([]string{"--list-templates", "--json"})
+	_ = w.Close()
+	os.Stdout = origStdout
+	if cmdErr != nil {
+		t.Fatalf("new --list-templates --json failed: %v", cmdErr)
+	}
+	var listOut bytes.Buffer
+	_, _ = listOut.ReadFrom(r)
+	var listDoc newDocument
+	if err := json.Unmarshal(listOut.Bytes(), &listDoc); err != nil {
+		t.Fatalf("decode --list-templates --json: %v\n%s", err, listOut.String())
+	}
+	if listDoc.Schema != newSchema || len(listDoc.Templates) != 10 {
+		t.Fatalf("expected 10 templates in %s, got %+v", newSchema, listDoc)
+	}
+
+	// --template accepts keyword aliases and IDs.
+	r2, w2, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w2
+	cmdErr = newCommand([]string{"--template", "jungle", "--json", "my-dnb"})
+	_ = w2.Close()
+	os.Stdout = origStdout
+	if cmdErr != nil {
+		t.Fatalf("new --template jungle --json my-dnb failed: %v", cmdErr)
+	}
+	var createOut bytes.Buffer
+	_, _ = createOut.ReadFrom(r2)
+	var createDoc newDocument
+	if err := json.Unmarshal(createOut.Bytes(), &createDoc); err != nil {
+		t.Fatalf("decode new --template --json: %v\n%s", err, createOut.String())
+	}
+	if createDoc.Template != "liquid-jungle" || createDoc.Project != "my-dnb" {
+		t.Fatalf("unexpected template createDoc: %+v", createDoc)
+	}
+	scorePath := filepath.Join(root, "my-dnb", "main.cicada")
+	var checkOut, checkErr bytes.Buffer
+	if err := checkPathsProfile([]string{scorePath}, profileDesktop, &checkOut, &checkErr); err != nil {
+		t.Fatalf("templated project check failed: %v\n%s\n%s", err, checkOut.String(), checkErr.String())
+	}
+
+	// Unknown template fails cleanly.
+	if err := newCommand([]string{"--template", "polka-core", "bad-proj"}); err == nil {
+		t.Fatal("expected unknown template error")
 	}
 }

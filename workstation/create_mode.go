@@ -105,7 +105,7 @@ func (s *studioApp) createView(ctx *server.Context, v workspace, csrf string) go
 	if len(notesPatterns) > 0 {
 		firstPattern = notesPatterns[0]
 	}
-	chips := []string{"Make bass brighter", "Dreamy chords", "Fix my mix", "Load lo-fi vibe", "Load UK garage"}
+	chips := []string{"Make bass brighter", "Dreamy chords", "Fix my mix", "Load lo-fi vibe", "Load UK garage", "Load liquid jungle", "Load neo-soul", "Load midnight trap"}
 	chipNodes := make([]gosx.Node, len(chips))
 	for i, chip := range chips {
 		chipNodes[i] = gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "prompt"), gosx.Attr("value", chip)), gosx.Text(chip))
@@ -243,7 +243,7 @@ func (s *studioApp) createView(ctx *server.Context, v workspace, csrf string) go
 
 	polishCard := gosx.El("section", gosx.Attrs(gosx.Attr("class", "create-card"), gosx.Attr("data-create-section", "polish")),
 		gosx.El("h3", gosx.Text("4. Fix My Mix")),
-		gosx.El("p", gosx.Text("Measures stems and headroom, lifts buried instruments, and adds a -1 dBTP master limiter in one Undo step.")),
+		gosx.El("p", gosx.Text("Measures register masking and headroom, cleans sub-mud, adds master soft-clip, bus glue, and a -1 dBTP limiter in one Undo step.")),
 		ui.ActionForm(ui.ActionFormProps{
 			ID:       "create-polish-form",
 			Action:   "/__actions/create-polish",
