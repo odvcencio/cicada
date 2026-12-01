@@ -173,7 +173,7 @@ func overdubCapableTrack(p *project.Project, id string) bool {
 		if t.ID != id {
 			continue
 		}
-		if t.Kind == "acid" || t.Kind == "piano" || keyboard.ID(t.Kind) != 0 {
+		if t.Kind == "acid" || t.Kind == "piano" || t.Kind == "wavetable" || t.Kind == "granular" || keyboard.ID(t.Kind) != 0 {
 			return true
 		}
 		for _, voice := range p.Instruments {

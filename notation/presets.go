@@ -35,7 +35,7 @@ func PresetTarget(s *Score, target string) (kind string, found bool) {
 	switch target {
 	case "builtin.delay", "builtin.reverb", "builtin.drive", "builtin.comp":
 		return "effect", true
-	case "acid", "drums", "audio":
+	case "acid", "drums", "audio", "wavetable", "granular":
 		return target, true
 	}
 	if strings.HasPrefix(target, "builtin.") && keyboard.ID(strings.TrimPrefix(target, "builtin.")) != 0 {
@@ -132,7 +132,7 @@ func PresetDescriptors(s *Score, target string) []paramdefs.Descriptor {
 			}
 		}
 	}
-	if kind == "acid" || kind == "keys" || kind == "instrument" && !hasOctaveParameter {
+	if (kind == "acid" || kind == "keys" || kind == "wavetable" || kind == "granular" || kind == "instrument") && !hasOctaveParameter {
 		octave := 3
 		if kind == "acid" {
 			octave = DefaultAcidOctave

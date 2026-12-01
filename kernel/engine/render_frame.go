@@ -128,6 +128,14 @@ func (e *Engine) nextRawTrackWithTap(track int, tap func(int) (float32, float32)
 		if keysEnabled {
 			left, right = v.keys.NextStereo()
 		}
+	case VoiceWavetable, VoiceGranular:
+		if proVoicesEnabled {
+			var proFault uint16
+			left, right, proFault = e.renderProVoice(v)
+			if proFault != 0 {
+				return 0, 0, proFault
+			}
+		}
 	case VoiceGraphPoly:
 		if modulationEnabled && v.liveMoving {
 			e.stepLiveParams(v)

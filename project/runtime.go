@@ -9,6 +9,8 @@ import (
 	"m31labs.dev/cicada/internal/applycount"
 	"m31labs.dev/cicada/internal/paramdefs"
 	"m31labs.dev/cicada/kernel"
+	"m31labs.dev/cicada/kernel/dsp/granular"
+	"m31labs.dev/cicada/kernel/dsp/wavetable"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/fx"
 	"m31labs.dev/cicada/kernel/fx/tape"
@@ -358,6 +360,20 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 				config.Guitar = params
 			case "audio":
 				config.Kind = engine.VoiceAudio
+			case "wavetable":
+				config.Kind = engine.VoiceWavetable
+				params, err := wavetableParamsFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.Wavetable = &params
+			case "granular":
+				config.Kind = engine.VoiceGranular
+				params, err := granularParamsFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.Granular = &params
 			case "acid":
 				config.Kind = engine.VoiceAcid
 				params, err := acidParamsFromValues(track.Params)
@@ -697,6 +713,10 @@ func TrackVoices(v *engine.TrackConfig) int {
 		}
 	case engine.VoicePiano:
 		voices += piano.MaxVoices
+	case engine.VoiceWavetable:
+		voices += wavetable.MaxVoices
+	case engine.VoiceGranular:
+		voices += granular.MaxVoices
 	case engine.VoiceModal:
 		voices += modal.MaxVoices
 	case engine.VoiceGraphPoly:

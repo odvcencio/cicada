@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"m31labs.dev/cicada/instrument"
+	"m31labs.dev/cicada/kernel/dsp/granular"
+	"m31labs.dev/cicada/kernel/dsp/wavetable"
 	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/kernel/limits"
 	"m31labs.dev/cicada/kernel/voice/modal"
@@ -87,6 +89,28 @@ func Check(score *notation.Score) (map[string]*instrument.Program, []notation.Di
 						diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: param.ValuePosition})
 					}
 				}
+			}
+		}
+		if track.Kind == "wavetable" {
+			if _, err := CompileWavetableParams(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompileWavetableParams(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{
+					Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position,
+				})
+			}
+		}
+		if track.Kind == "granular" {
+			if _, err := CompileGranularParams(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompileGranularParams(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{
+					Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position,
+				})
 			}
 		}
 		if track.Kind == "acid" {
@@ -355,6 +379,10 @@ func checkSourceVoiceBudget(score *notation.Score, tracks map[string]notation.Tr
 			kind := tracks[trackID].Kind
 			if _, ok := modal.ParseTrackKind(kind); ok {
 				voices += modal.MaxVoices
+			} else if kind == "wavetable" {
+				voices += wavetable.MaxVoices
+			} else if kind == "granular" {
+				voices += granular.MaxVoices
 			} else if kind == "drums" {
 				voices += drumVoices[trackID]
 			} else if count, ok := kitVoices[kind]; ok {

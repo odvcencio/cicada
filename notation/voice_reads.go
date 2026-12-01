@@ -278,7 +278,7 @@ func VoiceInputs(s *Score, kind string) map[string]string {
 	case kind == "acid":
 		return with(common(), map[string]string{InputAccent: p, InputBrackets: EffectTuplet, InputVelocityRow: i, InputPressureRow: i, InputTimbreRow: i, InputBendRow: p, InputVibratoRow: p, InputHumanize: r,
 			InputPerformedVelocity: p, InputGestureBend: p, InputGesturePressure: i, InputGestureTimbre: i, InputGestureVibrato: p})
-	case kind == "piano" || keyboard.ID(kind) != 0 && !declaresInstrument(s, kind):
+	case kind == "piano" || kind == "wavetable" || kind == "granular" || keyboard.ID(kind) != 0 && !declaresInstrument(s, kind):
 		return pitchedWithoutGestures()
 	case isModal || kind == "guitar":
 		gate := p

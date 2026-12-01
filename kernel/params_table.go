@@ -222,7 +222,33 @@ const (
 	ParamTrackDriveGain      ParamID = 215
 	ParamTrackDriveTone      ParamID = 216
 	ParamTrackDriveMix       ParamID = 217
-	ParamCount                       = 218
+	ParamWavetableTable      ParamID = 218
+	ParamWavetableMorph      ParamID = 219
+	ParamWavetableUnison     ParamID = 220
+	ParamWavetableDetune     ParamID = 221
+	ParamWavetableCutoff     ParamID = 222
+	ParamWavetableRes        ParamID = 223
+	ParamWavetableEnvAmt     ParamID = 224
+	ParamWavetableAttack     ParamID = 225
+	ParamWavetableDecay      ParamID = 226
+	ParamWavetableSustain    ParamID = 227
+	ParamWavetableRelease    ParamID = 228
+	ParamWavetableGain       ParamID = 229
+	ParamWavetableOctave     ParamID = 230
+	ParamGranularSource      ParamID = 231
+	ParamGranularDensity     ParamID = 232
+	ParamGranularGrainMs     ParamID = 233
+	ParamGranularPosition    ParamID = 234
+	ParamGranularSpray       ParamID = 235
+	ParamGranularPitch       ParamID = 236
+	ParamGranularSpread      ParamID = 237
+	ParamGranularAttack      ParamID = 238
+	ParamGranularDecay       ParamID = 239
+	ParamGranularSustain     ParamID = 240
+	ParamGranularRelease     ParamID = 241
+	ParamGranularGain        ParamID = 242
+	ParamGranularOctave      ParamID = 243
+	ParamCount                       = 244
 )
 
 // IsInteger reports whether a live parameter takes whole numbers only.

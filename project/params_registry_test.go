@@ -146,7 +146,7 @@ func projectValidatorAccepts(descriptor paramdefs.Descriptor, number float64) bo
 	}
 	numberValue := number
 	unit := strings.ToLower(descriptor.Unit)
-	if unit == "ratio" || unit == "" {
+	if unit == "ratio" || unit == "" || unit == "semitone" {
 		unit = "unit"
 	}
 	value := Value{Unit: unit, Number: &numberValue}
@@ -188,6 +188,12 @@ func projectValidatorAccepts(descriptor paramdefs.Descriptor, number float64) bo
 		return err == nil
 	case strings.HasPrefix(descriptor.ID, "fx.comp."):
 		_, _, err := CompSpecFromValues(values)
+		return err == nil
+	case strings.HasPrefix(descriptor.ID, "wavetable."):
+		_, err := wavetableParamsFromValues(values)
+		return err == nil
+	case strings.HasPrefix(descriptor.ID, "granular."):
+		_, err := granularParamsFromValues(values)
 		return err == nil
 	default:
 		return false

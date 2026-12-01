@@ -429,3 +429,88 @@ preset kit-neosoul {
   cy_tone = 0.9
   cy_level = -12dB
 }
+
+preset wt-reese {
+  instrument = wavetable
+  octave = 2
+  table = reese
+  morph = 0.42
+  unison = 5
+  detune = 0.35
+  cutoff = 680Hz
+  res = 0.32
+  env_amt = 0.45
+  attack = 8ms
+  decay = 420ms
+  sustain = 0.78
+  release = 180ms
+  gain = 0.85
+}
+
+preset wt-formant-lead {
+  instrument = wavetable
+  octave = 4
+  table = formant
+  morph = 0.55
+  unison = 3
+  detune = 0.22
+  cutoff = 3600Hz
+  res = 0.38
+  env_amt = 0.42
+  attack = 6ms
+  decay = 280ms
+  sustain = 0.65
+  release = 160ms
+  gain = 0.85
+}
+
+preset wt-evolving-pad {
+  instrument = wavetable
+  octave = 4
+  table = vocal
+  morph = 0.38
+  unison = 7
+  detune = 0.45
+  cutoff = 1800Hz
+  res = 0.18
+  env_amt = 0.28
+  attack = 450ms
+  decay = 1400ms
+  sustain = 0.82
+  release = 1200ms
+  gain = 0.75
+}
+
+preset gran-shimmer {
+  instrument = granular
+  octave = 4
+  source = shimmer
+  density = 24
+  grain_ms = 110ms
+  position = 0.4
+  spray = 0.35
+  pitch = 12
+  spread = 0.8
+  attack = 120ms
+  decay = 600ms
+  sustain = 0.85
+  release = 800ms
+  gain = 0.8
+}
+
+preset gran-choir-pad {
+  instrument = granular
+  octave = 4
+  source = choir
+  density = 20
+  grain_ms = 140ms
+  position = 0.5
+  spray = 0.25
+  pitch = 0
+  spread = 0.75
+  attack = 380ms
+  decay = 1200ms
+  sustain = 0.88
+  release = 1100ms
+  gain = 0.82
+}

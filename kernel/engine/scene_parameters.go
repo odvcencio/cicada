@@ -44,6 +44,7 @@ type sceneTrackParameters struct {
 	chorus                    *chorus.Params
 	eq                        *pro.Band
 	chainDrive                *fx.DriveParams
+	sceneTrackProVoices
 }
 
 func (e *Engine) captureSceneDefaults() {
@@ -80,6 +81,9 @@ func (e *Engine) captureSceneDefaults() {
 		}
 		if v.guitar != nil {
 			p.guitar = v.guitar.Params()
+		}
+		if proVoicesEnabled {
+			e.captureProVoiceScene(v, p)
 		}
 		if v.insert != nil {
 			p.drive = v.insert.Params()
@@ -236,6 +240,9 @@ func (e *Engine) restoreVoiceState(v *voiceSlot, p *sceneTrackParameters) bool {
 	}
 	failed = failed || v.guitar != nil && v.guitar.SetParams(p.guitar) != nil || v.acid != nil && v.acid.SetParams(p.acid) != nil ||
 		v.insert != nil && v.insert.SetParams(p.drive) != nil
+	if proVoicesEnabled && !e.restoreProVoiceScene(v, p) {
+		failed = true
+	}
 	if p.hasAmp {
 		failed = failed || v.chain.setAmpControls(p.amp, true) != nil
 	}

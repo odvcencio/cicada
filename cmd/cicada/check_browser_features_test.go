@@ -167,3 +167,61 @@ func TestBrowserFeaturesMultibandAndPhaser(t *testing.T) {
 		t.Fatalf("expected --profile browser to allow unused std/fx multiband/phaser: %v\n%s", err, stderr.String())
 	}
 }
+
+func TestBrowserFeaturesWavetableAndGranular(t *testing.T) {
+	for _, tc := range []struct {
+		name, src, want string
+	}{
+		{
+			name: "wavetable-track",
+			src:  "cicada 2\ntrack lead wavetable { table = reese morph = 0.4 }\npattern p { c3 . }\nscene main { lead = p }\nsong { main }\n",
+			want: "wavetable synthesis",
+		},
+		{
+			name: "granular-track",
+			src:  "cicada 2\ntrack pad granular { source = shimmer density = 20 }\npattern p { c4 . }\nscene main { pad = p }\nsong { main }\n",
+			want: "granular synthesis",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := t.TempDir() + "/main.cicada"
+			if err := os.WriteFile(path, []byte(tc.src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out, stderr bytes.Buffer
+			if err := checkCommand([]string{path}, &out, &stderr); err != nil {
+				t.Fatalf("desktop check failed: %v\n%s", err, stderr.String())
+			}
+			out.Reset()
+			stderr.Reset()
+			if err := checkCommand([]string{"--profile", "browser", path}, &out, &stderr); err == nil {
+				t.Fatalf("expected --profile browser to reject %s", tc.name)
+			}
+			if !strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("expected %q in stderr, got:\n%s", tc.want, stderr.String())
+			}
+		})
+	}
+
+	// Importing std/presets without instantiating wt-* or gran-* must pass browser profile.
+	lib, err := project.InspectLibrary(t.TempDir(), "std/presets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/cicada.mod", []byte("project browser-std-presets\ncicada 2\nentry \"main.cicada\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/cicada.sum", []byte("std/presets std sha256:"+lib.SHA256+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := "cicada 2\nimport \"std/presets\"\ntrack lead presets.acid-squelch {}\npattern p { c3 . }\nscene main { lead = p }\nsong { main }\n"
+	path := dir + "/main.cicada"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	if err := checkCommand([]string{"--profile", "browser", path}, &out, &stderr); err != nil {
+		t.Fatalf("expected --profile browser to allow unused std/presets wavetable/granular: %v\n%s", err, stderr.String())
+	}
+}

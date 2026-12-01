@@ -18,6 +18,7 @@ const (
 	oldStdFXPinV2      = "896e38206fd1d005708666e1ad0866b7182dddea5765ad91d7249ab1461a0ecd"
 	oldStdPresetsPinV1 = "ab12d7a5ac56f9164e4df9548a79b48bd0561c849d73bf26c2568ffdbd98dce6"
 	oldStdPresetsPinV2 = "517b30d5760ec0318144abc2e24777f8a83e729b384e7f16b1c6d2daae2ef18c"
+	oldStdPresetsPinV3 = "dbcaf8ac2712afda535f982e7047c77ef07b80b01a67c3a4c749c4d6ff9a2d81"
 )
 
 var stdProFixtureSources = map[string][]string{
@@ -151,6 +152,18 @@ track djungle presets.kit-jungle {}
 track dneo presets.kit-neosoul {}
 pattern beat drums { bd: X...x...X...x... sd: ....X.......X... cp: ....x.......x... rs: ..x...x...x...x. ch: x.x.x.x.x.x.x.x. oh: ......x.......x. cb: ..x...x...x...x. lt: ............x... ht: ..............x. cy: x............... }
 scene main { d909 = beat d808 = beat dbap = beat djungle = beat dneo = beat }
+song { main }
+`,
+		`cicada 2
+import "std/presets"
+track wtreese presets.wt-reese {}
+track wtlead presets.wt-formant-lead {}
+track wtpad presets.wt-evolving-pad {}
+track gshim presets.gran-shimmer {}
+track gchoir presets.gran-choir-pad {}
+pattern riff notes { c2 . eb2 . g2 . c2 . }
+pattern chords notes { c4 . e4 . g4 . c5 . }
+scene main { wtreese = riff wtlead = chords wtpad = chords gshim = chords gchoir = chords }
 song { main }
 `,
 	},
@@ -329,6 +342,28 @@ song { main }
 			t.Fatalf("m1-organ-bass percussion_fast = %q, want fast", got)
 		}
 	})
+
+	for _, preset := range []struct {
+		name     string
+		wantKind engine.VoiceKind
+		pattern  string
+	}{
+		{"wt-reese", engine.VoiceWavetable, "c2 . eb2 . g2 . c2 ."},
+		{"wt-formant-lead", engine.VoiceWavetable, "c4 . eb4 . g4 . bb4 ."},
+		{"wt-evolving-pad", engine.VoiceWavetable, "c3 . g3 . eb4 . d4 ."},
+		{"gran-shimmer", engine.VoiceGranular, "c4 . g4 . b4 . e5 ."},
+		{"gran-choir-pad", engine.VoiceGranular, "c3 . g3 . eb4 . g4 ."},
+	} {
+		t.Run(preset.name, func(t *testing.T) {
+			p, cfg, _ := renderStdTestScore(t, "cicada 2\nimport \"std/presets\"\ntrack v presets."+preset.name+" {}\npattern p notes { "+preset.pattern+" }\nscene main { v = p }\nsong { main }\n")
+			if cfg.Track[0].Kind != preset.wantKind {
+				t.Fatalf("%s voice kind = %v, want %v", preset.name, cfg.Track[0].Kind, preset.wantKind)
+			}
+			if p.NeedsKeysEngine() {
+				t.Fatalf("%s unexpectedly reported NeedsKeysEngine() == true", preset.name)
+			}
+		})
+	}
 }
 
 func TestStdProCatalogFixturesRender(t *testing.T) {
@@ -458,6 +493,14 @@ func TestOldStdFXAndPresetsPinsStillLoadAndRejectEdits(t *testing.T) {
 			imp:         "std/presets",
 			body:        "track drums presets.kit-ukg {}\npattern p drums { bd: x... sd: ..x. ch: x.x. }\nscene main { drums = p }\nsong { main }\n",
 			oldPin:      oldStdPresetsPinV2,
+			needle:      "cutoff = 620Hz",
+			replacement: "cutoff = 700Hz",
+		},
+		{
+			name:        "std/presets/v3",
+			imp:         "std/presets",
+			body:        "track wt presets.wt-reese {}\npattern p notes { c2 . eb2 . }\nscene main { wt = p }\nsong { main }\n",
+			oldPin:      oldStdPresetsPinV3,
 			needle:      "cutoff = 620Hz",
 			replacement: "cutoff = 700Hz",
 		},

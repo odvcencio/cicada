@@ -358,7 +358,7 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 			sampler = sampler || voice.Name == t.Kind && voice.Pack == ""
 			pack = pack || voice.Name == t.Kind && voice.Pack != ""
 		}
-		if authored || sampler || pack || t.Kind == "acid" || t.Kind == "piano" || keyboard.ID(t.Kind) != 0 {
+		if authored || sampler || pack || t.Kind == "acid" || t.Kind == "piano" || t.Kind == "wavetable" || t.Kind == "granular" || keyboard.ID(t.Kind) != 0 {
 			canRecord = true
 			pitched = append(pitched, t.ID)
 			expressionTracks[t.ID] = authored || sampler || t.Kind == "acid"
