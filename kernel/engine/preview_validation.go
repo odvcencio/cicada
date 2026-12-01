@@ -14,6 +14,8 @@ type PreviewParamValidator struct {
 	drums       bool
 	ampValid    bool
 	chorusValid bool
+	eqValid     bool
+	driveValid  bool
 	targets     [drum.LaneCount]drum.Params
 	lanes       [drum.LaneCount]drum.LiveParamValidator
 }
@@ -33,6 +35,10 @@ func (e *Engine) PreviewParamValidator(track int) PreviewParamValidator {
 	validator.ampValid = v.chain.hasAmp()
 	if chorusEnabled {
 		_, validator.chorusValid = v.chain.chorusParams()
+	}
+	if serialChainLiveEnabled {
+		validator.eqValid = v.chain.hasEQ()
+		validator.driveValid = v.chain.hasDrive()
 	}
 	return validator
 }
@@ -63,6 +69,10 @@ func PrepareParamValidators(cfg *Config) ([MaxTracks]PreviewParamValidator, erro
 		validators[track].ampValid = count == 1
 		if chorusEnabled {
 			validators[track].chorusValid = ChorusControlFits(spec)
+		}
+		if serialChainLiveEnabled {
+			validators[track].eqValid = EqControlFits(spec)
+			validators[track].driveValid = DriveControlFits(spec)
 		}
 	}
 	return validators, nil
@@ -100,6 +110,12 @@ func (v *PreviewParamValidator) Validate(id kernel.ParamID, value float32) error
 	}
 	if chorusEnabled && id >= kernel.ParamChorusRate && id <= kernel.ParamChorusMix && !v.chorusValid {
 		return engineError("chorus controls require exactly one chorus insert")
+	}
+	if serialChainLiveEnabled && id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackEqGain && !v.eqValid {
+		return engineError("eq controls require exactly one eq insert")
+	}
+	if serialChainLiveEnabled && id >= kernel.ParamTrackDriveGain && id <= kernel.ParamTrackDriveMix && !v.driveValid {
+		return engineError("drive controls require exactly one drive insert")
 	}
 
 	lane, control, ok := drumParamControl(id)

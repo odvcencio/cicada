@@ -546,10 +546,27 @@ func DecodeJSON(data []byte) (*Project, error) {
 	for i := range p.Buses {
 		bus := &p.Buses[i]
 		bus.Mixer.Bus = bus.ID
+		for _, send := range bus.Mixer.Sends {
+			if send.Level.Number == nil {
+				continue
+			}
+			gain := *send.Level.Number
+			if send.Level.Unit == "db" {
+				gain = paramdefs.SendGainFromDB(gain)
+			}
+			switch effectKinds[send.To] {
+			case "delay", "tape":
+				bus.Mixer.SendA = gain
+			case "reverb":
+				if send.To == firstReverb {
+					bus.Mixer.SendB = gain
+				}
+			}
+		}
 		if bus.Mixer.Level == nil || bus.Mixer.Level.Unit == "enum" && bus.Mixer.Level.Text == "off" {
 			if bus.ID == "music" {
 				bus.Mixer.GainDB = -3
-			} else if bus.ID == "sfx" {
+			} else {
 				bus.Mixer.GainDB = 0
 			}
 		}

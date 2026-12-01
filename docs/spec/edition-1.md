@@ -640,7 +640,7 @@ song { main*4 }
 
 **Defaults:** Music is trimmed by -3 dB, SFX is at unity, and both built-in buses are unmuted and unsoloed. The master limiter stays last with its existing ceiling and lookahead.
 
-**Errors:** A user-declared bus, bus send, non-fixed bus level, bus pan, master send, master output, or master pan reports `CICADA-UNSUPPORTED`. Master inserts support the ordered [master effect chain](features.md#mastering-targets-and-the-master-insert-chain), including `insert = none`.
+**Errors:** Built-in `music` and `sfx` bus sends, non-fixed built-in bus levels, built-in bus pan, group bus `mute`/`solo`, master send, master output, or master pan reports `CICADA-UNSUPPORTED`. Up to eight user-declared group buses support `level`, `pan`, `out = music | master`, `insert`, and `send`. Master inserts support the ordered [master effect chain](features.md#mastering-targets-and-the-master-insert-chain), including `insert = none`.
 
 **Example:** The built-in buses and master can be named when their defaults need to be stated:
 
@@ -657,7 +657,7 @@ song { main }
 
 ```cicada-invalid CICADA-UNSUPPORTED
 cicada 2
-bus ambience {}
+bus music { pan = 0.2 }
 track bass fm_bass {}
 pattern pulse { 1 }
 scene main { bass = pulse }

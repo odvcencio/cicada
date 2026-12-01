@@ -42,12 +42,21 @@ func placement(c controls.Control, owner controls.Owner, literal string) string 
 				return head + "fx drive drive {}\ntrack t drums { insert = " + literal + " }\n" + drums
 			}
 		}
-		if strings.HasPrefix(c.Name, "amp_") || strings.HasPrefix(c.Name, "chorus_") {
+		if strings.HasPrefix(c.Name, "amp_") || strings.HasPrefix(c.Name, "chorus_") || strings.HasPrefix(c.Name, "eq_") || strings.HasPrefix(c.Name, "drive_") {
 			kind := "ampcab"
-			if strings.HasPrefix(c.Name, "chorus_") {
+			chain := "ins"
+			extra := ""
+			switch {
+			case strings.HasPrefix(c.Name, "chorus_"):
 				kind = "chorus"
+			case strings.HasPrefix(c.Name, "eq_"):
+				kind = "eq"
+			case strings.HasPrefix(c.Name, "drive_"):
+				kind = "drive"
+				extra = "fx pre eq {}\n"
+				chain = "pre -> ins"
 			}
-			return head + "fx ins " + kind + " {}\ntrack t drums { insert = ins }\npattern p drums steps=1 { bd: x }\nscene s { t = p\n t." + c.Name + " = " + literal + " }\nsong { s }\n"
+			return head + extra + "fx ins " + kind + " {}\ntrack t drums { insert = " + chain + " }\npattern p drums steps=1 { bd: x }\nscene s { t = p\n t." + c.Name + " = " + literal + " }\nsong { s }\n"
 		}
 		return head + "track t drums { " + setting + " }\n" + drums
 	case controls.KindBus:

@@ -18,7 +18,10 @@ import (
 // value of each is readable at load and each reaches its voice through the
 // one-pole smoothing path.
 func RouteSupported(id kernel.ParamID) bool {
-	if chorusEnabled && id >= kernel.ParamChorusRate && id <= kernel.ParamChorusMix || isLiveParam(id) {
+	if chorusEnabled && id >= kernel.ParamChorusRate && id <= kernel.ParamChorusMix ||
+		serialChainLiveEnabled && id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackDriveMix ||
+		keysEnabled && isKeysControl(id) && !kernel.IsInteger(id) && kernel.Params[id].Curve != "toggle" ||
+		isLiveParam(id) {
 		return true
 	}
 	switch id {
@@ -125,6 +128,15 @@ func (e *Engine) loadModulation(cfg *Config) error {
 		if spec.ID >= kernel.ParamChorusRate && spec.ID <= kernel.ParamChorusMix && (int(mapping.Track) >= cfg.Tracks || !ChorusControlFits(&cfg.Track[mapping.Track])) {
 			return engineError("chorus macro mapping requires exactly one chorus insert")
 		}
+		if serialChainLiveEnabled && spec.ID >= kernel.ParamTrackEqFrequency && spec.ID <= kernel.ParamTrackEqGain && (int(mapping.Track) >= cfg.Tracks || !EqControlFits(&cfg.Track[mapping.Track])) {
+			return engineError("eq macro mapping requires exactly one eq insert")
+		}
+		if serialChainLiveEnabled && spec.ID >= kernel.ParamTrackDriveGain && spec.ID <= kernel.ParamTrackDriveMix && (int(mapping.Track) >= cfg.Tracks || !DriveControlFits(&cfg.Track[mapping.Track])) {
+			return engineError("drive macro mapping requires exactly one drive insert")
+		}
+		if keysEnabled && isKeysControl(spec.ID) && (int(mapping.Track) >= cfg.Tracks || !KeysControlFits(&cfg.Track[mapping.Track], spec.ID)) {
+			return engineError("keyboard macro mapping needs a keyboard track of its family")
+		}
 		for _, previous := range m.macros[:i] {
 			if previous.Track == mapping.Track && previous.Param == mapping.Param {
 				return engineError("duplicate mapped macro target")
@@ -210,6 +222,19 @@ func (e *Engine) loadModulation(cfg *Config) error {
 				return engineError("chorus routes require exactly one chorus insert")
 			}
 		}
+		if serialChainLiveEnabled && spec.ID >= kernel.ParamTrackEqFrequency && spec.ID <= kernel.ParamTrackEqGain {
+			if !e.voices[r.Track].chain.hasEQ() {
+				return engineError("eq routes require exactly one eq insert")
+			}
+		}
+		if serialChainLiveEnabled && spec.ID >= kernel.ParamTrackDriveGain && spec.ID <= kernel.ParamTrackDriveMix {
+			if !e.voices[r.Track].chain.hasDrive() {
+				return engineError("drive routes require exactly one drive insert")
+			}
+		}
+		if keysEnabled && isKeysControl(spec.ID) && !KeysControlFits(&cfg.Track[r.Track], spec.ID) {
+			return engineError("keyboard route needs a keyboard track of its family")
+		}
 		found := -1
 		for ti, t := range m.targets {
 			if t.track == r.Track && t.id == spec.ID {
@@ -285,6 +310,30 @@ func (e *Engine) routeBase(track uint8, id kernel.ParamID) (float32, bool) {
 		default:
 			return float32(p.Mix), false
 		}
+	case kernel.ParamTrackEqFrequency, kernel.ParamTrackEqQ, kernel.ParamTrackEqGain:
+		b, _ := v.chain.eqBand()
+		switch id {
+		case kernel.ParamTrackEqFrequency:
+			return float32(b.FrequencyHz), false
+		case kernel.ParamTrackEqQ:
+			return float32(b.Q), false
+		default:
+			return float32(b.GainDB), false
+		}
+	case kernel.ParamTrackDriveGain, kernel.ParamTrackDriveTone, kernel.ParamTrackDriveMix:
+		d, _ := v.chain.driveParams()
+		switch id {
+		case kernel.ParamTrackDriveGain:
+			return float32(d.GainDB), false
+		case kernel.ParamTrackDriveTone:
+			return float32(d.ToneHz), false
+		default:
+			return float32(d.Mix), false
+		}
+	}
+	if keysEnabled && isKeysControl(id) {
+		idx, _ := keysControlSlotIndex(id)
+		return v.keysValues[idx], false
 	}
 	if isLiveParam(id) {
 		return v.live[id-liveParamFirst].target, false

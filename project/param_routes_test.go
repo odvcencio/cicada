@@ -126,11 +126,12 @@ func toleranceProbes(d paramdefs.Descriptor, route, mode string) []probe {
 		return nil // an integer row also rejects any fraction, so slack cannot show
 	}
 	low, high := float64(float32(d.Min)), float64(float32(d.Max))
-	// Below the minimum the keyboard converts to float32 and then compares
-	// exactly, so slack passes only where the conversion rounds up onto the limit.
+	// Beyond each limit the keyboard converts to float32 and then compares
+	// exactly, so slack passes only where the conversion rounds onto the limit.
 	lowHalf := low - tol/2
+	highHalf := high + tol/2
 	probes := []probe{
-		{"high+tol/2", high + tol/2, true}, {"low-tol/2", lowHalf, float64(float32(lowHalf)) >= low},
+		{"high+tol/2", highHalf, float64(float32(highHalf)) <= high}, {"low-tol/2", lowHalf, float64(float32(lowHalf)) >= low},
 		{"high+2tol", high + 2*tol, false}, {"low-2tol", low - 2*tol, false},
 	}
 	if mode != "" && mode != "source" {

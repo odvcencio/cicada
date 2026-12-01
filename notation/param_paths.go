@@ -23,37 +23,16 @@ func validateSceneSettings(score *Score, add func(string, string, string, Positi
 				add("CICADA-DUPLICATE", "scene sets path more than once: "+setting.Path, "error", setting.Position)
 			}
 			seen[setting.Path] = true
-			masterControl := false
-			for _, param := range score.Master {
-				if param.Name == "insert" {
-					for _, name := range strings.Fields(param.Value) {
-						masterControl = masterControl || name != "->" && strings.HasPrefix(setting.Path, name+".")
-					}
+			if effectName := matchingEffectPrefix(score, setting.Path); effectName != "" {
+				trackName, chainLen, effectKind, multiOwner, nonTrackInsert, dupKindOnTrack := insertedTrackEffectInfo(score, effectName)
+				sub := strings.TrimPrefix(setting.Path, effectName+".")
+				_, serialSupported := serialInsertEffectParamPath(effectKind, sub)
+				legacySingleDrive := effectKind == "drive" && chainLen == 1 && !multiOwner
+				liveSerialInsert := serialSupported && trackName != "" && !multiOwner && !dupKindOnTrack
+				if nonTrackInsert || (trackName != "" && !legacySingleDrive && !liveSerialInsert) {
+					add("CICADA-UNSUPPORTED", "insert effect controls are fixed until the score is recompiled", "error", setting.Position)
+					continue
 				}
-			}
-			for _, track := range score.Tracks {
-				for _, param := range track.Params {
-					if param.Name != "insert" {
-						continue
-					}
-					names := strings.Fields(param.Value)
-					for _, name := range names {
-						if name == "->" {
-							continue
-						}
-						if strings.HasPrefix(setting.Path, name+".") {
-							for _, effect := range score.Effects {
-								if effect.Name == name && (effect.Kind != "drive" || len(names) > 1) {
-									masterControl = true
-								}
-							}
-						}
-					}
-				}
-			}
-			if masterControl {
-				add("CICADA-UNSUPPORTED", "insert effect controls are fixed until the score is recompiled", "error", setting.Position)
-				continue
 			}
 			descriptor, _, owner, code, message := resolveNotationPath(score, setting.Path)
 			if code != "" {
@@ -192,6 +171,16 @@ func resolveNotationPath(score *Score, path string) (paramdefs.Descriptor, strin
 	}
 	if effectOK {
 		setting := strings.Join(parts[1:], ".")
+		trackName, chainLen, _, multiOwner, nonTrackInsert, dupKindOnTrack := insertedTrackEffectInfo(score, owner)
+		if trackName != "" && !nonTrackInsert && !multiOwner && !dupKindOnTrack && (effectKind != "drive" || chainLen > 1) {
+			if trackPath, ok := serialInsertEffectParamPath(effectKind, setting); ok {
+				for _, descriptor := range paramdefs.Registry {
+					if descriptor.Scope == "track" && descriptor.Path == trackPath {
+						return descriptor, "track", trackName, "", ""
+					}
+				}
+			}
+		}
 		for _, descriptor := range paramdefs.Registry {
 			if descriptor.Scope == "global" && descriptor.Path == effectKind+"."+setting {
 				return descriptor, "effect", owner, "", ""
@@ -213,6 +202,111 @@ func resolveNotationPath(score *Score, path string) (paramdefs.Descriptor, strin
 		return paramdefs.Descriptor{}, scope, owner, "CICADA-PARAM", "unknown setting in parameter path " + path
 	}
 	return paramdefs.Descriptor{}, "", owner, "CICADA-REFERENCE", "unknown parameter path owner " + owner
+}
+
+func matchingEffectPrefix(score *Score, path string) string {
+	match := ""
+	for _, effect := range score.Effects {
+		if strings.HasPrefix(path, effect.Name+".") && len(effect.Name) > len(match) {
+			match = effect.Name
+		}
+	}
+	return match
+}
+
+func insertStageNames(value string) []string {
+	if value == "" || value == "none" {
+		return nil
+	}
+	var names []string
+	for _, tok := range strings.Fields(value) {
+		if tok != "->" {
+			names = append(names, tok)
+		}
+	}
+	return names
+}
+
+func insertedTrackEffectInfo(score *Score, effectName string) (trackName string, chainLen int, effectKind string, multiOwner, nonTrackInsert, dupKindOnTrack bool) {
+	for _, effect := range score.Effects {
+		if effect.Name == effectName {
+			effectKind = effect.Kind
+			break
+		}
+	}
+	for _, param := range score.Master {
+		if param.Name == "insert" {
+			for _, name := range insertStageNames(param.Value) {
+				if name == effectName {
+					nonTrackInsert = true
+				}
+			}
+		}
+	}
+	for _, bus := range score.Buses {
+		if bus.Name == "music" || bus.Name == "sfx" {
+			continue
+		}
+		for _, param := range bus.Params {
+			if param.Name == "insert" {
+				for _, name := range insertStageNames(param.Value) {
+					if name == effectName {
+						nonTrackInsert = true
+					}
+				}
+			}
+		}
+	}
+	kindByName := make(map[string]string, len(score.Effects))
+	for _, e := range score.Effects {
+		kindByName[e.Name] = e.Kind
+	}
+	for _, track := range score.Tracks {
+		for _, param := range track.Params {
+			if param.Name != "insert" {
+				continue
+			}
+			names := insertStageNames(param.Value)
+			hasTarget := false
+			kindCount := 0
+			for _, name := range names {
+				if name == effectName {
+					hasTarget = true
+				}
+				if kindByName[name] == effectKind {
+					kindCount++
+				}
+			}
+			if hasTarget {
+				if trackName != "" {
+					multiOwner = true
+				} else {
+					trackName = track.Name
+					chainLen = len(names)
+				}
+				if kindCount > 1 {
+					dupKindOnTrack = true
+				}
+			}
+		}
+	}
+	return trackName, chainLen, effectKind, multiOwner, nonTrackInsert, dupKindOnTrack
+}
+
+func serialInsertEffectParamPath(effectKind, setting string) (string, bool) {
+	switch effectKind {
+	case "eq":
+		switch setting {
+		case "frequency", "q", "gain":
+			return "eq_" + setting, true
+		}
+	case "drive":
+		switch setting {
+		case "gain", "tone", "mix":
+			return "drive_" + setting, true
+		}
+	}
+	return "", false
 }
 
 func notationParameterVoiceKind(score *Score, kind string) string {

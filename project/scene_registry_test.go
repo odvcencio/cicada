@@ -186,6 +186,10 @@ func sceneRegistryScore(descriptor paramdefs.Descriptor, value string) string {
 	} else if strings.HasPrefix(descriptor.ID, "chorus.") {
 		fmt.Fprintln(&source, "fx rig chorus {}")
 		fmt.Fprintf(&source, "track lane %s { insert = rig }\n", trackKind)
+	} else if strings.HasPrefix(descriptor.ID, "track.eq.") || strings.HasPrefix(descriptor.ID, "track.drive.") {
+		fmt.Fprintln(&source, "fx tone eq {}")
+		fmt.Fprintln(&source, "fx grit drive {}")
+		fmt.Fprintf(&source, "track lane %s { insert = tone -> grit }\n", trackKind)
 	} else {
 		fmt.Fprintf(&source, "track lane %s {}\n", trackKind)
 	}

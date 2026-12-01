@@ -10,6 +10,7 @@ type TapFrame struct {
 	Tracks                                  [MaxTracks]Stereo
 	ReturnA, ReturnB, Music, SFX, PreMaster Stereo
 	extraReturnTapFrame
+	groupBusTapFrame
 	// MasterInput is the summed buses entering the master stage, after the bus
 	// and master mutes and before the master gain. A host can store it and
 	// replay it through RenderMasterWithTaps. Native builds only record it.
@@ -52,7 +53,13 @@ func (e *Engine) TrackLatencyFrames() int {
 		if v.chain != nil {
 			n += v.chain.latency
 		}
+		if groupBusesEnabled {
+			n += e.groupBusLatency(v.groupBus)
+		}
 		frames = max(frames, n)
+	}
+	if groupBusesEnabled {
+		frames = max(frames, e.maxGroupBusLatency())
 	}
 	return frames
 }

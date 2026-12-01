@@ -108,6 +108,11 @@ func mixerSourceWithParser(source []byte, path string, raw json.RawMessage, pars
 			if err := checkSidechain(score, route, literal, "settings.sidechain"); err != nil {
 				return nil, "", "", LineRange{}, err
 			}
+			if route == "track" {
+				if err := checkTrackSelfSidechain(request.InsertOn, literal, "settings.sidechain"); err != nil {
+					return nil, "", "", LineRange{}, err
+				}
+			}
 		}
 		declaration, err := effectDeclaration(name, kind, request.Settings, route == "master")
 		if err != nil {
@@ -205,6 +210,11 @@ func mixerSourceWithParser(source []byte, path string, raw json.RawMessage, pars
 					if err := checkSidechain(score, route, sidechain, "value"); err != nil {
 						return nil, "", "", LineRange{}, err
 					}
+					if route == "track" {
+						if err := checkTrackSelfSidechain(owner, sidechain, "value"); err != nil {
+							return nil, "", "", LineRange{}, err
+						}
+					}
 				}
 			}
 		}
@@ -244,8 +254,18 @@ func editFXField(source []byte, walker *walk.Walker, decl *gts.Node, owner, fiel
 		return nil, "", "", LineRange{}, err
 	}
 	if kind == "comp" && field == "sidechain" {
-		if err := checkSidechain(score, effectInsertRoute(score, owner), literal, "value"); err != nil {
+		route := effectInsertRoute(score, owner)
+		if err := checkSidechain(score, route, literal, "value"); err != nil {
 			return nil, "", "", LineRange{}, err
+		}
+		if route == "track" {
+			for _, track := range score.Tracks {
+				if containsString(insertChain(paramValue(track.Params, "insert")), owner) {
+					if err := checkTrackSelfSidechain(track.Name, literal, "value"); err != nil {
+						return nil, "", "", LineRange{}, err
+					}
+				}
+			}
 		}
 	}
 	var found *gts.Node

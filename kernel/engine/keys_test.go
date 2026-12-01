@@ -523,19 +523,23 @@ func TestKeysControlEngineAllocatesNothing(t *testing.T) {
 }
 
 func TestKeysControlTableMatchesRegistry(t *testing.T) {
-	for id := keysControlFirst; id <= keysControlLast; id++ {
-		spec, ok := kernel.Param(id)
+	seen := make(map[kernel.ParamID]bool, len(keysControls))
+	for _, entry := range keysControls {
+		spec, ok := kernel.Param(entry.id)
 		if !ok || len(spec.Name) < 6 || spec.Name[:5] != "keys." {
-			t.Fatalf("ID %d in the keys range is %q", id, spec.Name)
+			t.Fatalf("ID %d in the keys table is %q", entry.id, spec.Name)
 		}
-		if keysControls[id-keysControlFirst].family == keyboard.NoFamily {
+		if entry.family == keyboard.NoFamily {
 			t.Fatalf("%s has no family in the engine control table", spec.Name)
 		}
-		if got := keyboard.Family(keysControls[id-keysControlFirst].family).String(); spec.Name[5:5+len(got)] != got {
+		if got := keyboard.Family(entry.family).String(); spec.Name[5:5+len(got)] != got {
 			t.Fatalf("%s is mapped to family %q", spec.Name, got)
 		}
+		seen[entry.id] = true
 	}
-	if next, ok := kernel.Param(keysControlLast + 1); ok && len(next.Name) >= 5 && next.Name[:5] == "keys." {
-		t.Fatalf("%s follows the engine control table", next.Name)
+	for id := kernel.ParamID(0); id < kernel.ParamCount; id++ {
+		if spec, ok := kernel.Param(id); ok && len(spec.Name) >= 5 && spec.Name[:5] == "keys." && !seen[id] {
+			t.Fatalf("%s is missing from the engine keys control table", spec.Name)
+		}
 	}
 }

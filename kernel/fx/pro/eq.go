@@ -42,23 +42,31 @@ func (f *biquad) process(input float64, channel int) float64 {
 }
 
 type EQ struct {
-	filters [4]biquad
-	active  [4]bool
+	sampleRate int
+	filters    [4]biquad
+	active     [4]bool
+}
+
+func validateBand(sampleRate int, band Band) error {
+	if band.Type > Lowpass || !finite(band.FrequencyHz) || !finite(band.Q) || !finite(band.GainDB) ||
+		band.FrequencyHz < 10 || band.FrequencyHz > .45*float64(sampleRate) || band.Q < .1 || band.Q > 20 ||
+		band.GainDB < -24 || band.GainDB > 24 {
+		return ErrParams
+	}
+	return nil
 }
 
 func NewEQ(sampleRate int, bands [4]Band) (*EQ, error) {
 	if !validRate(sampleRate) {
 		return nil, ErrSampleRate
 	}
-	e := &EQ{}
+	e := &EQ{sampleRate: sampleRate}
 	for i, band := range bands {
 		if !band.Enabled {
 			continue
 		}
-		if band.Type > Lowpass || !finite(band.FrequencyHz) || !finite(band.Q) || !finite(band.GainDB) ||
-			band.FrequencyHz < 10 || band.FrequencyHz > .45*float64(sampleRate) || band.Q < .1 || band.Q > 20 ||
-			band.GainDB < -24 || band.GainDB > 24 {
-			return nil, ErrParams
+		if err := validateBand(sampleRate, band); err != nil {
+			return nil, err
 		}
 		// A zero-gain peak or shelf is an exact bypass, avoiding needless roundoff.
 		if band.GainDB == 0 && band.Type <= HighShelf {
@@ -68,6 +76,30 @@ func NewEQ(sampleRate int, bands [4]Band) (*EQ, error) {
 		e.active[i] = true
 	}
 	return e, nil
+}
+
+// SetBand updates one EQ band's coefficients without clearing biquad filter state
+// (z1/z2), enabling click-free live automation sweeps.
+func (e *EQ) SetBand(index int, band Band) error {
+	if index < 0 || index >= len(e.filters) {
+		return ErrParams
+	}
+	if !band.Enabled {
+		e.active[index] = false
+		return nil
+	}
+	if err := validateBand(e.sampleRate, band); err != nil {
+		return err
+	}
+	if band.GainDB == 0 && band.Type <= HighShelf {
+		e.active[index] = false
+		return nil
+	}
+	z1, z2 := e.filters[index].z1, e.filters[index].z2
+	e.filters[index] = designBand(e.sampleRate, band)
+	e.filters[index].z1, e.filters[index].z2 = z1, z2
+	e.active[index] = true
+	return nil
 }
 
 // designBand rounds products before additions, as process does, so its own

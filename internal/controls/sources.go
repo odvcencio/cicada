@@ -38,7 +38,7 @@ func (b *builder) mixer() {
 			owner, name, places = "master", d.Source, setIn(d, InMaster)
 		case strings.HasPrefix(d.ID, "mix."):
 			owner, name, places = "mix", d.Source, setIn(d, InTrack)
-		case strings.HasPrefix(d.ID, "amp."), strings.HasPrefix(d.ID, "chorus."):
+		case strings.HasPrefix(d.ID, "amp."), strings.HasPrefix(d.ID, "chorus."), strings.HasPrefix(d.ID, "track.eq."), strings.HasPrefix(d.ID, "track.drive."):
 			owner, name, places = "mix", d.Source, setIn(d)
 		case d.ID == "global.tempo":
 			owner, name, places = "global", d.Source, []string{InScore, InScene}

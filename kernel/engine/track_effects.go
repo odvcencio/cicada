@@ -12,12 +12,26 @@ const MaxTrackInserts = 8
 
 // ChorusControlFits requires a single owned chorus stage for a track control.
 func ChorusControlFits(track *TrackConfig) bool {
-	if !chorusEnabled || track == nil {
+	return uniqueInsertKind(track, TrackEffectChorus) && chorusEnabled
+}
+
+// EqControlFits requires a single owned eq stage for a track control.
+func EqControlFits(track *TrackConfig) bool {
+	return serialChainLiveEnabled && uniqueInsertKind(track, TrackEffectEQ)
+}
+
+// DriveControlFits requires a single owned drive stage for a track control.
+func DriveControlFits(track *TrackConfig) bool {
+	return serialChainLiveEnabled && uniqueInsertKind(track, TrackEffectDrive)
+}
+
+func uniqueInsertKind(track *TrackConfig, kind TrackEffectKind) bool {
+	if track == nil {
 		return false
 	}
 	count := 0
 	for _, stage := range track.InsertChain {
-		if stage.Kind == TrackEffectChorus {
+		if stage.Kind == kind {
 			count++
 		}
 	}
@@ -40,18 +54,28 @@ const (
 // TrackEffectConfig is copied into independent, bounded audio-thread state.
 // Effects run in authored order before the fader and the existing send taps.
 type TrackEffectConfig struct {
-	Kind      TrackEffectKind
-	Drive     *fx.DriveParams      `json:",omitempty"`
-	EQ        *pro.Band            `json:",omitempty"`
-	Comp      *fx.CompParams       `json:",omitempty"`
-	Deesser   *fx.DeesserParams    `json:",omitempty"`
-	AmpCab    *ampcab.Params       `json:",omitempty"`
-	Chorus    *chorus.Params       `json:",omitempty"`
-	Transient *pro.TransientParams `json:",omitempty"`
-	Width     *pro.WidthParams     `json:",omitempty"`
+	Kind           TrackEffectKind
+	SidechainTrack int                  `json:",omitempty"`
+	Drive          *fx.DriveParams      `json:",omitempty"`
+	EQ             *pro.Band            `json:",omitempty"`
+	Comp           *fx.CompParams       `json:",omitempty"`
+	Deesser        *fx.DeesserParams    `json:",omitempty"`
+	AmpCab         *ampcab.Params       `json:",omitempty"`
+	Chorus         *chorus.Params       `json:",omitempty"`
+	Transient      *pro.TransientParams `json:",omitempty"`
+	Width          *pro.WidthParams     `json:",omitempty"`
 }
 
 func (p TrackEffectConfig) Validate(rate int) error {
+	if p.SidechainTrack < 0 || p.SidechainTrack > MaxTracks {
+		return engineError("track compressor sidechain track is out of range")
+	}
+	if p.SidechainTrack != 0 && p.Kind != TrackEffectComp {
+		return engineError("external sidechain is only supported on compressor inserts")
+	}
+	if p.SidechainTrack != 0 && !trackSidechainEnabled {
+		return engineError("external track sidechain is not supported in this kernel build")
+	}
 	count := 0
 	for _, present := range []bool{p.Drive != nil, p.EQ != nil, p.Comp != nil, p.Deesser != nil, p.AmpCab != nil, p.Chorus != nil, p.Transient != nil, p.Width != nil} {
 		if present {

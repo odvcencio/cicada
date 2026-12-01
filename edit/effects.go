@@ -854,26 +854,36 @@ func effectInsertRoute(score *notation.Score, name string) string {
 }
 
 // checkSidechain refuses a compressor sidechain the language does not take:
-// only the comp on bus music listens to another signal, a track of the score,
-// music or sfx; a comp on a track or on master uses its own input.
+// master uses its own input; bus music listens to a track, music or sfx;
+// track and group-bus compressors listen to a declared track of the score.
 func checkSidechain(score *notation.Score, route, value, field string) error {
 	value = strings.Trim(value, `"`)
-	if route == "track" || route == "master" {
-		where := "on master"
-		if route == "track" {
-			where = "on a track"
-		}
-		return refuse("sidechain_unavailable", field, "a compressor inserted %s uses its own input and takes no sidechain; only the compressor on bus music takes one", where)
+	if route == "master" {
+		return refuse("sidechain_unavailable", field, "a compressor inserted on master uses its own input and takes no sidechain; only bus music, group bus, or track compressors take one")
 	}
 	if value == "music" || value == "sfx" {
-		return nil
+		if route == "music" {
+			return nil
+		}
+		return refuse("sidechain_unavailable", field, "a track or group bus compressor sidechain must name a track, not %s", value)
 	}
 	for _, track := range score.Tracks {
 		if track.Name == value {
 			return nil
 		}
 	}
-	return refuse("unknown_sidechain_track", field, "sidechain %q is not a track of the score, music or sfx", value)
+	if route == "music" {
+		return refuse("unknown_sidechain_track", field, "sidechain %q is not a track of the score, music or sfx", value)
+	}
+	return refuse("unknown_sidechain_track", field, "sidechain %q is not a track of the score", value)
+}
+
+func checkTrackSelfSidechain(trackName, value, field string) error {
+	value = strings.Trim(value, `"`)
+	if trackName != "" && value == trackName {
+		return refuse("sidechain_unavailable", field, "track %s compressor cannot sidechain off its own track", trackName)
+	}
+	return nil
 }
 
 // onMaster reports whether an effect is in the master insert chain.

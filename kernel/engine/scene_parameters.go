@@ -3,6 +3,7 @@ package engine
 import (
 	"m31labs.dev/cicada/kernel/fx"
 	"m31labs.dev/cicada/kernel/fx/chorus"
+	"m31labs.dev/cicada/kernel/fx/pro"
 	"m31labs.dev/cicada/kernel/fx/tape"
 	"m31labs.dev/cicada/kernel/mix"
 	"m31labs.dev/cicada/kernel/voice/acid"
@@ -40,6 +41,8 @@ type sceneTrackParameters struct {
 	amp                       [3]float64
 	hasAmp                    bool
 	chorus                    *chorus.Params
+	eq                        *pro.Band
+	chainDrive                *fx.DriveParams
 }
 
 func (e *Engine) captureSceneDefaults() {
@@ -84,6 +87,14 @@ func (e *Engine) captureSceneDefaults() {
 		if chorusEnabled {
 			if settings, ok := v.chain.chorusParams(); ok {
 				p.chorus = &settings
+			}
+		}
+		if serialChainLiveEnabled {
+			if band, ok := v.chain.eqBand(); ok {
+				p.eq = &band
+			}
+			if settings, ok := v.chain.driveParams(); ok {
+				p.chainDrive = &settings
 			}
 		}
 	}
@@ -167,6 +178,9 @@ func (e *Engine) settleSceneEffects() {
 	if returnsEnabled {
 		e.resetExtraReturns()
 	}
+	if groupBusesEnabled {
+		e.resetGroupBuses()
+	}
 	if e.compMusic != nil {
 		e.compMusic.Reset()
 	}
@@ -217,6 +231,14 @@ func (e *Engine) restoreVoiceState(v *voiceSlot, p *sceneTrackParameters) bool {
 	}
 	if chorusEnabled && p.chorus != nil {
 		failed = failed || v.chain.setChorusControls(*p.chorus, true) != nil
+	}
+	if serialChainLiveEnabled {
+		if p.eq != nil {
+			failed = failed || v.chain.setEQBand(*p.eq) != nil
+		}
+		if p.chainDrive != nil {
+			failed = failed || v.chain.setDriveParams(*p.chainDrive, true) != nil
+		}
 	}
 	if v.drums != nil {
 		for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {

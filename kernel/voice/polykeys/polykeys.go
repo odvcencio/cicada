@@ -110,6 +110,7 @@ type Instrument struct {
 	detuneRatios, driftAmounts      [8]float32
 	driftRates, panL, panR          [8]float32
 	table                           [257]coefficients
+	tableG                          [257]float32
 	sine                            [1025]float32
 	delay                           [8192]float32
 	chorusPhases, chorusRates       [3]float32
@@ -128,6 +129,13 @@ type Instrument struct {
 	chorusInput, chorusOutput       float32
 	sustainPedal                    bool
 	driveT, gainT, glideAlpha       float32
+	cutoffSpan                      float32
+	cutoffIndexInit                 float32
+	cutoffIndexBase                 float32
+	cutoffIndexBaseT                float32
+	resonance, resonanceT           float32
+	resonanceFeedbackT              float32
+	cutoffChanged, resonanceChanged bool
 	gliding                         bool
 	frames                          uint32 // samples since New or Reset, for flushSubnormals
 }
@@ -152,8 +160,13 @@ func New(rate int, params Params) (*Instrument, error) {
 	i.drive, i.gain, i.velocity = float32(1+float64(4*params.Drive)), float32(.4*detmath.Pow(10, params.LevelDB/20)), float32(params.Velocity)
 	i.driveT, i.gainT = i.drive, i.gain
 	i.resonanceFeedback = float32(3.8 * params.Resonance)
+	i.resonanceFeedbackT = i.resonanceFeedback
+	i.resonance, i.resonanceT = float32(params.Resonance), float32(params.Resonance)
 	ceiling := math.Min(18000, sr*.2)
 	span := detmath.Log2(ceiling / 20)
+	i.cutoffSpan = float32(span)
+	i.cutoffIndexInit = float32(detmath.Log2(params.Cutoff/20) * 256 / span)
+	i.cutoffIndexBase, i.cutoffIndexBaseT = i.cutoffIndexInit, i.cutoffIndexInit
 	i.envIndex = float32(params.FilterEnv * 256 / span)
 	for n := range i.deltas {
 		freq := 440 * detmath.Pow(2, (float64(n+21)-69)/12)
@@ -168,6 +181,7 @@ func New(rate int, params Params) (*Instrument, error) {
 		k := math.Sqrt2 * (1 - float64(.95*params.Resonance))
 		a1 := 1 / (1 + float64(g*(float64(g)+float64(k))))
 		i.table[t] = coefficients{float32(gl / (1 + gl)), float32(a1), float32(g * a1), float32(g * g * a1)}
+		i.tableG[t] = float32(g)
 	}
 	seed := uint32(0x9e3779b9)
 	for v := range i.voices {
@@ -417,7 +431,15 @@ func (i *Instrument) oscillator(v *voice, delta, width float32) float32 {
 func (i *Instrument) NextStereo() (float32, float32) {
 	if i.gliding {
 		done := keyboard.Approach(&i.drive, i.driveT, i.glideAlpha)
-		i.gliding = !(keyboard.Approach(&i.gain, i.gainT, i.glideAlpha) && done)
+		done = keyboard.Approach(&i.gain, i.gainT, i.glideAlpha) && done
+		if i.cutoffChanged {
+			done = keyboard.Approach(&i.cutoffIndexBase, i.cutoffIndexBaseT, i.glideAlpha) && done
+		}
+		if i.resonanceChanged {
+			done = keyboard.Approach(&i.resonanceFeedback, i.resonanceFeedbackT, i.glideAlpha) && done
+			done = keyboard.Approach(&i.resonance, i.resonanceT, i.glideAlpha) && done
+		}
+		i.gliding = !done
 	}
 	i.pwmPhase = wrap(float32(i.pwmPhase + i.pwmRate))
 	width := float32(i.width + float32(i.pwm*i.sin(i.pwmPhase)))
@@ -450,7 +472,11 @@ func (i *Instrument) NextStereo() (float32, float32) {
 		v.driftPhase = wrap(float32(v.driftPhase + i.driftRates[n]))
 		v.drift = float32(i.driftAmounts[n] * i.sin(v.driftPhase))
 		delta := float32(v.delta * float32(1+v.drift))
-		index := float32(v.cutoffIndex + float32(i.envIndex*float32(v.amp*v.velocity)))
+		base := v.cutoffIndex
+		if i.cutoffChanged {
+			base = float32(v.cutoffIndex + float32(i.cutoffIndexBase-i.cutoffIndexInit))
+		}
+		index := float32(base + float32(i.envIndex*float32(v.amp*v.velocity)))
 		if index < 0 {
 			index = 0
 		} else if index > 255 {
@@ -459,6 +485,12 @@ func (i *Instrument) NextStereo() (float32, float32) {
 		idx, frac := int(index), float32(index-float32(int(index)))
 		a, b := i.table[idx], i.table[idx+1]
 		c := coefficients{float32(a.ladder + float32(frac*float32(b.ladder-a.ladder))), float32(a.a1 + float32(frac*float32(b.a1-a.a1))), float32(a.a2 + float32(frac*float32(b.a2-a.a2))), float32(a.a3 + float32(frac*float32(b.a3-a.a3)))}
+		if i.resonanceChanged && i.params.Filter == StateVariable {
+			g := float32(i.tableG[idx] + float32(frac*float32(i.tableG[idx+1]-i.tableG[idx])))
+			k := float32(math.Sqrt2 * (1 - float64(.95*i.resonance)))
+			a1 := float32(1 / (1 + float32(g*float32(g+k))))
+			c.a1, c.a2, c.a3 = a1, float32(g*a1), float32(g*g*a1)
+		}
 		first := i.filter(v, i.oscillator(v, delta, width), c)
 		second := i.filter(v, i.oscillator(v, delta, width), c)
 		y := float32(float32(.5*float32(first+second)) * float32(v.amp*v.velocity))
@@ -541,17 +573,32 @@ func (i *Instrument) flushSubnormals() {
 
 // Slots in the keyboard control table.
 const (
-	controlDrive  = 14
-	controlOutput = 21
+	controlCutoff    = 10
+	controlResonance = 11
+	controlDrive     = 14
+	controlOutput    = 21
 )
 
-// SetControl changes drive or the output level (dB). A glide of 1 applies the
-// value at once. It allocates nothing.
+// SetControl changes cutoff, resonance, drive or the output level (dB). A glide
+// of 1 applies the value at once. It allocates nothing.
 func (i *Instrument) SetControl(index int, value, glide float32) error {
 	if !keyboard.ValidGlide(glide) {
 		return Error("glide must be in (0,1]")
 	}
 	switch index {
+	case controlCutoff:
+		if !keyboard.InRange(value, 20, 18000) {
+			return Error("poly keys cutoff must be 20..18000 Hz")
+		}
+		i.cutoffIndexBaseT = float32(detmath.Log2(float64(value)/20) * 256 / float64(i.cutoffSpan))
+		i.cutoffChanged = true
+	case controlResonance:
+		if !keyboard.InRange(value, 0, .95) {
+			return Error("poly keys resonance must be 0..0.95")
+		}
+		i.resonanceT = value
+		i.resonanceFeedbackT = float32(3.8 * float64(value))
+		i.resonanceChanged = true
 	case controlDrive:
 		if !keyboard.InRange(value, 0, 1) {
 			return Error("poly keys drive must be 0..1")
@@ -568,7 +615,15 @@ func (i *Instrument) SetControl(index int, value, glide float32) error {
 	i.glideAlpha, i.gliding = glide, true
 	if glide == 1 {
 		done := keyboard.Approach(&i.drive, i.driveT, 1)
-		i.gliding = !(keyboard.Approach(&i.gain, i.gainT, 1) && done)
+		done = keyboard.Approach(&i.gain, i.gainT, 1) && done
+		if i.cutoffChanged {
+			done = keyboard.Approach(&i.cutoffIndexBase, i.cutoffIndexBaseT, 1) && done
+		}
+		if i.resonanceChanged {
+			done = keyboard.Approach(&i.resonanceFeedback, i.resonanceFeedbackT, 1) && done
+			done = keyboard.Approach(&i.resonance, i.resonanceT, 1) && done
+		}
+		i.gliding = !done
 	}
 	return nil
 }

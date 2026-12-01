@@ -6,6 +6,7 @@ import (
 	"m31labs.dev/cicada/kernel/fx"
 	"m31labs.dev/cicada/kernel/fx/ampcab"
 	"m31labs.dev/cicada/kernel/fx/chorus"
+	"m31labs.dev/cicada/kernel/fx/pro"
 	"math"
 )
 
@@ -45,22 +46,53 @@ func ChorusParamsFromValues(values map[string]Value) (chorus.Params, error) {
 }
 
 func trackChorusParams(p *Project, track Track) (chorus.Params, error) {
+	effect, err := uniqueTrackInsertEffect(p, track, "chorus")
+	if err != nil {
+		return chorus.Params{}, err
+	}
+	return ChorusParamsFromValues(effect.Params)
+}
+
+func trackEQParams(p *Project, track Track) (pro.Band, error) {
+	effect, err := uniqueTrackInsertEffect(p, track, "eq")
+	if err != nil {
+		return pro.Band{}, err
+	}
+	m, err := masterEffectParams(*effect)
+	if err != nil {
+		return pro.Band{}, err
+	}
+	return m.EQ[0], nil
+}
+
+func trackDriveParams(p *Project, track Track) (fx.DriveParams, error) {
+	if len(mixerInsertIDs(track.Mixer)) <= 1 {
+		return fx.DriveParams{}, fmt.Errorf("track drive controls require drive inside a multi-stage insert chain; use the effect name for single-stage drive")
+	}
+	effect, err := uniqueTrackInsertEffect(p, track, "drive")
+	if err != nil {
+		return fx.DriveParams{}, err
+	}
+	return DriveParamsFromValues(effect.Params)
+}
+
+func uniqueTrackInsertEffect(p *Project, track Track, kind string) (*Effect, error) {
 	var effect *Effect
 	for _, name := range mixerInsertIDs(track.Mixer) {
 		for i := range p.Effects {
 			e := &p.Effects[i]
-			if e.ID == name && semanticEffectKind(*e) == "chorus" {
+			if e.ID == name && semanticEffectKind(*e) == kind {
 				if effect != nil {
-					return chorus.Params{}, fmt.Errorf("chorus controls require exactly one chorus insert")
+					return nil, fmt.Errorf("%s controls require exactly one %s insert", kind, kind)
 				}
 				effect = e
 			}
 		}
 	}
 	if effect == nil {
-		return chorus.Params{}, fmt.Errorf("chorus controls require exactly one chorus insert")
+		return nil, fmt.Errorf("%s controls require exactly one %s insert", kind, kind)
 	}
-	return ChorusParamsFromValues(effect.Params)
+	return effect, nil
 }
 
 func DeesserParamsFromValues(values map[string]Value) (fx.DeesserParams, error) {
@@ -138,57 +170,59 @@ func AmpCabParamsFromValues(values map[string]Value) (ampcab.Params, error) {
 	return p, p.Validate()
 }
 func compileTrackEffect(effect Effect, rate int) (engine.TrackEffectConfig, error) {
+	p, _, err := compileTrackEffectWithSidechain(effect, rate)
+	return p, err
+}
+
+func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffectConfig, string, error) {
 	var p engine.TrackEffectConfig
 	switch semanticEffectKind(effect) {
 	case "drive":
 		v, err := DriveParamsFromValues(effect.Params)
 		p.Kind, p.Drive = engine.TrackEffectDrive, &v
-		return p, err
+		return p, "", err
 	case "eq":
 		v, err := masterEffectParams(effect)
 		p.Kind, p.EQ = engine.TrackEffectEQ, &v.EQ[0]
 		if err != nil {
-			return p, err
+			return p, "", err
 		}
 		if p.EQ.FrequencyHz < 10 || p.EQ.FrequencyHz > 19845 {
-			return p, fmt.Errorf("track EQ frequency must be 10 to 19845 Hz")
+			return p, "", fmt.Errorf("track EQ frequency must be 10 to 19845 Hz")
 		}
-		return p, p.Validate(rate)
+		return p, "", p.Validate(rate)
 	case "comp":
 		v, sidechain, err := CompSpecFromValues(effect.Params)
 		p.Kind, p.Comp = engine.TrackEffectComp, &v
-		if err == nil && sidechain != "" {
-			err = fmt.Errorf("CICADA-UNSUPPORTED: track compressor uses its own input; external sidechain is unavailable")
-		}
-		return p, err
+		return p, sidechain, err
 	case "ampcab":
 		v, err := AmpCabParamsFromValues(effect.Params)
 		p.Kind, p.AmpCab = engine.TrackEffectAmpCab, &v
-		return p, err
+		return p, "", err
 	case "deesser":
 		v, err := DeesserParamsFromValues(effect.Params)
 		p.Kind, p.Deesser = engine.TrackEffectDeesser, &v
-		return p, err
+		return p, "", err
 	case "chorus":
 		v, err := ChorusParamsFromValues(effect.Params)
 		p.Kind, p.Chorus = engine.TrackEffectChorus, &v
-		return p, err
+		return p, "", err
 	case "transient":
 		v, err := masterEffectParams(effect)
 		if err != nil {
-			return p, err
+			return p, "", err
 		}
 		p.Kind, p.Transient = engine.TrackEffectTransient, &v.Transient
-		return p, p.Validate(rate)
+		return p, "", p.Validate(rate)
 	case "width":
 		v, err := masterEffectParams(effect)
 		if err != nil {
-			return p, err
+			return p, "", err
 		}
 		p.Kind, p.Width = engine.TrackEffectWidth, &v.Width
-		return p, p.Validate(rate)
+		return p, "", p.Validate(rate)
 	}
-	return p, fmt.Errorf("CICADA-UNSUPPORTED: %s as a track insert is not implemented", semanticEffectKind(effect))
+	return p, "", fmt.Errorf("CICADA-UNSUPPORTED: %s as a track insert is not implemented", semanticEffectKind(effect))
 }
 func trackHasInsert(p *Project, id string) bool {
 	for _, t := range p.Tracks {
@@ -212,6 +246,19 @@ func mixerInsertIDs(m Mixer) []string {
 func musicHasInsert(p *Project, id string) bool {
 	for _, bus := range p.Buses {
 		if bus.ID == "music" {
+			for _, name := range mixerInsertIDs(bus.Mixer) {
+				if name == id {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func groupBusHasInsert(p *Project, id string) bool {
+	for _, bus := range p.Buses {
+		if bus.ID != "music" && bus.ID != "sfx" {
 			for _, name := range mixerInsertIDs(bus.Mixer) {
 				if name == id {
 					return true

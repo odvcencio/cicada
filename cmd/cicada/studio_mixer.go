@@ -506,13 +506,39 @@ func mixerFieldCapability(kind, owner, field, sourceValue string, score *notatio
 			return mixerInsertCapability("track", owner, sourceInsertNames(trackParams(score, owner)), score)
 		case field == "out":
 			if sourceValue != "" && sourceValue != "music" && sourceValue != "sfx" {
-				return unsupported("output bus " + sourceValue + " is not implemented")
+				foundBus := false
+				for _, bus := range score.Buses {
+					if bus.Name == sourceValue {
+						foundBus = true
+						break
+					}
+				}
+				if !foundBus {
+					return unsupported("output bus " + sourceValue + " is not implemented")
+				}
 			}
 			return true, ""
 		default:
 			return unsupported("track setting " + field + " is not implemented")
 		}
 	case "bus":
+		if owner != "music" && owner != "sfx" {
+			switch {
+			case field == "level" || field == "pan":
+				return true, ""
+			case field == "out":
+				if sourceValue != "" && sourceValue != "music" && sourceValue != "master" {
+					return unsupported("bus " + owner + " output routing is not implemented")
+				}
+				return true, ""
+			case field == "insert":
+				return mixerInsertCapability("bus", owner, sourceInsertNames(busParams(score, owner)), score)
+			case field == "send.delay" || field == "send.reverb" || strings.HasPrefix(field, "send."):
+				return true, ""
+			default:
+				return unsupported("bus " + owner + " " + field + " is not implemented")
+			}
+		}
 		switch field {
 		case "mute", "solo":
 			return true, ""
@@ -555,10 +581,11 @@ func mixerFieldCapability(kind, owner, field, sourceValue string, score *notatio
 
 func mixerInsertCapability(kind, owner string, names []string, score *notation.Score) (bool, string) {
 	unsupported := func(reason string) (bool, string) { return false, "CICADA-UNSUPPORTED: " + reason }
-	if kind == "track" && len(names) > 8 {
-		return unsupported("track insert chain exceeds eight stages")
+	isGroupBus := kind == "bus" && owner != "music" && owner != "sfx"
+	if (kind == "track" || isGroupBus) && len(names) > 8 {
+		return unsupported(kind + " insert chain exceeds eight stages")
 	}
-	if kind != "track" && len(names) > 1 {
+	if kind != "track" && !isGroupBus && len(names) > 1 {
 		return unsupported(kind + " insert chain is not implemented")
 	}
 	for _, name := range names {
@@ -566,10 +593,10 @@ func mixerInsertCapability(kind, owner string, names []string, score *notation.S
 		if effect == nil {
 			return unsupported("insert references undeclared effect " + name)
 		}
-		if kind == "track" && effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" {
-			return unsupported(effect.Kind + " as a track insert is not implemented")
+		if (kind == "track" || isGroupBus) && effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" {
+			return unsupported(effect.Kind + " as a " + kind + " insert is not implemented")
 		}
-		if kind == "bus" && (owner != "music" || effect.Kind != "comp") {
+		if kind == "bus" && !isGroupBus && (owner != "music" || effect.Kind != "comp") {
 			return unsupported("music bus insert must be a compressor")
 		}
 		if kind == "master" {

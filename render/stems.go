@@ -118,6 +118,7 @@ type stemManifest struct {
 	From         int              `json:"from,omitempty"`
 	Tracks       []stemTrackRoute `json:"tracks"`
 	ExtraReturns []string         `json:"extra_returns,omitempty"`
+	GroupBuses   []stemGroupBus   `json:"group_buses,omitempty"`
 	// Selected lists the tracks a --tracks render wrote; the set then has no
 	// return or bus stems, and verify-stems refuses it. Absent for a full set.
 	Selected []string `json:"selected,omitempty"`
@@ -128,6 +129,15 @@ type stemManifest struct {
 type stemTrackRoute struct {
 	ID  string `json:"id"`
 	Bus string `json:"bus"`
+}
+
+type stemGroupBus struct {
+	ID         string  `json:"id"`
+	Out        string  `json:"out"`
+	GainDB     float64 `json:"gain_db"`
+	Pan        float64 `json:"pan"`
+	Off        bool    `json:"off,omitempty"`
+	HasInserts bool    `json:"has_inserts,omitempty"`
 }
 
 func newStemOutput(dir string, p *project.Project, report Report, opts Options, seed uint64) (*stemOutput, error) {
@@ -199,6 +209,30 @@ func newStemOutputWithReturns(dir string, p *project.Project, report Report, opt
 		stems.manifest.ExtraReturns = append(stems.manifest.ExtraReturns, name)
 		stems.extraSlots = append(stems.extraSlots, r.Slot)
 	}
+	for _, bus := range p.Buses {
+		if bus.ID == "music" || bus.ID == "sfx" {
+			continue
+		}
+		if bus.ID == "" || bus.ID == "." || bus.ID == ".." || filepath.Base(bus.ID) != bus.ID {
+			err = fmt.Errorf("invalid group bus id for stem file: %q", bus.ID)
+			return nil, err
+		}
+		out := "music"
+		if bus.Mixer.Out != nil && *bus.Mixer.Out == "master" {
+			out = "master"
+		}
+		hasInserts := len(bus.Mixer.Inserts) > 0 || (bus.Mixer.Inserts == nil && bus.Mixer.Insert != "" && bus.Mixer.Insert != "none")
+		names = append(names, "bus-"+bus.ID+".wav")
+		skip = append(skip, partial)
+		stems.manifest.GroupBuses = append(stems.manifest.GroupBuses, stemGroupBus{
+			ID:         bus.ID,
+			Out:        out,
+			GainDB:     bus.Mixer.GainDB,
+			Pan:        bus.Mixer.Pan,
+			Off:        bus.Mixer.Mute,
+			HasInserts: hasInserts,
+		})
+	}
 	names = append(names, "music.wav", "sfx.wav", "master.wav")
 	skip = append(skip, partial, partial, false)
 	stems.frame = make([]stemPair, len(names)-1)
@@ -254,6 +288,10 @@ func (s *stemOutput) returnB(left, right float32) {
 
 func (s *stemOutput) extraReturn(index int, left, right float32) {
 	s.frame[len(s.manifest.Tracks)+2+index] = stemPair{left * mix.MusicGain, right * mix.MusicGain}
+}
+
+func (s *stemOutput) groupBus(index int, left, right float32) {
+	s.frame[len(s.manifest.Tracks)+2+len(s.manifest.ExtraReturns)+index] = stemPair{left, right}
 }
 
 func (s *stemOutput) buses(musicL, musicR, sfxL, sfxR float32) {

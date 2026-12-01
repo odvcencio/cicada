@@ -111,6 +111,16 @@ func (e *Engine) authoredValue(lane automationLane, base *sceneParameterState) (
 			return 0, false
 		}
 		return float32([...]float64{p.chorus.Rate, p.chorus.Depth, p.chorus.Spread, p.chorus.Mix}[id-kernel.ParamChorusRate]), true
+	case serialChainLiveEnabled && id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackEqGain:
+		if p.eq == nil {
+			return 0, false
+		}
+		return float32([...]float64{p.eq.FrequencyHz, p.eq.Q, p.eq.GainDB}[id-kernel.ParamTrackEqFrequency]), true
+	case serialChainLiveEnabled && id >= kernel.ParamTrackDriveGain && id <= kernel.ParamTrackDriveMix:
+		if p.chainDrive == nil {
+			return 0, false
+		}
+		return float32([...]float64{p.chainDrive.GainDB, p.chainDrive.ToneHz, p.chainDrive.Mix}[id-kernel.ParamTrackDriveGain]), true
 	case id >= kernel.ParamAmpDrive && id <= kernel.ParamAmpOutput:
 		if !p.hasAmp {
 			return 0, false
@@ -128,7 +138,8 @@ func (e *Engine) authoredValue(lane automationLane, base *sceneParameterState) (
 	case id >= kernel.ParamGuitarBend && id <= kernel.ParamGuitarDrive:
 		return float32(p.guitar.Value(id)), true
 	case isKeysControl(id):
-		return p.keysValues[id-keysControlFirst], true
+		idx, _ := keysControlSlotIndex(id)
+		return p.keysValues[idx], true
 	case isLiveParam(id):
 		return p.liveValues[id-liveParamFirst], true
 	}

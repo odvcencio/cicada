@@ -925,7 +925,7 @@ func writeMixerSettings(out *strings.Builder, mixer Mixer, owner string) {
 		if value, err := valueSource(*mixer.Level); err == nil {
 			out.WriteString("\n  level = " + value)
 		}
-	} else if owner == "music" && mixer.GainDB != -3 || owner == "sfx" && mixer.GainDB != 0 || owner == "master" && mixer.GainDB != 0 {
+	} else if owner == "music" && mixer.GainDB != -3 || owner != "music" && mixer.GainDB != 0 {
 		out.WriteString("\n  level = " + decimal(mixer.GainDB) + "dB")
 	}
 	if mixer.panSet {
@@ -951,6 +951,15 @@ func writeMixerSettings(out *strings.Builder, mixer Mixer, owner string) {
 			value = strings.Join(mixer.Inserts, " -> ")
 		}
 		out.WriteString("\n  insert = " + value)
+	}
+	for _, send := range mixer.Sends {
+		if value, err := valueSource(send.Level); err == nil {
+			line := "send " + send.To + " = " + value
+			if send.Tap == "pre" {
+				line += " pre"
+			}
+			out.WriteString("\n  " + line)
+		}
 	}
 	if mixer.Out != nil {
 		out.WriteString("\n  out = " + *mixer.Out)
@@ -1099,6 +1108,77 @@ func normalizeProjectMeaning(source *Project) Project {
 	for i := range p.Buses {
 		p.Buses[i].Mixer.wireV2 = true
 		hasMusicBus = hasMusicBus || p.Buses[i].ID == "music"
+		if p.Buses[i].ID != "music" && p.Buses[i].ID != "sfx" {
+			m := &p.Buses[i].Mixer
+			m.Sends = append([]MixerSend{}, m.Sends...)
+			if m.Level != nil && m.Level.Unit == "enum" && m.Level.Text == "off" {
+				m.Level = nil
+				m.Mute = true
+			}
+			if m.Inserts == nil {
+				m.Inserts = []string{}
+				if m.Insert != "" && m.Insert != "none" {
+					m.Inserts = []string{m.Insert}
+				}
+			}
+			m.Insert = "none"
+			if len(m.Inserts) > 0 {
+				m.Insert = m.Inserts[0]
+			}
+			if m.Out == nil {
+				m.Out = stringPointer("music")
+			}
+			if m.Sends == nil {
+				m.Sends = []MixerSend{}
+			}
+			kept := m.Sends[:0]
+			for j := range m.Sends {
+				if m.Sends[j].Level.Number != nil && *m.Sends[j].Level.Number == 0 {
+					continue
+				}
+				if m.Sends[j].Tap == "" {
+					m.Sends[j].Tap = "post"
+				}
+				kept = append(m.Sends[j:j+1], kept...)
+			}
+			// Preserve send order cleanly.
+			kept = kept[:0]
+			for j := range m.Sends {
+				if m.Sends[j].Level.Number != nil && *m.Sends[j].Level.Number == 0 {
+					continue
+				}
+				if m.Sends[j].Tap == "" {
+					m.Sends[j].Tap = "post"
+				}
+				kept = append(kept, m.Sends[j])
+			}
+			m.Sends = kept
+			for _, item := range []struct {
+				kind  string
+				value float64
+			}{{"delay", m.SendA}, {"reverb", m.SendB}} {
+				kind, value := item.kind, item.value
+				if value <= 0 {
+					continue
+				}
+				id := effectIDs[kind]
+				found := false
+				for _, send := range m.Sends {
+					found = found || send.To == id
+				}
+				if found || id == "" {
+					continue
+				}
+				amount := value
+				tap := "post"
+				if m.SendPre {
+					tap = "pre"
+				}
+				m.Sends = append(m.Sends, MixerSend{To: id, Level: Value{Unit: "ratio", Number: &amount}, Tap: tap})
+			}
+			m.SendA, m.SendB, m.SendPre = 0, 0, false
+			m.panSet, m.muteSet, m.soloSet, m.wireV2 = false, false, false, true
+		}
 	}
 	if legacyComp && !hasMusicBus {
 		p.Buses = append(p.Buses, Bus{ID: "music", Mixer: Mixer{GainDB: -6, Insert: "comp", Bus: "music", Inserts: []string{"comp"}, wireV2: true}})
