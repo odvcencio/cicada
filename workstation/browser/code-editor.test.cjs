@@ -581,6 +581,7 @@ test('Studio Code remounts after managed project file navigation and retains che
     await visible();
     await editor.press('Control+z');
     assert.equal(await editor.inputValue(),mainDraft,'returning editor lost local history');
+    await until(async()=>{const s=page.locator('[data-source-recovery-status]');return await s.count()===0 || !(await s.textContent()).startsWith('Keeping a private recovery copy');},'undo recovery checkpoint did not settle before switching files');
     await navigate('parts/patterns.cicada');
     assert.equal(await editor.inputValue(),partDraft,'returning to part lost its own checked draft');
     await visible();
