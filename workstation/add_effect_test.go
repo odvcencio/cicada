@@ -114,7 +114,7 @@ func TestAddInsertKindsAndReturns(t *testing.T) {
 		want   string
 		absent string
 	}{
-		{mixerChannel{Kind: "track", ID: "bass"}, "drive,eq,comp,deesser,ampcab,chorus,transient,width", "limiter"},
+		{mixerChannel{Kind: "track", ID: "bass"}, "drive,eq,comp,deesser,ampcab,chorus,transient,width,delay,tape,reverb", "limiter"},
 		{mixerChannel{Kind: "bus", ID: "music"}, "comp", "eq"},
 		{mixerChannel{Kind: "bus", ID: "sfx"}, "", "comp"},
 		{mixerChannel{Kind: "master", ID: "master"}, "drive,eq,comp,deesser,transient,width,limiter,convolution", "ampcab"},

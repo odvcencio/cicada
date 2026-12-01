@@ -124,15 +124,43 @@ func mixerSourceWithParser(source []byte, path string, raw json.RawMessage, pars
 		line := lineNumberAt(updated, bytes.Index(updated, []byte("fx "+name+" ")))
 		changed := LineRange{Start: line, End: line}
 		// Settings that pass their own checks can still break a rule of the
-		// language; say so before the route is written.
-		if _, declared, err := parse(updated); err != nil {
-			return nil, "", "", LineRange{}, err
-		} else {
-			for _, d := range declared {
-				if d.Severity == "error" {
-					return nil, "", "", LineRange{}, &ReasonError{Reason: "settings_invalid", Field: "settings", Message: fmt.Sprintf("effect %s does not validate: %s", name, d.Text())}
+		// language; say so before the route is written (for inline time FX,
+		// write the route first so notation does not treat it as a return).
+		validateUpdatedFX := func(src []byte) error {
+			if _, declared, err := parse(src); err != nil {
+				return err
+			} else {
+				for _, d := range declared {
+					if d.Severity == "error" {
+						return &ReasonError{Reason: "settings_invalid", Field: "settings", Message: fmt.Sprintf("effect %s does not validate: %s", name, d.Text())}
+					}
 				}
 			}
+			return nil
+		}
+		if effectIsReturn[kind] && route != "" {
+			newRoot, newWalker, err := notation.ParseTree(updated)
+			if err != nil {
+				return nil, "", "", LineRange{}, err
+			}
+			decl, declKind := findMixerDecl(newRoot, newWalker, request.InsertOn)
+			if decl == nil {
+				return nil, "", "", LineRange{}, fmt.Errorf("unknown mixer owner %q", request.InsertOn)
+			}
+			placed, _, _, insertedRange, insertErr := editOneMixerSetting(updated, newWalker, decl, declKind, "insert", strings.Join(chain, " -> "))
+			if insertErr != nil {
+				return nil, "", "", LineRange{}, insertErr
+			}
+			updated = placed
+			changed.Start = min(changed.Start, insertedRange.Start)
+			changed.End = max(changed.End, insertedRange.End)
+			if err := validateUpdatedFX(updated); err != nil {
+				return nil, "", "", LineRange{}, err
+			}
+			return updated, "absent", kind, changed, nil
+		}
+		if err := validateUpdatedFX(updated); err != nil {
+			return nil, "", "", LineRange{}, err
 		}
 		if route == "master" && !score.HasMaster {
 			// A new master declaration is written whole, in the layout cicada
@@ -166,23 +194,7 @@ func mixerSourceWithParser(source []byte, path string, raw json.RawMessage, pars
 		return nil, "", "", LineRange{}, fmt.Errorf("mixer path %q must name an owner and field", path)
 	}
 	owner, field := parts[0], strings.Join(parts[1:], ".")
-	var decl *gts.Node
-	declKind := ""
-	for i := 0; i < root.NamedChildCount(); i++ {
-		node := root.NamedChild(i)
-		kind := walker.Type(node)
-		name := ""
-		switch kind {
-		case "track_decl", "bus_decl", "fx_decl":
-			name = walker.Text(walker.Field(node, "name"))
-		case "master_decl":
-			name = "master"
-		}
-		if name == owner {
-			decl, declKind = node, kind
-			break
-		}
-	}
+	decl, declKind := findMixerDecl(root, walker, owner)
 	if decl == nil && (owner == "master" || owner == "music" || owner == "sfx") {
 		want := "master_decl"
 		if owner != "master" {
@@ -425,6 +437,24 @@ func setMixerSwitch(source []byte, walker *walk.Walker, decl *gts.Node, declKind
 		literal = "on"
 	}
 	return editOneMixerSetting(source, walker, decl, declKind, field, literal)
+}
+
+func findMixerDecl(root *gts.Node, walker *walk.Walker, owner string) (*gts.Node, string) {
+	for i := 0; i < root.NamedChildCount(); i++ {
+		node := root.NamedChild(i)
+		kind := walker.Type(node)
+		name := ""
+		switch kind {
+		case "track_decl", "bus_decl", "fx_decl":
+			name = walker.Text(walker.Field(node, "name"))
+		case "master_decl":
+			name = "master"
+		}
+		if name == owner {
+			return node, kind
+		}
+	}
+	return nil, ""
 }
 
 func editOneMixerSetting(source []byte, walker *walk.Walker, decl *gts.Node, declKind, field, literal string) ([]byte, string, string, LineRange, error) {
@@ -1069,9 +1099,16 @@ func mixerFXDescriptor(kind, field string) (paramdefs.Descriptor, bool) {
 }
 
 func descriptorOrder(kind, field string) int {
+	bandOffset := 0
+	if kind == "eq" {
+		if band, base, ok := eqBandField(field); ok {
+			bandOffset = band * len(paramdefs.Registry)
+			field = base
+		}
+	}
 	for i, descriptor := range paramdefs.Registry {
 		if descriptor.Scope == "global" && strings.HasPrefix(descriptor.ID, "fx."+kind+".") && descriptor.Source == field {
-			return i
+			return bandOffset + i
 		}
 	}
 	return int(^uint(0) >> 1)
@@ -1292,8 +1329,9 @@ func spacedMixerValue(value string) string {
 // kind may go follows the language: ampcab and chorus are track inserts;
 // drive, eq, deesser, transient and width are track or master inserts; comp a
 // track, bus music or master insert; limiter and convolution master inserts;
-// delay, tape and reverb send returns (one delay or tape, one reverb), which
-// a track reaches with setparam param:<track>.send.<name>. Bus sfx takes no
+// delay, tape and reverb are send returns (one delay or tape, multiple reverbs)
+// or track inserts when given inserton; without inserton, a track reaches a
+// return with setparam param:<track>.send.<name>. Bus sfx takes no
 // inserts. Comp, transient, width, limiter and convolution work only in an
 // insert chain: give inserton, or set the chain with a later setparam
 // param:<owner>.insert in the same envelope; if no intent of the envelope

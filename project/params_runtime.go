@@ -118,6 +118,9 @@ func ParamAddresses(p *Project) []ParamAddress {
 			continue
 		}
 		kind := semanticEffectKind(effect)
+		if (kind == "delay" || kind == "tape" || kind == "reverb") && trackHasInsert(p, effect.ID) {
+			continue
+		}
 		if kind == "drive" {
 			if _, chainLen, ok := uniqueSerialTrackInsert(p, effect.ID, kind); ok && chainLen > 1 {
 				continue

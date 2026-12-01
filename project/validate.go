@@ -136,8 +136,12 @@ func ValidateProject(p *Project) error {
 			return fmt.Errorf("duplicate or incomplete effect %s", effect.ID)
 		}
 		effects[effect.ID] = effect
-		if !MasterHasInsert(p, effect.ID) {
+		inserted := isInlineInsert(p, effect.ID)
+		if !MasterHasInsert(p, effect.ID) && !(inserted && (kind == "delay" || kind == "tape" || kind == "reverb")) {
 			kindCounts[kind]++
+		}
+		if inserted && (kind == "delay" || kind == "tape" || kind == "reverb") && !p.formatAtLeast2() {
+			return fmt.Errorf("CICADA-VERSION: inline %s insert needs edition 2", kind)
 		}
 		if kind == "limiter" || kind == "convolution" {
 			if !MasterHasInsert(p, effect.ID) {
@@ -162,7 +166,7 @@ func ValidateProject(p *Project) error {
 				return fmt.Errorf("effect %s: %w", effect.ID, err)
 			}
 		} else if kind == "tape" {
-			if MasterHasInsert(p, effect.ID) || trackHasInsert(p, effect.ID) || groupBusHasInsert(p, effect.ID) {
+			if MasterHasInsert(p, effect.ID) {
 				return fmt.Errorf("CICADA-UNSUPPORTED: tape is supported only as the delay return")
 			}
 			params, err := TapeParamsFromValues(effect.Params)
@@ -220,7 +224,7 @@ func ValidateProject(p *Project) error {
 	first := firstReverbName(p)
 	for _, effect := range p.Effects {
 		kind := semanticEffectKind(effect)
-		if (kind != "delay" && kind != "tape" && kind != "reverb") || MasterHasInsert(p, effect.ID) {
+		if (kind != "delay" && kind != "tape" && kind != "reverb") || MasterHasInsert(p, effect.ID) || isInlineInsert(p, effect.ID) {
 			continue
 		}
 		if message := paramdefs.ReturnNameCollision(effect.ID, kind, effect.ID == first); message != "" {
@@ -465,10 +469,10 @@ func ValidateProject(p *Project) error {
 				return fmt.Errorf("track %s effect %s: %w", track.ID, name, err)
 			}
 		}
-		if track.Mixer.SendA > 0 && !hasEffectKind(effects, "delay") && !hasEffectKind(effects, "tape") {
+		if track.Mixer.SendA > 0 && !hasReturnKind(p, effects, "delay", "tape") {
 			return fmt.Errorf("track %s requires a declared delay for send_a", track.ID)
 		}
-		if track.Mixer.SendB > 0 && !hasEffectKind(effects, "reverb") {
+		if track.Mixer.SendB > 0 && !hasReturnKind(p, effects, "reverb") {
 			return fmt.Errorf("track %s requires a declared reverb for send_b", track.ID)
 		}
 		if p.formatAtLeast2() {
@@ -481,6 +485,9 @@ func ValidateProject(p *Project) error {
 				kind := semanticEffectKind(effect)
 				if !isDelayReturnKind(kind) && kind != "reverb" {
 					return fmt.Errorf("CICADA-UNSUPPORTED: send to %s effect is not implemented", kind)
+				}
+				if isInlineInsert(p, send.To) {
+					return fmt.Errorf("CICADA-UNSUPPORTED: send to inserted %s effect %s is not implemented", kind, send.To)
 				}
 				// One send per return: the delay or tape is return A, and each
 				// reverb is a return of its own.
@@ -544,7 +551,7 @@ func ValidateProject(p *Project) error {
 				if bus.Mixer.Out != nil && *bus.Mixer.Out != "music" && *bus.Mixer.Out != "master" {
 					return fmt.Errorf("CICADA-UNSUPPORTED: bus %s output %s is not implemented", bus.ID, *bus.Mixer.Out)
 				}
-				if err := validateGroupBusInsertsAndSends(bus, effects); err != nil {
+				if err := validateGroupBusInsertsAndSends(p, bus, effects); err != nil {
 					return err
 				}
 				continue
@@ -895,7 +902,7 @@ func ValidateProject(p *Project) error {
 	return nil
 }
 
-func validateGroupBusInsertsAndSends(bus Bus, effects map[string]Effect) error {
+func validateGroupBusInsertsAndSends(p *Project, bus Bus, effects map[string]Effect) error {
 	inserts := mixerInsertIDs(bus.Mixer)
 	if len(inserts) > engine.MaxTrackInserts {
 		return fmt.Errorf("CICADA-LIMIT: bus %s insert chain exceeds eight stages", bus.ID)
@@ -914,10 +921,10 @@ func validateGroupBusInsertsAndSends(bus Bus, effects map[string]Effect) error {
 			return fmt.Errorf("bus %s effect %s: %w", bus.ID, name, err)
 		}
 	}
-	if bus.Mixer.SendA > 0 && !hasEffectKind(effects, "delay") && !hasEffectKind(effects, "tape") {
+	if bus.Mixer.SendA > 0 && !hasReturnKind(p, effects, "delay", "tape") {
 		return fmt.Errorf("bus %s requires a declared delay for send_a", bus.ID)
 	}
-	if bus.Mixer.SendB > 0 && !hasEffectKind(effects, "reverb") {
+	if bus.Mixer.SendB > 0 && !hasReturnKind(p, effects, "reverb") {
 		return fmt.Errorf("bus %s requires a declared reverb for send_b", bus.ID)
 	}
 	seenSends := map[string]bool{}
@@ -929,6 +936,9 @@ func validateGroupBusInsertsAndSends(bus Bus, effects map[string]Effect) error {
 		kind := semanticEffectKind(effect)
 		if !isDelayReturnKind(kind) && kind != "reverb" {
 			return fmt.Errorf("CICADA-UNSUPPORTED: send to %s effect is not implemented", kind)
+		}
+		if isInlineInsert(p, send.To) {
+			return fmt.Errorf("CICADA-UNSUPPORTED: send to inserted %s effect %s is not implemented", kind, send.To)
 		}
 		if seenSends[send.To] {
 			return fmt.Errorf("CICADA-DUPLICATE: bus %s duplicates send to %s", bus.ID, send.To)
@@ -1081,6 +1091,21 @@ func hasEffectKind(effects map[string]Effect, kind string) bool {
 	for _, effect := range effects {
 		if semanticEffectKind(effect) == kind {
 			return true
+		}
+	}
+	return false
+}
+
+func hasReturnKind(p *Project, effects map[string]Effect, kinds ...string) bool {
+	for _, effect := range effects {
+		if MasterHasInsert(p, effect.ID) || isInlineInsert(p, effect.ID) {
+			continue
+		}
+		got := semanticEffectKind(effect)
+		for _, want := range kinds {
+			if got == want {
+				return true
+			}
 		}
 	}
 	return false

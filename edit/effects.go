@@ -52,6 +52,7 @@ var (
 		"drive": {"track", "master"}, "eq": {"track", "master"}, "comp": {"track", "music", "master"},
 		"deesser": {"track", "master"}, "ampcab": {"track"}, "chorus": {"track"},
 		"transient": {"track", "master"}, "width": {"track", "master"}, "limiter": {"master"}, "convolution": {"master"},
+		"delay": {"track"}, "tape": {"track"}, "reverb": {"track"},
 	}
 	effectIsReturn = map[string]bool{"delay": true, "reverb": true, "tape": true}
 	// These kinds work only in an insert chain; validation refuses one that
@@ -110,11 +111,14 @@ func paramValue(params []notation.Param, name string) string {
 // checkNewEffect refuses an effect the language would not accept where the
 // request puts it, naming the real reason.
 func checkNewEffect(score *notation.Score, name, kind, target string) (route string, chain []string, err error) {
-	if effectIsReturn[kind] {
+	if effectIsReturn[kind] && target == "" {
 		// A score has one delay or tape return (slot A). Reverbs take slot B
 		// and slots C to H; the score's own check refuses an eighth reverb or a
-		// second one in edition 1.
+		// second one in edition 1. Inline inserts do not take a return slot.
 		for _, effect := range score.Effects {
+			if effectInsertRoute(score, effect.Name) != "" {
+				continue
+			}
 			if kind != "reverb" && (effect.Kind == "delay" || effect.Kind == "tape") {
 				return "", nil, refuse("effect_single_instance", "effectkind", "the score already has the %s return %s; a score has one delay or tape return", effect.Kind, effect.Name)
 			}
@@ -122,13 +126,10 @@ func checkNewEffect(score *notation.Score, name, kind, target string) (route str
 		// A new reverb is the first one only if the score has no reverb return.
 		first := kind == "reverb"
 		for _, effect := range score.Effects {
-			first = first && !(effect.Kind == "reverb" && !onMaster(score, effect.Name))
+			first = first && !(effect.Kind == "reverb" && !onMaster(score, effect.Name) && effectInsertRoute(score, effect.Name) == "")
 		}
 		if message := paramdefs.ReturnNameCollision(name, kind, first); message != "" {
 			return "", nil, refuse("invalid_name", "name", "%s", message)
-		}
-		if target != "" {
-			return "", nil, refuse("effect_is_return", "inserton", "a %s is a send return, not an insert: add it without inserton, then send a track to it with setparam param:<track>.send.%s", kind, name)
 		}
 		return "", nil, nil
 	}
@@ -638,9 +639,30 @@ func effectSettingLiteral(kind, field string, raw json.RawMessage, master bool) 
 	return CanonicalMixerLiteral(descriptor, raw)
 }
 
+func eqBandField(field string) (band int, base string, ok bool) {
+	switch field {
+	case "type", "frequency", "q", "gain":
+		return 0, field, true
+	}
+	for i, prefix := range []string{"band2_", "band3_", "band4_"} {
+		if base, has := strings.CutPrefix(field, prefix); has {
+			switch base {
+			case "type", "frequency", "q", "gain":
+				return i + 1, base, true
+			}
+		}
+	}
+	return 0, "", false
+}
+
 // effectDescriptor finds the descriptor of an effect setting: the registry
 // row, the host-only rows of the master stages, or the master EQ's limits.
 func effectDescriptor(kind, field string, master bool) (paramdefs.Descriptor, bool) {
+	if kind == "eq" {
+		if _, base, ok := eqBandField(field); ok {
+			field = base
+		}
+	}
 	if master {
 		if descriptor, ok := paramdefs.DeviceParam(kind, field, true); ok {
 			return descriptor, true

@@ -264,3 +264,34 @@ master { insert = warm -> deess -> ceiling }
 		}
 	}
 }
+
+func TestMaster4BandEQCompilesAndBoundsExtraBands(t *testing.T) {
+	source := masterMusic + `
+fx strip eq {
+  type = highpass frequency = 35Hz q = 0.7
+  band2_type = peak band2_frequency = 220Hz band2_q = 1.4 band2_gain = -3dB
+  band3_type = peak band3_frequency = 3.5kHz band3_q = 1.2 band3_gain = 2.5dB
+  band4_type = high_shelf band4_frequency = 20.5kHz band4_q = 0.7 band4_gain = 1.5dB
+}
+master { insert = strip }
+`
+	p := masterProject(t, source)
+	cfg, err := CompileEngine(p, 48000, 128)
+	if err != nil {
+		t.Fatalf("CompileEngine 4-band master EQ: %v", err)
+	}
+	if cfg.MasterProcessor == nil {
+		t.Fatal("missing MasterProcessor")
+	}
+	for _, bad := range []string{
+		"fx strip eq { band2_frequency = 25kHz } master { insert = strip }",
+		"fx strip eq { band3_gain = 30dB } master { insert = strip }",
+		"fx strip eq { band4_q = 0.05 } master { insert = strip }",
+		"fx strip eq { band5_gain = 1dB } master { insert = strip }",
+	} {
+		score, _ := notation.Parse([]byte(masterMusic + bad))
+		if p, ds := FromScore(score); p != nil {
+			t.Fatalf("accepted invalid master EQ %s (%+v)", bad, ds)
+		}
+	}
+}

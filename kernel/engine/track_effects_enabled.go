@@ -22,6 +22,7 @@ type trackEffectStage struct {
 	chorus         *chorus.Processor
 	transient      *pro.Transient
 	width          *pro.Width
+	trackEffectStageExtra
 }
 
 const ampControlsEnabled = true
@@ -33,6 +34,10 @@ type trackEffectChain struct {
 }
 
 func newTrackEffectChain(rate int, specs []TrackEffectConfig) (*trackEffectChain, error) {
+	return newTrackEffectChainAtTempo(rate, 120_000, specs)
+}
+
+func newTrackEffectChainAtTempo(rate int, bpmMilli int64, specs []TrackEffectConfig) (*trackEffectChain, error) {
 	if len(specs) == 0 {
 		return nil, nil
 	}
@@ -54,9 +59,10 @@ func newTrackEffectChain(rate int, specs []TrackEffectConfig) (*trackEffectChain
 			}
 			c.latency += fx.DriveLatencyFrames
 		case TrackEffectEQ:
-			s.eq, err = pro.NewEQ(rate, [4]pro.Band{*p.EQ})
+			s.eq, err = pro.NewEQ(rate, p.eqBands())
 			if err == nil {
 				s.eqBand = *p.EQ
+				err = s.initExtraStage(p, rate, bpmMilli)
 			}
 		case TrackEffectComp:
 			s.comp, err = fx.NewCompressor(rate)
@@ -80,6 +86,8 @@ func newTrackEffectChain(rate int, specs []TrackEffectConfig) (*trackEffectChain
 			}
 		case TrackEffectWidth:
 			s.width, err = pro.NewWidth(rate, *p.Width)
+		case TrackEffectDelay, TrackEffectTape, TrackEffectReverb:
+			err = s.initExtraStage(p, rate, bpmMilli)
 		}
 		if err != nil {
 			return nil, err
@@ -128,6 +136,12 @@ func (c *trackEffectChain) processChain(l, r float32, tap func(track int) (float
 			l, r = s.transient.Process(l, r)
 		case s.width != nil:
 			l, r = s.width.Process(l, r)
+		default:
+			var fault, handled bool
+			l, r, fault, handled = s.processExtraStage(l, r)
+			if handled {
+				c.fault = fault
+			}
 		}
 		if c.fault || math.IsNaN(float64(l)) || math.IsNaN(float64(r)) || math.IsInf(float64(l), 0) || math.IsInf(float64(r), 0) {
 			c.fault = true
@@ -164,7 +178,20 @@ func (c *trackEffectChain) Reset() {
 		if s.width != nil {
 			s.width.Reset()
 		}
+		s.resetExtraStage()
 	}
+}
+
+func (c *trackEffectChain) setTempo(bpmMilli int64) error {
+	if c == nil {
+		return nil
+	}
+	for i := 0; i < c.count; i++ {
+		if err := c.stages[i].setTempoExtraStage(bpmMilli); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *trackEffectChain) chorusStage() *chorus.Processor {

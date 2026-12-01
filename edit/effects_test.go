@@ -42,7 +42,7 @@ func TestAddEffectRefusesWithReasons(t *testing.T) {
 		{"chorus on master", effectScore, &AddEffect{Name: "wide", EffectKind: "chorus", InsertOn: "master"}, "effect_route", "inserton", "a chorus can be inserted on a track, not on master"},
 		{"drive on music", effectScore, &AddEffect{Name: "grit", EffectKind: "drive", InsertOn: "music"}, "effect_route", "inserton", "a drive can be inserted on a track or master, not on bus music"},
 		{"limiter on a track", effectScore, &AddEffect{Name: "ceiling", EffectKind: "limiter", InsertOn: "bass"}, "effect_route", "inserton", "a limiter can be inserted on master, not on track bass"},
-		{"delay as insert", effectScore, &AddEffect{Name: "echo", EffectKind: "delay", InsertOn: "bass"}, "effect_is_return", "inserton", "a delay is a send return, not an insert"},
+		{"delay on master", effectScore, &AddEffect{Name: "echo", EffectKind: "delay", InsertOn: "master"}, "effect_route", "inserton", "a delay can be inserted on a track, not on master"},
 		{"tape beside a delay", withDelay, &AddEffect{Name: "warble", EffectKind: "tape"}, "effect_single_instance", "effectkind", "the score already has the delay return echo"},
 		{"unknown target", effectScore, &AddEffect{Name: "grit", EffectKind: "drive", InsertOn: "nosuch"}, "unknown_insert_target", "inserton", `inserton "nosuch" is not a track, music or master`},
 		{"music taken", withGlue, &AddEffect{Name: "squash", EffectKind: "comp", InsertOn: "music"}, "music_insert_taken", "inserton", "bus music already has the insert glue"},
@@ -358,4 +358,47 @@ func TestAddEffectRefusesReturnNamesThatAreSendPaths(t *testing.T) {
 	// rename takes tracks, patterns and scenes, so it cannot give an effect
 	// a send path's name.
 	structureRefusal(t, withHall, &Rename{Entity: "effect:hall", Name: "reverb"}, "unknown_entity", "entity", "rename takes a track, a pattern or a scene")
+}
+
+func TestAddEffectInlineTimeFXAnd4BandEQ(t *testing.T) {
+	// Multiple inline delays, tapes, and reverbs can be inserted onto tracks,
+	// even alongside an existing delay return.
+	withDelay := effectScore + "fx echo delay {}\n"
+	s, err := applyEffectIntent(t, withDelay, &AddEffect{Name: "slap", EffectKind: "delay", InsertOn: "bass"})
+	if err != nil {
+		t.Fatalf("inline delay beside return delay: %v", err)
+	}
+	s, err = applyEffectIntent(t, s, &AddEffect{Name: "dub", EffectKind: "tape", InsertOn: "keys"})
+	if err != nil {
+		t.Fatalf("inline tape on keys: %v", err)
+	}
+	s, err = applyEffectIntent(t, s, &AddEffect{Name: "plate", EffectKind: "reverb", InsertOn: "bass"})
+	if err != nil {
+		t.Fatalf("inline reverb on bass: %v", err)
+	}
+	// An inline tape on a track must not block adding a delay send return when none exists.
+	noReturn, err := applyEffectIntent(t, effectScore, &AddEffect{Name: "dub", EffectKind: "tape", InsertOn: "keys"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyEffectIntent(t, noReturn, &AddEffect{Name: "echo", EffectKind: "delay"}); err != nil {
+		t.Fatalf("delay return beside inline tape: %v", err)
+	}
+	// 4-band EQ settings via AddEffect.
+	eqSrc, err := applyEffectIntent(t, effectScore, &AddEffect{
+		Name:       "strip",
+		EffectKind: "eq",
+		InsertOn:   "bass",
+		Settings: map[string]json.RawMessage{
+			"frequency":       json.RawMessage(`"100Hz"`),
+			"band2_frequency": json.RawMessage(`"2kHz"`),
+			"band2_gain":      json.RawMessage(`"3dB"`),
+		},
+	})
+	if err != nil {
+		t.Fatalf("4-band EQ AddEffect: %v", err)
+	}
+	if !strings.Contains(eqSrc, "band2_frequency = 2000Hz") || !strings.Contains(eqSrc, "band2_gain = 3dB") {
+		t.Fatalf("missing band2 settings:\n%s", eqSrc)
+	}
 }

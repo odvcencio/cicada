@@ -21,6 +21,9 @@ func writeTrackEffects(w *writer, rate int, specs []engine.TrackEffectConfig) er
 		if err := p.Validate(rate); err != nil {
 			return err
 		}
+		if err := validatePortableTrackEffect(p); err != nil {
+			return err
+		}
 		w.byte(byte(p.Kind))
 		switch p.Kind {
 		case engine.TrackEffectDrive:

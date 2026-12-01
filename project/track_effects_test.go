@@ -3,6 +3,7 @@ package project
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"m31labs.dev/cicada/host/kernelimage"
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/engine"
@@ -163,4 +164,82 @@ func hasTestErrors(ds []notation.Diagnostic) bool {
 		}
 	}
 	return false
+}
+
+func TestTrack4BandEQAndInlineTimeFXCompileAndRoute(t *testing.T) {
+	source := `cicada 2
+tempo 128
+fx strip eq {
+  type = highpass frequency = 80Hz q = 0.7
+  band2_frequency = 400Hz band2_q = 2 band2_gain = -3dB
+  band3_type = peak band3_frequency = 3kHz band3_gain = 2dB
+  band4_type = high_shelf band4_frequency = 10kHz band4_gain = 1.5dB
+}
+fx slap delay { time = 1/16 feedback = 0.25 }
+fx dub tape { time = 1/8 saturation = 0.3 }
+fx hall reverb { decay = 1.2s }
+fx room reverb { decay = 2.4s }
+bus kit { insert = dub -> hall }
+track lead acid { insert = strip -> slap out = kit }
+track pad acid { send room = -6dB }
+pattern p acid steps=4 { c3 . . . }
+scene main { lead=p pad=p }
+song { main }
+`
+	score, ds := notation.Parse([]byte(source))
+	if hasTestErrors(ds) {
+		t.Fatalf("Parse diagnostics: %+v", ds)
+	}
+	if got := ReverbReturns(score); fmt.Sprint(got) != "[room]" {
+		t.Fatalf("ReverbReturns = %v, want [room]", got)
+	}
+	p := masterProject(t, source)
+	if FirstReverbName(p) != "room" {
+		t.Fatalf("FirstReverbName = %q, want room", FirstReverbName(p))
+	}
+	cfg, err := CompileEngine(p, 48000, 128)
+	if err != nil {
+		t.Fatalf("CompileEngine: %v", err)
+	}
+	if cfg.DelayA != nil || cfg.TapeA != nil {
+		t.Fatalf("inline delay/tape must not allocate slot A: delayA=%v tapeA=%v", cfg.DelayA, cfg.TapeA)
+	}
+	if cfg.ReverbB == nil || (cfg.Routing != nil && len(cfg.Routing.Returns) != 0) {
+		t.Fatalf("expected only send reverb room in slot B: reverbB=%v returns=%v", cfg.ReverbB, cfg.Routing)
+	}
+	if len(cfg.Track[0].InsertChain) != 2 {
+		t.Fatalf("expected 2 stages on lead, got %d", len(cfg.Track[0].InsertChain))
+	}
+	eqStage := cfg.Track[0].InsertChain[0]
+	if eqStage.Kind != engine.TrackEffectEQ || !eqStage.EQBands[0].Enabled || !eqStage.EQBands[1].Enabled || !eqStage.EQBands[2].Enabled {
+		t.Fatalf("expected 4 active EQ bands, got %+v", eqStage)
+	}
+	if eqStage.EQBands[1].Type != 0 || eqStage.EQBands[1].Q != 1 {
+		t.Fatalf("unexpected default band3 init: %+v", eqStage.EQBands[1])
+	}
+	delayStage := cfg.Track[0].InsertChain[1]
+	if delayStage.Kind != engine.TrackEffectDelay || delayStage.Delay == nil || delayStage.Delay.Mix != 0.25 {
+		t.Fatalf("expected inline delay default mix=0.25, got %+v", delayStage)
+	}
+	if len(cfg.GroupBuses) != 1 || len(cfg.GroupBuses[0].InsertChain) != 2 {
+		t.Fatalf("expected group bus chain, got %+v", cfg.GroupBuses)
+	}
+	if cfg.GroupBuses[0].InsertChain[1].Kind != engine.TrackEffectReverb || cfg.GroupBuses[0].InsertChain[1].Reverb.Mix != 0.25 {
+		t.Fatalf("expected inline reverb default mix=0.25, got %+v", cfg.GroupBuses[0].InsertChain[1])
+	}
+
+	// Track EQ band 2..4 must still respect track upper frequency bound (19845Hz)
+	// and inserted FX cannot be send targets.
+	for _, bad := range []string{
+		"cicada 2\ntempo 120\nfx strip eq { band2_frequency = 20500Hz }\ntrack lead acid { insert = strip }\npattern p acid steps=1 { c3 }\nscene main { lead=p }\nsong { main }\n",
+		"cicada 2\ntempo 120\nfx slap delay {}\ntrack lead acid { insert = slap }\ntrack pad acid { send slap = -6dB }\npattern p acid steps=1 { c3 }\nscene main { lead=p pad=p }\nsong { main }\n",
+	} {
+		s, ds := notation.Parse([]byte(bad))
+		if hasTestErrors(ds) {
+			continue
+		}
+		if proj, pds := FromScore(s); proj != nil && !hasTestErrors(pds) && ValidateProject(proj) == nil {
+			t.Fatalf("accepted invalid score:\n%s", bad)
+		}
+	}
 }

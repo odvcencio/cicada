@@ -1,0 +1,21 @@
+//go:build tinygo
+
+package engine
+
+import "m31labs.dev/cicada/kernel/fx/pro"
+
+const inlineTimeFXEnabled = false
+
+type trackEffectExtra struct{}
+
+func (p TrackEffectConfig) extraParamCount() int { return 0 }
+
+func (p TrackEffectConfig) validateExtra(rate int) error { return nil }
+
+func (p TrackEffectConfig) eqBands() [4]pro.Band {
+	return [4]pro.Band{*p.EQ}
+}
+
+func (e *Engine) validateChainTempo(slowest int64) error { return nil }
+
+func (e *Engine) setChainTempo(bpmMilli int64) error { return nil }

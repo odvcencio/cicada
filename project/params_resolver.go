@@ -134,8 +134,14 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 		if name, ok := strings.CutPrefix(setting, "send."); ok && name != "delay" && name != "reverb" {
 			first := firstReverbName(p)
 			for _, effect := range p.Effects {
-				if effect.ID == name && semanticEffectKind(effect) == "reverb" && first != "" && name != first && !MasterHasInsert(p, name) {
-					return fail("CICADA-UNSUPPORTED", paramdefs.LaterReverbSendMessage(path, name, first))
+				if effect.ID == name {
+					kind := semanticEffectKind(effect)
+					if (kind == "delay" || kind == "tape" || kind == "reverb") && isInlineInsert(p, name) {
+						return fail("CICADA-UNSUPPORTED", "send to inserted "+kind+" effect "+name+" is not implemented")
+					}
+					if kind == "reverb" && first != "" && name != first && !MasterHasInsert(p, name) {
+						return fail("CICADA-UNSUPPORTED", paramdefs.LaterReverbSendMessage(path, name, first))
+					}
 				}
 			}
 		}
@@ -449,7 +455,7 @@ func FirstReverbName(p *Project) string { return firstReverbName(p) }
 
 func firstReverbName(p *Project) string {
 	for _, effect := range p.Effects {
-		if semanticEffectKind(effect) == "reverb" && !MasterHasInsert(p, effect.ID) {
+		if semanticEffectKind(effect) == "reverb" && !MasterHasInsert(p, effect.ID) && !isInlineInsert(p, effect.ID) {
 			return effect.ID
 		}
 	}
