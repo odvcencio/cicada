@@ -575,3 +575,20 @@ func TestAudioSymbols(t *testing.T) {
 		}
 	}
 }
+
+func TestDrumBarlineHighlights(t *testing.T) {
+	src := []byte("pattern beat drums { bd: x... | x... }\n")
+	spans, err := Highlight(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, span := range spans {
+		if string(src[span.Start:span.End]) == "|" && span.Capture == "punctuation.delimiter.bar" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("drum barline missing punctuation.delimiter.bar capture: %+v", spans)
+	}
+}

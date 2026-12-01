@@ -23,7 +23,9 @@ func TestDelayDiagnostics(t *testing.T) {
 		{"delay(noise(), 1 / 1Hz)", "CICADA-PARAM"},
 		{"comb(noise(), 10ms, 1, 0.5)", "CICADA-PARAM"},
 		{"comb(noise(), 10ms, 0.99, -0.1)", "CICADA-PARAM"},
-		{"delay(delay(delay(noise(), 1ms), 2ms), 3ms)", "CICADA-LIMIT"},
+		{"delay(delay(delay(noise(), 1ms), 2ms), 3ms)", ""},
+		{"delay(delay(delay(delay(noise(), 1ms), 2ms), 3ms), 4ms)", ""},
+		{"delay(delay(delay(delay(delay(noise(), 1ms), 2ms), 3ms), 4ms), 5ms)", "CICADA-LIMIT"},
 	} {
 		t.Run(tc.expression, func(t *testing.T) {
 			score, ds := notation.Parse([]byte(fmt.Sprintf("instrument sound { voice mono { out = %s } } track t sound {} pattern p notes { a3 } scene s { t=p } song { s }", tc.expression)))

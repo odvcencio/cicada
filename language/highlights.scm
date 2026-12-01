@@ -233,6 +233,7 @@
 ((drum_lane name: (identifier) @tag)
   (#not-any-of? @tag "bd" "sd" "ch" "oh" "cp" "rs" "lt" "mt" "ht" "cb" "cy"))
 
+(drum_lane "|" @punctuation.delimiter.bar)
 (drum_hit "." @punctuation.special.rest)
 (hit) @constant.hit
 (accent_hit) @constant.hit.accent

@@ -182,7 +182,7 @@ func Cicada() *grammargen.Grammar {
 	// The identifier form keeps legacy whitespace and comments before the colon.
 	g.Define("drum_lane", seq(
 		choice(field("name", sym("drum_lane_label")), seq(field("name", sym("identifier")), str(":"))),
-		repeat(sym("drum_hit")), optional(str(";")),
+		repeat(choice(sym("drum_hit"), str("|"))), optional(str(";")),
 	))
 	g.Define("drum_lane_label", token(prec(3, pat(`[a-z][a-z0-9_-]*:`))))
 	g.Define("drum_hit", seq(choice(str("."), sym("hit"), sym("accent_hit"), sym("velocity_hit")), optional(sym("ratchet")), optional(sym("probability"))))

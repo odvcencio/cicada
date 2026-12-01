@@ -13,7 +13,7 @@ func TestGraphDelayDiagnosticsAndHover(t *testing.T) {
 	for _, tc := range []struct{ expression, code string }{
 		{"delay(noise(), 440Hz)", "CICADA-UNIT"},
 		{"comb(noise(), 100ms, 0.99, 0.5)", "CICADA-PARAM"},
-		{"delay(delay(delay(noise(), 1ms), 2ms), 3ms)", "CICADA-LIMIT"},
+		{"delay(delay(delay(delay(delay(noise(), 1ms), 2ms), 3ms), 4ms), 5ms)", "CICADA-LIMIT"},
 	} {
 		source := fmt.Sprintf("instrument sound { voice mono { out = %s } } track t sound {} pattern p notes { a3 } scene s { t=p } song { s }", tc.expression)
 		var output bytes.Buffer
