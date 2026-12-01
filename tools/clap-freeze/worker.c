@@ -2,16 +2,19 @@
  * callback or in Studio's process. The worker owns the whole plugin lifecycle.
  */
 #include <clap/clap.h>
+#include <clap/ext/params.h>
 #include <clap/ext/render.h>
 #include <clap/ext/thread-check.h>
+#include <ctype.h>
 #include <dlfcn.h>
 #include <math.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { block_size = 512, max_outputs = 16 };
+enum { block_size = 512, max_ports = 16, max_param_overrides = 128 };
 
 struct scheduled_event {
     uint64_t frame;
@@ -26,6 +29,16 @@ struct event_block {
     struct scheduled_event *events;
     uint32_t count;
     bool clap_notes;
+    const clap_event_param_value_t *param_events;
+    uint32_t param_count;
+};
+
+struct param_override_spec {
+    const char *raw;
+    char *id_str;
+    double value;
+    clap_id resolved_id;
+    void *cookie;
 };
 
 enum thread_role { worker_other, worker_main, worker_audio };
@@ -51,10 +64,48 @@ static bool CLAP_ABI host_is_audio(const clap_host_t *host) {
     return thread_role == worker_audio;
 }
 
+static void CLAP_ABI host_params_rescan(const clap_host_t *host, clap_param_rescan_flags flags) {
+    (void)host;
+    (void)flags;
+}
+
+static void CLAP_ABI host_params_clear(const clap_host_t *host, clap_id param_id, clap_param_clear_flags flags) {
+    (void)host;
+    (void)param_id;
+    (void)flags;
+}
+
+static void CLAP_ABI host_params_request_flush(const clap_host_t *host) {
+    (void)host;
+}
+
+static void CLAP_ABI host_latency_changed(const clap_host_t *host) {
+    (void)host;
+}
+
+static void CLAP_ABI host_state_mark_dirty(const clap_host_t *host) {
+    (void)host;
+}
+
 static const void *CLAP_ABI host_extension(const clap_host_t *host, const char *id) {
     (void)host;
     static const clap_host_thread_check_t threads = {.is_main_thread = host_is_main, .is_audio_thread = host_is_audio};
-    return strcmp(id, CLAP_EXT_THREAD_CHECK) == 0 ? &threads : NULL;
+    static const clap_host_params_t params = {
+        .rescan = host_params_rescan,
+        .clear = host_params_clear,
+        .request_flush = host_params_request_flush,
+    };
+    static const clap_host_latency_t latency = {.changed = host_latency_changed};
+    static const clap_host_state_t state = {.mark_dirty = host_state_mark_dirty};
+    if (strcmp(id, CLAP_EXT_THREAD_CHECK) == 0)
+        return &threads;
+    if (strcmp(id, CLAP_EXT_PARAMS) == 0)
+        return &params;
+    if (strcmp(id, CLAP_EXT_LATENCY) == 0)
+        return &latency;
+    if (strcmp(id, CLAP_EXT_STATE) == 0)
+        return &state;
+    return NULL;
 }
 
 static void CLAP_ABI host_callback(const clap_host_t *host) {
@@ -70,14 +121,30 @@ static void CLAP_ABI host_process(const clap_host_t *host) {
 }
 
 static uint32_t CLAP_ABI event_count(const clap_input_events_t *list) {
-    return ((const struct event_block *)list->ctx)->count;
+    const struct event_block *block = list->ctx;
+    return block->param_count + block->count;
 }
 
 static const clap_event_header_t *CLAP_ABI event_at(const clap_input_events_t *list, uint32_t i) {
     const struct event_block *block = list->ctx;
-    if (i >= block->count)
+    if (i < block->param_count)
+        return &block->param_events[i].header;
+    uint32_t note_idx = i - block->param_count;
+    if (note_idx >= block->count)
         return NULL;
-    return block->clap_notes ? &block->events[i].data.note.header : &block->events[i].data.midi.header;
+    return block->clap_notes ? &block->events[note_idx].data.note.header : &block->events[note_idx].data.midi.header;
+}
+
+static uint32_t CLAP_ABI param_only_count(const clap_input_events_t *list) {
+    const struct event_block *block = list->ctx;
+    return block->param_count;
+}
+
+static const clap_event_header_t *CLAP_ABI param_only_at(const clap_input_events_t *list, uint32_t i) {
+    const struct event_block *block = list->ctx;
+    if (i >= block->param_count)
+        return NULL;
+    return &block->param_events[i].header;
 }
 
 static bool CLAP_ABI discard_event(const clap_output_events_t *list, const clap_event_header_t *event) {
@@ -127,6 +194,109 @@ static void json_string(const char *value) {
     putchar('"');
 }
 
+static void json_number(double v) {
+    if (!isfinite(v))
+        printf("0");
+    else
+        printf("%.17g", v);
+}
+
+static void print_param_flags(clap_param_info_flags flags) {
+    static const struct {
+        clap_param_info_flags bit;
+        const char *name;
+    } flag_table[] = {
+        {CLAP_PARAM_IS_STEPPED, "stepped"},
+        {CLAP_PARAM_IS_PERIODIC, "periodic"},
+        {CLAP_PARAM_IS_HIDDEN, "hidden"},
+        {CLAP_PARAM_IS_READONLY, "readonly"},
+        {CLAP_PARAM_IS_BYPASS, "bypass"},
+        {CLAP_PARAM_IS_AUTOMATABLE, "automatable"},
+        {CLAP_PARAM_IS_AUTOMATABLE_PER_NOTE_ID, "automatable_per_note_id"},
+        {CLAP_PARAM_IS_AUTOMATABLE_PER_KEY, "automatable_per_key"},
+        {CLAP_PARAM_IS_AUTOMATABLE_PER_CHANNEL, "automatable_per_channel"},
+        {CLAP_PARAM_IS_AUTOMATABLE_PER_PORT, "automatable_per_port"},
+        {CLAP_PARAM_IS_MODULATABLE, "modulatable"},
+        {CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID, "modulatable_per_note_id"},
+        {CLAP_PARAM_IS_MODULATABLE_PER_KEY, "modulatable_per_key"},
+        {CLAP_PARAM_IS_MODULATABLE_PER_CHANNEL, "modulatable_per_channel"},
+        {CLAP_PARAM_IS_MODULATABLE_PER_PORT, "modulatable_per_port"},
+        {CLAP_PARAM_REQUIRES_PROCESS, "requires_process"},
+        {CLAP_PARAM_IS_ENUM, "enum"},
+    };
+    putchar('[');
+    bool first = true;
+    for (size_t i = 0; i < sizeof(flag_table) / sizeof(flag_table[0]); ++i) {
+        if (flags & flag_table[i].bit) {
+            if (!first)
+                putchar(',');
+            first = false;
+            json_string(flag_table[i].name);
+        }
+    }
+    putchar(']');
+}
+
+static void print_plugin_parameters(const clap_plugin_t *plugin) {
+    const clap_plugin_params_t *params = plugin->get_extension(plugin, CLAP_EXT_PARAMS);
+    putchar('[');
+    if (params && params->count && params->get_info) {
+        uint32_t count = params->count(plugin);
+        if (count > 4096)
+            count = 4096;
+        bool first = true;
+        for (uint32_t i = 0; i < count; ++i) {
+            clap_param_info_t info = {0};
+            if (!params->get_info(plugin, i, &info))
+                continue;
+            double value = info.default_value;
+            if (params->get_value)
+                (void)params->get_value(plugin, info.id, &value);
+            char display[256] = {0};
+            if (params->value_to_text) {
+                if (!params->value_to_text(plugin, info.id, value, display, sizeof(display)))
+                    display[0] = '\0';
+                display[sizeof(display) - 1] = '\0';
+            }
+            if (!first)
+                putchar(',');
+            first = false;
+            printf("{\"id\":%u", (unsigned)info.id);
+            printf(",\"name\":"); json_string(info.name);
+            printf(",\"module\":"); json_string(info.module);
+            printf(",\"min\":"); json_number(info.min_value);
+            printf(",\"max\":"); json_number(info.max_value);
+            printf(",\"default\":"); json_number(info.default_value);
+            printf(",\"value\":"); json_number(value);
+            printf(",\"display\":"); json_string(display);
+            printf(",\"flags\":"); print_param_flags(info.flags);
+            printf(",\"flags_raw\":%u", (unsigned)info.flags);
+            printf(",\"is_stepped\":%s", (info.flags & CLAP_PARAM_IS_STEPPED) ? "true" : "false");
+            printf(",\"is_hidden\":%s", (info.flags & CLAP_PARAM_IS_HIDDEN) ? "true" : "false");
+            printf(",\"is_readonly\":%s", (info.flags & CLAP_PARAM_IS_READONLY) ? "true" : "false");
+            printf(",\"is_bypass\":%s", (info.flags & CLAP_PARAM_IS_BYPASS) ? "true" : "false");
+            printf(",\"is_automatable\":%s", (info.flags & CLAP_PARAM_IS_AUTOMATABLE) ? "true" : "false");
+            printf(",\"is_enum\":%s", (info.flags & CLAP_PARAM_IS_ENUM) ? "true" : "false");
+            putchar('}');
+        }
+    }
+    putchar(']');
+}
+
+static void print_descriptor_fields(const clap_plugin_descriptor_t *descriptor) {
+    printf("\"id\":"); json_string(descriptor->id);
+    printf(",\"name\":"); json_string(descriptor->name);
+    printf(",\"vendor\":"); json_string(descriptor->vendor);
+    printf(",\"version\":"); json_string(descriptor->version);
+    printf(",\"features\":[");
+    for (uint32_t j = 0; descriptor->features && j < 128 && descriptor->features[j]; ++j) {
+        if (j)
+            putchar(',');
+        json_string(descriptor->features[j]);
+    }
+    putchar(']');
+}
+
 static int list_plugins(const clap_plugin_factory_t *factory) {
     uint32_t count = factory->get_plugin_count(factory);
     if (count > 1024)
@@ -140,28 +310,504 @@ static int list_plugins(const clap_plugin_factory_t *factory) {
         if (!first)
             putchar(',');
         first = false;
-        printf("{\"id\":"); json_string(descriptor->id);
-        printf(",\"name\":"); json_string(descriptor->name);
-        printf(",\"vendor\":"); json_string(descriptor->vendor);
-        printf(",\"version\":"); json_string(descriptor->version);
-        printf(",\"features\":[");
-        for (uint32_t j = 0; descriptor->features && j < 128 && descriptor->features[j]; ++j) {
-            if (j)
-                putchar(',');
-            json_string(descriptor->features[j]);
-        }
-        printf("]}");
+        putchar('{');
+        print_descriptor_fields(descriptor);
+        putchar('}');
     }
     puts("]}");
     return 0;
 }
 
-int main(int argc, char **argv) {
-    bool inspect = argc == 3 && strcmp(argv[1], "--list") == 0;
-    if (!inspect && argc != 7)
-        return fail("worker expects plugin, ID, schedule, state or -, PCM output, and state output");
+static clap_host_t make_host(struct host_state *state) {
+    return (clap_host_t){
+        .clap_version = CLAP_VERSION_INIT,
+        .host_data = state,
+        .name = "Cicada Freeze",
+        .vendor = "Cicada",
+        .url = "https://github.com/odvcencio/cicada",
+        .version = "1",
+        .get_extension = host_extension,
+        .request_restart = host_restart,
+        .request_process = host_process,
+        .request_callback = host_callback,
+    };
+}
+
+static int inspect_params(const clap_plugin_factory_t *factory, const char *plugin_id) {
+    struct host_state host_state = {0};
+    const clap_host_t host = make_host(&host_state);
+    if (plugin_id && plugin_id[0] && strcmp(plugin_id, "-") != 0) {
+        const clap_plugin_t *plugin = factory->create_plugin(factory, &host, plugin_id);
+        if (!plugin || !plugin->init(plugin))
+            return fail("could not initialize the requested plugin ID");
+        printf("{\"plugin_id\":");
+        json_string(plugin_id);
+        printf(",\"parameters\":");
+        print_plugin_parameters(plugin);
+        puts("}");
+        plugin->destroy(plugin);
+        return 0;
+    }
+    uint32_t count = factory->get_plugin_count(factory);
+    if (count > 1024)
+        return fail("too many plugin descriptors in one file");
+    printf("{\"plugins\":[");
+    bool first = true;
+    for (uint32_t i = 0; i < count; ++i) {
+        const clap_plugin_descriptor_t *descriptor = factory->get_plugin_descriptor(factory, i);
+        if (!descriptor || !descriptor->id || !descriptor->id[0])
+            continue;
+        const clap_plugin_t *plugin = factory->create_plugin(factory, &host, descriptor->id);
+        if (!plugin || !plugin->init(plugin))
+            return fail("could not initialize a plugin descriptor for parameter inspection");
+        if (!first)
+            putchar(',');
+        first = false;
+        putchar('{');
+        print_descriptor_fields(descriptor);
+        printf(",\"parameters\":");
+        print_plugin_parameters(plugin);
+        putchar('}');
+        plugin->destroy(plugin);
+    }
+    puts("]}");
+    return 0;
+}
+
+static bool streq_ci(const char *a, const char *b) {
+    if (!a || !b)
+        return false;
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b))
+            return false;
+        ++a;
+        ++b;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static bool parse_param_override(const char *spec, struct param_override_spec *out) {
+    const char *eq = strchr(spec, '=');
+    if (!eq || eq == spec || eq[1] == '\0')
+        return false;
+    size_t len = (size_t)(eq - spec);
+    char *id_copy = malloc(len + 1);
+    if (!id_copy)
+        return false;
+    memcpy(id_copy, spec, len);
+    id_copy[len] = '\0';
+    char *endptr = NULL;
+    double value = strtod(eq + 1, &endptr);
+    if (!endptr || *endptr != '\0' || !isfinite(value)) {
+        free(id_copy);
+        return false;
+    }
+    out->raw = spec;
+    out->id_str = id_copy;
+    out->value = value;
+    out->resolved_id = CLAP_INVALID_ID;
+    out->cookie = NULL;
+    return true;
+}
+
+static void free_param_overrides(struct param_override_spec *specs, uint32_t count) {
+    for (uint32_t i = 0; i < count; ++i)
+        free(specs[i].id_str);
+}
+
+static bool resolve_and_apply_params(const clap_plugin_t *plugin, struct param_override_spec *specs,
+                                     uint32_t count, clap_event_param_value_t *events) {
+    if (count == 0)
+        return true;
+    const clap_plugin_params_t *params = plugin->get_extension(plugin, CLAP_EXT_PARAMS);
+    if (!params || !params->count || !params->get_info)
+        return false;
+    uint32_t pcount = params->count(plugin);
+    if (pcount > 4096)
+        pcount = 4096;
+    for (uint32_t i = 0; i < count; ++i) {
+        bool is_numeric = specs[i].id_str[0] != '\0';
+        for (const char *c = specs[i].id_str; *c; ++c) {
+            if (!isdigit((unsigned char)*c)) {
+                is_numeric = false;
+                break;
+            }
+        }
+        unsigned long numeric_id = is_numeric ? strtoul(specs[i].id_str, NULL, 10) : 0;
+        bool matched = false;
+        for (uint32_t p = 0; p < pcount; ++p) {
+            clap_param_info_t info = {0};
+            if (!params->get_info(plugin, p, &info))
+                continue;
+            bool match = is_numeric ? ((unsigned long)info.id == numeric_id) : streq_ci(specs[i].id_str, info.name);
+            if (!match)
+                continue;
+            if (specs[i].value < info.min_value || specs[i].value > info.max_value)
+                return false;
+            specs[i].resolved_id = info.id;
+            specs[i].cookie = info.cookie;
+            matched = true;
+            break;
+        }
+        if (!matched)
+            return false;
+        events[i] = (clap_event_param_value_t){
+            .header = {
+                .size = sizeof(clap_event_param_value_t),
+                .time = 0,
+                .space_id = CLAP_CORE_EVENT_SPACE_ID,
+                .type = CLAP_EVENT_PARAM_VALUE,
+                .flags = 0,
+            },
+            .param_id = specs[i].resolved_id,
+            .cookie = specs[i].cookie,
+            .note_id = -1,
+            .port_index = -1,
+            .channel = -1,
+            .key = -1,
+            .value = specs[i].value,
+        };
+    }
+    if (params->flush) {
+        struct event_block flush_block = {.param_events = events, .param_count = count};
+        clap_input_events_t in = {.ctx = &flush_block, .size = param_only_count, .get = param_only_at};
+        clap_output_events_t out = {.try_push = discard_event};
+        params->flush(plugin, &in, &out);
+    }
+    return true;
+}
+
+static int run_effect(const clap_plugin_factory_t *factory, int argc, char **argv) {
+    const char *plugin_id = NULL;
+    const char *in_path = NULL;
+    const char *out_path = NULL;
+    const char *state_in = NULL;
+    const char *state_out = NULL;
+    uint32_t rate = 48000;
+    uint64_t tail_frames = 0;
+    struct param_override_spec overrides[max_param_overrides] = {0};
+    uint32_t override_count = 0;
+
+    for (int i = 0; i < argc; ++i) {
+        if (strcmp(argv[i], "-plugin") == 0 || strcmp(argv[i], "--plugin") == 0) {
+            if (++i >= argc) { free_param_overrides(overrides, override_count); return fail("-plugin requires a value"); }
+        } else if (strcmp(argv[i], "-id") == 0 || strcmp(argv[i], "--id") == 0) {
+            if (++i >= argc) { free_param_overrides(overrides, override_count); return fail("-id requires a value"); }
+            plugin_id = argv[i];
+        } else if (strcmp(argv[i], "-in") == 0 || strcmp(argv[i], "--in") == 0) {
+            if (++i >= argc) { free_param_overrides(overrides, override_count); return fail("-in requires a value"); }
+            in_path = argv[i];
+        } else if (strcmp(argv[i], "-out") == 0 || strcmp(argv[i], "--out") == 0) {
+            if (++i >= argc) { free_param_overrides(overrides, override_count); return fail("-out requires a value"); }
+            out_path = argv[i];
+        } else if (strcmp(argv[i], "-state") == 0 || strcmp(argv[i], "--state") == 0) {
+            if (++i >= argc) { free_param_overrides(overrides, override_count); return fail("-state requires a value"); }
+            state_in = argv[i];
+        } else if (strcmp(argv[i], "-state-out") == 0 || strcmp(argv[i], "--state-out") == 0) {
+            if (++i >= argc) { free_param_overrides(overrides, override_count); return fail("-state-out requires a value"); }
+            state_out = argv[i];
+        } else if (strcmp(argv[i], "-rate") == 0 || strcmp(argv[i], "--rate") == 0) {
+            if (++i >= argc) { free_param_overrides(overrides, override_count); return fail("-rate requires a value"); }
+            unsigned long r = strtoul(argv[i], NULL, 10);
+            if (r < 8000 || r > 192000) { free_param_overrides(overrides, override_count); return fail("invalid sample rate"); }
+            rate = (uint32_t)r;
+        } else if (strcmp(argv[i], "-tail-frames") == 0 || strcmp(argv[i], "--tail-frames") == 0) {
+            if (++i >= argc) { free_param_overrides(overrides, override_count); return fail("-tail-frames requires a value"); }
+            tail_frames = strtoull(argv[i], NULL, 10);
+        } else if (strcmp(argv[i], "-param") == 0 || strcmp(argv[i], "--param") == 0) {
+            if (++i >= argc) { free_param_overrides(overrides, override_count); return fail("-param requires id=value"); }
+            if (override_count >= max_param_overrides) { free_param_overrides(overrides, override_count); return fail("too many -param overrides"); }
+            if (!parse_param_override(argv[i], &overrides[override_count])) {
+                free_param_overrides(overrides, override_count);
+                return fail("invalid -param id=value specification");
+            }
+            ++override_count;
+        } else {
+            free_param_overrides(overrides, override_count);
+            return fail("unknown argument in -effect mode");
+        }
+    }
+
+    if (!plugin_id || !plugin_id[0] || !in_path || !out_path) {
+        free_param_overrides(overrides, override_count);
+        return fail("-effect requires -plugin, -id, -in, and -out");
+    }
+    if (tail_frames > (uint64_t)rate * 30) {
+        free_param_overrides(overrides, override_count);
+        return fail("effect tail exceeds thirty seconds");
+    }
+
+    FILE *in_file = fopen(in_path, "rb");
+    if (!in_file) {
+        free_param_overrides(overrides, override_count);
+        return fail("cannot open effect audio input");
+    }
+    if (fseek(in_file, 0, SEEK_END) != 0) {
+        fclose(in_file);
+        free_param_overrides(overrides, override_count);
+        return fail("cannot measure effect audio input");
+    }
+    long in_bytes_long = ftell(in_file);
+    if (in_bytes_long <= 0 || (in_bytes_long % 8) != 0 || fseek(in_file, 0, SEEK_SET) != 0) {
+        fclose(in_file);
+        free_param_overrides(overrides, override_count);
+        return fail("invalid stereo float32 audio input size");
+    }
+    uint64_t input_frames = (uint64_t)in_bytes_long / 8;
+    if (input_frames == 0 || input_frames > (uint64_t)rate * 300 || input_frames + tail_frames > (uint64_t)rate * 330) {
+        fclose(in_file);
+        free_param_overrides(overrides, override_count);
+        return fail("effect audio input exceeds five minute limit");
+    }
+
+    struct host_state host_state = {0};
+    const clap_host_t host = make_host(&host_state);
+    const clap_plugin_t *plugin = factory->create_plugin(factory, &host, plugin_id);
+    if (!plugin || !plugin->init(plugin)) {
+        fclose(in_file);
+        free_param_overrides(overrides, override_count);
+        return fail("could not initialize the requested plugin ID");
+    }
+
+    const clap_plugin_state_t *state = plugin->get_extension(plugin, CLAP_EXT_STATE);
+    if (state_in && state_in[0] && strcmp(state_in, "-") != 0 && (!state || !transfer_state(plugin, state, state_in, false))) {
+        fclose(in_file);
+        plugin->destroy(plugin);
+        free_param_overrides(overrides, override_count);
+        return fail("the plugin could not load its state");
+    }
+
+    clap_event_param_value_t param_events[max_param_overrides];
+    if (!resolve_and_apply_params(plugin, overrides, override_count, param_events)) {
+        fclose(in_file);
+        plugin->destroy(plugin);
+        free_param_overrides(overrides, override_count);
+        return fail("could not resolve or validate -param override");
+    }
+
+    const clap_plugin_audio_ports_t *audio_ports = plugin->get_extension(plugin, CLAP_EXT_AUDIO_PORTS);
+    uint32_t input_count = audio_ports ? audio_ports->count(plugin, true) : 0;
+    uint32_t output_count = audio_ports ? audio_ports->count(plugin, false) : 0;
+    if (input_count == 0 || input_count > max_ports || output_count == 0 || output_count > max_ports) {
+        fclose(in_file);
+        plugin->destroy(plugin);
+        free_param_overrides(overrides, override_count);
+        return fail("effect requires 1 to 16 mono/stereo input and output ports");
+    }
+
+    clap_audio_buffer_t inputs[max_ports] = {0};
+    clap_audio_buffer_t outputs[max_ports] = {0};
+    float input_pcm[max_ports][2][block_size];
+    float output_pcm[max_ports][2][block_size];
+    float *input_channels[max_ports][2];
+    float *output_channels[max_ports][2];
+    uint32_t primary_input = 0, primary_output = 0;
+
+    for (uint32_t i = 0; i < input_count; ++i) {
+        clap_audio_port_info_t port = {0};
+        if (!audio_ports->get(plugin, i, true, &port) || (port.channel_count != 1 && port.channel_count != 2)) {
+            fclose(in_file);
+            plugin->destroy(plugin);
+            free_param_overrides(overrides, override_count);
+            return fail("effect input ports must be mono or stereo");
+        }
+        if (port.flags & CLAP_AUDIO_PORT_IS_MAIN)
+            primary_input = i;
+        input_channels[i][0] = input_pcm[i][0];
+        input_channels[i][1] = input_pcm[i][1];
+        inputs[i] = (clap_audio_buffer_t){.data32 = input_channels[i], .channel_count = port.channel_count};
+    }
+    for (uint32_t i = 0; i < output_count; ++i) {
+        clap_audio_port_info_t port = {0};
+        if (!audio_ports->get(plugin, i, false, &port) || (port.channel_count != 1 && port.channel_count != 2)) {
+            fclose(in_file);
+            plugin->destroy(plugin);
+            free_param_overrides(overrides, override_count);
+            return fail("effect output ports must be mono or stereo");
+        }
+        if (port.flags & CLAP_AUDIO_PORT_IS_MAIN)
+            primary_output = i;
+        output_channels[i][0] = output_pcm[i][0];
+        output_channels[i][1] = output_pcm[i][1];
+        outputs[i] = (clap_audio_buffer_t){.data32 = output_channels[i], .channel_count = port.channel_count};
+    }
+
+    const clap_plugin_render_t *render = plugin->get_extension(plugin, CLAP_EXT_RENDER);
+    if (render && (render->has_hard_realtime_requirement(plugin) || !render->set(plugin, CLAP_RENDER_OFFLINE))) {
+        fclose(in_file);
+        plugin->destroy(plugin);
+        free_param_overrides(overrides, override_count);
+        return fail("the plugin declined offline rendering");
+    }
+    if (!plugin->activate(plugin, rate, 1, block_size)) {
+        fclose(in_file);
+        plugin->destroy(plugin);
+        free_param_overrides(overrides, override_count);
+        return fail("the plugin could not start offline processing");
+    }
+
+    const clap_plugin_latency_t *latency_ext = plugin->get_extension(plugin, CLAP_EXT_LATENCY);
+    uint32_t latency = latency_ext ? latency_ext->get(plugin) : 0;
+    if (latency > rate * 30) {
+        plugin->deactivate(plugin);
+        plugin->destroy(plugin);
+        fclose(in_file);
+        free_param_overrides(overrides, override_count);
+        return fail("plugin latency exceeds thirty seconds");
+    }
+
+    FILE *pcm = fopen(out_path, "wb");
+    if (!pcm) {
+        plugin->deactivate(plugin);
+        plugin->destroy(plugin);
+        fclose(in_file);
+        free_param_overrides(overrides, override_count);
+        return fail("cannot open effect PCM output");
+    }
+
+    thread_role = worker_audio;
+    if (!plugin->start_processing(plugin)) {
+        fclose(pcm);
+        fclose(in_file);
+        thread_role = worker_main;
+        plugin->deactivate(plugin);
+        plugin->destroy(plugin);
+        free_param_overrides(overrides, override_count);
+        return fail("the plugin could not start offline processing");
+    }
+
+    const uint64_t output_frames = input_frames + tail_frames;
+    const uint64_t total_frames = output_frames + latency;
+    float in_interleaved[block_size * 2];
+    float out_interleaved[block_size * 2];
+    const float *left = output_pcm[primary_output][0];
+    const float *right = outputs[primary_output].channel_count == 1 ? left : output_pcm[primary_output][1];
+    struct event_block block = {.param_events = param_events, .param_count = override_count};
+    clap_input_events_t in_events = {.ctx = &block, .size = event_count, .get = event_at};
+    clap_output_events_t out_events = {.try_push = discard_event};
+
+    for (uint64_t frame = 0; frame < total_frames;) {
+        uint64_t remaining = total_frames - frame;
+        uint32_t size = remaining > block_size ? block_size : (uint32_t)remaining;
+        for (uint32_t port = 0; port < input_count; ++port) {
+            memset(input_pcm[port], 0, sizeof(input_pcm[port]));
+            inputs[port].constant_mask = (port == primary_input && frame < input_frames) ? 0 : ((1u << inputs[port].channel_count) - 1u);
+        }
+        if (frame < input_frames) {
+            uint64_t avail = input_frames - frame;
+            uint32_t to_read = avail > size ? size : (uint32_t)avail;
+            if (fread(in_interleaved, sizeof(float) * 2, to_read, in_file) != to_read) {
+                fclose(pcm);
+                fclose(in_file);
+                free_param_overrides(overrides, override_count);
+                return fail("cannot read effect PCM input");
+            }
+            if (inputs[primary_input].channel_count == 1) {
+                for (uint32_t i = 0; i < to_read; ++i)
+                    input_pcm[primary_input][0][i] = 0.5f * (in_interleaved[i * 2] + in_interleaved[i * 2 + 1]);
+            } else {
+                for (uint32_t i = 0; i < to_read; ++i) {
+                    input_pcm[primary_input][0][i] = in_interleaved[i * 2];
+                    input_pcm[primary_input][1][i] = in_interleaved[i * 2 + 1];
+                }
+            }
+        }
+        for (uint32_t port = 0; port < output_count; ++port) {
+            memset(output_pcm[port], 0, sizeof(output_pcm[port]));
+            outputs[port].constant_mask = 0;
+        }
+        block.param_count = (frame == 0) ? override_count : 0;
+        clap_process_t process = {
+            .steady_time = (int64_t)frame,
+            .frames_count = size,
+            .audio_inputs = inputs,
+            .audio_inputs_count = input_count,
+            .audio_outputs = outputs,
+            .audio_outputs_count = output_count,
+            .in_events = &in_events,
+            .out_events = &out_events,
+        };
+        if (plugin->process(plugin, &process) == CLAP_PROCESS_ERROR || atomic_load(&host_state.restart_requested)) {
+            fclose(pcm);
+            fclose(in_file);
+            free_param_overrides(overrides, override_count);
+            return fail("plugin processing failed or requested an audio configuration restart");
+        }
+        if (atomic_exchange(&host_state.callback_requested, false)) {
+            thread_role = worker_main;
+            plugin->on_main_thread(plugin);
+            thread_role = worker_audio;
+        }
+        uint32_t written = 0;
+        for (uint32_t i = 0; i < size; ++i) {
+            if (frame + i < latency)
+                continue;
+            float l = left[i];
+            float r = right[i];
+            if (!isfinite(l) || !isfinite(r)) {
+                fclose(pcm);
+                fclose(in_file);
+                free_param_overrides(overrides, override_count);
+                return fail("plugin produced a non-finite sample");
+            }
+            out_interleaved[written++] = l;
+            out_interleaved[written++] = r;
+        }
+        if (written > 0 && fwrite(out_interleaved, sizeof(*out_interleaved), written, pcm) != written) {
+            fclose(pcm);
+            fclose(in_file);
+            free_param_overrides(overrides, override_count);
+            return fail("cannot write the frozen effect PCM");
+        }
+        frame += size;
+    }
+
+    fclose(in_file);
+    if (fclose(pcm) != 0) {
+        free_param_overrides(overrides, override_count);
+        return fail("cannot finish the frozen effect PCM");
+    }
+    plugin->stop_processing(plugin);
     thread_role = worker_main;
-    const char *plugin_path = inspect ? argv[2] : argv[1];
+    plugin->deactivate(plugin);
+    if (state && state_out && state_out[0] && strcmp(state_out, "-") != 0) {
+        if (!transfer_state(plugin, state, state_out, true)) {
+            plugin->destroy(plugin);
+            free_param_overrides(overrides, override_count);
+            return fail("the plugin could not save its state");
+        }
+    }
+    plugin->destroy(plugin);
+    free_param_overrides(overrides, override_count);
+    printf("{\"latency_frames\":%u,\"input_frames\":%llu,\"output_frames\":%llu,\"tail_frames\":%llu,\"params_applied\":%u}\n",
+           latency, (unsigned long long)input_frames, (unsigned long long)output_frames, (unsigned long long)tail_frames, override_count);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    bool list_mode = argc == 3 && strcmp(argv[1], "--list") == 0;
+    bool params_mode = (argc == 3 || argc == 4) && (strcmp(argv[1], "-params") == 0 || strcmp(argv[1], "--params") == 0);
+    bool effect_mode = argc >= 2 && (strcmp(argv[1], "-effect") == 0 || strcmp(argv[1], "--effect") == 0);
+
+    const char *plugin_path = NULL;
+    if (list_mode || params_mode) {
+        plugin_path = argv[2];
+    } else if (effect_mode) {
+        for (int i = 2; i < argc; ++i) {
+            if ((strcmp(argv[i], "-plugin") == 0 || strcmp(argv[i], "--plugin") == 0) && i + 1 < argc) {
+                plugin_path = argv[++i];
+                break;
+            }
+        }
+        if (!plugin_path)
+            return fail("-effect requires -plugin");
+    } else if (argc >= 7 && (argc == 7 || ((argc - 7) % 2 == 0))) {
+        plugin_path = argv[1];
+    } else {
+        return fail("worker expects --list, -params, -effect, or <plugin> <id> <schedule> <state|-> <pcm_out> <state_out> [-param id=val ...]");
+    }
+
+    thread_role = worker_main;
     void *library = dlopen(plugin_path, RTLD_NOW | RTLD_LOCAL);
     if (!library)
         return fail(dlerror());
@@ -171,12 +817,45 @@ int main(int argc, char **argv) {
     const clap_plugin_factory_t *factory = entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
     if (!factory)
         return fail("the file exposes no CLAP plugins");
-    if (inspect) {
+
+    if (list_mode) {
         int status = list_plugins(factory);
         entry->deinit();
         dlclose(library);
         return status;
     }
+    if (params_mode) {
+        const char *plugin_id = argc == 4 ? argv[3] : NULL;
+        int status = inspect_params(factory, plugin_id);
+        entry->deinit();
+        dlclose(library);
+        return status;
+    }
+    if (effect_mode) {
+        int status = run_effect(factory, argc - 2, argv + 2);
+        entry->deinit();
+        dlclose(library);
+        return status;
+    }
+
+    struct param_override_spec overrides[max_param_overrides] = {0};
+    uint32_t override_count = 0;
+    for (int i = 7; i < argc; i += 2) {
+        if (strcmp(argv[i], "-param") != 0 && strcmp(argv[i], "--param") != 0) {
+            free_param_overrides(overrides, override_count);
+            return fail("unexpected trailing option in instrument mode");
+        }
+        if (override_count >= max_param_overrides) {
+            free_param_overrides(overrides, override_count);
+            return fail("too many -param overrides");
+        }
+        if (!parse_param_override(argv[i + 1], &overrides[override_count])) {
+            free_param_overrides(overrides, override_count);
+            return fail("invalid -param id=value specification");
+        }
+        ++override_count;
+    }
+
     FILE *schedule = fopen(argv[3], "rb");
     char magic[8];
     uint32_t rate, count;
@@ -187,18 +866,25 @@ int main(int argc, char **argv) {
         fread(&count, sizeof(count), 1, schedule) != 1 ||
         fread(&frames, sizeof(frames), 1, schedule) != 1 ||
         rate < 8000 || rate > 192000 || frames == 0 || frames > rate * (uint64_t)300 ||
-        count == 0 || count > 2000000)
+        count == 0 || count > 2000000) {
+        free_param_overrides(overrides, override_count);
         return fail("invalid freeze schedule");
+    }
     struct scheduled_event *events = calloc(count, sizeof(*events));
-    if (!events)
+    if (!events) {
+        free_param_overrides(overrides, override_count);
         return fail("cannot allocate the note schedule");
+    }
     for (uint32_t i = 0; i < count; ++i) {
         struct scheduled_event *event = &events[i];
         if (fread(&event->frame, sizeof(event->frame), 1, schedule) != 1 ||
             fread(event->data.midi.data, 1, 3, schedule) != 3 ||
             fread(&event->id, sizeof(event->id), 1, schedule) != 1 || event->id == 0 || event->id > INT32_MAX ||
-            event->frame >= frames || (i && event->frame < events[i - 1].frame))
+            event->frame >= frames || (i && event->frame < events[i - 1].frame)) {
+            free(events);
+            free_param_overrides(overrides, override_count);
             return fail("invalid event in the freeze schedule");
+        }
         event->data.midi.header.size = sizeof(event->data.midi);
         event->data.midi.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
         event->data.midi.header.type = CLAP_EVENT_MIDI;
@@ -206,46 +892,55 @@ int main(int argc, char **argv) {
     fclose(schedule);
 
     struct host_state host_state = {0};
-    const clap_host_t host = {
-        .clap_version = CLAP_VERSION_INIT,
-        .host_data = &host_state,
-        .name = "Cicada Freeze",
-        .vendor = "Cicada",
-        .url = "https://github.com/odvcencio/cicada",
-        .version = "1",
-        .get_extension = host_extension,
-        .request_restart = host_restart,
-        .request_process = host_process,
-        .request_callback = host_callback,
-    };
+    const clap_host_t host = make_host(&host_state);
     const clap_plugin_t *plugin = factory->create_plugin(factory, &host, argv[2]);
-    if (!plugin || !plugin->init(plugin))
+    if (!plugin || !plugin->init(plugin)) {
+        free(events);
+        free_param_overrides(overrides, override_count);
         return fail("could not initialize the requested plugin ID");
+    }
 
     const clap_plugin_state_t *state = plugin->get_extension(plugin, CLAP_EXT_STATE);
-    if (strcmp(argv[4], "-") != 0 && (!state || !transfer_state(plugin, state, argv[4], false)))
+    if (strcmp(argv[4], "-") != 0 && (!state || !transfer_state(plugin, state, argv[4], false))) {
+        free(events);
+        free_param_overrides(overrides, override_count);
         return fail("the plugin could not load its state");
-    if (state && !transfer_state(plugin, state, argv[6], true))
-        return fail("the plugin could not save its state");
+    }
+
+    clap_event_param_value_t param_events[max_param_overrides];
+    if (!resolve_and_apply_params(plugin, overrides, override_count, param_events)) {
+        free(events);
+        free_param_overrides(overrides, override_count);
+        return fail("could not resolve or validate -param override");
+    }
 
     const clap_plugin_audio_ports_t *audio_ports = plugin->get_extension(plugin, CLAP_EXT_AUDIO_PORTS);
     const clap_plugin_note_ports_t *note_ports = plugin->get_extension(plugin, CLAP_EXT_NOTE_PORTS);
     clap_audio_port_info_t input_info = {0};
     clap_note_port_info_t note_info = {0};
     if (!note_ports || note_ports->count(plugin, true) == 0 || !note_ports->get(plugin, 0, true, &note_info) ||
-        !(note_info.supported_dialects & (CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI_MPE)))
+        !(note_info.supported_dialects & (CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI_MPE))) {
+        free(events);
+        free_param_overrides(overrides, override_count);
         return fail("freeze needs CLAP notes or MIDI 1 on note port 0");
+    }
     uint32_t output_count = audio_ports ? audio_ports->count(plugin, false) : 0;
-    if (output_count == 0 || output_count > max_outputs)
+    if (output_count == 0 || output_count > max_ports) {
+        free(events);
+        free_param_overrides(overrides, override_count);
         return fail("freeze needs one to sixteen mono or stereo output ports");
-    clap_audio_buffer_t outputs[max_outputs] = {0};
-    float output_pcm[max_outputs][2][block_size];
-    float *output_channels[max_outputs][2];
+    }
+    clap_audio_buffer_t outputs[max_ports] = {0};
+    float output_pcm[max_ports][2][block_size];
+    float *output_channels[max_ports][2];
     uint32_t primary_output = 0;
     for (uint32_t i = 0; i < output_count; ++i) {
         clap_audio_port_info_t port = {0};
-        if (!audio_ports->get(plugin, i, false, &port) || (port.channel_count != 1 && port.channel_count != 2))
+        if (!audio_ports->get(plugin, i, false, &port) || (port.channel_count != 1 && port.channel_count != 2)) {
+            free(events);
+            free_param_overrides(overrides, override_count);
             return fail("freeze output ports must be mono or stereo");
+        }
         if (port.flags & CLAP_AUDIO_PORT_IS_MAIN)
             primary_output = i;
         output_channels[i][0] = output_pcm[i][0];
@@ -254,8 +949,11 @@ int main(int argc, char **argv) {
     }
     uint32_t input_count = audio_ports->count(plugin, true);
     if (input_count > 1 || (input_count == 1 && (!audio_ports->get(plugin, 0, true, &input_info) ||
-         (input_info.channel_count != 1 && input_info.channel_count != 2))))
+         (input_info.channel_count != 1 && input_info.channel_count != 2)))) {
+        free(events);
+        free_param_overrides(overrides, override_count);
         return fail("freeze supports one silent mono or stereo input");
+    }
 
     bool clap_notes = (note_info.supported_dialects & CLAP_NOTE_DIALECT_CLAP) &&
         (note_info.preferred_dialect == CLAP_NOTE_DIALECT_CLAP ||
@@ -274,28 +972,44 @@ int main(int argc, char **argv) {
     }
 
     const clap_plugin_render_t *render = plugin->get_extension(plugin, CLAP_EXT_RENDER);
-    if (render && (render->has_hard_realtime_requirement(plugin) || !render->set(plugin, CLAP_RENDER_OFFLINE)))
+    if (render && (render->has_hard_realtime_requirement(plugin) || !render->set(plugin, CLAP_RENDER_OFFLINE))) {
+        free(events);
+        free_param_overrides(overrides, override_count);
         return fail("the plugin declined offline rendering");
-    if (!plugin->activate(plugin, rate, 1, block_size))
+    }
+    if (!plugin->activate(plugin, rate, 1, block_size)) {
+        free(events);
+        free_param_overrides(overrides, override_count);
         return fail("the plugin could not start offline processing");
+    }
 
     const clap_plugin_latency_t *latency_ext = plugin->get_extension(plugin, CLAP_EXT_LATENCY);
     uint32_t latency = latency_ext ? latency_ext->get(plugin) : 0;
-    if (latency > rate * 30)
+    if (latency > rate * 30) {
+        free(events);
+        free_param_overrides(overrides, override_count);
         return fail("plugin latency exceeds thirty seconds");
+    }
     FILE *pcm = fopen(argv[5], "wb");
-    if (!pcm)
+    if (!pcm) {
+        free(events);
+        free_param_overrides(overrides, override_count);
         return fail("cannot open the prepared PCM output");
+    }
     thread_role = worker_audio;
-    if (!plugin->start_processing(plugin))
+    if (!plugin->start_processing(plugin)) {
+        fclose(pcm);
+        free(events);
+        free_param_overrides(overrides, override_count);
         return fail("the plugin could not start offline processing");
+    }
     float output[block_size * 2];
     float silence_l[block_size] = {0}, silence_r[block_size] = {0};
     float *inputs[] = {silence_l, silence_r};
     clap_audio_buffer_t silent_input = {.data32 = inputs, .channel_count = input_info.channel_count, .constant_mask = (1u << input_info.channel_count) - 1u};
     const float *left = output_pcm[primary_output][0];
     const float *right = outputs[primary_output].channel_count == 1 ? left : output_pcm[primary_output][1];
-    struct event_block block = {.clap_notes = clap_notes};
+    struct event_block block = {.clap_notes = clap_notes, .param_events = param_events, .param_count = override_count};
     clap_input_events_t in = {.ctx = &block, .size = event_count, .get = event_at};
     clap_output_events_t out = {.try_push = discard_event};
     uint32_t next = 0;
@@ -303,6 +1017,7 @@ int main(int argc, char **argv) {
         uint64_t remaining = frames + latency - frame;
         uint32_t size = remaining > block_size ? block_size : (uint32_t)remaining;
         block.events = events + next;
+        block.param_count = (frame == 0) ? override_count : 0;
         uint32_t first = next;
         while (next < count && events[next].frame < frame + size) {
             clap_event_header_t *header = clap_notes ? &events[next].data.note.header : &events[next].data.midi.header;
@@ -319,8 +1034,12 @@ int main(int argc, char **argv) {
             .audio_inputs = input_count ? &silent_input : NULL, .audio_inputs_count = input_count,
             .audio_outputs = outputs, .audio_outputs_count = output_count, .in_events = &in, .out_events = &out,
         };
-        if (plugin->process(plugin, &process) == CLAP_PROCESS_ERROR || atomic_load(&host_state.restart_requested))
+        if (plugin->process(plugin, &process) == CLAP_PROCESS_ERROR || atomic_load(&host_state.restart_requested)) {
+            fclose(pcm);
+            free(events);
+            free_param_overrides(overrides, override_count);
             return fail("plugin processing failed or requested an audio configuration restart");
+        }
         if (atomic_exchange(&host_state.callback_requested, false)) {
             thread_role = worker_main;
             plugin->on_main_thread(plugin);
@@ -331,24 +1050,42 @@ int main(int argc, char **argv) {
             if (frame + i < latency)
                 continue;
             float r = right[i];
-            if (!isfinite(left[i]) || !isfinite(r))
+            if (!isfinite(left[i]) || !isfinite(r)) {
+                fclose(pcm);
+                free(events);
+                free_param_overrides(overrides, override_count);
                 return fail("plugin produced a non-finite sample");
+            }
             output[written++] = left[i];
             output[written++] = r;
         }
-        if (fwrite(output, sizeof(*output), written, pcm) != written)
+        if (fwrite(output, sizeof(*output), written, pcm) != written) {
+            fclose(pcm);
+            free(events);
+            free_param_overrides(overrides, override_count);
             return fail("cannot write the frozen PCM");
+        }
         frame += size;
     }
-    if (fclose(pcm) != 0)
+    if (fclose(pcm) != 0) {
+        free(events);
+        free_param_overrides(overrides, override_count);
         return fail("cannot finish the frozen PCM");
+    }
     plugin->stop_processing(plugin);
     thread_role = worker_main;
     plugin->deactivate(plugin);
+    if (state && strcmp(argv[6], "-") != 0 && !transfer_state(plugin, state, argv[6], true)) {
+        plugin->destroy(plugin);
+        free(events);
+        free_param_overrides(overrides, override_count);
+        return fail("the plugin could not save its state");
+    }
     plugin->destroy(plugin);
     entry->deinit();
     dlclose(library);
     free(events);
+    free_param_overrides(overrides, override_count);
     printf("{\"latency_frames\":%u,\"note_dialect\":\"%s\"}\n", latency, clap_notes ? "clap" : "midi1");
     return 0;
 }
