@@ -432,6 +432,30 @@ Flags:
 
 Writes one file with the compiled kernel image and the Game Director manifest (states, macros, stingers and transitions) at one sample rate. A GoSX game loads it with sdk/gosxhost and plays it in an AudioWorklet; see docs/manual/gosx-game.md. The score needs a live block. The output names the kernel module the score needs. An existing output file is replaced.
 
+### plugin
+cicada plugin list [--dir <path>] [--json]
+cicada plugin inspect <plugin.clap> [--id <id>] [--json]
+cicada plugin freeze <score.cicada> --track <track> --plugin <plugin.clap> [--id <id>] [--effect] [--param <id=val>] [--state <file>] [--tail <duration>] [--out <dir>] [--write] [--json]
+cicada plugin unfreeze <score.cicada> --track <track> [--write] [--json]
+
+discover, inspect, freeze and unfreeze CLAP plugins
+
+Flags:
+  --dir <path>      extra or explicit CLAP search directory (repeatable)
+  --id <id>         plugin ID inside a multi-plugin CLAP file
+  --track <name>    score track to freeze or unfreeze
+  --plugin <file>   CLAP plugin file path
+  --effect          host the plugin as a stereo audio effect
+  --param <id=val>  parameter override (repeatable)
+  --state <file>    raw .clap-state preset file to load
+  --tail <duration> ring-out tail duration, 0s to 30s (default 2s)
+  --out <dir>       output directory for frozen WAV, state and metadata
+  --write           write the score update to disk (default: preview diff)
+  --json            write structured JSON output (schema cicada.plugin.v1)
+  --help            show this help
+
+Hosts desktop CLAP instruments and audio effects in an isolated worker process, writes a deterministic 48 kHz float32 WAV alongside .clap-state and provenance metadata, and adds or reverses a frozen audio track in an edition-2 score.
+
 ### midi
 cicada midi <score.cicada> [flags]
 

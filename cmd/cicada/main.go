@@ -70,6 +70,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "plugin" {
+		if code := pluginCommand(os.Args[2:], os.Stdout, os.Stderr); code != 0 {
+			exitProcess(code)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "fit-model" {
 		if err := fitModelCommand(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
