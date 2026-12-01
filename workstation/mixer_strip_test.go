@@ -433,6 +433,7 @@ func TestMixerToolStripFiltersInTheTabAndKeepsTheChorusForm(t *testing.T) {
 		`<select id="mixer-show" data-mixer-show="" data-studio-view-control><option value="all">All channels</option><option value="tracks">Tracks</option><option value="buses">Buses and returns</option></select>`,
 		`<select id="mixer-meter" data-mixer-meter="" data-studio-view-control><option value="both">Peak and RMS</option><option value="peak">Peak</option><option value="rms">RMS</option></select>`,
 		`<button type="button" data-mixer-reset-peaks=""`, ">Reset peaks</button>",
+		`<details class="mixer-add-bus"><summary>Add bus</summary>`, `name="action" value="add-bus"`, `<span>Bus name</span><input name="name" value=""`, `>Create bus</button>`,
 		`<details class="mixer-add-effect"><summary>Add effect</summary>`, `name="action" value="add-chorus"`, `<span>Chorus name</span><input name="name" value="chorus"`, ">Create chorus</button>",
 		// wide is on no insert chain; tone and squash are on the keys chain.
 		`data-mixer-select="effect:wide"`, `aria-label="Open wide in Device"`,
@@ -446,12 +447,13 @@ func TestMixerToolStripFiltersInTheTabAndKeepsTheChorusForm(t *testing.T) {
 			t.Errorf("tool strip should not hold %s", banned)
 		}
 	}
-	// The view controls are outside both forms, so they post nothing.
+	// The view controls are outside the forms, so they post nothing.
 	forms := regexp.MustCompile(`(?s)<form.*?</form>`).FindAllString(tools, -1)
-	if len(forms) != 2 {
-		t.Fatalf("the tool strip holds chorus and return forms: got %d", len(forms))
+	if len(forms) != 3 {
+		t.Fatalf("the tool strip holds add-bus, chorus and return forms: got %d", len(forms))
 	}
 	for i, wants := range [][]string{
+		{`action="/__actions/mixer"`, `name="action" value="add-bus"`, `<span>Bus name</span><input name="name" value=""`, `>Create bus</button>`},
 		{`action="/__actions/mixer"`, `name="action" value="add-chorus"`, `<span>Chorus name</span><input name="name" value="chorus"`, `>Create chorus</button>`},
 		{`action="/__actions/add-effect"`, `<select name="effectkind"`, `value="reverb"`, `<span>Name (optional)</span><input name="name" value=""`, `>Add return</button>`},
 	} {
@@ -571,5 +573,115 @@ func TestEchoPanelShowsHighpassOffAndSet(t *testing.T) {
 	set := gosx.RenderHTML(s.mixerField(workspace{Edition: 2}, "token", "highpass", mixerField{Path: "echo.highpass", Value: 300.0, Supported: true, Descriptor: descriptor}))
 	if !strings.Contains(set, `value="300"`) || !strings.Contains(set, "(Hz)") {
 		t.Fatalf("set highpass: %s", set)
+	}
+}
+
+func TestGroupBusStripDeviceSelectsAndActions(t *testing.T) {
+	sidechainDesc, ok := paramdefs.Lookup("fx.comp.sidechain")
+	if !ok {
+		t.Fatal("missing fx.comp.sidechain descriptor")
+	}
+	state := mixerState{
+		Edition:  2,
+		Revision: "r1",
+		Tracks: []mixerStrip{
+			{
+				ID: "kick", Name: "kick", SourceKind: "acid",
+				Fields: map[string]mixerField{
+					"level": {Path: "kick.level", Value: -6.0, Supported: true, Descriptor: paramdefs.Descriptor{Min: -60, Max: 6, Unit: "dB"}},
+					"out":   {Path: "kick.out", Value: "drums", SourceValue: "drums", Choices: []string{"music", "sfx", "drums"}, Supported: true, Descriptor: paramdefs.Descriptor{Curve: "enum", Values: []string{"music", "sfx"}}},
+				},
+			},
+		},
+		Buses: []mixerStrip{
+			{ID: "music", Name: "music", Fields: map[string]mixerField{"level": {Path: "music.level", Value: -3.0, Choices: []string{"-3dB", "off"}, Supported: true}}},
+			{
+				ID: "drums", Name: "drums", Inserts: []string{"bus_comp", "inline_tape"},
+				Fields: map[string]mixerField{
+					"level":  {Path: "drums.level", Value: -2.0, Supported: true, Descriptor: paramdefs.Descriptor{Min: -60, Max: 6, Unit: "dB", Off: true}},
+					"pan":    {Path: "drums.pan", Value: -0.2, Supported: true, Descriptor: paramdefs.Descriptor{Min: -1, Max: 1}},
+					"insert": {Path: "drums.insert", Value: "bus_comp -> inline_tape", Supported: true},
+					"out":    {Path: "drums.out", Value: "master", SourceValue: "master", Choices: []string{"master", "music"}, Supported: true, Descriptor: paramdefs.Descriptor{Curve: "enum", Values: []string{"music", "sfx"}}},
+				},
+				Sends: []mixerSend{{To: "hall", Level: "-12dB", mixerField: mixerField{Path: "drums.send.hall", Value: 0.25, Supported: true, Descriptor: paramdefs.Descriptor{Min: 0, Max: 1, Unit: "ratio"}}}},
+			},
+		},
+		Master:  mixerStrip{ID: "master", Name: "Master"},
+		Returns: []mixerReturn{{Name: "hall", Kind: "reverb", Meter: "b"}},
+		Effects: []mixerReturn{
+			{Name: "hall", Kind: "reverb", Meter: "b"},
+			{Name: "inline_tape", Kind: "tape"},
+			{Name: "bus_comp", Kind: "comp", Fields: []mixerField{{Path: "bus_comp.sidechain", Value: "kick", SourceValue: "kick", Choices: []string{"none", "kick"}, Supported: true, Descriptor: sidechainDesc}}},
+		},
+	}
+	html := mixerHTML(t, state, "/studio?tab=mixer&deviceTrack=bus:drums")
+	drumsStrip := mixerStripHTML(t, html, "bus:drums")
+	for _, want := range []string{`<p class="strip-kind">Group bus</p>`, `<li>bus_comp</li><li>inline_tape</li>`, `<li>hall -12 dB</li>`, `data-mixer-fader="drums.level"`, `data-mixer-pan="drums.pan"`} {
+		if !strings.Contains(drumsStrip, want) {
+			t.Errorf("group bus strip missing %q in %s", want, drumsStrip)
+		}
+	}
+	// Inline tape insert on group bus must NOT become a return strip.
+	if strings.Contains(html, `data-mixer-channel="return:inline_tape"`) {
+		t.Errorf("inline_tape leaked as a return strip:\n%s", html)
+	}
+	// Device dock renders group bus routing, insert chain (with Add effect), comp sidechain <select>, and Remove bus.
+	p := &project.Project{
+		Tracks:  []project.Track{{ID: "kick", Kind: "acid"}},
+		Effects: []project.Effect{{ID: "bus_comp", Kind: "comp"}, {ID: "inline_tape", Kind: "tape"}},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(state) }))
+	t.Cleanup(server.Close)
+	backend, err := newBackend(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &studioApp{backend: backend}
+	dock := gosx.RenderHTML(app.deviceDock(&gosxserver.Context{Request: httptest.NewRequest(http.MethodGet, "/studio?tab=mixer&dock=device&deviceTrack=bus:drums", nil)}, workspace{Edition: 2, Revision: "r1", SourceRevision: "s1", Project: p}, "token"))
+	for _, want := range []string{
+		`name="action" value="remove-bus"`, `name="bus" value="drums"`, `>Remove bus</button>`,
+		`name="path" value="drums.out"`, `<option value="master" selected`, `<option value="music"`,
+		`name="path" value="bus_comp.sidechain"`, `<option value="none"`, `<option value="kick" selected`,
+		`aria-label="drums insert chain"`, `>Add effect</button>`, `name="inserton" value="drums"`, `value="reverb"`,
+	} {
+		if !strings.Contains(dock, want) {
+			t.Errorf("group bus device dock missing %q", want)
+		}
+	}
+	// add-bus and remove-bus form actions post cleanly to /api/mixer.
+	var posted map[string]any
+	audio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/mixer" {
+			_ = json.NewDecoder(r.Body).Decode(&posted)
+			_, _ = io.WriteString(w, `{"revision":"r2"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer audio.Close()
+	actBackend, _ := newBackend(audio.URL)
+	actHandler, _ := newApp(actBackend)
+	actSrv := httptest.NewServer(actHandler)
+	defer actSrv.Close()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	page := getPage(t, client, actSrv.URL+"/?panel=mixer")
+	csrf := tokenFromPage(t, page)
+	resp := post(t, client, actSrv.URL+"/__actions/mixer", url.Values{
+		"csrf_token": {csrf}, "revision": {"r1"}, "source_revision": {"s1"},
+		"action": {"add-bus"}, "name": {"synths"}, "out": {"music"}, "level": {"-3dB"},
+	}, true, actSrv.URL)
+	resp.Body.Close()
+	if resp.StatusCode >= 400 || posted["action"] != "add-bus" || posted["name"] != "synths" || posted["out"] != "music" || posted["level"] != "-3dB" {
+		t.Fatalf("add-bus action failed: status=%d posted=%+v", resp.StatusCode, posted)
+	}
+	resp = post(t, client, actSrv.URL+"/__actions/mixer", url.Values{
+		"csrf_token": {csrf}, "revision": {"r2"}, "source_revision": {"s1"},
+		"action": {"remove-bus"}, "bus": {"synths"},
+	}, true, actSrv.URL)
+	resp.Body.Close()
+	if resp.StatusCode >= 400 || posted["action"] != "remove-bus" || posted["bus"] != "synths" {
+		t.Fatalf("remove-bus action failed: status=%d posted=%+v", resp.StatusCode, posted)
 	}
 }

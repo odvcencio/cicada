@@ -91,7 +91,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 	}
 	scene := "scene main { lead=melody keys=keys-line drums=beat vox=off lead.cutoff=700Hz }"
 	part := "title \"Foreign\"\ntempo 120\nkey a minor\n" + voice + "\n" +
-		"preset bright { instrument=acid cutoff=900Hz }\nfx grit drive {}\n" +
+		"preset bright { instrument=acid cutoff=900Hz }\nfx grit drive {}\nbus submix { out = master }\n" +
 		"track lead acid {}\ntrack keys voice {}\ntrack drums drums {}\ntrack vox audio {}\nmidi { port controller }\n" +
 		"asset wave \"recorded.wav\" { sha256=\"" + strings.Repeat("a", 64) + "\" format=wav frames=480 rate=48000Hz channels=1 }\nclip hit wave { start=0frames end=480frames }\n" +
 		"pattern melody acid steps=4 { c4^ . . . }\npattern beat drums steps=4 { bd: x... }\n" +
@@ -142,6 +142,8 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"setparam":               &edits.SetParam{Entity: "param:lead.level", Value: json.RawMessage(`-3`)},
 		"addeffect":              &edits.AddEffect{Name: "grit", EffectKind: "drive"},
 		"removeeffect":           &edits.RemoveEffect{Name: "grit"},
+		"addbus":                 &edits.AddBus{Name: "submix"},
+		"removebus":              &edits.RemoveBus{Bus: "submix"},
 		"addtrack":               &edits.AddTrack{Name: "lead", Voice: "piano"},
 		"deletetrack":            &edits.DeleteTrack{Track: "keys"},
 		"settrackvoice":          &edits.SetTrackVoice{Track: "keys", Voice: "piano"},

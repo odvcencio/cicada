@@ -81,6 +81,16 @@ var effectKindLabels = map[string]string{
 	"delay": "Delay", "tape": "Tape delay", "reverb": "Reverb",
 }
 
+func insertedEffectNames(mixer mixerState) map[string]bool {
+	inserted := map[string]bool{}
+	for _, strip := range append(append(append([]mixerStrip(nil), mixer.Tracks...), mixer.Buses...), mixer.Master) {
+		for _, name := range strip.Inserts {
+			inserted[name] = true
+		}
+	}
+	return inserted
+}
+
 // freeEffectName returns the kind, or the kind with the first number that no
 // channel or effect in the mixer uses.
 func freeEffectName(mixer mixerState, kind string) string {
@@ -95,16 +105,11 @@ func freeEffectName(mixer mixerState, kind string) string {
 			taken[effect.Name] = true
 		}
 	}
+	inserted := insertedEffectNames(mixer)
 	first := kind == "reverb"
 	for _, effect := range mergeMixerReturns(mixer.Returns, mixer.Effects) {
-		if effect.Kind == "reverb" {
-			masterInsert := false
-			for _, name := range mixer.Master.Inserts {
-				masterInsert = masterInsert || name == effect.Name
-			}
-			if !masterInsert {
-				first = false
-			}
+		if effect.Kind == "reverb" && !inserted[effect.Name] {
+			first = false
 		}
 	}
 	name := kind
@@ -139,6 +144,9 @@ func insertKinds(c mixerChannel) []string {
 		if c.ID == "music" {
 			return []string{"comp"}
 		}
+		if c.ID != "" && c.ID != "sfx" {
+			return []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "delay", "tape", "reverb"}
+		}
 	case "master":
 		return []string{"drive", "eq", "comp", "deesser", "transient", "width", "limiter", "convolution"}
 	}
@@ -150,7 +158,8 @@ func (s *studioApp) addInsert(v workspace, csrf string, c mixerChannel) gosx.Nod
 	if c.Kind == "bus" && c.ID == "music" && len(c.Strip.Inserts) > 0 {
 		return gosx.El("p", gosx.Text("The music bus takes one compressor, and it has one."))
 	}
-	if (c.Kind == "track" && len(c.Strip.Inserts) >= 8) || (c.Kind == "master" && len(c.Strip.Inserts) >= 16) {
+	isGroupBus := c.Kind == "bus" && c.ID != "" && c.ID != "music" && c.ID != "sfx"
+	if ((c.Kind == "track" || isGroupBus) && len(c.Strip.Inserts) >= 8) || (c.Kind == "master" && len(c.Strip.Inserts) >= 16) {
 		return gosx.El("p", gosx.Text("This chain is full."))
 	}
 	if c.Kind == "bus" && c.ID == "sfx" {
@@ -171,8 +180,12 @@ func (s *studioApp) addInsert(v workspace, csrf string, c mixerChannel) gosx.Nod
 }
 
 func (s *studioApp) addReturn(v workspace, csrf string, mixer mixerState) gosx.Node {
+	inserted := insertedEffectNames(mixer)
 	delay, reverbs := false, 0
 	for _, e := range mergeMixerReturns(mixer.Returns, mixer.Effects) {
+		if inserted[e.Name] {
+			continue
+		}
 		if e.Kind == "delay" || e.Kind == "tape" {
 			delay = true
 		}

@@ -43,6 +43,9 @@ func catalogProject(t *testing.T, kind string) string {
 	if kind == "installsamplepack" {
 		copyCatalogPack(t, dir, "grand")
 	}
+	if kind == "removebus" {
+		source = []byte(strings.Replace(string(source), "track bass acid", "bus submix { out = master }\n\ntrack bass acid", 1))
+	}
 	if kind == "updatesoundpack" {
 		grandSHA := copyCatalogPack(t, dir, "grand")
 		copyCatalogPack(t, dir, "felt")

@@ -15,9 +15,23 @@ var intentDocs = map[string]typeDoc{
 			"Name": "the track's name: lowercase letters, digits, _ and -",
 		},
 	},
+	"AddBus": {
+		Meaning: "declares a user group bus (`bus <name> { ... }`) in the entry score",
+		Notes:   "A score holds at most 8 user group buses. Reserved names (`music`, `sfx`, `master`) are refused with `reserved_name`, existing buses with `already_exists`, and names taken by tracks, effects, or library aliases with `name_taken`. `Out` defaults to `\"master\"` and accepts `\"master\"` or `\"music\"`. An edition-1 score needs `ConfirmUpgrade`, since adding a group bus upgrades it to edition 2.",
+		Examples: []string{
+			"{\"kind\":\"addbus\",\"name\":\"submix\"}",
+			"{\"kind\":\"addbus\",\"name\":\"submix\",\"out\":\"music\",\"level\":\"-3dB\"}",
+		},
+		Fields: map[string]string{
+			"ConfirmUpgrade": "edition-1 scores need confirmation for mixer writes, which upgrade them to edition 2",
+			"Level":          "optional initial bus level (-60 to +6 dB, or off)",
+			"Name":           "the new group bus's name",
+			"Out":            "where the bus routes: master or music (default: master)",
+		},
+	},
 	"AddEffect": {
 		Meaning: "declares a new effect and, with InsertOn, inserts it in one edit",
-		Notes:   "The effect kind is EffectKind because the envelope's \"kind\" key names the intent. It is SetParam's fx.<name> path with a typed request. Where a kind may go follows the language: ampcab and chorus are track inserts; drive, eq, deesser, transient and width are track or master inserts; comp a track, bus music or master insert; limiter and convolution master inserts; delay, tape and reverb are send returns (one delay or tape, multiple reverbs) or track inserts when given inserton; without inserton, a track reaches a return with setparam param:<track>.send.<name>. Bus sfx takes no inserts. Comp, transient, width, limiter and convolution work only in an insert chain: give inserton, or set the chain with a later setparam param:<owner>.insert in the same envelope; if no intent of the envelope does, this intent is refused with effect_needs_insert. A track takes eight inserts and master sixteen; the new effect goes at the end of the chain, or in front of Before or behind After, inserts already in the chain; with Before or After and no InsertOn, the chain that holds that insert. Settings are set as setparam param:<name>.<field> sets them; only the compressor on bus music takes a sidechain, a track of the score, music or sfx. The edit writes only the entry file: an insert target declared in another file is refused with declared_in_other_file. An edition-1 score needs ConfirmUpgrade, since a mixer write upgrades it to edition 2. The catalog's reasons list names every refusal code.",
+		Notes:   "The effect kind is EffectKind because the envelope's \"kind\" key names the intent. It is SetParam's fx.<name> path with a typed request. Where a kind may go follows the language: ampcab and chorus are track or group bus inserts; drive, eq, deesser, transient and width are track, group bus or master inserts; comp a track, group bus, bus music or master insert; limiter and convolution master inserts; delay, tape and reverb are send returns (one delay or tape, multiple reverbs) or track or group bus inserts when given inserton; without inserton, a track or group bus reaches a return with setparam param:<owner>.send.<name>. Bus sfx takes no inserts. Comp, transient, width, limiter and convolution work only in an insert chain: give inserton, or set the chain with a later setparam param:<owner>.insert in the same envelope; if no intent of the envelope does, this intent is refused with effect_needs_insert. A track or group bus takes eight inserts and master sixteen; the new effect goes at the end of the chain, or in front of Before or behind After, inserts already in the chain; with Before or After and no InsertOn, the chain that holds that insert. Settings are set as setparam param:<name>.<field> sets them; bus music's compressor takes a sidechain of a track, music or sfx, while a track or group bus compressor takes a track of the score. The edit writes only the entry file: an insert target declared in another file is refused with declared_in_other_file. An edition-1 score needs ConfirmUpgrade, since a mixer write upgrades it to edition 2. The catalog's reasons list names every refusal code.",
 		Examples: []string{
 			"{\"kind\":\"addeffect\",\"name\":\"echo\",\"effectkind\":\"delay\"}",
 			"{\"kind\":\"addeffect\",\"name\":\"fuzz\",\"effectkind\":\"drive\",\"inserton\":\"bass\"}",
@@ -40,7 +54,7 @@ var intentDocs = map[string]typeDoc{
 			"Before":         "an insert of that chain to put the new effect in front of; default the end of the chain; without inserton, the chain that holds it",
 			"ConfirmUpgrade": "edition-1 scores need confirmation for mixer writes, which upgrade them to edition 2",
 			"EffectKind":     "the effect's kind",
-			"InsertOn":       "a track's name, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain",
+			"InsertOn":       "a track's name, group bus, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain",
 			"Name":           "the new effect's name: lowercase letters, digits, _ and -, at most 64 bytes",
 			"Settings":       "initial settings, field to value, such as {\"ceiling\":\"-2dBTP\"}; a convolution needs its asset",
 		},
@@ -569,6 +583,18 @@ var intentDocs = map[string]typeDoc{
 			"Entity": "the parameter, as param:<owner>.<field>",
 			"OldAt":  "the point's position, when it differs from at",
 			"Shape":  "ignored; kept so a removal can carry the point it removes",
+		},
+	},
+	"RemoveBus": {
+		Meaning: "removes a user-declared group bus (`bus <name> { ... }`)",
+		Notes:   "Give either `bus` or `entity` (`bus:<name>`). Reserved built-in buses (`music`, `sfx`, `master`) are refused with `reserved_name`. Refused with `still_used` and `uses` while any track's `out`, scene setting, automation lane, modulation route, MIDI mapping, live macro, or effect reference still points to the bus. A bus declared in another source file is refused with `declared_in_other_file`.",
+		Examples: []string{
+			"{\"kind\":\"removebus\",\"bus\":\"submix\"}",
+			"{\"kind\":\"removebus\",\"entity\":\"bus:submix\"}",
+		},
+		Fields: map[string]string{
+			"Bus":    "the group bus's name",
+			"Entity": "or the bus as bus:<name>",
 		},
 	},
 	"RemoveEffect": {

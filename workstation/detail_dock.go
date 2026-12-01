@@ -126,9 +126,10 @@ func (s *studioApp) deviceDock(ctx *server.Context, v workspace, csrf string) go
 		groups = append(groups, gosx.El("div", gosx.Attrs(gosx.Attr("id", "device-effect-"+channel.ID)), group(title, controls)))
 	default:
 		controls := s.stripMixControls(v, csrf, channel.Strip, false)
-		if channel.Kind == "track" {
+		if channel.Kind == "track" || (channel.Kind == "bus" && channel.ID != "music" && channel.ID != "sfx") {
 			controls = append(controls, s.addSend(v, csrf, channel, mixer))
 		}
+		controls = append(controls, s.removeBusAction(v, csrf, channel)...)
 		if len(controls) == 0 {
 			controls = append(controls, note("No mixer controls are available for this channel."))
 		}

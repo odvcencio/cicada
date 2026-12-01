@@ -123,6 +123,41 @@ func (s *studio) editMixer(w http.ResponseWriter, r *http.Request) {
 		s.applyAmpChain(w, edit)
 		return
 	}
+	if edit.Action == "add-bus" || edit.Action == "remove-bus" {
+		if edit.Action == "add-bus" {
+			if _, _, err := scoreEdition(s.path); err != nil {
+				studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
+				return
+			}
+			sourceEdition, err := mixerSourceEdition(s.path)
+			if err != nil {
+				studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
+				return
+			}
+			if sourceEdition == 1 && !edit.ConfirmUpgrade {
+				studioJSON(w, http.StatusConflict, map[string]any{
+					"code":            "CICADA-VERSION",
+					"error":           "This score uses edition 1. Upgrade to edition 2 to save mixer changes?",
+					"upgradeRequired": true,
+				})
+				return
+			}
+			name := edit.Name
+			if name == "" {
+				name = edit.Bus
+			}
+			intent := &edits.AddBus{Name: name, Out: edit.Out, Level: edit.Level, ConfirmUpgrade: edit.ConfirmUpgrade}
+			s.applyIntents(w, edit, edits.Envelope{Intents: []edits.Intent{intent}}, edits.ParamWriterMixer, nil)
+			return
+		}
+		bus := edit.Bus
+		if bus == "" {
+			bus = edit.Name
+		}
+		intent := &edits.RemoveBus{Bus: bus}
+		s.applyIntents(w, edit, edits.Envelope{Intents: []edits.Intent{intent}}, edits.ParamWriterMixer, nil)
+		return
+	}
 	if edit.Path == "" || len(edit.Value) == 0 {
 		studioJSON(w, http.StatusBadRequest, map[string]any{"error": "mixer path and value are required"})
 		return
@@ -201,6 +236,15 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 		Tracks: []mixerStripView{}, Buses: []mixerStripView{}, Returns: []mixerReturnView{}, Effects: []mixerReturnView{},
 		Addresses: addresses, Registry: json.RawMessage(project.ParamsJSON()),
 	}
+	var groupBuses []notation.Bus
+	var groupBusIDs []string
+	for _, bus := range score.Buses {
+		if bus.Name != "music" && bus.Name != "sfx" {
+			groupBuses = append(groupBuses, bus)
+			groupBusIDs = append(groupBusIDs, bus.Name)
+		}
+	}
+	trackOutChoices := append([]string{"music", "sfx"}, groupBusIDs...)
 	for _, track := range score.Tracks {
 		strip := mixerStripView{ID: track.Name, Name: track.Name, Kind: "track", SourceKind: track.Kind, Meter: track.Name, SourceRange: ranges[track.Name], Fields: map[string]mixerField{}, Sends: []mixerSendView{}, Inserts: sourceInsertNames(track.Params), InsertPath: track.Name + ".insert", InsertOK: true}
 		for _, field := range []string{"level", "pan", "mute", "solo", "insert", "out"} {
@@ -221,48 +265,15 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 			sourceValue := trackMixerSourceText(track.Params, field)
 			fieldPath := track.Name + "." + field
 			control := mixerField{Path: fieldPath, Address: apiAddress, Value: value, SourceValue: sourceValue, Descriptor: descriptor, SourceRange: ranges[fieldPath], Supported: true}
+			if field == "out" {
+				control.Choices = append([]string(nil), trackOutChoices...)
+			}
 			control.Supported, control.Reason = mixerFieldCapability("track", track.Name, field, sourceValue, score)
 			strip.Fields[field] = control
 		}
 		strip.InsertAddr = strip.Fields["insert"].Address
 		strip.InsertOK, strip.InsertWhy = mixerInsertCapability("track", track.Name, strip.Inserts, score)
-		for _, param := range track.Params {
-			if param.Name != "send" {
-				continue
-			}
-			fx := findNotationEffect(score, param.Target)
-			kind := "unknown"
-			address, descriptorID := "", ""
-			if fx != nil {
-				kind = fx.Kind
-				if kind == "delay" || kind == "tape" {
-					descriptorID = "mix.send_a"
-				} else if kind == "reverb" {
-					descriptorID = "mix.send_b"
-				}
-			}
-			descriptor, found := project.LookupParamDescriptor(descriptorID)
-			if !found {
-				continue
-			}
-			address = mixerAddressFor(addresses, track.Name, descriptorID, "track")
-			// mix.send_b is the send to the first reverb (return slot B). A send
-			// to a later reverb (slots C to H) has no live address yet, so its
-			// knob previews nothing and shows the level the source writes; a
-			// commit still edits the source.
-			laterReverb := kind == "reverb" && param.Target != project.FirstReverbName(semantic)
-			if laterReverb {
-				address = ""
-			}
-			controlPath := track.Name + ".send." + param.Target
-			liveValue := addressValues[address]
-			if liveValue == nil || laterReverb {
-				liveValue = mixerSendAddressValue(param.Value)
-			}
-			control := mixerSendView{Path: controlPath, Address: address, To: param.Target, Kind: kind, Level: param.Value, Value: liveValue, Pre: param.Pre, Descriptor: descriptor, SourceRange: ranges[controlPath]}
-			control.Supported, control.Reason = mixerSendCapability(track, param.Target, kind, score)
-			strip.Sends = append(strip.Sends, control)
-		}
+		strip.Sends = buildMixerSends(track.Name, track.Params, semantic, score, addresses, addressValues, ranges, true)
 		view.Tracks = append(view.Tracks, strip)
 	}
 
@@ -303,6 +314,66 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 		strip.InsertOK, strip.InsertWhy = mixerInsertCapability("bus", busID, strip.Inserts, score)
 		view.Buses = append(view.Buses, strip)
 	}
+	semanticBuses := map[string]project.Bus{}
+	for _, bus := range semantic.Buses {
+		semanticBuses[bus.ID] = bus
+	}
+	for _, bus := range groupBuses {
+		busModel, hasBusModel := semanticBuses[bus.Name]
+		strip := mixerStripView{ID: bus.Name, Name: bus.Name, Kind: "bus", Meter: bus.Name, SourceRange: ranges[bus.Name], Fields: map[string]mixerField{}, Sends: []mixerSendView{}, Inserts: sourceInsertNames(bus.Params), InsertPath: bus.Name + ".insert"}
+		for _, field := range []string{"level", "pan", "mute", "solo", "insert", "out"} {
+			descriptor, found := project.LookupParamDescriptor("mix.bus." + field)
+			if !found {
+				continue
+			}
+			if field == "level" {
+				descriptor.Default = 0
+				descriptor.Off = true
+			}
+			fieldPath := bus.Name + "." + field
+			sourceValue := trackMixerSourceText(bus.Params, field)
+			var value any
+			switch field {
+			case "level":
+				if sourceValue == "off" {
+					value = "off"
+				} else if hasBusModel {
+					value = busModel.Mixer.GainDB
+				} else {
+					value = 0.0
+				}
+			case "pan":
+				if hasBusModel {
+					value = busModel.Mixer.Pan
+				} else {
+					value = 0.0
+				}
+			case "mute", "solo":
+				value = false
+			case "insert":
+				value = "none"
+				if len(strip.Inserts) > 0 {
+					value = strings.Join(strip.Inserts, " -> ")
+				}
+			case "out":
+				value = "music"
+				if sourceValue != "" {
+					value = sourceValue
+				} else if hasBusModel && busModel.Mixer.Out != nil {
+					value = *busModel.Mixer.Out
+				}
+			}
+			control := mixerField{Path: fieldPath, Value: value, SourceValue: sourceValue, Descriptor: descriptor, SourceRange: ranges[fieldPath]}
+			if field == "out" {
+				control.Choices = []string{"master", "music"}
+			}
+			control.Supported, control.Reason = mixerFieldCapability("bus", bus.Name, field, sourceValue, score)
+			strip.Fields[field] = control
+		}
+		strip.InsertOK, strip.InsertWhy = mixerInsertCapability("bus", bus.Name, strip.Inserts, score)
+		strip.Sends = buildMixerSends(bus.Name, bus.Params, semantic, score, addresses, addressValues, ranges, false)
+		view.Buses = append(view.Buses, strip)
+	}
 
 	masterParams := score.Master
 	view.Master = mixerStripView{ID: "master", Name: "Master", Kind: "master", Meter: "master", SourceRange: ranges["master"], Fields: map[string]mixerField{}, Inserts: sourceInsertNames(masterParams), InsertPath: "master.insert"}
@@ -330,45 +401,153 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 
 	reverbMetered := false
 	for _, effect := range score.Effects {
+		isTrackInsert := project.TrackHasInsert(semantic, effect.Name)
+		isBusInsert := project.GroupBusHasInsert(semantic, effect.Name)
+		isMasterInsert := project.MasterHasInsert(semantic, effect.Name)
+		inline := isTrackInsert || isBusInsert || isMasterInsert
 		meter := ""
-		if effect.Kind == "delay" || effect.Kind == "tape" {
-			meter = "a"
-		} else if effect.Kind == "reverb" && !reverbMetered {
-			// The engine meters return slot B, the first reverb. Later reverbs
-			// (slots C to H) have no meter yet.
-			meter, reverbMetered = "b", true
+		if !inline {
+			if effect.Kind == "delay" || effect.Kind == "tape" {
+				meter = "a"
+			} else if effect.Kind == "reverb" && !reverbMetered {
+				// The engine meters return slot B, the first reverb. Later reverbs
+				// (slots C to H) have no meter yet.
+				meter, reverbMetered = "b", true
+			}
 		}
 		strip := mixerReturnView{ID: effect.Name, Name: effect.Name, Kind: effect.Kind, Meter: meter, SourceRange: ranges[effect.Name], Fields: []mixerField{}}
+		var effectAddresses []project.ParamAddress
 		for _, address := range addresses {
-			if !strings.HasPrefix(address.Address, effect.Name+".") {
-				continue
+			if strings.HasPrefix(address.Address, effect.Name+".") {
+				effectAddresses = append(effectAddresses, address)
 			}
-			descriptor, found := project.LookupParamDescriptor(address.Param)
+		}
+		if len(effectAddresses) == 0 && (isTrackInsert || isBusInsert) {
+			effectAddresses = project.EffectParamFields(semantic, effect.Name)
+		}
+		for _, address := range effectAddresses {
+			descriptor, found := lookupEffectDescriptor(address.Param)
 			if !found {
 				continue
 			}
-			if project.TrackHasInsert(semantic, effect.Name) {
-				if descriptor.ID == "fx.comp.sidechain" {
-					continue
-				}
+			liveAddress := address.Address
+			if isTrackInsert || isBusInsert {
 				if _, resolveErr := project.ResolveParameterPath(semantic, address.Address); resolveErr != nil {
 					descriptor.Live, descriptor.Automatable = false, false
 				}
 			}
+			if !descriptor.Live {
+				liveAddress = ""
+			}
 			field := strings.TrimPrefix(address.Address, effect.Name+".")
 			fieldPath := effect.Name + "." + field
-			strip.Fields = append(strip.Fields, mixerField{
-				Path: fieldPath, Address: address.Address, Value: address.Value,
+			control := mixerField{
+				Path: fieldPath, Address: liveAddress, Value: address.Value,
 				SourceValue: trackMixerSourceText(effect.Params, descriptor.Source), Descriptor: descriptor,
 				SourceRange: ranges[fieldPath], Supported: true,
-			})
+			}
+			if descriptor.ID == "fx.comp.sidechain" {
+				configureCompSidechainField(&control, effect.Name, score, isTrackInsert, isBusInsert)
+			}
+			strip.Fields = append(strip.Fields, control)
 		}
 		view.Effects = append(view.Effects, strip)
-		if effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb" {
+		if !inline && (effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb") {
 			view.Returns = append(view.Returns, strip)
 		}
 	}
 	return view, nil
+}
+
+func lookupEffectDescriptor(id string) (paramdefs.Descriptor, bool) {
+	if descriptor, found := project.LookupParamDescriptor(id); found {
+		return descriptor, true
+	}
+	for _, descriptor := range paramdefs.HostOnly {
+		if descriptor.ID == id {
+			return descriptor, true
+		}
+	}
+	return paramdefs.Descriptor{}, false
+}
+
+func configureCompSidechainField(control *mixerField, effectName string, score *notation.Score, isTrackInsert, isBusInsert bool) {
+	owners := map[string]bool{}
+	if isTrackInsert {
+		for _, track := range score.Tracks {
+			for _, name := range sourceInsertNames(track.Params) {
+				if name == effectName {
+					owners[track.Name] = true
+					break
+				}
+			}
+		}
+	}
+	choices := []string{"none"}
+	for _, track := range score.Tracks {
+		if !owners[track.Name] {
+			choices = append(choices, track.Name)
+		}
+	}
+	if !isTrackInsert && !isBusInsert {
+		choices = append(choices, "music", "sfx")
+		if control.SourceValue == "" {
+			control.Value = "music"
+		} else {
+			control.Value = control.SourceValue
+		}
+	} else {
+		if control.SourceValue == "" {
+			control.Value = "none"
+		} else {
+			control.Value = control.SourceValue
+		}
+	}
+	control.Choices = choices
+}
+
+func buildMixerSends(owner string, params []notation.Param, semantic *project.Project, score *notation.Score, addresses []project.ParamAddress, addressValues map[string]any, ranges map[string]mixerLineRange, isTrack bool) []mixerSendView {
+	var sends []mixerSendView
+	for _, param := range params {
+		if param.Name != "send" {
+			continue
+		}
+		fx := findNotationEffect(score, param.Target)
+		kind := "unknown"
+		address, descriptorID := "", ""
+		if fx != nil {
+			kind = fx.Kind
+			if kind == "delay" || kind == "tape" {
+				descriptorID = "mix.send_a"
+			} else if kind == "reverb" {
+				descriptorID = "mix.send_b"
+			}
+		}
+		descriptor, found := project.LookupParamDescriptor(descriptorID)
+		if !found {
+			continue
+		}
+		if isTrack {
+			address = mixerAddressFor(addresses, owner, descriptorID, "track")
+		}
+		// mix.send_b is the send to the first reverb (return slot B). A send
+		// to a later reverb (slots C to H) or from a group bus has no live
+		// address yet, so its knob previews nothing and shows the level the
+		// source writes; a commit still edits the source.
+		laterReverb := kind == "reverb" && param.Target != project.FirstReverbName(semantic)
+		if laterReverb {
+			address = ""
+		}
+		controlPath := owner + ".send." + param.Target
+		liveValue := addressValues[address]
+		if liveValue == nil || laterReverb || !isTrack {
+			liveValue = mixerSendAddressValue(param.Value)
+		}
+		control := mixerSendView{Path: controlPath, Address: address, To: param.Target, Kind: kind, Level: param.Value, Value: liveValue, Pre: param.Pre, Descriptor: descriptor, SourceRange: ranges[controlPath]}
+		control.Supported, control.Reason = mixerSendCapabilityParams(params, param.Target, kind, score)
+		sends = append(sends, control)
+	}
+	return sends
 }
 
 func trackMixerDescriptor(field string) string {
@@ -593,7 +772,7 @@ func mixerInsertCapability(kind, owner string, names []string, score *notation.S
 		if effect == nil {
 			return unsupported("insert references undeclared effect " + name)
 		}
-		if (kind == "track" || isGroupBus) && effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" {
+		if (kind == "track" || isGroupBus) && effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" {
 			return unsupported(effect.Kind + " as a " + kind + " insert is not implemented")
 		}
 		if kind == "bus" && !isGroupBus && (owner != "music" || effect.Kind != "comp") {
@@ -607,10 +786,14 @@ func mixerInsertCapability(kind, owner string, names []string, score *notation.S
 }
 
 func mixerSendCapability(track notation.Track, target, kind string, score *notation.Score) (bool, string) {
+	return mixerSendCapabilityParams(track.Params, target, kind, score)
+}
+
+func mixerSendCapabilityParams(params []notation.Param, target, kind string, score *notation.Score) (bool, string) {
 	if kind != "delay" && kind != "tape" && kind != "reverb" {
 		return false, "CICADA-UNSUPPORTED: send target must be a delay, tape or reverb return"
 	}
-	for _, param := range track.Params {
+	for _, param := range params {
 		if param.Name != "send" || param.Target == target {
 			continue
 		}

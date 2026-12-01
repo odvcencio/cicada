@@ -115,6 +115,7 @@ func TestAddInsertKindsAndReturns(t *testing.T) {
 		absent string
 	}{
 		{mixerChannel{Kind: "track", ID: "bass"}, "drive,eq,comp,deesser,ampcab,chorus,transient,width,delay,tape,reverb", "limiter"},
+		{mixerChannel{Kind: "bus", ID: "drums"}, "drive,eq,comp,deesser,ampcab,chorus,transient,width,delay,tape,reverb", "limiter"},
 		{mixerChannel{Kind: "bus", ID: "music"}, "comp", "eq"},
 		{mixerChannel{Kind: "bus", ID: "sfx"}, "", "comp"},
 		{mixerChannel{Kind: "master", ID: "master"}, "drive,eq,comp,deesser,transient,width,limiter,convolution", "ampcab"},
@@ -214,6 +215,7 @@ func TestAddInsertFullChains(t *testing.T) {
 		message string
 	}{
 		{mixerChannel{Kind: "bus", ID: "music", Strip: mixerStrip{Inserts: []string{"comp"}}}, "The music bus takes one compressor, and it has one."},
+		{mixerChannel{Kind: "bus", ID: "drums", Strip: mixerStrip{Inserts: make([]string, 8)}}, "This chain is full."},
 		{mixerChannel{Kind: "track", Strip: mixerStrip{Inserts: make([]string, 8)}}, "This chain is full."},
 		{mixerChannel{Kind: "master", Strip: mixerStrip{Inserts: make([]string, 16)}}, "This chain is full."},
 	} {

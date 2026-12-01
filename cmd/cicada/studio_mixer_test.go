@@ -269,3 +269,231 @@ func TestStudioMixerLaterReverbSendHasNoLiveAddress(t *testing.T) {
 		t.Fatalf("the send to the first reverb lost its live address: %+v", hall)
 	}
 }
+
+func TestStudioMixerGroupBusesInlineFXAndTrackOutChoices(t *testing.T) {
+	source := `cicada 2
+tempo 120
+key a minor
+
+fx room reverb {}
+fx bus_eq eq { type = highpass frequency = 80Hz q = 0.7 gain = 0dB }
+fx inline_tape tape { feedback = 0.25 }
+fx inline_rev reverb { mix = 0.2 }
+
+bus music {}
+bus sfx {}
+bus drums {
+  level = -2dB
+  pan = -0.2
+  out = master
+  insert = bus_eq -> inline_rev
+  send room = -12dB
+}
+
+track kick acid {
+  out = drums
+}
+track bass acid {
+  insert = inline_tape
+  out = music
+}
+
+pattern p1 acid { 1 . 5 . }
+scene main { kick = p1 bass = p1 }
+song { main }
+`
+	handler, _ := studioMixerTestHandler(t, source)
+	response := studioCall(t, handler, "/api/mixer", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("mixer view: %d %s", response.Code, response.Body.String())
+	}
+	var view studioMixerView
+	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Tracks) != 2 || strings.Join(view.Tracks[0].Fields["out"].Choices, ",") != "music,sfx,drums" {
+		t.Fatalf("track out choices = %v", view.Tracks[0].Fields["out"].Choices)
+	}
+	if !view.Tracks[1].InsertOK {
+		t.Fatalf("track inline tape should have InsertOK=true, got %q", view.Tracks[1].InsertWhy)
+	}
+	if len(view.Buses) != 3 || view.Buses[2].ID != "drums" {
+		t.Fatalf("expected 3 buses ending with drums, got %+v", view.Buses)
+	}
+	drums := view.Buses[2]
+	if !drums.InsertOK || strings.Join(drums.Inserts, ",") != "bus_eq,inline_rev" {
+		t.Fatalf("drums inserts = %v ok=%v (%s)", drums.Inserts, drums.InsertOK, drums.InsertWhy)
+	}
+	if strings.Join(drums.Fields["out"].Choices, ",") != "master,music" || drums.Fields["out"].Value != "master" {
+		t.Fatalf("drums out = %+v", drums.Fields["out"])
+	}
+	if !drums.Fields["level"].Supported || drums.Fields["level"].Value != -2.0 || !drums.Fields["pan"].Supported || drums.Fields["pan"].Value != -0.2 {
+		t.Fatalf("drums level/pan = %+v / %+v", drums.Fields["level"], drums.Fields["pan"])
+	}
+	if drums.Fields["mute"].Supported || drums.Fields["solo"].Supported {
+		t.Fatalf("drums mute/solo should be unsupported: %+v / %+v", drums.Fields["mute"], drums.Fields["solo"])
+	}
+	if len(drums.Sends) != 1 || drums.Sends[0].Path != "drums.send.room" || !drums.Sends[0].Supported {
+		t.Fatalf("drums sends = %+v", drums.Sends)
+	}
+	// view.Returns keeps strictly send returns (only room), never inline_tape or inline_rev.
+	if len(view.Returns) != 1 || view.Returns[0].Name != "room" || view.Returns[0].Meter != "b" {
+		t.Fatalf("view.Returns leaked inline inserts: %+v", view.Returns)
+	}
+	effectFields := map[string]int{}
+	for _, fx := range view.Effects {
+		effectFields[fx.Name] = len(fx.Fields)
+	}
+	if effectFields["bus_eq"] == 0 || effectFields["inline_tape"] == 0 || effectFields["inline_rev"] == 0 {
+		t.Fatalf("group bus / inline insert effect fields missing: %+v", effectFields)
+	}
+}
+
+func TestStudioMixerCompSidechainChoicesAndWrites(t *testing.T) {
+	source := `cicada 2
+tempo 120
+key a minor
+
+fx duck comp {}
+fx bus_glue comp {}
+fx master_glue comp {}
+
+bus music {
+  insert = master_glue
+}
+bus sfx {}
+bus drums {
+  out = master
+  insert = bus_glue
+}
+
+track kick acid {}
+track bass acid {
+  insert = duck
+}
+
+pattern p1 acid { 1 . 5 . }
+scene main { kick = p1 bass = p1 }
+song { main }
+`
+	handler, path := studioMixerTestHandler(t, source)
+	response := studioCall(t, handler, "/api/mixer", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("mixer view: %d %s", response.Code, response.Body.String())
+	}
+	var view studioMixerView
+	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	sidechains := map[string]mixerField{}
+	for _, fx := range view.Effects {
+		for _, f := range fx.Fields {
+			if f.Descriptor.ID == "fx.comp.sidechain" {
+				sidechains[fx.Name] = f
+			}
+		}
+	}
+	if got := strings.Join(sidechains["duck"].Choices, ","); got != "none,kick" || sidechains["duck"].Value != "none" {
+		t.Fatalf("track comp sidechain = %+v", sidechains["duck"])
+	}
+	if got := strings.Join(sidechains["bus_glue"].Choices, ","); got != "none,kick,bass" || sidechains["bus_glue"].Value != "none" {
+		t.Fatalf("group bus comp sidechain = %+v", sidechains["bus_glue"])
+	}
+	if got := strings.Join(sidechains["master_glue"].Choices, ","); got != "none,kick,bass,music,sfx" || sidechains["master_glue"].Value != "music" {
+		t.Fatalf("music bus comp sidechain = %+v", sidechains["master_glue"])
+	}
+
+	// Set track comp sidechain to kick, then clear with "none".
+	reply := mixerRoute(t, path, studioEdit{Path: "duck.sidechain", Value: json.RawMessage(`"kick"`)})
+	if reply.Code != http.StatusOK || !bytes.Contains(reply.Score, []byte("sidechain = kick")) {
+		t.Fatalf("set duck.sidechain = kick: %d %+v\n%s", reply.Code, reply.Body, reply.Score)
+	}
+	cleared := mixerRoute(t, path, studioEdit{Path: "duck.sidechain", Value: json.RawMessage(`"none"`)})
+	if cleared.Code != http.StatusOK || bytes.Contains(cleared.Score, []byte("sidechain = kick")) {
+		t.Fatalf("clear duck.sidechain = none: %d %+v\n%s", cleared.Code, cleared.Body, cleared.Score)
+	}
+	// Set group bus comp sidechain via /api/mixer.
+	busSC := mixerRoute(t, path, studioEdit{Path: "bus_glue.sidechain", Value: json.RawMessage(`"kick"`)})
+	if busSC.Code != http.StatusOK || !bytes.Contains(busSC.Score, []byte("sidechain = kick")) {
+		t.Fatalf("set bus_glue.sidechain = kick: %d %+v\n%s", busSC.Code, busSC.Body, busSC.Score)
+	}
+}
+
+func TestStudioMixerAddAndRemoveBus(t *testing.T) {
+	handler, path := studioMixerTestHandler(t, studioMixerScore)
+	rev := func() string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return studioRevision(b)
+	}
+	added := studioCall(t, handler, "/api/mixer", map[string]any{
+		"revision": rev(), "action": "add-bus", "name": "synths", "out": "music", "level": "-3dB",
+	})
+	if added.Code != http.StatusOK {
+		t.Fatalf("add-bus: %d %s", added.Code, added.Body.String())
+	}
+	scoreBytes, _ := os.ReadFile(path)
+	if !bytes.Contains(scoreBytes, []byte("bus synths {")) || !bytes.Contains(scoreBytes, []byte("out = music")) {
+		t.Fatalf("add-bus did not write declaration:\n%s", scoreBytes)
+	}
+	// Route bass to synths, then verify remove-bus refuses with still_used.
+	routed := studioCall(t, handler, "/api/mixer", map[string]any{
+		"revision": rev(), "path": "bass.out", "value": "synths",
+	})
+	if routed.Code != http.StatusOK {
+		t.Fatalf("route bass.out: %d %s", routed.Code, routed.Body.String())
+	}
+	blocked := studioCall(t, handler, "/api/mixer", map[string]any{
+		"revision": rev(), "action": "remove-bus", "bus": "synths",
+	})
+	if blocked.Code != http.StatusUnprocessableEntity || !strings.Contains(blocked.Body.String(), `"still_used"`) || !strings.Contains(blocked.Body.String(), "track bass out") {
+		t.Fatalf("expected still_used refusal, got %d %s", blocked.Code, blocked.Body.String())
+	}
+	// Unroute bass back to music, then remove-bus succeeds and undo restores it.
+	unrouted := studioCall(t, handler, "/api/mixer", map[string]any{
+		"revision": rev(), "path": "bass.out", "value": "music",
+	})
+	if unrouted.Code != http.StatusOK {
+		t.Fatalf("unroute bass.out: %d %s", unrouted.Code, unrouted.Body.String())
+	}
+	removed := studioCall(t, handler, "/api/mixer", map[string]any{
+		"revision": rev(), "action": "remove-bus", "bus": "synths",
+	})
+	if removed.Code != http.StatusOK {
+		t.Fatalf("remove-bus: %d %s", removed.Code, removed.Body.String())
+	}
+	scoreBytes, _ = os.ReadFile(path)
+	if bytes.Contains(scoreBytes, []byte("bus synths")) {
+		t.Fatalf("bus synths still present after remove-bus:\n%s", scoreBytes)
+	}
+	undone := studioCall(t, handler, "/api/undo", map[string]any{"revision": rev()})
+	if undone.Code != http.StatusOK {
+		t.Fatalf("undo remove-bus: %d %s", undone.Code, undone.Body.String())
+	}
+	scoreBytes, _ = os.ReadFile(path)
+	if !bytes.Contains(scoreBytes, []byte("bus synths")) {
+		t.Fatalf("undo did not restore bus synths:\n%s", scoreBytes)
+	}
+
+	// Edition-1 score requires confirmation for add-bus.
+	legacy, err := os.ReadFile(filepath.Join("..", "..", "examples", "fx", "delay-send.cicada"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed1Handler, ed1Path := studioMixerTestHandler(t, string(legacy))
+	ed1Rev := studioRevision(legacy)
+	ed1Blocked := studioCall(t, ed1Handler, "/api/mixer", map[string]any{"revision": ed1Rev, "action": "add-bus", "name": "drums"})
+	if ed1Blocked.Code != http.StatusConflict || !strings.Contains(ed1Blocked.Body.String(), `"upgradeRequired":true`) {
+		t.Fatalf("edition-1 add-bus gate: %d %s", ed1Blocked.Code, ed1Blocked.Body.String())
+	}
+	ed1Confirmed := studioCall(t, ed1Handler, "/api/mixer", map[string]any{"revision": ed1Rev, "action": "add-bus", "name": "drums", "confirmUpgrade": true})
+	if ed1Confirmed.Code != http.StatusOK {
+		t.Fatalf("edition-1 confirmed add-bus: %d %s", ed1Confirmed.Code, ed1Confirmed.Body.String())
+	}
+	upgradedBytes, _ := os.ReadFile(ed1Path)
+	if !bytes.HasPrefix(upgradedBytes, []byte("cicada 2\n")) || !bytes.Contains(upgradedBytes, []byte("bus drums {")) {
+		t.Fatalf("edition-1 confirmed add-bus score:\n%s", upgradedBytes)
+	}
+}

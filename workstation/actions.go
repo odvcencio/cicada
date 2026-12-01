@@ -479,6 +479,23 @@ func (s *studioApp) actions() map[string]action.Handler {
 		}),
 		"mixer": s.mutation("/api/mixer", func(f map[string]string) (any, error) {
 			p := edit(f)
+			if f["action"] == "add-bus" {
+				name := strings.TrimSpace(f["name"])
+				if name == "" {
+					return nil, fmt.Errorf("enter a bus name")
+				}
+				p["action"], p["name"], p["source_revision"] = "add-bus", name, f["source_revision"]
+				p["out"] = f["out"]
+				if level := strings.TrimSpace(f["level"]); level != "" {
+					p["level"] = level
+				}
+				p["confirmUpgrade"] = f["confirmUpgrade"] == "on"
+				return p, nil
+			}
+			if f["action"] == "remove-bus" {
+				p["action"], p["bus"], p["source_revision"] = "remove-bus", f["bus"], f["source_revision"]
+				return p, nil
+			}
 			if f["action"] == "add-chorus" {
 				if f["name"] == "" {
 					return nil, fmt.Errorf("choose a chorus name")

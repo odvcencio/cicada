@@ -562,6 +562,9 @@ type studioEdit struct {
 	Path                   string                        `json:"path,omitempty"`
 	Item                   string                        `json:"item,omitempty"`
 	Name                   string                        `json:"name,omitempty"`
+	Bus                    string                        `json:"bus,omitempty"`
+	Out                    string                        `json:"out,omitempty"`
+	Level                  json.RawMessage               `json:"level,omitempty"`
 	Mode                   string                        `json:"mode,omitempty"`
 	Rate                   int                           `json:"rate,omitempty"`
 	Value                  json.RawMessage               `json:"value,omitempty"`
