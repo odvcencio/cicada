@@ -615,6 +615,12 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 	}
 	for si, scene := range cfg.Scenes {
 		for pi, setting := range scene.Settings {
+			if kernel.Params[setting.ID].Scope == "bus" {
+				if int(setting.Track) >= len(cfg.GroupBuses) {
+					return cfg, fmt.Errorf("scene %s path %s: unknown group bus %d", p.Scenes[si].ID, p.Scenes[si].Settings[pi].Path, setting.Track)
+				}
+				continue
+			}
 			if setting.Track != 0xff {
 				if err := validators[setting.Track].Validate(setting.ID, setting.Value); err != nil {
 					return cfg, fmt.Errorf("scene %s path %s: %w", p.Scenes[si].ID, p.Scenes[si].Settings[pi].Path, err)
@@ -623,6 +629,12 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 		}
 	}
 	for _, control := range cfg.Automation {
+		if kernel.Params[control.Index].Scope == "bus" {
+			if int(control.Track) >= len(cfg.GroupBuses) {
+				return cfg, fmt.Errorf("automation %s tick %d: unknown group bus %d", kernel.Params[control.Index].Path, control.Tick, control.Track)
+			}
+			continue
+		}
 		if control.Track != 0xff {
 			if err := validators[control.Track].Validate(kernel.ParamID(control.Index), math.Float32frombits(control.Arg0)); err != nil {
 				return cfg, fmt.Errorf("automation %s.%s tick %d: %w", p.Tracks[control.Track].ID, kernel.Params[control.Index].Path, control.Tick, err)

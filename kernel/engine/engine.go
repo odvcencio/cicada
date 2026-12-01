@@ -2094,6 +2094,10 @@ func (e *Engine) setParamMode(c cmd.Command, immediate bool) {
 		}
 		return
 	}
+	if groupBusesEnabled && spec.Scope == "bus" {
+		e.setGroupBusParam(c, id, value, off, immediate)
+		return
+	}
 	if c.Track != 0xff {
 		e.fault(FaultParam)
 		return

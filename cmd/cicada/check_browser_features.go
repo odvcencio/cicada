@@ -18,6 +18,8 @@ const (
 	featureKitLanes      = "sampler kit lanes"
 	featureEchoHighpass  = "echo highpass"
 	featureReverbReturns = "reverb returns"
+	featureMultiband     = "multiband"
+	featurePhaser        = "phaser"
 )
 
 // portableFeatureRefusals lists every use of a feature that portable (browser
@@ -29,6 +31,14 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 	var messages []string
 	var reverbs []string // reverb returns, in slot order
 	for _, effect := range p.Effects {
+		if effect.Kind == "multiband" && (project.TrackHasInsert(p, effect.ID) || project.GroupBusHasInsert(p, effect.ID) || project.MasterHasInsert(p, effect.ID)) {
+			kinds[featureMultiband] = true
+			messages = append(messages, fmt.Sprintf("effect %s is a multiband compressor, which portable images do not have", effect.ID))
+		}
+		if effect.Kind == "phaser" && (project.TrackHasInsert(p, effect.ID) || project.GroupBusHasInsert(p, effect.ID) || project.MasterHasInsert(p, effect.ID)) {
+			kinds[featurePhaser] = true
+			messages = append(messages, fmt.Sprintf("effect %s is a phaser, which portable images do not have", effect.ID))
+		}
 		if effect.Kind == "tape" {
 			kinds[featureTape] = true
 			messages = append(messages, fmt.Sprintf("effect %s is a tape echo, which portable images do not have; use a delay", effect.ID))
@@ -146,6 +156,11 @@ func imageFeatureKind(message string) string {
 		return featureKitLanes
 	case strings.Contains(message, "chord payload requires an active polyphonic step"):
 		return featureSamplerChords
+	case strings.Contains(message, "multiband and phaser inserts are not supported"):
+		if strings.Contains(message, "phaser") {
+			return featurePhaser
+		}
+		return featureMultiband
 	}
 	return ""
 }

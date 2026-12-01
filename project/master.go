@@ -410,6 +410,8 @@ func PrepareMaster(p *Project, rate int) (engine.StereoProcessor, error) {
 			stage, err = prepareMasterDrive(effect, rate)
 		case "deesser":
 			stage, err = prepareMasterDeesser(effect, rate)
+		case "multiband":
+			stage, err = prepareMasterMultiband(effect, rate)
 		default:
 			var params pro.Params
 			params, err = masterEffectParams(effect)
@@ -691,6 +693,110 @@ func prepareMasterDeesser(effect Effect, rate int) (engine.StereoProcessor, erro
 	return &masterDeesser{deesser: deesser}, nil
 }
 
+// MultibandParamsFromValues compiles authored multiband compressor parameters.
+func MultibandParamsFromValues(values map[string]Value) (pro.MultibandParams, error) {
+	p := pro.DefaultMultibandParams()
+	p.Enabled = true
+	for _, name := range sortedKeys(values) {
+		v := values[name]
+		var dst *float64
+		unit := "unit"
+		switch name {
+		case "low_xover":
+			dst, unit = &p.LowXover, "hz"
+		case "high_xover":
+			dst, unit = &p.HighXover, "hz"
+		case "low_thresh":
+			dst, unit = &p.LowThresh, "db"
+		case "mid_thresh":
+			dst, unit = &p.MidThresh, "db"
+		case "high_thresh":
+			dst, unit = &p.HighThresh, "db"
+		case "ratio":
+			dst = &p.Ratio
+		case "upward":
+			dst = &p.Upward
+		case "low_gain":
+			dst, unit = &p.LowGain, "db"
+		case "mid_gain":
+			dst, unit = &p.MidGain, "db"
+		case "high_gain":
+			dst, unit = &p.HighGain, "db"
+		case "attack":
+			dst, unit = &p.AttackMs, "ms"
+		case "release":
+			dst, unit = &p.ReleaseMs, "ms"
+		case "mix":
+			dst = &p.Mix
+		default:
+			return p, fmt.Errorf("CICADA-PARAM: unknown multiband parameter %s", name)
+		}
+		if v.Number == nil || v.Text != "" || v.Unit != unit || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+			return p, fmt.Errorf("CICADA-PARAM: multiband %s requires %s", name, unit)
+		}
+		*dst = *v.Number
+	}
+	if err := p.Validate(); err != nil {
+		return p, fmt.Errorf("CICADA-PARAM: %w", err)
+	}
+	return p, nil
+}
+
+// PhaserParamsFromValues compiles authored phaser parameters.
+func PhaserParamsFromValues(values map[string]Value) (pro.PhaserParams, error) {
+	p := pro.DefaultPhaserParams()
+	p.Enabled = true
+	for _, name := range sortedKeys(values) {
+		v := values[name]
+		if name == "stages" {
+			if v.Number == nil || v.Text != "" || v.Unit != "unit" || math.IsNaN(*v.Number) || math.Trunc(*v.Number) != *v.Number {
+				return p, fmt.Errorf("CICADA-PARAM: phaser stages requires 4, 6, or 8")
+			}
+			p.Stages = int(*v.Number)
+			continue
+		}
+		var dst *float64
+		unit := "unit"
+		switch name {
+		case "rate":
+			dst, unit = &p.RateHz, "hz"
+		case "depth":
+			dst = &p.Depth
+		case "center":
+			dst, unit = &p.CenterHz, "hz"
+		case "feedback":
+			dst = &p.Feedback
+		case "stereo":
+			dst = &p.Stereo
+		case "mix":
+			dst = &p.Mix
+		default:
+			return p, fmt.Errorf("CICADA-PARAM: unknown phaser parameter %s", name)
+		}
+		if v.Number == nil || v.Text != "" || v.Unit != unit || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+			return p, fmt.Errorf("CICADA-PARAM: phaser %s requires %s", name, unit)
+		}
+		*dst = *v.Number
+	}
+	if err := p.Validate(); err != nil {
+		return p, fmt.Errorf("CICADA-PARAM: %w", err)
+	}
+	return p, nil
+}
+
+func prepareMasterMultiband(effect Effect, rate int) (engine.StereoProcessor, error) {
+	params, err := MultibandParamsFromValues(effect.Params)
+	if err != nil {
+		return nil, err
+	}
+	mb, err := pro.NewMultiband(rate, params)
+	if err != nil {
+		return nil, fmt.Errorf("CICADA-PARAM: %w", err)
+	}
+	mb.Reset()
+	return mb, nil
+}
+
 func validateMasterEffect(p *Project, effect Effect) error {
 	switch semanticEffectKind(effect) {
 	case "convolution":
@@ -712,6 +818,9 @@ func validateMasterEffect(p *Project, effect Effect) error {
 		return err
 	case "deesser":
 		_, err := prepareMasterDeesser(effect, 48000)
+		return err
+	case "multiband":
+		_, err := prepareMasterMultiband(effect, 48000)
 		return err
 	}
 	params, err := masterEffectParams(effect)

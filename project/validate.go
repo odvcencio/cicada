@@ -126,7 +126,7 @@ func ValidateProject(p *Project) error {
 	var compSidechain string
 	for _, effect := range p.Effects {
 		kind := semanticEffectKind(effect)
-		if kind != "drive" && kind != "delay" && kind != "reverb" && kind != "comp" && kind != "eq" && kind != "transient" && kind != "width" && kind != "limiter" && kind != "convolution" && kind != "deesser" && kind != "ampcab" && kind != "chorus" && kind != "tape" {
+		if kind != "drive" && kind != "delay" && kind != "reverb" && kind != "comp" && kind != "eq" && kind != "transient" && kind != "width" && kind != "limiter" && kind != "convolution" && kind != "deesser" && kind != "ampcab" && kind != "chorus" && kind != "tape" && kind != "multiband" && kind != "phaser" {
 			return fmt.Errorf("CICADA-UNSUPPORTED: effect kind %s is not implemented", kind)
 		}
 		if effect.ID == "music" || effect.ID == "sfx" || !validID(effect.ID) {
@@ -148,9 +148,17 @@ func ValidateProject(p *Project) error {
 				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on master", effect.ID)
 			}
 		}
-		if kind == "transient" || kind == "width" {
+		if kind == "transient" || kind == "width" || kind == "multiband" {
 			if !MasterHasInsert(p, effect.ID) && !trackHasInsert(p, effect.ID) && !groupBusHasInsert(p, effect.ID) {
 				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on a track, bus, or master", effect.ID)
+			}
+		}
+		if kind == "phaser" {
+			if MasterHasInsert(p, effect.ID) {
+				return fmt.Errorf("CICADA-UNSUPPORTED: %s as a master insert is not implemented", kind)
+			}
+			if !trackHasInsert(p, effect.ID) && !groupBusHasInsert(p, effect.ID) {
+				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on a track or bus", effect.ID)
 			}
 		}
 		if kind == "drive" {
@@ -204,6 +212,14 @@ func ValidateProject(p *Project) error {
 		} else if kind == "comp" {
 			var err error
 			if _, compSidechain, err = CompSpecFromValues(effect.Params); err != nil {
+				return fmt.Errorf("effect %s: %w", effect.ID, err)
+			}
+		} else if kind == "multiband" {
+			if _, err := MultibandParamsFromValues(effect.Params); err != nil {
+				return fmt.Errorf("effect %s: %w", effect.ID, err)
+			}
+		} else if kind == "phaser" {
+			if _, err := PhaserParamsFromValues(effect.Params); err != nil {
 				return fmt.Errorf("effect %s: %w", effect.ID, err)
 			}
 		}

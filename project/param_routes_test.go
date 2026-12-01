@@ -72,7 +72,7 @@ func kernelAccepts(t *testing.T, d paramdefs.Descriptor, literal, route string) 
 			_, err = DeesserParamsFromValues(values)
 		case "chorus":
 			_, err = ChorusParamsFromValues(values)
-		case "eq", "transient", "width":
+		case "eq", "transient", "width", "multiband", "phaser":
 			_, err = compileTrackEffect(Effect{ID: "e", Kind: kind, Params: values}, 48000)
 		default:
 			t.Fatalf("no non-master route for %s", d.ID)
@@ -99,11 +99,11 @@ func routesFor(kind string) []string {
 	switch kind {
 	case "limiter":
 		return []string{routeMaster}
-	case "eq", "transient", "width", "drive", "deesser":
+	case "eq", "transient", "width", "drive", "deesser", "multiband":
 		return []string{routeTrack, routeMaster}
 	case "comp":
 		return []string{routeTrack, routeMaster, routeBus}
-	case "chorus":
+	case "chorus", "phaser":
 		return []string{routeTrack}
 	}
 	return []string{routeFree} // delay, reverb

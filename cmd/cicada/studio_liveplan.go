@@ -157,7 +157,13 @@ func buildLivePlan(path string, source []byte, sampleRate int) (*livePlan, error
 			continue
 		}
 		entity, track := "global", uint8(0xff)
-		if address.Track != "" {
+		if descriptor.Scope == "bus" {
+			resolved, resolveErr := project.ResolveParameterPath(p, address.Address)
+			if resolveErr != nil || !resolved.Descriptor.Live {
+				continue
+			}
+			entity, track = "bus:"+resolved.Owner, resolved.Track
+		} else if address.Track != "" {
 			entity, track = "track:"+address.Track, plan.tracks[address.Track]
 		}
 		var numeric float64
@@ -177,7 +183,7 @@ func buildLivePlan(path string, source []byte, sampleRate int) (*livePlan, error
 			continue
 		}
 		var validator engine.PreviewParamValidator
-		if track != 0xff {
+		if track != 0xff && descriptor.Scope != "bus" {
 			validator = validators[track]
 			if effective, ok := validator.CommittedValue(id); ok {
 				numeric = effective

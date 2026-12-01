@@ -277,7 +277,13 @@ func liveProjectParameters(p *project.Project, prepared *engine.Engine) []livepl
 			continue
 		}
 		track := uint8(0xff)
-		if address.Track != "" {
+		if descriptor.Scope == "bus" {
+			resolved, resolveErr := project.ResolveParameterPath(p, address.Address)
+			if resolveErr != nil || !resolved.Descriptor.Live {
+				continue
+			}
+			track = resolved.Track
+		} else if address.Track != "" {
 			found := false
 			for i, candidate := range p.Tracks {
 				if candidate.ID == address.Track {
@@ -309,7 +315,7 @@ func liveProjectParameters(p *project.Project, prepared *engine.Engine) []livepl
 		default:
 			continue
 		}
-		if track != 0xff {
+		if track != 0xff && descriptor.Scope != "bus" {
 			if effective, ok := validators[track].CommittedValue(id); ok {
 				numeric = effective
 			}

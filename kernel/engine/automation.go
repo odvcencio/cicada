@@ -12,7 +12,7 @@ func (e *Engine) loadAutomation(cfg *Config) error {
 		return engineError("automation exceeds 65535 control points")
 	}
 	for i, c := range cfg.Automation {
-		if int(c.Index) >= len(kernel.Params) || !kernel.Params[c.Index].Automatable || c.Op != cmd.OpSetParam || c.Tick < 0 || i > 0 && c.Tick < cfg.Automation[i-1].Tick || int(c.Track) >= cfg.Tracks && c.Track != 0xff || c.Validate(uint8(cfg.Tracks)) != nil {
+		if int(c.Index) >= len(kernel.Params) || !kernel.Params[c.Index].Automatable || c.Op != cmd.OpSetParam || c.Tick < 0 || i > 0 && c.Tick < cfg.Automation[i-1].Tick || int(c.Track) >= cfg.Tracks && c.Track != 0xff && !(groupBusesEnabled && e.validBusAutomation(cfg, c)) || c.Validate(uint8(cfg.Tracks)) != nil {
 			return engineError("invalid automation timeline")
 		}
 		if ampControlsEnabled && c.Index >= uint16(kernel.ParamAmpDrive) && c.Index <= uint16(kernel.ParamAmpOutput) {

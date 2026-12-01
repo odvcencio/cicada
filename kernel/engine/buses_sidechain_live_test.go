@@ -312,3 +312,55 @@ func TestPolykeysAndStringsUntouchedBitsMatchFresh(t *testing.T) {
 		t.Fatal("expected strings cutoff change to alter output")
 	}
 }
+
+func TestGroupBusLiveLevelPanAutomationAndRestore(t *testing.T) {
+	cfg := Config{
+		SampleRate: 48_000,
+		Tracks:     1,
+		MaxVoices:  1,
+		MaxBlock:   128,
+		BPMMilli:   120_000,
+		GroupBuses: []GroupBusConfig{
+			{Name: "b0", GainDB: 0, GainSet: true, OutMaster: true},
+			{Name: "b1", GainDB: 0, GainSet: true, Pan: 0, OutMaster: true},
+		},
+		Automation: []cmd.Command{
+			{Op: cmd.OpSetParam, Track: 1, Index: uint16(kernel.ParamMixBusLevel), Tick: 0, Arg0: math.Float32bits(-12)},
+			{Op: cmd.OpSetParam, Track: 1, Index: uint16(kernel.ParamMixBusPan), Tick: 960, Arg0: math.Float32bits(1)},
+		},
+		Scenes:   []Scene{{Track: [MaxTracks]SceneBinding{{Mode: SceneSlot, Slot: 0}}}},
+		Schedule: []ScheduleEvent{{Tick: 0, EndTick: 1920, Kind: ScheduleScene, Scene: 0}},
+	}
+	cfg.Track[0].Kind = VoiceAcid
+	cfg.Track[0].GroupBus = 2
+
+	e, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New with group bus automation (bus index 1 > Tracks-1): %v", err)
+	}
+	if e.groupBuses[1].gainDB != 0 || e.groupBuses[1].pan != 0 {
+		t.Fatalf("expected initial authored bus gain=0 pan=0, got gain=%g pan=%g", e.groupBuses[1].gainDB, e.groupBuses[1].pan)
+	}
+	var l, r [128]float32
+	e.Push(cmd.Command{Op: cmd.OpPlay, Track: 255})
+	e.Render(l[:], r[:])
+	if e.faulted || e.groupBuses[1].gainDB != -12 {
+		t.Fatalf("automation tick 0 not applied: faulted=%v gain=%g", e.faulted, e.groupBuses[1].gainDB)
+	}
+	// Live push on bus 1 changes gain/pan and scene restore returns to authored.
+	e.Push(cmd.Command{Op: cmd.OpSetParam, Track: 1, Index: uint16(kernel.ParamMixBusLevel), Arg0: math.Float32bits(-18)})
+	e.Push(cmd.Command{Op: cmd.OpSetParam, Track: 1, Index: uint16(kernel.ParamMixBusPan), Arg0: math.Float32bits(-0.75)})
+	e.Render(l[:], r[:])
+	if e.faulted {
+		t.Fatal("engine faulted on live group bus level/pan update")
+	}
+	if e.groupBuses[1].gainDB != -18 || e.groupBuses[1].pan != -0.75 {
+		t.Fatalf("live bus mix not applied: gain=%g pan=%g", e.groupBuses[1].gainDB, e.groupBuses[1].pan)
+	}
+	if !e.restoreSceneDefaults() {
+		t.Fatal("restoreSceneDefaults failed")
+	}
+	if e.groupBuses[1].gainDB != 0 || e.groupBuses[1].pan != 0 {
+		t.Fatalf("restoreSceneDefaults did not restore group bus gain/pan: gain=%g pan=%g", e.groupBuses[1].gainDB, e.groupBuses[1].pan)
+	}
+}

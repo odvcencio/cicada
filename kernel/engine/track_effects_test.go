@@ -315,3 +315,67 @@ func TestTrackAndGroupBusInlineTimeFXAndTempoSync(t *testing.T) {
 		t.Fatal("accepted inline delay division exceeding slowest scheduled tempo")
 	}
 }
+
+func TestTrackAndGroupBusMultibandAndPhaser(t *testing.T) {
+	mb := pro.DefaultMultibandParams()
+	mb.Enabled = true
+	mb.Upward = 0.8
+	ph := pro.DefaultPhaserParams()
+	ph.Enabled = true
+	ph.Mix = 0.7
+
+	mbStage := TrackEffectConfig{Kind: TrackEffectMultiband}
+	mbStage.Multiband = &mb
+	phStage := TrackEffectConfig{Kind: TrackEffectPhaser}
+	phStage.Phaser = &ph
+
+	cfg := testConfig()
+	cfg.Tracks = 2
+	cfg.Track[0].InsertChain = []TrackEffectConfig{phStage}
+	cfg.Track[1].GroupBus = 1
+	cfg.GroupBuses = []GroupBusConfig{{
+		Name:        "drums",
+		GainDB:      0,
+		InsertChain: []TrackEffectConfig{mbStage, phStage},
+	}}
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New with multiband+phaser: %v", err)
+	}
+	eng.layerMask = 3
+	eng.Push(cmd.Command{Op: cmd.OpNoteOn, Track: 0, Arg0: 48 | 100<<8 | 1<<16})
+	eng.Push(cmd.Command{Op: cmd.OpNoteOn, Track: 1, Arg0: 36 | 100<<8 | 1<<16})
+
+	var l, r [128]float32
+	energy := 0.0
+	for block := 0; block < 8; block++ {
+		eng.Render(l[:], r[:])
+		for i := range l {
+			energy += math.Abs(float64(l[i])) + math.Abs(float64(r[i]))
+		}
+	}
+	if energy <= 0 || eng.faulted {
+		t.Fatalf("unexpected render output: energy=%g faulted=%v", energy, eng.faulted)
+	}
+
+	eng.Reset()
+	eng.layerMask = 0
+	for block := 0; block < 4; block++ {
+		eng.Render(l[:], r[:])
+		for i := range l {
+			if l[i] != 0 || r[i] != 0 {
+				t.Fatalf("Reset retained multiband/phaser tail at block %d sample %d: (%g,%g)", block, i, l[i], r[i])
+			}
+		}
+	}
+
+	// Out-of-range parameters fail Validate.
+	badPh := ph
+	badPh.Stages = 5
+	badStage := TrackEffectConfig{Kind: TrackEffectPhaser}
+	badStage.Phaser = &badPh
+	if err := badStage.Validate(48000); err == nil {
+		t.Fatal("accepted invalid phaser stages=5")
+	}
+}

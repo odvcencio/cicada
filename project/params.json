@@ -2274,9 +2274,9 @@
     "default": -3,
     "curve": "fader",
     "display_step": 0.01,
-    "smoothing_ms": 0,
-    "live": false,
-    "automatable": false,
+    "smoothing_ms": 5,
+    "live": true,
+    "automatable": true,
     "persist": "source"
   },
   {
@@ -2291,9 +2291,9 @@
     "default": 0,
     "curve": "linear",
     "display_step": 0.01,
-    "smoothing_ms": 0,
-    "live": false,
-    "automatable": false,
+    "smoothing_ms": 5,
+    "live": true,
+    "automatable": true,
     "persist": "source"
   },
   {

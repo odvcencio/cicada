@@ -237,6 +237,28 @@ var meanings = map[string]string{
 	"sampler.mode":   "oneshot plays each sample to its end; loop repeats it while the note is held",
 	"sampler.voices": "how many notes the sampler can play at once",
 	"sampler.root":   "the pitch the sample was recorded at, so other notes are transposed from it",
+
+	"fx.multiband.low_xover":   "crossover frequency between the low and mid bands",
+	"fx.multiband.high_xover":  "crossover frequency between the mid and high bands",
+	"fx.multiband.low_thresh":  "compression threshold of the low band",
+	"fx.multiband.mid_thresh":  "compression threshold of the mid band",
+	"fx.multiband.high_thresh": "compression threshold of the high band",
+	"fx.multiband.ratio":       "compression ratio of the three bands",
+	"fx.multiband.upward":      "amount of upward OTT boost applied below each band's threshold",
+	"fx.multiband.low_gain":    "makeup gain of the low band",
+	"fx.multiband.mid_gain":    "makeup gain of the mid band",
+	"fx.multiband.high_gain":   "makeup gain of the high band",
+	"fx.multiband.attack":      "envelope attack time of the multiband compressor",
+	"fx.multiband.release":     "envelope release time of the multiband compressor",
+	"fx.multiband.mix":         "dry and wet balance of the multiband compressor",
+
+	"fx.phaser.rate":     "LFO sweep rate of the stereo phaser",
+	"fx.phaser.depth":    "sweep depth of the phaser notches",
+	"fx.phaser.center":   "center frequency of the phaser all-pass stages",
+	"fx.phaser.feedback": "resonance feedback amount of the phaser",
+	"fx.phaser.stages":   "number of all-pass filter stages (4, 6, or 8)",
+	"fx.phaser.stereo":   "stereo phase offset between the left and right LFOs",
+	"fx.phaser.mix":      "dry and wet balance of the phaser",
 }
 
 func init() {

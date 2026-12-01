@@ -73,6 +73,10 @@ func TestCommittedBatchReconstructsEveryParameterTarget(t *testing.T) {
 					continue
 				}
 				index = 0xff
+			} else if spec.Scope == "bus" {
+				if track >= len(cfg.GroupBuses) {
+					continue
+				}
 			} else if !strings.HasPrefix(spec.Name, "mix.") && !(track == 0 && strings.HasPrefix(spec.Name, "acid.")) && !(track == 1 && strings.HasPrefix(spec.Name, "drum.")) && !(track == 2 && strings.HasPrefix(spec.Name, "guitar.")) && !(track == 3 && strings.HasPrefix(spec.Name, "piano.")) {
 				continue
 			}

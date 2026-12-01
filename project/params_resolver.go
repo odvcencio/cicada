@@ -276,6 +276,23 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 		result.OwnerKind = "master"
 	} else if busOK {
 		result.OwnerKind = "bus"
+		if owner == "music" || owner == "sfx" {
+			if result.Descriptor.ID == "mix.bus.level" || result.Descriptor.ID == "mix.bus.pan" {
+				result.Descriptor.Live, result.Descriptor.Automatable = false, false
+			}
+		} else {
+			busIdx := 0
+			for _, bus := range p.Buses {
+				if bus.ID == "music" || bus.ID == "sfx" {
+					continue
+				}
+				if bus.ID == owner {
+					result.Track = uint8(busIdx)
+					break
+				}
+				busIdx++
+			}
+		}
 	} else {
 		result.OwnerKind = "effect"
 	}

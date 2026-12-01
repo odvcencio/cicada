@@ -86,7 +86,7 @@ func newTrackEffectChainAtTempo(rate int, bpmMilli int64, specs []TrackEffectCon
 			}
 		case TrackEffectWidth:
 			s.width, err = pro.NewWidth(rate, *p.Width)
-		case TrackEffectDelay, TrackEffectTape, TrackEffectReverb:
+		case TrackEffectDelay, TrackEffectTape, TrackEffectReverb, TrackEffectMultiband, TrackEffectPhaser:
 			err = s.initExtraStage(p, rate, bpmMilli)
 		}
 		if err != nil {

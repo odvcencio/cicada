@@ -132,12 +132,13 @@ type stemTrackRoute struct {
 }
 
 type stemGroupBus struct {
-	ID         string  `json:"id"`
-	Out        string  `json:"out"`
-	GainDB     float64 `json:"gain_db"`
-	Pan        float64 `json:"pan"`
-	Off        bool    `json:"off,omitempty"`
-	HasInserts bool    `json:"has_inserts,omitempty"`
+	ID            string  `json:"id"`
+	Out           string  `json:"out"`
+	GainDB        float64 `json:"gain_db"`
+	Pan           float64 `json:"pan"`
+	Off           bool    `json:"off,omitempty"`
+	HasInserts    bool    `json:"has_inserts,omitempty"`
+	HasAutomation bool    `json:"has_automation,omitempty"`
 }
 
 func newStemOutput(dir string, p *project.Project, report Report, opts Options, seed uint64) (*stemOutput, error) {
@@ -222,15 +223,33 @@ func newStemOutputWithReturns(dir string, p *project.Project, report Report, opt
 			out = "master"
 		}
 		hasInserts := len(bus.Mixer.Inserts) > 0 || (bus.Mixer.Inserts == nil && bus.Mixer.Insert != "" && bus.Mixer.Insert != "none")
+		hasAuto := false
+		for _, lane := range p.Automation {
+			if lane.Path == bus.ID+".level" || lane.Path == bus.ID+".pan" {
+				hasAuto = true
+				break
+			}
+		}
+		if !hasAuto {
+			for _, scene := range p.Scenes {
+				for _, setting := range scene.Settings {
+					if setting.Path == bus.ID+".level" || setting.Path == bus.ID+".pan" {
+						hasAuto = true
+						break
+					}
+				}
+			}
+		}
 		names = append(names, "bus-"+bus.ID+".wav")
 		skip = append(skip, partial)
 		stems.manifest.GroupBuses = append(stems.manifest.GroupBuses, stemGroupBus{
-			ID:         bus.ID,
-			Out:        out,
-			GainDB:     bus.Mixer.GainDB,
-			Pan:        bus.Mixer.Pan,
-			Off:        bus.Mixer.Mute,
-			HasInserts: hasInserts,
+			ID:            bus.ID,
+			Out:           out,
+			GainDB:        bus.Mixer.GainDB,
+			Pan:           bus.Mixer.Pan,
+			Off:           bus.Mixer.Mute,
+			HasInserts:    hasInserts,
+			HasAutomation: hasAuto,
 		})
 	}
 	names = append(names, "music.wav", "sfx.wav", "master.wav")

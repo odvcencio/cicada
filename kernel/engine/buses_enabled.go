@@ -5,6 +5,8 @@ package engine
 import (
 	"math"
 
+	"m31labs.dev/cicada/kernel"
+	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/mix"
 )
 
@@ -32,6 +34,9 @@ type groupBusSend struct {
 
 type groupBusState struct {
 	mix          mix.Track
+	targetMix    mix.Track
+	gainDB, pan  float32
+	mixSmooth    float32
 	off          bool
 	outMaster    bool
 	chain        *trackEffectChain
@@ -41,6 +46,16 @@ type groupBusState struct {
 	sendBPre     bool
 	extraSends   []groupBusSend
 	sumL, sumR   float32
+}
+
+type groupBusSceneDefaults struct {
+	groupBuses [MaxGroupBuses]sceneGroupBusParameters
+}
+
+type sceneGroupBusParameters struct {
+	mix         mix.Track
+	gainDB, pan float32
+	off         bool
 }
 
 type groupBusEngineState struct {
@@ -98,8 +113,13 @@ func (e *Engine) initGroupBuses(cfg *Config) error {
 			b.SendB > 0 && e.reverbB == nil {
 			return engineError("group bus send B is invalid or has no reverb return")
 		}
+		initialMix := mix.NewTrack(gain, b.Pan, b.Off)
 		state := groupBusState{
-			mix:       mix.NewTrack(gain, b.Pan, b.Off),
+			mix:       initialMix,
+			targetMix: initialMix,
+			gainDB:    float32(gain),
+			pan:       float32(b.Pan),
+			mixSmooth: e.paramAlpha[kernel.ParamMixBusLevel],
 			off:       b.Off,
 			outMaster: b.OutMaster,
 			sendA:     float32(b.SendA),
@@ -313,6 +333,10 @@ func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, send
 				return 0, 0, FaultTrackInsert
 			}
 		}
+		if b.mix.Left != b.targetMix.Left || b.mix.Right != b.targetMix.Right {
+			b.mix.Left += float32((b.targetMix.Left - b.mix.Left) * b.mixSmooth)
+			b.mix.Right += float32((b.targetMix.Right - b.mix.Right) * b.mixSmooth)
+		}
 		outL, outR := float32(bL*b.mix.Left), float32(bR*b.mix.Right)
 		if !b.off {
 			if b.sendA > 0 {
@@ -360,4 +384,73 @@ func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, send
 		}
 	}
 	return masterBypassL, masterBypassR, 0
+}
+
+func (e *Engine) validBusAutomation(cfg *Config, c cmd.Command) bool {
+	return int(c.Index) < len(kernel.Params) && kernel.Params[c.Index].Scope == "bus" && int(c.Track) < len(cfg.GroupBuses)
+}
+
+func (e *Engine) setGroupBusParam(c cmd.Command, id kernel.ParamID, value float32, off, immediate bool) {
+	if int(c.Track) >= len(e.groupBuses) {
+		e.fault(FaultParam)
+		return
+	}
+	b := &e.groupBuses[c.Track]
+	switch id {
+	case kernel.ParamMixBusLevel:
+		b.gainDB = value
+		b.off = off
+	case kernel.ParamMixBusPan:
+		b.pan = value
+	default:
+		e.fault(FaultParam)
+		return
+	}
+	if b.off {
+		b.targetMix = mix.Track{}
+	} else {
+		b.targetMix = mix.NewTrack(float64(b.gainDB), float64(b.pan), false)
+	}
+	if immediate {
+		b.mix = b.targetMix
+	}
+}
+
+func (e *Engine) captureGroupBusDefaults(base *sceneParameterState) {
+	for i := range e.groupBuses {
+		b := &e.groupBuses[i]
+		base.groupBuses[i] = sceneGroupBusParameters{
+			mix:    b.mix,
+			gainDB: b.gainDB,
+			pan:    b.pan,
+			off:    b.off,
+		}
+	}
+}
+
+func (e *Engine) restoreGroupBusDefaults(base *sceneParameterState) {
+	for i := range e.groupBuses {
+		b := &e.groupBuses[i]
+		p := &base.groupBuses[i]
+		b.mix, b.targetMix = p.mix, p.mix
+		b.gainDB, b.pan, b.off = p.gainDB, p.pan, p.off
+	}
+}
+
+func (e *Engine) authoredGroupBusValue(lane automationLane, base *sceneParameterState) (float32, bool) {
+	if int(lane.track) >= len(e.groupBuses) {
+		return 0, false
+	}
+	p := &base.groupBuses[lane.track]
+	switch lane.id {
+	case kernel.ParamMixBusLevel:
+		if p.off {
+			return float32(math.Inf(-1)), true
+		}
+		return p.gainDB, true
+	case kernel.ParamMixBusPan:
+		return p.pan, true
+	default:
+		return 0, false
+	}
 }

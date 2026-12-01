@@ -15,7 +15,8 @@ import (
 // parameters left by the last playback position. DSP instances stay in place.
 // This snapshot is allocated at construction, never on the audio thread.
 type sceneParameterState struct {
-	tracks     [MaxTracks]sceneTrackParameters
+	tracks [MaxTracks]sceneTrackParameters
+	groupBusSceneDefaults
 	layerMask  trackMask
 	soloCount  int
 	delay      fx.DelayParams
@@ -110,6 +111,9 @@ func (e *Engine) captureSceneDefaults() {
 	if e.compMusic != nil {
 		e.sceneDefaults.compressor = e.compMusic.Params()
 	}
+	if groupBusesEnabled {
+		e.captureGroupBusDefaults(e.sceneDefaults)
+	}
 }
 
 // restoreAuthoredAndCommitted returns every parameter to the state a fresh start
@@ -139,6 +143,9 @@ func (e *Engine) restoreSceneDefaults() bool {
 		if !e.restoreVoiceState(&e.voices[i], &base.tracks[i]) {
 			return false
 		}
+	}
+	if groupBusesEnabled {
+		e.restoreGroupBusDefaults(base)
 	}
 	// A route adds to the value it saw last; after the restore that is the
 	// authored value again, not a scene's.

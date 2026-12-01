@@ -1192,7 +1192,7 @@ func requestedFX(raw json.RawMessage) (mixerFXValue, error) {
 
 // mixerEffectKinds are the effect kinds AddEffect and the fx.<name> mixer
 // path declare: every kind the language has.
-var mixerEffectKinds = valueList("effect-kind", "drive", "delay", "reverb", "comp", "eq", "deesser", "ampcab", "chorus", "tape", "transient", "width", "limiter", "convolution")
+var mixerEffectKinds = valueList("effect-kind", "drive", "delay", "reverb", "comp", "eq", "deesser", "ampcab", "chorus", "tape", "transient", "width", "multiband", "phaser", "limiter", "convolution")
 
 func knownMixerEffectKind(kind string) bool {
 	return containsMixerString(mixerEffectKinds, kind)
@@ -1391,12 +1391,14 @@ func spacedMixerValue(value string) string {
 // Example: {"kind":"addeffect","name":"warble","effectkind":"tape"}
 // Example: {"kind":"addeffect","name":"punch","effectkind":"transient","inserton":"master","settings":{"attack":"3dB"}}
 // Example: {"kind":"addeffect","name":"stereo","effectkind":"width","inserton":"master","settings":{"amount":1.2,"bass_mono":"120Hz"}}
+// Example: {"kind":"addeffect","name":"ott","effectkind":"multiband","inserton":"master","settings":{"upward":0.5,"mix":0.6}}
+// Example: {"kind":"addeffect","name":"swish","effectkind":"phaser","inserton":"keys","settings":{"rate":"0.4Hz","stages":6,"mix":0.5}}
 // Example: {"kind":"addeffect","name":"ceiling","effectkind":"limiter","inserton":"master","settings":{"ceiling":"-2dBTP"}}
 // Example: {"kind":"addeffect","name":"space","effectkind":"convolution","inserton":"master","settings":{"asset":"vocal","mix":0.2}}
 type AddEffect struct {
 	Name           string                     `json:"name" cicada:"required"`                                                        // the new effect's name: lowercase letters, digits, _ and -, at most 64 bytes
 	EffectKind     string                     `json:"effectkind" values:"effect-kind" cicada:"required,selects"`                     // the effect's kind
-	InsertOn       string                     `json:"inserton,omitempty" when:"effectkind=comp|transient|width|limiter|convolution"` // a track's name, group bus, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain
+	InsertOn       string                     `json:"inserton,omitempty" when:"effectkind=comp|transient|width|multiband|phaser|limiter|convolution"` // a track's name, group bus, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain
 	Before         string                     `json:"before,omitempty"`                                                              // an insert of that chain to put the new effect in front of; default the end of the chain; without inserton, the chain that holds it
 	After          string                     `json:"after,omitempty"`                                                               // an insert of that chain to put the new effect behind
 	Settings       map[string]json.RawMessage `json:"settings,omitempty" when:"effectkind=convolution"`                              // initial settings, field to value, such as {"ceiling":"-2dBTP"}; a convolution needs its asset

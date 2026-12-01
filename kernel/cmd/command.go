@@ -221,7 +221,7 @@ func (c Command) Validate(tracks uint8) error {
 		if c.Track != 0xff {
 			return validationError("global command requires track 255")
 		}
-	} else if c.Track >= tracks && !(c.Op == OpSetParam && c.Track == 0xff) {
+	} else if c.Track >= tracks && !(c.Op == OpSetParam && (c.Track == 0xff || busParamSupported)) {
 		return validationError("command track is out of range")
 	}
 	switch c.Op {
@@ -274,7 +274,11 @@ func (c Command) Validate(tracks uint8) error {
 		if spec.Curve == "toggle" && value != 0 && value != 1 {
 			return validationError("toggle parameter must be zero or one")
 		}
-		if spec.Scope == "global" && c.Track != 0xff || spec.Scope == "track" && c.Track >= tracks {
+		if busParamSupported && spec.Scope == "bus" {
+			if c.Track >= 8 {
+				return validationError("parameter track scope is invalid")
+			}
+		} else if spec.Scope == "global" && c.Track != 0xff || spec.Scope == "track" && c.Track >= tracks {
 			return validationError("parameter track scope is invalid")
 		}
 		if c.Arg1 != 0 {

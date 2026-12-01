@@ -51,13 +51,14 @@ var (
 	effectInsertRoutes = map[string][]string{
 		"drive": {"track", "master"}, "eq": {"track", "master"}, "comp": {"track", "music", "master"},
 		"deesser": {"track", "master"}, "ampcab": {"track"}, "chorus": {"track"},
-		"transient": {"track", "master"}, "width": {"track", "master"}, "limiter": {"master"}, "convolution": {"master"},
+		"transient": {"track", "master"}, "width": {"track", "master"}, "multiband": {"track", "master"}, "phaser": {"track"},
+		"limiter": {"master"}, "convolution": {"master"},
 		"delay": {"track"}, "tape": {"track"}, "reverb": {"track"},
 	}
 	effectIsReturn = map[string]bool{"delay": true, "reverb": true, "tape": true}
 	// These kinds work only in an insert chain; validation refuses one that
 	// no chain holds.
-	effectNeedsInsert = map[string]bool{"comp": true, "transient": true, "width": true, "limiter": true, "convolution": true}
+	effectNeedsInsert = map[string]bool{"comp": true, "transient": true, "width": true, "multiband": true, "phaser": true, "limiter": true, "convolution": true}
 )
 
 // Insert chain limits of the language.
