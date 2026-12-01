@@ -251,6 +251,20 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 		}
 		p.Kind, p.Width = engine.TrackEffectWidth, &v.Width
 		return p, "", p.Validate(rate)
+	case "multiband":
+		v, err := MultibandParamsFromValues(effect.Params)
+		if err != nil {
+			return p, "", err
+		}
+		p.Kind, p.Multiband = engine.TrackEffectMultiband, &v
+		return p, "", p.Validate(rate)
+	case "phaser":
+		v, err := PhaserParamsFromValues(effect.Params)
+		if err != nil {
+			return p, "", err
+		}
+		p.Kind, p.Phaser = engine.TrackEffectPhaser, &v
+		return p, "", p.Validate(rate)
 	}
 	return p, "", fmt.Errorf("CICADA-UNSUPPORTED: %s as a track insert is not implemented", semanticEffectKind(effect))
 }

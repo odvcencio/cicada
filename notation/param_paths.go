@@ -203,6 +203,9 @@ func resolveNotationPath(score *Score, path string) (paramdefs.Descriptor, strin
 		setting := strings.Join(parts[1:], ".")
 		for _, descriptor := range paramdefs.Registry {
 			if descriptor.Scope == scope && descriptor.Path == setting {
+				if (owner == "music" || owner == "sfx") && (setting == "level" || setting == "pan") {
+					descriptor.Live, descriptor.Automatable = false, false
+				}
 				return descriptor, scope, owner, "", ""
 			}
 		}

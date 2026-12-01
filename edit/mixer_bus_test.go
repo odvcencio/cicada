@@ -195,7 +195,7 @@ func TestGroupBusInsertsSidechainSendsAndLevelOff(t *testing.T) {
 	}
 	cur := string(res.Source)
 	// All 11 track-route kinds can be inserted on a user group bus (up to 8 per chain; verify all kinds individually first).
-	for _, kind := range []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "delay", "tape", "reverb"} {
+	for _, kind := range []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "multiband", "phaser", "delay", "tape", "reverb"} {
 		name := "fx_" + kind
 		added, err := applyBusIntent(t, cur, &edits.AddEffect{Name: name, EffectKind: kind, InsertOn: "drums"}, false)
 		if err != nil {

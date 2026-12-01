@@ -15,17 +15,21 @@ const (
 )
 
 type trackEffectExtra struct {
-	EQBands [3]pro.Band    `json:",omitempty"`
-	Delay   *fx.DelayParams `json:",omitempty"`
-	Tape    *tape.Params    `json:",omitempty"`
-	Reverb  *fx.ReverbParams `json:",omitempty"`
+	EQBands   [3]pro.Band          `json:",omitempty"`
+	Delay     *fx.DelayParams      `json:",omitempty"`
+	Tape      *tape.Params         `json:",omitempty"`
+	Reverb    *fx.ReverbParams     `json:",omitempty"`
+	Multiband *pro.MultibandParams `json:",omitempty"`
+	Phaser    *pro.PhaserParams    `json:",omitempty"`
 }
 
 type trackEffectStageExtra struct {
-	eqExtra [3]pro.Band
-	delay   *fx.Delay
-	tape    *tape.Tape
-	reverb  *fx.Reverb
+	eqExtra   [3]pro.Band
+	delay     *fx.Delay
+	tape      *tape.Tape
+	reverb    *fx.Reverb
+	multiband *pro.Multiband
+	phaser    *pro.Phaser
 }
 
 func (p TrackEffectConfig) extraParamCount() int {
@@ -37,6 +41,12 @@ func (p TrackEffectConfig) extraParamCount() int {
 		count++
 	}
 	if p.Reverb != nil {
+		count++
+	}
+	if p.Multiband != nil {
+		count++
+	}
+	if p.Phaser != nil {
 		count++
 	}
 	return count
@@ -75,6 +85,22 @@ func (p TrackEffectConfig) validateExtra(rate int) error {
 			}
 			return nil
 		}
+	case TrackEffectMultiband:
+		if p.Multiband != nil {
+			if err := p.Multiband.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+			return nil
+		}
+	case TrackEffectPhaser:
+		if p.Phaser != nil {
+			if err := p.Phaser.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+			return nil
+		}
+	default:
+		return engineError("track effect kind and parameters do not match")
 	}
 	return engineError("track effect parameter is missing")
 }
@@ -107,6 +133,12 @@ func (s *trackEffectStage) initExtraStage(p TrackEffectConfig, rate int, bpmMill
 			return err
 		}
 		return s.reverb.SetParams(*p.Reverb)
+	case TrackEffectMultiband:
+		s.multiband, err = pro.NewMultiband(rate, *p.Multiband)
+		return err
+	case TrackEffectPhaser:
+		s.phaser, err = pro.NewPhaser(rate, *p.Phaser)
+		return err
 	default:
 		return nil
 	}
@@ -125,6 +157,12 @@ func (s *trackEffectStage) processExtraStage(l, r float32) (float32, float32, bo
 	case s.reverb != nil:
 		outL, outR := s.reverb.Process(l, r)
 		return outL, outR, s.reverb.Fault(), true
+	case s.multiband != nil:
+		outL, outR := s.multiband.Process(l, r)
+		return outL, outR, s.multiband.Fault(), true
+	case s.phaser != nil:
+		outL, outR := s.phaser.Process(l, r)
+		return outL, outR, s.phaser.Fault(), true
 	default:
 		return l, r, false, false
 	}
@@ -139,6 +177,12 @@ func (s *trackEffectStage) resetExtraStage() {
 	}
 	if s.reverb != nil {
 		s.reverb.Reset()
+	}
+	if s.multiband != nil {
+		s.multiband.Reset()
+	}
+	if s.phaser != nil {
+		s.phaser.Reset()
 	}
 }
 

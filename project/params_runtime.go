@@ -151,6 +151,16 @@ func ParamAddresses(p *Project) []ParamAddress {
 			}
 		}
 	}
+	for _, bus := range p.Buses {
+		if bus.ID == "music" || bus.ID == "sfx" {
+			continue
+		}
+		for _, descriptor := range paramdefs.Registry {
+			if descriptor.ID == "mix.bus.level" || descriptor.ID == "mix.bus.pan" {
+				addresses = append(addresses, ParamAddress{Address: bus.ID + "." + descriptor.Path, Param: descriptor.ID, Value: mixerParamValue(bus.Mixer, descriptor)})
+			}
+		}
+	}
 	if p.Master != nil {
 		for _, descriptor := range paramdefs.Registry {
 			if descriptor.Scope == "master" {

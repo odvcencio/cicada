@@ -202,3 +202,26 @@ fx lush-hall reverb {
   predelay = 32ms
   mix = 1
 }
+
+fx ott-glue multiband {
+  low_xover = 180Hz
+  high_xover = 2800Hz
+  low_thresh = -24dB
+  mid_thresh = -22dB
+  high_thresh = -24dB
+  ratio = 4
+  upward = 0.5
+  attack = 5ms
+  release = 100ms
+  mix = 0.65
+}
+
+fx stereo-phaser phaser {
+  rate = 0.45Hz
+  depth = 0.75
+  center = 1000Hz
+  feedback = 0.45
+  stages = 6
+  stereo = 0.7
+  mix = 0.55
+}

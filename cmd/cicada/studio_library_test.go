@@ -85,9 +85,13 @@ func TestStudioLibraryPreviewsUseKernelAndDoNotWrite(t *testing.T) {
 					t.Fatal(err)
 				}
 				effectKind := libraryEffectKind(sources, item)
-				if effectKind == "limiter" || effectKind == "convolution" {
+				if effectKind == "limiter" || effectKind == "convolution" || effectKind == "multiband" || effectKind == "phaser" {
 					r := studioCall(t, h, "/api/library/preview", studioEdit{Revision: studioRevision([]byte(studioLibraryScore)), Path: item.Path, Item: item.Name, Mode: "browser", Rate: 48000})
-					if r.Code != 422 || !strings.Contains(r.Body.String(), "prepared master processor must be loaded separately") {
+					wantErr := "prepared master processor must be loaded separately"
+					if effectKind == "multiband" || effectKind == "phaser" {
+						wantErr = "multiband and phaser inserts are not supported in portable browser images"
+					}
+					if r.Code != 422 || !strings.Contains(r.Body.String(), wantErr) {
 						t.Fatalf("%s browser preview: %d %s", effectKind, r.Code, r.Body.String())
 					}
 					p, _, err := studioLibraryPreviewProject(filename, item)

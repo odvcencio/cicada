@@ -101,6 +101,9 @@ func (e *Engine) authoredValue(lane automationLane, base *sceneParameterState) (
 		}
 		return 0, false
 	}
+	if groupBusesEnabled && int(id) < len(kernel.Params) && kernel.Params[id].Scope == "bus" {
+		return e.authoredGroupBusValue(lane, base)
+	}
 	if int(lane.track) >= e.tracks {
 		return 0, false
 	}

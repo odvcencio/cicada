@@ -20,7 +20,7 @@ func (s *studioApp) effectChain(v workspace, csrf string, strip mixerStrip) gosx
 	var names []string
 	if v.Project != nil {
 		for _, fx := range v.Project.Effects {
-			if fx.Kind == "drive" || fx.Kind == "eq" || fx.Kind == "comp" || fx.Kind == "deesser" || fx.Kind == "ampcab" || fx.Kind == "chorus" || fx.Kind == "transient" || fx.Kind == "width" || fx.Kind == "delay" || fx.Kind == "tape" || fx.Kind == "reverb" {
+			if fx.Kind == "drive" || fx.Kind == "eq" || fx.Kind == "comp" || fx.Kind == "deesser" || fx.Kind == "ampcab" || fx.Kind == "chorus" || fx.Kind == "transient" || fx.Kind == "width" || fx.Kind == "multiband" || fx.Kind == "phaser" || fx.Kind == "delay" || fx.Kind == "tape" || fx.Kind == "reverb" {
 				names = append(names, fx.ID)
 			}
 		}

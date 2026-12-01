@@ -104,3 +104,66 @@ func TestBrowserFeaturesEchoHighpass(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserFeaturesMultibandAndPhaser(t *testing.T) {
+	for _, tc := range []struct {
+		name, src, want string
+	}{
+		{
+			name: "track-multiband",
+			src:  "cicada 2\nfx glue multiband {}\ntrack lead acid { insert = glue }\npattern p { c3 . }\nscene main { lead = p }\nsong { main }\n",
+			want: "multiband compressor",
+		},
+		{
+			name: "master-multiband",
+			src:  "cicada 2\nfx glue multiband {}\ntrack lead acid {}\npattern p { c3 . }\nscene main { lead = p }\nsong { main }\nmaster { insert = glue }\n",
+			want: "multiband compressor",
+		},
+		{
+			name: "track-phaser",
+			src:  "cicada 2\nfx swish phaser {}\ntrack lead acid { insert = swish }\npattern p { c3 . }\nscene main { lead = p }\nsong { main }\n",
+			want: "phaser",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := t.TempDir() + "/main.cicada"
+			if err := os.WriteFile(path, []byte(tc.src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out, stderr bytes.Buffer
+			if err := checkCommand([]string{path}, &out, &stderr); err != nil {
+				t.Fatalf("desktop check failed: %v\n%s", err, stderr.String())
+			}
+			out.Reset()
+			stderr.Reset()
+			if err := checkCommand([]string{"--profile", "browser", path}, &out, &stderr); err == nil {
+				t.Fatalf("expected --profile browser to reject %s", tc.name)
+			}
+			if !strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("expected %q in stderr, got:\n%s", tc.want, stderr.String())
+			}
+		})
+	}
+
+	// Importing std/fx without routing ott-glue or stereo-phaser must pass browser profile.
+	lib, err := project.InspectLibrary(t.TempDir(), "std/fx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/cicada.mod", []byte("project browser-std-fx\ncicada 2\nentry \"main.cicada\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/cicada.sum", []byte("std/fx std sha256:"+lib.SHA256+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := "cicada 2\nimport \"std/fx\"\ntrack lead acid { insert = fx.warm-drive }\npattern p { c3 . }\nscene main { lead = p }\nsong { main }\n"
+	path := dir + "/main.cicada"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	if err := checkCommand([]string{"--profile", "browser", path}, &out, &stderr); err != nil {
+		t.Fatalf("expected --profile browser to allow unused std/fx multiband/phaser: %v\n%s", err, stderr.String())
+	}
+}

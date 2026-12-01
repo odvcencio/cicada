@@ -222,6 +222,8 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	for _, control := range cfg.Automation {
 		if id := kernel.ParamID(control.Index); id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackDriveMix {
 			return nil, imageError("portable images do not support live track EQ or drive controls; play and render the score natively")
+		} else if id == kernel.ParamMixBusLevel || id == kernel.ParamMixBusPan {
+			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
 		}
 	}
 	for _, mapping := range cfg.MacroMappings {

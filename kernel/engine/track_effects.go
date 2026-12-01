@@ -52,6 +52,8 @@ const (
 	TrackEffectDelay
 	TrackEffectTape
 	TrackEffectReverb
+	TrackEffectMultiband
+	TrackEffectPhaser
 )
 
 // TrackEffectConfig is copied into independent, bounded audio-thread state.
@@ -133,6 +135,10 @@ func (p TrackEffectConfig) Validate(rate int) error {
 			return engineError("inline delay, tape, and reverb require the full kernel")
 		}
 		return p.validateExtra(rate)
+	default:
+		if inlineTimeFXEnabled {
+			return p.validateExtra(rate)
+		}
 	}
 	return engineError("track effect kind and parameters do not match")
 }

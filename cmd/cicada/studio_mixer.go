@@ -291,6 +291,10 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 			if !found {
 				continue
 			}
+			if field == "level" || field == "pan" {
+				descriptor.Live, descriptor.Automatable = false, false
+				apiAddress = ""
+			}
 			fieldPath := busID + "." + field
 			sourceName := strings.Split(field, ".")[0]
 			sourceValue := trackMixerSourceText(params, sourceName)
@@ -364,6 +368,9 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 				}
 			}
 			control := mixerField{Path: fieldPath, Value: value, SourceValue: sourceValue, Descriptor: descriptor, SourceRange: ranges[fieldPath]}
+			if field == "level" || field == "pan" {
+				control.Address = mixerAddressFor(addresses, bus.Name, "mix.bus."+field, "bus")
+			}
 			if field == "out" {
 				control.Choices = []string{"master", "music"}
 			}
@@ -772,7 +779,7 @@ func mixerInsertCapability(kind, owner string, names []string, score *notation.S
 		if effect == nil {
 			return unsupported("insert references undeclared effect " + name)
 		}
-		if (kind == "track" || isGroupBus) && effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" {
+		if (kind == "track" || isGroupBus) && effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" {
 			return unsupported(effect.Kind + " as a " + kind + " insert is not implemented")
 		}
 		if kind == "bus" && !isGroupBus && (owner != "music" || effect.Kind != "comp") {

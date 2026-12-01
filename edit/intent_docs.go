@@ -46,6 +46,8 @@ var intentDocs = map[string]typeDoc{
 			"{\"kind\":\"addeffect\",\"name\":\"warble\",\"effectkind\":\"tape\"}",
 			"{\"kind\":\"addeffect\",\"name\":\"punch\",\"effectkind\":\"transient\",\"inserton\":\"master\",\"settings\":{\"attack\":\"3dB\"}}",
 			"{\"kind\":\"addeffect\",\"name\":\"stereo\",\"effectkind\":\"width\",\"inserton\":\"master\",\"settings\":{\"amount\":1.2,\"bass_mono\":\"120Hz\"}}",
+			"{\"kind\":\"addeffect\",\"name\":\"ott\",\"effectkind\":\"multiband\",\"inserton\":\"master\",\"settings\":{\"upward\":0.5,\"mix\":0.6}}",
+			"{\"kind\":\"addeffect\",\"name\":\"swish\",\"effectkind\":\"phaser\",\"inserton\":\"keys\",\"settings\":{\"rate\":\"0.4Hz\",\"stages\":6,\"mix\":0.5}}",
 			"{\"kind\":\"addeffect\",\"name\":\"ceiling\",\"effectkind\":\"limiter\",\"inserton\":\"master\",\"settings\":{\"ceiling\":\"-2dBTP\"}}",
 			"{\"kind\":\"addeffect\",\"name\":\"space\",\"effectkind\":\"convolution\",\"inserton\":\"master\",\"settings\":{\"asset\":\"vocal\",\"mix\":0.2}}",
 		},

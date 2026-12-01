@@ -437,22 +437,16 @@ func (s *studio) applyProjectControlPreview(p *project.Project, message audioCli
 		if lookupErr != nil {
 			return fmt.Errorf("unknown parameter address")
 		}
-		descriptor, ok := project.LookupParamDescriptor(address.Param)
-		if !ok || !descriptor.Live {
+		resolved, resolveErr := project.ResolveParameterPath(p, message.Address)
+		if resolveErr != nil || !resolved.Descriptor.Live {
 			return fmt.Errorf("parameter is not live")
 		}
-		found := false
-		for index := range kernel.Params {
-			if kernel.Params[index].Name == address.Param {
-				id, found = kernel.ParamID(index), true
-				break
-			}
-		}
-		if !found {
-			return fmt.Errorf("parameter is not live")
-		}
+		descriptor := resolved.Descriptor
+		id = resolved.ID
 		if descriptor.Scope == "global" {
 			track = 0xff
+		} else if descriptor.Scope == "bus" {
+			track = resolved.Track
 		} else {
 			trackName = address.Track
 		}

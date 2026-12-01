@@ -52,7 +52,15 @@ func TestPortableImageRejectsMultiBandEQAndInlineTimeFX(t *testing.T) {
 	tapeStage.Tape = &tp
 	reverbStage := engine.TrackEffectConfig{Kind: engine.TrackEffectReverb}
 	reverbStage.Reverb = &rv
-	for _, stage := range []engine.TrackEffectConfig{delayStage, tapeStage, reverbStage} {
+	mb := pro.DefaultMultibandParams()
+	mb.Enabled = true
+	ph := pro.DefaultPhaserParams()
+	ph.Enabled = true
+	mbStage := engine.TrackEffectConfig{Kind: engine.TrackEffectMultiband}
+	mbStage.Multiband = &mb
+	phStage := engine.TrackEffectConfig{Kind: engine.TrackEffectPhaser}
+	phStage.Phaser = &ph
+	for _, stage := range []engine.TrackEffectConfig{delayStage, tapeStage, reverbStage, mbStage, phStage} {
 		if _, err := Encode(baseCfg(stage)); err == nil {
 			t.Fatalf("expected inline stage kind %d to fail Encode", stage.Kind)
 		}

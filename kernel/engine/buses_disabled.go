@@ -2,7 +2,11 @@
 
 package engine
 
-import "m31labs.dev/cicada/kernel/mix"
+import (
+	"m31labs.dev/cicada/kernel"
+	"m31labs.dev/cicada/kernel/cmd"
+	"m31labs.dev/cicada/kernel/mix"
+)
 
 const (
 	groupBusesEnabled      = false
@@ -15,6 +19,7 @@ type groupBusTapFrame struct{}
 func (t *TapFrame) setGroupBusTap(index int, left, right float32) {}
 
 type groupBusEngineState struct{}
+type groupBusSceneDefaults struct{}
 
 func (e *Engine) initGroupBuses(cfg *Config) error { return nil }
 func (e *Engine) initSidechain(cfg *Config) error  { return nil }
@@ -34,4 +39,12 @@ func (e *Engine) renderTrackSidechainPass(frame int, outL, outR []float32) bool 
 }
 func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, sendBL, sendBR *float32) (float32, float32, uint16) {
 	return 0, 0, 0
+}
+func (e *Engine) validBusAutomation(cfg *Config, c cmd.Command) bool { return false }
+func (e *Engine) setGroupBusParam(c cmd.Command, id kernel.ParamID, value float32, off, immediate bool) {
+}
+func (e *Engine) captureGroupBusDefaults(base *sceneParameterState)  {}
+func (e *Engine) restoreGroupBusDefaults(base *sceneParameterState) {}
+func (e *Engine) authoredGroupBusValue(lane automationLane, base *sceneParameterState) (float32, bool) {
+	return 0, false
 }
