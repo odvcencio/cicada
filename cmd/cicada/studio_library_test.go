@@ -79,6 +79,35 @@ func TestStudioLibraryPreviewsUseKernelAndDoNotWrite(t *testing.T) {
 	_ = json.Unmarshal(r.Body.Bytes(), &state)
 	for _, item := range state.Items {
 		t.Run(item.Path+"/"+item.Name, func(t *testing.T) {
+			if item.Path == "std/fx" {
+				sources, _, err := studioLibraryPins(filename, []byte(fmt.Sprintf("cicada 2\nimport %q\n", item.Path)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				effectKind := libraryEffectKind(sources, item)
+				if effectKind == "tape" || effectKind == "limiter" || effectKind == "convolution" {
+					r := studioCall(t, h, "/api/library/preview", studioEdit{Revision: studioRevision([]byte(studioLibraryScore)), Path: item.Path, Item: item.Name, Mode: "browser", Rate: 48000})
+					wantErr := "portable images have no tape echo"
+					if effectKind != "tape" {
+						wantErr = "prepared master processor must be loaded separately"
+					}
+					if r.Code != 422 || !strings.Contains(r.Body.String(), wantErr) {
+						t.Fatalf("%s browser preview: %d %s", effectKind, r.Code, r.Body.String())
+					}
+					p, _, err := studioLibraryPreviewProject(filename, item)
+					if err != nil {
+						t.Fatal(err)
+					}
+					cfg, err := project.CompileEngine(p, 48000, 128)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := engine.New(cfg); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+			}
 			r := studioCall(t, h, "/api/library/preview", studioEdit{Revision: studioRevision([]byte(studioLibraryScore)), Path: item.Path, Item: item.Name, Mode: "browser", Rate: 48000})
 			if r.Code != 200 {
 				t.Fatalf("preview: %d %s", r.Code, r.Body.String())

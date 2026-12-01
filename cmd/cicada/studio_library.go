@@ -236,6 +236,8 @@ func studioLibraryPreviewProject(scorePath string, item studioLibraryItem) (*pro
 		switch libraryEffectKind(sources, item) {
 		case "comp":
 			binding += "bus music { insert=" + ref + " }\ntrack preview piano {}\n"
+		case "limiter", "convolution":
+			binding += "master { insert=" + ref + " }\ntrack preview piano {}\n"
 		case "delay", "tape", "reverb":
 			binding += "track preview piano { send " + ref + " = 0.4 }\n"
 		default:
