@@ -114,10 +114,10 @@ func TestAddInsertKindsAndReturns(t *testing.T) {
 		want   string
 		absent string
 	}{
-		{mixerChannel{Kind: "track", ID: "bass"}, "drive,eq,comp,deesser,ampcab,chorus", "limiter"},
+		{mixerChannel{Kind: "track", ID: "bass"}, "drive,eq,comp,deesser,ampcab,chorus,transient,width", "limiter"},
 		{mixerChannel{Kind: "bus", ID: "music"}, "comp", "eq"},
 		{mixerChannel{Kind: "bus", ID: "sfx"}, "", "comp"},
-		{mixerChannel{Kind: "master", ID: "master"}, "eq,comp,transient,width,limiter,convolution", "drive"},
+		{mixerChannel{Kind: "master", ID: "master"}, "drive,eq,comp,deesser,transient,width,limiter,convolution", "ampcab"},
 		{mixerChannel{Kind: "return", ID: "echo"}, "", "comp"},
 	} {
 		if got := strings.Join(insertKinds(tc.c), ","); got != tc.want {

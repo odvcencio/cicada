@@ -62,3 +62,36 @@ func TestTrackEffectsWAVPreservesNativeProcessingLatencyAndBlocks(t *testing.T) 
 		}
 	}
 }
+
+func TestSingleStageTrackTransientAndWidthUseScheduledEngine(t *testing.T) {
+	for _, fxDecl := range []string{
+		"fx snap transient { attack = 3dB }\ntrack lead acid { insert = snap }\n",
+		"fx spread width { amount = 1.5 bass_mono = 120Hz }\ntrack lead acid { insert = spread }\n",
+	} {
+		source := "cicada 2\ntempo 120\n" + fxDecl + "pattern line acid { 1 . 3 . 5 . 3 . }\nscene main { lead = line }\nsong { main }\n"
+		score, ds := notation.Parse([]byte(source))
+		for _, d := range ds {
+			if d.Severity == "error" {
+				t.Fatalf("parse error: %+v", d)
+			}
+		}
+		if !UsesScheduledEngine(score, Options{}) {
+			t.Fatalf("expected single-stage insert to route through scheduled engine: %s", fxDecl)
+		}
+		p, _ := project.FromScore(score)
+		cfg, err := project.CompileEngine(p, 48000, 128)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := engine.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		native := driftEngine(t, cfg, 1, .1, e.LatencyFrames())
+		offline := driftOffline(t, score, 1, .1, 128)
+		peak, _ := driftDelta(t, offline, native)
+		if peak > 1e-6 {
+			t.Fatalf("single-stage track effect export/native difference %g", peak)
+		}
+	}
+}

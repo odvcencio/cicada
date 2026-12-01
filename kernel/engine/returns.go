@@ -43,6 +43,7 @@ type RoutingConfig struct {
 // sum this frame's sends, as the frame loop's locals do for slots A and B.
 type extraReturn struct {
 	reverb       *fx.Reverb
+	slot         uint8
 	sendL, sendR float32
 }
 
@@ -92,6 +93,7 @@ func (e *Engine) initRouting(cfg *Config) error {
 		}
 		reverb.Reset()
 		state.returns[i].reverb = reverb
+		state.returns[i].slot = spec.Slot
 		bySlot[spec.Slot] = i
 	}
 	for track, sends := range r.TrackSends {

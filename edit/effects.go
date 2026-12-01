@@ -49,9 +49,9 @@ func refuse(reason, field, format string, args ...any) error {
 // be. A kind with no insert route is a send return.
 var (
 	effectInsertRoutes = map[string][]string{
-		"drive": {"track"}, "eq": {"track", "master"}, "comp": {"track", "music", "master"},
-		"deesser": {"track"}, "ampcab": {"track"}, "chorus": {"track"},
-		"transient": {"master"}, "width": {"master"}, "limiter": {"master"}, "convolution": {"master"},
+		"drive": {"track", "master"}, "eq": {"track", "master"}, "comp": {"track", "music", "master"},
+		"deesser": {"track", "master"}, "ampcab": {"track"}, "chorus": {"track"},
+		"transient": {"track", "master"}, "width": {"track", "master"}, "limiter": {"master"}, "convolution": {"master"},
 	}
 	effectIsReturn = map[string]bool{"delay": true, "reverb": true, "tape": true}
 	// These kinds work only in an insert chain; validation refuses one that

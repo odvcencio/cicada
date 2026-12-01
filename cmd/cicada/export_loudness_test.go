@@ -1098,6 +1098,115 @@ func TestExportLoudnessLimiterCeilingAboveExportCeilingDirect(t *testing.T) {
 	testLimiterCeilingAboveExportCeiling(t, false)
 }
 
+func TestExportLoudnessGuardRailFlags(t *testing.T) {
+	// Default parsed values match 6.0 / 12.0.
+	_, _, target, err := parseRenderArgs([]string{"-o", "out.wav", "--loudness", "-14"}, 24, io.Discard)
+	if err != nil {
+		t.Fatalf("default parseRenderArgs: %v", err)
+	}
+	if target.maxLimiterReductionDB() != 6.0 || target.maxInputGainDB() != 12.0 {
+		t.Fatalf("unexpected defaults: limiter=%.2f inputGain=%.2f", target.maxLimiterReductionDB(), target.maxInputGainDB())
+	}
+
+	// Valid custom bounds including 0 for --max-input-gain.
+	_, _, target, err = parseRenderArgs([]string{"-o", "out.wav", "--loudness", "-14", "--max-limiter-reduction", "10.5", "--max-input-gain", "0"}, 24, io.Discard)
+	if err != nil {
+		t.Fatalf("custom parseRenderArgs: %v", err)
+	}
+	if target.maxLimiterReductionDB() != 10.5 || target.maxInputGainDB() != 0 {
+		t.Fatalf("unexpected custom limits: limiter=%.2f inputGain=%.2f", target.maxLimiterReductionDB(), target.maxInputGainDB())
+	}
+
+	// Out-of-range values return *flagRangeError.
+	for _, tc := range []struct {
+		flag, val, bound string
+	}{
+		{"--max-limiter-reduction", "0.4", "minimum"},
+		{"--max-limiter-reduction", "12.5", "maximum"},
+		{"--max-input-gain", "-0.5", "minimum"},
+		{"--max-input-gain", "24.5", "maximum"},
+	} {
+		_, _, _, err := parseRenderArgs([]string{"-o", "out.wav", "--loudness", "-14", tc.flag, tc.val}, 24, io.Discard)
+		var rangeErr *flagRangeError
+		if !errors.As(err, &rangeErr) || rangeErr.flag != tc.flag || rangeErr.bound != tc.bound {
+			t.Fatalf("%s=%s: got %v, want flagRangeError(%s, %s)", tc.flag, tc.val, err, tc.flag, tc.bound)
+		}
+	}
+
+	// stems refuses --max-limiter-reduction and --max-input-gain.
+	for _, flagName := range []string{"--max-limiter-reduction", "--max-input-gain"} {
+		if _, _, _, err := parseRenderArgs([]string{"-o", "stems", flagName, "6"}, 32, io.Discard); err == nil {
+			t.Fatalf("stems accepted %s", flagName)
+		}
+	}
+
+	// --max-input-gain 0 caps input gain on a quiet score with a limiter.
+	source, err := os.ReadFile(filepath.Join("testdata", "export-loudness", "punchy-limiter.cicada"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quietPath := filepath.Join(t.TempDir(), "quiet-limiter.cicada")
+	if err := os.WriteFile(quietPath, []byte(strings.Replace(string(source), "level = 6dB ", "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inspection, err := inspectScore(quietPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := render.Options{SampleRate: 48000, Bits: 24, Bars: 4, TailSec: 3}
+	loudTarget := renderTargetOptions{LoudnessTarget: -4, TruePeakMaxDBTP: -1, Tolerance: .5, Loudness: true, MaxLimiterReductionDB: 6, MaxInputGainDB: 0, ExplicitMaxInputGain: true}
+	result, err := renderLoudnessFileReport(inspection.score, filepath.Join(t.TempDir(), "capped0.wav"), opts, loudTarget, nil)
+	var shortfall *loudnessShortfallError
+	if !errors.As(err, &shortfall) || shortfall.reason != "loudness_shortfall_at_input_gain_cap" || shortfall.limit != "+0dB" {
+		t.Fatalf("expected input gain cap shortfall at +0dB, got err=%v (result=%+v)", err, result)
+	}
+	if result.AppliedGainDB > 1e-9 {
+		t.Fatalf("applied gain %.2f dB exceeded 0 dB cap", result.AppliedGainDB)
+	}
+
+	// Raising --max-limiter-reduction lets a score reach a target blocked at 6 dB.
+	inspection, opts, punchy := exportFixture(t, "punchy-limiter.cicada", "loud")
+	if err := applyExportTarget(inspection.semantic, &opts, &punchy); err != nil {
+		t.Fatal(err)
+	}
+	punchy.LoudnessTarget = -7.5
+	punchy.MaxLimiterReductionDB = 6
+	punchy.MaxInputGainDB = 24
+	punchy.ExplicitMaxInputGain = true
+	_, defaultErr := renderLoudnessFileReport(inspection.score, filepath.Join(t.TempDir(), "default.wav"), opts, punchy, nil)
+	var limShortfall *loudnessShortfallError
+	if !errors.As(defaultErr, &limShortfall) || limShortfall.reason != "loudness_shortfall_at_limiter_maximum" {
+		t.Fatalf("expected limiter shortfall at 6 dB cap for -7.5 LUFS, got %v", defaultErr)
+	}
+	punchy.MaxLimiterReductionDB = 12
+	raisedRes, raisedErr := renderLoudnessFileReport(inspection.score, filepath.Join(t.TempDir(), "raised.wav"), opts, punchy, nil)
+	if raisedErr != nil {
+		t.Fatalf("expected --max-limiter-reduction 12 to reach -7.5 LUFS, got err=%v (result=%+v)", raisedErr, raisedRes)
+	}
+	if raisedRes.MasterLimiterReductionDB <= 6.0 || raisedRes.MasterLimiterReductionDB > 12.0 {
+		t.Fatalf("expected limiter reduction in (6, 12], got %.2f", raisedRes.MasterLimiterReductionDB)
+	}
+
+	// Raising --max-input-gain lets a score apply more than +12 dB input gain
+	// and safely clamps against combined master gain (master.level + gain <= 24 dB).
+	punchy.LoudnessTarget = -7.5
+	punchy.MaxInputGainDB = 12
+	punchy.ExplicitMaxInputGain = true
+	_, cappedErr := renderLoudnessFileReport(inspection.score, filepath.Join(t.TempDir(), "capped12.wav"), opts, punchy, nil)
+	var capShortfall *loudnessShortfallError
+	if !errors.As(cappedErr, &capShortfall) || capShortfall.reason != "loudness_shortfall_at_input_gain_cap" {
+		t.Fatalf("expected input gain cap shortfall at +12 dB, got %v", cappedErr)
+	}
+	punchy.MaxInputGainDB = 24
+	highGainRes, highGainErr := renderLoudnessFileReport(inspection.score, filepath.Join(t.TempDir(), "raised-gain.wav"), opts, punchy, nil)
+	if highGainErr != nil {
+		t.Fatalf("expected --max-input-gain 24 to reach -7.5 LUFS, got err=%v (result=%+v)", highGainErr, highGainRes)
+	}
+	if highGainRes.AppliedGainDB <= 12.0 || highGainRes.AppliedGainDB > 18.0 {
+		t.Fatalf("expected applied gain in (12, 18], got %.2f", highGainRes.AppliedGainDB)
+	}
+}
+
 func TestExportLoudnessLimiterCeilingAboveExportCeilingScheduled(t *testing.T) {
 	testLimiterCeilingAboveExportCeiling(t, true)
 }

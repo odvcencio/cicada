@@ -1269,9 +1269,9 @@ func spacedMixerValue(value string) string {
 // AddEffect declares a new effect and, with InsertOn, inserts it in one
 // edit. The effect kind is EffectKind because the envelope's "kind" key names
 // the intent. It is SetParam's fx.<name> path with a typed request. Where a
-// kind may go follows the language: drive, deesser, ampcab and chorus are
-// track inserts; eq a track or master insert; comp a track, bus music or
-// master insert; transient, width, limiter and convolution master inserts;
+// kind may go follows the language: ampcab and chorus are track inserts;
+// drive, eq, deesser, transient and width are track or master inserts; comp a
+// track, bus music or master insert; limiter and convolution master inserts;
 // delay, tape and reverb send returns (one delay or tape, one reverb), which
 // a track reaches with setparam param:<track>.send.<name>. Bus sfx takes no
 // inserts. Comp, transient, width, limiter and convolution work only in an

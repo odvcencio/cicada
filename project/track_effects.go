@@ -173,6 +173,20 @@ func compileTrackEffect(effect Effect, rate int) (engine.TrackEffectConfig, erro
 		v, err := ChorusParamsFromValues(effect.Params)
 		p.Kind, p.Chorus = engine.TrackEffectChorus, &v
 		return p, err
+	case "transient":
+		v, err := masterEffectParams(effect)
+		if err != nil {
+			return p, err
+		}
+		p.Kind, p.Transient = engine.TrackEffectTransient, &v.Transient
+		return p, p.Validate(rate)
+	case "width":
+		v, err := masterEffectParams(effect)
+		if err != nil {
+			return p, err
+		}
+		p.Kind, p.Width = engine.TrackEffectWidth, &v.Width
+		return p, p.Validate(rate)
 	}
 	return p, fmt.Errorf("CICADA-UNSUPPORTED: %s as a track insert is not implemented", semanticEffectKind(effect))
 }

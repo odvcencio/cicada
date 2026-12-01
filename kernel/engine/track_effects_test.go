@@ -130,3 +130,63 @@ func TestTrackChainDriveLatencyAlignsEveryTrack(t *testing.T) {
 		}
 	}
 }
+
+func TestTrackTransientAndWidthEffectsAndLatencyAlignment(t *testing.T) {
+	tr := pro.DefaultTransientParams()
+	tr.Enabled = true
+	tr.AttackDB = 3
+	wd := pro.WidthParams{Enabled: true, Amount: 0, BassMonoHz: 120}
+	c, err := newTrackEffectChain(48000, []TrackEffectConfig{
+		{Kind: TrackEffectTransient, Transient: &tr},
+		{Kind: TrackEffectWidth, Width: &wd},
+	})
+	if err != nil {
+		t.Fatalf("newTrackEffectChain: %v", err)
+	}
+	if c.latency != 48 {
+		t.Fatalf("expected 48 frames latency for 48kHz transient, got %d", c.latency)
+	}
+	allocs := testing.AllocsPerRun(100, func() { c.Process(0.3, -0.1) })
+	if allocs != 0 {
+		t.Fatalf("transient+width Process allocated %g", allocs)
+	}
+	// Amount=0 sums mid only (mono).
+	l, r := c.Process(0.4, 0.2)
+	if math.Abs(float64(l-r)) > 1e-6 {
+		t.Fatalf("width=0 did not mono signal: L=%g R=%g", l, r)
+	}
+	c.Reset()
+	for i := 0; i < 128; i++ {
+		l, r := c.Process(0, 0)
+		if l != 0 || r != 0 {
+			t.Fatalf("reset retained state at %d: %g %g", i, l, r)
+		}
+	}
+
+	// Verify validation rejects bad transient/width configs.
+	badTr := tr
+	badTr.AttackDB = 24
+	if err := (TrackEffectConfig{Kind: TrackEffectTransient, Transient: &badTr}).Validate(48000); err == nil {
+		t.Fatal("accepted out-of-range transient")
+	}
+	badWd := wd
+	badWd.Amount = 3
+	if err := (TrackEffectConfig{Kind: TrackEffectWidth, Width: &badWd}).Validate(48000); err == nil {
+		t.Fatal("accepted out-of-range width")
+	}
+
+	// Verify active transient aligns dry track by 48 frames at 48 kHz.
+	cfg := testConfig()
+	trBypass := pro.DefaultTransientParams()
+	trBypass.Enabled = true
+	trBypass.AttackDB = 3
+	// Test track latency reporting through Engine.
+	cfg.Track[0].InsertChain = []TrackEffectConfig{{Kind: TrackEffectTransient, Transient: &trBypass}}
+	wet, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wet.TrackLatencyFrames() != 48 {
+		t.Fatalf("expected TrackLatencyFrames=48, got %d", wet.TrackLatencyFrames())
+	}
+}

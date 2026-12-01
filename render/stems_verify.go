@@ -102,11 +102,20 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 		songBars = int(p.MeterMap().BarsUntil(end))
 		songChanges, scoreMilli = project.SongTempoChanges(p), p.TempoMilli
 	}
-	names := make([]string, 0, len(manifest.Tracks)+5)
+	seenExtra := map[string]bool{}
+	for _, extra := range manifest.ExtraReturns {
+		if extra == "" || filepath.Base(extra) != extra || !strings.HasPrefix(extra, "return-") || !strings.HasSuffix(extra, ".wav") || extra == "return-a.wav" || extra == "return-b.wav" || seenExtra[extra] {
+			return report, fmt.Errorf("invalid stem manifest extra return")
+		}
+		seenExtra[extra] = true
+	}
+	names := make([]string, 0, len(manifest.Tracks)+5+len(manifest.ExtraReturns))
 	for index, track := range manifest.Tracks {
 		names = append(names, fmt.Sprintf("%02d-%s.wav", index+1, track.ID))
 	}
-	names = append(names, "return-a.wav", "return-b.wav", "music.wav", "sfx.wav", "master.wav")
+	names = append(names, "return-a.wav", "return-b.wav")
+	names = append(names, manifest.ExtraReturns...)
+	names = append(names, "music.wav", "sfx.wav", "master.wav")
 	files := make([]*os.File, 0, len(names))
 	defer func() {
 		for _, file := range files {
@@ -195,10 +204,15 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 			}
 		}
 		n := len(manifest.Tracks)
+		extra := len(manifest.ExtraReturns)
 		musicL += float64(samples[n].left) + float64(samples[n+1].left)
 		musicR += float64(samples[n].right) + float64(samples[n+1].right)
-		report.MusicResidual = max(report.MusicResidual, math.Abs(musicL-float64(samples[n+2].left)), math.Abs(musicR-float64(samples[n+2].right)))
-		report.SFXResidual = max(report.SFXResidual, math.Abs(sfxL-float64(samples[n+3].left)), math.Abs(sfxR-float64(samples[n+3].right)))
+		for k := 0; k < extra; k++ {
+			musicL += float64(samples[n+2+k].left)
+			musicR += float64(samples[n+2+k].right)
+		}
+		report.MusicResidual = max(report.MusicResidual, math.Abs(musicL-float64(samples[n+2+extra].left)), math.Abs(musicR-float64(samples[n+2+extra].right)))
+		report.SFXResidual = max(report.SFXResidual, math.Abs(sfxL-float64(samples[n+3+extra].left)), math.Abs(sfxR-float64(samples[n+3+extra].right)))
 	}
 	report.ResidualPeakDB = amplitudeDB(max(report.MusicResidual, report.SFXResidual))
 	if report.ResidualPeakDB > opts.ResidualMaxDB {

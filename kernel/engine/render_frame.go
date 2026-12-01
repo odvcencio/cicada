@@ -293,6 +293,9 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 				clear(outR[frame:])
 				return 0, false
 			}
+			if e.taps != nil {
+				e.taps[frame].recordExtraReturn(r.slot, returnL, returnR)
+			}
 			dry.AddReturn(returnL, returnR)
 		}
 	}

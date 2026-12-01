@@ -216,3 +216,51 @@ func TestMasterHasLimiter(t *testing.T) {
 		t.Fatal("score without a master chain reported a limiter")
 	}
 }
+
+func TestMasterDriveAndDeesserInserts(t *testing.T) {
+	source := masterMusic + `
+fx warm drive { shape = soft gain = 6dB tone = 9000Hz mix = 0.5 }
+fx deess deesser { frequency = 6000Hz threshold = -20dB ratio = 3 range = 6dB }
+fx ceiling limiter { ceiling = -1dBTP }
+master { insert = warm -> deess -> ceiling }
+`
+	p := masterProject(t, source)
+	if MasterExportGainPoint(p) != GainBeforeLastLimiter {
+		t.Fatalf("expected GainBeforeLastLimiter, got %v", MasterExportGainPoint(p))
+	}
+	for _, rate := range []int{44100, 48000, 96000} {
+		cfg, err := CompileEngine(p, rate, 128)
+		if err != nil {
+			t.Fatalf("rate %d: %v", rate, err)
+		}
+		if cfg.MasterProcessor == nil {
+			t.Fatalf("rate %d: missing MasterProcessor", rate)
+		}
+		if cfg.MasterProcessor.LatencyFrames() <= 0 {
+			t.Fatalf("rate %d: expected non-zero latency with drive and limiter", rate)
+		}
+		allocs := testing.AllocsPerRun(100, func() {
+			cfg.MasterProcessor.Process(0.25, -0.25)
+		})
+		if allocs != 0 {
+			t.Fatalf("rate %d: master drive+deesser allocated %g times", rate, allocs)
+		}
+		cfg.MasterProcessor.Reset()
+		for i := 0; i < 256; i++ {
+			l, r := cfg.MasterProcessor.Process(0, 0)
+			if l != 0 || r != 0 {
+				t.Fatalf("rate %d: reset retained state at %d", rate, i)
+			}
+		}
+	}
+	// Verify invalid master drive/deesser values fail validation.
+	for _, bad := range []string{
+		"fx warm drive { gain = 50dB } master { insert = warm }",
+		"fx deess deesser { frequency = 100Hz } master { insert = deess }",
+	} {
+		score, _ := notation.Parse([]byte(masterMusic + bad))
+		if p, ds := FromScore(score); p != nil {
+			t.Fatalf("accepted invalid master effect %s (%+v)", bad, ds)
+		}
+	}
+}

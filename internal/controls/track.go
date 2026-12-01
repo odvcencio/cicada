@@ -181,14 +181,19 @@ func voiceControls(score *notation.Score, kind string) (Owner, []Control) {
 		}
 		owner, _ := catalog.Owner("kit_lane")
 		var out []Control
+		instruments := make(map[string]notation.Instrument, len(score.Instruments))
+		for _, inst := range score.Instruments {
+			instruments[inst.Name] = inst
+		}
 		for _, binding := range kit.Bindings {
 			modeled := strings.HasPrefix(binding.Target, "model.")
 			sampled := false
 			if at := strings.LastIndex(binding.Target, "."); at >= 0 && !modeled && !strings.HasPrefix(binding.Target, "builtin.") {
 				_, sampled = notation.ParseSamplerPitch(binding.Target[at+1:])
 			}
+			inst, isInst := instruments[binding.Target]
 			for _, c := range catalog.Of("kit_lane") {
-				if !modeled && !(sampled && (c.Name == "level" || c.Name == "pan")) {
+				if !modeled && !((sampled || isInst) && (c.Name == "level" || c.Name == "pan")) {
 					continue
 				}
 				lane := c
@@ -197,6 +202,23 @@ func voiceControls(score *notation.Score, kind string) (Owner, []Control) {
 				lane.descriptor.Source, lane.descriptor.Path = lane.Name, lane.Name
 				lane.Note = ""
 				out = append(out, lane)
+			}
+			if isInst {
+				for slot, p := range inst.Params {
+					if p.Name == "level" || p.Name == "pan" {
+						continue
+					}
+					meaning := instrument.ParameterMeaning(p.Name)
+					if meaning == "" {
+						meaning = "a parameter instrument " + inst.Name + " declares"
+					}
+					c := AuthoredParam("kit_lane", slot, p, meaning)
+					c.Name = binding.Lane + "_" + p.Name
+					c.ID = "kit_lane." + c.Name
+					c.descriptor.Source, c.descriptor.Path = c.Name, c.Name
+					c.Example = Example(c)
+					out = append(out, c)
+				}
 			}
 		}
 		return owner, out

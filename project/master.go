@@ -8,6 +8,7 @@ import (
 
 	"m31labs.dev/cicada/host/irasset"
 	"m31labs.dev/cicada/kernel/engine"
+	"m31labs.dev/cicada/kernel/fx"
 	"m31labs.dev/cicada/kernel/fx/convolution"
 	"m31labs.dev/cicada/kernel/fx/pro"
 	"m31labs.dev/cicada/kernel/mix"
@@ -402,9 +403,14 @@ func PrepareMaster(p *Project, rate int) (engine.StereoProcessor, error) {
 		}
 		var stage engine.StereoProcessor
 		var err error
-		if semanticEffectKind(effect) == "convolution" {
+		switch semanticEffectKind(effect) {
+		case "convolution":
 			stage, err = prepareMasterConvolution(p, effect, rate)
-		} else {
+		case "drive":
+			stage, err = prepareMasterDrive(effect, rate)
+		case "deesser":
+			stage, err = prepareMasterDeesser(effect, rate)
+		default:
 			var params pro.Params
 			params, err = masterEffectParams(effect)
 			if err == nil {
@@ -593,8 +599,56 @@ func prepareMasterConvolution(p *Project, effect Effect, rate int) (engine.Stere
 	return &masterConvolution{wet: wet, dry: dry, amount: float32(amount)}, nil
 }
 
+type masterDrive struct {
+	drive *fx.Drive
+}
+
+func (d *masterDrive) Process(l, r float32) (float32, float32) { return d.drive.Process(l, r) }
+func (d *masterDrive) Reset()                                  { d.drive.Reset() }
+func (d *masterDrive) Fault() bool                             { return d.drive.Fault() }
+func (d *masterDrive) LatencyFrames() int                      { return fx.DriveLatencyFrames }
+
+func prepareMasterDrive(effect Effect, rate int) (engine.StereoProcessor, error) {
+	params, err := DriveParamsFromValues(effect.Params)
+	if err != nil {
+		return nil, err
+	}
+	drive, err := fx.NewDrive(rate)
+	if err == nil {
+		err = drive.SetParams(params)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("CICADA-PARAM: %w", err)
+	}
+	drive.Reset()
+	return &masterDrive{drive: drive}, nil
+}
+
+type masterDeesser struct {
+	deesser *fx.Deesser
+}
+
+func (d *masterDeesser) Process(l, r float32) (float32, float32) { return d.deesser.Process(l, r) }
+func (d *masterDeesser) Reset()                                  { d.deesser.Reset() }
+func (d *masterDeesser) Fault() bool                             { return d.deesser.Fault() }
+func (d *masterDeesser) LatencyFrames() int                      { return 0 }
+
+func prepareMasterDeesser(effect Effect, rate int) (engine.StereoProcessor, error) {
+	params, err := DeesserParamsFromValues(effect.Params)
+	if err != nil {
+		return nil, err
+	}
+	deesser, err := fx.NewDeesser(rate, params)
+	if err != nil {
+		return nil, fmt.Errorf("CICADA-PARAM: %w", err)
+	}
+	deesser.Reset()
+	return &masterDeesser{deesser: deesser}, nil
+}
+
 func validateMasterEffect(p *Project, effect Effect) error {
-	if semanticEffectKind(effect) == "convolution" {
+	switch semanticEffectKind(effect) {
+	case "convolution":
 		name, _, _, err := convolutionSpec(effect)
 		if err != nil {
 			return err
@@ -608,6 +662,12 @@ func validateMasterEffect(p *Project, effect Effect) error {
 			}
 		}
 		return fmt.Errorf("CICADA-REFERENCE: unknown convolution asset %s", name)
+	case "drive":
+		_, err := prepareMasterDrive(effect, 48000)
+		return err
+	case "deesser":
+		_, err := prepareMasterDeesser(effect, 48000)
+		return err
 	}
 	params, err := masterEffectParams(effect)
 	if err != nil {

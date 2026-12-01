@@ -8,3 +8,7 @@ package engine
 // them here or refuse Routing; until then no image carries it
 // (host/kernelimage TestNoImageVersionCarriesRoutingYet).
 const returnsEnabled = false
+
+type extraReturnTapFrame struct{}
+
+func (t *TapFrame) recordExtraReturn(slot uint8, left, right float32) {}

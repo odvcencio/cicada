@@ -599,18 +599,35 @@ func writeAtomic(path string, data []byte) error {
 }
 
 type renderTargetOptions struct {
-	LoudnessTarget    float64
-	TruePeakMaxDBTP   float64
-	Tolerance         float64
-	Loudness          bool
-	ExportName        string
-	ExplicitRate      bool
-	ExplicitBits      bool
-	ExplicitTail      bool
-	ExplicitNormalize bool
-	ExplicitLoudness  bool
-	ExplicitTruePeak  bool
-	ExplicitTolerance bool
+	LoudnessTarget        float64
+	TruePeakMaxDBTP       float64
+	Tolerance             float64
+	MaxLimiterReductionDB float64
+	MaxInputGainDB        float64
+	Loudness              bool
+	ExportName            string
+	ExplicitRate          bool
+	ExplicitBits          bool
+	ExplicitTail          bool
+	ExplicitNormalize     bool
+	ExplicitLoudness      bool
+	ExplicitTruePeak      bool
+	ExplicitTolerance     bool
+	ExplicitMaxInputGain  bool
+}
+
+func (t renderTargetOptions) maxLimiterReductionDB() float64 {
+	if t.MaxLimiterReductionDB > 0 {
+		return t.MaxLimiterReductionDB
+	}
+	return maxExportLimiterReductionDB
+}
+
+func (t renderTargetOptions) maxInputGainDB() float64 {
+	if t.ExplicitMaxInputGain || t.MaxInputGainDB > 0 {
+		return t.MaxInputGainDB
+	}
+	return maxExportInputGainDB
 }
 
 func applyExportTarget(p *project.Project, opts *render.Options, target *renderTargetOptions) error {
@@ -827,8 +844,16 @@ func renderLoudnessFile(score *notation.Score, path string, opts render.Options,
 			fmt.Printf("%s: note: %s\n", path, note)
 		}
 		if report.limiterMode {
-			fmt.Printf("%s: gain applied ahead of the score's last master limiter, after the master inserts before it, which run as in playback; master limiter gain reduction %.2f dB (maximum %.1f dB), gain cap +%.0f dB\n",
-				path, report.MasterLimiterReductionDB, maxExportLimiterReductionDB, maxExportInputGainDB)
+			maxLimiter := report.maxLimiterReductionDB
+			if maxLimiter == 0 {
+				maxLimiter = maxExportLimiterReductionDB
+			}
+			maxInputGain := report.maxInputGainDB
+			if !report.hasMaxInputGain {
+				maxInputGain = maxExportInputGainDB
+			}
+			fmt.Printf("%s: gain applied ahead of the score's last master limiter, after the master inserts before it, which run as in playback; master limiter gain reduction %.2f dB (maximum %.1f dB), gain cap +%s dB\n",
+				path, report.MasterLimiterReductionDB, maxLimiter, strconv.FormatFloat(maxInputGain, 'f', -1, 64))
 		}
 	}
 	return err
@@ -854,8 +879,11 @@ type loudnessFileReport struct {
 	LargestLimiterReductionDB float64        `json:"largest_limiter_reduction_db"`
 	MasterLimiterReductionDB  float64        `json:"master_limiter_reduction_db"`
 	LastLimiterReductionDB    float64        `json:"last_limiter_reduction_db"`
-	GainStage                 string         `json:"gain_stage"`
-	limiterMode               bool
+	GainStage             string `json:"gain_stage"`
+	limiterMode           bool
+	maxLimiterReductionDB float64
+	maxInputGainDB        float64
+	hasMaxInputGain       bool
 	// Notes lists conditions that affect how to read the result.
 	Notes        []string `json:"notes,omitempty"`
 	DCCorrection struct {
@@ -950,6 +978,8 @@ type loudnessShortfallError struct {
 	limiterCeiling  *float64
 	remedySummary   string  // limiterRemedySummaryFor the score, when limiterCeiling is set
 	neededGainDB    float64 // the input gain the target needs, when limiterCeiling is set
+	maxInputGainDB  float64 // configured input gain cap, or 0 for default
+	hasMaxInputGain bool
 	// limit is the limit that stopped the search, as a value with its unit,
 	// for the JSON error's limit field (see shortfallLimit).
 	limit string
@@ -1091,6 +1121,11 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 	// the limiter maximum, and bracketClosed is set when the search stopped
 	// because the safe and the unsafe gain met: together they say which limit
 	// a missed target ran into.
+	maxLimiter := target.maxLimiterReductionDB()
+	maxInputGain := math.Min(target.maxInputGainDB(), gainMax)
+	report.maxLimiterReductionDB = maxLimiter
+	report.maxInputGainDB = maxInputGain
+	report.hasMaxInputGain = true
 	var nearestUnsafe *unsafeLoudnessPass
 	bracketClosed := false
 	var bestChainReduction, fallbackChainReduction float64
@@ -1158,13 +1193,13 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 		// The guard reads the chain's last limiter, the one the export gain
 		// drives; a limiter ahead of it runs as in playback, whatever the gain.
 		chainReduction := passReport.MaxExportLimiterReductionDB
-		limiterSafe := !limiterMode || chainReduction <= maxExportLimiterReductionDB
+		limiterSafe := !limiterMode || chainReduction <= maxLimiter
 		safe := peakSafe && dcSafe && limiterSafe
 		if !(peakSafe && limiterSafe) && (nearestUnsafe == nil || gain < nearestUnsafe.gain) {
-			nearestUnsafe = &unsafeLoudnessPass{gain: gain, lufs: measurement.IntegratedLUFS, truePeak: measurement.TruePeakDBTP, reduction: chainReduction, overPeak: !peakSafe, overLimiter: !limiterSafe}
+			nearestUnsafe = &unsafeLoudnessPass{gain: gain, lufs: measurement.IntegratedLUFS, truePeak: measurement.TruePeakDBTP, reduction: chainReduction, maxLimiter: maxLimiter, overPeak: !peakSafe, overLimiter: !limiterSafe}
 		}
 		if dcSafe && !(peakSafe && limiterSafe) && !hasBest {
-			excess := math.Max(0, measurement.TruePeakDBTP-target.TruePeakMaxDBTP) + math.Max(0, chainReduction-maxExportLimiterReductionDB)
+			excess := math.Max(0, measurement.TruePeakDBTP-target.TruePeakMaxDBTP) + math.Max(0, chainReduction-maxLimiter)
 			if excess < peakFallbackExcess {
 				if err := copyBest(); err != nil {
 					return report, err
@@ -1219,7 +1254,7 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 					cut = measurement.TruePeakDBTP - target.TruePeakMaxDBTP + 0.05
 				}
 				if !limiterSafe {
-					cut = math.Max(cut, chainReduction-maxExportLimiterReductionDB+0.05)
+					cut = math.Max(cut, chainReduction-maxLimiter+0.05)
 				}
 				if over := measurement.IntegratedLUFS - target.LoudnessTarget; over > cut {
 					cut = over
@@ -1249,8 +1284,8 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 				break
 			}
 			prevGain, prevLUFS, hasPrev = gain, measurement.IntegratedLUFS, true
-			if next > maxExportInputGainDB {
-				if gain >= maxExportInputGainDB {
+			if next > maxInputGain {
+				if gain >= maxInputGain {
 					inputCapped = true
 					if pendingDC && pass < loudnessPassLimit {
 						// The capped pass failed the DC check; render it
@@ -1259,7 +1294,7 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 					}
 					break
 				}
-				next, inputCapped = maxExportInputGainDB, true
+				next, inputCapped = maxInputGain, true
 			}
 			gain = math.Max(-120, next)
 			continue
@@ -1296,13 +1331,13 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 		shortfallErr = &loudnessShortfallError{reason: "loudness_unmeasurable", message: fmt.Sprintf("loudness target %.2f LUFS was not reached: render has no measurable loudness", target.LoudnessTarget)}
 	} else if bestMeasure.TruePeakDBTP > target.TruePeakMaxDBTP {
 		shortfallErr = &loudnessShortfallError{reason: "true_peak_over_ceiling", message: fmt.Sprintf("true peak %.2f dBTP exceeds ceiling %.2f dBTP", bestMeasure.TruePeakDBTP, target.TruePeakMaxDBTP)}
-	} else if limiterMode && bestChainReduction > maxExportLimiterReductionDB {
-		shortfallErr = &loudnessShortfallError{reason: "limiter_reduction_over_maximum", message: fmt.Sprintf("master limiter gain reduction %.2f dB exceeds the %.1f dB maximum; achieved %.2f LUFS (target %.2f LUFS)", bestChainReduction, maxExportLimiterReductionDB, bestMeasure.IntegratedLUFS, target.LoudnessTarget)}
-	} else if limiterMode && bestDelta > target.Tolerance && bestMeasure.IntegratedLUFS < target.LoudnessTarget && (inputCapped || bestChainReduction >= maxExportLimiterReductionDB-0.5) {
-		guard := fmt.Sprintf("the %.1f dB maximum master limiter gain reduction", maxExportLimiterReductionDB)
+	} else if limiterMode && bestChainReduction > maxLimiter {
+		shortfallErr = &loudnessShortfallError{reason: "limiter_reduction_over_maximum", message: fmt.Sprintf("master limiter gain reduction %.2f dB exceeds the %.1f dB maximum; achieved %.2f LUFS (target %.2f LUFS)", bestChainReduction, maxLimiter, bestMeasure.IntegratedLUFS, target.LoudnessTarget)}
+	} else if limiterMode && bestDelta > target.Tolerance && bestMeasure.IntegratedLUFS < target.LoudnessTarget && (inputCapped || bestChainReduction >= maxLimiter-0.5) {
+		guard := fmt.Sprintf("the %.1f dB maximum master limiter gain reduction", maxLimiter)
 		reason := "loudness_shortfall_at_limiter_maximum"
-		if inputCapped && bestChainReduction < maxExportLimiterReductionDB-0.5 {
-			guard = fmt.Sprintf("the +%.0f dB input gain cap ahead of the last master limiter", maxExportInputGainDB)
+		if inputCapped && bestChainReduction < maxLimiter-0.5 {
+			guard = fmt.Sprintf("the +%s dB input gain cap ahead of the last master limiter", strconv.FormatFloat(maxInputGain, 'f', -1, 64))
 			reason = "loudness_shortfall_at_input_gain_cap"
 		}
 		shortfallErr = &loudnessShortfallError{reason: reason, message: fmt.Sprintf("loudness target shortfall %.2f LU: achieved %.2f LUFS at %s (master limiter reduction %.2f dB, target %.2f LUFS)", target.LoudnessTarget-bestMeasure.IntegratedLUFS, bestMeasure.IntegratedLUFS, guard, bestChainReduction, target.LoudnessTarget)}
@@ -1328,11 +1363,16 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 			// The gain the target needs from the material's level at unity;
 			// past the input gain cap a limiter alone cannot supply it.
 			shortfallErr.neededGainDB = target.LoudnessTarget - (bestMeasure.IntegratedLUFS - bestGain)
-			shortfallErr.remedySummary = limiterRemedySummaryFor(score, ceiling, shortfallErr.neededGainDB)
+			shortfallErr.maxInputGainDB = maxInputGain
+			shortfallErr.hasMaxInputGain = true
+			shortfallErr.remedySummary = limiterRemedySummaryForMaxGain(score, ceiling, shortfallErr.neededGainDB, maxInputGain)
 		}
 	}
 	if shortfallErr != nil {
 		shortfallErr.limit = shortfallLimit(shortfallErr.reason, target)
+		if shortfallErr.reason == "loudness_shortfall_at_input_gain_cap" {
+			shortfallErr.limit = "+" + strconv.FormatFloat(maxInputGain, 'f', -1, 64) + "dB"
+		}
 		if shortfallErr.reason == "loudness_shortfall_at_gain_maximum" {
 			shortfallErr.limit = "+" + strconv.FormatFloat(gainMax, 'f', -1, 64) + "dB"
 		}
@@ -1392,9 +1432,9 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 func shortfallLimit(reason string, target renderTargetOptions) string {
 	switch reason {
 	case "limiter_reduction_over_maximum", "loudness_shortfall_at_limiter_maximum":
-		return strconv.FormatFloat(maxExportLimiterReductionDB, 'f', -1, 64) + "dB"
+		return strconv.FormatFloat(target.maxLimiterReductionDB(), 'f', -1, 64) + "dB"
 	case "loudness_shortfall_at_input_gain_cap":
-		return "+" + strconv.FormatFloat(maxExportInputGainDB, 'f', -1, 64) + "dB"
+		return "+" + strconv.FormatFloat(target.maxInputGainDB(), 'f', -1, 64) + "dB"
 	case "loudness_shortfall_at_gain_maximum":
 		return "+" + strconv.FormatFloat(maxExportGainDB, 'f', -1, 64) + "dB"
 	case "true_peak_over_ceiling", "loudness_shortfall_at_true_peak_ceiling":
@@ -1407,21 +1447,25 @@ func shortfallLimit(reason string, target renderTargetOptions) string {
 
 func limiterTargetOutOfReach(target renderTargetOptions, bestLUFS, bestChainReduction, lowestUnsafeLUFS float64) bool {
 	band := target.LoudnessTarget - target.Tolerance
-	return bestLUFS < band && lowestUnsafeLUFS < band && bestChainReduction >= maxExportLimiterReductionDB-0.5
+	return bestLUFS < band && lowestUnsafeLUFS < band && bestChainReduction >= target.maxLimiterReductionDB()-0.5
 }
 
 // unsafeLoudnessPass is a loudness pass that broke the true-peak ceiling
-// (overPeak) or the last master limiter's 6 dB maximum (overLimiter).
+// (overPeak) or the last master limiter's configured reduction maximum (overLimiter).
 type unsafeLoudnessPass struct {
-	gain, lufs, truePeak, reduction float64
-	overPeak, overLimiter           bool
+	gain, lufs, truePeak, reduction, maxLimiter float64
+	overPeak, overLimiter                       bool
 }
 
 // describe says what the pass measured and which limit it broke.
 func (u unsafeLoudnessPass) describe() string {
 	broke := ""
 	if u.overLimiter {
-		broke = fmt.Sprintf("reduced %.2f dB at the master limiter, over the %.1f dB maximum", u.reduction, maxExportLimiterReductionDB)
+		maxLimiter := u.maxLimiter
+		if maxLimiter == 0 {
+			maxLimiter = maxExportLimiterReductionDB
+		}
+		broke = fmt.Sprintf("reduced %.2f dB at the master limiter, over the %.1f dB maximum", u.reduction, maxLimiter)
 	}
 	if u.overPeak {
 		if broke != "" {
@@ -1475,7 +1519,7 @@ func missedLoudnessTarget(m loudnessMiss) *loudnessShortfallError {
 	}
 	if below && louder != nil && (m.bracketClosed || louder.lufs < band) {
 		if louder.overLimiter {
-			return &loudnessShortfallError{reason: "loudness_shortfall_at_limiter_maximum", message: fmt.Sprintf("loudness target shortfall %.2f LU: achieved %.2f LUFS at the %.1f dB maximum master limiter gain reduction (master limiter reduction %.2f dB, target %.2f LUFS); %s", shortfall, m.bestLUFS, maxExportLimiterReductionDB, m.bestReduction, target, louder.describe())}
+			return &loudnessShortfallError{reason: "loudness_shortfall_at_limiter_maximum", message: fmt.Sprintf("loudness target shortfall %.2f LU: achieved %.2f LUFS at the %.1f dB maximum master limiter gain reduction (master limiter reduction %.2f dB, target %.2f LUFS); %s", shortfall, m.bestLUFS, m.target.maxLimiterReductionDB(), m.bestReduction, target, louder.describe())}
 		}
 		return &loudnessShortfallError{reason: "loudness_shortfall_at_true_peak_ceiling", message: fmt.Sprintf("loudness target shortfall %.2f LU: achieved %.2f LUFS at the true-peak ceiling %.2f dBTP (target %.2f LUFS); %s", shortfall, m.bestLUFS, m.target.TruePeakMaxDBTP, target, louder.describe())}
 	}
@@ -1605,6 +1649,8 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 	loudness := flags.Float64("loudness", math.NaN(), "target integrated loudness in LUFS")
 	truePeak := flags.Float64("true-peak-max", -1, "maximum true peak in dBTP for loudness rendering")
 	loudnessTolerance := flags.Float64("loudness-tolerance", 0.5, "loudness target tolerance in LU")
+	maxLimiterReduction := flags.Float64("max-limiter-reduction", maxExportLimiterReductionDB, "maximum master limiter gain reduction in dB for loudness rendering")
+	maxInputGain := flags.Float64("max-input-gain", maxExportInputGainDB, "maximum export input gain in dB ahead of the last master limiter")
 	exportName := flags.String("export", "", "named export settings block")
 	tracks := flags.String("tracks", "", "stems only: write only these tracks' stems and master.wav")
 	jobsText := flags.String("jobs", "", "render lanes: auto or a count; absent renders serially")
@@ -1616,6 +1662,33 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 			return "", render.Options{}, nil, macros.rangeErr
 		}
 		return "", render.Options{}, nil, errUsage
+	}
+	visited := map[string]bool{}
+	flags.Visit(func(value *flag.Flag) {
+		visited[value.Name] = true
+	})
+	if wantBits == 32 && (visited["max-limiter-reduction"] || visited["max-input-gain"]) {
+		return "", render.Options{}, nil, errUsage
+	}
+	if math.IsNaN(*maxLimiterReduction) || math.IsInf(*maxLimiterReduction, 0) {
+		return "", render.Options{}, nil, errUsage
+	}
+	if *maxLimiterReduction < 0.5 || *maxLimiterReduction > 12.0 {
+		bound, limit := "maximum", "12"
+		if *maxLimiterReduction < 0.5 {
+			bound, limit = "minimum", "0.5"
+		}
+		return "", render.Options{}, nil, &flagRangeError{flag: "--max-limiter-reduction", value: strconv.FormatFloat(*maxLimiterReduction, 'g', -1, 64), bound: bound, limit: limit, takes: "0.5 to 12"}
+	}
+	if math.IsNaN(*maxInputGain) || math.IsInf(*maxInputGain, 0) {
+		return "", render.Options{}, nil, errUsage
+	}
+	if *maxInputGain < 0 || *maxInputGain > 24.0 {
+		bound, limit := "maximum", "24"
+		if *maxInputGain < 0 {
+			bound, limit = "minimum", "0"
+		}
+		return "", render.Options{}, nil, &flagRangeError{flag: "--max-input-gain", value: strconv.FormatFloat(*maxInputGain, 'g', -1, 64), bound: bound, limit: limit, takes: "0 to 24"}
 	}
 	// An empty or repeated name is a malformed list, a usage error; an
 	// unknown name is found against the score when it renders.
@@ -1658,6 +1731,9 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 		target.ExportName = *exportName
 	}
 	if target != nil {
+		target.MaxLimiterReductionDB = *maxLimiterReduction
+		target.MaxInputGainDB = *maxInputGain
+		target.ExplicitMaxInputGain = true
 		flags.Visit(func(value *flag.Flag) {
 			switch value.Name {
 			case "rate":

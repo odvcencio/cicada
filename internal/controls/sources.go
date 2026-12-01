@@ -386,8 +386,8 @@ func (b *builder) sampler() {
 // kitLanes adds the controls of a declared kit's lanes (project.CompileKitTrackWithSamplers).
 func (b *builder) kitLanes() {
 	b.owner(Owner{Name: "kit_lane", Kind: KindKitLane, Meaning: "one lane of a declared kit, set in the track block as <lane>_<control>, such as bd_tune",
-		ValidatedBy: "notation validTrackParam; project.CompileKitTrackWithSamplers (project/kit.go); modeledkit.Params.Validate", ReadBy: "kernel/voice/modeledkit for model.* lanes, kernel/voice/sample for pack lanes",
-		Note: "a modeled lane (model.*) takes every control; a sample pack lane takes only level and pan; a lane bound to an instrument graph takes none"})
+		ValidatedBy: "notation validTrackParam; project.CompileKitTrackWithSamplers (project/kit.go); modeledkit.Params.Validate", ReadBy: "kernel/voice/modeledkit for model.* lanes, kernel/voice/sample for pack lanes, kernel/voice/drum and kernel/graph for instrument lanes",
+		Note: "a modeled lane (model.*) takes every control; a sample pack lane takes only level and pan; an instrument lane takes level, pan, and <lane>_<param> for each parameter the instrument declares"})
 	for _, row := range []struct {
 		name, unit, meaning string
 		min, max, def       float64
@@ -417,9 +417,9 @@ func (b *builder) kitLanes() {
 // checked against their compilers by this package's tests.
 func (b *builder) effects() {
 	routes := map[string]string{
-		"drive": "a track insert", "eq": "a track or master insert", "comp": "a track, bus music or master insert",
-		"deesser": "a track insert", "ampcab": "a track insert", "chorus": "a track insert",
-		"transient": "a master insert", "width": "a master insert", "limiter": "a master insert", "convolution": "a master insert",
+		"drive": "a track or master insert", "eq": "a track or master insert", "comp": "a track, bus music or master insert",
+		"deesser": "a track or master insert", "ampcab": "a track insert", "chorus": "a track insert",
+		"transient": "a track or master insert", "width": "a track or master insert", "limiter": "a master insert", "convolution": "a master insert",
 		"delay": "the delay send return", "reverb": "the reverb send return", "tape": "the delay send return (a tape echo replaces the delay)",
 	}
 	meanings := map[string]string{
@@ -437,8 +437,8 @@ func (b *builder) effects() {
 	validatedBy := map[string]string{
 		"drive": "project.DriveParamsFromValues (project/drive.go)", "eq": "project compileTrackEffect and masterEffectParams", "comp": "project.CompSpecFromValues (project/comp.go)",
 		"deesser": "project.DeesserParamsFromValues (project/track_effects.go)", "ampcab": "project.AmpCabParamsFromValues (project/track_effects.go)",
-		"chorus": "project.ChorusParamsFromValues (project/track_effects.go)", "transient": "project masterEffectParams (project/master.go)",
-		"width": "project masterEffectParams (project/master.go)", "limiter": "project masterEffectParams (project/master.go)",
+		"chorus": "project.ChorusParamsFromValues (project/track_effects.go)", "transient": "project masterEffectParams and compileTrackEffect",
+		"width": "project masterEffectParams and compileTrackEffect", "limiter": "project masterEffectParams (project/master.go)",
 		"convolution": "project convolutionSpec (project/master.go)", "delay": "project.DelayParamsFromValues (project/delay.go)",
 		"reverb": "project.ReverbParamsFromValues (project/reverb.go)", "tape": "project.TapeParamsFromValues (project/tape.go)",
 	}

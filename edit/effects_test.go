@@ -39,8 +39,8 @@ func TestAddEffectRefusesWithReasons(t *testing.T) {
 		intent               *AddEffect
 		reason, field, words string
 	}{
-		{"drive on master", effectScore, &AddEffect{Name: "grit", EffectKind: "drive", InsertOn: "master"}, "effect_route", "inserton", "a drive can be inserted on a track, not on master"},
-		{"drive on music", effectScore, &AddEffect{Name: "grit", EffectKind: "drive", InsertOn: "music"}, "effect_route", "inserton", "a drive can be inserted on a track, not on bus music"},
+		{"chorus on master", effectScore, &AddEffect{Name: "wide", EffectKind: "chorus", InsertOn: "master"}, "effect_route", "inserton", "a chorus can be inserted on a track, not on master"},
+		{"drive on music", effectScore, &AddEffect{Name: "grit", EffectKind: "drive", InsertOn: "music"}, "effect_route", "inserton", "a drive can be inserted on a track or master, not on bus music"},
 		{"limiter on a track", effectScore, &AddEffect{Name: "ceiling", EffectKind: "limiter", InsertOn: "bass"}, "effect_route", "inserton", "a limiter can be inserted on master, not on track bass"},
 		{"delay as insert", effectScore, &AddEffect{Name: "echo", EffectKind: "delay", InsertOn: "bass"}, "effect_is_return", "inserton", "a delay is a send return, not an insert"},
 		{"tape beside a delay", withDelay, &AddEffect{Name: "warble", EffectKind: "tape"}, "effect_single_instance", "effectkind", "the score already has the delay return echo"},

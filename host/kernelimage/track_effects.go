@@ -52,6 +52,16 @@ func writeTrackEffects(w *writer, rate int, specs []engine.TrackEffectConfig) er
 			}
 		case engine.TrackEffectChorus:
 			// Parameters are in the optional chorus appendix.
+		case engine.TrackEffectTransient:
+			w.byte(boolByte(p.Transient.Enabled))
+			for _, v := range []float64{p.Transient.AttackDB, p.Transient.SustainDB, p.Transient.FastMs, p.Transient.SlowMs, p.Transient.ReleaseMs} {
+				w.f64(v)
+			}
+		case engine.TrackEffectWidth:
+			w.byte(boolByte(p.Width.Enabled))
+			for _, v := range []float64{p.Width.Amount, p.Width.BassMonoHz} {
+				w.f64(v)
+			}
 		}
 	}
 	return nil
@@ -126,6 +136,20 @@ func readTrackEffects(r *reader, rate int) ([]engine.TrackEffectConfig, error) {
 			}
 			// The optional appendix attaches and validates the parameters.
 			continue
+		case engine.TrackEffectTransient:
+			enabled, err := r.byte()
+			if err != nil || enabled > 1 {
+				return nil, imageError("invalid transient enabled flag")
+			}
+			p.Transient = &pro.TransientParams{Enabled: enabled == 1}
+			values = []*float64{&p.Transient.AttackDB, &p.Transient.SustainDB, &p.Transient.FastMs, &p.Transient.SlowMs, &p.Transient.ReleaseMs}
+		case engine.TrackEffectWidth:
+			enabled, err := r.byte()
+			if err != nil || enabled > 1 {
+				return nil, imageError("invalid width enabled flag")
+			}
+			p.Width = &pro.WidthParams{Enabled: enabled == 1}
+			values = []*float64{&p.Width.Amount, &p.Width.BassMonoHz}
 		default:
 			return nil, imageError("unknown track insert image kind")
 		}

@@ -12,12 +12,14 @@ import (
 )
 
 type trackEffectStage struct {
-	drive   *fx.Drive
-	eq      *pro.EQ
-	comp    *fx.Compressor
-	deesser *fx.Deesser
-	amp     *ampcab.Processor
-	chorus  *chorus.Processor
+	drive     *fx.Drive
+	eq        *pro.EQ
+	comp      *fx.Compressor
+	deesser   *fx.Deesser
+	amp       *ampcab.Processor
+	chorus    *chorus.Processor
+	transient *pro.Transient
+	width     *pro.Width
 }
 
 const ampControlsEnabled = true
@@ -65,6 +67,13 @@ func newTrackEffectChain(rate int, specs []TrackEffectConfig) (*trackEffectChain
 			if chorusEnabled {
 				s.chorus, err = chorus.New(rate, *p.Chorus)
 			}
+		case TrackEffectTransient:
+			s.transient, err = pro.NewTransient(rate, *p.Transient)
+			if err == nil {
+				c.latency += s.transient.LatencyFrames()
+			}
+		case TrackEffectWidth:
+			s.width, err = pro.NewWidth(rate, *p.Width)
 		}
 		if err != nil {
 			return nil, err
@@ -96,6 +105,10 @@ func (c *trackEffectChain) Process(l, r float32) (float32, float32) {
 		case s.chorus != nil:
 			l, r = s.chorus.Process(l, r)
 			c.fault = s.chorus.Fault()
+		case s.transient != nil:
+			l, r = s.transient.Process(l, r)
+		case s.width != nil:
+			l, r = s.width.Process(l, r)
 		}
 		if c.fault || math.IsNaN(float64(l)) || math.IsNaN(float64(r)) || math.IsInf(float64(l), 0) || math.IsInf(float64(r), 0) {
 			c.fault = true
@@ -125,6 +138,12 @@ func (c *trackEffectChain) Reset() {
 		}
 		if s.chorus != nil {
 			s.chorus.Reset()
+		}
+		if s.transient != nil {
+			s.transient.Reset()
+		}
+		if s.width != nil {
+			s.width.Reset()
 		}
 	}
 }

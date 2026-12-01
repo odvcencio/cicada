@@ -65,10 +65,13 @@ const (
 // KitLaneBinding selects one voice for a named drum source lane. Zero means
 // the lane is omitted and silent. Programs are compiled before Engine.New.
 type KitLaneBinding struct {
-	Kind         KitLaneKind
-	Recipe       drum.Lane
-	Program      graph.Program
-	Model        modeledkit.Profile `json:",omitempty"`
+	Kind          KitLaneKind
+	Recipe        drum.Lane
+	Program       graph.Program
+	GraphLevelDB  float64            `json:",omitempty"`
+	GraphLevelSet bool               `json:",omitempty"`
+	GraphPan      float64            `json:",omitempty"`
+	Model         modeledkit.Profile `json:",omitempty"`
 	ModelParams  modeledkit.Params  `json:",omitzero"`
 	ModelLevelDB float64            `json:",omitempty"`
 	ModelPan     float64            `json:",omitempty"`
@@ -626,7 +629,7 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 	voices := 0
 	maxInsertLatency := 0
 	for i := 0; i < cfg.Tracks; i++ {
-		maxInsertLatency = max(maxInsertLatency, trackInsertLatency(&cfg.Track[i]))
+		maxInsertLatency = max(maxInsertLatency, trackInsertLatency(&cfg.Track[i], cfg.SampleRate))
 	}
 	for i := 0; i < cfg.Tracks; i++ {
 		e.patterns[i].active = -1
@@ -701,7 +704,7 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 			}
 			v.insert.Reset()
 		}
-		if alignFrames := maxInsertLatency - trackInsertLatency(spec); alignFrames > 0 {
+		if alignFrames := maxInsertLatency - trackInsertLatency(spec, cfg.SampleRate); alignFrames > 0 {
 			v.align, err = mix.NewDelay(alignFrames)
 			if err != nil {
 				return 0, err

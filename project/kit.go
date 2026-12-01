@@ -113,6 +113,7 @@ func CompileKitTrackWithSamplers(kit Kit, programs map[string]*instrument.Progra
 	if err != nil {
 		return nil, err
 	}
+	var graphOverrides [drum.LaneCount]map[string]Value
 	for _, name := range sortedKeys(params) {
 		parts := strings.SplitN(name, "_", 2)
 		if len(parts) != 2 {
@@ -121,6 +122,14 @@ func CompileKitTrackWithSamplers(kit Kit, programs map[string]*instrument.Progra
 		lane, ok := drumLane(parts[0])
 		if ok && bindings[lane].Kind == engine.KitLaneSampler {
 			if err := applySamplerLaneParam(kit.ID, name, parts[1], params[name], &bindings[lane]); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if ok && bindings[lane].Kind == engine.KitLaneGraph {
+			target := kit.Lanes[drum.Names[lane]]
+			program := programs[target]
+			if err := applyGraphLaneParam(kit.ID, name, drum.Names[lane], parts[1], params[name], program, &bindings[lane], &graphOverrides[lane]); err != nil {
 				return nil, err
 			}
 			continue
@@ -167,7 +176,70 @@ func CompileKitTrackWithSamplers(kit Kit, programs map[string]*instrument.Progra
 			return nil, fmt.Errorf("kit %s parameter %s: %w", kit.ID, name, err)
 		}
 	}
+	for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
+		overrides := graphOverrides[lane]
+		if len(overrides) == 0 {
+			continue
+		}
+		source := drum.Names[lane]
+		program := programs[kit.Lanes[source]]
+		literals := make(map[string]string, len(overrides))
+		for paramName, val := range overrides {
+			literal, err := valueSource(val)
+			if err != nil {
+				return nil, fmt.Errorf("CICADA-PARAM: kit %s lane %s parameter %s: %w", kit.ID, source, paramName, err)
+			}
+			literals[paramName] = literal
+		}
+		lowered, err := instrument.Lower(program, literals)
+		if err != nil {
+			return nil, fmt.Errorf("CICADA-PARAM: kit %s lane %s: %w", kit.ID, source, err)
+		}
+		if lowered.DelaySamples() > 0 {
+			if err := validateGraphDelayNote(lowered, sampleRate, int(drum.MIDINotes[lane])); err != nil {
+				return nil, fmt.Errorf("CICADA-PARAM: kit %s lane %s: %w", kit.ID, source, err)
+			}
+		}
+		bindings[lane].Program = lowered
+	}
 	return bindings, nil
+}
+
+func applyGraphLaneParam(kit, name, laneName, control string, value Value, program *instrument.Program, binding *engine.KitLaneBinding, overrides *map[string]Value) error {
+	if value.Number == nil || !finite(*value.Number) || value.Text != "" {
+		return fmt.Errorf("CICADA-PARAM: kit %s parameter %s requires a finite number", kit, name)
+	}
+	number := *value.Number
+	switch control {
+	case "level":
+		if value.Unit != "db" {
+			return fmt.Errorf("CICADA-PARAM: kit %s parameter %s requires db, got %s", kit, name, value.Unit)
+		}
+		if number < -60 || number > 6 {
+			return fmt.Errorf("CICADA-PARAM: kit %s parameter %s requires -60..+6 dB", kit, name)
+		}
+		binding.GraphLevelSet = true
+		binding.GraphLevelDB = number
+		return nil
+	case "pan":
+		if value.Unit != "unit" {
+			return fmt.Errorf("CICADA-PARAM: kit %s parameter %s requires unit, got %s", kit, name, value.Unit)
+		}
+		if number < -1 || number > 1 {
+			return fmt.Errorf("CICADA-PARAM: kit %s parameter %s requires -1..1", kit, name)
+		}
+		binding.GraphPan = number
+		return nil
+	default:
+		if program == nil || !program.HasParameter(control) {
+			return fmt.Errorf("CICADA-PARAM: kit %s lane %s has unknown parameter %s", kit, laneName, name)
+		}
+		if *overrides == nil {
+			*overrides = make(map[string]Value)
+		}
+		(*overrides)[control] = value
+		return nil
+	}
 }
 
 // applySamplerLaneParam applies <lane>_level and <lane>_pan to a sampler lane.

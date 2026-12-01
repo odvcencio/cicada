@@ -45,7 +45,7 @@ func ValidatePortableEffectBudget(cfg *Config) error {
 	if cfg.MasterProcessor != nil {
 		return engineError("portable chorus cannot account for an externally prepared master processor")
 	}
-	if unsafe.Sizeof(fx.Drive{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(ampcab.Processor{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(chorus.Processor{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(fx.Compressor{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(fx.Reverb{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(fx.Delay{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(fx.Deesser{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(pro.EQ{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(mix.Limiter{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(mix.Delay{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(trackEffectChain{}) > uintptr(fixedEffectAllowance) {
+	if unsafe.Sizeof(fx.Drive{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(ampcab.Processor{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(chorus.Processor{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(fx.Compressor{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(fx.Reverb{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(fx.Delay{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(fx.Deesser{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(pro.EQ{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(pro.Transient{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(pro.Width{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(mix.Limiter{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(mix.Delay{}) > uintptr(fixedEffectAllowance) || unsafe.Sizeof(trackEffectChain{}) > uintptr(fixedEffectAllowance) {
 		return engineError("portable effect size allowance is too small")
 	}
 	// Include a default master limiter and per-track effect/control containers.
@@ -68,7 +68,7 @@ func ValidatePortableEffectBudget(cfg *Config) error {
 		if len(track.InsertChain) > MaxTrackInserts {
 			return engineError("track insert chain exceeds eight stages")
 		}
-		maxLatency = max(maxLatency, trackInsertLatency(track))
+		maxLatency = max(maxLatency, trackInsertLatency(track, cfg.SampleRate))
 		if track.InsertDrive != nil {
 			total += fixedEffectAllowance
 		}
@@ -82,11 +82,13 @@ func ValidatePortableEffectBudget(cfg *Config) error {
 				total += 8 * (rate / 100)
 			case TrackEffectChorus:
 				total += 8 * (uint64(math.Ceil(.028*float64(cfg.SampleRate))) + 2)
+			case TrackEffectTransient:
+				total += 8 * (uint64(math.Ceil(.001*float64(cfg.SampleRate))) + 1)
 			}
 		}
 	}
 	for i := 0; i < cfg.Tracks; i++ {
-		if frames := maxLatency - trackInsertLatency(&cfg.Track[i]); frames > 0 {
+		if frames := maxLatency - trackInsertLatency(&cfg.Track[i], cfg.SampleRate); frames > 0 {
 			total += fixedEffectAllowance + 8*uint64(frames)
 		}
 	}

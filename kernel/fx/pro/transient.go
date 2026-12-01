@@ -32,14 +32,22 @@ type Transient struct {
 	write, delay                       int
 }
 
+// Validate checks TransientParams bounds.
+func (p TransientParams) Validate() error {
+	if !finite(p.AttackDB) || !finite(p.SustainDB) || !finite(p.FastMs) || !finite(p.SlowMs) || !finite(p.ReleaseMs) ||
+		p.AttackDB < -18 || p.AttackDB > 18 || p.SustainDB < -18 || p.SustainDB > 18 || p.FastMs < .1 || p.FastMs > 10 ||
+		p.SlowMs < 10 || p.SlowMs > 100 || p.SlowMs <= p.FastMs || p.ReleaseMs < 20 || p.ReleaseMs > 1000 {
+		return ErrParams
+	}
+	return nil
+}
+
 func NewTransient(sampleRate int, p TransientParams) (*Transient, error) {
 	if !validRate(sampleRate) {
 		return nil, ErrSampleRate
 	}
-	if !finite(p.AttackDB) || !finite(p.SustainDB) || !finite(p.FastMs) || !finite(p.SlowMs) || !finite(p.ReleaseMs) ||
-		p.AttackDB < -18 || p.AttackDB > 18 || p.SustainDB < -18 || p.SustainDB > 18 || p.FastMs < .1 || p.FastMs > 10 ||
-		p.SlowMs < 10 || p.SlowMs > 100 || p.SlowMs <= p.FastMs || p.ReleaseMs < 20 || p.ReleaseMs > 1000 {
-		return nil, ErrParams
+	if err := p.Validate(); err != nil {
+		return nil, err
 	}
 	rate := float64(sampleRate)
 	t := &Transient{
