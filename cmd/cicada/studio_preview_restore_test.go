@@ -50,6 +50,8 @@ func previewRestoreFixtures() []previewRestoreFixture {
 		{"drums", "drums", "drums", "", "", false},
 		{"piano", "piano", "piano", "", "pattern beat notes steps=2 { c4 . }", false},
 		{"guitar", "guitar", "guitar", "", "pattern beat notes steps=2 { c4 . }", false},
+		{"wavetable", "wavetable", "wavetable", "", "pattern beat notes steps=2 { c4 . }", false},
+		{"granular", "granular", "granular", "", "pattern beat notes steps=2 { c4 . }", false},
 		{"instrument", "instrument", "tone", "instrument tone { voice mono { out=sine(pitch)*env(gate,80ms) } }", "pattern beat notes steps=2 { c4 . }", false},
 		{"declared-piano", "instrument", "piano", "instrument piano { voice poly { out=sine(pitch)*env(gate,80ms) } }", "pattern beat notes steps=2 { c4 . }", false},
 		{"modal-alias", "instrument", "model_" + modal.Names[0], "", "pattern beat notes steps=2 { c4 . }", false},
