@@ -68,7 +68,7 @@ func (r *Report) WriteText(w io.Writer) {
 		}
 		fmt.Fprintf(w, "  %4d  %-14s %-8s %6.1f %7.1f  %s\n", b.Bar, b.Written, b.Heard, b.MixRMSdBFS, b.AudibilityDB, flag)
 	}
-	fmt.Fprintf(w, "\ntracks (level: RMS dBFS and dB under the loudest track; band dB: 125 Hz-2 kHz energy re the whole mix, a track under -15 is masked; bright: centroid Hz; attack and decay20 in ms; > marks a decay that did not fall 20 dB before the next attack):\n")
+	fmt.Fprintf(w, "\ntracks (level: RMS dBFS and dB under the loudest track; band dB: energy in the track's own active bands re the whole mix (125 Hz-2 kHz with --no-bands), a track under -15 is masked; bright: centroid Hz; attack and decay20 in ms; > marks a decay that did not fall 20 dB before the next attack):\n")
 	slots := 16
 	if f.TicksPerBar > 0 {
 		slots = int(f.TicksPerBar / seq.TicksPerStep)

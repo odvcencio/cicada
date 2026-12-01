@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,11 +27,13 @@ func TestDefaultMeterOutputCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The pictures are pinned by their pixels (pixelHash). They were taken from
-	// files whose bytes matched main's for this song under Go 1.25.1.
+	// The pictures are pinned by their pixels (pixelHash). Report and text
+	// hashes were updated when TrackReport.BandVsMixDB moved from fixed
+	// 125 Hz-2 kHz to each track's own active mixing bands (plus masking_bands
+	// and the updated tracks table note).
 	want := map[string]string{
-		"report":          "fb9525c468e0736094f485639f174913dd762ad57edfe1d477a762af7487a6db",
-		"text":            "2254624ac1eca5ddcc93c2fa43f32211a890cd09b911ea178ccf7eccb9e091d8",
+		"report":          "268380ad6314d71ab521ca90ca1d1b0b05728dece4bbff3940202540a0351768",
+		"text":            "84cb1f72da94063185971b05248f690bcffcef1c38efd3c6cb24b7edf543f46f",
 		"spectrogram.png": "293687959e1b647311c52b5ca5c1a8be791cf1ed044bd4da9fcd20575871d1ce",
 		"chroma.png":      "1eea1c7529a2b3337f95510a5b27d489818af03cb4abda30fa55c09fd42df63d",
 		"rhythm.png":      "b31f7069d87994c85f1c47a36adb41f603338eabbe8849bb5fa15393d3819c67",
@@ -447,5 +451,151 @@ func TestGraceEndDependsOnTheBarLengthAlone(t *testing.T) {
 		if got := graceEnd(c.lo, c.hi, c.grace); got != c.want {
 			t.Errorf("graceEnd(%d, %d, %d) = %d, want %d", c.lo, c.hi, c.grace, got, c.want)
 		}
+	}
+}
+
+// Sub-bass (~49 Hz), midrange chords, and crisp hats (~7.5+ kHz) each dominate
+// their own spectral register so none is falsely flagged as masked, while a
+// quiet (-22 dB) track in the same register is flagged as masked.
+func TestRegisterAwareMasking(t *testing.T) {
+	source := `cicada 2
+title "Registers"
+tempo 120
+key c major
+seed 1
+
+instrument subbass {
+  voice mono {
+    out = sine(pitch) * adsr(gate, 5ms, 10ms, 1, 20ms) * velocity * 0.5
+  }
+}
+instrument pad {
+  voice poly {
+    out = lowpass(saw(pitch), 1800Hz) * adsr(gate, 10ms, 40ms, 0.8, 50ms) * velocity * 0.25
+  }
+}
+instrument hat {
+  voice mono {
+    out = highpass(noise(), 6500Hz) * env(gate, 45ms) * velocity * 0.5
+  }
+}
+
+track sub subbass {}
+track chords pad {}
+track hats hat {}
+track quiet_sub subbass { level = -22dB }
+
+pattern bassline notes {
+  gate = 100%
+  g1 - - - - - - - - - - - - - - -
+}
+pattern triad notes {
+  [c4 e4 g4] - - - - - - - - - - - - - - -
+}
+pattern ticks notes {
+  c5 . c5 . c5 . c5 . c5 . c5 . c5 . c5 .
+}
+scene groove {
+  sub = bassline
+  chords = triad
+  hats = ticks
+  quiet_sub = bassline
+}
+song { groove*2 }
+`
+	a := analyze(t, source)
+	t.Logf("%s", textOf(a))
+	for _, id := range []string{"sub", "chords", "hats"} {
+		tr := track(t, a, id)
+		if tr.Silent {
+			t.Fatalf("%s unexpectedly silent: %+v", id, tr)
+		}
+		if tr.Masked {
+			t.Errorf("%s marked masked (band_vs_mix_db=%.1f, bands=%v)", id, tr.BandVsMixDB, tr.MaskingBands)
+		}
+		if len(tr.MaskingBands) == 0 {
+			t.Errorf("%s missing masking_bands", id)
+		}
+	}
+	if sub := track(t, a, "sub"); !slices.Contains(sub.MaskingBands, "low") {
+		t.Errorf("sub masking_bands=%v, want low", sub.MaskingBands)
+	}
+	if hats := track(t, a, "hats"); !slices.Contains(hats.MaskingBands, "air") {
+		t.Errorf("hats masking_bands=%v, want air", hats.MaskingBands)
+	}
+	quietSub := track(t, a, "quiet_sub")
+	if quietSub.Silent {
+		t.Fatalf("quiet_sub unexpectedly silent: %+v", quietSub)
+	}
+	if !quietSub.Masked || quietSub.BandVsMixDB >= maskedBelowDB {
+		t.Errorf("quiet_sub should be masked in sub/low register: band_vs_mix_db=%.1f masked=%v bands=%v", quietSub.BandVsMixDB, quietSub.Masked, quietSub.MaskingBands)
+	}
+}
+
+// Sustained chorus/ensemble instruments holding a chord over 2 bars must not
+// inflate OnsetsPerBar from LFO modulation ripples.
+func TestSustainedPadAndStringsOnsetsNotInflated(t *testing.T) {
+	source := `cicada 2
+title "Sustained Chorus"
+tempo 108
+key c major
+seed 61006
+
+track pad soft_pad {
+  level = 0dB
+  voices = 8
+}
+track strings string_machine {
+  level = 0dB
+  voices = 8
+}
+pattern held notes {
+  gate = 100%
+  [c4 e4 g4 b4] - - - - - - - - - - - - - - -
+  - - - - - - - - - - - - - - - -
+}
+scene s {
+  pad = held
+  strings = held
+}
+song { s*2 }
+`
+	a := analyze(t, source)
+	t.Logf("%s", textOf(a))
+	if a.Report.Score.Bars != 2 {
+		t.Fatalf("bars=%d, want 2", a.Report.Score.Bars)
+	}
+	for _, id := range []string{"pad", "strings"} {
+		tr := track(t, a, id)
+		if tr.Silent {
+			t.Fatalf("%s unexpectedly silent", id)
+		}
+		if tr.OnsetsPerBar > 2.0 {
+			t.Errorf("%s onsets_per_bar=%.2f (onsets=%d), want <= 2.0", id, tr.OnsetsPerBar, tr.Onsets)
+		}
+	}
+}
+
+func TestPickPeaksSuppressesModulationAndEnforcesRefractoryWindow(t *testing.T) {
+	// 48 kHz / 256 hop = 187.5 frames/s.
+	// Real sharp onset at frame 10, smooth chorus-like modulation swell
+	// over frames 60..160 (rising/falling smoothly so localMean tracks it),
+	// and two close transients at frames 200 (weaker) and 203 (stronger, 16 ms apart).
+	env := make([]float64, 240)
+	env[10] = 10.0
+	env[11] = 4.0
+	for i := 60; i <= 160; i++ {
+		phase := float64(i-60) / 100.0
+		// Smooth raised-cosine envelope peaking near 5.0 (> 0.3*top = 3.0) with slight ripple.
+		swell := 5.0 * 0.5 * (1 - math.Cos(2*math.Pi*phase))
+		env[i] = swell + 0.15*float64(i%2)*swell/5.0
+	}
+	env[200] = 6.0
+	env[203] = 8.0
+
+	got := pickPeaks(env, 48000)
+	want := []int{10, 203}
+	if !slices.Equal(got, want) {
+		t.Fatalf("pickPeaks = %v, want %v", got, want)
 	}
 }

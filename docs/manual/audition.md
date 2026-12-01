@@ -91,7 +91,7 @@ correct render.
 | `rms` | Level of the track's stem in dBFS (RMS). |
 | `vs top` | Energy of this track in dB relative to the loudest track. |
 | `share` | Share of the summed track energy, in percent. |
-| `band dB` | Energy of the track in 125 Hz to 2 kHz relative to the whole mix in that band, in dB. Below -15 the track is masked. |
+| `band dB` | Energy of the track in its own active mixing bands (every band holding at least 10% of the track's energy, or its single loudest band; `125 Hz` to `2 kHz` with `--no-bands`) relative to the whole mix in those bands, in dB. Below -15 the track is masked. |
 | `bright` | Spectral centroid in Hz: higher is brighter. |
 | `attack` | Median time from the start of a note to its peak, in ms. |
 | `decay20` | Median time for the level to fall 20 dB below its peak, in ms. Each note is measured only until the next detected attack on that track. A `>` means the median note did not fall 20 dB before the next attack (or 2 s), so the value is a lower bound: the note is sustained. |
@@ -188,16 +188,16 @@ audibility: pitched stems are -5.1 dB re the mix in 125 Hz-2 kHz (MASKED below -
      4  C              C         -29.8    -5.1  agree
 
   track          rms  vs top  share  band dB  bright  attack  decay20  on/bar  step 1-16 (swing)
-  guitar       -39.3    -6.4   9.1%     -0.6    4362    19.2       63    4.00  ··█· ··█· ··▇· ··▆· (50%)
-  piano        -37.1    -4.2  15.3%      1.2    3918    19.2       48    4.00  ··█· ··█· ··▇· ··▆· (50%)
-  bass         -33.4    -0.5  35.5%    -19.1     137    18.4       75    3.75  ▅··· █··· ▇··· ▅··· (50%)
-  kit          -32.9     0.0  40.1%     -1.7     904    17.5 >    483    4.00  ▅··· █··· █··· █··· (50%)
+  guitar       -39.3    -6.4   9.1%      0.6    4362    19.2       63    4.00  ··█· ··█· ··▇· ··▆· (50%)
+  piano        -37.1    -4.2  15.3%      3.0    3918    19.2       48    4.00  ··█· ··█· ··▇· ··▆· (50%)
+  bass         -33.4    -0.5  35.5%     -3.3     137    18.4       75    3.75  ▅··· █··· ▇··· ▅··· (50%)
+  kit          -32.9     0.0  40.1%     -3.1     904    17.5 >    483    4.00  ▅··· █··· █··· █··· (50%)
 ```
 
 The key and chords agree with the score and nothing is masked. The guitar and
 organ land on the offbeats (cells 3, 7, 11 and 15) and sit 4 to 6 dB under the
-kit and bass. The bass reads -19 dB in the band because its energy is mostly
-below 125 Hz, so the band measure does not see it.
+kit and bass, and the bass sits cleanly in its own low/bass register at -3.3 dB
+against the mix.
 
 The bundled `examples/first-acid.cicada` shows the other case. Its report reads
 `heard key (pitched stems): E minor (0.75), A minor (0.69), ...` and
@@ -251,7 +251,7 @@ decimals. Levels below the floor read -120.
 | `masked_bars` | number | Bars with `masked` true. |
 | `bars[]` | array | One per analyzed bar: `bar` (one-based), `written_notes` (pitch classes), `written`, `heard` (from the pitched stems), `heard_fit` (0..1 cosine similarity of the pitch-class energy to the chosen chord), `mix_rms_dbfs`, `audibility_db`, `masked` (`audibility_db` below -15), `match` (`agree`, `disagree`, `no-written-pitch`, `silent`). |
 | `harmony_mismatches` | number | Count of bars with `match` `disagree`. |
-| `tracks[]` | array | One per track, in score order: `id`, `silent` (true under -80 dBFS; the other fields except `rms_dbfs` are then zero, including `energy_share_pct`, and the silent track is left out of the other tracks' shares), `rms_dbfs`, `level_vs_loudest_db`, `energy_share_pct`, `band_vs_mix_db`, `masked` (`band_vs_mix_db` below -15), `centroid_hz`, `attack_ms`, `decay20_ms`, `decay20_lower_bound`, `onsets`, `active_bars` (bars where the track plays or sounds), `onsets_per_bar`, `swing_percent`, `rhythm` (one number per sixteenth note in the bar, 16 in 4/4, 0..1, slot 1 first). |
+| `tracks[]` | array | One per track, in score order: `id`, `silent` (true under -80 dBFS; the other fields except `rms_dbfs` are then zero, including `energy_share_pct`, and the silent track is left out of the other tracks' shares), `rms_dbfs`, `level_vs_loudest_db`, `energy_share_pct`, `band_vs_mix_db` (energy in `masking_bands`, or 125 Hz-2 kHz with `--no-bands`, re the mix), `masked` (`band_vs_mix_db` below -15), `masking_bands` (active mixing bands measured for `band_vs_mix_db`, omitted when `--no-bands` or silent), `centroid_hz`, `attack_ms`, `decay20_ms`, `decay20_lower_bound`, `onsets`, `active_bars` (bars where the track plays or sounds), `onsets_per_bar`, `swing_percent`, `rhythm` (one number per sixteenth note in the bar, 16 in 4/4, 0..1, slot 1 first). |
 | `sections[]` | array | `name`, `tempo_bpm` (tempo at the section start), `from_bar` (bar holding the first tick, one-based), `to_bar` (bar holding the last tick, inclusive), `from_tick`, `to_tick` (absolute ticks, end exclusive), `rms_dbfs`, `centroid_hz`, `onsets_per_bar`, `tracks`. |
 | `images[]` | array | `spectrogram.png`, `chroma.png` and `rhythm.png` when `-o` is given, as before; the other files are in `pictures`. Omitted without `-o`. |
 
