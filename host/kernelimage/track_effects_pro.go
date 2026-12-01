@@ -1,0 +1,19 @@
+//go:build !tinygo
+
+package kernelimage
+
+import "m31labs.dev/cicada/kernel/engine"
+
+func validatePortableTrackEffect(p engine.TrackEffectConfig) error {
+	switch p.Kind {
+	case engine.TrackEffectEQ:
+		for _, b := range p.EQBands {
+			if b.Enabled {
+				return imageError("multi-band track EQ is not supported in portable browser images")
+			}
+		}
+	case engine.TrackEffectDelay, engine.TrackEffectTape, engine.TrackEffectReverb:
+		return imageError("inline delay, tape, and reverb inserts are not supported in portable browser images")
+	}
+	return nil
+}

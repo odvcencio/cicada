@@ -1,0 +1,200 @@
+//go:build !tinygo
+
+package engine
+
+import (
+	"m31labs.dev/cicada/kernel/fx"
+	"m31labs.dev/cicada/kernel/fx/pro"
+	"m31labs.dev/cicada/kernel/fx/tape"
+)
+
+const (
+	inlineTimeFXEnabled = true
+	inlineTapeWet       = 0.25
+	inlineTapeDry       = 1.0 - inlineTapeWet
+)
+
+type trackEffectExtra struct {
+	EQBands [3]pro.Band    `json:",omitempty"`
+	Delay   *fx.DelayParams `json:",omitempty"`
+	Tape    *tape.Params    `json:",omitempty"`
+	Reverb  *fx.ReverbParams `json:",omitempty"`
+}
+
+type trackEffectStageExtra struct {
+	eqExtra [3]pro.Band
+	delay   *fx.Delay
+	tape    *tape.Tape
+	reverb  *fx.Reverb
+}
+
+func (p TrackEffectConfig) extraParamCount() int {
+	count := 0
+	if p.Delay != nil {
+		count++
+	}
+	if p.Tape != nil {
+		count++
+	}
+	if p.Reverb != nil {
+		count++
+	}
+	return count
+}
+
+func (p TrackEffectConfig) validateExtra(rate int) error {
+	switch p.Kind {
+	case TrackEffectEQ:
+		for i := range p.EQBands {
+			if !p.EQBands[i].Enabled {
+				continue
+			}
+			if err := validateEQBand(&p.EQBands[i], rate); err != nil {
+				return err
+			}
+		}
+		return nil
+	case TrackEffectDelay:
+		if p.Delay != nil {
+			if err := p.Delay.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+			return nil
+		}
+	case TrackEffectTape:
+		if p.Tape != nil {
+			if err := p.Tape.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+			return nil
+		}
+	case TrackEffectReverb:
+		if p.Reverb != nil {
+			if err := p.Reverb.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+			return nil
+		}
+	}
+	return engineError("track effect parameter is missing")
+}
+
+func (p TrackEffectConfig) eqBands() [4]pro.Band {
+	return [4]pro.Band{*p.EQ, p.EQBands[0], p.EQBands[1], p.EQBands[2]}
+}
+
+func (s *trackEffectStage) initExtraStage(p TrackEffectConfig, rate int, bpmMilli int64) error {
+	var err error
+	switch p.Kind {
+	case TrackEffectEQ:
+		s.eqExtra = p.EQBands
+		return nil
+	case TrackEffectDelay:
+		s.delay, err = fx.NewDelay(rate, bpmMilli)
+		if err != nil {
+			return err
+		}
+		return s.delay.SetParams(*p.Delay)
+	case TrackEffectTape:
+		s.tape, err = tape.New(rate, bpmMilli)
+		if err != nil {
+			return err
+		}
+		return s.tape.SetParams(*p.Tape)
+	case TrackEffectReverb:
+		s.reverb, err = fx.NewReverb(rate)
+		if err != nil {
+			return err
+		}
+		return s.reverb.SetParams(*p.Reverb)
+	default:
+		return nil
+	}
+}
+
+func (s *trackEffectStage) processExtraStage(l, r float32) (float32, float32, bool, bool) {
+	switch {
+	case s.delay != nil:
+		outL, outR := s.delay.Process(l, r)
+		return outL, outR, s.delay.Fault(), true
+	case s.tape != nil:
+		wl, wr := s.tape.Process(l, r)
+		outL := float64(float64(l)*inlineTapeDry) + float64(float64(wl)*inlineTapeWet)
+		outR := float64(float64(r)*inlineTapeDry) + float64(float64(wr)*inlineTapeWet)
+		return float32(outL), float32(outR), s.tape.Fault(), true
+	case s.reverb != nil:
+		outL, outR := s.reverb.Process(l, r)
+		return outL, outR, s.reverb.Fault(), true
+	default:
+		return l, r, false, false
+	}
+}
+
+func (s *trackEffectStage) resetExtraStage() {
+	if s.delay != nil {
+		s.delay.Reset()
+	}
+	if s.tape != nil {
+		s.tape.Reset()
+	}
+	if s.reverb != nil {
+		s.reverb.Reset()
+	}
+}
+
+func (s *trackEffectStage) setTempoExtraStage(bpmMilli int64) error {
+	if s.delay != nil {
+		if err := s.delay.SetTempo(bpmMilli); err != nil {
+			return err
+		}
+	}
+	if s.tape != nil {
+		if err := s.tape.SetTempo(bpmMilli); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateChainTempoList(chain *trackEffectChain, slowest int64) error {
+	if chain == nil {
+		return nil
+	}
+	for _, s := range chain.stages {
+		if s.delay != nil && s.delay.Params().ValidateTempo(slowest) != nil {
+			return engineError("delay division does not fit the slowest scene tempo")
+		}
+		if s.tape != nil && s.tape.Params().ValidateTempo(slowest) != nil {
+			return engineError("tape echo division does not fit the slowest scene tempo")
+		}
+	}
+	return nil
+}
+
+func (e *Engine) validateChainTempo(slowest int64) error {
+	for i := 0; i < e.tracks; i++ {
+		if err := validateChainTempoList(e.voices[i].chain, slowest); err != nil {
+			return err
+		}
+	}
+	for i := range e.groupBuses {
+		if err := validateChainTempoList(e.groupBuses[i].chain, slowest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *Engine) setChainTempo(bpmMilli int64) error {
+	for i := 0; i < e.tracks; i++ {
+		if err := e.voices[i].chain.setTempo(bpmMilli); err != nil {
+			return err
+		}
+	}
+	for i := range e.groupBuses {
+		if err := e.groupBuses[i].chain.setTempo(bpmMilli); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -448,15 +448,9 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 		unit := "unit"
 		switch kind + "." + name {
 		case "eq.type":
-			if v.Number != nil || v.Unit != "enum" {
-				return p, fmt.Errorf("EQ type requires peak, low_shelf, high_shelf, highpass, or lowpass")
+			if err := setEQBandType(&p.EQ[0], v); err != nil {
+				return p, err
 			}
-			types := map[string]pro.EQType{"peak": pro.Peak, "low_shelf": pro.LowShelf, "high_shelf": pro.HighShelf, "highpass": pro.Highpass, "lowpass": pro.Lowpass}
-			t, ok := types[v.Text]
-			if !ok {
-				return p, fmt.Errorf("unknown EQ type %s", v.Text)
-			}
-			p.EQ[0].Type = t
 			continue
 		case "eq.frequency":
 			dst, unit = &p.EQ[0].FrequencyHz, "hz"
@@ -485,7 +479,29 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 		case "limiter.release":
 			dst, unit = &p.Limiter.ReleaseMs, "ms"
 		default:
-			return p, fmt.Errorf("CICADA-PARAM: unknown %s parameter %s", kind, name)
+			if kind != "eq" {
+				return p, fmt.Errorf("CICADA-PARAM: unknown %s parameter %s", kind, name)
+			}
+			bandIdx, field, ok := eqBandParam(name)
+			if !ok || bandIdx == 0 {
+				return p, fmt.Errorf("CICADA-PARAM: unknown %s parameter %s", kind, name)
+			}
+			if !p.EQ[bandIdx].Enabled {
+				p.EQ[bandIdx] = pro.Band{Enabled: true, Type: pro.Peak, FrequencyHz: 1000, Q: 1}
+			}
+			switch field {
+			case "type":
+				if err := setEQBandType(&p.EQ[bandIdx], v); err != nil {
+					return p, err
+				}
+				continue
+			case "frequency":
+				dst, unit = &p.EQ[bandIdx].FrequencyHz, "hz"
+			case "q":
+				dst = &p.EQ[bandIdx].Q
+			case "gain":
+				dst, unit = &p.EQ[bandIdx].GainDB, "db"
+			}
 		}
 		if kind+"."+name == "width.bass_mono" && v.Number != nil && *v.Number == 0 && v.Unit == "unit" {
 			v.Unit = "hz" // a plain 0 turns the filter off, as 0Hz does
@@ -499,6 +515,35 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 		return p, fmt.Errorf("CICADA-UNSUPPORTED: %s as a master insert is not implemented", kind)
 	}
 	return p, nil
+}
+
+func setEQBandType(band *pro.Band, v Value) error {
+	if v.Number != nil || v.Unit != "enum" {
+		return fmt.Errorf("EQ type requires peak, low_shelf, high_shelf, highpass, or lowpass")
+	}
+	types := map[string]pro.EQType{"peak": pro.Peak, "low_shelf": pro.LowShelf, "high_shelf": pro.HighShelf, "highpass": pro.Highpass, "lowpass": pro.Lowpass}
+	t, ok := types[v.Text]
+	if !ok {
+		return fmt.Errorf("unknown EQ type %s", v.Text)
+	}
+	band.Type = t
+	return nil
+}
+
+func eqBandParam(name string) (int, string, bool) {
+	switch name {
+	case "type", "frequency", "q", "gain":
+		return 0, name, true
+	}
+	for i, prefix := range []string{"band2_", "band3_", "band4_"} {
+		if field, ok := strings.CutPrefix(name, prefix); ok {
+			switch field {
+			case "type", "frequency", "q", "gain":
+				return i + 1, field, true
+			}
+		}
+	}
+	return 0, "", false
 }
 
 func convolutionSpec(effect Effect) (asset string, amount float64, partition int, err error) {

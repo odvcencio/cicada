@@ -49,6 +49,9 @@ const (
 	TrackEffectChorus
 	TrackEffectTransient
 	TrackEffectWidth
+	TrackEffectDelay
+	TrackEffectTape
+	TrackEffectReverb
 )
 
 // TrackEffectConfig is copied into independent, bounded audio-thread state.
@@ -64,6 +67,7 @@ type TrackEffectConfig struct {
 	Chorus         *chorus.Params       `json:",omitempty"`
 	Transient      *pro.TransientParams `json:",omitempty"`
 	Width          *pro.WidthParams     `json:",omitempty"`
+	trackEffectExtra
 }
 
 func (p TrackEffectConfig) Validate(rate int) error {
@@ -76,7 +80,7 @@ func (p TrackEffectConfig) Validate(rate int) error {
 	if p.SidechainTrack != 0 && !trackSidechainEnabled {
 		return engineError("external track sidechain is not supported in this kernel build")
 	}
-	count := 0
+	count := p.extraParamCount()
 	for _, present := range []bool{p.Drive != nil, p.EQ != nil, p.Comp != nil, p.Deesser != nil, p.AmpCab != nil, p.Chorus != nil, p.Transient != nil, p.Width != nil} {
 		if present {
 			count++
@@ -92,11 +96,10 @@ func (p TrackEffectConfig) Validate(rate int) error {
 		}
 	case TrackEffectEQ:
 		if p.EQ != nil {
-			q := p.EQ
-			if math.IsNaN(q.FrequencyHz) || math.IsInf(q.FrequencyHz, 0) || math.IsNaN(q.Q) || math.IsInf(q.Q, 0) || math.IsNaN(q.GainDB) || math.IsInf(q.GainDB, 0) || q.Type > pro.Lowpass || q.FrequencyHz < 10 || q.FrequencyHz > .45*float64(rate) || q.Q < .1 || q.Q > 20 || q.GainDB < -24 || q.GainDB > 24 {
-				return engineError("track EQ parameter is invalid or out of range")
+			if err := validateEQBand(p.EQ, rate); err != nil {
+				return err
 			}
-			return nil
+			return p.validateExtra(rate)
 		}
 	case TrackEffectComp:
 		if p.Comp != nil {
@@ -125,8 +128,20 @@ func (p TrackEffectConfig) Validate(rate int) error {
 		if p.Width != nil {
 			return p.Width.Validate()
 		}
+	case TrackEffectDelay, TrackEffectTape, TrackEffectReverb:
+		if !inlineTimeFXEnabled {
+			return engineError("inline delay, tape, and reverb require the full kernel")
+		}
+		return p.validateExtra(rate)
 	}
 	return engineError("track effect kind and parameters do not match")
+}
+
+func validateEQBand(q *pro.Band, rate int) error {
+	if math.IsNaN(q.FrequencyHz) || math.IsInf(q.FrequencyHz, 0) || math.IsNaN(q.Q) || math.IsInf(q.Q, 0) || math.IsNaN(q.GainDB) || math.IsInf(q.GainDB, 0) || q.Type > pro.Lowpass || q.FrequencyHz < 10 || q.FrequencyHz > .45*float64(rate) || q.Q < .1 || q.Q > 20 || q.GainDB < -24 || q.GainDB > 24 {
+		return engineError("track EQ parameter is invalid or out of range")
+	}
+	return nil
 }
 
 func trackInsertLatency(p *TrackConfig, rate int) int {

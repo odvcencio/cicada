@@ -274,7 +274,7 @@ func TestP2EngineUnsupportedMixerFormsNameTheirConstruct(t *testing.T) {
 		{"SFX bus level", "bus sfx { level = -3dB }\n", "", "sfx bus level"},
 		{"bus pan", "bus music { pan = 0.2 }\n", "", "music bus pan"},
 		{"unsupported SFX insert", "fx warm drive {}\nbus sfx { insert = warm }\n", "", "sfx bus insert"},
-		{"delay track insert", "fx room delay {}\n", "insert = room", "delay as a track insert"},
+		{"limiter track insert", "fx brick limiter {}\n", "insert = brick", "limiter as a track insert"},
 		{"master insert", "fx wide chorus {}\nmaster { insert = wide }\n", "", "master inserts"},
 		{"master send", "fx room delay {}\nmaster { send room = 0.2 }\n", "", "master send"},
 		{"master output", "master { out = sfx }\n", "", "master out"},
@@ -823,5 +823,34 @@ func TestDrumLanesWithBarlines(t *testing.T) {
 	}
 	if got := s.Patterns[0].Lanes[0].Hits[16].Position.Column; got != 24 {
 		t.Fatalf("bd hit 16 column = %d, want 24", got)
+	}
+}
+
+func TestInlineTimeFXEditionAndSendRules(t *testing.T) {
+	// Edition 2 allows multiple inline delay/tape/reverb inserts on tracks and
+	// user group buses without occupying return slots.
+	good := "cicada 2\nfx d1 delay {}\nfx d2 delay {}\nfx t1 tape {}\nfx r1 reverb {}\nfx r2 reverb {}\nbus drums { insert = t1 -> r1 }\ntrack bass acid { insert = d1 -> d2 out = drums }\ntrack keys acid { insert = r2 }\npattern p acid steps=1 { c3 }\nscene main { bass=p keys=p }\nsong { main }\n"
+	if _, ds := Parse([]byte(good)); len(ds) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", ds)
+	}
+	// Edition 1 requires CICADA-VERSION for inline delay/tape/reverb.
+	ed1 := "cicada 1\nfx d1 delay {}\ntrack bass acid { insert = d1 }\npattern p acid steps=1 { 1 }\nscene main { bass=p }\nsong { main }\n"
+	_, ds := Parse([]byte(ed1))
+	foundVer := false
+	for _, d := range ds {
+		foundVer = foundVer || d.Code == "CICADA-VERSION"
+	}
+	if !foundVer {
+		t.Fatalf("expected CICADA-VERSION for ed1 inline delay, got %+v", ds)
+	}
+	// Sending to an inserted delay/tape/reverb is refused.
+	sendInserted := "cicada 2\nfx d1 delay {}\ntrack bass acid { insert = d1 }\ntrack keys acid { send d1 = 0.2 }\npattern p acid steps=1 { c3 }\nscene main { bass=p keys=p }\nsong { main }\n"
+	_, ds = Parse([]byte(sendInserted))
+	foundSendRefusal := false
+	for _, d := range ds {
+		foundSendRefusal = foundSendRefusal || d.Code == "CICADA-UNSUPPORTED" && strings.Contains(d.Message, "inserted")
+	}
+	if !foundSendRefusal {
+		t.Fatalf("expected send-to-inserted refusal, got %+v", ds)
 	}
 }

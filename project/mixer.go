@@ -169,7 +169,7 @@ func slotKinds(score *notation.Score, effectKinds map[string]string) map[string]
 	kinds := effectKinds
 	first, copied := true, false
 	for _, effect := range score.Effects {
-		if effectKinds[effect.Name] != "reverb" || masterInserts(score, effect.Name) {
+		if effectKinds[effect.Name] != "reverb" || masterInserts(score, effect.Name) || insertedOnTrackOrBus(score, effect.Name) {
 			continue
 		}
 		if first {
@@ -185,6 +185,35 @@ func slotKinds(score *notation.Score, effectKinds map[string]string) map[string]
 		kinds[effect.Name] = "reverb-extra"
 	}
 	return kinds
+}
+
+func insertedOnTrackOrBus(score *notation.Score, name string) bool {
+	for _, track := range score.Tracks {
+		for _, param := range track.Params {
+			if param.Name == "insert" {
+				for _, field := range strings.Fields(param.Value) {
+					if field == name {
+						return true
+					}
+				}
+			}
+		}
+	}
+	for _, bus := range score.Buses {
+		if bus.Name == "music" || bus.Name == "sfx" {
+			continue
+		}
+		for _, param := range bus.Params {
+			if param.Name == "insert" {
+				for _, field := range strings.Fields(param.Value) {
+					if field == name {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // masterInserts reports whether the score's master chain inserts name.
@@ -405,7 +434,7 @@ func ReverbReturns(score *notation.Score) []string {
 		if kind == "" {
 			kind = effect.Name
 		}
-		if kind == "reverb" && !masterInserts(resolved, effect.Name) {
+		if kind == "reverb" && !masterInserts(resolved, effect.Name) && !insertedOnTrackOrBus(resolved, effect.Name) {
 			names = append(names, effect.Name)
 		}
 	}

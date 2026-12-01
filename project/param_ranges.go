@@ -86,7 +86,13 @@ func checkParamRanges(score *notation.Score) ([]notation.Diagnostic, map[notatio
 			if param.Name == "sidechain" {
 				continue // names a bus, which a score can declare
 			}
-			if descriptor, ok := paramdefs.DeviceParam(kind, param.Name, master[effect.Name]); ok {
+			lookup := param.Name
+			if kind == "eq" {
+				if _, field, ok := eqBandParam(param.Name); ok {
+					lookup = field
+				}
+			}
+			if descriptor, ok := paramdefs.DeviceParam(kind, lookup, master[effect.Name]); ok {
 				report(param, descriptor, kind, "", false)
 			}
 		}

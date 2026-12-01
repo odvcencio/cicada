@@ -188,6 +188,9 @@ func (e *Engine) settleSceneEffects() {
 		if e.voices[i].insert != nil {
 			e.voices[i].insert.Reset()
 		}
+		if e.voices[i].chain != nil {
+			e.voices[i].chain.Reset()
+		}
 	}
 }
 

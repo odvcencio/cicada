@@ -642,7 +642,8 @@ func Validate(s *Score) (ds []Diagnostic) {
 				}
 			}
 		}
-		if !onMaster {
+		inserted := effectInsertedOnTrackOrBus(s, effect.Name)
+		if !onMaster && !(inserted && (effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb")) {
 			kindCounts[effect.Kind]++
 		}
 		if effect.Kind != "drive" && effect.Kind != "delay" && effect.Kind != "reverb" && effect.Kind != "comp" && effect.Kind != "eq" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "limiter" && effect.Kind != "convolution" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "tape" {
@@ -669,10 +670,13 @@ func Validate(s *Score) (ds []Diagnostic) {
 			}
 		}
 	}
-	// Each extra delay or tape reports at its declaration and names the first.
+	// Each extra delay or tape return reports at its declaration and names the first.
 	var firstEcho *Effect
 	for i := range s.Effects {
 		effect := &s.Effects[i]
+		if effectOnMaster(s, effect.Name) || effectInsertedOnTrackOrBus(s, effect.Name) {
+			continue
+		}
 		switch effect.Kind {
 		case "delay", "tape":
 			if firstEcho == nil {
@@ -690,7 +694,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 	// H. Edition 1 addresses returns by kind (send_b), so it keeps one reverb.
 	reverbs := 0
 	for _, effect := range s.Effects {
-		if effect.Kind != "reverb" || effectOnMaster(s, effect.Name) {
+		if effect.Kind != "reverb" || effectOnMaster(s, effect.Name) || effectInsertedOnTrackOrBus(s, effect.Name) {
 			continue
 		}
 		reverbs++
@@ -705,7 +709,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 	// is the return that path addresses (send.delay, send.reverb).
 	firstReverb := firstReverbReturn(s)
 	for _, effect := range s.Effects {
-		if (effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb") || effectOnMaster(s, effect.Name) {
+		if (effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb") || effectOnMaster(s, effect.Name) || effectInsertedOnTrackOrBus(s, effect.Name) {
 			continue
 		}
 		if message := paramdefs.ReturnNameCollision(effect.Name, effect.Kind, effect.Name == firstReverb); message != "" {
@@ -724,7 +728,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 			if groupBusCount > 8 {
 				add("CICADA-LIMIT", "a score has at most 8 group buses", "error", bus.Position)
 			}
-			validateGroupBus(bus, declaredEffects, namespace, add)
+			validateGroupBus(s, bus, declaredEffects, namespace, add)
 			continue
 		}
 		seen := map[string]bool{}
@@ -1043,8 +1047,10 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 				effect, ok := effects[name]
 				if !ok {
 					add("CICADA-REFERENCE", "track references undeclared insert "+name, "error", param.ValuePosition)
-				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" {
+				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" {
 					add("CICADA-UNSUPPORTED", effect.Kind+" as a track insert is not implemented", "error", param.ValuePosition)
+				} else if (effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb") && score.Version != 2 {
+					add("CICADA-VERSION", "inline "+effect.Kind+" insert needs edition 2", "error", param.ValuePosition)
 				}
 			}
 		case "send":
@@ -1059,6 +1065,8 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 			}
 			if effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" {
 				add("CICADA-UNSUPPORTED", "send to "+effect.Kind+" effect "+param.Target+" is not implemented", "error", param.Position)
+			} else if effectInsertedOnTrackOrBus(score, param.Target) {
+				add("CICADA-UNSUPPORTED", "send to inserted "+effect.Kind+" effect "+param.Target+" is not implemented", "error", param.Position)
 			}
 			validateSendLevel(param.Value, param.ValuePosition, add)
 		case "out":
@@ -1080,6 +1088,9 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 			}
 			found := false
 			for _, effect := range effects {
+				if effectOnMaster(score, effect.Name) || effectInsertedOnTrackOrBus(score, effect.Name) {
+					continue
+				}
 				found = found || effect.Kind == kind || kind == "delay" && effect.Kind == "tape"
 			}
 			if value > 0 && !found {
@@ -1107,7 +1118,7 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 	}
 }
 
-func validateGroupBus(bus Bus, effects map[string]Effect, namespace map[string]string, add func(string, string, string, Position)) {
+func validateGroupBus(score *Score, bus Bus, effects map[string]Effect, namespace map[string]string, add func(string, string, string, Position)) {
 	seen := map[string]bool{}
 	legacyPre := false
 	for _, param := range bus.Params {
@@ -1144,8 +1155,10 @@ func validateGroupBus(bus Bus, effects map[string]Effect, namespace map[string]s
 				effect, ok := effects[name]
 				if !ok {
 					add("CICADA-REFERENCE", bus.Name+" bus insert references undeclared effect "+name, "error", param.ValuePosition)
-				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" {
+				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" {
 					add("CICADA-UNSUPPORTED", effect.Kind+" as a bus insert is not implemented", "error", param.ValuePosition)
+				} else if (effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb") && score.Version != 2 {
+					add("CICADA-VERSION", "inline "+effect.Kind+" insert needs edition 2", "error", param.ValuePosition)
 				}
 			}
 		case "level":
@@ -1177,6 +1190,8 @@ func validateGroupBus(bus Bus, effects map[string]Effect, namespace map[string]s
 			}
 			if effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" {
 				add("CICADA-UNSUPPORTED", "send to "+effect.Kind+" effect "+param.Target+" is not implemented", "error", param.Position)
+			} else if effectInsertedOnTrackOrBus(score, param.Target) {
+				add("CICADA-UNSUPPORTED", "send to inserted "+effect.Kind+" effect "+param.Target+" is not implemented", "error", param.Position)
 			}
 			validateSendLevel(param.Value, param.ValuePosition, add)
 		case "send_a", "send_b":
@@ -1190,6 +1205,9 @@ func validateGroupBus(bus Bus, effects map[string]Effect, namespace map[string]s
 			}
 			found := false
 			for _, effect := range effects {
+				if effectOnMaster(score, effect.Name) || effectInsertedOnTrackOrBus(score, effect.Name) {
+					continue
+				}
 				found = found || effect.Kind == kind || kind == "delay" && effect.Kind == "tape"
 			}
 			if value > 0 && !found {

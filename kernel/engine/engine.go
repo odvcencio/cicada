@@ -710,7 +710,7 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 			if spec.Kind == VoiceOff {
 				return 0, engineError("silent track cannot have inserts")
 			}
-			v.chain, err = newTrackEffectChain(cfg.SampleRate, spec.InsertChain)
+			v.chain, err = newTrackEffectChainAtTempo(cfg.SampleRate, e.bpmMilli, spec.InsertChain)
 			if err != nil {
 				return 0, err
 			}
@@ -1151,6 +1151,9 @@ func (e *Engine) loadArrangement(cfg *Config, bpmMilli int64) error {
 	if tapeEnabled && e.tapeA != nil && e.tapeA.Params().ValidateTempo(slowest) != nil {
 		return engineError("tape echo division does not fit the slowest scene tempo")
 	}
+	if err := e.validateChainTempo(slowest); err != nil {
+		return err
+	}
 	return e.buildTempoChain()
 }
 
@@ -1238,6 +1241,7 @@ func (e *Engine) Reset() {
 	if e.parallelRetired() {
 		return
 	}
+	_ = e.setChainTempo(e.bpmMilli)
 	for i := 0; i < e.tracks; i++ {
 		e.resetVoice(i)
 		e.patterns[i].active = -1
@@ -1314,7 +1318,7 @@ func (e *Engine) syncTempo(scheduled *int64) bool {
 	if tempo == *scheduled {
 		return true
 	}
-	if e.delayA != nil && e.delayA.SetTempo(tempo) != nil || tapeEnabled && e.tapeA != nil && e.tapeA.SetTempo(tempo) != nil {
+	if e.delayA != nil && e.delayA.SetTempo(tempo) != nil || tapeEnabled && e.tapeA != nil && e.tapeA.SetTempo(tempo) != nil || e.setChainTempo(tempo) != nil {
 		e.fault(FaultDelayTempo)
 		return false
 	}

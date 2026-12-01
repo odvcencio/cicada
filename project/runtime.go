@@ -148,6 +148,9 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 			continue
 		}
 		kind := semanticEffectKind(effect)
+		if (kind == "delay" || kind == "tape" || kind == "reverb") && isInlineInsert(p, effect.ID) {
+			continue
+		}
 		if kind == "delay" {
 			params, err := DelayParamsFromValues(effect.Params)
 			if err != nil {

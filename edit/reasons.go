@@ -5,7 +5,7 @@ package edit
 // The reason codes each kind's refusals can carry, in the catalog's reasons
 // list, derived from the handlers' code.
 func init() {
-	declareReasons("addeffect", "convolution_needs_asset", "declared_in_other_file", "edition_upgrade_needed", "effect_is_return", "effect_needs_insert", "effect_route", "effect_single_instance", "insert_anchor_ambiguous", "insert_chain_full", "insert_position_conflict", "invalid_name", "invalid_value", "music_insert_taken", "name_taken", "settings_invalid", "sidechain_unavailable", "unknown_asset", "unknown_effect_kind", "unknown_insert_anchor", "unknown_insert_target", "unknown_setting", "unknown_sidechain_track", "value_out_of_range")
+	declareReasons("addeffect", "convolution_needs_asset", "declared_in_other_file", "edition_upgrade_needed", "effect_needs_insert", "effect_route", "effect_single_instance", "insert_anchor_ambiguous", "insert_chain_full", "insert_position_conflict", "invalid_name", "invalid_value", "music_insert_taken", "name_taken", "settings_invalid", "sidechain_unavailable", "unknown_asset", "unknown_effect_kind", "unknown_insert_anchor", "unknown_insert_target", "unknown_setting", "unknown_sidechain_track", "value_out_of_range")
 	declareReasons("addinstrument", "instrument_without_preset", "invalid_name", "name_taken", "reseeds_random_choices", "result_invalid", "score_invalid", "track_limit", "unknown_preset", "voice_and_preset", "voice_invalid")
 	declareReasons("addscene", "invalid_name", "name_taken", "result_invalid", "score_invalid")
 	declareReasons("addtrack", "instrument_without_preset", "invalid_name", "name_taken", "reseeds_random_choices", "result_invalid", "score_invalid", "track_limit", "unknown_preset", "voice_and_preset", "voice_invalid")
@@ -24,7 +24,7 @@ func init() {
 	declareReasons("removescenesetting", "invalid_value", "value_out_of_range")
 	declareReasons("rename", "invalid_name", "name_ambiguous", "name_taken", "name_unchanged", "rename_incomplete", "score_invalid", "unknown_entity", "unknown_pattern", "unknown_scene", "unknown_track")
 	declareReasons("setautomationpoint", "invalid_value", "value_out_of_range")
-	declareReasons("setparam", "convolution_needs_asset", "declared_in_other_file", "edition_upgrade_needed", "effect_is_return", "effect_route", "effect_single_instance", "insert_anchor_ambiguous", "insert_chain_full", "insert_position_conflict", "invalid_name", "invalid_value", "music_insert_taken", "name_taken", "settings_invalid", "sidechain_unavailable", "unknown_asset", "unknown_effect_kind", "unknown_insert_anchor", "unknown_insert_target", "unknown_setting", "unknown_sidechain_track", "value_out_of_range")
+	declareReasons("setparam", "convolution_needs_asset", "declared_in_other_file", "edition_upgrade_needed", "effect_route", "effect_single_instance", "insert_anchor_ambiguous", "insert_chain_full", "insert_position_conflict", "invalid_name", "invalid_value", "music_insert_taken", "name_taken", "settings_invalid", "sidechain_unavailable", "unknown_asset", "unknown_effect_kind", "unknown_insert_anchor", "unknown_insert_target", "unknown_setting", "unknown_sidechain_track", "value_out_of_range")
 	declareReasons("setprojectsettings", "invalid_meter")
 	declareReasons("setscenesetting", "invalid_value", "value_out_of_range")
 	declareReasons("settrackvoice", "revision_required", "score_invalid", "unknown_track", "voice_change_invalid", "voice_changes_sound", "voice_input_unmodeled", "voice_invalid", "voice_params_unsupported", "voice_unchanged")

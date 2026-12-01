@@ -24,6 +24,10 @@ func newTrackEffectChain(rate int, specs []TrackEffectConfig) (*trackEffectChain
 	}
 	return nil, nil
 }
+
+func newTrackEffectChainAtTempo(rate int, _ int64, specs []TrackEffectConfig) (*trackEffectChain, error) {
+	return newTrackEffectChain(rate, specs)
+}
 func (c *trackEffectChain) Process(l, r float32) (float32, float32) { return l, r }
 func (c *trackEffectChain) ProcessWithSidechain(l, r float32, _ func(int) (float32, float32)) (float32, float32) {
 	return l, r

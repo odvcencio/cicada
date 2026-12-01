@@ -131,7 +131,7 @@ func (e *Engine) initGroupBuses(cfg *Config) error {
 					e.hasBusSidechain = true
 				}
 			}
-			chain, err := newTrackEffectChain(cfg.SampleRate, b.InsertChain)
+			chain, err := newTrackEffectChainAtTempo(cfg.SampleRate, e.bpmMilli, b.InsertChain)
 			if err != nil {
 				return err
 			}

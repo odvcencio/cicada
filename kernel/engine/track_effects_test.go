@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/fx"
 	"m31labs.dev/cicada/kernel/fx/pro"
+	"m31labs.dev/cicada/kernel/fx/tape"
 	"math"
 	"testing"
 )
@@ -188,5 +190,128 @@ func TestTrackTransientAndWidthEffectsAndLatencyAlignment(t *testing.T) {
 	}
 	if wet.TrackLatencyFrames() != 48 {
 		t.Fatalf("expected TrackLatencyFrames=48, got %d", wet.TrackLatencyFrames())
+	}
+}
+
+func TestTrack4BandEQAndLiveBand1PreservesOtherBands(t *testing.T) {
+	b1 := pro.Band{Enabled: true, Type: pro.Highpass, FrequencyHz: 120, Q: 0.7, GainDB: 0}
+	b2 := pro.Band{Enabled: true, Type: pro.Peak, FrequencyHz: 800, Q: 2, GainDB: 6}
+	b3 := pro.Band{Enabled: true, Type: pro.Peak, FrequencyHz: 3200, Q: 1.5, GainDB: -4}
+	b4 := pro.Band{Enabled: true, Type: pro.HighShelf, FrequencyHz: 8000, Q: 0.7, GainDB: 3}
+
+	fourCfg := TrackEffectConfig{Kind: TrackEffectEQ, EQ: &b1}
+	fourCfg.EQBands = [3]pro.Band{b2, b3, b4}
+	oneCfg := TrackEffectConfig{Kind: TrackEffectEQ, EQ: &b1}
+
+	four, err := newTrackEffectChain(48000, []TrackEffectConfig{fourCfg})
+	if err != nil {
+		t.Fatalf("4-band chain: %v", err)
+	}
+	one, err := newTrackEffectChain(48000, []TrackEffectConfig{oneCfg})
+	if err != nil {
+		t.Fatalf("1-band chain: %v", err)
+	}
+	if allocs := testing.AllocsPerRun(100, func() { four.Process(0.25, -0.25) }); allocs != 0 {
+		t.Fatalf("4-band EQ Process allocated %g", allocs)
+	}
+	four.Reset()
+
+	// Update band 1 live and confirm bands 2..4 stay active (output differs from 1-band).
+	if err := four.setEQParam(kernel.ParamTrackEqFrequency, 150); err != nil {
+		t.Fatalf("setEQParam frequency: %v", err)
+	}
+	if err := one.setEQParam(kernel.ParamTrackEqFrequency, 150); err != nil {
+		t.Fatalf("setEQParam one frequency: %v", err)
+	}
+	diff := 0.0
+	for i := 0; i < 128; i++ {
+		in := float32(0.4)
+		if i > 0 {
+			in = 0
+		}
+		fl, _ := four.Process(in, in)
+		ol, _ := one.Process(in, in)
+		diff += math.Abs(float64(fl - ol))
+	}
+	if diff < 1e-3 {
+		t.Fatalf("live band 1 update did not preserve bands 2..4 (diff=%g)", diff)
+	}
+
+	// Out-of-range extra band must fail validation.
+	bad := fourCfg
+	bad.EQBands[1].FrequencyHz = 25000
+	if err := bad.Validate(48000); err == nil {
+		t.Fatal("accepted out-of-range EQ band 3 frequency")
+	}
+}
+
+func TestTrackAndGroupBusInlineTimeFXAndTempoSync(t *testing.T) {
+	d := fx.DefaultDelayParams()
+	d.Mix = 0.25
+	tp := tape.DefaultParams()
+	rv := fx.DefaultReverbParams()
+	rv.Mix = 0.25
+
+	delayStage := TrackEffectConfig{Kind: TrackEffectDelay}
+	delayStage.Delay = &d
+	tapeStage := TrackEffectConfig{Kind: TrackEffectTape}
+	tapeStage.Tape = &tp
+	reverbStage := TrackEffectConfig{Kind: TrackEffectReverb}
+	reverbStage.Reverb = &rv
+
+	cfg := testConfig()
+	cfg.Tracks = 2
+	cfg.Track[0].InsertChain = []TrackEffectConfig{delayStage, reverbStage}
+	cfg.Track[1].GroupBus = 1
+	cfg.GroupBuses = []GroupBusConfig{{
+		Name:        "drums",
+		GainDB:      0,
+		InsertChain: []TrackEffectConfig{tapeStage, delayStage},
+	}}
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New with inline time FX: %v", err)
+	}
+	eng.layerMask = 3
+	eng.Push(cmd.Command{Op: cmd.OpNoteOn, Track: 0, Arg0: 48 | 100<<8 | 1<<16})
+	eng.Push(cmd.Command{Op: cmd.OpNoteOn, Track: 1, Arg0: 36 | 100<<8 | 1<<16})
+	eng.Push(cmd.Command{Op: cmd.OpSetTempo, Track: 0xff, Arg0: 140_000})
+
+	var l, r [128]float32
+	energy := 0.0
+	for block := 0; block < 8; block++ {
+		eng.Render(l[:], r[:])
+		for i := range l {
+			energy += math.Abs(float64(l[i])) + math.Abs(float64(r[i]))
+		}
+	}
+	if energy <= 0 || eng.faulted {
+		t.Fatalf("unexpected render output: energy=%g faulted=%v", energy, eng.faulted)
+	}
+
+	// Reset must restore authored tempo and silence inline delay/tape/reverb tails.
+	eng.Reset()
+	eng.layerMask = 0
+	for block := 0; block < 4; block++ {
+		eng.Render(l[:], r[:])
+		for i := range l {
+			if l[i] != 0 || r[i] != 0 {
+				t.Fatalf("Reset retained inline FX tail at block %d sample %d: (%g,%g)", block, i, l[i], r[i])
+			}
+		}
+	}
+
+	// Slowest scene tempo check must validate inline delay/tape chains too.
+	cfgSlow := testConfig()
+	dLong := fx.DefaultDelayParams()
+	dLong.Division = fx.HalfDotted
+	slowStage := TrackEffectConfig{Kind: TrackEffectDelay}
+	slowStage.Delay = &dLong
+	cfgSlow.BPMMilli = 120_000
+	cfgSlow.Track[0].InsertChain = []TrackEffectConfig{slowStage}
+	cfgSlow.Schedule = []ScheduleEvent{{Tick: 0, Kind: ScheduleTempo, ID: 20_000}}
+	if _, err := New(cfgSlow); err == nil {
+		t.Fatal("accepted inline delay division exceeding slowest scheduled tempo")
 	}
 }

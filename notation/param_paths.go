@@ -131,6 +131,13 @@ func resolveNotationPath(score *Score, path string) (paramdefs.Descriptor, strin
 		setting := strings.Join(parts[1:], ".")
 		kind := notationParameterVoiceKind(score, track.Kind)
 		if name, ok := strings.CutPrefix(setting, "send."); ok && name != "delay" && name != "reverb" {
+			if effectInsertedOnTrackOrBus(score, name) {
+				for _, effect := range score.Effects {
+					if effect.Name == name && (effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb") {
+						return paramdefs.Descriptor{}, "track", owner, "CICADA-UNSUPPORTED", "send to inserted " + effect.Kind + " effect " + name + " is not implemented"
+					}
+				}
+			}
 			if first := firstReverbReturn(score); first != "" && name != first && isReverbReturn(score, name) {
 				return paramdefs.Descriptor{}, "track", owner, "CICADA-UNSUPPORTED", paramdefs.LaterReverbSendMessage(path, name, first)
 			}
@@ -523,7 +530,7 @@ func ParameterVoiceKind(score *Score, kind string) string {
 // one), as the compiler takes it (project.ReverbReturns).
 func firstReverbReturn(score *Score) string {
 	for _, effect := range score.Effects {
-		if effect.Kind == "reverb" && !effectOnMaster(score, effect.Name) && effectGetsInstance(score, effect.Name) {
+		if effect.Kind == "reverb" && !effectOnMaster(score, effect.Name) && !effectInsertedOnTrackOrBus(score, effect.Name) && effectGetsInstance(score, effect.Name) {
 			return effect.Name
 		}
 	}
@@ -534,7 +541,36 @@ func firstReverbReturn(score *Score) string {
 func isReverbReturn(score *Score, name string) bool {
 	for _, effect := range score.Effects {
 		if effect.Name == name {
-			return effect.Kind == "reverb" && !effectOnMaster(score, name) && effectGetsInstance(score, name)
+			return effect.Kind == "reverb" && !effectOnMaster(score, name) && !effectInsertedOnTrackOrBus(score, name) && effectGetsInstance(score, name)
+		}
+	}
+	return false
+}
+
+func effectInsertedOnTrackOrBus(score *Score, name string) bool {
+	for _, track := range score.Tracks {
+		for _, param := range track.Params {
+			if param.Name == "insert" {
+				for _, field := range insertStageNames(param.Value) {
+					if field == name {
+						return true
+					}
+				}
+			}
+		}
+	}
+	for _, bus := range score.Buses {
+		if bus.Name == "music" || bus.Name == "sfx" {
+			continue
+		}
+		for _, param := range bus.Params {
+			if param.Name == "insert" {
+				for _, field := range insertStageNames(param.Value) {
+					if field == name {
+						return true
+					}
+				}
+			}
 		}
 	}
 	return false

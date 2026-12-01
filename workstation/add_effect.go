@@ -134,7 +134,7 @@ func effectFields(kinds []string) []gosx.Node {
 func insertKinds(c mixerChannel) []string {
 	switch c.Kind {
 	case "track":
-		return []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width"}
+		return []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "delay", "tape", "reverb"}
 	case "bus":
 		if c.ID == "music" {
 			return []string{"comp"}

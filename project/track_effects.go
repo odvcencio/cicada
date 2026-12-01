@@ -184,11 +184,41 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 	case "eq":
 		v, err := masterEffectParams(effect)
 		p.Kind, p.EQ = engine.TrackEffectEQ, &v.EQ[0]
+		p.EQBands = [3]pro.Band{v.EQ[1], v.EQ[2], v.EQ[3]}
 		if err != nil {
 			return p, "", err
 		}
-		if p.EQ.FrequencyHz < 10 || p.EQ.FrequencyHz > 19845 {
-			return p, "", fmt.Errorf("track EQ frequency must be 10 to 19845 Hz")
+		for i, b := range v.EQ {
+			if (i == 0 || b.Enabled) && (b.FrequencyHz < 10 || b.FrequencyHz > 19845) {
+				return p, "", fmt.Errorf("track EQ frequency must be 10 to 19845 Hz")
+			}
+		}
+		return p, "", p.Validate(rate)
+	case "delay":
+		v, err := DelayParamsFromValues(effect.Params)
+		if _, hasMix := effect.Params["mix"]; !hasMix {
+			v.Mix = 0.25
+		}
+		p.Kind, p.Delay = engine.TrackEffectDelay, &v
+		if err != nil {
+			return p, "", err
+		}
+		return p, "", p.Validate(rate)
+	case "tape":
+		v, err := TapeParamsFromValues(effect.Params)
+		p.Kind, p.Tape = engine.TrackEffectTape, &v
+		if err != nil {
+			return p, "", err
+		}
+		return p, "", p.Validate(rate)
+	case "reverb":
+		v, err := ReverbParamsFromValues(effect.Params)
+		if _, hasMix := effect.Params["mix"]; !hasMix {
+			v.Mix = 0.25
+		}
+		p.Kind, p.Reverb = engine.TrackEffectReverb, &v
+		if err != nil {
+			return p, "", err
 		}
 		return p, "", p.Validate(rate)
 	case "comp":
@@ -271,3 +301,10 @@ func groupBusHasInsert(p *Project, id string) bool {
 
 // TrackHasInsert reports whether the declaration is routed to a track.
 func TrackHasInsert(p *Project, id string) bool { return trackHasInsert(p, id) }
+
+// GroupBusHasInsert reports whether the declaration is routed to a user group bus.
+func GroupBusHasInsert(p *Project, id string) bool { return groupBusHasInsert(p, id) }
+
+func isInlineInsert(p *Project, id string) bool {
+	return trackHasInsert(p, id) || groupBusHasInsert(p, id)
+}
