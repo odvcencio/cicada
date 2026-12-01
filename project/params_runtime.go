@@ -136,26 +136,7 @@ func ParamAddresses(p *Project) []ParamAddress {
 			if descriptor.Scope != "global" || !strings.HasPrefix(descriptor.ID, "fx."+kind+".") {
 				continue
 			}
-			suffix := strings.TrimPrefix(descriptor.Path, kind+".")
-			value := defaultParamValue(descriptor)
-			if (descriptor.ID == "fx.delay.time" || descriptor.ID == "fx.tape.time") && p.TempoMilli > 0 {
-				// The default source division is 1/8, which lasts half a beat.
-				value = 30_000_000 / float64(p.TempoMilli)
-			}
-			if source, ok := effect.Params[descriptor.Source]; ok {
-				if (descriptor.ID == "fx.delay.time" || descriptor.ID == "fx.tape.time") && source.Number == nil {
-					value = delayDivisionMilliseconds(source.Text, p.TempoMilli)
-				} else if descriptor.ID == "fx.comp.makeup" && source.Text == "auto" {
-					value = automaticMakeup(effect.Params)
-				} else {
-					value = registryValue(descriptor, source)
-				}
-			} else if descriptor.ID == "fx.comp.makeup" {
-				value = automaticMakeup(effect.Params)
-			} else if descriptor.ID == "fx.comp.sidechain" {
-				value = "music"
-			}
-			addresses = append(addresses, ParamAddress{Address: effect.ID + "." + suffix, Param: descriptor.ID, Value: value})
+			addresses = append(addresses, effectParamAddress(p, effect, kind, descriptor))
 		}
 	}
 	busValues := map[string]Mixer{"music": {GainDB: -3, Bus: "music"}, "sfx": {GainDB: 0, Bus: "sfx"}}
@@ -187,6 +168,55 @@ func ParamAddresses(p *Project) []ParamAddress {
 		}
 	}
 	return addresses
+}
+
+func effectParamAddress(p *Project, effect Effect, kind string, descriptor paramdefs.Descriptor) ParamAddress {
+	suffix := strings.TrimPrefix(descriptor.Path, kind+".")
+	value := defaultParamValue(descriptor)
+	if (descriptor.ID == "fx.delay.time" || descriptor.ID == "fx.tape.time") && p.TempoMilli > 0 {
+		// The default source division is 1/8, which lasts half a beat.
+		value = 30_000_000 / float64(p.TempoMilli)
+	}
+	if source, ok := effect.Params[descriptor.Source]; ok {
+		if (descriptor.ID == "fx.delay.time" || descriptor.ID == "fx.tape.time") && source.Number == nil {
+			value = delayDivisionMilliseconds(source.Text, p.TempoMilli)
+		} else if descriptor.ID == "fx.comp.makeup" && source.Text == "auto" {
+			value = automaticMakeup(effect.Params)
+		} else {
+			value = registryValue(descriptor, source)
+		}
+	} else if descriptor.ID == "fx.comp.makeup" {
+		value = automaticMakeup(effect.Params)
+	} else if descriptor.ID == "fx.comp.sidechain" {
+		value = "music"
+	}
+	return ParamAddress{Address: effect.ID + "." + suffix, Param: descriptor.ID, Value: value}
+}
+
+// EffectParamFields returns descriptor-backed parameter values for an effect
+// declared in p, including inserts on group buses or inline time effects that
+// have no live ParamAddresses entry.
+func EffectParamFields(p *Project, effectID string) []ParamAddress {
+	if p == nil {
+		return nil
+	}
+	for _, effect := range p.Effects {
+		if effect.ID != effectID {
+			continue
+		}
+		kind := semanticEffectKind(effect)
+		var out []ParamAddress
+		for _, rows := range [][]paramdefs.Descriptor{paramdefs.Registry, paramdefs.HostOnly} {
+			for _, descriptor := range rows {
+				if descriptor.Scope != "global" || !strings.HasPrefix(descriptor.ID, "fx."+kind+".") {
+					continue
+				}
+				out = append(out, effectParamAddress(p, effect, kind, descriptor))
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func automaticMakeup(values map[string]Value) float64 {

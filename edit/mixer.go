@@ -212,7 +212,13 @@ func mixerSourceWithParser(source []byte, path string, raw json.RawMessage, pars
 		route := "track"
 		switch declKind {
 		case "bus_decl":
-			route = owner
+			if owner == "music" {
+				route = "music"
+			} else if owner != "sfx" {
+				route = "bus"
+			} else {
+				route = owner
+			}
 		case "master_decl":
 			route = "master"
 		}
@@ -239,7 +245,8 @@ func mixerSourceWithParser(source []byte, path string, raw json.RawMessage, pars
 		return editFXField(source, walker, decl, owner, field, raw, resolved)
 	}
 	if field == "send" || strings.HasPrefix(field, "send.") {
-		if declKind != "track_decl" || len(parts) != 3 || parts[1] != "send" {
+		isGroupBus := declKind == "bus_decl" && owner != "music" && owner != "sfx"
+		if (declKind != "track_decl" && !isGroupBus) || len(parts) != 3 || parts[1] != "send" {
 			return nil, "", "", LineRange{}, fmt.Errorf("send path must be <track>.send.<effect>")
 		}
 		return editMixerSend(source, walker, decl, owner, parts[2], raw, score)
@@ -259,6 +266,25 @@ func editFXField(source []byte, walker *walk.Walker, decl *gts.Node, owner, fiel
 		if effect.Name == owner {
 			kind = effect.Kind
 			break
+		}
+	}
+	if kind == "comp" && field == "sidechain" {
+		route := effectInsertRoute(score, owner)
+		if text, textErr := jsonStringOrNumber(raw); (textErr == nil && (text == "" || text == "none")) || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			if route == "master" {
+				return nil, "", "", LineRange{}, refuse("sidechain_unavailable", "value", "a compressor inserted on master uses its own input and takes no sidechain; only bus music, group bus, or track compressors take one")
+			}
+			for i := 0; i < decl.NamedChildCount(); i++ {
+				child := decl.NamedChild(i)
+				if walker.Type(child) == "param_decl" && walker.Text(walker.Field(child, "name")) == "sidechain" {
+					old := walker.Text(walker.Field(child, "value"))
+					updated := removeBlockParam(source, walker, decl, "sidechain")
+					line := max(1, lineNumberAt(updated, min(int(decl.StartByte()), len(updated))))
+					return updated, old, "none", LineRange{Start: line, End: line}, nil
+				}
+			}
+			line := max(1, lineNumberAt(source, int(decl.StartByte())))
+			return bytes.Clone(source), "none", "none", LineRange{Start: line, End: line}, nil
 		}
 	}
 	literal, err := effectSettingLiteral(kind, field, raw, onMaster(score, owner))
@@ -307,11 +333,16 @@ func editMixerSetting(source []byte, walker *walk.Walker, decl *gts.Node, declKi
 		if err != nil {
 			return nil, "", "", LineRange{}, err
 		}
+		isGroupBus := declKind == "bus_decl" && owner != "music" && owner != "sfx"
 		if isOff {
 			before := mixerOwnerLevel(score, declKind, owner, step)
 			if declKind == "track_decl" {
 				updated, _, _, changed, switchErr := setMixerSwitch(source, walker, decl, declKind, "mute", json.RawMessage(`true`), score)
 				return updated, before, "off", changed, switchErr
+			}
+			if isGroupBus {
+				updated, _, _, changed, editErr := editOneMixerSetting(source, walker, decl, declKind, field, "off")
+				return updated, before, "off", changed, editErr
 			}
 			withMute, _, _, muteRange, muteErr := mixerSource(source, owner+".mute", json.RawMessage(`true`))
 			if muteErr != nil {
@@ -328,9 +359,9 @@ func editMixerSetting(source []byte, walker *walk.Walker, decl *gts.Node, declKi
 		updated, before, after, changed, editErr := editOneMixerSetting(source, walker, decl, declKind, field, literal)
 		params := mixerOwnerParams(score, declKind, owner)
 		// Moving the fader up from Off wakes the strip: Off is saved as mute on a track, and as
-		// level off plus mute on a bus or the master. Clear the saved mute with the level write.
+		// level off plus mute on a built-in bus or the master. Clear the saved mute with the level write.
 		mutedTrack := declKind == "track_decl" && (TrackMixerSourceText(params, "mute") == "on" || TrackMixerSourceText(params, "mute") == "true")
-		if editErr != nil || (TrackMixerSourceText(params, "level") != "off" && !mutedTrack) {
+		if editErr != nil || isGroupBus || (TrackMixerSourceText(params, "level") != "off" && !mutedTrack) {
 			return updated, before, after, changed, editErr
 		}
 		withMute, _, _, muteRange, muteErr := mixerSource(updated, owner+".mute", json.RawMessage(`false`))
@@ -1326,25 +1357,26 @@ func spacedMixerValue(value string) string {
 // AddEffect declares a new effect and, with InsertOn, inserts it in one
 // edit. The effect kind is EffectKind because the envelope's "kind" key names
 // the intent. It is SetParam's fx.<name> path with a typed request. Where a
-// kind may go follows the language: ampcab and chorus are track inserts;
-// drive, eq, deesser, transient and width are track or master inserts; comp a
-// track, bus music or master insert; limiter and convolution master inserts;
-// delay, tape and reverb are send returns (one delay or tape, multiple reverbs)
-// or track inserts when given inserton; without inserton, a track reaches a
-// return with setparam param:<track>.send.<name>. Bus sfx takes no
-// inserts. Comp, transient, width, limiter and convolution work only in an
-// insert chain: give inserton, or set the chain with a later setparam
-// param:<owner>.insert in the same envelope; if no intent of the envelope
-// does, this intent is refused with effect_needs_insert. A track takes eight
-// inserts and master sixteen; the new effect goes at the end of the chain,
-// or in front of Before or behind After, inserts already in the chain; with
-// Before or After and no InsertOn, the chain that holds that insert. Settings are set as setparam
-// param:<name>.<field> sets them; only the compressor on bus music takes a
-// sidechain, a track of the score, music or sfx. The edit writes only the
-// entry file: an insert target declared in another file is refused with
-// declared_in_other_file. An edition-1 score needs ConfirmUpgrade, since a
-// mixer write upgrades it to edition 2. The catalog's reasons list names
-// every refusal code.
+// kind may go follows the language: ampcab and chorus are track or group bus
+// inserts; drive, eq, deesser, transient and width are track, group bus or
+// master inserts; comp a track, group bus, bus music or master insert; limiter
+// and convolution master inserts; delay, tape and reverb are send returns (one
+// delay or tape, multiple reverbs) or track or group bus inserts when given
+// inserton; without inserton, a track or group bus reaches a return with
+// setparam param:<owner>.send.<name>. Bus sfx takes no inserts. Comp,
+// transient, width, limiter and convolution work only in an insert chain: give
+// inserton, or set the chain with a later setparam param:<owner>.insert in the
+// same envelope; if no intent of the envelope does, this intent is refused with
+// effect_needs_insert. A track or group bus takes eight inserts and master
+// sixteen; the new effect goes at the end of the chain, or in front of Before
+// or behind After, inserts already in the chain; with Before or After and no
+// InsertOn, the chain that holds that insert. Settings are set as setparam
+// param:<name>.<field> sets them; bus music's compressor takes a sidechain of
+// a track, music or sfx, while a track or group bus compressor takes a track
+// of the score. The edit writes only the entry file: an insert target declared
+// in another file is refused with declared_in_other_file. An edition-1 score
+// needs ConfirmUpgrade, since a mixer write upgrades it to edition 2. The
+// catalog's reasons list names every refusal code.
 //
 // Example: {"kind":"addeffect","name":"echo","effectkind":"delay"}
 // Example: {"kind":"addeffect","name":"fuzz","effectkind":"drive","inserton":"bass"}
@@ -1364,7 +1396,7 @@ func spacedMixerValue(value string) string {
 type AddEffect struct {
 	Name           string                     `json:"name" cicada:"required"`                                                        // the new effect's name: lowercase letters, digits, _ and -, at most 64 bytes
 	EffectKind     string                     `json:"effectkind" values:"effect-kind" cicada:"required,selects"`                     // the effect's kind
-	InsertOn       string                     `json:"inserton,omitempty" when:"effectkind=comp|transient|width|limiter|convolution"` // a track's name, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain
+	InsertOn       string                     `json:"inserton,omitempty" when:"effectkind=comp|transient|width|limiter|convolution"` // a track's name, group bus, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain
 	Before         string                     `json:"before,omitempty"`                                                              // an insert of that chain to put the new effect in front of; default the end of the chain; without inserton, the chain that holds it
 	After          string                     `json:"after,omitempty"`                                                               // an insert of that chain to put the new effect behind
 	Settings       map[string]json.RawMessage `json:"settings,omitempty" when:"effectkind=convolution"`                              // initial settings, field to value, such as {"ceiling":"-2dBTP"}; a convolution needs its asset
@@ -1472,6 +1504,30 @@ func paramWriterFor(score *notation.Score, owner, field string) (ParamWriter, er
 	return ParamWriterInstrument, nil
 }
 
+// upgradeMixerEdition upgrades an edition-1 score to edition 2 when confirm is
+// true, staging any auxiliary manifest/source changes on ctx.
+func upgradeMixerEdition(ctx *Context, score *notation.Score, confirm bool) ([]byte, error) {
+	working := bytes.Clone(ctx.Source)
+	if score.Version == 1 {
+		if !confirm {
+			return nil, refuse("edition_upgrade_needed", "confirmupgrade", "This score uses edition 1. Upgrade to edition 2 to save mixer changes?")
+		}
+		if ctx.Options.UpgradeEdition == nil {
+			return nil, ErrNoUpgrade
+		}
+		upgraded, files, err := ctx.Options.UpgradeEdition(working, ctx.fileOverrides())
+		if err != nil {
+			return nil, err
+		}
+		working = upgraded
+		for _, file := range files {
+			ctx.AddFile(file)
+		}
+		ctx.Options.Edition = 2
+	}
+	return working, nil
+}
+
 // setMixerParam is the /api/mixer gesture: an edition-1 score is upgraded
 // first (with confirmation), then the writer edits the smallest CST span.
 func setMixerParam(ctx *Context, path string, raw json.RawMessage, confirm bool) error {
@@ -1490,23 +1546,9 @@ func setMixerParam(ctx *Context, path string, raw json.RawMessage, confirm bool)
 	if score == nil || hasErrors(ds) {
 		return errors.New("score must validate before mixer edits")
 	}
-	working := bytes.Clone(ctx.Source)
-	if score.Version == 1 {
-		if !confirm {
-			return refuse("edition_upgrade_needed", "confirmupgrade", "This score uses edition 1. Upgrade to edition 2 to save mixer changes?")
-		}
-		if ctx.Options.UpgradeEdition == nil {
-			return ErrNoUpgrade
-		}
-		upgraded, files, err := ctx.Options.UpgradeEdition(working, ctx.fileOverrides())
-		if err != nil {
-			return err
-		}
-		working = upgraded
-		for _, file := range files {
-			ctx.AddFile(file)
-		}
-		ctx.Options.Edition = 2
+	working, err := upgradeMixerEdition(ctx, score, confirm)
+	if err != nil {
+		return err
 	}
 	updated, before, after, changedRange, err := mixerSourceWithParser(working, path, raw, func(candidate []byte) (*notation.Score, []notation.Diagnostic, error) {
 		workingContext := *ctx

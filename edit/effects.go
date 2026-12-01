@@ -147,6 +147,15 @@ func checkNewEffect(score *notation.Score, name, kind, target string) (route str
 		for _, track := range score.Tracks {
 			if track.Name == target {
 				route = "track"
+				break
+			}
+		}
+		if route == "" && target != "sfx" {
+			for _, bus := range score.Buses {
+				if bus.Name == target {
+					route = "bus"
+					break
+				}
 			}
 		}
 	}
@@ -154,15 +163,21 @@ func checkNewEffect(score *notation.Score, name, kind, target string) (route str
 		return "", nil, refuse("effect_route", "inserton", "bus sfx takes no inserts; a %s can be inserted on %s", kind, effectRouteNames(kind))
 	}
 	if route == "" {
-		return "", nil, refuse("unknown_insert_target", "inserton", "inserton %q is not a track, music or master", target)
+		return "", nil, refuse("unknown_insert_target", "inserton", "inserton %q is not a track, music or master, or a declared group bus", target)
 	}
-	if !containsString(effectInsertRoutes[kind], route) {
+	routeCheck := route
+	if route == "bus" {
+		routeCheck = "track"
+	}
+	if !containsString(effectInsertRoutes[kind], routeCheck) {
 		where := "master"
 		switch route {
 		case "track":
 			where = "track " + target
 		case "music":
 			where = "bus music"
+		case "bus":
+			where = "bus " + target
 		}
 		return "", nil, refuse("effect_route", "inserton", "a %s can be inserted on %s, not on %s", kind, effectRouteNames(kind), where)
 	}
@@ -179,6 +194,11 @@ func checkNewEffect(score *notation.Score, name, kind, target string) (route str
 		chain = insertChain(paramValue(score.Master, "insert"))
 		if len(chain) >= maxMasterInserts {
 			return "", nil, refuse("insert_chain_full", "inserton", "master already has %d inserts, the most it takes", maxMasterInserts)
+		}
+	case "bus":
+		chain = insertChain(paramValue(BusParams(score, target), "insert"))
+		if len(chain) >= maxTrackInserts {
+			return "", nil, refuse("insert_chain_full", "inserton", "bus %s already has %d inserts, the most it takes", target, maxTrackInserts)
 		}
 	case "track":
 		for _, track := range score.Tracks {
@@ -325,6 +345,9 @@ func effectRoutesElsewhere(score *notation.Score, name, entry string) (string, [
 			if param.Name == "insert" && containsString(insertChain(param.Value), name) {
 				add(param.Position, "bus "+bus.Name+" insert chain")
 			}
+			if param.Name == "send" && param.Target == name {
+				add(param.Position, "bus "+bus.Name+" send")
+			}
 		}
 	}
 	for _, param := range score.Master {
@@ -449,7 +472,7 @@ func withoutEffect(source []byte, name string) ([]byte, error) {
 				continue
 			}
 			for _, param := range params {
-				if kind == "track_decl" && param.Name == "send" && param.Target == name {
+				if (kind == "track_decl" || kind == "bus_decl") && param.Name == "send" && param.Target == name {
 					if source, _, _, _, err = removeMixerSend(source, walker, decl, name); err != nil {
 						return nil, err
 					}
@@ -777,7 +800,7 @@ func placeInChain(chain []string, name string, request mixerFXValue) ([]string, 
 }
 
 // anchorOwner finds the chain that holds the insert before or after names,
-// when inserton is left out: a track's, bus music's or master's.
+// when inserton is left out: a track's, a bus's or master's.
 func anchorOwner(score *notation.Score, request mixerFXValue) (string, error) {
 	anchor, field := request.Before, "before"
 	if request.After != "" {
@@ -789,8 +812,13 @@ func anchorOwner(score *notation.Score, request mixerFXValue) (string, error) {
 			owners = append(owners, track.Name)
 		}
 	}
-	if containsString(insertChain(paramValue(BusParams(score, "music"), "insert")), anchor) {
-		owners = append(owners, "music")
+	for _, bus := range score.Buses {
+		if bus.Name == "sfx" {
+			continue
+		}
+		if containsString(insertChain(paramValue(bus.Params, "insert")), anchor) {
+			owners = append(owners, bus.Name)
+		}
 	}
 	if containsString(insertChain(paramValue(score.Master, "insert")), anchor) {
 		owners = append(owners, "master")
@@ -814,7 +842,7 @@ func checkEntryOwnsTarget(score *notation.Score, root *gts.Node, walker *walk.Wa
 	switch route {
 	case "master":
 		want = "master_decl"
-	case "music":
+	case "music", "bus":
 		want = "bus_decl"
 	}
 	for i := 0; i < root.NamedChildCount(); i++ {
@@ -835,13 +863,13 @@ func checkEntryOwnsTarget(score *notation.Score, root *gts.Node, walker *walk.Wa
 		if file == "" && !score.HasMaster {
 			return nil
 		}
-	case "music":
+	case "music", "bus":
 		for _, bus := range score.Buses {
-			if bus.Name == "music" {
+			if bus.Name == target {
 				file = bus.Position.File
 			}
 		}
-		if file == "" {
+		if file == "" && route == "music" {
 			return nil
 		}
 	default:
@@ -859,13 +887,21 @@ func checkEntryOwnsTarget(score *notation.Score, root *gts.Node, walker *walk.Wa
 }
 
 // effectInsertRoute names the chain an effect is inserted on: master, music
-// (the music bus), track, or "" when no chain holds it.
+// (the music bus), bus (a user group bus), track, or "" when no chain holds it.
 func effectInsertRoute(score *notation.Score, name string) string {
 	if onMaster(score, name) {
 		return "master"
 	}
-	if containsString(insertChain(paramValue(BusParams(score, "music"), "insert")), name) {
-		return "music"
+	for _, bus := range score.Buses {
+		if bus.Name == "sfx" {
+			continue
+		}
+		if containsString(insertChain(paramValue(bus.Params, "insert")), name) {
+			if bus.Name == "music" {
+				return "music"
+			}
+			return "bus"
+		}
 	}
 	for _, track := range score.Tracks {
 		if containsString(insertChain(paramValue(track.Params, "insert")), name) {

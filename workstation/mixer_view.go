@@ -83,7 +83,11 @@ func mixerChannels(mixer mixerState, p *project.Project) (strips, effects []mixe
 		strips = append(strips, mixerChannel{Kind: "track", ID: strip.ID, Name: strip.Name, Label: label, Meter: "track:" + strip.ID, Color: index % trackColors, Audio: kind == "audio", Strip: strip})
 	}
 	for _, strip := range mixer.Buses {
-		strips = append(strips, mixerChannel{Kind: "bus", ID: strip.ID, Name: strip.Name, Label: "Bus", Meter: "bus:" + strip.ID, Color: -1, Strip: strip})
+		label := "Bus"
+		if strip.ID != "music" && strip.ID != "sfx" {
+			label = "Group bus"
+		}
+		strips = append(strips, mixerChannel{Kind: "bus", ID: strip.ID, Name: strip.Name, Label: label, Meter: "bus:" + strip.ID, Color: -1, Strip: strip})
 	}
 	master := mixer.Master
 	if master.ID == "" {
@@ -103,7 +107,8 @@ func mixerChannels(mixer mixerState, p *project.Project) (strips, effects []mixe
 	}
 	for _, effect := range mergeMixerReturns(mixer.Returns, mixer.Effects) {
 		// The service meters the delay return and the first reverb return.
-		if returns[effect.Name] || effect.Kind == "tape" || effect.Meter != "" {
+		// Inline delay/tape/reverb inserts belong to their strip, not Returns.
+		if !inserted[effect.Name] && (returns[effect.Name] || effect.Kind == "tape" || effect.Meter != "") {
 			meter := ""
 			if effect.Meter != "" {
 				meter = "return:" + effect.Meter
@@ -226,6 +231,7 @@ func (s *studioApp) mixer(ctx *server.Context, v workspace, csrf string) gosx.No
 			} else {
 				controls := s.stripMixControls(v, csrf, c.Strip, true)
 				detail = append(append(controls, s.stripInsertChain(v, csrf, c)...), s.vocalChainAction(v, csrf, c)...)
+				detail = append(detail, s.removeBusAction(v, csrf, c)...)
 			}
 			strips = append(strips, s.mixerStrip(v, csrf, c, "", false, detail))
 		}
@@ -279,6 +285,7 @@ func (s *studioApp) mixer(ctx *server.Context, v workspace, csrf string) gosx.No
 		view("mixer-show", "Show", option("all", "All channels"), option("tracks", "Tracks"), option("buses", "Buses and returns")),
 		view("mixer-meter", "Meter", option("both", "Peak and RMS"), option("peak", "Peak"), option("rms", "RMS")),
 		gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-mixer-reset-peaks", ""), gosx.Attr("title", "Clear the held peaks and clip marks on every meter")), gosx.Text("Reset peaks")),
+		s.addBusControl(v, csrf, mixer),
 		gosx.El("details", gosx.Attrs(gosx.Attr("class", "mixer-add-effect")), gosx.El("summary", gosx.Text("Add effect")),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "mixer-add-effect__body")), addChorus, s.addReturn(v, csrf, mixer), unplaced)))
 	// The strips' forms return to "/?panel=mixer", which the shell turns into
@@ -483,6 +490,45 @@ func upgradeConfirm() gosx.Node {
 	return gosx.El("label", gosx.Attrs(gosx.Attr("class", "upgrade-confirm")), gosx.El("input", gosx.Attrs(gosx.Attr("type", "checkbox"), gosx.Attr("name", "confirmUpgrade"), gosx.BoolAttr("required"))), gosx.Text("Upgrade score to edition 2 for this change"))
 }
 
+// addBusControl offers a compact disclosure to create a new user group bus.
+func (s *studioApp) addBusControl(v workspace, csrf string, mixer mixerState) gosx.Node {
+	groupCount := 0
+	for _, bus := range mixer.Buses {
+		if bus.ID != "music" && bus.ID != "sfx" {
+			groupCount++
+		}
+	}
+	var body gosx.Node
+	if groupCount >= 8 {
+		body = gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Group buses are full (8)."))
+	} else {
+		fields := []gosx.Node{
+			hidden("source_revision", v.SourceRevision),
+			hidden("action", "add-bus"),
+			field("Bus name", textInput("name", "")),
+			field("Out", selectInput("out", "master", []string{"master", "music"})),
+		}
+		if v.Edition == 1 {
+			fields = append(fields, upgradeConfirm())
+		}
+		fields = append(fields, submit("", "", "Create bus"))
+		body = s.form(v, csrf, "mixer", "mixer", fields...)
+	}
+	return gosx.El("details", gosx.Attrs(gosx.Attr("class", "mixer-add-bus")),
+		gosx.El("summary", gosx.Text("Add bus")),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "mixer-add-bus__body")), body))
+}
+
+// removeBusAction removes a user-declared group bus.
+func (s *studioApp) removeBusAction(v workspace, csrf string, c mixerChannel) []gosx.Node {
+	if c.Kind != "bus" || c.ID == "music" || c.ID == "sfx" {
+		return nil
+	}
+	return []gosx.Node{
+		s.form(v, csrf, "mixer", "mixer", hidden("source_revision", v.SourceRevision), hidden("action", "remove-bus"), hidden("bus", c.ID), submit("", "", "Remove bus")),
+	}
+}
+
 // addSend offers returns that do not yet have a send from this track.
 func (s *studioApp) addSend(v workspace, csrf string, c mixerChannel, mixer mixerState) gosx.Node {
 	if v.Edition == 1 {
@@ -493,12 +539,9 @@ func (s *studioApp) addSend(v workspace, csrf string, c mixerChannel, mixer mixe
 		sent[send.To] = true
 	}
 	var options []gosx.Node
-	masterInserts := map[string]bool{}
-	for _, name := range mixer.Master.Inserts {
-		masterInserts[name] = true
-	}
+	inserted := insertedEffectNames(mixer)
 	for _, ret := range mergeMixerReturns(mixer.Returns, mixer.Effects) {
-		if !masterInserts[ret.Name] && (ret.Kind == "delay" || ret.Kind == "tape" || ret.Kind == "reverb") && !sent[ret.Name] {
+		if !inserted[ret.Name] && (ret.Kind == "delay" || ret.Kind == "tape" || ret.Kind == "reverb") && !sent[ret.Name] {
 			options = append(options, gosx.El("option", gosx.Attrs(gosx.Attr("value", c.ID+".send."+ret.Name)), gosx.Text(ret.Name)))
 		}
 	}

@@ -489,7 +489,9 @@ func FromScore(score *notation.Score) (result *Project, diagnostics []notation.D
 			for _, param := range source.Params {
 				if param.Name == "level" {
 					hasLevel = true
-					if param.Value != "off" {
+					if param.Value == "off" {
+						mixer.Level = &Value{Unit: "enum", Text: "off"}
+					} else {
 						value, unit, parseErr := parseBaseValue(param.Value)
 						if parseErr == nil && unit == "db" {
 							mixer.Level = &Value{Unit: "db", Number: &value}

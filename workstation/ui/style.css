@@ -1803,13 +1803,13 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .shell #view-panel-mixer .mixer-tools > .field > span { color:var(--text); font-size:13px; }
 .shell #view-panel-mixer .mixer-tools > .field select { width:auto; }
 .shell #view-panel-mixer .mixer-tools :is(select,button,input) { min-height:27px; }
-.shell #view-panel-mixer .mixer-add-effect { margin-left:auto; }
-.shell #view-panel-mixer .mixer-add-effect > summary { display:flex; align-items:center; min-height:27px; padding:3px 9px; border:1px solid var(--border); border-radius:4px; background:var(--raised); cursor:pointer; list-style:none; }
-.shell #view-panel-mixer .mixer-add-effect > summary::-webkit-details-marker { display:none; }
-.shell #view-panel-mixer .mixer-add-effect[open] > summary { border-color:var(--amber); color:var(--amber); }
-.shell #view-panel-mixer .mixer-add-effect__body { position:absolute; top:100%; right:12px; z-index:6; width:min(360px,calc(100% - 24px)); padding:10px; border:1px solid var(--border); border-radius:4px; background:var(--raised); box-shadow:0 8px 24px #0008; }
-.shell #view-panel-mixer .mixer-add-effect__body .action-form { display:flex; flex-wrap:wrap; align-items:end; gap:6px 8px; margin:0; }
-.shell #view-panel-mixer .mixer-add-effect__body .field { flex:1 1 140px; min-width:0; margin:0; }
+.shell #view-panel-mixer .mixer-add-bus { margin-left:auto; }
+.shell #view-panel-mixer :is(.mixer-add-bus,.mixer-add-effect) > summary { display:flex; align-items:center; min-height:27px; padding:3px 9px; border:1px solid var(--border); border-radius:4px; background:var(--raised); cursor:pointer; list-style:none; }
+.shell #view-panel-mixer :is(.mixer-add-bus,.mixer-add-effect) > summary::-webkit-details-marker { display:none; }
+.shell #view-panel-mixer :is(.mixer-add-bus,.mixer-add-effect)[open] > summary { border-color:var(--amber); color:var(--amber); }
+.shell #view-panel-mixer :is(.mixer-add-bus__body,.mixer-add-effect__body) { position:absolute; top:100%; right:12px; z-index:6; width:min(360px,calc(100% - 24px)); padding:10px; border:1px solid var(--border); border-radius:4px; background:var(--raised); box-shadow:0 8px 24px #0008; }
+.shell #view-panel-mixer :is(.mixer-add-bus__body,.mixer-add-effect__body) .action-form { display:flex; flex-wrap:wrap; align-items:end; gap:6px 8px; margin:0; }
+.shell #view-panel-mixer :is(.mixer-add-bus__body,.mixer-add-effect__body) .field { flex:1 1 140px; min-width:0; margin:0; }
 .shell #view-panel-mixer .mixer-add-return { margin-top:10px; padding-top:8px; border-top:1px solid var(--border); }
 .shell #view-panel-mixer .mixer-add-return > strong { display:block; margin-bottom:6px; color:var(--muted); font-size:11px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; }
 .shell #view-panel-mixer .mixer-add-return > p { margin:0 0 6px; color:var(--muted); }
@@ -1920,7 +1920,7 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 	.shell #view-panel-mixer .strip { padding:6px; }
 	.shell #view-panel-mixer .mixer-tools { gap:6px; padding:5px 8px; }
 	.shell #view-panel-mixer .mixer-tools > .field select { max-width:126px; padding-inline:5px; }
-	.shell #view-panel-mixer .mixer-add-effect__body { right:8px; width:calc(100% - 16px); }
+	.shell #view-panel-mixer :is(.mixer-add-bus__body,.mixer-add-effect__body) { right:8px; width:calc(100% - 16px); }
 }
 
 /* Session: scenes launch as rows across track columns. A slot shows its
