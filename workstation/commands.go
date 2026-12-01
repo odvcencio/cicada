@@ -68,8 +68,10 @@ func shellCommands() []command.Command {
 		{ID: "grid.triplet.elsewhere", Title: "Triplet grid", Group: "Tools", Keys: []string{"Mod+3"}, Reserved: true},
 		{ID: "grid.snap", Title: "Snap to grid", Group: "Tools", Keys: []string{"Mod+4"}, When: map[string]any{"$view": "arrange"}, Action: command.Action{Signal: "$command", Value: "grid.snap"}},
 		{ID: "grid.snap.elsewhere", Title: "Snap to grid", Group: "Tools", Keys: []string{"Mod+4"}, Reserved: true},
-		{ID: "arrange.consolidate", Title: "Consolidate", Group: "Arrange", Keys: []string{"Mod+J"}, Action: command.Action{Signal: "$command", Value: "arrange.consolidate"}},
-		{ID: "arrange.group", Title: "Group", Group: "Arrange", Keys: []string{"Mod+G"}, Action: command.Action{Signal: "$command", Value: "arrange.group"}},
+		{ID: "arrange.consolidate", Title: "Consolidate", Group: "Arrange", Keys: []string{"Mod+J"}, When: map[string]any{"$view": "arrange", "$placementGroupActive": true}, Action: command.Action{Signal: "$command", Value: "arrange.consolidate"}},
+		{ID: "arrange.consolidate.elsewhere", Title: "Consolidate", Group: "Arrange", Keys: []string{"Mod+J"}, Reserved: true},
+		{ID: "arrange.group", Title: "Group", Group: "Arrange", Keys: []string{"Mod+G"}, When: map[string]any{"$view": "arrange", "$placementGroupActive": true}, Action: command.Action{Signal: "$command", Value: "arrange.group"}},
+		{ID: "arrange.group.elsewhere", Title: "Group", Group: "Arrange", Keys: []string{"Mod+G"}, Reserved: true},
 		// Quantize submits the Clip tab's form, which acts on the whole pattern,
 		// only while that tab is on screen ($notesVisible, from the engine the
 		// form mounts). Otherwise the reserved mirror consumes the chord. The
@@ -121,6 +123,8 @@ var shellToggleMirrors = map[string]bool{
 	"grid.narrower.elsewhere":  true,
 	"grid.wider.elsewhere":     true,
 	"grid.triplet.elsewhere":   true,
-	"grid.snap.elsewhere":      true,
-	"notes.quantize.elsewhere": true,
+	"grid.snap.elsewhere":           true,
+	"arrange.consolidate.elsewhere": true,
+	"arrange.group.elsewhere":       true,
+	"notes.quantize.elsewhere":      true,
 }

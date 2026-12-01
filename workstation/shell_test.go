@@ -187,6 +187,8 @@ func TestShellRegistersEveryCommandInTheTable(t *testing.T) {
 		"grid.wider.elsewhere",
 		"grid.triplet.elsewhere",
 		"grid.snap.elsewhere",
+		"arrange.consolidate.elsewhere",
+		"arrange.group.elsewhere",
 		"notes.quantize.elsewhere",
 	} {
 		if !got[id].Reserved {
@@ -235,6 +237,8 @@ func TestShellRegistersEveryCommandInTheTable(t *testing.T) {
 		"grid.wider.elsewhere",
 		"grid.triplet.elsewhere",
 		"grid.snap.elsewhere",
+		"arrange.consolidate.elsewhere",
+		"arrange.group.elsewhere",
 		"notes.quantize.elsewhere",
 	} {
 		if !shellToggleMirrors[id] {
