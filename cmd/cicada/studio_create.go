@@ -41,7 +41,7 @@ var createStarters = []createStarter{
 			BPM:         82,
 			Key:         "A minor",
 			Description: "Swung boom-bap pocket, dusty Rhodes 9ths, warm sub-bass, and tape echo glue.",
-			Tracks:      []string{"drums", "bass", "keys"},
+			Tracks:      []string{"drums", "bass", "keys", "pad"},
 		},
 		Source: `cicada 2
 
@@ -49,15 +49,33 @@ title "Midnight Lo-Fi"
 tempo 82
 key a minor
 
-fx room reverb { size = 0.85 decay = 1.6s damp = 4800Hz highpass = 220Hz predelay = 22ms mix = 1 }
+fx room reverb { size = 0.85 decay = 1.4s damp = 4800Hz highpass = 220Hz predelay = 18ms mix = 1 }
+fx hall reverb { size = 1.2 decay = 2.6s damp = 4000Hz highpass = 260Hz predelay = 28ms mix = 1 }
 fx tape_echo tape { time = 1/8. feedback = 0.24 wow = 0.45 flutter = 0.22 saturation = 0.28 damp = 3200Hz highpass = 240Hz }
+fx drum_snap transient { attack = 2dB sustain = -0.5dB fast = 2ms slow = 24ms release = 75ms }
 fx bass_warm eq { type = lowpass frequency = 620Hz q = 0.707 }
-fx keys_floor eq { type = highpass frequency = 210Hz q = 0.707 }
+fx keys_hp eq { type = highpass frequency = 210Hz q = 0.707 }
+fx pad_hp eq { type = highpass frequency = 250Hz q = 0.707 }
+fx pad_sc comp { threshold = -18dB ratio = 2.5 knee = 6dB attack = 6ms release = 140ms makeup = 1dB mix = 0.6 sidechain = drums }
+fx pad_wide width { amount = 1.3 bass_mono = 220Hz }
+fx soft_clip drive { shape = soft gain = 1.5dB tone = 11000Hz mix = 0.45 }
 fx glue comp { threshold = -16dB ratio = 2 knee = 6dB attack = 24ms release = 180ms makeup = 4dB mix = 0.65 }
 fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 120ms }
 
+bus drum_bus {
+  level = 0dB
+  out = master
+  insert = drum_snap
+}
+
+bus synth_bus {
+  level = 0dB
+  out = master
+}
+
 track drums drums {
-  level = -12dB
+  out = drum_bus
+  level = -10dB
   send room = -14dB
   bd_tune = 46Hz
   bd_decay = 250ms
@@ -75,8 +93,10 @@ track drums drums {
   oh_level = -10dB
   rs_level = -8dB
 }
+
 track bass fm_bass {
   octave = 2
+  voices = 2
   level = -2dB
   insert = bass_warm
   op3_level = 1.4
@@ -84,11 +104,14 @@ track bass fm_bass {
   op1_decay = 1200ms
   op1_release = 140ms
 }
+
 track keys tine_ep {
+  out = synth_bus
   octave = 4
+  voices = 6
   level = -3dB
-  pan = -0.08
-  insert = keys_floor
+  pan = -0.1
+  insert = keys_hp
   send room = -11dB
   send tape_echo = -15dB
   hammer_felt = 0.74
@@ -100,12 +123,34 @@ track keys tine_ep {
   auto_pan = 0.2
 }
 
+track pad soft_pad {
+  out = synth_bus
+  octave = 4
+  voices = 6
+  level = -7dB
+  pan = 0.1
+  insert = pad_hp -> pad_sc -> pad_wide
+  send hall = -10dB
+  sub = 0
+  cutoff = 920Hz
+  attack = 260ms
+  release = 800ms
+  chorus = 0.55
+}
+
+pattern beat_intro drums {
+  swing = 58%
+  bd: X... .... .... .... | X... .... .... ..x4.
+  ch: x5.x3. x6.x3. x5.x3. x6.x3. | x5.x3. x6.x3. x5.x3. x6.x4.
+  rs: .... .... ..x4. .... | .... .... ..x4. ....
+}
+
 pattern beat drums {
   swing = 58%
-  bd: X... ..x6. .... .x5..
-  sd: .... X... .x3.. x9...
-  ch: x6.x3. x7.x4. x6.x3. x7.x4.
-  rs: .... .... ..x4. ....
+  bd: X... ..x6. .... .x5.. | X... ..x6. .x4.. .x5..
+  sd: .... X... .x3.. x9... | .... X... .x3.. X..x3
+  ch: x6.x3. x7.x4. x6.x3. x7.x4. | x6.x3. x7.x4. x6.x3. x7.x5.
+  rs: .... .... ..x4. .... | .... .... ..x4. ....
 }
 
 pattern bass_a {
@@ -126,12 +171,24 @@ pattern chords_b {
   velocity: 90 . . . . . . . 86 . . . . . . .
 }
 
-scene chill { drums = beat bass = bass_a keys = chords_a }
-scene glow { drums = beat bass = bass_a keys = chords_b }
+pattern pad_a {
+  [1 3 5] - - - - - - - [6, 1 3] - - - - - - -
+  velocity: 78 . . . . . . . 74 . . . . . . .
+}
 
-song { chill*4 glow*4 }
+scene intro { drums = beat_intro bass = bass_a keys = chords_a pad = pad_a }
+scene chill { drums = beat bass = bass_a keys = chords_a pad = pad_a }
+scene glow { drums = beat bass = bass_a keys = chords_b pad = pad_a }
 
-master { insert = glue -> ceiling }
+automate pad.cutoff {
+  @1.1.1 720Hz
+  @9.1.1 1380Hz linear
+  @16.4.4 860Hz linear
+}
+
+song { intro*4 chill*6 glow*6 }
+
+master { insert = soft_clip -> glue -> ceiling }
 `,
 	},
 	{
@@ -142,7 +199,7 @@ master { insert = glue -> ceiling }
 			BPM:         128,
 			Key:         "C minor",
 			Description: "Saturated 303 bassline anchored by tight punch drums, dark 7th stabs, and bus glue.",
-			Tracks:      []string{"drums", "bass", "keys"},
+			Tracks:      []string{"drums", "bass", "keys", "pad"},
 		},
 		Source: `cicada 2
 
@@ -150,16 +207,34 @@ title "Acid Warehouse"
 tempo 128
 key c minor
 
-fx room reverb { size = 0.95 decay = 1.5s damp = 5400Hz highpass = 240Hz predelay = 16ms mix = 1 }
+fx room reverb { size = 0.92 decay = 1.4s damp = 5400Hz highpass = 240Hz predelay = 16ms mix = 1 }
+fx hall reverb { size = 1.3 decay = 3s damp = 4400Hz highpass = 280Hz predelay = 28ms mix = 1 }
 fx echo delay { time = 1/8. feedback = 0.28 damp = 4200Hz pingpong = true width = 0.9 highpass = 260Hz mix = 1 }
+fx drum_snap transient { attack = 3dB sustain = -1dB fast = 1.5ms slow = 22ms release = 70ms }
 fx acid_drive drive { shape = soft gain = 11dB tone = 4600Hz mix = 0.7 }
 fx acid_comp comp { threshold = -18dB ratio = 3 knee = 4dB attack = 6ms release = 90ms makeup = 6dB mix = 0.9 }
 fx keys_hp eq { type = highpass frequency = 240Hz q = 0.707 }
+fx pad_hp eq { type = highpass frequency = 260Hz q = 0.707 }
+fx pad_sc comp { threshold = -16dB ratio = 3.5 knee = 4dB attack = 3ms release = 100ms makeup = 1dB mix = 0.75 sidechain = drums }
+fx pad_wide width { amount = 1.35 bass_mono = 220Hz }
+fx soft_clip drive { shape = soft gain = 2dB tone = 12000Hz mix = 0.5 }
 fx glue comp { threshold = -15dB ratio = 2.2 knee = 6dB attack = 18ms release = 140ms makeup = 4dB mix = 0.65 }
 fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 110ms }
 
+bus drum_bus {
+  level = 0dB
+  out = master
+  insert = drum_snap
+}
+
+bus synth_bus {
+  level = 0dB
+  out = master
+}
+
 track drums drums {
-  level = -15dB
+  out = drum_bus
+  level = -14dB
   send room = -16dB
   bd_tune = 52Hz
   bd_decay = 195ms
@@ -182,6 +257,7 @@ track drums drums {
   cp_decay = 105ms
   cp_level = -7dB
 }
+
 track bass acid {
   octave = 2
   cutoff = 760Hz
@@ -191,13 +267,16 @@ track bass acid {
   accent = 0.85
   drive = 0.35
   sub = 0.45
-  level = 3dB
+  level = 2dB
   insert = acid_drive -> acid_comp
   send echo = -16dB
 }
+
 track keys poly_keys {
+  out = synth_bus
   octave = 3
-  level = -1dB
+  voices = 6
+  level = -2dB
   insert = keys_hp
   send room = -11dB
   send echo = -14dB
@@ -215,20 +294,34 @@ track keys poly_keys {
   chorus = 0.35
 }
 
+track pad soft_pad {
+  out = synth_bus
+  octave = 4
+  voices = 6
+  level = -6dB
+  insert = pad_hp -> pad_sc -> pad_wide
+  send hall = -10dB
+  sub = 0
+  cutoff = 900Hz
+  attack = 180ms
+  release = 620ms
+  chorus = 0.5
+}
+
 pattern beat_intro drums {
   swing = 54%
-  bd: X... X... X... X...
-  ch: ..x6. ..x5. ..x6. ..x5.
-  oh: .... .... ..x4. ....
+  bd: X... X... X... X... | X... X... X... X..x5
+  ch: ..x6. ..x5. ..x6. ..x5. | ..x6. ..x5. ..x6. ..x6.
+  oh: .... .... ..x4. .... | .... .... ..x4. ....
 }
 
 pattern beat drums {
   swing = 54%
-  bd: X... X... X... X...
-  sd: .... x8... .... x8...
-  cp: .... x7... .... x7...
-  ch: x3.x7. x3.x6. x3.x7. x3.x6.
-  oh: ..x5. ..x5. ..x6. ..x5.
+  bd: X... X... X... X... | X... X... X... X..x6
+  sd: .... x8... .... x8... | .... x8... .... x8...
+  cp: .... x7... .... x7... | .... x7... ..x4. x7...
+  ch: x3.x7. x3.x6. x3.x7. x3.x6. | x3.x7. x3.x6. x3.x7. x4.x7.
+  oh: ..x5. ..x5. ..x6. ..x5. | ..x5. ..x5. ..x6. ..x6.
 }
 
 pattern acid_riff {
@@ -239,7 +332,7 @@ pattern acid_riff {
 pattern stab_intro {
   swing = 54%
   [1 3 5 7] - . . . . . . . . . . . . . .
-  velocity: 68 . . . . . . . . . . . . . . .
+  velocity: 74 . . . . . . . . . . . . . . .
 }
 
 pattern stab {
@@ -248,12 +341,23 @@ pattern stab {
   velocity: 108 . . . . . . . 94 . . . 92 . . .
 }
 
-scene strip { drums = beat_intro bass = acid_riff keys = stab_intro }
-scene drive { drums = beat bass = acid_riff keys = stab }
+pattern pad_drone {
+  [1 3 5] - - - - - - - [1 3 5 7] - - - - - - -
+  velocity: 82 . . . . . . . 78 . . . . . . .
+}
 
-song { strip*2 drive*6 }
+scene strip { drums = beat_intro bass = acid_riff keys = stab_intro pad = pad_drone }
+scene drive { drums = beat bass = acid_riff keys = stab pad = pad_drone }
 
-master { insert = glue -> ceiling }
+automate pad.cutoff {
+  @1.1.1 650Hz
+  @9.1.1 2100Hz linear
+  @16.4.4 1150Hz linear
+}
+
+song { strip*4 drive*12 }
+
+master { insert = soft_clip -> glue -> ceiling }
 `,
 	},
 	{
@@ -264,7 +368,7 @@ master { insert = glue -> ceiling }
 			BPM:         112,
 			Key:         "D major",
 			Description: "Warm-filtered polysynth 7th chords, swung octave pulse bass, and airy pop drums.",
-			Tracks:      []string{"drums", "bass", "keys"},
+			Tracks:      []string{"drums", "bass", "keys", "strings"},
 		},
 		Source: `cicada 2
 
@@ -272,15 +376,33 @@ title "Dreamy Synthpop"
 tempo 112
 key d major
 
-fx room reverb { size = 1.05 decay = 2.1s damp = 5600Hz highpass = 240Hz predelay = 24ms mix = 1 }
+fx room reverb { size = 1.02 decay = 1.8s damp = 5600Hz highpass = 240Hz predelay = 20ms mix = 1 }
+fx hall reverb { size = 1.32 decay = 3.1s damp = 5200Hz highpass = 260Hz predelay = 30ms mix = 1 }
 fx echo delay { time = 1/8. feedback = 0.28 damp = 4400Hz pingpong = true width = 1 highpass = 260Hz mix = 1 }
+fx drum_snap transient { attack = 2dB sustain = 0dB fast = 2ms slow = 24ms release = 80ms }
 fx keys_hp eq { type = highpass frequency = 230Hz q = 0.707 }
+fx strings_hp eq { type = highpass frequency = 260Hz q = 0.707 }
+fx strings_sc comp { threshold = -17dB ratio = 2.8 knee = 6dB attack = 5ms release = 120ms makeup = 1dB mix = 0.65 sidechain = drums }
+fx strings_wide width { amount = 1.35 bass_mono = 220Hz }
 fx air eq { type = high_shelf frequency = 9kHz q = 0.707 gain = 1dB }
+fx soft_clip drive { shape = soft gain = 1.5dB tone = 12500Hz mix = 0.45 }
 fx glue comp { threshold = -16dB ratio = 1.8 knee = 6dB attack = 26ms release = 175ms makeup = 4dB mix = 0.6 }
 fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 130ms }
 
+bus drum_bus {
+  level = 0dB
+  out = master
+  insert = drum_snap
+}
+
+bus synth_bus {
+  level = 0dB
+  out = master
+}
+
 track drums drums {
-  level = -11dB
+  out = drum_bus
+  level = -10dB
   send room = -13dB
   bd_tune = 55Hz
   bd_decay = 230ms
@@ -295,19 +417,25 @@ track drums drums {
   oh_level = -10dB
   cp_level = -8dB
 }
+
 track bass fm_bass {
   octave = 2
+  voices = 2
   level = -1dB
   op3_level = 2.0
   op4_level = 0.8
   op1_decay = 1000ms
   op1_release = 110ms
 }
+
 track keys poly_keys {
+  out = synth_bus
   octave = 4
+  voices = 6
   level = -5dB
+  pan = -0.1
   insert = keys_hp
-  send room = -10dB
+  send room = -11dB
   send echo = -14dB
   saw = 0.6
   pulse = 0.45
@@ -323,20 +451,34 @@ track keys poly_keys {
   chorus = 0.45
 }
 
+track strings string_machine {
+  out = synth_bus
+  octave = 4
+  voices = 6
+  level = -7dB
+  pan = 0.14
+  insert = strings_hp -> strings_sc -> strings_wide
+  send hall = -9dB
+  cutoff = 1800Hz
+  attack = 140ms
+  release = 680ms
+  ensemble = 0.55
+}
+
 pattern beat_verse drums {
   swing = 55%
-  bd: X... .... X... ....
-  sd: .... X... .... X...
-  ch: x6.x3. x7.x3. x6.x3. x7.x4.
+  bd: X... .... X... .... | X... .... X... ..x4.
+  sd: .... X... .... X... | .... X... .... X...
+  ch: x6.x3. x7.x3. x6.x3. x7.x4. | x6.x3. x7.x3. x6.x3. x7.x5.
 }
 
 pattern beat_lift drums {
   swing = 55%
-  bd: X... ..x5. X... ....
-  sd: .... X... .... X...
-  cp: .... x6... .... x6...
-  ch: x6.x4. x7.x4. x6.x4. x7.x5.
-  oh: .... .... ..x4. ....
+  bd: X... ..x5. X... .... | X... ..x5. X... ..x4.
+  sd: .... X... .... X... | .... X... .x3.. X...
+  cp: .... x6... .... x6... | .... x6... .... x7...
+  ch: x6.x4. x7.x4. x6.x4. x7.x5. | x6.x4. x7.x4. x6.x4. x8.x5.
+  oh: .... .... ..x4. .... | .... .... ..x5. ....
 }
 
 pattern pulse {
@@ -357,12 +499,23 @@ pattern lift_chords {
   velocity: 100 . . 78 92 . . 74 96 . . 78 88 . . .
 }
 
-scene verse { drums = beat_verse bass = pulse keys = hook_chords }
-scene lift { drums = beat_lift bass = pulse keys = lift_chords }
+pattern string_wash {
+  [1 5] - - - [5, 2] - - - [6, 3] - - - [4, 1] - - -
+  velocity: 80 . . . 76 . . . 80 . . . 74 . . .
+}
 
-song { verse*4 lift*4 }
+scene verse { drums = beat_verse bass = pulse keys = hook_chords strings = string_wash }
+scene lift { drums = beat_lift bass = pulse keys = lift_chords strings = string_wash }
 
-master { insert = air -> glue -> ceiling }
+automate strings.cutoff {
+  @1.1.1 1300Hz
+  @9.1.1 3400Hz linear
+  @16.4.4 1900Hz linear
+}
+
+song { verse*8 lift*8 }
+
+master { insert = air -> soft_clip -> glue -> ceiling }
 `,
 	},
 	{
@@ -373,7 +526,7 @@ master { insert = air -> glue -> ceiling }
 			BPM:         96,
 			Key:         "G major",
 			Description: "Intimate plucked arpeggios, brushed rim-shot swing, warm piano 7ths, and upright bass.",
-			Tracks:      []string{"drums", "bass", "guitar", "keys"},
+			Tracks:      []string{"drums", "bass", "guitar", "keys", "strings"},
 		},
 		Source: `cicada 2
 
@@ -381,16 +534,33 @@ title "Warm Acoustic"
 tempo 96
 key g major
 
-fx room reverb { size = 0.92 decay = 1.65s damp = 4600Hz highpass = 220Hz predelay = 20ms mix = 1 }
+fx room reverb { size = 0.92 decay = 1.5s damp = 4600Hz highpass = 220Hz predelay = 18ms mix = 1 }
+fx hall reverb { size = 1.25 decay = 2.6s damp = 4200Hz highpass = 260Hz predelay = 28ms mix = 1 }
 fx echo delay { time = 1/8. feedback = 0.2 damp = 3600Hz pingpong = true width = 0.7 highpass = 240Hz mix = 1 }
+fx drum_snap transient { attack = 1.5dB sustain = -0.5dB fast = 2ms slow = 25ms release = 80ms }
 fx bass_warm eq { type = lowpass frequency = 950Hz q = 0.707 }
 fx guitar_hp eq { type = highpass frequency = 280Hz q = 0.707 }
 fx piano_warm eq { type = lowpass frequency = 3200Hz q = 0.707 }
-fx piano_hp eq { type = highpass frequency = 260Hz q = 0.707 }
+fx piano_hp eq { type = highpass frequency = 240Hz q = 0.707 }
+fx strings_hp eq { type = highpass frequency = 280Hz q = 0.707 }
+fx strings_wide width { amount = 1.25 bass_mono = 220Hz }
+fx soft_clip drive { shape = soft gain = 1dB tone = 11500Hz mix = 0.4 }
 fx glue comp { threshold = -16dB ratio = 1.8 knee = 6dB attack = 28ms release = 180ms makeup = 4dB mix = 0.55 }
 fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 140ms }
 
+bus drum_bus {
+  level = 0dB
+  out = master
+  insert = drum_snap
+}
+
+bus synth_bus {
+  level = 0dB
+  out = master
+}
+
 track drums drums {
+  out = drum_bus
   level = -7dB
   send room = -12dB
   bd_tune = 56Hz
@@ -407,8 +577,10 @@ track drums drums {
   ch_level = -9dB
   rs_level = -6dB
 }
+
 track bass fm_bass {
   octave = 2
+  voices = 2
   level = -2dB
   insert = bass_warm
   op3_level = 1.9
@@ -416,8 +588,11 @@ track bass fm_bass {
   op1_decay = 1600ms
   op1_release = 160ms
 }
+
 track guitar tine_bell {
+  out = synth_bus
   octave = 4
+  voices = 6
   level = -3dB
   pan = -0.22
   insert = guitar_hp
@@ -427,20 +602,35 @@ track guitar tine_bell {
   hammer_felt = 0.58
   release = 280ms
 }
+
 track keys piano {
+  out = synth_bus
   octave = 4
-  level = -6dB
-  pan = 0.18
+  level = -5dB
+  pan = 0.16
   insert = piano_hp -> piano_warm
   send room = -9dB
 }
 
+track strings string_machine {
+  out = synth_bus
+  octave = 4
+  voices = 4
+  level = -8dB
+  insert = strings_hp -> strings_wide
+  send hall = -10dB
+  cutoff = 1750Hz
+  attack = 160ms
+  release = 700ms
+  ensemble = 0.42
+}
+
 pattern brush drums {
   swing = 56%
-  bd: X... .... x6... .x4..
-  sd: .... x6... .... x6...
-  rs: .... x4... .... ....
-  ch: x5.x3. x6.x3. x5.x3. x6.x4.
+  bd: X... .... x6... .x4.. | X... .... x6... .x5..
+  sd: .... x6... .... x6... | .... x6... .x3.. x6...
+  rs: .... x4... .... .... | .... x4... .... ..x3.
+  ch: x5.x3. x6.x3. x5.x3. x6.x4. | x5.x3. x6.x3. x5.x3. x7.x4.
 }
 
 pattern root_line {
@@ -461,11 +651,23 @@ pattern piano_pad {
   velocity: 88 . . . 80 . . . 86 . . . 82 . . .
 }
 
-scene morning { drums = brush bass = root_line guitar = pluck keys = piano_pad }
+pattern string_bed {
+  [1 5] - - - [5, 2] - - - [6, 3] - - - [4, 1] - - -
+  velocity: 78 . . . 74 . . . 76 . . . 72 . . .
+}
 
-song { morning*4 }
+scene morning { drums = brush bass = root_line guitar = pluck keys = piano_pad strings = string_bed }
+scene sunlight { drums = brush bass = root_line guitar = pluck keys = piano_pad strings = string_bed }
 
-master { insert = glue -> ceiling }
+automate strings.cutoff {
+  @1.1.1 1500Hz
+  @9.1.1 3000Hz linear
+  @16.4.4 1850Hz linear
+}
+
+song { morning*8 sunlight*8 }
+
+master { insert = soft_clip -> glue -> ceiling }
 `,
 	},
 	{
@@ -476,7 +678,7 @@ master { insert = glue -> ceiling }
 			BPM:         108,
 			Key:         "E minor",
 			Description: "Swung pocket drums with ghost snares, compressed slap-ready bass, and bright clav 7ths.",
-			Tracks:      []string{"drums", "bass", "keys"},
+			Tracks:      []string{"drums", "bass", "keys", "pad"},
 		},
 		Source: `cicada 2
 
@@ -484,14 +686,32 @@ title "Funk Groove"
 tempo 108
 key e minor
 
-fx room reverb { size = 0.72 decay = 900ms damp = 5800Hz highpass = 240Hz predelay = 14ms mix = 1 }
+fx room reverb { size = 0.72 decay = 850ms damp = 5800Hz highpass = 240Hz predelay = 14ms mix = 1 }
+fx hall reverb { size = 1.15 decay = 2.1s damp = 4800Hz highpass = 260Hz predelay = 24ms mix = 1 }
+fx drum_snap transient { attack = 2.5dB sustain = -0.5dB fast = 1.5ms slow = 22ms release = 75ms }
 fx bass_comp comp { threshold = -14dB ratio = 3 knee = 4dB attack = 8ms release = 90ms makeup = 3dB mix = 0.85 }
 fx clav_hp eq { type = highpass frequency = 230Hz q = 0.707 }
+fx pad_hp eq { type = highpass frequency = 260Hz q = 0.707 }
+fx pad_sc comp { threshold = -16dB ratio = 3 knee = 4dB attack = 4ms release = 110ms makeup = 1dB mix = 0.7 sidechain = drums }
+fx pad_wide width { amount = 1.3 bass_mono = 220Hz }
+fx soft_clip drive { shape = soft gain = 1.8dB tone = 12000Hz mix = 0.45 }
 fx glue comp { threshold = -15dB ratio = 2.2 knee = 6dB attack = 18ms release = 140ms makeup = 4dB mix = 0.65 }
 fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 110ms }
 
+bus drum_bus {
+  level = 0dB
+  out = master
+  insert = drum_snap
+}
+
+bus synth_bus {
+  level = 0dB
+  out = master
+}
+
 track drums drums {
-  level = -11dB
+  out = drum_bus
+  level = -10dB
   send room = -15dB
   bd_tune = 56Hz
   bd_decay = 185ms
@@ -505,8 +725,10 @@ track drums drums {
   oh_decay = 155ms
   oh_level = -9dB
 }
+
 track bass fm_bass {
   octave = 2
+  voices = 2
   level = 0dB
   insert = bass_comp
   op3_level = 3.2
@@ -515,8 +737,11 @@ track bass fm_bass {
   op1_decay = 900ms
   op1_release = 90ms
 }
+
 track keys clav {
+  out = synth_bus
   octave = 3
+  voices = 6
   level = 1dB
   pan = 0.14
   insert = clav_hp
@@ -527,12 +752,27 @@ track keys clav {
   gain = 1.2
 }
 
+track pad soft_pad {
+  out = synth_bus
+  octave = 4
+  voices = 6
+  level = -7dB
+  pan = -0.14
+  insert = pad_hp -> pad_sc -> pad_wide
+  send hall = -11dB
+  sub = 0
+  cutoff = 1100Hz
+  attack = 160ms
+  release = 580ms
+  chorus = 0.5
+}
+
 pattern pocket drums {
   swing = 57%
-  bd: X..x6 .... x8... .x5..
-  sd: .... X..x3 .x3.. X...
-  ch: x7x3x6x3 x7x3x6x4 x7x3x6x3 x7x3x5.
-  oh: .... .... .... ...x5
+  bd: X..x6 .... x8... .x5.. | X..x6 .... x8... .x6..
+  sd: .... X..x3 .x3.. X... | .... X..x3 .x3.. X..x3
+  ch: x7x3x6x3 x7x3x6x4 x7x3x6x3 x7x3x5. | x7x3x6x3 x7x3x6x4 x7x3x6x3 x7x3x6.
+  oh: .... .... .... ...x5 | .... .... .... ...x6
 }
 
 pattern bounce {
@@ -553,12 +793,23 @@ pattern stabs_turn {
   velocity: 112 . . . 94 . . 102 . . . . 88 . . .
 }
 
-scene groove { drums = pocket bass = bounce keys = stabs }
-scene turnaround { drums = pocket bass = bounce keys = stabs_turn }
+pattern pad_chord {
+  [1 3 5 7] - - - - - - - [6, 1 3 5] - - - - - - -
+  velocity: 78 . . . . . . . 74 . . . . . . .
+}
 
-song { groove*3 turnaround*1 }
+scene groove { drums = pocket bass = bounce keys = stabs pad = pad_chord }
+scene turnaround { drums = pocket bass = bounce keys = stabs_turn pad = pad_chord }
 
-master { insert = glue -> ceiling }
+automate pad.cutoff {
+  @1.1.1 950Hz
+  @9.1.1 2150Hz linear
+  @16.4.4 1350Hz linear
+}
+
+song { groove*6 turnaround*2 groove*6 turnaround*2 }
+
+master { insert = soft_clip -> glue -> ceiling }
 `,
 	},
 	{
@@ -569,7 +820,7 @@ master { insert = glue -> ceiling }
 			BPM:         72,
 			Key:         "D minor",
 			Description: "Wide blooming pads, warm resonant bass anchors, delicate felt-piano motifs, and airy master glue.",
-			Tracks:      []string{"bass", "pad", "keys"},
+			Tracks:      []string{"bass", "pad", "keys", "strings"},
 		},
 		Source: `cicada 2
 
@@ -577,17 +828,33 @@ title "Cinematic Ambient"
 tempo 72
 key d minor
 
-fx room reverb { size = 1.25 decay = 3.2s damp = 4800Hz highpass = 240Hz predelay = 28ms mix = 1 }
+fx room reverb { size = 1.15 decay = 2.4s damp = 5000Hz highpass = 240Hz predelay = 22ms mix = 1 }
+fx hall reverb { size = 1.4 decay = 3.8s damp = 4600Hz highpass = 260Hz predelay = 34ms mix = 1 }
 fx echo delay { time = 1/8. feedback = 0.34 damp = 3600Hz pingpong = true width = 1 highpass = 260Hz mix = 1 }
-fx bass_lp eq { type = lowpass frequency = 1100Hz q = 0.707 }
-fx pad_hp eq { type = highpass frequency = 340Hz q = 0.707 }
-fx piano_hp eq { type = highpass frequency = 260Hz q = 0.707 }
+fx bass_lp eq { type = lowpass frequency = 1000Hz q = 0.707 }
+fx pad_hp eq { type = highpass frequency = 320Hz q = 0.707 }
+fx pad_wide width { amount = 1.5 bass_mono = 220Hz }
+fx piano_hp eq { type = highpass frequency = 250Hz q = 0.707 }
+fx strings_hp eq { type = highpass frequency = 300Hz q = 0.707 }
 fx air eq { type = high_shelf frequency = 9kHz q = 0.707 gain = 1dB }
+fx soft_clip drive { shape = soft gain = 1dB tone = 12000Hz mix = 0.35 }
 fx glue comp { threshold = -16dB ratio = 1.6 knee = 6dB attack = 32ms release = 210ms makeup = 4dB mix = 0.55 }
 fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 150ms }
 
+bus bass_bus {
+  level = 0dB
+  out = master
+}
+
+bus synth_bus {
+  level = 0dB
+  out = master
+}
+
 track bass fm_bass {
+  out = bass_bus
   octave = 2
+  voices = 2
   level = 0dB
   insert = bass_lp
   op3_level = 2.6
@@ -595,25 +862,43 @@ track bass fm_bass {
   op1_decay = 2200ms
   op1_release = 260ms
 }
+
 track pad soft_pad {
+  out = synth_bus
   octave = 4
-  level = -9dB
+  voices = 6
+  level = -8dB
   pan = -0.14
-  insert = pad_hp
-  send room = -6dB
+  insert = pad_hp -> pad_wide
+  send hall = -6dB
   sub = 0
   cutoff = 1100Hz
   attack = 450ms
   release = 1400ms
   chorus = 0.68
 }
+
 track keys piano {
+  out = synth_bus
   octave = 4
   level = -3dB
   pan = 0.14
   insert = piano_hp
   send room = -6dB
   send echo = -11dB
+}
+
+track strings string_machine {
+  out = synth_bus
+  octave = 4
+  voices = 6
+  level = -9dB
+  insert = strings_hp
+  send hall = -7dB
+  cutoff = 1600Hz
+  attack = 320ms
+  release = 1100ms
+  ensemble = 0.6
 }
 
 pattern pedal {
@@ -632,11 +917,29 @@ pattern motif {
   velocity: 86 . 74 . 96 . 72 . 98 . . . 90 . 110 .
 }
 
-scene drift { bass = pedal pad = horizon keys = motif }
+pattern swell_strings {
+  [1 5] - - - - - - - [6, 3] - - - - - - -
+  velocity: 78 . . . . . . . 74 . . . . . . .
+}
 
-song { drift*4 }
+scene drift { bass = pedal pad = horizon keys = motif strings = swell_strings }
+scene bloom { bass = pedal pad = horizon keys = motif strings = swell_strings }
 
-master { insert = air -> glue -> ceiling }
+automate pad.cutoff {
+  @1.1.1 720Hz
+  @9.1.1 1800Hz linear
+  @16.4.4 950Hz linear
+}
+
+automate strings.cutoff {
+  @1.1.1 1250Hz
+  @9.1.1 2900Hz linear
+  @16.4.4 1600Hz linear
+}
+
+song { drift*8 bloom*8 }
+
+master { insert = air -> soft_clip -> glue -> ceiling }
 `,
 	},
 	{
@@ -647,7 +950,7 @@ master { insert = air -> glue -> ceiling }
 			BPM:         132,
 			Key:         "G minor",
 			Description: "61% swung 2-step drums, M1 organ bass, soulful Rhodes chords, and deep sub glue.",
-			Tracks:      []string{"drums", "bass", "organ", "keys"},
+			Tracks:      []string{"drums", "bass", "organ", "keys", "pad"},
 		},
 		Source: `cicada 2
 
@@ -656,16 +959,35 @@ tempo 132
 key g minor
 
 fx room reverb { size = 0.72 decay = 780ms damp = 6200Hz highpass = 240Hz predelay = 14ms mix = 1 }
+fx hall reverb { size = 1.18 decay = 2.2s damp = 5200Hz highpass = 260Hz predelay = 26ms mix = 1 }
 fx echo delay { time = 1/8. feedback = 0.24 damp = 4200Hz pingpong = true width = 0.85 highpass = 260Hz mix = 1 }
+fx drum_snap transient { attack = 2.5dB sustain = -0.5dB fast = 1.5ms slow = 20ms release = 70ms }
 fx sub_lp eq { type = lowpass frequency = 540Hz q = 0.707 }
+fx sub_sc comp { threshold = -18dB ratio = 3 knee = 4dB attack = 3ms release = 95ms makeup = 1dB mix = 0.65 sidechain = drums }
 fx organ_hp eq { type = highpass frequency = 180Hz q = 0.707 }
 fx organ_comp comp { threshold = -14dB ratio = 3 knee = 4dB attack = 6ms release = 95ms makeup = 2dB mix = 0.85 }
 fx keys_hp eq { type = highpass frequency = 240Hz q = 0.707 }
+fx pad_hp eq { type = highpass frequency = 260Hz q = 0.707 }
+fx pad_sc comp { threshold = -17dB ratio = 3 knee = 4dB attack = 4ms release = 110ms makeup = 1dB mix = 0.7 sidechain = drums }
+fx pad_wide width { amount = 1.35 bass_mono = 220Hz }
+fx soft_clip drive { shape = soft gain = 1.8dB tone = 12000Hz mix = 0.45 }
 fx glue comp { threshold = -15dB ratio = 2 knee = 6dB attack = 22ms release = 150ms makeup = 4dB mix = 0.62 }
 fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 120ms }
 
+bus drum_bus {
+  level = 0dB
+  out = master
+  insert = drum_snap
+}
+
+bus synth_bus {
+  level = 0dB
+  out = master
+}
+
 track drums drums {
-  level = -12dB
+  out = drum_bus
+  level = -11dB
   send room = -15dB
   bd_tune = 58Hz
   bd_decay = 175ms
@@ -691,17 +1013,22 @@ track drums drums {
   rs_decay = 10ms
   rs_level = -7dB
 }
+
 track bass fm_bass {
   octave = 2
+  voices = 2
   level = -1dB
-  insert = sub_lp
+  insert = sub_lp -> sub_sc
   op3_level = 1.5
   op4_level = 0.35
   op1_decay = 900ms
   op1_release = 90ms
 }
+
 track organ organ_jazz {
+  out = synth_bus
   octave = 3
+  voices = 4
   level = -3dB
   insert = organ_hp -> organ_comp
   drawbar1 = 8
@@ -721,8 +1048,11 @@ track organ organ_jazz {
   click = 0.42
   drive = 0.14
 }
+
 track keys tine_ep {
+  out = synth_bus
   octave = 4
+  voices = 6
   level = -3dB
   pan = 0.12
   insert = keys_hp
@@ -737,24 +1067,39 @@ track keys tine_ep {
   auto_pan = 0.24
 }
 
+track pad soft_pad {
+  out = synth_bus
+  octave = 4
+  voices = 4
+  level = -8dB
+  pan = -0.14
+  insert = pad_hp -> pad_sc -> pad_wide
+  send hall = -10dB
+  sub = 0
+  cutoff = 980Hz
+  attack = 180ms
+  release = 620ms
+  chorus = 0.52
+}
+
 pattern beat_2step drums {
   swing = 61%
-  bd: X... ..x7. .... ....
-  sd: .... X... .x3.. X...
-  cp: .... x8... .... x8...
-  rs: ..x5. .... .... ..x4.
-  ch: x7.x4. x8.x3. x7.x4. x8.x5.
-  oh: ..x5. .... ..x6. ....
+  bd: X... ..x7. .... .... | X... ..x7. .... ..x4.
+  sd: .... X... .x3.. X... | .... X... .x3.. X...
+  cp: .... x8... .... x8... | .... x8... .... x8...
+  rs: ..x5. .... .... ..x4. | ..x5. .... ..x4. ....
+  ch: x7.x4. x8.x3. x7.x4. x8.x5. | x7.x4. x8.x3. x7.x4. x8.x5.
+  oh: ..x5. .... ..x6. .... | ..x5. .... ..x6. ....
 }
 
 pattern beat_skip drums {
   swing = 61%
-  bd: X... ..x7. .x4.. ....
-  sd: .... X... .x3.. X..x3
-  cp: .... x8... .... x8...
-  rs: ..x5. .... ..x5. ....
-  ch: x7.x4. x8.x3. x7.x4. x8.x5.
-  oh: ..x5. .... ..x6. ....
+  bd: X... ..x7. .x4.. .... | X... ..x7. .x4.. ..x5.
+  sd: .... X... .x3.. X..x3 | .... X... .x3.. X..x4
+  cp: .... x8... .... x8... | .... x8... .... x8...
+  rs: ..x5. .... ..x5. .... | ..x5. .... ..x5. ..x4.
+  ch: x7.x4. x8.x3. x7.x4. x8.x5. | x7.x4. x8.x3. x7.x4. x8.x6.
+  oh: ..x5. .... ..x6. .... | ..x5. .... ..x6. ....
 }
 
 pattern ukg_sub {
@@ -775,12 +1120,473 @@ pattern garage_chords {
   velocity: 96 . 98 . . 74 . . . . 96 . . 84 . .
 }
 
-scene step { drums = beat_2step bass = ukg_sub organ = m1_organ keys = garage_chords }
-scene skip { drums = beat_skip bass = ukg_sub organ = m1_organ keys = garage_chords }
+pattern ukg_pad {
+  [1 3 5 7] - - - - - - - [6, 1 3 5] - - - [5, 7, 2 4] - - -
+  velocity: 78 . . . . . . . 76 . . . 74 . . .
+}
 
-song { step*4 skip*4 }
+scene step { drums = beat_2step bass = ukg_sub organ = m1_organ keys = garage_chords pad = ukg_pad }
+scene skip { drums = beat_skip bass = ukg_sub organ = m1_organ keys = garage_chords pad = ukg_pad }
 
-master { insert = glue -> ceiling }
+automate pad.cutoff {
+  @1.1.1 820Hz
+  @9.1.1 1900Hz linear
+  @16.4.4 1100Hz linear
+}
+
+song { step*8 skip*8 }
+
+master { insert = soft_clip -> glue -> ceiling }
+`,
+	},
+	{
+		createStarterMeta: createStarterMeta{
+			ID:          "liquid-jungle",
+			Title:       "Liquid Jungle",
+			Genre:       "Jungle / DnB",
+			BPM:         170,
+			Key:         "F minor",
+			Description: "170 BPM chopped breakbeat, booming FM sub, lush atmospheric pad, and shimmering glass keys.",
+			Tracks:      []string{"drums", "bass", "keys", "pad"},
+		},
+		Source: `cicada 2
+
+title "Liquid Jungle"
+tempo 170
+key f minor
+
+fx room reverb { size = 0.78 decay = 820ms damp = 6200Hz highpass = 240Hz predelay = 14ms mix = 1 }
+fx hall reverb { size = 1.28 decay = 2.9s damp = 4800Hz highpass = 280Hz predelay = 28ms mix = 1 }
+fx echo delay { time = 1/8. feedback = 0.28 damp = 4200Hz pingpong = true width = 0.95 highpass = 260Hz mix = 1 }
+fx drum_snap transient { attack = 3dB sustain = -0.5dB fast = 1.5ms slow = 18ms release = 65ms }
+fx sub_lp eq { type = lowpass frequency = 440Hz q = 0.707 }
+fx sub_sc comp { threshold = -18dB ratio = 3 knee = 4dB attack = 3ms release = 80ms makeup = 1dB mix = 0.65 sidechain = drums }
+fx keys_hp eq { type = highpass frequency = 280Hz q = 0.707 }
+fx pad_hp eq { type = highpass frequency = 250Hz q = 0.707 }
+fx pad_sc comp { threshold = -16dB ratio = 3.2 knee = 4dB attack = 4ms release = 100ms makeup = 1dB mix = 0.72 sidechain = drums }
+fx pad_wide width { amount = 1.4 bass_mono = 220Hz }
+fx soft_clip drive { shape = soft gain = 2.2dB tone = 12500Hz mix = 0.5 }
+fx glue comp { threshold = -15dB ratio = 2.2 knee = 6dB attack = 16ms release = 125ms makeup = 4dB mix = 0.65 }
+fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 100ms }
+
+bus drum_bus {
+  level = 0dB
+  out = master
+  insert = drum_snap
+}
+
+bus synth_bus {
+  level = 0dB
+  out = master
+}
+
+track drums drums {
+  out = drum_bus
+  level = -11dB
+  send room = -15dB
+  bd_tune = 56Hz
+  bd_decay = 165ms
+  bd_sweep = 4.4
+  bd_sweep_time = 20ms
+  bd_click = 0.34
+  bd_drive = 0.28
+  sd_tune = 1.15
+  sd_decay = 78ms
+  sd_snappy = 140ms
+  ch_tone = 8800Hz
+  ch_decay = 22ms
+  ch_metal = on
+  ch_level = -6dB
+  oh_tone = 8400Hz
+  oh_decay = 155ms
+  oh_metal = on
+  oh_level = -9dB
+  rs_tune = 1.2
+  rs_level = -8dB
+}
+
+track bass fm_bass {
+  octave = 2
+  voices = 2
+  level = 0dB
+  insert = sub_lp -> sub_sc
+  op3_level = 1.2
+  op4_level = 0.25
+  op1_decay = 1400ms
+  op1_release = 130ms
+}
+
+track keys tine_bell {
+  out = synth_bus
+  octave = 4
+  voices = 6
+  level = -3dB
+  pan = 0.14
+  insert = keys_hp
+  send room = -10dB
+  send echo = -12dB
+  pickup_position = 0.24
+  hammer_felt = 0.45
+  release = 340ms
+}
+
+track pad soft_pad {
+  out = synth_bus
+  octave = 4
+  voices = 6
+  level = -6dB
+  pan = -0.14
+  insert = pad_hp -> pad_sc -> pad_wide
+  send hall = -8dB
+  sub = 0
+  cutoff = 1100Hz
+  attack = 220ms
+  release = 720ms
+  chorus = 0.58
+}
+
+pattern break_intro drums {
+  ch: x6x4x6x4 x7x4x6x4 x6x4x6x4 x7x4x6x5 | x6x4x6x4 x7x4x6x4 x6x4x6x4 x7x5x6x4
+  rs: .... x5... ..x4. .... | .... x5... ..x4. ..x4.
+  oh: .... .... .... ..x5. | .... .... .... ..x6.
+}
+
+pattern break_roll drums {
+  bd: X... .... ..x6. ..x4. | X... .... x5.x6. ....
+  sd: .... X..x3 .x3.. X..x3 | .... X..x3 ..x4. X..x4
+  ch: x7x4x7x4 x8x4x7x4 x7x4x7x4 x8x5x7x4 | x7x4x7x4 x8x4x7x4 x7x4x7x4 x8x5x7x5
+  oh: .... .... ..x5. .... | .... .... ..x5. ..x5.
+}
+
+pattern sub_line {
+  1 - - - - - . 3 6, - - - - - 5, .
+  velocity: 112 . . . . . . 92 108 . . . . . 96 .
+}
+
+pattern glass_keys {
+  . 3 . 5 . 7 . 5 | . 1' . 7 . 5 . 3
+  velocity: . 92 . 88 . 96 . 84 . 98 . 90 . 86 . 82
+}
+
+pattern liquid_pad {
+  [1 3 5 7] - - - - - - - [6, 1 3 5] - - - [5, 7, 2 4] - - -
+  velocity: 84 . . . . . . . 80 . . . 78 . . .
+}
+
+scene intro { drums = break_intro bass = sub_line keys = glass_keys pad = liquid_pad }
+scene drop { drums = break_roll bass = sub_line keys = glass_keys pad = liquid_pad }
+
+automate pad.cutoff {
+  @1.1.1 760Hz
+  @9.1.1 2200Hz linear
+  @20.4.4 1250Hz linear
+}
+
+song { intro*4 drop*16 }
+
+master { insert = soft_clip -> glue -> ceiling }
+`,
+	},
+	{
+		createStarterMeta: createStarterMeta{
+			ID:          "velvet-neosoul",
+			Title:       "Velvet Neo-Soul",
+			Genre:       "Neo-Soul / R&B",
+			BPM:         86,
+			Key:         "Eb minor",
+			Description: "86 BPM swung pocket drums, lush Rhodes 9th/11th voicings, deep warm bass, and tape space.",
+			Tracks:      []string{"drums", "bass", "keys", "pad"},
+		},
+		Source: `cicada 2
+
+title "Velvet Neo-Soul"
+tempo 86
+key eb minor
+
+fx room reverb { size = 0.88 decay = 1.35s damp = 4800Hz highpass = 220Hz predelay = 18ms mix = 1 }
+fx hall reverb { size = 1.22 decay = 2.5s damp = 4200Hz highpass = 260Hz predelay = 28ms mix = 1 }
+fx tape_echo tape { time = 1/8. feedback = 0.22 wow = 0.35 flutter = 0.18 saturation = 0.24 damp = 3400Hz highpass = 240Hz }
+fx drum_snap transient { attack = 2dB sustain = -0.5dB fast = 2ms slow = 25ms release = 80ms }
+fx bass_warm eq { type = lowpass frequency = 680Hz q = 0.707 }
+fx keys_hp eq { type = highpass frequency = 190Hz q = 0.707 }
+fx pad_hp eq { type = highpass frequency = 250Hz q = 0.707 }
+fx pad_sc comp { threshold = -18dB ratio = 2.5 knee = 6dB attack = 6ms release = 140ms makeup = 1dB mix = 0.58 sidechain = drums }
+fx pad_wide width { amount = 1.3 bass_mono = 220Hz }
+fx soft_clip drive { shape = soft gain = 1.4dB tone = 11500Hz mix = 0.4 }
+fx glue comp { threshold = -16dB ratio = 1.8 knee = 6dB attack = 26ms release = 185ms makeup = 3.5dB mix = 0.6 }
+fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 130ms }
+
+bus drum_bus {
+  level = 0dB
+  out = master
+  insert = drum_snap
+}
+
+bus synth_bus {
+  level = 0dB
+  out = master
+}
+
+track drums drums {
+  out = drum_bus
+  level = -10dB
+  send room = -13dB
+  bd_tune = 48Hz
+  bd_decay = 240ms
+  bd_click = 0.16
+  bd_drive = 0.2
+  sd_tune = 0.94
+  sd_tone = 0.7
+  sd_decay = 115ms
+  sd_snappy = 125ms
+  ch_tone = 6200Hz
+  ch_decay = 32ms
+  ch_level = -8dB
+  oh_tone = 6000Hz
+  oh_decay = 165ms
+  oh_level = -10dB
+  rs_level = -7dB
+}
+
+track bass fm_bass {
+  octave = 2
+  voices = 2
+  level = -2dB
+  insert = bass_warm
+  op3_level = 1.6
+  op4_level = 0.45
+  op1_decay = 1300ms
+  op1_release = 150ms
+}
+
+track keys tine_ep {
+  out = synth_bus
+  octave = 4
+  voices = 6
+  level = -2dB
+  pan = -0.08
+  insert = keys_hp
+  send room = -10dB
+  send tape_echo = -15dB
+  hammer_felt = 0.72
+  pickup_distance = 0.8
+  release = 340ms
+  drive = 0.08
+  tremolo = 0.16
+  tremolo_rate = 1.5Hz
+  auto_pan = 0.2
+}
+
+track pad soft_pad {
+  out = synth_bus
+  octave = 4
+  voices = 6
+  level = -7dB
+  pan = 0.12
+  insert = pad_hp -> pad_sc -> pad_wide
+  send hall = -10dB
+  sub = 0
+  cutoff = 940Hz
+  attack = 240ms
+  release = 760ms
+  chorus = 0.54
+}
+
+pattern pocket drums {
+  swing = 60%
+  bd: X... ..x6. .... .x5.. | X... ..x6. .x4.. .x5..
+  sd: .... X..x3 .x3.. X... | .... X..x3 .x3.. X..x3
+  ch: x6.x3. x7.x4. x6.x3. x7.x4. | x6.x3. x7.x4. x6.x3. x7.x5.
+  rs: .... .... ..x4. .... | .... .... ..x4. ....
+}
+
+pattern neo_bass {
+  swing = 60%
+  1 - . . 1 . 3 . 6, - . . 5, . 7, .
+  velocity: 110 . . . 86 . 90 . 106 . . . 94 . 88 .
+}
+
+pattern neo_chords {
+  swing = 60%
+  [1 3 7 2'] - - - . [6, 1 3 5] - - - - - [4, 6, 1 3] - - - .
+  velocity: 94 . . . . 86 . . . . . 88 . . . .
+}
+
+pattern neo_turn {
+  swing = 60%
+  [6, 1 3 7] - - - . [4, 6, 1 5] - - - - - [5, 7, 2 6] - - - .
+  velocity: 92 . . . . 88 . . . . . 90 . . . .
+}
+
+pattern velvet_pad {
+  [1 3 5 7] - - - - - - - [6, 1 3 5] - - - - - - -
+  velocity: 78 . . . . . . . 74 . . . . . . .
+}
+
+scene pocket { drums = pocket bass = neo_bass keys = neo_chords pad = velvet_pad }
+scene bridge { drums = pocket bass = neo_bass keys = neo_turn pad = velvet_pad }
+
+automate pad.cutoff {
+  @1.1.1 700Hz
+  @9.1.1 1420Hz linear
+  @16.4.4 900Hz linear
+}
+
+song { pocket*8 bridge*8 }
+
+master { insert = soft_clip -> glue -> ceiling }
+`,
+	},
+	{
+		createStarterMeta: createStarterMeta{
+			ID:          "midnight-trap",
+			Title:       "Midnight Trap",
+			Genre:       "Trap / 808",
+			BPM:         142,
+			Key:         "C minor",
+			Description: "142 BPM booming 808 sub, crisp hi-hat rolls, dark bell melody, and punchy bus glue.",
+			Tracks:      []string{"drums", "bass", "keys", "pad"},
+		},
+		Source: `cicada 2
+
+title "Midnight Trap"
+tempo 142
+key c minor
+
+fx room reverb { size = 0.84 decay = 1.15s damp = 5400Hz highpass = 240Hz predelay = 16ms mix = 1 }
+fx hall reverb { size = 1.3 decay = 2.8s damp = 4500Hz highpass = 280Hz predelay = 30ms mix = 1 }
+fx echo delay { time = 1/8. feedback = 0.26 damp = 4000Hz pingpong = true width = 0.9 highpass = 260Hz mix = 1 }
+fx drum_snap transient { attack = 3dB sustain = -0.8dB fast = 1.5ms slow = 20ms release = 70ms }
+fx sub_drive drive { shape = soft gain = 5.5dB tone = 2400Hz mix = 0.55 }
+fx sub_lp eq { type = lowpass frequency = 520Hz q = 0.707 }
+fx sub_sc comp { threshold = -18dB ratio = 3.2 knee = 4dB attack = 3ms release = 90ms makeup = 1dB mix = 0.65 sidechain = drums }
+fx keys_hp eq { type = highpass frequency = 260Hz q = 0.707 }
+fx pad_hp eq { type = highpass frequency = 240Hz q = 0.707 }
+fx pad_sc comp { threshold = -17dB ratio = 3 knee = 4dB attack = 4ms release = 110ms makeup = 1dB mix = 0.7 sidechain = drums }
+fx pad_wide width { amount = 1.35 bass_mono = 220Hz }
+fx soft_clip drive { shape = soft gain = 2.2dB tone = 12000Hz mix = 0.5 }
+fx glue comp { threshold = -15dB ratio = 2.2 knee = 6dB attack = 18ms release = 135ms makeup = 4dB mix = 0.65 }
+fx ceiling limiter { ceiling = -1dBTP lookahead = 4ms release = 110ms }
+
+bus drum_bus {
+  level = 0dB
+  out = master
+  insert = drum_snap
+}
+
+bus synth_bus {
+  level = 0dB
+  out = master
+}
+
+track drums drums {
+  out = drum_bus
+  level = -11dB
+  send room = -15dB
+  bd_tune = 50Hz
+  bd_decay = 210ms
+  bd_sweep = 4.2
+  bd_sweep_time = 22ms
+  bd_click = 0.36
+  bd_drive = 0.3
+  sd_tune = 1.05
+  sd_decay = 95ms
+  sd_snappy = 145ms
+  ch_tone = 9200Hz
+  ch_decay = 24ms
+  ch_metal = on
+  ch_level = -6dB
+  oh_tone = 8600Hz
+  oh_decay = 160ms
+  oh_metal = on
+  oh_level = -9dB
+  cp_tone = 1300Hz
+  cp_decay = 110ms
+  cp_level = -7dB
+}
+
+track bass fm_bass {
+  octave = 2
+  voices = 2
+  level = 0dB
+  insert = sub_drive -> sub_lp -> sub_sc
+  op3_level = 1.3
+  op4_level = 0.3
+  op1_decay = 1500ms
+  op1_release = 160ms
+}
+
+track keys tine_bell {
+  out = synth_bus
+  octave = 4
+  voices = 6
+  level = -3dB
+  pan = -0.12
+  insert = keys_hp
+  send room = -10dB
+  send echo = -12dB
+  pickup_position = 0.26
+  hammer_felt = 0.5
+  release = 320ms
+}
+
+track pad soft_pad {
+  out = synth_bus
+  octave = 4
+  voices = 6
+  level = -6dB
+  pan = 0.14
+  insert = pad_hp -> pad_sc -> pad_wide
+  send hall = -8dB
+  sub = 0
+  cutoff = 920Hz
+  attack = 220ms
+  release = 720ms
+  chorus = 0.55
+}
+
+pattern trap_verse drums {
+  bd: X... ..x7. .... .... | X... ..x7. ..x5. ....
+  sd: .... .... X... .... | .... .... X... ....
+  cp: .... .... x7... .... | .... .... x7... ....
+  ch: x7.x5. x7.x6. x7.x5. x7x5x6x4 | x7.x5. x7.x6. x7.x5. x6x5x7x5
+}
+
+pattern trap_hook drums {
+  bd: X... ..x7. .... ..x6. | X... ..x7. ..x5. .x6..
+  sd: .... .... X... .... | .... .... X... ....
+  cp: .... .... x8... .... | .... .... x8... ....
+  ch: x7x4x7x5 x7x5x7x5 x7.x5. x6x5x7x5 | x7x4x7x5 x7x5x7x5 x7.x5. x6x5x7x6
+  oh: .... .... .... ..x5. | .... .... .... ..x5.
+}
+
+pattern sub_808 {
+  1 - - - - - . 1 6, - - - . 5, - .
+  velocity: 118 . . . . . . 94 114 . . . . 102 . .
+}
+
+pattern dark_bell {
+  1 . 5 . 6 . 5 . 3 . 5 . 2 . 7, .
+  velocity: 98 . 88 . 104 . 86 . 94 . 88 . 90 . 84 .
+}
+
+pattern dark_pad {
+  [1 3 5] - - - - - - - [6, 1 3] - - - [5, 7, 2] - - -
+  velocity: 82 . . . . . . . 78 . . . 76 . . .
+}
+
+scene verse { drums = trap_verse bass = sub_808 keys = dark_bell pad = dark_pad }
+scene hook { drums = trap_hook bass = sub_808 keys = dark_bell pad = dark_pad }
+
+automate pad.cutoff {
+  @1.1.1 640Hz
+  @9.1.1 1700Hz linear
+  @16.4.4 980Hz linear
+}
+
+song { verse*8 hook*8 }
+
+master { insert = soft_clip -> glue -> ceiling }
 `,
 	},
 }
@@ -1264,10 +2070,36 @@ func promptProgressionPreset(lower string) string {
 }
 
 func matchPromptStarter(lower string) string {
+	for _, starter := range createStarters {
+		if strings.Contains(lower, strings.ToLower(starter.ID)) || strings.Contains(lower, strings.ToLower(starter.Title)) {
+			return starter.ID
+		}
+	}
 	aliases := []struct {
 		keyword string
 		id      string
 	}{
+		{"midnight trap", "midnight-trap"},
+		{"trap", "midnight-trap"},
+		{"808", "midnight-trap"},
+		{"hip-hop", "midnight-trap"},
+		{"hip hop", "midnight-trap"},
+		{"drill", "midnight-trap"},
+		{"liquid jungle", "liquid-jungle"},
+		{"jungle", "liquid-jungle"},
+		{"dnb", "liquid-jungle"},
+		{"drum and bass", "liquid-jungle"},
+		{"drum & bass", "liquid-jungle"},
+		{"breakbeat", "liquid-jungle"},
+		{"velvet neo-soul", "velvet-neosoul"},
+		{"velvet neosoul", "velvet-neosoul"},
+		{"neosoul", "velvet-neosoul"},
+		{"neo-soul", "velvet-neosoul"},
+		{"neo soul", "velvet-neosoul"},
+		{"r&b", "velvet-neosoul"},
+		{"rnb", "velvet-neosoul"},
+		{"jazz-hop", "velvet-neosoul"},
+		{"jazz hop", "velvet-neosoul"},
 		{"lo-fi", "midnight-lofi"},
 		{"lofi", "midnight-lofi"},
 		{"midnight", "midnight-lofi"},
@@ -1290,11 +2122,6 @@ func matchPromptStarter(lower string) string {
 	for _, entry := range aliases {
 		if strings.Contains(lower, entry.keyword) {
 			return entry.id
-		}
-	}
-	for _, starter := range createStarters {
-		if strings.Contains(lower, strings.ToLower(starter.ID)) || strings.Contains(lower, strings.ToLower(starter.Title)) {
-			return starter.ID
 		}
 	}
 	return ""
@@ -1417,7 +2244,7 @@ func planMixPolish(path string, score *notation.Score, confirmUpgrade bool) ([]e
 		AssetDir: filepath.Dir(path),
 		TempDir:  os.TempDir(),
 		Peaks:    4,
-		NoBands:  true,
+		NoBands:  false,
 	})
 	if err != nil {
 		return nil, nil, "", err
@@ -1427,17 +2254,59 @@ func planMixPolish(path string, score *notation.Score, confirmUpgrade bool) ([]e
 	var intents []edits.Intent
 	var findings []string
 	adjustedTrack := map[string]bool{}
+	usedNames := usedMixerNames(score)
 
-	if !hasMasterLimiter(score) {
-		name := uniqueEffectName(score, "ceiling")
+	limiterName := firstMasterEffectByKind(score, "limiter")
+	if limiterName == "" {
+		limiterName = nextUniqueEffectName(usedNames, "ceiling")
 		intents = append(intents, &edits.AddEffect{
-			Name:           name,
+			Name:           limiterName,
 			EffectKind:     "limiter",
 			InsertOn:       "master",
 			Settings:       map[string]json.RawMessage{"ceiling": json.RawMessage(`"-1dBTP"`)},
 			ConfirmUpgrade: confirmUpgrade,
 		})
-		findings = append(findings, fmt.Sprintf("Added master limiter %q at -1 dBTP to protect headroom.", name))
+		findings = append(findings, fmt.Sprintf("Added master limiter %q at -1 dBTP to protect headroom.", limiterName))
+	}
+
+	if score.Version == 2 {
+		if !hasMasterEffectKind(score, "drive") {
+			driveName := nextUniqueEffectName(usedNames, "soft_clip")
+			intents = append(intents, &edits.AddEffect{
+				Name:       driveName,
+				EffectKind: "drive",
+				InsertOn:   "master",
+				Before:     limiterName,
+				Settings: map[string]json.RawMessage{
+					"shape": json.RawMessage(`"soft"`),
+					"gain":  json.RawMessage(`"2dB"`),
+					"tone":  json.RawMessage(`"12000Hz"`),
+					"mix":   json.RawMessage(`"0.45"`),
+				},
+				ConfirmUpgrade: confirmUpgrade,
+			})
+			findings = append(findings, fmt.Sprintf("Added master soft-clipper %q ahead of %s.", driveName, limiterName))
+		}
+		if !hasMasterEffectKind(score, "comp") {
+			glueName := nextUniqueEffectName(usedNames, "glue")
+			intents = append(intents, &edits.AddEffect{
+				Name:       glueName,
+				EffectKind: "comp",
+				InsertOn:   "master",
+				Before:     limiterName,
+				Settings: map[string]json.RawMessage{
+					"threshold": json.RawMessage(`"-16dB"`),
+					"ratio":     json.RawMessage(`"2"`),
+					"knee":      json.RawMessage(`"6dB"`),
+					"attack":    json.RawMessage(`"20ms"`),
+					"release":   json.RawMessage(`"160ms"`),
+					"makeup":    json.RawMessage(`"2dB"`),
+					"mix":       json.RawMessage(`"0.6"`),
+				},
+				ConfirmUpgrade: confirmUpgrade,
+			})
+			findings = append(findings, fmt.Sprintf("Added master bus glue %q ahead of %s.", glueName, limiterName))
+		}
 	}
 
 	if len(report.Peaks) > 0 && report.Peaks[0].TruePeakDBTP > -0.8 {
@@ -1459,6 +2328,23 @@ func planMixPolish(path string, score *notation.Score, confirmUpgrade bool) ([]e
 		}
 		if tr.Masked {
 			hasMasked = true
+			if score.Version == 2 && isNonBassMelodicTrack(score, tr.ID) && hasSubMudMasking(tr.MaskingBands) && trackCanInsertHighpass(score, tr.ID) {
+				eqName := nextUniqueEffectName(usedNames, tr.ID+"_hp")
+				intents = append(intents, &edits.AddEffect{
+					Name:       eqName,
+					EffectKind: "eq",
+					InsertOn:   tr.ID,
+					Settings: map[string]json.RawMessage{
+						"type":      json.RawMessage(`"highpass"`),
+						"frequency": json.RawMessage(`"180Hz"`),
+						"q":         json.RawMessage(`"0.707"`),
+					},
+					ConfirmUpgrade: confirmUpgrade,
+				})
+				adjustedTrack[tr.ID] = true
+				findings = append(findings, fmt.Sprintf("Added 180 Hz sub-mud highpass EQ %q on %s instead of boosting level.", eqName, tr.ID))
+				continue
+			}
 		}
 		var delta float64
 		var reason string
@@ -1510,49 +2396,133 @@ func planMixPolish(path string, score *notation.Score, confirmUpgrade bool) ([]e
 	}
 
 	if len(intents) == 0 {
-		findings = append(findings, "Master limiter is active and all sounding tracks sit within a healthy dynamic window.")
+		findings = append(findings, "Master chain is active and all sounding tracks sit within a healthy dynamic window.")
 		return nil, findings, "Mix is already balanced — no edits needed.", nil
 	}
 	return intents, findings, strings.Join(findings, " "), nil
 }
 
-func hasMasterLimiter(score *notation.Score) bool {
-	limiterNames := map[string]bool{}
+func firstMasterEffectByKind(score *notation.Score, kind string) string {
+	byName := map[string]string{}
 	for _, fx := range score.Effects {
-		if fx.Kind == "limiter" {
-			limiterNames[fx.Name] = true
-		}
-	}
-	if len(limiterNames) == 0 {
-		return false
+		byName[fx.Name] = fx.Kind
 	}
 	for _, p := range score.Master {
 		if p.Name == "insert" {
 			for _, field := range strings.Fields(strings.ReplaceAll(p.Value, "->", " ")) {
-				if limiterNames[field] {
-					return true
+				if byName[field] == kind {
+					return field
 				}
 			}
 		}
 	}
-	return false
+	return ""
 }
 
-func uniqueEffectName(score *notation.Score, base string) string {
+func hasMasterEffectKind(score *notation.Score, kind string) bool {
+	return firstMasterEffectByKind(score, kind) != ""
+}
+
+func hasMasterLimiter(score *notation.Score) bool {
+	return hasMasterEffectKind(score, "limiter")
+}
+
+func usedMixerNames(score *notation.Score) map[string]bool {
 	used := map[string]bool{}
 	for _, fx := range score.Effects {
 		used[fx.Name] = true
 	}
+	for _, tr := range score.Tracks {
+		used[tr.Name] = true
+	}
+	for _, b := range score.Buses {
+		used[b.Name] = true
+	}
+	return used
+}
+
+func nextUniqueEffectName(used map[string]bool, base string) string {
 	if !used[base] {
+		used[base] = true
 		return base
 	}
 	for i := 2; i < 100; i++ {
 		candidate := fmt.Sprintf("%s_%d", base, i)
 		if !used[candidate] {
+			used[candidate] = true
 			return candidate
 		}
 	}
-	return base + "_lim"
+	candidate := base + "_fx"
+	used[candidate] = true
+	return candidate
+}
+
+func hasSubMudMasking(bands []string) bool {
+	for _, b := range bands {
+		if b == "sub" || b == "low" || b == "bass" {
+			return true
+		}
+	}
+	return false
+}
+
+func isNonBassMelodicTrack(score *notation.Score, trackID string) bool {
+	lowerID := strings.ToLower(trackID)
+	if strings.Contains(lowerID, "bass") || strings.Contains(lowerID, "sub") ||
+		lowerID == "drums" || lowerID == "kick" || lowerID == "perc" {
+		return false
+	}
+	kits := map[string]bool{}
+	for _, k := range score.Kits {
+		kits[k.Name] = true
+	}
+	for _, tr := range score.Tracks {
+		if tr.Name != trackID {
+			continue
+		}
+		if tr.Kind == "drums" || kits[tr.Kind] || tr.Kind == "fm_bass" || tr.Kind == "acid" || tr.Kind == "audio" {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+func trackCanInsertHighpass(score *notation.Score, trackID string) bool {
+	effects := map[string]notation.Effect{}
+	for _, fx := range score.Effects {
+		effects[fx.Name] = fx
+	}
+	for _, tr := range score.Tracks {
+		if tr.Name != trackID {
+			continue
+		}
+		var chain []string
+		for _, p := range tr.Params {
+			if p.Name == "insert" && p.Value != "" && p.Value != "none" {
+				for _, field := range strings.Fields(strings.ReplaceAll(p.Value, "->", " ")) {
+					chain = append(chain, field)
+				}
+			}
+		}
+		if len(chain) >= 8 {
+			return false
+		}
+		for _, name := range chain {
+			fx, ok := effects[name]
+			if !ok || fx.Kind != "eq" {
+				continue
+			}
+			for _, p := range fx.Params {
+				if p.Name == "type" && p.Value == "highpass" {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func shiftTrackMixLevel(score *notation.Score, trackID string, deltaDB float64) (string, string, bool) {

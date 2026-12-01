@@ -89,7 +89,7 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 	detail := flags.Bool("detail", false, "add the per-bar and per-beat matrices to the JSON")
 	noBands := flags.Bool("no-bands", false, "skip band ownership, about an eighth of the CPU time")
 	against := flags.String("against", "", "compare rendered mix against a reference WAV file")
-	target := flags.String("target", "", "compare rendered mix against a built-in genre target (ambient, house, jungle, neosoul, ukg)")
+	target := flags.String("target", "", "compare rendered mix against a built-in genre target (acoustic, ambient, house, jungle, lofi, neosoul, synthpop, techno, trap, ukg)")
 	jobsText := flags.String("jobs", "", "render lanes: auto or a count; absent renders serially")
 	var macros macroFlagValue
 	flags.Var(&macros, "macro", "override a live macro value as name=value (0 to 1, repeatable)")

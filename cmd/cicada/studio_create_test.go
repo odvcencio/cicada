@@ -45,35 +45,86 @@ func postCreateJSON(t *testing.T, handler http.Handler, method, path string, pay
 }
 
 func TestStudioCreateStartersValidateAndRenderLoudness(t *testing.T) {
-	if len(createStarters) != 7 {
-		t.Fatalf("expected 7 curated starters, got %d", len(createStarters))
+	if len(createStarters) != 10 {
+		t.Fatalf("expected 10 curated starters, got %d", len(createStarters))
 	}
 	ukg, ok := findCreateStarter("ukg")
 	if !ok || ukg.Title != "Classic UK Garage" || ukg.BPM != 132 || ukg.Key != "G minor" {
 		t.Fatalf("unexpected ukg starter metadata: ok=%v meta=%+v", ok, ukg.createStarterMeta)
 	}
+	starterTargets := map[string]string{
+		"midnight-lofi":     "lofi",
+		"acid-warehouse":    "techno",
+		"dreamy-synthpop":   "synthpop",
+		"warm-acoustic":     "acoustic",
+		"funk-groove":       "house",
+		"cinematic-ambient": "ambient",
+		"ukg":               "ukg",
+		"liquid-jungle":     "jungle",
+		"velvet-neosoul":    "neosoul",
+		"midnight-trap":     "trap",
+	}
 
 	dir := t.TempDir()
+	t.Chdir(dir)
 	for _, starter := range createStarters {
 		starter := starter
 		t.Run(starter.ID, func(t *testing.T) {
+			targetGenre, ok := starterTargets[starter.ID]
+			if !ok {
+				t.Fatalf("starter %s missing genre target mapping", starter.ID)
+			}
+
+			// Verify Studio starter source directly and via `cicada new --template`.
 			scorePath := filepath.Join(dir, starter.ID+".cicada")
 			if err := os.WriteFile(scorePath, []byte(starter.Source), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			var checkOut, checkErr bytes.Buffer
-			if err := checkPathsProfile([]string{scorePath}, profileDesktop, &checkOut, &checkErr); err != nil {
-				t.Fatalf("starter %s desktop check failed: %v\nout:\n%s\nerr:\n%s", starter.ID, err, checkOut.String(), checkErr.String())
+			projName := "proj-" + starter.ID
+			if _, err := newProjectFilesWithTemplate(projName, starter.ID, os.WriteFile); err != nil {
+				t.Fatalf("newProjectFilesWithTemplate(%s) failed: %v", starter.ID, err)
 			}
+			tmplPath := filepath.Join(dir, projName, "main.cicada")
+
+			for _, p := range []string{scorePath, tmplPath} {
+				var checkOut, checkErr bytes.Buffer
+				if err := checkPathsProfile([]string{p}, profileDesktop, &checkOut, &checkErr); err != nil {
+					t.Fatalf("starter %s (%s) desktop check failed: %v\nout:\n%s\nerr:\n%s", starter.ID, p, err, checkOut.String(), checkErr.String())
+				}
+				inspection, err := inspectScore(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, d := range inspection.diagnostics {
+					t.Fatalf("starter %s (%s) unexpected diagnostic (%s): %+v", starter.ID, p, d.Severity, d)
+				}
+				doc1, err := notation.ParseDocument(inspection.source)
+				if err != nil {
+					t.Fatalf("starter %s (%s) ParseDocument failed: %v", starter.ID, p, err)
+				}
+				fmt1, err := notation.Format(doc1)
+				if err != nil {
+					t.Fatalf("starter %s (%s) Format 1 failed: %v", starter.ID, p, err)
+				}
+				doc2, err := notation.ParseDocument(fmt1)
+				if err != nil {
+					t.Fatalf("starter %s (%s) ParseDocument(fmt1) failed: %v", starter.ID, p, err)
+				}
+				fmt2, err := notation.Format(doc2)
+				if err != nil {
+					t.Fatalf("starter %s (%s) Format 2 failed: %v", starter.ID, p, err)
+				}
+				if !bytes.Equal(fmt1, fmt2) {
+					t.Fatalf("starter %s (%s) notation.Format is not idempotent", starter.ID, p)
+				}
+			}
+
 			inspection, err := inspectScore(scorePath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, d := range inspection.diagnostics {
-				t.Fatalf("starter %s unexpected diagnostic (%s): %+v", starter.ID, d.Severity, d)
-			}
-			if !hasMasterLimiter(inspection.score) {
-				t.Fatalf("starter %s missing master limiter", starter.ID)
+			if !hasMasterLimiter(inspection.score) || !hasMasterEffectKind(inspection.score, "drive") || !hasMasterEffectKind(inspection.score, "comp") {
+				t.Fatalf("starter %s missing full master chain (drive -> comp -> limiter)", starter.ID)
 			}
 			if _, err := controls.PlanTrackShape(inspection.score, "bass", "brighter", "medium"); err != nil {
 				t.Fatalf("starter %s bass shape failed: %v", starter.ID, err)
@@ -86,9 +137,13 @@ func TestStudioCreateStartersValidateAndRenderLoudness(t *testing.T) {
 				Bars:    4,
 				TempDir: dir,
 				NoBands: false,
+				Target:  targetGenre,
 			})
 			if err != nil {
 				t.Fatalf("starter %s audition error: %v", starter.ID, err)
+			}
+			if analysis.Report.Reference == nil || analysis.Report.Reference.Path != "builtin:"+targetGenre {
+				t.Fatalf("starter %s missing builtin:%s target comparison: %+v", starter.ID, targetGenre, analysis.Report.Reference)
 			}
 			if analysis.Report.Mismatches != 0 {
 				t.Fatalf("starter %s harmony_mismatches=%d, want 0 (bars=%+v)", starter.ID, analysis.Report.Mismatches, analysis.Report.Bars)
@@ -98,7 +153,7 @@ func TestStudioCreateStartersValidateAndRenderLoudness(t *testing.T) {
 			}
 			for _, tr := range analysis.Report.Tracks {
 				if !tr.Silent && tr.Masked {
-					t.Fatalf("starter %s track %s is masked (band_vs_mix_db=%.1f)", starter.ID, tr.ID, tr.BandVsMixDB)
+					t.Fatalf("starter %s track %s is masked (band_vs_mix_db=%.1f, bands=%v)", starter.ID, tr.ID, tr.BandVsMixDB, tr.MaskingBands)
 				}
 			}
 
@@ -111,13 +166,13 @@ func TestStudioCreateStartersValidateAndRenderLoudness(t *testing.T) {
 			}
 
 			outWAV := filepath.Join(dir, starter.ID+".wav")
-			opts := render.Options{SampleRate: 48000, Bits: 24, Bars: 2, TailSec: 1}
+			opts := render.Options{SampleRate: 48000, Bits: 24, Bars: 4, TailSec: 1}
 			target := renderTargetOptions{LoudnessTarget: -14, TruePeakMaxDBTP: -1, Tolerance: 0.5, Loudness: true}
 			report, err := renderLoudnessFileReport(inspection.score, outWAV, opts, target, nil)
 			if err != nil {
 				t.Fatalf("starter %s render error: %v", starter.ID, err)
 			}
-			if report.Passes == 0 || math.Abs(report.AchievedLUFS-(-14)) > 0.6 || report.TruePeakDBTP > -0.9 {
+			if report.Passes == 0 || math.IsNaN(report.AchievedLUFS) || math.IsInf(report.AchievedLUFS, 0) || math.Abs(report.AchievedLUFS-(-14)) > 0.5 || report.TruePeakDBTP > -0.99 {
 				t.Fatalf("starter %s unexpected loudness report: %+v", starter.ID, report)
 			}
 		})
@@ -164,8 +219,8 @@ song { main*2 }
 		t.Fatalf("GET /api/create/starters status=%d resp=%v", code, listResp)
 	}
 	startersList, _ := listResp["starters"].([]any)
-	if len(startersList) != 7 {
-		t.Fatalf("expected 7 starters, got %d", len(startersList))
+	if len(startersList) != 10 {
+		t.Fatalf("expected 10 starters, got %d", len(startersList))
 	}
 
 	readRev := func() (string, string) {
@@ -302,6 +357,78 @@ song { main*2 }
 	}
 }
 
+func TestMixPolishMasterChainAndSubMudHPF(t *testing.T) {
+	dir := t.TempDir()
+	// Non-bass pad track plays low notes (< 160 Hz) masked by heavy bass + drums,
+	// with no master drive/comp/limiter yet.
+	src := `cicada 2
+
+title "Muddy Pad"
+tempo 120
+key c minor
+
+track drums drums {
+  level = -4dB
+}
+track bass fm_bass {
+  octave = 1
+  level = 0dB
+}
+track pad soft_pad {
+  octave = 2
+  level = -14dB
+  cutoff = 600Hz
+}
+
+pattern beat drums {
+  bd: X... X... X... X...
+  sd: .... X... .... X...
+}
+pattern sub { 1 - - - 1 - - - 1 - - - 1 - - - }
+pattern low_pad { [1 3 5] - - - - - - - [1 3 5] - - - - - - - }
+
+scene main { drums = beat bass = sub pad = low_pad }
+song { main*2 }
+`
+	scorePath := filepath.Join(dir, "main.cicada")
+	if err := os.WriteFile(scorePath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := newStudio(scorePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.takes != nil {
+		t.Cleanup(func() { _ = s.takes.Close() })
+	}
+	handler := s.routes()
+
+	c, st := postCreateJSON(t, handler, http.MethodGet, "/api/workspace", nil, "")
+	if c != http.StatusOK {
+		t.Fatalf("GET /api/workspace failed: %d", c)
+	}
+	rev, _ := st["revision"].(string)
+
+	code, polishResp := postCreateJSON(t, handler, http.MethodPost, "/api/create/polish", map[string]any{
+		"revision": rev,
+	}, "")
+	if code != http.StatusOK || polishResp["valid"] != true {
+		t.Fatalf("polish apply failed: status=%d resp=%v", code, polishResp)
+	}
+	after, err := os.ReadFile(scorePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, _ := notation.Parse(after)
+	if !hasMasterLimiter(parsed) || !hasMasterEffectKind(parsed, "drive") || !hasMasterEffectKind(parsed, "comp") {
+		t.Fatalf("expected Fix My Mix to add master drive, comp, and limiter, got:\n%s", string(after))
+	}
+	summary, _ := polishResp["summary"].(string)
+	if !strings.Contains(summary, "180 Hz") || !strings.Contains(summary, "pad_hp") {
+		t.Fatalf("expected sub-mud 180 Hz HPF on pad instead of level lift, got summary=%q\nsource:\n%s", summary, string(after))
+	}
+}
+
 func TestStudioCreatePromptEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	initial := `cicada 2
@@ -428,22 +555,36 @@ song { main*2 }
 		t.Fatalf("expected Midnight Lo-Fi starter source")
 	}
 
-	// 5. Classic UK Garage prompt aliases route to ukg.
-	for _, prompt := range []string{"ukg", "load uk garage", "2-step beat"} {
+	// 5. Starter vibe prompt aliases route to expected starters.
+	for _, tc := range []struct {
+		prompt string
+		wantID string
+		title  string
+	}{
+		{"ukg", "ukg", "Classic UK Garage"},
+		{"load uk garage", "ukg", "Classic UK Garage"},
+		{"2-step beat", "ukg", "Classic UK Garage"},
+		{"liquid jungle", "liquid-jungle", "Liquid Jungle"},
+		{"dnb breakbeat", "liquid-jungle", "Liquid Jungle"},
+		{"velvet neo-soul", "velvet-neosoul", "Velvet Neo-Soul"},
+		{"jazz-hop r&b", "velvet-neosoul", "Velvet Neo-Soul"},
+		{"midnight trap", "midnight-trap", "Midnight Trap"},
+		{"808 drill", "midnight-trap", "Midnight Trap"},
+	} {
 		rev, _ = readRev()
-		code, ukgPromptResp := postCreateJSON(t, handler, http.MethodPost, "/api/create/prompt", map[string]any{
+		code, resp := postCreateJSON(t, handler, http.MethodPost, "/api/create/prompt", map[string]any{
 			"revision": rev,
-			"prompt":   prompt,
+			"prompt":   tc.prompt,
 		}, "")
-		if code != http.StatusOK || ukgPromptResp["valid"] != true || ukgPromptResp["action"] != "starter" {
-			t.Fatalf("ukg prompt %q failed: status=%d resp=%v", prompt, code, ukgPromptResp)
+		if code != http.StatusOK || resp["valid"] != true || resp["action"] != "starter" {
+			t.Fatalf("prompt %q failed: status=%d resp=%v", tc.prompt, code, resp)
 		}
-		starterMeta, _ := ukgPromptResp["starter"].(map[string]any)
-		if starterMeta["id"] != "ukg" {
-			t.Fatalf("ukg prompt %q routed to %v, want ukg", prompt, starterMeta["id"])
+		starterMeta, _ := resp["starter"].(map[string]any)
+		if starterMeta["id"] != tc.wantID {
+			t.Fatalf("prompt %q routed to %v, want %s", tc.prompt, starterMeta["id"], tc.wantID)
 		}
-		if afterUKG, _ := os.ReadFile(scorePath); !strings.Contains(string(afterUKG), `title "Classic UK Garage"`) {
-			t.Fatalf("expected Classic UK Garage starter source for prompt %q", prompt)
+		if afterSrc, _ := os.ReadFile(scorePath); !strings.Contains(string(afterSrc), `title "`+tc.title+`"`) {
+			t.Fatalf("expected %s starter source for prompt %q", tc.title, tc.prompt)
 		}
 	}
 }

@@ -66,7 +66,7 @@ song { main*2 }
 	if err := json.Unmarshal(stdout.Bytes(), &errDoc); err != nil {
 		t.Fatalf("decode error JSON: %v\n%s", err, stdout.String())
 	}
-	if errDoc.Error.Code != "unknown_target" || !strings.Contains(errDoc.Error.Message, "ambient, house, jungle, neosoul, ukg") {
+	if errDoc.Error.Code != "unknown_target" || !strings.Contains(errDoc.Error.Message, "acoustic, ambient, house, jungle, lofi, neosoul, synthpop, techno, trap, ukg") {
 		t.Fatalf("unexpected error JSON for unknown target: %+v", errDoc)
 	}
 

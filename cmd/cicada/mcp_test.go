@@ -129,6 +129,20 @@ func TestMCPClosedLoopCreationAndUndoRedo(t *testing.T) {
 		t.Fatalf("duplicate new_song: isError=%v doc=%v", isError, dup)
 	}
 
+	// Templated new_song creates valid curated starter inside root, and unknown template refuses.
+	tmplDoc, isError := mcpDocument(t, "new_song", `{"path":"jungle.cicada","title":"My Jungle","template":"liquid-jungle"}`)
+	if isError || tmplDoc["schema"] != newSongSchema || tmplDoc["score"] != "jungle.cicada" || tmplDoc["revision"] == "" {
+		t.Fatalf("templated new_song: isError=%v doc=%v", isError, tmplDoc)
+	}
+	tmplData, err := os.ReadFile("jungle.cicada")
+	if err != nil || !strings.Contains(string(tmplData), `title "My Jungle"`) || !strings.Contains(string(tmplData), "tempo 170") {
+		t.Fatalf("unexpected templated score:\n%s\nerr=%v", string(tmplData), err)
+	}
+	badTmpl, isError := mcpDocument(t, "new_song", `{"path":"bad.cicada","template":"nosuch-genre"}`)
+	if !isError || documentError(badTmpl) != "unknown_template" {
+		t.Fatalf("unknown template new_song: isError=%v doc=%v", isError, badTmpl)
+	}
+
 	// Path traversal out of root is refused on render and apply.
 	badRender, isError := mcpDocument(t, "render", `{"score":"sketch.cicada","output":"../escape.wav"}`)
 	if !isError || documentError(badRender) != "path_outside_root" {
