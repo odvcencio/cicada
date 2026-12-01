@@ -7,7 +7,7 @@ require (
 	github.com/coder/websocket v1.8.15
 	github.com/ebitengine/oto/v3 v3.5.1
 	github.com/mewkiz/flac v1.0.14
-	github.com/odvcencio/gotreesitter v0.54.0
+	github.com/odvcencio/gotreesitter v0.59.0
 	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/sys v0.47.0
 )
