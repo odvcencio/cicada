@@ -33,23 +33,27 @@ const (
 	TrackEffectDeesser
 	TrackEffectAmpCab
 	TrackEffectChorus
+	TrackEffectTransient
+	TrackEffectWidth
 )
 
 // TrackEffectConfig is copied into independent, bounded audio-thread state.
 // Effects run in authored order before the fader and the existing send taps.
 type TrackEffectConfig struct {
-	Kind    TrackEffectKind
-	Drive   *fx.DriveParams   `json:",omitempty"`
-	EQ      *pro.Band         `json:",omitempty"`
-	Comp    *fx.CompParams    `json:",omitempty"`
-	Deesser *fx.DeesserParams `json:",omitempty"`
-	AmpCab  *ampcab.Params    `json:",omitempty"`
-	Chorus  *chorus.Params    `json:",omitempty"`
+	Kind      TrackEffectKind
+	Drive     *fx.DriveParams      `json:",omitempty"`
+	EQ        *pro.Band            `json:",omitempty"`
+	Comp      *fx.CompParams       `json:",omitempty"`
+	Deesser   *fx.DeesserParams    `json:",omitempty"`
+	AmpCab    *ampcab.Params       `json:",omitempty"`
+	Chorus    *chorus.Params       `json:",omitempty"`
+	Transient *pro.TransientParams `json:",omitempty"`
+	Width     *pro.WidthParams     `json:",omitempty"`
 }
 
 func (p TrackEffectConfig) Validate(rate int) error {
 	count := 0
-	for _, present := range []bool{p.Drive != nil, p.EQ != nil, p.Comp != nil, p.Deesser != nil, p.AmpCab != nil, p.Chorus != nil} {
+	for _, present := range []bool{p.Drive != nil, p.EQ != nil, p.Comp != nil, p.Deesser != nil, p.AmpCab != nil, p.Chorus != nil, p.Transient != nil, p.Width != nil} {
 		if present {
 			count++
 		}
@@ -89,11 +93,19 @@ func (p TrackEffectConfig) Validate(rate int) error {
 		if p.Chorus != nil {
 			return p.Chorus.Validate()
 		}
+	case TrackEffectTransient:
+		if p.Transient != nil {
+			return p.Transient.Validate()
+		}
+	case TrackEffectWidth:
+		if p.Width != nil {
+			return p.Width.Validate()
+		}
 	}
 	return engineError("track effect kind and parameters do not match")
 }
 
-func trackInsertLatency(p *TrackConfig) int {
+func trackInsertLatency(p *TrackConfig, rate int) int {
 	n := 0
 	if p.InsertDrive != nil {
 		n += fx.DriveLatencyFrames
@@ -104,6 +116,9 @@ func trackInsertLatency(p *TrackConfig) int {
 		}
 		if s.Kind == TrackEffectAmpCab {
 			n += ampcab.Latency
+		}
+		if s.Kind == TrackEffectTransient && s.Transient != nil && (s.Transient.AttackDB != 0 || s.Transient.SustainDB != 0) {
+			n += int(math.Ceil(.001 * float64(rate)))
 		}
 	}
 	return n

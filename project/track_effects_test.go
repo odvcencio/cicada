@@ -89,6 +89,51 @@ func TestTrackChainSourceJSONAndImagePreserveRender(t *testing.T) {
 		t.Fatal("authored chain order missing")
 	}
 }
+
+func TestTrackTransientAndWidthRoundTripAndImage(t *testing.T) {
+	source := `cicada 2
+fx snap transient { attack = 3dB sustain = -2dB }
+fx mono_bass width { amount = 1.25 bass_mono = 120Hz }
+track bass acid { insert = snap -> mono_bass }
+pattern phrase acid { 1 . 3 . 5 . 3 . }
+scene main { bass = phrase }
+song { main*2 }
+`
+	p := masterProject(t, source)
+	cfg, err := CompileEngine(p, 48000, 128)
+	if err != nil {
+		t.Fatalf("CompileEngine: %v", err)
+	}
+	if len(cfg.Track[0].InsertChain) != 2 || cfg.Track[0].InsertChain[0].Kind != engine.TrackEffectTransient || cfg.Track[0].InsertChain[1].Kind != engine.TrackEffectWidth {
+		t.Fatalf("unexpected track insert chain: %+v", cfg.Track[0].InsertChain)
+	}
+	image, err := kernelimage.Encode(cfg)
+	if err != nil {
+		t.Fatalf("kernelimage.Encode: %v", err)
+	}
+	decoded, err := kernelimage.Decode(image, 48000, 128)
+	if err != nil {
+		t.Fatalf("kernelimage.Decode: %v", err)
+	}
+	a, err := engine.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := engine.New(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Push(cmd.Command{Op: cmd.OpPlay, Track: 0xff})
+	b.Push(cmd.Command{Op: cmd.OpPlay, Track: 0xff})
+	var al, ar, bl, br [128]float32
+	for i := 0; i < 64; i++ {
+		a.Render(al[:], ar[:])
+		b.Render(bl[:], br[:])
+		if al != bl || ar != br {
+			t.Fatalf("native/image render differed at block %d", i)
+		}
+	}
+}
 func TestTrackChainRejectsInvalidRoutesAndValues(t *testing.T) {
 	for _, mutation := range []struct{ from, to string }{
 		{"insert = hp -> body -> vocal_comp -> deess", "insert = hp -> hp"},

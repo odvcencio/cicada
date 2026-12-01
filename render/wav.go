@@ -1294,6 +1294,14 @@ func compileTracksAll(score *notation.Score, semantic *project.Project, sampleRa
 						err = kit.SetRecipe(lane, binding.Recipe)
 					case engine.KitLaneGraph:
 						err = kit.SetGraph(lane, binding.Program)
+						if err == nil && (binding.GraphLevelSet || binding.GraphPan != 0) {
+							p := kit.Params(lane)
+							if binding.GraphLevelSet {
+								p.LevelDB = binding.GraphLevelDB
+							}
+							p.Pan = binding.GraphPan
+							err = kit.SetParams(lane, p)
+						}
 					case engine.KitLaneModeled:
 						err = kit.SetModeled(lane, binding.Model, binding.ModelParams, binding.ModelLevelDB, binding.ModelPan)
 					case engine.KitLaneSampler:

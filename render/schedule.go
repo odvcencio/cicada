@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"strings"
 	"time"
 
 	"m31labs.dev/cicada/host/schedule"
@@ -53,13 +52,6 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 	cfg, err := schedule.CompileWithOptions(p, root, opts.SampleRate, opts.Block, schedule.Options{MaxResidentPCM: opts.MaxResidentPCM})
 	if err != nil {
 		return report, err
-	}
-	if stemsDir != "" && cfg.Routing != nil && len(cfg.Routing.Returns) > 0 && !opts.TrackStemsOnly {
-		names := make([]string, len(cfg.Routing.Returns))
-		for i, r := range cfg.Routing.Returns {
-			names[i] = r.Name
-		}
-		return report, fmt.Errorf("stems cannot yet write a file for each reverb return: this score routes %d more reverb return(s) (%s) beyond return-b, so the stems would not sum to the mix; render and play support it", len(names), strings.Join(names, ", "))
 	}
 	authoredGainDB := cfg.MasterGainDB
 	if chainGain := scheduledChainGain(p, cfg.MasterProcessor, opts); chainGain != 1 {
@@ -126,7 +118,11 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 	}
 	var stems *stemOutput
 	if stemsDir != "" {
-		stems, err = newStemOutput(stemsDir, p, report, opts, score.Seed)
+		var extraReturns []engine.ReturnConfig
+		if cfg.Routing != nil && !opts.TrackStemsOnly {
+			extraReturns = cfg.Routing.Returns
+		}
+		stems, err = newStemOutputWithReturns(stemsDir, p, report, opts, score.Seed, extraReturns)
 		if err != nil {
 			return report, err
 		}
@@ -262,6 +258,12 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 				}
 				stems.returnA(tap.ReturnA.Left, tap.ReturnA.Right)
 				stems.returnB(tap.ReturnB.Left, tap.ReturnB.Right)
+				for i, slot := range stems.extraSlots {
+					if slot >= 2 && slot < engine.MaxReturns {
+						extra := tap.ExtraReturns[slot-2]
+						stems.extraReturn(i, extra.Left, extra.Right)
+					}
+				}
 				stems.buses(tap.Music.Left, tap.Music.Right, tap.SFX.Left, tap.SFX.Right)
 				stems.appendMixFrame(position + int64(i) - insertLatency)
 			}

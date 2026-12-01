@@ -276,7 +276,7 @@ func TestP2EngineUnsupportedMixerFormsNameTheirConstruct(t *testing.T) {
 		{"bus pan", "bus music { pan = 0.2 }\n", "", "music bus pan"},
 		{"unsupported SFX insert", "fx warm drive {}\nbus sfx { insert = warm }\n", "", "sfx bus insert"},
 		{"delay track insert", "fx room delay {}\n", "insert = room", "delay as a track insert"},
-		{"master insert", "fx warm drive {}\nmaster { insert = warm }\n", "", "master inserts"},
+		{"master insert", "fx wide chorus {}\nmaster { insert = wide }\n", "", "master inserts"},
 		{"master send", "fx room delay {}\nmaster { send room = 0.2 }\n", "", "master send"},
 		{"master output", "master { out = sfx }\n", "", "master out"},
 		{"master pan", "master { pan = 0.2 }\n", "", "master pan"},

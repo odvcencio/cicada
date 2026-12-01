@@ -84,16 +84,23 @@ func TestOneReverbCompilesWithoutRouting(t *testing.T) {
 	}
 }
 
-// stems refuses a score with extra reverb returns, whose stem folder could not
-// sum to the mix yet; audition, which reads only track and master stems, may
-// still render it.
-func TestStemsRefuseExtraReverbReturns(t *testing.T) {
+// Stems writes a return-c.wav (and later return-*.wav) file for each extra
+// reverb return, records extra_returns in manifest.json, and sums with all
+// track and return stems to music.wav within -80 dB.
+func TestStemsWriteAndVerifyExtraReverbReturns(t *testing.T) {
 	score := reverbReturnsScore(t, "fx hall reverb {}\nfx room reverb {}\n", "send room = -12dB send hall = -9dB")
-	_, err := Stems(score, Options{Bits: 32}, filepath.Join(t.TempDir(), "stems"))
-	if err == nil || !strings.Contains(err.Error(), "room") {
-		t.Fatalf("stems: %v, want a refusal naming room", err)
+	dir := filepath.Join(t.TempDir(), "stems")
+	if _, err := Stems(score, Options{Bits: 32}, dir); err != nil {
+		t.Fatalf("stems: %v", err)
 	}
-	if _, err := Stems(score, Options{Bits: 32, TrackStemsOnly: true}, filepath.Join(t.TempDir(), "stems")); err != nil {
+	report, err := VerifyStems(score, dir, VerifyStemsOptions{ResidualMaxDB: -80})
+	if err != nil {
+		t.Fatalf("verify stems: %v", err)
+	}
+	if report.Files != 8 {
+		t.Fatalf("got %d stem files, want 8 (2 tracks + return-a/b/c + music + sfx + master)", report.Files)
+	}
+	if _, err := Stems(score, Options{Bits: 32, TrackStemsOnly: true}, filepath.Join(t.TempDir(), "stems-track-only")); err != nil {
 		t.Fatal(err)
 	}
 }

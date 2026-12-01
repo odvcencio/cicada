@@ -787,7 +787,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 					}
 					if effect, ok := declaredEffects[name]; !ok {
 						add("CICADA-REFERENCE", "master insert references undeclared effect "+name, "error", param.ValuePosition)
-					} else if effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "limiter" && effect.Kind != "convolution" {
+					} else if effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "limiter" && effect.Kind != "convolution" && effect.Kind != "drive" && effect.Kind != "deesser" {
 						add("CICADA-UNSUPPORTED", "master inserts of "+effect.Kind+" are not implemented", "error", param.ValuePosition)
 					}
 					if seen[name] {
@@ -941,10 +941,12 @@ func validTrackParam(kind, name string, instruments map[string]Instrument, kits 
 			return false
 		}
 		modeled, sampler := false, false
+		target := ""
 		for _, binding := range kit.Bindings {
 			if binding.Lane != parts[0] {
 				continue
 			}
+			target = binding.Target
 			modeled = strings.HasPrefix(binding.Target, "model.")
 			if _, suffix, dotted := cutLast(binding.Target, "."); dotted && !modeled && !strings.HasPrefix(binding.Target, "builtin.") {
 				_, sampler = ParseSamplerPitch(suffix)
@@ -956,12 +958,24 @@ func validTrackParam(kind, name string, instruments map[string]Instrument, kits 
 			// and the pack's own envelope set them.
 			return parts[1] == "level" || parts[1] == "pan"
 		}
-		if !modeled {
+		if modeled {
+			switch parts[1] {
+			case "tune", "decay", "position", "humanize", "level", "pan":
+				return true
+			}
 			return false
 		}
-		switch parts[1] {
-		case "tune", "decay", "position", "humanize", "level", "pan":
-			return true
+		if target != "" && !strings.HasPrefix(target, "builtin.") {
+			if inst, ok := instruments[target]; ok {
+				if parts[1] == "level" || parts[1] == "pan" {
+					return true
+				}
+				for _, param := range inst.Params {
+					if param.Name == parts[1] {
+						return true
+					}
+				}
+			}
 		}
 		return false
 	}
@@ -1024,7 +1038,7 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 				effect, ok := effects[name]
 				if !ok {
 					add("CICADA-REFERENCE", "track references undeclared insert "+name, "error", param.ValuePosition)
-				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" {
+				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" {
 					add("CICADA-UNSUPPORTED", effect.Kind+" as a track insert is not implemented", "error", param.ValuePosition)
 				}
 			}

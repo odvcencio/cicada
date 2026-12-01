@@ -16,13 +16,21 @@ type Width struct {
 	bass   bool
 }
 
+// Validate checks WidthParams bounds.
+func (p WidthParams) Validate() error {
+	if !finite(p.Amount) || !finite(p.BassMonoHz) || p.Amount < 0 || p.Amount > 2 ||
+		p.BassMonoHz != 0 && (p.BassMonoHz < 20 || p.BassMonoHz > 500) {
+		return ErrParams
+	}
+	return nil
+}
+
 func NewWidth(sampleRate int, p WidthParams) (*Width, error) {
 	if !validRate(sampleRate) {
 		return nil, ErrSampleRate
 	}
-	if !finite(p.Amount) || !finite(p.BassMonoHz) || p.Amount < 0 || p.Amount > 2 ||
-		p.BassMonoHz != 0 && (p.BassMonoHz < 20 || p.BassMonoHz > 500) {
-		return nil, ErrParams
+	if err := p.Validate(); err != nil {
+		return nil, err
 	}
 	w := &Width{amount: p.Amount, bass: p.BassMonoHz != 0}
 	if w.bass {

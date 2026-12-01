@@ -139,9 +139,14 @@ func ValidateProject(p *Project) error {
 		if !MasterHasInsert(p, effect.ID) {
 			kindCounts[kind]++
 		}
-		if kind == "transient" || kind == "width" || kind == "limiter" || kind == "convolution" {
+		if kind == "limiter" || kind == "convolution" {
 			if !MasterHasInsert(p, effect.ID) {
 				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on master", effect.ID)
+			}
+		}
+		if kind == "transient" || kind == "width" {
+			if !MasterHasInsert(p, effect.ID) && !trackHasInsert(p, effect.ID) {
+				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on a track or master", effect.ID)
 			}
 		}
 		if kind == "drive" {

@@ -9,6 +9,7 @@ type Stereo struct{ Left, Right float32 }
 type TapFrame struct {
 	Tracks                                  [MaxTracks]Stereo
 	ReturnA, ReturnB, Music, SFX, PreMaster Stereo
+	extraReturnTapFrame
 	// MasterInput is the summed buses entering the master stage, after the bus
 	// and master mutes and before the master gain. A host can store it and
 	// replay it through RenderMasterWithTaps. Native builds only record it.

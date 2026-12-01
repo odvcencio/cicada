@@ -143,6 +143,14 @@ func prepareDrumKit(spec *TrackConfig, sampleRate int, seed uint32, unloaded boo
 					return nil, 0, engineError("graph LFO is not supported inside drum kits")
 				}
 				err = kit.SetGraphFromProgram(lane, &binding.Program)
+				if err == nil && (binding.GraphLevelSet || binding.GraphPan != 0) {
+					p := kit.Params(lane)
+					if binding.GraphLevelSet {
+						p.LevelDB = binding.GraphLevelDB
+					}
+					p.Pan = binding.GraphPan
+					err = kit.SetParams(lane, p)
+				}
 			case KitLaneModeled:
 				err = kit.SetModeled(lane, binding.Model, binding.ModelParams, binding.ModelLevelDB, binding.ModelPan)
 			case KitLaneSampler:

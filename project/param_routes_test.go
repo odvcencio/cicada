@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"m31labs.dev/cicada/internal/paramdefs"
-	"m31labs.dev/cicada/kernel/fx/pro"
 	"m31labs.dev/cicada/notation"
 )
 
@@ -73,8 +72,8 @@ func kernelAccepts(t *testing.T, d paramdefs.Descriptor, literal, route string) 
 			_, err = DeesserParamsFromValues(values)
 		case "chorus":
 			_, err = ChorusParamsFromValues(values)
-		case "eq":
-			_, err = compileTrackEffect(Effect{ID: "e", Kind: "eq", Params: values}, 48000)
+		case "eq", "transient", "width":
+			_, err = compileTrackEffect(Effect{ID: "e", Kind: kind, Params: values}, 48000)
 		default:
 			t.Fatalf("no non-master route for %s", d.ID)
 		}
@@ -86,11 +85,7 @@ func kernelAccepts(t *testing.T, d paramdefs.Descriptor, literal, route string) 
 
 // masterRouteError is what validateMasterEffect does for a master insert.
 func masterRouteError(kind string, values map[string]Value) error {
-	params, err := masterEffectParams(Effect{ID: "e", Kind: kind, Params: values})
-	if err == nil {
-		_, err = pro.New(48000, params)
-	}
-	return err
+	return validateMasterEffect(&Project{}, Effect{ID: "e", Kind: kind, Params: values})
 }
 
 // intentionalDifferences lists rows where the kernel and the host table
@@ -102,13 +97,13 @@ var intentionalDifferences = map[string]string{}
 // each: the master route swaps in the master-specific row where one exists.
 func routesFor(kind string) []string {
 	switch kind {
-	case "transient", "width", "limiter":
+	case "limiter":
 		return []string{routeMaster}
-	case "eq":
+	case "eq", "transient", "width", "drive", "deesser":
 		return []string{routeTrack, routeMaster}
 	case "comp":
 		return []string{routeTrack, routeMaster, routeBus}
-	case "drive", "deesser", "chorus":
+	case "chorus":
 		return []string{routeTrack}
 	}
 	return []string{routeFree} // delay, reverb

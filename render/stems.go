@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/mix"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
@@ -104,6 +105,7 @@ type stemOutput struct {
 	dir, temporary string
 	files          []stemFile
 	frame          []stemPair
+	extraSlots     []uint8
 	manifest       stemManifest
 	report         Report
 	mixFrames      int64
@@ -112,9 +114,10 @@ type stemOutput struct {
 }
 
 type stemManifest struct {
-	Version int              `json:"version"`
-	From    int              `json:"from,omitempty"`
-	Tracks  []stemTrackRoute `json:"tracks"`
+	Version      int              `json:"version"`
+	From         int              `json:"from,omitempty"`
+	Tracks       []stemTrackRoute `json:"tracks"`
+	ExtraReturns []string         `json:"extra_returns,omitempty"`
 	// Selected lists the tracks a --tracks render wrote; the set then has no
 	// return or bus stems, and verify-stems refuses it. Absent for a full set.
 	Selected []string `json:"selected,omitempty"`
@@ -128,6 +131,10 @@ type stemTrackRoute struct {
 }
 
 func newStemOutput(dir string, p *project.Project, report Report, opts Options, seed uint64) (*stemOutput, error) {
+	return newStemOutputWithReturns(dir, p, report, opts, seed, nil)
+}
+
+func newStemOutputWithReturns(dir string, p *project.Project, report Report, opts Options, seed uint64, extraReturns []engine.ReturnConfig) (*stemOutput, error) {
 	if len(p.Tracks) == 0 {
 		return nil, fmt.Errorf("score has no tracks")
 	}
@@ -168,8 +175,8 @@ func newStemOutput(dir string, p *project.Project, report Report, opts Options, 
 	for _, id := range opts.StemTracks {
 		selected[id] = true
 	}
-	names := make([]string, 0, len(p.Tracks)+5)
-	skip := make([]bool, 0, len(p.Tracks)+5)
+	names := make([]string, 0, len(p.Tracks)+5+len(extraReturns))
+	skip := make([]bool, 0, len(p.Tracks)+5+len(extraReturns))
 	for index, track := range p.Tracks {
 		if track.ID == "" || track.ID == "." || track.ID == ".." || filepath.Base(track.ID) != track.ID {
 			err = fmt.Errorf("invalid track id for stem file: %q", track.ID)
@@ -182,9 +189,18 @@ func newStemOutput(dir string, p *project.Project, report Report, opts Options, 
 			stems.manifest.Selected = append(stems.manifest.Selected, track.ID)
 		}
 	}
-	names = append(names, "return-a.wav", "return-b.wav", "music.wav", "sfx.wav", "master.wav")
 	partial := len(selected) > 0 && !opts.StemBuses
-	skip = append(skip, partial, partial, partial, partial, false)
+	names = append(names, "return-a.wav", "return-b.wav")
+	skip = append(skip, partial, partial)
+	for _, r := range extraReturns {
+		name := fmt.Sprintf("return-%c.wav", 'a'+r.Slot)
+		names = append(names, name)
+		skip = append(skip, partial)
+		stems.manifest.ExtraReturns = append(stems.manifest.ExtraReturns, name)
+		stems.extraSlots = append(stems.extraSlots, r.Slot)
+	}
+	names = append(names, "music.wav", "sfx.wav", "master.wav")
+	skip = append(skip, partial, partial, false)
 	stems.frame = make([]stemPair, len(names)-1)
 	dither := opts.Dither == nil || *opts.Dither
 	for i, name := range names {
@@ -229,11 +245,15 @@ func (s *stemOutput) track(index int, left, right float32, track mix.Track, sfx 
 }
 
 func (s *stemOutput) returnA(left, right float32) {
-	s.frame[len(s.frame)-4] = stemPair{left * mix.MusicGain, right * mix.MusicGain}
+	s.frame[len(s.manifest.Tracks)] = stemPair{left * mix.MusicGain, right * mix.MusicGain}
 }
 
 func (s *stemOutput) returnB(left, right float32) {
-	s.frame[len(s.frame)-3] = stemPair{left * mix.MusicGain, right * mix.MusicGain}
+	s.frame[len(s.manifest.Tracks)+1] = stemPair{left * mix.MusicGain, right * mix.MusicGain}
+}
+
+func (s *stemOutput) extraReturn(index int, left, right float32) {
+	s.frame[len(s.manifest.Tracks)+2+index] = stemPair{left * mix.MusicGain, right * mix.MusicGain}
 }
 
 func (s *stemOutput) buses(musicL, musicR, sfxL, sfxR float32) {

@@ -366,7 +366,11 @@ func renderErrorFor(err error, path string, inspection scoreInspection) *renderE
 	if errors.As(err, &shortfall) {
 		failure := &renderErrorJSON{Code: shortfall.reason, Message: shortfall.message, Limit: shortfall.limit}
 		if shortfall.limiterCeiling != nil {
-			failure.Remedy = limiterRemedy(path, inspection, *shortfall.limiterCeiling, shortfall.neededGainDB)
+			maxInputGain := maxExportInputGainDB
+			if shortfall.hasMaxInputGain {
+				maxInputGain = shortfall.maxInputGainDB
+			}
+			failure.Remedy = limiterRemedyWithMaxGain(path, inspection, *shortfall.limiterCeiling, shortfall.neededGainDB, maxInputGain)
 		}
 		return failure
 	}
@@ -404,11 +408,15 @@ func renderErrorFor(err error, path string, inspection scoreInspection) *renderE
 // the last master insert: a new fx declaration, and the master declaration
 // with that limiter at the end of its insert chain.
 func limiterRemedy(path string, inspection scoreInspection, ceiling, neededGainDB float64) *renderRemedyJSON {
+	return limiterRemedyWithMaxGain(path, inspection, ceiling, neededGainDB, maxExportInputGainDB)
+}
+
+func limiterRemedyWithMaxGain(path string, inspection scoreInspection, ceiling, neededGainDB, maxInputGainDB float64) *renderRemedyJSON {
 	score := inspection.score
 	if score == nil {
 		score, _ = notation.Parse(inspection.source)
 	}
-	remedy := &renderRemedyJSON{Summary: limiterRemedySummaryFor(score, ceiling, neededGainDB), File: jsonPath(path), Revision: edits.Revision(inspection.source)}
+	remedy := &renderRemedyJSON{Summary: limiterRemedySummaryForMaxGain(score, ceiling, neededGainDB, maxInputGainDB), File: jsonPath(path), Revision: edits.Revision(inspection.source)}
 	if score != nil && len(masterInsertChain(score)) >= maxRemedyMasterInserts {
 		// A 17th insert fails validation: the summary says what to remove
 		// first, and no score text or intent is offered.
@@ -463,6 +471,10 @@ func limiterRemedy(path string, inspection scoreInspection, ceiling, neededGainD
 // edition-1 score is upgraded to edition 2 by the addeffect intent, which
 // carries the confirmation.
 func limiterRemedySummaryFor(score *notation.Score, ceiling, neededGainDB float64) string {
+	return limiterRemedySummaryForMaxGain(score, ceiling, neededGainDB, maxExportInputGainDB)
+}
+
+func limiterRemedySummaryForMaxGain(score *notation.Score, ceiling, neededGainDB, maxInputGainDB float64) string {
 	if score != nil && len(masterInsertChain(score)) >= maxRemedyMasterInserts {
 		return fmt.Sprintf("the master insert chain is full (%d inserts, the most it takes), so a limiter cannot be added as it is: remove a master insert first (setparam param:master.insert with a shorter chain, or removeeffect), then add a limiter with ceiling = %sdBTP, the export's true-peak ceiling, as the last master insert (docs/audio/mix-chain.md, Export loudness targets)", maxRemedyMasterInserts, formatDBTP(ceiling))
 	}
@@ -470,8 +482,8 @@ func limiterRemedySummaryFor(score *notation.Score, ceiling, neededGainDB float6
 	if score != nil && score.Version == 1 {
 		summary += "; this score uses edition 1, and applying the intent upgrades it to edition 2 (the intent sets confirmupgrade), while the score text keeps edition 1"
 	}
-	if neededGainDB > maxExportInputGainDB {
-		summary += fmt.Sprintf("; the limiter alone will not reach the target: the material needs about %+.1f dB of gain and the export adds at most %+.0f dB ahead of the limiter, so also raise the track or master levels by about %.1f dB, or choose a lower target", neededGainDB, maxExportInputGainDB, neededGainDB-maxExportInputGainDB)
+	if neededGainDB > maxInputGainDB {
+		summary += fmt.Sprintf("; the limiter alone will not reach the target: the material needs about %+.1f dB of gain and the export adds at most +%s dB ahead of the limiter, so also raise the track or master levels by about %.1f dB, or choose a lower target", neededGainDB, strconv.FormatFloat(maxInputGainDB, 'f', -1, 64), neededGainDB-maxInputGainDB)
 	}
 	return summary
 }
