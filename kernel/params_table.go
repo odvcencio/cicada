@@ -207,7 +207,22 @@ const (
 	ParamInstrumentP8        ParamID = 200
 	ParamFxDelayHighpass     ParamID = 201
 	ParamFxTapeHighpass      ParamID = 202
-	ParamCount                       = 203
+	ParamKeysAnalogCutoff    ParamID = 203
+	ParamKeysAnalogResonance ParamID = 204
+	ParamKeysStringsCutoff   ParamID = 205
+	ParamKeysFmOp1Level      ParamID = 206
+	ParamKeysFmOp2Level      ParamID = 207
+	ParamKeysFmOp3Level      ParamID = 208
+	ParamKeysFmOp4Level      ParamID = 209
+	ParamKeysFmOp5Level      ParamID = 210
+	ParamKeysFmOp6Level      ParamID = 211
+	ParamTrackEqFrequency    ParamID = 212
+	ParamTrackEqQ            ParamID = 213
+	ParamTrackEqGain         ParamID = 214
+	ParamTrackDriveGain      ParamID = 215
+	ParamTrackDriveTone      ParamID = 216
+	ParamTrackDriveMix       ParamID = 217
+	ParamCount                       = 218
 )
 
 // IsInteger reports whether a live parameter takes whole numbers only.

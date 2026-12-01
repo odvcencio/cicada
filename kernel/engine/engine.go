@@ -113,6 +113,7 @@ type TrackConfig struct {
 	SendAPre     bool
 	SendBPre     bool
 	BusSFX       bool
+	GroupBus     uint8 `json:",omitempty"`
 }
 
 // SFXSidechain selects the post-fader SFX bus as the music compressor detector.
@@ -199,6 +200,9 @@ type Config struct {
 	// C to H) and the sends to them. It follows LiveParams for the same reason;
 	// a score without extra returns leaves it nil.
 	Routing *RoutingConfig `json:",omitempty"`
+	// GroupBuses holds up to MaxGroupBuses user-declared intermediate mix buses
+	// (native builds only).
+	GroupBuses []GroupBusConfig `json:",omitempty"`
 }
 
 // DefaultParallelWaitFloor is the production parallel lane wait floor.
@@ -218,7 +222,7 @@ type voiceSlot struct {
 	keysControl                    keyboard.Controller
 	keysFamily                     keyboard.Family
 	keysValues                     [keysControlCount]float32
-	keysChanged                    uint32 // controls commanded since load, whatever their value
+	keysChanged                    uint64 // controls commanded since load, whatever their value
 	live                           [liveParamCount]liveParam
 	liveChanged                    uint8 // live slots commanded since load
 	liveMoving                     bool  // some live slot still glides
@@ -250,6 +254,7 @@ type voiceSlot struct {
 	muted, sourceOff               bool
 	soloed                         bool
 	busSFX                         bool
+	groupBus                       uint8
 	acidTarget                     acid.Params
 	drumTargets                    [drum.LaneCount]drum.Params
 }
@@ -304,6 +309,7 @@ type Engine struct {
 	reverbB                      *fx.Reverb
 	compMusic                    *fx.Compressor
 	routing                      *routingState
+	groupBusEngineState
 	compSidechainTrack           int
 	masterGain                   float32
 	masterProcessor              StereoProcessor
@@ -525,9 +531,19 @@ func NewFromConfig(cfg *Config) (*Engine, error) {
 			return nil, err
 		}
 	}
+	if groupBusesEnabled {
+		if err := e.initGroupBuses(cfg); err != nil {
+			return nil, err
+		}
+	}
 	voices, err := e.initTrackVoices(cfg)
 	if err != nil {
 		return nil, err
+	}
+	if trackSidechainEnabled || groupBusesEnabled {
+		if err := e.initSidechain(cfg); err != nil {
+			return nil, err
+		}
 	}
 	// The core kernel decodes images, which never carry live parameters.
 	if modulationEnabled {
@@ -629,7 +645,14 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 	voices := 0
 	maxInsertLatency := 0
 	for i := 0; i < cfg.Tracks; i++ {
-		maxInsertLatency = max(maxInsertLatency, trackInsertLatency(&cfg.Track[i], cfg.SampleRate))
+		n := trackInsertLatency(&cfg.Track[i], cfg.SampleRate)
+		if groupBusesEnabled {
+			n += e.groupBusLatency(cfg.Track[i].GroupBus)
+		}
+		maxInsertLatency = max(maxInsertLatency, n)
+	}
+	if groupBusesEnabled {
+		maxInsertLatency = max(maxInsertLatency, e.maxGroupBusLatency())
 	}
 	for i := 0; i < cfg.Tracks; i++ {
 		e.patterns[i].active = -1
@@ -679,6 +702,7 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 		if spec.BusSFX {
 			e.hasSFX = true
 		}
+		v.groupBus = spec.GroupBus
 		if spec.InsertDrive != nil && len(spec.InsertChain) > 0 {
 			return 0, engineError("legacy drive and insert chain cannot be combined")
 		}
@@ -704,7 +728,11 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 			}
 			v.insert.Reset()
 		}
-		if alignFrames := maxInsertLatency - trackInsertLatency(spec, cfg.SampleRate); alignFrames > 0 {
+		trackLatency := trackInsertLatency(spec, cfg.SampleRate)
+		if groupBusesEnabled {
+			trackLatency += e.groupBusLatency(spec.GroupBus)
+		}
+		if alignFrames := maxInsertLatency - trackLatency; alignFrames > 0 {
 			v.align, err = mix.NewDelay(alignFrames)
 			if err != nil {
 				return 0, err
@@ -1071,6 +1099,15 @@ func (e *Engine) loadArrangement(cfg *Config, bpmMilli int64) error {
 			if chorusEnabled && setting.ID >= kernel.ParamChorusRate && setting.ID <= kernel.ParamChorusMix && (int(setting.Track) >= cfg.Tracks || !ChorusControlFits(&cfg.Track[setting.Track])) {
 				return engineError("chorus scene setting requires exactly one chorus insert")
 			}
+			if serialChainLiveEnabled && setting.ID >= kernel.ParamTrackEqFrequency && setting.ID <= kernel.ParamTrackEqGain && (int(setting.Track) >= cfg.Tracks || !EqControlFits(&cfg.Track[setting.Track])) {
+				return engineError("eq scene setting requires exactly one eq insert")
+			}
+			if serialChainLiveEnabled && setting.ID >= kernel.ParamTrackDriveGain && setting.ID <= kernel.ParamTrackDriveMix && (int(setting.Track) >= cfg.Tracks || !DriveControlFits(&cfg.Track[setting.Track])) {
+				return engineError("drive scene setting requires exactly one drive insert")
+			}
+			if keysEnabled && isKeysControl(setting.ID) && (int(setting.Track) >= cfg.Tracks || !KeysControlFits(&cfg.Track[setting.Track], setting.ID)) {
+				return engineError("keyboard scene setting needs a keyboard track of its family")
+			}
 			if math.IsNaN(float64(setting.Value)) || math.IsInf(float64(setting.Value), 0) && !off || !syncedDelay && !off && (setting.Value < spec.Min || setting.Value > spec.Max) {
 				return engineError("scene parameter value is out of range")
 			}
@@ -1232,6 +1269,9 @@ func (e *Engine) Reset() {
 	}
 	if returnsEnabled {
 		e.resetExtraReturns()
+	}
+	if groupBusesEnabled {
+		e.resetGroupBuses()
 	}
 	if e.compMusic != nil {
 		e.compMusic.Reset()
@@ -1599,6 +1639,9 @@ func (e *Engine) apply(c cmd.Command) {
 		if returnsEnabled {
 			e.resetExtraReturns()
 		}
+		if groupBusesEnabled {
+			e.resetGroupBuses()
+		}
 		if e.compMusic != nil {
 			e.compMusic.Reset()
 		}
@@ -1891,6 +1934,14 @@ func (e *Engine) setParamMode(c cmd.Command, immediate bool) {
 			}
 		case kernel.ParamAmpDrive, kernel.ParamAmpTone, kernel.ParamAmpOutput:
 			if v.chain.setAmpParam(kernel.ParamID(c.Index), value, immediate) != nil {
+				e.fault(FaultParam)
+			}
+		case kernel.ParamTrackEqFrequency, kernel.ParamTrackEqQ, kernel.ParamTrackEqGain:
+			if !serialChainLiveEnabled || v.chain.setEQParam(kernel.ParamID(c.Index), value) != nil {
+				e.fault(FaultParam)
+			}
+		case kernel.ParamTrackDriveGain, kernel.ParamTrackDriveTone, kernel.ParamTrackDriveMix:
+			if !serialChainLiveEnabled || v.chain.setDriveParam(kernel.ParamID(c.Index), value, immediate) != nil {
 				e.fault(FaultParam)
 			}
 		case kernel.ParamMixGain:
@@ -2496,6 +2547,9 @@ func (e *Engine) emit(message cmd.Message) {
 			if returnsEnabled {
 				e.resetExtraReturns()
 			}
+			if groupBusesEnabled {
+				e.resetGroupBuses()
+			}
 			if e.compMusic != nil {
 				e.compMusic.Reset()
 			}
@@ -2532,6 +2586,9 @@ func (e *Engine) fault(code uint16) {
 	}
 	if returnsEnabled {
 		e.resetExtraReturns()
+	}
+	if groupBusesEnabled {
+		e.resetGroupBuses()
 	}
 	if e.compMusic != nil {
 		e.compMusic.Reset()

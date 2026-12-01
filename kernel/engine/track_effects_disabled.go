@@ -4,7 +4,9 @@ package engine
 
 import (
 	"m31labs.dev/cicada/kernel"
+	"m31labs.dev/cicada/kernel/fx"
 	"m31labs.dev/cicada/kernel/fx/chorus"
+	"m31labs.dev/cicada/kernel/fx/pro"
 )
 
 // Portable default kernels refuse track-chain images. Hosts automatically load
@@ -23,7 +25,10 @@ func newTrackEffectChain(rate int, specs []TrackEffectConfig) (*trackEffectChain
 	return nil, nil
 }
 func (c *trackEffectChain) Process(l, r float32) (float32, float32) { return l, r }
-func (c *trackEffectChain) Reset()                                  {}
+func (c *trackEffectChain) ProcessWithSidechain(l, r float32, _ func(int) (float32, float32)) (float32, float32) {
+	return l, r
+}
+func (c *trackEffectChain) Reset() {}
 
 func (c *trackEffectChain) monitorAmpTargets() (AmpTargets, bool) { return AmpTargets{}, false }
 func (c *trackEffectChain) hasAmp() bool                          { return false }
@@ -40,4 +45,18 @@ func (c *trackEffectChain) setChorusParam(kernel.ParamID, float32, bool) error {
 }
 func (c *trackEffectChain) setChorusControls(chorus.Params, bool) error {
 	return engineError("chorus requires the modular kernel")
+}
+func (c *trackEffectChain) hasEQ() bool                 { return false }
+func (c *trackEffectChain) eqBand() (pro.Band, bool)    { return pro.Band{}, false }
+func (c *trackEffectChain) setEQBand(pro.Band) error    { return engineError("serial chain EQ is unavailable") }
+func (c *trackEffectChain) setEQParam(kernel.ParamID, float32) error {
+	return engineError("serial chain EQ is unavailable")
+}
+func (c *trackEffectChain) hasDrive() bool                  { return false }
+func (c *trackEffectChain) driveParams() (fx.DriveParams, bool) { return fx.DriveParams{}, false }
+func (c *trackEffectChain) setDriveParams(fx.DriveParams, bool) error {
+	return engineError("serial chain drive is unavailable")
+}
+func (c *trackEffectChain) setDriveParam(kernel.ParamID, float32, bool) error {
+	return engineError("serial chain drive is unavailable")
 }

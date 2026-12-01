@@ -190,6 +190,9 @@ func Encode(cfg engine.Config) ([]byte, error) {
 		}
 		return nil, imageError("portable images hold one reverb return until image version 19; this score routes more (" + names + "). Native playback and render play every reverb return")
 	}
+	if len(cfg.GroupBuses) > 0 {
+		return nil, imageError("portable images do not support custom group buses; play and render the score natively")
+	}
 	if len(cfg.LiveParams) != 0 {
 		return nil, imageError("portable images cannot move an authored instrument parameter while it plays")
 	}
@@ -216,9 +219,32 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	if err := validateChorusAutomation(&cfg); err != nil {
 		return nil, err
 	}
+	for _, control := range cfg.Automation {
+		if id := kernel.ParamID(control.Index); id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackDriveMix {
+			return nil, imageError("portable images do not support live track EQ or drive controls; play and render the score natively")
+		}
+	}
+	for _, mapping := range cfg.MacroMappings {
+		if id := kernel.ParamID(mapping.Param); id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackDriveMix {
+			return nil, imageError("portable images do not support live track EQ or drive controls; play and render the score natively")
+		}
+	}
+	for _, route := range cfg.Routes {
+		if id := kernel.ParamID(route.Param); id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackDriveMix {
+			return nil, imageError("portable images do not support live track EQ or drive controls; play and render the score natively")
+		}
+	}
 	version := uint16(masterSoloImageVersion)
 	for track := 0; track < cfg.Tracks; track++ {
 		spec := cfg.Track[track]
+		if spec.GroupBus > 0 {
+			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
+		}
+		for _, stage := range spec.InsertChain {
+			if stage.SidechainTrack > 0 {
+				return nil, imageError("portable images do not support track external sidechain; play and render the score natively")
+			}
+		}
 		if spec.Kind == engine.VoiceGraph || spec.Kind == engine.VoiceGraphPoly {
 			if err := graph.ValidateModulatorIndices(&spec.Graph, len(cfg.Modulators)); err != nil {
 				return nil, err
@@ -378,6 +404,14 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	}
 	for track := 0; track < cfg.Tracks; track++ {
 		spec := cfg.Track[track]
+		if spec.GroupBus > 0 {
+			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
+		}
+		for _, stage := range spec.InsertChain {
+			if stage.SidechainTrack > 0 {
+				return nil, imageError("portable images do not support track external sidechain; play and render the score natively")
+			}
+		}
 		if spec.Kind == engine.VoicePrepared {
 			capabilities |= PackCapability
 		}
@@ -508,6 +542,14 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	w.u16(busFlags)
 	for track := 0; track < cfg.Tracks; track++ {
 		spec := cfg.Track[track]
+		if spec.GroupBus > 0 {
+			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
+		}
+		for _, stage := range spec.InsertChain {
+			if stage.SidechainTrack > 0 {
+				return nil, imageError("portable images do not support track external sidechain; play and render the score natively")
+			}
+		}
 		w.byte(byte(spec.Kind))
 		if version >= UnifiedImageVersion {
 			w.byte(spec.Polyphony)
@@ -1809,6 +1851,9 @@ func validateSceneSetting(cfg *engine.Config, setting engine.SceneSetting) error
 		}
 		if engine.IsKeysControl(setting.ID) && !engine.KeysControlFits(&cfg.Track[setting.Track], setting.ID) {
 			return imageError("keyboard setting requires a keyboard track of its family")
+		}
+		if setting.ID >= kernel.ParamTrackEqFrequency && setting.ID <= kernel.ParamTrackDriveMix {
+			return imageError("portable images do not support live track EQ or drive controls; play and render the score natively")
 		}
 	} else if setting.Track != 0xff {
 		return imageError("global scene parameter needs the global owner")

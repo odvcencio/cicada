@@ -712,6 +712,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 			add("CICADA-DUPLICATE", message, "error", effect.Position)
 		}
 	}
+	groupBusCount := 0
 	for _, bus := range s.Buses {
 		checkID(bus.Name, bus.Position)
 		if previous, exists := namespace[bus.Name]; exists && previous != "built-in bus" {
@@ -719,7 +720,11 @@ func Validate(s *Score) (ds []Diagnostic) {
 		}
 		namespace[bus.Name] = "bus"
 		if bus.Name != "music" && bus.Name != "sfx" {
-			add("CICADA-UNSUPPORTED", "user-declared bus "+bus.Name+" is not implemented", "error", bus.Position)
+			groupBusCount++
+			if groupBusCount > 8 {
+				add("CICADA-LIMIT", "a score has at most 8 group buses", "error", bus.Position)
+			}
+			validateGroupBus(bus, declaredEffects, namespace, add)
 			continue
 		}
 		seen := map[string]bool{}
@@ -1057,11 +1062,11 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 			}
 			validateSendLevel(param.Value, param.ValuePosition, add)
 		case "out":
-			if param.Value != "music" && param.Value != "sfx" {
+			if param.Value != "music" && param.Value != "sfx" && namespace[param.Value] != "bus" {
 				add("CICADA-UNSUPPORTED", "output bus "+param.Value+" is not implemented", "error", param.ValuePosition)
 			}
 		case "bus":
-			if param.Value != "music" && param.Value != "sfx" {
+			if param.Value != "music" && param.Value != "sfx" && namespace[param.Value] != "bus" {
 				add("CICADA-UNSUPPORTED", "output bus "+param.Value+" is not implemented", "error", param.ValuePosition)
 			}
 		case "send_a", "send_b":
@@ -1098,6 +1103,119 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 		}
 		if !hasSend {
 			add("CICADA-PARAM", "send_pre requires a nonzero send", "error", track.Position)
+		}
+	}
+}
+
+func validateGroupBus(bus Bus, effects map[string]Effect, namespace map[string]string, add func(string, string, string, Position)) {
+	seen := map[string]bool{}
+	legacyPre := false
+	for _, param := range bus.Params {
+		key := param.Name
+		if param.Name == "send" {
+			key += "." + param.Target
+		}
+		if seen[key] {
+			add("CICADA-DUPLICATE", "duplicate "+bus.Name+" bus setting "+key, "error", param.Position)
+		}
+		seen[key] = true
+		switch param.Name {
+		case "insert":
+			if param.Value == "none" {
+				continue
+			}
+			chain := strings.Fields(param.Value)
+			var names []string
+			for _, part := range chain {
+				if part != "->" {
+					names = append(names, part)
+				}
+			}
+			if len(names) < 1 || len(names) > 8 {
+				add("CICADA-LIMIT", bus.Name+" bus insert chain requires one to eight stages", "error", param.ValuePosition)
+				continue
+			}
+			seenInserts := map[string]bool{}
+			for _, name := range names {
+				if seenInserts[name] {
+					add("CICADA-DUPLICATE", bus.Name+" bus repeats effect "+name, "error", param.ValuePosition)
+				}
+				seenInserts[name] = true
+				effect, ok := effects[name]
+				if !ok {
+					add("CICADA-REFERENCE", bus.Name+" bus insert references undeclared effect "+name, "error", param.ValuePosition)
+				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" {
+					add("CICADA-UNSUPPORTED", effect.Kind+" as a bus insert is not implemented", "error", param.ValuePosition)
+				}
+			}
+		case "level":
+			if param.Value == "off" {
+				continue
+			}
+			value, unit, err := notationBaseValue(param.Value)
+			if err != nil || !finiteMixerNumber(value) || unit != "db" || value < -60 || value > 6 {
+				add("CICADA-PARAM", bus.Name+" bus level must be -60 to +6 dB or off", "error", param.ValuePosition)
+			}
+		case "pan":
+			value, unit, err := notationBaseValue(param.Value)
+			if err != nil || !finiteMixerNumber(value) || unit != "unit" || value < -1 || value > 1 {
+				add("CICADA-PARAM", bus.Name+" bus pan must be -1 to 1", "error", param.ValuePosition)
+			}
+		case "out":
+			if param.Value != "music" && param.Value != "master" {
+				add("CICADA-UNSUPPORTED", bus.Name+" bus out "+param.Value+" is not implemented", "error", param.ValuePosition)
+			}
+		case "send":
+			effect, ok := effects[param.Target]
+			if !ok {
+				if param.Target == "music" || param.Target == "sfx" || namespace[param.Target] == "bus" {
+					add("CICADA-UNSUPPORTED", "send to bus "+param.Target+" is not implemented", "error", param.Position)
+				} else {
+					add("CICADA-REFERENCE", "send references unknown effect or bus "+param.Target, "error", param.Position)
+				}
+				continue
+			}
+			if effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" {
+				add("CICADA-UNSUPPORTED", "send to "+effect.Kind+" effect "+param.Target+" is not implemented", "error", param.Position)
+			}
+			validateSendLevel(param.Value, param.ValuePosition, add)
+		case "send_a", "send_b":
+			value, err := strconv.ParseFloat(param.Value, 64)
+			if err != nil || !finiteMixerNumber(value) || value < 0 || value > 1 {
+				add("CICADA-PARAM", param.Name+" must be a unitless value from 0 to 1", "error", param.ValuePosition)
+			}
+			kind := "delay"
+			if param.Name == "send_b" {
+				kind = "reverb"
+			}
+			found := false
+			for _, effect := range effects {
+				found = found || effect.Kind == kind || kind == "delay" && effect.Kind == "tape"
+			}
+			if value > 0 && !found {
+				add("CICADA-REFERENCE", param.Name+" requires a declared "+kind+" effect", "error", param.ValuePosition)
+			}
+		case "send_pre":
+			if _, ok := mixerSwitch(param.Value); !ok {
+				add("CICADA-PARAM", "send_pre must be true or false", "error", param.ValuePosition)
+			}
+			legacyPre = param.Value == "true" || param.Value == "on"
+		case "mute", "solo":
+			add("CICADA-UNSUPPORTED", bus.Name+" bus "+param.Name+" is not implemented", "error", param.Position)
+		default:
+			add("CICADA-PARAM", "unknown bus mixer setting "+param.Name, "error", param.Position)
+		}
+	}
+	if legacyPre {
+		hasSend := false
+		for _, param := range bus.Params {
+			if param.Name == "send_a" || param.Name == "send_b" {
+				value, _ := strconv.ParseFloat(param.Value, 64)
+				hasSend = hasSend || value > 0
+			}
+		}
+		if !hasSend {
+			add("CICADA-PARAM", "send_pre requires a nonzero send", "error", bus.Position)
 		}
 	}
 }

@@ -230,7 +230,8 @@ func TestEffectRefusalsCarryReasonAndRange(t *testing.T) {
 		reason, field, words string
 	}{
 		{"master comp sidechain", effectScore, &AddEffect{Name: "glue", EffectKind: "comp", InsertOn: "master", Settings: map[string]json.RawMessage{"sidechain": json.RawMessage(`"bass"`)}}, "sidechain_unavailable", "settings.sidechain", "a compressor inserted on master uses its own input"},
-		{"track comp sidechain", effectScore, &AddEffect{Name: "glue", EffectKind: "comp", InsertOn: "keys", Settings: map[string]json.RawMessage{"sidechain": json.RawMessage(`"nosuch"`)}}, "sidechain_unavailable", "settings.sidechain", "on a track uses its own input"},
+		{"track comp unknown sidechain", effectScore, &AddEffect{Name: "glue", EffectKind: "comp", InsertOn: "keys", Settings: map[string]json.RawMessage{"sidechain": json.RawMessage(`"nosuch"`)}}, "unknown_sidechain_track", "settings.sidechain", `sidechain "nosuch" is not a track of the score`},
+		{"track comp self sidechain", effectScore, &AddEffect{Name: "glue", EffectKind: "comp", InsertOn: "keys", Settings: map[string]json.RawMessage{"sidechain": json.RawMessage(`"keys"`)}}, "sidechain_unavailable", "settings.sidechain", "cannot sidechain off its own track"},
 		{"music comp unknown sidechain", effectScore, &AddEffect{Name: "glue", EffectKind: "comp", InsertOn: "music", Settings: map[string]json.RawMessage{"sidechain": json.RawMessage(`"nosuch"`)}}, "unknown_sidechain_track", "settings.sidechain", `sidechain "nosuch" is not a track of the score, music or sfx`},
 		{"setparam master sidechain", withMaster, &SetParam{Entity: "param:glue.sidechain", Value: json.RawMessage(`"bass"`)}, "sidechain_unavailable", "value", "on master uses its own input"},
 		{"ceiling above range", effectScore, &AddEffect{Name: "ceiling", EffectKind: "limiter", InsertOn: "master", Settings: map[string]json.RawMessage{"ceiling": json.RawMessage(`"3dBTP"`)}}, "value_out_of_range", "settings.ceiling", "ceiling 3dBTP is above the maximum"},
@@ -262,7 +263,11 @@ func TestEffectRefusalsCarryReasonAndRange(t *testing.T) {
 	var chained *ReasonError
 	var at *IntentError
 	if !errors.As(err, &chained) || chained.Reason != "sidechain_unavailable" || !errors.As(err, &at) || at.Index != 1 || at.Field != "value" {
-		t.Fatalf("a track chain took a sidechained comp: %v", err)
+		t.Fatalf("a track chain took a self-sidechained comp: %v", err)
+	}
+	externalTrack, err := applyEffectIntent(t, effectScore, &AddEffect{Name: "glue", EffectKind: "comp", InsertOn: "keys", Settings: map[string]json.RawMessage{"sidechain": json.RawMessage(`"bass"`)}})
+	if err != nil || !strings.Contains(externalTrack, "sidechain = bass") {
+		t.Fatalf("track comp should accept another track sidechain: %v\n%s", err, externalTrack)
 	}
 	got, err := applyEffectIntent(t, effectScore+"fx glue comp {}\nbus music { insert = glue }\n", &SetParam{Entity: "param:glue.sidechain", Value: json.RawMessage(`"bass"`)})
 	if err != nil || !strings.Contains(got, "sidechain = bass") {

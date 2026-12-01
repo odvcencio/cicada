@@ -476,11 +476,30 @@ func FromScore(score *notation.Score) (result *Project, diagnostics []notation.D
 			return nil, append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Message: err.Error(), Severity: "error", Position: source.Position})
 		}
 		mixer.wireV2 = true
-		mixer.Bus, mixer.Out = source.Name, nil
+		mixer.Bus = source.Name
 		if source.Name == "music" {
+			mixer.Out = nil
 			mixer.GainDB = -3
-		} else {
+		} else if source.Name == "sfx" {
+			mixer.Out = nil
 			mixer.GainDB = 0
+		} else {
+			resolveNamedMixer(&mixer, settings, slotKinds(score, effectKinds))
+			hasLevel := false
+			for _, param := range source.Params {
+				if param.Name == "level" {
+					hasLevel = true
+					if param.Value != "off" {
+						value, unit, parseErr := parseBaseValue(param.Value)
+						if parseErr == nil && unit == "db" {
+							mixer.Level = &Value{Unit: "db", Number: &value}
+						}
+					}
+				}
+			}
+			if !hasLevel {
+				mixer.GainDB = 0
+			}
 		}
 		p.Buses = append(p.Buses, Bus{ID: source.Name, Mixer: mixer})
 	}

@@ -85,10 +85,15 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 			if MasterHasInsert(p, owner) {
 				return fail("CICADA-UNSUPPORTED", "master effect controls are fixed until the score is recompiled")
 			}
+			kind := semanticEffectKind(effect)
+			if groupBusHasInsert(p, owner) {
+				return fail("CICADA-UNSUPPORTED", "group bus effect controls are fixed until the score is recompiled")
+			}
 			if trackHasInsert(p, owner) {
-				// Legacy single drive remains addressable. Serial chain controls
-				// rebuild the score so different tracks never share mutable state.
-				legacy := semanticEffectKind(effect) == "drive"
+				// Legacy single drive and uniquely-inserted track EQ/drive controls
+				// resolve live; other serial chain controls stay fixed until recompiled.
+				setting := strings.Join(parts[1:], ".")
+				legacy := kind == "drive"
 				for _, track := range p.Tracks {
 					names := mixerInsertIDs(track.Mixer)
 					for _, name := range names {
@@ -97,7 +102,9 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 						}
 					}
 				}
-				if !legacy {
+				_, _, uniqueTrack := uniqueSerialTrackInsert(p, owner, kind)
+				_, serialSupported := serialInsertPathForEffect(kind, setting)
+				if !legacy && !(uniqueTrack && serialSupported) {
 					return fail("CICADA-UNSUPPORTED", "track insert controls are saved and recompiled; live automation is unavailable")
 				}
 			}
@@ -175,6 +182,16 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 				return fail("CICADA-UNSUPPORTED", err.Error())
 			}
 		}
+		if strings.HasPrefix(descriptor.ID, "track.eq.") {
+			if _, err := trackEQParams(p, p.Tracks[trackIndex]); err != nil {
+				return fail("CICADA-UNSUPPORTED", err.Error())
+			}
+		}
+		if strings.HasPrefix(descriptor.ID, "track.drive.") {
+			if _, err := trackDriveParams(p, p.Tracks[trackIndex]); err != nil {
+				return fail("CICADA-UNSUPPORTED", err.Error())
+			}
+		}
 		if strings.HasPrefix(descriptor.ID, "drum.") {
 			laneControl := strings.SplitN(descriptor.Source, "_", 2)
 			if len(laneControl) == 2 && (laneControl[1] == "level" || laneControl[1] == "pan") {
@@ -199,10 +216,23 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 		}
 	} else if effectOK {
 		setting := strings.Join(parts[1:], ".")
-		for _, candidate := range paramdefs.Registry {
-			if candidate.Scope == "global" && strings.TrimPrefix(candidate.Path, effectKind+".") == setting && strings.HasPrefix(candidate.ID, "fx."+effectKind+".") {
-				descriptor, found = candidate, true
-				break
+		if tIdx, chainLen, ok := uniqueSerialTrackInsert(p, owner, effectKind); ok && (effectKind != "drive" || chainLen > 1) {
+			if trackPath, ok := serialInsertPathForEffect(effectKind, setting); ok {
+				for _, candidate := range paramdefs.Registry {
+					if candidate.Scope == "track" && candidate.Path == trackPath {
+						descriptor, found = candidate, true
+						trackOK, trackIndex, owner = true, tIdx, p.Tracks[tIdx].ID
+						break
+					}
+				}
+			}
+		}
+		if !found {
+			for _, candidate := range paramdefs.Registry {
+				if candidate.Scope == "global" && strings.TrimPrefix(candidate.Path, effectKind+".") == setting && strings.HasPrefix(candidate.ID, "fx."+effectKind+".") {
+					descriptor, found = candidate, true
+					break
+				}
 			}
 		}
 		if !found {
@@ -244,6 +274,52 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 		result.OwnerKind = "effect"
 	}
 	return result, nil
+}
+
+func uniqueSerialTrackInsert(p *Project, effectID, kind string) (trackIdx, chainLen int, ok bool) {
+	if MasterHasInsert(p, effectID) || groupBusHasInsert(p, effectID) || musicHasInsert(p, effectID) {
+		return 0, 0, false
+	}
+	foundIdx := -1
+	foundLen := 0
+	for ti, track := range p.Tracks {
+		inserts := mixerInsertIDs(track.Mixer)
+		hasEffect := false
+		kindCount := 0
+		for _, name := range inserts {
+			if name == effectID {
+				hasEffect = true
+			}
+			for _, e := range p.Effects {
+				if e.ID == name && semanticEffectKind(e) == kind {
+					kindCount++
+				}
+			}
+		}
+		if hasEffect {
+			if foundIdx >= 0 || kindCount != 1 {
+				return 0, 0, false
+			}
+			foundIdx, foundLen = ti, len(inserts)
+		}
+	}
+	return foundIdx, foundLen, foundIdx >= 0
+}
+
+func serialInsertPathForEffect(kind, setting string) (string, bool) {
+	switch kind {
+	case "eq":
+		switch setting {
+		case "frequency", "q", "gain":
+			return "eq_" + setting, true
+		}
+	case "drive":
+		switch setting {
+		case "gain", "tone", "mix":
+			return "drive_" + setting, true
+		}
+	}
+	return "", false
 }
 
 // projectEffectKind reports the kind of a declared effect of the project.

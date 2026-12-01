@@ -89,7 +89,7 @@ type Instrument struct {
 	voiceLimit                 int
 	clock                      uint64
 	sustain                    bool
-	gainT, glideAlpha          float32
+	gainT, lowpassT, glideAlpha float32
 	gliding                    bool
 	// tables holds one band-limited saw oscillator per voice per register
 	// (8', 16', 4'). It stays nil at sample rates with no table bank, where
@@ -137,6 +137,7 @@ func New(rate int, params Params) (*Instrument, error) {
 	norm := 1 / (params.Octave16 + params.Octave8 + params.Octave4)
 	i.octave16, i.octave8, i.octave4 = float32(params.Octave16*norm), float32(params.Octave8*norm), float32(params.Octave4*norm)
 	i.lowpass = float32(1 - detmath.Exp(-2*math.Pi*params.Cutoff/sr))
+	i.lowpassT = i.lowpass
 	i.highpass = float32(detmath.Exp(-2 * math.Pi * 65 / sr))
 	i.gain, i.ensemble = float32(.42*detmath.Pow(10, params.LevelDB/20)), float32(params.Ensemble)
 	i.gainT = i.gain
@@ -294,7 +295,8 @@ func (i *Instrument) bandLimitedSaw(o *acid.TableOscillator, phase, delta float3
 
 func (i *Instrument) NextStereo() (float32, float32) {
 	if i.gliding {
-		i.gliding = !keyboard.Approach(&i.gain, i.gainT, i.glideAlpha)
+		done := keyboard.Approach(&i.gain, i.gainT, i.glideAlpha)
+		i.gliding = !(keyboard.Approach(&i.lowpass, i.lowpassT, i.glideAlpha) && done)
 	}
 	var mono float32
 	for n := range i.voices {
@@ -384,25 +386,36 @@ func (i *Instrument) flushSubnormals() {
 	i.lp = subnormal.Flush(i.lp)
 }
 
-// controlOutput is the keyboard control slot for the output level in dB.
-const controlOutput = 10
+// Slots in the keyboard control table.
+const (
+	controlCutoff = 6
+	controlOutput = 10
+)
 
-// SetControl changes the output level (dB). A glide of 1 applies the value at
-// once. It allocates nothing.
+// SetControl changes cutoff (Hz) or the output level (dB). A glide of 1 applies
+// the value at once. It allocates nothing.
 func (i *Instrument) SetControl(index int, value, glide float32) error {
 	if !keyboard.ValidGlide(glide) {
 		return Error("glide must be in (0,1]")
 	}
-	if index != controlOutput {
+	switch index {
+	case controlCutoff:
+		if !keyboard.InRange(value, 200, 16000) {
+			return Error("string machine cutoff must be 200..16000 Hz")
+		}
+		i.lowpassT = float32(1 - detmath.Exp(-2*math.Pi*float64(value)/i.rate))
+	case controlOutput:
+		if !keyboard.InRange(value, -60, 6) {
+			return Error("string machine output must be -60..6 dB")
+		}
+		i.gainT = float32(.42 * detmath.Pow(10, float64(value)/20))
+	default:
 		return Error("string machine has no such control")
 	}
-	if !keyboard.InRange(value, -60, 6) {
-		return Error("string machine output must be -60..6 dB")
-	}
-	i.gainT = float32(.42 * detmath.Pow(10, float64(value)/20))
 	i.glideAlpha, i.gliding = glide, true
 	if glide == 1 {
-		i.gliding = !keyboard.Approach(&i.gain, i.gainT, 1)
+		done := keyboard.Approach(&i.gain, i.gainT, 1)
+		i.gliding = !(keyboard.Approach(&i.lowpass, i.lowpassT, 1) && done)
 	}
 	return nil
 }

@@ -12,14 +12,16 @@ import (
 )
 
 type trackEffectStage struct {
-	drive     *fx.Drive
-	eq        *pro.EQ
-	comp      *fx.Compressor
-	deesser   *fx.Deesser
-	amp       *ampcab.Processor
-	chorus    *chorus.Processor
-	transient *pro.Transient
-	width     *pro.Width
+	drive          *fx.Drive
+	eq             *pro.EQ
+	eqBand         pro.Band
+	comp           *fx.Compressor
+	sidechainTrack int
+	deesser        *fx.Deesser
+	amp            *ampcab.Processor
+	chorus         *chorus.Processor
+	transient      *pro.Transient
+	width          *pro.Width
 }
 
 const ampControlsEnabled = true
@@ -53,10 +55,14 @@ func newTrackEffectChain(rate int, specs []TrackEffectConfig) (*trackEffectChain
 			c.latency += fx.DriveLatencyFrames
 		case TrackEffectEQ:
 			s.eq, err = pro.NewEQ(rate, [4]pro.Band{*p.EQ})
+			if err == nil {
+				s.eqBand = *p.EQ
+			}
 		case TrackEffectComp:
 			s.comp, err = fx.NewCompressor(rate)
 			if err == nil {
 				err = s.comp.SetParams(*p.Comp)
+				s.sidechainTrack = p.SidechainTrack
 			}
 		case TrackEffectDeesser:
 			s.deesser, err = fx.NewDeesser(rate, *p.Deesser)
@@ -83,6 +89,14 @@ func newTrackEffectChain(rate int, specs []TrackEffectConfig) (*trackEffectChain
 	return c, nil
 }
 func (c *trackEffectChain) Process(l, r float32) (float32, float32) {
+	return c.processChain(l, r, nil)
+}
+
+func (c *trackEffectChain) ProcessWithSidechain(l, r float32, tap func(track int) (float32, float32)) (float32, float32) {
+	return c.processChain(l, r, tap)
+}
+
+func (c *trackEffectChain) processChain(l, r float32, tap func(track int) (float32, float32)) (float32, float32) {
 	if c.fault {
 		return 0, 0
 	}
@@ -95,7 +109,12 @@ func (c *trackEffectChain) Process(l, r float32) (float32, float32) {
 		case s.eq != nil:
 			l, r = s.eq.Process(l, r)
 		case s.comp != nil:
-			l, r = s.comp.Process(l, r)
+			if trackSidechainEnabled && s.sidechainTrack > 0 && tap != nil {
+				scL, scR := tap(s.sidechainTrack - 1)
+				l, r = s.comp.ProcessSidechain(l, r, scL, scR)
+			} else {
+				l, r = s.comp.Process(l, r)
+			}
 			c.fault = s.comp.Fault()
 		case s.deesser != nil:
 			l, r = s.deesser.Process(l, r)
@@ -264,4 +283,116 @@ func (c *trackEffectChain) setAmpParam(id kernel.ParamID, value float32, immedia
 	}
 	v[i] = float64(value)
 	return c.setAmpControls(v, immediate)
+}
+
+func (c *trackEffectChain) eqStage() *trackEffectStage {
+	if c == nil {
+		return nil
+	}
+	var found *trackEffectStage
+	for i := 0; i < c.count; i++ {
+		if c.stages[i].eq != nil {
+			if found != nil {
+				return nil
+			}
+			found = &c.stages[i]
+		}
+	}
+	return found
+}
+
+func (c *trackEffectChain) hasEQ() bool { return c.eqStage() != nil }
+
+func (c *trackEffectChain) eqBand() (pro.Band, bool) {
+	s := c.eqStage()
+	if s == nil {
+		return pro.Band{}, false
+	}
+	return s.eqBand, true
+}
+
+func (c *trackEffectChain) setEQBand(band pro.Band) error {
+	s := c.eqStage()
+	if s == nil {
+		return engineError("eq controls require exactly one eq insert")
+	}
+	if err := s.eq.SetBand(0, band); err != nil {
+		return err
+	}
+	s.eqBand = band
+	return nil
+}
+
+func (c *trackEffectChain) setEQParam(id kernel.ParamID, value float32) error {
+	s := c.eqStage()
+	if s == nil {
+		return engineError("eq controls require exactly one eq insert")
+	}
+	band := s.eqBand
+	switch id {
+	case kernel.ParamTrackEqFrequency:
+		band.FrequencyHz = float64(value)
+	case kernel.ParamTrackEqQ:
+		band.Q = float64(value)
+	case kernel.ParamTrackEqGain:
+		band.GainDB = float64(value)
+	default:
+		return engineError("unknown eq control")
+	}
+	return c.setEQBand(band)
+}
+
+func (c *trackEffectChain) driveStage() *fx.Drive {
+	if c == nil {
+		return nil
+	}
+	var found *fx.Drive
+	for i := 0; i < c.count; i++ {
+		if c.stages[i].drive != nil {
+			if found != nil {
+				return nil
+			}
+			found = c.stages[i].drive
+		}
+	}
+	return found
+}
+
+func (c *trackEffectChain) hasDrive() bool { return c.driveStage() != nil }
+
+func (c *trackEffectChain) driveParams() (fx.DriveParams, bool) {
+	d := c.driveStage()
+	if d == nil {
+		return fx.DriveParams{}, false
+	}
+	return d.Params(), true
+}
+
+func (c *trackEffectChain) setDriveParams(p fx.DriveParams, immediate bool) error {
+	d := c.driveStage()
+	if d == nil {
+		return engineError("drive controls require exactly one drive insert")
+	}
+	if immediate {
+		return d.SetParamsImmediate(p)
+	}
+	return d.SetParams(p)
+}
+
+func (c *trackEffectChain) setDriveParam(id kernel.ParamID, value float32, immediate bool) error {
+	p, ok := c.driveParams()
+	if !ok {
+		return engineError("drive controls require exactly one drive insert")
+	}
+	switch id {
+	case kernel.ParamTrackDriveGain:
+		p.GainDB = float64(value)
+	case kernel.ParamTrackDriveTone:
+		p.ToneHz = float64(value)
+	case kernel.ParamTrackDriveMix:
+		p.Mix = float64(value)
+	default:
+		return engineError("unknown drive control")
+	}
+	return c.setDriveParams(p, immediate)
 }

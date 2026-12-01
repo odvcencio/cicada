@@ -1,0 +1,37 @@
+//go:build tinygo
+
+package engine
+
+import "m31labs.dev/cicada/kernel/mix"
+
+const (
+	groupBusesEnabled      = false
+	trackSidechainEnabled  = false
+	serialChainLiveEnabled = false
+)
+
+type groupBusTapFrame struct{}
+
+func (t *TapFrame) setGroupBusTap(index int, left, right float32) {}
+
+type groupBusEngineState struct{}
+
+func (e *Engine) initGroupBuses(cfg *Config) error { return nil }
+func (e *Engine) initSidechain(cfg *Config) error  { return nil }
+func (e *Engine) groupBusLatency(groupBus uint8) int {
+	return 0
+}
+func (e *Engine) maxGroupBusLatency() int                            { return 0 }
+func (e *Engine) resetGroupBuses()                                   {}
+func (e *Engine) addGroupBusFrame(groupBus uint8, left, right float32) {}
+func (e *Engine) trackSidechainActive() bool                            { return false }
+func (e *Engine) groupBusesActive() bool                                { return false }
+func (e *Engine) cachedTrackFrame(int) (float32, float32, bool)         { return 0, 0, false }
+func (e *Engine) setSidechainTap(track int, left, right float32)        {}
+func (e *Engine) sidechainTapAt(track int) (float32, float32)           { return 0, 0 }
+func (e *Engine) renderTrackSidechainPass(frame int, outL, outR []float32) bool {
+	return true
+}
+func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, sendBL, sendBR *float32) (float32, float32, uint16) {
+	return 0, 0, 0
+}

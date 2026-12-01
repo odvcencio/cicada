@@ -173,7 +173,7 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 				routing.Returns = append(routing.Returns, engine.ReturnConfig{Name: effect.ID, Slot: slot, Reverb: &params})
 				returnSlots[effect.ID] = slot
 			}
-		} else if kind == "comp" && (!trackHasInsert(p, effect.ID) || musicHasInsert(p, effect.ID)) {
+		} else if kind == "comp" && (!trackHasInsert(p, effect.ID) && !groupBusHasInsert(p, effect.ID) || musicHasInsert(p, effect.ID)) {
 			params, sidechain, err := CompSpecFromValues(effect.Params)
 			if err != nil {
 				return cfg, err
@@ -190,12 +190,69 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 	cfg.DelayA = delayParams
 	cfg.TapeA = tapeParams
 	cfg.ReverbB = reverbParams
+	trackIndex := make(map[string]int, len(p.Tracks))
+	for ti, track := range p.Tracks {
+		trackIndex[track.ID] = ti
+	}
+	groupBusIndex := make(map[string]uint8, len(p.Buses))
 	for _, bus := range p.Buses {
 		switch bus.ID {
 		case "music":
 			cfg.MusicBusMute, cfg.MusicBusSolo = bus.Mixer.Mute, bus.Mixer.Solo
 		case "sfx":
 			cfg.SFXBusMute, cfg.SFXBusSolo = bus.Mixer.Mute, bus.Mixer.Solo
+		default:
+			gb := engine.GroupBusConfig{
+				Name:      bus.ID,
+				GainDB:    bus.Mixer.GainDB,
+				GainSet:   true,
+				Off:       bus.Mixer.Mute,
+				Pan:       bus.Mixer.Pan,
+				OutMaster: bus.Mixer.Out != nil && *bus.Mixer.Out == "master",
+				SendA:     bus.Mixer.SendA,
+				SendB:     bus.Mixer.SendB,
+				SendAPre:  bus.Mixer.SendPre,
+				SendBPre:  bus.Mixer.SendPre,
+			}
+			for _, send := range bus.Mixer.Sends {
+				effect, ok := effectsByID[send.To]
+				if !ok || send.Level.Number == nil {
+					continue
+				}
+				gain := *send.Level.Number
+				if send.Level.Unit == "db" {
+					gain = paramdefs.SendGainFromDB(gain)
+				}
+				switch semanticEffectKind(effect) {
+				case "delay", "tape":
+					gb.SendA = gain
+					gb.SendAPre = send.Tap == "pre"
+				case "reverb":
+					if slot := returnSlots[send.To]; slot >= 2 {
+						gb.ExtraSends = append(gb.ExtraSends, engine.SendConfig{Slot: slot, Gain: gain, Pre: send.Tap == "pre"})
+						continue
+					}
+					gb.SendB = gain
+					gb.SendBPre = send.Tap == "pre"
+				}
+			}
+			for _, name := range mixerInsertIDs(bus.Mixer) {
+				effect := effectsByID[name]
+				stage, sc, err := compileTrackEffectWithSidechain(effect, sampleRate)
+				if err != nil {
+					return cfg, fmt.Errorf("bus %s effect %s: %w", bus.ID, name, err)
+				}
+				if sc != "" {
+					scIdx, ok := trackIndex[sc]
+					if !ok {
+						return cfg, fmt.Errorf("bus %s effect %s: unknown sidechain track %s", bus.ID, name, sc)
+					}
+					stage.SidechainTrack = scIdx + 1
+				}
+				gb.InsertChain = append(gb.InsertChain, stage)
+			}
+			cfg.GroupBuses = append(cfg.GroupBuses, gb)
+			groupBusIndex[bus.ID] = uint8(len(cfg.GroupBuses))
 		}
 	}
 	if p.Master != nil {
@@ -215,12 +272,10 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 			}
 		}
 	}
-	trackIndex := make(map[string]int, len(p.Tracks))
 	// paramNodes holds, per authored-instrument track, the graph node of each
 	// declared parameter in declaration order.
 	paramNodes := make([][]int, len(p.Tracks))
 	for ti, track := range p.Tracks {
-		trackIndex[track.ID] = ti
 		config := &cfg.Track[ti]
 		config.GainDB, config.GainSet, config.Pan = track.Mixer.GainDB, true, track.Mixer.Pan
 		config.Mute, config.Solo = track.Mixer.Mute, track.Mixer.Solo
@@ -251,15 +306,23 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 			}
 		}
 		config.BusSFX = track.Mixer.Bus == "sfx"
+		config.GroupBus = groupBusIndex[track.Mixer.Bus]
 		inserts := track.Mixer.Inserts
 		if len(inserts) == 0 && track.Mixer.Insert != "none" {
 			inserts = []string{track.Mixer.Insert}
 		}
 		for _, name := range inserts {
 			effect := effectsByID[name]
-			stage, err := compileTrackEffect(effect, sampleRate)
+			stage, sc, err := compileTrackEffectWithSidechain(effect, sampleRate)
 			if err != nil {
 				return cfg, fmt.Errorf("track %s effect %s: %w", track.ID, name, err)
+			}
+			if sc != "" {
+				scIdx, ok := trackIndex[sc]
+				if !ok {
+					return cfg, fmt.Errorf("track %s effect %s: unknown sidechain track %s", track.ID, name, sc)
+				}
+				stage.SidechainTrack = scIdx + 1
 			}
 			if len(inserts) == 1 && stage.Kind == engine.TrackEffectDrive {
 				config.InsertDrive = stage.Drive

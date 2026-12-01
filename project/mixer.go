@@ -131,8 +131,8 @@ func validateMixer(mixer Mixer) error {
 	if math.IsNaN(mixer.SendB) || math.IsInf(mixer.SendB, 0) || mixer.SendB < 0 || mixer.SendB > 1 {
 		return fmt.Errorf("send_b must be 0 to 1")
 	}
-	if mixer.Bus != "music" && mixer.Bus != "sfx" {
-		return fmt.Errorf("bus must be music or sfx")
+	if !validID(mixer.Bus) {
+		return fmt.Errorf("bus must be a valid bus ID")
 	}
 	return nil
 }

@@ -121,6 +121,7 @@ type preparedOperator struct {
 	attackFrames, releaseFrames                                    int
 	route                                                          [Operators]float32
 	left, right                                                    float32
+	guarded                                                        bool
 }
 
 type key struct{ ops [Operators]preparedOperator }
@@ -130,9 +131,9 @@ type envelopeState struct {
 	stage  uint8
 }
 type operatorState struct {
-	phase                   uint32
-	envelope                envelopeState
-	level, output, previous float32
+	phase                               uint32
+	envelope                            envelopeState
+	level, velFactor, output, previous float32
 }
 type voice struct {
 	key          *key
@@ -160,6 +161,8 @@ type Instrument struct {
 	tailL, tailR, tailDecay float32
 	tailFrames, stealFrames int
 	gainT, glideAlpha       float32
+	opLevel, opLevelT       [Operators]float32
+	opLevelChanged          uint8
 	gliding                 bool
 }
 
@@ -222,6 +225,10 @@ func New(sampleRate int, params Params) (*Instrument, error) {
 		return nil, err
 	}
 	f := &Instrument{rate: sampleRate, voiceLimit: MaxVoices, gain: params.Gain, gainT: params.Gain, stealFrames: sampleRate / 100}
+	for i := range params.Operators {
+		f.opLevel[i] = params.Operators[i].Level
+		f.opLevelT[i] = params.Operators[i].Level
+	}
 	f.tailDecay = float32(detmath.Exp(-8 / float64(f.stealFrames)))
 	for i := range f.sine {
 		f.sine[i] = float32(detmath.Sin(2 * math.Pi * float64(i) / tableSize))
@@ -256,7 +263,8 @@ func (f *Instrument) prepareKey(index int, p Params) {
 		o, k := p.Operators[i], &f.keys[index].ops[i]
 		hz := frequency * float64(o.Ratio) * detmath.Exp2(float64(o.Detune)/1200)
 		k.level = o.Level
-		if hz >= guard {
+		k.guarded = hz >= guard
+		if k.guarded {
 			k.level = 0
 		}
 		// An inaudible high-ratio operator never wraps into an audible pitch.
@@ -343,7 +351,8 @@ func (f *Instrument) NoteOn(note, velocity uint8) error {
 	velocityLevel = float32(velocityLevel * velocityLevel)
 	for i := range v.ops {
 		k, o := &v.key.ops[i], &v.ops[i]
-		o.level = float32(k.level * float32((1-k.velocity)+float32(k.velocity*velocityLevel)))
+		o.velFactor = float32((1 - k.velocity) + float32(k.velocity*velocityLevel))
+		o.level = float32(k.level * o.velFactor)
 		if k.attackFrames == 0 {
 			o.envelope = envelopeState{value: 1, stage: 1}
 		}
@@ -449,7 +458,15 @@ func (f *Instrument) nextInternal() (float32, float32) {
 			// Integer phase wrapping and explicit float32 products give fixed
 			// rounding boundaries on native Go and TinyGo's WASM backend.
 			phase := o.phase + uint32(int64(float32(modulation*683565275.578)))
-			value := float32(float32(f.lookup(phase)*envelope) * o.level)
+			level := o.level
+			if f.opLevelChanged&(1<<i) != 0 {
+				if k.guarded {
+					level = 0
+				} else {
+					level = float32(f.opLevel[i] * o.velFactor)
+				}
+			}
+			value := float32(float32(f.lookup(phase)*envelope) * level)
 			o.previous, o.output = o.output, value
 			o.phase += k.phaseStep
 			l += float32(value * k.left)
@@ -481,7 +498,13 @@ func (f *Instrument) nextInternal() (float32, float32) {
 // rate; the shared FIR removes ultrasonic sidebands before downsampling.
 func (f *Instrument) NextStereo() (float32, float32) {
 	if f.gliding {
-		f.gliding = !keyboard.Approach(&f.gain, f.gainT, f.glideAlpha)
+		done := keyboard.Approach(&f.gain, f.gainT, f.glideAlpha)
+		for i := 0; i < Operators; i++ {
+			if f.opLevelChanged&(1<<i) != 0 {
+				done = keyboard.Approach(&f.opLevel[i], f.opLevelT[i], f.glideAlpha) && done
+			}
+		}
+		f.gliding = !done
 	}
 	for range 2 {
 		left, right := f.nextInternal()
@@ -498,24 +521,46 @@ func (f *Instrument) NextStereo() (float32, float32) {
 }
 
 // controlGain is the keyboard control slot for overall gain.
-const controlGain = 1
+// Operator level slots are 5 + op*12 (op = 0..5).
+const (
+	controlGain        = 1
+	controlOpLevelBase = 5
+	controlOpStride    = 12
+)
 
-// SetControl changes the overall gain. A glide of 1 applies the value at once.
-// It allocates nothing.
+// SetControl changes the overall gain or an operator level (0..8). A glide of
+// 1 applies the value at once. It allocates nothing.
 func (f *Instrument) SetControl(index int, value, glide float32) error {
 	if !keyboard.ValidGlide(glide) {
 		return Error("glide must be in (0,1]")
 	}
-	if index != controlGain {
+	if index == controlGain {
+		if !keyboard.InRange(value, .001, 2) {
+			return Error("FM gain must be 0.001..2")
+		}
+		f.gainT = value
+	} else if index >= controlOpLevelBase && (index-controlOpLevelBase)%controlOpStride == 0 {
+		op := (index - controlOpLevelBase) / controlOpStride
+		if op < 0 || op >= Operators {
+			return Error("FM keys have no such control")
+		}
+		if !keyboard.InRange(value, 0, 8) {
+			return Error("FM operator level must be 0..8")
+		}
+		f.opLevelT[op] = value
+		f.opLevelChanged |= 1 << op
+	} else {
 		return Error("FM keys have no such control")
 	}
-	if !keyboard.InRange(value, .001, 2) {
-		return Error("FM gain must be 0.001..2")
-	}
-	f.gainT = value
 	f.glideAlpha, f.gliding = glide, true
 	if glide == 1 {
-		f.gliding = !keyboard.Approach(&f.gain, f.gainT, 1)
+		done := keyboard.Approach(&f.gain, f.gainT, 1)
+		for i := 0; i < Operators; i++ {
+			if f.opLevelChanged&(1<<i) != 0 {
+				done = keyboard.Approach(&f.opLevel[i], f.opLevelT[i], 1) && done
+			}
+		}
+		f.gliding = !done
 	}
 	return nil
 }

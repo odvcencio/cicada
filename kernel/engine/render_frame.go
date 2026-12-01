@@ -79,6 +79,14 @@ func (e *Engine) prepareRenderFrame(frame int, scheduledTempo *int64, outL, outR
 }
 
 func (e *Engine) nextRawTrack(track int) (left, right float32, fault uint16) {
+	return e.nextRawTrackWithTap(track, nil)
+}
+
+func (e *Engine) nextRawTrackWithSidechain(track int) (left, right float32, fault uint16) {
+	return e.nextRawTrackWithTap(track, e.sidechainTapAt)
+}
+
+func (e *Engine) nextRawTrackWithTap(track int, tap func(int) (float32, float32)) (left, right float32, fault uint16) {
 	v := &e.voices[track]
 	switch v.kind {
 	case VoiceAcid:
@@ -129,7 +137,11 @@ func (e *Engine) nextRawTrack(track int) (left, right float32, fault uint16) {
 		left, right = v.prepared.NextStereo()
 	}
 	if v.chain != nil {
-		left, right = v.chain.Process(left, right)
+		if trackSidechainEnabled && tap != nil {
+			left, right = v.chain.ProcessWithSidechain(left, right, tap)
+		} else {
+			left, right = v.chain.Process(left, right)
+		}
 		if v.chain.fault {
 			return 0, 0, FaultTrackInsert
 		}
@@ -146,31 +158,52 @@ func (e *Engine) nextRawTrack(track int) (left, right float32, fault uint16) {
 	return left, right, 0
 }
 
+func (e *Engine) stepTrackMixAndSends(v *voiceSlot, positioned *spatialTrack) {
+	if positioned.enabled {
+		positioned.gain += float32((positioned.target - positioned.gain) * v.mixSmooth)
+	}
+	v.mix.Left += float32((v.targetMix.Left - v.mix.Left) * v.mixSmooth)
+	v.mix.Right += float32((v.targetMix.Right - v.mix.Right) * v.mixSmooth)
+	v.sendA += float32((v.targetSendA - v.sendA) * v.sendSmooth)
+	v.sendB += float32((v.targetSendB - v.sendB) * v.sendSmooth)
+	if v.muteGain < v.muteTarget {
+		v.muteGain = min(v.muteTarget, v.muteGain+v.muteStep)
+	} else if v.muteGain > v.muteTarget {
+		v.muteGain = max(v.muteTarget, v.muteGain-v.muteStep)
+	}
+}
+
 func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, bool) {
+	if trackSidechainEnabled && e.trackSidechainActive() {
+		if !e.renderTrackSidechainPass(frame, outL, outR) {
+			return 0, false
+		}
+	}
 	var dry mix.Dry
 	var buses spatial.Frame
 	var sendAL, sendAR, sendBL, sendBR, sideL, sideR float32
 	for track := 0; track < e.tracks; track++ {
 		v := &e.voices[track]
 		positioned := &e.spatial.tracks[track]
-		if positioned.enabled {
-			positioned.gain += float32((positioned.target - positioned.gain) * v.mixSmooth)
+		var left, right float32
+		var fault uint16
+		var cached bool
+		if trackSidechainEnabled && e.trackSidechainActive() {
+			left, right, cached = e.cachedTrackFrame(track)
 		}
-		v.mix.Left += float32((v.targetMix.Left - v.mix.Left) * v.mixSmooth)
-		v.mix.Right += float32((v.targetMix.Right - v.mix.Right) * v.mixSmooth)
-		v.sendA += float32((v.targetSendA - v.sendA) * v.sendSmooth)
-		v.sendB += float32((v.targetSendB - v.sendB) * v.sendSmooth)
-		if v.muteGain < v.muteTarget {
-			v.muteGain = min(v.muteTarget, v.muteGain+v.muteStep)
-		} else if v.muteGain > v.muteTarget {
-			v.muteGain = max(v.muteTarget, v.muteGain-v.muteStep)
-		}
-		left, right, fault := e.renderedTrack(track, frame)
-		if fault != 0 {
-			e.fault(fault)
-			clear(outL[frame:])
-			clear(outR[frame:])
-			return 0, false
+		if !cached {
+			e.stepTrackMixAndSends(v, positioned)
+			if trackSidechainEnabled && e.trackSidechainActive() {
+				left, right, fault = e.nextRawTrackWithSidechain(track)
+			} else {
+				left, right, fault = e.renderedTrack(track, frame)
+			}
+			if fault != 0 {
+				e.fault(fault)
+				clear(outL[frame:])
+				clear(outR[frame:])
+				return 0, false
+			}
 		}
 		left *= e.director[track].gain
 		right *= e.director[track].gain
@@ -209,18 +242,22 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 					}
 				}
 			}
-			tap := mix.Track{Left: v.mix.Left * v.muteGain, Right: v.mix.Right * v.muteGain}
+			tap := mix.Track{Left: float32(v.mix.Left * v.muteGain), Right: float32(v.mix.Right * v.muteGain)}
 			if positioned.enabled {
 				mono := float32((float32(left)+float32(right))*.5) * float32(positioned.gain*v.muteGain)
 				if v.sourceOff {
 					mono = 0
 				}
 				trackL, trackR = mono, mono
-				if v.busSFX {
+				if groupBusesEnabled && v.groupBus > 0 {
+					e.addGroupBusFrame(v.groupBus, mono, mono)
+				} else if v.busSFX {
 					buses.SFX.Add(mono, positioned.coefficients)
 				} else {
 					buses.Music.Add(mono, positioned.coefficients)
 				}
+			} else if groupBusesEnabled && v.groupBus > 0 {
+				e.addGroupBusFrame(v.groupBus, float32(left*tap.Left), float32(right*tap.Right))
 			} else if v.busSFX {
 				dry.AddSFX(left, right, tap)
 			} else {
@@ -230,6 +267,9 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 				sideL, sideR = trackL, trackR
 			}
 		}
+		if trackSidechainEnabled || groupBusesEnabled {
+			e.setSidechainTap(track, trackL, trackR)
+		}
 		if modulationEnabled && e.mod.watch&(uint64(1)<<track) != 0 {
 			e.modPeak(track, trackL, trackR)
 		}
@@ -237,6 +277,17 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 			e.taps[frame].Tracks[track] = Stereo{trackL, trackR}
 		}
 		accumulateMeter(&e.trackMeter[track], trackL, trackR)
+	}
+	var masterBypassL, masterBypassR float32
+	if groupBusesEnabled && e.groupBusesActive() {
+		var busFault uint16
+		masterBypassL, masterBypassR, busFault = e.processGroupBuses(frame, &dry, &sendAL, &sendAR, &sendBL, &sendBR)
+		if busFault != 0 {
+			e.fault(busFault)
+			clear(outL[frame:])
+			clear(outR[frame:])
+			return 0, false
+		}
 	}
 	if e.delayA != nil {
 		returnL, returnR := e.delayA.Process(sendAL, sendAR)
@@ -341,7 +392,7 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 	if e.musicBusMute || e.sfxBusSolo && !e.musicBusSolo {
 		left, right = 0, 0
 	}
-	left, right = left+sfxL, right+sfxR
+	left, right = left+sfxL+masterBypassL, right+sfxR+masterBypassR
 	if e.masterMute {
 		left, right = 0, 0
 	}

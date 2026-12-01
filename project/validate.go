@@ -145,8 +145,8 @@ func ValidateProject(p *Project) error {
 			}
 		}
 		if kind == "transient" || kind == "width" {
-			if !MasterHasInsert(p, effect.ID) && !trackHasInsert(p, effect.ID) {
-				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on a track or master", effect.ID)
+			if !MasterHasInsert(p, effect.ID) && !trackHasInsert(p, effect.ID) && !groupBusHasInsert(p, effect.ID) {
+				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on a track, bus, or master", effect.ID)
 			}
 		}
 		if kind == "drive" {
@@ -162,7 +162,7 @@ func ValidateProject(p *Project) error {
 				return fmt.Errorf("effect %s: %w", effect.ID, err)
 			}
 		} else if kind == "tape" {
-			if MasterHasInsert(p, effect.ID) || trackHasInsert(p, effect.ID) {
+			if MasterHasInsert(p, effect.ID) || trackHasInsert(p, effect.ID) || groupBusHasInsert(p, effect.ID) {
 				return fmt.Errorf("CICADA-UNSUPPORTED: tape is supported only as the delay return")
 			}
 			params, err := TapeParamsFromValues(effect.Params)
@@ -186,7 +186,7 @@ func ValidateProject(p *Project) error {
 			}
 		} else if kind == "chorus" {
 			if MasterHasInsert(p, effect.ID) {
-				return fmt.Errorf("CICADA-UNSUPPORTED: chorus is supported only as a track insert")
+				return fmt.Errorf("CICADA-UNSUPPORTED: chorus is supported only as a track or bus insert")
 			}
 			if _, err := ChorusParamsFromValues(effect.Params); err != nil {
 				return fmt.Errorf("effect %s: %w", effect.ID, err)
@@ -429,6 +429,18 @@ func ValidateProject(p *Project) error {
 		if err := validateMixer(track.Mixer); err != nil {
 			return fmt.Errorf("track %s: %w", track.ID, err)
 		}
+		if track.Mixer.Bus != "music" && track.Mixer.Bus != "sfx" {
+			foundBus := false
+			for _, bus := range p.Buses {
+				if bus.ID == track.Mixer.Bus {
+					foundBus = true
+					break
+				}
+			}
+			if !foundBus {
+				return fmt.Errorf("CICADA-UNSUPPORTED: output bus %s is not implemented", track.Mixer.Bus)
+			}
+		}
 		if err := validateMixerLevel(track.Mixer); err != nil {
 			return fmt.Errorf("track %s: %w", track.ID, err)
 		}
@@ -513,15 +525,29 @@ func ValidateProject(p *Project) error {
 		namespace[bus.ID] = "bus"
 	}
 	if p.formatAtLeast2() {
+		groupBusCount := 0
 		for _, bus := range p.Buses {
-			if bus.ID != "music" && bus.ID != "sfx" {
-				return fmt.Errorf("CICADA-UNSUPPORTED: user-declared bus %s is not implemented", bus.ID)
-			}
 			if err := validateMixer(bus.Mixer); err != nil {
 				return fmt.Errorf("bus %s: %w", bus.ID, err)
 			}
 			if err := validateMixerLevel(bus.Mixer); err != nil {
 				return fmt.Errorf("bus %s: %w", bus.ID, err)
+			}
+			if bus.ID != "music" && bus.ID != "sfx" {
+				groupBusCount++
+				if groupBusCount > engine.MaxGroupBuses {
+					return fmt.Errorf("CICADA-LIMIT: a project has at most %d group buses", engine.MaxGroupBuses)
+				}
+				if bus.Mixer.Solo || (bus.Mixer.Mute && !(bus.Mixer.Level != nil && bus.Mixer.Level.Unit == "enum" && bus.Mixer.Level.Text == "off")) {
+					return fmt.Errorf("CICADA-UNSUPPORTED: bus %s mute/solo is not implemented", bus.ID)
+				}
+				if bus.Mixer.Out != nil && *bus.Mixer.Out != "music" && *bus.Mixer.Out != "master" {
+					return fmt.Errorf("CICADA-UNSUPPORTED: bus %s output %s is not implemented", bus.ID, *bus.Mixer.Out)
+				}
+				if err := validateGroupBusInsertsAndSends(bus, effects); err != nil {
+					return err
+				}
+				continue
 			}
 			if len(bus.Mixer.Sends) != 0 || bus.Mixer.SendA != 0 || bus.Mixer.SendB != 0 {
 				return fmt.Errorf("CICADA-UNSUPPORTED: sends from bus %s are not implemented", bus.ID)
@@ -592,7 +618,7 @@ func ValidateProject(p *Project) error {
 			if semanticEffectKind(effect) != "comp" {
 				continue
 			}
-			placed := MasterHasInsert(p, effect.ID) || trackHasInsert(p, effect.ID)
+			placed := MasterHasInsert(p, effect.ID) || trackHasInsert(p, effect.ID) || groupBusHasInsert(p, effect.ID)
 			for _, bus := range p.Buses {
 				onBus := bus.ID == "music" && len(bus.Mixer.Inserts) == 1 && bus.Mixer.Inserts[0] == effect.ID
 				if onBus && MasterHasInsert(p, effect.ID) {
@@ -601,7 +627,7 @@ func ValidateProject(p *Project) error {
 				placed = placed || onBus
 			}
 			if !placed {
-				return fmt.Errorf("CICADA-UNSUPPORTED: compressor %s must be inserted on a track, bus music, or master", effect.ID)
+				return fmt.Errorf("CICADA-UNSUPPORTED: compressor %s must be inserted on a track, bus, or master", effect.ID)
 			}
 		}
 		if err := validateExports(p.Exports); err != nil {
@@ -618,6 +644,9 @@ func ValidateProject(p *Project) error {
 				return fmt.Errorf("compressor sidechain references unknown track %s", compSidechain)
 			}
 		}
+	}
+	if err := validateTrackAndBusSidechains(p, tracks, effects); err != nil {
+		return err
 	}
 	allocatedVoices := 0
 	for _, track := range p.Tracks {
@@ -861,6 +890,129 @@ func ValidateProject(p *Project) error {
 		}
 		if voices > engine.MaxVoices {
 			return fmt.Errorf("scene %s exceeds %d simultaneous voices", scene.ID, engine.MaxVoices)
+		}
+	}
+	return nil
+}
+
+func validateGroupBusInsertsAndSends(bus Bus, effects map[string]Effect) error {
+	inserts := mixerInsertIDs(bus.Mixer)
+	if len(inserts) > engine.MaxTrackInserts {
+		return fmt.Errorf("CICADA-LIMIT: bus %s insert chain exceeds eight stages", bus.ID)
+	}
+	seenInserts := map[string]bool{}
+	for _, name := range inserts {
+		if seenInserts[name] {
+			return fmt.Errorf("CICADA-DUPLICATE: bus %s repeats effect %s", bus.ID, name)
+		}
+		seenInserts[name] = true
+		effect, exists := effects[name]
+		if !exists {
+			return fmt.Errorf("bus %s references undeclared insert %s", bus.ID, name)
+		}
+		if _, err := compileTrackEffect(effect, 48000); err != nil {
+			return fmt.Errorf("bus %s effect %s: %w", bus.ID, name, err)
+		}
+	}
+	if bus.Mixer.SendA > 0 && !hasEffectKind(effects, "delay") && !hasEffectKind(effects, "tape") {
+		return fmt.Errorf("bus %s requires a declared delay for send_a", bus.ID)
+	}
+	if bus.Mixer.SendB > 0 && !hasEffectKind(effects, "reverb") {
+		return fmt.Errorf("bus %s requires a declared reverb for send_b", bus.ID)
+	}
+	seenSends := map[string]bool{}
+	for _, send := range bus.Mixer.Sends {
+		effect, exists := effects[send.To]
+		if !exists {
+			return fmt.Errorf("bus %s send references unknown effect %s", bus.ID, send.To)
+		}
+		kind := semanticEffectKind(effect)
+		if !isDelayReturnKind(kind) && kind != "reverb" {
+			return fmt.Errorf("CICADA-UNSUPPORTED: send to %s effect is not implemented", kind)
+		}
+		if seenSends[send.To] {
+			return fmt.Errorf("CICADA-DUPLICATE: bus %s duplicates send to %s", bus.ID, send.To)
+		}
+		seenSends[send.To] = true
+		if send.Tap != "" && send.Tap != "pre" && send.Tap != "post" {
+			return fmt.Errorf("bus %s send tap %q is invalid", bus.ID, send.Tap)
+		}
+		if send.Level.Number == nil || send.Level.Text != "" || !finite(*send.Level.Number) {
+			return fmt.Errorf("bus %s send to %s needs a numeric level", bus.ID, send.To)
+		}
+		unit, value := send.Level.Unit, *send.Level.Number
+		if unit == "ratio" || unit == "unit" {
+			if value < 0 || value > 1 {
+				return fmt.Errorf("bus %s linear send is outside 0..1", bus.ID)
+			}
+		} else if unit != "db" || value < -60 || value > 0 {
+			return fmt.Errorf("CICADA-UNSUPPORTED: bus %s send level is outside the engine range", bus.ID)
+		}
+	}
+	return nil
+}
+
+func validateTrackAndBusSidechains(p *Project, tracks map[string]Track, effects map[string]Effect) error {
+	deps := make(map[string][]string, len(p.Tracks))
+	for _, bus := range p.Buses {
+		if bus.ID == "music" || bus.ID == "sfx" {
+			continue
+		}
+		for _, name := range mixerInsertIDs(bus.Mixer) {
+			effect := effects[name]
+			if semanticEffectKind(effect) != "comp" {
+				continue
+			}
+			_, sc, _ := CompSpecFromValues(effect.Params)
+			if sc == "music" || sc == "sfx" {
+				return fmt.Errorf("CICADA-UNSUPPORTED: bus %s compressor sidechain must name a track", bus.ID)
+			}
+		}
+	}
+	for _, track := range p.Tracks {
+		for _, name := range mixerInsertIDs(track.Mixer) {
+			effect := effects[name]
+			if semanticEffectKind(effect) != "comp" {
+				continue
+			}
+			_, sc, _ := CompSpecFromValues(effect.Params)
+			if sc == "" {
+				continue
+			}
+			if sc == "music" || sc == "sfx" {
+				return fmt.Errorf("CICADA-UNSUPPORTED: track %s compressor sidechain must name a track", track.ID)
+			}
+			if sc == track.ID {
+				return fmt.Errorf("track %s compressor cannot sidechain off itself", track.ID)
+			}
+			if _, ok := tracks[sc]; !ok {
+				return fmt.Errorf("compressor sidechain references unknown track %s", sc)
+			}
+			deps[track.ID] = append(deps[track.ID], sc)
+		}
+	}
+	state := make(map[string]uint8, len(p.Tracks))
+	var visit func(string) error
+	visit = func(id string) error {
+		state[id] = 1
+		for _, dep := range deps[id] {
+			if state[dep] == 1 {
+				return fmt.Errorf("track compressor sidechain cycle involving %s", dep)
+			}
+			if state[dep] == 0 {
+				if err := visit(dep); err != nil {
+					return err
+				}
+			}
+		}
+		state[id] = 2
+		return nil
+	}
+	for _, track := range p.Tracks {
+		if state[track.ID] == 0 {
+			if err := visit(track.ID); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

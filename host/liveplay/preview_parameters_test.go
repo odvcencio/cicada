@@ -15,8 +15,10 @@ import (
 	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/engine"
+	"m31labs.dev/cicada/kernel/fx"
 	"m31labs.dev/cicada/kernel/fx/ampcab"
 	"m31labs.dev/cicada/kernel/fx/chorus"
+	"m31labs.dev/cicada/kernel/fx/pro"
 	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/kernel/voice/drum"
 	"m31labs.dev/cicada/kernel/voice/guitar"
@@ -114,7 +116,14 @@ func previewParameterConfig(t *testing.T, kind engine.VoiceKind) engine.Config {
 	if kind != engine.VoiceOff {
 		amp := ampcab.DefaultParams()
 		wide := chorus.DefaultParams()
-		cfg.Track[0].InsertChain = []engine.TrackEffectConfig{{Kind: engine.TrackEffectAmpCab, AmpCab: &amp}, {Kind: engine.TrackEffectChorus, Chorus: &wide}}
+		eq := pro.Band{Enabled: true, Type: pro.Peak, FrequencyHz: 1000, Q: 1, GainDB: 0}
+		drive := fx.DefaultDriveParams()
+		cfg.Track[0].InsertChain = []engine.TrackEffectConfig{
+			{Kind: engine.TrackEffectAmpCab, AmpCab: &amp},
+			{Kind: engine.TrackEffectChorus, Chorus: &wide},
+			{Kind: engine.TrackEffectEQ, EQ: &eq},
+			{Kind: engine.TrackEffectDrive, Drive: &drive},
+		}
 	}
 	for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
 		cfg.Track[0].Drums[lane] = drum.DefaultParams(lane)
@@ -215,7 +224,7 @@ func TestPreviewParameterVoicePairsAndBoundaries(t *testing.T) {
 					t.Fatalf("kernel parameter %s is absent from the registry", spec.Name)
 				}
 				want := spec.Live && spec.Scope == "track" && paramdefs.HasVoice(descriptor, family)
-				if (strings.HasPrefix(spec.Name, "amp.") || strings.HasPrefix(spec.Name, "chorus.")) && voice.kind == engine.VoiceOff {
+				if (strings.HasPrefix(spec.Name, "amp.") || strings.HasPrefix(spec.Name, "chorus.") || strings.HasPrefix(spec.Name, "track.eq.") || strings.HasPrefix(spec.Name, "track.drive.")) && voice.kind == engine.VoiceOff {
 					want = false
 				}
 				before := p.overrides.Load()

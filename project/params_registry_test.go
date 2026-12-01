@@ -37,7 +37,7 @@ func TestParameterRegistryGeneratedFilesAreCurrent(t *testing.T) {
 	if string(gotKernel) != string(wantKernel) {
 		t.Fatal("kernel/params_table.go is stale; run go run ./cmd/paramgen")
 	}
-	for file, generate := range map[string]func() ([]byte, error){"params_keys.go": paramdefs.GenerateKernelKeys, "params_core.go": paramdefs.GenerateKernelCore, "params_trackfx.go": paramdefs.GenerateKernelTrackFX} {
+	for file, generate := range map[string]func() ([]byte, error){"params_native.go": paramdefs.GenerateKernelNative, "params_keys.go": paramdefs.GenerateKernelKeys, "params_core.go": paramdefs.GenerateKernelCore, "params_trackfx.go": paramdefs.GenerateKernelTrackFX} {
 		want, err := generate()
 		if err != nil {
 			t.Fatal(err)
@@ -166,7 +166,8 @@ func projectValidatorAccepts(descriptor paramdefs.Descriptor, number float64) bo
 	case strings.HasPrefix(descriptor.ID, "piano."):
 		_, err := PianoSustainFromValues(values)
 		return err == nil
-	case strings.HasPrefix(descriptor.ID, "fx.drive."):
+	case strings.HasPrefix(descriptor.ID, "fx.drive."), strings.HasPrefix(descriptor.ID, "track.drive."):
+		values = map[string]Value{strings.TrimPrefix(descriptor.Source, "drive_"): value}
 		_, err := DriveParamsFromValues(values)
 		return err == nil
 	case strings.HasPrefix(descriptor.ID, "fx.delay."):
@@ -178,7 +179,8 @@ func projectValidatorAccepts(descriptor paramdefs.Descriptor, number float64) bo
 	case strings.HasPrefix(descriptor.ID, "fx.reverb."):
 		_, err := ReverbParamsFromValues(values)
 		return err == nil
-	case strings.HasPrefix(descriptor.ID, "fx.eq."):
+	case strings.HasPrefix(descriptor.ID, "fx.eq."), strings.HasPrefix(descriptor.ID, "track.eq."):
+		values = map[string]Value{strings.TrimPrefix(descriptor.Source, "eq_"): value}
 		_, err := compileTrackEffect(Effect{Kind: "eq", Params: values}, 48000)
 		return err == nil
 	case strings.HasPrefix(descriptor.ID, "fx.deesser."):

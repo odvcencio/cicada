@@ -101,9 +101,9 @@ func TestKeyboardFamiliesResolveTheirOwnControls(t *testing.T) {
 		{"reed_tremolo", []string{"tremolo", "tremolo_rate", "auto_pan", "gain", "drive"}},
 		{"clav", []string{"gain", "drive"}},
 		{"tonewheel_organ", []string{"gain", "drive", "rotary_mix", "rotary_fast", "drawbar1", "drawbar5", "drawbar9"}},
-		{"fm_ep", []string{"gain"}},
-		{"poly_keys", []string{"drive", "output"}},
-		{"string_machine", []string{"output"}},
+		{"fm_ep", []string{"gain", "op1_level", "op2_level", "op3_level", "op4_level", "op5_level", "op6_level"}},
+		{"poly_keys", []string{"cutoff", "resonance", "drive", "output"}},
+		{"string_machine", []string{"cutoff", "output"}},
 	}
 	shared := []string{"sustain", "level", "pan"}
 	all := map[string]bool{}
@@ -151,8 +151,8 @@ func validKeysSettingValue(name string) string {
 	switch {
 	case strings.HasPrefix(name, "drawbar"):
 		return "4"
-	case name == "tremolo_rate":
-		return "5hz"
+	case name == "tremolo_rate" || name == "cutoff":
+		return "500hz"
 	case name == "output":
 		return "-6db"
 	case name == "rotary_fast":

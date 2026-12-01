@@ -138,6 +138,15 @@ func (d *Drive) SetParams(p DriveParams) error {
 	return nil
 }
 
+// SetParamsImmediate snaps drive parameters without smoothing delay lines away.
+func (d *Drive) SetParamsImmediate(p DriveParams) error {
+	if err := d.SetParams(p); err != nil {
+		return err
+	}
+	d.pre, d.post, d.tone, d.mix, d.weights = d.targetPre, d.targetPost, d.targetTone, d.targetMix, d.targetWeights
+	return nil
+}
+
 func (d *Drive) Reset() {
 	d.upLeft.Reset()
 	d.upRight.Reset()

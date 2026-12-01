@@ -34,6 +34,16 @@ func (e *Engine) loadAutomation(cfg *Config) error {
 				return engineError("chorus automation requires exactly one chorus insert")
 			}
 		}
+		if serialChainLiveEnabled && c.Index >= uint16(kernel.ParamTrackEqFrequency) && c.Index <= uint16(kernel.ParamTrackEqGain) {
+			if int(c.Track) >= cfg.Tracks || !EqControlFits(&cfg.Track[c.Track]) {
+				return engineError("eq automation requires exactly one eq insert")
+			}
+		}
+		if serialChainLiveEnabled && c.Index >= uint16(kernel.ParamTrackDriveGain) && c.Index <= uint16(kernel.ParamTrackDriveMix) {
+			if int(c.Track) >= cfg.Tracks || !DriveControlFits(&cfg.Track[c.Track]) {
+				return engineError("drive automation requires exactly one drive insert")
+			}
+		}
 		if keysEnabled && isKeysControl(kernel.ParamID(c.Index)) && (c.Track == 0xff || !KeysControlFits(&cfg.Track[c.Track], kernel.ParamID(c.Index))) {
 			return engineError("keyboard automation needs a keyboard track of its family")
 		}

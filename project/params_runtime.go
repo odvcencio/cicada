@@ -74,6 +74,34 @@ func ParamAddresses(p *Project) []ParamAddress {
 					value = chorus.Mix
 				}
 			}
+			if strings.HasPrefix(descriptor.ID, "track.eq.") {
+				eq, err := trackEQParams(p, track)
+				if err != nil {
+					continue
+				}
+				switch descriptor.ID {
+				case "track.eq.frequency":
+					value = eq.FrequencyHz
+				case "track.eq.q":
+					value = eq.Q
+				case "track.eq.gain":
+					value = eq.GainDB
+				}
+			}
+			if strings.HasPrefix(descriptor.ID, "track.drive.") {
+				drive, err := trackDriveParams(p, track)
+				if err != nil {
+					continue
+				}
+				switch descriptor.ID {
+				case "track.drive.gain":
+					value = drive.GainDB
+				case "track.drive.tone":
+					value = drive.ToneHz
+				case "track.drive.mix":
+					value = drive.Mix
+				}
+			}
 			if keysSpec != nil && strings.HasPrefix(descriptor.ID, "keys.") {
 				// The patch supplies the value of a control the score leaves unset.
 				for _, parameter := range keyboard.Parameters(track.Kind) {
@@ -86,10 +114,15 @@ func ParamAddresses(p *Project) []ParamAddress {
 		}
 	}
 	for _, effect := range p.Effects {
-		if MasterHasInsert(p, effect.ID) {
+		if MasterHasInsert(p, effect.ID) || groupBusHasInsert(p, effect.ID) {
 			continue
 		}
 		kind := semanticEffectKind(effect)
+		if kind == "drive" {
+			if _, chainLen, ok := uniqueSerialTrackInsert(p, effect.ID, kind); ok && chainLen > 1 {
+				continue
+			}
+		}
 		// A reverb's live controls reach return slot B, the first reverb. A
 		// later reverb has no live address, so a change to it rebuilds the
 		// score instead of moving slot B.

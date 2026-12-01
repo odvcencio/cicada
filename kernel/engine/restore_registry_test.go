@@ -14,6 +14,7 @@ import (
 	"m31labs.dev/cicada/kernel/fx"
 	"m31labs.dev/cicada/kernel/fx/ampcab"
 	"m31labs.dev/cicada/kernel/fx/chorus"
+	"m31labs.dev/cicada/kernel/fx/pro"
 	"m31labs.dev/cicada/kernel/fx/tape"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/kernel/voice/drum"
@@ -44,6 +45,10 @@ func restoreBase(t *testing.T) Config {
 			spec.Controls[8], spec.Controls[10] = 4.6, .7 // Tremolo rate and gain have nonzero minimums or defaults.
 		case 14:
 			spec.Controls[1] = 1 // FM gain has a minimum of 0.001.
+		case 19:
+			spec.Controls[10] = 1800 // Analog cutoff has a minimum of 20 Hz.
+		case 21:
+			spec.Controls[6] = 12000 // Strings cutoff has a minimum of 200 Hz.
 		}
 		cfg.Track[4+i] = TrackConfig{Kind: VoiceKeys, Keys: spec}
 	}
@@ -88,8 +93,8 @@ func engineState(e *Engine) string {
 		Mix, Target                                              any
 		Gain, Pan, SendA, SendB, TSendA, TSendB                  float32
 		Off, Muted, Soloed                                       bool
-		MuteGain, MuteTarget, Sustain, PosG, PosT                float32
-		Acid, Guitar, Drive, Amp, Chorus, KeyValues, Keys, Drums any
+		MuteGain, MuteTarget, Sustain, PosG, PosT                           float32
+		Acid, Guitar, Drive, Amp, Chorus, Eq, ChainDrive, KeyValues, Keys, Drums any
 	}
 	var all []track
 	for i := 0; i < e.tracks; i++ {
@@ -112,6 +117,12 @@ func engineState(e *Engine) string {
 		}
 		if chorus := v.chain.chorusStage(); chorus != nil {
 			s.Chorus = chorus.Params()
+		}
+		if eq, ok := v.chain.eqBand(); ok {
+			s.Eq = eq
+		}
+		if d, ok := v.chain.driveParams(); ok {
+			s.ChainDrive = d
 		}
 		if f, ok := v.keys.(*controlKeys); ok {
 			s.Keys = f.values
@@ -186,6 +197,16 @@ func TestEveryLiveParameterRestoresLikeAFreshEngine(t *testing.T) {
 							params := chorus.DefaultParams()
 							cfg.Track[track].InsertDrive = nil
 							cfg.Track[track].InsertChain = []TrackEffectConfig{{Kind: TrackEffectChorus, Chorus: &params}}
+						}
+						if strings.HasPrefix(d.ID, "track.eq.") {
+							band := pro.Band{Type: pro.Peak, FrequencyHz: 1000, Q: 1.5, GainDB: 3}
+							cfg.Track[track].InsertDrive = nil
+							cfg.Track[track].InsertChain = []TrackEffectConfig{{Kind: TrackEffectEQ, EQ: &band}}
+						}
+						if strings.HasPrefix(d.ID, "track.drive.") {
+							params := fx.DefaultDriveParams()
+							cfg.Track[track].InsertDrive = nil
+							cfg.Track[track].InsertChain = []TrackEffectConfig{{Kind: TrackEffectDrive, Drive: &params}}
 						}
 						cfg.LoopSong = loop
 						movedAfter := 9600

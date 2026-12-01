@@ -251,7 +251,7 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 				for t := range p.Tracks {
 					track := tap.Tracks[t]
 					gain := float32(mix.MusicGain)
-					if cfg.Track[t].BusSFX {
+					if cfg.Track[t].BusSFX || (cfg.Track[t].GroupBus > 0 && cfg.GroupBuses[cfg.Track[t].GroupBus-1].OutMaster) {
 						gain = 1
 					}
 					stems.frame[t] = stemPair{track.Left * gain, track.Right * gain}
@@ -263,6 +263,10 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 						extra := tap.ExtraReturns[slot-2]
 						stems.extraReturn(i, extra.Left, extra.Right)
 					}
+				}
+				for bi := range cfg.GroupBuses {
+					gb := tap.GroupBuses[bi]
+					stems.groupBus(bi, gb.Left, gb.Right)
 				}
 				stems.buses(tap.Music.Left, tap.Music.Right, tap.SFX.Left, tap.SFX.Right)
 				stems.appendMixFrame(position + int64(i) - insertLatency)

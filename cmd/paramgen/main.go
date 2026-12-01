@@ -14,6 +14,7 @@ func main() {
 		make func() ([]byte, error)
 	}{
 		{"kernel/params_table.go", paramdefs.GenerateKernel},
+		{"kernel/params_native.go", paramdefs.GenerateKernelNative},
 		{"kernel/params_keys.go", paramdefs.GenerateKernelKeys},
 		{"kernel/params_core.go", paramdefs.GenerateKernelCore},
 		{"kernel/params_trackfx.go", paramdefs.GenerateKernelTrackFX},

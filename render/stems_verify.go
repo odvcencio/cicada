@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"m31labs.dev/cicada/kernel/engine"
+	"m31labs.dev/cicada/kernel/mix"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 )
@@ -63,9 +64,27 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 	if manifest.Version == 2 {
 		from--
 	}
+	if len(manifest.GroupBuses) > engine.MaxGroupBuses {
+		return report, fmt.Errorf("invalid stem manifest group buses")
+	}
+	groupBusByID := map[string]int{}
+	groupBusMix := make([]mix.Track, len(manifest.GroupBuses))
+	for i, gb := range manifest.GroupBuses {
+		if gb.ID == "" || gb.ID == "." || gb.ID == ".." || filepath.Base(gb.ID) != gb.ID || gb.ID == "music" || gb.ID == "sfx" ||
+			(gb.Out != "music" && gb.Out != "master") {
+			return report, fmt.Errorf("invalid stem manifest group bus")
+		}
+		if _, dup := groupBusByID[gb.ID]; dup {
+			return report, fmt.Errorf("duplicate stem manifest group bus")
+		}
+		groupBusByID[gb.ID] = i
+		groupBusMix[i] = mix.NewTrack(gb.GainDB, gb.Pan, gb.Off)
+	}
 	seen := map[string]bool{}
 	for _, track := range manifest.Tracks {
-		if track.ID == "" || track.ID == "." || track.ID == ".." || filepath.Base(track.ID) != track.ID || seen[track.ID] || track.Bus != "music" && track.Bus != "sfx" {
+		_, isGroup := groupBusByID[track.Bus]
+		if track.ID == "" || track.ID == "." || track.ID == ".." || filepath.Base(track.ID) != track.ID || seen[track.ID] ||
+			(track.Bus != "music" && track.Bus != "sfx" && !isGroup) {
 			return report, fmt.Errorf("invalid stem manifest track")
 		}
 		seen[track.ID] = true
@@ -109,12 +128,15 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 		}
 		seenExtra[extra] = true
 	}
-	names := make([]string, 0, len(manifest.Tracks)+5+len(manifest.ExtraReturns))
+	names := make([]string, 0, len(manifest.Tracks)+5+len(manifest.ExtraReturns)+len(manifest.GroupBuses))
 	for index, track := range manifest.Tracks {
 		names = append(names, fmt.Sprintf("%02d-%s.wav", index+1, track.ID))
 	}
 	names = append(names, "return-a.wav", "return-b.wav")
 	names = append(names, manifest.ExtraReturns...)
+	for _, gb := range manifest.GroupBuses {
+		names = append(names, "bus-"+gb.ID+".wav")
+	}
 	names = append(names, "music.wav", "sfx.wav", "master.wav")
 	files := make([]*os.File, 0, len(names))
 	defer func() {
@@ -194,10 +216,14 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 			samples[i] = stemPair{left, right}
 		}
 		var musicL, musicR, sfxL, sfxR float64
+		var busSumL, busSumR [engine.MaxGroupBuses]float64
 		for i, track := range manifest.Tracks {
 			if track.Bus == "sfx" {
 				sfxL += float64(samples[i].left)
 				sfxR += float64(samples[i].right)
+			} else if gbIdx, isGroup := groupBusByID[track.Bus]; isGroup {
+				busSumL[gbIdx] += float64(samples[i].left)
+				busSumR[gbIdx] += float64(samples[i].right)
 			} else {
 				musicL += float64(samples[i].left)
 				musicR += float64(samples[i].right)
@@ -205,14 +231,27 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 		}
 		n := len(manifest.Tracks)
 		extra := len(manifest.ExtraReturns)
+		buses := len(manifest.GroupBuses)
 		musicL += float64(samples[n].left) + float64(samples[n+1].left)
 		musicR += float64(samples[n].right) + float64(samples[n+1].right)
 		for k := 0; k < extra; k++ {
 			musicL += float64(samples[n+2+k].left)
 			musicR += float64(samples[n+2+k].right)
 		}
-		report.MusicResidual = max(report.MusicResidual, math.Abs(musicL-float64(samples[n+2+extra].left)), math.Abs(musicR-float64(samples[n+2+extra].right)))
-		report.SFXResidual = max(report.SFXResidual, math.Abs(sfxL-float64(samples[n+3+extra].left)), math.Abs(sfxR-float64(samples[n+3+extra].right)))
+		for k, gb := range manifest.GroupBuses {
+			busSample := samples[n+2+extra+k]
+			if !gb.HasInserts {
+				wantL := float64(busSumL[k] * float64(groupBusMix[k].Left))
+				wantR := float64(busSumR[k] * float64(groupBusMix[k].Right))
+				report.MusicResidual = max(report.MusicResidual, math.Abs(float64(wantL-float64(busSample.left))), math.Abs(float64(wantR-float64(busSample.right))))
+			}
+			if gb.Out == "music" {
+				musicL += float64(busSample.left)
+				musicR += float64(busSample.right)
+			}
+		}
+		report.MusicResidual = max(report.MusicResidual, math.Abs(musicL-float64(samples[n+2+extra+buses].left)), math.Abs(musicR-float64(samples[n+2+extra+buses].right)))
+		report.SFXResidual = max(report.SFXResidual, math.Abs(sfxL-float64(samples[n+3+extra+buses].left)), math.Abs(sfxR-float64(samples[n+3+extra+buses].right)))
 	}
 	report.ResidualPeakDB = amplitudeDB(max(report.MusicResidual, report.SFXResidual))
 	if report.ResidualPeakDB > opts.ResidualMaxDB {

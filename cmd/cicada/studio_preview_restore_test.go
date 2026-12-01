@@ -53,6 +53,7 @@ func previewRestoreFixtures() []previewRestoreFixture {
 		{"instrument", "instrument", "tone", "instrument tone { voice mono { out=sine(pitch)*env(gate,80ms) } }", "pattern beat notes steps=2 { c4 . }", false},
 		{"declared-piano", "instrument", "piano", "instrument piano { voice poly { out=sine(pitch)*env(gate,80ms) } }", "pattern beat notes steps=2 { c4 . }", false},
 		{"modal-alias", "instrument", "model_" + modal.Names[0], "", "pattern beat notes steps=2 { c4 . }", false},
+		{"modal", "modal", "model_" + modal.Names[0], "", "pattern beat notes steps=2 { c4 . }", false},
 	}
 	var lanes, bindings strings.Builder
 	for _, name := range drum.Names {
@@ -110,6 +111,16 @@ func previewRestoreSource(fixture previewRestoreFixture, descriptor paramdefs.De
 		field := strings.TrimPrefix(descriptor.ID, "chorus.")
 		ampDefinition = "fx chorusfx chorus { " + field + "=" + authoredPreviewRestoreValue(descriptor, value) + " }\n"
 		body = "insert=chorusfx"
+	}
+	if strings.HasPrefix(descriptor.ID, "track.eq.") {
+		field := strings.TrimPrefix(descriptor.ID, "track.eq.")
+		ampDefinition = "fx eqfx eq { " + field + "=" + authoredPreviewRestoreValue(descriptor, value) + " }\n"
+		body = "insert=eqfx"
+	}
+	if strings.HasPrefix(descriptor.ID, "track.drive.") {
+		field := strings.TrimPrefix(descriptor.ID, "track.drive.")
+		ampDefinition = "fx prefx eq {}\nfx drivefx drive { " + field + "=" + authoredPreviewRestoreValue(descriptor, value) + " }\n"
+		body = "insert=prefx -> drivefx"
 	}
 	sceneSetting := ""
 	if fixture.kit && strings.HasPrefix(descriptor.ID, "drum.") {

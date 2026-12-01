@@ -269,7 +269,6 @@ func TestP2EngineUnsupportedMixerFormsNameTheirConstruct(t *testing.T) {
 	}{
 		{"unknown effect kind", "fx echo echo {}\n", "", "effect kind echo"},
 		{"second delay", "fx room delay {}\nfx other delay {}\n", "", "delay"},
-		{"custom bus", "bus ambience {}\n", "", "user-declared bus ambience"},
 		{"bus send", "fx room delay {}\nbus music { send room = 0.2 }\n", "", "music bus send"},
 		{"non-fixed music level", "bus music { level = -2dB }\n", "", "music bus level"},
 		{"SFX bus level", "bus sfx { level = -3dB }\n", "", "sfx bus level"},

@@ -452,6 +452,44 @@ func hasSerialTrackEffects(score *notation.Score) bool {
 	return false
 }
 
+func hasGroupBuses(score *notation.Score) bool {
+	for _, bus := range score.Buses {
+		if bus.Name != "music" && bus.Name != "sfx" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasTrackSidechain(score *notation.Score) bool {
+	sidechained := map[string]bool{}
+	for _, effect := range score.Effects {
+		if effect.Kind != "comp" {
+			continue
+		}
+		for _, param := range effect.Params {
+			if param.Name == "sidechain" && param.Value != "" {
+				sidechained[effect.Name] = true
+			}
+		}
+	}
+	if len(sidechained) == 0 {
+		return false
+	}
+	for _, track := range score.Tracks {
+		mixer, err := project.CompileMixerParams(track)
+		if err != nil {
+			continue
+		}
+		for _, name := range mixer.Inserts {
+			if sidechained[name] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // laneStepNotes gives every step of a drum lane pattern its lane number as the
 // note, as the engine's lane patterns carry it (packProjectStep in
 // project/runtime.go). The scheduler seeds each hit's humanize offset with the
@@ -561,6 +599,10 @@ func scheduledEngineReason(score *notation.Score, opts Options) string {
 		return "audio clips"
 	case hasSerialTrackEffects(score):
 		return "serial track effects"
+	case hasGroupBuses(score):
+		return "group buses"
+	case hasTrackSidechain(score):
+		return "track external sidechain"
 	case hasKitSampler(score):
 		return "kit sampler lanes"
 	case movesInstrumentParam(score):

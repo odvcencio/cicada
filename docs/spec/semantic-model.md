@@ -103,7 +103,7 @@ This JSON fragment shows the named records and their base units:
 
 ```cicada-invalid CICADA-UNSUPPORTED
 cicada 2
-bus ambience {}
+bus music { pan = 0.2 }
 track bass fm_bass {}
 pattern pulse { 1 }
 scene main { bass = pulse }

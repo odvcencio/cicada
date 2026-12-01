@@ -1,7 +1,9 @@
 package scoreaudition
 
 import (
+	"encoding/json"
 	"math"
+	"os"
 	"path/filepath"
 	"sort"
 
@@ -200,6 +202,24 @@ func (a *Analysis) measureMix(in mixInput) error {
 	if err != nil {
 		return err
 	}
+	var masterGroupBuses [][][2]float64
+	if manifestData, merr := os.ReadFile(filepath.Join(in.stemDir, "manifest.json")); merr == nil {
+		var manifest struct {
+			GroupBuses []struct {
+				ID  string `json:"id"`
+				Out string `json:"out"`
+			} `json:"group_buses"`
+		}
+		if json.Unmarshal(manifestData, &manifest) == nil {
+			for _, gb := range manifest.GroupBuses {
+				if gb.Out == "master" && gb.ID != "" {
+					if busFrames, berr := read("bus-" + gb.ID + ".wav"); berr == nil {
+						masterGroupBuses = append(masterGroupBuses, busFrames)
+					}
+				}
+			}
+		}
+	}
 	for i, c := range cands {
 		ch := peakChannel(in.mix, c.sample)
 		var values []stemSample
@@ -214,6 +234,9 @@ func (a *Analysis) measureMix(in mixInput) error {
 		// The buses sum every track and return, including unselected tracks
 		// and extra returns that do not yet have individual stem files.
 		total := music[i][ch] + sfx[i][ch]
+		for _, busFrames := range masterGroupBuses {
+			total += busFrames[i][ch]
+		}
 		parts, rest := attributePeak(total, values)
 		r.Peaks = append(r.Peaks, PeakReport{Rank: i + 1, At: positionAt(in.clock, in.meter, in.base, c.sample, rate),
 			TruePeakDBTP: dbFloor(db(c.truePeak)), SamplePeakDBFS: dbFloor(db(c.sample1)), Channel: channelName(ch),
