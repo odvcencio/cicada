@@ -108,7 +108,6 @@ go/token
 hash
 hash/crc32
 hash/fnv
-hash/maphash
 html
 internal/abi
 internal/asan
@@ -183,6 +182,7 @@ reflect
 regexp
 regexp/syntax
 runtime
+runtime/metrics  # gotreesitter v0.59.0
 slices
 sort
 strconv
