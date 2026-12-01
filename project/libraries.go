@@ -480,8 +480,8 @@ var supersededStdPins = map[string]map[string]string{
 	},
 	// Before std/fx added curated mix, bus, return, and mastering effect presets.
 	"std/fx": {
-		"06ec933ba9fe6f58b3f5f4c9ff2caae1b82449ee94a3347b893ce3f4ab883b22": "47bf4059f46154ff2234ab6fb52bbeb17d938149a581ee3e61a133f4f4f3a0a1",
-		"896e38206fd1d005708666e1ad0866b7182dddea5765ad91d7249ab1461a0ecd": "47bf4059f46154ff2234ab6fb52bbeb17d938149a581ee3e61a133f4f4f3a0a1",
+		"06ec933ba9fe6f58b3f5f4c9ff2caae1b82449ee94a3347b893ce3f4ab883b22": "c39574cde5154fef3b2641aa062d6e8bf4dd02679688fc75fe88fdce9709fc93",
+		"896e38206fd1d005708666e1ad0866b7182dddea5765ad91d7249ab1461a0ecd": "c39574cde5154fef3b2641aa062d6e8bf4dd02679688fc75fe88fdce9709fc93",
 	},
 	// Before std/presets added studio bass, keys, pad, lead, and drum kit presets.
 	"std/presets": {

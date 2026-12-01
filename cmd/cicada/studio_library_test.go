@@ -85,13 +85,9 @@ func TestStudioLibraryPreviewsUseKernelAndDoNotWrite(t *testing.T) {
 					t.Fatal(err)
 				}
 				effectKind := libraryEffectKind(sources, item)
-				if effectKind == "tape" || effectKind == "limiter" || effectKind == "convolution" {
+				if effectKind == "limiter" || effectKind == "convolution" {
 					r := studioCall(t, h, "/api/library/preview", studioEdit{Revision: studioRevision([]byte(studioLibraryScore)), Path: item.Path, Item: item.Name, Mode: "browser", Rate: 48000})
-					wantErr := "portable images have no tape echo"
-					if effectKind != "tape" {
-						wantErr = "prepared master processor must be loaded separately"
-					}
-					if r.Code != 422 || !strings.Contains(r.Body.String(), wantErr) {
+					if r.Code != 422 || !strings.Contains(r.Body.String(), "prepared master processor must be loaded separately") {
 						t.Fatalf("%s browser preview: %d %s", effectKind, r.Code, r.Body.String())
 					}
 					p, _, err := studioLibraryPreviewProject(filename, item)

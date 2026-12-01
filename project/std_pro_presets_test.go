@@ -111,7 +111,7 @@ bus music { insert = fx.pump-sidechain }
 `,
 		`cicada 2
 import "std/fx"
-track lead acid { send fx.tape-dub = 0.3 send fx.lush-hall = 0.25 }
+track lead acid { send fx.dub-delay = 0.3 send fx.lush-hall = 0.25 }
 pattern riff { c3 . e3 . g3 . c4 . }
 scene main { lead = riff }
 song { main }

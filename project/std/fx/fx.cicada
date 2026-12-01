@@ -176,14 +176,13 @@ fx mud-cut eq {
   q = 0.707
 }
 
-fx tape-dub tape {
+fx dub-delay delay {
   time = 1/8.
   feedback = 0.48
-  wow = 0.35
-  flutter = 0.18
-  saturation = 0.38
-  damp = 4.2kHz
-  highpass = 180Hz
+  damp = 2800Hz
+  pingpong = true
+  width = 0.75
+  mix = 1
 }
 
 fx plate-room reverb {
