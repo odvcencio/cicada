@@ -68,7 +68,7 @@ func TestCheckGraphDelayDiagnostics(t *testing.T) {
 		{"delay(noise(), 100ms)", "", "a3", "CICADA-PARAM"},
 		{"delay(noise(), time)", "time = 100ms", "a3", "CICADA-PARAM"},
 		{"comb(noise(), 2 / pitch, 0.99, 0.5)", "", "c0", "CICADA-PARAM"},
-		{"delay(delay(delay(noise(), 1ms), 2ms), 3ms)", "", "a3", "CICADA-LIMIT"},
+		{"delay(delay(delay(delay(delay(noise(), 1ms), 2ms), 3ms), 4ms), 5ms)", "", "a3", "CICADA-LIMIT"},
 	} {
 		path := filepath.Join(t.TempDir(), "invalid.cicada")
 		source := fmt.Sprintf("instrument sound { param time: ms = 10ms voice mono { out = %s } } track t sound { %s } pattern p notes { %s } scene s { t=p } song { s }", tc.expression, tc.params, tc.note)

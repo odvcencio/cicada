@@ -18,9 +18,9 @@ const MaxNodes = 128
 const MaxModulators = 32
 
 // Each delay primitive reserves a full ring before rendering. The core
-// profile admits two rings per voice, including unused graph bindings.
+// profile admits four rings per voice, including unused graph bindings.
 const MaxDelaySamples = 4096
-const MaxVoiceDelaySamples = 8192
+const MaxVoiceDelaySamples = 16384
 
 type Op uint8
 
@@ -290,7 +290,7 @@ func ValidateProgram(program *Program, sampleRate int) error {
 		}
 	}
 	if delaySamples(program) > MaxVoiceDelaySamples {
-		return validationError("voice graph exceeds 8192 delay samples (two delay nodes)")
+		return validationError("voice graph exceeds 16384 delay samples (four delay nodes)")
 	}
 	return validateDelayPitch(program, sampleRate, 0)
 }

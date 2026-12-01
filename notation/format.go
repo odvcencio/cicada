@@ -540,18 +540,31 @@ func formatDeclaration(source []byte) string {
 // FormatDrumHits prints four cells per beat. Each string is one parsed hit,
 // so ratchets and chance suffixes stay attached to their cell.
 func FormatDrumHits(hits []string) string {
-	return formatDrumSegment(hits, 0)
+	formatted, _ := formatDrumSegment(hits, 0)
+	return formatted
 }
 
-func formatDrumSegment(hits []string, firstCell int) string {
+func formatDrumSegment(items []string, firstCell int) (string, int) {
 	var out strings.Builder
-	for i, hit := range hits {
-		if i > 0 && (firstCell+i)%4 == 0 {
+	cell := firstCell
+	needSpace := false
+	for _, item := range items {
+		if item == "|" {
+			if out.Len() > 0 {
+				out.WriteByte(' ')
+			}
+			out.WriteByte('|')
+			needSpace = true
+			continue
+		}
+		if needSpace || (cell > firstCell && cell%4 == 0) {
 			out.WriteByte(' ')
 		}
-		out.WriteString(hit)
+		out.WriteString(item)
+		cell++
+		needSpace = false
 	}
-	return out.String()
+	return out.String(), cell
 }
 
 func formatDrumRows(section string, pattern *gts.Node, walker *walk.Walker) string {
@@ -589,25 +602,29 @@ func formatDrumRows(section string, pattern *gts.Node, walker *walk.Walker) stri
 func formatDrumLaneLines(lane *gts.Node, walker *walk.Walker, label, indent string) []string {
 	segments := [][]string{{}}
 	var comments []string
-	for i := 0; i < lane.NamedChildCount(); i++ {
-		child := lane.NamedChild(i)
+	for i := 0; i < lane.ChildCount(); i++ {
+		child := lane.Child(i)
 		switch walker.Type(child) {
 		case "drum_hit":
 			last := len(segments) - 1
 			segments[last] = append(segments[last], strings.Join(strings.Fields(walker.Text(child)), ""))
+		case "|":
+			last := len(segments) - 1
+			segments[last] = append(segments[last], "|")
 		case "comment":
 			comments = append(comments, walker.Text(child))
 			segments = append(segments, nil)
 		}
 	}
-	lines := []string{indent + label + " " + FormatDrumHits(segments[0])}
-	cell := len(segments[0])
+	firstLine, cell := formatDrumSegment(segments[0], 0)
+	lines := []string{indent + label + " " + firstLine}
 	for i, comment := range comments {
 		lines = append(lines, indent+comment)
-		hits := segments[i+1]
-		if len(hits) > 0 {
-			lines = append(lines, indent+strings.Repeat(" ", len(label)+1)+formatDrumSegment(hits, cell))
-			cell += len(hits)
+		items := segments[i+1]
+		if len(items) > 0 {
+			restLine, nextCell := formatDrumSegment(items, cell)
+			lines = append(lines, indent+strings.Repeat(" ", len(label)+1)+restLine)
+			cell = nextCell
 		}
 	}
 	return lines

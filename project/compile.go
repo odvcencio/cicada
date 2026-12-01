@@ -256,10 +256,13 @@ func CompilePattern(score *notation.Score, source notation.Pattern, track notati
 					}
 					velocity = n
 				}
+				step, _ := seq.UnpackStep(base.Steps[i])
 				if velocity == 0 {
+					if !step.Gate || step.Tie {
+						continue
+					}
 					return nil, &patternCompileError{position: token.Position, err: fmt.Errorf("CICADA-ROW: a velocity dot needs an earlier value")}
 				}
-				step, _ := seq.UnpackStep(base.Steps[i])
 				step.Velocity = uint8(velocity)
 				base.Steps[i], _ = seq.PackStep(step)
 			}

@@ -1,9 +1,11 @@
 package project
 
 import (
-	"m31labs.dev/cicada/notation"
 	"reflect"
+	"strings"
 	"testing"
+
+	"m31labs.dev/cicada/notation"
 )
 
 func TestVelocityRowHoldsAndRoundTrips(t *testing.T) {
@@ -57,5 +59,57 @@ func TestVelocityAndExpressionRowsRoundTrip(t *testing.T) {
 	roundTrip, ds := FromScore(parsed)
 	if roundTrip == nil || !reflect.DeepEqual(p.Patterns, roundTrip.Patterns) {
 		t.Fatalf("velocity/expression roundtrip changed patterns: %+v", ds)
+	}
+}
+
+func TestVelocityRowLeadingDotOnRestAndTieSteps(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		pattern  string
+		velocity string
+		want     []uint8
+	}{
+		{"leading rests", ". . c3 .", ". . 90 .", []uint8{0, 0, 90, 0}},
+		{"leading rest then hold", ". c3 e3 .", ". 80 . .", []uint8{0, 80, 80, 0}},
+		{"leading tie", "- c3 .", ". 72 .", []uint8{0, 72, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			score, ds := notation.Parse([]byte("cicada 2 track lead piano {} pattern notes { " + tc.pattern + " velocity: " + tc.velocity + " } scene main {lead=notes} song {main}"))
+			if len(ds) != 0 {
+				t.Fatal(ds)
+			}
+			p, ds := FromScore(score)
+			if p == nil || len(ds) != 0 {
+				t.Fatalf("unexpected diagnostics: %+v", ds)
+			}
+			for i, want := range tc.want {
+				if want == 0 {
+					continue
+				}
+				if p.Patterns[0].Data[i] == nil || p.Patterns[0].Data[i].Velocity != want {
+					t.Fatalf("step %d: got %+v, want velocity %d", i, p.Patterns[0].Data[i], want)
+				}
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name     string
+		pattern  string
+		velocity string
+	}{
+		{"rest then note with dot", ". c3 e3", ". . 90"},
+		{"chord onset with dot", "[c3 e3] g3", ". 90"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			score, ds := notation.Parse([]byte("cicada 2 track lead piano {} pattern notes { " + tc.pattern + " velocity: " + tc.velocity + " } scene main {lead=notes} song {main}"))
+			if len(ds) != 0 {
+				t.Fatal(ds)
+			}
+			p, ds := FromScore(score)
+			if p != nil || len(ds) == 0 || ds[0].Code != "CICADA-ROW" || !strings.Contains(ds[0].Message, "a velocity dot needs an earlier value") {
+				t.Fatalf("expected CICADA-ROW dot error, got p=%v ds=%+v", p, ds)
+			}
+		})
 	}
 }

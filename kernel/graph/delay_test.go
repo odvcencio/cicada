@@ -73,9 +73,39 @@ func TestDelayMemoryBudgetResetAndAllocs(t *testing.T) {
 	}
 	t.Logf("METRIC: graph callback allocations/run | %g; delay rings bytes/voice | %d; total voice storage bytes | %d", allocs, len(v.delayMemory)*4, unsafe.Sizeof(*v)+uintptr(len(v.delays))*unsafe.Sizeof(delayState{})+uintptr(len(v.delayMemory))*4)
 	p.Nodes[8] = Node{Op: Delay, A: 7, B: 2}
-	p.Len = 9
+	p.Len, p.Output = 9, 8
+	v3, err := NewVoice(p, 48_000)
+	if err != nil {
+		t.Fatalf("rejected third ring: %v", err)
+	}
+	if len(v3.delayMemory) != 12288 || p.DelaySamples() != 12288 {
+		t.Fatalf("wrong 3-tap delay storage: mem=%d samples=%d", len(v3.delayMemory), p.DelaySamples())
+	}
+	p.Nodes[9] = Node{Op: Delay, A: 8, B: 2}
+	p.Len, p.Output = 10, 9
+	v4, err := NewVoice(p, 48_000)
+	if err != nil {
+		t.Fatalf("rejected fourth ring: %v", err)
+	}
+	if len(v4.delayMemory) != 16384 || p.DelaySamples() != 16384 {
+		t.Fatalf("wrong 4-tap delay storage: mem=%d samples=%d", len(v4.delayMemory), p.DelaySamples())
+	}
+	v4.NoteOn(69, 127, false)
+	allocs4 := testing.AllocsPerRun(100, func() {
+		v4.NoteOn(72, 127, true)
+		for range 128 {
+			v4.Next()
+		}
+		v4.NoteOff()
+		v4.Reset()
+	})
+	if allocs4 != 0 {
+		t.Fatalf("4-tap delay render allocated %g objects", allocs4)
+	}
+	p.Nodes[10] = Node{Op: Delay, A: 9, B: 2}
+	p.Len, p.Output = 11, 10
 	if _, err := NewVoice(p, 48_000); err == nil {
-		t.Fatal("accepted third ring")
+		t.Fatal("accepted fifth ring")
 	}
 }
 

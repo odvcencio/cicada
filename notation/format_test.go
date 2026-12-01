@@ -456,3 +456,39 @@ song { main }
 		t.Fatalf("chain format not idempotent: %v\n%s", err, again)
 	}
 }
+
+func TestFormatDrumLanesWithBarlinesRoundTrips(t *testing.T) {
+	source := []byte("cicada 2\ntrack drums drums {}\npattern beat drums {\n  bd: X...x...x...x...|x...x*2%50...x...x...\n  sd: ....X.......X... | ....X.......X...\n}\npattern fill drums {\n  ch: x.. // pickup\n  x | x.x.x.x.\n}\nscene main { drums = beat }\nsong { main }\n")
+	doc, err := ParseDocument(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formatted, err := Format(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"  bd: X... x... x... x... | x... x*2%50... x... x...\n",
+		"  sd: .... X... .... X... | .... X... .... X...\n",
+		"  ch: x..\n  // pickup\n      x | x.x. x.x.\n",
+	} {
+		if !strings.Contains(string(formatted), want) {
+			t.Fatalf("formatted drum barlines missing %q:\n%s", want, formatted)
+		}
+	}
+	score, ds := Parse(formatted)
+	if score == nil || len(ds) != 0 {
+		t.Fatalf("formatted drum barlines diagnostics: %+v\n%s", ds, formatted)
+	}
+	if len(score.Patterns[0].Lanes[0].Hits) != 32 || len(score.Patterns[1].Lanes[0].Hits) != 12 {
+		t.Fatalf("unexpected hit counts after round-trip: bd=%d ch=%d", len(score.Patterns[0].Lanes[0].Hits), len(score.Patterns[1].Lanes[0].Hits))
+	}
+	againDoc, err := ParseDocument(formatted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := Format(againDoc)
+	if err != nil || !bytes.Equal(formatted, again) {
+		t.Fatalf("drum barline format is not idempotent: %v\n%s\n---\n%s", err, formatted, again)
+	}
+}

@@ -138,7 +138,7 @@ func Compile(src notation.Instrument) (*Program, []notation.Diagnostic) {
 		c.errorAt("CICADA-LIMIT", "voice graph exceeds 32 stateful nodes", src.Position)
 	}
 	if c.program.DelaySamples > graph.MaxVoiceDelaySamples {
-		c.errorAt("CICADA-LIMIT", "voice graph exceeds 8192 delay samples (two delay nodes, 32768 bytes per voice)", src.Position)
+		c.errorAt("CICADA-LIMIT", "voice graph exceeds 16384 delay samples (four delay nodes, 65536 bytes per voice)", src.Position)
 	}
 	if len(c.ds) == 0 {
 		if _, err := LowerForValidation(&c.program, nil); err != nil {

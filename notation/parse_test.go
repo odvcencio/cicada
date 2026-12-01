@@ -804,3 +804,25 @@ song { main }
 		}
 	}
 }
+
+func TestDrumLanesWithBarlines(t *testing.T) {
+	src := []byte("cicada 2\ntrack kit drums {}\npattern beat drums {\n  bd: X...x...x...x...|x...x...x...x...\n  sd: ....X.......X... | ....X.......X...\n  ch: x.x. x.x. x.x. x.x. | x.x. x.x. x.x. x.x.;\n}\nscene main { kit=beat }\nsong { main }\n")
+	s, ds := Parse(src)
+	if len(ds) != 0 {
+		t.Fatalf("diagnostics: %+v", ds)
+	}
+	if len(s.Patterns) != 1 || len(s.Patterns[0].Lanes) != 3 {
+		t.Fatalf("lanes = %+v", s.Patterns)
+	}
+	for _, lane := range s.Patterns[0].Lanes {
+		if len(lane.Hits) != 32 {
+			t.Fatalf("lane %s hits = %d, want 32", lane.Name, len(lane.Hits))
+		}
+	}
+	if got := s.Patterns[0].Lanes[0].Hits[16].Text; got != "x" {
+		t.Fatalf("bd hit 16 = %q, want x", got)
+	}
+	if got := s.Patterns[0].Lanes[0].Hits[16].Position.Column; got != 24 {
+		t.Fatalf("bd hit 16 column = %d, want 24", got)
+	}
+}
