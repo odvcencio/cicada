@@ -1588,6 +1588,40 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .shell #detail-panel-automation .automation-curve { border-radius:4px; background:var(--bg); }
 .shell #detail-panel-automation details > summary { color:var(--muted); font-size:12px; }
 
+/* DSP EQ and compressor/limiter curves + visual Modulator Rack inside Device Dock. */
+.shell #detail-panel-device .dsp-viz { margin:0 0 8px; padding:4px; border:1px solid var(--border); border-radius:4px; background:var(--field); }
+.shell #detail-panel-device .dsp-eq-curve,
+.shell #detail-panel-device .dsp-dyn-curve { display:block; width:100%; height:auto; }
+.shell #detail-panel-device .dsp-plot-bg { fill:var(--bg); }
+.shell #detail-panel-device .dsp-grid { stroke:var(--line); stroke-width:1; }
+.shell #detail-panel-device .dsp-grid-zero { stroke:var(--grid-strong); stroke-dasharray:3 2; }
+.shell #detail-panel-device .dsp-axis-label,
+.shell #detail-panel-device .dsp-dyn-meta { fill:var(--muted); font:500 9px var(--mono); }
+.shell #detail-panel-device .dsp-curve-fill { fill:color-mix(in srgb,var(--mint) 18%,transparent); }
+.shell #detail-panel-device .dsp-curve-line { fill:none; stroke:var(--mint); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.shell #detail-panel-device .dsp-dyn-unity { stroke:var(--grid-strong); stroke-width:1; stroke-dasharray:4 3; }
+.shell #detail-panel-device .dsp-dyn-guide { stroke:var(--amber); stroke-width:1; stroke-dasharray:2 2; opacity:.7; }
+.shell #detail-panel-device .dsp-dyn-ceiling { stroke:var(--coral); stroke-width:1.25; stroke-dasharray:3 2; }
+.shell #detail-panel-device .dsp-dyn-node { fill:var(--amber); stroke:var(--bg); stroke-width:1.5; }
+.shell #detail-panel-device .dsp-eq-node circle { fill:var(--panel); stroke:var(--amber); stroke-width:1.5; }
+.shell #detail-panel-device .dsp-eq-node text { fill:var(--amber); font:700 8.5px var(--mono); }
+
+.shell #detail-panel-device .mod-rack { display:grid; gap:8px; }
+.shell #detail-panel-device .mod-rack-section { display:grid; gap:4px; }
+.shell #detail-panel-device .mod-rack-heading { color:var(--muted); font:500 10px var(--mono); letter-spacing:.08em; text-transform:uppercase; }
+.shell #detail-panel-device .mod-rack-list { display:grid; gap:4px; margin:0; padding:0; list-style:none; }
+.shell #detail-panel-device .mod-rack-source,
+.shell #detail-panel-device .mod-rack-route { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; padding:4px 6px; border:1px solid var(--border); border-radius:3px; background:var(--panel); }
+.shell #detail-panel-device .mod-rack-badge { padding:1px 5px; border-radius:2px; background:color-mix(in srgb,var(--amber) 18%,var(--bg)); color:var(--amber); font:600 10px var(--mono); }
+.shell #detail-panel-device .mod-rack-route-label { font:500 11px var(--mono); color:var(--mint); overflow-wrap:anywhere; }
+.shell #detail-panel-device .mod-rack-actions { display:grid; gap:6px; margin-top:4px; }
+.shell #detail-panel-device .mod-rack-add { border:1px solid var(--border); border-radius:3px; padding:4px 6px; background:var(--panel); }
+.shell #detail-panel-device .mod-rack-add > summary { cursor:pointer; color:var(--amber); font:600 11px var(--mono); }
+.shell #detail-panel-device .mod-rack-add[open] > summary { margin-bottom:6px; }
+.shell #detail-panel-device .mod-rack-add .action-form { display:grid; gap:5px; }
+.shell #detail-panel-device .bus-rename > summary,
+.shell .pattern-rename > summary { cursor:pointer; color:var(--muted); font:500 11px var(--mono); }
+
 /* Library rail: a compact list in the shell's left pane. Panels keep their
    content and actions; the rail drops their card chrome and long copy. */
 .library-files { display:grid; gap:6px; margin:12px 0; }

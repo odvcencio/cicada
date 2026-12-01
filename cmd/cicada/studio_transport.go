@@ -1347,6 +1347,22 @@ func (s *studio) transportCommand(w http.ResponseWriter, r *http.Request) {
 			studioJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 			return
 		}
+	case "resume":
+		s.transport.mu.Lock()
+		hasStream := s.transport.stream != nil
+		s.transport.mu.Unlock()
+		if !hasStream && (input.Section != "" || input.Placement != "" || input.Start != "") {
+			if status, err := s.startListeningLocked(input); err != nil {
+				studioJSON(w, status, map[string]string{"error": err.Error()})
+				return
+			}
+			break
+		}
+		if err := s.transport.start(); err != nil {
+			s.transport.setError(err)
+			studioJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			return
+		}
 	case "pause":
 		s.transport.pause()
 	case "stop":

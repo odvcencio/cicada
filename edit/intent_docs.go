@@ -175,6 +175,17 @@ var intentDocs = map[string]typeDoc{
 			"Track":   "the track's name",
 		},
 	},
+	"ConsolidatePlacements": {
+		Meaning: "merges two or more contiguous pattern placements on the same track into one unified pattern and one placement, removing the original placements in one revision-checked Undo step",
+		Examples: []string{
+			"{\"kind\":\"consolidateplacements\",\"placements\":[\"intro\",\"verse\"]}",
+			"{\"kind\":\"consolidateplacements\",\"placements\":[\"intro\",\"verse\"],\"name\":\"intro-verse\"}",
+		},
+		Fields: map[string]string{
+			"Name":       "optional name for the unified pattern",
+			"Placements": "two or more contiguous placement names on one track",
+		},
+	},
 	"ConvertSongToArrange": {
 		Meaning: "rewrites a `song` block as an `arrange` block of placements",
 		Notes:   "It writes only when the render check shows the converted score renders to the same bytes; otherwise it refuses and names the cause.",
@@ -645,6 +656,19 @@ var intentDocs = map[string]typeDoc{
 		},
 		Fields: map[string]string{
 			"Entity": "track:<name>, pattern:<name> or scene:<name>",
+			"Name":   "the new name",
+		},
+	},
+	"RenameEntity": {
+		Meaning: "renames a track, pattern, scene, or user group bus and updates every reference across the editable project in one revision-checked Undo step",
+		Notes:   "Reserved mixer buses (music, sfx, master) cannot be renamed.",
+		Examples: []string{
+			"{\"kind\":\"renameentity\",\"entity\":\"track:bass\",\"name\":\"sub\"}",
+			"{\"kind\":\"renameentity\",\"entity\":\"pattern:riff\",\"name\":\"groove\"}",
+			"{\"kind\":\"renameentity\",\"entity\":\"scene:main\",\"name\":\"verse\"}",
+		},
+		Fields: map[string]string{
+			"Entity": "track:<name>, pattern:<name>, scene:<name>, or bus:<name>",
 			"Name":   "the new name",
 		},
 	},

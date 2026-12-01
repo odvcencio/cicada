@@ -106,6 +106,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 	oldPin, newPin := strings.Repeat("d", 64), strings.Repeat("e", 64)
 	fixtures := map[string]edits.Intent{
 		"editplacementselection": &edits.EditPlacementSelection{Placements: []string{"original"}, Action: "move", At: "7680ticks"},
+		"consolidateplacements":  &edits.ConsolidatePlacements{Placements: []string{"original", "second"}, Name: "merged"},
 		"setmidimapping":         &edits.SetMIDIMapping{Port: "controller", Message: "cc", Channel: 1, Number: 74, Target: "lead.cutoff"},
 		"setchord":               &edits.SetChord{Entity: "step:keys-line/0", Notes: []int{60, 64, 67}, Hold: 2, Shared: "pattern"},
 		"createpattern":          &edits.CreatePattern{Name: "new-phrase", Track: "keys", Steps: 16, Scene: "main"},
@@ -152,6 +153,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"deletescene":            &edits.DeleteScene{Scene: "other", Cascade: true},
 		"deletepattern":          &edits.DeletePattern{Pattern: "melody", Cascade: true},
 		"rename":                 &edits.Rename{Entity: "track:lead", Name: "solo"},
+		"renameentity":           &edits.RenameEntity{Entity: "bus:submix", Name: "sub"},
 		"addpreset":              &edits.AddPreset{Preset: "warm-pad", Instrument: "voice", Track: "new-keys"},
 		"addinstrument":          &edits.AddInstrument{Track: "handmade", Declaration: handmade},
 		"insertlibraryitem":      &edits.InsertLibraryItem{Track: "lead", ImportPath: "part.cicada", Reference: "voice", ItemKind: "instrument"},
@@ -213,6 +215,9 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 					owned := part
 					if kind == "recordoverdub" || kind == "editplacementselection" || kind == "edittimelinetime" {
 						owned = strings.Replace(part, "song { main*2 other recording }", "arrange { place original lead melody { at = 0ticks length = 7680ticks } }", 1)
+					}
+					if kind == "consolidateplacements" {
+						owned = strings.Replace(part, "song { main*2 other recording }", "arrange {\n  place original lead melody { at = 0ticks length = 3840ticks }\n  place second lead melody { at = 3840ticks length = 3840ticks }\n}", 1)
 					}
 					if kind == "updatesoundpack" {
 						owned = strings.Replace(part, "track keys voice {}", "sampler bench { pack=\"packs/bench/old.json\" sha256=\""+oldPin+"\" root=c4 voices=8 }\ntrack keys bench {}\ntrack pad bench {}", 1)
@@ -381,7 +386,15 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 						if err != nil || result == nil || !bytes.HasPrefix(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || !bytes.Contains(result.Files[0].After, []byte("automate lead.cutoff")) || !bytes.Contains(result.Files[0].After, []byte("place vocal-vox")) {
 							t.Fatalf("vocal conversion lost owning source or scene control: %v %v", result != nil, err)
 						}
-					case "deletetrack", "settrackvoice", "duplicatescene", "deletescene", "deletepattern", "rename":
+					case "consolidateplacements":
+						header, comments, _ := bytes.Cut(main, []byte(newline))
+						if err != nil || result == nil || !bytes.HasPrefix(result.Source, header) || !bytes.Contains(result.Source, comments) ||
+							!bytes.Contains(result.Source, []byte("pattern merged")) || len(result.Files) != 1 ||
+							result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) ||
+							!bytes.Contains(result.Files[0].After, []byte("place original lead merged")) {
+							t.Fatalf("consolidate crossed file ownership: candidate=%v error=%v", result != nil, err)
+						}
+					case "deletetrack", "settrackvoice", "duplicatescene", "deletescene", "deletepattern", "rename", "renameentity":
 						// Structural intents edit the file that declares and uses
 						// the entity, staged beside the unchanged entry.
 						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || bytes.Equal(result.Files[0].After, other) {

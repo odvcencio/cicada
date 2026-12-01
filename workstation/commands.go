@@ -21,7 +21,7 @@ func shellCommands() []command.Command {
 	}
 	cmds := []command.Command{
 		{ID: "transport.toggle", Title: "Play or pause", Group: "Transport", Keys: []string{"Space"}, Action: transport("toggle", nil)},
-		{ID: "transport.resume", Title: "Resume from marker", Group: "Transport", Keys: []string{"Shift+Space"}, Reserved: true},
+		{ID: "transport.resume", Title: "Resume from marker", Group: "Transport", Keys: []string{"Shift+Space"}, Action: transport("resume", nil)},
 		{ID: "transport.home", Title: "Return to start", Group: "Transport", Keys: []string{"Home"}, Action: transport("home", nil)},
 		{ID: "transport.record", Title: "Record or finish take", Group: "Transport", Keys: []string{"F9", "Mod+Shift+R"}, Action: command.Action{Signal: "$record", Value: "toggle"}},
 		{ID: "transport.loop", Title: "Toggle selected placement loop", Group: "Transport", Keys: []string{"Mod+L"}, When: map[string]any{"$view": "arrange", "$placementSelectionActive": true}, Action: transport("loop", nil)},
@@ -51,7 +51,7 @@ func shellCommands() []command.Command {
 		{ID: "edit.duplicate-selection", Title: "Duplicate selected clips", Group: "Edit", Keys: []string{"Mod+D"}, AllowEditable: true, When: map[string]any{"$view": "arrange", "$placementGroupActive": true}, Action: command.Action{Submit: "#placement-selection-form button[value=duplicate]"}},
 		{ID: "edit.split", Title: "Split clip", Group: "Edit", Keys: []string{"Mod+E"}, When: map[string]any{"$view": "arrange", "$placementSelectionActive": true}, Action: command.Action{Signal: "$edit", Value: "split"}},
 		{ID: "edit.split.elsewhere", Title: "Split clip", Group: "Edit", Keys: []string{"Mod+E"}, Reserved: true},
-		{ID: "edit.rename", Title: "Rename selection", Group: "Edit", Keys: []string{"Mod+R"}, Reserved: true},
+		{ID: "edit.rename", Title: "Rename selection", Group: "Edit", Keys: []string{"Mod+R"}, Action: command.Action{Signal: "$command", Value: "edit.rename"}},
 		{ID: "edit.delete", Title: "Remove selected placement", Group: "Edit", Keys: []string{"Delete", "Backspace"}, When: map[string]any{"$view": "arrange", "$placementSelectionActive": true}, Action: command.Action{Signal: "$edit", Value: "delete"}},
 
 		{ID: "tool.draw", Title: "Switch between Select and Draw", Group: "Tools", Keys: []string{"B"}, When: map[string]any{"$tool": "select"}, Action: command.Action{Signal: "$tool", Value: "draw"}},
@@ -68,8 +68,10 @@ func shellCommands() []command.Command {
 		{ID: "grid.triplet.elsewhere", Title: "Triplet grid", Group: "Tools", Keys: []string{"Mod+3"}, Reserved: true},
 		{ID: "grid.snap", Title: "Snap to grid", Group: "Tools", Keys: []string{"Mod+4"}, When: map[string]any{"$view": "arrange"}, Action: command.Action{Signal: "$command", Value: "grid.snap"}},
 		{ID: "grid.snap.elsewhere", Title: "Snap to grid", Group: "Tools", Keys: []string{"Mod+4"}, Reserved: true},
-		{ID: "arrange.consolidate", Title: "Consolidate", Group: "Arrange", Keys: []string{"Mod+J"}, Reserved: true},
-		{ID: "arrange.group", Title: "Group", Group: "Arrange", Keys: []string{"Mod+G"}, Reserved: true},
+		{ID: "arrange.consolidate", Title: "Consolidate", Group: "Arrange", Keys: []string{"Mod+J"}, When: map[string]any{"$view": "arrange", "$placementGroupActive": true}, Action: command.Action{Signal: "$command", Value: "arrange.consolidate"}},
+		{ID: "arrange.consolidate.elsewhere", Title: "Consolidate", Group: "Arrange", Keys: []string{"Mod+J"}, Reserved: true},
+		{ID: "arrange.group", Title: "Group", Group: "Arrange", Keys: []string{"Mod+G"}, When: map[string]any{"$view": "arrange", "$placementGroupActive": true}, Action: command.Action{Signal: "$command", Value: "arrange.group"}},
+		{ID: "arrange.group.elsewhere", Title: "Group", Group: "Arrange", Keys: []string{"Mod+G"}, Reserved: true},
 		// Quantize submits the Clip tab's form, which acts on the whole pattern,
 		// only while that tab is on screen ($notesVisible, from the engine the
 		// form mounts). Otherwise the reserved mirror consumes the chord. The
@@ -121,6 +123,8 @@ var shellToggleMirrors = map[string]bool{
 	"grid.narrower.elsewhere":  true,
 	"grid.wider.elsewhere":     true,
 	"grid.triplet.elsewhere":   true,
-	"grid.snap.elsewhere":      true,
-	"notes.quantize.elsewhere": true,
+	"grid.snap.elsewhere":           true,
+	"arrange.consolidate.elsewhere": true,
+	"arrange.group.elsewhere":       true,
+	"notes.quantize.elsewhere":      true,
 }

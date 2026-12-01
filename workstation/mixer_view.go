@@ -519,12 +519,15 @@ func (s *studioApp) addBusControl(v workspace, csrf string, mixer mixerState) go
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "mixer-add-bus__body")), body))
 }
 
-// removeBusAction removes a user-declared group bus.
+// removeBusAction provides rename and removal controls for a user-declared group bus.
 func (s *studioApp) removeBusAction(v workspace, csrf string, c mixerChannel) []gosx.Node {
 	if c.Kind != "bus" || c.ID == "music" || c.ID == "sfx" {
 		return nil
 	}
 	return []gosx.Node{
+		gosx.El("details", gosx.Attrs(gosx.Attr("class", "bus-rename"), gosx.Attr("data-bus-rename", c.ID), gosx.BoolAttr("data-discard-on-close")),
+			gosx.El("summary", gosx.Text("Rename bus")),
+			s.form(v, csrf, "mixer", "bus-rename", hidden("bus", c.ID), field("Bus name", textInput("name", c.ID)), submit("", "", "Rename bus"))),
 		s.form(v, csrf, "mixer", "mixer", hidden("source_revision", v.SourceRevision), hidden("action", "remove-bus"), hidden("bus", c.ID), submit("", "", "Remove bus")),
 	}
 }

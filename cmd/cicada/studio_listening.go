@@ -238,6 +238,44 @@ func (s *studio) startListeningLocked(input studioTransportInput) (int, error) {
 		if err == nil {
 			v.EndTick, err = notation.MusicalTicks(p.MeterMap(), input.End, true)
 		}
+	case "resume":
+		v.Kind, v.Loop = "range", false
+		v.EndTick = studioArrangementEnd(p)
+		switch {
+		case input.Section != "":
+			if p.Arrange == nil {
+				err = fmt.Errorf("this score has song blocks instead of section markers")
+				break
+			}
+			found := false
+			for _, section := range p.Arrange.Sections(v.EndTick) {
+				if section.ID == input.Section {
+					v.Name, v.StartTick, found = section.ID, section.AtTick, true
+					break
+				}
+			}
+			if !found {
+				err = fmt.Errorf("section marker %q is no longer in the score", input.Section)
+			}
+		case input.Placement != "":
+			if p.Arrange == nil {
+				err = fmt.Errorf("named placement resume requires an arrange block")
+				break
+			}
+			found := false
+			for _, place := range p.Arrange.Placements {
+				if place.ID == input.Placement {
+					v.Name, v.StartTick, found = place.ID, place.AtTick, true
+					break
+				}
+			}
+			if !found {
+				err = fmt.Errorf("placement %q is no longer in the score", input.Placement)
+			}
+		default:
+			v.Name = "Marker"
+			v.StartTick, err = notation.MusicalTicks(p.MeterMap(), input.Start, true)
+		}
 	}
 	if err != nil {
 		return http.StatusUnprocessableEntity, err

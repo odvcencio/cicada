@@ -141,13 +141,16 @@ func (p *shellPage) regionContent(id string) (gosx.Node, bool) {
 	case "project":
 		return ui.ScoreTitle(ui.ScoreTitleProps{Title: p.props.Title, Filename: p.props.Filename}), true
 	case "transport":
-		return p.form("transport-form", "transport", button("home", "Return to start", "▏◀"), button("play", "Play", "▶"), button("pause", "Pause", "Ⅱ"), button("stop", "Stop", "■")), true
+		resumeBtn := gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "action"), gosx.Attr("value", "resume"), gosx.Attr("aria-label", "Resume from marker"), gosx.Attr("tabindex", "-1"), gosx.Attr("aria-hidden", "true"), gosx.BoolAttr("hidden")), gosx.Text("Resume"))
+		return p.form("transport-form", "transport", button("home", "Return to start", "▏◀"), button("play", "Play", "▶"), button("pause", "Pause", "Ⅱ"), button("stop", "Stop", "■"), hidden("placement", ""), hidden("section", ""), resumeBtn), true
 	case "tempo":
 		return ui.Tempo(ui.TempoProps{Tempo: p.props.Tempo, Key: p.props.Key}), true
 	case "actions":
 		return gosx.Fragment(
 			p.form("undo-form", "undo", hidden("source_revision", p.view.SourceRevision), file("Undo", "↶")),
 			p.form("redo-form", "redo", hidden("source_revision", p.view.SourceRevision), file("Redo", "↷")),
+			gosx.El("div", gosx.Attrs(gosx.BoolAttr("hidden"), gosx.Attr("aria-hidden", "true")),
+				p.form("arrange-group-form", "arrange-group", hidden("source_revision", p.view.SourceRevision), hidden("track", ""), hidden("tracks", ""), gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit")), gosx.Text("Group")))),
 		), true
 	case "status":
 		return gosx.Fragment(

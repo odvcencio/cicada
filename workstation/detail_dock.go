@@ -114,6 +114,7 @@ func (s *studioApp) deviceDock(ctx *server.Context, v workspace, csrf string) go
 		groups = append(groups, group("Mix and routing", []gosx.Node{failure(mixerErr)}))
 	case channel.Kind == "return" || channel.Kind == "effect":
 		title, controls := "Return effect", s.effectControls(v, csrf, channel.Effect)
+		controls = append([]gosx.Node{s.deviceEffectVisual(v, channel.Effect)}, controls...)
 		if channel.Kind == "effect" {
 			title = "Effect"
 			if !channel.Inserted {
@@ -145,12 +146,16 @@ func (s *studioApp) deviceDock(ctx *server.Context, v workspace, csrf string) go
 		for _, name := range channel.Strip.Inserts {
 			for _, effect := range mixer.Effects {
 				if effect.Name == name {
-					inserts = append(inserts, gosx.El("details", gosx.Attrs(gosx.Attr("class", "device-effect"), gosx.Attr("id", "device-effect-"+name)), gosx.El("summary", gosx.Text(name)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "device-controls")), gosx.Fragment(s.effectControls(v, csrf, effect)...))))
+					effectBody := append([]gosx.Node{s.deviceEffectVisual(v, effect)}, s.effectControls(v, csrf, effect)...)
+					inserts = append(inserts, gosx.El("details", gosx.Attrs(gosx.Attr("class", "device-effect"), gosx.Attr("id", "device-effect-"+name)), gosx.El("summary", gosx.Text(name)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "device-controls")), gosx.Fragment(effectBody...))))
 				}
 			}
 		}
 
 		groups = append(groups, group("Mix and routing", controls), group("Insert effects", inserts))
+	}
+	if channel.Kind == "track" {
+		groups = append(groups, group("Modulators", s.deviceModulatorRack(v, csrf, channel.ID)))
 	}
 	content := ui.Panel(ui.PanelProps{ID: "device-editor", Title: channel.Title(), Description: "Channel controls, instrument settings and effects. Changes save to the score and support Undo."},
 		devicePicker(v.Project, query, channel, strips, effects), gosx.El("div", attrs, gosx.Fragment(groups...)))

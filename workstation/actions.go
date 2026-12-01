@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/workstation/control"
 	"m31labs.dev/gosx/action"
@@ -250,6 +252,9 @@ func (s *studioApp) actions() map[string]action.Handler {
 	edit := func(f map[string]string) map[string]any { return map[string]any{"revision": f["revision"]} }
 	return map[string]action.Handler{
 		"track-rename":    s.renameTrack,
+		"pattern-rename":  s.renameEntityAction("pattern", "Pattern renamed."),
+		"bus-rename":      s.renameEntityAction("bus", "Bus renamed."),
+		"arrange-group":   s.groupTracksAction,
 		"scene-rename":    s.structureAction("scene-rename"),
 		"scene-duplicate": s.structureAction("scene-duplicate"),
 		"scene-add":       s.structureAction("scene-add"),
@@ -317,37 +322,45 @@ func (s *studioApp) actions() map[string]action.Handler {
 			}
 			return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["command"], "path": f["path"], "name": f["takeId"], "value": map[string]any{"number": number, "replace": f["replace"] == "on", "monitor": f["monitor"] == "on"}}, nil
 		}),
-		"automation": s.mutation("/api/automation", func(f map[string]string) (any, error) {
-			if f["action"] == "mod-source-add" {
-				return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["action"], "value": map[string]string{"sourcekind": f["sourcekind"], "name": f["name"], "rate": f["rate"], "wave": f["wave"], "source": f["source"]}}, nil
+		"automation": func(ctx *action.Context) error {
+			if err := actionValues(ctx); err != nil {
+				return err
 			}
-			if f["action"] == "mod-source-edit" {
-				index := 0
-				if f["operation"] == "point-set" || f["operation"] == "point-remove" {
-					var err error
-					index, err = integer(f, "index")
-					if err != nil {
-						return nil, err
-					}
+			if ctx.FormData["action"] == "mod-rack-lfo" || ctx.FormData["action"] == "mod-rack-env" {
+				return s.modRackAction(ctx)
+			}
+			return s.mutation("/api/automation", func(f map[string]string) (any, error) {
+				if f["action"] == "mod-source-add" {
+					return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["action"], "value": map[string]string{"sourcekind": f["sourcekind"], "name": f["name"], "rate": f["rate"], "wave": f["wave"], "source": f["source"]}}, nil
 				}
-				return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["action"], "value": map[string]any{"operation": f["operation"], "source": f["source"], "field": f["field"], "value": f["value"], "index": index, "at": f["at"], "shape": f["shape"]}}, nil
-			}
-			if f["action"] == "mod-route" {
-				return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["action"], "value": map[string]string{"operation": f["operation"], "source": f["source"], "target": f["target"], "mode": f["mode"], "depth": f["depth"]}}, nil
-			}
-			if f["action"] == "automation-point-set" || f["action"] == "automation-point-remove" {
-				curve := 0.0
-				if f["shape"] == "curve" {
-					var err error
-					curve, err = finiteNumber(f, "curve")
-					if err != nil || curve < -8 || curve > 8 {
-						return nil, fmt.Errorf("curve tension must be −8 to +8")
+				if f["action"] == "mod-source-edit" {
+					index := 0
+					if f["operation"] == "point-set" || f["operation"] == "point-remove" {
+						var err error
+						index, err = integer(f, "index")
+						if err != nil {
+							return nil, err
+						}
 					}
+					return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["action"], "value": map[string]any{"operation": f["operation"], "source": f["source"], "field": f["field"], "value": f["value"], "index": index, "at": f["at"], "shape": f["shape"]}}, nil
 				}
-				return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["action"], "path": f["path"], "value": map[string]any{"oldAt": f["oldAt"], "at": f["at"], "value": f["value"], "shape": f["shape"], "curve": curve}}, nil
-			}
-			return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["action"], "scene": f["scene"], "path": f["path"], "value": f["value"]}, nil
-		}),
+				if f["action"] == "mod-route" {
+					return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["action"], "value": map[string]string{"operation": f["operation"], "source": f["source"], "target": f["target"], "mode": f["mode"], "depth": f["depth"]}}, nil
+				}
+				if f["action"] == "automation-point-set" || f["action"] == "automation-point-remove" {
+					curve := 0.0
+					if f["shape"] == "curve" {
+						var err error
+						curve, err = finiteNumber(f, "curve")
+						if err != nil || curve < -8 || curve > 8 {
+							return nil, fmt.Errorf("curve tension must be −8 to +8")
+						}
+					}
+					return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["action"], "path": f["path"], "value": map[string]any{"oldAt": f["oldAt"], "at": f["at"], "value": f["value"], "shape": f["shape"], "curve": curve}}, nil
+				}
+				return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["action"], "scene": f["scene"], "path": f["path"], "value": f["value"]}, nil
+			})(ctx)
+		},
 		"clip": s.mutation("/api/clip", func(f map[string]string) (any, error) {
 			payload := map[string]any{"revision": f["revision"], "action": f["action"], "pattern": f["pattern"], "newName": f["newName"], "scene": f["scene"], "track": f["track"]}
 			if f["action"] == "clip-settings" {
@@ -799,4 +812,218 @@ func (s *studioApp) actions() map[string]action.Handler {
 			}, nil
 		}),
 	}
+}
+
+func (s *studioApp) renameEntityAction(kind, notice string) action.Handler {
+	return func(ctx *action.Context) error {
+		if err := actionValues(ctx); err != nil {
+			return err
+		}
+		f := ctx.FormData
+		if f["revision"] == "" || f["source_revision"] == "" {
+			return action.Error(http.StatusConflict, "Refresh Studio before renaming.")
+		}
+		target := strings.TrimSpace(f[kind])
+		name := strings.TrimSpace(f["name"])
+		if target == "" || name == "" {
+			return action.Validation("Enter a new name.", nil, f)
+		}
+		if kind == "pattern" {
+			if err := s.guardRetainedNoteWork(ctx); err != nil {
+				return err
+			}
+		}
+		env := edit.Envelope{
+			Version:  edit.EnvelopeVersion,
+			Revision: f["revision"],
+			Intents:  []edit.Intent{&edit.RenameEntity{Entity: edit.EntityID(kind + ":" + target), Name: name}},
+		}
+		var result any
+		req := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
+		if err := s.backend.call(req, http.MethodPost, "/api/intents", env, &result); err != nil {
+			var failure *backendError
+			if errors.As(err, &failure) {
+				refusal := action.Error(failure.Status, failure.Message)
+				refusal.Result.Values = f
+				return refusal
+			}
+			unknown := action.Error(http.StatusServiceUnavailable, "Could not confirm whether "+kind+" was renamed. Refresh saved state before retrying.")
+			unknown.Result.Values = f
+			return unknown
+		}
+		ctx.FormData = nil
+		ctx.RedirectBackWithMessage(shellRedirect(ctx.Request, "/?panel=session"), notice)
+		return nil
+	}
+}
+
+func (s *studioApp) groupTracksAction(ctx *action.Context) error {
+	if err := actionValues(ctx); err != nil {
+		return err
+	}
+	f := ctx.FormData
+	if f["revision"] == "" || f["source_revision"] == "" {
+		return action.Error(http.StatusConflict, "Refresh Studio before grouping tracks.")
+	}
+	var tracks []string
+	if raw := strings.TrimSpace(f["tracks"]); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if id := strings.TrimSpace(part); id != "" {
+				tracks = append(tracks, id)
+			}
+		}
+	} else if t := strings.TrimSpace(f["track"]); t != "" {
+		tracks = append(tracks, t)
+	}
+	return s.groupTracksIntoBus(ctx, f, tracks, nil)
+}
+
+func (s *studioApp) groupTracksIntoBus(ctx *action.Context, f map[string]string, tracks []string, v *workspace) error {
+	if len(tracks) == 0 {
+		return action.Validation("Select at least one track or clip to group.", nil, f)
+	}
+	if v == nil {
+		var loaded workspace
+		if err := s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/workspace", nil, &loaded); err != nil || loaded.Project == nil {
+			return action.Error(http.StatusServiceUnavailable, "Could not read workspace tracks before grouping.")
+		}
+		v = &loaded
+	}
+	used := map[string]bool{"music": true, "sfx": true, "master": true}
+	for _, b := range v.Project.Buses {
+		used[b.ID] = true
+	}
+	for _, t := range v.Project.Tracks {
+		used[t.ID] = true
+	}
+	for _, e := range v.Project.Effects {
+		used[e.ID] = true
+	}
+	base := "grp"
+	if len(tracks) == 1 {
+		base = tracks[0]
+		if len(base) > 58 {
+			base = base[:58]
+		}
+		base += "-grp"
+	}
+	busName := base
+	if used[busName] {
+		busName = ""
+	}
+	for n := 1; busName == ""; n++ {
+		candidate := fmt.Sprintf("%s-%d", base, n)
+		if len(tracks) > 1 {
+			candidate = fmt.Sprintf("grp-%d", n)
+		}
+		if len(candidate) <= 64 && !used[candidate] {
+			busName = candidate
+		}
+	}
+	intents := make([]edit.Intent, 0, 1+len(tracks))
+	intents = append(intents, &edit.AddBus{Name: busName, Out: "music"})
+	quoted := json.RawMessage(strconv.Quote(busName))
+	for _, t := range tracks {
+		intents = append(intents, &edit.SetParam{Entity: edit.EntityID("param:" + t + ".out"), Value: quoted})
+	}
+	req := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: intents}
+	var result any
+	if err := s.backend.call(req, http.MethodPost, "/api/intents", env, &result); err != nil {
+		var failure *backendError
+		if errors.As(err, &failure) {
+			refusal := action.Error(failure.Status, failure.Message)
+			refusal.Result.Values = f
+			return refusal
+		}
+		return action.Error(http.StatusServiceUnavailable, "Could not confirm whether tracks were grouped. Refresh saved state before retrying.")
+	}
+	target := url.URL{Path: "/", RawQuery: "panel=session"}
+	if from, ok := shellOrigin(ctx.Request); ok {
+		target.Path, target.RawQuery = from.Path, from.RawQuery
+	}
+	query := target.Query()
+	query.Del(placementSelectionQuery)
+	target.RawQuery = query.Encode()
+	ctx.FormData = nil
+	ctx.RedirectBackWithMessage(shellRedirect(ctx.Request, target.RequestURI()), fmt.Sprintf("Grouped into bus %s.", busName))
+	return nil
+}
+
+func (s *studioApp) modRackAction(ctx *action.Context) error {
+	f := ctx.FormData
+	if f["revision"] == "" || f["source_revision"] == "" {
+		return action.Error(http.StatusConflict, "Refresh Studio before adding a modulation route.")
+	}
+	target := strings.TrimSpace(f["target"])
+	mode := strings.TrimSpace(f["mode"])
+	depth := strings.TrimSpace(f["depth"])
+	if target == "" || mode == "" || depth == "" {
+		return action.Validation("Choose a target, mode, and depth for the modulation route.", nil, f)
+	}
+	var v workspace
+	if err := s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/workspace", nil, &v); err != nil || v.Project == nil {
+		return action.Error(http.StatusServiceUnavailable, "Could not inspect project modulators before adding route.")
+	}
+	usedMod := map[string]bool{}
+	for _, mod := range v.Project.Modulators {
+		usedMod[mod.ID] = true
+	}
+	nextModName := func(prefix string) string {
+		for n := 1; ; n++ {
+			candidate := fmt.Sprintf("%s%d", prefix, n)
+			if !usedMod[candidate] {
+				return candidate
+			}
+		}
+	}
+	var intents []edit.Intent
+	sourceName := strings.TrimSpace(f["source"])
+	switch f["action"] {
+	case "mod-rack-lfo":
+		if sourceName == "" || sourceName == "new" {
+			sourceName = nextModName("lfo")
+			rate := strings.TrimSpace(f["rate"])
+			if rate == "" {
+				rate = "1/4"
+			}
+			wave := strings.TrimSpace(f["wave"])
+			if wave == "" {
+				wave = "sine"
+			}
+			intents = append(intents, &edit.AddModulator{SourceKind: "lfo", Name: sourceName, Rate: rate, Wave: wave})
+		}
+	case "mod-rack-env":
+		follow := strings.TrimSpace(f["follow"])
+		if follow == "" {
+			return action.Validation("Choose a track for the Envelope Follower.", nil, f)
+		}
+		sourceName = ""
+		for _, mod := range v.Project.Modulators {
+			if mod.Kind == "envelope" && mod.Source == follow {
+				sourceName = mod.ID
+				break
+			}
+		}
+		if sourceName == "" {
+			sourceName = nextModName("env")
+			intents = append(intents, &edit.AddModulator{SourceKind: "envelope", Name: sourceName, Source: follow})
+		}
+	}
+	intents = append(intents, &edit.ModulationRoute{Operation: "add", Source: sourceName, Target: target, Mode: mode, Depth: depth})
+	req := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: intents}
+	var result any
+	if err := s.backend.call(req, http.MethodPost, "/api/intents", env, &result); err != nil {
+		var failure *backendError
+		if errors.As(err, &failure) {
+			refusal := action.Error(failure.Status, failure.Message)
+			refusal.Result.Values = f
+			return refusal
+		}
+		return action.Error(http.StatusServiceUnavailable, "Could not confirm whether the modulation route was added. Refresh saved state before retrying.")
+	}
+	ctx.FormData = nil
+	ctx.RedirectBackWithMessage(shellRedirect(ctx.Request, "/?panel=session"), fmt.Sprintf("Modulation %s -> %s added.", sourceName, target))
+	return nil
 }
