@@ -15,12 +15,12 @@ its own `cicada.mod`, source edition 2, license `MIT`, and author `Cicada projec
 
 | Import | Public declarations | Source |
 | --- | --- | --- |
-| `std/synth` | `glassbass`, `nightbass`, `tymbal`, `subline`, `glass` instruments | `examples/glassbass.cicada`, `examples/cicada-chorus.cicada`, `examples/circuit-kit.cicada`, `examples/multifile/parts/voices.cicada` |
-| `std/drums` | `kick`, `circuit-kick`, `snare`, `hat` instruments; `steel`, `circuit` kits | `examples/authored-kit.cicada`, `examples/circuit-kit.cicada` |
+| `std/synth` | `glassbass`, `nightbass`, `tymbal`, `subline`, `glass`, `vox-chop`, `reese-bass`, `sub-808`, `warm-pluck`, `supersaw-lead` instruments | `examples/glassbass.cicada`, `examples/cicada-chorus.cicada`, `examples/circuit-kit.cicada`, `examples/multifile/parts/voices.cicada`, studio synth graphs |
+| `std/drums` | `kick`, `circuit-kick`, `snare`, `hat`, UKG (`ukg-*`), 808 (`*-808`), 909 (`*-909`), DnB (`*-dnb`) instruments; `steel`, `circuit`, `ukg`, `kit-808`, `kit-909`, `kit-dnb` kits | `examples/authored-kit.cicada`, `examples/circuit-kit.cicada`, studio drum graphs |
 | `std/drum-machines` | `boom-kit`, `punch-kit` original drum kits (older names `eight-oh-eight`, `nine-oh-nine` still work) | [Classic Drum Study](../../examples/drum-machines/main.cicada), [sound design and limits](drum-machines/README.md) |
-| `std/fx` | `drive`, `delay`, `reverb`, `comp`, `master-air`, `master-glue`, `drum-punch`, `warm-drive`, `sub-clean`, `pump-sidechain`, `wide-chorus`, `slap-delay` effects | `examples/fx-bus.cicada`, `examples/fx/compressor-bus.cicada`, `examples/std-fx/main.cicada` |
+| `std/fx` | `drive`, `delay`, `reverb`, `comp`, `master-air`, `master-glue`, `master-clip`, `master-limiter`, `master-width`, `master-clean`, `drum-punch`, `drum-glue`, `drum-snap`, `warm-drive`, `sub-clean`, `pump-sidechain`, `wide-chorus`, `track-wide`, `vocal-deess`, `vocal-presence`, `mud-cut`, `slap-delay`, `dub-delay`, `plate-room`, `lush-hall` effects | `examples/fx-bus.cicada`, `examples/fx/compressor-bus.cicada`, `examples/std-fx/main.cicada`, studio FX chains |
 | `std/keys` | 21 original native keyboard presets: electric pianos, Clav, tonewheel organ, FM, analog poly keys, ensemble strings | [Keyboard patches](keys/README.md) |
-| `std/presets` | `acid-squelch`, `acid-round`, `acid-bite`; `kit-tight`, `kit-roomy`, `kit-lofi`, `kit-ukg`; `glass-bell`, `m1-organ-bass` | Acid voice, built-in drum kit, and curated keyboard parameter presets |
+| `std/presets` | `acid-squelch`, `acid-round`, `acid-bite`, `mono-lead`; `kit-tight`, `kit-roomy`, `kit-lofi`, `kit-ukg`, `kit-909`, `kit-808`, `kit-boom-bap`, `kit-jungle`, `kit-neosoul`; `glass-bell`, `m1-organ-bass`, `sub-808`, `reese-fm`, `slap-fm`, `ukg-sub`, `suitcase-rhodes`, `dusty-wurli`, `juno-pad`, `solina-strings`, `prophet-stabs`, `warm-brass`, `velvet-piano` | Acid voice, built-in drum kit, and curated keyboard parameter presets |
 
 The graph voices preserve their example definitions. `circuit-kick` renames the
 Circuit kit's kick so it can coexist with the Authored kit's pitched `kick`.

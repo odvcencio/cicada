@@ -53,3 +53,79 @@ instrument glass {
     out = sine(pitch) * env(gate, 90ms) * velocity
   }
 }
+
+instrument vox-chop {
+  param cutoff = 1800Hz
+  param vowel = 0.5
+  param decay = 240ms
+  param air = 0.18
+  voice poly {
+    let exc = saw(pitch) * 0.55 + sine(pitch) * 0.35 + pulse(pitch * 2, 0.35) * 0.1
+    let f1 = cutoff * (0.35 + vowel * 0.35)
+    let f2 = cutoff * (1.1 + vowel * 0.8)
+    let form1 = highpass(svf(exc, f1, 0.45), f1 * 0.55)
+    let form2 = highpass(svf(exc, f2, 0.5), f2 * 0.65)
+    let breath = highpass(lowpass(noise(), 6500Hz), 2200Hz) * air * 0.25
+    let amp = adsr(gate, 6ms, decay, 0.55, 90ms)
+    out = lowpass(tanh((form1 * 0.65 + form2 * 0.45 + breath) * 1.4), sample_rate * 0.42) * amp * (0.4 + velocity * 0.6) * 0.38
+  }
+}
+
+instrument reese-bass {
+  octave = 2
+  param cutoff = 420Hz
+  param res = 0.32
+  param detune = 0.012
+  param sub = 0.45
+  voice mono {
+    let osc = (saw(pitch / exp2(detune)) + saw(pitch * exp2(detune))) * 0.5
+    let low = sine(pitch / 2) * sub
+    let amp = adsr(gate, 8ms, 280ms, 0.85, 110ms)
+    let sweep = cutoff * exp2(adsr(gate, 12ms, 340ms, 0.25, 120ms) * 1.8)
+    let body = ladder(osc, sweep, res) * (1 - sub * 0.35) + low
+    out = highpass(tanh(body * 1.25), 26Hz) * amp * (0.55 + velocity * 0.45) * 0.48
+  }
+}
+
+instrument sub-808 {
+  octave = 2
+  param punch = 0.65
+  param glide = 28ms
+  param drive = 0.35
+  param decay = 680ms
+  voice mono {
+    let drop = env(gate, glide) * punch * 2.2
+    let amp = adsr(gate, 2ms, decay, 0.15, 95ms)
+    let core = sine(pitch * exp2(drop))
+    let sat = tanh(core * (1 + drive * 3.5))
+    out = lowpass(mix(core, sat, drive), 2400Hz) * amp * (0.6 + velocity * 0.4) * 0.65
+  }
+}
+
+instrument warm-pluck {
+  param cutoff = 680Hz
+  param decay = 260ms
+  param bright = 2.6
+  voice poly {
+    let tri = sine(pitch) * 0.55 + lowpass(square(pitch), pitch * 3) * 0.45
+    let body = (tri + saw(pitch * 1.004)) * 0.5
+    let amp = adsr(gate, 2ms, decay, 0.08, 120ms)
+    let snap = adsr(gate, 1ms, decay * 0.75, 0, 80ms)
+    out = svf(body, cutoff * exp2(snap * bright), 0.22) * amp * (0.35 + velocity * 0.65) * 0.36
+  }
+}
+
+instrument supersaw-lead {
+  param cutoff = 4200Hz
+  param detune = 0.015
+  param release = 220ms
+  voice poly {
+    let s0 = saw(pitch)
+    let s1 = saw(pitch * exp2(detune * 0.5)) + saw(pitch / exp2(detune * 0.5))
+    let s2 = saw(pitch * exp2(detune)) + saw(pitch / exp2(detune))
+    let stack = (s0 + s1 + s2) * 0.2
+    let amp = adsr(gate, 8ms, 320ms, 0.78, release)
+    let envf = adsr(gate, 12ms, 280ms, 0.55, release)
+    out = highpass(svf(stack, cutoff * (0.45 + envf * 0.55), 0.24), 160Hz) * amp * (0.45 + velocity * 0.55) * 0.34
+  }
+}
