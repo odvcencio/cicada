@@ -41,6 +41,7 @@ func placementSelectionBar(v workspace, csrf, primary string, selected []string)
 		gosx.El("span", gosx.Attrs(gosx.Attr("class", "placement-selection-count"), gosx.BoolAttr("data-placement-selection-count"), gosx.Attr("aria-live", "polite"), gosx.BoolAttr("hidden"))),
 		field("Start at", start),
 		submit("action", "move", "Move selected"), submit("action", "duplicate", "Duplicate selected"),
+		submit("action", "consolidate", "Consolidate"), submit("action", "group", "Group tracks"),
 		gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("data-placement-selection-clear"), gosx.BoolAttr("hidden")), gosx.Text("Clear selection")))
 	return gosx.El("details", attrs,
 		gosx.El("summary", gosx.Text("Select clips")),
@@ -76,6 +77,49 @@ func (s *studioApp) editPlacementSelection(ctx *action.Context) error {
 		return action.Validation("Select clips in the timeline first.", nil, f)
 	}
 	slices.Sort(ids)
+	switch f["action"] {
+	case "consolidate":
+		request := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
+		env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: []edit.Intent{&edit.ConsolidatePlacements{Placements: ids}}}
+		var result any
+		if err := s.backend.call(request, http.MethodPost, "/api/intents", env, &result); err != nil {
+			var failure *backendError
+			if errors.As(err, &failure) {
+				refusal := action.Error(failure.Status, failure.Message)
+				refusal.Result.Values = f
+				return refusal
+			}
+			return action.Error(http.StatusServiceUnavailable, "Could not confirm whether placements were consolidated. Refresh saved state before retrying.")
+		}
+		target := url.URL{Path: "/", RawQuery: "panel=session"}
+		if from, ok := shellOrigin(ctx.Request); ok {
+			target.Path, target.RawQuery = from.Path, from.RawQuery
+		}
+		query := target.Query()
+		query.Del(placementSelectionQuery)
+		target.RawQuery = query.Encode()
+		ctx.FormData = nil
+		ctx.RedirectBackWithMessage(shellRedirect(ctx.Request, target.RequestURI()), fmt.Sprintf("Consolidated %d clips into one pattern.", len(ids)))
+		return nil
+	case "group":
+		var v workspace
+		if err := s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/workspace", nil, &v); err != nil || v.Project == nil || v.Project.Arrange == nil {
+			return action.Error(http.StatusServiceUnavailable, "Could not read workspace tracks before grouping.")
+		}
+		selected := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			selected[id] = true
+		}
+		var tracks []string
+		seen := map[string]bool{}
+		for _, p := range v.Project.Arrange.Placements {
+			if selected[p.ID] && p.Track != "" && !seen[p.Track] {
+				seen[p.Track] = true
+				tracks = append(tracks, p.Track)
+			}
+		}
+		return s.groupTracksIntoBus(ctx, f, tracks, &v)
+	}
 	intent := &edit.EditPlacementSelection{Placements: ids, Action: f["action"], At: f["at"]}
 	request := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
 	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: []edit.Intent{intent}}

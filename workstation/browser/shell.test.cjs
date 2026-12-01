@@ -128,7 +128,7 @@ test('shell renders every region without a page scrollbar', async () => {
 
 test('shell keyboard: a reserved chord does nothing and is listed as unavailable', {timeout: 45_000}, async () => {
   const {page, requests} = await openShell();
-  const chord = await page.evaluate(() => window.__gosx.commands.platformMod() === 'meta' ? 'Meta+j' : 'Control+j');
+  const chord = await page.evaluate(() => window.__gosx.commands.platformMod() === 'meta' ? 'Meta+u' : 'Control+u');
   try {
     const before = requests.length;
     // Install the observer before sending either chord. Code owns shortcuts
@@ -159,22 +159,24 @@ test('shell keyboard: a reserved chord does nothing and is listed as unavailable
         const active = document.activeElement;
         return {
           active: {tag: active?.tagName, id: active?.id, editable: active?.isContentEditable},
-          registered: commands?.list?.().some(command => command.id === 'arrange.consolidate'),
-          available: commands?.available?.('arrange.consolidate'),
+          registered: commands?.list?.().some(command => command.id === 'notes.quantize.elsewhere'),
+          available: commands?.available?.('notes.quantize.elsewhere'),
           shell: document.querySelector('#studio-shell')?.getAttribute('data-shell-actions'),
           observed: window.__reservedChord,
         };
       });
       assert.fail('reserved '+chord+' did not report its unavailable command: ' + JSON.stringify(diagnostic) + '; ' + error.message);
     }
-    assert.deepEqual(await page.evaluate(() => window.__reservedChord.unavailable), ['arrange.consolidate']);
+    assert.deepEqual(await page.evaluate(() => window.__reservedChord.unavailable), ['notes.quantize.elsewhere']);
     assert.deepEqual(actionPosts(requests.slice(before)), [], 'a reserved chord submits no action');
     // The Shortcuts button opens the same disclosure the palette chord does.
     await page.locator('button[data-gosx-disclosure-target="#palette"]').click();
     const dialog = page.locator('#palette');
     await dialog.waitFor({state: 'visible'});
-    const row = dialog.locator('li', {hasText: 'Consolidate'});
-    assert.match(await row.innerText(), /Unavailable/);
+    for (const label of ['Consolidate', 'Group', 'Resume from marker', 'Rename selection']) {
+      const row = dialog.locator('li', {hasText: label});
+      assert.doesNotMatch(await row.innerText(), /Unavailable/);
+    }
     await page.keyboard.press('Escape');
     await dialog.waitFor({state: 'hidden'});
     // Browsers report ? as key "?" or, with Shift held, as "/"; both chords are registered.

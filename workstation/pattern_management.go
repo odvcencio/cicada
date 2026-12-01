@@ -93,11 +93,14 @@ func (s *studioApp) patternManagement(ctx *server.Context, v workspace, csrf str
 		destination = form("pattern", hidden("action", "bind"), hidden("pattern", pattern.ID), field("Scene", selectInput("scene", value("bind", "scene", q.Get("scene")), scenes)), field("Track", selectInput("track", value("bind", "track", preferred), tracks)), submit("binding", "play", "Assign to scene"), submit("binding", "off", "Stop in this scene"), submit("binding", "keep", "Carry previous pattern"), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Assign replaces this track’s pattern wherever the scene is used. Scene choices carry forward until changed or stopped. Stop releases this track; Carry keeps its earlier selection. Undo restores the previous assignment.")))
 	}
 	isToolbar := len(toolbar) > 0 && toolbar[0]
-	var removal gosx.Node
+	var removal, rename gosx.Node
 	if !strings.Contains(pattern.ID, ".") {
 		option := func(name, label string) gosx.Node {
 			return gosx.El("label", checkInput(name, value("delete", name, "") == "on"), gosx.El("span", gosx.Text(label)))
 		}
+		rename = gosx.El("details", gosx.Attrs(gosx.Attr("class", "pattern-rename"), gosx.Attr("data-pattern-rename", pattern.ID), gosx.BoolAttr("data-discard-on-close")),
+			gosx.El("summary", gosx.Text("Rename pattern")),
+			form("pattern-rename", hidden("pattern", pattern.ID), field("Pattern name", textInput("name", pattern.ID)), submit("", "", "Rename pattern")))
 		removal = gosx.El("details", gosx.Attrs(gosx.Attr("class", "pattern-delete"), gosx.Attr("open", failed && state.Value("action") == "delete")),
 			gosx.El("summary", gosx.Text("Delete pattern")),
 			form("pattern", hidden("action", "delete"), hidden("pattern", pattern.ID), hidden("track", preferred), hidden("scene", q.Get("scene")),
@@ -111,7 +114,7 @@ func (s *studioApp) patternManagement(ctx *server.Context, v workspace, csrf str
 		attrs = append(attrs, gosx.Attr("name", "clip-toolbar"))
 		summary = "More"
 	}
-	return gosx.El("details", attrs, gosx.El("summary", gosx.Text(summary)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields clip-menu-content")), variation, destination, removal))
+	return gosx.El("details", attrs, gosx.El("summary", gosx.Text(summary)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields clip-menu-content")), variation, destination, rename, removal))
 }
 
 func patternDeleteRefusal(failure *backendError, form map[string]string) string {

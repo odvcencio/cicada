@@ -180,8 +180,6 @@ func TestShellRegistersEveryCommandInTheTable(t *testing.T) {
 		}
 	}
 	for _, id := range []string{
-		"transport.resume",
-		"edit.rename",
 		"edit.split.elsewhere",
 		"zoom.selection.elsewhere",
 		"zoom.back.elsewhere",
@@ -189,8 +187,6 @@ func TestShellRegistersEveryCommandInTheTable(t *testing.T) {
 		"grid.wider.elsewhere",
 		"grid.triplet.elsewhere",
 		"grid.snap.elsewhere",
-		"arrange.consolidate",
-		"arrange.group",
 		"notes.quantize.elsewhere",
 	} {
 		if !got[id].Reserved {
@@ -198,11 +194,13 @@ func TestShellRegistersEveryCommandInTheTable(t *testing.T) {
 		}
 	}
 	for _, id := range []string{
+		"transport.resume",
 		"edit.save",
 		"edit.undo",
 		"edit.redo",
 		"edit.duplicate",
 		"edit.split",
+		"edit.rename",
 		"edit.delete",
 		"zoom.selection",
 		"zoom.back",
@@ -211,6 +209,8 @@ func TestShellRegistersEveryCommandInTheTable(t *testing.T) {
 		"grid.triplet",
 		"grid.snap",
 		"transport.loop",
+		"arrange.consolidate",
+		"arrange.group",
 		"notes.quantize",
 	} {
 		if got[id].Reserved {
@@ -275,15 +275,14 @@ func TestShellUndoRedoFormsAndShortcutsDialog(t *testing.T) {
 		}
 	}
 	dialog := regexp.MustCompile(`(?s)<[a-z]+[^>]*id="palette".*`).FindString(body)
-	for _, want := range []string{"Consolidate", "Unavailable", "Undo", "Space", "Control+Z"} {
+	for _, want := range []string{"Consolidate", "Group", "Resume from marker", "Rename selection", "Quantize notes", "Undo", "Space", "Control+Z"} {
 		if !strings.Contains(dialog, want) {
 			t.Errorf("shortcuts dialog lacks %q", want)
 		}
 	}
-	// Reserved chords are listed as unavailable, never as working commands.
-	row := regexp.MustCompile(`(?s)<[^>]*>[^<]*Consolidate[^<]*</.*?Unavailable`).FindString(dialog)
-	if row == "" {
-		t.Error("Consolidate is not marked unavailable")
+	// All four formerly reserved commands are now live; no entry in the palette is marked Unavailable.
+	if strings.Contains(dialog, "Unavailable") {
+		t.Errorf("shortcuts dialog unexpectedly marks a command Unavailable:\n%s", dialog)
 	}
 }
 

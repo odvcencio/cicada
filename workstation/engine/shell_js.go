@@ -69,7 +69,12 @@ func mountShell(host enginewasm.Context) (enginewasm.Handle, error) {
 				shellSay(message)
 			}
 			return nil
-		case "transport.toggle", "transport.home", "transport.record", "transport.loop", "edit.undo", "edit.redo", "edit.save", "edit.duplicate", "edit.split", "edit.delete":
+		case "edit.rename":
+			if message := openRenamePrompt(root); message != "" {
+				shellSay(message)
+			}
+			return nil
+		case "transport.toggle", "transport.resume", "transport.home", "transport.record", "transport.loop", "edit.undo", "edit.redo", "edit.save", "edit.duplicate", "edit.split", "edit.delete", "arrange.consolidate", "arrange.group":
 		default:
 			if !strings.HasPrefix(id, "live.scene.") {
 				return nil
@@ -102,8 +107,57 @@ func mountShell(host enginewasm.Context) (enginewasm.Handle, error) {
 					action = "pause"
 				}
 				selector = "#transport-form button[value='" + action + "']"
+			case "transport.resume":
+				if form := root.Call("querySelector", "#transport-form"); workspacePresent(form) {
+					if placeInput := form.Call("querySelector", "input[name=placement]"); workspacePresent(placeInput) {
+						placeID := ""
+						if inspector := selectedPlacementInspector(placementCommandArrange(root)); workspacePresent(inspector) {
+							placeID = workspaceAttr(inspector, "data-placement-inspector")
+						}
+						placeInput.Set("value", placeID)
+					}
+				}
+				selector = "#transport-form button[value=resume]"
 			case "transport.home":
 				selector = "#transport-form button[value=home]"
+			case "arrange.consolidate":
+				if arrange := placementCommandArrange(root); workspacePresent(arrange) {
+					checked := arrange.Call("querySelectorAll", ".placement-pick input:checked")
+					if !workspacePresent(checked) || checked.Get("length").Int() < 2 {
+						shellSay("Select at least two contiguous clips on the same track to consolidate.")
+						return
+					}
+				}
+				selector = "#placement-selection-form button[value=consolidate]"
+			case "arrange.group":
+				if arrange := placementCommandArrange(root); workspacePresent(arrange) {
+					checked := arrange.Call("querySelectorAll", ".placement-pick input:checked")
+					if workspacePresent(checked) && checked.Get("length").Int() > 0 {
+						selector = "#placement-selection-form button[value=group]"
+						break
+					}
+				}
+				track := ""
+				for _, sel := range []string{"#detail-panel-device [data-device-track]", "#view-panel-arrange [data-track-focus]", "#view-panel-arrange .arrangement-track[data-track]"} {
+					if el := root.Call("querySelector", sel); workspacePresent(el) {
+						if track = workspaceAttr(el, "data-device-track"); track == "" {
+							track = workspaceAttr(el, "data-track")
+						}
+						if track != "" {
+							break
+						}
+					}
+				}
+				if track == "" {
+					shellSay("Select clips or a track in Arrange to group into a bus.")
+					return
+				}
+				if form := root.Call("querySelector", "#arrange-group-form"); workspacePresent(form) {
+					if trackInput := form.Call("querySelector", "input[name=track]"); workspacePresent(trackInput) {
+						trackInput.Set("value", track)
+					}
+				}
+				selector = "#arrange-group-form button[type=submit]"
 			case "transport.record":
 				if !revealVocalWorkspace(ctx, host, root, true, "") {
 					return
@@ -179,6 +233,59 @@ func mountShell(host enginewasm.Context) (enginewasm.Handle, error) {
 
 func readNativeProjection(ctx context.Context, path string, target any) bool {
 	return readNativeJSON(ctx, path, 2*time.Second, 64<<10, target) == nil
+}
+
+func openRenamePrompt(root js.Value) string {
+	focusInput := func(form js.Value) bool {
+		if !workspacePresent(form) {
+			return false
+		}
+		cur := form
+		for workspacePresent(cur) {
+			if details := cur.Call("closest", "details"); workspacePresent(details) {
+				details.Set("open", true)
+				cur = details.Get("parentElement")
+			} else {
+				break
+			}
+		}
+		input := form.Call("querySelector", "input[name=name]")
+		if !workspacePresent(input) {
+			return false
+		}
+		input.Call("focus")
+		input.Call("select")
+		return true
+	}
+	if clip := root.Call("querySelector", "#detail-panel-clip:not([hidden])"); workspacePresent(clip) {
+		if focusInput(clip.Call("querySelector", "form[action$='/__actions/pattern-rename']")) {
+			return ""
+		}
+	}
+	if device := root.Call("querySelector", "#detail-panel-device:not([hidden])"); workspacePresent(device) {
+		if focusInput(device.Call("querySelector", "form[action$='/__actions/bus-rename']")) {
+			return ""
+		}
+		if el := device.Call("querySelector", "[data-device-track]"); workspacePresent(el) {
+			if track := workspaceAttr(el, "data-device-track"); track != "" {
+				if focusInput(root.Call("querySelector", ".arrangement-track[data-track='"+track+"'] form[action$='/__actions/track-rename']")) {
+					return ""
+				}
+			}
+		}
+	}
+	for _, sel := range []string{
+		"#view-panel-arrange [data-track-focus] form[action$='/__actions/track-rename']",
+		"form[action$='/__actions/track-rename']",
+		"form[action$='/__actions/pattern-rename']",
+		"form[action$='/__actions/bus-rename']",
+		"form[action$='/__actions/scene-rename']",
+	} {
+		if focusInput(root.Call("querySelector", sel)) {
+			return ""
+		}
+	}
+	return "Select a track, pattern, scene, or bus to rename."
 }
 
 func runLocalArrangeCommand(root js.Value, id string, lastSnap *string) string {

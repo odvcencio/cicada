@@ -20,7 +20,7 @@ import (
 // intent's catalog example edits. Most examples edit song.cicada.
 func catalogFixture(kind string) string {
 	switch kind {
-	case "addmarker", "addplacement", "copyplacement", "deleteclip", "duplicateclip", "editplacementselection", "edittimelinetime", "moveclip",
+	case "addmarker", "addplacement", "consolidateplacements", "copyplacement", "deleteclip", "duplicateclip", "editplacementselection", "edittimelinetime", "moveclip",
 		"placesamplerprint", "recordoverdub", "removearrangementtempo", "removemarker", "removeplacement", "resizeclip",
 		"setarrangementtempo", "setmarker", "splitclip", "updateplacement", "varyplacement":
 		return "arrange.cicada"

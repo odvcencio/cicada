@@ -344,7 +344,7 @@ func sourceReceiptRequired(env edits.Envelope) bool {
 			*edits.SetPerformanceGroup, *edits.BindPerformedGroup, *edits.SetSharedExpression,
 			*edits.ScalePerformance, *edits.ShapePerformancePitch,
 			*edits.AddModulator, *edits.EditModulator, *edits.ModulationRoute, *edits.SetMIDIMapping,
-			*edits.EditPlacementSelection, *edits.EditTimelineTime:
+			*edits.EditPlacementSelection, *edits.EditTimelineTime, *edits.ConsolidatePlacements, *edits.RenameEntity:
 			return true
 		}
 	}
