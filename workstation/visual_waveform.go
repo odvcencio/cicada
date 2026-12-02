@@ -1,13 +1,8 @@
 package main
 
 import (
-	_ "embed"
-
 	"m31labs.dev/gosx"
 )
-
-//go:embed assets/visual-waveform.js
-var visualWaveformScript string
 
 func visualWaveformEditor(view string) gosx.Node {
 	button := func(key, label string) gosx.Node {

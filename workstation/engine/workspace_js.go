@@ -272,6 +272,7 @@ func mountWorkspace(host enginewasm.Context) (enginewasm.Handle, error) {
 	go u.watchFiles()
 	go u.checkpointSources()
 	releasePlacementView := placementViewPublisher.acquire()
+	releasePlacementSelection := bindPlacementSelection(root)
 	releaseAudio := audioPublisher.acquire()
 	busy := func() bool { return u.busy.Load() }
 	captureBusy.Store(&busy)
@@ -284,6 +285,7 @@ func mountWorkspace(host enginewasm.Context) (enginewasm.Handle, error) {
 		u.placements.clearPlacementDrag()
 		releaseExportBusy()
 		releaseAudio()
+		releasePlacementSelection()
 		releasePlacementView()
 		root.Call("removeAttribute", "data-workspace-reactive")
 		for _, event := range u.events {

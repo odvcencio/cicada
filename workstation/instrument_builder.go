@@ -15,6 +15,7 @@ import (
 	"m31labs.dev/cicada/host/recording"
 	"m31labs.dev/cicada/instrument"
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/session"
 )
@@ -177,8 +178,13 @@ func (s *studioApp) buildInstrumentPage(ctx *server.Context) gosx.Node {
 			graph, field("Audition phrase", phraseControl), listen, field("New track name", textInput("track", track)),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), submit("intent", "preview", "Preview sound"), submit("intent", "add", "Add to song"))),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "instrument-render-pane")), pack.controls(r.URL.Query().Get("generated") == ""), sample))
+	mount := meterEngine(ctx, engine.Config{
+		Name: "CicadaGraphPackBuilder", Kind: engine.KindSurface,
+		MountID: "cicada-graph-pack-builder", Runtime: engine.RuntimeGoWASM,
+		RequiredCapabilities: []engine.Capability{engine.CapWASM},
+	}, gosx.El("span", gosx.Attrs(gosx.BoolAttr("hidden"))))
 	return studioToolPage("Build an instrument", back,
-		choose, feedback, form, ctx.InlineScript(graphPackBuilderScript))
+		choose, feedback, form, mount)
 }
 
 func (s *studioApp) serveInstrumentDraft(w http.ResponseWriter, r *http.Request) {

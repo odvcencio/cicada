@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,16 +25,6 @@ import (
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/session"
 )
-
-const liveOctaveScriptPath = "/live-octave.js"
-
-//go:embed assets/live-octave.js
-var liveOctaveScript []byte
-
-func serveLiveOctaveScript(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	_, _ = w.Write(liveOctaveScript)
-}
 
 func articulationSelect(attrs gosx.AttrList, value string) gosx.Node {
 	return gosx.El("select", append(attrs, gosx.Attr("aria-label", "Articulation")),
@@ -415,7 +404,6 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 	var keys []gosx.Node
 	var octaveSelect gosx.Node = gosx.Fragment()
 	if len(pitched) > 0 {
-		ctx.Runtime().ManagedScript(liveOctaveScriptPath, server.ManagedScriptOptions{Role: server.ManagedScriptRoleLifecycle}, gosx.BoolAttr("defer"))
 		var octaves []gosx.Node
 		for octave := -1; octave <= 8; octave++ {
 			octaves = append(octaves, gosx.El("option", gosx.Attrs(gosx.Attr("value", octave), gosx.Attr("selected", octave == 3)), gosx.Text(fmt.Sprintf("C%d–C%d", octave, octave+1))))

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +18,7 @@ import (
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/session"
 )
@@ -28,9 +28,6 @@ const visualSampleUpload = "/__visual-sampler/sample"
 const visualSampleAudition = "/__visual-sampler/audition"
 const visualWaveformPath = "/__visual-sampler/waveform"
 const visualMapFormLimit = 3*instrumentpack.MaxManifestBytes + (16 << 10)
-
-//go:embed assets/visual-sampler.js
-var visualSamplerScript []byte
 
 func visualSamplerLink(p *project.Project, back, track string) gosx.Node {
 	if back, _ = workspaceLocation(back); back == "" {
@@ -246,7 +243,13 @@ func (s *studioApp) visualSamplerPage(ctx *server.Context) gosx.Node {
 	form := gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", visualSamplerPath), gosx.Attr("id", "visual-sampler-form"), gosx.BoolAttr("novalidate"), gosx.BoolAttr("data-gosx-native")),
 		hidden("csrf_token", csrf), hidden("back", back), hidden("track", track), hidden("view", panel), hidden("revision", revision), hidden("source_revision", sourceRevision),
 		visualSamplerEditor(name, source, sampler != nil || libraryPin != "", panel), footer)
-	return gosx.El("main", gosx.Attrs(gosx.Attr("class", "visual-sampler")), header, feedback, form, ctx.InlineScript(visualWaveformScript+"\n"+graphRecordingsScript+"\n"+string(visualSamplerScript)))
+	mount := meterEngine(ctx, engine.Config{
+		Name: "CicadaVisualSampler", Kind: engine.KindSurface,
+		MountID: "cicada-visual-sampler", Runtime: engine.RuntimeGoWASM,
+		Capabilities:         []engine.Capability{engine.CapFetch, engine.CapCanvas, engine.CapAudio, engine.CapPointer, engine.CapKeyboard},
+		RequiredCapabilities: []engine.Capability{engine.CapWASM, engine.CapFetch},
+	}, gosx.El("span", gosx.Attrs(gosx.BoolAttr("hidden"))))
+	return gosx.El("main", gosx.Attrs(gosx.Attr("class", "visual-sampler")), header, feedback, form, mount)
 }
 
 func (s *studioApp) savedVisualMap(ctx context.Context, manifest, pin string) (string, error) {
