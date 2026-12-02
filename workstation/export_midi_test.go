@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/html"
 )
 
 func TestMIDIExportActionUsesReviewedSourcesWithoutNavigating(t *testing.T) {
@@ -39,4 +41,48 @@ func TestMIDIExportLabelsKeepAnEarlierFileAvailable(t *testing.T) {
 			t.Fatal("MIDI mislabeled a different or unknown saved score", view)
 		}
 	}
+}
+
+func TestMIDIExportProjectionKeepsTheFocusedFormOutsideTheLiveRegion(t *testing.T) {
+	address, client, _ := testApp(t)
+	document, err := html.Parse(strings.NewReader(getPage(t, client, address+"/?panel=export")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result, button *html.Node
+	var walk func(*html.Node)
+	walk = func(node *html.Node) {
+		for _, attr := range node.Attr {
+			if attr.Key == "id" {
+				if attr.Val == "midi-export-result" {
+					result = node
+				}
+				if attr.Val == "midi-render-button" {
+					button = node
+				}
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(document)
+	if result == nil || button == nil {
+		t.Fatal("MIDI export result or render button missing")
+	}
+	for node := button; node != nil; node = node.Parent {
+		if node == result {
+			t.Fatal("focused MIDI render button would suspend the live region")
+		}
+	}
+	var checkReadOnly func(*html.Node)
+	checkReadOnly = func(node *html.Node) {
+		if node.Data == "form" || node.Data == "input" || node.Data == "select" {
+			t.Fatal("editable field is inside the read-only MIDI export live region")
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			checkReadOnly(child)
+		}
+	}
+	checkReadOnly(result)
 }

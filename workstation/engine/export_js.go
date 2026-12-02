@@ -10,7 +10,8 @@ import "syscall/js"
 func watchExportBusy(root js.Value) func() {
 	stopMix := watchExportButton(root, "#export-result", "#export-render-button")
 	stopStems := watchExportButton(root, "#stems-export-result", "#stems-render-button")
-	return func() { stopMix(); stopStems() }
+	stopMIDI := watchExportButton(root, "#midi-export-result", "#midi-render-button")
+	return func() { stopMix(); stopStems(); stopMIDI() }
 }
 
 func watchExportButton(root js.Value, resultSelector, buttonSelector string) func() {

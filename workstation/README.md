@@ -170,19 +170,23 @@ data. Desktop `--data-dir` isolates this setup along with the host state;
 setup never starts transport or capture, and monitoring starts muted. A save
 failure is returned to the form instead of acknowledging an unsaved change.
 
-GoSX's production engine API supports canvas, fetch, signals, and Go/WASM.
-Automatic `//gosx:engine` discovery is a preview feature in this version; the
-workstation uses the supported registration API. The current Tymbal pin does
-not provide a browser AudioWorklet backend. GoSX's sample audio player does not
-replace Tymbal or Cicada's audio kernel.
+GoSX `v0.61.0` provides canvas, fetch, signals, Go/WASM, and the `game/audio/worklet`
+(`gosx-wasm-audio`) processor and `game/audio/host` browser AudioWorklet host.
+Studio is pure GoSX (`0` application JS files, keeping only the 80-line
+pre-WASM watchdog `studio-startup.js`) and uses the supported
+`enginewasm.Register` API rather than automatic `//gosx:engine` discovery. Studio
+mounts GoSX's `worklet.Handler()` at `/_gosx/audio/` alongside the typed
+`StudioAudioBackend()` descriptor (`gosx_audio_*` reactor ABI) while keeping the
+root `go.mod` free of GoSX. GoSX's sample audio player does not replace Tymbal or
+Cicada's audio kernel.
 
-Legacy browser audio/MIDI adapters remain for portable-host qualification.
-Both Studio's public GoSX server and its private production domain service
-exclude the old `studio-*.js` application, WebSocket audio bridge, kernel WASM,
-and browser capture adapters. The explicit core `--service` mode supports the
-existing host qualification fixtures. Browser AudioWorklet input is not an
-alternate production recording path: recording uses Tymbal's selected native
-input. Web MIDI is explicitly feature-detected inside the unrestricted
+Legacy `host/web/` browser audio/MIDI adapters remain intact for portable-host
+qualification. Both Studio's public GoSX server and its private production domain
+service exclude the old `studio-*.js` application, WebSocket audio bridge,
+kernel WASM, and browser capture adapters. The explicit core `--service` mode
+supports the existing host qualification fixtures. Browser AudioWorklet input is
+not an alternate production recording path: recording uses Tymbal's selected
+native input. Web MIDI is explicitly feature-detected inside the unrestricted
 Go/WASM engine; no nonexistent framework MIDI capability is declared.
 
 The **Collaborate** panel shares a score draft over a GoSX hub. The desktop's
