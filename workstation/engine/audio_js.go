@@ -6,16 +6,63 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"m31labs.dev/cicada/workstation/control"
+	"m31labs.dev/gosx/signal"
 )
+
+var browserAudioActive = signal.New(false)
 
 // Both Studio layouts share one native audio projection. Stop does not rebuild
 // the workspace, so release device controls and update timing in place.
 var audioPublisher = &sharedLoop{start: func(ctx context.Context) { go publishAudio(ctx) }}
 
 func publishAudio(ctx context.Context) {
+	var transportOnce sync.Once
+	var releaseTransport func()
+	var removeUpdated func()
+	stopWorkletWatch := signal.Watch(func() {
+		status := studioWorkletStatus.Get()
+		syncBrowserWorkletStatusDOM(status)
+	})
+	defer func() {
+		stopWorkletWatch.Dispose()
+		if removeUpdated != nil {
+			removeUpdated()
+		}
+		if releaseTransport != nil {
+			releaseTransport()
+		}
+		browserWorklet.close()
+	}()
+
+	enableBrowserMode := func() {
+		browserAudioActive.Set(true)
+		transportOnce.Do(func() {
+			releaseTransport = bindBrowserTransport(ctx)
+			removeUpdated = workspaceUpdated.add(func() {
+				go browserWorklet.refreshImageIfMounted(ctx)
+			})
+		})
+	}
+
+	// Probe once on startup so browser transport is active before Audio settings is opened.
+	var initial struct {
+		Inventory struct {
+			BackendName string `json:"backendName"`
+		} `json:"inventory"`
+		Runtime struct {
+			BackendName string `json:"backendName"`
+		} `json:"runtime"`
+	}
+	if readNativeProjection(ctx, "/api/audio/config", &initial) && ctx.Err() == nil {
+		if initial.Inventory.BackendName == "browser" || initial.Runtime.BackendName == "browser" {
+			enableBrowserMode()
+		}
+	}
+
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -26,11 +73,20 @@ func publishAudio(ctx context.Context) {
 		if !workspacePresent(root) {
 			return
 		}
+		if modeWrap := root.Call("querySelector", "[data-audio-backend='browser']"); workspacePresent(modeWrap) {
+			enableBrowserMode()
+		}
+		if browserAudioActive.Get() {
+			syncBrowserWorkletStatusDOM(studioWorkletStatus.Get())
+		}
 		node := root.Call("querySelector", "[data-audio-routing]")
 		guitar := root.Call("querySelector", "[data-guitar-monitor]")
 		if workspacePresent(guitar) || workspacePresent(node) && !workspacePresent(node.Call("closest", "[hidden]")) {
 			var state struct {
-				Playing bool                 `json:"playing"`
+				Playing   bool `json:"playing"`
+				Inventory struct {
+					BackendName string `json:"backendName"`
+				} `json:"inventory"`
 				Runtime control.AudioRuntime `json:"runtime"`
 				Options struct {
 					PeriodFrames int     `json:"periodFrames"`
@@ -43,6 +99,9 @@ func publishAudio(ctx context.Context) {
 			}
 			capture := nativeCapture.Get()
 			if readNativeProjection(ctx, "/api/audio/config?runtime=1", &state) && ctx.Err() == nil {
+				if state.Inventory.BackendName == "browser" {
+					enableBrowserMode()
+				}
 				locked := state.Playing || state.Runtime.Armed || capture.Ready && !capture.Error && capture.State.Active != ""
 				if workspacePresent(node) && node.Get("isConnected").Bool() {
 					node.Set("disabled", locked)
@@ -90,6 +149,22 @@ func publishAudio(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		}
+	}
+}
+
+func syncBrowserWorkletStatusDOM(status workletHostStatus) {
+	if !browserAudioActive.Get() {
+		return
+	}
+	root := captureRoot()
+	if !workspacePresent(root) {
+		return
+	}
+	if el := root.Call("querySelector", "[data-browser-worklet-status]"); workspacePresent(el) {
+		text := formatStudioWorkletStatus(status)
+		if el.Get("textContent").String() != text {
+			el.Set("textContent", text)
 		}
 	}
 }

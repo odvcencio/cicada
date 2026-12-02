@@ -261,6 +261,15 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	}))
 	app.Mount("/editor/", http.StripPrefix("/editor/", editor.AssetHandler()))
 	app.Mount("GET "+StudioWorkletPrefix, http.StripPrefix(StudioWorkletPrefix, worklet.Handler()))
+	app.Mount("GET "+StudioKernelWASMURL, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyBackendStream(w, r, b)
+	}))
+	app.Mount("GET /api/audio/image", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyBackendStream(w, r, b)
+	}))
+	app.Mount("POST /api/transport/browser-audio", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyBackendStream(w, r, b)
+	}))
 	app.Mount("POST /__code/analysis", http.HandlerFunc(codeAnalysis))
 	app.Mount("GET /media/takes/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.SetPathValue("id", strings.TrimSuffix(r.PathValue("id"), ".wav"))
