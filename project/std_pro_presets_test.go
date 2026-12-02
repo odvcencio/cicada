@@ -16,6 +16,7 @@ const (
 	oldStdSynthPin     = "8207d64f5a94663dd9603238b9e482545e97d4970ad0758c8d1feddaaddbaab3"
 	oldStdFXPinV1      = "06ec933ba9fe6f58b3f5f4c9ff2caae1b82449ee94a3347b893ce3f4ab883b22"
 	oldStdFXPinV2      = "896e38206fd1d005708666e1ad0866b7182dddea5765ad91d7249ab1461a0ecd"
+	oldStdFXPinV3      = "c45d7116f4d7a3c12aa8e1ec00060d2d47de173b77e1252203d04fbb323c44ed"
 	oldStdPresetsPinV1 = "ab12d7a5ac56f9164e4df9548a79b48bd0561c849d73bf26c2568ffdbd98dce6"
 	oldStdPresetsPinV2 = "517b30d5760ec0318144abc2e24777f8a83e729b384e7f16b1c6d2daae2ef18c"
 	oldStdPresetsPinV3 = "dbcaf8ac2712afda535f982e7047c77ef07b80b01a67c3a4c749c4d6ff9a2d81"
@@ -117,6 +118,30 @@ track pad acid { insert = fx.stereo-phaser -> fx.ott-glue }
 pattern riff { c3 . e3 . g3 . c4 . }
 scene main { lead = riff pad = riff }
 song { main }
+`,
+		`cicada 2
+import "std/fx"
+track lead acid { insert = fx.warm-drive }
+pattern riff { c3 . e3 . g3 . c4 . }
+scene main { lead = riff }
+song { main }
+master { insert = fx.ir-hall }
+`,
+		`cicada 2
+import "std/fx"
+track lead acid { insert = fx.warm-drive }
+pattern riff { c3 . e3 . g3 . c4 . }
+scene main { lead = riff }
+song { main }
+master { insert = fx.ir-plate }
+`,
+		`cicada 2
+import "std/fx"
+track lead acid { insert = fx.warm-drive }
+pattern riff { c3 . e3 . g3 . c4 . }
+scene main { lead = riff }
+song { main }
+master { insert = fx.ir-room }
 `,
 	},
 	"presets": {
@@ -477,6 +502,14 @@ func TestOldStdFXAndPresetsPinsStillLoadAndRejectEdits(t *testing.T) {
 			imp:         "std/fx",
 			body:        "track bass acid { insert = fx.warm-drive send fx.slap-delay = 0.2 }\npattern p { c3 . }\nscene main { bass = p }\nsong { main }\nmaster { insert = fx.master-air -> fx.master-glue }\n",
 			oldPin:      oldStdFXPinV2,
+			needle:      "gain = 9dB",
+			replacement: "gain = 10dB",
+		},
+		{
+			name:        "std/fx/v3",
+			imp:         "std/fx",
+			body:        "track bass acid { insert = fx.stereo-phaser -> fx.ott-glue }\npattern p { c3 . }\nscene main { bass = p }\nsong { main }\n",
+			oldPin:      oldStdFXPinV3,
 			needle:      "gain = 9dB",
 			replacement: "gain = 10dB",
 		},

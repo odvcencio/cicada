@@ -447,8 +447,8 @@ func (b *builder) effects() {
 	for _, kind := range kinds {
 		owner := Owner{Name: kind, Kind: KindEffect, Meaning: meanings[kind] + ", used as " + routes[kind], ValidatedBy: validatedBy[kind], ReadBy: readBy[kind]}
 		if kind == "convolution" {
-			owner.Bindings = []string{"asset"}
-			owner.Note = "asset names the impulse-response recording and is not a sound control"
+			owner.Bindings = []string{"asset", "preset"}
+			owner.Note = "asset names the impulse-response recording, or preset picks a built-in procedural acoustic IR (hall, plate, room, chamber, spring); neither is a live control"
 		}
 		b.owner(owner)
 		rows := 0
@@ -485,9 +485,13 @@ func (b *builder) effects() {
 					c.Default = "auto"
 				}
 			}
-			if d.ID == "fx.comp.sidechain" {
+			switch d.ID {
+			case "fx.comp.sidechain":
 				c.Type, c.Default, c.Values = "name", nil, nil
 				c.Note = "music, sfx or the name of a track; only the bus music compressor takes a sidechain"
+			case "fx.eq.sidechain":
+				c.Type, c.Default, c.Values = "name", nil, nil
+				c.Note = "name of a track whose level drives dynamic EQ modulation; requires non-zero dyn_range"
 			}
 			b.add(c)
 			rows++

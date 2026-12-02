@@ -242,6 +242,9 @@ the range. Mixer settings (`level`, `pan`, sends) are described in the
 | `frequency` | Hz | 10Hz | 19845Hz |  |
 | `q` | unitless | 0.1 | 20 |  |
 | `gain` | dB | -24dB | 24dB |  |
+| `dyn_thresh` | dB | -60dB | 0dB |  |
+| `dyn_range` | dB | -24dB | 24dB |  |
+| `sidechain` | word | - | - | `none` |
 
 ## EQ on the master chain (`fx name eq` listed in `master { insert }`; the frequency limit is 0.45 of 48 kHz, and the other settings use the track EQ limits)
 

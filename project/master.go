@@ -412,6 +412,25 @@ func PrepareMaster(p *Project, rate int) (engine.StereoProcessor, error) {
 			stage, err = prepareMasterDeesser(effect, rate)
 		case "multiband":
 			stage, err = prepareMasterMultiband(effect, rate)
+		case "eq":
+			var dynBands [4]pro.DynamicBand
+			var sidechain string
+			var hasDyn bool
+			dynBands, sidechain, hasDyn, err = eqSpecFromValues(effect.Params)
+			if err == nil && sidechain != "" {
+				err = fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
+			} else if err == nil && hasDyn {
+				stage, err = pro.NewDynamicEQ(rate, dynBands)
+				if err != nil {
+					err = fmt.Errorf("CICADA-PARAM: %w", err)
+				}
+			} else if err == nil {
+				var params pro.Params
+				params, err = masterEffectParams(effect)
+				if err == nil {
+					stage, err = pro.New(rate, params)
+				}
+			}
 		default:
 			var params pro.Params
 			params, err = masterEffectParams(effect)
@@ -460,6 +479,18 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 			dst = &p.EQ[0].Q
 		case "eq.gain":
 			dst, unit = &p.EQ[0].GainDB, "db"
+		case "eq.dyn_thresh":
+			if err := validateEQDynParam(name, "thresh", v); err != nil {
+				return p, err
+			}
+			continue
+		case "eq.dyn_range":
+			if err := validateEQDynParam(name, "range", v); err != nil {
+				return p, err
+			}
+			continue
+		case "eq.sidechain":
+			return p, fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
 		case "transient.attack":
 			dst, unit = &p.Transient.AttackDB, "db"
 		case "transient.sustain":
@@ -503,6 +534,16 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 				dst = &p.EQ[bandIdx].Q
 			case "gain":
 				dst, unit = &p.EQ[bandIdx].GainDB, "db"
+			case "dyn_thresh":
+				if err := validateEQDynParam(name, "thresh", v); err != nil {
+					return p, err
+				}
+				continue
+			case "dyn_range":
+				if err := validateEQDynParam(name, "range", v); err != nil {
+					return p, err
+				}
+				continue
 			}
 		}
 		if kind+"."+name == "width.bass_mono" && v.Number != nil && *v.Number == 0 && v.Unit == "unit" {
@@ -532,15 +573,28 @@ func setEQBandType(band *pro.Band, v Value) error {
 	return nil
 }
 
+func validateEQDynParam(name, kind string, v Value) error {
+	if v.Number == nil || v.Text != "" || v.Unit != "db" || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+		return fmt.Errorf("CICADA-PARAM: eq %s requires db", name)
+	}
+	if kind == "thresh" && (*v.Number < -60 || *v.Number > 0) {
+		return fmt.Errorf("CICADA-PARAM: eq %s must be -60 to 0 dB", name)
+	}
+	if kind == "range" && (*v.Number < -24 || *v.Number > 24) {
+		return fmt.Errorf("CICADA-PARAM: eq %s must be -24 to 24 dB", name)
+	}
+	return nil
+}
+
 func eqBandParam(name string) (int, string, bool) {
 	switch name {
-	case "type", "frequency", "q", "gain":
+	case "type", "frequency", "q", "gain", "dyn_thresh", "dyn_range":
 		return 0, name, true
 	}
 	for i, prefix := range []string{"band2_", "band3_", "band4_"} {
 		if field, ok := strings.CutPrefix(name, prefix); ok {
 			switch field {
-			case "type", "frequency", "q", "gain":
+			case "type", "frequency", "q", "gain", "dyn_thresh", "dyn_range":
 				return i + 1, field, true
 			}
 		}
@@ -548,7 +602,86 @@ func eqBandParam(name string) (int, string, bool) {
 	return 0, "", false
 }
 
-func convolutionSpec(effect Effect) (asset string, amount float64, partition int, err error) {
+// EffectHasDynamicEQ reports whether an eq effect authors any dynamic EQ or
+// sidechain parameters.
+func EffectHasDynamicEQ(effect Effect) bool {
+	if semanticEffectKind(effect) != "eq" {
+		return false
+	}
+	for name := range effect.Params {
+		if name == "sidechain" {
+			return true
+		}
+		if _, field, ok := eqBandParam(name); ok && (field == "dyn_thresh" || field == "dyn_range") {
+			return true
+		}
+	}
+	return false
+}
+
+func eqSpecFromValues(values map[string]Value) (bands [4]pro.DynamicBand, sidechain string, hasDynamic bool, err error) {
+	bands[0] = pro.DefaultDynamicBand()
+	dynAuthored := false
+	hasDynRange := false
+	for _, name := range sortedKeys(values) {
+		v := values[name]
+		if name == "sidechain" {
+			if v.Unit != "enum" || v.Number != nil || !validID(v.Text) {
+				return bands, "", false, fmt.Errorf("CICADA-PARAM: eq sidechain requires a track ID")
+			}
+			sidechain = v.Text
+			continue
+		}
+		bandIdx, field, ok := eqBandParam(name)
+		if !ok {
+			return bands, "", false, fmt.Errorf("CICADA-PARAM: unknown eq parameter %s", name)
+		}
+		if !bands[bandIdx].Enabled {
+			bands[bandIdx] = pro.DefaultDynamicBand()
+		}
+		if field == "type" {
+			if err := setEQBandType(&bands[bandIdx].Band, v); err != nil {
+				return bands, "", false, err
+			}
+			continue
+		}
+		var dst *float64
+		unit := "unit"
+		switch field {
+		case "frequency":
+			dst, unit = &bands[bandIdx].FrequencyHz, "hz"
+		case "q":
+			dst = &bands[bandIdx].Q
+		case "gain":
+			dst, unit = &bands[bandIdx].GainDB, "db"
+		case "dyn_thresh":
+			dst, unit = &bands[bandIdx].DynThreshDB, "db"
+			dynAuthored = true
+		case "dyn_range":
+			dst, unit = &bands[bandIdx].DynRangeDB, "db"
+			dynAuthored = true
+		}
+		if v.Number == nil || v.Text != "" || v.Unit != unit || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+			return bands, "", false, fmt.Errorf("CICADA-PARAM: eq %s requires %s", name, unit)
+		}
+		*dst = *v.Number
+	}
+	for i := range bands {
+		if bands[i].Enabled && bands[i].DynRangeDB != 0 {
+			hasDynRange = true
+			if bands[i].Type > pro.HighShelf {
+				return bands, "", false, fmt.Errorf("CICADA-PARAM: dynamic EQ range requires peak, low_shelf, or high_shelf")
+			}
+		}
+	}
+	if sidechain != "" && !hasDynRange {
+		return bands, "", false, fmt.Errorf("CICADA-PARAM: eq sidechain requires dynamic EQ range (dyn_range != 0)")
+	}
+	hasDynamic = dynAuthored || hasDynRange
+	return bands, sidechain, hasDynamic, nil
+}
+
+func convolutionSpec(effect Effect) (asset, preset string, amount float64, partition int, err error) {
 	amount, partition = .15, 128
 	for _, name := range sortedKeys(effect.Params) {
 		v := effect.Params[name]
@@ -558,6 +691,12 @@ func convolutionSpec(effect Effect) (asset string, amount float64, partition int
 				err = fmt.Errorf("convolution asset requires an asset name")
 			} else {
 				asset = v.Text
+			}
+		case "preset":
+			if v.Unit != "enum" || v.Number != nil || !convolution.ValidPreset(v.Text) {
+				err = fmt.Errorf("convolution preset must be one of hall, plate, room, chamber, spring")
+			} else {
+				preset = v.Text
 			}
 		case "mix":
 			if v.Unit != "unit" || v.Number == nil || math.IsNaN(*v.Number) || *v.Number < 0 || *v.Number > 1 {
@@ -581,8 +720,10 @@ func convolutionSpec(effect Effect) (asset string, amount float64, partition int
 			return
 		}
 	}
-	if asset == "" {
-		err = fmt.Errorf("convolution requires an asset")
+	if asset != "" && preset != "" {
+		err = fmt.Errorf("convolution takes either asset or preset, not both")
+	} else if asset == "" && preset == "" {
+		err = fmt.Errorf("convolution requires an asset or preset")
 	}
 	return
 }
@@ -603,9 +744,24 @@ func (c *masterConvolution) Fault() bool        { return c.wet.Fault() }
 func (c *masterConvolution) LatencyFrames() int { return c.wet.LatencyFrames() }
 
 func prepareMasterConvolution(p *Project, effect Effect, rate int) (engine.StereoProcessor, error) {
-	name, amount, partition, err := convolutionSpec(effect)
+	name, preset, amount, partition, err := convolutionSpec(effect)
 	if err != nil {
 		return nil, err
+	}
+	if preset != "" {
+		left, right, synthErr := convolution.SynthesizePreset(preset, rate)
+		if synthErr != nil {
+			return nil, synthErr
+		}
+		wet, err := convolution.New(rate, left, right, partition)
+		if err != nil {
+			return nil, err
+		}
+		dry, err := mix.NewDelay(wet.LatencyFrames())
+		if err != nil {
+			return nil, err
+		}
+		return &masterConvolution{wet: wet, dry: dry, amount: float32(amount)}, nil
 	}
 	var asset Asset
 	for _, a := range p.Assets {
@@ -800,9 +956,12 @@ func prepareMasterMultiband(effect Effect, rate int) (engine.StereoProcessor, er
 func validateMasterEffect(p *Project, effect Effect) error {
 	switch semanticEffectKind(effect) {
 	case "convolution":
-		name, _, _, err := convolutionSpec(effect)
+		name, preset, _, _, err := convolutionSpec(effect)
 		if err != nil {
 			return err
+		}
+		if preset != "" {
+			return nil
 		}
 		for _, asset := range p.Assets {
 			if asset.Name == name {
@@ -822,6 +981,20 @@ func validateMasterEffect(p *Project, effect Effect) error {
 	case "multiband":
 		_, err := prepareMasterMultiband(effect, 48000)
 		return err
+	case "eq":
+		dynBands, sidechain, hasDyn, err := eqSpecFromValues(effect.Params)
+		if err != nil {
+			return err
+		}
+		if sidechain != "" {
+			return fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
+		}
+		if hasDyn {
+			if _, err := pro.NewDynamicEQ(48000, dynBands); err != nil {
+				return fmt.Errorf("CICADA-PARAM: %w", err)
+			}
+			return nil
+		}
 	}
 	params, err := masterEffectParams(effect)
 	if err != nil {

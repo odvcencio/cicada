@@ -12,6 +12,10 @@ func (s *trackEffectStage) processExtraStage(l, r float32) (float32, float32, bo
 	return l, r, false, false
 }
 
+func (s *trackEffectStage) processExtraStageWithSidechain(l, r float32, _ func(int) (float32, float32)) (float32, float32, bool, bool) {
+	return l, r, false, false
+}
+
 func (s *trackEffectStage) resetExtraStage() {}
 
 func (s *trackEffectStage) setTempoExtraStage(bpmMilli int64) error { return nil }

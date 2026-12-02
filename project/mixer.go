@@ -440,3 +440,98 @@ func ReverbReturns(score *notation.Score) []string {
 	}
 	return names
 }
+
+// ValidateGroupBusDAG verifies that user group bus output routing is acyclic
+// and returns the topological index order (children before parents) into the
+// user group bus slice (excluding "music" and "sfx").
+func ValidateGroupBusDAG(buses []Bus) ([]int, error) {
+	userIdx := make(map[string]int, len(buses))
+	var userBuses []Bus
+	for _, bus := range buses {
+		if bus.ID == "music" || bus.ID == "sfx" {
+			continue
+		}
+		userIdx[bus.ID] = len(userBuses)
+		userBuses = append(userBuses, bus)
+	}
+	state := make([]uint8, len(userBuses))
+	var visit func(int) error
+	visit = func(i int) error {
+		state[i] = 1
+		if out := userBuses[i].Mixer.Out; out != nil {
+			if dep, ok := userIdx[*out]; ok {
+				if state[dep] == 1 {
+					return fmt.Errorf("CICADA-ROUTE: bus %s output routing forms a cycle involving %s", userBuses[i].ID, *out)
+				}
+				if state[dep] == 0 {
+					if err := visit(dep); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		state[i] = 2
+		return nil
+	}
+	for i := range userBuses {
+		if state[i] == 0 {
+			if err := visit(i); err != nil {
+				return nil, err
+			}
+		}
+	}
+	inDegree := make([]int, len(userBuses))
+	for _, b := range userBuses {
+		if b.Mixer.Out != nil {
+			if dep, ok := userIdx[*b.Mixer.Out]; ok {
+				inDegree[dep]++
+			}
+		}
+	}
+	queued := make([]bool, len(userBuses))
+	order := make([]int, 0, len(userBuses))
+	for len(order) < len(userBuses) {
+		picked := -1
+		for i := range userBuses {
+			if !queued[i] && inDegree[i] == 0 {
+				picked = i
+				break
+			}
+		}
+		if picked < 0 {
+			return nil, fmt.Errorf("CICADA-ROUTE: bus output routing forms a cycle")
+		}
+		queued[picked] = true
+		order = append(order, picked)
+		if out := userBuses[picked].Mixer.Out; out != nil {
+			if dep, ok := userIdx[*out]; ok {
+				inDegree[dep]--
+			}
+		}
+	}
+	return order, nil
+}
+
+// GroupBusRootOut returns the root destination ("master" or "music") of the
+// named user group bus, following any intermediate user group buses.
+func GroupBusRootOut(buses []Bus, id string) string {
+	byID := make(map[string]Bus, len(buses))
+	for _, bus := range buses {
+		if bus.ID != "music" && bus.ID != "sfx" {
+			byID[bus.ID] = bus
+		}
+	}
+	cur := id
+	for steps := 0; steps <= len(byID); steps++ {
+		b, ok := byID[cur]
+		if !ok || b.Mixer.Out == nil {
+			return "music"
+		}
+		out := *b.Mixer.Out
+		if out == "master" || out == "music" {
+			return out
+		}
+		cur = out
+	}
+	return "music"
+}

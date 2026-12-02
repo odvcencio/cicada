@@ -121,6 +121,9 @@ func placement(c controls.Control, owner controls.Owner, literal string) string 
 	case controls.KindEffect:
 		decl := "fx e " + owner.Name + " { " + setting + " }\n"
 		if c.Name == "sidechain" {
+			if owner.Name == "eq" {
+				return head + "fx e eq { dyn_thresh = -24dB dyn_range = -6dB " + setting + " }\nbus sub { out = master insert = e }\ntrack t drums {}\n" + drums
+			}
 			return head + decl + "bus music { insert = e }\ntrack t drums {}\n" + drums
 		}
 		switch owner.Name {

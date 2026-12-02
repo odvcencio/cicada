@@ -70,8 +70,7 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 	groupBusByID := map[string]int{}
 	groupBusMix := make([]mix.Track, len(manifest.GroupBuses))
 	for i, gb := range manifest.GroupBuses {
-		if gb.ID == "" || gb.ID == "." || gb.ID == ".." || filepath.Base(gb.ID) != gb.ID || gb.ID == "music" || gb.ID == "sfx" ||
-			(gb.Out != "music" && gb.Out != "master") {
+		if gb.ID == "" || gb.ID == "." || gb.ID == ".." || filepath.Base(gb.ID) != gb.ID || gb.ID == "music" || gb.ID == "sfx" {
 			return report, fmt.Errorf("invalid stem manifest group bus")
 		}
 		if _, dup := groupBusByID[gb.ID]; dup {
@@ -79,6 +78,17 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 		}
 		groupBusByID[gb.ID] = i
 		groupBusMix[i] = mix.NewTrack(gb.GainDB, gb.Pan, gb.Off)
+	}
+	for _, gb := range manifest.GroupBuses {
+		if gb.Out != "music" && gb.Out != "master" {
+			if targetIdx, ok := groupBusByID[gb.Out]; !ok || manifest.GroupBuses[targetIdx].ID == gb.ID {
+				return report, fmt.Errorf("invalid stem manifest group bus")
+			}
+		}
+	}
+	busOrder, err := sortManifestGroupBuses(manifest.GroupBuses, groupBusByID)
+	if err != nil {
+		return report, err
 	}
 	seen := map[string]bool{}
 	for _, track := range manifest.Tracks {
@@ -238,14 +248,18 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 			musicL += float64(samples[n+2+k].left)
 			musicR += float64(samples[n+2+k].right)
 		}
-		for k, gb := range manifest.GroupBuses {
+		for _, k := range busOrder {
+			gb := manifest.GroupBuses[k]
 			busSample := samples[n+2+extra+k]
 			if !gb.HasInserts && !gb.HasAutomation {
 				wantL := float64(busSumL[k] * float64(groupBusMix[k].Left))
 				wantR := float64(busSumR[k] * float64(groupBusMix[k].Right))
 				report.MusicResidual = max(report.MusicResidual, math.Abs(float64(wantL-float64(busSample.left))), math.Abs(float64(wantR-float64(busSample.right))))
 			}
-			if gb.Out == "music" {
+			if parentIdx, isParent := groupBusByID[gb.Out]; isParent {
+				busSumL[parentIdx] += float64(busSample.left)
+				busSumR[parentIdx] += float64(busSample.right)
+			} else if gb.Out == "music" {
 				musicL += float64(busSample.left)
 				musicR += float64(busSample.right)
 			}
@@ -258,4 +272,33 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 		return report, fmt.Errorf("stem residual %.2f dBFS exceeds %.2f dBFS", report.ResidualPeakDB, opts.ResidualMaxDB)
 	}
 	return report, nil
+}
+
+func sortManifestGroupBuses(buses []stemGroupBus, byID map[string]int) ([]int, error) {
+	inDegree := make([]int, len(buses))
+	for _, gb := range buses {
+		if parent, ok := byID[gb.Out]; ok {
+			inDegree[parent]++
+		}
+	}
+	queued := make([]bool, len(buses))
+	order := make([]int, 0, len(buses))
+	for len(order) < len(buses) {
+		picked := -1
+		for i := range buses {
+			if !queued[i] && inDegree[i] == 0 {
+				picked = i
+				break
+			}
+		}
+		if picked < 0 {
+			return nil, fmt.Errorf("invalid stem manifest group bus cycle")
+		}
+		queued[picked] = true
+		order = append(order, picked)
+		if parent, ok := byID[buses[picked].Out]; ok {
+			inDegree[parent]--
+		}
+	}
+	return order, nil
 }

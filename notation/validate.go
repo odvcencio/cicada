@@ -655,7 +655,14 @@ func Validate(s *Score) (ds []Diagnostic) {
 				add("CICADA-DUPLICATE", "duplicate effect parameter "+param.Name, "error", param.Position)
 			}
 			seen[param.Name] = true
-			if effect.Kind == "comp" && param.Name == "sidechain" {
+			if effect.Kind == "convolution" && param.Name == "preset" {
+				switch param.Value {
+				case "hall", "plate", "room", "chamber", "spring":
+				default:
+					add("CICADA-PARAM", "convolution preset must be one of hall, plate, room, chamber, spring", "error", param.ValuePosition)
+				}
+			}
+			if (effect.Kind == "comp" || effect.Kind == "eq") && param.Name == "sidechain" {
 				reference := param.Value
 				if strings.HasPrefix(reference, "\"") {
 					if decoded, err := strconv.Unquote(reference); err == nil {
@@ -664,10 +671,13 @@ func Validate(s *Score) (ds []Diagnostic) {
 				}
 				if reference != "music" && reference != "sfx" {
 					if _, ok := trackByName[reference]; !ok {
-						add("CICADA-REFERENCE", "compressor sidechain references unknown track "+reference, "error", param.ValuePosition)
+						add("CICADA-REFERENCE", effect.Kind+" sidechain references unknown track "+reference, "error", param.ValuePosition)
 					}
 				}
 			}
+		}
+		if effect.Kind == "convolution" && seen["asset"] && seen["preset"] {
+			add("CICADA-PARAM", "convolution takes either asset or preset, not both", "error", effect.Position)
 		}
 	}
 	// Each extra delay or tape return reports at its declaration and names the first.
@@ -716,6 +726,12 @@ func Validate(s *Score) (ds []Diagnostic) {
 			add("CICADA-DUPLICATE", message, "error", effect.Position)
 		}
 	}
+	userBuses := map[string]bool{}
+	for _, bus := range s.Buses {
+		if bus.Name != "music" && bus.Name != "sfx" {
+			userBuses[bus.Name] = true
+		}
+	}
 	groupBusCount := 0
 	for _, bus := range s.Buses {
 		checkID(bus.Name, bus.Position)
@@ -728,7 +744,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 			if groupBusCount > 8 {
 				add("CICADA-LIMIT", "a score has at most 8 group buses", "error", bus.Position)
 			}
-			validateGroupBus(s, bus, declaredEffects, namespace, add)
+			validateGroupBus(s, bus, declaredEffects, namespace, userBuses, add)
 			continue
 		}
 		seen := map[string]bool{}
@@ -785,6 +801,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 			}
 		}
 	}
+	validateGroupBusCycles(s.Buses, userBuses, add)
 	for _, param := range s.Master {
 		switch param.Name {
 		case "insert":
@@ -1120,7 +1137,7 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 	}
 }
 
-func validateGroupBus(score *Score, bus Bus, effects map[string]Effect, namespace map[string]string, add func(string, string, string, Position)) {
+func validateGroupBus(score *Score, bus Bus, effects map[string]Effect, namespace map[string]string, userBuses map[string]bool, add func(string, string, string, Position)) {
 	seen := map[string]bool{}
 	legacyPre := false
 	for _, param := range bus.Params {
@@ -1177,7 +1194,7 @@ func validateGroupBus(score *Score, bus Bus, effects map[string]Effect, namespac
 				add("CICADA-PARAM", bus.Name+" bus pan must be -1 to 1", "error", param.ValuePosition)
 			}
 		case "out":
-			if param.Value != "music" && param.Value != "master" {
+			if param.Value != "music" && param.Value != "master" && !userBuses[param.Value] {
 				add("CICADA-UNSUPPORTED", bus.Name+" bus out "+param.Value+" is not implemented", "error", param.ValuePosition)
 			}
 		case "send":
@@ -1236,6 +1253,41 @@ func validateGroupBus(score *Score, bus Bus, effects map[string]Effect, namespac
 		}
 		if !hasSend {
 			add("CICADA-PARAM", "send_pre requires a nonzero send", "error", bus.Position)
+		}
+	}
+}
+
+func validateGroupBusCycles(buses []Bus, userBuses map[string]bool, add func(string, string, string, Position)) {
+	outOf := make(map[string]string, len(userBuses))
+	posOf := make(map[string]Position, len(userBuses))
+	for _, bus := range buses {
+		if !userBuses[bus.Name] {
+			continue
+		}
+		posOf[bus.Name] = bus.Position
+		for _, param := range bus.Params {
+			if param.Name == "out" && userBuses[param.Value] {
+				outOf[bus.Name] = param.Value
+				posOf[bus.Name] = param.ValuePosition
+			}
+		}
+	}
+	state := make(map[string]uint8, len(userBuses))
+	var visit func(string)
+	visit = func(id string) {
+		state[id] = 1
+		if dep, ok := outOf[id]; ok {
+			if state[dep] == 1 {
+				add("CICADA-ROUTE", "bus "+id+" output routing forms a cycle involving "+dep, "error", posOf[id])
+			} else if state[dep] == 0 {
+				visit(dep)
+			}
+		}
+		state[id] = 2
+	}
+	for _, bus := range buses {
+		if userBuses[bus.Name] && state[bus.Name] == 0 {
+			visit(bus.Name)
 		}
 	}
 }

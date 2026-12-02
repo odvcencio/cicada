@@ -478,11 +478,12 @@ var supersededStdPins = map[string]map[string]string{
 	"std/synth": {
 		"8207d64f5a94663dd9603238b9e482545e97d4970ad0758c8d1feddaaddbaab3": "3cf889cfa26f25cf50ab30ca208d7222f3bbb6a097defd3105256d91f5dccd4b",
 	},
-	// Before std/fx added curated mix, bus, return, and mastering effect presets.
+	// Before std/fx added curated mix, bus, return, mastering, and procedural IR convolution presets.
 	"std/fx": {
-		"06ec933ba9fe6f58b3f5f4c9ff2caae1b82449ee94a3347b893ce3f4ab883b22": "c45d7116f4d7a3c12aa8e1ec00060d2d47de173b77e1252203d04fbb323c44ed",
-		"896e38206fd1d005708666e1ad0866b7182dddea5765ad91d7249ab1461a0ecd": "c45d7116f4d7a3c12aa8e1ec00060d2d47de173b77e1252203d04fbb323c44ed",
-		"c39574cde5154fef3b2641aa062d6e8bf4dd02679688fc75fe88fdce9709fc93": "c45d7116f4d7a3c12aa8e1ec00060d2d47de173b77e1252203d04fbb323c44ed",
+		"06ec933ba9fe6f58b3f5f4c9ff2caae1b82449ee94a3347b893ce3f4ab883b22": "a47e7f8f5f5ed2b306e8768af2f3055f6766a6a54b3d9400453970997a6d6cfd",
+		"896e38206fd1d005708666e1ad0866b7182dddea5765ad91d7249ab1461a0ecd": "a47e7f8f5f5ed2b306e8768af2f3055f6766a6a54b3d9400453970997a6d6cfd",
+		"c39574cde5154fef3b2641aa062d6e8bf4dd02679688fc75fe88fdce9709fc93": "a47e7f8f5f5ed2b306e8768af2f3055f6766a6a54b3d9400453970997a6d6cfd",
+		"c45d7116f4d7a3c12aa8e1ec00060d2d47de173b77e1252203d04fbb323c44ed": "a47e7f8f5f5ed2b306e8768af2f3055f6766a6a54b3d9400453970997a6d6cfd",
 	},
 	// Before std/presets added studio bass, keys, pad, lead, drum kit, wavetable, and granular presets.
 	"std/presets": {

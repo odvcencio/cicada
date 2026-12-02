@@ -191,6 +191,11 @@ func Encode(cfg engine.Config) ([]byte, error) {
 		return nil, imageError("portable images hold one reverb return until image version 19; this score routes more (" + names + "). Native playback and render play every reverb return")
 	}
 	if len(cfg.GroupBuses) > 0 {
+		for _, bus := range cfg.GroupBuses {
+			if bus.OutGroupBus > 0 {
+				return nil, imageError("portable images do not support nested bus-to-bus submix routing; play and render the score natively")
+			}
+		}
 		return nil, imageError("portable images do not support custom group buses; play and render the score natively")
 	}
 	if len(cfg.LiveParams) != 0 {

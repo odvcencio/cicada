@@ -372,7 +372,7 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 				control.Address = mixerAddressFor(addresses, bus.Name, "mix.bus."+field, "bus")
 			}
 			if field == "out" {
-				control.Choices = []string{"master", "music"}
+				control.Choices = groupBusOutChoices(bus.Name, score.Buses)
 			}
 			control.Supported, control.Reason = mixerFieldCapability("bus", bus.Name, field, sourceValue, score)
 			strip.Fields[field] = control
@@ -454,7 +454,14 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 				SourceRange: ranges[fieldPath], Supported: true,
 			}
 			if descriptor.ID == "fx.comp.sidechain" {
-				configureCompSidechainField(&control, effect.Name, score, isTrackInsert, isBusInsert)
+				configureSidechainField(&control, effect.Name, score, isTrackInsert, isBusInsert, true)
+			} else if descriptor.ID == "fx.eq.sidechain" {
+				if !isTrackInsert && !isBusInsert {
+					control.Supported = false
+					control.Value = "none"
+				} else {
+					configureSidechainField(&control, effect.Name, score, isTrackInsert, isBusInsert, false)
+				}
 			}
 			strip.Fields = append(strip.Fields, control)
 		}
@@ -478,7 +485,7 @@ func lookupEffectDescriptor(id string) (paramdefs.Descriptor, bool) {
 	return paramdefs.Descriptor{}, false
 }
 
-func configureCompSidechainField(control *mixerField, effectName string, score *notation.Score, isTrackInsert, isBusInsert bool) {
+func configureSidechainField(control *mixerField, effectName string, score *notation.Score, isTrackInsert, isBusInsert, allowBuses bool) {
 	owners := map[string]bool{}
 	if isTrackInsert {
 		for _, track := range score.Tracks {
@@ -496,7 +503,7 @@ func configureCompSidechainField(control *mixerField, effectName string, score *
 			choices = append(choices, track.Name)
 		}
 	}
-	if !isTrackInsert && !isBusInsert {
+	if allowBuses && !isTrackInsert && !isBusInsert {
 		choices = append(choices, "music", "sfx")
 		if control.SourceValue == "" {
 			control.Value = "music"
@@ -714,7 +721,16 @@ func mixerFieldCapability(kind, owner, field, sourceValue string, score *notatio
 				return true, ""
 			case field == "out":
 				if sourceValue != "" && sourceValue != "music" && sourceValue != "master" {
-					return unsupported("bus " + owner + " output routing is not implemented")
+					foundBus := false
+					for _, bus := range score.Buses {
+						if bus.Name != "music" && bus.Name != "sfx" && bus.Name != owner && bus.Name == sourceValue {
+							foundBus = true
+							break
+						}
+					}
+					if !foundBus {
+						return unsupported("bus " + owner + " output routing is not implemented")
+					}
 				}
 				return true, ""
 			case field == "insert":
@@ -894,6 +910,44 @@ func studioWriteAuxiliaryFiles(files []studioAuxiliaryFile, afterWrite ...func()
 		}
 	}
 	return nil
+}
+
+func groupBusOutChoices(owner string, buses []notation.Bus) []string {
+	outOf := make(map[string]string, len(buses))
+	for _, bus := range buses {
+		if bus.Name == "music" || bus.Name == "sfx" {
+			continue
+		}
+		for _, param := range bus.Params {
+			if param.Name == "out" {
+				outOf[bus.Name] = param.Value
+			}
+		}
+	}
+	reachesOwner := func(candidate string) bool {
+		cur := candidate
+		for steps := 0; steps <= len(buses); steps++ {
+			if cur == owner {
+				return true
+			}
+			next, ok := outOf[cur]
+			if !ok || next == "music" || next == "master" {
+				return false
+			}
+			cur = next
+		}
+		return true
+	}
+	choices := []string{"master", "music"}
+	for _, bus := range buses {
+		if bus.Name == "music" || bus.Name == "sfx" || bus.Name == owner {
+			continue
+		}
+		if !reachesOwner(bus.Name) {
+			choices = append(choices, bus.Name)
+		}
+	}
+	return choices
 }
 
 // The mixer writer lives in the edit package; these names keep the view code

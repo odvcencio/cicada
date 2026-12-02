@@ -10,6 +10,8 @@ type trackEffectExtra struct{}
 
 func (p TrackEffectConfig) extraParamCount() int { return 0 }
 
+func (p TrackEffectConfig) hasDynamicEQ() bool { return false }
+
 func (p TrackEffectConfig) validateExtra(rate int) error { return nil }
 
 func (p TrackEffectConfig) eqBands() [4]pro.Band {

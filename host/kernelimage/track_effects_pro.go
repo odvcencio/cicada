@@ -7,6 +7,9 @@ import "m31labs.dev/cicada/kernel/engine"
 func validatePortableTrackEffect(p engine.TrackEffectConfig) error {
 	switch p.Kind {
 	case engine.TrackEffectEQ:
+		if p.DynamicEQ != nil {
+			return imageError("dynamic EQ is not supported in portable browser images")
+		}
 		for _, b := range p.EQBands {
 			if b.Enabled {
 				return imageError("multi-band track EQ is not supported in portable browser images")

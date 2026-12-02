@@ -16,6 +16,7 @@ const (
 
 type trackEffectExtra struct {
 	EQBands   [3]pro.Band          `json:",omitempty"`
+	DynamicEQ *[4]pro.DynamicBand  `json:",omitempty"`
 	Delay     *fx.DelayParams      `json:",omitempty"`
 	Tape      *tape.Params         `json:",omitempty"`
 	Reverb    *fx.ReverbParams     `json:",omitempty"`
@@ -25,11 +26,16 @@ type trackEffectExtra struct {
 
 type trackEffectStageExtra struct {
 	eqExtra   [3]pro.Band
+	dynEQ     *pro.DynamicEQ
 	delay     *fx.Delay
 	tape      *tape.Tape
 	reverb    *fx.Reverb
 	multiband *pro.Multiband
 	phaser    *pro.Phaser
+}
+
+func (p TrackEffectConfig) hasDynamicEQ() bool {
+	return p.DynamicEQ != nil
 }
 
 func (p TrackEffectConfig) extraParamCount() int {
@@ -61,6 +67,17 @@ func (p TrackEffectConfig) validateExtra(rate int) error {
 			}
 			if err := validateEQBand(&p.EQBands[i], rate); err != nil {
 				return err
+			}
+		}
+		if p.DynamicEQ != nil {
+			for i := range p.DynamicEQ {
+				b := p.DynamicEQ[i]
+				if !b.Enabled {
+					continue
+				}
+				if b.FrequencyHz < 10 || b.FrequencyHz > .45*float64(rate) || pro.ValidateDynamicBand(rate, b) != nil {
+					return engineError("track dynamic EQ parameter is invalid or out of range")
+				}
 			}
 		}
 		return nil
@@ -114,6 +131,13 @@ func (s *trackEffectStage) initExtraStage(p TrackEffectConfig, rate int, bpmMill
 	switch p.Kind {
 	case TrackEffectEQ:
 		s.eqExtra = p.EQBands
+		if p.DynamicEQ != nil {
+			s.dynEQ, err = pro.NewDynamicEQ(rate, *p.DynamicEQ)
+			if err == nil {
+				s.sidechainTrack = p.SidechainTrack
+			}
+			return err
+		}
 		return nil
 	case TrackEffectDelay:
 		s.delay, err = fx.NewDelay(rate, bpmMilli)
@@ -144,6 +168,19 @@ func (s *trackEffectStage) initExtraStage(p TrackEffectConfig, rate int, bpmMill
 	}
 }
 
+func (s *trackEffectStage) processExtraStageWithSidechain(l, r float32, tap func(int) (float32, float32)) (float32, float32, bool, bool) {
+	if s.dynEQ != nil {
+		if s.sidechainTrack > 0 && tap != nil {
+			scL, scR := tap(s.sidechainTrack - 1)
+			outL, outR := s.dynEQ.ProcessSidechain(l, r, scL, scR)
+			return outL, outR, s.dynEQ.Fault(), true
+		}
+		outL, outR := s.dynEQ.Process(l, r)
+		return outL, outR, s.dynEQ.Fault(), true
+	}
+	return s.processExtraStage(l, r)
+}
+
 func (s *trackEffectStage) processExtraStage(l, r float32) (float32, float32, bool, bool) {
 	switch {
 	case s.delay != nil:
@@ -169,6 +206,9 @@ func (s *trackEffectStage) processExtraStage(l, r float32) (float32, float32, bo
 }
 
 func (s *trackEffectStage) resetExtraStage() {
+	if s.dynEQ != nil {
+		s.dynEQ.Reset()
+	}
 	if s.delay != nil {
 		s.delay.Reset()
 	}

@@ -39,8 +39,10 @@ type groupBusState struct {
 	mixSmooth    float32
 	off          bool
 	outMaster    bool
+	outGroupBus  uint8
 	chain        *trackEffectChain
 	latency      int
+	totalLatency int
 	sendA, sendB float32
 	sendAPre     bool
 	sendBPre     bool
@@ -60,6 +62,7 @@ type sceneGroupBusParameters struct {
 
 type groupBusEngineState struct {
 	groupBuses        []groupBusState
+	groupBusOrder     []int
 	hasGroupBuses     bool
 	hasTrackSidechain bool
 	hasBusSidechain   bool
@@ -114,18 +117,22 @@ func (e *Engine) initGroupBuses(cfg *Config) error {
 			return engineError("group bus send B is invalid or has no reverb return")
 		}
 		initialMix := mix.NewTrack(gain, b.Pan, b.Off)
+		if int(b.OutGroupBus) > len(cfg.GroupBuses) || int(b.OutGroupBus) == i+1 {
+			return engineError("group bus output bus is invalid")
+		}
 		state := groupBusState{
-			mix:       initialMix,
-			targetMix: initialMix,
-			gainDB:    float32(gain),
-			pan:       float32(b.Pan),
-			mixSmooth: e.paramAlpha[kernel.ParamMixBusLevel],
-			off:       b.Off,
-			outMaster: b.OutMaster,
-			sendA:     float32(b.SendA),
-			sendB:     float32(b.SendB),
-			sendAPre:  b.SendAPre,
-			sendBPre:  b.SendBPre,
+			mix:         initialMix,
+			targetMix:   initialMix,
+			gainDB:      float32(gain),
+			pan:         float32(b.Pan),
+			mixSmooth:   e.paramAlpha[kernel.ParamMixBusLevel],
+			off:         b.Off,
+			outMaster:   b.OutMaster,
+			outGroupBus: b.OutGroupBus,
+			sendA:       float32(b.SendA),
+			sendB:       float32(b.SendB),
+			sendAPre:    b.SendAPre,
+			sendBPre:    b.SendBPre,
 		}
 		seen := uint8(0)
 		for _, s := range b.ExtraSends {
@@ -144,7 +151,7 @@ func (e *Engine) initGroupBuses(cfg *Config) error {
 		}
 		if len(b.InsertChain) > 0 {
 			for _, stage := range b.InsertChain {
-				if stage.Kind == TrackEffectComp && stage.SidechainTrack > 0 {
+				if (stage.Kind == TrackEffectComp || (stage.Kind == TrackEffectEQ && stage.hasDynamicEQ())) && stage.SidechainTrack > 0 {
 					if stage.SidechainTrack > cfg.Tracks {
 						return engineError("invalid group bus compressor sidechain track")
 					}
@@ -160,9 +167,81 @@ func (e *Engine) initGroupBuses(cfg *Config) error {
 		}
 		buses[i] = state
 	}
+	order, err := sortGroupBusesDAG(buses)
+	if err != nil {
+		return err
+	}
+	// Propagate root output (master vs music) and cumulative latency from parents to children.
+	for idx := len(order) - 1; idx >= 0; idx-- {
+		bi := order[idx]
+		b := &buses[bi]
+		if b.outGroupBus > 0 {
+			parent := &buses[b.outGroupBus-1]
+			b.outMaster = parent.outMaster
+			b.totalLatency = b.latency + parent.totalLatency
+		} else {
+			b.totalLatency = b.latency
+		}
+	}
 	e.groupBuses = buses
+	e.groupBusOrder = order
 	e.hasGroupBuses = true
 	return nil
+}
+
+func sortGroupBusesDAG(buses []groupBusState) ([]int, error) {
+	var state [MaxGroupBuses]uint8
+	order := make([]int, 0, len(buses))
+	var visit func(int) error
+	visit = func(i int) error {
+		state[i] = 1
+		if out := buses[i].outGroupBus; out > 0 {
+			parent := int(out - 1)
+			if state[parent] == 1 {
+				return engineError("group bus output routing forms a cycle")
+			}
+			if state[parent] == 0 {
+				if err := visit(parent); err != nil {
+					return err
+				}
+			}
+		}
+		state[i] = 2
+		return nil
+	}
+	for i := range buses {
+		if state[i] == 0 {
+			if err := visit(i); err != nil {
+				return nil, err
+			}
+		}
+	}
+	// Emit children before parents (Kahn's algorithm preserves declaration order among ready buses).
+	var inDegree [MaxGroupBuses]int
+	for i := range buses {
+		if out := buses[i].outGroupBus; out > 0 {
+			inDegree[out-1]++
+		}
+	}
+	var queued [MaxGroupBuses]bool
+	for len(order) < len(buses) {
+		picked := -1
+		for i := range buses {
+			if !queued[i] && inDegree[i] == 0 {
+				picked = i
+				break
+			}
+		}
+		if picked < 0 {
+			return nil, engineError("group bus output routing forms a cycle")
+		}
+		queued[picked] = true
+		order = append(order, picked)
+		if out := buses[picked].outGroupBus; out > 0 {
+			inDegree[out-1]--
+		}
+	}
+	return order, nil
 }
 
 //go:noinline
@@ -170,7 +249,7 @@ func (e *Engine) initSidechain(cfg *Config) error {
 	for i := 0; i < cfg.Tracks; i++ {
 		for _, stage := range cfg.Track[i].InsertChain {
 			if stage.SidechainTrack > 0 {
-				if stage.Kind != TrackEffectComp || stage.SidechainTrack > cfg.Tracks || stage.SidechainTrack == i+1 {
+				if (stage.Kind != TrackEffectComp && !(stage.Kind == TrackEffectEQ && stage.hasDynamicEQ())) || stage.SidechainTrack > cfg.Tracks || stage.SidechainTrack == i+1 {
 					return engineError("invalid track compressor sidechain")
 				}
 				e.hasTrackSidechain = true
@@ -230,14 +309,14 @@ func (e *Engine) groupBusLatency(groupBus uint8) int {
 	if groupBus == 0 || int(groupBus) > len(e.groupBuses) {
 		return 0
 	}
-	return e.groupBuses[groupBus-1].latency
+	return e.groupBuses[groupBus-1].totalLatency
 }
 
 func (e *Engine) maxGroupBusLatency() int {
 	n := 0
 	for i := range e.groupBuses {
-		if e.groupBuses[i].latency > n {
-			n = e.groupBuses[i].latency
+		if e.groupBuses[i].totalLatency > n {
+			n = e.groupBuses[i].totalLatency
 		}
 	}
 	return n
@@ -323,7 +402,7 @@ func (e *Engine) renderTrackSidechainPass(frame int, outL, outR []float32) bool 
 }
 
 func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, sendBL, sendBR *float32) (masterBypassL, masterBypassR float32, fault uint16) {
-	for bi := range e.groupBuses {
+	for _, bi := range e.groupBusOrder {
 		b := &e.groupBuses[bi]
 		bL, bR := b.sumL, b.sumR
 		b.sumL, b.sumR = 0, 0
@@ -370,16 +449,21 @@ func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, send
 				}
 			}
 		}
-		if b.outMaster {
-			if e.taps != nil {
+		if e.taps != nil {
+			if b.outMaster {
 				e.taps[frame].setGroupBusTap(bi, outL, outR)
+			} else {
+				e.taps[frame].setGroupBusTap(bi, outL*mix.MusicGain, outR*mix.MusicGain)
 			}
+		}
+		if b.outGroupBus > 0 {
+			parent := &e.groupBuses[b.outGroupBus-1]
+			parent.sumL += outL
+			parent.sumR += outR
+		} else if b.outMaster {
 			masterBypassL += outL
 			masterBypassR += outR
 		} else {
-			if e.taps != nil {
-				e.taps[frame].setGroupBusTap(bi, outL*mix.MusicGain, outR*mix.MusicGain)
-			}
 			dry.AddReturn(outL, outR)
 		}
 	}

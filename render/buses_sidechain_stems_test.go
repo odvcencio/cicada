@@ -122,3 +122,61 @@ automate drums.pan { @1.1.1 -1 @1.1.3 1 linear }
 		}
 	}
 }
+
+func TestNestedGroupBusesStemsAndVerifyStems(t *testing.T) {
+	src := `cicada 2
+tempo 120
+
+fx warm drive { gain = 6dB }
+
+bus drum_bus {
+  level = -2dB
+  out = master
+  insert = warm
+}
+
+bus kick_bus {
+  level = -1dB
+  out = drum_bus
+}
+
+bus hat_bus {
+  level = -3dB
+  out = music
+}
+
+bus snare_bus {
+  level = -1dB
+  out = hat_bus
+}
+
+track kick acid {
+  out = kick_bus
+}
+
+track snare acid {
+  out = snare_bus
+}
+
+pattern p acid steps=4 { 1 . 5 . }
+scene main { kick = p snare = p }
+song { main }
+`
+	score, ds := notation.Parse([]byte(src))
+	for _, d := range ds {
+		if d.Severity == "error" {
+			t.Fatalf("parse error: %+v", d)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "stems")
+	if _, err := Stems(score, Options{SampleRate: 48_000, Bits: 32}, dir); err != nil {
+		t.Fatalf("Stems failed: %v", err)
+	}
+	verified, err := VerifyStems(score, dir, VerifyStemsOptions{ResidualMaxDB: -80})
+	if err != nil {
+		t.Fatalf("VerifyStems failed: %v", err)
+	}
+	if verified.ResidualPeakDB > -80 {
+		t.Fatalf("unexpected residual %g dB", verified.ResidualPeakDB)
+	}
+}

@@ -11,6 +11,7 @@ type GroupBusConfig struct {
 	Off         bool                `json:",omitempty"`
 	Pan         float64             `json:",omitempty"`
 	OutMaster   bool                `json:",omitempty"`
+	OutGroupBus uint8               `json:",omitempty"`
 	InsertChain []TrackEffectConfig `json:",omitempty"`
 	SendA       float64             `json:",omitempty"`
 	SendB       float64             `json:",omitempty"`
