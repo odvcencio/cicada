@@ -120,7 +120,7 @@ func TestStudioBrowserAudioRoutesServeImageWASMAndStatus(t *testing.T) {
 	// Unavailable WASM returns structured JSON 503 cleanly.
 	t.Setenv("CICADA_KERNEL_WASM", filepath.Join(t.TempDir(), "missing-kernel.wasm"))
 	missingWASM := studioCall(t, handler, "/_gosx/audio/cicada-kernel.wasm", nil)
-	if missingWASM.Code != http.StatusServiceUnavailable || !strings.Contains(missingWASM.Body.String(), "CICADA-WASM-UNAVAILABLE") {
+	if missingWASM.Code != http.StatusServiceUnavailable || !strings.Contains(missingWASM.Body.String(), "wasm_unavailable") {
 		t.Fatalf("missing wasm = %d %s", missingWASM.Code, missingWASM.Body.String())
 	}
 

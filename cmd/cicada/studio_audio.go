@@ -813,7 +813,7 @@ func (s *studio) browserKernelWASM(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		studioJSON(w, http.StatusServiceUnavailable, map[string]string{
 			"error": err.Error(),
-			"code":  "CICADA-WASM-UNAVAILABLE",
+			"code":  "wasm_unavailable",
 		})
 		return
 	}
@@ -821,7 +821,7 @@ func (s *studio) browserKernelWASM(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		studioJSON(w, http.StatusInternalServerError, map[string]string{
 			"error": err.Error(),
-			"code":  "CICADA-WASM-READ",
+			"code":  "wasm_read_failed",
 		})
 		return
 	}
