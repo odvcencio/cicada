@@ -153,6 +153,39 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
 		status("Saving copy of " + workspaceAttr(block, "data-placement-block") + "…")
 		form.Call("requestSubmit", button)
 	}
+	u.placementClipEdit = func(block js.Value, fadeIn, fadeOut int64, gainDB float64) {
+		if blocked() {
+			return
+		}
+		form := findClipSettingsForm(root, block)
+		if !workspacePresent(form) {
+			return
+		}
+		submit := form.Call("querySelector", "button[type=submit]")
+		if !workspacePresent(submit) {
+			return
+		}
+		for name, canonical := range map[string]string{
+			"start":   workspaceAttr(block, "data-clip-start"),
+			"end":     workspaceAttr(block, "data-clip-end"),
+			"fadeIn":  strconv.FormatInt(fadeIn, 10),
+			"fadeOut": strconv.FormatInt(fadeOut, 10),
+			"gainDB":  strconv.FormatFloat(gainDB, 'f', -1, 64),
+		} {
+			if input := workspaceField(form, name); workspacePresent(input) {
+				input.Set("value", canonical)
+			}
+		}
+		id := workspaceAttr(block, "data-placement-block")
+		clipName := workspaceAttr(block, "data-clip-name")
+		focusControl := ".placement-select"
+		if active := document.Get("activeElement"); workspacePresent(active) && active.Call("hasAttribute", "data-clip-handle").Bool() {
+			focusControl = `[data-clip-handle="` + workspaceAttr(active, "data-clip-handle") + `"]`
+		}
+		js.Global().Set(placementFocusKey, map[string]any{"id": id, "control": focusControl, "field": "data-clip-name", "value": clipName})
+		status("Saving " + clipName + "…")
+		form.Call("requestSubmit", submit)
+	}
 	var bindings []workspaceEvent
 	listenTo := func(target js.Value, name string, fn func(js.Value)) {
 		callback := js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -213,7 +246,7 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
 			return
 		}
 		action, err := url.Parse(workspaceString(detail, "action"))
-		if err == nil && action.Path == "/__actions/arrange" && detail.Get("ok").Type() == js.TypeBoolean && !detail.Get("ok").Bool() {
+		if err == nil && (action.Path == "/__actions/arrange" || action.Path == "/__actions/clip") && detail.Get("ok").Type() == js.TypeBoolean && !detail.Get("ok").Bool() {
 			js.Global().Set(placementFocusKey, js.Undefined())
 		}
 	})

@@ -60,13 +60,13 @@ type vocalBinding struct {
 	fn    js.Func
 }
 type vocalDrag struct {
-	pointer          int
-	node             js.Value
-	mode, previousID string
-	anchor           int64
-	before, previous control.VocalRange
-	previousGain     float64
-	previousEdits    control.VocalEdits
+	pointer               int
+	node, captureNode     js.Value
+	mode, previousID      string
+	anchor                int64
+	before, previous      control.VocalRange
+	previousGain          float64
+	previousEdits         control.VocalEdits
 }
 type vocalLanesUI struct {
 	ctx                 context.Context
@@ -189,7 +189,11 @@ func mountVocalLanes(host enginewasm.Context) (enginewasm.Handle, error) {
 	}
 	u.listen(js.Global(), "blur", func(js.Value) { u.cancelDrag() })
 	u.listen(root, "keydown", u.keyDown)
-	u.listen(root, "click", u.click)
+	clickTarget := root
+	if choices := root.Call("closest", ".vocal-choices"); workspacePresent(choices) {
+		clickTarget = choices
+	}
+	u.listen(clickTarget, "click", u.click)
 	u.listen(root, "input", func(e js.Value) {
 		target := e.Get("target")
 		if name := workspaceAttr(target, "name"); name == "offsetMS" || name == "fadeMS" || name == "crossfadeMS" {
@@ -438,6 +442,15 @@ func (u *vocalLanesUI) renderSelection(draft bool) {
 	}
 	u.root.Call("querySelector", "[data-vocal-readout]").Set("textContent", readout)
 	u.root.Call("setAttribute", "data-vocal-selected", u.selected)
+	if xfadeReadout := u.root.Call("querySelector", "[data-vocal-xfade-readout]"); workspacePresent(xfadeReadout) {
+		xfadeReadout.Set("textContent", fmt.Sprintf("%.0f ms", u.edits.CrossfadeMS))
+	}
+	presets := u.root.Call("querySelectorAll", "[data-vocal-xfade-preset]")
+	for i := 0; i < presets.Length(); i++ {
+		btn := presets.Index(i)
+		ms, _ := strconv.ParseFloat(workspaceAttr(btn, "data-vocal-xfade-preset"), 64)
+		btn.Call("setAttribute", "aria-pressed", strconv.FormatBool(math.Abs(u.edits.CrossfadeMS-ms) < 0.05))
+	}
 }
 func (u *vocalLanesUI) readPositions() {
 	if u.writing {
@@ -461,6 +474,114 @@ func (u *vocalLanesUI) tick(node js.Value, x float64) int64 {
 	box := node.Call("getBoundingClientRect")
 	return int64(math.Round((x - box.Get("left").Float()) / max(1., box.Get("width").Float()) * float64(u.props.End)))
 }
+func (u *vocalLanesUI) waveAtClientY(clientY float64) js.Value {
+	waves := u.world.Call("querySelectorAll", "[data-vocal-wave]")
+	for i := 0; i < waves.Length(); i++ {
+		w := waves.Index(i)
+		rect := w.Call("getBoundingClientRect")
+		if clientY >= rect.Get("top").Float() && clientY <= rect.Get("bottom").Float() {
+			return w
+		}
+	}
+	return js.Undefined()
+}
+
+func (u *vocalLanesUI) renderSwipePreview(active bool) {
+	rows := u.root.Call("querySelectorAll", "[data-vocal-take]")
+	for i := 0; i < rows.Length(); i++ {
+		row := rows.Index(i)
+		row.Call("removeAttribute", "data-vocal-swipe-active")
+		if hl := row.Call("querySelector", "[data-vocal-swipe-highlight]"); workspacePresent(hl) {
+			hl.Set("hidden", true)
+		}
+	}
+	ghost := u.root.Call("querySelector", "[data-vocal-swipe-ghost]")
+	if workspacePresent(ghost) {
+		ghost.Set("hidden", true)
+	}
+	if !active || u.props.End <= 0 {
+		return
+	}
+	percent := func(t int64) string {
+		return strconv.FormatFloat(100*float64(t)/float64(u.props.End), 'f', 6, 64) + "%"
+	}
+	lane, ok := u.lane(u.selected)
+	if !ok {
+		return
+	}
+	activeRow := u.root.Call("querySelector", `[data-vocal-take="`+u.selected+`"]`)
+	color := workspaceAttr(activeRow, "data-comp-color")
+	if workspacePresent(activeRow) {
+		activeRow.Call("setAttribute", "data-vocal-swipe-active", "true")
+		if hl := activeRow.Call("querySelector", "[data-vocal-swipe-highlight]"); workspacePresent(hl) {
+			hl.Get("style").Set("left", percent(u.region.Start))
+			hl.Get("style").Set("width", percent(u.region.End-u.region.Start))
+			hl.Call("setAttribute", "data-comp-color", color)
+			hl.Set("hidden", false)
+		}
+	}
+	if workspacePresent(ghost) {
+		ghost.Get("style").Set("left", percent(u.region.Start))
+		ghost.Get("style").Set("width", percent(u.region.End-u.region.Start))
+		ghost.Call("setAttribute", "data-comp-color", color)
+		ghost.Set("textContent", lane.Label)
+		ghost.Set("hidden", false)
+	}
+}
+
+func (u *vocalLanesUI) cycleTake(dir int) (string, control.VocalRange, bool) {
+	if len(u.props.Lanes) < 2 {
+		return "", control.VocalRange{}, false
+	}
+	step := 1
+	if dir < 0 {
+		step = -1
+	}
+	idx := 0
+	for i, lane := range u.props.Lanes {
+		if lane.ID == u.selected {
+			idx = i
+			break
+		}
+	}
+	n := len(u.props.Lanes)
+	for off := 1; off < n; off++ {
+		cand := u.props.Lanes[(idx+off*step+n*2)%n]
+		hi := min(cand.End, u.props.End)
+		if hi <= cand.Start {
+			continue
+		}
+		if cand.Start < u.region.End && hi > u.region.Start {
+			start := max(cand.Start, u.region.Start)
+			stop := min(hi, u.region.End)
+			if stop > start {
+				return cand.ID, control.VocalRange{Start: start, End: stop}, true
+			}
+		}
+	}
+	span := max(int64(1), u.region.End-u.region.Start)
+	for off := 1; off < n; off++ {
+		cand := u.props.Lanes[(idx+off*step+n*2)%n]
+		hi := min(cand.End, u.props.End)
+		if hi <= cand.Start {
+			continue
+		}
+		return cand.ID, control.VocalRange{Start: cand.Start, End: min(hi, cand.Start+span)}, true
+	}
+	return "", control.VocalRange{}, false
+}
+
+func (u *vocalLanesUI) setCrossfadeMS(ms float64) {
+	clamped := max(0.0, min(100.0, ms))
+	u.edits.CrossfadeMS = clamped
+	if input := workspaceField(u.root, "crossfadeMS"); workspacePresent(input) {
+		input.Set("value", strconv.FormatFloat(clamped, 'f', -1, 64))
+		input.Call("dispatchEvent", js.Global().Get("Event").New("input", map[string]any{"bubbles": true}))
+	}
+	u.renderSelection(false)
+	u.savePreference()
+}
+
 func (u *vocalLanesUI) pointerDown(e js.Value) {
 	if u.drag != nil || u.busy() || e.Get("button").Int() != 0 {
 		return
@@ -488,13 +609,14 @@ func (u *vocalLanesUI) pointerDown(e js.Value) {
 		mode = "move"
 	}
 	head := u.tick(node, e.Get("clientX").Float())
-	d := &vocalDrag{pointer: e.Get("pointerId").Int(), node: node, mode: mode, anchor: head, previousID: u.selected, previous: u.region, previousGain: u.gainDB, previousEdits: u.edits}
+	d := &vocalDrag{pointer: e.Get("pointerId").Int(), node: node, captureNode: node, mode: mode, anchor: head, previousID: u.selected, previous: u.region, previousGain: u.gainDB, previousEdits: u.edits}
 	if mode == "select" {
 		u.pick(lane.ID, control.SelectVocalRange(head, head, lane.Start, min(lane.End, u.props.End), u.grid()))
+		u.renderSwipePreview(true)
 	}
 	d.before = u.region
 	u.drag = d
-	node.Call("setPointerCapture", d.pointer)
+	d.captureNode.Call("setPointerCapture", d.pointer)
 	if workspacePresent(edge) {
 		edge.Call("focus", map[string]any{"preventScroll": true})
 	} else {
@@ -508,6 +630,19 @@ func (u *vocalLanesUI) pointerMove(e js.Value) {
 	}
 	e.Call("preventDefault")
 	e.Call("stopPropagation")
+	if d.mode == "select" {
+		if hovered := u.waveAtClientY(e.Get("clientY").Float()); workspacePresent(hovered) {
+			hoveredID := workspaceAttr(hovered, "data-vocal-wave")
+			if hoveredID != "" && hoveredID != u.selected {
+				if _, ok := u.lane(hoveredID); ok {
+					d.node = hovered
+					u.selected = hoveredID
+					u.gainDB = control.VocalPhraseGain(u.props.Phrases, hoveredID, u.region)
+					u.edits = control.VocalPhraseEdits(u.props.Phrases, hoveredID, u.region)
+				}
+			}
+		}
+	}
 	lane, _ := u.lane(u.selected)
 	head := u.tick(d.node, e.Get("clientX").Float())
 	hi := min(lane.End, u.props.End)
@@ -518,14 +653,16 @@ func (u *vocalLanesUI) pointerMove(e js.Value) {
 		u.region = control.MoveVocalRange(d.before, head-d.anchor, lane.Start, hi, u.grid())
 	default:
 		u.region = control.SelectVocalRange(d.anchor, head, lane.Start, hi, u.grid())
+		u.renderSwipePreview(true)
 	}
 	u.renderSelection(true)
 }
 func (u *vocalLanesUI) releaseDrag() {
 	if d := u.drag; d != nil {
 		u.drag = nil
-		if d.node.Call("hasPointerCapture", d.pointer).Bool() {
-			d.node.Call("releasePointerCapture", d.pointer)
+		u.renderSwipePreview(false)
+		if d.captureNode.Call("hasPointerCapture", d.pointer).Bool() {
+			d.captureNode.Call("releasePointerCapture", d.pointer)
 		}
 	}
 }
@@ -552,6 +689,68 @@ func (u *vocalLanesUI) cancelDrag() {
 func (u *vocalLanesUI) click(e js.Value) {
 	target := e.Get("target")
 	if target.Get("closest").Type() != js.TypeFunction {
+		return
+	}
+	if aud := target.Call("closest", "[data-vocal-audition-segment]"); workspacePresent(aud) && !u.busy() {
+		e.Call("preventDefault")
+		e.Call("stopPropagation")
+		takeID := workspaceAttr(aud, "data-vocal-audition-segment")
+		r := control.VocalRange{Start: placementTicks(aud, "data-vocal-start"), End: placementTicks(aud, "data-vocal-end")}
+		u.pick(takeID, r)
+		u.edits = control.VocalPhraseEdits(u.props.Phrases, u.selected, u.region)
+		if aud.Call("hasAttribute", "data-vocal-gain-db").Bool() {
+			if gain, err := strconv.ParseFloat(workspaceAttr(aud, "data-vocal-gain-db"), 64); err == nil && control.ValidVocalGain(gain) {
+				u.gainDB = gain
+			}
+		}
+		u.renderSelection(true)
+		u.savePreference()
+		if listen := u.root.Call("querySelector", "button[data-capture-control=listen]"); workspacePresent(listen) {
+			listen.Call("click")
+		}
+		return
+	}
+	if badge := target.Call("closest", "[data-vocal-xfade-badge]"); workspacePresent(badge) && !u.busy() {
+		e.Call("preventDefault")
+		e.Call("stopPropagation")
+		tick := placementTicks(badge, "data-vocal-start")
+		takeID := workspaceAttr(badge, "data-vocal-xfade-badge")
+		for _, seg := range u.props.Phrases {
+			if seg.Take == takeID && seg.Start == tick {
+				u.pick(seg.Take, control.VocalRange{Start: seg.Start, End: seg.End})
+				u.edits = control.VocalPhraseEdits(u.props.Phrases, u.selected, u.region)
+				u.renderSelection(false)
+				u.savePreference()
+				break
+			}
+		}
+		if preset := u.root.Call("querySelector", "[data-vocal-xfade-preset]"); workspacePresent(preset) {
+			preset.Call("focus", map[string]any{"preventScroll": true})
+		}
+		return
+	}
+	if preset := target.Call("closest", "[data-vocal-xfade-preset]"); workspacePresent(preset) && !u.busy() {
+		e.Call("preventDefault")
+		e.Call("stopPropagation")
+		if ms, err := strconv.ParseFloat(workspaceAttr(preset, "data-vocal-xfade-preset"), 64); err == nil {
+			u.setCrossfadeMS(ms)
+		}
+		return
+	}
+	if stepBtn := target.Call("closest", "[data-vocal-xfade-step]"); workspacePresent(stepBtn) && !u.busy() {
+		e.Call("preventDefault")
+		e.Call("stopPropagation")
+		if delta, err := strconv.ParseFloat(workspaceAttr(stepBtn, "data-vocal-xfade-step"), 64); err == nil {
+			u.setCrossfadeMS(u.edits.CrossfadeMS + delta)
+		}
+		return
+	}
+	if workspacePresent(target.Call("closest", "[data-vocal-xfade-apply]")) && !u.busy() {
+		e.Call("preventDefault")
+		e.Call("stopPropagation")
+		if compBtn := u.root.Call("querySelector", "button[data-capture-control=comp]"); workspacePresent(compBtn) {
+			compBtn.Call("click")
+		}
 		return
 	}
 	if pick := target.Call("closest", "[data-vocal-pick]"); workspacePresent(pick) {
@@ -608,6 +807,24 @@ func (u *vocalLanesUI) keyDown(e js.Value) {
 	target := e.Get("target")
 	if target.Get("closest").Type() != js.TypeFunction || u.busy() {
 		return
+	}
+	if (key == "[" || key == "]") && !e.Get("ctrlKey").Bool() && !e.Get("metaKey").Bool() && !e.Get("altKey").Bool() {
+		tag := strings.ToUpper(workspaceString(target, "tagName"))
+		if tag != "INPUT" && tag != "TEXTAREA" && tag != "SELECT" {
+			dir := 1
+			if key == "[" {
+				dir = -1
+			}
+			if nextID, nextRange, ok := u.cycleTake(dir); ok {
+				e.Call("preventDefault")
+				e.Call("stopPropagation")
+				u.pick(nextID, nextRange)
+				if nextWave := u.root.Call("querySelector", `[data-vocal-wave="`+nextID+`"]`); workspacePresent(nextWave) {
+					nextWave.Call("focus", map[string]any{"preventScroll": true})
+				}
+				return
+			}
+		}
 	}
 	node := target.Call("closest", "[data-vocal-wave]")
 	if !workspacePresent(node) {

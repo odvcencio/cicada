@@ -109,14 +109,22 @@ func (s *studioApp) placementTimeline(v workspace, csrf string, placements []pro
 			if placement.SongPhase {
 				phase = placement.AtTick
 			}
-			blocks = append(blocks, gosx.El("div", gosx.Attrs(
+			var overlay gosx.Node = gosx.Fragment()
+			blockAttrs := gosx.Attrs(
 				gosx.Attr("class", "placement-block"), gosx.Attr("data-placement-block", placement.ID),
 				gosx.Attr("data-placement-at", strconv.FormatInt(placement.AtTick, 10)),
 				gosx.Attr("data-placement-kind", track.Kind), gosx.Attr("data-placement-track", placement.Track), gosx.Attr("data-placement-content", placement.Content), gosx.Attr("data-placement-length", strconv.FormatInt(placement.LengthTicks, 10)),
 				gosx.Attr("data-placement-selected", strconv.FormatBool(placement.ID == selected)),
-				gosx.Attr("style", fmt.Sprintf("left:%s;width:%s;top:%dpx", position(placement.AtTick), position(placement.LengthTicks), 8+lane*68))),
+				gosx.Attr("style", fmt.Sprintf("left:%s;width:%s;top:%dpx", position(placement.AtTick), position(placement.LengthTicks), 8+lane*68)))
+			if track.Kind == "audio" {
+				var extraAttrs gosx.AttrList
+				overlay, extraAttrs = clipHandlesOverlay(p, placement)
+				blockAttrs = append(blockAttrs, extraAttrs...)
+			}
+			blocks = append(blocks, gosx.El("div", blockAttrs,
 				placementSelectionItem(placement.ID, track.ID, slices.Contains(selection, placement.ID)),
 				gosx.El("a", gosx.Attrs(gosx.Attr("class", "placement-select"), gosx.Attr("href", placementURL(placement.ID)), gosx.Attr("draggable", "false"), gosx.Attr("title", placementHint), gosx.Attr("aria-label", "Edit placement "+placement.ID+": "+placementAction+" "+placement.Content)), gosx.El("strong", gosx.Text(placement.ID)), gosx.El("span", gosx.Text(placement.Content)), clipPreview(p, placement.Content, phase, placement.LengthTicks)),
+				overlay,
 				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("data-placement-resize"), gosx.Attr("aria-label", "Resize placement "+placement.ID), gosx.Attr("title", "Drag or use arrow keys to resize")), gosx.El("span", gosx.Attrs(gosx.Attr("aria-hidden", "true")), gosx.Text("⋮")))))
 		}
 		rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-row"), gosx.Attr("data-arrange-kind", track.Kind), gosx.Attr("data-track-color", strconv.Itoa(trackIndex%trackColors))),
@@ -256,8 +264,13 @@ func (s *studioApp) placementEditors(ctx *server.Context, v workspace, csrf stri
 		if placement.ID == selected {
 			attrs = append(attrs, gosx.BoolAttr("open"))
 		}
+		var clipSettings gosx.Node = gosx.Fragment()
+		if !patternPlacement {
+			clipSettings = placementClipSettingsEditor(p, v, csrf, placement)
+		}
 		editors = append(editors, gosx.El("details", attrs, gosx.El("summary", gosx.El("strong", gosx.Text(placement.ID)), gosx.El("span", gosx.Text(fmt.Sprintf("%s · %s → %s", placement.Track, placementPosition(v.Project.MeterMap(), placement.AtTick), placementPosition(v.Project.MeterMap(), placement.AtTick+placement.LengthTicks))))),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields")), update),
+			clipSettings,
 			s.placementListening(v, csrf, placement.ID),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), gosx.El("a", openAttrs, gosx.Text("Edit "+placement.Content)), gosx.El("a", gosx.Attrs(gosx.Attr("href", "/?panel=sampler&placement="+url.QueryEscape(placement.ID))), gosx.Text("Sample into pads")), remove),
 			s.placementVariation(ctx, v, csrf, placement),

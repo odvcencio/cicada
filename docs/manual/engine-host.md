@@ -354,6 +354,18 @@ Pattern edits run in the order they arrive, whatever their `Tick` values: an edi
 
 Numbers 29 and 30 are reserved for later live-edit commands; `Validate` rejects them.
 
+## Pure-GoSX Studio host and AudioWorklet bridge
+
+Studio (`workstation/`) is a Pure-GoSX Go/WebAssembly application (`0`
+application JavaScript files; only the 80-line `studio-startup.js` bootstrap
+shim, the GoSX framework runtime, and GoSX's `gosx-wasm-audio` AudioWorklet
+loader). In `--audio browser` mode, Studio mounts GoSX's AudioWorklet handler at
+`/_gosx/audio/` using `StudioAudioBackend()` (`gosx_audio_*` reactor ABI),
+streams compiled kernel images from `/api/audio/image` and
+`cicada-kernel.wasm` into the worklet thread, and keeps Tymbal/Oto/null native
+backends and crash-isolated persistent CLAP `--stream` workers cleanly separated
+from the browser runtime.
+
 ## Regress audio changes
 
 `make test-golden` compares an eight-bar render of

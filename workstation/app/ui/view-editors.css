@@ -64,3 +64,35 @@
 .shell #detail-panel-device .mod-rack-add .action-form { display:grid; gap:5px; }
 .shell #detail-panel-device .bus-rename > summary,
 .shell .pattern-rename > summary { cursor:pointer; color:var(--muted); font:500 11px var(--mono); }
+
+[data-comp-color="0"] { --comp-accent:#f2c66d; }
+[data-comp-color="1"] { --comp-accent:#88d9bb; }
+[data-comp-color="2"] { --comp-accent:#7eb6ff; }
+[data-comp-color="3"] { --comp-accent:#f08cae; }
+[data-comp-color="4"] { --comp-accent:#b99cff; }
+[data-comp-color="5"] { --comp-accent:#ff9f6e; }
+[data-comp-color="6"] { --comp-accent:#9ae66e; }
+[data-comp-color="7"] { --comp-accent:#6fe3f0; }
+.vocal-comp li { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; border-left:3px solid var(--comp-accent,var(--amber)); padding:6px 10px; }
+.vocal-comp-pill-xfade { font:11px ui-monospace,monospace; padding:1px 5px; border-radius:3px; background:color-mix(in srgb,var(--comp-accent,var(--amber)) 16%,var(--bg)); color:var(--comp-accent,var(--amber)); }
+.vocal-comp-audition-pill,
+.shell button.vocal-comp-audition-pill { min-height:24px; padding:2px 7px; font-size:11px; border-radius:4px; }
+.vocal-comp-xfade-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0; padding:6px 10px; border:1px solid var(--border); border-radius:6px; background:var(--raised); font-size:12px; }
+.vocal-xfade-title { color:var(--muted); font-weight:600; }
+.vocal-xfade-readout { min-width:44px; font:600 12px ui-monospace,monospace; color:var(--mint); }
+.vocal-comp-xfade-bar button,
+.shell .vocal-comp-xfade-bar button { min-height:26px; padding:2px 8px; font-size:12px; }
+.vocal-xfade-preset[aria-pressed=true] { border-color:var(--amber); color:var(--amber); background:color-mix(in srgb,var(--amber) 14%,var(--bg)); }
+.vocal-xfade-hint { margin-left:auto; font-size:11px; }
+.vocal-comp-track { height:48px; }
+.vocal-comp-region,
+.shell button.vocal-comp-region { top:16px; height:29px; min-height:0; color:var(--comp-accent,var(--amber)); background:color-mix(in srgb,var(--comp-accent,var(--amber)) 18%,var(--bg)); border-color:color-mix(in srgb,var(--comp-accent,var(--amber)) 60%,var(--bg)); padding:3px 8px; z-index:1; }
+.vocal-comp-xfade-badge,
+.shell button.vocal-comp-xfade-badge { position:absolute; top:1px; transform:translateX(-50%); min-height:0; height:15px; padding:0 5px; border-radius:8px; border:1px solid var(--amber); background:var(--bg); color:var(--amber); font:600 9.5px/13px ui-monospace,monospace; white-space:nowrap; z-index:5; }
+.vocal-comp-swipe-ghost { position:absolute; top:16px; height:29px; padding:3px 8px; border-radius:3px; border:1px dashed var(--comp-accent,var(--mint)); background:color-mix(in srgb,var(--comp-accent,var(--mint)) 24%,transparent); color:var(--text); font-size:11px; white-space:nowrap; overflow:hidden; pointer-events:none; z-index:6; }
+.vocal-comp-swipe-ghost[hidden] { display:none; }
+.vocal-chosen-region { background:color-mix(in srgb,var(--comp-accent,var(--amber)) 13%,transparent); border-bottom-color:var(--comp-accent,var(--amber)); }
+.vocal-swipe-highlight { position:absolute; top:0; bottom:0; background:color-mix(in srgb,var(--comp-accent,var(--mint)) 22%,transparent); border-top:2px solid var(--comp-accent,var(--mint)); border-bottom:2px solid var(--comp-accent,var(--mint)); pointer-events:none; z-index:1; }
+.vocal-swipe-highlight[hidden] { display:none; }
+.vocal-lane-row[data-vocal-swipe-active=true] .vocal-lane-label { box-shadow:inset 3px 0 var(--comp-accent,var(--amber)); }
+.vocal-lane-row[data-comp-color] .vocal-wave path { fill:var(--comp-accent,var(--mint)); opacity:.65; }
