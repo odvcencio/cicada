@@ -59,6 +59,11 @@ func recordingReadiness(state audioState) audioReadiness {
 		r.Title, r.Detail, r.Output, r.Input = "Silent playback", "This song was opened with audio disabled. Reopen it in Cicada Studio with native audio to use your speakers and microphone.", "Silent output", "Microphone unavailable"
 		return r
 	}
+	if backend == "browser" {
+		r.Title, r.Detail, r.Output, r.Input = "Browser AudioWorklet", "Playback runs in your browser via GoSX WASM AudioWorklet. Microphone recording requires native desktop audio.", "Browser AudioWorklet", "Recording unavailable"
+		r.PlaybackReady = state.Runtime.Error == ""
+		return r
+	}
 	if backend != "tymbal" {
 		r.Title, r.Detail, r.Input, r.Output = "Microphone unavailable", "This audio backend supports playback only. Recording input is unavailable.", "Recording unavailable", "System default"
 		r.PlaybackReady = backend == "oto" && state.Runtime.Error == ""
@@ -124,7 +129,7 @@ func audioConnections(state audioState) gosx.Node {
 	} else if state.Options.InputEnabled && state.Inventory.InputAccess != "" && state.Inventory.InputAccess != "granted" {
 		input = "Microphone permission is needed before recording."
 	}
-	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "audio-connections"), gosx.Attr("aria-label", "Audio connections"), gosx.Attr("data-input-ready", r.Ready), gosx.Attr("data-output-ready", r.PlaybackReady)),
+	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "audio-connections"), gosx.Attr("aria-label", "Audio connections"), gosx.Attr("data-audio-backend", strings.ToLower(state.Inventory.BackendName)), gosx.Attr("data-input-ready", r.Ready), gosx.Attr("data-output-ready", r.PlaybackReady)),
 		connection("INPUT", r.Input, input),
 		connection("MUSIC", "Cicada", "Play, capture, reshape. The score keeps your decisions."),
 		connection("OUTPUT", r.Output, "Your selected listening destination. Change it below."))
@@ -141,6 +146,8 @@ func audioChoices(state audioState, input bool) gosx.Node {
 	selected, label := state.Options.OutputDevice, "Default output"
 	if input {
 		selected, label = state.Options.InputDevice, "Default microphone"
+	} else if strings.EqualFold(state.Inventory.BackendName, "browser") {
+		label = "Browser AudioWorklet"
 	}
 	for _, d := range state.Inventory.Devices {
 		if !input && d.DefaultOutput && d.Outputs > 0 || input && d.DefaultInput && d.Inputs > 0 {
@@ -225,6 +232,8 @@ func (s *studioApp) audio(ctx *server.Context, v workspace, csrf string) gosx.No
 		returnTo = back
 		backControl = gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-gosx-disclosure-close", "#audio-dialog")), gosx.Text("Back to recording"))
 	}
+	browserMode := strings.EqualFold(state.Inventory.BackendName, "browser")
+	modeControl := audioPlaybackModeControl(browserMode)
 	locked := state.Playing || state.Runtime.Armed
 	captureSettings := gosx.El("fieldset", gosx.Attrs(gosx.Attr("class", "audio-input-settings"), gosx.Attr("disabled", !audioCaptureSupported(state))),
 		gosx.El("legend", gosx.Text("Recording input")), field("Input", audioChoices(state, true)), checkbox("inputEnabled", "Enable input", state.Options.InputEnabled),
@@ -256,5 +265,20 @@ func (s *studioApp) audio(ctx *server.Context, v workspace, csrf string) gosx.No
 		permission = gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("macOS will ask for microphone access when you enable input and apply. If access was denied, open System Settings → Privacy & Security → Microphone, allow Cicada Studio, then reopen the app. Use headphones while recording with the built-in microphone."))
 	}
 	return ui.Panel(ui.PanelProps{ID: "audio", Title: "Microphone and playback", Description: "Choose where you record and listen."}, audioConnections(state), audioSummary(state),
-		gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), refresh, backControl), settingsWarning, setup, notice, form, permission, audioPerformance(state), details)
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), refresh, backControl), settingsWarning, modeControl, setup, notice, form, permission, audioPerformance(state), details)
+}
+
+func audioPlaybackModeControl(browserMode bool) gosx.Node {
+	modeStatus := "Native audio backend active. Launch with --audio browser for zero-install browser WASM AudioWorklet playback."
+	if browserMode {
+		modeStatus = "Browser WASM (AudioWorklet) active. Press Play in the transport bar to start WebAudio playback."
+	}
+	options := []gosx.Node{
+		gosx.El("option", gosx.Attrs(gosx.Attr("value", "native"), gosx.Attr("selected", !browserMode), gosx.Attr("disabled", browserMode)), gosx.Text("Native audio")),
+		gosx.El("option", gosx.Attrs(gosx.Attr("value", "browser"), gosx.Attr("selected", browserMode), gosx.Attr("disabled", !browserMode)), gosx.Text("Browser WASM (AudioWorklet)")),
+	}
+	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "audio-mode"), gosx.Attr("data-audio-mode-wrap", "")),
+		field("Playback engine", gosx.El("select", gosx.Attrs(gosx.Attr("data-browser-audio-mode", ""), gosx.Attr("aria-label", "Playback engine")), gosx.Fragment(options...))),
+		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.Attr("role", "status"), gosx.Attr("data-browser-worklet-status", "")), gosx.Text(modeStatus)),
+	)
 }

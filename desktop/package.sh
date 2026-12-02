@@ -338,43 +338,16 @@ export PATH="$here:$PATH"
 
 for arg in "$@"; do
   case "$arg" in
-    -h|--help)
+    -h|--help|--service|--lsp-stdio)
       exec "$here/cicada" studio "$@"
       ;;
   esac
 done
 
-if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
-  fifo_dir=$(mktemp -d)
-  fifo="$fifo_dir/studio.out"
-  mkfifo "$fifo"
-  studio_pid=""
-  cleanup() {
-    if [ -n "$studio_pid" ]; then
-      kill "$studio_pid" 2>/dev/null || true
-    fi
-    rm -rf "$fifo_dir"
-  }
-  trap cleanup EXIT INT TERM
-  "$here/cicada" studio "$@" >"$fifo" &
-  studio_pid=$!
-  opened=0
-  while IFS= read -r line; do
-    printf '%s\n' "$line"
-    if [ "$opened" -eq 0 ]; then
-      case "$line" in
-        "Cicada Studio: http://"*)
-          url="${line#Cicada Studio: }"
-          opened=1
-          xdg-open "$url" >/dev/null 2>&1 || true
-          ;;
-      esac
-    fi
-  done <"$fifo"
-  wait "$studio_pid"
-else
-  exec "$here/cicada" studio "$@"
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -x "$here/cicada-studio" ]; then
+  exec "$here/cicada-studio" "$@"
 fi
+exec "$here/cicada" studio "$@"
 LAUNCHER
 	chmod 0755 "$stage/run-studio.sh"
 

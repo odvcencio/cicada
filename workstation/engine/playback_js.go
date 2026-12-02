@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"syscall/js"
 	"time"
 
@@ -57,4 +58,66 @@ func publishPlayback(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func bindBrowserTransport(ctx context.Context) func() {
+	document := js.Global().Get("document")
+	submit := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if !browserAudioActive.Get() || len(args) == 0 || ctx.Err() != nil {
+			return nil
+		}
+		event := args[0]
+		form := event.Get("target")
+		if !workspacePresent(form) {
+			return nil
+		}
+		actionPath := workspaceActionPath(workspaceAttr(form, "action"))
+		if actionPath != "/__actions/transport" {
+			return nil
+		}
+		action := transportActionFromSubmit(event, form)
+		switch action {
+		case "play", "resume", "pause", "stop", "home":
+		default:
+			return nil
+		}
+		workspaceStop(event)
+		// AudioContext.resume() must execute synchronously inside the user gesture.
+		if action == "play" || action == "resume" {
+			if err := browserWorklet.unlockFromGesture(); err != nil {
+				browserWorklet.recordError(err)
+				shellSay("Browser audio could not start: " + err.Error())
+				return nil
+			}
+		}
+		go func() {
+			if err := browserWorklet.handleTransportAction(ctx, action); err != nil {
+				shellSay("Browser audio: " + err.Error())
+			}
+		}()
+		return nil
+	})
+	document.Call("addEventListener", "submit", submit, true)
+	return func() {
+		document.Call("removeEventListener", "submit", submit, true)
+		submit.Release()
+	}
+}
+
+func transportActionFromSubmit(event, form js.Value) string {
+	submitter := event.Get("submitter")
+	if workspacePresent(submitter) && workspaceAttr(submitter, "name") == "action" {
+		if val := workspaceAttr(submitter, "value"); val != "" {
+			return strings.TrimSpace(val)
+		}
+	}
+	if active := js.Global().Get("document").Get("activeElement"); workspacePresent(active) && workspaceAttr(active, "name") == "action" {
+		if val := workspaceAttr(active, "value"); val != "" {
+			return strings.TrimSpace(val)
+		}
+	}
+	if input := form.Call("querySelector", "input[name=action]"); workspacePresent(input) {
+		return strings.TrimSpace(input.Get("value").String())
+	}
+	return ""
 }

@@ -1,6 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+
 	"m31labs.dev/cicada/host/kernelimage"
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/engine"
@@ -12,6 +17,10 @@ import (
 // StudioWorkletPrefix is the same-origin HTTP mount prefix for GoSX's
 // versioned AudioWorklet processor asset.
 const StudioWorkletPrefix = "/_gosx/audio/"
+
+// StudioKernelWASMURL is the same-origin route serving the compiled Cicada
+// audio reactor WASM for GoSX AudioWorklet playback.
+const StudioKernelWASMURL = StudioWorkletPrefix + "cicada-kernel.wasm"
 
 // StudioWorkletModuleURL returns the same-origin URL for GoSX's content-addressed
 // gosx-wasm-audio processor script.
@@ -51,5 +60,50 @@ func StudioAudioBackend() worklet.Backend {
 			BoundaryTickOffset: base.Transport.BoundaryTickOffset,
 			QuantizedOpcodes:   []uint8{uint8(cmd.OpSelectPattern), uint8(cmd.OpLaunchScene)},
 		},
+	}
+}
+
+func proxyBackendStream(w http.ResponseWriter, r *http.Request, b *backend) {
+	var body any
+	if r.Method == http.MethodPost {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(bytes.TrimSpace(raw)) > 0 {
+			var payload map[string]any
+			if jsonErr := json.Unmarshal(raw, &payload); jsonErr != nil {
+				http.Error(w, jsonErr.Error(), http.StatusBadRequest)
+				return
+			}
+			body = payload
+		}
+	}
+	resp, err := b.request(r.Context(), r.Method, r.URL.RequestURI(), body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	for _, key := range []string{
+		"Content-Type",
+		"Cache-Control",
+		"ETag",
+		"X-Content-Type-Options",
+		"Content-Length",
+		"X-Cicada-Revision",
+		"X-Cicada-Count-In-Bars",
+		"X-Cicada-Tempo-Milli",
+		"X-Cicada-Required-Capabilities",
+		"X-Cicada-Kernel-Flavor",
+	} {
+		if value := resp.Header.Get(key); value != "" {
+			w.Header().Set(key, value)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
 	}
 }

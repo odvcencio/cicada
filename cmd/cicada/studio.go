@@ -66,6 +66,7 @@ type studio struct {
 	stemsExport         studioStemsExportController
 	liveControls        studioLiveControls
 	nativeMIDI          studioMIDIInput
+	browserAudio        bool
 	sessionID           string
 	renderCheck         edits.RenderCheck // caches song-to-arrange renders by source revision
 	samplerUndo         []padsampler.Bank
@@ -93,10 +94,10 @@ func applyStudioResidentPCM(args []string) ([]string, error) {
 	return rest, nil
 }
 
-const studioUsage = "usage: cicada studio [score.cicada] [--listen 127.0.0.1:port] [--audio tymbal|oto|null] [--lsp-stdio] [--max-resident-pcm <size>]"
+const studioUsage = "usage: cicada studio [score.cicada] [--listen 127.0.0.1:port] [--audio tymbal|oto|null|browser] [--lsp-stdio] [--max-resident-pcm <size>]"
 
 func studioCommand(args []string) error {
-	args, backendName, _, err := selectCommandAudio("studio", args)
+	args, backendName, browserAudio, err := selectStudioAudio(args)
 	if err != nil {
 		return err
 	}
@@ -152,6 +153,7 @@ func studioCommand(args []string) error {
 	if err != nil {
 		return err
 	}
+	studio.browserAudio = browserAudio
 	defer func() {
 		if err := studio.shutdown(); err != nil {
 			fmt.Fprintln(os.Stderr, "Cicada take recovery:", err)
@@ -377,11 +379,14 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("POST /api/history/{id}/revert", s.revertHistory)
 	mux.HandleFunc("GET /api/mixer", s.mixerState)
 	mux.HandleFunc("POST /api/mixer", s.editMixer)
-	mux.HandleFunc("POST /api/transport", s.transportCommand)
-	mux.HandleFunc("GET /api/transport", s.transportState)
+	mux.HandleFunc("POST /api/transport", s.browserAwareTransportCommand)
+	mux.HandleFunc("GET /api/transport", s.browserAwareTransportState)
+	mux.HandleFunc("POST /api/transport/browser-audio", s.browserAudioStatus)
 	mux.HandleFunc("GET /api/params", s.params)
-	mux.HandleFunc("GET /api/audio/config", s.audioConfig)
-	mux.HandleFunc("POST /api/audio/config", s.audioConfig)
+	mux.HandleFunc("GET /api/audio/config", s.browserAwareAudioConfig)
+	mux.HandleFunc("POST /api/audio/config", s.browserAwareAudioConfig)
+	mux.HandleFunc("GET /api/audio/image", s.browserAudioImage)
+	mux.HandleFunc("GET /_gosx/audio/cicada-kernel.wasm", s.browserKernelWASM)
 	mux.HandleFunc("GET /api/export", s.exportStatus)
 	mux.HandleFunc("GET /api/export/file/{id}", s.exportFile)
 	mux.HandleFunc("POST /api/export", s.startExport)
@@ -405,7 +410,6 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("GET /studio-library.js", s.libraryScript)
 	if qualification {
 		mux.HandleFunc("GET /", s.page)
-		mux.HandleFunc("POST /api/transport/browser-audio", s.browserAudioStatus)
 		mux.HandleFunc("GET /api/transport/ws", s.transportSocket)
 		mux.HandleFunc("GET /api/audio/ws", s.audioSocket)
 		mux.HandleFunc("GET /studio-workspace.js", s.workspaceScript)

@@ -1,18 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"github.com/coder/websocket"
-	"m31labs.dev/cicada/host/kernelimage"
-	"m31labs.dev/cicada/host/liveplay"
-	"m31labs.dev/cicada/host/schedule"
-	webhost "m31labs.dev/cicada/host/web"
-	"m31labs.dev/cicada/kernel"
-	"m31labs.dev/cicada/kernel/analysis"
-	"m31labs.dev/cicada/kernel/expression"
-	"m31labs.dev/cicada/project"
+	"io"
 	"math"
 	"net/http"
 	"os"
@@ -20,6 +14,19 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"github.com/coder/websocket"
+	"m31labs.dev/cicada/host/gamescore"
+	"m31labs.dev/cicada/host/kernelimage"
+	"m31labs.dev/cicada/host/liveplay"
+	"m31labs.dev/cicada/host/schedule"
+	webhost "m31labs.dev/cicada/host/web"
+	"m31labs.dev/cicada/internal/audiobackend"
+	"m31labs.dev/cicada/kernel"
+	"m31labs.dev/cicada/kernel/analysis"
+	"m31labs.dev/cicada/kernel/expression"
+	"m31labs.dev/cicada/project"
+	"m31labs.dev/cicada/sdk/gosxhost"
 )
 
 type studioParamsResponse struct {
@@ -758,4 +765,272 @@ func (s *studio) clientAsset(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(webhost.Client())
+}
+
+// selectStudioAudio resolves --audio and CICADA_AUDIO for Studio, supporting
+// zero-install "browser" playback alongside native tymbal, oto, and null.
+func selectStudioAudio(args []string) ([]string, audiobackend.Name, bool, error) {
+	rest, flagValue, flagSet, err := audiobackend.ParseFlag(args)
+	if err != nil {
+		return nil, "", false, err
+	}
+	selected := os.Getenv("CICADA_AUDIO")
+	if flagSet {
+		selected = flagValue
+	}
+	if selected == "browser" {
+		return rest, audiobackend.Null, true, nil
+	}
+	rest, name, _, err := selectCommandAudio("studio", args)
+	return rest, name, false, err
+}
+
+func (s *studio) browserKernelWASM(w http.ResponseWriter, r *http.Request) {
+	locate := locateKernelWASM
+	switch r.URL.Query().Get("flavor") {
+	case "vocals":
+		locate = locateVocalsWASM
+	case "keys":
+		locate = locateKeysWASM
+	case "modular":
+		locate = locateModularWASM
+	case "keys-modular":
+		locate = locateKeysModularWASM
+	}
+	if r.URL.Query().Get("vocals") == "1" {
+		locate = locateVocalsWASM
+	}
+	if r.URL.Query().Get("keys") == "1" {
+		locate = locateKeysWASM
+	}
+	if r.URL.Query().Get("modular") == "1" {
+		locate = locateModularWASM
+	}
+	if r.URL.Query().Get("keys-modular") == "1" {
+		locate = locateKeysModularWASM
+	}
+	path, err := locate()
+	if err != nil {
+		studioJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": err.Error(),
+			"code":  "wasm_unavailable",
+		})
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		studioJSON(w, http.StatusInternalServerError, map[string]string{
+			"error": err.Error(),
+			"code":  "wasm_read_failed",
+		})
+		return
+	}
+	w.Header().Set("Content-Type", "application/wasm")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
+}
+
+func (s *studio) browserAudioImage(w http.ResponseWriter, r *http.Request) {
+	if !s.browserAudio {
+		studioJSON(w, http.StatusConflict, map[string]string{"error": "browser audio image requires --audio browser mode"})
+		return
+	}
+	rate := 48_000
+	if rawRate := r.URL.Query().Get("rate"); rawRate != "" {
+		parsed, err := strconv.Atoi(rawRate)
+		if err != nil || parsed != 44_100 && parsed != 48_000 && parsed != 96_000 {
+			studioJSON(w, http.StatusBadRequest, map[string]string{"error": "rate must be 44100, 48000, or 96000"})
+			return
+		}
+		rate = parsed
+	}
+	s.mu.Lock()
+	source, err := os.ReadFile(s.path)
+	if err != nil {
+		s.mu.Unlock()
+		studioJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	revision := studioRevision(source)
+	p, err := compileStudioSource(s.path, source)
+	s.mu.Unlock()
+	if err != nil {
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	root, err := studioProjectRoot(s.path)
+	if err != nil {
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	cfg, err := schedule.CompileResident(p, root, rate, 128)
+	if err != nil {
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	image, err := kernelimage.Encode(cfg)
+	if err != nil {
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	countInBars := 1
+	if p.Live != nil && p.Live.CountInBars != nil {
+		countInBars = *p.Live.CountInBars
+	}
+	tempoMilli := uint32(0)
+	var reqCaps uint32
+	if len(image) >= 32 {
+		tempoMilli = binary.LittleEndian.Uint32(image[12:16])
+		reqCaps = gamescore.ImageCapabilities(image)
+	}
+	flavor := gosxhost.KernelName(gamescore.KernelFlavor(image))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Cicada-Revision", revision)
+	w.Header().Set("X-Cicada-Count-In-Bars", strconv.Itoa(countInBars))
+	w.Header().Set("X-Cicada-Tempo-Milli", strconv.FormatUint(uint64(tempoMilli), 10))
+	w.Header().Set("X-Cicada-Required-Capabilities", strconv.FormatUint(uint64(reqCaps), 10))
+	if flavor != "" {
+		w.Header().Set("X-Cicada-Kernel-Flavor", flavor)
+	}
+	w.Header().Set("ETag", `"`+revision+`"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(image)
+}
+
+func (s *studio) browserAudioSnapshotState() (studioAudioState, studioAudioRuntimeState) {
+	t := s.transport
+	t.mu.Lock()
+	options := t.audioOptions
+	if options == (studioAudioOptions{}) {
+		options = defaultStudioAudioOptions()
+	}
+	options = normalizeStudioAudioOptions(options)
+	options.InputEnabled = false
+	options.InputDevice = ""
+	options.OutputDevice = ""
+	options.PeriodFrames = 128
+	sampleRate := t.browserSampleRate
+	if sampleRate == 0 {
+		sampleRate = 48_000
+	}
+	playing := t.playing || t.browserPlaying
+	errText := t.errText
+	warning := t.audioSettingsWarning
+	t.mu.Unlock()
+
+	runtime := studioAudioSnapshot{
+		Backend:        "Browser · AudioWorklet",
+		BackendName:    "browser",
+		Host:           "webaudio",
+		OutputName:     "Browser AudioWorklet",
+		OutputChannels: 2,
+		SampleRate:     sampleRate,
+		PeriodFrames:   128,
+		Error:          errText,
+	}
+	state := studioAudioState{
+		Inventory: studioAudioInventory{
+			Supported:        false,
+			CaptureSupported: false,
+			Backend:          "Browser · AudioWorklet",
+			BackendName:      "browser",
+			Host:             "webaudio",
+			Message:          "Browser WASM AudioWorklet playback (zero-install mode). Microphone recording and native hardware devices require desktop audio.",
+			BufferChoices:    []int{128},
+		},
+		Options:         options,
+		Runtime:         runtime,
+		Playing:         playing,
+		Status:          fmt.Sprintf("Audio: browser · AudioWorklet · %s", studioAudioRateLabel(sampleRate)),
+		SettingsWarning: warning,
+	}
+	runtimeState := studioAudioRuntimeState{
+		Options: options,
+		Runtime: runtime,
+		Playing: playing,
+	}
+	return state, runtimeState
+}
+
+func (s *studio) browserAwareAudioConfig(w http.ResponseWriter, r *http.Request) {
+	if !s.browserAudio {
+		s.audioConfig(w, r)
+		return
+	}
+	if r.Method == http.MethodGet {
+		w.Header().Set("Cache-Control", "no-store")
+		state, runtimeState := s.browserAudioSnapshotState()
+		if r.URL.Query().Get("runtime") == "1" {
+			studioJSON(w, http.StatusOK, runtimeState)
+			return
+		}
+		studioJSON(w, http.StatusOK, state)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !studioSameOrigin(r) {
+		studioJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin audio configuration is not allowed"})
+		return
+	}
+	var options studioAudioOptions
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&options); err != nil {
+		studioJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if options.InputEnabled || options.InputDevice != "" || options.OutputDevice != "" {
+		studioJSON(w, http.StatusBadRequest, map[string]string{"error": "recording input and native hardware devices are unavailable in --audio browser mode"})
+		return
+	}
+	if err := validateStudioAudioOptions(normalizeStudioAudioOptions(options)); err != nil {
+		studioJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	state, _ := s.browserAudioSnapshotState()
+	studioJSON(w, http.StatusOK, state)
+}
+
+func (s *studio) browserAwareTransportState(w http.ResponseWriter, r *http.Request) {
+	if !s.browserAudio {
+		s.transportState(w, r)
+		return
+	}
+	snap := s.transport.snapshot()
+	if snap.BrowserPlaying {
+		snap.Playing = true
+	}
+	if snap.ActiveBackend == "" {
+		snap.ActiveBackend = "browser · AudioWorklet"
+	}
+	studioJSON(w, http.StatusOK, snap)
+}
+
+func (s *studio) browserAwareTransportCommand(w http.ResponseWriter, r *http.Request) {
+	if !s.browserAudio {
+		s.transportCommand(w, r)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1024))
+	if err == nil {
+		var peek struct {
+			Action string `json:"action"`
+		}
+		if json.Unmarshal(body, &peek) == nil && (peek.Action == "stop" || peek.Action == "pause") {
+			s.transport.setBrowserAudioStatus(false, 0)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	s.transportCommand(w, r)
 }

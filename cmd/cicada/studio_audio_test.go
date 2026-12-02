@@ -1,10 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"m31labs.dev/cicada/internal/audiobackend"
 	webhost "m31labs.dev/cicada/host/web"
 )
 
@@ -76,5 +82,158 @@ func TestStudioServesEmbeddedWorkletAssets(t *testing.T) {
 	client := studioCall(t, handler, "/audio/cicada-client.js", nil)
 	if client.Code != 200 || !strings.Contains(client.Body.String(), "cicadaBrowserAudio") {
 		t.Fatalf("client asset response: %d", client.Code)
+	}
+}
+
+func TestSelectStudioAudioSupportsBrowserMode(t *testing.T) {
+	t.Setenv("CICADA_AUDIO", "")
+	args, name, browser, err := selectStudioAudio([]string{"--audio", "browser", "song.cicada"})
+	if err != nil || !browser || name != audiobackend.Null || len(args) != 1 || args[0] != "song.cicada" {
+		t.Fatalf("flag browser = (%v, %q, %v, %v)", args, name, browser, err)
+	}
+
+	t.Setenv("CICADA_AUDIO", "browser")
+	args, name, browser, err = selectStudioAudio([]string{"song.cicada"})
+	if err != nil || !browser || name != audiobackend.Null || len(args) != 1 || args[0] != "song.cicada" {
+		t.Fatalf("env browser = (%v, %q, %v, %v)", args, name, browser, err)
+	}
+
+	args, name, browser, err = selectStudioAudio([]string{"--audio=oto", "song.cicada"})
+	if err != nil || browser || name != audiobackend.Oto || len(args) != 1 || args[0] != "song.cicada" {
+		t.Fatalf("flag override = (%v, %q, %v, %v)", args, name, browser, err)
+	}
+}
+
+func TestStudioBrowserAudioRoutesServeImageWASMAndStatus(t *testing.T) {
+	path := studioTestPath(t, "cicada 2\n"+studioScore)
+	s, err := newStudio(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.shutdown() })
+	s.browserAudio = true
+	if err := s.transport.initializeAudio(audiobackend.Null); err != nil {
+		t.Fatal(err)
+	}
+	handler := s.domainRoutes()
+
+	// Unavailable WASM returns structured JSON 503 cleanly.
+	t.Setenv("CICADA_KERNEL_WASM", filepath.Join(t.TempDir(), "missing-kernel.wasm"))
+	missingWASM := studioCall(t, handler, "/_gosx/audio/cicada-kernel.wasm", nil)
+	if missingWASM.Code != http.StatusServiceUnavailable || !strings.Contains(missingWASM.Body.String(), "wasm_unavailable") {
+		t.Fatalf("missing wasm = %d %s", missingWASM.Code, missingWASM.Body.String())
+	}
+
+	// Present WASM serves both GET and HEAD with application/wasm.
+	fakeWASM := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
+	wasmFile := filepath.Join(t.TempDir(), "cicada-kernel.wasm")
+	if err := os.WriteFile(wasmFile, fakeWASM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CICADA_KERNEL_WASM", wasmFile)
+	gotWASM := studioCall(t, handler, "/_gosx/audio/cicada-kernel.wasm", nil)
+	if gotWASM.Code != http.StatusOK || gotWASM.Header().Get("Content-Type") != "application/wasm" || !bytes.Equal(gotWASM.Body.Bytes(), fakeWASM) {
+		t.Fatalf("GET wasm = %d %q %x", gotWASM.Code, gotWASM.Header().Get("Content-Type"), gotWASM.Body.Bytes())
+	}
+	headReq := httptest.NewRequest(http.MethodHead, "/_gosx/audio/cicada-kernel.wasm", nil)
+	headReq.Host = "127.0.0.1"
+	headRec := httptest.NewRecorder()
+	handler.ServeHTTP(headRec, headReq)
+	if headRec.Code != http.StatusOK || headRec.Body.Len() != 0 || headRec.Header().Get("Content-Type") != "application/wasm" {
+		t.Fatalf("HEAD wasm = %d len=%d", headRec.Code, headRec.Body.Len())
+	}
+
+	// /api/audio/image serves portable CIC1 image with capability/tempo headers.
+	imgResp := studioCall(t, handler, "/api/audio/image?rate=48000", nil)
+	if imgResp.Code != http.StatusOK || !strings.HasPrefix(imgResp.Body.String(), "CIC1") {
+		t.Fatalf("browser image = %d %s", imgResp.Code, imgResp.Body.String())
+	}
+	if imgResp.Header().Get("X-Cicada-Tempo-Milli") == "" || imgResp.Header().Get("X-Cicada-Kernel-Flavor") != "cicada-kernel.wasm" {
+		t.Fatalf("browser image headers = %v", imgResp.Header())
+	}
+	if badRate := studioCall(t, handler, "/api/audio/image?rate=22050", nil); badRate.Code != http.StatusBadRequest {
+		t.Fatalf("invalid rate = %d, want 400", badRate.Code)
+	}
+
+	// /api/audio/config reflects browser AudioWorklet backend and rejects desktop-only input.
+	cfgResp := studioCall(t, handler, "/api/audio/config", nil)
+	if cfgResp.Code != http.StatusOK {
+		t.Fatalf("audio config = %d %s", cfgResp.Code, cfgResp.Body.String())
+	}
+	var cfg struct {
+		Inventory struct {
+			BackendName      string `json:"backendName"`
+			CaptureSupported bool   `json:"captureSupported"`
+		} `json:"inventory"`
+		Runtime struct {
+			BackendName string `json:"backendName"`
+		} `json:"runtime"`
+	}
+	if err := json.Unmarshal(cfgResp.Body.Bytes(), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Inventory.BackendName != "browser" || cfg.Runtime.BackendName != "browser" || cfg.Inventory.CaptureSupported {
+		t.Fatalf("unexpected browser audio config: %+v", cfg)
+	}
+	badCfg := studioCall(t, handler, "/api/audio/config", studioAudioOptions{InputEnabled: true, MonitorMode: "stereo"})
+	if badCfg.Code != http.StatusBadRequest {
+		t.Fatalf("browser input config = %d, want 400", badCfg.Code)
+	}
+
+	// Browser audio status updates /api/transport projection and stops cleanly.
+	statusResp := studioCall(t, handler, "/api/transport/browser-audio", map[string]any{"playing": true, "sampleRate": 48000})
+	if statusResp.Code != http.StatusOK {
+		t.Fatalf("browser-audio status = %d %s", statusResp.Code, statusResp.Body.String())
+	}
+	txResp := studioCall(t, handler, "/api/transport", nil)
+	var snap struct {
+		Playing        bool   `json:"playing"`
+		BrowserPlaying bool   `json:"browserPlaying"`
+		ActiveBackend  string `json:"activeBackend"`
+	}
+	if err := json.Unmarshal(txResp.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if !snap.Playing || !snap.BrowserPlaying || !strings.Contains(snap.ActiveBackend, "browser · AudioWorklet") {
+		t.Fatalf("browser transport snapshot = %+v", snap)
+	}
+
+	source, _ := os.ReadFile(path)
+	stopResp := studioCall(t, handler, "/api/transport", map[string]any{"action": "stop", "revision": studioRevision(source)})
+	if stopResp.Code != http.StatusOK {
+		t.Fatalf("browser transport stop = %d %s", stopResp.Code, stopResp.Body.String())
+	}
+	txAfterStop := studioCall(t, handler, "/api/transport", nil)
+	var snapAfterStop struct {
+		Playing        bool   `json:"playing"`
+		BrowserPlaying bool   `json:"browserPlaying"`
+		ActiveBackend  string `json:"activeBackend"`
+	}
+	if err := json.Unmarshal(txAfterStop.Body.Bytes(), &snapAfterStop); err != nil {
+		t.Fatal(err)
+	}
+	if snapAfterStop.BrowserPlaying || snapAfterStop.Playing {
+		t.Fatalf("browser transport did not stop: %+v", snapAfterStop)
+	}
+
+	// Native mode refuses /api/audio/image without --audio browser.
+	s.browserAudio = false
+	if nonBrowser := studioCall(t, handler, "/api/audio/image?rate=48000", nil); nonBrowser.Code != http.StatusConflict {
+		t.Fatalf("non-browser /api/audio/image = %d, want 409", nonBrowser.Code)
+	}
+}
+
+func TestStudioBrowserAudioImageRefusesDesktopOnlyFeatures(t *testing.T) {
+	score := "cicada 2\ntitle \"DesktopOnly\"\ntrack lead wavetable {}\npattern p notes steps=2 { c4 . }\nscene main { lead=p }\nsong { main }\n"
+	path := studioTestPath(t, score)
+	s, err := newStudio(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.shutdown() })
+	s.browserAudio = true
+	resp := studioCall(t, s.domainRoutes(), "/api/audio/image?rate=48000", nil)
+	if resp.Code != http.StatusUnprocessableEntity || !strings.Contains(resp.Body.String(), "wavetable") {
+		t.Fatalf("desktop-only wavetable response = %d %s", resp.Code, resp.Body.String())
 	}
 }

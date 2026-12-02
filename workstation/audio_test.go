@@ -221,3 +221,46 @@ func TestMicrophonePermissionNeverClaimsRecordingOrDisconnectsPlayback(t *testin
 		t.Fatal(r)
 	}
 }
+
+func TestBrowserAudioWorkletOptionAndReadiness(t *testing.T) {
+	var state audioState
+	if err := json.Unmarshal([]byte(`{"inventory":{"supported":false,"captureSupported":false,"backend":"Browser · AudioWorklet","backendName":"browser","host":"webaudio"},"runtime":{"backend":"Browser · AudioWorklet","backendName":"browser","host":"webaudio","sampleRate":48000,"periodFrames":128}}`), &state); err != nil {
+		t.Fatal(err)
+	}
+	r := recordingReadiness(state)
+	if r.Ready || !r.PlaybackReady || r.Title != "Browser AudioWorklet" || r.Output != "Browser AudioWorklet" || r.Input != "Recording unavailable" {
+		t.Fatalf("browser readiness = %+v", r)
+	}
+	conns := gosx.RenderHTML(audioConnections(state))
+	if !strings.Contains(conns, `data-audio-backend="browser"`) || !strings.Contains(conns, `data-output-ready="true"`) {
+		t.Fatalf("browser audio connections = %s", conns)
+	}
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/workspace":
+			_, _ = io.WriteString(w, `{"revision":"current"}`)
+		case "/api/audio/config":
+			_, _ = io.WriteString(w, `{"inventory":{"supported":false,"captureSupported":false,"backend":"Browser · AudioWorklet","backendName":"browser","host":"webaudio","bufferChoices":[128]},"options":{"periodFrames":128,"monitorMuted":true,"monitorGain":0.5,"monitorMode":"stereo"},"runtime":{"backend":"Browser · AudioWorklet","backendName":"browser","host":"webaudio","sampleRate":48000,"periodFrames":128},"status":"Audio: browser · AudioWorklet · 48k"}`)
+		default:
+			_, _ = io.WriteString(w, `{}`)
+		}
+	}))
+	defer backend.Close()
+	b, _ := newBackend(backend.URL)
+	h, err := newApp(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := httptest.NewServer(h)
+	defer app.Close()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	page := getPage(t, client, app.URL+"/?panel=audio")
+	for _, want := range []string{"Browser AudioWorklet", "Browser WASM (AudioWorklet)", "data-browser-audio-mode", "data-browser-worklet-status", `data-audio-backend="browser"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("audio settings page missing %q", want)
+		}
+	}
+}
