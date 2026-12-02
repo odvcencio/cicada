@@ -53,7 +53,7 @@ func placementMeterMap(node js.Value) seq.MeterMap {
 			return studiocontrol.MeterMapForSignature(workspaceAttr(nav, "data-timeline-meter"))
 		}
 	}
-	return seq.MeterMap{}
+	return studiocontrol.FourFourMeterMap()
 }
 
 func placementTicks(block js.Value, name string) int64 {

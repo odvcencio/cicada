@@ -256,7 +256,7 @@ func TestTransportSnapshotTracksSongWithoutEventDelivery(t *testing.T) {
 	}
 }
 
-func TestLiveRecordingRefusesOtherMeter(t *testing.T) {
+func TestLiveRecordingSupportsOtherMeter(t *testing.T) {
 	source := "meter 3/4\n" + studioScore
 	path := studioTestPath(t, source)
 	s, err := newStudio(path)
@@ -264,7 +264,11 @@ func TestLiveRecordingRefusesOtherMeter(t *testing.T) {
 		t.Fatal(err)
 	}
 	response := studioCall(t, s.routes(), "/api/record", studioEdit{Revision: studioRevision([]byte(source)), SourceRevision: studioProjectReceipt(t, path), Track: "bass", Pattern: "pulse", Take: []studioTakeNote{{Note: 60, Velocity: 90, EndTick: 60}}})
-	if response.Code != 422 || !strings.Contains(response.Body.String(), "live note recording") {
-		t.Fatalf("response: %d %s", response.Code, response.Body.String())
+	if response.Code != 200 {
+		t.Fatalf("expected 3/4 live recording to succeed, got %d %s", response.Code, response.Body.String())
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(saved), "meter 3/4") {
+		t.Fatalf("expected saved score to retain 3/4 meter: %v\n%s", err, saved)
 	}
 }

@@ -22,7 +22,8 @@ type SnapOption struct {
 // the eighth-note beat without duplicating option values.
 func SnapOptionsForMeter(barTicks, beatTicks int64) []SnapOption {
 	if barTicks <= 0 || beatTicks <= 0 {
-		barTicks, beatTicks = seq.TicksPerWhole, seq.PPQ
+		fallback := FourFourMeterMap()
+		barTicks, beatTicks = fallback.BarTicks(0), fallback.BeatTicks(0)
 	}
 	barValue := strconv.FormatInt(barTicks, 10)
 	beatValue := strconv.FormatInt(beatTicks, 10)

@@ -24,16 +24,22 @@ func ParseMeter(signature string) (seq.Meter, bool) {
 	return seq.Meter{Beats: beats, Unit: unit}, true
 }
 
+// FourFourMeterMap returns an explicit 4/4 single-segment meter map.
+func FourFourMeterMap() seq.MeterMap {
+	m, _ := seq.NewMeterMap([]seq.MeterChange{{Meter: seq.Meter{Beats: 4, Unit: 4}}})
+	return m
+}
+
 // MeterMapForSignature builds the single-segment seq.MeterMap for an "N/D"
-// signature, falling back to the zero 4/4 map when empty or invalid.
+// signature, falling back to an explicit 4/4 map when empty or invalid.
 func MeterMapForSignature(signature string) seq.MeterMap {
 	meter, ok := ParseMeter(signature)
 	if !ok {
-		return seq.MeterMap{}
+		return FourFourMeterMap()
 	}
 	m, err := seq.NewMeterMap([]seq.MeterChange{{Meter: meter}})
 	if err != nil {
-		return seq.MeterMap{}
+		return FourFourMeterMap()
 	}
 	return m
 }
