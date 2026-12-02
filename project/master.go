@@ -479,6 +479,18 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 			dst = &p.EQ[0].Q
 		case "eq.gain":
 			dst, unit = &p.EQ[0].GainDB, "db"
+		case "eq.dyn_thresh":
+			if err := validateEQDynParam(name, "thresh", v); err != nil {
+				return p, err
+			}
+			continue
+		case "eq.dyn_range":
+			if err := validateEQDynParam(name, "range", v); err != nil {
+				return p, err
+			}
+			continue
+		case "eq.sidechain":
+			return p, fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
 		case "transient.attack":
 			dst, unit = &p.Transient.AttackDB, "db"
 		case "transient.sustain":
@@ -522,6 +534,16 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 				dst = &p.EQ[bandIdx].Q
 			case "gain":
 				dst, unit = &p.EQ[bandIdx].GainDB, "db"
+			case "dyn_thresh":
+				if err := validateEQDynParam(name, "thresh", v); err != nil {
+					return p, err
+				}
+				continue
+			case "dyn_range":
+				if err := validateEQDynParam(name, "range", v); err != nil {
+					return p, err
+				}
+				continue
 			}
 		}
 		if kind+"."+name == "width.bass_mono" && v.Number != nil && *v.Number == 0 && v.Unit == "unit" {
@@ -548,6 +570,19 @@ func setEQBandType(band *pro.Band, v Value) error {
 		return fmt.Errorf("unknown EQ type %s", v.Text)
 	}
 	band.Type = t
+	return nil
+}
+
+func validateEQDynParam(name, kind string, v Value) error {
+	if v.Number == nil || v.Text != "" || v.Unit != "db" || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+		return fmt.Errorf("CICADA-PARAM: eq %s requires db", name)
+	}
+	if kind == "thresh" && (*v.Number < -60 || *v.Number > 0) {
+		return fmt.Errorf("CICADA-PARAM: eq %s must be -60 to 0 dB", name)
+	}
+	if kind == "range" && (*v.Number < -24 || *v.Number > 24) {
+		return fmt.Errorf("CICADA-PARAM: eq %s must be -24 to 24 dB", name)
+	}
 	return nil
 }
 

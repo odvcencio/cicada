@@ -54,6 +54,8 @@ func Example(c Control) string {
 		return "c3"
 	case "comp.sidechain":
 		return "music"
+	case "eq.sidechain":
+		return "t"
 	}
 	if c.Min != nil {
 		return Literal(c, *c.Min)
