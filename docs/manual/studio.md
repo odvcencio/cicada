@@ -63,8 +63,19 @@ make build
 ./build/cicada studio examples/first-song/main.cicada
 ```
 
+On Linux, the desktop launcher (`Cicada Studio`) uses XDG data directories
+(`XDG_DATA_HOME`, `XDG_CONFIG_HOME`, or `~/.local/share/Cicada Studio`),
+discovers Chromium-based browsers (`chromium`, `chromium-browser`,
+`google-chrome`, `brave-browser`, `microsoft-edge`, or `CICADA_DESKTOP_BROWSER`)
+to open a frameless `--app` window (falling back to `xdg-open`), and starts the
+local workstation process automatically.
+
 Open the printed loopback URL. Playback starts only when you select **Play**.
-`--audio null` exercises transport without an output device. Tymbal is the
+`--audio null` exercises transport without an output device, and
+`--audio browser` runs Cicada's compiled WASM kernel inside GoSX's
+`gosx-wasm-audio` AudioWorklet processor (`/_gosx/audio/`) for zero-install
+browser playback (recording input and native hardware devices remain unavailable
+in `--audio browser` mode). Tymbal is the
 default on Windows, Linux, and macOS. Use **Audio** to select devices while
 stopped. macOS uses Core Audio for selectable inputs, playback outputs,
 and native timing reports. Windows and Linux also expose native recording
@@ -140,6 +151,18 @@ stopping playback or leaving the page; after a song edit, choose Edit again.
 Expand a block to replace its scene, set its length, duplicate it, remove it,
 or move it earlier or later.
 **Add to arrangement** appends an existing scene. At least one block remains.
+
+Arrange timelines, bar/beat snap steps, step grids, vocal rulers, and melody
+transcription follow the score's `MeterMap` directly, so non-4/4 meters such as
+`3/4`, `5/4`, `6/8`, and `7/8` keep exact bar lengths and grid positions across
+every Studio surface.
+
+Audio clip blocks on the Arrange timeline render SVG fade-in and fade-out
+envelope curves alongside a horizontal unity-referenced clip-gain bar. Drag the
+top-left or top-right corner fade handles, or drag the clip-gain bar vertically
+(or nudge focused slider handles with arrow keys), to preview live envelope and
+dB readouts; releasing commits once through the revision-checked `setclipsettings`
+edit intent (`/__actions/clip`) as a single Undo step.
 
 Scenes can live in any source listed in `cicada.mod`. Assigning a pattern or
 scene recording, starting a new part, and editing scene automation update the
@@ -920,6 +943,12 @@ changes are saved and recompiled. Finish a vocal take before changing saved
 mixer settings. See [track inserts](../audio/mix-chain.md#track-inserts) for
 processor syntax and supported controls.
 
+In **Device → CLAP plugins**, discover installed `.clap` plugins or inspect a
+custom plugin path in **Effect** or **Instrument** mode. **Live preview** and
+**Test note** audition the plugin through Cicada's crash-isolated persistent
+`--stream` worker and liveplay bridge; **Freeze** renders a deterministic audio
+stem into the arrangement while **Unfreeze** restores the original track.
+
 ![An ordered EQ, compressor and de-esser chain on a test vocal track.](screenshots/studio-producer-vocal-chain-1440.png)
 An edition 1 score shows its levels and pan on the strips without faders or
 **M** and **S**. Make each change in Device, and first check **Upgrade score
@@ -953,7 +982,11 @@ sine reads about -5.5 dB in its own band. A sound in one channel only reads
 identical channels, 0 unrelated channels, and -1 opposite polarity. It is
 `null` when either channel's level over that window is below -90 dBFS, so it
 keeps its last value for a few seconds after the sound stops. Both update
-about 30 times a second and restart when you reset live loudness. The surface stops polling
+about 30 times a second and restart when you reset live loudness. In Studio's
+Device EQ view and Master meter strip, the 64-band FFT trace overlays the
+parametric EQ response (`20 Hz–20 kHz`, `-90–0 dBFS`) beside rolling
+compressor/limiter gain-reduction (`GR`) hold meters and the stereo phase
+correlation bar. The surface stops polling
 when you leave the mixer. Offline export still provides the final loudness
 verification.
 
@@ -1206,8 +1239,15 @@ covered interval at its original level.
 
 The level controls also fit [phone screens](screenshots/studio-vocal-levels-390.png).
 
-Amber regions show which pass supplies each part, both in **Chosen vocal** and
-on the take lanes, with each chosen phrase's gain beside its take name. Clicking
+Color-coded regions show which pass supplies each part, both in the **Chosen
+vocal** master summary lane above the take lanes and on the take lanes
+themselves, with each chosen phrase's gain beside its take name, join crossfade
+duration badges (`⇄ ms`), and click-to-audition (`▶`) buttons. Dragging across
+take lanes live-highlights the hovered lane and previews a ghost segment in the
+master summary strip; press **`[`** and **`]`** to cycle a selected phrase
+across takes. Use the **Join crossfade** quick bar (`0`, `5`, `15`, `30`, `50 ms`
+presets, `−5`/`+5 ms` nudges, and **Apply crossfade**) or click a join badge to
+adjust transitions without opening collapsed fields. Clicking
 a chosen region recalls its range and saved gain. **Set punch range** copies
 the selection into the recording fields; phrase gain does not change input gain.
 Selections support Undo and Redo, and each join has a short fade to prevent clicks.
@@ -1460,8 +1500,14 @@ exports remain independent of the stems job.
 ## Browser support
 
 Forms, editing, navigation, and transport commands also work with JavaScript
-disabled. Live bindings, editor enhancements, MIDI, note input, and meters require the
-GoSX browser runtime. The audio service continues to run natively.
+disabled. Studio runs a Pure-GoSX architecture with `0` hand-written application
+JavaScript files: only the 80-line `workstation/assets/studio-startup.js`
+pre-WASM startup watchdog, the GoSX framework runtime, and GoSX's
+`gosx-wasm-audio` AudioWorklet loader (when `--audio browser` is enabled) run in
+the page alongside the single shared Go/WebAssembly UI module. Live bindings,
+editor enhancements, MIDI, note input, interactive timeline/comping drags, and
+meters run inside that Go/WASM module. The native audio service continues to run
+with Tymbal unless `--audio browser` or `--audio null` is selected.
 
 ## Safe editing
 

@@ -1240,6 +1240,25 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .timeline-time input[type=number] { width:8ch; }
 .timeline-time [role=status]:empty { display:none; }
 .placement-edit-range { position:absolute; bottom:7px; height:4px; background:var(--amber); pointer-events:none; }
+.placement-select { position:relative; z-index:2; }
+.placement-block [data-placement-resize] { z-index:4; }
+.placement-block .clip-fade-svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1; }
+.placement-block .clip-fade-shade { fill:color-mix(in srgb,var(--bg) 52%,transparent); }
+.placement-block .clip-gain-unity { stroke:color-mix(in srgb,var(--text) 22%,transparent); stroke-width:1; stroke-dasharray:4 4; vector-effect:non-scaling-stroke; }
+.placement-block .clip-fade-curve { fill:none; stroke:var(--amber); stroke-width:1.8; vector-effect:non-scaling-stroke; }
+.placement-block .clip-handles { position:absolute; inset:0; pointer-events:none; z-index:3; }
+.placement-block .clip-handle,
+.shell .placement-block button.clip-handle { position:absolute; min-height:0; padding:0; pointer-events:auto; touch-action:none; background:transparent; border:0; }
+.placement-block .clip-fade-handle { top:0; width:12px; height:14px; background:color-mix(in srgb,var(--amber) 75%,var(--bg)); border:1px solid var(--amber); cursor:ew-resize; opacity:.82; }
+.placement-block .clip-fade-handle.start { border-radius:0 0 4px 0; }
+.placement-block .clip-fade-handle.end { transform:translateX(-100%); border-radius:0 0 0 4px; }
+.placement-block .clip-fade-handle:hover,.placement-block .clip-fade-handle:focus-visible,.placement-block[data-clip-handle-dragging] .clip-fade-handle { opacity:1; background:var(--amber); }
+.placement-block .clip-gain-handle { left:14px; right:20px; height:8px; transform:translateY(-50%); cursor:ns-resize; border-radius:2px; }
+.placement-block .clip-gain-handle::after { content:""; position:absolute; left:0; right:0; top:50%; height:2px; transform:translateY(-50%); background:color-mix(in srgb,var(--mint) 80%,var(--amber)); opacity:.55; }
+.placement-block .clip-gain-handle:hover::after,.placement-block .clip-gain-handle:focus-visible::after,.placement-block[data-clip-handle-dragging=gainDB] .clip-gain-handle::after { opacity:1; height:3px; background:var(--amber); }
+.placement-block .clip-handle-tooltip { position:absolute; top:4px; left:50%; transform:translateX(-50%); padding:1px 6px; border-radius:3px; background:var(--bg); border:1px solid var(--amber); color:var(--amber); font:600 10px/1.4 ui-monospace,monospace; white-space:nowrap; pointer-events:none; z-index:5; }
+.placement-clip-settings { margin:8px 0; }
+.placement-clip-settings > summary { cursor:pointer; color:var(--mint); font-size:13px; padding:5px 0; }
 
 /* Clip dock: the pattern list, one tool row, then the grid. The dock bar
    already names the pattern, so the panel's own heading is for screen readers. */
@@ -1624,6 +1643,41 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .shell #detail-panel-device .mod-rack-add .action-form { display:grid; gap:5px; }
 .shell #detail-panel-device .bus-rename > summary,
 .shell .pattern-rename > summary { cursor:pointer; color:var(--muted); font:500 11px var(--mono); }
+
+[data-comp-color="0"] { --comp-accent:#f2c66d; }
+[data-comp-color="1"] { --comp-accent:#88d9bb; }
+[data-comp-color="2"] { --comp-accent:#7eb6ff; }
+[data-comp-color="3"] { --comp-accent:#f08cae; }
+[data-comp-color="4"] { --comp-accent:#b99cff; }
+[data-comp-color="5"] { --comp-accent:#ff9f6e; }
+[data-comp-color="6"] { --comp-accent:#9ae66e; }
+[data-comp-color="7"] { --comp-accent:#6fe3f0; }
+.vocal-comp li { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; border-left:3px solid var(--comp-accent,var(--amber)); padding:6px 10px; }
+.vocal-comp-pill-xfade { font:11px ui-monospace,monospace; padding:1px 5px; border-radius:3px; background:color-mix(in srgb,var(--comp-accent,var(--amber)) 16%,var(--bg)); color:var(--comp-accent,var(--amber)); }
+.vocal-comp-audition-pill,
+.shell button.vocal-comp-audition-pill { min-height:24px; padding:2px 7px; font-size:11px; border-radius:4px; }
+.vocal-comp-xfade-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0; padding:6px 10px; border:1px solid var(--border); border-radius:6px; background:var(--raised); font-size:12px; }
+.vocal-xfade-title { color:var(--muted); font-weight:600; }
+.vocal-xfade-readout { min-width:44px; font:600 12px ui-monospace,monospace; color:var(--mint); }
+.vocal-comp-xfade-bar button,
+.shell .vocal-comp-xfade-bar button { min-height:26px; padding:2px 8px; font-size:12px; }
+.vocal-xfade-preset[aria-pressed=true] { border-color:var(--amber); color:var(--amber); background:color-mix(in srgb,var(--amber) 14%,var(--bg)); }
+.vocal-xfade-hint { margin-left:auto; font-size:11px; }
+.vocal-comp-track { height:46px; }
+.vocal-comp-region,
+.shell button.vocal-comp-region { top:4px; height:38px; min-height:0; color:var(--comp-accent,var(--amber)); background:color-mix(in srgb,var(--comp-accent,var(--amber)) 18%,var(--bg)); border-color:color-mix(in srgb,var(--comp-accent,var(--amber)) 60%,var(--bg)); padding:4px 26px 4px 8px; z-index:1; }
+.vocal-comp-audition,
+.shell button.vocal-comp-audition { position:absolute; top:auto; bottom:3px; transform:translateX(-23px); width:20px; height:22px; min-height:0; padding:0; border-radius:3px; border:1px solid color-mix(in srgb,var(--comp-accent,var(--amber)) 55%,var(--bg)); background:var(--bg); color:var(--comp-accent,var(--amber)); font-size:10px; line-height:20px; z-index:4; }
+.vocal-comp-audition:hover,.vocal-comp-audition:focus-visible { background:var(--comp-accent,var(--amber)); color:var(--bg); }
+.vocal-comp-xfade-badge,
+.shell button.vocal-comp-xfade-badge { position:absolute; top:1px; transform:translateX(-50%); min-height:0; height:16px; padding:0 5px; border-radius:8px; border:1px solid var(--amber); background:var(--bg); color:var(--amber); font:600 9.5px/14px ui-monospace,monospace; white-space:nowrap; z-index:5; }
+.vocal-comp-swipe-ghost { position:absolute; top:4px; height:38px; padding:4px 8px; border-radius:3px; border:1px dashed var(--comp-accent,var(--mint)); background:color-mix(in srgb,var(--comp-accent,var(--mint)) 24%,transparent); color:var(--text); font-size:11px; white-space:nowrap; overflow:hidden; pointer-events:none; z-index:6; }
+.vocal-comp-swipe-ghost[hidden] { display:none; }
+.vocal-chosen-region { background:color-mix(in srgb,var(--comp-accent,var(--amber)) 13%,transparent); border-bottom-color:var(--comp-accent,var(--amber)); }
+.vocal-swipe-highlight { position:absolute; top:0; bottom:0; background:color-mix(in srgb,var(--comp-accent,var(--mint)) 22%,transparent); border-top:2px solid var(--comp-accent,var(--mint)); border-bottom:2px solid var(--comp-accent,var(--mint)); pointer-events:none; z-index:1; }
+.vocal-swipe-highlight[hidden] { display:none; }
+.vocal-lane-row[data-vocal-swipe-active=true] .vocal-lane-label { box-shadow:inset 3px 0 var(--comp-accent,var(--amber)); }
+.vocal-lane-row[data-comp-color] .vocal-wave path { fill:var(--comp-accent,var(--mint)); opacity:.65; }
 
 /* Library rail: a compact list in the shell's left pane. Panels keep their
    content and actions; the rail drops their card chrome and long copy. */

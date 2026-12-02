@@ -35,16 +35,18 @@ type placementDrag struct {
 // placementEditorUI shares move/trim geometry between the panel application
 // and Studio. Persistence remains in each surface's ordinary guarded actions.
 type placementEditorUI struct {
-	drag            *placementDrag
-	dragClick       bool
-	owned           func(js.Value) bool
-	blocked         func() bool
-	status          func(string)
-	selectPlacement func(js.Value)
-	placementEdit   func(js.Value, string, int64)
-	placementCopy   func(js.Value, int64)
-	refresh         func(js.Value)
-	open            func(js.Value) bool
+	drag              *placementDrag
+	clipDrag          *clipHandleDrag
+	dragClick         bool
+	owned             func(js.Value) bool
+	blocked           func() bool
+	status            func(string)
+	selectPlacement   func(js.Value)
+	placementEdit     func(js.Value, string, int64)
+	placementCopy     func(js.Value, int64)
+	placementClipEdit func(js.Value, int64, int64, float64)
+	refresh           func(js.Value)
+	open              func(js.Value) bool
 }
 
 func placementMeterMap(node js.Value) seq.MeterMap {
@@ -82,8 +84,14 @@ func selectPlacement(root, block js.Value) {
 
 func (u *placementEditorUI) placementPointerDown(event js.Value) {
 	u.dragClick = false
+	if u.clipHandlePointerDown(event) {
+		return
+	}
 	target := event.Get("target")
 	if u.drag != nil || !u.owned(target) || target.Get("closest").Type() != js.TypeFunction || event.Get("button").Int() != 0 || event.Get("ctrlKey").Bool() || event.Get("metaKey").Bool() {
+		return
+	}
+	if workspacePresent(target.Call("closest", "[data-clip-handle]")) {
 		return
 	}
 	control := target.Call("closest", ".placement-select, [data-placement-resize]")
@@ -131,6 +139,10 @@ func (u *placementEditorUI) placementPointerDown(event js.Value) {
 }
 
 func (u *placementEditorUI) placementPointerMove(event js.Value) {
+	if u.clipDrag != nil {
+		u.clipHandlePointerMove(event)
+		return
+	}
 	drag := u.drag
 	if drag == nil || event.Get("pointerId").Int() != drag.pointer {
 		return
@@ -201,6 +213,7 @@ func (u *placementEditorUI) previewPlacementDrag(drag *placementDrag) {
 }
 
 func (u *placementEditorUI) clearPlacementDrag() *placementDrag {
+	u.clearClipHandleDrag()
 	drag := u.drag
 	if drag == nil {
 		return nil
@@ -222,6 +235,10 @@ func (u *placementEditorUI) clearPlacementDrag() *placementDrag {
 }
 
 func (u *placementEditorUI) placementPointerUp(event js.Value) {
+	if u.clipDrag != nil {
+		u.clipHandlePointerUp(event)
+		return
+	}
 	if u.drag == nil || event.Get("pointerId").Int() != u.drag.pointer {
 		return
 	}
@@ -250,12 +267,19 @@ func (u *placementEditorUI) placementPointerUp(event js.Value) {
 }
 
 func (u *placementEditorUI) placementPointerCancel(event js.Value) {
+	if u.clipDrag != nil && event.Get("pointerId").Int() == u.clipDrag.pointer {
+		u.abortClipHandleDrag("Clip handle edit cancelled.")
+		return
+	}
 	if u.drag != nil && event.Get("pointerId").Int() == u.drag.pointer {
 		u.abortPlacementDrag("Placement edit cancelled.")
 	}
 }
 
 func (u *placementEditorUI) placementKeyDown(event js.Value) bool {
+	if u.clipHandleKeyDown(event) {
+		return true
+	}
 	if u.drag != nil && event.Get("key").String() == "Shift" {
 		u.drag.free = true
 		if u.drag.moved {

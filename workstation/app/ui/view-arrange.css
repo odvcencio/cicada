@@ -223,3 +223,22 @@
 .timeline-time input[type=number] { width:8ch; }
 .timeline-time [role=status]:empty { display:none; }
 .placement-edit-range { position:absolute; bottom:7px; height:4px; background:var(--amber); pointer-events:none; }
+.placement-select { position:relative; z-index:2; }
+.placement-block [data-placement-resize] { z-index:4; }
+.placement-block .clip-fade-svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1; }
+.placement-block .clip-fade-shade { fill:color-mix(in srgb,var(--bg) 52%,transparent); }
+.placement-block .clip-gain-unity { stroke:color-mix(in srgb,var(--text) 22%,transparent); stroke-width:1; stroke-dasharray:4 4; vector-effect:non-scaling-stroke; }
+.placement-block .clip-fade-curve { fill:none; stroke:var(--amber); stroke-width:1.8; vector-effect:non-scaling-stroke; }
+.placement-block .clip-handles { position:absolute; inset:0; pointer-events:none; z-index:3; }
+.placement-block .clip-handle,
+.shell .placement-block button.clip-handle { position:absolute; min-height:0; padding:0; pointer-events:auto; touch-action:none; background:transparent; border:0; }
+.placement-block .clip-fade-handle { top:0; width:12px; height:14px; background:color-mix(in srgb,var(--amber) 75%,var(--bg)); border:1px solid var(--amber); cursor:ew-resize; opacity:.82; }
+.placement-block .clip-fade-handle.start { border-radius:0 0 4px 0; }
+.placement-block .clip-fade-handle.end { transform:translateX(-100%); border-radius:0 0 0 4px; }
+.placement-block .clip-fade-handle:hover,.placement-block .clip-fade-handle:focus-visible,.placement-block[data-clip-handle-dragging] .clip-fade-handle { opacity:1; background:var(--amber); }
+.placement-block .clip-gain-handle { left:14px; right:20px; height:8px; transform:translateY(-50%); cursor:ns-resize; border-radius:2px; }
+.placement-block .clip-gain-handle::after { content:""; position:absolute; left:0; right:0; top:50%; height:2px; transform:translateY(-50%); background:color-mix(in srgb,var(--mint) 80%,var(--amber)); opacity:.55; }
+.placement-block .clip-gain-handle:hover::after,.placement-block .clip-gain-handle:focus-visible::after,.placement-block[data-clip-handle-dragging=gainDB] .clip-gain-handle::after { opacity:1; height:3px; background:var(--amber); }
+.placement-block .clip-handle-tooltip { position:absolute; top:4px; left:50%; transform:translateX(-50%); padding:1px 6px; border-radius:3px; background:var(--bg); border:1px solid var(--amber); color:var(--amber); font:600 10px/1.4 ui-monospace,monospace; white-space:nowrap; pointer-events:none; z-index:5; }
+.placement-clip-settings { margin:8px 0; }
+.placement-clip-settings > summary { cursor:pointer; color:var(--mint); font-size:13px; padding:5px 0; }

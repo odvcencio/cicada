@@ -241,7 +241,7 @@ func mountWorkspace(host enginewasm.Context) (enginewasm.Handle, error) {
 	u.placements = &placementEditorUI{
 		owned:   u.owned,
 		blocked: func() bool { return u.blocked.Load() || u.busy.Load() || len(u.jobs) > 0 },
-		status:  u.status.Set, selectPlacement: func(block js.Value) { selectPlacement(root, block) }, placementEdit: u.placementEdit, placementCopy: u.placementCopy,
+		status:  u.status.Set, selectPlacement: func(block js.Value) { selectPlacement(root, block) }, placementEdit: u.placementEdit, placementCopy: u.placementCopy, placementClipEdit: u.placementClipEdit,
 		refresh: func(js.Value) { u.queue(workspaceJob{method: methodGet, current: true, form: js.Undefined()}) },
 	}
 	u.listen(document, "change", u.placements.placementViewChanged)

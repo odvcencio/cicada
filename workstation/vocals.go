@@ -306,10 +306,14 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 	}
 	var compRows []gosx.Node
 	takeNames := map[string]string{}
+	takeColors := map[string]int{}
 	loopRuns, markerRuns := map[string]int{}, map[string]int{}
 	n := 0
 	for _, take := range state.Takes {
 		if take.Timeline != nil && take.Track == chosen && take.Frames > 0 && take.Asset.Path != "" {
+			if _, coveredEnd := take.Coverage(); coveredEnd > take.Timeline.StartTick && take.Timeline.StartTick < end {
+				takeColors[take.ID] = len(takeColors) % compLaneColorCount
+			}
 			n++
 			takeNames[take.ID] = fmt.Sprintf("Take %d", n)
 			if loop := take.Timeline.Loop; loop != nil {
@@ -330,7 +334,23 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 			continue
 		}
 		for _, seg := range comp.Segments {
-			compRows = append(compRows, gosx.El("li", gosx.Attrs(gosx.Attr("data-comp-take", seg.Take)), gosx.El("strong", gosx.Text(takeNames[seg.Take])), gosx.Text(" · "+vocalPosition(v.Project.MeterMap(), seg.Start)+" → "+vocalPosition(v.Project.MeterMap(), seg.End)+" · "+control.VocalGainText(seg.GainDB))))
+			label := takeNames[seg.Take] + " · " + vocalPosition(v.Project.MeterMap(), seg.Start) + " → " + vocalPosition(v.Project.MeterMap(), seg.End) + " · " + control.VocalGainText(seg.GainDB)
+			xfade := compPhraseCrossfadeMS(seg)
+			var xfadeBadge gosx.Node = gosx.Fragment()
+			if xfade > 0 {
+				xfadeBadge = gosx.El("span", gosx.Attrs(gosx.Attr("class", "vocal-comp-pill-xfade")), gosx.Text(fmt.Sprintf("⇄ %.0fms", xfade)))
+			}
+			auditionBtn := gosx.El("button", gosx.Attrs(
+				gosx.Attr("type", "button"),
+				gosx.Attr("class", "vocal-comp-audition-pill"),
+				gosx.Attr("data-vocal-audition-segment", seg.Take),
+				gosx.Attr("data-vocal-start", seg.Start),
+				gosx.Attr("data-vocal-end", seg.End),
+				gosx.Attr("data-vocal-gain-db", seg.GainDB),
+				gosx.Attr("aria-label", "Audition "+label),
+				gosx.Attr("title", "Click to audition this phrase"),
+			), gosx.Text("▶"))
+			compRows = append(compRows, gosx.El("li", gosx.Attrs(gosx.Attr("data-comp-take", seg.Take), gosx.Attr("data-comp-color", strconv.Itoa(takeColors[seg.Take]))), gosx.El("strong", gosx.Text(takeNames[seg.Take])), gosx.Text(" · "+vocalPosition(v.Project.MeterMap(), seg.Start)+" → "+vocalPosition(v.Project.MeterMap(), seg.End)+" · "+control.VocalGainText(seg.GainDB)), xfadeBadge, auditionBtn))
 		}
 	}
 	followSong := false
@@ -426,28 +446,24 @@ func (s *studioApp) vocalLanes(ctx *server.Context, v workspace, csrf, track str
 	percent := func(tick int64) string {
 		return fmt.Sprintf("%.6f%%", 100*float64(tick)/float64(max(int64(1), props.End)))
 	}
-	var regions, rows []gosx.Node
+	var rows []gosx.Node
 	names := map[string]string{}
 	for _, lane := range lanes {
 		names[lane.ID] = lane.Label
 	}
-	for _, comp := range comps {
-		if comp.Track != track {
-			continue
-		}
-		for _, seg := range comp.Segments {
-			label := names[seg.Take] + " · " + vocalPosition(v.Project.MeterMap(), seg.Start) + " → " + vocalPosition(v.Project.MeterMap(), seg.End) + " · " + control.VocalGainText(seg.GainDB)
-			regions = append(regions, gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("class", "vocal-comp-region"), gosx.Attr("data-vocal-pick", seg.Take), gosx.Attr("data-vocal-start", seg.Start), gosx.Attr("data-vocal-end", seg.End), gosx.Attr("data-vocal-gain-db", seg.GainDB), gosx.Attr("style", "left:"+percent(seg.Start)+";width:"+percent(seg.End-seg.Start)), gosx.Attr("title", label), gosx.Attr("aria-label", "Choose "+label)), gosx.Text(names[seg.Take]+" · "+control.VocalGainText(seg.GainDB))))
-		}
-	}
-	rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-row vocal-ruler-row")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-label")), gosx.Text("Song bars")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-ruler"), gosx.Attr("data-vocal-ruler", "")))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-row vocal-comp-row")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-label")), gosx.Text("Chosen vocal")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-track vocal-comp-track")), gosx.Fragment(regions...))))
+	colors := compTakeColorMap(lanes)
+	rows = append(rows,
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-row vocal-ruler-row")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-label")), gosx.Text("Song bars")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-ruler"), gosx.Attr("data-vocal-ruler", "")))),
+		compSummaryStripRow(v.Project.MeterMap(), track, lanes, comps, colors, props.End),
+	)
 	for _, lane := range lanes {
+		colorAttr := strconv.Itoa(colors[lane.ID])
 		var chosen []gosx.Node
 		for _, comp := range comps {
 			if comp.Track == track {
 				for _, seg := range comp.Segments {
 					if seg.Take == lane.ID {
-						chosen = append(chosen, gosx.El("span", gosx.Attrs(gosx.Attr("class", "vocal-chosen-region"), gosx.Attr("style", "left:"+percent(seg.Start)+";width:"+percent(seg.End-seg.Start)), gosx.Attr("aria-hidden", "true"))))
+						chosen = append(chosen, gosx.El("span", gosx.Attrs(gosx.Attr("class", "vocal-chosen-region"), gosx.Attr("data-comp-color", colorAttr), gosx.Attr("style", "left:"+percent(seg.Start)+";width:"+percent(seg.End-seg.Start)), gosx.Attr("aria-hidden", "true"))))
 					}
 				}
 			}
@@ -459,7 +475,8 @@ func (s *studioApp) vocalLanes(ctx *server.Context, v workspace, csrf, track str
 		}
 		pickURL := "/?panel=session&vocalTrack=" + url.QueryEscape(track) + "&vocalTake=" + url.QueryEscape(lane.ID)
 		wave := gosx.El("svg", gosx.Attrs(gosx.Attr("class", "vocal-wave"), gosx.Attr("data-vocal-wave-svg", lane.ID), gosx.Attr("data-gosx-key", "vocal-wave-"+lane.ID), gosx.Attr("viewBox", "0 0 8192 96"), gosx.Attr("preserveAspectRatio", "none"), gosx.Attr("aria-hidden", "true"), gosx.Attr("style", "left:"+percent(lane.Start)+";width:"+percent(lane.End-lane.Start))), gosx.El("path", gosx.Attrs(gosx.Attr("data-vocal-wave-path", ""))))
-		rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-row"), gosx.Attr("data-vocal-take", lane.ID), gosx.Attr("data-vocal-selected", lane.ID == props.Selected)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-label")), gosx.El("a", gosx.Attrs(gosx.Attr("href", pickURL), gosx.Attr("data-gosx-link", "false"), gosx.Attr("data-vocal-pick", lane.ID), gosx.Attr("title", "Recorded "+lane.Stamp)), gosx.Text(label)), gosx.El("small", gosx.Text(vocalPosition(v.Project.MeterMap(), lane.Start)+" → "+vocalPosition(v.Project.MeterMap(), lane.End)))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-track"), gosx.Attr("data-vocal-wave", lane.ID), gosx.Attr("tabindex", "0"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Select a phrase from "+lane.Label+" waveform")), gosx.Fragment(chosen...), wave, gosx.El("span", gosx.Attrs(gosx.Attr("class", "vocal-wave-status"), gosx.Attr("data-vocal-wave-status", "")), gosx.Text("Loading waveform…")), selection)))
+		swipeHighlight := gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-swipe-highlight"), gosx.Attr("data-vocal-swipe-highlight", ""), gosx.BoolAttr("hidden"), gosx.Attr("aria-hidden", "true")))
+		rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-row"), gosx.Attr("data-vocal-take", lane.ID), gosx.Attr("data-comp-color", colorAttr), gosx.Attr("data-vocal-selected", lane.ID == props.Selected)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-label")), gosx.El("a", gosx.Attrs(gosx.Attr("href", pickURL), gosx.Attr("data-gosx-link", "false"), gosx.Attr("data-vocal-pick", lane.ID), gosx.Attr("title", "Recorded "+lane.Stamp)), gosx.Text(label)), gosx.El("small", gosx.Text(vocalPosition(v.Project.MeterMap(), lane.Start)+" → "+vocalPosition(v.Project.MeterMap(), lane.End)))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-track"), gosx.Attr("data-vocal-wave", lane.ID), gosx.Attr("tabindex", "0"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Select a phrase from "+lane.Label+" waveform")), gosx.Fragment(chosen...), swipeHighlight, wave, gosx.El("span", gosx.Attrs(gosx.Attr("class", "vocal-wave-status"), gosx.Attr("data-vocal-wave-status", "")), gosx.Text("Loading waveform…")), selection)))
 	}
 	returnTo := "/?panel=session&vocalTrack=" + url.QueryEscape(track)
 	if ctx.Request.URL.Path == "/studio" {
@@ -516,7 +533,7 @@ func (s *studioApp) vocalLanes(ctx *server.Context, v workspace, csrf, track str
 	selection := form(hidden("takeId", props.Selected), hidden("timeline", "on"), hidden("elasticPresent", "on"), elastic, gosx.El("p", gosx.Attrs(gosx.Attr("class", "vocal-selection-readout"), gosx.Attr("data-vocal-readout", ""), gosx.Attr("role", "status")), gosx.Text(names[props.Selected]+" · "+vocalPosition(v.Project.MeterMap(), props.Start)+" → "+vocalPosition(v.Project.MeterMap(), props.Stop))), level, phraseTiming(props.Edits, active), button("listen", "Hear selection", active), button("listen-loop", "Loop selection", active), button("comp", "Use selection", active), gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-vocal-punch", ""), gosx.Attr("disabled", active)), gosx.Text("Set punch range")), gosx.El("details", gosx.Attrs(gosx.Attr("class", "vocal-exact")), gosx.El("summary", gosx.Text("Exact positions")), field("Range start", textInput("recordStart", vocalPosition(v.Project.MeterMap(), props.Start))), field("Range end", textInput("recordEnd", vocalPosition(v.Project.MeterMap(), props.Stop))), field("Take ID for Code", gosx.El("input", gosx.Attrs(gosx.BoolAttr("readonly"), gosx.BoolAttr("data-vocal-code-take"), gosx.Attr("value", props.Selected))))))
 	whole := form(hidden("takeId", props.Selected), hidden("timeline", "on"), button("select", "Use whole take", active))
 	controls := gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-tools")), field("Zoom", selectInput("vocalZoom", "song", []string{"song", "16 bars", "8 bars", "4 bars", "1 bar"}, "Zoom")), field("Snap", selectInput("vocalSnap", "1/16", []string{"1/16", "beat", "bar", "free"}, "Snap")), gosx.El("span", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Drag a phrase. Trim its edges, or drag ↔ to move it.")), field("Follow playback", gosx.El("input", gosx.Attrs(gosx.Attr("type", "checkbox"), gosx.Attr("name", "vocalFollow"), gosx.Attr("aria-label", "Follow playback")))))
-	content := gosx.Fragment(controls, gosx.El("p", gosx.Attrs(gosx.Attr("class", "vocal-playback-status muted"), gosx.Attr("data-vocal-playback-status", ""), gosx.Attr("aria-live", "off")), gosx.Text("Hear a phrase once, or loop it until you stop. Space on a waveform hears or stops the selection.")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-scroll"), gosx.Attr("data-vocal-scroll", "")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-world"), gosx.Attr("data-vocal-world", "")), gosx.Fragment(rows...), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-playhead"), gosx.Attr("data-vocal-playhead", ""), gosx.Attr("hidden", true), gosx.Attr("aria-hidden", "true"))))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-selection-actions"), gosx.Attr("data-vocal-selection-actions", "")), selection, whole, ui.Form(ui.FormProps{Action: "/__actions/transport", CSRF: csrf, Revision: v.Revision, ReturnTo: "/?panel=session&vocalTrack=" + url.QueryEscape(track), Class: "action-form"}, gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "action"), gosx.Attr("value", "stop"), gosx.Attr("data-vocal-stop", ""), gosx.Attr("data-capture-control", "audition-stop"), gosx.Attr("disabled", active)), gosx.Text("Stop audition")))), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Amber marks chosen phrases. Arrow keys on a selection edge trim it; Shift moves four steps. Escape cancels a drag. Waveforms are scaled for visibility.")))
+	content := gosx.Fragment(controls, compQuickCrossfadeBar(props.Edits.CrossfadeMS, active), gosx.El("p", gosx.Attrs(gosx.Attr("class", "vocal-playback-status muted"), gosx.Attr("data-vocal-playback-status", ""), gosx.Attr("aria-live", "off")), gosx.Text("Hear a phrase once, or loop it until you stop. Space on a waveform hears or stops the selection.")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-scroll"), gosx.Attr("data-vocal-scroll", "")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-lane-world"), gosx.Attr("data-vocal-world", "")), gosx.Fragment(rows...), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-playhead"), gosx.Attr("data-vocal-playhead", ""), gosx.Attr("hidden", true), gosx.Attr("aria-hidden", "true"))))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "vocal-selection-actions"), gosx.Attr("data-vocal-selection-actions", "")), selection, whole, ui.Form(ui.FormProps{Action: "/__actions/transport", CSRF: csrf, Revision: v.Revision, ReturnTo: "/?panel=session&vocalTrack=" + url.QueryEscape(track), Class: "action-form"}, gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "action"), gosx.Attr("value", "stop"), gosx.Attr("data-vocal-stop", ""), gosx.Attr("data-capture-control", "audition-stop"), gosx.Attr("disabled", active)), gosx.Text("Stop audition")))), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Color bands mark chosen phrases. Swipe across take lanes to comp; [ / ] cycle takes. Arrow keys on a selection edge trim it; Shift moves four steps. Escape cancels a drag.")))
 	encoded, _ := json.Marshal(props)
 	if reason, off := meterNotice(v.Project.Meter); off {
 		return gosx.Fragment(gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(reason)), gosx.El("fieldset", gosx.Attrs(gosx.BoolAttr("disabled")), content))
