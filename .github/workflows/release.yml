@@ -65,6 +65,13 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
         run: bash scripts/release-artifacts.sh --version "$RELEASE_TAG" --out dist/release
+      - name: Set up Go 1.25.9 SDK for TinyGo runtime builds
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: '1.25.9'
+          cache: false
+      - name: Retain compatible TinyGo SDK
+        run: echo "GOSX_TINYGO_GOROOT=$(go env GOROOT)" >> "$GITHUB_ENV"
       - name: Set up Go 1.27.3 and WASM tools for Linux Studio bundles
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
@@ -81,10 +88,10 @@ jobs:
           RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
         run: |
           set -euo pipefail
-          mkdir -p dist/linux
+          mkdir -p dist/linux dist/release
           for arch in amd64 arm64; do
             bash desktop/package.sh --target linux --arch "$arch" --version "$BARE_VERSION" --output dist/linux
-            mv "dist/linux/cicada-studio-linux-${arch}.tar.gz" "dist/linux/cicada-studio-${RELEASE_TAG}-linux-${arch}.tar.gz"
+            mv "dist/linux/cicada-studio-linux-${arch}.tar.gz" "dist/release/cicada-studio-${RELEASE_TAG}-linux-${arch}.tar.gz"
           done
       - name: Upload release archives and Linux bundles
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -92,9 +99,7 @@ jobs:
           name: release-archives
           if-no-files-found: error
           retention-days: 7
-          path: |
-            dist/release/*
-            dist/linux/*.tar.gz
+          path: dist/release/*
 
   macos-bundle:
     name: Build macOS Studio bundle (${{ matrix.arch }})
@@ -121,6 +126,8 @@ jobs:
             go.sum
             desktop/go.sum
             workstation/go.sum
+      - name: Retain compatible TinyGo SDK
+        run: echo "GOSX_TINYGO_GOROOT=$(go env GOROOT)" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-wasm-tools
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
