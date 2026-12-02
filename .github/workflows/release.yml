@@ -185,15 +185,16 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.release-archives.outputs.release_tag }}
         run: |
           set -euo pipefail
           cd dist/publish
           assets=(*.tar.gz *.zip SHA256SUMS.txt cicada.rb)
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GH_REPO" --clobber
           else
-            flags=(--title "Cicada $RELEASE_TAG" --generate-notes)
+            flags=(--repo "$GH_REPO" --title "Cicada $RELEASE_TAG" --generate-notes)
             if [[ "$RELEASE_TAG" == *-* ]]; then
               flags+=(--prerelease)
             fi
