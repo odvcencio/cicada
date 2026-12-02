@@ -156,6 +156,7 @@ func (s *studioApp) deviceDock(ctx *server.Context, v workspace, csrf string) go
 	}
 	if channel.Kind == "track" {
 		groups = append(groups, group("Modulators", s.deviceModulatorRack(v, csrf, channel.ID)))
+		groups = append(groups, group("CLAP Plugins", s.deviceCLAPPluginsRack(ctx, v, csrf, channel.ID)))
 	}
 	content := ui.Panel(ui.PanelProps{ID: "device-editor", Title: channel.Title(), Description: "Channel controls, instrument settings and effects. Changes save to the score and support Undo."},
 		devicePicker(v.Project, query, channel, strips, effects), gosx.El("div", attrs, gosx.Fragment(groups...)))
