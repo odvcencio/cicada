@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"m31labs.dev/gosx"
@@ -81,10 +82,10 @@ func (s *studioApp) midiExportPanel(ctx *server.Context, v workspace, csrf strin
 	return gosx.El("details", gosx.Attrs(gosx.Attr("id", "midi-export"), gosx.Attr("class", "strip")),
 		gosx.El("summary", gosx.El("strong", gosx.Text("Notes and timing (MIDI)"))),
 		gosx.El("p", gosx.Text("Carry instrument and sampler notes, tempo, and markers into another music tool. MIDI does not include recordings, sounds, or effects. Use WAV for the finished sound.")),
-		gosx.El("div", gosx.Attrs(gosx.Attr("data-gosx-live-src", "/api/export/midi"), gosx.Attr("data-gosx-live-interval", "1s"), gosx.Attr("data-gosx-live-focus", "allow")),
-			s.form(v, csrf, "export-midi", "export-midi", hidden("source_revision", v.SourceRevision),
-				gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("disabled", status.Busy), gosx.Attr("data-gosx-live-bind-attr", "disabled:busy")), gosx.Text("Prepare MIDI")),
-				gosx.El("p", gosx.Attrs(gosx.Attr("class", "form-status"), gosx.Attr("role", "status")), gosx.Text(message))),
+		s.form(v, csrf, "export-midi", "export-midi", hidden("source_revision", v.SourceRevision),
+			gosx.El("button", gosx.Attrs(gosx.Attr("id", "midi-render-button"), gosx.Attr("type", "submit"), gosx.Attr("disabled", status.Busy)), gosx.Text("Prepare MIDI")),
+			gosx.El("p", gosx.Attrs(gosx.Attr("class", "form-status"), gosx.Attr("role", "status")), gosx.Text(message))),
+		gosx.El("section", gosx.Attrs(gosx.Attr("id", "midi-export-result"), gosx.Attr("data-gosx-live-src", "/api/export/midi"), gosx.Attr("data-gosx-live-interval", "1s"), gosx.Attr("aria-busy", strconv.FormatBool(status.Busy)), gosx.Attr("data-gosx-live-bind-attr", "aria-busy:busy")),
 			gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("data-gosx-live-bind", "progress")), gosx.Text(status.Progress)),
 			gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("data-gosx-live-bind", "version")), gosx.Text(status.Version)),
 			gosx.El("a", gosx.Attrs(gosx.Attr("href", status.DownloadURL), gosx.BoolAttr("download"), gosx.Attr("hidden", status.DownloadHidden), gosx.Attr("data-gosx-live-bind-attr", "href:downloadURL,hidden:downloadHidden"), gosx.Attr("data-gosx-live-bind", "downloadLabel")), gosx.Text(status.DownloadLabel))))

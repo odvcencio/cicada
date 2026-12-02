@@ -28,13 +28,11 @@ require (
 	google.golang.org/protobuf v1.36.11 // indirect
 	lukechampine.com/blake3 v1.4.1 // indirect
 	m31labs.dev/eos v0.1.4 // indirect
-	m31labs.dev/gosx v0.57.16 // indirect
+	m31labs.dev/gosx v0.61.0 // indirect
 	m31labs.dev/mll v0.1.0 // indirect
 	m31labs.dev/prism v0.1.3 // indirect
-	m31labs.dev/selena v0.5.3-0.20261010191520-994398415643 // indirect
+	m31labs.dev/selena v0.6.1-0.20261118153911-ea402fd4ab7d // indirect
 	m31labs.dev/turboquant v0.2.1 // indirect
 )
-
-replace m31labs.dev/gosx => github.com/jvcencio/gosx v0.0.0-20261022012508-bd6bed6dfdc3
 
 tool m31labs.dev/gosx/cmd/gosx
