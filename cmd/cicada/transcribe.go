@@ -20,6 +20,7 @@ func transcribeCommand(args []string, output, diagnostics io.Writer) error {
 	options := transcription.DefaultOptions()
 	flags.Float64Var(&options.Tempo, "tempo", 0, "tempo in BPM, 0 infers it")
 	flags.StringVar(&options.Key, "key", "auto", "auto or tonic major/minor")
+	flags.StringVar(&options.Meter, "meter", "auto", "auto or time signature N/D (e.g. 3/4, 6/8, 4/4)")
 	grid := flags.String("grid", "1/16", "1/4, 1/8 or 1/16")
 	destination := flags.String("o", "", "write a new score file")
 	report := flags.Bool("report", false, "write measured notes and confidence JSON to stderr")
@@ -36,7 +37,7 @@ func transcribeCommand(args []string, output, diagnostics io.Writer) error {
 		return fmt.Errorf("choose one WAV recording")
 	}
 	if path == "" {
-		return fmt.Errorf("usage: cicada transcribe <recording.wav> [--tempo BPM] [--key 'c major'] [--grid 1/16] [-o melody.cicada] [--report]")
+		return fmt.Errorf("usage: cicada transcribe <recording.wav> [--tempo BPM] [--key 'c major'] [--meter 3/4] [--grid 1/16] [-o melody.cicada] [--report]")
 	}
 	if !strings.HasPrefix(*grid, "1/") {
 		return fmt.Errorf("grid must be 1/4, 1/8 or 1/16")

@@ -125,13 +125,7 @@ func (s *studioApp) placementTimeline(v workspace, csrf string, placements []pro
 	}
 
 	navigation := gosx.Attrs(gosx.BoolAttr("data-placement-navigation"), gosx.Attr("data-timeline-meter", meterName(p.Meter)), gosx.Attr("data-placement-bars", strconv.FormatInt(bars, 10)), gosx.Attr("data-timeline-ticks", strconv.FormatInt(ticks, 10)))
-	meter := ""
-	if p.Meter != nil {
-		// Shift+Arrow moves one 4/4 bar in the browser; explain why it is
-		// disabled instead of moving a placement by the wrong length.
-		meter = meterName(p.Meter)
-		navigation = append(navigation, gosx.Attr("data-placement-bar-moves-off", "Shift+Arrow moves by a 4/4 bar, so it is off in this "+meter+" song until Studio draws its meter. Move with the arrow keys or type a position."))
-	}
+	meter := meterName(p.Meter)
 	return gosx.El("section", navigation,
 		arrangementTools(p, true, meterMap.BarTicks(0), meterMap.BeatTicks(0), meter),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-edit-tools")), placementSelectionBar(v, csrf, selected, selection), editTime),

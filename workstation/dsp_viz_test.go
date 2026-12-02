@@ -70,7 +70,7 @@ song { main }
 	v := workspace{Project: p}
 
 	eqSVG := gosx.RenderHTML(app.deviceEffectVisual(v, mixerReturn{Name: "eq1", Kind: "eq"}))
-	for _, want := range []string{`<svg class="dsp-eq-curve"`, `data-dsp-viz="eq"`, `20 Hz`, `20k`, `+24`, `-24`, `data-eq-band="1"`, `data-eq-band="2"`, `data-eq-band="3"`, `data-eq-band="4"`} {
+	for _, want := range []string{`<canvas class="dsp-eq-spectrum"`, `data-eq-spectrum=""`, `<svg class="dsp-eq-curve"`, `data-dsp-viz="eq"`, `20 Hz`, `20k`, `+24`, `-24`, `data-eq-band="1"`, `data-eq-band="2"`, `data-eq-band="3"`, `data-eq-band="4"`} {
 		if !strings.Contains(eqSVG, want) {
 			t.Fatalf("EQ SVG missing %q:\n%s", want, eqSVG)
 		}
@@ -280,10 +280,10 @@ arrange {
 
 	// 1. placement-selection consolidate
 	r1 := post(t, client, app.URL+"/__actions/placement-selection", url.Values{
-		"csrf_token":      {token},
-		"revision":        {"rev-1"},
-		"source_revision": {"src-1"},
-		"action":          {"consolidate"},
+		"csrf_token":       {token},
+		"revision":         {"rev-1"},
+		"source_revision":  {"src-1"},
+		"action":           {"consolidate"},
 		"selected-clip:c1": {"on"},
 		"selected-clip:c2": {"on"},
 	}, true, app.URL)
@@ -326,10 +326,10 @@ arrange {
 
 	// 4. transport resume with placement
 	r5 := post(t, client, app.URL+"/__actions/transport", url.Values{
-		"csrf_token":      {token},
-		"revision":        {"rev-1"},
-		"action":          {"resume"},
-		"placement":       {"c2"},
+		"csrf_token": {token},
+		"revision":   {"rev-1"},
+		"action":     {"resume"},
+		"placement":  {"c2"},
 	}, true, app.URL)
 	if r5.StatusCode >= 400 {
 		t.Fatalf("transport resume HTTP %d", r5.StatusCode)

@@ -208,10 +208,26 @@ func TestPublicIntentsRefuseMetadataTheReaderRejects(t *testing.T) {
 	}
 }
 
-func TestPunchRangeRefusesOtherMeter(t *testing.T) {
-	p := &project.Project{Edition: 2, Meter: &project.Meter{Numerator: 3, Denominator: 4}}
-	_, err := recordingTimeline(p, &studioRecordingSettings{Start: "@1.1.1", End: "@2.1.1"})
-	if err == nil || !strings.Contains(err.Error(), "punch range") {
-		t.Fatalf("punch refusal: %v", err)
+func TestPunchRangeSupportsOtherMeter(t *testing.T) {
+	arrange := &project.Arrangement{Placements: []project.Placement{{AtTick: 0, LengthTicks: 4 * 2880}}}
+	p34 := &project.Project{Edition: 2, TempoMilli: 120000, Meter: &project.Meter{Numerator: 3, Denominator: 4}, Arrange: arrange}
+	tl, err := recordingTimeline(p34, &studioRecordingSettings{Start: "@1.1.1", End: "@3.1.1"})
+	if err != nil {
+		t.Fatalf("3/4 punch timeline failed: %v", err)
+	}
+	if tl.StartTick != 0 || tl.EndTick != 2*2880 {
+		t.Fatalf("unexpected 3/4 punch bounds: %+v", tl)
+	}
+	if _, err := recordingTimeline(p34, &studioRecordingSettings{Start: "@1.4.1", End: "@2.1.1"}); err == nil {
+		t.Fatal("expected out-of-meter beat @1.4.1 in 3/4 to fail")
+	}
+
+	p68 := &project.Project{Edition: 2, TempoMilli: 120000, Meter: &project.Meter{Numerator: 6, Denominator: 8}, Arrange: arrange}
+	tl68, err := recordingTimeline(p68, &studioRecordingSettings{Start: "@2.1.1", End: "@3.1.1"})
+	if err != nil {
+		t.Fatalf("6/8 punch timeline failed: %v", err)
+	}
+	if tl68.StartTick != 2880 || tl68.EndTick != 2*2880 {
+		t.Fatalf("unexpected 6/8 punch bounds: %+v", tl68)
 	}
 }

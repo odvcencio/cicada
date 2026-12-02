@@ -47,6 +47,15 @@ type placementEditorUI struct {
 	open            func(js.Value) bool
 }
 
+func placementMeterMap(node js.Value) seq.MeterMap {
+	if workspacePresent(node) && node.Get("closest").Type() == js.TypeFunction {
+		if nav := node.Call("closest", "[data-timeline-meter]"); workspacePresent(nav) {
+			return studiocontrol.MeterMapForSignature(workspaceAttr(nav, "data-timeline-meter"))
+		}
+	}
+	return studiocontrol.FourFourMeterMap()
+}
+
 func placementTicks(block js.Value, name string) int64 {
 	value, _ := strconv.ParseInt(workspaceAttr(block, name), 10, 64)
 	return value
@@ -175,7 +184,7 @@ func (u *placementEditorUI) previewPlacementDrag(drag *placementDrag) {
 	drag.block.Call("setAttribute", "data-placement-preview", field)
 	value := strconv.FormatInt(next, 10) + "ticks"
 	if !drag.resize && next%seq.TicksPerStep == 0 {
-		bar, beat, step := studiocontrol.GridPosition(next)
+		bar, beat, step := studiocontrol.GridPositionIn(placementMeterMap(drag.block), next)
 		value = fmt.Sprintf("@%d.%d.%d", bar, beat, step)
 	}
 	message := workspaceAttr(drag.block, "data-placement-block") + " · " + field + " " + value
@@ -282,12 +291,7 @@ func (u *placementEditorUI) placementKeyDown(event js.Value) bool {
 	}
 	delta := placementCompatibleStep(block, field == "length", placementSnap(block))
 	if event.Get("shiftKey").Bool() {
-		// A song in another meter: the 4/4 bar would move it the wrong length.
-		if nav := block.Call("closest", "[data-placement-bar-moves-off]"); workspacePresent(nav) {
-			u.status(workspaceAttr(nav, "data-placement-bar-moves-off"))
-			return true
-		}
-		delta = studiocontrol.GridBarTicks()
+		delta = placementMeterMap(block).BarTicks(0)
 	}
 	if key == "ArrowLeft" {
 		delta = -delta
@@ -335,20 +339,14 @@ func (u *placementEditorUI) placementViewChanged(event js.Value) {
 }
 
 // Quantize deltas rather than positions, retaining an authored off-grid offset.
-// The Bar and Beat snap values the server renders from the song's meter map;
-// the engine's grid is the same base meter.
-var barSnap, beatSnap = strconv.FormatInt(studiocontrol.GridBarTicks(), 10), strconv.FormatInt(studiocontrol.GridBeatTicks(), 10)
-
-func normalizedPlacementSnap(value string) string {
-	switch value {
-	case barSnap, beatSnap, "480", "320", "240", "160", "120", "1":
-		return value
-	}
-	return "240"
+// The Bar and Beat snap values come from the song's meter map.
+func normalizedPlacementSnapFor(value string, meterMap seq.MeterMap) string {
+	return studiocontrol.NormalizeSnapForMeter(value, meterMap.BarTicks(0), meterMap.BeatTicks(0))
 }
+
 func placementSnap(block js.Value) int64 {
 	value := block.Call("closest", "[data-placement-navigation]").Call("querySelector", "[name=placementSnap]").Get("value").String()
-	step, _ := strconv.ParseInt(normalizedPlacementSnap(value), 10, 64)
+	step, _ := strconv.ParseInt(normalizedPlacementSnapFor(value, placementMeterMap(block)), 10, 64)
 	return step
 }
 

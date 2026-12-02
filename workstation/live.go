@@ -516,7 +516,7 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 	} else {
 		previewKey = ""
 	}
-	propsFields := map[string]any{"csrf": csrf, "revision": v.Revision, "bpm": float64(v.Project.TempoMilli) / 1000, "trackPatterns": trackPatterns, "libraryPatterns": libraryPatterns, "expressionTracks": expressionTracks, "nativeMIDI": runtime.GOOS == "darwin", "preview": previewKey, "persistentNotes": s.notes != nil, "portableMIDI": v.Project.MIDI, "drumTracks": drumTracks}
+	propsFields := map[string]any{"csrf": csrf, "revision": v.Revision, "bpm": float64(v.Project.TempoMilli) / 1000, "meter": meterName(v.Project.Meter), "trackPatterns": trackPatterns, "libraryPatterns": libraryPatterns, "expressionTracks": expressionTracks, "nativeMIDI": runtime.GOOS == "darwin", "preview": previewKey, "persistentNotes": s.notes != nil, "portableMIDI": v.Project.MIDI, "drumTracks": drumTracks}
 	if len(packTracks) > 0 {
 		propsFields["packTracks"] = packTracks
 	}

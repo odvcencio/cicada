@@ -5,18 +5,20 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"m31labs.dev/cicada/musictime"
-	"m31labs.dev/cicada/workstation/control"
 	"math"
 	"strconv"
 	"strings"
 	"syscall/js"
 
+	"m31labs.dev/cicada/kernel/seq"
+	"m31labs.dev/cicada/musictime"
+	"m31labs.dev/cicada/workstation/control"
 	enginewasm "m31labs.dev/gosx/engine/wasm"
 )
 
 type curveEditorProps struct {
 	Path, Unit, Scale string
+	Meter             string `json:"meter"`
 	Min, Max          float64
 	End               int64
 	Points            []curveEditorPoint
@@ -122,7 +124,7 @@ func mountAutomationCurve(host enginewasm.Context) (enginewasm.Handle, error) {
 	}), nil
 }
 func sameCurveProps(a, b curveEditorProps) bool {
-	if a.Path != b.Path || a.Unit != b.Unit || a.Scale != b.Scale || a.Min != b.Min || a.Max != b.Max || a.End != b.End || len(a.Points) != len(b.Points) {
+	if a.Path != b.Path || a.Unit != b.Unit || a.Scale != b.Scale || a.Meter != b.Meter || a.Min != b.Min || a.Max != b.Max || a.End != b.End || len(a.Points) != len(b.Points) {
 		return false
 	}
 	for i := range a.Points {
@@ -131,6 +133,14 @@ func sameCurveProps(a, b curveEditorProps) bool {
 		}
 	}
 	return true
+}
+
+func (u *curveEditor) meterMap() seq.MeterMap {
+	return control.MeterMapForSignature(u.props.Meter)
+}
+
+func (u *curveEditor) pos(tick int64) string {
+	return vocalPosIn(u.meterMap(), tick)
 }
 func (u *curveEditor) listen(node js.Value, event string, fn func(js.Value)) {
 	f := js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -151,7 +161,7 @@ func (u *curveEditor) reset(p curveEditorProps) {
 	u.props = p
 	u.points = append([]curveEditorPoint(nil), p.Points...)
 	for i := range u.points {
-		u.points[i].OriginalAt = vocalPos(u.points[i].Tick)
+		u.points[i].OriginalAt = u.pos(u.points[i].Tick)
 	}
 	u.selected = -1
 	u.oldAt = ""
@@ -237,7 +247,7 @@ func (u *curveEditor) draw() {
 	group.Call("replaceChildren")
 	for i, p := range u.points {
 		node := js.Global().Get("document").Call("createElementNS", "http://www.w3.org/2000/svg", "circle")
-		for k, v := range map[string]string{"cx": fmt.Sprint(u.x(p.Tick)), "cy": fmt.Sprint(u.y(p.Value)), "r": "7", "tabindex": "0", "role": "button", "data-curve-point": strconv.Itoa(i), "data-selected": fmt.Sprint(i == u.selected), "aria-label": fmt.Sprintf("Point %s, %g%s", vocalPos(p.Tick), p.Value, u.props.Unit)} {
+		for k, v := range map[string]string{"cx": fmt.Sprint(u.x(p.Tick)), "cy": fmt.Sprint(u.y(p.Value)), "r": "7", "tabindex": "0", "role": "button", "data-curve-point": strconv.Itoa(i), "data-selected": fmt.Sprint(i == u.selected), "aria-label": fmt.Sprintf("Point %s, %g%s", u.pos(p.Tick), p.Value, u.props.Unit)} {
 			node.Call("setAttribute", k, v)
 		}
 		group.Call("appendChild", node)
@@ -251,17 +261,17 @@ func (u *curveEditor) toFields() {
 	u.writing = true
 	defer func() { u.writing = false }()
 	p := u.points[u.selected]
-	for name, value := range map[string]string{"oldAt": u.oldAt, "at": vocalPos(p.Tick), "value": strconv.FormatFloat(p.Value, 'f', -1, 64) + u.props.Unit, "shape": p.Shape, "curve": strconv.FormatFloat(p.Curve, 'f', -1, 64)} {
+	for name, value := range map[string]string{"oldAt": u.oldAt, "at": u.pos(p.Tick), "value": strconv.FormatFloat(p.Value, 'f', -1, 64) + u.props.Unit, "shape": p.Shape, "curve": strconv.FormatFloat(p.Curve, 'f', -1, 64)} {
 		workspaceField(u.root, name).Set("value", value)
 	}
 	workspaceField(u.root, "curve").Set("disabled", p.Shape != "curve")
-	u.root.Call("querySelector", "[data-automation-curve-status]").Set("textContent", fmt.Sprintf("%s · %g%s · %s. Save point to keep this edit.", vocalPos(p.Tick), p.Value, u.props.Unit, p.Shape))
+	u.root.Call("querySelector", "[data-automation-curve-status]").Set("textContent", fmt.Sprintf("%s · %g%s · %s. Save point to keep this edit.", u.pos(p.Tick), p.Value, u.props.Unit, p.Shape))
 }
 func (u *curveEditor) fromFields() {
 	if u.selected < 0 {
 		return
 	}
-	at, err := musictime.MusicalTicks(control.GridMeterMap(), workspaceFieldValue(u.root, "at"), true)
+	at, err := musictime.MusicalTicks(u.meterMap(), workspaceFieldValue(u.root, "at"), true)
 	value := strings.TrimSuffix(workspaceFieldValue(u.root, "value"), u.props.Unit)
 	v, e := strconv.ParseFloat(value, 64)
 	if err != nil || e != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < u.props.Min || v > u.props.Max {

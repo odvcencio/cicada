@@ -172,7 +172,9 @@ func TestStudioTranscriptionReadsCompletedNativeTake(t *testing.T) {
 	if err := s.takes.Publish(id); err != nil {
 		t.Fatal(err)
 	}
-	data, _ := json.Marshal(map[string]any{"takeId": id, "options": transcription.DefaultOptions()})
+	opts := transcription.DefaultOptions()
+	opts.Meter = "6/8"
+	data, _ := json.Marshal(map[string]any{"takeId": id, "options": opts})
 	r := httptest.NewRequest(http.MethodPost, "/api/transcribe", bytes.NewReader(data))
 	r.Host, r.RemoteAddr = "127.0.0.1:1234", "127.0.0.1:4321"
 	r.Header.Set("Content-Type", "application/json")
@@ -182,8 +184,8 @@ func TestStudioTranscriptionReadsCompletedNativeTake(t *testing.T) {
 		t.Fatalf("native transcription: %d %s", w.Code, w.Body.String())
 	}
 	var result transcription.Result
-	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || len(result.Notes) != 4 {
-		t.Fatal("native recording notes unavailable", err)
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || len(result.Notes) != 4 || result.Meter != "6/8" || !strings.Contains(result.Source, "meter 6/8") {
+		t.Fatal("native recording notes or 6/8 meter unavailable", err, result.Meter, result.Source)
 	}
 	if source, _ := os.ReadFile(s.path); string(source) != audioTakeScore {
 		t.Fatal("transcription changed existing source")

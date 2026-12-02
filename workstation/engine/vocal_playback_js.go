@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"syscall/js"
 	"time"
-
-	"m31labs.dev/cicada/workstation/control"
 )
 
 func (u *vocalLanesUI) watchPlayback() {
@@ -16,7 +14,7 @@ func (u *vocalLanesUI) watchPlayback() {
 	defer ticker.Stop()
 	for {
 		update := nativePlayback.Get()
-		u.playback, u.playbackAt = update.State.Playhead(control.GridMeterMap()), update.At
+		u.playback, u.playbackAt = update.State.Playhead(u.meterMap()), update.At
 		fresh := update.Ready && time.Since(update.At) < time.Second && u.playback.ClockFresh(time.Since(update.At), time.Second)
 		u.playbackClockStale = u.playback.Playing && !fresh
 		u.playback.Playing = u.playback.Playing && fresh
@@ -55,15 +53,15 @@ func (u *vocalLanesUI) drawPlayback() {
 	x := labelWidth + (u.world.Get("scrollWidth").Float()-labelWidth)*tick/float64(u.props.End)
 	line.Get("style").Set("left", strconv.FormatFloat(x, 'f', 3, 64)+"px")
 	line.Call("setAttribute", "data-playhead-tick", strconv.FormatInt(int64(tick), 10))
-	text := "Playing · " + vocalPos(int64(tick)/240*240)
+	text := "Playing · " + u.pos(int64(tick)/240*240)
 	if r := u.playback.Range; r != nil && r.Name == "Take in song" {
 		with := "in song"
 		if r.Mode == "solo" {
 			with = "vocal only"
 		}
-		text = "Hearing selected phrase · " + with + " · " + vocalPos(int64(tick)/240*240)
+		text = "Hearing selected phrase · " + with + " · " + u.pos(int64(tick)/240*240)
 		if r.Loop {
-			text = fmt.Sprintf("Looping selected phrase · %s · pass %d · %s", with, r.Cycles+1, vocalPos(int64(tick)/240*240))
+			text = fmt.Sprintf("Looping selected phrase · %s · pass %d · %s", with, r.Cycles+1, u.pos(int64(tick)/240*240))
 		}
 	}
 	status.Set("textContent", text)

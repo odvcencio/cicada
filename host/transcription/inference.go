@@ -3,7 +3,10 @@ package transcription
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
+
+	"m31labs.dev/cicada/kernel/seq"
 )
 
 var pitchClasses = [...]string{"c", "db", "d", "eb", "e", "f", "gb", "g", "ab", "a", "bb", "b"}
@@ -24,10 +27,29 @@ func validateOptions(o Options) error {
 		return fmt.Errorf("score rows require strict quantization (strict = 1)")
 	}
 	if o.Key != "" && o.Key != "auto" {
-		_, _, err := parseKey(o.Key)
-		return err
+		if _, _, err := parseKey(o.Key); err != nil {
+			return err
+		}
+	}
+	if o.Meter != "" && !strings.EqualFold(o.Meter, "auto") {
+		if _, _, _, err := parseMeter(o.Meter); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func parseMeter(meter string) (beats, unit int, normalized string, err error) {
+	beatsText, unitText, ok := strings.Cut(strings.TrimSpace(meter), "/")
+	if !ok {
+		return 0, 0, "", fmt.Errorf("meter must be auto or N/D (such as 3/4, 6/8 or 4/4)")
+	}
+	b, err1 := strconv.Atoi(beatsText)
+	u, err2 := strconv.Atoi(unitText)
+	if err1 != nil || err2 != nil || !seq.ValidMeter(int64(b), int64(u)) {
+		return 0, 0, "", fmt.Errorf("meter must be auto or N/D with N from 1 to 32 and D of 2, 4, 8 or 16")
+	}
+	return b, u, fmt.Sprintf("%d/%d", b, u), nil
 }
 
 func parseKey(key string) (root, mode int, err error) {

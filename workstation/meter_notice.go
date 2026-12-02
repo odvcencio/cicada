@@ -6,21 +6,13 @@ import (
 	"m31labs.dev/cicada/project"
 )
 
-// meterNotice tells a user of a song in a meter other than 4/4 that Studio's
-// bars, grid and snapping are still drawn in 4/4 (time-signatures phase 5
-// brings them to the song's meter), while typed positions and agent edits
-// already use the song's meter.
+// meterNotice returns a notice when the song's meter is not supported by
+// Studio's timeline and gestures. Since time-signatures phase 5, Studio draws
+// bars, grid, snapping, vocal ruler, automation curves, and live recording in
+// the song's meter, so valid meters require no warning.
 func meterNotice(m *project.Meter) (string, bool) {
-	if m == nil || m.Numerator == 4 && m.Denominator == 4 {
-		return "", false
-	}
-	meter := strconv.Itoa(m.Numerator) + "/" + strconv.Itoa(m.Denominator)
-	return "This song is in " + meter + ". Studio still draws bars, the grid and snapping in 4/4; positions you type in the Code view and edits through cicada intents use " + meter + ". Vocal region gestures, punch-range entry and live note recording are off because they use the 4/4 grid.", true
+	return "", false
 }
-
-// The browser engine's grid (control.GridMeterMap) is 4/4 until time
-// signatures phase 5: its bar and beat in ticks.
-const fourFourBar, fourFourBeat = "3840", "960"
 
 // meterName writes a project meter as N/D.
 func meterName(m *project.Meter) string {

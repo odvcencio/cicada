@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"m31labs.dev/cicada/project"
+	"m31labs.dev/cicada/workstation/control"
 	"m31labs.dev/gosx"
 )
 
@@ -20,20 +21,12 @@ func arrangementTools(p *project.Project, placement bool, barTicks, beatTicks in
 		zoomOptions = append(zoomOptions, gosx.El("option", attrs, gosx.Text(option.label)))
 	}
 	var snapOptions []gosx.Node
-	barSnap, beatSnap := strconv.FormatInt(barTicks, 10), strconv.FormatInt(beatTicks, 10)
-	for _, option := range []struct{ value, label string }{{barSnap, "Bar"}, {beatSnap, "Beat"}, {"480", "1/8"}, {"320", "1/8T"}, {"240", "1/16"}, {"160", "1/16T"}, {"120", "1/32"}, {"1", "Off"}} {
-		attrs := gosx.Attrs(gosx.Attr("value", option.value))
-		if option.value == "240" {
+	for _, option := range control.SnapOptionsForMeter(barTicks, beatTicks) {
+		attrs := gosx.Attrs(gosx.Attr("value", option.Value))
+		if option.Value == "240" {
 			attrs = append(attrs, gosx.BoolAttr("selected"))
 		}
-		label := option.label
-		// Studio's grid is still 4/4 (time-signatures phase 5): a bar or beat
-		// snap it cannot draw would act as a sixteenth, so it is offered off.
-		if (label == "Bar" && option.value != fourFourBar) || (label == "Beat" && option.value != fourFourBeat) {
-			attrs = append(attrs, gosx.BoolAttr("disabled"))
-			label += " (off until Studio draws " + meter + ")"
-		}
-		snapOptions = append(snapOptions, gosx.El("option", attrs, gosx.Text(label)))
+		snapOptions = append(snapOptions, gosx.El("option", attrs, gosx.Text(option.Label)))
 	}
 	class := "arrange-view-tools"
 	snap := gosx.El("span", gosx.Attrs(gosx.Attr("class", "scene-snap-hint")), gosx.Text("Snap: whole bars"))

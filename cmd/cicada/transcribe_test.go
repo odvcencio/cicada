@@ -25,12 +25,12 @@ func TestTranscribeCLIProducesScoreAndPreservesOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output, report bytes.Buffer
-	if err := transcribeCommand([]string{path, "--tempo", "120", "--key", "a minor", "--report", "-o", destination}, &output, &report); err != nil {
+	if err := transcribeCommand([]string{path, "--tempo", "120", "--meter", "3/4", "--key", "a minor", "--report", "-o", destination}, &output, &report); err != nil {
 		t.Fatal(err)
 	}
 	var result transcription.Result
-	if err := json.Unmarshal(report.Bytes(), &result); err != nil || len(result.Notes) != 1 || !strings.HasPrefix(result.Source, "cicada 2") {
-		t.Fatal("missing score or notes", err, report.String())
+	if err := json.Unmarshal(report.Bytes(), &result); err != nil || len(result.Notes) != 1 || !strings.HasPrefix(result.Source, "cicada 2") || result.Meter != "3/4" || !strings.Contains(result.Source, "meter 3/4") {
+		t.Fatal("missing score or notes or 3/4 meter", err, report.String())
 	}
 	saved, err := os.ReadFile(destination)
 	if err != nil || string(saved) != result.Source {

@@ -24,6 +24,7 @@ type liveProps struct {
 	CSRF             string                `json:"csrf"`
 	Revision         string                `json:"revision"`
 	BPM              float64               `json:"bpm"`
+	Meter            string                `json:"meter"`
 	TrackPatterns    map[string][]string   `json:"trackPatterns"`
 	LibraryPatterns  map[string]bool       `json:"libraryPatterns"`
 	ExpressionTracks map[string]bool       `json:"expressionTracks"`
@@ -458,7 +459,7 @@ func (u *liveUI) poll() {
 				continue
 			}
 			u.syncMIDIClock(t.MIDIClockEpoch)
-			u.playhead, u.playing, u.sampled = t.Playhead(control.GridMeterMap()), t.Playing, time.Now()
+			u.playhead, u.playing, u.sampled = t.Playhead(control.MeterMapForSignature(u.props.Meter)), t.Playing, time.Now()
 			u.advanceOverdub()
 			u.armClipOverdub()
 			launch := "Scene: " + t.Scene

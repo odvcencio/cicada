@@ -140,7 +140,6 @@ var zeroMeterMapAllowlist = map[[2]string]barAllowance{
 	{"cmd/cicada/studio_transport.go", "studioTransport.meterMap"}:   {1, noMeterYet + "with no player there is no song yet"},
 	{"cmd/cicada-kernel-wasm/main.go", "nextBar"}:                    {1, noMeterYet + "a fallback before the engine exists"},
 	{"workstation/control/grid.go", "GridMeterMap"}:                  {1, silentPhase2 + "the browser engine's one map: it reads server-written positions as 4/4 until phase 5 sends it the song's"},
-	{"workstation/transcription.go", "studioApp.transcriptionAudio"}: {1, noMeterYet + "the transcriber writes a 4/4 score (spec phase 6)"},
 }
 
 var (

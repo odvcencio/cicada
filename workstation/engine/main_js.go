@@ -15,11 +15,6 @@ import (
 	"m31labs.dev/gosx/signal"
 )
 
-type pair struct {
-	Peak float64 `json:"peak"`
-	RMS  float64 `json:"rms"`
-}
-
 // All Studio surfaces share this module. A confirmed workspace revision can
 // advance live commands without disposing their input leases or held notes.
 type workspaceVersion struct {
@@ -34,21 +29,6 @@ var confirmedWorkspaceVersion = signal.New(workspaceVersion{})
 // A retained Live take changes its server projection, while the input engine
 // keeps its lease and controls mounted. The workspace owns the refresh.
 var workspaceRefreshRequested = signal.New(uint64(0))
-
-type meterFrame struct {
-	Tracks   map[string]pair `json:"tracks"`
-	Returns  map[string]pair `json:"returns"`
-	Buses    map[string]pair `json:"buses"`
-	Master   pair            `json:"master"`
-	Loudness struct {
-		Momentary  *float64 `json:"momentary"`
-		Short      *float64 `json:"short_term"`
-		Integrated *float64 `json:"integrated"`
-		Range      *float64 `json:"range"`
-		TruePeak   *float64 `json:"true_peak"`
-		Dropped    uint64   `json:"dropped_blocks"`
-	} `json:"loudness"`
-}
 
 // The engine owns only this meter mount. Tymbal and Cicada's kernel remain in
 // the native service. GoSX owns module boot, registration, remount and disposal.
@@ -135,12 +115,15 @@ func mountMeters(host enginewasm.Context) (enginewasm.Handle, error) {
 	readout.Set("className", "muted")
 	readout.Get("style").Set("whiteSpace", "pre-line")
 	readout.Call("setAttribute", "aria-live", "off")
-	mount.Call("replaceChildren", canvas, readout)
+	proPanel := newProMetersPanel(document)
+	mount.Call("replaceChildren", canvas, readout, proPanel.root)
 	graphics := canvas.Call("getContext", "2d")
 	if graphics.IsNull() {
 		return nil, fmt.Errorf("2D canvas is unavailable")
 	}
-	state := signal.New(meterFrame{Master: pair{Peak: -96, RMS: -96}})
+	state := signal.New(meterFrame{Master: masterMeter{pair: pair{Peak: -96, RMS: -96}}})
+	var rollingGR rollingGRHold
+	var eqState eqSpectrumState
 	ctx, cancel := context.WithCancel(context.Background())
 	var lifecycle sync.Mutex
 	disposed := false
@@ -232,7 +215,7 @@ func mountMeters(host enginewasm.Context) (enginewasm.Handle, error) {
 			paintedWidth, paintedColumns = pixelWidth, columns
 		}
 		for i := range len(keys) + 1 {
-			meter := frame.Master
+			meter := frame.Master.pair
 			if i < len(keys) {
 				meter = frame.Tracks[keys[i]]
 			}
@@ -268,6 +251,8 @@ func mountMeters(host enginewasm.Context) (enginewasm.Handle, error) {
 			readout.Set("textContent", fmt.Sprintf("Master peak %.1f dBFS · RMS %.1f dBFS\nMomentary %s · Short-term %s · Integrated %s\nLoudness range %s · True peak %s · Dropped blocks %d", frame.Master.Peak, frame.Master.RMS, value(l.Momentary, "LUFS"), value(l.Short, "LUFS"), value(l.Integrated, "LUFS"), value(l.Range, "LU"), value(l.TruePeak, "dBTP"), l.Dropped))
 			lastAnnounced = time.Now()
 		}
+		proPanel.update(frame.Master, frame.Analysis, &rollingGR, time.Now())
+		paintEQSpectrums(document, frame.Analysis.Spectrum, &eqState)
 	})
 	go func() {
 		ticker := time.NewTicker(time.Second / 20)
