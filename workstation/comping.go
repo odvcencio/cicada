@@ -142,18 +142,6 @@ func compSummaryStripRow(meterMap seq.MeterMap, track string, lanes []vocalLane,
 				gosx.Attr("title", label),
 				gosx.Attr("aria-label", "Choose "+label),
 			), gosx.Text(text)))
-			regions = append(regions, gosx.El("button", gosx.Attrs(
-				gosx.Attr("type", "button"),
-				gosx.Attr("class", "vocal-comp-audition"),
-				gosx.Attr("data-comp-color", strconv.Itoa(colorIdx)),
-				gosx.Attr("data-vocal-audition-segment", seg.Take),
-				gosx.Attr("data-vocal-start", seg.Start),
-				gosx.Attr("data-vocal-end", seg.End),
-				gosx.Attr("data-vocal-gain-db", seg.GainDB),
-				gosx.Attr("style", "left:"+percent(seg.End)),
-				gosx.Attr("title", "Audition "+label),
-				gosx.Attr("aria-label", "Audition "+label),
-			), gosx.Text("▶")))
 		}
 		for _, badge := range compCrossfadeBadges(comp.Segments, end) {
 			badgeText := fmt.Sprintf("⇄ %.0fms", badge.CrossfadeMS)

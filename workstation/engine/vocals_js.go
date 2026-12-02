@@ -189,7 +189,11 @@ func mountVocalLanes(host enginewasm.Context) (enginewasm.Handle, error) {
 	}
 	u.listen(js.Global(), "blur", func(js.Value) { u.cancelDrag() })
 	u.listen(root, "keydown", u.keyDown)
-	u.listen(root, "click", u.click)
+	clickTarget := root
+	if choices := root.Call("closest", ".vocal-choices"); workspacePresent(choices) {
+		clickTarget = choices
+	}
+	u.listen(clickTarget, "click", u.click)
 	u.listen(root, "input", func(e js.Value) {
 		target := e.Get("target")
 		if name := workspaceAttr(target, "name"); name == "offsetMS" || name == "fadeMS" || name == "crossfadeMS" {

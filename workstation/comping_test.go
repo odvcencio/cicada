@@ -51,7 +51,6 @@ func TestCompCrossfadeBadgesAndSummaryStrip(t *testing.T) {
 		`data-comp-color="0"`,
 		`data-comp-color="1"`,
 		`data-comp-color="2"`,
-		`data-vocal-audition-segment="take-2"`,
 		`data-vocal-xfade-badge="take-2"`,
 		`⇄ 15ms`,
 		`⇄ 30ms`,
@@ -61,6 +60,9 @@ func TestCompCrossfadeBadgesAndSummaryStrip(t *testing.T) {
 		if !strings.Contains(stripHTML, want) {
 			t.Errorf("summary strip missing %q: %s", want, stripHTML)
 		}
+	}
+	if strings.Contains(stripHTML, `vocal-comp-audition`) {
+		t.Errorf("audition button must stay in summary pills, not over vocal-comp-region: %s", stripHTML)
 	}
 
 	barHTML := gosx.RenderHTML(compQuickCrossfadeBar(15, false))

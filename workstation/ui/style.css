@@ -1663,15 +1663,12 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .shell .vocal-comp-xfade-bar button { min-height:26px; padding:2px 8px; font-size:12px; }
 .vocal-xfade-preset[aria-pressed=true] { border-color:var(--amber); color:var(--amber); background:color-mix(in srgb,var(--amber) 14%,var(--bg)); }
 .vocal-xfade-hint { margin-left:auto; font-size:11px; }
-.vocal-comp-track { height:46px; }
+.vocal-comp-track { height:48px; }
 .vocal-comp-region,
-.shell button.vocal-comp-region { top:4px; height:38px; min-height:0; color:var(--comp-accent,var(--amber)); background:color-mix(in srgb,var(--comp-accent,var(--amber)) 18%,var(--bg)); border-color:color-mix(in srgb,var(--comp-accent,var(--amber)) 60%,var(--bg)); padding:4px 26px 4px 8px; z-index:1; }
-.vocal-comp-audition,
-.shell button.vocal-comp-audition { position:absolute; top:auto; bottom:3px; transform:translateX(-23px); width:20px; height:22px; min-height:0; padding:0; border-radius:3px; border:1px solid color-mix(in srgb,var(--comp-accent,var(--amber)) 55%,var(--bg)); background:var(--bg); color:var(--comp-accent,var(--amber)); font-size:10px; line-height:20px; z-index:4; }
-.vocal-comp-audition:hover,.vocal-comp-audition:focus-visible { background:var(--comp-accent,var(--amber)); color:var(--bg); }
+.shell button.vocal-comp-region { top:16px; height:29px; min-height:0; color:var(--comp-accent,var(--amber)); background:color-mix(in srgb,var(--comp-accent,var(--amber)) 18%,var(--bg)); border-color:color-mix(in srgb,var(--comp-accent,var(--amber)) 60%,var(--bg)); padding:3px 8px; z-index:1; }
 .vocal-comp-xfade-badge,
-.shell button.vocal-comp-xfade-badge { position:absolute; top:1px; transform:translateX(-50%); min-height:0; height:16px; padding:0 5px; border-radius:8px; border:1px solid var(--amber); background:var(--bg); color:var(--amber); font:600 9.5px/14px ui-monospace,monospace; white-space:nowrap; z-index:5; }
-.vocal-comp-swipe-ghost { position:absolute; top:4px; height:38px; padding:4px 8px; border-radius:3px; border:1px dashed var(--comp-accent,var(--mint)); background:color-mix(in srgb,var(--comp-accent,var(--mint)) 24%,transparent); color:var(--text); font-size:11px; white-space:nowrap; overflow:hidden; pointer-events:none; z-index:6; }
+.shell button.vocal-comp-xfade-badge { position:absolute; top:1px; transform:translateX(-50%); min-height:0; height:15px; padding:0 5px; border-radius:8px; border:1px solid var(--amber); background:var(--bg); color:var(--amber); font:600 9.5px/13px ui-monospace,monospace; white-space:nowrap; z-index:5; }
+.vocal-comp-swipe-ghost { position:absolute; top:16px; height:29px; padding:3px 8px; border-radius:3px; border:1px dashed var(--comp-accent,var(--mint)); background:color-mix(in srgb,var(--comp-accent,var(--mint)) 24%,transparent); color:var(--text); font-size:11px; white-space:nowrap; overflow:hidden; pointer-events:none; z-index:6; }
 .vocal-comp-swipe-ghost[hidden] { display:none; }
 .vocal-chosen-region { background:color-mix(in srgb,var(--comp-accent,var(--amber)) 13%,transparent); border-bottom-color:var(--comp-accent,var(--amber)); }
 .vocal-swipe-highlight { position:absolute; top:0; bottom:0; background:color-mix(in srgb,var(--comp-accent,var(--mint)) 22%,transparent); border-top:2px solid var(--comp-accent,var(--mint)); border-bottom:2px solid var(--comp-accent,var(--mint)); pointer-events:none; z-index:1; }
