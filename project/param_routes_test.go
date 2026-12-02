@@ -36,6 +36,10 @@ func kernelAccepts(t *testing.T, d paramdefs.Descriptor, literal, route string) 
 	switch parts[0] {
 	case "acid":
 		_, err = CompileAcidParams(notation.Track{Kind: "acid", Params: []notation.Param{param}})
+	case "wavetable":
+		_, err = CompileWavetableParams(notation.Track{Kind: "wavetable", Params: []notation.Param{param}})
+	case "granular":
+		_, err = CompileGranularParams(notation.Track{Kind: "granular", Params: []notation.Param{param}})
 	case "drum":
 		_, err = CompileDrumParams(notation.Track{Kind: "drums", Params: []notation.Param{param}})
 	case "guitar":
@@ -191,7 +195,7 @@ func agreementCases() []agreementCase {
 			cases = append(cases, agreementCase{d, routeTrack}, agreementCase{d, routeKeyboard})
 		case parts[0] == "keys":
 			cases = append(cases, agreementCase{d, routeKeyboard})
-		case parts[0] == "acid", parts[0] == "drum", parts[0] == "guitar":
+		case parts[0] == "acid", parts[0] == "drum", parts[0] == "guitar", parts[0] == "wavetable", parts[0] == "granular":
 			cases = append(cases, agreementCase{d, routeTrack})
 		}
 	}
@@ -237,7 +241,7 @@ func scoreOnRoute(d paramdefs.Descriptor, literal, route, mode string) ([]byte, 
 	var track, devices, path, bindings string
 	track = "d"
 	switch parts[0] {
-	case "acid", "drum", "guitar", "piano", "keys":
+	case "acid", "drum", "guitar", "piano", "keys", "wavetable", "granular":
 		return voiceScore(d, literal, route, mode)
 	case "fx":
 		kind := parts[1]
@@ -293,6 +297,12 @@ func voiceScore(d paramdefs.Descriptor, literal, route, mode string) ([]byte, bo
 	switch kind {
 	case "acid":
 		head, pat, name = "track b acid { %s }\nautomate_here", "pattern riff acid steps=1 { 1 }\nscene main { b = riff SCENE }", "b"
+	case "wavetable":
+		head, pat, name = "track b wavetable { %s }\nautomate_here", "pattern riff notes steps=1 { c4 }\nscene main { b = riff SCENE }", "b"
+		prefix = "cicada 2\ntempo 120\n"
+	case "granular":
+		head, pat, name = "track b granular { %s }\nautomate_here", "pattern riff notes steps=1 { c4 }\nscene main { b = riff SCENE }", "b"
+		prefix = "cicada 2\ntempo 120\n"
 	case "drum":
 		head, pat, name = "track b drums { %s }\nautomate_here", "pattern riff drums steps=1 { bd: x }\nscene main { b = riff SCENE }", "b"
 	case "keys":

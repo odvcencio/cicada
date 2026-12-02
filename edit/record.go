@@ -183,7 +183,7 @@ func recordedTakeSource(ctx *Context, trackID, patternID string, take []TakeNote
 	if drums != drumTrack {
 		return nil, fmt.Errorf("pattern %q does not match track %q", patternID, trackID)
 	}
-	pitched, polyphonic := track.Kind == "acid" || modeledKeys, modeledKeys
+	pitched, polyphonic := track.Kind == "acid" || modeledKeys || track.Kind == "wavetable" || track.Kind == "granular", modeledKeys || track.Kind == "wavetable" || track.Kind == "granular"
 	for _, voice := range score.Instruments {
 		if voice.Name == track.Kind {
 			pitched, polyphonic = true, voice.Mode == "poly"

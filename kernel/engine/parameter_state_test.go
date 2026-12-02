@@ -31,6 +31,7 @@ func parameterTargets(e *Engine) parameterTargetState {
 		if v.insert != nil {
 			p.drive = v.insert.Params()
 		}
+		e.captureProVoiceScene(v, p)
 	}
 	state.delay, state.reverb, state.compressor = e.delayA.Params(), e.reverbB.Params(), e.compMusic.Params()
 	return state

@@ -181,7 +181,7 @@ func validatePerformedTrack(p *Project, track Track, pattern Pattern) error {
 		}
 	}
 	modeled := isModeledPiano(p, track.Kind) || isModeledKeys(p, track.Kind)
-	pitched := track.Kind == "acid" || modeled || samplerTrack
+	pitched := track.Kind == "acid" || modeled || samplerTrack || track.Kind == "wavetable" || track.Kind == "granular"
 	for _, instrument := range p.Instruments {
 		if instrument.ID == track.Kind {
 			pitched = true

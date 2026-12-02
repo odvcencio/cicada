@@ -145,6 +145,8 @@ func (e *Engine) authoredValue(lane automationLane, base *sceneParameterState) (
 		return p.keysValues[idx], true
 	case isLiveParam(id):
 		return p.liveValues[id-liveParamFirst], true
+	case proVoicesEnabled && isProVoiceParam(id):
+		return e.authoredProVoiceValue(p, id)
 	}
 	lane2, control, ok := drumParamControl(id)
 	if !ok {

@@ -78,7 +78,7 @@ func scoreVoices(p *project.Project) []viewVoice {
 	}
 	builtins := []string{"piano"}
 	builtins = append(builtins, keyboard.Names[:]...)
-	builtins = append(builtins, "acid", "drums", "guitar")
+	builtins = append(builtins, "acid", "drums", "guitar", "wavetable", "granular")
 	for _, name := range modal.Names {
 		builtins = append(builtins, "model_"+name)
 	}
@@ -86,6 +86,14 @@ func scoreVoices(p *project.Project) []viewVoice {
 		voice := viewVoice{ID: builtin, Kind: "built-in", Mode: "native", Description: "Native Cicada voice"}
 		if builtin == "guitar" {
 			voice.Description = "Experimental physical model and amp"
+		}
+		if builtin == "wavetable" {
+			voice.Mode = "poly"
+			voice.Description = "Bandlimited 2D morphing wavetable synthesizer"
+		}
+		if builtin == "granular" {
+			voice.Mode = "poly"
+			voice.Description = "Deterministic Hann-windowed granular synthesizer"
 		}
 		if builtin == "piano" || keyboard.ID(builtin) != 0 {
 			voice.Mode = "poly"

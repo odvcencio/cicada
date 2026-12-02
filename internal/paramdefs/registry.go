@@ -122,7 +122,7 @@ func keysSplit() int {
 		}
 	}
 	for _, d := range Registry[split:] {
-		if !strings.HasPrefix(d.ID, "keys.") && !strings.HasPrefix(d.ID, "amp.") && !strings.HasPrefix(d.ID, "chorus.") && !strings.HasPrefix(d.ID, "fx.chorus.") && !strings.HasPrefix(d.ID, "fx.tape.") && !strings.HasPrefix(d.ID, "instrument.p") && d.ID != "fx.delay.highpass" && !strings.HasPrefix(d.ID, "track.eq.") && !strings.HasPrefix(d.ID, "track.drive.") {
+		if !strings.HasPrefix(d.ID, "keys.") && !strings.HasPrefix(d.ID, "amp.") && !strings.HasPrefix(d.ID, "chorus.") && !strings.HasPrefix(d.ID, "fx.chorus.") && !strings.HasPrefix(d.ID, "fx.tape.") && !strings.HasPrefix(d.ID, "instrument.p") && d.ID != "fx.delay.highpass" && !strings.HasPrefix(d.ID, "track.eq.") && !strings.HasPrefix(d.ID, "track.drive.") && !strings.HasPrefix(d.ID, "wavetable.") && !strings.HasPrefix(d.ID, "granular.") {
 			panic("paramdefs: only append-only extensions may follow keyboard rows")
 		}
 	}
@@ -179,6 +179,10 @@ func GenerateKernelKeys() ([]byte, error) {
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "var Params = [...]ParamSpec{")
 	for i, d := range Registry {
+		if strings.HasPrefix(d.ID, "wavetable.") || strings.HasPrefix(d.ID, "granular.") {
+			fmt.Fprintln(&b, "\t{},")
+			continue
+		}
 		fmt.Fprintf(&b, "\t{%d, %q, %q, %s, %s, %s, %s, %s, %t, %t, %t},\n", i, d.Scope, d.Curve,
 			floatLiteral(d.Min), floatLiteral(d.Max), floatLiteral(d.Default), floatLiteral(d.DisplayStep), floatLiteral(d.SmoothingMS), d.Live, d.Automatable, d.Off)
 	}
@@ -196,7 +200,7 @@ func GenerateKernelTrackFX() ([]byte, error) {
 	fmt.Fprintln(&b, "type ParamSpec struct { ID ParamID; Scope, Curve string; Min, Max, Default, DisplayStep float32; SmoothingMS float32; Live, Automatable, Off bool }")
 	fmt.Fprintln(&b, "var Params = [...]ParamSpec{")
 	for i, d := range Registry {
-		if strings.HasPrefix(d.ID, "keys.") {
+		if strings.HasPrefix(d.ID, "keys.") || strings.HasPrefix(d.ID, "wavetable.") || strings.HasPrefix(d.ID, "granular.") {
 			fmt.Fprintln(&b, "{},")
 			continue
 		}

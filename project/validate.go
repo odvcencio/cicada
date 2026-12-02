@@ -9,6 +9,8 @@ import (
 	"m31labs.dev/cicada/instrument"
 	"m31labs.dev/cicada/internal/applycount"
 	"m31labs.dev/cicada/internal/paramdefs"
+	"m31labs.dev/cicada/kernel/dsp/granular"
+	"m31labs.dev/cicada/kernel/dsp/wavetable"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/kernel/seq"
@@ -254,7 +256,7 @@ func ValidateProject(p *Project) error {
 	trackGraphs := map[string]graph.Program{}
 	seenInstruments := map[string]bool{}
 	for _, inst := range p.Instruments {
-		if inst.ID == "guitar" || p.Edition == 2 && inst.ID == "audio" {
+		if inst.ID == "guitar" || inst.ID == "wavetable" || inst.ID == "granular" || p.Edition == 2 && inst.ID == "audio" {
 			return fmt.Errorf("instrument name is reserved: %s", inst.ID)
 		}
 		if _, ok := modal.ParseTrackKind(inst.ID); ok {
@@ -317,7 +319,7 @@ func ValidateProject(p *Project) error {
 	}
 	kits := map[string]Kit{}
 	for _, kit := range p.Kits {
-		if !validID(kit.ID) || kit.ID == "acid" || kit.ID == "drums" || kit.ID == "guitar" || p.Edition == 2 && kit.ID == "audio" || instruments[kit.ID] != nil {
+		if !validID(kit.ID) || kit.ID == "acid" || kit.ID == "drums" || kit.ID == "guitar" || kit.ID == "wavetable" || kit.ID == "granular" || p.Edition == 2 && kit.ID == "audio" || instruments[kit.ID] != nil {
 			return fmt.Errorf("kit %s has an invalid or reserved ID", kit.ID)
 		}
 		if _, exists := kits[kit.ID]; exists {
@@ -344,7 +346,7 @@ func ValidateProject(p *Project) error {
 		tracks[track.ID] = track
 		_, isKit := kits[track.Kind]
 		_, isModal := modal.ParseTrackKind(track.Kind)
-		if !isModal && !isModeledKeys(p, track.Kind) && track.Kind != "acid" && track.Kind != "drums" && track.Kind != "piano" && track.Kind != "guitar" && !(p.Edition == 2 && track.Kind == "audio") && samplers[track.Kind].Name == "" && !isKit && instruments[track.Kind] == nil {
+		if !isModal && !isModeledKeys(p, track.Kind) && track.Kind != "acid" && track.Kind != "drums" && track.Kind != "piano" && track.Kind != "guitar" && track.Kind != "wavetable" && track.Kind != "granular" && !(p.Edition == 2 && track.Kind == "audio") && samplers[track.Kind].Name == "" && !isKit && instruments[track.Kind] == nil {
 			return fmt.Errorf("track %s has unknown instrument %s", track.ID, track.Kind)
 		}
 		if (p.Edition == 2 && track.Kind == "audio" || samplers[track.Kind].Name != "") && len(track.Params) > 0 {
@@ -363,6 +365,16 @@ func ValidateProject(p *Project) error {
 		}
 		if isModal {
 			if _, err := ModalSustainFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if track.Kind == "wavetable" {
+			if _, err := wavetableParamsFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if track.Kind == "granular" {
+			if _, err := granularParamsFromValues(track.Params); err != nil {
 				return fmt.Errorf("track %s: %w", track.ID, err)
 			}
 		}
@@ -683,6 +695,10 @@ func ValidateProject(p *Project) error {
 			allocatedVoices += int(spec.Controls[127])
 		} else if isModeledPiano(p, track.Kind) {
 			allocatedVoices += piano.MaxVoices
+		} else if track.Kind == "wavetable" {
+			allocatedVoices += wavetable.MaxVoices
+		} else if track.Kind == "granular" {
+			allocatedVoices += granular.MaxVoices
 		} else if _, ok := modal.ParseTrackKind(track.Kind); ok {
 			allocatedVoices += modal.MaxVoices
 		} else if track.Kind == "drums" {
@@ -899,6 +915,10 @@ func ValidateProject(p *Project) error {
 				voices += int(spec.Controls[127])
 			} else if isModeledPiano(p, kind) {
 				voices += piano.MaxVoices
+			} else if kind == "wavetable" {
+				voices += wavetable.MaxVoices
+			} else if kind == "granular" {
+				voices += granular.MaxVoices
 			} else if _, ok := modal.ParseTrackKind(kind); ok {
 				voices += modal.MaxVoices
 			} else if kind == "drums" {
@@ -1355,9 +1375,12 @@ func validatePatternSound(p *Project, track Track, pattern Pattern, polyphonic, 
 	if isModeledPiano(p, track.Kind) && len(pattern.Expression) > 0 {
 		return fmt.Errorf("CICADA-UNSUPPORTED: modeled piano track %s cannot play note expression in pattern %s", track.ID, pattern.ID)
 	}
+	if (track.Kind == "wavetable" || track.Kind == "granular") && len(pattern.Expression) > 0 {
+		return fmt.Errorf("CICADA-UNSUPPORTED: %s track %s cannot play note expression in pattern %s", track.Kind, track.ID, pattern.ID)
+	}
 	for _, step := range pattern.Data {
 		if step != nil && len(step.Notes) > 0 {
-			if !isModeledPiano(p, track.Kind) && !isModeledKeys(p, track.Kind) && !polyphonic && !sampler || pattern.Kind != "notes" {
+			if !isModeledPiano(p, track.Kind) && !isModeledKeys(p, track.Kind) && track.Kind != "wavetable" && track.Kind != "granular" && !polyphonic && !sampler || pattern.Kind != "notes" {
 				return fmt.Errorf("chords require a voice poly instrument and a notes pattern")
 			}
 		}

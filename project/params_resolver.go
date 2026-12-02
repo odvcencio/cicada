@@ -365,6 +365,10 @@ func parameterVoiceKind(p *Project, kind string) string {
 		return "acid"
 	case "drums":
 		return "drums"
+	case "wavetable":
+		return "wavetable"
+	case "granular":
+		return "granular"
 	}
 	for _, kit := range p.Kits {
 		if kit.ID == kind {

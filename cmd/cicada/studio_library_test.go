@@ -108,6 +108,28 @@ func TestStudioLibraryPreviewsUseKernelAndDoNotWrite(t *testing.T) {
 					return
 				}
 			}
+			if item.Path == "std/presets" && (strings.HasPrefix(item.Name, "wt-") || strings.HasPrefix(item.Name, "gran-")) {
+				r := studioCall(t, h, "/api/library/preview", studioEdit{Revision: studioRevision([]byte(studioLibraryScore)), Path: item.Path, Item: item.Name, Mode: "browser", Rate: 48000})
+				wantErr := "portable images do not support wavetable voices"
+				if strings.HasPrefix(item.Name, "gran-") {
+					wantErr = "portable images do not support granular voices"
+				}
+				if r.Code != 422 || !strings.Contains(r.Body.String(), wantErr) {
+					t.Fatalf("%s browser preview: %d %s", item.Name, r.Code, r.Body.String())
+				}
+				p, _, err := studioLibraryPreviewProject(filename, item)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg, err := project.CompileEngine(p, 48000, 128)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := engine.New(cfg); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
 			r := studioCall(t, h, "/api/library/preview", studioEdit{Revision: studioRevision([]byte(studioLibraryScore)), Path: item.Path, Item: item.Name, Mode: "browser", Rate: 48000})
 			if r.Code != 200 {
 				t.Fatalf("preview: %d %s", r.Code, r.Body.String())

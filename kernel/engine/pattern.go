@@ -187,7 +187,7 @@ func changePattern(updated *seq.Pattern, c cmd.Command, kind VoiceKind, poly boo
 		updated.Steps[c.Index] = c.Arg0
 		updated.Chords[c.Index] = seq.ChordStep{}
 	case cmd.OpSetChordStep:
-		if !poly && kind != VoicePiano && (!keysEnabled || kind != VoiceKeys) {
+		if !poly && kind != VoicePiano && (!keysEnabled || kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(kind)) {
 			return FaultChordUnsupported
 		}
 		notes, count, err := cmd.DecodeChordPayload(c)
@@ -432,6 +432,8 @@ func (e *Engine) selectPatternNow(track, slot int, restart bool) {
 			e.releasePianoPattern(track)
 		} else if keysEnabled && v.kind == VoiceKeys {
 			e.releaseKeysPattern(track)
+		} else if proVoicesEnabled && isProVoiceKind(v.kind) {
+			e.releaseProVoicePattern(track)
 		} else if sampleExpressionEnabled && v.sampler != nil {
 			v.sampler.ReleaseCohort(sampleCohort(graph.Cohort{NoteID: p.playingNote, Generation: uint64(p.playingGen)}))
 		} else {
@@ -817,6 +819,8 @@ func (e *Engine) processPatternEvents(kind seq.EventKind) {
 							e.releasePianoPattern(track)
 						} else if keysEnabled && e.voices[track].kind == VoiceKeys {
 							e.releaseKeysPattern(track)
+						} else if proVoicesEnabled && isProVoiceKind(e.voices[track].kind) {
+							e.releaseProVoicePattern(track)
 						} else if sampleExpressionEnabled && e.voices[track].sampler != nil {
 							e.voices[track].sampler.ReleaseCohort(sampleCohort(graph.Cohort{NoteID: item.event.NoteID, Generation: uint64(item.generation)}))
 						} else {
@@ -939,6 +943,10 @@ func (e *Engine) processPatternEvents(kind seq.EventKind) {
 							return
 						}
 					}
+				}
+			case VoiceWavetable, VoiceGranular:
+				if proVoicesEnabled && !e.noteOnProVoicePattern(track, p, event) {
+					return
 				}
 			case VoiceDrums:
 				if event.Note >= uint8(drum.LaneCount) {

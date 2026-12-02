@@ -176,7 +176,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 	for _, inst := range s.Instruments {
 		checkID(inst.Name, inst.Position)
 		_, isModal := modal.ParseTrackKind(inst.Name)
-		if isModal || inst.Name == "acid" || inst.Name == "drums" || inst.Name == "guitar" || s.Version == 2 && inst.Name == "audio" {
+		if isModal || inst.Name == "acid" || inst.Name == "drums" || inst.Name == "guitar" || inst.Name == "wavetable" || inst.Name == "granular" || s.Version == 2 && inst.Name == "audio" {
 			add("CICADA-DUPLICATE", "instrument name is reserved: "+inst.Name, "error", inst.Position)
 		}
 		if _, exists := instruments[inst.Name]; exists {
@@ -231,7 +231,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 		checkID(kit.Name, kit.Position)
 		_, instrumentNameTaken := instruments[kit.Name]
 		_, isModal := modal.ParseTrackKind(kit.Name)
-		if isModal || kit.Name == "acid" || kit.Name == "drums" || kit.Name == "guitar" || s.Version == 2 && kit.Name == "audio" || instrumentNameTaken {
+		if isModal || kit.Name == "acid" || kit.Name == "drums" || kit.Name == "guitar" || kit.Name == "wavetable" || kit.Name == "granular" || s.Version == 2 && kit.Name == "audio" || instrumentNameTaken {
 			add("CICADA-DUPLICATE", "kit name is reserved or already declared: "+kit.Name, "error", kit.Position)
 		}
 		if _, exists := kits[kit.Name]; exists {
@@ -289,7 +289,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 		trackByName[t.Name] = t
 		namespace[t.Name] = "track"
 		_, isModal := modal.ParseTrackKind(t.Kind)
-		if t.Kind != "acid" && !isModal && t.Kind != "drums" && t.Kind != "piano" && keyboard.ID(t.Kind) == 0 && t.Kind != "guitar" && !(s.Version == 2 && t.Kind == "audio") && !scoreHasSampler(s, t.Kind) {
+		if t.Kind != "acid" && !isModal && t.Kind != "drums" && t.Kind != "piano" && keyboard.ID(t.Kind) == 0 && t.Kind != "guitar" && t.Kind != "wavetable" && t.Kind != "granular" && !(s.Version == 2 && t.Kind == "audio") && !scoreHasSampler(s, t.Kind) {
 			if _, instrumentOK := instruments[t.Kind]; !instrumentOK {
 				if _, kitOK := kits[t.Kind]; !kitOK {
 					add("CICADA-REFERENCE", "unknown instrument "+t.Kind, "error", t.Position)
@@ -911,19 +911,21 @@ func VoiceDeclared(s *Score, kind string) bool {
 // built in, rather than a declared instrument, kit, sampler or preset.
 func BuiltinVoice(version int, kind string) bool {
 	_, isModal := modal.ParseTrackKind(kind)
-	return kind == "acid" || isModal || kind == "drums" || kind == "piano" || keyboard.ID(kind) != 0 || kind == "guitar" || version == 2 && kind == "audio"
+	return kind == "acid" || isModal || kind == "drums" || kind == "piano" || keyboard.ID(kind) != 0 || kind == "guitar" || kind == "wavetable" || kind == "granular" || version == 2 && kind == "audio"
 }
 
 func validTrackParam(kind, name string, instruments map[string]Instrument, kits map[string]Kit) bool {
 	if mixerParams[name] {
 		return true
 	}
-	if kind == "guitar" {
+	if kind == "guitar" || kind == "wavetable" || kind == "granular" {
+		prefix := kind + "."
 		for _, descriptor := range paramdefs.Registry {
-			if descriptor.ID == "guitar."+name {
+			if descriptor.ID == prefix+name {
 				return true
 			}
 		}
+		return false
 	}
 	if _, ok := modal.ParseTrackKind(kind); ok {
 		return name == "octave" || name == "sustain"

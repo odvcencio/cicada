@@ -484,10 +484,11 @@ var supersededStdPins = map[string]map[string]string{
 		"896e38206fd1d005708666e1ad0866b7182dddea5765ad91d7249ab1461a0ecd": "c45d7116f4d7a3c12aa8e1ec00060d2d47de173b77e1252203d04fbb323c44ed",
 		"c39574cde5154fef3b2641aa062d6e8bf4dd02679688fc75fe88fdce9709fc93": "c45d7116f4d7a3c12aa8e1ec00060d2d47de173b77e1252203d04fbb323c44ed",
 	},
-	// Before std/presets added studio bass, keys, pad, lead, and drum kit presets.
+	// Before std/presets added studio bass, keys, pad, lead, drum kit, wavetable, and granular presets.
 	"std/presets": {
-		"ab12d7a5ac56f9164e4df9548a79b48bd0561c849d73bf26c2568ffdbd98dce6": "dbcaf8ac2712afda535f982e7047c77ef07b80b01a67c3a4c749c4d6ff9a2d81",
-		"517b30d5760ec0318144abc2e24777f8a83e729b384e7f16b1c6d2daae2ef18c": "dbcaf8ac2712afda535f982e7047c77ef07b80b01a67c3a4c749c4d6ff9a2d81",
+		"ab12d7a5ac56f9164e4df9548a79b48bd0561c849d73bf26c2568ffdbd98dce6": "ef487ceab915624a5559c5d2c54454515be53c5dc790d0980e4d4a4221f45cba",
+		"517b30d5760ec0318144abc2e24777f8a83e729b384e7f16b1c6d2daae2ef18c": "ef487ceab915624a5559c5d2c54454515be53c5dc790d0980e4d4a4221f45cba",
+		"dbcaf8ac2712afda535f982e7047c77ef07b80b01a67c3a4c749c4d6ff9a2d81": "ef487ceab915624a5559c5d2c54454515be53c5dc790d0980e4d4a4221f45cba",
 	},
 }
 

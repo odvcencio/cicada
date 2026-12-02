@@ -65,4 +65,18 @@ func TestPortableImageRejectsMultiBandEQAndInlineTimeFX(t *testing.T) {
 			t.Fatalf("expected inline stage kind %d to fail Encode", stage.Kind)
 		}
 	}
+
+	for _, kind := range []engine.VoiceKind{engine.VoiceWavetable, engine.VoiceGranular} {
+		cfg := engine.Config{
+			SampleRate: 48000,
+			MaxBlock:   128,
+			Tracks:     1,
+			MaxVoices:  8,
+			BPMMilli:   120_000,
+			Track:      [engine.MaxTracks]engine.TrackConfig{{Kind: kind, GainDB: -6}},
+		}
+		if _, err := Encode(cfg); err == nil {
+			t.Fatalf("expected voice kind %d to fail portable Encode", kind)
+		}
+	}
 }

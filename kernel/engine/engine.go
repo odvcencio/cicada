@@ -50,6 +50,8 @@ const (
 	VoicePrepared  VoiceKind = 10
 	VoiceGraphPoly VoiceKind = 11
 	VoiceKeys      VoiceKind = 12
+	VoiceWavetable VoiceKind = 13
+	VoiceGranular  VoiceKind = 14
 )
 
 type KitLaneKind uint8
@@ -114,6 +116,7 @@ type TrackConfig struct {
 	SendBPre     bool
 	BusSFX       bool
 	GroupBus     uint8 `json:",omitempty"`
+	trackProVoices
 }
 
 // SFXSidechain selects the post-fader SFX bus as the music compressor detector.
@@ -257,6 +260,7 @@ type voiceSlot struct {
 	groupBus                       uint8
 	acidTarget                     acid.Params
 	drumTargets                    [drum.LaneCount]drum.Params
+	voiceSlotProVoices
 }
 
 type meterAccum struct {
@@ -421,7 +425,7 @@ func (e *Engine) TrackPackNoteValidator(track int) func(note, velocity uint8) bo
 
 // TrackPolyphonic reports an immutable voice-mode capability to native hosts.
 func (e *Engine) TrackPolyphonic(track int) bool {
-	return track >= 0 && track < e.tracks && (e.voices[track].poly != nil || e.voices[track].legacyPoly != nil || e.voices[track].packNotes != nil || sampleExpressionEnabled && e.voices[track].sampler != nil)
+	return track >= 0 && track < e.tracks && (e.voices[track].poly != nil || e.voices[track].legacyPoly != nil || e.voices[track].packNotes != nil || sampleExpressionEnabled && e.voices[track].sampler != nil || proVoicesEnabled && isProVoiceKind(e.voices[track].kind))
 }
 
 // MacroValue reports the current and target values for a macro ID. Invalid IDs return zero values.
@@ -892,6 +896,13 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 				return 0, engineError("prepared audio factory returned no voice")
 			}
 			v.packNotes, _ = v.prepared.(preparedNoteVoice)
+		case VoiceWavetable, VoiceGranular:
+			if !proVoicesEnabled {
+				return 0, engineError("unknown voice kind")
+			}
+			var proVoices int
+			proVoices, err = e.initProVoice(i, spec)
+			voices += proVoices
 		default:
 			return 0, engineError("unknown voice kind")
 		}
@@ -970,7 +981,7 @@ func (e *Engine) loadPatterns(cfg *Config) error {
 			}
 			for step := uint8(0); step < pattern.Len; step++ {
 				kind := e.voices[track].kind
-				if pattern.Chords[step].Count > 0 && e.voices[track].poly == nil && kind != VoicePiano && (!sampleChordsEnabled || kind != VoiceSample && kind != VoicePrepared) && (!keysEnabled || kind != VoiceKeys) {
+				if pattern.Chords[step].Count > 0 && e.voices[track].poly == nil && kind != VoicePiano && (!sampleChordsEnabled || kind != VoiceSample && kind != VoicePrepared) && (!keysEnabled || kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(kind)) {
 					return engineError("chord pattern requires a polyphonic graph track")
 				}
 			}
@@ -1744,6 +1755,9 @@ func (e *Engine) apply(c cmd.Command) {
 		if keysEnabled && v.kind == VoiceKeys && e.patterns[track].playingNote != 0 {
 			e.releaseKeysPattern(track)
 		}
+		if proVoicesEnabled && isProVoiceKind(v.kind) && e.patterns[track].playingNote != 0 {
+			e.releaseProVoicePattern(track)
+		}
 		e.tapRelease(track, e.transport.Tick())
 		e.patterns[track].playingNote = 0
 		e.patterns[track].heldValid = false
@@ -1774,6 +1788,11 @@ func (e *Engine) apply(c cmd.Command) {
 				e.fault(FaultNoteRange)
 				return
 			}
+		case VoiceWavetable, VoiceGranular:
+			if !proVoicesEnabled || e.noteOnProVoice(v, note, velocity, slide) != nil {
+				e.fault(FaultVoiceUnsupported)
+				return
+			}
 		case VoiceGraphPoly:
 			v.legacyPoly.NoteOn(note, velocity, slide)
 		case VoicePrepared:
@@ -1791,7 +1810,7 @@ func (e *Engine) apply(c cmd.Command) {
 			e.fault(FaultVoiceUnsupported)
 			return
 		}
-		if performed := e.patterns[track].performed; performed != nil && (v.kind == VoicePiano || v.kind == VoiceGraphPoly || keysEnabled && v.kind == VoiceKeys) {
+		if performed := e.patterns[track].performed; performed != nil && (v.kind == VoicePiano || v.kind == VoiceGraphPoly || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind)) {
 			performed.live[note/64] |= uint64(1) << (note % 64)
 		}
 		v.expressionGroup = expression.Group{}
@@ -1813,7 +1832,7 @@ func (e *Engine) apply(c cmd.Command) {
 		}
 	case cmd.OpNoteExpression:
 		v := &e.voices[c.Track]
-		if v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys || !sampleExpressionEnabled && v.kind == VoiceSample || v.packNotes != nil {
+		if v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind) || !sampleExpressionEnabled && v.kind == VoiceSample || v.packNotes != nil {
 			e.fault(FaultVoiceUnsupported)
 			return
 		}
@@ -1851,7 +1870,7 @@ func (e *Engine) apply(c cmd.Command) {
 			e.fault(FaultNoteRange)
 			return
 		}
-		if v.kind != VoiceDrums && v.kind != VoicePiano && (!keysEnabled || v.kind != VoiceKeys) && c.Index != 0 && c.Index != 0xffff && (!v.noteActive || c.Index != v.noteIdentity) && !(v.kind == VoiceGraph && v.noteIdentity == 0 && c.Index >= MonoNoteOffPitchFlag && c.Index < MonoNoteOffPitchFlag+128) && v.kind != VoiceGraphPoly {
+		if v.kind != VoiceDrums && v.kind != VoicePiano && (!keysEnabled || v.kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(v.kind)) && c.Index != 0 && c.Index != 0xffff && (!v.noteActive || c.Index != v.noteIdentity) && !(v.kind == VoiceGraph && v.noteIdentity == 0 && c.Index >= MonoNoteOffPitchFlag && c.Index < MonoNoteOffPitchFlag+128) && v.kind != VoiceGraphPoly {
 			return
 		}
 		if e.voices[c.Track].kind == VoiceDrums && c.Index >= uint16(drum.LaneCount) {
@@ -1866,7 +1885,7 @@ func (e *Engine) apply(c cmd.Command) {
 			e.tapRelease(int(c.Track), e.transport.Tick())
 		}
 		e.noteOff(int(c.Track), index)
-		if e.voices[c.Track].kind != VoicePiano && (!keysEnabled || e.voices[c.Track].kind != VoiceKeys) || c.Index == 0xffff {
+		if e.voices[c.Track].kind != VoicePiano && (!keysEnabled || e.voices[c.Track].kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(e.voices[c.Track].kind)) || c.Index == 0xffff {
 			e.patterns[c.Track].playingNote = 0
 			e.patterns[c.Track].heldValid = false
 		}
@@ -2075,6 +2094,12 @@ func (e *Engine) setParamMode(c cmd.Command, immediate bool) {
 				e.fault(FaultParam)
 			}
 		default:
+			if proVoicesEnabled && isProVoiceParam(kernel.ParamID(c.Index)) {
+				if !e.setProVoiceParam(v, kernel.ParamID(c.Index), value, immediate, e.paramAlpha[c.Index]) {
+					e.fault(FaultParam)
+				}
+				return
+			}
 			lane, control, drumParameter := drumParamControl(kernel.ParamID(c.Index))
 			if !drumParameter || v.kind != VoiceDrums || v.drums == nil {
 				e.fault(FaultParam)
@@ -2384,7 +2409,7 @@ func (e *Engine) noteOff(track int, lane uint16) {
 		if lane == 0xffff {
 			e.releasePerformed(track, e.transport.Tick())
 			performed.live = [2]uint64{}
-		} else if lane < 128 && (v.kind == VoicePiano || v.kind == VoiceGraphPoly || keysEnabled && v.kind == VoiceKeys) {
+		} else if lane < 128 && (v.kind == VoicePiano || v.kind == VoiceGraphPoly || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind)) {
 			performed.live[lane/64] &^= uint64(1) << (lane % 64)
 			if performed.gates[lane].id != 0 {
 				return // a live key release cannot end an independently held performance gate
@@ -2424,6 +2449,10 @@ func (e *Engine) noteOff(track int, lane uint16) {
 			} else {
 				v.keys.NoteOff(uint8(lane))
 			}
+		}
+	case VoiceWavetable, VoiceGranular:
+		if proVoicesEnabled {
+			e.noteOffProVoice(v, lane)
 		}
 	case VoiceGraphPoly:
 		if lane < 128 {
@@ -2490,6 +2519,10 @@ func (e *Engine) resetVoice(track int) {
 		if keysEnabled {
 			v.keys.Reset()
 			_ = v.keys.SetSustain(v.pianoSustain)
+		}
+	case VoiceWavetable, VoiceGranular:
+		if proVoicesEnabled {
+			e.resetProVoice(v)
 		}
 	case VoiceDrums:
 		v.drums.Reset()

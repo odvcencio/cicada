@@ -239,6 +239,12 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	version := uint16(masterSoloImageVersion)
 	for track := 0; track < cfg.Tracks; track++ {
 		spec := cfg.Track[track]
+		if spec.Kind == engine.VoiceWavetable {
+			return nil, imageError("portable images do not support wavetable voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceGranular {
+			return nil, imageError("portable images do not support granular voices; play and render the score natively")
+		}
 		if spec.GroupBus > 0 {
 			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
 		}
@@ -406,6 +412,12 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	}
 	for track := 0; track < cfg.Tracks; track++ {
 		spec := cfg.Track[track]
+		if spec.Kind == engine.VoiceWavetable {
+			return nil, imageError("portable images do not support wavetable voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceGranular {
+			return nil, imageError("portable images do not support granular voices; play and render the score natively")
+		}
 		if spec.GroupBus > 0 {
 			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
 		}
@@ -544,6 +556,12 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	w.u16(busFlags)
 	for track := 0; track < cfg.Tracks; track++ {
 		spec := cfg.Track[track]
+		if spec.Kind == engine.VoiceWavetable {
+			return nil, imageError("portable images do not support wavetable voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceGranular {
+			return nil, imageError("portable images do not support granular voices; play and render the score natively")
+		}
 		if spec.GroupBus > 0 {
 			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
 		}

@@ -354,7 +354,7 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 		// Instrument and kit names reserve the model_ profiles too. A sampler
 		// that took one would be built as a sampler, not as a modal track.
 		_, isModal := modal.ParseTrackKind(sampler.Name)
-		if isModal || sampler.Name == "acid" || sampler.Name == "drums" || sampler.Name == "guitar" || sampler.Name == "audio" {
+		if isModal || sampler.Name == "acid" || sampler.Name == "drums" || sampler.Name == "guitar" || sampler.Name == "wavetable" || sampler.Name == "granular" || sampler.Name == "audio" {
 			add("CICADA-DUPLICATE", "unreserved sampler name", sampler.Name, sampler.Position)
 		}
 		samplers = append(samplers, sampler)

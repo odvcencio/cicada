@@ -196,7 +196,7 @@ func CompilePattern(score *notation.Score, source notation.Pattern, track notati
 				octave = n
 			}
 		}
-		poly := track.Kind == "piano" || notationKeysBuiltin(score, track.Kind) || track.Kind == "unused_notes" && track.Name == ""
+		poly := track.Kind == "piano" || track.Kind == "wavetable" || track.Kind == "granular" || notationKeysBuiltin(score, track.Kind) || track.Kind == "unused_notes" && track.Name == ""
 		for _, sampler := range score.Samplers {
 			if sampler.Name == track.Kind {
 				// Sampler voices own several slots, so a chord step starts one

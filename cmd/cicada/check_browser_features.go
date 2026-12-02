@@ -20,6 +20,8 @@ const (
 	featureReverbReturns = "reverb returns"
 	featureMultiband     = "multiband"
 	featurePhaser        = "phaser"
+	featureWavetable     = "wavetable"
+	featureGranular      = "granular"
 )
 
 // portableFeatureRefusals lists every use of a feature that portable (browser
@@ -95,6 +97,14 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 	for _, track := range p.Tracks {
 		trackKinds[track.ID] = track.Kind
 		played[track.Kind] = true
+		if track.Kind == "wavetable" {
+			kinds[featureWavetable] = true
+			messages = append(messages, fmt.Sprintf("track %s uses wavetable synthesis, which portable images do not have", track.ID))
+		}
+		if track.Kind == "granular" {
+			kinds[featureGranular] = true
+			messages = append(messages, fmt.Sprintf("track %s uses granular synthesis, which portable images do not have", track.ID))
+		}
 	}
 	for _, pattern := range p.Patterns {
 		tracks, ok := used[pattern.ID]
@@ -161,6 +171,10 @@ func imageFeatureKind(message string) string {
 			return featurePhaser
 		}
 		return featureMultiband
+	case strings.Contains(message, "portable images do not support wavetable voices"):
+		return featureWavetable
+	case strings.Contains(message, "portable images do not support granular voices"):
+		return featureGranular
 	}
 	return ""
 }

@@ -21,6 +21,7 @@ func RouteSupported(id kernel.ParamID) bool {
 	if chorusEnabled && id >= kernel.ParamChorusRate && id <= kernel.ParamChorusMix ||
 		serialChainLiveEnabled && id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackDriveMix ||
 		keysEnabled && isKeysControl(id) && !kernel.IsInteger(id) && kernel.Params[id].Curve != "toggle" ||
+		proVoicesEnabled && isProVoiceParam(id) ||
 		isLiveParam(id) {
 		return true
 	}
@@ -235,6 +236,11 @@ func (e *Engine) loadModulation(cfg *Config) error {
 		if keysEnabled && isKeysControl(spec.ID) && !KeysControlFits(&cfg.Track[r.Track], spec.ID) {
 			return engineError("keyboard route needs a keyboard track of its family")
 		}
+		if proVoicesEnabled && isProVoiceParam(spec.ID) {
+			if err := e.proVoiceRouteValid(r.Track, spec.ID); err != nil {
+				return err
+			}
+		}
 		found := -1
 		for ti, t := range m.targets {
 			if t.track == r.Track && t.id == spec.ID {
@@ -337,6 +343,9 @@ func (e *Engine) routeBase(track uint8, id kernel.ParamID) (float32, bool) {
 	}
 	if isLiveParam(id) {
 		return v.live[id-liveParamFirst].target, false
+	}
+	if proVoicesEnabled && isProVoiceParam(id) {
+		return e.proVoiceRouteBase(v, id)
 	}
 	return float32(v.acidTarget.Accent), false
 }

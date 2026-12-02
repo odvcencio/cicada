@@ -678,6 +678,10 @@ func makeTrackNames(score Score) *trackNameSnapshot {
 				family = "guitar"
 			case engine.VoiceModal:
 				family = "modal"
+			case engine.VoiceWavetable:
+				family = "wavetable"
+			case engine.VoiceGranular:
+				family = "granular"
 			}
 			for _, spec := range kernel.Params {
 				if descriptor, ok := paramdefs.Lookup(spec.Name); ok && spec.Live && spec.Scope == "track" {
@@ -986,7 +990,7 @@ func (p *Player) NoteOwnerArticulated(track string, note, velocity int, on bool,
 			}
 		} else if kind == "sampler" && on && velocity != 0 && snapshot.sampleNotes[index][note/64]&(uint64(1)<<(note%64)) == 0 {
 			return fmt.Errorf("sampler note %d is outside its supported playback range", note)
-		} else if kind != "acid" && kind != "graph" && kind != "poly" && kind != "sampler" {
+		} else if kind != "acid" && kind != "graph" && kind != "poly" && kind != "sampler" && kind != "wavetable" && kind != "granular" {
 			return fmt.Errorf("track %q does not accept live notes", track)
 		}
 		input := noteInput{ID: id, Track: track, Note: uint8(note), Velocity: uint8(velocity), On: on, NoteID: noteID, Articulation: articulation}
@@ -2124,7 +2128,7 @@ func (p *Player) queueLiveNotes() {
 			if kind == "drums" {
 				lane, _ = GMDrumLane(int(held.Note))
 				command.Index = lane
-			} else if kind == "piano" || kind == "keys" || kind == "poly" {
+			} else if kind == "piano" || kind == "keys" || kind == "poly" || kind == "wavetable" || kind == "granular" {
 				lane, command.Index = uint16(held.Note), uint16(held.Note)
 			}
 			final[track][lane], touched[track][lane] = command, true
@@ -2240,7 +2244,7 @@ func (p *Player) queueLiveNotes() {
 			}
 		}
 		command := cmd.Command{Track: track, Index: input.KernelID}
-		if kind == "acid" || kind == "piano" || kind == "keys" || kind == "graph" || kind == "poly" || kind == "sampler" || kind == packTrackKind {
+		if kind == "acid" || kind == "piano" || kind == "keys" || kind == "graph" || kind == "poly" || kind == "sampler" || kind == "wavetable" || kind == "granular" || kind == packTrackKind {
 			if (kind == "piano" || kind == "keys") && (input.Note < 21 || input.Note > 108) {
 				p.emit(Event{Track: input.Track, Name: fmt.Sprintf("%s note must be in MIDI range 21–108", kind), Kind: "note-error"})
 				continue
@@ -2250,7 +2254,7 @@ func (p *Player) queueLiveNotes() {
 				command.Arg0 = uint32(input.Note) | uint32(input.Velocity)<<8 | uint32(input.Articulation)<<cmd.NoteArticulationShift
 			} else {
 				command.Op, command.Index = cmd.OpNoteOff, 0xffff
-				if kind == "piano" || kind == "keys" || kind == "poly" {
+				if kind == "piano" || kind == "keys" || kind == "poly" || kind == "wavetable" || kind == "granular" {
 					command.Index = uint16(input.Note)
 				} else if input.KernelID != 0 {
 					command.Index = input.KernelID
@@ -2282,7 +2286,7 @@ func (p *Player) queueLiveNotes() {
 			command.Index, command.Arg1 = input.KernelID, cmd.LiveIdentity
 		}
 		lane := uint16(0)
-		if kind == "drums" || kind == "piano" || kind == "keys" || kind == "poly" {
+		if kind == "drums" || kind == "piano" || kind == "keys" || kind == "poly" || kind == "wavetable" || kind == "granular" {
 			lane = command.Index
 			if input.On && kind != "drums" {
 				lane = uint16(input.Note)
