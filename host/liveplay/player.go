@@ -356,6 +356,7 @@ type Player struct {
 	appliedMacroValues      *macroValues
 	appliedMacroEngine      *engine.Engine
 	appliedMacroVersions    [16]uint64
+	clap                    clapRenderState
 }
 
 // New consumes the initial engine, closing it if player admission fails.
@@ -973,6 +974,10 @@ func (p *Player) NoteOwnerArticulated(track string, note, velocity int, on bool,
 			continue
 		}
 		kind := snapshot.kinds[index]
+		if p.hasCLAPInstrumentTrack(track) {
+			input := noteInput{ID: id, Track: track, Note: uint8(note), Velocity: uint8(velocity), On: on, NoteID: noteID, Articulation: articulation}
+			return p.queueOwnedNote(input, pressEpoch)
+		}
 		if articulation > expression.Staccato || articulation != expression.Sustain && kind != packTrackKind {
 			return fmt.Errorf("legato and staccato need a sample-pack track")
 		}
@@ -1999,8 +2004,15 @@ func (p *Player) renderBlock(requestedFrames int) {
 	p.queueSlotLaunches(frames)
 	p.notePendingScenes(tick)
 	p.applyOverrides(p.current.Engine, p.current, false)
+	clapEntries := p.activeCLAPEntries()
+	p.prepareCLAPEngine(clapEntries)
 	renderStart := time.Now()
-	p.current.Engine.Render(p.left[:frames], p.right[:frames])
+	if len(clapEntries) > 0 {
+		p.current.Engine.RenderWithTaps(p.left[:frames], p.right[:frames], p.clap.taps[:frames])
+		p.renderCLAPSlots(frames, clapEntries)
+	} else {
+		p.current.Engine.Render(p.left[:frames], p.right[:frames])
+	}
 	if names := p.trackNames.Load(); names != nil {
 		for i := range names.macros {
 			if i < len(names.macroTargets) {
@@ -2155,6 +2167,16 @@ func (p *Player) queueLiveNotes() {
 		if input.Group != "" {
 			p.queueLiveGroup(track, input)
 			continue
+		}
+		if !input.Expression && p.hasCLAPInstrumentTrack(input.Track) {
+			if p.queueCLAPNote(input.Track, input.Note, input.Velocity, input.On, input.NoteID) {
+				eventKind := "note-on"
+				if !input.On {
+					eventKind = "note-off"
+				}
+				p.emit(Event{Bar: p.Position().Bar, Name: liveNoteNames[input.Note], Track: input.Track, Kind: eventKind})
+				continue
+			}
 		}
 		if input.Expression {
 			if kind == "keys" {

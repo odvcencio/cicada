@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -176,4 +178,177 @@ func TestPluginCLIUsageAndErrors(t *testing.T) {
 	if code := pluginCommand([]string{"freeze", "a.cicada", "--track", "t", "--plugin", "p.clap", "--param", "bad", "--json"}, &stdout, &stderr); code != 2 || !strings.Contains(stdout.String(), `"code": "invalid_param"`) {
 		t.Fatalf("expected invalid_param JSON, got code=%d out=%s", code, stdout.String())
 	}
+}
+
+func TestStudioPluginsEndpointsLivePreviewAndUndoSafety(t *testing.T) {
+	_, instrumentCLAP, effectCLAP := compilePluginCLIFixtures(t)
+
+	pluginDir := t.TempDir()
+	for _, src := range []string{instrumentCLAP, effectCLAP} {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pluginDir, filepath.Base(src)), data, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CICADA_CLAP_DIR", pluginDir)
+
+	projDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(projDir, "cicada.mod"), []byte("project studioplug\ncicada 2\nentry \"main.cicada\"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	origScore := "cicada 2\ntempo 120\ntrack bass fm_bass {}\npattern riff { c2 . g2 . }\nscene main { bass = riff }\nsong { main }\n"
+	scorePath := filepath.Join(projDir, "main.cicada")
+	if err := os.WriteFile(scorePath, []byte(origScore), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := newStudio(scorePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		closeStudioPlugins(s)
+		_ = s.shutdown()
+	}()
+	handler := s.routes()
+
+	reqJSON := func(method, target, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "http://127.0.0.1"+target, strings.NewReader(body))
+		req.Host = "127.0.0.1:8080"
+		if method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. GET /api/plugins lists discovered plugins.
+	rec := reqJSON(http.MethodGet, "/api/plugins?dir="+pluginDir, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/plugins: %d %s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Plugins         []map[string]any `json:"plugins"`
+		WorkerAvailable bool             `json:"worker_available"`
+		Revision        string           `json:"revision"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if !listResp.WorkerAvailable || len(listResp.Plugins) != 2 || listResp.Revision == "" {
+		t.Fatalf("unexpected /api/plugins response: %+v", listResp)
+	}
+
+	// 2. POST /api/plugins/inspect
+	effectFile := filepath.Join(pluginDir, "effect.clap")
+	instFile := filepath.Join(pluginDir, "instrument.clap")
+	rec = reqJSON(http.MethodPost, "/api/plugins/inspect", `{"plugin":`+mustJSONString(t, effectFile)+`}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Gain"`) {
+		t.Fatalf("POST /api/plugins/inspect: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Live preview enable -> set_param -> bypass -> disable
+	rec = reqJSON(http.MethodPost, "/api/plugins/preview", `{"action":"enable","track":"bass","plugin":`+mustJSONString(t, effectFile)+`,"mode":"effect"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"active":true`) {
+		t.Fatalf("preview enable: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = reqJSON(http.MethodPost, "/api/plugins/preview", `{"action":"set_param","track":"bass","param_id":0,"value":2.0}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"value":2`) {
+		t.Fatalf("preview set_param: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = reqJSON(http.MethodPost, "/api/plugins/preview", `{"action":"bypass","track":"bass","bypass":true}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"bypass":true`) {
+		t.Fatalf("preview bypass: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 4. Freeze preview (write=false) must not alter score.
+	rec = reqJSON(http.MethodPost, "/api/plugins/freeze", `{"revision":`+mustJSONString(t, listResp.Revision)+`,"track":"bass","plugin":`+mustJSONString(t, effectFile)+`,"mode":"effect","tail_ms":100,"write":false}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"score_written":false`) {
+		t.Fatalf("freeze preview: %d %s", rec.Code, rec.Body.String())
+	}
+	disk, _ := os.ReadFile(scorePath)
+	if string(disk) != origScore {
+		t.Fatal("freeze preview altered score on disk")
+	}
+
+	// 5. Freeze commit (write=true) updates score and records 1 Undo entry.
+	rec = reqJSON(http.MethodPost, "/api/plugins/freeze", `{"revision":`+mustJSONString(t, listResp.Revision)+`,"track":"bass","plugin":`+mustJSONString(t, effectFile)+`,"mode":"effect","tail_ms":100,"write":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("freeze write: %d %s", rec.Code, rec.Body.String())
+	}
+	var freezeResp struct {
+		Revision     string `json:"revision"`
+		ScoreWritten bool   `json:"score_written"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &freezeResp); err != nil {
+		t.Fatal(err)
+	}
+	if !freezeResp.ScoreWritten || freezeResp.Revision == "" || freezeResp.Revision == listResp.Revision {
+		t.Fatalf("unexpected freeze write resp: %+v", freezeResp)
+	}
+	frozenDisk, _ := os.ReadFile(scorePath)
+	if !strings.Contains(string(frozenDisk), "cicada-clap-freeze") {
+		t.Fatalf("expected freeze provenance in score:\n%s", string(frozenDisk))
+	}
+
+	// 1-Undo restores original score cleanly.
+	rec = reqJSON(http.MethodPost, "/api/undo", `{"revision":`+mustJSONString(t, freezeResp.Revision)+`}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("undo after freeze: %d %s", rec.Code, rec.Body.String())
+	}
+	undoneDisk, _ := os.ReadFile(scorePath)
+	if string(undoneDisk) != origScore {
+		t.Fatalf("1-Undo did not restore original score:\nwant:\n%s\ngot:\n%s", origScore, string(undoneDisk))
+	}
+
+	// Redo restores frozen score, then /api/plugins/unfreeze restores original score.
+	var undoResp struct {
+		Revision string `json:"revision"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &undoResp)
+	rec = reqJSON(http.MethodPost, "/api/redo", `{"revision":`+mustJSONString(t, undoResp.Revision)+`}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("redo freeze: %d %s", rec.Code, rec.Body.String())
+	}
+	var redoResp struct {
+		Revision string `json:"revision"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &redoResp)
+
+	rec = reqJSON(http.MethodPost, "/api/plugins/unfreeze", `{"revision":`+mustJSONString(t, redoResp.Revision)+`,"track":"bass","write":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unfreeze write: %d %s", rec.Code, rec.Body.String())
+	}
+	unfrozenDisk, _ := os.ReadFile(scorePath)
+	if string(unfrozenDisk) != origScore {
+		t.Fatalf("unfreeze did not restore score:\n%s", string(unfrozenDisk))
+	}
+
+	// 6. Instrument preview note check + lowercase error code checks.
+	rec = reqJSON(http.MethodPost, "/api/plugins/preview", `{"action":"enable","track":"bass","plugin":`+mustJSONString(t, instFile)+`,"mode":"instrument"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("instrument enable: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = reqJSON(http.MethodPost, "/api/plugins/preview", `{"action":"note","track":"bass","note":60,"velocity":100,"on":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("instrument note: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = reqJSON(http.MethodPost, "/api/plugins/freeze", `{"revision":"stale-rev","track":"bass","plugin":`+mustJSONString(t, instFile)+`,"write":true}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"revision_conflict"`) {
+		t.Fatalf("expected stale revision conflict with lowercase code, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func mustJSONString(t *testing.T, v string) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

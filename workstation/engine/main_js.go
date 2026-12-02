@@ -101,6 +101,9 @@ func main() {
 	if err := enginewasm.Register("CicadaVisualSampler", mountVisualSampler); err != nil {
 		panic(err)
 	}
+	if err := enginewasm.Register("CicadaPlugins", mountPlugins); err != nil {
+		panic(err)
+	}
 	watchShellRefresh()
 	select {}
 }
