@@ -155,7 +155,7 @@ func Cicada() *grammargen.Grammar {
 		str("pattern"), field("name", sym("_name")), str("drums"), repeat(sym("pattern_attr")),
 		str("{"), repeat(sym("pattern_attr")), repeat(sym("drum_lane")), str("}"),
 	))
-	g.Define("pattern_attr", seq(field("name", sym("identifier")), str("="), field("value", choice(sym("number"), sym("fraction"), sym("tick_count")))))
+	g.Define("pattern_attr", seq(field("name", sym("identifier")), str("="), field("value", choice(sym("number"), sym("fraction"), sym("tick_count"), sym("_signed_tick_count"), sym("identifier")))))
 
 	// Expression rows follow the melodic cells. Joined labels delimit rows
 	// even when semicolons and newlines are omitted.
@@ -302,6 +302,8 @@ func Cicada() *grammargen.Grammar {
 	g.Define("marker_decl", seq(str("marker"), field("name", sym("_name")), str("{"), repeat(sym("param_decl")), str("}")))
 	g.Define("musical_position", token(pat(`@[0-9]+\.[0-9]+\.[0-9]+`)))
 	g.Define("tick_count", token(pat(`[0-9]+ticks`)))
+	g.Define("_signed_tick_count", token(pat(`-[0-9]+ticks`)))
+	g.Test("midi fx pattern attributes", "cicada 1 pattern lead { arp=updown arp_rate=1/16t arp_octaves=2 arp_gate=75% chord=maj7 scale_lock=dorian strum=-60ticks 1 3 5 . }", "")
 	g.Test("arrangement", "cicada 2 arrange { place vox-1 vox vocal-a { at = @1.1.1 length = 2bars } marker chorus { at = @5.1.1 } }", "")
 	g.Define("automation_recall", seq(str("recall"), field("at", sym("musical_position"))))
 	g.Test("automation recall", "cicada 2 automate bass.level { @1.1.1 -6dB recall @3.1.1 @5.1.1 0dB smooth }", "")

@@ -339,8 +339,8 @@ func sourceReceiptRequired(env edits.Envelope) bool {
 	for _, intent := range env.Intents {
 		switch intent.(type) {
 		case *edits.ToggleStep, *edits.SetPitch, *edits.ToggleModifier, *edits.CycleStep,
-			*edits.SetDrumVelocity, *edits.SetStep, *edits.SetChord, *edits.SetPatternSettings, *edits.EditNotes,
-			*edits.SetRange, *edits.ResizePattern, *edits.RecordTake, *edits.RecordOverdub, *edits.InstallSamplePack, *edits.UpdateSoundpack, *edits.AddInstrument, *edits.SetPerformedNote, *edits.ResizePerformance, *edits.SetPerformedExpression,
+			*edits.SetDrumVelocity, *edits.SetStep, *edits.SetChord, *edits.SetPatternSettings, *edits.SetPatternMIDIFX, *edits.EditNotes,
+			*edits.SetRange, *edits.ResizePattern, *edits.RecordTake, *edits.RecordOverdub, *edits.InstallSamplePack, *edits.UpdateSoundpack, *edits.AddInstrument, *edits.SetPerformedNote, *edits.ResizePerformance, *edits.SetPerformedExpression, *edits.DrawPerformedExpression,
 			*edits.SetPerformanceGroup, *edits.BindPerformedGroup, *edits.SetSharedExpression,
 			*edits.ScalePerformance, *edits.ShapePerformancePitch,
 			*edits.AddModulator, *edits.EditModulator, *edits.ModulationRoute, *edits.SetMIDIMapping,

@@ -44,10 +44,11 @@ type EditNotes struct {
 	Notes    []NoteRef `json:"notes,omitempty" when:"op=move|resize|velocity|delete"` // the notes to change, as last seen; at most 512
 	DT       int64     `json:"dt,omitempty" unit:"ticks"`                             // move: change of start
 	DP       int       `json:"dp,omitempty"`                                          // move: change of pitch in semitones, or of lane in drum patterns
-	DL       int64     `json:"dl,omitempty" unit:"ticks"`                             // resize: change of length
-	DV       int       `json:"dv,omitempty"`                                          // velocity: change, ±126, clamped to 1–127
-	Velocity int       `json:"velocity,omitempty"`                                    // velocity: the new value instead of dv, 1–127
-	Grid     int64     `json:"grid,omitempty" unit:"ticks" when:"op=quantize"`        // quantize: grid, 30–3840
+	DL         int64     `json:"dl,omitempty" unit:"ticks"`                             // resize: change of length
+	DV         int       `json:"dv,omitempty"`                                          // velocity: change, ±126, clamped to 1–127
+	Velocity   int       `json:"velocity,omitempty"`                                    // velocity: the new value instead of dv, 1–127
+	Velocities []int     `json:"velocities,omitempty"`                                  // velocity: per-note velocities matching notes, each 1–127
+	Grid       int64     `json:"grid,omitempty" unit:"ticks" when:"op=quantize"`        // quantize: grid, 30–3840
 	Strength int       `json:"strength,omitempty" unit:"percent"`                     // quantize: how far starts move to the grid, 1–100; 0 means 100
 	Copy     bool      `json:"copy,omitempty"`                                        // move: keep the originals
 	Insert   []NoteRef `json:"insert,omitempty" when:"op=insert"`                     // insert: the notes to add; at most 512
@@ -81,7 +82,7 @@ func init() {
 	// drum pattern; op velocity takes a new velocity or a change.
 	ruleKind("editnotes", fieldRules{required: []string{"notes.at"}, oneOf: []FieldGroup{
 		{Fields: []string{"notes.pitch", "notes.lane"}},
-		{Fields: []string{"velocity", "dv"}, When: &FieldCondition{Field: "op", Values: []string{"velocity"}}},
+		{Fields: []string{"velocity", "dv", "velocities"}, When: &FieldCondition{Field: "op", Values: []string{"velocity"}}},
 	}})
 	Handle("editnotes", editNotes)
 }
@@ -157,8 +158,24 @@ func (in *EditNotes) Validate() error {
 	if in.DT < -tickLimit || in.DT > tickLimit || in.DL < -tickLimit || in.DL > tickLimit || in.DP < -127 || in.DP > 127 || in.DV < -126 || in.DV > 126 || in.Velocity < 0 || in.Velocity > 127 {
 		return fmt.Errorf("note changes are out of range: dt and dl within ±2^40 ticks, dp within ±127, dv within ±126, velocity 1–127")
 	}
+	if len(in.Velocities) > 0 && (in.Velocity != 0 || in.DV != 0) {
+		return fmt.Errorf("set velocities alone, not with velocity or dv")
+	}
 	if in.Velocity != 0 && in.DV != 0 {
 		return fmt.Errorf("set velocity (a new value) or dv (a change), not both")
+	}
+	if len(in.Velocities) > 0 {
+		if in.Op != "velocity" {
+			return fmt.Errorf("velocities belongs to op velocity")
+		}
+		if len(in.Velocities) != len(in.Notes) {
+			return fmt.Errorf("velocities count (%d) must match notes count (%d)", len(in.Velocities), len(in.Notes))
+		}
+		for i, v := range in.Velocities {
+			if v < 1 || v > 127 {
+				return fmt.Errorf("velocities[%d] = %d is out of range 1–127", i, v)
+			}
+		}
 	}
 	switch in.Op {
 	case "move":
@@ -173,7 +190,7 @@ func (in *EditNotes) Validate() error {
 		if len(in.Notes) == 0 {
 			return fmt.Errorf("choose the notes to change")
 		}
-		if in.Velocity == 0 && in.DV == 0 {
+		if in.Velocity == 0 && in.DV == 0 && len(in.Velocities) == 0 {
 			return fmt.Errorf("choose a velocity from 1 to 127 or a change")
 		}
 	case "delete":
@@ -312,6 +329,13 @@ func (in *EditNotes) newVelocity(current int) int {
 	return clampVelocity(current + in.DV)
 }
 
+func (in *EditNotes) velocityFor(index, current int) int {
+	if index >= 0 && index < len(in.Velocities) {
+		return in.Velocities[index]
+	}
+	return in.newVelocity(current)
+}
+
 // unchangedNotes reports a batch that writes nothing. The service returns
 // "unchanged" with this message and records no history.
 func unchangedNotes(ctx *Context, in *EditNotes) error {
@@ -443,9 +467,9 @@ func editPerformedNotes(ctx *Context, id string, pattern Pattern, in *EditNotes)
 			note.EndTick = end
 		}
 	case "velocity":
-		for _, index := range selected {
+		for i, index := range selected {
 			note := &performance.Notes[index]
-			velocity := uint8(in.newVelocity(int(note.Velocity)))
+			velocity := uint8(in.velocityFor(i, int(note.Velocity)))
 			if velocity != note.Velocity {
 				changed++
 			}
@@ -894,9 +918,9 @@ func (g gridNotes) drums() ([]Span, int, error) {
 		first := selected[0]
 		return nil, 0, g.hitAt("fixed-length", first.step, lanes[first.lane].Name, "drum hits have a fixed length of one step; change ratchet in the inspector instead")
 	case "velocity":
-		for _, c := range selected {
+		for i, c := range selected {
 			text := after[c]
-			next := drumLevel(in.newVelocity(int(hit(c).Velocity))) + drumSuffix(text)
+			next := drumLevel(in.velocityFor(i, int(hit(c).Velocity))) + drumSuffix(text)
 			if next != text {
 				after[c] = next
 				changed++
@@ -1202,7 +1226,8 @@ func (g gridNotes) stepPattern() ([]Span, int, error) {
 	// Resolve the named notes to voices.
 	type voiceKey struct{ source, voice int }
 	selected := map[voiceKey]bool{}
-	for _, ref := range in.Notes {
+	selectedVel := map[int]int{}
+	for i, ref := range in.Notes {
 		changed := func(why string, args ...any) error {
 			return g.refAt("note-changed", ref, "a selected note changed ("+why+"); select the notes again", args...)
 		}
@@ -1238,6 +1263,9 @@ func (g gridNotes) stepPattern() ([]Span, int, error) {
 			return nil, 0, changed("its velocity is %d, not %d", source.velocity, ref.Velocity)
 		}
 		selected[key] = true
+		if len(in.Velocities) > 0 {
+			selectedVel[owner[start]] = in.Velocities[i]
+		}
 	}
 	if len(in.Notes) == 0 && in.Op == "quantize" {
 		for s, source := range sources {
@@ -1348,7 +1376,11 @@ func (g gridNotes) stepPattern() ([]Span, int, error) {
 			onset := stationary(s, all(s))
 			// Chord voices share one velocity in the velocity row.
 			if touched(s) {
-				onset.velocity = in.newVelocity(source.velocity)
+				if vel, ok := selectedVel[s]; ok {
+					onset.velocity = vel
+				} else {
+					onset.velocity = in.newVelocity(source.velocity)
+				}
 				if onset.velocity != source.velocity {
 					changed += len(source.pitches)
 				}

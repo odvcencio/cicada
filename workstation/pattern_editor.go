@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
@@ -186,6 +187,13 @@ func (s *studioApp) patternAction(ctx *action.Context) error {
 			target.RawQuery, target.Fragment = query.Encode(), "note-gestures"
 			destination = target.String()
 			p["performanceExpression"] = n
+		case "performed-gesture-batch":
+			var samples []edit.ExpressionSample
+			if err := json.Unmarshal([]byte(f["samples"]), &samples); err != nil || len(samples) == 0 {
+				return nil, fmt.Errorf("draw at least one expression sample")
+			}
+			p["performanceExpressionDraw"] = map[string]any{"lane": f["lane"], "samples": samples}
+			destination = ""
 		case "performed-note":
 			n := map[string]any{"remove": f["intent"] == "remove"}
 			keys := []string{"index"}
@@ -253,6 +261,24 @@ func (s *studioApp) patternAction(ctx *action.Context) error {
 				return nil, err
 			}
 			p["settings"] = map[string]int{"swing100": int(math.Round(swing * 100)), "gate": gate, "transpose": transpose}
+		case "midi-fx":
+			oct, err := integer(f, "arp_octaves")
+			if err != nil {
+				oct = 1
+			}
+			gate, err := integer(f, "arp_gate")
+			if err != nil {
+				gate = 80
+			}
+			p["midiFX"] = map[string]any{
+				"arp":         f["arp"],
+				"arp_rate":    f["arp_rate"],
+				"arp_octaves": oct,
+				"arp_gate":    gate,
+				"chord":       f["chord"],
+				"scale_lock":  f["scale_lock"],
+				"strum":       strings.TrimSpace(f["strum"]),
+			}
 		case "step", "toggle", "pitch":
 			step, err := integer(f, "step")
 			if err != nil || step < 1 || step > 64 {
@@ -709,7 +735,7 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 		gridAttrs = append(gridAttrs, gosx.Attr("data-roll-step", patternStepTicks(p)), gosx.Attr("style", fmt.Sprintf("--roll-rows:%d;--roll-steps:%d", ceiling-base+1, p.Steps)))
 		grid = gosx.El("div", gosx.Attrs(gosx.Attr("class", "clip-roll-wrap")), pianoRollTools(false, strings.Contains(p.ID, ".")),
 			gosx.El("div", gridAttrs, gosx.El("div", gosx.Attrs(gosx.Attr("class", "step-world"), gosx.BoolAttr("data-roll-world")), gosx.Fragment(rows...), rollPlayhead())),
-			pianoRollEdit(v, csrf, contextURL(patternURL(p.ID, step, lane, octave)), p.ID))
+			pianoRollEdit(v, csrf, contextURL(patternURL(p.ID, step, lane, octave)), p.ID, false))
 	}
 	roll := gosx.El("section", gosx.Attrs(gosx.Attr("class", "pattern-workspace")),
 		heading, timing, velocityStatus,
@@ -726,6 +752,7 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 			preview, s.noteQuantize(ctx, v, csrf, p, contextURL(patternURL(p.ID, step, lane, octave))),
 			gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.BoolAttr("data-workspace-help")), gosx.Text("Click a cell to write or clear it. Choose a step number to edit its articulation."))),
 		gosx.El("details", gosx.El("summary", gosx.Text("Pattern timing")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields")), settings, resize), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Shortening removes steps from the end of every lane. Undo restores them."))),
+		patternMIDIFXPanel(ctx, v, p, form),
 		gosx.El("details", gosx.El("summary", gosx.Text("Range editing")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields")), rangeEdit), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Copy writes the selected steps at the destination. Rotate shifts within the range; transpose changes note pitches. Each operation has one Undo entry."))))
 	var phraseNotice gosx.Node = gosx.Fragment()
 	if usesPhrase {

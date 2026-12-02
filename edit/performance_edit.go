@@ -99,16 +99,41 @@ type SetSharedExpression struct {
 
 func (SetSharedExpression) Kind() string { return "setsharedexpression" }
 
+// ExpressionSample is one drawn controller sample on a performed note.
+type ExpressionSample struct {
+	NoteIndex int     `json:"note_index"`        // the note's index, from 0
+	Tick      int64   `json:"tick" unit:"ticks"` // offset from the note's start, within its held length
+	Value     float64 `json:"value"`             // bend in cents (-9600..9600), or pressure/timbre (0..1)
+}
+
+// DrawPerformedExpression draws or updates a batch of expression samples for
+// one controller lane (bend, pressure or timbre) on a performance pattern.
+//
+// Example: {"kind":"drawperformedexpression","entity":"pattern:phrase","lane":"bend","samples":[{"note_index":0,"tick":0,"value":0},{"note_index":0,"tick":240,"value":200}]}
+// Example: {"kind":"drawperformedexpression","entity":"pattern:phrase","lane":"pressure","samples":[{"note_index":0,"tick":0,"value":0.3},{"note_index":0,"tick":240,"value":0.9}]}
+// Example: {"kind":"drawperformedexpression","entity":"pattern:phrase","lane":"timbre","samples":[{"note_index":0,"tick":0,"value":0.2},{"note_index":0,"tick":240,"value":0.8}]}
+type DrawPerformedExpression struct {
+	Entity  EntityID           `json:"entity" cicada:"required"`                        // the performance pattern, as pattern:<name>
+	Lane    string             `json:"lane" values:"expression-lane" cicada:"required,selects"` // controller lane: bend, pressure, or timbre
+	Samples []ExpressionSample `json:"samples" cicada:"required"`                       // samples to apply, 1 to 1024
+}
+
+func (DrawPerformedExpression) Kind() string { return "drawperformedexpression" }
+
+var expressionLanes = valueList("expression-lane", "bend", "pressure", "timbre")
+
 func init() {
 	Register("setperformednote", func() Intent { return &SetPerformedNote{} })
 	Register("resizeperformance", func() Intent { return &ResizePerformance{} })
 	Register("setperformedexpression", func() Intent { return &SetPerformedExpression{} })
+	Register("drawperformedexpression", func() Intent { return &DrawPerformedExpression{} })
 	Register("setperformancegroup", func() Intent { return &SetPerformanceGroup{} })
 	Register("bindperformedgroup", func() Intent { return &BindPerformedGroup{} })
 	Register("setsharedexpression", func() Intent { return &SetSharedExpression{} })
 	Handle("setperformednote", editPerformance)
 	Handle("resizeperformance", editPerformance)
 	Handle("setperformedexpression", editPerformance)
+	Handle("drawperformedexpression", editPerformance)
 	Handle("setperformancegroup", editPerformance)
 	Handle("bindperformedgroup", editPerformance)
 	Handle("setsharedexpression", editPerformance)
@@ -126,6 +151,8 @@ func editPerformance(ctx *Context, intent Intent) error {
 	case *ShapePerformancePitch:
 		entity = in.Entity
 	case *SetPerformedExpression:
+		entity = in.Entity
+	case *DrawPerformedExpression:
 		entity = in.Entity
 	case *SetPerformanceGroup:
 		entity = in.Entity
@@ -257,6 +284,95 @@ func editPerformance(ctx *Context, intent Intent) error {
 				note.Expressions[in.Index] = point
 			}
 			sort.Slice(note.Expressions, func(i, j int) bool { return note.Expressions[i].Tick < note.Expressions[j].Tick })
+		}
+	case *DrawPerformedExpression:
+		if !containsString(expressionLanes, in.Lane) {
+			return fmt.Errorf("choose bend, pressure, or timbre")
+		}
+		if len(in.Samples) == 0 || len(in.Samples) > 1024 {
+			return fmt.Errorf("draw 1 to 1024 expression samples")
+		}
+		byNote := map[int][]ExpressionSample{}
+		for _, sample := range in.Samples {
+			if sample.NoteIndex < 0 || sample.NoteIndex >= len(performance.Notes) {
+				return fmt.Errorf("performed gesture note is out of range")
+			}
+			note := performance.Notes[sample.NoteIndex]
+			dur := note.EndTick - note.Tick
+			if sample.Tick < 0 || sample.Tick > dur {
+				return fmt.Errorf("gesture tick %d is outside the note duration %d", sample.Tick, dur)
+			}
+			if math.IsNaN(sample.Value) || math.IsInf(sample.Value, 0) {
+				return fmt.Errorf("gesture value must be finite")
+			}
+			switch in.Lane {
+			case "bend":
+				if sample.Value < -9600 || sample.Value > 9600 {
+					return fmt.Errorf("bend must be -9600 to 9600 cents")
+				}
+			case "pressure", "timbre":
+				if sample.Value < 0 || sample.Value > 1 {
+					return fmt.Errorf("%s must be 0 to 1", in.Lane)
+				}
+			}
+			byNote[sample.NoteIndex] = append(byNote[sample.NoteIndex], sample)
+		}
+		for noteIdx, drawn := range byNote {
+			note := &performance.Notes[noteIdx]
+			minTick, maxTick := drawn[0].Tick, drawn[0].Tick
+			for _, s := range drawn[1:] {
+				minTick = min(minTick, s.Tick)
+				maxTick = max(maxTick, s.Tick)
+			}
+			// Preserve points outside the drawn stroke and update/merge points inside it.
+			byTick := map[int64]seq.PerformedExpression{}
+			var ordered []seq.PerformedExpression
+			for _, pt := range note.Expressions {
+				if pt.Tick >= minTick && pt.Tick <= maxTick {
+					// Keep points at the exact stroke ticks to merge other lanes, drop replaced intermediates.
+					byTick[pt.Tick] = pt
+					continue
+				}
+				ordered = append(ordered, pt)
+			}
+			precedingAt := func(t int64) seq.Expression {
+				base := seq.Expression{Set: true, Timbre: 0.5, VibratoRateHz: 5}
+				for _, pt := range note.Expressions {
+					if pt.Tick <= t {
+						base = pt.Params
+					}
+				}
+				return base
+			}
+			for _, s := range drawn {
+				pt, exists := byTick[s.Tick]
+				if !exists {
+					pt = seq.PerformedExpression{Tick: s.Tick, Params: precedingAt(s.Tick)}
+				}
+				pt.Params.Set = true
+				switch in.Lane {
+				case "bend":
+					pt.Params.PitchCents = float32(s.Value)
+				case "pressure":
+					pt.Params.Pressure = float32(s.Value)
+				case "timbre":
+					pt.Params.Timbre = float32(s.Value)
+				}
+				byTick[s.Tick] = pt
+			}
+			drawnTicks := make([]int64, 0, len(drawn))
+			seenTick := map[int64]bool{}
+			for _, s := range drawn {
+				if !seenTick[s.Tick] {
+					seenTick[s.Tick] = true
+					drawnTicks = append(drawnTicks, s.Tick)
+				}
+			}
+			for _, t := range drawnTicks {
+				ordered = append(ordered, byTick[t])
+			}
+			sort.Slice(ordered, func(i, j int) bool { return ordered[i].Tick < ordered[j].Tick })
+			note.Expressions = ordered
 		}
 	case *ResizePerformance:
 		performance.LengthTicks = in.LengthTicks

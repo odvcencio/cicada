@@ -17,14 +17,23 @@ func rollNoteJSON(note edit.NoteRef) string {
 	return string(data)
 }
 
-func pianoRollEdit(v workspace, csrf, target, pattern string) gosx.Node {
+func pianoRollEdit(v workspace, csrf, target, pattern string, played bool) gosx.Node {
 	if strings.Contains(pattern, ".") {
 		return gosx.Fragment()
 	}
-	return gosx.El("div", gosx.Attrs(gosx.BoolAttr("hidden"), gosx.BoolAttr("data-roll-edit")),
-		ui.Form(ui.FormProps{Action: "/__actions/notes", CSRF: csrf, Revision: v.Revision, ReturnTo: target, Class: "action-form"},
-			hidden("source_revision", v.SourceRevision), hidden("pattern", pattern), hidden("edit", ""), hidden("op", ""),
-			hidden("roll_at", ""), hidden("roll_pitch", ""), hidden("roll_step", "")))
+	var expr gosx.Node = gosx.Fragment()
+	if played {
+		expr = gosx.El("div", gosx.Attrs(gosx.BoolAttr("hidden"), gosx.BoolAttr("data-roll-expr-edit")),
+			ui.Form(ui.FormProps{Action: "/__actions/pattern", CSRF: csrf, Revision: v.Revision, ReturnTo: target, Class: "action-form"},
+				hidden("source_revision", v.SourceRevision), hidden("action", "performed-gesture-batch"),
+				hidden("pattern", pattern), hidden("lane", "bend"), hidden("samples", "")))
+	}
+	return gosx.Fragment(
+		gosx.El("div", gosx.Attrs(gosx.BoolAttr("hidden"), gosx.BoolAttr("data-roll-edit")),
+			ui.Form(ui.FormProps{Action: "/__actions/notes", CSRF: csrf, Revision: v.Revision, ReturnTo: target, Class: "action-form"},
+				hidden("source_revision", v.SourceRevision), hidden("pattern", pattern), hidden("edit", ""), hidden("op", ""),
+				hidden("roll_at", ""), hidden("roll_pitch", ""), hidden("roll_step", ""))),
+		expr)
 }
 
 func pianoRollTools(played, readOnly bool) gosx.Node {
@@ -43,8 +52,20 @@ func pianoRollTools(played, readOnly bool) gosx.Node {
 	if played && !readOnly {
 		draw = gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-roll-view", "draw"), gosx.Attr("aria-pressed", "false")), gosx.Text("Draw notes"))
 	}
+	var strips gosx.Node = gosx.Fragment()
+	if played {
+		stripBtn := func(lane, label string, active bool) gosx.Node {
+			return gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-roll-strip", lane),
+				gosx.Attr("aria-pressed", strconv.FormatBool(active))), gosx.Text(label))
+		}
+		strips = gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-strip-tabs"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Controller lanes")),
+			stripBtn("velocity", "Velocity", true),
+			stripBtn("bend", "Pitch Bend", false),
+			stripBtn("pressure", "Pressure", false),
+			stripBtn("timbre", "Timbre", false))
+	}
 	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-view"), gosx.BoolAttr("data-roll-tools"), gosx.BoolAttr("hidden")),
-		button("fit", "Fit clip"), button("zoom", "Zoom in"), button("expand", "Expand roll"), draw, snap)
+		button("fit", "Fit clip"), button("zoom", "Zoom in"), button("expand", "Expand roll"), draw, snap, strips)
 }
 
 func rollPlaybackAttrs(p project.Pattern, song *project.Project, track, placement string) gosx.AttrList {
@@ -79,6 +100,7 @@ func performedRoll(v workspace, csrf string, p project.Pattern, selected int, tr
 	readOnly := strings.Contains(p.ID, ".")
 	var byPitch [128][]gosx.Node
 	var bars, velocity, guides []gosx.Node
+	exprByLane := map[string][]gosx.Node{}
 	// Mark bars at any loop length. Add beats where they can be read and
 	// bound the number of rendered guides independently of the score length.
 	barStride := max(int64(1), (meter.BarsUntil(length)+63)/64)
@@ -113,6 +135,16 @@ func performedRoll(v workspace, csrf string, p project.Pattern, selected int, tr
 			attrs = append(attrs, gosx.Attr("aria-current", "true"))
 		}
 		byPitch[pitch] = append(byPitch[pitch], gosx.El("a", attrs))
+		for _, lane := range []string{"bend", "pressure", "timbre"} {
+			exprByLane[lane] = append(exprByLane[lane], gosx.El("div", gosx.Attrs(
+				gosx.Attr("class", "played-expr-note"),
+				gosx.Attr("style", "left:"+rollPosition(note.Tick, length)+";width:"+rollPosition(ref.Length, length)),
+				gosx.Attr("data-note-index", i),
+				gosx.Attr("data-note-start", note.Tick),
+				gosx.Attr("data-note-end", note.EndTick)),
+				gosx.El("svg", gosx.Attrs(gosx.Attr("viewBox", "0 0 100 100"), gosx.Attr("preserveAspectRatio", "none"), gosx.Attr("aria-hidden", "true")),
+					gosx.El("polyline", gosx.Attrs(gosx.Attr("fill", "none"), gosx.Attr("stroke", "currentColor"), gosx.Attr("stroke-width", "2"), gosx.Attr("vector-effect", "non-scaling-stroke"), gosx.Attr("points", exprNotePoints(lane, note)))))))
+		}
 		if readOnly {
 			continue
 		}
@@ -120,7 +152,7 @@ func performedRoll(v workspace, csrf string, p project.Pattern, selected int, tr
 			gosx.Attr("value", note.Velocity), gosx.Attr("aria-label", "Velocity for "+label), gosx.Attr("aria-orientation", "vertical"), gosx.Attr("data-commit", "settle")))
 		velocity = append(velocity, gosx.El("div", gosx.Attrs(gosx.Attr("class", "velocity-cell performed-velocity"), gosx.Attr("data-selected", selected == i),
 			gosx.Attr("style", "left:"+rollPosition(note.Tick, length)+";--velocity:"+strconv.Itoa(int(note.Velocity))),
-			gosx.Attr("data-value", note.Velocity)), ui.Form(ui.FormProps{Action: "/__actions/notes", CSRF: csrf, Revision: v.Revision, ReturnTo: noteURL(i), Class: "action-form"},
+			gosx.Attr("data-value", note.Velocity), gosx.Attr("data-velocity-note", raw), gosx.Attr("data-note-index", i)), ui.Form(ui.FormProps{Action: "/__actions/notes", CSRF: csrf, Revision: v.Revision, ReturnTo: noteURL(i), Class: "action-form"},
 			hidden("source_revision", v.SourceRevision), hidden("pattern", p.ID), hidden("op", "velocity"), hidden("note", raw), slider)))
 	}
 	low, high = max(0, low-1), min(127, high+1)
@@ -139,8 +171,19 @@ func performedRoll(v workspace, csrf string, p project.Pattern, selected int, tr
 		rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", class), gosx.Attr("data-roll-pitch", pitch)),
 			keys(performancePitch(pitch)), gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-time")), gosx.Fragment(byPitch[pitch]...))))
 	}
-	rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-row played-velocity"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Note velocity")),
+	rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-row played-velocity"), gosx.Attr("data-roll-strip-panel", "velocity"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Note velocity")),
 		keys("Velocity"), gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-time")), gosx.Fragment(velocity...))))
+	for _, lane := range []struct{ id, label string }{{"bend", "Pitch Bend"}, {"pressure", "Pressure"}, {"timbre", "Timbre"}} {
+		rows = append(rows, gosx.El("div", gosx.Attrs(
+			gosx.Attr("class", "roll-row played-expr-lane"),
+			gosx.Attr("data-roll-strip-panel", lane.id),
+			gosx.Attr("data-roll-expr-lane", lane.id),
+			gosx.Attr("role", "group"),
+			gosx.Attr("aria-label", lane.label),
+			gosx.BoolAttr("hidden")),
+			keys(lane.label),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-time")), gosx.Fragment(exprByLane[lane.id]...))))
+	}
 	attrs := append(rollPlaybackAttrs(p, v.Project, track, placement), gosx.Attr("class", "grid-scroll piano-roll played-roll clip-pitched-roll"),
 		gosx.Attr("role", "group"), gosx.Attr("aria-label", "Piano roll"), gosx.Attr("data-pattern-kind", "performance"), gosx.Attr("data-pattern-id", p.ID),
 		gosx.Attr("data-roll-transpose", p.Transpose), gosx.Attr("style", "--roll-rows:"+strconv.Itoa(high-low+1)))
@@ -149,7 +192,55 @@ func performedRoll(v workspace, csrf string, p project.Pattern, selected int, tr
 		gosx.El("div", attrs, gosx.El("div", gosx.Attrs(gosx.Attr("class", "played-world"), gosx.BoolAttr("data-roll-world")),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "played-guides"), gosx.Attr("aria-hidden", "true")), gosx.Fragment(guides...)),
 			gosx.Fragment(rows...), rollPlayhead())),
-		pianoRollEdit(v, csrf, target, p.ID))
+		pianoRollEdit(v, csrf, target, p.ID, true))
+}
+
+func exprNotePoints(lane string, note project.PerformedNote) string {
+	dur := note.EndTick - note.Tick
+	if dur <= 0 {
+		dur = 1
+	}
+	yFor := func(p project.NoteExpression) float64 {
+		var norm float64
+		switch lane {
+		case "bend":
+			norm = (float64(p.PitchCents) + 1200.0) / 2400.0
+		case "pressure":
+			norm = float64(p.Pressure)
+		default:
+			norm = float64(p.Timbre)
+		}
+		if norm < 0 {
+			norm = 0
+		} else if norm > 1 {
+			norm = 1
+		}
+		return (1.0 - norm) * 100.0
+	}
+	baseY := yFor(project.NoteExpression{Timbre: 0.5})
+	if len(note.Expressions) == 0 {
+		return fmt.Sprintf("0,%.2f 100,%.2f", baseY, baseY)
+	}
+	var pts []string
+	lastY := baseY
+	if note.Expressions[0].Tick > 0 {
+		pts = append(pts, fmt.Sprintf("0,%.2f", baseY))
+	}
+	for _, ex := range note.Expressions {
+		x := 100.0 * float64(ex.Tick) / float64(dur)
+		if x < 0 {
+			x = 0
+		} else if x > 100 {
+			x = 100
+		}
+		y := yFor(ex.Value)
+		pts = append(pts, fmt.Sprintf("%.2f,%.2f", x, y))
+		lastY = y
+	}
+	if note.Expressions[len(note.Expressions)-1].Tick < dur {
+		pts = append(pts, fmt.Sprintf("100,%.2f", lastY))
+	}
+	return strings.Join(pts, " ")
 }
 
 func rollPlayhead() gosx.Node {

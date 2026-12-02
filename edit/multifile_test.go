@@ -113,7 +113,8 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"setperformancegroup":    &edits.SetPerformanceGroup{Entity: "pattern:played", Index: 0, Name: "swell"},
 		"bindperformedgroup":     &edits.BindPerformedGroup{Entity: "pattern:played", NoteIndex: 0, Group: 0},
 		"setsharedexpression":    &edits.SetSharedExpression{Entity: "pattern:played", GroupIndex: 0, Index: 0, Pressure: .7, Timbre: .5},
-		"setperformedexpression": &edits.SetPerformedExpression{Entity: "pattern:played", NoteIndex: 0, Index: 0, Tick: 123, PitchCents: 25, Pressure: .7, Timbre: .8},
+		"setperformedexpression":  &edits.SetPerformedExpression{Entity: "pattern:played", NoteIndex: 0, Index: 0, Tick: 123, PitchCents: 25, Pressure: .7, Timbre: .8},
+		"drawperformedexpression": &edits.DrawPerformedExpression{Entity: "pattern:played", Lane: "bend", Samples: []edits.ExpressionSample{{NoteIndex: 0, Tick: 0, Value: 0}, {NoteIndex: 0, Tick: 240, Value: 150}}},
 		"setperformednote":       &edits.SetPerformedNote{Entity: "pattern:played", Index: 0, Tick: 19, EndTick: 800, Pitch: 64, Velocity: 101},
 		"resizeperformance":      &edits.ResizePerformance{Entity: "pattern:played", LengthTicks: 7680},
 		"scaleperformance":       &edits.ScalePerformance{Entity: "pattern:played", Numerator: 2, Denominator: 1},
@@ -124,6 +125,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"cyclestep":              &edits.CycleStep{Entity: "step:melody/0", Field: "chance", Shared: "definition"},
 		"setdrumvelocity":        &edits.SetDrumVelocity{Entity: "step:beat/bd/0", Velocity: 80, Shared: "definition"},
 		"setpatternsettings":     &edits.SetPatternSettings{Entity: "pattern:melody", Swing100: 5400, Gate: 50},
+		"setpatternmidifx":       &edits.SetPatternMIDIFX{Entity: "pattern:melody", Arp: "updown", ArpRate: "1/16", ArpOctaves: 2, ArpGate: 80, Chord: "maj7", ScaleLock: "dorian", Strum: "20ms"},
 		"setstep":                &edits.SetStep{Entity: "step:melody/0", Mode: "note", Pitch: 62, Ratchet: 1, Chance: 100, Shared: "pattern"},
 		"duplicatepattern":       &edits.DuplicatePattern{Entity: "pattern:melody", Name: "copy"},
 		"setrange":               &edits.SetRange{Entity: "pattern:melody", Operation: "clear", First: 0, Last: 0, Shared: "pattern"},
@@ -275,7 +277,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 							result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || string(result.Files[0].After) != want {
 							t.Fatalf("batch update must patch its owned sampler once: candidate=%v error=%v", result != nil, err)
 						}
-					case "togglestep", "setpitch", "togglemodifier", "cyclestep", "setdrumvelocity", "setstep", "setpatternsettings", "setrange", "resizepattern", "setchord", "setmidimapping", "editnotes":
+					case "togglestep", "setpitch", "togglemodifier", "cyclestep", "setdrumvelocity", "setstep", "setpatternsettings", "setpatternmidifx", "setrange", "resizepattern", "setchord", "setmidimapping", "editnotes":
 						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || bytes.Equal(result.Files[0].After, other) {
 							t.Fatalf("grid edit did not change only its owning source: kind=%s candidate=%v error=%v", kind, result != nil, err)
 						}
@@ -301,7 +303,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 							!bytes.Contains(result.Files[0].After, []byte(wantPart)) {
 							t.Fatalf("edit crossed file ownership: kind=%s candidate=%v error=%v", kind, result != nil, err)
 						}
-					case "setperformednote", "resizeperformance", "setperformedexpression", "setperformancegroup", "bindperformedgroup", "setsharedexpression":
+					case "setperformednote", "resizeperformance", "setperformedexpression", "drawperformedexpression", "setperformancegroup", "bindperformedgroup", "setsharedexpression":
 						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || bytes.Equal(result.Files[0].After, other) {
 							t.Fatalf("performed edit did not change only its owning source: kind=%s candidate=%v error=%v", kind, result != nil, err)
 						}
@@ -320,6 +322,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 							"setperformednote":       p.Notes[0].Tick == 19 && p.Notes[0].EndTick == 800 && p.Notes[0].Note == 64 && p.Notes[0].Velocity == 101,
 							"resizeperformance":      p.LengthTicks == 7680,
 							"setperformedexpression": len(p.Notes[0].Expressions) == 1 && p.Notes[0].Expressions[0].Tick == 123,
+							"drawperformedexpression": len(p.Notes[0].Expressions) == 2 && p.Notes[0].Expressions[1].Params.PitchCents == 150,
 							"setperformancegroup":    p.Groups[0].Name == "swell",
 							"bindperformedgroup":     p.Notes[0].Group == 0,
 							"setsharedexpression":    p.Groups[0].Points[0].Value.Pressure == .7,

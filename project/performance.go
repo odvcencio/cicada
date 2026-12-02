@@ -94,7 +94,7 @@ func compilePerformance(score *notation.Score, source notation.Pattern) ([]Compi
 	pattern := seq.Pattern{Len: 1, GatePercent: 55, Seed: uint32(score.Seed), Performance: source.Performance}
 	for _, attribute := range source.Attrs {
 		switch attribute.Name {
-		case "length", "slot":
+		case "length", "slot", "arp", "arp_rate", "arp_octaves", "arp_gate", "chord", "scale_lock", "strum":
 		case "transpose":
 			value, err := strconv.Atoi(attribute.Value)
 			if err != nil || value < -24 || value > 24 {

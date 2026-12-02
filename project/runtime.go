@@ -529,7 +529,7 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 					}
 					cfg.Patterns[ti].Drums[slot][lane] = compiled
 				}
-			} else {
+			} else if base.Performance == nil {
 				for step, source := range pattern.Data {
 					if source != nil && len(source.Notes) > 0 {
 						base.Chords[step].Count = uint8(len(source.Notes))
@@ -880,6 +880,14 @@ func ParameterFloat32Value(minimum, maximum, value float64) (float32, error) {
 }
 
 func kernelPattern(pattern Pattern) (seq.Pattern, error) {
+	if pattern.hasMIDIFX && pattern.midiFXPerf != nil {
+		return seq.Pattern{
+			Len:         1,
+			GatePercent: pattern.GatePercent,
+			Seed:        pattern.Seed,
+			Performance: pattern.midiFXPerf.Kernel(),
+		}, nil
+	}
 	swing, err := seq.SwingFromPercent100(pattern.SwingPercent100)
 	if err != nil {
 		return seq.Pattern{}, err

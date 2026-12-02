@@ -588,9 +588,11 @@ type studioEdit struct {
 	Metadata               *studioProjectSettings        `json:"metadata,omitempty"`
 	Range                  *studioPatternRange           `json:"range,omitempty"`
 	Length                 int                           `json:"length,omitempty"`
-	Settings               *studioPatternSettings        `json:"settings,omitempty"`
-	PerformanceNote        *edits.SetPerformedNote       `json:"performanceNote,omitempty"`
-	PerformanceExpression  *edits.SetPerformedExpression `json:"performanceExpression,omitempty"`
+	Settings                  *studioPatternSettings        `json:"settings,omitempty"`
+	MIDIFX                    *edits.SetPatternMIDIFX       `json:"midiFX,omitempty"`
+	PerformanceNote           *edits.SetPerformedNote        `json:"performanceNote,omitempty"`
+	PerformanceExpression     *edits.SetPerformedExpression  `json:"performanceExpression,omitempty"`
+	PerformanceExpressionDraw *edits.DrawPerformedExpression `json:"performanceExpressionDraw,omitempty"`
 	PerformanceGroup       *edits.SetPerformanceGroup    `json:"performanceGroup,omitempty"`
 	PerformanceBinding     *edits.BindPerformedGroup     `json:"performanceBinding,omitempty"`
 	SharedExpression       *edits.SetSharedExpression    `json:"sharedExpression,omitempty"`

@@ -567,16 +567,23 @@ func parseExpr(w *loweringWalker, n *gts.Node) *Expr {
 
 func parseParam(w *loweringWalker, n *gts.Node) Param {
 	value := w.Field(n, "value")
-	text := strings.Join(strings.Fields(w.Text(value)), " ")
+	var text string
+	valPos := w.position(n)
+	if value != nil {
+		text = strings.Join(strings.Fields(w.Text(value)), " ")
+		valPos = w.position(value)
+	} else if _, rhs, ok := strings.Cut(w.Text(n), "="); ok {
+		text = strings.Join(strings.Fields(rhs), " ")
+	}
 	name := w.Text(w.Field(n, "name"))
 	if name == "asset" || name == "insert" || name == "out" || name == "bus" {
 		parts := strings.Split(text, "->")
 		for i, part := range parts {
-			parts[i] = w.referenceText(strings.TrimSpace(part), w.position(value))
+			parts[i] = w.referenceText(strings.TrimSpace(part), valPos)
 		}
 		text = strings.Join(parts, " -> ")
 	}
-	return Param{Name: name, Value: text, Position: w.position(n), ValuePosition: w.position(value)}
+	return Param{Name: name, Value: text, Position: w.position(n), ValuePosition: valPos}
 }
 
 // compactStepText reads grammar leaves, excluding whitespace and comments.

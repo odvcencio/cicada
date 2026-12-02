@@ -93,6 +93,15 @@ func (s *studio) editPattern(w http.ResponseWriter, r *http.Request) {
 		in := *edit.PerformanceExpression
 		in.Entity = entity
 		intent = &in
+	case "performed-gesture-batch":
+		if edit.PerformanceExpressionDraw == nil {
+			studioJSON(w, http.StatusBadRequest, map[string]string{"error": "expression samples are required"})
+			return
+		}
+		in := *edit.PerformanceExpressionDraw
+		in.Entity = entity
+		intent = &in
+		edit.Label = fmt.Sprintf("Performance · %s %s curve drawn", edit.Pattern, in.Lane)
 	case "performed-note":
 		if edit.PerformanceNote == nil {
 			studioJSON(w, http.StatusBadRequest, map[string]string{"error": "a performed note is required"})
@@ -133,6 +142,14 @@ func (s *studio) editPattern(w http.ResponseWriter, r *http.Request) {
 			in.Swing100, in.Gate, in.Transpose = edit.Settings.Swing100, edit.Settings.Gate, edit.Settings.Transpose
 		}
 		intent = in
+	case "midi-fx":
+		if edit.MIDIFX == nil {
+			studioJSON(w, http.StatusBadRequest, map[string]string{"error": "MIDI FX settings are required"})
+			return
+		}
+		in := *edit.MIDIFX
+		in.Entity = entity
+		intent = &in
 	case "step":
 		in := &edits.SetStep{Entity: studioStepEntity(edit), Shared: "pattern"}
 		if edit.NoteEdit != nil {

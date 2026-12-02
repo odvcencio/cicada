@@ -132,7 +132,8 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 		s.performanceGestures(ctx, v, csrf, p, selected),
 		s.sharedGestures(ctx, v, csrf, p, selected),
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("960 ticks per beat. Each note keeps its own gate, velocity and gestures; changes are saved in the score with Undo. Notes of the same pitch need separate tracks when their gates overlap.")),
-		gosx.El("details", gosx.El("summary", gosx.Text("Loop length")), form("performance-length", field("Length in ticks", number("length_ticks", performance.LengthTicks, 30, 1<<40)), submit("", "", "Save loop length")), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("The loop must include every note’s end. Shortening refuses to discard notes."))))
+		gosx.El("details", gosx.El("summary", gosx.Text("Loop length")), form("performance-length", field("Length in ticks", number("length_ticks", performance.LengthTicks, 30, 1<<40)), submit("", "", "Save loop length")), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("The loop must include every note’s end. Shortening refuses to discard notes."))),
+		patternMIDIFXPanel(ctx, v, p, form))
 	if ctx.Request.URL.Path == "/studio" {
 		return ui.Panel(ui.PanelProps{ID: "patterns", Title: "Pattern editor"}, toolbar, workspace)
 	}
