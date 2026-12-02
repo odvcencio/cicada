@@ -197,7 +197,6 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	}))
 	app.Page("GET "+visualSoundpackImport, s.visualSoundpackPage)
 	app.Mount("POST "+visualSoundpackUpload, http.HandlerFunc(s.uploadVisualSoundpack))
-	app.Mount("GET "+savedSoundpackScriptPath, http.HandlerFunc(serveSavedSoundpackScript))
 	app.Mount("GET "+savedSoundpackListPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.serveSavedSoundpack(w, r, "/api/soundpack-library")
 	}))
@@ -255,8 +254,6 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	app.Mount("GET "+desktopLayoutPath, http.HandlerFunc(s.serveDesktopLayouts))
 	app.Mount("POST "+desktopLayoutPath, http.HandlerFunc(s.serveDesktopLayouts))
 	app.Mount("GET /studio-startup.js", http.HandlerFunc(serveStartupScript))
-	app.Mount("GET "+liveOctaveScriptPath, http.HandlerFunc(serveLiveOctaveScript))
-	app.Mount("GET "+placementSelectionScriptPath, http.HandlerFunc(servePlacementSelectionScript))
 	app.Mount("GET /studio.css", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		_, _ = w.Write(ui.CSS)

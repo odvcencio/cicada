@@ -89,6 +89,18 @@ func main() {
 	if err := enginewasm.Register("CicadaNotesVisibility", mountNotesVisibility); err != nil {
 		panic(err)
 	}
+	if err := enginewasm.Register("CicadaGraphPackBuilder", mountGraphPackBuilder); err != nil {
+		panic(err)
+	}
+	if err := enginewasm.Register("CicadaVisualSoundpackImport", mountVisualSoundpackImport); err != nil {
+		panic(err)
+	}
+	if err := enginewasm.Register("CicadaSoundpackLibrary", mountSoundpackLibrary); err != nil {
+		panic(err)
+	}
+	if err := enginewasm.Register("CicadaVisualSampler", mountVisualSampler); err != nil {
+		panic(err)
+	}
 	watchShellRefresh()
 	select {}
 }

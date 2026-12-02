@@ -31,10 +31,19 @@ const uiGCFlags = "m31labs.dev/cicada/workstation/engine=-l"
 //
 // Measured on 2026-11-11: 11,130,262 bytes, after the engine stopped calling
 // net/http's client and was built with Tags (make engine-size-report). The
-// limit is that size plus 524,288 bytes (512 KiB), rounded up to a multiple of
-// 65,536 (the engine modules design, step S2). Raise it only through a
-// recorded decision, and never above Ceiling.
-const MaxBytes = 11_665_408
+// limit was set to that size plus 524,288 bytes (512 KiB), rounded up to a
+// multiple of 65,536 (the engine modules design, step S2): 11,665,408 bytes.
+//
+// Measured on 2026-12-01: 12,411,904 bytes raw (3,209,981 bytes gzip-9,
+// 2,301,502 bytes Brotli q11) after porting all 8 feature JS files (2,360
+// lines) from workstation/assets/ into workstation/engine with zero new stdlib
+// or third-party imports (TestBrowserEngineStandardLibraryIsKnown and
+// TestBrowserEngineKeepsHostDependenciesOut pass). Recorded decision: keep a
+// single shared GoSX WASM module and raise MaxBytes to 12,411,904 + 524,288
+// rounded up to a 65,536-byte multiple (198 * 65,536 = 12,976,128 bytes),
+// staying ~3.8 MiB below Ceiling. Raise it only through a recorded decision,
+// and never above Ceiling.
+const MaxBytes = 12_976_128
 
 // Ceiling is the most the engine may ever be: 16,777,216 bytes (16 MiB),
 // decision 6 of decisions/2026-11-10-stewardship-and-direction.

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 	"m31labs.dev/cicada/workstation/ui"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/action"
+	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/server"
 )
 
@@ -26,17 +26,18 @@ const savedSoundpackManagePath = "/__soundpack-library/manage"
 const savedSoundpackPreviewPath = "/media/saved-soundpack"
 const savedSoundpackUsagePath = "/__soundpack-library/usage"
 const savedSoundpackAuditionPath = "/__soundpack-library/audition"
-const savedSoundpackScriptPath = "/soundpack-library.js"
-
-//go:embed assets/soundpack-library.js
-var savedSoundpackScript []byte
 
 func (s *studioApp) savedSoundpacks(ctx *server.Context, v workspace, csrf string) gosx.Node {
 	r := ctx.Request
 	if _, role := s.collaboration.member(r, false); role != "owner" {
 		return gosx.Fragment()
 	}
-	ctx.Runtime().ManagedScript(savedSoundpackScriptPath, server.ManagedScriptOptions{Role: server.ManagedScriptRoleLifecycle}, gosx.BoolAttr("defer"))
+	mount := meterEngine(ctx, engine.Config{
+		Name: "CicadaSoundpackLibrary", Kind: engine.KindSurface,
+		MountID: "cicada-soundpack-library", Runtime: engine.RuntimeGoWASM,
+		Capabilities:         []engine.Capability{engine.CapFetch, engine.CapAudio},
+		RequiredCapabilities: []engine.Capability{engine.CapWASM, engine.CapFetch},
+	}, gosx.El("span", gosx.Attrs(gosx.BoolAttr("hidden"))))
 	back := r.URL.RequestURI()
 	selected := ""
 	if t := deviceTrack(v.Project, r.URL.Query()); t != nil && overdubCapableTrack(v.Project, t.ID) {
@@ -91,7 +92,8 @@ func (s *studioApp) savedSoundpacks(ctx *server.Context, v workspace, csrf strin
 		gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("class", "muted saved-soundpack-notice"), gosx.BoolAttr("data-soundpack-manage-status"))),
 		gosx.El("details", gosx.Attrs(gosx.BoolAttr("data-soundpack-removed"), gosx.BoolAttr("hidden")),
 			gosx.El("summary", gosx.Text("Removed versions")),
-			gosx.El("ul", gosx.Attrs(gosx.Attr("class", "saved-soundpack-removed-list"), gosx.Attr("aria-label", "Removed soundpack versions")))))
+			gosx.El("ul", gosx.Attrs(gosx.Attr("class", "saved-soundpack-removed-list"), gosx.Attr("aria-label", "Removed soundpack versions")))),
+		mount)
 }
 
 func savedSoundpackUsage(v workspace, csrf, back string) gosx.Node {
@@ -302,9 +304,4 @@ func (s *studioApp) serveSavedSoundpack(w http.ResponseWriter, r *http.Request, 
 	w.Header().Set("Content-Type", response.Header.Get("Content-Type"))
 	w.WriteHeader(response.StatusCode)
 	_, _ = io.Copy(w, io.LimitReader(response.Body, 8<<20))
-}
-
-func serveSavedSoundpackScript(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	_, _ = w.Write(savedSoundpackScript)
 }

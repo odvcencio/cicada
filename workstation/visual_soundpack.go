@@ -1,7 +1,6 @@
 package main
 
 import (
-	_ "embed"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,6 +8,7 @@ import (
 
 	"m31labs.dev/cicada/host/recording"
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/session"
 )
@@ -16,9 +16,6 @@ import (
 const visualSoundpackImport = "/studio/import-soundpack"
 const visualSoundpackUpload = "/__visual-sampler/import"
 const visualSoundpackExport = "/__visual-sampler/export"
-
-//go:embed assets/visual-soundpack-import.js
-var visualSoundpackScript string
 
 func visualSoundpackLink(back string) gosx.Node {
 	return gosx.El("a", gosx.Attrs(gosx.Attr("class", "button-link"), gosx.BoolAttr("data-gosx-native"),
@@ -55,7 +52,13 @@ func (s *studioApp) visualSoundpackPage(ctx *server.Context) gosx.Node {
 		gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.BoolAttr("disabled")), gosx.Text("Prepare soundpack")),
 		gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"))),
 		gosx.El("noscript", gosx.Text("Enable JavaScript to upload a soundpack.")))
-	return studioToolPage("Import soundpack", back, form, ctx.InlineScript(visualSoundpackScript))
+	mount := meterEngine(ctx, engine.Config{
+		Name: "CicadaVisualSoundpackImport", Kind: engine.KindSurface,
+		MountID: "cicada-visual-soundpack-import", Runtime: engine.RuntimeGoWASM,
+		Capabilities:         []engine.Capability{engine.CapFetch},
+		RequiredCapabilities: []engine.Capability{engine.CapWASM, engine.CapFetch},
+	}, gosx.El("span", gosx.Attrs(gosx.BoolAttr("hidden"))))
+	return studioToolPage("Import soundpack", back, form, mount)
 }
 
 func (s *studioApp) uploadVisualSoundpack(w http.ResponseWriter, r *http.Request) {

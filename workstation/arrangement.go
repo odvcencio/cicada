@@ -322,7 +322,6 @@ func (s *studioApp) placementArrangement(ctx *server.Context, v workspace, csrf,
 	}
 	var selection []string
 	if ctx != nil {
-		ctx.Runtime().ManagedScript(placementSelectionScriptPath, server.ManagedScriptOptions{Role: server.ManagedScriptRoleLifecycle}, gosx.BoolAttr("defer"))
 		requested := ctx.Request.URL.Query()[placementSelectionQuery]
 		for _, place := range placements {
 			if slices.Contains(requested, place.ID) {

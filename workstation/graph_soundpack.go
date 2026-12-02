@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -15,12 +14,6 @@ import (
 
 const visualGraphRerender = "/__visual-sampler/rerender-graph"
 const visualGraphExtend = "/__visual-sampler/extend-graph"
-
-//go:embed assets/graph-pack-builder.js
-var graphPackBuilderScript string
-
-//go:embed assets/visual-graph-recordings.js
-var graphRecordingsScript string
 
 type graphPackForm struct {
 	name, keyLow, keyHigh, keyStep, velocities, hold, release string

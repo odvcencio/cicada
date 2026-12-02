@@ -723,6 +723,25 @@ func (u *liveUI) syncControls() {
 	}
 }
 
+func (u *liveUI) syncOctaveKeys(octave js.Value) {
+	n, err := strconv.Atoi(octave.Get("value").String())
+	if err != nil {
+		return
+	}
+	base := (n + 1) * 12
+	keys := u.root.Call("querySelectorAll", "[data-live-key]")
+	for i := 0; i < keys.Length(); i++ {
+		key := keys.Index(i)
+		pitch := base + i
+		name := pitchName(pitch)
+		key.Get("dataset").Set("liveNote", strconv.Itoa(pitch))
+		if child := key.Get("firstElementChild"); workspacePresent(child) {
+			child.Set("textContent", name)
+		}
+		key.Call("setAttribute", "aria-label", fmt.Sprintf("%s, note %d, keyboard %s", name, pitch, key.Get("dataset").Get("liveKey").String()))
+	}
+}
+
 func (u *liveUI) buttonNote(b js.Value) (string, int) {
 	track := u.selected("[data-live-acid]")
 	attr := "data-live-note"
@@ -743,7 +762,11 @@ func (u *liveUI) bindControls() {
 	}
 	window := js.Global().Get("window")
 	if octave := u.query("[data-live-octave]"); !octave.IsNull() {
-		u.on(octave, "change", func(js.Value) { u.syncControls() })
+		u.on(octave, "change", func(js.Value) {
+			u.syncOctaveKeys(octave)
+			u.syncControls()
+		})
+		u.syncOctaveKeys(octave)
 	}
 	if vibrato := u.query("[data-live-vibrato]"); !vibrato.IsNull() {
 		u.on(vibrato, "input", func(js.Value) {

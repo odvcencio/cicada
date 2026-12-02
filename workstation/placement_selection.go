@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"net/http"
@@ -19,15 +18,6 @@ import (
 const placementSelectionFormID = "placement-selection-form"
 const placementSelectionField = "selected-clip:"
 const placementSelectionQuery = "clipSelection"
-const placementSelectionScriptPath = "/placement-selection.js"
-
-//go:embed assets/placement-selection.js
-var placementSelectionScript []byte
-
-func servePlacementSelectionScript(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	_, _ = w.Write(placementSelectionScript)
-}
 
 func placementSelectionBar(v workspace, csrf, primary string, selected []string) gosx.Node {
 	attrs := gosx.Attrs(gosx.Attr("class", "placement-selection"), gosx.BoolAttr("data-placement-selection"))
