@@ -22,6 +22,10 @@ const (
 	featurePhaser        = "phaser"
 	featureWavetable     = "wavetable"
 	featureGranular      = "granular"
+	featureGroupBuses    = "group buses"
+	featureNestedBuses   = "nested group buses"
+	featureProceduralIR  = "procedural convolution IR"
+	featureDynamicEQ     = "dynamic EQ"
 )
 
 // portableFeatureRefusals lists every use of a feature that portable (browser
@@ -40,6 +44,16 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 		if effect.Kind == "phaser" && (project.TrackHasInsert(p, effect.ID) || project.GroupBusHasInsert(p, effect.ID) || project.MasterHasInsert(p, effect.ID)) {
 			kinds[featurePhaser] = true
 			messages = append(messages, fmt.Sprintf("effect %s is a phaser, which portable images do not have", effect.ID))
+		}
+		if effect.Kind == "eq" && project.EffectHasDynamicEQ(effect) && (project.TrackHasInsert(p, effect.ID) || project.GroupBusHasInsert(p, effect.ID) || project.MasterHasInsert(p, effect.ID)) {
+			kinds[featureDynamicEQ] = true
+			messages = append(messages, fmt.Sprintf("effect %s uses dynamic EQ, which portable images do not have", effect.ID))
+		}
+		if effect.Kind == "convolution" && project.MasterHasInsert(p, effect.ID) {
+			if preset, ok := effect.Params["preset"]; ok {
+				kinds[featureProceduralIR] = true
+				messages = append(messages, fmt.Sprintf("effect %s uses procedural convolution IR %q, which portable images do not have", effect.ID, preset.Text))
+			}
 		}
 		if effect.Kind == "tape" {
 			kinds[featureTape] = true
@@ -142,6 +156,18 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 		kinds[featureKitLanes] = true
 		messages = append(messages, fmt.Sprintf("kit %s binds %d lane(s) to a sample pack, which portable images do not support", kit.ID, len(lanes)))
 	}
+	for _, bus := range p.Buses {
+		if bus.ID == "music" || bus.ID == "sfx" {
+			continue
+		}
+		if bus.Mixer.Out != nil && *bus.Mixer.Out != "music" && *bus.Mixer.Out != "master" {
+			kinds[featureNestedBuses] = true
+			messages = append(messages, fmt.Sprintf("bus %s routes to %s (nested bus-to-bus submix routing), which portable images do not support", bus.ID, *bus.Mixer.Out))
+		} else {
+			kinds[featureGroupBuses] = true
+			messages = append(messages, fmt.Sprintf("bus %s is a custom group bus, which portable images do not support", bus.ID))
+		}
+	}
 	sort.Strings(messages)
 	diagnostics = make([]notation.Diagnostic, len(messages))
 	for i, message := range messages {
@@ -175,6 +201,12 @@ func imageFeatureKind(message string) string {
 		return featureWavetable
 	case strings.Contains(message, "portable images do not support granular voices"):
 		return featureGranular
+	case strings.Contains(message, "dynamic EQ is not supported"):
+		return featureDynamicEQ
+	case strings.Contains(message, "portable images do not support nested bus-to-bus submix routing"):
+		return featureNestedBuses
+	case strings.Contains(message, "portable images do not support custom group buses"):
+		return featureGroupBuses
 	}
 	return ""
 }

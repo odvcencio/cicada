@@ -101,8 +101,17 @@ func addBus(ctx *Context, intent Intent) error {
 	if out == "" {
 		out = "master"
 	}
-	if !containsMixerString(busOutTargets, out) {
-		return refuse("invalid_value", "out", "bus out must be master or music, not %q", in.Out)
+	validOut := containsMixerString(busOutTargets, out)
+	if !validOut && out != in.Name {
+		for _, bus := range score.Buses {
+			if bus.Name != "music" && bus.Name != "sfx" && bus.Name == out {
+				validOut = true
+				break
+			}
+		}
+	}
+	if !validOut {
+		return refuse("invalid_value", "out", "bus out must be master, music, or another group bus, not %q", in.Out)
 	}
 	levelLiteral := ""
 	if len(in.Level) > 0 && !bytes.Equal(bytes.TrimSpace(in.Level), []byte("null")) {
@@ -213,6 +222,16 @@ func busUses(score *notation.Score, bus *notation.Bus) []string {
 		for _, param := range track.Params {
 			if (param.Name == "out" || param.Name == "bus") && param.Value == target {
 				uses = append(uses, fmt.Sprintf("track %s %s (line %d)", track.Name, param.Name, param.Position.Line))
+			}
+		}
+	}
+	for _, otherBus := range score.Buses {
+		if otherBus.Name == target || otherBus.Name == "music" || otherBus.Name == "sfx" {
+			continue
+		}
+		for _, param := range otherBus.Params {
+			if (param.Name == "out" || param.Name == "bus") && param.Value == target {
+				uses = append(uses, fmt.Sprintf("bus %s %s (line %d)", otherBus.Name, param.Name, param.Position.Line))
 			}
 		}
 	}

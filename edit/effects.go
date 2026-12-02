@@ -665,13 +665,13 @@ func effectSettingLiteral(kind, field string, raw json.RawMessage, master bool) 
 
 func eqBandField(field string) (band int, base string, ok bool) {
 	switch field {
-	case "type", "frequency", "q", "gain":
+	case "type", "frequency", "q", "gain", "dyn_thresh", "dyn_range":
 		return 0, field, true
 	}
 	for i, prefix := range []string{"band2_", "band3_", "band4_"} {
 		if base, has := strings.CutPrefix(field, prefix); has {
 			switch base {
-			case "type", "frequency", "q", "gain":
+			case "type", "frequency", "q", "gain", "dyn_thresh", "dyn_range":
 				return i + 1, base, true
 			}
 		}
@@ -698,13 +698,30 @@ func effectDescriptor(kind, field string, master bool) (paramdefs.Descriptor, bo
 	return paramdefs.DeviceParam(kind, field, false)
 }
 
-// checkConvolutionAsset refuses a convolution without its impulse asset, or
-// with an asset the score does not declare.
-func checkConvolutionAsset(score *notation.Score, raw json.RawMessage) error {
-	if len(raw) == 0 {
-		return refuse("convolution_needs_asset", "settings.asset", "a convolution needs its impulse: give settings asset, the name of an asset the score declares")
+// checkConvolutionSource refuses a convolution without an impulse asset or
+// procedural preset, with both at once, or with an unknown asset/preset.
+func checkConvolutionSource(score *notation.Score, assetRaw, presetRaw json.RawMessage) error {
+	hasAsset := len(assetRaw) > 0
+	hasPreset := len(presetRaw) > 0
+	if hasAsset && hasPreset {
+		return refuse("invalid_value", "settings.preset", "convolution takes either asset or preset, not both")
 	}
-	name, err := jsonStringOrNumber(raw)
+	if !hasAsset && !hasPreset {
+		return refuse("convolution_needs_asset", "settings.asset", "a convolution needs its impulse: give settings asset (an asset the score declares) or preset (hall, plate, room, chamber, spring)")
+	}
+	if hasPreset {
+		preset, err := jsonStringOrNumber(presetRaw)
+		if err != nil {
+			return refuse("invalid_value", "settings.preset", "convolution preset must be one of hall, plate, room, chamber, spring")
+		}
+		switch preset {
+		case "hall", "plate", "room", "chamber", "spring":
+			return nil
+		default:
+			return refuse("invalid_value", "settings.preset", "convolution preset must be one of hall, plate, room, chamber, spring, not %q", preset)
+		}
+	}
+	name, err := jsonStringOrNumber(assetRaw)
 	if err != nil {
 		return refuse("invalid_value", "settings.asset", "convolution asset must be an asset's name")
 	}
@@ -758,6 +775,13 @@ func convolutionLiteral(field string, raw json.RawMessage) (string, error) {
 			return "", fmt.Errorf("convolution asset must name a declared asset")
 		}
 		return value, nil
+	case "preset":
+		switch value {
+		case "hall", "plate", "room", "chamber", "spring":
+			return value, nil
+		default:
+			return "", fmt.Errorf("convolution preset must be one of hall, plate, room, chamber, spring")
+		}
 	case "mix":
 		number, _, err := parseMixerUnitValue(value, "")
 		if err != nil || number < 0 || number > 1 {
@@ -771,7 +795,7 @@ func convolutionLiteral(field string, raw json.RawMessage) (string, error) {
 		}
 		return strconv.Itoa(frames) + "frames", nil
 	}
-	return "", refuse("unknown_setting", "", "unknown convolution setting %q; the settings are asset, mix, partition", field)
+	return "", refuse("unknown_setting", "", "unknown convolution setting %q; the settings are asset, preset, mix, partition", field)
 }
 
 // placeInChain returns the insert chain with name placed in it: at the end,
@@ -912,26 +936,40 @@ func effectInsertRoute(score *notation.Score, name string) string {
 	return ""
 }
 
-// checkSidechain refuses a compressor sidechain the language does not take:
-// master uses its own input; bus music listens to a track, music or sfx;
-// track and group-bus compressors listen to a declared track of the score.
+// checkSidechain refuses a compressor or dynamic EQ sidechain the language does
+// not take: master uses its own input; bus music listens to a track, music or
+// sfx (compressor only); track and group-bus effects listen to a declared track.
 func checkSidechain(score *notation.Score, route, value, field string) error {
+	return checkSidechainForKind(score, route, "comp", value, field)
+}
+
+func checkSidechainForKind(score *notation.Score, route, kind, value, field string) error {
 	value = strings.Trim(value, `"`)
+	label := "compressor"
+	if kind == "eq" {
+		label = "dynamic EQ"
+	}
 	if route == "master" {
+		if kind == "eq" {
+			return refuse("sidechain_unavailable", field, "an eq inserted on master uses its own input and takes no sidechain")
+		}
 		return refuse("sidechain_unavailable", field, "a compressor inserted on master uses its own input and takes no sidechain; only bus music, group bus, or track compressors take one")
 	}
+	if kind == "eq" && route == "music" {
+		return refuse("sidechain_unavailable", field, "dynamic EQ sidechain must name a track")
+	}
 	if value == "music" || value == "sfx" {
-		if route == "music" {
+		if kind == "comp" && route == "music" {
 			return nil
 		}
-		return refuse("sidechain_unavailable", field, "a track or group bus compressor sidechain must name a track, not %s", value)
+		return refuse("sidechain_unavailable", field, "a track or group bus %s sidechain must name a track, not %s", label, value)
 	}
 	for _, track := range score.Tracks {
 		if track.Name == value {
 			return nil
 		}
 	}
-	if route == "music" {
+	if kind == "comp" && route == "music" {
 		return refuse("unknown_sidechain_track", field, "sidechain %q is not a track of the score, music or sfx", value)
 	}
 	return refuse("unknown_sidechain_track", field, "sidechain %q is not a track of the score", value)
@@ -940,7 +978,7 @@ func checkSidechain(score *notation.Score, route, value, field string) error {
 func checkTrackSelfSidechain(trackName, value, field string) error {
 	value = strings.Trim(value, `"`)
 	if trackName != "" && value == trackName {
-		return refuse("sidechain_unavailable", field, "track %s compressor cannot sidechain off its own track", trackName)
+		return refuse("sidechain_unavailable", field, "track %s effect cannot sidechain off its own track", trackName)
 	}
 	return nil
 }
@@ -948,4 +986,35 @@ func checkTrackSelfSidechain(trackName, value, field string) error {
 // onMaster reports whether an effect is in the master insert chain.
 func onMaster(score *notation.Score, name string) bool {
 	return containsString(insertChain(paramValue(score.Master, "insert")), name)
+}
+
+func eqDynRangeIsNonZero(literal string) bool {
+	trimmed := strings.TrimSpace(strings.Trim(literal, `"`))
+	trimmed = strings.TrimSuffix(strings.TrimSuffix(trimmed, "dB"), "db")
+	v, err := strconv.ParseFloat(strings.TrimSpace(trimmed), 64)
+	return err == nil && v != 0
+}
+
+func eqSettingsHaveDynamic(settings map[string]json.RawMessage) bool {
+	for field, raw := range settings {
+		if _, base, ok := eqBandField(field); !ok || base != "dyn_range" {
+			continue
+		}
+		if s, err := jsonStringOrNumber(raw); err == nil && eqDynRangeIsNonZero(s) {
+			return true
+		}
+	}
+	return false
+}
+
+func eqNotationHasDynamic(effect *notation.Effect) bool {
+	if effect == nil {
+		return false
+	}
+	for _, p := range effect.Params {
+		if _, base, ok := eqBandField(p.Name); ok && base == "dyn_range" && eqDynRangeIsNonZero(p.Value) {
+			return true
+		}
+	}
+	return false
 }

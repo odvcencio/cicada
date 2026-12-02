@@ -225,3 +225,18 @@ fx stereo-phaser phaser {
   stereo = 0.7
   mix = 0.55
 }
+
+fx ir-hall convolution {
+  preset = hall
+  mix = 0.22
+}
+
+fx ir-plate convolution {
+  preset = plate
+  mix = 0.2
+}
+
+fx ir-room convolution {
+  preset = room
+  mix = 0.18
+}

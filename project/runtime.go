@@ -199,7 +199,15 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 	for ti, track := range p.Tracks {
 		trackIndex[track.ID] = ti
 	}
+	if _, err := ValidateGroupBusDAG(p.Buses); err != nil {
+		return cfg, err
+	}
 	groupBusIndex := make(map[string]uint8, len(p.Buses))
+	for _, bus := range p.Buses {
+		if bus.ID != "music" && bus.ID != "sfx" {
+			groupBusIndex[bus.ID] = uint8(len(groupBusIndex) + 1)
+		}
+	}
 	for _, bus := range p.Buses {
 		switch bus.ID {
 		case "music":
@@ -207,17 +215,22 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 		case "sfx":
 			cfg.SFXBusMute, cfg.SFXBusSolo = bus.Mixer.Mute, bus.Mixer.Solo
 		default:
+			var outGroupBus uint8
+			if bus.Mixer.Out != nil {
+				outGroupBus = groupBusIndex[*bus.Mixer.Out]
+			}
 			gb := engine.GroupBusConfig{
-				Name:      bus.ID,
-				GainDB:    bus.Mixer.GainDB,
-				GainSet:   true,
-				Off:       bus.Mixer.Mute,
-				Pan:       bus.Mixer.Pan,
-				OutMaster: bus.Mixer.Out != nil && *bus.Mixer.Out == "master",
-				SendA:     bus.Mixer.SendA,
-				SendB:     bus.Mixer.SendB,
-				SendAPre:  bus.Mixer.SendPre,
-				SendBPre:  bus.Mixer.SendPre,
+				Name:        bus.ID,
+				GainDB:      bus.Mixer.GainDB,
+				GainSet:     true,
+				Off:         bus.Mixer.Mute,
+				Pan:         bus.Mixer.Pan,
+				OutMaster:   GroupBusRootOut(p.Buses, bus.ID) == "master",
+				OutGroupBus: outGroupBus,
+				SendA:       bus.Mixer.SendA,
+				SendB:       bus.Mixer.SendB,
+				SendAPre:    bus.Mixer.SendPre,
+				SendBPre:    bus.Mixer.SendPre,
 			}
 			for _, send := range bus.Mixer.Sends {
 				effect, ok := effectsByID[send.To]

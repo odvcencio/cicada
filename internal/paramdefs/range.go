@@ -48,6 +48,9 @@ var HostOnly = []Descriptor{
 	{ID: "fx.phaser.stages", Path: "phaser.stages", Source: "stages", Scope: "global", Unit: "", Min: 4, Max: 8, Curve: "enum", Values: []string{"4", "6", "8"}},
 	{ID: "fx.phaser.stereo", Path: "phaser.stereo", Source: "stereo", Scope: "global", Unit: "", Min: 0, Max: 1, Curve: "linear"},
 	{ID: "fx.phaser.mix", Path: "phaser.mix", Source: "mix", Scope: "global", Unit: "", Min: 0, Max: 1, Curve: "linear"},
+	{ID: "fx.eq.dyn_thresh", Path: "eq.dyn_thresh", Source: "dyn_thresh", Scope: "global", Unit: "dB", Min: -60, Max: 0, Default: -24, Curve: "linear"},
+	{ID: "fx.eq.dyn_range", Path: "eq.dyn_range", Source: "dyn_range", Scope: "global", Unit: "dB", Min: -24, Max: 24, Default: 0, Curve: "linear"},
+	{ID: "fx.eq.sidechain", Path: "eq.sidechain", Source: "sidechain", Scope: "global", Min: 0, Max: 1, Default: 0, Curve: "enum", Values: []string{"none"}},
 }
 
 // DeviceParam finds the descriptor for one setting of a built-in effect, such

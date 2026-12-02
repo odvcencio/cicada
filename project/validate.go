@@ -125,7 +125,6 @@ func ValidateProject(p *Project) error {
 	}
 	effects := map[string]Effect{}
 	kindCounts := map[string]int{}
-	var compSidechain string
 	for _, effect := range p.Effects {
 		kind := semanticEffectKind(effect)
 		if kind != "drive" && kind != "delay" && kind != "reverb" && kind != "comp" && kind != "eq" && kind != "transient" && kind != "width" && kind != "limiter" && kind != "convolution" && kind != "deesser" && kind != "ampcab" && kind != "chorus" && kind != "tape" && kind != "multiband" && kind != "phaser" {
@@ -212,8 +211,7 @@ func ValidateProject(p *Project) error {
 				}
 			}
 		} else if kind == "comp" {
-			var err error
-			if _, compSidechain, err = CompSpecFromValues(effect.Params); err != nil {
+			if _, _, err := CompSpecFromValues(effect.Params); err != nil {
 				return fmt.Errorf("effect %s: %w", effect.ID, err)
 			}
 		} else if kind == "multiband" {
@@ -577,7 +575,10 @@ func ValidateProject(p *Project) error {
 					return fmt.Errorf("CICADA-UNSUPPORTED: bus %s mute/solo is not implemented", bus.ID)
 				}
 				if bus.Mixer.Out != nil && *bus.Mixer.Out != "music" && *bus.Mixer.Out != "master" {
-					return fmt.Errorf("CICADA-UNSUPPORTED: bus %s output %s is not implemented", bus.ID, *bus.Mixer.Out)
+					out := *bus.Mixer.Out
+					if !seenBuses[out] || out == "music" || out == "sfx" {
+						return fmt.Errorf("CICADA-UNSUPPORTED: bus %s output %s is not implemented", bus.ID, out)
+					}
 				}
 				if err := validateGroupBusInsertsAndSends(p, bus, effects); err != nil {
 					return err
@@ -615,6 +616,9 @@ func ValidateProject(p *Project) error {
 					return fmt.Errorf("CICADA-UNSUPPORTED: bus music insert must be a compressor")
 				}
 			}
+		}
+		if _, err := ValidateGroupBusDAG(p.Buses); err != nil {
+			return err
 		}
 		if p.Master != nil {
 			if len(p.Master.Mixer.Inserts) > 16 {
@@ -670,13 +674,19 @@ func ValidateProject(p *Project) error {
 		}
 	}
 	for _, effect := range p.Effects {
-		if semanticEffectKind(effect) != "comp" {
+		kind := semanticEffectKind(effect)
+		if kind != "comp" && kind != "eq" {
 			continue
 		}
-		_, compSidechain, _ = CompSpecFromValues(effect.Params)
-		if compSidechain != "" && compSidechain != "music" && compSidechain != "sfx" {
-			if _, ok := tracks[compSidechain]; !ok {
-				return fmt.Errorf("compressor sidechain references unknown track %s", compSidechain)
+		var sc string
+		if kind == "comp" {
+			_, sc, _ = CompSpecFromValues(effect.Params)
+		} else {
+			_, sc, _, _ = eqSpecFromValues(effect.Params)
+		}
+		if sc != "" && sc != "music" && sc != "sfx" {
+			if _, ok := tracks[sc]; !ok {
+				return fmt.Errorf("%s sidechain references unknown track %s", kind, sc)
 			}
 		}
 	}
@@ -1000,39 +1010,46 @@ func validateGroupBusInsertsAndSends(p *Project, bus Bus, effects map[string]Eff
 
 func validateTrackAndBusSidechains(p *Project, tracks map[string]Track, effects map[string]Effect) error {
 	deps := make(map[string][]string, len(p.Tracks))
+	effectSidechain := func(effect Effect) string {
+		switch semanticEffectKind(effect) {
+		case "comp":
+			_, sc, _ := CompSpecFromValues(effect.Params)
+			return sc
+		case "eq":
+			_, sc, _, _ := eqSpecFromValues(effect.Params)
+			return sc
+		default:
+			return ""
+		}
+	}
 	for _, bus := range p.Buses {
 		if bus.ID == "music" || bus.ID == "sfx" {
 			continue
 		}
 		for _, name := range mixerInsertIDs(bus.Mixer) {
 			effect := effects[name]
-			if semanticEffectKind(effect) != "comp" {
-				continue
-			}
-			_, sc, _ := CompSpecFromValues(effect.Params)
+			sc := effectSidechain(effect)
 			if sc == "music" || sc == "sfx" {
-				return fmt.Errorf("CICADA-UNSUPPORTED: bus %s compressor sidechain must name a track", bus.ID)
+				return fmt.Errorf("CICADA-UNSUPPORTED: bus %s %s sidechain must name a track", bus.ID, semanticEffectKind(effect))
 			}
 		}
 	}
 	for _, track := range p.Tracks {
 		for _, name := range mixerInsertIDs(track.Mixer) {
 			effect := effects[name]
-			if semanticEffectKind(effect) != "comp" {
-				continue
-			}
-			_, sc, _ := CompSpecFromValues(effect.Params)
+			sc := effectSidechain(effect)
 			if sc == "" {
 				continue
 			}
+			kind := semanticEffectKind(effect)
 			if sc == "music" || sc == "sfx" {
-				return fmt.Errorf("CICADA-UNSUPPORTED: track %s compressor sidechain must name a track", track.ID)
+				return fmt.Errorf("CICADA-UNSUPPORTED: track %s %s sidechain must name a track", track.ID, kind)
 			}
 			if sc == track.ID {
-				return fmt.Errorf("track %s compressor cannot sidechain off itself", track.ID)
+				return fmt.Errorf("track %s %s cannot sidechain off itself", track.ID, kind)
 			}
 			if _, ok := tracks[sc]; !ok {
-				return fmt.Errorf("compressor sidechain references unknown track %s", sc)
+				return fmt.Errorf("%s sidechain references unknown track %s", kind, sc)
 			}
 			deps[track.ID] = append(deps[track.ID], sc)
 		}

@@ -96,16 +96,19 @@ func mixerSourceWithParser(source []byte, path string, raw json.RawMessage, pars
 			return nil, "", "", LineRange{}, err
 		}
 		if kind == "convolution" {
-			if err := checkConvolutionAsset(score, request.Settings["asset"]); err != nil {
+			if err := checkConvolutionSource(score, request.Settings["asset"], request.Settings["preset"]); err != nil {
 				return nil, "", "", LineRange{}, err
 			}
 		}
-		if raw, ok := request.Settings["sidechain"]; ok && kind == "comp" {
+		if raw, ok := request.Settings["sidechain"]; ok && (kind == "comp" || kind == "eq") {
 			literal, err := effectSettingLiteral(kind, "sidechain", raw, route == "master")
 			if err != nil {
 				return nil, "", "", LineRange{}, &FieldError{Field: "settings.sidechain", Err: err}
 			}
-			if err := checkSidechain(score, route, literal, "settings.sidechain"); err != nil {
+			if kind == "eq" && !eqSettingsHaveDynamic(request.Settings) {
+				return nil, "", "", LineRange{}, refuse("sidechain_unavailable", "settings.sidechain", "eq sidechain requires at least one band with non-zero dyn_range")
+			}
+			if err := checkSidechainForKind(score, route, kind, literal, "settings.sidechain"); err != nil {
 				return nil, "", "", LineRange{}, err
 			}
 			if route == "track" {
@@ -223,9 +226,9 @@ func mixerSourceWithParser(source []byte, path string, raw json.RawMessage, pars
 			route = "master"
 		}
 		for _, name := range insertChain(value) {
-			if effect := FindNotationEffect(score, name); effect != nil && effect.Kind == "comp" {
+			if effect := FindNotationEffect(score, name); effect != nil && (effect.Kind == "comp" || effect.Kind == "eq") {
 				if sidechain := paramValue(effect.Params, "sidechain"); sidechain != "" {
-					if err := checkSidechain(score, route, sidechain, "value"); err != nil {
+					if err := checkSidechainForKind(score, route, effect.Kind, sidechain, "value"); err != nil {
 						return nil, "", "", LineRange{}, err
 					}
 					if route == "track" {
@@ -268,10 +271,13 @@ func editFXField(source []byte, walker *walk.Walker, decl *gts.Node, owner, fiel
 			break
 		}
 	}
-	if kind == "comp" && field == "sidechain" {
+	if (kind == "comp" || kind == "eq") && field == "sidechain" {
 		route := effectInsertRoute(score, owner)
 		if text, textErr := jsonStringOrNumber(raw); (textErr == nil && (text == "" || text == "none")) || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			if route == "master" {
+				if kind == "eq" {
+					return nil, "", "", LineRange{}, refuse("sidechain_unavailable", "value", "an eq inserted on master uses its own input and takes no sidechain")
+				}
 				return nil, "", "", LineRange{}, refuse("sidechain_unavailable", "value", "a compressor inserted on master uses its own input and takes no sidechain; only bus music, group bus, or track compressors take one")
 			}
 			for i := 0; i < decl.NamedChildCount(); i++ {
@@ -291,9 +297,12 @@ func editFXField(source []byte, walker *walk.Walker, decl *gts.Node, owner, fiel
 	if err != nil {
 		return nil, "", "", LineRange{}, err
 	}
-	if kind == "comp" && field == "sidechain" {
+	if (kind == "comp" || kind == "eq") && field == "sidechain" {
+		if kind == "eq" && !eqNotationHasDynamic(FindNotationEffect(score, owner)) {
+			return nil, "", "", LineRange{}, refuse("sidechain_unavailable", "value", "eq sidechain requires at least one band with non-zero dyn_range")
+		}
 		route := effectInsertRoute(score, owner)
-		if err := checkSidechain(score, route, literal, "value"); err != nil {
+		if err := checkSidechainForKind(score, route, kind, literal, "value"); err != nil {
 			return nil, "", "", LineRange{}, err
 		}
 		if route == "track" {
@@ -397,6 +406,29 @@ func editMixerSetting(source []byte, walker *walk.Walker, decl *gts.Node, declKi
 		value, err := jsonStringOrNumber(raw)
 		if err != nil {
 			return nil, "", "", LineRange{}, fmt.Errorf("out must be a bus name")
+		}
+		if declKind == "bus_decl" {
+			if owner == "music" || owner == "sfx" {
+				return nil, "", "", LineRange{}, unsupportedMixerRoute("bus " + owner + " output routing is not implemented")
+			}
+			if value != "master" && value != "music" {
+				if value == owner {
+					return nil, "", "", LineRange{}, fmt.Errorf("CICADA-ROUTE: bus %s output routing forms a cycle involving %s", owner, value)
+				}
+				found := false
+				for _, bus := range score.Buses {
+					if bus.Name != "music" && bus.Name != "sfx" && bus.Name == value {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return nil, "", "", LineRange{}, unsupportedMixerRoute("bus " + owner + " output " + value + " is not implemented")
+				}
+				if busOutCreatesCycle(score.Buses, owner, value) {
+					return nil, "", "", LineRange{}, fmt.Errorf("CICADA-ROUTE: bus %s output routing forms a cycle involving %s", owner, value)
+				}
+			}
 		}
 		return editOneMixerSetting(source, walker, decl, declKind, field, value)
 	}
@@ -1314,6 +1346,33 @@ func findInsertedValue(source []byte, name, literal string, from int) int {
 
 func unsupportedMixerRoute(reason string) error {
 	return fmt.Errorf("CICADA-UNSUPPORTED: %s", reason)
+}
+
+func busOutCreatesCycle(buses []notation.Bus, owner, target string) bool {
+	outOf := make(map[string]string, len(buses))
+	for _, bus := range buses {
+		if bus.Name == "music" || bus.Name == "sfx" {
+			continue
+		}
+		for _, param := range bus.Params {
+			if param.Name == "out" {
+				outOf[bus.Name] = param.Value
+			}
+		}
+	}
+	outOf[owner] = target
+	cur := target
+	for steps := 0; steps <= len(buses); steps++ {
+		if cur == owner {
+			return true
+		}
+		next, ok := outOf[cur]
+		if !ok || next == "music" || next == "master" {
+			return false
+		}
+		cur = next
+	}
+	return true
 }
 
 func TrackMixerSourceText(params []notation.Param, name string) string {

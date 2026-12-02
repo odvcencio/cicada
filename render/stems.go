@@ -219,8 +219,8 @@ func newStemOutputWithReturns(dir string, p *project.Project, report Report, opt
 			return nil, err
 		}
 		out := "music"
-		if bus.Mixer.Out != nil && *bus.Mixer.Out == "master" {
-			out = "master"
+		if bus.Mixer.Out != nil {
+			out = *bus.Mixer.Out
 		}
 		hasInserts := len(bus.Mixer.Inserts) > 0 || (bus.Mixer.Inserts == nil && bus.Mixer.Insert != "" && bus.Mixer.Insert != "none")
 		hasAuto := false

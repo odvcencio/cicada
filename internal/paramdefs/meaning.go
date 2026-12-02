@@ -124,10 +124,13 @@ var meanings = map[string]string{
 	"fx.comp.mix":       "balance between compressed (1) and dry (0) signal, for parallel compression",
 	"fx.comp.sidechain": "the track or bus whose level drives the gain reduction instead of the compressor's own input",
 
-	"fx.eq.type":      "filter shape: peak, low_shelf, high_shelf, highpass or lowpass",
-	"fx.eq.frequency": "center or corner frequency of the filter",
-	"fx.eq.q":         "bandwidth of a peak or the steepness of a shelf or pass filter; higher values are narrower",
-	"fx.eq.gain":      "boost (positive) or cut (negative) of a peak or shelf",
+	"fx.eq.type":       "filter shape: peak, low_shelf, high_shelf, highpass or lowpass",
+	"fx.eq.frequency":  "center or corner frequency of the filter",
+	"fx.eq.q":          "bandwidth of a peak or the steepness of a shelf or pass filter; higher values are narrower",
+	"fx.eq.gain":       "boost (positive) or cut (negative) of a peak or shelf",
+	"fx.eq.dyn_thresh": "level above which dynamic EQ modulation engages",
+	"fx.eq.dyn_range":  "maximum dynamic gain shift applied when level exceeds dyn_thresh; negative cuts, positive boosts",
+	"fx.eq.sidechain":  "track whose level drives dynamic EQ bands instead of the EQ's own input",
 
 	"fx.deesser.frequency": "frequency above which sibilance is detected and reduced",
 	"fx.deesser.threshold": "sibilance level above which the de-esser reduces gain",

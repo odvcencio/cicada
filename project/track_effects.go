@@ -182,18 +182,22 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 		p.Kind, p.Drive = engine.TrackEffectDrive, &v
 		return p, "", err
 	case "eq":
-		v, err := masterEffectParams(effect)
-		p.Kind, p.EQ = engine.TrackEffectEQ, &v.EQ[0]
-		p.EQBands = [3]pro.Band{v.EQ[1], v.EQ[2], v.EQ[3]}
+		dynBands, sidechain, hasDyn, err := eqSpecFromValues(effect.Params)
 		if err != nil {
 			return p, "", err
 		}
-		for i, b := range v.EQ {
+		p.Kind = engine.TrackEffectEQ
+		p.EQ = &dynBands[0].Band
+		p.EQBands = [3]pro.Band{dynBands[1].Band, dynBands[2].Band, dynBands[3].Band}
+		if hasDyn {
+			p.DynamicEQ = &dynBands
+		}
+		for i, b := range dynBands {
 			if (i == 0 || b.Enabled) && (b.FrequencyHz < 10 || b.FrequencyHz > 19845) {
 				return p, "", fmt.Errorf("track EQ frequency must be 10 to 19845 Hz")
 			}
 		}
-		return p, "", p.Validate(rate)
+		return p, sidechain, p.Validate(rate)
 	case "delay":
 		v, err := DelayParamsFromValues(effect.Params)
 		if _, hasMix := effect.Params["mix"]; !hasMix {

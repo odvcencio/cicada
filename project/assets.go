@@ -279,8 +279,8 @@ func (p *Project) NeedsSampleEngine() bool {
 		used := false
 		for _, effect := range p.Effects {
 			if semanticEffectKind(effect) == "convolution" && MasterHasInsert(p, effect.ID) {
-				name, _, _, _ := convolutionSpec(effect)
-				used = used || name == asset.Name
+				name, _, _, _, _ := convolutionSpec(effect)
+				used = used || name != "" && name == asset.Name
 			}
 		}
 		if !used {

@@ -59,10 +59,14 @@ func newTrackEffectChainAtTempo(rate int, bpmMilli int64, specs []TrackEffectCon
 			}
 			c.latency += fx.DriveLatencyFrames
 		case TrackEffectEQ:
-			s.eq, err = pro.NewEQ(rate, p.eqBands())
-			if err == nil {
-				s.eqBand = *p.EQ
+			if p.hasDynamicEQ() {
 				err = s.initExtraStage(p, rate, bpmMilli)
+			} else {
+				s.eq, err = pro.NewEQ(rate, p.eqBands())
+				if err == nil {
+					s.eqBand = *p.EQ
+					err = s.initExtraStage(p, rate, bpmMilli)
+				}
 			}
 		case TrackEffectComp:
 			s.comp, err = fx.NewCompressor(rate)
@@ -138,7 +142,7 @@ func (c *trackEffectChain) processChain(l, r float32, tap func(track int) (float
 			l, r = s.width.Process(l, r)
 		default:
 			var fault, handled bool
-			l, r, fault, handled = s.processExtraStage(l, r)
+			l, r, fault, handled = s.processExtraStageWithSidechain(l, r, tap)
 			if handled {
 				c.fault = fault
 			}

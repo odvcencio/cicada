@@ -225,3 +225,55 @@ func TestBrowserFeaturesWavetableAndGranular(t *testing.T) {
 		t.Fatalf("expected --profile browser to allow unused std/presets wavetable/granular: %v\n%s", err, stderr.String())
 	}
 }
+
+func TestBrowserFeaturesProMixV5(t *testing.T) {
+	for _, tc := range []struct {
+		name, src, want string
+	}{
+		{
+			name: "nested-group-buses",
+			src:  "cicada 2\nbus drums { out = master }\nbus kick_bus { out = drums }\ntrack kick acid { out = kick_bus }\npattern p { c2 . }\nscene main { kick = p }\nsong { main }\n",
+			want: "nested bus-to-bus submix routing",
+		},
+		{
+			name: "procedural-convolution-ir",
+			src:  "cicada 2\nfx space convolution { preset = hall mix = 0.2 }\ntrack lead acid {}\nmaster { insert = space }\npattern p { c3 . }\nscene main { lead = p }\nsong { main }\n",
+			want: "procedural convolution IR",
+		},
+		{
+			name: "dynamic-eq-track",
+			src:  "cicada 2\nfx deq eq { dyn_thresh = -24dB dyn_range = -6dB }\ntrack lead acid { insert = deq }\npattern p { c3 . }\nscene main { lead = p }\nsong { main }\n",
+			want: "dynamic EQ",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := t.TempDir() + "/main.cicada"
+			if err := os.WriteFile(path, []byte(tc.src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out, stderr bytes.Buffer
+			if err := checkCommand([]string{path}, &out, &stderr); err != nil {
+				t.Fatalf("desktop check failed: %v\n%s", err, stderr.String())
+			}
+			out.Reset()
+			stderr.Reset()
+			if err := checkCommand([]string{"--profile", "browser", path}, &out, &stderr); err == nil {
+				t.Fatalf("expected --profile browser to reject %s", tc.name)
+			}
+			if !strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("expected %q in stderr, got:\n%s", tc.want, stderr.String())
+			}
+		})
+	}
+
+	// Static single-band EQ still passes browser profile cleanly.
+	staticPath := t.TempDir() + "/main.cicada"
+	staticSrc := "cicada 2\nfx seq eq { type = peak frequency = 1000Hz q = 1 gain = 3dB }\ntrack lead acid { insert = seq }\npattern p { c3 . }\nscene main { lead = p }\nsong { main }\n"
+	if err := os.WriteFile(staticPath, []byte(staticSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	if err := checkCommand([]string{"--profile", "browser", staticPath}, &out, &stderr); err != nil {
+		t.Fatalf("expected static single-band EQ to pass browser profile: %v\n%s", err, stderr.String())
+	}
+}

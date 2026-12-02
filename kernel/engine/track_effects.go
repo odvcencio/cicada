@@ -76,8 +76,8 @@ func (p TrackEffectConfig) Validate(rate int) error {
 	if p.SidechainTrack < 0 || p.SidechainTrack > MaxTracks {
 		return engineError("track compressor sidechain track is out of range")
 	}
-	if p.SidechainTrack != 0 && p.Kind != TrackEffectComp {
-		return engineError("external sidechain is only supported on compressor inserts")
+	if p.SidechainTrack != 0 && p.Kind != TrackEffectComp && !(p.Kind == TrackEffectEQ && p.hasDynamicEQ()) {
+		return engineError("external sidechain is only supported on compressor or dynamic EQ inserts")
 	}
 	if p.SidechainTrack != 0 && !trackSidechainEnabled {
 		return engineError("external track sidechain is not supported in this kernel build")
