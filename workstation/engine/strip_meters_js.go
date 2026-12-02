@@ -49,6 +49,9 @@ func mountStripMeters() enginewasm.Handle {
 	ctx, cancel := context.WithCancel(context.Background())
 	holds := map[string]*stripHold{}
 	var labelled time.Time
+	var proCache stripMasterProCache
+	var rollingGR rollingGRHold
+	var eqState eqSpectrumState
 	failures := 0
 	var reset atomic.Bool
 	onReset := js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -62,7 +65,9 @@ func mountStripMeters() enginewasm.Handle {
 	document.Call("addEventListener", "click", onReset)
 	go func() {
 		for {
-			visible := stripMetersVisible(document)
+			mixerVisible := stripMetersVisible(document)
+			eqVisible := eqSpectrumVisible(document)
+			visible := mixerVisible || eqVisible
 			wait := 250 * time.Millisecond
 			if visible {
 				wait = time.Second / 20
@@ -76,7 +81,8 @@ func mountStripMeters() enginewasm.Handle {
 				continue
 			}
 			// Master starts silent, so a frame without it does not read 0 dBFS.
-			frame := meterFrame{Master: pair{Peak: meterSilent, RMS: meterSilent}}
+			silent := meterFrame{Master: masterMeter{pair: pair{Peak: meterSilent, RMS: meterSilent}}}
+			frame := silent
 			if readNativeJSON(ctx, "/api/meters", 2*time.Second, 64<<10, &frame) != nil {
 				if ctx.Err() != nil {
 					continue
@@ -86,7 +92,14 @@ func mountStripMeters() enginewasm.Handle {
 					// Show silence instead of the last level, and drop the
 					// holds and clip lamps. The next good frame paints again.
 					clear(holds)
-					paintStripMeters(document, meterFrame{Master: pair{Peak: meterSilent, RMS: meterSilent}}, holds, &labelled, true)
+					rollingGR.reset()
+					if mixerVisible {
+						paintStripMeters(document, silent, holds, &labelled, true)
+						paintStripMasterPro(document, silent, &proCache, &rollingGR, time.Now())
+					}
+					if eqVisible {
+						paintEQSpectrums(document, nil, &eqState)
+					}
 				}
 				continue
 			}
@@ -99,8 +112,15 @@ func mountStripMeters() enginewasm.Handle {
 			cleared := reset.Swap(false)
 			if cleared {
 				clear(holds)
+				rollingGR.reset()
 			}
-			paintStripMeters(document, frame, holds, &labelled, cleared)
+			if mixerVisible {
+				paintStripMeters(document, frame, holds, &labelled, cleared)
+				paintStripMasterPro(document, frame, &proCache, &rollingGR, time.Now())
+			}
+			if eqVisible {
+				paintEQSpectrums(document, frame.Analysis.Spectrum, &eqState)
+			}
 		}
 	}()
 	var once sync.Once
@@ -139,7 +159,7 @@ func (f meterFrame) lookup(id string) pair {
 	var source map[string]pair
 	switch kind {
 	case "master":
-		return f.Master
+		return f.Master.pair
 	case "track":
 		source = f.Tracks
 	case "bus":

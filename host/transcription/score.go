@@ -50,12 +50,14 @@ func Complete(result Result, options Options) (Result, error) {
 			result.Warnings = append(result.Warnings, "Key is uncertain; chromatic notes are preserved and the key can be overridden.")
 		}
 	}
-	result.Meter, result.MeterConfidence = inferMeter(result.Notes, result.Tempo)
-	if result.MeterConfidence < .5 {
-		result.Warnings = append(result.Warnings, "Meter is uncertain; review the beat grouping.")
-	}
-	if result.Meter != "4/4" {
-		result.Warnings = append(result.Warnings, "The inferred meter is "+result.Meter+"; score rows use 4/4 bars while keeping the note sequence.")
+	if options.Meter != "" && !strings.EqualFold(options.Meter, "auto") {
+		_, _, meter, _ := parseMeter(options.Meter)
+		result.Meter, result.MeterConfidence = meter, 1
+	} else {
+		result.Meter, result.MeterConfidence = inferMeter(result.Notes, result.Tempo)
+		if result.MeterConfidence < .5 {
+			result.Warnings = append(result.Warnings, "Meter is uncertain; review the beat grouping.")
+		}
 	}
 	source, drift, err := scoreRows(result, options)
 	if err != nil {
@@ -71,6 +73,15 @@ func Complete(result Result, options Options) (Result, error) {
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
 
 func scoreRows(r Result, o Options) (string, float64, error) {
+	beats, unit := 4, 4
+	if r.Meter != "" && !strings.EqualFold(r.Meter, "auto") {
+		if b, u, _, err := parseMeter(r.Meter); err == nil {
+			beats, unit = b, u
+		}
+	}
+	barSteps := beats * (16 / unit)
+	chunkSteps := 4 * barSteps
+	maxSteps := 64 * barSteps
 	stepSeconds := 60 / r.Tempo / 4
 	stride := 16 / o.Grid
 	type span struct{ start, end int }
@@ -87,12 +98,12 @@ func scoreRows(r Result, o Options) (string, float64, error) {
 			}
 		}
 		end = max(end, start+stride)
-		if end > maxScoreSteps {
+		if end > maxSteps {
 			return "", 0, fmt.Errorf("transcription exceeds 64 score bars; use a shorter recording or slower tempo")
 		}
 		spans[i], lastEnd = span{start, end}, end
 	}
-	steps := (lastEnd + 15) / 16 * 16
+	steps := (lastEnd + barSteps - 1) / barSteps * barSteps
 	rows, bends := make([]string, steps), make([]float64, steps)
 	for i := range rows {
 		rows[i] = "."
@@ -104,7 +115,7 @@ func scoreRows(r Result, o Options) (string, float64, error) {
 		drift += math.Abs(float64(s.start)*stepSeconds-n.Start) + math.Abs(float64(s.end)*stepSeconds-n.End)
 		for step := s.start; step < s.end; step++ {
 			rows[step] = "-"
-			if step == s.start || step%64 == 0 {
+			if step == s.start || step%chunkSteps == 0 {
 				rows[step] = degreePitch(int(math.Round(n.MIDI)), root, mode)
 				crossed = crossed || step != s.start
 			}
@@ -112,20 +123,24 @@ func scoreRows(r Result, o Options) (string, float64, error) {
 		}
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "cicada 2\ntitle \"Transcribed melody\"\ntempo %.3f\nkey %s\n", r.Tempo, r.Key)
+	fmt.Fprintf(&out, "cicada 2\ntitle \"Transcribed melody\"\ntempo %.3f\n", r.Tempo)
+	if beats != 4 || unit != 4 {
+		fmt.Fprintf(&out, "meter %d/%d\n", beats, unit)
+	}
+	fmt.Fprintf(&out, "key %s\n", r.Key)
 	out.WriteString("instrument melody_voice {\n octave = 4\n voice mono {\n out = sine(pitch) * adsr(gate, 4ms, 30ms, 0.8, 12ms) * velocity\n }\n}\ntrack melody melody_voice { level = -6dB }\n")
 	if crossed {
 		out.WriteString("// Notes continuing across four-bar patterns are retriggered.\n")
 	}
-	chunks := (steps + 63) / 64
+	chunks := (steps + chunkSteps - 1) / chunkSteps
 	for chunk := range chunks {
-		begin, end := chunk*64, min((chunk+1)*64, steps)
+		begin, end := chunk*chunkSteps, min((chunk+1)*chunkSteps, steps)
 		fmt.Fprintf(&out, "pattern melody_%d {\n gate = 100%%\n", chunk+1)
-		for row := begin; row < end; row += 16 {
+		for row := begin; row < end; row += barSteps {
 			if row != begin {
 				out.WriteString(" |\n")
 			}
-			out.WriteString(" " + strings.Join(rows[row:row+16], " ") + "\n")
+			out.WriteString(" " + strings.Join(rows[row:row+barSteps], " ") + "\n")
 		}
 		out.WriteString(" bend:")
 		for _, value := range bends[begin:end] {
@@ -135,7 +150,7 @@ func scoreRows(r Result, o Options) (string, float64, error) {
 	}
 	out.WriteString("arrange {\n")
 	for chunk := range chunks {
-		begin, end := chunk*64, min((chunk+1)*64, lastEnd)
+		begin, end := chunk*chunkSteps, min((chunk+1)*chunkSteps, lastEnd)
 		fmt.Fprintf(&out, " place part_%d melody melody_%d { at = %dticks length = %dticks }\n", chunk+1, chunk+1, begin*240, (end-begin)*240)
 	}
 	out.WriteString("}\n")

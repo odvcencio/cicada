@@ -423,14 +423,44 @@ func stripMeter(id, name string) gosx.Node {
 		span("peak"), span("rms"), span("hold"), span("clip"))
 }
 
-// masterLoudness holds the master strip's loudness text. The engine fills it
-// from /api/meters.
+// masterLoudness holds the master strip's loudness, gain-reduction, and
+// phase correlation readouts. The engine fills them from /api/meters.
 func masterLoudness() gosx.Node {
 	var rows []gosx.Node
 	for _, item := range []struct{ key, label string }{{"momentary", "Momentary LUFS"}, {"short_term", "Short-term LUFS"}, {"integrated", "Integrated LUFS"}, {"true_peak", "True peak dBTP"}} {
 		rows = append(rows, gosx.El("div", gosx.El("dt", gosx.Text(item.label)), gosx.El("dd", gosx.Attrs(gosx.Attr("data-loudness", item.key)), gosx.Text("—"))))
 	}
-	return gosx.El("dl", gosx.Attrs(gosx.Attr("class", "strip-loudness"), gosx.Attr("aria-label", "Master loudness")), gosx.Fragment(rows...))
+	grRow := func(kind, label string, over bool) gosx.Node {
+		var extra []gosx.Node
+		if over {
+			extra = append(extra, gosx.El("span", gosx.Attrs(gosx.Attr("class", "strip-over-lamp"), gosx.Attr("data-master-over", "false")), gosx.Text("OVER")))
+		}
+		return gosx.El("div", gosx.Attrs(gosx.Attr("class", "strip-pro-row")),
+			gosx.El("span", gosx.Attrs(gosx.Attr("class", "strip-pro-label")), gosx.Text(label)),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "strip-gr-bar"), gosx.Attr("data-master-gr", kind), gosx.Attr("role", "img"), gosx.Attr("aria-label", label)),
+				gosx.El("span", gosx.Attrs(gosx.Attr("class", "strip-gr-bar__fill"))),
+				gosx.El("span", gosx.Attrs(gosx.Attr("class", "strip-gr-bar__hold"))),
+			),
+			gosx.El("span", gosx.Attrs(gosx.Attr("class", "strip-pro-val"), gosx.Attr("data-master-gr-text", kind)), gosx.Text("0.0")),
+			gosx.Fragment(extra...),
+		)
+	}
+	corrRow := gosx.El("div", gosx.Attrs(gosx.Attr("class", "strip-pro-row")),
+		gosx.El("span", gosx.Attrs(gosx.Attr("class", "strip-pro-label")), gosx.Text("Phase")),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "strip-corr-bar"), gosx.Attr("data-master-corr", ""), gosx.Attr("data-corr-warn", "false"), gosx.Attr("role", "img"), gosx.Attr("aria-label", "Stereo phase correlation -1 to +1")),
+			gosx.El("span", gosx.Attrs(gosx.Attr("class", "strip-corr-bar__zero"))),
+			gosx.El("span", gosx.Attrs(gosx.Attr("class", "strip-corr-bar__thumb"))),
+		),
+		gosx.El("span", gosx.Attrs(gosx.Attr("class", "strip-pro-val"), gosx.Attr("data-master-corr-text", "")), gosx.Text("—")),
+	)
+	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "strip-master-telemetry")),
+		gosx.El("dl", gosx.Attrs(gosx.Attr("class", "strip-loudness"), gosx.Attr("aria-label", "Master loudness")), gosx.Fragment(rows...)),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "strip-master-pro"), gosx.Attr("aria-label", "Master dynamics and correlation")),
+			grRow("comp", "Comp", false),
+			grRow("lim", "Lim", true),
+			corrRow,
+		),
+	)
 }
 
 // mixerField is the exact-value form of one mixer field: a labelled input and

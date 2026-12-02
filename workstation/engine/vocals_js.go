@@ -28,6 +28,7 @@ type vocalLaneView struct {
 }
 type vocalLaneProps struct {
 	End, Start, Stop int64
+	Meter            string `json:"meter"`
 	Selected, Track  string
 	Lanes            []vocalLaneView
 	Revision         string
@@ -296,20 +297,30 @@ func (u *vocalLanesUI) lane(id string) (vocalLaneView, bool) {
 	}
 	return vocalLaneView{}, false
 }
-func vocalPos(tick int64) string {
+func (u *vocalLanesUI) meterMap() seq.MeterMap {
+	return control.MeterMapForSignature(u.props.Meter)
+}
+
+func vocalPosIn(meterMap seq.MeterMap, tick int64) string {
 	if tick%seq.TicksPerStep != 0 {
 		return strconv.FormatInt(tick, 10) + "ticks"
 	}
-	bar, beat, step := control.GridPosition(tick)
+	bar, beat, step := control.GridPositionIn(meterMap, tick)
 	return fmt.Sprintf("@%d.%d.%d", bar, beat, step)
 }
+
+func (u *vocalLanesUI) pos(tick int64) string {
+	return vocalPosIn(u.meterMap(), tick)
+}
+
 func (u *vocalLanesUI) grid() int64 {
 	value := u.root.Call("querySelector", "select[name=vocalSnap]").Get("value").String()
+	m := u.meterMap()
 	switch value {
 	case "beat":
-		return control.GridBeatTicks()
+		return m.BeatTicks(0)
 	case "bar":
-		return control.GridBarTicks()
+		return m.BarTicks(0)
 	case "free":
 		return 1
 	default:
@@ -376,7 +387,7 @@ func (u *vocalLanesUI) renderSelection(draft bool) {
 			if start {
 				value, lo, hi = u.region.Start, lane.Start, u.region.End-1
 			}
-			for k, v := range map[string]string{"aria-valuenow": strconv.FormatInt(value, 10), "aria-valuemin": strconv.FormatInt(lo, 10), "aria-valuemax": strconv.FormatInt(hi, 10), "aria-valuetext": vocalPos(value), "aria-orientation": "horizontal"} {
+			for k, v := range map[string]string{"aria-valuenow": strconv.FormatInt(value, 10), "aria-valuemin": strconv.FormatInt(lo, 10), "aria-valuemax": strconv.FormatInt(hi, 10), "aria-valuetext": u.pos(value), "aria-orientation": "horizontal"} {
 				edge.Call("setAttribute", k, v)
 			}
 		}
@@ -395,14 +406,14 @@ func (u *vocalLanesUI) renderSelection(draft bool) {
 		for name, tick := range map[string]int64{"recordStart": u.region.Start, "recordEnd": u.region.End} {
 			input := form.Call("querySelector", "input[name="+name+"]")
 			if workspacePresent(input) {
-				input.Set("value", vocalPos(tick))
+				input.Set("value", u.pos(tick))
 				if draft {
 					input.Call("dispatchEvent", js.Global().Get("Event").New("input", map[string]any{"bubbles": true}))
 				}
 			}
 		}
 	}
-	seconds := musictime.SecondsBetween(control.GridMeterMap(), lane.Tempo, lane.TempoChanges, u.region.Start, u.region.End)
+	seconds := musictime.SecondsBetween(u.meterMap(), lane.Tempo, lane.TempoChanges, u.region.Start, u.region.End)
 	for _, selector := range []string{"input[name=gainDB]", "[data-vocal-gain-slider]"} {
 		if input := u.root.Call("querySelector", selector); workspacePresent(input) {
 			// Keep the user's decimal entry intact while typing. The slider and
@@ -416,7 +427,7 @@ func (u *vocalLanesUI) renderSelection(draft bool) {
 	if selectMode := u.root.Call("querySelector", "[name=auditionMode]"); workspacePresent(selectMode) {
 		selectMode.Set("value", u.auditionMode)
 	}
-	readout := fmt.Sprintf("%s · %s → %s · %.2f s · %s", lane.Label, vocalPos(u.region.Start), vocalPos(u.region.End), seconds, control.VocalGainText(u.gainDB))
+	readout := fmt.Sprintf("%s · %s → %s · %.2f s · %s", lane.Label, u.pos(u.region.Start), u.pos(u.region.End), seconds, control.VocalGainText(u.gainDB))
 	for name, value := range map[string]float64{"offsetMS": u.edits.OffsetMS, "fadeMS": u.edits.FadeMS, "crossfadeMS": u.edits.CrossfadeMS} {
 		if input := workspaceField(u.root, name); workspacePresent(input) && !js.Global().Get("document").Get("activeElement").Equal(input) {
 			input.Set("value", strconv.FormatFloat(value, 'f', -1, 64))
@@ -436,8 +447,9 @@ func (u *vocalLanesUI) readPositions() {
 	if !workspacePresent(form) {
 		return
 	}
-	a, e1 := musictime.MusicalTicks(control.GridMeterMap(), workspaceFieldValue(form, "recordStart"), true)
-	b, e2 := musictime.MusicalTicks(control.GridMeterMap(), workspaceFieldValue(form, "recordEnd"), true)
+	m := u.meterMap()
+	a, e1 := musictime.MusicalTicks(m, workspaceFieldValue(form, "recordStart"), true)
+	b, e2 := musictime.MusicalTicks(m, workspaceFieldValue(form, "recordEnd"), true)
 	lane, ok := u.lane(u.selected)
 	if ok && e1 == nil && e2 == nil && a >= lane.Start && b <= min(lane.End, u.props.End) && a < b {
 		u.region = control.VocalRange{Start: a, End: b}
@@ -578,7 +590,7 @@ func (u *vocalLanesUI) click(e js.Value) {
 		setTakeSection(form, "")
 		for name, tick := range map[string]int64{"recordStart": u.region.Start, "recordEnd": u.region.End} {
 			input := workspaceField(form, name)
-			input.Set("value", vocalPos(tick))
+			input.Set("value", u.pos(tick))
 			input.Call("dispatchEvent", js.Global().Get("Event").New("input", map[string]any{"bubbles": true}))
 		}
 		form.Call("scrollIntoView", map[string]any{"block": "center", "behavior": "auto"})
@@ -679,21 +691,23 @@ func (u *vocalLanesUI) zoom(center bool) {
 	if math.IsNaN(viewport) || math.IsInf(viewport, 0) || math.IsNaN(label) || math.IsInf(label, 0) || label < 0 || viewport <= label {
 		return
 	}
+	m := u.meterMap()
+	barTicks := m.BarTicks(0)
 	width := viewport
 	value := u.root.Call("querySelector", "select[name=vocalZoom]").Get("value").String()
 	if value != "song" {
 		bars, _ := strconv.Atoi(strings.Fields(value)[0])
 		if bars > 0 {
-			width = max(viewport, label+max(1., viewport-label)*float64(u.props.End)/float64(int64(bars)*control.GridBarTicks()))
+			width = max(viewport, label+max(1., viewport-label)*float64(u.props.End)/float64(int64(bars)*barTicks))
 		}
 	}
 	width = min(2000000., width)
-	ticks := control.VocalRulerTicks(u.props.End, width-label)
+	ticks := control.VocalRulerTicksIn(m, u.props.End, width-label)
 	if len(ticks) == 0 {
 		return
 	}
 	u.world.Get("style").Set("width", fmt.Sprintf("%.2fpx", width))
-	u.world.Get("style").Call("setProperty", "--vocal-grid", fmt.Sprintf("%.6f%%", 100*float64(control.GridBarTicks())/float64(u.props.End)))
+	u.world.Get("style").Call("setProperty", "--vocal-grid", fmt.Sprintf("%.6f%%", 100*float64(barTicks)/float64(u.props.End)))
 	if center {
 		u.scroll.Set("scrollLeft", float64(u.region.Start)/float64(u.props.End)*(width-label))
 	}
@@ -701,7 +715,7 @@ func (u *vocalLanesUI) zoom(center bool) {
 	ruler.Call("replaceChildren")
 	for _, tick := range ticks {
 		span := js.Global().Get("document").Call("createElement", "span")
-		span.Set("textContent", strconv.FormatInt(tick/control.GridBarTicks()+1, 10))
+		span.Set("textContent", strconv.FormatInt(tick/barTicks+1, 10))
 		span.Get("style").Set("left", fmt.Sprintf("%.6f%%", 100*float64(tick)/float64(u.props.End)))
 		ruler.Call("appendChild", span)
 	}

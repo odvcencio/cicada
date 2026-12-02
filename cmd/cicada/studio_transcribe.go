@@ -92,6 +92,9 @@ func (s *studio) transcribe(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		options.Key = r.FormValue("key")
+		if value := r.FormValue("meter"); value != "" {
+			options.Meter = value
+		}
 		files := r.MultipartForm.File["wav"]
 		if len(files) != 1 || files[0].Size > studioTranscribeMaxBytes {
 			studioJSON(w, http.StatusBadRequest, map[string]string{"error": "choose one WAV file of at most 32 MiB"})

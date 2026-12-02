@@ -148,6 +148,7 @@ func TestTranscriptionPreviewIsPrivateAndRevisionChecked(t *testing.T) {
 	}
 	fields.Set("takeId", "retained")
 	fields.Set("grid", "16")
+	fields.Set("meter", "3/4")
 	response = post(t, client, app.URL+"/__actions/transcribe", fields, false, app.URL)
 	response.Body.Close()
 	if response.StatusCode != http.StatusSeeOther {

@@ -347,7 +347,17 @@ func eqCurveSVG(p *project.Project, effect mixerReturn) gosx.Node {
 		gosx.El("path", gosx.Attrs(gosx.Attr("class", "dsp-curve-line"), gosx.Attr("d", line.String()))),
 		gosx.Fragment(nodes...),
 	)
-	return gosx.El("figure", gosx.Attrs(gosx.Attr("class", "dsp-viz"), gosx.Attr("data-dsp-viz", "eq")), svg)
+	stage := gosx.El("div", gosx.Attrs(gosx.Attr("class", "dsp-eq-stage")),
+		gosx.El("canvas", gosx.Attrs(
+			gosx.Attr("class", "dsp-eq-spectrum"),
+			gosx.Attr("data-eq-spectrum", ""),
+			gosx.Attr("width", fmt.Sprintf("%.0f", width)),
+			gosx.Attr("height", fmt.Sprintf("%.0f", height)),
+			gosx.Attr("aria-hidden", "true"),
+		)),
+		svg,
+	)
+	return gosx.El("figure", gosx.Attrs(gosx.Attr("class", "dsp-viz"), gosx.Attr("data-dsp-viz", "eq")), stage)
 }
 
 func effectNumericParam(p *project.Project, effect mixerReturn, field string, fallback float64) float64 {

@@ -53,7 +53,7 @@ type placementViewPreference struct {
 
 const placementViewStorage = "cicada-placement-view"
 
-func readPlacementViewPreference(key string) (p placementViewPreference) {
+func readPlacementViewPreference(key string, meter seq.MeterMap) (p placementViewPreference) {
 	p.Zoom = "48"
 	// A scene song opens fitted to the window, except on a phone-width
 	// window, where a whole song would leave section names a letter wide.
@@ -71,7 +71,7 @@ func readPlacementViewPreference(key string) (p placementViewPreference) {
 	default:
 		p.Zoom = "48"
 	}
-	p.Snap = normalizedPlacementSnap(p.Snap)
+	p.Snap = normalizedPlacementSnapFor(p.Snap, meter)
 	if p.Scroll < 0 || math.IsNaN(p.Scroll) || math.IsInf(p.Scroll, 0) {
 		p.Scroll = 0
 	}
@@ -101,6 +101,9 @@ func (v *placementView) find() bool {
 	v.root = root
 	if signature := workspaceAttr(root, "data-timeline-meter"); signature != v.signature {
 		v.signature, v.meter = signature, arrangementMeter(signature)
+		if v.snap != "" {
+			v.snap = normalizedPlacementSnapFor(v.snap, v.meter)
+		}
 	}
 	key := placementViewStorage
 	scrollSelector, worldSelector := ".placement-scroll", ".placement-timeline"
@@ -109,7 +112,7 @@ func (v *placementView) find() bool {
 		scrollSelector, worldSelector = ".timeline", ".scene-timeline"
 	}
 	if key != v.key {
-		p := readPlacementViewPreference(key)
+		p := readPlacementViewPreference(key, v.meter)
 		v.key, v.zoom, v.snap, v.copyDrag, v.follow, v.left, v.stored = key, p.Zoom, p.Snap, p.Copy, p.Follow, p.Scroll, p
 		v.drawTool, v.brush = p.Draw, p.Brush
 		v.paused, v.playing = false, false
@@ -279,7 +282,7 @@ func (v *placementView) event(event js.Value) {
 			target.Set("value", value)
 			v.scale(true)
 		case "placementSnap":
-			v.snap = normalizedPlacementSnap(value)
+			v.snap = normalizedPlacementSnapFor(value, v.meter)
 			target.Set("value", v.snap)
 		case "placementCopy":
 			v.copyDrag = checked.Type() == js.TypeBoolean && checked.Bool()

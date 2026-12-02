@@ -25,8 +25,8 @@ arrange {
 `
 
 // Studio opens a song in 3/4: every read route answers without a server
-// error, and the edit service writes positions on the song's meter. Studio's
-// own views and gestures still draw a 4/4 grid until time-signatures phase 5.
+// error, and the edit service, punch-range timeline, and live note recording
+// all operate on the song's meter.
 func TestStudioOpensASongInThreeFour(t *testing.T) {
 	isolateState(t)
 	path := filepath.Join(t.TempDir(), "waltz.cicada")
@@ -67,5 +67,18 @@ func TestStudioOpensASongInThreeFour(t *testing.T) {
 	body = `{"version":1,"revision":"` + edits.Revision(data) + `","intents":[{"kind":"addmarker","name":"late","settings":{"at":"@2.4.1"}}]}`
 	if r := studioCallRaw(t, h, "/api/intents", body); r.Code == http.StatusOK || !strings.Contains(r.Body.String(), "which is in 3/4") {
 		t.Fatalf("a fourth beat in 3/4: %d %s", r.Code, r.Body.String())
+	}
+	// Punch-range recording timeline resolves non-4/4 positions.
+	tl, err := recordingTimeline(p, &studioRecordingSettings{Start: "@2.1.1", End: "@4.1.1"})
+	if err != nil {
+		t.Fatalf("recordingTimeline in 3/4: %v", err)
+	}
+	if tl.StartTick != 2880 || tl.EndTick != 3*2880 || tl.Meter == nil || tl.Meter.Beats != 3 || tl.Meter.Unit != 4 {
+		t.Fatalf("unexpected 3/4 recordingTimeline: %+v", tl)
+	}
+	// Live note recording intent commits cleanly in 3/4.
+	liveBody := `{"version":1,"revision":"` + edits.Revision(data) + `","intents":[{"kind":"recordoverdub","track":"bass","name":"bass_overdub","start_tick":0,"length_ticks":2880,"notes":[{"note":60,"tick":0,"endtick":480,"velocity":100}]}]}`
+	if r := studioCallRaw(t, h, "/api/intents", liveBody, studioProjectReceipt(t, path)); r.Code != http.StatusOK {
+		t.Fatalf("live note recording in 3/4 failed: %d %s", r.Code, r.Body.String())
 	}
 }

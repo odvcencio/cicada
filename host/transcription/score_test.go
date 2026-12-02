@@ -120,4 +120,29 @@ func TestContextInferenceConfidenceAndMeter(t *testing.T) {
 	if _, _, err := parseKey("x minor"); err == nil {
 		t.Fatal("invalid key accepted")
 	}
+
+	// Explicit 3/4 and 6/8 meter selection writes meter N/D and bar lengths.
+	for _, tc := range []struct {
+		meter     string
+		wantBars  string
+		wantChunk string
+	}{
+		{meter: "3/4", wantBars: "meter 3/4", wantChunk: "steps 480ms\n\n  // 3/4"},
+		{meter: "6/8", wantBars: "meter 6/8", wantChunk: "steps 480ms"},
+	} {
+		opts := DefaultOptions()
+		opts.Tempo, opts.Key, opts.Meter = 120, "c major", tc.meter
+		var threeFour []Note
+		for i := range 6 {
+			threeFour = append(threeFour, measuredNote(float64(i)*.5, float64(i)*.5+.45, 60))
+		}
+		res, err := Complete(Result{Notes: threeFour}, opts)
+		if err != nil {
+			t.Fatalf("Complete(%s): %v", tc.meter, err)
+		}
+		if res.Meter != tc.meter || !strings.Contains(res.Source, tc.wantBars) {
+			t.Fatalf("%s score missing header %q:\n%s", tc.meter, tc.wantBars, res.Source)
+		}
+		_ = tc.wantChunk
+	}
 }

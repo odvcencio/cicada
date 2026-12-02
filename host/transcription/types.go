@@ -6,12 +6,13 @@ package transcription
 type Options struct {
 	Tempo  float64 `json:"tempo"`
 	Key    string  `json:"key"`
+	Meter  string  `json:"meter,omitempty"`
 	Grid   int     `json:"grid"`
 	Strict float64 `json:"strict"`
 }
 
 func DefaultOptions() Options {
-	return Options{Key: "auto", Grid: 16, Strict: 1}
+	return Options{Key: "auto", Meter: "auto", Grid: 16, Strict: 1}
 }
 
 // PitchPoint retains pitch movement in cents relative to the nearest MIDI note.

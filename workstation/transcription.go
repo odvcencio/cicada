@@ -12,7 +12,6 @@ import (
 
 	"m31labs.dev/cicada/host/audition"
 	"m31labs.dev/cicada/host/transcription"
-	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/cicada/workstation/ui"
@@ -39,12 +38,37 @@ func (s *studioApp) transcription(ctx *server.Context, v workspace, csrf string)
 			choices = append(choices, gosx.El("option", gosx.Attrs(gosx.Attr("value", take.ID)), gosx.Text(take.ID)))
 		}
 	}
+	meterChoices := []string{"auto", "4/4", "3/4", "6/8", "5/4", "7/8"}
+	if v.Project != nil && v.Project.Meter != nil {
+		songMeter := meterName(v.Project.Meter)
+		seen := false
+		for _, c := range meterChoices {
+			if c == songMeter {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			meterChoices = append(meterChoices, songMeter)
+		}
+	}
+	var meterOptions []gosx.Node
+	for _, choice := range meterChoices {
+		attrs := gosx.Attrs(gosx.Attr("value", choice))
+		label := choice
+		if choice == "auto" {
+			label = "Auto"
+			attrs = append(attrs, gosx.BoolAttr("selected"))
+		}
+		meterOptions = append(meterOptions, gosx.El("option", attrs, gosx.Text(label)))
+	}
 	form := gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", "/__actions/transcribe"), gosx.Attr("enctype", "multipart/form-data"), gosx.Attr("class", "generator-form action-form")),
 		hidden("csrf_token", csrf), hidden("revision", v.Revision), hidden(action.ReturnTargetField, "/?panel=takes"),
 		field("Recording", gosx.El("select", gosx.Attrs(gosx.Attr("name", "takeId")), gosx.Fragment(choices...))),
 		field("Single melody WAV", gosx.El("input", gosx.Attrs(gosx.Attr("type", "file"), gosx.Attr("name", "wav"), gosx.Attr("accept", ".wav,audio/wav")))),
 		field("Tempo (blank = automatic)", numberInput("tempo", "", "20", "300")),
 		field("Key (blank = automatic)", gosx.El("input", gosx.Attrs(gosx.Attr("name", "key"), gosx.Attr("placeholder", "C major")))),
+		field("Meter", gosx.El("select", gosx.Attrs(gosx.Attr("name", "meter")), gosx.Fragment(meterOptions...))),
 		field("Note grid", gosx.El("select", gosx.Attrs(gosx.Attr("name", "grid")),
 			gosx.El("option", gosx.Attrs(gosx.Attr("value", "4")), gosx.Text("1/4")),
 			gosx.El("option", gosx.Attrs(gosx.Attr("value", "8")), gosx.Text("1/8")),
@@ -103,8 +127,7 @@ func (s *studioApp) transcriptionAudio(w http.ResponseWriter, r *http.Request) {
 	for _, event := range events {
 		duration = max(duration, event.Tick, event.EndTick)
 	}
-	// The transcriber writes a 4/4 score (time-signatures phase 6 adds a meter option).
-	bars := min(4, int((seq.MeterMap{}).BarsUntil(duration)))
+	bars := min(4, int(p.MeterMap().BarsUntil(duration)))
 	audio, err := audition.Render([]byte(result.Source), 44100, bars, .2)
 	if err != nil {
 		http.Error(w, "cannot render this score preview", http.StatusUnprocessableEntity)
@@ -135,6 +158,9 @@ func (s *studioApp) transcribeMelody(ctx *action.Context) error {
 		}
 	}
 	options.Key = ctx.FormData["key"]
+	if meter := ctx.FormData["meter"]; meter != "" {
+		options.Meter = meter
+	}
 	options.Grid, err = strconv.Atoi(ctx.FormData["grid"])
 	if err != nil {
 		return action.Validation("Choose a quarter, eighth or sixteenth note grid.", nil, nil)
@@ -158,7 +184,7 @@ func (s *studioApp) transcribeMelody(ctx *action.Context) error {
 		}
 		var body bytes.Buffer
 		writer := multipart.NewWriter(&body)
-		for key, value := range map[string]string{"tempo": ctx.FormData["tempo"], "key": options.Key, "grid": strconv.Itoa(options.Grid)} {
+		for key, value := range map[string]string{"tempo": ctx.FormData["tempo"], "key": options.Key, "meter": options.Meter, "grid": strconv.Itoa(options.Grid)} {
 			if err := writer.WriteField(key, value); err != nil {
 				return err
 			}

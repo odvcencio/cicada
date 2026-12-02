@@ -56,6 +56,7 @@ type vocalLane struct {
 
 type vocalLanesProps struct {
 	Revision     string                `json:"revision"`
+	Meter        string                `json:"meter,omitempty"`
 	End          int64                 `json:"end"`
 	Selected     string                `json:"selected"`
 	Start        int64                 `json:"start"`
@@ -408,7 +409,7 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 				phrases = comp.Segments
 			}
 		}
-		laneEditor = s.vocalLanes(ctx, v, csrf, chosen, lanes, state.Comps, vocalLanesProps{Revision: v.Revision, End: end, Selected: selected.ID, Start: lo, Stop: hi, Lanes: lanes, Track: chosen, Phrases: phrases}, active, button)
+		laneEditor = s.vocalLanes(ctx, v, csrf, chosen, lanes, state.Comps, vocalLanesProps{Revision: v.Revision, Meter: meterName(p.Meter), End: end, Selected: selected.ID, Start: lo, Stop: hi, Lanes: lanes, Track: chosen, Phrases: phrases}, active, button)
 	}
 	sectionHelp := gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted vocal-section-help")), gosx.Text(scoreCountInLabel(p)+". Each pass gets a take lane. Choose a phrase to update the comp."))
 	punchHelp := gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted vocal-punch-help")), gosx.Text(scoreCountInLabel(p)+", then backing pre-roll before the punch. Recording stops at Punch out. A clean pass updates that range in your vocal; Undo restores the previous choices."))
