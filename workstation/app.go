@@ -136,7 +136,7 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 				(r.URL.Path == midiImportPath && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")) {
 				limit = 65 << 20
 			}
-			if r.URL.Path == visualSampleUpload {
+			if r.URL.Path == visualSampleUpload || r.URL.Path == visualAutoSlicePath {
 				limit = recording.MaxInputBytes
 			}
 			if r.URL.Path == visualSamplerPath {
@@ -193,6 +193,7 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	app.Mount("POST "+visualWaveformPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.visualSamplerMedia(w, r, "/api/visual-sampler/waveform")
 	}))
+	app.Mount("POST "+visualAutoSlicePath, http.HandlerFunc(s.visualAutoSlice))
 	app.Mount("POST "+visualSoundpackExport, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.visualSamplerMedia(w, r, "/api/visual-sampler/export")
 	}))

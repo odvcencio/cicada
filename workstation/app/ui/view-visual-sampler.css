@@ -54,6 +54,9 @@
 .visual-panels { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:10px; }
 .visual-card { display:grid; gap:8px; min-width:0; align-content:start; border:1px solid var(--border); border-radius:6px; padding:12px; background:var(--panel); }
 .visual-card h2 { margin:0; font-size:15px; }
+.visual-autoslice { display:grid; gap:8px; margin-top:4px; padding-top:8px; border-top:1px solid var(--border); }
+.visual-autoslice h3 { margin:0; font-size:13px; color:var(--muted); }
+.visual-autoslice-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; align-items:end; }
 .visual-zone-fields { border:0; padding:0; margin:0; display:grid; gap:8px; min-width:0; }
 .visual-note-fields,.visual-layer-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; align-items:end; }
 .visual-layer-fields > :last-child { align-self:center; }

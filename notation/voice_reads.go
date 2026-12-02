@@ -79,7 +79,7 @@ var PatternSyntax = map[string]string{
 	"drum_lane": "structure", "drum_lane_label": "structure", "drum_hit": "structure", "hit": "structure",
 	"accent_hit": InputHitAccent, "velocity_hit": InputHitVelocity, "performed_note": "structure", "performed_group": "structure",
 	"performed_expression": "structure", "_name": "structure", "identifier": "structure", "qualified_name": "structure",
-	"number": "structure", "integer": "structure", "fraction": "structure", "tick_count": "structure", "comment": "structure",
+	"number": "structure", "integer": "structure", "fraction": "structure", "tick_count": "structure", "_signed_tick_count": "structure", "comment": "structure",
 	// keywords and punctuation
 	"pattern": "structure", "acid": "structure", "notes": "structure", "drums": "structure", "performance": "structure",
 	"{": "structure", "}": "structure", "=": "structure", ":": "structure", ";": "structure", ".": "structure", "-": "structure",

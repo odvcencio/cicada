@@ -93,6 +93,8 @@ func gridSourceTarget(intent Intent) (id, lane string, index int, shared string,
 		entity, shared = in.Entity, in.Shared
 	case *SetPatternSettings:
 		entity, step = in.Entity, false
+	case *SetPatternMIDIFX:
+		entity, step = in.Entity, false
 	case *ResizePattern:
 		entity, shared, step = in.Entity, in.Shared, false
 	case *SetRange:

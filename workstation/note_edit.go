@@ -123,7 +123,9 @@ func gridVelocityLane(p project.Pattern, selected int, gridLines []string, form 
 		}
 		label := fmt.Sprintf("%s step %d velocity", p.ID, i+1)
 		value := strconv.Itoa(ref.Velocity)
-		attrs = append(attrs, gosx.Attr("style", "--velocity:"+value), gosx.Attr("data-value", value), gosx.Attr("data-selected", i+1 == selected))
+		rawNote, _ := json.Marshal(ref)
+		attrs = append(attrs, gosx.Attr("style", "--velocity:"+value), gosx.Attr("data-value", value),
+			gosx.Attr("data-selected", i+1 == selected), gosx.Attr("data-velocity-note", string(rawNote)))
 		link := gosx.El("a", gosx.Attrs(gosx.Attr("href", stepURL(i+1)), gosx.Attr("aria-label", label+" "+value), gosx.Attr("title", label+" "+value)))
 		var slider gosx.Node = gosx.Fragment()
 		if !strings.Contains(p.ID, ".") {

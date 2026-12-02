@@ -587,6 +587,9 @@ func scheduledEngineReason(score *notation.Score, opts Options) string {
 			return "performance pattern " + pattern.Name
 		}
 	}
+	if project.ScoreHasMIDIFX(score) {
+		return "MIDI FX pattern"
+	}
 	// Modulators and routes (spec 24) need the engine, which owns the control grid.
 	switch {
 	case len(score.Modulators) > 0 || len(score.Routes) > 0:

@@ -174,6 +174,11 @@ func shellCaptures(form, submitter js.Value) bool {
 		return workspacePresent(domCall(form, "closest", "#view-panel-mixer .strip"))
 	case "/__actions/notes":
 		return workspaceFieldValue(form, "op") == "velocity" || workspacePresent(domCall(form, "closest", "[data-roll-edit]"))
+	case "/__actions/pattern":
+		cmd := workspaceFieldValue(form, "action")
+		if cmd == "performed-gesture-batch" || cmd == "midi-fx" {
+			return true
+		}
 	}
 	if id := workspaceAttr(form, "id"); id == "undo-form" || id == "redo-form" {
 		return true

@@ -59,6 +59,22 @@ func (e *patternCompileError) Unwrap() error { return e.err }
 // CompilePattern lowers one validated source pattern. Drum lanes become one
 // kernel pattern each, so the engine can assign a voice to each lane.
 func CompilePattern(score *notation.Score, source notation.Pattern, track notation.Track) ([]CompiledPattern, error) {
+	compiled, err := compileRawPattern(score, source, track)
+	if err != nil {
+		return nil, err
+	}
+	if source.Kind != "drums" && len(compiled) > 0 {
+		if err := ApplyMIDIFX(score, source, &compiled[0].Pattern); err != nil {
+			return nil, err
+		}
+		if err := compiled[0].Pattern.Validate(); err != nil {
+			return nil, err
+		}
+	}
+	return compiled, nil
+}
+
+func compileRawPattern(score *notation.Score, source notation.Pattern, track notation.Track) ([]CompiledPattern, error) {
 	kitTrack := false
 	for _, kit := range score.Kits {
 		if kit.Name == track.Kind {

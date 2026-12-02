@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -192,12 +193,16 @@ type visualSamplerUI struct {
 	graphSeq        uint64
 	pendingMic      bool
 	uploading       bool
+	slicing         bool
 	closing         bool
 	previousRender  *visualGraphRenderBackup
 	expansionRev    *visualExpansionReview
 	expansionRange  *[2]int
 	savedGraph      string
 	drag            *visualZoneDrag
+	wavBytes        map[string][]byte
+	sliceCancel     context.CancelFunc
+	sliceSeq        uint64
 }
 
 var visualNumberFields = [5]string{"Root", "KeyLow", "KeyHigh", "VelocityLow", "VelocityHigh"}
@@ -247,6 +252,10 @@ func mountVisualSampler(host enginewasm.Context) (enginewasm.Handle, error) {
 	}
 	u.field("note").Set("value", "60")
 	u.field("velocity").Set("value", "80")
+	u.field("slice_sensitivity").Set("value", "50")
+	u.field("slice_min_ms").Set("value", "80")
+	u.field("slice_start_key").Set("value", "24")
+	u.wavBytes = map[string][]byte{}
 	u.waveform = newVisualWaveform(u.wavePanel, u)
 	u.graphRecordings = newVisualGraphRecordings(graphPanel.Call("querySelector", "[data-graph-recordings]"), func() {
 		u.syncSave(nil)
@@ -298,6 +307,10 @@ func (u *visualSamplerUI) dispose() {
 	if u.graphCancel != nil {
 		u.graphCancel()
 	}
+	if u.sliceCancel != nil {
+		u.sliceCancel()
+	}
+	u.wavBytes = nil
 	u.waveform.release()
 	u.graphRecordings.release()
 	if workspacePresent(u.scrollObserver) {
@@ -554,6 +567,7 @@ func (u *visualSamplerUI) refresh() {
 	u.field("OneShot").Set("checked", zone != nil && zone.OneShot)
 	u.action("map").Set("disabled", u.sample == "" || u.problem != "")
 	u.action("layer").Set("disabled", u.sample == "" || zone == nil || u.problem != "" || zone.Count > 1 || zone.Release || zone.VelocityLow == zone.VelocityHigh)
+	u.action("auto-slice").Set("disabled", u.sample == "" || u.problem != "" || u.uploading || u.slicing)
 	u.renderZones(clash)
 	if u.view == "waveform" {
 		u.waveform.show(u.docMap, u.selected, rows, u.problem)
@@ -851,6 +865,10 @@ func (u *visualSamplerUI) rerenderGraph() {
 	if u.graphCancel != nil {
 		u.graphCancel()
 	}
+	if u.sliceCancel != nil {
+		u.sliceCancel()
+	}
+	u.wavBytes = nil
 	u.graphSeq++
 	seq := u.graphSeq
 	reqCtx, reqCancel := context.WithCancel(u.ctx)
@@ -956,6 +974,10 @@ func (u *visualSamplerUI) expandGraph(mode string) {
 	if u.graphCancel != nil {
 		u.graphCancel()
 	}
+	if u.sliceCancel != nil {
+		u.sliceCancel()
+	}
+	u.wavBytes = nil
 	u.graphSeq++
 	seq := u.graphSeq
 	reqCtx, reqCancel := context.WithCancel(u.ctx)
@@ -1256,6 +1278,189 @@ func (u *visualSamplerUI) sliceZone(zone visualZone, asset visualAsset, cut, fir
 	return nil
 }
 
+func (u *visualSamplerUI) autoSlice() {
+	if u.docMap == nil || u.problem != "" || u.uploading || u.slicing {
+		return
+	}
+	var asset *visualAsset
+	for i := range u.docMap.Assets {
+		if u.docMap.Assets[i].ID == u.sample {
+			asset = &u.docMap.Assets[i]
+			break
+		}
+	}
+	if asset == nil && u.selected >= 0 && u.selected < len(u.docMap.Zones) {
+		for i := range u.docMap.Assets {
+			if u.docMap.Assets[i].ID == u.docMap.Zones[u.selected].Asset {
+				asset = &u.docMap.Assets[i]
+				break
+			}
+		}
+	}
+	if asset == nil && len(u.docMap.Assets) > 0 {
+		asset = &u.docMap.Assets[0]
+	}
+	if asset == nil {
+		u.notice("Upload or record a WAV sample before auto-slicing.", true)
+		return
+	}
+
+	sens, ok := valueAsInt(u.field("slice_sensitivity"))
+	if !ok {
+		sens = 50
+	}
+	sens = clampInt(sens, 1, 100)
+	minMS, ok := valueAsInt(u.field("slice_min_ms"))
+	if !ok {
+		minMS = 80
+	}
+	minMS = clampInt(minMS, 10, 2000)
+	startKey, ok := valueAsInt(u.field("slice_start_key"))
+	if !ok {
+		startKey = 24
+	}
+	startKey = clampInt(startKey, 0, 127)
+
+	if u.sliceCancel != nil {
+		u.sliceCancel()
+	}
+	u.sliceSeq++
+	seq := u.sliceSeq
+	reqCtx, reqCancel := context.WithCancel(u.ctx)
+	u.sliceCancel = reqCancel
+	u.slicing = true
+	u.refresh()
+	statusEl := u.form.Call("querySelector", "[data-visual-slice-status]")
+	if workspacePresent(statusEl) {
+		statusEl.Set("textContent", "Detecting transients…")
+	}
+
+	reqBody := map[string]any{
+		"asset":        *asset,
+		"sensitivity":  sens,
+		"min_slice_ms": minMS,
+		"start_key":    startKey,
+	}
+	if raw, hasWAV := u.wavBytes[asset.SHA256]; hasWAV && len(raw) > 0 {
+		reqBody["wav_base64"] = base64.StdEncoding.EncodeToString(raw)
+	}
+	payload, _ := json.Marshal(reqBody)
+	selectedAsset := *asset
+
+	go func() {
+		defer func() {
+			if u.sliceSeq == seq {
+				u.slicing = false
+				u.sliceCancel = nil
+				u.refresh()
+			}
+		}()
+		data, _, err := u.checkedFetch(reqCtx, "/__visual-sampler/auto-slice", string(payload), "application/json")
+		if reqCtx.Err() != nil {
+			return
+		}
+		if err != nil {
+			if workspacePresent(statusEl) {
+				statusEl.Set("textContent", err.Error())
+			}
+			u.notice(err.Error(), true)
+			return
+		}
+		var reply struct {
+			Slices []struct {
+				Start int `json:"start"`
+				End   int `json:"end"`
+			} `json:"slices"`
+		}
+		if err := json.Unmarshal(data, &reply); err != nil {
+			u.notice(err.Error(), true)
+			return
+		}
+		if len(reply.Slices) == 0 {
+			if workspacePresent(statusEl) {
+				statusEl.Set("textContent", "No transients found (sample is silent).")
+			}
+			u.notice("No transients found at this sensitivity.", true)
+			return
+		}
+
+		// Replace existing non-release zones for the sliced asset so chromatic slices
+		// starting at startKey never collide with an initial wide full-file zone.
+		kept := make([]visualZone, 0, len(u.docMap.Zones))
+		occupiedKey := [128]bool{}
+		usedGroup := map[int]bool{}
+		for _, z := range u.docMap.Zones {
+			if z.Asset == selectedAsset.ID && !z.Release {
+				continue
+			}
+			kept = append(kept, z)
+			usedGroup[z.Group] = true
+			if !z.Release {
+				for k := max(0, z.KeyLow); k <= min(127, z.KeyHigh); k++ {
+					occupiedKey[k] = true
+				}
+			}
+		}
+
+		group := 0
+		nextKey := startKey
+		created := 0
+		firstIdx := len(kept)
+		lastKey := startKey
+		for _, seg := range reply.Slices {
+			for nextKey < 128 && occupiedKey[nextKey] {
+				nextKey++
+			}
+			if nextKey > 127 {
+				break
+			}
+			for group <= 255 && usedGroup[group] {
+				group++
+			}
+			if group > 255 {
+				break
+			}
+			usedGroup[group] = true
+			occupiedKey[nextKey] = true
+			kept = append(kept, visualZone{
+				Asset:        selectedAsset.ID,
+				Root:         nextKey,
+				KeyLow:       nextKey,
+				KeyHigh:      nextKey,
+				VelocityLow:  1,
+				VelocityHigh: 127,
+				Layer:        64,
+				Group:        group,
+				Count:        1,
+				Gain:         1,
+				OneShot:      true,
+				Start:        seg.Start,
+				End:          seg.End,
+			})
+			lastKey = nextKey
+			nextKey++
+			created++
+		}
+		if created == 0 {
+			u.notice("No free MIDI keys remain above the chosen start key.", true)
+			return
+		}
+		u.docMap.Zones = kept
+		u.selected = firstIdx
+		u.field("note").Set("value", kept[firstIdx].Root)
+		u.write()
+		u.center(kept[firstIdx].Root)
+		summary := fmt.Sprintf("Auto-sliced %d zones (%s–%s).", created, pitchName(kept[firstIdx].Root), pitchName(lastKey))
+		if created == 1 {
+			summary = fmt.Sprintf("Auto-sliced 1 zone (%s).", pitchName(kept[firstIdx].Root))
+		}
+		if workspacePresent(statusEl) {
+			statusEl.Set("textContent", summary)
+		}
+		u.notice(summary, false)
+	}()
+}
+
 func filenamePitch(name string) int {
 	steps := map[byte]int{'c': 0, 'd': 2, 'e': 4, 'f': 5, 'g': 7, 'a': 9, 'b': 11}
 	isPrevSep := func(b byte) bool { return b == '_' || b == ' ' || b == '-' || b == '\t' }
@@ -1408,6 +1613,7 @@ func (u *visualSamplerUI) addFiles(list []js.Value, hasDropNote bool, dropNote i
 			u.field("name").Set("disabled", !u.mapReadable)
 			u.syncSave(nil)
 			u.files.Set("value", "")
+			u.refresh()
 		}()
 		for i, file := range list {
 			if u.ctx.Err() != nil {
@@ -1431,6 +1637,14 @@ func (u *visualSamplerUI) addFiles(list []js.Value, hasDropNote bool, dropNote i
 			if err := json.Unmarshal(data, &asset); err != nil {
 				u.notice(err.Error(), true)
 				return
+			}
+			if file.Get("size").Float() <= 16*1024*1024 {
+				if ab, abErr := awaitPromiseJS(u.ctx, file.Call("arrayBuffer")); abErr == nil {
+					u8 := js.Global().Get("Uint8Array").New(ab)
+					raw := make([]byte, u8.Get("length").Int())
+					js.CopyBytesToGo(raw, u8)
+					u.wavBytes[asset.SHA256] = raw
+				}
 			}
 			exists := false
 			for _, item := range u.docMap.Assets {
@@ -2210,6 +2424,8 @@ func (u *visualSamplerUI) bind() {
 			}
 			u.docMap.Zones = append(u.docMap.Zones[:u.selected], u.docMap.Zones[u.selected+1:]...)
 			u.write()
+		case "auto-slice":
+			u.autoSlice()
 		case "map":
 			root, ok := valueAsInt(u.field("note"))
 			if !ok || root < 0 || root > 127 {

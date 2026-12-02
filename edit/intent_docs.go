@@ -295,6 +295,19 @@ var intentDocs = map[string]typeDoc{
 			"Track":  "the track's name",
 		},
 	},
+	"DrawPerformedExpression": {
+		Meaning: "draws or updates a batch of expression samples for one controller lane (bend, pressure or timbre) on a performance pattern",
+		Examples: []string{
+			"{\"kind\":\"drawperformedexpression\",\"entity\":\"pattern:phrase\",\"lane\":\"bend\",\"samples\":[{\"note_index\":0,\"tick\":0,\"value\":0},{\"note_index\":0,\"tick\":240,\"value\":200}]}",
+			"{\"kind\":\"drawperformedexpression\",\"entity\":\"pattern:phrase\",\"lane\":\"pressure\",\"samples\":[{\"note_index\":0,\"tick\":0,\"value\":0.3},{\"note_index\":0,\"tick\":240,\"value\":0.9}]}",
+			"{\"kind\":\"drawperformedexpression\",\"entity\":\"pattern:phrase\",\"lane\":\"timbre\",\"samples\":[{\"note_index\":0,\"tick\":0,\"value\":0.2},{\"note_index\":0,\"tick\":240,\"value\":0.8}]}",
+		},
+		Fields: map[string]string{
+			"Entity":  "the performance pattern, as pattern:<name>",
+			"Lane":    "controller lane: bend, pressure, or timbre",
+			"Samples": "samples to apply, 1 to 1024",
+		},
+	},
 	"DuplicateClip": {
 		Meaning: "places a copy of a placement directly after the original",
 		Examples: []string{
@@ -366,19 +379,20 @@ var intentDocs = map[string]typeDoc{
 			"{\"kind\":\"editnotes\",\"entity\":\"pattern:phrase\",\"op\":\"quantize\",\"grid\":240}",
 		},
 		Fields: map[string]string{
-			"Copy":     "move: keep the originals",
-			"DL":       "resize: change of length",
-			"DP":       "move: change of pitch in semitones, or of lane in drum patterns",
-			"DT":       "move: change of start",
-			"DV":       "velocity: change, ±126, clamped to 1–127",
-			"Entity":   "the pattern, as pattern:<name>",
-			"Grid":     "quantize: grid, 30–3840",
-			"Insert":   "insert: the notes to add; at most 512",
-			"Notes":    "the notes to change, as last seen; at most 512",
-			"Op":       "the operation",
-			"Shared":   "pattern expands phrase uses inside the edited pattern",
-			"Strength": "quantize: how far starts move to the grid, 1–100; 0 means 100",
-			"Velocity": "velocity: the new value instead of dv, 1–127",
+			"Copy":       "move: keep the originals",
+			"DL":         "resize: change of length",
+			"DP":         "move: change of pitch in semitones, or of lane in drum patterns",
+			"DT":         "move: change of start",
+			"DV":         "velocity: change, ±126, clamped to 1–127",
+			"Entity":     "the pattern, as pattern:<name>",
+			"Grid":       "quantize: grid, 30–3840",
+			"Insert":     "insert: the notes to add; at most 512",
+			"Notes":      "the notes to change, as last seen; at most 512",
+			"Op":         "the operation",
+			"Shared":     "pattern expands phrase uses inside the edited pattern",
+			"Strength":   "quantize: how far starts move to the grid, 1–100; 0 means 100",
+			"Velocities": "velocity: per-note velocities matching notes, each 1–127",
+			"Velocity":   "velocity: the new value instead of dv, 1–127",
 		},
 	},
 	"EditPlacementSelection": {
@@ -402,6 +416,14 @@ var intentDocs = map[string]typeDoc{
 			"Action": "insert, delete, or duplicate",
 			"Bar":    "one-based first bar",
 			"Bars":   "length of the edit, in bars",
+		},
+	},
+	"ExpressionSample": {
+		Meaning: "is one drawn controller sample on a performed note",
+		Fields: map[string]string{
+			"NoteIndex": "the note's index, from 0",
+			"Tick":      "offset from the note's start, within its held length",
+			"Value":     "bend in cents (-9600..9600), or pressure/timbre (0..1)",
 		},
 	},
 	"InsertLibraryItem": {
@@ -874,6 +896,23 @@ var intentDocs = map[string]typeDoc{
 			"ConfirmUpgrade": "edition-1 scores need confirmation for mixer writes",
 			"Entity":         "param:<owner>.<field>",
 			"Value":          "number or unit literal string; omitted resets to the default",
+		},
+	},
+	"SetPatternMIDIFX": {
+		Meaning: "updates a non-drum pattern's MIDI FX Rack attributes (arp, arp_rate, arp_octaves, arp_gate, chord, scale_lock, strum)",
+		Notes:   "Setting a mode to \"off\" or strum to \"0\" removes that attribute; drum patterns refuse MIDI FX.",
+		Examples: []string{
+			"{\"kind\":\"setpatternmidifx\",\"entity\":\"pattern:chords\",\"arp\":\"updown\",\"arp_rate\":\"1/16\",\"arp_octaves\":2,\"arp_gate\":80,\"chord\":\"maj7\",\"scale_lock\":\"dorian\",\"strum\":\"20ms\"}",
+		},
+		Fields: map[string]string{
+			"Arp":        "arpeggiator mode: off, up, down, updown, random, or chord",
+			"ArpGate":    "arpeggiator step gate percentage, 10–100",
+			"ArpOctaves": "arpeggiator octave span, 1–4",
+			"ArpRate":    "arpeggiator division, such as 1/16 or 1/8t",
+			"Chord":      "chord generator preset",
+			"Entity":     "the pattern, as pattern:<name>",
+			"ScaleLock":  "scale lock mode or named scale",
+			"Strum":      "strum spread: -120ms..120ms, -240ticks..240ticks, or 0",
 		},
 	},
 	"SetPatternSettings": {

@@ -172,6 +172,8 @@ type Pattern struct {
 	Data            []*Step            `cicada:"Melodic steps" json:"data"`
 	Lanes           map[string][]*Step `cicada:"Drum lane steps" json:"lanes"`
 	Expression      []NoteExpression   `cicada:"Resolved expression at each melodic step" json:"expression,omitempty"`
+	hasMIDIFX       bool
+	midiFXPerf      *Performance
 }
 
 type NoteExpression struct {
@@ -666,7 +668,7 @@ func projectDiagnosticCode(err error) string {
 // CompileProjectPattern resolves one authored pattern in the chosen track's
 // register, preserving its gates, chords, timing and expression.
 func CompileProjectPattern(score *notation.Score, source notation.Pattern, track notation.Track) (Pattern, error) {
-	compiled, err := CompilePattern(score, source, track)
+	compiled, err := compileRawPattern(score, source, track)
 	if err != nil {
 		return Pattern{}, err
 	}
@@ -678,6 +680,16 @@ func CompileProjectPattern(score *notation.Score, source notation.Pattern, track
 	}
 	pattern.Expression = projectExpression(compiled[0].Pattern)
 	pattern.Performance = projectPerformance(compiled[0].Pattern.Performance)
+	if fxCfg, err := ParsePatternMIDIFX(score, source); err != nil {
+		return Pattern{}, err
+	} else if fxCfg.Active() && source.Kind != "drums" {
+		fxSeq := compiled[0].Pattern
+		if err := ApplyMIDIFX(score, source, &fxSeq); err != nil {
+			return Pattern{}, err
+		}
+		pattern.hasMIDIFX = true
+		pattern.midiFXPerf = projectPerformance(fxSeq.Performance)
+	}
 	for _, attr := range source.Attrs {
 		if attr.Name == "swing" {
 			pattern.SwingPercent100, _ = parsePercent100(attr.Value)

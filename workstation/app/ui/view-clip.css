@@ -103,6 +103,8 @@
 .roll-view { display:flex; gap:4px 8px; flex-wrap:wrap; align-items:center; margin:3px 0 5px; }
 .roll-view button { font-size:11px; padding:2px 7px; }
 .roll-snap { display:flex; align-items:center; gap:4px; color:var(--muted); font-size:11px; }
+.roll-strip-tabs { display:flex; gap:3px; margin-left:auto; }
+.roll-strip-tabs button[aria-pressed="true"] { border-color:var(--mint); color:var(--mint); }
 .shell #detail-panel-clip .piano-roll.clip-pitched-roll {
   --roll-available: var(--gsx-dock-bottom, 304px);
   --roll-row:clamp(14px,calc((var(--roll-available) - 158px) / var(--roll-rows)),24px);
@@ -158,6 +160,14 @@
 .shell #detail-panel-clip .clip-pitched-roll .velocity-lane .roll-label { height:100%; min-height:38px; }
 .played-velocity .performed-velocity { position:absolute; width:clamp(8px, 2%, 16px); min-width:0; inset-block:0; }
 .played-velocity .performed-velocity:focus-within, .played-velocity .performed-velocity[data-selected=true] { z-index:1; }
+.clip-pitched-roll .velocity-lane, .clip-pitched-roll .played-velocity .roll-time, .played-expr-lane .roll-time { position:relative; touch-action:none; cursor:crosshair; }
+.roll-brush-line { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:5; color:var(--amber); overflow:visible; }
+.played-roll .roll-row[hidden], .played-expr-lane[hidden] { display:none; }
+.played-expr-lane { position:sticky; bottom:0; z-index:4; background:var(--panel); border-top:1px solid var(--grid-strong); }
+.played-roll .played-expr-lane .roll-time { height:48px; background:linear-gradient(to bottom, transparent 49%, var(--line) 50%, transparent 51%); }
+.shell #detail-panel-clip .played-expr-lane .roll-label { height:100%; min-height:48px; background:var(--panel); color:var(--muted); }
+.played-expr-note { position:absolute; inset-block:2px; min-width:4px; border:1px solid color-mix(in srgb,var(--mint) 40%,transparent); border-radius:2px; color:var(--mint); background:color-mix(in srgb,var(--mint) 8%,transparent); pointer-events:none; overflow:hidden; }
+.played-expr-note svg { display:block; width:100%; height:100%; }
 .roll-playhead { position:absolute; top:24px; bottom:0; z-index:3; width:1px; background:var(--amber); pointer-events:none; }
 .roll-gesture-preview {
   position:fixed; z-index:100; pointer-events:none; box-sizing:border-box; border:1px solid var(--amber);
@@ -213,6 +223,8 @@
 .roll-view { display:flex; gap:4px 8px; flex-wrap:wrap; align-items:center; margin:3px 0 5px; }
 .roll-view button { font-size:11px; padding:2px 7px; }
 .roll-snap { display:flex; align-items:center; gap:4px; color:var(--muted); font-size:11px; }
+.roll-strip-tabs { display:flex; gap:3px; margin-left:auto; }
+.roll-strip-tabs button[aria-pressed="true"] { border-color:var(--mint); color:var(--mint); }
 .shell #detail-panel-clip .piano-roll.clip-pitched-roll {
   --roll-available: var(--gsx-dock-bottom, 240px);
   --roll-row:clamp(14px,calc((var(--roll-available) - 158px) / var(--roll-rows)),24px);
@@ -268,6 +280,14 @@
 .shell #detail-panel-clip .clip-pitched-roll .velocity-lane .roll-label { height:100%; min-height:38px; }
 .played-velocity .performed-velocity { position:absolute; width:clamp(8px, 2%, 16px); min-width:0; inset-block:0; }
 .played-velocity .performed-velocity:focus-within, .played-velocity .performed-velocity[data-selected=true] { z-index:1; }
+.clip-pitched-roll .velocity-lane, .clip-pitched-roll .played-velocity .roll-time, .played-expr-lane .roll-time { position:relative; touch-action:none; cursor:crosshair; }
+.roll-brush-line { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:5; color:var(--amber); overflow:visible; }
+.played-roll .roll-row[hidden], .played-expr-lane[hidden] { display:none; }
+.played-expr-lane { position:sticky; bottom:0; z-index:4; background:var(--panel); border-top:1px solid var(--grid-strong); }
+.played-roll .played-expr-lane .roll-time { height:48px; background:linear-gradient(to bottom, transparent 49%, var(--line) 50%, transparent 51%); }
+.shell #detail-panel-clip .played-expr-lane .roll-label { height:100%; min-height:48px; background:var(--panel); color:var(--muted); }
+.played-expr-note { position:absolute; inset-block:2px; min-width:4px; border:1px solid color-mix(in srgb,var(--mint) 40%,transparent); border-radius:2px; color:var(--mint); background:color-mix(in srgb,var(--mint) 8%,transparent); pointer-events:none; overflow:hidden; }
+.played-expr-note svg { display:block; width:100%; height:100%; }
 .roll-playhead { position:absolute; top:24px; bottom:0; z-index:3; width:1px; background:var(--amber); pointer-events:none; }
 .roll-gesture-preview {
   position:fixed; z-index:100; pointer-events:none; box-sizing:border-box; border:1px solid var(--amber);

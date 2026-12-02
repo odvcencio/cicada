@@ -474,6 +474,48 @@ func Validate(s *Score) (ds []Diagnostic) {
 						position Position
 					}{n, a.ValuePosition}
 				}
+			case "arp":
+				if p.Kind == "drums" {
+					add("CICADA-UNSUPPORTED", "drum patterns do not support arp", "error", a.Position)
+				} else if !isValidArpMode(a.Value) {
+					add("CICADA-PARAM", "arp must be off, up, down, updown, random, or chord", "error", a.ValuePosition)
+				}
+			case "arp_rate":
+				if p.Kind == "drums" {
+					add("CICADA-UNSUPPORTED", "drum patterns do not support arp_rate", "error", a.Position)
+				} else if _, err := GridTicks(a.Value); err != nil {
+					add("CICADA-GRID", err.Error(), "error", a.ValuePosition)
+				}
+			case "arp_octaves":
+				if p.Kind == "drums" {
+					add("CICADA-UNSUPPORTED", "drum patterns do not support arp_octaves", "error", a.Position)
+				} else if n, err := strconv.Atoi(a.Value); err != nil || n < 1 || n > 4 {
+					add("CICADA-PARAM", "arp_octaves must be an integer from 1 to 4", "error", a.ValuePosition)
+				}
+			case "arp_gate":
+				if p.Kind == "drums" {
+					add("CICADA-UNSUPPORTED", "drum patterns do not support arp_gate", "error", a.Position)
+				} else if n, err := strconv.Atoi(strings.TrimSuffix(a.Value, "%")); err != nil || n < 10 || n > 100 {
+					add("CICADA-PARAM", "arp_gate must be 10 to 100 percent", "error", a.ValuePosition)
+				}
+			case "chord":
+				if p.Kind == "drums" {
+					add("CICADA-UNSUPPORTED", "drum patterns do not support chord", "error", a.Position)
+				} else if !isValidChordMode(a.Value) {
+					add("CICADA-PARAM", "chord must be off, triad, maj7, min7, dom7, sus2, sus4, fifth, octaves, dim, or aug", "error", a.ValuePosition)
+				}
+			case "scale_lock":
+				if p.Kind == "drums" {
+					add("CICADA-UNSUPPORTED", "drum patterns do not support scale_lock", "error", a.Position)
+				} else if !isValidScaleLock(a.Value) {
+					add("CICADA-PARAM", "scale_lock must be off, on, or a named scale (minor, major, dorian, phrygian, lydian, mixolydian, pent, blues, harmonic_minor)", "error", a.ValuePosition)
+				}
+			case "strum":
+				if p.Kind == "drums" {
+					add("CICADA-UNSUPPORTED", "drum patterns do not support strum", "error", a.Position)
+				} else if !isValidStrum(a.Value) {
+					add("CICADA-PARAM", "strum must be -120ms to 120ms or -240ticks to 240ticks", "error", a.ValuePosition)
+				}
 			default:
 				add("CICADA-PARAM", "unknown pattern attribute "+a.Name, "error", a.Position)
 			}
@@ -1458,6 +1500,57 @@ func effectOnMaster(s *Score, name string) bool {
 				}
 			}
 		}
+	}
+	return false
+}
+
+// IsValidPatternArpMode reports whether v is a valid pattern arp mode.
+func IsValidPatternArpMode(v string) bool { return isValidArpMode(v) }
+
+// IsValidPatternChordMode reports whether v is a valid pattern chord mode.
+func IsValidPatternChordMode(v string) bool { return isValidChordMode(v) }
+
+// IsValidPatternScaleLock reports whether v is a valid pattern scale_lock value.
+func IsValidPatternScaleLock(v string) bool { return isValidScaleLock(v) }
+
+// IsValidPatternStrum reports whether v is a valid pattern strum offset (-120ms..120ms or -240ticks..240ticks).
+func IsValidPatternStrum(v string) bool { return isValidStrum(v) }
+
+func isValidArpMode(v string) bool {
+	switch v {
+	case "off", "up", "down", "updown", "random", "chord":
+		return true
+	}
+	return false
+}
+
+func isValidChordMode(v string) bool {
+	switch v {
+	case "off", "triad", "maj7", "min7", "dom7", "sus2", "sus4", "fifth", "octaves", "dim", "aug":
+		return true
+	}
+	return false
+}
+
+func isValidScaleLock(v string) bool {
+	switch v {
+	case "off", "on", "minor", "major", "dorian", "phrygian", "lydian", "mixolydian", "pent", "blues", "harmonic_minor":
+		return true
+	}
+	return false
+}
+
+func isValidStrum(v string) bool {
+	if v == "0" {
+		return true
+	}
+	if strings.HasSuffix(v, "ticks") {
+		n, err := strconv.ParseInt(strings.TrimSuffix(v, "ticks"), 10, 64)
+		return err == nil && n >= -240 && n <= 240
+	}
+	if strings.HasSuffix(v, "ms") {
+		n, err := strconv.ParseFloat(strings.TrimSuffix(v, "ms"), 64)
+		return err == nil && n >= -120 && n <= 120
 	}
 	return false
 }
