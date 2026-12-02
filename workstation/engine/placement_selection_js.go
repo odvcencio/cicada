@@ -193,7 +193,7 @@ func bindPlacementSelection(root js.Value) func() {
 			showTimeRange(editors.Index(i), true)
 		}
 	}
-	eb.on(document, "cicada:workspace-updated", onUpdate)
+	removeUpdated := workspaceUpdated.add(func() { onUpdate(js.Undefined()) })
 	eb.on(document, "gosx:navigate", onUpdate)
 
 	initial := root.Call("querySelector", selGroup)
@@ -201,5 +201,8 @@ func bindPlacementSelection(root js.Value) func() {
 		initial = document.Call("querySelector", selGroup)
 	}
 	refresh(initial, true)
-	return eb.releaseAll
+	return func() {
+		removeUpdated()
+		eb.releaseAll()
+	}
 }

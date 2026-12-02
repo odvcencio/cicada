@@ -402,6 +402,19 @@ func (w *visualWaveform) frameAt(ev js.Value) int {
 	return int(math.Round(float64(w.windowStart) + frac*float64(w.windowEnd-w.windowStart)))
 }
 
+func (w *visualWaveform) audition(prior bool) {
+	if w.zone == nil {
+		return
+	}
+	note := clampInt(w.zone.Root, w.zone.KeyLow, w.zone.KeyHigh)
+	vel := (w.zone.VelocityLow + w.zone.VelocityHigh) / 2
+	if prior {
+		w.api.playPrior(note, vel, w.selected)
+	} else {
+		w.api.play(note, vel, w.selected, nil)
+	}
+}
+
 func (w *visualWaveform) bind() {
 	w.eb.on(w.picture, "pointerdown", func(ev js.Value) {
 		if w.zone == nil || ev.Get("button").Int() != 0 {
@@ -535,24 +548,15 @@ func (w *visualWaveform) bind() {
 			return
 		}
 		act := btn.Get("dataset").Get("waveAction").String()
-		audition := func(prior bool) {
-			note := clampInt(w.zone.Root, w.zone.KeyLow, w.zone.KeyHigh)
-			vel := (w.zone.VelocityLow + w.zone.VelocityHigh) / 2
-			if prior {
-				w.api.playPrior(note, vel, w.selected)
-			} else {
-				w.api.play(note, vel, w.selected, nil)
-			}
-		}
 		switch act {
 		case "reset":
 			z := *w.zone
 			z.Start, z.End = 0, w.asset.Frames
 			w.api.editWaveZone(z)
 		case "play":
-			audition(false)
+			w.audition(false)
 		case "play-prior":
-			audition(true)
+			w.audition(true)
 		case "zoom":
 			w.zoomed = !w.zoomed
 			if w.zoomed {
@@ -574,7 +578,7 @@ func (w *visualWaveform) bind() {
 		target := ev.Get("target")
 		if workspaceString(ev, "key") == "Enter" && workspaceString(target, "type") == "number" {
 			ev.Call("preventDefault")
-			target.Call("blur")
+			go func() { target.Call("blur") }()
 		}
 	})
 	w.resizeCb = js.FuncOf(func(js.Value, []js.Value) any { w.draw(); return nil })

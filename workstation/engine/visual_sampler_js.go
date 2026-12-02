@@ -1865,6 +1865,35 @@ func findJSONKeyOffset(src, key string, start int) int {
 	}
 }
 
+func (u *visualSamplerUI) applySelectedZone() {
+	if u.docMap == nil || u.selected < 0 || u.selected >= len(u.docMap.Zones) {
+		return
+	}
+	prev := u.docMap.Zones[u.selected]
+	next := prev
+	for _, k := range visualNumberFields {
+		v, _ := valueAsInt(u.field(k))
+		setVisualZoneNum(&next, k, v)
+	}
+	next.OneShot = u.field("OneShot").Get("checked").Bool()
+	if next.OneShot {
+		next.Loop, next.LoopStart, next.LoopEnd, next.Crossfade = false, 0, 0, 0
+	}
+	if next.VelocityLow != prev.VelocityLow || next.VelocityHigh != prev.VelocityHigh {
+		next.Layer = (next.VelocityLow + next.VelocityHigh) / 2
+	}
+	cand := *u.docMap
+	cand.Zones = append([]visualZone(nil), u.docMap.Zones...)
+	cand.Zones[u.selected] = next
+	if err := validateVisualMap(&cand); err != nil {
+		u.notice(err.Error(), true)
+		return
+	}
+	u.docMap = &cand
+	u.write()
+	u.center(next.Root)
+}
+
 func (u *visualSamplerUI) bind() {
 	win := js.Global().Get("window")
 
@@ -2013,7 +2042,7 @@ func (u *visualSamplerUI) bind() {
 		target := ev.Get("target")
 		if u.expansionInputs.Call("contains", target).Bool() {
 			ev.Call("preventDefault")
-			u.action("plan-expansion").Call("click")
+			u.expandGraph("plan")
 			return
 		}
 		if target.Get("dataset").Type() == js.TypeObject {
@@ -2022,13 +2051,15 @@ func (u *visualSamplerUI) bind() {
 				for _, nf := range visualNumberFields {
 					if nf == key {
 						ev.Call("preventDefault")
-						u.action("apply").Call("click")
+						u.applySelectedZone()
 						return
 					}
 				}
 				if key == "note" || key == "velocity" {
 					ev.Call("preventDefault")
-					u.action("play").Call("click")
+					n, _ := valueAsInt(u.field("note"))
+					v, _ := valueAsInt(u.field("velocity"))
+					u.play(n, v, -1, nil)
 				}
 			}
 		}
@@ -2115,7 +2146,7 @@ func (u *visualSamplerUI) bind() {
 			}
 			u.tab("waveform")
 			u.selectZone(idx, false)
-			u.wavePanel.Call("querySelector", "[data-wave-action=play]").Call("click")
+			u.waveform.audition(false)
 		case "plan-expansion":
 			u.expandGraph("plan")
 		case "render-expansion":
@@ -2172,32 +2203,7 @@ func (u *visualSamplerUI) bind() {
 			u.write()
 			u.graphNotice("Prior audio restored with your current mapping and waveform edits.", false)
 		case "apply":
-			if u.docMap == nil || u.selected < 0 || u.selected >= len(u.docMap.Zones) {
-				return
-			}
-			prev := u.docMap.Zones[u.selected]
-			next := prev
-			for _, k := range visualNumberFields {
-				v, _ := valueAsInt(u.field(k))
-				setVisualZoneNum(&next, k, v)
-			}
-			next.OneShot = u.field("OneShot").Get("checked").Bool()
-			if next.OneShot {
-				next.Loop, next.LoopStart, next.LoopEnd, next.Crossfade = false, 0, 0, 0
-			}
-			if next.VelocityLow != prev.VelocityLow || next.VelocityHigh != prev.VelocityHigh {
-				next.Layer = (next.VelocityLow + next.VelocityHigh) / 2
-			}
-			cand := *u.docMap
-			cand.Zones = append([]visualZone(nil), u.docMap.Zones...)
-			cand.Zones[u.selected] = next
-			if err := validateVisualMap(&cand); err != nil {
-				u.notice(err.Error(), true)
-				return
-			}
-			u.docMap = &cand
-			u.write()
-			u.center(next.Root)
+			u.applySelectedZone()
 		case "remove":
 			if u.docMap == nil || u.selected < 0 || u.selected >= len(u.docMap.Zones) {
 				return

@@ -133,8 +133,9 @@ type soundpackLibraryUI struct {
 	archivedPin   string
 	usageRevision string
 
-	comparison   *soundpackComparison
-	trackPreview *soundpackTrackPreview
+	comparison    *soundpackComparison
+	trackPreview  *soundpackTrackPreview
+	removeUpdated func()
 }
 
 const soundpackLibrarySelector = "[data-soundpack-library]"
@@ -155,6 +156,9 @@ func mountSoundpackLibrary(_ enginewasm.Context) (enginewasm.Handle, error) {
 
 func (s *soundpackLibraryUI) dispose() {
 	s.cancel()
+	if s.removeUpdated != nil {
+		s.removeUpdated()
+	}
 	if s.catalogCancel != nil {
 		s.catalogCancel()
 	}
@@ -1805,7 +1809,7 @@ func (s *soundpackLibraryUI) bind() {
 		soundpackAction(root, "remove").Call("focus")
 	})
 
-	s.eb.on(doc, "cicada:workspace-updated", func(js.Value) {
+	s.removeUpdated = workspaceUpdated.add(func() {
 		root := s.panel()
 		if s.preview != nil && (!s.preview.audio.Get("isConnected").Bool() || s.preview.audio.Call("getAttribute", "src").Type() != js.TypeString) {
 			s.stopPreview("")
