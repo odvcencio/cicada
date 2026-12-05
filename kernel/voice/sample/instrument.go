@@ -43,6 +43,11 @@ type InstrumentConfig struct {
 	// A zero Cutoff bypasses the filter entirely.
 	Cutoff, FilterDepth, Gain, TuneCents float64
 	Humanize                             Humanize
+	// FilterTaps selects the resampler filter family: 0 (the default) is the
+	// full family of 96 to 768 taps, 48 and 32 are the short families for
+	// band instruments (see FilterTaps48). A short family refuses a note
+	// whose playback ratio exceeds 2.
+	FilterTaps int `json:",omitempty"`
 }
 
 func DefaultInstrumentConfig() InstrumentConfig {
@@ -136,7 +141,7 @@ func NewInstrument(rate int, zones []Zone, config InstrumentConfig) (*Instrument
 		return nil, err
 	}
 	h := config.Humanize
-	if len(zones) == 0 || len(zones) > 4096 || config.Voices < 1 || config.Voices > MaxVoices || !validEnvelope(config.Amp) || !validEnvelope(config.Filter) || !finite(config.Gain) || config.Gain < 0 || config.Gain > 16 || !finite(config.TuneCents) || math.Abs(config.TuneCents) > 1200 || !finite(config.Cutoff) || config.Cutoff < 0 || config.Cutoff > float64(rate)/2 || !finite(config.FilterDepth) || config.FilterDepth < 0 || config.FilterDepth > float64(rate)/2 || !finite(h.DelayMS) || h.DelayMS < 0 || h.DelayMS > 100 || !finite(h.Velocity) || h.Velocity < 0 || h.Velocity > 32 || !finite(h.Cents) || h.Cents < 0 || h.Cents > 100 {
+	if len(zones) == 0 || len(zones) > 4096 || config.Voices < 1 || config.Voices > MaxVoices || !ValidFilterTaps(config.FilterTaps) || !validEnvelope(config.Amp) || !validEnvelope(config.Filter) || !finite(config.Gain) || config.Gain < 0 || config.Gain > 16 || !finite(config.TuneCents) || math.Abs(config.TuneCents) > 1200 || !finite(config.Cutoff) || config.Cutoff < 0 || config.Cutoff > float64(rate)/2 || !finite(config.FilterDepth) || config.FilterDepth < 0 || config.FilterDepth > float64(rate)/2 || !finite(h.DelayMS) || h.DelayMS < 0 || h.DelayMS > 100 || !finite(h.Velocity) || h.Velocity < 0 || h.Velocity > 32 || !finite(h.Cents) || h.Cents < 0 || h.Cents > 100 {
 		return nil, validationError("invalid sample instrument configuration")
 	}
 	p := &Instrument{rate: rate, config: config, zones: append([]Zone(nil), zones...), voices: make([]instrumentVoice, config.Voices), random: h.Seed, recorded: RecordedDynamics(zones)}
@@ -171,6 +176,7 @@ func NewInstrument(rate int, zones []Zone, config InstrumentConfig) (*Instrument
 		// Admit the whole key zone plus maximum humanization before publication.
 		var v Voice
 		v.configure(rate, z.Region)
+		v.taps = config.FilterTaps
 		for _, key := range []uint8{z.KeyLow, z.KeyHigh} {
 			for _, sign := range []float64{-1, 1} {
 				v.params.FineTuneCents = float64(config.TuneCents+z.TuneCents) + float64(sign*h.Cents)
@@ -180,7 +186,11 @@ func NewInstrument(rate int, zones []Zone, config InstrumentConfig) (*Instrument
 			}
 		}
 	}
-	prepareBanks()
+	if config.FilterTaps == FilterTapsFull {
+		prepareBanks()
+	} else {
+		prepareFamily(config.FilterTaps)
+	}
 	return p, nil
 }
 
@@ -477,6 +487,7 @@ func (p *Instrument) noteOn(note, velocity uint8, gainL, gainR float64, articula
 			}
 		}
 		v.attack[i].configure(p.rate, z.Region)
+		v.attack[i].taps = p.config.FilterTaps
 		v.attack[i].params = Params{Gain: 1, FineTuneCents: float64(p.config.TuneCents+z.TuneCents) + float64(cents)}
 		_ = v.attack[i].NoteOn(note, 127)
 		v.gain[i] = weights[i] * z.Gain * p.config.Gain * scale[0] / scale[1]
@@ -534,6 +545,7 @@ func (p *Instrument) releaseNote(v *instrumentVoice) {
 			}
 			z := p.zones[index]
 			v.release[i].configure(p.rate, z.Region)
+			v.release[i].taps = p.config.FilterTaps
 			v.release[i].params = Params{Gain: 1, FineTuneCents: p.config.TuneCents + z.TuneCents + v.tuneCents}
 			_ = v.release[i].NoteOn(v.note, 127)
 			v.releaseGain[i] = weights[i] * z.Gain * p.config.Gain * scale[0] / scale[1]
@@ -620,6 +632,12 @@ func (p *Instrument) NextStereo() (float32, float32) {
 	var sumL, sumR float64
 	for i := range p.voices {
 		v := &p.voices[i]
+		if !v.active && v.tail == 0 {
+			// An idle slot adds nothing. Its output is zero, as the mix of a
+			// zero would give, so the next steal declicks from silence.
+			v.lastL, v.lastR = 0, 0
+			continue
+		}
 		var l, r float64
 		if v.active && v.delay > 0 {
 			v.delay--
