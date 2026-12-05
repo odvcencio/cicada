@@ -23,7 +23,6 @@ var (
 	token    = grammargen.Token
 	prec     = grammargen.Prec
 	precLeft = grammargen.PrecLeft
-	commaSep = grammargen.CommaSep
 )
 
 // Cicada returns the grammar for Cicada 1 scores. Rule order fixes symbol
@@ -115,7 +114,11 @@ func Cicada() *grammargen.Grammar {
 	))
 	// Functions remain identifiers: typing checks delay(audio, ms) and
 	// comb(audio, ms, unit, unit), pm(hz, audio, unit), and unit / Hz yields ms.
-	g.Define("call_expr", seq(field("function", sym("identifier")), str("("), commaSep(sym("expression")), str(")")))
+	g.Define("call_expr", seq(
+		field("function", sym("identifier")), str("("),
+		optional(seq(grammargen.CommaSep1(sym("expression")), optional(str(",")))),
+		str(")"),
+	))
 
 	// Parameters of tracks and effects. Mixer routing has its own typed source
 	// forms; unsupported routes still parse so validation can name the exact

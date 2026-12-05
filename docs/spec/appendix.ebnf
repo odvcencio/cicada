@@ -46,7 +46,7 @@ expression ::= expression , ("+" | "-") , expression | expression , ("*" | "/") 
                call_expr | number | identifier | "(" , expression , ")" ;
 (* Typed functions include delay(audio, ms), comb(audio, ms, unit, unit), and pm(hz, audio, unit).
    Unit / Hz yields a period in ms, so 1 / pitch tunes a delay loop. *)
-call_expr ::= identifier , "(" , [ expression , { "," , expression } ] , ")" ;
+call_expr ::= identifier , "(" , [ expression , { "," , expression } , [ "," ] ] , ")" ;
 param_decl ::= identifier , "=" , value ;
 send_decl ::= "send" , _name , "=" , number , [ "pre" ] ;
 mix_setting ::= send_decl | param_decl ;
