@@ -611,15 +611,18 @@ type renderTargetOptions struct {
 	MaxLimiterReductionDB float64
 	MaxInputGainDB        float64
 	Loudness              bool
-	ExportName            string
-	ExplicitRate          bool
-	ExplicitBits          bool
-	ExplicitTail          bool
-	ExplicitNormalize     bool
-	ExplicitLoudness      bool
-	ExplicitTruePeak      bool
-	ExplicitTolerance     bool
-	ExplicitMaxInputGain  bool
+	// TruePeakOnly asks for the true-peak ceiling alone: --true-peak-max
+	// without --loudness, or an export block with true_peak and no loudness.
+	TruePeakOnly         bool
+	ExportName           string
+	ExplicitRate         bool
+	ExplicitBits         bool
+	ExplicitTail         bool
+	ExplicitNormalize    bool
+	ExplicitLoudness     bool
+	ExplicitTruePeak     bool
+	ExplicitTolerance    bool
+	ExplicitMaxInputGain bool
 }
 
 func (t renderTargetOptions) maxLimiterReductionDB() float64 {
@@ -672,11 +675,14 @@ func applyExportTarget(p *project.Project, opts *render.Options, target *renderT
 	if target.Loudness && !target.ExplicitTolerance {
 		target.Tolerance = 0.5
 	}
-	if selected.TruePeak != nil && selected.Loudness == nil && !target.ExplicitLoudness {
-		return fmt.Errorf("CICADA-UNSUPPORTED: export %s true_peak without loudness targeting is not implemented", selected.ID)
+	if !target.Loudness && selected.TruePeak != nil && selected.TruePeak.Number != nil {
+		target.TruePeakOnly = true
 	}
 	if target.Loudness && opts.Normalize {
 		return fmt.Errorf("CICADA-UNSUPPORTED: export %s cannot combine loudness targeting and normalize", selected.ID)
+	}
+	if target.TruePeakOnly && opts.Normalize {
+		return fmt.Errorf("CICADA-UNSUPPORTED: export %s cannot combine a true-peak ceiling and normalize", selected.ID)
 	}
 	return nil
 }
@@ -739,13 +745,50 @@ func renderFile(score *notation.Score, path string, opts render.Options, target 
 	if target != nil && target.Loudness {
 		return renderLoudnessFile(score, path, opts, *target)
 	}
-	report, err := renderPlainFile(score, path, opts)
-	if err != nil {
-		return err
+	var report render.Report
+	var measurement *render.VerifyReport
+	suffix := ""
+	if target != nil && target.TruePeakOnly {
+		result, err := renderTruePeakFile(score, path, opts, *target)
+		if err != nil {
+			return err
+		}
+		report, measurement = result.render, &result.measurement
+		suffix = fmt.Sprintf(", true-peak ceiling %s dBTP met with applied gain %+.2f dB in %d passes", formatDBTP(target.TruePeakMaxDBTP), result.AppliedGainDB, result.Passes)
+	} else {
+		var err error
+		report, err = renderPlainFile(score, path, opts)
+		if err != nil {
+			return err
+		}
+		measurement = measureRender(path, report, opts, os.Stderr)
 	}
-	fmt.Printf("%s: %d bars from bar %d, %d frames at %d Hz, pre-limiter peak %.3f, pre-limiter overs %d, output peak %.3f, ceiling samples %d, clipped samples %d, %s\n", path, report.Bars, report.From+1, report.Frames, report.SampleRate, report.Peak, report.PreLimiterOvers, report.OutputPeak, report.CeilingSamples, report.ClippedSamples, laneSummary(report.LaneReport))
+	fmt.Printf("%s: %d bars from bar %d, %d frames at %d Hz, pre-limiter peak %.3f, pre-limiter overs %d, output peak %.3f, ceiling samples %d, clipped samples %d%s, %s\n", path, report.Bars, report.From+1, report.Frames, report.SampleRate, report.Peak, report.PreLimiterOvers, report.OutputPeak, report.CeilingSamples, report.ClippedSamples, measurementSummary(measurement)+suffix, laneSummary(report.LaneReport))
 	warnNormalizeSkipped(os.Stderr, report)
+	for _, w := range renderWarnings(report.PreLimiterOvers, measurement) {
+		fmt.Fprintln(os.Stderr, "warning: "+w.Message)
+	}
 	return nil
+}
+
+// measureRender measures the WAV that a plain render wrote: integrated
+// loudness, true peak and loudness range. A file that cannot be measured is
+// not a failed render, so the error is a warning and the result is nil.
+func measureRender(path string, report render.Report, opts render.Options, warning io.Writer) *render.VerifyReport {
+	measurement, err := render.MeasureRenderedWAV(path, report.SampleRate, opts.Bits)
+	if err != nil {
+		fmt.Fprintf(warning, "warning: could not measure %s: %v\n", path, err)
+		return nil
+	}
+	return &measurement
+}
+
+// measurementSummary is the text a render line adds for its measurement.
+func measurementSummary(m *render.VerifyReport) string {
+	if m == nil {
+		return ""
+	}
+	return fmt.Sprintf(", integrated %s LUFS, true peak %s dBTP", formatDB(m.IntegratedLUFS), formatDB(m.TruePeakDBTP))
 }
 
 // warnNormalizeSkipped prints a warning when --normalize was skipped because
@@ -820,6 +863,11 @@ func renderPlainFileOnce(score *notation.Score, path string, opts render.Options
 	} else if !os.IsNotExist(err) {
 		file.Close()
 		return render.Report{}, err
+	} else if err := file.Chmod(renderedFileMode); err != nil {
+		// A new file is readable by everyone, as stems are, not 0600 as the
+		// temporary file is.
+		file.Close()
+		return render.Report{}, err
 	}
 	report, renderErr := render.WAV(score, opts, file)
 	if renderErr == nil {
@@ -838,18 +886,135 @@ func renderPlainFileOnce(score *notation.Score, path string, opts render.Options
 	return report, nil
 }
 
+// renderedFileMode is the mode of a rendered WAV that did not exist before.
+const renderedFileMode os.FileMode = 0o644
+
+// truePeakPassLimit is the most passes a true-peak-only render makes: the
+// first at unity gain, and up to three that cut the gain.
+const truePeakPassLimit = 4
+
+// truePeakFileReport is the result of a true-peak-only render (--true-peak-max
+// without --loudness, or an export block with true_peak and no loudness).
+type truePeakFileReport struct {
+	MaxDBTP       float64
+	MeasuredDBTP  float64
+	AppliedGainDB float64
+	Passes        int
+	Met           bool
+	render        render.Report
+	measurement   render.VerifyReport
+}
+
+// renderTruePeakFile renders a score so that its true peak is at or under the
+// ceiling. Pass 1 renders at unity gain, as a plain render does; when its true
+// peak is within the ceiling that file is kept, byte for byte. Otherwise the
+// gain is cut by noLimiterCutDB and the song rendered again, at most
+// truePeakPassLimit passes in all and never with a positive gain. The file
+// replaces path only when the ceiling is met; when it is not, the error is a
+// renderFailure with the reason true_peak_over_ceiling and no file is written.
+func renderTruePeakFile(score *notation.Score, path string, opts render.Options, target renderTargetOptions) (truePeakFileReport, error) {
+	result := truePeakFileReport{MaxDBTP: target.TruePeakMaxDBTP}
+	dir := filepath.Dir(path)
+	removeStaleRenderFiles(dir)
+	candidate, err := os.CreateTemp(dir, ".cicada-loudness-candidate-*")
+	if err != nil {
+		return result, err
+	}
+	candidatePath := candidate.Name()
+	defer os.Remove(candidatePath)
+	defer removeOnInterrupt(candidatePath)()
+	if err := candidate.Close(); err != nil {
+		return result, err
+	}
+	var masterCache *render.MasterCache
+	if renderReuseAllowed() {
+		if cache, cacheErr := newLoudnessMasterCache(dir); cacheErr == nil {
+			masterCache = cache
+			defer func() {
+				if masterCache != nil {
+					masterCache.Close()
+				}
+			}()
+		}
+	}
+	limiterMode := false
+	if p, _ := project.FromScore(score); p != nil {
+		limiterMode = project.MasterHasLimiter(p)
+	}
+	gain := 0.0
+	for pass := 1; pass <= truePeakPassLimit; pass++ {
+		passOptions := opts
+		passOptions.MasterGainDB = gain
+		passOptions.Normalize = false
+		passOptions.MasterCache = masterCache
+		passReport, err := renderLoudnessPass(score, passOptions, candidatePath)
+		if err != nil && masterCache != nil {
+			masterCache.Close()
+			masterCache = nil
+			passOptions.MasterCache = nil
+			passReport, err = renderLoudnessPass(score, passOptions, candidatePath)
+		}
+		if err != nil {
+			return result, err
+		}
+		measurement, err := render.MeasureRenderedWAV(candidatePath, passReport.SampleRate, opts.Bits)
+		if err != nil {
+			return result, err
+		}
+		result.Passes, result.AppliedGainDB, result.render, result.measurement = pass, gain, passReport, measurement
+		result.MeasuredDBTP = measurement.TruePeakDBTP
+		if !(measurement.TruePeakDBTP > target.TruePeakMaxDBTP) {
+			result.Met = true
+			break
+		}
+		var cut float64
+		if limiterMode {
+			// A master limiter holds the peak itself; the gain goes in ahead of it.
+			cut = measurement.TruePeakDBTP - target.TruePeakMaxDBTP + 0.05
+		} else {
+			cut = noLimiterCutDB(passReport.Peak, measurement.TruePeakDBTP, target.TruePeakMaxDBTP, math.NaN())
+		}
+		next := math.Max(-120, gain-cut)
+		if next >= gain {
+			break
+		}
+		gain = next
+	}
+	if !result.Met {
+		return result, &renderFailure{reason: "true_peak_over_ceiling", message: fmt.Sprintf("true peak %.2f dBTP exceeds ceiling %s dBTP after %d passes, the last at %+.2f dB; no file was written", result.MeasuredDBTP, formatDBTP(target.TruePeakMaxDBTP), result.Passes, result.AppliedGainDB)}
+	}
+	if info, err := os.Stat(path); err == nil {
+		err = os.Chmod(candidatePath, info.Mode().Perm())
+		if err != nil {
+			return result, err
+		}
+	} else if !os.IsNotExist(err) {
+		return result, err
+	} else if err := os.Chmod(candidatePath, renderedFileMode); err != nil {
+		return result, err
+	}
+	if err := os.Rename(candidatePath, path); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
 func renderLoudnessFile(score *notation.Score, path string, opts render.Options, target renderTargetOptions) error {
 	report, err := renderLoudnessFileReport(score, path, opts, target, nil)
+	var shortfall *loudnessShortfallError
+	noFile := errors.As(err, &shortfall) && shortfall.noFile
 	if report.Passes > 0 {
-		fmt.Printf("%s: %d bars from bar %d, %d frames at %d Hz, achieved %.2f LUFS, true peak %.2f dBTP, applied gain %+.2f dB, DC correction L %+.7f/R %+.7f FS, passes %d (full syntheses %d, cached replays %d, repeats %d), largest limiter gain reduction %.2f dB, %s\n",
-			path, report.Bars, report.From+1, report.Frames, report.SampleRate, report.AchievedLUFS, report.TruePeakDBTP, report.AppliedGainDB, report.DCCorrection.LeftFS, report.DCCorrection.RightFS, report.Passes, report.Syntheses, report.Replays, report.Repeats, report.LargestLimiterReductionDB, laneSummary(report.Lanes))
+		if !noFile {
+			fmt.Printf("%s: %d bars from bar %d, %d frames at %d Hz, achieved %.2f LUFS, true peak %.2f dBTP, applied gain %+.2f dB, DC correction L %+.7f/R %+.7f FS, passes %d (full syntheses %d, cached replays %d, repeats %d), largest limiter gain reduction %.2f dB, %s\n",
+				path, report.Bars, report.From+1, report.Frames, report.SampleRate, report.AchievedLUFS, report.TruePeakDBTP, report.AppliedGainDB, report.DCCorrection.LeftFS, report.DCCorrection.RightFS, report.Passes, report.Syntheses, report.Replays, report.Repeats, report.LargestLimiterReductionDB, laneSummary(report.Lanes))
+		}
 		for i, pass := range report.PassLog {
 			fmt.Printf("%s: pass %d: %s\n", path, i+1, pass)
 		}
 		for _, note := range report.Notes {
 			fmt.Printf("%s: note: %s\n", path, note)
 		}
-		if report.limiterMode {
+		if report.limiterMode && !noFile {
 			maxLimiter := report.maxLimiterReductionDB
 			if maxLimiter == 0 {
 				maxLimiter = maxExportLimiterReductionDB
@@ -860,6 +1025,15 @@ func renderLoudnessFile(score *notation.Score, path string, opts render.Options,
 			}
 			fmt.Printf("%s: gain applied ahead of the score's last master limiter, after the master inserts before it, which run as in playback; master limiter gain reduction %.2f dB (maximum %.1f dB), gain cap +%s dB\n",
 				path, report.MasterLimiterReductionDB, maxLimiter, strconv.FormatFloat(maxInputGain, 'f', -1, 64))
+		}
+		if err == nil || (shortfall != nil && !noFile) {
+			var m *render.VerifyReport
+			if !math.IsNaN(report.TruePeakDBTP) {
+				m = &render.VerifyReport{TruePeakDBTP: report.TruePeakDBTP}
+			}
+			for _, w := range renderWarnings(report.PreLimiterOvers, m) {
+				fmt.Fprintln(os.Stderr, "warning: "+w.Message)
+			}
 		}
 	}
 	return err
@@ -885,11 +1059,11 @@ type loudnessFileReport struct {
 	LargestLimiterReductionDB float64        `json:"largest_limiter_reduction_db"`
 	MasterLimiterReductionDB  float64        `json:"master_limiter_reduction_db"`
 	LastLimiterReductionDB    float64        `json:"last_limiter_reduction_db"`
-	GainStage             string `json:"gain_stage"`
-	limiterMode           bool
-	maxLimiterReductionDB float64
-	maxInputGainDB        float64
-	hasMaxInputGain       bool
+	GainStage                 string         `json:"gain_stage"`
+	limiterMode               bool
+	maxLimiterReductionDB     float64
+	maxInputGainDB            float64
+	hasMaxInputGain           bool
 	// Notes lists conditions that affect how to read the result.
 	Notes        []string `json:"notes,omitempty"`
 	DCCorrection struct {
@@ -900,6 +1074,9 @@ type loudnessFileReport struct {
 	From       int   `json:"-"`
 	Frames     int64 `json:"-"`
 	SampleRate int   `json:"-"`
+	// PreLimiterOvers counts the samples that the safety limiter held at its
+	// ceiling in the written render.
+	PreLimiterOvers int64 `json:"-"`
 	// Lanes is how the search's first synthesis used its lanes.
 	Lanes render.LaneReport `json:"-"`
 }
@@ -989,6 +1166,9 @@ type loudnessShortfallError struct {
 	// limit is the limit that stopped the search, as a value with its unit,
 	// for the JSON error's limit field (see shortfallLimit).
 	limit string
+	// noFile is set when the render left no file at the output path: a file
+	// above its true-peak ceiling is not kept.
+	noFile bool
 }
 
 func (e *loudnessShortfallError) Error() string {
@@ -1179,17 +1359,12 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 					report.Lanes = passReport.LaneReport
 				}
 			}
-			measurement, err = render.VerifyWAV(candidatePath, render.VerifyOptions{
-				SampleRate: passReport.SampleRate,
-				Bits:       opts.Bits,
-				Bars:       passReport.Bars,
-				From:       passReport.From,
-				TailSec:    opts.TailSec,
-				PeakMaxDB:  100,
-				DCMaxDB:    100,
-			})
+			measurement, err = render.MeasureRenderedWAV(candidatePath, passReport.SampleRate, opts.Bits)
 			if err != nil {
 				return report, err
+			}
+			if measurement.ClippedSamples != 0 {
+				return report, fmt.Errorf("WAV contains %d full-scale clipped samples", measurement.ClippedSamples)
 			}
 			last.options, last.report, last.measurement, last.pass = passOptions, passReport, measurement, pass
 		}
@@ -1306,7 +1481,7 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 			continue
 		}
 		if !peakSafe {
-			gain -= measurement.TruePeakDBTP - target.TruePeakMaxDBTP + 0.05
+			gain -= noLimiterCutDB(passReport.Peak, measurement.TruePeakDBTP, target.TruePeakMaxDBTP, measurement.IntegratedLUFS-target.LoudnessTarget)
 		} else if measurement.IntegratedLUFS < target.LoudnessTarget-target.Tolerance {
 			headroom := target.TruePeakMaxDBTP - measurement.TruePeakDBTP - 0.05
 			if headroom <= 0 {
@@ -1387,15 +1562,24 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 	if shortfallErr != nil && shortfallPath != "" {
 		destination = shortfallPath
 	}
-	if info, err := os.Stat(destination); err == nil {
-		if err := os.Chmod(bestPath, info.Mode().Perm()); err != nil {
+	if shortfallErr != nil && shortfallErr.reason == "true_peak_over_ceiling" && shortfallPath == "" {
+		// A file above its true-peak ceiling is not a deliverable: leave
+		// nothing at the output path. The best file is removed on return.
+		shortfallErr.message += "; no file was written"
+		shortfallErr.noFile = true
+	} else {
+		if info, err := os.Stat(destination); err == nil {
+			if err := os.Chmod(bestPath, info.Mode().Perm()); err != nil {
+				return report, err
+			}
+		} else if !os.IsNotExist(err) {
+			return report, err
+		} else if err := os.Chmod(bestPath, renderedFileMode); err != nil {
 			return report, err
 		}
-	} else if !os.IsNotExist(err) {
-		return report, err
-	}
-	if err := os.Rename(bestPath, destination); err != nil {
-		return report, err
+		if err := os.Rename(bestPath, destination); err != nil {
+			return report, err
+		}
 	}
 	report.AchievedLUFS = bestMeasure.IntegratedLUFS
 	report.TruePeakDBTP = bestMeasure.TruePeakDBTP
@@ -1414,6 +1598,7 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 		report.GainStage = "post_chain"
 	}
 	report.DCCorrection.LeftFS, report.DCCorrection.RightFS = float64(bestBiasL), float64(bestBiasR)
+	report.PreLimiterOvers = bestRender.PreLimiterOvers
 	report.Bars, report.From, report.Frames, report.SampleRate = bestRender.Bars, bestRender.From, bestRender.Frames, bestRender.SampleRate
 	if shortfallErr != nil {
 		return report, shortfallErr
@@ -1573,6 +1758,11 @@ func renderArgs(args []string, wantBits int) (string, render.Options, *renderTar
 		fmt.Fprintf(os.Stderr, "cicada: %v\n", badRange)
 		exitProcess(2)
 	}
+	var badFormat *outputFormatError
+	if errors.As(err, &badFormat) {
+		fmt.Fprintf(os.Stderr, "cicada: %v\n", badFormat)
+		exitProcess(2)
+	}
 	var badList *trackListArgError
 	if errors.As(err, &badList) {
 		fmt.Fprintf(os.Stderr, "cicada: --tracks: %v\n", badList.err)
@@ -1611,11 +1801,46 @@ type flagRangeError struct {
 }
 
 func (e *flagRangeError) Error() string {
+	if e.bound == "" {
+		return fmt.Sprintf("%s %s is not a value %s takes; %s takes %s", e.flag, e.value, e.flag, e.flag, e.takes)
+	}
 	verb := "exceeds"
 	if e.bound == "minimum" {
 		verb = "is below"
 	}
 	return fmt.Sprintf("%s %s %s the %s %s; %s takes %s", e.flag, e.value, verb, e.limit, e.bound, e.flag, e.takes)
+}
+
+// choiceRangeError is nil when value is one of the choices. Otherwise it is
+// the flagRangeError of a flag that takes a few values between low and high:
+// below low it crosses the minimum, above high the maximum, and a value
+// between them that is not a choice has no bound to name.
+func choiceRangeError(flagName string, value, low, high int, takes string, choices ...int) *flagRangeError {
+	for _, choice := range choices {
+		if value == choice {
+			return nil
+		}
+	}
+	failure := &flagRangeError{flag: flagName, value: strconv.Itoa(value), takes: takes}
+	switch {
+	case value < low:
+		failure.bound, failure.limit = "minimum", strconv.Itoa(low)
+	case value > high:
+		failure.bound, failure.limit = "maximum", strconv.Itoa(high)
+	}
+	return failure
+}
+
+// outputFormatError is a render output name that does not end in .wav.
+// render writes WAV files only.
+type outputFormatError struct{ path string }
+
+func (e *outputFormatError) Error() string {
+	ext := filepath.Ext(e.path)
+	if ext == "" {
+		return fmt.Sprintf("unsupported output format: %s has no extension; render writes WAV files, so name the output with .wav, for example mix.wav", e.path)
+	}
+	return fmt.Sprintf("unsupported output format %s: render writes WAV files, so name the output with .wav, for example mix.wav", ext)
 }
 
 // tailRangeError is the error of a --tail value outside 0 to
@@ -1642,7 +1867,7 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 	}
 	flags := flag.NewFlagSet("render", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	output := flags.String("o", "", "output WAV")
+	output := flags.String("o", "", "output WAV; the name ends in .wav")
 	rate := flags.Int("rate", 48_000, "sample rate")
 	bits := flags.Int("bits", wantBits, "WAV bit depth")
 	bars := flags.Int("bars", 0, "bars to render; 0 is the remaining song")
@@ -1653,7 +1878,7 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 	samplerBaseline := flags.Bool("sampler-baseline", false, "listening comparison: one fixed sample layer/take, 2 ms release")
 	block := flags.Int("block", 4096, "offline render block size")
 	loudness := flags.Float64("loudness", math.NaN(), "target integrated loudness in LUFS")
-	truePeak := flags.Float64("true-peak-max", -1, "maximum true peak in dBTP for loudness rendering")
+	truePeak := flags.Float64("true-peak-max", -1, "maximum true peak in dBTP; with --loudness, the ceiling of the search, and alone, a ceiling the render is held to")
 	loudnessTolerance := flags.Float64("loudness-tolerance", 0.5, "loudness target tolerance in LU")
 	maxLimiterReduction := flags.Float64("max-limiter-reduction", maxExportLimiterReductionDB, "maximum master limiter gain reduction in dB for loudness rendering")
 	maxInputGain := flags.Float64("max-input-gain", maxExportInputGainDB, "maximum export input gain in dB ahead of the last master limiter")
@@ -1663,11 +1888,20 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 	var macros macroFlagValue
 	flags.Var(&macros, "macro", "override a live macro value as name=value (0 to 1, repeatable)")
 	state := flags.String("state", "", "hold a named live state's scene steady")
-	if err := flags.Parse(args); err != nil || *output == "" || len(flags.Args()) != 0 || (*bits != 16 && *bits != 24 && *bits != 32) || (wantBits != 32 && *tracks != "") {
+	if err := flags.Parse(args); err != nil || *output == "" || len(flags.Args()) != 0 || (wantBits != 32 && *tracks != "") {
 		if macros.rangeErr != nil {
 			return "", render.Options{}, nil, macros.rangeErr
 		}
 		return "", render.Options{}, nil, errUsage
+	}
+	if wantBits != 32 && strings.ToLower(filepath.Ext(*output)) != ".wav" {
+		return "", render.Options{}, nil, &outputFormatError{path: *output}
+	}
+	if err := choiceRangeError("--bits", *bits, 16, 32, "16, 24 or 32", 16, 24, 32); err != nil {
+		return "", render.Options{}, nil, err
+	}
+	if err := choiceRangeError("--rate", *rate, 44_100, 96_000, "44100, 48000 or 96000", 44_100, 48_000, 96_000); err != nil {
+		return "", render.Options{}, nil, err
 	}
 	visited := map[string]bool{}
 	flags.Visit(func(value *flag.Flag) {
@@ -1729,6 +1963,21 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 	})
 	if badTarget {
 		return "", render.Options{}, nil, errUsage
+	}
+	if target == nil && wantBits != 32 {
+		// A ceiling without a loudness target is enforced on its own.
+		flags.Visit(func(value *flag.Flag) {
+			if value.Name == "true-peak-max" {
+				if math.IsNaN(*truePeak) || math.IsInf(*truePeak, 0) || *normalize {
+					badTarget = true
+					return
+				}
+				target = &renderTargetOptions{TruePeakMaxDBTP: *truePeak, Tolerance: 0.5, TruePeakOnly: true}
+			}
+		})
+		if badTarget {
+			return "", render.Options{}, nil, errUsage
+		}
 	}
 	if *exportName != "" {
 		if target == nil {
@@ -1890,18 +2139,33 @@ func cliBarOffset(bar int, flags *flag.FlagSet, warning io.Writer) (int, error) 
 	return bar - 1, nil
 }
 
+// writeVerifyJSON writes the verify-wav report. A value the command did not
+// measure is null, never zero: a check that failed before the samples were read
+// (the header, the bar count) leaves every level unmeasured.
 func writeVerifyJSON(report render.VerifyReport) error {
 	value := func(input float64) any {
-		if math.IsInf(input, 0) || math.IsNaN(input) {
+		if !report.Measured || math.IsInf(input, 0) || math.IsNaN(input) {
+			return nil
+		}
+		return input
+	}
+	count := func(input int64) any {
+		if !report.Measured {
+			return nil
+		}
+		return input
+	}
+	header := func(input int64) any {
+		if input == 0 {
 			return nil
 		}
 		return input
 	}
 	data := map[string]any{
-		"sample_rate":         report.SampleRate,
-		"bars":                report.Bars,
-		"from":                report.From + 1,
-		"frames":              report.Frames,
+		"sample_rate":         header(int64(report.SampleRate)),
+		"bars":                header(int64(report.Bars)),
+		"from":                header(int64(report.From+1) * int64(min(report.SampleRate, 1))),
+		"frames":              header(report.Frames),
 		"sample_peak_dbfs":    value(report.PeakDB),
 		"true_peak_dbtp":      value(report.TruePeakDBTP),
 		"rms_dbfs":            value(report.RMSDBFS),
@@ -1910,8 +2174,8 @@ func writeVerifyJSON(report render.VerifyReport) error {
 		"max_momentary_lufs":  value(report.MaxMomentaryLUFS),
 		"max_short_term_lufs": value(report.MaxShortTermLUFS),
 		"dc_dbfs":             value(report.DCDB),
-		"clipped_count":       report.ClippedSamples,
-		"ceiling_count":       report.CeilingSamples,
+		"clipped_count":       count(report.ClippedSamples),
+		"ceiling_count":       count(report.CeilingSamples),
 	}
 	encoder := json.NewEncoder(os.Stderr)
 	encoder.SetIndent("", "  ")
