@@ -854,3 +854,29 @@ func TestInlineTimeFXEditionAndSendRules(t *testing.T) {
 		t.Fatalf("expected send-to-inserted refusal, got %+v", ds)
 	}
 }
+
+func TestParseMultilineInstrumentCallsWithTrailingCommas(t *testing.T) {
+	src := []byte(`cicada 2
+instrument echo {
+  voice mono {
+    out = delay(
+      sine(pitch,),
+      20ms,
+    );
+  }
+}
+track lead echo {}
+pattern pulse notes steps=1 { a3 }
+scene main { lead=pulse }
+song { main }
+`)
+	score, diags := Parse(src)
+	if len(diags) != 0 || score == nil || len(score.Instruments) != 1 || score.Instruments[0].Output == nil {
+		t.Fatalf("multiline instrument call: score=%+v diagnostics=%+v", score, diags)
+	}
+	output := score.Instruments[0].Output
+	if output.Text != "delay" || len(output.Args) != 2 ||
+		output.Args[0].Text != "sine" || len(output.Args[0].Args) != 1 {
+		t.Fatalf("instrument output = %+v", output)
+	}
+}
