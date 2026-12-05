@@ -57,10 +57,14 @@ func run(bin, sample string) error {
 			return err
 		}
 		tree, err := gts.NewParser(report.Language).Parse(src)
+		defer tree.Release()
 		if err != nil {
 			return err
 		}
 		root := tree.RootNode()
+		if root == nil || tree.ParseStoppedEarly() {
+			return fmt.Errorf("%s: parser stopped before reading the complete score", sample)
+		}
 		fmt.Printf("Sample:    %s (%d bytes)\n", sample, len(src))
 		fmt.Printf("S-expression:\n%s\n", root.SExpr(report.Language))
 		if root.HasErrorOrMissing() {

@@ -86,9 +86,11 @@ func parse(src []byte) (*gts.Tree, *compiled, error) {
 	}
 	tree, err := gts.NewParser(q.lang).Parse(src)
 	if err != nil {
+		tree.Release()
 		return nil, nil, err
 	}
 	if tree.RootNode() == nil {
+		tree.Release()
 		return nil, nil, fmt.Errorf("parse produced no tree")
 	}
 	return tree, q, nil
