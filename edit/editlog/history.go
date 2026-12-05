@@ -22,18 +22,71 @@ var (
 // HistoryMismatchError reports that the score on disk no longer matches the
 // revision expected by the undo/redo cursor.
 type HistoryMismatchError struct {
+	// File is the project-relative, slash-separated path of the auxiliary
+	// file that changed; it is empty when the entry score itself changed.
+	File     string
 	Expected string
 	Actual   string
 }
 
 func (e *HistoryMismatchError) Error() string {
-	return fmt.Sprintf("score changed outside apply history; expected revision %s, file is at %s", e.Expected, e.Actual)
+	expected, actual := e.Expected, e.Actual
+	if expected == "" {
+		expected = "(file absent)"
+	}
+	if actual == "" {
+		actual = "(file absent)"
+	}
+	if e.File != "" {
+		return fmt.Sprintf("%s changed outside apply history; expected revision %s, file is at %s", e.File, expected, actual)
+	}
+	return fmt.Sprintf("score changed outside apply history; expected revision %s, file is at %s", expected, actual)
 }
+
+// HistoryFile is one auxiliary source file of a history entry. Path is
+// relative to the entry score's folder and slash-separated. Before and After
+// are revisions (snapshot names); an empty one means the file did not exist.
+type HistoryFile struct {
+	Path   string `json:"path"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+// ChangedFile is an auxiliary file one write changed. Path may be absolute or
+// relative to the entry score's folder. A nil Before or After means the file
+// did not exist on that side.
+type ChangedFile struct {
+	Path          string
+	Before, After []byte
+}
+
+// RestoreFile is an auxiliary file an undo or redo restores. Expected is the
+// revision the file must have on disk (empty: absent); Data is the content to
+// write, and nil means the file is removed.
+type RestoreFile struct {
+	Path     string // project-relative, slash-separated
+	Abs      string // absolute path
+	Expected string
+	Current  []byte // content on disk now; nil when absent
+	Data     []byte
+}
+
+// JournalComplete marks a history entry that records every file its write
+// changed.
+const JournalComplete = 2
 
 // HistoryEntry records one reversible score write.
 type HistoryEntry struct {
-	Before  string    `json:"before"`
-	After   string    `json:"after"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+	// Files lists the auxiliary files the write changed. Entries written by
+	// older versions have none and restore the entry score alone.
+	Files []HistoryFile `json:"files,omitempty"`
+	// Journal is JournalComplete when the entry records every file the write
+	// changed, so undo and redo restore an exact earlier state. Entries
+	// written by older versions have 0: they recorded the entry score only,
+	// and a write that changed other files restores partly.
+	Journal int       `json:"journal,omitempty"`
 	Label   string    `json:"label,omitempty"`
 	Author  string    `json:"author,omitempty"`
 	Session string    `json:"session,omitempty"`
@@ -146,6 +199,42 @@ func saveHistory(scorePath string, h History) error {
 
 // RecordApply stores before/after snapshots and advances the score's undo stack.
 func RecordApply(scorePath string, before, after []byte, label, author, session string, at time.Time) error {
+	return RecordApplyFiles(scorePath, before, after, nil, label, author, session, at)
+}
+
+func relativeTo(scorePath, path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return filepath.ToSlash(filepath.Clean(path)), nil
+	}
+	dir, err := filepath.Abs(filepath.Dir(scorePath))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(rel), nil
+}
+
+func absoluteOf(scorePath, rel string) (string, error) {
+	dir, err := filepath.Abs(filepath.Dir(scorePath))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, filepath.FromSlash(rel)), nil
+}
+
+func snapshotRevision(scorePath string, data []byte) (string, error) {
+	if data == nil {
+		return "", nil
+	}
+	return writeSnapshot(scorePath, data)
+}
+
+// RecordApplyFiles is RecordApply for a write that also changed auxiliary
+// source files: it snapshots each of them in the same entry.
+func RecordApplyFiles(scorePath string, before, after []byte, files []ChangedFile, label, author, session string, at time.Time) error {
 	beforeRev, err := writeSnapshot(scorePath, before)
 	if err != nil {
 		return err
@@ -154,6 +243,22 @@ func RecordApply(scorePath string, before, after []byte, label, author, session 
 	if err != nil {
 		return err
 	}
+	var recorded []HistoryFile
+	for _, file := range files {
+		rel, err := relativeTo(scorePath, file.Path)
+		if err != nil {
+			return err
+		}
+		b, err := snapshotRevision(scorePath, file.Before)
+		if err != nil {
+			return err
+		}
+		a, err := snapshotRevision(scorePath, file.After)
+		if err != nil {
+			return err
+		}
+		recorded = append(recorded, HistoryFile{Path: rel, Before: b, After: a})
+	}
 	h, err := loadHistory(scorePath)
 	if err != nil {
 		return err
@@ -161,6 +266,8 @@ func RecordApply(scorePath string, before, after []byte, label, author, session 
 	h.Entries = append(h.Entries[:h.Cursor], HistoryEntry{
 		Before:  beforeRev,
 		After:   afterRev,
+		Files:   recorded,
+		Journal: JournalComplete,
 		Label:   label,
 		Author:  author,
 		Session: session,
@@ -170,26 +277,79 @@ func RecordApply(scorePath string, before, after []byte, label, author, session 
 	return saveHistory(scorePath, h)
 }
 
+// restoreFiles checks every auxiliary file of entry against the revision it
+// must have (wantAfter: the entry's after side) and loads the other side's
+// bytes. It reads only; nothing is written.
+func restoreFiles(scorePath string, entry HistoryEntry, wantAfter bool) ([]RestoreFile, error) {
+	var out []RestoreFile
+	for _, file := range entry.Files {
+		expected, target := file.Before, file.After
+		if wantAfter {
+			expected, target = file.After, file.Before
+		}
+		abs, err := absoluteOf(scorePath, file.Path)
+		if err != nil {
+			return nil, err
+		}
+		current, err := os.ReadFile(abs)
+		if errors.Is(err, os.ErrNotExist) {
+			current, err = nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		actual := ""
+		if current != nil {
+			actual = revisionHex(current)
+		}
+		if actual != expected {
+			return nil, &HistoryMismatchError{File: file.Path, Expected: expected, Actual: actual}
+		}
+		var data []byte
+		if target != "" {
+			if data, err = readSnapshot(scorePath, target); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, RestoreFile{Path: file.Path, Abs: abs, Expected: expected, Current: current, Data: data})
+	}
+	return out, nil
+}
+
 // PeekUndo validates that the score has an undoable entry matching currentDisk
-// and returns the entry and exact bytes to restore.
+// and returns the entry and exact bytes to restore. It also verifies the
+// entry's auxiliary files; use PeekUndoFiles to get them.
 func PeekUndo(scorePath string, currentDisk []byte) (HistoryEntry, []byte, error) {
+	entry, target, _, err := PeekUndoFiles(scorePath, currentDisk)
+	return entry, target, err
+}
+
+// PeekUndoFiles is PeekUndo that also returns the auxiliary files to restore.
+// Every file, the score and each auxiliary one, is verified against the
+// revision the entry expects before it returns, so a caller writes nothing
+// on a mismatch.
+func PeekUndoFiles(scorePath string, currentDisk []byte) (HistoryEntry, []byte, []RestoreFile, error) {
 	h, err := loadHistory(scorePath)
 	if err != nil {
-		return HistoryEntry{}, nil, err
+		return HistoryEntry{}, nil, nil, err
 	}
 	if h.Cursor <= 0 {
-		return HistoryEntry{}, nil, ErrNothingToUndo
+		return HistoryEntry{}, nil, nil, ErrNothingToUndo
 	}
 	entry := h.Entries[h.Cursor-1]
 	actual := revisionHex(currentDisk)
 	if actual != entry.After {
-		return HistoryEntry{}, nil, &HistoryMismatchError{Expected: entry.After, Actual: actual}
+		return HistoryEntry{}, nil, nil, &HistoryMismatchError{Expected: entry.After, Actual: actual}
+	}
+	files, err := restoreFiles(scorePath, entry, true)
+	if err != nil {
+		return HistoryEntry{}, nil, nil, err
 	}
 	target, err := readSnapshot(scorePath, entry.Before)
 	if err != nil {
-		return HistoryEntry{}, nil, err
+		return HistoryEntry{}, nil, nil, err
 	}
-	return entry, target, nil
+	return entry, target, files, nil
 }
 
 // CommitUndo moves the history cursor back by one entry after a successful write.
@@ -206,25 +366,37 @@ func CommitUndo(scorePath string) error {
 }
 
 // PeekRedo validates that the score has a redoable entry matching currentDisk
-// and returns the entry and exact bytes to restore.
+// and returns the entry and exact bytes to restore. It also verifies the
+// entry's auxiliary files; use PeekRedoFiles to get them.
 func PeekRedo(scorePath string, currentDisk []byte) (HistoryEntry, []byte, error) {
+	entry, target, _, err := PeekRedoFiles(scorePath, currentDisk)
+	return entry, target, err
+}
+
+// PeekRedoFiles is PeekRedo that also returns the auxiliary files to restore,
+// verified as PeekUndoFiles does.
+func PeekRedoFiles(scorePath string, currentDisk []byte) (HistoryEntry, []byte, []RestoreFile, error) {
 	h, err := loadHistory(scorePath)
 	if err != nil {
-		return HistoryEntry{}, nil, err
+		return HistoryEntry{}, nil, nil, err
 	}
 	if h.Cursor >= len(h.Entries) {
-		return HistoryEntry{}, nil, ErrNothingToRedo
+		return HistoryEntry{}, nil, nil, ErrNothingToRedo
 	}
 	entry := h.Entries[h.Cursor]
 	actual := revisionHex(currentDisk)
 	if actual != entry.Before {
-		return HistoryEntry{}, nil, &HistoryMismatchError{Expected: entry.Before, Actual: actual}
+		return HistoryEntry{}, nil, nil, &HistoryMismatchError{Expected: entry.Before, Actual: actual}
+	}
+	files, err := restoreFiles(scorePath, entry, false)
+	if err != nil {
+		return HistoryEntry{}, nil, nil, err
 	}
 	target, err := readSnapshot(scorePath, entry.After)
 	if err != nil {
-		return HistoryEntry{}, nil, err
+		return HistoryEntry{}, nil, nil, err
 	}
-	return entry, target, nil
+	return entry, target, files, nil
 }
 
 // CommitRedo moves the history cursor forward by one entry after a successful write.

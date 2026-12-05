@@ -38,6 +38,7 @@ type applyResult struct {
 	files           []string
 	sources         []string             // the project's source paths, which messages name as jsonPath does
 	fileRevisions   []edits.FileRevision // the revision of each source file the apply read, relative to the project folder
+	label           string               // undo and redo: the label of the entry that was undone or redone
 }
 
 // pathsAsJSON rewrites the project's source paths in text as jsonPath writes
@@ -260,7 +261,11 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 		err = editlog.AppendCommit(editlog.Path(path), record)
 	}
 	if err == nil {
-		err = editlog.RecordApply(path, before, applied.Source, applied.Label, env.Author, env.Session, now)
+		changed := make([]editlog.ChangedFile, 0, len(changedFiles))
+		for _, file := range changedFiles {
+			changed = append(changed, editlog.ChangedFile{Path: file.Path, Before: file.Before, After: file.After})
+		}
+		err = editlog.RecordApplyFiles(path, before, applied.Source, changed, applied.Label, env.Author, env.Session, now)
 	}
 	if err != nil {
 		return fail("write", fmt.Errorf("score written; edit log failed: %w", err))
@@ -286,10 +291,11 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 
 	var entry editlog.HistoryEntry
 	var restored []byte
+	var auxiliary []editlog.RestoreFile
 	if redo {
-		entry, restored, err = editlog.PeekRedo(path, before)
+		entry, restored, auxiliary, err = editlog.PeekRedoFiles(path, before)
 	} else {
-		entry, restored, err = editlog.PeekUndo(path, before)
+		entry, restored, auxiliary, err = editlog.PeekUndoFiles(path, before)
 	}
 	if err != nil {
 		var mismatch *editlog.HistoryMismatchError
@@ -305,9 +311,23 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 		}
 	}
 	root, _ := filepath.Abs(filepath.Dir(path))
-	result.diff = intentDiff(before, &edits.Result{Source: restored}, filepath.Base(path), root)
+	restoredFiles := make([]studioAuxiliaryFile, 0, len(auxiliary))
+	diffFiles := make([]edits.File, 0, len(auxiliary))
+	for _, file := range auxiliary {
+		if !fileChanged(file.Current, file.Data) {
+			continue
+		}
+		mode := os.FileMode(0o644)
+		if info, err := os.Stat(file.Abs); err == nil {
+			mode = info.Mode().Perm()
+		}
+		restoredFiles = append(restoredFiles, studioAuxiliaryFile{Path: file.Abs, Before: file.Current, After: file.Data, Mode: mode})
+		diffFiles = append(diffFiles, edits.File{Path: file.Abs, Before: file.Current, After: file.Data})
+		result.files = append(result.files, file.Abs)
+	}
+	result.diff = intentDiff(before, &edits.Result{Source: restored, Files: diffFiles}, filepath.Base(path), root)
 	result.revisionAfter = edits.Revision(restored)
-	result.unchanged = bytes.Equal(before, restored)
+	result.unchanged = bytes.Equal(before, restored) && len(restoredFiles) == 0
 	verb := "undo"
 	if redo {
 		verb = "redo"
@@ -317,6 +337,17 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 		label = verb + ": " + entry.Label
 	}
 	result.labels = []string{label}
+	result.label = entry.Label
+	// An entry that records every changed file restores an exact earlier
+	// state, valid or not. An entry written before that recorded the entry
+	// score only: if the project is valid now and restoring that one file
+	// would break it, the write probably changed other files too, so refuse
+	// before writing anything.
+	if entry.Journal != editlog.JournalComplete {
+		if err := checkPartialRestore(path, restored, verb); err != nil {
+			return fail("invalid_result", err)
+		}
+	}
 	if !write || result.unchanged {
 		return result, nil
 	}
@@ -329,6 +360,13 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 	}
 	if err := writeFixedRevisionChecked(path, before, restored, info.Mode().Perm(), beforeSwap, nil); err != nil {
 		return fail("write", err)
+	}
+	if err := restoreAuxiliaryFiles(restoredFiles); err != nil {
+		rollbackErr := writeFixedRevision(path, restored, before, info.Mode().Perm(), nil)
+		if rollbackErr != nil {
+			return fail("write", fmt.Errorf("%s auxiliary write failed: %w; source rollback failed: %v", verb, err, rollbackErr))
+		}
+		return fail("write", fmt.Errorf("%s auxiliary write failed: %w", verb, err))
 	}
 	if redo {
 		err = editlog.CommitRedo(path)
@@ -353,6 +391,82 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 	return result, nil
 }
 
+// checkPartialRestore refuses a restore of the entry score alone when the
+// project compiles now and would not compile after it.
+func checkPartialRestore(path string, restored []byte, verb string) error {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	after, err := inspectScoreWith(path, map[string][]byte{absolute: restored})
+	if err != nil {
+		return fmt.Errorf("%s would not compile: %w", verb, err)
+	}
+	var broken *scoreDiagnosticError
+	for _, d := range after.diagnostics {
+		if d.Severity == "error" {
+			broken = &scoreDiagnosticError{d}
+			break
+		}
+	}
+	if broken == nil {
+		return nil
+	}
+	now, err := inspectScoreWith(path, nil)
+	if err != nil {
+		return nil
+	}
+	for _, d := range now.diagnostics {
+		if d.Severity == "error" {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s would leave the project invalid, so nothing was written: this history entry was written before undo recorded every file, and the edit probably changed other source files too: %w", verb, broken)
+}
+
+// restoreAuxiliaryFiles writes every file, or none: a failure puts back the
+// ones already written. A file whose After is nil did not exist on the
+// restored side and is removed.
+func restoreAuxiliaryFiles(files []studioAuxiliaryFile) error {
+	var written, removed []studioAuxiliaryFile
+	var present []studioAuxiliaryFile
+	for _, file := range files {
+		if file.After == nil {
+			removed = append(removed, file)
+		} else {
+			present = append(present, file)
+		}
+	}
+	if err := studioWriteAuxiliaryFiles(present); err != nil {
+		return err
+	}
+	written = present
+	for i, file := range removed {
+		current, err := os.ReadFile(file.Path)
+		if err == nil && !bytes.Equal(current, file.Before) {
+			err = fmt.Errorf("%s changed during undo", filepath.Base(file.Path))
+		}
+		if err == nil {
+			err = os.Remove(file.Path)
+		}
+		if err != nil {
+			for _, done := range removed[:i] {
+				_ = os.WriteFile(done.Path, done.Before, done.Mode)
+			}
+			for _, done := range written {
+				done.Before, done.After = done.After, done.Before
+				if done.After == nil {
+					_ = os.Remove(done.Path)
+				} else {
+					_ = studioWriteAuxiliaryFile(done)
+				}
+			}
+			return fmt.Errorf("%s: %w", jsonPath(file.Path), err)
+		}
+	}
+	return nil
+}
+
 func fileChanged(before, after []byte) bool {
 	return !bytes.Equal(before, after) || (before == nil) != (after == nil)
 }
@@ -369,6 +483,7 @@ type applyDocument struct {
 	Changed        bool                 `json:"changed"`
 	RevisionBefore string               `json:"revision_before,omitempty"`
 	RevisionAfter  string               `json:"revision_after,omitempty"`
+	Label          string               `json:"label,omitempty"`
 	Intents        []applyIntentJSON    `json:"intents"`
 	Files          []string             `json:"files,omitempty"`
 	FileRevisions  []edits.FileRevision `json:"file_revisions,omitempty"`
@@ -414,7 +529,7 @@ type applyErrorJSON struct {
 var applyErrorCodes = []string{"usage", "read", "decode", "revision_mismatch", "intent_refused", "invalid_result", "nothing_to_undo", "nothing_to_redo", "write"}
 
 func applyResultDocument(result applyResult, err error) applyDocument {
-	document := applyDocument{Schema: applySchema, Score: jsonPath(result.path), OK: err == nil, Written: result.written, DryRun: result.dryRun, Changed: result.revisionAfter != "" && !result.unchanged, RevisionBefore: result.revisionBefore, RevisionAfter: result.revisionAfter, Intents: []applyIntentJSON{}, Files: result.files, FileRevisions: result.fileRevisions, Diff: result.diff}
+	document := applyDocument{Schema: applySchema, Score: jsonPath(result.path), OK: err == nil, Written: result.written, DryRun: result.dryRun, Changed: result.revisionAfter != "" && !result.unchanged, RevisionBefore: result.revisionBefore, RevisionAfter: result.revisionAfter, Label: result.label, Intents: []applyIntentJSON{}, Files: result.files, FileRevisions: result.fileRevisions, Diff: result.diff}
 	for i, intent := range result.intents {
 		entry := applyIntentJSON{Index: i, Kind: intent.Kind()}
 		if i < len(result.labels) {
