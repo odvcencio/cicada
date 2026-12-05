@@ -82,7 +82,6 @@ trap 'rm -rf -- "$work"' EXIT
 
 export GOWORK=off
 export CGO_ENABLED=0
-export GOFLAGS=-buildvcs=false
 
 sha256_file() {
 	if command -v sha256sum >/dev/null 2>&1; then
@@ -150,7 +149,7 @@ for target in "${targets[@]}"; do
 	fi
 
 	echo "Building $target ($stem)..."
-	(cd "$repo" && GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$stage/$bin_name" ./cmd/cicada)
+	(cd "$repo" && GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X m31labs.dev/cicada/internal/buildinfo.Version=${tag_version}" -o "$stage/$bin_name" ./cmd/cicada)
 	chmod 0755 "$stage/$bin_name"
 	if [[ -f "$repo/LICENSE" ]]; then
 		cp "$repo/LICENSE" "$stage/LICENSE"

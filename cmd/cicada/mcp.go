@@ -10,7 +10,6 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
-	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"m31labs.dev/cicada/edition"
 	"m31labs.dev/cicada/host/scoreaudition"
 	"m31labs.dev/cicada/internal/agentguide"
+	"m31labs.dev/cicada/internal/buildinfo"
 	"m31labs.dev/cicada/internal/controls"
 	"m31labs.dev/cicada/internal/mcpwire"
 	"m31labs.dev/cicada/notation"
@@ -152,12 +152,10 @@ func mcpStart(root string, allowUserLibrary bool) (cleanup func(), err error) {
 	return func() { _ = os.Remove(empty) }, nil
 }
 
-// cicadaVersion is the module version the binary was built from, or (devel).
+// cicadaVersion is the version the binary reports: the release tag linked in
+// with -X, else the module version, else dev.
 func cicadaVersion() string {
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
-		return info.Main.Version
-	}
-	return "(devel)"
+	return buildinfo.Current().Version
 }
 
 const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and loopback Studio co-editing (studio_status, studio_propose, studio_apply). Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
