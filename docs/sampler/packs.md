@@ -134,6 +134,9 @@ For the grand at A4, a 0 dB fader and no effects, this rule plays velocity 24 at
 
 ## Memory limits
 
+A sampler band for the browser follows its own rules: see [Sample bands in the browser](band.md).
+
+
 A host keeps a pack's audio in memory as decoded float32 PCM, four bytes per sample and channel. For the catalog's six CC0 packs that is 461.8 MB, about six times their 75.8 MB PCM16 FLAC download. The limit depends on where the pack plays:
 
 | Where | Limit on pack audio in memory |
@@ -184,7 +187,7 @@ Without the zone check the note stops the render later, with engine fault 29, an
 
 ## Manifest version 1
 
-`format` is `cicada.instrument-pack/1`. `config` holds `sample.InstrumentConfig`; `Humanize.Seed` is an exact uint64 decimal string. `assets` declare unique IDs, relative audio paths, byte counts and SHA-256 hashes, source URLs/hashes, source rate/frame/channel dimensions, SPDX licence, licence URL and any required attribution. Accepted licences are CC0-1.0 and CC-BY-4.0; CC-BY needs attribution. Each pack is limited to 256 MiB decoded planar float32 PCM, 4096 assets/zones and 2 MiB JSON. Each asset is limited to 8 million frames. Code remains MIT; audio retains its own licence.
+`format` is `cicada.instrument-pack/1`. `config` holds `sample.InstrumentConfig` (`FilterTaps` 0, 48 or 32 selects the resampler filter family; see [Sample bands in the browser](band.md)); `Humanize.Seed` is an exact uint64 decimal string. `assets` declare unique IDs, relative audio paths, byte counts and SHA-256 hashes, source URLs/hashes, source rate/frame/channel dimensions, SPDX licence, licence URL and any required attribution. Accepted licences are CC0-1.0 and CC-BY-4.0; CC-BY needs attribution. Each pack is limited to 256 MiB decoded planar float32 PCM, 4096 assets/zones and 2 MiB JSON. Each asset is limited to 8 million frames. Code remains MIT; audio retains its own licence.
 
 `encoding: "flac"` assets include `pcm_sha256` and a positive float32 power-of-two `scale`, with `.flac` paths. The PCM pin hashes channel-major float32 values in little-endian order after applying the scale. Declared frames, rate and channels must match the stream before PCM can reach playback. Exact FLAC uses scale 1. `encoding: "wav-gzip"` fallbacks also include `wav_bytes` and `wav_sha256`; scale is 1. Legacy assets omit `encoding`, `scale` and `pcm_sha256` and retain their existing compressed/WAV pins. Encoded bytes, dimensions and canonical PCM are admitted by the host APIs from `host/audioencoding`.
 
