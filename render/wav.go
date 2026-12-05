@@ -618,8 +618,25 @@ func scheduledEngineReason(score *notation.Score, opts Options) string {
 		return "more than one reverb return"
 	case len(opts.Macros) > 0 || opts.State != "":
 		return "live macro or state"
+	case hasNativeVoice(score):
+		return "a wavetable or granular voice"
 	}
 	return ""
+}
+
+// hasNativeVoice reports whether a track plays a wavetable or granular voice,
+// either directly or through a preset. Only the engine renders them.
+func hasNativeVoice(score *notation.Score) bool {
+	resolved, _ := notation.ResolvePresets(score)
+	if resolved == nil {
+		return false
+	}
+	for _, track := range resolved.Tracks {
+		if track.Kind == "wavetable" || track.Kind == "granular" {
+			return true
+		}
+	}
+	return false
 }
 
 func renderWAV(score *notation.Score, opts Options, writer io.Writer, stemsDir string, outputGain float32) (Report, error) {

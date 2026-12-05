@@ -1,0 +1,34 @@
+cicada 2
+
+title "Granular pad"
+
+tempo 90
+
+key a minor
+
+seed 11
+
+track pad granular {
+  octave = 4
+  source = choir
+  density = 20
+  grain_ms = 140ms
+  position = 0.5
+  spray = 0.25
+  spread = 0.75
+  attack = 380ms
+  release = 1100ms
+  level = -10dB
+}
+
+pattern chords notes steps = 16 {
+  a3 . . . . . . . c4 . . . . . . .
+}
+
+scene main {
+  pad = chords
+}
+
+song {
+  main*2
+}

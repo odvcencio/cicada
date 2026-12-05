@@ -1,0 +1,47 @@
+cicada 2
+
+title "Wavetable bass and lead"
+
+tempo 110
+
+key a minor
+
+seed 7
+
+track bass wavetable {
+  octave = 2
+  table = reese
+  morph = 0.42
+  unison = 5
+  detune = 0.35
+  cutoff = 680Hz
+  level = -8dB
+  pan = -0.1
+}
+
+track lead wavetable {
+  octave = 4
+  table = formant
+  morph = 0.55
+  unison = 3
+  cutoff = 3600Hz
+  level = -10dB
+  pan = 0.2
+}
+
+pattern low notes steps = 16 {
+  a1 . . . a1 . e2 . a1 . . . e2 . . .
+}
+
+pattern melody notes steps = 16 {
+  a4 . . . c5 . . . e5 . . . a4 . . .
+}
+
+scene main {
+  bass = low
+  lead = melody
+}
+
+song {
+  main*2
+}

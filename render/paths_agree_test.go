@@ -97,6 +97,7 @@ var pathsEngineOnly = map[string]string{
 	"detail/modulators.cicada":            "modulators",
 	"drum-machines/main.cicada":           "an arrangement",
 	"fx/dub-echo-highpass.cicada":         "a tape echo",
+	"granular.cicada":                     "a wavetable or granular voice",
 	"keys/sampled/bell_keys.cicada":       "sample packs",
 	"keys/sampled/brass_stab.cicada":      "sample packs",
 	"keys/sampled/clav.cicada":            "sample packs",
@@ -121,6 +122,7 @@ var pathsEngineOnly = map[string]string{
 	"shared-gestures/main.cicada":         "performance pattern phrase",
 	"songs/anywhere-you-are.cicada":       "audio clips",
 	"songs/tidal-glass.cicada":            "an arrangement",
+	"wavetable.cicada":                    "a wavetable or granular voice",
 }
 
 type pathsCase struct {
