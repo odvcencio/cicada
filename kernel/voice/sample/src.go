@@ -15,6 +15,120 @@ type sincBank struct {
 	ratio float64
 	taps  int
 	coeff []float32
+	// beta and cutoff shape a bank of a short filter family; the full family
+	// (taps 96 and up) keeps the constants below.
+	beta, cutoff float64
+}
+
+var shortOnce48, shortOnce32 sync.Once
+
+// Filter families. A pack selects one with InstrumentConfig.FilterTaps. Zero
+// is the full family, eight banks of 96 to 768 taps. The short families are
+// for sources that hold no energy near their Nyquist, such as a 48 kHz bank of
+// band instruments, and for bands of many voices: they cost about half and a
+// third of the multiplies per output frame at ratio 1. They hold five banks,
+// so a note whose playback ratio exceeds 2 is refused when the pack is built.
+const (
+	FilterTapsFull = 0
+	FilterTaps48   = 48
+	FilterTaps32   = 32
+)
+
+// shortBanks48 and shortBanks32 hold the short families. The cutoff and the
+// Kaiser beta were chosen against the full family by cmd/cicada-sample-metrics
+// (see docs/sampler/band.md for the measured alias rejection and HF loss).
+var shortBanks48 = [...]sincBank{
+	{ratio: 1, taps: 48, beta: 9, cutoff: .42},
+	{ratio: 1.125, taps: 54, beta: 9, cutoff: .42},
+	{ratio: 1.25, taps: 60, beta: 9, cutoff: .42},
+	{ratio: 1.5, taps: 72, beta: 9, cutoff: .42},
+	{ratio: 2, taps: 96, beta: 9, cutoff: .42},
+}
+
+var shortBanks32 = [...]sincBank{
+	{ratio: 1, taps: 32, beta: 7, cutoff: .39},
+	{ratio: 1.125, taps: 36, beta: 7, cutoff: .39},
+	{ratio: 1.25, taps: 40, beta: 7, cutoff: .39},
+	{ratio: 1.5, taps: 48, beta: 7, cutoff: .39},
+	{ratio: 2, taps: 64, beta: 7, cutoff: .39},
+}
+
+// ValidFilterTaps reports whether taps names a filter family.
+func ValidFilterTaps(taps int) bool {
+	return taps == FilterTapsFull || taps == FilterTaps48 || taps == FilterTaps32
+}
+
+// maxFamilyRatio is the largest playback ratio a family admits.
+func maxFamilyRatio(taps int) float64 {
+	switch taps {
+	case FilterTaps48:
+		return shortBanks48[len(shortBanks48)-1].ratio
+	case FilterTaps32:
+		return shortBanks32[len(shortBanks32)-1].ratio
+	}
+	return 8
+}
+
+// prepareFamily builds the tables of a short family. The full family is
+// built by prepareBanks. Both run in constructors, never in the callback.
+func prepareFamily(taps int) {
+	build := func(set []sincBank) {
+		for i := range set {
+			generateShort(&set[i])
+		}
+	}
+	switch taps {
+	case FilterTaps48:
+		shortOnce48.Do(func() { build(shortBanks48[:]) })
+	case FilterTaps32:
+		shortOnce32.Do(func() { build(shortBanks32[:]) })
+	}
+}
+
+func generateShort(bank *sincBank) {
+	normalizer := besselI0(bank.beta)
+	bank.coeff = make([]float32, (phases+1)*bank.taps)
+	cutoff := bank.cutoff / bank.ratio
+	for p := 0; p <= phases; p++ {
+		row := bank.coeff[p*bank.taps : (p+1)*bank.taps]
+		var sum float64
+		for tap := range row {
+			x := float64(tap-bank.taps/2+1) - float64(float64(p)/phases)
+			u := 2 * x / float64(bank.taps)
+			if u*u >= 1 {
+				continue
+			}
+			window := besselI0(bank.beta*math.Sqrt(1-float64(u*u))) / normalizer
+			value := 2 * cutoff
+			if x != 0 {
+				value = detmath.Sin(2*math.Pi*cutoff*x) / (math.Pi * x)
+			}
+			row[tap] = float32(value * window)
+			sum += float64(row[tap])
+		}
+		for tap := range row {
+			row[tap] = float32(float64(row[tap]) / sum)
+		}
+	}
+}
+
+// bankIn picks the bank of a family for a playback ratio.
+func bankIn(taps int, ratio float64) *sincBank {
+	var set []sincBank
+	switch taps {
+	case FilterTaps48:
+		set = shortBanks48[:]
+	case FilterTaps32:
+		set = shortBanks32[:]
+	default:
+		return bankFor(ratio)
+	}
+	for i := range set {
+		if ratio <= set[i].ratio*(1+1e-14) {
+			return &set[i]
+		}
+	}
+	return &set[len(set)-1]
 }
 
 var banks = [...]sincBank{
