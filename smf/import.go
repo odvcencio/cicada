@@ -18,6 +18,14 @@ import (
 type ImportOptions struct {
 	// Zero infers an exact onset grid. An explicit grid permits quantization.
 	GridTicks uint16
+	// DropControllers drops controller, program, pitch-bend and pressure
+	// events and counts them in ImportReport.Dropped. Without it, a file with
+	// any of them is refused.
+	DropControllers bool
+	// SnapTempo moves a tempo change that falls inside a bar to the nearest bar
+	// line and counts it in ImportReport.SnappedTempoChanges. Without it, such a
+	// change is refused.
+	SnapTempo bool
 }
 
 type ImportReport struct {
@@ -32,6 +40,34 @@ type ImportReport struct {
 	// MergedHits counts drum hits that landed in a step another hit of the same
 	// drum already had; the louder one plays.
 	MergedHits int `json:"merged_hits"`
+	// Meter is the time signature the score declares, such as "4/4" or "6/8".
+	Meter string `json:"meter"`
+	// TempoChanges counts scene tempo settings written for tempo steps after bar 1.
+	TempoChanges int `json:"tempo_changes"`
+	// SnappedTempoChanges counts tempo events moved to a bar line by SnapTempo.
+	SnappedTempoChanges int `json:"snapped_tempo_changes"`
+	// Dropped counts the events dropped by DropControllers, by kind.
+	Dropped DroppedEvents `json:"dropped"`
+	// Repairs counts what the decoder tolerated; the caller fills it from
+	// DecodeCounted.
+	Repairs DecodeRepairs `json:"decoder_repairs"`
+}
+
+// DroppedEvents counts channel events the import dropped, by kind. Pressure
+// covers channel pressure and polyphonic key pressure.
+type DroppedEvents struct {
+	Controller int `json:"controller"`
+	Program    int `json:"program"`
+	PitchBend  int `json:"pitch_bend"`
+	Pressure   int `json:"pressure"`
+}
+
+// importPlan is what the importer reads from a file's meta events: the song
+// meter and the tempo of each bar that starts a scene with a new tempo.
+type importPlan struct {
+	meterMap  seq.MeterMap
+	meterText string
+	tempoAt   map[int]int64 // bar (0-based) -> milli-BPM, only where the tempo changes
 }
 
 // importLane is one score track: a melodic voice or the drums of one channel
@@ -69,47 +105,72 @@ type sourcedNote struct {
 	source int
 }
 
-// ImportSource imports fixed-tempo 4/4 SMF notes to a validated edition-2
-// score. Each MIDI track keeps its own score tracks, named after it: notes that
+// ImportSource imports SMF notes to a validated edition-2 score. The file's
+// one time signature becomes the song meter, and a tempo event at a bar line
+// becomes a scene tempo. A second time signature, a tempo event inside a bar
+// (unless ImportOptions.SnapTempo) and controller-class events (unless
+// ImportOptions.DropControllers) are refused. Each MIDI track keeps its own score tracks, named after it: notes that
 // start together with one length become a chord, other overlapping notes get
 // another piano track, and drum notes share one drums track. Notes that cross
 // a pattern boundary are split and retriggered; the report counts timing edits.
 func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error) {
 	var report ImportReport
-	var meterMap seq.MeterMap // the import accepts 4/4 files and writes a 4/4 song
+	meterMap, meterText, err := importMeter(file)
+	if err != nil {
+		return nil, report, err
+	}
+	report.Meter = meterText
 	fail := func(message string) ([]byte, ImportReport, error) {
 		return nil, report, fmt.Errorf("MIDI import: %s", message)
 	}
 	if file.PPQ == 0 || file.PPQ > 32767 || file.Format > 1 {
 		return fail("requires type 0 or 1 with PPQ timing")
 	}
+	events, err := importTempoEvents(file)
+	if err != nil {
+		return nil, report, err
+	}
 	tempo := file.TempoMicros
 	if tempo == 0 {
 		tempo = 500000
 	}
-	bpm := int64(60000000000) / int64(tempo)
-	if bpm < 20000 || bpm > 300000 {
-		return fail("tempo must be 20..300 BPM")
+	for _, e := range events {
+		if e.tick == 0 {
+			tempo = e.micros
+		}
+	}
+	bpm, err := importMilliBPM(tempo, 0)
+	if err != nil {
+		return nil, report, err
 	}
 	var notes []sourcedNote
 	end := int64(0)
 	grid := int64(960)
+	for a, b := grid, meterMap.BarTicks(0); ; {
+		if b == 0 {
+			grid = a
+			break
+		}
+		a, b = b, a%b
+	}
+	var dropped [4]int
 	for ti, track := range file.Tracks {
-		if len(track.Events) != 0 {
-			return fail("controller and program messages cannot yet be imported without loss; keep the source MIDI or render audio")
+		for _, event := range track.Events {
+			switch event.Status & 0xf0 {
+			case 0xb0:
+				dropped[0]++
+			case 0xc0:
+				dropped[1]++
+			case 0xe0:
+				dropped[2]++
+			default:
+				dropped[3]++
+			}
 		}
 		if track.EndTick < 0 || track.EndTick > int64(file.PPQ)*meterMap.BarTicks(0)*256/seq.PPQ {
 			return fail("song exceeds 256 bars")
 		}
 		end = max(end, (track.EndTick*seq.PPQ+int64(file.PPQ)-1)/int64(file.PPQ))
-		for _, meta := range track.Meta {
-			if meta.Type == 0x51 && meta.Tick != 0 {
-				return fail("tempo changes are unsupported; use a fixed-tempo MIDI file")
-			}
-			if meta.Type == 0x58 && (len(meta.Data) != 4 || meta.Data[0] != 4 || meta.Data[1] != 2) {
-				return fail("only 4/4 meter is supported")
-			}
-		}
 		for _, original := range track.Notes {
 			if original.Gesture != nil {
 				return fail("note-owned gestures cannot yet be imported without loss; keep the source MIDI or render audio")
@@ -140,6 +201,19 @@ func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error
 			notes = append(notes, sourcedNote{Note: note, source: ti})
 		}
 	}
+	if total := dropped[0] + dropped[1] + dropped[2] + dropped[3]; total > 0 {
+		kinds := [4]string{"controller", "program", "pitch-bend", "pressure"}
+		var parts []string
+		for i, n := range dropped {
+			if n > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", n, kinds[i]))
+			}
+		}
+		if !options.DropControllers {
+			return fail(fmt.Sprintf("the file has %s events that the score cannot hold without loss; pass --drop-controllers to import the notes without them, or keep the source MIDI", strings.Join(parts, ", ")))
+		}
+		report.Dropped = DroppedEvents{dropped[0], dropped[1], dropped[2], dropped[3]}
+	}
 	if len(notes) == 0 {
 		return fail("file contains no notes")
 	}
@@ -169,18 +243,49 @@ func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error
 		}
 		return notes[i].Note.Note < notes[j].Note.Note
 	})
-	source, converted, err := importPhrases(file, notes, bpm, grid, 1, report)
+	plan := importPlan{meterMap: meterMap, meterText: meterText, tempoAt: map[int]int64{}}
+	if err := importPlanTempo(file, events, &bpm, options, &plan, &report); err != nil {
+		return nil, report, err
+	}
+	source, converted, err := importPhrases(file, notes, bpm, grid, 1, plan, report)
 	// Keep the existing one-bar layout whenever it fits. A longer song can
-	// use several bars per pattern, up to the score's 64-step grid limit.
+	// use several bars per pattern, up to the score's 64-step grid limit. A
+	// scene is one phrase, so a tempo change must fall on a phrase start: try the
+	// longest phrase length that divides every tempo bar.
 	var full patternLimitError
-	barsPerPattern := min(report.Bars, int(64*grid/meterMap.BarTicks(0)))
-	if errors.As(err, &full) && barsPerPattern > 1 {
-		return importPhrases(file, notes, bpm, grid, barsPerPattern, report)
+	maxPhrase := min(report.Bars, int(64*grid/meterMap.BarTicks(0)))
+	if errors.As(err, &full) && maxPhrase > 1 {
+		tried := false
+		for phrase := maxPhrase; phrase > 1; phrase-- {
+			aligned := true
+			for bar := range plan.tempoAt {
+				if bar%phrase != 0 {
+					aligned = false
+				}
+			}
+			if !aligned {
+				continue
+			}
+			tried = true
+			source, converted, err = importPhrases(file, notes, bpm, grid, phrase, plan, report)
+			if !errors.As(err, &full) {
+				return source, converted, err
+			}
+		}
+		if !tried {
+			first := -1
+			for bar := range plan.tempoAt {
+				if first < 0 || bar < first {
+					first = bar
+				}
+			}
+			return nil, report, fmt.Errorf("MIDI import: the song needs patterns of up to %d bars, and the tempo change at bar %d cannot start a scene inside them", maxPhrase, first+1)
+		}
 	}
 	return source, converted, err
 }
 
-func importPhrases(file File, notes []sourcedNote, bpm, grid int64, barsPerPattern int, report ImportReport) ([]byte, ImportReport, error) {
+func importPhrases(file File, notes []sourcedNote, bpm, grid int64, barsPerPattern int, plan importPlan, report ImportReport) ([]byte, ImportReport, error) {
 	// A drum kit on one track and chords read best, but they can need more
 	// than 16 distinct bar patterns where single drums and single notes do
 	// not; then the import splits them, as earlier imports did.
@@ -209,7 +314,7 @@ func importPhrases(file File, notes []sourcedNote, bpm, grid int64, barsPerPatte
 				}
 			}
 		}
-		source, err := writeImport(file, lanes, importTrackNames(file, lanes), bpm, grid, barsPerPattern, &attempt)
+		source, err := writeImport(file, lanes, importTrackNames(file, lanes), bpm, grid, barsPerPattern, plan, &attempt)
 		if err == nil {
 			return source, attempt, nil
 		}
@@ -308,12 +413,15 @@ func allocateLanes(notes []sourcedNote, splitSources map[int]bool) ([]importLane
 
 // writeImport spells the lanes as a formatted, validated score. names holds
 // one track ID per lane; report gathers the timing edits it makes.
-func writeImport(file File, lanes []importLane, names []string, bpm, grid int64, barsPerPattern int, report *ImportReport) ([]byte, error) {
+func writeImport(file File, lanes []importLane, names []string, bpm, grid int64, barsPerPattern int, plan importPlan, report *ImportReport) ([]byte, error) {
 	fail := func(message string) ([]byte, error) {
 		return nil, fmt.Errorf("MIDI import: %s", message)
 	}
 	var output strings.Builder
 	fmt.Fprintf(&output, "cicada 2\ntitle %q\ntempo %d.%03d\n", importTitle(file), bpm/1000, bpm%1000)
+	if plan.meterText != "4/4" {
+		fmt.Fprintf(&output, "meter %s\n", plan.meterText)
+	}
 	bindings := make([][]string, (report.Bars+barsPerPattern-1)/barsPerPattern)
 	for ti, lane := range lanes {
 		trackID := names[ti]
@@ -330,7 +438,7 @@ func writeImport(file File, lanes []importLane, names []string, bpm, grid int64,
 			}
 		}
 		pool := map[string]string{}
-		var meterMap seq.MeterMap // the import writes a 4/4 song
+		meterMap := plan.meterMap
 		for phrase := range bindings {
 			bar := phrase * barsPerPattern
 			start := meterMap.BarStart(int64(bar))
@@ -448,7 +556,11 @@ func writeImport(file File, lanes []importLane, names []string, bpm, grid int64,
 		}
 	}
 	for phrase, assignments := range bindings {
-		fmt.Fprintf(&output, "scene midi-bar-%d { %s }\n", phrase*barsPerPattern+1, strings.Join(assignments, " "))
+		tempo := ""
+		if milli, ok := plan.tempoAt[phrase*barsPerPattern]; ok {
+			tempo = fmt.Sprintf(" tempo = %d.%03d", milli/1000, milli%1000)
+		}
+		fmt.Fprintf(&output, "scene midi-bar-%d { %s%s }\n", phrase*barsPerPattern+1, strings.Join(assignments, " "), tempo)
 	}
 	output.WriteString("song { ")
 	for phrase := range bindings {
@@ -582,4 +694,141 @@ func importErrors(ds []notation.Diagnostic) bool {
 		}
 	}
 	return false
+}
+
+// importMeter reads the file's one time signature. Every signature must agree:
+// the language has one meter per song, so a later, different signature is
+// refused with its tick. The default is 4/4.
+func importMeter(file File) (seq.MeterMap, string, error) {
+	type signature struct {
+		tick  int64
+		meter seq.Meter
+	}
+	var found []signature
+	for _, track := range file.Tracks {
+		for _, meta := range track.Meta {
+			if meta.Type != 0x58 {
+				continue
+			}
+			if len(meta.Data) != 4 || meta.Data[1] > 4 {
+				return seq.MeterMap{}, "", fmt.Errorf("MIDI import: the time signature at tick %d is not a supported N/D with D of 2, 4, 8 or 16", meta.Tick)
+			}
+			found = append(found, signature{meta.Tick, seq.Meter{Beats: int64(meta.Data[0]), Unit: int64(1) << meta.Data[1]}})
+		}
+	}
+	sort.SliceStable(found, func(i, j int) bool { return found[i].tick < found[j].tick })
+	start := seq.Meter{Beats: 4, Unit: 4}
+	for _, s := range found {
+		if s.tick == 0 {
+			start = s.meter
+		}
+	}
+	for _, s := range found {
+		if s.meter != start {
+			return seq.MeterMap{}, "", fmt.Errorf("MIDI import: the time signature changes from %d/%d to %d/%d at tick %d; a Cicada song has one meter, so split the file at the change or keep the source MIDI", start.Beats, start.Unit, s.meter.Beats, s.meter.Unit, s.tick)
+		}
+	}
+	meterMap, err := seq.NewMeterMap([]seq.MeterChange{{Bar: 0, Meter: start}})
+	if err != nil {
+		return seq.MeterMap{}, "", fmt.Errorf("MIDI import: time signature %d/%d: %v", start.Beats, start.Unit, err)
+	}
+	return meterMap, fmt.Sprintf("%d/%d", start.Beats, start.Unit), nil
+}
+
+type importTempoEvent struct {
+	tick   int64 // file ticks
+	micros uint32
+}
+
+// importTempoEvents lists the file's tempo events in tick order.
+func importTempoEvents(file File) ([]importTempoEvent, error) {
+	var events []importTempoEvent
+	for _, track := range file.Tracks {
+		for _, meta := range track.Meta {
+			if meta.Type != 0x51 {
+				continue
+			}
+			if len(meta.Data) != 3 {
+				return nil, fmt.Errorf("MIDI import: the tempo event at tick %d is malformed", meta.Tick)
+			}
+			micros := uint32(meta.Data[0])<<16 | uint32(meta.Data[1])<<8 | uint32(meta.Data[2])
+			events = append(events, importTempoEvent{meta.Tick, micros})
+		}
+	}
+	sort.SliceStable(events, func(i, j int) bool { return events[i].tick < events[j].tick })
+	return events, nil
+}
+
+// importMilliBPM converts microseconds per quarter note to thousandths of a
+// BPM, rounded, and checks the score's 20..300 range.
+func importMilliBPM(micros uint32, tick int64) (int64, error) {
+	if micros == 0 {
+		return 0, fmt.Errorf("MIDI import: the tempo at tick %d is zero", tick)
+	}
+	milli := (int64(60000000000) + int64(micros)/2) / int64(micros)
+	if milli < 20000 || milli > 300000 {
+		return 0, fmt.Errorf("MIDI import: the tempo at tick %d is outside 20..300 BPM", tick)
+	}
+	return milli, nil
+}
+
+// importPlanTempo turns tempo events after the first bar into plan.tempoAt. An
+// event inside a bar is refused with its bar and tick, or moved to the nearest
+// bar line when options.SnapTempo is set. Events at or after the song end
+// change nothing and are ignored.
+func importPlanTempo(file File, events []importTempoEvent, start *int64, options ImportOptions, plan *importPlan, report *ImportReport) error {
+	endTick := plan.meterMap.BarStart(int64(report.Bars))
+	current := *start
+	type step struct {
+		bar   int
+		milli int64
+	}
+	var steps []step
+	for _, e := range events {
+		tick := (e.tick*seq.PPQ + int64(file.PPQ)/2) / int64(file.PPQ)
+		if tick >= endTick {
+			continue
+		}
+		bar, offset := plan.meterMap.BarAt(tick)
+		if offset != 0 {
+			if !options.SnapTempo {
+				return fmt.Errorf("MIDI import: the tempo changes inside bar %d at tick %d; a scene changes tempo only at a bar line, so pass --snap-tempo to move it to the nearest bar line", bar+1, e.tick)
+			}
+			if offset*2 >= plan.meterMap.BarTicks(bar) {
+				bar++
+			}
+			report.SnappedTempoChanges++
+			if plan.meterMap.BarStart(bar) >= endTick {
+				continue
+			}
+		}
+		milli, err := importMilliBPM(e.micros, e.tick)
+		if err != nil {
+			return err
+		}
+		steps = append(steps, step{int(bar), milli})
+	}
+	// Later events at one bar replace earlier ones. The tempo at bar 1 is the
+	// score tempo; the others are scene settings where the tempo differs from
+	// the bar before.
+	atBar := map[int]int64{}
+	var bars []int
+	for _, s := range steps {
+		if _, ok := atBar[s.bar]; !ok {
+			bars = append(bars, s.bar)
+		}
+		atBar[s.bar] = s.milli
+	}
+	sort.Ints(bars)
+	for _, bar := range bars {
+		milli := atBar[bar]
+		if bar == 0 {
+			*start = milli
+		} else if milli != current {
+			plan.tempoAt[bar] = milli
+		}
+		current = milli
+	}
+	report.TempoChanges = len(plan.tempoAt)
+	return nil
 }

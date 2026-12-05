@@ -11,9 +11,44 @@ type openNote struct {
 	vel  uint8
 }
 
+// DecodeRepairs counts the malformed but common cases Decode tolerates, so a
+// caller can report them. Each field is a count of events across all tracks.
+type DecodeRepairs struct {
+	// StrayNoteOffs are note-offs with no matching note-on; they are ignored.
+	StrayNoteOffs int `json:"stray_note_offs"`
+	// ZeroLengthNotes are notes whose off comes at the tick of their on, as many
+	// drum files write them; each is kept with a length of one file tick.
+	ZeroLengthNotes int `json:"zero_length_notes"`
+	// MissingEndOfTrack counts tracks with no end-of-track event; the track ends
+	// at its last event.
+	MissingEndOfTrack int `json:"missing_end_of_track"`
+	// UnclosedNotes are notes still sounding when the track ends; each ends at the
+	// track end (at least one file tick long).
+	UnclosedNotes int `json:"unclosed_notes"`
+}
+
+// Any reports whether Decode repaired anything.
+func (r DecodeRepairs) Any() bool { return r != DecodeRepairs{} }
+
 // Decode reads type 0 or 1 SMF and returns normalized note intervals. It
-// preserves non-name metadata, including tempo and key signature events.
+// preserves non-name metadata, including tempo and key signature events. It is
+// strict: a stray note-off, a zero-length note, a missing end-of-track event or
+// an unclosed note is an error, so verify-midi and compare-midi catch a
+// malformed export. DecodeCounted tolerates those cases.
 func Decode(reader io.Reader) (File, error) {
+	return decodeFile(reader, nil)
+}
+
+// DecodeCounted is Decode for files from other tools: it tolerates stray
+// note-offs, zero-length notes, a missing end-of-track event and unclosed
+// notes, and returns how many of each it repaired.
+func DecodeCounted(reader io.Reader) (File, DecodeRepairs, error) {
+	var repairs DecodeRepairs
+	file, err := decodeFile(reader, &repairs)
+	return file, repairs, err
+}
+
+func decodeFile(reader io.Reader, repairs *DecodeRepairs) (File, error) {
 	var file File
 	const limit = 64 << 20
 	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
@@ -41,7 +76,7 @@ func Decode(reader io.Reader) (File, error) {
 		if length > len(data)-position {
 			return File{}, fmt.Errorf("truncated MIDI track %d", i)
 		}
-		track, tempo, err := decodeTrack(data[position:position+length], uint8(i))
+		track, tempo, err := decodeTrack(data[position:position+length], uint8(i), repairs)
 		if err != nil {
 			return File{}, fmt.Errorf("track %d: %w", i, err)
 		}
@@ -57,7 +92,7 @@ func Decode(reader io.Reader) (File, error) {
 	return file, nil
 }
 
-func decodeTrack(data []byte, trackIndex uint8) (TrackChunk, uint32, error) {
+func decodeTrack(data []byte, trackIndex uint8, repairs *DecodeRepairs) (TrackChunk, uint32, error) {
 	var track TrackChunk
 	var active [16][128][]openNote
 	var tick int64
@@ -158,14 +193,23 @@ func decodeTrack(data []byte, trackIndex uint8) (TrackChunk, uint32, error) {
 		} else if kind == 0x80 || kind == 0x90 {
 			queue := active[channel][first]
 			if len(queue) == 0 {
-				return track, 0, fmt.Errorf("note-off without note-on")
+				if repairs == nil {
+					return track, 0, fmt.Errorf("note-off without note-on")
+				}
+				repairs.StrayNoteOffs++
+				continue
 			}
 			on := queue[0]
 			active[channel][first] = queue[1:]
-			if tick <= on.tick {
-				return track, 0, fmt.Errorf("nonpositive note duration")
+			dur := tick - on.tick
+			if dur <= 0 {
+				if repairs == nil {
+					return track, 0, fmt.Errorf("nonpositive note duration")
+				}
+				repairs.ZeroLengthNotes++
+				dur = 1
 			}
-			track.Notes = append(track.Notes, Note{Track: trackIndex, Tick: on.tick, Dur: tick - on.tick, Note: first, Vel: on.vel, Chan: channel})
+			track.Notes = append(track.Notes, Note{Track: trackIndex, Tick: on.tick, Dur: dur, Note: first, Vel: on.vel, Chan: channel})
 			// Keep a final controller snapshot before its release when the
 			// decoded file is encoded again. Later resets at this tick remain
 			// after the off, so a reused MPE channel does not alter the old tail.
@@ -179,12 +223,20 @@ func decodeTrack(data []byte, trackIndex uint8) (TrackChunk, uint32, error) {
 		}
 	}
 	if !ended {
-		return track, 0, fmt.Errorf("missing end-of-track event")
+		if repairs == nil {
+			return track, 0, fmt.Errorf("missing end-of-track event")
+		}
+		repairs.MissingEndOfTrack++
+		track.EndTick = tick
 	}
 	for channel := range active {
 		for pitch := range active[channel] {
-			if len(active[channel][pitch]) != 0 {
-				return track, 0, fmt.Errorf("unclosed note")
+			for _, on := range active[channel][pitch] {
+				if repairs == nil {
+					return track, 0, fmt.Errorf("unclosed note")
+				}
+				repairs.UnclosedNotes++
+				track.Notes = append(track.Notes, Note{Track: trackIndex, Tick: on.tick, Dur: max(int64(1), track.EndTick-on.tick), Note: uint8(pitch), Vel: on.vel, Chan: uint8(channel)})
 			}
 		}
 	}

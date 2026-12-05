@@ -22,13 +22,15 @@ func importMIDICommand(args []string) error {
 	output := flags.String("o", "", "new score path")
 	quantize := flags.String("quantize", "", "explicit onset grid")
 	reportJSON := flags.Bool("report", false, "JSON report")
+	dropControllers := flags.Bool("drop-controllers", false, "drop controller, program, pitch-bend and pressure events")
+	snapTempo := flags.Bool("snap-tempo", false, "move a tempo change inside a bar to the nearest bar line")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
 	if len(flags.Args()) != 0 || *output == "" || filepath.Ext(*output) != ".cicada" {
-		return fmt.Errorf("usage: cicada import-midi <file.mid> -o <score.cicada> [--quantize 1/8t] [--report]")
+		return fmt.Errorf("usage: cicada import-midi <file.mid> -o <score.cicada> [--quantize 1/8t] [--drop-controllers] [--snap-tempo] [--report]")
 	}
-	var options smf.ImportOptions
+	options := smf.ImportOptions{DropControllers: *dropControllers, SnapTempo: *snapTempo}
 	if *quantize != "" {
 		grid, err := notation.GridTicks(*quantize)
 		if err != nil {
@@ -41,7 +43,7 @@ func importMIDICommand(args []string) error {
 		return err
 	}
 	defer input.Close()
-	file, err := smf.Decode(input)
+	file, repairs, err := smf.DecodeCounted(input)
 	if err != nil {
 		return err
 	}
@@ -49,6 +51,7 @@ func importMIDICommand(args []string) error {
 	if err != nil {
 		return err
 	}
+	report.Repairs = repairs
 	if err := writeImportedScore(*output, source); err != nil {
 		return err
 	}
@@ -60,7 +63,23 @@ func importMIDICommand(args []string) error {
 	if report.MergedHits > 0 {
 		merged = fmt.Sprintf(", %d drum hits merged into a louder hit in the same step", report.MergedHits)
 	}
-	fmt.Printf("%s: imported %d notes, %d tracks, %d bars on a %d-tick grid; %d onset edits, %d duration edits, %d cross-bar retriggers, %d velocity edits%s\n", *output, report.Notes, report.Tracks, report.Bars, report.GridTicks, report.QuantizedOnsets, report.QuantizedDurations, report.SplitNotes, report.QuantizedVelocities, merged)
+	extra := ""
+	if report.Meter != "4/4" {
+		extra += ", meter " + report.Meter
+	}
+	if report.TempoChanges > 0 {
+		extra += fmt.Sprintf(", %d tempo changes", report.TempoChanges)
+	}
+	if report.SnappedTempoChanges > 0 {
+		extra += fmt.Sprintf(" (%d moved to a bar line)", report.SnappedTempoChanges)
+	}
+	if d := report.Dropped; d != (smf.DroppedEvents{}) {
+		extra += fmt.Sprintf(", dropped %d controller, %d program, %d pitch-bend and %d pressure events", d.Controller, d.Program, d.PitchBend, d.Pressure)
+	}
+	if r := report.Repairs; r.Any() {
+		extra += fmt.Sprintf(", repaired %d stray note-offs, %d zero-length notes, %d missing end-of-track events, %d unclosed notes", r.StrayNoteOffs, r.ZeroLengthNotes, r.MissingEndOfTrack, r.UnclosedNotes)
+	}
+	fmt.Printf("%s: imported %d notes, %d tracks, %d bars on a %d-tick grid; %d onset edits, %d duration edits, %d cross-bar retriggers, %d velocity edits%s%s\n", *output, report.Notes, report.Tracks, report.Bars, report.GridTicks, report.QuantizedOnsets, report.QuantizedDurations, report.SplitNotes, report.QuantizedVelocities, merged, extra)
 	return nil
 }
 
