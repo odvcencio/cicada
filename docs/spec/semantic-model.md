@@ -12,7 +12,7 @@ This page defines the current typed JSON interchange form. It is distinct from b
 
 **Defaults:** A loose source file without a header uses edition 1; a project manifest may select edition 1 or 2. JSON written by Cicada records its source edition, and older JSON that omits it reads as edition 1. Source defaults are resolved into the semantic project, including tempo, key, seed, mixer values, pattern metadata, and note defaults.
 
-**Errors:** Invalid JSON reports a stable Cicada diagnostic and a JSON Pointer when a field can be located. JSON input and canonical output are limited to 2 MiB and nesting depth 64. Source validation reports <code>CICADA-LIMIT</code> if its canonical project would exceed 2 MiB.
+**Errors:** Invalid JSON reports a stable Cicada diagnostic and a JSON Pointer when a field can be located. JSON input and canonical output are limited to 64 MiB and nesting depth 64. Source validation reports <code>CICADA-LIMIT</code> if its canonical project would exceed 64 MiB. The browser kernel image keeps its own 2 MiB limit.
 
 **Example:** Convert a validated source file with <code>cicada convert score.cicada -o score.json</code>, then inspect the JSON with the project schema and field catalog.
 

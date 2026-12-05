@@ -31,10 +31,12 @@ func (p Project) MarshalJSON() ([]byte, error) {
 	return json.Marshal(wireProject(copy))
 }
 
-const maxJSONBytes = 2 << 20
+// maxJSONBytes is the next power of two above twice the canonical JSON of the
+// largest legal project (18.6 MiB, TestLargestLegalProjectFitsJSONCap).
+const maxJSONBytes = 64 << 20
 const maxJSONDepth = 64
 
-var errCanonicalJSONLimit = errors.New("canonical project JSON exceeds 2 MiB")
+var errCanonicalJSONLimit = errors.New("canonical project JSON exceeds 64 MiB")
 
 func (e Expr) MarshalJSON() ([]byte, error) {
 	switch {
@@ -501,7 +503,7 @@ func writeCanonical(output *bytes.Buffer, value any, depth int) error {
 // it. Structural and musical cross-reference checks are separate stages.
 func DecodeJSON(data []byte) (*Project, error) {
 	if len(data) > maxJSONBytes {
-		return nil, jsonError(data, "CICADA-LIMIT", "", 0, fmt.Errorf("project JSON exceeds 2 MiB"))
+		return nil, jsonError(data, "CICADA-LIMIT", "", 0, fmt.Errorf("project JSON exceeds 64 MiB"))
 	}
 	if !utf8.Valid(data) {
 		return nil, jsonError(data, "CICADA-PARAM", "", 0, fmt.Errorf("project JSON is not UTF-8"))

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/phrase"
@@ -139,15 +141,31 @@ func TestProjectCLI(t *testing.T) {
 	if err := os.WriteFile(densePath, []byte(dense.String()), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if output := run(1, "validate", densePath); !strings.Contains(output, "CICADA-LIMIT: canonical project JSON exceeds 2 MiB") {
-		t.Fatalf("validation accepted unroundtrippable JSON: %q", output)
+	// The 16-track, 64-step dense score used to exceed the 2 MiB cap; it is
+	// valid now and converts to JSON that reads back.
+	if output := run(0, "validate", densePath); output != densePath+"\n" {
+		t.Fatalf("validation refused a dense score: %q", output)
 	}
 	denseJSON := filepath.Join(t.TempDir(), "dense.json")
-	if output := run(1, "convert", densePath, "-o", denseJSON); !strings.Contains(output, "CICADA-LIMIT: canonical project JSON exceeds 2 MiB") {
-		t.Fatalf("conversion emitted unroundtrippable JSON: %q", output)
+	if output := run(0, "convert", densePath, "-o", denseJSON); output != denseJSON+"\n" {
+		t.Fatalf("conversion refused a dense score: %q", output)
 	}
-	if _, err := os.Stat(denseJSON); !os.IsNotExist(err) {
-		t.Fatalf("failed conversion left a JSON file: %v", err)
+	denseBack := filepath.Join(t.TempDir(), "dense-back.cicada")
+	if output := run(0, "convert", denseJSON, "-o", denseBack); output != denseBack+"\n" {
+		t.Fatalf("dense JSON did not read back: %q", output)
+	}
+	// A JSON body just over the 64 MiB cap is refused with the new text.
+	denseBytes, err := os.ReadFile(denseJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overCap := filepath.Join(t.TempDir(), "over-cap.json")
+	padded := append(denseBytes, bytes.Repeat([]byte(" "), 64<<20-len(denseBytes)+1)...)
+	if err := os.WriteFile(overCap, padded, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if output := run(1, "convert", overCap, "-o", filepath.Join(t.TempDir(), "over.cicada")); !strings.Contains(output, "CICADA-LIMIT: project JSON exceeds 64 MiB") {
+		t.Fatalf("validation accepted JSON above the cap: %q", output)
 	}
 	if output := run(2, "convert", first, jsonPath); !strings.Contains(output, "usage:") {
 		t.Fatalf("usage output: %q", output)
@@ -254,5 +272,49 @@ func TestFailedRenderPreservesOutput(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "keep" {
 		t.Fatalf("render replaced existing output: %q, %v", data, err)
+	}
+}
+
+// TestCheckDenseTwelveTrackScore is the audit's dense12 score: 12 tracks, 16
+// patterns of 64 steps each. Its canonical JSON passed 2 MiB, so check refused
+// it. It must now pass and finish quickly.
+func TestCheckDenseTwelveTrackScore(t *testing.T) {
+	var dense strings.Builder
+	dense.WriteString("cicada 1\n")
+	for track := 0; track < 12; track++ {
+		fmt.Fprintf(&dense, "track t%d acid {}\n", track)
+	}
+	steps := strings.TrimSpace(strings.Repeat("1 ", 64))
+	for track := 0; track < 12; track++ {
+		for slot := 0; slot < 16; slot++ {
+			fmt.Fprintf(&dense, "pattern p%d_%d acid steps=64 slot=%d { %s }\n", track, slot, slot, steps)
+		}
+	}
+	for slot := 0; slot < 16; slot++ {
+		fmt.Fprintf(&dense, "scene s%d {", slot)
+		for track := 0; track < 12; track++ {
+			fmt.Fprintf(&dense, " t%d=p%d_%d", track, track, slot)
+		}
+		dense.WriteString(" }\n")
+	}
+	dense.WriteString("song {")
+	for slot := 0; slot < 16; slot++ {
+		fmt.Fprintf(&dense, " s%d", slot)
+	}
+	dense.WriteString(" }\n")
+	path := filepath.Join(t.TempDir(), "dense12.cicada")
+	if err := os.WriteFile(path, []byte(dense.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	start := time.Now()
+	err := checkCommand([]string{path}, &stdout, &stderr)
+	elapsed := time.Since(start)
+	t.Logf("check of %d bytes of source took %v", dense.Len(), elapsed)
+	if err != nil {
+		t.Fatalf("check refused the dense score: %v\n%s%s", err, stdout.String(), stderr.String())
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("check took %v, want under 5s", elapsed)
 	}
 }
