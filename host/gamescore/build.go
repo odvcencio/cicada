@@ -19,29 +19,64 @@ import (
 // live block: its states, macros and stingers become the pack's control
 // manifest.
 func Build(p *project.Project, root string, rate int) (*gosxhost.Pack, error) {
+	pack, _, err := build(p, root, rate, kernelimage.Options{})
+	return pack, err
+}
+
+// BuildBand compiles p for the band kernel (gosxhost.KernelBand): up to 128
+// voices, chords on sampler tracks and kit lanes bound to sample packs. With
+// external set, the image holds no PCM; the pack's Needs list the sample
+// assets the host must put in the kernel before init, under the IDs a
+// sample bank lists (see kernelimage.Need).
+func BuildBand(p *project.Project, root string, rate int, external bool) (*gosxhost.Pack, error) {
+	pack, _, err := build(p, root, rate, kernelimage.Options{Band: true, ExternalPCM: external})
+	return pack, err
+}
+
+// BuildBandAssets is BuildBand with external PCM that also returns the assets
+// the pack needs, with their PCM, for a bank builder.
+func BuildBandAssets(p *project.Project, root string, rate int) (*gosxhost.Pack, []kernelimage.Need, error) {
+	return build(p, root, rate, kernelimage.Options{Band: true, ExternalPCM: true})
+}
+
+func build(p *project.Project, root string, rate int, opts kernelimage.Options) (*gosxhost.Pack, []kernelimage.Need, error) {
 	if tracks := len(p.Tracks); tracks > limits.PortableMaxTracks {
-		return nil, fmt.Errorf("a browser kernel supports at most %d tracks, and this score has %d (cicada check --profile browser lists them)", limits.PortableMaxTracks, tracks)
+		return nil, nil, fmt.Errorf("a browser kernel supports at most %d tracks, and this score has %d (cicada check --profile browser lists them)", limits.PortableMaxTracks, tracks)
 	}
 	surface, err := project.DirectorSurfaceOf(p, rate)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cfg, err := schedule.CompileResident(p, root, rate, 128)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	image, err := kernelimage.Encode(cfg)
+	var image []byte
+	var needs []kernelimage.Need
+	if opts.Band {
+		image, needs, err = kernelimage.EncodeBand(cfg, opts)
+	} else {
+		image, err = kernelimage.Encode(cfg)
+	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return &gosxhost.Pack{
+	pack := &gosxhost.Pack{
 		SampleRate:           rate,
 		TempoMilli:           binary.LittleEndian.Uint32(image[12:16]),
 		RequiredCapabilities: ImageCapabilities(image),
 		Kernel:               KernelFlavor(image),
 		Image:                image,
 		Surface:              surface,
-	}, nil
+	}
+	if opts.Band {
+		pack.Kernel = gosxhost.KernelBand
+		pack.RequiredCapabilities |= kernelimage.CapabilityBand
+	}
+	for _, n := range needs {
+		pack.Needs = append(pack.Needs, gosxhost.Need{ID: n.ID, Rate: uint32(n.Rate), Frames: uint32(n.Frames), Stereo: n.Stereo})
+	}
+	return pack, needs, nil
 }
 
 // ImageCapabilities is the kernel capability mask an image needs: the 16 bits
