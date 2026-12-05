@@ -1,5 +1,5 @@
 .PHONY: test-gosx-worklet test-director build-worklets test grammar test-kernel test-golden test-alloc test-timing grammar-check probe-wasm build build-kernel-wasm build-loudness-wasm test-kernel-wasm test-parity test-loudness build-phrase-wasm test-phrase-wasm test-midi-virtual test-wasm test-browser test-browser-soak budget-size budget-browser release-cpu-report engine-metrics test-engine-measurements test-chord-wasm test-worklet-negotiation
-.PHONY: build-keys-wasm test-keys-wasm build-vocals-wasm build-modular-wasm build-keys-modular-wasm test-tinygo-digests
+.PHONY: build-band-wasm build-keys-wasm test-keys-wasm build-vocals-wasm build-modular-wasm build-keys-modular-wasm test-tinygo-digests
 
 export GOWORK := off
 
@@ -456,6 +456,17 @@ build-kernel-wasm:
 		exit $$status; \
 	}
 	go run ./cmd/cicada-wasm-size build/cicada-kernel.wasm
+
+# Band kernel: the core kernel plus 128 voices, chords on sampler tracks, kit
+# lanes bound to sample packs and a sample bank the host fills before init.
+# Game scores of a marching band need it (cicada check --profile browser).
+build-band-wasm:
+	mkdir -p build
+	GOWORK=off GOFLAGS=-buildvcs=false tinygo build -tags band,cicada_reactor -target=wasm-unknown $(if $(KERNEL_WASM_LLVM_FEATURES),-llvm-features=$(KERNEL_WASM_LLVM_FEATURES)) -opt=$(KERNEL_WASM_OPT) -panic=trap -no-debug -gc=leaking -scheduler=none -o build/cicada-band.wasm ./cmd/cicada-kernel-wasm
+	sh scripts/wasm-opt.sh $(KERNEL_WASM_BINARYEN_FLAGS) build/cicada-band.wasm -o build/cicada-band.optimized.wasm
+	sh scripts/wasm-opt.sh --enable-bulk-memory --enable-nontrapping-float-to-int $(if $(findstring +simd128,$(KERNEL_WASM_LLVM_FEATURES)),--enable-simd) --code-folding -Oz --converge build/cicada-band.optimized.wasm -o build/cicada-band.wasm
+	rm -f build/cicada-band.optimized.wasm
+	go run ./cmd/cicada-wasm-size --report-only build/cicada-band.wasm
 
 # Optional full track-processing core. Automatically selected by project images;
 # its added bytes are reported separately from the default kernel budget.
