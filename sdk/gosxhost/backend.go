@@ -63,7 +63,7 @@ const (
 	capSpatial        = 1 << 17
 	capSharedControls = 1 << 22
 	// SupportedCapabilities is every capability bit the host may negotiate.
-	SupportedCapabilities = 0x7fffff
+	SupportedCapabilities = 0xffffff
 )
 
 // Command and message layout of the kernel ABI (kernel/cmd).
