@@ -277,7 +277,7 @@ func Apply(source []byte, env Envelope, opts Options) (*Result, error) {
 			return nil, intentError(index, intent.Kind(), fmt.Errorf("no handler for intent kind %q", intent.Kind()))
 		}
 		ctx.labelSet, ctx.running, ctx.warnings = false, index, nil
-		if err := handler(ctx, intent); err != nil {
+		if err := runHandler(handler, ctx, intent); err != nil {
 			return nil, intentError(index, intent.Kind(), err)
 		}
 		if ctx.labelSet {
@@ -321,4 +321,15 @@ func Apply(source []byte, env Envelope, opts Options) (*Result, error) {
 	}
 	result.Unchanged = bytes.Equal(ctx.Source, source) && len(ctx.files) == 0
 	return result, nil
+}
+
+// runHandler calls a handler and turns a panic into an error, so a bad input
+// gives a refusal the caller can print instead of a crash.
+func runHandler(handler Handler, ctx *Context, intent Intent) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("internal error in %s handler: %v", intent.Kind(), r)
+		}
+	}()
+	return handler(ctx, intent)
 }

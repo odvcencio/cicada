@@ -2,6 +2,7 @@ package edit
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"sort"
 	"unicode/utf8"
@@ -94,6 +95,9 @@ func Newline(source []byte) string {
 // declaration finds a top-level declaration of one of the given node types by
 // name. Ports studioDeclaration.
 func declaration(source []byte, types []string, name string) (*gts.Node, *walk.Walker, error) {
+	if name == "" {
+		return nil, nil, errors.New("declaration name is empty")
+	}
 	root, walker, err := notation.ParseTree(source)
 	if err != nil {
 		return nil, nil, err

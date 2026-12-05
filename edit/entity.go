@@ -43,13 +43,23 @@ func (id EntityID) segments() []string {
 func ParseEntityID(text string) (EntityID, error) {
 	id := EntityID(text)
 	segments := id.segments()
+	if id.Kind() == KindParam {
+		if name := id.Name(); name != "" {
+			if owner, field, dotted := strings.Cut(name, "."); dotted && (owner == "" || field == "") {
+				return "", &ReasonError{Reason: "empty_name", Field: "entity", Message: fmt.Sprintf("param name %q has an empty owner or field", name)}
+			}
+		}
+	}
 	switch id.Kind() {
 	case KindProject, KindMaster:
 		if len(segments) != 0 {
 			return "", fmt.Errorf("%s takes no name", id.Kind())
 		}
 	case KindTrack, KindPattern, KindScene, KindPlacement, KindMarker, KindClip, KindFX, KindBus, KindParam:
-		if len(segments) != 1 || segments[0] == "" {
+		if len(segments) == 0 || segments[0] == "" {
+			return "", &ReasonError{Reason: "empty_name", Field: "entity", Message: fmt.Sprintf("%s needs one name", id.Kind())}
+		}
+		if len(segments) != 1 {
 			return "", fmt.Errorf("%s needs one name", id.Kind())
 		}
 	case KindStep:

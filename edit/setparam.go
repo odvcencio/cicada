@@ -31,6 +31,9 @@ func setParam(ctx *Context, intent Intent) error {
 	if in.Entity.Kind() != KindParam {
 		return entityError(fmt.Errorf("setparam needs a param entity, got %q", in.Entity))
 	}
+	if _, err := ParseEntityID(string(in.Entity)); err != nil {
+		return entityError(err)
+	}
 	if ctx.Options.ParamWriter == ParamWriterMixer {
 		return setMixerParam(ctx, in.Entity.Name(), in.Value, in.ConfirmUpgrade)
 	}
