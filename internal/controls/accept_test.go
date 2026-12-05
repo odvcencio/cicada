@@ -60,6 +60,25 @@ func placement(c controls.Control, owner controls.Owner, literal string) string 
 		}
 		return head + "track t drums { " + setting + " }\n" + drums
 	case controls.KindBus:
+		if owner.Name == "group_bus" {
+			setting := c.Name + " = " + literal
+			extra := ""
+			switch c.Name {
+			case "insert":
+				if literal != "none" {
+					extra = "fx squash comp {}\n"
+				}
+			case "send.delay":
+				extra, setting = "fx echo delay {}\n", "send echo = "+literal
+			case "send.reverb":
+				extra, setting = "fx room reverb {}\n", "send room = "+literal
+			}
+			route := "out = master "
+			if c.Name == "out" {
+				route = ""
+			}
+			return head + extra + "bus grp { " + route + setting + " }\ntrack t drums { out = grp }\n" + drums
+		}
 		insert := ""
 		if c.Name == "insert" && literal != "none" {
 			insert = "fx squash comp {}\n"
@@ -127,7 +146,7 @@ func placement(c controls.Control, owner controls.Owner, literal string) string 
 			return head + decl + "bus music { insert = e }\ntrack t drums {}\n" + drums
 		}
 		switch owner.Name {
-		case "comp", "eq", "deesser", "ampcab", "chorus", "drive":
+		case "comp", "eq", "deesser", "ampcab", "chorus", "drive", "multiband", "phaser":
 			return head + decl + "track t drums { insert = e }\n" + drums
 		case "transient", "width", "limiter":
 			return head + decl + "master { insert = e }\ntrack t drums {}\n" + drums
@@ -361,6 +380,20 @@ func TestEffectCompilerSettingsMatchTheCatalog(t *testing.T) {
 			continue
 		}
 		accepted := labels[owner.Name]
+		if owner.Name == "eq" {
+			// Bands 2 to 4 are read by eqBandParam, which strips a band2_,
+			// band3_ or band4_ prefix and reads the same six names as band 1.
+			banded := map[string]bool{}
+			for name := range accepted {
+				banded[name] = true
+			}
+			for _, field := range []string{"type", "frequency", "q", "gain", "dyn_thresh", "dyn_range"} {
+				for _, band := range []string{"band2_", "band3_", "band4_"} {
+					banded[band+field] = true
+				}
+			}
+			accepted = banded
+		}
 		if len(accepted) == 0 {
 			t.Errorf("no compiler case labels found for effect %s", owner.Name)
 			continue

@@ -23,7 +23,10 @@ func (b *builder) mixer() {
 		Note: "amp_* and chorus_* paths set the controls of the track's single amp or chorus insert from scenes, automation and modulation"})
 	b.owner(Owner{Name: "bus", Kind: KindBus, Meaning: "the music and sfx bus strips, written in a bus block",
 		ValidatedBy: "notation Validate, bus blocks (notation/validate.go)", ReadBy: "kernel/mix",
-		Note: "only bus music takes settings today: an insert of one compressor, level -3dB or off, mute and solo"})
+		Note: "only bus music takes settings: an insert of one compressor, level -3dB or off, mute and solo; a bus you name yourself is a group bus (owner group_bus)"})
+	b.owner(Owner{Name: "group_bus", Kind: KindBus, Meaning: "a group bus you declare and name, written in its own bus block: tracks and other group buses route into it with out",
+		ValidatedBy: "notation validateGroupBus (notation/validate.go); project.CompileMixerParams (project/mixer.go)", ReadBy: "kernel/engine group buses and kernel/mix",
+		Note: "up to eight inserts, level -60dB to +6dB (off silences the bus), pan, an output and sends to a delay or reverb return; mute and solo are refused today"})
 	b.owner(Owner{Name: "master", Kind: KindMaster, Meaning: "the master strip, written in the master block",
 		ValidatedBy: "notation Validate, master block (notation/validate.go); project master chain (project/master.go)", ReadBy: "kernel/mix and the master chain"})
 	b.owner(Owner{Name: "global", Kind: KindGlobal, Meaning: "song-wide settings written at the top of the score",
@@ -75,11 +78,66 @@ func (b *builder) mixer() {
 		case "global.transpose":
 			c.Note = "a pattern attribute, written transpose=12 in the pattern header or transpose = 12 in its body; drum patterns refuse it"
 		case "mix.bus.send.delay", "mix.bus.send.reverb", "mix.bus.out", "mix.bus.pan", "mix.master.send.delay", "mix.master.send.reverb", "mix.master.out", "mix.master.pan":
-			c.Note, c.Refused = "the language refuses this setting today (not implemented); the registry keeps the row", true
+			c.Note, c.Refused = "the language refuses this setting on bus music, bus sfx and the master; the registry keeps the row", true
+			if strings.HasPrefix(d.ID, "mix.bus.") {
+				c.Note = "bus music and bus sfx refuse this setting; a group bus takes it (owner group_bus)"
+			}
 		case "mix.bus.level":
 			c.Min, c.Max, c.Default = number(-3), number(-3), -3.0
-			c.Note = "bus music accepts only -3dB or off today; the registry row keeps -60dB to 6dB for later"
+			c.Live, c.SetIn = false, []string{InBus}
+			c.Note = "bus music accepts only -3dB or off; a scene or automate cannot move it. A group bus takes -60dB to 6dB (owner group_bus)"
 		}
+		b.add(c)
+	}
+	b.groupBus()
+}
+
+// groupBus adds the controls of a user group bus. Its ranges come from the
+// registry rows of the bus strip; the music bus fixes some of them, a group
+// bus does not (notation validateGroupBus).
+func (b *builder) groupBus() {
+	const owner = "group_bus"
+	places := func(d paramdefs.Descriptor, live bool) []string {
+		if live {
+			return []string{InBus, InScene, InAutomation, InModulation}
+		}
+		return []string{InBus}
+	}
+	level, _ := registryRow("mix.bus.level")
+	c := fromDescriptor(owner, "level", level)
+	c.Default, c.RegistryID, c.Live, c.SetIn, c.Meaning = 0.0, level.ID, true, places(level, true), paramdefs.Meaning(level.ID)
+	c.Values = []string{"off"}
+	c.Note = "off silences the bus; an unwritten level is 0dB"
+	b.add(c)
+	pan, _ := registryRow("mix.bus.pan")
+	c = fromDescriptor(owner, "pan", pan)
+	c.RegistryID, c.Live, c.SetIn, c.Meaning = pan.ID, true, places(pan, true), paramdefs.Meaning(pan.ID)
+	b.add(c)
+	out, _ := registryRow("mix.bus.out")
+	c = fromDescriptor(owner, "out", out)
+	c.Type, c.Default, c.Values, c.Min, c.Max = "name", "master", nil, nil, nil
+	c.RegistryID, c.SetIn, c.Meaning = out.ID, []string{InBus}, "where the bus plays: master, music or the name of another group bus"
+	c.Note = "routes may not form a loop"
+	b.add(c)
+	insert, _ := registryRow("mix.bus.insert")
+	c = fromDescriptor(owner, "insert", insert)
+	c.Type, c.Default, c.Values, c.Min, c.Max = "name", "none", nil, nil, nil
+	c.RegistryID, c.SetIn, c.Meaning = insert.ID, []string{InBus}, paramdefs.Meaning(insert.ID)
+	c.Note = "effect names in signal order, joined with ->, or none; one to eight stages, each effect at most once"
+	b.add(c)
+	for _, id := range []string{"mix.bus.send.delay", "mix.bus.send.reverb"} {
+		d, _ := registryRow(id)
+		c = fromDescriptor(owner, d.Path, d)
+		c.Path = ""
+		c.RegistryID, c.SetIn, c.Meaning = d.ID, []string{InBus}, paramdefs.Meaning(d.ID)
+		c.Note = "written send <effect> = <level> in the bus block, with an effect of that kind declared; send_a and send_b are the edition 1 spellings"
+		b.add(c)
+	}
+	for _, id := range []string{"mix.bus.mute", "mix.bus.solo"} {
+		d, _ := registryRow(id)
+		c = fromDescriptor(owner, d.Source, d)
+		c.RegistryID, c.SetIn, c.Meaning = d.ID, []string{InBus}, paramdefs.Meaning(d.ID)
+		c.Note, c.Refused = "a group bus refuses this setting today (not implemented)", true
 		b.add(c)
 	}
 }
@@ -95,9 +153,17 @@ func (b *builder) voices() {
 		ValidatedBy: "notation validTrackParam; project.PianoSustainFromValues (project/piano.go)", ReadBy: "kernel/voice/piano"})
 	b.owner(Owner{Name: "guitar", Kind: KindVoice, Meaning: "the experimental plucked-string guitar; needs edition 2 and experimental = on",
 		ValidatedBy: "project.CompileGuitarParams (project/guitar.go)", ReadBy: "kernel/voice/guitar"})
+	b.owner(Owner{Name: "wavetable", Kind: KindVoice, Meaning: "the built-in wavetable voice: a morphing wavetable bank with unison, a resonant low-pass filter and an amplitude and filter envelope",
+		ValidatedBy: "notation validTrackParam over the wavetable.* registry rows (notation/validate.go); project.CompileWavetableParams (project/pro_voices.go)", ReadBy: "kernel/dsp/wavetable"})
+	b.owner(Owner{Name: "granular", Kind: KindVoice, Meaning: "the built-in granular voice: grains cut from a built-in texture source, with density, grain length, scan position, spray, pitch and spread",
+		ValidatedBy: "notation validTrackParam over the granular.* registry rows (notation/validate.go); project.CompileGranularParams (project/pro_voices.go)", ReadBy: "kernel/dsp/granular"})
 	for _, d := range paramdefs.Registry {
 		var owner string
 		switch {
+		case strings.HasPrefix(d.ID, "wavetable."):
+			owner = "wavetable"
+		case strings.HasPrefix(d.ID, "granular."):
+			owner = "granular"
 		case strings.HasPrefix(d.ID, "acid."):
 			owner = "acid"
 		case strings.HasPrefix(d.ID, "drum."):
@@ -420,6 +486,7 @@ func (b *builder) effects() {
 		"drive": "a track or master insert", "eq": "a track or master insert", "comp": "a track, bus music or master insert",
 		"deesser": "a track or master insert", "ampcab": "a track insert", "chorus": "a track insert",
 		"transient": "a track or master insert", "width": "a track or master insert", "limiter": "a master insert", "convolution": "a master insert",
+		"multiband": "a track, bus or master insert", "phaser": "a track or bus insert",
 		"delay": "the delay send return", "reverb": "the reverb send return", "tape": "the delay send return (a tape echo replaces the delay)",
 	}
 	meanings := map[string]string{
@@ -427,12 +494,14 @@ func (b *builder) effects() {
 		"deesser": "de-esser that reduces sibilance", "ampcab": "guitar amp and cabinet model", "chorus": "chorus",
 		"transient": "transient shaper", "width": "stereo width and bass mono", "limiter": "true-peak limiter",
 		"convolution": "convolution reverb from an impulse-response asset", "delay": "stereo delay", "reverb": "algorithmic reverb",
-		"tape": "tape echo with wow, flutter and saturation",
+		"tape":      "tape echo with wow, flutter and saturation",
+		"multiband": "three-band compressor with an upward boost below each band's threshold", "phaser": "stereo phaser",
 	}
 	readBy := map[string]string{
 		"drive": "kernel/fx/drive.go", "eq": "kernel/fx/pro/eq.go", "comp": "kernel/fx/comp.go", "deesser": "kernel/fx/deesser.go",
 		"ampcab": "kernel/fx/ampcab", "chorus": "kernel/fx/chorus", "transient": "kernel/fx/pro/transient.go", "width": "kernel/fx/pro/width.go",
 		"limiter": "kernel/fx/pro/limiter.go", "convolution": "kernel/fx/convolution", "delay": "kernel/fx/delay.go", "reverb": "kernel/fx/reverb.go", "tape": "kernel/fx/tape",
+		"multiband": "kernel/fx/pro/multiband.go", "phaser": "kernel/fx/pro/phaser.go",
 	}
 	validatedBy := map[string]string{
 		"drive": "project.DriveParamsFromValues (project/drive.go)", "eq": "project compileTrackEffect and masterEffectParams", "comp": "project.CompSpecFromValues (project/comp.go)",
@@ -441,8 +510,9 @@ func (b *builder) effects() {
 		"width": "project masterEffectParams and compileTrackEffect", "limiter": "project masterEffectParams (project/master.go)",
 		"convolution": "project convolutionSpec (project/master.go)", "delay": "project.DelayParamsFromValues (project/delay.go)",
 		"reverb": "project.ReverbParamsFromValues (project/reverb.go)", "tape": "project.TapeParamsFromValues (project/tape.go)",
+		"multiband": "project.MultibandParamsFromValues (project/master.go)", "phaser": "project.PhaserParamsFromValues (project/master.go)",
 	}
-	kinds := []string{"drive", "delay", "reverb", "comp", "eq", "deesser", "chorus", "tape", "ampcab", "transient", "width", "limiter", "convolution"}
+	kinds := []string{"drive", "delay", "reverb", "comp", "eq", "deesser", "chorus", "tape", "ampcab", "transient", "width", "limiter", "convolution", "multiband", "phaser"}
 	liveNote := "scenes, automation and modulation reach these controls only on a send return, a track's only insert when it is a drive, or the bus music compressor; other inserted effects are fixed until the score is recompiled"
 	for _, kind := range kinds {
 		owner := Owner{Name: kind, Kind: KindEffect, Meaning: meanings[kind] + ", used as " + routes[kind], ValidatedBy: validatedBy[kind], ReadBy: readBy[kind]}
@@ -480,6 +550,9 @@ func (b *builder) effects() {
 			case "fx.tape.time":
 				c.Default = divisionWord(d.Values, tape.DefaultParams().Division)
 				c.Note = "the default is a note division, so the time follows the tempo; " + liveNote
+			case "fx.phaser.stages":
+				c.Excluded = []float64{5, 7}
+				c.Note = "4, 6 or 8 all-pass stages; 5 and 7 are refused"
 			case "fx.comp.makeup":
 				if fx.DefaultCompParams().MakeupAuto {
 					c.Default = "auto"
@@ -497,6 +570,8 @@ func (b *builder) effects() {
 			rows++
 		}
 		switch kind {
+		case "eq":
+			b.eqBands(kind)
 		case "ampcab":
 			amp := ampcab.DefaultParams()
 			for _, row := range []struct {
@@ -536,11 +611,65 @@ func (b *builder) effects() {
 	}
 }
 
+// eqBandFields are the settings of one EQ band. Band 1 is written without a
+// prefix; bands 2 to 4 are written band2_, band3_ and band4_ before each
+// name (project eqBandParam), take the same ranges as band 1, and are off
+// until a score writes one of their settings.
+var eqBandFields = []string{"type", "frequency", "q", "gain", "dyn_thresh", "dyn_range"}
+
+var eqBandMeanings = map[string]string{
+	"type":       "filter shape of EQ band %d: peak, low_shelf, high_shelf, highpass or lowpass",
+	"frequency":  "center or corner frequency of EQ band %d",
+	"q":          "width of EQ band %d; higher values are narrower",
+	"gain":       "boost or cut of EQ band %d",
+	"dyn_thresh": "level above which EQ band %d starts to move its gain with the signal",
+	"dyn_range":  "how far the signal moves the gain of EQ band %d, as a dynamic EQ; 0 keeps the band static",
+}
+
+// eqBands adds EQ bands 2 to 4, which copy the descriptors of band 1.
+func (b *builder) eqBands(kind string) {
+	for band := 2; band <= 4; band++ {
+		for _, field := range eqBandFields {
+			base, ok := paramdefs.DeviceParam("eq", field, false)
+			if !ok {
+				continue
+			}
+			name := fmt.Sprintf("band%d_%s", band, field)
+			d := base
+			d.ID, d.Path, d.Source = "fx.eq."+name, "eq."+name, name
+			if def, ok := hostOnlyDefaults()[base.ID]; ok {
+				d.Default = def
+			}
+			c := fromDescriptor(kind, name, d)
+			c.Path = ""
+			c.SetIn, c.Meaning = []string{InEffect}, fmt.Sprintf(eqBandMeanings[field], band)
+			c.Note = fmt.Sprintf("band %d is off until a score writes one of its settings; it takes the same range as band 1", band)
+			if field == "frequency" {
+				master, _ := paramdefs.DeviceParam("eq", "frequency", true)
+				c.RouteMax = map[string]float64{"master": master.Max}
+				c.Note += "; a master EQ reaches " + paramdefs.FormatBound(master, master.Max, true)
+			}
+			if field == "dyn_range" || field == "dyn_thresh" {
+				c.Note += "; dynamic EQ needs a peak or shelf band"
+			}
+			b.add(c)
+		}
+	}
+}
+
 // hostOnlyDefaults reads the master processors' defaults from kernel/fx/pro,
 // which the host-only rows leave out.
 func hostOnlyDefaults() map[string]float64 {
 	p := pro.DefaultParams()
+	mb, ph := pro.DefaultMultibandParams(), pro.DefaultPhaserParams()
 	return map[string]float64{
+		"fx.multiband.low_xover": mb.LowXover, "fx.multiband.high_xover": mb.HighXover,
+		"fx.multiband.low_thresh": mb.LowThresh, "fx.multiband.mid_thresh": mb.MidThresh, "fx.multiband.high_thresh": mb.HighThresh,
+		"fx.multiband.ratio": mb.Ratio, "fx.multiband.upward": mb.Upward,
+		"fx.multiband.low_gain": mb.LowGain, "fx.multiband.mid_gain": mb.MidGain, "fx.multiband.high_gain": mb.HighGain,
+		"fx.multiband.attack": mb.AttackMs, "fx.multiband.release": mb.ReleaseMs, "fx.multiband.mix": mb.Mix,
+		"fx.phaser.rate": ph.RateHz, "fx.phaser.depth": ph.Depth, "fx.phaser.center": ph.CenterHz, "fx.phaser.feedback": ph.Feedback,
+		"fx.phaser.stages": float64(ph.Stages), "fx.phaser.stereo": ph.Stereo, "fx.phaser.mix": ph.Mix,
 		"fx.transient.attack": p.Transient.AttackDB, "fx.transient.sustain": p.Transient.SustainDB,
 		"fx.transient.fast": p.Transient.FastMs, "fx.transient.slow": p.Transient.SlowMs, "fx.transient.release": p.Transient.ReleaseMs,
 		"fx.width.amount": p.Width.Amount, "fx.width.bass_mono": p.Width.BassMonoHz,
