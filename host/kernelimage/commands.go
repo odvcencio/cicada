@@ -93,3 +93,8 @@ func PatternCommands(pattern seq.Pattern, cfg *engine.Config, track, slot uint8,
 	}
 	return commands, nil
 }
+
+// CapabilityBand marks the band kernel (build tag band): up to 128 voices,
+// chords on sampler tracks, kit lanes bound to sample packs and sample assets
+// that the host fills into the kernel before init (gosx_audio_pcm_alloc).
+const CapabilityBand uint32 = 1 << 24

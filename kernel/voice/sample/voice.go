@@ -73,6 +73,7 @@ type Voice struct {
 	pressureGain               float64
 	pressureAlpha              float64
 	bank                       *sincBank
+	taps                       int // filter family; see FilterTaps48
 	velocity, gain, targetGain float64
 	gainAlpha                  float64
 	gainSteps                  uint32 // smoothing steps since New, for the gain's subnormal sweep
@@ -148,6 +149,9 @@ func (v *Voice) playbackRatio(note uint8) (float64, error) {
 	if ratio < .125 || ratio > 8 {
 		return 0, validationError("sample playback ratio must be between 0.125 and 8")
 	}
+	if ratio > maxFamilyRatio(v.taps)*(1+1e-14) {
+		return 0, validationError("sample playback ratio exceeds the short filter family")
+	}
 	return ratio, nil
 }
 
@@ -169,7 +173,7 @@ func (v *Voice) NoteOn(note, velocity uint8) error {
 		v.pressureGain = 1
 		v.expressionActive = false
 	}
-	v.phase, v.ratio, v.baseRatio, v.bank = float64(v.region.Start), ratio, ratio, bankFor(ratio)
+	v.phase, v.ratio, v.baseRatio, v.bank = float64(v.region.Start), ratio, ratio, bankIn(v.taps, ratio)
 	v.velocity = float64(velocity) / 127
 	v.gain, v.targetGain, v.gainAlpha = v.params.Gain*v.velocity, v.params.Gain*v.velocity, 0
 	v.active, v.releasing, v.looped, v.held = velocity != 0, false, false, false
@@ -247,7 +251,7 @@ func (v *Voice) Retune(note uint8, cents float64) error {
 		v.params = old
 		return err
 	}
-	v.baseRatio, v.ratio, v.bank = ratio, ratio, bankFor(ratio)
+	v.baseRatio, v.ratio, v.bank = ratio, ratio, bankIn(v.taps, ratio)
 	return nil
 }
 
@@ -298,7 +302,7 @@ func (v *Voice) noteExpression(pitch, pressure, timbre float32) error {
 func (v *Voice) refreshExpressionActive() {
 	v.expressionActive = v.expression.PitchCents != 0 || v.expression.Pressure != 0 || v.expression.VibratoDepthCents != 0 || v.pressureGain != 1
 	if !v.expressionActive && v.ratio != v.baseRatio {
-		v.ratio, v.bank = v.baseRatio, bankFor(v.baseRatio)
+		v.ratio, v.bank = v.baseRatio, bankIn(v.taps, v.baseRatio)
 	}
 }
 func (v *Voice) KernelTaps() int {
@@ -336,7 +340,7 @@ func (v *Voice) NextStereo() (float32, float32) {
 			// Saturation avoids stopping the transport when a note reaches an edge.
 			ratio = math.Max(.125, math.Min(8, ratio))
 			if ratio != v.ratio {
-				v.ratio, v.bank = ratio, bankFor(ratio)
+				v.ratio, v.bank = ratio, bankIn(v.taps, ratio)
 			}
 			pressureTarget := 1 + float64(v.expression.Pressure)
 			if v.pressureGain != pressureTarget {

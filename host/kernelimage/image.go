@@ -172,6 +172,20 @@ func (r *reader) f64() (float64, error) {
 // version 15 layout for graph polyphony, schedules, and prepared audio. The decoded Config is separately
 // validated by engine.New before any audio is produced.
 func Encode(cfg engine.Config) ([]byte, error) {
+	image, _, err := encode(cfg, Options{})
+	return image, err
+}
+
+func encode(cfg engine.Config, opts Options) ([]byte, []Need, error) {
+	needs := &needTable{external: opts.ExternalPCM}
+	image, err := encodeImage(cfg, opts, needs)
+	return image, needs.list, err
+}
+
+func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, error) {
+	if opts.Band {
+		prunePacks(&cfg)
+	}
 	if cfg.TapeA != nil {
 		return nil, imageError("portable images have no tape echo; use a delay")
 	}
@@ -201,7 +215,10 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	if len(cfg.LiveParams) != 0 {
 		return nil, imageError("portable images cannot move an authored instrument parameter while it plays")
 	}
-	if cfg.Tracks > limits.PortableMaxTracks || cfg.MaxVoices > limits.PortableMaxVoices {
+	if cfg.Tracks > limits.PortableMaxTracks || cfg.MaxVoices > opts.maxVoices() {
+		if opts.Band {
+			return nil, imageError("band images support at most 16 tracks and 128 allocated voices; lower the voices of the samplers")
+		}
 		return nil, imageError("portable browser/WAM exports support at most 16 tracks and 32 allocated voices; use native playback or WAV/stems for larger projects")
 	}
 	if cfg.Streaming != nil {
@@ -210,7 +227,7 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	if cfg.MasterProcessor != nil {
 		return nil, imageError("prepared master processor must be loaded separately from the project image")
 	}
-	if cfg.Tracks < 1 || cfg.Tracks > 16 || cfg.MaxVoices < 1 || cfg.MaxVoices > 32 ||
+	if cfg.Tracks < 1 || cfg.Tracks > 16 || cfg.MaxVoices < 1 || cfg.MaxVoices > opts.maxVoices() ||
 		cfg.SampleRate < 1 || uint64(cfg.SampleRate) > math.MaxUint32 ||
 		cfg.BPMMilli < 0 || uint64(cfg.BPMMilli) > math.MaxUint32 ||
 		cfg.MaxBlock < 1 || cfg.MaxBlock > 4096 ||
@@ -308,7 +325,7 @@ func Encode(cfg engine.Config) ([]byte, error) {
 					return nil, imageError("unused slot contains chord payload")
 				}
 				for i, chord := range pattern.Chords {
-					if chord.Count > 0 && (spec.Polyphony != 4 && spec.Kind != engine.VoicePiano && (!keysImageEnabled || spec.Kind != engine.VoiceKeys) || i >= int(pattern.Len)) {
+					if chord.Count > 0 && (spec.Polyphony != 4 && spec.Kind != engine.VoicePiano && (!keysImageEnabled || spec.Kind != engine.VoiceKeys) && !(opts.Band && isSamplerKind(spec.Kind)) || i >= int(pattern.Len)) {
 						return nil, imageError("chord payload requires an active polyphonic step")
 					}
 					if chord.Count > 0 {
@@ -356,7 +373,7 @@ func Encode(cfg engine.Config) ([]byte, error) {
 		version = max(version, uint16(UnifiedImageVersion))
 	}
 	for _, track := range cfg.Track[:cfg.Tracks] {
-		if track.Kind == engine.VoiceAudio || track.Kind == engine.VoiceSample || track.Kind == engine.VoicePrepared {
+		if track.Kind == engine.VoiceAudio || track.Kind == engine.VoiceSample || track.Kind == engine.VoicePrepared || kitHasSampler(&track) {
 			version = max(version, uint16(UnifiedImageVersion))
 		}
 	}
@@ -431,7 +448,7 @@ func Encode(cfg engine.Config) ([]byte, error) {
 				return nil, imageError("portable images do not support track external sidechain; play and render the score natively")
 			}
 		}
-		if spec.Kind == engine.VoicePrepared {
+		if spec.Kind == engine.VoicePrepared || kitHasSampler(&spec) {
 			capabilities |= PackCapability
 		}
 		if spec.Kind == engine.VoicePiano {
@@ -636,6 +653,7 @@ func Encode(cfg engine.Config) ([]byte, error) {
 			}
 			w.byte(boolByte(spec.Kit != nil))
 			if spec.Kit != nil {
+				var kitPacks []*engine.PackFactory
 				for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
 					binding := spec.Kit[lane]
 					w.byte(byte(binding.Kind))
@@ -662,7 +680,33 @@ func Encode(cfg engine.Config) ([]byte, error) {
 						w.f64(binding.ModelLevelDB)
 						w.f64(binding.ModelPan)
 					case engine.KitLaneSampler:
-						return nil, imageError("portable images have no sampler kit lanes")
+						if !opts.Band {
+							return nil, imageError("portable images have no sampler kit lanes")
+						}
+						if binding.Pack == nil {
+							return nil, imageError("sampler kit lane has no loaded pack")
+						}
+						index := -1
+						for i, known := range kitPacks {
+							if known == binding.Pack {
+								index = i
+							}
+						}
+						if index < 0 {
+							index = len(kitPacks)
+							kitPacks = append(kitPacks, binding.Pack)
+							w.byte(byte(index))
+							w.byte(1)
+							if err := writePack(&w, binding.Pack, needs); err != nil {
+								return nil, err
+							}
+						} else {
+							w.byte(byte(index))
+							w.byte(0)
+						}
+						w.byte(binding.SampleNote)
+						w.f64(binding.SampleLevelDB)
+						w.f64(binding.SamplePan)
 					default:
 						return nil, imageError("invalid kit lane kind")
 					}
@@ -686,7 +730,7 @@ func Encode(cfg engine.Config) ([]byte, error) {
 			if !ok || spec.PreparedClip {
 				return nil, imageError("unsupported prepared image voice")
 			}
-			if err := writePack(&w, pack); err != nil {
+			if err := writePack(&w, pack, needs); err != nil {
 				return nil, err
 			}
 		case engine.VoiceSample:
@@ -960,7 +1004,7 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 	scenes, _ := r.u16()
 	entries, _ := r.u16()
 	reserved, _ := r.u16()
-	if (version != SharedImageVersion && version != GestureImageVersion && version != PerformanceImageVersion && version != guitarImageVersion && version != ChordImageVersion && version != imageVersion && version != busMixerImageVersion && version != sendTapImageVersion && version != sceneSettingsImageVersion && version != priorImageVersion && version != legacyImageVersion) || tracks < 1 || tracks > 16 || voices < 1 || voices > 32 || flags&^(1|modularFlags|MeterFlag) != 0 || reserved & ^(SupportedCapabilities|keysImageCapability) != 0 || reserved != 0 && version < imageVersion || rate != uint32(sampleRate) || block != uint16(maxBlock) {
+	if (version != SharedImageVersion && version != GestureImageVersion && version != PerformanceImageVersion && version != guitarImageVersion && version != ChordImageVersion && version != imageVersion && version != busMixerImageVersion && version != sendTapImageVersion && version != sceneSettingsImageVersion && version != priorImageVersion && version != legacyImageVersion) || tracks < 1 || tracks > 16 || voices < 1 || int(voices) > limits.MaxVoices || flags&^(1|modularFlags|MeterFlag) != 0 || reserved & ^(SupportedCapabilities|keysImageCapability) != 0 || reserved != 0 && version < imageVersion || rate != uint32(sampleRate) || block != uint16(maxBlock) {
 		return imageError("project image header is incompatible")
 	}
 	*cfg = engine.Config{
@@ -1227,6 +1271,7 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 			}
 			if kitPresent == 1 {
 				spec.Kit = new([drum.LaneCount]engine.KitLaneBinding)
+				var kitPacks []*engine.PackFactory
 				for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
 					kind, err := r.byte()
 					if err != nil {
@@ -1261,6 +1306,35 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 							}
 						}
 						if err := validateModeledBinding(*binding); err != nil {
+							return err
+						}
+					case engine.KitLaneSampler:
+						if reserved&PackCapability == 0 || version < UnifiedImageVersion {
+							return imageError("sampler kit lane requires the pack capability")
+						}
+						index, err := r.byte()
+						if err != nil || int(index) > len(kitPacks) || int(index) >= int(drum.LaneCount) {
+							return imageError("invalid kit pack index")
+						}
+						fresh, err := r.byte()
+						if err != nil || fresh > 1 || (fresh == 1) != (int(index) == len(kitPacks)) {
+							return imageError("invalid kit pack flag")
+						}
+						if fresh == 1 {
+							pack, err := readPack(&r)
+							if err != nil {
+								return err
+							}
+							kitPacks = append(kitPacks, pack)
+						}
+						binding.Pack = kitPacks[index]
+						if binding.SampleNote, err = r.byte(); err != nil || binding.SampleNote > 127 {
+							return imageError("invalid kit sample note")
+						}
+						if binding.SampleLevelDB, err = r.f64(); err != nil {
+							return err
+						}
+						if binding.SamplePan, err = r.f64(); err != nil {
 							return err
 						}
 					default:

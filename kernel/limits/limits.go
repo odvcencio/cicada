@@ -9,4 +9,6 @@ const (
 	NativeMaxVoices   = 256
 	PortableMaxTracks = 16
 	PortableMaxVoices = 32
+	// BandMaxVoices is the voice capacity of the band kernel (build tag band).
+	BandMaxVoices = 128
 )

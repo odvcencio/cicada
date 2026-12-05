@@ -118,6 +118,12 @@ type checkBrowserReport struct {
 	ImageBytes        int                 `json:"image_bytes"`
 	ImageBytesAtLeast bool                `json:"image_bytes_at_least"`
 	MaxImageBytes     int                 `json:"max_image_bytes"`
+	// Kernel is "band" when the score needs cicada-band.wasm, else "portable".
+	// NeedAssets and NeedFrames count the sample assets a band image reads from
+	// the host's bank.
+	Kernel     string `json:"kernel"`
+	NeedAssets int    `json:"need_assets,omitempty"`
+	NeedFrames int    `json:"need_frames,omitempty"`
 }
 
 type checkBrowserTrack struct {
@@ -200,7 +206,10 @@ func checkScoreJSON(path string, options checkOptions) checkScoreReport {
 			if refusal != nil && !kinds[imageFeatureKind(refusal.Message)] {
 				add(inspection.source, *refusal, &inspection)
 			}
-			browser := &checkBrowserReport{Tracks: []checkBrowserTrack{}, Voices: profile.Voices, MaxVoices: limits.PortableMaxVoices, MaxTracks: limits.PortableMaxTracks, ImageBytes: profile.ImageBytes, ImageBytesAtLeast: profile.AtLeast, MaxImageBytes: kernelimage.MaxImageBytes}
+			browser := &checkBrowserReport{Tracks: []checkBrowserTrack{}, Voices: profile.Voices, MaxVoices: limits.PortableMaxVoices, MaxTracks: limits.PortableMaxTracks, ImageBytes: profile.ImageBytes, ImageBytesAtLeast: profile.AtLeast, MaxImageBytes: kernelimage.MaxImageBytes, Kernel: "portable"}
+			if profile.Band {
+				browser.Kernel, browser.MaxVoices, browser.NeedAssets, browser.NeedFrames = "band", limits.BandMaxVoices, profile.Needs, profile.NeedFrames
+			}
 			for _, track := range profile.Tracks {
 				browser.Tracks = append(browser.Tracks, checkBrowserTrack{ID: track.ID, Kind: track.Kind, Voices: track.Voices})
 			}

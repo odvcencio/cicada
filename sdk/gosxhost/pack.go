@@ -18,6 +18,7 @@ const (
 	KernelKeys        = 2 // make build-keys-wasm
 	KernelModular     = 3 // make build-modular-wasm
 	KernelKeysModular = 4 // make build-keys-modular-wasm
+	KernelBand        = 5 // make build-band-wasm: 128 voices, sampler chords, kit lanes, sample bank
 )
 
 // KernelName returns the file name make writes for a kernel flavor.
@@ -33,6 +34,8 @@ func KernelName(flavor uint8) string {
 		return "cicada-modular.wasm"
 	case KernelKeysModular:
 		return "cicada-keys-modular.wasm"
+	case KernelBand:
+		return "cicada-band.wasm"
 	}
 	return ""
 }
@@ -59,7 +62,25 @@ type Pack struct {
 	Image []byte
 	// Surface is the Game Director control manifest.
 	Surface director.Surface
+	// Needs lists the sample assets the image reads from the host's sample
+	// bank (a band image built with ExternalPCM). The host reserves each in
+	// the kernel with gosx_audio_pcm_alloc and fills it before init. Empty for
+	// every other image.
+	Needs []Need
 }
+
+// Need is one sample asset of a band image: the ID the bank lists it under (see
+// kernelimage.Need), its rate in Hz, its frame count and whether it has two
+// channels. The kernel buffer holds Frames float32 samples per channel, left
+// channel first.
+type Need struct {
+	ID     uint64
+	Rate   uint32
+	Frames uint32
+	Stereo bool
+}
+
+const needSize = 17
 
 // Info returns the metadata the GoSX host needs next to the image. Its fields
 // match worklet.ImageInfo.
@@ -73,6 +94,10 @@ func (p *Pack) Info() (tempoMilli int, requiredCapabilities uint32) {
 //	0  magic "CICSCORE"      8  version u16     10 kernel u8   11 reserved
 //	12 sample rate u32       16 tempo milli u32 20 capabilities u32
 //	24 manifest length u32   28 image length u32
+//
+// Byte 11 is a flag set: bit 0 says a needs table follows the image, a count
+// u32 and then per asset id u64, rate u32, frames u32, stereo u8. A pack with
+// no needs keeps byte 11 zero and the layout above, byte for byte.
 func (p *Pack) Marshal() ([]byte, error) {
 	if len(p.Image) < 32 || p.SampleRate <= 0 {
 		return nil, errors.New("gosxhost: pack needs an image and a sample rate")
@@ -92,6 +117,20 @@ func (p *Pack) Marshal() ([]byte, error) {
 	binary.LittleEndian.PutUint32(out[28:], uint32(len(p.Image)))
 	out = append(out, manifest...)
 	out = append(out, p.Image...)
+	if len(p.Needs) > 0 {
+		out[11] |= 1
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(p.Needs)))
+		for _, n := range p.Needs {
+			out = binary.LittleEndian.AppendUint64(out, n.ID)
+			out = binary.LittleEndian.AppendUint32(out, n.Rate)
+			out = binary.LittleEndian.AppendUint32(out, n.Frames)
+			stereo := byte(0)
+			if n.Stereo {
+				stereo = 1
+			}
+			out = append(out, stereo)
+		}
+	}
 	return binary.LittleEndian.AppendUint32(out, crc32.ChecksumIEEE(out)), nil
 }
 
@@ -109,14 +148,41 @@ func ParsePack(data []byte) (*Pack, error) {
 	}
 	manifestLen := uint64(binary.LittleEndian.Uint32(data[24:]))
 	imageLen := uint64(binary.LittleEndian.Uint32(data[28:]))
-	if packHeader+manifestLen+imageLen != uint64(len(body)) {
+	rest := uint64(len(body)) - packHeader - manifestLen - imageLen
+	if packHeader+manifestLen+imageLen > uint64(len(body)) || data[11]&^1 != 0 {
 		return nil, errors.New("gosxhost: score pack lengths do not match its size")
+	}
+	var needs []Need
+	if data[11]&1 == 0 {
+		if rest != 0 {
+			return nil, errors.New("gosxhost: score pack lengths do not match its size")
+		}
+	} else {
+		at := packHeader + manifestLen + imageLen
+		if rest < 4 {
+			return nil, errors.New("gosxhost: score pack needs table is truncated")
+		}
+		count := uint64(binary.LittleEndian.Uint32(body[at:]))
+		if count == 0 || rest != 4+count*needSize {
+			return nil, errors.New("gosxhost: score pack needs table does not match its size")
+		}
+		at += 4
+		for i := uint64(0); i < count; i++ {
+			needs = append(needs, Need{
+				ID:     binary.LittleEndian.Uint64(body[at:]),
+				Rate:   binary.LittleEndian.Uint32(body[at+8:]),
+				Frames: binary.LittleEndian.Uint32(body[at+12:]),
+				Stereo: body[at+16] == 1,
+			})
+			at += needSize
+		}
 	}
 	p := &Pack{
 		Kernel:               data[10],
 		SampleRate:           int(binary.LittleEndian.Uint32(data[12:])),
 		TempoMilli:           binary.LittleEndian.Uint32(data[16:]),
 		RequiredCapabilities: binary.LittleEndian.Uint32(data[20:]),
+		Needs:                needs,
 	}
 	if err := json.Unmarshal(data[packHeader:packHeader+manifestLen], &p.Surface); err != nil {
 		return nil, fmt.Errorf("gosxhost: manifest: %w", err)
@@ -127,7 +193,7 @@ func ParsePack(data []byte) (*Pack, error) {
 	if p.Surface.SampleRate != p.SampleRate {
 		return nil, errors.New("gosxhost: manifest and pack sample rates differ")
 	}
-	p.Image = data[packHeader+manifestLen : len(body)]
+	p.Image = data[packHeader+manifestLen : packHeader+manifestLen+imageLen]
 	if len(p.Image) < 32 || binary.BigEndian.Uint32(p.Image) != 0x43494331 {
 		return nil, errors.New("gosxhost: pack image has no CIC1 header")
 	}
