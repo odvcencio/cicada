@@ -1186,9 +1186,6 @@ func validateExports(exports []Export) error {
 		if export.TruePeak != nil && (!validValue(*export.TruePeak) || export.TruePeak.Number == nil || export.TruePeak.Unit != "dbtp" || *export.TruePeak.Number < -20 || *export.TruePeak.Number > 0) {
 			return fmt.Errorf("export %s true_peak must be -20 to 0 dBTP", export.ID)
 		}
-		if export.TruePeak != nil && export.Loudness == nil {
-			return fmt.Errorf("CICADA-UNSUPPORTED: export %s true_peak without loudness targeting is not implemented", export.ID)
-		}
 		if export.Normalize != nil && *export.Normalize && export.Loudness != nil {
 			return fmt.Errorf("CICADA-UNSUPPORTED: export %s cannot combine loudness targeting and normalize", export.ID)
 		}

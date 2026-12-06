@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"m31labs.dev/cicada/notation"
-	"m31labs.dev/cicada/project"
 	"m31labs.dev/cicada/render"
 )
 
@@ -302,23 +301,22 @@ func TestExportSafetyTruePeakOnlyFailureLeavesNoFile(t *testing.T) {
 	}
 }
 
-// The project checker still refuses an export block with only true_peak
-// (project/validate.go), so the block is built by hand here.
+// An export block with only true_peak is valid and the render holds the mix
+// to its ceiling.
 func TestExportSafetyExportBlockWithTruePeakAloneIsEnforced(t *testing.T) {
-	score := writeSafetyScore(t, exportSafetyHotScore)
+	text := strings.Replace(exportSafetyHotScore, "song {", "export safe { true_peak = -1dBTP }\nsong {", 1)
+	score := writeSafetyScore(t, text)
 	out := filepath.Join(t.TempDir(), "mix.wav")
 	_, opts, target := safetyArgs(t, "-o", out, "--export", "safe", "--bars", "4", "--tail", "1s")
-	ceiling := -1.0
-	p := &project.Project{Exports: []project.Export{{ID: "safe", TruePeak: &project.Value{Unit: "dbtp", Number: &ceiling}}}}
-	if err := applyExportTarget(p, &opts, target); err != nil {
+	inspection, err := inspectScore(score)
+	if err != nil {
+		t.Fatalf("a score with an export block holding only true_peak is refused: %v", err)
+	}
+	if err := applyExportTarget(inspection.semantic, &opts, target); err != nil {
 		t.Fatalf("an export block with only true_peak is refused: %v", err)
 	}
 	if !target.TruePeakOnly || target.Loudness || target.TruePeakMaxDBTP != -1 {
 		t.Fatalf("target %+v", target)
-	}
-	inspection, err := inspectScore(score)
-	if err != nil {
-		t.Fatal(err)
 	}
 	if err := renderFile(inspection.score, out, opts, target); err != nil {
 		t.Fatal(err)

@@ -104,6 +104,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 	entry := "cicada 2\n" + strings.Repeat("// entry sentinel "+strings.Repeat("x", 180)+"\n", strings.Count(part, "\n")+5)
 	declaration := "sampler captured { asset=wave root=c4 mode=oneshot voices=4 }"
 	oldPin, newPin := strings.Repeat("d", 64), strings.Repeat("e", 64)
+	addAsset := &edits.AddAsset{Name: "take", Asset: edits.AssetFile{Path: "take.wav", SHA256: strings.Repeat("e", 64), Frames: 480, RateHz: 48000, Channels: 2}, Clip: "take-a", Track: "vox", At: "@9.1.1"}
 	fixtures := map[string]edits.Intent{
 		"editplacementselection": &edits.EditPlacementSelection{Placements: []string{"original"}, Action: "move", At: "7680ticks"},
 		"consolidateplacements":  &edits.ConsolidatePlacements{Placements: []string{"original", "second"}, Name: "merged"},
@@ -146,6 +147,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"addeffect":              &edits.AddEffect{Name: "grit", EffectKind: "drive"},
 		"removeeffect":           &edits.RemoveEffect{Name: "grit"},
 		"addbus":                 &edits.AddBus{Name: "submix"},
+		"addasset":               addAsset,
 		"removebus":              &edits.RemoveBus{Bus: "submix"},
 		"addtrack":               &edits.AddTrack{Name: "lead", Voice: "piano"},
 		"deletetrack":            &edits.DeleteTrack{Track: "keys"},

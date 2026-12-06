@@ -265,6 +265,15 @@ func main() {
 		symbolsCommand(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "measure" {
+		exitProcess(measureCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "asset" {
+		exitProcess(assetCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "version" || isVersionFlag(os.Args[1])) {
+		exitProcess(versionCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "verify-wav" {
 		verifyWAVCommand(os.Args[2:])
 		return
@@ -465,6 +474,10 @@ func appendUniqueDiagnostics(existing, extra []notation.Diagnostic) []notation.D
 	return existing
 }
 
+// isVersionFlag reports whether arg is --version or -version, which run the
+// version command.
+func isVersionFlag(arg string) bool { return arg == "--version" || arg == "-version" }
+
 // usage prints the usage of the command being run, as cicada help shows it,
 // or every command when there is none, and exits with status 2.
 func usage() {
@@ -475,16 +488,12 @@ func usage() {
 			exitProcess(2)
 		}
 	}
-	fmt.Fprintln(os.Stderr, "usage: cicada "+
-		"new <name> | check [--profile desktop|browser] [--max-resident-pcm 1GiB] [score.cicada] | validate <score.cicada> | fix <score.cicada> [--all] [--check] | play [score.cicada] [--audio tymbal|oto|null] [--max-resident-pcm 1GiB] | lsp | studio [score.cicada] [--listen 127.0.0.1:port] [--audio tymbal|oto|null] [--lsp-stdio] [--max-resident-pcm 1GiB] | "+
-		"gen --seed N --key a --scale minor [-o out.cicada] [--trace] | "+
-		"validate|ast <file.cicada> | events <file.cicada> <track> <pattern> | graph <file.cicada> <instrument> | "+
-		"render <file.cicada> -o <out.wav> [--rate 48000 --bits 16|24|32 --from 1 --bars 16 --tail 3s --dither=true --normalize=false --block 4096 --loudness -14 --true-peak-max -1 --loudness-tolerance 0.5 --max-resident-pcm 1GiB] | "+
-		"stems <file.cicada> -o <dir> [--rate 48000 --bits 16|24|32 --from 1 --bars 16 --tail 3s --tracks a,b --max-resident-pcm 1GiB] | audition <file.cicada> [-o <dir> --from 1 --bars 16 --tracks a,b --peaks 3 --detail --no-bands --image-width 1600 --json --max-resident-pcm 1GiB] | verify-stems <dir> [--tap pre-comp --residual-max-db -80] | "+
-		"director <file.cicada> -o <director.json> [--rate 48000] | midi <file.cicada> -o <out.mid> [--bars 16 --pattern name --report] | verify-midi <file.mid> --ppq 960 --type 1 | compare-midi <a.mid> <b.mid> | "+
-		"verify-wav <file.wav> --rate 48000 --bits 16|24|32 --from 1 --bars 16 --tail 3s --peak-max-db -0.3 --dc-max-db -60 [--lufs -14 --lufs-tolerance 0.5 --true-peak-max -1 --report] | "+
-		"golden [--update] [--score file.cicada] [--out file.fp] [--rate 48000] [--bars 8] | fmt [--check|-w] [file.cicada] | "+
-		"convert <in> -o <out> | compare --semantic <a> <b> | view <in.cicada|in.json> -o <out.html> | fields | params | explain <construct[.field]> [--json] | explain <score.cicada> <path> [@bar[.beat[.step]]] | highlight [--html|--spans] <file.cicada> | symbols [--refs] [--json] <file.cicada>")
+	fmt.Fprintln(os.Stderr, "usage: cicada <command> [arguments]")
+	fmt.Fprintln(os.Stderr, "commands:")
+	for _, entry := range commandHelpEntries {
+		fmt.Fprintln(os.Stderr, "  "+entry.usage)
+	}
+	fmt.Fprintln(os.Stderr, "run cicada help <command> for its flags")
 	exitProcess(2)
 }
 

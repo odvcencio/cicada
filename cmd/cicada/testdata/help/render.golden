@@ -3,8 +3,8 @@ cicada render <score.cicada> -o <out.wav> [flags] [--json]
 render a score to WAV
 
 Flags:
-  -o <file>                     required output WAV path
-  --rate <Hz>                   sample rate (default 48000)
+  -o <file>                     required output WAV path; the name must end in .wav (any other extension is refused)
+  --rate <44100|48000|96000>    sample rate (default 48000)
   --bits <16|24|32>             WAV bit depth (default 24)
   --from <bar>                  one-based start bar (default 1)
   --bars <n>                    bars to render; 0 means through song end
@@ -13,7 +13,7 @@ Flags:
   --normalize=<bool>            peak normalize to -1 dBFS (default false)
   --block <frames>              offline render block size (default 4096)
   --loudness <LUFS>             target integrated loudness
-  --true-peak-max <dBTP>        maximum true peak for loudness rendering (default -1)
+  --true-peak-max <dBTP>        maximum true peak: with --loudness, the ceiling of the search (default -1); alone, a ceiling the render is held to, in at most 4 passes with no file written if it cannot be met
   --loudness-tolerance <LU>     target tolerance (default 0.5)
   --max-limiter-reduction <dB>  maximum master limiter gain reduction, 0.5 to 12 (default 6)
   --max-input-gain <dB>         maximum export input gain ahead of the last master limiter, 0 to 24 (default 12)
@@ -27,4 +27,4 @@ Flags:
   --cpuprofile <file>           write a Go CPU profile of the command to file
   --help                        show this help
 
-Use --from 1 for the first bar. The legacy value --from 0 is accepted with a warning and means bar 1. Loudness targets (--loudness, or an export block with loudness) add a static gain. Both renderers apply gain immediately before the last master limiter, leaving earlier inserts at their playback level. Without a master limiter, the gain goes after the master chain, which keeps crest factor and can miss an ambitious target. With a master limiter, input gain defaults to a +12 dB cap (--max-input-gain) and limiter gain reduction to 6 dB (--max-limiter-reduction); a target that needs more is reported as a shortfall. Sampler packs stay in memory as decoded float32 PCM, and --max-resident-pcm caps their total; a project whose packs decode to more is refused before it renders, with the cap and the size measured in the message. CICADA_MAX_RESIDENT_PCM sets the cap when the option is omitted. Sizes are whole numbers with KiB, MiB, GiB, TiB, KB, MB, GB or TB, such as 512MiB. Every --jobs value writes the same bytes; the summary line and --json report the lanes the render set up and ran, and why it stayed serial if it did.
+Use --from 1 for the first bar. The legacy value --from 0 is accepted with a warning and means bar 1. Loudness targets (--loudness, or an export block with loudness) add a static gain. Both renderers apply gain immediately before the last master limiter, leaving earlier inserts at their playback level. Without a master limiter, the gain goes after the master chain, which keeps crest factor and can miss an ambitious target. With a master limiter, input gain defaults to a +12 dB cap (--max-input-gain) and limiter gain reduction to 6 dB (--max-limiter-reduction); a target that needs more is reported as a shortfall. Sampler packs stay in memory as decoded float32 PCM, and --max-resident-pcm caps their total; a project whose packs decode to more is refused before it renders, with the cap and the size measured in the message. CICADA_MAX_RESIDENT_PCM sets the cap when the option is omitted. Sizes are whole numbers with KiB, MiB, GiB, TiB, KB, MB, GB or TB, such as 512MiB. Every render measures the WAV it wrote: the summary and --json report integrated loudness and true peak, and --json adds warnings (true_peak_over_full_scale when the true peak is above 0 dBTP, safety_limiter_engaged when the safety limiter held samples at its ceiling). A render whose true peak ends above its ceiling writes no file. Every --jobs value writes the same bytes; the summary line and --json report the lanes the render set up and ran, and why it stayed serial if it did.
