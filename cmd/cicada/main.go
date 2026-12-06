@@ -1519,6 +1519,9 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 	shortfallErr := (*loudnessShortfallError)(nil)
 	if math.IsNaN(bestMeasure.IntegratedLUFS) || math.IsInf(bestMeasure.IntegratedLUFS, 0) {
 		shortfallErr = &loudnessShortfallError{reason: "loudness_unmeasurable", message: fmt.Sprintf("loudness target %.2f LUFS was not reached: render has no measurable loudness", target.LoudnessTarget)}
+		if bestMeasure.TruePeakDBTP > target.TruePeakMaxDBTP {
+			shortfallErr.message += fmt.Sprintf("; true peak %.2f dBTP also exceeds ceiling %.2f dBTP", bestMeasure.TruePeakDBTP, target.TruePeakMaxDBTP)
+		}
 	} else if bestMeasure.TruePeakDBTP > target.TruePeakMaxDBTP {
 		shortfallErr = &loudnessShortfallError{reason: "true_peak_over_ceiling", message: fmt.Sprintf("true peak %.2f dBTP exceeds ceiling %.2f dBTP", bestMeasure.TruePeakDBTP, target.TruePeakMaxDBTP)}
 	} else if limiterMode && bestChainReduction > maxLimiter {
@@ -1571,7 +1574,7 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 	if shortfallErr != nil && shortfallPath != "" {
 		destination = shortfallPath
 	}
-	if shortfallErr != nil && shortfallErr.reason == "true_peak_over_ceiling" && shortfallPath == "" {
+	if shortfallErr != nil && bestMeasure.TruePeakDBTP > target.TruePeakMaxDBTP && shortfallPath == "" {
 		// A file above its true-peak ceiling is not a deliverable: leave
 		// nothing at the output path. The best file is removed on return.
 		shortfallErr.message += "; no file was written"
@@ -1918,6 +1921,9 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 	})
 	if wantBits == 32 && (visited["max-limiter-reduction"] || visited["max-input-gain"]) {
 		return "", render.Options{}, nil, errUsage
+	}
+	if wantBits == 32 && visited["true-peak-max"] {
+		return "", render.Options{}, nil, errors.New("usage: cicada stems does not enforce --true-peak-max; stems writes 32-bit float files and never limits them (use cicada render --true-peak-max for a deliverable)")
 	}
 	if math.IsNaN(*maxLimiterReduction) || math.IsInf(*maxLimiterReduction, 0) {
 		return "", render.Options{}, nil, errUsage

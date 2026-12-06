@@ -2,9 +2,11 @@ package editlog
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -115,5 +117,98 @@ func TestHistoryFilesVerifyEveryFileBeforeRestoring(t *testing.T) {
 	_, target, files, err = PeekRedoFiles(score, m0)
 	if err != nil || !bytes.Equal(target, m1) || len(files) != 1 || !bytes.Equal(files[0].Data, a1) {
 		t.Fatalf("PeekRedoFiles: %q %+v %v", target, files, err)
+	}
+}
+
+func plantHistory(t *testing.T, score string, entry HistoryEntry) {
+	t.Helper()
+	data, err := json.Marshal(History{Cursor: 1, Entries: []HistoryEntry{entry}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(HistoryPath(score)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(HistoryPath(score), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHistoryRefusesPathOutsideProject(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "song")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	score := filepath.Join(dir, "main.cicada")
+	m1 := []byte("m1\n")
+	if err := os.WriteFile(score, m1, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := writeSnapshot(score, []byte("payload\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := revisionHex(m1)
+	plantHistory(t, score, HistoryEntry{Before: rev, After: rev, Journal: JournalComplete,
+		Files: []HistoryFile{{Path: "../outside", Before: snap, After: ""}}})
+	_, _, files, err := PeekUndoFiles(score, m1)
+	if err == nil || !strings.Contains(err.Error(), "../outside") {
+		t.Fatalf("want refusal naming ../outside, got files=%+v err=%v", files, err)
+	}
+	if _, statErr := os.Stat(filepath.Join(base, "outside")); statErr == nil {
+		t.Fatal("outside file exists")
+	}
+}
+
+func TestHistoryRefusesSymlinkedFolderOutsideProject(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "song")
+	out := filepath.Join(base, "elsewhere")
+	for _, d := range []string{dir, out} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(out, filepath.Join(dir, "link")); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	score := filepath.Join(dir, "main.cicada")
+	m1 := []byte("m1\n")
+	if err := os.WriteFile(score, m1, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := writeSnapshot(score, []byte("payload\n"))
+	rev := revisionHex(m1)
+	plantHistory(t, score, HistoryEntry{Before: rev, After: rev, Journal: JournalComplete,
+		Files: []HistoryFile{{Path: "link/x", Before: snap, After: ""}}})
+	if _, _, _, err := PeekUndoFiles(score, m1); err == nil || !strings.Contains(err.Error(), "link/x") {
+		t.Fatalf("want refusal naming link/x, got %v", err)
+	}
+}
+
+func TestHistoryRefusesBadSnapshotName(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "song")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	score := filepath.Join(dir, "main.cicada")
+	m1 := []byte("m1\n")
+	if err := os.WriteFile(score, m1, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rev := revisionHex(m1)
+	if err := os.WriteFile(filepath.Join(base, "x"), []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plantHistory(t, score, HistoryEntry{Before: rev, After: rev, Journal: JournalComplete,
+		Files: []HistoryFile{{Path: "a.cicada", Before: "../../x", After: ""}}})
+	if _, _, _, err := PeekUndoFiles(score, m1); err == nil || !strings.Contains(err.Error(), "../../x") {
+		t.Fatalf("want refusal naming ../../x, got %v", err)
+	}
+	plantHistory(t, score, HistoryEntry{Before: "../../x", After: rev, Journal: JournalComplete})
+	if _, _, _, err := PeekUndoFiles(score, m1); err == nil || !strings.Contains(err.Error(), "../../x") {
+		t.Fatalf("want refusal for entry before, got %v", err)
 	}
 }

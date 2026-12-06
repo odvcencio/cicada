@@ -27,9 +27,9 @@ const MaxRemovalsPerCall = 256
 //  1. The receipt exists and equals verify(file bytes). A file that fails this
 //     check is an unresolved external write: it stays and does not count
 //     toward keep.
-//  2. The file is not among the newest keep verified files (by modification
-//     time).
-//  3. The file is older than minAge at now.
+//  2. The file is not among the newest keep verified files (by the
+//     modification time of its receipt, which is when it was displaced).
+//  3. The receipt is older than minAge at now.
 //
 // Files are read newest first, and a file younger than minAge beyond the kept
 // set is never read. One call removes at most MaxRemovalsPerCall pairs and
@@ -56,7 +56,14 @@ func Prune(dir, prefix string, keep int, minAge time.Duration, now time.Time, ve
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		candidates = append(candidates, candidate{path, info.ModTime()})
+		// The receipt is created when the score is displaced; the file keeps
+		// the time its content was written. A file without a receipt is
+		// never removed, so its own time only orders it.
+		mod := info.ModTime()
+		if receipt, err := os.Lstat(path + receiptSuffix); err == nil {
+			mod = receipt.ModTime()
+		}
+		candidates = append(candidates, candidate{path, mod})
 	}
 	// A receipt whose file is gone, left by an interrupted prune, is removed.
 	for _, entry := range entries {

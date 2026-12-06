@@ -361,3 +361,38 @@ func TestDecodeStaysStrictForVerification(t *testing.T) {
 		t.Fatalf("DecodeCounted: %v %+v", err, repairs)
 	}
 }
+
+// TestImportFirstTempoAfterTickZeroIsAChange decodes real SMF bytes with no
+// tempo event at tick 0 and one 90 BPM event at bar 2. Until then the file
+// plays at the SMF default of 120 BPM.
+func TestImportFirstTempoAfterTickZeroIsAChange(t *testing.T) {
+	var track bytes.Buffer
+	// delta 0: note on C4, delta 480: note off
+	track.Write([]byte{0x00, 0x90, 60, 100, 0x83, 0x60, 0x80, 60, 0})
+	// delta to tick 3840 from tick 480 is 3360 (0x9A 0x20): tempo 666667 us.
+	track.Write([]byte{0x9A, 0x20, 0xff, 0x51, 0x03, 0x0A, 0x2C, 0x2B})
+	// note on at tick 3840 for 480 ticks, then end of track.
+	track.Write([]byte{0x00, 0x90, 62, 100, 0x83, 0x60, 0x80, 62, 0, 0x00, 0xff, 0x2f, 0x00})
+	var data bytes.Buffer
+	data.WriteString("MThd")
+	data.Write([]byte{0, 0, 0, 6, 0, 0, 0, 1, 0x03, 0xC0})
+	data.WriteString("MTrk")
+	n := track.Len()
+	data.Write([]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)})
+	data.Write(track.Bytes())
+	file, err := Decode(&data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, report, err := ImportSource(file, ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(source), "tempo = 120.000") && !strings.Contains(string(source), "tempo 120.000") {
+		t.Fatalf("bar 1 should start at 120 BPM:\n%s", source)
+	}
+	got := tempoChangesOf(t, string(source))
+	if report.TempoChanges != 1 || len(got) != 1 || got[0].Bar != 1 || got[0].BPMMilli != 90000 {
+		t.Fatalf("%+v %v\n%s", report, got, source)
+	}
+}

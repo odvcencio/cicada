@@ -302,6 +302,13 @@ func TestTruncatedAndForeignFiles(t *testing.T) {
 
 func flacBytes(t *testing.T, rate, bits int, channels [][]float64) []byte {
 	t.Helper()
+	return flacBytesWithFrameRate(t, rate, rate, bits, channels)
+}
+
+// flacBytesWithFrameRate writes STREAMINFO with rate and every frame header
+// with frameRate; 0 codes "sample rate from STREAMINFO".
+func flacBytesWithFrameRate(t *testing.T, rate, frameRate, bits int, channels [][]float64) []byte {
+	t.Helper()
 	n := len(channels[0])
 	info := &meta.StreamInfo{BlockSizeMin: 4096, BlockSizeMax: 4096, SampleRate: uint32(rate), NChannels: uint8(len(channels)), BitsPerSample: uint8(bits), NSamples: uint64(n)}
 	var out bytes.Buffer
@@ -316,7 +323,7 @@ func flacBytes(t *testing.T, rate, bits int, channels [][]float64) []byte {
 	}
 	for start, num := 0, uint64(0); start < n; start, num = start+4096, num+1 {
 		end := min(start+4096, n)
-		f := &frame.Frame{Header: frame.Header{HasFixedBlockSize: true, BlockSize: uint16(end - start), SampleRate: uint32(rate), Channels: layout, BitsPerSample: uint8(bits), Num: num}}
+		f := &frame.Frame{Header: frame.Header{HasFixedBlockSize: true, BlockSize: uint16(end - start), SampleRate: uint32(frameRate), Channels: layout, BitsPerSample: uint8(bits), Num: num}}
 		for _, ch := range channels {
 			samples := make([]int32, end-start)
 			for i := range samples {
@@ -367,4 +374,19 @@ func TestMonoFLAC(t *testing.T) {
 		t.Fatalf("channels = %d", got.Channels)
 	}
 	near(t, "integrated_lufs", got.IntegratedLUFS, -26.02, 0.1)
+}
+
+func TestFLACFrameRateFromStreamInfo(t *testing.T) {
+	x := sine(44100, 2, 1000, 0.3, 0, 0)
+	want, err := MeasureFile(writeTemp(t, "ref.flac", flacBytes(t, 44100, 16, [][]float64{x})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := MeasureFile(writeTemp(t, "zero.flac", flacBytesWithFrameRate(t, 44100, 0, 16, [][]float64{x})))
+	if err != nil {
+		t.Fatalf("a frame header that takes the rate from STREAMINFO must be accepted: %v", err)
+	}
+	if got.SampleRate != 44100 || *got.Frames != *want.Frames {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
 }

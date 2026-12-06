@@ -26,6 +26,10 @@ func pair(t *testing.T, dir, name, receipt string, age time.Duration) {
 		if err := os.WriteFile(path+".revision", []byte(receipt), 0600); err != nil {
 			t.Fatal(err)
 		}
+		// The receipt is written when the file is displaced, so age it too.
+		if err := os.Chtimes(path+".revision", now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -162,5 +166,18 @@ func TestPruneBoundsWorkPerCall(t *testing.T) {
 		if !got[name] || !got[name+".revision"] {
 			t.Fatalf("newest pair %s was removed", name)
 		}
+	}
+}
+
+func TestPruneAgesByReceiptNotContent(t *testing.T) {
+	dir := t.TempDir()
+	// The content is an hour old but was displaced a minute ago.
+	pair(t, dir, "rec-old-content", "rev:rec-old-content", time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "rec-old-content.revision"), now.Add(-time.Minute), now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := Prune(dir, "rec-", 0, 15*time.Minute, now, verify)
+	if err != nil || removed != 0 || !names(t, dir)["rec-old-content"] {
+		t.Fatalf("removed=%d err=%v names=%v", removed, err, names(t, dir))
 	}
 }

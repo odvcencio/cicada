@@ -333,7 +333,15 @@ func measureFLAC(f *os.File, rep *Report) error {
 		if err != nil {
 			return fail(CodeInvalidFLAC, "%v", err)
 		}
-		if len(frame.Subframes) != rep.Channels || int(frame.BitsPerSample) != bits || int(frame.SampleRate) != rep.SampleRate {
+		// A frame header may say "from STREAMINFO" (0 for the rate or the depth).
+		frameRate, frameBits := int(frame.SampleRate), int(frame.BitsPerSample)
+		if frameRate == 0 {
+			frameRate = rep.SampleRate
+		}
+		if frameBits == 0 {
+			frameBits = bits
+		}
+		if len(frame.Subframes) != rep.Channels || frameBits != bits || frameRate != rep.SampleRate {
 			return fail(CodeInvalidFLAC, "a frame changes the channel count, bit depth or sample rate")
 		}
 		n := len(frame.Subframes[0].Samples)

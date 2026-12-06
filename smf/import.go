@@ -130,10 +130,9 @@ func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error
 	if err != nil {
 		return nil, report, err
 	}
-	tempo := file.TempoMicros
-	if tempo == 0 {
-		tempo = 500000
-	}
+	// A file without a tempo event at tick 0 starts at 120 BPM; a later first
+	// tempo event is a tempo change at its bar.
+	tempo := uint32(500000)
 	for _, e := range events {
 		if e.tick == 0 {
 			tempo = e.micros

@@ -16,6 +16,7 @@ import (
 	"m31labs.dev/cicada/edit/editlog"
 	"m31labs.dev/cicada/edit/rendercheck"
 	"m31labs.dev/cicada/internal/filetarget"
+	"m31labs.dev/cicada/notation"
 )
 
 const applyUsage = "usage: cicada apply <score.cicada> (<intents.json> | --undo | --redo) [--write] [--json] [--author <name>] [--session <id>]"
@@ -400,7 +401,12 @@ func checkPartialRestore(path string, restored []byte, verb string) error {
 	}
 	after, err := inspectScoreWith(path, map[string][]byte{absolute: restored})
 	if err != nil {
-		return fmt.Errorf("%s would not compile: %w", verb, err)
+		// Refuse only when the project loads now; a project that is already
+		// broken stays restorable.
+		if now, nowErr := inspectScoreWith(path, nil); nowErr == nil && !hasErrorDiagnostic(now.diagnostics) {
+			return fmt.Errorf("%s would not compile, so nothing was written: %w", verb, err)
+		}
+		return nil
 	}
 	var broken *scoreDiagnosticError
 	for _, d := range after.diagnostics {
@@ -422,6 +428,15 @@ func checkPartialRestore(path string, restored []byte, verb string) error {
 		}
 	}
 	return fmt.Errorf("%s would leave the project invalid, so nothing was written: this history entry was written before undo recorded every file, and the edit probably changed other source files too: %w", verb, broken)
+}
+
+func hasErrorDiagnostic(ds []notation.Diagnostic) bool {
+	for _, d := range ds {
+		if d.Severity == "error" {
+			return true
+		}
+	}
+	return false
 }
 
 // restoreAuxiliaryFiles writes every file, or none: a failure puts back the

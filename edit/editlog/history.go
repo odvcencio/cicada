@@ -164,7 +164,25 @@ func writeSnapshot(scorePath string, data []byte) (string, error) {
 	return rev, nil
 }
 
+// validSnapshotName reports whether name is a snapshot file name: exactly 64
+// lowercase hex characters, the form revisionHex writes.
+func validSnapshotName(name string) bool {
+	if len(name) != 64 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func readSnapshot(scorePath, rev string) ([]byte, error) {
+	if !validSnapshotName(rev) {
+		return nil, fmt.Errorf("history names snapshot %q, which is not a 64-character lowercase hex name; refusing to read it", rev)
+	}
 	return os.ReadFile(filepath.Join(snapshotDir(scorePath), rev))
 }
 
@@ -223,6 +241,65 @@ func absoluteOf(scorePath, rel string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, filepath.FromSlash(rel)), nil
+}
+
+// projectRoot returns the folder that holds cicada.mod, looking from the
+// score's folder upward, or the score's folder when there is none.
+func projectRoot(scorePath string) (string, error) {
+	dir, err := filepath.Abs(filepath.Dir(scorePath))
+	if err != nil {
+		return "", err
+	}
+	for d := dir; ; {
+		if _, err := os.Stat(filepath.Join(d, "cicada.mod")); err == nil {
+			return d, nil
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return dir, nil
+		}
+		d = parent
+	}
+}
+
+// resolveExisting resolves symlinks in the longest existing prefix of path and
+// appends the rest unchanged.
+func resolveExisting(path string) (string, error) {
+	rest := ""
+	for p := path; ; {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(r, rest), nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return path, nil
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
+}
+
+// checkHistoryPath refuses a history file path that leaves the project root.
+func checkHistoryPath(scorePath, rel, abs string) error {
+	root, err := projectRoot(scorePath)
+	if err != nil {
+		return err
+	}
+	realRoot, err := resolveExisting(root)
+	if err != nil {
+		return err
+	}
+	realAbs, err := resolveExisting(abs)
+	if err != nil {
+		return err
+	}
+	inside, err := filepath.Rel(realRoot, realAbs)
+	if err != nil || !filepath.IsLocal(inside) {
+		return fmt.Errorf("history names file %q, which is outside the project folder %s; refusing to restore it", rel, root)
+	}
+	return nil
 }
 
 func snapshotRevision(scorePath string, data []byte) (string, error) {
@@ -287,8 +364,16 @@ func restoreFiles(scorePath string, entry HistoryEntry, wantAfter bool) ([]Resto
 		if wantAfter {
 			expected, target = file.After, file.Before
 		}
+		for _, name := range []string{file.Before, file.After} {
+			if name != "" && !validSnapshotName(name) {
+				return nil, fmt.Errorf("history file %q names snapshot %q, which is not a 64-character lowercase hex name; refusing to restore it", file.Path, name)
+			}
+		}
 		abs, err := absoluteOf(scorePath, file.Path)
 		if err != nil {
+			return nil, err
+		}
+		if err := checkHistoryPath(scorePath, file.Path, abs); err != nil {
 			return nil, err
 		}
 		current, err := os.ReadFile(abs)
@@ -316,6 +401,15 @@ func restoreFiles(scorePath string, entry HistoryEntry, wantAfter bool) ([]Resto
 	return out, nil
 }
 
+func checkEntryNames(entry HistoryEntry) error {
+	for _, name := range []string{entry.Before, entry.After} {
+		if !validSnapshotName(name) {
+			return fmt.Errorf("history names snapshot %q, which is not a 64-character lowercase hex name; refusing to restore it", name)
+		}
+	}
+	return nil
+}
+
 // PeekUndo validates that the score has an undoable entry matching currentDisk
 // and returns the entry and exact bytes to restore. It also verifies the
 // entry's auxiliary files; use PeekUndoFiles to get them.
@@ -337,6 +431,9 @@ func PeekUndoFiles(scorePath string, currentDisk []byte) (HistoryEntry, []byte, 
 		return HistoryEntry{}, nil, nil, ErrNothingToUndo
 	}
 	entry := h.Entries[h.Cursor-1]
+	if err := checkEntryNames(entry); err != nil {
+		return HistoryEntry{}, nil, nil, err
+	}
 	actual := revisionHex(currentDisk)
 	if actual != entry.After {
 		return HistoryEntry{}, nil, nil, &HistoryMismatchError{Expected: entry.After, Actual: actual}
@@ -384,6 +481,9 @@ func PeekRedoFiles(scorePath string, currentDisk []byte) (HistoryEntry, []byte, 
 		return HistoryEntry{}, nil, nil, ErrNothingToRedo
 	}
 	entry := h.Entries[h.Cursor]
+	if err := checkEntryNames(entry); err != nil {
+		return HistoryEntry{}, nil, nil, err
+	}
 	actual := revisionHex(currentDisk)
 	if actual != entry.Before {
 		return HistoryEntry{}, nil, nil, &HistoryMismatchError{Expected: entry.Before, Actual: actual}

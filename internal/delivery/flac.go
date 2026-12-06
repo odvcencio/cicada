@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"unicode/utf8"
 
 	"github.com/mewkiz/flac"
 	"github.com/mewkiz/flac/frame"
@@ -55,11 +56,21 @@ func TranscodeWAVToFLAC(wavPath, flacPath string, tags Tags) (err error) {
 		return err
 	}
 	defer in.Close()
+	srcInfo, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if err := refuseSameFile(srcInfo, wavPath, flacPath); err != nil {
+		return err
+	}
 	w, err := readWAVPCM(in)
 	if err != nil {
 		return fmt.Errorf("%s: %w", wavPath, err)
 	}
 	frameBytes := int64(w.channels * w.bits / 8)
+	if w.dataLen%frameBytes != 0 {
+		return fmt.Errorf("%s: the data chunk is %d bytes, which is not a whole number of %d-byte sample frames (%d trailing bytes)", wavPath, w.dataLen, frameBytes, w.dataLen%frameBytes)
+	}
 	total := w.dataLen / frameBytes
 	if total < 16 {
 		return fmt.Errorf("%s: the data chunk holds %d sample frames; FLAC needs at least 16", wavPath, total)
@@ -74,21 +85,29 @@ func TranscodeWAVToFLAC(wavPath, flacPath string, tags Tags) (err error) {
 		NSamples:      uint64(total),
 	}
 	var blocks []*meta.Block
-	if vc := vorbisBlock(tags); vc != nil {
-		blocks = append(blocks, vc)
-	}
-
-	out, err := os.Create(flacPath)
+	vc, err := vorbisBlock(tags)
 	if err != nil {
 		return err
 	}
+	blocks = append(blocks, vc)
+
+	// Write beside the destination and rename on success, so a failure leaves
+	// an existing destination as it was.
+	out, err := createBeside(flacPath)
+	if err != nil {
+		return err
+	}
+	tmp := out.Name()
 	closed := false
 	defer func() {
 		if !closed {
 			out.Close()
 		}
+		if err == nil {
+			err = os.Rename(tmp, flacPath)
+		}
 		if err != nil {
-			os.Remove(flacPath)
+			os.Remove(tmp)
 		}
 	}()
 	enc, err := flac.NewEncoder(out, info, blocks...)
@@ -152,15 +171,15 @@ func TranscodeWAVToFLAC(wavPath, flacPath string, tags Tags) (err error) {
 		}
 		done += n
 	}
-	closed = true
 	if err = enc.Close(); err != nil { // seeks back, writes the MD5 and counts, closes the file
-		return err
+		return err // closed stays false: the deferred Close frees the handle
 	}
+	closed = true
 	if total > flacBlockSize {
 		// The encoder records the last (short) block as the minimum block size.
 		// The format excludes the last block from the minimum, and a minimum
 		// under 16 is invalid, so write 4,096 back.
-		fh, oerr := os.OpenFile(flacPath, os.O_WRONLY, 0)
+		fh, oerr := os.OpenFile(tmp, os.O_WRONLY, 0)
 		if oerr != nil {
 			return oerr
 		}
@@ -172,11 +191,22 @@ func TranscodeWAVToFLAC(wavPath, flacPath string, tags Tags) (err error) {
 	return err
 }
 
-func vorbisBlock(tags Tags) *meta.Block {
+// maxMetaBlock is the largest metadata block body: its length field has 24 bits.
+const maxMetaBlock = 1<<24 - 1
+
+func vorbisBlock(tags Tags) (*meta.Block, error) {
 	vc := &meta.VorbisComment{Vendor: flacVendor}
+	size := 4 + len(flacVendor) + 4
 	for _, k := range tags.sortedKeys() {
 		if tags[k] == "" {
 			continue
+		}
+		if !utf8.ValidString(tags[k]) {
+			return nil, fmt.Errorf("metadata %q is not valid UTF-8; Vorbis comments hold UTF-8 text", k)
+		}
+		size += 4 + len(flacVorbisNames[k]) + 1 + len(tags[k])
+		if size > maxMetaBlock {
+			return nil, fmt.Errorf("metadata is %d bytes at %q; a FLAC metadata block holds at most %d", size, k, maxMetaBlock)
 		}
 		vc.Tags = append(vc.Tags, [2]string{flacVorbisNames[k], tags[k]})
 	}
@@ -185,7 +215,7 @@ func vorbisBlock(tags Tags) *meta.Block {
 	return &meta.Block{
 		Header: meta.Header{Type: meta.TypeVorbisComment, Length: 1},
 		Body:   vc,
-	}
+	}, nil
 }
 
 // readWAVPCM finds the fmt and data chunks of a RIFF WAVE file and checks that
@@ -248,6 +278,10 @@ func readWAVPCM(r *os.File) (wavPCM, error) {
 	}
 	if w.rate < 1 || w.rate > 655350 {
 		return w, fmt.Errorf("sample rate %d Hz is outside the FLAC range", w.rate)
+	}
+	// A frame header codes the rate in Hz up to 65535, or in tens of Hz.
+	if w.rate > 65535 && w.rate%10 != 0 {
+		return w, fmt.Errorf("sample rate %d Hz cannot be coded in a FLAC frame header; above 65535 Hz it must be a multiple of 10", w.rate)
 	}
 	return w, nil
 }

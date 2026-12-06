@@ -256,6 +256,13 @@ func InsertBWF(srcWAV, dstWAV string, m BWFMeta) (err error) {
 		return err
 	}
 	defer in.Close()
+	srcInfo, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if err := refuseSameFile(srcInfo, srcWAV, dstWAV); err != nil {
+		return err
+	}
 	chunks, err := scanRIFF(in)
 	if err != nil {
 		return fmt.Errorf("%s: %w", srcWAV, err)
@@ -320,16 +327,22 @@ func InsertBWF(srcWAV, dstWAV string, m BWFMeta) (err error) {
 		return fmt.Errorf("the result is %d bytes; RIFF holds at most 4 GiB (RF64 is not supported)", total)
 	}
 
-	out, err := os.Create(dstWAV)
+	// Write beside the destination and rename on success, so a failure leaves
+	// an existing destination as it was.
+	out, err := createBeside(dstWAV)
 	if err != nil {
 		return err
 	}
+	tmp := out.Name()
 	defer func() {
 		if cerr := out.Close(); err == nil {
 			err = cerr
 		}
+		if err == nil {
+			err = os.Rename(tmp, dstWAV)
+		}
 		if err != nil {
-			os.Remove(dstWAV)
+			os.Remove(tmp)
 		}
 	}()
 	var hdr [12]byte
@@ -347,8 +360,13 @@ func InsertBWF(srcWAV, dstWAV string, m BWFMeta) (err error) {
 			return err
 		}
 		if s.src {
-			if _, err = io.Copy(out, io.NewSectionReader(in, s.srcOff, s.n)); err != nil {
-				return err
+			var copied int64
+			copied, err = io.CopyN(out, io.NewSectionReader(in, s.srcOff, s.n), s.n)
+			if err != nil {
+				return fmt.Errorf("copying the %q chunk of %s: %w", s.id, srcWAV, err)
+			}
+			if copied != s.n {
+				return fmt.Errorf("copying the %q chunk of %s: copied %d of %d bytes", s.id, srcWAV, copied, s.n)
 			}
 		} else if _, err = out.Write(s.data); err != nil {
 			return err
@@ -435,10 +453,11 @@ func ReadBWF(path string) (BWFMeta, error) {
 				continue
 			}
 			for o := 4; o+8 <= len(b); {
-				n := int(binary.LittleEndian.Uint32(b[o+4:]))
-				if o+8+n > len(b) {
+				n64 := uint64(binary.LittleEndian.Uint32(b[o+4:]))
+				if uint64(o)+8+n64 > uint64(len(b)) {
 					return m, fmt.Errorf("%s: LIST/INFO entry %q runs past its chunk", path, string(b[o:o+4]))
 				}
+				n := int(n64) // at most len(b), so it fits
 				v := cstr(b[o+8 : o+8+n])
 				switch string(b[o : o+4]) {
 				case "INAM":
