@@ -716,7 +716,7 @@ song { main }
 
 **Meaning:** `cicada render score.cicada --export <name> -o out.wav` applies the profile. Explicit CLI flags override profile fields. A missed loudness target fails through the existing loudness-targeting path.
 
-**Types and units:** Supported render rates are 44100Hz, 48000Hz, and 96000Hz; bits are 16, 24, or 32. Tail uses seconds or milliseconds and is limited to 0-60 seconds, the range of `cicada render --tail`. Loudness accepts `LUFS` or `LU`; true peak uses `dBTP`. True peak requires loudness targeting. Loudness targeting cannot be combined with normalization.
+**Types and units:** Supported render rates are 44100Hz, 48000Hz, and 96000Hz; bits are 16, 24, or 32. Tail uses seconds or milliseconds and is limited to 0-60 seconds, the range of `cicada render --tail`. Loudness accepts `LUFS` or `LU`; true peak uses `dBTP`. A true-peak ceiling without loudness targeting holds the render under the ceiling by cutting its gain. Loudness targeting cannot be combined with normalization.
 
 **Defaults:** Unspecified fields keep the render CLI defaults. The existing CLI loudness and true-peak flags remain available.
 
@@ -733,9 +733,18 @@ scene main { bass = pulse }
 song { main }
 ```
 
-```cicada-invalid CICADA-UNSUPPORTED
+```cicada
 cicada 2
 export peak_only { true_peak = -1dBTP }
+track bass fm_bass {}
+pattern pulse { 1 }
+scene main { bass = pulse }
+song { main }
+```
+
+```cicada-invalid CICADA-UNSUPPORTED
+cicada 2
+export loud_normalized { loudness = -14LUFS normalize = on }
 track bass fm_bass {}
 pattern pulse { 1 }
 scene main { bass = pulse }

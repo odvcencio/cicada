@@ -32,7 +32,13 @@ func setParam(ctx *Context, intent Intent) error {
 		return entityError(fmt.Errorf("setparam needs a param entity, got %q", in.Entity))
 	}
 	if _, err := ParseEntityID(string(in.Entity)); err != nil {
-		return entityError(err)
+		// The instrument writer, which Studio's instrument route names, gives
+		// its own texts for an empty owner or field; every other writer
+		// refuses the name here.
+		var reason *ReasonError
+		if !errors.As(err, &reason) || reason.Reason != "empty_name" || !strings.Contains(in.Entity.Name(), ".") || ctx.Options.ParamWriter != ParamWriterInstrument {
+			return entityError(err)
+		}
 	}
 	if ctx.Options.ParamWriter == ParamWriterMixer {
 		return setMixerParam(ctx, in.Entity.Name(), in.Value, in.ConfirmUpgrade)

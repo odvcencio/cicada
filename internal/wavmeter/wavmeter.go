@@ -109,13 +109,13 @@ func (a *accumulator) add(l, r float32, clipL, clipR bool) error {
 	a.n++
 	a.frames++
 	a.sum[0] += float64(l)
-	a.sumSq += float64(l) * float64(l)
+	a.sumSq += float64(float64(l) * float64(l))
 	if clipL {
 		a.clipped++
 	}
 	if a.channels == 2 {
 		a.sum[1] += float64(r)
-		a.sumSq += float64(r) * float64(r)
+		a.sumSq += float64(float64(r) * float64(r))
 		if clipR {
 			a.clipped++
 		}
