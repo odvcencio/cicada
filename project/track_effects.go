@@ -269,6 +269,13 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 		}
 		p.Kind, p.Phaser = engine.TrackEffectPhaser, &v
 		return p, "", p.Validate(rate)
+	case "gate":
+		v, sidechain, err := GateParamsFromValues(effect.Params)
+		if err != nil {
+			return p, "", err
+		}
+		p.Kind, p.Gate = engine.TrackEffectGate, &v
+		return p, sidechain, p.Validate(rate)
 	}
 	return p, "", fmt.Errorf("CICADA-UNSUPPORTED: %s as a track insert is not implemented", semanticEffectKind(effect))
 }

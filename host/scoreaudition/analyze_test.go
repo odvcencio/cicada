@@ -30,9 +30,11 @@ func TestDefaultMeterOutputCompatibility(t *testing.T) {
 	// The pictures are pinned by their pixels (pixelHash). Report and text
 	// hashes were updated when TrackReport.BandVsMixDB moved from fixed
 	// 125 Hz-2 kHz to each track's own active mixing bands (plus masking_bands
-	// and the updated tracks table note).
+	// and the updated tracks table note). The report hash changed again when
+	// the report gained track_measures and each track in_mix_rms_dbfs: no existing
+	// value moved (the text hash is unchanged).
 	want := map[string]string{
-		"report":          "268380ad6314d71ab521ca90ca1d1b0b05728dece4bbff3940202540a0351768",
+		"report":          "5860ca8c6b8f4c39ada3eb01b0733691c66b3c626f930934e368dc75c620dd6a",
 		"text":            "84cb1f72da94063185971b05248f690bcffcef1c38efd3c6cb24b7edf543f46f",
 		"spectrogram.png": "293687959e1b647311c52b5ca5c1a8be791cf1ed044bd4da9fcd20575871d1ce",
 		"chroma.png":      "1eea1c7529a2b3337f95510a5b27d489818af03cb4abda30fa55c09fd42df63d",

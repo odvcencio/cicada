@@ -88,10 +88,10 @@ correct render.
 
 | Column | Meaning |
 | --- | --- |
-| `rms` | Level of the track's stem in dBFS (RMS). |
-| `vs top` | Energy of this track in dB relative to the loudest track. |
+| `rms` | Level of the track's own stem in dBFS (RMS), before any group bus. |
+| `vs top` | Energy of this track in the mix, in dB relative to the loudest track: each track's energy is scaled by the gain of the group buses on its `out` path first. |
 | `share` | Share of the summed track energy, in percent. |
-| `band dB` | Energy of the track in its own active mixing bands (every band holding at least 10% of the track's energy, or its single loudest band; `125 Hz` to `2 kHz` with `--no-bands`) relative to the whole mix in those bands, in dB. Below -15 the track is masked. |
+| `band dB` | Energy of the track in its own active mixing bands (every band holding at least 10% of the track's energy, or its single loudest band; `125 Hz` to `2 kHz` with `--no-bands`) relative to the whole mix in those bands, in dB, over the bars where the track sounds and scaled by the gain of its group buses. A track that sounds in no bar shows 0 and is not masked. Below -15 the track is masked. |
 | `bright` | Spectral centroid in Hz: higher is brighter. |
 | `attack` | Median time from the start of a note to its peak, in ms. |
 | `decay20` | Median time for the level to fall 20 dB below its peak, in ms. Each note is measured only until the next detected attack on that track. A `>` means the median note did not fall 20 dB before the next attack (or 2 s), so the value is a lower bound: the note is sustained. |
@@ -212,6 +212,40 @@ over the short ones, which sounds like a drone instead of a skank. In the skank
 above, `decay20` is about 50 to 60 ms for the guitar and organ, and the kit's
 `> 483` means its median sound is still sounding when the next one arrives.
 
+## Where a track is measured: in the mix
+
+The stems that audition reads are taken before the group buses. A group bus
+(`bus name { ... }` with `out` pointing at it) can change a track's level
+before the mix hears it, so `cicada audition` measures each track where it sits
+in the mix and says so with `track_measures: "in_mix"`. A report without `track_measures` measured
+each track on its own stem: `level_vs_loudest_db`, `energy_share_pct` and
+`band_vs_mix_db` then ignored the buses, and `band_vs_mix_db` covered the
+whole range.
+
+1. For each group bus, audition computes its gain over the analyzed range: the
+   energy of the bus's stem divided by the energy of the sample-wise sum of
+   its inputs (the stems of the tracks whose `out` is that bus, and the stems
+   of buses that send to it). A bus with no input energy has gain 1.
+2. A track's path gain is the product of the gains of the buses on its `out`
+   path. `bus_gain_db` reports it (omitted when the track has no group bus).
+   `rms_dbfs` stays the track's own level; `in_mix_rms_dbfs` is `rms_dbfs`
+   plus `bus_gain_db`.
+3. `level_vs_loudest_db`, `energy_share_pct`, `band_vs_mix_db`, `masked` and
+   `masking_bands` use the in-mix energy: the track's energy and band power are
+   scaled by the path gain first.
+4. `band_vs_mix_db` sums the track and the mix only over the bars where the
+   track sounds (exactly the bars of `sounding_spans`, the same test), so a part that plays four bars
+   of twelve is not marked masked for the eight bars it rests. A track that
+   sounds in no bar has `band_vs_mix_db` 0, `masked` false and no
+   `masking_bands`.
+
+The bus gain is one number for the whole range. It follows level, mute and
+averaged compression, not a gain that changes bar by bar. The sends of a track
+to an aux or return bus are not part of its in-mix level: only the group
+buses on its `out` path count. With `--tracks`, audition still reads every
+track that feeds a bus to compute the bus gain. `bands_dbfs` and the other
+detail fields stay the track's own stem, before the buses. A track on a muted group bus is at the -120 dB floor and has no masking verdict (`masked` false). A bus that echoes notes played before the range (delay, tape, reverb) can have more energy than its inputs over a range that starts late; its gain is then too high.
+
 ## Choosing tracks
 
 `--tracks bass,kick` renders the whole song (every track plays) but reads
@@ -248,10 +282,11 @@ decimals. Levels below the floor read -120.
 | `heard_key[]` | array | Top three keys from the summed pitched stems: `key` (for example `C major`), `score` (correlation). |
 | `full_mix_key[]` | array | The same from the whole mix. |
 | `audibility_db` | number | Pitched stems against the whole mix, 125 Hz to 2 kHz, in dB. |
+| `track_measures` | string | `in_mix`: the track fields are measured after the gain of the track's group buses. |
 | `masked_bars` | number | Bars with `masked` true. |
 | `bars[]` | array | One per analyzed bar: `bar` (one-based), `written_notes` (pitch classes), `written`, `heard` (from the pitched stems), `heard_fit` (0..1 cosine similarity of the pitch-class energy to the chosen chord), `mix_rms_dbfs`, `audibility_db`, `masked` (`audibility_db` below -15), `match` (`agree`, `disagree`, `no-written-pitch`, `silent`). |
 | `harmony_mismatches` | number | Count of bars with `match` `disagree`. |
-| `tracks[]` | array | One per track, in score order: `id`, `silent` (true under -80 dBFS; the other fields except `rms_dbfs` are then zero, including `energy_share_pct`, and the silent track is left out of the other tracks' shares), `rms_dbfs`, `level_vs_loudest_db`, `energy_share_pct`, `band_vs_mix_db` (energy in `masking_bands`, or 125 Hz-2 kHz with `--no-bands`, re the mix), `masked` (`band_vs_mix_db` below -15), `masking_bands` (active mixing bands measured for `band_vs_mix_db`, omitted when `--no-bands` or silent), `centroid_hz`, `attack_ms`, `decay20_ms`, `decay20_lower_bound`, `onsets`, `active_bars` (bars where the track plays or sounds), `onsets_per_bar`, `swing_percent`, `rhythm` (one number per sixteenth note in the bar, 16 in 4/4, 0..1, slot 1 first). |
+| `tracks[]` | array | One per track, in score order: `id`, `silent` (true under -80 dBFS; the other fields except `rms_dbfs` and `in_mix_rms_dbfs` are then zero, including `energy_share_pct`, and the silent track is left out of the other tracks' shares), `rms_dbfs` (the track's own level, before any group bus), `in_mix_rms_dbfs` (`rms_dbfs` plus `bus_gain_db`), `bus_gain_db` (gain of the group buses on the track's `out` path, omitted when it has none), `level_vs_loudest_db`, `energy_share_pct` (both from the in-mix energy), `band_vs_mix_db` (in-mix energy in `masking_bands`, or 125 Hz-2 kHz with `--no-bands`, re the mix, over the bars where the track sounds; 0 when no bar sounds), `masked` (`band_vs_mix_db` below -15), `masking_bands` (active mixing bands measured for `band_vs_mix_db`, omitted when `--no-bands` or silent), `centroid_hz`, `attack_ms`, `decay20_ms`, `decay20_lower_bound`, `onsets`, `active_bars` (bars where the track plays or sounds), `onsets_per_bar`, `swing_percent`, `rhythm` (one number per sixteenth note in the bar, 16 in 4/4, 0..1, slot 1 first). |
 | `sections[]` | array | `name`, `tempo_bpm` (tempo at the section start), `from_bar` (bar holding the first tick, one-based), `to_bar` (bar holding the last tick, inclusive), `from_tick`, `to_tick` (absolute ticks, end exclusive), `rms_dbfs`, `centroid_hz`, `onsets_per_bar`, `tracks`. |
 | `images[]` | array | `spectrogram.png`, `chroma.png` and `rhythm.png` when `-o` is given, as before; the other files are in `pictures`. Omitted without `-o`. |
 

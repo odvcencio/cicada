@@ -737,8 +737,14 @@ as its WAV header gives it (`sample_rate`, `bit_depth`, `encoding` `pcm` or
 (`from_bar`, `bars`). `tail_end_peak_dbfs` is the sample peak of the last 100 ms in dBFS, or null for digital silence; it helps identify a tail cut off while still sounding. A render without a loudness target adds `levels`: the
 pre-limiter peak and overs, the output peak, and the counts of samples at the
 ceiling and clipped (`ceiling_count`, `clipped_count`, as `verify-wav
---report` names them), with peaks as linear full-scale values. `cicada stems ...
---json` lists every stem file, with `role` `stem:<file name>`.
+--report` names them), with peaks as linear full-scale values. When the output
+is a `.flac` or `--meta` was given, each entry in `outputs` also has `format`
+(`wav` or `flac`) and `metadata` (the tags written). `cicada stems ... --json`
+lists every stem file, with `role` `stem:<file name>`. With `--export`,
+`--loudness` or `--true-peak-max`, stems also has `export`: `name`,
+`target_lufs`, `true_peak_max_dbtp`, `applied_gain_db`, `gain_stage`,
+`integrated_lufs` and `true_peak_dbtp`, as the stem manifest records them; only
+`master.wav` carries that gain.
 
 With `--normalize`, `normalize` says what it did: `applied` and the `gain_db`
 it applied. A range whose output peak is below one 24-bit step (2^-23: rests
@@ -925,11 +931,13 @@ command prints and, when the documentation gives a fix for that cause, a
 - `flag_out_of_range`: a flag value is outside the range the command takes;
   `flag`, `value`, `bound` (`maximum` or `minimum`) and `limit` name it, as
   in `--tail 61s` against the `60s` maximum. It also covers `--bits` and
-  `--rate`; for a value between the allowed ones, `bound` is absent. Exit
-  status 2, as for `usage`.
-- `unsupported_output_format`: `render -o` names a file that does not end in
-  `.wav`; `error.value` is the extension and `error.limit` is `.wav`. Exit
-  status 2.
+  `--rate`; for a value between the allowed ones, `bound` is absent. It also
+  covers `--bits 32` with a `.flac` output (`limit` 24) and `--meta`: `flag` is
+  `--meta <key>` and `value` the refused text, or, for an unknown key, `flag`
+  is `--meta` and `value` the key. Exit status 2, as for `usage`.
+- `unsupported_output_format`: `render -o` names a file that ends in neither
+  `.wav` nor `.flac`; `error.value` is the extension and `error.limit` is
+  `.wav, .flac`. Exit status 2.
 - `unreadable_score`: the score cannot be read.
 - `invalid_score`: the score has errors; `diagnostics` lists them.
 - `export_settings`: the `--export` profile is unknown or cannot be applied.
@@ -1123,13 +1131,15 @@ stage) and `error.field`. Undo restores the score but leaves a copied file in
 ## measure --json and version --json
 
 `cicada measure <file>... [--json] [--lufs T] [--lufs-tolerance 0.5]
-[--true-peak-max X]` measures any PCM 16, 24 or 32-bit, float32 or extensible
+[--true-peak-max X] [--preset name]` measures any PCM 16, 24 or 32-bit, float32 or extensible
 WAV and any FLAC at 44,100, 48,000 or 96,000 Hz (mono or stereo), including
 files Cicada did not write. With `--json` it prints one `cicada.measure.v1`
 document with integrated loudness, loudness range, maximum momentary and
 short-term loudness, true and sample peak, RMS, PLR, crest factor, DC per
 channel, clipped samples and `silent`. A value that cannot be measured is
-null. Another sample rate gives `unsupported_sample_rate`. The exit status is 0
+null. Another sample rate gives `unsupported_sample_rate`. `--preset` (`streaming`,
+`apple`, `ebu-r128`, `atsc-a85` or `cd`) adds that delivery preset's checks;
+`--lufs`, `--lufs-tolerance` and `--true-peak-max` override its values. The exit status is 0
 when every file is measured and every check passes, 1 otherwise, and 2 for a
 usage error.
 
@@ -1342,6 +1352,7 @@ them:
   "tracks": [{"id": "bass", "sounding_spans": [{"from_bar": 1, "to_bar": 2}]}],
   "sections": [{"name": "main", "band_owners": [null, "drums"]}],
   "harmony_mismatches": 2,
+  "track_measures": "in_mix",
   "peaks": [{"rank": 1, "pre_master_parts": [{"id": "drums", "kind": "track"}]}]
 }
 ```

@@ -8,10 +8,11 @@ import (
 	"strconv"
 	"strings"
 
+	"m31labs.dev/cicada/internal/delivery"
 	"m31labs.dev/cicada/internal/wavmeter"
 )
 
-const measureUsage = "usage: cicada measure <file>... [--json] [--lufs T] [--lufs-tolerance 0.5] [--true-peak-max X]"
+const measureUsage = "usage: cicada measure <file>... [--json] [--lufs T] [--lufs-tolerance 0.5] [--true-peak-max X] [--preset name]"
 
 // measureCheck is one pass or fail test of a measured value against a limit.
 type measureCheck struct {
@@ -41,6 +42,8 @@ func measureCommand(args []string, stdout, stderr io.Writer) int {
 	asJSON := false
 	var lufs, truePeakMax *float64
 	tolerance := 0.5
+	toleranceSet := false
+	var preset *delivery.Preset
 	usage := func(message string) int {
 		if asJSON {
 			doc := measureDocument{Schema: wavmeter.Schema, Files: []measureFile{}, Error: &jsonError{Code: "usage", Message: message}}
@@ -65,6 +68,21 @@ func measureCommand(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		name, value, hasValue := strings.Cut(arg, "=")
+		if name == "--preset" {
+			if !hasValue {
+				if i+1 >= len(args) {
+					return usage("--preset needs a name; the presets are " + builtinExportNames())
+				}
+				i++
+				value = args[i]
+			}
+			found, ok := delivery.Presets[value]
+			if !ok {
+				return usage(fmt.Sprintf("--preset %q is not a preset; the presets are %s", value, builtinExportNames()))
+			}
+			preset = &found
+			continue
+		}
 		if name != "--lufs" && name != "--lufs-tolerance" && name != "--true-peak-max" {
 			return usage("unknown flag " + name)
 		}
@@ -86,13 +104,30 @@ func measureCommand(args []string, stdout, stderr io.Writer) int {
 			if number < 0 {
 				return usage("--lufs-tolerance must not be negative")
 			}
-			tolerance = number
+			tolerance, toleranceSet = number, true
 		case "--true-peak-max":
 			truePeakMax = &number
 		}
 	}
 	if len(files) == 0 {
 		return usage("measure needs at least one file")
+	}
+	// A preset supplies the checks that --lufs and --true-peak-max leave
+	// unset; its loudness tolerance applies unless --lufs-tolerance is given.
+	presetFormat := false
+	if preset != nil {
+		if lufs == nil && preset.LoudnessLUFS != nil {
+			target := *preset.LoudnessLUFS
+			lufs = &target
+			if !toleranceSet {
+				tolerance = preset.ToleranceLU
+			}
+		}
+		if truePeakMax == nil {
+			ceiling := preset.TruePeakDBTP
+			truePeakMax = &ceiling
+		}
+		presetFormat = preset.Rate != nil || preset.Bits != nil
 	}
 	doc := measureDocument{Schema: wavmeter.Schema, OK: true, Files: make([]measureFile, 0, len(files))}
 	for _, path := range files {
@@ -104,6 +139,16 @@ func measureCommand(args []string, stdout, stderr io.Writer) int {
 			if lufs != nil {
 				pass := report.IntegratedLUFS != nil && math.Abs(*report.IntegratedLUFS-*lufs) <= tolerance
 				entry.Checks = append(entry.Checks, measureCheck{Name: "integrated_lufs", Value: report.IntegratedLUFS, Limit: *lufs, Pass: pass})
+			}
+			if presetFormat {
+				if preset.Rate != nil {
+					value, limit := float64(report.SampleRate), float64(*preset.Rate)
+					entry.Checks = append(entry.Checks, measureCheck{Name: "sample_rate", Value: &value, Limit: limit, Pass: value == limit})
+				}
+				if preset.Bits != nil {
+					value, limit := float64(report.BitDepth), float64(*preset.Bits)
+					entry.Checks = append(entry.Checks, measureCheck{Name: "bit_depth", Value: &value, Limit: limit, Pass: value == limit})
+				}
 			}
 			if truePeakMax != nil {
 				pass := report.TruePeakDBTP != nil && *report.TruePeakDBTP <= *truePeakMax

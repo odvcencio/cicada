@@ -29,9 +29,11 @@ func TestExportSafetyUnmeasurableOverCeilingLeavesNoFile(t *testing.T) {
 	}
 }
 
-func TestStemsRefuseTruePeakMax(t *testing.T) {
-	_, _, _, err := parseRenderArgs([]string{"-o", t.TempDir(), "--true-peak-max", "-1"}, 32, nil)
-	if err == nil || !strings.Contains(err.Error(), "--true-peak-max") {
-		t.Fatalf("want a usage error naming --true-peak-max, got %v", err)
+// Stems take a delivery target; the master stem is held to it (see
+// TestStemsMasterCarriesTheDeliveredLevel).
+func TestStemsTakeTruePeakMax(t *testing.T) {
+	_, _, target, err := parseRenderArgs([]string{"-o", t.TempDir(), "--true-peak-max", "-1"}, 32, nil)
+	if err != nil || target == nil || !target.TruePeakOnly || target.TruePeakMaxDBTP != -1 || !target.Stems {
+		t.Fatalf("stems --true-peak-max: target %+v, error %v", target, err)
 	}
 }

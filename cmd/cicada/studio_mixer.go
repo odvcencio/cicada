@@ -795,7 +795,7 @@ func mixerInsertCapability(kind, owner string, names []string, score *notation.S
 		if effect == nil {
 			return unsupported("insert references undeclared effect " + name)
 		}
-		if (kind == "track" || isGroupBus) && effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" {
+		if (kind == "track" || isGroupBus) && effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" {
 			return unsupported(effect.Kind + " as a " + kind + " insert is not implemented")
 		}
 		if kind == "bus" && !isGroupBus && (owner != "music" || effect.Kind != "comp") {

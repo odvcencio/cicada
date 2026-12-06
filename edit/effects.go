@@ -53,12 +53,12 @@ var (
 		"deesser": {"track", "master"}, "ampcab": {"track"}, "chorus": {"track"},
 		"transient": {"track", "master"}, "width": {"track", "master"}, "multiband": {"track", "master"}, "phaser": {"track"},
 		"limiter": {"master"}, "convolution": {"master"},
-		"delay": {"track"}, "tape": {"track"}, "reverb": {"track"},
+		"delay": {"track"}, "tape": {"track"}, "reverb": {"track"}, "gate": {"track"},
 	}
 	effectIsReturn = map[string]bool{"delay": true, "reverb": true, "tape": true}
 	// These kinds work only in an insert chain; validation refuses one that
 	// no chain holds.
-	effectNeedsInsert = map[string]bool{"comp": true, "transient": true, "width": true, "multiband": true, "phaser": true, "limiter": true, "convolution": true}
+	effectNeedsInsert = map[string]bool{"comp": true, "transient": true, "width": true, "multiband": true, "phaser": true, "limiter": true, "convolution": true, "gate": true}
 )
 
 // Insert chain limits of the language.
@@ -745,6 +745,9 @@ func effectSettingNames(kind string, master bool) []string {
 	if kind == "ampcab" {
 		return []string{"drive", "tone", "output", "cabinet", "bypass"}
 	}
+	if kind == "gate" {
+		return append([]string{}, gateSettingNames...)
+	}
 	var names []string
 	for _, rows := range [][]paramdefs.Descriptor{paramdefs.Registry, paramdefs.HostOnly} {
 		for _, d := range rows {
@@ -949,9 +952,15 @@ func checkSidechainForKind(score *notation.Score, route, kind, value, field stri
 	if kind == "eq" {
 		label = "dynamic EQ"
 	}
+	if kind == "gate" {
+		label = "gate"
+	}
 	if route == "master" {
 		if kind == "eq" {
 			return refuse("sidechain_unavailable", field, "an eq inserted on master uses its own input and takes no sidechain")
+		}
+		if kind == "gate" {
+			return refuse("sidechain_unavailable", field, "a gate takes no master insert and no sidechain there")
 		}
 		return refuse("sidechain_unavailable", field, "a compressor inserted on master uses its own input and takes no sidechain; only bus music, group bus, or track compressors take one")
 	}

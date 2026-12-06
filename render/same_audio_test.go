@@ -88,7 +88,8 @@ func TestSameAudioComparesEveryOption(t *testing.T) {
 		"State":           func(o *Options) { o.State = "drop" },
 	}
 	// StemTracks and StemBuses choose which stem files Stems writes and never the audio.
-	ignored := map[string]bool{"MasterGainDB": true, "MasterCache": true, "StemTracks": true, "StemBuses": true}
+	// StemMasterAsRender and StemExport are read by Stems only (dither seed of master.wav, manifest).
+	ignored := map[string]bool{"MasterGainDB": true, "MasterCache": true, "StemTracks": true, "StemBuses": true, "StemMasterAsRender": true, "StemExport": true}
 	fields := reflect.TypeOf(Options{})
 	for i := range fields.NumField() {
 		name := fields.Field(i).Name

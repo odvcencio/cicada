@@ -688,7 +688,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 		if !onMaster && !(inserted && (effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb")) {
 			kindCounts[effect.Kind]++
 		}
-		if effect.Kind != "drive" && effect.Kind != "delay" && effect.Kind != "reverb" && effect.Kind != "comp" && effect.Kind != "eq" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "limiter" && effect.Kind != "convolution" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "tape" && effect.Kind != "multiband" && effect.Kind != "phaser" {
+		if effect.Kind != "drive" && effect.Kind != "delay" && effect.Kind != "reverb" && effect.Kind != "comp" && effect.Kind != "eq" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "limiter" && effect.Kind != "convolution" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "tape" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" {
 			add("CICADA-UNSUPPORTED", "effect kind "+effect.Kind+" is not implemented", "error", effect.Position)
 		}
 		seen := map[string]bool{}
@@ -704,7 +704,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 					add("CICADA-PARAM", "convolution preset must be one of hall, plate, room, chamber, spring", "error", param.ValuePosition)
 				}
 			}
-			if (effect.Kind == "comp" || effect.Kind == "eq") && param.Name == "sidechain" {
+			if (effect.Kind == "comp" || effect.Kind == "eq" || effect.Kind == "gate") && param.Name == "sidechain" {
 				reference := param.Value
 				if strings.HasPrefix(reference, "\"") {
 					if decoded, err := strconv.Unquote(reference); err == nil {
@@ -1108,7 +1108,7 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 				effect, ok := effects[name]
 				if !ok {
 					add("CICADA-REFERENCE", "track references undeclared insert "+name, "error", param.ValuePosition)
-				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" {
+				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" && effect.Kind != "convolution" {
 					add("CICADA-UNSUPPORTED", effect.Kind+" as a track insert is not implemented", "error", param.ValuePosition)
 				} else if (effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb") && score.Version != 2 {
 					add("CICADA-VERSION", "inline "+effect.Kind+" insert needs edition 2", "error", param.ValuePosition)
@@ -1216,7 +1216,7 @@ func validateGroupBus(score *Score, bus Bus, effects map[string]Effect, namespac
 				effect, ok := effects[name]
 				if !ok {
 					add("CICADA-REFERENCE", bus.Name+" bus insert references undeclared effect "+name, "error", param.ValuePosition)
-				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" {
+				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" && effect.Kind != "convolution" {
 					add("CICADA-UNSUPPORTED", effect.Kind+" as a bus insert is not implemented", "error", param.ValuePosition)
 				} else if (effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb") && score.Version != 2 {
 					add("CICADA-VERSION", "inline "+effect.Kind+" insert needs edition 2", "error", param.ValuePosition)

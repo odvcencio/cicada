@@ -124,6 +124,106 @@ type stemManifest struct {
 	Selected []string `json:"selected,omitempty"`
 	// Bits is the sample format when it is not float32.
 	Bits int `json:"bits,omitempty"`
+	// Rate, Bars and TailSeconds describe the render: its sample rate, the
+	// bars it holds and the length of its tail.
+	Rate        int     `json:"rate,omitempty"`
+	Bars        int     `json:"bars,omitempty"`
+	TailSeconds float64 `json:"tail_seconds,omitempty"`
+	// Returns names the effect behind each return file.
+	Returns []StemReturn `json:"returns,omitempty"`
+	// Export is present when the master stem carries a delivery gain.
+	Export *StemExport `json:"export,omitempty"`
+}
+
+// StemReturn names the effect that a return stem file holds.
+type StemReturn struct {
+	File   string `json:"file"`
+	Effect string `json:"effect"`
+}
+
+// StemExport records the delivery gain that the master stem carries when
+// stems run with an export target: the target, the gain the search applied
+// and what the search measured. Track, return and bus stems stay at mix level.
+type StemExport struct {
+	Name            string   `json:"name,omitempty"`
+	TargetLUFS      *float64 `json:"target_lufs,omitempty"`
+	TruePeakMaxDBTP *float64 `json:"true_peak_max_dbtp,omitempty"`
+	AppliedGainDB   float64  `json:"applied_gain_db"`
+	GainStage       string   `json:"gain_stage,omitempty"`
+	IntegratedLUFS  *float64 `json:"integrated_lufs,omitempty"`
+	TruePeakDBTP    *float64 `json:"true_peak_dbtp,omitempty"`
+}
+
+// AnnotateStemManifest adds the delivery record to the manifest of a finished
+// stem set, replacing the file atomically.
+func AnnotateStemManifest(dir string, export *StemExport) error {
+	path := filepath.Join(dir, "manifest.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var manifest stemManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return err
+	}
+	manifest.Export = export
+	data, err = json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(dir, ".manifest-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary.Name())
+	if _, err := temporary.Write(append(data, '\n')); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Chmod(0644); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporary.Name(), path)
+}
+
+// stemReturns names the effect behind each return file, following the slots
+// the runtime gives them: the delay or tape is slot A, the first reverb slot
+// B, and later reverbs slots C to H. A slot with no effect has no entry.
+func stemReturns(p *project.Project, extra []engine.ReturnConfig) []StemReturn {
+	var delayA, reverbB string
+	for _, effect := range p.Effects {
+		if project.MasterHasInsert(p, effect.ID) {
+			continue
+		}
+		kind := effect.Kind
+		if kind == "" {
+			kind = effect.ID
+		}
+		if (kind == "delay" || kind == "tape" || kind == "reverb") && (project.TrackHasInsert(p, effect.ID) || project.GroupBusHasInsert(p, effect.ID)) {
+			continue
+		}
+		switch {
+		case kind == "delay" || kind == "tape":
+			delayA = effect.ID
+		case kind == "reverb" && reverbB == "":
+			reverbB = effect.ID
+		}
+	}
+	var returns []StemReturn
+	if delayA != "" {
+		returns = append(returns, StemReturn{File: "return-a.wav", Effect: delayA})
+	}
+	if reverbB != "" {
+		returns = append(returns, StemReturn{File: "return-b.wav", Effect: reverbB})
+	}
+	for _, r := range extra {
+		returns = append(returns, StemReturn{File: fmt.Sprintf("return-%c.wav", 'a'+r.Slot), Effect: r.Name})
+	}
+	return returns
 }
 
 type stemTrackRoute struct {
@@ -165,7 +265,10 @@ func newStemOutputWithReturns(dir string, p *project.Project, report Report, opt
 	if err != nil {
 		return nil, err
 	}
-	stems := &stemOutput{dir: dir, temporary: temporary, report: report, manifest: stemManifest{Version: 2, From: report.From + 1}}
+	stems := &stemOutput{dir: dir, temporary: temporary, report: report, manifest: stemManifest{Version: 2, From: report.From + 1, Rate: report.SampleRate, Bars: report.Bars, Returns: stemReturns(p, extraReturns), Export: opts.StemExport}}
+	if report.SampleRate > 0 {
+		stems.manifest.TailSeconds = math.Round(float64(report.TailFrames)/float64(report.SampleRate)*1e6) / 1e6
+	}
 	defer func() {
 		if err != nil {
 			stems.abort()
@@ -273,7 +376,13 @@ func newStemOutputWithReturns(dir string, p *project.Project, report Report, opt
 			// Each stem draws its own dither from the score seed and its
 			// position in the set, so the files are reproducible.
 			var encoder wavEncoder
-			encoder, err = newWAVEncoder(bits, dither, seed^uint64(0x57E40000+2*i), 1)
+			stemSeed := seed ^ uint64(0x57E40000+2*i)
+			if i == len(names)-1 && opts.StemMasterAsRender {
+				// A master stem with a delivery target is the file render
+				// writes, so it draws the render's dither.
+				stemSeed = seed
+			}
+			encoder, err = newWAVEncoder(bits, dither, stemSeed, 1)
 			if err != nil {
 				stems.files = append(stems.files, stem)
 				return nil, err

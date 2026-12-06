@@ -197,7 +197,7 @@ is separate from native playback and Studio's saved-chain display. The master co
 ## Track inserts
 
 Track inserts accept up to eight distinct named stages in authored order.
-Supported kinds are `drive`, `eq`, `comp`, `deesser`, `ampcab`, and `chorus`. Each track owns separate
+Supported kinds are `drive`, `eq`, `comp`, `deesser`, `ampcab`, `chorus` and `gate` (see Gate and expander below). Each track owns separate
 filter and detector state. The chain runs before the fader and both send taps,
 so vocal reverb and delay receive the processed voice. All processing and resets
 allocate no memory. The engine aligns tracks to the longest drive-insert delay;
@@ -283,6 +283,51 @@ Brotli bytes are reported separately; the default core retains the 332,139-byte
 raw and 120,863-byte Brotli gates. WAM2 export automatically packages the required variant
 from beside the configured core file. `make build-wam2` prepares both the core
 and vocal modules; modeled keys require `make build-keys-wasm`.
+
+## Gate and expander
+
+A `gate` insert cuts a track or group bus while its level is low. With `ratio = 100` it is a gate. With `ratio = 2` it is a gentle expander that lowers quiet sound by one dB for each dB the level falls under the threshold. Put it in a track's or a group bus's `insert` list. Master and the `music` bus refuse it.
+
+The detector is the largest absolute value of the key over the last 20 ms, which then falls with a time constant of 8 ms. A steady sine of 30 Hz or more has a peak inside every 20 ms window, so the detector reads its peak level whatever the pitch and sample rate, with no dip at its zero crossings (measured at 30, 40, 55, 70, 82.41, 110 and 220 Hz at 44.1, 48 and 96 kHz: the detector stays within 0.01 dB of the peak, and a sine 10 dB over the threshold, with `hold = 0` and `release = 5ms`, leaves the gain at exactly 0 dB). A sine of a few Hz does dip. The cost is a late close: a loud signal that stops needs about 54 ms before the detector is below `threshold` less `hysteresis` (measured for a -6 dBFS signal against a -40 dB threshold with 3 dB hysteresis), and `hold` starts after that.
+
+The gate opens when the level reaches `threshold` and closes when it falls below `threshold` less `hysteresis`. After it closes, the gain holds at 0 dB for `hold`, then falls toward the cut the ratio asks for (never more than `range`), moving at the `release` rate. It rises again at the `attack` rate. An open gate stays open for a sine that sits above `threshold` less `hysteresis`: a 200 Hz sine 1.5 dB under the threshold keeps a gate with 6 dB of hysteresis open after a louder passage, and closes a gate with 0 dB.
+
+| Setting | Unit | Range | Default |
+| --- | --- | --- | --- |
+| `threshold` | dB | -80 to 0 | -40 |
+| `range` | dB | 0 to 90 | 60 |
+| `ratio` | unitless | 1 to 100 | 100 |
+| `hysteresis` | dB | 0 to 12 | 3 |
+| `attack` | ms | 0.05 to 250 | 1 |
+| `hold` | ms | 0 to 2000 | 50 |
+| `release` | ms | 5 to 4000 | 120 |
+| `lookahead` | ms | 0 to 10 | 0 |
+| `key_highpass` | Hz or `off` | 20 to 2000 | off |
+| `key_lowpass` | Hz or `off` | 200 to 20000 | off |
+| `sidechain` | track name | a track other than its own | the gate's own input |
+
+`key_highpass` and `key_lowpass` shape only the signal the detector hears, not the audio. Each is two one-pole stages. A `key_highpass` of 150 Hz keeps a low rumble from opening the gate.
+
+`lookahead` delays the audio behind the detector, so the gate can open before a loud sound arrives. The gate reports the delay, and the engine delays every other track by the same number of frames, so the tracks stay aligned. `attack` is a time constant of the gain in dB, so after a lookahead `L` the cut left on the first sample of a burst is `range` x e^(-L / attack): with `attack = 1ms` and `range = 60dB`, a `lookahead` of 1 ms leaves 22 dB of cut, 2 ms leaves 8 dB, 5 ms leaves 0.4 dB and 10 ms leaves 0.00 dB (the test measures 5 ms against a 0.05 ms attack, and the formula gives the rest). The cut left after a `lookahead` of five times the `attack` is `range` x e^-5, which is 0.4 dB at `range = 60dB` and 0.6 dB at 90 dB. This holds for a gate that keys from its own input.
+
+A gate keyed from another track reads the key track before the track's alignment delay, so the lookahead works as it does for a self-keyed gate. The tests measure it: with a 5 ms `lookahead`, the gate is open on the frame where the key's first sound would reach it, and the first 10 ms of a note after a long silence carry 1.0000 of the energy of an always-open gate. The result is bit for bit the self-keyed result, delayed by the key track's own insert latency (a drive stage on the key track adds that many frames to the gate's delay). A gate on a group bus keyed from a track works the same way. If the key track has more insert latency than the gated chain has before the gate, the gate delays its audio by the difference, and its reported latency grows by it.
+
+With `sidechain = hats`, the gate follows the level of the track `hats` instead of its own input. That is how a pad is chopped by a hi-hat. A gate cannot key off its own track, and a loop of keyed tracks is refused.
+
+The key is the key track's signal before its fader, pan, mute, solo and alignment delay, so muting the key track, soloing another track, or moving the key track's `level` does not change what the gate hears. (A keyed compressor or dynamic EQ still reads the signal after the fader and mute, as before.) Move the key track's `level` and the gate sees the change.
+
+```cicada
+cicada 2
+fx chop gate { threshold = -40dB range = 60dB hold = 30ms release = 80ms lookahead = 2ms key_highpass = 2000Hz sidechain = hats }
+track pad poly_keys { insert = chop }
+track hats drums {}
+pattern chord { [1 3 5] - - - - - - - }
+pattern tick drums { ch: x.x.x.x.x.x.x.x. }
+scene main { pad = chord hats = tick }
+song { main*2 }
+```
+
+The browser profile refuses a gate: `cicada check --profile browser` reports `effect chop is a gate, which portable images do not have`. A score with a gate renders through the native engine only. A gate does not change the bytes of a score that has none.
 
 ## Reverb returns
 
@@ -542,7 +587,7 @@ lists what the file shows without failing the render, and `ok` stays true:
 | `true_peak_over_full_scale` | The true peak is above 0 dBTP, so the file can clip on a converter or a lossy encode. |
 | `safety_limiter_engaged` | The safety limiter held at least one sample at its ceiling (`levels.pre_limiter_overs` above 0): the mix is too hot before the master. |
 
-A default render does not change its audio. `render -o` takes a `.wav` name
-only; any other extension is refused with `unsupported_output_format`. `--bits`
+A default render does not change its audio. `render -o` takes a `.wav` or a
+`.flac` name; any other extension is refused with `unsupported_output_format`. `--bits`
 takes 16, 24 or 32 and `--rate` takes 44100, 48000 or 96000; other values give
 `flag_out_of_range`. A new rendered file has mode 0644.

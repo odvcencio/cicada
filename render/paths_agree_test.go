@@ -97,6 +97,7 @@ var pathsEngineOnly = map[string]string{
 	"detail/modulators.cicada":            "modulators",
 	"drum-machines/main.cicada":           "an arrangement",
 	"fx/dub-echo-highpass.cicada":         "a tape echo",
+	"fx/gate.cicada":                      "serial track effects",
 	"keys/sampled/bell_keys.cicada":       "sample packs",
 	"keys/sampled/brass_stab.cicada":      "sample packs",
 	"keys/sampled/clav.cicada":            "sample packs",

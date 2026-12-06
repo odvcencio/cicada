@@ -372,9 +372,9 @@ func TestExportSafetyPlainRenderReportsLevelsAndWarnings(t *testing.T) {
 	}
 }
 
-func TestExportSafetyRenderRefusesANonWAVOutputName(t *testing.T) {
+func TestExportSafetyRenderRefusesAnOutputNameThatIsNotWAVOrFLAC(t *testing.T) {
 	score := writeSafetyScore(t, exportSafetyHotScore)
-	for _, name := range []string{"x.flac", "x.mp3", "mix"} {
+	for _, name := range []string{"x.ogg", "x.mp3", "mix"} {
 		out := filepath.Join(t.TempDir(), name)
 		var stdout, stderr bytes.Buffer
 		if code := renderJSONMain("render", []string{score, "-o", out, "--json"}, &stdout, &stderr); code != 2 {
@@ -401,7 +401,7 @@ func TestExportSafetyRenderRefusesANonWAVOutputName(t *testing.T) {
 		t.Fatalf("capital extension: %v", err)
 	}
 	var format *outputFormatError
-	if _, _, _, err := parseRenderArgs([]string{"-o", "x.flac"}, 24, io.Discard); !errors.As(err, &format) {
+	if _, _, _, err := parseRenderArgs([]string{"-o", "x.ogg"}, 24, io.Discard); !errors.As(err, &format) {
 		t.Fatalf("text parse: %v", err)
 	}
 }

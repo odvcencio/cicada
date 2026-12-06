@@ -100,7 +100,7 @@ func mixerSourceWithParser(source []byte, path string, raw json.RawMessage, pars
 				return nil, "", "", LineRange{}, err
 			}
 		}
-		if raw, ok := request.Settings["sidechain"]; ok && (kind == "comp" || kind == "eq") {
+		if raw, ok := request.Settings["sidechain"]; ok && (kind == "comp" || kind == "eq" || kind == "gate") {
 			literal, err := effectSettingLiteral(kind, "sidechain", raw, route == "master")
 			if err != nil {
 				return nil, "", "", LineRange{}, &FieldError{Field: "settings.sidechain", Err: err}
@@ -271,7 +271,7 @@ func editFXField(source []byte, walker *walk.Walker, decl *gts.Node, owner, fiel
 			break
 		}
 	}
-	if (kind == "comp" || kind == "eq") && field == "sidechain" {
+	if (kind == "comp" || kind == "eq" || kind == "gate") && field == "sidechain" {
 		route := effectInsertRoute(score, owner)
 		if text, textErr := jsonStringOrNumber(raw); (textErr == nil && (text == "" || text == "none")) || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			if route == "master" {
@@ -297,7 +297,7 @@ func editFXField(source []byte, walker *walk.Walker, decl *gts.Node, owner, fiel
 	if err != nil {
 		return nil, "", "", LineRange{}, err
 	}
-	if (kind == "comp" || kind == "eq") && field == "sidechain" {
+	if (kind == "comp" || kind == "eq" || kind == "gate") && field == "sidechain" {
 		if kind == "eq" && !eqNotationHasDynamic(FindNotationEffect(score, owner)) {
 			return nil, "", "", LineRange{}, refuse("sidechain_unavailable", "value", "eq sidechain requires at least one band with non-zero dyn_range")
 		}
@@ -1166,6 +1166,10 @@ func mixerFXDescriptor(kind, field string) (paramdefs.Descriptor, bool) {
 		return d, true
 	}
 
+	if kind == "gate" {
+		return gateDescriptor(field)
+	}
+
 	for _, descriptor := range paramdefs.Registry {
 		if descriptor.Scope == "global" && strings.HasPrefix(descriptor.ID, "fx."+kind+".") && strings.TrimPrefix(descriptor.Path, kind+".") == field {
 			return descriptor, true
@@ -1237,7 +1241,7 @@ func requestedFX(raw json.RawMessage) (mixerFXValue, error) {
 
 // mixerEffectKinds are the effect kinds AddEffect and the fx.<name> mixer
 // path declare: every kind the language has.
-var mixerEffectKinds = valueList("effect-kind", "drive", "delay", "reverb", "comp", "eq", "deesser", "ampcab", "chorus", "tape", "transient", "width", "multiband", "phaser", "limiter", "convolution")
+var mixerEffectKinds = valueList("effect-kind", "drive", "delay", "reverb", "comp", "eq", "deesser", "ampcab", "chorus", "tape", "transient", "width", "multiband", "phaser", "limiter", "convolution", "gate")
 
 func knownMixerEffectKind(kind string) bool {
 	return containsMixerString(mixerEffectKinds, kind)
@@ -1467,14 +1471,15 @@ func spacedMixerValue(value string) string {
 // Example: {"kind":"addeffect","name":"swish","effectkind":"phaser","inserton":"keys","settings":{"rate":"0.4Hz","stages":6,"mix":0.5}}
 // Example: {"kind":"addeffect","name":"ceiling","effectkind":"limiter","inserton":"master","settings":{"ceiling":"-2dBTP"}}
 // Example: {"kind":"addeffect","name":"space","effectkind":"convolution","inserton":"master","settings":{"asset":"vocal","mix":0.2}}
+// Example: {"kind":"addeffect","name":"tight","effectkind":"gate","inserton":"bass","settings":{"threshold":"-35dB","hold":"80ms"}}
 type AddEffect struct {
-	Name           string                     `json:"name" cicada:"required"`                                                                         // the new effect's name: lowercase letters, digits, _ and -, at most 64 bytes
-	EffectKind     string                     `json:"effectkind" values:"effect-kind" cicada:"required,selects"`                                      // the effect's kind
-	InsertOn       string                     `json:"inserton,omitempty" when:"effectkind=comp|transient|width|multiband|phaser|limiter|convolution"` // a track's name, group bus, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain
-	Before         string                     `json:"before,omitempty"`                                                                               // an insert of that chain to put the new effect in front of; default the end of the chain; without inserton, the chain that holds it
-	After          string                     `json:"after,omitempty"`                                                                                // an insert of that chain to put the new effect behind
-	Settings       map[string]json.RawMessage `json:"settings,omitempty" when:"effectkind=convolution"`                                               // initial settings, field to value, such as {"ceiling":"-2dBTP"}; a convolution needs its asset
-	ConfirmUpgrade bool                       `json:"confirmupgrade,omitempty"`                                                                       // edition-1 scores need confirmation for mixer writes, which upgrade them to edition 2
+	Name           string                     `json:"name" cicada:"required"`                                                                              // the new effect's name: lowercase letters, digits, _ and -, at most 64 bytes
+	EffectKind     string                     `json:"effectkind" values:"effect-kind" cicada:"required,selects"`                                           // the effect's kind
+	InsertOn       string                     `json:"inserton,omitempty" when:"effectkind=comp|transient|width|multiband|phaser|limiter|convolution|gate"` // a track's name, group bus, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain
+	Before         string                     `json:"before,omitempty"`                                                                                    // an insert of that chain to put the new effect in front of; default the end of the chain; without inserton, the chain that holds it
+	After          string                     `json:"after,omitempty"`                                                                                     // an insert of that chain to put the new effect behind
+	Settings       map[string]json.RawMessage `json:"settings,omitempty" when:"effectkind=convolution"`                                                    // initial settings, field to value, such as {"ceiling":"-2dBTP"}; a convolution needs its asset
+	ConfirmUpgrade bool                       `json:"confirmupgrade,omitempty"`                                                                            // edition-1 scores need confirmation for mixer writes, which upgrade them to edition 2
 }
 
 func (AddEffect) Kind() string { return "addeffect" }

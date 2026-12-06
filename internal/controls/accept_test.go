@@ -143,10 +143,13 @@ func placement(c controls.Control, owner controls.Owner, literal string) string 
 			if owner.Name == "eq" {
 				return head + "fx e eq { dyn_thresh = -24dB dyn_range = -6dB " + setting + " }\nbus sub { out = master insert = e }\ntrack t drums {}\n" + drums
 			}
+			if owner.Name == "gate" {
+				return head + decl + "bus sub { out = master insert = e }\ntrack t drums {}\n" + drums
+			}
 			return head + decl + "bus music { insert = e }\ntrack t drums {}\n" + drums
 		}
 		switch owner.Name {
-		case "comp", "eq", "deesser", "ampcab", "chorus", "drive", "multiband", "phaser":
+		case "comp", "eq", "deesser", "ampcab", "chorus", "drive", "multiband", "phaser", "gate":
 			return head + decl + "track t drums { insert = e }\n" + drums
 		case "transient", "width", "limiter":
 			return head + decl + "master { insert = e }\ntrack t drums {}\n" + drums

@@ -276,7 +276,7 @@ track keys poly_keys {
   out = synth_bus
   octave = 3
   voices = 6
-  level = -2dB
+  level = 1dB
   insert = keys_hp
   send room = -11dB
   send echo = -14dB

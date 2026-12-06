@@ -486,7 +486,7 @@ func (b *builder) effects() {
 		"drive": "a track or master insert", "eq": "a track or master insert", "comp": "a track, bus music or master insert",
 		"deesser": "a track or master insert", "ampcab": "a track insert", "chorus": "a track insert",
 		"transient": "a track or master insert", "width": "a track or master insert", "limiter": "a master insert", "convolution": "a master insert",
-		"multiband": "a track, bus or master insert", "phaser": "a track or bus insert",
+		"multiband": "a track, bus or master insert", "phaser": "a track or bus insert", "gate": "a track or bus insert",
 		"delay": "the delay send return", "reverb": "the reverb send return", "tape": "the delay send return (a tape echo replaces the delay)",
 	}
 	meanings := map[string]string{
@@ -496,12 +496,13 @@ func (b *builder) effects() {
 		"convolution": "convolution reverb from an impulse-response asset", "delay": "stereo delay", "reverb": "algorithmic reverb",
 		"tape":      "tape echo with wow, flutter and saturation",
 		"multiband": "three-band compressor with an upward boost below each band's threshold", "phaser": "stereo phaser",
+		"gate": "gate and downward expander, optionally keyed by another track",
 	}
 	readBy := map[string]string{
 		"drive": "kernel/fx/drive.go", "eq": "kernel/fx/pro/eq.go", "comp": "kernel/fx/comp.go", "deesser": "kernel/fx/deesser.go",
 		"ampcab": "kernel/fx/ampcab", "chorus": "kernel/fx/chorus", "transient": "kernel/fx/pro/transient.go", "width": "kernel/fx/pro/width.go",
 		"limiter": "kernel/fx/pro/limiter.go", "convolution": "kernel/fx/convolution", "delay": "kernel/fx/delay.go", "reverb": "kernel/fx/reverb.go", "tape": "kernel/fx/tape",
-		"multiband": "kernel/fx/pro/multiband.go", "phaser": "kernel/fx/pro/phaser.go",
+		"multiband": "kernel/fx/pro/multiband.go", "phaser": "kernel/fx/pro/phaser.go", "gate": "kernel/fx/pro/gate.go",
 	}
 	validatedBy := map[string]string{
 		"drive": "project.DriveParamsFromValues (project/drive.go)", "eq": "project compileTrackEffect and masterEffectParams", "comp": "project.CompSpecFromValues (project/comp.go)",
@@ -510,9 +511,9 @@ func (b *builder) effects() {
 		"width": "project masterEffectParams and compileTrackEffect", "limiter": "project masterEffectParams (project/master.go)",
 		"convolution": "project convolutionSpec (project/master.go)", "delay": "project.DelayParamsFromValues (project/delay.go)",
 		"reverb": "project.ReverbParamsFromValues (project/reverb.go)", "tape": "project.TapeParamsFromValues (project/tape.go)",
-		"multiband": "project.MultibandParamsFromValues (project/master.go)", "phaser": "project.PhaserParamsFromValues (project/master.go)",
+		"multiband": "project.MultibandParamsFromValues (project/master.go)", "phaser": "project.PhaserParamsFromValues (project/master.go)", "gate": "project.GateParamsFromValues (project/gate.go)",
 	}
-	kinds := []string{"drive", "delay", "reverb", "comp", "eq", "deesser", "chorus", "tape", "ampcab", "transient", "width", "limiter", "convolution", "multiband", "phaser"}
+	kinds := []string{"drive", "delay", "reverb", "comp", "eq", "deesser", "chorus", "tape", "ampcab", "transient", "width", "limiter", "convolution", "multiband", "phaser", "gate"}
 	liveNote := "scenes, automation and modulation reach these controls only on a send return, a track's only insert when it is a drive, or the bus music compressor; other inserted effects are fixed until the score is recompiled"
 	for _, kind := range kinds {
 		owner := Owner{Name: kind, Kind: KindEffect, Meaning: meanings[kind] + ", used as " + routes[kind], ValidatedBy: validatedBy[kind], ReadBy: readBy[kind]}
@@ -596,6 +597,8 @@ func (b *builder) effects() {
 			c := fromDescriptor(kind, "bypass", bypass)
 			c.SetIn, c.Meaning = []string{InEffect}, "on passes the signal through unprocessed"
 			b.add(c)
+		case "gate":
+			b.gateControls(kind)
 		case "convolution":
 			mix := paramdefs.Descriptor{ID: "fx.convolution.mix", Source: "mix", Scope: "global", Min: 0, Max: 1, Default: .15, Curve: "linear"}
 			c := fromDescriptor(kind, "mix", mix)
@@ -685,4 +688,41 @@ func divisionWord(words []string, division fx.DelayDivision) any {
 		}
 	}
 	return nil
+}
+
+// gateControls adds the settings of a gate. They have no registry or host-only
+// row, so they are described here, like ampcab's, and checked against
+// project.GateParamsFromValues by this package's tests.
+func (b *builder) gateControls(kind string) {
+	g := pro.DefaultGateParams()
+	for _, row := range []struct {
+		name, unit, meaning, note string
+		min, max, def             float64
+		curve                     string
+	}{
+		{"threshold", "dB", "level at which the gate opens", "", -80, 0, g.ThresholdDB, "linear"},
+		{"range", "dB", "greatest cut when the gate is closed", "", 0, 90, g.RangeDB, "linear"},
+		{"ratio", "", "how steeply the gain falls below the threshold: 100 is a gate, 2 a gentle expander", "", 1, 100, g.Ratio, "linear"},
+		{"hysteresis", "dB", "how far the level must fall below the threshold before an open gate closes", "", 0, 12, g.HysteresisDB, "linear"},
+		{"attack", "ms", "time constant of the gain rise when the gate opens; after a lookahead L the cut left on the first sample of a burst is range x e^(-L / attack), so 0.4 dB at a 60 dB range when L is five times the attack", "", .05, 250, g.AttackMS, "log"},
+		{"hold", "ms", "time the gate stays open after the level falls below the threshold less the hysteresis", "", 0, 2000, g.HoldMS, "linear"},
+		{"release", "ms", "time constant of the gain fall when the gate closes", "", 5, 4000, g.ReleaseMS, "log"},
+		{"lookahead", "ms", "delay of the audio behind the level detector, so the gate opens before the sound arrives", "the track and the chain report the delay, so the mix stays aligned; a keyed gate reads the key track before its fader and delay", 0, 10, g.LookaheadMS, "linear"},
+		{"key_highpass", "Hz", "high-pass filter on the signal the detector hears, or off", "off by default; 20 to 2000 Hz when set", 20, 2000, 0, "log"},
+		{"key_lowpass", "Hz", "low-pass filter on the signal the detector hears, or off", "off by default; 200 to 20000 Hz when set", 200, 20000, 0, "log"},
+	} {
+		d := paramdefs.Descriptor{ID: "fx.gate." + row.name, Path: "gate." + row.name, Source: row.name, Scope: "global", Unit: row.unit, Min: row.min, Max: row.max, Default: row.def, Curve: row.curve}
+		c := fromDescriptor(kind, row.name, d)
+		c.Path, c.SetIn, c.Meaning, c.Note = "", []string{InEffect}, row.meaning, row.note
+		if row.name == "key_highpass" || row.name == "key_lowpass" {
+			c.Default = "off"
+		}
+		b.add(c)
+	}
+	side := paramdefs.Descriptor{ID: "fx.gate.sidechain", Source: "sidechain", Scope: "global", Curve: "enum", Values: []string{"none"}}
+	c := fromDescriptor(kind, "sidechain", side)
+	c.Type, c.Default, c.Values = "name", nil, nil
+	c.SetIn, c.Meaning = []string{InEffect}, "the track whose signal opens the gate, instead of the gate's own input"
+	c.Note = "name of a track; music and sfx are refused, and a track cannot key its own gate"
+	b.add(c)
 }

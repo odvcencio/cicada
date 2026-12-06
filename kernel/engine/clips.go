@@ -26,6 +26,7 @@ type ClipConfig struct {
 	Asset                                             uint16
 	StartFrame, EndFrame, FadeInFrames, FadeOutFrames int64
 	GainDB                                            float64
+	clipConfigExtra
 }
 
 // clipSlotMask indexes playback slots in ascending order for one track. Starts
@@ -53,7 +54,7 @@ func (e *Engine) prepareClips(cfg *Config) error {
 	e.clipSpecs = append([]ClipConfig(nil), cfg.Clips...)
 	e.copyClipAssets(cfg)
 	for i, c := range cfg.Clips {
-		if int(c.Asset) >= len(cfg.Assets) || c.StartFrame < 0 || c.EndFrame <= c.StartFrame || c.EndFrame > 1<<30 || c.FadeInFrames < 0 || c.FadeOutFrames < 0 || c.FadeInFrames > c.EndFrame-c.StartFrame || c.FadeOutFrames > c.EndFrame-c.StartFrame || math.IsNaN(c.GainDB) || math.IsInf(c.GainDB, 0) || c.GainDB < -60 || c.GainDB > 24 {
+		if int(c.Asset) >= len(cfg.Assets) || c.StartFrame < 0 || c.EndFrame <= c.StartFrame || c.EndFrame > 1<<30 || c.FadeInFrames < 0 || c.FadeOutFrames < 0 || c.FadeInFrames > c.EndFrame-c.StartFrame || c.FadeOutFrames > c.EndFrame-c.StartFrame || math.IsNaN(c.GainDB) || math.IsInf(c.GainDB, 0) || c.GainDB < -60 || c.GainDB > 24 || !clipShapesValid(&c) {
 			return engineError("clip region is invalid")
 		}
 		a := cfg.Assets[c.Asset]
@@ -144,6 +145,9 @@ func (e *Engine) nextClipStereo(track int) (float32, float32) {
 			}
 			if c.FadeOutFrames > 0 {
 				gain = min(gain, (float64(c.EndFrame-c.StartFrame)-v.sourceFrame)/float64(c.FadeOutFrames))
+			}
+			if clipShapesEnabled {
+				gain = shapedClipGain(&c, v.sourceFrame, gain)
 			}
 			gain = max(0, gain)
 			l, r := v.voice.NextStereo()

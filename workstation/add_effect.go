@@ -77,7 +77,7 @@ func (s *studioApp) addEffect(ctx *action.Context) error {
 // the kinds the add-effect action accepts.
 var effectKindLabels = map[string]string{
 	"drive": "Drive", "eq": "EQ", "comp": "Compressor", "deesser": "De-esser", "ampcab": "Amp and cabinet", "chorus": "Chorus",
-	"transient": "Transient shaper", "width": "Stereo width", "multiband": "Multiband OTT", "phaser": "Phaser", "limiter": "Limiter", "convolution": "Convolution reverb",
+	"transient": "Transient shaper", "width": "Stereo width", "multiband": "Multiband OTT", "phaser": "Phaser", "gate": "Gate", "limiter": "Limiter", "convolution": "Convolution reverb",
 	"delay": "Delay", "tape": "Tape delay", "reverb": "Reverb",
 }
 
@@ -139,13 +139,13 @@ func effectFields(kinds []string) []gosx.Node {
 func insertKinds(c mixerChannel) []string {
 	switch c.Kind {
 	case "track":
-		return []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "multiband", "phaser", "delay", "tape", "reverb"}
+		return []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "multiband", "phaser", "gate", "delay", "tape", "reverb"}
 	case "bus":
 		if c.ID == "music" {
 			return []string{"comp"}
 		}
 		if c.ID != "" && c.ID != "sfx" {
-			return []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "multiband", "phaser", "delay", "tape", "reverb"}
+			return []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "multiband", "phaser", "gate", "delay", "tape", "reverb"}
 		}
 	case "master":
 		return []string{"drive", "eq", "comp", "deesser", "transient", "width", "multiband", "limiter", "convolution"}

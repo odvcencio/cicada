@@ -160,6 +160,9 @@ func (e *Engine) nextRawTrackWithTap(track int, tap func(int) (float32, float32)
 			return 0, 0, FaultDriveInsert
 		}
 	}
+	if groupBusesEnabled {
+		e.setKeyTap(track, left, right)
+	}
 	if v.align != nil {
 		left, right = v.align.Process(left, right)
 	}

@@ -57,8 +57,10 @@ func validMasterGainDB(db float64) bool {
 }
 
 // sameNonGainOptions compares every Options field except MasterGainDB,
-// MasterCache, NoteTap, StemTracks and StemBuses. NoteTap is checked by
-// SameAudio; StemTracks and StemBuses only choose the files Stems writes.
+// MasterCache, NoteTap, StemTracks, StemBuses, StemMasterAsRender and
+// StemExport. NoteTap is checked by
+// SameAudio; StemTracks and StemBuses only choose the files Stems writes; StemMasterAsRender
+// and StemExport only matter to Stems.
 // TestSameAudioComparesEveryOption fails when a field is added to Options
 // without a decision here. Jobs never changes the WAV bytes, but it sets
 // Report.Jobs and Report.Lanes, so it is compared. TrackStemsOnly also leaves

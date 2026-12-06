@@ -93,10 +93,11 @@ func TranscodeWAVToFLAC(wavPath, flacPath string, tags Tags) (err error) {
 
 	// Write beside the destination and rename on success, so a failure leaves
 	// an existing destination as it was.
-	out, err := createBeside(flacPath)
+	out, release, err := createBeside(flacPath)
 	if err != nil {
 		return err
 	}
+	defer release()
 	tmp := out.Name()
 	closed := false
 	defer func() {

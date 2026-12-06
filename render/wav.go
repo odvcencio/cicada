@@ -53,6 +53,14 @@ type Options struct {
 	MasterGainDB float64
 	MasterBiasL  float32 // export DC correction after the master chain and all gain, before the limiter
 	MasterBiasR  float32 // export DC correction after the master chain and all gain, before the limiter
+	// StemMasterAsRender is read by Stems only. When true, master.wav draws
+	// the dither seed that a render of the score draws, so with the same gain
+	// and DC correction and the same Bits it holds the samples render writes.
+	// It is set when stems run with a delivery target.
+	StemMasterAsRender bool
+	// StemExport is read by Stems only: the delivery record that Stems writes
+	// into manifest.json with the rest of the set.
+	StemExport *StemExport
 	// MaxResidentPCM caps, in bytes, the decoded PCM of all sampler packs the
 	// render loads. Zero selects instrumentpack.DefaultMaxResidentPCM (1 GiB).
 	MaxResidentPCM int64

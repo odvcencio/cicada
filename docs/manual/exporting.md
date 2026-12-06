@@ -56,7 +56,7 @@ where the gain goes in each kind of chain and the limits the search keeps.
 `--true-peak-max` without `--loudness` holds the render to that ceiling: the
 render adds gain in at most 4 passes and writes no file if the true peak is
 still above it. An export block with `true_peak` and no `loudness` does the
-same. `render -o` must end in `.wav`; any other extension is refused. See
+same. `render -o` must end in `.wav` or `.flac`; any other extension is refused. See
 [true-peak ceiling without a loudness target](../audio/mix-chain.md#true-peak-ceiling-without-a-loudness-target).
 
 Use `--from N` and `--bars M` to select a range. Bar numbers start at 1, so
@@ -83,6 +83,50 @@ read; see [instrument packs](../sampler/packs.md#memory-limits). Packs are found
 from the project folder (the folder of `cicada.mod`), so a score in a subfolder
 renders the same packs as the entry score.
 
+## Delivery presets, FLAC and metadata
+
+`--export <name>` takes a built-in delivery preset when the score declares no
+export of that name; an export block of the same name in the score wins.
+
+| Preset | Integrated loudness | True-peak ceiling | Tolerance | Rate and bits |
+| --- | --- | --- | --- | --- |
+| `streaming` | -14 LUFS | -1 dBTP | 0.5 LU | the render's |
+| `apple` | -16 LUFS | -1 dBTP | 0.5 LU | the render's |
+| `ebu-r128` | -23 LUFS | -1 dBTP | 0.5 LU | the render's |
+| `atsc-a85` | -24 LUFS | -2 dBTP | 2 LU | the render's |
+| `cd` | no target | -1 dBTP | none | 44,100 Hz, 16 bits |
+
+```sh
+cicada render main.cicada --export streaming -o master.flac --meta title="Night Drive" --meta isrc=USRC17607839
+```
+
+An `-o` name that ends in `.flac` renders the WAV through the same pipeline,
+loudness search included, and encodes it losslessly, so the FLAC holds the same
+samples. FLAC takes `--bits 16` or `24`. `--meta key=value` (repeatable) tags
+the file with `title`, `artist`, `album`, `date`, `isrc`, `track`, `comment`,
+`originator`, `originator_reference`, `description` or `time_reference`. A WAV
+gets a Broadcast Wave `bext` chunk, whose loudness fields come from the render's
+measurement, and a `LIST/INFO` chunk; a FLAC gets Vorbis comments. Values are
+checked before the render starts: an unknown key, a malformed ISRC or text that
+is not UTF-8, or an empty value, is refused with `flag_out_of_range`. An export
+block with `bits = 32` and an `-o` name that ends in `.flac` is refused before
+the render starts (code `export_settings`, naming the export), because FLAC
+holds integer samples; pass `--bits 16` or `--bits 24` to override the block.
+
+A `date` of the form `YYYY-MM-DD` also fills the `bext` OriginationDate, and
+`YYYY-MM-DDTHH:MM:SS` also fills OriginationTime. `time_reference` (a sample
+count) fills OriginationTime with the time of day it names at the file's sample
+rate, unless the date gave one, and leaves it empty at 24 hours or more. Any
+other `date` text goes into `LIST/INFO` `ICRD` only. The ISRC goes in
+`LIST/INFO` `ISRC`; the RIFF 1991 specification names that field "Source", so
+some readers show the code under that name.
+
+After a loudness shortfall (`--loudness` that no pass reaches), a `.flac` or
+`--meta` render behaves like a `.wav` render: the best pass is written as the
+delivered file, encoded or tagged, listed in `outputs`, and the command exits 1
+with the shortfall error. A true-peak ceiling that is exceeded writes no file,
+in every format.
+
 ## Measure any file
 
 `cicada measure <file>...` reports the loudness and peaks of any WAV or FLAC,
@@ -94,7 +138,8 @@ count of clipped samples. A value that cannot be measured is null, such as every
 level of a silent file, and the range and short-term loudness of a file under
 3 s. `--lufs <target>` (with `--lufs-tolerance`, default 0.5 LU) and
 `--true-peak-max <dBTP>` add checks; the exit status is 0 when every file is
-measured and passes, and 1 otherwise. `--json` prints one `cicada.measure.v1`
+measured and passes, and 1 otherwise. `--preset <name>` checks a file against
+one of the delivery presets above. `--json` prints one `cicada.measure.v1`
 document.
 
 ## Stems
@@ -136,6 +181,21 @@ analysis of a few tracks costs a fraction of the disk. A name the score does
 not have fails with the score's track names (`unknown_track` with
 `valid_tracks` under `--json`). `verify-stems` needs a full float32 set and
 refuses a chosen or PCM one.
+
+`--export <name>`, `--loudness <LUFS>` and `--true-peak-max <dBTP>` run the
+same search `render` runs and apply its gain to `master.wav` only, so
+`master.wav` holds the same samples as the file `render` writes with those
+flags and the same `--bits`, to the byte of the `data` chunk: the search runs at
+the stems' own bit depth, a float stem (`--bits 32`, the default) compares with
+`render --bits 32`, and the master stem draws the render's dither whenever a
+target is given. The track, return and bus stems stay at mix level. A target the search
+cannot reach writes no stems, and a stem folder that already exists is refused
+before the search runs. `--loudness-tolerance`, `--max-limiter-reduction` and
+`--max-input-gain` tune that search. With no target, `--loudness-tolerance`
+has no effect and stems warns; the other two are refused. The manifest, written once with the set, records `rate`, `bars`,
+`tail_seconds`, `returns` (each return file and the effect behind it) and, for a
+delivered set, `export`. `verify-stems` refuses a delivered set, because its
+master no longer sums from the other stems.
 
 For a new mix, import the numbered tracks and both effect returns at the same
 start position. `music.wav` and `sfx.wav` are grouped alternatives, and
