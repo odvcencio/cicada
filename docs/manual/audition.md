@@ -224,8 +224,13 @@ whole range.
 
 1. For each group bus, audition computes its gain over the analyzed range: the
    energy of the bus's stem divided by the energy of the sample-wise sum of
-   its inputs (the stems of the tracks whose `out` is that bus, and the stems
-   of buses that send to it). A bus with no input energy has gain 1.
+   its inputs (the stems of the tracks whose `out` is that bus, the stems of
+   buses whose `out` is that bus, and each post-fader send into it, which is
+   the sender's stem times the send gain). A bus with no input energy has
+   gain 1. A bus that receives a `pre` send has an input that no stem holds, so
+   audition does not measure it: its gain is its written level and pan law,
+   `(left^2 + right^2) / 2` of the bus's gains, and an insert or an automation
+   on that bus is not counted.
 2. A track's path gain is the product of the gains of the buses on its `out`
    path. `bus_gain_db` reports it (omitted when the track has no group bus).
    `rms_dbfs` stays the track's own level; `in_mix_rms_dbfs` is `rms_dbfs`
@@ -240,9 +245,10 @@ whole range.
    `masking_bands`.
 
 The bus gain is one number for the whole range. It follows level, mute and
-averaged compression, not a gain that changes bar by bar. The sends of a track
-to an aux or return bus are not part of its in-mix level: only the group
-buses on its `out` path count. With `--tracks`, audition still reads every
+averaged compression, not a gain that changes bar by bar. The aux path of a
+track's own sends is not part of its in-mix level: only the group buses on its
+`out` path count, and a send into one of them adds to that bus's input, not to
+its gain. With `--tracks`, audition still reads every
 track that feeds a bus to compute the bus gain. `bands_dbfs` and the other
 detail fields stay the track's own stem, before the buses. A track on a muted group bus is at the -120 dB floor and has no masking verdict (`masked` false). A bus that echoes notes played before the range (delay, tape, reverb) can have more energy than its inputs over a range that starts late; its gain is then too high.
 

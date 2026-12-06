@@ -3,6 +3,7 @@ package render
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"m31labs.dev/cicada/notation"
@@ -178,5 +179,38 @@ song { main }
 	}
 	if verified.ResidualPeakDB > -80 {
 		t.Fatalf("unexpected residual %g dB", verified.ResidualPeakDB)
+	}
+}
+
+// A bus with no inserts that other sources send to has input that is not the
+// tracks routed to it, so verify-stems cannot check it by the tracks' sum.
+func TestVerifyStemsAcceptsASendIntoABusWithoutInserts(t *testing.T) {
+	src := `cicada 2
+tempo 120
+bus par { level = -6dB }
+bus sub { send par = -3dB }
+track bass acid { send par = -12dB }
+track beat drums { send par = -9dB out = sub }
+pattern riff { 1 . . . | 5 . . . }
+pattern beat-a drums { bd: X...x... sd: ....X... }
+scene main { bass = riff beat = beat-a }
+song { main }
+`
+	score, ds := notation.Parse([]byte(src))
+	for _, d := range ds {
+		if d.Severity == "error" {
+			t.Fatalf("parse error: %+v", d)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "stems")
+	if _, err := Stems(score, Options{SampleRate: 48_000, Bits: 32}, dir); err != nil {
+		t.Fatalf("Stems failed: %v", err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil || !strings.Contains(string(manifest), `"has_sends": true`) && !strings.Contains(string(manifest), `"has_sends":true`) {
+		t.Fatalf("manifest lacks has_sends (%v):\n%s", err, manifest)
+	}
+	if _, err := VerifyStems(score, dir, VerifyStemsOptions{ResidualMaxDB: -80}); err != nil {
+		t.Fatalf("VerifyStems failed: %v", err)
 	}
 }

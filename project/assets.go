@@ -32,6 +32,10 @@ type Clip struct {
 	GainDB        float64 `json:"gain_db" cicada:"Clip gain" unit:"dB" range:"-60..24"`
 	FadeInFrames  int64   `json:"fade_in_frames" cicada:"Fade-in length" unit:"frames"`
 	FadeOutFrames int64   `json:"fade_out_frames" cicada:"Fade-out length" unit:"frames"`
+	// Shapes are linear when empty. Reverse plays the region backwards.
+	FadeInShape  string `json:"fade_in_shape,omitempty" cicada:"Fade-in shape: power or smooth; linear when absent" introduced:"cicada.project/2"`
+	FadeOutShape string `json:"fade_out_shape,omitempty" cicada:"Fade-out shape: power or smooth; linear when absent" introduced:"cicada.project/2"`
+	Reverse      bool   `json:"reverse,omitempty" cicada:"Play the region backwards" introduced:"cicada.project/2"`
 }
 type Sampler struct {
 	Pack     string `json:"pack,omitempty" cicada:"Project-relative instrument pack manifest" introduced:"cicada.project/2"`
@@ -171,7 +175,7 @@ func lowerAudio(p *Project, s *notation.Score) {
 		p.Assets = append(p.Assets, Asset{root: a.Root, Name: a.Name, Path: a.Path, SHA256: a.SHA256, Format: a.Format, Frames: a.Frames, RateHz: a.RateHz, Channels: a.Channels, Source: a.Source})
 	}
 	for _, c := range s.Clips {
-		p.Clips = append(p.Clips, Clip{c.Name, c.Asset, c.StartFrame, c.EndFrame, c.GainDB, c.FadeInFrames, c.FadeOutFrames})
+		p.Clips = append(p.Clips, Clip{Name: c.Name, Asset: c.Asset, StartFrame: c.StartFrame, EndFrame: c.EndFrame, GainDB: c.GainDB, FadeInFrames: c.FadeInFrames, FadeOutFrames: c.FadeOutFrames, FadeInShape: c.FadeInShape, FadeOutShape: c.FadeOutShape, Reverse: c.Reverse})
 	}
 	for _, v := range s.Samplers {
 		p.Samplers = append(p.Samplers, Sampler{Name: v.Name, Asset: v.Asset, RootMIDI: v.RootMIDI, Mode: v.Mode, Voices: v.Voices, Pack: v.Pack, SHA256: v.SHA256, AttackMS: v.AttackMS, DecayMS: v.DecayMS, Sustain: v.Sustain, ReleaseMS: v.ReleaseMS})
@@ -192,7 +196,7 @@ func validateAudioProject(p *Project) error {
 		if !validID(c.Name) {
 			return fmt.Errorf("invalid clip name %q", c.Name)
 		}
-		s.Clips = append(s.Clips, notation.Clip{Name: c.Name, Asset: c.Asset, StartFrame: c.StartFrame, EndFrame: c.EndFrame, GainDB: c.GainDB, FadeInFrames: c.FadeInFrames, FadeOutFrames: c.FadeOutFrames})
+		s.Clips = append(s.Clips, notation.Clip{Name: c.Name, Asset: c.Asset, StartFrame: c.StartFrame, EndFrame: c.EndFrame, GainDB: c.GainDB, FadeInFrames: c.FadeInFrames, FadeOutFrames: c.FadeOutFrames, FadeInShape: c.FadeInShape, FadeOutShape: c.FadeOutShape, Reverse: c.Reverse})
 	}
 	for _, v := range p.Samplers {
 		if !validID(v.Name) {
@@ -237,7 +241,17 @@ func audioSource(p *Project) []string {
 		sections = append(sections, fmt.Sprintf("asset %s %s {\n  sha256 = %s\n  format = %s\n  frames = %d\n  rate = %dHz\n  channels = %d%s\n}", a.Name, strconv.Quote(a.Path), strconv.Quote(a.SHA256), a.Format, a.Frames, a.RateHz, a.Channels, source))
 	}
 	for _, c := range p.Clips {
-		sections = append(sections, fmt.Sprintf("clip %s %s {\n  start = %dframes\n  end = %dframes\n  gain = %sdB\n  fade_in = %dframes\n  fade_out = %dframes\n}", c.Name, c.Asset, c.StartFrame, c.EndFrame, decimal(c.GainDB), c.FadeInFrames, c.FadeOutFrames))
+		extra := ""
+		if c.FadeInShape != "" {
+			extra += "\n  fade_in_shape = " + c.FadeInShape
+		}
+		if c.FadeOutShape != "" {
+			extra += "\n  fade_out_shape = " + c.FadeOutShape
+		}
+		if c.Reverse {
+			extra += "\n  reverse = on"
+		}
+		sections = append(sections, fmt.Sprintf("clip %s %s {\n  start = %dframes\n  end = %dframes\n  gain = %sdB\n  fade_in = %dframes\n  fade_out = %dframes%s\n}", c.Name, c.Asset, c.StartFrame, c.EndFrame, decimal(c.GainDB), c.FadeInFrames, c.FadeOutFrames, extra))
 	}
 	// Flat spellings remain identifier tokens in sampler parameter values.
 	samplerPitchNames := pitchNames

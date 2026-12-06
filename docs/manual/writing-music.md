@@ -438,6 +438,22 @@ channels and frame count. Asset paths resolve from the directory containing the
 nearest `cicada.mod`, including scores in subdirectories. Exact `frames` literals
 support sample editing; seconds and milliseconds must land on exact source frames.
 
+A clip also takes `fade_in_shape` and `fade_out_shape` (`linear`, the default,
+`power` for an equal-power fade, or `smooth`) and `reverse = on` (default `off`),
+which plays the region backwards: the fade-in, offsets and gain apply to the
+reversed audio. In an arrangement, a placement on an audio track takes
+`gain` (-60 to +24dB, added to the clip's gain; the sum must stay in that range)
+and `offset` (frames, `s` or `ms`, exactly 0 to one frame less than the region),
+which starts the placement that far into the clip. An offset inside the clip's
+fade-in is refused (`CICADA-CLIP-RANGE`); one at or past its end starts with no
+fade-in. `place a vox vocal-a { at = 480ticks length = 960ticks gain = -6dB offset = 2400frames }`
+plays `vocal-a` 6dB quieter, starting 2400 frames in. A pattern placement refuses
+both fields. Placement gain, offset and `reverse` play the same in the browser and
+natively; a `power` or `smooth` fade renders only natively, and
+`cicada check --profile browser` refuses it. A reversed region is held in memory
+(it counts against the 64 MiB resident audio budget), so `reverse` refuses a region
+too long to fit.
+
 The host prepares these assets before playback. Native playback and offline rendering support audio tracks and declared samplers; project images carry prepared PCM within the 2 MiB image limit. Streamed PCM uses a separate host reader.
 
 

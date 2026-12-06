@@ -93,6 +93,7 @@ var pathsEngineOnly = map[string]string{
 	"arrangement-audition.cicada":         "performance pattern picked",
 	"arrangement-tempo.cicada":            "an arrangement",
 	"arrangement/named.cicada":            "an arrangement",
+	"aux-bus.cicada":                      "group buses",
 	"detail/instrument-modulation.cicada": "modulators",
 	"detail/modulators.cicada":            "modulators",
 	"drum-machines/main.cicada":           "an arrangement",

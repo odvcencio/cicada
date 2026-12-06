@@ -739,7 +739,7 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 		if alignFrames := maxInsertLatency - trackLatency; alignFrames > 0 {
 			v.align, err = mix.NewDelay(alignFrames)
 			if err != nil {
-				return 0, err
+				return 0, alignError(err, i, alignFrames)
 			}
 		}
 		vibrato := spec.Vibrato

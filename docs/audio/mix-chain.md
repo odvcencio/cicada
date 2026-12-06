@@ -180,7 +180,18 @@ limiter (ceiling -0.3 dBFS) still follows the chain in both modes.
 | `transient` | `attack = 0dB`, `sustain = 0dB` (−18 to +18 dB); `fast = 1ms` (0.1–10 ms), `slow = 30ms` (10–100 ms, greater than fast), `release = 120ms` (20–1000 ms). |
 | `width` | `amount = 1` (0–2); `bass_mono = 0Hz` (bypass, or 20–500 Hz). |
 | `limiter` | `ceiling = -1dBTP` (−12 to 0 dBTP); `lookahead = 3ms` (1–10 ms); `release = 100ms` (20–1000 ms). |
-| `convolution` | Required `asset` name; `mix = 0.15` (0–1); `partition = 128frames` (power of two, 64–2048). See [score impulses](convolution.md#score-impulses). |
+| `convolution` | An `asset` name, or a built-in `preset` (`hall`, `plate`, `room`, `chamber`, `spring`); `mix = 0.15` (0–1); `partition = 128frames` (power of two, 64–2048). See [score impulses](convolution.md#score-impulses). |
+
+A convolution can also sit on a track or a group bus: declare
+`fx hall convolution { preset = hall mix = 0.3 }`, then `insert = hall` on the
+track or bus. A track or bus insert takes a preset; an impulse response from an
+asset works on the master only. Its `partition` is also its latency, and the
+engine delays every other track to match. That delay is at most 4096 frames, so
+`check` refuses a score in which one track's inserts, with those of the buses it
+feeds, run more than 4096 frames longer than another track's, at 44,100, 48,000
+or 96,000 Hz; the message names the rate, the tracks, the inserts and the
+frames. A project holds at most 4 convolution inserts on tracks and buses, and
+`check --profile browser` refuses them.
 
 The chain accepts at most 16 distinct effect names, in any order. Processing and
 reset allocate no memory. Offline export removes the summed processor latency
@@ -347,6 +358,40 @@ song { main*2 }
 The first reverb a score declares is return slot B, as it always was; each later one takes the next of slots C to H. The mix adds the returns in slot order (the delay or tape echo, then slot B, then C to H), so a score with one echo and one reverb renders the same bytes as before. A score with more than one reverb renders through the scheduled engine (`render`, `play` and Studio's native playback).
 
 What a later reverb does not have yet: scenes, `automate`, routes and macros reach only the first reverb's controls and its send, so a path such as `room.decay`, or a send path such as `keys.send.room`, is refused with `CICADA-UNSUPPORTED` (`keys.send.reverb` is the send to the first reverb, not to `room`); Studio meters only the first reverb, and its knob for a send to a later reverb shows the written level but cannot preview a change while it plays; `cicada stems` refuses the score, because the stems folder has a `return-b.wav` and no file for the others; and a portable (browser or WAM2) image refuses it with "portable images hold one reverb return until image version 19", rather than drop the later reverbs' sends. `cicada check --profile browser` names each later reverb, for example `effect room is reverb return 2 of 2`. Edition 1 addresses returns by kind (`send_b`), so a second reverb there reports `CICADA-VERSION`, and an eighth reverb reports `CICADA-LIMIT` at its declaration.
+
+## Sends to buses
+
+A track or a group bus can send to a group bus. A bus that other sources send to is an aux bus: it has its own level, pan and `insert` chain, so it is also the return strip. Use it for a shared room with an EQ after the reverb, for parallel compression, or for a feed that ignores the fader.
+
+```cicada
+cicada 2
+tempo 96
+fx verb reverb { size = 1 decay = 2.2s mix = 1 }
+fx air eq { frequency = 8kHz gain = 3dB }
+bus room { insert = verb -> air level = -6dB }
+bus drums { send room = -15dB }
+track vox acid { send room = -12dB }
+track snare drums { out = drums send room = -9dB pre }
+pattern line acid steps=4 { c3 . . . }
+pattern hits drums { sd: x... }
+scene main { vox = line snare = hits }
+song { main*2 }
+```
+
+The rules:
+
+1. The target is a group bus you declared. A send to `music`, `sfx` or `master` stays refused with `CICADA-UNSUPPORTED`.
+2. The level is a unitless number from 0 to 1, or -60 to 0 dB, as for a send to a return. A send is post-fader unless it says `pre`; a bus's `pre` send is taken before the bus's level and pan.
+3. A source has at most one send to each bus, and a score has at most eight group buses.
+4. A track or a bus may not send to the bus that is its `out` (it would feed the bus twice): `CICADA-ROUTE`.
+5. `out` and `send` edges together must not form a cycle: `CICADA-ROUTE` names the buses. A bus never has to be declared before the buses that send to it; the engine runs each bus after every bus that feeds it, so a send arrives on the same frame.
+6. A send leaves its source before the source's `out` buses add their latency, so the engine holds each send back by the latency of its source's `out` path (a track's bus, and the buses that bus feeds). The send then reaches the aux bus with the dry signal and not before it: a parallel copy of a drum bus that has a convolution insert does not flam against the bus. The aux bus's own chain is not compensated: a gate with lookahead or a convolution on the aux bus adds that much pre-delay to the aux path. A score with no send to a bus has no such delay line, so its bytes do not change.
+
+`mute = on` now works on a group bus. A muted bus is silent and so are its sends. Unlike `level = off`, no automation of the bus level can lift it. A bus that sets both `level = off` and `mute = on` is refused (`CICADA-PARAM`): keep one. `solo` is still refused.
+
+`send.<bus>` paths are saved and recompiled: `setparam` and the Studio mixer write the level (`vox.send.room`), but `automate`, scenes, routes and macros are refused with "send to bus room is fixed until the score is recompiled". `cicada audition` measures a track on a bus by the bus's gain; see [audition](../manual/audition.md) for how it counts sends into the bus. The aux path of a track's own send is not added to that track's in-mix level.
+
+A score with a group bus is refused by `cicada check --profile browser` (`CICADA-UNSUPPORTED`, "bus room is a custom group bus, which portable images do not support"), with or without a send. A score with sends to buses renders through the scheduled engine only, and does not change the bytes of a score that has none. The stems folder holds a `bus-<name>.wav` for each bus. A bus that receives a send is recorded in `manifest.json` with `"has_sends": true`; `cicada verify-stems` does not check that bus's own sum (its input is more than the tracks routed to it), as it does not for a bus with inserts or automation, and still checks the music and sfx sums. `verify-stems` passes on `examples/aux-bus.cicada` and on a plain bus that receives sends. A track's stem is taken before its `out` bus adds latency, so it leads the bus stem and the master by that latency; the sends are held back, the stem is not.
 
 ## Tape echo
 

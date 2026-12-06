@@ -132,6 +132,9 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 		setting := strings.Join(parts[1:], ".")
 		kind := parameterVoiceKind(p, p.Tracks[trackIndex].Kind)
 		if name, ok := strings.CutPrefix(setting, "send."); ok && name != "delay" && name != "reverb" {
+			if isGroupBusID(p, name) {
+				return fail("CICADA-UNSUPPORTED", "send to bus "+name+" is fixed until the score is recompiled")
+			}
 			first := firstReverbName(p)
 			for _, effect := range p.Effects {
 				if effect.ID == name {
@@ -252,6 +255,9 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 			if p.Master == nil {
 				return fail("CICADA-UNSUPPORTED", "master parameter paths are reserved for named mixer pieces")
 			}
+		}
+		if name, ok := strings.CutPrefix(setting, "send."); ok && scope == "bus" && isGroupBusID(p, name) {
+			return fail("CICADA-UNSUPPORTED", "send to bus "+name+" is fixed until the score is recompiled")
 		}
 		for _, candidate := range paramdefs.Registry {
 			if candidate.Scope == scope && candidate.Path == setting {

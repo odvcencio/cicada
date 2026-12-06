@@ -255,7 +255,7 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 		for _, k := range busOrder {
 			gb := manifest.GroupBuses[k]
 			busSample := samples[n+2+extra+k]
-			if !gb.HasInserts && !gb.HasAutomation {
+			if !gb.HasInserts && !gb.HasAutomation && !gb.HasSends {
 				wantL := float64(busSumL[k] * float64(groupBusMix[k].Left))
 				wantR := float64(busSumR[k] * float64(groupBusMix[k].Right))
 				report.MusicResidual = max(report.MusicResidual, math.Abs(float64(wantL-float64(busSample.left))), math.Abs(float64(wantR-float64(busSample.right))))

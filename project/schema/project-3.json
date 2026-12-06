@@ -1826,6 +1826,23 @@
         "fade_out_frames": {
           "type": "integer",
           "minimum": 0
+        },
+        "fade_in_shape": {
+          "type": "string",
+          "enum": [
+            "power",
+            "smooth"
+          ]
+        },
+        "fade_out_shape": {
+          "type": "string",
+          "enum": [
+            "power",
+            "smooth"
+          ]
+        },
+        "reverse": {
+          "type": "boolean"
         }
       }
     },
@@ -2213,6 +2230,15 @@
         },
         "song_phase": {
           "type": "boolean"
+        },
+        "gain_db": {
+          "type": "number",
+          "minimum": -60,
+          "maximum": 24
+        },
+        "offset_frames": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },

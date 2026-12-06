@@ -195,7 +195,9 @@ before the search runs. `--loudness-tolerance`, `--max-limiter-reduction` and
 has no effect and stems warns; the other two are refused. The manifest, written once with the set, records `rate`, `bars`,
 `tail_seconds`, `returns` (each return file and the effect behind it) and, for a
 delivered set, `export`. `verify-stems` refuses a delivered set, because its
-master no longer sums from the other stems.
+master no longer sums from the other stems. A group bus that receives a send has
+`has_sends` in the manifest, and `verify-stems` does not check that bus's own
+sum, since its input is not only the tracks whose `out` it is.
 
 For a new mix, import the numbered tracks and both effect returns at the same
 start position. `music.wav` and `sfx.wav` are grouped alternatives, and

@@ -108,9 +108,21 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 	}
 	for i, c := range p.Clips {
 		clipIndex[c.Name] = uint16(i)
-		if len(assets) > 0 {
-			cfg.Clips = append(cfg.Clips, engine.ClipConfig{Asset: assetIndex[c.Asset], StartFrame: c.StartFrame, EndFrame: c.EndFrame, FadeInFrames: c.FadeInFrames, FadeOutFrames: c.FadeOutFrames, GainDB: c.GainDB})
+	}
+	if len(assets) > 0 {
+		// The clip table is the project's clip plan: declared clips, then
+		// one entry for each placement gain or offset (clip_plan.go).
+		plan, err := ClipPlan(p)
+		if err != nil {
+			return cfg, err
 		}
+		for _, c := range plan {
+			clip := engine.ClipConfig{Asset: assetIndex[c.Asset], StartFrame: c.StartFrame, EndFrame: c.EndFrame, FadeInFrames: c.FadeInFrames, FadeOutFrames: c.FadeOutFrames, GainDB: c.GainDB}
+			engine.SetClipFadeShapes(&clip, c.FadeInShape, c.FadeOutShape)
+			cfg.Clips = append(cfg.Clips, clip)
+		}
+	} else if field := UsesClipSettings(p); field != "" && len(prepared) > 0 {
+		return cfg, fmt.Errorf("CICADA-UNSUPPORTED: %s needs the clip table, which this host does not build", field)
 	}
 	patterns := make(map[string]Pattern, len(p.Patterns))
 	for _, pattern := range p.Patterns {
@@ -223,7 +235,8 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 				Name:        bus.ID,
 				GainDB:      bus.Mixer.GainDB,
 				GainSet:     true,
-				Off:         bus.Mixer.Mute,
+				Off:         busLevelOff(bus),
+				Mute:        bus.Mixer.Mute && !busLevelOff(bus),
 				Pan:         bus.Mixer.Pan,
 				OutMaster:   GroupBusRootOut(p.Buses, bus.ID) == "master",
 				OutGroupBus: outGroupBus,
@@ -233,6 +246,14 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 				SendBPre:    bus.Mixer.SendPre,
 			}
 			for _, send := range bus.Mixer.Sends {
+				if target := groupBusIndex[send.To]; target > 0 && send.Level.Number != nil {
+					for len(routing.BusBusSends) <= len(cfg.GroupBuses) {
+						routing.BusBusSends = append(routing.BusBusSends, nil)
+					}
+					routing.BusBusSends[len(cfg.GroupBuses)] = append(routing.BusBusSends[len(cfg.GroupBuses)],
+						engine.BusSendConfig{Bus: target, Gain: sendGainLinear(send), Pre: send.Tap == "pre"})
+					continue
+				}
 				effect, ok := effectsByID[send.To]
 				if !ok || send.Level.Number == nil {
 					continue
@@ -299,6 +320,14 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 		config.Mute, config.Solo = track.Mixer.Mute, track.Mixer.Solo
 		config.SendA, config.SendB, config.SendPre = track.Mixer.SendA, track.Mixer.SendB, track.Mixer.SendPre
 		for _, send := range track.Mixer.Sends {
+			if target := groupBusIndex[send.To]; target > 0 && send.Level.Number != nil {
+				for len(routing.TrackBusSends) <= ti {
+					routing.TrackBusSends = append(routing.TrackBusSends, nil)
+				}
+				routing.TrackBusSends[ti] = append(routing.TrackBusSends[ti],
+					engine.BusSendConfig{Bus: target, Gain: sendGainLinear(send), Pre: send.Tap == "pre"})
+				continue
+			}
 			effect, ok := effectsByID[send.To]
 			if !ok || send.Level.Number == nil {
 				continue
@@ -670,7 +699,7 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 			}
 		}
 	}
-	if len(routing.Returns) > 0 {
+	if len(routing.Returns) > 0 || len(routing.TrackBusSends) > 0 || len(routing.BusBusSends) > 0 {
 		cfg.Routing = &routing
 	}
 	if purpose == compilePortable {

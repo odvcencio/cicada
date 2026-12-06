@@ -202,6 +202,12 @@ func Encode(cfg engine.Config) ([]byte, error) {
 		}
 		return nil, imageError("portable images do not support custom group buses; play and render the score natively")
 	}
+	for _, clip := range cfg.Clips {
+		if engine.ClipHasFadeShape(&clip) {
+			// The image holds no clip names; check names the clip and its fade.
+			return nil, imageError("portable images play linear clip fades only (a clip has a power or smooth fade); play and render the score natively")
+		}
+	}
 	if len(cfg.LiveParams) != 0 {
 		return nil, imageError("portable images cannot move an authored instrument parameter while it plays")
 	}

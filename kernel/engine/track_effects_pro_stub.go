@@ -16,6 +16,8 @@ func (p TrackEffectConfig) hasDynamicEQ() bool { return false }
 
 func (p TrackEffectConfig) gateLatency(rate int) int { return 0 }
 
+func (p TrackEffectConfig) convolutionLatency() int { return 0 }
+
 func (p TrackEffectConfig) validateExtra(rate int) error { return nil }
 
 func (p TrackEffectConfig) eqBands() [4]pro.Band {
@@ -25,3 +27,6 @@ func (p TrackEffectConfig) eqBands() [4]pro.Band {
 func (e *Engine) validateChainTempo(slowest int64) error { return nil }
 
 func (e *Engine) setChainTempo(bpmMilli int64) error { return nil }
+
+// alignError keeps the core build's error unchanged.
+func alignError(err error, track, frames int) error { return err }
