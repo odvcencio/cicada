@@ -133,7 +133,7 @@ Flags:
   --max-resident-pcm <size>  cap on decoded sampler-pack PCM held in memory, such as 512MiB (default 1GiB)
   --help                     show this help
 
-CICADA_AUDIO selects the backend when --audio is omitted. Tymbal is the default on Windows and Linux; oto is the macOS default. Use --audio oto to select oto explicitly. Sampler packs stay in memory as decoded float32 PCM, and --max-resident-pcm caps their total; a score whose packs decode to more is refused, with the cap and the size measured in the message. A reloaded score reuses the packs already in memory; a reload that points a sampler at another pack holds both until the new score takes over at the next bar. CICADA_MAX_RESIDENT_PCM sets the cap when the option is omitted. Sizes are whole numbers with KiB, MiB, GiB, TiB, KB, MB, GB or TB, such as 512MiB.
+CICADA_AUDIO selects the backend when --audio is omitted. Tymbal is the default on Windows, Linux and macOS; oto is used only when you select it with --audio oto or CICADA_AUDIO=oto. Sampler packs stay in memory as decoded float32 PCM, and --max-resident-pcm caps their total; a score whose packs decode to more is refused, with the cap and the size measured in the message. A reloaded score reuses the packs already in memory; a reload that points a sampler at another pack holds both until the new score takes over at the next bar. CICADA_MAX_RESIDENT_PCM sets the cap when the option is omitted. Sizes are whole numbers with KiB, MiB, GiB, TiB, KB, MB, GB or TB, such as 512MiB.
 
 ### studio
 cicada studio [score.cicada] [--listen 127.0.0.1:port] [--audio tymbal|oto|null] [--lsp-stdio] [--max-resident-pcm <size>]
@@ -147,7 +147,7 @@ Flags:
   --max-resident-pcm <size>  cap on decoded sampler-pack PCM held in memory, such as 2GiB (default 1GiB)
   --help                     show this help
 
-CICADA_AUDIO selects the backend when --audio is omitted. Tymbal is the default on Windows and Linux; oto is the macOS default. Use --audio oto to select oto explicitly. CICADA_MAX_RESIDENT_PCM sets the sampler-pack cap when --max-resident-pcm is omitted.
+CICADA_AUDIO selects the backend when --audio is omitted. Tymbal is the default on Windows, Linux and macOS; oto is used only when you select it with --audio oto or CICADA_AUDIO=oto. CICADA_MAX_RESIDENT_PCM sets the sampler-pack cap when --max-resident-pcm is omitted.
 
 ### lsp
 cicada lsp
@@ -287,8 +287,8 @@ cicada render <score.cicada> -o <out.wav> [flags] [--json]
 render a score to WAV
 
 Flags:
-  -o <file>                     required output WAV path
-  --rate <Hz>                   sample rate (default 48000)
+  -o <file>                     required output WAV path; the name must end in .wav (any other extension is refused)
+  --rate <44100|48000|96000>    sample rate (default 48000)
   --bits <16|24|32>             WAV bit depth (default 24)
   --from <bar>                  one-based start bar (default 1)
   --bars <n>                    bars to render; 0 means through song end
@@ -297,7 +297,7 @@ Flags:
   --normalize=<bool>            peak normalize to -1 dBFS (default false)
   --block <frames>              offline render block size (default 4096)
   --loudness <LUFS>             target integrated loudness
-  --true-peak-max <dBTP>        maximum true peak for loudness rendering (default -1)
+  --true-peak-max <dBTP>        maximum true peak: with --loudness, the ceiling of the search (default -1); alone, a ceiling the render is held to, in at most 4 passes with no file written if it cannot be met
   --loudness-tolerance <LU>     target tolerance (default 0.5)
   --max-limiter-reduction <dB>  maximum master limiter gain reduction, 0.5 to 12 (default 6)
   --max-input-gain <dB>         maximum export input gain ahead of the last master limiter, 0 to 24 (default 12)
@@ -311,7 +311,7 @@ Flags:
   --cpuprofile <file>           write a Go CPU profile of the command to file
   --help                        show this help
 
-Use --from 1 for the first bar. The legacy value --from 0 is accepted with a warning and means bar 1. Loudness targets (--loudness, or an export block with loudness) add a static gain. Both renderers apply gain immediately before the last master limiter, leaving earlier inserts at their playback level. Without a master limiter, the gain goes after the master chain, which keeps crest factor and can miss an ambitious target. With a master limiter, input gain defaults to a +12 dB cap (--max-input-gain) and limiter gain reduction to 6 dB (--max-limiter-reduction); a target that needs more is reported as a shortfall. Sampler packs stay in memory as decoded float32 PCM, and --max-resident-pcm caps their total; a project whose packs decode to more is refused before it renders, with the cap and the size measured in the message. CICADA_MAX_RESIDENT_PCM sets the cap when the option is omitted. Sizes are whole numbers with KiB, MiB, GiB, TiB, KB, MB, GB or TB, such as 512MiB. Every --jobs value writes the same bytes; the summary line and --json report the lanes the render set up and ran, and why it stayed serial if it did.
+Use --from 1 for the first bar. The legacy value --from 0 is accepted with a warning and means bar 1. Loudness targets (--loudness, or an export block with loudness) add a static gain. Both renderers apply gain immediately before the last master limiter, leaving earlier inserts at their playback level. Without a master limiter, the gain goes after the master chain, which keeps crest factor and can miss an ambitious target. With a master limiter, input gain defaults to a +12 dB cap (--max-input-gain) and limiter gain reduction to 6 dB (--max-limiter-reduction); a target that needs more is reported as a shortfall. Sampler packs stay in memory as decoded float32 PCM, and --max-resident-pcm caps their total; a project whose packs decode to more is refused before it renders, with the cap and the size measured in the message. CICADA_MAX_RESIDENT_PCM sets the cap when the option is omitted. Sizes are whole numbers with KiB, MiB, GiB, TiB, KB, MB, GB or TB, such as 512MiB. Every render measures the WAV it wrote: the summary and --json report integrated loudness and true peak, and --json adds warnings (true_peak_over_full_scale when the true peak is above 0 dBTP, safety_limiter_engaged when the safety limiter held samples at its ceiling). A render whose true peak ends above its ceiling writes no file. Every --jobs value writes the same bytes; the summary line and --json report the lanes the render set up and ran, and why it stayed serial if it did.
 
 ### stems
 cicada stems <score.cicada> -o <directory> [flags]
@@ -384,7 +384,38 @@ Flags:
   --report                    write JSON report to stderr
   --help                      show this help
 
-Use --from 1 for the first bar. The legacy value --from 0 is accepted with a warning and means bar 1.
+Use --from 1 for the first bar. The legacy value --from 0 is accepted with a warning and means bar 1. --report prints null for a value it did not measure.
+
+### asset
+cicada asset add <file.wav> [score.cicada] [flags]
+
+add a WAV file to a score as an asset, clip and placement
+
+Flags:
+  --name <name>    asset name (default: the file name)
+  --place          also declare a full-length clip <name>-clip and place it on an audio track
+  --track <name>   audio track for --place, created when missing
+  --at <position>  placement start for --place (default @1.1.1)
+  --copy           copy a file from outside the project folder to audio/<file>
+  --write          write the edit (default: print a diff only)
+  --json           write one cicada.asset-add.v1 document
+  --help           show this help
+
+Reads the sample rate, frame count, channel count and SHA-256 from the file, so they are never typed by hand, and applies the addasset intent as one revision-checked edit and one Undo step. score defaults to main.cicada. Placing needs an edition-2 score with an arrange block. A file outside the project folder is refused unless --copy; undo restores the score but leaves a copied file in audio/. Exit 0 ok, 1 refused, 2 usage.
+
+### measure
+cicada measure <file>... [flags]
+
+measure loudness and peaks of any WAV or FLAC
+
+Flags:
+  --json                      print one cicada.measure.v1 document
+  --lufs <LUFS>               integrated-loudness target to check
+  --lufs-tolerance <LU>       loudness tolerance (default 0.5)
+  --true-peak-max <dBTP>      true-peak ceiling to check
+  --help                      show this help
+
+Reads PCM 16/24/32-bit, float32 and extensible WAV, and FLAC, at 44100, 48000 or 96000 Hz, mono or stereo. A value that cannot be measured is null (all levels of a silent file; range and short-term under 3 s). Exit 0 when every file is measured and every check passes, 1 otherwise, 2 for usage.
 
 ### verify-stems
 cicada verify-stems <directory> [flags]
@@ -497,11 +528,24 @@ import MIDI notes as a score
 
 Flags:
   -o <file>           required new score path
-  --quantize <step>    explicitly quantize onsets; default infers an exact grid
+  --quantize <step>   explicitly quantize onsets; default infers an exact grid
+  --drop-controllers  drop controller, program, pitch-bend and pressure events (counted in the report); without it a file with any of them is refused
+  --snap-tempo        move a tempo change inside a bar to the nearest bar line (counted); without it such a change is refused
   --report            write JSON import report to stderr
   --help              show this help
 
-Imports fixed-tempo 4/4 notes and velocity. Each MIDI track keeps its own named tracks; notes that start together with one length become a chord, and drums share one drums track. Timing edits, cross-bar retriggers, and velocity edits are counted. Controller, program and expression events are not imported.
+Imports notes and velocity. The file's one time signature becomes the song meter, and a tempo change on a bar line becomes a scene tempo. A second time signature is refused with its tick. Each MIDI track keeps its own named tracks; notes that start together with one length become a chord, and drums share one drums track. Timing edits, cross-bar retriggers, and velocity edits are counted. Controller, program, pitch-bend and pressure events are refused unless --drop-controllers is given.
+
+### version
+cicada version [--json]
+
+print the version, source revision and sound revision
+
+Flags:
+  --json  print {schema cicada.version.v1, version, revision, modified, go, sound_revision}
+  --help  show this help
+
+cicada --version and cicada -version run the same command. The sound revision rises when a fix changes how existing songs sound.
 
 ### golden
 cicada golden [flags]

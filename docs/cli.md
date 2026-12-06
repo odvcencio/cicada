@@ -12,6 +12,25 @@ per-track level, brightness, attack, decay and rhythm, and per-section
 loudness. With `-o` it writes `spectrogram.png`, `chroma.png` and
 `rhythm.png` and `energy.png`. See [Audition](manual/audition.md) for the JSON schema and [Audition measurements](manual/audition-measures.md) for measurement details.
 
+## Measure
+
+`cicada measure FILE... [--json] [--lufs LUFS] [--lufs-tolerance LU] [--true-peak-max DBTP]`
+measures any PCM 16, 24 or 32-bit, float32 or extensible WAV and any FLAC at
+44,100, 48,000 or 96,000 Hz (mono or stereo), including files Cicada did not
+write. It reports integrated loudness, loudness range, maximum momentary and
+short-term loudness, true and sample peak, RMS, PLR, crest factor, DC per
+channel, clipped samples and `silent`, as `cicada.measure.v1` JSON with
+`--json`. A value that cannot be measured is null. Another rate gives
+`unsupported_sample_rate`. The exit status is 0 when every file is measured and
+passes its checks, 1 otherwise, and 2 for a usage error.
+
+## Version
+
+`cicada version [--json]` prints `cicada <version> (<revision>) sound revision <n>`.
+A release binary prints its tag; a source build prints the module version or
+`dev`. The sound revision rises when a fix changes how existing songs sound; see
+[sound revisions](spec/sound-revisions.md). `--version` is the same command.
+
 ## Sampler pack memory
 
 `cicada render SCORE -o FILE`, `cicada stems SCORE -o DIR`, `cicada play

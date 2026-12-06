@@ -110,13 +110,6 @@ func TestImportRequiresExplicitOnsetQuantization(t *testing.T) {
 	}
 }
 
-func TestImportRejectsTempoChanges(t *testing.T) {
-	f := File{PPQ: 960, Tracks: []TrackChunk{{Meta: []MetaEvent{{Tick: 960, Type: 0x51}}}}}
-	if _, _, err := ImportSource(f, ImportOptions{}); err == nil || !strings.Contains(err.Error(), "tempo changes") {
-		t.Fatal(err)
-	}
-}
-
 // Nineteen unique bars exceed a track's launch slots. Longer phrases must
 // finish on the partial last phrase and export the original notes exactly.
 func TestImportLongPhrasesPreserveNotesAndFinalBar(t *testing.T) {

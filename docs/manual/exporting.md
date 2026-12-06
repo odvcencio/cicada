@@ -53,6 +53,12 @@ is the first master insert are unchanged. See
 [export loudness targets](../audio/mix-chain.md#export-loudness-targets) for
 where the gain goes in each kind of chain and the limits the search keeps.
 
+`--true-peak-max` without `--loudness` holds the render to that ceiling: the
+render adds gain in at most 4 passes and writes no file if the true peak is
+still above it. An export block with `true_peak` and no `loudness` does the
+same. `render -o` must end in `.wav`; any other extension is refused. See
+[true-peak ceiling without a loudness target](../audio/mix-chain.md#true-peak-ceiling-without-a-loudness-target).
+
 Use `--from N` and `--bars M` to select a range. Bar numbers start at 1, so
 `--from 1` selects the first bar. The legacy value `--from 0` still selects the
 first bar and prints a deprecation warning. `--bars 0` renders from that bar
@@ -76,6 +82,20 @@ project over the cap is refused before it renders, and before its audio is
 read; see [instrument packs](../sampler/packs.md#memory-limits). Packs are found
 from the project folder (the folder of `cicada.mod`), so a score in a subfolder
 renders the same packs as the entry score.
+
+## Measure any file
+
+`cicada measure <file>...` reports the loudness and peaks of any WAV or FLAC,
+including files Cicada did not write. It reads PCM 16, 24 and 32-bit, float32
+and extensible WAV, and FLAC, at 44,100, 48,000 or 96,000 Hz, mono or stereo.
+It prints integrated loudness, loudness range, maximum momentary and short-term
+loudness, true and sample peak, RMS, PLR, crest factor, DC per channel and the
+count of clipped samples. A value that cannot be measured is null, such as every
+level of a silent file, and the range and short-term loudness of a file under
+3 s. `--lufs <target>` (with `--lufs-tolerance`, default 0.5 LU) and
+`--true-peak-max <dBTP>` add checks; the exit status is 0 when every file is
+measured and passes, and 1 otherwise. `--json` prints one `cicada.measure.v1`
+document.
 
 ## Stems
 
@@ -197,12 +217,31 @@ track name the score cannot use falls back to `midi-N` for that track only.
 The import report counts onset and duration edits, cross-bar note retriggers,
 and velocity edits.
 
-Import supports fixed tempo, 4/4 meter, 60–960 ticks per cell, at most 64
+The importer reads the file's time signature and writes `meter N/D`: 6/8 and
+3/4 files import as 6/8 and 3/4. A file can have one meter: a second, different
+time signature is refused with its tick, because a Cicada song has one meter. A
+tempo event on a bar line becomes a `tempo` setting on the scene that starts at
+that bar, so the files `cicada midi` writes for songs with tempo steps import
+and export again with equal notes and tempo (`cicada compare-midi` says
+`equal`). A tempo event inside a bar is refused with its bar and tick;
+`--snap-tempo` moves it to the nearest bar line and counts it in
+`snapped_tempo_changes`. When a song needs phrases longer than one bar, tempo
+steps must fall on phrase starts, and the importer shortens the phrase to fit;
+if no phrase length fits, it refuses and names the bar. Controller, program,
+pitch-bend and pressure events cannot become score data, so a file with any of
+them is refused with their counts. `--drop-controllers` imports the notes and
+counts the dropped events by kind in `dropped`. The importer also accepts four
+common defects and counts each in `decoder_repairs`: note-offs with no note-on
+(ignored), notes that start and end on one tick (kept at one tick), tracks with
+no end-of-track event (they end at their last event), and notes never closed
+(they end with the track).
+
+Import supports 60–960 ticks per cell, at most 64
 tracks within the 256-voice native budget, 256 bars, and 16 distinct patterns per track. Pitch spellings
 support MIDI 12–95; the modeled piano supports 21–95 in imported scores.
-Controller, program and expression events are outside this note importer.
-Files containing them are refused instead of importing a performance that
-silently loses those messages. Keep the source MIDI or render it to audio.
+Cicada's own MPE exports carry expression rows, so they need
+`--drop-controllers`, and the expression is lost. Keep the source MIDI or
+render it to audio if you need it.
 
 Performed gestures export bend, channel pressure, and CC74 timbre on separate
 MPE member channels. Each expressive track uses named logical devices; more

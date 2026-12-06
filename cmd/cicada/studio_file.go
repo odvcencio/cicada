@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"m31labs.dev/cicada/host/takejournal"
 	"m31labs.dev/cicada/internal/appdirs"
 	"m31labs.dev/cicada/internal/filetarget"
+	"m31labs.dev/cicada/internal/recoveryprune"
 )
 
 var errStudioSwapUnavailable = errors.New("atomic score exchange is unavailable on this filesystem; edit the score in your text editor")
@@ -111,6 +113,7 @@ func studioPublish(path string, updated []byte, mode os.FileMode, expected strin
 		if err := takejournal.SyncDirectory(filepath.Dir(path)); err != nil {
 			return false, displacedPath, err
 		}
+		studioPruneRecovery(dir, path)
 		return true, displacedPath, nil
 	}
 	// Never unlink either displaced inode, even if its bytes match now. An
@@ -128,11 +131,27 @@ func studioPublish(path string, updated []byte, mode os.FileMode, expected strin
 	return false, interveningPath, fmt.Errorf("score changed during commit; the external score was restored; another version remains at %s", interveningPath)
 }
 
-// Each score has its own recovery namespace. Recovery files are never removed
-// by Studio. A revision receipt detects writes through displaced open handles,
-// including writes that finish after Studio restarts.
+// Each score has its own recovery namespace. A revision receipt detects writes
+// through displaced open handles, including writes that finish after Studio
+// restarts. After a successful write Studio prunes the namespace
+// (studioPruneRecovery); a file whose receipt does not match is never removed.
 func studioRecoveryPattern(path string) string {
 	return ".cicada-studio-" + studioRevision([]byte(path))[:16] + "-*"
+}
+
+const (
+	studioRecoveryKeep   = 32
+	studioRecoveryMinAge = 15 * time.Minute
+)
+
+// studioPruneRecovery bounds the state folder after a write. It keeps the
+// newest studioRecoveryKeep verified pairs and anything younger than
+// studioRecoveryMinAge. A failure is logged and does not fail the write.
+func studioPruneRecovery(dir, path string) {
+	prefix := strings.TrimSuffix(studioRecoveryPattern(path), "*")
+	if _, err := recoveryprune.Prune(dir, prefix, studioRecoveryKeep, studioRecoveryMinAge, time.Now(), studioRevision); err != nil {
+		fmt.Fprintf(os.Stderr, "cicada: recovery cleanup in %s: %v\n", dir, err)
+	}
 }
 
 func studioKeepRecovery(path, revision string) error {

@@ -330,7 +330,10 @@ func editFXField(source []byte, walker *walk.Walker, decl *gts.Node, owner, fiel
 		updated := replaceMixerSpan(source, start, end, []byte(literal))
 		return updated, old, literal, SourceRangeAt(updated, start, start+len(literal)), nil
 	}
-	updated := insertMixerSetting(source, walker, decl, "fx_decl", field, literal, descriptorOrder(kind, field))
+	updated, err := insertMixerSetting(source, walker, decl, "fx_decl", field, literal, descriptorOrder(kind, field))
+	if err != nil {
+		return nil, "", "", LineRange{}, err
+	}
 	line := lineNumberAt(updated, findInsertedValue(updated, field, literal, int(decl.StartByte())))
 	return updated, "absent", literal, LineRange{Start: line, End: line}, nil
 }
@@ -544,7 +547,10 @@ func editOneMixerSetting(source []byte, walker *walk.Walker, decl *gts.Node, dec
 		updated := replaceMixerSpan(source, start, end, []byte(literal))
 		return updated, old, literal, SourceRangeAt(updated, start, start+len(literal)), nil
 	}
-	updated := insertMixerSetting(source, walker, decl, declKind, field, literal, mixerFieldOrder(field))
+	updated, err := insertMixerSetting(source, walker, decl, declKind, field, literal, mixerFieldOrder(field))
+	if err != nil {
+		return nil, "", "", LineRange{}, err
+	}
 	line := lineNumberAt(updated, findInsertedValue(updated, field, literal, int(decl.StartByte())))
 	return updated, "absent", literal, LineRange{Start: line, End: line}, nil
 }
@@ -617,7 +623,10 @@ func editMixerSend(source []byte, walker *walk.Walker, decl *gts.Node, owner, ta
 		return updated, old, newLiteral, SourceRangeAt(updated, start, start+len(newLiteral)), nil
 	}
 	// A named send is ordered by destination after the ordinary mixer fields.
-	updated := insertMixerSend(source, walker, decl, target, newLiteral)
+	updated, err := insertMixerSend(source, walker, decl, target, newLiteral)
+	if err != nil {
+		return nil, "", "", LineRange{}, err
+	}
 	line := lineNumberAt(updated, bytes.Index(updated, []byte(newLiteral)))
 	return updated, "absent", newLiteral, LineRange{Start: line, End: line}, nil
 }
@@ -656,7 +665,7 @@ func removeMixerSend(source []byte, walker *walk.Walker, decl *gts.Node, target 
 	return bytes.Clone(source), "absent", "absent", LineRange{}, nil
 }
 
-func insertMixerSetting(source []byte, walker *walk.Walker, decl *gts.Node, declKind, field, literal string, order int) []byte {
+func insertMixerSetting(source []byte, walker *walk.Walker, decl *gts.Node, declKind, field, literal string, order int) ([]byte, error) {
 	var anchor *gts.Node
 	for i := 0; i < decl.NamedChildCount() && anchor == nil; i++ {
 		child := decl.NamedChild(i)
@@ -695,7 +704,7 @@ func insertMixerSetting(source []byte, walker *walk.Walker, decl *gts.Node, decl
 	return insertBlockEntry(source, walker, decl, anchor, field+" = "+literal)
 }
 
-func insertMixerSend(source []byte, walker *walk.Walker, decl *gts.Node, target, literal string) []byte {
+func insertMixerSend(source []byte, walker *walk.Walker, decl *gts.Node, target, literal string) ([]byte, error) {
 	var anchor *gts.Node
 	for i := 0; i < decl.NamedChildCount(); i++ {
 		child := decl.NamedChild(i)
@@ -721,10 +730,14 @@ func insertMixerSend(source []byte, walker *walk.Walker, decl *gts.Node, target,
 // block's settings, and comment lines attached above the anchor stay with
 // it. Text after the closing brace, such as a comment, stays where it is.
 // New lines use the file's newline.
-func insertBlockEntry(source []byte, walker *walk.Walker, decl *gts.Node, anchor *gts.Node, entry string) []byte {
+func insertBlockEntry(source []byte, walker *walk.Walker, decl *gts.Node, anchor *gts.Node, entry string) ([]byte, error) {
 	newline := Newline(source)
 	start, end := int(decl.StartByte()), int(decl.EndByte())
-	open := start + bytes.IndexByte(source[start:end], '{')
+	braceAt := bytes.IndexByte(source[start:end], '{')
+	if braceAt < 0 {
+		return nil, errors.New("the declaration has no block to hold the setting")
+	}
+	open := start + braceAt
 	close := end - 1
 	if !bytes.Contains(source[open:close], []byte("\n")) {
 		declLine := bytes.LastIndexByte(source[:start], '\n') + 1
@@ -747,27 +760,27 @@ func insertBlockEntry(source []byte, walker *walk.Walker, decl *gts.Node, anchor
 			text.WriteString(indent + entry + newline)
 		}
 		text.WriteString(string(outer) + "}")
-		return replaceMixerSpan(source, open, close+1, []byte(text.String()))
+		return replaceMixerSpan(source, open, close+1, []byte(text.String())), nil
 	}
 	if anchor != nil {
 		at := int(anchor.StartByte())
 		lineStart := bytes.LastIndexByte(source[:at], '\n') + 1
 		if len(bytes.TrimSpace(source[lineStart:at])) > 0 {
-			return replaceMixerSpan(source, at, at, []byte(entry+" "))
+			return replaceMixerSpan(source, at, at, []byte(entry+" ")), nil
 		}
 		indent := string(source[lineStart:at])
 		at = attachedCommentStart(source, at, start)
-		return replaceMixerSpan(source, at, at, []byte(indent+entry+newline))
+		return replaceMixerSpan(source, at, at, []byte(indent+entry+newline)), nil
 	}
 	closeLine := bytes.LastIndexByte(source[:close], '\n') + 1
 	if len(bytes.TrimSpace(source[closeLine:close])) == 0 {
-		return replaceMixerSpan(source, closeLine, closeLine, []byte(blockIndent(source, walker, decl, closeLine, close)+entry+newline))
+		return replaceMixerSpan(source, closeLine, closeLine, []byte(blockIndent(source, walker, decl, closeLine, close)+entry+newline)), nil
 	}
 	before := close
 	for before > open+1 && (source[before-1] == ' ' || source[before-1] == '\t') {
 		before--
 	}
-	return replaceMixerSpan(source, before, close, []byte(" "+entry+" "))
+	return replaceMixerSpan(source, before, close, []byte(" "+entry+" ")), nil
 }
 
 // blockIndent is the indentation of a block's settings: that of the last
@@ -1455,13 +1468,13 @@ func spacedMixerValue(value string) string {
 // Example: {"kind":"addeffect","name":"ceiling","effectkind":"limiter","inserton":"master","settings":{"ceiling":"-2dBTP"}}
 // Example: {"kind":"addeffect","name":"space","effectkind":"convolution","inserton":"master","settings":{"asset":"vocal","mix":0.2}}
 type AddEffect struct {
-	Name           string                     `json:"name" cicada:"required"`                                                        // the new effect's name: lowercase letters, digits, _ and -, at most 64 bytes
-	EffectKind     string                     `json:"effectkind" values:"effect-kind" cicada:"required,selects"`                     // the effect's kind
+	Name           string                     `json:"name" cicada:"required"`                                                                         // the new effect's name: lowercase letters, digits, _ and -, at most 64 bytes
+	EffectKind     string                     `json:"effectkind" values:"effect-kind" cicada:"required,selects"`                                      // the effect's kind
 	InsertOn       string                     `json:"inserton,omitempty" when:"effectkind=comp|transient|width|multiband|phaser|limiter|convolution"` // a track's name, group bus, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain
-	Before         string                     `json:"before,omitempty"`                                                              // an insert of that chain to put the new effect in front of; default the end of the chain; without inserton, the chain that holds it
-	After          string                     `json:"after,omitempty"`                                                               // an insert of that chain to put the new effect behind
-	Settings       map[string]json.RawMessage `json:"settings,omitempty" when:"effectkind=convolution"`                              // initial settings, field to value, such as {"ceiling":"-2dBTP"}; a convolution needs its asset
-	ConfirmUpgrade bool                       `json:"confirmupgrade,omitempty"`                                                      // edition-1 scores need confirmation for mixer writes, which upgrade them to edition 2
+	Before         string                     `json:"before,omitempty"`                                                                               // an insert of that chain to put the new effect in front of; default the end of the chain; without inserton, the chain that holds it
+	After          string                     `json:"after,omitempty"`                                                                                // an insert of that chain to put the new effect behind
+	Settings       map[string]json.RawMessage `json:"settings,omitempty" when:"effectkind=convolution"`                                               // initial settings, field to value, such as {"ceiling":"-2dBTP"}; a convolution needs its asset
+	ConfirmUpgrade bool                       `json:"confirmupgrade,omitempty"`                                                                       // edition-1 scores need confirmation for mixer writes, which upgrade them to edition 2
 }
 
 func (AddEffect) Kind() string { return "addeffect" }

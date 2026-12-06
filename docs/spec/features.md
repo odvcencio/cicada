@@ -181,7 +181,7 @@ target_setting ::= "loudness" , "=" , number , ( "LUFS" | "LU" )
 
 **Defaults:** Streaming, Apple Music, and EBU R128 targets use the values above. An export profile field that is omitted keeps the renderer's default. The master chain is empty unless declared.
 
-**Errors:** Unknown profiles or effects report `CICADA-REFERENCE`. Invalid units and ranges report `CICADA-PARAM`. A true-peak ceiling without loudness targeting and normalization combined with loudness targeting report `CICADA-UNSUPPORTED`. Repeated inserts report `CICADA-DUPLICATE`; chains longer than 16 report `CICADA-LIMIT`.
+**Errors:** Unknown profiles or effects report `CICADA-REFERENCE`. Invalid units and ranges report `CICADA-PARAM`. Normalization combined with loudness targeting reports `CICADA-UNSUPPORTED`. An export with `true_peak` and no `loudness` is valid: the render holds the true peak to that ceiling in at most 4 passes and writes no file if it cannot. Repeated inserts report `CICADA-DUPLICATE`; chains longer than 16 report `CICADA-LIMIT`.
 
 **Example:** Check this score, then render it with `cicada render score.cicada --export streaming --bars 16 -o streaming.wav` and verify with `cicada verify-wav streaming.wav --bars 16 --lufs -14 --true-peak-max -1`:
 

@@ -425,10 +425,10 @@ func TestJSONBodySizeBoundary(t *testing.T) {
 	}
 	boundary := append(bytes.Clone(encoded), bytes.Repeat([]byte(" "), maxJSONBytes-len(encoded))...)
 	if _, err := DecodeJSON(boundary); err != nil {
-		t.Fatalf("decoder rejected exactly 2 MiB: %v", err)
+		t.Fatalf("decoder rejected exactly 64 MiB: %v", err)
 	}
-	if _, err := DecodeJSON(append(boundary, ' ')); err == nil || !strings.Contains(err.Error(), "2 MiB") {
-		t.Fatalf("decoder accepted a body above 2 MiB: %v", err)
+	if _, err := DecodeJSON(append(boundary, ' ')); err == nil || !strings.Contains(err.Error(), "64 MiB") {
+		t.Fatalf("decoder accepted a body above 64 MiB: %v", err)
 	} else {
 		var diagnostic *JSONError
 		if !errors.As(err, &diagnostic) || diagnostic.Code != "CICADA-LIMIT" {
@@ -589,7 +589,7 @@ func TestJSONRejectsStepThatSourceCannotRepresent(t *testing.T) {
 	}
 }
 
-func TestCanonicalJSONLimitMatchesSourceValidation(t *testing.T) {
+func TestCanonicalJSONFitsDecoderLimit(t *testing.T) {
 	var source strings.Builder
 	source.WriteString("cicada 1\n")
 	for track := 0; track < 16; track++ {
@@ -628,36 +628,107 @@ func TestCanonicalJSONLimitMatchesSourceValidation(t *testing.T) {
 	if _, err := DecodeJSON(encoded); err != nil {
 		t.Fatalf("decoder refused canonical project: %v", err)
 	}
-	for i := range p.Patterns {
-		step := *p.Patterns[i].Data[0]
-		p.Patterns[i].Steps = 64
-		p.Patterns[i].Data = make([]*Step, 64)
-		for j := range p.Patterns[i].Data {
-			copy := step
-			p.Patterns[i].Data[j] = &copy
+}
+
+func largestLegalSource() string {
+	var source strings.Builder
+	source.WriteString("cicada 2\n")
+	for track := 0; track < 64; track++ {
+		fmt.Fprintf(&source, "track t%d acid {}\n", track)
+	}
+	steps := strings.TrimSpace(strings.Repeat("1 ", 64))
+	for track := 0; track < 64; track++ {
+		for slot := 0; slot < 16; slot++ {
+			fmt.Fprintf(&source, "pattern p%d_%d acid steps=64 slot=%d { %s }\n", track, slot, slot, steps)
 		}
 	}
-	if _, err := CanonicalJSON(p); !errors.Is(err, errCanonicalJSONLimit) {
-		t.Fatalf("writer accepted project its decoder cannot read: %v", err)
+	for track := 0; track < 16; track++ {
+		for _, control := range []string{"cutoff", "pan"} {
+			fmt.Fprintf(&source, "automate t%d.%s {\n", track, control)
+			for i := 0; i < 1024; i++ {
+				value := "-0.123456"
+				if control == "cutoff" {
+					value = "1234.5678Hz"
+				}
+				fmt.Fprintf(&source, "  @%d.%d.%d %s curve -1.5\n", i/16+1, i%16/4+1, i%4+1, value)
+			}
+			source.WriteString("}\n")
+		}
 	}
-	compact, err := json.Marshal(p)
-	if err != nil || len(compact) > maxJSONBytes {
-		t.Fatalf("dense compact JSON must fit the input bound: %d bytes, %v", len(compact), err)
+	for slot := 0; slot < 16; slot++ {
+		fmt.Fprintf(&source, "scene s%d {", slot)
+		for track := 0; track < 64; track++ {
+			fmt.Fprintf(&source, " t%d=p%d_%d", track, track, slot)
+		}
+		source.WriteString(" }\n")
 	}
-	_, err = DecodeJSON(compact)
-	var sizeDiagnostic *JSONError
-	if !errors.As(err, &sizeDiagnostic) || sizeDiagnostic.Code != "CICADA-LIMIT" {
-		t.Fatalf("compact project with oversized canonical form: %v", err)
+	source.WriteString("song {")
+	for slot := 0; slot < 16; slot++ {
+		fmt.Fprintf(&source, " s%d*4", slot)
 	}
-	tooLarge := strings.ReplaceAll(source.String(), "steps=32", "steps=64")
-	// Build the 64-cell source from the same valid layout.
-	longSteps := strings.TrimSpace(strings.Repeat("1 ", 64))
-	tooLarge = strings.ReplaceAll(tooLarge, steps, longSteps)
-	largeScore, diagnostics := notation.Parse([]byte(tooLarge))
+	source.WriteString(" }\n")
+	return source.String()
+}
+
+// TestLargestLegalProjectFitsJSONCap measures the canonical JSON of the
+// largest legal project and requires the cap to leave at least 2x headroom.
+func TestLargestLegalProjectFitsJSONCap(t *testing.T) {
+	score, diagnostics := notation.Parse([]byte(largestLegalSource()))
 	if len(diagnostics) != 0 {
-		t.Fatalf("64-step source parse: %+v", diagnostics)
+		t.Fatalf("largest project parse: %+v", diagnostics)
 	}
-	if compiled, diagnostics := FromScore(largeScore); compiled != nil || len(diagnostics) != 1 || diagnostics[0].Code != "CICADA-LIMIT" {
-		t.Fatalf("source accepted an unroundtrippable project: %+v", diagnostics)
+	p, diagnostics := FromScore(score)
+	if p == nil || len(diagnostics) != 0 {
+		t.Fatalf("largest project should compile: %+v", diagnostics)
+	}
+	// Give every step its widest wire form: every flag set and 8 ratchets.
+	for i := range p.Patterns {
+		for _, step := range p.Patterns[i].Data {
+			if step != nil {
+				step.Ratchet = 8
+				step.Accent, step.Slide = true, true
+				step.Probability, step.Velocity = 100, 127
+			}
+		}
+	}
+	encoded, err := CanonicalJSON(p)
+	if err != nil {
+		t.Fatalf("largest project canonical JSON: %v", err)
+	}
+	t.Logf("largest legal project: %d tracks, %d patterns, %d lanes: canonical JSON %d bytes (%.2f MiB); cap %d bytes (%d MiB)",
+		len(p.Tracks), len(p.Patterns), len(p.Automation), len(encoded), float64(len(encoded))/(1<<20), maxJSONBytes, maxJSONBytes>>20)
+	if 2*len(encoded) > maxJSONBytes {
+		t.Fatalf("cap %d is under twice the largest legal project (%d bytes)", maxJSONBytes, len(encoded))
+	}
+	if _, err := DecodeJSON(encoded); err != nil {
+		t.Fatalf("decoder refused the largest legal project: %v", err)
+	}
+}
+
+// TestCanonicalJSONJustOverCapIsRefused inflates the largest legal project
+// past the cap and requires the writer to refuse it with the cap's text.
+func TestCanonicalJSONJustOverCapIsRefused(t *testing.T) {
+	score, diagnostics := notation.Parse([]byte(largestLegalSource()))
+	if len(diagnostics) != 0 {
+		t.Fatalf("parse: %+v", diagnostics)
+	}
+	p, diagnostics := FromScore(score)
+	if p == nil || len(diagnostics) != 0 {
+		t.Fatalf("compile: %+v", diagnostics)
+	}
+	for i := range p.Patterns {
+		for _, step := range p.Patterns[i].Data {
+			if step != nil {
+				step.Ratchet, step.Probability, step.Velocity = 8, 100, 127
+			}
+		}
+	}
+	base := len(p.Patterns)
+	for len(p.Patterns) < 6*base {
+		p.Patterns = append(p.Patterns, p.Patterns[:base]...)
+	}
+	_, err := canonicalProjectBytes(p)
+	if !errors.Is(err, errCanonicalJSONLimit) || !strings.Contains(err.Error(), "64 MiB") {
+		t.Fatalf("writer accepted a canonical body above the cap: %v", err)
 	}
 }

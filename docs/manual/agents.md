@@ -379,8 +379,8 @@ kind with its meaning.
   "envelope_version": 1,
   "index": [
     {
-      "kind": "addaudiotrack",
-      "meaning": "declares a new, empty audio track in an edition-2 score"
+      "kind": "addasset",
+      "meaning": "declares an audio file as an asset"
     }
   ]
 }
@@ -608,6 +608,18 @@ byte-exact snapshots recorded by `apply --write` (stored under
 unified diff is returned; with `--write`, exact bytes are restored atomically
 if the disk revision matches the cursor.
 
+`apply --undo` and `--redo` (and the MCP `undo` and `redo` tools) restore every
+file the edit changed, not only the entry score. One edit that changed
+`main.cicada` and `parts/tracks.cicada` is one undo step. Before it writes, the
+command checks that every one of those files is still at the revision the edit
+left. If you changed any by hand, it refuses with `revision_mismatch`, names the
+file, and writes nothing. It then compiles the restored project in memory; if
+that has errors it refuses with `invalid_result` and writes nothing. The JSON
+gains `label` (the label of the entry undone or redone) and `files` (the
+auxiliary files restored); `diff` shows every file. An entry written by an
+older Cicada records only the entry file: undoing it restores that one file,
+and the compile check refuses it if that leaves the project invalid.
+
 `index`, `kind` and, where the code knows it, `field` name the intent at
 fault. When an intent states why it refused, `reason` carries a stable code
 from the intent's `reasons` list in `cicada intents --json`. Where they
@@ -706,6 +718,18 @@ The same batch with the pattern's settings instead applies and writes:
 ## render --json
 
 `cicada stems ... --json` includes `clipped_count` on each integer PCM output, counting clipped samples.
+
+Every render measures the WAV it wrote. `levels` gains `true_peak_dbtp`,
+`integrated_lufs` and `loudness_range_lu`, each null when the file cannot be
+measured. A top-level `warnings` array of `{code, message}` holds
+`true_peak_over_full_scale` (the true peak is above 0 dBTP) and
+`safety_limiter_engaged` (`levels.pre_limiter_overs` is above 0); `ok` stays
+true. `--true-peak-max` without `--loudness`, or an export block with
+`true_peak` and no `loudness`, holds the render to that ceiling in at most 4
+passes and adds a `true_peak` object: `max_dbtp`, `measured_dbtp` (null if
+unmeasurable), `applied_gain_db`, `passes` and `met`. If the ceiling is not met,
+the render writes no file and fails with `true_peak_over_ceiling`. `--true-peak-max`
+with `--normalize` is a usage error. New output files have mode 0644.
 
 `cicada render ... --json` describes what it rendered: each file in `outputs`
 as its WAV header gives it (`sample_rate`, `bit_depth`, `encoding` `pcm` or
@@ -900,7 +924,12 @@ command prints and, when the documentation gives a fix for that cause, a
 - `usage`: the arguments are wrong.
 - `flag_out_of_range`: a flag value is outside the range the command takes;
   `flag`, `value`, `bound` (`maximum` or `minimum`) and `limit` name it, as
-  in `--tail 61s` against the `60s` maximum. Exit status 2, as for `usage`.
+  in `--tail 61s` against the `60s` maximum. It also covers `--bits` and
+  `--rate`; for a value between the allowed ones, `bound` is absent. Exit
+  status 2, as for `usage`.
+- `unsupported_output_format`: `render -o` names a file that does not end in
+  `.wav`; `error.value` is the extension and `error.limit` is `.wav`. Exit
+  status 2.
 - `unreadable_score`: the score cannot be read.
 - `invalid_score`: the score has errors; `diagnostics` lists them.
 - `export_settings`: the `--export` profile is unknown or cannot be applied.
@@ -919,7 +948,7 @@ command prints and, when the documentation gives a fix for that cause, a
 - `render_failed`: another render or write error; the message says which.
 - `true_peak_and_dc_unmet`: no pass met the true-peak ceiling and the DC limit.
 - `loudness_unmeasurable`: the render has no measurable loudness.
-- `true_peak_over_ceiling`: the best pass is still above the true-peak ceiling.
+- `true_peak_over_ceiling`: the render ended above its true-peak ceiling, so no file was written and `outputs` is empty.
 - `limiter_reduction_over_maximum`: the master chain's last limiter would reduce more than 6 dB.
 - `loudness_shortfall_at_limiter_maximum`: the target needs more than the 6 dB maximum of the master chain's last limiter.
 - `loudness_shortfall_at_input_gain_cap`: the target needs more than +12 dB of gain into the master chain's last limiter; the message names track and master levels (the master is limited to +6 dB), and a lower target.
@@ -1075,6 +1104,39 @@ export loud { loudness = -9LUFS true_peak = -1dBTP normalize = off }
   }
 }
 ```
+
+## asset add --json
+
+`cicada asset add <file.wav> main.cicada --place --track gtr --at @1.1.1 --json`
+reads the file's sample rate, frame count, channel count and SHA-256, so you do
+not copy them by hand. Without `--write` it previews the diff; add `--write` to
+apply it as one edit that `cicada apply main.cicada --undo --write` reverses.
+The file must be inside the project folder, or pass `--copy` to copy it to
+`audio/`. `--place` also declares a clip named `<name>-clip` and places it on
+the audio track `--track` (created when missing); it needs an edition-2 score
+with an arrange block. The document (`cicada.asset-add.v1`) has `ok`,
+`written`, `copied`, `asset`, and the nested `apply` document; a refusal sets
+`error.code` (`not_wav`, `outside_project`, `destination_exists`, or an apply
+stage) and `error.field`. Undo restores the score but leaves a copied file in
+`audio/`. The same change is available as the `addasset` intent.
+
+## measure --json and version --json
+
+`cicada measure <file>... [--json] [--lufs T] [--lufs-tolerance 0.5]
+[--true-peak-max X]` measures any PCM 16, 24 or 32-bit, float32 or extensible
+WAV and any FLAC at 44,100, 48,000 or 96,000 Hz (mono or stereo), including
+files Cicada did not write. With `--json` it prints one `cicada.measure.v1`
+document with integrated loudness, loudness range, maximum momentary and
+short-term loudness, true and sample peak, RMS, PLR, crest factor, DC per
+channel, clipped samples and `silent`. A value that cannot be measured is
+null. Another sample rate gives `unsupported_sample_rate`. The exit status is 0
+when every file is measured and every check passes, 1 otherwise, and 2 for a
+usage error.
+
+`cicada version [--json]` (also `--version`) prints `cicada <version>
+(<revision>) sound revision <n>`. With `--json` it prints `cicada.version.v1`:
+`version`, `revision`, `modified`, `go` and `sound_revision`. The sound revision
+rises when a fix changes how existing songs sound.
 
 ## params --json and explain --json
 
@@ -1408,7 +1470,13 @@ JSON that is not a request object, an `id` that is not a string or a number,
 or a missing or non-string `method` gets -32600, with the request's `id` when
 it can be read; a line over 4 MiB is skipped and gets -32600. A tool that fails unexpectedly gets -32603 for that request alone, and its stack goes to
 standard error. Every file read or written by `new_song`, `apply`, `undo`, `redo`,
-`render`, and `audition` stays confined inside `--root` via `mcpPath`. The
+`render`, and `audition` stays confined inside `--root` via `mcpPath`, with one
+exception: `apply`, `undo` and `redo` write the score inside `--root`, and they
+also keep the displaced score and a `.revision` receipt in the user state
+folder named by `appdirs.StateDir()` (on Linux, `~/.config/Cicada Studio/revisions`;
+set `CICADA_STATE_DIR` to move it). Studio keeps the newest 32 verified
+recovery files per score and any file under 15 minutes old, and never removes
+a file whose receipt does not match. The
 live-coediting tools (`studio_status`, `studio_propose`, `studio_apply`) validate
 `studio_url` as strict loopback HTTP(S) (`localhost`, `127.0.0.1`, or `::1`),
 refuse redirects, and apply every edit through Studio's single-step undo history.

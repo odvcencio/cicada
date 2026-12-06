@@ -121,6 +121,8 @@ var pathsEngineOnly = map[string]string{
 	"shared-gestures/main.cicada":         "performance pattern phrase",
 	"songs/anywhere-you-are.cicada":       "audio clips",
 	"songs/tidal-glass.cicada":            "an arrangement",
+	"voices/granular.cicada":              "a wavetable or granular voice",
+	"voices/wavetable.cicada":             "a wavetable or granular voice",
 }
 
 type pathsCase struct {

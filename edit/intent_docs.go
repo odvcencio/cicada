@@ -6,6 +6,20 @@
 package edit
 
 var intentDocs = map[string]typeDoc{
+	"AddAsset": {
+		Meaning: "declares an audio file as an asset",
+		Notes:   "With clip it also declares a full-length clip with no fades. With clip, track and at it also appends a placement of that clip to the arrange block, and creates the audio track when it is missing. Placing needs an edition-2 score with an arrange block. A name that the score already uses is refused. The placement takes the clip's name.",
+		Examples: []string{
+			"{\"kind\":\"addasset\",\"name\":\"gtr\",\"asset\":{\"path\":\"audio/print.wav\",\"sha256\":\"1eec39f9a101d87239cf2a787086c9000256ee2594d9f3051c3c99cf65d543f1\",\"frames\":4800,\"ratehz\":48000,\"channels\":2},\"clip\":\"gtr-a\"}",
+		},
+		Fields: map[string]string{
+			"Asset": "the audio file",
+			"At":    "the placement's start, such as \"@1.1.1\"; needs clip and track",
+			"Clip":  "a full-length clip of the asset to declare",
+			"Name":  "the asset's name",
+			"Track": "the audio track that plays the clip, created when missing; needs clip and at",
+		},
+	},
 	"AddAudioTrack": {
 		Meaning: "declares a new, empty audio track in an edition-2 score",
 		Examples: []string{
@@ -153,6 +167,17 @@ var intentDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Bars":  "1–999",
 			"Scene": "an existing scene's name",
+		},
+	},
+	"AssetFile": {
+		Meaning: "describes an audio file the score refers to",
+		Notes:   "The caller measures it: `cicada asset add` reads the header and hashes the file.",
+		Fields: map[string]string{
+			"Channels": "1 for mono, 2 for stereo",
+			"Frames":   "the file's length",
+			"Path":     "the WAV file, relative to the project folder",
+			"RateHz":   "the file's sample rate",
+			"SHA256":   "the file's SHA-256, 64 lowercase hex digits",
 		},
 	},
 	"BindPerformedGroup": {

@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"m31labs.dev/cicada/host/kernelimage"
+	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/kernel/voice/drum"
@@ -530,5 +532,13 @@ func TestProjectImageRejectsValuesThatOverflowWireFields(t *testing.T) {
 				t.Fatal("out-of-range configuration was encoded as a different value")
 			}
 		})
+	}
+}
+
+func TestEncodeRefusesMoreThan65535Controls(t *testing.T) {
+	cfg := engine.Config{Automation: make([]cmd.Command, 65536)}
+	_, err := kernelimage.Encode(cfg)
+	if err == nil || !strings.Contains(err.Error(), "65536") {
+		t.Fatalf("want a refusal naming 65536, got %v", err)
 	}
 }

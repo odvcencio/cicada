@@ -20,6 +20,17 @@ const (
 	maxGrains     = 32
 	sourceSamples = 32768
 	hannSize      = 1024
+
+	// sourceCycles is the number of whole cycles of the fundamental stored in
+	// each built-in source buffer, and sourceRefRate is the rate at which the
+	// buffer was designed. Together they fix the exact fundamental.
+	sourceCycles  = 179.0
+	sourceRefRate = 48000.0
+	// sourceHz is the exact fundamental of the built-in sources
+	// (179 * 48000 / 32768 = 262.207... Hz). It is not C4.
+	sourceHz = sourceCycles * sourceRefRate / sourceSamples
+	// a4Hz is the pitch of MIDI note 69.
+	a4Hz = 440.0
 )
 
 type Error string
@@ -166,9 +177,9 @@ func buildSourceBank() *sourceBank {
 	b.hann[0] = 0
 	b.hann[hannSize] = 0
 
-	// Build periodic, seamlessly loopable texture buffers tuned around C4 (261.6256 Hz).
-	// At 48000 Hz, 32768 samples = 0.682667s -> ~178.605 cycles, round to 179 cycles for exact periodicity.
-	const baseCycles = 179.0
+	// Build periodic, seamlessly loopable texture buffers whose fundamental is
+	// exactly sourceHz at sourceRefRate (179 whole cycles in 32768 samples).
+	const baseCycles = sourceCycles
 	for preset := SourcePreset(0); preset < SourceCount; preset++ {
 		rng := uint64(0x517cc1b727220a95) ^ uint64(preset+1)*0x9e3779b97f4a7c15
 		maxAbs := 0.0
@@ -546,6 +557,15 @@ func (v *Voice) allocateVoice(note uint8) int {
 	return oldest
 }
 
+// builtinReadInc returns the read increment, in source samples per output
+// sample, that plays a built-in source at the pitch of note plus pitch
+// semitones: noteHz / sourceHz * (sourceRefRate / sampleRate). The source's
+// fundamental is sourceHz, so the increment does not assume any root note.
+func builtinReadInc(note uint8, pitch, sampleRate float64) float64 {
+	noteHz := a4Hz * detmath.Exp2((float64(int(note)-69)+pitch)/12.0)
+	return noteHz / sourceHz * (sourceRefRate / sampleRate)
+}
+
 func (v *Voice) spawnGrain(voiceIdx int) {
 	nv := &v.voices[voiceIdx]
 	slot := -1
@@ -567,12 +587,9 @@ func (v *Voice) spawnGrain(voiceIdx int) {
 	}
 
 	bufLen := sourceSamples
-	rootNote := 60
-	rateScale := 1.0
-	if len(v.extL) > 0 {
+	external := len(v.extL) > 0
+	if external {
 		bufLen = len(v.extL)
-		rootNote = int(v.extRootNote)
-		rateScale = v.extRate / v.sampleRate
 	}
 
 	posJitter := float64(float64(0.35*v.spray) * float64(randUnit(&nv.rng)))
@@ -580,8 +597,15 @@ func (v *Voice) spawnGrain(voiceIdx int) {
 	pos -= math.Floor(pos)
 	readPos := pos * float64(bufLen)
 
-	semitones := float64(int(nv.note)-rootNote) + v.pitch
-	readInc := rateScale * detmath.Exp2(semitones/12.0)
+	var readInc float64
+	if external {
+		// External buffer: the note plays at its root note, and the buffer's own
+		// rate is corrected for the output rate.
+		semitones := float64(int(nv.note)-int(v.extRootNote)) + v.pitch
+		readInc = (v.extRate / v.sampleRate) * detmath.Exp2(semitones/12.0)
+	} else {
+		readInc = builtinReadInc(nv.note, v.pitch, v.sampleRate)
+	}
 
 	grainSamples := math.Max(16.0, (v.grainMS*0.001)*v.sampleRate)
 	winInc := 1.0 / grainSamples
@@ -747,7 +771,7 @@ func (v *Voice) NextStereo() (float32, float32) {
 			sL, sR = s, s
 		}
 
-		envAmp := float64(win * g.amp) * v.voices[g.voiceIdx].env
+		envAmp := float64(win*g.amp) * v.voices[g.voiceIdx].env
 		outL += float64(float64(sL*envAmp) * g.panL)
 		outR += float64(float64(sR*envAmp) * g.panR)
 

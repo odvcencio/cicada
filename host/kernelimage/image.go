@@ -4,6 +4,7 @@ package kernelimage
 
 import (
 	"math"
+	"strconv"
 
 	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/cmd"
@@ -172,6 +173,9 @@ func (r *reader) f64() (float64, error) {
 // version 15 layout for graph polyphony, schedules, and prepared audio. The decoded Config is separately
 // validated by engine.New before any audio is produced.
 func Encode(cfg engine.Config) ([]byte, error) {
+	if len(cfg.Automation) > 65535 {
+		return nil, imageError("portable images hold at most 65535 prepared controls; this score has " + strconv.Itoa(len(cfg.Automation)) + ". Native playback and render take more")
+	}
 	if cfg.TapeA != nil {
 		return nil, imageError("portable images have no tape echo; use a delay")
 	}

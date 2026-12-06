@@ -1,0 +1,182 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"strconv"
+	"strings"
+
+	"m31labs.dev/cicada/internal/wavmeter"
+)
+
+const measureUsage = "usage: cicada measure <file>... [--json] [--lufs T] [--lufs-tolerance 0.5] [--true-peak-max X]"
+
+// measureCheck is one pass or fail test of a measured value against a limit.
+type measureCheck struct {
+	Name  string   `json:"name"`
+	Value *float64 `json:"value"`
+	Limit float64  `json:"limit"`
+	Pass  bool     `json:"pass"`
+}
+
+type measureFile struct {
+	wavmeter.Report
+	Checks []measureCheck `json:"checks,omitempty"`
+}
+
+type measureDocument struct {
+	Schema string        `json:"schema"`
+	OK     bool          `json:"ok"`
+	Files  []measureFile `json:"files"`
+	Error  *jsonError    `json:"error,omitempty"`
+}
+
+// measureCommand measures WAV and FLAC files of any origin. It returns 0 when
+// every file is measured and every check passes, 1 when a file fails or a
+// check fails, and 2 for a usage error.
+func measureCommand(args []string, stdout, stderr io.Writer) int {
+	var files []string
+	asJSON := false
+	var lufs, truePeakMax *float64
+	tolerance := 0.5
+	usage := func(message string) int {
+		if asJSON {
+			doc := measureDocument{Schema: wavmeter.Schema, Files: []measureFile{}, Error: &jsonError{Code: "usage", Message: message}}
+			writeMeasureJSON(stdout, doc)
+		}
+		fmt.Fprintln(stderr, message)
+		fmt.Fprintln(stderr, measureUsage)
+		return 2
+	}
+	for _, arg := range args {
+		if arg == "--json" || arg == "--json=true" {
+			asJSON = true
+		}
+	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--json" || arg == "--json=true" {
+			continue
+		}
+		if !strings.HasPrefix(arg, "--") {
+			files = append(files, arg)
+			continue
+		}
+		name, value, hasValue := strings.Cut(arg, "=")
+		if name != "--lufs" && name != "--lufs-tolerance" && name != "--true-peak-max" {
+			return usage("unknown flag " + name)
+		}
+		if !hasValue {
+			if i+1 >= len(args) {
+				return usage(name + " needs a number")
+			}
+			i++
+			value = args[i]
+		}
+		number, err := strconv.ParseFloat(value, 64)
+		if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
+			return usage(fmt.Sprintf("%s needs a number, got %q", name, value))
+		}
+		switch name {
+		case "--lufs":
+			lufs = &number
+		case "--lufs-tolerance":
+			if number < 0 {
+				return usage("--lufs-tolerance must not be negative")
+			}
+			tolerance = number
+		case "--true-peak-max":
+			truePeakMax = &number
+		}
+	}
+	if len(files) == 0 {
+		return usage("measure needs at least one file")
+	}
+	doc := measureDocument{Schema: wavmeter.Schema, OK: true, Files: make([]measureFile, 0, len(files))}
+	for _, path := range files {
+		report, err := wavmeter.MeasureFile(path)
+		entry := measureFile{Report: report}
+		if err != nil {
+			doc.OK = false
+		} else {
+			if lufs != nil {
+				pass := report.IntegratedLUFS != nil && math.Abs(*report.IntegratedLUFS-*lufs) <= tolerance
+				entry.Checks = append(entry.Checks, measureCheck{Name: "integrated_lufs", Value: report.IntegratedLUFS, Limit: *lufs, Pass: pass})
+			}
+			if truePeakMax != nil {
+				pass := report.TruePeakDBTP != nil && *report.TruePeakDBTP <= *truePeakMax
+				entry.Checks = append(entry.Checks, measureCheck{Name: "true_peak_dbtp", Value: report.TruePeakDBTP, Limit: *truePeakMax, Pass: pass})
+			}
+			for _, c := range entry.Checks {
+				if !c.Pass {
+					doc.OK = false
+				}
+			}
+		}
+		doc.Files = append(doc.Files, entry)
+	}
+	if asJSON {
+		if err := writeMeasureJSON(stdout, doc); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	} else {
+		writeMeasureText(stdout, doc)
+	}
+	if !doc.OK {
+		return 1
+	}
+	return 0
+}
+
+func writeMeasureJSON(w io.Writer, doc measureDocument) error {
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s\n", data)
+	return err
+}
+
+func measureValue(v *float64, unit string) string {
+	if v == nil {
+		return "n/a"
+	}
+	return strconv.FormatFloat(math.Round(*v*100)/100, 'f', 2, 64) + " " + unit
+}
+
+func writeMeasureText(w io.Writer, doc measureDocument) {
+	for _, f := range doc.Files {
+		fmt.Fprintf(w, "%s\n", f.Path)
+		if f.Error != nil {
+			fmt.Fprintf(w, "  error %s: %s\n", f.Error.Code, f.Error.Message)
+			continue
+		}
+		fmt.Fprintf(w, "  %s %s, %d Hz, %d-bit, %d channel(s), %d frames, %.3f s\n", f.Format, f.Encoding, f.SampleRate, f.BitDepth, f.Channels, *f.Frames, *f.DurationSeconds)
+		if *f.Silent {
+			fmt.Fprintln(w, "  silent: every sample is zero")
+		}
+		fmt.Fprintf(w, "  integrated   %s\n", measureValue(f.IntegratedLUFS, "LUFS"))
+		fmt.Fprintf(w, "  range        %s\n", measureValue(f.LoudnessRangeLU, "LU"))
+		fmt.Fprintf(w, "  momentary    %s (max)\n", measureValue(f.MaxMomentaryLUFS, "LUFS"))
+		fmt.Fprintf(w, "  short-term   %s (max)\n", measureValue(f.MaxShortTermLUFS, "LUFS"))
+		fmt.Fprintf(w, "  true peak    %s\n", measureValue(f.TruePeakDBTP, "dBTP"))
+		fmt.Fprintf(w, "  sample peak  %s\n", measureValue(f.SamplePeakDBFS, "dBFS"))
+		fmt.Fprintf(w, "  rms          %s\n", measureValue(f.RMSDBFS, "dBFS"))
+		fmt.Fprintf(w, "  plr          %s\n", measureValue(f.PLRDB, "dB"))
+		fmt.Fprintf(w, "  crest        %s\n", measureValue(f.CrestFactorDB, "dB"))
+		for ch, dc := range f.DCDBFS {
+			fmt.Fprintf(w, "  dc ch%d       %s\n", ch+1, measureValue(dc, "dBFS"))
+		}
+		fmt.Fprintf(w, "  clipped      %d samples\n", *f.ClippedSamples)
+		for _, c := range f.Checks {
+			verdict := "pass"
+			if !c.Pass {
+				verdict = "FAIL"
+			}
+			fmt.Fprintf(w, "  check %s: value %s, limit %g: %s\n", c.Name, strings.TrimSpace(measureValue(c.Value, "")), c.Limit, verdict)
+		}
+	}
+}

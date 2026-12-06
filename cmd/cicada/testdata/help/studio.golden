@@ -9,4 +9,4 @@ Flags:
   --max-resident-pcm <size>  cap on decoded sampler-pack PCM held in memory, such as 2GiB (default 1GiB)
   --help                     show this help
 
-CICADA_AUDIO selects the backend when --audio is omitted. Tymbal is the default on Windows and Linux; oto is the macOS default. Use --audio oto to select oto explicitly. CICADA_MAX_RESIDENT_PCM sets the sampler-pack cap when --max-resident-pcm is omitted.
+CICADA_AUDIO selects the backend when --audio is omitted. Tymbal is the default on Windows, Linux and macOS; oto is used only when you select it with --audio oto or CICADA_AUDIO=oto. CICADA_MAX_RESIDENT_PCM sets the sampler-pack cap when --max-resident-pcm is omitted.

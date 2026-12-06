@@ -30,13 +30,15 @@ func compiled(owner controls.Owner, c controls.Control, literal string) (any, bo
 		params = append(params, notation.Param{Name: c.Name, Value: literal})
 	}
 	effect := map[string]func(map[string]project.Value) (any, error){
-		"drive":   func(v map[string]project.Value) (any, error) { return project.DriveParamsFromValues(v) },
-		"delay":   func(v map[string]project.Value) (any, error) { return project.DelayParamsFromValues(v) },
-		"reverb":  func(v map[string]project.Value) (any, error) { return project.ReverbParamsFromValues(v) },
-		"chorus":  func(v map[string]project.Value) (any, error) { return project.ChorusParamsFromValues(v) },
-		"deesser": func(v map[string]project.Value) (any, error) { return project.DeesserParamsFromValues(v) },
-		"ampcab":  func(v map[string]project.Value) (any, error) { return project.AmpCabParamsFromValues(v) },
-		"tape":    func(v map[string]project.Value) (any, error) { return project.TapeParamsFromValues(v) },
+		"drive":     func(v map[string]project.Value) (any, error) { return project.DriveParamsFromValues(v) },
+		"delay":     func(v map[string]project.Value) (any, error) { return project.DelayParamsFromValues(v) },
+		"reverb":    func(v map[string]project.Value) (any, error) { return project.ReverbParamsFromValues(v) },
+		"chorus":    func(v map[string]project.Value) (any, error) { return project.ChorusParamsFromValues(v) },
+		"deesser":   func(v map[string]project.Value) (any, error) { return project.DeesserParamsFromValues(v) },
+		"ampcab":    func(v map[string]project.Value) (any, error) { return project.AmpCabParamsFromValues(v) },
+		"tape":      func(v map[string]project.Value) (any, error) { return project.TapeParamsFromValues(v) },
+		"multiband": func(v map[string]project.Value) (any, error) { return project.MultibandParamsFromValues(v) },
+		"phaser":    func(v map[string]project.Value) (any, error) { return project.PhaserParamsFromValues(v) },
 		"comp": func(v map[string]project.Value) (any, error) {
 			p, _, err := project.CompSpecFromValues(v)
 			return p, err
@@ -74,6 +76,18 @@ func compiled(owner controls.Owner, c controls.Control, literal string) (any, bo
 			}
 			track.Params = append(track.Params, notation.Param{Name: "experimental", Value: "on"})
 			v, err := project.CompileGuitarParams(track)
+			return v, true, err
+		case "wavetable":
+			if c.Name == "octave" {
+				return nil, false, nil
+			}
+			v, err := project.CompileWavetableParams(track)
+			return v, true, err
+		case "granular":
+			if c.Name == "octave" {
+				return nil, false, nil
+			}
+			v, err := project.CompileGranularParams(track)
 			return v, true, err
 		case "piano":
 			if c.Name != "sustain" {

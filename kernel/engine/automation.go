@@ -8,8 +8,8 @@ import (
 // loadAutomation copies a prepared, ordered parameter timeline before rendering.
 // Only parameter commands are accepted; the callback never grows a queue.
 func (e *Engine) loadAutomation(cfg *Config) error {
-	if len(cfg.Automation) > 65535 {
-		return engineError("automation exceeds 65535 control points")
+	if len(cfg.Automation) > maxAutomationControls {
+		return engineError(automationLimitMessage)
 	}
 	for i, c := range cfg.Automation {
 		if int(c.Index) >= len(kernel.Params) || !kernel.Params[c.Index].Automatable || c.Op != cmd.OpSetParam || c.Tick < 0 || i > 0 && c.Tick < cfg.Automation[i-1].Tick || int(c.Track) >= cfg.Tracks && c.Track != 0xff && !(groupBusesEnabled && e.validBusAutomation(cfg, c)) || c.Validate(uint8(cfg.Tracks)) != nil {

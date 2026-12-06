@@ -17,6 +17,7 @@ import (
 	edits "m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/host/instrumentpack"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
+	"m31labs.dev/cicada/kernel/mix"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/render"
 )
@@ -36,7 +37,9 @@ type renderDocument struct {
 	Outputs     []renderOutputJSON      `json:"outputs"`
 	Levels      *renderLevelsJSON       `json:"levels,omitempty"`
 	Loudness    *renderLoudnessJSON     `json:"loudness,omitempty"`
+	TruePeak    *renderTruePeakJSON     `json:"true_peak,omitempty"`
 	Normalize   *renderNormalizeJSON    `json:"normalize,omitempty"`
+	Warnings    []renderWarningJSON     `json:"warnings,omitempty"`
 	Diagnostics []checkDiagnosticReport `json:"diagnostics,omitempty"`
 	Error       *renderErrorJSON        `json:"error,omitempty"`
 }
@@ -59,15 +62,105 @@ type renderOutputJSON struct {
 	ClippedCount    *int64   `json:"clipped_count,omitempty"`
 }
 
-// renderLevelsJSON are the peak facts of a render without a loudness target.
+// renderLevelsJSON are the level facts of a render without a loudness target.
 // Peaks are linear full-scale values, as the text summary prints them. The
-// counts use the names of verify-wav --report.
+// counts use the names of verify-wav --report. TruePeakDBTP, IntegratedLUFS
+// and LoudnessRangeLU are measured from the written file; each is null when
+// the file could not be measured or the signal has no such value (a silent
+// render has no integrated loudness).
 type renderLevelsJSON struct {
-	PreLimiterPeak  float64 `json:"pre_limiter_peak"`
-	PreLimiterOvers int64   `json:"pre_limiter_overs"`
-	OutputPeak      float64 `json:"output_peak"`
-	CeilingCount    int64   `json:"ceiling_count"`
-	ClippedCount    int64   `json:"clipped_count"`
+	PreLimiterPeak  float64  `json:"pre_limiter_peak"`
+	PreLimiterOvers int64    `json:"pre_limiter_overs"`
+	OutputPeak      float64  `json:"output_peak"`
+	CeilingCount    int64    `json:"ceiling_count"`
+	ClippedCount    int64    `json:"clipped_count"`
+	TruePeakDBTP    *float64 `json:"true_peak_dbtp"`
+	IntegratedLUFS  *float64 `json:"integrated_lufs"`
+	LoudnessRangeLU *float64 `json:"loudness_range_lu"`
+}
+
+// newRenderLevels describes a plain render's levels; m is nil when the file
+// could not be measured.
+func newRenderLevels(report render.Report, m *render.VerifyReport) *renderLevelsJSON {
+	levels := &renderLevelsJSON{PreLimiterPeak: float64(report.Peak), PreLimiterOvers: report.PreLimiterOvers, OutputPeak: float64(report.OutputPeak), CeilingCount: report.CeilingSamples, ClippedCount: report.ClippedSamples}
+	if m != nil {
+		levels.TruePeakDBTP, levels.IntegratedLUFS, levels.LoudnessRangeLU = finiteValue(m.TruePeakDBTP), finiteValue(m.IntegratedLUFS), finiteValue(m.LoudnessRange)
+	}
+	return levels
+}
+
+// renderTruePeakJSON is the result of a true-peak-only render (--true-peak-max
+// without --loudness, or an export block with true_peak and no loudness).
+// MeasuredDBTP is the true peak of the last pass, and null when it has no
+// value. Met is false when the ceiling was not reached; no file is written
+// then.
+type renderTruePeakJSON struct {
+	MaxDBTP       float64  `json:"max_dbtp"`
+	MeasuredDBTP  *float64 `json:"measured_dbtp"`
+	AppliedGainDB float64  `json:"applied_gain_db"`
+	Passes        int      `json:"passes"`
+	Met           bool     `json:"met"`
+}
+
+// safetyCeilingDB is the level in dBFS that the renderer's always-on safety
+// limiter holds the samples to.
+const safetyCeilingDB = mix.CeilingDB
+
+// noLimiterCutDB is how far the loudness search, or a true-peak-only render,
+// cuts the gain of a pass that broke the true-peak ceiling, when the score has
+// no master limiter. peak is the pass's pre-limiter peak (linear), truePeak
+// its measured true peak and ceiling the true-peak ceiling in dBTP; over is
+// how far its loudness is above the target in LU (NaN when there is none).
+//
+// The safety limiter pins the output at safetyCeilingDB while it acts, so the
+// true-peak excess alone shrinks slowly when the mix is hot. When the
+// pre-limiter peak is above that ceiling the cut is the largest of the
+// true-peak excess plus 0.05 dB, the loudness overage, and the pre-limiter
+// peak over the lower of the two ceilings plus 0.05 dB. Otherwise the cut is
+// the true-peak excess plus 0.05 dB.
+func noLimiterCutDB(peak float32, truePeak, ceiling, over float64) float64 {
+	cut := truePeak - ceiling + 0.05
+	peakDB := math.Inf(-1)
+	if peak > 0 {
+		peakDB = 20 * detmath.Log10(float64(peak))
+	}
+	if peakDB > safetyCeilingDB {
+		if over > cut {
+			cut = over
+		}
+		if toCeiling := peakDB - math.Min(safetyCeilingDB, ceiling) + 0.05; toCeiling > cut {
+			cut = toCeiling
+		}
+	}
+	return cut
+}
+
+// Codes of the warnings of a render that wrote a file but that the reader
+// should know about; docs/manual/agents.md lists them.
+const (
+	warnTruePeakOverFullScale = "true_peak_over_full_scale"
+	warnSafetyLimiterEngaged  = "safety_limiter_engaged"
+)
+
+// renderWarningJSON is one warning of a render that succeeded.
+type renderWarningJSON struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// renderWarnings lists what a written file shows that its reader should know:
+// a true peak above full scale (0 dBTP), which clips on a converter or a lossy
+// encode, and the always-on safety limiter acting on the mix. m is nil when
+// the file could not be measured.
+func renderWarnings(preLimiterOvers int64, m *render.VerifyReport) []renderWarningJSON {
+	var warnings []renderWarningJSON
+	if m != nil && m.TruePeakDBTP > 0 {
+		warnings = append(warnings, renderWarningJSON{Code: warnTruePeakOverFullScale, Message: fmt.Sprintf("true peak %.2f dBTP is above 0 dBTP: the file can clip on a converter or a lossy encode; lower the master level, or render with --loudness and --true-peak-max", m.TruePeakDBTP)})
+	}
+	if preLimiterOvers > 0 {
+		warnings = append(warnings, renderWarningJSON{Code: warnSafetyLimiterEngaged, Message: fmt.Sprintf("the safety limiter held %d samples at its ceiling of %.1f dBFS: the mix is too hot before the master, so lower the track or master levels", preLimiterOvers, safetyCeilingDB)})
+	}
+	return warnings
 }
 
 // renderLoudnessJSON is the result of a loudness target. A measurement is
@@ -171,7 +264,7 @@ type renderRemedyJSON struct {
 // docs/manual/agents.md lists them and TestRenderErrorCodesAreDocumented
 // keeps the lists equal.
 var renderErrorCodes = []string{
-	"usage", "flag_out_of_range", "unreadable_score", "invalid_score", "export_settings", "output_exists", "output_not_writable",
+	"usage", "flag_out_of_range", "unsupported_output_format", "unreadable_score", "invalid_score", "export_settings", "output_exists", "output_not_writable",
 	"sampler_memory", "unknown_track", "no_live_block", "unknown_macro", "unknown_state", "macro_out_of_range", "state_requires_scenes",
 	"render_failed", "true_peak_and_dc_unmet", "loudness_unmeasurable",
 	"true_peak_over_ceiling", "limiter_reduction_over_maximum", "loudness_shortfall_at_limiter_maximum",
@@ -219,6 +312,14 @@ func renderJSONMain(command string, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, err)
 		writeAgentJSON(stdout, renderDocument{Schema: renderSchema, Command: command, Score: jsonPath(args[0]), Outputs: []renderOutputJSON{}, Error: &renderErrorJSON{
 			Code: "flag_out_of_range", Message: err.Error(), Flag: badRange.flag, Value: badRange.value, Bound: badRange.bound, Limit: badRange.limit,
+		}})
+		return 2
+	}
+	var badFormat *outputFormatError
+	if errors.As(err, &badFormat) {
+		fmt.Fprintln(stderr, err)
+		writeAgentJSON(stdout, renderDocument{Schema: renderSchema, Command: command, Score: jsonPath(args[0]), Outputs: []renderOutputJSON{}, Error: &renderErrorJSON{
+			Code: "unsupported_output_format", Message: err.Error(), Value: filepath.Ext(badFormat.path), Limit: ".wav",
 		}})
 		return 2
 	}
@@ -320,6 +421,7 @@ func renderJSONCommand(command, path, output string, opts render.Options, target
 		}
 		var shortfall *loudnessShortfallError
 		written := err == nil || errors.As(err, &shortfall)
+		fileWritten := err == nil || (shortfall != nil && !shortfall.noFile)
 		if written {
 			document.FromBar, document.Bars = report.From+1, report.Bars
 			document.RenderLanesJSON = lanesJSON(report.Lanes)
@@ -333,24 +435,42 @@ func renderJSONCommand(command, path, output string, opts render.Options, target
 			loudness.LargestLimiterReductionDB = report.LargestLimiterReductionDB
 			loudness.DCCorrectionLeftFS, loudness.DCCorrectionRightFS = report.DCCorrection.LeftFS, report.DCCorrection.RightFS
 			loudness.TargetMet = err == nil
-			if described, describeErr := describeWAV(output, "mix"); describeErr == nil {
-				document.Outputs = append(document.Outputs, described)
-			} else if err == nil {
-				err = describeErr
+			if fileWritten {
+				if described, describeErr := describeWAV(output, "mix"); describeErr == nil {
+					document.Outputs = append(document.Outputs, described)
+				} else if err == nil {
+					err = describeErr
+				}
+				measured := &render.VerifyReport{TruePeakDBTP: report.TruePeakDBTP}
+				document.Warnings = renderWarnings(report.PreLimiterOvers, measured)
 			}
 		}
 		document.Loudness = loudness
 		return finish(err)
 	}
-	report, err := renderPlainFile(inspection.score, output, opts)
-	if err != nil {
-		return finish(err)
+	var report render.Report
+	var measurement *render.VerifyReport
+	if target != nil && target.TruePeakOnly {
+		result, err := renderTruePeakFile(inspection.score, output, opts, *target)
+		document.TruePeak = &renderTruePeakJSON{MaxDBTP: target.TruePeakMaxDBTP, MeasuredDBTP: finiteValue(result.MeasuredDBTP), AppliedGainDB: result.AppliedGainDB, Passes: result.Passes, Met: result.Met}
+		if err != nil {
+			return finish(err)
+		}
+		report, measurement = result.render, &result.measurement
+	} else {
+		var err error
+		report, err = renderPlainFile(inspection.score, output, opts)
+		if err != nil {
+			return finish(err)
+		}
+		measurement = measureRender(output, report, opts, stderr)
 	}
 	document.FromBar, document.Bars = report.From+1, report.Bars
 	document.Normalize = normalizeJSON(opts, report)
 	warnNormalizeSkipped(stderr, report)
 	document.RenderLanesJSON = lanesJSON(report.LaneReport)
-	document.Levels = &renderLevelsJSON{PreLimiterPeak: float64(report.Peak), PreLimiterOvers: report.PreLimiterOvers, OutputPeak: float64(report.OutputPeak), CeilingCount: report.CeilingSamples, ClippedCount: report.ClippedSamples}
+	document.Levels = newRenderLevels(report, measurement)
+	document.Warnings = renderWarnings(report.PreLimiterOvers, measurement)
 	described, err := describeWAV(output, "mix")
 	if err != nil {
 		return finish(err)

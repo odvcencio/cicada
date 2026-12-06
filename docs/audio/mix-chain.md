@@ -70,7 +70,7 @@ mixed and heard. Both renderers place the gain the same way.
 
 | Master chain | Where the gain goes | What holds the true-peak ceiling |
 | --- | --- | --- |
-| None | At the master input, with the master `level`. | The gain stops at the ceiling. It keeps crest factor, so an ambitious target can miss and returns a shortfall error. |
+| None | At the master input, with the master `level`. | The search cuts the gain until the true peak is at or under the ceiling. It keeps crest factor, so an ambitious target can miss and returns a shortfall error. |
 | No limiter | After the whole chain, ahead of the safety limiter. | The same as with no chain. |
 | Contains a `limiter` | Ahead of the chain's last limiter, after every insert before it. Inserts after the last limiter follow it, as written. When the last limiter is the first insert, the gain goes in at the master input, which is the same place. | Your last limiter. The extra level reaches it, so it reduces peaks and a punchy mix can get louder than its natural crest allows. |
 
@@ -82,6 +82,18 @@ than the mix. A song whose master compressor's threshold was raised to make up
 for that is now compressed less in the export than before; lower the threshold
 back to what sounds right in playback. Exports of chains with nothing ahead of
 the limiter, and renders without a loudness target, are unchanged.
+
+Without a limiter the always-on safety limiter holds the samples at -0.3 dBFS,
+so a hot mix shows almost the same true peak whatever the gain, and cutting by
+the true-peak excess alone moves it slowly. When a pass's pre-limiter peak
+(`levels.pre_limiter_peak` in `cicada render --json`) is above that ceiling,
+the search cuts by the largest of: the true-peak excess plus 0.05 dB, the
+loudness overage, and the pre-limiter peak over the lower of -0.3 dBFS and the
+true-peak ceiling plus 0.05 dB. When the pre-limiter peak is at or under it,
+the cut is the true-peak excess plus 0.05 dB, as before. A render that ends
+over the true-peak ceiling is not kept: no file is written at the output path,
+and the error `true_peak_over_ceiling` says so. Other shortfalls still write
+the best pass.
 
 Without a limiter, a target that the render misses at the true-peak ceiling
 ends its error with the fix: add a limiter at the export's true-peak ceiling
@@ -504,3 +516,33 @@ another machine's renders with them (CI runs it on arm64). Pull requests
 render a subset; the nightly run sets `CICADA_WAV_PARITY_ALL=1` and renders
 every score under `examples/`. A render known to differ is listed, with the
 date and the cause, in `knownWAVDifferences`; the list can only shrink.
+
+### True-peak ceiling without a loudness target
+
+`--true-peak-max <dBTP>` without `--loudness`, and an `export` block with
+`true_peak` and no `loudness`, hold the render to that ceiling and set no
+loudness. Pass 1 renders at unity gain, as a plain render does. When its true
+peak is at or under the ceiling, that file is kept, byte for byte as a plain
+render writes it. Otherwise the gain is cut by the rule above and the song is
+rendered again, in at most 4 passes in all and never with a positive gain. If
+the ceiling is still not met, the render fails with `true_peak_over_ceiling`
+and writes no file. `cicada render --json` reports a `true_peak` object with
+`max_dbtp`, `measured_dbtp`, `applied_gain_db`, `passes` and `met`.
+
+### What every render reports
+
+Every `cicada render` measures the WAV it wrote. The text line and `levels` in
+`--json` carry the integrated loudness (`integrated_lufs`), the loudness range
+(`loudness_range_lu`) and the true peak (`true_peak_dbtp`); a value that does
+not exist, such as the loudness of a silent file, is `null`. A `warnings` array
+lists what the file shows without failing the render, and `ok` stays true:
+
+| Code | When |
+| --- | --- |
+| `true_peak_over_full_scale` | The true peak is above 0 dBTP, so the file can clip on a converter or a lossy encode. |
+| `safety_limiter_engaged` | The safety limiter held at least one sample at its ceiling (`levels.pre_limiter_overs` above 0): the mix is too hot before the master. |
+
+A default render does not change its audio. `render -o` takes a `.wav` name
+only; any other extension is refused with `unsupported_output_format`. `--bits`
+takes 16, 24 or 32 and `--rate` takes 44100, 48000 or 96000; other values give
+`flag_out_of_range`. A new rendered file has mode 0644.
