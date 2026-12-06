@@ -8,7 +8,9 @@ import (
 	"m31labs.dev/cicada/host/sampleasset"
 	"m31labs.dev/cicada/host/schedule/rules"
 	"m31labs.dev/cicada/kernel/engine"
+	"m31labs.dev/cicada/kernel/voice/sample"
 	"m31labs.dev/cicada/project"
+	"slices"
 )
 
 // Options tune a native compile.
@@ -245,5 +247,102 @@ func compile(p *project.Project, root string, rate, block int, mode compileMode,
 		voices += project.TrackVoices(&cfg.Track[ti])
 	}
 	cfg.MaxVoices = max(cfg.MaxVoices, voices)
+	if err := reverseClips(&cfg, p, root, resident); err != nil {
+		return engine.Config{}, err
+	}
 	return cfg, nil
+}
+
+// reverseClips gives each reversed entry of the clip plan its own audio: the
+// clip's region read backwards, appended to cfg.Assets once for each distinct
+// asset and region. The engine then plays the entry forwards, from the offset
+// the plan holds. Reversing comes before the offset. The copies are resident in
+// both modes and count against the resident budget, on top of resident bytes.
+func reverseClips(cfg *engine.Config, p *project.Project, root string, resident int64) error {
+	plan, err := project.ClipPlan(p)
+	if err != nil {
+		return err
+	}
+	reversing := false
+	for _, c := range plan {
+		reversing = reversing || c.Reverse
+	}
+	if !reversing {
+		return nil
+	}
+	if len(cfg.Clips) != len(plan) {
+		return fmt.Errorf("the engine clip table has %d entries but the clip plan has %d, so reversed clips cannot be matched to their entries", len(cfg.Clips), len(plan))
+	}
+	assets := make(map[string]project.Asset, len(p.Assets))
+	for _, a := range p.Assets {
+		assets[a.Name] = a
+	}
+	type region struct {
+		asset      string
+		start, end int64
+	}
+	// Group the reversed regions by asset, in order of first use, so one asset
+	// is decoded at a time: its decode is dropped before the next asset's.
+	var order []string
+	byAsset := map[string][]region{}
+	for _, c := range plan {
+		if !c.Reverse {
+			continue
+		}
+		key := region{c.Asset, c.RegionStart, c.RegionStart + c.EndFrame}
+		if _, seen := byAsset[c.Asset]; !seen {
+			order = append(order, c.Asset)
+		}
+		if !slices.Contains(byAsset[c.Asset], key) {
+			byAsset[c.Asset] = append(byAsset[c.Asset], key)
+		}
+	}
+	reversed := map[region]uint16{}
+	names := map[region]string{}
+	for _, c := range plan {
+		if c.Reverse {
+			names[region{c.Asset, c.RegionStart, c.RegionStart + c.EndFrame}] = c.Clip
+		}
+	}
+	for _, name := range order {
+		a := assets[name]
+		var loaded sample.Region
+		for n, key := range byAsset[name] {
+			bytes := (key.end - key.start) * int64(a.Channels) * 4
+			if len(cfg.Assets) >= 65535 || bytes <= 0 || bytes > rules.ResidentBudget-resident || a.Frames > sampleasset.FrameLimit(a) {
+				return fmt.Errorf("clip %s: reverse needs a clip region short enough to hold in memory; its %d frames of asset %s take %.1f MiB of the %d MiB resident budget, which has %.1f MiB free", names[key], key.end-key.start, name, float64(bytes)/(1<<20), rules.ResidentBudget>>20, float64(max(0, rules.ResidentBudget-resident))/(1<<20))
+			}
+			if n == 0 {
+				var err error
+				if loaded, err = loadRegion(root, a, 0, 0, 60, false); err != nil {
+					return fmt.Errorf("clip %s: %w", names[key], err)
+				}
+			}
+			audio := engine.AudioAsset{Left: reverseFrames(loaded.Left[key.start:key.end]), SampleRate: loaded.SampleRate}
+			if loaded.Right != nil {
+				audio.Right = reverseFrames(loaded.Right[key.start:key.end])
+			}
+			resident += bytes
+			reversed[key] = uint16(len(cfg.Assets))
+			cfg.Assets = append(cfg.Assets, audio)
+		}
+		loaded = sample.Region{} // drop this asset's decode before the next
+	}
+	for i, c := range plan {
+		if c.Reverse {
+			cfg.Clips[i].Asset = reversed[region{c.Asset, c.RegionStart, c.RegionStart + c.EndFrame}]
+		}
+	}
+	return nil
+}
+
+// loadRegion reads an asset's PCM; tests count the reads through it.
+var loadRegion = sampleasset.LoadRegion
+
+func reverseFrames(in []float32) []float32 {
+	out := make([]float32, len(in))
+	for i, v := range in {
+		out[len(in)-1-i] = v
+	}
+	return out
 }

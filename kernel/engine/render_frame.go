@@ -253,6 +253,9 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 					}
 				}
 			}
+			if groupBusesEnabled {
+				e.addTrackBusSends(track, left, right, v)
+			}
 			tap := mix.Track{Left: float32(v.mix.Left * v.muteGain), Right: float32(v.mix.Right * v.muteGain)}
 			if positioned.enabled {
 				mono := float32((float32(left)+float32(right))*.5) * float32(positioned.gain*v.muteGain)
@@ -277,6 +280,9 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 			if e.compSidechainTrack == track+1 {
 				sideL, sideR = trackL, trackR
 			}
+		} else if groupBusesEnabled {
+			// Off the layer mask, the track's sends to buses keep draining.
+			e.drainTrackBusSends(track)
 		}
 		if trackSidechainEnabled || groupBusesEnabled {
 			e.setSidechainTap(track, trackL, trackR)

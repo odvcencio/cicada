@@ -29,8 +29,12 @@ type Clip struct {
 	Name, Asset                                       string
 	StartFrame, EndFrame, FadeInFrames, FadeOutFrames int64
 	GainDB                                            float64
-	Params                                            []Param
-	Position                                          Position
+	// FadeInShape and FadeOutShape are "" (linear), "power" or "smooth".
+	FadeInShape, FadeOutShape string
+	// Reverse plays the region backwards.
+	Reverse  bool
+	Params   []Param
+	Position Position
 }
 
 type Sampler struct {
@@ -237,7 +241,7 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 		}
 		a, ok := reference(c.Asset, c.Position)
 		if c.Params != nil {
-			f := fields(c.Params, nil, []string{"start", "end", "gain", "fade_in", "fade_out"}, "CICADA-CLIP-RANGE", c.Position)
+			f := fields(c.Params, nil, []string{"start", "end", "gain", "fade_in", "fade_out", "fade_in_shape", "fade_out_shape", "reverse"}, "CICADA-CLIP-RANGE", c.Position)
 			c.EndFrame = a.Frames
 			for _, field := range []struct {
 				name   string
@@ -258,9 +262,37 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 					add("CICADA-CLIP-RANGE", "gain -60..24dB", p.Value, p.ValuePosition)
 				}
 			}
+			for _, field := range []struct {
+				name   string
+				target *string
+			}{{"fade_in_shape", &c.FadeInShape}, {"fade_out_shape", &c.FadeOutShape}} {
+				if p, exists := f[field.name]; exists {
+					switch p.Value {
+					case "linear":
+					case "power", "smooth":
+						*field.target = p.Value
+					default:
+						add("CICADA-CLIP-RANGE", field.name+" linear, power, or smooth", strconv.Quote(p.Value), p.ValuePosition)
+					}
+				}
+			}
+			if p, exists := f["reverse"]; exists {
+				switch p.Value {
+				case "on":
+					c.Reverse = true
+				case "off":
+				default:
+					add("CICADA-CLIP-RANGE", "reverse on or off", strconv.Quote(p.Value), p.ValuePosition)
+				}
+			}
 		}
 		if ok && (c.StartFrame < 0 || c.EndFrame <= c.StartFrame || c.EndFrame > a.Frames || c.FadeInFrames < 0 || c.FadeOutFrames < 0 || c.FadeInFrames > c.EndFrame-c.StartFrame || c.FadeOutFrames > c.EndFrame-c.StartFrame || !finiteMixerNumber(c.GainDB) || c.GainDB < -60 || c.GainDB > 24) {
 			add("CICADA-CLIP-RANGE", fmt.Sprintf("0 <= start < end <= %dframes; fades <= region; gain -60..24dB", a.Frames), fmt.Sprintf("[%d,%d) fades=%d,%d gain=%gdB", c.StartFrame, c.EndFrame, c.FadeInFrames, c.FadeOutFrames, c.GainDB), c.Position)
+		}
+		for _, shape := range []string{c.FadeInShape, c.FadeOutShape} {
+			if shape != "" && shape != "power" && shape != "smooth" {
+				add("CICADA-CLIP-RANGE", "fade shape linear, power, or smooth", strconv.Quote(shape), c.Position)
+			}
 		}
 		clips = append(clips, c)
 	}
@@ -439,8 +471,8 @@ func ValidateAudio(s *Score) []Diagnostic {
 	}
 	for i, c := range s.Clips {
 		v := clips[i]
-		if c.StartFrame != v.StartFrame || c.EndFrame != v.EndFrame || c.GainDB != v.GainDB || c.FadeInFrames != v.FadeInFrames || c.FadeOutFrames != v.FadeOutFrames {
-			ds = append(ds, audioDiagnostic("CICADA-CLIP-RANGE", fmt.Sprintf("source region [%d,%d) fades=%d,%d gain=%gdB", v.StartFrame, v.EndFrame, v.FadeInFrames, v.FadeOutFrames, v.GainDB), fmt.Sprintf("typed region [%d,%d) fades=%d,%d gain=%gdB", c.StartFrame, c.EndFrame, c.FadeInFrames, c.FadeOutFrames, c.GainDB), c.Position))
+		if c.StartFrame != v.StartFrame || c.EndFrame != v.EndFrame || c.GainDB != v.GainDB || c.FadeInFrames != v.FadeInFrames || c.FadeOutFrames != v.FadeOutFrames || c.FadeInShape != v.FadeInShape || c.FadeOutShape != v.FadeOutShape || c.Reverse != v.Reverse {
+			ds = append(ds, audioDiagnostic("CICADA-CLIP-RANGE", fmt.Sprintf("source region [%d,%d) fades=%d,%d gain=%gdB shapes=%q,%q reverse=%t", v.StartFrame, v.EndFrame, v.FadeInFrames, v.FadeOutFrames, v.GainDB, v.FadeInShape, v.FadeOutShape, v.Reverse), fmt.Sprintf("typed region [%d,%d) fades=%d,%d gain=%gdB shapes=%q,%q reverse=%t", c.StartFrame, c.EndFrame, c.FadeInFrames, c.FadeOutFrames, c.GainDB, c.FadeInShape, c.FadeOutShape, c.Reverse), c.Position))
 		}
 	}
 	for i, v := range s.Samplers {

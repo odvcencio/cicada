@@ -130,14 +130,18 @@ func (b *builder) groupBus() {
 		c = fromDescriptor(owner, d.Path, d)
 		c.Path = ""
 		c.RegistryID, c.SetIn, c.Meaning = d.ID, []string{InBus}, paramdefs.Meaning(d.ID)
-		c.Note = "written send <effect> = <level> in the bus block, with an effect of that kind declared; send_a and send_b are the edition 1 spellings"
+		c.Note = "written send <effect> = <level> in the bus block, with an effect of that kind declared; send_a and send_b are the edition 1 spellings. A send to another group bus is written the same way (send <bus> = <level>, optional pre); it is saved and recompiled, so automation cannot reach it"
 		b.add(c)
 	}
 	for _, id := range []string{"mix.bus.mute", "mix.bus.solo"} {
 		d, _ := registryRow(id)
 		c = fromDescriptor(owner, d.Source, d)
 		c.RegistryID, c.SetIn, c.Meaning = d.ID, []string{InBus}, paramdefs.Meaning(d.ID)
-		c.Note, c.Refused = "a group bus refuses this setting today (not implemented)", true
+		if id == "mix.bus.mute" {
+			c.Note = "silences the bus and its sends; written on or off, and no level automation lifts it"
+		} else {
+			c.Note, c.Refused = "a group bus refuses this setting today (not implemented)", true
+		}
 		b.add(c)
 	}
 }
@@ -485,7 +489,7 @@ func (b *builder) effects() {
 	routes := map[string]string{
 		"drive": "a track or master insert", "eq": "a track or master insert", "comp": "a track, bus music or master insert",
 		"deesser": "a track or master insert", "ampcab": "a track insert", "chorus": "a track insert",
-		"transient": "a track or master insert", "width": "a track or master insert", "limiter": "a master insert", "convolution": "a master insert",
+		"transient": "a track or master insert", "width": "a track or master insert", "limiter": "a master insert", "convolution": "a master, track or bus insert",
 		"multiband": "a track, bus or master insert", "phaser": "a track or bus insert", "gate": "a track or bus insert",
 		"delay": "the delay send return", "reverb": "the reverb send return", "tape": "the delay send return (a tape echo replaces the delay)",
 	}
@@ -493,7 +497,7 @@ func (b *builder) effects() {
 		"drive": "saturator with a tone filter", "eq": "one filter band: peak, shelf or pass", "comp": "compressor",
 		"deesser": "de-esser that reduces sibilance", "ampcab": "guitar amp and cabinet model", "chorus": "chorus",
 		"transient": "transient shaper", "width": "stereo width and bass mono", "limiter": "true-peak limiter",
-		"convolution": "convolution reverb from an impulse-response asset", "delay": "stereo delay", "reverb": "algorithmic reverb",
+		"convolution": "convolution reverb from an impulse-response asset or a built-in preset", "delay": "stereo delay", "reverb": "algorithmic reverb",
 		"tape":      "tape echo with wow, flutter and saturation",
 		"multiband": "three-band compressor with an upward boost below each band's threshold", "phaser": "stereo phaser",
 		"gate": "gate and downward expander, optionally keyed by another track",
@@ -509,7 +513,7 @@ func (b *builder) effects() {
 		"deesser": "project.DeesserParamsFromValues (project/track_effects.go)", "ampcab": "project.AmpCabParamsFromValues (project/track_effects.go)",
 		"chorus": "project.ChorusParamsFromValues (project/track_effects.go)", "transient": "project masterEffectParams and compileTrackEffect",
 		"width": "project masterEffectParams and compileTrackEffect", "limiter": "project masterEffectParams (project/master.go)",
-		"convolution": "project convolutionSpec (project/master.go)", "delay": "project.DelayParamsFromValues (project/delay.go)",
+		"convolution": "project convolutionSpec (project/master.go) and convolutionInsertParams (project/convolution_insert.go)", "delay": "project.DelayParamsFromValues (project/delay.go)",
 		"reverb": "project.ReverbParamsFromValues (project/reverb.go)", "tape": "project.TapeParamsFromValues (project/tape.go)",
 		"multiband": "project.MultibandParamsFromValues (project/master.go)", "phaser": "project.PhaserParamsFromValues (project/master.go)", "gate": "project.GateParamsFromValues (project/gate.go)",
 	}
@@ -519,7 +523,7 @@ func (b *builder) effects() {
 		owner := Owner{Name: kind, Kind: KindEffect, Meaning: meanings[kind] + ", used as " + routes[kind], ValidatedBy: validatedBy[kind], ReadBy: readBy[kind]}
 		if kind == "convolution" {
 			owner.Bindings = []string{"asset", "preset"}
-			owner.Note = "asset names the impulse-response recording, or preset picks a built-in procedural acoustic IR (hall, plate, room, chamber, spring); neither is a live control"
+			owner.Note = "asset names the impulse-response recording, or preset picks a built-in procedural acoustic IR (hall, plate, room, chamber, spring); neither is a live control; as a track or bus insert only a preset works, an asset works on the master alone, a project holds at most 4 such inserts, and the insert adds partition frames of latency that the other tracks make up"
 		}
 		b.owner(owner)
 		rows := 0

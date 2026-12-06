@@ -26,15 +26,17 @@ func (e *Engine) initSidechain(cfg *Config) error  { return nil }
 func (e *Engine) groupBusLatency(groupBus uint8) int {
 	return 0
 }
-func (e *Engine) maxGroupBusLatency() int                            { return 0 }
-func (e *Engine) resetGroupBuses()                                   {}
-func (e *Engine) addGroupBusFrame(groupBus uint8, left, right float32) {}
-func (e *Engine) trackSidechainActive() bool                            { return false }
-func (e *Engine) groupBusesActive() bool                                { return false }
-func (e *Engine) cachedTrackFrame(int) (float32, float32, bool)         { return 0, 0, false }
-func (e *Engine) setSidechainTap(track int, left, right float32)        {}
-func (e *Engine) setKeyTap(track int, left, right float32)              {}
-func (e *Engine) sidechainTapAt(track int) (float32, float32)           { return 0, 0 }
+func (e *Engine) maxGroupBusLatency() int                                       { return 0 }
+func (e *Engine) resetGroupBuses()                                              {}
+func (e *Engine) addGroupBusFrame(groupBus uint8, left, right float32)          {}
+func (e *Engine) drainTrackBusSends(track int)                                  {}
+func (e *Engine) addTrackBusSends(track int, left, right float32, v *voiceSlot) {}
+func (e *Engine) trackSidechainActive() bool                                    { return false }
+func (e *Engine) groupBusesActive() bool                                        { return false }
+func (e *Engine) cachedTrackFrame(int) (float32, float32, bool)                 { return 0, 0, false }
+func (e *Engine) setSidechainTap(track int, left, right float32)                {}
+func (e *Engine) setKeyTap(track int, left, right float32)                      {}
+func (e *Engine) sidechainTapAt(track int) (float32, float32)                   { return 0, 0 }
 func (e *Engine) renderTrackSidechainPass(frame int, outL, outR []float32) bool {
 	return true
 }
@@ -44,7 +46,7 @@ func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, send
 func (e *Engine) validBusAutomation(cfg *Config, c cmd.Command) bool { return false }
 func (e *Engine) setGroupBusParam(c cmd.Command, id kernel.ParamID, value float32, off, immediate bool) {
 }
-func (e *Engine) captureGroupBusDefaults(base *sceneParameterState)  {}
+func (e *Engine) captureGroupBusDefaults(base *sceneParameterState) {}
 func (e *Engine) restoreGroupBusDefaults(base *sceneParameterState) {}
 func (e *Engine) authoredGroupBusValue(lane automationLane, base *sceneParameterState) (float32, bool) {
 	return 0, false

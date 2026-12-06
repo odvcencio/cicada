@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"sort"
 
+	"m31labs.dev/cicada/internal/paramdefs"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
+	"m31labs.dev/cicada/kernel/mix"
 	"m31labs.dev/cicada/project"
 )
 
@@ -292,6 +294,13 @@ const minBusEnergyGain = 1e-12
 // buses on its path. stems holds the tracks that were read; the others are
 // read from dir. It returns nil, nil for a score with no user bus.
 //
+// A bus that other sources send to gets its input sum from the sends too: a
+// post-fader send adds the sender's stem times the send gain (a bus's stem is
+// its output, which a post send scales). A pre-fader send takes a signal that
+// no stem holds, so such a bus is not measured: its ratio is its written level
+// and pan law, (left^2 + right^2) / 2 of the bus's gains, and an insert on it
+// or an automation of it is not counted.
+//
 // The ratio is one number for the whole range, so it describes level changes
 // and averaged compression; it is not a per-bar gain.
 func trackPathGains(dir string, p *project.Project, stems []stereo, read []bool) (gain []float64, routed []bool, err error) {
@@ -366,6 +375,78 @@ func trackPathGains(dir string, p *project.Project, stems []stereo, read []bool)
 				}
 				add(child)
 			}
+		}
+		preSend := false
+		sendGain := func(send project.MixerSend) float64 {
+			if send.Level.Number == nil {
+				return 0
+			}
+			g := *send.Level.Number
+			if send.Level.Unit == "db" {
+				g = paramdefs.SendGainFromDB(g)
+			}
+			return g
+		}
+		// A stem file holds the tap times mix.MusicGain unless the signal goes
+		// to master through a bus whose root out is master, or to sfx
+		// (render/schedule.go). A send is taken from the tap, and the target
+		// bus's stem carries its own factor, so a send's input is the sender's
+		// stem divided by the sender's factor, times the send gain, times the
+		// target's factor.
+		stemScale := func(busID string) float64 {
+			if busID == "sfx" || busID != "music" && project.GroupBusRootOut(p.Buses, busID) == "master" {
+				if _, user := busIndex[busID]; user || busID == "sfx" {
+					return 1
+				}
+			}
+			return float64(mix.MusicGain)
+		}
+		addScaled := func(s stereo, g float64) {
+			for k := 0; k < len(sum.L) && k < s.Len(); k++ {
+				sum.L[k] += float32(float64(s.L[k]) * g)
+				sum.R[k] += float32(float64(s.R[k]) * g)
+			}
+		}
+		for ti, track := range p.Tracks {
+			for _, send := range track.Mixer.Sends {
+				if send.To != bus.ID || sendGain(send) == 0 {
+					continue
+				}
+				if send.Tap == "pre" {
+					preSend = true
+					continue
+				}
+				if read[ti] {
+					addScaled(stems[ti], sendGain(send)*stemScale(bus.ID)/stemScale(track.Mixer.Bus))
+					continue
+				}
+				s, _, err := readFloatWAV(filepath.Join(dir, fmt.Sprintf("%02d-%s.wav", ti+1, track.ID)))
+				if err != nil {
+					return nil, nil, err
+				}
+				addScaled(s, sendGain(send)*stemScale(bus.ID)/stemScale(track.Mixer.Bus))
+			}
+		}
+		for j := range buses {
+			for _, send := range buses[j].Mixer.Sends {
+				if send.To != bus.ID || sendGain(send) == 0 {
+					continue
+				}
+				if send.Tap == "pre" {
+					preSend = true
+					continue
+				}
+				from, err := loadBus(j)
+				if err != nil {
+					return nil, nil, err
+				}
+				addScaled(from, sendGain(send)*stemScale(bus.ID)/stemScale(buses[j].ID))
+			}
+		}
+		if preSend {
+			m := mix.NewTrack(bus.Mixer.GainDB, bus.Mixer.Pan, bus.Mixer.Mute)
+			ratio[i] = math.Max(minBusEnergyGain, float64(float64(m.Left)*float64(m.Left)+float64(m.Right)*float64(m.Right))/2)
+			continue
 		}
 		ratio[i] = 1
 		if in := energy(sum); in > 0 {

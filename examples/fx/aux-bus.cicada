@@ -1,0 +1,69 @@
+cicada 2
+
+title "Aux bus"
+
+tempo 120
+
+key a minor
+
+seed 4242
+
+fx verb reverb {
+  size = 1
+  decay = 2.2s
+  damp = 8kHz
+  highpass = 150Hz
+  predelay = 20ms
+  mix = 1
+}
+
+fx air eq {
+  frequency = 8kHz
+  gain = 3dB
+}
+
+fx squash comp {
+  threshold = -24dB
+  ratio = 6
+}
+
+// A shared room: both tracks feed it, and an EQ shapes what comes back.
+bus room {
+  insert = verb -> air
+  level = -6dB
+}
+
+// A parallel compression bus, fed before the drums' fader.
+bus punch {
+  insert = squash
+  level = -9dB
+}
+
+track bass acid {
+  cutoff = 620Hz
+  send room = -12dB
+}
+
+track beat drums {
+  send room = -9dB
+  send punch = -6dB pre
+}
+
+pattern riff {
+  1 . . . | 5 . . . | 1 . . . | 3 . . .
+}
+
+pattern beat-a drums {
+  bd: X...x...X...x...
+  sd: ....X.......X...
+  ch: x.x.x.x.x.x.x.x.
+}
+
+scene main {
+  bass = riff
+  beat = beat-a
+}
+
+song {
+  main*4
+}

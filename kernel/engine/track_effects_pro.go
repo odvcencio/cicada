@@ -28,6 +28,8 @@ type trackEffectExtra struct {
 	Phaser    *pro.PhaserParams    `json:",omitempty"`
 	Gate      *pro.GateParams      `json:",omitempty"`
 
+	Convolution *ConvolutionInsertParams `json:",omitempty"`
+
 	// keyExtra is the audio delay, in frames, that a gate keyed from another
 	// track adds so the key lines up with the audio. New sets it; a config
 	// never carries it.
@@ -43,6 +45,7 @@ type trackEffectStageExtra struct {
 	multiband *pro.Multiband
 	phaser    *pro.Phaser
 	gate      *pro.Gate
+	conv      *convolutionInsert
 	// keyTap reads the key track before its alignment delay; the engine sets
 	// it for a gate keyed from another track.
 	keyTap func(track int) (float32, float32)
@@ -72,6 +75,9 @@ func (p TrackEffectConfig) extraParamCount() int {
 	if p.Gate != nil {
 		count++
 	}
+	if p.Convolution != nil {
+		count++
+	}
 	return count
 }
 
@@ -79,6 +85,16 @@ func (p TrackEffectConfig) extraParamCount() int {
 func (p TrackEffectConfig) gateLatency(rate int) int {
 	if p.Kind == TrackEffectGate && p.Gate != nil {
 		return p.Gate.LookaheadFrames(rate) + p.keyExtra
+	}
+	return 0
+}
+
+// convolutionLatency is the partition size of a convolution stage in frames,
+// or zero. The wet path is that many frames late and the dry path is delayed
+// to match, so the whole stage is that many frames late.
+func (p TrackEffectConfig) convolutionLatency() int {
+	if p.Kind == TrackEffectConvolution && p.Convolution != nil {
+		return p.Convolution.Partition
 	}
 	return 0
 }
@@ -153,6 +169,10 @@ func (p TrackEffectConfig) validateExtra(rate int) error {
 			}
 			return nil
 		}
+	case TrackEffectConvolution:
+		if p.Convolution != nil {
+			return p.Convolution.Validate()
+		}
 	default:
 		return engineError("track effect kind and parameters do not match")
 	}
@@ -207,6 +227,9 @@ func (s *trackEffectStage) initExtraStage(p TrackEffectConfig, rate int, bpmMill
 			s.gate.AddAudioDelay(p.keyExtra)
 		}
 		return err
+	case TrackEffectConvolution:
+		s.conv, err = newConvolutionInsert(rate, *p.Convolution)
+		return err
 	default:
 		return nil
 	}
@@ -258,6 +281,9 @@ func (s *trackEffectStage) processExtraStage(l, r float32) (float32, float32, bo
 	case s.phaser != nil:
 		outL, outR := s.phaser.Process(l, r)
 		return outL, outR, s.phaser.Fault(), true
+	case s.conv != nil:
+		outL, outR := s.conv.Process(l, r)
+		return outL, outR, s.conv.wet.Fault(), true
 	default:
 		return l, r, false, false
 	}
@@ -284,6 +310,9 @@ func (s *trackEffectStage) resetExtraStage() {
 	}
 	if s.gate != nil {
 		s.gate.Reset()
+	}
+	if s.conv != nil {
+		s.conv.Reset()
 	}
 }
 

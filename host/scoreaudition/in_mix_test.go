@@ -129,3 +129,52 @@ func TestMaskingCountsATrackThatPlaysAtBarStart(t *testing.T) {
 	}
 	t.Logf("step 1 %.1f %v, step 9 %.1f %v", first.BandVsMixDB, first.MaskingBands, ninth.BandVsMixDB, ninth.MaskingBands)
 }
+
+// A send into a bus adds to the bus's output, not only to its inputs, so the
+// gain of the tracks on the bus must not count it as gain.
+func TestInMixBusGainIgnoresSendsIntoTheBus(t *testing.T) {
+	const score = `cicada 2
+tempo 120
+key a minor
+seed 4242
+bus grp { level = 0dB }
+track beat drums { SEND }
+track bass acid { cutoff = 620Hz out = grp }
+pattern riff { 1 1 1 1 | 5 5 5 5 | 1 1 1 1 | 3 3 3 3 }
+pattern beat-a drums {
+  bd: X...x...X...x...
+  sd: ....X.......X...
+}
+scene main { bass = riff beat = beat-a }
+song { main*2 }
+`
+	without := track(t, analyze(t, strings.Replace(score, "SEND", "", 1)), "bass")
+	if without.BusGainDB == nil {
+		t.Fatal("bass is on a bus and must report bus_gain_db")
+	}
+	for name, send := range map[string]string{"post": "send grp = 0dB", "pre": "send grp = 0dB pre"} {
+		got := track(t, analyze(t, strings.Replace(score, "SEND", send, 1)), "bass")
+		if got.BusGainDB == nil {
+			t.Fatalf("%s: bass must report bus_gain_db", name)
+		}
+		if d := *got.BusGainDB - *without.BusGainDB; math.Abs(d) > 0.1 {
+			t.Errorf("%s send: bus_gain_db %.2f with the send, %.2f without; want within 0.1 dB", name, *got.BusGainDB, *without.BusGainDB)
+		}
+	}
+}
+
+// The kit sits on the music bus, so its stem file is the tap times the music
+// gain (-3 dB), while a send takes the tap. The bus gain with a post send from
+// the kit must still be the bus's own level and pan law, -6 dB - 3 dB, within
+// 0.1 dB.
+func TestInMixBusGainWithAPostSendFromAMusicBusTrack(t *testing.T) {
+	base := strings.Replace(skankMajor, "track guitar pluck {}", "bus gbus { out = master level = -6dB }\ntrack guitar pluck { out = gbus }", 1)
+	src := strings.Replace(base, "track kit drums {", "track kit drums { send gbus = 0dB", 1)
+	if src == base {
+		t.Fatal("the fixture's kit track header changed")
+	}
+	g := track(t, analyze(t, src), "guitar")
+	if g.BusGainDB == nil || math.Abs(*g.BusGainDB+9) > 0.1 {
+		t.Fatalf("guitar bus_gain_db %v with a post send from the kit, want -9 +- 0.1", g.BusGainDB)
+	}
+}

@@ -37,6 +37,20 @@ type RoutingConfig struct {
 	// TrackSends lists each track's sends to extra returns, by track index;
 	// it may be shorter than the track count.
 	TrackSends [][]SendConfig `json:",omitempty"`
+	// TrackBusSends lists each track's sends to user group buses, by track
+	// index; it may be shorter than the track count. Native builds only.
+	TrackBusSends [][]BusSendConfig `json:",omitempty"`
+	// BusBusSends lists each group bus's sends to other group buses, by bus
+	// index; it may be shorter than the bus count. Native builds only.
+	BusBusSends [][]BusSendConfig `json:",omitempty"`
+}
+
+// BusSendConfig is a send to a user group bus: Bus is the 1-based group bus,
+// Gain a linear gain 0 to 1, and Pre taps before the fader and pan.
+type BusSendConfig struct {
+	Bus  uint8
+	Gain float64
+	Pre  bool `json:",omitempty"`
 }
 
 // extraReturn is the state of one return in slots C to H. sendL and sendR

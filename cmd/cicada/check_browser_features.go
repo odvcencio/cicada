@@ -12,21 +12,23 @@ import (
 // Feature kinds that portableFeatureRefusals lists and the image encoder
 // refuses.
 const (
-	featureTape          = "tape echo"
-	featureHumanize      = "humanize"
-	featureSamplerChords = "sampler chords"
-	featureKitLanes      = "sampler kit lanes"
-	featureEchoHighpass  = "echo highpass"
-	featureReverbReturns = "reverb returns"
-	featureMultiband     = "multiband"
-	featurePhaser        = "phaser"
-	featureGate          = "gate"
-	featureWavetable     = "wavetable"
-	featureGranular      = "granular"
-	featureGroupBuses    = "group buses"
-	featureNestedBuses   = "nested group buses"
-	featureProceduralIR  = "procedural convolution IR"
-	featureDynamicEQ     = "dynamic EQ"
+	featureTape              = "tape echo"
+	featureHumanize          = "humanize"
+	featureSamplerChords     = "sampler chords"
+	featureKitLanes          = "sampler kit lanes"
+	featureEchoHighpass      = "echo highpass"
+	featureReverbReturns     = "reverb returns"
+	featureMultiband         = "multiband"
+	featurePhaser            = "phaser"
+	featureGate              = "gate"
+	featureConvolutionInsert = "convolution insert"
+	featureWavetable         = "wavetable"
+	featureGranular          = "granular"
+	featureGroupBuses        = "group buses"
+	featureNestedBuses       = "nested group buses"
+	featureProceduralIR      = "procedural convolution IR"
+	featureDynamicEQ         = "dynamic EQ"
+	featureClipFadeShape     = "clip fade shape"
 )
 
 // portableFeatureRefusals lists every use of a feature that portable (browser
@@ -49,6 +51,10 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 		if effect.Kind == "gate" && (project.TrackHasInsert(p, effect.ID) || project.GroupBusHasInsert(p, effect.ID)) {
 			kinds[featureGate] = true
 			messages = append(messages, fmt.Sprintf("effect %s is a gate, which portable images do not have", effect.ID))
+		}
+		if effect.Kind == "convolution" && (project.TrackHasInsert(p, effect.ID) || project.GroupBusHasInsert(p, effect.ID)) {
+			kinds[featureConvolutionInsert] = true
+			messages = append(messages, fmt.Sprintf("effect %s is a convolution insert, which portable images do not have", effect.ID))
 		}
 		if effect.Kind == "eq" && project.EffectHasDynamicEQ(effect) && (project.TrackHasInsert(p, effect.ID) || project.GroupBusHasInsert(p, effect.ID) || project.MasterHasInsert(p, effect.ID)) {
 			kinds[featureDynamicEQ] = true
@@ -173,6 +179,14 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 			messages = append(messages, fmt.Sprintf("bus %s is a custom group bus, which portable images do not support", bus.ID))
 		}
 	}
+	for _, clip := range p.Clips {
+		for _, fade := range []struct{ side, shape string }{{"fade-in", clip.FadeInShape}, {"fade-out", clip.FadeOutShape}} {
+			if fade.shape != "" {
+				kinds[featureClipFadeShape] = true
+				messages = append(messages, fmt.Sprintf("clip %s uses a %s %s, which portable images do not have", clip.Name, fade.shape, fade.side))
+			}
+		}
+	}
 	sort.Strings(messages)
 	diagnostics = make([]notation.Diagnostic, len(messages))
 	for i, message := range messages {
@@ -204,6 +218,8 @@ func imageFeatureKind(message string) string {
 		return featureMultiband
 	case strings.Contains(message, "gate inserts are not supported"):
 		return featureGate
+	case strings.Contains(message, "convolution inserts are not supported"):
+		return featureConvolutionInsert
 	case strings.Contains(message, "portable images do not support wavetable voices"):
 		return featureWavetable
 	case strings.Contains(message, "portable images do not support granular voices"):
@@ -214,6 +230,8 @@ func imageFeatureKind(message string) string {
 		return featureNestedBuses
 	case strings.Contains(message, "portable images do not support custom group buses"):
 		return featureGroupBuses
+	case strings.Contains(message, "portable images play linear clip fades only"):
+		return featureClipFadeShape
 	}
 	return ""
 }

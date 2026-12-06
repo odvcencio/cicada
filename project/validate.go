@@ -144,9 +144,19 @@ func ValidateProject(p *Project) error {
 		if inserted && (kind == "delay" || kind == "tape" || kind == "reverb") && !p.formatAtLeast2() {
 			return fmt.Errorf("CICADA-VERSION: inline %s insert needs edition 2", kind)
 		}
-		if kind == "limiter" || kind == "convolution" {
+		if kind == "limiter" {
 			if !MasterHasInsert(p, effect.ID) {
 				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on master", effect.ID)
+			}
+		}
+		if kind == "convolution" {
+			if !MasterHasInsert(p, effect.ID) && !trackHasInsert(p, effect.ID) && !groupBusHasInsert(p, effect.ID) {
+				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on a track, bus, or master", effect.ID)
+			}
+			if trackHasInsert(p, effect.ID) || groupBusHasInsert(p, effect.ID) || musicHasInsert(p, effect.ID) {
+				if err := validateConvolutionInsert(p, effect); err != nil {
+					return fmt.Errorf("effect %s: %w", effect.ID, err)
+				}
 			}
 		}
 		if kind == "transient" || kind == "width" || kind == "multiband" {
@@ -234,6 +244,9 @@ func ValidateProject(p *Project) error {
 				return fmt.Errorf("effect %s: %w", effect.ID, err)
 			}
 		}
+	}
+	if err := validateConvolutionInsertLimit(p); err != nil {
+		return err
 	}
 	if kindCounts["delay"]+kindCounts["tape"] > 1 {
 		return fmt.Errorf("CICADA-UNSUPPORTED: multiple delay instances are not implemented (a tape echo is the delay return)")
@@ -514,7 +527,18 @@ func ValidateProject(p *Project) error {
 		}
 		if p.formatAtLeast2() {
 			seenSends := map[string]bool{}
+			seenBusSends := map[string]bool{}
 			for _, send := range track.Mixer.Sends {
+				if isGroupBusID(p, send.To) {
+					out := track.Mixer.Bus
+					if track.Mixer.Out != nil {
+						out = *track.Mixer.Out
+					}
+					if err := validateGroupBusSend("track "+track.ID, track.ID, out, send, seenBusSends); err != nil {
+						return err
+					}
+					continue
+				}
 				effect, exists := effects[send.To]
 				if !exists {
 					return fmt.Errorf("track %s send references unknown effect %s", track.ID, send.To)
@@ -582,8 +606,8 @@ func ValidateProject(p *Project) error {
 				if groupBusCount > engine.MaxGroupBuses {
 					return fmt.Errorf("CICADA-LIMIT: a project has at most %d group buses", engine.MaxGroupBuses)
 				}
-				if bus.Mixer.Solo || (bus.Mixer.Mute && !(bus.Mixer.Level != nil && bus.Mixer.Level.Unit == "enum" && bus.Mixer.Level.Text == "off")) {
-					return fmt.Errorf("CICADA-UNSUPPORTED: bus %s mute/solo is not implemented", bus.ID)
+				if bus.Mixer.Solo {
+					return fmt.Errorf("CICADA-UNSUPPORTED: bus %s solo is not implemented", bus.ID)
 				}
 				if bus.Mixer.Out != nil && *bus.Mixer.Out != "music" && *bus.Mixer.Out != "master" {
 					out := *bus.Mixer.Out
@@ -987,7 +1011,14 @@ func validateGroupBusInsertsAndSends(p *Project, bus Bus, effects map[string]Eff
 		return fmt.Errorf("bus %s requires a declared reverb for send_b", bus.ID)
 	}
 	seenSends := map[string]bool{}
+	seenBusSends := map[string]bool{}
 	for _, send := range bus.Mixer.Sends {
+		if isGroupBusID(p, send.To) {
+			if err := validateGroupBusSend("bus "+bus.ID, bus.ID, busOutID(bus), send, seenBusSends); err != nil {
+				return err
+			}
+			continue
+		}
 		effect, exists := effects[send.To]
 		if !exists {
 			return fmt.Errorf("bus %s send references unknown effect %s", bus.ID, send.To)

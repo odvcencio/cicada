@@ -931,7 +931,10 @@ func writeMixerSettings(out *strings.Builder, mixer Mixer, owner string) {
 	if mixer.panSet {
 		out.WriteString("\n  pan = " + decimal(mixer.Pan))
 	}
-	if mixer.muteSet {
+	// A group bus with level = off is already muted; writing mute = on beside
+	// it would ask for the two flags that a bus refuses together.
+	levelOff := owner != "master" && owner != "music" && owner != "sfx" && mixer.Level != nil && mixer.Level.Text == "off"
+	if mixer.muteSet && !(levelOff && mixer.Mute) {
 		value := "off"
 		if mixer.Mute {
 			value = "on"

@@ -276,6 +276,13 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 		}
 		p.Kind, p.Gate = engine.TrackEffectGate, &v
 		return p, sidechain, p.Validate(rate)
+	case "convolution":
+		v, err := convolutionInsertParams(effect)
+		if err != nil {
+			return p, "", err
+		}
+		p.Kind, p.Convolution = engine.TrackEffectConvolution, &v
+		return p, "", p.Validate(rate)
 	}
 	return p, "", fmt.Errorf("CICADA-UNSUPPORTED: %s as a track insert is not implemented", semanticEffectKind(effect))
 }
