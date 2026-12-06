@@ -83,6 +83,13 @@ type Report struct {
 
 	// Fields below were added within cicada.audition/1.
 
+	// TrackMeasures says where each track is measured: "in_mix", after the
+	// gain of its group buses. A report without it measured each track on its
+	// own stem, before the buses: level_vs_loudest_db, energy_share_pct and
+	// band_vs_mix_db then mean the track alone, and band_vs_mix_db covered the
+	// whole range.
+	TrackMeasures string `json:"track_measures"`
+
 	// SelectedTracks lists the tracks chosen with Options.Tracks, in score
 	// order; absent when every track is analyzed.
 	SelectedTracks []string        `json:"selected_tracks,omitempty"`
@@ -151,7 +158,9 @@ type BarReport struct {
 type TrackReport struct {
 	ID                string    `json:"id"`
 	Silent            bool      `json:"silent"`
-	RMSdBFS           float64   `json:"rms_dbfs"`
+	RMSdBFS           float64   `json:"rms_dbfs"`              // the track's own level, before any group bus
+	InMixRMSdBFS      float64   `json:"in_mix_rms_dbfs"`       // rms_dbfs plus bus_gain_db: the level where the track sits in the mix
+	BusGainDB         *float64  `json:"bus_gain_db,omitempty"` // gain of the group buses on the track's out path over the range; absent without a bus
 	LevelVsLoudestDB  float64   `json:"level_vs_loudest_db"`
 	EnergySharePct    float64   `json:"energy_share_pct"`
 	BandVsMixDB       float64   `json:"band_vs_mix_db"`          // energy in the track's active mixing bands (or 125 Hz-2 kHz with NoBands) re the whole mix
@@ -367,7 +376,16 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	}
 	defer os.RemoveAll(tmp)
 	stemDir := filepath.Join(tmp, "stems")
-	ropts := render.Options{SampleRate: rate, Bits: 32, From: opts.From, Bars: bars, AssetRoot: opts.AssetDir, AssetDir: opts.AssetDir, MaxResidentPCM: opts.MaxResidentPCM, NoteTap: notes.tap, Jobs: opts.Jobs, StemTracks: opts.Tracks, StemBuses: len(opts.Tracks) > 0, TrackStemsOnly: true, Macros: opts.Macros, State: opts.State}
+	// A track choice limits which stems the analysis reads, not which the
+	// render writes when the score has group buses: a bus's gain needs every
+	// track that feeds it.
+	stemTracks := opts.Tracks
+	for _, b := range p.Buses {
+		if b.ID != "music" && b.ID != "sfx" {
+			stemTracks = nil
+		}
+	}
+	ropts := render.Options{SampleRate: rate, Bits: 32, From: opts.From, Bars: bars, AssetRoot: opts.AssetDir, AssetDir: opts.AssetDir, MaxResidentPCM: opts.MaxResidentPCM, NoteTap: notes.tap, Jobs: opts.Jobs, StemTracks: stemTracks, StemBuses: len(opts.Tracks) > 0, TrackStemsOnly: true, Macros: opts.Macros, State: opts.State}
 	if _, err := render.Stems(score, ropts, stemDir); err != nil {
 		return nil, err
 	}
@@ -398,6 +416,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	a := &Analysis{rate: rate, specHop: specHopSize, firstBarIdx: opts.From, framesPerBar: framesPerBar}
 	r := &a.Report
 	r.Schema, r.Format, r.Title, r.SampleRate = Schema, FormatVersion, p.Title, rate
+	r.TrackMeasures = "in_mix"
 	cellsPerBeat := int(meterMap.BeatTicks(0) / seq.TicksPerStep)
 	if p.Meter != nil && len(p.Meter.Groups) > 0 {
 		for _, group := range p.Meter.Groups {
@@ -437,6 +456,19 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 	}
 
+	// Where each track sits in the mix: the gain of the group buses on its
+	// out path. The stems are taken before the buses.
+	pathGain, routed, err := trackPathGains(stemDir, p, stems, selected)
+	if err != nil {
+		return nil, err
+	}
+	gainOf := func(ti int) float64 {
+		if pathGain == nil {
+			return 1
+		}
+		return pathGain[ti]
+	}
+
 	// Chroma and band power, one frame per sixteenth note.
 	frames := bars * framesPerBar
 	chromaPlan := newPlan(chromaFFT)
@@ -471,12 +503,17 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		})
 		return chroma, band
 	}
-	trackBand := func(sig stereo) float64 {
+	// trackBand is the 125 Hz-2 kHz energy of sig over the frames of the bars
+	// in on, and mixBandOn the mix's over the same frames.
+	trackBand := func(sig stereo, on []bool) float64 {
 		var total float64
 		magFrames(sig, chromaPlan, frames, func(i int) int {
 			tick := fromTick + int64(i)*(seq.TicksPerStep) + seq.TicksPerStep/2
 			return int(clock.SampleAtTick(tick)-baseSample) - chromaFFT/2
-		}, func(_ int, mag []float64) {
+		}, func(i int, mag []float64) {
+			if !on[i/framesPerBar] {
+				return
+			}
 			for k := range mag {
 				if inBand[k] {
 					total += mag[k] * mag[k]
@@ -494,9 +531,9 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	}
 	layout := newBandLayout(barStarts)
 	bandFrames := make([][][numBands]float64, len(p.Tracks))
-	var mixBandEnergy [numBands]float64
+	var mixBandFrames [][numBands]float64
 	if !opts.NoBands {
-		mixBandEnergy = sumBandPower(bandPower(mix, chromaPlan, binBand, layout))
+		mixBandFrames = bandPower(mix, chromaPlan, binBand, layout)
 	}
 	var mixBand, pitchedBand []float64
 	a.chroma, pitchedBand = chromaOf(pitchedMix)
@@ -644,6 +681,13 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 	}
 	acts := notes.activity(cfg, len(p.Tracks), fromTick, bars, sustain, barSounding)
+	// The bars that masking is measured over are exactly the bars of the
+	// track's sounding_spans: the same levels and the same test as measure.go.
+	maskBars := make([][]bool, len(p.Tracks))
+	for ti := range p.Tracks {
+		full, test := barLevels(stems[ti], barSample, bars, int(tailGraceS*float64(rate)), played[ti], acts[ti].played)
+		_, maskBars[ti] = sounding(full, test)
+	}
 	var maxEnergy float64
 	for ti, track := range p.Tracks {
 		tr := TrackReport{ID: track.ID, Rhythm: make([]float64, framesPerBar)}
@@ -652,8 +696,19 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		for i := range s.L {
 			energy += float64(s.L[i])*float64(s.L[i]) + float64(s.R[i])*float64(s.R[i])
 		}
+		// The energy of the track in the mix: its own energy times the gain of
+		// the buses on its path.
+		g := gainOf(ti)
+		energy *= g
 		work[ti].energy = energy
 		tr.RMSdBFS = round(rmsDB(s), 1)
+		tr.InMixRMSdBFS = tr.RMSdBFS
+		if routed != nil && routed[ti] {
+			busDB := 10 * math.Log10(g)
+			tr.BusGainDB = new(float64)
+			*tr.BusGainDB = round(busDB, 1)
+			tr.InMixRMSdBFS = round(math.Max(-120, rmsDB(s)+busDB), 1)
+		}
 		if rmsDB(s) < silentDB {
 			tr.Silent = true
 			r.Tracks = append(r.Tracks, tr)
@@ -681,18 +736,35 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		tr.ActiveBars = activeBars
 		tr.OnsetsPerBar = round(float64(tr.Onsets)/float64(activeBars), 2)
 		tr.CentroidHz = round(trackCentroid(s, rate), 0)
+		// Masking is measured over the bars where the track sounds, with its
+		// power scaled to where it sits in the mix.
+		on := maskBars[ti]
+		sounds := slices.Contains(on, true)
 		if !opts.NoBands {
 			bandFrames[ti] = bandPower(s, chromaPlan, binBand, layout)
-			if v, bands, ok := registerBandVsMixDB(sumBandPower(bandFrames[ti]), mixBandEnergy); ok {
+		}
+		switch {
+		case !sounds:
+			// No bar sounds: nothing to measure, so no masking verdict.
+		case !opts.NoBands:
+			if v, bands, ok := registerBandVsMixDB(scaleBandPower(sumBandPowerBars(bandFrames[ti], layout, on), g), sumBandPowerBars(mixBandFrames, layout, on)); ok {
 				tr.BandVsMixDB = round(v, 1)
 				tr.MaskingBands = bands
-			} else {
-				tr.BandVsMixDB = round(bandDB(trackBand(s), allM), 1)
+				break
 			}
-		} else {
-			tr.BandVsMixDB = round(bandDB(trackBand(s), allM), 1)
+			fallthrough // no band power in the sounding bars: measure 125 Hz-2 kHz
+		default:
+			var mixOn float64
+			for i, v := range mixBand {
+				if on[i/framesPerBar] {
+					mixOn += v
+				}
+			}
+			tr.BandVsMixDB = round(bandDB(g*trackBand(s, on), mixOn), 1)
 		}
-		tr.Masked = tr.BandVsMixDB < maskedBelowDB
+		// A track on a muted group bus (path gain at the floor) is not heard,
+		// so it has no masking verdict.
+		tr.Masked = sounds && g > minBusEnergyGain && tr.BandVsMixDB < maskedBelowDB
 		tr.AttackMs, tr.Decay20Ms, tr.Decay20LowerBound = noteShape(s, peaks, rate)
 		tr.Rhythm, tr.SwingPercent = rhythmProfile(env, rate, clock, meterMap, baseSample, opts.From, bars, acts[ti])
 		r.Tracks = append(r.Tracks, tr)

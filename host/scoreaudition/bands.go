@@ -1,10 +1,13 @@
 package scoreaudition
 
 import (
+	"fmt"
 	"math"
+	"path/filepath"
 	"sort"
 
 	"m31labs.dev/cicada/kernel/dsp/detmath"
+	"m31labs.dev/cicada/project"
 )
 
 // The bands that mixing decisions use. Edges are fixed: a band holds the FFT
@@ -251,4 +254,137 @@ func owner(band int, energy []float64, ids []string, use []bool, frames float64,
 		o.Collision = 100*energy[order[0]]/total > collisionSharePct && 100*energy[order[1]]/total > collisionSharePct
 	}
 	return o
+}
+
+// sumBandPowerBars sums bandPower frames into one total per band over the bars
+// where on is true; a bar past the end of on does not count.
+func sumBandPowerBars(frames [][numBands]float64, layout bandLayout, on []bool) [numBands]float64 {
+	var total [numBands]float64
+	for f, fr := range frames {
+		if b := layout.bar[f]; b >= len(on) || !on[b] {
+			continue
+		}
+		for k, e := range fr {
+			total[k] += e
+		}
+	}
+	return total
+}
+
+// scaleBandPower multiplies every band's power by gain, an energy ratio.
+func scaleBandPower(e [numBands]float64, gain float64) [numBands]float64 {
+	for k := range e {
+		e[k] *= gain
+	}
+	return e
+}
+
+// minBusEnergyGain floors a bus's energy gain at -120 dB, so a muted bus
+// leaves its tracks at the floor and not at minus infinity.
+const minBusEnergyGain = 1e-12
+
+// trackPathGains returns, for each track, the energy ratio that the group
+// buses on its out path apply to it, and whether the track routes through a
+// user bus at all. A bus's ratio is the energy of its stem over the energy of
+// the sample-wise sum of its direct inputs: the stems of the tracks whose out
+// is that bus and the stems of the buses that send to it. A bus with no input
+// energy has ratio 1. A track's ratio is the product of the ratios of the
+// buses on its path. stems holds the tracks that were read; the others are
+// read from dir. It returns nil, nil for a score with no user bus.
+//
+// The ratio is one number for the whole range, so it describes level changes
+// and averaged compression; it is not a per-bar gain.
+func trackPathGains(dir string, p *project.Project, stems []stereo, read []bool) (gain []float64, routed []bool, err error) {
+	busIndex := map[string]int{}
+	var buses []project.Bus
+	for _, b := range p.Buses {
+		if b.ID == "music" || b.ID == "sfx" {
+			continue
+		}
+		busIndex[b.ID] = len(buses)
+		buses = append(buses, b)
+	}
+	if len(buses) == 0 {
+		return nil, nil, nil
+	}
+	busOut := func(i int) string {
+		if buses[i].Mixer.Out != nil {
+			return *buses[i].Mixer.Out
+		}
+		return "music"
+	}
+	busStems := make([]stereo, len(buses))
+	loaded := make([]bool, len(buses))
+	loadBus := func(i int) (stereo, error) {
+		if !loaded[i] {
+			s, _, err := readFloatWAV(filepath.Join(dir, "bus-"+buses[i].ID+".wav"))
+			if err != nil {
+				return stereo{}, err
+			}
+			busStems[i], loaded[i] = s, true
+		}
+		return busStems[i], nil
+	}
+	energy := func(s stereo) (e float64) {
+		for i := range s.L {
+			e += float64(float64(s.L[i])*float64(s.L[i])) + float64(float64(s.R[i])*float64(s.R[i]))
+		}
+		return e
+	}
+	ratio := make([]float64, len(buses))
+	for i, bus := range buses {
+		out, err := loadBus(i)
+		if err != nil {
+			return nil, nil, err
+		}
+		sum := stereo{L: make([]float32, out.Len()), R: make([]float32, out.Len())}
+		add := func(s stereo) {
+			for k := 0; k < len(sum.L) && k < s.Len(); k++ {
+				sum.L[k] += s.L[k]
+				sum.R[k] += s.R[k]
+			}
+		}
+		for ti, track := range p.Tracks {
+			if track.Mixer.Bus != bus.ID {
+				continue
+			}
+			if read[ti] {
+				add(stems[ti])
+				continue
+			}
+			s, _, err := readFloatWAV(filepath.Join(dir, fmt.Sprintf("%02d-%s.wav", ti+1, track.ID)))
+			if err != nil {
+				return nil, nil, err
+			}
+			add(s)
+		}
+		for j := range buses {
+			if j != i && busOut(j) == bus.ID {
+				child, err := loadBus(j)
+				if err != nil {
+					return nil, nil, err
+				}
+				add(child)
+			}
+		}
+		ratio[i] = 1
+		if in := energy(sum); in > 0 {
+			ratio[i] = math.Max(minBusEnergyGain, energy(out)/in)
+		}
+	}
+	gain, routed = make([]float64, len(p.Tracks)), make([]bool, len(p.Tracks))
+	for ti, track := range p.Tracks {
+		gain[ti] = 1
+		id := track.Mixer.Bus
+		for step := 0; step <= len(buses); step++ {
+			i, ok := busIndex[id]
+			if !ok {
+				break
+			}
+			routed[ti] = true
+			gain[ti] = math.Max(minBusEnergyGain, gain[ti]*ratio[i])
+			id = busOut(i)
+		}
+	}
+	return gain, routed, nil
 }
