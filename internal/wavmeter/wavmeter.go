@@ -17,6 +17,7 @@ import (
 	"github.com/mewkiz/flac"
 
 	"m31labs.dev/cicada/audioasset"
+	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/kernel/loudness"
 )
 
@@ -149,7 +150,7 @@ func dbOrNil(x float64) *float64 {
 	if x <= 0 || math.IsNaN(x) || math.IsInf(x, 0) {
 		return nil
 	}
-	return ptr(20 * math.Log10(x))
+	return ptr(20 * detmath.Log10(x))
 }
 
 func finiteOrNil(x float64) *float64 {
