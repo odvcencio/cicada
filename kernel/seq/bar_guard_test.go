@@ -130,16 +130,15 @@ const (
 // map because their data carries no meter yet. Every other caller passes the
 // song's map.
 var zeroMeterMapAllowlist = map[[2]string]barAllowance{
-	{"project/meter.go", "Project.MeterMap"}:                         {1, meterHook},
-	{"edit/apply.go", "Context.MeterMap"}:                            {1, meterHook},
-	{"host/kernelimage/meter.go", "configMeterMap"}:                  {1, "an image without a meter table (header flag bit 7) is 4/4"},
-	{"host/takejournal/journal.go", "Timeline.MeterMap"}:             {1, "a take recorded before songs could declare a meter carries none, so it is 4/4"},
-	{"render/wav_timing.go", "wavTiming.meterMap"}:                   {1, "timing chunk versions 1 and 2 record no meter, so they are 4/4 (version 3 records it)"},
-	{"smf/import.go", "ImportSource"}:                                {1, noMeterYet + "the importer accepts 4/4 files only (spec phase 6)"},
-	{"smf/import.go", "writeImport"}:                                 {1, noMeterYet + "the importer writes a 4/4 song (spec phase 6)"},
-	{"cmd/cicada/studio_transport.go", "studioTransport.meterMap"}:   {1, noMeterYet + "with no player there is no song yet"},
-	{"cmd/cicada-kernel-wasm/main.go", "nextBar"}:                    {1, noMeterYet + "a fallback before the engine exists"},
-	{"workstation/control/grid.go", "GridMeterMap"}:                  {1, silentPhase2 + "the browser engine's one map: it reads server-written positions as 4/4 until phase 5 sends it the song's"},
+	{"project/meter.go", "Project.MeterMap"}:                       {1, meterHook},
+	{"edit/apply.go", "Context.MeterMap"}:                          {1, meterHook},
+	{"host/kernelimage/meter.go", "configMeterMap"}:                {1, "an image without a meter table (header flag bit 7) is 4/4"},
+	{"host/takejournal/journal.go", "Timeline.MeterMap"}:           {1, "a take recorded before songs could declare a meter carries none, so it is 4/4"},
+	{"render/wav_timing.go", "wavTiming.meterMap"}:                 {1, "timing chunk versions 1 and 2 record no meter, so they are 4/4 (version 3 records it)"},
+	{"smf/import.go", "importMeter"}:                               {3, "an error return: the zero map goes out only with an error, which every caller returns without reading the map"},
+	{"cmd/cicada/studio_transport.go", "studioTransport.meterMap"}: {1, noMeterYet + "with no player there is no song yet"},
+	{"cmd/cicada-kernel-wasm/main.go", "nextBar"}:                  {1, noMeterYet + "a fallback before the engine exists"},
+	{"workstation/control/grid.go", "GridMeterMap"}:                {1, silentPhase2 + "the browser engine's one map: it reads server-written positions as 4/4 until phase 5 sends it the song's"},
 }
 
 var (
