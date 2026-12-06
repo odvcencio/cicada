@@ -6,11 +6,15 @@ import "m31labs.dev/cicada/kernel/fx/pro"
 
 const inlineTimeFXEnabled = false
 
+const sidechainKinds = "compressor or dynamic EQ"
+
 type trackEffectExtra struct{}
 
 func (p TrackEffectConfig) extraParamCount() int { return 0 }
 
 func (p TrackEffectConfig) hasDynamicEQ() bool { return false }
+
+func (p TrackEffectConfig) gateLatency(rate int) int { return 0 }
 
 func (p TrackEffectConfig) validateExtra(rate int) error { return nil }
 

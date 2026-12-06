@@ -50,7 +50,7 @@ var effectCompilers = map[string]string{
 	"DriveParamsFromValues": "drive", "DelayParamsFromValues": "delay", "ReverbParamsFromValues": "reverb",
 	"CompSpecFromValues": "comp", "ChorusParamsFromValues": "chorus", "DeesserParamsFromValues": "deesser",
 	"AmpCabParamsFromValues": "ampcab", "TapeParamsFromValues": "tape", "convolutionSpec": "convolution",
-	"MultibandParamsFromValues": "multiband", "PhaserParamsFromValues": "phaser",
+	"MultibandParamsFromValues": "multiband", "PhaserParamsFromValues": "phaser", "GateParamsFromValues": "gate",
 	"masterEffectParams": "",
 }
 

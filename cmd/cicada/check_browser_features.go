@@ -20,6 +20,7 @@ const (
 	featureReverbReturns = "reverb returns"
 	featureMultiband     = "multiband"
 	featurePhaser        = "phaser"
+	featureGate          = "gate"
 	featureWavetable     = "wavetable"
 	featureGranular      = "granular"
 	featureGroupBuses    = "group buses"
@@ -44,6 +45,10 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 		if effect.Kind == "phaser" && (project.TrackHasInsert(p, effect.ID) || project.GroupBusHasInsert(p, effect.ID) || project.MasterHasInsert(p, effect.ID)) {
 			kinds[featurePhaser] = true
 			messages = append(messages, fmt.Sprintf("effect %s is a phaser, which portable images do not have", effect.ID))
+		}
+		if effect.Kind == "gate" && (project.TrackHasInsert(p, effect.ID) || project.GroupBusHasInsert(p, effect.ID)) {
+			kinds[featureGate] = true
+			messages = append(messages, fmt.Sprintf("effect %s is a gate, which portable images do not have", effect.ID))
 		}
 		if effect.Kind == "eq" && project.EffectHasDynamicEQ(effect) && (project.TrackHasInsert(p, effect.ID) || project.GroupBusHasInsert(p, effect.ID) || project.MasterHasInsert(p, effect.ID)) {
 			kinds[featureDynamicEQ] = true
@@ -197,6 +202,8 @@ func imageFeatureKind(message string) string {
 			return featurePhaser
 		}
 		return featureMultiband
+	case strings.Contains(message, "gate inserts are not supported"):
+		return featureGate
 	case strings.Contains(message, "portable images do not support wavetable voices"):
 		return featureWavetable
 	case strings.Contains(message, "portable images do not support granular voices"):

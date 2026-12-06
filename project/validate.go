@@ -127,7 +127,7 @@ func ValidateProject(p *Project) error {
 	kindCounts := map[string]int{}
 	for _, effect := range p.Effects {
 		kind := semanticEffectKind(effect)
-		if kind != "drive" && kind != "delay" && kind != "reverb" && kind != "comp" && kind != "eq" && kind != "transient" && kind != "width" && kind != "limiter" && kind != "convolution" && kind != "deesser" && kind != "ampcab" && kind != "chorus" && kind != "tape" && kind != "multiband" && kind != "phaser" {
+		if kind != "drive" && kind != "delay" && kind != "reverb" && kind != "comp" && kind != "eq" && kind != "transient" && kind != "width" && kind != "limiter" && kind != "convolution" && kind != "deesser" && kind != "ampcab" && kind != "chorus" && kind != "tape" && kind != "multiband" && kind != "phaser" && kind != "gate" {
 			return fmt.Errorf("CICADA-UNSUPPORTED: effect kind %s is not implemented", kind)
 		}
 		if effect.ID == "music" || effect.ID == "sfx" || !validID(effect.ID) {
@@ -160,6 +160,17 @@ func ValidateProject(p *Project) error {
 			}
 			if !trackHasInsert(p, effect.ID) && !groupBusHasInsert(p, effect.ID) {
 				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on a track or bus", effect.ID)
+			}
+		}
+		if kind == "gate" {
+			if MasterHasInsert(p, effect.ID) || musicHasInsert(p, effect.ID) {
+				return fmt.Errorf("CICADA-UNSUPPORTED: a gate is supported only as a track or group bus insert")
+			}
+			if !trackHasInsert(p, effect.ID) && !groupBusHasInsert(p, effect.ID) {
+				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on a track or bus", effect.ID)
+			}
+			if _, _, err := GateParamsFromValues(effect.Params); err != nil {
+				return fmt.Errorf("effect %s: %w", effect.ID, err)
 			}
 		}
 		if kind == "drive" {
@@ -675,12 +686,14 @@ func ValidateProject(p *Project) error {
 	}
 	for _, effect := range p.Effects {
 		kind := semanticEffectKind(effect)
-		if kind != "comp" && kind != "eq" {
+		if kind != "comp" && kind != "eq" && kind != "gate" {
 			continue
 		}
 		var sc string
 		if kind == "comp" {
 			_, sc, _ = CompSpecFromValues(effect.Params)
+		} else if kind == "gate" {
+			_, sc, _ = GateParamsFromValues(effect.Params)
 		} else {
 			_, sc, _, _ = eqSpecFromValues(effect.Params)
 		}
@@ -1017,6 +1030,9 @@ func validateTrackAndBusSidechains(p *Project, tracks map[string]Track, effects 
 			return sc
 		case "eq":
 			_, sc, _, _ := eqSpecFromValues(effect.Params)
+			return sc
+		case "gate":
+			_, sc, _ := GateParamsFromValues(effect.Params)
 			return sc
 		default:
 			return ""

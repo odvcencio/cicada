@@ -19,6 +19,8 @@ func validatePortableTrackEffect(p engine.TrackEffectConfig) error {
 		return imageError("inline delay, tape, and reverb inserts are not supported in portable browser images")
 	case engine.TrackEffectMultiband, engine.TrackEffectPhaser:
 		return imageError("multiband and phaser inserts are not supported in portable browser images")
+	case engine.TrackEffectGate:
+		return imageError("gate inserts are not supported in portable browser images")
 	}
 	return nil
 }

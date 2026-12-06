@@ -8,6 +8,10 @@ import (
 	"m31labs.dev/cicada/kernel/fx/tape"
 )
 
+// sidechainKinds names the inserts that take an external key, for the refusal
+// message. The core build keeps its original text, so its bytes do not change.
+const sidechainKinds = "compressor, dynamic EQ or gate"
+
 const (
 	inlineTimeFXEnabled = true
 	inlineTapeWet       = 0.25
@@ -22,6 +26,12 @@ type trackEffectExtra struct {
 	Reverb    *fx.ReverbParams     `json:",omitempty"`
 	Multiband *pro.MultibandParams `json:",omitempty"`
 	Phaser    *pro.PhaserParams    `json:",omitempty"`
+	Gate      *pro.GateParams      `json:",omitempty"`
+
+	// keyExtra is the audio delay, in frames, that a gate keyed from another
+	// track adds so the key lines up with the audio. New sets it; a config
+	// never carries it.
+	keyExtra int
 }
 
 type trackEffectStageExtra struct {
@@ -32,6 +42,10 @@ type trackEffectStageExtra struct {
 	reverb    *fx.Reverb
 	multiband *pro.Multiband
 	phaser    *pro.Phaser
+	gate      *pro.Gate
+	// keyTap reads the key track before its alignment delay; the engine sets
+	// it for a gate keyed from another track.
+	keyTap func(track int) (float32, float32)
 }
 
 func (p TrackEffectConfig) hasDynamicEQ() bool {
@@ -55,7 +69,23 @@ func (p TrackEffectConfig) extraParamCount() int {
 	if p.Phaser != nil {
 		count++
 	}
+	if p.Gate != nil {
+		count++
+	}
 	return count
+}
+
+// gateLatency is the lookahead delay of a gate stage in frames, or zero.
+func (p TrackEffectConfig) gateLatency(rate int) int {
+	if p.Kind == TrackEffectGate && p.Gate != nil {
+		return p.Gate.LookaheadFrames(rate) + p.keyExtra
+	}
+	return 0
+}
+
+// canTakeSidechain reports whether the stage can be keyed from another track.
+func (p TrackEffectConfig) canTakeSidechain() bool {
+	return p.Kind == TrackEffectComp || (p.Kind == TrackEffectEQ && p.hasDynamicEQ()) || p.Kind == TrackEffectGate
 }
 
 func (p TrackEffectConfig) validateExtra(rate int) error {
@@ -116,6 +146,13 @@ func (p TrackEffectConfig) validateExtra(rate int) error {
 			}
 			return nil
 		}
+	case TrackEffectGate:
+		if p.Gate != nil {
+			if err := p.Gate.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+			return nil
+		}
 	default:
 		return engineError("track effect kind and parameters do not match")
 	}
@@ -163,6 +200,13 @@ func (s *trackEffectStage) initExtraStage(p TrackEffectConfig, rate int, bpmMill
 	case TrackEffectPhaser:
 		s.phaser, err = pro.NewPhaser(rate, *p.Phaser)
 		return err
+	case TrackEffectGate:
+		s.gate, err = pro.NewGate(rate, *p.Gate)
+		if err == nil {
+			s.sidechainTrack = p.SidechainTrack
+			s.gate.AddAudioDelay(p.keyExtra)
+		}
+		return err
 	default:
 		return nil
 	}
@@ -177,6 +221,20 @@ func (s *trackEffectStage) processExtraStageWithSidechain(l, r float32, tap func
 		}
 		outL, outR := s.dynEQ.Process(l, r)
 		return outL, outR, s.dynEQ.Fault(), true
+	}
+	if s.gate != nil {
+		if s.sidechainTrack > 0 && (s.keyTap != nil || tap != nil) {
+			var keyL, keyR float32
+			if s.keyTap != nil {
+				keyL, keyR = s.keyTap(s.sidechainTrack - 1)
+			} else {
+				keyL, keyR = tap(s.sidechainTrack - 1)
+			}
+			outL, outR := s.gate.ProcessSidechain(l, r, keyL, keyR)
+			return outL, outR, s.gate.Fault(), true
+		}
+		outL, outR := s.gate.Process(l, r)
+		return outL, outR, s.gate.Fault(), true
 	}
 	return s.processExtraStage(l, r)
 }
@@ -223,6 +281,9 @@ func (s *trackEffectStage) resetExtraStage() {
 	}
 	if s.phaser != nil {
 		s.phaser.Reset()
+	}
+	if s.gate != nil {
+		s.gate.Reset()
 	}
 }
 

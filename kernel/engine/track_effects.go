@@ -54,6 +54,7 @@ const (
 	TrackEffectReverb
 	TrackEffectMultiband
 	TrackEffectPhaser
+	TrackEffectGate
 )
 
 // TrackEffectConfig is copied into independent, bounded audio-thread state.
@@ -76,8 +77,8 @@ func (p TrackEffectConfig) Validate(rate int) error {
 	if p.SidechainTrack < 0 || p.SidechainTrack > MaxTracks {
 		return engineError("track compressor sidechain track is out of range")
 	}
-	if p.SidechainTrack != 0 && p.Kind != TrackEffectComp && !(p.Kind == TrackEffectEQ && p.hasDynamicEQ()) {
-		return engineError("external sidechain is only supported on compressor or dynamic EQ inserts")
+	if p.SidechainTrack != 0 && p.Kind != TrackEffectComp && !(p.Kind == TrackEffectEQ && p.hasDynamicEQ()) && !(inlineTimeFXEnabled && p.Kind == TrackEffectGate) {
+		return engineError("external sidechain is only supported on " + sidechainKinds + " inserts")
 	}
 	if p.SidechainTrack != 0 && !trackSidechainEnabled {
 		return engineError("external track sidechain is not supported in this kernel build")
@@ -164,6 +165,9 @@ func trackInsertLatency(p *TrackConfig, rate int) int {
 		}
 		if s.Kind == TrackEffectTransient && s.Transient != nil && (s.Transient.AttackDB != 0 || s.Transient.SustainDB != 0) {
 			n += int(math.Ceil(.001 * float64(rate)))
+		}
+		if inlineTimeFXEnabled && s.Kind == TrackEffectGate {
+			n += s.gateLatency(rate)
 		}
 	}
 	return n

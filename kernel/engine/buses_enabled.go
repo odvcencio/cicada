@@ -67,6 +67,7 @@ type groupBusEngineState struct {
 	hasTrackSidechain bool
 	hasBusSidechain   bool
 	sidechainTap      []Stereo
+	keyTap            []Stereo // the track before its alignment delay; only keyed gates read it
 	sidechainSource   []bool
 	sidechainOrder    []int
 	renderedCache     []Stereo
@@ -75,6 +76,7 @@ type groupBusEngineState struct {
 
 //go:noinline
 func (e *Engine) initGroupBuses(cfg *Config) error {
+	prepareKeyedGates(cfg)
 	if len(cfg.GroupBuses) > MaxGroupBuses {
 		return engineError("group buses exceed eight")
 	}
@@ -151,7 +153,7 @@ func (e *Engine) initGroupBuses(cfg *Config) error {
 		}
 		if len(b.InsertChain) > 0 {
 			for _, stage := range b.InsertChain {
-				if (stage.Kind == TrackEffectComp || (stage.Kind == TrackEffectEQ && stage.hasDynamicEQ())) && stage.SidechainTrack > 0 {
+				if stage.canTakeSidechain() && stage.SidechainTrack > 0 {
 					if stage.SidechainTrack > cfg.Tracks {
 						return engineError("invalid group bus compressor sidechain track")
 					}
@@ -249,12 +251,17 @@ func (e *Engine) initSidechain(cfg *Config) error {
 	for i := 0; i < cfg.Tracks; i++ {
 		for _, stage := range cfg.Track[i].InsertChain {
 			if stage.SidechainTrack > 0 {
-				if (stage.Kind != TrackEffectComp && !(stage.Kind == TrackEffectEQ && stage.hasDynamicEQ())) || stage.SidechainTrack > cfg.Tracks || stage.SidechainTrack == i+1 {
+				if !stage.canTakeSidechain() || stage.SidechainTrack > cfg.Tracks || stage.SidechainTrack == i+1 {
 					return engineError("invalid track compressor sidechain")
 				}
 				e.hasTrackSidechain = true
 			}
 		}
+	}
+	if cfgHasKeyedBusGate(cfg) {
+		// A keyed bus gate reads the key track before its alignment delay,
+		// which the parallel renderer cannot supply frame by frame.
+		e.hasTrackSidechain = true
 	}
 	if e.hasTrackSidechain {
 		e.sidechainSource = make([]bool, cfg.Tracks)
@@ -302,6 +309,7 @@ func (e *Engine) initSidechain(cfg *Config) error {
 	if e.hasTrackSidechain || e.hasBusSidechain {
 		e.sidechainTap = make([]Stereo, cfg.Tracks)
 	}
+	e.wireKeyedGates(cfg)
 	return nil
 }
 
@@ -358,6 +366,20 @@ func (e *Engine) setSidechainTap(track int, left, right float32) {
 	if e.sidechainTap != nil {
 		e.sidechainTap[track] = Stereo{left, right}
 	}
+}
+
+func (e *Engine) setKeyTap(track int, left, right float32) {
+	if e.keyTap != nil {
+		e.keyTap[track] = Stereo{left, right}
+	}
+}
+
+func (e *Engine) keyTapAt(track int) (float32, float32) {
+	if track < 0 || track >= len(e.keyTap) {
+		return 0, 0
+	}
+	s := e.keyTap[track]
+	return s.Left, s.Right
 }
 
 func (e *Engine) sidechainTapAt(track int) (float32, float32) {

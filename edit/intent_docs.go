@@ -64,6 +64,7 @@ var intentDocs = map[string]typeDoc{
 			"{\"kind\":\"addeffect\",\"name\":\"swish\",\"effectkind\":\"phaser\",\"inserton\":\"keys\",\"settings\":{\"rate\":\"0.4Hz\",\"stages\":6,\"mix\":0.5}}",
 			"{\"kind\":\"addeffect\",\"name\":\"ceiling\",\"effectkind\":\"limiter\",\"inserton\":\"master\",\"settings\":{\"ceiling\":\"-2dBTP\"}}",
 			"{\"kind\":\"addeffect\",\"name\":\"space\",\"effectkind\":\"convolution\",\"inserton\":\"master\",\"settings\":{\"asset\":\"vocal\",\"mix\":0.2}}",
+			"{\"kind\":\"addeffect\",\"name\":\"tight\",\"effectkind\":\"gate\",\"inserton\":\"bass\",\"settings\":{\"threshold\":\"-35dB\",\"hold\":\"80ms\"}}",
 		},
 		Fields: map[string]string{
 			"After":          "an insert of that chain to put the new effect behind",

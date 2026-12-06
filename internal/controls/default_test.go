@@ -39,6 +39,10 @@ func compiled(owner controls.Owner, c controls.Control, literal string) (any, bo
 		"tape":      func(v map[string]project.Value) (any, error) { return project.TapeParamsFromValues(v) },
 		"multiband": func(v map[string]project.Value) (any, error) { return project.MultibandParamsFromValues(v) },
 		"phaser":    func(v map[string]project.Value) (any, error) { return project.PhaserParamsFromValues(v) },
+		"gate": func(v map[string]project.Value) (any, error) {
+			p, _, err := project.GateParamsFromValues(v)
+			return p, err
+		},
 		"comp": func(v map[string]project.Value) (any, error) {
 			p, _, err := project.CompSpecFromValues(v)
 			return p, err

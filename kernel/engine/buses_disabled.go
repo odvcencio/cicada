@@ -33,6 +33,7 @@ func (e *Engine) trackSidechainActive() bool                            { return
 func (e *Engine) groupBusesActive() bool                                { return false }
 func (e *Engine) cachedTrackFrame(int) (float32, float32, bool)         { return 0, 0, false }
 func (e *Engine) setSidechainTap(track int, left, right float32)        {}
+func (e *Engine) setKeyTap(track int, left, right float32)              {}
 func (e *Engine) sidechainTapAt(track int) (float32, float32)           { return 0, 0 }
 func (e *Engine) renderTrackSidechainPass(frame int, outL, outR []float32) bool {
 	return true
