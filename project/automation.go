@@ -374,9 +374,10 @@ const (
 	// automationMaxGapTicks bounds the time between controls of a moving
 	// segment (a sixteenth note at 960 PPQ is 240 ticks).
 	automationMaxGapTicks = 240
-	// automationMaxControls is the limit of the kernel image control count,
-	// which is stored as a 16-bit value.
-	automationMaxControls = 65535
+	// automationMaxControls is the native engine's limit (24 MiB of commands
+	// at 24 bytes each at most). The portable kernel image stores a 16-bit
+	// count and refuses more than 65535 in kernelimage.Encode.
+	automationMaxControls = 1 << 21
 )
 
 // CompileAutomation prepares controls on a four-tick grid. A moving segment

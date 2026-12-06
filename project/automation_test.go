@@ -195,20 +195,65 @@ func TestLongSlowAutomationLaneCompiles(t *testing.T) {
 	}
 }
 
-func TestAutomationLimitStillReportsRealOverflow(t *testing.T) {
-	var body strings.Builder
-	body.WriteString("automate keys.pan {\n")
-	for bar := 0; bar < 100; bar++ {
-		value := "-1"
-		if bar%2 == 1 {
-			value = "1"
-		}
-		body.WriteString("  @" + strconv.Itoa(bar+1) + ".1.1 " + value + " linear\n")
+// manyLaneProject builds lanes tracks, each with one pan lane of points
+// points on beat boundaries that swing by swing around zero, in a song of bars bars.
+func manyLaneProject(t *testing.T, lanes, points, bars int, swing float64) *Project {
+	t.Helper()
+	var src strings.Builder
+	src.WriteString("cicada 2\ntempo 120\n")
+	for l := 0; l < lanes; l++ {
+		src.WriteString("track t" + strconv.Itoa(l) + " acid {}\n")
 	}
-	body.WriteString("}\n")
-	p := automationLaneProject(t, 100, body.String())
-	if _, err := CompileAutomation(p); err == nil || !strings.Contains(err.Error(), "CICADA-LIMIT") {
+	src.WriteString("pattern a { 1 }\n")
+	for l := 0; l < lanes; l++ {
+		src.WriteString("automate t" + strconv.Itoa(l) + ".pan {\n")
+		for i := 0; i < points; i++ {
+			v := swing
+			if i%2 == 1 {
+				v = -swing
+			}
+			src.WriteString("  @" + strconv.Itoa(i/4+1) + "." + strconv.Itoa(i%4+1) + ".1 " + strconv.FormatFloat(v, 'f', -1, 64) + " linear\n")
+		}
+		src.WriteString("}\n")
+	}
+	src.WriteString("scene main {")
+	for l := 0; l < lanes; l++ {
+		src.WriteString(" t" + strconv.Itoa(l) + " = a")
+	}
+	src.WriteString(" }\nsong {")
+	for left := bars; left > 0; left -= 999 {
+		src.WriteString(" main*" + strconv.Itoa(min(left, 999)))
+	}
+	src.WriteString(" }\n")
+	score, ds := notation.Parse([]byte(src.String()))
+	if hasErrors(ds) {
+		t.Fatal(ds)
+	}
+	p, ds := FromScore(score)
+	if hasErrors(ds) {
+		t.Fatal(ds)
+	}
+	return p
+}
+
+func TestAutomationLimitStillReportsRealOverflow(t *testing.T) {
+	// Three lanes of 1,024 full-swing points over 256 bars prepare about 0.7 million
+	// controls each at the four-tick grid; nine lanes pass the 2,097,152 limit.
+	p := manyLaneProject(t, 9, 1024, 256, 1)
+	if _, err := CompileAutomation(p); err == nil || !strings.Contains(err.Error(), "CICADA-LIMIT: automation exceeds 2097152 prepared controls") {
 		t.Fatalf("want CICADA-LIMIT, got %v", err)
+	}
+}
+
+func TestThirtyTwoDenseLanesCompileAboveSixteenBitCount(t *testing.T) {
+	p := manyLaneProject(t, 32, 1024, 300, 0.01)
+	controls, err := CompileAutomation(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("controls: %d", len(controls))
+	if len(controls) <= 65535 || len(controls) > automationMaxControls {
+		t.Fatalf("want between 65536 and %d controls, got %d", automationMaxControls, len(controls))
 	}
 }
 
