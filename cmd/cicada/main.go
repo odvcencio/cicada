@@ -633,6 +633,9 @@ type renderTargetOptions struct {
 	// Stems marks the options of cicada stems: an export block's bit depth
 	// does not change the stems' sample format, which --bits chooses.
 	Stems bool
+	// FLACOutput marks a render whose output name is .flac, which holds
+	// 16 or 24 bit samples only.
+	FLACOutput bool
 }
 
 func (t renderTargetOptions) maxLimiterReductionDB() float64 {
@@ -675,6 +678,9 @@ func applyExportTarget(p *project.Project, opts *render.Options, target *renderT
 	}
 	if selected.Bits != nil && !target.ExplicitBits && !target.Stems {
 		opts.Bits = *selected.Bits
+		if opts.Bits == 32 && target.FLACOutput {
+			return fmt.Errorf("export %s sets bits = 32, which a .flac output cannot hold: FLAC holds 16 or 24 bit samples; pass --bits 16 or --bits 24, or write a .wav file", selected.ID)
+		}
 	}
 	if selected.Tail != nil && selected.Tail.Number != nil && !target.ExplicitTail {
 		opts.TailSec = *selected.Tail.Number / 1000
@@ -776,6 +782,16 @@ func renderFileDelivery(score *notation.Score, path string, opts render.Options,
 	}
 	defer plan.cleanup()
 	if err := renderFileTo(score, plan.work, path, opts, target); err != nil {
+		// After a loudness shortfall the search keeps its best pass, and a
+		// plain .wav render writes it as the output. A .flac or --meta render
+		// does the same: the best pass is encoded or tagged and delivered,
+		// and the shortfall still fails the command.
+		var shortfall *loudnessShortfallError
+		if plan.active && errors.As(err, &shortfall) && !shortfall.noFile {
+			if _, finishErr := plan.finish(); finishErr != nil {
+				fmt.Fprintln(os.Stderr, finishErr)
+			}
+		}
 		return err
 	}
 	if _, err := plan.finish(); err != nil {
@@ -2056,9 +2072,16 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 			return "", render.Options{}, nil, errUsage
 		}
 	}
-	if wantBits == 32 && target == nil && *exportName == "" && (visited["max-limiter-reduction"] || visited["max-input-gain"] || visited["loudness-tolerance"]) {
-		// Without a delivery target these tune nothing.
-		return "", render.Options{}, nil, errUsage
+	if wantBits == 32 && target == nil && *exportName == "" {
+		// Without a delivery target these tune nothing. --loudness-tolerance
+		// stays accepted, as it was before stems took a target, and a warning
+		// says so; the two limits were refused then and still are.
+		if visited["max-limiter-reduction"] || visited["max-input-gain"] {
+			return "", render.Options{}, nil, errUsage
+		}
+		if visited["loudness-tolerance"] {
+			fmt.Fprintln(warning, "warning: --loudness-tolerance has no effect without --loudness, --true-peak-max or --export")
+		}
 	}
 	if *exportName != "" {
 		if target == nil {
@@ -2071,6 +2094,7 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 		target.MaxInputGainDB = *maxInputGain
 		target.ExplicitMaxInputGain = true
 		target.Stems = wantBits == 32
+		target.FLACOutput = wantBits != 32 && isFLACPath(*output)
 		flags.Visit(func(value *flag.Flag) {
 			switch value.Name {
 			case "rate":

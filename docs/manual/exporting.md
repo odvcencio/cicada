@@ -108,7 +108,24 @@ the file with `title`, `artist`, `album`, `date`, `isrc`, `track`, `comment`,
 gets a Broadcast Wave `bext` chunk, whose loudness fields come from the render's
 measurement, and a `LIST/INFO` chunk; a FLAC gets Vorbis comments. Values are
 checked before the render starts: an unknown key, a malformed ISRC or text that
-is not UTF-8 is refused with `flag_out_of_range`.
+is not UTF-8, or an empty value, is refused with `flag_out_of_range`. An export
+block with `bits = 32` and an `-o` name that ends in `.flac` is refused before
+the render starts (code `export_settings`, naming the export), because FLAC
+holds integer samples; pass `--bits 16` or `--bits 24` to override the block.
+
+A `date` of the form `YYYY-MM-DD` also fills the `bext` OriginationDate, and
+`YYYY-MM-DDTHH:MM:SS` also fills OriginationTime. `time_reference` (a sample
+count) fills OriginationTime with the time of day it names at the file's sample
+rate, unless the date gave one, and leaves it empty at 24 hours or more. Any
+other `date` text goes into `LIST/INFO` `ICRD` only. The ISRC goes in
+`LIST/INFO` `ISRC`; the RIFF 1991 specification names that field "Source", so
+some readers show the code under that name.
+
+After a loudness shortfall (`--loudness` that no pass reaches), a `.flac` or
+`--meta` render behaves like a `.wav` render: the best pass is written as the
+delivered file, encoded or tagged, listed in `outputs`, and the command exits 1
+with the shortfall error. A true-peak ceiling that is exceeded writes no file,
+in every format.
 
 ## Measure any file
 
@@ -168,8 +185,14 @@ refuses a chosen or PCM one.
 `--export <name>`, `--loudness <LUFS>` and `--true-peak-max <dBTP>` run the
 same search `render` runs and apply its gain to `master.wav` only, so
 `master.wav` holds the same samples as the file `render` writes with those
-flags; the track, return and bus stems stay at mix level. A target the search
-cannot reach writes no stems. The manifest records `rate`, `bars`,
+flags and the same `--bits`, to the byte of the `data` chunk: the search runs at
+the stems' own bit depth, a float stem (`--bits 32`, the default) compares with
+`render --bits 32`, and the master stem draws the render's dither whenever a
+target is given. The track, return and bus stems stay at mix level. A target the search
+cannot reach writes no stems, and a stem folder that already exists is refused
+before the search runs. `--loudness-tolerance`, `--max-limiter-reduction` and
+`--max-input-gain` tune that search. With no target, `--loudness-tolerance`
+has no effect and stems warns; the other two are refused. The manifest, written once with the set, records `rate`, `bars`,
 `tail_seconds`, `returns` (each return file and the effect behind it) and, for a
 delivered set, `export`. `verify-stems` refuses a delivered set, because its
 master no longer sums from the other stems.

@@ -482,7 +482,7 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 			loudness.LargestLimiterReductionDB = report.LargestLimiterReductionDB
 			loudness.DCCorrectionLeftFS, loudness.DCCorrectionRightFS = report.DCCorrection.LeftFS, report.DCCorrection.RightFS
 			loudness.TargetMet = err == nil
-			if fileWritten && (err == nil || !plan.active) {
+			if fileWritten {
 				if addErr := addMix(); addErr != nil && err == nil {
 					err = addErr
 				}

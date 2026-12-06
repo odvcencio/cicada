@@ -265,7 +265,7 @@ func newStemOutputWithReturns(dir string, p *project.Project, report Report, opt
 	if err != nil {
 		return nil, err
 	}
-	stems := &stemOutput{dir: dir, temporary: temporary, report: report, manifest: stemManifest{Version: 2, From: report.From + 1, Rate: report.SampleRate, Bars: report.Bars, Returns: stemReturns(p, extraReturns)}}
+	stems := &stemOutput{dir: dir, temporary: temporary, report: report, manifest: stemManifest{Version: 2, From: report.From + 1, Rate: report.SampleRate, Bars: report.Bars, Returns: stemReturns(p, extraReturns), Export: opts.StemExport}}
 	if report.SampleRate > 0 {
 		stems.manifest.TailSeconds = math.Round(float64(report.TailFrames)/float64(report.SampleRate)*1e6) / 1e6
 	}
@@ -377,8 +377,8 @@ func newStemOutputWithReturns(dir string, p *project.Project, report Report, opt
 			// position in the set, so the files are reproducible.
 			var encoder wavEncoder
 			stemSeed := seed ^ uint64(0x57E40000+2*i)
-			if i == len(names)-1 && (opts.MasterGainDB != 0 || opts.MasterBiasL != 0 || opts.MasterBiasR != 0) {
-				// A master stem with a delivery gain is the file render
+			if i == len(names)-1 && opts.StemMasterAsRender {
+				// A master stem with a delivery target is the file render
 				// writes, so it draws the render's dither.
 				stemSeed = seed
 			}

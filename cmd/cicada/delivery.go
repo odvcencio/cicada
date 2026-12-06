@@ -103,6 +103,9 @@ func checkMetaValue(key, value string) *flagRangeError {
 	fail := func(takes string) *flagRangeError {
 		return &flagRangeError{flag: "--meta " + key, value: value, takes: takes}
 	}
+	if value == "" {
+		return fail("a non-empty value")
+	}
 	if !utf8.ValidString(value) {
 		return fail("valid UTF-8 text")
 	}
@@ -288,11 +291,12 @@ func stemsExportFor(score *notation.Score, opts render.Options, target renderTar
 	if err := file.Close(); err != nil {
 		return gain, err
 	}
-	// The search runs on the file a render of this score delivers: 16 or 24
-	// bit integer PCM, never the float of the stems themselves.
+	// The search runs at the stems' own bit depth, float included, so the
+	// gain it finds is the gain of a render with the same --bits and master.wav
+	// holds the samples of that render.
 	search := opts
-	if search.Bits != 16 && search.Bits != 24 {
-		search.Bits = 24
+	if search.Bits == 0 {
+		search.Bits = 32
 	}
 	search.StemTracks, search.StemBuses, search.Normalize = nil, false, false
 	search.MasterGainDB, search.MasterBiasL, search.MasterBiasR = 0, 0, 0
@@ -327,19 +331,28 @@ func renderStemsDelivered(score *notation.Score, opts render.Options, target *re
 		report, err := render.Stems(score, opts, dir)
 		return report, nil, err
 	}
+	// Refuse an existing folder before the search, as the JSON path does.
+	if _, err := os.Stat(dir); err == nil {
+		return render.Report{}, nil, &renderFailure{reason: "output_exists", message: "stem output directory already exists: " + dir}
+	}
 	gain, err := stemsExportFor(score, opts, *target, dir)
 	if err != nil {
 		return render.Report{}, nil, err
 	}
 	opts.MasterGainDB, opts.MasterBiasL, opts.MasterBiasR = gain.GainDB, gain.BiasL, gain.BiasR
+	// Stems writes the export record with the rest of the manifest, before the
+	// set is committed, so a set never exists without it.
+	info := render.StemExport{Name: target.ExportName, TargetLUFS: gain.TargetLUFS, TruePeakMaxDBTP: &gain.TruePeakMax, AppliedGainDB: gain.GainDB, GainStage: gain.GainStage, IntegratedLUFS: gain.IntegratedLUFS, TruePeakDBTP: gain.TruePeakDBTP}
+	opts.StemExport, opts.StemMasterAsRender = &info, true
 	report, err := render.Stems(score, opts, dir)
 	if err != nil {
 		return report, nil, err
 	}
-	info := render.StemExport{Name: target.ExportName, TargetLUFS: gain.TargetLUFS, TruePeakMaxDBTP: &gain.TruePeakMax, AppliedGainDB: gain.GainDB, GainStage: gain.GainStage, IntegratedLUFS: gain.IntegratedLUFS, TruePeakDBTP: gain.TruePeakDBTP}
-	if err := render.AnnotateStemManifest(dir, &info); err != nil {
-		os.RemoveAll(dir)
-		return report, nil, err
-	}
 	return report, &info, nil
+}
+
+func init() {
+	// An interrupt removes the temporary file that a FLAC or BWF write has
+	// open beside its output, as it removes the render's other temporary files.
+	delivery.TempFileHook = removeOnInterrupt
 }

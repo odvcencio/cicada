@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"time"
 )
 
 // BWFMeta is the metadata InsertBWF writes and ReadBWF returns. It follows
@@ -32,6 +33,12 @@ type BWFMeta struct {
 	MaxMomentaryLUFS    *float64
 	MaxShortTermLUFS    *float64
 	CodingHistory       string // bext, ASCII text after the fixed fields
+
+	// DeriveOriginationTime asks InsertBWF to fill an empty OriginationTime
+	// with the time of day that TimeReference names at the file's sample rate
+	// (BWF defines TimeReference as the first sample since midnight). It stays
+	// empty when TimeReference reaches 24 hours or more.
+	DeriveOriginationTime bool
 
 	IXML string // iXML chunk body, written when not empty
 
@@ -57,8 +64,49 @@ func BWFFromTags(t Tags) (BWFMeta, error) {
 	m.Description, m.Originator, m.OriginatorReference = t[KeyDescription], t[KeyOriginator], t[KeyOriginatorReference]
 	if v, ok := t[KeyTimeReference]; ok {
 		m.TimeReference, _ = strconv.ParseUint(v, 10, 64)
+		m.DeriveOriginationTime = true
+	}
+	// A date of the form YYYY-MM-DD fills bext OriginationDate; the form
+	// YYYY-MM-DDTHH:MM:SS (or a space for the T) also fills OriginationTime.
+	// Any other text stays in the LIST/INFO ICRD field only.
+	if d, clock, ok := splitDate(t[KeyDate]); ok {
+		m.OriginationDate = d
+		if clock != "" {
+			m.OriginationTime = clock
+		}
 	}
 	return m, nil
+}
+
+// splitDate recognizes a calendar date, with an optional time of day.
+func splitDate(v string) (date, clock string, ok bool) {
+	date = v
+	if len(v) == len("2006-01-02T15:04:05") && (v[10] == 'T' || v[10] == ' ') {
+		date, clock = v[:10], v[11:]
+		if _, err := time.Parse("15:04:05", clock); err != nil {
+			return "", "", false
+		}
+	}
+	if !dateRE.MatchString(date) {
+		return "", "", false
+	}
+	if _, err := time.Parse("2006-01-02", date); err != nil {
+		return "", "", false
+	}
+	return date, clock, true
+}
+
+// timeOfDay formats a sample count at a rate as HH:MM:SS, and reports false
+// when it is 24 hours or more.
+func timeOfDay(samples uint64, rate uint32) (string, bool) {
+	if rate == 0 {
+		return "", false
+	}
+	secs := samples / uint64(rate)
+	if secs >= 86400 {
+		return "", false
+	}
+	return fmt.Sprintf("%02d:%02d:%02d", secs/3600, secs/60%60, secs%60), true
 }
 
 // ErrNoBEXT is returned by ReadBWF for a WAV without a bext chunk.
@@ -309,6 +357,18 @@ func InsertBWF(srcWAV, dstWAV string, m BWFMeta) (err error) {
 		return fmt.Errorf("%s: missing fmt or data chunk", srcWAV)
 	}
 
+	if m.DeriveOriginationTime && m.OriginationTime == "" {
+		var f [8]byte
+		if _, err := in.ReadAt(f[:], fmtSeg.srcOff+4); err == nil {
+			if clock, ok := timeOfDay(m.TimeReference, binary.LittleEndian.Uint32(f[:4])); ok {
+				m.OriginationTime = clock
+				if bext, err = m.bext(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
 	segs := []segment{*fmtSeg, {id: "bext", data: bext, n: int64(len(bext))}}
 	if m.IXML != "" {
 		segs = append(segs, segment{id: "iXML", data: []byte(m.IXML), n: int64(len(m.IXML))})
@@ -329,10 +389,11 @@ func InsertBWF(srcWAV, dstWAV string, m BWFMeta) (err error) {
 
 	// Write beside the destination and rename on success, so a failure leaves
 	// an existing destination as it was.
-	out, err := createBeside(dstWAV)
+	out, release, err := createBeside(dstWAV)
 	if err != nil {
 		return err
 	}
+	defer release()
 	tmp := out.Name()
 	defer func() {
 		if cerr := out.Close(); err == nil {

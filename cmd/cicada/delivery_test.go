@@ -356,26 +356,42 @@ func fileHash(t *testing.T, path string) [32]byte {
 	return sha256.Sum256(data)
 }
 
-// A render without --meta and with a .wav name is the render it always was:
-// it takes no detour through a temporary file and writes the same bytes.
+// A render without --meta and with a .wav name is the render it always was.
+// The hashes below come from a binary built from the commit before the
+// delivery work (b2ee8604, via git archive), run as
+// `cicada render examples/first-song/main.cicada -o x.wav --bars 2 --tail 0.5s`
+// (also with --bits 16). The same commit wrote the pinned stems of
+// TestPlainStemsWriteTheBytesTheyAlwaysDid.
 func TestPlainWAVRenderIsUnchangedByDelivery(t *testing.T) {
 	dir := t.TempDir()
-	score := deliveryScore
-	opts := render.Options{SampleRate: 48000, Bits: 24, Bars: 2, TailSec: 0.5, Block: 4096}
-	direct := filepath.Join(dir, "direct.wav")
-	if _, err := renderPlainFile(mustScore(t, score), direct, opts); err != nil {
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"mix24.wav", nil, "7eeb2adf1c5680866905d149b95229599a958e13c12d6ef584f7b055877da334"},
+		{"mix16.wav", []string{"--bits", "16"}, "ab259287c471572e4b205623331ae728267adf99b73c022f28991c34c02ea511"},
+	} {
+		out := filepath.Join(dir, c.name)
+		result, code, stderr := deliveryRender(t, "render", firstSong, append([]string{"-o", out, "--bars", "2", "--tail", "0.5s"}, c.args...)...)
+		if code != 0 || !result.OK {
+			t.Fatalf("%s: code %d %+v\n%s", c.name, code, result.Error, stderr)
+		}
+		sum := fileHash(t, out)
+		if got := hexString(sum[:]); got != c.want {
+			t.Errorf("%s: sha256 %s, want %s (written before the delivery commit)", c.name, got, c.want)
+		}
+		if len(result.Outputs) != 1 || result.Outputs[0].Format != "" || result.Outputs[0].Metadata != nil {
+			t.Fatalf("a plain render reports a delivery format: %+v", result.Outputs)
+		}
+	}
+	// The text path writes the same bytes as the JSON path.
+	text := filepath.Join(dir, "text.wav")
+	if err := renderFile(mustScore(t, firstSong), text, render.Options{SampleRate: 48000, Bits: 24, Bars: 2, TailSec: 0.5, Block: 4096}, nil); err != nil {
 		t.Fatal(err)
 	}
-	via := filepath.Join(dir, "via.wav")
-	result, code, stderr := deliveryRender(t, "render", score, "-o", via, "--bars", "2", "--tail", "0.5s")
-	if code != 0 || !result.OK {
-		t.Fatalf("code %d %+v\n%s", code, result.Error, stderr)
-	}
-	if fileHash(t, direct) != fileHash(t, via) {
-		t.Fatal("render --json and the plain pipeline wrote different bytes")
-	}
-	if len(result.Outputs) != 1 || result.Outputs[0].Format != "" || result.Outputs[0].Metadata != nil {
-		t.Fatalf("a plain render reports a delivery format: %+v", result.Outputs)
+	if sum := fileHash(t, text); hexString(sum[:]) != "7eeb2adf1c5680866905d149b95229599a958e13c12d6ef584f7b055877da334" {
+		t.Error("the text path wrote different bytes")
 	}
 }
 
