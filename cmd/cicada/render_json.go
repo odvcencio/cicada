@@ -34,11 +34,13 @@ type renderDocument struct {
 	Bars    int    `json:"bars,omitempty"`
 	// The lane report: jobs, lanes, lanes_peak, segments and the rest.
 	*RenderLanesJSON
-	Outputs     []renderOutputJSON      `json:"outputs"`
-	Levels      *renderLevelsJSON       `json:"levels,omitempty"`
-	Loudness    *renderLoudnessJSON     `json:"loudness,omitempty"`
-	TruePeak    *renderTruePeakJSON     `json:"true_peak,omitempty"`
-	Normalize   *renderNormalizeJSON    `json:"normalize,omitempty"`
+	Outputs   []renderOutputJSON   `json:"outputs"`
+	Levels    *renderLevelsJSON    `json:"levels,omitempty"`
+	Loudness  *renderLoudnessJSON  `json:"loudness,omitempty"`
+	TruePeak  *renderTruePeakJSON  `json:"true_peak,omitempty"`
+	Normalize *renderNormalizeJSON `json:"normalize,omitempty"`
+	// Export is the delivery gain the master stem of a stems run carries.
+	Export      *render.StemExport      `json:"export,omitempty"`
 	Warnings    []renderWarningJSON     `json:"warnings,omitempty"`
 	Diagnostics []checkDiagnosticReport `json:"diagnostics,omitempty"`
 	Error       *renderErrorJSON        `json:"error,omitempty"`
@@ -60,6 +62,10 @@ type renderOutputJSON struct {
 	// where the file ends, so a longer --tail would keep more of it.
 	TailEndPeakDBFS *float64 `json:"tail_end_peak_dbfs"`
 	ClippedCount    *int64   `json:"clipped_count,omitempty"`
+	// Format and Metadata describe a delivered file: "flac" or "wav" and the
+	// --meta values it carries. Both are absent for a plain WAV render.
+	Format   string            `json:"format,omitempty"`
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 // renderLevelsJSON are the level facts of a render without a loudness target.
@@ -306,7 +312,21 @@ func renderJSONMain(command string, args []string, stdout, stderr io.Writer) int
 	if command == "stems" {
 		wantBits = 32
 	}
-	output, opts, target, err := parseRenderArgs(flags, wantBits, stderr)
+	flags, tags, err := takeMetaFlags(flags)
+	if err == nil && command == "stems" && len(tags) > 0 {
+		err = usage
+	}
+	var output string
+	var opts render.Options
+	var target *renderTargetOptions
+	if err == nil {
+		output, opts, target, err = parseRenderArgs(flags, wantBits, stderr)
+	}
+	if err == nil {
+		if refusal := checkMetaForOutput(output, tags); refusal != nil {
+			err = refusal
+		}
+	}
 	var badRange *flagRangeError
 	if errors.As(err, &badRange) {
 		fmt.Fprintln(stderr, err)
@@ -319,17 +339,14 @@ func renderJSONMain(command string, args []string, stdout, stderr io.Writer) int
 	if errors.As(err, &badFormat) {
 		fmt.Fprintln(stderr, err)
 		writeAgentJSON(stdout, renderDocument{Schema: renderSchema, Command: command, Score: jsonPath(args[0]), Outputs: []renderOutputJSON{}, Error: &renderErrorJSON{
-			Code: "unsupported_output_format", Message: err.Error(), Value: filepath.Ext(badFormat.path), Limit: ".wav",
+			Code: "unsupported_output_format", Message: err.Error(), Value: filepath.Ext(badFormat.path), Limit: ".wav, .flac",
 		}})
 		return 2
 	}
 	if err != nil {
 		return usageFailure(err)
 	}
-	if command == "stems" && target != nil {
-		return usageFailure(usage)
-	}
-	return renderJSONCommand(command, args[0], output, opts, target, stdout, stderr)
+	return renderJSONCommandDelivery(command, args[0], output, opts, target, deliveryRequest{Tags: tags}, stdout, stderr)
 }
 
 // renderJSONCommand runs cicada render or cicada stems with --json: the
@@ -337,6 +354,12 @@ func renderJSONMain(command string, args []string, stdout, stderr io.Writer) int
 // one JSON document, and diagnostics and the error go to standard error. It
 // returns the exit status.
 func renderJSONCommand(command, path, output string, opts render.Options, target *renderTargetOptions, stdout, stderr io.Writer) int {
+	return renderJSONCommandDelivery(command, path, output, opts, target, deliveryRequest{}, stdout, stderr)
+}
+
+// renderJSONCommandDelivery is renderJSONCommand with the delivery format and
+// metadata of request (see deliveryPlan).
+func renderJSONCommandDelivery(command, path, output string, opts render.Options, target *renderTargetOptions, request deliveryRequest, stdout, stderr io.Writer) int {
 	document := renderDocument{Schema: renderSchema, Command: command, Score: jsonPath(path), Outputs: []renderOutputJSON{}}
 	var inspection scoreInspection
 	finish := func(err error) int {
@@ -359,7 +382,7 @@ func renderJSONCommand(command, path, output string, opts render.Options, target
 		return finish(&renderFailure{reason: "unreadable_score", message: err.Error()})
 	}
 	opts.AssetDir = inspection.root(path)
-	if command == "render" && target != nil && target.ExportName != "" {
+	if target != nil && target.ExportName != "" {
 		if err := applyExportTarget(inspection.semantic, &opts, target); err != nil {
 			return finish(&renderFailure{reason: "export_settings", message: err.Error()})
 		}
@@ -379,10 +402,11 @@ func renderJSONCommand(command, path, output string, opts render.Options, target
 		if _, err := os.Stat(output); err == nil {
 			return finish(&renderFailure{reason: "output_exists", message: "stem output directory already exists: " + output})
 		}
-		report, err := render.Stems(inspection.score, opts, output)
+		report, export, err := renderStemsDelivered(inspection.score, opts, target, output)
 		if err != nil {
 			return finish(err)
 		}
+		document.Export = export
 		document.FromBar, document.Bars = report.From+1, report.Bars
 		document.Normalize = normalizeJSON(opts, report)
 		warnNormalizeSkipped(stderr, report)
@@ -413,8 +437,31 @@ func renderJSONCommand(command, path, output string, opts render.Options, target
 	if err := ensureOutputFolder(output); err != nil {
 		return finish(err)
 	}
+	plan, err := newDeliveryPlan(output, request)
+	if err != nil {
+		return finish(err)
+	}
+	defer plan.cleanup()
+	// addMix describes the rendered WAV, then turns it into the output when
+	// the delivery has work to do (a .flac name or --meta).
+	addMix := func() error {
+		described, err := describeWAV(plan.work, "mix")
+		if err != nil {
+			return err
+		}
+		delivered, err := plan.finish()
+		if err != nil {
+			return err
+		}
+		if plan.active {
+			described.Path = jsonPath(output)
+			described.Format, described.Metadata = delivered.Format, delivered.Metadata
+		}
+		document.Outputs = append(document.Outputs, described)
+		return nil
+	}
 	if target != nil && target.Loudness {
-		report, err := renderLoudnessFileReport(inspection.score, output, opts, *target, nil)
+		report, err := renderLoudnessFileReport(inspection.score, plan.work, opts, *target, nil)
 		loudness := &renderLoudnessJSON{TargetLUFS: target.LoudnessTarget, ToleranceLU: target.Tolerance, TruePeakMaxDBTP: target.TruePeakMaxDBTP, Passes: report.Passes, Syntheses: report.Syntheses, Replays: report.Replays, Repeats: report.Repeats, PassLog: report.PassLog, Notes: report.Notes}
 		if loudness.PassLog == nil {
 			loudness.PassLog = []loudnessPass{}
@@ -435,11 +482,9 @@ func renderJSONCommand(command, path, output string, opts render.Options, target
 			loudness.LargestLimiterReductionDB = report.LargestLimiterReductionDB
 			loudness.DCCorrectionLeftFS, loudness.DCCorrectionRightFS = report.DCCorrection.LeftFS, report.DCCorrection.RightFS
 			loudness.TargetMet = err == nil
-			if fileWritten {
-				if described, describeErr := describeWAV(output, "mix"); describeErr == nil {
-					document.Outputs = append(document.Outputs, described)
-				} else if err == nil {
-					err = describeErr
+			if fileWritten && (err == nil || !plan.active) {
+				if addErr := addMix(); addErr != nil && err == nil {
+					err = addErr
 				}
 				measured := &render.VerifyReport{TruePeakDBTP: report.TruePeakDBTP}
 				document.Warnings = renderWarnings(report.PreLimiterOvers, measured)
@@ -451,7 +496,7 @@ func renderJSONCommand(command, path, output string, opts render.Options, target
 	var report render.Report
 	var measurement *render.VerifyReport
 	if target != nil && target.TruePeakOnly {
-		result, err := renderTruePeakFile(inspection.score, output, opts, *target)
+		result, err := renderTruePeakFile(inspection.score, plan.work, opts, *target)
 		document.TruePeak = &renderTruePeakJSON{MaxDBTP: target.TruePeakMaxDBTP, MeasuredDBTP: finiteValue(result.MeasuredDBTP), AppliedGainDB: result.AppliedGainDB, Passes: result.Passes, Met: result.Met}
 		if err != nil {
 			return finish(err)
@@ -459,11 +504,11 @@ func renderJSONCommand(command, path, output string, opts render.Options, target
 		report, measurement = result.render, &result.measurement
 	} else {
 		var err error
-		report, err = renderPlainFile(inspection.score, output, opts)
+		report, err = renderPlainFile(inspection.score, plan.work, opts)
 		if err != nil {
 			return finish(err)
 		}
-		measurement = measureRender(output, report, opts, stderr)
+		measurement = measureRender(plan.work, report, opts, stderr)
 	}
 	document.FromBar, document.Bars = report.From+1, report.Bars
 	document.Normalize = normalizeJSON(opts, report)
@@ -471,11 +516,9 @@ func renderJSONCommand(command, path, output string, opts render.Options, target
 	document.RenderLanesJSON = lanesJSON(report.LaneReport)
 	document.Levels = newRenderLevels(report, measurement)
 	document.Warnings = renderWarnings(report.PreLimiterOvers, measurement)
-	described, err := describeWAV(output, "mix")
-	if err != nil {
+	if err := addMix(); err != nil {
 		return finish(err)
 	}
-	document.Outputs = append(document.Outputs, described)
 	return finish(nil)
 }
 

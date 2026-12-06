@@ -31,13 +31,15 @@ const FrontDoorCommand = "make agent-front-door"
 const (
 	ReferenceBudget = 48000 // the core reference: about 12,000 tokens
 	LLMsBudget      = 6000  // llms.txt
-	// LLMsFullBudget bounds llms-full.txt, about 80,000 tokens. It is the
+	// LLMsFullBudget bounds llms-full.txt, about 100,000 tokens. It is the
 	// whole manual, built on demand and read by no agent by default, so its
 	// budget must not fail an ordinary pull request that adds a diagnostic
-	// code or a JSON field (raised from 240,000 on 12 November 2026, when the
-	// file was 229,988 bytes). The budgets that bound the minimum reading,
-	// QuickStartBudget and ReferenceBudget, do not move with it.
-	LLMsFullBudget = 320000
+	// code or a JSON field. It was raised from 240,000 on 12 November 2026,
+	// when the file was 229,988 bytes, and from 320,000 on 5 December 2026,
+	// when FLAC delivery and the mixer pages made it 328,312 bytes. The
+	// budgets that bound the minimum reading, QuickStartBudget and
+	// ReferenceBudget, do not move with it.
+	LLMsFullBudget = 400000
 	AgentsMDBudget = 6000 // the repository's AGENTS.md, generated region included
 )
 

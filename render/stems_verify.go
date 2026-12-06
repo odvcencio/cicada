@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"m31labs.dev/cicada/kernel/engine"
@@ -56,6 +57,9 @@ func VerifyStems(score *notation.Score, dir string, opts VerifyStemsOptions) (Ve
 	}
 	if len(manifest.Selected) > 0 {
 		return report, fmt.Errorf("stem set holds only the tracks chosen with --tracks (%s) and no return or bus stems; verify-stems needs a full set", strings.Join(manifest.Selected, ", "))
+	}
+	if manifest.Export != nil {
+		return report, fmt.Errorf("stem set was written with an export target (%s): its master stem carries a delivery gain, so it is not the sum of the other stems; verify-stems needs a set written without --export, --loudness or --true-peak-max", exportLabel(manifest.Export))
 	}
 	if manifest.Bits != 0 {
 		return report, fmt.Errorf("stem set is %d-bit PCM; verify-stems needs float32 stems (--bits 32)", manifest.Bits)
@@ -301,4 +305,11 @@ func sortManifestGroupBuses(buses []stemGroupBus, byID map[string]int) ([]int, e
 		}
 	}
 	return order, nil
+}
+
+func exportLabel(e *StemExport) string {
+	if e.Name != "" {
+		return "export " + e.Name
+	}
+	return "applied gain " + strconv.FormatFloat(e.AppliedGainDB, 'f', 2, 64) + " dB"
 }

@@ -587,7 +587,7 @@ lists what the file shows without failing the render, and `ok` stays true:
 | `true_peak_over_full_scale` | The true peak is above 0 dBTP, so the file can clip on a converter or a lossy encode. |
 | `safety_limiter_engaged` | The safety limiter held at least one sample at its ceiling (`levels.pre_limiter_overs` above 0): the mix is too hot before the master. |
 
-A default render does not change its audio. `render -o` takes a `.wav` name
-only; any other extension is refused with `unsupported_output_format`. `--bits`
+A default render does not change its audio. `render -o` takes a `.wav` or a
+`.flac` name; any other extension is refused with `unsupported_output_format`. `--bits`
 takes 16, 24 or 32 and `--rate` takes 44100, 48000 or 96000; other values give
 `flag_out_of_range`. A new rendered file has mode 0644.

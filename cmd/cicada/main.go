@@ -336,16 +336,14 @@ func main() {
 	var renderPath string
 	var renderOptions render.Options
 	var renderTarget *renderTargetOptions
+	var renderRequest deliveryRequest
 	var midiOpts midiOptions
 	if command == "render" || command == "stems" {
 		wantBits := 24
 		if command == "stems" {
 			wantBits = 32
 		}
-		renderPath, renderOptions, renderTarget = renderArgs(os.Args[3:], wantBits)
-		if command == "stems" && renderTarget != nil {
-			usage()
-		}
+		renderPath, renderOptions, renderTarget, renderRequest = renderArgsDelivery(os.Args[3:], wantBits)
 	} else if command == "midi" {
 		midiOpts = parseMIDIArgs(os.Args[3:])
 	}
@@ -362,7 +360,7 @@ func main() {
 	// Audio assets and sampler packs resolve from the project folder, where
 	// check looks, not from the folder of the score that was named.
 	renderOptions.AssetDir = inspection.root(path)
-	if command == "render" && renderTarget != nil && renderTarget.ExportName != "" {
+	if renderTarget != nil && renderTarget.ExportName != "" {
 		if err := applyExportTarget(semantic, &renderOptions, renderTarget); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			exitProcess(1)
@@ -405,14 +403,14 @@ func main() {
 	case "render":
 		renderOptions.AssetRoot = inspection.root(path)
 		renderOptions.AssetDir = inspection.root(path)
-		if err := renderFile(score, renderPath, renderOptions, renderTarget); err != nil {
+		if err := renderFileDelivery(score, renderPath, renderOptions, renderTarget, renderRequest); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			exitProcess(1)
 		}
 	case "stems":
 		renderOptions.AssetRoot = inspection.root(path)
 		renderOptions.AssetDir = inspection.root(path)
-		report, err := render.Stems(score, renderOptions, renderPath)
+		report, _, err := renderStemsDelivered(score, renderOptions, renderTarget, renderPath)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			exitProcess(1)
@@ -632,6 +630,9 @@ type renderTargetOptions struct {
 	ExplicitTruePeak     bool
 	ExplicitTolerance    bool
 	ExplicitMaxInputGain bool
+	// Stems marks the options of cicada stems: an export block's bit depth
+	// does not change the stems' sample format, which --bits chooses.
+	Stems bool
 }
 
 func (t renderTargetOptions) maxLimiterReductionDB() float64 {
@@ -659,13 +660,20 @@ func applyExportTarget(p *project.Project, opts *render.Options, target *renderT
 			break
 		}
 	}
+	presetTolerance := 0.0
 	if selected == nil {
-		return fmt.Errorf("unknown export %s", target.ExportName)
+		// A score that declares no export of this name falls back to the
+		// built-in preset of that name; a declared export always wins.
+		var ok bool
+		selected, presetTolerance, ok = builtinExport(target.ExportName)
+		if !ok {
+			return fmt.Errorf("unknown export %s; the score declares no such export and the built-in presets are %s", target.ExportName, builtinExportNames())
+		}
 	}
 	if selected.Rate != nil && !target.ExplicitRate {
 		opts.SampleRate = *selected.Rate
 	}
-	if selected.Bits != nil && !target.ExplicitBits {
+	if selected.Bits != nil && !target.ExplicitBits && !target.Stems {
 		opts.Bits = *selected.Bits
 	}
 	if selected.Tail != nil && selected.Tail.Number != nil && !target.ExplicitTail {
@@ -683,6 +691,9 @@ func applyExportTarget(p *project.Project, opts *render.Options, target *renderT
 	}
 	if target.Loudness && !target.ExplicitTolerance {
 		target.Tolerance = 0.5
+		if presetTolerance > 0 {
+			target.Tolerance = presetTolerance
+		}
 	}
 	if !target.Loudness && selected.TruePeak != nil && selected.TruePeak.Number != nil {
 		target.TruePeakOnly = true
@@ -748,12 +759,37 @@ const (
 )
 
 func renderFile(score *notation.Score, path string, opts render.Options, target *renderTargetOptions) error {
+	return renderFileDelivery(score, path, opts, target, deliveryRequest{})
+}
+
+// renderFileDelivery is renderFile with the delivery format and metadata of
+// request: a .flac name, or --meta values. The render goes through the
+// unchanged pipeline into a temporary WAV beside path, which becomes path only
+// when the whole delivery succeeds (see deliveryPlan).
+func renderFileDelivery(score *notation.Score, path string, opts render.Options, target *renderTargetOptions, request deliveryRequest) error {
 	if err := ensureOutputFolder(path); err != nil {
 		return err
 	}
-	if target != nil && target.Loudness {
-		return renderLoudnessFile(score, path, opts, *target)
+	plan, err := newDeliveryPlan(path, request)
+	if err != nil {
+		return err
 	}
+	defer plan.cleanup()
+	if err := renderFileTo(score, plan.work, path, opts, target); err != nil {
+		return err
+	}
+	if _, err := plan.finish(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// renderFileTo renders into work and reports it under the name label.
+func renderFileTo(score *notation.Score, work, label string, opts render.Options, target *renderTargetOptions) error {
+	if target != nil && target.Loudness {
+		return renderLoudnessFileAs(score, work, label, opts, *target)
+	}
+	path := work
 	var report render.Report
 	var measurement *render.VerifyReport
 	suffix := ""
@@ -772,6 +808,7 @@ func renderFile(score *notation.Score, path string, opts render.Options, target 
 		}
 		measurement = measureRender(path, report, opts, os.Stderr)
 	}
+	path = label
 	fmt.Printf("%s: %d bars from bar %d, %d frames at %d Hz, pre-limiter peak %.3f, pre-limiter overs %d, output peak %.3f, ceiling samples %d, clipped samples %d%s, %s\n", path, report.Bars, report.From+1, report.Frames, report.SampleRate, report.Peak, report.PreLimiterOvers, report.OutputPeak, report.CeilingSamples, report.ClippedSamples, measurementSummary(measurement)+suffix, laneSummary(report.LaneReport))
 	warnNormalizeSkipped(os.Stderr, report)
 	for _, w := range renderWarnings(report.PreLimiterOvers, measurement) {
@@ -1009,7 +1046,13 @@ func renderTruePeakFile(score *notation.Score, path string, opts render.Options,
 }
 
 func renderLoudnessFile(score *notation.Score, path string, opts render.Options, target renderTargetOptions) error {
-	report, err := renderLoudnessFileReport(score, path, opts, target, nil)
+	return renderLoudnessFileAs(score, path, path, opts, target)
+}
+
+// renderLoudnessFileAs renders the loudness search's file into work and
+// prints its lines under the name label.
+func renderLoudnessFileAs(score *notation.Score, work, path string, opts render.Options, target renderTargetOptions) error {
+	report, err := renderLoudnessFileReport(score, work, opts, target, nil)
 	var shortfall *loudnessShortfallError
 	noFile := errors.As(err, &shortfall) && shortfall.noFile
 	if report.Passes > 0 {
@@ -1759,7 +1802,28 @@ func copyRenderFile(source, destination string) error {
 }
 
 func renderArgs(args []string, wantBits int) (string, render.Options, *renderTargetOptions) {
-	output, opts, target, err := parseRenderArgs(args, wantBits, os.Stderr)
+	output, opts, target, _ := renderArgsDelivery(args, wantBits)
+	return output, opts, target
+}
+
+// renderArgsDelivery is renderArgs with the --meta values of render. stems
+// takes none.
+func renderArgsDelivery(args []string, wantBits int) (string, render.Options, *renderTargetOptions, deliveryRequest) {
+	args, tags, err := takeMetaFlags(args)
+	if err == nil && wantBits == 32 && len(tags) > 0 {
+		err = errors.New("usage: cicada stems takes no --meta; metadata goes in a rendered .wav or .flac")
+	}
+	var output string
+	var opts render.Options
+	var target *renderTargetOptions
+	if err == nil {
+		output, opts, target, err = parseRenderArgs(args, wantBits, os.Stderr)
+	}
+	if err == nil {
+		if refusal := checkMetaForOutput(output, tags); refusal != nil {
+			err = refusal
+		}
+	}
 	var badCap *residentPCMArgError
 	if errors.As(err, &badCap) {
 		fmt.Fprintf(os.Stderr, "cicada: %v\n", badCap.err)
@@ -1788,7 +1852,7 @@ func renderArgs(args []string, wantBits int) (string, render.Options, *renderTar
 	if err != nil {
 		usage()
 	}
-	return output, opts, target
+	return output, opts, target, deliveryRequest{Tags: tags}
 }
 
 // residentPCMArgError is a bad --max-resident-pcm value.
@@ -1843,16 +1907,16 @@ func choiceRangeError(flagName string, value, low, high int, takes string, choic
 	return failure
 }
 
-// outputFormatError is a render output name that does not end in .wav.
-// render writes WAV files only.
+// outputFormatError is a render output name that does not end in .wav or
+// .flac. render writes WAV and FLAC files only.
 type outputFormatError struct{ path string }
 
 func (e *outputFormatError) Error() string {
 	ext := filepath.Ext(e.path)
 	if ext == "" {
-		return fmt.Sprintf("unsupported output format: %s has no extension; render writes WAV files, so name the output with .wav, for example mix.wav", e.path)
+		return fmt.Sprintf("unsupported output format: %s has no extension; render writes WAV or FLAC files, so name the output with .wav or .flac, for example mix.wav", e.path)
 	}
-	return fmt.Sprintf("unsupported output format %s: render writes WAV files, so name the output with .wav, for example mix.wav", ext)
+	return fmt.Sprintf("unsupported output format %s: render writes WAV or FLAC files, so name the output with .wav or .flac, for example mix.wav", ext)
 }
 
 // tailRangeError is the error of a --tail value outside 0 to
@@ -1906,11 +1970,15 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 		}
 		return "", render.Options{}, nil, errUsage
 	}
-	if wantBits != 32 && strings.ToLower(filepath.Ext(*output)) != ".wav" {
+	if wantBits != 32 && strings.ToLower(filepath.Ext(*output)) != ".wav" && !isFLACPath(*output) {
 		return "", render.Options{}, nil, &outputFormatError{path: *output}
 	}
 	if err := choiceRangeError("--bits", *bits, 16, 32, "16, 24 or 32", 16, 24, 32); err != nil {
 		return "", render.Options{}, nil, err
+	}
+	if wantBits != 32 && isFLACPath(*output) && *bits == 32 {
+		// FLAC holds integer samples: a float render has no FLAC form.
+		return "", render.Options{}, nil, &flagRangeError{flag: "--bits", value: "32", bound: "maximum", limit: "24", takes: "16 or 24 with a .flac output"}
 	}
 	if err := choiceRangeError("--rate", *rate, 44_100, 96_000, "44100, 48000 or 96000", 44_100, 48_000, 96_000); err != nil {
 		return "", render.Options{}, nil, err
@@ -1919,12 +1987,6 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 	flags.Visit(func(value *flag.Flag) {
 		visited[value.Name] = true
 	})
-	if wantBits == 32 && (visited["max-limiter-reduction"] || visited["max-input-gain"]) {
-		return "", render.Options{}, nil, errUsage
-	}
-	if wantBits == 32 && visited["true-peak-max"] {
-		return "", render.Options{}, nil, errors.New("usage: cicada stems does not enforce --true-peak-max; stems writes 32-bit float files and never limits them (use cicada render --true-peak-max for a deliverable)")
-	}
 	if math.IsNaN(*maxLimiterReduction) || math.IsInf(*maxLimiterReduction, 0) {
 		return "", render.Options{}, nil, errUsage
 	}
@@ -1979,7 +2041,7 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 	if badTarget {
 		return "", render.Options{}, nil, errUsage
 	}
-	if target == nil && wantBits != 32 {
+	if target == nil {
 		// A ceiling without a loudness target is enforced on its own.
 		flags.Visit(func(value *flag.Flag) {
 			if value.Name == "true-peak-max" {
@@ -1994,6 +2056,10 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 			return "", render.Options{}, nil, errUsage
 		}
 	}
+	if wantBits == 32 && target == nil && *exportName == "" && (visited["max-limiter-reduction"] || visited["max-input-gain"] || visited["loudness-tolerance"]) {
+		// Without a delivery target these tune nothing.
+		return "", render.Options{}, nil, errUsage
+	}
 	if *exportName != "" {
 		if target == nil {
 			target = &renderTargetOptions{TruePeakMaxDBTP: -1, Tolerance: 0.5}
@@ -2004,6 +2070,7 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 		target.MaxLimiterReductionDB = *maxLimiterReduction
 		target.MaxInputGainDB = *maxInputGain
 		target.ExplicitMaxInputGain = true
+		target.Stems = wantBits == 32
 		flags.Visit(func(value *flag.Flag) {
 			switch value.Name {
 			case "rate":
