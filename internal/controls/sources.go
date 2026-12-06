@@ -704,7 +704,7 @@ func (b *builder) gateControls(kind string) {
 		{"range", "dB", "greatest cut when the gate is closed", "", 0, 90, g.RangeDB, "linear"},
 		{"ratio", "", "how steeply the gain falls below the threshold: 100 is a gate, 2 a gentle expander", "", 1, 100, g.Ratio, "linear"},
 		{"hysteresis", "dB", "how far the level must fall below the threshold before an open gate closes", "", 0, 12, g.HysteresisDB, "linear"},
-		{"attack", "ms", "time constant of the gain rise when the gate opens; a lookahead of five times the attack passes the first sample of a burst within 0.5 dB", "", .05, 250, g.AttackMS, "log"},
+		{"attack", "ms", "time constant of the gain rise when the gate opens; after a lookahead L the cut left on the first sample of a burst is range x e^(-L / attack), so 0.4 dB at a 60 dB range when L is five times the attack", "", .05, 250, g.AttackMS, "log"},
 		{"hold", "ms", "time the gate stays open after the level falls below the threshold less the hysteresis", "", 0, 2000, g.HoldMS, "linear"},
 		{"release", "ms", "time constant of the gain fall when the gate closes", "", 5, 4000, g.ReleaseMS, "log"},
 		{"lookahead", "ms", "delay of the audio behind the level detector, so the gate opens before the sound arrives", "the track and the chain report the delay, so the mix stays aligned; a keyed gate reads the key track before its fader and delay", 0, 10, g.LookaheadMS, "linear"},

@@ -54,12 +54,14 @@ func (p GateParams) Validate() error {
 	return nil
 }
 
-// The detector keeps each peak for gateDetectHoldMS, then lets it fall with a
-// time constant of gateDetectDecayMS. A sine of 50 Hz or more is seen at its
-// peak level between peaks.
+// The detector is the largest |key| over the last gateDetectWindowMS, which
+// then falls with a time constant of gateDetectDecayMS. The window is longer
+// than half a cycle of 30 Hz (16.7 ms), so a steady sine of 30 Hz or more
+// always has a peak inside it and reads at its peak level, whatever its
+// period in samples.
 const (
-	gateDetectHoldMS  = 10
-	gateDetectDecayMS = 8
+	gateDetectWindowMS = 20
+	gateDetectDecayMS  = 8
 )
 
 const gateDBPerLog2 = 20 / (math.Log2E * math.Ln10)
@@ -75,13 +77,16 @@ type Gate struct {
 	hpAlpha, lpAlpha                  float64
 	hpOn, lpOn                        bool
 
-	// The detector is a peak follower on the filtered key: the level rises
-	// at once, holds for detectHold frames, then falls by detectDecay per
-	// frame. A signal that crosses zero keeps its peak level between peaks.
-	env         float64
-	envHold     int
-	detectHold  int
-	detectDecay float64
+	// The detector is a sliding maximum of |key| over detectWindow frames
+	// (a monotonic deque in a fixed ring: dqIdx holds frame numbers, dqVal
+	// decreasing values), then a release decay of detectDecay per frame.
+	env          float64
+	detectWindow int
+	detectDecay  float64
+	dqIdx        []uint64
+	dqVal        []float64
+	dqHead, dqN  int
+	frame        uint64
 
 	open   bool
 	hold   int
@@ -126,7 +131,9 @@ func NewGate(rate int, p GateParams) (*Gate, error) {
 		g.lpOn = true
 		g.lpAlpha = 1 - detmath.Exp(-2*math.Pi*p.KeyLowpassHz/sr)
 	}
-	g.detectHold = int(float64(gateDetectHoldMS*.001*sr) + .5)
+	g.detectWindow = int(float64(gateDetectWindowMS*.001*sr) + .5)
+	g.dqIdx = make([]uint64, g.detectWindow)
+	g.dqVal = make([]float64, g.detectWindow)
 	g.detectDecay = detmath.Exp(-1 / (gateDetectDecayMS * .001 * sr))
 	if g.delay > 0 {
 		for c := range g.audio {
@@ -163,6 +170,37 @@ func (g *Gate) keyFilter(c int, x float64) float64 {
 	return x
 }
 
+// slidingMax pushes x and returns the largest value of the last detectWindow
+// frames. It allocates nothing.
+func (g *Gate) slidingMax(x float64) float64 {
+	n := len(g.dqIdx)
+	for g.dqN > 0 {
+		back := g.dqHead + g.dqN - 1
+		if back >= n {
+			back -= n
+		}
+		if g.dqVal[back] > x {
+			break
+		}
+		g.dqN--
+	}
+	for g.dqN > 0 && g.dqIdx[g.dqHead]+uint64(n) <= g.frame {
+		g.dqHead++
+		if g.dqHead == n {
+			g.dqHead = 0
+		}
+		g.dqN--
+	}
+	tail := g.dqHead + g.dqN
+	if tail >= n {
+		tail -= n
+	}
+	g.dqIdx[tail], g.dqVal[tail] = g.frame, x
+	g.dqN++
+	g.frame++
+	return g.dqVal[g.dqHead]
+}
+
 func (g *Gate) run(left, right, keyL, keyR float32, external bool) (float32, float32) {
 	if g.fault {
 		return 0, 0
@@ -184,14 +222,8 @@ func (g *Gate) run(left, right, keyL, keyR float32, external bool) (float32, flo
 	}
 	kl, kr = g.keyFilter(0, kl), g.keyFilter(1, kr)
 	level := math.Max(math.Abs(kl), math.Abs(kr))
-	switch {
-	case level >= g.env:
-		g.env, g.envHold = level, g.detectHold
-	case g.envHold > 0:
-		g.envHold--
-	default:
-		g.env = subnormal.Flush64(float64(g.env * g.detectDecay))
-	}
+	level = g.slidingMax(level)
+	g.env = math.Max(level, subnormal.Flush64(float64(g.env*g.detectDecay)))
 	level = g.env
 	if level < 1e-9 {
 		level = 1e-9
@@ -283,7 +315,7 @@ func (g *Gate) GainReductionDB() float64 { return 0 - g.gainDB }
 // sample of a score passes unchanged.
 func (g *Gate) Reset() {
 	g.open, g.hold, g.gainDB, g.fault = true, 0, 0, false
-	g.env, g.envHold = 0, 0
+	g.env, g.dqHead, g.dqN, g.frame = 0, 0, 0, 0
 	g.hp, g.lp = [2][2]float64{}, [2][2]float64{}
 	for c := range g.audio {
 		clear(g.audio[c])

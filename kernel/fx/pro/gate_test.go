@@ -31,7 +31,7 @@ func mustGate(t *testing.T, p GateParams) *Gate {
 	return g
 }
 
-const gateDigest = "67bfe9958ca506875780e6e07e0622091146d522ecf2da3cfa59632e66bc1bea"
+const gateDigest = "b29da40ede8577601de8dd87d1d73b2b439b6099528e8c456cfa9ce5064249f7"
 
 func TestGateDigest(t *testing.T) {
 	d := bitdigest.New()
@@ -92,7 +92,7 @@ func TestGateCutsSteadySignalBelowThreshold(t *testing.T) {
 }
 
 func TestGateHoldLastsStatedFrames(t *testing.T) {
-	// The detector holds its peak and lets it fall before the gate sees
+	// The detector holds its window maximum and lets it fall before the gate sees
 	// silence, so the cut starts detectLag frames after the input stops. The
 	// hold adds its own frames on top of that lag.
 	cutStart := func(holdMS float64) int {
@@ -111,8 +111,8 @@ func TestGateHoldLastsStatedFrames(t *testing.T) {
 	}
 	lag := cutStart(0)
 	t.Logf("detector lag %d frames (%.1f ms)", lag, float64(lag)*1000/gateRate)
-	if ms := float64(lag) * 1000 / gateRate; ms < 20 || ms > 50 {
-		t.Fatalf("detector lag %d frames (%.1f ms), want 20 to 50 ms", lag, ms)
+	if ms := float64(lag) * 1000 / gateRate; ms < 20 || ms > 70 {
+		t.Fatalf("detector lag %d frames (%.1f ms), want 20 to 70 ms", lag, ms)
 	}
 	for _, holdMS := range []float64{10, 50} {
 		want := int(holdMS * gateRate / 1000)
@@ -243,67 +243,112 @@ func TestGateProcessDoesNotAllocate(t *testing.T) {
 	}
 }
 
-func sine(i int, hz float64, amp float32) float32 {
-	return float32(float64(amp) * math.Sin(2*math.Pi*hz*float64(i)/gateRate))
+func sine(i int, hz float64, amp float32) float32 { return sineAt(i, hz, gateRate, amp) }
+
+func sineAt(i int, hz float64, rate int, amp float32) float32 {
+	return float32(float64(amp) * math.Sin(2*math.Pi*hz*float64(i)/float64(rate)))
 }
+
+func mustGateAt(t *testing.T, rate int, p GateParams) *Gate {
+	t.Helper()
+	g, err := NewGate(rate, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+// Pitches whose periods are not whole numbers of samples at most rates: the
+// old follower dipped on these.
+var gateTestPitches = []float64{30, 40, 55, 70, 82.41, 110, 220}
+var gateTestRates = []int{44_100, 48_000, 96_000}
 
 // A sine 1.5 dB under the threshold, after the gate opened on a louder
 // passage, keeps an open gate open when the hysteresis is 6 dB, and closes it
 // when the hysteresis is 0. The old per-sample detector closed it in both.
+// The same holds, with 3 dB of hysteresis, from 30 Hz to 220 Hz at three
+// rates, whatever the period in samples.
 func TestGateHysteresisHoldsOpenWithASine(t *testing.T) {
-	run := func(hyst float64) float64 {
-		g := mustGate(t, GateParams{ThresholdDB: -40, RangeDB: 60, Ratio: 100, HysteresisDB: hyst, AttackMS: 1, HoldMS: 0, ReleaseMS: 50})
-		for i := 0; i < 9600; i++ {
-			g.Process(sine(i, 200, dbAmp(-10)), 0)
+	run := func(rate int, hz, hyst float64) float64 {
+		g := mustGateAt(t, rate, GateParams{ThresholdDB: -40, RangeDB: 60, Ratio: 100, HysteresisDB: hyst, AttackMS: 1, HoldMS: 0, ReleaseMS: 50})
+		for i := 0; i < rate/5; i++ {
+			g.Process(sineAt(i, hz, rate, dbAmp(-10)), 0)
 		}
-		for i := 0; i < 2*gateRate; i++ {
-			g.Process(sine(i, 200, dbAmp(-41.5)), 0)
+		for i := 0; i < 2*rate; i++ {
+			g.Process(sineAt(i, hz, rate, dbAmp(-41.5)), 0)
 		}
 		return g.GainReductionDB()
 	}
 	for _, hyst := range []float64{6, 12} {
-		if got := run(hyst); got != 0 {
+		if got := run(gateRate, 200, hyst); got != 0 {
 			t.Fatalf("hysteresis %v dB: gate cut %v dB at -41.5 dB", hyst, got)
 		}
 	}
-	if got := run(0); got < 50 {
+	if got := run(gateRate, 200, 0); got < 50 {
 		t.Fatalf("hysteresis 0: gate cut only %v dB at -41.5 dB", got)
+	}
+	for _, rate := range gateTestRates {
+		for _, hz := range gateTestPitches {
+			if got := run(rate, hz, 3); got != 0 {
+				t.Errorf("%v Hz at %d Hz rate, hysteresis 3 dB: gate cut %v dB at -41.5 dB", hz, rate, got)
+			}
+		}
 	}
 }
 
 // A sine 10 dB over the threshold, with hold 0 and a 5 ms release, passes
-// without a dip at its zero crossings. The ripple left is the greatest cut
-// seen in the last second; the peak follower holds each peak for 10 ms, so
-// the ripple is 0 dB from 50 Hz upward.
+// without a dip at its zero crossings, from 30 Hz upward, at any period in
+// samples. The ripple left is the greatest cut seen in the last second.
 func TestGateSineAboveThresholdHasNoZeroCrossingDip(t *testing.T) {
-	for _, hz := range []float64{100, 50} {
+	for _, rate := range gateTestRates {
+		for _, hz := range append([]float64{100, 50}, gateTestPitches...) {
+			g := mustGateAt(t, rate, GateParams{ThresholdDB: -40, RangeDB: 60, Ratio: 100, HysteresisDB: 3, AttackMS: 1, HoldMS: 0, ReleaseMS: 5})
+			worst, lowest := 0.0, math.Inf(1)
+			for i := 0; i < 2*rate; i++ {
+				g.Process(sineAt(i, hz, rate, dbAmp(-30)), 0)
+				if i > rate {
+					worst = math.Max(worst, g.GainReductionDB())
+					lowest = math.Min(lowest, g.env)
+				}
+			}
+			// The detector itself must read the peak level: within 0.01 dB.
+			if dip := 20 * math.Log10(float64(dbAmp(-30))/lowest); dip > 0.01 {
+				t.Errorf("%v Hz at %d Hz rate: detector dipped %.3f dB under the peak", hz, rate, dip)
+			}
+			if worst != 0 {
+				t.Errorf("%v Hz at %d Hz rate: gate dipped %.4f dB at a zero crossing", hz, rate, worst)
+			}
+		}
+	}
+}
+
+// A sine 10 dB over the threshold must not dip from 30 Hz upward. The
+// detector holds a peak for 20 ms, then lets it fall 13 dB (to the closing
+// level, 3 dB under the threshold) in about 12 ms. Around a zero crossing the
+// window sees |sin| up to sin(2*pi*f*10 ms), so a dip needs f under about
+// 4 Hz; 2 Hz must show the limit is real. Bound: 0.05 dB at 30 Hz. The
+// measured cut is exactly 0 dB, so the bound only has to catch a window that
+// shrinks below a half cycle of 30 Hz, which cuts by several dB.
+func TestGateLowSineRippleIsBounded(t *testing.T) {
+	ripple := func(hz float64) float64 {
 		g := mustGate(t, GateParams{ThresholdDB: -40, RangeDB: 60, Ratio: 100, HysteresisDB: 3, AttackMS: 1, HoldMS: 0, ReleaseMS: 5})
 		worst := 0.0
-		for i := 0; i < 2*gateRate; i++ {
+		for i := 0; i < 4*gateRate; i++ {
 			g.Process(sine(i, hz, dbAmp(-30)), 0)
 			if i > gateRate {
 				worst = math.Max(worst, g.GainReductionDB())
 			}
 		}
-		t.Logf("%v Hz sine 10 dB over the threshold: greatest cut %.4f dB", hz, worst)
-		if worst != 0 {
-			t.Fatalf("%v Hz: gate dipped %.4f dB at a zero crossing", hz, worst)
-		}
+		return worst
 	}
-}
-
-// Documents the low-frequency limit: below the detector's 10 ms hold a sine
-// does dip. The test fails if the limit moves, so the manual stays true.
-func TestGateLowSineRippleIsBounded(t *testing.T) {
-	g := mustGate(t, GateParams{ThresholdDB: -40, RangeDB: 60, Ratio: 100, HysteresisDB: 3, AttackMS: 1, HoldMS: 0, ReleaseMS: 5})
-	worst := 0.0
-	for i := 0; i < 2*gateRate; i++ {
-		g.Process(sine(i, 30, dbAmp(-30)), 0)
-		if i > gateRate {
-			worst = math.Max(worst, g.GainReductionDB())
-		}
+	got30, got2 := ripple(30), ripple(2)
+	t.Logf("sine 10 dB over the threshold, hold 0, release 5 ms: greatest cut %.4f dB at 30 Hz, %.2f dB at 2 Hz", got30, got2)
+	if got30 > 0.05 {
+		t.Errorf("30 Hz ripple %.4f dB exceeds 0.05 dB", got30)
 	}
-	t.Logf("30 Hz sine 10 dB over the threshold, hold 0, release 5 ms: greatest cut %.2f dB", worst)
+	if got2 < 0.5 {
+		t.Errorf("2 Hz ripple %.4f dB: the window limit moved; update the manual", got2)
+	}
 }
 
 // The cut left on the first sample of a burst is range x e^(-lookahead/attack):
