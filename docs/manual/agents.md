@@ -379,8 +379,8 @@ kind with its meaning.
   "envelope_version": 1,
   "index": [
     {
-      "kind": "addaudiotrack",
-      "meaning": "declares a new, empty audio track in an edition-2 score"
+      "kind": "addasset",
+      "meaning": "declares an audio file as an asset"
     }
   ]
 }
