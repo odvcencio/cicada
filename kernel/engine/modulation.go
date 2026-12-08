@@ -123,7 +123,7 @@ func (e *Engine) loadModulation(cfg *Config) error {
 	m.macros = append([]MacroMapping(nil), cfg.MacroMappings...)
 	for i, mapping := range m.macros {
 		spec, ok := kernel.Param(kernel.ParamID(mapping.Param))
-		if !ok || !spec.Live || kernel.IsInteger(spec.ID) || spec.Curve == "toggle" || mapping.Macro >= 16 || math.IsNaN(float64(mapping.Min)) || math.IsNaN(float64(mapping.Max)) || math.IsInf(float64(mapping.Min), 0) || math.IsInf(float64(mapping.Max), 0) || mapping.Min >= mapping.Max || mapping.Min < spec.Min || mapping.Max > spec.Max || mapping.Exponential && mapping.Min <= 0 || spec.Scope == "track" && int(mapping.Track) >= e.tracks || spec.Scope != "track" && mapping.Track != 0xff {
+		if !ok || !spec.Live || kernel.IsInteger(spec.ID) || spec.Curve == "toggle" || mapping.Macro >= 16 || math.IsNaN(float64(mapping.Min)) || math.IsNaN(float64(mapping.Max)) || math.IsInf(float64(mapping.Min), 0) || math.IsInf(float64(mapping.Max), 0) || mapping.Min >= mapping.Max || mapping.Min < spec.Min || mapping.Max > spec.Max || mapping.Exponential && mapping.Min <= 0 || spec.Scope == "track" && int(mapping.Track) >= e.tracks || spec.Scope != "track" && mapping.Track != 0xff && !busInsertMacroFits(spec.ID, mapping.Track, cfg) {
 			return engineError("invalid mapped macro")
 		}
 		if spec.ID >= kernel.ParamChorusRate && spec.ID <= kernel.ParamChorusMix && (int(mapping.Track) >= cfg.Tracks || !ChorusControlFits(&cfg.Track[mapping.Track])) {

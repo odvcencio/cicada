@@ -467,10 +467,7 @@ func PrepareMaster(p *Project, rate int) (engine.StereoProcessor, error) {
 			if err == nil && sidechain != "" {
 				err = fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
 			} else if err == nil && hasDyn {
-				stage, err = pro.NewDynamicEQ(rate, dynBands)
-				if err != nil {
-					err = fmt.Errorf("CICADA-PARAM: %w", err)
-				}
+				stage, err = newMasterDynamicEQ(effect, rate, dynBands)
 			} else if err == nil {
 				var params pro.Params
 				params, err = masterEffectParams(effect)
@@ -538,8 +535,8 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 			continue
 		case "eq.sidechain":
 			return p, fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
-		case "eq.channel":
-			continue // read by EQChannelOf
+		case "eq.channel", "eq.dyn_attack", "eq.dyn_release", "eq.key_highpass":
+			continue // read by EQChannelOf and EQDynOptionsOf
 		case "transient.attack":
 			dst, unit = &p.Transient.AttackDB, "db"
 		case "transient.sustain":
@@ -681,8 +678,8 @@ func eqSpecFromValues(values map[string]Value) (bands [4]pro.DynamicBand, sidech
 			sidechain = v.Text
 			continue
 		}
-		if name == "channel" {
-			continue // read by EQChannelOf
+		if name == "channel" || isEQDynOption(name) {
+			continue // read by EQChannelOf and EQDynOptionsOf
 		}
 		bandIdx, field, ok := eqBandParam(name)
 		if !ok {
@@ -1053,10 +1050,11 @@ func validateMasterEffect(p *Project, effect Effect) error {
 			return fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
 		}
 		if hasDyn {
-			if _, err := pro.NewDynamicEQ(48000, dynBands); err != nil {
-				return fmt.Errorf("CICADA-PARAM: %w", err)
-			}
-			return nil
+			_, err := newMasterDynamicEQ(effect, 48000, dynBands)
+			return err
+		}
+		if _, err := EQDynOptionsOf(effect); err != nil {
+			return err
 		}
 	}
 	params, err := masterEffectParams(effect)

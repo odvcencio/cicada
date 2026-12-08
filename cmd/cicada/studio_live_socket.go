@@ -142,6 +142,10 @@ func (s *studio) handleLiveMessage(data []byte, previews livePreviewSession) err
 		return fmt.Errorf("live player is unavailable")
 	}
 	trackID, ok := strings.CutPrefix(input.Entity, "track:")
+	busID, isBus := strings.CutPrefix(input.Entity, "bus:")
+	if isBus {
+		trackID, ok = busID, busID != ""
+	}
 	if !ok || trackID == "" {
 		return fmt.Errorf("unknown preview entity %q", input.Entity)
 	}
@@ -154,7 +158,17 @@ func (s *studio) handleLiveMessage(data []byte, previews livePreviewSession) err
 		if input.Value == nil {
 			return fmt.Errorf("preview-set requires a value")
 		}
-		target, err := stream.ResolvePreviewTrack(trackID)
+		var target liveplay.PreviewTarget
+		var err error
+		if isBus {
+			// Only an insert setting of a group bus can be previewed.
+			if !engine.IsInsertBusSlotParam(id) {
+				return fmt.Errorf("a group bus previews only its insert settings")
+			}
+			target, err = stream.ResolvePreviewBus(trackID)
+		} else {
+			target, err = stream.ResolvePreviewTrack(trackID)
+		}
 		if err != nil {
 			return err
 		}
@@ -162,7 +176,7 @@ func (s *studio) handleLiveMessage(data []byte, previews livePreviewSession) err
 		if stage, _, isSlot := engine.InsertSlotOf(id); isSlot {
 			effect := input.Effect
 			if effect == "" {
-				effect = s.liveInsertName(trackID, stage)
+				effect = s.liveInsertName(trackID, stage, isBus)
 			}
 			version, err = stream.SetResolvedInsertPreview(target, id, *input.Value, effect)
 		} else {
@@ -176,7 +190,7 @@ func (s *studio) handleLiveMessage(data []byte, previews livePreviewSession) err
 	}
 	// End a known gesture by its version even if its track was removed. The
 	// render thread has already retired it, and socket ownership can be dropped.
-	if _, owned := previews[key]; !owned {
+	if _, owned := previews[key]; !owned && !isBus {
 		if _, present := stream.TrackIndex(trackID); !present {
 			return fmt.Errorf("unknown preview entity %q", input.Entity)
 		}
@@ -203,9 +217,19 @@ func (s *studio) handleLiveMessage(data []byte, previews livePreviewSession) err
 // chain from the score on disk, or "" when there is none. The score on disk may
 // be ahead of the playing one; the player compares the name it is given with
 // the playing score and refuses a preview that names another effect.
-func (s *studio) liveInsertName(trackID string, stage int) string {
+func (s *studio) liveInsertName(trackID string, stage int, isBus bool) string {
 	p, _, err := s.liveProject()
 	if err != nil || p == nil {
+		return ""
+	}
+	if isBus {
+		for i, name := range project.GroupBusNames(p) {
+			if name == trackID {
+				if names := project.BusInsertNames(p, i); stage < len(names) {
+					return names[stage]
+				}
+			}
+		}
 		return ""
 	}
 	for i, track := range p.Tracks {

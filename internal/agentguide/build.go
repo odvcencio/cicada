@@ -89,11 +89,11 @@ var llmsSections = []struct {
 		{"docs/manual/parameter-ranges.md", "Parameter ranges", "the allowed range of every voice, drum and effect setting"},
 	}},
 	{"Reference", []llmsPage{
-		{"docs/manual/diagnostics.md", "Diagnostic codes", "every diagnostic code with its meaning and fix"},
-		{"docs/manual/troubleshooting.md", "Troubleshooting", "notation, editor, playback and export problems"},
 		{"docs/cli.md", "CLI reference", "every command and flag of the cicada binary"},
 	}},
 	{"Optional", []llmsPage{
+		{"docs/manual/diagnostics.md", "Diagnostic codes", "every diagnostic code with its meaning and fix"},
+		{"docs/manual/troubleshooting.md", "Troubleshooting", "notation, editor, playback and export problems"},
 		{"docs/spec/edition-2.md", "Cicada source edition 2", "what edition 2 of the language adds and changes"},
 		{"docs/manual/audition-measures.md", "Audition measures", "how audition measures loudness, band owners, activity and peaks; its limits and cost"},
 		{"docs/manual/macos.md", "Cicada Studio on Mac", "the native app, files, audio devices and shortcuts"},

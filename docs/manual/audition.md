@@ -256,7 +256,58 @@ track's own sends is not part of its in-mix level: only the group buses on its
 `out` path count, and a send into one of them adds to that bus's input, not to
 its gain. With `--tracks`, audition still reads every
 track that feeds a bus to compute the bus gain. `bands_dbfs` and the other
-detail fields stay the track's own stem, before the buses. A track on a muted group bus is at the -120 dB floor and has no masking verdict (`masked` false). A bus that echoes notes played before the range (delay, tape, reverb) can have more energy than its inputs over a range that starts late; its gain is then too high.
+detail fields stay the track's own stem, before the buses. A track on a muted group bus is at the -120 dB floor and has no masking verdict (`masked` false); when nothing else of it is heard, it is also a key only (see below). A bus that echoes notes played before the range (delay, tape, reverb) can have more energy than its inputs over a range that starts late; its gain is then too high.
+
+## A key only: a track nobody hears
+
+A track can sit in a score only to key a compressor on another track: it plays
+into a group bus with `mute = on`, and the compressor's `sidechain` names it
+(see [Mix chain](../audio/mix-chain.md#a-key-nobody-hears)). Such a track is
+not in the mix, so `cicada audition` does not count it as part of the mix.
+
+A track is a key only (`tracks[].key_only` is true) when every output path of
+it ends at a muted bus. The paths are:
+
+1. its `out`: `music` and `sfx` are heard; a group bus is heard when it is
+   not muted and its own `out` is heard;
+2. each `send` of the track to a group bus, with a level above zero: heard
+   when that bus is heard;
+3. each `send` of the track to a delay or reverb return, with a level above
+   zero: always heard;
+4. a group bus passes its signal on through its own `out` and its own sends,
+   by the same three rules, and a muted bus passes nothing. `mute = on` cannot
+   be lifted by a lane or a scene setting.
+5. a send written at 0 (or not written), and a bus at `level = off`, count as
+   heard only when something can move that level: an `automate` lane, a scene
+   setting, a live macro mapping or a MIDI mapping, and for a send also a
+   modulation route (a route to a bus level is refused). With none of these,
+   such a send adds no heard path and such a bus is silent.
+
+A track with one muted path and one heard path is not a key only. A track's own
+`mute` is not read: it describes routing only.
+
+For a key only, the report:
+
+- sets `key_only` to true. The field is left out of the document when it is
+  false, so the report of a score with no such track is the one earlier
+  versions wrote, byte for byte (`silent` and `masked` are always written);
+- gives it no `masked` verdict (`masked` is false), `energy_share_pct` 0, and
+  `level_vs_loudest_db` and `band_vs_mix_db` of -120;
+- leaves it out of the track shares, the band owners and collisions, the
+  tracks listed as sounding in each bar and each section, the onsets per bar of
+  a section, the parts of a peak, the pitched stems that give the heard key and
+  chords, the rhythm picture, and the `repeat_long_run` advice;
+- keeps the measures of the track's own stem: `rms_dbfs`, `centroid_hz`,
+  `attack_ms`, `onsets`, `rhythm`, `sounding_spans`, the repeat counts and the
+  detail fields. `silent` still says whether that stem has any signal.
+
+The text report prints `key only` in the track's row in place of its share and
+band columns.
+
+The key is read after the track's own `mute` and `solo`, so a key only that is
+muted, or whose own stem is silent, keys nothing. The report then shows both
+`key_only` and `silent`, and the text row says "key only, and silent". Soloing
+another track silences the key track in the same way.
 
 ## Choosing tracks
 
@@ -440,7 +491,7 @@ decimals. Levels below the floor read -120.
 | `masked_bars` | number | Bars with `masked` true. |
 | `bars[]` | array | One per analyzed bar: `bar` (one-based), `written_notes` (pitch classes), `written`, `heard` (from the pitched stems), `heard_fit` (0..1 cosine similarity of the pitch-class energy to the chosen chord), `mix_rms_dbfs`, `audibility_db`, `masked` (`audibility_db` below -15), `match` (`agree`, `disagree`, `no-written-pitch`, `silent`). |
 | `harmony_mismatches` | number | Count of bars with `match` `disagree`. |
-| `tracks[]` | array | One per track, in score order: `id`, `silent` (true under -80 dBFS; the other fields except `rms_dbfs` and `in_mix_rms_dbfs` are then zero, including `energy_share_pct`, and the silent track is left out of the other tracks' shares), `rms_dbfs` (the track's own level, before any group bus), `in_mix_rms_dbfs` (`rms_dbfs` plus `bus_gain_db`), `bus_gain_db` (gain of the group buses on the track's `out` path, omitted when it has none), `level_vs_loudest_db`, `energy_share_pct` (both from the in-mix energy), `band_vs_mix_db` (in-mix energy in `masking_bands`, or 125 Hz-2 kHz with `--no-bands`, re the mix, over the bars where the track sounds; 0 when no bar sounds), `masked` (`band_vs_mix_db` below -15), `masking_bands` (active mixing bands measured for `band_vs_mix_db`, omitted when `--no-bands` or silent), `centroid_hz`, `attack_ms`, `decay20_ms`, `decay20_lower_bound`, `onsets`, `active_bars` (bars where the track plays or sounds), `onsets_per_bar`, `swing_percent`, `rhythm` (one number per sixteenth note in the bar, 16 in 4/4, 0..1, slot 1 first). |
+| `tracks[]` | array | One per track, in score order: `id`, `key_only` (true when every output path of the track ends at a muted bus; omitted when false: see [A key only](#a-key-only-a-track-nobody-hears)), `silent` (true under -80 dBFS; the other fields except `rms_dbfs` and `in_mix_rms_dbfs` are then zero, including `energy_share_pct`, and the silent track is left out of the other tracks' shares), `rms_dbfs` (the track's own level, before any group bus), `in_mix_rms_dbfs` (`rms_dbfs` plus `bus_gain_db`), `bus_gain_db` (gain of the group buses on the track's `out` path, omitted when it has none), `level_vs_loudest_db`, `energy_share_pct` (both from the in-mix energy), `band_vs_mix_db` (in-mix energy in `masking_bands`, or 125 Hz-2 kHz with `--no-bands`, re the mix, over the bars where the track sounds; 0 when no bar sounds), `masked` (`band_vs_mix_db` below -15), `masking_bands` (active mixing bands measured for `band_vs_mix_db`, omitted when `--no-bands` or silent), `centroid_hz`, `attack_ms`, `decay20_ms`, `decay20_lower_bound`, `onsets`, `active_bars` (bars where the track plays or sounds), `onsets_per_bar`, `swing_percent`, `rhythm` (one number per sixteenth note in the bar, 16 in 4/4, 0..1, slot 1 first). |
 | `sections[]` | array | `name`, `tempo_bpm` (tempo at the section start), `from_bar` (bar holding the first tick, one-based), `to_bar` (bar holding the last tick, inclusive), `from_tick`, `to_tick` (absolute ticks, end exclusive), `rms_dbfs`, `centroid_hz`, `onsets_per_bar`, `tracks`. |
 | `images[]` | array | `spectrogram.png`, `chroma.png` and `rhythm.png` when `-o` is given, as before; the other files are in `pictures`. Omitted without `-o`. |
 

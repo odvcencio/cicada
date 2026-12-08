@@ -15,6 +15,10 @@ func validateMappedMacros(s *Score) []Diagnostic {
 		add := func(message string) {
 			ds = append(ds, Diagnostic{Code: "CICADA-LIVE-MACRO", Severity: "error", Message: message, Position: m.Position})
 		}
+		if effect := matchingEffectPrefix(s, m.Target); effect != "" && effectOnMaster(s, effect) {
+			ds = append(ds, Diagnostic{Code: "CICADA-UNSUPPORTED", Severity: "error", Message: paramdefs.MasterEffectRefusal(effect), Position: m.Position})
+			continue
+		}
 		desc, _, _, code, message := resolveNotationPath(s, m.Target)
 		if code != "" {
 			add(message)

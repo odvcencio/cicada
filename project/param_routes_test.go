@@ -32,6 +32,9 @@ func kernelAccepts(t *testing.T, d paramdefs.Descriptor, literal, route string) 
 		t.Fatalf("%s: %v", d.ID, err)
 	}
 	values := map[string]Value{d.Source: value}
+	for name, v := range dynamicEQCompanions(d) {
+		values[name] = v
+	}
 	parts := strings.Split(d.ID, ".")
 	switch parts[0] {
 	case "acid":
@@ -190,6 +193,9 @@ func agreementCases() []agreementCase {
 			continue // reached through routesFor("eq")
 		case parts[0] == "fx":
 			for _, route := range routesFor(parts[1]) {
+				if d.ID == "fx.eq.key_highpass" && route == routeMaster {
+					continue // a master eq has no sidechain track to key from; the refusal is tested in eq_dyn_options_test.go
+				}
 				row := d
 				if route == routeMaster {
 					row, _ = paramdefs.DeviceParam(parts[1], d.Source, true)
@@ -247,6 +253,35 @@ func TestParameterTableAgreesWithKernelValidation(t *testing.T) {
 // scoreOnRoute places one setting where its route needs it. mode is "source"
 // (the setting in the declaration), "automation" or "scene". It reports false
 // where the route does not allow the mode.
+// dynamicEQCompanions are the settings that a row of a dynamic EQ needs beside
+// it: the timing and the key filter are written on an eq that has a dynamic
+// band, and the key filter on one that has a sidechain track too.
+func dynamicEQCompanions(d paramdefs.Descriptor) map[string]Value {
+	if !strings.HasPrefix(d.ID, "fx.eq.") && !strings.HasPrefix(d.ID, "fx.master.eq.") {
+		return nil
+	}
+	six := -6.0
+	switch d.Source {
+	case "dyn_attack", "dyn_release":
+		return map[string]Value{"dyn_range": {Unit: "db", Number: &six}}
+	case "key_highpass":
+		return map[string]Value{"dyn_range": {Unit: "db", Number: &six}, "sidechain": {Unit: "enum", Text: "k"}}
+	}
+	return nil
+}
+
+// dynamicEQCompanionText writes the companions as source, and the track the key
+// comes from.
+func dynamicEQCompanionText(d paramdefs.Descriptor) (settings, extraTrack string) {
+	switch d.Source {
+	case "dyn_attack", "dyn_release":
+		return "dyn_range = -6dB ", ""
+	case "key_highpass":
+		return "dyn_range = -6dB sidechain = k ", "\ntrack k drums {}"
+	}
+	return "", ""
+}
+
 func scoreOnRoute(d paramdefs.Descriptor, literal, route, mode string) ([]byte, bool) {
 	parts := strings.Split(d.ID, ".")
 	live := d.Live && d.Automatable
@@ -276,6 +311,9 @@ func scoreOnRoute(d paramdefs.Descriptor, literal, route, mode string) ([]byte, 
 		}
 	}
 	setting := d.Source + " = " + literal
+	if companion, extra := dynamicEQCompanionText(d); companion != "" {
+		setting, devices = companion+setting, devices+extra
+	}
 	switch mode {
 	case "source":
 		devices = strings.Replace(devices, "%s", setting, 1)

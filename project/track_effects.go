@@ -208,8 +208,13 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 		p.EQChannel = channel
 		p.EQ = &dynBands[0].Band
 		p.EQBands = [3]pro.Band{dynBands[1].Band, dynBands[2].Band, dynBands[3].Band}
+		dynOptions, err := EQDynOptionsOf(effect)
+		if err != nil {
+			return p, "", err
+		}
 		if hasDyn {
 			p.DynamicEQ = &dynBands
+			p.DynOptions = dynOptions
 		}
 		for i, b := range dynBands {
 			if (i == 0 || b.Enabled) && (b.FrequencyHz < 10 || b.FrequencyHz > 19845) {

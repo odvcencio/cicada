@@ -433,8 +433,9 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 		}
 		if len(effectAddresses) == 0 && (isTrackInsert || isBusInsert) {
 			effectAddresses = project.EffectParamFields(semantic, effect.Name)
-		} else if isTrackInsert {
-			// The live settings of an effect on a track list the track's own row.
+		} else if isTrackInsert || isBusInsert {
+			// The live settings of an effect on a track list the track's own row, and
+			// those of an effect on a group bus the bus's slot row.
 			// The strip still shows the effect's other settings, in their order.
 			effectAddresses = mergeInsertAddresses(shownEffectFields(semantic, effect), effectAddresses)
 		}
@@ -447,7 +448,11 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 				// A slot row carries the setting of the effect at its stage: show
 				// that setting's own unit and range.
 				if stage, control, ok := engine.InsertSlotOf(kernelParamID(address.Param)); ok {
-					if slot, ok := paramdefs.InsertSlotDescriptor(effect.Kind, stage, control); ok {
+					build := paramdefs.InsertSlotDescriptor
+					if paramdefs.IsInsertBusSlot(descriptor) {
+						build = paramdefs.InsertBusSlotDescriptor
+					}
+					if slot, ok := build(effect.Kind, stage, control); ok {
 						slot.Source = strings.TrimPrefix(address.Address, effect.Name+".")
 						if def, ok := project.InsertSlotDefault(semantic, effect.Name, slot.Source); ok {
 							slot.Default = def // a reset writes what the effect plays unwritten

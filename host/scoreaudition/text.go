@@ -75,6 +75,10 @@ func (r *Report) WriteText(w io.Writer) {
 	}
 	fmt.Fprintf(w, "  %-10s %7s %7s %6s %8s %7s %7s %8s %7s  %s\n", "track", "rms", "vs top", "share", "band dB", "bright", "attack", "decay20", "on/bar", fmt.Sprintf("step 1-%d (swing)", slots))
 	for _, t := range r.Tracks {
+		if t.Silent && t.KeyOnly {
+			fmt.Fprintf(w, "  %-10s %7.1f  key only, and silent: every output ends at a muted bus and its own stem has no signal, so it keys nothing\n", t.ID, t.RMSdBFS)
+			continue
+		}
 		if t.Silent {
 			// A quiet track that still plays reads as silent too, so give its level.
 			if t.RMSdBFS > -120 {
@@ -82,6 +86,10 @@ func (r *Report) WriteText(w io.Writer) {
 			} else {
 				fmt.Fprintf(w, "  %-10s %7s  silent: no signal above -120 dBFS\n", t.ID, "-")
 			}
+			continue
+		}
+		if t.KeyOnly {
+			fmt.Fprintf(w, "  %-10s %7.1f  key only: every output ends at a muted bus, so it is not in the mix (no share, band or masking verdict); %.2f on/bar  %s (%.0f%%)\n", t.ID, t.RMSdBFS, t.OnsetsPerBar, rhythmRow(t.Rhythm, r.rhythmGroups), t.SwingPercent)
 			continue
 		}
 		bound := " "

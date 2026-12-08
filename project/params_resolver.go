@@ -80,17 +80,24 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 	}
 	effectOK := false
 	effectKind := ""
-	var slotHit *insertSlot // the slot of an effect that no by-kind row addresses
+	var slotHit *insertSlot   // the slot of an effect that no by-kind row addresses
+	var busHit *insertBusSlot // the slot of an effect inserted on one group bus
 	for _, effect := range p.Effects {
 		if effect.ID == owner {
 			if MasterHasInsert(p, owner) {
-				return fail("CICADA-UNSUPPORTED", "master effect controls are fixed until the score is recompiled")
+				return fail("CICADA-UNSUPPORTED", paramdefs.MasterEffectRefusal(owner))
 			}
 			kind := semanticEffectKind(effect)
 			if groupBusHasInsert(p, owner) {
-				return fail("CICADA-UNSUPPORTED", "group bus effect controls are fixed until the score is recompiled")
+				// An effect inserted on exactly one group bus resolves to a bus slot by
+				// its position in the bus's chain; the refusal says why none does.
+				slot, refusal := resolveBusInsertSlot(p, effect, strings.Join(parts[1:], "."))
+				if refusal != "" {
+					return fail("CICADA-UNSUPPORTED", refusal)
+				}
+				busHit = &slot
 			}
-			if trackHasInsert(p, owner) {
+			if busHit == nil && trackHasInsert(p, owner) {
 				// Legacy single drive and uniquely-inserted track EQ/drive controls
 				// resolve live; other serial chain controls stay fixed until recompiled.
 				setting := strings.Join(parts[1:], ".")
@@ -120,7 +127,7 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 			// A reverb's controls address the reverb return by kind, which is
 			// slot B, the first reverb. A later reverb (slots C to H) would move
 			// slot B instead of itself, so its controls stay fixed for now.
-			if effectKind == "reverb" && slotHit == nil && !firstReverb(p, effect.ID) {
+			if effectKind == "reverb" && slotHit == nil && busHit == nil && !firstReverb(p, effect.ID) {
 				return fail("CICADA-UNSUPPORTED", "the controls of reverb "+effect.ID+" cannot change while it plays: scenes, automation, routes and macros reach only the first reverb, "+firstReverbName(p))
 			}
 			break
@@ -237,7 +244,9 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 		}
 	} else if effectOK {
 		setting := strings.Join(parts[1:], ".")
-		if slotHit != nil {
+		if busHit != nil {
+			descriptor, found = busHit.descriptor, true
+		} else if slotHit != nil {
 			descriptor, found = slotHit.descriptor, true
 			trackOK, trackIndex, owner = true, slotHit.track, p.Tracks[slotHit.track].ID
 		} else if tIdx, chainLen, ok := uniqueSerialTrackInsert(p, owner, effectKind); ok && (effectKind != "drive" || chainLen > 1) {
@@ -283,7 +292,7 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 			return fail("CICADA-UNSUPPORTED", "send to bus "+name+" is fixed until the score is recompiled")
 		}
 		for _, candidate := range paramdefs.Registry {
-			if candidate.Scope == scope && candidate.Path == setting {
+			if candidate.Scope == scope && candidate.Path == setting && !paramdefs.IsInsertSlot(candidate) {
 				descriptor, found = candidate, true
 				break
 			}
@@ -301,6 +310,8 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 	result := ResolvedParam{Path: path, Owner: owner, ID: id, Descriptor: descriptor, Track: 0xff}
 	if trackOK {
 		result.OwnerKind, result.Track = "track", uint8(trackIndex)
+	} else if busHit != nil {
+		result.OwnerKind, result.Owner, result.Track = "bus", busHit.busID, uint8(busHit.bus)
 	} else if owner == "master" {
 		result.OwnerKind = "master"
 	} else if busOK {

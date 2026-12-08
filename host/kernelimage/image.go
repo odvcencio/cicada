@@ -258,6 +258,12 @@ func Encode(cfg engine.Config) ([]byte, error) {
 			if setting.ID == kernel.ParamMixMasterLevel {
 				return nil, imageError(portableControlRefusal(setting.ID))
 			}
+			// A bus-scoped row would otherwise meet the global-owner check below.
+			if spec, ok := kernel.Param(setting.ID); ok && spec.Scope == "bus" {
+				if text := nativeOnlyControlRefusal(setting.ID); text != "" {
+					return nil, imageError(text)
+				}
+			}
 		}
 	}
 	version := uint16(masterSoloImageVersion)

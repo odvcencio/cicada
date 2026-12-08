@@ -1557,5 +1557,9 @@ func livePreviewEndedText(event liveplay.Event) string {
 	case "older-row":
 		reason = "the edit made " + effect + " the only one of its kind, so its older row answers for it"
 	}
-	return fmt.Sprintf("Preview of %s on track %s ended: %s; its saved value is back", event.Name, event.Track, reason)
+	place := "track " + event.Track
+	if bus, isBus := strings.CutPrefix(event.Track, "bus:"); isBus {
+		place = "bus " + bus
+	}
+	return fmt.Sprintf("Preview of %s on %s ended: %s; its saved value is back", event.Name, place, reason)
 }

@@ -127,6 +127,7 @@ func buildLivePlan(path string, source []byte, sampleRate int) (*livePlan, error
 	if err != nil {
 		return nil, err
 	}
+	busValidators := engine.PrepareBusValidators(&cfg)
 	plan := &livePlan{revision: studioRevision(source), project: p, cfg: cfg, tempoMilli: int64(p.TempoMilli), tracks: make(map[string]uint8), kinds: make(map[string]string), patterns: make(map[string]patternRef), placements: make(map[string]placementRef), scenes: make(map[string]uint16), params: make(map[paramKey]float32), parameterPaths: make(map[string]paramKey)}
 	for i, track := range p.Tracks {
 		plan.tracks[track.ID], plan.kinds[track.ID] = uint8(i), track.Kind
@@ -183,7 +184,9 @@ func buildLivePlan(path string, source []byte, sampleRate int) (*livePlan, error
 			continue
 		}
 		var validator engine.PreviewParamValidator
-		if track != 0xff && descriptor.Scope != "bus" {
+		if descriptor.Scope == "bus" && int(track) < len(busValidators) {
+			validator = busValidators[track]
+		} else if track != 0xff && descriptor.Scope != "bus" {
 			validator = validators[track]
 			if effective, ok := validator.CommittedValue(id); ok {
 				numeric = effective

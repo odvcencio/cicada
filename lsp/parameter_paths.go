@@ -212,7 +212,7 @@ func parameterPathCompletion(source []byte, at position) []map[string]any {
 				}
 				setting = strings.TrimPrefix(setting, settingPrefix)
 			}
-		} else if descriptor.Scope == scope && (scope == "bus" || scope == "master") {
+		} else if descriptor.Scope == scope && (scope == "bus" || scope == "master") && !paramdefs.IsInsertSlot(descriptor) {
 			setting = descriptor.Path
 			if hasNested {
 				if !strings.HasPrefix(setting, settingPrefix) {

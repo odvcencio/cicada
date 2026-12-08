@@ -166,3 +166,152 @@ func InsertSlotDefault(p *Project, effectID, setting string) (float64, bool) {
 	}
 	return 0, false
 }
+
+// insertBusSlot is the answer of resolveBusInsertSlot.
+type insertBusSlot struct {
+	descriptor paramdefs.Descriptor
+	bus        int    // index among the group buses (the music and sfx buses are not counted)
+	busID      string // the bus's name
+	stage      int    // position of the effect in the bus's insert chain
+}
+
+// groupBusIndex counts the group buses of the project in declaration order,
+// as the engine's bus list is built, and finds the bus named id.
+func groupBusIndex(p *Project, id string) (int, bool) {
+	index := 0
+	for _, bus := range p.Buses {
+		if bus.ID == "music" || bus.ID == "sfx" {
+			continue
+		}
+		if bus.ID == id {
+			return index, true
+		}
+		index++
+	}
+	return 0, false
+}
+
+// resolveBusInsertSlot finds the slot row that moves a setting of an effect
+// inserted on exactly one group bus, by the effect's position in the bus's
+// insert chain. A bus has no older by-kind rows for insert settings, so every
+// live setting is a slot. It returns a refusal, naming the effect and what to
+// write, when there is none.
+func resolveBusInsertSlot(p *Project, effect Effect, setting string) (insertBusSlot, string) {
+	kind := semanticEffectKind(effect)
+	if paramdefs.InsertKindControls(kind) == nil {
+		return insertBusSlot{}, paramdefs.InsertKindRefusal(effect.ID, kind)
+	}
+	var buses, tracks []string
+	var owner *Bus
+	for i := range p.Buses {
+		bus := &p.Buses[i]
+		if bus.ID == "music" || bus.ID == "sfx" {
+			continue
+		}
+		for _, name := range mixerInsertIDs(bus.Mixer) {
+			if name == effect.ID {
+				buses = append(buses, bus.ID)
+				owner = bus
+				break
+			}
+		}
+	}
+	for _, track := range p.Tracks {
+		for _, name := range mixerInsertIDs(track.Mixer) {
+			if name == effect.ID {
+				tracks = append(tracks, track.ID)
+				break
+			}
+		}
+	}
+	if musicHasInsert(p, effect.ID) || len(buses) != 1 || len(tracks) > 0 {
+		places := paramdefs.InsertBusOwnerRefusal(effect.ID, buses, tracks)
+		if musicHasInsert(p, effect.ID) {
+			places = paramdefs.InsertMusicBusRefusal(effect.ID)
+		}
+		return insertBusSlot{}, places
+	}
+	chain := mixerInsertIDs(owner.Mixer)
+	stage := -1
+	for i, name := range chain {
+		if name == effect.ID {
+			if stage >= 0 {
+				return insertBusSlot{}, paramdefs.InsertTwiceRefusal(effect.ID, owner.ID)
+			}
+			stage = i
+		}
+	}
+	config, _, err := compileTrackEffectWithSidechain(effect, insertSlotRate)
+	if err != nil {
+		return insertBusSlot{}, fmt.Sprintf("effect %s does not compile, so it has no live controls: %v", effect.ID, err)
+	}
+	count, why := engine.InsertSlotControls(config)
+	if count == 0 {
+		return insertBusSlot{}, fmt.Sprintf("effect %s has no live controls: %s", effect.ID, why)
+	}
+	control, ok := paramdefs.InsertControlIndex(kind, setting)
+	if !ok || control >= count {
+		return insertBusSlot{}, paramdefs.InsertSettingRefusal(effect.ID, kind, setting)
+	}
+	if stage >= paramdefs.InsertSlotStages {
+		return insertBusSlot{}, fmt.Sprintf("effect %s is stage %d of the insert chain of bus %s, and only the first %d stages have live controls", effect.ID, stage+1, owner.ID, paramdefs.InsertSlotStages)
+	}
+	index, _ := groupBusIndex(p, owner.ID)
+	descriptor, ok := paramdefs.InsertBusSlotDescriptor(kind, stage, control)
+	if !ok {
+		return insertBusSlot{}, paramdefs.InsertSettingRefusal(effect.ID, kind, setting)
+	}
+	return insertBusSlot{descriptor: descriptor, bus: index, busID: owner.ID, stage: stage}, ""
+}
+
+// insertBusLiveAddresses lists the live settings of an effect inserted on a
+// group bus under the effect's name, as the bus's slot rows with the values
+// the score writes. Bus addresses carry no track, as the bus level's do.
+func insertBusLiveAddresses(p *Project, effect Effect, kind string) []ParamAddress {
+	config, _, err := compileTrackEffectWithSidechain(effect, insertSlotRate)
+	if err != nil {
+		return nil
+	}
+	values, numbers := engine.InsertSlotValues(config)
+	var out []ParamAddress
+	for control, setting := range paramdefs.InsertKindControls(kind) {
+		address := effect.ID + "." + setting.Name
+		resolved, err := ResolveParameterPath(p, address)
+		if err != nil || resolved.OwnerKind != "bus" || !paramdefs.IsInsertBusSlot(resolved.Descriptor) {
+			continue
+		}
+		var value any
+		if numbers[control] {
+			value = values[control]
+		}
+		out = append(out, ParamAddress{Address: address, Param: resolved.Descriptor.ID, Value: value})
+	}
+	return out
+}
+
+// BusInsertNames lists the effects of a group bus's insert chain, in order, as
+// the engine builds it: stage i of the bus's slots is entry i.
+func BusInsertNames(p *Project, bus int) []string {
+	index := 0
+	for i := range p.Buses {
+		if p.Buses[i].ID == "music" || p.Buses[i].ID == "sfx" {
+			continue
+		}
+		if index == bus {
+			return append([]string(nil), mixerInsertIDs(p.Buses[i].Mixer)...)
+		}
+		index++
+	}
+	return nil
+}
+
+// GroupBusNames lists the group buses' names in the engine's order.
+func GroupBusNames(p *Project) []string {
+	var names []string
+	for _, bus := range p.Buses {
+		if bus.ID != "music" && bus.ID != "sfx" {
+			names = append(names, bus.ID)
+		}
+	}
+	return names
+}

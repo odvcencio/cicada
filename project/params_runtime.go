@@ -138,6 +138,12 @@ func ParamAddresses(p *Project) []ParamAddress {
 		}
 	}
 	for _, effect := range p.Effects {
+		if groupBusHasInsert(p, effect.ID) && !MasterHasInsert(p, effect.ID) {
+			// The effect's live settings are the bus's own slot rows.
+			if kind := semanticEffectKind(effect); paramdefs.InsertKindControls(kind) != nil {
+				addresses = append(addresses, insertBusLiveAddresses(p, effect, kind)...)
+			}
+		}
 		if MasterHasInsert(p, effect.ID) || groupBusHasInsert(p, effect.ID) {
 			continue
 		}
@@ -180,7 +186,7 @@ func ParamAddresses(p *Project) []ParamAddress {
 	for _, busID := range []string{"music", "sfx"} {
 		mixer := busValues[busID]
 		for _, descriptor := range paramdefs.Registry {
-			if descriptor.Scope == "bus" {
+			if descriptor.Scope == "bus" && !paramdefs.IsInsertSlot(descriptor) {
 				addresses = append(addresses, ParamAddress{Address: busID + "." + descriptor.Path, Param: descriptor.ID, Value: mixerParamValue(mixer, descriptor)})
 			}
 		}

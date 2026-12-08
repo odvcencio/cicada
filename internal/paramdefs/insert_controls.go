@@ -29,7 +29,20 @@ const (
 )
 
 // IsInsertSlot reports whether a registry row is a track insert slot.
-func IsInsertSlot(d Descriptor) bool { return strings.HasPrefix(d.ID, "insert.track.") }
+func IsInsertSlot(d Descriptor) bool {
+	return strings.HasPrefix(d.ID, "insert.track.") || strings.HasPrefix(d.ID, "insert.bus.")
+}
+
+// IsInsertBusSlot reports whether a registry row is a group bus insert slot.
+// The 48 rows insert.bus.s<stage>.c<control> follow the track rows, in the same
+// stage and control order, with the bus scope: a command's track byte is the
+// bus's index, as for mix.bus.level.
+func IsInsertBusSlot(d Descriptor) bool { return strings.HasPrefix(d.ID, "insert.bus.") }
+
+// InsertBusSlotID is the registry ID of the bus row for a stage and a control.
+func InsertBusSlotID(stage, control int) string {
+	return fmt.Sprintf("insert.bus.s%d.c%d", stage, control)
+}
 
 // InsertSlotID is the registry ID of the row for a stage and a control.
 func InsertSlotID(stage, control int) string {
@@ -144,6 +157,16 @@ func InsertSlotDescriptor(kind string, stage, control int) (Descriptor, bool) {
 	}, true
 }
 
+// InsertBusSlotDescriptor is InsertSlotDescriptor for a group bus: the same
+// setting, unit and range, on the row of the bus scope.
+func InsertBusSlotDescriptor(kind string, stage, control int) (Descriptor, bool) {
+	d, ok := InsertSlotDescriptor(kind, stage, control)
+	if ok {
+		d.ID, d.Scope = InsertBusSlotID(stage, control), "bus"
+	}
+	return d, ok
+}
+
 // insertLiveSettings reads "frequency, q and gain".
 func insertLiveSettings(kind string) string {
 	var names []string
@@ -253,7 +276,7 @@ func InsertOwnerRefusal(effect string, tracks []string) string {
 // InsertMusicBusRefusal is the refusal for an effect inserted on a track and on
 // the music bus.
 func InsertMusicBusRefusal(effect string) string {
-	return fmt.Sprintf("effect %s is also inserted on the music bus, and a live control needs the effect inserted on exactly one track and nowhere else; declare a separate effect for the track", effect)
+	return fmt.Sprintf("effect %s is also inserted on the music bus, and a live control needs the effect inserted on exactly one track or group bus and nowhere else; declare a separate effect for it", effect)
 }
 
 // InsertTwiceRefusal is the refusal for an effect that appears twice in one
@@ -268,4 +291,46 @@ func InsertTwiceRefusal(effect, track string) string {
 func InsertValueRefusal(setting string, c InsertControl, value float64) string {
 	d := Descriptor{Unit: c.Unit}
 	return fmt.Sprintf("%s = %s is outside %s to %s", setting, ValueWithUnit(value, c.Unit), FormatBound(d, c.Min, false), FormatBound(d, c.Max, true))
+}
+
+// InsertBusOwnerRefusal is the refusal for an effect inserted on a group bus
+// and on another bus or a track: a live control needs one owner. buses and
+// tracks name every place that inserts it.
+func InsertBusOwnerRefusal(effect string, buses, tracks []string) string {
+	var places []string
+	if len(buses) > 0 {
+		places = append(places, pluralPlace("bus", "buses", buses))
+	}
+	if len(tracks) > 0 {
+		places = append(places, pluralPlace("track", "tracks", tracks))
+	}
+	return fmt.Sprintf("effect %s is inserted on %s; a live control needs one owner. Declare one effect for each place", effect, strings.Join(places, " and on "))
+}
+
+func pluralPlace(one, many string, names []string) string {
+	if len(names) == 1 {
+		return one + " " + names[0]
+	}
+	return many + " " + joinWords(names)
+}
+
+// masterWayOut ends the refusal of a live control on a master effect. It is
+// true for a native build; PortableMasterMessage replaces it for the browser
+// profile, which refuses a group bus too.
+const masterWayOut = "put the effect on a group bus that carries the mix (the manual's \"Move an effect over the whole mix\")"
+
+// MasterEffectRefusal is the one sentence for a lane, a scene setting or a
+// macro on a setting of an effect inserted on the master.
+func MasterEffectRefusal(effect string) string {
+	return "effect " + effect + " is inserted on the master, whose effects have no live controls; to move it while the song plays, " + masterWayOut
+}
+
+// PortableMasterMessage rewrites that refusal for the browser profile, where a
+// group bus is no way out. Any other message comes back unchanged.
+func PortableMasterMessage(message string) string {
+	i := strings.Index(message, "; to move it while the song plays, "+masterWayOut)
+	if i < 0 || !strings.Contains(message, "whose effects have no live controls") {
+		return message
+	}
+	return message[:i] + "; the browser profile has no live master effects"
 }

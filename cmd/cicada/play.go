@@ -250,7 +250,7 @@ func compileLiveProjectCapped(path string, p *project.Project, sampleRate int, l
 		Engine: created, SampleRate: sampleRate, BPMMilli: int64(p.TempoMilli), Name: path,
 		PhraseBars:  phraseBars,
 		CountInBars: countInBars,
-		SceneIDs:    sceneIDs, Tracks: tracks, Song: song, Parameters: liveProjectParameters(p, created),
+		SceneIDs:    sceneIDs, Tracks: tracks, Buses: liveBusSlots(p), Song: song, Parameters: liveProjectParameters(p, created),
 		Macros:     macros,
 		HasReturnA: cfg.DelayA != nil, HasReturnB: cfg.ReverbB != nil, HasSFX: hasSFXTracks(p),
 	}, nil
@@ -265,12 +265,25 @@ func hasSFXTracks(p *project.Project) bool {
 	return false
 }
 
+// liveBusSlots names the group buses and their insert chains for the player.
+func liveBusSlots(p *project.Project) []liveplay.BusSlots {
+	var buses []liveplay.BusSlots
+	for i, name := range project.GroupBusNames(p) {
+		buses = append(buses, liveplay.BusSlots{ID: name, Inserts: project.BusInsertNames(p, i)})
+	}
+	return buses
+}
+
 func liveProjectParameters(p *project.Project, prepared *engine.Engine) []liveplay.ParameterValue {
 	addresses := project.ParamAddresses(p)
 	values := make([]liveplay.ParameterValue, 0, len(addresses))
 	var validators [engine.MaxTracks]engine.PreviewParamValidator
 	for track := 0; track < prepared.TrackCount(); track++ {
 		validators[track] = prepared.PreviewParamValidator(track)
+	}
+	var busValidators [engine.MaxGroupBuses]engine.PreviewParamValidator
+	for bus := range busValidators {
+		busValidators[bus] = prepared.BusPreviewValidator(bus)
 	}
 	for _, address := range addresses {
 		descriptor, ok := project.LookupParamDescriptor(address.Param)
@@ -331,7 +344,9 @@ func liveProjectParameters(p *project.Project, prepared *engine.Engine) []livepl
 		}
 		var global engine.PreviewParamValidator
 		validator := &global
-		if track != 0xff {
+		if descriptor.Scope == "bus" && int(track) < len(busValidators) {
+			validator = &busValidators[track]
+		} else if track != 0xff && descriptor.Scope != "bus" {
 			validator = &validators[track]
 		}
 		if validator.Validate(id, value) != nil {

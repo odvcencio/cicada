@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,6 +46,7 @@ type Score struct {
 	SceneParameters [][]ParameterValue // Ordered committed settings at scene launch.
 	SceneIDs        []string           // engine scene indices in source order
 	Tracks          []TrackSlots       // engine track and slot indices in source order
+	Buses           []BusSlots         // the group buses in engine order, for previews of their insert settings
 	Song            []SongEntry        // song entries with one-based start bars
 	Parameters      []ParameterValue
 	Macros          []MacroControl
@@ -76,6 +78,14 @@ type trackNameSnapshot struct {
 	// a preview of an insert slot can tell that a rebuilt engine put another
 	// effect at its stage. A host that gives no names gets no such check.
 	inserts [engine.MaxTracks][engine.MaxTrackInserts]string
+	// The group buses, as the tracks above: names, incarnations that survive a
+	// rebuild while the name stays, the effects of each chain, and what each
+	// chain accepts. Only a bus's insert slots can be previewed.
+	busCount        uint8
+	busIDs          [engine.MaxGroupBuses]string
+	busIncarnations [engine.MaxGroupBuses]uint64
+	busInserts      [engine.MaxGroupBuses][engine.MaxTrackInserts]string
+	busValues       [engine.MaxGroupBuses]engine.PreviewParamValidator
 }
 
 type MacroControl struct {
@@ -190,6 +200,13 @@ type overrideClear struct {
 type SongEntry struct {
 	Scene    string
 	StartBar uint32
+}
+
+// BusSlots names a group bus and the effects of its insert chain, in order, so
+// a preview of an insert setting on the bus follows its effect, not its place.
+type BusSlots struct {
+	ID      string
+	Inserts []string
 }
 
 type TrackSlots struct {
@@ -652,6 +669,14 @@ func makeTrackNames(score Score) *trackNameSnapshot {
 		snapshot.storeEffective(parameter.Track, parameter.ID, parameter.Value)
 		snapshot.defaults.Set(parameter.Track, parameter.ID, parameter.Value)
 	}
+	for index := 0; index < min(len(score.Buses), engine.MaxGroupBuses); index++ {
+		snapshot.busCount++
+		snapshot.busIDs[index] = score.Buses[index].ID
+		copy(snapshot.busInserts[index][:], score.Buses[index].Inserts)
+		if score.Engine != nil {
+			snapshot.busValues[index] = score.Engine.BusPreviewValidator(index)
+		}
+	}
 	for index := 0; index < int(snapshot.count); index++ {
 		copy(snapshot.inserts[index][:], score.Tracks[index].Inserts)
 		snapshot.ids[index] = score.Tracks[index].ID
@@ -827,6 +852,40 @@ func (snapshot *trackNameSnapshot) trackIndex(id string) (uint8, bool) {
 	return 0, false
 }
 
+// busPrefix marks the identity of a group bus in the override table, apart from
+// any track that has the same name.
+const busPrefix = "bus:"
+
+func (snapshot *trackNameSnapshot) busIndex(id string) (uint8, bool) {
+	if snapshot == nil {
+		return 0, false
+	}
+	for index := 0; index < int(snapshot.busCount); index++ {
+		if snapshot.busIDs[index] == id {
+			return uint8(index), true
+		}
+	}
+	return 0, false
+}
+
+func (snapshot *trackNameSnapshot) busOverrideTrack(bus uint8) overrideTrack {
+	return overrideTrack{id: busPrefix + snapshot.busIDs[bus], incarnation: snapshot.busIncarnations[bus]}
+}
+
+// resolveIdentity finds the index of a track or a bus that an override belongs
+// to, in this snapshot, and whether its incarnation still plays.
+func (snapshot *trackNameSnapshot) resolveIdentity(identity overrideTrack) (index uint8, bus, ok bool) {
+	if snapshot == nil {
+		return 0, false, false
+	}
+	if name, isBus := strings.CutPrefix(identity.id, busPrefix); isBus {
+		index, ok = snapshot.busIndex(name)
+		return index, true, ok && snapshot.busIncarnations[index] == identity.incarnation
+	}
+	index, ok = snapshot.trackIndex(identity.id)
+	return index, false, ok && snapshot.incarnations[index] == identity.incarnation
+}
+
 func (snapshot *trackNameSnapshot) overrideTrack(track uint8) overrideTrack {
 	if track == 0xff {
 		return overrideTrack{}
@@ -835,8 +894,8 @@ func (snapshot *trackNameSnapshot) overrideTrack(track uint8) overrideTrack {
 }
 
 func (snapshot *trackNameSnapshot) containsTrack(identity overrideTrack) bool {
-	index, ok := snapshot.trackIndex(identity.id)
-	return ok && snapshot.incarnations[index] == identity.incarnation
+	_, _, ok := snapshot.resolveIdentity(identity)
+	return ok
 }
 
 // Assign only when a prepared score becomes the playing plan. The snapshot
@@ -853,6 +912,14 @@ func (p *Player) assignTrackIncarnations(next *trackNameSnapshot) {
 		} else {
 			p.trackIncarnation++
 			next.incarnations[index] = p.trackIncarnation
+		}
+	}
+	for index := 0; index < int(next.busCount); index++ {
+		if old, ok := previous.busIndex(next.busIDs[index]); ok {
+			next.busIncarnations[index] = previous.busIncarnations[old]
+		} else {
+			p.trackIncarnation++
+			next.busIncarnations[index] = p.trackIncarnation
 		}
 	}
 }
@@ -928,7 +995,13 @@ func (p *Player) OverrideValue(track uint8, id kernel.ParamID) (float32, bool) {
 		return 0, false
 	}
 	identity := overrideTrack{}
-	if track != 0xff {
+	if engine.IsInsertBusSlotParam(id) {
+		names := p.trackNames.Load()
+		if names == nil || track >= names.busCount {
+			return 0, false
+		}
+		identity = names.busOverrideTrack(track)
+	} else if track != 0xff {
 		names := p.trackNames.Load()
 		if names == nil || track >= names.count {
 			return 0, false
@@ -1196,6 +1269,17 @@ func (p *Player) ResolvePreviewTrack(trackID string) (PreviewTarget, error) {
 	return PreviewTarget{player: p, names: names, track: track}, nil
 }
 
+// ResolvePreviewBus captures a group bus of the playing score as a preview
+// target for its insert settings. The target's index is the bus's index.
+func (p *Player) ResolvePreviewBus(name string) (PreviewTarget, error) {
+	names := p.trackNames.Load()
+	bus, ok := names.busIndex(name)
+	if !ok {
+		return PreviewTarget{}, fmt.Errorf("unknown preview group bus %q", name)
+	}
+	return PreviewTarget{player: p, names: names, track: bus}, nil
+}
+
 // MonitorAmpTargets reads a bound track's current render targets. Call only on
 // the audio thread immediately after this Player's Read; concurrent control
 // goroutines must not use it. The original track incarnation must still play.
@@ -1238,11 +1322,26 @@ func (p *Player) setPreviewFor(names *trackNameSnapshot, track uint8, id kernel.
 	}
 	identity := overrideTrack{}
 	var validator *engine.PreviewParamValidator
-	if spec.Scope == "global" || spec.Scope == "master" {
+	busSlot := engine.IsInsertBusSlotParam(id)
+	if busSlot {
+		// A group bus's insert slot: track is the bus's index.
+		if names == nil || track >= names.busCount || names.busIDs[track] == "" {
+			if effect != "" {
+				// An edit that adds a bus (or a track) in front has not landed yet.
+				return 0, fmt.Errorf("%s is not at that position in the playing score yet; the edit lands at the next bar", effect)
+			}
+			return 0, fmt.Errorf("group bus index is out of range")
+		}
+		identity = names.busOverrideTrack(track)
+		validator = &names.busValues[track]
+	} else if spec.Scope == "global" || spec.Scope == "master" {
 		if track != 0xff {
 			return 0, fmt.Errorf("%s parameter requires track 255", spec.Scope)
 		}
 	} else if spec.Scope != "track" || names == nil || track >= names.count || names.ids[track] == "" {
+		if effect != "" && spec.Scope == "track" {
+			return 0, fmt.Errorf("%s is not at that position in the playing score yet; the edit lands at the next bar", effect)
+		}
 		return 0, fmt.Errorf("track parameter index is out of range")
 	} else {
 		if !names.previewParams[track][id] {
@@ -1256,7 +1355,15 @@ func (p *Player) setPreviewFor(names *trackNameSnapshot, track uint8, id kernel.
 		if effect == "" {
 			return 0, fmt.Errorf("a preview of an insert setting names its effect: send the effect's name with it")
 		}
-		if stage >= engine.MaxTrackInserts || names.inserts[track][stage] != effect {
+		playing := ""
+		if stage < engine.MaxTrackInserts {
+			if busSlot {
+				playing = names.busInserts[track][stage]
+			} else {
+				playing = names.inserts[track][stage]
+			}
+		}
+		if stage >= engine.MaxTrackInserts || playing != effect {
 			return 0, fmt.Errorf("%s is not at that position in the playing score yet; the edit lands at the next bar", effect)
 		}
 		kind = validator.InsertSlotKind(id)
@@ -1269,6 +1376,10 @@ func (p *Player) setPreviewFor(names *trackNameSnapshot, track uint8, id kernel.
 			if sentence := validator.InsertSlotRefusal(id, value, effect); sentence != "" {
 				return 0, errors.New(sentence)
 			}
+		}
+		if address != "" {
+			// An insert slot is named by its score address, not by the kernel row.
+			return 0, fmt.Errorf("%s: %w", address, err)
 		}
 		return 0, fmt.Errorf("parameter %q is rejected by the playing voice: %w", spec.Name, err)
 	}
@@ -1445,33 +1556,58 @@ func (p *Player) applyOverrides(target *engine.Engine, score Score, newEngine bo
 				continue // The new engine already has its committed value.
 			}
 			track := uint8(0xff)
+			isBus := false
 			if identity.id != "" {
-				var present bool
-				track, present = score.trackNames.trackIndex(identity.id)
-				if !present || score.trackNames.incarnations[track] != identity.incarnation {
+				index, bus, present := score.trackNames.resolveIdentity(identity)
+				if !present {
 					state.retire(kernel.ParamID(id), override.version)
+					if !cancelled {
+						name := override.address
+						if name == "" {
+							name = kernel.Params[id].Name
+						}
+						p.emit(Event{Kind: "preview-ended", Name: name, Track: identity.id, Detail: "removed"})
+					}
 					continue // A captured target cannot cross a remove/re-add.
+				}
+				track, isBus = index, bus
+			}
+			// The validator, and the effect at an insert slot's stage, of the track
+			// or the group bus this override belongs to.
+			var validator *engine.PreviewParamValidator
+			playing := ""
+			if track != 0xff && score.trackNames != nil {
+				stage, _, isSlot := engine.InsertSlotOf(kernel.ParamID(id))
+				if isBus {
+					validator = &score.trackNames.busValues[track]
+					if isSlot && stage < engine.MaxTrackInserts {
+						playing = score.trackNames.busInserts[track][stage]
+					}
+				} else {
+					validator = &score.trackNames.previewValues[track]
+					if isSlot && stage < engine.MaxTrackInserts {
+						playing = score.trackNames.inserts[track][stage]
+					}
 				}
 			}
 			// A preview of an insert slot belongs to the effect that sat at the
 			// stage when it was admitted. After a chain edit another effect may
 			// sit there; the new engine already holds the committed values, so
 			// retire the preview and tell the client.
-			if stage, _, isSlot := engine.InsertSlotOf(kernel.ParamID(id)); isSlot && track != 0xff && stage < engine.MaxTrackInserts && score.trackNames != nil {
-				now := score.trackNames.inserts[track][stage]
-				if now != override.effect || score.trackNames.previewValues[track].InsertSlotKind(kernel.ParamID(id)) != override.kind {
+			if _, _, isSlot := engine.InsertSlotOf(kernel.ParamID(id)); isSlot && validator != nil {
+				if playing != override.effect || validator.InsertSlotKind(kernel.ParamID(id)) != override.kind {
 					state.retire(kernel.ParamID(id), override.version)
-					p.emit(Event{Kind: "preview-ended", Name: override.address, Track: identity.id, Detail: retireDetail(score.trackNames, track, override.effect, now)})
+					p.emit(Event{Kind: "preview-ended", Name: override.address, Track: identity.id, Detail: retireDetail(score.trackNames, track, isBus, override.effect, playing)})
 					continue
 				}
 			}
 			// A later score may replace the voice or drum recipe that admitted
 			// this preview. Retire it before publishing an invalid command.
-			if track != 0xff && (score.trackNames == nil || !score.trackNames.previewParams[track][id] || score.trackNames.previewValues[track].Validate(kernel.ParamID(id), override.value) != nil) {
+			if track != 0xff && (score.trackNames == nil || !isBus && !score.trackNames.previewParams[track][id] || isBus && !engine.IsInsertBusSlotParam(kernel.ParamID(id)) || validator.Validate(kernel.ParamID(id), override.value) != nil) {
 				state.retire(kernel.ParamID(id), override.version)
 				if override.address != "" {
 					detail := "changed"
-					if score.trackNames != nil && score.trackNames.previewValues[track].InsertSlotHasOlderRow(kernel.ParamID(id)) {
+					if validator != nil && validator.InsertSlotHasOlderRow(kernel.ParamID(id)) {
 						detail = "older-row"
 					}
 					p.emit(Event{Kind: "preview-ended", Name: override.address, Track: identity.id, Detail: detail})
@@ -1480,9 +1616,8 @@ func (p *Player) applyOverrides(target *engine.Engine, score Score, newEngine bo
 			}
 			if cancelled {
 				value, ok := score.trackNames.committedValue(track, kernel.ParamID(id))
-				var validator *engine.PreviewParamValidator
-				if track != 0xff {
-					validator = &score.trackNames.previewValues[track]
+				if track == 0xff {
+					validator = nil
 				}
 				if !ok || validatePreviewValue(kernel.Params[id], validator, value) != nil {
 					state.retire(kernel.ParamID(id), override.version)
@@ -1521,13 +1656,27 @@ func (p *Player) applyOverrides(target *engine.Engine, score Score, newEngine bo
 // retireDetail says why a slot preview ended, in a fixed word: "moved" when its
 // effect still plays at another stage, "removed" when the stage is empty,
 // "replaced" otherwise. It builds no string, as it runs on the render thread.
-func retireDetail(names *trackNameSnapshot, track uint8, effect, now string) string {
+func retireDetail(names *trackNameSnapshot, track uint8, isBus bool, effect, now string) string {
 	if now == effect {
 		return "replaced" // the same name, another kind
 	}
-	for _, name := range names.inserts[track] {
-		if name == effect {
-			return "moved"
+	// The effect is "moved" if it still sits in the same chain or in another
+	// chain of the same kind of owner (a bus's effect moved to another bus).
+	if isBus {
+		for bus := range names.busInserts {
+			for _, name := range names.busInserts[bus] {
+				if name == effect {
+					return "moved"
+				}
+			}
+		}
+	} else {
+		for owner := range names.inserts {
+			for _, name := range names.inserts[owner] {
+				if name == effect {
+					return "moved"
+				}
+			}
 		}
 	}
 	if now == "" {

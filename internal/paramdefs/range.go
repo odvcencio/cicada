@@ -51,6 +51,9 @@ var HostOnly = []Descriptor{
 	{ID: "fx.eq.dyn_thresh", Path: "eq.dyn_thresh", Source: "dyn_thresh", Scope: "global", Unit: "dB", Min: -60, Max: 0, Default: -24, Curve: "linear"},
 	{ID: "fx.eq.dyn_range", Path: "eq.dyn_range", Source: "dyn_range", Scope: "global", Unit: "dB", Min: -24, Max: 24, Default: 0, Curve: "linear"},
 	{ID: "fx.eq.sidechain", Path: "eq.sidechain", Source: "sidechain", Scope: "global", Min: 0, Max: 1, Default: 0, Curve: "enum", Values: []string{"none"}},
+	{ID: "fx.eq.dyn_attack", Path: "eq.dyn_attack", Source: "dyn_attack", Scope: "global", Unit: "ms", Min: 0.1, Max: 100, Default: 5, Curve: "log", DisplayStep: 0.01},
+	{ID: "fx.eq.dyn_release", Path: "eq.dyn_release", Source: "dyn_release", Scope: "global", Unit: "ms", Min: 10, Max: 1000, Default: 80, Curve: "log", DisplayStep: 1},
+	{ID: "fx.eq.key_highpass", Path: "eq.key_highpass", Source: "key_highpass", Scope: "global", Unit: "Hz", Min: 20, Max: 2000, Curve: "log", Off: true, DisplayStep: 1},
 	{ID: "fx.eq.channel", Path: "eq.channel", Source: "channel", Scope: "global", Min: 0, Max: 2, Default: 0, Curve: "enum", Values: []string{"stereo", "mid", "side"}},
 }
 

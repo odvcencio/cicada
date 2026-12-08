@@ -72,6 +72,7 @@ type sceneGroupBusParameters struct {
 	mix         mix.Track
 	gainDB, pan float32
 	off         bool
+	slots       *insertStageSet // the authored settings of the bus's live insert stages
 }
 
 type groupBusEngineState struct {
@@ -677,6 +678,14 @@ func (e *Engine) setGroupBusParam(c cmd.Command, id kernel.ParamID, value float3
 		return
 	}
 	b := &e.groupBuses[c.Track]
+	if stage, control, _, isSlot := decodeAnyInsertSlot(id); isSlot {
+		// A setting of an insert on this bus, by the effect's position in the
+		// bus's chain: the same decoder and setters as a track's slot.
+		if b.chain.setSlot(stage, control, value, immediate) != nil {
+			e.fault(FaultParam)
+		}
+		return
+	}
 	switch id {
 	case kernel.ParamMixBusLevel:
 		b.gainDB = value
@@ -705,6 +714,7 @@ func (e *Engine) captureGroupBusDefaults(base *sceneParameterState) {
 			gainDB: b.gainDB,
 			pan:    b.pan,
 			off:    b.off,
+			slots:  b.chain.captureInsertStages(false),
 		}
 	}
 }
@@ -715,6 +725,13 @@ func (e *Engine) restoreGroupBusDefaults(base *sceneParameterState) {
 		p := &base.groupBuses[i]
 		b.mix, b.targetMix = p.mix, p.mix
 		b.gainDB, b.pan, b.off = p.gainDB, p.pan, p.off
+		if p.slots != nil {
+			for stage := 0; stage < p.slots.n; stage++ {
+				if p.slots.stages[stage].live && b.chain.applyInsertStage(stage, &p.slots.stages[stage], true) != nil {
+					e.fault(FaultParam)
+				}
+			}
+		}
 	}
 }
 
@@ -723,6 +740,13 @@ func (e *Engine) authoredGroupBusValue(lane automationLane, base *sceneParameter
 		return 0, false
 	}
 	p := &base.groupBuses[lane.track]
+	if stage, control, _, isSlot := decodeAnyInsertSlot(lane.id); isSlot {
+		if p.slots == nil || stage >= p.slots.n || !p.slots.stages[stage].live || control >= p.slots.stages[stage].controls() {
+			return 0, false
+		}
+		value, number := p.slots.stages[stage].get(control)
+		return float32(value), number
+	}
 	switch lane.id {
 	case kernel.ParamMixBusLevel:
 		if p.off {

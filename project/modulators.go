@@ -293,12 +293,12 @@ func checkRoute(p *Project, r ModRoute) *routeFault {
 	}
 	d := resolved.Descriptor
 	switch {
+	case IsInsertSlotID(resolved.ID):
+		return &routeFault{"CICADA-ROUTE", "a route cannot move " + r.Target + " yet; lanes, scene settings and macros can"}
 	case resolved.OwnerKind != "track":
 		return &routeFault{"CICADA-ROUTE", r.Target + " is not a track row; routes reach track mixer and voice parameters"}
 	case !d.Live || !d.Automatable || d.Curve == "toggle" || d.Curve == "enum" || d.Unit == "enum":
 		return &routeFault{"CICADA-ROUTE", r.Target + " is not a continuous live row"}
-	case IsInsertSlotID(resolved.ID):
-		return &routeFault{"CICADA-ROUTE", "a route cannot move " + r.Target + " yet; lanes, scene settings and macros can"}
 	case routableRow(resolved.ID) != "":
 		return &routeFault{"CICADA-ROUTE", routableRow(resolved.ID)}
 	case d.SmoothingMS <= 0:

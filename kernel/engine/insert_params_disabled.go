@@ -34,3 +34,4 @@ func (e *Engine) restoreInsertLane(lane automationLane, base *sceneParameterStat
 	return false
 }
 func (e *Engine) canonicalInsertParam(track uint8, id kernel.ParamID) kernel.ParamID { return id }
+func busInsertMacroFits(id kernel.ParamID, bus uint8, cfg *Config) bool              { return false }
