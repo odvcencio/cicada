@@ -82,11 +82,11 @@ func PresetDescriptors(s *Score, target string) []paramdefs.Descriptor {
 				continue
 			}
 			if strings.HasPrefix(target, "builtin.") && strings.HasPrefix(d.ID, "fx."+strings.TrimPrefix(target, "builtin.")+".") {
-				descriptors = append(descriptors, d)
+				descriptors = append(descriptors, paramdefs.AuthoredCompRange(d))
 			}
 			for _, effect := range s.Effects {
 				if effect.Name == target && strings.HasPrefix(d.ID, "fx."+effect.Kind+".") {
-					descriptors = append(descriptors, d)
+					descriptors = append(descriptors, paramdefs.AuthoredCompRange(d))
 				}
 			}
 			continue
@@ -109,6 +109,13 @@ func PresetDescriptors(s *Score, target string) []paramdefs.Descriptor {
 					descriptors = append(descriptors, d)
 					break
 				}
+			}
+		}
+	}
+	if kind == "effect" && presetTargetsComp(s, target) {
+		for _, name := range []string{"key_highpass", "key_lowpass"} {
+			if d, ok := paramdefs.CompKeyDescriptor(name); ok {
+				descriptors = append(descriptors, d)
 			}
 		}
 	}
@@ -459,4 +466,18 @@ func FindPreset(s *Score, name string) (Preset, bool) {
 		}
 	}
 	return Preset{}, false
+}
+
+// presetTargetsComp reports whether a preset target is the built-in compressor
+// or an effect declared as one.
+func presetTargetsComp(s *Score, target string) bool {
+	if target == "builtin.comp" {
+		return true
+	}
+	for _, effect := range s.Effects {
+		if effect.Name == target && effect.Kind == "comp" {
+			return true
+		}
+	}
+	return false
 }

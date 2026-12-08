@@ -79,9 +79,13 @@ func inspectSources(path string, sources *project.Sources) (scoreInspection, err
 		diagnostics = appendUniqueDiagnostics(diagnostics, projectDiagnostics)
 		if semantic != nil && !semantic.NeedsSampleEngine() {
 			if _, err := project.CompileEngine(semantic, 48_000, 128); err != nil {
+				position, located := project.LocateError(score, err.Error())
+				if !located {
+					position = notation.Position{Line: 1, Column: 1}
+				}
 				diagnostics = append(diagnostics, notation.Diagnostic{
 					Code: "CICADA-PARAM", Severity: "error", Message: err.Error(),
-					Position: notation.Position{Line: 1, Column: 1},
+					Position: position,
 				})
 			}
 		}
@@ -244,6 +248,9 @@ func checkPathsWith(paths []string, options checkOptions, stdout, stderr io.Writ
 			continue
 		}
 		for _, diagnostic := range inspection.diagnostics {
+			if options.profile == profileBrowser {
+				diagnostic.Message = project.PortableMusicLimitMessage(diagnostic.Message)
+			}
 			printCheckDiagnostic(stderr, path, inspection.source, diagnostic)
 			if diagnostic.Severity == "error" {
 				failed++

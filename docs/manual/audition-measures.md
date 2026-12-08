@@ -110,6 +110,84 @@ look at. The master chain can reshape the signal after these parts are read
 
 Sections with null integrated loudness are excluded from `quietest_section`; a silent section is never the quietest, and `section_spread_lu` can therefore understate the full spread.
 
+## Peak-to-loudness, crest factor and the side channel
+
+Four measures feed [Advice](audition.md#advice). All four are measured on the
+rendered mix over the analyzed range, in the audition's analysis path.
+
+**Peak-to-loudness ratio (`loudness.plr_db`).** The true peak minus the
+integrated loudness, in dB. It is the same definition as `plr_db` in the
+`cicada measure --json` report. Null when either part is missing.
+
+**Crest factor (`loudness.crest_factor_db`).** The sample peak (dBFS) minus the
+RMS level (dBFS), where the RMS runs over both channels together. It is the
+same definition as `crest_factor_db` in the `cicada measure --json` report. A sine
+at -6 dBFS has a crest factor of 3.01 dB. Null for a silent mix.
+
+**Low side against mid (`stereo_mix.low_side_vs_mid_db`).** The mid is
+`(L+R)/2` and the side is `(L-R)/2`. Both pass a 100 Hz low-pass, which is two
+cascaded second-order Butterworth sections (Q = 0.707 each; together a
+fourth-order Linkwitz-Riley response, 6 dB down at 100 Hz). The value is
+`20*log10(rms_side / rms_mid)` over the range. 0 dB means the low end sits in
+one channel only; a mono low end reads very low. The measure is absent when
+the low mid is under -70 dBFS RMS, and when the low side is more than 120 dB
+under it, which is a mono low end, so the absence is not a failure.
+
+**Side against mid (`stereo_mix.side_vs_mid_lu`).** The integrated loudness
+(BS.1770-4, with the -70 LUFS gate) of the side minus that of the mid, each
+measured as a mono signal. Independent noise in each channel reads 0 LU;
+identical channels leave the side silent, so the measure is absent. It is also
+absent when either channel is below the gate.
+
+## Key reading
+
+`key_reading` compares the key you wrote with the heard key (`heard_key[0]`).
+The relation is read from each key's parent major scale, the major scale that
+holds its notes:
+
+| Scale of the key | Parent major root |
+| --- | --- |
+| `major`, `majpent` | the key's root |
+| `minor`, `harmonic`, `melodic`, `pent`, `blues` | root + 3 semitones |
+| `dorian` | root + 10 |
+| `phrygian` | root + 8 |
+| `lydian` | root + 7 |
+| `mixo` | root + 5 |
+| `locrian` | root + 1 |
+
+The heard key is `major` (its root is the parent) or `minor` (root + 3). Equal
+parents and equal roots give `same`; equal parents with different roots give
+`relative` (A minor and C major, D dorian and A minor); anything else gives
+`different`. The key estimate knows major and minor only, so a written mode
+compares through its parent.
+
+A key profile ranks keys; it does not say which notes sound. A bass playing A,
+C, E and G, all in A minor, can rank E minor first. So the report also gives
+`in_scale_share`: the share of the pitched stems' chroma energy (the chroma
+`heard_key` is estimated from) that falls on the notes of the written key.
+The notes of a key are the seven of its parent major scale, plus the scale's
+own notes where they differ: `harmonic` adds the raised seventh and `melodic`
+the raised sixth and seventh (`blues` and `pent` hold no note outside their
+parent). `agrees` is true unless the relation is `different` and
+`in_scale_share` is under 0.61.
+
+The 0.61 and the 0.50 below are Cicada conventions chosen from measurements,
+not sourced numbers. Overtones put some energy outside any key (the fifth
+partial of A is C#), so an in-key score does not reach 1. Over the 32
+top-level `examples/*.cicada` that have a reading, the 14 style starters and
+the 10 technique snippets with a pitched sound, `in_scale_share` runs from
+0.605 to 0.953; the lowest values are `riser-and-impact` (0.605), the
+`arrangement-tempo` example (0.623) and the `dubstep` starter (0.655). Over
+four scores written for the test that say `key a minor` and play A major,
+F# major, Eb major and C# minor on a bass and a poly voice, it runs from 0.319
+to 0.594. The two groups are close, so `key_different` has two tiers: under
+0.50 it is a `warn`; from 0.50 up to 0.61 it is `info`, because a riser,
+an impact or a pitched percussion hit can put that much energy outside a
+key that is right (the `riser-and-impact` snippet reads 0.605; without its
+`std/transitions` tracks it reads 0.777). `agrees` is false under 0.61 in
+both tiers. A score that plays mostly outside its key with a few in-key notes
+can still pass, and an in-key score with heavy chromatic writing can fail.
+
 ## Detail fields
 
 `--detail` adds the detail behind the summaries in [Audition](audition.md#json-schema):

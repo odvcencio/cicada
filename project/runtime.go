@@ -128,6 +128,12 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 	for _, pattern := range p.Patterns {
 		patterns[pattern.ID] = pattern
 	}
+	// feelShift starts every step pattern late so that no nudge is negative.
+	feelShift := feelBase(p)
+	feelOn := false
+	for _, pattern := range p.Patterns {
+		feelOn = feelOn || patternHasFeel(pattern)
+	}
 	programs := make(map[string]*instrument.Program, len(p.Instruments))
 	modulators := make(map[string]int, len(p.Modulators))
 	for i, source := range p.Modulators {
@@ -193,6 +199,9 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 		} else if kind == "comp" && (!trackHasInsert(p, effect.ID) && !groupBusHasInsert(p, effect.ID) || musicHasInsert(p, effect.ID)) {
 			params, sidechain, err := CompSpecFromValues(effect.Params)
 			if err != nil {
+				return cfg, err
+			}
+			if err := CompMusicLimitError(p, effect); err != nil {
 				return cfg, err
 			}
 			compParams, compSidechain = &params, sidechain
@@ -299,6 +308,7 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 		cfg.MasterSolo = p.Master.Mixer.Solo
 		if p.Master.Mixer.Level != nil && p.Master.Mixer.Level.Number != nil && p.Master.Mixer.Level.Unit == "db" {
 			cfg.MasterGainDB = *p.Master.Mixer.Level.Number
+			cfg.MasterLevelDB = cfg.MasterGainDB // the part a live master level moves
 		}
 	}
 	if compSidechain == "sfx" {
@@ -350,6 +360,12 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 				}
 				config.SendB = gain
 				config.SendBPre = send.Tap == "pre"
+			}
+		}
+		if track.Mixer.HasStrip() {
+			trim, invert, stereo, panLeft, panRight := track.Mixer.StripSettings()
+			if !config.SetStrip(trim, invert, stereo, panLeft, panRight) {
+				return cfg, fmt.Errorf("track %s: this build has no channel strip (trim, polarity, stereo mode)", track.ID)
 			}
 		}
 		config.BusSFX = track.Mixer.Bus == "sfx"
@@ -544,12 +560,26 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 			if err != nil {
 				return cfg, fmt.Errorf("pattern %s: %w", pattern.ID, err)
 			}
+			if feelOn && base.Performance == nil {
+				delay, _, err := feelKernel(feelShift, int64(pattern.NudgeTicks), LaneFeel{})
+				if err != nil {
+					return cfg, fmt.Errorf("pattern %s: %w", pattern.ID, err)
+				}
+				seq.SetFeel(&base, delay, 0)
+			}
 			if config.Kind == engine.VoiceDrums {
 				if pattern.Transpose != 0 {
 					return cfg, fmt.Errorf("drum pattern %s cannot transpose lanes", pattern.ID)
 				}
 				for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
 					compiled := base
+					if feelOn {
+						delay, laneSwing, err := feelKernel(feelShift, laneNudge(pattern, drum.Names[lane]), pattern.LaneFeel[drum.Names[lane]])
+						if err != nil {
+							return cfg, fmt.Errorf("pattern %s lane %s: %w", pattern.ID, drum.Names[lane], err)
+						}
+						seq.SetFeel(&compiled, delay, laneSwing)
+					}
 					for step, source := range pattern.Lanes[drum.Names[lane]] {
 						compiled.Steps[step], err = packProjectStep(source, true, uint8(lane))
 						if err != nil {
@@ -680,7 +710,7 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 				continue
 			}
 			if setting.Track != 0xff {
-				if err := validators[setting.Track].Validate(setting.ID, setting.Value); err != nil {
+				if err := validators[setting.Track].ValidateAuthored(setting.ID, setting.Value); err != nil {
 					return cfg, fmt.Errorf("scene %s path %s: %w", p.Scenes[si].ID, p.Scenes[si].Settings[pi].Path, err)
 				}
 			}
@@ -694,7 +724,7 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 			continue
 		}
 		if control.Track != 0xff {
-			if err := validators[control.Track].Validate(kernel.ParamID(control.Index), math.Float32frombits(control.Arg0)); err != nil {
+			if err := validators[control.Track].ValidateAuthored(kernel.ParamID(control.Index), math.Float32frombits(control.Arg0)); err != nil {
 				return cfg, fmt.Errorf("automation %s.%s tick %d: %w", p.Tracks[control.Track].ID, kernel.Params[control.Index].Path, control.Tick, err)
 			}
 		}

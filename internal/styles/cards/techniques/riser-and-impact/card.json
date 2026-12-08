@@ -1,0 +1,160 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "riser-and-impact",
+  "name": "Riser and impact into a drop",
+  "aliases": [
+    "build into a drop",
+    "transition build",
+    "riser into impact",
+    "drop transition"
+  ],
+  "summary": "A riser and a bar of silence build into an impact and a sub-drop on the first beat of the drop, using std/transitions.",
+  "when": [
+    {
+      "text": "A build-up has repeating sounds, faster drums and rising level, sometimes ending in a bar of silence.",
+      "basis": "sourced",
+      "sources": [
+        "W:Drop (music)"
+      ]
+    },
+    {
+      "text": "The pop-drop has been the new climax point in pop songs since the mid-2010s.",
+      "basis": "sourced",
+      "sources": [
+        "W:Drop (music)"
+      ]
+    },
+    {
+      "text": "Pitch risers lead into a future bass drop.",
+      "basis": "sourced",
+      "sources": [
+        "W:Future bass"
+      ]
+    },
+    {
+      "text": "A drum roll ends 8 bars in drum and bass, a crash marks the first bar of a UK garage section, and a drill filter sweep ends at bar 8.",
+      "basis": "sourced",
+      "sources": [
+        "A:dnb",
+        "A:ukg",
+        "A:drill-a"
+      ]
+    },
+    {
+      "text": "Use one-off events sparingly: too many become predictable.",
+      "basis": "sourced",
+      "sources": [
+        "MM-unique"
+      ]
+    },
+    {
+      "text": "No source gives a riser length, pitch range or level for risers, downlifters and impacts beyond the build facts above.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The snippet builds a riser and a bar of silence into an impact and a sub-drop on the first beat of the drop; that order is the card's own arrangement of these devices.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "An 8-bar build is usually fail-safe: a snare on each beat for 4 bars, then 8th notes, and on.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-build"
+      ]
+    },
+    {
+      "text": "Across a build the kick density moves from quarter notes to 8th notes to 16th notes.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-liquid"
+      ]
+    },
+    {
+      "text": "A snare can be pitched up one octave across the build.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-fbass"
+      ]
+    },
+    {
+      "text": "Keep the build quieter than the drop: pull the level down a few dB through the breakdown.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-build"
+      ]
+    },
+    {
+      "text": "Fill the half bar or bar of silence before a drop with a reverb tail, not zero level, and do not take a riser's pitch too high.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-build"
+      ]
+    },
+    {
+      "text": "A riser leads into the section and a faller sits at the drop; two analysed breakdowns run 24 bars (three 8s) and 32 bars.",
+      "basis": "sourced",
+      "sources": [
+        "A:breakdown"
+      ]
+    },
+    {
+      "text": "A breakdown runs 16 to 32 bars.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-dnb"
+      ]
+    },
+    {
+      "text": "An organic riser is one oscillator's pitch lifting off a held part, or a delay's feedback and return level ridden up.",
+      "basis": "sourced",
+      "sources": [
+        "CG-tension"
+      ]
+    },
+    {
+      "text": "A crash sits on bar 1 of each 16 bars.",
+      "basis": "sourced",
+      "sources": [
+        "NI-dnb"
+      ]
+    },
+    {
+      "text": "The section-cue card holds the four kinds of cue before a section change, of which a riser is one.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "length",
+      "value": "8s",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Import std/transitions and run cicada lib update in the project folder.",
+    "Give the riser a track: track up transitions.riser { length = 8s }. length is in seconds, not bars: 8 seconds is four bars at 120 BPM, so change it with the tempo.",
+    "Write the riser as one tied note over the build (step = 1/4, gate = 100%) and keep the drums sparse.",
+    "Leave one scene empty for a bar of silence before the drop.",
+    "On the first beat of the drop, play transitions.impact and transitions.sub-drop, each as its own pattern.",
+    "For the other cues before a section change (a fill that speeds up, a dropout, a pickup), see section-cue."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [
+        "std/transitions"
+      ],
+      "native_only": false
+    }
+  ],
+  "styles": [
+    "pop",
+    "dubstep",
+    "drum-and-bass",
+    "uk-garage",
+    "drill",
+    "trance"
+  ],
+  "advice": []
+}

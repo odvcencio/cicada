@@ -1,0 +1,147 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "sub-in-range",
+  "name": "Put the bass fundamental in the sub range",
+  "aliases": [
+    "bass key choice",
+    "808 range",
+    "sub frequency range",
+    "choose the key for the bass"
+  ],
+  "summary": "Choose the key or octave so that the bass fundamental lands between D#1 and G#1 (38.89 to 51.91 Hz); the snippet writes E1 and G1 with octave = 1 in E minor.",
+  "when": [
+    {
+      "text": "The sweet spot for a sub or 808 fundamental is D#1 to G#1, 38.89 to 51.91 Hz.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-dnb"
+      ]
+    },
+    {
+      "text": "Another source gives about 36 to 50 Hz.",
+      "basis": "sourced",
+      "sources": [
+        "CG-bass"
+      ]
+    },
+    {
+      "text": "The sub band runs from 20 to 60 Hz.",
+      "basis": "sourced",
+      "sources": [
+        "NI-sub",
+        "MTM-low"
+      ]
+    },
+    {
+      "text": "High-pass a sub or 808 at 20 to 30 Hz.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-808",
+        "NI-sub"
+      ]
+    },
+    {
+      "text": "To stay in range, land on a chord's third or fifth, or transpose the song.",
+      "basis": "sourced",
+      "sources": [
+        "CG-bass"
+      ]
+    },
+    {
+      "text": "F minor is chosen for club systems.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-liquid"
+      ]
+    },
+    {
+      "text": "Bass fundamentals lie between 40 and 80 Hz.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-low"
+      ]
+    },
+    {
+      "text": "Phone speakers barely play anything below about 100 Hz; a triangle instead of a sine, and a slight boost at 100 to 150 Hz, help the bass translate.",
+      "basis": "sourced",
+      "sources": [
+        "MTM-low",
+        "NI-sub"
+      ]
+    },
+    {
+      "text": "Put the kick on the root and the 808 on the fifth, 7 semitones up.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-808"
+      ]
+    },
+    {
+      "text": "In equal temperament with A4 = 440 Hz: D#1 38.89 Hz, E1 41.20 Hz, F1 43.65 Hz, F#1 46.25 Hz, G1 49.00 Hz and G#1 51.91 Hz fall in the range; C1 32.70 Hz, C#1 34.65 Hz and D1 36.71 Hz fall under it (D1 is inside the 36 to 50 Hz range); A1 55.00 Hz (3.09 Hz over the top), A#1 58.27 Hz and B1 61.74 Hz fall over it.",
+      "basis": "derived",
+      "sources": [
+        "EDM-dnb",
+        "CG-bass"
+      ]
+    },
+    {
+      "text": "A minor's tonic A1 (55.00 Hz) is over the range, so write the fifth, E1 (41.20 Hz). B minor: write the fifth, F#1 (46.25 Hz). C minor: the fifth G1 (49.00 Hz) or the third D#1 (38.89 Hz). D minor: the third F1 (43.65 Hz). D#, E, F, F#, G and G# minor keep their tonics in range.",
+      "basis": "derived",
+      "sources": [
+        "EDM-dnb",
+        "CG-bass"
+      ]
+    },
+    {
+      "text": "In Cicada the track's octave sets the home octave of its patterns. With octave = 1 on an acid bass in E minor, degree 1 is E1 and degree 3 is G1: the spectral peaks of the snippet's bass stem were 41.2 Hz and 49.1 Hz.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "How to check today: cicada audition reports seven bands per track (bands_dbfs) and the owner of each band per section (band_owners). The band edges are sub 20 to 40 Hz and low 40 to 80 Hz, so E1 (41.2 Hz) lands in low and D1 (36.7 Hz) in sub. For the snippet the bass reads -57.5 dBFS in sub and -47.7 dBFS in low, and the kick owns the low band because the acid bass lies 26 dB under it. No advice code measures where the bass fundamental sits; the audition docs say it gives no advice on kick and bass fundamentals.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "A bass of degrees 1 and 3 keeps the key reading as written (E minor). The line 1 1 2 3 2 in that register read as F# minor and raised key_different (40.1 % outside the written key) in a test, so a bass that stays in the sub range may need a pad or a higher instrument to carry the key.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "octave",
+      "value": "1",
+      "basis": "derived",
+      "sources": [
+        "EDM-dnb"
+      ]
+    }
+  ],
+  "steps": [
+    "Find the tonic's frequency in the table above. If it is outside D#1 to G#1 (38.89 to 51.91 Hz), write the bass on the fifth or the third, or move the key by up to a few semitones.",
+    "Set the bass track's octave so that the root or chord tone lies in the range: octave = 1 puts degree 1 of E minor at E1.",
+    "Write the bass line on degrees whose notes are all in range. In E minor, degrees 1, 2 and 3 are E1, F#1 and G1.",
+    "Run cicada audition --json. Read the bass track's bands_dbfs: most energy should be in sub or low, not in bass (80 to 160 Hz). band_owners shows which track owns each band in each section.",
+    "If the kick owns the low band, tune the kick to the key (see kick-bass-duck) or duck the bass under it."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": false
+    }
+  ],
+  "styles": [
+    "trap",
+    "drill",
+    "drum-and-bass",
+    "dubstep",
+    "uk-garage",
+    "tech-house",
+    "amapiano",
+    "afro-house",
+    "phonk",
+    "pluggnb",
+    "hyperpop"
+  ],
+  "advice": []
+}

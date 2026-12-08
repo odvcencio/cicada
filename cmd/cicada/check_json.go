@@ -183,6 +183,9 @@ func checkScoreJSON(path string, options checkOptions) checkScoreReport {
 		return report
 	}
 	for _, diagnostic := range inspection.diagnostics {
+		if options.profile == profileBrowser {
+			diagnostic.Message = project.PortableMusicLimitMessage(diagnostic.Message)
+		}
 		add(inspection.source, diagnostic, &inspection)
 	}
 	if !hasDiagnosticErrors(inspection.diagnostics) {

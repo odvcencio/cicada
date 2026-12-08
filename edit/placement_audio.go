@@ -1,0 +1,267 @@
+package edit
+
+import (
+	"bytes"
+	"fmt"
+	"math"
+	"strconv"
+
+	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/taproot/walk"
+	"m31labs.dev/cicada/notation"
+)
+
+// SetPlacementAudio sets the gain and the start offset of a placement of an
+// audio clip. The gain adds to the clip's gain, and the sum stays within -60
+// to +24 dB. The offset is the number of source frames the placement skips at
+// the start of playback; for a reversed clip that is the end of the region,
+// because reverse is applied first. It is at most one frame less than the
+// region, and it is 0 or at least the clip's fade-in. A field that is omitted
+// keeps the score's value, and a value of 0 removes the field from the score.
+// A placement of a pattern is refused.
+//
+// Example: {"kind":"setplacementaudio","entity":"placement:take","gaindb":-3,"offset":480}
+type SetPlacementAudio struct {
+	Entity EntityID `json:"entity" cicada:"required"`       // the placement, as placement:<name>
+	GainDB *float64 `json:"gaindb,omitempty" unit:"dB"`     // -60 to +24, added to the clip's gain; 0 removes the field
+	Offset *int64   `json:"offset,omitempty" unit:"frames"` // source frames skipped at the start of playback (the end of the region for a reversed clip); 0 removes the field
+}
+
+func (SetPlacementAudio) Kind() string { return "setplacementaudio" }
+
+func init() {
+	Register("setplacementaudio", func() Intent { return &SetPlacementAudio{} })
+	Handle("setplacementaudio", editPlacementAudio)
+}
+
+func editPlacementAudio(ctx *Context, intent Intent) error {
+	in := intent.(*SetPlacementAudio)
+	if in.Entity.Kind() != KindPlacement {
+		return entityError(fmt.Errorf("placement audio needs a placement entity, got %q", in.Entity))
+	}
+	if _, err := ParseEntityID(string(in.Entity)); err != nil {
+		return entityError(err)
+	}
+	if in.GainDB == nil && in.Offset == nil {
+		return refuse("invalid_value", "", "give gaindb, offset or both")
+	}
+	if in.GainDB != nil && (math.IsNaN(*in.GainDB) || math.IsInf(*in.GainDB, 0) || *in.GainDB < -60 || *in.GainDB > 24) {
+		return refuse("value_out_of_range", "gaindb", "placement gain %g dB is not in -60 to +24 dB", *in.GainDB)
+	}
+	source, file, err := arrangementFile(ctx)
+	if err != nil {
+		return err
+	}
+	score, _, err := ctx.ParseProject()
+	if err != nil {
+		return err
+	}
+	var placement *notation.Placement
+	for i := range score.Arrange.Placements {
+		if score.Arrange.Placements[i].Name == in.Entity.Name() {
+			placement = &score.Arrange.Placements[i]
+		}
+	}
+	if placement == nil {
+		return entityError(fmt.Errorf("unknown placement %q", in.Entity.Name()))
+	}
+	var clip *notation.Clip
+	for i := range score.Clips {
+		if score.Clips[i].Name == placement.Content {
+			clip = &score.Clips[i]
+		}
+	}
+	if clip == nil {
+		return refuse("not_audio_placement", "entity", "%s plays the pattern %s; gain and offset need a placement of an audio clip", in.Entity, placement.Content)
+	}
+	region := clip.EndFrame - clip.StartFrame
+	if in.GainDB != nil && *in.GainDB != 0 && (clip.GainDB+*in.GainDB < -60 || clip.GainDB+*in.GainDB > 24) {
+		return refuse("value_out_of_range", "gaindb", "clip gain %g dB plus placement gain %g dB is not in -60 to +24 dB", clip.GainDB, *in.GainDB)
+	}
+	if in.Offset != nil {
+		switch off := *in.Offset; {
+		case off < 0 || off >= region:
+			return refuse("value_out_of_range", "offset", "offset %d frames is not in 0 to %d, one frame less than the %d-frame region of clip %s", off, region-1, region, clip.Name)
+		case off > 0 && off < clip.FadeInFrames:
+			return refuse("offset_in_fade_in", "offset", "offset %d frames is inside the %d-frame fade-in of clip %s; use 0 or at least %d frames", off, clip.FadeInFrames, clip.Name, clip.FadeInFrames)
+		}
+	}
+	decl, _, walker, err := placementDecl(source, placement.Name)
+	if err != nil {
+		return err
+	}
+	var fields []placementParam
+	if in.GainDB != nil {
+		fields = append(fields, placementParam{"gain", strconv.FormatFloat(*in.GainDB, 'f', -1, 64) + "dB", *in.GainDB == 0})
+	}
+	if in.Offset != nil {
+		fields = append(fields, placementParam{"offset", strconv.FormatInt(*in.Offset, 10) + "frames", *in.Offset == 0})
+	}
+	spans := placementParamSpans(source, file, decl, walker, fields)
+	updated, err := PatchSpans(source, file, spans)
+	if err != nil {
+		return err
+	}
+	ctx.Source, ctx.plan = stageProjectSource(ctx, file, source, updated), nil
+	ctx.SetLabel("Placement audio set · " + placement.Name)
+	return nil
+}
+
+// placementParam is one param_decl to write: a value, or its removal.
+type placementParam struct {
+	name, value string
+	remove      bool
+}
+
+// placementParamSpans returns the edits that write fields into a placement
+// declaration, in the source's own offsets. A field that exists has its value
+// replaced, or is cut out with the space before it; a missing one is added after
+// the last field, on a new line when the declaration spreads over lines.
+func placementParamSpans(source []byte, file string, decl *gts.Node, walker *walk.Walker, fields []placementParam) []Span {
+	var spans []Span
+	var last *gts.Node
+	existing := map[string]bool{}
+	for k := 0; k < decl.NamedChildCount(); k++ {
+		param := decl.NamedChild(k)
+		if walker.Type(param) != "param_decl" {
+			continue
+		}
+		last = param
+		name := walker.Text(walker.Field(param, "name"))
+		for _, f := range fields {
+			if f.name != name {
+				continue
+			}
+			existing[name] = true
+			if f.remove {
+				start := int(param.StartByte())
+				for start > 0 && bytes.IndexByte([]byte(" \t\r\n"), source[start-1]) >= 0 {
+					start--
+				}
+				spans = append(spans, Span{start, int(param.EndByte()), "", file})
+			} else {
+				value := walker.Field(param, "value")
+				spans = append(spans, Span{int(value.StartByte()), int(value.EndByte()), f.value, file})
+			}
+		}
+	}
+	if last == nil {
+		return spans
+	}
+	var add []byte
+	lineStart := bytes.LastIndexByte(source[:last.StartByte()], '\n') + 1
+	own := len(bytes.TrimSpace(source[lineStart:last.StartByte()])) == 0 && lineStart > int(decl.StartByte())
+	sep := " "
+	if own {
+		sep = Newline(source) + lineIndent(source, int(last.StartByte()))
+	}
+	for _, f := range fields {
+		if !existing[f.name] && !f.remove {
+			add = append(add, (sep + f.name + " = " + f.value)...)
+		}
+	}
+	if len(add) > 0 {
+		at := int(last.EndByte())
+		spans = append(spans, Span{at, at, string(add), file})
+	}
+	return spans
+}
+
+// splitAudioPlacement cuts a placement of an audio clip in two at a tick. The
+// right half starts that many source frames further into the region, so the
+// halves play on from one another: its offset is the left half's offset plus
+// the frames the left half plays, which the score's tempo map and the asset's
+// sample rate give with the rounding the engine uses for a placement start.
+// The right half keeps the gain. The split is continuous to within one source
+// frame; it is not bit-identical to the unsplit placement, so no render
+// comparison guards it.
+func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, atTick int64, source []byte, file string) ([]byte, string, error) {
+	if atTick <= placement.AtTick || atTick >= placement.AtTick+placement.LengthTicks {
+		return nil, "", &RefusalError{Intent: "SplitClip", Cause: "split point is outside the placement"}
+	}
+	score, _, err := ctx.ParseProject()
+	if err != nil {
+		return nil, "", err
+	}
+	var p *notation.Placement
+	for i := range score.Arrange.Placements {
+		if score.Arrange.Placements[i].Name == placement.ID {
+			p = &score.Arrange.Placements[i]
+		}
+	}
+	var clip *notation.Clip
+	for i := range score.Clips {
+		if score.Clips[i].Name == placement.Content {
+			clip = &score.Clips[i]
+		}
+	}
+	if p == nil || clip == nil {
+		return nil, "", fmt.Errorf("cannot find the clip of placement %s", placement.ID)
+	}
+	rate := 0
+	for _, a := range score.Assets {
+		if a.Name == clip.Asset {
+			rate = a.RateHz
+		}
+	}
+	if rate == 0 {
+		return nil, "", fmt.Errorf("cannot find the sample rate of %s for splitting %s", clip.Asset, placement.ID)
+	}
+	meter := ctx.MeterMap()
+	from, err := timelineSample(plan, meter, rate, placement.AtTick)
+	if err != nil {
+		return nil, "", err
+	}
+	cut, err := timelineSample(plan, meter, rate, atTick)
+	if err != nil {
+		return nil, "", err
+	}
+	offset := p.OffsetFrames + (cut - from)
+	if offset >= clip.EndFrame-clip.StartFrame {
+		return nil, "", refuse("clip_boundary", "attick", "%s crosses %s after the audio of %s ends. Trim its placement to the recording before splitting", placement.ID, FormatPosition(meter, atTick), clip.Name)
+	}
+	if offset > 0 && offset < clip.FadeInFrames {
+		return nil, "", refuse("clip_boundary", "attick", "the split at %s lands inside the fade-in of %s", FormatPosition(meter, atTick), clip.Name)
+	}
+	decl, _, walker, err := placementDecl(source, placement.ID)
+	if err != nil {
+		return nil, "", err
+	}
+	start := int(decl.StartByte())
+	name := freePlacementName(plan, source, placement.ID)
+	// The right half is a copy of the declaration with its own name, start,
+	// length and offset.
+	var rel []Span
+	id := walker.Field(decl, "name")
+	rel = append(rel, Span{int(id.StartByte()) - start, int(id.EndByte()) - start, name, ""})
+	var lengthSpan *Span
+	for k := 0; k < decl.NamedChildCount(); k++ {
+		param := decl.NamedChild(k)
+		if walker.Type(param) != "param_decl" {
+			continue
+		}
+		value := walker.Field(param, "value")
+		switch walker.Text(walker.Field(param, "name")) {
+		case "at":
+			rel = append(rel, Span{int(value.StartByte()) - start, int(value.EndByte()) - start, FormatPosition(meter, atTick), ""})
+		case "length":
+			rel = append(rel, Span{int(value.StartByte()) - start, int(value.EndByte()) - start, FormatLength(meter, atTick, placement.AtTick+placement.LengthTicks-atTick), ""})
+			lengthSpan = &Span{int(value.StartByte()), int(value.EndByte()), FormatLength(meter, placement.AtTick, atTick-placement.AtTick), file}
+		}
+	}
+	if lengthSpan == nil {
+		return nil, "", fmt.Errorf("placement %q has no length field", placement.ID)
+	}
+	for _, s := range placementParamSpans(source, "", decl, walker, []placementParam{{"offset", strconv.FormatInt(offset, 10) + "frames", false}}) {
+		rel = append(rel, Span{s.Start - start, s.End - start, s.Text, ""})
+	}
+	copyText, err := PatchSpans(source[start:decl.EndByte()], "", rel)
+	if err != nil {
+		return nil, "", err
+	}
+	at := int(decl.EndByte())
+	updated, err := PatchSpans(source, file, []Span{*lengthSpan, {at, at, Newline(source) + lineIndent(source, start) + string(copyText), file}})
+	label := fmt.Sprintf("Clip %s split at %s", placement.ID, FormatPosition(meter, atTick))
+	label += fmt.Sprintf(" (the asset is %d Hz; the split is exact only when the render rate is the same)", rate)
+	return updated, label, err
+}

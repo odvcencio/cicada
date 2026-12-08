@@ -1,0 +1,65 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "drill",
+  "name": "Drill",
+  "aliases": ["uk drill", "ny drill", "brooklyn drill", "sliding 808"],
+  "summary": "Hi-hats in a steady 3+3+2, the snare on beat 3 and then beat 4 in alternate bars, a sliding 808 bass and dark melodies at 138 to 151 BPM.",
+  "tempo": {"min_bpm": 138, "max_bpm": 151, "typical_bpm": 144, "basis": "sourced", "sources": ["W:UK drill"], "typical_basis": "sourced", "typical_sources": ["A:drill-a"]},
+  "feel": [
+    {"text": "Hi-hats in a steady 3+3+2.", "basis": "sourced", "sources": ["W:UK drill"]},
+    {"text": "Swing is 0 %.", "basis": "sourced", "sources": ["A:drill-a"]},
+    {"text": "Cicada writes no swing as 50 %, so the starter sets swing = 50% on every pattern.", "value": "swing = 50%", "basis": "derived", "sources": ["A:drill-a"]},
+    {"text": "A tutorial writes its drill grid at 146 BPM.", "basis": "sourced", "sources": ["NI-drill"]},
+    {"text": "That differs from the card's typical 144 BPM, which comes from A:drill-a. The starter keeps 144 BPM.", "basis": "unsourced"},
+    {"text": "Jersey drill and sexy drill run at 140 to 150 BPM with a half-time feel, for an Ice Spice-style beat.", "basis": "sourced", "sources": ["Out-ice"]},
+    {"text": "Jersey drill beats switch between trap, drill and Jersey club patterns.", "basis": "sourced", "sources": ["W:Jersey club"]}
+  ],
+  "harmony": [
+    {"text": "Dark melodies.", "basis": "sourced", "sources": ["W:UK drill"]},
+    {"text": "A minor key, with the progression i-VI-v.", "value": "key f minor", "basis": "unsourced"},
+    {"text": "A drill tutorial plays C#m with the bass on C# and then on G#.", "basis": "sourced", "sources": ["NI-drill"]}
+  ],
+  "drums": [
+    {"text": "The kick plays on steps 1 and 15 of bar 1, and on steps 1, 4, 7 and 15 of bar 2.", "value": "bd: X... .... .... ..x.  X..x ..x. .... ..x.", "basis": "sourced", "sources": ["NI-drill"]},
+    {"text": "Snare on beat 3 in one bar and on beat 4 in the next.", "value": "sd: .... .... X... .... .... .... .... X...", "basis": "derived", "sources": ["W:UK drill"]},
+    {"text": "Closed hats in the 3+3+2 grouping: hits on steps 1, 4, 7, 9, 12 and 15 of 16.", "value": "ch: x..x ..x. x..x ..x.", "basis": "derived", "sources": ["A:drill-b"]},
+    {"text": "The snare plays on step 9 of bar 1 and on step 13 of bar 2.", "value": "sd: .... .... X... ....  .... .... .... X...", "basis": "sourced", "sources": ["NI-drill"]},
+    {"text": "The hats play x..x ..x. x..x ..x. at velocities 100 and 87, plus a last 16th at velocity 52.", "basis": "sourced", "sources": ["NI-drill"]},
+    {"text": "Cicada's velocity steps are x (100), x6 (84) and x4 (56), the nearest to 87 and 52. The starter plays the first half of each bar at 100, the second half at x6 and step 16 at x4.", "value": "ch: x..x ..x. x6..x6 ..x6x4", "basis": "derived", "sources": ["NI-drill"]},
+    {"text": "The source does not say which hits take 100 and which take 87. The starter's split into two halves is its own reading.", "basis": "unsourced"},
+    {"text": "Rolls, triplets and removed hits are used as flourishes.", "basis": "sourced", "sources": ["A:drill-b"]},
+    {"text": "Cicada writes a hat burst as a ratchet inside one step: x*3 puts three hits inside one 16th step. The starter puts two, on steps 15 and 16 of the second bar, where they replace the step-15 hat (x6) and the step-16 hat (x4).", "value": "ch: x..x ..x. x6..x6 ..x6x4 x..x ..x. x6..x6 ..x*3x*3", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "A sliding 808.", "basis": "sourced", "sources": ["W:UK drill"]},
+    {"text": "The 808 is distorted in New York drill.", "basis": "sourced", "sources": ["W:Brooklyn drill"]},
+    {"text": "Drill uses plenty of glides.", "basis": "sourced", "sources": ["A:drill-b"]},
+    {"text": "Cicada writes a glide as a slide: a note followed by ~ glides into the next note on an authored synth voice.", "value": "1 - 1~ 6,", "basis": "unsourced"},
+    {"text": "In an Ice Spice-style Jersey or sexy drill beat, 808 slides play on every fourth or eighth note, with a short decay so that the notes do not overlap.", "basis": "sourced", "sources": ["Out-ice"]},
+    {"text": "Two overlapping notes make the synth glide.", "basis": "sourced", "sources": ["NI-drill"]},
+    {"text": "An 808 is a sine, with attack 0 s, decay 1.44 s, sustain 55 % and release 0.247 s, a pitch envelope at 15 to 25 % (50 % sounds like a laser), and a soft clip or wavefold.", "basis": "sourced", "sources": ["EDM-808"]},
+    {"text": "A sub or 808 fundamental sits between D#1 and G#1, which is 38.89 to 51.91 Hz.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "Other sources give about 36 to 50 Hz and a bass fundamental of 40 to 80 Hz; see sub-in-range.", "basis": "sourced", "sources": ["CG-bass", "iZ-low"]},
+    {"text": "The starter's 808 plays the tonic F1 (43.65 Hz), inside that range, and the fifth C1 (32.70 Hz) and D♭1 (34.65 Hz) below it. Frequency = 440 x 2^((m - 69) / 12) for MIDI note m.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "Dark piano, bell pad and vocal cuts.", "basis": "sourced", "sources": ["A:drill-a"]},
+    {"text": "A pad doubled one octave down.", "basis": "sourced", "sources": ["A:drill-a"]},
+    {"text": "A chord holds at most four pitches, so the starter doubles only the root one octave down on the piano.", "value": "[1, 1 3 5]", "basis": "derived", "sources": ["A:drill-a"]},
+    {"text": "A vocal chop is pitched down 4 semitones on beat 3.", "basis": "sourced", "sources": ["NI-drill"]},
+    {"text": "In an Ice Spice-style Jersey or sexy drill beat, the melody has 2 or 3 notes, staccato.", "basis": "sourced", "sources": ["Out-ice"]}
+  ],
+  "form": [
+    {"text": "Filter sweeps over 8 bars.", "basis": "sourced", "sources": ["A:drill-a"]},
+    {"text": "Otherwise the form is as in trap: a hook of 8 bars and a verse of 16 bars.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "The mix is as in trap.", "basis": "unsourced"},
+    {"text": "The trap audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "trap",
+  "mix_target_fit": "loose",
+  "techniques": ["mono-low-end", "riser-and-impact", "lane-swing", "mastering-chain", "tresillo-and-dembow", "section-cue", "sub-in-range", "filter-sweep-lane"],
+  "theory": {"profile": "loop", "rows": []},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 144, "key": "f minor", "swing_percent": 50, "bars": 8, "native_only": false}
+}

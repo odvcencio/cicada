@@ -5,6 +5,7 @@ package liveplay
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -71,6 +72,10 @@ type trackNameSnapshot struct {
 	defaults      engine.ParameterState                                  // Render-owned saved values, separate from scene values.
 	previewParams [engine.MaxTracks][kernel.ParamCount]bool
 	previewValues [engine.MaxTracks]engine.PreviewParamValidator
+	// inserts names the effect at each stage of each track's insert chain, so
+	// a preview of an insert slot can tell that a rebuilt engine put another
+	// effect at its stage. A host that gives no names gets no such check.
+	inserts [engine.MaxTracks][engine.MaxTrackInserts]string
 }
 
 type MacroControl struct {
@@ -146,6 +151,11 @@ type parameterOverride struct {
 	value   float32
 	version uint64
 	active  bool
+	// effect and kind are the name and the kind of the insert at the stage of
+	// an insert-slot preview when it was admitted; address is the score
+	// address (sweep.frequency), built then so that retiring the preview on
+	// the render thread builds no string. All are "" for every other override.
+	effect, kind, address string
 }
 
 // A track incarnation owns its render bookkeeping across control snapshot copies.
@@ -186,6 +196,9 @@ type TrackSlots struct {
 	ID      string
 	Kind    string
 	Pitched bool // custom graph instrument; Kind retains its source name
+	// Inserts names the effects of the track's insert chain in order. It lets
+	// a preview of an insert slot follow its effect, not its position.
+	Inserts []string
 	Slots   [16]string
 }
 
@@ -238,6 +251,9 @@ type Event struct {
 	Name     string
 	Kind     string // edit, scene, scene-error, preview-error, or a live input event
 	Track    string // set for one-track slot events
+	// Detail says why, for a preview-ended event: moved, replaced, removed,
+	// older-row or changed. It is a fixed word so the render thread can send it.
+	Detail string
 }
 
 type SlotRequest struct {
@@ -637,6 +653,7 @@ func makeTrackNames(score Score) *trackNameSnapshot {
 		snapshot.defaults.Set(parameter.Track, parameter.ID, parameter.Value)
 	}
 	for index := 0; index < int(snapshot.count); index++ {
+		copy(snapshot.inserts[index][:], score.Tracks[index].Inserts)
 		snapshot.ids[index] = score.Tracks[index].ID
 		snapshot.kinds[index] = score.Tracks[index].Kind
 		if score.Engine != nil && score.Engine.TrackVoiceKind(index) == engine.VoiceSample {
@@ -686,7 +703,9 @@ func makeTrackNames(score Score) *trackNameSnapshot {
 			}
 			for _, spec := range kernel.Params {
 				if descriptor, ok := paramdefs.Lookup(spec.Name); ok && spec.Live && spec.Scope == "track" {
-					snapshot.previewParams[index][spec.ID] = paramdefs.HasVoice(descriptor, family)
+					// An insert slot has no voices: the track's own insert chain, which the
+					// validator holds, says whether it exists.
+					snapshot.previewParams[index][spec.ID] = paramdefs.HasVoice(descriptor, family) || paramdefs.IsInsertSlot(descriptor)
 				}
 			}
 		}
@@ -1141,6 +1160,21 @@ func (p *Player) SetPreview(track uint8, id kernel.ParamID, value float32) (uint
 	return p.setPreview(p.trackNames.Load(), track, id, value)
 }
 
+// SetInsertPreview publishes a preview of an insert slot. effect is the name
+// the host resolved from the score address; the playing score must hold that
+// effect at the slot's stage.
+func (p *Player) SetInsertPreview(track uint8, id kernel.ParamID, value float32, effect string) (uint64, error) {
+	return p.setPreviewFor(p.trackNames.Load(), track, id, value, effect)
+}
+
+// SetResolvedInsertPreview is SetInsertPreview for a target resolved earlier.
+func (p *Player) SetResolvedInsertPreview(target PreviewTarget, id kernel.ParamID, value float32, effect string) (uint64, error) {
+	if target.player != p || target.names == nil {
+		return 0, fmt.Errorf("preview target belongs to a different player")
+	}
+	return p.setPreviewFor(target.names, target.track, id, value, effect)
+}
+
 // SetTrackPreview resolves and validates an entity in one playing-score
 // snapshot. Publication keeps its ID and incarnation across activation.
 func (p *Player) SetTrackPreview(trackID string, id kernel.ParamID, value float32) (uint64, error) {
@@ -1191,15 +1225,22 @@ func (p *Player) SetResolvedPreview(target PreviewTarget, id kernel.ParamID, val
 }
 
 func (p *Player) setPreview(names *trackNameSnapshot, track uint8, id kernel.ParamID, value float32) (uint64, error) {
+	return p.setPreviewFor(names, track, id, value, "")
+}
+
+// setPreviewFor is setPreview with the name of the effect the host resolved. A
+// slot preview must carry it, and it is the one gate for every slot preview:
+// the playing score must hold that effect at the slot's stage.
+func (p *Player) setPreviewFor(names *trackNameSnapshot, track uint8, id kernel.ParamID, value float32, effect string) (uint64, error) {
 	spec, ok := kernel.Param(id)
 	if !ok || !spec.Live {
 		return 0, fmt.Errorf("parameter is unknown or not live")
 	}
 	identity := overrideTrack{}
 	var validator *engine.PreviewParamValidator
-	if spec.Scope == "global" {
+	if spec.Scope == "global" || spec.Scope == "master" {
 		if track != 0xff {
-			return 0, fmt.Errorf("global parameter requires track 255")
+			return 0, fmt.Errorf("%s parameter requires track 255", spec.Scope)
 		}
 	} else if spec.Scope != "track" || names == nil || track >= names.count || names.ids[track] == "" {
 		return 0, fmt.Errorf("track parameter index is out of range")
@@ -1210,7 +1251,25 @@ func (p *Player) setPreview(names *trackNameSnapshot, track uint8, id kernel.Par
 		identity = names.overrideTrack(track)
 		validator = &names.previewValues[track]
 	}
+	kind, address := "", ""
+	if stage, _, isSlot := engine.InsertSlotOf(id); isSlot && validator != nil {
+		if effect == "" {
+			return 0, fmt.Errorf("a preview of an insert setting names its effect: send the effect's name with it")
+		}
+		if stage >= engine.MaxTrackInserts || names.inserts[track][stage] != effect {
+			return 0, fmt.Errorf("%s is not at that position in the playing score yet; the edit lands at the next bar", effect)
+		}
+		kind = validator.InsertSlotKind(id)
+		address = effect + "." + validator.InsertSlotSetting(id)
+	} else {
+		effect = ""
+	}
 	if err := validatePreviewValue(spec, validator, value); err != nil {
+		if validator != nil {
+			if sentence := validator.InsertSlotRefusal(id, value, effect); sentence != "" {
+				return 0, errors.New(sentence)
+			}
+		}
 		return 0, fmt.Errorf("parameter %q is rejected by the playing voice: %w", spec.Name, err)
 	}
 	version := p.overrideSequence.Add(1)
@@ -1234,7 +1293,7 @@ func (p *Player) setPreview(names *trackNameSnapshot, track uint8, id kernel.Par
 		} else {
 			overrides.state = new(overrideState)
 		}
-		overrides.values[id] = parameterOverride{value: value, version: version, active: true}
+		overrides.values[id] = parameterOverride{value: value, version: version, active: true, effect: effect, kind: kind, address: address}
 		next.tracks[identity] = overrides
 		if p.overrides.CompareAndSwap(old, next) {
 			return version, nil
@@ -1394,10 +1453,29 @@ func (p *Player) applyOverrides(target *engine.Engine, score Score, newEngine bo
 					continue // A captured target cannot cross a remove/re-add.
 				}
 			}
+			// A preview of an insert slot belongs to the effect that sat at the
+			// stage when it was admitted. After a chain edit another effect may
+			// sit there; the new engine already holds the committed values, so
+			// retire the preview and tell the client.
+			if stage, _, isSlot := engine.InsertSlotOf(kernel.ParamID(id)); isSlot && track != 0xff && stage < engine.MaxTrackInserts && score.trackNames != nil {
+				now := score.trackNames.inserts[track][stage]
+				if now != override.effect || score.trackNames.previewValues[track].InsertSlotKind(kernel.ParamID(id)) != override.kind {
+					state.retire(kernel.ParamID(id), override.version)
+					p.emit(Event{Kind: "preview-ended", Name: override.address, Track: identity.id, Detail: retireDetail(score.trackNames, track, override.effect, now)})
+					continue
+				}
+			}
 			// A later score may replace the voice or drum recipe that admitted
 			// this preview. Retire it before publishing an invalid command.
 			if track != 0xff && (score.trackNames == nil || !score.trackNames.previewParams[track][id] || score.trackNames.previewValues[track].Validate(kernel.ParamID(id), override.value) != nil) {
 				state.retire(kernel.ParamID(id), override.version)
+				if override.address != "" {
+					detail := "changed"
+					if score.trackNames != nil && score.trackNames.previewValues[track].InsertSlotHasOlderRow(kernel.ParamID(id)) {
+						detail = "older-row"
+					}
+					p.emit(Event{Kind: "preview-ended", Name: override.address, Track: identity.id, Detail: detail})
+				}
 				continue
 			}
 			if cancelled {
@@ -1438,6 +1516,24 @@ func (p *Player) applyOverrides(target *engine.Engine, score Score, newEngine bo
 	} else {
 		p.appliedOverrideSnapshot = nil
 	}
+}
+
+// retireDetail says why a slot preview ended, in a fixed word: "moved" when its
+// effect still plays at another stage, "removed" when the stage is empty,
+// "replaced" otherwise. It builds no string, as it runs on the render thread.
+func retireDetail(names *trackNameSnapshot, track uint8, effect, now string) string {
+	if now == effect {
+		return "replaced" // the same name, another kind
+	}
+	for _, name := range names.inserts[track] {
+		if name == effect {
+			return "moved"
+		}
+	}
+	if now == "" {
+		return "removed"
+	}
+	return "replaced"
 }
 
 func parameterMatches(parameters []ParameterValue, track uint8, id kernel.ParamID, value float32) bool {

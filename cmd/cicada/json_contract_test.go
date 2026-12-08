@@ -13,6 +13,7 @@ import (
 
 	edits "m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/host/scoreaudition"
+	"m31labs.dev/cicada/host/scoretheory"
 )
 
 const contractScore = "cicada 2\ntempo 120\ntrack bass acid {}\npattern riff { a1 . c2 . }\nscene main { bass = riff }\nsong { main*2 }\n"
@@ -481,6 +482,9 @@ func TestDocumentedExamplesDecode(t *testing.T) {
 		scoreaudition.Schema: func() any { return &scoreaudition.Report{} },
 		paramsSchema:         func() any { return &paramsDocument{} },
 		paramsIndexSchema:    func() any { return &paramsIndexDocument{} },
+		stylesRecallSchema:   func() any { return &stylesRecallDocument{} },
+		scoretheory.Schema:   func() any { return &scoretheory.Report{} },
+		genRhythmSchema:      func() any { return &genRhythmDocument{} },
 	}
 	// cicada.explain.v1 has one shape for each kind of thing explained.
 	explainKinds := map[string]func() any{

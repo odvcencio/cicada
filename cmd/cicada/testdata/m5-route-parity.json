@@ -690,13 +690,13 @@
   "record/expression comments/crlf": {
     "Code": 200,
     "Body": {
-      "playingRevision": "f414c173d74c3cea80700c5d52baef3630190eceaf417c6b9b0e5a84fc98f60a",
+      "playingRevision": "ed821a062851711d46a46a65d71d9a0fae3ed4ea7d2cdcb09267f202d8e899e0",
       "preserved": "\u003cpreserved-score\u003e",
-      "revision": "f414c173d74c3cea80700c5d52baef3630190eceaf417c6b9b0e5a84fc98f60a",
-      "source": "title \"Studio\"\r\ntrack bass acid {}\r\ntrack drums drums {}\r\npattern pulse acid steps=4 { c4 - 5 .\r\n bend: 50ct -50ct 0ct 10ct // keep\r\n\r\n  vibrato: 0ct 0ct 0ct 0ct\r\n  pressure: 0.25 1 0 0\r\n  timbre: 0.75 1 0.5 0.5\r\n}\r\npattern beat drums steps=4 { bd: x... sd: .... }\r\nscene main { bass=pulse drums=beat }\r\nsong { main }\r\n",
+      "revision": "ed821a062851711d46a46a65d71d9a0fae3ed4ea7d2cdcb09267f202d8e899e0",
+      "source": "title \"Studio\"\r\ntrack bass acid {}\r\ntrack drums drums {}\r\npattern pulse acid steps=4 { c4 - 5 .\r\n bend: 50ct -50ct 0ct 10ct // keep\r\n\r\n  vibrato: 0ct 0ct 0ct 0ct\r\n}\r\npattern beat drums steps=4 { bd: x... sd: .... }\r\nscene main { bass=pulse drums=beat }\r\nsong { main }\r\n",
       "valid": true
     },
-    "Source": "title \"Studio\"\r\ntrack bass acid {}\r\ntrack drums drums {}\r\npattern pulse acid steps=4 { c4 - 5 .\r\n bend: 50ct -50ct 0ct 10ct // keep\r\n\r\n  vibrato: 0ct 0ct 0ct 0ct\r\n  pressure: 0.25 1 0 0\r\n  timbre: 0.75 1 0.5 0.5\r\n}\r\npattern beat drums steps=4 { bd: x... sd: .... }\r\nscene main { bass=pulse drums=beat }\r\nsong { main }\r\n",
+    "Source": "title \"Studio\"\r\ntrack bass acid {}\r\ntrack drums drums {}\r\npattern pulse acid steps=4 { c4 - 5 .\r\n bend: 50ct -50ct 0ct 10ct // keep\r\n\r\n  vibrato: 0ct 0ct 0ct 0ct\r\n}\r\npattern beat drums steps=4 { bd: x... sd: .... }\r\nscene main { bass=pulse drums=beat }\r\nsong { main }\r\n",
     "Labels": [
       "Take committed · pulse · 1 notes"
     ]
@@ -704,13 +704,13 @@
   "record/expression comments/lf": {
     "Code": 200,
     "Body": {
-      "playingRevision": "4ce316b068e14cf3f65b412a16fc2437a9e85fe6b6a9a202eeddef9587d92222",
+      "playingRevision": "b7e6e7be701af41827e9e2b3d80dd5161db91d95236182838a7ca5272c0d7562",
       "preserved": "\u003cpreserved-score\u003e",
-      "revision": "4ce316b068e14cf3f65b412a16fc2437a9e85fe6b6a9a202eeddef9587d92222",
-      "source": "title \"Studio\"\ntrack bass acid {}\ntrack drums drums {}\npattern pulse acid steps=4 { c4 - 5 .\n bend: 50ct -50ct 0ct 10ct // keep\n\n  vibrato: 0ct 0ct 0ct 0ct\n  pressure: 0.25 1 0 0\n  timbre: 0.75 1 0.5 0.5\n}\npattern beat drums steps=4 { bd: x... sd: .... }\nscene main { bass=pulse drums=beat }\nsong { main }\n",
+      "revision": "b7e6e7be701af41827e9e2b3d80dd5161db91d95236182838a7ca5272c0d7562",
+      "source": "title \"Studio\"\ntrack bass acid {}\ntrack drums drums {}\npattern pulse acid steps=4 { c4 - 5 .\n bend: 50ct -50ct 0ct 10ct // keep\n\n  vibrato: 0ct 0ct 0ct 0ct\n}\npattern beat drums steps=4 { bd: x... sd: .... }\nscene main { bass=pulse drums=beat }\nsong { main }\n",
       "valid": true
     },
-    "Source": "title \"Studio\"\ntrack bass acid {}\ntrack drums drums {}\npattern pulse acid steps=4 { c4 - 5 .\n bend: 50ct -50ct 0ct 10ct // keep\n\n  vibrato: 0ct 0ct 0ct 0ct\n  pressure: 0.25 1 0 0\n  timbre: 0.75 1 0.5 0.5\n}\npattern beat drums steps=4 { bd: x... sd: .... }\nscene main { bass=pulse drums=beat }\nsong { main }\n",
+    "Source": "title \"Studio\"\ntrack bass acid {}\ntrack drums drums {}\npattern pulse acid steps=4 { c4 - 5 .\n bend: 50ct -50ct 0ct 10ct // keep\n\n  vibrato: 0ct 0ct 0ct 0ct\n}\npattern beat drums steps=4 { bd: x... sd: .... }\nscene main { bass=pulse drums=beat }\nsong { main }\n",
     "Labels": [
       "Take committed · pulse · 1 notes"
     ]
@@ -718,13 +718,13 @@
   "record/expression/crlf": {
     "Code": 200,
     "Body": {
-      "playingRevision": "cf7304d011eeb4ee4f7b917bb2b2907d6092176187a7d549ccaa1592619afb98",
+      "playingRevision": "14a4af937a93d0766d879099e2f5f93cf6c3136a120a0b859b7c9cb3287ec32a",
       "preserved": "\u003cpreserved-score\u003e",
-      "revision": "cf7304d011eeb4ee4f7b917bb2b2907d6092176187a7d549ccaa1592619afb98",
-      "source": "title \"Studio\"\r\ntrack bass acid {}\r\ntrack drums drums {}\r\npattern pulse acid steps=4 { c4 - 5 . \r\n  bend: 50ct -50ct 0ct 0ct\r\n  vibrato: 0ct 0ct 0ct 0ct\r\n  pressure: 0.25 1 0 0\r\n  timbre: 0.75 1 0.5 0.5\r\n}\r\npattern beat drums steps=4 { bd: x... sd: .... }\r\nscene main { bass=pulse drums=beat }\r\nsong { main }\r\n",
+      "revision": "14a4af937a93d0766d879099e2f5f93cf6c3136a120a0b859b7c9cb3287ec32a",
+      "source": "title \"Studio\"\r\ntrack bass acid {}\r\ntrack drums drums {}\r\npattern pulse acid steps=4 { c4 - 5 . \r\n  bend: 50ct -50ct 0ct 0ct\r\n  vibrato: 0ct 0ct 0ct 0ct\r\n}\r\npattern beat drums steps=4 { bd: x... sd: .... }\r\nscene main { bass=pulse drums=beat }\r\nsong { main }\r\n",
       "valid": true
     },
-    "Source": "title \"Studio\"\r\ntrack bass acid {}\r\ntrack drums drums {}\r\npattern pulse acid steps=4 { c4 - 5 . \r\n  bend: 50ct -50ct 0ct 0ct\r\n  vibrato: 0ct 0ct 0ct 0ct\r\n  pressure: 0.25 1 0 0\r\n  timbre: 0.75 1 0.5 0.5\r\n}\r\npattern beat drums steps=4 { bd: x... sd: .... }\r\nscene main { bass=pulse drums=beat }\r\nsong { main }\r\n",
+    "Source": "title \"Studio\"\r\ntrack bass acid {}\r\ntrack drums drums {}\r\npattern pulse acid steps=4 { c4 - 5 . \r\n  bend: 50ct -50ct 0ct 0ct\r\n  vibrato: 0ct 0ct 0ct 0ct\r\n}\r\npattern beat drums steps=4 { bd: x... sd: .... }\r\nscene main { bass=pulse drums=beat }\r\nsong { main }\r\n",
     "Labels": [
       "Take committed · pulse · 1 notes"
     ]
@@ -732,13 +732,13 @@
   "record/expression/lf": {
     "Code": 200,
     "Body": {
-      "playingRevision": "b5ebdf1f5e95d8e8b255365edf46b6a3bb4093e44d10f8a79f8473e26cc4b886",
+      "playingRevision": "7671f577eaf596425621bc0fe3be967a2e22688324884aff575f35e56592f8c6",
       "preserved": "\u003cpreserved-score\u003e",
-      "revision": "b5ebdf1f5e95d8e8b255365edf46b6a3bb4093e44d10f8a79f8473e26cc4b886",
-      "source": "title \"Studio\"\ntrack bass acid {}\ntrack drums drums {}\npattern pulse acid steps=4 { c4 - 5 . \n  bend: 50ct -50ct 0ct 0ct\n  vibrato: 0ct 0ct 0ct 0ct\n  pressure: 0.25 1 0 0\n  timbre: 0.75 1 0.5 0.5\n}\npattern beat drums steps=4 { bd: x... sd: .... }\nscene main { bass=pulse drums=beat }\nsong { main }\n",
+      "revision": "7671f577eaf596425621bc0fe3be967a2e22688324884aff575f35e56592f8c6",
+      "source": "title \"Studio\"\ntrack bass acid {}\ntrack drums drums {}\npattern pulse acid steps=4 { c4 - 5 . \n  bend: 50ct -50ct 0ct 0ct\n  vibrato: 0ct 0ct 0ct 0ct\n}\npattern beat drums steps=4 { bd: x... sd: .... }\nscene main { bass=pulse drums=beat }\nsong { main }\n",
       "valid": true
     },
-    "Source": "title \"Studio\"\ntrack bass acid {}\ntrack drums drums {}\npattern pulse acid steps=4 { c4 - 5 . \n  bend: 50ct -50ct 0ct 0ct\n  vibrato: 0ct 0ct 0ct 0ct\n  pressure: 0.25 1 0 0\n  timbre: 0.75 1 0.5 0.5\n}\npattern beat drums steps=4 { bd: x... sd: .... }\nscene main { bass=pulse drums=beat }\nsong { main }\n",
+    "Source": "title \"Studio\"\ntrack bass acid {}\ntrack drums drums {}\npattern pulse acid steps=4 { c4 - 5 . \n  bend: 50ct -50ct 0ct 0ct\n  vibrato: 0ct 0ct 0ct 0ct\n}\npattern beat drums steps=4 { bd: x... sd: .... }\nscene main { bass=pulse drums=beat }\nsong { main }\n",
     "Labels": [
       "Take committed · pulse · 1 notes"
     ]

@@ -24,9 +24,15 @@ func catalogFixture(kind string) string {
 		"placesamplerprint", "recordoverdub", "removearrangementtempo", "removemarker", "removeplacement", "resizeclip",
 		"setarrangementtempo", "setmarker", "splitclip", "updateplacement", "varyplacement":
 		return "arrange.cicada"
+	case "setplacementaudio":
+		// It needs a placement of an audio clip.
+		return "arrange-audio.cicada"
 	case "convertsongtoarrange":
 		// The conversion refuses scenes with settings, which song.cicada has.
 		return "convert.cicada"
+	case "revoicechords", "setrhythm", "varyrhythm":
+		// Their examples need a drum pattern with uneven lanes and chords that can move less.
+		return "deliberate.cicada"
 	}
 	return "song.cicada"
 }

@@ -1,0 +1,20 @@
+cicada 2
+import "std/dynamics"
+tempo 124
+key a minor
+fx ceiling limiter { ceiling = -2dBTP lookahead = 4ms release = 100ms }
+track kit drums {}
+track bass acid {}
+track lead poly_keys { octave = 4 level = -6dB }
+pattern beat drums {
+  bd: X... X... X... X...
+  sd: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+}
+pattern line { 1 . 1 . 1 . 1 . 1 . 1 . 1 . 1 . }
+pattern hook { 5 - - - 3 - - - 5 - - - 3 - - - }
+scene verse { kit = beat bass = line }
+scene chorus { kit = beat bass = line lead = hook }
+song { verse*4 chorus*4 }
+master { insert = dynamics.bus-glue -> dynamics.soft-clip -> ceiling }
+export dynamic { loudness = -10.3LUFS true_peak = -2dBTP }

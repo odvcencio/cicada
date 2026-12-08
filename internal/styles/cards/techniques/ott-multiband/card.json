@@ -1,0 +1,169 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "ott-multiband",
+  "name": "OTT multiband compression",
+  "aliases": [
+    "ott",
+    "upward and downward compression",
+    "three band squash"
+  ],
+  "summary": "A three-band upward and downward compressor brings loud parts down and quiet detail up; keep the depth low, at 30 % on drums and about 10 % on the master.",
+  "when": [
+    {
+      "text": "OTT compresses three bands both ways: loud parts go down and quiet detail comes up.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The bands split at 88.3 Hz and 2.5 kHz, the upward ratio is 4:1, and the band outputs are +10.3 dB low, +5.7 dB mid and +10.3 dB high.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-ott"
+      ]
+    },
+    {
+      "text": "Depth is 30 % on drums and 39 % on guitar; on the master it is no more than 20 % and usually about 10 %.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-ott"
+      ]
+    },
+    {
+      "text": "Use it as an insert on synths and basses, and lightly on the master.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Cicada writes the band outputs as low_gain, mid_gain and high_gain, and the depth as mix.",
+      "basis": "derived",
+      "sources": [
+        "EDM-ott"
+      ]
+    },
+    {
+      "text": "The source's upward ratio of 4:1 has no exact Cicada form: multiband.ratio is the compression ratio of the three bands and multiband.upward is a 0 to 1 amount of upward boost. The card writes ratio = 4, the nearest value.",
+      "basis": "derived",
+      "sources": [
+        "EDM-ott"
+      ]
+    },
+    {
+      "text": "Do not run it at full depth on most sources.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-ott"
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "name": "low_xover",
+      "value": "88.3Hz",
+      "basis": "sourced",
+      "sources": [
+        "EDM-ott"
+      ]
+    },
+    {
+      "name": "high_xover",
+      "value": "2500Hz",
+      "basis": "derived",
+      "sources": [
+        "EDM-ott"
+      ]
+    },
+    {
+      "name": "ratio",
+      "value": "4",
+      "basis": "derived",
+      "sources": [
+        "EDM-ott"
+      ]
+    },
+    {
+      "name": "mix",
+      "value": "0.3",
+      "basis": "derived",
+      "sources": [
+        "EDM-ott"
+      ]
+    },
+    {
+      "name": "low_gain",
+      "value": "10.3dB",
+      "basis": "sourced",
+      "sources": [
+        "EDM-ott"
+      ]
+    },
+    {
+      "name": "mid_gain",
+      "value": "5.7dB",
+      "basis": "sourced",
+      "sources": [
+        "EDM-ott"
+      ]
+    },
+    {
+      "name": "high_gain",
+      "value": "10.3dB",
+      "basis": "sourced",
+      "sources": [
+        "EDM-ott"
+      ]
+    },
+    {
+      "name": "upward",
+      "value": "0.5",
+      "basis": "unsourced"
+    },
+    {
+      "name": "low_thresh",
+      "value": "-24dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "mid_thresh",
+      "value": "-22dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "high_thresh",
+      "value": "-24dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "attack",
+      "value": "5ms",
+      "basis": "unsourced"
+    },
+    {
+      "name": "release",
+      "value": "100ms",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Declare fx ott multiband with the settings above.",
+    "Insert it on the drums or on a synth or bass track. Keep mix at 0.3 for drums.",
+    "For the master, set mix = 0.1 (about 10 % depth) and write master { insert = ott }. The master insert plays in the native engine only.",
+    "The std/dynamics names ott-drums (mix 0.3) and ott-master (mix 0.1) carry the cross-overs, the ratio, the three band gains and the depth, with the same numbers as above; the snippet declares its own effect so that every setting is visible.",
+    "Run cicada audition and check that the true peak stays under the limit: the gains add level."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "deep-house",
+    "tech-house",
+    "techno",
+    "pop",
+    "dubstep",
+    "trap",
+    "drum-and-bass"
+  ],
+  "advice": []
+}

@@ -1,0 +1,13 @@
+cicada 2
+import "std/dynamics"
+tempo 90
+key a minor
+// dynamics.sp-1200 is a bitcrush insert that sets bits = 12, rate = 26040Hz and mix = 1.
+track kit drums { insert = dynamics.sp-1200 }
+pattern beat drums {
+  bd: X... .... X.x. ....
+  sd: .... X... .... X...
+  ch: xxxx xxxx xxxx xxxx
+}
+scene main { kit = beat }
+song { main*2 }

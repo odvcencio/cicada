@@ -26,6 +26,44 @@ var mixerParams = map[string]bool{
 	"level": true, "pan": true, "send_a": true, "send_b": true,
 	"send_pre": true, "mute": true, "solo": true, "insert": true, "bus": true,
 	"send": true, "out": true,
+	"trim": true, "polarity": true, "stereo": true, "pan_left": true, "pan_right": true,
+}
+
+// stripSettings are the channel strip settings of a track. A bus or the master
+// has no strip.
+var stripSettings = map[string]bool{
+	"trim": true, "polarity": true, "stereo": true, "pan_left": true, "pan_right": true,
+}
+
+func instrumentDeclares(inst Instrument, name string) bool {
+	for _, input := range inst.Params {
+		if input.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// TrackDeclaresParam reports whether the instrument a track plays declares a
+// parameter called name. A channel strip name that the instrument declares is
+// the instrument's parameter, as glide is: the declaration wins.
+func TrackDeclaresParam(s *Score, track Track, name string) bool {
+	kind := ResolveVoice(s, track.Kind)
+	for _, inst := range s.Instruments {
+		if inst.Name == kind || inst.Name == track.Kind {
+			return instrumentDeclares(inst, name)
+		}
+	}
+	return false
+}
+
+// stripSettingRefusal refuses a channel strip setting written outside a track.
+func stripSettingRefusal(param Param, add func(string, string, string, Position)) bool {
+	if !stripSettings[param.Name] {
+		return false
+	}
+	add("CICADA-PARAM", param.Name+" is a track setting", "error", param.Position)
+	return true
 }
 
 var drumParams = map[string]map[string]bool{
@@ -42,10 +80,7 @@ var drumParams = map[string]map[string]bool{
 	"cy": {"tune": true, "decay": true, "tone": true},
 }
 
-var scales = map[string]bool{
-	"minor": true, "major": true, "dorian": true, "phrygian": true,
-	"harmonic": true, "pent": true, "mixo": true, "blues": true,
-}
+var scales = scaleSet()
 
 // ParseSamplerPitch reads a pitch name such as d2, c#2 or eb3 as a MIDI note.
 // Octaves follow the sampler root spelling, so c4 is 60 and d2 is 38.
@@ -363,8 +398,10 @@ func Validate(s *Score) (ds []Diagnostic) {
 			}
 		}
 	}
+	accidentalsSeen := map[Position]bool{}
 	for _, phrase := range s.Phrases {
 		checkID(phrase.Name, phrase.Position)
+		accidentalAfterOctave(phrase.Steps, accidentalsSeen, add)
 	}
 	if len(s.Patterns) == 0 && len(s.Clips) == 0 {
 		add("CICADA-LIMIT", "score needs at least one pattern", "error", Position{Line: 1, Column: 1})
@@ -508,7 +545,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 				if p.Kind == "drums" {
 					add("CICADA-UNSUPPORTED", "drum patterns do not support scale_lock", "error", a.Position)
 				} else if !isValidScaleLock(a.Value) {
-					add("CICADA-PARAM", "scale_lock must be off, on, or a named scale (minor, major, dorian, phrygian, lydian, mixolydian, pent, blues, harmonic_minor)", "error", a.ValuePosition)
+					add("CICADA-PARAM", "scale_lock must be off, on, or a named scale (minor, major, dorian, phrygian, lydian, locrian, melodic, mixolydian, pent, majpent, blues, harmonic_minor)", "error", a.ValuePosition)
 				}
 			case "strum":
 				if p.Kind == "drums" {
@@ -517,12 +554,20 @@ func Validate(s *Score) (ds []Diagnostic) {
 					add("CICADA-PARAM", "strum must be -120ms to 120ms or -240ticks to 240ticks", "error", a.ValuePosition)
 				}
 			default:
-				add("CICADA-PARAM", "unknown pattern attribute "+a.Name, "error", a.Position)
+				if kind, lane, ok := FeelAttr(a.Name); ok {
+					validateFeelAttr(p, a, kind, lane, add)
+				} else {
+					add("CICADA-PARAM", "unknown pattern attribute "+a.Name, "error", a.Position)
+				}
 			}
 		}
 		if p.Kind == "acid" || p.Kind == "notes" {
+			accidentalAfterOctave(p.Steps, accidentalsSeen, add)
 			for i, token := range p.Steps {
 				if (s.Scale == "pent" || s.Scale == "blues") && len(token.Text) > 0 && (token.Text[0] == '2' || token.Text[0] == '6') {
+					add("CICADA-SCALE-DEGREE", "scale "+s.Scale+" has no degree "+token.Text[:1], "error", token.Position)
+				}
+				if s.Scale == "majpent" && len(token.Text) > 0 && (token.Text[0] == '4' || token.Text[0] == '7') {
 					add("CICADA-SCALE-DEGREE", "scale "+s.Scale+" has no degree "+token.Text[:1], "error", token.Position)
 				}
 				if strings.Contains(token.Text, "~") && p.Steps[(i+1)%len(p.Steps)].Text == "." {
@@ -688,7 +733,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 		if !onMaster && !(inserted && (effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb")) {
 			kindCounts[effect.Kind]++
 		}
-		if effect.Kind != "drive" && effect.Kind != "delay" && effect.Kind != "reverb" && effect.Kind != "comp" && effect.Kind != "eq" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "limiter" && effect.Kind != "convolution" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "tape" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" {
+		if effect.Kind != "drive" && effect.Kind != "delay" && effect.Kind != "reverb" && effect.Kind != "comp" && effect.Kind != "eq" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "limiter" && effect.Kind != "convolution" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "tape" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" && effect.Kind != "bitcrush" && effect.Kind != "clipper" {
 			add("CICADA-UNSUPPORTED", "effect kind "+effect.Kind+" is not implemented", "error", effect.Position)
 		}
 		seen := map[string]bool{}
@@ -839,7 +884,9 @@ func Validate(s *Score) (ds []Diagnostic) {
 			case "send", "out", "pan":
 				add("CICADA-UNSUPPORTED", bus.Name+" bus "+param.Name+" is not implemented", "error", param.Position)
 			default:
-				add("CICADA-PARAM", "unknown bus mixer setting "+param.Name, "error", param.Position)
+				if !stripSettingRefusal(param, add) {
+					add("CICADA-PARAM", "unknown bus mixer setting "+param.Name, "error", param.Position)
+				}
 			}
 		}
 	}
@@ -855,7 +902,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 					}
 					if effect, ok := declaredEffects[name]; !ok {
 						add("CICADA-REFERENCE", "master insert references undeclared effect "+name, "error", param.ValuePosition)
-					} else if effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "limiter" && effect.Kind != "convolution" && effect.Kind != "drive" && effect.Kind != "deesser" && effect.Kind != "multiband" {
+					} else if effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "limiter" && effect.Kind != "convolution" && effect.Kind != "drive" && effect.Kind != "deesser" && effect.Kind != "multiband" && effect.Kind != "clipper" {
 						add("CICADA-UNSUPPORTED", "master inserts of "+effect.Kind+" are not implemented", "error", param.ValuePosition)
 					}
 					if seen[name] {
@@ -884,7 +931,9 @@ func Validate(s *Score) (ds []Diagnostic) {
 		case "pan":
 			add("CICADA-UNSUPPORTED", "master pan is not implemented", "error", param.Position)
 		default:
-			add("CICADA-UNSUPPORTED", "master "+param.Name+" is not implemented", "error", param.Position)
+			if !stripSettingRefusal(param, add) {
+				add("CICADA-UNSUPPORTED", "master "+param.Name+" is not implemented", "error", param.Position)
+			}
 		}
 	}
 	seenExports := map[string]bool{}
@@ -911,6 +960,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 		validateTrackMixer(s, track, declaredEffects, namespace, add)
 	}
 	validateSceneSettings(s, add)
+	validateDualPanMoves(s, add)
 	return ds
 }
 
@@ -974,7 +1024,7 @@ func BuiltinVoice(version int, kind string) bool {
 }
 
 func validTrackParam(kind, name string, instruments map[string]Instrument, kits map[string]Kit) bool {
-	if mixerParams[name] {
+	if mixerParams[name] && !(stripSettings[name] && instrumentDeclares(instruments[kind], name)) {
 		return true
 	}
 	if kind == "guitar" || kind == "wavetable" || kind == "granular" {
@@ -1067,6 +1117,9 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 	insertSeen := false
 	legacyPre := false
 	for _, param := range track.Params {
+		if stripSettings[param.Name] && TrackDeclaresParam(score, track, param.Name) {
+			continue // the instrument's own parameter, checked as one
+		}
 		key := param.Name
 		if param.Name == "send" {
 			key += "." + param.Target
@@ -1108,7 +1161,7 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 				effect, ok := effects[name]
 				if !ok {
 					add("CICADA-REFERENCE", "track references undeclared insert "+name, "error", param.ValuePosition)
-				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" && effect.Kind != "convolution" {
+				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" && effect.Kind != "bitcrush" && effect.Kind != "clipper" && effect.Kind != "convolution" {
 					add("CICADA-UNSUPPORTED", effect.Kind+" as a track insert is not implemented", "error", param.ValuePosition)
 				} else if (effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb") && score.Version != 2 {
 					add("CICADA-VERSION", "inline "+effect.Kind+" insert needs edition 2", "error", param.ValuePosition)
@@ -1169,8 +1222,27 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 				add("CICADA-PARAM", "send_pre must be true or false", "error", param.ValuePosition)
 			}
 			legacyPre = param.Value == "true" || param.Value == "on"
+		case "trim":
+			value, unit, err := notationBaseValue(param.Value)
+			if err != nil || !finiteMixerNumber(value) || unit != "db" || value < -24 || value > 24 {
+				add("CICADA-PARAM", "trim must be -24 to +24 dB", "error", param.ValuePosition)
+			}
+		case "polarity":
+			if param.Value != "normal" && param.Value != "invert" {
+				add("CICADA-PARAM", "polarity must be normal or invert", "error", param.ValuePosition)
+			}
+		case "stereo":
+			if param.Value != "balance" && param.Value != "mono" && param.Value != "dual" {
+				add("CICADA-PARAM", "stereo must be balance, mono or dual", "error", param.ValuePosition)
+			}
+		case "pan_left", "pan_right":
+			value, unit, err := notationBaseValue(param.Value)
+			if err != nil || !finiteMixerNumber(value) || unit != "unit" || value < -1 || value > 1 {
+				add("CICADA-PARAM", param.Name+" must be -1 to 1", "error", param.ValuePosition)
+			}
 		}
 	}
+	validateStripPans(score, track, add)
 	_ = insertSeen
 	if legacyPre {
 		hasSend := false
@@ -1223,7 +1295,7 @@ func validateGroupBus(score *Score, bus Bus, effects map[string]Effect, namespac
 				effect, ok := effects[name]
 				if !ok {
 					add("CICADA-REFERENCE", bus.Name+" bus insert references undeclared effect "+name, "error", param.ValuePosition)
-				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" && effect.Kind != "convolution" {
+				} else if effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" && effect.Kind != "bitcrush" && effect.Kind != "clipper" && effect.Kind != "convolution" {
 					add("CICADA-UNSUPPORTED", effect.Kind+" as a bus insert is not implemented", "error", param.ValuePosition)
 				} else if (effect.Kind == "delay" || effect.Kind == "tape" || effect.Kind == "reverb") && score.Version != 2 {
 					add("CICADA-VERSION", "inline "+effect.Kind+" insert needs edition 2", "error", param.ValuePosition)
@@ -1309,7 +1381,9 @@ func validateGroupBus(score *Score, bus Bus, effects map[string]Effect, namespac
 		case "solo":
 			add("CICADA-UNSUPPORTED", bus.Name+" bus "+param.Name+" is not implemented", "error", param.Position)
 		default:
-			add("CICADA-PARAM", "unknown bus mixer setting "+param.Name, "error", param.Position)
+			if !stripSettingRefusal(param, add) {
+				add("CICADA-PARAM", "unknown bus mixer setting "+param.Name, "error", param.Position)
+			}
 		}
 	}
 	if legacyPre {
@@ -1595,7 +1669,7 @@ func isValidChordMode(v string) bool {
 
 func isValidScaleLock(v string) bool {
 	switch v {
-	case "off", "on", "minor", "major", "dorian", "phrygian", "lydian", "mixolydian", "pent", "blues", "harmonic_minor":
+	case "off", "on", "minor", "major", "dorian", "phrygian", "lydian", "locrian", "melodic", "mixolydian", "pent", "majpent", "blues", "harmonic_minor":
 		return true
 	}
 	return false
@@ -1614,4 +1688,65 @@ func isValidStrum(v string) bool {
 		return err == nil && n >= -120 && n <= 120
 	}
 	return false
+}
+
+// validateStripPans checks the settings that depend on stereo = dual: pan_left
+// and pan_right need it, and the balance pan must then be absent or 0.
+func validateStripPans(score *Score, track Track, add func(string, string, string, Position)) {
+	dual := false
+	for _, param := range track.Params {
+		if param.Name == "stereo" && param.Value == "dual" && !TrackDeclaresParam(score, track, "stereo") {
+			dual = true
+		}
+	}
+	for _, param := range track.Params {
+		if stripSettings[param.Name] && TrackDeclaresParam(score, track, param.Name) {
+			continue
+		}
+		switch param.Name {
+		case "pan_left", "pan_right":
+			if !dual {
+				add("CICADA-PARAM", param.Name+" needs stereo = dual", "error", param.Position)
+			}
+		case "pan":
+			if value, unit, err := notationBaseValue(param.Value); dual && err == nil && unit == "unit" && value != 0 {
+				add("CICADA-PARAM", "pan must be 0 or absent with stereo = dual; place the channels with pan_left and pan_right", "error", param.Position)
+			}
+		}
+	}
+}
+
+// validateDualPanMoves refuses a scene setting, an automation lane or a
+// modulation route that moves the balance pan of a track in stereo = dual.
+// The track block says pan must be 0 or absent; the same holds while the
+// song plays, because the engine would apply the balance pan after the dual
+// matrix.
+func validateDualPanMoves(s *Score, add func(string, string, string, Position)) {
+	dual := map[string]bool{}
+	for _, track := range s.Tracks {
+		for _, param := range track.Params {
+			if param.Name == "stereo" && param.Value == "dual" && !TrackDeclaresParam(s, track, "stereo") {
+				dual[track.Name] = true
+			}
+		}
+	}
+	if len(dual) == 0 {
+		return
+	}
+	refuse := func(path, what string, position Position) {
+		if name, field, ok := strings.Cut(path, "."); ok && field == "pan" && dual[name] {
+			add("CICADA-PARAM", what+" moves pan of track "+name+", which is in stereo = dual; pan must stay 0 there, so place the channels with pan_left and pan_right", "error", position)
+		}
+	}
+	for _, scene := range s.Scenes {
+		for _, setting := range scene.Settings {
+			refuse(setting.Path, "scene "+scene.Name+" setting", setting.Position)
+		}
+	}
+	for _, lane := range s.Automation {
+		refuse(lane.Path, "an automate lane", lane.Position)
+	}
+	for _, route := range s.Routes {
+		refuse(route.Target, "a route", route.TargetPosition)
+	}
 }

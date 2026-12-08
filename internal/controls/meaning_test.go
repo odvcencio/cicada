@@ -37,8 +37,8 @@ func TestMeaningTablesNameOnlyRealControls(t *testing.T) {
 	rows := map[string]bool{}
 	for _, d := range paramdefs.Registry {
 		rows[d.ID] = true
-		if paramdefs.IsInstrumentParamSlot(d) {
-			continue
+		if paramdefs.IsInstrumentParamSlot(d) || paramdefs.IsInsertSlot(d) {
+			continue // a slot carries the setting of whichever effect sits at its stage
 		}
 		if paramdefs.Meaning(d.ID) == "" {
 			t.Errorf("registry row %s has no meaning in internal/paramdefs/meaning.go", d.ID)

@@ -122,11 +122,23 @@ func keysSplit() int {
 		}
 	}
 	for _, d := range Registry[split:] {
-		if !strings.HasPrefix(d.ID, "keys.") && !strings.HasPrefix(d.ID, "amp.") && !strings.HasPrefix(d.ID, "chorus.") && !strings.HasPrefix(d.ID, "fx.chorus.") && !strings.HasPrefix(d.ID, "fx.tape.") && !strings.HasPrefix(d.ID, "instrument.p") && d.ID != "fx.delay.highpass" && !strings.HasPrefix(d.ID, "track.eq.") && !strings.HasPrefix(d.ID, "track.drive.") && !strings.HasPrefix(d.ID, "wavetable.") && !strings.HasPrefix(d.ID, "granular.") {
+		if !strings.HasPrefix(d.ID, "keys.") && !strings.HasPrefix(d.ID, "amp.") && !strings.HasPrefix(d.ID, "chorus.") && !strings.HasPrefix(d.ID, "fx.chorus.") && !strings.HasPrefix(d.ID, "fx.tape.") && !strings.HasPrefix(d.ID, "instrument.p") && d.ID != "fx.delay.highpass" && !strings.HasPrefix(d.ID, "track.eq.") && !strings.HasPrefix(d.ID, "track.drive.") && !strings.HasPrefix(d.ID, "wavetable.") && !strings.HasPrefix(d.ID, "granular.") && !strings.HasPrefix(d.ID, "track.comp.") && !IsInsertSlot(d) && !isStripRow(d.ID) {
 			panic("paramdefs: only append-only extensions may follow keyboard rows")
 		}
 	}
 	return split
+}
+
+// isStripRow reports whether id is a channel strip row (trim, polarity, stereo
+// mode and the two dual pans). They are appended after the keyboard rows and
+// are native only, so the keyboard and track-effects WebAssembly tables hold a
+// hole in their place and the core table stops before them.
+func isStripRow(id string) bool {
+	switch id {
+	case "mix.trim", "mix.polarity", "mix.stereo", "mix.pan_left", "mix.pan_right":
+		return true
+	}
+	return false
 }
 
 func writeRows(b *bytes.Buffer, from, to int) {
@@ -179,7 +191,7 @@ func GenerateKernelKeys() ([]byte, error) {
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "var Params = [...]ParamSpec{")
 	for i, d := range Registry {
-		if strings.HasPrefix(d.ID, "wavetable.") || strings.HasPrefix(d.ID, "granular.") {
+		if strings.HasPrefix(d.ID, "wavetable.") || strings.HasPrefix(d.ID, "granular.") || strings.HasPrefix(d.ID, "track.comp.") || IsInsertSlot(d) || isStripRow(d.ID) {
 			fmt.Fprintln(&b, "\t{},")
 			continue
 		}
@@ -200,7 +212,7 @@ func GenerateKernelTrackFX() ([]byte, error) {
 	fmt.Fprintln(&b, "type ParamSpec struct { ID ParamID; Scope, Curve string; Min, Max, Default, DisplayStep float32; SmoothingMS float32; Live, Automatable, Off bool }")
 	fmt.Fprintln(&b, "var Params = [...]ParamSpec{")
 	for i, d := range Registry {
-		if strings.HasPrefix(d.ID, "keys.") || strings.HasPrefix(d.ID, "wavetable.") || strings.HasPrefix(d.ID, "granular.") {
+		if strings.HasPrefix(d.ID, "keys.") || strings.HasPrefix(d.ID, "wavetable.") || strings.HasPrefix(d.ID, "granular.") || strings.HasPrefix(d.ID, "track.comp.") || IsInsertSlot(d) || isStripRow(d.ID) {
 			fmt.Fprintln(&b, "{},")
 			continue
 		}

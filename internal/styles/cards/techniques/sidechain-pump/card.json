@@ -1,0 +1,171 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "sidechain-pump",
+  "name": "Pump a track with the kick",
+  "aliases": [
+    "audible pump",
+    "pumping sidechain",
+    "sidechain pumping",
+    "kick pump",
+    "duck the chords"
+  ],
+  "summary": "A fast compressor keyed by the kick pumps a pad or chord track on every kick; the snippet writes the sourced -45dB threshold, the sourced 200 Hz key high-pass and makeup = 0dB, which only native builds take.",
+  "when": [
+    {
+      "text": "The audible-pump recipe is a compressor at ratio 12:1, threshold -45 dB, attack 3 ms and release 16 ms, keyed by the kick.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-sc"
+      ]
+    },
+    {
+      "text": "Cicada's compressor takes a threshold down to -60 dB in native builds, so the snippet writes the sourced -45dB. The browser profile refuses a threshold under -40 dB, a key filter and a track sidechain (cicada check --profile browser on the snippet reports all three), so the card is native only.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "With a compressor, high-pass the key signal at 200 Hz so that a long kick does not over-duck.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "Measured with this card's snippet, from the pad stem against the same score without the insert (power mean over kicks 2 to 7): the pad is 24.1 dB down 30 ms after a kick, 5.2 dB down at 200 ms and 1.1 dB down at 380 to 480 ms. With key_highpass left out and every other setting the same it is 28.3, 22.4 and 18.7 dB down: the kick's tail stays above -45 dB and holds the pad down until the next kick.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Cicada's compressor adds automatic make-up gain unless makeup is set. At threshold -45 dB and ratio 12 it added 20.63 dB: on the card's score with the kick pattern removed, the pad stem was 20.63 dB louder through the insert than without it (makeup left at auto). The snippet writes makeup = 0dB, which is Cicada's choice: the source gives no make-up.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The std/dynamics library has a pump preset with the same ratio, threshold, attack and release and makeup = 0dB, and no key filter; on the pad it measured 28.3, 22.4 and 18.7 dB down at the three points above. The second snippet writes it with key_highpass = 200Hz and measured the same as the first snippet: 24.1, 5.2 and 1.1 dB down. The browser profile refuses it for the same reasons as the first snippet.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "A silent ghost trigger keeps the pump going when the kick stops.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-sc"
+      ]
+    },
+    {
+      "text": "Do not duck 'just because': ducking everything pulls the mix apart.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-sc"
+      ]
+    },
+    {
+      "text": "A pump can also come from a drawn gain curve of one quarter note instead of a compressor: a compressor follows the shape of the kick and never reaches silence, and a curve repeats unchanged on each hit.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "Another ghost trigger is a short ghost snare with the ratio at infinity and a release of 0.01 s.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-fbass"
+      ]
+    },
+    {
+      "text": "A ghost kick can also be made by copying the kick, shortening it to a click and removing it from the master.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-melodic"
+      ]
+    },
+    {
+      "text": "Cicada's compressor ratio ends at 100, not at infinity, and its release at 10 ms (0.01 s): a ghost snare writes ratio = 100 and release = 10ms, and cicada check accepts both (it refuses ratio = 101).",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "ratio",
+      "value": "12",
+      "basis": "sourced",
+      "sources": [
+        "EDM-sc"
+      ]
+    },
+    {
+      "name": "threshold",
+      "value": "-45dB",
+      "basis": "sourced",
+      "sources": [
+        "EDM-sc"
+      ]
+    },
+    {
+      "name": "attack",
+      "value": "3ms",
+      "basis": "sourced",
+      "sources": [
+        "EDM-sc"
+      ]
+    },
+    {
+      "name": "release",
+      "value": "16ms",
+      "basis": "sourced",
+      "sources": [
+        "EDM-sc"
+      ]
+    },
+    {
+      "name": "makeup",
+      "value": "0dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "key_highpass",
+      "value": "200Hz",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    }
+  ],
+  "steps": [
+    "Give the kick its own track so it can be the key.",
+    "Declare fx pump comp with sidechain set to the kick track, ratio 12, threshold -45dB, attack 3ms and release 16ms.",
+    "Write makeup = 0dB: automatic make-up would add 20.63 dB to the pad. Write key_highpass = 200Hz so that the kick's tail does not hold the pad down.",
+    "Or import std/dynamics and write fx pump dynamics.pump { sidechain = kick key_highpass = 200Hz }: the preset carries the same numbers (the second snippet).",
+    "Insert the compressor on the track you want to pump, such as a pad.",
+    "Run cicada audition and compare that track's level in bars with and without the kick.",
+    "Native only: cicada check --profile browser refuses the threshold, the key filter and the track sidechain.",
+    "For a pump from a drawn curve instead of a compressor, see volume-shaper-pump."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    },
+    {
+      "file": "with-library.cicada",
+      "proves": "render",
+      "imports": [
+        "std/dynamics"
+      ],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "deep-house",
+    "tech-house",
+    "techno",
+    "pop",
+    "synthwave",
+    "uk-garage",
+    "drum-and-bass",
+    "dubstep",
+    "trap",
+    "hard-techno",
+    "melodic-house"
+  ],
+  "advice": []
+}

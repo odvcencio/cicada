@@ -1,0 +1,54 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "dubstep",
+  "name": "Dubstep",
+  "aliases": ["wobble bass", "bass music"],
+  "summary": "Half-time drums with the snare on beat 3, hats that pause there, a steady sub with an LFO wobble, and dub delay.",
+  "tempo": {"min_bpm": 132, "max_bpm": 142, "typical_bpm": 140, "basis": "sourced", "sources": ["W:Dubstep"], "typical_basis": "sourced", "typical_sources": ["W:Dubstep"]},
+  "feel": [
+    {"text": "The feel is half-time.", "basis": "sourced", "sources": ["A:dubstep"]},
+    {"text": "Swing is 50 %, which is none.", "basis": "sourced", "sources": ["A:dubstep"]},
+    {"text": "The starter leaves every pattern at Cicada's default swing of 50 %.", "value": "swing = 50%", "basis": "derived", "sources": ["A:dubstep"]}
+  ],
+  "harmony": [
+    {"text": "Minor or Phrygian, over a one-note bass.", "value": "key e phrygian", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "Kick on beat 1 and on the off-beat 8th of beat 4 (step 15 of 16).", "value": "bd: X... .... .... ..x.", "basis": "unsourced"},
+    {"text": "Snare on beat 3.", "value": "sd: .... .... X... ....", "basis": "sourced", "sources": ["A:dubstep"]},
+    {"text": "The hats pause on beat 3.", "basis": "sourced", "sources": ["A:dubstep"]},
+    {"text": "The starter plays the hats on 8ths with a gap on beat 3; the 8th-note rate is its choice, and the source gives only the pause.", "value": "ch: x.x. x.x. .... x.x.", "basis": "unsourced"},
+    {"text": "Rolls are sparse.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "A sub plus an LFO wobble on cutoff, volume or distortion.", "basis": "sourced", "sources": ["W:Dubstep"]},
+    {"text": "The starter keeps the sub steady on its own track and puts a tempo-synced LFO on the cutoff and level of a second bass track.", "value": "mod wob -> wobble.cutoff depth = 700Hz", "basis": "derived", "sources": ["W:Dubstep"]},
+    {"text": "The wobble rate is 1/8, a note length the starter chose; no source gives a rate.", "value": "lfo wob { wave = sine rate = 1/8 }", "basis": "unsourced"},
+    {"text": "A Reese bass is two sine oscillators detuned by plus and minus 27 cents.", "basis": "sourced", "sources": ["A:reese14"]},
+    {"text": "Another Reese recipe detunes the pair by plus and minus 30 cents, or plus and minus 15 for a slower beat. It is mono, low-passed near 650 Hz with 14 % resonance, overdriven, and then swept with a notch filter that follows the notes.", "basis": "sourced", "sources": ["NI-reese"]},
+    {"text": "A Reese gets filter movement, chorus or phaser, distortion, light multiband compression and a clean sine under it.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "The beat rate of a plus and minus 30-cent pair on F1 is about 1.5 per second, and it doubles each octave up. That is the card's own arithmetic.", "basis": "derived", "sources": ["NI-reese"]},
+    {"text": "A sub or 808 fundamental sits between D#1 and G#1, which is 38.89 to 51.91 Hz.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "Other sources give about 36 to 50 Hz and a bass fundamental of 40 to 80 Hz; see sub-in-range.", "basis": "sourced", "sources": ["CG-bass", "iZ-low"]}
+  ],
+  "palette": [
+    {"text": "A minimal palette.", "basis": "sourced", "sources": ["W:Dubstep"]},
+    {"text": "Dub delay.", "basis": "sourced", "sources": ["A:dubstep"]},
+    {"text": "The delay's time, feedback and mix are the starter's choice; no source gives settings. The return uses mix = 1 so that it is all wet.", "value": "fx dub delay { time = 1/8 feedback = 0.45 mix = 1 }", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "The drop comes after bar 16 or 32.", "basis": "sourced", "sources": ["W:Dubstep"]},
+    {"text": "The 16-bar starter drops at bar 9, so that the drop fits inside it.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "The sub dominates the mix.", "basis": "sourced", "sources": ["W:Dubstep"]},
+    {"text": "The trap audition target fits loosely: it is the nearest of the 10 targets.", "basis": "unsourced"}
+  ],
+  "mix_target": "trap",
+  "mix_target_fit": "loose",
+  "techniques": ["ott-multiband", "mono-low-end", "mastering-chain", "riser-and-impact", "sidechain-pump", "section-cue", "sub-in-range", "reese-bass"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "backbeat", "lane": "sd", "is": "pulse:16+8", "basis": "derived", "sources": ["A:dubstep"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 140, "key": "e phrygian", "swing_percent": 50, "bars": 16, "native_only": false}
+}

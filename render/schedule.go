@@ -150,7 +150,7 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 	var cache *MasterCache
 	replay := false
 	var inL, inR []float32
-	if opts.MasterCache != nil && stemsDir == "" && opts.NoteTap == nil {
+	if opts.MasterCache != nil && stemsDir == "" && opts.NoteTap == nil && !configMovesMasterLevel(&cfg, liveCmds) {
 		key := masterCacheKey{score: score, sampleRate: opts.SampleRate, block: opts.Block, from: opts.From, bars: opts.Bars, tailSec: opts.TailSec, assetRoot: opts.AssetRoot, assetDir: opts.AssetDir, baseline: opts.SamplerBaseline, macrosKey: canonicalMacrosKey(opts.Macros), state: opts.State}
 		use, replaying, err := opts.MasterCache.begin(key, totalFrames, cfg.MasterProcessor)
 		if err != nil {

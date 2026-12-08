@@ -1,0 +1,102 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "tresillo-and-dembow",
+  "name": "Tresillo and dembow",
+  "aliases": [
+    "3+3+2 rhythm",
+    "dembow rhythm",
+    "reggaeton drum pattern",
+    "tresillo cell"
+  ],
+  "summary": "The tresillo is a 3+3+2 cell over eight steps; the dembow adds a kick on every beat under snare hits on its 3+3+2 positions.",
+  "when": [
+    {
+      "text": "The tresillo (3+3+2) is the most fundamental duple-pulse rhythmic cell in Latin American music, and its three strokes are the first three of son clave.",
+      "basis": "sourced",
+      "sources": [
+        "W:Tresillo (rhythm)",
+        "W:Clave (rhythm)"
+      ]
+    },
+    {
+      "text": "Son clave has strokes on pulses 1, 4, 7, 11 and 13 of 16.",
+      "basis": "sourced",
+      "sources": [
+        "W:Clave (rhythm)"
+      ]
+    },
+    {
+      "text": "Written as 8 steps of 16th notes, the tresillo cell is rs: x..x ..x.",
+      "value": "rs: x..x ..x.",
+      "basis": "derived",
+      "sources": [
+        "W:Tresillo (rhythm)"
+      ]
+    },
+    {
+      "text": "Dembow is a 3+3+2 (tresillo) rhythm with a bass drum in 4/4.",
+      "basis": "sourced",
+      "sources": [
+        "W:Reggaeton"
+      ]
+    },
+    {
+      "text": "Written as a 16-step bar, the dembow kick is bd: X... X... X... X...",
+      "value": "bd: X... X... X... X...",
+      "basis": "derived",
+      "sources": [
+        "W:Reggaeton"
+      ]
+    },
+    {
+      "text": "Written as a 16-step bar, the dembow snare is sd: ...x ..x. ...x ..x.",
+      "value": "sd: ...x ..x. ...x ..x.",
+      "basis": "derived",
+      "sources": [
+        "W:Reggaeton"
+      ]
+    },
+    {
+      "text": "Drill hi-hats follow a steady 3+3+2.",
+      "basis": "sourced",
+      "sources": [
+        "W:UK drill"
+      ]
+    },
+    {
+      "text": "Dembow is named after Shabba Ranks' 'Dem Bow' (1990).",
+      "basis": "sourced",
+      "sources": [
+        "W:Dembow"
+      ]
+    }
+  ],
+  "settings": [],
+  "steps": [
+    "Write the tresillo as an 8-step pattern: pattern cell drums { rs: x..x ..x. }. A pattern repeats while its scene plays, so it fills the bar twice.",
+    "Put it on its own drum track beside a four-on-the-floor kick (the first snippet).",
+    "For the dembow, write the kick and snare rows in one 16-step drum pattern (the second snippet, dembow.cicada).",
+    "Use the same cell on a hat or other lane for the drill hi-hat feel."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": false
+    },
+    {
+      "file": "dembow.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": false
+    }
+  ],
+  "styles": [
+    "reggaeton",
+    "drill",
+    "pop",
+    "afrobeats"
+  ],
+  "advice": []
+}

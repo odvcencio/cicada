@@ -6,6 +6,7 @@ import (
 
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/seq"
+	"m31labs.dev/cicada/kernel/voice/drum"
 )
 
 // loggedNote is one note start the renderer played, with its release.
@@ -131,6 +132,9 @@ type barActivity struct {
 	active    []bool // a note starts in the bar or is still sounding in it
 	played    []bool // a note starts in the bar
 	pattern   []*seq.Pattern
+	// lanes holds the drum lane patterns of the same slot, which carry each
+	// lane's own nudge and swing; nil for a track with no drum lanes.
+	lanes []*[drum.LaneCount]seq.Pattern
 }
 
 // hasEvents reports which tracks logged any note.
@@ -157,7 +161,7 @@ func (l *noteLog) activity(cfg engine.Config, tracks int, fromTick int64, bars i
 	rangeEnd := fromTick + l.meterMap.BarsTicks(fromTick, int64(bars))
 	out := make([]barActivity, tracks)
 	for i := range out {
-		out[i] = barActivity{active: make([]bool, bars), played: make([]bool, bars), pattern: make([]*seq.Pattern, bars)}
+		out[i] = barActivity{active: make([]bool, bars), played: make([]bool, bars), pattern: make([]*seq.Pattern, bars), lanes: make([]*[drum.LaneCount]seq.Pattern, bars)}
 	}
 	for _, n := range l.notes {
 		if n.track >= tracks {
@@ -166,6 +170,7 @@ func (l *noteLog) activity(cfg engine.Config, tracks int, fromTick int64, bars i
 		a := &out[n.track]
 		a.hasEvents = true
 		pat := patternOf(cfg, n.track, int(n.slot))
+		lanes := lanesOf(cfg, n.track, int(n.slot))
 		first := l.barsFrom(fromTick, n.tick)
 		if n.tick < fromTick {
 			first = -1
@@ -185,11 +190,13 @@ func (l *noteLog) activity(cfg engine.Config, tracks int, fromTick int64, bars i
 		if first >= 0 && first < bars {
 			a.played[first] = true
 			a.pattern[first] = pat
+			a.lanes[first] = lanes
 		}
 		for b := max(first, 0); b <= lastBar && b < bars; b++ {
 			a.active[b] = true
 			if a.pattern[b] == nil {
 				a.pattern[b] = pat
+				a.lanes[b] = lanes
 			}
 		}
 	}
@@ -198,11 +205,12 @@ func (l *noteLog) activity(cfg engine.Config, tracks int, fromTick int64, bars i
 			out[ti].active[b] = out[ti].active[b] || sounding[ti][b]
 		}
 		var carry *seq.Pattern
+		var carryLanes *[drum.LaneCount]seq.Pattern
 		for b := 0; b < bars; b++ {
 			if out[ti].pattern[b] != nil {
-				carry = out[ti].pattern[b]
+				carry, carryLanes = out[ti].pattern[b], out[ti].lanes[b]
 			} else if out[ti].active[b] {
-				out[ti].pattern[b] = carry
+				out[ti].pattern[b], out[ti].lanes[b] = carry, carryLanes
 			}
 		}
 	}
@@ -246,6 +254,14 @@ func (n loggedNote) sounds(t0, t1 int64, sustain []bool, rangeEnd int64) bool {
 		return n.tick >= t0 && n.tick < t1
 	}
 	return n.tick < t1 && end > t0
+}
+
+// lanesOf returns the drum lane patterns of a slot, or nil.
+func lanesOf(cfg engine.Config, track, slot int) *[drum.LaneCount]seq.Pattern {
+	if track >= len(cfg.Patterns) || slot >= len(cfg.Patterns[track].Slots) || cfg.Patterns[track].Drums == nil {
+		return nil
+	}
+	return &cfg.Patterns[track].Drums[slot]
 }
 
 func patternOf(cfg engine.Config, track, slot int) *seq.Pattern {

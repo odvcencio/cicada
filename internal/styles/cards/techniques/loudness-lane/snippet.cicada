@@ -1,0 +1,21 @@
+cicada 2
+import "std/dynamics"
+tempo 124
+key a minor
+// dynamics.limiter sets ceiling = -1dBTP, lookahead = 4ms and release = 100ms.
+// The dynamic lane: about -10 LUFS short-term at the loudest section, which this mix reaches at about -10.3 LUFS integrated.
+track kit drums {}
+track bass acid {}
+track lead poly_keys { octave = 4 level = -6dB }
+pattern beat drums {
+  bd: X... X... X... X...
+  sd: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+}
+pattern line { 1 . 1 . 1 . 1 . 1 . 1 . 1 . 1 . }
+pattern hook { 5 - - - 3 - - - 5 - - - 3 - - - }
+scene verse { kit = beat bass = line }
+scene chorus { kit = beat bass = line lead = hook }
+song { verse*4 chorus*4 }
+master { insert = dynamics.bus-glue -> dynamics.soft-clip -> dynamics.limiter }
+export dynamic { loudness = -10.3LUFS true_peak = -1dBTP }

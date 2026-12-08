@@ -1,0 +1,12 @@
+cicada 2
+tempo 90
+key a minor
+fx crush bitcrush { bits = 12 rate = 26040Hz mix = 1 }
+track kit drums { insert = crush }
+pattern beat drums {
+  bd: X... .... X.x. ....
+  sd: .... X... .... X...
+  ch: xxxx xxxx xxxx xxxx
+}
+scene main { kit = beat }
+song { main*2 }

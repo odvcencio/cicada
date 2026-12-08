@@ -68,14 +68,30 @@ func GenerateRangesDoc() ([]byte, error) {
 			if !s.match(d) || strings.HasPrefix(d.ID, "mix.") {
 				continue
 			}
-			lines = append(lines, rangeDocRow(d))
+			lines = append(lines, rangeDocRow(AuthoredCompRange(d)))
 		}
 		if len(lines) == 0 {
 			continue
 		}
+		comp := strings.Contains(s.title, "(`fx name comp`)")
+		if comp {
+			for _, name := range []string{"key_highpass", "key_lowpass"} {
+				d, _ := CompKeyDescriptor(name)
+				lines = append(lines, rangeDocRow(d))
+			}
+		}
 		fmt.Fprintf(&b, "\n## %s\n\n| Setting | Unit | Minimum | Maximum | Also accepts |\n| --- | --- | --- | --- | --- |\n", s.title)
 		b.WriteString(strings.Join(lines, "\n"))
 		b.WriteString("\n")
+		if comp {
+			b.WriteString("\nThe table is the range on a track, a group bus and the master. The compressor on `bus music` takes\n")
+			b.WriteString("`threshold` -40dB to 0dB, `ratio` 1 to 20 and `attack` 0.1ms to 100ms: its live controls\n")
+			b.WriteString("(`comp.threshold` and the others, used by scene settings and `automate` lanes) stop there,\n")
+			b.WriteString("and a written value outside them is refused. Portable browser images take the same\n")
+			b.WriteString("limits (-40dB, 20, 0.1ms) on every compressor and have no key filter.\n")
+			b.WriteString("`key_highpass` and `key_lowpass` are written only on a compressor on a track or a group\n")
+			b.WriteString("bus that has a `sidechain`; they are not live. Automatic `makeup` is capped at 24dB.\n")
+		}
 	}
 	return []byte(b.String()), nil
 }

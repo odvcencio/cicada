@@ -515,7 +515,7 @@ func (s *Store) BeginTimeline(track, scene, expected string, rate, channels int,
 	if _, err := rand.Read(id[:]); err != nil {
 		return "", err
 	}
-	t := &Take{ID: "take-" + hex.EncodeToString(id[:]), Track: track, Scene: scene, Expected: expected, Rate: rate, Channels: channels, Created: time.Now().UTC()}
+	t := &Take{ID: "take-" + hex.EncodeToString(id[:]), Track: track, Scene: scene, Expected: expected, Rate: rate, Channels: channels, Created: s.nextCreatedLocked()}
 	if timeline != nil {
 		t.Timeline = timeline.clone()
 		if loop := t.Timeline.Loop; loop != nil && loop.Group == "" {
@@ -557,8 +557,31 @@ func (s *Store) Takes() []Take {
 	for _, t := range s.takes {
 		ts = append(ts, clone(t))
 	}
-	sort.Slice(ts, func(i, j int) bool { return ts[i].Created.Before(ts[j].Created) })
+	sort.Slice(ts, func(i, j int) bool {
+		if !ts[i].Created.Equal(ts[j].Created) {
+			return ts[i].Created.Before(ts[j].Created)
+		}
+		return ts[i].ID < ts[j].ID
+	})
 	return ts
+}
+
+// wallClock reads the time a take is stamped with. A test replaces it.
+var wallClock = time.Now
+
+// nextCreatedLocked returns a creation time later than every take the store
+// holds. Takes orders by creation time, and the wall clock is not monotonic:
+// it can repeat a value or step backwards between two takes (seen on a
+// virtual machine: 173 ms backwards between two passes of one loop), which
+// would return the passes of a loop out of order.
+func (s *Store) nextCreatedLocked() time.Time {
+	now := wallClock().UTC()
+	for _, t := range s.takes {
+		if !now.After(t.Created) {
+			now = t.Created.Add(time.Nanosecond)
+		}
+	}
+	return now
 }
 func (s *Store) Get(id string) (Take, error) {
 	s.mu.Lock()

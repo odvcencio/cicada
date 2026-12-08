@@ -11,7 +11,7 @@ import (
 )
 
 func TestGeneratedBaseBarParsesAndCompilesToSameSteps(t *testing.T) {
-	for scale := Minor; scale <= Blues; scale++ {
+	for scale := Minor; scale <= MajorPent; scale++ {
 		for seed := uint64(0); seed < 20; seed++ {
 			params := DefaultParams()
 			params.Seed, params.Key, params.Scale = seed, 9, scale
@@ -55,7 +55,7 @@ func TestGeneratedBaseBarParsesAndCompilesToSameSteps(t *testing.T) {
 }
 
 func TestBaseBarSeedPopulation(t *testing.T) {
-	for scale := Minor; scale <= Blues; scale++ {
+	for scale := Minor; scale <= MajorPent; scale++ {
 		roots, soundingOnsets := 0, 0
 		for seed := uint64(0); seed < 10_000; seed++ {
 			params := DefaultParams()
@@ -186,7 +186,7 @@ func TestRotatedBarsStayInTheKeyboardRange(t *testing.T) {
 			}
 		}
 	}
-	for scale := Minor; scale <= Blues; scale++ {
+	for scale := Minor; scale <= MajorPent; scale++ {
 		for seed := uint64(0); seed < 60; seed++ {
 			params := DefaultParams()
 			params.Seed, params.Key, params.Scale, params.Structure = seed, uint8(seed%12), scale, ABAC

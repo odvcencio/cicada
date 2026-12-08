@@ -30,7 +30,7 @@ func (SetProjectSettings) Kind() string { return "setprojectsettings" }
 // SetProjectSettings accepts.
 var (
 	projectRoots  = valueList("root", sourcePitchNames[:]...)
-	projectScales = valueList("scale", "minor", "major", "dorian", "phrygian", "harmonic", "mixo", "pent", "blues")
+	projectScales = valueList("scale", "minor", "major", "dorian", "phrygian", "harmonic", "mixo", "pent", "blues", "lydian", "locrian", "melodic", "majpent")
 )
 
 func init() {

@@ -1,0 +1,79 @@
+title "Mid/side EQ"
+
+tempo 100
+
+key a minor
+
+seed 4242
+
+// A wide low pad (the chord A1, E2, A2 and C3, then A1, E2, A2 and E3, each held
+// for a bar, panned 0.6) under a lead.
+// An eq with channel = side filters only the side of the mix, the difference
+// between the channels; channel = mid filters only the middle, their sum. The
+// other channel passes through unchanged.
+//
+// sides: a side high-pass at 150 Hz, 24 dB per octave. Two high-pass bands at
+// one corner, with q 0.5412 and 1.3066, make a fourth-order Butterworth. In
+// `cicada audition` this pad's stereo_mix reads low_side_vs_mid_db = -7.0 with
+// no effect, over the -20 dB at which low_end_not_mono warns. With the three
+// effects below it reads -25.8 and no advice fires. A corner of 100 Hz, the
+// usual advice, leaves -16.2 for this pad, and the advice still fires.
+fx sides eq {
+  channel = side
+  type = highpass
+  frequency = 150Hz
+  q = 0.5412
+  band2_type = highpass
+  band2_frequency = 150Hz
+  band2_q = 1.3066
+}
+
+// mud: a cut in the middle only. The sides keep their low mids.
+fx mud eq {
+  channel = mid
+  type = peak
+  frequency = 250Hz
+  q = 1
+  gain = -2dB
+}
+
+// air: a high shelf on the sides for width. A boost that lives only in the
+// side disappears when the mix is summed to mono.
+fx air eq {
+  channel = side
+  type = high_shelf
+  frequency = 8kHz
+  gain = 1.5dB
+}
+
+track pad poly_keys {
+  pan = 0.6
+  octave = 2
+}
+
+track lead acid {
+  level = -3dB
+  pan = 0.7
+  octave = 4
+}
+
+pattern low {
+  [a1 e2 a2 c3] - - - - - - - | [a1 e2 a2 e3] - - - - - - -
+}
+
+pattern top {
+  e5 . g5 . a5 . g5 .
+}
+
+scene main {
+  pad = low
+  lead = top
+}
+
+song {
+  main*4
+}
+
+master {
+  insert = sides -> mud -> air
+}

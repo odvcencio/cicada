@@ -1,0 +1,106 @@
+cicada 2
+
+title "Melodic house"
+
+tempo 124
+
+key a minor
+
+instrument subsine {
+  octave = 1
+  voice mono {
+    out = sine(pitch) * adsr(gate, 8ms, 400ms, 0.9, 200ms) * velocity
+  }
+}
+
+fx echo delay {
+  time = 3/16
+  feedback = 0.45
+  mix = 1
+}
+
+fx duck comp {
+  sidechain = kit
+  ratio = 5
+  attack = 4ms
+  release = 100ms
+  threshold = -28dB
+}
+
+track kit drums {
+  level = -10dB
+}
+
+track pad soft_pad {
+  level = -4dB
+  octave = 3
+}
+
+track sub subsine {
+  level = -16dB
+  insert = duck
+}
+
+track mid fm_bass {
+  level = -4dB
+  insert = duck
+  octave = 2
+}
+
+track arp bell_keys {
+  level = 0dB
+  send echo = -8dB
+  octave = 5
+}
+
+pattern four drums {
+  bd: X... X... X... X...
+  oh: ..x. ..x. ..x. ..x.
+}
+
+pattern am7 notes {
+  [1 3 5 7] - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+}
+
+pattern long-low {
+  1 - - - - - - - - - - - - - - - 6, - - - - - - - - - - - - - - - 7, - - - - - - - - - - - - - - - 5, - - - - - - - - - - - - - - -
+}
+
+pattern long-mid {
+  1 - - - - - - - - - - - - - - - 6, - - - - - - - - - - - - - - - 7, - - - - - - - - - - - - - - - 5, - - - - - - - - - - - - - - -
+}
+
+pattern arp-line {
+  step = 1/8
+  1 3 5 7 5 3 5 7 1' 7 5 3 5 7 5 3 6 1' 3' 1' 3 5 7 5 7 2' 5 7 5 2' 7 5
+}
+
+scene bed {
+  kit = four
+  pad = am7
+  sub = stop
+  mid = stop
+  arp = stop
+}
+
+scene low {
+  kit = four
+  pad = am7
+  sub = long-low
+  mid = long-mid
+  arp = stop
+}
+
+scene full {
+  kit = four
+  pad = am7
+  sub = long-low
+  mid = long-mid
+  arp = arp-line
+}
+
+song {
+  bed*4
+  low*4
+  full*8
+}

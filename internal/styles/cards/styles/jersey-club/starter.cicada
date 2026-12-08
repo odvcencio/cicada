@@ -1,0 +1,71 @@
+cicada 2
+
+title "Jersey club"
+
+tempo 142
+
+key f minor
+
+instrument chop {
+  octave = 3
+  voice mono {
+    let tone = square(pitch) * 0.5 + saw(pitch * 2) * 0.3
+    out = lowpass(tone, 2400Hz) * adsr(gate, 2ms, 90ms, 0, 40ms) * velocity
+  }
+}
+
+track kit drums {
+  level = -10dB
+}
+
+track bass fm_bass {
+  level = 4dB
+}
+
+track lead sync_lead {
+  level = 6dB
+  octave = 3
+}
+
+track chops chop {
+  level = 4dB
+}
+
+pattern club drums {
+  bd: X... X... X..x ..x. X... X... X..x ..x. X... X... X..x ..x. X... X... X..x ..x.
+  sd: .... .... x..x .... .... .... x.x6x .... .... .... x..x .... .... .... x.x6x ....
+  ch: .... x... .... x... .... x... .... x... .... x... .... x... .... x... .... x...
+  cy: x... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ....
+}
+
+pattern kick-bass {
+  1, . . . 1, . . . 1, . . 1, . . 1, . 1, . . . 1, . . . 1, . . 1, . . 1, . 4, . . . 4, . . . 4, . . 4, . . 4, . 5, . . . 5, . . . 5, . . 5, . . 5, .
+}
+
+pattern kick-lead {
+  1 . . . 3 . . . 5 . . 3 . . 1 . 1 . . . 3 . . . 5 . . 3 . . 1 . 4 . . . 6 . . . 1' . . 6 . . 4 . 5 . . . 7 . . . 2' . . 7 . . 5 .
+}
+
+pattern chop-line notes {
+  . . 5 . . . 5 . . . . . . . . . . . 5 5' . . 5 . . . . . . . . .
+  velocity: 100 . . . . . . . . . . . . . . . . . . 68 100 . . . . . . . . . . .
+}
+
+scene bed {
+  kit = club
+  bass = kick-bass
+  lead = stop
+  chops = stop
+}
+
+scene full {
+  kit = club
+  bass = kick-bass
+  lead = kick-lead
+  chops = chop-line
+}
+
+song {
+  bed*8
+  full*8
+}

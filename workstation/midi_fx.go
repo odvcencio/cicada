@@ -10,6 +10,9 @@ import (
 	"m31labs.dev/gosx/server"
 )
 
+// scaleLockChoices must equal the validator's scale_lock names; a test checks it.
+var scaleLockChoices = []string{"off", "on", "minor", "major", "dorian", "phrygian", "lydian", "locrian", "melodic", "mixolydian", "harmonic_minor", "pent", "majpent", "blues"}
+
 func workspacePatternMIDIFX(v workspace, patternID string) project.MIDIFXConfig {
 	cfg := project.DefaultMIDIFX()
 	hasMIDIFXKeyword := func(src string) bool {
@@ -68,7 +71,7 @@ func patternMIDIFXPanel(ctx *server.Context, v workspace, p project.Pattern, for
 		hidden("action", "midi-fx"),
 		hidden("pattern", p.ID),
 		field("Scale lock", selectInput("scale_lock", cfg.ScaleLock,
-			[]string{"off", "on", "minor", "major", "dorian", "phrygian", "lydian", "mixolydian", "harmonic_minor", "pent", "blues"})),
+			scaleLockChoices)),
 		field("Chord", selectInput("chord", cfg.Chord,
 			[]string{"off", "triad", "maj7", "min7", "dom7", "sus2", "sus4", "fifth", "octaves", "dim", "aug"})),
 		field("Arp", selectInput("arp", cfg.Arp,

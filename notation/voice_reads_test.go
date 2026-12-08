@@ -185,3 +185,55 @@ song { main }
 		}
 	}
 }
+
+// TestExpressionRowStatesFollowTheCheck keeps the catalog and check on one
+// rule: VoiceInputs says a row is refused exactly where
+// VoiceIgnoresExpressionRow does, and VoiceInputRefusal gives the reason. A
+// voice poly instrument is refused until a pattern on its track holds a chord.
+func TestExpressionRowStatesFollowTheCheck(t *testing.T) {
+	const head = "cicada 2\ntempo 120\ninstrument poly { voice poly { out = saw(pitch) * env(gate, 200ms) } }\ninstrument mono { voice mono { out = saw(pitch) * env(gate, 200ms) } }\ntrack a acid {}\ntrack g guitar { experimental = on }\ntrack m model_marimba {}\ntrack p poly {}\ntrack o mono {}\npattern single { a2 . }\n"
+	for _, chords := range []bool{false, true} {
+		source := head + "scene main { a = single g = single m = single o = single p = single }\nsong { main }\n"
+		if chords {
+			source = head + "pattern chord { [a2 c3] . }\nscene main { a = single g = single m = single o = single p = chord }\nsong { main }\n"
+		}
+		score, ds := Parse([]byte(source))
+		if hasErrors(ds) {
+			t.Fatal(ds)
+		}
+		for _, kind := range []string{"acid", "guitar", "model_marimba", "poly", "mono"} {
+			row := VoiceInputs(score, kind)
+			for input, name := range expressionRowNames {
+				_, refused := VoiceIgnoresExpressionRow(score, kind, name)
+				if got := row[input] == EffectRefuses; got != refused {
+					t.Errorf("chords=%v %s %s: catalog refuses=%v, check refuses=%v", chords, kind, input, got, refused)
+				}
+				if reason := VoiceInputRefusal(score, kind, input); (reason != "") != refused {
+					t.Errorf("chords=%v %s %s: reason %q, refused=%v", chords, kind, input, reason, refused)
+				}
+			}
+		}
+		want := EffectRefuses
+		if chords {
+			want = EffectPlays
+		}
+		if got := VoiceInputs(score, "poly")[InputBendRow]; got != want {
+			t.Errorf("chords=%v: poly bend row is %q, want %q", chords, got, want)
+		}
+		if reason := VoiceInputRefusal(score, "poly", InputBendRow); !chords && !strings.Contains(reason, "plays no chord in this score") {
+			t.Errorf("the poly reason must name the chord condition: %q", reason)
+		}
+	}
+	if VoiceInputs(mustParse(t, head+"scene main { a = single }\nsong { main }\n"), "acid")[InputPressureRow] != EffectRefuses {
+		t.Error("acid must refuse a pressure row")
+	}
+}
+
+func mustParse(t *testing.T, source string) *Score {
+	t.Helper()
+	score, ds := Parse([]byte(source))
+	if hasErrors(ds) {
+		t.Fatal(ds)
+	}
+	return score
+}

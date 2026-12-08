@@ -83,8 +83,8 @@ func TestParameterRangesMatchProjectValidatorsAndSchema(t *testing.T) {
 		if strings.HasPrefix(descriptor.ID, "global.") {
 			continue // top-level source settings have no v1 track/effect compiler
 		}
-		if paramdefs.IsInstrumentParamSlot(descriptor) {
-			continue // a slot takes the range of the authored parameter it carries
+		if paramdefs.IsInstrumentParamSlot(descriptor) || paramdefs.IsInsertSlot(descriptor) {
+			continue // a slot takes the range of the authored parameter or insert setting it carries
 		}
 		if descriptor.Schema != "" {
 			got, ok := schemaRanges[descriptor.Schema]
@@ -95,6 +95,11 @@ func TestParameterRangesMatchProjectValidatorsAndSchema(t *testing.T) {
 		}
 		if descriptor.Curve == "enum" || descriptor.Curve == "toggle" {
 			continue
+		}
+		if strings.HasPrefix(descriptor.ID, "fx.comp.") {
+			// A written compressor setting takes the native range, wider than
+			// the live row of bus music (paramdefs.authoredCompRange).
+			descriptor, _ = paramdefs.DeviceParam("comp", descriptor.Source, false)
 		}
 		if !projectValidatorAccepts(descriptor, descriptor.Min) || !projectValidatorAccepts(descriptor, descriptor.Max) {
 			t.Errorf("project validator rejects an endpoint for %s [%g,%g]", descriptor.ID, descriptor.Min, descriptor.Max)
@@ -115,7 +120,12 @@ func projectValidatorAccepts(descriptor paramdefs.Descriptor, number float64) bo
 			suffix = "db"
 		}
 		parameter := notation.Param{Name: name, Value: strconv.FormatFloat(number, 'f', -1, 64) + suffix}
-		_, err := CompileMixerParams(notation.Track{Params: []notation.Param{parameter}})
+		params := []notation.Param{parameter}
+		if name == "pan_left" || name == "pan_right" {
+			// The dual pans only exist with stereo = dual.
+			params = append(params, notation.Param{Name: "stereo", Value: "dual"})
+		}
+		_, err := CompileMixerParams(notation.Track{Params: params})
 		return err == nil
 	}
 	if strings.HasPrefix(descriptor.ID, "guitar.") {
@@ -185,6 +195,13 @@ func projectValidatorAccepts(descriptor paramdefs.Descriptor, number float64) bo
 		return err == nil
 	case strings.HasPrefix(descriptor.ID, "fx.deesser."):
 		_, err := DeesserParamsFromValues(values)
+		return err == nil
+	case strings.HasPrefix(descriptor.ID, "track.comp."):
+		name := strings.TrimPrefix(descriptor.Source, "comp_")
+		if name == "gain" {
+			name = "makeup" // the compressor effect calls its gain control makeup
+		}
+		_, _, err := CompSpecFromValues(map[string]Value{name: value})
 		return err == nil
 	case strings.HasPrefix(descriptor.ID, "fx.comp."):
 		_, _, err := CompSpecFromValues(values)

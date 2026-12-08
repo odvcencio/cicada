@@ -497,3 +497,70 @@ func TestStudioMixerAddAndRemoveBus(t *testing.T) {
 		t.Fatalf("edition-1 confirmed add-bus score:\n%s", upgradedBytes)
 	}
 }
+
+// The strip of a mid or side EQ lists its channel, so it does not look like a
+// stereo EQ: the setting comes from the host-only row fx.eq.channel, shows the
+// written word, offers the three words, and is not a live control. A stereo EQ
+// on a track that has live controls keeps its strip as it was (the live
+// settings of the track's own rows), the same rule that keeps the dynamic
+// settings off it.
+func TestStudioMixerShowsEQChannel(t *testing.T) {
+	source := `cicada 2
+tempo 120
+key a minor
+
+fx sides eq { channel = side type = highpass frequency = 150Hz q = 0.5412 }
+fx mud eq { channel = mid type = peak frequency = 250Hz gain = -2dB }
+
+bus music {}
+bus sfx {}
+bus drums {
+  out = master
+  insert = mud
+}
+
+track pad acid {
+  insert = sides
+  out = music
+}
+track kick acid {
+  out = drums
+}
+
+pattern p1 acid { 1 . 5 . }
+scene main { pad = p1 kick = p1 }
+song { main }
+`
+	handler, _ := studioMixerTestHandler(t, source)
+	response := studioCall(t, handler, "/api/mixer", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("mixer view: %d %s", response.Code, response.Body.String())
+	}
+	var view studioMixerView
+	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]mixerField{}
+	for _, fx := range view.Effects {
+		for _, field := range fx.Fields {
+			if field.Descriptor.ID == "fx.eq.channel" {
+				found[fx.Name] = field
+			}
+		}
+	}
+	for name, want := range map[string]string{"sides": "side", "mud": "mid"} {
+		field, ok := found[name]
+		if !ok {
+			t.Fatalf("the strip of %s lists no channel field (effects: %+v)", name, view.Effects)
+		}
+		if field.Value != want {
+			t.Errorf("%s channel value = %v, want %q", name, field.Value, want)
+		}
+		if strings.Join(field.Descriptor.Values, ",") != "stereo,mid,side" {
+			t.Errorf("%s channel values = %v", name, field.Descriptor.Values)
+		}
+		if field.Descriptor.Live || field.Address != "" {
+			t.Errorf("%s channel is live: %+v", name, field)
+		}
+	}
+}

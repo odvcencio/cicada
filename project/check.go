@@ -62,7 +62,7 @@ func Check(score *notation.Score) (map[string]*instrument.Program, []notation.Di
 	for _, authored := range score.Tracks {
 		track := withoutFlagged(authored, flagged)
 		tracks[authored.Name] = track // pattern compiles must not repeat a reported setting
-		if _, err := CompileMixerParams(track); err != nil {
+		if _, err := CompileMixerParams(TrackMixerSource(score, track)); err != nil {
 			position := parameterErrorPosition(track, func(single notation.Track) error {
 				_, err := CompileMixerParams(single)
 				return err
@@ -184,7 +184,7 @@ func Check(score *notation.Score) (map[string]*instrument.Program, []notation.Di
 			if param.Name == "octave" && !program.HasParameter("octave") {
 				continue
 			}
-			if isMixerSourceParam(param.Name) {
+			if isMixerSourceParam(param.Name) && !(IsStripSetting(param.Name) && program.HasParameter(param.Name)) {
 				continue
 			}
 			overrides[param.Name] = param.Value
@@ -206,7 +206,7 @@ func Check(score *notation.Score) (map[string]*instrument.Program, []notation.Di
 				if param.Name == "octave" && !program.HasParameter("octave") {
 					return nil
 				}
-				if isMixerSourceParam(param.Name) {
+				if isMixerSourceParam(param.Name) && !(IsStripSetting(param.Name) && program.HasParameter(param.Name)) {
 					return nil
 				}
 				_, err := instrument.LowerForValidation(program, map[string]string{param.Name: param.Value})
@@ -285,7 +285,7 @@ func checkDelayNotes(program *instrument.Program, track notation.Track, patterns
 	}
 	overrides := map[string]string{}
 	for _, param := range track.Params {
-		if isMixerSourceParam(param.Name) || (param.Name == "octave" || param.Name == "glide" || notation.IsVibratoSetting(param.Name)) && !program.HasParameter(param.Name) {
+		if isMixerSourceParam(param.Name) && !(IsStripSetting(param.Name) && program.HasParameter(param.Name)) || (param.Name == "octave" || param.Name == "glide" || notation.IsVibratoSetting(param.Name)) && !program.HasParameter(param.Name) {
 			continue
 		}
 		overrides[param.Name] = param.Value

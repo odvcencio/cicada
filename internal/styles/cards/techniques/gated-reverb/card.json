@@ -1,0 +1,126 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "gated-reverb",
+  "name": "Gated reverb on the snare",
+  "aliases": [
+    "80s gated snare",
+    "gated snare",
+    "cut the reverb tail",
+    "gate after reverb"
+  ],
+  "summary": "A reverb on an aux bus followed by a gate keyed by the snare track cuts the reverb tail soon after a hit; Cicada's reverb has no gated mode, so the card builds the effect from a plain reverb and a gate.",
+  "when": [
+    {
+      "text": "Gated reverb on the kick and clap gives a 1980s sound.",
+      "basis": "sourced",
+      "sources": [
+        "A:synthwave"
+      ]
+    },
+    {
+      "text": "The source names the kick and the clap; the snippet gates a snare's reverb, the card's choice, and the same bus works for a clap or a kick track.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "A send reverb's return is 100 % wet.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-verb9"
+      ]
+    },
+    {
+      "text": "No source gives gate or reverb settings for gated reverb, and it is marked as wrong outside the 1980s sound without a source.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Cicada's reverb has no gated or non-linear mode; the settings are size, decay, damp, highpass, predelay and mix. The card builds the sound from a plain reverb on an aux bus and a gate in the bus's insert chain whose sidechain names the snare track (the buses of examples/fx/aux-bus.cicada and the keyed gate of examples/fx/gate.cicada).",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Measured on the snippet, with the bus stem with and without the gate: the 2 stems match until 250 ms after the snare, and at 300 ms the gated tail is 27 dB down (-71.0 against -43.8 dBFS).",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The cut time follows the key's level, so it depends on the snare's decay and on threshold: on this snare, threshold = -30dB kept the gate open past 600 ms, -20dB closed it near 450 ms and -14dB near 280 ms. hold and release then add to it.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The gate reads the snare track before the fader, so the send level and the snare's level do not change when the gate closes.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The browser profile refuses a custom bus and a gate, so the card is native only.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "size",
+      "value": "1.2",
+      "basis": "unsourced"
+    },
+    {
+      "name": "decay",
+      "value": "2.5s",
+      "basis": "unsourced"
+    },
+    {
+      "name": "mix",
+      "value": "1",
+      "basis": "derived",
+      "sources": [
+        "iZ-verb9"
+      ]
+    },
+    {
+      "name": "threshold",
+      "value": "-14dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "range",
+      "value": "60dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "hold",
+      "value": "60ms",
+      "basis": "unsourced"
+    },
+    {
+      "name": "release",
+      "value": "40ms",
+      "basis": "unsourced"
+    },
+    {
+      "name": "sidechain",
+      "value": "snare",
+      "basis": "unsourced"
+    },
+    {
+      "name": "level",
+      "value": "6dB",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Give the snare a drums track; it is the key and the source.",
+    "Declare fx room reverb { mix = 1 } and fx chop gate { sidechain = snare }, then bus gated { insert = room -> chop }.",
+    "Send the snare to the bus: track snare drums { send gated = 0dB }.",
+    "Set the gate's threshold so that it closes about 300 ms after the hit; increase it to close sooner. hold and release shape the cut.",
+    "Run cicada stems with and without the gate in the bus and compare bus-gated.wav after a snare hit.",
+    "Native only: cicada check --profile browser refuses the bus and the gate."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "synthwave"
+  ],
+  "advice": []
+}

@@ -1,0 +1,7 @@
+cicada 2
+tempo 100
+key a minor
+track clave drums {}
+pattern son drums { rs: x..x..x..x..x... }
+scene a { clave = son }
+song { a*2 }

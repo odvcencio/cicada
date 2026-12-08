@@ -1,0 +1,26 @@
+cicada 2
+import "std/transitions"
+tempo 124
+key a minor
+track kit drums {}
+track bass acid {}
+track lead poly_keys { octave = 4 }
+track up transitions.riser { length = 1.9s level = -12dB }
+pattern beat drums {
+  bd: X... X... X... X...
+  sd: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+}
+pattern fill drums {
+  bd: X... X... X... X...
+  sd: x... x... x.x. xxxx
+}
+pattern line { 1 . 1 . 1 . 1 . 1 . 1 . 1 . 1 . }
+pattern gap { 1 . 1 . 1 . 1 . . . . . . . . . }
+pattern hook { 5 - - - 3 - - - 5 - - - 3 - - - }
+pattern pickup { . . . . . . . . . . . . . . . 5 }
+pattern swoop { step = 1/4 gate = 100% 1 - - - }
+scene verse { kit = beat bass = line }
+scene cue { kit = fill bass = gap lead = pickup up = swoop }
+scene chorus { kit = beat bass = line lead = hook }
+song { verse*4 cue chorus*4 }

@@ -54,6 +54,10 @@ type TrackView struct {
 type Insert struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
+	// Live lists the settings an automate lane, a scene setting or a macro
+	// moves by the effect's name (sweep.frequency), when the kind has any. The
+	// effect must sit on one track; a refusal says what failed otherwise.
+	Live []string `json:"live,omitempty"`
 }
 
 // ErrUnknownTrack is returned when the score has no such track.
@@ -128,7 +132,7 @@ func ForTrack(score *notation.Score, name string) (TrackView, error) {
 			if p.Name == "insert" {
 				for _, n := range strings.Fields(p.Value) {
 					if n != "->" && n != "none" && c.Name == "insert" {
-						view.Inserts = appendInsert(view.Inserts, Insert{Name: n, Kind: effects[n]})
+						view.Inserts = appendInsert(view.Inserts, Insert{Name: n, Kind: effects[n], Live: insertLiveNames(n, effects[n])})
 					}
 				}
 			}
@@ -136,6 +140,16 @@ func ForTrack(score *notation.Score, name string) (TrackView, error) {
 		view.Controls = append(view.Controls, tc)
 	}
 	return view, nil
+}
+
+// insertLiveNames spells the live settings of an effect of a kind by the
+// effect's name, in the order the kind's table lists them.
+func insertLiveNames(effect, kind string) []string {
+	var names []string
+	for _, c := range paramdefs.InsertKindControls(kind) {
+		names = append(names, effect+"."+c.Name)
+	}
+	return names
 }
 
 func appendInsert(list []Insert, insert Insert) []Insert {

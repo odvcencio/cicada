@@ -50,9 +50,9 @@
 ; so it reads as the type of every degree in the score.
 (key_decl root: (key_root) @constant.pitch.root)
 ((key_decl scale: (identifier) @type.builtin)
-  (#any-of? @type.builtin "minor" "major" "dorian" "phrygian" "harmonic" "pent" "mixo" "blues"))
+  (#any-of? @type.builtin "minor" "major" "dorian" "phrygian" "harmonic" "pent" "mixo" "blues" "lydian" "locrian" "melodic" "majpent"))
 ((key_decl scale: (identifier) @type)
-  (#not-any-of? @type "minor" "major" "dorian" "phrygian" "harmonic" "pent" "mixo" "blues"))
+  (#not-any-of? @type "minor" "major" "dorian" "phrygian" "harmonic" "pent" "mixo" "blues" "lydian" "locrian" "melodic" "majpent"))
 
 (seed_decl (integer) @number.seed)
 
@@ -188,6 +188,7 @@
 (drum_pattern name: (identifier) @function)
 (pattern_attr name: (identifier) @attribute)
 (pattern_attr value: (fraction) @number.fraction)
+(pattern_attr value: (identifier) @constant)
 (live_record value: (fraction) @number.fraction)
 
 (expression_row_label) @attribute.builtin

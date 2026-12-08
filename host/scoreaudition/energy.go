@@ -40,6 +40,11 @@ type LoudnessReport struct {
 	// (a quarter note in 4/4), the 3 s window that ends where the beat ends.
 	// Null while under 3 s of the range precede it.
 	ShortTermPerBeatLUFS []*float64 `json:"short_term_per_beat_lufs,omitempty"`
+	// PLRDB is the true peak minus the integrated loudness; CrestFactorDB is
+	// the sample peak minus the RMS over both channels, both in dB. Null when
+	// a part is missing. Same definitions as internal/wavmeter.
+	PLRDB         *float64 `json:"plr_db"`
+	CrestFactorDB *float64 `json:"crest_factor_db"`
 }
 
 // Position is a moment in the analyzed range. Bar, Beat and Sixteenth are
@@ -190,6 +195,12 @@ func measureMixLoudness(mix stereo, rate int, barEnds, beatEnds []int) (mixLoudn
 		TruePeakDBTP: dbFloor(res.TruePeakDBTP), SamplePeakDBFS: dbFloor(res.SamplePeakDBFS), ShortTermPerBeatLUFS: perBeat}
 	if res.IntegratedLUFS == math.Inf(-1) {
 		r.IntegratedLUFS = nil
+	}
+	if finiteNum(res.TruePeakDBTP) && finiteNum(res.IntegratedLUFS) {
+		r.PLRDB = loudnessValue(res.TruePeakDBTP - res.IntegratedLUFS)
+	}
+	if rms := rmsDB(mix); finiteNum(res.SamplePeakDBFS) && res.SamplePeakDBFS > -120 && rms > -120 {
+		r.CrestFactorDB = loudnessValue(res.SamplePeakDBFS - rms)
 	}
 	if n >= shortTermS*rate {
 		r.MaxShortTermLUFS = loudnessValue(res.MaxShortTermLUFS)

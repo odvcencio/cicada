@@ -222,7 +222,11 @@
             "harmonic",
             "pent",
             "mixo",
-            "blues"
+            "blues",
+            "lydian",
+            "locrian",
+            "melodic",
+            "majpent"
           ]
         }
       }
@@ -479,6 +483,32 @@
             "music",
             "sfx"
           ]
+        },
+        "trim": {
+          "$ref": "#/$defs/value"
+        },
+        "polarity": {
+          "enum": [
+            "normal",
+            "invert"
+          ]
+        },
+        "stereo": {
+          "enum": [
+            "balance",
+            "mono",
+            "dual"
+          ]
+        },
+        "pan_left": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "pan_right": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
         }
       }
     },
@@ -669,6 +699,87 @@
         }
       }
     },
+    "lane_feel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "swing_percent100": {
+          "type": "integer",
+          "minimum": 5000,
+          "maximum": 7500
+        },
+        "nudge_ticks": {
+          "type": "integer",
+          "minimum": -240,
+          "maximum": 240
+        }
+      }
+    },
+    "pattern_effects": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scale_lock": {
+          "enum": [
+            "off",
+            "on",
+            "minor",
+            "major",
+            "dorian",
+            "phrygian",
+            "lydian",
+            "mixolydian",
+            "locrian",
+            "melodic",
+            "pent",
+            "majpent",
+            "blues",
+            "harmonic_minor"
+          ]
+        },
+        "chord": {
+          "enum": [
+            "off",
+            "triad",
+            "maj7",
+            "min7",
+            "dom7",
+            "sus2",
+            "sus4",
+            "fifth",
+            "octaves",
+            "dim",
+            "aug"
+          ]
+        },
+        "arp": {
+          "enum": [
+            "off",
+            "up",
+            "down",
+            "updown",
+            "random",
+            "chord"
+          ]
+        },
+        "arp_rate": {
+          "type": "string"
+        },
+        "arp_octaves": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "arp_gate": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 100
+        },
+        "strum": {
+          "type": "string"
+        }
+      }
+    },
     "pattern": {
       "type": "object",
       "additionalProperties": false,
@@ -723,6 +834,20 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 32
+        },
+        "nudge_ticks": {
+          "type": "integer",
+          "minimum": -240,
+          "maximum": 240
+        },
+        "lane_feel": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/lane_feel"
+          }
+        },
+        "midi_fx": {
+          "$ref": "#/$defs/pattern_effects"
         },
         "data": {
           "type": "array",

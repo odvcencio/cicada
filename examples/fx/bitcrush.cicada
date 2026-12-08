@@ -1,0 +1,34 @@
+title "Bitcrush insert"
+
+tempo 96
+
+key a minor
+
+seed 4242
+
+// A 12-bit sampler sound on the drums: 12 bits held at 26.04 kHz. Nothing
+// filters the signal before it is held, so the highs fold back as aliasing;
+// that is the sound. Native only: the browser profile refuses a bitcrush.
+fx crush bitcrush {
+  bits = 12
+  rate = 26040Hz
+  mix = 1
+}
+
+track beat drums {
+  insert = crush
+}
+
+pattern beat-a drums {
+  bd: X...x...X...x...
+  sd: ....X.......X...
+  ch: x.x.x.x.x.x.x.x.
+}
+
+scene main {
+  beat = beat-a
+}
+
+song {
+  main*4
+}

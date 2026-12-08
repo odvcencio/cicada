@@ -3,6 +3,8 @@ package patternmachine
 import (
 	"reflect"
 	"testing"
+
+	"m31labs.dev/cicada/notation"
 )
 
 func TestGenerateRepeatableAndScoped(t *testing.T) {
@@ -42,7 +44,7 @@ func TestGenerateRepeatableAndScoped(t *testing.T) {
 			t.Fatal("lost the backbeat", bar)
 		}
 	}
-	for _, scale := range []string{"major", "minor", "dorian", "phrygian", "harmonic", "mixo", "pent", "blues"} {
+	for _, scale := range notation.ScaleNames() {
 		r.Scale = scale
 		if _, err := Generate(r, "notes", nil); err != nil {
 			t.Fatal(scale, err)
@@ -61,6 +63,24 @@ func TestGenerateRejectsInvalidRecipe(t *testing.T) {
 	for _, r := range cases {
 		if _, err := Generate(r, "notes", nil); err == nil {
 			t.Fatalf("accepted %+v", r)
+		}
+	}
+}
+
+func TestScalesMatchNotation(t *testing.T) {
+	want := map[string][]int{
+		"major": {0, 2, 4, 5, 7, 9, 11}, "minor": {0, 2, 3, 5, 7, 8, 10}, "dorian": {0, 2, 3, 5, 7, 9, 10},
+		"phrygian": {0, 1, 3, 5, 7, 8, 10}, "harmonic": {0, 2, 3, 5, 7, 8, 11}, "mixo": {0, 2, 4, 5, 7, 9, 10},
+		"pent": {0, 3, 5, 7, 10}, "blues": {0, 3, 5, 6, 7, 10}, "lydian": {0, 2, 4, 6, 7, 9, 11},
+		"locrian": {0, 1, 3, 5, 6, 8, 10}, "melodic": {0, 2, 3, 5, 7, 9, 11}, "majpent": {0, 2, 4, 7, 9},
+	}
+	names := notation.ScaleNames()
+	if len(scales) != len(names) || len(want) != len(names) {
+		t.Fatalf("scales has %d entries, expected table %d, notation %d", len(scales), len(want), len(names))
+	}
+	for _, name := range names {
+		if !reflect.DeepEqual(scales[name], want[name]) {
+			t.Errorf("scales[%s] = %v, want %v", name, scales[name], want[name])
 		}
 	}
 }

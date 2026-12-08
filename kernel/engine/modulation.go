@@ -135,6 +135,11 @@ func (e *Engine) loadModulation(cfg *Config) error {
 		if serialChainLiveEnabled && spec.ID >= kernel.ParamTrackDriveGain && spec.ID <= kernel.ParamTrackDriveMix && (int(mapping.Track) >= cfg.Tracks || !DriveControlFits(&cfg.Track[mapping.Track])) {
 			return engineError("drive macro mapping requires exactly one drive insert")
 		}
+		if insertParamsEnabled {
+			if err := insertControlError(cfg, mapping.Track, spec.ID, mapping.Min, mapping.Max, "macro mapping"); err != nil {
+				return err
+			}
+		}
 		if keysEnabled && isKeysControl(spec.ID) && (int(mapping.Track) >= cfg.Tracks || !KeysControlFits(&cfg.Track[mapping.Track], spec.ID)) {
 			return engineError("keyboard macro mapping needs a keyboard track of its family")
 		}

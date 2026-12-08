@@ -26,6 +26,7 @@ const MaxRenderTailSeconds = 60
 var acceptedScales = map[string]bool{
 	"minor": true, "major": true, "dorian": true, "phrygian": true,
 	"harmonic": true, "pent": true, "mixo": true, "blues": true,
+	"lydian": true, "locrian": true, "melodic": true, "majpent": true,
 }
 
 func validateOctaveValue(value Value) error {
@@ -127,7 +128,7 @@ func ValidateProject(p *Project) error {
 	kindCounts := map[string]int{}
 	for _, effect := range p.Effects {
 		kind := semanticEffectKind(effect)
-		if kind != "drive" && kind != "delay" && kind != "reverb" && kind != "comp" && kind != "eq" && kind != "transient" && kind != "width" && kind != "limiter" && kind != "convolution" && kind != "deesser" && kind != "ampcab" && kind != "chorus" && kind != "tape" && kind != "multiband" && kind != "phaser" && kind != "gate" {
+		if kind != "drive" && kind != "delay" && kind != "reverb" && kind != "comp" && kind != "eq" && kind != "transient" && kind != "width" && kind != "limiter" && kind != "convolution" && kind != "deesser" && kind != "ampcab" && kind != "chorus" && kind != "tape" && kind != "multiband" && kind != "phaser" && kind != "gate" && kind != "bitcrush" && kind != "clipper" {
 			return fmt.Errorf("CICADA-UNSUPPORTED: effect kind %s is not implemented", kind)
 		}
 		if effect.ID == "music" || effect.ID == "sfx" || !validID(effect.ID) {
@@ -183,6 +184,28 @@ func ValidateProject(p *Project) error {
 				return fmt.Errorf("effect %s: %w", effect.ID, err)
 			}
 		}
+		if kind == "bitcrush" {
+			if MasterHasInsert(p, effect.ID) || musicHasInsert(p, effect.ID) {
+				return fmt.Errorf("CICADA-UNSUPPORTED: a bitcrush is supported only as a track or group bus insert")
+			}
+			if !trackHasInsert(p, effect.ID) && !groupBusHasInsert(p, effect.ID) {
+				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on a track or bus", effect.ID)
+			}
+			if _, err := BitcrushParamsFromValues(effect.Params); err != nil {
+				return fmt.Errorf("effect %s: %w", effect.ID, err)
+			}
+		}
+		if kind == "clipper" {
+			if musicHasInsert(p, effect.ID) {
+				return fmt.Errorf("CICADA-UNSUPPORTED: bus music insert must be a compressor")
+			}
+			if !MasterHasInsert(p, effect.ID) && !trackHasInsert(p, effect.ID) && !groupBusHasInsert(p, effect.ID) {
+				return fmt.Errorf("CICADA-UNSUPPORTED: effect %s must be inserted on a track, bus, or master", effect.ID)
+			}
+			if _, err := ClipperParamsFromValues(effect.Params); err != nil {
+				return fmt.Errorf("effect %s: %w", effect.ID, err)
+			}
+		}
 		if kind == "drive" {
 			if _, err := DriveParamsFromValues(effect.Params); err != nil {
 				return fmt.Errorf("effect %s: %w", effect.ID, err)
@@ -234,6 +257,12 @@ func ValidateProject(p *Project) error {
 		} else if kind == "comp" {
 			if _, _, err := CompSpecFromValues(effect.Params); err != nil {
 				return fmt.Errorf("effect %s: %w", effect.ID, err)
+			}
+			if err := CompMusicLimitError(p, effect); err != nil {
+				return err
+			}
+			if err := CompKeyPlacementError(p, effect); err != nil {
+				return err
 			}
 		} else if kind == "multiband" {
 			if _, err := MultibandParamsFromValues(effect.Params); err != nil {
@@ -483,6 +512,21 @@ func ValidateProject(p *Project) error {
 		if err := validateMixer(track.Mixer); err != nil {
 			return fmt.Errorf("track %s: %w", track.ID, err)
 		}
+		if track.Mixer.Stereo == "dual" {
+			path := track.ID + ".pan"
+			for _, scene := range p.Scenes {
+				for _, setting := range scene.Settings {
+					if setting.Path == path {
+						return fmt.Errorf("track %s: scene %s moves pan, and the track is in stereo = dual; place the channels with pan_left and pan_right", track.ID, scene.ID)
+					}
+				}
+			}
+			for _, lane := range p.Automation {
+				if lane.Path == path {
+					return fmt.Errorf("track %s: an automate lane moves pan, and the track is in stereo = dual; place the channels with pan_left and pan_right", track.ID)
+				}
+			}
+		}
 		if track.Mixer.Bus != "music" && track.Mixer.Bus != "sfx" {
 			foundBus := false
 			for _, bus := range p.Buses {
@@ -598,6 +642,9 @@ func ValidateProject(p *Project) error {
 			if err := validateMixer(bus.Mixer); err != nil {
 				return fmt.Errorf("bus %s: %w", bus.ID, err)
 			}
+			if name := bus.Mixer.firstStripSetting(); name != "" {
+				return fmt.Errorf("bus %s: %s is a track setting", bus.ID, name)
+			}
 			if err := validateMixerLevel(bus.Mixer); err != nil {
 				return fmt.Errorf("bus %s: %w", bus.ID, err)
 			}
@@ -677,6 +724,9 @@ func ValidateProject(p *Project) error {
 		if p.Master != nil {
 			if err := validateMixer(p.Master.Mixer); err != nil {
 				return fmt.Errorf("master: %w", err)
+			}
+			if name := p.Master.Mixer.firstStripSetting(); name != "" {
+				return fmt.Errorf("master: %s is a track setting", name)
 			}
 			if err := validateMixerLevel(p.Master.Mixer); err != nil {
 				return fmt.Errorf("master: %w", err)
@@ -782,6 +832,12 @@ func ValidateProject(p *Project) error {
 		if pattern.Steps < 1 || pattern.Steps > 64 || pattern.SwingPercent100 < 5000 || pattern.SwingPercent100 > 7500 || pattern.GatePercent < 10 || pattern.GatePercent > 100 || pattern.Transpose < -24 || pattern.Transpose > 24 || pattern.Humanize > notation.MaxHumanize {
 			return fmt.Errorf("pattern %s has invalid timing or length", pattern.ID)
 		}
+		if err := validatePatternFeelFields(pattern); err != nil {
+			return err
+		}
+		if err := validatePatternEffects(pattern, int64(p.TempoMilli)); err != nil {
+			return err
+		}
 		if pattern.Data == nil || pattern.Lanes == nil {
 			return fmt.Errorf("pattern %s needs explicit data and lanes", pattern.ID)
 		}
@@ -830,6 +886,9 @@ func ValidateProject(p *Project) error {
 		} else {
 			return fmt.Errorf("pattern %s has unknown kind", pattern.ID)
 		}
+	}
+	if err := validatePatternFeel(p); err != nil {
+		return err
 	}
 	for _, track := range p.Tracks {
 		if len(track.Chain) > 32 {

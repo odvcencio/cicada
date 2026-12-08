@@ -12,6 +12,9 @@ import (
 )
 
 func generatorCommand(args []string) error {
+	if len(args) > 0 && args[0] == "rhythm" {
+		return genRhythmCommand(args[1:], os.Stdout)
+	}
 	flags := flag.NewFlagSet("gen", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	seed := flags.Uint64("seed", 0, "64-bit generator seed")
@@ -47,7 +50,7 @@ func generatorCommand(args []string) error {
 	if !ok {
 		return fmt.Errorf("unknown key %q", *key)
 	}
-	scales := map[string]phrase.Scale{"minor": phrase.Minor, "phrygian": phrase.Phrygian, "dorian": phrase.Dorian, "harmonic": phrase.HarmonicMinor, "pent": phrase.MinorPent, "major": phrase.Major, "mixo": phrase.Mixolydian, "blues": phrase.Blues}
+	scales := map[string]phrase.Scale{"minor": phrase.Minor, "phrygian": phrase.Phrygian, "dorian": phrase.Dorian, "harmonic": phrase.HarmonicMinor, "pent": phrase.MinorPent, "major": phrase.Major, "mixo": phrase.Mixolydian, "blues": phrase.Blues, "lydian": phrase.Lydian, "locrian": phrase.Locrian, "melodic": phrase.MelodicMinor, "majpent": phrase.MajorPent}
 	scaleValue, ok := scales[strings.ToLower(*scale)]
 	if !ok {
 		return fmt.Errorf("unknown scale %q", *scale)

@@ -1,0 +1,49 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "melodic-house",
+  "name": "Melodic house",
+  "aliases": ["melodic house music"],
+  "summary": "An Am7 pad that holds for 16 bars, an arp with a 3/16 delay and a two-layer bass of long notes at 124 BPM.",
+  "tempo": {"min_bpm": 124, "max_bpm": 124, "typical_bpm": 124, "basis": "derived", "sources": ["EDM-melodic"], "typical_basis": "sourced", "typical_sources": ["EDM-melodic"]},
+  "feel": [
+    {"text": "A tutorial runs at 124 BPM.", "basis": "sourced", "sources": ["EDM-melodic"]},
+    {"text": "The source gives that one tempo and no range, so the card's range is the single value.", "basis": "derived", "sources": ["EDM-melodic"]},
+    {"text": "The starter uses no swing; no source gives a swing percentage for this style.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "An Am7 pad plays for 16 bars.", "basis": "sourced", "sources": ["EDM-melodic"]},
+    {"text": "The starter plays the Am7 pad as A, C, E and G in the key of A minor.", "value": "key a minor   [1 3 5 7]", "basis": "derived", "sources": ["EDM-melodic"]}
+  ],
+  "drums": [
+    {"text": "No source gives a drum grid for melodic house. The starter's kick is on every beat, with an open hat on each off-beat 8th.", "value": "bd: X... X... X... X...   oh: ..x. ..x. ..x. ..x.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "Two bass layers play long notes that change on a kick.", "basis": "sourced", "sources": ["EDM-melodic"]},
+    {"text": "The starter plays a sine sub and an fm_bass layer from one note pattern. Each note lasts one bar and changes on beat 1, where the kick falls.", "basis": "derived", "sources": ["EDM-melodic"]},
+    {"text": "The bass notes (degrees 1, 6, 7 and 5, an octave down) are the starter's choice.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "An arp plays with a 3/16 delay.", "basis": "sourced", "sources": ["EDM-melodic"]},
+    {"text": "Cicada writes the 3/16 delay as a delay return with mix = 1, and the arp sends to it.", "value": "fx echo delay { time = 3/16 mix = 1 }", "basis": "derived", "sources": ["EDM-melodic"]},
+    {"text": "The feedback of 0.45 and the send of -8 dB are the starter's choice.", "basis": "unsourced"},
+    {"text": "A reversed vocal sits in a shimmer reverb.", "basis": "sourced", "sources": ["EDM-melodic"]},
+    {"text": "Cicada has no reverse and no shimmer reverb, and the starter has no vocal.", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "The form is six 16-bar blocks, then a 32-bar breakdown.", "basis": "sourced", "sources": ["EDM-melodic"]},
+    {"text": "The 16-bar starter is one block. The bass comes in at bar 5 and the arp at bar 9.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "A ghost trigger drives the duck: copy the kick, shorten it to a click, remove it from the master, and key the compressor from it.", "basis": "sourced", "sources": ["EDM-melodic"]},
+    {"text": "The starter keys its compressors from the kit track and has no ghost-trigger track.", "basis": "unsourced"},
+    {"text": "The house audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "house",
+  "mix_target_fit": "loose",
+  "techniques": ["kick-bass-duck", "sidechain-pump", "mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "four", "lane": "bd", "is": "E(4,16)", "basis": "unsourced"},
+    {"pattern": "four", "lane": "oh", "is": "pulse:4+2", "basis": "unsourced"}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 124, "key": "a minor", "swing_percent": 50, "bars": 16, "native_only": true}
+}

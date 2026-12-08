@@ -1,0 +1,14 @@
+cicada 2
+tempo 120
+key a minor
+seed 5
+fx tone eq { type = high_shelf frequency = 6kHz gain = 2dB }
+fx sweep eq { type = lowpass frequency = 400Hz q = 0.7 }
+track pad poly_keys { octave = 3 insert = tone -> sweep }
+pattern held { [1 3 5] - - - - - - - [6, 1 3] - - - - - - - }
+scene main { pad = held }
+automate sweep.frequency {
+  @1.1.1 400Hz
+  @9.1.1 8kHz smooth
+}
+song { main*8 }

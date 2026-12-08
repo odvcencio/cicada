@@ -1,0 +1,48 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "hard-techno",
+  "name": "Hard techno",
+  "aliases": ["hardtechno", "rave techno"],
+  "summary": "A heavy distorted kick, sharp off-beat hats, acid lines and a pumping sidechained bass at 140 to 160 BPM.",
+  "tempo": {"min_bpm": 140, "max_bpm": 160, "typical_bpm": 150, "basis": "sourced", "sources": ["EDM-hard"], "typical_basis": "unsourced"},
+  "feel": [
+    {"text": "Tempo is 140 to 160 BPM.", "basis": "sourced", "sources": ["EDM-hard"]},
+    {"text": "The starter uses 150 BPM. The source gives a range and no typical tempo.", "basis": "unsourced"},
+    {"text": "The starter uses no swing; no source gives a swing percentage for this style.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "No source gives a harmony for hard techno. The key of E Phrygian is the starter's choice.", "value": "key e phrygian", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "The kick is heavy and distorted.", "basis": "sourced", "sources": ["EDM-hard"]},
+    {"text": "The starter runs the kick track through a hard drive.", "value": "fx crunch drive { shape = hard gain = 14dB mix = 1 }", "basis": "derived", "sources": ["EDM-hard"]},
+    {"text": "The drive gain of 14 dB is the starter's choice. The kick is on every beat, tuned to 52 Hz with a 240 ms decay; no source gives a kick grid, tuning or decay.", "value": "bd: X... X... X... X...", "basis": "unsourced"},
+    {"text": "The hats are sharp and fall off the beat.", "basis": "sourced", "sources": ["EDM-hard"]},
+    {"text": "The starter writes off-beat hats on step 3 of each beat, as open hats, and adds closed 8ths in its drop scene.", "value": "oh: ..x. ..x. ..x. ..x.", "basis": "derived", "sources": ["EDM-hard"]}
+  ],
+  "bass": [
+    {"text": "The bass pumps and is sidechained.", "basis": "sourced", "sources": ["EDM-hard"]},
+    {"text": "The starter keys a compressor on the bass from the drum track.", "value": "fx pump comp { sidechain = kit }", "basis": "derived", "sources": ["EDM-hard"]},
+    {"text": "The ratio of 8, the 2 ms attack, the 90 ms release and the threshold of -30 dB are the starter's choice. The bass plays the root on step 3 of each beat.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "Acid lines.", "basis": "sourced", "sources": ["EDM-hard"]},
+    {"text": "The starter plays an acid line on Cicada's acid voice, with two accented notes.", "value": "1 . 1 . 1^ . 1 . 2 . 1 . 1^ . 5 .", "basis": "derived", "sources": ["EDM-hard"]}
+  ],
+  "form": [
+    {"text": "Sections are 8 bars or less, with the first drop at bar 16 and the breakdown at bar 32.", "basis": "sourced", "sources": ["EDM-hard"]},
+    {"text": "A part comes in or goes out every 8 bars.", "basis": "sourced", "sources": ["EDM-hard"]},
+    {"text": "The 16-bar starter drops at bar 9, so that the drop fits inside it.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "The techno audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "techno",
+  "mix_target_fit": "loose",
+  "techniques": ["kick-bass-duck", "sidechain-pump", "mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "kick", "lane": "bd", "is": "E(4,16)", "basis": "unsourced"},
+    {"pattern": "offbeat", "lane": "oh", "is": "pulse:4+2", "basis": "derived", "sources": ["EDM-hard"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 150, "key": "e phrygian", "swing_percent": 50, "bars": 16, "native_only": true}
+}

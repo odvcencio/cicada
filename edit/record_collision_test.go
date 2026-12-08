@@ -43,7 +43,7 @@ func TestRecordedTakeUsesAuthoredStepSize(t *testing.T) {
 				source := []byte(fmt.Sprintf("cicada 2\ntrack part acid {}\npattern take acid steps=8 step=%s { . . . . . . . . }\nscene main { part=take }\nsong { main }\n", grid.value))
 				notes := []edit.TakeNote{{Tick: grid.ticks, EndTick: 3 * grid.ticks, Note: 64, Velocity: 100}}
 				if expressive {
-					notes[0].Expressions = []edit.TakeExpression{{Tick: grid.ticks, Pressure: .5, Timbre: .5}}
+					notes[0].Expressions = []edit.TakeExpression{{Tick: grid.ticks, PitchCents: 50, Timbre: .5}}
 				}
 				updated, err := recordTakeSource(t, source, "part", "take", notes)
 				if err != nil {
@@ -53,7 +53,7 @@ func TestRecordedTakeUsesAuthoredStepSize(t *testing.T) {
 				if pattern.Data[0] != nil || pattern.Data[1] == nil || pattern.Data[1].Note != 64 {
 					t.Fatalf("note missed authored grid: %+v\n%s", pattern.Data, updated)
 				}
-				if expressive && (pattern.Data[2] == nil || !pattern.Data[2].Tie || pattern.Expression[1].Pressure != .5) {
+				if expressive && (pattern.Data[2] == nil || !pattern.Data[2].Tie || pattern.Expression[1].PitchCents != 50) {
 					t.Fatalf("expression duration missed authored grid: %+v\n%s", pattern.Data, updated)
 				}
 			})

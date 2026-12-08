@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"math"
+
 	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/cmd"
 )
@@ -42,6 +44,12 @@ func (e *Engine) loadAutomation(cfg *Config) error {
 		if serialChainLiveEnabled && c.Index >= uint16(kernel.ParamTrackDriveGain) && c.Index <= uint16(kernel.ParamTrackDriveMix) {
 			if int(c.Track) >= cfg.Tracks || !DriveControlFits(&cfg.Track[c.Track]) {
 				return engineError("drive automation requires exactly one drive insert")
+			}
+		}
+		if insertParamsEnabled {
+			v := math.Float32frombits(c.Arg0)
+			if err := insertControlError(cfg, c.Track, kernel.ParamID(c.Index), v, v, "automation"); err != nil {
+				return err
 			}
 		}
 		if keysEnabled && isKeysControl(kernel.ParamID(c.Index)) && (c.Track == 0xff || !KeysControlFits(&cfg.Track[c.Track], kernel.ParamID(c.Index))) {

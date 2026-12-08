@@ -1,0 +1,139 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "volume-shaper-pump",
+  "name": "Pump with a drawn gain curve",
+  "aliases": [
+    "volume shaper",
+    "drawn gain curve",
+    "sidechain without a compressor",
+    "curve ducking"
+  ],
+  "summary": "A contour drawn over 1 quarter note and routed to a track's level makes a kick-timed pump without a compressor; an envelope that follows the kick track makes the level-following version.",
+  "when": [
+    {
+      "text": "A drawn gain curve can replace the sidechain compressor; its default curve is 1 quarter note long.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "Depth is set by a mix control; the example is 70 %.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "Band mode ducks only the low band; its examples are below about 300 Hz and below 310 Hz.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "Audio-trigger mode follows the kick when the kick is not on each beat.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "Put the shaper last in the chain, with a clipper or limiter after it.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "A compressor follows the shape of the kick and never reaches silence; a curve repeats unchanged on each hit.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "Cicada draws the curve with a contour: points at positions @0 to @1 of a period given as a note length or a bar count, joined by step, linear, smooth or exponential segments. Other sources are an lfo (sine, triangle, square, sample-hold) and a sway (a smooth random movement). The source draws any curve; Cicada draws it from these 4 segment shapes.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Cicada routes the curve to a whole track's level (mod pump -> pad.level). It does not duck 1 band; low-band-duck does that with a dynamic EQ.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "A contour follows the song position, not the kick, so a kick that is off the beat still gets a duck on each quarter note. The second snippet routes an envelope that follows the kick track instead: the duck then follows the kick's level, as a compressor's does, and a softer kick ducks less.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "A route's depth is capped: depth = -48dB gave the cut of -24dB, so the deepest cut of 1 route is 24 dB.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Measured with the first snippet, from the pad stem with and without the contour (depth -12dB): -11.3 dB at 30 ms after the kick, -7.1 dB at 200 ms and -0.4 dB at 470 ms. With the second snippet (depth -24dB): -5.4 dB on a full-velocity kick and -3.8 dB on a softer 1.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The browser profile accepts both snippets, so the card is not native only.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "period",
+      "value": "1/4",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "name": "depth",
+      "value": "-12dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "depth",
+      "value": "-24dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "attack",
+      "value": "2ms",
+      "basis": "unsourced"
+    },
+    {
+      "name": "release",
+      "value": "150ms",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Give the kick its own track and the target its own track, such as a pad.",
+    "Write contour pump { period = 1/4 @0 1 @1 0 exponential }: the curve is 1 at the kick and falls to 0 over 1 quarter note.",
+    "Route it with mod pump -> pad.level depth = -12dB. The depth is the deepest cut, in dB.",
+    "If the kick is not on each beat, use the second snippet: envelope kick-follow { source = kick attack = 2ms release = 150ms } and mod kick-follow -> pad.level depth = -24dB.",
+    "Run cicada stems with and without the route and compare the pad's level after each kick."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": false
+    },
+    {
+      "file": "follow.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": false
+    }
+  ],
+  "styles": [
+    "deep-house",
+    "tech-house",
+    "techno",
+    "pop",
+    "trance"
+  ],
+  "advice": []
+}

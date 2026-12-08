@@ -27,8 +27,20 @@ type trackEffectExtra struct {
 	Multiband *pro.MultibandParams `json:",omitempty"`
 	Phaser    *pro.PhaserParams    `json:",omitempty"`
 	Gate      *pro.GateParams      `json:",omitempty"`
+	Bitcrush  *pro.BitcrushParams  `json:",omitempty"`
+	Clipper   *pro.ClipperParams   `json:",omitempty"`
 
 	Convolution *ConvolutionInsertParams `json:",omitempty"`
+
+	// EQChannel is the channel an EQ filters: stereo (0, the default and the
+	// existing code path), mid (1) or side (2). A mid or side EQ runs as an
+	// MSEQ and has no eq stage of its own, so the live eq controls refuse it.
+	EQChannel pro.EQChannel `json:",omitempty"`
+
+	// CompKey filters the key of a compressor that takes its key from another
+	// track (SidechainTrack). The filter acts on the key only, never on the
+	// audio.
+	CompKey *pro.KeyFilterParams `json:",omitempty"`
 
 	// keyExtra is the audio delay, in frames, that a gate keyed from another
 	// track adds so the key lines up with the audio. New sets it; a config
@@ -45,7 +57,11 @@ type trackEffectStageExtra struct {
 	multiband *pro.Multiband
 	phaser    *pro.Phaser
 	gate      *pro.Gate
+	bitcrush  *pro.Bitcrush
+	clipper   *pro.Clipper
 	conv      *convolutionInsert
+	msEQ      *pro.MSEQ
+	compKey   *pro.KeyFilter
 	// keyTap reads the key track before its alignment delay; the engine sets
 	// it for a gate keyed from another track.
 	keyTap func(track int) (float32, float32)
@@ -53,6 +69,24 @@ type trackEffectStageExtra struct {
 
 func (p TrackEffectConfig) hasDynamicEQ() bool {
 	return p.DynamicEQ != nil
+}
+
+// usesExtraEQ reports whether an EQ stage is built by initExtraStage and has
+// no plain eq stage: a dynamic EQ, or an EQ on the mid or side channel.
+func (p TrackEffectConfig) usesExtraEQ() bool {
+	return p.DynamicEQ != nil || p.EQChannel != pro.EQChannelStereo
+}
+
+// eqControlStereo reports whether every EQ insert of the track is a plain eq
+// stage. The live EQ controls move a plain eq stage, which a mid or side EQ and
+// a dynamic EQ do not have.
+func eqControlStereo(track *TrackConfig) bool {
+	for i := range track.InsertChain {
+		if track.InsertChain[i].Kind == TrackEffectEQ && track.InsertChain[i].usesExtraEQ() {
+			return false
+		}
+	}
+	return true
 }
 
 func (p TrackEffectConfig) extraParamCount() int {
@@ -73,6 +107,12 @@ func (p TrackEffectConfig) extraParamCount() int {
 		count++
 	}
 	if p.Gate != nil {
+		count++
+	}
+	if p.Bitcrush != nil {
+		count++
+	}
+	if p.Clipper != nil {
 		count++
 	}
 	if p.Convolution != nil {
@@ -99,6 +139,16 @@ func (p TrackEffectConfig) convolutionLatency() int {
 	return 0
 }
 
+// clipperLatency is the delay of a clipper stage in frames, or zero: the
+// oversampling filters of the clipper delay the audio by ClipperLatencyFrames,
+// and the clipper delays its dry path to match.
+func (p TrackEffectConfig) clipperLatency() int {
+	if p.Kind == TrackEffectClipper && p.Clipper != nil && p.Clipper.Oversample {
+		return pro.ClipperLatencyFrames
+	}
+	return 0
+}
+
 // canTakeSidechain reports whether the stage can be keyed from another track.
 func (p TrackEffectConfig) canTakeSidechain() bool {
 	return p.Kind == TrackEffectComp || (p.Kind == TrackEffectEQ && p.hasDynamicEQ()) || p.Kind == TrackEffectGate
@@ -114,6 +164,12 @@ func (p TrackEffectConfig) validateExtra(rate int) error {
 			if err := validateEQBand(&p.EQBands[i], rate); err != nil {
 				return err
 			}
+		}
+		if p.EQChannel > pro.EQChannelSide {
+			return engineError("track EQ channel must be stereo, mid or side")
+		}
+		if p.EQChannel != pro.EQChannelStereo && p.DynamicEQ != nil {
+			return engineError("track EQ on the mid or side channel takes no dynamic band")
 		}
 		if p.DynamicEQ != nil {
 			for i := range p.DynamicEQ {
@@ -173,6 +229,20 @@ func (p TrackEffectConfig) validateExtra(rate int) error {
 		if p.Convolution != nil {
 			return p.Convolution.Validate()
 		}
+	case TrackEffectBitcrush:
+		if p.Bitcrush != nil {
+			if err := p.Bitcrush.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+			return nil
+		}
+	case TrackEffectClipper:
+		if p.Clipper != nil {
+			if err := p.Clipper.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+			return nil
+		}
 	default:
 		return engineError("track effect kind and parameters do not match")
 	}
@@ -188,6 +258,10 @@ func (s *trackEffectStage) initExtraStage(p TrackEffectConfig, rate int, bpmMill
 	switch p.Kind {
 	case TrackEffectEQ:
 		s.eqExtra = p.EQBands
+		if p.EQChannel != pro.EQChannelStereo {
+			s.msEQ, err = pro.NewMSEQ(rate, p.eqBands(), p.EQChannel)
+			return err
+		}
 		if p.DynamicEQ != nil {
 			s.dynEQ, err = pro.NewDynamicEQ(rate, *p.DynamicEQ)
 			if err == nil {
@@ -229,6 +303,12 @@ func (s *trackEffectStage) initExtraStage(p TrackEffectConfig, rate int, bpmMill
 		return err
 	case TrackEffectConvolution:
 		s.conv, err = newConvolutionInsert(rate, *p.Convolution)
+		return err
+	case TrackEffectBitcrush:
+		s.bitcrush, err = pro.NewBitcrush(rate, *p.Bitcrush)
+		return err
+	case TrackEffectClipper:
+		s.clipper, err = pro.NewClipper(rate, *p.Clipper)
 		return err
 	default:
 		return nil
@@ -284,12 +364,24 @@ func (s *trackEffectStage) processExtraStage(l, r float32) (float32, float32, bo
 	case s.conv != nil:
 		outL, outR := s.conv.Process(l, r)
 		return outL, outR, s.conv.wet.Fault(), true
+	case s.bitcrush != nil:
+		outL, outR := s.bitcrush.Process(l, r)
+		return outL, outR, s.bitcrush.Fault(), true
+	case s.clipper != nil:
+		outL, outR := s.clipper.Process(l, r)
+		return outL, outR, s.clipper.Fault(), true
+	case s.msEQ != nil:
+		outL, outR := s.msEQ.Process(l, r)
+		return outL, outR, s.msEQ.Fault(), true
 	default:
 		return l, r, false, false
 	}
 }
 
 func (s *trackEffectStage) resetExtraStage() {
+	if s.compKey != nil {
+		s.compKey.Reset()
+	}
 	if s.dynEQ != nil {
 		s.dynEQ.Reset()
 	}
@@ -313,6 +405,15 @@ func (s *trackEffectStage) resetExtraStage() {
 	}
 	if s.conv != nil {
 		s.conv.Reset()
+	}
+	if s.bitcrush != nil {
+		s.bitcrush.Reset()
+	}
+	if s.clipper != nil {
+		s.clipper.Reset()
+	}
+	if s.msEQ != nil {
+		s.msEQ.Reset()
 	}
 }
 
@@ -371,4 +472,31 @@ func (e *Engine) setChainTempo(bpmMilli int64) error {
 		}
 	}
 	return nil
+}
+
+// initCompKey builds the key filter of a compressor stage. A key filter needs
+// an external key: a compressor that listens to its own input has no key to
+// shape.
+func (s *trackEffectStage) initCompKey(p TrackEffectConfig, rate int) error {
+	if p.CompKey == nil || !p.CompKey.Active() {
+		return nil
+	}
+	if p.SidechainTrack == 0 {
+		return engineError("compressor key filter requires a sidechain track")
+	}
+	k, err := pro.NewKeyFilter(rate, *p.CompKey)
+	if err != nil {
+		return engineError("compressor key filter parameter is invalid or out of range")
+	}
+	s.compKey = k
+	return nil
+}
+
+// filterCompKey passes a compressor's key through its key filter. It is the
+// identity when the stage has none.
+func (s *trackEffectStage) filterCompKey(l, r float32) (float32, float32) {
+	if s.compKey == nil {
+		return l, r
+	}
+	return s.compKey.Process(l, r)
 }

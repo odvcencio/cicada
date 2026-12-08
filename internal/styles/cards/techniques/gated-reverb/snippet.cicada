@@ -1,0 +1,12 @@
+cicada 2
+tempo 100
+key a minor
+fx room reverb { size = 1.2 decay = 2.5s mix = 1 }
+fx chop gate { threshold = -14dB range = 60dB hold = 60ms release = 40ms sidechain = snare }
+bus gated { insert = room -> chop level = 6dB }
+track snare drums { send gated = 0dB }
+track kick drums {}
+pattern hits drums { sd: .... X... .... X... }
+pattern four drums { bd: X... X... X... X... }
+scene main { snare = hits kick = four }
+song { main*2 }

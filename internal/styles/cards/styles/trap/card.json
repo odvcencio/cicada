@@ -1,0 +1,67 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "trap",
+  "name": "Trap",
+  "aliases": ["trap music", "808 trap", "half-time trap", "hi-hat rolls", "rap beat"],
+  "summary": "Half-time snare on beat 3, fast hi-hat subdivisions and rolls, a long tuned 808 bass and a minor key.",
+  "tempo": {"min_bpm": 100, "max_bpm": 176, "typical_bpm": 140, "basis": "sourced", "sources": ["W:Trap music"], "typical_basis": "sourced", "typical_sources": ["W:Trap music"]},
+  "feel": [
+    {"text": "Half-time: the beat is felt at about 70 BPM although it is programmed near 140.", "basis": "sourced", "sources": ["W:Trap music"]},
+    {"text": "The snare moves to beat 3 in half-time.", "basis": "sourced", "sources": ["W:Half-time (music)"]},
+    {"text": "Hi-hats run in double and triple time against the half-time beat, which gives finer hi-hat subdivisions.", "basis": "sourced", "sources": ["W:Trap music"]},
+    {"text": "Cicada has no half-time setting for a pattern or scene. The starter writes half-time as a snare on step 9 of 16 at 140 BPM.", "value": "sd: .... .... X... ....", "basis": "derived", "sources": ["W:Half-time (music)"]},
+    {"text": "The starter uses no swing.", "value": "swing = 50%", "basis": "unsourced"},
+    {"text": "A tutorial writes its trap drum grid at 130 BPM.", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "That differs from the card's typical 140 BPM, which comes from W:Trap music. The starter keeps 140 BPM.", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "Trap uses dark modes, and the starter is in C Phrygian.", "value": "key c phrygian", "basis": "derived", "sources": ["EDM-genres"]},
+    {"text": "Harmonic minor colour is another option; no source is given for it.", "basis": "unsourced"},
+    {"text": "Progressions i-VI, i-iv and i-bII.", "basis": "unsourced"},
+    {"text": "Early trap is called horror-inspired. The source names no mode.", "basis": "sourced", "sources": ["W:Trap music"]},
+    {"text": "Trap uses dark modes, Phrygian and Aeolian.", "basis": "sourced", "sources": ["EDM-genres"]}
+  ],
+  "drums": [
+    {"text": "The kick plays on steps 1 and 13 of bar 1 and on step 5 of bar 2.", "value": "bd: X... .... .... X...  .... X... .... ....", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "Snare on beat 3 of the bar.", "value": "sd: .... .... X... ....", "basis": "derived", "sources": ["W:Half-time (music)"]},
+    {"text": "A clap plays on step 9 of each bar.", "value": "cp: .... .... X... ....", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "A snare plays on steps 13 and 15 of bar 2.", "value": "sd: .... .... .... x.x.", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "The starter plays beat 3 on the snare lane (the half-time rule above) and on the clap lane (this grid). It writes the bar-2 snare hits at the default velocity, because the source gives none.", "value": "sd: .... .... X... x.x.", "basis": "unsourced"},
+    {"text": "The hats play on 8ths, and a roll of three 32nds replaces the hat on step 7.", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "Cicada writes 32nd notes on a step = 1/32 pattern. The 8th hats fall on every fourth step, and the roll is three hits on steps 13, 14 and 15 of the bar's 32 steps.", "value": "step = 1/32   ch: x... x... x... xxx. x... x... x... x...", "basis": "derived", "sources": ["NI-patterns"]},
+    {"text": "The source does not say which bar carries the roll. The starter plays it in both bars of its hook, and plays plain 8th hats in the verse.", "value": "ch: x.x. x.x. x.x. x.x.", "basis": "unsourced"},
+    {"text": "The starter's last section plays 8th hats with a 16th-note triplet roll on the 4th and 8th steps of a step = 1/8 hat pattern, which are steps 7 to 8 and 15 to 16 of the bar. That variation is the starter's own; the source gives the 32nd roll above.", "basis": "unsourced"},
+    {"text": "Cicada writes a burst as a ratchet inside one step. x*2 puts two hits inside one 16th step, which are 1/32 notes 120 ticks apart at 960 ticks per quarter note. x*3 puts three hits inside one step. A 16th-note triplet is three hits across two 16th steps; a pattern with step = 1/8 gives it with x*3 on one 8th step, as the starter's last section does.", "value": "ch: xxxx*3 xxxx*3   (step = 1/8)", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "A tuned 808 with a long decay.", "basis": "sourced", "sources": ["W:Roland TR-808"]},
+    {"text": "Glides between bass notes.", "value": "6~ 5", "basis": "unsourced"},
+    {"text": "An 808 is a sine, with attack 0 s, decay 1.44 s, sustain 55 % and release 0.247 s, a pitch envelope at 15 to 25 % (50 % sounds like a laser), and a soft clip or wavefold.", "basis": "sourced", "sources": ["EDM-808"]},
+    {"text": "The kick sits on the root and the 808 on the fifth, 7 semitones up.", "basis": "sourced", "sources": ["EDM-808"]},
+    {"text": "An 808 is high-passed at 20 to 30 Hz.", "basis": "sourced", "sources": ["EDM-808", "NI-sub"]},
+    {"text": "A sub or 808 fundamental sits between D#1 and G#1, which is 38.89 to 51.91 Hz.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "Other sources give about 36 to 50 Hz and a bass fundamental of 40 to 80 Hz; see sub-in-range.", "basis": "sourced", "sources": ["CG-bass", "iZ-low"]},
+    {"text": "The starter's 808 plays the fifth of C Phrygian: G1 (49.00 Hz) and A♭1 (51.91 Hz) in the verse and the hook, both inside that range. Frequency = 440 x 2^((m - 69) / 12) for MIDI note m.", "value": "5 6~ 5   6 5~ 6", "basis": "unsourced"},
+    {"text": "Two overlapping notes make the synth glide.", "basis": "sourced", "sources": ["NI-drill"]},
+    {"text": "The starter's 808 is a sine through tanh at gain 1.6 with its own envelope (3 ms attack, 900 ms decay, 0.7 sustain, 150 ms release). It has no pitch sweep and no high-pass.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "808 kit, synth strings, brass, keys and drones.", "basis": "sourced", "sources": ["W:Trap music"]}
+  ],
+  "form": [
+    {"text": "A hook of 8 bars and a verse of 16 bars.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "A heavy sub.", "basis": "unsourced"},
+    {"text": "Hip-hop is the narrowest genre on the charts.", "basis": "sourced", "sources": ["iZ-2024"]},
+    {"text": "The lead vocal sits about 1 dB above the accompaniment on average since 1975, and rap is on the positive side.", "basis": "sourced", "sources": ["GS23"]},
+    {"text": "The trap audition target is the closest of the 10 targets.", "basis": "unsourced"}
+  ],
+  "mix_target": "trap",
+  "mix_target_fit": "close",
+  "techniques": ["mono-low-end", "kick-bass-duck", "mastering-chain", "ott-multiband", "sidechain-pump", "sub-in-range"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "verse-beat", "lane": "cp", "is": "pulse:16+8", "basis": "derived", "sources": ["NI-patterns"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 140, "key": "c phrygian", "swing_percent": 50, "bars": 8, "native_only": false}
+}

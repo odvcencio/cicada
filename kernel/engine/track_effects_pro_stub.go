@@ -14,9 +14,15 @@ func (p TrackEffectConfig) extraParamCount() int { return 0 }
 
 func (p TrackEffectConfig) hasDynamicEQ() bool { return false }
 
+func (p TrackEffectConfig) usesExtraEQ() bool { return false }
+
+func eqControlStereo(track *TrackConfig) bool { return true }
+
 func (p TrackEffectConfig) gateLatency(rate int) int { return 0 }
 
 func (p TrackEffectConfig) convolutionLatency() int { return 0 }
+
+func (p TrackEffectConfig) clipperLatency() int { return 0 }
 
 func (p TrackEffectConfig) validateExtra(rate int) error { return nil }
 

@@ -1,0 +1,54 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "deep-house",
+  "name": "Deep house",
+  "aliases": ["deep house", "soulful house", "lush chords", "four on the floor"],
+  "summary": "Four-on-the-floor kick, off-beat open hats, swing of 50 to 60 %, a subdued bass and lush chords.",
+  "tempo": {"min_bpm": 110, "max_bpm": 125, "typical_bpm": 120, "basis": "sourced", "sources": ["W:Deep house"], "typical_basis": "unsourced"},
+  "feel": [
+    {"text": "Swing of 50 to 60 %.", "basis": "sourced", "sources": ["A:deep-house"]},
+    {"text": "Cicada swing delays the odd steps of the pattern's grid. The starter writes 54 % on every pattern: 54 % is the starter's choice inside the sourced 50 to 60 % range.", "value": "swing = 54%", "basis": "unsourced"},
+    {"text": "A tutorial writes its house drum grid at 123 BPM.", "basis": "sourced", "sources": ["NI-patterns"]}
+  ],
+  "harmony": [
+    {"text": "Lush chords.", "basis": "sourced", "sources": ["W:Deep house"]},
+    {"text": "Minor 7th and minor 9th chords in a Dorian vamp.", "value": "key a dorian", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "Kick on every beat.", "value": "bd: X... X... X... X...", "basis": "sourced", "sources": ["W:House music"]},
+    {"text": "Snare or clap on beats 2 and 4.", "value": "cp: .... X... .... X...", "basis": "sourced", "sources": ["W:House music"]},
+    {"text": "Open hat on the off-beat 8th.", "value": "oh: ..x. ..x. ..x. ..x.", "basis": "sourced", "sources": ["A:deep-house"]},
+    {"text": "Closed hats in 8ths and 16ths.", "value": "ch: x.x. x.x. x.x. x.x.  or  ch: xxxx xxxx xxxx xxxx", "basis": "sourced", "sources": ["A:deep-house"]},
+    {"text": "A house grid puts the kick on every beat and the clap on beats 2 and 4, with a snare on step 16 at velocity 86.", "value": "bd: X... X... X... X...   cp: .... X... .... X...", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "Open hats play on the off-beat 8ths, and closed hats on 8ths at velocity 86 plus step 8.", "value": "oh: ..x. ..x. ..x. ..x.", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "Cicada's x6 is velocity 84, the nearest step to 86. The snare on step 16 and the closed hats are written with it. No source gives a velocity for step 8 of the closed hats; x6 there is the card's reading.", "value": "sd: .... .... .... ...x6   ch: x6.x6. x6.x6x6 x6.x6. x6.x6.", "basis": "derived", "sources": ["NI-patterns"]},
+    {"text": "The starter plays the kick, clap and open hat of this grid. It has no snare on step 16 and no extra closed hat on step 8, and its closed hats are at the default velocity.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "Subdued.", "basis": "sourced", "sources": ["W:Deep house"]}
+  ],
+  "palette": [
+    {"text": "TR-909 drums, soft pads, organ and soulful vocals.", "basis": "sourced", "sources": ["W:Deep house"]}
+  ],
+  "form": [
+    {"text": "A 16- or 32-bar intro and outro for DJ mixing.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "Hypnotic, with no big build.", "basis": "sourced", "sources": ["W:Deep house"]},
+    {"text": "Sidechain ducking in house can use a drawn volume curve of one quarter note, with a depth set by a mix control (70 % in the example) and a band mode so that only the low band, below about 300 Hz, ducks.", "basis": "sourced", "sources": ["CG-sc"]},
+    {"text": "When a compressor does the ducking, the key signal is high-passed at 200 Hz so that a long kick does not over-duck.", "basis": "sourced", "sources": ["CG-sc"]},
+    {"text": "A ghost trigger drives the duck: copy the kick, shorten it to a click, remove it from the master, and key the compressor from it.", "basis": "sourced", "sources": ["EDM-melodic"]},
+    {"text": "The house audition target is the closest of the 10 targets.", "basis": "unsourced"}
+  ],
+  "mix_target": "house",
+  "mix_target_fit": "close",
+  "techniques": ["kick-bass-duck", "lane-swing", "low-band-duck", "mastering-chain", "nudge-layers", "ott-multiband", "sidechain-pump", "volume-shaper-pump"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "beat", "lane": "bd", "is": "E(4,16)", "basis": "derived", "sources": ["W:House music"]},
+    {"pattern": "beat", "lane": "cp", "is": "pulse:8+4", "basis": "derived", "sources": ["W:House music"]},
+    {"pattern": "beat", "lane": "ch", "is": "pulse:2", "basis": "derived", "sources": ["A:deep-house"]},
+    {"pattern": "beat", "lane": "oh", "is": "pulse:4+2", "basis": "derived", "sources": ["A:deep-house"]},
+    {"pattern": "root", "is": "E(3,8)+2", "basis": "unsourced"}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 120, "key": "a dorian", "swing_percent": 54, "bars": 8, "native_only": false}
+}

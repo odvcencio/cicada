@@ -85,7 +85,7 @@ func TestPhraseWASMParity(t *testing.T) {
 		params.Seed, params.Key, params.Scale = seed, 9, phrase.Minor
 		t.Run(fmt.Sprintf("fixture-%02d", seed), func(t *testing.T) { check(t, params) })
 	}
-	for scale := phrase.Minor; scale <= phrase.Blues; scale++ {
+	for scale := phrase.Minor; scale <= phrase.MajorPent; scale++ {
 		params := phrase.DefaultParams()
 		params.Seed, params.Scale = 4242, scale
 		t.Run(fmt.Sprintf("scale-%d", scale), func(t *testing.T) { check(t, params) })

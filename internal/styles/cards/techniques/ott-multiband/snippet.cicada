@@ -1,0 +1,12 @@
+cicada 2
+tempo 124
+key a minor
+fx ott multiband { low_xover = 88.3Hz high_xover = 2500Hz ratio = 4 mix = 0.3 upward = 0.5 low_thresh = -24dB mid_thresh = -22dB high_thresh = -24dB attack = 5ms release = 100ms low_gain = 10.3dB mid_gain = 5.7dB high_gain = 10.3dB }
+track kit drums { insert = ott }
+pattern beat drums {
+  bd: X... X... X... X...
+  sd: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+}
+scene main { kit = beat }
+song { main*2 }

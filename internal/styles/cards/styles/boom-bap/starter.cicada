@@ -1,0 +1,122 @@
+cicada 2
+
+title "Boom bap"
+
+tempo 92
+
+key d dorian
+
+fx crush bitcrush {
+  bits = 12
+  rate = 26040Hz
+}
+
+instrument sinebass {
+  octave = 2
+  voice mono {
+    out = sine(pitch) * adsr(gate, 4ms, 300ms, 0.6, 120ms) * velocity
+  }
+}
+
+instrument crackle {
+  octave = 4
+  voice mono {
+    out = highpass(noise(), 3000Hz) * env(gate, 5ms) * velocity
+  }
+}
+
+track kit drums {
+  level = -8dB
+  insert = crush
+}
+
+track hats drums {
+  level = -7dB
+  insert = crush
+}
+
+track bass sinebass {
+  level = -12dB
+  octave = 1
+}
+
+track keys piano {
+  level = -2dB
+  octave = 3
+}
+
+track vinyl crackle {
+  level = -6dB
+}
+
+pattern backbone drums {
+  step = 1/8
+  swing = 57%
+  nudge_sd = 4ms
+  bd: X... X... X... X..x
+  sd: ..X. ..X. ..X. ..X.
+}
+
+pattern sixteenths drums {
+  swing = 57%
+  swing_ch = 74%
+  ch: xxxx xxxx xxxx xxxx xxxx xxxx xxxx xxxx
+}
+
+pattern sixteenths-open drums {
+  swing = 57%
+  swing_ch = 74%
+  swing_oh = 74%
+  ch: xxxx xxxx xxxx xxxx xxxx xxxx xxxx ....
+  oh: .... .... .... .... .... .... .... x...
+}
+
+pattern root-fifth {
+  step = 1/8
+  swing = 57%
+  1 - . 1 5, - . . 1 - . 1 5, - 1 .
+}
+
+pattern root-fourth {
+  step = 1/8
+  swing = 57%
+  1 - . 1 4 - . . 1 - . 1 4 - 5, .
+}
+
+pattern vamp-i {
+  swing = 57%
+  [1 3 5 7] - - - - - - - [1 3 5 7] - - - - - - -
+}
+
+pattern vamp-iv {
+  swing = 57%
+  [1 3 5 7] - - - - - - - [4 6 1' 3'] - - - - - - -
+}
+
+pattern dust {
+  swing = 57%
+  1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20
+}
+
+scene a {
+  kit = backbone
+  hats = sixteenths
+  bass = root-fifth
+  keys = vamp-i
+  vinyl = dust
+}
+
+scene b {
+  kit = backbone
+  hats = sixteenths-open
+  bass = root-fourth
+  keys = vamp-iv
+  vinyl = dust
+}
+
+song {
+  a*2
+  b*2
+  a*2
+  b*2
+}

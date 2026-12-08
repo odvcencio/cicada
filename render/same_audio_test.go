@@ -118,3 +118,22 @@ func TestSameAudioComparesEveryOption(t *testing.T) {
 		t.Fatal("a gain that the render refuses cannot count as the same audio")
 	}
 }
+
+// A score that moves the master level adds the lane value to the export gain,
+// so two export gains that round alike at the authored level are not the same
+// audio: only equal export gains are.
+func TestSameAudioComparesExactGainsWhenTheMasterLevelMoves(t *testing.T) {
+	score := scheduledCacheScore(t, "master { level = 3dB }\nautomate master.level { @1.1.1 3dB @1.3.1 -20dB }")
+	if !movesMasterLevel(score) {
+		t.Fatal("the fixture does not move the master level")
+	}
+	at := func(gain float64) Options {
+		return Options{SampleRate: 48000, Bars: 1, TailSec: .05, MasterGainDB: gain}
+	}
+	if !SameAudio(score, at(11.4), at(11.4)) {
+		t.Fatal("equal export gains were not the same audio")
+	}
+	if SameAudio(score, at(11.4), at(11.4+8.4e-8)) {
+		t.Fatal("export gains that differ were called the same for a score that moves the master level")
+	}
+}

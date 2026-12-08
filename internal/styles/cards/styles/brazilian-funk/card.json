@@ -1,0 +1,47 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "brazilian-funk",
+  "name": "Brazilian funk",
+  "aliases": ["funk carioca", "baile funk", "funk brasileiro", "tamborzao", "brazilian phonk"],
+  "summary": "A tamborzão beat chanted \"Bum-Cha-Cha\" and a blown bass at 120 to 135 BPM, in a blown-out mix made for car systems.",
+  "tempo": {"min_bpm": 120, "max_bpm": 135, "typical_bpm": 130, "basis": "sourced", "sources": ["Splice-funk"], "typical_basis": "unsourced"},
+  "feel": [
+    {"text": "Funk runs at 120 to 135 BPM and Brazilian phonk at 130 to 160 BPM.", "basis": "sourced", "sources": ["Splice-funk"]},
+    {"text": "Funk has run at \"150 BPM\" since 2018, and brega funk runs at 160 to 180 BPM, felt half-time.", "basis": "sourced", "sources": ["W:Funk carioca"]},
+    {"text": "The starter uses 130 BPM, inside the 120 to 135 BPM range. No source says where in the range a typical track sits.", "basis": "unsourced"},
+    {"text": "The starter uses no swing; no source gives a swing percentage for this style.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "No source gives a harmony for Brazilian funk. The key of C minor and the C minor triad stabs are the starter's choice.", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "The tamborzão beat dates from 1998 (DJ Luciano) and is chanted \"Bum-Cha-Cha\".", "basis": "sourced", "sources": ["Splice-funk", "W:Funk carioca"]},
+    {"text": "No source gives a tamborzão grid. The starter's grid is its own and is not claimed to be the tamborzão: a kick in two 3+3+2 cells, a clap on steps 7 and 15 in the chorus scene, a rim on beats 2 and 4, and 8th-note hats.", "value": "bd: X..x ..x. X..x ..x.   cp: .... ..x. .... ..x.   rs: .... x... .... x...", "basis": "unsourced"},
+    {"text": "Brazilian phonk adds drift phonk's cowbell, sirens and vocal chops.", "basis": "sourced", "sources": ["Splice-funk"]},
+    {"text": "The starter plays one unpitched cowbell hit on the cb lane on beat 4 (step 13). It has no sirens and no vocal chops.", "value": "cb: .... .... .... x...", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "The bass is a \"blown bass\".", "basis": "sourced", "sources": ["W:Funk carioca"]},
+    {"text": "The starter reads \"blown\" as a clipped sub: a sine through tanh, then through a hard drive.", "value": "tanh(sine(pitch * sweep) * 5)   fx blow drive { shape = hard gain = 18dB mix = 1 }", "basis": "derived", "sources": ["W:Funk carioca"]},
+    {"text": "The tanh gain of 5, the 18 dB of drive and the bass notes (degrees 1, 6, 4 and 5, the last three an octave down) are the starter's choice.", "basis": "unsourced"},
+    {"text": "The card states no bass range, and no source gives one for this style. The starter's bass plays C1 (32.70 Hz), A♭0 (25.96 Hz), F0 (21.83 Hz) and G0 (24.50 Hz): lowest 21.83 Hz, highest 32.70 Hz, all below the 38.89 to 51.91 Hz that other cards quote. Frequency = 440 x 2^((m - 69) / 12) for MIDI note m.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "Bruxaria adds piercing \"tuin\" tones.", "basis": "sourced", "sources": ["Splice-funk"]},
+    {"text": "The starter has no \"tuin\" tones. It plays a brass_stab patch on the triad stabs (steps 5 and 13) of the chorus scene.", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "No source gives a form for Brazilian funk. The starter plays a verse scene and a chorus scene for 4 bars each.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "The mix is blown-out, made for car systems.", "basis": "sourced", "sources": ["Splice-funk"]},
+    {"text": "No source gives an audition target for Brazilian funk, so the card names none.", "basis": "unsourced"}
+  ],
+  "mix_target": "",
+  "techniques": ["mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "cells", "lane": "bd", "is": "timeline:tresillo", "basis": "unsourced"},
+    {"pattern": "shuffle", "lane": "cb", "is": "pulse:16+12", "basis": "unsourced"}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 130, "key": "c minor", "swing_percent": 50, "bars": 8, "native_only": false}
+}

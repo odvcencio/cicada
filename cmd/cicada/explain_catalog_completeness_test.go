@@ -17,6 +17,8 @@ func TestExplainAnswersForMultibandPhaserWavetableAndGranular(t *testing.T) {
 	}{
 		"multiband": {"effect", "multiband.low_xover", 13},
 		"phaser":    {"effect", "phaser.rate", 7},
+		"bitcrush":  {"effect", "bitcrush.bits", 3},
+		"clipper":   {"effect", "clipper.ceiling", 5},
 		"wavetable": {"voice", "wavetable.table", 13},
 		"granular":  {"voice", "granular.source", 13},
 	} {
@@ -70,7 +72,7 @@ func TestParamsListsMultibandPhaserWavetableAndGranular(t *testing.T) {
 			t.Errorf("params --voice %s: %v", voice, err)
 		}
 	}
-	for _, name := range []string{"multiband", "phaser"} {
+	for _, name := range []string{"multiband", "phaser", "bitcrush", "clipper"} {
 		var stdout bytes.Buffer
 		if err := paramsCommand([]string{name + ".", "--json"}, &stdout); err != nil {
 			t.Errorf("params %s.: %v", name, err)

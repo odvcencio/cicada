@@ -170,7 +170,34 @@ The directory contains numbered `01-<track>.wav` files, then `return-a.wav`,
 `manifest.json`. The manifest records the routing and selected song range.
 The music stem is tapped before the music-bus compressor; the master includes
 compression and limiting. The verifier checks timing, finite samples, and the
-sum of component stems against the bus taps.
+sum of component stems against the bus taps. This table says which processing
+each file holds and leaves out. `verify-stems --tap pre-comp`, the only tap,
+checks exactly these taps.
+
+| File | Holds | Leaves out |
+| --- | --- | --- |
+| `NN-<track>.wav` | the track after its inserts, fader and pan | the track's sends (the wet signal is in the return files), group buses, the music-bus compressor, the master chain |
+| `return-a.wav`, `return-b.wav`, `return-<n>.wav` | the wet output of one send effect | the music-bus compressor, the master chain |
+| `bus-<id>.wav` (group bus) | the tracks routed to the bus, after the bus's level, pan and inserts | the music-bus compressor, the master chain |
+| `music.wav` | the music tracks, the group buses routed to music and every return, summed | the music-bus compressor, the master chain |
+| `sfx.wav` | the sfx tracks, summed | the master chain |
+| `master.wav` | everything: the music bus after its compressor, the sfx bus, the returns, the master inserts and the limiter | nothing, except that an export target adds its gain here only |
+
+So `music.wav` is the sound the music-bus compressor receives, not the sound
+after it. A compressor on the music bus, including one that ducks from a track
+with `sidechain =`, is audible only in `master.wav`. To hear it on separate
+files in another program, load the numbered tracks and the returns and put
+your own compressor on them. The music bus takes compressors only (any other
+insert is refused) and has no level setting, so `music.wav` leaves out no fader.
+
+These rows were checked on rendered stems. In one score a kick on `sfx`, a bass
+with a send and a track insert, a ducking compressor on `bus music` and an EQ
+and a limiter on `master` gave a `music.wav` equal to the bass stem plus
+`return-b.wav` (largest difference 1e-8), an `sfx.wav` equal to the kick
+stem, and a `master.wav` that did not equal their sum. In a second score a
+group bus with a high-pass insert and `level = -6dB` held a stem 19 dB below
+its track, and `music.wav` equalled that bus stem. The `return-a.wav` row was not
+rendered.
 
 Stems are 32-bit float by default. `--bits 24` or `--bits 16` writes PCM
 instead, with the same deterministic TPDF dither as `cicada render` unless

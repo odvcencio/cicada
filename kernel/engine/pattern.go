@@ -597,7 +597,9 @@ func patternEventBefore(a, b patternEvent, isDrum bool) bool {
 func (e *Engine) switchOnsetSample(track, slot int, tick int64) int64 {
 	pattern := &e.patterns[track].slots[slot]
 	step := tick / pattern.GridTicks()
-	if step&1 != 0 {
+	if seq.FeelEnabled {
+		tick += seq.FeelDelay(pattern, step)
+	} else if step&1 != 0 {
 		tick += (pattern.GridTicks()*int64(pattern.SwingPermille) + 500) / 1000
 	}
 	return e.transport.Clock().SampleAtTick(tick)
@@ -722,10 +724,14 @@ func (e *Engine) normalSlideRelease(track int, switchTick int64, clock seq.Clock
 	}
 	startTick := step*grid + p.startTick%grid
 	endTick := switchTick
-	if step&1 != 0 {
+	if seq.FeelEnabled {
+		startTick += seq.FeelDelay(source, step)
+	} else if step&1 != 0 {
 		startTick += (source.GridTicks()*int64(source.SwingPermille) + 500) / 1000
 	}
-	if (step+1)&1 != 0 {
+	if seq.FeelEnabled {
+		endTick += seq.FeelDelay(source, step+1)
+	} else if (step+1)&1 != 0 {
 		endTick += (source.GridTicks()*int64(source.SwingPermille) + 500) / 1000
 	}
 	last := old.Ratchet - 1

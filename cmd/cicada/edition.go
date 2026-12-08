@@ -12,6 +12,7 @@ import (
 	"m31labs.dev/cicada/edition"
 	"m31labs.dev/cicada/internal/agentguide"
 	"m31labs.dev/cicada/internal/filetarget"
+	"m31labs.dev/cicada/internal/styles"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 )
@@ -50,6 +51,9 @@ type newDocument struct {
 	Score           string              `json:"score,omitempty"`
 	Template        string              `json:"template,omitempty"`
 	Templates       []createStarterMeta `json:"templates,omitempty"`
+	Styles          []styleListEntry    `json:"styles,omitempty"`
+	Style           string              `json:"style,omitempty"`
+	NativeOnly      bool                `json:"native_only,omitempty"`
 	Files           []string            `json:"files,omitempty"`
 	AgentsMDWritten bool                `json:"agents_md_written"`
 	Error           *jsonError          `json:"error,omitempty"`
@@ -96,10 +100,16 @@ func newCommand(args []string) error {
 			metas[i] = s.createStarterMeta
 		}
 		if asJSON {
-			return writeAgentJSON(os.Stdout, newDocument{Schema: newSchema, Templates: metas})
+			return writeAgentJSON(os.Stdout, newDocument{Schema: newSchema, Templates: metas, Styles: styleList()})
 		}
 		for _, m := range metas {
 			fmt.Printf("%-18s  %-20s  %3d BPM  %-9s  %s\n", m.ID, m.Title, m.BPM, m.Key, m.Description)
+		}
+		if entries := styleList(); len(entries) > 0 {
+			fmt.Println("\nstyles (cicada new --template <id>):")
+			for _, e := range entries {
+				fmt.Printf("%-18s  %-20s  %3d BPM  %s\n", e.ID, e.Name, e.TempoBPM, e.Key)
+			}
 		}
 		return nil
 	}
@@ -107,12 +117,13 @@ func newCommand(args []string) error {
 		return fail("usage", fmt.Errorf("%s", newUsage))
 	}
 	starterID := ""
+	var style *styles.StyleCard
 	if strings.TrimSpace(templateQuery) != "" {
-		starter, ok := resolveStarterTemplate(templateQuery)
+		starter, card, ok := resolveTemplate(templateQuery)
 		if !ok {
-			return fail("unknown_template", fmt.Errorf("unknown template %q; run cicada new --list-templates", templateQuery))
+			return fail("unknown_template", unknownTemplateError(templateQuery))
 		}
-		starterID = starter.ID
+		starterID, style = starter.ID, card
 	}
 	name := names[0]
 	files, err := newProjectFilesWithTemplate(name, starterID, os.WriteFile)
@@ -125,11 +136,18 @@ func newCommand(args []string) error {
 		}
 		return fail("write", err)
 	}
+	nativeOnly := style != nil && style.Starter.NativeOnly
+	if nativeOnly {
+		fmt.Fprintln(os.Stderr, nativeOnlyNewNote)
+	}
 	if !asJSON {
 		fmt.Println(filepath.Join(name, "main.cicada"))
 		return nil
 	}
-	document := newDocument{Schema: newSchema, Project: jsonPath(name), Score: jsonPath(filepath.Join(name, "main.cicada")), Template: starterID}
+	document := newDocument{Schema: newSchema, Project: jsonPath(name), Score: jsonPath(filepath.Join(name, "main.cicada")), Template: starterID, NativeOnly: nativeOnly}
+	if style != nil {
+		document.Style = style.ID
+	}
 	for _, file := range files {
 		document.Files = append(document.Files, jsonPath(file))
 		document.AgentsMDWritten = document.AgentsMDWritten || filepath.Base(file) == "AGENTS.md"
@@ -138,18 +156,11 @@ func newCommand(args []string) error {
 	return writeAgentJSON(os.Stdout, document)
 }
 
+// resolveStarterTemplate finds a starter by exact starter id, then exact style
+// id, then keyword alias (see resolveTemplate).
 func resolveStarterTemplate(query string) (createStarter, bool) {
-	trimmed := strings.TrimSpace(query)
-	if trimmed == "" {
-		return createStarter{}, false
-	}
-	if starter, ok := findCreateStarter(trimmed); ok {
-		return starter, true
-	}
-	if matched := matchPromptStarter(strings.ToLower(trimmed)); matched != "" {
-		return findCreateStarter(matched)
-	}
-	return createStarter{}, false
+	starter, _, ok := resolveTemplate(query)
+	return starter, ok
 }
 
 func renderStarterTemplateSource(starter createStarter, title string) string {

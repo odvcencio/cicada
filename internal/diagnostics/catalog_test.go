@@ -255,3 +255,24 @@ func TestCatalogIsSorted(t *testing.T) {
 		t.Fatal("Catalog is not the sorted catalog")
 	}
 }
+
+// TestUseCodeCoversEveryCaseThatEmitsIt keeps the CICADA-USE entry as wide as
+// its emitters: notation reports a phrase use with a bad repeat or transpose
+// (notation/parse.go, notation/expand.go) and project.Check reports a pattern
+// placed on two tracks that resolves to different notes (project/check.go).
+func TestUseCodeCoversEveryCaseThatEmitsIt(t *testing.T) {
+	entry, ok := Lookup("CICADA-USE")
+	if !ok {
+		t.Fatal("CICADA-USE is missing")
+	}
+	for _, want := range []string{"phrase use", "repeat", "transpose", "one pattern placed on two tracks", "different notes"} {
+		if !strings.Contains(entry.Meaning, want) {
+			t.Errorf("the CICADA-USE meaning does not mention %q: %s", want, entry.Meaning)
+		}
+	}
+	for _, want := range []string{"phrase", "pattern"} {
+		if !strings.Contains(entry.Fix, want) {
+			t.Errorf("the CICADA-USE fix does not mention %q: %s", want, entry.Fix)
+		}
+	}
+}

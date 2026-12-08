@@ -33,6 +33,7 @@ func parameterTargets(e *Engine) parameterTargetState {
 		}
 		e.captureProVoiceScene(v, p)
 	}
+	state.masterGain, state.masterTarget = e.masterGain, e.masterTarget
 	state.delay, state.reverb, state.compressor = e.delayA.Params(), e.reverbB.Params(), e.compMusic.Params()
 	return state
 }
@@ -69,7 +70,7 @@ func TestCommittedBatchReconstructsEveryParameterTarget(t *testing.T) {
 		}
 		for track := 0; track < 4; track++ {
 			index := uint8(track)
-			if spec.Scope == "global" {
+			if spec.Scope == "global" || spec.Scope == "master" {
 				if track != 0 {
 					continue
 				}

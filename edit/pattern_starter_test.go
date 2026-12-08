@@ -14,11 +14,12 @@ import (
 
 func TestPatternStartersFollowSongKeyAndTrackRegister(t *testing.T) {
 	for _, scale := range []struct {
-		name           string
-		third, seventh int
+		name                  string
+		third, fifth, seventh int
 	}{
-		{"minor", 3, 10}, {"major", 4, 11}, {"dorian", 3, 10}, {"phrygian", 3, 10},
-		{"harmonic", 3, 11}, {"mixo", 4, 10}, {"pent", 3, 10}, {"blues", 3, 10},
+		{"minor", 3, 7, 10}, {"major", 4, 7, 11}, {"dorian", 3, 7, 10}, {"phrygian", 3, 7, 10},
+		{"harmonic", 3, 7, 11}, {"mixo", 4, 7, 10}, {"pent", 3, 7, 10}, {"blues", 3, 7, 10},
+		{"lydian", 4, 7, 11}, {"locrian", 3, 6, 10}, {"melodic", 3, 7, 11}, {"majpent", 4, 7, 9},
 	} {
 		for _, starter := range []string{"pulse", "arpeggio", "chords"} {
 			t.Run(scale.name+"/"+starter, func(t *testing.T) {
@@ -40,13 +41,13 @@ func TestPatternStartersFollowSongKeyAndTrackRegister(t *testing.T) {
 						t.Fatal("pulse lost its root or register")
 					}
 				case "arpeggio":
-					for step, pitch := range map[int]int{0: 66, 2: 66 + scale.third, 4: 73, 6: 66 + scale.seventh, 8: 78, 16: 66} {
+					for step, pitch := range map[int]int{0: 66, 2: 66 + scale.third, 4: 66 + scale.fifth, 6: 66 + scale.seventh, 8: 78, 16: 66} {
 						if int(p.Data[step].Note) != pitch {
 							t.Fatalf("step %d = %d, want %d", step, p.Data[step].Note, pitch)
 						}
 					}
 				case "chords":
-					if !reflect.DeepEqual(p.Data[0].Notes, []int{66, 66 + scale.third, 73}) || !p.Data[7].Tie || !reflect.DeepEqual(p.Data[8].Notes, []int{66 + scale.third, 73, 66 + scale.seventh}) || !p.Data[31].Tie {
+					if !reflect.DeepEqual(p.Data[0].Notes, []int{66, 66 + scale.third, 66 + scale.fifth}) || !p.Data[7].Tie || !reflect.DeepEqual(p.Data[8].Notes, []int{66 + scale.third, 66 + scale.fifth, 66 + scale.seventh}) || !p.Data[31].Tie {
 						t.Fatal("voicing or held duration changed")
 					}
 				}

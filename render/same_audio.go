@@ -41,6 +41,12 @@ func SameAudio(score *notation.Score, a, b Options) bool {
 		if hasChain && point != project.GainAtMasterInput {
 			return math.Float32bits(exportGainFactor(a.MasterGainDB)) == math.Float32bits(exportGainFactor(b.MasterGainDB))
 		}
+		if movesMasterLevel(score) {
+			// A lane or scene setting adds its value to the export gain, and two
+			// export gains that round alike at the authored level can differ at
+			// another lane value. Only equal export gains are certain to match.
+			return validMasterGainDB(a.MasterGainDB) && a.MasterGainDB == b.MasterGainDB
+		}
 		gainA, gainB := scheduledMasterGainDB(authored, a), scheduledMasterGainDB(authored, b)
 		return validMasterGainDB(gainA) && validMasterGainDB(gainB) && math.Float32bits(engine.MasterGain(gainA)) == math.Float32bits(engine.MasterGain(gainB))
 	}

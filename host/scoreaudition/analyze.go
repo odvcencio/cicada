@@ -63,6 +63,18 @@ type Options struct {
 	// Target, when non-empty, compares the rendered mix against a built-in genre target
 	// (ambient, house, jungle, neosoul, ukg). Mutually exclusive with Against.
 	Target string
+	// TargetStyle, when set, records that Target was reached through a style
+	// card's mix_target; the report repeats it as target_style.
+	TargetStyle *TargetStyle
+}
+
+// TargetStyle says which style a --target comparison came from: the style id,
+// the genre target its card names, and the card's mix_target_fit ("close" or
+// "loose").
+type TargetStyle struct {
+	Style     string `json:"style"`
+	MixTarget string `json:"mix_target"`
+	Fit       string `json:"fit"`
 }
 
 type Report struct {
@@ -100,8 +112,20 @@ type Report struct {
 	// Pictures lists every image file written to -o, with its bar range.
 	Pictures  []Picture            `json:"pictures,omitempty"`
 	Reference *ReferenceComparison `json:"reference,omitempty"`
+	// TargetStyle is set when --target named a style id: the style, the genre
+	// target it maps to and how well that target fits the style.
+	TargetStyle *TargetStyle `json:"target_style,omitempty"`
+
+	// Advice lists what the measures say, in a stable order; always present,
+	// [] when there is nothing to say. KeyReading compares the written key to
+	// the heard key; StereoMix compares the mix's side to its mid.
+	Advice     []Advice         `json:"advice"`
+	KeyReading *KeyReading      `json:"key_reading,omitempty"`
+	StereoMix  *StereoMixReport `json:"stereo_mix,omitempty"`
 
 	rhythmGroups []int
+	// windowS is the length of the measured window in seconds.
+	windowS float64
 }
 
 type Facts struct {
@@ -115,6 +139,10 @@ type Facts struct {
 	FromBar     int          `json:"from_bar"`
 	Bars        int          `json:"bars"`
 	Swing       []SwingGroup `json:"swing,omitempty"`
+	// Feel lists the nudges and lane swings of the patterns that play in the
+	// analyzed bars. Nudges are as written; the whole step-pattern set also
+	// starts later by the earliest early nudge.
+	Feel []FeelFact `json:"feel,omitempty"`
 	// TempoChanges lists the scene tempo steps that govern the analyzed bars.
 	// When the range starts after a change, the first entry is the tempo at
 	// the first analyzed bar. tempo_bpm stays the score tempo.
@@ -132,6 +160,14 @@ type SwingGroup struct {
 	SwingPercent float64  `json:"swing_percent"`
 	Tracks       []string `json:"tracks"`
 	Patterns     []string `json:"patterns"`
+}
+
+// FeelFact is one pattern's nudge, or one drum lane's swing and nudge.
+type FeelFact struct {
+	Pattern      string  `json:"pattern"`
+	Lane         string  `json:"lane,omitempty"`
+	SwingPercent float64 `json:"swing_percent,omitempty"`
+	NudgeTicks   *int16  `json:"nudge_ticks,omitempty"`
 }
 
 type BarReport struct {
@@ -188,6 +224,8 @@ type TrackReport struct {
 	SameAsPreviousBar    int `json:"same_as_previous_bar"`
 	SameAsFourBarsBefore int `json:"same_as_four_bars_before"`
 	LongestSameRun       int `json:"longest_same_run"`
+	// longestRunStart is the zero-based analyzed bar where that run begins.
+	longestRunStart int
 
 	// Detail (DropDetail removes them): the track's level in each band over
 	// the range (dB re a full-scale RMS, in band order), the stem's RMS in
@@ -814,6 +852,29 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		trackSet[v][p.Tracks[pl.track].ID] = true
 		patternSet[v][*id] = true
 	}
+	feelSeen := map[string]bool{}
+	for _, pl := range notes.slotsUsed(fromTick, swingEnd, sustain, swingEnd) {
+		if pl.track >= len(p.Tracks) || pl.slot >= len(p.Tracks[pl.track].Slots) || !selected[pl.track] {
+			continue
+		}
+		if id := p.Tracks[pl.track].Slots[pl.slot]; id != nil {
+			feelSeen[*id] = true
+		}
+	}
+	for _, pat := range p.Patterns {
+		if !feelSeen[pat.ID] {
+			continue
+		}
+		if pat.NudgeTicks != 0 {
+			n := pat.NudgeTicks
+			r.Score.Feel = append(r.Score.Feel, FeelFact{Pattern: pat.ID, NudgeTicks: &n})
+		}
+		for _, lane := range notation.DrumLaneNames {
+			if feel, ok := pat.LaneFeel[lane]; ok {
+				r.Score.Feel = append(r.Score.Feel, FeelFact{Pattern: pat.ID, Lane: lane, SwingPercent: float64(feel.SwingPercent100) / 100, NudgeTicks: feel.NudgeTicks})
+			}
+		}
+	}
 	for v, g := range groups {
 		for t := range trackSet[v] {
 			g.Tracks = append(g.Tracks, t)
@@ -925,11 +986,12 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 		r.Reference = ref
 	case opts.Target != "":
-		ref, refErr := compareTarget(mix, rate, r.Loudness, opts.Target)
+		ref, refErr := compareTarget(mix, rate, r.Loudness, opts.Target, processingOf(p))
 		if refErr != nil {
 			return nil, refErr
 		}
 		r.Reference = ref
+		r.TargetStyle = opts.TargetStyle
 	}
 	if len(opts.Tracks) > 0 {
 		var chosen []TrackReport
@@ -941,6 +1003,24 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 		r.Tracks = chosen
 	}
+	// Advice runs last. It reads finished measures, returns no error and
+	// cannot change the outcome of the analysis.
+	r.StereoMix = measureStereoMix(mix, rate)
+	r.windowS = float64(mix.Len()) / float64(rate)
+	var heardChroma [12]float64
+	for _, f := range a.chroma {
+		for i := range heardChroma {
+			heardChroma[i] += f[i]
+		}
+	}
+	r.KeyReading = readKey(r.Score.WrittenKey, r.HeardKey, heardChroma)
+	var adviceTarget *GenreTarget
+	if opts.Target != "" {
+		if g, ok := LookupTarget(opts.Target); ok {
+			adviceTarget = &g
+		}
+	}
+	r.Advice = buildAdvice(r, adviceTarget)
 	return a, nil
 }
 
@@ -1112,27 +1192,38 @@ func rhythmProfile(env []float64, rate int, clock *project.TempoMap, meterMap se
 			continue
 		}
 		pat := act.pattern[b]
+		lanes := act.lanes[b]
 		for s := 0; s < slots; s++ {
 			tick := int64(s) * seq.TicksPerStep
+			// expected holds where the slot's hits are placed: one tick for a
+			// pattern, one per distinct lane delay for a drum kit with feel.
+			expected := []int64{tick}
 			if pat != nil && pat.Len > 0 {
 				g := pat.GridTicks()
-				if tick%g == 0 && (tick/g)%2 == 1 {
-					tick += (g*int64(pat.SwingPermille) + 500) / 1000
+				if tick%g == 0 {
+					step := tick / g
+					expected[0] = tick + seq.FeelDelay(pat, step)
+					if lanes != nil && seq.FeelEnabled {
+						for lane := range lanes {
+							if lanes[lane].Len == 0 || !hasGate(&lanes[lane]) {
+								continue
+							}
+							if t := tick + seq.FeelDelay(&lanes[lane], step); !slices.Contains(expected, t) {
+								expected = append(expected, t)
+							}
+						}
+					}
 				}
 				if !swingSet {
 					swing, swingSet = 50+float64(pat.SwingPermille)/20, true
 				}
 			}
-			sample := clock.SampleAtTick(meterMap.BarStart(int64(from+b))+tick) - base
-			t := float64(sample) / float64(rate)
-			i0 := int(math.Ceil((t - 0.02) * float64(rate) / onsetHop))
-			i1 := int(math.Floor((t + 0.03) * float64(rate) / onsetHop))
-			if i1 >= len(env) {
-				continue
-			}
 			var m float64
-			for i := max(0, i0); i <= i1; i++ {
-				m = math.Max(m, env[i])
+			for _, t := range expected {
+				m = math.Max(m, windowMax(env, rate, clock, meterMap, base, int64(from+b), t))
+			}
+			if m < 0 {
+				continue
 			}
 			prof[s] += m
 			cnt[s]++
@@ -1170,4 +1261,32 @@ func meterText(p *project.Project) string {
 		text += strconv.Itoa(g)
 	}
 	return text
+}
+
+// hasGate reports whether any step of a pattern plays a note.
+func hasGate(p *seq.Pattern) bool {
+	for i := uint8(0); i < p.Len; i++ {
+		if step, err := seq.UnpackStep(p.Steps[i]); err == nil && step.Gate {
+			return true
+		}
+	}
+	return false
+}
+
+// windowMax is the largest onset strength from 20 ms before to 30 ms after
+// the tick, which is counted from the start of the bar. It returns -1 when the
+// window lies past the end of the envelope.
+func windowMax(env []float64, rate int, clock *project.TempoMap, meterMap seq.MeterMap, base, bar, tick int64) float64 {
+	sample := clock.SampleAtTick(meterMap.BarStart(bar)+tick) - base
+	t := float64(sample) / float64(rate)
+	i0 := int(math.Ceil((t - 0.02) * float64(rate) / onsetHop))
+	i1 := int(math.Floor((t + 0.03) * float64(rate) / onsetHop))
+	if i1 >= len(env) {
+		return -1
+	}
+	var m float64
+	for i := max(0, i0); i <= i1; i++ {
+		m = math.Max(m, env[i])
+	}
+	return m
 }

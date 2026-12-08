@@ -147,7 +147,7 @@ instrument plucked {
   voice mono {
     let burst = noise() * env(gate, 1ms) * velocity
     let string = comb(burst, 1 / pitch, 0.995, 0.5)
-    out = string * env(gate, 1600ms) * 0.3
+    out = string * env(gate, 1600ms)
   }
 }
 track strings plucked {}

@@ -12,7 +12,12 @@ import (
 	"m31labs.dev/cicada/notation"
 )
 
-const expressionTestSource = `track lead acid {}
+// The acid voice plays bend and vibrato rows only, so the fixture that holds
+// all four rows uses a graph voice that reads pressure and timbre.
+const expressionTestSource = `instrument expressive {
+  voice mono { out = sine(pitch) * env(gate, 300ms) * (0.5 + pressure * 0.5) * (1 - timbre * 0.5) }
+}
+track lead expressive {}
 pattern take {
   c4 - - .
   bend: +50ct . -1200ct 0ct

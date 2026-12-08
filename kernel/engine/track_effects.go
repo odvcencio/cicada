@@ -17,7 +17,7 @@ func ChorusControlFits(track *TrackConfig) bool {
 
 // EqControlFits requires a single owned eq stage for a track control.
 func EqControlFits(track *TrackConfig) bool {
-	return serialChainLiveEnabled && uniqueInsertKind(track, TrackEffectEQ)
+	return serialChainLiveEnabled && uniqueInsertKind(track, TrackEffectEQ) && eqControlStereo(track)
 }
 
 // DriveControlFits requires a single owned drive stage for a track control.
@@ -56,6 +56,8 @@ const (
 	TrackEffectPhaser
 	TrackEffectGate
 	TrackEffectConvolution
+	TrackEffectBitcrush
+	TrackEffectClipper
 )
 
 // TrackEffectConfig is copied into independent, bounded audio-thread state.
@@ -172,6 +174,9 @@ func trackInsertLatency(p *TrackConfig, rate int) int {
 		}
 		if inlineTimeFXEnabled && s.Kind == TrackEffectConvolution {
 			n += s.convolutionLatency()
+		}
+		if inlineTimeFXEnabled && s.Kind == TrackEffectClipper {
+			n += s.clipperLatency()
 		}
 	}
 	return n

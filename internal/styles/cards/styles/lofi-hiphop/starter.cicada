@@ -1,0 +1,101 @@
+cicada 2
+
+title "Lo-fi hip-hop"
+
+tempo 80
+
+key c major
+
+fx crush bitcrush {
+  bits = 12
+  rate = 26040Hz
+}
+
+instrument sinebass {
+  octave = 2
+  voice mono {
+    out = sine(pitch) * adsr(gate, 4ms, 300ms, 0.6, 120ms) * velocity
+  }
+}
+
+instrument crackle {
+  octave = 4
+  voice mono {
+    out = highpass(noise(), 3000Hz) * env(gate, 5ms) * velocity
+  }
+}
+
+track kit drums {
+  level = -8dB
+  insert = crush
+}
+
+track bass sinebass {
+  level = -15dB
+  octave = 1
+}
+
+track keys piano {
+  level = -4dB
+  octave = 3
+}
+
+track vinyl crackle {
+  level = -6dB
+}
+
+pattern lazy drums {
+  swing = 50%
+  swing_ch = 58%
+  swing_oh = 58%
+  bd: X... .... X... .... X... .... X... ..x.
+  sd: .... X... .... X... .... X... .... X...
+  ch: xxxx xxxx xxxx xxxx xxxx xxxx xxxx ....
+  oh: .... .... .... .... .... .... .... x...
+}
+
+pattern roots-one {
+  swing = 50%
+  2 - - - - - - - 5, - - - - - - - 1 - - - - - - - - - - - - - - -
+}
+
+pattern roots-two {
+  swing = 50%
+  4 - - - - - - - - - - - - - - - 3 - - - - - - - - - - - - - - -
+}
+
+pattern chords-one {
+  swing = 50%
+  [2 4 6 1'] - - - - - - - [7, 2 4 5] - - - - - - - [1 3 5 7] - - - - - - - - - - - - - - -
+}
+
+pattern chords-two {
+  swing = 50%
+  [4 6 1' 3'] - - - - - - - - - - - - - - - [3 5 7 2'] - - - - - - - - - - - - - - -
+}
+
+pattern dust {
+  swing = 50%
+  1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20 1?20
+}
+
+scene one {
+  kit = lazy
+  bass = roots-one
+  keys = chords-one
+  vinyl = dust
+}
+
+scene two {
+  kit = lazy
+  bass = roots-two
+  keys = chords-two
+  vinyl = dust
+}
+
+song {
+  one*2
+  two*2
+  one*2
+  two*2
+}

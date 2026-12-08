@@ -1,0 +1,112 @@
+import "std/transitions"
+
+title "Standard transitions"
+
+tempo 120
+
+key a minor
+
+seed 4242
+
+// One build, one drop and one outro, ten bars at 120 BPM (2 s a bar).
+// The riser and the swell last as long as the four bars they rise through,
+// so their length is 8 s. The downlifter falls through the two outro bars.
+
+track bass acid {
+  level = -12dB
+  cutoff = 520Hz
+}
+
+track beat drums {
+  level = -10dB
+}
+
+track up transitions.riser {
+  level = -12dB
+  length = 8s
+}
+
+track pad transitions.swell {
+  level = -12dB
+  length = 8s
+}
+
+track hit transitions.impact {
+  level = -8dB
+}
+
+track low transitions.sub-drop {
+  level = -8dB
+}
+
+track out transitions.downlifter {
+  level = -12dB
+  length = 4s
+}
+
+pattern groove {
+  gate = 55%
+  1^ . 1 . 5 . 1 . 1^ . 1 . 7, . 5 .
+}
+
+pattern hats drums {
+  ch: x.x. x.x. x.x. x.x.
+}
+
+pattern full drums {
+  bd: X... X... X... X...
+  sd: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+}
+
+pattern pad-rise {
+  step = 1/4
+  gate = 100%
+  1 - - - - - - - - - - - - - - -
+}
+
+pattern four-bar-rise {
+  step = 1/4
+  gate = 100%
+  1 - - - - - - - - - - - - - - -
+}
+
+pattern hit-on-the-one {
+  step = 1/4
+  1 . . . . . . . . . . . . . . .
+}
+
+pattern drop-on-the-one {
+  step = 1/4
+  1 . . . . . . . . . . . . . . .
+}
+
+pattern fall {
+  step = 1/4
+  gate = 100%
+  1 - - - - - - -
+}
+
+scene build {
+  beat = hats
+  up = four-bar-rise
+  pad = pad-rise
+}
+
+scene drop {
+  bass = groove
+  beat = full
+  hit = hit-on-the-one
+  low = drop-on-the-one
+}
+
+scene outro {
+  bass = groove
+  out = fall
+}
+
+song {
+  build*4
+  drop*4
+  outro*2
+}

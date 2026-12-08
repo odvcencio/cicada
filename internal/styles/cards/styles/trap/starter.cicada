@@ -1,0 +1,114 @@
+cicada 2
+
+title "Trap"
+
+tempo 140
+
+key c phrygian
+
+track drums drums {
+  level = -9dB
+}
+
+instrument sub808 {
+  octave = 2
+  voice mono {
+    out = tanh(sine(pitch) * 1.6) * adsr(gate, 3ms, 900ms, 0.7, 150ms) * velocity
+  }
+}
+
+track hats drums {
+  level = -9dB
+}
+
+track sub sub808 {
+  level = -13dB
+  octave = 1
+}
+
+track pad string_machine {
+  level = -2dB
+  octave = 3
+}
+
+pattern verse-beat drums {
+  swing = 50%
+  bd: X... .... .... X... .... X... .... ....
+  sd: .... .... X... .... .... .... X... x.x.
+  cp: .... .... X... .... .... .... X... ....
+  ch: x.x. x.x. x.x. x.x. x.x. x.x. x.x. x.x.
+}
+
+pattern hook-beat drums {
+  swing = 50%
+  bd: X... .... .... X... .... X... .... ....
+  sd: .... .... X... .... .... .... X... x.x.
+  cp: .... .... X... .... .... .... X... ....
+}
+
+pattern hook-hats drums {
+  step = 1/32
+  swing = 50%
+  ch: x... x... x... xxx. x... x... x... x... x... x... x... xxx. x... x... x... x...
+}
+
+pattern roll-beat drums {
+  swing = 50%
+  bd: X... .... .... X... .... X... .... ....
+  sd: .... .... X... .... .... .... X... x.x.
+  cp: .... .... X... .... .... .... X... ....
+}
+
+pattern triplet-hats drums {
+  step = 1/8
+  swing = 50%
+  ch: xxxx*3 xxxx*3
+}
+
+pattern low {
+  swing = 50%
+  5 - - - - - - - - - 5 - 6~ 5 - .
+}
+
+pattern low-up {
+  swing = 50%
+  6 - - - - - - - - - 6 - 5~ 6 - .
+}
+
+pattern held {
+  swing = 50%
+  [1 3 5] - - - - - - - - - - - - - - -
+}
+
+pattern held-up {
+  swing = 50%
+  [2 4 6] - - - - - - - - - - - - - - -
+}
+
+scene verse {
+  drums = verse-beat
+  hats = stop
+  sub = low
+  pad = held
+}
+
+scene hook {
+  drums = hook-beat
+  hats = hook-hats
+  sub = low-up
+  pad = held-up
+}
+
+scene hook-triplet {
+  drums = roll-beat
+  hats = triplet-hats
+  sub = low
+  pad = held
+}
+
+song {
+  verse*2
+  hook*2
+  verse*2
+  hook-triplet*2
+}

@@ -59,7 +59,7 @@ func newTrackEffectChainAtTempo(rate int, bpmMilli int64, specs []TrackEffectCon
 			}
 			c.latency += fx.DriveLatencyFrames
 		case TrackEffectEQ:
-			if p.hasDynamicEQ() {
+			if p.usesExtraEQ() {
 				err = s.initExtraStage(p, rate, bpmMilli)
 			} else {
 				s.eq, err = pro.NewEQ(rate, p.eqBands())
@@ -73,6 +73,9 @@ func newTrackEffectChainAtTempo(rate int, bpmMilli int64, specs []TrackEffectCon
 			if err == nil {
 				err = s.comp.SetParams(*p.Comp)
 				s.sidechainTrack = p.SidechainTrack
+				if err == nil {
+					err = s.initCompKey(p, rate)
+				}
 			}
 		case TrackEffectDeesser:
 			s.deesser, err = fx.NewDeesser(rate, *p.Deesser)
@@ -90,10 +93,10 @@ func newTrackEffectChainAtTempo(rate int, bpmMilli int64, specs []TrackEffectCon
 			}
 		case TrackEffectWidth:
 			s.width, err = pro.NewWidth(rate, *p.Width)
-		case TrackEffectDelay, TrackEffectTape, TrackEffectReverb, TrackEffectMultiband, TrackEffectPhaser, TrackEffectGate, TrackEffectConvolution:
+		case TrackEffectDelay, TrackEffectTape, TrackEffectReverb, TrackEffectMultiband, TrackEffectPhaser, TrackEffectGate, TrackEffectConvolution, TrackEffectBitcrush, TrackEffectClipper:
 			err = s.initExtraStage(p, rate, bpmMilli)
 			if err == nil {
-				c.latency += p.gateLatency(rate) + p.convolutionLatency()
+				c.latency += p.gateLatency(rate) + p.convolutionLatency() + p.clipperLatency()
 			}
 		}
 		if err != nil {
@@ -126,6 +129,7 @@ func (c *trackEffectChain) processChain(l, r float32, tap func(track int) (float
 		case s.comp != nil:
 			if trackSidechainEnabled && s.sidechainTrack > 0 && tap != nil {
 				scL, scR := tap(s.sidechainTrack - 1)
+				scL, scR = s.filterCompKey(scL, scR)
 				l, r = s.comp.ProcessSidechain(l, r, scL, scR)
 			} else {
 				l, r = s.comp.Process(l, r)

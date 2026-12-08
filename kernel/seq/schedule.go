@@ -354,6 +354,9 @@ func swingDelay(permille uint16, absoluteStep int64) int64 {
 }
 
 func swingDelayForGrid(p *Pattern, step int64) int64 {
+	if FeelEnabled {
+		return FeelDelay(p, step)
+	}
 	if step&1 == 0 {
 		return 0
 	}

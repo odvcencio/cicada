@@ -1,0 +1,66 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "tech-house",
+  "name": "Tech house",
+  "aliases": ["tech house", "dirty tech house"],
+  "summary": "House kick and a syncopated octave-up kick, claps on the up beats, a sub on every beat tuned to the kick, and a saturated drum bus.",
+  "tempo": {"min_bpm": 122, "max_bpm": 127, "typical_bpm": 125, "basis": "sourced", "sources": ["A:tech-house"], "typical_basis": "unsourced"},
+  "feel": [
+    {"text": "Swing is 'custom'; no source gives an amount.", "basis": "sourced", "sources": ["A:tech-house"]},
+    {"text": "The starter writes swing = 56% on every pattern.", "value": "swing = 56%", "basis": "unsourced"},
+    {"text": "A tutorial writes its house drum grid at 123 BPM.", "basis": "sourced", "sources": ["NI-patterns"]}
+  ],
+  "harmony": [
+    {"text": "One-chord minor riffs.", "value": "key f# minor", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "The kick is the house kick, on every beat.", "value": "bd: X... X... X... X...", "basis": "sourced", "sources": ["W:House music", "A:tech-house"]},
+    {"text": "A syncopated kick an octave up joins the main kick.", "basis": "sourced", "sources": ["A:tech-house"]},
+    {"text": "The starter plays the octave-up kick on its own drum track, tuned an octave above the main kick.", "value": "bd: .... ..x. ...x ....  (bar 1 of 2)", "basis": "unsourced"},
+    {"text": "Claps on every up beat.", "basis": "sourced", "sources": ["A:tech-house"]},
+    {"text": "An up beat is step 3 of each beat in the 16-step grid.", "value": "cp: ..x. ..x. ..x. ..x.", "basis": "derived", "sources": ["A:tech-house"]},
+    {"text": "The snare double-hits every 2 bars.", "basis": "sourced", "sources": ["A:tech-house"]},
+    {"text": "The starter puts the double-hit on the last two steps of a 2-bar pattern; the source gives 'every 2 bars' and no position.", "value": "sd (2 bars): ... ..xx at the end of bar 2", "basis": "unsourced"},
+    {"text": "Open hats off the beat.", "value": "oh: ..x. ..x. ..x. ..x.", "basis": "sourced", "sources": ["A:tech-house"]},
+    {"text": "A ride on 8ths.", "basis": "sourced", "sources": ["A:tech-house"]},
+    {"text": "Cicada has no ride lane; the starter plays the 8ths on cy, a cymbal that rings 1.5 s by default.", "value": "cy: x.x. x.x. x.x. x.x.", "basis": "derived", "sources": ["A:tech-house"]},
+    {"text": "A tom every 2 bars.", "basis": "sourced", "sources": ["A:tech-house"]},
+    {"text": "The starter puts the tom on the last beat of a 2-bar pattern; the source gives 'every 2 bars' and no position.", "value": "ht (2 bars): x... at the end of bar 2", "basis": "unsourced"},
+    {"text": "A house grid puts the kick on every beat and the clap on beats 2 and 4, with a snare on step 16 at velocity 86.", "value": "bd: X... X... X... X...   cp: .... X... .... X...", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "Open hats play on the off-beat 8ths, and closed hats on 8ths at velocity 86 plus step 8.", "value": "oh: ..x. ..x. ..x. ..x.", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "Cicada's x6 is velocity 84, the nearest step to 86. The snare on step 16 and the closed hats are written with it. No source gives a velocity for step 8 of the closed hats; x6 there is the card's reading.", "value": "sd: .... .... .... ...x6   ch: x6.x6. x6.x6x6 x6.x6. x6.x6.", "basis": "derived", "sources": ["NI-patterns"]},
+    {"text": "The clap differs: this grid puts it on beats 2 and 4, and the tech-house source puts it on every up beat. The starter keeps the up-beat clap.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "A sub on each beat, tuned to the kick.", "basis": "sourced", "sources": ["A:tech-house"]},
+    {"text": "The kick is tuned 2 semitones to the key (F sharp), and the sub layer is tuned to match.", "basis": "sourced", "sources": ["A:tech-house"]},
+    {"text": "The starter's key is F sharp minor; its kick is bd_tune = 46.25Hz (F sharp 1) and its sub plays the root on each beat.", "value": "bd_tune = 46.25Hz", "basis": "derived", "sources": ["A:tech-house"]},
+    {"text": "A riff over the sub.", "value": "acid riff on degrees 1, 5, 4", "basis": "unsourced"},
+    {"text": "A sub or 808 fundamental sits between D#1 and G#1, which is 38.89 to 51.91 Hz.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "Other sources give about 36 to 50 Hz and a bass fundamental of 40 to 80 Hz; see sub-in-range.", "basis": "sourced", "sources": ["CG-bass", "iZ-low"]}
+  ],
+  "palette": [
+    {"text": "Short distorted kicks, noisy snares and quick hats.", "basis": "sourced", "sources": ["W:Tech house"]}
+  ],
+  "form": [
+    {"text": "The form follows house: a 16- or 32-bar intro and outro for DJ mixing.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "A saturated drum bus with parallel glue.", "basis": "sourced", "sources": ["A:tech-house"]},
+    {"text": "The starter runs the drums through a soft drive at half mix, then a compressor at 0.4 mix, which blends the compressed signal under the dry one.", "value": "insert = bus -> glue", "basis": "derived", "sources": ["A:tech-house"]},
+    {"text": "The drive at 0.5 mix and the compressor at 0.4 mix are the starter's choice; no source gives amounts.", "basis": "unsourced"},
+    {"text": "Sidechain ducking in house can use a drawn volume curve of one quarter note, with a depth set by a mix control (70 % in the example) and a band mode so that only the low band, below about 300 Hz, ducks.", "basis": "sourced", "sources": ["CG-sc"]},
+    {"text": "When a compressor does the ducking, the key signal is high-passed at 200 Hz so that a long kick does not over-duck.", "basis": "sourced", "sources": ["CG-sc"]},
+    {"text": "The house audition target fits loosely: it is the nearest of the 10 targets.", "basis": "unsourced"}
+  ],
+  "mix_target": "house",
+  "mix_target_fit": "loose",
+  "techniques": ["kick-bass-duck", "parallel-compression", "bus-glue", "mastering-chain", "ott-multiband", "sidechain-pump", "soft-clip-before-limiter", "low-band-duck", "volume-shaper-pump", "sub-in-range", "clipper-on-drums"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "beat", "lane": "bd", "is": "pulse:4", "basis": "derived", "sources": ["W:House music", "A:tech-house"]},
+    {"pattern": "beat", "lane": "cp", "is": "pulse:4+2", "basis": "derived", "sources": ["A:tech-house"]},
+    {"pattern": "beat", "lane": "oh", "is": "pulse:4+2", "basis": "derived", "sources": ["A:tech-house"]},
+    {"pattern": "beat", "lane": "cy", "is": "pulse:2", "basis": "derived", "sources": ["A:tech-house"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 125, "key": "f# minor", "swing_percent": 56, "bars": 8, "native_only": false}
+}

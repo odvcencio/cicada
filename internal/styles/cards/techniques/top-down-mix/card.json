@@ -1,0 +1,91 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "top-down-mix",
+  "name": "Mix from the buses down",
+  "aliases": [
+    "top-down mixing",
+    "bus first mixing",
+    "mix bus first",
+    "submix first"
+  ],
+  "summary": "Process the mix bus first, then the submixes with drums and bass first and the other instruments pulled down about 18 dB, then single tracks; the snippet shows 2 buses and a master chain.",
+  "when": [
+    {
+      "text": "The order of work is: route to submixes; make a static mix; fix glaring track faults; process the mix bus; process the submixes, drums and bass first with the others pulled down about 18 dB; then the tracks; then the bus again.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-topdown"
+      ]
+    },
+    {
+      "text": "On the mix bus, saturation and compression come first, and EQ only for a specific reason.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-topdown"
+      ]
+    },
+    {
+      "text": "It fails for faults that live on a track, and heavy bus processing means the stems no longer sum to the mix.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-topdown"
+      ]
+    },
+    {
+      "text": "A mastering engineer taking stems wants 3 to 6 stems that share a start and end, carry no bus processing or limiting and are cleaned of clicks; use it only when the mix cannot be fixed at the mix.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-stem"
+      ]
+    },
+    {
+      "text": "The snippet shows structure and does not prove the order of work: 2 buses with a glue compressor on both (bus drumbus and bus musicbus, tracks routed with out = ), a pad pulled down 18 dB, and a master chain of the glue compressor and the limiter. The bus settings are those of the bus-glue card, not a source of this card.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The pad's level = -18dB is the sourced 'others pulled down about 18 dB'; the snippet pulls down 1 track as an example.",
+      "basis": "derived",
+      "sources": [
+        "iZ-topdown"
+      ]
+    },
+    {
+      "text": "cicada stems writes a bus-<name>.wav for a bus. cicada verify-stems on the snippet's stems reported 10 float32 stems and a pre-comp residual of -148.28 dBFS; a bus with inserts is not checked against the sum of the bus inputs, so the music and sfx sums are what the check proves.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The browser profile refuses a custom group bus, so the card is native only.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "level",
+      "value": "-18dB",
+      "basis": "derived",
+      "sources": [
+        "iZ-topdown"
+      ]
+    }
+  ],
+  "steps": [
+    "Route the tracks to submixes: bus drumbus { insert = dynamics.bus-glue } and track kit drums { out = drumbus }; likewise for the other instruments.",
+    "Make a static mix with levels only, and fix glaring faults on the track that has them.",
+    "Write the master chain and process the mix bus first: master { insert = dynamics.bus-glue -> dynamics.limiter }.",
+    "Process the drums bus and the bass first, and pull the other instruments down about 18 dB (level = -18dB) while you do.",
+    "Process single tracks last, then listen to the master chain again.",
+    "Run cicada stems and cicada verify-stems. If a mastering engineer needs stems, send them without the bus processing and the limiter."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [
+        "std/dynamics"
+      ],
+      "native_only": true
+    }
+  ],
+  "styles": [],
+  "advice": []
+}

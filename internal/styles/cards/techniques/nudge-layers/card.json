@@ -1,0 +1,76 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "nudge-layers",
+  "name": "Nudge a layer early or late",
+  "aliases": [
+    "micro timing",
+    "push and pull timing",
+    "layer offset",
+    "clap before the beat",
+    "stiff timing"
+  ],
+  "summary": "nudge and nudge_<lane> move a pattern or one drum lane a few milliseconds early or late; layered hits stay under 40 ms apart so they still sound like one hit.",
+  "when": [
+    {
+      "text": "Two fast-attack sounds 40 ms or more apart are heard as two events, so a layer that should fuse stays under 40 ms.",
+      "basis": "sourced",
+      "sources": [
+        "RITMO"
+      ]
+    },
+    {
+      "text": "House claps sit just before the beat.",
+      "basis": "sourced",
+      "sources": [
+        "A:main-room"
+      ]
+    },
+    {
+      "text": "Boom-bap claps sit a few milliseconds late.",
+      "basis": "sourced",
+      "sources": [
+        "A:boom-bap"
+      ]
+    },
+    {
+      "text": "A nudge in Cicada is at most 120 ms and at most a quarter of its pattern's step; the nudge sizes below are the card's own choice.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "nudge_cp",
+      "value": "-8ms",
+      "basis": "unsourced"
+    },
+    {
+      "name": "nudge_sd",
+      "value": "8ms",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Write nudge_cp = -8ms for a clap layer a little early, or nudge_sd = 8ms for a snare a little late. nudge = -6ms moves a whole pattern.",
+    "An early nudge cannot start a note before the song does, so Cicada starts every other step pattern later by the same amount. The first hit of the song is late by at most the earliest nudge, never more than a quarter of a step.",
+    "Automation and modulators do not move with the shifted patterns, so they sound early by that amount against the notes.",
+    "cicada check refuses an early nudge in a score that also has a performance, arp, chord, scale_lock or strum pattern or an audio clip. Nudge the other patterns later instead.",
+    "Keep the gap between layered hits under 40 ms."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "boom-bap",
+    "deep-house",
+    "lofi-hiphop",
+    "neo-soul",
+    "techno",
+    "uk-garage"
+  ],
+  "advice": []
+}

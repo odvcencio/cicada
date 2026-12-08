@@ -234,21 +234,30 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	if err := validateChorusAutomation(&cfg); err != nil {
 		return nil, err
 	}
+	// Each live control that a portable image cannot play is refused where it
+	// enters the image: the prepared controls, the macro mappings, the routes
+	// and the master level in the scene settings. portableControlRefusal holds
+	// the list.
 	for _, control := range cfg.Automation {
-		if id := kernel.ParamID(control.Index); id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackDriveMix {
-			return nil, imageError("portable images do not support live track EQ or drive controls; play and render the score natively")
-		} else if id == kernel.ParamMixBusLevel || id == kernel.ParamMixBusPan {
-			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
+		if text := portableControlRefusal(kernel.ParamID(control.Index)); text != "" {
+			return nil, imageError(text)
 		}
 	}
 	for _, mapping := range cfg.MacroMappings {
-		if id := kernel.ParamID(mapping.Param); id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackDriveMix {
-			return nil, imageError("portable images do not support live track EQ or drive controls; play and render the score natively")
+		if text := portableControlRefusal(kernel.ParamID(mapping.Param)); text != "" {
+			return nil, imageError(text)
 		}
 	}
 	for _, route := range cfg.Routes {
-		if id := kernel.ParamID(route.Param); id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackDriveMix {
-			return nil, imageError("portable images do not support live track EQ or drive controls; play and render the score natively")
+		if text := portableControlRefusal(kernel.ParamID(route.Param)); text != "" {
+			return nil, imageError(text)
+		}
+	}
+	for _, scene := range cfg.Scenes {
+		for _, setting := range scene.Settings {
+			if setting.ID == kernel.ParamMixMasterLevel {
+				return nil, imageError(portableControlRefusal(setting.ID))
+			}
 		}
 	}
 	version := uint16(masterSoloImageVersion)
@@ -262,6 +271,9 @@ func Encode(cfg engine.Config) ([]byte, error) {
 		}
 		if spec.GroupBus > 0 {
 			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
+		}
+		if text := engine.StripRefusal(&spec); text != "" {
+			return nil, imageError(text)
 		}
 		for _, stage := range spec.InsertChain {
 			if stage.SidechainTrack > 0 {
@@ -436,6 +448,9 @@ func Encode(cfg engine.Config) ([]byte, error) {
 		if spec.GroupBus > 0 {
 			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
 		}
+		if text := engine.StripRefusal(&spec); text != "" {
+			return nil, imageError(text)
+		}
 		for _, stage := range spec.InsertChain {
 			if stage.SidechainTrack > 0 {
 				return nil, imageError("portable images do not support track external sidechain; play and render the score natively")
@@ -530,6 +545,9 @@ func Encode(cfg engine.Config) ([]byte, error) {
 		if err := cfg.CompMusic.Validate(); err != nil {
 			return nil, err
 		}
+		if err := validatePortableComp(cfg.CompMusic); err != nil {
+			return nil, err
+		}
 		if cfg.CompSidechainTrack < 0 || cfg.CompSidechainTrack > cfg.Tracks && cfg.CompSidechainTrack != engine.SFXSidechain {
 			return nil, imageError("invalid compressor sidechain track")
 		}
@@ -579,6 +597,9 @@ func Encode(cfg engine.Config) ([]byte, error) {
 		}
 		if spec.GroupBus > 0 {
 			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
+		}
+		if text := engine.StripRefusal(&spec); text != "" {
+			return nil, imageError(text)
 		}
 		for _, stage := range spec.InsertChain {
 			if stage.SidechainTrack > 0 {
@@ -755,6 +776,9 @@ func Encode(cfg engine.Config) ([]byte, error) {
 			if pattern.Humanize != 0 {
 				return nil, imageError("portable images have no pattern humanize")
 			}
+			if seq.HasFeel(&pattern) {
+				return nil, imageError("portable images have no pattern nudge or lane swing")
+			}
 			w.byte(pattern.Len)
 			w.u16(pattern.SwingPermille)
 			w.byte(byte(pattern.Transpose))
@@ -771,6 +795,9 @@ func Encode(cfg engine.Config) ([]byte, error) {
 					return nil, imageError("missing drum lane bank")
 				}
 				for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
+					if bank.Drums != nil && seq.HasFeel(&bank.Drums[slot][lane]) {
+						return nil, imageError("portable images have no pattern nudge or lane swing")
+					}
 					for step := uint8(0); step < pattern.Len; step++ {
 						w.u32(bank.Drums[slot][lane].Steps[step])
 					}
@@ -1890,6 +1917,9 @@ func validateSceneSetting(cfg *engine.Config, setting engine.SceneSetting) error
 		if setting.ID >= kernel.ParamTrackEqFrequency && setting.ID <= kernel.ParamTrackDriveMix {
 			return imageError("portable images do not support live track EQ or drive controls; play and render the score natively")
 		}
+		if text := nativeOnlyControlRefusal(setting.ID); text != "" {
+			return imageError(text)
+		}
 	} else if setting.Track != 0xff {
 		return imageError("global scene parameter needs the global owner")
 	}
@@ -2013,4 +2043,20 @@ func readExpression(r *reader) (seq.Expression, error) {
 		*value = math.Float32frombits(bits)
 	}
 	return expression, expression.Validate()
+}
+
+// portableControlRefusal is the refusal text for a live control that portable
+// images do not play, or "" for a control they do. New native-only controls
+// are added here once; the prepared controls, the macro mappings and the
+// routes all refuse them.
+func portableControlRefusal(id kernel.ParamID) string {
+	switch {
+	case id >= kernel.ParamTrackEqFrequency && id <= kernel.ParamTrackDriveMix:
+		return "portable images do not support live track EQ or drive controls; play and render the score natively"
+	case id == kernel.ParamMixBusLevel || id == kernel.ParamMixBusPan:
+		return "portable images do not support custom group buses; play and render the score natively"
+	case id == kernel.ParamMixMasterLevel:
+		return "portable images do not support master level automation; play and render the score natively"
+	}
+	return nativeOnlyControlRefusal(id)
 }

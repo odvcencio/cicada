@@ -1,0 +1,59 @@
+cicada 2
+
+title "MIDI effects on a pattern"
+
+tempo 108
+
+key d dorian
+
+seed 4107
+
+track keys poly_keys {
+  level = -3dB
+}
+
+track pad poly_keys {
+  level = -9dB
+}
+
+track lead tine_ep {
+  level = -6dB
+}
+
+// An arpeggio: each held chord becomes a run of single notes, two octaves
+// high, a sixteenth note apart.
+pattern run notes {
+  step = 1/8
+  arp = updown
+  arp_rate = 1/16
+  arp_octaves = 2
+  arp_gate = 70%
+  [d3 f3 a3] - - - [g3 b3 d4] - - -
+}
+
+// A chord maker with a strum: each note grows into a minor seventh, and the
+// notes of the chord start 20 ticks apart.
+pattern stack notes {
+  step = 1/4
+  chord = min7
+  strum = 20ticks
+  d3 - f3 -
+}
+
+// A scale lock: the notes that the key does not have move to the nearest note
+// that it has. The G# becomes G and the C# becomes C.
+pattern fixed notes {
+  step = 1/8
+  scale_lock = on
+  d4 f4 g#4 a4 c#5 a4 f4 d4
+}
+
+scene main {
+  keys = run
+  pad = stack
+  lead = fixed
+}
+
+song {
+  main*4
+}

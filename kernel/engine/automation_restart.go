@@ -39,6 +39,8 @@ func (e *Engine) restartAutomationLanes() bool {
 			e.setDelayDivision(base.delay.Division) // The authored time is a tempo division.
 		} else if lane.id == kernel.ParamFxTapeTime && tapeEnabled && e.tapeA != nil {
 			e.setDelayDivision(base.tape.Division)
+		} else if insertParamsEnabled && e.restoreInsertLane(lane, base) {
+			// Automatic makeup is not one number; the lane's control went back to it.
 		} else if lane.id == kernel.ParamFxCompMakeup && e.compMusic != nil {
 			params := e.compMusic.Params()
 			params.MakeupAuto, params.MakeupDB = base.compressor.MakeupAuto, base.compressor.MakeupDB
@@ -58,7 +60,7 @@ func (e *Engine) committedValue(track uint8, id kernel.ParamID) (float32, bool) 
 	if track == 0xff {
 		slot = ParameterGlobalSlot
 	}
-	if slot > ParameterGlobalSlot || id >= kernel.ParamCount {
+	if slot > ParameterGlobalSlot || int(id) >= paramSlots {
 		return 0, false
 	}
 	bits := e.savedParameters[slot][id]
@@ -71,6 +73,9 @@ func (e *Engine) committedValue(track uint8, id kernel.ParamID) (float32, bool) 
 // registry IDs are consecutive, so one array stands for the group's switch.
 func (e *Engine) authoredValue(lane automationLane, base *sceneParameterState) (float32, bool) {
 	id := lane.id
+	if masterLevelEnabled && int(id) < len(kernel.Params) && kernel.Params[id].Scope == "master" {
+		return e.authoredMasterValue(lane)
+	}
 	if lane.track == 0xff {
 		d, r, c := &base.delay, &base.reverb, &base.compressor
 		pingpong := 0.0
@@ -124,6 +129,9 @@ func (e *Engine) authoredValue(lane automationLane, base *sceneParameterState) (
 			return 0, false
 		}
 		return float32([...]float64{p.chainDrive.GainDB, p.chainDrive.ToneHz, p.chainDrive.Mix}[id-kernel.ParamTrackDriveGain]), true
+	case insertParamsEnabled && isInsertParam(id):
+		value, number, _ := authoredInsertValue(p, id)
+		return value, number
 	case id >= kernel.ParamAmpDrive && id <= kernel.ParamAmpOutput:
 		if !p.hasAmp {
 			return 0, false

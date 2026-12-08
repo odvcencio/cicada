@@ -1,0 +1,166 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "low-band-duck",
+  "name": "Duck only the low band of the bass",
+  "aliases": [
+    "band-limited ducking",
+    "low band sidechain",
+    "dynamic eq duck",
+    "duck the low band"
+  ],
+  "summary": "A dynamic EQ low shelf on the bass, keyed by the kick, lowers the band below its 300 Hz corner on each kick hit and leaves the band above 1 kHz unchanged; the browser profile refuses it.",
+  "when": [
+    {
+      "text": "A volume shaper can duck only the low band; its examples are below about 300 Hz and below 310 Hz.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "Duck only the clashing band, and only when the clash occurs.",
+      "basis": "sourced",
+      "sources": [
+        "MTM-low"
+      ]
+    },
+    {
+      "text": "This move works on other bands: the vocal's mid band ducks the keys' mid band, and a reverb return is ducked by its own vocal.",
+      "basis": "sourced",
+      "sources": [
+        "NI-sc"
+      ]
+    },
+    {
+      "text": "A dynamic EQ band at the kick fundamental, keyed by the kick, ducks the bass at that pitch (62 Hz in the example).",
+      "basis": "sourced",
+      "sources": [
+        "iZ-808"
+      ]
+    },
+    {
+      "text": "With a compressor, high-pass the key signal at 200 Hz so that a long kick does not over-duck.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "Cicada writes it as an eq insert on the bass with type = low_shelf, dyn_thresh and a negative dyn_range, and sidechain naming the kick track. The detector for a low shelf is a low-pass at the shelf frequency on the key. Attack (5 ms) and release (80 ms) are fixed, and above dyn_thresh the cut grows by 0.75 dB for each dB over, up to dyn_range (read from the dynamic EQ code in kernel/fx/pro).",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Measured with this card's snippet, from the bass stem with and without the insert: the band from 20 to 150 Hz is 8.4 dB down 50 ms after the kick and back to 0.0 dB 300 ms after it; the band above 1 kHz changes by at most 0.02 dB.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The eq has no key filter, so a long kick keeps the band ducked. With the default kick and dyn_thresh = -26dB the band below 300 Hz was still 6.7 dB down 300 ms after the hit; the snippet shortens the kick with bd_decay = 120ms, and the band is back to 0.0 dB by then.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The source sets depth with a mix control (70 % in its example) and draws the curve, one quarter note long by default.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "Cicada's dynamic EQ has neither: depth is dyn_range in dB, and the duck lasts as long as the key stays above dyn_thresh.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "A compressor on the bass, keyed by a track that holds kick and hats, also hears the hats. key_lowpass takes them out of the key (200 to 20000 Hz, a second-order filter, 12 dB/octave, on a track or group bus compressor with a sidechain), and the second snippet writes it at 300 Hz, the card's corner. Measured with that snippet, from the bass stem against the same score without the insert (kicks 2 to 7, hats on the off-beat 8ths): the hats duck the bass 5.8 dB in the first 50 ms and 2.7 dB at 50 to 150 ms without the filter, and 1.3 dB and 0.4 dB with it; the kicks duck it 11.0 dB and 8.4 dB without it and 9.9 dB and 8.3 dB with it. The snippet writes makeup = 0dB, because automatic make-up would lift the bass.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The browser profile refuses the snippet (dynamic EQ and a track external sidechain), so the card is native only.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "type",
+      "value": "low_shelf",
+      "basis": "derived",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "name": "frequency",
+      "value": "300Hz",
+      "basis": "derived",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "name": "q",
+      "value": "0.707",
+      "basis": "unsourced"
+    },
+    {
+      "name": "gain",
+      "value": "0dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "dyn_thresh",
+      "value": "-26dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "dyn_range",
+      "value": "-9dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "sidechain",
+      "value": "kick",
+      "basis": "unsourced"
+    },
+    {
+      "name": "bd_decay",
+      "value": "120ms",
+      "basis": "unsourced"
+    },
+    {
+      "name": "key_lowpass",
+      "value": "300Hz",
+      "basis": "derived",
+      "sources": [
+        "CG-sc"
+      ]
+    }
+  ],
+  "steps": [
+    "Give the kick its own track so that it can be the key.",
+    "Declare fx lowduck eq { type = low_shelf frequency = 300Hz gain = 0dB dyn_thresh = -26dB dyn_range = -9dB sidechain = kick } and insert it on the bass track. gain = 0dB keeps the band flat between hits; the negative dyn_range is the cut.",
+    "Set dyn_thresh so that the band is cut at the hit and released before the next 1. If it never releases, increase dyn_thresh or shorten the kick (bd_decay).",
+    "Run cicada stems on the score with and without the insert and compare the bass stem's band below the corner and its band above 1 kHz after a kick hit.",
+    "To keep the hats out of a compressor's key instead of cutting a band, put a compressor on the bass keyed by the kit track and write key_lowpass = 300Hz (the second snippet).",
+    "Native only: cicada check --profile browser refuses a dynamic EQ, a key filter and a track sidechain."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    },
+    {
+      "file": "key-lowpass.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "deep-house",
+    "tech-house",
+    "techno",
+    "pop",
+    "trance"
+  ],
+  "advice": []
+}

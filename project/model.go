@@ -127,10 +127,17 @@ type Mixer struct {
 	Inserts []string    `cicada:"Ordered insert chain" json:"inserts,omitempty" introduced:"cicada.project/2"`
 	Sends   []MixerSend `cicada:"Ordered named sends" json:"sends,omitempty" introduced:"cicada.project/2"`
 	Out     *string     `cicada:"Explicit output bus" json:"out,omitempty" introduced:"cicada.project/2"`
-	panSet  bool
-	muteSet bool
-	soloSet bool
-	wireV2  bool
+	// The channel strip: input trim and polarity ahead of the inserts, then
+	// the stereo mode. A track that sets none of them has none of these fields.
+	Trim     *Value   `cicada:"Input trim in decibels ahead of the inserts" unit:"dB" range:"-24..24" json:"trim,omitempty" introduced:"cicada.project/2"`
+	Polarity string   `cicada:"Input polarity: normal or invert" json:"polarity,omitempty" introduced:"cicada.project/2"`
+	Stereo   string   `cicada:"Stereo mode: balance, mono or dual" json:"stereo,omitempty" introduced:"cicada.project/2"`
+	PanLeft  *float64 `cicada:"Dual mode position of the left channel" range:"-1..1" json:"pan_left,omitempty" introduced:"cicada.project/2"`
+	PanRight *float64 `cicada:"Dual mode position of the right channel" range:"-1..1" json:"pan_right,omitempty" introduced:"cicada.project/2"`
+	panSet   bool
+	muteSet  bool
+	soloSet  bool
+	wireV2   bool
 }
 
 type MixerSend struct {
@@ -159,21 +166,33 @@ type Export struct {
 }
 
 type Pattern struct {
-	Performance     *Performance       `cicada:"Optional played notes with independent gates" json:"performance,omitempty"`
-	StepTicks       uint16             `cicada:"Cell duration at 960 PPQ; zero means 240 ticks" unit:"ticks" range:"0..3840" json:"step_ticks,omitempty"`
-	ID              string             `cicada:"Pattern identifier" json:"id"`
-	Kind            string             `cicada:"Melodic or drum pattern kind" json:"kind"`
-	Steps           uint8              `cicada:"Number of steps" range:"1..64" json:"steps"`
-	SwingPercent100 uint16             `cicada:"Swing percentage scaled by one hundred" unit:"percent/100" range:"5000..7500" json:"swing_percent100"`
-	GatePercent     uint8              `cicada:"Note gate percentage" unit:"percent" range:"10..100" json:"gate_percent"`
-	Transpose       int8               `cicada:"Semitone transposition" unit:"semitone" range:"-24..24" json:"transpose"`
-	Seed            uint32             `cicada:"Pattern random seed" json:"seed"`
-	Humanize        uint8              `cicada:"Largest seeded velocity offset per hit" unit:"velocity" range:"0..32" json:"humanize,omitempty" introduced:"cicada.project/2"`
-	Data            []*Step            `cicada:"Melodic steps" json:"data"`
-	Lanes           map[string][]*Step `cicada:"Drum lane steps" json:"lanes"`
-	Expression      []NoteExpression   `cicada:"Resolved expression at each melodic step" json:"expression,omitempty"`
+	Performance     *Performance        `cicada:"Optional played notes with independent gates" json:"performance,omitempty"`
+	StepTicks       uint16              `cicada:"Cell duration at 960 PPQ; zero means 240 ticks" unit:"ticks" range:"0..3840" json:"step_ticks,omitempty"`
+	ID              string              `cicada:"Pattern identifier" json:"id"`
+	Kind            string              `cicada:"Melodic or drum pattern kind" json:"kind"`
+	Steps           uint8               `cicada:"Number of steps" range:"1..64" json:"steps"`
+	SwingPercent100 uint16              `cicada:"Swing percentage scaled by one hundred" unit:"percent/100" range:"5000..7500" json:"swing_percent100"`
+	GatePercent     uint8               `cicada:"Note gate percentage" unit:"percent" range:"10..100" json:"gate_percent"`
+	Transpose       int8                `cicada:"Semitone transposition" unit:"semitone" range:"-24..24" json:"transpose"`
+	Seed            uint32              `cicada:"Pattern random seed" json:"seed"`
+	Humanize        uint8               `cicada:"Largest seeded velocity offset per hit" unit:"velocity" range:"0..32" json:"humanize,omitempty" introduced:"cicada.project/2"`
+	NudgeTicks      int16               `cicada:"Start offset of every step; early nudges are shifted by the compiler" unit:"ticks" range:"-240..240" json:"nudge_ticks,omitempty" introduced:"cicada.project/2"`
+	LaneFeel        map[string]LaneFeel `cicada:"Per-lane swing and nudge in a drum pattern" json:"lane_feel,omitempty" introduced:"cicada.project/2"`
+	MIDIFX          *PatternEffects     `cicada:"MIDI effect settings as authored; the compiler rebuilds the notes they make" json:"midi_fx,omitempty" introduced:"cicada.project/2"`
+	Data            []*Step             `cicada:"Melodic steps" json:"data"`
+	Lanes           map[string][]*Step  `cicada:"Drum lane steps" json:"lanes"`
+	Expression      []NoteExpression    `cicada:"Resolved expression at each melodic step" json:"expression,omitempty"`
 	hasMIDIFX       bool
+	scaleLockOnly   bool            // the only active MIDI FX stage is scale_lock
+	feelMS          map[string]bool // nudges written in ms: "" is the pattern's, else the lane
 	midiFXPerf      *Performance
+}
+
+// LaneFeel is one drum lane's own swing and nudge. A lane setting replaces the
+// pattern's.
+type LaneFeel struct {
+	SwingPercent100 uint16 `cicada:"Lane swing percentage scaled by one hundred; zero uses the pattern's swing" unit:"percent/100" range:"5000..7500" json:"swing_percent100,omitempty" introduced:"cicada.project/2"`
+	NudgeTicks      *int16 `cicada:"Lane start offset; absent uses the pattern's nudge" unit:"ticks" range:"-240..240" json:"nudge_ticks,omitempty" introduced:"cicada.project/2"`
 }
 
 type NoteExpression struct {
@@ -311,7 +330,11 @@ func FromScore(score *notation.Score) (result *Project, diagnostics []notation.D
 	}
 	root, err := rootPitchClass(score.KeyRoot)
 	if err != nil {
-		return nil, append(diagnostics, notation.Diagnostic{Code: "CICADA-KEY", Severity: "error", Message: err.Error(), Position: notation.Position{Line: 1, Column: 1}})
+		position := score.KeyPosition
+		if position.Line == 0 {
+			position = notation.Position{Line: 1, Column: 1}
+		}
+		return nil, append(diagnostics, notation.Diagnostic{Code: "CICADA-KEY", Severity: "error", Message: err.Error(), Position: position})
 	}
 	if applycount.Enabled {
 		entities := len(score.Assets) + len(score.Clips) + len(score.Samplers) + len(score.Instruments) + len(score.Kits) + len(score.Effects) + len(score.Tracks) + len(score.Buses) + len(score.Exports) + len(score.Patterns) + len(score.Scenes) + len(score.Automation) + len(score.Modulators) + len(score.Routes)
@@ -439,7 +462,7 @@ func FromScore(score *notation.Score) (result *Project, diagnostics []notation.D
 		for _, name := range source.Chain {
 			track.Chain = append(track.Chain, name.Text)
 		}
-		mixer, err := CompileMixerParams(source)
+		mixer, err := CompileMixerParams(TrackMixerSource(score, source))
 		if err != nil {
 			return nil, append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: source.Position})
 		}
@@ -457,10 +480,11 @@ func FromScore(score *notation.Score) (result *Project, diagnostics []notation.D
 			}
 		} else {
 			track.Mixer.Level, track.Mixer.Inserts, track.Mixer.Sends, track.Mixer.Out = nil, nil, nil, nil
+			track.Mixer.Trim, track.Mixer.Polarity, track.Mixer.Stereo, track.Mixer.PanLeft, track.Mixer.PanRight = nil, "", "", nil, nil
 			track.Mixer.panSet, track.Mixer.muteSet, track.Mixer.soloSet, track.Mixer.wireV2 = false, false, false, false
 		}
 		for _, param := range source.Params {
-			if isMixerSourceParam(param.Name) {
+			if isMixerSourceParam(param.Name) && !(IsStripSetting(param.Name) && notation.TrackDeclaresParam(score, source, param.Name)) {
 				continue
 			}
 			value, err := projectValue(param.Value)
@@ -535,7 +559,14 @@ func FromScore(score *notation.Score) (result *Project, diagnostics []notation.D
 		settings := notation.Track{Name: "master", Params: score.Master}
 		mixer, err := CompileMixerParams(settings)
 		if err != nil {
-			return nil, append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Message: err.Error(), Severity: "error", Position: notation.Position{Line: 1, Column: 1}})
+			position := parameterErrorPosition(settings, func(single notation.Track) error {
+				_, err := CompileMixerParams(single)
+				return err
+			})
+			if position.Line == 0 {
+				position = notation.Position{Line: 1, Column: 1}
+			}
+			return nil, append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Message: err.Error(), Severity: "error", Position: position})
 		}
 		mixer.wireV2 = true
 		if mixer.Level == nil {
@@ -615,7 +646,7 @@ func FromScore(score *notation.Score) (result *Project, diagnostics []notation.D
 		}
 	}
 	if err := assignSlots(p, score); err != nil {
-		return nil, append(diagnostics, notation.Diagnostic{Code: "CICADA-LIMIT", Severity: "error", Message: err.Error(), Position: notation.Position{Line: 1, Column: 1}})
+		return nil, append(diagnostics, notation.Diagnostic{Code: "CICADA-LIMIT", Severity: "error", Message: err.Error(), Position: projectErrorPosition(score, err)})
 	}
 	// Attribute immutable master controls to their declaration before the
 	// whole-project check, which also validates imported semantic JSON.
@@ -634,7 +665,7 @@ func FromScore(score *notation.Score) (result *Project, diagnostics []notation.D
 		}
 	}
 	if err := ValidateProject(p); err != nil {
-		return nil, append(diagnostics, notation.Diagnostic{Code: projectDiagnosticCode(err), Severity: "error", Message: err.Error(), Position: notation.Position{Line: 1, Column: 1}})
+		return nil, append(diagnostics, notation.Diagnostic{Code: projectDiagnosticCode(err), Severity: "error", Message: err.Error(), Position: projectErrorPosition(score, err)})
 	}
 	diagnostics = append(diagnostics, sceneEntryWarnings(p, score)...)
 	meterDiagnostics := meterWarnings(p, score)
@@ -688,12 +719,21 @@ func CompileProjectPattern(score *notation.Score, source notation.Pattern, track
 			return Pattern{}, err
 		}
 		pattern.hasMIDIFX = true
+		pattern.scaleLockOnly = midiFXScaleLockOnly(fxCfg)
 		pattern.midiFXPerf = projectPerformance(fxSeq.Performance)
+	}
+	if source.Kind != "drums" {
+		pattern.MIDIFX = patternEffectsFromAttrs(source.Attrs)
 	}
 	for _, attr := range source.Attrs {
 		if attr.Name == "swing" {
 			pattern.SwingPercent100, _ = parsePercent100(attr.Value)
 		}
+	}
+	if nudge, lanes, milliseconds, err := parsePatternFeel(score, source); err != nil {
+		return Pattern{}, err
+	} else {
+		pattern.NudgeTicks, pattern.LaneFeel, pattern.feelMS = nudge, lanes, milliseconds
 	}
 	if source.Kind == "drums" {
 		for _, lane := range laneOrder {

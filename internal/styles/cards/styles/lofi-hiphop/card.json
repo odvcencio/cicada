@@ -1,0 +1,60 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "lofi-hiphop",
+  "name": "Lo-fi hip-hop",
+  "aliases": ["lofi hip hop", "lo-fi", "lofi", "chillhop", "study beats"],
+  "summary": "Downtempo beat with unquantized drums, 12-bit sampled drums, piano, hiss and vinyl crackle, and little above 10 kHz.",
+  "tempo": {"min_bpm": 70, "max_bpm": 90, "typical_bpm": 80, "basis": "unsourced", "typical_basis": "unsourced"},
+  "feel": [
+    {"text": "Downtempo.", "basis": "sourced", "sources": ["W:Lo-fi hip hop"]},
+    {"text": "Unquantized after J Dilla, who disabled the quantize feature.", "basis": "sourced", "sources": ["W:J Dilla"]},
+    {"text": "J Dilla put straight and swung styles side by side.", "basis": "sourced", "sources": ["W:J Dilla"]},
+    {"text": "Straight kick and snare against swung hats.", "value": "swing = 50%", "basis": "derived", "sources": ["W:J Dilla"]},
+    {"text": "The hats swing at 58 %, the starter's choice; no source gives a percentage.", "value": "swing_ch = 58%  swing_oh = 58%", "basis": "unsourced"},
+    {"text": "The starter keeps every hit on the grid; no source gives an offset amount or direction.", "basis": "unsourced"},
+    {"text": "A tutorial writes its hip-hop drum grid at 87 BPM.", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "87 BPM is 7 BPM above this card's typical 80 BPM and inside its range of 70 to 90.", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "The progressions ii7-V7-Imaj7 and IVmaj7-iii7.", "value": "key c major", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "Kick on beats 1 and 3.", "value": "bd: X... .... X... ....", "basis": "sourced", "sources": ["W:Boom bap"]},
+    {"text": "A kick pickup.", "basis": "unsourced"},
+    {"text": "Snare on beats 2 and 4.", "value": "sd: .... X... .... X...", "basis": "sourced", "sources": ["W:Boom bap"]},
+    {"text": "Swung 16th hats, with an open hat on beat 4 of bar 2.", "basis": "sourced", "sources": ["A:boom-bap"]},
+    {"text": "Cicada writes the open hat on beat 4 of bar 2 in a 2-bar pattern.", "value": "oh: .... .... .... .... .... .... .... x...", "basis": "derived", "sources": ["A:boom-bap"]},
+    {"text": "Rolls are rare.", "basis": "unsourced"},
+    {"text": "A hip-hop kick plays on steps 1, 4 and 11, with step 4 at velocity 71.", "value": "bd: X..x .... ..X. ....", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "The snare plays on beats 2 and 4, with a soft snare on step 16 of bar 2 at velocity 64.", "value": "sd: .... X... .... X...", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "The hats play on 8ths.", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "This grid differs from the sources above: its kick falls on step 11 and not on beat 3, and its hats are 8ths, not swung 16ths. The starter keeps the boom-bap grid.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "A sine bass in a simple pattern.", "basis": "sourced", "sources": ["A:boom-bap"]}
+  ],
+  "palette": [
+    {"text": "Vinyl samples.", "basis": "sourced", "sources": ["W:Boom bap"]},
+    {"text": "12-bit drums: the SP-1200 is 12-bit at 26.04 kHz.", "basis": "sourced", "sources": ["W:E-mu SP-1200"]},
+    {"text": "Cicada writes the SP-1200 sound as a bitcrush insert on the drum track. It is native only.", "value": "fx crush bitcrush { bits = 12 rate = 26040Hz }", "basis": "derived", "sources": ["W:E-mu SP-1200"]},
+    {"text": "Piano or guitar, and hiss.", "basis": "sourced", "sources": ["W:Lo-fi hip hop"]}
+  ],
+  "form": [
+    {"text": "A verse of 16 or 32 bars.", "basis": "sourced", "sources": ["MM-forms"]}
+  ],
+  "mix": [
+    {"text": "Little or no frequency information above 10 kHz, with harmonic distortion and noise.", "basis": "sourced", "sources": ["W:Bedroom pop"]},
+    {"text": "Vinyl crackle at a low level.", "basis": "sourced", "sources": ["A:dusty"]},
+    {"text": "The starter writes crackle as an authored noise instrument that plays a few hits at random, at -6 dB on its own track.", "value": "1?20", "basis": "derived", "sources": ["A:dusty"]},
+    {"text": "A dry mix.", "basis": "unsourced"},
+    {"text": "The lofi audition target is the closest of the 10 targets.", "basis": "unsourced"}
+  ],
+  "mix_target": "lofi",
+  "mix_target_fit": "close",
+  "techniques": ["sampler-crunch", "lane-swing", "mastering-chain", "nudge-layers"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "lazy", "lane": "sd", "is": "pulse:8+4", "basis": "derived", "sources": ["W:Boom bap"]},
+    {"pattern": "lazy", "lane": "oh", "is": "pulse:32+28", "basis": "derived", "sources": ["A:boom-bap"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 80, "key": "c major", "swing_percent": 50, "lane_swing_percent": {"ch": 58, "oh": 58}, "bars": 8, "native_only": true}
+}

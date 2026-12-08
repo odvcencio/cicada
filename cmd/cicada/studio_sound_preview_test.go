@@ -12,6 +12,7 @@ import (
 
 	"m31labs.dev/cicada/instrument"
 	"m31labs.dev/cicada/kernel/cmd"
+	"m31labs.dev/cicada/notation"
 )
 
 func TestSoundPreviewFactoryPhrasesSoundAndRelease(t *testing.T) {
@@ -193,4 +194,28 @@ func TestSoundPreviewCanceledPreparationCannotStartLate(t *testing.T) {
 	if _, err := tr.openSoundPreview(); err == nil {
 		t.Fatal("sound lease storage grew past its bound")
 	}
+}
+
+func TestSoundPreviewScoreIsValidInEveryScale(t *testing.T) {
+	for _, patch := range instrument.Patches() {
+		if patch.Mode != "poly" {
+			continue
+		}
+		for _, scale := range notation.ScaleNames() {
+			path := filepath.Join(t.TempDir(), "preview.cicada")
+			if err := os.WriteFile(path, []byte("cicada 2\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, source, _, err := soundPreviewProject(path, soundPreviewRequest{Patch: patch.ID, Tempo: 130000, Root: 9, Scale: scale})
+			if err != nil {
+				t.Fatalf("%s in %s: %v", patch.ID, scale, err)
+			}
+			old := bytes.Contains(source, []byte("[5 7 3]"))
+			if old == (scale == "majpent") {
+				t.Fatalf("%s: second chord wrong for the scale", scale)
+			}
+		}
+		return
+	}
+	t.Fatal("no poly patch")
 }

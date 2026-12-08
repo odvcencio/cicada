@@ -125,11 +125,11 @@ song { main*8 }
 
 **Meaning:** Sets the root and scale used to resolve numbered scale degrees.
 
-**Types and units:** Root is A–G with an optional sharp or flat. The scale is one of `minor`, `major`, `dorian`, `phrygian`, `harmonic`, `pent`, `mixo`, or `blues`.
+**Types and units:** Root is A–G with an optional sharp or flat. The scale is one of `minor`, `major`, `dorian`, `phrygian`, `harmonic`, `pent`, `mixo`, `blues`, `lydian`, `locrian`, `melodic`, or `majpent`.
 
 **Defaults:** `key a minor`.
 
-**Errors:** An unknown root or scale reports `CICADA-KEY`. Degrees 2 and 6 are invalid in `pent` and `blues` scales and report `CICADA-SCALE-DEGREE`.
+**Errors:** An unknown root or scale reports `CICADA-KEY`. Degrees 2 and 6 are invalid in `pent` and `blues` scales, and degrees 4 and 7 are invalid in `majpent`; each reports `CICADA-SCALE-DEGREE`.
 
 **Example:** `key c# dorian`.
 
@@ -275,7 +275,7 @@ song { main*4 }
 
 **Types and units:** A pattern has 1–64 expanded steps. Swing is 50–75%; gate is 10–100%; note transpose is −24 to +24 semitones. Each track can use at most 16 patterns. Optional `slot = N` selects a slot from 0 through 15.
 
-**Defaults:** Note kind is inferred when omitted. Pattern defaults are 50% swing, 55% gate, zero transpose, and the project seed. `steps = N` is an optional assertion and must equal the expanded length. `humanize = N` (0 to 32, default 0) offsets each hit's velocity by a seeded amount from -N to +N, kept within 1 to 127; it draws from the pattern seed as `?N` chance does, so every render repeats it, and it applies to drum and notes patterns, not acid patterns, and a track that uses the built-in acid voice refuses it because that voice ignores velocity. The browser kernel image refuses a pattern with `humanize`.
+**Defaults:** Note kind is inferred when omitted. Pattern defaults are 50% swing, 55% gate, zero transpose, and the project seed. `steps = N` is an optional assertion and must equal the expanded length. `humanize = N` (0 to 32, default 0) offsets each hit's velocity by a seeded amount from -N to +N, kept within 1 to 127; it draws from the pattern seed as `?N` chance does, so every render repeats it, and it applies to drum and notes patterns, not acid patterns, and a track that uses the built-in acid voice refuses it because that voice ignores velocity. The browser kernel image refuses a pattern with `humanize`. `nudge` (any step pattern), and `swing_<lane>` and `nudge_<lane>` (drum patterns) place a part early or late and give one lane its own swing; the [Feel section of the manual](../manual/writing-music.md#feel) gives their ranges and limits, and the browser kernel image refuses them.
 
 **Errors:** Missing or excess steps report `CICADA-LIMIT`; a mismatched explicit `steps` value or incompatible pattern kind reports `CICADA-PARAM`; unknown attributes and invalid slot values report `CICADA-PARAM`.
 

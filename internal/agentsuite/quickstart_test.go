@@ -481,7 +481,31 @@ func followQuickStart(t *testing.T, bin string) {
 	q.uses("cicada check --json main.cicada", "valid", "scores[0].revision", "revision")
 	revision = q.check()
 
-	// Step 4: render to the target; a bar range without a target reports
+	// Step 4: theory. The page tells the agent to read the notes before it
+	// renders: the command prints cicada.theory.v1, and findings is a list.
+	q.uses("cicada theory main.cicada --json", "warn", "findings")
+	q.says("Fix each `warn` in `findings`,")
+	q.says("or say why it stays")
+	var theory struct {
+		Schema   string `json:"schema"`
+		OK       bool   `json:"ok"`
+		Findings []struct {
+			Code     string `json:"code"`
+			Severity string `json:"severity"`
+		} `json:"findings"`
+	}
+	stdout, code = q.run("theory", "main.cicada", "--json")
+	decode(t, "theory main.cicada --json", stdout, &theory)
+	if code != 0 || theory.Schema != "cicada.theory.v1" || !theory.OK || theory.Findings == nil {
+		t.Fatalf("theory main.cicada --json: exit %d, schema %q, ok %v, findings %v", code, theory.Schema, theory.OK, theory.Findings)
+	}
+	for _, finding := range theory.Findings {
+		if finding.Severity == "warn" {
+			t.Errorf("the quick start's own score has the warn %s", finding.Code)
+		}
+	}
+
+	// Step 5: render to the target; a bar range without a target reports
 	// clipping.
 	q.uses("cicada render main.cicada -o mix.wav --loudness -14 --json", "ok", "loudness.target_met", "target_met", "true_peak_max_dbtp", "--loudness", "levels.clipped_count", "--from <bar> --bars <n>")
 	q.rendersToTarget()
@@ -493,7 +517,7 @@ func followQuickStart(t *testing.T, bin string) {
 		t.Fatalf("audition --from 5 --bars 2: %+v", report.Score)
 	}
 
-	// Step 5: listen. The quick start says the bass is masked, and how far
+	// Step 6: listen. The quick start says the bass is masked, and how far
 	// under the drums it is, to one decimal.
 	q.uses("cicada audition main.cicada --json", "tracks[].masked", "level_vs_loudest_db", "tracks[].centroid_hz", "tracks[].silent", "bars", "match", "heard_key[0].key", "score.written_key", "harmony_mismatches", "disagree", "silent")
 	heard := q.listen()
@@ -502,7 +526,7 @@ func followQuickStart(t *testing.T, bin string) {
 	}
 	q.says(fmt.Sprintf("the bass is %.1f dB under the drums", -heard["bass"].level))
 
-	// Step 6: the quick start's batch at our revision; preview, then write.
+	// Step 7: the quick start's batch at our revision; preview, then write.
 	q.uses("cicada apply main.cicada edit.json --json", "--write", "written", "diff", "revision_after")
 	var envelope map[string]any
 	if err := json.Unmarshal([]byte(q.block("<!-- agent-example-file: edit.json -->")), &envelope); err != nil {

@@ -170,6 +170,8 @@ can be mapped. Without a `midi` block, Learn saves browser-local mappings.
 Relearning a score-mapped input replaces its target. Remove score mappings in
 Code.
 
+A mapping without a range spans the control's full range: for a track compressor's `threshold`, 0 to 127 covers -60 dB to 0 dB. Write a range, as in `bass.cutoff 200Hz..4kHz` above, to fix the span.
+
 CC mappings use jump takeover by default. Add `takeover = pickup` in Code to
 wait until the controller reaches or crosses the current live parameter value
 before it changes the sound. Pickup tracks automation and rearms when another

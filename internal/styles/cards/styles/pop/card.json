@@ -1,0 +1,67 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "pop",
+  "name": "Pop",
+  "aliases": ["pop music", "modern pop", "2020s pop", "radio pop", "singalong pop"],
+  "summary": "Straight rhythm over an axis loop or an IV-V-vi loop, with verse, prechorus and chorus sections and a loud, wide master.",
+  "tempo": {"min_bpm": 90, "max_bpm": 130, "typical_bpm": 110, "basis": "unsourced", "typical_basis": "unsourced"},
+  "feel": [
+    {"text": "Straight, with no swing.", "value": "swing = 50%", "basis": "unsourced"},
+    {"text": "Borrows the dembow, the clave and half-time.", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "Axis progressions: the rotations of Am-F-C-G.", "value": "[1 3 5]  [6 1' 3']  [3 5 7]  [7 2' 4']", "basis": "sourced", "sources": ["Richards17"]},
+    {"text": "The form that starts on A minor is tonally ambiguous. It is heard as vi-IV-I-V in major or as i-bVI-bIII-bVII in Aeolian, and the key depends mainly on the melody.", "value": "key a minor", "basis": "sourced", "sources": ["Richards17"]},
+    {"text": "Loops of IV, V and vi, such as IV-V-vi and IV-vi-V, that never sound I.", "basis": "sourced", "sources": ["Duinker19"]},
+    {"text": "Pop loops include I-♭VII-IV-I and i-♭VII-♭VI-♭VII, with a major V as a variant ending.", "basis": "sourced", "sources": ["NI-pop"]},
+    {"text": "The cited source reads them as Mixolydian and Aeolian loops.", "basis": "derived", "sources": ["NI-pop"]}
+  ],
+  "drums": [
+    {"text": "Four on the floor, or a kick pattern with a pickup.", "value": "bd: X... ..x. X... ....", "basis": "unsourced"},
+    {"text": "Snare or clap on beats 2 and 4.", "value": "sd: .... X... .... X...", "basis": "unsourced"},
+    {"text": "Hats on 8th notes.", "value": "ch: x.x. x.x. x.x. x.x.", "basis": "unsourced"},
+    {"text": "Fills at the ends of sections.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "A synth, 808 or electric bass.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "A hybrid of sounds.", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "Sections are verse, prechorus and chorus, with a postchorus or a drop after the chorus.", "basis": "sourced", "sources": ["Nobile22"]},
+    {"text": "A verse of 8 to 16 bars, a prechorus of 4 to 8, a chorus of 8 and a postchorus or drop of 8.", "basis": "unsourced"},
+    {"text": "Songs charting on Spotify averaged about 3:00 in 2024, nearly 15 seconds shorter than in 2023 and 30 seconds shorter than in 2019.", "basis": "sourced", "sources": ["DMN-short25"]},
+    {"text": "Pop, hip-hop, alternative, dance and Latin songs each fell by at least 17 seconds between 2018 and 2024.", "basis": "sourced", "sources": ["DMN-short25"]},
+    {"text": "Hot 100 songs averaged 3:30 in 2018, and 6 % of hits were 2:30 or shorter.", "basis": "sourced", "sources": ["DMN-len19"]},
+    {"text": "19 % of Grammy-nominated songs (28 of 144) ran under 3:00 in 2024.", "basis": "sourced", "sources": ["DMN-short24"]},
+    {"text": "A stream counts after 30 seconds of play.", "basis": "sourced", "sources": ["Spotify-count"]},
+    {"text": "A textural cue before a section change is one of four types: Acceleration (a figure that speeds up), Withholding (a dropout, down to a silent bar), Soar or Swoop (a gesture that goes up or down) and Upbeat (a pickup).", "basis": "sourced", "sources": ["Schwitz25"]},
+    {"text": "Cues were more common in 100 hits of 1992 to 2021 than in 100 hits of 1958 to 1991.", "basis": "sourced", "sources": ["Schwitz25"]},
+    {"text": "A cue works inside the psychological present of about 2 to 3 seconds, 7 to 8 at most.", "basis": "sourced", "sources": ["Schwitz25"]},
+    {"text": "At 110 BPM, 2 to 3 seconds is about 0.9 to 1.4 bars.", "basis": "derived", "sources": ["Schwitz25"]},
+    {"text": "The starter plays an Acceleration cue in the last bar before its chorus.", "basis": "derived", "sources": ["Schwitz25"]},
+    {"text": "The cue's grid is the starter's choice: the snare plays beat 2, 8ths on beat 3 and 32nd-note ratchets (x*2) on beat 4.", "value": "sd: .... X... x.x. x*2x*2x*2x*2", "basis": "unsourced"},
+    {"text": "23 % of US number ones between 1958 and 1990 used more than one key, and 52 % of those moved up a half or whole step near the end. One number one changed key in the 2010s (\"SICKO MODE\").", "basis": "sourced", "sources": ["Tedium-key"]},
+    {"text": "The step-up key change near the end was common before 1990 and is now near absent. The stated causes are hip-hop's weight on rhythm and lyrics, and loop-based writing in software.", "basis": "sourced", "sources": ["Tedium-key"]},
+    {"text": "A bridge \"is typically used only once, usually just before the final chorus\". \"Flowers\" (2023) is ABABB with a post-chorus and no bridge.", "basis": "sourced", "sources": ["NI-song"]},
+    {"text": "A build of 8 bars is \"usually fail safe\": a snare plays on every beat for 4 bars, then on 8ths, and on.", "basis": "sourced", "sources": ["EDM-build"]},
+    {"text": "The 8-bar starter lasts about 17 seconds at 110 BPM, far under 3:00. It has no bridge and no key change.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "About -8 LUFS before normalization.", "basis": "sourced", "sources": ["iZ-2024"]},
+    {"text": "Pop is the widest genre on the charts.", "basis": "sourced", "sources": ["iZ-2024"]},
+    {"text": "A loud master reaches about -6 LUFS short-term at its loudest section; a dynamic master reaches -9 to -11 LUFS.", "basis": "sourced", "sources": ["MTM-loud"]},
+    {"text": "The lead vocal sits about 1 dB above the accompaniment on average since 1975, and pop is on the positive side.", "basis": "sourced", "sources": ["GS23"]},
+    {"text": "Sidechain ducking in pop can use a drawn volume curve of one quarter note, in band mode so that only the low band, below about 300 Hz, ducks.", "basis": "sourced", "sources": ["CG-sc"]},
+    {"text": "The synthpop audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "synthpop",
+  "mix_target_fit": "loose",
+  "techniques": ["axis-loop", "bus-glue", "loudness-lane", "low-band-duck", "mastering-chain", "ott-multiband", "riser-and-impact", "section-cue", "sidechain-pump", "tresillo-and-dembow", "volume-shaper-pump"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "verse-beat", "lane": "sd", "is": "pulse:8+4", "basis": "unsourced"},
+    {"pattern": "verse-beat", "lane": "ch", "is": "pulse:2", "basis": "unsourced"}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 110, "key": "a minor", "swing_percent": 50, "bars": 8, "native_only": false}
+}

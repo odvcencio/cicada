@@ -1,0 +1,124 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "parallel-compression",
+  "name": "Parallel compression",
+  "aliases": [
+    "new york compression",
+    "blend a compressed copy",
+    "dry wet compression",
+    "thicken the mix"
+  ],
+  "summary": "Blend about 30 % of a heavily compressed copy under the untouched signal to add density.",
+  "when": [
+    {
+      "text": "Use it to add density under a signal that you want to leave untouched.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Blend about 30 % of a heavily compressed copy.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-par"
+      ]
+    },
+    {
+      "text": "Match loudness before you judge the blend.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-par"
+      ]
+    },
+    {
+      "text": "Do not automate the dry track without also automating the parallel one.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-par"
+      ]
+    },
+    {
+      "text": "A tech-house drum bus is saturated and uses parallel glue.",
+      "basis": "sourced",
+      "sources": [
+        "A:tech-house"
+      ]
+    },
+    {
+      "text": "A drum bus can take parallel saturation at about 50/50 with up to 8 dB of compression.",
+      "basis": "sourced",
+      "sources": [
+        "NI-sat"
+      ]
+    },
+    {
+      "text": "In Cicada's terms the 50/50 blend is mix = 0.5 on a comp or drive insert.",
+      "basis": "derived",
+      "sources": [
+        "NI-sat"
+      ]
+    },
+    {
+      "text": "Distortion lowers the fundamental, so run it in parallel or add a sine under it.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-dist"
+      ]
+    },
+    {
+      "text": "A sub can take a tube saturator at 40 % wet and 60 % drive.",
+      "basis": "sourced",
+      "sources": [
+        "NI-sub"
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "name": "mix",
+      "value": "0.3",
+      "basis": "derived",
+      "sources": [
+        "EDM-par"
+      ]
+    },
+    {
+      "name": "ratio",
+      "value": "8",
+      "basis": "unsourced"
+    },
+    {
+      "name": "threshold",
+      "value": "-30dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "attack",
+      "value": "1ms",
+      "basis": "unsourced"
+    },
+    {
+      "name": "release",
+      "value": "100ms",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Import std/dynamics and run cicada lib update in the project folder.",
+    "Insert dynamics.parallel on the drum track: track kit drums { insert = dynamics.parallel }. It is a comp whose mix is the share of the compressed copy.",
+    "Run cicada audition twice, with and without the insert, and trim the track level until the integrated loudness matches before you judge the sound.",
+    "If you automate the track level, check the blend again: the insert follows the track."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [
+        "std/dynamics"
+      ],
+      "native_only": false
+    }
+  ],
+  "styles": [
+    "tech-house"
+  ],
+  "advice": []
+}

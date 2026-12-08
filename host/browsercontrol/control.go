@@ -9,6 +9,7 @@ import (
 	"math"
 
 	"m31labs.dev/cicada/host/demopolicy"
+	"m31labs.dev/cicada/host/kernelimage"
 	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/engine"
@@ -74,7 +75,11 @@ func New(p *project.Project, cfg engine.Config, policy demopolicy.Policy, send f
 	}
 	for _, address := range project.ParamAddresses(p) {
 		resolved, err := project.ResolveParameterPath(p, address.Address)
-		if err == nil && resolved.Descriptor.Live && resolved.ID != kernel.ParamFxDelayHighpass && resolved.ID != kernel.ParamFxTapeHighpass {
+		// A portable kernel faults on a command for a control its encoder
+		// refuses (track EQ and drive, group bus, master level, track
+		// compressor), so none of them is registered. The encoder's own
+		// refusal function decides, so the two cannot drift.
+		if err == nil && resolved.Descriptor.Live && resolved.ID != kernel.ParamFxDelayHighpass && resolved.ID != kernel.ParamFxTapeHighpass && kernelimage.PortableControlRefusal(resolved.ID) == "" {
 			c.params[address.Address] = resolved
 		}
 	}
@@ -255,6 +260,9 @@ func (c *Controller) SetParam(address string, value *float64) error {
 		param, exists := c.params[address]
 		if !exists {
 			return fmt.Errorf("CICADA-PARAM: unknown or unsupported live address %s", address)
+		}
+		if text := kernelimage.PortableControlRefusal(param.ID); text != "" {
+			return fmt.Errorf("CICADA-PARAM: %s: %s", address, text)
 		}
 		var v float32
 		if value == nil {

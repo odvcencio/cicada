@@ -1,0 +1,72 @@
+cicada 2
+
+title "Pluggnb"
+
+tempo 130
+
+key c major
+
+instrument sub808 {
+  octave = 1
+  voice mono {
+    out = tanh(sine(pitch) * 1.6) * adsr(gate, 3ms, 900ms, 0.7, 150ms) * velocity
+  }
+}
+
+track kit drums {
+  level = 0dB
+}
+
+track shaker model_shaker {
+  level = -4dB
+}
+
+track bass sub808 {
+  level = -18dB
+}
+
+track chords soft_pad {
+  level = -4dB
+  octave = 3
+}
+
+pattern clap drums {
+  cp: .... .... X... .... .... .... X... .... .... .... X... .... .... .... X... ....
+  oh: x.x. x.x. x.x. x.x. x.x. x.x. x.x. xxxx x.x. x.x. x.x. x.x. x.x. x.x. x.x. x*2x*2x*2x*2
+}
+
+pattern clap-only drums {
+  cp: .... .... X... .... .... .... X... .... .... .... X... .... .... .... X... ....
+}
+
+pattern shake notes {
+  c4 . . . . . . . c4 . . . . . . . c4 . . . . . . . c4 . . . . . . . c4 . . . . . . . c4 . . . . . . . c4 . . . . . . . c4 . . . . . . .
+}
+
+pattern roots {
+  f1 - - - - - - - - - f1 - - - - . e1 - - - - - - - - - e1 - - - - . d1 - - - - - - - - - d1 - - - - . e1 - - - - - - - - - e1 - - - - .
+}
+
+pattern progression notes {
+  [f3 a3 e4 g4] - - - - - - - - - - - - - - - [b3 c4 e4 d5] - - - - - - - - - - - - - - - [d3 f3 c4 e4] - - - - - - - - - - - - - - - [e3 c4 d4 g4] - - - - - - - - - - - - - - -
+  velocity: 74 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+}
+
+scene sparse {
+  kit = clap-only
+  shaker = stop
+  bass = roots
+  chords = progression
+}
+
+scene full {
+  kit = clap
+  shaker = shake
+  bass = roots
+  chords = progression
+}
+
+song {
+  sparse*8
+  full*8
+}

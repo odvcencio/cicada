@@ -4,7 +4,7 @@
 4:1      comment                      "// string values, poly voices, reserved drum lanes, and unknown names."
 5:1      keyword                      "key"
 5:5      constant.pitch.root          "c"
-5:7      type                         "lydian"
+5:7      type.builtin                 "lydian"
 7:1      keyword.type                 "fx"
 7:4      type.definition              "echo"
 7:9      punctuation.bracket          "{"

@@ -288,6 +288,9 @@ func (r *Report) writeReference(w io.Writer) {
 	if genre, ok := strings.CutPrefix(c.Path, "builtin:"); ok {
 		if t, found := LookupTarget(genre); found {
 			fmt.Fprintf(w, "\ntarget comparison (%s — %s):\n", t.Name, t.Summary)
+			if ts := r.TargetStyle; ts != nil {
+				fmt.Fprintf(w, "  target %s (%s fit for style %s)\n", ts.MixTarget, ts.Fit, ts.Style)
+			}
 		} else {
 			fmt.Fprintf(w, "\ntarget comparison (%s):\n", genre)
 		}

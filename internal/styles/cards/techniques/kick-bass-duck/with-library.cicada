@@ -1,0 +1,12 @@
+cicada 2
+import "std/dynamics"
+tempo 124
+key a minor
+// dynamics.kick-duck is a preset with ratio 5, attack 4 ms, release 60 ms and threshold -24 dB.
+fx duck dynamics.kick-duck { sidechain = kick ratio = 5 attack = 4ms release = 60ms threshold = -24dB makeup = 0dB key_highpass = 200Hz }
+track kick drums {}
+track bass acid { insert = duck }
+pattern four drums { bd: X... X... X... X... }
+pattern line { 1 . 1 . 1 . 1 . 1 . 1 . 1 . 1 . }
+scene main { kick = four bass = line }
+song { main }

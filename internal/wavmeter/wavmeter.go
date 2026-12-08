@@ -34,6 +34,7 @@ const (
 	CodeUnsupportedChannels   = "unsupported_channels"
 	CodeNonFinite             = "non_finite_sample"
 	CodeReadFailed            = "read_failed"
+	CodeInvalidRegion         = "invalid_region"
 )
 
 // Error is a measurement failure with a stable code.
@@ -205,6 +206,29 @@ func (a *accumulator) finish(rep *Report) error {
 // holds the path and any fields read before the failure, and the error is an
 // *Error with a stable code.
 func MeasureFile(path string) (Report, error) {
+	return measureCut(path, nil)
+}
+
+// region is a half-open range of frames, [start, end).
+type region struct{ start, end int64 }
+
+// MeasureRegion measures the half-open frame range [start, end) of one WAV or
+// FLAC file, as MeasureFile measures a file cut to that range: the report's
+// frame count and duration are those of the range, and the meter sees only its
+// samples. A range that is empty, negative or past the file's end fails with
+// code invalid_region.
+func MeasureRegion(path string, start, end int64) (Report, error) {
+	return measureCut(path, &region{start, end})
+}
+
+func (r *region) check(frames int64) error {
+	if r != nil && (r.start < 0 || r.end <= r.start || r.end > frames) {
+		return fail(CodeInvalidRegion, "the frame range %d to %d is not inside the file's %d frames", r.start, r.end, frames)
+	}
+	return nil
+}
+
+func measureCut(path string, cut *region) (Report, error) {
 	rep := Report{Path: path, DCDBFS: []*float64{}}
 	f, err := os.Open(path)
 	if err != nil {
@@ -226,9 +250,9 @@ func MeasureFile(path string) (Report, error) {
 	}
 	switch string(magic[:]) {
 	case "RIFF":
-		err = measureWAV(f, &rep)
+		err = measureWAV(f, &rep, cut)
 	case "fLaC":
-		err = measureFLAC(f, &rep)
+		err = measureFLAC(f, &rep, cut)
 	default:
 		err = fail(CodeUnknownFormat, "%s is neither a WAV (RIFF) nor a FLAC file", path)
 	}
@@ -243,7 +267,7 @@ func MeasureFile(path string) (Report, error) {
 	return rep, nil
 }
 
-func measureWAV(f *os.File, rep *Report) error {
+func measureWAV(f *os.File, rep *Report, cut *region) error {
 	h, err := audioasset.ReadWAVHeader(f)
 	if err != nil {
 		return fail(CodeInvalidWAV, "%v", err)
@@ -254,11 +278,18 @@ func measureWAV(f *os.File, rep *Report) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Seek(h.DataOffset, io.SeekStart); err != nil {
-		return fail(CodeReadFailed, "%v", err)
-	}
 	width := h.BitDepth / 8
 	align := width * h.Channels
+	first, count := int64(0), h.Frames
+	if err := cut.check(h.Frames); err != nil {
+		return err
+	}
+	if cut != nil {
+		first, count = cut.start, cut.end-cut.start
+	}
+	if _, err := f.Seek(h.DataOffset+first*int64(align), io.SeekStart); err != nil {
+		return fail(CodeReadFailed, "%v", err)
+	}
 	r := bufio.NewReaderSize(f, 1<<16)
 	buf := make([]byte, align*blockFrames)
 	sample := func(b []byte) (float32, bool) {
@@ -278,7 +309,7 @@ func measureWAV(f *os.File, rep *Report) error {
 			return float32(float64(v) / 2147483648), v == math.MaxInt32 || v == math.MinInt32
 		}
 	}
-	for remaining := h.Frames; remaining > 0; {
+	for remaining := count; remaining > 0; {
 		n := int64(blockFrames)
 		if remaining < n {
 			n = remaining
@@ -304,7 +335,7 @@ func measureWAV(f *os.File, rep *Report) error {
 	return acc.finish(rep)
 }
 
-func measureFLAC(f *os.File, rep *Report) error {
+func measureFLAC(f *os.File, rep *Report, cut *region) error {
 	stream, err := flac.New(f)
 	if err != nil {
 		return fail(CodeInvalidFLAC, "%v", err)
@@ -318,10 +349,16 @@ func measureFLAC(f *os.File, rep *Report) error {
 	if info.BitsPerSample < 4 || info.BitsPerSample > 32 {
 		return fail(CodeInvalidFLAC, "bits per sample %d is outside 4 to 32", info.BitsPerSample)
 	}
+	if cut != nil && info.NSamples > 0 {
+		if err := cut.check(int64(info.NSamples)); err != nil {
+			return err
+		}
+	}
 	acc, err := newAccumulator(rep.SampleRate, rep.Channels)
 	if err != nil {
 		return err
 	}
+	var index int64 // the frame number of the next sample
 	bits := int(info.BitsPerSample)
 	denominator := math.Ldexp(1, bits-1)
 	maxCode, minCode := int32(int64(denominator)-1), int32(-int64(denominator))
@@ -351,6 +388,14 @@ func measureFLAC(f *os.File, rep *Report) error {
 			}
 		}
 		for i := 0; i < n; i++ {
+			at := index
+			index++
+			if cut != nil && at < cut.start {
+				continue
+			}
+			if cut != nil && at >= cut.end {
+				break
+			}
 			lv := frame.Subframes[0].Samples[i]
 			var rv int32
 			if rep.Channels == 2 {
@@ -361,6 +406,12 @@ func measureFLAC(f *os.File, rep *Report) error {
 				return err
 			}
 		}
+		if cut != nil && index > cut.end {
+			break
+		}
+	}
+	if cut != nil && index < cut.end {
+		return fail(CodeInvalidRegion, "the frame range %d to %d is not inside the file's %d frames", cut.start, cut.end, index)
 	}
 	return acc.finish(rep)
 }

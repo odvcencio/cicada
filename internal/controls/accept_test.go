@@ -42,7 +42,7 @@ func placement(c controls.Control, owner controls.Owner, literal string) string 
 				return head + "fx drive drive {}\ntrack t drums { insert = " + literal + " }\n" + drums
 			}
 		}
-		if strings.HasPrefix(c.Name, "amp_") || strings.HasPrefix(c.Name, "chorus_") || strings.HasPrefix(c.Name, "eq_") || strings.HasPrefix(c.Name, "drive_") {
+		if strings.HasPrefix(c.Name, "amp_") || strings.HasPrefix(c.Name, "chorus_") || strings.HasPrefix(c.Name, "eq_") || strings.HasPrefix(c.Name, "drive_") || strings.HasPrefix(c.Name, "comp_") {
 			kind := "ampcab"
 			chain := "ins"
 			extra := ""
@@ -51,6 +51,8 @@ func placement(c controls.Control, owner controls.Owner, literal string) string 
 				kind = "chorus"
 			case strings.HasPrefix(c.Name, "eq_"):
 				kind = "eq"
+			case strings.HasPrefix(c.Name, "comp_"):
+				kind = "comp"
 			case strings.HasPrefix(c.Name, "drive_"):
 				kind = "drive"
 				extra = "fx pre eq {}\n"
@@ -148,8 +150,12 @@ func placement(c controls.Control, owner controls.Owner, literal string) string 
 			}
 			return head + decl + "bus music { insert = e }\ntrack t drums {}\n" + drums
 		}
+		if owner.Name == "comp" && strings.HasPrefix(c.Name, "key_") {
+			// A key filter needs a key: another track.
+			return head + "fx e comp { sidechain = k " + setting + " }\ntrack k drums {}\ntrack t drums { insert = e }\n" + drums
+		}
 		switch owner.Name {
-		case "comp", "eq", "deesser", "ampcab", "chorus", "drive", "multiband", "phaser", "gate":
+		case "comp", "eq", "deesser", "ampcab", "chorus", "drive", "multiband", "phaser", "gate", "bitcrush", "clipper":
 			return head + decl + "track t drums { insert = e }\n" + drums
 		case "transient", "width", "limiter":
 			return head + decl + "master { insert = e }\ntrack t drums {}\n" + drums
@@ -195,7 +201,7 @@ func build(source string) []string {
 // own range. The catalog states each such rule in the control's meaning.
 func crossControl(errs []string) bool {
 	for _, e := range errs {
-		for _, rule := range []string{"need an audible carrier", "need a saw or pulse", "needs an octave rank"} {
+		for _, rule := range []string{"need an audible carrier", "need a saw or pulse", "needs an octave rank", "needs stereo = dual"} {
 			if strings.Contains(e, rule) {
 				return true
 			}

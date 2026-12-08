@@ -32,10 +32,17 @@ The `--json` formats share these rules:
   | `render`, `stems` | 0 | 1 | 2 |
   | `params`, `explain` | 0 | 1 | 2 for a usage error, 1 for an unknown name |
   | `help`, `agents` | 0 | — | 2 |
+  | `styles` | 0 | — | 2 |
+  | `theory` | 0 (3 when `--fail-on` is reached) | 1 | 2 |
+  | `gen rhythm` | 0 | 1 | 1 |
 
 Usage errors and unknown names have the codes `usage`, `unknown_kind`
 (`intents`), `unknown_code` (`diagnostics`), `unknown_command` (`help`),
-`no_match` (`params`), and `unknown_thing` and `unknown_track` (`explain`).
+`no_match` (`params`), `unknown_thing` and `unknown_track` (`explain`), and
+`unknown_card` and `empty_query` (`styles`). `theory` adds `unreadable_score`,
+`invalid_score`, `unknown_profile`, `unknown_style`, `unknown_timeline`,
+`unknown_track`, `unknown_pattern`, `unknown_scene` and `bad_key`; `gen rhythm`
+has `param`, `unknown_timeline` and `usage`.
 
 `cicada audition --json` is described in [Audition](audition.md), and
 `cicada verify-wav --report` in [Exporting](exporting.md). The loudness fields
@@ -97,7 +104,15 @@ command, edit intent, diagnostic code and effect route.
 points an agent to `cicada agents`; it never replaces one already there.
 `cicada new --json <name>` reports the `project`, its `score`, the `files` it
 wrote and `agents_md_written` (schema `cicada.new.v1`; failures have the codes
-`usage`, `invalid_name`, `destination_exists` and `write`).
+`usage`, `invalid_name`, `unknown_template`, `destination_exists` and `write`).
+With `--template <id>`, `template` is the starter or style id used.
+`--template` tries an exact starter id, then an exact style id from
+`cicada styles`, then a keyword. For a style id, `style` repeats the id and the
+score is that style's starter; `native_only` is true when the starter renders
+natively only (the browser profile refuses it), and `new` says so on standard
+error. `cicada new --list-templates --json` gives `templates` (the 10
+starters) and `styles`, one `{id, name, tempo_bpm, key, native_only}` entry per
+style.
 
 `cicada agents --json` gives the page asked for as `guide`, its name as `page`
 (`quickstart` or `reference`) and its size in bytes as `guide_bytes`; in
@@ -759,10 +774,14 @@ one), `loudness` gives the target and tolerance, the measured
 `integrated_lufs`, `true_peak_dbtp` and `sample_peak_dbfs`, the
 `applied_gain_db`, whether `target_met`, the passes, where the gain went
 (`gain_stage`), the limiters' gain reduction and the DC correction. A
-measurement is `null` when there is none. `gain_stage` is `master_input`
-when there is no master chain or the last limiter is its first insert;
-`before_last_limiter` when inserts precede the last limiter; and `post_chain`
-when a chain has no limiter. New values may be added. `master_limiter_reduction_db`
+measurement is `null` when there is none. `gain_stage` says where the gain
+enters: `master_input` when there is no master chain, or the last limiter, or
+a clipper directly before it, is the first insert (the gain joins the master
+level ahead of the chain); `before_last_limiter` when inserts precede the last
+limiter; `before_clipper` when the insert directly before the last limiter is
+a clipper and an insert precedes the clipper (the gain enters ahead of the
+clipper, so the clipper sees it); and `post_chain` when a chain has no
+limiter. New values may be added. `master_limiter_reduction_db`
 is the largest reduction of any master limiter. `last_limiter_reduction_db` is
 the reduction of the last master limiter, which the 6 dB guard bounds.
 `largest_limiter_reduction_db` also includes the safety limiter.
@@ -1128,6 +1147,36 @@ with an arrange block. The document (`cicada.asset-add.v1`) has `ok`,
 stage) and `error.field`. Undo restores the score but leaves a copied file in
 `audio/`. The same change is available as the `addasset` intent.
 
+## Clip intents and clip normalize --json
+
+`setclipsettings` also takes `fadeinshape` and `fadeoutshape` (`linear`,
+`power`, `smooth`) and `reverse` (true or false); an omitted field keeps the
+score's value. `setplacementaudio`
+(`{"kind":"setplacementaudio","entity":"placement:take","gaindb":-3,"offset":480}`)
+sets a placement's gain (-60 to +24 dB, added to the clip's gain) and offset
+(source frames skipped at the start of playback, which for a reversed clip is
+the end of its region); a field you omit
+stays, and 0 removes it. It refuses a pattern placement (`not_audio_placement`),
+an out-of-range value (`value_out_of_range`) and an offset inside the clip's
+fade-in (`offset_in_fade_in`). `splitclip` cuts an audio placement at any tick:
+the right half gets an `offset` that continues the audio where the left half
+ends, and keeps the gain. The halves are continuous to within one source frame
+but not bit-identical to the unsplit placement, so the cut is not
+render-checked; a cut inside the fade-in or after the audio ends is refused
+(`clip_boundary`). `normalizeclip`
+(`{"kind":"normalizeclip","entity":"clip:vocal-a","mode":"truepeak","target":-1,"measured":-7.42}`)
+writes the clip gain `target - measured`; the caller measures.
+
+`cicada clip normalize <score> <clip> (--true-peak T | --lufs T) [--write]
+--json` measures the clip's region and applies `normalizeclip` as one
+revision-checked edit. It prints `cicada.clipnormalize.v1`: `ok`, `written`,
+`clip`, `mode`, `target`, `measured`, `gain_db`, `revision`, `revision_before`,
+`diff` and `error`, and `unchanged` true when the clip's gain already equals
+the target, so nothing was written. Its error codes are `usage` (exit 2), and `read`,
+`invalid_score`, `unknown_clip`, `unknown_asset`, a measure code,
+`region_too_short`, `silent_region` and the apply codes such as
+`intent_refused` and `revision_mismatch` (exit 1).
+
 ## measure --json and version --json
 
 `cicada measure <file>... [--json] [--lufs T] [--lufs-tolerance 0.5]
@@ -1148,6 +1197,182 @@ usage error.
 `version`, `revision`, `modified`, `go` and `sound_revision`. The sound revision
 rises when a fix changes how existing songs sound.
 
+## styles --json
+
+`cicada styles` reads the style and technique cards built into the binary. A
+style card states what a style needs (tempo, feel, harmony, drums, bass,
+palette, form, mix) and names a starter score; a technique card states when a
+production move applies, its settings and the steps to write it, with a
+snippet that passes `cicada check`. Every fact carries a `basis`: `sourced`
+(with `sources`, a list of keys), `derived` (restated in Cicada's terms from a
+named source) or `unsourced`. The document's `sources` list gives each key's
+`title` and `url`. Treat an unsourced fact as a starting point, not a rule.
+
+- `cicada styles --json` prints `cicada.styles.v1` with `styles[]` (`id`,
+  `name`, `summary`, `tempo_bpm` as `[min, max]`, `tempo_basis`, `mix_target`,
+  `native_only`) and `techniques[]` (`id`, `name`, `summary`), both sorted by
+  id.
+- `cicada styles <id> --json` prints `cicada.styles.v1` with `kind` (`style`
+  or `technique`), the whole `card` and `sources` (`key`, `title`, `url`,
+  sorted by key). A style's `tempo` marks its range (`basis`, `sources`) and
+  its typical tempo (`typical_basis`, `typical_sources`) separately. A
+  technique's `snippets[]` carry each snippet's text in `source`. With
+  `--starter` the document has `kind` `starter`, the `id` and the starter
+  score in `source`; without `--json`, `--starter` prints the score alone,
+  ready to save.
+- `cicada styles --recall <words> [--kind style|technique] [--limit N]
+  --json` prints `cicada.styles.recall.v1`: the cards ranked against free
+  text. Each result has `rank`, `kind`, `id`, `name`, `score`, `matched` (the
+  query words that matched) and `summary`. The ranker uses whole numbers only,
+  so the order is the same on every machine. `ranker` is always `lexical`.
+
+An unknown id fails with `unknown_card`, and the message names the closest
+ids when the name is near one. A query with no usable word fails with
+`empty_query`, and a bad flag with `usage`. All three exit 2; an error under
+`--recall` carries the schema `cicada.styles.recall.v1`.
+
+<!-- agent-example: styles --recall sidechain --kind technique --limit 1 --json -->
+
+```json
+{
+  "schema": "cicada.styles.recall.v1",
+  "ok": true,
+  "query": "sidechain",
+  "ranker": "lexical",
+  "results": [{"rank": 1, "kind": "technique", "id": "sidechain-pump", "name": "Pump a track with the kick"}]
+}
+```
+
+## theory --json
+
+`cicada theory <score> --json` reads a score as music theory, with no audio
+render, and prints one `cicada.theory.v1` document. [Reading a score's
+notes](theory.md) says what each fact means; this section lists the fields.
+The command prints the report and exits 0, whatever it finds. `--fail-on warn`
+(or `info`) exits 3 when a finding of that severity or a louder one exists, and
+still prints the whole document. Usage errors and unknown names exit 2; a score
+that cannot be read, or has errors, exits 1.
+
+The top-level keys are `schema`, `ok`, `profile`, `options` (every flag as
+given), `score` (with `revision`, the SHA-256 of the score file, which an edit
+from `--fix-plan` sends), `declared` (the style, timelines, roles, scene keys
+and bass in force; each timeline says `flag` or `style`), `meter`, `key` (with
+`reading`, the key heard in the notes), `tracks` (role, event count and
+register), `rhythms`, `cross_rhythms`, `polymetre`, `chords`, `harmony`,
+`progressions`, `lines`, `doublings`, `reasons`, `findings` and `limits`. Every
+list is present, and is `[]` when empty. Steps count from 0 in the JSON and
+from 1 in the text, as edit labels do. `reasons.by_reason` counts every played
+note and hit by its reason, and `limits` says in one sentence each what the
+reading did not cover.
+
+A finding has `code`, `severity` (`warn` or `info`), `message`, `where` (`track`,
+`pattern`, `lane`, `step`, `steps`, `bar`, `scene`, `written`, `pitch`, `note`
+and `occurrences`, with empty fields left out), `source` (`sourced`, `derived`
+or `convention`), `source_ref`, `source_url`, `principle` (for the `voices`
+rules), `measured`, `unit` and `threshold` (`kind` and `value`; left out when
+the finding is a category), and `repairs`. A repair has a `label` and
+`intents`, a list of edit intents that `cicada apply` takes, so the first
+repair of a finding goes straight into an edit envelope. The reason names are
+`chord`, `pedal`, `ostinato`, `chord_tone`, `passing`, `neighbour`,
+`anticipation`, `chromatic_passing`, `chromatic_neighbour`, `scale_tone`,
+`suspension`, `appoggiatura`, `escape`, `free_scale_tone` and `none` for notes,
+and `timeline`, `cell`, `home`, `fill`, `ghost`, `chance`, `pickup`, `none` and
+`free` for drum hits.
+
+<!-- agent-example-file: theory.cicada -->
+
+```cicada
+cicada 2
+tempo 100
+key a minor
+track keys poly_keys { octave = 3 }
+track lead acid { octave = 4 }
+pattern pad notes { step = 1/4 gate = 100% [1 3 5] - [6, 1 3] - }
+pattern tune { 5 . 4 3 . . 4# . 1 . 7, 1 . . 2 . }
+scene a { keys = pad lead = tune }
+song { a*2 }
+```
+
+<!-- agent-example: theory theory.cicada --json -->
+
+```json
+{
+  "schema": "cicada.theory.v1",
+  "ok": true,
+  "profile": "loop",
+  "options": {"profile": "loop", "from": 1, "bars": 0},
+  "score": {"path": "theory.cicada", "revision": "7e9ebc364c00adfdeca7bf9a9aee0fe968487fd30070171208ea67fef0df154c", "from_bar": 1, "bars_read": 2, "bars_without_chord": 0, "tempo_milli": 100000, "meter": "4/4", "key": "a minor"},
+  "declared": {"style": "", "timelines": [], "roles": [], "scene_keys": [], "bass": ""},
+  "meter": {"beats": 4, "unit": 4, "bar_ticks": 3840, "beat_ticks": 960},
+  "key": {"root": "a", "scale": "minor", "reading": {"key": "a minor", "relation": "same", "in_key_permille": 989}},
+  "tracks": [{"id": "keys", "role": "chords", "events": 4, "lowest": 53, "median": 57, "highest": 64}],
+  "rhythms": [{"track": "keys", "pattern": "pad", "steps": 4, "step_ticks": 960, "row": "x.x.", "onsets": [0, 2], "class": "pulse", "euclid": {"k": 2, "n": 4, "is": true, "distance": 0, "rotation": 0}, "syncopation": 0}],
+  "cross_rhythms": [],
+  "polymetre": [],
+  "chords": [{"track": "keys", "pattern": "pad", "step": 0, "written": "[1 3 5]", "pitches": [57, 60, 64], "prime": [0, 3, 7], "interval_vector": [0, 0, 1, 1, 1, 0], "huron_milli": 2220, "reading": {"root": 9, "name": "Am", "numeral": "i"}, "in_key": true}],
+  "harmony": [{"from_tick": 0, "to_tick": 1920, "bar": 1, "reading": {"name": "Am", "numeral": "i"}, "tracks": ["keys"]}],
+  "progressions": [{"track": "keys", "from": {"name": "Am"}, "to": {"name": "F"}, "count": 2, "written_motion": 11, "minimal_motion": 1, "excess": 10, "common_tones": 2, "largest_motion": 4, "connected": true, "planing": false, "tonnetz": {"path": "L", "distance": 1}}],
+  "lines": [{"track": "lead", "pattern": "tune", "notes": 8, "steps_permille": 625, "leaps_permille": 375, "largest_leap": 6, "leaps_without_turn": 1, "lowest": 67, "highest": 76, "range": 9, "median": 71}],
+  "doublings": [],
+  "reasons": {"events": 20, "by_reason": {"chord_tone": 8, "none": 2}, "none": 2},
+  "findings": [{"code": "note_outside_key", "severity": "warn", "where": {"track": "lead", "pattern": "tune", "step": 6, "bar": 1, "written": "4#", "note": "d#5", "occurrences": 2}, "source": "convention", "repairs": [{"label": "move it to e5 (chord tone of Am, 1 semitone up)", "intents": [{"kind": "setpitch", "entity": "step:tune/6", "pitch": 76}]}]}],
+  "limits": []
+}
+```
+
+- `cicada theory <score> --fix-plan` prints one edit envelope and nothing else:
+  `{"version": 1, "revision": ..., "intents": [...]}`. It holds the first repair
+  of each finding that has one, in finding order. An intent on an entity that an
+  earlier one edits is left out, and for `voicing_jump` a pattern gets one
+  repair only. Save it as `edit.json` and run `cicada apply`.
+- `cicada theory --timelines --json` prints `cicada.theory.timelines.v1`: the
+  built-in named rhythms, each with `id`, `name`, `steps`, `row`, `onsets`,
+  `euclid`, `tradition`, `source`, `source_ref`, `source_url` and `note`.
+- `cicada theory --codes --json` prints `cicada.theory.codes.v1`: each finding
+  code with `tests`, `severity` for each profile, `threshold`, `unit`, `source`
+  and `source_ref`.
+- A refusal prints `{"schema": "cicada.theory.v1", "ok": false, "error":
+  {"code", "message"}}`. The codes are `usage`, `unreadable_score`,
+  `invalid_score`, `unknown_profile`, `unknown_style`, `unknown_timeline`,
+  `unknown_track`, `unknown_pattern`, `unknown_scene` and `bad_key`.
+
+## gen rhythm --json
+
+`cicada gen rhythm --json` prints one `cicada.gen.rhythm.v1` document: a drum
+lane for `k` onsets spread as evenly as whole steps allow over `n` steps
+(Bjorklund's algorithm), or for a named timeline (`--timeline <id>`).
+
+<!-- agent-example: gen rhythm --onsets 5 --steps 16 --lane rs --json -->
+
+```json
+{
+  "schema": "cicada.gen.rhythm.v1",
+  "ok": true,
+  "name": "E(5,16)",
+  "k": 5,
+  "n": 16,
+  "rotate": 0,
+  "lane": "rs",
+  "row": "x..x..x..x..x...",
+  "grouping": [4, 4, 4, 4],
+  "onsets": [0, 3, 6, 9, 12],
+  "ioi": [3, 3, 3, 3, 4],
+  "necklace": "x..x..x..x..x...",
+  "timeline": null
+}
+```
+
+`row` is the lane to paste after `<lane>: `, and `grouping` lists the group
+sizes used to print the text row with spaces. `ioi` lists the steps from each
+onset to the next, round the cycle from the first onset. `necklace` is the
+rotation of the row that sorts last as text (`x` after `.`). With `--timeline`,
+`name` is the id and `timeline` holds `id`, `name`, `basis` (`sourced`,
+`relayed` or `derived`), `source` (the source's tag and URL as one string),
+`source_ref`, `source_url`, `tradition` and `note`. `--rotate <r>` delays the
+row by `r` steps, and `--group <sizes>` sets the group sizes. A refusal prints
+`{"schema": "cicada.gen.rhythm.v1", "ok": false, "error": {"code", "message"}}`
+and exits 1; the codes are `param`, `unknown_timeline` and `usage`.
+
 ## params --json and explain --json
 
 `cicada params --json` lists every sound control Cicada has: those of each
@@ -1159,6 +1384,7 @@ Each control has:
 - `type`: `number`, `integer`, `enum`, `toggle` or `name`; `unit`; `min` and
   `max`, which are null when the language sets no range; `default`; `example`,
   a value in source form; `values`, the words it takes.
+- `route_min`, `route_max`: the minimum or maximum on a named route when it differs from `min` or `max`, such as `{"bus_music": -40}` (a higher minimum) or `{"bus_music": 20}` (a lower maximum) for a compressor on bus music, or `{"master": 21600}` (a higher maximum) for a master EQ.
 - `set_in`: where a score sets it (`track`, `instrument`, `effect`, `sampler`,
   `bus`, `master`, `score`, `pattern`, `scene`, `automation`, `modulation`), and
   `live`, true when it can change while the song plays.
@@ -1310,7 +1536,19 @@ field. The default document is a summary small enough to read whole;
 `--detail` adds the per-bar and per-beat detail. Pass `--against <ref.wav>` to
 compare the rendered mix's integrated loudness, true peak, loudness range,
 7-band spectral tilt, centroid, and stereo width against any 16/24/32-bit PCM or
-float32 reference WAV (added under `reference`). An unknown `--tracks` name
+float32 reference WAV (added under `reference`). `advice[]` is always present
+and lists what the measures suggest changing: each entry has `code`,
+`severity` (`info` or `warn`), `message` and `source` (`sourced`, `derived` or
+`convention`), and may have `measured`, `unit`, `threshold` (`kind`, `value`),
+`where` (`track`, `bar`, `section`), `source_ref`, `source_url` and
+`technique`. Advice never changes the exit code. `loudness` also carries
+`plr_db` and `crest_factor_db`; `stereo_mix` (`low_side_vs_mid_db`,
+`side_vs_mid_lu`) and `key_reading` (`written`, `heard`, `relation`, `agrees`)
+appear when they can be measured. `--target` takes a genre target or a
+style id from `cicada styles`, which stands for that style's mix target; the
+report then has `target_style` (`style`, `mix_target`, and `fit`, `close` or
+`loose`). A style without a mix target fails with `style_without_target` and
+lists the genre targets. An unknown `--tracks` name
 fails with `unknown_track` and `valid_tracks`; an unreadable or invalid
 `--against` file fails with `invalid_reference`; an empty or repeated track name
 fails with `usage`.
@@ -1353,7 +1591,8 @@ them:
   "sections": [{"name": "main", "band_owners": [null, "drums"]}],
   "harmony_mismatches": 2,
   "track_measures": "in_mix",
-  "peaks": [{"rank": 1, "pre_master_parts": [{"id": "drums", "kind": "track"}]}]
+  "peaks": [{"rank": 1, "pre_master_parts": [{"id": "drums", "kind": "track"}]}],
+  "advice": []
 }
 ```
 

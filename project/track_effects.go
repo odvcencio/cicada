@@ -58,6 +58,9 @@ func trackEQParams(p *Project, track Track) (pro.Band, error) {
 	if err != nil {
 		return pro.Band{}, err
 	}
+	if EffectHasMidSideEQ(*effect) || EffectHasDynamicEQ(*effect) {
+		return pro.Band{}, fmt.Errorf("effect %s has no live controls: %s", effect.ID, noLiveEQControls)
+	}
 	m, err := masterEffectParams(*effect)
 	if err != nil {
 		return pro.Band{}, err
@@ -74,6 +77,17 @@ func trackDriveParams(p *Project, track Track) (fx.DriveParams, error) {
 		return fx.DriveParams{}, err
 	}
 	return DriveParamsFromValues(effect.Params)
+}
+
+// trackCompParams checks that the track's chain holds exactly one compressor
+// with settings that parse, and returns them.
+func trackCompParams(p *Project, track Track) (fx.CompParams, error) {
+	effect, err := uniqueTrackInsertEffect(p, track, "comp")
+	if err != nil {
+		return fx.CompParams{}, err
+	}
+	params, _, err := CompSpecFromValues(effect.Params)
+	return params, err
 }
 
 func uniqueTrackInsertEffect(p *Project, track Track, kind string) (*Effect, error) {
@@ -182,11 +196,16 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 		p.Kind, p.Drive = engine.TrackEffectDrive, &v
 		return p, "", err
 	case "eq":
+		channel, err := EQChannelOf(effect)
+		if err != nil {
+			return p, "", err
+		}
 		dynBands, sidechain, hasDyn, err := eqSpecFromValues(effect.Params)
 		if err != nil {
 			return p, "", err
 		}
 		p.Kind = engine.TrackEffectEQ
+		p.EQChannel = channel
 		p.EQ = &dynBands[0].Band
 		p.EQBands = [3]pro.Band{dynBands[1].Band, dynBands[2].Band, dynBands[3].Band}
 		if hasDyn {
@@ -228,6 +247,12 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 	case "comp":
 		v, sidechain, err := CompSpecFromValues(effect.Params)
 		p.Kind, p.Comp = engine.TrackEffectComp, &v
+		if err == nil {
+			p.CompKey, err = CompKeyFromValues(effect.Params)
+			if err == nil && p.CompKey != nil && sidechain == "" {
+				err = fmt.Errorf("CICADA-PARAM: %s needs a sidechain track: add sidechain = <track>", compKeyName(effect.Params))
+			}
+		}
 		return p, sidechain, err
 	case "ampcab":
 		v, err := AmpCabParamsFromValues(effect.Params)
@@ -276,6 +301,20 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 		}
 		p.Kind, p.Gate = engine.TrackEffectGate, &v
 		return p, sidechain, p.Validate(rate)
+	case "bitcrush":
+		v, err := BitcrushParamsFromValues(effect.Params)
+		if err != nil {
+			return p, "", err
+		}
+		p.Kind, p.Bitcrush = engine.TrackEffectBitcrush, &v
+		return p, "", p.Validate(rate)
+	case "clipper":
+		v, err := ClipperParamsFromValues(effect.Params)
+		if err != nil {
+			return p, "", err
+		}
+		p.Kind, p.Clipper = engine.TrackEffectClipper, &v
+		return p, "", p.Validate(rate)
 	case "convolution":
 		v, err := convolutionInsertParams(effect)
 		if err != nil {

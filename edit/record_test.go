@@ -30,8 +30,12 @@ func recordedPattern(t *testing.T, source []byte, id string) project.Pattern {
 	return project.Pattern{}
 }
 
+// recordExpressiveScore plays the pattern through a graph voice, which plays
+// all four expression rows; the acid voice plays bend and vibrato only.
+const recordExpressiveScore = "title \"Studio\"\ninstrument lead { voice mono { out = saw(pitch) * env(gate, 300ms) * (0.5 + pressure * 0.5) * (1 - timbre * 0.5) } }\ntrack bass lead {}\ntrack drums drums {}\npattern pulse notes steps=4 { 1 . 5 . }\npattern beat drums steps=4 { bd: x... sd: .... }\nscene main { bass=pulse drums=beat }\nsong { main }\n"
+
 func TestRecordedExpressionTakeWritesRowsOnHeldTies(t *testing.T) {
-	source, err := recordTakeSource(t, []byte(recordScore), "bass", "pulse", []edits.TakeNote{{
+	source, err := recordTakeSource(t, []byte(recordExpressiveScore), "bass", "pulse", []edits.TakeNote{{
 		Tick: 0, EndTick: 3 * seq.TicksPerStep, Note: 60, Velocity: 96, NoteID: 12, Channel: 1,
 		Expressions: []edits.TakeExpression{
 			{Tick: 0, PitchCents: 50, Pressure: .25, Timbre: .75},
@@ -81,7 +85,7 @@ func TestRecordedExpressionMovesWithQuantizedOnset(t *testing.T) {
 }
 
 func TestRecordedExpressionTakeSeparatesVibratoCenterAndDepth(t *testing.T) {
-	source, err := recordTakeSource(t, []byte(recordScore), "bass", "pulse", []edits.TakeNote{{
+	source, err := recordTakeSource(t, []byte(recordExpressiveScore), "bass", "pulse", []edits.TakeNote{{
 		Tick: 0, EndTick: 120, Note: 60, Velocity: 96,
 		Expressions: []edits.TakeExpression{
 			{Tick: 0, PitchCents: 30, Timbre: .5},
@@ -97,7 +101,7 @@ func TestRecordedExpressionTakeSeparatesVibratoCenterAndDepth(t *testing.T) {
 	if value.PitchCents != 50 || value.VibratoDepthCents != 20 {
 		t.Fatalf("oscillation lost center or depth: %+v\n%s", value, source)
 	}
-	bend, err := recordTakeSource(t, []byte(recordScore), "bass", "pulse", []edits.TakeNote{{Note: 60, Velocity: 90, EndTick: 120, Expressions: []edits.TakeExpression{{Tick: 0, PitchCents: -20}, {Tick: 10, PitchCents: 0}, {Tick: 20, PitchCents: 10}, {Tick: 30, PitchCents: 20}}}})
+	bend, err := recordTakeSource(t, []byte(recordExpressiveScore), "bass", "pulse", []edits.TakeNote{{Note: 60, Velocity: 90, EndTick: 120, Expressions: []edits.TakeExpression{{Tick: 0, PitchCents: -20}, {Tick: 10, PitchCents: 0}, {Tick: 20, PitchCents: 10}, {Tick: 30, PitchCents: 20}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +111,7 @@ func TestRecordedExpressionTakeSeparatesVibratoCenterAndDepth(t *testing.T) {
 }
 
 func TestRecordedExpressionTakeUpdatesRowsWithoutDuplicatingOrLosingComments(t *testing.T) {
-	source := strings.Replace(recordScore, "{ 1 . 5 . }", "{ 1 . 5 .\n  bend: 10ct . . . // keep bend comment\n  vibrato: 4ct . . .\n  pressure: 0 . . .\n  timbre: 0.5 . . .\n  // } keep closing-brace comment\n}", 1)
+	source := strings.Replace(recordExpressiveScore, "{ 1 . 5 . }", "{ 1 . 5 .\n  bend: 10ct . . . // keep bend comment\n  vibrato: 4ct . . .\n  pressure: 0 . . .\n  timbre: 0.5 . . .\n  // } keep closing-brace comment\n}", 1)
 	updated, err := recordTakeSource(t, []byte(source), "bass", "pulse", []edits.TakeNote{{
 		Tick: 0, EndTick: 120, Note: 60, Velocity: 96, Expressions: []edits.TakeExpression{{Tick: 0, PitchCents: 50, Timbre: .75}},
 	}})
@@ -210,4 +214,37 @@ func patternProject(t *testing.T, source []byte) *project.Project {
 		t.Fatalf("compile: %+v", ds)
 	}
 	return p
+}
+
+// The acid voice plays bend and vibrato rows only. A take on an acid track
+// keeps those two and leaves pressure and timbre out, so the saved score still
+// passes check; a voice that plays no row refuses the take.
+func TestRecordedExpressionWritesOnlyTheRowsTheVoicePlays(t *testing.T) {
+	take := []edits.TakeNote{{
+		Tick: 0, EndTick: 3 * seq.TicksPerStep, Note: 60, Velocity: 96,
+		Expressions: []edits.TakeExpression{
+			{Tick: 0, PitchCents: 50, Pressure: .25, Timbre: .75},
+			{Tick: seq.TicksPerStep, PitchCents: 100, Pressure: .5, Timbre: .25},
+		},
+	}}
+	source, err := recordTakeSource(t, []byte(recordScore), "bass", "pulse", take)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []string{"bend:", "vibrato:"} {
+		if !strings.Contains(string(source), row) {
+			t.Fatalf("acid take omitted %s\n%s", row, source)
+		}
+	}
+	for _, row := range []string{"pressure:", "timbre:"} {
+		if strings.Contains(string(source), row) {
+			t.Fatalf("acid take wrote %s, which the acid voice ignores\n%s", row, source)
+		}
+	}
+	patternProject(t, source) // the recorded score passes check
+
+	poly := []byte("cicada 2\ninstrument ins { voice poly { out = sine(pitch) * env(gate, 20ms) } }\ntrack part ins {}\npattern take notes steps=4 { . . . . }\nscene main { part=take }\nsong { main }\n")
+	if updated, err := recordTakeSource(t, poly, "part", "take", take); err == nil || updated != nil || !strings.Contains(err.Error(), "has no note expression") {
+		t.Fatalf("a voice poly instrument that plays no chord must refuse an expressive take: %s %v", updated, err)
+	}
 }

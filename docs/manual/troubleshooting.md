@@ -25,7 +25,8 @@ Every code, with its meaning and fix, is in [Diagnostic codes](diagnostics.md);
   the [edition-1 reference](../spec/edition-1.md). For example, frequency uses
   `Hz` or `kHz` and time uses `ms` or `s`.
 - **`CICADA-SCALE-DEGREE`** — degrees 2 and 6 are not part of the `pent` or
-  `blues` scale. Use 1, 3, 4, 5, or 7, or choose another scale.
+  `blues` scale, and degrees 4 and 7 are not part of `majpent`. Use a degree
+  the scale has, or choose another scale.
 - **`CICADA-SLIDE-REST`** — a slide has no adjacent playable target. Check the
   next cell, pattern loop, and any scene switch that should provide the note.
 - **Too many or mismatched steps** — each pitch pattern has 1–64 expanded

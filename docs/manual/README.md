@@ -74,6 +74,10 @@ together.
   pitches, drum rows, scenes, and songs.
 - [Composing a complete song](composing-songs.md) — develop a loop into a form,
   voice chords, align grids, shape transitions, and study three demo songs.
+- [MIDI effects on a pattern](midi-fx.md) — add a scale lock, a chord maker,
+  an arpeggiator or a strum to a note pattern.
+- [Wavetable and granular voices](wavetable-granular.md) — play the two
+  built-in voices for pads, leads and evolving bass, with every setting.
 - [Studio](studio.md) — edit source and grids, launch scenes, arrange the song,
   and inspect edit history.
 - [Modeled percussion](modeled-percussion.md) — play struck bars, drums and
@@ -87,6 +91,12 @@ together.
 - [Exporting](exporting.md) — render WAV, stems, and MIDI.
 - [Audition](audition.md) — check what a score sounds like: heard key, chords,
   per-track level, brightness, decay and rhythm, with images.
+- [Writing in a style](styles.md) — find a style or technique card, start from
+  its starter, audition against its mix target, and read the rules behind the
+  cards.
+- [Reading a score's notes](theory.md) — run `cicada theory` to name every
+  rhythm, chord and line, see why each note is there, and repair the notes that
+  have no reason.
 - [Audition measures](audition-measures.md) — how audition measures loudness,
   band owners, activity and peaks, its detail fields, limits and cost.
 - [Live playback and mixing](next-level.md) — use native audio, host macros, MIDI, and mixer settings.

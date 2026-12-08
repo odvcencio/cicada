@@ -164,6 +164,9 @@ func PatternInputs(p Pattern) ([]string, error) {
 	}
 	for _, attr := range p.Attrs {
 		input, ok := patternAttrInputs[attr.Name]
+		if _, _, feel := FeelAttr(attr.Name); feel && !ok {
+			input, ok = InputSwing, true
+		}
 		if !ok {
 			return nil, &UnmodeledError{Pattern: p.Name, What: "the setting " + attr.Name}
 		}
@@ -276,7 +279,7 @@ func VoiceInputs(s *Score, kind string) map[string]string {
 	_, isModal := modal.ParseTrackKind(kind)
 	switch {
 	case kind == "acid":
-		return with(common(), map[string]string{InputAccent: p, InputBrackets: EffectTuplet, InputVelocityRow: i, InputPressureRow: i, InputTimbreRow: i, InputBendRow: p, InputVibratoRow: p, InputHumanize: r,
+		return with(common(), map[string]string{InputAccent: p, InputBrackets: EffectTuplet, InputVelocityRow: i, InputPressureRow: rowEffect(s, kind, InputPressureRow, i), InputTimbreRow: rowEffect(s, kind, InputTimbreRow, i), InputBendRow: rowEffect(s, kind, InputBendRow, p), InputVibratoRow: rowEffect(s, kind, InputVibratoRow, p), InputHumanize: r,
 			InputPerformedVelocity: p, InputGestureBend: p, InputGesturePressure: i, InputGestureTimbre: i, InputGestureVibrato: p})
 	case kind == "piano" || kind == "wavetable" || kind == "granular" || keyboard.ID(kind) != 0 && !declaresInstrument(s, kind):
 		return pitchedWithoutGestures()
@@ -285,7 +288,7 @@ func VoiceInputs(s *Score, kind string) map[string]string {
 		if isModal {
 			gate = i
 		}
-		return with(with(common(), gestures(r)), map[string]string{InputAccent: i, InputBrackets: r, InputVelocityRow: p, InputPressureRow: i, InputTimbreRow: i, InputBendRow: i, InputVibratoRow: i, InputHumanize: p, InputGate: gate})
+		return with(with(common(), gestures(r)), map[string]string{InputAccent: i, InputBrackets: r, InputVelocityRow: p, InputPressureRow: rowEffect(s, kind, InputPressureRow, i), InputTimbreRow: rowEffect(s, kind, InputTimbreRow, i), InputBendRow: rowEffect(s, kind, InputBendRow, i), InputVibratoRow: rowEffect(s, kind, InputVibratoRow, i), InputHumanize: p, InputGate: gate})
 	}
 	for _, sampler := range s.Samplers {
 		if sampler.Name == kind {
@@ -313,11 +316,43 @@ func VoiceInputs(s *Score, kind string) map[string]string {
 			brackets = r
 		}
 		return with(common(), map[string]string{InputAccent: i, InputBrackets: brackets,
-			InputVelocityRow: reads(names["velocity"]), InputPressureRow: reads(mono && names["pressure"]), InputTimbreRow: reads(mono && names["timbre"]),
-			InputBendRow: reads(mono), InputVibratoRow: reads(mono), InputHumanize: reads(names["velocity"]),
+			InputVelocityRow: reads(names["velocity"]), InputPressureRow: rowEffect(s, kind, InputPressureRow, reads(names["pressure"])), InputTimbreRow: rowEffect(s, kind, InputTimbreRow, reads(names["timbre"])),
+			InputBendRow: rowEffect(s, kind, InputBendRow, p), InputVibratoRow: rowEffect(s, kind, InputVibratoRow, p), InputHumanize: reads(names["velocity"]),
 			InputPerformedVelocity: reads(names["velocity"]), InputGestureBend: p, InputGesturePressure: reads(names["pressure"]), InputGestureTimbre: reads(names["timbre"]), InputGestureVibrato: p})
 	}
 	return nil
+}
+
+// expressionRowNames maps a row input to the name its row carries.
+var expressionRowNames = map[string]string{InputBendRow: "bend", InputVibratoRow: "vibrato", InputPressureRow: "pressure", InputTimbreRow: "timbre"}
+
+// rowEffect is the catalog's state for an expression row of a voice. The rule
+// that check applies (VoiceIgnoresExpressionRow, notation/expression_voices.go)
+// is the single source: a row it refuses is EffectRefuses here, so the two
+// cannot drift. Any other row has the state the caller gives (plays, or
+// ignores for a graph that never reads the input).
+func rowEffect(s *Score, kind, input, otherwise string) string {
+	if _, refused := VoiceIgnoresExpressionRow(s, kind, expressionRowNames[input]); refused {
+		return EffectRefuses
+	}
+	return otherwise
+}
+
+// VoiceInputRefusal says why a voice refuses an input, in the words of the
+// check's diagnostic ("the guitar voice ignores bend: rows ..."), or "" when
+// the voice does not refuse it for a reason this catalog knows. For a voice
+// poly instrument the reason names the condition: the rows play only when a
+// pattern on a track of that voice holds a chord.
+func VoiceInputRefusal(s *Score, kind, input string) string {
+	row, ok := expressionRowNames[input]
+	if !ok {
+		return ""
+	}
+	voice, refused := VoiceIgnoresExpressionRow(s, ResolveVoice(s, kind), row)
+	if !refused {
+		return ""
+	}
+	return fmt.Sprintf("%s ignores %s: rows, so the row would not change the sound", voice, row)
 }
 
 func ResolveVoice(s *Score, kind string) string {

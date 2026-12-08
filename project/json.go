@@ -219,6 +219,21 @@ func (m Mixer) MarshalJSON() ([]byte, error) {
 	if m.Out != nil {
 		fields["out"] = *m.Out
 	}
+	if m.Trim != nil {
+		fields["trim"] = m.Trim
+	}
+	if m.Polarity != "" {
+		fields["polarity"] = m.Polarity
+	}
+	if m.Stereo != "" {
+		fields["stereo"] = m.Stereo
+	}
+	if m.PanLeft != nil {
+		fields["pan_left"] = *m.PanLeft
+	}
+	if m.PanRight != nil {
+		fields["pan_right"] = *m.PanRight
+	}
 	return json.Marshal(fields)
 }
 
@@ -228,7 +243,7 @@ func (m *Mixer) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("mixer must be an object")
 	}
 	for key := range fields {
-		if !strings.Contains("|gain_db|pan|send_a|send_b|send_pre|mute|solo|insert|bus|level|inserts|sends|out|", "|"+key+"|") {
+		if !strings.Contains("|gain_db|pan|send_a|send_b|send_pre|mute|solo|insert|bus|level|inserts|sends|out|trim|polarity|stereo|pan_left|pan_right|", "|"+key+"|") {
 			return fmt.Errorf("mixer has unknown field %s", key)
 		}
 	}
@@ -296,6 +311,29 @@ func (m *Mixer) UnmarshalJSON(data []byte) error {
 			return fmt.Errorf("mixer output bus is invalid")
 		}
 		m.Out, m.Bus = &value, value
+	}
+	if raw, ok := fields["trim"]; ok {
+		var value Value
+		if err := json.Unmarshal(raw, &value); err != nil || value.Unit != "db" || value.Number == nil {
+			return fmt.Errorf("mixer trim must be a dB level")
+		}
+		m.Trim = &value
+	}
+	for key, dst := range map[string]*string{"polarity": &m.Polarity, "stereo": &m.Stereo} {
+		if raw, ok := fields[key]; ok {
+			if err := json.Unmarshal(raw, dst); err != nil {
+				return fmt.Errorf("mixer %s must be text", key)
+			}
+		}
+	}
+	for key, dst := range map[string]**float64{"pan_left": &m.PanLeft, "pan_right": &m.PanRight} {
+		if raw, ok := fields[key]; ok {
+			var value float64
+			if err := json.Unmarshal(raw, &value); err != nil {
+				return fmt.Errorf("mixer %s must be a number", key)
+			}
+			*dst = &value
+		}
 	}
 	return nil
 }
@@ -592,7 +630,7 @@ func DecodeJSON(data []byte) (*Project, error) {
 		p.p2Syntax = p.p2Syntax || effect.Kind != ""
 	}
 	for _, track := range p.Tracks {
-		p.p2Syntax = p.p2Syntax || track.Mixer.wireV2 && (len(track.Mixer.Sends) > 0 || track.Mixer.Out != nil || track.Mixer.Level != nil || track.Mixer.Inserts != nil || track.Mixer.soloSet || track.Mixer.muteSet || track.Mixer.panSet)
+		p.p2Syntax = p.p2Syntax || track.Mixer.wireV2 && (len(track.Mixer.Sends) > 0 || track.Mixer.Out != nil || track.Mixer.Level != nil || track.Mixer.HasStrip() || track.Mixer.Inserts != nil || track.Mixer.soloSet || track.Mixer.muteSet || track.Mixer.panSet)
 	}
 	if _, present := root["edition"]; !present {
 		// Semantic JSON written before editions existed means edition 1.
@@ -615,10 +653,14 @@ func DecodeJSON(data []byte) (*Project, error) {
 	if p.Edition != 1 && p.Edition != 2 {
 		return nil, jsonError(data, "CICADA-VERSION", "/edition", 0, fmt.Errorf("only cicada 1 and 2 are supported"))
 	}
+	p.markMIDIFX()
 	if p.Format == FormatID && projectHasSceneSettings(&p) {
 		return nil, jsonError(data, "CICADA-VERSION", "/format", 0, fmt.Errorf("scene settings require cicada.project/2"))
 	}
 	if err := ValidateProject(&p); err != nil {
+		return nil, jsonError(data, projectDiagnosticCode(err), "", 0, err)
+	}
+	if err := p.buildMIDIFX(); err != nil {
 		return nil, jsonError(data, projectDiagnosticCode(err), "", 0, err)
 	}
 	if m := p.Meter; m != nil && m.Numerator == 4 && m.Denominator == 4 && len(m.Groups) == 0 {
@@ -739,7 +781,7 @@ func checkRequiredFields(data []byte) error {
 	version2 := rootObject["format"] == FormatID2 || rootObject["format"] == FormatID3
 	if version2 {
 		fieldsByConstruct["mixer"] = []string{}
-		optionalByConstruct["mixer"] = []string{"level", "pan", "mute", "solo", "inserts", "sends", "out"}
+		optionalByConstruct["mixer"] = []string{"level", "pan", "mute", "solo", "inserts", "sends", "out", "trim", "polarity", "stereo", "pan_left", "pan_right"}
 		fieldsByConstruct["effect"] = []string{"id", "kind", "params"}
 		optionalByConstruct["effect"] = nil
 	} else {

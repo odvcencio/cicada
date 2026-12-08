@@ -1,0 +1,70 @@
+cicada 2
+
+title "Neo-soul"
+
+tempo 90
+
+key f major
+
+track kit drums {
+  level = -8dB
+}
+
+track hats drums {
+  level = 0dB
+}
+
+track bass fm_bass {
+  level = -3dB
+  octave = 1
+}
+
+track keys tine_ep {
+  level = -2dB
+  octave = 3
+}
+
+pattern backbeat drums {
+  swing = 60%
+  bd: X... ..x. ..X. ....
+  rs: .... X... .... X...
+}
+
+pattern two-per-beat drums {
+  step = 1/8
+  swing = 60%
+  ch: xxxx xxxx
+}
+
+pattern roots-verse {
+  swing = 60%
+  4 - - - - - - - - - - - - - - . 3 - - - - - - - - - - - - - - . 2 - - - - - - - - - - - - - - . 2 - - - - - - - - - - - - - - .
+}
+
+pattern roots-chorus {
+  swing = 60%
+  4 - - - - - 4 . 4 - - - - - - . 3 - - - - - 3 . 3 - - - - - - . 2 - - - - - 2 . 2 - - - - - - . 2 - - - - - 2 . 2 - - - - - - .
+}
+
+pattern changes {
+  swing = 60%
+  [4 6 1' 3'] - - - - - - - - - - - - - - - [3 5 7 2'] - - - - - - - - - - - - - - - [2 4 1' 3'] - - - - - - - - - - - - - - - [2 4 1' 3'] - - - - - - - - - - - - - - -
+}
+
+scene verse {
+  kit = backbeat
+  bass = roots-verse
+  keys = changes
+}
+
+scene chorus {
+  kit = backbeat
+  hats = two-per-beat
+  bass = roots-chorus
+  keys = changes
+}
+
+song {
+  verse*4
+  chorus*4
+}

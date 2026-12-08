@@ -123,9 +123,9 @@ func validatePatchParam(names *trackNameSnapshot, track uint8, id kernel.ParamID
 		return cmd.Error("parameter is unknown or not live")
 	}
 	var validator *engine.PreviewParamValidator
-	if spec.Scope == "global" {
+	if spec.Scope == "global" || spec.Scope == "master" {
 		if track != 0xff {
-			return cmd.Error("global parameter requires track 255")
+			return cmd.Error("global and master parameters require track 255")
 		}
 	} else {
 		if names == nil || track >= names.count || !names.previewParams[track][id] {

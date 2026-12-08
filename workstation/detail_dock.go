@@ -292,7 +292,8 @@ func (s *studioApp) builtinTrackParameters(v workspace, csrf string, track proje
 			continue
 		}
 		descriptor, ok := project.LookupParamDescriptor(address.Param)
-		if !ok || descriptor.Persist != "source" || seen[descriptor.Source] || descriptor.ID == "guitar.experimental" {
+		if !ok || descriptor.Persist != "source" || seen[descriptor.Source] || descriptor.ID == "guitar.experimental" || paramdefs.IsInsertSlot(descriptor) {
+			// An insert slot is a setting of an effect, listed on that effect's strip.
 			continue
 		}
 		seen[descriptor.Source] = true

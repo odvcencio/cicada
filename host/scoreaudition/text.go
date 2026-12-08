@@ -109,6 +109,7 @@ func (r *Report) WriteText(w io.Writer) {
 		}
 		fmt.Fprintf(w, "more pictures: %s\n", strings.Join(more, ", "))
 	}
+	r.writeAdvice(w)
 }
 
 func lufsText(v *float64) string {

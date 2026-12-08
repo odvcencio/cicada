@@ -47,6 +47,14 @@ func (s *studioApp) addEffect(ctx *action.Context) error {
 	if f["effectkind"] == "convolution" && f["asset"] != "" {
 		b, _ := json.Marshal(f["asset"])
 		in.Settings = map[string]json.RawMessage{"asset": b}
+	} else if f["effectkind"] == "convolution" && f["inserton"] != "master" {
+		// On a track or group bus a convolution takes a built-in preset.
+		preset := f["preset"]
+		if preset == "" {
+			preset = "hall"
+		}
+		b, _ := json.Marshal(preset)
+		in.Settings = map[string]json.RawMessage{"preset": b}
 	}
 	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: []edit.Intent{in}}
 	var result any
@@ -77,7 +85,7 @@ func (s *studioApp) addEffect(ctx *action.Context) error {
 // the kinds the add-effect action accepts.
 var effectKindLabels = map[string]string{
 	"drive": "Drive", "eq": "EQ", "comp": "Compressor", "deesser": "De-esser", "ampcab": "Amp and cabinet", "chorus": "Chorus",
-	"transient": "Transient shaper", "width": "Stereo width", "multiband": "Multiband OTT", "phaser": "Phaser", "gate": "Gate", "limiter": "Limiter", "convolution": "Convolution reverb",
+	"transient": "Transient shaper", "width": "Stereo width", "multiband": "Multiband OTT", "phaser": "Phaser", "gate": "Gate", "bitcrush": "Bitcrusher", "clipper": "Clipper", "limiter": "Limiter", "convolution": "Convolution reverb",
 	"delay": "Delay", "tape": "Tape delay", "reverb": "Reverb",
 }
 
@@ -139,16 +147,16 @@ func effectFields(kinds []string) []gosx.Node {
 func insertKinds(c mixerChannel) []string {
 	switch c.Kind {
 	case "track":
-		return []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "multiband", "phaser", "gate", "delay", "tape", "reverb"}
+		return []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "multiband", "phaser", "gate", "bitcrush", "clipper", "convolution", "delay", "tape", "reverb"}
 	case "bus":
 		if c.ID == "music" {
 			return []string{"comp"}
 		}
 		if c.ID != "" && c.ID != "sfx" {
-			return []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "multiband", "phaser", "gate", "delay", "tape", "reverb"}
+			return []string{"drive", "eq", "comp", "deesser", "ampcab", "chorus", "transient", "width", "multiband", "phaser", "gate", "bitcrush", "clipper", "convolution", "delay", "tape", "reverb"}
 		}
 	case "master":
-		return []string{"drive", "eq", "comp", "deesser", "transient", "width", "multiband", "limiter", "convolution"}
+		return []string{"drive", "eq", "comp", "deesser", "transient", "width", "multiband", "clipper", "limiter", "convolution"}
 	}
 	return nil
 }
@@ -171,6 +179,8 @@ func (s *studioApp) addInsert(v workspace, csrf string, c mixerChannel) gosx.Nod
 	fields := append([]gosx.Node{hidden("source_revision", v.SourceRevision), hidden("inserton", c.ID)}, effectFields(kinds)...)
 	if c.Kind == "master" {
 		fields = append(fields, field("Impulse asset (for convolution)", textInput("asset", "")))
+	} else {
+		fields = append(fields, field("Room preset (for convolution)", selectInput("preset", "hall", []string{"hall", "plate", "room", "chamber", "spring"}, "Room preset")))
 	}
 	if v.Edition == 1 {
 		fields = append(fields, upgradeConfirm())

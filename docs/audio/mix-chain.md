@@ -50,6 +50,41 @@ master { insert = tone -> glue -> punch -> stereo -> ceiling }
 export broadcast { loudness = -23LUFS true_peak = -1dBTP normalize = off }
 ```
 
+### Choosing `bass_mono`
+
+`bass_mono` removes side signal below the frequency you give. The audition's
+`low_end_not_mono` advice fires when `stereo_mix.low_side_vs_mid_db`, the side
+level below 100 Hz against the mid level, is above -20 dB. The example above
+needs no `bass_mono` at all: its bass is in the centre, and the audition reads
+-37.8 dB without it. A bass that is panned has side energy in every band, and
+`bass_mono = 100Hz` does not clear it.
+
+Measured with one `fm_bass` track at octave 2 playing A2, `amount = 1`, and the
+width effect as the only master insert, in `cicada audition --json` (the value
+is `low_side_vs_mid_db`; a value above -20 fires the advice):
+
+| Bass `pan` | No `bass_mono` | 100 Hz | 150 Hz | 200 Hz | 300 Hz |
+| --- | --- | --- | --- | --- | --- |
+| 0 (centre) | -37.8 | -44.9 | -49.8 | -54.2 | -60.9 |
+| 0.3 | -12.8 | -20.0 | -24.9 | -29.3 | -36.0 |
+| 0.6 | -6.0 | -13.2 | -18.1 | -22.5 | -29.2 |
+| 1 (hard right) | 0.0 | -7.2 | -12.1 | -16.5 | -23.2 |
+
+Read it this way:
+
+- A centred bass needs nothing; leave `bass_mono` at 0.
+- A bass panned 0.3 passes at 100 Hz only by rounding (-20.0 dB); use 150 Hz.
+- A bass panned 0.6 still fires at 100 Hz and at 150 Hz; it passes at 200 Hz.
+- A hard-panned bass needs 300 Hz, which also centres the low mids. Move the
+  bass toward the centre instead.
+
+So a panned or wide low part needs `bass_mono` of 150 to 200 Hz for a moderate
+pan, and more as the pan grows. Measure your own mix: the figure depends on how
+much of the part's energy sits below 100 Hz, and this table covers a panned bass only.
+
+For a steeper filter (24 or 48 dB per octave), use a side EQ: see EQ on the
+mid or the side below.
+
 Run `cicada render score.cicada --export broadcast --bars 16 -o broadcast.wav`.
 The export target uses the existing iterative BS.1770 loudness renderer and
 measures the delivered WAV. Live playback does not apply programme normalization.
@@ -72,7 +107,7 @@ mixed and heard. Both renderers place the gain the same way.
 | --- | --- | --- |
 | None | At the master input, with the master `level`. | The search cuts the gain until the true peak is at or under the ceiling. It keeps crest factor, so an ambitious target can miss and returns a shortfall error. |
 | No limiter | After the whole chain, ahead of the safety limiter. | The same as with no chain. |
-| Contains a `limiter` | Ahead of the chain's last limiter, after every insert before it. Inserts after the last limiter follow it, as written. When the last limiter is the first insert, the gain goes in at the master input, which is the same place. | Your last limiter. The extra level reaches it, so it reduces peaks and a punchy mix can get louder than its natural crest allows. |
+| Contains a `limiter` | Ahead of the chain's last limiter, after every insert before it, except that a `clipper` directly before that limiter takes the gain first (see [Clipper](#clipper)). Inserts after the last limiter follow it, as written. When the last limiter is the first insert, or the clipper before it is, the gain goes in at the master input, which is the same place. | Your last limiter. The extra level reaches it, so it reduces peaks and a punchy mix can get louder than its natural crest allows. |
 
 Until November 2026 the gain went in at the master input whenever the chain had
 a limiter, and on the scheduled renderer (arrangements, audio clips, serial
@@ -129,7 +164,9 @@ stops after six passes (`loudness_target_missed_at_pass_limit`: the message
 gives the tolerance that would accept the best pass). When a louder pass broke
 a limit, the message says which, at what gain and loudness. The render
 summary reports the applied gain, the gain stage (`before_last_limiter` when
-the chain has a limiter, `post_chain` when it has none or there is no chain),
+the chain has a limiter, `before_clipper` when a clipper directly before the
+last limiter takes the gain, `master_input` when nothing in the chain runs
+ahead of it, `post_chain` when the chain has no limiter),
 the last limiter's largest gain reduction, and the largest gain reduction of
 any limiter, the safety limiter included. Review these numbers and run
 `cicada verify-wav` on the result.
@@ -208,7 +245,7 @@ is separate from native playback and Studio's saved-chain display. The master co
 ## Track inserts
 
 Track inserts accept up to eight distinct named stages in authored order.
-Supported kinds are `drive`, `eq`, `comp`, `deesser`, `ampcab`, `chorus` and `gate` (see Gate and expander below). Each track owns separate
+Supported kinds are `drive`, `eq`, `comp`, `deesser`, `ampcab`, `chorus`, `gate` (see Gate and expander below) and `bitcrush` (see Bitcrush below). Each track owns separate
 filter and detector state. The chain runs before the fader and both send taps,
 so vocal reverb and delay receive the processed voice. All processing and resets
 allocate no memory. The engine aligns tracks to the longest drive-insert delay;
@@ -227,11 +264,29 @@ song { main*4 }
 
 The same chain can be inserted on recorded `audio` tracks. Add one EQ declaration
 per band; track EQ frequency is 10–19845 Hz, with the same type, Q, and gain
-controls as master EQ. Track compressors detect their own stereo input and do
-not accept an external sidechain. Saved chain edits rebuild independent state;
-scene and live effect automation on a serial track chain are currently rejected.
-The legacy single-drive insert retains its live controls. A track with exactly
-one chorus also exposes `chorus_rate`, `chorus_depth`, `chorus_spread`, and
+controls as master EQ. A track compressor detects its own input, or another track
+when `sidechain` names one. A track that uses an external sidechain renders
+through the scheduled engine. Here the kick track keys a compressor on the
+bass:
+
+```cicada
+cicada 2
+tempo 124
+key a minor
+track kick drums {}
+track bass acid { insert = duck }
+fx duck comp { sidechain = kick ratio = 5 attack = 4ms release = 60ms threshold = -24dB }
+pattern four drums { bd: X... X... X... X... }
+pattern line { 1 . 1 . 1 . 1 . 1 . 1 . 1 . 1 . }
+scene main { kick = four bass = line }
+song { main }
+```
+
+Saved chain edits rebuild independent state; a score that edits the chain
+while it plays is rebuilt. The settings of an insert are live by the effect's
+name, as described under [Live insert controls](#live-insert-controls). The
+legacy single-drive insert keeps its own controls. A track with exactly one
+chorus also exposes `chorus_rate`, `chorus_depth`, `chorus_spread`, and
 `chorus_mix` for scene settings, automation, and modulation routes.
 
 The stereo chorus uses one to three voices. `rate` is 0.05–5 Hz (default
@@ -295,6 +350,171 @@ raw and 120,863-byte Brotli gates. WAM2 export automatically packages the requir
 from beside the configured core file. `make build-wam2` prepares both the core
 and vocal modules; modeled keys require `make build-keys-wasm`.
 
+### Live insert controls
+
+The registry holds 48 rows, `insert.track.s0.c0` to `insert.track.s7.c5`: one
+for each of the eight stages of a track's insert chain and each of six
+controls. A stage is the effect's position in the chain, counted from 0. The
+kind of the effect at that stage says which setting a control is. A score does
+not write the rows: it writes `<effect>.<setting>` and the compiler picks the
+row.
+
+| Kind | c0 | c1 | c2 | c3 | c4 | c5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `eq` | `frequency` | `q` | `gain` | | | |
+| `drive` | `gain` | `tone` | `mix` | | | |
+| `comp` | `threshold` | `ratio` | `attack` | `release` | `makeup` | `mix` |
+| `ampcab` | `drive` | `tone` | `output` | | | |
+| `chorus` | `rate` | `depth` | `spread` | `mix` | | |
+| `delay` | `feedback` | `mix` | `damp` | `width` | | |
+| `reverb` | `mix` | `decay` | `damp` | `size` | `predelay` | `highpass` |
+
+Where an older row moves the same control (`track.eq.*`, `track.drive.*`,
+`track.comp.*`, `amp.*`, `chorus.*`) and the track has one effect of that kind,
+the older row answers and keeps its id, so no saved score changes. The slot row
+answers for a second effect of a kind, for a delay or a reverb, and for the
+compressor's `mix`, which has no older row. A preview, lane, scene setting or
+macro addressed by the slot id of a control that has an older row is refused,
+and the refusal names the older row to use: one control has one id. A route
+reaches only the older EQ, drive and chorus rows. The slot rows are native only; a
+portable image refuses them with "portable images do not support live insert
+controls; play and render the score natively".
+
+A setting that cannot change while audio runs without a click, a new
+allocation or a change of latency has no slot: the EQ's filter type, a
+compressor's detector and key, a drive's shape, an amp's cabinet, a chorus's
+voice count, a delay's time, and every setting of a de-esser, transient shaper,
+width effect, multiband compressor, phaser, gate, bitcrusher and convolution
+reverb. The refusal names the setting and the reason.
+
+### Compressor range and key filter
+
+A native build takes a compressor threshold down to -60 dB, a ratio up to 100
+and an attack down to 0.01 ms. The browser's portable kernel keeps the old
+limits.
+
+| Setting | Native builds | Portable images | Basis |
+| --- | --- | --- | --- |
+| `threshold` | -60 to 0 dB | -40 to 0 dB | the audible pump is -45 dB |
+| `ratio` | 1 to 100 | 1 to 20 | a ratio at infinity; 100 is a slope of 0.99, so 39 dB over the threshold is cut by 38.61 dB |
+| `attack` | 0.01 to 100 ms | 0.1 to 100 ms | an instant attack |
+| `key_highpass` | `off`, or 20 to 2000 Hz | refused | "high-pass the key at 200 Hz so a long kick does not over-duck" |
+| `key_lowpass` | `off`, or 200 to 20000 Hz | refused | no source; it lets the key ignore hats |
+
+A value outside these ranges is refused when you write it, with its range. The
+music bus's compressor (`bus music { insert = ... }`, or a compressor declared
+and inserted nowhere) keeps the old limits for a written value too, because its
+live controls, the registry rows `comp.threshold`, `comp.ratio` and
+`comp.attack` that a scene setting, an `automate` lane or a macro moves, stop at
+-40 dB, 20 and 0.1 ms, and a lane returns to the written value at each loop. A
+value outside them is refused with the value, the limit and the way out:
+`CICADA-PARAM: effect duck: threshold is -50 dB; the music bus's compressor takes -40 dB to 0 dB; put the compressor on a track or a group bus for -60 dB`
+(a ratio and an attack are refused the same way). A track compressor's live
+rows (`glue.threshold`, `bass.comp_ratio` and the others in Live insert
+controls) take the new range. A lane inside the old range compiles to the same
+controls as before the range widened.
+
+A MIDI controller mapping without a range, such as
+`keys cc 21 -> duck.threshold`, spans the control's full range, so the three
+track compressor rows now span -60 dB to 0 dB, 1 to 100 and 0.01 ms to 100 ms
+(they spanned -40 dB to 0 dB, 1 to 20 and 0.1 ms to 100 ms before this change; these rows have
+never been released). Write a range (`keys cc 21 -> duck.threshold -40dB..-6dB`)
+to fix the span.
+
+`makeup = auto` adds `-threshold * (1 - 1 / ratio) / 2` dB, which is 20.6 dB at
+-45 dB and a ratio of 12, capped at 24 dB (the limit of a written `makeup`; at
+-60 dB and 100:1 the formula gives 29.7 dB). The old ranges reach 19 dB, so the
+cap changes no earlier render. A duck that should leave the signal alone
+between hits writes `makeup = 0dB`.
+
+The key filter shapes the signal the detector hears. It is a second-order
+Butterworth filter (12 dB per octave) on the key, ahead of the compressor's own
+80 Hz one-pole high-pass, so a `key_highpass` under about 100 Hz adds little.
+It acts on the key only: the audio path is not touched. With `makeup = 0dB`
+and a key that stays more than half the knee below the threshold (3 dB with the
+default 6 dB knee; allow 4.5 dB with a key filter, whose overshoot at the start of
+a loud key adds up to about 1 dB), the output equals the input bit for bit.
+The soft knee starts to reduce half the knee under the threshold: with the key
+1 dB under a -20 dB threshold and the default knee, the reduction is 0.23 dB. A
+compressor without `key_highpass` or `key_lowpass` has the detector it had
+before, to the bit.
+
+```cicada
+cicada 2
+tempo 124
+key a minor
+track kick drums {}
+track pad poly_keys { insert = pump }
+fx pump comp { sidechain = kick threshold = -45dB ratio = 12 attack = 3ms release = 16ms makeup = 0dB key_highpass = 200Hz }
+pattern four drums { bd: X... X... X... X... }
+pattern chord { gate = 100% [1 3 5] - - - - - - - - - - - - - - - }
+scene main { kick = four pad = chord }
+song { main*2 }
+```
+
+What the numbers show (measured with the tests in `kernel/engine` and with
+`cicada stems`; the pad here is `poly_keys` and the key is the default kick):
+
+- A 0 dBFS sine of 60 Hz as the key, threshold -30 dB, ratio 4: the
+  reduction settles at 19.1 dB without a filter and 3.4 dB with
+  `key_highpass = 200Hz` (a 200 Hz second-order high-pass takes 20.9 dB off a
+  60 Hz tone).
+- A key track with hats and kicks, threshold -30 dB, ratio 6: the largest
+  reduction on the hats is 11.8 dB without a filter and 0.00 dB with
+  `key_lowpass = 300Hz`; on the kicks it is 14.8 dB and 13.7 dB.
+- The sourced pump alone (-45 dB, 12:1, 3 ms, 16 ms) keeps the pad 19 dB down
+  even 380 to 480 ms after the kick, because the kick's tail stays above -45 dB.
+  With `key_highpass = 200Hz` the pad is back to 1.2 dB under its level by
+  then; at 500 Hz it is back to 0.0 dB after 120 ms.
+
+The filter runs for a compressor on a track or a group bus that has a
+`sidechain`. These cases are refused, and each prints one diagnostic code:
+
+- bus music, the master, or an effect inserted nowhere:
+  `CICADA-UNSUPPORTED: effect duck: key_highpass is for a compressor on a track or a group bus`;
+- a track or group bus compressor with no `sidechain`:
+  `CICADA-PARAM: effect duck: key_highpass needs a sidechain track: add sidechain = <track>`;
+- a frequency outside its range: `compressor key_highpass must be off or 20 to 2000 Hz`
+  (`key_lowpass`: 200 to 20000 Hz), as `CICADA-PARAM`;
+- a high-pass at or above the low-pass:
+  `CICADA-PARAM: effect duck: compressor key_highpass must be below key_lowpass`;
+- the master with a `sidechain`: `CICADA-UNSUPPORTED: master compressor uses its own input; external sidechain is unavailable`.
+
+Writing the default, `key_highpass = off`, is accepted everywhere a compressor
+is.
+It is not a live control: a lane, a scene setting or a macro on
+`glue.key_highpass` is refused, and a song start, a seek or a loop clears the
+filter's state with the compressor's. `cicada check --profile browser` refuses
+a threshold under -40 dB, a ratio over 20, an attack under 0.1 ms and a key
+filter, and the image encoder refuses the same.
+
+## Channel strip: trim, polarity and stereo mode
+
+A track has three settings that act before and after its inserts. They are
+native only: `cicada check --profile browser` refuses a track that sets one.
+
+```cicada
+track snare-bottom audio {
+  trim = -4dB          // -24 to +24 dB, default 0
+  polarity = invert    // normal or invert, default normal
+  stereo = mono        // balance, mono or dual, default balance
+}
+track piano piano { stereo = dual pan_left = -0.4 pan_right = 0.9 }
+```
+
+The signal runs in this order: the voice, trim and polarity, the insert chain,
+the stereo mode, then the fader and pan. Trim sets the level into the inserts,
+so a compressor works harder or softer without a change to the fader.
+`polarity = invert` flips the waveform; two tracks of the same source, one
+inverted, cancel to silence. `stereo = mono` folds both channels to one, and the
+pan then places it. `stereo = dual` places the left and right channels
+separately with `pan_left` and `pan_right` (-1 to 1); they need `stereo = dual`,
+and `pan` must then be absent or 0. With the default pans (-1 and 1), dual
+sounds the same as balance at centre. A bus or the master takes none of the
+five ("trim is a track setting"). A track that sets none of them renders exactly
+as before. `setparam` writes them (`{"kind":"setparam","entity":"param:vox.trim","value":"-6dB"}`).
+See `examples/fx/channel-strip.cicada`.
+
 ## Gate and expander
 
 A `gate` insert cuts a track or group bus while its level is low. With `ratio = 100` it is a gate. With `ratio = 2` it is a gentle expander that lowers quiet sound by one dB for each dB the level falls under the threshold. Put it in a track's or a group bus's `insert` list. Master and the `music` bus refuse it.
@@ -339,6 +559,278 @@ song { main*2 }
 ```
 
 The browser profile refuses a gate: `cicada check --profile browser` reports `effect chop is a gate, which portable images do not have`. A score with a gate renders through the native engine only. A gate does not change the bytes of a score that has none.
+
+## Bitcrush
+
+A `bitcrush` insert holds the signal at a lower sample rate and rounds each held sample to fewer bits. The sound is that of an early 12-bit sampler. Put it in a track's or a group bus's `insert` list. Master and the `music` bus refuse it.
+
+| Setting | Range | Default | What it does |
+| --- | --- | --- | --- |
+| `bits` | 4 to 16, whole numbers | 12 | bits kept in each held sample |
+| `rate` | 2000 Hz to 48000 Hz | 26040 Hz | how often a sample is held |
+| `mix` | 0 to 1 | 1 | 0 is the dry signal, 1 the crushed signal |
+
+All three are optional. A `rate` at or above the sample rate holds nothing and leaves only the bit reduction. A held sample is rounded to the nearest step, and values past the range of the chosen bit depth are clipped to its largest and smallest codes.
+
+There is no anti-alias filter in front of the hold. Content above half of `rate` folds back into the audible range as aliasing. The aliasing is the sound: do not add a filter in front of the insert to remove it.
+
+```cicada
+cicada 2
+fx crush bitcrush { bits = 12 rate = 26040Hz mix = 1 }
+track beat drums { insert = crush }
+pattern beat-a drums { bd: X...x...X...x... ch: x.x.x.x.x.x.x.x. }
+scene main { beat = beat-a }
+song { main*2 }
+```
+
+A bitcrush is native only. `cicada check --profile browser` reports `effect crush is a bitcrusher, which portable images do not have`. The insert adds no latency. A score with no bitcrush renders the same bytes as before.
+
+## Clipper
+
+A `clipper` insert cuts the tops of peaks off at a ceiling. Put it in a track's or a group bus's `insert` list, or in the master chain, which is where it does the most for loudness. The `music` bus refuses it.
+
+| Setting | Range | Default | What it does |
+| --- | --- | --- | --- |
+| `ceiling` | -24 dB to 12 dB | 0 dB | the level the clip holds, in dB relative to full scale at the clipper's input |
+| `shape` | `hard`, `soft` | `hard` | `hard` cuts flat at the ceiling; `soft` leaves the line at the knee and approaches the ceiling along a tanh |
+| `knee` | 0 dB to 12 dB | 3 dB | how far below the ceiling a soft clip leaves the line; used by `soft` only, and with 0 a soft clip is a hard one |
+| `oversample` | `on`, `off` | `on` | `on` shapes the signal at twice the sample rate, which aliases less, and delays the clipper's signal by 31 frames; `off` clips at once and aliases |
+| `mix` | 0 to 1 | 1 | 0 is the dry signal, 1 the clipped signal |
+
+All five are optional. The ceiling reaches above 0 dB because an insert sees peaks above full scale: the signal is a float and has no limit there, and the export gain of a loudness target (up to 12 dB) reaches a master clipper.
+
+Which numbers come from a source and which are conventions of this program:
+
+- Drums: take no more than 1 dB off the peaks of the kick and snare, then limit (iZotope, "What is top-down mixing?", 10 April 2024).
+- Master: clip, then limit, so the limiter has less to do for the same loudness; some engineers clip, limit, clip; oversample unless aliasing is wanted; a clipped snare is acceptable and a clipped piano is not (Production Expert, "What Are Clipper Plugins And Why Use Them?", 14 February 2025). I found no source for how many dB to clip on a master, so any master `ceiling` is a choice you make by ear and by the numbers below. The limiter still takes 2 to 3 dB (iZotope, "How to master a song from start to finish").
+- Conventions, with no source: the default `ceiling` of 0 dB, `shape = hard`, `knee = 3dB`, the range of the ceiling and the 5 ms glide of a live `ceiling` change. `oversample = on` follows the Production Expert advice above.
+
+### Clipping a drum track
+
+`ceiling` counts from full scale at the clipper's input. On a track or group bus the input is ahead of the track's `level`, so the lane levels of a drum kit and the instrument's own level decide where the peaks sit. A kit on one track is clipped as a sum: the clip sees the kick and the snare together, not each drum. With the default lane levels the peaks of this kit are above full scale at the insert, so even `ceiling = 0dB` cuts them.
+
+Nothing reports yet how far the clip cut. A later item will make `cicada audition` report the largest reduction. Until then the recipe is: lower the ceiling until `cicada audition --json` shows `loudness.crest_factor_db` about 1 dB lower than with no cut (the iZotope figure above). For this score, the crest factor and the sample peak of the whole mix against the ceiling (a ceiling of 12 dB cuts nothing, so its row is the unclipped track):
+
+```cicada
+cicada 2
+tempo 124
+key a minor
+seed 4242
+fx peaks clipper { ceiling = 0dB }
+track beat drums { insert = peaks }
+pattern beat-a drums { bd: X...x...X...x... sd: ....X.......X... ch: x.x.x.x.x.x.x.x. }
+scene main { beat = beat-a }
+song { main*2 }
+```
+
+| Ceiling | Crest factor (dB) | Sample peak (dBFS) |
+| --- | --- | --- |
+| 12 dB | 11.4 | -10.4 |
+| 1 dB | 11.0 | -10.9 |
+| 0 dB | 10.3 | -11.5 |
+| -1 dB | 9.3 | -12.5 |
+
+So `ceiling = 0dB` takes the crest factor 1.1 dB down: about the 1 dB that the source names. These numbers come from `cicada audition --json` on the score above; a test renders the score from this page and checks the table.
+
+### On the master, before the last limiter
+
+```cicada
+cicada 2
+fx glue comp { threshold = -14dB ratio = 2 attack = 30ms release = 120ms }
+fx mclip clipper { ceiling = -3dB shape = soft knee = 3dB }
+fx ceiling limiter { ceiling = -1dBTP lookahead = 3ms release = 100ms }
+track beat drums { bd_level = -3dB }
+pattern beat-a drums { bd: X...X...X...X... sd: ....X.......X... ch: x.x.x.x.x.x.x.x. }
+scene main { beat = beat-a }
+song { main*4 }
+master { insert = glue -> mclip -> ceiling }
+```
+
+The gain-point rule: when the insert directly before the last master limiter is a clipper, the loudness gain of an export (`--loudness`, or an `export` block with `loudness`) enters ahead of that clipper, not ahead of the limiter. So the clipper sees the same hot signal that the limiter would have seen, cuts its peaks, and the limiter takes less. `cicada render --json` reports it in `loudness.gain_stage`: `before_clipper`, or `master_input` when the clipper is the first insert and the gain joins the master level ahead of the chain. A clipper anywhere else in the chain, including two in a row (only the one next to the limiter takes the gain), leaves the rule as it was. A score with no clipper in the master chain renders the same bytes as before.
+
+On `examples/fx/clipper.cicada`, measured on 8 December 2026 with `cicada render --loudness`, against the same score with the master clipper taken out (the drum clipper stays):
+
+| Target | Without the master clipper | With it |
+| --- | --- | --- |
+| -9 LUFS | -9.46 LUFS at +10.23 dB of input gain; the last limiter reduces 4.04 dB | -9.19 LUFS at +9.17 dB; the last limiter reduces 0.00 dB |
+| -8 LUFS | stops short at -8.87 LUFS with the gain at its 12 dB cap and the limiter at 5.81 dB (`loudness_shortfall_at_limiter_maximum`) | reached: -8.37 LUFS at +10.17 dB; the last limiter reduces 0.30 dB |
+
+Those are numbers for one score. Soft clipping also changes the sound: it adds harmonics as it flattens the peaks. The numbers do not say how it sounds, and nobody has listened to this example; listen to it before you trust it. The same example, run through `cicada audition --json` with and without the drum clipper (the master clipper does not show: audition reads the raw mix, without the export gain), has crest factor 11.7 dB and 10.5 dB, PLR 11.3 dB and 10.1 dB, sample peak -6.8 dBFS and -8.0 dBFS, and integrated loudness -18.1 LUFS both times.
+
+### How far the output can pass the ceiling
+
+At `mix = 1` and with oversampling off, the output never passes the ceiling, not by one bit. At `mix = 1` and with oversampling on, the output can pass the ceiling by up to 5.5 dB on fast peaks, never more, and a limiter after the clipper holds the final peak. Below `mix = 1` the dry part passes uncut, so there is no such bound (a lone pulse of 16 times a -6 dB ceiling comes out 19.0 dB over at `mix = 0.5`). The 5.5 dB is a fixed margin: the clipper limits its clipped signal to the ceiling plus 5.5 dB, for both shapes and every setting. The number comes from the filters (the sum of their absolute taps is 5.49 dB) and from a fuzz over lone pulses, sines from 1 kHz to 0.49 of the sample rate, and noise, at 44.1, 48 and 96 kHz; the worst case found was 5.47 dB. A `soft` clip can pass the ceiling too, by the same bound.
+
+For a hard clip at -6 dB at 48 kHz: a 1 kHz sine at full scale passes it by 0.04 dB, a 5 kHz sine by 0.64 dB, a 12 kHz sine by 1.64 dB, a lone pulse of full scale by 3.23 dB, and a 23 kHz sine at 4 times full scale or a lone pulse of 4 times full scale by the full 5.5 dB. Content near half the sample rate (the 23 kHz sine above) is not cut by the oversampling filters at all; the limit is what holds it. Where the limit acts, which is on content near half the sample rate and on pulses of more than about 4.4 times the ceiling, it clips at the base rate and aliases like `oversample = off` (a 22 kHz sine 24 dB over the ceiling gives an alias at -10.0 dB, at 18 kHz, either way). A 12 kHz sine 12 dB over the ceiling never reaches the limit.
+
+With oversampling on, a signal that stays under the ceiling, also between samples, comes out bit for bit as it went in, 31 frames later. The filters are 63 taps at twice the sample rate; the pair is flat within 0.01 dB up to 18 kHz and 0.9 dB down at 20 kHz, and they act on the part that was cut, not on the dry signal.
+
+A clipper aliases. A hard clip makes harmonics above half the sample rate, which fold back into the audible range. In a test of a 5 kHz sine 12 dB over the ceiling at 48 kHz, the largest component that is not a harmonic of 5 kHz was 16.1 dB below the fundamental with `oversample = off` and 37.7 dB below with it on: oversampling lowers it by 21.6 dB. Turn it off only when the aliasing is the sound you want.
+
+### Latency
+
+With `oversample = on` the clipper reports 31 frames of latency (0.65 ms at 48 kHz); with `off` there is none. The engine delays every other track by the same amount, so a clipped track stays in time with the others, and so do a group bus fed by `out`, the master chain and the stems. Two paths are not lined up, and this holds for every insert that has latency (the drive, the gate's lookahead, the convolution), not only the clipper: an aux bus fed by sends, whose own chain is not compensated, has its clipped copy 31 frames late against the dry track (see rule 6 below), and a compressor keyed from a track that has a latent insert ducks late by that insert's own latency (21 frames for a drive, 31 for a clipper). For parallel clipping on an aux bus, use `oversample = off`.
+
+### Native only
+
+A clipper is native only. `cicada check --profile browser` reports `effect peaks is a clipper, which portable images do not have`, and an image encoder refuses it with `clipper inserts are not supported in portable browser images`. A scene setting, a lane or a macro that names a clipper setting is refused with `effect peaks is a clipper, which has no live controls yet`. `cicada audition` reads the raw mix at the score's own levels, so for a master clipper that the export gain drives it shows no cut. With a loudness target, `cicada render --json` reports the last limiter's reduction in `loudness.last_limiter_reduction_db`, which falls when a clipper takes the peaks.
+
+## EQ on the mid or the side
+
+An `eq` can filter the middle of the stereo image, the sides, or the left and right channels as before. The `channel` setting picks one:
+
+| `channel` | What the bands filter |
+| --- | --- |
+| `stereo` (default) | left and right, as an EQ always did |
+| `mid` | the sum of the channels, `(L + R) / 2`; the side passes through unchanged |
+| `side` | the difference of the channels, `(L - R) / 2`; the mid passes through unchanged |
+
+A score that does not write `channel` renders the same bytes as before. A mid or side `eq` takes the same four bands, types, ranges and slopes as the stereo EQ (`type`, `frequency`, `q`, `gain`, and `band2_` to `band4_` for the others), and it works on a track insert, a group bus insert and the master. It adds no latency. A mid or side EQ takes no dynamic band: an `eq` that sets `channel` to `mid` or `side` together with `dyn_thresh`, `dyn_range` or `sidechain` is refused with `CICADA-UNSUPPORTED: eq sides sets channel and a dynamic band; split them into two eq effects`.
+
+```cicada
+title "Mid/side EQ"
+
+tempo 100
+
+key a minor
+
+seed 4242
+
+// A wide low pad (the chord A1, E2, A2 and C3, then A1, E2, A2 and E3, each held
+// for a bar, panned 0.6) under a lead.
+// An eq with channel = side filters only the side of the mix, the difference
+// between the channels; channel = mid filters only the middle, their sum. The
+// other channel passes through unchanged.
+//
+// sides: a side high-pass at 150 Hz, 24 dB per octave. Two high-pass bands at
+// one corner, with q 0.5412 and 1.3066, make a fourth-order Butterworth. In
+// `cicada audition` this pad's stereo_mix reads low_side_vs_mid_db = -7.0 with
+// no effect, over the -20 dB at which low_end_not_mono warns. With the three
+// effects below it reads -25.8 and no advice fires. A corner of 100 Hz, the
+// usual advice, leaves -16.2 for this pad, and the advice still fires.
+fx sides eq {
+  channel = side
+  type = highpass
+  frequency = 150Hz
+  q = 0.5412
+  band2_type = highpass
+  band2_frequency = 150Hz
+  band2_q = 1.3066
+}
+
+// mud: a cut in the middle only. The sides keep their low mids.
+fx mud eq {
+  channel = mid
+  type = peak
+  frequency = 250Hz
+  q = 1
+  gain = -2dB
+}
+
+// air: a high shelf on the sides for width. A boost that lives only in the
+// side disappears when the mix is summed to mono.
+fx air eq {
+  channel = side
+  type = high_shelf
+  frequency = 8kHz
+  gain = 1.5dB
+}
+
+track pad poly_keys {
+  pan = 0.6
+  octave = 2
+}
+
+track lead acid {
+  level = -3dB
+  pan = 0.7
+  octave = 4
+}
+
+pattern low {
+  [a1 e2 a2 c3] - - - - - - - | [a1 e2 a2 e3] - - - - - - -
+}
+
+pattern top {
+  e5 . g5 . a5 . g5 .
+}
+
+scene main {
+  pad = low
+  lead = top
+}
+
+song {
+  main*4
+}
+
+master {
+  insert = sides -> mud -> air
+}
+```
+
+The same score is `examples/fx/mid-side-eq.cicada`.
+
+### Where to put it
+
+A track's insert chain runs before the track's fader and pan. A side EQ on a track therefore filters the width the sound makes itself, such as a stereo sample or a chorus, and not the width the pan makes. To filter the width of panned tracks, put the EQ on a group bus that carries them, or on the master. Measured on the pad of the example above (`pan = 0.6`, with its lead), with `low_side_vs_mid_db` read from `cicada audition` and a side high-pass at 150 Hz (24 dB per octave) in each place:
+
+| Where the side high-pass at 150 Hz sits | `low_side_vs_mid_db` |
+| --- | --- |
+| nowhere | -7.0 dB |
+| on the pad track's insert | -5.9 dB (the pan comes after the insert and still makes the side) |
+| on a group bus the pad plays into | -25.9 dB |
+| on the master | -25.9 dB |
+
+On a mono voice the side is silent at the insert, so a side EQ there changes nothing: the same pad on the `acid` voice reads -5.9 dB with and without the EQ, and the two renders have the same SHA-256. On a stereo voice that is then panned, removing the voice's own low side can widen the low end: the `poly_keys` pad above goes from -7.0 to -5.9 dB. The same filter on a `poly_keys` pad at the centre (`pan = 0`) takes it from -15.5 to -35.2 dB, because the pan adds no side there.
+
+### A side high-pass
+
+The practice is to high-pass the side channel at 100 Hz with a slope of 24 dB per octave, so that the low end stays in the centre (iZ-ms). A fourth-order Butterworth high-pass is two second-order sections at one corner with `q` 0.5412 and 1.3066, so two bands make it, as in the score above. Four bands, with the `q` values below, give the steepest slope. The measured loss one octave under the corner, from a sine in one channel at 44.1, 48 and 96 kHz (`TestMSEQSlopes`), matches the Butterworth value to 0.02 dB:
+
+| Order | Slope | Bands (`q`) | Loss at half the corner |
+| --- | --- | --- | --- |
+| 2 | 12 dB per octave | 0.7071 | -12.3 dB |
+| 4 | 24 dB per octave | 0.5412, 1.3066 | -24.1 dB |
+| 6 | 36 dB per octave | 0.5176, 0.7071, 1.9319 | -36.1 dB |
+| 8 | 48 dB per octave | 0.5098, 0.6013, 0.9000, 2.5629 | -48.2 dB |
+
+Every band is a minimum-phase filter. The practice names a linear-phase filter, and warns that a minimum-phase one shifts the image above its cutoff (iZ-ms). Cicada has no linear-phase EQ.
+
+### Which corner
+
+`cicada audition` reports `stereo_mix.low_side_vs_mid_db`, the side level against the mid level below 100 Hz, and warns with `low_end_not_mono` above -20 dB. It measures through a 100 Hz low-pass, so a note at 110 Hz still counts. The pad is the example's: the chord A1, E2, A2 and C3 held for a bar, then A1, E2, A2 and E3 (`cicada events` lists MIDI notes 33, 40, 45 and 48, then 33, 40, 45 and 52), panned 0.6, with the lead above it, and a filter on the master. The `width` effect's `bass_mono` is one second-order section (12 dB per octave); the side EQ above is two (24 dB per octave):
+
+| Corner | `width` with `bass_mono` | side EQ, 24 dB per octave |
+| --- | --- | --- |
+| none | -7.0 dB | -7.0 dB |
+| 100 Hz | -13.9 dB | -16.2 dB |
+| 150 Hz | -19.3 dB | -25.9 dB |
+| 200 Hz | -23.8 dB | -34.1 dB |
+
+For this pad, `low_end_not_mono` fires with `bass_mono` at 100 and 150 Hz and with the side EQ at 100 Hz. It stops firing with the side EQ at 150 Hz (-25.9 dB) and with `bass_mono` at 200 Hz (-23.8 dB). At 150 Hz the 24 dB per octave filter leaves 6.6 dB more room than the 12 dB per octave one. Measure your own mix: these figures are for this pad.
+
+### A shelf on the side, a cut on the mid
+
+A high shelf on the side widens the top of the mix. A cut on the mid widens it too, because it lowers the mid. `side_vs_mid_lu` is the loudness of the side minus the loudness of the mid. In 54 chart songs, half had the side 6 to 10.9 LU under the mid (iZ-2024), and the audition's `width_wide` advice fires above -6. On the same pad and lead:
+
+| Effect on the master | `side_vs_mid_lu` |
+| --- | --- |
+| none | -6.3 LU |
+| side high shelf at 2 kHz, -6 dB | -6.7 LU |
+| side high shelf at 2 kHz, +6 dB | -5.2 LU (`width_wide` fires) |
+| mid high shelf at 2 kHz, -6 dB | -5.9 LU (`width_wide` fires) |
+
+A boost that lives only in the side channel disappears when the mix is summed to mono (iZ-ms): check a mix with a side shelf in mono. The mid and side amounts in the example (a 2 dB cut at 250 Hz on the mid, 1.5 dB at 8 kHz on the side) are starting points, not sourced numbers.
+
+### Exactness, limits and the browser
+
+- With every band flat (no band, a band that is off, or a peak or shelf at 0 dB) a mid or side EQ returns each input sample bit for bit, for any finite input. A NaN or an infinite input gives silence and latches a fault until the chain is reset, as for every track insert.
+- When a band does work, the split is two sums and a halving in 64-bit floating point: `mid = (L + R) * 0.5`, `side = (L - R) * 0.5`, and after the filter `L = mid + side`, `R = mid - side`. These sums are exact when the two samples are within 2^28 of each other (168 dB), so the channel that is not filtered changes only by the rounding of a 32-bit sample: under one part in a million in the tests (`TestMSEQMidLeavesSide`, `TestMSEQSideLeavesMid`).
+- A mid or side EQ has no live controls. A scene setting, an `automate` lane or a macro that names it is refused when the score is compiled; `channel` itself gives `effect sides has no live controls: a dynamic EQ, or an EQ on the mid or side channel, has no live controls`.
+- It is native only. `cicada check --profile browser` reports `effect sides processes the side channel only, which portable images do not have`, and the image encoder refuses it too. A stereo EQ keeps playing in the browser as before.
+
+Sources: iZ-ms, https://izotope.com/community/blog/what-is-midside-processing; iZ-2024, https://izotope.com/community/blog/mastering-trends.
 
 ## Reverb returns
 
@@ -385,7 +877,7 @@ The rules:
 3. A source has at most one send to each bus, and a score has at most eight group buses.
 4. A track or a bus may not send to the bus that is its `out` (it would feed the bus twice): `CICADA-ROUTE`.
 5. `out` and `send` edges together must not form a cycle: `CICADA-ROUTE` names the buses. A bus never has to be declared before the buses that send to it; the engine runs each bus after every bus that feeds it, so a send arrives on the same frame.
-6. A send leaves its source before the source's `out` buses add their latency, so the engine holds each send back by the latency of its source's `out` path (a track's bus, and the buses that bus feeds). The send then reaches the aux bus with the dry signal and not before it: a parallel copy of a drum bus that has a convolution insert does not flam against the bus. The aux bus's own chain is not compensated: a gate with lookahead or a convolution on the aux bus adds that much pre-delay to the aux path. A score with no send to a bus has no such delay line, so its bytes do not change.
+6. A send leaves its source before the source's `out` buses add their latency, so the engine holds each send back by the latency of its source's `out` path (a track's bus, and the buses that bus feeds). The send then reaches the aux bus with the dry signal and not before it: a parallel copy of a drum bus that has a convolution insert does not flam against the bus. The aux bus's own chain is not compensated: a gate with lookahead, a convolution or an oversampling clipper on the aux bus adds that much pre-delay to the aux path (31 frames for the clipper). A compressor keyed from a track with a latent insert is not compensated either: its key is late by that insert's own latency. A score with no send to a bus has no such delay line, so its bytes do not change.
 
 `mute = on` now works on a group bus. A muted bus is silent and so are its sends. Unlike `level = off`, no automation of the bus level can lift it. A bus that sets both `level = off` and `mute = on` is refused (`CICADA-PARAM`): keep one. `solo` is still refused.
 

@@ -1,0 +1,85 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "axis-loop",
+  "name": "Axis four-chord loop",
+  "aliases": [
+    "axis progression",
+    "four chord loop",
+    "vi iv i v loop",
+    "pop punk chords"
+  ],
+  "summary": "The Axis loop is four chords in a cycle, Am-F-C-G and its rotations, that reads as vi-IV-I-V in C major or i-bVI-bIII-bVII in A minor.",
+  "when": [
+    {
+      "text": "Axis progressions are the rotations of Am-F-C-G.",
+      "basis": "sourced",
+      "sources": [
+        "Richards17"
+      ]
+    },
+    {
+      "text": "In 2,715 Billboard year-end songs from 1990 to 2016, all rotations peak around 2008 to 2012.",
+      "basis": "sourced",
+      "sources": [
+        "Richards17"
+      ]
+    },
+    {
+      "text": "The form that starts on A minor is tonally ambiguous: it is heard as vi-IV-I-V in major or i-bVI-bIII-bVII in Aeolian, and its key depends mainly on the melody.",
+      "basis": "sourced",
+      "sources": [
+        "Richards17",
+        "OMT-sscp"
+      ]
+    },
+    {
+      "text": "A loop can weaken, hold back or never sound its tonic chord.",
+      "basis": "sourced",
+      "sources": [
+        "Spicer17"
+      ]
+    },
+    {
+      "text": "I-V-vi-IV is the most common progression in Hooktheory's database, with 1,385 analyses; the database is crowd-sourced.",
+      "basis": "sourced",
+      "sources": [
+        "Hook-prog"
+      ]
+    },
+    {
+      "text": "Loops of IV, V and vi that never touch I appear in songs from 2015 to 2019.",
+      "basis": "sourced",
+      "sources": [
+        "Duinker19"
+      ]
+    }
+  ],
+  "settings": [],
+  "steps": [
+    "Choose a major key and write four chord steps, one per bar (step = 1/4 and four steps a bar): vi [6, 1 3], IV [4, 6, 1], I [1 3 5], V [5, 7, 2] in C major.",
+    "Rotate the loop by moving the first chord to the end: vi-IV-I-V, IV-I-V-vi, I-V-vi-IV, V-vi-IV-I. The first snippet plays all four, four bars each.",
+    "To write the A minor reading, write the same chords in key a minor as i, VI, III and VII (the second snippet).",
+    "Run cicada audition and read key_reading. The written key and the heard key may be relative (key_relative); the cited source says that is expected for this loop, and the key depends on your melody.",
+    "Write the melody against the key's own scale, not against each chord."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": false
+    },
+    {
+      "file": "relative-minor.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": false
+    }
+  ],
+  "styles": [
+    "pop"
+  ],
+  "advice": [
+    "key_relative"
+  ]
+}

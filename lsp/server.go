@@ -669,7 +669,7 @@ func trackSettingHover(source []byte, offset int, name string) string {
 	return ""
 }
 
-var scaleSteps = map[string][]int{"major": {0, 2, 4, 5, 7, 9, 11}, "minor": {0, 2, 3, 5, 7, 8, 10}, "dorian": {0, 2, 3, 5, 7, 9, 10}, "phrygian": {0, 1, 3, 5, 7, 8, 10}, "harmonic": {0, 2, 3, 5, 7, 8, 11}, "mixo": {0, 2, 4, 5, 7, 9, 10}, "pent": {0, 0, 3, 5, 7, 0, 10}, "blues": {0, 0, 3, 5, 7, 0, 10}}
+var scaleSteps = map[string][]int{"major": {0, 2, 4, 5, 7, 9, 11}, "minor": {0, 2, 3, 5, 7, 8, 10}, "dorian": {0, 2, 3, 5, 7, 9, 10}, "phrygian": {0, 1, 3, 5, 7, 8, 10}, "harmonic": {0, 2, 3, 5, 7, 8, 11}, "mixo": {0, 2, 4, 5, 7, 9, 10}, "pent": {0, 0, 3, 5, 7, 0, 10}, "blues": {0, 0, 3, 5, 7, 0, 10}, "lydian": {0, 2, 4, 6, 7, 9, 11}, "locrian": {0, 1, 3, 5, 6, 8, 10}, "melodic": {0, 2, 3, 5, 7, 9, 11}, "majpent": {0, 2, 4, 0, 7, 9, 0}}
 var pitchClass = map[byte]int{'c': 0, 'd': 2, 'e': 4, 'f': 5, 'g': 7, 'a': 9, 'b': 11}
 var noteNames = []string{"C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"}
 

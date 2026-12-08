@@ -144,6 +144,9 @@ func (e *Engine) nextRawTrackWithTap(track int, tap func(int) (float32, float32)
 	case VoicePrepared:
 		left, right = v.prepared.NextStereo()
 	}
+	if stripEnabled && v.stripInOn() {
+		left, right = v.stripIn(left, right)
+	}
 	if v.chain != nil {
 		if trackSidechainEnabled && tap != nil {
 			left, right = v.chain.ProcessWithSidechain(left, right, tap)
@@ -159,6 +162,9 @@ func (e *Engine) nextRawTrackWithTap(track int, tap func(int) (float32, float32)
 		if v.insert.Fault() {
 			return 0, 0, FaultDriveInsert
 		}
+	}
+	if stripEnabled && v.stripOutOn() {
+		left, right = v.stripOut(left, right)
 	}
 	if groupBusesEnabled {
 		e.setKeyTap(track, left, right)
@@ -426,6 +432,11 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 // large for the native compiler to inline, so both callers run the same
 // machine code.
 func (e *Engine) renderMasterFrame(frame int, left, right float32, outL, outR []float32) (float32, bool) {
+	// A live master level moves the gain one smoothed step per frame, before
+	// the gain applies. With no level command the gain is the constant it was.
+	if masterLevelEnabled {
+		e.stepMasterGain()
+	}
 	if e.masterGain != 1 {
 		left *= e.masterGain
 		right *= e.masterGain

@@ -1,0 +1,87 @@
+cicada 2
+
+title "Brazilian funk"
+
+tempo 130
+
+key c minor
+
+instrument blownbass {
+  octave = 1
+  voice mono {
+    let sweep = exp2(env(gate, 30ms) * 0.25)
+    out = tanh(sine(pitch * sweep) * 5) * adsr(gate, 2ms, 260ms, 0.3, 90ms) * velocity
+  }
+}
+
+fx blow drive {
+  shape = hard
+  gain = 18dB
+  mix = 1
+}
+
+track kit drums {
+  level = -14dB
+}
+
+track perc drums {
+  level = -4dB
+}
+
+track bass blownbass {
+  level = -2dB
+  insert = blow
+}
+
+track stab brass_stab {
+  level = 0dB
+  octave = 3
+}
+
+pattern cells drums {
+  bd: X..x ..x. X..x ..x.
+  cp: .... .... .... ....
+  rs: .... x... .... x...
+}
+
+pattern cells-b drums {
+  bd: X..x ..x. X..x ..x.
+  cp: .... ..x. .... ..x.
+  rs: .... x... .... x...
+}
+
+pattern shuffle drums {
+  ch: x.x. x.x. x.x. x.x.
+  cb: .... .... .... x...
+}
+
+pattern pump {
+  1 . . 1 . . 1 . 1 . . 1 . . 6, .
+}
+
+pattern pump-b {
+  1 . . 1 . . 1 . 4, . . 4, . . 5, .
+}
+
+pattern stabs notes {
+  . . . . [1 3 5] . . . . . . . [1 3 5] . . .
+}
+
+scene verse {
+  kit = cells
+  perc = shuffle
+  bass = pump
+  stab = stop
+}
+
+scene chorus {
+  kit = cells-b
+  perc = shuffle
+  bass = pump-b
+  stab = stabs
+}
+
+song {
+  verse*4
+  chorus*4
+}

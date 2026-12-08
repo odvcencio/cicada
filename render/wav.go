@@ -432,7 +432,7 @@ func hasAudioClipTrack(score *notation.Score) bool {
 
 func hasSerialTrackEffects(score *notation.Score) bool {
 	for _, track := range score.Tracks {
-		mixer, err := project.CompileMixerParams(track)
+		mixer, err := project.CompileMixerParams(project.TrackMixerSource(score, track))
 		if err != nil {
 			return true
 		}
@@ -485,7 +485,7 @@ func hasTrackSidechain(score *notation.Score) bool {
 		return false
 	}
 	for _, track := range score.Tracks {
-		mixer, err := project.CompileMixerParams(track)
+		mixer, err := project.CompileMixerParams(project.TrackMixerSource(score, track))
 		if err != nil {
 			continue
 		}
@@ -598,6 +598,9 @@ func scheduledEngineReason(score *notation.Score, opts Options) string {
 	if project.ScoreHasMIDIFX(score) {
 		return "MIDI FX pattern"
 	}
+	if scoreHasPatternFeel(score) {
+		return "pattern feel"
+	}
 	// Modulators and routes (spec 24) need the engine, which owns the control grid.
 	switch {
 	case len(score.Modulators) > 0 || len(score.Routes) > 0:
@@ -628,6 +631,10 @@ func scheduledEngineReason(score *notation.Score, opts Options) string {
 		return "live macro or state"
 	case hasNativeVoice(score):
 		return "a wavetable or granular voice"
+	case hasChannelStrip(score):
+		return "channel strip settings"
+	case movesMasterLevel(score):
+		return "master level automation"
 	}
 	return ""
 }
@@ -1272,7 +1279,7 @@ func compileTracksAll(score *notation.Score, semantic *project.Project, sampleRa
 	}
 	tracks := make([]trackRuntime, 0, len(score.Tracks))
 	for sourceIndex, source := range score.Tracks {
-		mixerParams, err := project.CompileMixerParams(source)
+		mixerParams, err := project.CompileMixerParams(project.TrackMixerSource(score, source))
 		if err != nil {
 			return nil, fmt.Errorf("track %s: %w", source.Name, err)
 		}
@@ -1574,7 +1581,7 @@ func compileTracksAll(score *notation.Score, semantic *project.Project, sampleRa
 			if param.Name == "octave" && !program.HasParameter("octave") {
 				continue
 			}
-			if project.IsMixerSourceParam(param.Name) {
+			if project.IsMixerSourceParam(param.Name) && !(project.IsStripSetting(param.Name) && program.HasParameter(param.Name)) {
 				continue
 			}
 			overrides[param.Name] = param.Value

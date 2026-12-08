@@ -1,0 +1,17 @@
+cicada 2
+tempo 90
+key a minor
+track kit drums {}
+track hats drums {}
+pattern low drums {
+  step = 1/8
+  swing = 57%
+  bd: X... X.x.
+  sd: .... X...
+}
+pattern top drums {
+  swing_ch = 74%
+  ch: xxxx xxxx xxxx xxxx
+}
+scene main { kit = low hats = top }
+song { main*2 }

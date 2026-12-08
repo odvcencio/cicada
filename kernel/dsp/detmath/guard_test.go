@@ -70,6 +70,7 @@ var notRenderPath = map[string]string{
 	"host/modalfit/instrument.go":     "offline modal fitting: its results are stored in the library and rendered from there",
 	"host/scoreaudition/analyze.go":   "audition measurements reported to people and agents; it reads audio, it does not make it",
 	"host/scoreaudition/fft.go":       "audition measurements reported to people and agents; it reads audio, it does not make it",
+	"host/scoreaudition/midside.go":   "audition measurements reported to people and agents; it reads audio, it does not make it",
 	"host/scoreaudition/stereo.go":    "audition measurements reported to people and agents; it reads audio, it does not make it",
 	"host/transcription/analysis.go":  "transcription of recorded audio into notes: authoring, not rendering",
 	"host/transcription/inference.go": "transcription of recorded audio into notes: authoring, not rendering",

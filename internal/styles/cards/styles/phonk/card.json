@@ -1,0 +1,59 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "phonk",
+  "name": "Phonk",
+  "aliases": ["drift phonk", "memphis phonk", "cowbell phonk"],
+  "summary": "A pitched cowbell lead in Phrygian over a distorted 808 that plays on every kick, in 8-bar blocks.",
+  "tempo": {"min_bpm": 90, "max_bpm": 150, "typical_bpm": 117, "basis": "derived", "sources": ["NI-phonk", "EDM-phonk", "Splice-funk"], "typical_basis": "sourced", "typical_sources": ["NI-phonk"]},
+  "feel": [
+    {"text": "One source gives 120 to 150 BPM, a tutorial at 130, or 170 to 180 BPM in half-time.", "basis": "sourced", "sources": ["EDM-phonk"]},
+    {"text": "A second source gives 90 to 120 BPM, with a tutorial at 117.", "basis": "sourced", "sources": ["NI-phonk"]},
+    {"text": "A third gives 90 to 110 BPM, \"as high as 150\".", "basis": "sourced", "sources": ["Splice-funk"]},
+    {"text": "The sources disagree. The card's range runs from the lowest to the highest figure, 90 to 150 BPM, and leaves out the 170 to 180 BPM half-time figure. The starter takes the tutorial's 117 BPM.", "basis": "derived", "sources": ["NI-phonk", "EDM-phonk", "Splice-funk"]},
+    {"text": "The starter uses no swing; no source gives a swing percentage for this style.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "The cowbell line is in Phrygian.", "basis": "sourced", "sources": ["NI-phonk", "EDM-phonk"]},
+    {"text": "The strongest notes are scale degrees 1, ♭2, 5 and ♭6.", "basis": "sourced", "sources": ["EDM-phonk"]},
+    {"text": "One source calls its scale \"Phrygian dominant\" and then lists the notes of plain Phrygian: A, B♭, C, D, E, F and G.", "basis": "sourced", "sources": ["EDM-phonk"]},
+    {"text": "The starter is in C Phrygian, and its cowbell hook uses degrees 1, 2 (♭2), 5 and 6 (♭6).", "value": "key c phrygian", "basis": "derived", "sources": ["NI-phonk", "EDM-phonk"]}
+  ],
+  "drums": [
+    {"text": "No source gives a drum grid for phonk. The starter's kick, snare and hat grids are its own.", "value": "bd: X... .... .x.. .... X... .... ..x. ....   sd: .... .... X... .... .... .... X... ....", "basis": "unsourced"},
+    {"text": "The 808 is cut on each snare.", "basis": "sourced", "sources": ["EDM-phonk"]},
+    {"text": "Cicada has no cut-on-snare control. The starter ducks the 808 with a compressor keyed by the drum track, which holds the kick, the snare and the hats.", "value": "fx duck comp { sidechain = kit }", "basis": "derived", "sources": ["EDM-phonk", "NI-phonk"]}
+  ],
+  "bass": [
+    {"text": "An 808 plays on every kick, mostly on the root, with octave glides and heavy distortion.", "basis": "sourced", "sources": ["EDM-phonk"]},
+    {"text": "The 808 is clipped, the sub is kept mono, and the kick ducks it.", "basis": "sourced", "sources": ["NI-phonk"]},
+    {"text": "The starter plays its 808 on each kick, mostly on the root. In bar 1 the note on step 10 glides down one octave into a note on step 13. A tanh stage is the clipper.", "value": "1~ - - 1,", "basis": "derived", "sources": ["EDM-phonk", "NI-phonk"]},
+    {"text": "The tanh gain of 2.4, the pitch sweep of 0.3 octave over 25 ms and the envelope (2 ms attack, 700 ms decay, 0.6 sustain, 140 ms release) are the starter's choice. The starter's 808 is an authored voice with mono output and no pan, so it sits in the centre.", "basis": "unsourced"},
+    {"text": "An 808 design: a sine, with attack 0 s, decay 1.44 s, sustain 55 % and release 0.247 s, a pitch envelope at 15 to 25 % (50 % sounds like a laser), and a soft clip or wavefold.", "basis": "sourced", "sources": ["EDM-808"]},
+    {"text": "A downward pitch sweep \"lasting a few milliseconds\" adds punch.", "basis": "sourced", "sources": ["CG-bass"]},
+    {"text": "A sub fundamental sits between D#1 and G#1, which is 38.89 to 51.91 Hz.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "Other sources give about 36 to 50 Hz and a bass fundamental of 40 to 80 Hz; see sub-in-range.", "basis": "sourced", "sources": ["CG-bass", "iZ-low"]},
+    {"text": "The starter's 808 plays its root at C2 (65.41 Hz) and C1 (32.70 Hz), above and below that range, and G1 (49.00 Hz) and A♭1 (51.91 Hz) in bar 2, inside it. Frequency = 440 x 2^((m - 69) / 12) for MIDI note m.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "A TR-808 cowbell is pitched in a sampler and played as the lead.", "basis": "sourced", "sources": ["NI-phonk", "EDM-phonk"]},
+    {"text": "The Memphis rap vocal is made mono, band-limited and bitcrushed, and distortion sits on every bus.", "basis": "sourced", "sources": ["EDM-phonk"]},
+    {"text": "The cb drum lane plays one cowbell with a per-track tune ratio (cb_tune) and no pitch for each step, so it cannot play a melody. The starter's lead is an authored stand-in: two square waves at the pitch and at 1.48 times it, band-limited between 400 Hz and 3.5 kHz, with a 180 ms decay. It is not a sampled 808 cowbell. The 1.48 ratio and the filter settings are the starter's choice.", "value": "square(pitch) + square(pitch * 1.48)", "basis": "unsourced"},
+    {"text": "The starter has no Memphis vocal sample. Only the drum track runs through a hard drive, so the starter does not put distortion on every bus.", "value": "fx dirt drive { shape = hard gain = 12dB mix = 1 }", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "The form runs in 8-bar blocks, and parts enter or leave every 8 or 16 bars.", "basis": "sourced", "sources": ["EDM-phonk", "NI-phonk"]},
+    {"text": "One tutorial leaves only the vocal at the silence before a drop.", "basis": "sourced", "sources": ["EDM-phonk"]},
+    {"text": "The 16-bar starter plays 8 bars of kick and snare, then 8 bars with the 808, hats and cowbell.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "The trap audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "trap",
+  "mix_target_fit": "loose",
+  "techniques": ["kick-bass-duck", "mono-low-end", "soft-clip-before-limiter", "sub-in-range", "mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "block", "lane": "sd", "is": "pulse:16+8", "basis": "unsourced"},
+    {"pattern": "bare", "lane": "sd", "is": "pulse:16+8", "basis": "unsourced"}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 117, "key": "c phrygian", "swing_percent": 50, "bars": 16, "native_only": true}
+}

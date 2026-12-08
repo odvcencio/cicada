@@ -1,0 +1,85 @@
+preset kick-duck {
+  instrument = builtin.comp
+  detect = peak
+  threshold = -24dB
+  ratio = 5
+  attack = 4ms
+  release = 60ms
+}
+
+preset pump {
+  instrument = builtin.comp
+  detect = peak
+  threshold = -45dB
+  ratio = 12
+  attack = 3ms
+  release = 16ms
+  makeup = 0dB
+}
+
+fx parallel comp {
+  mix = 0.3
+  threshold = -30dB
+  ratio = 8
+  attack = 1ms
+  release = 100ms
+}
+
+fx bus-glue comp {
+  detect = rms
+  threshold = -14dB
+  ratio = 2
+  attack = 30ms
+  release = 30ms
+}
+
+fx ott-drums multiband {
+  low_xover = 88.3Hz
+  high_xover = 2500Hz
+  low_thresh = -24dB
+  mid_thresh = -22dB
+  high_thresh = -24dB
+  ratio = 4
+  upward = 0.5
+  attack = 5ms
+  release = 100ms
+  low_gain = 10.3dB
+  mid_gain = 5.7dB
+  high_gain = 10.3dB
+  mix = 0.3
+}
+
+fx ott-master multiband {
+  low_xover = 88.3Hz
+  high_xover = 2500Hz
+  low_thresh = -24dB
+  mid_thresh = -22dB
+  high_thresh = -24dB
+  ratio = 4
+  upward = 0.5
+  attack = 5ms
+  release = 100ms
+  low_gain = 10.3dB
+  mid_gain = 5.7dB
+  high_gain = 10.3dB
+  mix = 0.1
+}
+
+fx soft-clip drive {
+  shape = soft
+  gain = 2dB
+  tone = 18kHz
+  mix = 1
+}
+
+fx sp-1200 bitcrush {
+  bits = 12
+  rate = 26040Hz
+  mix = 1
+}
+
+fx limiter limiter {
+  ceiling = -1dBTP
+  lookahead = 4ms
+  release = 100ms
+}

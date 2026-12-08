@@ -59,7 +59,7 @@ song { main*2 }
 	// Unknown genre returns unknown_target with sorted valid genre list in --json mode.
 	stdout.Reset()
 	stderr.Reset()
-	if err := auditionCommand([]string{scorePath, "--target", "dubstep", "--json"}, &stdout, &stderr); err == nil {
+	if err := auditionCommand([]string{scorePath, "--target", "nonesuch", "--json"}, &stdout, &stderr); err == nil {
 		t.Fatal("expected error for unknown target genre")
 	}
 	var errDoc auditionErrorDocument

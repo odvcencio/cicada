@@ -250,6 +250,17 @@ func studioLibraryPreviewProject(scorePath string, item studioLibraryItem) (*pro
 		return nil, nil, err
 	}
 	p, err := compileStudioSourceWithOverrides(scorePath, source, map[string][]byte{pins.Path: pins.After})
+	if err != nil && kind == "effect" && libraryEffectKind(sources, item) == "comp" && strings.Contains(err.Error(), "the music bus's compressor takes") {
+		// A compressor preset that needs the wide range (the pump's -45 dB) cannot
+		// sit on bus music, whose live rows stop at -40 dB: audition it on a track.
+		// The browser preview then refuses it with the portable sentence.
+		source = []byte(strings.Replace(string(source), "bus music { insert="+ref+" }\ntrack preview piano {}\n", "track preview piano { insert="+ref+" }\n", 1))
+		_, pins, err = studioLibraryPins(scorePath, source)
+		if err != nil {
+			return nil, nil, err
+		}
+		p, err = compileStudioSourceWithOverrides(scorePath, source, map[string][]byte{pins.Path: pins.After})
+	}
 	return p, source, err
 }
 

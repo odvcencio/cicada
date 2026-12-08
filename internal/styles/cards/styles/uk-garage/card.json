@@ -1,0 +1,71 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "uk-garage",
+  "name": "UK garage",
+  "aliases": ["uk garage", "ukg", "2-step", "two-step", "2-step garage"],
+  "summary": "A 2-step kick, a rim on 2 and 4, swung hats, sub lines and minor 7th and 9th stabs.",
+  "tempo": {"min_bpm": 130, "max_bpm": 138, "typical_bpm": 130, "basis": "sourced", "sources": ["W:UK garage"], "typical_basis": "sourced", "typical_sources": ["W:UK garage"]},
+  "feel": [
+    {"text": "Shuffled rhythms.", "basis": "sourced", "sources": ["W:UK garage"]},
+    {"text": "The hats are swung.", "basis": "sourced", "sources": ["W:UK garage"]},
+    {"text": "2-step removes the second and fourth kick of each bar, and shuffle or triplets play on the other percussion.", "basis": "sourced", "sources": ["W:UK garage", "W:2-step garage"]},
+    {"text": "The Attack article gives the garage swing as MPC16 68/69, on its author's own scale.", "basis": "sourced", "sources": ["A:ukg"]},
+    {"text": "The starter copies 68 as swing_ch = 68% and uses the same value for swing_oh; the sources say this scale may not match Cicada's.", "value": "swing_ch = 68%  swing_oh = 68%", "basis": "unsourced"},
+    {"text": "A tutorial runs at 132 BPM.", "basis": "sourced", "sources": ["NI-ukg"]},
+    {"text": "An Attack walkthrough runs at 128 BPM.", "basis": "sourced", "sources": ["A:ipc"]},
+    {"text": "Speed garage runs at 130 BPM.", "basis": "sourced", "sources": ["W:Speed garage"]}
+  ],
+  "harmony": [
+    {"text": "Minor 7th and minor 9th stabs.", "value": "key g minor   [1 3 5 7]  [3 5 7 2']", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "Kick on step 1 and step 11.", "value": "bd: X... .... ..X. ....", "basis": "derived", "sources": ["A:ukg", "A:2-step"]},
+    {"text": "Rim on beats 2 and 4.", "value": "rs: .... x... .... x...", "basis": "sourced", "sources": ["A:2-step"]},
+    {"text": "A cabasa off the beat.", "basis": "sourced", "sources": ["A:ukg"]},
+    {"text": "The 2-step snare plays on beats 2 and 4.", "value": "sd: .... X... .... X...", "basis": "sourced", "sources": ["NI-ukg"]},
+    {"text": "The starter plays that hit on the rim lane, as the 2-step article gives a rim. It has no snare.", "basis": "unsourced"},
+    {"text": "Open hats play on steps 3, 7 and 15, and closed hats on beats 1 and 3.", "value": "oh: ..x. ..x. .... ..x.   ch: x... .... x... ....", "basis": "sourced", "sources": ["NI-ukg"]},
+    {"text": "Extra closed hats play late after steps 2, 4 and 6, and open hats late after steps 8 and 10. These positions are a derivation, not a transcription of the source. Cicada's lane swing delays the even 16th steps, so the starter writes those hits on steps 2, 4 and 6 (closed) and 8 and 10 (open), and swings both hat lanes.", "value": "ch: xx.x .x.. x... ....   oh: ..x. ..xx .x.. ..x.", "basis": "derived", "sources": ["NI-ukg"]},
+    {"text": "Fills are played on a 16th-triplet grid.", "basis": "sourced", "sources": ["A:ipc"]},
+    {"text": "Cicada has no cabasa lane; the starter leaves it out.", "basis": "unsourced"},
+    {"text": "Kick rolls in edits.", "basis": "sourced", "sources": ["A:2-step"]},
+    {"text": "The kick roll's grid is the starter's choice.", "value": "bd: X... .... ..X. xxxx", "basis": "unsourced"},
+    {"text": "A crash on the first bar of a section.", "value": "cy: x... .... .... ....", "basis": "sourced", "sources": ["A:ukg"]},
+    {"text": "The starter plays the crash in the intro bar only.", "basis": "unsourced"},
+    {"text": "The hats are cut below 750 Hz and the kick rolls off below 30 Hz.", "basis": "sourced", "sources": ["A:ukg"]},
+    {"text": "The starter puts the hats on their own drum track with a 750 Hz high-pass.", "value": "insert = highs", "basis": "derived", "sources": ["A:ukg"]},
+    {"text": "A drum-bus drive of 25 %.", "basis": "sourced", "sources": ["A:ukg"]}
+  ],
+  "bass": [
+    {"text": "Sub lines and a filtered Reese.", "basis": "sourced", "sources": ["W:UK garage"]},
+    {"text": "A three-note \"Dred\" bass.", "basis": "sourced", "sources": ["NI-ukg"]},
+    {"text": "Sub notes are ducked 4 to 5 dB by the kick.", "basis": "sourced", "sources": ["A:ipc"]},
+    {"text": "A sub or 808 fundamental sits between D#1 and G#1, which is 38.89 to 51.91 Hz.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "Other sources give about 36 to 50 Hz and a bass fundamental of 40 to 80 Hz; see sub-in-range.", "basis": "sourced", "sources": ["CG-bass", "iZ-low"]},
+    {"text": "A Reese bass is two sine oscillators detuned by plus and minus 27 cents.", "basis": "sourced", "sources": ["A:reese14"]},
+    {"text": "Another Reese recipe detunes the pair by plus and minus 30 cents, or plus and minus 15 for a slower beat. It is mono, low-passed near 650 Hz with 14 % resonance, overdriven, and then swept with a notch filter that follows the notes.", "basis": "sourced", "sources": ["NI-reese"]},
+    {"text": "A Reese gets filter movement, chorus or phaser, distortion, light multiband compression and a clean sine under it.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "The beat rate of a plus and minus 30-cent pair on F1 is about 1.5 per second, and it doubles each octave up. That is the card's own arithmetic.", "basis": "derived", "sources": ["NI-reese"]}
+  ],
+  "palette": [
+    {"text": "Chopped, pitch-shifted vocals.", "basis": "sourced", "sources": ["W:UK garage"]},
+    {"text": "Speed garage is four-to-the-floor, with snares over kicks 2 and 4, a warped bass and time-stretched vocals.", "basis": "sourced", "sources": ["W:Speed garage"]}
+  ],
+  "form": [
+    {"text": "The form follows house: a 16- or 32-bar intro and outro for DJ mixing.", "basis": "unsourced"},
+    {"text": "The drop comes at bar 25 after one bar with no drums.", "basis": "sourced", "sources": ["NI-ukg"]},
+    {"text": "The 8-bar starter has no drop and no such bar.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "Tight, dry drums.", "basis": "unsourced"},
+    {"text": "The ukg audition target is the closest of the 10 targets.", "basis": "unsourced"}
+  ],
+  "mix_target": "ukg",
+  "mix_target_fit": "close",
+  "techniques": ["lane-swing", "mastering-chain", "nudge-layers", "reese-bass", "riser-and-impact", "section-cue", "sidechain-pump", "soft-clip-before-limiter", "sub-in-range", "clipper-on-drums"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "two-step", "lane": "bd", "is": "timeline:two-step-kick", "basis": "derived", "sources": ["A:ukg", "A:2-step"]},
+    {"pattern": "two-step", "lane": "rs", "is": "pulse:8+4", "basis": "derived", "sources": ["A:2-step"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 130, "key": "g minor", "swing_percent": 50, "lane_swing_percent": {"ch": 68, "oh": 68}, "bars": 8, "native_only": true}
+}

@@ -184,7 +184,7 @@ func ValidateTargetOptions(against, target string) error {
 	return nil
 }
 
-func compareTarget(mix stereo, rate int, songLoudness *LoudnessReport, targetName string) (*ReferenceComparison, error) {
+func compareTarget(mix stereo, rate int, songLoudness *LoudnessReport, targetName string, proc mixProcessing) (*ReferenceComparison, error) {
 	target, ok := LookupTarget(targetName)
 	if !ok {
 		valid := ValidTargetGenres()
@@ -230,29 +230,70 @@ func compareTarget(mix stereo, rate int, songLoudness *LoudnessReport, targetNam
 		}
 	}
 
-	comp.Notes = buildTargetNotes(comp, target)
+	comp.Notes = buildTargetNotes(comp, target, proc)
 	return comp, nil
 }
 
-func buildTargetNotes(c *ReferenceComparison, target GenreTarget) []string {
+// buildTargetNotes states how a mix differs from a target. A note says only
+// what the measures show, and names an action only when the score holds the
+// thing to act on: a limiter, a compressor. Where the measures cannot tell the
+// cause of a difference, the note gives the difference and stops. Two notes
+// never push one band in opposite directions.
+//
+// Templates and the condition for each (c is the comparison, d a delta):
+//
+//	loudness, quieter   |integrated delta| >= 1.5 LU, song under the target
+//	loudness, louder    |integrated delta| >= 1.5 LU, song over; action only with a master limiter
+//	true peak           delta > 0.5 dB; action only with a master limiter
+//	range, narrower     LRA delta <= -2.0 LU; action only with a compressor or a master limiter
+//	range, wider        LRA delta >= 2.5 LU; action only with a compressor
+//	low weight          sub and low average tilt minus presence and air average tilt, 3 dB or more either way;
+//	                    left out when sub or low is 3 dB or more the other way in tilt
+//	band tilt           the two bands with the largest |tilt| of 3 dB or more
+//	centroid            more than 35% above (and 400 Hz over) or 35% below (and 350 Hz under) the target
+//	stereo              |correlation delta| >= 0.15
+//	close match         none of the above
+func buildTargetNotes(c *ReferenceComparison, target GenreTarget, proc mixProcessing) []string {
 	var notes []string
 	if c.IntegratedLUFS.Delta != nil && math.Abs(*c.IntegratedLUFS.Delta) >= 1.5 {
 		d := *c.IntegratedLUFS.Delta
 		if d < 0 {
-			notes = append(notes, fmt.Sprintf("Mix is %.1f LU quieter than the %s target (%s vs %s LUFS); raise master drive/gain or render with --loudness.", -d, target.Name, lufsText(c.IntegratedLUFS.Song), lufsText(c.IntegratedLUFS.Reference)))
+			notes = append(notes, fmt.Sprintf("Mix is %.1f LU quieter than the %s target (%s vs %s LUFS); raise the track levels, or render with --loudness.", -d, target.Name, lufsText(c.IntegratedLUFS.Song), lufsText(c.IntegratedLUFS.Reference)))
 		} else {
-			notes = append(notes, fmt.Sprintf("Mix is %.1f LU louder than the %s target (%s vs %s LUFS); ease master limiter input to keep headroom.", d, target.Name, lufsText(c.IntegratedLUFS.Song), lufsText(c.IntegratedLUFS.Reference)))
+			note := fmt.Sprintf("Mix is %.1f LU louder than the %s target (%s vs %s LUFS)", d, target.Name, lufsText(c.IntegratedLUFS.Song), lufsText(c.IntegratedLUFS.Reference))
+			if len(proc.Limiters) > 0 {
+				note += fmt.Sprintf("; ease the input of master limiter %s to keep headroom", strings.Join(proc.Limiters, ", "))
+			}
+			notes = append(notes, note+".")
 		}
 	}
 	if c.TruePeakDBTP.Delta != nil && *c.TruePeakDBTP.Delta > 0.5 {
-		notes = append(notes, fmt.Sprintf("True peak (%s dBTP) exceeds the %s ceiling (%s dBTP); add or lower a master limiter ceiling.", lufsText(c.TruePeakDBTP.Song), target.Name, lufsText(c.TruePeakDBTP.Reference)))
+		note := fmt.Sprintf("True peak (%s dBTP) exceeds the %s ceiling (%s dBTP)", lufsText(c.TruePeakDBTP.Song), target.Name, lufsText(c.TruePeakDBTP.Reference))
+		if len(proc.Limiters) > 0 {
+			note += fmt.Sprintf("; lower the ceiling of master limiter %s", strings.Join(proc.Limiters, ", "))
+		} else {
+			note += "; the score has no master limiter"
+		}
+		notes = append(notes, note+".")
 	}
 	if c.LoudnessRangeLU.Delta != nil {
 		d := *c.LoudnessRangeLU.Delta
 		if d <= -2.0 {
-			notes = append(notes, fmt.Sprintf("Over-compressed dynamics: LRA is %.1f LU narrower than the %s target (%s vs %s LU); ease bus compression or limiter reduction.", -d, target.Name, lufsText(c.LoudnessRangeLU.Song), lufsText(c.LoudnessRangeLU.Reference)))
+			note := fmt.Sprintf("Loudness range is %.1f LU narrower than the %s target (%s vs %s LU)", -d, target.Name, lufsText(c.LoudnessRangeLU.Song), lufsText(c.LoudnessRangeLU.Reference))
+			if what := proc.describe(); what != "" {
+				note += "; the score's " + what + " can narrow it, and easing them can widen it"
+			}
+			notes = append(notes, note+".")
 		} else if d >= 2.5 {
-			notes = append(notes, fmt.Sprintf("Wide dynamic swings: LRA is %.1f LU wider than the %s target (%s vs %s LU); tighten bus glue or section balance.", d, target.Name, lufsText(c.LoudnessRangeLU.Song), lufsText(c.LoudnessRangeLU.Reference)))
+			note := fmt.Sprintf("Loudness range is %.1f LU wider than the %s target (%s vs %s LU)", d, target.Name, lufsText(c.LoudnessRangeLU.Song), lufsText(c.LoudnessRangeLU.Reference))
+			if len(proc.Compressors) > 0 {
+				label := "compressor"
+				if len(proc.Compressors) > 1 {
+					label = "compressors"
+				}
+				note += fmt.Sprintf("; the score's %s %s can narrow it", label, strings.Join(proc.Compressors, ", "))
+			}
+			notes = append(notes, note+".")
 		}
 	}
 
@@ -260,10 +301,14 @@ func buildTargetNotes(c *ReferenceComparison, target GenreTarget) []string {
 		lowWeightTilt := (c.Bands[0].TiltDeltaDB + c.Bands[1].TiltDeltaDB) / 2
 		upperTilt := (c.Bands[4].TiltDeltaDB + c.Bands[5].TiltDeltaDB) / 2
 		lowVsUpper := lowWeightTilt - upperTilt
-		if lowVsUpper <= -3.0 {
-			notes = append(notes, fmt.Sprintf("Low-end weight (sub/low) is %.1f dB leaner vs mid/presence than the %s target; bolster kick/sub level or low-end body.", -lowVsUpper, target.Name))
-		} else if lowVsUpper >= 3.0 {
-			notes = append(notes, fmt.Sprintf("Sub/low weight outweighs mid/presence by %.1f dB compared to the %s target; trim sub/low buildup or open upper-mid clarity.", lowVsUpper, target.Name))
+		// The sub and low bands each carry their own note below. A weight note
+		// that points the other way for the same bands would contradict it.
+		leanerBand := c.Bands[0].TiltDeltaDB <= -3.0 || c.Bands[1].TiltDeltaDB <= -3.0
+		hotterBand := c.Bands[0].TiltDeltaDB >= 3.0 || c.Bands[1].TiltDeltaDB >= 3.0
+		if lowVsUpper <= -3.0 && !hotterBand {
+			notes = append(notes, fmt.Sprintf("Sub and low weigh %.1f dB less against mid and presence than in the %s target.", -lowVsUpper, target.Name))
+		} else if lowVsUpper >= 3.0 && !leanerBand {
+			notes = append(notes, fmt.Sprintf("Sub and low weigh %.1f dB more against mid and presence than in the %s target.", lowVsUpper, target.Name))
 		}
 	}
 
@@ -287,18 +332,18 @@ func buildTargetNotes(c *ReferenceComparison, target GenreTarget) []string {
 	if c.CentroidHz.Song != nil && c.CentroidHz.Reference != nil && *c.CentroidHz.Reference > 0 {
 		songC, refC := *c.CentroidHz.Song, *c.CentroidHz.Reference
 		if songC > refC*1.35 && songC-refC >= 400 {
-			notes = append(notes, fmt.Sprintf("Excess brightness: spectral centroid is %.0f Hz vs %.0f Hz %s target; soften high shelving or synth/hat brightness.", songC, refC, target.Name))
+			notes = append(notes, fmt.Sprintf("Spectral centroid is %.0f Hz, above the %.0f Hz of the %s target.", songC, refC, target.Name))
 		} else if songC < refC*0.65 && refC-songC >= 350 {
-			notes = append(notes, fmt.Sprintf("Mix sounds dark: spectral centroid is %.0f Hz vs %.0f Hz %s target; open filter cutoffs or add gentle presence/air lift.", songC, refC, target.Name))
+			notes = append(notes, fmt.Sprintf("Spectral centroid is %.0f Hz, below the %.0f Hz of the %s target.", songC, refC, target.Name))
 		}
 	}
 
 	if c.StereoCorrelation.Delta != nil && math.Abs(*c.StereoCorrelation.Delta) >= 0.15 {
 		d := *c.StereoCorrelation.Delta
 		if d > 0 {
-			notes = append(notes, fmt.Sprintf("Stereo image is narrower than the %s target (correlation %.2f vs %.2f); widen pads, keys, or spatial returns.", target.Name, *c.StereoCorrelation.Song, *c.StereoCorrelation.Reference))
+			notes = append(notes, fmt.Sprintf("Stereo image is narrower than the %s target (correlation %.2f vs %.2f).", target.Name, *c.StereoCorrelation.Song, *c.StereoCorrelation.Reference))
 		} else {
-			notes = append(notes, fmt.Sprintf("Stereo image is wider than the %s target (correlation %.2f vs %.2f); anchor kick, sub, and bass closer to mono.", target.Name, *c.StereoCorrelation.Song, *c.StereoCorrelation.Reference))
+			notes = append(notes, fmt.Sprintf("Stereo image is wider than the %s target (correlation %.2f vs %.2f).", target.Name, *c.StereoCorrelation.Song, *c.StereoCorrelation.Reference))
 		}
 	}
 

@@ -1,0 +1,10 @@
+cicada 2
+tempo 124
+key a minor
+track kick drums {}
+track bass acid { insert = duck }
+fx duck comp { sidechain = kick ratio = 5 attack = 4ms release = 60ms threshold = -24dB makeup = 0dB key_highpass = 200Hz }
+pattern four drums { bd: X... X... X... X... }
+pattern line { 1 . 1 . 1 . 1 . 1 . 1 . 1 . 1 . }
+scene main { kick = four bass = line }
+song { main }

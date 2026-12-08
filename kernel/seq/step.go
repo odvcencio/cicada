@@ -113,9 +113,10 @@ type Pattern struct {
 	Steps         [64]uint32
 	Len           uint8
 	SwingPermille uint16 // fraction of one step, 0..500
-	Transpose     int8
-	GatePercent   uint8
-	Seed          uint32
+	patternFeel
+	Transpose   int8
+	GatePercent uint8
+	Seed        uint32
 	// Humanize is the largest velocity offset, in MIDI velocity units, that a
 	// hit may receive. Zero leaves every velocity as written.
 	Humanize uint8 `json:",omitempty"`
@@ -167,6 +168,9 @@ func (p *Pattern) Validate() error {
 	}
 	if p.SwingPermille > 500 {
 		return validationError("swing must be 0 to 500 permille")
+	}
+	if err := validateFeel(p); err != nil {
+		return err
 	}
 	if p.Transpose < -24 || p.Transpose > 24 {
 		return validationError("transpose must be -24 to 24 semitones")

@@ -16,8 +16,9 @@ type PreviewParamValidator struct {
 	chorusValid bool
 	eqValid     bool
 	driveValid  bool
-	targets     [drum.LaneCount]drum.Params
-	lanes       [drum.LaneCount]drum.LiveParamValidator
+	insertParamValidator
+	targets [drum.LaneCount]drum.Params
+	lanes   [drum.LaneCount]drum.LiveParamValidator
 }
 
 // PreviewParamValidator must be captured before the engine starts rendering.
@@ -39,6 +40,9 @@ func (e *Engine) PreviewParamValidator(track int) PreviewParamValidator {
 	if serialChainLiveEnabled {
 		validator.eqValid = v.chain.hasEQ()
 		validator.driveValid = v.chain.hasDrive()
+	}
+	if insertParamsEnabled {
+		validator.setInsertValid(v.chain, nil)
 	}
 	return validator
 }
@@ -73,6 +77,9 @@ func PrepareParamValidators(cfg *Config) ([MaxTracks]PreviewParamValidator, erro
 		if serialChainLiveEnabled {
 			validators[track].eqValid = EqControlFits(spec)
 			validators[track].driveValid = DriveControlFits(spec)
+		}
+		if insertParamsEnabled {
+			validators[track].setInsertValid(nil, spec)
 		}
 	}
 	return validators, nil
@@ -116,6 +123,11 @@ func (v *PreviewParamValidator) Validate(id kernel.ParamID, value float32) error
 	}
 	if serialChainLiveEnabled && id >= kernel.ParamTrackDriveGain && id <= kernel.ParamTrackDriveMix && !v.driveValid {
 		return engineError("drive controls require exactly one drive insert")
+	}
+	if insertParamsEnabled {
+		if err := v.insertError(id, value); err != nil {
+			return err
+		}
 	}
 
 	lane, control, ok := drumParamControl(id)

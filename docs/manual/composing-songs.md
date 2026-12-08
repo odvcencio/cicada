@@ -159,13 +159,138 @@ automate bass.send.hall {
 song { main*4 }
 ```
 
+### Live insert controls
+
+A setting of an effect inserted on a track is live by the effect's name:
+`glue.threshold`, `sweep.frequency`. A scene setting, an `automate` lane, a
+`live` macro and a Studio fader move it while the song plays. Each effect
+needs one name of its own, so two EQs on a track are `fx tone eq` and
+`fx sweep eq`, and each is addressed by its own name. The effect sits on
+exactly one track, and on no bus.
+
+| Kind | Live settings |
+| --- | --- |
+| `eq` | `frequency`, `q`, `gain` of band 1 |
+| `drive` | `gain`, `tone`, `mix` |
+| `comp` | `threshold`, `ratio`, `attack`, `release`, `makeup`, `mix` |
+| `ampcab` | `drive`, `tone`, `output` |
+| `chorus` | `rate`, `depth`, `spread`, `mix` |
+| `delay` | `feedback`, `mix`, `damp`, `width` |
+| `reverb` | `mix`, `decay`, `damp`, `size`, `predelay`, `highpass` |
+
+Each takes the unit and range its `fx` setting takes. A lane moves a setting
+from the value the `fx` block writes. `cicada params` lists them under the
+effect kind, and `cicada explain <path>` on a track or an effect shows the
+spelling.
+
+```cicada
+cicada 2
+tempo 120
+fx tone eq { type = high_shelf frequency = 6kHz gain = 2dB }
+fx glue comp { threshold = -20dB ratio = 3 makeup = auto }
+fx sweep eq { type = lowpass frequency = 18kHz q = 0.7 }
+track pad poly_keys { octave = 3 insert = tone -> glue -> sweep }
+pattern held { [1 3 5] - - - - - - . [6, 1 3] - - - - - - . }
+scene build { pad = held }
+scene drop { pad = held glue.threshold = -30dB }
+automate sweep.frequency {
+  @1.1.1 400Hz
+  @5.1.1 18kHz smooth
+}
+song { build*4 drop*2 }
+```
+
+The runnable version, with a bass under the pad, is
+[`examples/fx/insert-lanes.cicada`](../../examples/fx/insert-lanes.cicada).
+
+How a setting moves: each stage uses the glide it already has. A compressor,
+a drive and a delay or reverb setting glide over about 5 ms, a chorus over
+10 ms and an amp over 20 ms. A track EQ has no glide: it changes its filter at
+once and keeps the filter's state, so write `smooth` between lane points for a
+sweep. Writing the compressor's `makeup` live turns automatic makeup off for
+that control, so a Studio fader on `makeup` is refused while the score says
+`makeup = auto`: write `makeup = <dB>` to ride it live.
+
+What puts a setting back: the song start puts every written setting back,
+automatic makeup included. A loop puts back what an `automate` lane moves. A
+scene setting holds, as every scene setting does, until another scene sets it
+or the song starts again, so a setting in the chorus is still in force in the
+next pass's verse. A preview that ends puts the written value back.
+
+Where it does not reach:
+
+- A setting outside the table is refused, with the reason and the live ones
+  named: `sweep.type cannot change while the score plays: ...; the live eq
+  settings are frequency, q and gain of band 1`. The refused settings of the
+  live kinds are the EQ's `type`, `channel` and bands 2 to 4 (and a dynamic
+  or mid/side EQ), the drive's `shape`, the compressor's `knee`, `detect`,
+  `sidechain` and key filters, the amp's `cabinet` and `bypass`, the chorus's `voices`, and the delay's
+  `time`, `pingpong` and `highpass`.
+- The kinds `deesser`, `transient`, `width`, `multiband`, `phaser`, `gate`,
+  `bitcrush`, `convolution`, `tape` and `clipper` have no live setting: their processors have no
+  setter, and a gate's lookahead or a convolution's partition changes the
+  track's latency. A refusal says which.
+- An effect inserted on two tracks is refused, naming the tracks. Declare one
+  effect for each track. For an EQ, a drive, a compressor, an amp or a chorus
+  the track's own name also works while the track has one effect of that kind:
+  `chords.comp_threshold`, `chords.eq_frequency`, `chords.amp_drive`,
+  `chords.chorus_rate`, and `chords.drive_gain` when the track has more than
+  one insert. It is the same control as the effect-name spelling. The
+  compressor's `mix` has no track spelling: it is always a slot.
+- A modulator route reaches only the one EQ, drive or chorus of a track
+  (`bass.eq_frequency`, `bass.drive_gain`, `bass.chorus_mix`). A route to any
+  other insert setting is refused, and the sentence depends on the setting:
+  a setting that has an older by-kind row says, for `glue.threshold`,
+  `comp_threshold is not a row the engine routes yet; routes reach track
+  level, pan, sends and the acid voice` (for `cab.drive` it names
+  `amp_drive`); any other live insert setting, such as a second EQ's
+  `sweep.frequency`, `glue.mix`, or the `mix` of an inserted delay or reverb,
+  says `a route cannot move sweep.frequency yet; lanes, scene settings and
+  macros can`; and the settings of a delay or reverb that is a send return say
+  that it is a legacy setting whose every change rebuilds the effect.
+- The master's effects are fixed while the score plays: a lane or scene
+  setting on one is refused.
+- Native playback and render only, with one exception: a track's one amp and
+  one chorus take lanes in the browser as before. For every other live insert
+  setting the browser profile refuses a lane, a scene setting or a macro,
+  `cicada check --profile browser` names it, and the browser build never
+  receives the control.
+
 ## Finish and export
 
 Write an ending into the form: remove parts, hold a final harmony, or fade
-supported track levels. Master level is static; the demos use track-level
-lanes for fades. Post-fader sends follow those levels, while existing reverb
-and delay tails decay. Pre-fader sends keep feeding an effect through a fader
-fade, which can be useful but produces a different ending.
+supported track levels. To fade the whole song out, automate the master
+level; the move has 5 ms of smoothing, so the fade has no steps:
+
+```cicada
+cicada 2
+track bass fm_bass {}
+pattern line { 1 . 1 5 }
+scene main { bass = line }
+master { level = 0dB }
+automate master.level {
+  @5.1.1 0dB
+  @9.1.1 -60dB
+}
+song { main*8 }
+```
+
+An `automate master.level` lane needs a `master` block in the score. Playback
+starts at the master block's level and moves to the lane's first value through
+the 5 ms smoothing, so for a fade-in set the master block's level to the lane's
+first value: write `master { level = -60dB }` with a lane from `-60dB` to
+`0dB`.
+
+The lane moves only the master level that the score writes. A loudness
+target's export gain stays apart from it, so `--loudness` keeps both the fade
+and the target. A fade to `-60dB` is 60 dB under the song, not silence;
+bar by bar it falls through every level on the way. A score that moves the
+master level plays and renders natively; the browser profile refuses it
+(`cicada check --profile browser`). The music bus level stays at `-3dB`
+or `off`. A track-level lane fades one track instead. Post-fader sends follow
+those levels, while existing reverb and delay tails decay. Pre-fader sends
+keep feeding an effect through a fader fade, which can be useful but
+produces a different ending.
 
 Check the score and formatting, then render the whole arrangement before
 judging one isolated loop:

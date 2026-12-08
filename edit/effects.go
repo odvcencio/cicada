@@ -52,13 +52,13 @@ var (
 		"drive": {"track", "master"}, "eq": {"track", "master"}, "comp": {"track", "music", "master"},
 		"deesser": {"track", "master"}, "ampcab": {"track"}, "chorus": {"track"},
 		"transient": {"track", "master"}, "width": {"track", "master"}, "multiband": {"track", "master"}, "phaser": {"track"},
-		"limiter": {"master"}, "convolution": {"master"},
-		"delay": {"track"}, "tape": {"track"}, "reverb": {"track"}, "gate": {"track"},
+		"limiter": {"master"}, "convolution": {"track", "master"},
+		"delay": {"track"}, "tape": {"track"}, "reverb": {"track"}, "gate": {"track"}, "bitcrush": {"track"}, "clipper": {"track", "master"},
 	}
 	effectIsReturn = map[string]bool{"delay": true, "reverb": true, "tape": true}
 	// These kinds work only in an insert chain; validation refuses one that
 	// no chain holds.
-	effectNeedsInsert = map[string]bool{"comp": true, "transient": true, "width": true, "multiband": true, "phaser": true, "limiter": true, "convolution": true, "gate": true}
+	effectNeedsInsert = map[string]bool{"comp": true, "transient": true, "width": true, "multiband": true, "phaser": true, "limiter": true, "convolution": true, "gate": true, "bitcrush": true, "clipper": true}
 )
 
 // Insert chain limits of the language.
@@ -699,10 +699,14 @@ func effectDescriptor(kind, field string, master bool) (paramdefs.Descriptor, bo
 }
 
 // checkConvolutionSource refuses a convolution without an impulse asset or
-// procedural preset, with both at once, or with an unknown asset/preset.
-func checkConvolutionSource(score *notation.Score, assetRaw, presetRaw json.RawMessage) error {
+// procedural preset, with both at once, or with an unknown asset/preset. On a
+// track or group bus (route is not master) only a preset works.
+func checkConvolutionSource(score *notation.Score, route string, assetRaw, presetRaw json.RawMessage) error {
 	hasAsset := len(assetRaw) > 0
 	hasPreset := len(presetRaw) > 0
+	if hasAsset && !hasPreset && route != "" && route != "master" {
+		return refuse("invalid_value", "settings.asset", "a track or bus convolution takes a preset; an impulse asset works on the master only")
+	}
 	if hasAsset && hasPreset {
 		return refuse("invalid_value", "settings.preset", "convolution takes either asset or preset, not both")
 	}
@@ -748,6 +752,12 @@ func effectSettingNames(kind string, master bool) []string {
 	if kind == "gate" {
 		return append([]string{}, gateSettingNames...)
 	}
+	if kind == "bitcrush" {
+		return append([]string{}, bitcrushSettingNames...)
+	}
+	if kind == "clipper" {
+		return append([]string{}, clipperSettingNames...)
+	}
 	var names []string
 	for _, rows := range [][]paramdefs.Descriptor{paramdefs.Registry, paramdefs.HostOnly} {
 		for _, d := range rows {
@@ -761,6 +771,12 @@ func effectSettingNames(kind string, master bool) []string {
 				}
 			}
 		}
+	}
+	if kind == "eq" {
+		names = append(names, eqChannelSettingName)
+	}
+	if kind == "comp" {
+		names = append(names, compKeySettingNames...)
 	}
 	return names
 }

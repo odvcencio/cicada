@@ -99,6 +99,32 @@ func CompileMixerParams(track notation.Track) (Mixer, error) {
 		case "out", "bus":
 			mixer.Bus = param.Value
 			mixer.Out = stringPointer(param.Value)
+		case "trim":
+			value, unit, err := parseBaseValue(param.Value)
+			if err != nil || unit != "db" || math.IsNaN(value) || math.IsInf(value, 0) || value < -24 || value > 24 {
+				return mixer, fmt.Errorf("trim must be -24 to +24 dB")
+			}
+			mixer.Trim = &Value{Unit: "db", Number: &value}
+		case "polarity":
+			if param.Value != "normal" && param.Value != "invert" {
+				return mixer, fmt.Errorf("polarity must be normal or invert")
+			}
+			mixer.Polarity = param.Value
+		case "stereo":
+			if param.Value != "balance" && param.Value != "mono" && param.Value != "dual" {
+				return mixer, fmt.Errorf("stereo must be balance, mono or dual")
+			}
+			mixer.Stereo = param.Value
+		case "pan_left", "pan_right":
+			value, unit, err := parseBaseValue(param.Value)
+			if err != nil || unit != "unit" || math.IsNaN(value) || math.IsInf(value, 0) || value < -1 || value > 1 {
+				return mixer, fmt.Errorf("%s must be -1 to 1", param.Name)
+			}
+			if param.Name == "pan_left" {
+				mixer.PanLeft = &value
+			} else {
+				mixer.PanRight = &value
+			}
 		case "mute", "solo":
 			on, ok := sourceSwitch(param.Value)
 			if !ok {
@@ -135,7 +161,75 @@ func validateMixer(mixer Mixer) error {
 	if !validID(mixer.Bus) {
 		return fmt.Errorf("bus must be a valid bus ID")
 	}
+	if mixer.Trim != nil && (mixer.Trim.Number == nil || mixer.Trim.Unit != "db" || !finite(*mixer.Trim.Number) || *mixer.Trim.Number < -24 || *mixer.Trim.Number > 24) {
+		return fmt.Errorf("trim must be -24 to +24 dB")
+	}
+	if mixer.Polarity != "" && mixer.Polarity != "normal" && mixer.Polarity != "invert" {
+		return fmt.Errorf("polarity must be normal or invert")
+	}
+	if mixer.Stereo != "" && mixer.Stereo != "balance" && mixer.Stereo != "mono" && mixer.Stereo != "dual" {
+		return fmt.Errorf("stereo must be balance, mono or dual")
+	}
+	for _, pan := range []*float64{mixer.PanLeft, mixer.PanRight} {
+		if pan != nil && (!finite(*pan) || *pan < -1 || *pan > 1) {
+			return fmt.Errorf("pan_left and pan_right must be -1 to 1")
+		}
+	}
+	if (mixer.PanLeft != nil || mixer.PanRight != nil) && mixer.Stereo != "dual" {
+		return fmt.Errorf("pan_left and pan_right need stereo = dual")
+	}
+	if mixer.Stereo == "dual" && mixer.Pan != 0 {
+		return fmt.Errorf("pan must be 0 or absent with stereo = dual; place the channels with pan_left and pan_right")
+	}
 	return nil
+}
+
+// StripSettings returns the engine form of a track's channel strip: trim in
+// dB, whether polarity is inverted, the stereo mode (0 balance, 1 mono, 2
+// dual) and the two dual pans. Absent settings give the defaults, which leave
+// the signal untouched.
+func (m Mixer) StripSettings() (trimDB float64, invert bool, stereo uint8, panLeft, panRight float64) {
+	if m.Trim != nil && m.Trim.Number != nil {
+		trimDB = *m.Trim.Number
+	}
+	invert = m.Polarity == "invert"
+	switch m.Stereo {
+	case "mono":
+		stereo = 1
+	case "dual":
+		stereo = 2
+	}
+	panLeft, panRight = -1, 1
+	if m.PanLeft != nil {
+		panLeft = *m.PanLeft
+	}
+	if m.PanRight != nil {
+		panRight = *m.PanRight
+	}
+	return
+}
+
+// firstStripSetting names a channel strip setting that is written, or "". A
+// bus or the master has none, as the source form says.
+func (m Mixer) firstStripSetting() string {
+	switch {
+	case m.Trim != nil:
+		return "trim"
+	case m.Polarity != "":
+		return "polarity"
+	case m.Stereo != "":
+		return "stereo"
+	case m.PanLeft != nil:
+		return "pan_left"
+	case m.PanRight != nil:
+		return "pan_right"
+	}
+	return ""
+}
+
+// HasStrip reports whether any channel strip setting is written.
+func (m Mixer) HasStrip() bool {
+	return m.Trim != nil || m.Polarity != "" || m.Stereo != "" || m.PanLeft != nil || m.PanRight != nil
 }
 
 func sourceSwitch(source string) (bool, bool) {
@@ -153,11 +247,46 @@ func stringPointer(value string) *string { return &value }
 
 func isMixerSourceParam(name string) bool {
 	switch name {
-	case "level", "pan", "insert", "send_a", "send_b", "send_pre", "bus", "mute", "solo", "send", "out":
+	case "level", "pan", "insert", "send_a", "send_b", "send_pre", "bus", "mute", "solo", "send", "out",
+		"trim", "polarity", "stereo", "pan_left", "pan_right":
 		return true
 	default:
 		return false
 	}
+}
+
+// IsStripSetting reports whether name is one of the channel strip settings.
+func IsStripSetting(name string) bool {
+	switch name {
+	case "trim", "polarity", "stereo", "pan_left", "pan_right":
+		return true
+	}
+	return false
+}
+
+// TrackMixerSource returns the track as the mixer reads it: without a channel
+// strip name that the track's instrument declares, which is the instrument's
+// parameter (as glide is) and not a mixer setting.
+func TrackMixerSource(score *notation.Score, track notation.Track) notation.Track {
+	if score == nil {
+		return track
+	}
+	var kept []notation.Param
+	for i, param := range track.Params {
+		if IsStripSetting(param.Name) && notation.TrackDeclaresParam(score, track, param.Name) {
+			if kept == nil {
+				kept = append(make([]notation.Param, 0, len(track.Params)), track.Params[:i]...)
+			}
+			continue
+		}
+		if kept != nil {
+			kept = append(kept, param)
+		}
+	}
+	if kept != nil {
+		track.Params = kept
+	}
+	return track
 }
 
 // IsMixerSourceParam reports whether a notation parameter belongs to the mixer.
@@ -365,8 +494,11 @@ func sourceUsesNamedMixer(score *notation.Score) bool {
 	}
 	for _, track := range score.Tracks {
 		for _, param := range track.Params {
+			if IsStripSetting(param.Name) && notation.TrackDeclaresParam(score, track, param.Name) {
+				continue // the instrument's own parameter, which does not make the score /2
+			}
 			switch param.Name {
-			case "send", "out", "mute", "solo":
+			case "send", "out", "mute", "solo", "trim", "polarity", "stereo", "pan_left", "pan_right":
 				return true
 			case "level":
 				if param.Value == "off" {

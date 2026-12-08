@@ -1,0 +1,66 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "hyperpop",
+  "name": "Hyperpop",
+  "aliases": ["digicore", "hyper pop"],
+  "summary": "A kick and snare grid at 205 BPM with the snare on beat 3, a distorted 808 on the chord roots, and a bitcrushed supersaw lead.",
+  "tempo": {"min_bpm": 205, "max_bpm": 205, "typical_bpm": 205, "basis": "derived", "sources": ["NI-hyper"], "typical_basis": "sourced", "typical_sources": ["NI-hyper"]},
+  "feel": [
+    {"text": "A tutorial runs at 205 BPM with the snare on beat 3.", "basis": "sourced", "sources": ["NI-hyper"]},
+    {"text": "The beat is felt at 102.5 BPM, half of 205. The source gives that one tempo and no range, so the card's range is the single value.", "basis": "derived", "sources": ["NI-hyper"]},
+    {"text": "The starter uses no swing; no source gives a swing percentage for this style.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "The chords are Cm, E♭, Dm and Cm.", "basis": "sourced", "sources": ["NI-hyper"]},
+    {"text": "The cited source reads them as i, ♭III, ii and i, with a Dorian ii. The starter is in C Dorian and writes them as key degrees.", "value": "key c dorian   [1 3 5]  [3 5 7]  [2 4 6]  [1 3 5]", "basis": "derived", "sources": ["NI-hyper"]},
+    {"text": "Chords are band-passed from 300 to 850 Hz, and the arp and the lead are high-passed at 300 Hz.", "basis": "sourced", "sources": ["NI-hyper"]},
+    {"text": "The starter writes the chord band-pass as an eq insert with a 300 Hz high-pass and an 850 Hz low-pass, and the arp and lead high-pass as a 300 Hz eq insert.", "value": "type = highpass frequency = 300Hz band2_type = lowpass band2_frequency = 850Hz", "basis": "derived", "sources": ["NI-hyper"]}
+  ],
+  "drums": [
+    {"text": "In bar 1 the kick plays on steps 1 and 13.", "value": "bd: X... .... .... X...", "basis": "sourced", "sources": ["NI-hyper"]},
+    {"text": "The bar-2 kick grid, steps 13 and 15, is a derivation, not a transcription of the source.", "value": "bd: .... .... .... x.x.", "basis": "derived", "sources": ["NI-hyper"]},
+    {"text": "The snare plays on step 9.", "value": "sd: .... .... X... ....", "basis": "sourced", "sources": ["NI-hyper"]},
+    {"text": "The grid gives one snare row; the starter plays it in both bars of its 2-bar pattern.", "basis": "unsourced"},
+    {"text": "The hats play on 8ths, plus step 14 of bar 1 and step 6 of bar 2.", "basis": "sourced", "sources": ["NI-hyper"]},
+    {"text": "Cicada writes those hats as closed hats in two bars.", "value": "ch: x.x. x.x. x.x. xxx.  x.x. xxx. x.x. x.x.", "basis": "derived", "sources": ["NI-hyper"]}
+  ],
+  "bass": [
+    {"text": "The bass is a distorted 808 that follows the chord roots.", "basis": "sourced", "sources": ["NI-hyper"]},
+    {"text": "The starter's 808 plays the roots C, E♭, D and C, one bar each, through a tanh stage.", "value": "1 3 2 1", "basis": "derived", "sources": ["NI-hyper"]},
+    {"text": "The tanh gain of 4 and the 808's envelope (2 ms attack, 700 ms decay, 0.6 sustain, 100 ms release) are the starter's choice.", "basis": "unsourced"},
+    {"text": "A sub fundamental sits between D#1 and G#1, which is 38.89 to 51.91 Hz.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "Other sources give about 36 to 50 Hz and a bass fundamental of 40 to 80 Hz; see sub-in-range.", "basis": "sourced", "sources": ["CG-bass", "iZ-low"]},
+    {"text": "The 808's roots C1 (32.7 Hz) and D1 (36.7 Hz) sit below that range. E♭1 is D#1, its lowest note.", "basis": "derived", "sources": ["EDM-dnb"]}
+  ],
+  "palette": [
+    {"text": "Pitch correction is set to 0 ms and the formant shifts by +7.2 semitones.", "basis": "sourced", "sources": ["NI-hyper"]},
+    {"text": "Cicada has no voice, no pitch correction and no formant shifter, so the starter has no vocal.", "basis": "unsourced"},
+    {"text": "Fuzz at 58 to 67 % drive sits on the kick and the snare.", "basis": "sourced", "sources": ["NI-hyper"]},
+    {"text": "Cicada's drive has a gain in decibels and a mix, not a percent. The starter puts a hard drive of 12 dB gain at 0.6 mix on the kick and snare track. Both numbers are its choice, and 0.6 is not the 58 to 67 % of the source.", "value": "fx fuzz drive { shape = hard gain = 12dB mix = 0.6 }", "basis": "unsourced"},
+    {"text": "The lead is bitcrushed to 8 bit at 12 kHz.", "basis": "sourced", "sources": ["NI-hyper"]},
+    {"text": "Cicada writes that as a bitcrush insert on the lead. It is native only.", "value": "fx crush bitcrush { bits = 8 rate = 12000Hz }", "basis": "derived", "sources": ["NI-hyper"]},
+    {"text": "Heavy distortion and compression sit on every channel.", "basis": "sourced", "sources": ["Splice-hyper"]},
+    {"text": "Digicore adds trap 808s and hats.", "basis": "sourced", "sources": ["W:Hyperpop"]},
+    {"text": "Two layers of 8 saws each, one holding the root while the other moves; a stack thick enough becomes \"essentially percussion\" (A. G. Cook).", "basis": "sourced", "sources": ["NI-ssaw"]},
+    {"text": "A supersaw is seven saws. At full detune the six outer oscillators sit at -11.00 %, -6.29 %, -1.95 %, +1.99 %, +6.22 % and +10.75 % of the centre frequency. The mix control lowers the centre gain to 0.445 (it starts at 1.0) while the side gains rise to about 0.6 (they start at 0.04). Phases are random on each note, and each saw is high-passed at its fundamental.", "basis": "sourced", "sources": ["Szabo"]},
+    {"text": "The starter's supersaw is seven saws at 0.89, 0.9371, 0.9805, 1.0, 1.0199, 1.0622 and 1.1075 times the pitch, each high-passed at its own frequency, with a level of 0.6 on the outer six and 0.445 on the centre. Cicada's saw has no phase input, so the starter does not randomise phases.", "value": "highpass(saw(pitch * 0.89), pitch * 0.89) * 0.6", "basis": "derived", "sources": ["Szabo"]},
+    {"text": "The starter has one stack of seven saws, not two of eight. The lead's output gain of 0.25 and its envelope are the starter's choice.", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "Hyperpop songs are short.", "basis": "sourced", "sources": ["W:Hyperpop"]},
+    {"text": "Krushclub tracks run 2 minutes or less, with the hook in the first seconds.", "basis": "sourced", "sources": ["EDM-krush"]},
+    {"text": "The 16-bar starter lasts 18.7 seconds at 205 BPM, and its hook plays in the first 4 bars.", "basis": "derived", "sources": ["NI-hyper"]}
+  ],
+  "mix": [
+    {"text": "A limiter at its fastest attack serves as a clipper.", "basis": "sourced", "sources": ["Splice-hyper"]},
+    {"text": "The starter has no master chain, so it has no limiter and no clipper.", "basis": "unsourced"},
+    {"text": "The synthpop audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "synthpop",
+  "mix_target_fit": "loose",
+  "techniques": ["soft-clip-before-limiter", "sub-in-range", "supersaw-stack", "mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "beat", "lane": "sd", "is": "pulse:16+8", "basis": "derived", "sources": ["NI-hyper"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 205, "key": "c dorian", "swing_percent": 50, "bars": 16, "native_only": true}
+}

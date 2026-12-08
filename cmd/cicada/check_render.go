@@ -90,6 +90,11 @@ func engineDiagnostic(err error, score *notation.Score) notation.Diagnostic {
 		}
 	case errors.As(err, &memory):
 		d.Code = samplerMemoryCode
+	default:
+		// The engine names a track, effect or bus in its message; point at it.
+		if position, located := project.LocateError(score, err.Error()); located {
+			d.Position = position
+		}
 	}
 	return d
 }

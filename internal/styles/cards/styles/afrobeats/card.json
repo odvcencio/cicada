@@ -1,0 +1,45 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "afrobeats",
+  "name": "Afrobeats",
+  "aliases": ["afropop", "afroswing", "afropiano"],
+  "summary": "Drums as a lead part over a 3-2 or 2-3 clave, with the snare on the third in afroswing, at a mean of 114 BPM.",
+  "tempo": {"min_bpm": 100, "max_bpm": 119, "typical_bpm": 114, "basis": "derived", "sources": ["W:Afrobeats"], "typical_basis": "sourced", "typical_sources": ["W:Afrobeats"]},
+  "feel": [
+    {"text": "The mean tempo is 114 BPM in 2025 and 119 BPM in 2015. \"Calm Down\" runs at 107 BPM and \"Rush\" at 100 BPM.", "basis": "sourced", "sources": ["W:Afrobeats"]},
+    {"text": "The card's range is the lowest and the highest of the tempos that source gives, 100 and 119 BPM. The source states no range.", "basis": "derived", "sources": ["W:Afrobeats"]},
+    {"text": "The drums are a lead part.", "basis": "sourced", "sources": ["W:Afrobeats"]},
+    {"text": "The starter uses no swing; no source gives a swing percentage for this style.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "No source gives a harmony for afrobeats. The key of E minor and the Em7 and Cmaj7 chords are the starter's choice.", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "The rhythm follows a 3-2 or 2-3 clave.", "basis": "sourced", "sources": ["W:Afrobeats"]},
+    {"text": "Son clave has strokes on pulses 1, 4, 7, 11 and 13 of 16.", "basis": "sourced", "sources": ["W:Clave (rhythm)"]},
+    {"text": "Cicada writes the 3-2 son clave on the rim lane as one 16-step bar.", "value": "rs: x..x ..x. ..x. x...", "basis": "derived", "sources": ["W:Clave (rhythm)"]},
+    {"text": "No source says which clave pattern afrobeats uses. The starter's choice is the son clave, 3-2.", "basis": "unsourced"},
+    {"text": "In afroswing, \"it's the snare that comes on the third\".", "basis": "sourced", "sources": ["W:Afrobeats"]},
+    {"text": "The source does not say the third of what. The starter reads it as beat 3 and writes the snare on step 9; the kick, the 8th-note hats at velocity 56 and the fill in the turn scene are its own.", "value": "sd: .... .... X... ....   ch: x4.x4. x4.x4. x4.x4. x4.x4.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "No source gives a bass idiom for afrobeats; a 'syncopated sub' is reported without a source. The starter's bass plays on steps 1, 7, 11 and 15: steps 1 and 15 with the kick, steps 7 and 11 with the clave. It moves between degrees 1, 3, 5 and 6.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "Afropiano adds amapiano elements.", "basis": "sourced", "sources": ["W:Afrobeats"]},
+    {"text": "The starter has no amapiano elements. Its keys are the tine_ep patch.", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "No source gives a form for afrobeats. The starter plays a verse scene and a turn scene twice each.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "No source gives a mix character for afrobeats, so the card names no audition target.", "basis": "unsourced"}
+  ],
+  "mix_target": "",
+  "techniques": ["tresillo-and-dembow", "mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "son-clave", "lane": "rs", "is": "timeline:son-clave-3-2", "basis": "derived", "sources": ["W:Clave (rhythm)"]},
+    {"pattern": "groove", "lane": "sd", "is": "pulse:16+8", "basis": "unsourced"}
+  ], "timelines": [{"lane": "rs", "timeline": "son-clave-3-2"}]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 114, "key": "e minor", "swing_percent": 50, "bars": 8, "native_only": false}
+}

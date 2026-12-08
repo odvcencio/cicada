@@ -149,7 +149,7 @@ func TestBuildTargetNotesDiagnostics(t *testing.T) {
 			{Band: "air", LowHz: 5000, HighHz: 20000, TiltDeltaDB: 0.3},
 		},
 	}
-	notes := buildTargetNotes(matched, target)
+	notes := buildTargetNotes(matched, target, mixProcessing{})
 	if len(notes) != 1 || !strings.Contains(notes[0], "Close overall match") {
 		t.Fatalf("expected close match note, got %v", notes)
 	}
@@ -171,8 +171,8 @@ func TestBuildTargetNotesDiagnostics(t *testing.T) {
 			{Band: "air", LowHz: 5000, HighHz: 20000, TiltDeltaDB: 5.5},
 		},
 	}
-	skewNotes := strings.Join(buildTargetNotes(skewed, target), "\n")
-	for _, want := range []string{"quieter", "True peak", "Over-compressed", "Low-end weight", "Excess brightness", "narrower"} {
+	skewNotes := strings.Join(buildTargetNotes(skewed, target, mixProcessing{}), "\n")
+	for _, want := range []string{"quieter", "True peak", "Loudness range is 3.0 LU narrower", "Sub and low weigh", "Spectral centroid", "Stereo image is narrower"} {
 		if !strings.Contains(skewNotes, want) {
 			t.Errorf("expected note containing %q, got:\n%s", want, skewNotes)
 		}
