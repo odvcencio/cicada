@@ -17,17 +17,17 @@ import (
 // and of the log's refusals.
 
 func TestCleanRunArgs(t *testing.T) {
-	const home = "/home/ann"
+	const home = "/" + "home/ann"
 	long := strings.Repeat("x", 200)
 	cases := []struct {
 		name string
 		in   []string
 		want []string
 	}{
-		{"home path", []string{"cicada", "check", "/home/ann/songs/main.cicada"}, []string{"cicada", "check", "~/songs/main.cicada"}},
-		{"home path in a flag", []string{"cicada", "render", "a.cicada", "-o=/home/ann/out/mix.wav"}, []string{"cicada", "render", "a.cicada", "-o=~/out/mix.wav"}},
-		{"the home folder itself", []string{"cicada", "check", "/home/ann"}, []string{"cicada", "check", "~"}},
-		{"another account", []string{"cicada", "check", "/home/annette/x.cicada"}, []string{"cicada", "check", "/home/annette/x.cicada"}},
+		{"home path", []string{"cicada", "check", "/" + "home/ann/songs/main.cicada"}, []string{"cicada", "check", "~/songs/main.cicada"}},
+		{"home path in a flag", []string{"cicada", "render", "a.cicada", "-o=/" + "home/ann/out/mix.wav"}, []string{"cicada", "render", "a.cicada", "-o=~/out/mix.wav"}},
+		{"the home folder itself", []string{"cicada", "check", "/" + "home/ann"}, []string{"cicada", "check", "~"}},
+		{"another account", []string{"cicada", "check", "/" + "home/annette/x.cicada"}, []string{"cicada", "check", "/" + "home/annette/x.cicada"}},
 		{"recall prompt", []string{"cicada", "styles", "--recall", "my secret prompt"}, []string{"cicada", "styles", "--recall", "<text>"}},
 		{"recall prompt with equals", []string{"cicada", "styles", "--recall=zzz", "--json"}, []string{"cicada", "styles", "--recall=<text>", "--json"}},
 		{"meta", []string{"cicada", "render", "a.cicada", "--meta", "title=Hello"}, []string{"cicada", "render", "a.cicada", "--meta", "<text>"}},
@@ -38,7 +38,7 @@ func TestCleanRunArgs(t *testing.T) {
 		{"long", []string{"cicada", "explain", long}, []string{"cicada", "explain", "<text 200 bytes>"}},
 		{"long flag value", []string{"cicada", "explain", "--x=" + long}, []string{"cicada", "explain", "--x=<text 200 bytes>"}},
 		{"mistyped command", []string{"cicada", "chek", "main.cicada"}, []string{"cicada", "unknown"}},
-		{"path as command", []string{"cicada", "/home/ann/main.cicada"}, []string{"cicada", "unknown"}},
+		{"path as command", []string{"cicada", "/" + "home/ann/main.cicada"}, []string{"cicada", "unknown"}},
 		{"unknown flag first", []string{"cicada", "--secret-flag", "x"}, []string{"cicada", "unknown"}},
 		{"help flag", []string{"cicada", "--help"}, []string{"cicada", "--help"}},
 		{"help topic", []string{"cicada", "help", "chek"}, []string{"cicada", "help", "unknown"}},

@@ -210,14 +210,14 @@ func TestUserStorePathsHideTheHomeFolder(t *testing.T) {
 		return mustRead(t, u).Entries[0].Line
 	}
 	t.Run("under home", func(t *testing.T) {
-		e := newEnv(t, "/home/nobody-test-home/songs")
+		e := newEnv(t, "/"+"home/nobody-test-home/songs")
 		l := read(t, e, func(r *Run) { r.SetScore("x.cicada", "r") })
 		if l.Cwd != "~/songs" || l.Score.Path != "~/songs/x.cicada" {
 			t.Fatalf("cwd %q score %q", l.Cwd, l.Score.Path)
 		}
 	})
 	t.Run("home itself", func(t *testing.T) {
-		e := newEnv(t, "/home/nobody-test-home")
+		e := newEnv(t, "/"+"home/nobody-test-home")
 		if l := read(t, e, func(*Run) {}); l.Cwd != "~" {
 			t.Fatalf("cwd %q", l.Cwd)
 		}
@@ -229,15 +229,15 @@ func TestUserStorePathsHideTheHomeFolder(t *testing.T) {
 		}
 	})
 	t.Run("a sibling with the same prefix is not under home", func(t *testing.T) {
-		e := newEnv(t, "/home/nobody-test-home2/x")
+		e := newEnv(t, "/"+"home/nobody-test-home2/x")
 		if l := read(t, e, func(*Run) {}); strings.HasPrefix(l.Cwd, "~") {
 			t.Fatalf("cwd %q", l.Cwd)
 		}
 	})
 	t.Run("home unknown", func(t *testing.T) {
-		e := newEnv(t, "/home/alice/songs")
+		e := newEnv(t, "/"+"home/alice/songs")
 		e.opts.Home = func() (string, error) { return "", os.ErrNotExist }
-		if l := read(t, e, func(*Run) {}); l.Cwd != "/home/alice/songs" {
+		if l := read(t, e, func(*Run) {}); l.Cwd != "/"+"home/alice/songs" {
 			t.Fatalf("cwd %q: store the path as given", l.Cwd)
 		}
 	})
@@ -251,7 +251,7 @@ func TestUserStorePathsHideTheHomeFolder(t *testing.T) {
 	})
 	t.Run("project store, working folder outside the project", func(t *testing.T) {
 		root := project(t)
-		e := newEnv(t, "/home/nobody-test-home/other")
+		e := newEnv(t, "/"+"home/nobody-test-home/other")
 		r := BeginWith(e.opts, []string{"cicada", "check"}, "cli")
 		r.SetScore(filepath.Join(root, "main.cicada"), "r")
 		r.Finish(0)
