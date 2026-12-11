@@ -28,7 +28,7 @@ func startMCP(t *testing.T, bin, root string) *mcpClient {
 	t.Helper()
 	cmd := exec.Command(bin, "mcp", "--root", root)
 	tmp := t.TempDir()
-	cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
+	cmd.Env = append(append(os.Environ(), childEnv...), "TMPDIR="+tmp)
 	cmd.Stderr = io.Discard
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

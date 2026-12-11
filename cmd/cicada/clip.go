@@ -239,7 +239,7 @@ func runClipNormalize(opts clipNormalizeOptions) (clipNormalizeDocument, int) {
 	}
 	doc.GainDB = &gain
 	intent := &edits.NormalizeClip{Entity: edits.EntityID("clip:" + opts.clip), Mode: opts.mode, Target: &target, Measured: &level}
-	env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: edits.Revision(before), Author: "cli", Intents: []edits.Intent{intent}}
+	env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: edits.Revision(before), Intents: []edits.Intent{intent}}
 	result, err := runApplyEnvelope(opts.score, env, opts.write, "", "", nil)
 	applied := applyResultDocument(result, err)
 	doc.Written, doc.Diff, doc.Unchanged = result.written, result.diff, err == nil && result.unchanged

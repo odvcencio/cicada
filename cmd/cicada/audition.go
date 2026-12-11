@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"m31labs.dev/cicada/host/scoreaudition"
+	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/render"
 )
 
@@ -52,18 +53,30 @@ type codedError struct {
 func (e *codedError) Error() string { return e.err.Error() }
 func (e *codedError) Unwrap() error { return e.err }
 
+// auditionErrorCode is the code of an audition failure: the one its error
+// carries, unknown_track for a track name the score lacks, else audition_failed.
+func auditionErrorCode(err error) string {
+	var unknown *render.UnknownTrackError
+	if errors.As(err, &unknown) {
+		return "unknown_track"
+	}
+	var coded *codedError
+	if errors.As(err, &coded) {
+		return coded.code
+	}
+	return "audition_failed"
+}
+
 func auditionCommand(args []string, stdout, stderr io.Writer) error {
 	err := auditionRun(args, stdout, stderr)
+	if err != nil {
+		recordErrorCode(auditionErrorCode(err))
+	}
 	if err != nil && hasJSONFlag(args) {
-		code := "audition_failed"
-		var coded *codedError
-		if errors.As(err, &coded) {
-			code = coded.code
-		}
-		document := auditionErrorDocument{Schema: scoreaudition.Schema, Format: scoreaudition.FormatVersion, Error: auditionErrorJSON{Code: code, Message: err.Error()}}
+		document := auditionErrorDocument{Schema: scoreaudition.Schema, Format: scoreaudition.FormatVersion, Error: auditionErrorJSON{Code: auditionErrorCode(err), Message: err.Error()}}
 		var unknown *render.UnknownTrackError
 		if errors.As(err, &unknown) {
-			document.Error.Code, document.Error.ValidTracks = "unknown_track", unknown.Valid
+			document.Error.ValidTracks = unknown.Valid
 		}
 		if writeErr := writeAgentJSON(stdout, document); writeErr != nil {
 			return writeErr
@@ -190,8 +203,11 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 		}
 		return err
 	}
+	recordAuditionResult(analysis.Report)
 	if *output != "" {
+		endPictures := stagetime.Start("audition.pictures")
 		images, pictures, err := analysis.Pictures(*imageWidth)
+		endPictures()
 		if err != nil {
 			return err
 		}
@@ -217,7 +233,8 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(stdout, string(data))
+		documentWritten.Store(true)
+		_, err = fmt.Fprintln(stdout, string(appendTiming(data)))
 		return err
 	}
 	analysis.Report.WriteText(stdout)

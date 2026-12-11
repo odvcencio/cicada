@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"m31labs.dev/cicada/edition"
+	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 )
@@ -42,7 +43,10 @@ func inspectScore(path string) (scoreInspection, error) {
 // inspectScoreWith inspects a score with some source files replaced by the
 // given bytes, keyed by absolute path, as a candidate edit would leave them.
 func inspectScoreWith(path string, overrides map[string][]byte) (scoreInspection, error) {
+	defer stagetime.Start("inspect")()
+	endRead := stagetime.Start("inspect.read")
 	sources, err := project.ReadSources(path, overrides)
+	endRead()
 	if err != nil {
 		return scoreInspection{}, err
 	}
@@ -52,7 +56,10 @@ func inspectScoreWith(path string, overrides map[string][]byte) (scoreInspection
 // inspectScorePinned inspects a score as if its project manifest were at
 // manifestPath, as a fix that writes a new cicada.mod would leave it.
 func inspectScorePinned(path string, overrides map[string][]byte, manifestPath string) (scoreInspection, error) {
+	defer stagetime.Start("inspect")()
+	endRead := stagetime.Start("inspect.read")
 	sources, err := project.ReadSourcesPinned(path, overrides, project.Resolution{ManifestPath: manifestPath})
+	endRead()
 	if err != nil {
 		return scoreInspection{}, err
 	}
@@ -71,14 +78,27 @@ func inspectSources(path string, sources *project.Sources) (scoreInspection, err
 			break
 		}
 	}
+	if source != nil {
+		recordScore(path, source)
+	}
+	if forcedPanic != nil {
+		forcedPanic()
+	}
+	endParse := stagetime.Start("inspect.parse")
 	score, diagnostics := sources.Parse()
+	endParse()
 	var semantic *project.Project
 	if !hasDiagnosticErrors(diagnostics) {
 		var projectDiagnostics []notation.Diagnostic
+		endSemantic := stagetime.Start("inspect.semantic")
 		semantic, projectDiagnostics = project.FromScore(score)
+		endSemantic()
 		diagnostics = appendUniqueDiagnostics(diagnostics, projectDiagnostics)
 		if semantic != nil && !semantic.NeedsSampleEngine() {
-			if _, err := project.CompileEngine(semantic, 48_000, 128); err != nil {
+			endCompile := stagetime.Start("inspect.compile")
+			_, err := project.CompileEngine(semantic, 48_000, 128)
+			endCompile()
+			if err != nil {
 				position, located := project.LocateError(score, err.Error())
 				if !located {
 					position = notation.Position{Line: 1, Column: 1}
@@ -146,6 +166,7 @@ func parseCheckArgs(args []string) (options checkOptions, path string, err error
 func checkCommand(args []string, stdout, stderr io.Writer) error {
 	options, path, err := parseCheckArgs(args)
 	if err != nil {
+		recordCheckFailure("usage", 0)
 		if hasJSONFlag(args) {
 			return checkFailureJSON(stdout, checkOptions{profile: profileDesktop}, "", "usage", err)
 		}
@@ -161,6 +182,7 @@ func runCheck(options checkOptions, path string, stdout, stderr io.Writer) error
 		return checkPathsWith([]string{path}, options, stdout, stderr)
 	}
 	fail := func(code string, err error) error {
+		recordCheckFailure(code, 0)
 		if options.json {
 			return checkFailureJSON(stdout, options, "", code, err)
 		}
@@ -168,6 +190,7 @@ func runCheck(options checkOptions, path string, stdout, stderr io.Writer) error
 	}
 	root, err := projectRoot()
 	if err != nil {
+		recordCheckFailure("project_unreadable", 0)
 		if options.json {
 			return checkFailureJSON(stdout, options, nearestManifest(), "project_unreadable", err)
 		}
@@ -175,6 +198,7 @@ func runCheck(options checkOptions, path string, stdout, stderr io.Writer) error
 	}
 	paths, err := projectScorePaths(root)
 	if err != nil {
+		recordCheckFailure("project_unreadable", 0)
 		if options.json {
 			return checkFailureJSON(stdout, options, filepath.Join(root, "cicada.mod"), "project_unreadable", err)
 		}
@@ -186,6 +210,7 @@ func runCheck(options checkOptions, path string, stdout, stderr io.Writer) error
 	if data, err := os.ReadFile(filepath.Join(root, "cicada.mod")); err == nil {
 		manifest, err := edition.ParseProjectManifest(data)
 		if err != nil {
+			recordCheckFailure("project_unreadable", 0)
 			if options.json {
 				return checkFailureJSON(stdout, options, filepath.Join(root, "cicada.mod"), "project_unreadable", err)
 			}
@@ -239,7 +264,8 @@ func checkPathsWith(paths []string, options checkOptions, stdout, stderr io.Writ
 	if options.json {
 		return checkPathsJSON(paths, options, stdout)
 	}
-	failed := 0
+	failed, warned := 0, 0
+	defer func() { recordCheckResult(failed == 0, failed, warned) }()
 	for _, path := range paths {
 		inspection, err := inspectScore(path)
 		if err != nil {
@@ -254,6 +280,8 @@ func checkPathsWith(paths []string, options checkOptions, stdout, stderr io.Writ
 			printCheckDiagnostic(stderr, path, inspection.source, diagnostic)
 			if diagnostic.Severity == "error" {
 				failed++
+			} else {
+				warned++
 			}
 		}
 		if hasDiagnosticErrors(inspection.diagnostics) {

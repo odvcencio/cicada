@@ -2,11 +2,16 @@
 
 package render
 
+import "m31labs.dev/cicada/kernel/engine"
+
 // Browser builds render serially: they never start lanes.
 type trackLanes struct {
 	end      int
 	prepared bool
 }
+
+// engineLaneTimings is empty: browser kernels have no lanes.
+func engineLaneTimings(*engine.Engine, []string) LaneTimings { return LaneTimings{} }
 
 func resolveJobs(int) int                                       { return 1 }
 func plannedLanes(int, int) int                                 { return 1 }

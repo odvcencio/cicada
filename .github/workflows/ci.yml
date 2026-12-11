@@ -20,6 +20,9 @@ permissions:
 
 env:
   WASMOPT: wasm-opt
+  # Commands under test must not write run lines into the checkout (for example
+  # examples/.cicada). A test that wants run lines turns the log on itself.
+  CICADA_TELEMETRY: 'off'
 
 # Skipped jobs and the required check (read before editing the jobs below)
 #

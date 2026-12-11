@@ -24,10 +24,25 @@ const suiteBudget = 2 * time.Minute
 // cicada runs the binary in dir and returns its standard output and its exit
 // status. Standard error is kept for failure messages only; the suite never
 // reads prose to decide anything.
+// childEnv is added to the environment of every command cicada runs, while a
+// documentation page runs.
+var childEnv []string
+
+// withTelemetry makes every command of the test run with the run log on, as a
+// user's does, and with the log in a folder of the test's own.
+func withTelemetry(t *testing.T) {
+	t.Helper()
+	childEnv = []string{"CICADA_STATE_DIR=" + t.TempDir(), "CICADA_TELEMETRY=on"}
+	t.Cleanup(func() { childEnv = nil })
+}
+
 func cicada(t *testing.T, bin, dir string, args ...string) ([]byte, int) {
 	t.Helper()
 	command := exec.Command(bin, args...)
 	command.Dir = dir
+	if len(childEnv) > 0 {
+		command.Env = append(os.Environ(), childEnv...)
+	}
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	err := command.Run()
@@ -119,6 +134,7 @@ func TestAgentTaskSuite(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := time.Now()
+	withTelemetry(t)
 	// 0. Start as a new agent does: read the quick start from the binary and
 	// follow it (quickstart_test.go).
 	followQuickStart(t, bin)

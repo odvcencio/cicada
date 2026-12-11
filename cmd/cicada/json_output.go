@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"m31labs.dev/cicada/internal/runlog"
 )
 
 // marshalAgentJSON indents a --json document and leaves <, > and & as they
@@ -19,7 +21,28 @@ func marshalAgentJSON(v any) ([]byte, error) {
 	if err := encoder.Encode(v); err != nil {
 		return nil, err
 	}
-	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
+	// A document is about to be written, so the panic handler must not write
+	// another (see handlePanic).
+	documentWritten.Store(true)
+	recordDocumentError(buffer.Bytes())
+	return appendTiming(bytes.TrimSuffix(buffer.Bytes(), []byte("\n"))), nil
+}
+
+// recordDocumentError gives the run log the error.code of a document that is an
+// error document, so every --json command records its refusal the same way.
+func recordDocumentError(document []byte) {
+	run := runlog.Current()
+	if run == nil || !bytes.Contains(document, []byte("\n  \"error\": {")) {
+		return
+	}
+	var failure struct {
+		Error *struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(document, &failure) == nil && failure.Error != nil && failure.Error.Code != "" {
+		run.SetErrorCode(failure.Error.Code)
+	}
 }
 
 // writeAgentJSON writes one --json document and a newline.
@@ -29,6 +52,9 @@ func writeAgentJSON(w io.Writer, v any) error {
 		return err
 	}
 	_, err = w.Write(append(data, '\n'))
+	if forcedPanicAfterWrite != nil {
+		forcedPanicAfterWrite()
+	}
 	return err
 }
 

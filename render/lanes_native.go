@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"m31labs.dev/cicada/internal/renderlanes"
+	"m31labs.dev/cicada/kernel/engine"
 )
 
 // minLaneSegment is the shortest segment the direct renderer hands to its
@@ -70,7 +71,31 @@ func (l *trackLanes) counts() laneCounts {
 		return laneCounts{}
 	}
 	stats := l.pool.Stats()
-	return laneCounts{segments: stats.Segments + l.short, parallel: stats.ParallelSegments, starved: stats.StarvedSegments, peak: stats.MaxUsed}
+	names := make([]string, len(l.tracks))
+	for i := range l.tracks {
+		names[i] = l.tracks[i].name
+	}
+	return laneCounts{segments: stats.Segments + l.short, parallel: stats.ParallelSegments, starved: stats.StarvedSegments, peak: stats.MaxUsed, timings: laneTimingsOf(stats, names)}
+}
+
+// laneTimingsOf takes the times out of the pool's statistics. names are the
+// track names, in track order.
+func laneTimingsOf(stats renderlanes.Stats, names []string) LaneTimings {
+	t := LaneTimings{SegmentNanos: stats.SegmentNanos, WaitNanos: stats.WaitNanos, CriticalNanos: stats.CriticalNanos, WorkNanos: stats.WorkNanos, MixNanos: stats.MixNanos}
+	for i, nanos := range stats.TrackNanos {
+		name := ""
+		if i < len(names) {
+			name = names[i]
+		}
+		t.Tracks = append(t.Tracks, TrackNanos{Track: name, Nanos: nanos})
+	}
+	return t
+}
+
+// engineLaneTimings reads the lane times of a scheduled engine's offline
+// render. names are the track names, in track order.
+func engineLaneTimings(player *engine.Engine, names []string) LaneTimings {
+	return laneTimingsOf(player.OfflineParallelStats(), names)
 }
 
 func (l *trackLanes) close() {

@@ -80,6 +80,7 @@ func generatorCommand(args []string) error {
 		return err
 	}
 	if *trace {
+		documentWritten.Store(true)
 		return json.NewEncoder(os.Stdout).Encode(result.Trace)
 	}
 	_, err = fmt.Fprintln(os.Stdout, *output)

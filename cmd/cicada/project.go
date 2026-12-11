@@ -34,12 +34,12 @@ func projectCommand(args []string) {
 		p, err := loadProject(input)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			exitProcess(1)
 		}
 		for _, asset := range p.Assets {
 			if asset.Directory("") != "" {
 				fmt.Fprintf(os.Stderr, "%s:1:1: error CICADA-LIB-ASSET: cannot convert library-owned audio %s; keep score imports until asset vendoring is supported\n", input, asset.Name)
-				os.Exit(1)
+				exitProcess(1)
 			}
 		}
 		var data []byte
@@ -53,7 +53,7 @@ func projectCommand(args []string) {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			exitProcess(1)
 		}
 		fmt.Println(output)
 	case "compare":
@@ -63,16 +63,16 @@ func projectCommand(args []string) {
 		a, err := loadProject(args[2])
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			exitProcess(1)
 		}
 		b, err := loadProject(args[3])
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			exitProcess(1)
 		}
 		if !project.SemanticEqual(a, b) {
 			fmt.Fprintln(os.Stderr, "different")
-			os.Exit(1)
+			exitProcess(1)
 		}
 		fmt.Println("equal")
 	default:

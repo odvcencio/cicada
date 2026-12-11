@@ -371,6 +371,9 @@ func measure(o options, binary, work, step string) (Result, error) {
 		started := time.Now()
 		command := exec.Command(binary, args...)
 		command.Dir = dir
+		// The steps time the default setup, run log included, whatever the
+		// caller's environment says; the log goes to the bench's own folder.
+		command.Env = append(os.Environ(), "CICADA_TELEMETRY=on", "CICADA_STATE_DIR="+filepath.Join(work, "state"))
 		var stdout, stderr strings.Builder
 		command.Stdout, command.Stderr = &stdout, &stderr
 		err := command.Run()

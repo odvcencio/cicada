@@ -37,6 +37,7 @@ func TestAgentBrighterBassTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := time.Now()
+	withTelemetry(t)
 	dir := t.TempDir()
 	original, err := os.ReadFile(filepath.Join("..", "..", "examples", "keys", "fm_bass.cicada"))
 	if err != nil {

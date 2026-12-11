@@ -53,10 +53,37 @@ type LaneReport struct {
 	SerialReason string
 }
 
+// LaneTimings are the times a render's lanes spent, in nanoseconds. They
+// are wall-clock figures: they differ from run to run and are not part of
+// LaneReport, so the document cicada.render.v1 does not carry them. They are
+// empty (the zero value) for a render with one lane, which has no pool and so
+// no per-track times, and for a render that replayed a stored mix.
+type LaneTimings struct {
+	// SegmentNanos is the wall time of the segments the lanes ran. WaitNanos
+	// is the time the caller waited for other lanes. CriticalNanos sums, over
+	// segments, the busiest lane's work. WorkNanos is the time the tracks took,
+	// summed over every lane. MixNanos is the caller's time outside the lanes.
+	SegmentNanos, WaitNanos, CriticalNanos, WorkNanos, MixNanos int64
+	// Tracks holds the time each track took, in track order.
+	Tracks []TrackNanos
+}
+
+// TrackNanos is the time one track took in the lanes.
+type TrackNanos struct {
+	Track string
+	Nanos int64
+}
+
+// Empty reports whether no lane time was recorded.
+func (t LaneTimings) Empty() bool {
+	return len(t.Tracks) == 0 && t.SegmentNanos == 0 && t.WorkNanos == 0
+}
+
 // laneCounts are a render's segment statistics, from its lanes.
 type laneCounts struct {
 	segments, parallel, starved int64
 	peak                        int
+	timings                     LaneTimings
 }
 
 // noteLanes fills the lane report. why is SerialGraphLFO or SerialReplay
@@ -82,4 +109,5 @@ func (r *Report) noteLanes(requested, jobs, lanes, tracks int, counts laneCounts
 		}
 	}
 	r.LaneReport = l
+	r.LaneTimings = counts.timings
 }

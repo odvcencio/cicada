@@ -16,6 +16,8 @@ import (
 	"m31labs.dev/cicada/edit/editlog"
 	"m31labs.dev/cicada/edit/rendercheck"
 	"m31labs.dev/cicada/internal/filetarget"
+	"m31labs.dev/cicada/internal/runlog"
+	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/notation"
 )
 
@@ -126,6 +128,8 @@ func applyCommandWithHooks(args []string, stdout io.Writer, beforeSwap func()) e
 	}
 	var result applyResult
 	var err error
+	runlog.Current().SetActor(author)
+	runlog.Current().SetSession(session)
 	if usageErr != nil {
 		err = &applyFailure{stage: "usage", err: usageErr}
 	} else if undo || redo {
@@ -133,6 +137,7 @@ func applyCommandWithHooks(args []string, stdout io.Writer, beforeSwap func()) e
 	} else {
 		result, err = runApply(paths[0], paths[1], write, author, session, beforeSwap)
 	}
+	recordApplyResult(result, err)
 	if asJSON {
 		if writeErr := writeApplyJSON(stdout, result, err); writeErr != nil {
 			return writeErr
@@ -184,11 +189,20 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 	if author != "" {
 		env.Author = author
 	}
+	// CICADA_ACTOR and CICADA_SESSION name the actor and the session when
+	// neither a flag nor the envelope does, so the edit log and the run log
+	// share them.
+	if env.Author == "" {
+		env.Author = os.Getenv("CICADA_ACTOR")
+	}
 	if env.Author == "" {
 		env.Author = "cli"
 	}
 	if session != "" {
 		env.Session = session
+	}
+	if env.Session == "" {
+		env.Session = os.Getenv("CICADA_SESSION")
 	}
 	s := &studio{path: path, renderCheck: rendercheck.New(path)}
 	opts, err := s.editOptions(before, nil)
@@ -204,7 +218,9 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 	if err := checkFileRevisions(opts, env.Revisions); err != nil {
 		return fail("revision_mismatch", err)
 	}
+	endPlan := stagetime.Start("apply.plan")
 	applied, err := edits.Apply(before, env, opts)
+	endPlan()
 	if err != nil {
 		err = &relativeError{err: err, paths: result.sources}
 		var located *edits.IntentError
@@ -243,9 +259,13 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 	if err != nil {
 		return fail("write", err)
 	}
-	if err := writeFixedRevisionChecked(path, before, applied.Source, info.Mode().Perm(), beforeSwap, func() error {
+	endWrite := stagetime.Start("apply.write")
+	err = writeFixedRevisionChecked(path, before, applied.Source, info.Mode().Perm(), beforeSwap, func() error {
+		defer stagetime.Start("apply.render_check")()
 		return s.verifyRenderIdentity(applied.RenderChecked, applied.RenderIdentity, applied.RenderRecheck)
-	}); err != nil {
+	})
+	endWrite()
+	if err != nil {
 		return fail("write", err)
 	}
 	if err := studioWriteAuxiliaryFiles(changedFiles); err != nil {
@@ -256,6 +276,7 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 		return fail("write", fmt.Errorf("source auxiliary write failed: %w", err))
 	}
 	result.written = true
+	endLog := stagetime.Start("apply.log")
 	now := time.Now().UTC()
 	record, err := editlog.Commit(env, revision, result.revisionAfter, applied.Label, now)
 	if err == nil {
@@ -268,6 +289,7 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 		}
 		err = editlog.RecordApplyFiles(path, before, applied.Source, changed, applied.Label, env.Author, env.Session, now)
 	}
+	endLog()
 	if err != nil {
 		return fail("write", fmt.Errorf("score written; edit log failed: %w", err))
 	}
@@ -378,8 +400,16 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 		return fail("write", fmt.Errorf("score restored; edit history update failed: %w", err))
 	}
 	result.written = true
+	// An undo or redo names its author and session as a written edit does:
+	// the flag, then CICADA_ACTOR and CICADA_SESSION, then "cli" and none.
+	if author == "" {
+		author = os.Getenv("CICADA_ACTOR")
+	}
 	if author == "" {
 		author = "cli"
+	}
+	if session == "" {
+		session = os.Getenv("CICADA_SESSION")
 	}
 	env := edits.Envelope{Version: edits.EnvelopeVersion, Author: author, Session: session}
 	record, err := editlog.Commit(env, result.revisionBefore, result.revisionAfter, label, time.Now().UTC())

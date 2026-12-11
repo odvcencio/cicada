@@ -16,7 +16,9 @@ The `--json` formats share these rules:
   version. `cicada audition --json` also keeps its older `format` field
   (`cicada.audition/1`) beside `schema` (`cicada.audition.v1`).
 - Keys are snake_case. Lists whose order has no meaning are sorted, and no
-  document carries a timestamp. The one older format outside these rules is
+  document carries a timestamp, except those of `cicada log`, which report
+  recorded events with their `at` times. The one older format outside these
+  rules is
   `cicada symbols --json`: a list of symbols without a schema, whose positions
   use the keys `Line` and `Column`.
 - Paths follow one rule in every document: a path inside the working folder is
@@ -45,6 +47,14 @@ Usage errors and unknown names have the codes `usage`, `unknown_kind`
 `unknown_track`, `unknown_pattern`, `unknown_scene` and `bad_key`; `prove` has
 those of `theory` and `prove_failed` (the render failed); `gen rhythm`
 has `param`, `unknown_timeline` and `usage`.
+
+Any `--json` command can also end with `error.code` `internal_error`: it hit a
+bug, printed this one document and exited 1 (not with `GOTRACEBACK=all`,
+`system` or `crash`: Go then prints its own trace and no document). Every
+command writes a line to a local run log, and a crash leaves a file there that names the stack. Set
+`CICADA_SESSION` and `CICADA_ACTOR` to name your work in that log; `apply`
+uses them for the edit log too. `CICADA_TELEMETRY=off` stops the writing.
+[The run log](telemetry.md) describes `cicada log`, which reads it. `--timing` adds a `timing` key (stage times) to a document; `cicada log slow` shows where a run's time went.
 
 `cicada audition --json` is described in [Audition](audition.md), and
 `cicada verify-wav --report` in [Exporting](exporting.md). The loudness fields
@@ -985,6 +995,7 @@ command prints and, when the documentation gives a fix for that cause, a
 - `loudness_shortfall_at_gain_maximum`: without a master limiter, the gain reached its maximum and the mix is still too quiet. The maximum is +24 dB minus any positive master level.
 - `loudness_target_missed_at_pass_limit`: the search used all six passes before it came within the tolerance; the message names the nearest louder pass that broke a limit, if one did.
 - `loudness_target_missed`: the best pass is outside the tolerance and none of the limits above stopped the search; the search's rules do not produce it today.
+- `internal_error`: the command panicked; the exit status is 1 and no file is promised.
 <!-- /render-error-codes -->
 
 After a shortfall the best pass is still written and listed in `outputs`.

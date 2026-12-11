@@ -68,10 +68,19 @@ func settings(dir string) [][2]string {
 // directory, removed when the package's tests finish, so a test that does not
 // call State still cannot reach the developer's real directories.
 //
+// CICADA_TELEMETRY is set to off when it is unset, so that no test writes run
+// lines by accident.
+//
 // An existing appdirs.StateEnv is kept rather than replaced. A test that
 // re-executes its own binary relies on the child sharing the parent's state, and
 // State's per-test directory must survive into that child.
 func Run(m *testing.M) int {
+	// The commands under test write no run lines (see docs/manual/telemetry.md)
+	// unless a test turns the log on itself: a command run on a folder of the
+	// checkout would otherwise create a .cicada folder there.
+	if _, set := os.LookupEnv("CICADA_TELEMETRY"); !set {
+		os.Setenv("CICADA_TELEMETRY", "off")
+	}
 	if os.Getenv(appdirs.StateEnv) == "" {
 		dir, err := os.MkdirTemp("", "cicada-state-")
 		if err != nil {

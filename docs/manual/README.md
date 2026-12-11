@@ -100,6 +100,8 @@ together.
 - [Proving a score](prove.md) — run `cicada prove` to check ten guarantees
   about rhythm, melody and the pitch each note sounds, and read the notes that
   fail.
+- [The run log](telemetry.md) — what each command records on this machine, how
+  to read it with `cicada log`, and how to turn it off.
 - [Audition measures](audition-measures.md) — how audition measures loudness,
   band owners, activity and peaks, its detail fields, limits and cost.
 - [Live playback and mixing](next-level.md) — use native audio, host macros, MIDI, and mixer settings.

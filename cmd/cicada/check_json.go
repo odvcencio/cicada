@@ -56,6 +56,7 @@ func checkFailureJSON(stdout io.Writer, options checkOptions, manifest, code str
 		document.Errors = 1
 		document.Scores = append(document.Scores, checkScoreReport{File: jsonPath(file), Diagnostics: []checkDiagnosticReport{checkDiagnosticJSON(file, source, *diagnostic, nil)}})
 	}
+	recordCheckFailure(code, document.Errors)
 	if writeErr := writeAgentJSON(stdout, document); writeErr != nil {
 		return writeErr
 	}
@@ -144,6 +145,7 @@ func checkPathsJSON(paths []string, options checkOptions, stdout io.Writer) erro
 		document.Scores = append(document.Scores, report)
 	}
 	document.Valid = failed == 0
+	recordCheckResult(document.Valid, document.Errors, document.Warnings)
 	data, err := marshalAgentJSON(document)
 	if err != nil {
 		return err

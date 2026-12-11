@@ -94,8 +94,7 @@ func armInterruptCleanup() {
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-signals
-		removeInterruptFiles()
-		exitProcess(130)
+		exitProcessAfter(130, removeInterruptFiles)
 	}()
 }
 

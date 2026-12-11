@@ -15,6 +15,7 @@ import (
 	edits "m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/host/scoreaudition"
 	"m31labs.dev/cicada/host/scoretheory"
+	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/internal/styles"
 	"m31labs.dev/cicada/render"
 )
@@ -473,7 +474,9 @@ func proveCommand(args []string, stdout, stderr io.Writer) int {
 	if failed || inspection.semantic == nil {
 		return fail("invalid_score", fmt.Sprintf("%s has errors", path), nil, 1)
 	}
+	endRead := stagetime.Start("theory.read")
 	report, err := scoretheory.ReadProject(inspection.score, inspection.semantic, options)
+	endRead()
 	if err != nil {
 		if oe, ok := err.(*scoretheory.OptionError); ok {
 			return fail(oe.Code, oe.Message, nil, proveExitUsage)
@@ -505,7 +508,9 @@ func proveCommand(args []string, stdout, stderr io.Writer) int {
 		return fail("prove_failed", err.Error(), nil, 1)
 	}
 
+	endJudge := stagetime.Start("prove.judge")
 	document := buildProveDocument(report, analysis.Pitch, parsed)
+	endJudge()
 	if code, message := unmeasuredRefusal(document, analysis.Pitch, parsed); code != "" {
 		return fail(code, message, nil, proveExitUsage)
 	}

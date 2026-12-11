@@ -22,6 +22,7 @@ import (
 	"m31labs.dev/cicada/internal/buildinfo"
 	"m31labs.dev/cicada/internal/controls"
 	"m31labs.dev/cicada/internal/mcpwire"
+	"m31labs.dev/cicada/internal/runlog"
 	"m31labs.dev/cicada/notation"
 )
 
@@ -76,8 +77,7 @@ func mcpCommand(args []string, stdin io.Reader, stdout, stderr *os.File) int {
 			if received == syscall.SIGPIPE {
 				continue
 			}
-			cleanup()
-			os.Exit(1)
+			exitProcessAfter(1, cleanup)
 		}
 	}()
 	os.Stdout = stderr
@@ -258,6 +258,10 @@ func mcpCall(name string, arguments json.RawMessage) (mcpwire.Result, error) {
 		if err := json.Unmarshal(arguments, &probe); err != nil || probe == nil {
 			return mcpwire.Result{}, &mcpwire.ToolError{Code: mcpwire.CodeInvalidParams, Message: "arguments must be an object"}
 		}
+		// One run per tool call, with the tool's name and no arguments: a
+		// tool's arguments can hold score text and intents.
+		call := beginMCPRun(name)
+		defer call.abandon()
 		document, isError := entry.run(arguments)
 		data, err := json.Marshal(document)
 		if err != nil {
@@ -269,6 +273,7 @@ func mcpCall(name string, arguments json.RawMessage) (mcpwire.Result, error) {
 				return mcpwire.Result{}, err
 			}
 		}
+		call.end(data, isError)
 		return mcpwire.Result{Document: data, IsError: isError}, nil
 	}
 	return mcpwire.Result{}, &mcpwire.ToolError{Code: mcpwire.CodeInvalidParams, Message: "unknown tool: " + name}
@@ -549,9 +554,14 @@ func mcpApply(arguments json.RawMessage) (any, bool) {
 	var env edits.Envelope
 	if err := json.Unmarshal(rawEnv, &env); err != nil {
 		res, _ := runApplyEnvelope(in.Score, env, false, in.Author, in.Session, nil)
-		return applyResultDocument(res, &applyFailure{stage: "decode", err: err}), true
+		failure := &applyFailure{stage: "decode", err: err}
+		recordApplyResult(res, failure)
+		return applyResultDocument(res, failure), true
 	}
+	runlog.Current().SetActor(in.Author)
+	runlog.Current().SetSession(in.Session)
 	res, applyErr := runApplyEnvelope(in.Score, env, in.Write, in.Author, in.Session, nil)
+	recordApplyResult(res, applyErr)
 	return applyResultDocument(res, applyErr), applyErr != nil
 }
 
@@ -576,7 +586,10 @@ func mcpUndoRedo(arguments json.RawMessage, redo bool) (any, bool) {
 	if err := mcpPath(in.Score, ".cicada"); err != nil {
 		return mcpRefusal(applySchema, "path_outside_root", err)
 	}
+	runlog.Current().SetActor(in.Author)
+	runlog.Current().SetSession(in.Session)
 	res, err := runUndoRedo(in.Score, redo, in.Write, in.Author, in.Session, nil)
+	recordApplyResult(res, err)
 	return applyResultDocument(res, err), err != nil
 }
 

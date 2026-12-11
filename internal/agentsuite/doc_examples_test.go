@@ -22,6 +22,7 @@ var agentPages = []struct {
 	{"../../docs/manual/agent-quickstart.md", 5},
 	{"../../docs/manual/theory.md", 5},
 	{"../../docs/manual/prove.md", 8},
+	{"../../docs/manual/telemetry.md", 6},
 }
 
 // agentDocStep is one marked block of a page: a file to write into the
@@ -121,6 +122,11 @@ func TestAgentDocumentationExamples(t *testing.T) {
 func runAgentDocPage(t *testing.T, bin, page string, least int) {
 	t.Helper()
 	dir := t.TempDir()
+	// The commands of a page keep their state folder to themselves and write
+	// no run lines, so that a page can show what cicada log prints for a
+	// fixture store it writes.
+	childEnv = []string{"CICADA_STATE_DIR=" + t.TempDir(), "CICADA_TELEMETRY=off"}
+	defer func() { childEnv = nil }()
 	commands := 0
 	for _, step := range readAgentDocSteps(t, page) {
 		switch {
@@ -131,7 +137,11 @@ func runAgentDocPage(t *testing.T, bin, page string, least int) {
 			}
 			continue
 		case step.file != "":
-			if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(step.file)), []byte(step.body), 0o644); err != nil {
+			target := filepath.Join(dir, filepath.FromSlash(step.file))
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target, []byte(step.body), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			continue

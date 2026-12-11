@@ -181,6 +181,8 @@ func writeMeasureJSON(w io.Writer, doc measureDocument) error {
 	if err != nil {
 		return err
 	}
+	documentWritten.Store(true)
+	recordDocumentError(data)
 	_, err = fmt.Fprintf(w, "%s\n", data)
 	return err
 }

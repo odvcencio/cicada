@@ -9,6 +9,7 @@ import (
 
 	edits "m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/host/scoretheory"
+	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/internal/styles"
 )
 
@@ -80,6 +81,7 @@ func theoryCommand(args []string, stdout, stderr io.Writer) int {
 		schema = scoretheory.CodesSchema
 	}
 	fail := func(code, message string, exit int) int {
+		recordErrorCode(code)
 		if asJSON {
 			_ = writeAgentJSON(stdout, theoryErrorDocument{Schema: schema, OK: false, Error: &jsonError{Code: code, Message: message}})
 		}
@@ -118,6 +120,7 @@ func theoryCommand(args []string, stdout, stderr io.Writer) int {
 
 	inspection, err := inspectScore(parsed.path)
 	if err != nil {
+		recordTheoryUnreadable()
 		return fail("unreadable_score", err.Error(), 1)
 	}
 	failed := false
@@ -129,13 +132,17 @@ func theoryCommand(args []string, stdout, stderr io.Writer) int {
 		failed = failed || d.Severity == "error"
 	}
 	if failed || inspection.semantic == nil {
+		recordTheoryUnreadable()
 		return fail("invalid_score", fmt.Sprintf("%s has errors", parsed.path), 1)
 	}
+	endRead := stagetime.Start("theory.read")
 	report, err := scoretheory.ReadProject(inspection.score, inspection.semantic, parsed.options)
+	endRead()
 	if err != nil {
 		if oe, ok := err.(*scoretheory.OptionError); ok {
 			return fail(oe.Code, oe.Message, 2)
 		}
+		recordTheoryUnreadable()
 		return fail("unreadable_score", err.Error(), 1)
 	}
 	source := inspection.source
@@ -144,6 +151,7 @@ func theoryCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	report.Score.Path = jsonPath(parsed.path)
 	report.Score.Revision = edits.Revision(source)
+	recordTheoryResult(report)
 
 	switch {
 	case parsed.fixPlan:

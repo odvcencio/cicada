@@ -171,6 +171,24 @@ A release binary prints its tag; a source build prints the module version or
 `dev`. The sound revision rises when a fix changes how existing songs sound; see
 [sound revisions](spec/sound-revisions.md). `--version` is the same command.
 
+## Run log
+
+Every command but `log`, `lsp`, `mcp`, `studio` and `play` appends one line to a
+run log on this machine when it ends: its command, score revision, exit status,
+error code, wall time and a short result. The log is `.cicada/telemetry/` in
+the project, or the user state folder outside one. `CICADA_TELEMETRY=off`, or
+`cicada log off` (inside a project, or with `--user`), stops the writing;
+nothing leaves the machine, and text you typed is not kept.
+
+`cicada log [--command NAME] [--failed] [--last N] [--since AGE]` lists runs.
+`cicada log slow [--command NAME] [ID|last]` (where one run's time went), `cicada log show ID|last`, `cicada log session [ID]` (an agent's runs and edits,
+with the gates that held), `cicada log glitches [--session ID]` (how live playback
+went) and `cicada log trend [--by binary|day]` read it;
+`cicada log path`, `prune [--keep-days N]`, `off` and `on` manage the store.
+`--json` prints one `cicada.log.*.v1` document, `--utc` prints UTC times and
+`--user` reads the user store. `--timing` on a command that takes `--cpuprofile` adds its stage times to its `--json` document, or prints them on standard error. Exit codes: 0 done, 1 unreadable store or
+unknown run or session, 2 usage. See [the run log](manual/telemetry.md).
+
 ## Sampler pack memory
 
 `cicada render SCORE -o FILE`, `cicada stems SCORE -o DIR`, `cicada play
@@ -194,8 +212,8 @@ cicada render song.cicada -o song.wav --max-resident-pcm 2GiB
 
 ## CPU profiles
 
-`cicada render`, `cicada stems`, `cicada apply`, `cicada check` and `cicada
-audition` take `--cpuprofile FILE`. The command writes a standard Go CPU
+`cicada render`, `cicada stems`, `cicada apply`, `cicada check`, `cicada
+audition`, `cicada theory` and `cicada prove` take `--cpuprofile FILE`. The command writes a standard Go CPU
 profile of its whole run to FILE, also when it fails (a loudness shortfall
 included), and its other output does not change. Read the profile with `go tool
 pprof`:

@@ -14,6 +14,7 @@ import (
 	"strconv"
 
 	"m31labs.dev/cicada/host/schedule"
+	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/notation"
@@ -394,6 +395,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	if root == "" {
 		root = "."
 	}
+	endCompile := stagetime.Start("analyze.compile")
 	cfg, err := schedule.CompileWithOptions(p, root, rate, 4096, schedule.Options{MaxResidentPCM: opts.MaxResidentPCM})
 	if err != nil {
 		return nil, err
@@ -402,6 +404,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		return nil, err
 	}
 	events, err := project.CompileSchedule(p)
+	endCompile()
 	if err != nil {
 		return nil, err
 	}
@@ -441,9 +444,13 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 	}
 	ropts := render.Options{SampleRate: rate, Bits: 32, From: opts.From, Bars: bars, AssetRoot: opts.AssetDir, AssetDir: opts.AssetDir, MaxResidentPCM: opts.MaxResidentPCM, NoteTap: notes.tap, Jobs: opts.Jobs, StemTracks: stemTracks, StemBuses: len(opts.Tracks) > 0, TrackStemsOnly: true, Macros: opts.Macros, State: opts.State}
-	if _, err := render.Stems(score, ropts, stemDir); err != nil {
+	endStems := stagetime.Start("analyze.stems")
+	_, err = render.Stems(score, ropts, stemDir)
+	endStems()
+	if err != nil {
 		return nil, err
 	}
+	endMeasure := stagetime.Start("analyze.measure")
 	mix, _, err := readFloatWAV(filepath.Join(stemDir, "master.wav"))
 	if err != nil {
 		return nil, err
@@ -1035,7 +1042,9 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 		r.Tracks = chosen
 	}
+	endMeasure()
 	if opts.Pitch != nil {
+		endPitch := stagetime.Start("analyze.pitch")
 		kinds := make([]string, len(p.Tracks))
 		drums := make([]bool, len(p.Tracks))
 		muted := make([]bool, len(p.Tracks))
@@ -1049,6 +1058,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		if err != nil {
 			return nil, err
 		}
+		endPitch()
 		a.Pitch = measured
 	}
 	// Advice runs last. It reads finished measures, returns no error and
