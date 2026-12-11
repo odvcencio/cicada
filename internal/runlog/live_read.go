@@ -313,7 +313,7 @@ func buildGlitchDoc(log *LiveLog, d *LiveData) GlitchDoc {
 		for _, h := range d.Health {
 			w := finite(float64(h.WindowS))
 			play += w
-			weighted += finite(float64(h.Load.Mean)) * w
+			weighted += float64(finite(float64(h.Load.Mean)) * w) // rounded: no fused multiply-add
 			p99 = math.Max(p99, finite(float64(h.Load.P99)))
 			max = math.Max(max, finite(float64(h.Load.Max)))
 		}

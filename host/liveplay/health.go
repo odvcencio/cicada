@@ -79,7 +79,7 @@ func (h *healthCounters) noteBlock(load float64) {
 	}
 	h.loadHist[i].Add(1)
 	if load > 0 {
-		h.loadSum.Add(uint64(load*loadScale + 0.5))
+		h.loadSum.Add(uint64(float64(load*loadScale) + 0.5)) // rounded: no fused multiply-add
 	}
 	if load > 1 {
 		h.overloads.Add(1)

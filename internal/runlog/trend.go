@@ -176,7 +176,9 @@ func trendMark(prev, cur TrendRow, prevWalls, curWalls []float64) *TrendMark {
 	// share up by >= 10 points: cur.Failed/cur.Runs - prev.Failed/prev.Runs >= 10/100
 	failedUp := (cur.Failed*prev.Runs-prev.Failed*cur.Runs)*100 >= trendPointsNumer*cur.Runs*prev.Runs
 	prevMedian, curMedian := median(prevWalls), median(curWalls)
-	medianUp := prevMedian > 0 && curMedian*100 >= prevMedian*(100+trendMedianPercent)-1e-9
+	// float64(...) rounds the product: the compiler may not fuse it with the
+	// subtraction (scripts/check-fma.sh), so the verdict is the same everywhere.
+	medianUp := prevMedian > 0 && curMedian*100 >= float64(prevMedian*(100+trendMedianPercent))-1e-9
 	if !failedUp && !medianUp {
 		return nil
 	}
