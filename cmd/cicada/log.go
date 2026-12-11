@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -144,6 +145,9 @@ func logCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if f.keepDays < 0 {
 		return usage("--keep-days must not be negative")
+	}
+	if f.keepDays > runlog.MaxKeepDays {
+		return usage(fmt.Sprintf("--keep-days must be at most %d", runlog.MaxKeepDays))
 	}
 	since, err := parseSince(f.since)
 	if err != nil {
@@ -373,7 +377,7 @@ func parseSince(text string) (time.Duration, error) {
 	}
 	if unit != 0 {
 		n, err := strconv.Atoi(number)
-		if err != nil || n <= 0 {
+		if err != nil || n <= 0 || int64(n) > math.MaxInt64/int64(unit) {
 			return 0, bad
 		}
 		return time.Duration(n) * unit, nil

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"time"
 )
@@ -19,6 +21,11 @@ type PruneResult struct {
 	Removed int `json:"removed"`
 }
 
+// MaxKeepDays is the longest retention Prune accepts: the most whole days a
+// time.Duration can hold (about 292 years). A longer one would overflow into a
+// cutoff in the future and remove every line.
+const MaxKeepDays = int(math.MaxInt64 / int64(24*time.Hour))
+
 // Prune rewrites every file of the store without the lines older than
 // keepDays days. A line with no readable "at" is kept, unless it is not JSON
 // (a torn line), which is removed. A line appended while Prune runs may be
@@ -29,6 +36,9 @@ func Prune(o Options, s Store, keepDays int) (PruneResult, error) {
 	var res PruneResult
 	if keepDays < 0 {
 		return res, &Error{Code: CodeUsage, Message: "keep days must not be negative"}
+	}
+	if keepDays > MaxKeepDays {
+		return res, &Error{Code: CodeUsage, Message: fmt.Sprintf("keep days must be at most %d", MaxKeepDays)}
 	}
 	if err := s.checkFolders(); err != nil {
 		return res, &Error{Code: CodeStoreUnreadable, Message: "a store folder is a symbolic link", Err: err}

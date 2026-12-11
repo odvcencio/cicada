@@ -308,3 +308,28 @@ func TestParseSince(t *testing.T) {
 		}
 	}
 }
+
+// Days and weeks past what a time.Duration can hold are refused instead of
+// wrapping into a negative or future-pointing window.
+func TestParseSinceRefusesOverflow(t *testing.T) {
+	for _, text := range []string{"106751d", "15250w"} {
+		if d, err := parseSince(text); err != nil || d <= 0 {
+			t.Errorf("parseSince(%q) = %v, %v; want a positive duration", text, d, err)
+		}
+	}
+	for _, text := range []string{"106752d", "15251w", "9223372036854775807d", "9223372036854775807w"} {
+		if d, err := parseSince(text); err == nil {
+			t.Errorf("parseSince(%q) = %v; want a refusal", text, d)
+		}
+	}
+}
+
+func TestLogPruneRefusesKeepDaysPastDurationRange(t *testing.T) {
+	isolateState(t)
+	t.Chdir(t.TempDir())
+	var stdout, stderr bytes.Buffer
+	code := logCommand([]string{"prune", "--keep-days", "106752"}, &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "--keep-days must be at most 106751") {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+}

@@ -405,7 +405,8 @@ render: 2 runs, 2026-12-07 to 2026-12-08, by binary revision in order of first u
 
 `cicada log path` prints where the store is, whether it is writable and on, and
 its files. `cicada log prune [--keep-days <n>]` rewrites the files without lines
-older than `n` days (30 by default). A line that is appended while `prune`
+older than `n` days (30 by default; at most 106751, the longest span the
+clock can count, and a longer one is refused before any file changes). A line that is appended while `prune`
 rewrites a file can be lost. `prune` takes the store's rotation lock and
 refuses when another process holds it. `cicada log off` and `cicada log on`
 are described above. All four accept `--user`.
