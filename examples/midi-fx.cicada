@@ -8,15 +8,15 @@ key d dorian
 
 seed 4107
 
-track keys poly_keys {
+track keys piano {
   level = -3dB
 }
 
-track pad poly_keys {
+track pad piano {
   level = -9dB
 }
 
-track lead tine_ep {
+track lead piano {
   level = -6dB
 }
 

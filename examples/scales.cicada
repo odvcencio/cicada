@@ -17,7 +17,7 @@ track bass acid {
   filter = diode
 }
 
-track lead tine_ep {
+track lead piano {
   level = 6dB
 }
 
