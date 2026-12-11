@@ -1,0 +1,20 @@
+cicada 2
+title "Two chords whose release overlaps the next"
+tempo 100
+key c major
+seed 2026
+track pad wavetable {
+  table = basic
+  detune = 0
+  unison = 1
+  release = 1400ms
+  level = -9dB
+  octave = 4
+}
+pattern chords notes {
+  step = 1/2
+  gate = 90%
+  [c4 e4 g4] [d4 f4 a4] [c4 e4 g4] [d4 f4 a4]
+}
+scene a { pad = chords }
+song { a*2 }

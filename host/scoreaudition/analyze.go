@@ -14,6 +14,7 @@ import (
 	"strconv"
 
 	"m31labs.dev/cicada/host/schedule"
+	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
@@ -63,6 +64,9 @@ type Options struct {
 	// Target, when non-empty, compares the rendered mix against a built-in genre target
 	// (ambient, house, jungle, neosoul, ukg). Mutually exclusive with Against.
 	Target string
+	// Pitch, when set, measures the pitch each note of a pitched track sounds
+	// (cicada prove). It adds to Analysis.Pitch and changes nothing in Report.
+	Pitch *PitchOptions
 	// TargetStyle, when set, records that Target was reached through a style
 	// card's mix_target; the report repeats it as target_style.
 	TargetStyle *TargetStyle
@@ -278,6 +282,9 @@ type SectionReport struct {
 type Analysis struct {
 	Report Report
 
+	// Pitch is the per-note pitch measurement; nil unless Options.Pitch is set.
+	Pitch *PitchReport
+
 	rate         int
 	specRows     [][]float32 // frame x row, dB
 	specHop      int
@@ -373,6 +380,14 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 		for ti, id := range ids {
 			selected[ti] = slices.Contains(opts.Tracks, id)
+		}
+	}
+	if opts.Pitch != nil {
+		if err := render.CheckTrackNames(opts.Pitch.Unpitched, ids); err != nil {
+			return nil, err
+		}
+		if err := render.CheckTrackNames(opts.Pitch.Unmeasured, ids); err != nil {
+			return nil, err
 		}
 	}
 	root := opts.AssetDir
@@ -1019,6 +1034,22 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 			}
 		}
 		r.Tracks = chosen
+	}
+	if opts.Pitch != nil {
+		kinds := make([]string, len(p.Tracks))
+		drums := make([]bool, len(p.Tracks))
+		muted := make([]bool, len(p.Tracks))
+		for ti, track := range p.Tracks {
+			muted[ti] = track.Mixer.Mute
+			kinds[ti] = track.Kind
+			drums[ti] = ti < len(cfg.Track) && cfg.Track[ti].Kind == engine.VoiceDrums
+		}
+		measured, err := measurePitch(pitchInput{opts: *opts.Pitch, ids: ids, kinds: kinds, pitched: pitched, drums: drums, keyOnly: keyOnly, selected: selected, muted: muted, stems: stems,
+			notes: &notes, clock: clock, meter: meterMap, base: baseSample, fromTick: fromTick, rangeEnd: rangeEnd, rate: rate, jobs: opts.Jobs, sustain: sustain})
+		if err != nil {
+			return nil, err
+		}
+		a.Pitch = measured
 	}
 	// Advice runs last. It reads finished measures, returns no error and
 	// cannot change the outcome of the analysis.

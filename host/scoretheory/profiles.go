@@ -74,6 +74,7 @@ var reasonWords = map[string][2]string{
 	reasonPedal:             {"pedal note", "pedal notes"},
 	reasonOstinato:          {"ostinato note", "ostinato notes"},
 	reasonChordTone:         {"chord tone", "chord tones"},
+	reasonRootlessRoot:      {"root under a rootless voicing", "roots under a rootless voicing"},
 	reasonPassing:           {"passing", "passing"},
 	reasonNeighbour:         {"neighbour", "neighbours"},
 	reasonAnticipation:      {"anticipation", "anticipations"},
@@ -88,7 +89,7 @@ var reasonWords = map[string][2]string{
 }
 
 // reasonOrder is the order the text report lists reasons in.
-var reasonOrder = []string{reasonChord, reasonPedal, reasonOstinato, reasonChordTone, reasonPassing, reasonNeighbour, reasonAnticipation,
+var reasonOrder = []string{reasonChord, reasonPedal, reasonOstinato, reasonChordTone, reasonRootlessRoot, reasonPassing, reasonNeighbour, reasonAnticipation,
 	reasonChromaticPassing, reasonChromaticNeighbor, reasonScaleTone, reasonSuspension, reasonAppoggiatura, reasonEscape, reasonFreeScaleTone, reasonNone}
 
 // toneName words a reason for a repair label: "passing tone", "escape tone".

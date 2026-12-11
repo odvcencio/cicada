@@ -1,0 +1,13 @@
+cicada 2
+title "A kick tuned to the tonic"
+tempo 100
+key g minor
+seed 2026
+track kit drums {
+  bd_tune = 49Hz
+}
+pattern floor drums {
+  bd: x... x... x... x...
+}
+scene groove { kit = floor }
+song { groove*2 }

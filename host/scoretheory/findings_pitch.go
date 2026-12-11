@@ -40,6 +40,7 @@ func readPitchReasons(c *readCtx, r *Report) {
 			continue
 		}
 		rc := m.evalAt(k)
+		r.setReason(k, rc.reason)
 		r.Reasons.Events++
 		r.Reasons.ByReason[rc.reason]++
 		if rc.reason == reasonNone {

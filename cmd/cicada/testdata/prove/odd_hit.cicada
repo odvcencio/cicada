@@ -1,0 +1,13 @@
+cicada 2
+title "A cowbell hit no rule explains"
+tempo 100
+key c major
+seed 2026
+track kit drums {}
+pattern beat drums {
+  bd: x... x... x... x...
+  sd: ..x. ..x. ..x. ..x.
+  cb: x..x.x...xx....x
+}
+scene a { kit = beat }
+song { a*2 }

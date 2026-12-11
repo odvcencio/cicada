@@ -1,0 +1,18 @@
+cicada 2
+title "h3_tri"
+tempo 100
+key c major
+seed 2026
+instrument v {
+  voice poly {
+    let e = adsr(gate, 5ms, 100ms, 0.8, 80ms)
+    out = (sine(pitch) * 0.05 + sine(pitch * 3)) * e * velocity * 0.2
+  }
+}
+track keys v { level = -6dB }
+pattern p notes {
+  gate = 90%
+  c4 - - - . . . . d4 - - - . . . . e4 - - - . . . . c4 - - - . . . .
+}
+scene s { keys = p }
+song { s*4 }

@@ -1,0 +1,36 @@
+cicada 2
+title "Glass bell with a riser"
+tempo 100
+key c major
+seed 2026
+instrument riser {
+  octave = 4
+  param length = 2s
+  voice mono {
+    let rise = adsr(gate, length, 10ms, 1, 80ms)
+    let air = lowpass(noise(), 250Hz * exp2(rise * 5.5))
+    let tone = saw(pitch * exp2(rise)) * 0.25
+    out = highpass(air + tone, 200Hz) * (rise * rise) * velocity * 0.75
+  }
+}
+track hook bell_keys {
+  level = -6dB
+  op2_ratio = 2
+  op3_pan = 0
+  op4_ratio = 4
+  op5_ratio = 3
+  op5_output = 0
+}
+track lift riser {
+  level = -12dB
+  length = 4s
+}
+pattern melody notes {
+  gate = 80%
+  c5 . e5 . g5 . e5 . d5 . f5 . a5 . f5 . e5 . g5 . c6 . g5 . d5 . . . c5 . . .
+}
+pattern rise notes {
+  c4 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+}
+scene tune { hook = melody lift = rise }
+song { tune*2 }

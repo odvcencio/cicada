@@ -361,7 +361,10 @@ func fileHash(t *testing.T, path string) [32]byte {
 // delivery work (b2ee8604, via git archive), run as
 // `cicada render examples/first-song/main.cicada -o x.wav --bars 2 --tail 0.5s`
 // (also with --bits 16). The same commit wrote the pinned stems of
-// TestPlainStemsWriteTheBytesTheyAlwaysDid.
+// TestPlainStemsWriteTheBytesTheyAlwaysDid. The three mix hashes and the
+// master stem were written again when the starter song's last bass note was held
+// two steps (so that cicada prove measures its bass); the drums stem, which the
+// change cannot reach, kept its hash.
 func TestPlainWAVRenderIsUnchangedByDelivery(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct {
@@ -369,8 +372,8 @@ func TestPlainWAVRenderIsUnchangedByDelivery(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"mix24.wav", nil, "7eeb2adf1c5680866905d149b95229599a958e13c12d6ef584f7b055877da334"},
-		{"mix16.wav", []string{"--bits", "16"}, "ab259287c471572e4b205623331ae728267adf99b73c022f28991c34c02ea511"},
+		{"mix24.wav", nil, "473653eb19cfc14a5c20f81f5804a21caed367a8ac17737ff2e0b2c38ac23e88"},
+		{"mix16.wav", []string{"--bits", "16"}, "937f63958d1a8ded928255516db24f73cdd3f3acb3a03897df097927b6501b4b"},
 	} {
 		out := filepath.Join(dir, c.name)
 		result, code, stderr := deliveryRender(t, "render", firstSong, append([]string{"-o", out, "--bars", "2", "--tail", "0.5s"}, c.args...)...)
@@ -390,7 +393,7 @@ func TestPlainWAVRenderIsUnchangedByDelivery(t *testing.T) {
 	if err := renderFile(mustScore(t, firstSong), text, render.Options{SampleRate: 48000, Bits: 24, Bars: 2, TailSec: 0.5, Block: 4096}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if sum := fileHash(t, text); hexString(sum[:]) != "7eeb2adf1c5680866905d149b95229599a958e13c12d6ef584f7b055877da334" {
+	if sum := fileHash(t, text); hexString(sum[:]) != "473653eb19cfc14a5c20f81f5804a21caed367a8ac17737ff2e0b2c38ac23e88" {
 		t.Error("the text path wrote different bytes")
 	}
 }

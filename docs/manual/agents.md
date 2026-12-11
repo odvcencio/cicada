@@ -34,6 +34,7 @@ The `--json` formats share these rules:
   | `help`, `agents` | 0 | — | 2 |
   | `styles` | 0 | — | 2 |
   | `theory` | 0 (3 when `--fail-on` is reached) | 1 | 2 |
+  | `prove` | 0 (3 when a guarantee fails) | 1 | 2 |
   | `gen rhythm` | 0 | 1 | 1 |
 
 Usage errors and unknown names have the codes `usage`, `unknown_kind`
@@ -41,7 +42,8 @@ Usage errors and unknown names have the codes `usage`, `unknown_kind`
 `no_match` (`params`), `unknown_thing` and `unknown_track` (`explain`), and
 `unknown_card` and `empty_query` (`styles`). `theory` adds `unreadable_score`,
 `invalid_score`, `unknown_profile`, `unknown_style`, `unknown_timeline`,
-`unknown_track`, `unknown_pattern`, `unknown_scene` and `bad_key`; `gen rhythm`
+`unknown_track`, `unknown_pattern`, `unknown_scene` and `bad_key`; `prove` has
+those of `theory` and `prove_failed` (the render failed); `gen rhythm`
 has `param`, `unknown_timeline` and `usage`.
 
 `cicada audition --json` is described in [Audition](audition.md), and
@@ -1335,6 +1337,94 @@ song { a*2 }
   {"code", "message"}}`. The codes are `usage`, `unreadable_score`,
   `invalid_score`, `unknown_profile`, `unknown_style`, `unknown_timeline`,
   `unknown_track`, `unknown_pattern`, `unknown_scene` and `bad_key`.
+
+## prove --json
+
+`cicada prove <score> --json` states ten guarantees about a score and prints
+one `cicada.prove.v1` document. [Proving a score](prove.md) says what each
+guarantee means and how it is checked; this section lists the fields. The
+document is printed in every case: exit 0 when `proved` is true, 3 when a
+guarantee fails (`ok` is still true: the command ran), 1 when the score cannot
+be read or the render fails, and 2 on a usage error or an unknown name, with
+`ok` false and an `error` object (`code`, `message`, and for `unknown_track`
+the score's names in `valid_tracks`). Every error document carries every
+top-level key listed next, with empty lists, the ten guarantees (each not
+proved, with `checked` 0) and the thresholds in force (the defaults when the
+flags could not be read), so a reader never finds a key missing or null.
+
+The top-level keys are `schema`, `ok`, `proved`, `score` (`path`, `revision`,
+`key`, `tempo_milli`, `meter`, `from_bar`, `bars_read`), `declared` (the
+declarations of `cicada theory`, `unpitched`, the tracks named in
+`--unpitched`, and `unmeasured`, those named in `--unmeasured`), `thresholds` (`cents`, `fundamental_floor_db`,
+`partial_floor_db`, `share_percent`, `partial_cents`, `tail_ms`, `min_cycles`,
+`kick_cents` and `strict`, as in force), `guarantees`, `noted`, `voices`,
+`kicks`, `unpitched_by_voice` and `limits`. Every list is present, and is `[]` when empty.
+
+`guarantees` holds ten objects in a fixed order: `rhythm.explained`,
+`rhythm.order`, `rhythm.reasons`, `melody.key`, `melody.reasons`,
+`harmony.rules`, `pitch.sounds_written`, `pitch.loudest_is_written`, `pitch.harmonic_partials` and `pitch.kick_in_key`.
+Each has `id`, `kind` (`exact` or `measured`),
+`statement`, `proved`, `checked`, `failed`, `skipped`, `skipped_by_reason` (a
+count for each reason that occurred, of `silent`, `past_end`, `slide`, `short`,
+`unresolved`, `shared`, `no_sound`, `crowded` and `unsettled`, for a measured
+guarantee; `checked`, `failed`, `skipped` and the share are counted for each
+statement separately, since a note can be `shared` for one; for an exact one the reasons `no_written_step`,
+`step_length_unknown`, `free_pattern`, `fx_or_audio_track`, `unwritten_hit`,
+`skipped_lane` and `not_read`), `witnesses` (up to 8 of the
+failures, first first) and `tracks`. For a measured guarantee `tracks` has one
+row for each measured track, with `track`, `measured`, `failed`, `skipped`,
+`shared`, `share_percent` (passes divided by passes plus fails; null when nothing
+was measured), `state` (`measured`, or `not_measured` when no note was judged
+for the statement or fewer than a quarter of its judged and shared notes were judged), `proved`, for `pitch.harmonic_partials` `explained_by_ringing`,
+and that track's own `witnesses`; for an exact one it is `[]`. A witness has `track`, `message` (one sentence) and, where they apply,
+`pattern`, `bar`, `beat` (from 1), `tick`, `step` (from 0), `note`,
+`written_hz`, `offset_cents`, `written_vs_loudest_db`, `loudest` and, for
+`pitch.loudest_is_written`, `own_loudest` and `written_vs_own_db` (the loudest octave of the written note against it), for
+`pitch.harmonic_partials`, `stray`, and for `pitch.kick_in_key` `hz`, `name`,
+`cents` and `degree` (1-based in the key, null when the note is not in it). `loudest` and `stray` are partials with
+`hz`, `ratio` (to the written frequency), `name`, `cents` (from that note) and
+`level_db` (against the loudest partial). `noted` lists the findings of
+severity `info` that did not fail, as `code`, `severity` and `count`. `voices`
+has one row for each measured track: `notes`, `cents_median`,
+`written_vs_loudest_db_median` and `loudest_ratio`. `kicks` has one row for each drum track with kick hits: `track`,
+`hits`, `measured`, `hz_median`, `name`, `cents_median` and `degree`.
+`unpitched_by_voice` lists each track left out because of its voice, as `track`
+and `voice`.
+
+This score has one note outside A minor. The block shows part of the output:
+
+<!-- agent-example: prove theory.cicada --json exit=3 -->
+
+```json
+{
+  "schema": "cicada.prove.v1",
+  "ok": true,
+  "proved": false,
+  "score": {"path": "theory.cicada", "revision": "7e9ebc364c00adfdeca7bf9a9aee0fe968487fd30070171208ea67fef0df154c", "key": "a minor", "tempo_milli": 100000, "meter": "4/4", "from_bar": 1, "bars_read": 2},
+  "declared": {"unpitched": [], "unmeasured": []},
+  "thresholds": {"cents": 25, "fundamental_floor_db": -6, "partial_floor_db": -12, "share_percent": 95, "partial_cents": 35, "tail_ms": 1000, "min_cycles": 16, "kick_cents": 35, "strict": false},
+  "guarantees": [
+    {"id": "rhythm.explained", "kind": "exact", "proved": true, "checked": 20, "failed": 0},
+    {"id": "rhythm.order", "kind": "exact", "proved": true, "checked": 20, "failed": 0},
+    {"id": "rhythm.reasons", "kind": "exact", "proved": true, "checked": 0, "failed": 0},
+    {"id": "melody.key", "kind": "exact", "proved": false, "checked": 20, "failed": 2, "skipped": 0, "skipped_by_reason": {},
+     "witnesses": [{"track": "lead", "pattern": "tune", "bar": 1, "step": 6, "note": "d#5", "message": "lead, bar 1: note_outside_key: lead/tune step 7 (4#, d#5) in bar 1 is outside a minor, is not a tone of Am and does not move by semitone between two notes of the key"}]}
+  ],
+  "noted": [],
+  "voices": [{"track": "keys", "notes": 12}, {"track": "lead", "notes": 16}],
+  "kicks": [],
+  "unpitched_by_voice": [],
+  "limits": ["It does not measure the pitch of clips, or of drums other than the kick, or of a track named in --unpitched or left out by its voice (unpitched_by_voice); sample instruments are measured."]
+}
+```
+
+- `cicada prove --unpitched <a,b>` skips the named tracks (effects such as
+  risers) in the measured guarantees; the voices of `std/transitions` and the
+  percussion models are skipped without it. `--strict` makes a finding of severity
+  `info` fail its guarantee. `--cents`, `--fundamental-floor`, `--partial-floor`,
+  `--share`, `--partial-cents`, `--tail` and `--kick-cents` set the thresholds.
+- A refusal prints `{"schema": "cicada.prove.v1", "ok": false, "proved":
+  false, "error": {"code", "message"}, "guarantees": [...]}`.
 
 ## gen rhythm --json
 

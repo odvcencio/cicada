@@ -19,7 +19,7 @@ var QuickStart string
 
 // QuickStartBudget is the largest the quick start may be, in bytes: about
 // 2,000 tokens at four bytes a token.
-const QuickStartBudget = 8000
+const QuickStartBudget = 8200
 
 // Lookup is a command an agent runs when it needs more than the quick start
 // gives. Command is written as the quick start writes it, with placeholders

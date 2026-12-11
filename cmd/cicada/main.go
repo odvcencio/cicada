@@ -274,6 +274,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "theory" {
 		exitProcess(theoryCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "prove" {
+		exitProcess(proveCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "asset" {
 		exitProcess(assetCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}

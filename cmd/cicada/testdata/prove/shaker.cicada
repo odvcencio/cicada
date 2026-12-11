@@ -1,0 +1,27 @@
+cicada 2
+title "A glass bell with a shaker"
+tempo 100
+key c major
+seed 2026
+track hook bell_keys {
+  level = -6dB
+  op2_ratio = 2
+  op3_pan = 0
+  op4_ratio = 4
+  op5_ratio = 3
+  op5_output = 0
+}
+track shake model_shaker {
+  level = -12dB
+}
+pattern melody notes {
+  gate = 80%
+  c5 . e5 . g5 . e5 . d5 . f5 . a5 . f5 . e5 . g5 . c6 . g5 . d5 . . . c5 . . .
+}
+pattern shake-loop notes {
+  step = 1/8
+  gate = 30%
+  c4 c4 c4 c4 c4 c4 c4 c4
+}
+scene tune { hook = melody shake = shake-loop }
+song { tune*2 }

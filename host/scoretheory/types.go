@@ -91,6 +91,9 @@ type Report struct {
 	Events []Event `json:"-"`
 
 	ctx *readCtx
+
+	// reasonOf is the stated reason of each tested event, by index in Events.
+	reasonOf map[int]string
 }
 
 // OptionsEcho is the command's options as the document carries them: every
@@ -313,6 +316,7 @@ type Chord struct {
 	HuronMilli     int           `json:"huron_milli"`
 	Spacing        []int         `json:"spacing"`
 	Reading        *ChordReading `json:"reading"`
+	WithBass       string        `json:"with_bass"` // the chord formed with the bass note at the onset when it is the root of a rootless voicing, else ""
 	InKey          bool          `json:"in_key"`
 	Outside        []int         `json:"outside"`
 	Modes          []string      `json:"modes"`
@@ -339,7 +343,10 @@ type HarmonySegment struct {
 	Scene    string        `json:"scene"`
 	PCs      []int         `json:"pcs"`
 	Reading  *ChordReading `json:"reading"`
-	Tracks   []string      `json:"tracks"`
+	// WithBass names the chord formed with the bass note at the start of the
+	// segment when that note is the root of a rootless voicing, else "".
+	WithBass string   `json:"with_bass"`
+	Tracks   []string `json:"tracks"`
 }
 
 // ---- voice-leading, line and register facts ----

@@ -34,6 +34,7 @@ the full text of the pages outside Optional.
 
 ## Optional
 
+- [Proving a score](docs/manual/prove.md): cicada prove: ten guarantees about rhythm, melody and the pitch each note sounds, how each is checked and how to read a failure
 - [Diagnostic codes](docs/manual/diagnostics.md): every diagnostic code with its meaning and fix
 - [Troubleshooting](docs/manual/troubleshooting.md): notation, editor, playback and export problems
 - [Cicada source edition 2](docs/spec/edition-2.md): what edition 2 of the language adds and changes

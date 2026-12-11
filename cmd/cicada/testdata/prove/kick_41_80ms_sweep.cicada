@@ -1,0 +1,14 @@
+cicada 2
+title "kick bd_sweep_time = 80ms"
+tempo 100
+key g minor
+seed 2026
+track kit drums {
+  bd_tune = 41.2Hz
+  bd_sweep_time = 80ms
+}
+pattern floor drums {
+  bd: x... x... x... x...
+}
+scene groove { kit = floor }
+song { groove*2 }

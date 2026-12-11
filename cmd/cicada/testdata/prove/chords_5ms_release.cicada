@@ -1,0 +1,12 @@
+cicada 2
+title "bk_chords"
+tempo 100
+key c major
+seed 2026
+track keys bell_keys { level = -6dB }
+pattern p notes {
+  gate = 95%
+  [c4 e4 g4] - - - [a3 c4 e4] - - - [f3 a3 c4] - - - [g3 b3 d4] - - -
+}
+scene s { keys = p }
+song { s*4 }

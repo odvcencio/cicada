@@ -24,6 +24,14 @@ type loggedNote struct {
 	count    uint8
 	noteID   int64
 	velocity uint8 // as played, after humanize
+	// slide marks a note that starts as a slide from the note before it.
+	slide bool
+	// gateEnd is the tick of the release the renderer reported for this note,
+	// even when a later note on the track replaced it (end then holds the tick
+	// of the replacement). Only cicada prove reads it, so the measures that read
+	// end do not change. gated is false when no release was reported.
+	gateEnd int64
+	gated   bool
 }
 
 // noteLog collects the render's note events (render.Options.NoteTap).
@@ -52,25 +60,29 @@ func (l *noteLog) tap(track int, ev seq.Event) {
 	key := [2]int64{int64(track), ev.NoteID}
 	switch ev.Kind {
 	case seq.NoteOn:
-		n := loggedNote{track: track, slot: ev.Slot, tick: ev.Tick, end: ev.Tick, noteID: ev.NoteID, notes: ev.Notes, count: ev.NoteCount, velocity: ev.Velocity}
+		n := loggedNote{track: track, slot: ev.Slot, tick: ev.Tick, end: ev.Tick, noteID: ev.NoteID, notes: ev.Notes, count: ev.NoteCount, velocity: ev.Velocity, slide: ev.Slide}
 		if n.count == 0 {
 			n.notes[0], n.count = ev.Note, 1
 		}
 		// A new note on a track ends the one it replaces (a slide's source, or
-		// a note whose release the engine did not report).
+		// a note whose release the engine did not report). The replaced note
+		// stays open so that its own release, when it comes, is still read into
+		// gateEnd.
 		if i, ok := l.cur[track]; ok && !l.notes[i].off {
 			l.notes[i].end, l.notes[i].off, l.notes[i].replaced = max(l.notes[i].end, ev.Tick), true, true
-			delete(l.open, [2]int64{int64(track), l.notes[i].noteID})
 		}
 		l.open[key] = len(l.notes)
 		l.cur[track] = len(l.notes)
 		l.notes = append(l.notes, n)
 	case seq.NoteOff:
 		if i, ok := l.open[key]; ok {
-			if ev.Tick > l.notes[i].end {
-				l.notes[i].end = ev.Tick
+			if !l.notes[i].replaced {
+				if ev.Tick > l.notes[i].end {
+					l.notes[i].end = ev.Tick
+				}
+				l.notes[i].off = true
 			}
-			l.notes[i].off = true
+			l.notes[i].gateEnd, l.notes[i].gated = max(l.notes[i].gateEnd, ev.Tick), true
 			delete(l.open, key)
 		}
 	}
@@ -231,6 +243,17 @@ func (n loggedNote) endTick(sustain []bool, rangeEnd int64) int64 {
 		end = max(end, rangeEnd)
 	}
 	return end
+}
+
+// gateEndTick is the tick where the note's gate ends: the release the renderer
+// reported, even for a note a later note replaced, else what endTick says. The
+// notes of a polyphonic voice keep sounding after the next note starts, so
+// cicada prove reads this and not endTick.
+func (n loggedNote) gateEndTick(sustain []bool, rangeEnd int64) int64 {
+	if n.gated {
+		return max(n.gateEnd, n.tick)
+	}
+	return n.endTick(sustain, rangeEnd)
 }
 
 // overlaps reports whether any note of the track sounds in [t0, t1) ticks.

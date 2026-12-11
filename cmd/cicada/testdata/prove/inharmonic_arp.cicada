@@ -1,0 +1,18 @@
+cicada 2
+title "i437_c4"
+tempo 120
+key c major
+seed 2026
+instrument v {
+  voice poly {
+    let e = adsr(gate, 5ms, 100ms, 0.8, 80ms)
+    out = (sine(pitch) + sine(pitch * 4.37) * 0.9) * e * velocity * 0.2
+  }
+}
+track keys v { level = -6dB }
+pattern p notes {
+  gate = 90%
+  c4 e4 g4 c5 g4 e4 c4 e4 g4 c5 g4 e4 c4 e4 g4 c5
+}
+scene s { keys = p }
+song { s*4 }

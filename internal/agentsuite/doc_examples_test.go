@@ -21,6 +21,7 @@ var agentPages = []struct {
 	{"../../docs/manual/agents.md", 6},
 	{"../../docs/manual/agent-quickstart.md", 5},
 	{"../../docs/manual/theory.md", 5},
+	{"../../docs/manual/prove.md", 8},
 }
 
 // agentDocStep is one marked block of a page: a file to write into the

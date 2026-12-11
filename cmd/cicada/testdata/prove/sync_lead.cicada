@@ -1,0 +1,14 @@
+cicada 2
+title "Sync lead melody"
+tempo 100
+key c major
+seed 2026
+track hook sync_lead {
+  level = -6dB
+}
+pattern melody notes {
+  gate = 80%
+  c4 . e4 . g4 . e4 . d4 . f4 . a4 . f4 . e4 . g4 . c5 . g4 . d4 . . . c4 . . .
+}
+scene tune { hook = melody }
+song { tune*2 }

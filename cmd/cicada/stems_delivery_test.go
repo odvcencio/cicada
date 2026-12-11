@@ -39,7 +39,7 @@ func TestPlainStemsWriteTheBytesTheyAlwaysDid(t *testing.T) {
 	}
 	pinned := map[string]string{
 		"01-drums.wav": "c22312b059b4e2552339ffb3c1d704e5e4a4f58b22aa0a7c84c47526f098ae12",
-		"master.wav":   "afd38ec64e1d3679f165c812541358416d16bf37ff6100440747fc1d45d16c64",
+		"master.wav":   "1f2ced28b457720d317d65df888bbb2df9546ed4e53fba86064df0e845b3f534",
 	}
 	for name, want := range pinned {
 		sum := fileHash(t, filepath.Join(dir, name))
