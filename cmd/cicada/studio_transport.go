@@ -86,6 +86,10 @@ type studioTransport struct {
 	telemetry         *liveplay.Publisher
 	pendingCapture    *capture.Calibration
 	listening         *studioListening
+	live              *studioLive // the live record of playback; nil in a test that builds a transport by hand
+	closed            bool        // close ran: the stream is stopped but still set
+	deviceSeq         uint64      // counts up with each audio device opened
+	streamGen         uint64      // counts up with each new stream; names it for the live record
 
 	audioSettingsPath    string
 	audioSettingsErr     error
@@ -390,6 +394,7 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 		if listening != nil {
 			offered := *prepared
 			offered.Revision = t.recordOfferLocked(nil) // A listening range has no patchable plan.
+			t.tagOfferLocked(t.entryRevision())
 			if err := t.stream.Offer(offered); err != nil {
 				t.forgetOfferLocked(offered.Revision)
 				return err
@@ -427,6 +432,7 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 					plan = nil
 				}
 				next.Revision = t.recordOfferLocked(plan)
+				t.tagOfferLocked(t.entryRevision())
 				if err := t.stream.Offer(next); err != nil {
 					t.forgetOfferLocked(next.Revision)
 					return err
@@ -451,6 +457,7 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 			}
 			audio.SetMonitor(studioMonitorOptions(t.audioOptions))
 			t.audio = audio
+			t.deviceSeq++ // a new device: its counters start at 0
 		}
 		if t.audio != nil {
 			if err := t.prepareCaptureLocked(t.audio, t.stream.MeterMap(), t.stream.BPMMilli(), t.stream.CountInBars()); err != nil {
@@ -476,16 +483,21 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 	}
 	var fingerprint [32]byte
 	var initial liveplay.Score
+	startRevision := "" // the entry revision of the score that starts, for the live record
 	if prepared != nil {
+		startRevision = t.entryRevision()
 		fingerprint, initial = preparedHash, *prepared
 		if initial.SampleRate != sampleRate {
 			return fmt.Errorf("prepared score is %d Hz but the selected audio endpoints use %d Hz", initial.SampleRate, sampleRate)
 		}
 	} else {
-		var err error
-		fingerprint, err = playSourceHash(t.path)
+		source, hash, err := t.playbackFingerprint()
 		if err != nil {
 			return err
+		}
+		fingerprint = hash
+		if t.live != nil {
+			startRevision = studioRevision(source) // the source the fingerprint covers
 		}
 		if t.audio != nil && t.audio.Armed() {
 			p, loadErr := loadProject(t.path)
@@ -576,6 +588,10 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.stream, t.audio, t.sampleRate, t.last, t.cancel = stream, audio, sampleRate, fingerprint, cancel
+	t.closed = false
+	if audio != nil {
+		t.deviceSeq++ // a new device: its counters start at 0
+	}
 	t.livePlan, t.offers, t.arena, t.patchRevision = initialPlan, nil, liveplay.NewPatchArena(16), 0
 	streamAdopted = true
 	t.playing, t.errText = true, ""
@@ -586,12 +602,14 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 		t.scene = stream.CurrentScene()
 	}
 	stream.SetPublisher(t.telemetry)
+	t.live.setScore(t.path, startRevision)
 	t.resetMIDIClockLocked()
 	stream.PublishTelemetry()
 	t.observeMIDIClockLocked()
 	t.publishHealthLocked()
 	healthTicks, stopHealthTicks := t.startHealthTicks()
-	go t.watch(ctx, stream, healthTicks, stopHealthTicks)
+	t.streamGen++
+	go t.watch(ctx, stream, t.streamGen, healthTicks, stopHealthTicks)
 	return nil
 }
 
@@ -612,6 +630,9 @@ func (t *studioTransport) isPlayingFingerprint(fingerprint [32]byte) bool {
 type studioOffer struct {
 	token string
 	plan  *livePlan
+	// revision is the entry file's revision the offer was built from; the live
+	// record names it once the offer lands.
+	revision string
 }
 
 // maxStudioOffers bounds the ledger; the player keeps one pending score and a
@@ -633,6 +654,26 @@ func (t *studioTransport) recordOfferLocked(plan *livePlan) string {
 	t.offers = append(t.offers, studioOffer{token: token, plan: plan})
 	t.pending = true
 	return token
+}
+
+// tagOfferLocked names the entry revision of the newest offer. Called with mu held.
+func (t *studioTransport) tagOfferLocked(revision string) {
+	if t.live != nil && len(t.offers) > 0 {
+		t.offers[len(t.offers)-1].revision = revision
+	}
+}
+
+// entryRevision is the revision of the entry file now on disk, for the live
+// record; empty when there is no monitor or the file cannot be read.
+func (t *studioTransport) entryRevision() string {
+	if t.live == nil {
+		return ""
+	}
+	source, err := os.ReadFile(t.path)
+	if err != nil {
+		return ""
+	}
+	return studioRevision(source)
 }
 
 // forgetOfferLocked removes an offer the player rejected. Called with mu held.
@@ -682,16 +723,58 @@ func (t *studioTransport) planAtFingerprint(fingerprint [32]byte, rate int) *liv
 // publishHealthLocked publishes one health frame. Call it with t.mu held.
 // CPULoad is the player's render-time average, and 0 before any block.
 func (t *studioTransport) publishHealthLocked() {
+	var snapshot studioAudioSnapshot
+	if t.audio != nil {
+		snapshot = t.audio.Snapshot()
+	}
+	t.publishHealthSnapshotLocked(snapshot, t.audio != nil)
+}
+
+// publishHealthSnapshotLocked publishes the health frame from a device reading
+// the caller already took, so a tick reads the device once.
+func (t *studioTransport) publishHealthSnapshotLocked(snapshot studioAudioSnapshot, haveSnapshot bool) {
 	var frame liveplay.HealthFrame
 	if t.stream != nil {
 		frame.CPULoad = float32(t.stream.CPULoad())
 	}
-	if t.audio != nil {
-		snapshot := t.audio.Snapshot()
+	if haveSnapshot {
 		frame.Dropouts = uint32(min(snapshot.Dropouts, uint64(^uint32(0))))
 		frame.LatencyNanos = int64(snapshot.OutputLatencyMS * float64(time.Millisecond))
 	}
 	t.telemetry.PublishHealth(frame)
+}
+
+// liveInputLocked reads the counters of the stream and the device for the live
+// record. It reports false when stream is no longer the transport's stream.
+// Call it with t.mu held; it allocates nothing.
+func (t *studioTransport) liveInputLocked(stream *liveplay.Player, gen uint64, snapshot studioAudioSnapshot, haveSnapshot bool) (studioLiveInput, bool) {
+	if t.live == nil || t.stream != stream {
+		return studioLiveInput{}, false
+	}
+	frame, haveFrame := t.telemetry.Transport()
+	in := liveInputForStream(time.Now(), gen, stream, frame, haveFrame)
+	in.Playing = t.playing
+	if haveSnapshot {
+		in.DeviceID, in.HasDevice = t.deviceSeq, true
+		in.Device = liveDeviceFromSnapshot(snapshot)
+		in.Callbacks, in.Dropouts, in.DeviceLate, in.CallbackMaxUS = snapshot.Callbacks, snapshot.Dropouts, snapshot.Late, snapshot.CallbackMaxUS
+	}
+	return in, true
+}
+
+// liveReading takes one reading for the monitor's end: the current stream, if
+// there is one. It reads the device once.
+func (t *studioTransport) liveReading() (studioLiveInput, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.stream == nil || t.closed {
+		return studioLiveInput{}, false // a closed stream was read by its watcher's flush
+	}
+	var snapshot studioAudioSnapshot
+	if t.audio != nil {
+		snapshot = t.audio.Snapshot()
+	}
+	return t.liveInputLocked(t.stream, t.streamGen, snapshot, t.audio != nil)
 }
 
 // pause halts playback and keeps the stream, so play resumes at the same
@@ -885,6 +968,7 @@ func (t *studioTransport) close() {
 	if t.stream != nil {
 		t.stream.Close()
 	}
+	t.closed = true
 	t.playing = false
 }
 
@@ -909,7 +993,7 @@ func (t *studioTransport) startHealthTicks() (<-chan time.Time, func()) {
 	return ticker.C, ticker.Stop
 }
 
-func (t *studioTransport) watch(ctx context.Context, stream *liveplay.Player, healthFrames <-chan time.Time, stopHealthFrames func()) {
+func (t *studioTransport) watch(ctx context.Context, stream *liveplay.Player, gen uint64, healthFrames <-chan time.Time, stopHealthFrames func()) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	health := time.NewTicker(time.Second)
 	telemetryTicker := time.NewTicker(40 * time.Millisecond)
@@ -917,6 +1001,7 @@ func (t *studioTransport) watch(ctx context.Context, stream *liveplay.Player, he
 	defer health.Stop()
 	defer telemetryTicker.Stop()
 	defer stopHealthFrames()
+	defer t.live.flush(gen, stream) // the last reading and the health line of the last, shorter window
 	for {
 		select {
 		case <-ctx.Done():
@@ -941,8 +1026,16 @@ func (t *studioTransport) watch(ctx context.Context, stream *liveplay.Player, he
 			t.mu.Unlock()
 		case <-healthFrames:
 			t.mu.Lock()
-			t.publishHealthLocked()
+			var snapshot studioAudioSnapshot
+			if t.audio != nil {
+				snapshot = t.audio.Snapshot() // one device reading serves both
+			}
+			t.publishHealthSnapshotLocked(snapshot, t.audio != nil)
+			input, sampled := t.liveInputLocked(stream, gen, snapshot, t.audio != nil)
 			t.mu.Unlock()
+			if sampled {
+				t.live.tick(input)
+			}
 		case <-health.C:
 			t.mu.Lock()
 			if t.audio != nil {
@@ -1014,6 +1107,7 @@ func (t *studioTransport) markLanded(event liveplay.Event) {
 		// player already superseded) says nothing about the playing engine.
 		for i, offer := range t.offers {
 			if offer.token == event.Revision {
+				t.live.setScore(t.path, offer.revision)
 				t.livePlan, t.offers = offer.plan, t.offers[i+1:]
 				t.pending = len(t.offers) > 0
 				break
@@ -1045,7 +1139,9 @@ func (t *studioTransport) markLanded(event liveplay.Event) {
 		} else if event.Kind == "note-on" || event.Kind == "note-off" {
 			return
 		} else {
-			t.history.record("landed", fmt.Sprintf("Edit landed at bar %d", event.Bar), event.Bar, 1, "")
+			// Only an "edit" is an engine swap; a patch-error or preview-error is
+			// not. The flag is set in the same locked step as the event.
+			t.history.recordEvent("landed", fmt.Sprintf("Edit landed at bar %d", event.Bar), event.Bar, 1, event.Kind == "edit")
 		}
 	}
 }
@@ -1134,6 +1230,7 @@ func (t *studioTransport) poll() {
 		return
 	}
 	next.Revision = t.recordOfferLocked(plan)
+	t.tagOfferLocked(studioRevision(source))
 	t.mu.Unlock()
 	if err := stream.Offer(next); err != nil {
 		t.mu.Lock()
@@ -1274,6 +1371,10 @@ func (t *studioTransport) activatePlanLocked(path string, source []byte, fingerp
 	t.patchRevision++
 	delta.adopt(next)
 	t.last, t.livePlan, t.errText = fingerprint, next, ""
+	// A patch changes the playing engine without an offer or a landing event,
+	// so the live record learns the new revision here, from the source that
+	// was compiled.
+	t.live.setScore(path, studioRevision(source))
 	if t.history != nil {
 		// A patched take has no landing event; its handoff ends here.
 		t.history.consumeRecordedTake(studioFingerprintKey(fingerprint))

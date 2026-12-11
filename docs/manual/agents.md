@@ -1802,6 +1802,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `normalize`, `export`, `macros`, `state` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root`, optionally with `--macro` / `--state` overrides |
 | `audition` | `score`, `from`, `bars`, `tracks`, `against`, `macros`, `state`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness, true peaks, and optional reference WAV comparison (`--against`) |
 | `studio_status` | `studio_url` | `cicada.studio_status.v1` — reads current revision, tracks, patterns, and transport status from a running loopback Studio instance |
+| `studio_health` | `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
 | `studio_propose` | `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session` | `cicada.studio_propose.v1` — dry-runs revision-checked intents on a running loopback Studio instance via `POST /api/intents` (`dryRun: true`) |
 | `studio_apply` | `studio_url`, `revision`, `source_revision`, `intents`, `create_action`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents or a Create Mode action (`starter`, `shape`, `progression`, `polish`) to a loopback Studio instance as one Undo step |
 

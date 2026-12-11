@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"m31labs.dev/cicada/host/liveplay"
@@ -67,18 +69,68 @@ func playCommand(args []string) error {
 	defer audio.Close()
 	format := audio.Format()
 	pcm = make([]byte, format.FramesPerPeriod*8)
-	ctxSignal, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctxSignal, caught, stop := playSignals()
 	defer stop()
 	if err := audio.Start(); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stdout, playAudioBanner(format))
 	fmt.Printf("playing %s at %d Hz; edits land on the next bar (Ctrl-C to stop)\n", path, format.SampleRate)
-	err = watchLiveScore(ctxSignal, path, initialHash, stream, audio, os.Stderr, residentPCM)
+	record := newPlayRecord(path, stream, audio, audio.Format()) // read after Start: the device has granted its period and priority
+	err = watchLiveScore(ctxSignal, path, initialHash, stream, audio, os.Stderr, residentPCM, record)
+	switch {
+	case err != nil:
+		record.live.end("error")
+	case ctxSignal.Err() != nil:
+		record.live.end("signal")
+	default:
+		record.live.end("clean")
+	}
 	if format.Backend == audiobackend.Tymbal {
 		fmt.Fprintln(os.Stderr, playAudioRunSummary(audio.Format(), audio.Stats()))
 	}
+	if code := playExitCode(caught()); err == nil && code != 0 {
+		_ = audio.Close()
+		exitProcess(code) // a SIGTERM keeps its status, 143, as before the live record
+	}
 	return err
+}
+
+// playSignals returns a context that ends on Ctrl-C or SIGTERM, a function
+// that names the signal that ended it (nil if none did), and a stop function.
+// It catches only the first signal; a second signal ends the process.
+func playSignals() (context.Context, func() os.Signal, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	var got atomic.Value
+	go func() {
+		select {
+		case s := <-signals:
+			got.Store(s)
+			// Stop catching at the first signal, so a second one has its default
+			// effect and ends the process while the end line is being written.
+			signal.Stop(signals)
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() os.Signal {
+			s, _ := got.Load().(os.Signal)
+			return s
+		}, func() {
+			signal.Stop(signals)
+			cancel()
+		}
+}
+
+// playExitCode is the exit status after a stop by sig: 143 for SIGTERM, as a
+// process killed by it reports, and 0 otherwise (Ctrl-C stops play cleanly).
+func playExitCode(sig os.Signal) int {
+	if sig == syscall.SIGTERM {
+		return 143
+	}
+	return 0
 }
 
 func playAudioBanner(format audiobackend.Format) string {
@@ -363,6 +415,7 @@ type liveScoreWatcher struct {
 	lastError string
 	stream    *liveplay.Player
 	output    io.Writer
+	offered   string // entry revision of the newest score offered; the live record names it when it lands
 	// maxResidentPCM caps the sampler-pack PCM of each recompile; zero is the default.
 	maxResidentPCM int64
 }
@@ -387,23 +440,33 @@ func (w *liveScoreWatcher) poll() {
 	if err != nil {
 		fmt.Fprintf(w.output, "%s; continuing previous score\n", err)
 	} else {
+		if source, readErr := os.ReadFile(w.path); readErr == nil {
+			w.offered = studioRevision(source)
+		}
 		fmt.Fprintln(w.output, "edit validated; queued for next bar")
 	}
 	w.lastError = ""
 }
 
-func watchLiveScore(ctx context.Context, path string, initialHash [32]byte, stream *liveplay.Player, audio audiobackend.Stream, errorsTo io.Writer, maxResidentPCM int64) error {
+func watchLiveScore(ctx context.Context, path string, initialHash [32]byte, stream *liveplay.Player, audio audiobackend.Stream, errorsTo io.Writer, maxResidentPCM int64, record *playRecord) error {
 	watcher := liveScoreWatcher{path: path, last: initialHash, stream: stream, output: errorsTo, maxResidentPCM: maxResidentPCM}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	health := time.NewTicker(time.Second)
+	sample := time.NewTicker(liveTickEvery)
 	defer ticker.Stop()
 	defer health.Stop()
+	defer sample.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			audio.Pause()
 			return nil
+		case <-sample.C:
+			record.tick()
 		case event := <-stream.Events():
+			if event.Kind == "edit" {
+				record.live.setScore(path, watcher.offered)
+			}
 			if event.Kind == "preview-error" {
 				fmt.Fprintf(errorsTo, "preview %s on track %s ended, but its saved value could not be restored\n", event.Name, event.Track)
 			} else if event.Kind == "preview-ended" {

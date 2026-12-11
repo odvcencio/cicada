@@ -242,6 +242,33 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 	return doc, false
 }
 
+// mcpStudioHealth returns what a running Studio says about its playback:
+// the document of GET /api/health (cicada.studio_health.v1), unchanged.
+func mcpStudioHealth(arguments json.RawMessage) (any, bool) {
+	var in struct {
+		StudioURL string `json:"studio_url"`
+	}
+	if err := mcpArguments(arguments, &in); err != nil {
+		return mcpRefusal(studioHealthSchema, "usage", err)
+	}
+	base, err := validateLoopbackStudioURL(in.StudioURL)
+	if err != nil {
+		return mcpRefusal(studioHealthSchema, "invalid_studio_url", err)
+	}
+	status, _, data, err := studioBridgeDo(http.MethodGet, base, "/api/health", "", nil)
+	if err != nil {
+		return mcpRefusal(studioHealthSchema, "studio_unreachable", err)
+	}
+	if status != http.StatusOK {
+		return studioBridgeError(studioHealthSchema, status, data)
+	}
+	var doc studioHealthDocument
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return mcpRefusal(studioHealthSchema, "invalid_response", err)
+	}
+	return doc, false
+}
+
 func mcpStudioPropose(arguments json.RawMessage) (any, bool) {
 	var in struct {
 		StudioURL      string            `json:"studio_url"`
