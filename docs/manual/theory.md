@@ -454,8 +454,9 @@ tracks
 ```
 
 Close intervals low in the register muddy a sound, because the ear's critical
-band is wider at low pitch: about a minor third wide in the lowest octaves and a
-minor second wide high up. Cicada's limits are a convention,
+band is wider, as an interval, at low pitch: about a fourth at 100 Hz and a
+whole tone from 1 kHz up (the equivalent rectangular bandwidth of Glasberg and
+Moore, 1990). Cicada's limits are a convention,
 not a sourced number, since no published table with a stated origin was found.
 The lowest MIDI note the lower of the two may be, by interval: minor second
 52 (e3), major second 50 (d3), minor third 48 (c3), major third 46 (a#2),
