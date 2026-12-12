@@ -20,7 +20,19 @@ type recordedCurve struct {
 	Invalid  bool
 	Prepared bool
 	Points   []curveEditorPoint
+	// Recovery is "" for a live or valid retained pass, or "invalid" /
+	// "inaccessible" when the on-disk recovery draft is damaged and has
+	// been preserved untouched pending archive or discard.
+	State         string `json:"state"`
+	Recovery      string `json:"recovery"`
+	RecoveryError string `json:"recoveryError"`
+	RecoveryPath  string `json:"recoveryPath"`
 }
+
+func (r *recordedCurve) damaged() bool {
+	return r != nil && (r.Recovery == "invalid" || r.Recovery == "inaccessible")
+}
+
 type curveRecordingUI struct {
 	errorMessage         string
 	editor               *curveEditor
@@ -273,9 +285,24 @@ func (r *curveRecordingUI) draw() {
 	captureActive := capture.Ready && !capture.Error && capture.State.Active != ""
 	monitor := workspaceField(r.form, "monitor")
 	prepare := workspacePresent(monitor) && monitor.Get("checked").Bool()
-	for _, command := range []string{"start", "keep", "discard"} {
+	damaged := r.take.damaged()
+	for _, command := range []string{"start", "keep", "discard", "archive-recovery"} {
 		button := r.form.Call("querySelector", "[data-automation-record-command="+command+"]")
-		button.Set("disabled", r.saving || r.awaitingRefresh || (command == "start" && (r.take != nil || prepare && captureActive)) || (command != "start" && r.take == nil) || (command == "keep" && (captureActive || r.take != nil && (r.take.Invalid || r.take.Prepared))))
+		if !workspacePresent(button) {
+			continue
+		}
+		disabled := r.saving || r.awaitingRefresh
+		switch command {
+		case "start":
+			disabled = disabled || r.take != nil || prepare && captureActive
+		case "keep":
+			disabled = disabled || r.take == nil || captureActive || r.take.Invalid || r.take.Prepared || damaged
+		case "discard":
+			disabled = disabled || r.take == nil
+		case "archive-recovery":
+			disabled = disabled || !damaged
+		}
+		button.Set("disabled", disabled)
 		if command == "start" {
 			label := "Record movements"
 			if monitor := workspaceField(r.form, "monitor"); workspacePresent(monitor) && monitor.Get("checked").Bool() {
@@ -285,7 +312,9 @@ func (r *curveRecordingUI) draw() {
 		}
 		if command == "discard" {
 			label := "Discard pass"
-			if r.take != nil && r.take.Prepared {
+			if damaged {
+				label = "Discard damaged draft"
+			} else if r.take != nil && r.take.Prepared {
 				label = "Cancel preparation"
 			}
 			button.Set("textContent", label)
@@ -316,6 +345,13 @@ func (r *curveRecordingUI) draw() {
 		if r.take.Prepared {
 			message = "Linked recording prepared. Use Record take in Session on the destination track; movements begin with recording."
 		}
+		if damaged {
+			where := r.take.RecoveryPath
+			if where == "" {
+				where = "automation-take.json"
+			}
+			message = fmt.Sprintf("Automation recovery draft is %s at %s: %s Archive or discard it before recording a new pass; its bytes have not been overwritten.", r.take.Recovery, where, r.take.RecoveryError)
+		}
 	}
 	if r.saving {
 		message = "Saving automation…"
@@ -337,6 +373,9 @@ func (r *curveRecordingUI) draw() {
 		}
 		if r.take.Prepared {
 			state = "prepared"
+		}
+		if damaged {
+			state = "damaged"
 		}
 	}
 	if r.saving {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -54,6 +55,79 @@ type studioAutomationRecording struct {
 	Points          []recordedAutomationPoint `json:"points"`
 	Project         *project.Project          `json:"-"`
 	Written         time.Time                 `json:"-"`
+	// Recovery classifies the on-disk draft this recording came from:
+	// "recovered" for a readable retained draft, "invalid" or
+	// "inaccessible" for a damaged one that must not be overwritten.
+	// It is session state only and is never persisted over the draft.
+	Recovery      string `json:"-"`
+	RecoveryError string `json:"-"`
+	RecoveryPath  string `json:"-"`
+}
+
+func (r *studioAutomationRecording) damaged() bool {
+	return r != nil && (r.Recovery == "invalid" || r.Recovery == "inaccessible")
+}
+
+func damagedAutomationRecording(state, relative string, err error) *studioAutomationRecording {
+	return &studioAutomationRecording{
+		Invalid: true, Points: []recordedAutomationPoint{},
+		Recovery: state, RecoveryError: err.Error(), RecoveryPath: relative,
+	}
+}
+
+func (r *studioAutomationRecording) damagedError() error {
+	return fmt.Errorf("automation recovery draft is %s at %s (%s); archive or discard it before recording again, it has not been overwritten", r.Recovery, r.RecoveryPath, r.RecoveryError)
+}
+
+// automationPointCollinear reports whether b lies on the straight segment
+// from a to c, within the tolerance recording has always used.
+func automationPointCollinear(a, b, c recordedAutomationPoint) bool {
+	if c.Tick <= a.Tick {
+		return false
+	}
+	slope := a.Value + (c.Value-a.Value)*float64(b.Tick-a.Tick)/float64(c.Tick-a.Tick)
+	return math.Abs(b.Value-slope) < 1e-9
+}
+
+// simplifyFinalizedAutomationPoints removes collinear points whose value
+// and both neighbours can no longer change. The last point is the current
+// tick and stays mutable until the transport advances, so a point is only
+// decidable once its right neighbour is finalized (second from the end).
+// The unsimplified tail stays in Points, and therefore in checkpoints, so
+// a later value at the current tick can still rescue a peak.
+func simplifyFinalizedAutomationPoints(points []recordedAutomationPoint) []recordedAutomationPoint {
+	for len(points) >= 4 {
+		n := len(points)
+		a, b, c := points[n-4], points[n-3], points[n-2]
+		if !automationPointCollinear(a, b, c) {
+			break
+		}
+		points = append(points[:n-3], points[n-2:]...)
+	}
+	return points
+}
+
+// finalizeAutomationPoints simplifies the whole pass once its tail can no
+// longer change (Keep, stop, loop termination), after repeated ticks have
+// already been resolved by replacing the last point.
+func finalizeAutomationPoints(points []recordedAutomationPoint) []recordedAutomationPoint {
+	if len(points) < 3 {
+		return points
+	}
+	out := make([]recordedAutomationPoint, 0, len(points))
+	for _, p := range points {
+		out = append(out, p)
+		for len(out) >= 3 && automationPointCollinear(out[len(out)-3], out[len(out)-2], out[len(out)-1]) {
+			out = append(out[:len(out)-2], out[len(out)-1])
+		}
+	}
+	return out
+}
+
+func finalizeAutomationRecording(r *studioAutomationRecording) {
+	if r != nil {
+		r.Points = finalizeAutomationPoints(r.Points)
+	}
 }
 
 func (s *studio) automationDraftRelative() string {
@@ -76,8 +150,39 @@ func (s *studio) removeAutomationDraft() error {
 	return err
 }
 
+// archiveAutomationDraft renames the damaged recovery draft aside,
+// preserving its bytes exactly, and returns its take-relative path. It
+// never overwrites an existing archive.
+func (s *studio) archiveAutomationDraft() (string, error) {
+	root, err := os.OpenRoot(takeRoot(s.path))
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	dir := filepath.ToSlash(filepath.Dir(s.automationDraftRelative()))
+	for attempt := 0; attempt < 100; attempt++ {
+		archived := fmt.Sprintf("%s/automation-take.damaged-%d.json", dir, time.Now().UnixNano())
+		if _, err := root.Stat(archived); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+		if err := root.Rename(s.automationDraftRelative(), archived); err != nil {
+			return "", err
+		}
+		if err := takejournal.SyncDirectory(filepath.Dir(s.automationDraftPath())); err != nil {
+			return "", err
+		}
+		return archived, nil
+	}
+	return "", fmt.Errorf("could not find a free name to archive the damaged automation draft")
+}
+
 func (s *studio) persistAutomationRecording(force bool) error {
 	r := s.automationRecording
+	if r.damaged() {
+		return r.damagedError()
+	}
 	if r == nil || !force && time.Since(r.Written) < 250*time.Millisecond {
 		return nil
 	}
@@ -120,37 +225,85 @@ func (s *studio) persistAutomationRecording(force bool) error {
 	return nil
 }
 
+// restoreAutomationRecording loads a retained draft once per studio.
+// A missing draft leaves no recording. A readable, valid draft is
+// "recovered"; a draft that cannot be read is "inaccessible" and one
+// that parses but fails validation (or does not parse) is "invalid".
+// Damaged drafts become a placeholder recording so a new pass is blocked
+// and the original bytes stay untouched until an explicit archive or
+// discard succeeds; see automationRecordingCommand.
 func (s *studio) restoreAutomationRecording() {
 	if s.automationRecording != nil {
 		return
 	}
+	relative := s.automationDraftRelative()
+	if _, err := os.Stat(s.automationDraftPath()); err != nil {
+		if os.IsNotExist(err) {
+			return
+		}
+		s.automationRecording = damagedAutomationRecording("inaccessible", relative, err)
+		return
+	}
 	root, err := os.OpenRoot(takeRoot(s.path))
 	if err != nil {
+		s.automationRecording = damagedAutomationRecording("inaccessible", relative, err)
 		return
 	}
 	defer root.Close()
-	f, err := root.Open(s.automationDraftRelative())
+	f, err := root.Open(relative)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return
+		}
+		s.automationRecording = damagedAutomationRecording("inaccessible", relative, err)
 		return
 	}
 	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 256<<10+1))
+	if err != nil {
+		s.automationRecording = damagedAutomationRecording("inaccessible", relative, err)
+		return
+	}
+	if len(data) > 256<<10 {
+		s.automationRecording = damagedAutomationRecording("invalid", relative, fmt.Errorf("automation recovery draft exceeds %d bytes", 256<<10))
+		return
+	}
+	invalid := func(err error) {
+		s.automationRecording = damagedAutomationRecording("invalid", relative, err)
+	}
 	var draft studioAutomationRecording
-	decoder := json.NewDecoder(io.LimitReader(f, 256<<10))
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&draft) != nil || len(draft.ID) != 32 || len(draft.Path) > 512 || len(draft.Points) > 1024 {
+	if err := decoder.Decode(&draft); err != nil {
+		invalid(err)
+		return
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			err = fmt.Errorf("trailing data after automation recovery draft")
+		}
+		invalid(err)
+		return
+	}
+	if len(draft.ID) != 32 || len(draft.Path) > 512 || len(draft.Points) > 1024 || draft.End < 0 {
+		invalid(fmt.Errorf("automation recovery draft header is invalid"))
 		return
 	}
 	previous := int64(-1)
-	for _, p := range draft.Points {
-		if p.Tick < 0 || p.Tick <= previous || p.Tick > draft.End || p.Tick%240 != 0 || math.IsNaN(p.Value) || math.IsInf(p.Value, 0) {
+	for _, pt := range draft.Points {
+		if pt.Tick < 0 || pt.Tick <= previous || pt.Tick > draft.End || pt.Tick%240 != 0 || math.IsNaN(pt.Value) || math.IsInf(pt.Value, 0) {
+			invalid(fmt.Errorf("automation recovery draft has an invalid point at tick %d", pt.Tick))
 			return
 		}
-		previous = p.Tick
+		previous = pt.Tick
 	}
 	if draft.Active && draft.Monitor {
 		draft.Invalid = true
 	}
 	draft.Active = false
+	draft.Recovery = "recovered"
+	draft.RecoveryPath = relative
 	s.automationRecording = &draft
 }
 
@@ -166,6 +319,9 @@ func (s *studio) automationRecordingState(w http.ResponseWriter, _ *http.Request
 				recording.Invalid = true
 			}
 			s.releaseAutomationMonitor(recording)
+			// Stop (including loop termination detected here) finalizes
+			// the tail before it is checkpointed as a retained draft.
+			finalizeAutomationRecording(recording)
 			if err := s.persistAutomationRecording(true); err != nil {
 				studioJSON(w, 500, map[string]any{"error": err.Error()})
 				return
@@ -173,21 +329,44 @@ func (s *studio) automationRecordingState(w http.ResponseWriter, _ *http.Request
 		}
 	}
 	var projected any
+	recoveryState := "missing"
+	recovery := map[string]any{"state": recoveryState, "path": s.automationDraftRelative()}
 	if recording := s.automationRecording; recording != nil {
 		state := "draft"
-		if recording.Invalid {
+		switch {
+		case recording.damaged():
+			state = "damaged"
+		case recording.Invalid:
 			state = "invalid"
-		} else if recording.Prepared {
+		case recording.Prepared:
 			state = "prepared"
-		} else if recording.Active {
+		case recording.Active:
 			state = "capturing"
 		}
 		projected = struct {
 			*studioAutomationRecording
-			State string `json:"state"`
-		}{recording, state}
+			State         string `json:"state"`
+			Recovery      string `json:"recovery,omitempty"`
+			RecoveryError string `json:"recoveryError,omitempty"`
+			RecoveryPath  string `json:"recoveryPath,omitempty"`
+		}{recording, state, recording.Recovery, recording.RecoveryError, recording.RecoveryPath}
+		switch {
+		case recording.damaged():
+			recoveryState = recording.Recovery
+		case recording.Active:
+			recoveryState = "active"
+		default:
+			recoveryState = "recovered"
+		}
+		recovery["state"] = recoveryState
+		if recording.RecoveryError != "" {
+			recovery["error"] = recording.RecoveryError
+		}
+		if recording.damaged() {
+			recovery["actions"] = []string{"archive-recovery", "discard"}
+		}
 	}
-	studioJSON(w, 200, map[string]any{"recording": projected})
+	studioJSON(w, 200, map[string]any{"recording": projected, "recovery": recovery})
 }
 
 // automationTick is the song tick of a transport snapshot, capped at the song
@@ -205,8 +384,14 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 	s.mu.Lock()
 	s.restoreAutomationRecording()
 	fail := func(status int, err error) {
+		body := map[string]any{"error": err.Error(), "retained": true}
+		if rec := s.automationRecording; rec.damaged() {
+			body["recovery"] = rec.Recovery
+			body["recoveryError"] = rec.RecoveryError
+			body["recoveryPath"] = rec.RecoveryPath
+		}
 		s.mu.Unlock()
-		studioJSON(w, status, map[string]any{"error": err.Error(), "retained": true})
+		studioJSON(w, status, body)
 	}
 	var value struct {
 		Number  float64 `json:"number"`
@@ -220,6 +405,10 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 	if request.Action == "start" || request.Action == "prepare" {
 		preparing := request.Action == "prepare"
 		if s.automationRecording != nil {
+			if s.automationRecording.damaged() {
+				fail(409, s.automationRecording.damagedError())
+				return
+			}
 			fail(409, fmt.Errorf("keep or discard the retained automation take first"))
 			return
 		}
@@ -330,6 +519,32 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		studioJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
+	if damaged := s.automationRecording; damaged.damaged() {
+		switch request.Action {
+		case "archive-recovery":
+			archived, err := s.archiveAutomationDraft()
+			if err != nil {
+				fail(500, err)
+				return
+			}
+			s.automationRecording = nil
+			s.mu.Unlock()
+			studioJSON(w, 200, map[string]any{"ok": true, "archived": archived, "recoveryPath": damaged.RecoveryPath})
+			return
+		case "discard":
+			if err := s.removeAutomationDraft(); err != nil && !os.IsNotExist(err) {
+				fail(500, err)
+				return
+			}
+			s.automationRecording = nil
+			s.mu.Unlock()
+			studioJSON(w, 200, map[string]any{"ok": true, "recoveryPath": damaged.RecoveryPath})
+			return
+		default:
+			fail(409, damaged.damagedError())
+			return
+		}
+	}
 	recording := s.automationRecording
 	if recording == nil || request.Name != recording.ID || recording.Saving {
 		fail(409, fmt.Errorf("automation take changed; refresh the recording controls"))
@@ -351,6 +566,7 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 				recording.Invalid = true
 			}
 			s.releaseAutomationMonitor(recording)
+			finalizeAutomationRecording(recording)
 			_ = s.persistAutomationRecording(true)
 			fail(409, fmt.Errorf("playback changed; keep or discard this automation pass"))
 			return
@@ -362,6 +578,7 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 				recording.Invalid = true
 			}
 			s.releaseAutomationMonitor(recording)
+			finalizeAutomationRecording(recording)
 			_ = s.persistAutomationRecording(true)
 			fail(409, fmt.Errorf("loop or seek ended this pass; keep or discard its movements"))
 			return
@@ -370,6 +587,7 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 			recording.Active = false
 			// A bound pass keeps its last preview audible until capture ends;
 			// do not apply a 1025th value that cannot be saved.
+			finalizeAutomationRecording(recording)
 			_ = s.persistAutomationRecording(true)
 			fail(422, fmt.Errorf("automation take is full; finish recording before keeping this pass"))
 			return
@@ -383,15 +601,12 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 			recording.Points[len(recording.Points)-1] = point
 		} else {
 			recording.Points = append(recording.Points, point)
-			// Remove exact constant/straight runs without changing their curve.
-			if n := len(recording.Points); n >= 3 {
-				a, b, c := recording.Points[n-3], recording.Points[n-2], recording.Points[n-1]
-				slope := a.Value + (c.Value-a.Value)*float64(b.Tick-a.Tick)/float64(c.Tick-a.Tick)
-				if math.Abs(b.Value-slope) < 1e-9 {
-					recording.Points[n-2] = c
-					recording.Points = recording.Points[:n-1]
-				}
-			}
+			// Remove exact constant/straight runs without changing their
+			// curve, but only among finalized points: the new last point
+			// is the current tick and may still be replaced by another
+			// value at the same tick, which could rescue a peak that a
+			// straight run through the old value would have removed.
+			recording.Points = simplifyFinalizedAutomationPoints(recording.Points)
 		}
 		if err := s.persistAutomationRecording(false); err != nil {
 			fail(500, err)
@@ -426,6 +641,10 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		}
 		recording.Active = false
 		s.releaseAutomationMonitor(recording)
+		// Keep finalizes the tail: repeated ticks are already resolved,
+		// so the whole pass can now be simplified against its final
+		// values without losing a peak at the last recorded tick.
+		finalizeAutomationRecording(recording)
 		if err := s.persistAutomationRecording(true); err != nil {
 			fail(500, err)
 			return
@@ -468,7 +687,7 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		}
 		return
 	default:
-		fail(400, fmt.Errorf("choose start, value, keep or discard"))
+		fail(400, fmt.Errorf("choose start, value, keep, discard or archive-recovery"))
 		return
 	}
 }

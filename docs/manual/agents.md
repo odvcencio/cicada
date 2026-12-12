@@ -1729,6 +1729,41 @@ serialized with the history request. Browser AudioWorklet playback is reported
 asynchronously in qualification mode, so its start is not covered by the native
 transport's commit lock.
 
+## Studio automation recording recovery
+
+`GET /api/automation/recording` returns the retained recording pass (or
+`null`) plus a top-level `recovery` object with `state`, `path` and, when a
+draft is damaged, `error` and the `actions` that resolve it. The states are:
+
+- `missing`: no recovery draft exists for this score.
+- `recovered`: a valid retained draft was read back; `recording.state` is
+  `draft`, `prepared`, `invalid` or `capturing` as before. An active pass
+  reports `active`.
+- `invalid`: the draft exists but cannot be used (truncated or trailing
+  JSON, an unknown field, an invalid header or point ticks/values).
+- `inaccessible`: the draft exists but could not be read.
+
+In the `invalid` and `inaccessible` states `recording.state` is `damaged`
+and the recording also carries `recovery`, `recoveryError` and
+`recoveryPath`. The damaged bytes are preserved exactly: a new pass
+(`start`/`prepare`) is refused with HTTP 409 naming the state, cause and
+recovery path, and no checkpoint overwrites the draft. Only an explicit
+resolution clears the block: `POST /api/automation/recording` with
+`{"action":"archive-recovery"}` renames the draft to
+`automation-take.damaged-<timestamp>.json` beside it (replying with
+`archived`), or `{"action":"discard"}` deletes it. Either succeeds only
+when the rename/removal succeeds; afterwards a new pass may start. The
+Studio recorder shows the same cause and offers Archive damaged draft /
+Discard damaged draft.
+
+Recording itself keeps the current tick mutable until the transport
+advances: a value repeated at the same tick replaces the last point, and
+only finalized points are simplified while recording, so the checkpointed
+draft contains the unsimplified tail. The tail is finalized (simplified
+against its final values) on Keep, on stop and on loop/seek termination,
+so a peak such as `(0,0) (240,0.5) (480,1) (480,0)` survives restart, Keep
+and one Undo.
+
 ## Studio Create Mode endpoints
 
 The same revision-checked edit loop backs Studio's Create tab through five JSON
