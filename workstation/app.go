@@ -39,6 +39,8 @@ type studioApp struct {
 	bootstrapToken string
 	startersMu     sync.Mutex
 	startersCache  []createStarterCard
+	browserPollMu  sync.Mutex
+	browserPolls   map[string]struct{}
 }
 
 type workspaceOptions struct {
@@ -290,6 +292,10 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	app.Mount("POST /api/transport/browser-audio", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyBackendStream(w, r, b)
 	}))
+	app.Mount("GET /__browser/plan", http.HandlerFunc(s.serveBrowserPlan))
+	app.Mount("GET /api/browser/v1/plan", http.HandlerFunc(s.serveBrowserPlan))
+	app.Mount("POST /__browser/session", http.HandlerFunc(s.serveBrowserSession))
+	app.Mount("POST /__browser/preview", http.HandlerFunc(s.serveBrowserPreview))
 	app.Mount("POST /__code/analysis", http.HandlerFunc(codeAnalysis))
 	app.Mount("GET /media/takes/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.SetPathValue("id", strings.TrimSuffix(r.PathValue("id"), ".wav"))

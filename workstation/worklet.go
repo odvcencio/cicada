@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 
 	"m31labs.dev/cicada/host/kernelimage"
 	"m31labs.dev/cicada/kernel/cmd"
@@ -66,9 +67,13 @@ func StudioAudioBackend() worklet.Backend {
 func proxyBackendStream(w http.ResponseWriter, r *http.Request, b *backend) {
 	var body any
 	if r.Method == http.MethodPost {
-		raw, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4097))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(raw) > 4096 {
+			http.Error(w, "request exceeds 4096 bytes", http.StatusRequestEntityTooLarge)
 			return
 		}
 		if len(bytes.TrimSpace(raw)) > 0 {
@@ -86,24 +91,31 @@ func proxyBackendStream(w http.ResponseWriter, r *http.Request, b *backend) {
 		return
 	}
 	defer resp.Body.Close()
-	for _, key := range []string{
-		"Content-Type",
-		"Cache-Control",
-		"ETag",
-		"X-Content-Type-Options",
-		"Content-Length",
-		"X-Cicada-Revision",
-		"X-Cicada-Count-In-Bars",
-		"X-Cicada-Tempo-Milli",
-		"X-Cicada-Required-Capabilities",
-		"X-Cicada-Kernel-Flavor",
-	} {
+	// Buffer the reply under the limit before forwarding anything: an
+	// oversized (or redirected) upstream body is refused by name instead of
+	// being silently truncated at a copy limit.
+	data, failure := readLimitedUpstreamResponse(resp, r.Method == http.MethodHead, browserStreamResponseLimit)
+	if failure != nil {
+		http.Error(w, failure.Message, failure.Status)
+		return
+	}
+	for _, key := range browserForwardHeaders {
+		if key == "Content-Length" {
+			continue
+		}
 		if value := resp.Header.Get(key); value != "" {
 			w.Header().Set(key, value)
 		}
 	}
+	if r.Method == http.MethodHead {
+		if value := resp.Header.Get("Content-Length"); value != "" {
+			w.Header().Set("Content-Length", value)
+		}
+	} else {
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	}
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
+		_, _ = w.Write(data)
 	}
 }
