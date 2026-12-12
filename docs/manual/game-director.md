@@ -124,11 +124,10 @@ for (const message of decodeMessages(messageBytes)) game.handle(message);
 
 Here `manifest` is the parsed JSON that `cicada director` writes.
 
-[The browser game example](../../examples/game-director/game.mjs) initializes a
-worklet, returns its reusable message buffer, starts playback, and exposes
-`enterCombat`, `leaveCombat`, and `collectPickup` game events. Supply the kernel
-module, project image, manifest, and processor URL. The audio context and manifest
-must use the same sample rate. `workletSender` targets the existing `t: 'c'`
+A browser host supplies the kernel module, project image, manifest, and
+processor URL itself; wire its game events to `setState`, `setMacro`, and
+`triggerStinger`. The audio context and manifest must use the same sample rate.
+`workletSender` targets the existing `t: 'c'`
 command protocol. Supply a custom sender for another engine transport; it
 receives one `Uint8Array` command and must throw if it cannot enqueue it.
 
@@ -142,7 +141,20 @@ receives one `Uint8Array` command and must throw if it cannot enqueue it.
 | `LayerMask()` | `layerMask` | Last observed effective track mask |
 
 Tick zero means submit now. Positive ticks are absolute transport ticks, at 960
-per quarter note and 3,840 per bar. Use `bigint` in JS for exact 64-bit ticks.
+per quarter note. They are meter-aware positions, not a bar number times a
+fixed bar length: a bar's tick length follows the score's meter map (a 3/4 bar
+is 2,880 ticks, a 4/4 bar is 3,840), so take a bar's starting tick from that
+map — `seq.MeterMap.BarStart(bar)` in Go, or the kernel's `next_bar` export in
+a WASM host — and add any offset within the bar. The kernel resolves beat, bar,
+and phrase quantization against the same map. Use `bigint` in JS for exact
+64-bit ticks.
+
+An `OpSeek` encodes its target tick differently, as Arg0*3,840+Arg1, with
+Arg0 the quotient `tick/3840` and Arg1 the remainder `tick%3840` below 3,840
+(`cmd.SeekArgs` in Go). That 3,840 is the seek encoding's weight, not a bar
+length: seeking to tick 2,880 (bar 1 in 3/4) is Arg0 0, Arg1 2,880, and seeking
+to 9,600 is Arg0 2, Arg1 1,920.
+
 Queue events before their requested time; late arrivals report `Late` and cannot
 retroactively change audio. SDK calls validate names, ranges, and ticks before
 sending. The manifest owns IDs, sample rate, smoothing frames, and fade frames;
