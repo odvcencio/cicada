@@ -204,6 +204,15 @@ func consolidatedPatternDecl(
 	selected []Placement,
 	startTick, totalTicks int64,
 ) (string, error) {
+	for _, place := range selected {
+		if sp, ok := sourcePatterns[place.Content]; ok {
+			for _, attr := range sp.Attrs {
+				if _, _, feel := notation.FeelAttr(attr.Name); feel {
+					return "", refuse("feel_unsupported", "placements", "pattern %s uses nudge or lane swing, which consolidate does not carry", sp.Name)
+				}
+			}
+		}
+	}
 	firstPat := patternsByID[selected[0].Content]
 	canStep := true
 	stepTicks := firstPat.StepTicksOrDefault()

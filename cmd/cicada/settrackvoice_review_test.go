@@ -195,3 +195,18 @@ func TestVoiceChangeRefusesUnmodeledInput(t *testing.T) {
 		t.Fatalf("%v %+v", err, result.Error)
 	}
 }
+
+// A row the new voice cannot play is refused by check, so a voice change that
+// would leave it on the track is invalid, and the reason is check's.
+func TestVoiceChangeRefusesARowTheNewVoiceCannotPlay(t *testing.T) {
+	score := "cicada 2\ntempo 120\ninstrument glow { voice mono { out = saw(pitch) * env(gate, 200ms) * (0.5 + pressure * 0.5) } }\ntrack lead glow {}\npattern line { a2 c3 d3 e3\n pressure: 1 0 1 0 }\nscene main { lead = line }\nsong { main }\n"
+	result, err, after, changed := applyVoiceChange(t, score, `{"kind":"settrackvoice","track":"lead","voice":"acid"}`, false)
+	uses := ""
+	if result.Error != nil {
+		uses = strings.Join(result.Error.Uses, " ")
+	}
+	if err == nil || result.Error == nil || result.Error.Reason != "voice_change_invalid" || changed || after != score ||
+		!strings.Contains(uses, "the acid voice, which ignores pressure: rows, so the row would not change the sound") {
+		t.Fatalf("%v %+v changed=%v", err, result.Error, changed)
+	}
+}

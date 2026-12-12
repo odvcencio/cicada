@@ -305,11 +305,11 @@ func appendStepOffset(track *TrackChunk, pattern *seq.Pattern, absoluteStep, tic
 	}
 	start := tickOffset + absoluteStep*pattern.GridTicks()
 	end := tickOffset + (absoluteStep+1)*pattern.GridTicks()
-	if (absoluteStep+tickOffset/pattern.GridTicks())&1 != 0 {
-		start += (pattern.GridTicks()*int64(pattern.SwingPermille) + 500) / 1000
-	} else {
-		end += (pattern.GridTicks()*int64(pattern.SwingPermille) + 500) / 1000
-	}
+	// The pattern's own timing: swing on odd steps, plus any nudge or lane
+	// swing. With no feel this is the swing delay alone.
+	parity := absoluteStep + tickOffset/pattern.GridTicks()
+	start += seq.FeelDelay(pattern, parity)
+	end += seq.FeelDelay(pattern, parity+1)
 	if step.Tie {
 		if held.valid && held.end == start {
 			for i := 0; i < max(1, held.count); i++ {
@@ -415,7 +415,7 @@ func keySignature(key project.Key) (int8, uint8) {
 	root := int(key.Root)
 	minor := uint8(0)
 	switch key.Scale {
-	case "minor", "harmonic", "pent", "blues":
+	case "minor", "harmonic", "pent", "blues", "melodic":
 		root = (root + 3) % 12
 		minor = 1
 	case "dorian":
@@ -424,6 +424,10 @@ func keySignature(key project.Key) (int8, uint8) {
 		root = (root + 8) % 12
 	case "mixo":
 		root = (root + 5) % 12
+	case "lydian":
+		root = (root + 7) % 12
+	case "locrian":
+		root = (root + 1) % 12
 	}
 	return [12]int8{0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5}[root], minor
 }

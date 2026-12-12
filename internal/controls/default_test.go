@@ -39,6 +39,8 @@ func compiled(owner controls.Owner, c controls.Control, literal string) (any, bo
 		"tape":      func(v map[string]project.Value) (any, error) { return project.TapeParamsFromValues(v) },
 		"multiband": func(v map[string]project.Value) (any, error) { return project.MultibandParamsFromValues(v) },
 		"phaser":    func(v map[string]project.Value) (any, error) { return project.PhaserParamsFromValues(v) },
+		"bitcrush":  func(v map[string]project.Value) (any, error) { return project.BitcrushParamsFromValues(v) },
+		"clipper":   func(v map[string]project.Value) (any, error) { return project.ClipperParamsFromValues(v) },
 		"gate": func(v map[string]project.Value) (any, error) {
 			p, _, err := project.GateParamsFromValues(v)
 			return p, err
@@ -139,4 +141,18 @@ func TestCatalogDefaultsAreTheDefaultsInEffect(t *testing.T) {
 		t.Fatalf("only %d defaults checked", checked)
 	}
 	t.Logf("%d defaults checked against their compilers", checked)
+}
+
+// The clipper's settings that a macro, a lane or a scene refuses as "no live
+// controls yet" are the controls the catalog lists for it.
+func TestStaticClipperSettingsMatchTheCatalog(t *testing.T) {
+	var names []string
+	for _, c := range controls.All().Controls {
+		if c.Owner == "clipper" {
+			names = append(names, c.Name)
+		}
+	}
+	if !reflect.DeepEqual(names, paramdefs.StaticEffectSettings["clipper"]) {
+		t.Fatalf("catalog %v, paramdefs %v", names, paramdefs.StaticEffectSettings["clipper"])
+	}
 }

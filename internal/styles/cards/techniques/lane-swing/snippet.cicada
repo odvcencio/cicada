@@ -1,0 +1,13 @@
+cicada 2
+tempo 90
+key a minor
+track kit drums {}
+pattern beat drums {
+  swing = 57%
+  swing_ch = 74%
+  bd: X... .... X.x. ....
+  sd: .... X... .... X...
+  ch: xxxx xxxx xxxx xxxx
+}
+scene main { kit = beat }
+song { main*2 }

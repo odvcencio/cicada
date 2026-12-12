@@ -1,0 +1,63 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "boom-bap",
+  "name": "Boom bap",
+  "aliases": ["boom bap", "90s hip hop", "dusty hip hop", "mpc swing", "sp-1200", "nineties rap"],
+  "summary": "Kick on beats 1 and 3, snare on beats 2 and 4, highly swung 16th hats, a sine bass and 12-bit sampled drums at 90 to 110 BPM.",
+  "tempo": {"min_bpm": 90, "max_bpm": 110, "typical_bpm": 92, "basis": "sourced", "sources": ["A:dusty"], "typical_basis": "unsourced"},
+  "feel": [
+    {"text": "Highly swung.", "basis": "sourced", "sources": ["W:Boom bap"]},
+    {"text": "Swing is set per part: kick and snare at MPC 57 % on 8th notes, hats at 74 % on 16th notes.", "basis": "sourced", "sources": ["A:boom-bap"]},
+    {"text": "Cicada swing delays the odd steps of the pattern's own grid, by the percentage given. The kick and snare pattern uses step = 1/8, so swing = 57% moves its off-beat 8th notes. The hat pattern keeps 16th-note steps, so swing_ch = 74% and swing_oh = 74% move its odd 16th notes.", "value": "swing = 57%  swing_ch = 74%", "basis": "derived", "sources": ["A:boom-bap"]},
+    {"text": "The claps are late by a few milliseconds.", "basis": "sourced", "sources": ["A:boom-bap"]},
+    {"text": "The starter has no clap, so it puts the late offset on the snare.", "basis": "derived", "sources": ["A:boom-bap"]},
+    {"text": "The 4 ms is the starter's choice; no source gives a millisecond value.", "value": "nudge_sd = 4ms", "basis": "unsourced"},
+    {"text": "A tutorial writes its hip-hop drum grid at 87 BPM.", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "87 BPM is 3 BPM below this card's range of 90 to 110. NI labels the grid hip-hop in general, not boom bap, so the range stays.", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "Sampled soul and jazz vamps.", "basis": "unsourced"},
+    {"text": "A Dorian vamp from i to IV.", "value": "key d dorian", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "Kick on beats 1 and 3.", "value": "bd: X... .... X... ....", "basis": "sourced", "sources": ["W:Boom bap"]},
+    {"text": "A kick pickup.", "basis": "unsourced"},
+    {"text": "Snare on beats 2 and 4.", "value": "sd: .... X... .... X...", "basis": "sourced", "sources": ["W:Boom bap"]},
+    {"text": "Swung 16th hats, with an open hat on beat 4 of bar 2.", "basis": "sourced", "sources": ["A:boom-bap"]},
+    {"text": "Cicada writes the open hat on beat 4 of bar 2 in a 2-bar pattern.", "value": "oh: .... .... .... ....  .... .... .... x...", "basis": "derived", "sources": ["A:boom-bap"]},
+    {"text": "The starter writes the kick and snare on an 8th-note grid so that swing = 57% moves 8th notes. The same beats on 8 steps per bar are bd: X... X... and sd: ..X. ..X.", "value": "step = 1/8", "basis": "derived", "sources": ["W:Boom bap", "A:boom-bap"]},
+    {"text": "Rolls are rare.", "basis": "unsourced"},
+    {"text": "A hip-hop kick plays on steps 1, 4 and 11, with step 4 at velocity 71.", "value": "bd: X..x .... ..X. ....", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "The snare plays on beats 2 and 4, with a soft snare on step 16 of bar 2 at velocity 64.", "value": "sd: .... X... .... X...", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "The hats play on 8ths.", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "This grid differs from the sources above: its kick falls on step 11 and not on beat 3, and its hats are 8ths, not swung 16ths. The starter keeps the boom-bap grid.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "A sine bass in a simple pattern.", "basis": "sourced", "sources": ["A:boom-bap"]}
+  ],
+  "palette": [
+    {"text": "Vinyl samples.", "basis": "sourced", "sources": ["W:Boom bap"]},
+    {"text": "12-bit drums: the SP-1200 is 12-bit at 26.04 kHz.", "basis": "sourced", "sources": ["W:E-mu SP-1200"]},
+    {"text": "Cicada writes the SP-1200 sound as a bitcrush insert on the drum tracks. It is native only.", "value": "fx crush bitcrush { bits = 12 rate = 26040Hz }", "basis": "derived", "sources": ["W:E-mu SP-1200"]},
+    {"text": "Piano or guitar, and hiss.", "basis": "sourced", "sources": ["W:Lo-fi hip hop"]}
+  ],
+  "form": [
+    {"text": "A verse of 16 or 32 bars.", "basis": "sourced", "sources": ["MM-forms"]}
+  ],
+  "mix": [
+    {"text": "Little or no frequency information above 10 kHz.", "basis": "sourced", "sources": ["W:Bedroom pop"]},
+    {"text": "Vinyl crackle at a low level.", "basis": "sourced", "sources": ["A:dusty"]},
+    {"text": "The starter writes crackle as an authored noise instrument that plays a few hits at random, at -6 dB on its own track.", "value": "1?20", "basis": "derived", "sources": ["A:dusty"]},
+    {"text": "A dry mix.", "basis": "unsourced"},
+    {"text": "The lofi audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "lofi",
+  "mix_target_fit": "loose",
+  "techniques": ["lane-swing", "sampler-crunch", "mastering-chain", "nudge-layers"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "backbone", "lane": "sd", "is": "E(4,16)+2", "basis": "derived", "sources": ["W:Boom bap", "A:boom-bap"]},
+    {"pattern": "sixteenths", "lane": "ch", "is": "pulse:1", "basis": "derived", "sources": ["A:boom-bap"]},
+    {"pattern": "sixteenths-open", "lane": "oh", "is": "pulse:32+28", "basis": "derived", "sources": ["A:boom-bap"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 92, "key": "d dorian", "swing_percent": 57, "lane_swing_percent": {"ch": 74, "oh": 74}, "bars": 8, "native_only": true}
+}

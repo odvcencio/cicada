@@ -15,7 +15,9 @@ import (
 	edits "m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/internal/filetarget"
 	"m31labs.dev/cicada/internal/paramdefs"
+	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
+	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 )
@@ -431,11 +433,28 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 		}
 		if len(effectAddresses) == 0 && (isTrackInsert || isBusInsert) {
 			effectAddresses = project.EffectParamFields(semantic, effect.Name)
+		} else if isTrackInsert {
+			// The live settings of an effect on a track list the track's own row.
+			// The strip still shows the effect's other settings, in their order.
+			effectAddresses = mergeInsertAddresses(shownEffectFields(semantic, effect), effectAddresses)
 		}
 		for _, address := range effectAddresses {
 			descriptor, found := lookupEffectDescriptor(address.Param)
 			if !found {
 				continue
+			}
+			if paramdefs.IsInsertSlot(descriptor) {
+				// A slot row carries the setting of the effect at its stage: show
+				// that setting's own unit and range.
+				if stage, control, ok := engine.InsertSlotOf(kernelParamID(address.Param)); ok {
+					if slot, ok := paramdefs.InsertSlotDescriptor(effect.Kind, stage, control); ok {
+						slot.Source = strings.TrimPrefix(address.Address, effect.Name+".")
+						if def, ok := project.InsertSlotDefault(semantic, effect.Name, slot.Source); ok {
+							slot.Default = def // a reset writes what the effect plays unwritten
+						}
+						descriptor = slot
+					}
+				}
 			}
 			liveAddress := address.Address
 			if isTrackInsert || isBusInsert {
@@ -471,6 +490,61 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 		}
 	}
 	return view, nil
+}
+
+// shownEffectFields lists the settings a strip shows for an effect inserted on
+// a track: the registry's settings of its kind, or every setting the effect
+// takes when the registry has none of its kind (an amp). It is the list the
+// strip showed before the live settings became track rows.
+func shownEffectFields(p *project.Project, effect notation.Effect) []project.ParamAddress {
+	all := project.EffectParamFields(p, effect.Name)
+	registryRows := false
+	for _, row := range paramdefs.Registry {
+		registryRows = registryRows || strings.HasPrefix(row.ID, "fx."+effect.Kind+".")
+	}
+	if !registryRows {
+		return all
+	}
+	var shown []project.ParamAddress
+	for _, field := range all {
+		if _, ok := project.LookupParamDescriptor(field.Param); ok {
+			shown = append(shown, field)
+		}
+	}
+	return shown
+}
+
+// mergeInsertAddresses lays the live addresses of an effect over the list of
+// all its settings, keeping the list's order and the displayed value of a
+// setting whose live address has none (a compressor's automatic makeup).
+func mergeInsertAddresses(all, live []project.ParamAddress) []project.ParamAddress {
+	byAddress := make(map[string]project.ParamAddress, len(live))
+	for _, a := range live {
+		byAddress[a.Address] = a
+	}
+	merged := make([]project.ParamAddress, 0, len(all)+len(live))
+	for _, field := range all {
+		if a, ok := byAddress[field.Address]; ok {
+			if a.Value == nil {
+				a.Value = field.Value
+			}
+			merged = append(merged, a)
+			delete(byAddress, field.Address)
+			continue
+		}
+		merged = append(merged, field)
+	}
+	for _, a := range live {
+		if _, left := byAddress[a.Address]; left {
+			merged = append(merged, a)
+		}
+	}
+	return merged
+}
+
+func kernelParamID(name string) kernel.ParamID {
+	id, _ := kernel.FindParam(name)
+	return id
 }
 
 func lookupEffectDescriptor(id string) (paramdefs.Descriptor, bool) {
@@ -795,7 +869,7 @@ func mixerInsertCapability(kind, owner string, names []string, score *notation.S
 		if effect == nil {
 			return unsupported("insert references undeclared effect " + name)
 		}
-		if (kind == "track" || isGroupBus) && effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" {
+		if (kind == "track" || isGroupBus) && effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" && effect.Kind != "bitcrush" && effect.Kind != "clipper" {
 			return unsupported(effect.Kind + " as a " + kind + " insert is not implemented")
 		}
 		if kind == "bus" && !isGroupBus && (owner != "music" || effect.Kind != "comp") {

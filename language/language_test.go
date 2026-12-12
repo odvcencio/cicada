@@ -592,3 +592,17 @@ func TestDrumBarlineHighlights(t *testing.T) {
 		t.Fatalf("drum barline missing punctuation.delimiter.bar capture: %+v", spans)
 	}
 }
+
+func TestHighlightScaleLockValue(t *testing.T) {
+	src := []byte("cicada 1\nkey c melodic\ntrack lead wavetable {}\npattern p notes {\n  scale_lock = melodic\n  c4 d4\n}\nscene s { lead = p }\nsong { s*1 }\n")
+	spans, err := Highlight(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := captureOf(t, src, spans, 2, 7, "melodic"); len(got) != 1 || got[0] != "type.builtin" {
+		t.Fatalf("key scale captures %v", got)
+	}
+	if got := captureOf(t, src, spans, 5, 16, "melodic"); len(got) != 1 || got[0] != "constant" {
+		t.Fatalf("scale_lock value captures %v", got)
+	}
+}

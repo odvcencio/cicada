@@ -1,6 +1,6 @@
 # Cicada quick start for agents
 
-Cicada turns a text score into audio. A command that takes `--json` prints one
+Cicada turns a text score into audio. A command with `--json` prints one
 JSON document on standard output, on success and on failure: decide from it and
 the exit status (0 is success).
 
@@ -11,12 +11,17 @@ the exit status (0 is success).
 2. Write: replace `main.cicada` with your score (next section).
 3. Check: `cicada check --json main.cicada`. Go on when `valid` is true.
    `scores[0].revision` is what your next edit must send.
-4. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`. Go on
+4. Theory: `cicada theory main.cicada --json`. Fix each `warn` in `findings`,
+   or say why it stays.
+5. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`. Go on
    when `ok` and `loudness.target_met` are true.
-5. Listen: `cicada audition main.cicada --json`.
-6. Edit: put intents in `edit.json`, preview with
+6. Listen: `cicada audition main.cicada --json`.
+7. Edit: put intents in `edit.json`, preview with
    `cicada apply main.cicada edit.json --json`, then add `--write`. Go on when
    `ok` and `written` are true; repeat from step 3.
+
+For a named style, start with `cicada styles --recall "<words>"` and
+`cicada new demo --template <style id>`.
 
 Step 1 prints:
 
@@ -59,8 +64,8 @@ fx ceiling limiter { ceiling = -1dBTP }
 master { insert = ceiling }
 ```
 
-- Start every score with `cicada 2`. Outside a project, a score without it is
-  edition 1, and some edits are refused.
+- Start every score with `cicada 2`; outside a project, one without it is
+  edition 1 and some edits are refused.
 - `track <name> <voice> { settings }`. Voices include `drums`, `acid`, `piano`,
   `fm_bass` and `poly_keys`. Values carry units.
 - A pattern is 1 to 64 steps and repeats; 16 steps fill one bar. `.` is a
@@ -69,7 +74,7 @@ master { insert = ceiling }
   lowers it; they sound in the track's `octave` (default 2). `a1` and `c#3`
   are absolute (C4 is MIDI 60). `[1 3 5]` is a chord, except on `acid`, which
   plays it as three fast notes.
-- A drum pattern has one row per lane (`bd sd ch oh cp rs lt mt ht cb cy`), all
+- A drum pattern has a row per lane (`bd sd ch oh cp rs lt mt ht cb cy`), all
   the same length: `x` hit, `X` accent, `.` silence.
 - A scene gives each track a pattern (`stop` silences it). `song` plays scenes
   in order: `verse*4` is four bars of `verse`.
@@ -101,7 +106,7 @@ master { insert = ceiling }
   {"id": "bass", "masked": true, "level_vs_loudest_db": -27.9}]}
 ```
 
-- Too quiet: `tracks[].masked` (buried in the mix), or `level_vs_loudest_db`
+- Too quiet: `tracks[].masked` (buried), or `level_vs_loudest_db`
   far below 0: here the bass is 27.9 dB under the drums.
 - Too bright or dull: `tracks[].centroid_hz`; higher is brighter.
 - Silent: `tracks[].silent`, or a bar in `bars` whose `match` is `silent`.
@@ -133,8 +138,8 @@ A batch is checked whole and written as one revision, or not at all:
  "revision_after": "157ddfb89b2ad22a8ce78f68ca2e0a8d65881efeb189390352474943261b9c2c"}
 ```
 
-- `revision` is the SHA-256 of the score file in hex. Always send it: apply
-  refuses (`revision_mismatch`) if the file changed since.
+- `revision` is the file's SHA-256 in hex. Send it: apply refuses
+  (`revision_mismatch`) if the file changed.
 - Without `--write`, apply writes nothing and returns the `diff`.
 - `entity` names what an intent changes: `param:<track>.<control>`,
   `pattern:<name>`, `step:<pattern>/<index>` (from 0), or on drums
@@ -148,7 +153,7 @@ A batch is checked whole and written as one revision, or not at all:
 A refusal exits non-zero; `apply` and `render` give `error` with a stable
 `code` (branch on it) and a `message`.
 
-- `check`: each of `scores[].diagnostics` has `code`, `message`,
+- `check`: `scores[].diagnostics` each have `code`, `message`,
   `start.line`, `start.column`, often a `hint`, and sometimes a `fix` whose
   `intents` you apply with `fix.revision`.
 - `apply`: `error.code` is <!-- apply-error-codes -->`intent_refused`,
@@ -161,7 +166,7 @@ A refusal exits non-zero; `apply` and `render` give `error` with a stable
   best try, and `loudness.integrated_lufs` and `true_peak_dbtp` say what it
   reached: with no `remedy`, aim there or lower.
 
-## Three mistakes to avoid
+## Three mistakes
 
 1. A loudness target with no master limiter: the song `cicada new` writes
    fails at -14 LUFS with `loudness_shortfall_at_true_peak_ceiling`. Way out:
@@ -171,7 +176,7 @@ A refusal exits non-zero; `apply` and `render` give `error` with a stable
    yet; for the browser, keep the target at or below the error's
    `loudness.integrated_lufs`.
 2. Reusing a revision after a write: `revision_mismatch`. Way out: send
-   `revision_after` from the last apply, or run `check --json` again.
+   `revision_after` from the last apply, or run `check --json`.
 3. Guessing a name or a control: `apply` exits 1 with `intent_refused` and a
    message such as `unknown pattern "lines"` (`field` is `entity`) or
    `track keys does not expose sound parameter "cutoff"`. Way out: names from

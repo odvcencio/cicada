@@ -676,6 +676,22 @@ func patternSource(pattern Pattern, slot int, assigned, acidTrackOnly bool, proj
 	if pattern.Humanize != 0 {
 		out.WriteString("  humanize = " + strconv.Itoa(int(pattern.Humanize)) + "\n")
 	}
+	if pattern.NudgeTicks != 0 {
+		out.WriteString("  nudge = " + strconv.Itoa(int(pattern.NudgeTicks)) + "ticks\n")
+	}
+	for _, lane := range laneOrder {
+		feel, ok := pattern.LaneFeel[lane]
+		if !ok {
+			continue
+		}
+		if feel.SwingPercent100 != 0 {
+			out.WriteString("  swing_" + lane + " = " + percent100Text(feel.SwingPercent100) + "%\n")
+		}
+		if feel.NudgeTicks != nil {
+			out.WriteString("  nudge_" + lane + " = " + strconv.Itoa(int(*feel.NudgeTicks)) + "ticks\n")
+		}
+	}
+	out.WriteString(midiFXBodySource(pattern))
 	if pattern.Seed != projectSeed {
 		out.WriteString("  seed = " + strconv.FormatUint(uint64(pattern.Seed), 10) + "\n")
 	}
@@ -869,6 +885,25 @@ func trackMixerSource(track Track) (string, error) {
 	}
 	if track.Mixer.panSet {
 		write("pan", decimal(track.Mixer.Pan))
+	}
+	if track.Mixer.Trim != nil {
+		value, err := valueSource(*track.Mixer.Trim)
+		if err != nil {
+			return "", err
+		}
+		write("trim", value)
+	}
+	if track.Mixer.Polarity != "" {
+		write("polarity", track.Mixer.Polarity)
+	}
+	if track.Mixer.Stereo != "" {
+		write("stereo", track.Mixer.Stereo)
+	}
+	if track.Mixer.PanLeft != nil {
+		write("pan_left", decimal(*track.Mixer.PanLeft))
+	}
+	if track.Mixer.PanRight != nil {
+		write("pan_right", decimal(*track.Mixer.PanRight))
 	}
 	if track.Mixer.muteSet {
 		value := "off"

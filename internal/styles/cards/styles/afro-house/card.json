@@ -1,0 +1,54 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "afro-house",
+  "name": "Afro house",
+  "aliases": ["afro house", "afrohouse", "deep afro house"],
+  "summary": "A kick on every beat under layered hand percussion, a tonic pedal on G, a Gm9 pad and an off-beat sub hit at 110 to 125 BPM.",
+  "tempo": {"min_bpm": 110, "max_bpm": 125, "typical_bpm": 122, "basis": "sourced", "sources": ["NI-afro"], "typical_basis": "sourced", "typical_sources": ["NI-afro"]},
+  "feel": [
+    {"text": "A tutorial gives 110 to 125 BPM, usually 118 to 122, and uses 122 BPM.", "basis": "sourced", "sources": ["NI-afro"]},
+    {"text": "A second article gives 122 to 125 BPM.", "basis": "sourced", "sources": ["A:afro-house"]},
+    {"text": "A Wikipedia page gives 80 to 122 BPM.", "basis": "sourced", "sources": ["W:Afro house"]},
+    {"text": "No tutorial among the sources supports the 80 to 122 BPM range.", "basis": "unsourced"},
+    {"text": "The starter uses no swing; no source gives a swing percentage for this style.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "A one-chord groove on extended G minor, with a Gm9 pad.", "basis": "sourced", "sources": ["NI-afro"]},
+    {"text": "Cicada holds at most four pitches in a chord, so the starter writes Gm9 as G, B♭, F and A without its fifth, in the key of G minor.", "value": "key g minor   [1 3 7 2']", "basis": "derived", "sources": ["NI-afro"]}
+  ],
+  "drums": [
+    {"text": "A kick on every beat.", "basis": "sourced", "sources": ["EDM-afro"]},
+    {"text": "Cicada writes a kick on every beat as four hits in a 16-step bar.", "value": "bd: X... X... X... X...", "basis": "derived", "sources": ["EDM-afro"]},
+    {"text": "Layered hand percussion of djembe, shekere and congas sits under the kick.", "basis": "sourced", "sources": ["EDM-afro"]},
+    {"text": "Cicada has no djembe and no shekere. The starter's stand-ins are a conga from the modeled-percussion model_conga track, a shaker from the model_shaker track on every 16th step, and rim and high-tom hits on a drum track. The patterns are the starter's choice.", "value": "rs: .... .... .... ..x.   ht: .... x..x .... x...", "basis": "unsourced"},
+    {"text": "Vocals call and respond.", "basis": "sourced", "sources": ["EDM-afro"]},
+    {"text": "The starter has no vocals, so it has no call and response.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "A tonic pedal: G2 is held until the last two notes, C3 and D3.", "basis": "sourced", "sources": ["NI-afro"]},
+    {"text": "The starter strikes G2 at bars 9, 13 and 16, holds it, and plays C3 on step 13 and D3 on step 15 of bar 16.", "basis": "derived", "sources": ["NI-afro"]},
+    {"text": "An off-beat sub hit.", "basis": "sourced", "sources": ["A:afro-house"]},
+    {"text": "The starter reads the off-beat sub hit as a G1 on step 3 of each beat. G1 is 49.0 Hz, inside the sub range of D#1 to G#1, 38.89 to 51.91 Hz.", "value": "g1 on steps 3, 7, 11, 15", "basis": "derived", "sources": ["EDM-dnb", "A:afro-house"]}
+  ],
+  "palette": [
+    {"text": "A Gm9 pad at -22.9 dB, high-passed at 142 Hz.", "basis": "sourced", "sources": ["NI-afro"]},
+    {"text": "The starter high-passes the pad with an eq insert at 142 Hz.", "value": "fx padhp eq { type = highpass frequency = 142Hz }", "basis": "derived", "sources": ["NI-afro"]},
+    {"text": "The pad level is -8 dB, not -22.9 dB: at -22.9 dB the pad held 0.1 % of the energy in the starter's audition and could not be heard against the other tracks.", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "The full texture is in place by bar 25.", "basis": "sourced", "sources": ["NI-afro"]},
+    {"text": "The 16-bar starter brings in the bass, rim, toms, pad and sub at bar 9, and reaches the pedal's last two notes at bar 16.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "In one session the faders sat at -4.2 dB for drums, -7.3 for keys, -11.1 for bass, -22.9 for the pad and -26.4 for the arp.", "basis": "sourced", "sources": ["NI-afro"]},
+    {"text": "The house audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "house",
+  "mix_target_fit": "loose",
+  "techniques": ["sub-in-range", "mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "four", "lane": "bd", "is": "E(4,16)", "basis": "derived", "sources": ["EDM-afro"]},
+    {"pattern": "offbeat-sub", "is": "pulse:4+2", "basis": "derived", "sources": ["EDM-dnb", "A:afro-house"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 122, "key": "g minor", "swing_percent": 50, "bars": 16, "native_only": true}
+}

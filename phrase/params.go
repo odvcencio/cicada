@@ -20,6 +20,10 @@ const (
 	Major
 	Mixolydian
 	Blues
+	Lydian
+	Locrian
+	MelodicMinor
+	MajorPent
 )
 
 type Structure uint8
@@ -128,7 +132,7 @@ func DefaultParams() Params {
 }
 
 func normalize(p Params) (normalizedParams, error) {
-	if p.Key > 11 || p.Scale > Blues {
+	if p.Key > 11 || p.Scale > MajorPent {
 		return normalizedParams{}, fmt.Errorf("invalid key or scale")
 	}
 	if p.RootOctave == 0 {

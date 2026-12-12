@@ -499,7 +499,11 @@ func checkVoiceChange(st *staged, score *notation.Score, track, oldKind, newKind
 				change.unmodeled = append(change.unmodeled, fmt.Sprintf("%s: the voice check does not model what %s does with %s", where, oldKind, input))
 			case effect == notation.EffectRefuses:
 				if !diagnose {
-					change.invalid = append(change.invalid, fmt.Sprintf("%s: %s refuses its %s", where, newKind, input))
+					text := fmt.Sprintf("%s: %s refuses its %s", where, newKind, input)
+					if reason := notation.VoiceInputRefusal(score, newKind, input); reason != "" {
+						text += ": " + reason
+					}
+					change.invalid = append(change.invalid, text)
 				}
 			case before == effect:
 			default:

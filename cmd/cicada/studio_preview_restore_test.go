@@ -124,6 +124,14 @@ func previewRestoreSource(fixture previewRestoreFixture, descriptor paramdefs.De
 		ampDefinition = "fx prefx eq {}\nfx drivefx drive { " + field + "=" + authoredPreviewRestoreValue(descriptor, value) + " }\n"
 		body = "insert=prefx -> drivefx"
 	}
+	if strings.HasPrefix(descriptor.ID, "track.comp.") {
+		field := strings.TrimPrefix(descriptor.ID, "track.comp.")
+		if field == "gain" {
+			field = "makeup" // the compressor effect calls its gain control makeup
+		}
+		ampDefinition = "fx compfx comp { " + field + "=" + authoredPreviewRestoreValue(descriptor, value) + " }\n"
+		body = "insert=compfx"
+	}
 	sceneSetting := ""
 	if fixture.kit && strings.HasPrefix(descriptor.ID, "drum.") {
 		body = "" // Named-kit synthesis settings are authored on the scene.

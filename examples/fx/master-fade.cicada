@@ -1,0 +1,43 @@
+cicada 2
+
+title "Master fade-out"
+
+tempo 120
+
+key a minor
+
+seed 7
+
+// An automate lane on master.level fades the whole song out. The lane moves
+// only the master level; a loudness target's export gain stays apart from it.
+// The level moves with 5 ms of smoothing, so the fade has no steps. Native
+// playback and render fade; the browser profile refuses a score that moves it.
+track bass fm_bass {}
+
+track chords poly_keys {
+  octave = 3
+}
+
+pattern pulse {
+  1 . . 1 . . 1 . 6, . . 6, . . 7, .
+}
+
+pattern progression {
+  [1 3 5] - - - - - - . [6, 1 3] - - - - - - .
+}
+
+scene main {
+  bass = pulse
+  chords = progression
+}
+
+master { level = 0dB }
+
+// Hold the level for four bars, then fall to -60 dB by the end of bar 8.
+automate master.level {
+  @1.1.1 0dB
+  @5.1.1 0dB
+  @9.1.1 -60dB
+}
+
+song { main*8 }

@@ -1,0 +1,84 @@
+cicada 2
+
+title "Hard techno"
+
+tempo 150
+
+key e phrygian
+
+fx crunch drive {
+  shape = hard
+  gain = 14dB
+  mix = 1
+}
+
+fx pump comp {
+  sidechain = kit
+  ratio = 8
+  attack = 2ms
+  release = 90ms
+  threshold = -30dB
+}
+
+track kit drums {
+  level = -12dB
+  insert = crunch
+  bd_tune = 52Hz
+  bd_decay = 240ms
+}
+
+track hats drums {
+  level = -10dB
+}
+
+track bass fm_bass {
+  level = -9dB
+  insert = pump
+}
+
+track acid acid {
+  level = 6dB
+  cutoff = 900Hz
+  reso = 0.6
+  envmod = 0.6
+}
+
+pattern kick drums {
+  bd: X... X... X... X...
+}
+
+pattern offbeat drums {
+  oh: ..x. ..x. ..x. ..x.
+}
+
+pattern offbeat-sixteenths drums {
+  oh: ..x. ..x. ..x. ..x.
+  ch: x.x. x.x. x.x. x.x.
+}
+
+pattern off-bass {
+  . . 1 . . . 1 . . . 1 . . . 1 .
+}
+
+pattern acid-line {
+  1 . 1 . 1^ . 1 . 2 . 1 . 1^ . 5 .
+}
+
+scene intro {
+  kit = kick
+  hats = offbeat
+  bass = stop
+  acid = stop
+}
+
+scene drop {
+  kit = kick
+  hats = offbeat-sixteenths
+  bass = off-bass
+  acid = acid-line
+}
+
+song {
+  intro*8
+  drop*8
+}

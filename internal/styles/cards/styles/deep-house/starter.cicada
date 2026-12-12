@@ -1,0 +1,72 @@
+cicada 2
+
+title "Deep house"
+
+tempo 120
+
+key a dorian
+
+track drums drums {}
+
+track bass fm_bass {
+  level = -4dB
+}
+
+track chords poly_keys {
+  octave = 3
+}
+
+pattern beat drums {
+  swing = 54%
+  bd: X... X... X... X...
+  cp: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+  oh: ..x. ..x. ..x. ..x.
+}
+
+pattern beat-busy drums {
+  swing = 54%
+  bd: X... X... X... X...
+  cp: .... X... .... X...
+  ch: xxxx xxxx xxxx xxxx
+  oh: ..x. ..x. ..x. ..x.
+}
+
+pattern root {
+  swing = 54%
+  1, . 1, . . 1, . . 1, . 1, . . 1, . .
+}
+
+pattern fifth {
+  swing = 54%
+  5, . 5, . . 5, . . 5, . 5, . . 5, . .
+}
+
+pattern minor-ninth {
+  swing = 54%
+  [1 3 7 2'] - - - - - - - - - - - - - - -
+}
+
+pattern minor-seventh {
+  swing = 54%
+  [5 7 2' 4'] - - - - - - - - - - - - - - -
+}
+
+scene home {
+  drums = beat
+  bass = root
+  chords = minor-ninth
+}
+
+scene away {
+  drums = beat-busy
+  bass = fifth
+  chords = minor-seventh
+}
+
+song {
+  home*2
+  away*2
+  home*2
+  away*2
+}

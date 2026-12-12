@@ -1,0 +1,62 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "techno",
+  "name": "Techno",
+  "aliases": ["peak-time techno", "melodic techno", "rolling techno"],
+  "summary": "Four-on-the-floor kick with ghost kicks, 16th hats and a rumble under the kick, built by adding and removing layers.",
+  "tempo": {"min_bpm": 120, "max_bpm": 150, "typical_bpm": 131, "basis": "sourced", "sources": ["W:Techno"], "typical_basis": "sourced", "typical_sources": ["A:techno"]},
+  "feel": [
+    {"text": "Melodic techno runs 120 to 123 BPM.", "basis": "sourced", "sources": ["A:melodic"]},
+    {"text": "Peak-time swing is 20 % on the Attack author's own scale, which is not Cicada's.", "basis": "sourced", "sources": ["A:techno"]},
+    {"text": "Melodic techno swing is 10 % on the Attack author's own scale.", "basis": "sourced", "sources": ["A:melodic"]},
+    {"text": "Cicada's swing runs from 50 % (none) to 75 %. The starter writes 52 %, a light swing, because no source maps the Attack scale to Cicada's.", "value": "swing = 52%", "basis": "unsourced"},
+    {"text": "An open hat is pushed late and sits at about 50 % velocity.", "basis": "sourced", "sources": ["A:techno"]},
+    {"text": "The starter writes the open hat at x5 (velocity 70 of 127), the step nearest to 50 %, and moves the lane late.", "value": "oh: ..x5. ..x5. ..x5. ..x5.", "basis": "derived", "sources": ["A:techno"]},
+    {"text": "The 12 ms offset is the starter's choice; no source gives a millisecond value for techno.", "value": "nudge_oh = 12ms", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "A one-note or Phrygian riff.", "value": "key a phrygian", "basis": "unsourced"},
+    {"text": "Melodic techno uses Aeolian loops.", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "Peak-time kick: X..x X... X..x X..., with a ghost kick before beats 2 and 4.", "value": "bd: X..x X... X..x X...", "basis": "derived", "sources": ["A:techno"]},
+    {"text": "Claps on a 16th grid with ghost notes.", "basis": "sourced", "sources": ["A:techno"]},
+    {"text": "The starter's clap ghosts on steps 4, 11 and 16 at x2 are its own choice.", "value": "cp: ...x2 X... ..x2. X..x2", "basis": "unsourced"},
+    {"text": "An off-beat hat plus 16th hats.", "value": "oh: ..x. ..x. ..x. ..x.   and   ch: xxxx xxxx xxxx xxxx", "basis": "sourced", "sources": ["A:techno"]},
+    {"text": "A tom on every 16th, low-passed.", "value": "lt: xxxx xxxx xxxx xxxx", "basis": "sourced", "sources": ["A:techno"]},
+    {"text": "The starter writes the closed hats and the low toms at velocity x3, softer than its x5 open hat; no source gives a velocity for them.", "value": "ch: x3x3x3x3 x3x3x3x3 x3x3x3x3 x3x3x3x3   lt: x3x3x3x3 x3x3x3x3 x3x3x3x3 x3x3x3x3", "basis": "unsourced"},
+    {"text": "Melodic techno has a short four-on-the-floor kick.", "basis": "sourced", "sources": ["A:melodic"]},
+    {"text": "Melodic techno plays one clap at the end of 2 bars and two at the end of 4.", "basis": "sourced", "sources": ["A:melodic"]},
+    {"text": "Melodic techno has off-beat hats, 16th maracas and a rim on the up beats pushed early.", "basis": "sourced", "sources": ["A:melodic"]}
+  ],
+  "bass": [
+    {"text": "The rumble: reverb and low toms under the kick, resonated at the root.", "basis": "sourced", "sources": ["A:techno"]},
+    {"text": "The starter plays low toms through a 140 Hz low-pass into a reverb send. It does not tune the reverb to the root.", "value": "insert = lows", "basis": "derived", "sources": ["A:techno"]},
+    {"text": "The 140 Hz low-pass is the starter's choice; no source gives a frequency.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "TR-909 drums.", "basis": "sourced", "sources": ["W:Techno"]},
+    {"text": "Stabs and noise.", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "The arrangement adds and removes layers, with filters and automation.", "basis": "sourced", "sources": ["W:Techno"]}
+  ],
+  "mix": [
+    {"text": "A clap reverb of about 10 %.", "basis": "sourced", "sources": ["A:techno"]},
+    {"text": "The starter writes the clap send as send hall = -20dB, a gain of 0.1, into a return with mix = 1 (all wet), so the claps' reverb is about 10 %.", "value": "fx hall reverb { mix = 1 }   send hall = -20dB", "basis": "derived", "sources": ["A:techno"]},
+    {"text": "The rumble send (-15 dB) and the stab send (-19 dB) are the starter's choice; no source gives a level for them.", "value": "send hall = -15dB   send hall = -19dB", "basis": "unsourced"},
+    {"text": "A mono, dense low end.", "basis": "unsourced"},
+    {"text": "Sidechain ducking in techno can use a drawn volume curve of one quarter note, in band mode so that only the low band, below about 300 Hz, ducks.", "basis": "sourced", "sources": ["CG-sc"]},
+    {"text": "A techno track measures -5 LUFS integrated.", "basis": "sourced", "sources": ["EDM-lufs"]},
+    {"text": "The techno audition target is the closest of the 10 targets.", "basis": "unsourced"}
+  ],
+  "mix_target": "techno",
+  "mix_target_fit": "close",
+  "techniques": ["mono-low-end", "kick-bass-duck", "bus-glue", "lane-swing", "mastering-chain", "nudge-layers", "ott-multiband", "sidechain-pump", "low-band-duck", "volume-shaper-pump", "loudness-lane", "filter-sweep-lane"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "beat", "lane": "oh", "is": "pulse:4+2", "basis": "derived", "sources": ["A:techno"]},
+    {"pattern": "beat", "lane": "ch", "is": "pulse:1", "basis": "derived", "sources": ["A:techno"]},
+    {"pattern": "low-toms", "lane": "lt", "is": "pulse:1", "basis": "derived", "sources": ["A:techno"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 131, "key": "a phrygian", "swing_percent": 52, "bars": 8, "native_only": true}
+}

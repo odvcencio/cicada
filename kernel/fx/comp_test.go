@@ -15,10 +15,10 @@ func TestCompressorBoundsAndGainComputer(t *testing.T) {
 	}
 	for _, mutate := range []func(*CompParams){
 		func(p *CompParams) { p.Detect = 2 },
-		func(p *CompParams) { p.Threshold = -41 },
-		func(p *CompParams) { p.Ratio = 21 },
+		func(p *CompParams) { p.Threshold = -60.1 },
+		func(p *CompParams) { p.Ratio = 100.1 },
 		func(p *CompParams) { p.Knee = 13 },
-		func(p *CompParams) { p.AttackMs = .09 },
+		func(p *CompParams) { p.AttackMs = .009 },
 		func(p *CompParams) { p.ReleaseMs = 9 },
 		func(p *CompParams) { p.Mix = math.NaN() },
 	} {

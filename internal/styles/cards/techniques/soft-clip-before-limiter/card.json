@@ -1,0 +1,196 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "soft-clip-before-limiter",
+  "name": "Soft clip before the limiter",
+  "aliases": [
+    "clip before limiting",
+    "soft clipper",
+    "trim peaks before the limiter",
+    "clip then limit"
+  ],
+  "summary": "A clipper directly before the last master limiter trims peaks so that the limiter takes less reduction for the same loudness; the limiter goes last with a ceiling of -1 dBTP, and a loudness target's export gain enters ahead of the clipper.",
+  "when": [
+    {
+      "text": "A soft clip goes before the limiter, with a clip amount under 6 %.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-limit"
+      ]
+    },
+    {
+      "text": "The limiter should take 2 to 3 dB of reduction; more than 3 dB brings artifacts.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-limit"
+      ]
+    },
+    {
+      "text": "Drum-bus drive is 10 % in one Jersey garage walkthrough and 25 % in a UK garage one.",
+      "basis": "sourced",
+      "sources": [
+        "A:jersey",
+        "A:ukg"
+      ]
+    },
+    {
+      "text": "Peaks stay below -1 dBTP, or below -2 dBTP when the master is louder than -14 LUFS.",
+      "basis": "sourced",
+      "sources": [
+        "Spotify"
+      ]
+    },
+    {
+      "text": "Do not hard-clip where transients matter.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-analog"
+      ]
+    },
+    {
+      "text": "A soft clip sits before the limiter to trim peaks.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-limit"
+      ]
+    },
+    {
+      "text": "Saturation adds even harmonics from 'tracing' and odd harmonics from 'pinch'.",
+      "basis": "sourced",
+      "sources": [
+        "Abl-fx"
+      ]
+    },
+    {
+      "text": "None of those percent amounts has a Cicada form. The clipper takes a ceiling in dB, and the drive effect takes shape, gain, tone and mix.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "On the master, clip and then limit, so that the limiter needs less reduction for equal loudness; some engineers clip, limit and clip again.",
+      "basis": "sourced",
+      "sources": [
+        "PE-clip"
+      ]
+    },
+    {
+      "text": "Oversample the clipper unless aliasing is wanted.",
+      "basis": "sourced",
+      "sources": [
+        "PE-clip"
+      ]
+    },
+    {
+      "text": "A clipped snare hit is acceptable; a clipped piano is not.",
+      "basis": "sourced",
+      "sources": [
+        "PE-clip"
+      ]
+    },
+    {
+      "text": "A limiter at its fastest attack can serve as a clipper.",
+      "basis": "sourced",
+      "sources": [
+        "Splice-hyper"
+      ]
+    },
+    {
+      "text": "No source gives an amount in dB for clipping on the master; the only amount is the 'under 6 %' above.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Cicada has a clipper insert (shape hard or soft, ceiling -24 to 12 dB, oversample on by default). The snippet writes ceiling = 0dB and shape = soft. No source gives a ceiling for a master clipper, so 0dB is Cicada's choice, made by measuring what the limiter does (below).",
+      "basis": "unsourced"
+    },
+    {
+      "text": "With a loudness target (cicada render --loudness), the export gain enters ahead of a clipper that sits directly before the last master limiter, so the clipper cuts the peaks of the gained signal and the limiter takes less. In this snippet the clipper is the first master insert, so cicada render --json reports loudness.gain_stage = master_input: the gain joins at the input of the master chain, still ahead of the clipper. With one insert before the clipper it reports before_clipper (see mastering-chain).",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Measured with this card's snippet against the same score with the clipper removed (master { insert = dynamics.limiter }), cicada render --loudness T --json: at -14 LUFS the last limiter takes 0.00 dB with and without the clipper, so there is nothing for the clipper to save at that target. At -10 LUFS the last limiter takes 3.70 dB without the clipper and 1.90 dB with it, and the render reads -10.16 and -10.41 LUFS (target met within the default 0.5 LU tolerance both times). At -9 LUFS it takes 4.88 dB without it, at the +12 dB input gain cap, and 2.35 dB with it at +11.82 dB of gain, reading -9.48 and -9.12 LUFS. The sourced 2 to 3 dB for the limiter holds with the clipper at -9 LUFS and fails without it.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "cicada audition does not show a master clipper: it reads the mix without the export gain. On this snippet its crest factor (11.3 dB), PLR (11.0 dB), sample peak (-9.0 dBFS) and integrated loudness (-19.9 LUFS) are the same with and without the clipper. Read loudness.last_limiter_reduction_db in cicada render --json instead.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "oversample = on shapes the signal at twice the sample rate and delays the clipper's signal by 31 frames (0.65 ms at 48 kHz). The engine makes the delay up: the snippet's master stem with oversample on and with it off line up at a lag of 0 frames (cross-correlation over plus and minus 80 frames, on a variant with ceiling = 12dB that cuts nothing). The oversampling costs a little limiter room at this target: with oversample = off the last limiter takes 1.78 dB at -10 LUFS and 2.12 dB at -9 LUFS, against 1.90 dB and 2.35 dB with it on.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "What oversample = on guarantees and what it does not. Measured on a variant of the snippet with ceiling = -12dB, shape = hard and no limiter, the master peak is -12.00 dBFS with oversample = off and -11.51 dBFS with it on, 0.49 dB over the ceiling; with shape = soft it is -12.04 and -11.68 dBFS. The clipper manual states that with oversampling on the output can pass the ceiling by up to 5.5 dB on fast peaks and never more, and that with it off the output never passes it; this card did not re-measure the 5.5 dB. The limiter after the clipper holds the final peak.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "A soft clip adds harmonics as it flattens peaks, so the numbers above do not say how the clipped master sounds; listen before you trust it.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "shape",
+      "value": "soft",
+      "basis": "derived",
+      "sources": [
+        "iZ-limit"
+      ]
+    },
+    {
+      "name": "ceiling",
+      "value": "0dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "oversample",
+      "value": "on",
+      "basis": "derived",
+      "sources": [
+        "PE-clip"
+      ]
+    },
+    {
+      "name": "ceiling",
+      "value": "-1dBTP",
+      "basis": "sourced",
+      "sources": [
+        "Spotify"
+      ]
+    },
+    {
+      "name": "lookahead",
+      "value": "4ms",
+      "basis": "unsourced"
+    },
+    {
+      "name": "release",
+      "value": "100ms",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Import std/dynamics and run cicada lib update in the project folder (it provides dynamics.limiter).",
+    "Declare fx clip clipper { ceiling = 0dB shape = soft oversample = on } and write the master chain with the clipper directly before the limiter and the limiter last: master { insert = clip -> dynamics.limiter }.",
+    "Run cicada render with --loudness set to the lane you want (-14 for streaming; -10 or -9 where the limiter works) and --json. Read loudness.last_limiter_reduction_db, and lower the clipper's ceiling if it is over 3 dB.",
+    "Run cicada audition and check that true_peak_high does not appear. A master clipper does not show in audition's numbers.",
+    "To compare, remove the clipper from the chain and render to the same target: the limiter's reduction is what the clipper saved.",
+    "For drum peaks before the bus, see clipper-on-drums."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [
+        "std/dynamics"
+      ],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "uk-garage",
+    "tech-house",
+    "phonk",
+    "hyperpop"
+  ],
+  "advice": [
+    "true_peak_high"
+  ]
+}

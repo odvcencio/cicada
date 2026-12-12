@@ -77,7 +77,7 @@ func TestSeedFixturesAndReferenceTrace(t *testing.T) {
 
 func TestGenerateStructuresCompileBackToSameBars(t *testing.T) {
 	for _, structure := range []Structure{A, AABA, ABAB, ABAC, AAAB} {
-		for scale := Minor; scale <= Blues; scale++ {
+		for scale := Minor; scale <= MajorPent; scale++ {
 			for seed := uint64(0); seed < 20; seed++ {
 				params := DefaultParams()
 				params.Structure, params.Scale, params.Seed = structure, scale, seed
@@ -143,7 +143,7 @@ func compiledScenePattern(score *notation.Score, sceneName string) (seq.Pattern,
 
 func TestGenerateDefaultSeedPopulation(t *testing.T) {
 	rootOnsets, totalOnsets := 0, 0
-	for scale := Minor; scale <= Blues; scale++ {
+	for scale := Minor; scale <= MajorPent; scale++ {
 		for seed := uint64(0); seed < 10_000; seed++ {
 			params := DefaultParams()
 			params.Scale, params.Seed = scale, seed

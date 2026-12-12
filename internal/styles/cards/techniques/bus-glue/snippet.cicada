@@ -1,0 +1,14 @@
+cicada 2
+import "std/dynamics"
+tempo 124
+key a minor
+// dynamics.bus-glue is a compressor that sets detect = rms, ratio = 2, attack = 30ms,
+// release = 30ms and threshold = -14dB. Check that it takes about 2 to 3 dB off the peaks.
+track kit drums { insert = dynamics.bus-glue }
+pattern beat drums {
+  bd: X... X... X... X...
+  sd: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+}
+scene main { kit = beat }
+song { main*2 }

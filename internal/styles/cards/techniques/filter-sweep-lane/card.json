@@ -1,0 +1,87 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "filter-sweep-lane",
+  "name": "Sweep a filter with a lane",
+  "aliases": [
+    "filter sweep",
+    "automate the filter",
+    "automate eq frequency",
+    "open the low-pass",
+    "low-pass sweep"
+  ],
+  "summary": "An automate lane on the frequency of a low-pass EQ that sits second in a track's insert chain, addressed by its effect name and ending with smooth, opens or closes a filter over 8 bars; the centroid of the track rises or falls bar by bar.",
+  "when": [
+    {
+      "text": "A techno arrangement adds and removes layers, with filters and automation.",
+      "basis": "sourced",
+      "sources": [
+        "W:Techno"
+      ]
+    },
+    {
+      "text": "Filter sweeps over 8 bars.",
+      "basis": "sourced",
+      "sources": [
+        "A:drill-a"
+      ]
+    },
+    {
+      "text": "A setting of an effect inserted on a track is live by the effect's name. Each effect needs one name of its own, so two EQs on a track are fx tone eq and fx sweep eq, and automate sweep.frequency moves the second one. A lane moves a setting from the value its fx block writes.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The lane's shapes are step, linear, smooth, exponential and curve; linear is the default, and a frequency lane interpolates in log frequency. The snippet's second point has smooth.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Measured with this card's snippet: the spectral centroid (magnitude-weighted mean frequency of a Hann-windowed FFT of each bar of the pad stem from cicada stems, left and right channels averaged) rises bar by bar from 413 Hz in bar 1 to 2678 Hz in bar 8: 413, 466, 626, 936, 1393, 1915, 2371 and 2678 Hz. With the two values swapped (400Hz at bar 9 and 8kHz at bar 1) it falls: 2715, 2341, 1835, 1363, 946, 659, 473 and 407 Hz. With the lane removed it stays between 393 and 420 Hz.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The snippet is native only: cicada check --profile browser refuses an automate lane that moves a live insert control, which portable images do not have.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The numbers say that the brightness moves in one direction without a jump; they do not say how the sweep sounds, so listen to it.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "type",
+      "value": "lowpass",
+      "basis": "unsourced"
+    },
+    {
+      "name": "frequency",
+      "value": "400Hz",
+      "basis": "unsourced"
+    },
+    {
+      "name": "q",
+      "value": "0.7",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Declare each EQ with its own name: fx tone eq { type = high_shelf frequency = 6kHz gain = 2dB } and fx sweep eq { type = lowpass frequency = 400Hz q = 0.7 }.",
+    "Insert both on the track in order: track pad poly_keys { octave = 3 insert = tone -> sweep }.",
+    "Write the lane on the second EQ's name: automate sweep.frequency { @1.1.1 400Hz @9.1.1 8kHz smooth }.",
+    "To close the filter instead, swap the two values.",
+    "Run cicada stems and compare the pad stem's spectral centroid bar by bar: it should rise, or fall, without a jump.",
+    "Native only: cicada check --profile browser refuses a lane on a live insert control."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "drill",
+    "techno"
+  ],
+  "advice": []
+}

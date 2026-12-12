@@ -1,0 +1,199 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "mono-low-end",
+  "name": "Keep the low end mono",
+  "aliases": [
+    "bass mono",
+    "mono bass",
+    "centre the sub",
+    "width bass mono"
+  ],
+  "summary": "Keep sub energy centred: a width effect with bass_mono, or an eq with channel = side and two high-pass bands, removes side energy below a set frequency; cicada audition shows the result in stereo_mix.low_side_vs_mid_db.",
+  "when": [
+    {
+      "text": "Keep sub energy centred.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "High-pass the side channel at 100 Hz, 24 dB/octave, linear phase.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-ms"
+      ]
+    },
+    {
+      "text": "Ableton's Bass Mono effect ranges from 50 to 500 Hz.",
+      "basis": "sourced",
+      "sources": [
+        "Abl-fx"
+      ]
+    },
+    {
+      "text": "A minimum-phase filter shifts the stereo image far above its cutoff.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-ms"
+      ]
+    },
+    {
+      "text": "A side-only exciter disappears completely in mono.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-ms"
+      ]
+    },
+    {
+      "text": "Check any Haas delay in mono; it comb-filters unless it is applied to the side channel.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-haas"
+      ]
+    },
+    {
+      "text": "Cicada's bass_mono high-passes the side channel with one second-order filter (12 dB/octave, minimum phase) and accepts 20 to 500 Hz. It is not the 24 dB/octave linear-phase filter of the source, so 100 Hz is the same number with a gentler slope.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "An eq with channel = side filters only the side. Two high-pass bands at one corner with q 0.5412 and 1.3066 make a 24 dB/octave fourth-order Butterworth high-pass, the slope the source names. It is minimum phase: Cicada has no linear-phase EQ. A side EQ works on a track insert, a group bus insert and the master, and the browser profile refuses it (cicada check --profile browser reports that it processes the side channel only).",
+      "basis": "unsourced"
+    },
+    {
+      "text": "A track's insert chain runs before the track's pan, so a side EQ on a track insert filters the width the sound makes itself and not the width the pan adds; on a mono voice it changes nothing. To filter a panned track, put the side EQ on the master or on a group bus the track plays into.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Measured with this card's snippet, its pad moved to octave 3 and widened (amount = 1.25), low_side_vs_mid_db from cicada audition: with bass_mono on the pad's insert, 100 Hz gives -15.5 dB (low_end_not_mono fires), 150 Hz -19.0 dB (fires) and 200 Hz -22.5 dB (clear); with the 24 dB/octave side high-pass on the master, 100 Hz gives -14.9 dB (fires), 150 Hz -21.3 dB (clear) and 200 Hz -26.9 dB (clear). The pad widened and left alone reads -13.5 dB. So 24 dB/octave clears the advice one step of corner earlier than bass_mono, and 100 Hz clears it with neither.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Measured with the second snippet (the card's pad at octave 3, panned 0.6, no width effect, side high-pass at 200 Hz), low_side_vs_mid_db from cicada audition: no effect -8.3 dB (fires); the side EQ on the pad's insert -6.8 dB (fires; width_wide appears); on a group bus that carries the pad -23.1 dB (clear); on the master -22.1 dB (clear). At 100 Hz on the master it reads -10.2 dB and at 150 Hz -16.3 dB, both still firing. With a width effect (amount = 1.25) in place of the side EQ, bass_mono = 200Hz on the master reads -15.8 dB (fires) and on the pad's insert -6.5 dB (fires). These figures are for this pad; measure your own mix.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Audition warns (low_end_not_mono) when stereo_mix.low_side_vs_mid_db is above -20 dB.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Keep everything below about 100 to 150 Hz centred.",
+      "basis": "sourced",
+      "sources": [
+        "MTM-loud"
+      ]
+    },
+    {
+      "text": "Check the width below 250 Hz.",
+      "basis": "sourced",
+      "sources": [
+        "MTM-guide"
+      ]
+    },
+    {
+      "text": "Widen only a sub's upper harmonics.",
+      "basis": "sourced",
+      "sources": [
+        "NI-sub"
+      ]
+    },
+    {
+      "text": "Cicada's wavetable voice spreads its unison copies across the stereo field, so a stack of them on a low note reports low_end_not_mono (see supersaw-stack and reese-bass).",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "bass_mono",
+      "value": "100Hz",
+      "basis": "derived",
+      "sources": [
+        "iZ-ms"
+      ]
+    },
+    {
+      "name": "amount",
+      "value": "1.25",
+      "basis": "unsourced"
+    },
+    {
+      "name": "channel",
+      "value": "side",
+      "basis": "derived",
+      "sources": [
+        "iZ-ms"
+      ]
+    },
+    {
+      "name": "type",
+      "value": "highpass",
+      "basis": "derived",
+      "sources": [
+        "iZ-ms"
+      ]
+    },
+    {
+      "name": "frequency",
+      "value": "200Hz",
+      "basis": "unsourced"
+    },
+    {
+      "name": "q",
+      "value": "0.5412",
+      "basis": "derived",
+      "sources": [
+        "iZ-ms"
+      ]
+    },
+    {
+      "name": "band2_type",
+      "value": "highpass",
+      "basis": "derived",
+      "sources": [
+        "iZ-ms"
+      ]
+    },
+    {
+      "name": "band2_frequency",
+      "value": "200Hz",
+      "basis": "unsourced"
+    },
+    {
+      "name": "band2_q",
+      "value": "1.3066",
+      "basis": "derived",
+      "sources": [
+        "iZ-ms"
+      ]
+    }
+  ],
+  "steps": [
+    "Keep the bass and kick tracks centred: give them no chorus, no width effect and no stereo spread.",
+    "Declare fx wide width with bass_mono = 100Hz and the amount of width you want, and insert it on the wide tracks (a pad, say) or on the master.",
+    "Run cicada audition and read stereo_mix.low_side_vs_mid_db. Under -20 dB the warning stays away.",
+    "If low_end_not_mono still appears, raise bass_mono. On a test pad at octave 3, 100Hz left -15.5 dB and 200Hz gave -22.5 dB (measured with this card's snippet, its pad moved to octave 3).",
+    "When bass_mono is not enough, or you want the source's 24 dB/octave slope, declare an eq with channel = side and two high-pass bands at one corner (type = highpass, q = 0.5412, band2_type = highpass, band2_q = 1.3066) and insert it on the master or on a group bus (the second snippet). A side EQ on a panned track's own insert does not help."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": false
+    },
+    {
+      "file": "side-high-pass.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "techno",
+    "dubstep",
+    "trap",
+    "drill",
+    "drum-and-bass",
+    "phonk"
+  ],
+  "advice": [
+    "low_end_not_mono"
+  ]
+}

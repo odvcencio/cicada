@@ -122,6 +122,8 @@ type noteSig struct {
 // repeats is a track's bar-to-bar repetition, from the render's note events.
 type repeats struct {
 	noteBars, previous, fourBefore, longestRun int
+	// longestRunStart is the zero-based bar where the longest run begins.
+	longestRunStart int
 }
 
 // barRepeats counts, per track, the bars whose played notes equal the bar
@@ -169,7 +171,7 @@ func (l *noteLog) barRepeats(tracks int, fromTick int64, bars int) []repeats {
 			})
 		}
 		r := &out[ti]
-		run := 1
+		run, runStart := 1, 0
 		for b, bar := range sigs[ti] {
 			if len(bar) == 0 {
 				run = 1
@@ -181,8 +183,13 @@ func (l *noteLog) barRepeats(tracks int, fromTick int64, bars int) []repeats {
 			}
 			if b >= 1 && slices.Equal(bar, sigs[ti][b-1]) {
 				r.previous++
+				if run == 1 {
+					runStart = b - 1
+				}
 				run++
-				r.longestRun = max(r.longestRun, run)
+				if run > r.longestRun {
+					r.longestRun, r.longestRunStart = run, runStart
+				}
 			} else {
 				run = 1
 			}

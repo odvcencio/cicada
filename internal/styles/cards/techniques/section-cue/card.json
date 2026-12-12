@@ -1,0 +1,167 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "section-cue",
+  "name": "Cue the next section",
+  "aliases": [
+    "fill before a section change",
+    "transition cue",
+    "pickup into the chorus",
+    "dropout before the drop"
+  ],
+  "summary": "Put a textural cue in the last bar or so (2 to 3 seconds) before a section change: a figure that speeds up, an instrument that drops out, a rising or falling gesture, or a pickup; the snippet writes all 4 in 1 bar.",
+  "when": [
+    {
+      "text": "A textural cue before a section change is 1 of 4 types: Acceleration (a figure that speeds up), Withholding (a dropout, down to a silent bar), Soar or Swoop (a rising or falling gesture) and Upbeat (a pickup).",
+      "basis": "sourced",
+      "sources": [
+        "Schwitz25"
+      ]
+    },
+    {
+      "text": "Cues before section changes were more common in 100 hits from 1992 to 2021 than in 100 hits from 1958 to 1991 (t(198) = 7.75, p < .0001), and their use rises with the year (R² = .402).",
+      "basis": "sourced",
+      "sources": [
+        "Schwitz25"
+      ]
+    },
+    {
+      "text": "A cue works inside the psychological present of about 2 to 3 seconds, 7 to 8 at most.",
+      "basis": "sourced",
+      "sources": [
+        "Schwitz25"
+      ]
+    },
+    {
+      "text": "At 120 BPM, 2 to 3 seconds is 1 to 1.5 bars, and 4 bars at most.",
+      "basis": "derived",
+      "sources": [
+        "Schwitz25"
+      ]
+    },
+    {
+      "text": "An 8-bar build is usually fail-safe: a snare on each beat for 4 bars, then 8th notes, and on.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-build"
+      ]
+    },
+    {
+      "text": "Across a build the kick density moves from quarter notes to 8th notes to 16th notes.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-liquid"
+      ]
+    },
+    {
+      "text": "Before a drop, leave half a bar or a bar of silence, filled by a reverb tail and not at zero level.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-build"
+      ]
+    },
+    {
+      "text": "In 1 analysed track everything stops 2 beats early in the last bar; a riser leads into the section and a faller marks the drop.",
+      "basis": "sourced",
+      "sources": [
+        "A:breakdown"
+      ]
+    },
+    {
+      "text": "In drum and bass the bass is muted for 2 beats at the end of a 16-bar phrase, and the drums drop out for 4 bars; in UK garage the drums drop out for 1 bar.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-liquid",
+        "NI-ukg"
+      ]
+    },
+    {
+      "text": "The master gain can fall to silence over a 16th note or less.",
+      "basis": "sourced",
+      "sources": [
+        "CG-fills"
+      ]
+    },
+    {
+      "text": "A riser can be 1 oscillator's pitch lifting off a held part, or a delay's feedback and return level ridden up.",
+      "basis": "sourced",
+      "sources": [
+        "CG-tension"
+      ]
+    },
+    {
+      "text": "Do not take a riser's pitch too high.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-build"
+      ]
+    },
+    {
+      "text": "A crash falls on bar 1 of each 16 bars.",
+      "basis": "sourced",
+      "sources": [
+        "NI-dnb"
+      ]
+    },
+    {
+      "text": "No source gives a riser length, pitch range or level beyond the quote above; its tutorial examples read as about 1 small event per 4 bars, placed at phrase ends.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The snippet's scene cue is 1 bar between 4 bars of verse and 4 bars of chorus. It plays all 4 cues together so that all 4 can be read; use 1 or 2. Acceleration: the snare plays x... x... x.x. xxxx, so the hits come a quarter note, a quarter note, 8th notes, then 16th notes apart. Withholding: the bass plays 4 notes in the first half of the bar and then stops (1 . 1 . 1 . 1 . . . . . . . . .). Soar: transitions.riser plays 1 tied note over the bar, length = 1.9s against a bar of 1.935 s at 124 BPM; that pattern on transitions.downlifter is the falling gesture. Upbeat: the lead plays degree 5 on the last 16th of the bar (. . . . . . . . . . . . . . . 5), and the chorus begins on 5.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The audition's energy_step_flat measures the level step into the loudest section, not a cue. On the snippet it reads 0.4 LU with the cue bar and 0.2 LU with the cue removed (verse*5 chorus*4), so a cue does not move it and no advice code reports a missing cue; the card lists no advice code.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The browser profile accepts the snippet, so the card is not native only.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "length",
+      "value": "1.9s",
+      "basis": "unsourced"
+    },
+    {
+      "name": "step",
+      "value": "1/4",
+      "basis": "unsourced"
+    },
+    {
+      "name": "gate",
+      "value": "100%",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Import std/transitions and run cicada lib update in the project folder.",
+    "Choose the cue for the change: acceleration, withholding, soar or swoop, or upbeat. One or 2 is enough; the tutorial examples read as about 1 small event per 4 bars.",
+    "Write the cue as a separate scene of 1 or 2 bars between the sections, as the snippet's cue scene does.",
+    "Acceleration: write the snare or hat with a denser grid in the last beats, such as x... x... x.x. xxxx; a shorter step on a roll pattern, or a ratchet such as x*2, does the same.",
+    "Withholding: give the instrument a pattern that rests in the cue bar. Withholding the bass, the drums or everything is the same move at 3 sizes.",
+    "Soar or swoop: put transitions.riser (rising) or transitions.downlifter (falling) on a separate track, tie 1 note over the cue bar with step = 1/4 and gate = 100%, and set length in seconds to the bar's length (4 beats x 60 / tempo).",
+    "Upbeat: play a short note on the last 16th of the cue bar, ahead of the first note of the next section.",
+    "Run cicada audition. energy_step_flat reports the level step between sections; it does not report cues."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [
+        "std/transitions"
+      ],
+      "native_only": false
+    }
+  ],
+  "styles": [
+    "pop",
+    "dubstep",
+    "drum-and-bass",
+    "uk-garage",
+    "drill"
+  ],
+  "advice": []
+}

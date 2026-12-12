@@ -19,6 +19,9 @@ func mutateNotes(base []noteState, seed uint64, ops []Op, locked uint64, p norma
 				direction = 1
 			}
 			class := pitchClass((int(notes[index].class) + direction + 6) % 6)
+			for p.Scale == MajorPent && (class == classFour || class == classSeven) {
+				class = pitchClass((int(class) + direction + 6) % 6)
+			}
 			basePitch := root + classOffsets[p.Scale][class]
 			notes[index].note = nearestOctave(basePitch, notes[index].note)
 			notes[index].class = class

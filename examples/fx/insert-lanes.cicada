@@ -1,0 +1,60 @@
+cicada 2
+
+title "Filter sweep into a drop"
+
+tempo 120
+
+key a minor
+
+seed 5
+
+// Every setting of an insert is live by the effect's name. The pad runs through
+// three inserts in order: a shelf for air, a compressor, and a low-pass that
+// the song opens. "sweep" is the second EQ on the track, so it has no by-kind
+// control; its position in the chain (stage 3) is what a lane moves.
+// Native playback and render only: the browser profile refuses a live insert
+// control, so play and render this score with the cicada binary.
+fx tone eq { type = high_shelf frequency = 6kHz gain = 2dB }
+fx glue comp { threshold = -20dB ratio = 3 makeup = auto }
+fx sweep eq { type = lowpass frequency = 18kHz q = 0.7 }
+
+track bass fm_bass {}
+
+track pad poly_keys {
+  octave = 3
+  insert = tone -> glue -> sweep
+}
+
+pattern groove {
+  1 . . 1 . . 1 . 6, . . 6, . . 7, .
+}
+
+pattern build-chords {
+  [1 3 5] - - - - - - . [6, 1 3] - - - - - - .
+}
+
+pattern drop-chords {
+  [1 3 5] - [1 3 5] - [1 3 5] - [1 3 5] - [4, 6, 1] - [4, 6, 1] - [5, 7, 2] - [5, 7, 2] -
+}
+
+scene build {
+  bass = groove
+  pad = build-chords
+}
+
+// The drop squeezes the pad harder and lets the sweep stay open.
+scene drop {
+  bass = groove
+  pad = drop-chords
+  glue.threshold = -30dB
+  glue.mix = 0.8
+}
+
+// Close the filter, then open it over eight bars. `smooth` makes the lane move
+// in small steps; the EQ itself has no glide.
+automate sweep.frequency {
+  @1.1.1 400Hz
+  @9.1.1 18kHz smooth
+}
+
+song { build*8 drop*4 }

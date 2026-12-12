@@ -72,6 +72,11 @@ var meanings = map[string]string{
 	"mix.pan":       "stereo position of the track, from -1 (left) to 1 (right)",
 	"mix.send_a":    "how much of the track goes to the delay return",
 	"mix.send_b":    "how much of the track goes to the reverb return",
+	"mix.trim":      "input level of the track before its inserts, -24 to +24 dB; it sets the level into a compressor, and the fader still sets the level out",
+	"mix.polarity":  "polarity of the track before its inserts: normal, or invert to flip the waveform",
+	"mix.stereo":    "how the track's two channels reach the mix: balance (the pan control), mono (fold both channels to one) or dual (place left and right separately with pan_left and pan_right)",
+	"mix.pan_left":  "with stereo = dual, where the track's left channel sits, from -1 (left) to 1 (right)",
+	"mix.pan_right": "with stereo = dual, where the track's right channel sits, from -1 (left) to 1 (right)",
 	"mix.mute":      "silences the track while on",
 	"mix.solo":      "while any track is soloed, only soloed tracks play",
 	"mix.send_pre":  "takes the track's sends before its fader (on) or after it (off)",
@@ -131,6 +136,7 @@ var meanings = map[string]string{
 	"fx.eq.dyn_thresh": "level above which dynamic EQ modulation engages",
 	"fx.eq.dyn_range":  "maximum dynamic gain shift applied when level exceeds dyn_thresh; negative cuts, positive boosts",
 	"fx.eq.sidechain":  "track whose level drives dynamic EQ bands instead of the EQ's own input",
+	"fx.eq.channel":    "the signal the EQ filters: stereo (left and right), mid (their sum) or side (their difference); the other one passes through unchanged",
 
 	"fx.deesser.frequency": "frequency above which sibilance is detected and reduced",
 	"fx.deesser.threshold": "sibilance level above which the de-esser reduces gain",
@@ -227,6 +233,12 @@ var meanings = map[string]string{
 	"track.drive.gain":   "input gain into the track's drive insert; needs exactly one drive insert on the track",
 	"track.drive.tone":   "lowpass tone cutoff of the track's drive insert; needs exactly one drive insert on the track",
 	"track.drive.mix":    "dry and wet balance of the track's drive insert; needs exactly one drive insert on the track",
+
+	"track.comp.threshold": "level in dB above which the track's compressor insert reduces gain; needs exactly one compressor insert on the track",
+	"track.comp.ratio":     "compression ratio of the track's compressor insert; needs exactly one compressor insert on the track",
+	"track.comp.attack":    "attack time in ms of the track's compressor insert; needs exactly one compressor insert on the track",
+	"track.comp.release":   "release time in ms of the track's compressor insert; needs exactly one compressor insert on the track",
+	"track.comp.gain":      "makeup gain in dB of the track's compressor insert (the effect's makeup setting); needs exactly one compressor insert on the track",
 
 	"amp.drive":  "drive of the track's amp insert; needs exactly one amp insert on the track",
 	"amp.tone":   "tone control of the track's amp insert; needs exactly one amp insert on the track",

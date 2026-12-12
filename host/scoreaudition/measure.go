@@ -155,6 +155,7 @@ func (a *Analysis) measureMix(in mixInput) error {
 		}
 		rp := repeat[ti]
 		tr.NoteBars, tr.SameAsPreviousBar, tr.SameAsFourBarsBefore, tr.LongestSameRun = rp.noteBars, rp.previous, rp.fourBefore, rp.longestRun
+		tr.longestRunStart = rp.longestRunStart
 	}
 	r.Activity = &ActivityReport{SoundingBelowPeakDB: soundingBelowDB, TailGraceS: tailGraceS, SilenceBelowDBFS: silenceBelowDBFS,
 		SilenceMinS: silenceMinS, Silences: findSilences(in.mix, rate, in.clock, in.meter, in.base)}

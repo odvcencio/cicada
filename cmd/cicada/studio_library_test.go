@@ -79,17 +79,20 @@ func TestStudioLibraryPreviewsUseKernelAndDoNotWrite(t *testing.T) {
 	_ = json.Unmarshal(r.Body.Bytes(), &state)
 	for _, item := range state.Items {
 		t.Run(item.Path+"/"+item.Name, func(t *testing.T) {
-			if item.Path == "std/fx" {
+			if item.Path == "std/fx" || item.Path == "std/dynamics" {
 				sources, _, err := studioLibraryPins(filename, []byte(fmt.Sprintf("cicada 2\nimport %q\n", item.Path)))
 				if err != nil {
 					t.Fatal(err)
 				}
 				effectKind := libraryEffectKind(sources, item)
-				if effectKind == "limiter" || effectKind == "convolution" || effectKind == "multiband" || effectKind == "phaser" {
+				if effectKind == "limiter" || effectKind == "convolution" || effectKind == "multiband" || effectKind == "phaser" || effectKind == "bitcrush" {
 					r := studioCall(t, h, "/api/library/preview", studioEdit{Revision: studioRevision([]byte(studioLibraryScore)), Path: item.Path, Item: item.Name, Mode: "browser", Rate: 48000})
 					wantErr := "prepared master processor must be loaded separately"
 					if effectKind == "multiband" || effectKind == "phaser" {
 						wantErr = "multiband and phaser inserts are not supported in portable browser images"
+					}
+					if effectKind == "bitcrush" {
+						wantErr = "bitcrush inserts are not supported in portable browser images"
 					}
 					if r.Code != 422 || !strings.Contains(r.Body.String(), wantErr) {
 						t.Fatalf("%s browser preview: %d %s", effectKind, r.Code, r.Body.String())
@@ -107,6 +110,30 @@ func TestStudioLibraryPreviewsUseKernelAndDoNotWrite(t *testing.T) {
 					}
 					return
 				}
+			}
+			if item.Path == "std/dynamics" && item.Name == "pump" {
+				// bus music's compressor stops at -40 dB, so the preview falls back to
+				// a track insert: the native preview compiles and loads there, and the
+				// browser preview is refused with the portable sentence.
+				p, _, err := studioLibraryPreviewProject(filename, item)
+				if err != nil {
+					t.Fatalf("native preview of pump: %v", err)
+				}
+				if !project.TrackHasInsert(p, "audition") {
+					t.Fatal("the pump preview is not on a track insert")
+				}
+				cfg, err := project.CompileEngine(p, 48000, 128)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := engine.New(cfg); err != nil {
+					t.Fatal(err)
+				}
+				r := studioCall(t, h, "/api/library/preview", studioEdit{Revision: studioRevision([]byte(studioLibraryScore)), Path: item.Path, Item: item.Name, Mode: "browser", Rate: 48000})
+				if r.Code != 422 || !strings.Contains(r.Body.String(), "compressor settings outside the portable range (threshold -40 dB, ratio 20, attack 0.1 ms) are not supported in portable browser images: threshold is -45 dB") {
+					t.Fatalf("pump browser preview: %d %s", r.Code, r.Body.String())
+				}
+				return
 			}
 			if item.Path == "std/presets" && (strings.HasPrefix(item.Name, "wt-") || strings.HasPrefix(item.Name, "gran-")) {
 				r := studioCall(t, h, "/api/library/preview", studioEdit{Revision: studioRevision([]byte(studioLibraryScore)), Path: item.Path, Item: item.Name, Mode: "browser", Rate: 48000})

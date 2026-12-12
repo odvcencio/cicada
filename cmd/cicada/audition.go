@@ -14,7 +14,7 @@ import (
 	"m31labs.dev/cicada/render"
 )
 
-const auditionUsage = "usage: cicada audition <score.cicada> [-o <dir>] [--from <bar>] [--bars <n>] [--tracks <a,b>] [--macro <name=value>] [--state <name>] [--against <ref.wav>] [--target <genre>] [--peaks <n>] [--detail] [--no-bands] [--image-width <px>] [--json] [--max-resident-pcm <size>] [--jobs auto|<n>]"
+const auditionUsage = "usage: cicada audition <score.cicada> [-o <dir>] [--from <bar>] [--bars <n>] [--tracks <a,b>] [--macro <name=value>] [--state <name>] [--against <ref.wav>] [--target <genre|style>] [--peaks <n>] [--detail] [--no-bands] [--image-width <px>] [--json] [--max-resident-pcm <size>] [--jobs auto|<n>]"
 
 // auditionErrorDocument is what audition --json prints when it fails.
 type auditionErrorDocument struct {
@@ -135,6 +135,11 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return &codedError{"usage", err}
 	}
+	styleTarget, targetStyle, err := resolveAuditionTarget(*target)
+	if err != nil {
+		return err
+	}
+	*target = styleTarget
 	if err := scoreaudition.ValidateTargetOptions(*against, *target); err != nil {
 		var targetErr *scoreaudition.TargetError
 		if errors.As(err, &targetErr) && targetErr.Code != "" {
@@ -157,7 +162,7 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 	if failed {
 		return &codedError{"invalid_score", fmt.Errorf("%s has errors", path)}
 	}
-	analysis, err := scoreaudition.Analyze(inspection.score, scoreaudition.Options{From: fromBar, Bars: *bars, AssetDir: inspection.root(path), MaxResidentPCM: residentPCM, Jobs: jobs, Tracks: splitTrackList(*tracks), Peaks: peakCount, NoBands: *noBands, Macros: macros.values, State: *state, Against: *against, Target: *target})
+	analysis, err := scoreaudition.Analyze(inspection.score, scoreaudition.Options{From: fromBar, Bars: *bars, AssetDir: inspection.root(path), MaxResidentPCM: residentPCM, Jobs: jobs, Tracks: splitTrackList(*tracks), Peaks: peakCount, NoBands: *noBands, Macros: macros.values, State: *state, Against: *against, Target: *target, TargetStyle: targetStyle})
 	if err != nil {
 		var unknown *render.UnknownTrackError
 		if errors.As(err, &unknown) {

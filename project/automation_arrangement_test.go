@@ -97,7 +97,7 @@ func TestArrangementAutomationCompilesAndRoundTrips(t *testing.T) {
 
 func TestArrangementAutomationRetainsParameterRestrictions(t *testing.T) {
 	for _, tc := range []struct{ source, code string }{
-		{"master { level = -3dB }\nautomate master.level { @1.1.1 -3dB @5.1.1 -6dB }", "CICADA-UNSUPPORTED"},
+		{"automate music.level { @1.1.1 -3dB @5.1.1 -6dB }", "CICADA-UNSUPPORTED"},
 		{"automate bass.cutoff { @1.1.1 400Hz @5.1.1 200ms }", "CICADA-UNIT"},
 		{"automate bass.cutoff { @1.1.1 400Hz @5.1.1 100000Hz }", "CICADA-UNIT"},
 	} {

@@ -1,0 +1,107 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "clipper-on-drums",
+  "name": "Drum clipper",
+  "aliases": [
+    "clipper on the kit",
+    "cut the kick and snare peaks"
+  ],
+  "summary": "A clipper in the drum track's insert chain cuts the drum peaks before any bus or limiter; a kit on one track is clipped as a sum.",
+  "when": [
+    {
+      "text": "On drums, saturate and then clip no more than 1 dB off the kick and snare peaks.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-topdown"
+      ]
+    },
+    {
+      "text": "A clipped snare hit is acceptable; a clipped piano is not.",
+      "basis": "sourced",
+      "sources": [
+        "PE-clip"
+      ]
+    },
+    {
+      "text": "Do not hard-clip where transients matter.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-analog"
+      ]
+    },
+    {
+      "text": "The source counts the cut as peak level taken off. cicada audition does not yet report how far a clip cut, so the recipe uses the crest factor, the peak level minus the RMS level: lower the clipper's ceiling until cicada audition --json shows loudness.crest_factor_db about 1 dB lower than with no cut. A cut of 1 dB with an unchanged RMS lowers the crest factor by 1 dB.",
+      "basis": "derived",
+      "sources": [
+        "iZ-topdown"
+      ]
+    },
+    {
+      "text": "Measured with this card's snippet, loudness values from cicada audition --json, for the ceiling written in the clipper (a ceiling of 12 dB cuts nothing, so its row is the unclipped kit): 12 dB gives crest factor 11.4 dB and sample peak -10.4 dBFS; 1 dB gives 11.0 dB and -10.9 dBFS; 0 dB gives 10.3 dB and -11.5 dBFS; -1 dB gives 9.3 dB and -12.5 dBFS; -3 dB gives 7.5 dB and -14.4 dBFS, and the density_plr advice appears. Integrated loudness stays at -21.5 LUFS in every row. So ceiling = 0dB takes the crest factor down 1.1 dB, the 1 dB the source names, on this kit.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "ceiling counts from full scale at the clipper's input. On a track insert the input is ahead of the track's level and pan, so the lane levels of the kit decide where its peaks sit; with the default levels the kit's peaks are above full scale at the insert, and even ceiling = 0dB cuts them.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "A kit on one track is clipped as a sum: the clipper sees the whole kit together, not each drum. Measured on the same three lanes put on three tracks that each carry the same clipper: the crest factor stays at 11.4 dB and the sample peak at -10.4 dBFS for ceilings of 12, 0 and -1 dB, so nothing is cut, where the kit on one track at 0 dB is cut by 1.1 dB. To clip one drum, give it its own track.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "On a group bus the clipper's input is after the track's level and pan, so the same cut needs a much lower ceiling. The second snippet puts the clipper on a bus that carries the kit; measured on it, ceilings of 0 to -6 dB cut nothing (crest factor 11.4 dB, sample peak -13.4 dBFS), -8 dB gives 11.0 dB, -9 dB gives 10.3 dB and -14.5 dBFS, and -10 dB gives 9.3 dB. A bus holds every track routed to it, so a bus clipper clips their sum.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "oversample = on, the default, shapes the signal at twice the sample rate and delays the clipper's signal by 31 frames; the clipper manual says the engine delays the other tracks by the same amount, and this card did not re-measure that. oversample = off clips at once, adds no delay and aliases.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "A hard clip adds harmonics, so the numbers do not say how the clipped drums sound; listen to the kick and snare before you trust the ceiling.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The browser profile refuses a clipper (cicada check --profile browser reports that it is a clipper, which portable images do not have), so the card is native only.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "ceiling",
+      "value": "0dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "ceiling",
+      "value": "-9dB",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Insert a clipper in the drum track's chain: fx peaks clipper { ceiling = 0dB } and track kit drums { insert = peaks }.",
+    "Run cicada audition --json on the score with the ceiling at 12dB (nothing is cut) and read loudness.crest_factor_db and loudness.sample_peak_dbfs.",
+    "Lower the ceiling until loudness.crest_factor_db is about 1 dB lower than that first reading. On the snippet, 0dB takes it from 11.4 to 10.3 dB.",
+    "If you clip on a group bus that carries the kit (the second snippet), expect a much lower ceiling for the same cut: -9dB on that bus.",
+    "To clip one drum alone, give it its own track. Keep the cut near 1 dB, and listen: a clipped snare is acceptable, and a hard clip hurts where the transient matters.",
+    "Native only: cicada check --profile browser refuses a clipper. For the master, see soft-clip-before-limiter."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    },
+    {
+      "file": "on-a-bus.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "uk-garage",
+    "tech-house"
+  ],
+  "advice": []
+}

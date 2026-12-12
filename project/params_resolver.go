@@ -80,6 +80,7 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 	}
 	effectOK := false
 	effectKind := ""
+	var slotHit *insertSlot // the slot of an effect that no by-kind row addresses
 	for _, effect := range p.Effects {
 		if effect.ID == owner {
 			if MasterHasInsert(p, owner) {
@@ -104,8 +105,14 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 				}
 				_, _, uniqueTrack := uniqueSerialTrackInsert(p, owner, kind)
 				_, serialSupported := serialInsertPathForEffect(kind, setting)
-				if !legacy && !(uniqueTrack && serialSupported) {
-					return fail("CICADA-UNSUPPORTED", "track insert controls are saved and recompiled; live automation is unavailable")
+				if !legacy && !(uniqueTrack && serialSupported) || kind == "eq" && (EffectHasMidSideEQ(effect) || EffectHasDynamicEQ(effect)) {
+					// No by-kind row answers: the effect's position in its track's
+					// insert chain picks a slot row, or the refusal says why none does.
+					slot, refusal := resolveInsertSlot(p, effect, setting)
+					if refusal != "" {
+						return fail("CICADA-UNSUPPORTED", refusal)
+					}
+					slotHit = &slot
 				}
 			}
 			effectOK = true
@@ -113,7 +120,7 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 			// A reverb's controls address the reverb return by kind, which is
 			// slot B, the first reverb. A later reverb (slots C to H) would move
 			// slot B instead of itself, so its controls stay fixed for now.
-			if effectKind == "reverb" && !firstReverb(p, effect.ID) {
+			if effectKind == "reverb" && slotHit == nil && !firstReverb(p, effect.ID) {
 				return fail("CICADA-UNSUPPORTED", "the controls of reverb "+effect.ID+" cannot change while it plays: scenes, automation, routes and macros reach only the first reverb, "+firstReverbName(p))
 			}
 			break
@@ -155,7 +162,7 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 			setting = target
 		}
 		for _, candidate := range paramdefs.Registry {
-			if candidate.Scope == "track" && candidate.Path == setting && paramdefs.HasVoice(candidate, kind) {
+			if candidate.Scope == "track" && candidate.Path == setting && paramdefs.HasVoice(candidate, kind) && !instrumentShadowsInsertRow(p, p.Tracks[trackIndex], candidate) {
 				descriptor, found = candidate, true
 				break
 			}
@@ -201,6 +208,11 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 				return fail("CICADA-UNSUPPORTED", err.Error())
 			}
 		}
+		if strings.HasPrefix(descriptor.ID, "track.comp.") {
+			if _, err := trackCompParams(p, p.Tracks[trackIndex]); err != nil {
+				return fail("CICADA-UNSUPPORTED", err.Error())
+			}
+		}
 		if strings.HasPrefix(descriptor.ID, "drum.") {
 			laneControl := strings.SplitN(descriptor.Source, "_", 2)
 			if len(laneControl) == 2 && (laneControl[1] == "level" || laneControl[1] == "pan") {
@@ -225,7 +237,10 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 		}
 	} else if effectOK {
 		setting := strings.Join(parts[1:], ".")
-		if tIdx, chainLen, ok := uniqueSerialTrackInsert(p, owner, effectKind); ok && (effectKind != "drive" || chainLen > 1) {
+		if slotHit != nil {
+			descriptor, found = slotHit.descriptor, true
+			trackOK, trackIndex, owner = true, slotHit.track, p.Tracks[slotHit.track].ID
+		} else if tIdx, chainLen, ok := uniqueSerialTrackInsert(p, owner, effectKind); ok && (effectKind != "drive" || chainLen > 1) {
 			if trackPath, ok := serialInsertPathForEffect(effectKind, setting); ok {
 				for _, candidate := range paramdefs.Registry {
 					if candidate.Scope == "track" && candidate.Path == trackPath {
@@ -253,6 +268,14 @@ func ResolveParameterPath(p *Project, path string) (ResolvedParam, error) {
 		if owner == "master" {
 			scope = "master"
 			if p.Master == nil {
+				if setting == "level" {
+					return fail("CICADA-UNSUPPORTED", "master.level needs a master block: add master { level = 0dB }")
+				}
+				for _, candidate := range paramdefs.Registry {
+					if candidate.Scope == "master" && candidate.Path == setting {
+						return fail("CICADA-UNSUPPORTED", path+" needs a master block: add a master block that sets it")
+					}
+				}
 				return fail("CICADA-UNSUPPORTED", "master parameter paths are reserved for named mixer pieces")
 			}
 		}
@@ -347,8 +370,57 @@ func serialInsertPathForEffect(kind, setting string) (string, bool) {
 		case "gain", "tone", "mix":
 			return "drive_" + setting, true
 		}
+	case "comp":
+		switch setting {
+		case "threshold", "ratio", "attack", "release":
+			return "comp_" + setting, true
+		case "makeup":
+			return "comp_gain", true
+		}
+	case "ampcab":
+		switch setting {
+		case "drive", "tone", "output":
+			return "amp_" + setting, true
+		}
+	case "chorus":
+		switch setting {
+		case "rate", "depth", "spread", "mix":
+			return "chorus_" + setting, true
+		}
 	}
 	return "", false
+}
+
+// compInsertRefusalDetail says why a compressor inserted on a track has no live
+// control for setting, and what to write instead. It returns "" for any other
+// kind of effect.
+func compInsertRefusalDetail(p *Project, effectID, kind, setting string) string {
+	if kind != "comp" {
+		return ""
+	}
+	var owners []string
+	chains := map[string][]string{}
+	for _, track := range p.Tracks {
+		inserted := false
+		for _, name := range mixerInsertIDs(track.Mixer) {
+			if name == effectID {
+				inserted = true
+			}
+		}
+		if !inserted {
+			continue
+		}
+		owners = append(owners, track.ID)
+		for _, name := range mixerInsertIDs(track.Mixer) {
+			for _, e := range p.Effects {
+				if e.ID == name && semanticEffectKind(e) == "comp" {
+					chains[track.ID] = append(chains[track.ID], name)
+				}
+			}
+		}
+	}
+	_, live := serialInsertPathForEffect(kind, setting)
+	return paramdefs.CompInsertRefusalDetail(effectID, owners, chains, musicHasInsert(p, effectID), live, setting)
 }
 
 // projectEffectKind reports the kind of a declared effect of the project.
@@ -487,4 +559,39 @@ func firstReverbName(p *Project) string {
 		}
 	}
 	return ""
+}
+
+// instrumentShadowsInsertRow reports whether a track's authored instrument
+// declares a parameter with the name of a track insert row (comp_threshold,
+// eq_gain, drive_mix) while the track has no such insert: the name is then the
+// instrument's own parameter, as it was before those rows existed.
+func instrumentShadowsInsertRow(p *Project, track Track, row paramdefs.Descriptor) bool {
+	var unused bool
+	switch {
+	case strings.HasPrefix(row.ID, "track.comp."):
+		_, err := trackCompParams(p, track)
+		unused = err != nil
+	case strings.HasPrefix(row.ID, "track.eq."):
+		_, err := trackEQParams(p, track)
+		unused = err != nil
+	case strings.HasPrefix(row.ID, "track.drive."):
+		_, err := trackDriveParams(p, track)
+		unused = err != nil
+	default:
+		return false
+	}
+	if !unused {
+		return false
+	}
+	for _, inst := range p.Instruments {
+		if inst.ID != track.Kind {
+			continue
+		}
+		for _, param := range inst.Params {
+			if param.ID == row.Path {
+				return true
+			}
+		}
+	}
+	return false
 }

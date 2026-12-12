@@ -147,7 +147,16 @@ func explainTrack(name, scorePath string, asJSON bool, stdout io.Writer) error {
 		}
 		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", name, value, c.ValueSource, controlRange(c.Control), directionText(c.Control), c.Meaning)
 	}
-	return table.Flush()
+	if err := table.Flush(); err != nil {
+		return err
+	}
+	for _, insert := range view.Inserts {
+		if len(insert.Live) == 0 {
+			continue
+		}
+		fmt.Fprintf(stdout, "\ninsert %s (%s) is live by name when it sits on one track: %s\n", insert.Name, insert.Kind, strings.Join(insert.Live, ", "))
+	}
+	return nil
 }
 
 // explainCommand runs cicada explain. A track:<name> with a score explains

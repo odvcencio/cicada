@@ -34,8 +34,8 @@ func DefaultCompParams() CompParams {
 
 func (p CompParams) Validate() error {
 	if p.Detect > RMSDetector || !finite(p.Threshold) || !finite(p.Ratio) || !finite(p.Knee) || !finite(p.AttackMs) ||
-		!finite(p.ReleaseMs) || !finite(p.MakeupDB) || !finite(p.Mix) || p.Threshold < -40 || p.Threshold > 0 ||
-		p.Ratio < 1 || p.Ratio > 20 || p.Knee < 0 || p.Knee > 12 || p.AttackMs < .1 || p.AttackMs > 100 ||
+		!finite(p.ReleaseMs) || !finite(p.MakeupDB) || !finite(p.Mix) || p.Threshold < compThresholdMin || p.Threshold > 0 ||
+		p.Ratio < 1 || p.Ratio > compRatioMax || p.Knee < 0 || p.Knee > 12 || p.AttackMs < compAttackMinMs || p.AttackMs > 100 ||
 		p.ReleaseMs < 10 || p.ReleaseMs > 1_000 || p.Mix < 0 || p.Mix > 1 || !p.MakeupAuto && (p.MakeupDB < -24 || p.MakeupDB > 24) {
 		return validationError("compressor parameter is invalid or out of range")
 	}
@@ -103,7 +103,7 @@ func (c *Compressor) SetParams(p CompParams) error {
 	c.lastLevel = math.NaN()
 	c.targetMakeup = p.MakeupDB
 	if p.MakeupAuto {
-		c.targetMakeup = -(p.Threshold * (1 - 1/p.Ratio)) / 2
+		c.targetMakeup = capAutoMakeup(-(p.Threshold * (1 - 1/p.Ratio)) / 2)
 	}
 	c.targetMix = p.Mix
 	return nil

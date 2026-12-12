@@ -19,6 +19,12 @@ import (
 
 var phraseDefaults = map[string]string{"seed": "4242", "key": "a", "scale": "minor", "structure": "aaba", "voice": phrase.DefaultVoice, "rootOctave": "2", "steps": "16", "density": "0.6", "accentDensity": "0.5", "slideDensity": "0.4", "octaveJump": "0.3", "swing": "54", "gate": "55"}
 var phraseKeys = []string{"c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"}
+
+// projectScales fills the project-settings Scale select with every scale a key
+// accepts. It is separate from phraseScales, whose positions are phrase.Scale
+// values (generator.go converts the chosen position).
+var projectScales = notation.ScaleNames()
+
 var phraseScales = []string{"minor", "phrygian", "dorian", "harmonic", "pent", "major", "mixo", "blues"}
 var phraseStructures = []string{"a", "aaba", "abab", "abac", "aaab"}
 

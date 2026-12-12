@@ -1,0 +1,88 @@
+cicada 2
+
+title "Phonk"
+
+tempo 117
+
+key c phrygian
+
+instrument cowbell {
+  octave = 4
+  voice mono {
+    let pair = square(pitch) + square(pitch * 1.48)
+    out = lowpass(highpass(pair, 400Hz), 3500Hz) * adsr(gate, 1ms, 180ms, 0, 60ms) * velocity * 0.8
+  }
+}
+
+instrument sub808 {
+  octave = 2
+  voice mono {
+    let sweep = exp2(env(gate, 25ms) * 0.3)
+    out = tanh(sine(pitch * sweep) * 2.4) * adsr(gate, 2ms, 700ms, 0.6, 140ms) * velocity
+  }
+}
+
+fx dirt drive {
+  shape = hard
+  gain = 12dB
+  mix = 1
+}
+
+fx duck comp {
+  sidechain = kit
+  ratio = 6
+  attack = 3ms
+  release = 120ms
+  threshold = -30dB
+}
+
+track kit drums {
+  level = -3dB
+  insert = dirt
+}
+
+track bell cowbell {
+  level = -2dB
+}
+
+track bass sub808 {
+  level = -16dB
+  insert = duck
+}
+
+pattern block drums {
+  bd: X... .... .x.. .... X... .... ..x. ....
+  sd: .... .... X... .... .... .... X... ....
+  ch: x.x. x.x. x.x. x.x. x.x. x.x. x.x. x.xx
+}
+
+pattern bare drums {
+  bd: X... .... .x.. .... X... .... ..x. ....
+  sd: .... .... X... .... .... .... X... ....
+}
+
+pattern line-b {
+  1 - - - - - - - - 1~ - - 1, - - - 5, - - - - - - - - - 6, - - - - -
+}
+
+pattern hook notes {
+  step = 1/8
+  1 . 2 1 . 5 6 5 . 1 . 2 1 . 5 .
+}
+
+scene beat {
+  kit = bare
+  bass = stop
+  bell = stop
+}
+
+scene full {
+  kit = block
+  bass = line-b
+  bell = hook
+}
+
+song {
+  beat*8
+  full*8
+}

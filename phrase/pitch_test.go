@@ -1,9 +1,15 @@
 package phrase
 
-import "testing"
+import (
+	"reflect"
+	"sort"
+	"testing"
+
+	"m31labs.dev/cicada/notation"
+)
 
 func TestMusicalPassesKeepPitchesAndArticulationsInRange(t *testing.T) {
-	for scale := Minor; scale <= Blues; scale++ {
+	for scale := Minor; scale <= MajorPent; scale++ {
 		for seed := uint64(0); seed < 200; seed++ {
 			params := DefaultParams()
 			params.Seed, params.Key, params.Scale = seed, 9, scale
@@ -55,9 +61,49 @@ func TestDegreeRowsAndScaleOffsets(t *testing.T) {
 			t.Fatalf("degree row %d totals %d, want 100", row, sum)
 		}
 	}
-	for scale := Minor; scale <= Blues; scale++ {
+	for scale := Minor; scale <= MajorPent; scale++ {
 		if classOffsets[scale][classRoot] != 0 || classOffsets[scale][classOctave] != 12 {
 			t.Fatalf("invalid endpoints for scale %d", scale)
+		}
+	}
+}
+
+func TestScalesMatchNotation(t *testing.T) {
+	got := append([]string(nil), scaleNames[:]...)
+	sort.Strings(got)
+	if want := notation.ScaleNames(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("scaleNames = %v, want %v", got, want)
+	}
+	// The first eight names keep their index: generated scores and traces name scales by it.
+	first := []string{"minor", "phrygian", "dorian", "harmonic", "pent", "major", "mixo", "blues"}
+	for i, name := range first {
+		if scaleNames[i] != name {
+			t.Fatalf("scaleNames[%d] = %s, want %s", i, scaleNames[i], name)
+		}
+	}
+	if len(classOffsets) != len(scaleNames) {
+		t.Fatalf("classOffsets has %d rows, scaleNames %d", len(classOffsets), len(scaleNames))
+	}
+}
+
+func TestNewScalesGenerateValidScores(t *testing.T) {
+	for _, scale := range []Scale{Lydian, Locrian, MelodicMinor, MajorPent} {
+		for seed := uint64(1); seed <= 12; seed++ {
+			p := DefaultParams()
+			p.Seed, p.Scale = seed, scale
+			result, err := Generate(p)
+			if err != nil {
+				t.Fatalf("scale %s seed %d: %v", scaleNames[scale], seed, err)
+			}
+			score, diagnostics := notation.Parse([]byte(result.Notation))
+			for _, d := range diagnostics {
+				if d.Severity == "error" {
+					t.Fatalf("scale %s seed %d: %+v\n%s", scaleNames[scale], seed, d, result.Notation)
+				}
+			}
+			if score.Scale != scaleNames[scale] {
+				t.Fatalf("score scale = %s", score.Scale)
+			}
 		}
 	}
 }

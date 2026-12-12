@@ -48,7 +48,9 @@ sources and 64 routes.
 The current route targets are track level, pan, sends A and B, the acid
 cutoff, resonance, envelope amount, decay, and accent controls, and the first
 eight parameters an authored instrument declares, such as `bass.cutoff` (see
-[live instrument parameters](#live-instrument-parameters)). Legacy delay
+[live instrument parameters](#live-instrument-parameters)), and the continuous
+settings of a modeled keyboard patch (see
+[keyboard patch targets](#keyboard-patch-targets)). Legacy delay
 and reverb settings cannot be routed. A routed track's level and pan use a
 table-based calculation and can differ slightly from an unrouted track even
 at zero depth. Registered-parameter routes are control-rate, not audio-rate.
@@ -105,6 +107,46 @@ song { verse }
 
 Graph LFOs count toward the 32 stateful-node limit and use the optional
 modular browser kernel. They are not supported inside authored drum-kit lanes.
+
+## Keyboard patch targets
+
+A track that plays a modeled keyboard patch (`poly_keys`, `fm_ep`, `tonewheel_organ`
+and the others in `cicada params --scope patch`) takes a route to the settings
+below. Name the setting on the track, as with any live row: `keys.cutoff` for a
+track `keys`. The list is the continuous live rows of the registry
+(`project/params.json`, ids `keys.<family>.<setting>`), and `check` refuses a
+route to any other setting of a patch.
+
+| Patches | Settings you can route | Depth unit |
+| --- | --- | --- |
+| `tine_ep`, `tine_bell`, `tine_bark`, `tine_tremolo`, `reed_ep`, `reed_tremolo` | `tremolo` (0 to 1), `tremolo_rate` (0.1 to 12 Hz), `auto_pan` (0 to 1), `gain` (0 to 2), `drive` (0 to 1) | Hz for `tremolo_rate`, a plain number for the others |
+| `clav`, `clav_muted`, `clav_hollow` | `gain`, `drive` | a plain number |
+| `tonewheel_organ`, `organ_jazz`, `organ_full`, `organ_soft` | `rotary_mix` (0 to 1), `gain`, `drive` | a plain number |
+| `fm_ep`, `bell_keys`, `fm_bass` | `gain` (0.001 to 2), `op1_level` to `op6_level` (0 to 8) | a plain number |
+| `brass_stab`, `soft_pad`, `poly_keys`, `sync_lead` | `cutoff` (20 to 18000 Hz), `resonance` (0 to 0.95), `drive` (0 to 1), `output` (-60 to +6 dB) | Hz for `cutoff`, dB for `output`, a plain number for the others |
+| `string_machine` | `cutoff` (200 to 16000 Hz), `output` (-60 to +6 dB) | Hz for `cutoff`, dB for `output` |
+
+The organ's drawbars and `rotary_fast` change while a note plays, but they are
+not continuous automatable rows, and `sustain` is not a row the engine routes:
+`check` refuses a route to any of them with `CICADA-ROUTE`. Settings that are not live
+at all, such as `octave`, `voices`, `decay` or the FM routing, give
+`CICADA-PARAM: unknown setting in parameter path`. The depth is limited to the
+range of the setting, as for any route.
+
+```cicada
+cicada 2
+tempo 124
+key a minor
+track keys poly_keys { octave = 3 }
+pattern hold notes { step = 1/4 [1 3 5 7] - - - }
+lfo wob { wave = sine rate = 1/4 }
+mod wob -> keys.cutoff depth = 400Hz
+scene main { keys = hold }
+song { main*2 }
+```
+
+With this route the filter of `poly_keys` opens and closes four times a bar; the
+same score without the `mod` line renders different audio.
 
 ## Live instrument parameters
 

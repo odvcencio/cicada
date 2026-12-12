@@ -268,8 +268,17 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "measure" {
 		exitProcess(measureCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "styles" {
+		exitProcess(stylesCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "theory" {
+		exitProcess(theoryCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "asset" {
 		exitProcess(assetCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "clip" {
+		exitProcess(clipCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "version" || isVersionFlag(os.Args[1])) {
 		exitProcess(versionCommand(os.Args[2:], os.Stdout, os.Stderr))
@@ -1311,9 +1320,11 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 	var biasL, biasR float32
 	limiterMode := false
 	gainPoint := project.GainAtMasterInput
+	gainAheadOfClipper := false
 	gainMax := maxExportGainDB
 	if p, _ := project.FromScore(score); p != nil {
 		gainPoint = project.MasterExportGainPoint(p)
+		gainAheadOfClipper = project.MasterGainAheadOfClipper(p)
 		if p.Master != nil {
 			if level := p.Master.Mixer.Level; level != nil && level.Unit == "db" && level.Number != nil && *level.Number > 0 {
 				gainMax -= *level.Number
@@ -1665,6 +1676,9 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 	switch gainPoint {
 	case project.GainBeforeLastLimiter:
 		report.GainStage = "before_last_limiter"
+		if gainAheadOfClipper {
+			report.GainStage = "before_clipper"
+		}
 	case project.GainAfterChain:
 		report.GainStage = "post_chain"
 	}
@@ -2326,6 +2340,19 @@ func emitEvents(score *notation.Score, trackName, patternName string) error {
 	compiled, err := project.CompilePattern(score, *pattern, *track)
 	if err != nil {
 		return err
+	}
+	for _, attr := range pattern.Attrs {
+		if _, _, feel := notation.FeelAttr(attr.Name); feel {
+			// The engine plays nudge and lane swing, so the printed ticks must too.
+			semantic, diagnostics := project.FromScore(score)
+			if semantic == nil {
+				return fmt.Errorf("pattern %s uses nudge or lane swing, which needs a valid score: %v", pattern.Name, diagnostics)
+			}
+			if err := project.ApplyPatternFeel(semantic, pattern.Name, compiled); err != nil {
+				return err
+			}
+			break
+		}
 	}
 	clock, err := seq.NewClock(48000, score.TempoMilli)
 	if err != nil {

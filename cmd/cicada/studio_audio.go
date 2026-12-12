@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"m31labs.dev/cicada/host/schedule"
 	webhost "m31labs.dev/cicada/host/web"
 	"m31labs.dev/cicada/internal/audiobackend"
+	"m31labs.dev/cicada/internal/paramdefs"
 	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/analysis"
 	"m31labs.dev/cicada/kernel/expression"
@@ -435,6 +437,7 @@ func (s *studio) applyProjectControlPreview(p *project.Project, message audioCli
 	var track uint8
 	trackName := ""
 	var value float32
+	var slotDescriptor paramdefs.Descriptor // the resolved row of an insert slot, else empty
 	switch message.Type {
 	case "param":
 		if message.Address == "" || p == nil {
@@ -450,7 +453,8 @@ func (s *studio) applyProjectControlPreview(p *project.Project, message audioCli
 		}
 		descriptor := resolved.Descriptor
 		id = resolved.ID
-		if descriptor.Scope == "global" {
+		slotDescriptor = descriptor
+		if descriptor.Scope == "global" || descriptor.Scope == "master" {
 			track = 0xff
 		} else if descriptor.Scope == "bus" {
 			track = resolved.Track
@@ -468,6 +472,11 @@ func (s *studio) applyProjectControlPreview(p *project.Project, message audioCli
 				return fmt.Errorf("parameter value must be a finite number")
 			}
 			value = float32(number)
+			if paramdefs.IsInsertSlot(descriptor) && (number < descriptor.Min || number > descriptor.Max) {
+				// The slot row's own range is a placeholder; the setting's real range
+				// comes from the kind table, which the resolved descriptor carries.
+				return fmt.Errorf("%s", paramdefs.InsertValueRefusal(message.Address, paramdefs.InsertControl{Unit: descriptor.Unit, Min: descriptor.Min, Max: descriptor.Max}, number))
+			}
 			if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) || value < kernel.Params[id].Min || value > kernel.Params[id].Max {
 				return fmt.Errorf("parameter value is out of range")
 			}
@@ -516,6 +525,11 @@ func (s *studio) applyProjectControlPreview(p *project.Project, message audioCli
 		// Resolve the playing track and publish against the same identity. A
 		// concurrent score activation may reorder or replace track indexes.
 		version, err = stream.SetTrackPreview(trackName, id, value)
+	} else if paramdefs.IsInsertSlot(slotDescriptor) {
+		// The effect's name comes from the address the client wrote; the player
+		// refuses the preview unless the playing score holds that effect at the
+		// stage the row names.
+		version, err = stream.SetInsertPreview(track, id, value, strings.TrimSuffix(message.Address, "."+slotDescriptor.Path))
 	} else {
 		version, err = stream.SetPreview(track, id, value)
 	}

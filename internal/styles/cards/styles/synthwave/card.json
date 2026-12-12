@@ -1,0 +1,51 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "synthwave",
+  "name": "Synthwave",
+  "aliases": ["retrowave", "outrun", "1980s synth"],
+  "summary": "A straight, unswung 1980s-style groove with 16th closed hats, gated-reverb drums and an Aeolian loop.",
+  "tempo": {"min_bpm": 80, "max_bpm": 118, "typical_bpm": 100, "basis": "sourced", "sources": ["W:Synthwave"], "typical_basis": "unsourced"},
+  "feel": [
+    {"text": "Fast tracks run from 128 to 140 BPM.", "basis": "sourced", "sources": ["W:Synthwave"]},
+    {"text": "No swing.", "basis": "sourced", "sources": ["A:synthwave"]},
+    {"text": "Cicada's swing of 50 % is none. The starter leaves every pattern at that default.", "value": "swing = 50%", "basis": "derived", "sources": ["A:synthwave"]}
+  ],
+  "harmony": [
+    {"text": "Aeolian i-VI-III-VII.", "value": "key a minor   (Am F C G = 1 6 3 7)", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "The kick falls on beats 1 and 3.", "value": "bd: X... .... X... ....", "basis": "derived", "sources": ["A:synthwave"]},
+    {"text": "In the last bar the kick adds step 16.", "value": "bd: X... .... X... ...x", "basis": "derived", "sources": ["A:synthwave"]},
+    {"text": "A kick on the last 16th is a turnaround.", "basis": "sourced", "sources": ["A:synthwave"]},
+    {"text": "The snare falls on beats 2 and 4.", "value": "sd: .... X... .... X...", "basis": "unsourced"},
+    {"text": "Closed hats on every 16th.", "value": "ch: xxxx xxxx xxxx xxxx", "basis": "derived", "sources": ["A:synthwave"]},
+    {"text": "One open hat late in the bar.", "value": "oh: .... .... .... ..x.", "basis": "derived", "sources": ["A:synthwave"]},
+    {"text": "Tom fills.", "value": "lt, mt, ht on the last beat of the turnaround bar", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "A sequenced synth bass in 8ths or 16ths.", "value": "1, . 1, . 1, . 1, . 1, . 1, . 1, . 1, .", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "1980s drum machines and gated reverb.", "basis": "sourced", "sources": ["A:synthwave"]},
+    {"text": "Gated reverb on the kick and clap gives a 1980s sound.", "basis": "sourced", "sources": ["A:synthwave"]},
+    {"text": "Cicada's reverb has no gated mode, so the starter sends the drums to a plain reverb.", "basis": "unsourced"},
+    {"text": "Analog-style polysynths.", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "Sections of 16 bars.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "Wide mix with long reverbs.", "basis": "unsourced"},
+    {"text": "The synthpop audition target is the closest of the 10 targets.", "basis": "unsourced"}
+  ],
+  "mix_target": "synthpop",
+  "mix_target_fit": "close",
+  "techniques": ["sidechain-pump", "mastering-chain", "gated-reverb"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "beat", "lane": "bd", "is": "E(2,16)", "basis": "derived", "sources": ["A:synthwave"]},
+    {"pattern": "beat", "lane": "sd", "is": "pulse:8+4", "basis": "unsourced"},
+    {"pattern": "beat", "lane": "ch", "is": "pulse:1", "basis": "derived", "sources": ["A:synthwave"]},
+    {"pattern": "beat", "lane": "oh", "is": "pulse:16+14", "basis": "derived", "sources": ["A:synthwave"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 100, "key": "a minor", "swing_percent": 50, "bars": 8, "native_only": false}
+}

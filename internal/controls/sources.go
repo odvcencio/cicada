@@ -20,7 +20,7 @@ import (
 func (b *builder) mixer() {
 	b.owner(Owner{Name: "mix", Kind: KindMix, Meaning: "the mixer strip of every track: level, pan, sends, output bus and inserts, written in the track block",
 		ValidatedBy: "notation validateTrackMixer (notation/validate.go); project.CompileMixerParams (project/mixer.go)", ReadBy: "kernel/mix through the engine's track strips",
-		Note: "amp_* and chorus_* paths set the controls of the track's single amp or chorus insert from scenes, automation and modulation"})
+		Note: "amp_* and chorus_* paths set the controls of the track's single amp or chorus insert from scenes and automation; chorus_* also takes modulation routes"})
 	b.owner(Owner{Name: "bus", Kind: KindBus, Meaning: "the music and sfx bus strips, written in a bus block",
 		ValidatedBy: "notation Validate, bus blocks (notation/validate.go)", ReadBy: "kernel/mix",
 		Note: "only bus music takes settings: an insert of one compressor, level -3dB or off, mute and solo; a bus you name yourself is a group bus (owner group_bus)"})
@@ -41,7 +41,7 @@ func (b *builder) mixer() {
 			owner, name, places = "master", d.Source, setIn(d, InMaster)
 		case strings.HasPrefix(d.ID, "mix."):
 			owner, name, places = "mix", d.Source, setIn(d, InTrack)
-		case strings.HasPrefix(d.ID, "amp."), strings.HasPrefix(d.ID, "chorus."), strings.HasPrefix(d.ID, "track.eq."), strings.HasPrefix(d.ID, "track.drive."):
+		case strings.HasPrefix(d.ID, "amp."), strings.HasPrefix(d.ID, "chorus."), strings.HasPrefix(d.ID, "track.eq."), strings.HasPrefix(d.ID, "track.drive."), strings.HasPrefix(d.ID, "track.comp."):
 			owner, name, places = "mix", d.Source, setIn(d)
 		case d.ID == "global.tempo":
 			owner, name, places = "global", d.Source, []string{InScore, InScene}
@@ -82,6 +82,11 @@ func (b *builder) mixer() {
 			if strings.HasPrefix(d.ID, "mix.bus.") {
 				c.Note = "bus music and bus sfx refuse this setting; a group bus takes it (owner group_bus)"
 			}
+		case "mix.master.level":
+			// A scene setting or an automate lane moves it, with 5 ms of smoothing, so a
+			// lane can fade the song out. A route cannot reach it: routes name track rows.
+			c.SetIn = []string{InMaster, InScene, InAutomation}
+			c.Note = "a scene setting or an automate lane moves it while the song plays (master.level), so a lane can fade the song out; the move has 5 ms of smoothing; a loudness export gain stays apart from it; a modulation route cannot reach it, and the browser profile refuses a score that moves it"
 		case "mix.bus.level":
 			c.Min, c.Max, c.Default = number(-3), number(-3), -3.0
 			c.Live, c.SetIn = false, []string{InBus}
@@ -99,7 +104,11 @@ func (b *builder) groupBus() {
 	const owner = "group_bus"
 	places := func(d paramdefs.Descriptor, live bool) []string {
 		if live {
-			return []string{InBus, InScene, InAutomation, InModulation}
+			places := []string{InBus, InScene, InAutomation}
+			if routable(d.ID) {
+				places = append(places, InModulation)
+			}
+			return places
 		}
 		return []string{InBus}
 	}
@@ -392,7 +401,10 @@ func authoredParam(owner string, slot int, param notation.InstrumentParam, meani
 	if slot < paramdefs.InstrumentParamSlots {
 		live := paramdefs.InstrumentParamDescriptor(slot, param.Name, unit, value)
 		c.Live, c.RegistryID = true, live.ID
-		c.SetIn = append(c.SetIn, InScene, InAutomation, InModulation)
+		c.SetIn = append(c.SetIn, InScene, InAutomation)
+		if routable(live.ID) {
+			c.SetIn = append(c.SetIn, InModulation)
+		}
 		c.Note += fmt.Sprintf("; scenes, automation and modulation take %s to %s", paramdefs.FormatBound(live, live.Min, false), paramdefs.FormatBound(live, live.Max, true))
 	} else {
 		c.Note += fmt.Sprintf("; only an instrument's first %d parameters can change while it plays", paramdefs.InstrumentParamSlots)
@@ -490,7 +502,7 @@ func (b *builder) effects() {
 		"drive": "a track or master insert", "eq": "a track or master insert", "comp": "a track, bus music or master insert",
 		"deesser": "a track or master insert", "ampcab": "a track insert", "chorus": "a track insert",
 		"transient": "a track or master insert", "width": "a track or master insert", "limiter": "a master insert", "convolution": "a master, track or bus insert",
-		"multiband": "a track, bus or master insert", "phaser": "a track or bus insert", "gate": "a track or bus insert",
+		"multiband": "a track, bus or master insert", "phaser": "a track or bus insert", "gate": "a track or bus insert", "bitcrush": "a track or bus insert", "clipper": "a track, bus or master insert",
 		"delay": "the delay send return", "reverb": "the reverb send return", "tape": "the delay send return (a tape echo replaces the delay)",
 	}
 	meanings := map[string]string{
@@ -500,25 +512,28 @@ func (b *builder) effects() {
 		"convolution": "convolution reverb from an impulse-response asset or a built-in preset", "delay": "stereo delay", "reverb": "algorithmic reverb",
 		"tape":      "tape echo with wow, flutter and saturation",
 		"multiband": "three-band compressor with an upward boost below each band's threshold", "phaser": "stereo phaser",
-		"gate": "gate and downward expander, optionally keyed by another track",
+		"gate":     "gate and downward expander, optionally keyed by another track",
+		"bitcrush": "bit-depth and sample-rate reducer with no anti-alias filter; native only",
+		"clipper":  "hard or soft peak clipper with a ceiling in dB, oversampled unless turned off; native only",
 	}
 	readBy := map[string]string{
-		"drive": "kernel/fx/drive.go", "eq": "kernel/fx/pro/eq.go", "comp": "kernel/fx/comp.go", "deesser": "kernel/fx/deesser.go",
+		"drive": "kernel/fx/drive.go", "eq": "kernel/fx/pro/eq.go (channel: kernel/fx/pro/mseq.go)", "comp": "kernel/fx/comp.go", "deesser": "kernel/fx/deesser.go",
 		"ampcab": "kernel/fx/ampcab", "chorus": "kernel/fx/chorus", "transient": "kernel/fx/pro/transient.go", "width": "kernel/fx/pro/width.go",
 		"limiter": "kernel/fx/pro/limiter.go", "convolution": "kernel/fx/convolution", "delay": "kernel/fx/delay.go", "reverb": "kernel/fx/reverb.go", "tape": "kernel/fx/tape",
-		"multiband": "kernel/fx/pro/multiband.go", "phaser": "kernel/fx/pro/phaser.go", "gate": "kernel/fx/pro/gate.go",
+		"multiband": "kernel/fx/pro/multiband.go", "phaser": "kernel/fx/pro/phaser.go", "gate": "kernel/fx/pro/gate.go", "bitcrush": "kernel/fx/pro/bitcrush.go", "clipper": "kernel/fx/pro/clipper.go",
 	}
 	validatedBy := map[string]string{
-		"drive": "project.DriveParamsFromValues (project/drive.go)", "eq": "project compileTrackEffect and masterEffectParams", "comp": "project.CompSpecFromValues (project/comp.go)",
+		"drive": "project.DriveParamsFromValues (project/drive.go)", "eq": "project compileTrackEffect and masterEffectParams (channel: project.EQChannelOf)", "comp": "project.CompSpecFromValues (project/comp.go)",
 		"deesser": "project.DeesserParamsFromValues (project/track_effects.go)", "ampcab": "project.AmpCabParamsFromValues (project/track_effects.go)",
 		"chorus": "project.ChorusParamsFromValues (project/track_effects.go)", "transient": "project masterEffectParams and compileTrackEffect",
 		"width": "project masterEffectParams and compileTrackEffect", "limiter": "project masterEffectParams (project/master.go)",
 		"convolution": "project convolutionSpec (project/master.go) and convolutionInsertParams (project/convolution_insert.go)", "delay": "project.DelayParamsFromValues (project/delay.go)",
 		"reverb": "project.ReverbParamsFromValues (project/reverb.go)", "tape": "project.TapeParamsFromValues (project/tape.go)",
-		"multiband": "project.MultibandParamsFromValues (project/master.go)", "phaser": "project.PhaserParamsFromValues (project/master.go)", "gate": "project.GateParamsFromValues (project/gate.go)",
+		"multiband": "project.MultibandParamsFromValues (project/master.go)", "phaser": "project.PhaserParamsFromValues (project/master.go)", "gate": "project.GateParamsFromValues (project/gate.go)", "bitcrush": "project.BitcrushParamsFromValues (project/bitcrush.go)",
+		"clipper": "project.ClipperParamsFromValues (project/clipper.go)",
 	}
-	kinds := []string{"drive", "delay", "reverb", "comp", "eq", "deesser", "chorus", "tape", "ampcab", "transient", "width", "limiter", "convolution", "multiband", "phaser", "gate"}
-	liveNote := "scenes, automation and modulation reach these controls only on a send return, a track's only insert when it is a drive, or the bus music compressor; other inserted effects are fixed until the score is recompiled"
+	kinds := []string{"drive", "delay", "reverb", "comp", "eq", "deesser", "chorus", "tape", "ampcab", "transient", "width", "limiter", "convolution", "multiband", "phaser", "gate", "bitcrush", "clipper"}
+	liveNote := "scenes and automation reach these controls on a send return and on the bus music compressor (a modulation route does not); an effect inserted on a track takes only the settings its kind lists as live insert settings, and the other settings of an inserted effect are fixed until the score is recompiled"
 	for _, kind := range kinds {
 		owner := Owner{Name: kind, Kind: KindEffect, Meaning: meanings[kind] + ", used as " + routes[kind], ValidatedBy: validatedBy[kind], ReadBy: readBy[kind]}
 		if kind == "convolution" {
@@ -566,15 +581,29 @@ func (b *builder) effects() {
 			switch d.ID {
 			case "fx.comp.sidechain":
 				c.Type, c.Default, c.Values = "name", nil, nil
-				c.Note = "music, sfx or the name of a track; only the bus music compressor takes a sidechain"
+				c.Note = "music, sfx or the name of a track"
+			case "fx.eq.channel":
+				c.Note = "mid and side take no dynamic band, run native only (the browser profile refuses them), and cannot change while the score plays; every band works on the one channel, so a side high-pass is two bands at one corner with q 0.5412 and 1.3066 for 24 dB per octave"
 			case "fx.eq.sidechain":
 				c.Type, c.Default, c.Values = "name", nil, nil
 				c.Note = "name of a track whose level drives dynamic EQ modulation; requires non-zero dyn_range"
+			}
+			if kind == "comp" {
+				compRange(&c, d.ID)
+			}
+			if _, live := paramdefs.InsertControlIndex(kind, d.Source); live {
+				// The effect's name addresses this setting when the effect is
+				// inserted on one track (an insert slot or a by-kind row).
+				c.Live = true
+				c.SetIn = withInsertPlaces(c.SetIn)
+				c.Note = joinNotes(c.Note, insertLiveNote)
 			}
 			b.add(c)
 			rows++
 		}
 		switch kind {
+		case "comp":
+			b.compKeyControls(kind)
 		case "eq":
 			b.eqBands(kind)
 		case "ampcab":
@@ -593,7 +622,11 @@ func (b *builder) effects() {
 				c := fromDescriptor(kind, row.name, d)
 				c.Path, c.SetIn, c.Meaning = "", []string{InEffect}, row.meaning
 				if row.name != "cabinet" {
-					c.Note = "the track paths amp_" + row.name + " set it from scenes, automation and modulation"
+					c.Note = "the track paths amp_" + row.name + " set it from scenes and automation"
+					if _, live := paramdefs.InsertControlIndex(kind, row.name); live {
+						c.Live, c.SetIn = true, withInsertPlaces(c.SetIn)
+						c.Note = joinNotes(c.Note, insertLiveNote)
+					}
 				}
 				b.add(c)
 			}
@@ -603,6 +636,10 @@ func (b *builder) effects() {
 			b.add(c)
 		case "gate":
 			b.gateControls(kind)
+		case "bitcrush":
+			b.bitcrushControls(kind)
+		case "clipper":
+			b.clipperControls(kind)
 		case "convolution":
 			mix := paramdefs.Descriptor{ID: "fx.convolution.mix", Source: "mix", Scope: "global", Min: 0, Max: 1, Default: .15, Curve: "linear"}
 			c := fromDescriptor(kind, "mix", mix)
@@ -729,4 +766,98 @@ func (b *builder) gateControls(kind string) {
 	c.SetIn, c.Meaning = []string{InEffect}, "the track whose signal opens the gate, instead of the gate's own input"
 	c.Note = "name of a track; music and sfx are refused, and a track cannot key its own gate"
 	b.add(c)
+}
+
+// bitcrushControls adds the settings of a bitcrush. They have no registry or
+// host-only row, so they are described here, like the gate's, and checked
+// against project.BitcrushParamsFromValues by this package's tests.
+func (b *builder) bitcrushControls(kind string) {
+	g := pro.DefaultBitcrushParams()
+	for _, row := range []struct {
+		name, unit, typ, meaning, note string
+		min, max, def                  float64
+		curve                          string
+	}{
+		{"bits", "", "integer", "bits kept in each held sample", "whole numbers only", 4, 16, float64(g.Bits), "linear"},
+		{"rate", "Hz", "", "how often a sample is held; the sound aliases because nothing filters it first", "", 2000, 48000, g.RateHz, "log"},
+		{"mix", "", "", "0 is the dry signal, 1 the crushed signal", "", 0, 1, g.Mix, "linear"},
+	} {
+		d := paramdefs.Descriptor{Type: row.typ, ID: "fx.bitcrush." + row.name, Path: "bitcrush." + row.name, Source: row.name, Scope: "global", Unit: row.unit, Min: row.min, Max: row.max, Default: row.def, Curve: row.curve}
+		c := fromDescriptor(kind, row.name, d)
+		c.Path, c.SetIn, c.Meaning, c.Note = "", []string{InEffect}, row.meaning, row.note
+		b.add(c)
+	}
+}
+
+// clipperControls adds the settings of a clipper. They have no registry or
+// host-only row, so they are described here, like the bitcrush's, and checked
+// against project.ClipperParamsFromValues by this package's tests.
+func (b *builder) clipperControls(kind string) {
+	g := pro.DefaultClipperParams()
+	for _, row := range []struct {
+		name, unit, meaning, note string
+		min, max, def             float64
+		curve                     string
+		values                    []string
+	}{
+		{"ceiling", "dB", "the level the clip holds, in dB relative to full scale at the clipper's input; the input is ahead of the track's level, and on a master clipper directly before the last limiter it is behind the export gain", fmt.Sprintf("at mix 1: with oversample on the output can pass the ceiling by up to %g dB on fast peaks, never more (a soft clip too); with oversample off it never passes the ceiling; below mix 1 the dry part passes uncut; a limiter after the clipper holds the final peak", pro.ClipperOvershootDB), pro.ClipperMinCeilingDB, pro.ClipperMaxCeilingDB, g.CeilingDB, "linear", nil},
+		{"shape", "", "hard cuts flat at the ceiling; soft leaves the line at the knee and approaches the ceiling along a tanh", "", 0, 1, 0, "enum", []string{"hard", "soft"}},
+		{"knee", "dB", "how far below the ceiling a soft clip leaves the line", "soft only; with 0 a soft clip is a hard one", 0, 12, g.KneeDB, "linear", nil},
+		{"oversample", "", fmt.Sprintf("on shapes the signal at twice the sample rate, which aliases less, and delays the clipper's signal by %d frames; off clips at once, aliases and adds no delay", pro.ClipperLatencyFrames), "the engine lines a clipped track up with the other tracks, with group buses fed by out and with the master chain; an aux bus fed by sends and a compressor keyed from the track are not lined up, so use off for parallel clipping on an aux bus", 0, 1, 1, "toggle", nil},
+		{"mix", "", "0 is the dry signal, 1 the clipped signal", "", 0, 1, g.Mix, "linear", nil},
+	} {
+		d := paramdefs.Descriptor{ID: "fx.clipper." + row.name, Path: "clipper." + row.name, Source: row.name, Scope: "global", Unit: row.unit, Min: row.min, Max: row.max, Default: row.def, Curve: row.curve, Values: row.values}
+		c := fromDescriptor(kind, row.name, d)
+		c.Path, c.SetIn, c.Meaning, c.Note = "", []string{InEffect}, row.meaning, row.note
+		b.add(c)
+	}
+}
+
+// compRange states the range the compressor accepts for the three settings
+// that widened: native builds take a threshold down to -60 dB, a ratio up to
+// 100 and an attack as short as 0.01 ms. The registry row fx.comp.* is the
+// live control of bus music in the core kernel and keeps its old range, so a
+// lane on it stops at -40 dB, 20 and 0.1 ms; the track.comp.* rows take the
+// new range.
+func compRange(c *Control, id string) {
+	lo, hi, attack := fx.CompLimits()
+	const portable = "portable browser images take -40 dB, 20 and 0.1 ms"
+	note := ""
+	switch id {
+	case "fx.comp.threshold":
+		c.Min, note = number(lo), "a compressor on a track or a group bus takes down to -60 dB; the music bus's compressor takes -40 dB to 0 dB (route_min); "+portable
+		c.RouteMin = map[string]float64{"bus_music": paramdefs.CompMusicBusMin("threshold")}
+	case "fx.comp.ratio":
+		c.Max, note = number(hi), "a compressor on a track or a group bus takes up to 100, a slope of 0.99 (nearly a limiter); the music bus's compressor takes 1 to 20 (route_max); "+portable
+		c.RouteMax = map[string]float64{"bus_music": paramdefs.CompMusicBusMax("ratio")}
+	case "fx.comp.attack":
+		c.Min, note = number(attack), "a compressor on a track or a group bus takes down to 0.01 ms; the music bus's compressor takes 0.1 ms to 100 ms (route_min); "+portable
+		c.RouteMin = map[string]float64{"bus_music": paramdefs.CompMusicBusMin("attack")}
+	default:
+		return
+	}
+	if c.Note != "" {
+		c.Note += "; "
+	}
+	c.Note += note
+}
+
+// compKeyControls adds the key filter of a compressor on a track or a group
+// bus. The settings have no registry row: they are not live, and a portable
+// image refuses them. The language checks them in project.CompKeyFromValues.
+func (b *builder) compKeyControls(kind string) {
+	for _, row := range []struct {
+		name, meaning string
+		min, max      float64
+	}{
+		{"key_highpass", "high-pass filter on the signal that keys the compressor, or off; a second-order filter, 12 dB per octave, ahead of the compressor's own 80 Hz one-pole high-pass, so a setting under about 100 Hz adds little", 20, 2000},
+		{"key_lowpass", "low-pass filter on the signal that keys the compressor, or off; a second-order filter, 12 dB per octave", 200, 20000},
+	} {
+		d := paramdefs.Descriptor{ID: "fx.comp." + row.name, Path: "comp." + row.name, Source: row.name, Scope: "global", Unit: "Hz", Min: row.min, Max: row.max, Curve: "log"}
+		c := fromDescriptor(kind, row.name, d)
+		c.Path, c.SetIn, c.Meaning, c.Default = "", []string{InEffect}, row.meaning, "off"
+		c.Values = []string{"off"}
+		c.Note = "off by default, which keeps the detector as it was; needs sidechain = <track>, and only a compressor on a track or a group bus takes it; not live, and portable browser images refuse it; validated by project.CompKeyFromValues and CompKeyPlacementError (project/comp.go), run by kernel/fx/pro/keyfilter.go (the owner line above names the rest of the compressor)"
+		b.add(c)
+	}
 }

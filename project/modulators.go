@@ -276,7 +276,9 @@ func checkRoute(p *Project, r ModRoute) *routeFault {
 	owner, _, _ := strings.Cut(r.Target, ".")
 	for _, effect := range p.Effects {
 		if effect.ID == owner || strings.HasPrefix(r.Target, effect.ID+".") {
-			if kind := semanticEffectKind(effect); kind == "reverb" || kind == "delay" {
+			// Only a send return is a legacy setting. An effect inserted on a track
+			// has live slots, and the case for them below says what a route can do.
+			if kind := semanticEffectKind(effect); (kind == "reverb" || kind == "delay") && !trackHasInsert(p, effect.ID) {
 				return &routeFault{"CICADA-ROUTE", r.Target + " is a legacy " + kind + " setting; every change rebuilds the effect, so a route to it is refused"}
 			}
 		}
@@ -295,6 +297,8 @@ func checkRoute(p *Project, r ModRoute) *routeFault {
 		return &routeFault{"CICADA-ROUTE", r.Target + " is not a track row; routes reach track mixer and voice parameters"}
 	case !d.Live || !d.Automatable || d.Curve == "toggle" || d.Curve == "enum" || d.Unit == "enum":
 		return &routeFault{"CICADA-ROUTE", r.Target + " is not a continuous live row"}
+	case IsInsertSlotID(resolved.ID):
+		return &routeFault{"CICADA-ROUTE", "a route cannot move " + r.Target + " yet; lanes, scene settings and macros can"}
 	case routableRow(resolved.ID) != "":
 		return &routeFault{"CICADA-ROUTE", routableRow(resolved.ID)}
 	case d.SmoothingMS <= 0:

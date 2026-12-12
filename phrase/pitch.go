@@ -25,7 +25,7 @@ var degreeWeights = [6][6]uint8{
 	{35, 20, 25, 10, 10, 0},
 }
 
-var classOffsets = [8][6]int{
+var classOffsets = [12][6]int{
 	{0, 3, 5, 7, -2, 12}, // minor
 	{0, 3, 5, 7, -2, 12}, // phrygian
 	{0, 3, 5, 7, -2, 12}, // dorian
@@ -34,6 +34,15 @@ var classOffsets = [8][6]int{
 	{0, 4, 5, 7, -1, 12}, // major
 	{0, 4, 5, 7, -2, 12}, // mixolydian
 	{0, 3, 5, 7, -2, 12}, // blues
+	{0, 4, 6, 7, -1, 12}, // lydian
+	{0, 3, 5, 6, -2, 12}, // locrian
+	{0, 3, 5, 7, -1, 12}, // melodic minor
+	{0, 4, 4, 7, 7, 12},  // major pentatonic: no degrees 4 and 7, so classes 4 and 7 repeat 3 and 5
+}
+
+// raisedSeven reports whether the scale's seventh degree is a semitone below the octave.
+func raisedSeven(s Scale) bool {
+	return s == HarmonicMinor || s == Major || s == Lydian || s == MelodicMinor
 }
 
 type noteState struct {
@@ -57,10 +66,19 @@ func generateDegrees(s *stream, onsets []bool, p normalizedParams) ([]noteState,
 			column := s.pick("degree", index, degreeWeights[previous][:])
 			class = degreeColumns[column]
 		}
+		if p.Scale == MajorPent {
+			// The scale has no degrees 4 and 7; the written score cannot name them.
+			switch class {
+			case classFour:
+				class = classThree
+			case classSeven:
+				class = classFive
+			}
+		}
 		offset := classOffsets[p.Scale][class]
 		if previous == classOctave && class == classSeven {
 			offset = 10
-			if p.Scale == HarmonicMinor || p.Scale == Major {
+			if raisedSeven(p.Scale) {
 				offset = 11
 			}
 		}

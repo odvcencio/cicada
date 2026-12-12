@@ -1,0 +1,219 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "loudness-lane",
+  "name": "Choose a loudness lane",
+  "aliases": [
+    "how loud to master",
+    "loud or dynamic master",
+    "master loudness target",
+    "short-term loudness lane"
+  ],
+  "summary": "Choose the master's short-term level at the highest section first, from the 2 lanes the sources give (about -6 LUFS and -9 to -11 LUFS), then render to the integrated target that gives it; services then turn the song down to -14 to -16 LUFS.",
+  "when": [
+    {
+      "text": "Treat master loudness as a lane, not a target: \"loud\" is about -6 LUFS short-term at the loudest section, \"dynamic\" is -9 to -11, and for a -2 dBTP ceiling aim near -8.",
+      "basis": "sourced",
+      "sources": [
+        "MTM-loud"
+      ]
+    },
+    {
+      "text": "Mix-bus peaks lie at -6 to -3 dB before mastering.",
+      "basis": "sourced",
+      "sources": [
+        "MTM-guide"
+      ]
+    },
+    {
+      "text": "True-peak limiting makes the limiter work 2 or 3 dB harder.",
+      "basis": "sourced",
+      "sources": [
+        "MTM-loud",
+        "MTM-guide"
+      ]
+    },
+    {
+      "text": "The limiter should take 2 to 3 dB of reduction; more than 3 dB brings artifacts.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-limit"
+      ]
+    },
+    {
+      "text": "Spotify plays at -14 LUFS (Loud -11, Quiet -19) and asks for -1 dBTP, or -2 dBTP if the master is louder than -14. Quiet masters rise only until 1 dB of headroom remains. Loud mode adds a limiter at -1 dB with a 5 ms attack and a 100 ms decay.",
+      "basis": "sourced",
+      "sources": [
+        "Spotify"
+      ]
+    },
+    {
+      "text": "Apple Music plays at -16 LUFS with -1 dBTP; YouTube and Tidal play at -14 LUFS.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-lufs",
+        "Youlean"
+      ]
+    },
+    {
+      "text": "Amazon Music plays at -14 LUFS with -2 dBTP, and Deezer at -15 LUFS.",
+      "basis": "sourced",
+      "sources": [
+        "Youlean",
+        "iZ-stream"
+      ]
+    },
+    {
+      "text": "Another source puts Amazon Music at -13 LUFS; the sources leave the two figures unresolved.",
+      "basis": "sourced",
+      "sources": [
+        "W:Loudness war"
+      ]
+    },
+    {
+      "text": "YouTube, Tidal, Amazon Music and Deezer do not turn quiet songs up.",
+      "basis": "sourced",
+      "sources": [
+        "LP"
+      ]
+    },
+    {
+      "text": "In a sample of 20 chart songs (October 2026) the mean is -8.1 LUFS integrated, the softest are -10.0 and -11.1 and the loudest is -5.1; true peaks run from -0.4 to +1.8 dBTP, and Spotify turned all of them down, by 2.9 to 8.9 dB.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-2026"
+      ]
+    },
+    {
+      "text": "More than half of those 20 songs measured above 0 dBTP, so true-peak limiting was not used on more than half.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-2026"
+      ]
+    },
+    {
+      "text": "A rule of thumb: no louder than -10 LUFS short-term at the loudest moment, and peaks no higher than -1 dBTP; that lands at -11 to -14 LUFS integrated.",
+      "basis": "sourced",
+      "sources": [
+        "Shepherd"
+      ]
+    },
+    {
+      "text": "A loudness tool's page says of the services' playback levels: \"these numbers are not targets\".",
+      "basis": "sourced",
+      "sources": [
+        "LP"
+      ]
+    },
+    {
+      "text": "cicada render --loudness sets the integrated level, not the short-term level. On this card's snippet the highest 3-second level is 0.3 LU above the integrated level (-13.68 against -14.00 LUFS at --loudness -14, measured with a BS.1770 meter written for this card). Subtract that gap from the lane's short-term level to get the integrated target.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The snippet takes -10 LUFS short-term from inside the dynamic lane's range of -9 to -11 and subtracts the 0.3 LU gap, so the export dynamic asks for -10.3 LUFS integrated.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The render for that export measured -10.59 LUFS integrated and -10.28 LUFS short-term, with 2.2 dB of limiter reduction (the default tolerance is 0.5 LU).",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The loud lane does not fit this mix. cicada render --loudness -6.3 stopped at -8.43 LUFS integrated (short-term -8.16) with 5.95 dB of limiter reduction, the default cap of 6 dB. With --max-limiter-reduction 12 it reached -7.93 LUFS with 8.08 dB of reduction, at the +12 dB input gain cap, and reported a shortfall of 1.63 LU. A loud master takes far more than the 2 to 3 dB a limiter should take, unless the mix is already dense.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "--true-peak-max must match the chain's limiter. With a limiter ceiling of -1dBTP, --loudness -8 --true-peak-max -2 ended at -13.39 LUFS (a shortfall). With ceiling = -2dBTP in the limiter (second snippet), -10.3 LUFS was reached at -10.44 LUFS integrated, -10.18 LUFS short-term and 3.76 dB of reduction; -8 stopped at -9.43 LUFS with 5.95 dB.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "cicada audition measures the mix as the score plays it, without the export gain; for the snippet it reads -16.4 LUFS integrated, while the -14 render reads -14.0. The 4 advice codes describe the score before --loudness: true_peak_high fires above -1 dBTP (above -2 dBTP when the integrated level is above -14 LUFS), short_term_hot above -10 LUFS short-term, density_low_crest below 6 dB of crest factor and density_plr below 8 dB of peak-to-loudness. A loud-lane master trips short_term_hot by design, and the dynamic lane lies at its limit.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "ceiling",
+      "value": "-1dBTP",
+      "basis": "sourced",
+      "sources": [
+        "Spotify"
+      ]
+    },
+    {
+      "name": "ceiling",
+      "value": "-2dBTP",
+      "basis": "sourced",
+      "sources": [
+        "Spotify"
+      ]
+    },
+    {
+      "name": "true_peak",
+      "value": "-1dBTP",
+      "basis": "sourced",
+      "sources": [
+        "Spotify"
+      ]
+    },
+    {
+      "name": "true_peak",
+      "value": "-2dBTP",
+      "basis": "sourced",
+      "sources": [
+        "Spotify"
+      ]
+    },
+    {
+      "name": "loudness",
+      "value": "-10.3LUFS",
+      "basis": "unsourced"
+    },
+    {
+      "name": "lookahead",
+      "value": "4ms",
+      "basis": "unsourced"
+    },
+    {
+      "name": "release",
+      "value": "100ms",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Pick the lane: dynamic (-9 to -11 LUFS short-term at the loudest section) or loud (about -6). For a -2 dBTP ceiling the sources aim near -8.",
+    "Import std/dynamics and run cicada lib update. Write the master chain with the limiter last, as in mastering-chain.",
+    "Run cicada audition and read loudness.max_short_term_lufs and loudness.integrated_lufs. The gap between them is what to subtract from the lane's short-term level.",
+    "Write an export, such as export dynamic { loudness = -10.3LUFS true_peak = -1dBTP }, and run cicada render score.cicada --export dynamic -o master.wav --json. Read target_met, true_peak_dbtp and master_limiter_reduction_db.",
+    "If the limiter reduction is over 3 dB, reduce the lane or the track levels and render again. A shortfall means the mix is not dense enough for the lane at the limiter's cap.",
+    "For a -2 dBTP ceiling write the limiter's ceiling = -2dBTP and the export's true_peak = -2dBTP together (the second snippet).",
+    "Run cicada audition on the score. true_peak_high, short_term_hot, density_plr and density_low_crest describe the score before the export gain; increase the track levels or the master level to see them for the lane."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [
+        "std/dynamics"
+      ],
+      "native_only": true
+    },
+    {
+      "file": "minus-two.cicada",
+      "proves": "render",
+      "imports": [
+        "std/dynamics"
+      ],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "pop",
+    "techno",
+    "drum-and-bass"
+  ],
+  "advice": [
+    "true_peak_high",
+    "short_term_hot",
+    "density_plr",
+    "density_low_crest"
+  ]
+}

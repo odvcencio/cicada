@@ -1,0 +1,14 @@
+cicada 2
+import "std/dynamics"
+tempo 124
+key a minor
+// dynamics.parallel is a compressor that mixes a heavily compressed copy under the dry drums.
+// It sets mix = 0.3, ratio = 8, threshold = -30dB, attack = 1ms and release = 100ms.
+track kit drums { insert = dynamics.parallel }
+pattern beat drums {
+  bd: X... X... X... X...
+  sd: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+}
+scene main { kit = beat }
+song { main*2 }

@@ -214,7 +214,7 @@ func TestGroupBusInsertsSidechainSendsAndLevelOff(t *testing.T) {
 		}
 	}
 	// Master-only kinds are refused on group bus.
-	for _, kind := range []string{"limiter", "convolution"} {
+	for _, kind := range []string{"limiter"} {
 		_, err := applyBusIntent(t, cur, &edits.AddEffect{Name: "bad_" + kind, EffectKind: kind, InsertOn: "drums"}, false)
 		var reason *edits.ReasonError
 		if !errors.As(err, &reason) || reason.Reason != "effect_route" {

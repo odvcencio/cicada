@@ -393,10 +393,28 @@ func diffPatternBank(delta *planDelta, track uint8, old, next *engine.PatternBan
 	return effective, ""
 }
 
+// feelDiffers reports whether two patterns store different nudge or lane
+// swing values; equal effective delays are not enough, because a later swing
+// edit reaches a lane only when it holds no lane swing of its own. A pattern edit cannot carry either, so the plan
+// rebuilds the engine.
+func feelDiffers(old, next *seq.Pattern) bool {
+	return !seq.FeelEqual(old, next)
+}
+
 // diffSlot also returns the slot as the engine will hold it after the edits.
 func diffSlot(track, slot uint8, old, next *seq.Pattern, oldLanes, nextLanes *[drum.LaneCount]seq.Pattern, config *engine.TrackConfig) ([]any, seq.Pattern, *[drum.LaneCount]seq.Pattern, string) {
 	if old.GatePercent != next.GatePercent || old.Seed != next.Seed || !reflect.DeepEqual(old.Expression, next.Expression) {
 		return nil, *old, oldLanes, "pattern gate, seed or expression changed"
+	}
+	if feelDiffers(old, next) {
+		return nil, *old, oldLanes, "feel"
+	}
+	if oldLanes != nil && nextLanes != nil {
+		for lane := range nextLanes {
+			if feelDiffers(&oldLanes[lane], &nextLanes[lane]) {
+				return nil, *old, oldLanes, "feel"
+			}
+		}
 	}
 	var lenEdit, metaEdit any
 	if old.Len != next.Len {

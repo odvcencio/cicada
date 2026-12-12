@@ -1,0 +1,149 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "reese-bass",
+  "name": "Reese bass",
+  "aliases": [
+    "reese",
+    "detuned bass",
+    "beating bass",
+    "dnb reese"
+  ],
+  "summary": "A Reese is 2 detuned oscillators, low-passed near 650 Hz and overdriven; the snippet writes the pair as a wavetable voice with unison = 2 and detune = 0.6, a plus and minus 30 cent spread that beats about 1.5 times a second on F1.",
+  "when": [
+    {
+      "text": "Two oscillators detuned by plus and minus 27 cents (sines).",
+      "basis": "sourced",
+      "sources": [
+        "A:reese14"
+      ]
+    },
+    {
+      "text": "Or plus and minus 30 cents, plus and minus 15 for a slower beat (a triangle-to-saw wavetable); mono; low-pass near 650 Hz with resonance 14 %; overdrive; then a notch filter swept with the notes.",
+      "basis": "sourced",
+      "sources": [
+        "NI-reese"
+      ]
+    },
+    {
+      "text": "The beat rate follows the detune: a pair at plus and minus 30 cents on F1 beats about 1.5 times per second, and the rate doubles with each octave up.",
+      "basis": "derived",
+      "sources": [
+        "NI-reese"
+      ]
+    },
+    {
+      "text": "Add filter movement, chorus or phaser, distortion, light multiband compression, and a clean sine under it.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-dnb"
+      ]
+    },
+    {
+      "text": "A mid-bass high-passed at 250 Hz can lie over a sine sub that plays the notes of the bass.",
+      "basis": "sourced",
+      "sources": [
+        "NI-dnb"
+      ]
+    },
+    {
+      "text": "In Cicada's wavetable voice, unison = 2 puts the 2 copies at -c and +c cents with c = 50 x detune (read from the wavetable code in kernel/dsp/wavetable). detune = 0.54 gives plus and minus 27 cents, 0.6 gives 30 and 0.3 gives 15.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Measured on the snippet's stem (a window of 4 s, so about 0.2 Hz of resolution): the amplitude beats 1.46 times per second on F1, and 2.88 times per second with octave = 2.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "What cannot be matched: mono (the unison copies spread across the stereo field; the L and R channels of the snippet's stem correlate at 0.16, and the mono-low-end card only centres the band below its bass_mono frequency); a notch filter swept with the notes (the eq has peak, shelf, high-pass and low-pass types and no notch; a lane can move an eq's frequency by its effect name, as the filter-sweep-lane card shows, but there is no notch for it to move); a plain overdrive amount (the drive effect has soft, hard, fold and diode shapes with a gain in dB).",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The audition on the snippet reports density_low_crest, density_plr, low_end_not_mono, width_wide and key_different (the bass alone reads as F major); a lone bass is not a mix, so these are not faults of the card.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The browser profile refuses a wavetable voice, so the card is native only.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "table",
+      "value": "basic",
+      "basis": "unsourced"
+    },
+    {
+      "name": "morph",
+      "value": "0.3",
+      "basis": "unsourced"
+    },
+    {
+      "name": "unison",
+      "value": "2",
+      "basis": "sourced",
+      "sources": [
+        "A:reese14"
+      ]
+    },
+    {
+      "name": "detune",
+      "value": "0.6",
+      "basis": "derived",
+      "sources": [
+        "NI-reese"
+      ]
+    },
+    {
+      "name": "cutoff",
+      "value": "650Hz",
+      "basis": "sourced",
+      "sources": [
+        "NI-reese"
+      ]
+    },
+    {
+      "name": "res",
+      "value": "0.14",
+      "basis": "derived",
+      "sources": [
+        "NI-reese"
+      ]
+    },
+    {
+      "name": "octave",
+      "value": "1",
+      "basis": "unsourced"
+    },
+    {
+      "name": "shape",
+      "value": "soft",
+      "basis": "unsourced"
+    },
+    {
+      "name": "gain",
+      "value": "6dB",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Declare a wavetable track with table = basic, morph = 0.3 (between the triangle and the saw), unison = 2 and detune = 0.6 (plus and minus 30 cents).",
+    "Low-pass it near 650 Hz with cutoff = 650Hz and res = 0.14, and put octave = 1 so that degree 1 of F minor is F1.",
+    "Add an overdrive on the track: fx grit drive { shape = soft gain = 6dB } and insert = grit.",
+    "Write long held notes (gate = 100%). Render with cicada stems and listen for the beat, about 1.5 times a second on F1.",
+    "Under it, add a clean sine sub that plays the notes of the bass, and keep the stereo spread in check with mono-low-end."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "drum-and-bass",
+    "uk-garage",
+    "dubstep"
+  ],
+  "advice": []
+}

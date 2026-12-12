@@ -11,6 +11,8 @@ import (
 	"github.com/coder/websocket"
 	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/kernel"
+	"m31labs.dev/cicada/kernel/engine"
+	"m31labs.dev/cicada/project"
 )
 
 // liveSocket streams binary telemetry frames. It sends the latest frame of
@@ -122,6 +124,10 @@ func (s *studio) handleLiveMessage(data []byte, previews livePreviewSession) err
 		Param  string   `json:"param"`
 		Value  *float32 `json:"value"`
 		Commit bool     `json:"commit"`
+		// Effect names the effect of an insert-slot preview. When it is absent
+		// the name is read from the score on disk; the player compares it with
+		// the playing score either way.
+		Effect string `json:"effect"`
 	}
 	if err := json.Unmarshal(data, &input); err != nil {
 		return fmt.Errorf("invalid live message: %w", err)
@@ -152,7 +158,16 @@ func (s *studio) handleLiveMessage(data []byte, previews livePreviewSession) err
 		if err != nil {
 			return err
 		}
-		version, err := stream.SetResolvedPreview(target, id, *input.Value)
+		var version uint64
+		if stage, _, isSlot := engine.InsertSlotOf(id); isSlot {
+			effect := input.Effect
+			if effect == "" {
+				effect = s.liveInsertName(trackID, stage)
+			}
+			version, err = stream.SetResolvedInsertPreview(target, id, *input.Value, effect)
+		} else {
+			version, err = stream.SetResolvedPreview(target, id, *input.Value)
+		}
 		if err != nil {
 			return err
 		}
@@ -182,4 +197,23 @@ func (s *studio) handleLiveMessage(data []byte, previews livePreviewSession) err
 	}
 	delete(previews, key)
 	return nil
+}
+
+// liveInsertName reads the name of the effect at a stage of a track's insert
+// chain from the score on disk, or "" when there is none. The score on disk may
+// be ahead of the playing one; the player compares the name it is given with
+// the playing score and refuses a preview that names another effect.
+func (s *studio) liveInsertName(trackID string, stage int) string {
+	p, _, err := s.liveProject()
+	if err != nil || p == nil {
+		return ""
+	}
+	for i, track := range p.Tracks {
+		if track.ID == trackID {
+			if names := project.TrackInsertNames(p, i); stage < len(names) {
+				return names[stage]
+			}
+		}
+	}
+	return ""
 }

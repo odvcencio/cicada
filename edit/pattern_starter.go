@@ -6,13 +6,14 @@ import (
 )
 
 // Relative degrees keep starting ideas in the score's key and the instrument's
-// home register. Degrees 1, 3, 5 and 7 exist in all eight supported scales.
+// home register. Degrees 1, 3, 5 and 7 exist in every supported scale except
+// majpent, which has no degrees 4 and 7; there degree 6 stands in for 7.
 // These are ordinary editable grids, with no generator state to recover.
 // patternStarters are what CreatePattern's starter accepts; machine also
 // needs a recipe.
 var patternStarters = valueList("starter", "empty", "pulse", "arpeggio", "chords", "backbeat", "machine")
 
-func patternStarter(starter, kind string, lanes []string, steps int) (map[string]string, error) {
+func patternStarter(starter, kind, scale string, lanes []string, steps int) (map[string]string, error) {
 	if starter != "" && !containsString(patternStarters, starter) {
 		return nil, fmt.Errorf("choose an empty grid, pulse, arpeggio, held chords or backbeat")
 	}
@@ -57,7 +58,11 @@ func patternStarter(starter, kind string, lanes []string, steps int) (map[string
 		return rows, nil
 	}
 	tokens := make([]string, steps)
-	arpeggio := [...]string{"1", "3", "5", "7", "1'", "7", "5", "3"}
+	seventh := "7"
+	if scale == "majpent" {
+		seventh = "6"
+	}
+	arpeggio := [...]string{"1", "3", "5", seventh, "1'", seventh, "5", "3"}
 	for step := range tokens {
 		tokens[step] = "."
 		switch starter {
@@ -75,7 +80,7 @@ func patternStarter(starter, kind string, lanes []string, steps int) (map[string
 				tokens[step] = "[1 3 5]"
 			}
 			if step%16 == 8 {
-				tokens[step] = "[3 5 7]"
+				tokens[step] = "[3 5 " + seventh + "]"
 			}
 		}
 	}

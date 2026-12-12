@@ -1,0 +1,148 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "kick-bass-duck",
+  "name": "Duck the bass under the kick",
+  "aliases": [
+    "sidechain bass",
+    "kick bass sidechain",
+    "make room for the kick"
+  ],
+  "summary": "A compressor on the bass, keyed by the kick, lowers the bass while the kick hits.",
+  "when": [
+    {
+      "text": "Kick and bass fundamentals sit within about 5 Hz of each other between 40 and 80 Hz.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-low"
+      ]
+    },
+    {
+      "text": "Duck for a reason: ducking everything pulls the mix apart.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-sc"
+      ]
+    },
+    {
+      "text": "In a UK garage beat the sub notes are ducked 4 to 5 dB by the kick.",
+      "basis": "sourced",
+      "sources": [
+        "A:ipc"
+      ]
+    },
+    {
+      "text": "With a compressor, high-pass the key at 200 Hz so that a long kick does not over-duck.",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    },
+    {
+      "text": "For breaks rather than bass: a break ducked by the kick uses 4.85:1 with an instant attack for roughly 8 dB, and a shaker ducked by the kick and the break uses 5.5:1 for 7 dB.",
+      "basis": "sourced",
+      "sources": [
+        "A:nia"
+      ]
+    },
+    {
+      "text": "A ghost trigger can drive the duck: copy the kick, shorten it to a click, remove it from the master and key the compressor from it.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-melodic"
+      ]
+    },
+    {
+      "text": "Cicada's comp takes key_highpass (20 to 2000 Hz) and key_lowpass (200 to 20000 Hz) on a track or a group bus with a sidechain, and an attack down to 0.01 ms in native builds, so the 200 Hz key high-pass and a near-instant attack can be written. The browser profile refuses a key filter, an attack under 0.1 ms and a track sidechain. The low-band-duck card ducks only the band below a corner, and the volume-shaper-pump card draws the curve instead of using a compressor.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Measured with this card's snippet, from the bass stem against the same score without the insert (kicks 2 and 3): with key_highpass = 200Hz the bass is 6.0 dB down 0 to 20 ms after the kick, 5.4 dB at 20 to 60 ms, 2.0 dB at 100 to 200 ms, 0.1 dB at 200 to 300 ms and 0.0 dB at 380 to 480 ms. Without the filter, and with every other setting the same, it is 7.0, 8.1, 5.9, 3.1 and 1.7 dB down. The filter shortens the duck because it takes the kick's low tail out of the key.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "With attack = 0.01ms in place of 4ms, and the filter, the first 20 ms are 8.9 dB down instead of 6.0 dB and the 20 to 60 ms window 6.6 dB instead of 5.4 dB; the later windows differ by 0.4 dB or less (same measurement as above, a variant of the snippet).",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Left at automatic, make-up gain lifts the bass stem by 4.8 dB over the score without the insert (whole-stem RMS, the snippet without makeup and without the filter), so the duck is a dip in a louder bass. The snippet writes makeup = 0dB, which is Cicada's choice: the sources give no make-up.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "ratio",
+      "value": "5",
+      "basis": "sourced",
+      "sources": [
+        "EDM-sc"
+      ]
+    },
+    {
+      "name": "attack",
+      "value": "4ms",
+      "basis": "sourced",
+      "sources": [
+        "EDM-sc"
+      ]
+    },
+    {
+      "name": "release",
+      "value": "60ms",
+      "basis": "sourced",
+      "sources": [
+        "EDM-sc"
+      ]
+    },
+    {
+      "name": "threshold",
+      "value": "-24dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "makeup",
+      "value": "0dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "key_highpass",
+      "value": "200Hz",
+      "basis": "sourced",
+      "sources": [
+        "CG-sc"
+      ]
+    }
+  ],
+  "steps": [
+    "Give the kick its own track so it can be the key.",
+    "Declare a compressor with sidechain set to the kick track, makeup = 0dB and key_highpass = 200Hz, and insert it on the bass track.",
+    "Or import std/dynamics and write fx duck dynamics.kick-duck { sidechain = kick }: the preset carries the same ratio, attack, release and threshold but no make-up setting and no key filter, so the second snippet adds makeup = 0dB and key_highpass = 200Hz.",
+    "Run cicada audition and compare the bass level in bars with and without the kick.",
+    "To duck only the band below a corner, see low-band-duck; for a drawn curve instead of a compressor, see volume-shaper-pump."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    },
+    {
+      "file": "with-library.cicada",
+      "proves": "render",
+      "imports": [
+        "std/dynamics"
+      ],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "deep-house",
+    "tech-house",
+    "techno",
+    "trap",
+    "phonk",
+    "hard-techno",
+    "melodic-house"
+  ],
+  "advice": []
+}

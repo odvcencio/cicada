@@ -29,9 +29,16 @@ func validateSceneSettings(score *Score, add func(string, string, string, Positi
 				_, serialSupported := serialInsertEffectParamPath(effectKind, sub)
 				legacySingleDrive := effectKind == "drive" && chainLen == 1 && !multiOwner
 				liveSerialInsert := serialSupported && trackName != "" && !multiOwner && !dupKindOnTrack
-				if nonTrackInsert || (trackName != "" && !legacySingleDrive && !liveSerialInsert) {
-					add("CICADA-UNSUPPORTED", "insert effect controls are fixed until the score is recompiled", "error", setting.Position)
+				if nonTrackInsert {
+					add("CICADA-UNSUPPORTED", "insert effect controls are fixed until the score is recompiled"+compInsertRefusalDetail(score, effectName, effectKind, sub), "error", setting.Position)
 					continue
+				}
+				if trackName != "" && !legacySingleDrive && !liveSerialInsert {
+					// No by-kind row answers: a slot row does, or the refusal says why none does.
+					if _, _, refusal := notationInsertSlot(score, effectName, effectKind, sub); refusal != "" {
+						add("CICADA-UNSUPPORTED", refusal, "error", setting.Position)
+						continue
+					}
 				}
 			}
 			descriptor, _, owner, code, message := resolveNotationPath(score, setting.Path)
@@ -188,10 +195,20 @@ func resolveNotationPath(score *Score, path string) (paramdefs.Descriptor, strin
 				}
 			}
 		}
+		if trackName != "" && !nonTrackInsert && !(effectKind == "drive" && chainLen == 1 && !multiOwner) {
+			if _, ok := serialInsertEffectParamPath(effectKind, setting); !ok || multiOwner || dupKindOnTrack {
+				if descriptor, track, refusal := notationInsertSlot(score, owner, effectKind, setting); refusal == "" && track != "" {
+					return descriptor, "track", track, "", ""
+				}
+			}
+		}
 		for _, descriptor := range paramdefs.Registry {
 			if descriptor.Scope == "global" && descriptor.Path == effectKind+"."+setting {
 				return descriptor, "effect", owner, "", ""
 			}
+		}
+		if paramdefs.IsStaticEffectSetting(effectKind, setting) {
+			return paramdefs.Descriptor{}, "effect", owner, "CICADA-PARAM", paramdefs.InsertKindRefusal(owner, effectKind)
 		}
 		return paramdefs.Descriptor{}, "effect", owner, "CICADA-PARAM", "unknown setting in parameter path " + path
 	}
@@ -315,8 +332,89 @@ func serialInsertEffectParamPath(effectKind, setting string) (string, bool) {
 		case "gain", "tone", "mix":
 			return "drive_" + setting, true
 		}
+	case "comp":
+		switch setting {
+		case "threshold", "ratio", "attack", "release":
+			return "comp_" + setting, true
+		case "makeup":
+			return "comp_gain", true
+		}
+	case "ampcab":
+		switch setting {
+		case "drive", "tone", "output":
+			return "amp_" + setting, true
+		}
+	case "chorus":
+		switch setting {
+		case "rate", "depth", "spread", "mix":
+			return "chorus_" + setting, true
+		}
 	}
 	return "", false
+}
+
+// notationInsertSlot is the slot row that moves a setting of an effect
+// inserted on a track, found by the effect's position in the track's insert
+// chain, or the refusal that says why there is none. It reads the score as
+// written; the project's resolver (project.resolveInsertSlot) makes the same
+// choice from the compiled effect and also refuses a dynamic or mid/side EQ.
+func notationInsertSlot(score *Score, effectName, kind, setting string) (paramdefs.Descriptor, string, string) {
+	if paramdefs.InsertKindControls(kind) == nil {
+		return paramdefs.Descriptor{}, "", paramdefs.InsertKindRefusal(effectName, kind)
+	}
+	var owners []string
+	stage := -1
+	repeated := false
+	for _, track := range score.Tracks {
+		for _, param := range track.Params {
+			if param.Name != "insert" {
+				continue
+			}
+			for i, name := range insertStageNames(param.Value) {
+				if name != effectName {
+					continue
+				}
+				if len(owners) == 0 || owners[len(owners)-1] != track.Name {
+					owners = append(owners, track.Name)
+				} else {
+					repeated = true
+				}
+				stage = i
+			}
+		}
+	}
+	onMusic := false
+	for _, bus := range score.Buses {
+		if bus.Name != "music" {
+			continue
+		}
+		for _, param := range bus.Params {
+			if param.Name == "insert" {
+				for _, name := range insertStageNames(param.Value) {
+					onMusic = onMusic || name == effectName
+				}
+			}
+		}
+	}
+	switch {
+	case kind == "comp" && (onMusic || len(owners) > 1):
+		return paramdefs.Descriptor{}, "", "insert effect controls are fixed until the score is recompiled" + compInsertRefusalDetail(score, effectName, kind, setting)
+	case onMusic:
+		return paramdefs.Descriptor{}, "", paramdefs.InsertMusicBusRefusal(effectName)
+	case len(owners) != 1:
+		return paramdefs.Descriptor{}, "", paramdefs.InsertOwnerRefusal(effectName, owners)
+	case repeated:
+		return paramdefs.Descriptor{}, "", paramdefs.InsertTwiceRefusal(effectName, owners[0])
+	}
+	control, ok := paramdefs.InsertControlIndex(kind, setting)
+	if !ok {
+		return paramdefs.Descriptor{}, "", paramdefs.InsertSettingRefusal(effectName, kind, setting)
+	}
+	if stage >= paramdefs.InsertSlotStages {
+		return paramdefs.Descriptor{}, "", fmt.Sprintf("effect %s is stage %d of the insert chain of track %s, and only the first %d stages have live controls", effectName, stage+1, owners[0], paramdefs.InsertSlotStages)
+	}
+	descriptor, _ := paramdefs.InsertSlotDescriptor(kind, stage, control)
+	return descriptor, owners[0], ""
 }
 
 func notationParameterVoiceKind(score *Score, kind string) string {
@@ -631,4 +729,42 @@ func scoreEffectKind(score *Score) func(string) (string, bool) {
 		}
 		return "", false
 	}
+}
+
+// compInsertRefusalDetail adds to a scene-setting refusal what the project's
+// lane and macro refusals say for a compressor: which tracks insert it and what
+// to write instead. It is "" for any other kind of effect.
+func compInsertRefusalDetail(score *Score, effectName, effectKind, setting string) string {
+	if effectKind != "comp" {
+		return ""
+	}
+	kindByName := make(map[string]string, len(score.Effects))
+	for _, e := range score.Effects {
+		kindByName[e.Name] = e.Kind
+	}
+	var owners []string
+	chains := map[string][]string{}
+	for _, track := range score.Tracks {
+		for _, param := range track.Params {
+			if param.Name != "insert" {
+				continue
+			}
+			names := insertStageNames(param.Value)
+			inserted := false
+			for _, name := range names {
+				inserted = inserted || name == effectName
+			}
+			if !inserted {
+				continue
+			}
+			owners = append(owners, track.Name)
+			for _, name := range names {
+				if kindByName[name] == "comp" {
+					chains[track.Name] = append(chains[track.Name], name)
+				}
+			}
+		}
+	}
+	_, live := serialInsertEffectParamPath(effectKind, setting)
+	return paramdefs.CompInsertRefusalDetail(effectName, owners, chains, false, live, setting)
 }

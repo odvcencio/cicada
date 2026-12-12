@@ -10,7 +10,7 @@ import (
 // ParameterState stores registry values without allocating during reconstruction.
 // The slot after the last track (ParameterGlobalSlot) holds global parameters;
 // the high word marks present values.
-type ParameterState [MaxTracks + 1][kernel.ParamCount]uint64
+type ParameterState [MaxTracks + 1][paramSlots]uint64
 
 // ParameterGlobalSlot is the ParameterState index of global (track 0xff) values.
 const ParameterGlobalSlot = MaxTracks
@@ -19,7 +19,7 @@ func (state *ParameterState) Set(track uint8, id kernel.ParamID, value float32) 
 	if track == 0xff {
 		track = ParameterGlobalSlot
 	}
-	if track <= ParameterGlobalSlot && id < kernel.ParamCount {
+	if track <= ParameterGlobalSlot && int(id) < paramSlots {
 		state[track][id] = 1<<32 | uint64(math.Float32bits(value))
 	}
 }

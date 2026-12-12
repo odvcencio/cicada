@@ -9,7 +9,7 @@ import (
 )
 
 func TestMutationsKeepLockedStepsAndSourceParity(t *testing.T) {
-	for scale := Minor; scale <= Blues; scale++ {
+	for scale := Minor; scale <= MajorPent; scale++ {
 		for seed := uint64(0); seed < 24; seed++ {
 			params := DefaultParams()
 			params.Scale, params.Seed, params.Structure = scale, seed, A

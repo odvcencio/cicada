@@ -208,6 +208,7 @@ func compileLiveProjectCapped(path string, p *project.Project, sampleRate int, l
 		tracks[i].ID = track.ID
 		tracks[i].Kind = track.Kind
 		tracks[i].Pitched = cfg.Track[i].Kind == engine.VoiceGraph
+		tracks[i].Inserts = project.TrackInsertNames(p, i)
 		for _, kit := range p.Kits {
 			if track.Kind == kit.ID {
 				tracks[i].Kind = "drums"
@@ -390,6 +391,8 @@ func watchLiveScore(ctx context.Context, path string, initialHash [32]byte, stre
 		case event := <-stream.Events():
 			if event.Kind == "preview-error" {
 				fmt.Fprintf(errorsTo, "preview %s on track %s ended, but its saved value could not be restored\n", event.Name, event.Track)
+			} else if event.Kind == "preview-ended" {
+				fmt.Fprintln(errorsTo, livePreviewEndedText(event))
 			} else {
 				fmt.Fprintf(errorsTo, "landed %s at bar %d\n", event.Name, event.Bar)
 			}

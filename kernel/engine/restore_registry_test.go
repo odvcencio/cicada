@@ -94,7 +94,7 @@ func engineState(e *Engine) string {
 		Gain, Pan, SendA, SendB, TSendA, TSendB                  float32
 		Off, Muted, Soloed                                       bool
 		MuteGain, MuteTarget, Sustain, PosG, PosT                           float32
-		Acid, Guitar, Drive, Amp, Chorus, Eq, ChainDrive, KeyValues, Keys, Drums any
+		Acid, Guitar, Drive, Amp, Chorus, Eq, ChainDrive, Comp, KeyValues, Keys, Drums any
 	}
 	var all []track
 	for i := 0; i < e.tracks; i++ {
@@ -123,6 +123,9 @@ func engineState(e *Engine) string {
 		}
 		if d, ok := v.chain.driveParams(); ok {
 			s.ChainDrive = d
+		}
+		if c, ok := v.chain.compParams(); ok {
+			s.Comp = c
 		}
 		if f, ok := v.keys.(*controlKeys); ok {
 			s.Keys = f.values
@@ -207,6 +210,11 @@ func TestEveryLiveParameterRestoresLikeAFreshEngine(t *testing.T) {
 							params := fx.DefaultDriveParams()
 							cfg.Track[track].InsertDrive = nil
 							cfg.Track[track].InsertChain = []TrackEffectConfig{{Kind: TrackEffectDrive, Drive: &params}}
+						}
+						if strings.HasPrefix(d.ID, "track.comp.") {
+							params := fx.DefaultCompParams()
+							cfg.Track[track].InsertDrive = nil
+							cfg.Track[track].InsertChain = []TrackEffectConfig{{Kind: TrackEffectComp, Comp: &params}}
 						}
 						cfg.LoopSong = loop
 						movedAfter := 9600

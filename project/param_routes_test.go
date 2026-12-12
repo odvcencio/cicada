@@ -72,6 +72,11 @@ func kernelAccepts(t *testing.T, d paramdefs.Descriptor, literal, route string) 
 			_, err = ReverbParamsFromValues(values)
 		case "comp":
 			_, _, err = CompSpecFromValues(values)
+			if err == nil && route == routeBus {
+				// bus music: the live rows' range holds for a written value.
+				music := &Project{Buses: []Bus{{ID: "music", Mixer: Mixer{Inserts: []string{"e"}}}}}
+				err = CompMusicLimitError(music, Effect{ID: "e", Kind: "comp", Params: values})
+			}
 		case "deesser":
 			_, err = DeesserParamsFromValues(values)
 		case "chorus":
@@ -188,6 +193,13 @@ func agreementCases() []agreementCase {
 				row := d
 				if route == routeMaster {
 					row, _ = paramdefs.DeviceParam(parts[1], d.Source, true)
+				}
+				if parts[1] == "comp" && route != routeBus {
+					// A written compressor setting on a track or the master takes the
+					// native range, wider than the live row of bus music
+					// (paramdefs.AuthoredCompRange); bus music keeps the row's range
+					// (project.CompMusicLimitError).
+					row, _ = paramdefs.DeviceParam("comp", d.Source, route == routeMaster)
 				}
 				cases = append(cases, agreementCase{row, route})
 			}

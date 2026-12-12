@@ -1,0 +1,12 @@
+cicada 2
+import "std/dynamics"
+tempo 124
+key a minor
+// dynamics.pump is a preset with ratio 12, threshold -45 dB, attack 3 ms, release 16 ms and makeup 0 dB.
+track kick drums {}
+track pad poly_keys { insert = pump }
+fx pump dynamics.pump { sidechain = kick key_highpass = 200Hz }
+pattern four drums { bd: X... X... X... X... }
+pattern chord { gate = 100% [1 3 5] - - - - - - - - - - - - - - - }
+scene main { kick = four pad = chord }
+song { main*2 }

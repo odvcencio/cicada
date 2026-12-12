@@ -45,7 +45,7 @@ var intentDocs = map[string]typeDoc{
 	},
 	"AddEffect": {
 		Meaning: "declares a new effect and, with InsertOn, inserts it in one edit",
-		Notes:   "The effect kind is EffectKind because the envelope's \"kind\" key names the intent. It is SetParam's fx.<name> path with a typed request. Where a kind may go follows the language: ampcab and chorus are track or group bus inserts; drive, eq, deesser, transient and width are track, group bus or master inserts; comp a track, group bus, bus music or master insert; limiter and convolution master inserts; delay, tape and reverb are send returns (one delay or tape, multiple reverbs) or track or group bus inserts when given inserton; without inserton, a track or group bus reaches a return with setparam param:<owner>.send.<name>. Bus sfx takes no inserts. Comp, transient, width, limiter and convolution work only in an insert chain: give inserton, or set the chain with a later setparam param:<owner>.insert in the same envelope; if no intent of the envelope does, this intent is refused with effect_needs_insert. A track or group bus takes eight inserts and master sixteen; the new effect goes at the end of the chain, or in front of Before or behind After, inserts already in the chain; with Before or After and no InsertOn, the chain that holds that insert. Settings are set as setparam param:<name>.<field> sets them; bus music's compressor takes a sidechain of a track, music or sfx, while a track or group bus compressor takes a track of the score. The edit writes only the entry file: an insert target declared in another file is refused with declared_in_other_file. An edition-1 score needs ConfirmUpgrade, since a mixer write upgrades it to edition 2. The catalog's reasons list names every refusal code.",
+		Notes:   "The effect kind is EffectKind because the envelope's \"kind\" key names the intent. It is SetParam's fx.<name> path with a typed request. Where a kind may go follows the language: ampcab and chorus are track or group bus inserts; drive, eq, deesser, transient, width and convolution are track, group bus or master inserts (a convolution takes a preset on a track or group bus, and a preset or an impulse asset on master); comp a track, group bus, bus music or master insert; limiter a master insert; delay, tape and reverb are send returns (one delay or tape, multiple reverbs) or track or group bus inserts when given inserton; without inserton, a track or group bus reaches a return with setparam param:<owner>.send.<name>. Bus sfx takes no inserts. Phaser, gate and bitcrush are track or group bus inserts; a clipper is a track, group bus or master insert (the export gain enters ahead of a clipper that sits directly before the last master limiter). Comp, transient, width, multiband, phaser, limiter, convolution, gate, bitcrush and clipper work only in an insert chain: give inserton, or set the chain with a later setparam param:<owner>.insert in the same envelope; if no intent of the envelope does, this intent is refused with effect_needs_insert. A track or group bus takes eight inserts and master sixteen; the new effect goes at the end of the chain, or in front of Before or behind After, inserts already in the chain; with Before or After and no InsertOn, the chain that holds that insert. Settings are set as setparam param:<name>.<field> sets them; bus music's compressor takes a sidechain of a track, music or sfx, while a track or group bus compressor takes a track of the score. The edit writes only the entry file: an insert target declared in another file is refused with declared_in_other_file. An edition-1 score needs ConfirmUpgrade, since a mixer write upgrades it to edition 2. The catalog's reasons list names every refusal code.",
 		Examples: []string{
 			"{\"kind\":\"addeffect\",\"name\":\"echo\",\"effectkind\":\"delay\"}",
 			"{\"kind\":\"addeffect\",\"name\":\"fuzz\",\"effectkind\":\"drive\",\"inserton\":\"bass\"}",
@@ -64,6 +64,9 @@ var intentDocs = map[string]typeDoc{
 			"{\"kind\":\"addeffect\",\"name\":\"swish\",\"effectkind\":\"phaser\",\"inserton\":\"keys\",\"settings\":{\"rate\":\"0.4Hz\",\"stages\":6,\"mix\":0.5}}",
 			"{\"kind\":\"addeffect\",\"name\":\"ceiling\",\"effectkind\":\"limiter\",\"inserton\":\"master\",\"settings\":{\"ceiling\":\"-2dBTP\"}}",
 			"{\"kind\":\"addeffect\",\"name\":\"space\",\"effectkind\":\"convolution\",\"inserton\":\"master\",\"settings\":{\"asset\":\"vocal\",\"mix\":0.2}}",
+			"{\"kind\":\"addeffect\",\"name\":\"room\",\"effectkind\":\"convolution\",\"inserton\":\"keys\",\"settings\":{\"preset\":\"room\",\"mix\":0.25}}",
+			"{\"kind\":\"addeffect\",\"name\":\"crush\",\"effectkind\":\"bitcrush\",\"inserton\":\"drums\",\"settings\":{\"bits\":12,\"rate\":\"26040Hz\"}}",
+			"{\"kind\":\"addeffect\",\"name\":\"peaks\",\"effectkind\":\"clipper\",\"inserton\":\"drums\",\"settings\":{\"ceiling\":\"-1dB\"}}",
 			"{\"kind\":\"addeffect\",\"name\":\"tight\",\"effectkind\":\"gate\",\"inserton\":\"bass\",\"settings\":{\"threshold\":\"-35dB\",\"hold\":\"80ms\"}}",
 		},
 		Fields: map[string]string{
@@ -73,7 +76,7 @@ var intentDocs = map[string]typeDoc{
 			"EffectKind":     "the effect's kind",
 			"InsertOn":       "a track's name, group bus, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain",
 			"Name":           "the new effect's name: lowercase letters, digits, _ and -, at most 64 bytes",
-			"Settings":       "initial settings, field to value, such as {\"ceiling\":\"-2dBTP\"}; a convolution needs its asset",
+			"Settings":       "initial settings, field to value, such as {\"ceiling\":\"-2dBTP\"}; a convolution needs its impulse: preset (hall, plate, room, chamber, spring) on a track or group bus, preset or asset on master",
 		},
 	},
 	"AddInstrument": {
@@ -520,6 +523,19 @@ var intentDocs = map[string]typeDoc{
 			"Target": "the index the entry moves to",
 		},
 	},
+	"NormalizeClip": {
+		Meaning: "sets a clip's gain so its region reaches a target level",
+		Notes:   "The caller measures: `cicada clip normalize` reads the file and sends the level of the clip's region at unity gain, as `cicada asset add` sends a file's header. The intent writes gain = target - measured, rounded to 0.01 dB, and refuses a gain outside -60 to +24 dB. Fades and reverse do not enter the level, and a placement gain adds to the clip's gain afterwards.",
+		Examples: []string{
+			"{\"kind\":\"normalizeclip\",\"entity\":\"clip:vocal-a\",\"mode\":\"truepeak\",\"target\":-1,\"measured\":-7.42}",
+		},
+		Fields: map[string]string{
+			"Entity":   "the clip, as clip:<name>",
+			"Measured": "the clip region's level at unity gain, in the mode's unit",
+			"Mode":     "truepeak (a level in dBTP) or lufs (integrated loudness)",
+			"Target":   "the level to reach, in dBTP or LUFS",
+		},
+	},
 	"NoteRef": {
 		Meaning: "is one note as the editor saw it, or one note to insert",
 		Fields: map[string]string{
@@ -777,6 +793,22 @@ var intentDocs = map[string]typeDoc{
 			"LengthTicks": "the new loop length, 30 ticks or more",
 		},
 	},
+	"RevoiceChords": {
+		Meaning: "rewrites the chords of a notes pattern so that the voices move least from each chord to the next, round the loop",
+		Notes:   "Each chord keeps its pitch classes, its note count, its position, its hold, its accent, its chance and its velocity. Only the octave of each pitch changes, and a pitch keeps the notation the author used: a scale degree stays a degree and a letter stays a letter, with its octave mark or digit changed. Low and high are the lowest and highest pitch that sounds, which includes the pattern's transpose. Keep first (the default) leaves the first chord as written, keep bass keeps each chord's lowest pitch class, keep none lets every chord move. Steps that are not chords never change. A pattern with MIDI effects is refused, because its written chords are not what plays.",
+		Examples: []string{
+			"{\"kind\":\"revoicechords\",\"entity\":\"pattern:pad\",\"low\":48,\"high\":72}",
+			"{\"kind\":\"revoicechords\",\"entity\":\"pattern:pad\",\"low\":48,\"high\":72,\"spacing\":7,\"keep\":\"bass\"}",
+		},
+		Fields: map[string]string{
+			"Entity":  "the notes pattern, as pattern:<name>",
+			"High":    "highest MIDI pitch a voice may take",
+			"Keep":    "first (default), bass or none",
+			"Low":     "lowest MIDI pitch a voice may take",
+			"Shared":  "as for togglestep",
+			"Spacing": "largest gap between neighbouring voices, 1 to 24; default 12",
+		},
+	},
 	"SavePreset": {
 		Meaning: "appends the declaration prepared by the host, including any direct import or snapshot of a private library instrument",
 		Examples: []string{
@@ -862,17 +894,20 @@ var intentDocs = map[string]typeDoc{
 	},
 	"SetClipSettings": {
 		Meaning: "sets an audio clip's source region, gain and fades together",
-		Notes:   "The region is half-open, [start, end), in source frames.",
+		Notes:   "The region is half-open, [start, end), in source frames. The fade shapes and reverse are optional: an omitted one keeps the score's value, and a shape is linear, power or smooth.",
 		Examples: []string{
 			"{\"kind\":\"setclipsettings\",\"entity\":\"clip:vocal-a\",\"start\":480,\"end\":4800,\"gaindb\":-2,\"fadein\":48,\"fadeout\":96}",
 		},
 		Fields: map[string]string{
-			"End":     "the frame after the last, at most the asset's frame count",
-			"Entity":  "the clip, as clip:<name>",
-			"FadeIn":  "at most the region length",
-			"FadeOut": "at most the region length",
-			"GainDB":  "−60 to +24",
-			"Start":   "first source frame",
+			"End":          "the frame after the last, at most the asset's frame count",
+			"Entity":       "the clip, as clip:<name>",
+			"FadeIn":       "at most the region length",
+			"FadeInShape":  "linear, power or smooth; omitted keeps the score's shape",
+			"FadeOut":      "at most the region length",
+			"FadeOutShape": "linear, power or smooth; omitted keeps the score's shape",
+			"GainDB":       "−60 to +24",
+			"Reverse":      "play the region backwards; omitted keeps the score's setting",
+			"Start":        "first source frame",
 		},
 	},
 	"SetDrumVelocity": {
@@ -1015,6 +1050,18 @@ var intentDocs = map[string]typeDoc{
 			"Shared": "as for togglestep",
 		},
 	},
+	"SetPlacementAudio": {
+		Meaning: "sets the gain and the start offset of a placement of an audio clip",
+		Notes:   "The gain adds to the clip's gain, and the sum stays within -60 to +24 dB. The offset is the number of source frames the placement skips at the start of playback; for a reversed clip that is the end of the region, because reverse is applied first. It is at most one frame less than the region, and it is 0 or at least the clip's fade-in. A field that is omitted keeps the score's value, and a value of 0 removes the field from the score. A placement of a pattern is refused.",
+		Examples: []string{
+			"{\"kind\":\"setplacementaudio\",\"entity\":\"placement:take\",\"gaindb\":-3,\"offset\":480}",
+		},
+		Fields: map[string]string{
+			"Entity": "the placement, as placement:<name>",
+			"GainDB": "-60 to +24, added to the clip's gain; 0 removes the field",
+			"Offset": "source frames skipped at the start of playback (the end of the region for a reversed clip); 0 removes the field",
+		},
+	},
 	"SetProjectSettings": {
 		Meaning: "sets the score's title, tempo, key root and scale together, and its meter when Meter is given",
 		Notes:   "A meter change rewrites the declaration only; it is refused when a position no longer fits its bar.",
@@ -1049,6 +1096,24 @@ var intentDocs = map[string]typeDoc{
 			"Operation": "what to do with the steps",
 			"Shared":    "as for togglestep",
 			"Target":    "first step index of the copy, for copy",
+		},
+	},
+	"SetRhythm": {
+		Meaning: "writes one drum lane as a Euclidean rhythm or a named timeline: onsets hits spread as evenly as the period's steps allow, delayed by rotate steps, repeated to fill the pattern",
+		Notes:   "A step that keeps its hit keeps its text (level, ratchet and chance); a new hit is x, or X for the first hit of each period with accent first. The pattern's other lanes, its swing, nudge, humanize and step size stay as written. A lane the pattern lacks is added after its last lane, when the track's kit has that lane. Give onsets or a timeline, not both.",
+		Examples: []string{
+			"{\"kind\":\"setrhythm\",\"entity\":\"pattern:beat\",\"lane\":\"ch\",\"onsets\":5}",
+			"{\"kind\":\"setrhythm\",\"entity\":\"pattern:beat\",\"lane\":\"bd\",\"onsets\":3,\"period\":8,\"rotate\":2,\"accent\":\"first\"}",
+			"{\"kind\":\"setrhythm\",\"entity\":\"pattern:beat\",\"lane\":\"rs\",\"timeline\":\"son-clave-3-2\"}",
+		},
+		Fields: map[string]string{
+			"Accent":   "none (default) or first",
+			"Entity":   "the drum pattern, as pattern:<name>",
+			"Lane":     "the drum lane",
+			"Onsets":   "hits in each period",
+			"Period":   "steps in one period; default the pattern's length",
+			"Rotate":   "delay, 0 to period-1",
+			"Timeline": "a timeline id from cicada theory --timelines, instead of onsets",
 		},
 	},
 	"SetSceneSetting": {
@@ -1122,7 +1187,7 @@ var intentDocs = map[string]typeDoc{
 	},
 	"SetTrackVoice": {
 		Meaning: "changes what a track plays to another voice: a built-in voice, or an instrument, kit, sampler or preset the score declares or imports",
-		Notes:   "The track keeps its name, mixer settings, scene bindings and chain. Nothing changes silently. A track setting the new voice lacks is refused with voice_params_unsupported, unless dropparams removes it (the label names each). A pattern the new voice cannot play, a parameter path (automation, scene setting, modulation route, MIDI or live mapping) it does not take, or any other error the change adds to cicada check, sampler pack zones included, is refused with voice_change_invalid, and uses lists every one. A change that plays but sounds different is refused with voice_changes_sound unless acceptchanges accepts it; the result's warnings then name each. That covers drum lanes the new kit does not play, an input whose effect differs between the voices (a pressure row or gesture acid ignores, brackets that are a tuplet on acid and a chord on piano, hit velocity on a kit lane whose instrument does not read velocity: notation.VoiceInputs and VoiceLaneInputs), every note whose compiled pitch, velocity or articulation differs (a pitch written without an octave takes it from the voice, so notes can move by octaves; writing the octave keeps them), and what changes for other tracks: the polyphony an instrument shares between its tracks, and a compressor keyed to the track. An input or a voice the check does not model, the old voice or the new, is refused with voice_input_unmodeled. Giving acceptchanges or dropparams requires the revision of the score whose changes were reviewed.",
+		Notes:   "The track keeps its name, mixer settings, scene bindings and chain. Nothing changes silently. A track setting the new voice lacks is refused with voice_params_unsupported, unless dropparams removes it (the label names each). A pattern the new voice cannot play, a parameter path (automation, scene setting, modulation route, MIDI or live mapping) it does not take, or any other error the change adds to cicada check, sampler pack zones included, is refused with voice_change_invalid, and uses lists every one. A change that plays but sounds different is refused with voice_changes_sound unless acceptchanges accepts it; the result's warnings then name each. That covers drum lanes the new kit does not play, an input whose effect differs between the voices (a pressure gesture acid ignores, brackets that are a tuplet on acid and a chord on piano, hit velocity on a kit lane whose instrument does not read velocity: notation.VoiceInputs and VoiceLaneInputs; an expression row the new voice cannot play, such as a bend row on guitar, is refused as voice_change_invalid), every note whose compiled pitch, velocity or articulation differs (a pitch written without an octave takes it from the voice, so notes can move by octaves; writing the octave keeps them), and what changes for other tracks: the polyphony an instrument shares between its tracks, and a compressor keyed to the track. An input or a voice the check does not model, the old voice or the new, is refused with voice_input_unmodeled. Giving acceptchanges or dropparams requires the revision of the score whose changes were reviewed.",
 		Examples: []string{
 			"{\"kind\":\"settrackvoice\",\"track\":\"keys\",\"voice\":\"tine_ep\"}",
 			"{\"kind\":\"settrackvoice\",\"track\":\"keys\",\"voice\":\"tine_ep\",\"dropparams\":true}",
@@ -1150,7 +1215,8 @@ var intentDocs = map[string]typeDoc{
 		},
 	},
 	"SplitClip": {
-		Meaning: "cuts a placement in two at a pattern-length boundary",
+		Meaning: "cuts a placement in two",
+		Notes:   "A pattern placement is cut at a pattern-length boundary, and the cut is refused when it changes the render. An audio placement is cut at any tick: the right half gets an offset that continues the audio where the left half ends, and keeps the gain. That cut is continuous to within one source frame and is not bit-identical to the unsplit placement; it is exact only when the asset's sample rate equals the render rate. A cut inside the clip's fade-in or past the end of its audio is refused.",
 		Examples: []string{
 			"{\"kind\":\"splitclip\",\"entity\":\"placement:intro\",\"attick\":3840}",
 		},
@@ -1249,6 +1315,22 @@ var intentDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Entity": "the placement, as placement:<name>",
 			"Name":   "the name of the new pattern",
+		},
+	},
+	"VaryRhythm": {
+		Meaning: "rotates, reflects or complements one drum lane",
+		Notes:   "Rotate moves each step's whole cell (level, ratchet, chance) amount steps later; rotate-onset rotates so that onset number amount (from 0) lands on step 0; reflect moves the hit at step i to step (n-i) mod n; complement writes x on every rest and a rest on every hit, so hit levels, ratchets and chances are not kept.",
+		Examples: []string{
+			"{\"kind\":\"varyrhythm\",\"entity\":\"pattern:beat\",\"lane\":\"rs\",\"operation\":\"rotate\",\"amount\":2}",
+			"{\"kind\":\"varyrhythm\",\"entity\":\"pattern:beat\",\"lane\":\"sd\",\"operation\":\"rotate-onset\",\"amount\":1}",
+			"{\"kind\":\"varyrhythm\",\"entity\":\"pattern:beat\",\"lane\":\"cp\",\"operation\":\"reflect\"}",
+			"{\"kind\":\"varyrhythm\",\"entity\":\"pattern:beat\",\"lane\":\"bd\",\"operation\":\"complement\"}",
+		},
+		Fields: map[string]string{
+			"Amount":    "steps to rotate, or the onset to start on (from 0), for rotate and rotate-onset",
+			"Entity":    "the drum pattern, as pattern:<name>",
+			"Lane":      "the drum lane",
+			"Operation": "what to do with the lane; see the notes",
 		},
 	},
 	"VocalComp": {

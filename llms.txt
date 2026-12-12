@@ -18,14 +18,13 @@ the full text of the pages outside Optional.
 
 - [Writing music](docs/manual/writing-music.md): tracks, patterns, pitches, drum rows, scenes and songs
 - [Composing a complete song](docs/manual/composing-songs.md): form, chord voicing, grids and transitions
-- [Cicada source edition 2](docs/spec/edition-2.md): what edition 2 of the language adds and changes
-- [Language extensions](docs/spec/features.md): every feature of the language, with its rules
+- [Writing in a style](docs/manual/styles.md): style and technique cards, the starter, the mix target and the rules behind them
+- [Reading a score's notes](docs/manual/theory.md): cicada theory: what each rhythm, chord and line is, why each note is there, the finding codes and their repairs
 
 ## Sound and delivery
 
 - [Exporting](docs/manual/exporting.md): WAV, stems and MIDI
 - [Audition](docs/manual/audition.md): the listening report: key, chords, levels, brightness, rhythm
-- [Audition measures](docs/manual/audition-measures.md): how audition measures loudness, band owners, activity and peaks; its limits and cost
 - [Opt-in mix chain](docs/audio/mix-chain.md): track inserts, sends, master effects and loudness targets
 - [Parameter ranges](docs/manual/parameter-ranges.md): the allowed range of every voice, drum and effect setting
 
@@ -37,9 +36,14 @@ the full text of the pages outside Optional.
 
 ## Optional
 
+- [Cicada source edition 2](docs/spec/edition-2.md): what edition 2 of the language adds and changes
+- [Audition measures](docs/manual/audition-measures.md): how audition measures loudness, band owners, activity and peaks; its limits and cost
 - [Cicada Studio on Mac](docs/manual/macos.md): the native app, files, audio devices and shortcuts
 - [Cicada Studio](docs/manual/studio.md): the editor: source, grids, scenes, arrangement and history
+- [Language extensions](docs/spec/features.md): every feature of the language, with its rules
 - [Modeled percussion](docs/manual/modeled-percussion.md): struck bars, drums and plates
+- [Wavetable and granular voices](docs/manual/wavetable-granular.md): the two built-in voices, their settings, presets and browser limits
+- [MIDI effects on a pattern](docs/manual/midi-fx.md): scale lock, chord maker, arpeggiator and strum on a note pattern
 - [Pad sampler](docs/manual/sampler.md): chop samples, play pads, record and resample
 - [Editors and notation tools](docs/manual/editors.md): the language server, editor extension, formatter and fixes
 - [Managing libraries](docs/manual/libraries.md): create, inspect, pin and vendor reusable declarations and audio

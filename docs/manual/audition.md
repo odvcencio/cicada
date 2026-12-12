@@ -24,6 +24,8 @@ cicada audition song.cicada --tracks bass,kick,logdrum --json
 | `--detail` | Add the per-bar and per-beat detail to the JSON ([JSON schema](#json-schema)). Without it the JSON keeps summaries, small enough for an agent to read whole. The text report always shows every table. |
 | `--no-bands` | Skip band ownership, about an eighth of the audition's CPU time (see [Cost](audition-measures.md#cost)). The band fields are then absent. |
 | `--image-width <px>` | Widest picture in pixels (default 1600; at least 200). 0 keeps one full-resolution strip of each picture, as before. |
+| `--against <ref.wav>` | Compare the mix with a reference WAV file: loudness, loudness range, true peak, brightness, stereo width and the seven bands. Not with `--target`. |
+| `--target <genre\|style>` | Compare the mix with a built-in genre target, or with the mix target of a style id from `cicada styles`, ([Mix targets](#mix-targets---target)). Not with `--against`. |
 | `--json` | Print the report as JSON instead of text. |
 | `--max-resident-pcm <size>` | Cap on the decoded audio of the score's sampler packs, such as `2GiB` (default 1 GiB). `CICADA_MAX_RESIDENT_PCM` sets it when the flag is omitted. A score over the cap is refused before any pack is read. |
 | `--jobs auto\|<n>` | Render lanes for the stems render: tracks synthesized at once. Without it the render is serial; `auto` picks the smaller of 4 and half the CPUs. Every value gives the same stems and the same report; see [render lanes](../cli.md#render-lanes). |
@@ -134,6 +136,10 @@ share and the band's level (`kick 64* -38`; `*`: two tracks each over 25%).
 that repeat the bar before or four before, and the mix's silences. *Peaks*:
 the highest true peaks, each split into the signed parts of the track stems
 and effect returns entering the master chain.
+
+**Advice.** The last section of the text report lists what the measures say,
+one line per finding (`warn low_end_not_mono: below 100 Hz ...`), or `advice:
+none`. [Advice](#advice) lists every code.
 
 ## Reading the images
 
@@ -265,6 +271,148 @@ returns, and `pre_master_rest_pct` holds the others. `selected_tracks` lists
 the chosen tracks. `cicada stems --tracks` writes the chosen stems and
 `master.wav`, each the same as in a full set.
 
+## Advice
+
+Audition reports numbers and leaves the reader to know which ones matter. The
+`advice` array names the ones that cross a threshold. It is in every JSON
+report (`[]` when there is nothing to say) and in a fixed order: the order of
+the table below, then track name, then bar. A silent score has `advice: []`.
+Advice never changes the exit code and never fails the command: a measure
+that is missing, null, NaN or infinite is skipped.
+
+Each entry has these fields. `measured`, `unit` and `threshold` are absent
+when the advice is a category (`key_relative`, `key_different`); `where` and
+`technique` are absent when empty.
+
+| Field | Meaning |
+| --- | --- |
+| `code` | The stable name of the finding. |
+| `severity` | `info` or `warn`. |
+| `message` | One sentence for a person. |
+| `measured`, `unit` | The value that crossed the threshold, and its unit. |
+| `threshold` | `kind` is `max` (the measure should stay at or under `value`) or `min` (at or over it), and `value`. The advice fires when the measure is beyond the value, except `repeat_long_run`, which fires at `value` itself. |
+| `where` | `track`, `bar` (one-based) and `section`, each present only when it applies. |
+| `source` | How the threshold arose. `sourced`: the number is published by the source in `source_ref`. `derived`: Cicada read the number from published figures. `convention`: Cicada chose the number; `source_ref`, when present, names a page that describes the practice and does not give the number. |
+| `source_ref`, `source_url` | The source tag and its page. A `convention` with no source has neither. |
+| `technique` | The id of a `cicada styles` technique card that answers the advice. |
+
+| Code | What it measures | Fires when | Severity | Threshold |
+| --- | --- | --- | --- | --- |
+| `true_peak_high` | `loudness.true_peak_dbtp` | above -1 dBTP; above -2 dBTP when `loudness.integrated_lufs` is above -14 | warn | sourced: Spotify's loudness page |
+| `short_term_hot` | `loudness.max_short_term_lufs`; `where.bar` is the bar whose end line gives the highest `short_term_per_bar_lufs` | above -10 LUFS | info | sourced: Shepherd |
+| `density_low_crest` | `loudness.crest_factor_db` | below 6 dB | warn | sourced: iZotope, mastering |
+| `density_plr` | `loudness.plr_db` | below 8 dB | info | derived from iZotope's mastering trends |
+| `range_flat` | `loudness.loudness_range_lu`; only for a window of at least 30 s that holds at least two sections | below 3 LU | warn | sourced: Sound on Sound (3 LU); the 30 s and two-section guards are Cicada conventions |
+| `low_end_not_mono` | `stereo_mix.low_side_vs_mid_db` | above -20 dB | warn | convention; iZotope describes mid/side practice |
+| `width_narrow` | `stereo_mix.side_vs_mid_lu` | below -11 LU | info | sourced: iZotope, mastering trends |
+| `width_wide` | `stereo_mix.side_vs_mid_lu` | above -6 LU | info | sourced: iZotope, mastering trends |
+| `mud_vs_target` | the `low_mid` band (160 to 400 Hz) `tilt_delta_db` in `reference.bands`, only with `--target` | above +3 dB | info | convention; iZotope describes mud |
+| `repeat_long_run` | `tracks[].longest_same_run`, in bars; `where` is the track and the first bar of the run | 16 bars or more | info | convention |
+| `energy_step_flat` | the `integrated_lufs` of the loudest section of at least 4 bars minus that of the nearest earlier section of at least 4 bars; needs two such sections and a loudest one that is not the first of them | below 2 LU | info | convention; Gauvin 2017 and Nobile 2022 describe the practice; the 4-bar minimum is a Cicada convention |
+| `key_relative` | `key_reading.relation` is `relative` | always | info | sourced: Richards 2017 |
+| `key_different` | `key_reading.agrees` is false: the relation is `different` and `key_reading.in_scale_share` is under 0.61; `measured` is the share outside the written key, in percent | above 50 % outside: `warn`; above 39 % up to 50 %: `info`, and the message says pitched percussion, risers and impacts can cause it | warn or info | convention |
+
+Two conventions guard the advice that could mislead. `range_flat` needs a
+window of at least 30 seconds and two sections, because a loudness range over a
+few seconds, or over one section, says nothing. `energy_step_flat` looks at
+sections of at least 4 bars only, because the integrated loudness of a one-bar
+fill or a two-bar edit is not a meaningful figure: a short section is never named
+the loudest, and the step is taken against the nearest earlier section of at
+least 4 bars. `key_different` needs the
+energy itself to lie outside the written key (see [Key
+reading](audition-measures.md#key-reading)), and it warns only when over half of that energy lies outside (an `in_scale_share` under 0.50); from 0.50 up to 0.61 it is `info`: the key estimate ranks key
+profiles, and a bass line of A, C, E and G can rank E minor first while every
+note belongs to A minor.
+
+A threshold marks where a mix is unusual for streaming and chart masters. It
+is not a rule your score must meet: a quiet piece with a flat loudness range
+is not wrong. Read the advice as a question to ask of the music. The engine
+gives no advice on the limiter's gain reduction, the kick and bass
+fundamentals, the tonal slope, headroom into non-linear effects or layer
+timing, because it cannot measure them yet or no threshold has a source.
+`mono_vs_stereo_db` stays a per-bar number with no advice.
+
+```sh
+cicada audition song.cicada --json
+```
+
+The first entry for `examples/first-acid.cicada`:
+
+```json
+{"code": "range_flat", "severity": "warn", "message": "loudness range is 0.4 LU; under 3 LU the sections do not differ in level", "measured": 0.4, "unit": "LU", "threshold": {"kind": "min", "value": 3}, "source": "sourced", "source_ref": "SOS-loud", "source_url": "https://www.soundonsound.com/techniques/end-loudness-war"}
+```
+
+## Mix targets (`--target`)
+
+`--target <genre>` compares the whole mix with one of 10 built-in targets and
+adds a `reference` object to the report (`path` reads `builtin:<genre>`) and a
+`reference` section to the text report, with a few plain notes about the
+largest differences. The names are `acoustic`, `ambient`, `house`, `jungle`,
+`lofi`, `neosoul`, `synthpop`, `techno`, `trap` and `ukg`. A name is matched
+without regard to case. An unknown name fails with `unknown_target` and the
+valid names; `--against` and `--target` together fail as well.
+
+`--target` also takes a style id from `cicada styles`, such as `deep-house`: the
+style's card names its genre target, the report adds `target_style` (`style`,
+`mix_target` and `fit`, `close` or `loose`) and the text report says
+`target house (close fit for style deep-house)`. A style whose card has no mix
+target fails with `style_without_target`. See [Writing in a style](styles.md).
+
+The target holds one value for each of these, and the report gives the song's
+value, the target's and the difference (`song` minus `reference`):
+
+| Compared | Unit | How the song is measured |
+| --- | --- | --- |
+| `integrated_lufs` | LUFS | BS.1770-4 integrated loudness of the mix. |
+| `loudness_range_lu` | LU | EBU R 128 loudness range; null under 3 s. |
+| `true_peak_dbtp` | dBTP | True peak of the mix. |
+| `centroid_hz` | Hz | Spectral centroid of the mix. |
+| `stereo_correlation` | none | Correlation of the left and right channels. |
+| `mono_vs_stereo_db` | dB | RMS of `(L+R)/2` against the stereo RMS. |
+| `bands[]` | dB | The seven bands (`sub`, `low`, `bass`, `low_mid`, `mid`, `presence`, `air`): each band's level minus the mix's overall RMS, against the target's value. `tilt_delta_db` is the difference with the overall level removed, so it shows tonal balance and not loudness. |
+
+| Target | Style it stands for | LUFS | LRA (LU) | True peak (dBTP) | Centroid (Hz) | Correlation | Mono vs stereo (dB) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `acoustic` | Acoustic, organic chill | -14.5 | 7.5 | -1.0 | 1150 | 0.62 | -0.9 |
+| `ambient` | Ambient, atmospheric | -16.0 | 9.0 | -1.5 | 1250 | 0.40 | -1.6 |
+| `house` | Classic, deep house | -9.5 | 4.5 | -1.0 | 1450 | 0.65 | -0.8 |
+| `jungle` | Jungle, drum and bass | -8.5 | 4.0 | -1.0 | 1850 | 0.58 | -1.0 |
+| `lofi` | Lo-fi beats, boom bap | -13.5 | 6.0 | -1.0 | 950 | 0.68 | -0.8 |
+| `neosoul` | Neo-soul, R&B | -12.5 | 6.5 | -1.0 | 1050 | 0.60 | -1.0 |
+| `synthpop` | Synthpop, dreamy electronic | -10.5 | 5.5 | -1.0 | 1500 | 0.54 | -1.1 |
+| `techno` | Acid, warehouse techno | -9.0 | 4.0 | -1.0 | 1550 | 0.64 | -0.9 |
+| `trap` | Trap, 808 hip-hop | -9.0 | 4.5 | -1.0 | 1400 | 0.66 | -0.8 |
+| `ukg` | UK garage, 2-step | -10.0 | 5.0 | -1.0 | 1350 | 0.62 | -0.9 |
+
+The numbers are Cicada's own calibration values. The code gives no source for
+them, so treat a target as a rough guide to a genre, not as a published
+standard; `mud_vs_target` inherits the same limit.
+
+**Notes.** `reference.notes` (and the `note:` lines of the text report) state how
+the mix differs from the target. A note names an action only when the score
+holds the thing to act on:
+
+| Difference | What the note adds |
+| --- | --- |
+| Quieter by 1.5 LU or more | raise the track levels, or render with `--loudness` |
+| Louder by 1.5 LU or more | with a master limiter in the score, ease its input; without one, the difference only |
+| True peak over the ceiling by more than 0.5 dB | with a master limiter, lower its ceiling; without one, "the score has no master limiter" |
+| Loudness range narrower by 2 LU or more | the compressors and the master limiter the score inserts, named, as things that can narrow it; with none, the difference only |
+| Loudness range wider by 2.5 LU or more | the compressors the score inserts, named; with none, the difference only |
+| Sub and low weight against mid and presence, 3 dB or more either way | the difference only; left out when the sub or low band note says the opposite |
+| A band 3 dB or more off (the two largest) | the difference only |
+| Spectral centroid far above or below the target | the difference only |
+| Stereo correlation 0.15 or more off | the difference only |
+
+Where the measures cannot show why a difference exists, the note gives the
+difference and stops. The built-in safety limiter is not named: a score cannot
+edit it.
+
+```sh
+cicada audition song.cicada --target lofi
+cicada audition song.cicada --target lofi --json
+```
+
 ## JSON schema
 
 `--json` prints one object. Field names are stable within the `format` value
@@ -307,7 +455,11 @@ floored at -120; null means the method cannot give a value.
 | `sections[].integrated_lufs`, `loudness_range_lu`, `vs_loudest_lu` | number or null | The section's integrated loudness and loudness range (null under 3 s), from a meter started at the section start, and its integrated loudness minus the loudest section's. |
 | `sections[].band_owners` | array | The owner of each band over the section, in band order; null where the band is quiet. Absent with `--no-bands`. |
 | `selected_tracks` | array | Tracks chosen with `--tracks`, in score order. Absent without it. |
-| `loudness` | object | The mix over the range: `integrated_lufs`, `loudness_range_lu` (null under 3 s), `true_peak_dbtp`, `sample_peak_dbfs`, `max_short_term_lufs`, `max_momentary_lufs`; `loudest_section`, `quietest_section` and their `_index` (from 0 in `sections[]`: names can repeat); `section_spread_lu`; and `short_term_per_bar_lufs`, the 3 s window that ends at each bar line (null in the first 3 s). Absent at a rate the meter does not support. |
+| `advice[]` | array | Always present, `[]` when empty. See [Advice](#advice). |
+| `key_reading` | object | The written key against the heard key: `written` and `heard` (as in `score.written_key` and `heard_key[0].key`), `relation` (`same`, `relative` or `different`), `agrees` (true unless the relation is `different` and `in_scale_share` is under 0.61) and `in_scale_share` (0 to 1: the share of the pitched stems' chroma energy on the notes of the written key). Absent when the pitched stems give no key. See [Audition measures](audition-measures.md#key-reading). |
+| `stereo_mix` | object | `low_side_vs_mid_db` and `side_vs_mid_lu`, each absent when it cannot be given; the object is absent when neither can. See [Audition measures](audition-measures.md#peak-to-loudness-crest-factor-and-the-side-channel). |
+| `reference` | object | With `--against` or `--target`: the comparison. See [Mix targets](#mix-targets---target). |
+| `loudness` | object | The mix over the range: `integrated_lufs`, `loudness_range_lu` (null under 3 s), `true_peak_dbtp`, `sample_peak_dbfs`, `max_short_term_lufs`, `max_momentary_lufs`; `plr_db` and `crest_factor_db` (null when not measurable); `loudest_section`, `quietest_section` and their `_index` (from 0 in `sections[]`: names can repeat); `section_spread_lu`; and `short_term_per_bar_lufs`, the 3 s window that ends at each bar line (null in the first 3 s). Absent at a rate the meter does not support. |
 | `bands` | object | Absent with `--no-bands`. `names`, `edges_hz`, the rules (`collision_share_pct` 25, `quiet_below_band_db` 30, `quiet_below_span_db` 30, `quiet_below_range_db` 40), and `collisions[]`: per band, `band` and `pairs` (`tracks`, two in score order, and `bar_count`), most frequent first. |
 | `activity` | object | `sounding_below_peak_db` (30), `tail_grace_s` (0.5, capped at half the bar when a meter is declared), `silence_below_dbfs` (-60), `silence_min_s` (0.25), and `silences[]`: `start` and `end` positions and `length_s`. |
 | `peaks[]` | array | Highest true peaks first (3 by default): `rank`, `at` (position of the mix's largest sample in the peak), `true_peak_dbtp`, `sample_peak_dbfs`, `channel`; `pre_master_sample`, the signed sum there of every track and effect return before the master chain (full scale 1); `pre_master_parts[]` (`id`, `kind` `track` or `return`, `sample`, `signed_share_pct`: `sample` over `pre_master_sample` in percent, negative when it lowers the peak), at least 2% each, at most five; and `pre_master_rest_pct`, which includes extra returns without individual stems, so the parts and rest add up to 100. |

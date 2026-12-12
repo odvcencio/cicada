@@ -998,6 +998,10 @@ func (t *studioTransport) markLanded(event liveplay.Event) {
 		t.errText = event.Name
 	case "preview-error":
 		t.errText = fmt.Sprintf("Preview %s on track %s ended, but its saved value could not be restored", event.Name, event.Track)
+	case "preview-ended":
+		// A preview of an insert setting ended because an edit moved or replaced
+		// its effect. The saved value is back; nothing else changes.
+		// It goes to the history below; it is not an error and not a landed edit.
 	case "patch-error":
 		t.livePlan = nil
 		t.last = [32]byte{} // Let poll reconstruct the committed score.
@@ -1034,6 +1038,8 @@ func (t *studioTransport) markLanded(event liveplay.Event) {
 			t.history.record("landed", fmt.Sprintf("Scene %s launched at bar %d", event.Name, event.Bar), event.Bar, 1, "")
 		} else if event.Kind == "scene-error" {
 			t.history.record("error", fmt.Sprintf("Scene %s was not in the playing score", event.Name), event.Bar, 1, "")
+		} else if event.Kind == "preview-ended" {
+			t.history.record("preview-ended", livePreviewEndedText(event), event.Bar, 1, "")
 		} else if event.Kind == "note-error" {
 			t.history.record("error", event.Name, event.Bar, 1, "")
 		} else if event.Kind == "note-on" || event.Kind == "note-off" {
@@ -1533,4 +1539,23 @@ func (s *studio) transportSocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// livePreviewEndedText says why a preview of an insert setting ended, from the
+// player's preview-ended event: its Name is the score address (sweep.frequency)
+// and its Detail a fixed word.
+func livePreviewEndedText(event liveplay.Event) string {
+	effect, _, _ := strings.Cut(event.Name, ".")
+	reason := "the edit changed what " + effect + " accepts"
+	switch event.Detail {
+	case "moved":
+		reason = "the edit moved " + effect
+	case "replaced":
+		reason = "the edit replaced " + effect
+	case "removed":
+		reason = "the edit removed " + effect
+	case "older-row":
+		reason = "the edit made " + effect + " the only one of its kind, so its older row answers for it"
+	}
+	return fmt.Sprintf("Preview of %s on track %s ended: %s; its saved value is back", event.Name, event.Track, reason)
 }

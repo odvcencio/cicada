@@ -1,0 +1,10 @@
+cicada 2
+tempo 124
+key a minor
+track kick drums { bd_decay = 120ms }
+track bass acid { insert = lowduck }
+fx lowduck eq { type = low_shelf frequency = 300Hz q = 0.707 gain = 0dB dyn_thresh = -26dB dyn_range = -9dB sidechain = kick }
+pattern four drums { bd: X... X... X... X... }
+pattern line { gate = 100% 1 - - - - - - - - - - - - - - - }
+scene main { kick = four bass = line }
+song { main*2 }

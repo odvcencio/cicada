@@ -1,0 +1,115 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "lane-swing",
+  "name": "Swing per lane",
+  "aliases": [
+    "per part swing",
+    "swing hats separately",
+    "swing one lane"
+  ],
+  "summary": "Swing is set per part: kick and snare at 57 % on 8th notes with hats at 74 % on 16th notes, written with swing and swing_ch.",
+  "when": [
+    {
+      "text": "Swing is the delay of the second 16th note in each 8th: 50 % is none, 66 % is a triplet, and 54 % loosens the feel without sounding like swing.",
+      "basis": "sourced",
+      "sources": [
+        "Linn"
+      ]
+    },
+    {
+      "text": "At 90 BPM, 62 % feels looser than 66 %.",
+      "basis": "sourced",
+      "sources": [
+        "Linn"
+      ]
+    },
+    {
+      "text": "A boom-bap groove swings kick and snare at 57 % on 8th notes and hats at 74 % on 16th notes.",
+      "basis": "sourced",
+      "sources": [
+        "A:boom-bap"
+      ]
+    },
+    {
+      "text": "A drill groove has 0 % swing.",
+      "basis": "sourced",
+      "sources": [
+        "A:drill-a"
+      ]
+    },
+    {
+      "text": "A deep house groove swings 50 to 60 %.",
+      "basis": "sourced",
+      "sources": [
+        "A:deep-house"
+      ]
+    },
+    {
+      "text": "A drum and bass groove swings 50 to 60 %, on the Attack author's own scale, which the sources say is not comparable with Linn's.",
+      "basis": "sourced",
+      "sources": [
+        "A:dnb"
+      ]
+    },
+    {
+      "text": "Random timing offsets did not help.",
+      "basis": "sourced",
+      "sources": [
+        "Linn"
+      ]
+    },
+    {
+      "text": "Fixed ratios and deliberate offsets have support.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "swing",
+      "value": "57%",
+      "basis": "derived",
+      "sources": [
+        "A:boom-bap"
+      ]
+    },
+    {
+      "name": "swing_ch",
+      "value": "74%",
+      "basis": "derived",
+      "sources": [
+        "A:boom-bap"
+      ]
+    }
+  ],
+  "steps": [
+    "To give one lane its own swing, write swing_<lane> = n% in the drum pattern (swing_ch = 74%). It replaces the pattern's swing for that lane.",
+    "A lane swing is a swing of the pattern's step. On the default 16-step grid it moves the odd 16th notes, so swing = 57% on a 16-step kick and snare pattern is looser than the source's 57 % on 8th notes (the first snippet).",
+    "For 57 % on 8th notes, write the kick and snare as a pattern with step = 1/8 and swing = 57%, and the hats as a 16-step pattern with swing_ch = 74% on another drum track (the second snippet, eighths.cicada).",
+    "Lane swing plays in the native engine only. Check with cicada check --profile browser if you need the browser."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    },
+    {
+      "file": "eighths.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "boom-bap",
+    "lofi-hiphop",
+    "deep-house",
+    "techno",
+    "drum-and-bass",
+    "uk-garage",
+    "drill",
+    "neo-soul"
+  ],
+  "advice": []
+}

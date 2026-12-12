@@ -23,6 +23,7 @@ import (
 	"m31labs.dev/cicada/kernel/voice/drum"
 	"m31labs.dev/cicada/kernel/voice/guitar"
 	"m31labs.dev/cicada/kernel/voice/modeledkit"
+	"m31labs.dev/cicada/project"
 )
 
 type previewVoiceKind struct {
@@ -118,11 +119,14 @@ func previewParameterConfig(t *testing.T, kind engine.VoiceKind) engine.Config {
 		wide := chorus.DefaultParams()
 		eq := pro.Band{Enabled: true, Type: pro.Peak, FrequencyHz: 1000, Q: 1, GainDB: 0}
 		drive := fx.DefaultDriveParams()
+		comp := fx.DefaultCompParams()
+		comp.MakeupAuto, comp.MakeupDB = false, 0 // a live gain is refused while makeup is automatic
 		cfg.Track[0].InsertChain = []engine.TrackEffectConfig{
 			{Kind: engine.TrackEffectAmpCab, AmpCab: &amp},
 			{Kind: engine.TrackEffectChorus, Chorus: &wide},
 			{Kind: engine.TrackEffectEQ, EQ: &eq},
 			{Kind: engine.TrackEffectDrive, Drive: &drive},
+			{Kind: engine.TrackEffectComp, Comp: &comp},
 		}
 	}
 	for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
@@ -197,7 +201,7 @@ func TestPreviewParameterVoicePairsAndBoundaries(t *testing.T) {
 		keysPatches["VoiceKeys/"+patch] = patch
 		voices = append(voices, previewVoiceKind{"VoiceKeys/" + patch, engine.VoiceKeys})
 	}
-	accepted, rejected := 0, 0
+	accepted, rejected, slotRows := 0, 0, 0
 	boundaryAccepted, boundaryRejected := 0, 0
 	for _, voice := range voices {
 		t.Run(voice.name, func(t *testing.T) {
@@ -223,8 +227,12 @@ func TestPreviewParameterVoicePairsAndBoundaries(t *testing.T) {
 				if !ok {
 					t.Fatalf("kernel parameter %s is absent from the registry", spec.Name)
 				}
+				if paramdefs.IsInsertSlot(descriptor) {
+					slotRows++ // a slot row's registry bound is a placeholder; TestPreviewInsertSlotBoundsFollowTheKindTable walks them by the kind table
+					continue
+				}
 				want := spec.Live && spec.Scope == "track" && paramdefs.HasVoice(descriptor, family)
-				if (strings.HasPrefix(spec.Name, "amp.") || strings.HasPrefix(spec.Name, "chorus.") || strings.HasPrefix(spec.Name, "track.eq.") || strings.HasPrefix(spec.Name, "track.drive.")) && voice.kind == engine.VoiceOff {
+				if (strings.HasPrefix(spec.Name, "amp.") || strings.HasPrefix(spec.Name, "chorus.") || strings.HasPrefix(spec.Name, "track.eq.") || strings.HasPrefix(spec.Name, "track.drive.") || strings.HasPrefix(spec.Name, "track.comp.")) && voice.kind == engine.VoiceOff {
 					want = false
 				}
 				before := p.overrides.Load()
@@ -296,8 +304,8 @@ func TestPreviewParameterVoicePairsAndBoundaries(t *testing.T) {
 		})
 	}
 	total := len(voices) * len(kernel.Params)
-	if accepted+rejected != total {
-		t.Fatalf("%d pairs remain unverified", total-accepted-rejected)
+	if accepted+rejected+slotRows != total {
+		t.Fatalf("%d pairs remain unverified", total-accepted-rejected-slotRows)
 	}
 	t.Logf("%d voice kinds x %d kernel parameters = %d pairs: accepted %d, rejected %d, unverified 0; default/min/max cases accepted %d, rejected %d; just-outside and inward bounds checked", len(voices), len(kernel.Params), total, accepted, rejected, boundaryAccepted, boundaryRejected)
 }
@@ -499,4 +507,62 @@ func TestPreviewRefusesFractionalDrawbarAndKeepsPlaying(t *testing.T) {
 	if !p.current.Engine.Playing() {
 		t.Fatal("playback stopped after a whole-number drawbar preview")
 	}
+}
+
+// Every range bound that the project accepts must be accepted by the engine.
+// A bound such as 0.01 is not a float32: float32(0.01) is a little under 0.01
+// as a float64, so a comparison made in two types refuses the row's own
+// minimum. This walks the minimum and maximum of every live track row, in
+// the two forms a control reaches the engine in (the value the project
+// compiles, and the registry's own float32 bound, which a live preview
+// sends), through the engine's own command path, for each voice that takes
+// the row. A bound the engine refuses fails, unless it is listed in
+// knownFloat32BoundMismatch with the reason.
+func TestEveryRegistryBoundSurvivesProjectToEngine(t *testing.T) {
+	var voices []previewVoiceKind
+	for _, voice := range previewVoiceKinds(t) {
+		if voice.kind != engine.VoiceKeys {
+			voices = append(voices, voice)
+		}
+	}
+	// Drum tune rows (known): kernel/voice/drum/kit.go compares a float32
+	// with a float64 literal (.7, 1.4, ...) for tune ranges whose ends are not
+	// float32 numbers. The file is in the core kernel, so a fix changes its
+	// bytes (rule G2); the project's own compiled bound is checked above and
+	// passes.
+	known := func(name string) bool { return strings.HasPrefix(name, "drum.") && strings.HasSuffix(name, ".tune") }
+	checked := 0
+	for _, voice := range voices {
+		family := strings.ToLower(strings.TrimPrefix(voice.name, "Voice"))
+		if family != "acid" && family != "drums" && family != "guitar" && family != "piano" && family != "modal" && family != "wavetable" && family != "granular" {
+			family = "instrument"
+		}
+		for _, spec := range kernel.Params {
+			descriptor, ok := paramdefs.Lookup(spec.Name)
+			if !ok || !spec.Live || spec.Scope != "track" || kernel.IsInteger(spec.ID) || spec.Curve == "toggle" || !paramdefs.HasVoice(descriptor, family) {
+				continue
+			}
+			if !previewKernelAcceptsValue(t, voice.kind, spec.ID, spec.Default) {
+				continue // the voice does not take the row at all
+			}
+			for _, bound := range []float64{descriptor.Min, descriptor.Max} {
+				compiled, err := project.ParameterFloat32Value(descriptor.Min, descriptor.Max, bound)
+				if err != nil {
+					t.Errorf("%s: project refuses its own bound %g: %v", spec.Name, bound, err)
+					continue
+				}
+				if !previewKernelAcceptsValue(t, voice.kind, spec.ID, compiled) {
+					t.Errorf("%s/%s: the project compiles the bound %g to %.9g and the engine refuses it", voice.name, spec.Name, bound, compiled)
+				}
+				checked++
+			}
+			for _, raw := range []float32{spec.Min, spec.Max} {
+				if !previewKernelAcceptsValue(t, voice.kind, spec.ID, raw) && !known(spec.Name) {
+					t.Errorf("%s/%s: the registry's float32 bound %.9g is refused by the engine", voice.name, spec.Name, raw)
+				}
+				checked++
+			}
+		}
+	}
+	t.Logf("%d bound cases walked", checked)
 }

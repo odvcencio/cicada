@@ -51,6 +51,7 @@ var HostOnly = []Descriptor{
 	{ID: "fx.eq.dyn_thresh", Path: "eq.dyn_thresh", Source: "dyn_thresh", Scope: "global", Unit: "dB", Min: -60, Max: 0, Default: -24, Curve: "linear"},
 	{ID: "fx.eq.dyn_range", Path: "eq.dyn_range", Source: "dyn_range", Scope: "global", Unit: "dB", Min: -24, Max: 24, Default: 0, Curve: "linear"},
 	{ID: "fx.eq.sidechain", Path: "eq.sidechain", Source: "sidechain", Scope: "global", Min: 0, Max: 1, Default: 0, Curve: "enum", Values: []string{"none"}},
+	{ID: "fx.eq.channel", Path: "eq.channel", Source: "channel", Scope: "global", Min: 0, Max: 2, Default: 0, Curve: "enum", Values: []string{"stereo", "mid", "side"}},
 }
 
 // DeviceParam finds the descriptor for one setting of a built-in effect, such
@@ -69,7 +70,7 @@ func DeviceParam(kind, name string, master bool) (Descriptor, bool) {
 	}
 	id := "fx." + kind + "." + name
 	if d, ok := Lookup(id); ok {
-		return d, true
+		return AuthoredCompRange(d), true
 	}
 	for _, d := range HostOnly {
 		if d.ID == id {
@@ -276,4 +277,59 @@ func isWord(s string) bool {
 func rangeNumber(literal string) (float64, string, bool) {
 	n, unit, err := ParseBase(literal)
 	return n, unit, err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
+}
+
+// AuthoredCompRange widens the range of a compressor setting that a score
+// writes. The registry rows fx.comp.threshold, ratio and attack are the live
+// controls of the music-bus compressor, which sit in the core kernel's table
+// and keep -40 dB, 20 and 0.1 ms. A native build takes -60 dB, 100 and 0.01 ms
+// for a written setting on a track or a group bus (fx.CompLimits); project's
+// agreement test compares these numbers with the compressor. The music bus's
+// compressor keeps the registry's range for a written value too: where a live
+// row exists for a setting, a written value must be inside it, or the engine's
+// loop wrap faults (project.CompMusicLimitError enforces this where the
+// placement is known). A lane or scene setting on the live row keeps the
+// registry's range: only DeviceParam, which reads the range of a written
+// setting, returns the wider one.
+func AuthoredCompRange(d Descriptor) Descriptor {
+	switch d.ID {
+	case "fx.comp.threshold":
+		d.Min = -60
+	case "fx.comp.ratio":
+		d.Max = 100
+	case "fx.comp.attack":
+		d.Min, d.DisplayStep = 0.01, 0.01 // so a written 0.05 ms is not rounded to 0.1 ms
+	}
+	return d
+}
+
+// CompKeyDescriptor describes one key filter setting of a compressor on a track
+// or a group bus: off, or a frequency in hertz. The settings have no registry
+// row: they are not live. The limits are kernel/fx/pro's (KeyFilterParams);
+// project and edit tests compare them with the kernel.
+func CompKeyDescriptor(source string) (Descriptor, bool) {
+	d := Descriptor{ID: "fx.comp." + source, Path: "comp." + source, Source: source, Scope: "global", Unit: "Hz", Curve: "log", Off: true, DisplayStep: 1}
+	switch source {
+	case "key_highpass":
+		d.Min, d.Max = 20, 2000
+	case "key_lowpass":
+		d.Min, d.Max = 200, 20000
+	default:
+		return Descriptor{}, false
+	}
+	return d, true
+}
+
+// CompMusicBusMin and CompMusicBusMax give the music bus's compressor limits:
+// the ranges of its live rows fx.comp.*, which a written setting must stay in
+// (project.CompMusicLimitError). They are the registry's own numbers.
+func CompMusicBusMin(setting string) float64 {
+	d, _ := Lookup("fx.comp." + setting)
+	return d.Min
+}
+
+// CompMusicBusMax is the maximum counterpart of CompMusicBusMin.
+func CompMusicBusMax(setting string) float64 {
+	d, _ := Lookup("fx.comp." + setting)
+	return d.Max
 }

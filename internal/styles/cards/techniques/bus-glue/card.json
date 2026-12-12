@@ -1,0 +1,131 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "bus-glue",
+  "name": "Bus glue compression",
+  "aliases": [
+    "glue compressor",
+    "group compression",
+    "gentle bus compression",
+    "even out dynamics"
+  ],
+  "summary": "A compressor on a group or the master takes 1 to 3 dB of reduction so the parts move together; the settings are the iZ-master master recipe, 2:1 with 30 ms attack and release.",
+  "when": [
+    {
+      "text": "Use it on a group or the master to make the parts move together.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Aim for 2 to 3 dB of reduction, with a slow attack and a fast release.",
+      "basis": "sourced",
+      "sources": [
+        "A:melodic"
+      ]
+    },
+    {
+      "text": "The ratio, attack and release settings are the iZ-master master recipe; for a group the sources give only a slow attack, a fast release and 2 to 3 dB of reduction.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-master",
+        "A:melodic"
+      ]
+    },
+    {
+      "text": "On the master, use two compressors in series; the first has a 30 ms attack and release and a ratio of 2:1 to 2.5:1.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-master"
+      ]
+    },
+    {
+      "text": "Recheck the setting when the reduction goes above 3 dB.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-master"
+      ]
+    },
+    {
+      "text": "Another glue recipe is a ratio of 1.5:1 and not above 2:1, an attack of about 100 ms and a slow release.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-master"
+      ]
+    },
+    {
+      "text": "Take 1 to 2 dB of reduction at most.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-dnb"
+      ]
+    },
+    {
+      "text": "On the mix bus, saturation and compression come first, and EQ only for a specific reason.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-topdown"
+      ]
+    },
+    {
+      "text": "The two glue recipes differ: iZ-master gives 2:1 to 2.5:1 with a 30 ms attack and release, EDM-master 1.5:1 to 2:1 with about 100 ms of attack. The card's settings are iZ-master's. Cicada's comp accepts an attack up to 100 ms and a release up to 1 s, so both can be written. The reduction targets differ too: one source gives 2 to 3 dB and another 1 to 2 dB at most, so the card says 1 to 3 dB.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "detect",
+      "value": "rms",
+      "basis": "unsourced"
+    },
+    {
+      "name": "ratio",
+      "value": "2",
+      "basis": "sourced",
+      "sources": [
+        "iZ-master"
+      ]
+    },
+    {
+      "name": "attack",
+      "value": "30ms",
+      "basis": "sourced",
+      "sources": [
+        "iZ-master"
+      ]
+    },
+    {
+      "name": "release",
+      "value": "30ms",
+      "basis": "sourced",
+      "sources": [
+        "iZ-master"
+      ]
+    },
+    {
+      "name": "threshold",
+      "value": "-14dB",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Import std/dynamics and run cicada lib update in the project folder.",
+    "Insert dynamics.bus-glue on the track that carries the group, or on the master: master { insert = dynamics.bus-glue }.",
+    "Lower the threshold until the reduction is 1 to 3 dB. Cicada's audition gives no advice on compressor reduction, so listen and compare the peaks with and without the insert.",
+    "If you need a second compressor in series on the master, declare another comp with the same attack and release.",
+    "For the order of work with buses, see top-down-mix."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [
+        "std/dynamics"
+      ],
+      "native_only": false
+    }
+  ],
+  "styles": [
+    "tech-house",
+    "techno",
+    "pop"
+  ],
+  "advice": []
+}

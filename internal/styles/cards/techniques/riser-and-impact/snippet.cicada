@@ -1,0 +1,23 @@
+cicada 2
+import "std/transitions"
+tempo 120
+key a minor
+track beat drums { level = -10dB }
+track bass acid { level = -12dB }
+track up transitions.riser { length = 8s level = -12dB }
+track hit transitions.impact { level = -8dB }
+track low transitions.sub-drop { level = -8dB }
+pattern hats drums { ch: x.x. x.x. x.x. x.x. }
+pattern full drums {
+  bd: X... X... X... X...
+  sd: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+}
+pattern groove { gate = 55% 1 . 1 . 5 . 1 . 1 . 1 . 7, . 5 . }
+pattern rise { step = 1/4 gate = 100% 1 - - - - - - - - - - - - - - - }
+pattern thump { step = 1/4 1 . . . . . . . . . . . . . . . }
+pattern fall { step = 1/4 1 . . . . . . . . . . . . . . . }
+scene build { beat = hats up = rise }
+scene gap { }
+scene drop { beat = full bass = groove hit = thump low = fall }
+song { build*4 gap drop*4 }

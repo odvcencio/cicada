@@ -72,10 +72,11 @@ func (DeleteTrack) Kind() string { return "deletetrack" }
 // one. A change that plays but sounds different is refused with
 // voice_changes_sound unless acceptchanges accepts it; the result's warnings
 // then name each. That covers drum lanes the new kit does not play, an input
-// whose effect differs between the voices (a pressure row or gesture acid
+// whose effect differs between the voices (a pressure gesture acid
 // ignores, brackets that are a tuplet on acid and a chord on piano, hit
 // velocity on a kit lane whose instrument does not read velocity:
-// notation.VoiceInputs and VoiceLaneInputs), every note whose compiled pitch,
+// notation.VoiceInputs and VoiceLaneInputs; an expression row the new voice
+// cannot play, such as a bend row on guitar, is refused as voice_change_invalid), every note whose compiled pitch,
 // velocity or articulation differs (a pitch written without an octave takes
 // it from the voice, so notes can move by octaves; writing the octave keeps
 // them), and what changes for other tracks: the polyphony an instrument

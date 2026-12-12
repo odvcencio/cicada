@@ -1,0 +1,55 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "jersey-club",
+  "name": "Jersey club",
+  "aliases": ["jersey club music", "club kicks"],
+  "summary": "Five kicks in the bar, a snare on steps 9 and 12, closed hats on steps 5 and 13, and bass and lead that copy the kick, at 130 to 145 BPM.",
+  "tempo": {"min_bpm": 130, "max_bpm": 145, "typical_bpm": 142, "basis": "sourced", "sources": ["FAW-jersey"], "typical_basis": "sourced", "typical_sources": ["NI-jersey"]},
+  "feel": [
+    {"text": "A tutorial gives 130 to 140 BPM and uses 142 BPM.", "basis": "sourced", "sources": ["NI-jersey"]},
+    {"text": "A second article gives 130 to 145 BPM.", "basis": "sourced", "sources": ["FAW-jersey"]},
+    {"text": "The sound is call and response.", "basis": "sourced", "sources": ["W:Jersey club", "FAW-jersey"]},
+    {"text": "The feel is \"bouncy\", with heavy tresillo or shuffled triplet kick patterns and kick triplets.", "basis": "sourced", "sources": ["W:Jersey club"]},
+    {"text": "The starter plays the tutorial's straight kick grid with no swing and no kick triplets; no source gives a swing percentage.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "No source gives a harmony for Jersey club. The key of F minor is the starter's choice.", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "Five kicks in the bar, on steps 1, 5, 9, 12 and 15.", "value": "bd: X... X... X..x ..x.", "basis": "sourced", "sources": ["NI-jersey"]},
+    {"text": "The snare plays on steps 9 and 12. Bars 2 and 4 add step 11 at velocity 84.", "value": "sd: .... .... x..x ....", "basis": "sourced", "sources": ["NI-jersey"]},
+    {"text": "Cicada's x6 is velocity 84, so the added step 11 is written x6 in bars 2 and 4 of a 4-bar pattern.", "value": "sd: .... .... x.x6x ....", "basis": "derived", "sources": ["NI-jersey"]},
+    {"text": "The snare hits at steps 9 and 12 are written at the default velocity; no source gives one.", "basis": "unsourced"},
+    {"text": "A closed hat on steps 5 and 13.", "value": "ch: .... x... .... x...", "basis": "sourced", "sources": ["NI-jersey"]},
+    {"text": "A crash on bar 1.", "value": "cy: x... .... .... ....", "basis": "sourced", "sources": ["NI-jersey"]},
+    {"text": "Cicada has no crash lane, so the starter plays the crash on the cymbal lane.", "basis": "derived", "sources": ["NI-jersey"]}
+  ],
+  "bass": [
+    {"text": "The bass and the lead copy the kick rhythm.", "basis": "sourced", "sources": ["NI-jersey"]},
+    {"text": "The starter's bass and lead play on steps 1, 5, 9, 12 and 15.", "value": "1, . . . 1, . . . 1, . . 1, . . 1, .", "basis": "derived", "sources": ["NI-jersey"]},
+    {"text": "The bass notes (degrees 1, 4 and 5 an octave down) and the lead notes are the starter's choice.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "The \"Think (About It)\" break, the \"Some Cut\" bed squeak and chopped vocals are the signature sounds.", "basis": "sourced", "sources": ["W:Jersey club", "FAW-jersey"]},
+    {"text": "Vocal chops sit on 16th steps 3 and 7, then on steps 3, 4 and 7, with the extra hit at velocity 68.", "basis": "sourced", "sources": ["NI-jersey"]},
+    {"text": "The starter writes the chops in a 2-bar pattern with a velocity row: steps 3 and 7 in bar 1, steps 3, 4 and 7 in bar 2, and 68 on the extra hit.", "value": "velocity: 100 ... 68 100", "basis": "derived", "sources": ["NI-jersey"]},
+    {"text": "A chop recipe is to slice, reorder, and pitch every other slice up 12 semitones.", "basis": "sourced", "sources": ["NI-chops"]},
+    {"text": "The starter pitches the extra hit up one octave.", "value": "5 5'", "basis": "derived", "sources": ["NI-chops"]},
+    {"text": "Cicada has no vocal sample, no bed squeak and no break. The starter's stand-in for the chop is an authored blip: a square wave and a saw an octave up, low-passed at 2.4 kHz, with a 90 ms decay. It has no voice formants. The blip's settings and the pitches (degree 5) are the starter's choice. The starter has no bed squeak and no break.", "value": "square(pitch) * 0.5 + saw(pitch * 2) * 0.3", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "A new part comes in every 8 bars.", "basis": "sourced", "sources": ["NI-jersey"]},
+    {"text": "The 16-bar starter plays 8 bars of drums and bass, then 8 bars with the lead and chops added.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "The ukg audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "ukg",
+  "mix_target_fit": "loose",
+  "techniques": ["mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "club", "lane": "ch", "is": "pulse:8+4", "basis": "derived", "sources": ["NI-jersey"]},
+    {"pattern": "club", "lane": "cy", "is": "pulse:64", "basis": "derived", "sources": ["NI-jersey"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 142, "key": "f minor", "swing_percent": 50, "bars": 16, "native_only": false}
+}

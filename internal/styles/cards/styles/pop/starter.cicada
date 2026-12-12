@@ -1,0 +1,87 @@
+cicada 2
+
+title "Pop"
+
+tempo 110
+
+key a minor
+
+track drums drums {
+  level = -10dB
+}
+
+track bass fm_bass {
+  level = -3dB
+  octave = 1
+}
+
+track chords poly_keys {
+  level = -4dB
+  octave = 3
+}
+
+track lead sync_lead {
+  level = -2dB
+  octave = 4
+}
+
+pattern verse-beat drums {
+  swing = 50%
+  bd: X... ..x. X... ....
+  sd: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+}
+
+pattern verse-fill drums {
+  swing = 50%
+  bd: X... ..x. X... ....
+  sd: .... X... x.x. x*2x*2x*2x*2
+  ch: x.x. x.x. x.x. x.x.
+}
+
+pattern chorus-beat drums {
+  swing = 50%
+  bd: X... ..x. X... ....
+  sd: .... X... .... X...
+  cp: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+  oh: .... .... .... ..x.
+}
+
+pattern axis-roots {
+  swing = 50%
+  1 - - - - - 1 . 1 - - - - - 1 . 6 - - - - - 6 . 6 - - - - - 6 . 3 - - - - - 3 . 3 - - - - - 3 . 7, - - - - - 7, . 7, - - - - - 7, .
+}
+
+pattern axis-chords {
+  swing = 50%
+  [1 3 5] - - - - - - - - - - - - - - - [6 1' 3'] - - - - - - - - - - - - - - - [3 5 7] - - - - - - - - - - - - - - - [7 2' 4'] - - - - - - - - - - - - - - -
+}
+
+pattern topline {
+  swing = 50%
+  5 - - . 3 - - . 1 - - . 3 - 5 . 6 - - . 5 - 3 . 5 - - . 2 - - . 3 - - . 5 - - . 7 - 5 . 2' - - . 1' - - . 5 - - . 4 - - .
+}
+
+scene verse {
+  drums = verse-beat
+  bass = axis-roots
+  chords = axis-chords
+}
+
+scene verse-fill {
+  drums = verse-fill
+}
+
+scene chorus {
+  drums = chorus-beat
+  bass = axis-roots
+  chords = axis-chords
+  lead = topline
+}
+
+song {
+  verse*3
+  verse-fill
+  chorus*4
+}

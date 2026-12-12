@@ -1,0 +1,99 @@
+cicada 2
+
+title "Tech house"
+
+tempo 125
+
+key f# minor
+
+fx bus drive {
+  shape = soft
+  gain = 6dB
+  mix = 0.5
+}
+
+fx glue comp {
+  threshold = -18dB
+  ratio = 2
+  attack = 30ms
+  release = 100ms
+  mix = 0.4
+}
+
+track drums drums {
+  level = -8dB
+  insert = bus -> glue
+  bd_tune = 46.25Hz
+  bd_decay = 220ms
+}
+
+track kick-up drums {
+  level = -16dB
+  bd_tune = 92.5Hz
+  bd_decay = 120ms
+  bd_click = 0.6
+}
+
+track sub fm_bass {
+  level = -6dB
+}
+
+track riff acid {
+  level = 6dB
+  cutoff = 900Hz
+  reso = 0.5
+  envmod = 0.5
+}
+
+pattern beat drums {
+  swing = 56%
+  bd: X... X... X... X... X... X... X... X...
+  cp: ..x. ..x. ..x. ..x. ..x. ..x. ..x. ..x.
+  sd: .... .... .... .... .... .... .... ..xx
+  ch: x.x. x.x. x.x. x.x. x.x. x.x. x.x. x.x.
+  oh: ..x. ..x. ..x. ..x. ..x. ..x. ..x. ..x.
+  cy: x.x. x.x. x.x. x.x. x.x. x.x. x.x. x.x.
+  ht: .... .... .... .... .... .... .... x...
+}
+
+pattern bare drums {
+  swing = 56%
+  bd: X... X... X... X... X... X... X... X...
+  cp: .... .... .... .... .... .... .... ....
+  ch: x.x. x.x. x.x. x.x. x.x. x.x. x.x. x.x.
+  oh: ..x. ..x. ..x. ..x. ..x. ..x. ..x. ..x.
+}
+
+pattern octave-up drums {
+  swing = 56%
+  bd: .... ..x. ...x .... .... ..x. .x.. ....
+}
+
+pattern beat-sub {
+  swing = 56%
+  1, . . . 1, . . . 1, . . . 1, . . .
+}
+
+pattern riff-a {
+  swing = 56%
+  1 . . 1 . . 1 . . 5 . . 4 . . . 1 . . 1 . . 1' . . 5 . . 1 . . .
+}
+
+scene bare-groove {
+  drums = bare
+  kick-up = stop
+  sub = beat-sub
+  riff = stop
+}
+
+scene main-groove {
+  drums = beat
+  kick-up = octave-up
+  sub = beat-sub
+  riff = riff-a
+}
+
+song {
+  bare-groove*2
+  main-groove*6
+}

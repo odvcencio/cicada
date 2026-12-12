@@ -74,6 +74,9 @@ func soundPreviewProject(path string, request soundPreviewRequest) (*project.Pro
 	phrase := "1 - - - 3 - - - 5 - - - 1 - - -"
 	if patch.Mode == "poly" {
 		phrase = "[1 3 5] - - - - - - - [5 7 3] - - - - - - -"
+		if request.Scale == "majpent" {
+			phrase = "[1 3 5] - - - - - - - [5 6 3] - - - - - - -"
+		}
 	}
 	tempo := strconv.FormatFloat(float64(request.Tempo)/1000, 'f', 3, 64)
 	source := []byte(fmt.Sprintf("cicada 2\ntempo %s\nkey %s %s\n%s\ntrack preview preview_sound {}\npattern phrase notes steps=16 { %s }\nscene audition { preview=phrase }\nsong { audition }\n", tempo, roots[request.Root], request.Scale, declaration, phrase))

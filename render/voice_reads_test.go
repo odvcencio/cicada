@@ -30,6 +30,9 @@ func TestVoiceInputsMatchTheEngine(t *testing.T) {
 	}
 	asset := fmt.Sprintf("asset take \"take.wav\" { sha256 = \"%x\" format = wav frames = 120000 rate = 48000Hz channels = 2 }\n", sha256.Sum256(data))
 	expressive := "out = mix(sine(pitch), saw(pitch), timbre) * env(gate, 200ms) * velocity * (0.5 + pressure * 0.5)"
+	// chordPattern puts a chord pattern on the track, which gives a voice poly
+	// instrument the four-voice pool that plays expression rows.
+	chordPattern := "pattern chords { [a2 c3 e3] }\nscene other { t = chords }\n"
 	voices := []struct{ name, declaration, kind string }{
 		{"acid", "", "acid"},
 		{"piano", "", "piano"},
@@ -41,6 +44,9 @@ func TestVoiceInputsMatchTheEngine(t *testing.T) {
 		{"mono expressive graph", "instrument g { voice mono { " + expressive + " } }\n", "g"},
 		{"poly graph", "instrument g { voice poly { out = saw(pitch) * env(gate, 200ms) } }\n", "g"},
 		{"poly expressive graph", "instrument g { voice poly { " + expressive + " } }\n", "g"},
+		// With a chord pattern on the track the same voices play expression rows.
+		{"poly graph with chords", "instrument g { voice poly { out = saw(pitch) * env(gate, 200ms) } }\n", "g"},
+		{"poly expressive graph with chords", "instrument g { voice poly { " + expressive + " } }\n", "g"},
 		{"drums", "", "drums"},
 		{"kit", "kit k { bd = builtin.bd sd = builtin.sd }\n", "k"},
 		{"modeled kit", "kit k { bd = model.kick sd = model.snare }\n", "k"},
@@ -110,6 +116,9 @@ func TestVoiceInputsMatchTheEngine(t *testing.T) {
 				track = "track t guitar { experimental = on }\n"
 			}
 			head := "cicada 2\ntempo 120\nseed 3\n" + voice.declaration + track
+			if strings.HasSuffix(voice.name, "with chords") {
+				head += chordPattern
+			}
 			plain, _ := notation.Parse([]byte(head + "pattern p { a2 }\nscene main { t = p }\nsong { main }\n"))
 			table := notation.VoiceInputs(plain, voice.kind)
 			if table == nil {
@@ -164,6 +173,21 @@ func TestVoiceInputsMatchTheEngine(t *testing.T) {
 					case effect == notation.EffectRefuses:
 						if !refused {
 							t.Errorf("%s %s: described as refused, but it renders", voice.name, input)
+						}
+						// A row the catalog says is refused fails check with the
+						// diagnostic that states why, and the catalog gives the
+						// same reason.
+						if reason := notation.VoiceInputRefusal(plain, voice.kind, input); reason != "" {
+							parsed, _ := notation.Parse([]byte(head + "pattern p " + c.kind + " { " + variant + " }\nscene main { t = p }\nsong { main }\n"))
+							_, diagnostics := project.FromScore(parsed)
+							row := strings.TrimSuffix(input, " row")
+							found := false
+							for _, d := range diagnostics {
+								found = found || d.Code == "CICADA-UNSUPPORTED" && strings.Contains(d.Message, row+": rows, so the row would not change the sound") && strings.Contains(reason, row+": rows")
+							}
+							if !found {
+								t.Errorf("%s %s: refused with %q in the catalog, but check says %+v", voice.name, input, reason, diagnostics)
+							}
 						}
 					case refused:
 						t.Errorf("%s %s: described as %q, but it does not compile", voice.name, input, effect)

@@ -21,6 +21,10 @@ var scaleIntervals = map[string][7]int{
 	"mixo":     {0, 2, 4, 5, 7, 9, 10},
 	"pent":     {0, 0, 3, 5, 7, 0, 10},
 	"blues":    {0, 0, 3, 5, 7, 0, 10},
+	"lydian":   {0, 2, 4, 6, 7, 9, 11},
+	"locrian":  {0, 1, 3, 5, 6, 8, 10},
+	"melodic":  {0, 2, 3, 5, 7, 9, 11},
+	"majpent":  {0, 2, 4, 0, 7, 9, 0},
 }
 
 var chromatic = map[byte]int{'c': 0, 'd': 2, 'e': 4, 'f': 5, 'g': 7, 'a': 9, 'b': 11}
@@ -119,6 +123,9 @@ func compileRawPattern(score *notation.Score, source notation.Pattern, track not
 	}
 	if err := compileExpression(source, &base); err != nil {
 		return nil, err
+	}
+	if row, message, ignored := ignoredExpressionRow(score, track, source); ignored {
+		return nil, &patternCompileError{position: row.Position, err: fmt.Errorf("%s", message)}
 	}
 	if track.Kind == "acid" {
 		for _, param := range track.Params {
@@ -418,6 +425,9 @@ func parsePitch(score *notation.Score, token string, octave int) (note, consumed
 			return 0, 0, fmt.Errorf("unknown scale %q", score.Scale)
 		}
 		if (score.Scale == "pent" || score.Scale == "blues") && (first == '2' || first == '6') {
+			return 0, 0, fmt.Errorf("scale %s has no degree %c", score.Scale, first)
+		}
+		if score.Scale == "majpent" && (first == '4' || first == '7') {
 			return 0, 0, fmt.Errorf("scale %s has no degree %c", score.Scale, first)
 		}
 		root := chromatic[score.KeyRoot[0]]

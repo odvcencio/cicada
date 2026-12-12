@@ -78,6 +78,15 @@ func TestRecordedKeysDeclaredSourcesKeepOwnership(t *testing.T) {
 		t.Run("graph/"+mode, func(t *testing.T) {
 			source := []byte(fmt.Sprintf("cicada 2\ninstrument fm_ep { voice %s { out=sine(pitch) * env(gate, 20ms) } }\ntrack part fm_ep {}\npattern take notes steps=4 { . . . . }\nscene main { part=take }\nsong { main }\n", mode))
 			updated, err := recordTakeSource(t, source, "part", "take", []edits.TakeNote{{Tick: 0, EndTick: 120, Note: 12, Velocity: 90, Expressions: []edits.TakeExpression{{Tick: 0, PitchCents: 20, Pressure: .5, Timbre: .5}}}})
+			if mode == "poly" {
+				// A voice poly instrument plays note expression only when a
+				// pattern holds a chord, which a take cannot write, so the
+				// rows would sound as nothing; the take is refused whole.
+				if err == nil || updated != nil || !strings.Contains(err.Error(), "has no note expression") {
+					t.Fatalf("a poly graph voice with no chord must refuse an expressive take: %s %v", updated, err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

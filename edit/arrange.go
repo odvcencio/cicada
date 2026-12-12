@@ -34,7 +34,13 @@ type ResizeClip struct {
 
 func (ResizeClip) Kind() string { return "resizeclip" }
 
-// SplitClip cuts a placement in two at a pattern-length boundary.
+// SplitClip cuts a placement in two. A pattern placement is cut at a
+// pattern-length boundary, and the cut is refused when it changes the render.
+// An audio placement is cut at any tick: the right half gets an offset that
+// continues the audio where the left half ends, and keeps the gain. That cut is
+// continuous to within one source frame and is not bit-identical to the unsplit
+// placement; it is exact only when the asset's sample rate equals the render rate. A cut inside the clip's fade-in or past the end of its audio is
+// refused.
 //
 // Example: {"kind":"splitclip","entity":"placement:intro","attick":3840}
 type SplitClip struct {
@@ -256,7 +262,14 @@ func splitClip(ctx *Context, in *SplitClip, source []byte, file string) ([]byte,
 		}
 	}
 	if pattern == nil {
-		return nil, "", &RefusalError{Intent: "SplitClip", Cause: "only step pattern placements can be split"}
+		if score, _, err := ctx.ParseProject(); err == nil && score != nil {
+			for _, clip := range score.Clips {
+				if clip.Name == placement.Content {
+					return splitAudioPlacement(ctx, plan, placement, in.AtTick, source, file)
+				}
+			}
+		}
+		return nil, "", &RefusalError{Intent: "SplitClip", Cause: "only step pattern and audio clip placements can be split"}
 	}
 	if in.AtTick <= placement.AtTick || in.AtTick >= placement.AtTick+placement.LengthTicks {
 		return nil, "", &RefusalError{Intent: "SplitClip", Cause: "split point is outside the placement"}

@@ -94,9 +94,9 @@ type masterChain struct {
 	// frame it affects.
 	limiters []limiterReading
 	// gainAt is the stage the export gain enters ahead of: the last limiter,
-	// or len(stages) when the chain has no limiter. It is -1 when the last
-	// limiter is the first stage, so the gain joins the master level ahead of
-	// the chain. gain is 1 in playback.
+	// the clipper directly before it, or len(stages) when the chain has no
+	// limiter. It is -1 when that stage is the first one, so the gain joins
+	// the master level ahead of the chain. gain is 1 in playback.
 	gainAt int
 	gain   float32
 	// exportLimiter is the index in limiters of the chain's last limiter, the
@@ -171,7 +171,8 @@ const (
 	// joins the master level at the master input.
 	GainAtMasterInput ExportGainPoint = iota
 	// GainBeforeLastLimiter: the gain enters after the inserts ahead of the
-	// chain's last limiter; that limiter and the inserts after it follow.
+	// chain's last limiter, or ahead of a clipper directly before it; that
+	// stage and the inserts after it follow.
 	GainBeforeLastLimiter
 	// GainAfterChain: the chain has no limiter, so the gain enters after it,
 	// ahead of the safety limiter.
@@ -183,13 +184,49 @@ func MasterExportGainPoint(p *Project) ExportGainPoint {
 	if p == nil || p.Master == nil || len(p.Master.Mixer.Inserts) == 0 {
 		return GainAtMasterInput
 	}
-	switch last := lastMasterLimiter(p); {
-	case last < 0:
+	switch stage := masterGainStage(p); {
+	case stage < 0:
 		return GainAfterChain
-	case last == 0:
+	case stage == 0:
 		return GainAtMasterInput
 	}
 	return GainBeforeLastLimiter
+}
+
+// masterGainStage returns the index of the master insert the export gain
+// enters ahead of, or -1 when the chain has no limiter. It is the last
+// limiter, or the clipper directly before it: a clipper cuts the peaks the
+// limiter would have to take, so it has to see the export gain for the limiter
+// to need less reduction at the same loudness.
+func masterGainStage(p *Project) int {
+	last := lastMasterLimiter(p)
+	if last > 0 && masterInsertKind(p, last-1) == "clipper" {
+		return last - 1
+	}
+	return last
+}
+
+// MasterGainAheadOfClipper reports that the export gain enters ahead of a
+// clipper that sits directly before the last master limiter, with at least one
+// insert in front of the clipper (when the clipper is the first insert the gain
+// joins the master level at the master input, as for a limiter that comes
+// first).
+func MasterGainAheadOfClipper(p *Project) bool {
+	if p == nil || p.Master == nil || len(p.Master.Mixer.Inserts) == 0 {
+		return false
+	}
+	stage := masterGainStage(p)
+	return stage > 0 && stage < lastMasterLimiter(p)
+}
+
+// masterInsertKind returns the semantic kind of the master insert at index i.
+func masterInsertKind(p *Project, i int) string {
+	for _, effect := range p.Effects {
+		if effect.ID == p.Master.Mixer.Inserts[i] {
+			return semanticEffectKind(effect)
+		}
+	}
+	return ""
 }
 
 // lastMasterLimiter returns the index of the master chain's last limiter
@@ -238,12 +275,14 @@ type limiterReading struct {
 }
 
 // newMasterChain builds the chain from its stages. lastLimiter is the index of
-// its last limiter stage, or -1, and limiters the number of limiter stages.
-func newMasterChain(stages []engine.StereoProcessor, lastLimiter, limiters int) *masterChain {
-	c := &masterChain{stages: stages, gainAt: lastLimiter, gain: 1, exportLimiter: -1, earlyLimiter: limiters > 1}
-	if lastLimiter < 0 {
+// its last limiter stage, or -1, gainStage the index of the stage the export
+// gain enters ahead of (masterGainStage), or -1, and limiters the number of
+// limiter stages.
+func newMasterChain(stages []engine.StereoProcessor, lastLimiter, gainStage, limiters int) *masterChain {
+	c := &masterChain{stages: stages, gainAt: gainStage, gain: 1, exportLimiter: -1, earlyLimiter: limiters > 1}
+	if gainStage < 0 {
 		c.gainAt = len(stages)
-	} else if lastLimiter == 0 {
+	} else if gainStage == 0 {
 		c.gainAt = -1
 	}
 	for i, stage := range stages {
@@ -412,10 +451,18 @@ func PrepareMaster(p *Project, rate int) (engine.StereoProcessor, error) {
 			stage, err = prepareMasterDeesser(effect, rate)
 		case "multiband":
 			stage, err = prepareMasterMultiband(effect, rate)
+		case "clipper":
+			stage, err = prepareMasterClipper(effect, rate)
 		case "eq":
 			var dynBands [4]pro.DynamicBand
 			var sidechain string
 			var hasDyn bool
+			var channel pro.EQChannel
+			channel, err = EQChannelOf(effect)
+			if err == nil && channel != pro.EQChannelStereo {
+				stage, err = prepareMasterMidSideEQ(effect, channel, rate)
+				break
+			}
 			dynBands, sidechain, hasDyn, err = eqSpecFromValues(effect.Params)
 			if err == nil && sidechain != "" {
 				err = fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
@@ -444,7 +491,7 @@ func PrepareMaster(p *Project, rate int) (engine.StereoProcessor, error) {
 		stages = append(stages, stage)
 	}
 	last, limiters := masterLimiters(p)
-	return newMasterChain(stages, last, limiters), nil
+	return newMasterChain(stages, last, masterGainStage(p), limiters), nil
 }
 
 func masterEffectParams(effect Effect) (pro.Params, error) {
@@ -491,6 +538,8 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 			continue
 		case "eq.sidechain":
 			return p, fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
+		case "eq.channel":
+			continue // read by EQChannelOf
 		case "transient.attack":
 			dst, unit = &p.Transient.AttackDB, "db"
 		case "transient.sustain":
@@ -631,6 +680,9 @@ func eqSpecFromValues(values map[string]Value) (bands [4]pro.DynamicBand, sidech
 			}
 			sidechain = v.Text
 			continue
+		}
+		if name == "channel" {
+			continue // read by EQChannelOf
 		}
 		bandIdx, field, ok := eqBandParam(name)
 		if !ok {
@@ -981,7 +1033,18 @@ func validateMasterEffect(p *Project, effect Effect) error {
 	case "multiband":
 		_, err := prepareMasterMultiband(effect, 48000)
 		return err
+	case "clipper":
+		_, err := prepareMasterClipper(effect, 48000)
+		return err
 	case "eq":
+		channel, err := EQChannelOf(effect)
+		if err != nil {
+			return err
+		}
+		if channel != pro.EQChannelStereo {
+			_, err := prepareMasterMidSideEQ(effect, channel, 48000)
+			return err
+		}
 		dynBands, sidechain, hasDyn, err := eqSpecFromValues(effect.Params)
 		if err != nil {
 			return err

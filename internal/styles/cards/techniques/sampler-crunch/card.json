@@ -1,0 +1,92 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "sampler-crunch",
+  "name": "Sampler crunch",
+  "aliases": [
+    "12 bit drums",
+    "sp-1200 sound",
+    "bitcrush drums",
+    "lo-fi sampler"
+  ],
+  "summary": "A bitcrush insert at 12 bits and 26040 Hz matches the specification of the E-mu SP-1200 sampler.",
+  "when": [
+    {
+      "text": "The E-mu SP-1200 sampler is 12-bit at 26.04 kHz.",
+      "basis": "sourced",
+      "sources": [
+        "W:E-mu SP-1200"
+      ]
+    },
+    {
+      "text": "Cicada writes 26.04 kHz as rate = 26040Hz.",
+      "basis": "derived",
+      "sources": [
+        "W:E-mu SP-1200"
+      ]
+    },
+    {
+      "text": "Lo-fi recordings have little or no frequency information above 10 kHz, with harmonic distortion and noise.",
+      "basis": "sourced",
+      "sources": [
+        "W:Bedroom pop"
+      ]
+    },
+    {
+      "text": "Boom-bap drums use 12-bit samples.",
+      "basis": "sourced",
+      "sources": [
+        "W:E-mu SP-1200"
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "name": "bits",
+      "value": "12",
+      "basis": "sourced",
+      "sources": [
+        "W:E-mu SP-1200"
+      ]
+    },
+    {
+      "name": "rate",
+      "value": "26040Hz",
+      "basis": "derived",
+      "sources": [
+        "W:E-mu SP-1200"
+      ]
+    },
+    {
+      "name": "mix",
+      "value": "1",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Declare fx crush bitcrush { bits = 12 rate = 26040Hz mix = 1 } and insert it on the drum track.",
+    "Or import std/dynamics and write insert = dynamics.sp-1200, which sets the same three values (the second snippet).",
+    "Do not filter the signal before the insert: content above half the rate folds back as aliasing, and that is the sound.",
+    "A bitcrush insert plays in the native engine only; it works on a track or a group bus, not on the master."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    },
+    {
+      "file": "with-library.cicada",
+      "proves": "render",
+      "imports": [
+        "std/dynamics"
+      ],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "boom-bap",
+    "lofi-hiphop"
+  ],
+  "advice": []
+}

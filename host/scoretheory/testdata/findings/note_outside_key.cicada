@@ -1,0 +1,9 @@
+cicada 2
+tempo 120
+key c major
+track keys poly_keys { octave = 3 }
+track lead acid { octave = 4 }
+pattern pad notes { step = 1/4 gate = 100% [1 3 5] - - - }
+pattern tune { 1 . . . 3 . . . 4# . . . 5 . . . }
+scene a { keys = pad lead = tune }
+song { a*2 }

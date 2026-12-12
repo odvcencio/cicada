@@ -380,6 +380,36 @@ const (
 	automationMaxControls = 1 << 21
 )
 
+// automationStepRange is the range whose 4,096th part is the smallest change
+// that earns a new control. It is the parameter's range, except for the track
+// compressor's threshold, ratio and attack: their ranges widened (to -60 dB,
+// 100 and 0.01 ms), and a lane written before that must compile to the same
+// controls, so they keep the range they had.
+func automationStepRange(d paramdefs.Descriptor) (low, high float64) {
+	switch d.ID {
+	case "track.comp.threshold":
+		return -40, d.Max
+	case "track.comp.ratio":
+		return d.Min, 20
+	case "track.comp.attack":
+		return 0.1, d.Max
+	}
+	// The same three settings of a compressor reached through an insert slot (a
+	// second compressor on the track): only the compressor has settings with
+	// these names, so the descriptor's path says which it is.
+	if paramdefs.IsInsertSlot(d) {
+		switch d.Path {
+		case "threshold":
+			return -40, d.Max
+		case "ratio":
+			return d.Min, 20
+		case "attack":
+			return 0.1, d.Max
+		}
+	}
+	return d.Min, d.Max
+}
+
 // CompileAutomation prepares controls on a four-tick grid. A moving segment
 // emits a control only when the value has moved by one resolution step since
 // the last control, or after a bounded gap, and always at its endpoints, so a
@@ -394,10 +424,11 @@ func CompileAutomation(p *Project) ([]cmd.Command, error) {
 		}
 		last := uint32(0)
 		measure := func(v float64) float64 { return v }
-		step := (resolved.Descriptor.Max - resolved.Descriptor.Min) / automationResolution
+		stepMin, stepMax := automationStepRange(resolved.Descriptor)
+		step := (stepMax - stepMin) / automationResolution
 		if resolved.Descriptor.Curve == "log" && resolved.Descriptor.Min > 0 {
 			measure = detmath.Log
-			step = (detmath.Log(resolved.Descriptor.Max) - detmath.Log(resolved.Descriptor.Min)) / automationResolution
+			step = (detmath.Log(stepMax) - detmath.Log(stepMin)) / automationResolution
 		}
 		space := automationSpaceOf(resolved.Descriptor, lane)
 		if space == decibelSpace {
@@ -410,6 +441,18 @@ func CompileAutomation(p *Project) ([]cmd.Command, error) {
 		var lastTick int64
 		emit := func(tick int64) error {
 			value, _ := automationValue(lane, tick, space)
+			// Interpolating in the log domain (exp(log(0.01))) can land a few
+			// ULP outside a range that both end points lie inside. The range
+			// is closed, so the value belongs on its bound.
+			// The same holds for a value so near a bound that its float32 falls
+			// outside: ParameterFloat32Value refuses that for a written value, but
+			// an interpolated one is not written, so it takes the bound.
+			value = math.Min(math.Max(value, resolved.Descriptor.Min), resolved.Descriptor.Max)
+			if float64(float32(value)) < resolved.Descriptor.Min {
+				value = resolved.Descriptor.Min
+			} else if float64(float32(value)) > resolved.Descriptor.Max {
+				value = resolved.Descriptor.Max
+			}
 			compiled, err := ParameterFloat32Value(resolved.Descriptor.Min, resolved.Descriptor.Max, value)
 			if err != nil {
 				return err

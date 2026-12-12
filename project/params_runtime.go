@@ -102,6 +102,30 @@ func ParamAddresses(p *Project) []ParamAddress {
 					value = drive.Mix
 				}
 			}
+			if strings.HasPrefix(descriptor.ID, "track.comp.") {
+				comp, err := trackCompParams(p, track)
+				if err != nil {
+					continue
+				}
+				switch descriptor.ID {
+				case "track.comp.threshold":
+					value = comp.Threshold
+				case "track.comp.ratio":
+					value = comp.Ratio
+				case "track.comp.attack":
+					value = comp.AttackMs
+				case "track.comp.release":
+					value = comp.ReleaseMs
+				case "track.comp.gain":
+					// Automatic makeup is not a number; reporting 0 dB would
+					// hand a host a committed value that is not the score's.
+					if comp.MakeupAuto {
+						value = nil
+					} else {
+						value = comp.MakeupDB
+					}
+				}
+			}
 			if keysSpec != nil && strings.HasPrefix(descriptor.ID, "keys.") {
 				// The patch supplies the value of a control the score leaves unset.
 				for _, parameter := range keyboard.Parameters(track.Kind) {
@@ -118,6 +142,16 @@ func ParamAddresses(p *Project) []ParamAddress {
 			continue
 		}
 		kind := semanticEffectKind(effect)
+		if paramdefs.InsertKindControls(kind) != nil && trackHasInsert(p, effect.ID) {
+			// The effect's live settings are the track's own rows, listed by the
+			// effect's name. The by-kind rows of the global effect (the send
+			// return, the music bus compressor) are not this effect's.
+			live := insertLiveAddresses(p, effect, kind)
+			if len(live) > 0 || kind != "drive" {
+				addresses = append(addresses, live...)
+				continue
+			}
+		}
 		if (kind == "delay" || kind == "tape" || kind == "reverb") && trackHasInsert(p, effect.ID) {
 			continue
 		}
@@ -257,6 +291,22 @@ func trackParamValue(track Track, descriptor paramdefs.Descriptor) any {
 		return track.Mixer.GainDB
 	case "mix.pan":
 		return track.Mixer.Pan
+	case "mix.trim", "mix.polarity", "mix.stereo", "mix.pan_left", "mix.pan_right":
+		trim, invert, stereo, panLeft, panRight := track.Mixer.StripSettings()
+		switch descriptor.ID {
+		case "mix.trim":
+			return trim
+		case "mix.polarity":
+			if invert {
+				return "invert"
+			}
+			return "normal"
+		case "mix.stereo":
+			return [...]string{"balance", "mono", "dual"}[stereo]
+		case "mix.pan_left":
+			return panLeft
+		}
+		return panRight
 	case "mix.send_a":
 		return track.Mixer.SendA
 	case "mix.send_b":

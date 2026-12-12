@@ -1,0 +1,19 @@
+cicada 2
+title "Intent catalog audio arrangement"
+tempo 120
+
+asset vocal "audio/example.wav" {
+  sha256 = "528059ad119b79f269c9580505858c14d3636f77ade0e908942653e4c708f6ee"
+  format = wav
+  frames = 4800
+  rate = 48000Hz
+  channels = 1
+  source = generated
+}
+clip vocal-a vocal { start = 0frames end = 4800frames }
+
+track vox audio {}
+
+arrange {
+  place take vox vocal-a { at = @1.1.1 length = 2bars }
+}

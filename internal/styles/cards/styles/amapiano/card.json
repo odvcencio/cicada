@@ -1,0 +1,68 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "amapiano",
+  "name": "Amapiano",
+  "aliases": ["amapiano music", "log drum", "log drum bass"],
+  "summary": "A log drum that carries the bass line, a shaker on every 16th, an off-beat open hat and electric-piano jazz chords at 108 to 115 BPM.",
+  "tempo": {"min_bpm": 108, "max_bpm": 115, "typical_bpm": 112, "basis": "sourced", "sources": ["Roland-ama"], "typical_basis": "sourced", "typical_sources": ["Roland-ama"]},
+  "feel": [
+    {"text": "Two sources give 110 to 115 BPM.", "basis": "sourced", "sources": ["Splice-ama", "EDM-ama"]},
+    {"text": "Roland gives 108 to 115 BPM, which is the card's range, and writes its drum grid at 112 BPM, which is the starter's tempo.", "basis": "sourced", "sources": ["Roland-ama"]},
+    {"text": "A tutorial runs at 114 BPM.", "basis": "sourced", "sources": ["NI-ama"]},
+    {"text": "The starter uses no swing; no source gives a swing percentage for amapiano.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "A loop of Cm9, F7, B♭maj9, Gm7 and G7♭9.", "value": "Cm9  F7  Bbmaj9  Gm7  G7b9", "basis": "sourced", "sources": ["Roland-ama"]},
+    {"text": "The cited source reads that loop as C Dorian with a real dominant that turns it (i9, IV7, ♭VIImaj9, v7, V7♭9), so the starter is in C Dorian.", "value": "key c dorian", "basis": "derived", "sources": ["Roland-ama"]},
+    {"text": "A second loop of Fm7, D♭maj7, A♭maj7 and Gm7.", "basis": "sourced", "sources": ["NI-ama"]},
+    {"text": "A pad alternates E♭m and A♭m.", "basis": "sourced", "sources": ["Roland-ama"]},
+    {"text": "Cicada writes a chord as a stack of key degrees and holds at most four pitches. Cm9 drops its fifth, B♭maj9 drops its ninth (it plays as B♭maj7), and G7♭9 is written in letter pitches (G, B, F, A♭) without its fifth.", "value": "[1 3 7 2']  [4 6 1' 3']  [7 2' 4' 6']  [5 7 2' 4']  [g3 b3 f4 ab4]", "basis": "derived", "sources": ["Roland-ama"]},
+    {"text": "The starter plays Cm9, F7 and B♭maj7 for one bar each, then Gm7 and G7♭9 for half a bar each, and repeats the 4 bars.", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "A four-on-the-floor kick.", "value": "bd: X... X... X... X...", "basis": "sourced", "sources": ["Roland-ama", "NI-ama"]},
+    {"text": "A third source disagrees: a four-on-the-floor kick \"is not typical\" for amapiano.", "basis": "sourced", "sources": ["EDM-ama"]},
+    {"text": "The starter uses the four-on-the-floor kick of the Roland grid.", "basis": "unsourced"},
+    {"text": "A shaker on every 16th.", "value": "xxxx xxxx xxxx xxxx", "basis": "sourced", "sources": ["Roland-ama"]},
+    {"text": "Cicada has no shaker drum lane, so the starter plays the shaker with the model_shaker instrument on its own track: one note on each of the 16 steps of the bar.", "value": "c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4", "basis": "derived", "sources": ["Roland-ama"]},
+    {"text": "An open hat on the off-beat 8th.", "value": "oh: ..x. ..x. ..x. ..x.", "basis": "sourced", "sources": ["Roland-ama"]},
+    {"text": "A conga on steps 5, 8, 11 and 15. This grid is a derivation, not a transcription of the source. Cicada has no conga lane, so the starter plays it on the high-tom lane.", "value": "ht: .... x..x ..x. ..x.", "basis": "derived", "sources": ["Roland-ama"]},
+    {"text": "No source gives a snare or clap for amapiano, so the starter has none.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "The log drum is the bass line, syncopated against the drums.", "basis": "sourced", "sources": ["EDM-ama"]},
+    {"text": "A sub under the log drum has the same envelope and is phase-aligned with it. The log drum's lows are not cut first.", "basis": "sourced", "sources": ["Splice-ama"]},
+    {"text": "Any extra synth bass stays simple.", "basis": "sourced", "sources": ["Roland-ama"]},
+    {"text": "The starter plays one pattern on two tracks: the log drum stand-in and a sine sub at the same pitch with the same envelope. I did not measure their phase alignment.", "value": "sine(pitch) * adsr(gate, 2ms, 280ms, 0, 120ms)", "basis": "derived", "sources": ["Splice-ama"]},
+    {"text": "The envelope numbers (2 ms attack, 280 ms decay, 120 ms release) are the starter's choice.", "basis": "unsourced"},
+    {"text": "A sub fundamental sits between D#1 and G#1, which is 38.89 to 51.91 Hz.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "Other sources give about 36 to 50 Hz and a bass fundamental of 40 to 80 Hz; see sub-in-range.", "basis": "sourced", "sources": ["CG-bass", "iZ-low"]},
+    {"text": "The starter's log drum and sub play E♭1 (38.89 Hz), F1 (43.65 Hz) and G1 (49.00 Hz), inside that range, and B♭1 (58.27 Hz), C2 (65.41 Hz) and D2 (73.42 Hz), above it. Frequency = 440 x 2^((m - 69) / 12) for MIDI note m.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "The log drum is the \"Log Drum\" preset of FL Studio's Fruity DX10, an FM synth, followed by a waveshaper or soft clipper for drive.", "basis": "sourced", "sources": ["Splice-ama"]},
+    {"text": "A layered alternative is a synth kick, a sine, a marimba and a kalimba with pitch modulation.", "basis": "sourced", "sources": ["Roland-ama"]},
+    {"text": "An electric piano with jazz chords, shakers, and an off-beat \"timekeeper\" stab on quarter notes.", "basis": "sourced", "sources": ["Splice-ama"]},
+    {"text": "Cicada has no samples and no FM log-drum preset. The starter's log drum is an authored stand-in: a sine at the pitch plus a sine an octave up at a level of 0.25, both with a downward pitch sweep, shaped by an ADSR. It lacks the FM preset's timbre. The sweep depth (0.4 octave over 60 ms) and the 0.25 level are the starter's choice.", "value": "let sweep = exp2(env(gate, 60ms) * 0.4)", "basis": "unsourced"},
+    {"text": "The starter's soft clipper is a tanh stage on the log drum.", "value": "tanh(body * 1.8)", "basis": "derived", "sources": ["Splice-ama"]},
+    {"text": "The tanh gain of 1.8 is the starter's choice.", "basis": "unsourced"},
+    {"text": "The starter reads the off-beat stab as one stab on step 3 of each beat.", "value": ". . 5 . . . 5 . . . 5 . . . 5 .", "basis": "derived", "sources": ["Splice-ama"]},
+    {"text": "The stab sound (the poly_keys patch), its pitch (degree 5) and the electric piano (the tine_ep patch) are the starter's choice.", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "A beats-only intro, then a part is added or removed every 4 or 8 bars.", "basis": "sourced", "sources": ["NI-ama"]},
+    {"text": "Club tracks build over 6 to 7 minutes.", "basis": "sourced", "sources": ["EDM-ama"]},
+    {"text": "The 16-bar starter changes every 4 bars: kick and shaker; then open hat, the conga grid on the high tom, log drum and sub; then chords and stab; then kick and shaker with chords and stab.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "The house audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "house",
+  "mix_target_fit": "loose",
+  "techniques": ["sub-in-range", "mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "kick", "lane": "bd", "is": "E(4,16)", "basis": "derived", "sources": ["Roland-ama", "NI-ama"]},
+    {"pattern": "kick-perc", "lane": "oh", "is": "pulse:4+2", "basis": "derived", "sources": ["Roland-ama"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 112, "key": "c dorian", "swing_percent": 50, "bars": 16, "native_only": false}
+}

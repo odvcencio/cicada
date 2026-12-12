@@ -96,7 +96,7 @@ func mixerSourceWithParser(source []byte, path string, raw json.RawMessage, pars
 			return nil, "", "", LineRange{}, err
 		}
 		if kind == "convolution" {
-			if err := checkConvolutionSource(score, request.Settings["asset"], request.Settings["preset"]); err != nil {
+			if err := checkConvolutionSource(score, route, request.Settings["asset"], request.Settings["preset"]); err != nil {
 				return nil, "", "", LineRange{}, err
 			}
 		}
@@ -254,7 +254,7 @@ func mixerSourceWithParser(source []byte, path string, raw json.RawMessage, pars
 		}
 		return editMixerSend(source, walker, decl, owner, parts[2], raw, score)
 	}
-	if field != "level" && field != "pan" && field != "mute" && field != "solo" && field != "insert" && field != "out" {
+	if field != "level" && field != "pan" && field != "mute" && field != "solo" && field != "insert" && field != "out" && !isStripField(field) {
 		return nil, "", "", LineRange{}, fmt.Errorf("unsupported mixer field %q", field)
 	}
 	return editMixerSetting(source, walker, decl, declKind, owner, field, raw, score)
@@ -383,6 +383,9 @@ func editMixerSetting(source []byte, walker *walk.Walker, decl *gts.Node, declKi
 		changed.Start = min(changed.Start, muteRange.Start)
 		changed.End = max(changed.End, muteRange.End)
 		return withMute, before, after, changed, nil
+	}
+	if isStripField(field) {
+		return editStripSetting(source, walker, decl, declKind, owner, field, raw)
 	}
 	if field == "pan" {
 		literal, err := mixerNumericLiteral(field, raw, -1, 1, mixerDisplayStep(declKind, field, .01), "")
@@ -938,6 +941,9 @@ func mixerNumericLiteral(parameter string, raw json.RawMessage, minValue, maxVal
 }
 
 func CanonicalMixerLiteral(descriptor paramdefs.Descriptor, raw json.RawMessage) (string, error) {
+	if strings.HasPrefix(descriptor.ID, "fx.clipper.") {
+		return clipperLiteral(descriptor, raw)
+	}
 	if descriptor.Off {
 		if value, err := jsonStringOrNumber(raw); err == nil && value == "off" {
 			return "off", nil
@@ -999,6 +1005,9 @@ func CanonicalMixerLiteral(descriptor paramdefs.Descriptor, raw json.RawMessage)
 	}
 	if descriptor.ID == "fx.chorus.voices" && math.Trunc(number) != number {
 		return "", fmt.Errorf("chorus voices must be an integer")
+	}
+	if descriptor.ID == "fx.bitcrush.bits" && math.Trunc(number) != number {
+		return "", invalidValue("bitcrush bits must be a whole number from 4 to 16")
 	}
 	return formatMixerNumber(roundMixer(number, descriptor.DisplayStep)) + unit, nil
 }
@@ -1169,10 +1178,22 @@ func mixerFXDescriptor(kind, field string) (paramdefs.Descriptor, bool) {
 	if kind == "gate" {
 		return gateDescriptor(field)
 	}
+	if kind == "comp" && (field == "key_highpass" || field == "key_lowpass") {
+		return compKeyDescriptor(field)
+	}
+	if kind == "bitcrush" {
+		return bitcrushDescriptor(field)
+	}
+	if kind == "clipper" {
+		return clipperDescriptor(field)
+	}
+	if kind == "eq" && field == eqChannelSettingName {
+		return eqChannelDescriptor(), true
+	}
 
 	for _, descriptor := range paramdefs.Registry {
 		if descriptor.Scope == "global" && strings.HasPrefix(descriptor.ID, "fx."+kind+".") && strings.TrimPrefix(descriptor.Path, kind+".") == field {
-			return descriptor, true
+			return paramdefs.AuthoredCompRange(descriptor), true
 		}
 	}
 	return paramdefs.Descriptor{}, false
@@ -1210,6 +1231,16 @@ func mixerFieldOrder(field string) int {
 		return 5
 	case "out":
 		return 6
+	case "trim":
+		return 7
+	case "polarity":
+		return 8
+	case "stereo":
+		return 9
+	case "pan_left":
+		return 10
+	case "pan_right":
+		return 11
 	default:
 		return int(^uint(0) >> 1)
 	}
@@ -1251,7 +1282,7 @@ func requestedFX(raw json.RawMessage) (mixerFXValue, error) {
 
 // mixerEffectKinds are the effect kinds AddEffect and the fx.<name> mixer
 // path declare: every kind the language has.
-var mixerEffectKinds = valueList("effect-kind", "drive", "delay", "reverb", "comp", "eq", "deesser", "ampcab", "chorus", "tape", "transient", "width", "multiband", "phaser", "limiter", "convolution", "gate")
+var mixerEffectKinds = valueList("effect-kind", "drive", "delay", "reverb", "comp", "eq", "deesser", "ampcab", "chorus", "tape", "transient", "width", "multiband", "phaser", "limiter", "convolution", "gate", "bitcrush", "clipper")
 
 func knownMixerEffectKind(kind string) bool {
 	return containsMixerString(mixerEffectKinds, kind)
@@ -1444,13 +1475,18 @@ func spacedMixerValue(value string) string {
 // edit. The effect kind is EffectKind because the envelope's "kind" key names
 // the intent. It is SetParam's fx.<name> path with a typed request. Where a
 // kind may go follows the language: ampcab and chorus are track or group bus
-// inserts; drive, eq, deesser, transient and width are track, group bus or
-// master inserts; comp a track, group bus, bus music or master insert; limiter
-// and convolution master inserts; delay, tape and reverb are send returns (one
+// inserts; drive, eq, deesser, transient, width and convolution are track,
+// group bus or master inserts (a convolution takes a preset on a track or group
+// bus, and a preset or an impulse asset on master); comp a track, group bus,
+// bus music or master insert; limiter a master insert; delay, tape and reverb are send returns (one
 // delay or tape, multiple reverbs) or track or group bus inserts when given
 // inserton; without inserton, a track or group bus reaches a return with
-// setparam param:<owner>.send.<name>. Bus sfx takes no inserts. Comp,
-// transient, width, limiter and convolution work only in an insert chain: give
+// setparam param:<owner>.send.<name>. Bus sfx takes no inserts. Phaser, gate
+// and bitcrush are track or group bus inserts; a clipper is a track, group bus
+// or master insert (the export gain enters ahead of a clipper that sits
+// directly before the last master limiter). Comp, transient, width,
+// multiband, phaser, limiter, convolution, gate, bitcrush and clipper work only
+// in an insert chain: give
 // inserton, or set the chain with a later setparam param:<owner>.insert in the
 // same envelope; if no intent of the envelope does, this intent is refused with
 // effect_needs_insert. A track or group bus takes eight inserts and master
@@ -1481,15 +1517,18 @@ func spacedMixerValue(value string) string {
 // Example: {"kind":"addeffect","name":"swish","effectkind":"phaser","inserton":"keys","settings":{"rate":"0.4Hz","stages":6,"mix":0.5}}
 // Example: {"kind":"addeffect","name":"ceiling","effectkind":"limiter","inserton":"master","settings":{"ceiling":"-2dBTP"}}
 // Example: {"kind":"addeffect","name":"space","effectkind":"convolution","inserton":"master","settings":{"asset":"vocal","mix":0.2}}
+// Example: {"kind":"addeffect","name":"room","effectkind":"convolution","inserton":"keys","settings":{"preset":"room","mix":0.25}}
+// Example: {"kind":"addeffect","name":"crush","effectkind":"bitcrush","inserton":"drums","settings":{"bits":12,"rate":"26040Hz"}}
+// Example: {"kind":"addeffect","name":"peaks","effectkind":"clipper","inserton":"drums","settings":{"ceiling":"-1dB"}}
 // Example: {"kind":"addeffect","name":"tight","effectkind":"gate","inserton":"bass","settings":{"threshold":"-35dB","hold":"80ms"}}
 type AddEffect struct {
-	Name           string                     `json:"name" cicada:"required"`                                                                              // the new effect's name: lowercase letters, digits, _ and -, at most 64 bytes
-	EffectKind     string                     `json:"effectkind" values:"effect-kind" cicada:"required,selects"`                                           // the effect's kind
-	InsertOn       string                     `json:"inserton,omitempty" when:"effectkind=comp|transient|width|multiband|phaser|limiter|convolution|gate"` // a track's name, group bus, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain
-	Before         string                     `json:"before,omitempty"`                                                                                    // an insert of that chain to put the new effect in front of; default the end of the chain; without inserton, the chain that holds it
-	After          string                     `json:"after,omitempty"`                                                                                     // an insert of that chain to put the new effect behind
-	Settings       map[string]json.RawMessage `json:"settings,omitempty" when:"effectkind=convolution"`                                                    // initial settings, field to value, such as {"ceiling":"-2dBTP"}; a convolution needs its asset
-	ConfirmUpgrade bool                       `json:"confirmupgrade,omitempty"`                                                                            // edition-1 scores need confirmation for mixer writes, which upgrade them to edition 2
+	Name           string                     `json:"name" cicada:"required"`                                                                                               // the new effect's name: lowercase letters, digits, _ and -, at most 64 bytes
+	EffectKind     string                     `json:"effectkind" values:"effect-kind" cicada:"required,selects"`                                                            // the effect's kind
+	InsertOn       string                     `json:"inserton,omitempty" when:"effectkind=comp|transient|width|multiband|phaser|limiter|convolution|gate|bitcrush|clipper"` // a track's name, group bus, music or master: where to insert the effect; these kinds need it unless a later intent sets the chain
+	Before         string                     `json:"before,omitempty"`                                                                                                     // an insert of that chain to put the new effect in front of; default the end of the chain; without inserton, the chain that holds it
+	After          string                     `json:"after,omitempty"`                                                                                                      // an insert of that chain to put the new effect behind
+	Settings       map[string]json.RawMessage `json:"settings,omitempty" when:"effectkind=convolution"`                                                                     // initial settings, field to value, such as {"ceiling":"-2dBTP"}; a convolution needs its impulse: preset (hall, plate, room, chamber, spring) on a track or group bus, preset or asset on master
+	ConfirmUpgrade bool                       `json:"confirmupgrade,omitempty"`                                                                                             // edition-1 scores need confirmation for mixer writes, which upgrade them to edition 2
 }
 
 func (AddEffect) Kind() string { return "addeffect" }
@@ -1555,20 +1594,14 @@ func paramWriterFor(score *notation.Score, owner, field string) (ParamWriter, er
 			continue
 		}
 		isTrack = true
-		for _, definition := range score.Instruments {
-			if definition.Name != track.Kind {
-				continue
-			}
-			for _, param := range definition.Params {
-				if param.Name == field {
-					return ParamWriterInstrument, nil
-				}
-			}
+		// TrackDeclaresParam reads a preset as the instrument it targets.
+		if notation.TrackDeclaresParam(score, track, field) {
+			return ParamWriterInstrument, nil
 		}
 	}
 	fieldIsMixer := strings.HasPrefix(field, "send")
 	switch field {
-	case "level", "pan", "mute", "solo", "insert", "out":
+	case "level", "pan", "mute", "solo", "insert", "out", "trim", "polarity", "stereo", "pan_left", "pan_right":
 		fieldIsMixer = true
 	}
 	ownerIsMixer := false
@@ -1657,7 +1690,13 @@ func setMixerParam(ctx *Context, path string, raw json.RawMessage, confirm bool)
 		after = spacedMixerValue(after)
 	}
 	ctx.Source = updated
-	ctx.SetLabel(fmt.Sprintf("Mix: %s %s to %s", strings.ReplaceAll(path, ".", " "), before, after))
+	note := ""
+	if base, removed, ok := strings.Cut(after, "; removed "); ok && strings.HasSuffix(path, ".stereo") {
+		// Leaving dual also removed pan_left and pan_right: the label says so,
+		// and the response value stays the stereo mode.
+		after, note = base, "; removed "+removed
+	}
+	ctx.SetLabel(fmt.Sprintf("Mix: %s %s to %s%s", strings.ReplaceAll(path, ".", " "), before, after, note))
 	ctx.Respond("path", path)
 	ctx.Respond("value", after)
 	ctx.Respond("previous", before)

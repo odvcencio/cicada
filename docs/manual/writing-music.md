@@ -150,8 +150,11 @@ Patterns may contain 1–64 expanded steps and repeat while their scene plays. `
 rest. `|` groups cells for your eyes and does not add a step.
 
 The supported key scales are `minor`, `major`, `dorian`, `phrygian`,
-`harmonic`, `pent`, `mixo`, and `blues`. Numbered pitches `1` through `7`
-follow the selected scale. Letter pitches such as `c#3` name an absolute
+`harmonic`, `pent`, `mixo`, `blues`, `lydian`, `locrian`, `melodic`, and
+`majpent`. Numbered pitches `1` through `7` follow the selected scale.
+`pent` and `blues` have no degrees 2 and 6; `majpent` (the major pentatonic,
+`1 2 3 5 6`) has no degrees 4 and 7. `melodic` is the ascending melodic
+minor. Letter pitches such as `c#3` name an absolute
 pitch. Unnumbered letter pitches use the instrument's home octave, which
 defaults to 2. MIDI note C4 is 60. An apostrophe raises a pitch an octave; a
 comma lowers it. Leave a space between a letter pitch and a tie or next pitch:
@@ -162,6 +165,107 @@ Pattern settings go inside the braces before the steps. `swing` ranges from
 to 55%. `transpose` changes note patterns by −24 to +24 semitones. A pattern
 without its own `seed` inherits the project seed. The project defaults are
 130 BPM, A minor, and seed 0.
+
+## Degree accidentals and borrowed chords
+
+A numbered pitch can carry an accidental: `b` lowers the degree by a semitone
+and `#` raises it. Write it right after the number, before any octave mark:
+`3b`, `6b`, `7b`, `4#`. This borrows a note from outside the key's scale and
+still follows the key if you change it. In C major, `6b` is Ab, `7b` is Bb,
+`3b` is Eb and `4#` is F#. Write `3b'` for the flat third an octave up. The
+other order, `3'b`, is refused, because it would read as the note `3'` followed
+by the note B:
+
+```cicada-invalid CICADA-SYNTAX
+cicada 2
+key c major
+track keys poly_keys {}
+pattern bad notes {
+  1 3'b 5
+}
+scene main { keys = bad }
+song { main }
+```
+
+`cicada check` says `accidental after the octave mark in 3'b: write the
+accidental before the octave mark: 3b'`. Letter pitches and chord pitches follow
+the same rule: write `eb'`, not `e'b`, and `[1 3b' 5]`, not `[1 3'b 5]`.
+
+A chord built on a borrowed note is a borrowed chord. In a major key, bVI and
+bVII come from the parallel minor:
+
+```cicada
+cicada 2
+tempo 96
+key c major
+track keys poly_keys { octave = 3 }
+track bass acid {}
+pattern chords notes {
+  step = 1/4
+  [1 3 5] - - - [6b 1' 3b'] - - - [7b 2' 4'] - - - [1 3 5] - - -
+}
+pattern roots acid {
+  step = 1/4
+  1 - - - 6b - - - 7b - - - 1 - - -
+}
+scene main { keys = chords bass = roots }
+song { main*4 }
+```
+
+The bars are C major (C E G), bVI (Ab C Eb), bVII (Bb D F) and C major again.
+
+A flat second is the Phrygian colour. In E minor, `2b` is F, so a chord on it
+is a major chord a semitone above the tonic:
+
+```cicada
+cicada 2
+tempo 84
+key e minor
+track keys poly_keys { octave = 3 }
+track bass acid {}
+pattern chords notes {
+  step = 1/4
+  [1 3 5] - - - [2b 4 6] - - - [1 3 5] - - - [2b 4 6] - - -
+}
+pattern roots acid {
+  step = 1/4
+  1 - - - 2b - - - 1 - - - 2b - - -
+}
+scene main { keys = chords bass = roots }
+song { main*4 }
+```
+
+The chords are E minor (E G B) and F major (F A C). With `key e phrygian`, degree
+2 is already the flat second, so you write plain `2`.
+
+`4#` raises the fourth, the Lydian colour. Over C major it is F#:
+
+```cicada
+cicada 2
+tempo 100
+key c major
+track lead acid {}
+pattern lydian acid {
+  1 . 3 . 5 . 4# . 5 . 3 . 1 . . .
+}
+scene main { lead = lydian }
+song { main*2 }
+```
+
+Why these chords turn up in current songs, from the sources below, which do
+not claim a single cause:
+
+- Textbook pop and rock harmony lists bVI and bVII in several modal patterns:
+  the Aeolian i-bVI-bIII-bVII, the lament i-bVII-bVI-V, the plagal chain
+  I-bVII-IV-I, and bVI-bIII-bVII-IV-I (Open Music Theory, `[OMT-harmony]`,
+  https://openmusictheory.github.io/popRockHarmony.html).
+- bVII is the fourth most common chord root in a corpus of rock songs, and it
+  is "quite rare in common-practice music" (de Clercq and Temperley, 2011,
+  `[dCT11]`, http://rockcorpus.midside.com/2011_paper/declercq_temperley_2011.pdf).
+- Tagg describes loops and shuttles in the Dorian, Mixolydian, Aeolian and
+  Phrygian modes (`[Tagg]`, https://tagg.org/mmmsp/EverydayTonalityInfo.htm).
+- No scholarly source was found for Phrygian or harmonic-minor colour
+  in trap and drill, so this page does not say those styles use a flat second.
 
 ## Try the experimental guitar
 
@@ -282,6 +386,90 @@ length; any lane you leave out is silent.
 The built-in lanes are `bd`, `sd`, `ch`, `oh`, `cp`, `rs`, `lt`, `mt`, `ht`,
 `cb`, and `cy`. An authored kit can route a lane to a custom instrument or to
 its built-in recipe. See the [kit and lane reference](../spec/edition-1.md#authored-kits).
+
+## Feel
+
+`swing` moves every odd step of a pattern. Three more settings place a part
+early or late on purpose, which is how a hand-played groove sits behind or
+ahead of the grid.
+
+| Setting | Where | Meaning |
+| --- | --- | --- |
+| `nudge = -8ms` | any step pattern | Moves every step of the pattern. Takes `ms` or `ticks`, from -120 ms to 120 ms or -240 to 240 ticks (a tick is 1/960 of a beat); a quarter-step limit applies as well (below). |
+| `swing_ch = 74%` | drum pattern | Gives one lane its own swing, 50% to 75%. It replaces the pattern's `swing` for that lane. |
+| `nudge_sd = 8ms` | drum pattern | Moves one lane. It replaces the pattern's `nudge` for that lane. |
+
+The lanes are `bd sd ch oh cp rs lt mt ht cb cy`.
+
+```cicada
+cicada 2
+tempo 90
+key a dorian
+track drums drums {}
+track bass acid {}
+pattern beat drums {
+  swing = 57%
+  swing_ch = 74%
+  nudge_sd = 8ms
+  bd: X... .... X.x. ....
+  sd: .... X... .... X...
+  ch: xxxx xxxx xxxx xxxx
+}
+pattern line {
+  nudge = -6ms
+  1 . . 1 . . 5 . 1 . . . 4 . 5 .
+}
+scene main { drums = beat bass = line }
+song { main }
+```
+
+This is `examples/feel/lane-swing.cicada`. The hats swing at 74% while the
+rest of the kit swings at 57%, the snare lands 8 ms late, and the bass line
+sits 6 ms ahead of the beat.
+
+What you hear:
+
+- A late nudge delays the part by that amount. A lane swing is a swing of
+  the pattern's step: on a 16-step bar it moves the odd sixteenths. For
+  eighth-note swing, write the pattern with `step = 1/8`.
+- An early nudge cannot start a note before the song does, so Cicada starts
+  every other step pattern later by the same amount. In the example, the bass
+  line plays on the grid and the drums play 6 ms after it, so the bass is 6 ms
+  ahead of the drums. The first hit of the song is late by at most the
+  earliest nudge, which is never more than a quarter of a step.
+- Automation, modulators, scene settings and scene tempo changes do not move
+  with the shifted patterns, so against the notes they sound early by that
+  amount.
+- Only what plays counts. A pattern that no scene or placement uses, and a
+  drum lane that has no hit, do not move the song, however early they are
+  nudged. `check` still validates their values.
+- A nudge in milliseconds is converted to ticks at the score's `tempo`. After
+  a scene tempo change the same number of ticks lasts a different number of
+  milliseconds.
+- A nudge is at most a quarter of its pattern's step, which is tighter than
+  the 120 ms range on a short step: a `1/16` pattern at 90 BPM has a step of
+  about 167 ms, so its limit is about 41 ms (60 ticks). `check` refuses a
+  nudge past that, and a nudge plus a swing that would push a hit into the
+  next step.
+- A song that does not loop releases its last note at the song end. A late
+  nudge moves the note on but not that release, so it shortens the last note
+  by the nudge.
+- A `nudge` written in milliseconds is stored in ticks when Cicada writes a
+  copy of the pattern (`duplicatepattern` with a track, `varyplacement`,
+  `cicada convert`). The copy sounds the same at the time, but after a later
+  `tempo` change the copy and the original differ, because the original keeps
+  its milliseconds.
+
+`check` refuses an early nudge in a score that also has a performance
+pattern, an `arp`, `chord`, `scale_lock` or `strum` pattern, or an audio
+clip, because those do not move with the shifted patterns. Nudge the other
+patterns later instead. A performance, arp, chord or strum pattern takes no
+`nudge` at all.
+
+Nudge and lane swing play in the native engine only. `cicada check --profile
+browser` refuses them, and `cicada render` uses the scheduled engine for
+them. `cicada midi` and `cicada events` write the same ticks as the render.
+Consolidating placements whose patterns use them is refused.
 
 ## Define an instrument
 

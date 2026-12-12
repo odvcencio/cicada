@@ -1,0 +1,77 @@
+cicada 2
+
+title "Clipper insert"
+
+tempo 124
+
+key a minor
+
+seed 4242
+
+// Native only: the browser profile refuses a clipper.
+//
+// Recipe 1, drums: a kit on one track is clipped as a sum, so the clip sees
+// the kick and snare together. Its peaks at the insert are above full scale
+// with the default lane levels, so a ceiling of 0 dB already cuts them. Lower
+// the ceiling until `cicada audition` shows the crest factor 1 dB lower (the
+// manual's table gives the numbers for its own snippet, which has a different
+// pattern and no bass or master chain; this example's are in the manual too). With oversample on, the
+// default, the track is 31 frames late and the engine lines it up with the
+// other tracks.
+fx peaks clipper {
+  ceiling = 0dB
+}
+
+// Recipe 2, master: a soft clip directly before the last limiter, so the
+// limiter takes less. A loudness target (--loudness, or an export block)
+// enters ahead of the clipper, so the clipper sees the gain that the export
+// adds; the limiter after it holds the final peak.
+fx mclip clipper {
+  ceiling = -3dB
+  shape = soft
+  knee = 3dB
+}
+
+fx glue comp {
+  threshold = -14dB
+  ratio = 2
+  attack = 30ms
+  release = 120ms
+}
+
+fx ceiling limiter {
+  ceiling = -1dBTP
+  lookahead = 3ms
+  release = 100ms
+}
+
+track beat drums {
+  insert = peaks
+}
+
+track bass fm_bass {
+  level = -10dB
+}
+
+pattern beat-a drums {
+  bd: X...x...X...x...
+  sd: ....X.......X...
+  ch: x.x.x.x.x.x.x.x.
+}
+
+pattern line {
+  a2 . . a2 . . e3 . | a2 . . a2 . . g3 .
+}
+
+scene main {
+  beat = beat-a
+  bass = line
+}
+
+master {
+  insert = glue -> mclip -> ceiling
+}
+
+song {
+  main*4
+}

@@ -77,10 +77,12 @@ An agent that makes music with an installed `cicada` binary starts with
 2. Write: replace `main.cicada` with your score (the quick start's next section).
 3. Check: `cicada check --json main.cicada`. Go on when `valid` is true.
    `scores[0].revision` is what your next edit must send.
-4. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`. Go on
+4. Theory: `cicada theory main.cicada --json`. Fix each `warn` in `findings`,
+   or say why it stays.
+5. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`. Go on
    when `ok` and `loudness.target_met` are true.
-5. Listen: `cicada audition main.cicada --json`.
-6. Edit: put intents in `edit.json`, preview with
+6. Listen: `cicada audition main.cicada --json`.
+7. Edit: put intents in `edit.json`, preview with
    `cicada apply main.cicada edit.json --json`, then add `--write`. Go on when
    `ok` and `written` are true; repeat from step 3.
 

@@ -94,9 +94,9 @@ func TestSetTrackVoiceNamesEverySilentChange(t *testing.T) {
 	// voice), so they are not listed.
 	structureRefusal(t, accents, &SetTrackVoice{Track: "bass", Voice: "piano"}, "voice_changes_sound", "voice", "accent: acid plays it, piano ignores it",
 		"pattern riff (line 4): accent: acid plays it, piano ignores it")
-	pressure := "cicada 2\ntempo 120\ninstrument glow { voice mono { out = saw(pitch) * env(gate, 200ms) * (0.5 + pressure * 0.5) } }\ntrack lead glow {}\npattern line { a2 c3 d3 e3\n pressure: 1 0 1 0 }\nscene main { lead = line }\nsong { main }\n"
-	structureRefusal(t, pressure, &SetTrackVoice{Track: "lead", Voice: "acid"}, "voice_changes_sound", "voice", "pressure row",
-		"pattern line (line 5): pressure row: glow plays it, acid ignores it")
+	// A pressure row acid cannot play is refused by check, and the edit layer
+	// leaves that to the compiler's diagnostics; the case runs against the real
+	// compiler in cmd/cicada (TestVoiceChangeRefusesARowTheNewVoiceCannotPlay).
 	// The third review's inputs: brackets change meaning between acid (a
 	// tuplet) and chord voices; performed gestures acid does not read;
 	// a sampler reads a pressure row on the scheduled engine.
@@ -111,8 +111,10 @@ func TestSetTrackVoiceNamesEverySilentChange(t *testing.T) {
 		"pattern phrase (line 10): gesture pressure: light plays it, acid ignores it",
 		"pattern phrase (line 10): gesture timbre: light plays it, acid ignores it")
 	sampler := "cicada 2\ntempo 120\nasset take \"take.wav\" { sha256 = \"" + strings.Repeat("a", 64) + "\" format = wav frames = 12000 rate = 48000Hz channels = 2 }\nsampler hit { asset = take root = c3 mode = oneshot voices = 4 }\ntrack t hit {}\npattern p { a2 c3 d3 e3\n pressure: 1 0 1 0 }\nscene main { t = p }\nsong { main }\n"
-	structureRefusal(t, sampler, &SetTrackVoice{Track: "t", Voice: "acid"}, "voice_changes_sound", "voice", "pressure row",
-		"pattern p (line 6): pressure row: hit plays it, acid ignores it")
+	// A sampler plays a pressure row and acid cannot, so check refuses the row
+	// on acid; the voice check leaves that to the compiler's diagnostics, and
+	// notation's TestExpressionRowStatesFollowTheCheck keeps the catalog in step.
+	_ = sampler
 }
 
 // TestDeletesLeaveNoStrayText removes declarations that share a line, carry

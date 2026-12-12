@@ -140,7 +140,7 @@ var Params = [...]ParamSpec{
 	{120, "bus", "linear", 0, 1, 0, 0.01, 0, false, false, false},
 	{121, "bus", "linear", 0, 1, 0, 0.01, 0, false, false, false},
 	{122, "bus", "enum", 0, 1, 0, 0.01, 0, false, false, false},
-	{123, "master", "fader", -60, 6, 0, 0.01, 0, false, false, false},
+	{123, "master", "fader", -60, 6, 0, 0.01, 5, true, true, false},
 	{124, "master", "linear", -1, 1, 0, 0.01, 0, false, false, false},
 	{125, "master", "toggle", 0, 1, 0, 0.01, 0, false, false, false},
 	{126, "master", "toggle", 0, 1, 0, 0.01, 0, false, false, false},

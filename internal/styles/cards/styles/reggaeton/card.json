@@ -1,0 +1,44 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "reggaeton",
+  "name": "Reggaeton",
+  "aliases": ["reggaetón", "reggeaton", "dembow", "dem bow", "perreo"],
+  "summary": "The dembow grid: a 3+3+2 tresillo rhythm over a kick on every beat, with timbal and palito percussion.",
+  "tempo": {"min_bpm": 85, "max_bpm": 100, "typical_bpm": 95, "basis": "unsourced", "typical_basis": "unsourced"},
+  "feel": [
+    {"text": "The dembow: a 3+3+2 (tresillo) rhythm, complemented by a bass drum in 4/4.", "basis": "sourced", "sources": ["W:Reggaeton"]},
+    {"text": "The dembow is named after Shabba Ranks and his 1990 track Dem Bow.", "basis": "sourced", "sources": ["W:Dembow"]},
+    {"text": "The tresillo 3+3+2 is the most fundamental duple-pulse rhythmic cell in Latin American music, and its three strokes are the first three of the son clave.", "basis": "sourced", "sources": ["W:Tresillo (rhythm)", "W:Clave (rhythm)"]},
+    {"text": "One example runs at 118 BPM.", "basis": "sourced", "sources": ["W:Reggaeton"]},
+    {"text": "The starter uses no swing.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "A minor key with the progression i-VI-III-VII.", "value": "key d minor", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "Kick on every beat.", "value": "bd: X... X... X... X...", "basis": "derived", "sources": ["W:Reggaeton"]},
+    {"text": "The dembow snare pattern.", "value": "sd: ...x ..x. ...x ..x.", "basis": "derived", "sources": ["W:Reggaeton"]},
+    {"text": "Timbal and palito percussion, with timbal rolls.", "basis": "sourced", "sources": ["W:Reggaeton"]},
+    {"text": "Cicada has no timbal or palito lane. The starter plays the timbal on the ht lane and the palito on the rs lane, and writes a timbal roll as a ratchet: x*3 puts three hits inside one 16th step.", "value": "ht: .... .... .... x*3x*3x*3x*3", "basis": "derived", "sources": ["W:Reggaeton"]}
+  ],
+  "bass": [
+    {"text": "A sub bass that follows the kick.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "Drum machine, synth and sampler.", "basis": "sourced", "sources": ["W:Reggaeton"]}
+  ],
+  "form": [
+    {"text": "Verse, chorus and a bridge with a hook.", "basis": "sourced", "sources": ["W:Reggaeton"]}
+  ],
+  "mix": [
+    {"text": "No source gives a mix character for reggaeton, so the card names no audition target.", "basis": "unsourced"}
+  ],
+  "mix_target": "",
+  "techniques": ["tresillo-and-dembow", "mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "dembow", "lane": "bd", "is": "E(4,16)", "basis": "derived", "sources": ["W:Reggaeton"]},
+    {"pattern": "dembow", "lane": "sd", "is": "timeline:dembow-snare", "basis": "derived", "sources": ["W:Reggaeton"]},
+    {"pattern": "tresillo-stabs", "is": "timeline:tresillo", "basis": "derived", "sources": ["W:Reggaeton"]}
+  ], "timelines": [{"lane": "sd", "timeline": "dembow-snare"}]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 95, "key": "d minor", "swing_percent": 50, "bars": 8, "native_only": false}
+}

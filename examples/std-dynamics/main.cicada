@@ -1,0 +1,72 @@
+// Native only: the browser profile refuses a master insert chain, which this song uses.
+import "std/dynamics"
+
+title "Standard dynamics"
+
+tempo 124
+
+key a minor
+
+seed 4242
+
+// The kick ducks the bass, parallel compression thickens the drums and the
+// master runs the three-effect chain: glue, soft clip, limiter. Eight bars
+// (about 15.5 s at 124 BPM).
+
+// duck is the std kick-duck preset, completed with the kick as its key.
+fx duck dynamics.kick-duck {
+  sidechain = kick
+}
+
+track kick drums {
+  level = -6dB
+}
+
+track kit drums {
+  level = -9dB
+  insert = dynamics.parallel
+}
+
+track bass acid {
+  level = -6dB
+  cutoff = 420Hz
+  insert = duck
+}
+
+track pad poly_keys {
+  level = -16dB
+}
+
+pattern four drums {
+  bd: X... X... X... X...
+}
+
+pattern backbeat drums {
+  sd: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+}
+
+pattern line {
+  gate = 100%
+  1 - - - - - - - 1 - - - 5 - - -
+}
+
+pattern chords {
+  gate = 100%
+  1 - - - - - - - - - - - - - - -
+}
+
+scene groove {
+  kick = four
+  kit = backbeat
+  bass = line
+  pad = chords
+}
+
+song {
+  groove*8
+}
+
+master {
+  insert = dynamics.bus-glue -> dynamics.soft-clip -> dynamics.limiter
+}

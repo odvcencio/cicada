@@ -1,0 +1,95 @@
+cicada 2
+
+title "UK garage"
+
+tempo 130
+
+key g minor
+
+fx highs eq {
+  type = highpass
+  frequency = 750Hz
+}
+
+track kit drums {
+  level = -8dB
+  bd_tune = 50Hz
+  bd_decay = 200ms
+}
+
+track hats drums {
+  level = -6dB
+  insert = highs
+}
+
+track sub acid {
+  level = -2dB
+  octave = 1
+  cutoff = 200Hz
+  reso = 0.1
+  envmod = 0.1
+}
+
+track stabs poly_keys {
+  level = -8dB
+  octave = 3
+}
+
+pattern two-step drums {
+  bd: X... .... ..X. ....
+  rs: .... x... .... x...
+}
+
+pattern two-step-open drums {
+  bd: X... .... ..X. ....
+  rs: .... x... .... x...
+  cy: x... .... .... ....
+}
+
+pattern two-step-roll drums {
+  bd: X... .... ..X. xxxx
+  rs: .... x... .... x...
+}
+
+pattern shuffle drums {
+  swing_ch = 68%
+  swing_oh = 68%
+  ch: xx.x .x.. x... ....
+  oh: ..x. ..xx .x.. ..x.
+}
+
+pattern sub-line {
+  1 - - . . . 1 - . . 1 - - . . .
+}
+
+pattern comp notes {
+  [1 3 5 7] . . . . . [1 3 5 7] . . . . . [3 5 7 2'] . . .
+}
+
+scene intro {
+  kit = two-step-open
+  hats = shuffle
+  sub = stop
+  stabs = stop
+}
+
+scene groove {
+  kit = two-step
+  hats = shuffle
+  sub = sub-line
+  stabs = comp
+}
+
+scene edit {
+  kit = two-step-roll
+  hats = shuffle
+  sub = sub-line
+  stabs = comp
+}
+
+song {
+  intro
+  groove*5
+  edit
+  groove
+}

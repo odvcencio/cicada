@@ -1,0 +1,106 @@
+cicada 2
+
+title "Dubstep"
+
+tempo 140
+
+key e phrygian
+
+fx dub delay {
+  time = 1/8
+  feedback = 0.45
+  mix = 1
+}
+
+track kit drums {
+  level = -12dB
+  bd_tune = 50Hz
+  bd_decay = 260ms
+}
+
+track snare drums {
+  level = -8dB
+  send dub = -18dB
+}
+
+track sub acid {
+  level = -2dB
+  octave = 1
+  cutoff = 160Hz
+  reso = 0.1
+  envmod = 0.1
+}
+
+track wobble acid {
+  level = 6dB
+  cutoff = 500Hz
+  reso = 0.6
+  envmod = 0.4
+  drive = 0.4
+}
+
+lfo wob {
+  wave = sine
+  rate = 1/8
+}
+
+mod wob -> wobble.cutoff depth = 700Hz
+
+mod wob -> wobble.level depth = -3dB
+
+pattern half-time drums {
+  bd: X... .... .... ..x.
+  ch: x.x. x.x. .... x.x.
+}
+
+pattern half-time-roll drums {
+  bd: X... .... .... ..x.
+  ch: x.x. x.x. .... xxxx
+}
+
+pattern backbeat drums {
+  sd: .... .... X... ....
+}
+
+pattern sub-line {
+  1 - - - - - - - - - - - 1 - - .
+}
+
+pattern wobble-line {
+  1 - - - - - - - - - - - . . . .
+}
+
+scene intro {
+  kit = half-time
+  snare = backbeat
+  sub = stop
+  wobble = stop
+}
+
+scene intro-roll {
+  kit = half-time-roll
+  snare = backbeat
+  sub = stop
+  wobble = stop
+}
+
+scene drop {
+  kit = half-time
+  snare = backbeat
+  sub = sub-line
+  wobble = wobble-line
+}
+
+scene drop-roll {
+  kit = half-time-roll
+  snare = backbeat
+  sub = sub-line
+  wobble = wobble-line
+}
+
+song {
+  intro*7
+  intro-roll
+  drop*7
+  drop-roll
+}

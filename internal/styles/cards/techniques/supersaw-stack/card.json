@@ -1,0 +1,155 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "supersaw-stack",
+  "name": "Stack seven detuned saws",
+  "aliases": [
+    "supersaw",
+    "super saw",
+    "unison detune",
+    "detuned saw stack"
+  ],
+  "summary": "A supersaw is seven detuned saws; Cicada's wavetable voice stacks seven copies at even offsets of up to 50 cents above and below the note, so the snippet matches only the outer pair of the source's half-travel offsets (about 18 cents each side); its inner copies sit evenly at 6 and 12 cents, and the wavetable voice goes no wider than 50 cents.",
+  "when": [
+    {
+      "text": "The Roland Super Saw has seven saws. At full detune the six outer oscillators lie at -11.00 %, -6.29 %, -1.95 %, +1.99 %, +6.22 % and +10.75 % of the centre frequency.",
+      "basis": "sourced",
+      "sources": [
+        "Szabo"
+      ]
+    },
+    {
+      "text": "Those offsets are about -202, -112, -34, +34, +104 and +177 cents.",
+      "basis": "derived",
+      "sources": [
+        "Szabo"
+      ]
+    },
+    {
+      "text": "The detune control is far from linear: at half travel it gives about 10 % of the full offsets.",
+      "basis": "derived",
+      "sources": [
+        "Szabo"
+      ]
+    },
+    {
+      "text": "At half travel the outer pair is near plus and minus 18 cents.",
+      "basis": "derived",
+      "sources": [
+        "Szabo"
+      ]
+    },
+    {
+      "text": "The mix control lowers the centre from 1.0 to 0.445 while the outer saws rise from 0.04 to about 0.6.",
+      "basis": "sourced",
+      "sources": [
+        "Szabo"
+      ]
+    },
+    {
+      "text": "Phases are random on each note, and each saw is high-passed at its fundamental.",
+      "basis": "sourced",
+      "sources": [
+        "Szabo"
+      ]
+    },
+    {
+      "text": "A stack can be 2 layers of 8 saws, 1 holding the root while the other moves; a stack thick enough becomes essentially percussion (A. G. Cook).",
+      "basis": "sourced",
+      "sources": [
+        "NI-ssaw"
+      ]
+    },
+    {
+      "text": "A future bass lead can use 3 layers, the third entering halfway through the drop an octave away.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-fbass"
+      ]
+    },
+    {
+      "text": "Cicada's wavetable voice takes unison = 1 to 7 and detune = 0 to 1. The copies lie evenly from -c to +c cents with c = 50 x detune, all at equal gain (read from the wavetable code in kernel/dsp/wavetable). Measured on A3 with detune = 0.36: spectral peaks at -17.7, -11.9, -5.9, 0, +5.9, +11.7 and +17.6 cents.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "detune = 0.36 puts the outer copies at plus and minus 18 cents, which is the source's half-travel value.",
+      "basis": "derived",
+      "sources": [
+        "Szabo"
+      ]
+    },
+    {
+      "text": "morph = 0.5 on the basic table is the nearest frame to a saw: 71.4 % saw, 14.3 % triangle and 14.3 % square by harmonic weight (frames fall at multiples of 1/7, so no frame is a pure saw).",
+      "basis": "unsourced"
+    },
+    {
+      "text": "What the wavetable voice cannot match: the uneven offsets (it spaces copies evenly), offsets past 50 cents, the mix control's levels (equal gain) and a high-pass on each saw. An authored instrument of seven saw calls matches all four, as the hyperpop and trance starters do. No Cicada saw has a phase input, so random phase on each note is missing either way.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The copies are panned apart across the stereo field, so the audition reports low_end_not_mono (-5.4 dB) and width_wide (-5.4 LU) on the snippet; the mono-low-end card centres the low end.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "The browser profile refuses a wavetable voice, so the card is native only.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "unison",
+      "value": "7",
+      "basis": "sourced",
+      "sources": [
+        "Szabo"
+      ]
+    },
+    {
+      "name": "detune",
+      "value": "0.36",
+      "basis": "derived",
+      "sources": [
+        "Szabo"
+      ]
+    },
+    {
+      "name": "table",
+      "value": "basic",
+      "basis": "unsourced"
+    },
+    {
+      "name": "morph",
+      "value": "0.5",
+      "basis": "unsourced"
+    },
+    {
+      "name": "cutoff",
+      "value": "18000Hz",
+      "basis": "unsourced"
+    },
+    {
+      "name": "octave",
+      "value": "3",
+      "basis": "unsourced"
+    }
+  ],
+  "steps": [
+    "Declare a wavetable track with table = basic, morph = 0.5, unison = 7 and detune = 0.36.",
+    "Open the filter (cutoff = 18000Hz) so that the saws keep their harmonics, and choose the octave: octave = 3 plays degree 1 of A minor at A3.",
+    "Write a held note, then check the offsets: render with cicada stems and read the spectrum near the note, or listen for the beating.",
+    "For wider or uneven offsets, write an authored instrument as the hyperpop and trance starters do; for a second layer, add a second track an octave away.",
+    "Run cicada audition. low_end_not_mono and width_wide are expected for a wide stack; see mono-low-end."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "hyperpop",
+    "trance"
+  ],
+  "advice": []
+}

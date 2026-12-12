@@ -25,6 +25,12 @@ func ampAutomationLinks(ctx *server.Context, p *project.Project, track string) g
 		if err != nil || !resolved.Descriptor.Live || !resolved.Descriptor.Automatable || resolved.Descriptor.Unit == "enum" || resolved.Descriptor.Curve == "toggle" {
 			continue
 		}
+		// The amp insert's own addresses (rig.drive) reach the same controls
+		// through the effect and belong on its strip; the track address
+		// (guitar.amp_drive) names each control once here.
+		if !strings.HasPrefix(a.Address, track+".") {
+			continue
+		}
 		label := strings.TrimPrefix(a.Param, "amp.")
 		if label == "" {
 			continue

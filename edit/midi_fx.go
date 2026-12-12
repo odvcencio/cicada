@@ -29,7 +29,7 @@ func (SetPatternMIDIFX) Kind() string { return "setpatternmidifx" }
 var (
 	midiFXArpModes   = valueList("midi-fx-arp", "off", "up", "down", "updown", "random", "chord")
 	midiFXChordModes = valueList("midi-fx-chord", "off", "triad", "maj7", "min7", "dom7", "sus2", "sus4", "fifth", "octaves", "dim", "aug")
-	midiFXScaleLocks = valueList("midi-fx-scale-lock", "off", "on", "minor", "major", "dorian", "phrygian", "lydian", "mixolydian", "pent", "blues", "harmonic_minor")
+	midiFXScaleLocks = valueList("midi-fx-scale-lock", "off", "on", "minor", "major", "dorian", "phrygian", "lydian", "mixolydian", "locrian", "melodic", "pent", "majpent", "blues", "harmonic_minor")
 )
 
 var midiFXAttrOrder = []string{"scale_lock", "chord", "arp", "arp_rate", "arp_octaves", "arp_gate", "strum"}

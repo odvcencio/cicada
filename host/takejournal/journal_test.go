@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/host/capture"
@@ -356,5 +357,53 @@ func TestSelectSourceOnAudioPresetTrack(t *testing.T) {
 	}
 	if score, ds := notation.ParseEdition(selected, 2); score == nil || len(ds) != 0 {
 		t.Fatalf("selected source invalid: %+v", ds)
+	}
+}
+
+// The wall clock can repeat a value or step backwards between two takes.
+// Takes must still return them in the order they were begun: the passes of
+// one loop are told apart by that order.
+func TestTakesKeepCreationOrderWhenTheClockStepsBack(t *testing.T) {
+	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	// Offsets in milliseconds: a repeat, a step back of 173 ms, a step back
+	// past the first take, then forward again.
+	offsets := []int{0, 0, 250, 77, -40, 300, 300, 299, 1000}
+	read := 0
+	previous := wallClock
+	wallClock = func() time.Time {
+		at := base.Add(time.Duration(offsets[read%len(offsets)]) * time.Millisecond)
+		read++
+		return at
+	}
+	t.Cleanup(func() { wallClock = previous })
+	s, _ := testStore(t)
+	var begun []string
+	for range offsets {
+		id, err := s.Begin("vox", "main", Revision([]byte("score")), 48000, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		begun = append(begun, id)
+	}
+	if read != len(offsets) {
+		t.Fatalf("the clock was read %d times for %d takes", read, len(offsets))
+	}
+	for round := 0; round < 8; round++ {
+		takes := s.Takes()
+		if len(takes) != len(begun) {
+			t.Fatalf("got %d takes, want %d", len(takes), len(begun))
+		}
+		for i, take := range takes {
+			if take.ID != begun[i] {
+				t.Fatalf("round %d: take %d is %s, want %s (the take begun at that position)", round, i, take.ID, begun[i])
+			}
+			if i > 0 && !take.Created.After(takes[i-1].Created) {
+				t.Fatalf("take %d was created at %v, not after take %d at %v", i, take.Created, i-1, takes[i-1].Created)
+			}
+		}
+	}
+	// A clock that runs forward is kept as read.
+	if got := s.Takes()[len(offsets)-1].Created; !got.Equal(base.Add(time.Second)) {
+		t.Fatalf("the last take was stamped %v, want the clock's own reading %v", got, base.Add(time.Second))
 	}
 }

@@ -1,0 +1,17 @@
+cicada 2
+import "std/dynamics"
+tempo 124
+key a minor
+// dynamics.limiter is a limiter with ceiling = -1dBTP, lookahead = 4ms and release = 100ms.
+fx clip clipper { ceiling = 0dB shape = soft oversample = on }
+track kit drums {}
+track bass acid {}
+pattern beat drums {
+  bd: X... X... X... X...
+  sd: .... X... .... X...
+  ch: x.x. x.x. x.x. x.x.
+}
+pattern line { 1 . 1 . 1 . 1 . 1 . 1 . 1 . 1 . }
+scene main { kit = beat bass = line }
+song { main*2 }
+master { insert = clip -> dynamics.limiter }

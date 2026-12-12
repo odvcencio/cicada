@@ -1,0 +1,52 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "trance",
+  "name": "Trance",
+  "aliases": ["trance music", "uplifting trance"],
+  "summary": "Supersaws and arpeggios in a minor key over a kick with a bass note between every kick, built by at least two builds and one breakdown at 125 to 150 BPM.",
+  "tempo": {"min_bpm": 125, "max_bpm": 150, "typical_bpm": 140, "basis": "sourced", "sources": ["NI-trance"], "typical_basis": "sourced", "typical_sources": ["NI-trance"]},
+  "feel": [
+    {"text": "A tutorial gives 125 to 150 BPM and uses 140 BPM.", "basis": "sourced", "sources": ["NI-trance"]},
+    {"text": "A second source gives about 138 BPM.", "basis": "sourced", "sources": ["EDM-genres"]},
+    {"text": "The starter uses no swing; no source gives a swing percentage for this style.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "Trance uses minor keys.", "basis": "sourced", "sources": ["W:Trance music", "EDM-genres"]},
+    {"text": "The key of A minor and the chords Am, F, C and G (degrees 1, 6, 3 and 7) are the starter's choice; no source gives a trance progression.", "value": "key a minor   [1 3 5]  [6 1' 3']  [3 5 7]  [7 2' 4']", "basis": "unsourced"}
+  ],
+  "drums": [
+    {"text": "No source gives a drum grid for trance. The starter's kick is on every beat, with an open hat on each off-beat 8th and closed 8ths.", "value": "bd: X... X... X... X...   oh: ..x. ..x. ..x. ..x.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "A bass note sits between every kick.", "basis": "sourced", "sources": ["NI-trance"]},
+    {"text": "The starter plays the bass on step 3 of each beat, between the kicks.", "value": ". . 1 . . . 1 . . . 1 . . . 1 .", "basis": "derived", "sources": ["NI-trance"]},
+    {"text": "The bass pitches (degree 1 in the main scene; 6, 3 and 7 in the drop) are the starter's choice.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "Trance uses supersaws and arpeggios.", "basis": "sourced", "sources": ["W:Trance music", "EDM-genres"]},
+    {"text": "A supersaw is seven saws. At full detune the six outer oscillators sit at -11.00 %, -6.29 %, -1.95 %, +1.99 %, +6.22 % and +10.75 % of the centre frequency. The mix control lowers the centre gain to 0.445 (it starts at 1.0) while the side gains rise to about 0.6 (they start at 0.04). Phases are random on each note, and each saw is high-passed at its fundamental.", "basis": "sourced", "sources": ["Szabo"]},
+    {"text": "The starter's supersaw is seven saws at 0.89, 0.9371, 0.9805, 1.0, 1.0199, 1.0622 and 1.1075 times the pitch, each high-passed at its own frequency, with a level of 0.6 on the outer six and 0.445 on the centre. Cicada's saw has no phase input, so the starter does not randomise phases.", "value": "highpass(saw(pitch * 0.89), pitch * 0.89) * 0.6", "basis": "derived", "sources": ["Szabo"]},
+    {"text": "The starter has one stack of seven saws. The lead's output gain of 0.25 and its envelope are the starter's choice. The arp is the poly_keys patch playing 16th notes.", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "A trance track has at least two builds and one breakdown.", "basis": "sourced", "sources": ["NI-trance"]},
+    {"text": "A section changes every 4, 8, 16 or 32 bars.", "basis": "sourced", "sources": ["W:Trance music"]},
+    {"text": "A build of 8 bars is \"usually fail safe\". A snare plays on every beat for 4 bars, then on 8ths, and on.", "basis": "sourced", "sources": ["EDM-build"]},
+    {"text": "The 16-bar starter has one build and one breakdown, not two builds. Its build is 2 bars with a snare on every beat, shorter than the source's 4. Its sections are 2, 4, 4, 2 and 4 bars: intro, main, breakdown, build and drop.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "A drawn sidechain curve of one quarter note, with a band mode that ducks only the low band, is used in house, techno, trance and pop.", "basis": "sourced", "sources": ["CG-sc"]},
+    {"text": "The starter has no sidechain.", "basis": "unsourced"},
+    {"text": "The techno audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "techno",
+  "mix_target_fit": "loose",
+  "techniques": ["riser-and-impact", "low-band-duck", "supersaw-stack", "volume-shaper-pump", "mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "kick", "lane": "bd", "is": "E(4,16)", "basis": "unsourced"},
+    {"pattern": "hat-line", "lane": "oh", "is": "pulse:4+2", "basis": "unsourced"},
+    {"pattern": "hat-line", "lane": "ch", "is": "pulse:2", "basis": "unsourced"},
+    {"pattern": "between-kicks", "is": "pulse:4+2", "basis": "derived", "sources": ["NI-trance"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 140, "key": "a minor", "swing_percent": 50, "bars": 16, "native_only": true}
+}

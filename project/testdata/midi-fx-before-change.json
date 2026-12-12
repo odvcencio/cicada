@@ -1,0 +1,162 @@
+{
+  "edition": 2,
+  "effects": [],
+  "format": "cicada.project/1",
+  "instruments": [],
+  "key": {
+    "root": 2,
+    "scale": "dorian"
+  },
+  "kits": [],
+  "patterns": [
+    {
+      "data": [
+        {
+          "accent": false,
+          "note": 50,
+          "notes": [
+            50,
+            53,
+            57
+          ],
+          "probability": 100,
+          "ratchet": 1,
+          "slide": false,
+          "tie": false,
+          "velocity": 100
+        },
+        {
+          "accent": false,
+          "note": 0,
+          "probability": 100,
+          "ratchet": 1,
+          "slide": false,
+          "tie": true,
+          "velocity": 100
+        },
+        {
+          "accent": false,
+          "note": 0,
+          "probability": 100,
+          "ratchet": 1,
+          "slide": false,
+          "tie": true,
+          "velocity": 100
+        },
+        {
+          "accent": false,
+          "note": 0,
+          "probability": 100,
+          "ratchet": 1,
+          "slide": false,
+          "tie": true,
+          "velocity": 100
+        },
+        {
+          "accent": false,
+          "note": 55,
+          "notes": [
+            55,
+            59,
+            62
+          ],
+          "probability": 100,
+          "ratchet": 1,
+          "slide": false,
+          "tie": false,
+          "velocity": 100
+        },
+        {
+          "accent": false,
+          "note": 64,
+          "probability": 100,
+          "ratchet": 1,
+          "slide": false,
+          "tie": false,
+          "velocity": 100
+        },
+        {
+          "accent": false,
+          "note": 68,
+          "probability": 100,
+          "ratchet": 1,
+          "slide": false,
+          "tie": false,
+          "velocity": 100
+        },
+        {
+          "accent": false,
+          "note": 0,
+          "probability": 100,
+          "ratchet": 1,
+          "slide": false,
+          "tie": true,
+          "velocity": 100
+        }
+      ],
+      "gate_percent": 55,
+      "id": "held",
+      "kind": "notes",
+      "lanes": {},
+      "seed": 0,
+      "step_ticks": 480,
+      "steps": 8,
+      "swing_percent100": 5000,
+      "transpose": 0
+    }
+  ],
+  "scenes": [
+    {
+      "bindings": {
+        "keys": "held"
+      },
+      "id": "main"
+    }
+  ],
+  "seed": 0,
+  "song": [
+    {
+      "bars": 1,
+      "scene": "main"
+    }
+  ],
+  "tempo_milli": 112000,
+  "title": "",
+  "tracks": [
+    {
+      "id": "keys",
+      "kind": "poly_keys",
+      "mixer": {
+        "bus": "music",
+        "gain_db": -6,
+        "insert": "none",
+        "mute": false,
+        "pan": 0,
+        "send_a": 0,
+        "send_b": 0,
+        "send_pre": false,
+        "solo": false
+      },
+      "params": {},
+      "slots": [
+        "held",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    }
+  ],
+  "version": 1
+}

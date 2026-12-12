@@ -137,6 +137,7 @@ func performanceSource(pattern Pattern, slot int, assigned bool, projectSeed uin
 	if pattern.Seed != projectSeed {
 		fmt.Fprintf(&out, " seed=%d", pattern.Seed)
 	}
+	out.WriteString(midiFXHeaderSource(pattern))
 	if assigned {
 		fmt.Fprintf(&out, " slot=%d", slot)
 	}

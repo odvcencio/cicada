@@ -14,7 +14,7 @@ loudness. With `-o` it writes `spectrogram.png`, `chroma.png` and
 
 ## Measure
 
-`cicada measure FILE... [--json] [--lufs LUFS] [--lufs-tolerance LU] [--true-peak-max DBTP]`
+`cicada measure FILE... [--json] [--lufs LUFS] [--lufs-tolerance LU] [--true-peak-max DBTP] [--preset NAME]`
 measures any PCM 16, 24 or 32-bit, float32 or extensible WAV and any FLAC at
 44,100, 48,000 or 96,000 Hz (mono or stereo), including files Cicada did not
 write. It reports integrated loudness, loudness range, maximum momentary and
@@ -23,6 +23,100 @@ channel, clipped samples and `silent`, as `cicada.measure.v1` JSON with
 `--json`. A value that cannot be measured is null. Another rate gives
 `unsupported_sample_rate`. The exit status is 0 when every file is measured and
 passes its checks, 1 otherwise, and 2 for a usage error.
+
+## Styles
+
+`cicada styles [<id>] [--starter] [--json]` lists the style and technique cards
+built into the binary, or prints one. A style card states a style's tempo,
+feel, harmony, drums, bass, palette, form and mix, and names a starter score
+that `--starter` prints. A technique card states when a production move
+applies, its settings and its steps, with a snippet that passes `cicada check`.
+Every fact is marked `[sourced: tag url]`, `[derived from: tag url]` or
+`[unsourced]`.
+
+`cicada styles --recall "<words>" [--kind style|technique] [--limit N] [--json]`
+ranks the cards against free text and prints the best 5 (1 to 20 with
+`--limit`). The ranker uses whole numbers only, so the order is the same on
+every machine. `--json` prints `cicada.styles.v1`, or
+`cicada.styles.recall.v1` with `--recall`. Exit codes: 0 done, 2 for a usage
+error, an unknown card (`unknown_card`) or a query with no usable word
+(`empty_query`).
+
+## Theory
+
+`cicada theory SCORE [flags]` reads a score as music theory, with no audio
+render: what each rhythm, chord and line is, and the notes that have no stated
+reason. It prints a text report, or one `cicada.theory.v1` document with
+`--json`. See [Reading a score's notes](manual/theory.md).
+
+```
+cicada theory SCORE [--profile loop|voices|modal|none] [--style ID]
+    [--timeline TRACK/LANE=TIMELINE] [--role PATTERN=timeline|ostinato|pedal|fill|free]
+    [--scene-key SCENE=ROOT-SCALE] [--bass TRACK] [--from BAR] [--bars N]
+    [--fix-plan] [--fail-on warn|info] [--json]
+cicada theory --timelines [--json]
+cicada theory --codes [--json]
+```
+
+- `--profile` chooses the rules that make findings. `loop` (the default) is
+  for loops of block chords, a bass and a lead; `voices` adds the voice-leading
+  rules for independent voices; `modal` reads a drone or a mode; `none` makes
+  no finding.
+- `--style ID` takes a style card's profile (unless `--profile` is given) and
+  declares the timelines its `theory` block names.
+- `--timeline`, `--role` and `--scene-key` declare what a lane, a pattern or a
+  scene is. Each repeats, and a declaration lasts for one run. `--bass` names
+  the bass track.
+- `--from` and `--bars` read part of a song (at most 256 bars are read).
+- `--fix-plan` prints the first repair of each finding as one edit envelope for
+  `cicada apply`, and nothing else.
+- `--fail-on warn` (or `info`) exits 3 when a finding of that severity or a
+  louder one exists. The report is still printed.
+- `--timelines` lists the built-in named rhythms with their sources, and
+  `--codes` lists the finding codes with their severity in each profile, their
+  threshold and their basis.
+
+Exit codes: 0 a report was printed, 1 the score could not be read or has
+errors, 2 usage or an unknown name, 3 a report was printed and `--fail-on` was
+reached.
+
+## Gen rhythm
+
+`cicada gen rhythm --onsets K --steps N [--rotate R] [--group SIZES] [--lane NAME] [--json]`
+prints one drum lane: K onsets spread as evenly as whole steps allow over N
+steps (Bjorklund's algorithm). `cicada gen rhythm --timeline ID` prints a named
+timeline from the built-in table instead.
+
+```
+$ cicada gen rhythm --onsets 5 --steps 16 --lane rs
+rs: x..x ..x. .x.. x...
+```
+
+`--steps` is 1 to 64, `--onsets` is 0 to `--steps`, and `--rotate` delays the
+row by 0 to N-1 steps (`--timeline son-clave-3-2 --rotate 8` is
+`son-clave-2-3`). `--group` sets the group sizes: one size that divides N
+(`--group 3`) or sizes that add up to N (`--group 2+2+3`). Without it, a
+timeline prints in its tradition's groups and a bare K and N print in fours
+when 4 divides N, else threes when 3 divides N, else whole. The lane is `bd`
+unless `--lane` says otherwise. The output needs no seed. Paste the line into
+a drum pattern and set the pattern's `step` to fit N (`step = 1/8t` for 12
+steps). `cicada theory --timelines` lists the timeline ids.
+
+## Clip normalize
+
+`cicada clip normalize <score.cicada> <clip> (--true-peak <dBTP> | --lufs <LUFS>) [--write] [--json]`
+sets a clip's gain so the clip's region reaches a target level. It measures the
+region of the clip's source file at unity gain (fades and reverse are not part
+of the measurement), then applies a `normalizeclip` intent: gain = target -
+measured, rounded to 0.01 dB. Without `--write` it prints the diff and changes
+nothing. A gain outside -60 to +24 dB is refused. `--lufs` needs a region of at
+least 400 ms (`region_too_short`); a silent region fails with `silent_region`.
+`--json` prints one `cicada.clipnormalize.v1` document: `ok`, `written`,
+`clip`, `mode` (`truepeak` or `lufs`), `target`, `measured`, `gain_db`,
+`revision` (the score's revision now), `revision_before`, `diff`, `error`
+(`code`, `message`, and for an intent refusal `reason` and `field`) and
+`unchanged`, true when the gain already equals the target and nothing changed. Exit
+codes: 0 done, 1 refused, 2 usage.
 
 ## Version
 

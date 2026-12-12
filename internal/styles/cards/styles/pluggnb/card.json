@@ -1,0 +1,59 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "pluggnb",
+  "name": "Pluggnb",
+  "aliases": ["plugg", "pluggnb music", "plug rnb"],
+  "summary": "Sparse drums with a clap on beat 3, an 808 in place of the kick, and soft pads on Fmaj9, Cmaj9/B, Dm9 and Cmaj9/E at 130 BPM.",
+  "tempo": {"min_bpm": 130, "max_bpm": 130, "typical_bpm": 130, "basis": "derived", "sources": ["NI-plugg"], "typical_basis": "sourced", "typical_sources": ["NI-plugg"]},
+  "feel": [
+    {"text": "A tutorial runs at 130 BPM.", "basis": "sourced", "sources": ["NI-plugg"]},
+    {"text": "The source gives that one tempo and no range, so the card's range is the single value.", "basis": "derived", "sources": ["NI-plugg"]},
+    {"text": "The starter uses no swing; no source gives a swing percentage for this style.", "value": "swing = 50%", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "The chords are Fmaj9, Cmaj9/B, Dm9 and Cmaj9/E.", "basis": "sourced", "sources": ["NI-plugg"]},
+    {"text": "The chords are played at velocity 74.", "basis": "sourced", "sources": ["NI-plugg"]},
+    {"text": "The chords read IV, I, ii, I in C major, with I never in root position. The reading is the cited source's own. The starter is in C major.", "value": "key c major", "basis": "derived", "sources": ["NI-plugg"]},
+    {"text": "Voicings keep adjacent notes for a slight dissonance.", "basis": "sourced", "sources": ["NI-plugg"]},
+    {"text": "The starter writes each chord in letter pitches, one bar each, with a velocity row of 74. A chord holds at most four pitches, so Fmaj9, Dm9 and Cmaj9/B drop their fifth and Cmaj9/E drops its seventh. The voicings are the starter's own.", "value": "[f3 a3 e4 g4]  [b3 c4 e4 d5]  [d3 f3 c4 e4]  [e3 c4 d4 g4]   velocity: 74", "basis": "derived", "sources": ["NI-plugg"]}
+  ],
+  "drums": [
+    {"text": "Plugg uses sparse drums, few hats, a low-passed clap and an 808 in place of the kick.", "basis": "sourced", "sources": ["W:Plugg music"]},
+    {"text": "The clap is on step 9.", "value": "cp: .... .... X... ....", "basis": "sourced", "sources": ["NI-plugg"]},
+    {"text": "Open hats play on 8ths with 16th and 32nd rolls, and a shaker plays on every other quarter note.", "basis": "sourced", "sources": ["NI-plugg"]},
+    {"text": "Cicada writes the open hats as 8ths and the 16th roll as four hits on 16th steps. A 32nd roll is x*2 on four steps.", "value": "oh: x.x. x.x. x.x. xxxx   oh: x.x. x.x. x.x. x*2x*2x*2x*2", "basis": "derived", "sources": ["NI-plugg"]},
+    {"text": "Cicada has no shaker drum lane, so the starter plays the shaker with the model_shaker instrument on its own track, one note on beats 1 and 3.", "value": "c4 . . . . . . . c4 . . . . . . .", "basis": "derived", "sources": ["NI-plugg"]},
+    {"text": "The starter has no kick; the 808 stands in for it. The 16th roll at the end of bar 2, the 32nd roll at the end of bar 4 and the unfiltered clap are the starter's choice. It does not low-pass the clap.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "The 808 plays the roots for chords 1 and 3 and the thirds for chords 2 and 4.", "basis": "sourced", "sources": ["NI-plugg"]},
+    {"text": "In C major that is F1, E1, D1 and E1.", "value": "f1 e1 d1 e1", "basis": "derived", "sources": ["NI-plugg"]},
+    {"text": "The 808 plays on step 1 and step 11 of each bar. Those positions are the starter's choice.", "basis": "unsourced"},
+    {"text": "One preset's glide time is set to about 19 ms.", "basis": "sourced", "sources": ["NI-plugg"]},
+    {"text": "Cicada's slide has no time setting, so the starter plays no glide.", "basis": "unsourced"},
+    {"text": "A sub fundamental sits between D#1 and G#1, which is 38.89 to 51.91 Hz.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "Other sources give about 36 to 50 Hz and a bass fundamental of 40 to 80 Hz; see sub-in-range.", "basis": "sourced", "sources": ["CG-bass", "iZ-low"]},
+    {"text": "F1 (43.65 Hz) and E1 (41.20 Hz) sit inside that range. D1 (36.71 Hz) sits 2.18 Hz below it.", "basis": "derived", "sources": ["EDM-dnb"]},
+    {"text": "An 808 design: a sine, with attack 0 s, decay 1.44 s, sustain 55 % and release 0.247 s, a pitch envelope at 15 to 25 %, and a soft clip or wavefold.", "basis": "sourced", "sources": ["EDM-808"]},
+    {"text": "The starter's 808 is a sine through tanh at gain 1.6 with its own envelope (3 ms attack, 900 ms decay, 0.7 sustain, 150 ms release) and no pitch sweep.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "Soft pads and \"lush chords\".", "basis": "sourced", "sources": ["W:Plugg music"]},
+    {"text": "The starter plays the chords on the soft_pad patch.", "basis": "unsourced"}
+  ],
+  "form": [
+    {"text": "A part comes in or goes out every 8 bars.", "basis": "sourced", "sources": ["NI-plugg"]},
+    {"text": "The 16-bar starter plays 8 bars of clap, 808 and chords, then 8 bars with the open hats and shaker added.", "basis": "unsourced"}
+  ],
+  "mix": [
+    {"text": "The trap audition target is the nearest of the 10 targets, but a loose fit.", "basis": "unsourced"}
+  ],
+  "mix_target": "trap",
+  "mix_target_fit": "loose",
+  "techniques": ["sub-in-range", "mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "clap", "lane": "cp", "is": "pulse:16+8", "basis": "derived", "sources": ["NI-plugg"]},
+    {"pattern": "roots", "is": "timeline:two-step-kick", "basis": "unsourced"}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 130, "key": "c major", "swing_percent": 50, "bars": 16, "native_only": false}
+}

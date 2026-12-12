@@ -1,0 +1,10 @@
+cicada 2
+tempo 100
+key a minor
+track kit drums {}
+pattern beat drums {
+  bd: xx.. x... x... xx..
+  sd: .... x... .... x...
+}
+scene a { kit = beat }
+song { a*2 }

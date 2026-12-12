@@ -1,0 +1,73 @@
+cicada 2
+
+title "Afrobeats"
+
+tempo 114
+
+key e minor
+
+track kit drums {
+  level = -8dB
+}
+
+track clave drums {
+  level = 2dB
+}
+
+track bass fm_bass {
+  level = 2dB
+}
+
+track keys tine_ep {
+  level = -2dB
+  octave = 3
+}
+
+pattern groove drums {
+  bd: X... .... X... ..x.
+  sd: .... .... X... ....
+  ch: x4.x4. x4.x4. x4.x4. x4.x4.
+}
+
+pattern groove-fill drums {
+  bd: X... .... X... ..x.
+  sd: .... .... X... x.x.
+  ch: x4.x4. x4.x4. x4.x4. x4.x4.
+}
+
+pattern son-clave drums {
+  rs: x..x ..x. ..x. x...
+}
+
+pattern bass-line {
+  1 - . . . . 5, . . . 1 - . . 3 .
+}
+
+pattern bass-line-b {
+  1 - . . . . 5, . . . 1 - . . 3 . 6, - . . . . 3 . . . 6, - . . 5, .
+}
+
+pattern comp notes {
+  [1 3 5 7] - - . . . [1 3 5 7] . . . . . . . . . [6 1' 3' 5'] - - . . . [6 1' 3' 5'] . . . . . . . . .
+}
+
+scene verse {
+  kit = groove
+  clave = son-clave
+  bass = bass-line
+  keys = comp
+}
+
+scene turn {
+  kit = groove-fill
+  clave = son-clave
+  bass = bass-line-b
+  keys = comp
+}
+
+song {
+  verse*2
+  turn*2
+  verse*2
+  turn*2
+}

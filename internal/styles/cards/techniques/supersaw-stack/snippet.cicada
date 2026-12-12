@@ -1,0 +1,7 @@
+cicada 2
+tempo 60
+key a minor
+track lead wavetable { table = basic morph = 0.5 unison = 7 detune = 0.36 cutoff = 18000Hz octave = 3 attack = 10ms sustain = 1 }
+pattern held { gate = 100% 1 - - - - - - - - - - - - - - - }
+scene main { lead = held }
+song { main*4 }

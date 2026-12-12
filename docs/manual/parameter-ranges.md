@@ -213,14 +213,24 @@ the range. Mixer settings (`level`, `pan`, sends) are described in the
 | Setting | Unit | Minimum | Maximum | Also accepts |
 | --- | --- | --- | --- | --- |
 | `detect` | word | - | - | `peak`, `rms` |
-| `threshold` | dB | -40dB | 0dB |  |
-| `ratio` | unitless | 1 | 20 |  |
+| `threshold` | dB | -60dB | 0dB |  |
+| `ratio` | unitless | 1 | 100 |  |
 | `knee` | dB | 0dB | 12dB |  |
-| `attack` | ms or s | 0.1ms | 100ms |  |
+| `attack` | ms or s | 0.01ms | 100ms |  |
 | `release` | ms or s | 10ms | 1s |  |
 | `makeup` | dB | -24dB | 24dB | `auto` |
 | `mix` | unitless | 0 | 1 |  |
 | `sidechain` | word | - | - | `music`, `sfx` |
+| `key_highpass` | Hz | 20Hz | 2000Hz | `off` |
+| `key_lowpass` | Hz | 200Hz | 20000Hz | `off` |
+
+The table is the range on a track, a group bus and the master. The compressor on `bus music` takes
+`threshold` -40dB to 0dB, `ratio` 1 to 20 and `attack` 0.1ms to 100ms: its live controls
+(`comp.threshold` and the others, used by scene settings and `automate` lanes) stop there,
+and a written value outside them is refused. Portable browser images take the same
+limits (-40dB, 20, 0.1ms) on every compressor and have no key filter.
+`key_highpass` and `key_lowpass` are written only on a compressor on a track or a group
+bus that has a `sidechain`; they are not live. Automatic `makeup` is capped at 24dB.
 
 ## De-esser (`fx name deesser`)
 
@@ -245,6 +255,7 @@ the range. Mixer settings (`level`, `pan`, sends) are described in the
 | `dyn_thresh` | dB | -60dB | 0dB |  |
 | `dyn_range` | dB | -24dB | 24dB |  |
 | `sidechain` | word | - | - | `none` |
+| `channel` | word | - | - | `stereo`, `mid`, `side` |
 
 ## EQ on the master chain (`fx name eq` listed in `master { insert }`; the frequency limit is 0.45 of 48 kHz, and the other settings use the track EQ limits)
 

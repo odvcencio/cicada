@@ -1,0 +1,215 @@
+{
+  "schema": "cicada.technique-card.v1",
+  "id": "mastering-chain",
+  "name": "Mastering chain",
+  "aliases": [
+    "master bus chain",
+    "master chain order",
+    "loudness chain"
+  ],
+  "summary": "Compression, then an optional soft clip from a clipper directly before the limiter, then the limiter last, rendered to -14 LUFS for streaming.",
+  "when": [
+    {
+      "text": "The chain order is corrective EQ (broad, about +/-3 dB), compression, tonal match, stereo image, an optional soft clip, and the limiter last.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-master",
+        "iZ-limit"
+      ]
+    },
+    {
+      "text": "The limiter should take 2 to 3 dB of reduction; more than 3 dB brings artifacts.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-limit"
+      ]
+    },
+    {
+      "text": "Keep the crest factor above about 6 dB for mainstream genres.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-master"
+      ]
+    },
+    {
+      "text": "Spotify plays at -14 LUFS integrated, with peaks below -1 dBTP, or below -2 dBTP when the master is louder than -14.",
+      "basis": "sourced",
+      "sources": [
+        "Spotify"
+      ]
+    },
+    {
+      "text": "Chart masters measure a mean of -8.3 LUFS integrated, and 80 % of them peak at or above 0 dBTP before services turn them down.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-2024"
+      ]
+    },
+    {
+      "text": "Export at 24 bits with dither.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-master"
+      ]
+    },
+    {
+      "text": "Cicada renders 24-bit WAV with dither by default.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Mix-bus peaks sit at -6 to -3 dB before mastering.",
+      "basis": "sourced",
+      "sources": [
+        "MTM-guide"
+      ]
+    },
+    {
+      "text": "On the master, clip and then limit, so that the limiter needs less reduction for equal loudness; some engineers clip, limit and clip again.",
+      "basis": "sourced",
+      "sources": [
+        "PE-clip"
+      ]
+    },
+    {
+      "text": "Cicada's clipper is that optional clip: fx clip clipper { ceiling = 0dB shape = soft oversample = on }, written in the master chain directly before the limiter. The ceiling of 0dB is Cicada's choice, since no source gives a master clip amount. The export gain of a loudness target enters ahead of a clipper that sits directly before the last limiter; with the glue compressor ahead of it, cicada render --json reports loudness.gain_stage = before_clipper.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Measured with this card's snippet against the same chain with the clipper removed (bus-glue -> limiter), cicada render --loudness T --json, last limiter reduction (loudness reading): at -14 LUFS 0.00 dB both ways, so the clipper saves nothing at the streaming target; at -10 LUFS 3.73 dB (-10.15) without it and 1.90 dB (-10.41) with it; at -9 LUFS 5.14 dB (-9.34) and 2.35 dB (-9.10); at -8 LUFS without the clipper the search stops short at -8.97 LUFS with the limiter at 5.95 dB, and with it reaches -8.18 LUFS with the limiter at 2.48 dB. The sourced 2 to 3 dB for the limiter holds with the clipper at -9 and -8 LUFS and fails without it.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "cicada audition does not show a master clipper, because it reads the mix without the export gain: the snippet's crest factor (11.3 dB), sample peak (-5.5 dBFS) and integrated loudness (-16.4 LUFS) are the same with and without it, and no advice fires. Read loudness.last_limiter_reduction_db in cicada render --json.",
+      "basis": "unsourced"
+    },
+    {
+      "text": "Master saturation sits last or just before the limiter, at the tiniest amount of drive.",
+      "basis": "sourced",
+      "sources": [
+        "EDM-dist"
+      ]
+    },
+    {
+      "text": "Spotify's Loud mode adds a limiter at -1 dB with a 5 ms attack and a 100 ms decay.",
+      "basis": "sourced",
+      "sources": [
+        "Spotify"
+      ]
+    },
+    {
+      "text": "Stems sent for mastering carry no bus processing or limiting.",
+      "basis": "sourced",
+      "sources": [
+        "iZ-stem"
+      ]
+    },
+    {
+      "text": "Platforms ask for -1 or -2 dBTP, yet more than half of 20 chart songs measured above 0 dBTP in October 2026.",
+      "basis": "sourced",
+      "sources": [
+        "Spotify",
+        "iZ-2026"
+      ]
+    },
+    {
+      "text": "The loudness-lane card chooses how loud to master, soft-clip-before-limiter holds the clipper's numbers, clipper-on-drums holds the drum clip, and top-down-mix holds the order of work with buses.",
+      "basis": "unsourced"
+    }
+  ],
+  "settings": [
+    {
+      "name": "ratio",
+      "value": "2",
+      "basis": "sourced",
+      "sources": [
+        "iZ-master"
+      ]
+    },
+    {
+      "name": "attack",
+      "value": "30ms",
+      "basis": "sourced",
+      "sources": [
+        "iZ-master"
+      ]
+    },
+    {
+      "name": "ceiling",
+      "value": "-1dBTP",
+      "basis": "sourced",
+      "sources": [
+        "Spotify"
+      ]
+    },
+    {
+      "name": "shape",
+      "value": "soft",
+      "basis": "derived",
+      "sources": [
+        "iZ-limit"
+      ]
+    },
+    {
+      "name": "ceiling",
+      "value": "0dB",
+      "basis": "unsourced"
+    },
+    {
+      "name": "oversample",
+      "value": "on",
+      "basis": "derived",
+      "sources": [
+        "PE-clip"
+      ]
+    }
+  ],
+  "steps": [
+    "Import std/dynamics and run cicada lib update in the project folder.",
+    "Declare fx clip clipper { ceiling = 0dB shape = soft oversample = on } and write master { insert = dynamics.bus-glue -> clip -> dynamics.limiter }. Keep the order: the clipper is directly before the limiter and the limiter is last.",
+    "For corrective EQ, tonal match and stereo image, add std/fx names such as master-clean and master-width ahead of bus-glue.",
+    "Run cicada render with --loudness -14 --json. Check target_met and master_limiter_reduction_db in the report. At a hotter target (-10 or -9) read loudness.last_limiter_reduction_db and compare it with the same chain without the clipper.",
+    "Run cicada audition. If true_peak_high or density_low_crest appears, lower the track levels or the compressor drive, then render again. A master clipper does not show in audition's numbers.",
+    "To choose how loud the master should be, see loudness-lane."
+  ],
+  "snippets": [
+    {
+      "file": "snippet.cicada",
+      "proves": "render",
+      "imports": [
+        "std/dynamics"
+      ],
+      "native_only": true
+    }
+  ],
+  "styles": [
+    "boom-bap",
+    "deep-house",
+    "dubstep",
+    "drill",
+    "drum-and-bass",
+    "lofi-hiphop",
+    "neo-soul",
+    "pop",
+    "reggaeton",
+    "synthwave",
+    "tech-house",
+    "techno",
+    "trap",
+    "uk-garage",
+    "amapiano",
+    "afro-house",
+    "afrobeats",
+    "jersey-club",
+    "phonk",
+    "brazilian-funk",
+    "pluggnb",
+    "hyperpop",
+    "hard-techno",
+    "melodic-house",
+    "trance"
+  ],
+  "advice": [
+    "true_peak_high",
+    "density_low_crest"
+  ]
+}

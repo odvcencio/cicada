@@ -74,9 +74,9 @@ type KitLaneBinding struct {
 	GraphLevelSet bool               `json:",omitempty"`
 	GraphPan      float64            `json:",omitempty"`
 	Model         modeledkit.Profile `json:",omitempty"`
-	ModelParams  modeledkit.Params  `json:",omitzero"`
-	ModelLevelDB float64            `json:",omitempty"`
-	ModelPan     float64            `json:",omitempty"`
+	ModelParams   modeledkit.Params  `json:",omitzero"`
+	ModelLevelDB  float64            `json:",omitempty"`
+	ModelPan      float64            `json:",omitempty"`
 	// Sampler lanes start SampleNote of Pack. Lanes that name the same Pack
 	// share one voice pool, so the pack's choke groups span them.
 	Sampler       string       `json:",omitempty"`
@@ -117,6 +117,7 @@ type TrackConfig struct {
 	BusSFX       bool
 	GroupBus     uint8 `json:",omitempty"`
 	trackProVoices
+	trackStripConfig
 }
 
 // SFXSidechain selects the post-fader SFX bus as the music compressor detector.
@@ -170,6 +171,13 @@ type Config struct {
 	// MasterGainDB is a static gain applied immediately before the master
 	// limiter. Zero leaves the existing master path bit-identical.
 	MasterGainDB float64
+	// MasterLevelDB is the part of MasterGainDB that comes from the score's
+	// master level; the rest is the export gain. A live master level moves
+	// only this part. With the field zero, the whole of MasterGainDB counts as
+	// export gain, so a lane's value is added to it and an authored level in
+	// MasterGainDB would count twice. project.compileEngine sets both fields
+	// for every host.
+	MasterLevelDB float64 `json:",omitempty"`
 	// MasterProcessor is prepared by the host before New. It is single-owner
 	// callback state, placed after master gain and before the existing limiter.
 	MasterProcessor StereoProcessor `json:"-"`
@@ -261,6 +269,7 @@ type voiceSlot struct {
 	acidTarget                     acid.Params
 	drumTargets                    [drum.LaneCount]drum.Params
 	voiceSlotProVoices
+	voiceSlotStrip
 }
 
 type meterAccum struct {
@@ -282,7 +291,7 @@ type Engine struct {
 	parallelConfig               parallelConfig
 	spatial                      spatialState
 	sampleRate, maxBlock, tracks int
-	paramAlpha                   [kernel.ParamCount]float32
+	paramAlpha                   [paramSlots]float32
 	mod                          modState
 	macroCurrent                 [16]float32
 	macroStart                   [16]float32
@@ -314,47 +323,48 @@ type Engine struct {
 	compMusic                    *fx.Compressor
 	routing                      *routingState
 	groupBusEngineState
-	compSidechainTrack           int
-	masterGain                   float32
-	masterProcessor              StereoProcessor
-	masterBiasL, masterBiasR     float32
-	taps                         []TapFrame
-	musicBusMute, musicBusSolo   bool
-	sfxBusMute, sfxBusSolo       bool
-	masterMute, masterSolo       bool
-	commands                     [CommandCapacity]cmd.Command
-	commandRead, commandWrite    uint16
-	messages                     [MessageCapacity]cmd.Message
-	performanceMessages          []cmd.Message
-	messageRead, messageWrite    uint32
-	overflowMessages             [2]cmd.Message
-	overflowRead, overflowLen    uint8
-	pending                      [CommandCapacity]cmd.Command
-	pendingLen                   int
-	flushLimit                   int // pending entries that arrived before the command being applied, or -1
-	automation                   []cmd.Command
-	automationIndex              int
-	automationTick               int64
-	automationLanes              []automationLane // Distinct parameters the timeline moves.
-	automationCycle              int64
-	layerMask                    trackMask // effective: layerAuthored gated by the macro layer tables
-	layerAuthored                trackMask // set by scenes, OpSetLayerMask and source-off; never by macros
-	meterRate, meterBlock        uint32
-	stereoMeters                 bool
-	meterFrames                  uint32
-	trackMeter                   [MaxTracks]meterAccum
-	returnAMeter, returnBMeter   meterAccum
-	musicMeter, sfxMeter         meterAccum
-	preMasterMeter, masterMeter  meterAccum
-	compGR, limiterGR            float32
-	hasSFX                       bool
-	soloCount                    int
-	playheadFrames               int
-	faulted                      bool
-	patterns                     [MaxTracks]patternTrack
-	patternEdit                  seq.Pattern // reused by serialized callback edits; avoids a TinyGo heap temporary
-	eventScratch                 [128]seq.Event
-	renderFrame, renderFrames    int
+	masterLevelEngineState
+	compSidechainTrack          int
+	masterGain                  float32
+	masterProcessor             StereoProcessor
+	masterBiasL, masterBiasR    float32
+	taps                        []TapFrame
+	musicBusMute, musicBusSolo  bool
+	sfxBusMute, sfxBusSolo      bool
+	masterMute, masterSolo      bool
+	commands                    [CommandCapacity]cmd.Command
+	commandRead, commandWrite   uint16
+	messages                    [MessageCapacity]cmd.Message
+	performanceMessages         []cmd.Message
+	messageRead, messageWrite   uint32
+	overflowMessages            [2]cmd.Message
+	overflowRead, overflowLen   uint8
+	pending                     [CommandCapacity]cmd.Command
+	pendingLen                  int
+	flushLimit                  int // pending entries that arrived before the command being applied, or -1
+	automation                  []cmd.Command
+	automationIndex             int
+	automationTick              int64
+	automationLanes             []automationLane // Distinct parameters the timeline moves.
+	automationCycle             int64
+	layerMask                   trackMask // effective: layerAuthored gated by the macro layer tables
+	layerAuthored               trackMask // set by scenes, OpSetLayerMask and source-off; never by macros
+	meterRate, meterBlock       uint32
+	stereoMeters                bool
+	meterFrames                 uint32
+	trackMeter                  [MaxTracks]meterAccum
+	returnAMeter, returnBMeter  meterAccum
+	musicMeter, sfxMeter        meterAccum
+	preMasterMeter, masterMeter meterAccum
+	compGR, limiterGR           float32
+	hasSFX                      bool
+	soloCount                   int
+	playheadFrames              int
+	faulted                     bool
+	patterns                    [MaxTracks]patternTrack
+	patternEdit                 seq.Pattern // reused by serialized callback edits; avoids a TinyGo heap temporary
+	eventScratch                [128]seq.Event
+	renderFrame, renderFrames   int
 	// rescheduled is set when a track's events are rebuilt; see prepareRenderFrame.
 	rescheduled                  bool
 	sceneDefaults                *sceneParameterState
@@ -518,6 +528,9 @@ func NewFromConfig(cfg *Config) (*Engine, error) {
 	e.spatial.sfx.Init(cfg.SampleRate)
 	for id := 0; id < len(kernel.Params); id++ {
 		e.paramAlpha[id] = smoothingAlpha(kernel.ParamID(id), cfg.SampleRate)
+	}
+	if masterLevelEnabled {
+		e.initMasterLevel(cfg)
 	}
 	for i := range e.manualPatternTick {
 		e.manualPatternTick[i] = -1
@@ -707,6 +720,11 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 			e.hasSFX = true
 		}
 		v.groupBus = spec.GroupBus
+		if stripEnabled {
+			if err := e.initStrip(v, spec); err != nil {
+				return 0, err
+			}
+		}
 		if spec.InsertDrive != nil && len(spec.InsertChain) > 0 {
 			return 0, engineError("legacy drive and insert chain cannot be combined")
 		}
@@ -1116,6 +1134,11 @@ func (e *Engine) loadArrangement(cfg *Config, bpmMilli int64) error {
 			if serialChainLiveEnabled && setting.ID >= kernel.ParamTrackDriveGain && setting.ID <= kernel.ParamTrackDriveMix && (int(setting.Track) >= cfg.Tracks || !DriveControlFits(&cfg.Track[setting.Track])) {
 				return engineError("drive scene setting requires exactly one drive insert")
 			}
+			if insertParamsEnabled {
+				if err := insertControlError(cfg, setting.Track, setting.ID, setting.Value, setting.Value, "scene setting"); err != nil {
+					return err
+				}
+			}
 			if keysEnabled && isKeysControl(setting.ID) && (int(setting.Track) >= cfg.Tracks || !KeysControlFits(&cfg.Track[setting.Track], setting.ID)) {
 				return engineError("keyboard scene setting needs a keyboard track of its family")
 			}
@@ -1219,7 +1242,11 @@ func (e *Engine) PushCommittedBatch(commands []cmd.Command) bool {
 	}
 	for _, c := range commands {
 		if c.Op == cmd.OpSetParam {
-			e.savedParameters.Set(c.Track, kernel.ParamID(c.Index), math.Float32frombits(c.Arg0))
+			id := kernel.ParamID(c.Index)
+			if insertParamsEnabled {
+				id = e.canonicalInsertParam(c.Track, id) // one saved value for a control with two addresses
+			}
+			e.savedParameters.Set(c.Track, id, math.Float32frombits(c.Arg0))
 		}
 	}
 	return true
@@ -2094,6 +2121,9 @@ func (e *Engine) setParamMode(c cmd.Command, immediate bool) {
 				e.fault(FaultParam)
 			}
 		default:
+			if insertParamsEnabled && e.setInsertParam(int(c.Track), kernel.ParamID(c.Index), value, immediate) {
+				return
+			}
 			if proVoicesEnabled && isProVoiceParam(kernel.ParamID(c.Index)) {
 				if !e.setProVoiceParam(v, kernel.ParamID(c.Index), value, immediate, e.paramAlpha[c.Index]) {
 					e.fault(FaultParam)
@@ -2121,6 +2151,12 @@ func (e *Engine) setParamMode(c cmd.Command, immediate bool) {
 	}
 	if groupBusesEnabled && spec.Scope == "bus" {
 		e.setGroupBusParam(c, id, value, off, immediate)
+		return
+	}
+	// The master scope: the master level moves the master gain. Native only;
+	// a core build reaches setGlobalParam, which faults on it.
+	if masterLevelEnabled && spec.Scope == "master" {
+		e.setMasterParam(c, id, value, off, immediate)
 		return
 	}
 	if c.Track != 0xff {

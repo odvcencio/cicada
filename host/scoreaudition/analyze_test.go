@@ -41,7 +41,18 @@ func TestDefaultMeterOutputCompatibility(t *testing.T) {
 		"rhythm.png":      "b31f7069d87994c85f1c47a36adb41f603338eabbe8849bb5fa15393d3819c67",
 		"energy.png":      "2113488701f788225f18fd1f5ab1f5a5e5f4c431b2389b40fae13b6ee8285cfe",
 	}
-	files["report"], files["text"] = data, []byte(textOf(a))
+	// The advice work added keys to the report and a final section to the
+	// text. Both are removed here, so the hashes above still pin every value
+	// that existed before it (TestExistingFieldsUnchanged checks the same on
+	// a fixture file).
+	text := textOf(a)
+	if at := strings.LastIndex(text, "\nadvice"); at >= 0 {
+		text = text[:at]
+	}
+	data = dropKeys(t, data,
+		map[string]bool{"advice": true, "key_reading": true, "stereo_mix": true},
+		map[string]map[string]bool{"loudness": {"plr_db": true, "crest_factor_db": true}})
+	files["report"], files["text"] = data, []byte(text)
 	for name, hash := range want {
 		got := fmt.Sprintf("%x", sha256.Sum256(files[name]))
 		if strings.HasSuffix(name, ".png") {

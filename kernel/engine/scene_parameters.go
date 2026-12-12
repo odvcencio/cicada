@@ -17,6 +17,7 @@ import (
 type sceneParameterState struct {
 	tracks [MaxTracks]sceneTrackParameters
 	groupBusSceneDefaults
+	masterLevelSceneDefaults
 	layerMask  trackMask
 	soloCount  int
 	delay      fx.DelayParams
@@ -44,6 +45,7 @@ type sceneTrackParameters struct {
 	chorus                    *chorus.Params
 	eq                        *pro.Band
 	chainDrive                *fx.DriveParams
+	insertParamTrackDefaults
 	sceneTrackProVoices
 }
 
@@ -102,6 +104,9 @@ func (e *Engine) captureSceneDefaults() {
 				p.chainDrive = &settings
 			}
 		}
+		if insertParamsEnabled {
+			e.captureInsertDefaults(v, p)
+		}
 	}
 	if e.delayA != nil {
 		e.sceneDefaults.delay = e.delayA.Params()
@@ -117,6 +122,9 @@ func (e *Engine) captureSceneDefaults() {
 	}
 	if groupBusesEnabled {
 		e.captureGroupBusDefaults(e.sceneDefaults)
+	}
+	if masterLevelEnabled {
+		e.captureMasterLevelDefaults(e.sceneDefaults)
 	}
 }
 
@@ -150,6 +158,9 @@ func (e *Engine) restoreSceneDefaults() bool {
 	}
 	if groupBusesEnabled {
 		e.restoreGroupBusDefaults(base)
+	}
+	if masterLevelEnabled {
+		e.restoreMasterLevelDefaults(base)
 	}
 	// A route adds to the value it saw last; after the restore that is the
 	// authored value again, not a scene's.
@@ -256,6 +267,9 @@ func (e *Engine) restoreVoiceState(v *voiceSlot, p *sceneTrackParameters) bool {
 		if p.chainDrive != nil {
 			failed = failed || v.chain.setDriveParams(*p.chainDrive, true) != nil
 		}
+	}
+	if insertParamsEnabled && !e.restoreInsertDefaults(v, p) {
+		failed = true
 	}
 	if v.drums != nil {
 		for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {

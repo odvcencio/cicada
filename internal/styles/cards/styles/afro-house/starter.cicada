@@ -1,0 +1,112 @@
+cicada 2
+
+title "Afro house"
+
+tempo 122
+
+key g minor
+
+fx padhp eq {
+  type = highpass
+  frequency = 142Hz
+}
+
+track kit drums {
+  level = -12dB
+}
+
+track perc drums {
+  level = -6dB
+}
+
+track conga model_conga {
+  level = 4dB
+}
+
+track shaker model_shaker {
+  level = -6dB
+}
+
+track bass fm_bass {
+  level = 4dB
+}
+
+track sub fm_bass {
+  level = 2dB
+}
+
+track pad soft_pad {
+  level = -8dB
+  insert = padhp
+  octave = 3
+}
+
+pattern four drums {
+  bd: X... X... X... X...
+}
+
+pattern hands drums {
+  rs: .... .... .... ..x.
+  ht: .... x..x .... x...
+}
+
+pattern conga-line notes {
+  step = 1/8
+  c4 . g3 c4 . g3 . .
+}
+
+pattern shake-line notes {
+  c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4 c4
+}
+
+pattern pedal {
+  g2 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+}
+
+pattern pedal-end {
+  g2 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - g2 - - - - - - - - - - - c3 - d3 -
+}
+
+pattern offbeat-sub {
+  . . g1 . . . g1 . . . g1 . . . g1 .
+}
+
+pattern vamp notes {
+  [1 3 7 2'] - - - - - - - - - - - - - - - [1 3 7 2'] - - - - - - - - - - - - - - -
+}
+
+scene groove {
+  kit = four
+  perc = stop
+  conga = conga-line
+  shaker = shake-line
+  bass = stop
+  sub = stop
+  pad = stop
+}
+
+scene full {
+  kit = four
+  perc = hands
+  conga = conga-line
+  shaker = shake-line
+  bass = pedal
+  sub = offbeat-sub
+  pad = vamp
+}
+
+scene finale {
+  kit = four
+  perc = hands
+  conga = conga-line
+  shaker = shake-line
+  bass = pedal-end
+  sub = offbeat-sub
+  pad = vamp
+}
+
+song {
+  groove*8
+  full*4
+  finale*4
+}

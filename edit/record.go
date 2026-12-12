@@ -578,6 +578,19 @@ func recordedExpressionSource(source []byte, targetFile string, score *notation.
 		{"pressure", "", func(value NoteExpression) float32 { return value.Pressure }},
 		{"timbre", "", func(value NoteExpression) float32 { return value.Timbre }},
 	}
+	// A row the track's voice ignores would pass no check and change no sound,
+	// so the take does not write it. When the voice ignores all four, the take
+	// has nothing to carry.
+	kept := rows[:0:0]
+	for _, row := range rows {
+		if !notation.RowIgnoredByEveryVoicePlaying(score, pattern.ID, row.name) {
+			kept = append(kept, row)
+		}
+	}
+	if len(kept) == 0 {
+		return nil, fmt.Errorf("the voice that plays pattern %q has no note expression, so a take's bend, vibrato, pressure and timbre would not sound; record the notes without expression, or record into a track on a voice that plays it; the take has not been committed", pattern.ID)
+	}
+	rows = kept
 	var additions strings.Builder
 	for _, row := range rows {
 		cells := make([]string, len(values))

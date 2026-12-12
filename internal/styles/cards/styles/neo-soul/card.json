@@ -1,0 +1,55 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "neo-soul",
+  "name": "Neo-soul",
+  "aliases": ["neo soul", "neosoul", "contemporary r&b", "r&b", "trap soul"],
+  "summary": "Micro-timed grooves with a quintuplet-feel swing of 60 %, two hats per beat, a rim on beats 2 and 4, and extended chords such as IV7-iii7-ii9.",
+  "tempo": {"min_bpm": 60, "max_bpm": 100, "typical_bpm": 90, "basis": "unsourced", "typical_basis": "derived", "typical_sources": ["A:drunk"]},
+  "feel": [
+    {"text": "Micro-timed: late-1990s neo-soul shows a remarkable increase in musicians' experimentation with and manipulation of grooves at the microrhythmic level.", "basis": "sourced", "sources": ["W:Neo soul"]},
+    {"text": "Quintuplet swing of 60 %.", "basis": "sourced", "sources": ["A:drunk"]},
+    {"text": "The starter approximates the quintuplet with swing 60 % on an 8th-note grid, which puts the second 8th at 60 % of the beat, where the fourth quintuplet of five falls (3 of 5 steps). Cicada also accepts step = 1/20 (five steps per beat): it checks, renders, and places five even hits per beat, 192 ticks apart at 960 ticks per quarter note. The starter does not use it.", "value": "step = 1/8  swing = 60%", "basis": "derived", "sources": ["A:drunk"]},
+    {"text": "The starter keeps every hit on the grid apart from the swing, and uses no nudge; no source gives an offset amount or direction.", "basis": "unsourced"}
+  ],
+  "harmony": [
+    {"text": "The chord progression IV7-iii7-ii9.", "basis": "sourced", "sources": ["Duinker19"]},
+    {"text": "Cicada writes the three chords as stacks of key degrees in F major, so the 7 of IV7 is the key's own seventh above B♭, A: the starter's IV is B♭ D F A, a major seventh chord (IVmaj7), not a dominant B♭7, whose A♭ lies outside F major. A chord holds at most four distinct pitches, so ii9 is written without its fifth.", "value": "[4 6 1' 3']  [3 5 7 2']  [2 4 1' 3']", "basis": "derived", "sources": ["Duinker19"]},
+    {"text": "A progression of Dmaj7, Gmaj7, Am7 and B♭maj7 (\"Best Part\").", "basis": "sourced", "sources": ["NI-rnb"]},
+    {"text": "The cited source reads it as Imaj7, IVmaj7, v7 and ♭VImaj7, with two chords borrowed from D minor.", "basis": "derived", "sources": ["NI-rnb"]},
+    {"text": "A second progression of Am9, Fmaj7, Dm7 and Em7.", "basis": "sourced", "sources": ["NI-rnb"]},
+    {"text": "The cited source reads it as i9, ♭VImaj7, iv7 and v7.", "basis": "derived", "sources": ["NI-rnb"]},
+    {"text": "R&B uses maj7, min7, dominant 7, 9, 11, 13 and add9 chords. Borrowing from the parallel minor is common, and a short switch to Dorian is another device.", "basis": "sourced", "sources": ["NI-rnb"]},
+    {"text": "Voicing rules: hold common tones between chords, space low notes wide and high notes close, and for a neo-soul cluster drop the 7th, 9th, 11th or 13th an octave (A, B, C, E, G).", "basis": "sourced", "sources": ["NI-rnb"]},
+    {"text": "The soul dominant is IV over scale degree 5 in the bass. In the McGill Billboard corpus (1,084 songs, 1958 to 1991), 55.1 % of 2,033 eleventh chords are followed by the tonic in the bass.", "basis": "sourced", "sources": ["Fink26"]},
+    {"text": "A relative major and minor can form one stable tonality whose tonic is the four-note chord made of both triads (A, C, E, G), \"often, but not always\" sounded at structural points.", "basis": "sourced", "sources": ["Nobile20"]}
+  ],
+  "drums": [
+    {"text": "Kick pattern.", "value": "bd: X... ..x. ..X. ....", "basis": "unsourced"},
+    {"text": "A rim on beats 2 and 4, with flams.", "value": "rs: .... X... .... X...", "basis": "sourced", "sources": ["A:drunk"]},
+    {"text": "Cicada has no flam, so the starter plays the rim on beats 2 and 4 without it.", "basis": "derived", "sources": ["A:drunk"]},
+    {"text": "Two hats per beat, the second on the fourth quintuplet.", "value": "step = 1/8  ch: xxxx xxxx", "basis": "sourced", "sources": ["A:drunk"]},
+    {"text": "Trap rolls in trap soul.", "basis": "unsourced"}
+  ],
+  "bass": [
+    {"text": "An 808 or an electric bass.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "Keys and live instruments.", "basis": "sourced", "sources": ["W:Neo soul"]},
+    {"text": "TR-808 and MPC.", "basis": "sourced", "sources": ["W:Contemporary R&B"]}
+  ],
+  "form": [
+    {"text": "Verse, prechorus and chorus.", "basis": "sourced", "sources": ["Nobile22"]}
+  ],
+  "mix": [
+    {"text": "The vocal sits forward.", "basis": "unsourced"},
+    {"text": "The neosoul audition target is the closest of the 10 targets.", "basis": "unsourced"}
+  ],
+  "mix_target": "neosoul",
+  "mix_target_fit": "close",
+  "techniques": ["nudge-layers", "lane-swing", "mastering-chain"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "backbeat", "lane": "rs", "is": "pulse:8+4", "basis": "derived", "sources": ["A:drunk"]},
+    {"pattern": "two-per-beat", "lane": "ch", "is": "pulse:1", "basis": "derived", "sources": ["A:drunk"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 90, "key": "f major", "swing_percent": 60, "bars": 8, "native_only": false}
+}

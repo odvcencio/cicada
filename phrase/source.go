@@ -7,7 +7,7 @@ import (
 )
 
 var keyNames = [...]string{"c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"}
-var scaleNames = [...]string{"minor", "phrygian", "dorian", "harmonic", "pent", "major", "mixo", "blues"}
+var scaleNames = [...]string{"minor", "phrygian", "dorian", "harmonic", "pent", "major", "mixo", "blues", "lydian", "locrian", "melodic", "majpent"}
 var classNames = [...]string{"1", "3", "4", "5", "7", "1"}
 
 func sourceForBar(notes []noteState, p normalizedParams) (string, error) {
@@ -64,7 +64,7 @@ func noteToken(note noteState, p normalizedParams) (string, error) {
 		base = classOffsets[p.Scale][note.class]
 	case classSeven:
 		base = 10
-		if p.Scale == HarmonicMinor || p.Scale == Major {
+		if raisedSeven(p.Scale) {
 			base = 11
 		}
 	case classRoot, classOctave:

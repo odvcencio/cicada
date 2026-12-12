@@ -21,6 +21,8 @@ import (
 	"sync"
 
 	"m31labs.dev/cicada/internal/paramdefs"
+	"m31labs.dev/cicada/kernel"
+	"m31labs.dev/cicada/kernel/engine"
 )
 
 // Owner kinds.
@@ -94,8 +96,12 @@ type Control struct {
 	Values []string `json:"values,omitempty"`
 	// Excluded lists numbers inside [Min, Max] that are refused.
 	Excluded []float64 `json:"excluded,omitempty"`
-	// RouteMax gives a higher maximum on a route, such as a master EQ.
+	// RouteMax gives the maximum on a route when it differs from Max: higher
+	// for a master EQ, lower for the music bus's compressor ratio.
 	RouteMax map[string]float64 `json:"route_max,omitempty"`
+	// RouteMin gives the minimum on a route when it differs from Min: higher
+	// for the music bus's compressor threshold and attack.
+	RouteMin map[string]float64 `json:"route_min,omitempty"`
 	// Edition is set when only one edition of the language takes the control.
 	Edition int `json:"edition,omitempty"`
 	// Refused marks a registry row the language does not accept yet.
@@ -383,9 +389,47 @@ func setIn(d paramdefs.Descriptor, declared ...string) []string {
 		places = append(places, InScene)
 	}
 	if d.Live && d.Automatable && d.Curve != "toggle" && d.Curve != "enum" {
-		places = append(places, InAutomation, InModulation)
+		places = append(places, InAutomation)
+		if routable(d.ID) {
+			places = append(places, InModulation)
+		}
 	}
 	return places
+}
+
+// routable reports whether the engine takes a modulation route to the
+// registry row. A row it does not take must not say it is a route target.
+func routable(registryID string) bool {
+	id, ok := kernel.FindParam(registryID)
+	return ok && engine.RouteSupported(id)
+}
+
+// insertLiveNote says how an effect inserted on a track takes a setting that
+// its kind lists as live (internal/paramdefs/insert_controls.go).
+const insertLiveNote = "as an insert on one track, a scene setting, an automate lane or a macro moves it by the effect's name (glue.threshold); a modulation route reaches only the one EQ, drive or chorus of a track, never a second of the same kind; the effect must sit on exactly one track and nowhere else"
+
+// withInsertPlaces adds the places a track insert's setting can be set from
+// besides the declaration: scenes and automation. A modulation route is not
+// among them, so a setting that routes do not reach does not claim it.
+func withInsertPlaces(places []string) []string {
+	out := append([]string(nil), places...)
+	for _, want := range []string{InScene, InAutomation} {
+		found := false
+		for _, have := range out {
+			found = found || have == want
+		}
+		if !found {
+			out = append(out, want)
+		}
+	}
+	return out
+}
+
+func joinNotes(first, second string) string {
+	if first == "" {
+		return second
+	}
+	return first + "; " + second
 }
 
 func number(v float64) *float64 { return &v }

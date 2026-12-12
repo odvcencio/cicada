@@ -27,7 +27,7 @@
       "type": "object", "additionalProperties": false, "required": ["root", "scale"],
       "properties": {
         "root": {"type": "integer", "minimum": 0, "maximum": 11},
-        "scale": {"enum": ["minor", "major", "dorian", "phrygian", "harmonic", "pent", "mixo", "blues"]}
+        "scale": {"enum": ["minor", "major", "dorian", "phrygian", "harmonic", "pent", "mixo", "blues", "lydian", "locrian", "melodic", "majpent"]}
       }
     },
     "expr": {

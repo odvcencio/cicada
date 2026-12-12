@@ -1,0 +1,19 @@
+cicada 2
+tempo 90
+key a dorian
+track drums drums {}
+track bass acid {}
+pattern beat drums {
+  swing = 57%
+  swing_ch = 74%
+  nudge_sd = 8ms
+  bd: X... .... X.x. ....
+  sd: .... X... .... X...
+  ch: xxxx xxxx xxxx xxxx
+}
+pattern line {
+  nudge = -6ms
+  1 . . 1 . . 5 . 1 . . . 4 . 5 .
+}
+scene main { drums = beat bass = line }
+song { main }

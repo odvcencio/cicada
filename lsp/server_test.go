@@ -7,8 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"m31labs.dev/cicada/notation"
 )
 
 func rpc(t *testing.T, id int, method string, params any) []byte {
@@ -355,6 +358,24 @@ func TestParameterRangeDiagnosticPositionAndMessage(t *testing.T) {
 	for i, w := range want {
 		if got[i].Range.Start.Line != w.line || got[i].Range.Start.Character != w.character || got[i].Message != w.message {
 			t.Errorf("diagnostic %d = line %d char %d %q; want line %d char %d %q", i, got[i].Range.Start.Line, got[i].Range.Start.Character, got[i].Message, w.line, w.character, w.message)
+		}
+	}
+}
+
+func TestScalesMatchNotation(t *testing.T) {
+	want := map[string][]int{
+		"major": {0, 2, 4, 5, 7, 9, 11}, "minor": {0, 2, 3, 5, 7, 8, 10}, "dorian": {0, 2, 3, 5, 7, 9, 10},
+		"phrygian": {0, 1, 3, 5, 7, 8, 10}, "harmonic": {0, 2, 3, 5, 7, 8, 11}, "mixo": {0, 2, 4, 5, 7, 9, 10},
+		"pent": {0, 0, 3, 5, 7, 0, 10}, "blues": {0, 0, 3, 5, 7, 0, 10}, "lydian": {0, 2, 4, 6, 7, 9, 11},
+		"locrian": {0, 1, 3, 5, 6, 8, 10}, "melodic": {0, 2, 3, 5, 7, 9, 11}, "majpent": {0, 2, 4, 0, 7, 9, 0},
+	}
+	names := notation.ScaleNames()
+	if len(scaleSteps) != len(names) || len(want) != len(names) {
+		t.Fatalf("scaleSteps has %d scales, expected table %d, notation %d", len(scaleSteps), len(want), len(names))
+	}
+	for _, name := range names {
+		if !reflect.DeepEqual(scaleSteps[name], want[name]) {
+			t.Errorf("scaleSteps[%s] = %v, want %v", name, scaleSteps[name], want[name])
 		}
 	}
 }

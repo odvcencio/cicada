@@ -115,7 +115,7 @@ func createPattern(ctx *Context, intent Intent) error {
 		}
 		rows, velocities = generated.SourceRows(kind, lanes)
 	} else {
-		rows, err = patternStarter(in.Starter, kind, lanes, in.Steps)
+		rows, err = patternStarter(in.Starter, kind, score.Scale, lanes, in.Steps)
 	}
 	if err != nil {
 		return err

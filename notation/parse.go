@@ -412,7 +412,7 @@ func (w *loweringWalker) kitTarget(target *gts.Node) string {
 
 func isBuiltinEffectKind(kind string) bool {
 	switch kind {
-	case "drive", "delay", "reverb", "comp", "eq", "transient", "width", "limiter", "convolution", "deesser", "ampcab", "chorus", "tape", "multiband", "phaser", "gate":
+	case "drive", "delay", "reverb", "comp", "eq", "transient", "width", "limiter", "convolution", "deesser", "ampcab", "chorus", "tape", "multiband", "phaser", "gate", "bitcrush", "clipper":
 		return true
 	}
 	return false

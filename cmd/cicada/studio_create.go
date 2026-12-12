@@ -2656,6 +2656,9 @@ var createScaleIntervals = map[string][7]int{
 	"phrygian": {0, 1, 3, 5, 7, 8, 10},
 	"harmonic": {0, 2, 3, 5, 7, 8, 11},
 	"mixo":     {0, 2, 4, 5, 7, 9, 10},
+	"lydian":   {0, 2, 4, 6, 7, 9, 11},
+	"locrian":  {0, 1, 3, 5, 6, 8, 10},
+	"melodic":  {0, 2, 3, 5, 7, 9, 11},
 }
 
 func diatonicProgression(rootName, scaleName, preset string, octave int) ([][]int, string, error) {
@@ -2667,12 +2670,15 @@ func diatonicProgression(rootName, scaleName, preset string, octave int) ([][]in
 	if effectiveScale == "pent" || effectiveScale == "blues" {
 		effectiveScale = "minor"
 	}
+	if effectiveScale == "majpent" {
+		effectiveScale = "major"
+	}
 	intervals, ok := createScaleIntervals[effectiveScale]
 	if !ok {
 		return nil, "", fmt.Errorf("unknown scale %q", scaleName)
 	}
 
-	isMajorFeel := effectiveScale == "major" || effectiveScale == "mixo"
+	isMajorFeel := effectiveScale == "major" || effectiveScale == "mixo" || effectiveScale == "lydian"
 	var degrees [4]int
 	var roman string
 	switch preset {
@@ -2712,6 +2718,14 @@ func diatonicProgression(rootName, scaleName, preset string, octave int) ([][]in
 		return nil, "", fmt.Errorf("unknown progression preset %q", preset)
 	}
 
+	if effectiveScale == "lydian" || effectiveScale == "locrian" || effectiveScale == "melodic" {
+		labels := make([]string, len(degrees))
+		for i, d := range degrees {
+			labels[i] = scaleDegreeLabel(intervals, d)
+		}
+		roman = strings.Join(labels, " - ")
+	}
+
 	baseMIDI := 12*(octave+1) + semi
 	chords := make([][]int, 4)
 	for i, d := range degrees {
@@ -2721,6 +2735,33 @@ func diatonicProgression(rootName, scaleName, preset string, octave int) ([][]in
 		chords[i] = []int{clampMIDI(n0), clampMIDI(n1), clampMIDI(n2)}
 	}
 	return chords, roman, nil
+}
+
+// scaleDegreeLabel names the triad on a degree of a seven-note scale: a roman
+// numeral, lower case for a minor or diminished triad, with ° for diminished
+// and + for augmented, and a b or # prefix when the degree's root differs from
+// the major scale's.
+func scaleDegreeLabel(intervals [7]int, degree int) string {
+	major := createScaleIntervals["major"]
+	third := (intervals[(degree+2)%7] - intervals[degree] + 12) % 12
+	fifth := (intervals[(degree+4)%7] - intervals[degree] + 12) % 12
+	numeral := [...]string{"I", "II", "III", "IV", "V", "VI", "VII"}[degree]
+	prefix := ""
+	switch intervals[degree] - major[degree] {
+	case -1:
+		prefix = "b"
+	case 1:
+		prefix = "#"
+	}
+	switch {
+	case third == 3 && fifth == 6:
+		return prefix + strings.ToLower(numeral) + "°"
+	case third == 3:
+		return prefix + strings.ToLower(numeral)
+	case fifth == 8:
+		return prefix + numeral + "+"
+	}
+	return prefix + numeral
 }
 
 func parseCreateRoot(root string) (int, bool) {

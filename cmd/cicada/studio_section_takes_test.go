@@ -94,7 +94,15 @@ func TestNamedSectionPassesAndCodeCompKeepRawTakes(t *testing.T) {
 	for i, take := range takes[1:] {
 		loop := take.Timeline.Loop
 		if take.Stage != takejournal.Published || loop == nil || loop.Marker != "chorus" || loop.Pass != i+1 || loop.Group != takes[1].ID {
-			t.Fatalf("lost pass identity: %+v", take)
+			var order []string
+			for _, each := range takes {
+				pass, group := 0, ""
+				if each.Timeline != nil && each.Timeline.Loop != nil {
+					pass, group = each.Timeline.Loop.Pass, each.Timeline.Loop.Group
+				}
+				order = append(order, fmt.Sprintf("%s created %s pass %d group %s", each.ID, each.Created.Format("15:04:05.000000000"), pass, group))
+			}
+			t.Fatalf("lost pass identity at position %d: %+v\ntakes in the order returned:\n%s", i+1, take, strings.Join(order, "\n"))
 		}
 		countIn := uint64(0)
 		if i == 0 {

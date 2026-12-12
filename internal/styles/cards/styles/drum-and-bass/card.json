@@ -1,0 +1,85 @@
+{
+  "schema": "cicada.style-card.v1",
+  "id": "drum-and-bass",
+  "name": "Drum and bass",
+  "aliases": ["drum and bass", "dnb", "d&b", "liquid funk", "neurofunk"],
+  "summary": "A fast two-step break with a snare on 2 and 4, a roll at bar 8, ghost snares, and a sub with a Reese bass.",
+  "tempo": {"min_bpm": 160, "max_bpm": 180, "typical_bpm": 175, "basis": "sourced", "sources": ["W:Drum and bass"], "typical_basis": "derived", "typical_sources": ["W:Drum and bass"]},
+  "feel": [
+    {"text": "Most tracks sit in the mid-170s.", "basis": "sourced", "sources": ["W:Drum and bass"]},
+    {"text": "The starter takes 175 BPM as the mid-170s.", "basis": "derived", "sources": ["W:Drum and bass"]},
+    {"text": "The feel is two-step.", "basis": "sourced", "sources": ["W:Neurofunk"]},
+    {"text": "Swing of 50 to 60 %, on the Attack author's own scale.", "basis": "sourced", "sources": ["A:dnb"]},
+    {"text": "The starter writes swing = 54%, its own choice; the sources say the Attack scale does not map to Cicada's.", "value": "swing = 54%", "basis": "unsourced"},
+    {"text": "Ghost notes are late and quiet.", "basis": "sourced", "sources": ["A:dnb"]},
+    {"text": "The starter writes the ghost snares as x4 hits on their own drum track, moved late with nudge_sd.", "value": "sd: ..x4. .... .x4.. ..x4.", "basis": "derived", "sources": ["A:dnb"]},
+    {"text": "The 12 ms offset is the starter's choice; no source gives a millisecond value.", "value": "nudge_sd = 12ms", "basis": "unsourced"},
+    {"text": "Liquid drum and bass runs at 174 BPM, in a range of 165 to 175 BPM.", "basis": "sourced", "sources": ["EDM-liquid"]},
+    {"text": "A drum and bass guide gives 174 to 175 BPM.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "A tutorial writes its drum and bass grid at 174 BPM.", "basis": "sourced", "sources": ["NI-patterns"]},
+    {"text": "The starter's 175 BPM sits inside those ranges and 1 BPM above the 174 BPM of the grids.", "basis": "unsourced"},
+    {"text": "Ghost hits sit 6 to 12 dB under the main hits.", "basis": "sourced", "sources": ["EDM-liquid"]}
+  ],
+  "harmony": [
+    {"text": "Liquid funk uses soul 7th chords.", "value": "key f minor   Fm7  Dbmaj7  Bbm7  Eb7", "basis": "unsourced"},
+    {"text": "Neurofunk is built on a riff bass.", "basis": "unsourced"},
+    {"text": "F minor is chosen for club systems.", "basis": "sourced", "sources": ["EDM-liquid"]},
+    {"text": "The starter is in F minor.", "value": "key f minor", "basis": "derived", "sources": ["EDM-liquid"]}
+  ],
+  "drums": [
+    {"text": "Kick on step 1 and step 11.", "value": "bd: X... .... ..X. ....", "basis": "sourced", "sources": ["A:dnb"]},
+    {"text": "Snare on beats 2 and 4.", "value": "sd: .... X... .... X...", "basis": "sourced", "sources": ["A:dnb"]},
+    {"text": "A ride on 8ths.", "basis": "sourced", "sources": ["A:dnb"]},
+    {"text": "Cicada has no ride lane; the starter plays the 8ths on cy, a cymbal that rings 1.5 s by default.", "value": "cy: x.x. x.x. x.x. x.x.", "basis": "derived", "sources": ["A:dnb"]},
+    {"text": "A drum roll at bar 8.", "basis": "sourced", "sources": ["A:dnb"]},
+    {"text": "The roll's grid is the starter's choice.", "value": "sd: .... X... xxxx x*2x*2x*3x*4", "basis": "unsourced"},
+    {"text": "The snare is layered: low punch, mid body and a fast high-passed top.", "basis": "sourced", "sources": ["A:dnb"]},
+    {"text": "A grid with the kick on steps 1 and 11, the snare on beats 2 and 4, 8th hats and soft 16th hats on steps 8 and 10 at velocity 76.", "value": "bd: X... .... ..X. ....   sd: .... X... .... X...", "basis": "sourced", "sources": ["NI-patterns", "NI-dnb", "EDM-liquid"]},
+    {"text": "Cicada's x5 is velocity 70, the nearest step to 76, so the soft 16th hats on steps 8 and 10 are written with it.", "value": "ch: x.x. x.xx5 xx5x. x.x.", "basis": "derived", "sources": ["NI-patterns"]},
+    {"text": "The starter confirms the kick and the snare. It plays its 8ths on the cy lane, not on closed hats, and it has no soft 16th hats.", "basis": "unsourced"},
+    {"text": "A breakbeat is high-passed at 214 Hz and low-passed at 4.84 kHz under a separate kick.", "basis": "sourced", "sources": ["A:nia"]}
+  ],
+  "bass": [
+    {"text": "A sub plus a Reese bass.", "basis": "sourced", "sources": ["W:Drum and bass"]},
+    {"text": "Neurofunk adds a modulated mid-bass over a steady sub.", "basis": "sourced", "sources": ["W:Neurofunk"]},
+    {"text": "The starter plays a steady sub on one track and a detuned acid bass with a 2-bar LFO on its cutoff on another.", "value": "mod sweep -> reese.cutoff depth = 300Hz", "basis": "derived", "sources": ["W:Drum and bass", "W:Neurofunk"]},
+    {"text": "The 2-bar LFO rate and the 300 Hz depth are the starter's choice; no source gives values.", "basis": "unsourced"},
+    {"text": "The sub is a sine or a filtered sub. A mid-bass high-passed at 250 Hz sits over a sine sub that plays the same notes.", "basis": "sourced", "sources": ["NI-dnb"]},
+    {"text": "A Reese bass is two sine oscillators detuned by plus and minus 27 cents.", "basis": "sourced", "sources": ["A:reese14"]},
+    {"text": "Another Reese recipe detunes the pair by plus and minus 30 cents, or plus and minus 15 for a slower beat. It is mono, low-passed near 650 Hz with 14 % resonance, overdriven, and then swept with a notch filter that follows the notes.", "basis": "sourced", "sources": ["NI-reese"]},
+    {"text": "A Reese gets filter movement, chorus or phaser, distortion, light multiband compression and a clean sine under it.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "The beat rate of a plus and minus 30-cent pair on F1 is about 1.5 per second, and it doubles each octave up. That is the card's own arithmetic.", "basis": "derived", "sources": ["NI-reese"]},
+    {"text": "A sub or 808 fundamental sits between D#1 and G#1, which is 38.89 to 51.91 Hz.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "Other sources give about 36 to 50 Hz and a bass fundamental of 40 to 80 Hz; see sub-in-range.", "basis": "sourced", "sources": ["CG-bass", "iZ-low"]},
+    {"text": "The starter's reese is the acid voice with detune = 30, a unitless 0 to 50 setting that the manual does not give in cents.", "basis": "unsourced"}
+  ],
+  "palette": [
+    {"text": "Breaks.", "basis": "sourced", "sources": ["W:Drum and bass"]},
+    {"text": "Liquid funk adds real instruments.", "basis": "sourced", "sources": ["W:Liquid funk"]},
+    {"text": "Liquid uses a filtered piano, a pitched vocal and a high-passed \"Think\" break.", "basis": "sourced", "sources": ["EDM-liquid"]},
+    {"text": "Jump-up uses \"robotic and heavy bass sounds\".", "basis": "sourced", "sources": ["W:Drum and bass"]}
+  ],
+  "form": [
+    {"text": "Intro, drop, breakdown, drop.", "basis": "unsourced"},
+    {"text": "Liquid sections are 16 bars long.", "basis": "sourced", "sources": ["EDM-liquid"]},
+    {"text": "One tutorial uses a 32-bar DJ intro and drops at bar 49.", "basis": "sourced", "sources": ["NI-dnb"]},
+    {"text": "A streaming edit runs 3 to 4 minutes, and a breakdown runs 16 to 32 bars.", "basis": "sourced", "sources": ["EDM-dnb"]}
+  ],
+  "mix": [
+    {"text": "A bright, loud snare.", "basis": "unsourced"},
+    {"text": "In one liquid session the faders sat at -2.5 dB for the kick, -2 for the snare, -4.5 for the sub, -5.6 for the vocal and -10 for the ambience.", "basis": "sourced", "sources": ["EDM-liquid"]},
+    {"text": "A break ducked by the kick uses a ratio of 4.85:1 with an instant attack, for about 8 dB.", "basis": "sourced", "sources": ["A:nia"]},
+    {"text": "Bus glue takes 1 to 2 dB of reduction at most.", "basis": "sourced", "sources": ["EDM-dnb"]},
+    {"text": "A drum and bass track measures -5.4 LUFS integrated.", "basis": "sourced", "sources": ["EDM-lufs"]},
+    {"text": "The jungle audition target fits loosely: it is the nearest of the 10 targets.", "basis": "unsourced"}
+  ],
+  "mix_target": "jungle",
+  "mix_target_fit": "loose",
+  "techniques": ["ott-multiband", "lane-swing", "mastering-chain", "mono-low-end", "riser-and-impact", "sidechain-pump", "section-cue", "loudness-lane", "sub-in-range", "reese-bass"],
+  "theory": {"profile": "loop", "rows": [
+    {"pattern": "break", "lane": "bd", "is": "timeline:two-step-kick", "basis": "derived", "sources": ["A:dnb"]},
+    {"pattern": "break", "lane": "sd", "is": "pulse:8+4", "basis": "derived", "sources": ["A:dnb"]},
+    {"pattern": "break", "lane": "cy", "is": "pulse:2", "basis": "derived", "sources": ["A:dnb"]}
+  ]},
+  "starter": {"file": "starter.cicada", "tempo_bpm": 175, "key": "f minor", "swing_percent": 54, "bars": 8, "native_only": true}
+}

@@ -1,0 +1,8 @@
+cicada 2
+tempo 174
+key f minor
+fx grit drive { shape = soft gain = 6dB tone = 8000Hz mix = 1 }
+track bass wavetable { table = basic morph = 0.3 unison = 2 detune = 0.6 cutoff = 650Hz res = 0.14 octave = 1 attack = 8ms sustain = 1 insert = grit }
+pattern line { gate = 100% 1 - - - - - - - - - - - - - - - }
+scene main { bass = line }
+song { main*4 }

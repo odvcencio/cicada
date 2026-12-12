@@ -19,3 +19,7 @@ func (s *trackEffectStage) processExtraStageWithSidechain(l, r float32, _ func(i
 func (s *trackEffectStage) resetExtraStage() {}
 
 func (s *trackEffectStage) setTempoExtraStage(bpmMilli int64) error { return nil }
+
+func (s *trackEffectStage) initCompKey(p TrackEffectConfig, rate int) error { return nil }
+
+func (s *trackEffectStage) filterCompKey(l, r float32) (float32, float32) { return l, r }

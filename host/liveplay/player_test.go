@@ -109,6 +109,29 @@ func TestCommittedOverrideUsesExactBitsAndGlobalSlotWithoutAllocating(t *testing
 	}
 }
 
+func TestMasterLevelPreviewUsesTheGlobalRoute(t *testing.T) {
+	p, err := New(meterScore(t, "preview", -6), 48_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if _, err := p.SetPreview(0, kernel.ParamMixMasterLevel, -12); err == nil {
+		t.Fatal("accepted the master level on track 0")
+	}
+	if _, err := p.SetPreview(0xff, kernel.ParamMixMasterLevel, -12); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := p.OverrideValue(0xff, kernel.ParamMixMasterLevel); !ok || got != -12 {
+		t.Fatalf("override = %g, %v; want -12, true", got, ok)
+	}
+	if err := validatePatchParam(p.trackNames.Load(), 0, kernel.ParamMixMasterLevel, -12); err == nil {
+		t.Fatal("patch accepted the master level on track 0")
+	}
+	if err := validatePatchParam(p.trackNames.Load(), 0xff, kernel.ParamMixMasterLevel, -12); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLiveParameterOverrideSurvivesOfferedScore(t *testing.T) {
 	initial := meterScore(t, "initial", -6)
 	p, err := New(initial, 48_000)

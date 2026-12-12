@@ -92,7 +92,7 @@ func TestVoiceChangesOnlyTheTrackLine(t *testing.T) {
 // same patterns the generator returns, in every scale.
 func TestEveryVoiceCompilesToTheGeneratorBars(t *testing.T) {
 	for _, voice := range Voices() {
-		for scale := Minor; scale <= Blues; scale++ {
+		for scale := Minor; scale <= MajorPent; scale++ {
 			for _, structure := range []Structure{AABA, ABAC} {
 				for seed := uint64(0); seed < 3; seed++ {
 					params := DefaultParams()

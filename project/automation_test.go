@@ -292,3 +292,35 @@ func TestSlowAutomationStaysWithinOneResolutionStep(t *testing.T) {
 		}
 	}
 }
+
+// A lane on master.level in a score with no master block says what to add.
+func TestAutomationOnMasterLevelWithoutMasterBlockNamesTheBlock(t *testing.T) {
+	const lane = "automate master.level { @1.1.1 0dB @2.1.1 -12dB }\n"
+	for _, tc := range []struct{ name, master, want string }{
+		{"no master block", "", "add master { level = 0dB }"},
+		{"with a master block", "master { level = 0dB }\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			score, ds := notation.Parse([]byte("track bass acid {}\npattern a { 1 }\nscene main { bass=a }\n" + tc.master + lane + "song { main*2 }\n"))
+			if !hasErrors(ds) {
+				_, ds = FromScore(score)
+			}
+			var messages []string
+			for _, d := range ds {
+				if d.Severity == "error" {
+					messages = append(messages, d.Message)
+				}
+			}
+			got := strings.Join(messages, "\n")
+			if tc.want == "" {
+				if got != "" {
+					t.Fatalf("a score with a master block was refused: %s", got)
+				}
+				return
+			}
+			if !strings.Contains(got, "master.level needs a master block") || !strings.Contains(got, tc.want) {
+				t.Fatalf("diagnostics do not name the master block: %q", got)
+			}
+		})
+	}
+}

@@ -1,0 +1,97 @@
+cicada 2
+
+title "Techno"
+
+tempo 131
+
+key a phrygian
+
+fx hall reverb {
+  decay = 3.2s
+  mix = 1
+}
+
+fx lows eq {
+  type = lowpass
+  frequency = 140Hz
+}
+
+track kit drums {
+  level = -14dB
+  bd_tune = 55Hz
+  bd_decay = 260ms
+}
+
+track claps drums {
+  level = -6dB
+  send hall = -20dB
+}
+
+track rumble drums {
+  level = -4dB
+  insert = lows
+  send hall = -15dB
+  lt_tune = 0.67
+  lt_decay = 300ms
+}
+
+track riff acid {
+  level = 6dB
+  cutoff = 1400Hz
+  reso = 0.6
+}
+
+track stab poly_keys {
+  level = -8dB
+  send hall = -19dB
+  octave = 3
+}
+
+pattern beat drums {
+  swing = 52%
+  nudge_oh = 12ms
+  bd: X..x X... X..x X...
+  ch: x3x3x3x3 x3x3x3x3 x3x3x3x3 x3x3x3x3
+  oh: ..x5. ..x5. ..x5. ..x5.
+}
+
+pattern clap drums {
+  swing = 52%
+  cp: ...x2 X... ..x2. X..x2
+}
+
+pattern low-toms drums {
+  swing = 52%
+  lt: x3x3x3x3 x3x3x3x3 x3x3x3x3 x3x3x3x3
+}
+
+pattern root-riff {
+  swing = 52%
+  1, . . 1, . . 1, . . 1, . . 2, . . .
+}
+
+pattern stabs notes {
+  swing = 52%
+  [1 5 1'] . . . . . . . . . [1 5 1'] . . . . .
+}
+
+scene bare {
+  kit = beat
+  claps = stop
+  rumble = stop
+  riff = stop
+  stab = stop
+}
+
+scene full {
+  kit = beat
+  claps = clap
+  rumble = low-toms
+  riff = root-riff
+  stab = stabs
+}
+
+song {
+  bare*2
+  full*6
+}

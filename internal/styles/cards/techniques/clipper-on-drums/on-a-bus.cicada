@@ -1,0 +1,10 @@
+cicada 2
+tempo 124
+key a minor
+seed 4242
+fx peaks clipper { ceiling = -9dB }
+bus drumbus { insert = peaks }
+track kit drums { out = drumbus }
+pattern beat drums { bd: X...x...X...x... sd: ....X.......X... ch: x.x.x.x.x.x.x.x. }
+scene main { kit = beat }
+song { main*2 }
