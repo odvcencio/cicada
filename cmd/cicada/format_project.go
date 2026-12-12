@@ -56,6 +56,15 @@ func formatProject(root string, check bool, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if len(edits) > 0 {
+		overrides := make(map[string][]byte, len(edits))
+		for _, edit := range edits {
+			overrides[edit.path] = edit.formatted
+		}
+		if err := checkFormattedEquivalent(projectFormatEntry(root), overrides); err != nil {
+			return err
+		}
+	}
 	if check {
 		for _, edit := range edits {
 			fmt.Fprintf(stderr, "--- %s\n+++ %s (formatted)\n%s", edit.path, edit.path, simpleDiff(edit.before, edit.formatted))
@@ -197,4 +206,63 @@ func projectFormatRecoveryPath(path string) (string, error) {
 		return "", err
 	}
 	return target.Logical, nil
+}
+
+// projectFormatEntry returns the score that loads the whole project rooted
+// at root, for the semantic equivalence check in checkFormattedEquivalent.
+func projectFormatEntry(root string) string {
+	if data, err := os.ReadFile(filepath.Join(root, "cicada.mod")); err == nil {
+		if manifest, err := edition.ParseProjectManifest(data); err == nil {
+			if paths := manifest.SourcePaths(); len(paths) > 0 {
+				return filepath.Join(root, filepath.FromSlash(paths[0]))
+			}
+		}
+	}
+	return filepath.Join(root, "main.cicada")
+}
+
+// checkFormattedEquivalent reparses the formatted candidates in their
+// complete project context and refuses them when they do not mean the same
+// as the project on disk. When the project does not load cleanly (or has no
+// canonical form), no complete context is available and the check is
+// skipped: notation.Format has already reparsed the formatted syntax, and a
+// formatter must still be able to format a work-in-progress score.
+func checkFormattedEquivalent(entry string, overrides map[string][]byte) error {
+	if entry == "" {
+		return nil
+	}
+	normalized := make(map[string][]byte, len(overrides)*2)
+	for path, data := range overrides {
+		normalized[path] = data
+		if absolute, err := filepath.Abs(path); err == nil {
+			normalized[absolute] = data
+		}
+	}
+	before, ok := loadCanonicalProject(entry, nil)
+	if !ok {
+		return nil
+	}
+	after, ok := loadCanonicalProject(entry, normalized)
+	if !ok {
+		return fmt.Errorf("format refused: formatted score does not load as the same project")
+	}
+	if !project.SemanticEqual(before, after) {
+		return fmt.Errorf("format refused: formatted score is not semantically equivalent to the original")
+	}
+	return nil
+}
+
+func loadCanonicalProject(entry string, overrides map[string][]byte) (*project.Project, bool) {
+	score, diagnostics, err := project.LoadScore(entry, overrides)
+	if err != nil || score == nil || hasDiagnosticErrors(diagnostics) {
+		return nil, false
+	}
+	compiled, more := project.FromScore(score)
+	if compiled == nil || hasDiagnosticErrors(more) {
+		return nil, false
+	}
+	if _, err := project.CanonicalJSON(compiled); err != nil {
+		return nil, false
+	}
+	return compiled, true
 }

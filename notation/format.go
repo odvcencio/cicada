@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -98,7 +97,14 @@ func Format(document *Document) ([]byte, error) {
 	if len(comments) > 0 {
 		sections = append(sections, strings.Join(comments, "\n"))
 	}
-	return []byte(strings.Join(sections, "\n\n") + "\n"), nil
+	formatted := []byte(strings.Join(sections, "\n\n") + "\n")
+	// A formatter must never publish source the grammar rejects (for example
+	// by turning an identifier into a number-shaped token), so reparse the
+	// candidate before returning it to any caller that writes it out.
+	if _, err := ParseDocument(formatted); err != nil {
+		return nil, fmt.Errorf("formatter produced a score that does not parse: %w", err)
+	}
+	return formatted, nil
 }
 
 // lastRow is the last source row a node covers. A node that ends at the start
@@ -630,6 +636,10 @@ func formatDrumLaneLines(lane *gts.Node, walker *walk.Walker, label, indent stri
 	return lines
 }
 
+// canonicalNumericUnit rewrites only grammar-valid decimal literals
+// (-?[0-9]+(\.[0-9]+)?, as in the number token) with a unit. It must not use
+// strconv.ParseFloat: that accepts case-insensitive inf and nan, so a legal
+// identifier such as infdb would become infdB, which the grammar rejects.
 func canonicalNumericUnit(value string) string {
 	lower := strings.ToLower(value)
 	for _, unit := range []struct{ source, printed string }{
@@ -639,11 +649,40 @@ func canonicalNumericUnit(value string) string {
 			continue
 		}
 		number := value[:len(value)-len(unit.source)]
-		if _, err := strconv.ParseFloat(number, 64); err == nil {
+		if isGrammarDecimal(number) {
 			return number + unit.printed
 		}
 	}
 	return value
+}
+
+// isGrammarDecimal reports whether value matches the decimal part of the
+// grammar's number token: -?[0-9]+(\.[0-9]+)?
+func isGrammarDecimal(value string) bool {
+	i := 0
+	if i < len(value) && value[i] == '-' {
+		i++
+	}
+	digits := 0
+	for i < len(value) && value[i] >= '0' && value[i] <= '9' {
+		i++
+		digits++
+	}
+	if digits == 0 {
+		return false
+	}
+	if i < len(value) && value[i] == '.' {
+		i++
+		fraction := 0
+		for i < len(value) && value[i] >= '0' && value[i] <= '9' {
+			i++
+			fraction++
+		}
+		if fraction == 0 {
+			return false
+		}
+	}
+	return i == len(value)
 }
 
 func endsWithName(line string) bool {
