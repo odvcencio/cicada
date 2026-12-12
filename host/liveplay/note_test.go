@@ -29,6 +29,7 @@ func TestLiveNotesValidateAndReachTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	t.Cleanup(p.Close)
 	for _, input := range []struct {
 		track          string
@@ -95,6 +96,7 @@ func TestLiveNotesRejectInvalidTracksAndRangesWithoutFaulting(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		t.Cleanup(p.Close)
 		if err := p.Note("bass", 60, 100, true); err == nil {
 			t.Fatal("accepted a note for a non-acid or unknown track")
@@ -107,6 +109,7 @@ func TestLiveNotesRejectInvalidTracksAndRangesWithoutFaulting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	t.Cleanup(p.Close)
 	for _, input := range []struct {
 		track          string
@@ -166,6 +169,7 @@ func TestLiveNoteIDsIgnoreLateReleaseAndRestorePreviousOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	for _, n := range []struct {
 		id    string
@@ -215,6 +219,7 @@ func TestLiveNoteIDsShareOwnershipAcrossClientsAndDrumAliases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	for _, id := range []string{"client-a", "client-b"} {
 		if err := p.NoteID("bass", 60, 100, true, id); err != nil {
@@ -262,6 +267,7 @@ func TestOwnedLiveNoteAudioReaderDoesNotAllocate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	batch := &noteBatch{count: 4}
 	batch.inputs[0] = noteInput{ID: "one", Track: "bass", Note: 60, Velocity: 100, On: true}
@@ -269,6 +275,7 @@ func TestOwnedLiveNoteAudioReaderDoesNotAllocate(t *testing.T) {
 	batch.inputs[2] = noteInput{ID: "two", Track: "bass", Note: 64, On: false}
 	batch.inputs[3] = noteInput{ID: "one", Track: "bass", Note: 60, On: false}
 	pcm := make([]byte, blockFrames*8)
+	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(100, func() {
 		p.notes.Store(batch)
 		if _, err := p.Read(pcm); err != nil {
@@ -289,6 +296,7 @@ func TestLiveNoteQueueReservesReleaseCapacityWhenPressAdmissionIsFull(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	for i := 0; i < 128; i++ {
 		if err := p.NoteID("bass", i, 100, true, fmt.Sprint(i)); err != nil {
@@ -316,6 +324,7 @@ func TestLiveNoteReleaseInSameReaderBurstDoesNotReopenTheGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	for _, track := range []string{"bass", "drums"} {
 		note := 60
@@ -347,6 +356,7 @@ func TestLiveNoteReleaseOverloadClearsHeldInputsAndQueuedPresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	for i := 0; i < 128; i++ {
 		if err := p.NoteID("bass", i, 100, true, fmt.Sprint("old:", i)); err != nil {
@@ -394,6 +404,7 @@ func TestLiveNoteOverloadEpochRejectsAPressPausedBeforeTheBarrier(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	oldEpoch := p.noteEpoch.Load()
 	p.noteEpoch.Add(1) // Release overload occurs while the producer is paused.
@@ -420,10 +431,12 @@ func TestLiveNoteOverloadAudioReaderDoesNotAllocate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	input := noteInput{ID: "held", Track: "bass", Note: 60, Velocity: 100, On: true}
 	queued := &noteBatch{epoch: 0, count: 1, presses: 1, inputs: [256]noteInput{input}}
 	var pcm [blockFrames * 8]byte
+	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(100, func() {
 		p.heldNotes[0], p.heldOrder[0] = input, 1
 		p.notes.Store(queued)

@@ -25,6 +25,7 @@ func TestNamedMacroControlsReachThePlayingEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	pcm := make([]byte, blockFrames*8)
 	if _, err := io.ReadFull(p, pcm); err != nil {
@@ -49,6 +50,8 @@ func TestNamedMacroControlsReachThePlayingEngine(t *testing.T) {
 		t.Fatalf("smoothed value = %g", current)
 	}
 	var readErr error
+	quiescePlayerForAllocMeasurement(t, p)
+	requireNoForeignPlayerWorkers(t, p)
 	if allocations := testing.AllocsPerRun(20, func() { _, readErr = p.Read(pcm) }); readErr != nil || allocations != 0 {
 		t.Fatalf("render with a mapped macro: allocations=%g err=%v", allocations, readErr)
 	}
@@ -70,6 +73,7 @@ func TestNamedMacroFollowsItsNameAcrossScoreReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.SetMacro("filter", 1); err != nil {
 		t.Fatal(err)

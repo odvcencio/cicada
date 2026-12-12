@@ -16,6 +16,7 @@ func TestTelemetryTransportSnapshotNeedsNoMeterCopy(t *testing.T) {
 	if got, ok := pub.Transport(); !ok || got != want {
 		t.Fatalf("transport snapshot=%+v,%v", got, ok)
 	}
+	requireNoForeignPlayerWorkers(t)
 	if n := testing.AllocsPerRun(100, func() { pub.Transport() }); n != 0 {
 		t.Fatalf("transport read allocated %g", n)
 	}
@@ -48,6 +49,7 @@ func TestTelemetryFramesRoundTripAndEncodeWithoutAllocating(t *testing.T) {
 	if got, err := DecodeHealthFrame(hbuf[:]); err != nil || got != health {
 		t.Fatalf("health round trip: %+v %v", got, err)
 	}
+	requireNoForeignPlayerWorkers(t)
 	if allocs := testing.AllocsPerRun(1000, func() { transport.Encode(buf[:]); meters.Encode(mbuf[:]); health.Encode(hbuf[:]) }); allocs != 0 {
 		t.Fatalf("encode allocated %g", allocs)
 	}

@@ -56,6 +56,7 @@ func TestPositionCellNeverMixesScores(t *testing.T) {
 	if len(seen) != 2 {
 		t.Logf("the reader saw only %v; the writer may not have overlapped it", seen)
 	}
+	requireNoForeignPlayerWorkers(t)
 	if allocs := testing.AllocsPerRun(100, func() {
 		c.store(waltzPosition, &waltz)
 		c.load()
@@ -88,6 +89,7 @@ func TestSwapToAnotherMeterKeepsPositionAndMapTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if _, m := p.PositionWithMap(); m.BarTicks(0) != 3840 {
 		t.Fatalf("the first score's map has %d-tick bars", m.BarTicks(0))

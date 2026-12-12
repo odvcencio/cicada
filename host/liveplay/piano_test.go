@@ -20,6 +20,7 @@ func TestPianoLiveChordsAndKeyRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	for _, key := range []int{20, 109} {
 		if err := p.Note("grand", key, 100, true); err == nil {
 			t.Fatalf("piano host accepted out-of-range key %d", key)
@@ -74,6 +75,7 @@ func TestPianoBurstPreservesDistinctPitchesAndFinalRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	for _, note := range []int{60, 64, 67, 72} {
 		if err := p.Note("keys", note, 100, true); err != nil {

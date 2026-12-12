@@ -22,6 +22,7 @@ func TestPreviewCancelPublishedAfterRenderSnapshotWaitsForNextBlock(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		defer p.Close()
 		loaded, drain, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 		p.overrideHook = func(snapshotLoaded bool) {
@@ -69,6 +70,7 @@ func TestPreviewCloseReleasesEveryBlockedCancellationProducer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		version, err := p.SetPreview(0, kernel.ParamMixGain, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -276,6 +278,7 @@ func runPreviewRenderLifecycle(t *testing.T, operations []previewRenderOperation
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		model := previewRenderReference{tracks: 16, offerTracks: 16, committed: -6, defaults: -6, blocks: 0, values: make(map[int]float32), retired: make(map[int]bool)}
 		for track := range model.otherDefaults {
 			model.otherDefaults[track], model.otherCommitted[track] = -6, -6

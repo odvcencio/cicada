@@ -35,6 +35,7 @@ func TestPreviewCancelRestoresCommittedAudioAndRetiresOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	version, err := p.SetPreview(0, kernel.ParamMixGain, 0)
 	if err != nil {
@@ -59,6 +60,7 @@ func TestPreviewStaleQueuedCancelPreservesNewerGesture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	a, err := p.SetPreview(0, kernel.ParamMixGain, 0)
 	if err != nil {
@@ -92,6 +94,7 @@ func TestPreviewCancellationDoesNotAllocateOnTheRenderThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	// Prepare a distinct control snapshot for the warm-up and each measured
 	// iteration, so every render drains and applies a real cancellation.
@@ -107,6 +110,7 @@ func TestPreviewCancellationDoesNotAllocateOnTheRenderThread(t *testing.T) {
 	var output [blockFrames * 8]byte
 	var cancelErr, readErr error
 	iteration := 0
+	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(100, func() {
 		p.overrides.Store(snapshots[iteration])
 		cancelErr = p.CancelPreview(versions[iteration])
@@ -130,6 +134,7 @@ func TestPreviewCancelRetriesWhenTheEngineQueueIsFull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	version, err := p.SetPreview(0, kernel.ParamMixGain, 0)
 	if err != nil {
@@ -159,6 +164,7 @@ func TestPreviewBlockedTeardownDrainDoesNotAllocateOnTheRenderThread(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	noise, err := p.SetPreview(0, kernel.ParamMixGain, -3)
 	if err != nil {
@@ -185,6 +191,7 @@ func TestPreviewBlockedTeardownDrainDoesNotAllocateOnTheRenderThread(t *testing.
 	var output [blockFrames * 8]byte
 	var cancelErr, readErr error
 	iteration := 0
+	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(100, func() {
 		p.overrides.Store(noiseSnapshot)
 		for count := 0; count < cap(p.overrideClears); count++ {

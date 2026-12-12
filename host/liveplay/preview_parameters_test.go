@@ -178,6 +178,7 @@ func TestPreviewChorusRequiresOneInsert(t *testing.T) {
 				created.Close()
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, player)
 			_, err = player.SetPreview(0, kernel.ParamChorusMix, .5)
 			player.Close()
 			if (err == nil) != (count == 1) {
@@ -213,6 +214,7 @@ func TestPreviewParameterVoicePairsAndBoundaries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			family := strings.ToLower(strings.TrimPrefix(voice.name, "Voice"))
 			if voice.kind == engine.VoiceKeys {
@@ -361,6 +363,7 @@ func TestPreviewPreparedDrumValidationMatchesPlayingRecipe(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			before := p.overrides.Load()
 			if _, err := p.SetPreview(0, id, value); err == nil || p.overrides.Load() != before {
@@ -382,6 +385,7 @@ func TestPreviewVoiceChangeRetiresIncompatibleOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if _, err := p.SetPreview(0, kernel.ParamPianoSustain, .5); err != nil {
 		t.Fatal(err)
@@ -408,6 +412,7 @@ func TestPreviewDrumRecipeChangeRetiresIncompatibleOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if _, err := p.SetPreview(0, kernel.ParamDrumBdTune, 60); err != nil {
 		t.Fatal(err)
@@ -444,6 +449,7 @@ func TestPreviewDrumValidationDoesNotAllocateOnTheRenderThread(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			var snapshots [101]*liveOverrides
 			for i := range snapshots {
@@ -460,6 +466,7 @@ func TestPreviewDrumValidationDoesNotAllocateOnTheRenderThread(t *testing.T) {
 			var output [blockFrames * 8]byte
 			var readErr error
 			iteration := 0
+			requireNoForeignPlayerWorkers(t, p)
 			allocations := testing.AllocsPerRun(100, func() {
 				p.overrides.Store(snapshots[iteration])
 				_, readErr = p.Read(output[:])
@@ -485,6 +492,7 @@ func TestPreviewRefusesFractionalDrawbarAndKeepsPlaying(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	renderPreview(t, p, blockFrames)
 	before := p.overrides.Load()

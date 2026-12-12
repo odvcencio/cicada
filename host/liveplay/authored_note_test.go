@@ -39,6 +39,7 @@ func authoredNotePlayer(t *testing.T, poly bool) *Player {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	t.Cleanup(p.Close)
 	return p
 }

@@ -12,6 +12,7 @@ func TestLowPeriodReadDoesNotRenderAheadOfLiveInput(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			pcm := make([]byte, frames*8)
 			if _, err := p.Read(pcm); err != nil {
@@ -32,6 +33,7 @@ func TestLowPeriodReadDoesNotRenderAheadOfLiveInput(t *testing.T) {
 			if p.sample != int64(frames*2) || p.read != p.buffered {
 				t.Fatal("live input added render lookahead")
 			}
+			requireNoForeignPlayerWorkers(t, p)
 			if allocations := testing.AllocsPerRun(1000, func() {
 				if _, err := p.Read(pcm); err != nil {
 					panic(err)

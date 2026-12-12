@@ -21,6 +21,7 @@ func TestListeningLoopRestartReconstructsCommittedValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.PlayRange(PlaybackRange{StartTick: 0, EndTick: 2 * ticksPerBar, Loop: true}); err != nil {
 		t.Fatal(err)
@@ -37,6 +38,7 @@ func TestListeningRangeSeekReconstructsCommittedValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.PlayRange(PlaybackRange{StartTick: ticksPerBar, EndTick: 2 * ticksPerBar}); err != nil {
 		t.Fatal(err)
@@ -60,6 +62,7 @@ func TestListeningRangeReplacementEmitsRevisionAndReconstructs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.PlayRange(PlaybackRange{StartTick: 0, EndTick: ticksPerBar / 2, Loop: true}); err != nil {
 		t.Fatal(err)
@@ -100,6 +103,7 @@ func TestNaturalSongWrapKeepsEngineAndCommittedValuesTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	lastBlockPeak(t, p, 3*previewBarBlocks+64)
 	rangeGainCheck(t, p, -9)

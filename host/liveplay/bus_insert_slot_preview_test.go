@@ -2,7 +2,6 @@ package liveplay
 
 import (
 	"math"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -89,6 +88,7 @@ func TestBusPreviewFollowsStageAcrossChainEdit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			control := 0
 			if tc.address == "grit.mix" {
@@ -141,6 +141,7 @@ func TestBusPreviewBeforeActivationNamesItsEffect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	renderPreview(t, p, 4096)
 	if err := p.Offer(busScoreFor(t, []string{"eq", "eq", "eq"}, []string{"lo", "tone", "sweep"})); err != nil {
@@ -171,7 +172,11 @@ func TestBusPreviewBeforeActivationNamesItsEffect(t *testing.T) {
 }
 
 // The render thread allocates nothing when an edit lands with a bus slot
-// preview that survives or is retired.
+// preview that survives or is retired, with the meter ring available and
+// saturated alike: the landing Read makes no more allocations than the same
+// landing Read of a player with no preview, and that control total is itself
+// zero, summed over independent isolated fixtures (see
+// allocation_fixture_test.go).
 func TestBusPreviewRetireDoesNotAllocateOnTheRenderThread(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -181,45 +186,37 @@ func TestBusPreviewRetireDoesNotAllocateOnTheRenderThread(t *testing.T) {
 		{"retired by the name", []string{"eq", "eq", "eq"}, []string{"lo", "tone", "sweep"}},
 		{"retired by the kind", []string{"eq", "reverb"}, []string{"tone", "sweep"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			measure := func(preview bool) uint64 {
-				p, err := New(busScoreFor(t, []string{"eq", "eq"}, []string{"tone", "sweep"}), 48_000)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer p.Close()
-				renderPreview(t, p, 4096)
-				if preview {
-					id, _ := engine.InsertBusSlotParam(1, 0)
-					if _, err := p.SetInsertPreview(0, id, 300, "sweep"); err != nil {
-						t.Fatal(err)
-					}
-				}
-				renderPreview(t, p, 4096)
-				if err := p.Offer(busScoreFor(t, tc.to, tc.toNames)); err != nil {
-					t.Fatal(err)
-				}
-				buf := make([]byte, 256*8)
-				for i := 0; i < 4000; i++ {
-					before := p.trackNames.Load()
-					var m0, m1 runtime.MemStats
-					runtime.GC()
-					runtime.ReadMemStats(&m0)
-					if _, err := p.Read(buf); err != nil {
-						t.Fatal(err)
-					}
-					runtime.ReadMemStats(&m1)
-					if p.trackNames.Load() != before {
-						return m1.Mallocs - m0.Mallocs
-					}
-				}
-				t.Fatal("the edit never landed")
-				return 0
+		for _, saturated := range []bool{false, true} {
+			ring := "available ring"
+			if saturated {
+				ring = "saturated ring"
 			}
-			if control, got := measure(false), measure(true); got > control {
-				t.Fatalf("the Read in which the edit lands made %d allocations with the preview and %d without", got, control)
-			}
-		})
+			t.Run(tc.name+" "+ring, func(t *testing.T) {
+				measure := func(preview bool) uint64 {
+					return landingAllocTotal(t, landingAllocFixtures, func(t *testing.T) *callbackAllocFixture {
+						f := newCallbackAllocFixture(t, busScoreFor(t, []string{"eq", "eq"}, []string{"tone", "sweep"}))
+						p := f.player
+						renderPreview(t, p, 4096)
+						if preview {
+							id, _ := engine.InsertBusSlotParam(1, 0)
+							if _, err := p.SetInsertPreview(0, id, 300, "sweep"); err != nil {
+								t.Fatal(err)
+							}
+						}
+						renderPreview(t, p, 4096)
+						if err := p.Offer(busScoreFor(t, tc.to, tc.toNames)); err != nil {
+							t.Fatal(err)
+						}
+						f.advanceToNextBar(t)
+						return f
+					}, saturated, false)
+				}
+				control, got := measure(false), measure(true)
+				if control != 0 || got > control {
+					t.Fatalf("the landing Read made %d allocations with the preview and %d without, summed over %d isolated fixtures (%s): want the isolated control total to be 0", got, control, landingAllocFixtures, ring)
+				}
+			})
+		}
 	}
 }
 
@@ -259,6 +256,7 @@ func TestBusPreviewBoundsFollowTheKindTable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		for stage := 1; stage < len(kinds); stage += 2 {
 			for control, c := range paramdefs.InsertKindControls(kinds[stage]) {
 				id, _ := engine.InsertBusSlotParam(stage, control)
@@ -319,6 +317,7 @@ func TestBusPreviewCancelRestoresEveryControl(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				registerTestPlayer(t, p)
 				committed, ok := p.CommittedValue(0, id)
 				if !ok {
 					t.Fatalf("%s.%s has no committed value", names[stage], c.Name)
@@ -376,6 +375,7 @@ func TestPreviewOfARemovedOwnerIsReported(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			renderPreview(t, p, 4096)
 			if err := tc.preview(p); err != nil {
@@ -414,6 +414,7 @@ func TestBusPreviewNits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	renderPreview(t, p, 4096)
 	id, _ := engine.InsertBusSlotParam(1, 0)
@@ -460,6 +461,7 @@ func TestBusPreviewNits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, q)
 	defer q.Close()
 	makeup, _ := engine.InsertBusSlotParam(0, 4)
 	_, err = q.SetInsertPreview(0, makeup, 3, "glue")

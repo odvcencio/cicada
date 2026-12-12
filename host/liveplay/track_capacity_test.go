@@ -33,6 +33,7 @@ func TestNativeLastTrackLiveNotesOverridesAndMeters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.SetParam(63, kernel.ParamMixGain, -12); err != nil {
 		t.Fatal(err)
@@ -80,6 +81,7 @@ func TestNativeExpandedMeterWireRetainsLastTrackAndLegacyLayout(t *testing.T) {
 	if err != nil || got != frame {
 		t.Fatalf("expanded roundtrip: %+v %v", got, err)
 	}
+	requireNoForeignPlayerWorkers(t)
 	if allocs := testing.AllocsPerRun(1000, func() { frame.Encode(buf[:]) }); allocs != 0 {
 		t.Fatalf("expanded encoding allocated %g", allocs)
 	}

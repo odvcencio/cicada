@@ -94,6 +94,10 @@ func TestLoudnessRingDropsWholeBlocksWithoutBlockingOrAllocating(t *testing.T) {
 	if got := ring.write.Load(); got != loudnessBlockCount {
 		t.Fatalf("ring advanced by a partial overflow block: write=%d", got)
 	}
+	// A bare ring has no meter worker, so this measurement boundary is
+	// already isolated; player-level measurements use the shared
+	// callbackAllocFixture instead (allocation_fixture_test.go).
+	requireNoForeignPlayerWorkers(t)
 	if got := testing.AllocsPerRun(100, func() {
 		ring.read.Store(ring.write.Load())
 		if !ring.push(left[:], right[:]) {

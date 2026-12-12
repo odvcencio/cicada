@@ -14,6 +14,7 @@ func TestPendingLaunchesCanBeReadDuringAudioAndControlChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	finished := make(chan error, 2)
 	go func() {
 		var output [1024]byte
@@ -71,6 +72,7 @@ func TestPendingSongClearsWhenLandingEventCannotBeDelivered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	for len(p.events) < cap(p.events) {
 		p.events <- Event{Kind: "old"}
 	}
@@ -100,6 +102,7 @@ func TestConcurrentSongRequestsKeepTheQueuedIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	for round := 0; round < 100; round++ {
 		finished := make(chan error, 4)
 		for worker := 0; worker < 4; worker++ {
@@ -135,11 +138,13 @@ func TestQueueSceneLaunchDoesNotAllocate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	requests := make([]*sceneLaunch, 32)
 	for i := range requests {
 		requests[i] = &sceneLaunch{id: uint64(i + 1), name: "main", targetTick: 0}
 	}
 	i := 0
+	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(20, func() {
 		p.launches.Store(requests[i])
 		i++

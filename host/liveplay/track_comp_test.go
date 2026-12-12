@@ -44,6 +44,7 @@ func TestTrackCompressorPreviewReachesOnlyTheTrackWithOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	for _, id := range []kernel.ParamID{kernel.ParamTrackCompThreshold, kernel.ParamTrackCompRatio, kernel.ParamTrackCompAttack, kernel.ParamTrackCompRelease, kernel.ParamTrackCompGain} {
 		value := kernel.Params[id].Min
@@ -90,6 +91,7 @@ func TestTrackCompressorGainPreviewIsRefusedWhileMakeupIsAutomatic(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if _, err := p.SetPreview(0, kernel.ParamTrackCompGain, 3); err == nil || !strings.Contains(err.Error(), "makeup is automatic; write makeup = <dB> to ride it live") {
 		t.Fatalf("gain preview with automatic makeup: %v", err)

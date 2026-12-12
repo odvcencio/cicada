@@ -22,6 +22,7 @@ func TestEffectiveParameterTracksAutomationAndLiveOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, player)
 	defer player.Close()
 	pcm := make([]byte, blockFrames*8)
 	if _, err := io.ReadFull(player, pcm); err != nil {

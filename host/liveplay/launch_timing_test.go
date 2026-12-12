@@ -24,6 +24,7 @@ func TestScoreLaunchNowAndPhraseBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, player)
 			defer player.Close()
 			if err := player.LaunchSceneQuantized("second", timing.quantize); err != nil {
 				t.Fatal(err)
@@ -60,6 +61,7 @@ func TestScoreLaunchNowAndPhraseBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, player)
 	defer player.Close()
 	if err := player.LaunchSceneQuantized("missing", cmd.QuantizePhrase); err == nil {
 		t.Fatal("accepted phrase timing without a phrase")
@@ -73,6 +75,7 @@ func TestImmediateLaunchReportsCurrentBar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, player)
 	defer player.Close()
 	if _, err := io.CopyN(io.Discard, player, 100000*8); err != nil {
 		t.Fatal(err)
@@ -102,6 +105,7 @@ func TestLaunchPhraseFollowsNewestOfferedScore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, player)
 	defer player.Close()
 	for _, bars := range []int{4, 8} {
 		next := testScore(t, "replacement", 120000, engine.Scene{})

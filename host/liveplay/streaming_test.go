@@ -64,6 +64,7 @@ func TestStreamedPlayerClosesDiscardedPendingCurrentAndRejectedScores(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, player)
 	second, secondRuntime := liveStreamingFixture(t)
 	if err := player.Offer(second); err != nil {
 		t.Fatal(err)
@@ -90,6 +91,7 @@ func TestStreamedPlayerRetiresEngineAfterCrossfadeAndRangeReplacement(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, player)
 	defer player.Close()
 	second, secondRuntime := liveStreamingFixture(t)
 	if err := player.Offer(second); err != nil {

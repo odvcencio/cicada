@@ -14,6 +14,7 @@ func TestPreviewDelayedPublicationCannotReachReaddedTrack(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			captured := p.trackNames.Load()
 			original, err := p.SetPreview(0, kernel.ParamMixGain, 0)
@@ -67,11 +68,13 @@ func TestPreviewResolvedTargetRejectsOtherPlayers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	other, err := New(meterScore(t, "second", -6), 48_000)
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, other)
 	defer other.Close()
 	target, err := p.ResolvePreviewTrack("bass")
 	if err != nil {
@@ -90,6 +93,7 @@ func TestPreviewStaleIncarnationRetirementDoesNotAllocate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	target, err := p.ResolvePreviewTrack("bass")
 	if err != nil {
@@ -116,6 +120,7 @@ func TestPreviewStaleIncarnationRetirementDoesNotAllocate(t *testing.T) {
 	iteration := 0
 	retired := true
 	identity := target.names.overrideTrack(target.track)
+	requireNoForeignPlayerWorkers(t, p)
 	allocations := testing.AllocsPerRun(100, func() {
 		snapshot := snapshots[iteration]
 		p.overrides.Store(snapshot)
@@ -140,6 +145,7 @@ func TestPreviewCancelAfterReorderAndIndexReuse(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			bass, err := p.SetPreview(0, kernel.ParamMixGain, 0)
 			if err != nil {
@@ -190,6 +196,7 @@ func TestPreviewRemovedTrackRetiresBeforeIdentityReturns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	version, err := p.SetPreview(0, kernel.ParamMixGain, 0)
 	if err != nil {
@@ -221,6 +228,7 @@ func TestPreviewIdentityPublicationKeepsItsResolvedSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	// Model activation after the control call has resolved and validated bass,
 	// but before it publishes. It must retain that identity from its snapshot.
@@ -259,6 +267,7 @@ func TestPreviewTopologyChangesAndCancellationDoNotAllocate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	reordered := reorderedMeterScore(t, "reordered", [2]string{"lead", "bass"}, -12, -6)
 	reordered.trackNames = makeTrackNames(reordered)
@@ -280,6 +289,7 @@ func TestPreviewTopologyChangesAndCancellationDoNotAllocate(t *testing.T) {
 	iteration := 0
 	var cancelErr error
 	retired := true
+	requireNoForeignPlayerWorkers(t, p)
 	allocations := testing.AllocsPerRun(100, func() {
 		p.overrides.Store(snapshots[iteration])
 		p.applyOverrides(reordered.Engine, reordered, true)

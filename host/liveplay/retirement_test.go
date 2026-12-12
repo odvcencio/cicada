@@ -17,6 +17,8 @@ func TestRetirementBackpressureRetainsEveryEngineWithoutCallbackAllocations(t *t
 	var first, releaseOnce sync.Once
 	var closed atomic.Int32
 	pool := newEngineRetirement(func(e *engine.Engine) { first.Do(func() { close(entered); <-release }); _ = e.Close(); closed.Add(1) })
+	trackTestRetirement(pool)
+	defer untrackTestRetirement(pool)
 	shutdown := false
 	defer func() {
 		if !shutdown {
@@ -39,6 +41,7 @@ func TestRetirementBackpressureRetainsEveryEngineWithoutCallbackAllocations(t *t
 		}
 	}
 	index := 0
+	requireNoForeignPlayerWorkers(t)
 	if allocs := testing.AllocsPerRun(10, func() {
 		if !pool.retire(engines[index]) {
 			panic("retirement rejected")
@@ -89,6 +92,7 @@ func TestHundredNativeReplacementsKeepTelemetrySafeAndReaperDrains(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, player)
 	defer player.Close()
 	if err := player.PlayRange(PlaybackRange{StartTick: 0, EndTick: 1, Loop: true}); err != nil {
 		t.Fatal(err)
