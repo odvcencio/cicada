@@ -53,6 +53,8 @@ class CicadaCapture {
       this.packetFrames = Number.isInteger(data.packetFrames) ? Math.max(0, Math.min(this.maxFrames, data.packetFrames)) : 0;
       this.remaining = data.countInFrames;
       this.countInCursor = 0;
+      // A promotion before recording (a stopped score reloaded) is no gap.
+      this.lastEpoch = this.engineEpoch;
       this.recording = true;
       this.control.postMessage(this.started);
     }

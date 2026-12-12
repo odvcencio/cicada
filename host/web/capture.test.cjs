@@ -127,6 +127,26 @@ test('batched capture flushes before invalid input and preserves its gap',()=>{
   assert.equal(writes[0].timing.Frames,128);assert.equal(writes[1].timing.GapFrames,128);
   assert.equal(writes[1].timing.DeviceFrame,256);assert.equal(writes[1].timing.Flags,2);
 });
+test('engine epoch at begin is the baseline; a mid-take promotion still flags',()=>{
+  const {adapter,writes}=adapterHarness(),inputs=[[new Float32Array(128)]];
+  // Stopped-engine promotion between arm and begin (unchanged score reload)
+  // must not make the first packet a discontinuity (HOSTS-02/CIC-08).
+  adapter.engineEpoch++;
+  adapter.receive({op:'begin',countInFrames:0,packetFrames:2048});
+  adapter.process(inputs,128,0,120000,false);
+  adapter.receive({op:'stop'});adapter.process(inputs,128,128,120000,false);
+  const clean=writes.filter(w=>w.t==='pcm');
+  assert.equal(clean.length,1);assert.equal(clean[0].timing.Flags,0);
+  assert.equal(clean[0].timing.GapFrames,0);assert.equal(clean[0].timing.EngineEpoch,2);
+  // A promotion after begin is a genuine discontinuity and stays flagged.
+  const mid=adapterHarness();mid.adapter.receive({op:'begin',countInFrames:0,packetFrames:2048});
+  mid.adapter.process(inputs,128,0,120000,true);mid.adapter.engineEpoch++;
+  mid.adapter.process(inputs,128,128,120000,true);
+  mid.adapter.receive({op:'stop'});mid.adapter.process(inputs,128,256,120000,false);
+  const flagged=mid.writes.filter(w=>w.t==='pcm');
+  assert.equal(flagged.length,2);assert.equal(flagged[0].timing.Flags,0);
+  assert.ok(flagged[1].timing.Flags&1);
+});
 test('worklet contract uses D descriptor, variable periods, count-in, raw input and pooled gaps',()=>{
   const {adapter,writes,controls}=adapterHarness(),inputs=[[new Float32Array([.1,.2,.3,.4])]];
   adapter.receive({op:'begin',countInFrames:6});
