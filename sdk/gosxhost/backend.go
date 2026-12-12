@@ -132,7 +132,7 @@ func (b Backend) CheckRequiredCapabilities(required uint32) error {
 	}
 	msg := fmt.Sprintf("gosxhost: unsupported required capabilities %s (missing %#x): this host cannot negotiate every capability the score requires", strings.Join(names, ", "), missing)
 	if missing&CapabilityMeters != 0 {
-		msg += fmt.Sprintf("; a metered score is not 4/4 and this host's transport assumes %d ticks per bar", TicksPerBar)
+		msg += "; a metered score is not in 4/4, and this host's transport has a fixed 4/4 bar"
 	}
 	return errors.New(msg)
 }
