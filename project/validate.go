@@ -967,6 +967,7 @@ func ValidateProject(p *Project) error {
 			}
 		}
 		seenSettings := make(map[string]bool, len(scene.Settings))
+		seenControls := make(map[resolvedControlKey]string, len(scene.Settings))
 		for _, setting := range scene.Settings {
 			if setting.Path == "" || seenSettings[setting.Path] {
 				return fmt.Errorf("scene %s has an empty or duplicate setting path %q", scene.ID, setting.Path)
@@ -975,6 +976,11 @@ func ValidateProject(p *Project) error {
 			resolved, err := ResolveParameterPath(p, setting.Path)
 			if err != nil {
 				return err
+			}
+			// Two spellings of one control, such as a.send.hall and
+			// a.send.reverb, would set it twice.
+			if first, duplicate := recordResolvedPath(seenControls, resolved, setting.Path); duplicate {
+				return fmt.Errorf("CICADA-DUPLICATE: scene %s sets one control twice: %s and %s are the same %s (%s)", scene.ID, first, setting.Path, resolved.Descriptor.Path, resolved.Descriptor.ID)
 			}
 			if !resolved.Descriptor.Live && !notation.SceneTempoPath(resolved.Descriptor.ID) {
 				return fmt.Errorf("CICADA-UNSUPPORTED: scene setting %s is not live", setting.Path)
