@@ -30,9 +30,11 @@ func TestMultiFileNativeCallbackAllocationFree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, player)
 		defer player.Close()
 		var output [blockFrames * 8]byte
 		var readErr error
+		requireNoForeignPlayerWorkers(t, player)
 		allocations := testing.AllocsPerRun(1000, func() { _, readErr = player.Read(output[:]) })
 		if readErr != nil || allocations != 0 {
 			t.Fatalf("native callback allocations=%g err=%v", allocations, readErr)

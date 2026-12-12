@@ -130,8 +130,12 @@ cascaded second-order Butterworth sections (Q = 0.707 each; together a
 fourth-order Linkwitz-Riley response, 6 dB down at 100 Hz). The value is
 `20*log10(rms_side / rms_mid)` over the range. 0 dB means the low end sits in
 one channel only; a mono low end reads very low. The measure is absent when
-the low mid is under -70 dBFS RMS, and when the low side is more than 120 dB
-under it, which is a mono low end, so the absence is not a failure.
+the low-passed level over both channels together (the low mid and low side
+powers summed) is under -70 dBFS RMS, and when the low side is more than
+120 dB under the mid, which is a mono low end, so that absence is not a
+failure. Gating on the summed level matters because anti-phase lows drive
+the mid towards zero. The value is capped at +120 dB, so a mid that cancels
+exactly or almost exactly reads 120, never an infinite ratio.
 
 **Side against mid (`stereo_mix.side_vs_mid_lu`).** The integrated loudness
 (BS.1770-4, with the -70 LUFS gate) of the side minus that of the mid, each
@@ -312,6 +316,10 @@ band from bar 7).
   that in mind.
 - A collision says that two tracks hold energy in the same band in the same
   bar. It is not a masking model: it does not say whether either is heard.
+- `masked` and `band_vs_mix_db` pool whole bars: they sum a track and the
+  mix over the bars where the track sounds, so a part that plays alone
+  before or after a louder part in the same bar can read masked: it does when
+  the pooled mix in its bands is 15 dB or more above it.
 - Short-term loudness in the bar table is the window that ends at the bar
   line. At tempos where a bar is shorter than 3 s, it includes the bar
   before. Section loudness starts a fresh meter at the section start, so its

@@ -82,6 +82,7 @@ func TestKeysLiveDeliveryRetainsVelocityPedalAndPitchRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	for _, note := range []int{20, 109} {
 		if err := p.Note("part", note, 100, true); err == nil {
@@ -130,6 +131,7 @@ func TestKeysLiveClassificationPreservesAuthoredOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.NoteExpression("part", 7, 25, .5, .75); err == nil || !strings.Contains(err.Error(), "CICADA-UNSUPPORTED") {
 		t.Fatalf("keys expression did not return an explicit unsupported error: %v", err)
@@ -173,6 +175,7 @@ func TestKeysLiveOwnersSharePitchWithoutReleasingOtherKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	for _, press := range []struct {
 		id              string
@@ -206,6 +209,7 @@ func TestKeysLiveReleaseOverloadClearsHeldAndQueuedNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	for i := 0; i < 128; i++ {
 		if err := p.NoteID("part", 21+i%88, 100, true, fmt.Sprint("old:", i)); err != nil {

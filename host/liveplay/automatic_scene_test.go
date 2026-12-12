@@ -49,6 +49,7 @@ func TestAutomaticSceneTransitionOrdersCommittedValueWithEngine(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			if err := p.StartSongEntry(0, "preview"); err != nil {
 				t.Fatal(err)
@@ -128,6 +129,7 @@ func TestScenePrecedenceAgainstPatchDrainedInTheSameBlock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		defer p.Close()
 		patchGain(t, p, patched)
 		lastBlockPeak(t, p, 1)
@@ -138,6 +140,7 @@ func TestScenePrecedenceAgainstPatchDrainedInTheSameBlock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		defer p.Close()
 		lastBlockPeak(t, p, 4)
 		patchGain(t, p, patched)
@@ -152,6 +155,7 @@ func TestScenePrecedenceAgainstPatchDrainedInTheSameBlock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		defer p.Close()
 		lastBlockPeak(t, p, 4)
 		patchGain(t, p, patched)
@@ -166,6 +170,7 @@ func TestScenePrecedenceAgainstPatchDrainedInTheSameBlock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		defer p.Close()
 		lastBlockPeak(t, p, 4)
 		patchGain(t, p, patched)

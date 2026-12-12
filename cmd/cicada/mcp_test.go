@@ -228,6 +228,11 @@ song { main*2 }
 		t.Fatalf("cli render macro+state produced no outputs: %s", mustMarshal(wantRen))
 	}
 	wantOutputs[0].(map[string]any)["path"] = "ref.wav"
+	// Every render that names an output reports its delivery, which names
+	// the same path.
+	if delivery, ok := wantRen["delivery"].(map[string]any); ok {
+		delivery["path"] = "ref.wav"
+	}
 	if !bytes.Equal(mustMarshal(renDoc), mustMarshal(wantRen)) {
 		t.Fatalf("mcp render macro+state differs:\ngot=%s\nwant=%s", mustMarshal(renDoc), mustMarshal(wantRen))
 	}

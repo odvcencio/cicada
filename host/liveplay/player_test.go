@@ -3,6 +3,7 @@ package liveplay
 import (
 	"io"
 	"math"
+	"runtime"
 	"testing"
 
 	"m31labs.dev/cicada/edit"
@@ -50,6 +51,7 @@ func TestCommittedValueClearsMatchingOverrideOnTheAudioThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.SetParam(0, kernel.ParamMixGain, -3); err != nil {
 		t.Fatal(err)
@@ -87,6 +89,7 @@ func TestCommittedOverrideUsesExactBitsAndGlobalSlotWithoutAllocating(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.SetParam(0, kernel.ParamMixGain, 0); err != nil {
 		t.Fatal(err)
@@ -99,6 +102,8 @@ func TestCommittedOverrideUsesExactBitsAndGlobalSlotWithoutAllocating(t *testing
 		t.Fatal(err)
 	}
 	version := p.overrides.Load().tracks[overrideTrack{}].values[kernel.ParamFxDelayFeedback].version
+	quiescePlayerForAllocMeasurement(t, p)
+	requireNoForeignPlayerWorkers(t, p)
 	if allocs := testing.AllocsPerRun(100, func() {
 		p.noteCommitted(0xff, kernel.ParamFxDelayFeedback, .4)
 	}); allocs != 0 {
@@ -114,6 +119,7 @@ func TestMasterLevelPreviewUsesTheGlobalRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if _, err := p.SetPreview(0, kernel.ParamMixMasterLevel, -12); err == nil {
 		t.Fatal("accepted the master level on track 0")
@@ -138,6 +144,7 @@ func TestLiveParameterOverrideSurvivesOfferedScore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.SetParam(0, kernel.ParamMixGain, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +181,7 @@ func TestLiveParameterOverrideFollowsTrackIDAcrossReorderedScore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.SetParam(0, kernel.ParamMixGain, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -198,6 +206,7 @@ func TestPreviewOverrideAppliesOnTheNextBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	var pcm [blockFrames * 8]byte
 	if _, err := p.Read(pcm[:]); err != nil {
@@ -231,6 +240,7 @@ func TestPreviewValuesFollowThePlayingScoreSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.SetParam(0, kernel.ParamMixGain, 0); err != nil {
 		t.Fatal(err)
@@ -285,6 +295,7 @@ func TestLiveParameterControlsKeepLastValueAcrossConcurrentCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	done := make(chan error, 8)
 	for i := range 8 {
 		go func(index int) { done <- p.SetParam(0, kernel.ParamMixGain, float32(-7+index)) }(i)
@@ -323,6 +334,7 @@ func TestValidatedEditsReplaceAtExactBarAndUseNewTempo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if _, err := io.CopyN(io.Discard, p, (96_000-1)*8); err != nil {
 		t.Fatal(err)
 	}
@@ -393,6 +405,7 @@ func TestLivePlayerRejectsMismatchedSampleRate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.Offer(wrong); err == nil {
 		t.Fatal("queued a score built for a different sample rate")
 	}
@@ -403,6 +416,7 @@ func TestPositionTracksRenderedBarAndStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if got := p.Position(); got != (Position{Bar: 1, Step: 1}) {
 		t.Fatalf("initial position: %+v", got)
 	}
@@ -436,6 +450,7 @@ func TestSceneLaunchLandsAtBarAndUsesNewestRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.LaunchScene("intro"); err != nil {
 		t.Fatal(err)
 	}
@@ -469,6 +484,7 @@ func TestSceneLaunchAfterEditResolvesNewScoreAndRejectsMissingName(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.LaunchScene("new"); err != nil {
 		t.Fatal(err)
 	}
@@ -508,6 +524,7 @@ func TestCanceledSceneDoesNotLaunchOnResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.LaunchScene("intro"); err != nil {
 		t.Fatal(err)
 	}
@@ -537,6 +554,7 @@ func TestSingleTrackPatternLandsAtBar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.SelectPattern("bass", "riff"); err != nil {
 		t.Fatal(err)
 	}
@@ -567,6 +585,7 @@ func TestPatternLaunchResolvesNewSlotAfterScoreSwap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.SelectPattern("bass", "riff"); err != nil {
 		t.Fatal(err)
 	}
@@ -608,6 +627,7 @@ func TestMultipleTracksKeepLatestSlotPerTrack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	for _, request := range []SlotRequest{{"bass", "old"}, {"lead", "tone"}, {"bass", "new"}} {
 		if err := p.SelectPattern(request.Track, request.Pattern); err != nil {
 			t.Fatal(err)
@@ -651,6 +671,7 @@ func TestSongEntryStartsAtItsBarAndReanchorsTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.StartSongEntry(1, "chorus"); err != nil {
 		t.Fatal(err)
 	}
@@ -680,6 +701,7 @@ func TestSongJumpWaitsForCompleteStereoFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	var first [3]byte
 	if _, err := p.Read(first[:]); err != nil {
 		t.Fatal(err)
@@ -713,6 +735,7 @@ func TestSongJumpSupersedesQueuedManualLaunches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.LaunchScene("dusk"); err != nil {
 		t.Fatal(err)
 	}
@@ -740,7 +763,10 @@ func TestSongJumpDoesNotAllocateInAudioReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	var frame [8]byte
+	quiescePlayerForAllocMeasurement(t, p) // also registers cleanup to close this player
+	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(100, func() {
 		if err := p.StartSongEntry(1, "chorus"); err != nil {
 			t.Fatal(err)
@@ -759,6 +785,7 @@ func TestSongEntryUsesOfferedScoreAndDiscardsBufferedOldAudio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	var frame [8]byte
 	if _, err := p.Read(frame[:]); err != nil {
 		t.Fatal(err)
@@ -788,6 +815,7 @@ func TestMissingSongEntryDoesNotConsumePendingEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.Offer(liveSongScore(t, "new", 4)); err != nil {
 		t.Fatal(err)
 	}
@@ -816,6 +844,7 @@ func TestCurrentSceneFollowsSongOrderAndAutomaticTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if got := p.CurrentScene(); got != "dusk" {
 		t.Fatalf("initial scene=%q", got)
@@ -852,6 +881,7 @@ func TestInitialSceneUsesSongOrderInsteadOfDeclarationOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if got := p.CurrentScene(); got != "dusk" {
 		t.Fatalf("initial scene=%q", got)
@@ -869,6 +899,7 @@ func TestPlayerPublishesTransportFramesWhileRendering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	pub := NewPublisher()
 	p.SetPublisher(pub)
@@ -890,6 +921,7 @@ func TestTelemetrySkipsTransportFrameBeforeFirstBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	pub := NewPublisher()
 	p.SetPublisher(pub)
@@ -904,6 +936,7 @@ func TestTelemetryFollowsHostPlayingFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	pub := NewPublisher()
 	p.SetPublisher(pub)
@@ -928,6 +961,7 @@ func TestTelemetryKeepsPreviousFrameWhileCounterIsOdd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	pub := NewPublisher()
 	p.SetPublisher(pub)
@@ -949,6 +983,7 @@ func TestTelemetryDetachedPublisherReceivesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	pub := NewPublisher()
 	p.SetPublisher(pub)
@@ -992,6 +1027,7 @@ func TestEditsSwapOnTheBarAfterASceneTempoChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if got := p.BPMMilli(); got != 120_000 {
 		t.Fatalf("tempo before the change = %d", got)
 	}
@@ -1042,18 +1078,38 @@ func TestEditsSwapOnTheBarAfterASceneTempoChange(t *testing.T) {
 }
 
 // Bar boundaries that step the tempo keep the native callback allocation free.
+// The single Read that crosses the tempo-step bar line is measured on its
+// own (advance to the bar line unmeasured, then count that one Read with
+// runtime MemStats): averaging over many Reads with testing.AllocsPerRun
+// would divide a single tempo-step allocation away to zero.
 func TestSceneTempoNativeCallbackAllocationFree(t *testing.T) {
-	p, err := New(tempoSongScore(t, "alloc"), 48_000)
-	if err != nil {
+	f := newCallbackAllocFixture(t, tempoSongScore(t, "alloc"))
+	p := f.player
+	if got := p.BPMMilli(); got != 120_000 {
+		t.Fatalf("tempo before the bar line = %d, want 120000", got)
+	}
+	// The first bar ends at 96000 frames; advance to it without measuring.
+	f.advanceToNextBar(t)
+	// The tempo must still be unchanged here, so that the step to 60000
+	// checked after the measured Read happens inside the measured window.
+	if got := p.BPMMilli(); got != 120_000 {
+		t.Fatalf("tempo after advancing to the bar line = %d, want 120000 (the step happened before the measured Read)", got)
+	}
+	f.joinMeters()
+	f.prepareMeterRing(t, false)
+	requireNoForeignPlayerWorkers(t, p)
+	runtime.GC()
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
+	if _, err := p.Read(f.buf[:256*8]); err != nil {
 		t.Fatal(err)
 	}
-	defer p.Close()
-	var output [blockFrames * 8]byte
-	var readErr error
-	// Run past the first bar, which ends at 96000 frames.
-	allocations := testing.AllocsPerRun(96_000/blockFrames+200, func() { _, readErr = p.Read(output[:]) })
-	if readErr != nil || allocations != 0 || p.BPMMilli() != 60_000 {
-		t.Fatalf("allocations=%g err=%v tempo=%d", allocations, readErr, p.BPMMilli())
+	runtime.ReadMemStats(&m1)
+	if got := p.BPMMilli(); got != 60_000 {
+		t.Fatalf("tempo after the measured Read = %d, want 60000: the measured Read did not cross the tempo-step bar line", got)
+	}
+	if allocations := m1.Mallocs - m0.Mallocs; allocations != 0 {
+		t.Fatalf("the Read crossing the tempo-step bar line made %d allocations, want 0", allocations)
 	}
 }
 
@@ -1076,6 +1132,7 @@ func TestEditsFollowTheTempoOfAManualSceneLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	if err := p.LaunchScene("slow"); err != nil {
 		t.Fatal(err)
 	}
@@ -1142,6 +1199,7 @@ func TestEditsLandOnTheLoopSeamBarLinesAcrossLoops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	const bar = 9 // the tenth bar line, three passes in
 	boundary := reference.FramesBetweenTicks(0, int64(bar+1)*ticksPerBar)
 	before := reference.FramesBetweenTicks(0, int64(bar)*ticksPerBar)
@@ -1199,6 +1257,7 @@ func TestImmediateSpeedupMidBarKeepsPlayingAndEditsLandOnTheNextBarLine(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	// Stop one block before the bar line at frame 96000 and launch at once.
 	if _, err := io.CopyN(io.Discard, p, (96_000-blockFrames)*8); err != nil {
 		t.Fatal(err)

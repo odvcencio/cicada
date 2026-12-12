@@ -17,6 +17,7 @@ func TestListeningRangeStopsAtExactExclusiveEndAndLoopsAtPickup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			r := PlaybackRange{StartTick: start, EndTick: start + 320, Loop: loop}
 			if err := p.PlayRange(r); err != nil {
 				t.Fatal(err)
@@ -58,6 +59,7 @@ func TestListeningRangeStopsAtExactExclusiveEndAndLoopsAtPickup(t *testing.T) {
 
 func TestListeningJumpWaitsForStereoFrameAndClearContinuesSong(t *testing.T) {
 	p, _ := New(testScore(t, "range", 120_000), 48_000)
+	registerTestPlayer(t, p)
 	defer p.Close()
 	var part [8]byte
 	_, _ = io.ReadFull(p, part[:3])
@@ -82,6 +84,7 @@ func TestListeningJumpWaitsForStereoFrameAndClearContinuesSong(t *testing.T) {
 
 func TestShortLoopTakesLatestEditAndNewBoundsWithoutAudioAllocations(t *testing.T) {
 	p, _ := New(testScore(t, "initial", 120_000), 48_000)
+	registerTestPlayer(t, p)
 	defer p.Close()
 	r := PlaybackRange{StartTick: 960, EndTick: 1200, Loop: true}
 	if err := p.PlayRange(r); err != nil {
@@ -95,6 +98,7 @@ func TestShortLoopTakesLatestEditAndNewBoundsWithoutAudioAllocations(t *testing.
 	if err := p.Offer(next); err != nil {
 		t.Fatal(err)
 	}
+	requireNoForeignPlayerWorkers(t, p)
 	if n := testing.AllocsPerRun(200, func() { _, _ = io.ReadFull(p, pcm[:]) }); n != 0 {
 		t.Fatalf("range callback allocated: %g", n)
 	}

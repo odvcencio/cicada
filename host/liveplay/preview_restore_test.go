@@ -33,6 +33,7 @@ func TestPreviewUnavailableRestoreRetiresAndReports(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			version, err := p.SetPreview(0, kernel.ParamDrumSdTune, 1)
 			if err != nil {
@@ -64,6 +65,7 @@ func TestPreviewUnavailableRestoreDoesNotAllocateOnTheRenderThread(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		defer p.Close()
 		var snapshots [101]*liveOverrides
 		var versions [101]uint64
@@ -77,6 +79,7 @@ func TestPreviewUnavailableRestoreDoesNotAllocateOnTheRenderThread(t *testing.T)
 		var output [blockFrames * 8]byte
 		var readErr error
 		iteration := 0
+		requireNoForeignPlayerWorkers(t, p)
 		allocations := testing.AllocsPerRun(100, func() {
 			p.overrides.Store(snapshots[iteration])
 			p.CancelPreviewWait(versions[iteration])

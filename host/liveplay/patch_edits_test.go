@@ -67,6 +67,7 @@ func TestStepPatchLandsAtTheNextStepBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	target, err := p.ResolvePreviewTrack("bass")
 	if err != nil {
@@ -92,6 +93,7 @@ func TestStepPatchLandsAtTheNextStepBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, control)
 	defer control.Close()
 	if first := firstSound(readFrames(t, control, 24_000)); first >= 0 {
 		t.Fatalf("silent slot sounded without a patch at frame %d", first)
@@ -104,6 +106,7 @@ func TestSceneBindingPatchChangesTheNextLaunch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		defer p.Close()
 		if patched {
 			target, err := p.ResolvePreviewTrack("bass")
@@ -141,6 +144,7 @@ func TestStepAndBindingPatchesRejectStaleOrUnknownTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	arena := NewPatchArena(3)
 	bass, _ := p.ResolvePreviewTrack("bass")
@@ -203,6 +207,7 @@ func TestStepPatchUsesTheLiveTempoAfterASceneTempoChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	const patchFrame = 156_160 // block 610: 60,160 frames into the 60 BPM bar
 	_ = readFrames(t, p, patchFrame)
@@ -249,6 +254,7 @@ func TestSceneBindingPatchReachesTracksBeyondSixteen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	target, err := p.ResolvePreviewTrack("t17")
 	if err != nil || target.track != 17 {
@@ -289,6 +295,7 @@ func TestSceneBindingPatchIsCheckedAgainstTheReplacementEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	target, err := p.ResolvePreviewTrack("bass")
 	if err != nil {
@@ -315,6 +322,7 @@ func TestSceneBindingPatchIsCheckedAgainstTheReplacementEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, q)
 	defer q.Close()
 	target, _ = q.ResolvePreviewTrack("bass")
 	batch = arena.Begin(2)
@@ -336,6 +344,7 @@ func TestStepPatchInTheLastStepOfALoopSoundsAfterTheRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	loop := PlaybackRange{StartTick: 0, EndTick: ticksPerBar, Loop: true}
 	if err := p.PlayRange(loop); err != nil {
@@ -373,6 +382,7 @@ func TestStepPatchLandsInARangeShorterThanOneStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.PlayRange(PlaybackRange{StartTick: 0, EndTick: 100, Loop: true}); err != nil {
 		t.Fatal(err)
@@ -420,6 +430,7 @@ func TestPatternBatchIsCheckedAgainstTheReplacementEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	arena := NewPatchArena(2)
 	batch := batchFor(arena, p, 1)
@@ -442,6 +453,7 @@ func TestPatternBatchIsCheckedAgainstTheReplacementEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, q)
 	defer q.Close()
 	if err := q.Patch(batchFor(arena, q, 2)); err != nil {
 		t.Fatal(err)
@@ -500,6 +512,7 @@ func TestStepEditsLandInShortLoopsWithAParameterBatchBehind(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			if err := p.PlayRange(PlaybackRange{StartTick: test.start, EndTick: test.end, Loop: true}); err != nil {
 				t.Fatal(err)
@@ -599,6 +612,7 @@ func TestDependentBatchesAreValidatedInExecutionOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		t.Cleanup(p.Close)
 		arena := publishDependent(t, p, batches...)
 		samples := readFrames(t, p, 96_000+blockFrames)
@@ -669,6 +683,7 @@ func TestDependentBatchesAcrossAQueuedBackwardSeek(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			_ = readFrames(t, p, 2*96_000) // two bars in, so the seek goes backward
 			target, _ := p.ResolvePreviewTrack("bass")
@@ -748,6 +763,7 @@ func TestSeeksPublishedAfterAcceptedBatchesNeverReorderThem(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			_ = readFrames(t, p, 96_000+blockFrames)
 			target, _ := p.ResolvePreviewTrack("bass")
@@ -784,6 +800,7 @@ func TestSeekLandsEarlierEditsAndNotLaterOnes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		t.Cleanup(p.Close)
 		if err := p.PlayRange(loop); err != nil {
 			t.Fatal(err)

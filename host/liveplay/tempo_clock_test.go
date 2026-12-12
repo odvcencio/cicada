@@ -40,6 +40,7 @@ func TestRenderedTempoForecastMatchesTheAudioClock(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					registerTestPlayer(t, p)
 					defer p.Close()
 					start := int64(3840) - tempos[0]*seq.PPQ/600000 // About 100 ms before the boundary.
 					if err := p.PlayRange(PlaybackRange{StartTick: start, EndTick: 7680, Loop: true}); err != nil {

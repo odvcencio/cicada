@@ -62,6 +62,7 @@ func TestStereoMeterFramesFollowPanThroughThePlayer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	frame := lastMeterFrame(t, p, 48_000*8/4)
 	track := frame.Tracks[0]
@@ -78,6 +79,7 @@ func TestMeterFrameCarriesGainReductionAndPreLimiterOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, quiet)
 	defer quiet.Close()
 	frame := lastMeterFrame(t, quiet, 48_000*8/2)
 	if frame.PreLimiterOver() || frame.LimiterGR != 0 {
@@ -87,6 +89,7 @@ func TestMeterFrameCarriesGainReductionAndPreLimiterOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, squeezed)
 	defer squeezed.Close()
 	if frame = lastMeterFrame(t, squeezed, 48_000*8/2); frame.CompGR <= 0 {
 		t.Fatalf("a signal above the compressor threshold reported no gain reduction: %+v", frame.CompGR)
@@ -95,6 +98,7 @@ func TestMeterFrameCarriesGainReductionAndPreLimiterOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, loud)
 	defer loud.Close()
 	frame = lastMeterFrame(t, loud, 48_000*8/2)
 	if !frame.PreLimiterOver() || frame.LimiterGR <= 0 {
@@ -146,6 +150,7 @@ func TestCPULoadEMAIsReportedAndRenderDoesNotAllocate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if p.CPULoad() != 0 {
 		t.Fatalf("load before any block: %g", p.CPULoad())
@@ -158,6 +163,7 @@ func TestCPULoadEMAIsReportedAndRenderDoesNotAllocate(t *testing.T) {
 		t.Fatalf("CPU load EMA %g is not a plausible fraction of the block budget", load)
 	}
 	var frame [blockFrames * 8]byte
+	requireNoForeignPlayerWorkers(t, p)
 	if allocs := testing.AllocsPerRun(100, func() {
 		if _, err := p.Read(frame[:]); err != nil {
 			t.Fatal(err)
@@ -174,6 +180,7 @@ func TestRangeReplacementKeepsStereoMeterSeparation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	replacement := meterScore(t, "replacement", -6)
 	r := PlaybackRange{StartTick: 0, EndTick: 2 * ticksPerBar, Loop: true}

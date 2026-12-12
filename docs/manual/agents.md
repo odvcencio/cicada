@@ -786,6 +786,23 @@ lists every stem file, with `role` `stem:<file name>`. With `--export`,
 `integrated_lufs` and `true_peak_dbtp`, as the stem manifest records them; only
 `master.wav` carries that gain.
 
+Every `render --json` that names an output file reports `delivery` (`path`
+always; `stage` and `error` only for the failure statuses); usage errors and
+`stems` have none. `published`: the file is in place, in every format (a plain
+`.wav` too). `published_with_error`: the file is in place and listed in
+`outputs`; a later step failed (`stage: permission`, with `error`). A plain
+`.wav` render whose new file is in place but cannot be read back also reports
+`published_with_error`, at `stage: metadata`, and is not listed in `outputs`.
+`unpublished`: nothing new reached the path, and a file already there is left
+as it was; `stage` is `render` when the render itself failed (the top-level
+`error` says why and `delivery` has no `error`), or `flac_encode`, `metadata`
+or `rename` with `error` (describing the rendered WAV of a `.flac` or
+`--meta` render is `metadata`).
+`withheld`: by policy, nothing new was written; a file already at the path is
+left as it was (the true-peak ceiling, or a loudness shortfall whose candidate
+may not be written). After a loudness shortfall, `error.code` stays the
+shortfall code and `delivery` reports the file.
+
 With `--normalize`, `normalize` says what it did: `applied` and the `gain_db`
 it applied. A range whose output peak is below one 24-bit step (2^-23: rests
 only, a silent track's stem, or the end of a decayed tail) is not normalized.
@@ -798,7 +815,10 @@ With a loudness target (`--loudness`, or `--export` with a profile that sets
 one), `loudness` gives the target and tolerance, the measured
 `integrated_lufs`, `true_peak_dbtp` and `sample_peak_dbfs`, the
 `applied_gain_db`, whether `target_met`, the passes, where the gain went
-(`gain_stage`), the limiters' gain reduction and the DC correction. A
+(`gain_stage`), the limiters' gain reduction and the DC correction.
+`tolerance_lu` is the effective tolerance: an explicit `--loudness-tolerance`
+(0 is kept), else the built-in preset's (atsc-a85: 2 LU), else 0.5; a score
+export block supplies none. A
 measurement is `null` when there is none. `gain_stage` says where the gain
 enters: `master_input` when there is no master chain, or the last limiter, or
 a clipper directly before it, is the first insert (the gain joins the master
@@ -1214,7 +1234,10 @@ short-term loudness, true and sample peak, RMS, PLR, crest factor, DC per
 channel, clipped samples and `silent`. A value that cannot be measured is
 null. Another sample rate gives `unsupported_sample_rate`. `--preset` (`streaming`,
 `apple`, `ebu-r128`, `atsc-a85` or `cd`) adds that delivery preset's checks;
-`--lufs`, `--lufs-tolerance` and `--true-peak-max` override its values. The exit status is 0
+`--lufs` and `--true-peak-max` override its values; the preset's tolerance
+applies even when `--lufs` is given, `--lufs-tolerance` (0 included) overrides
+it, and each `integrated_lufs` check carries `tolerance`, the effective
+tolerance in LU. The exit status is 0
 when every file is measured and every check passes, 1 otherwise, and 2 for a
 usage error.
 
@@ -1836,7 +1859,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `apply` | `score`, `revision`, `source_revision`, `revisions`, `intents`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --json`) — previews or writes revision-checked edits and records undo history; replay a preview's `source_revision` and `file_revisions` (as `revisions`) to commit exactly the previewed sources |
 | `undo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --undo --json`) — previews or restores the score before its last written edit |
 | `redo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --redo --json`) — previews or reapplies the last undone edit |
-| `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `normalize`, `export`, `macros`, `state` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root`, optionally with `--macro` / `--state` overrides |
+| `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `loudness_tolerance`, `normalize`, `export`, `macros`, `state` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root`, optionally with `--macro` / `--state` overrides; `loudness_tolerance` (0 to 10 LU, passed as `--loudness-tolerance`) and `normalize: false` are passed on |
 | `audition` | `score`, `from`, `bars`, `tracks`, `against`, `macros`, `state`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness, true peaks, and optional reference WAV comparison (`--against`) |
 | `studio_status` | `studio_url` | `cicada.studio_status.v1` — reads current revision, tracks, patterns, and transport status from a running loopback Studio instance |
 | `studio_health` | `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |

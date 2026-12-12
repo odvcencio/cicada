@@ -1,0 +1,36 @@
+cicada 2
+title "Flush check: a graph envelope released, then the note again"
+tempo 120
+key c major
+seed 1
+
+instrument tone {
+  voice mono {
+    out = sine(pitch) * env(gate, 90ms)
+  }
+}
+
+track lead tone {}
+
+pattern note notes steps=4 {
+  gate = 50%
+  c4 . . .
+}
+
+pattern hush notes steps=4 {
+  . . . .
+}
+
+scene play {
+  lead = note
+}
+
+scene rest {
+  lead = hush
+}
+
+song {
+  play*1
+  rest*2
+  play*1
+}

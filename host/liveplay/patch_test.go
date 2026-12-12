@@ -40,6 +40,7 @@ func TestPatchBeforeStructuralOfferCannotOverwriteReplacement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			arena := NewPatchArena(2)
 			old := arena.Begin(1)
@@ -117,6 +118,7 @@ func TestPatchAndOfferConcurrentPublicationOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	const producers = 8
 	arena := NewPatchArena(producers)
@@ -185,6 +187,7 @@ func TestReplacementSupersedesDeferredPatchesWithoutAllocation(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				registerTestPlayer(t, p)
 				players[i] = p
 				t.Cleanup(p.Close)
 				arena := NewPatchArena(10)
@@ -224,14 +227,14 @@ func TestReplacementSupersedesDeferredPatchesWithoutAllocation(t *testing.T) {
 					p.sample = p.nextBarSample
 				}
 			}
-			// AllocsPerRun counts mallocs from every goroutine. Each player's
-			// off-thread loudness meter allocates a snapshot every 100 ms, so a
-			// slow window under load would count meter work, not render work.
-			// Stop the meters; Read still pushes blocks into their rings.
+			// AllocsPerRun counts mallocs from every goroutine. Quiesce each
+			// player's meter and retirement workers (see the shared fixture);
+			// Read still pushes blocks into their rings.
 			for _, p := range players {
-				p.loudness.close()
+				quiescePlayerForAllocMeasurement(t, p)
 			}
 			i := 0
+			requireNoForeignPlayerWorkers(t, players[:]...)
 			allocs := testing.AllocsPerRun(20, func() {
 				p := players[i]
 				if _, err := p.Read(pcm[:]); err != nil {
@@ -275,6 +278,7 @@ func TestPatchCapacityBurstDefersWithoutFaultOrAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	arena := NewPatchArena(16)
 	for revision := uint64(1); revision <= 9; revision++ {
@@ -303,11 +307,12 @@ func TestPatchCapacityBurstDefersWithoutFaultOrAllocation(t *testing.T) {
 	if p.LandedRevision() != 9 || arena.Free() != 16 {
 		t.Fatal("deferred patches did not land/recycle")
 	}
-	// Count the patch/render path without the off-thread loudness snapshots,
-	// which allocate while a slow or race-instrumented burst is measured.
-	// Read still publishes its audio blocks to the stopped meter's ring.
-	p.loudness.close()
+	// Count the patch/render path without the off-thread loudness snapshots
+	// and engine retirement, which allocate while a slow or race-instrumented
+	// burst is measured. Read still publishes to the stopped meter's ring.
+	quiescePlayerForAllocMeasurement(t, p)
 	base := uint64(9)
+	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(50, func() {
 		for revision := base + 1; revision <= base+9; revision++ {
 			batch := arena.Begin(revision)
@@ -342,6 +347,7 @@ func TestPatchSeekReconstructionDoesNotAllocate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	arena := NewPatchArena(1)
 	batch := arena.Begin(1)
@@ -353,7 +359,9 @@ func TestPatchSeekReconstructionDoesNotAllocate(t *testing.T) {
 	if _, err := p.Read(pcm[:]); err != nil {
 		t.Fatal(err)
 	}
+	quiescePlayerForAllocMeasurement(t, p)
 	index := 0
+	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(50, func() {
 		index = 2 - index
 		if err := p.StartSongEntry(index, []string{"preview", "later", "last"}[index]); err != nil {
@@ -380,6 +388,7 @@ func TestPatchAppliesAtNextBlockWithoutAllocating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	arena := NewPatchArena(64)
 	target, err := p.ResolvePreviewTrack("bass")
@@ -388,6 +397,8 @@ func TestPatchAppliesAtNextBlockWithoutAllocating(t *testing.T) {
 	}
 	var pcm [blockFrames * 8]byte
 	revision := uint64(0)
+	quiescePlayerForAllocMeasurement(t, p)
+	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(50, func() {
 		revision++
 		batch := arena.Begin(revision)
@@ -436,6 +447,7 @@ func TestPatchSharesPreparedRecipeValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	arena := NewPatchArena(1)
 	target, _ := p.ResolvePreviewTrack("bass")
@@ -466,6 +478,7 @@ func TestPatchPreviewRetirementDoesNotAllocate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	arena := NewPatchArena(1)
 	target, _ := p.ResolvePreviewTrack("bass")
@@ -477,7 +490,9 @@ func TestPatchPreviewRetirementDoesNotAllocate(t *testing.T) {
 		snapshots[i] = p.overrides.Load()
 	}
 	var pcm [blockFrames * 8]byte
+	quiescePlayerForAllocMeasurement(t, p)
 	iteration := 0
+	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(50, func() {
 		p.overrides.Store(snapshots[iteration])
 		batch := arena.Begin(uint64(iteration + 1))
@@ -503,6 +518,7 @@ func TestPatchResolvesReordersAndRejectsReaddedIncarnationsAtomically(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	arena := NewPatchArena(2)
 	target, _ := p.ResolvePreviewTrack("bass")
@@ -554,6 +570,7 @@ func TestPatchCapacityAndCloseReturnAllBatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	arena := NewPatchArena(2)
 	batch := arena.Begin(1)
@@ -579,6 +596,7 @@ func TestPatchRetiresMatchingPreviewAndCancelRestoresNewCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	arena := NewPatchArena(1)
 	target, _ := p.ResolvePreviewTrack("bass")
@@ -615,6 +633,7 @@ func TestPatchRejectsInvalidBatchAndRecyclesPressure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	arena := NewPatchArena(34)
 	target, _ := p.ResolvePreviewTrack("bass")

@@ -221,7 +221,7 @@ func mcpToolTable() []mcpTool {
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpRedo, applySchema,
 			"inspect one score at a time"},
 		{mcpwire.Tool{Name: "render", Title: "Render a score to WAV", Description: "Render a score inside the root to a WAV inside the root, optionally targeting loudness (cicada.render.v1)." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "output": map[string]any{"type": "string", "description": "output path inside the root ending in .wav"}, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tail": map[string]any{"type": "string"}, "rate": map[string]any{"type": "integer"}, "bits": map[string]any{"type": "integer"}, "loudness": map[string]any{"type": "number"}, "true_peak_max": map[string]any{"type": "number"}, "normalize": map[string]any{"type": "boolean"}, "export": map[string]any{"type": "string"}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}}), OutputSchema: mcpRenderSchema(), Annotations: readWrite()}, mcpRender, renderSchema,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "output": map[string]any{"type": "string", "description": "output path inside the root ending in .wav"}, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tail": map[string]any{"type": "string"}, "rate": map[string]any{"type": "integer"}, "bits": map[string]any{"type": "integer"}, "loudness": map[string]any{"type": "number"}, "true_peak_max": map[string]any{"type": "number"}, "loudness_tolerance": map[string]any{"type": "number", "minimum": 0, "maximum": 10, "description": "loudness tolerance in LU; an explicit 0 is kept"}, "normalize": map[string]any{"type": "boolean"}, "export": map[string]any{"type": "string"}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}}), OutputSchema: mcpRenderSchema(), Annotations: readWrite()}, mcpRender, renderSchema,
 			"render fewer bars"},
 		{mcpwire.Tool{Name: "audition", Title: "Measure what a score sounds like", Description: "Analyze heard key, harmony mismatches, masking, brightness, loudness and true peaks of a score (cicada.audition.v1)." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tracks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "against": map[string]any{"type": "string", "description": "reference WAV path inside the root ending in .wav"}, "target": map[string]any{"type": "string", "enum": scoreaudition.ValidTargetGenres()}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}, "peaks": map[string]any{"type": "integer"}, "detail": map[string]any{"type": "boolean"}, "no_bands": map[string]any{"type": "boolean"}}), OutputSchema: mcpAuditionSchema(), Annotations: readOnly()}, mcpAudition, scoreaudition.Schema,
@@ -659,19 +659,20 @@ func mcpMacroStateArgs(args []string, macros map[string]float64, state string) [
 
 func mcpRender(arguments json.RawMessage) (any, bool) {
 	var in struct {
-		Score       string             `json:"score"`
-		Output      string             `json:"output"`
-		From        *int               `json:"from"`
-		Bars        *int               `json:"bars"`
-		Tail        string             `json:"tail"`
-		Rate        *int               `json:"rate"`
-		Bits        *int               `json:"bits"`
-		Loudness    *float64           `json:"loudness"`
-		TruePeakMax *float64           `json:"true_peak_max"`
-		Normalize   *bool              `json:"normalize"`
-		Export      string             `json:"export"`
-		Macros      map[string]float64 `json:"macros"`
-		State       string             `json:"state"`
+		Score             string             `json:"score"`
+		Output            string             `json:"output"`
+		From              *int               `json:"from"`
+		Bars              *int               `json:"bars"`
+		Tail              string             `json:"tail"`
+		Rate              *int               `json:"rate"`
+		Bits              *int               `json:"bits"`
+		Loudness          *float64           `json:"loudness"`
+		TruePeakMax       *float64           `json:"true_peak_max"`
+		LoudnessTolerance *float64           `json:"loudness_tolerance"`
+		Normalize         *bool              `json:"normalize"`
+		Export            string             `json:"export"`
+		Macros            map[string]float64 `json:"macros"`
+		State             string             `json:"state"`
 	}
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(renderSchema, "usage", err)
@@ -704,8 +705,13 @@ func mcpRender(arguments json.RawMessage) (any, bool) {
 	if in.TruePeakMax != nil {
 		args = append(args, "--true-peak-max", strconv.FormatFloat(*in.TruePeakMax, 'g', -1, 64))
 	}
-	if in.Normalize != nil && *in.Normalize {
-		args = append(args, "--normalize=true")
+	if in.LoudnessTolerance != nil {
+		args = append(args, "--loudness-tolerance", strconv.FormatFloat(*in.LoudnessTolerance, 'g', -1, 64))
+	}
+	// An explicit normalize, false included, is passed on: false must win
+	// over an export that normalizes, so it cannot be dropped as a default.
+	if in.Normalize != nil {
+		args = append(args, "--normalize="+strconv.FormatBool(*in.Normalize))
 	}
 	if in.Export != "" {
 		args = append(args, "--export", in.Export)

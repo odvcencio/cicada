@@ -27,12 +27,13 @@ type deliveryRequest struct {
 func isFLACPath(path string) bool { return strings.EqualFold(filepath.Ext(path), ".flac") }
 
 // builtinExport turns a built-in delivery preset into the export settings
-// that a score would declare, plus the loudness tolerance of the preset. A
+// that a score would declare, plus the preset itself, so the caller resolves
+// each option (tolerance included) through the shared preset resolution. A
 // score's own export of the same name wins over it (see applyExportTarget).
-func builtinExport(name string) (*project.Export, float64, bool) {
+func builtinExport(name string) (*project.Export, *delivery.Preset, bool) {
 	preset, ok := delivery.Presets[name]
 	if !ok {
-		return nil, 0, false
+		return nil, nil, false
 	}
 	selected := &project.Export{ID: preset.Name, Rate: preset.Rate, Bits: preset.Bits}
 	if preset.LoudnessLUFS != nil {
@@ -40,7 +41,8 @@ func builtinExport(name string) (*project.Export, float64, bool) {
 	}
 	peak := preset.TruePeakDBTP
 	selected.TruePeak = &project.Value{Unit: "dbtp", Number: &peak}
-	return selected, preset.ToleranceLU, true
+	p := preset
+	return selected, &p, true
 }
 
 // builtinExportNames lists the built-in preset names for a message.
@@ -163,6 +165,74 @@ func sortedTagKeys(tags delivery.Tags) []string {
 	return keys
 }
 
+// Delivery stages, named in a deliveryFailureError and in the JSON
+// delivery report. A rename failure is its own stage: the encode or
+// metadata step wrote its temporary file but could not publish it.
+const (
+	deliveryStageFLACEncode = "flac_encode"
+	deliveryStageMetadata   = "metadata"
+	deliveryStageRename     = "rename"
+	deliveryStagePermission = "permission"
+)
+
+// Seams for the delivery steps finish performs; tests replace them to fail
+// the way a full disk, a bad tag and a refused chmod do.
+var (
+	deliveryTranscodeWAVToFLAC = delivery.TranscodeWAVToFLAC
+	deliveryInsertBWF          = delivery.InsertBWF
+	deliveryChmod              = os.Chmod
+)
+
+// deliveryFailureError is one failed delivery step. Published reports
+// whether the output file reached disk anyway: a chmod refused after the
+// encode or metadata step renamed its file over the output publishes the
+// file and fails only the bookkeeping, while an encode, metadata or rename
+// failure publishes nothing and leaves any old destination as it was.
+type deliveryFailureError struct {
+	Stage     string
+	Path      string
+	Err       error
+	Published bool
+}
+
+func (e *deliveryFailureError) Error() string {
+	return fmt.Sprintf("delivery of %s failed at %s (%s): %v", e.Path, e.Stage, e.Status(), e.Err)
+}
+
+func (e *deliveryFailureError) Unwrap() error { return e.Err }
+
+// Status is the delivery state an agent reports beside the error.
+func (e *deliveryFailureError) Status() string {
+	if e.Published {
+		return "published_with_error"
+	}
+	return "unpublished"
+}
+
+// deliveryStageFor names the stage of err, or the step's own stage when the
+// failure is not a refused rename.
+func deliveryStageFor(err error, stage string) string {
+	var link *os.LinkError
+	if errors.As(err, &link) && link.Op == "rename" {
+		return deliveryStageRename
+	}
+	return stage
+}
+
+// shortfallDeliveryError joins a loudness shortfall with the failure to
+// deliver its best pass, so neither error replaces the other: the shortfall
+// stays the primary code and the delivery failure is reported beside it.
+type shortfallDeliveryError struct {
+	shortfall error
+	delivery  error
+}
+
+func (e *shortfallDeliveryError) Error() string {
+	return e.shortfall.Error() + "; " + e.delivery.Error()
+}
+
+func (e *shortfallDeliveryError) Unwrap() []error { return []error{e.shortfall, e.delivery} }
+
 // deliveryPlan carries one render through its delivery step. With no .flac
 // name and no --meta it does nothing: work is the output itself and the render
 // is the one it always was. Otherwise the render writes a temporary WAV beside
@@ -224,13 +294,13 @@ func (p *deliveryPlan) finish() (deliveredFile, error) {
 	result := deliveredFile{Format: "wav", Metadata: p.tags}
 	if p.flac {
 		result.Format = "flac"
-		if err := delivery.TranscodeWAVToFLAC(p.work, p.output, p.tags); err != nil {
-			return result, fmt.Errorf("writing %s: %w", p.output, err)
+		if err := deliveryTranscodeWAVToFLAC(p.work, p.output, p.tags); err != nil {
+			return result, &deliveryFailureError{Stage: deliveryStageFor(err, deliveryStageFLACEncode), Path: p.output, Err: fmt.Errorf("writing %s: %w", p.output, err)}
 		}
 	} else {
 		meta, err := delivery.BWFFromTags(p.tags)
 		if err != nil {
-			return result, err
+			return result, &deliveryFailureError{Stage: deliveryStageMetadata, Path: p.output, Err: err}
 		}
 		// The bext loudness fields come from the rendered file itself.
 		if measured, err := wavmeter.MeasureFile(p.work); err == nil {
@@ -240,12 +310,16 @@ func (p *deliveryPlan) finish() (deliveredFile, error) {
 			meta.MaxMomentaryLUFS = measured.MaxMomentaryLUFS
 			meta.MaxShortTermLUFS = measured.MaxShortTermLUFS
 		}
-		if err := delivery.InsertBWF(p.work, p.output, meta); err != nil {
-			return result, fmt.Errorf("writing %s: %w", p.output, err)
+		if err := deliveryInsertBWF(p.work, p.output, meta); err != nil {
+			return result, &deliveryFailureError{Stage: deliveryStageFor(err, deliveryStageMetadata), Path: p.output, Err: fmt.Errorf("writing %s: %w", p.output, err)}
 		}
 	}
-	if err := os.Chmod(p.output, mode); err != nil {
-		return result, err
+	if err := deliveryChmod(p.output, mode); err != nil {
+		failure := &deliveryFailureError{Stage: deliveryStagePermission, Path: p.output, Err: err}
+		if _, statErr := os.Stat(p.output); statErr == nil {
+			failure.Published = true
+		}
+		return result, failure
 	}
 	p.cleanup()
 	if len(result.Metadata) == 0 {

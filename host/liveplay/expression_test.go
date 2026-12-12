@@ -25,6 +25,7 @@ func TestSamplerLiveAdmissionAndExpression(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.NoteOwnerID("sample", 127, 100, true, "bad", 1); err == nil {
 		t.Fatal("out-of-range live note accepted")
@@ -69,6 +70,7 @@ func TestLiveIdentityNamespacesAndBurstReduction(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		defer p.Close()
 		var pcm [blockFrames * 8]byte
 		read := func() {
@@ -147,6 +149,7 @@ func TestPolyLiveExpressionAcceptsOwnedControllers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.NoteWithID("keys", 60, 100, true, 7); err != nil {
 		t.Fatal(err)
@@ -166,6 +169,7 @@ func TestLiveExpressionQueuesIdentityAndFullResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.NoteWithID("bass", 60, 100, true, 42); err != nil {
 		t.Fatal(err)
@@ -194,6 +198,7 @@ func TestLiveExpressionValidationAndAllocationFreeDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	for _, invalid := range []struct {
 		track                   string
@@ -214,6 +219,7 @@ func TestLiveExpressionValidationAndAllocationFreeDrain(t *testing.T) {
 	batch := &noteBatch{count: 1}
 	batch.inputs[0] = noteInput{Track: "bass", NoteID: 1, Expression: true, PitchCents: 23.125, Pressure: .5, Timbre: .75}
 	var left, right [blockFrames]float32
+	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(100, func() {
 		p.notes.Store(batch)
 		p.queueLiveNotes()
@@ -236,6 +242,7 @@ func TestLiveExpressionReachesCustomGraphInstrument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	if err := p.NoteWithID("lead", 60, 100, true, 7); err != nil {
 		t.Fatal(err)

@@ -28,6 +28,7 @@ func TestMonitorAmpTargetsFollowsPlayingTrackWithoutCallbackAllocations(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			target, err := p.ResolvePreviewTrack("bass")
 			if err != nil {
@@ -63,6 +64,7 @@ func TestMonitorAmpTargetsFollowsPlayingTrackWithoutCallbackAllocations(t *testi
 				t.Fatalf("targets=%+v valid=%v", v, ok)
 			}
 			p.loudness.close()
+			requireNoForeignPlayerWorkers(t, p)
 			if n := testing.AllocsPerRun(100, func() {
 				if _, err := p.Read(pcm); err != nil {
 					panic(err)
@@ -96,6 +98,7 @@ func TestMonitorAmpTargetsRejectsRemovedOrAmbiguousAmp(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			target, err := p.ResolvePreviewTrack("bass")
 			if err != nil {
@@ -142,6 +145,7 @@ func TestMonitorAmpTargetsFollowsSameTrackAcrossReordering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	target, err := p.ResolvePreviewTrack("bass")
 	if err != nil {

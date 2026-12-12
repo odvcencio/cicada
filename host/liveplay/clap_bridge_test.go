@@ -132,6 +132,7 @@ func TestCLAPBridgeLiveEffectAndCrashIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 
 	// Dry peak before CLAP effect (~0.5 at -6 dB).
@@ -235,6 +236,7 @@ func TestCLAPBridgeLiveInstrumentNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 
 	bridge := NewCLAPBridge()

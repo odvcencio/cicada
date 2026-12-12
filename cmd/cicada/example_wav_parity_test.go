@@ -193,6 +193,8 @@ var wavParitySubset = []string{
 //     normalization raises by about 2^19. The loudness modes add nothing
 //     here: the tail is below their -70 LUFS gate, so they exit 1 and write
 //     the plain render's bytes.
+//   - graph-envelope: a mono graph voice whose legacy Envelope releases at
+//     the 30 ms gate cap and stalls, then the note plays again.
 //
 // The sample voice's gain sweep has no case: sampler packs are not part of
 // these renders, and its flush changes only the sign of a zero.
@@ -210,6 +212,7 @@ var wavFlushCases = []wavCase{
 	{name: "flush:ampcab-gap", score: "cmd/cicada/testdata/flush/ampcab-gap.cicada"},
 	{name: "flush:drum-pan", score: "cmd/cicada/testdata/flush/drum-pan.cicada"},
 	{name: "flush:string-tail-from-bar-5", score: "cmd/cicada/testdata/flush/string-tail.cicada", args: []string{"--from", "5"}},
+	{name: "flush:graph-envelope", score: "cmd/cicada/testdata/flush/graph-envelope.cicada"},
 }
 
 // wavCase is one score to render in every mode of wavParityModes. name is the

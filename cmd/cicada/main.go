@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"m31labs.dev/cicada/instrument"
+	"m31labs.dev/cicada/internal/delivery"
 	"m31labs.dev/cicada/internal/filetarget"
 	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/kernel/seq"
@@ -711,12 +712,12 @@ func applyExportTarget(p *project.Project, opts *render.Options, target *renderT
 			break
 		}
 	}
-	presetTolerance := 0.0
+	var preset *delivery.Preset
 	if selected == nil {
 		// A score that declares no export of this name falls back to the
 		// built-in preset of that name; a declared export always wins.
 		var ok bool
-		selected, presetTolerance, ok = builtinExport(target.ExportName)
+		selected, preset, ok = builtinExport(target.ExportName)
 		if !ok {
 			return fmt.Errorf("unknown export %s; the score declares no such export and the built-in presets are %s", target.ExportName, builtinExportNames())
 		}
@@ -743,11 +744,17 @@ func applyExportTarget(p *project.Project, opts *render.Options, target *renderT
 	if selected.TruePeak != nil && selected.TruePeak.Number != nil && !target.ExplicitTruePeak {
 		target.TruePeakMaxDBTP = *selected.TruePeak.Number
 	}
-	if target.Loudness && !target.ExplicitTolerance {
-		target.Tolerance = 0.5
-		if presetTolerance > 0 {
-			target.Tolerance = presetTolerance
+	if target.Loudness {
+		target.TruePeakOnly = false
+		// The tolerance resolves like every other option: an explicit value
+		// (including 0) wins, then the preset's, then the default. A score
+		// export has no preset behind it, so it resolves to the default.
+		var explicit *float64
+		if target.ExplicitTolerance {
+			v := target.Tolerance
+			explicit = &v
 		}
+		target.Tolerance = delivery.ResolveToleranceLU(explicit, preset)
 	}
 	if !target.Loudness && selected.TruePeak != nil && selected.TruePeak.Number != nil {
 		target.TruePeakOnly = true
@@ -837,7 +844,10 @@ func renderFileDelivery(score *notation.Score, path string, opts render.Options,
 		var shortfall *loudnessShortfallError
 		if plan.active && errors.As(err, &shortfall) && !shortfall.noFile {
 			if _, finishErr := plan.finish(); finishErr != nil {
-				fmt.Fprintln(os.Stderr, finishErr)
+				// Both failures are reported: the returned error carries
+				// the shortfall and the delivery failure, and the caller
+				// prints it, so neither replaces the other.
+				return &shortfallDeliveryError{shortfall: err, delivery: finishErr}
 			}
 		}
 		return err
@@ -1952,6 +1962,9 @@ func renderArgsDelivery(args []string, wantBits int) (string, render.Options, *r
 		exitProcess(2)
 	}
 	if err != nil {
+		if strings.HasPrefix(err.Error(), "usage: --") {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		usage()
 	}
 	return output, opts, target, deliveryRequest{Tags: tags}
@@ -2129,39 +2142,63 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 	if duration < 0 || duration.Seconds() > render.MaxTailSeconds {
 		return "", render.Options{}, nil, tailRangeError(*tail, duration)
 	}
+	// Every delivery option resolves independently: whether it was supplied
+	// (visited), not its placeholder value, decides whether it wins over a
+	// score export, a preset and the defaults below. Explicit false and zero
+	// values are preserved for applyExportTarget to resolve against the
+	// export; the defaults here are placeholders that resolution replaces
+	// for any option that was not supplied.
 	var target *renderTargetOptions
+	finite := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 	badTarget := false
-	flags.Visit(func(value *flag.Flag) {
-		if value.Name == "loudness" {
-			if math.IsNaN(*loudness) || math.IsInf(*loudness, 0) || math.IsNaN(*truePeak) || math.IsInf(*truePeak, 0) || math.IsNaN(*loudnessTolerance) || math.IsInf(*loudnessTolerance, 0) || *loudnessTolerance < 0 || *loudnessTolerance > 10 || *normalize {
-				badTarget = true
-				return
-			}
-			target = &renderTargetOptions{LoudnessTarget: *loudness, TruePeakMaxDBTP: *truePeak, Tolerance: *loudnessTolerance, Loudness: true}
-		}
-	})
+	if visited["loudness"] && (!finite(*loudness) || *normalize) {
+		badTarget = true
+	}
+	if visited["true-peak-max"] && (!finite(*truePeak) || *normalize) {
+		badTarget = true
+	}
+	if (visited["loudness"] || *exportName != "") && visited["loudness-tolerance"] && (!finite(*loudnessTolerance) || *loudnessTolerance < 0 || *loudnessTolerance > 10) {
+		return "", render.Options{}, nil, fmt.Errorf("usage: --loudness-tolerance takes 0 to 10 LU, got %g", *loudnessTolerance)
+	}
 	if badTarget {
 		return "", render.Options{}, nil, errUsage
 	}
-	if target == nil {
-		// A ceiling without a loudness target is enforced on its own.
-		flags.Visit(func(value *flag.Flag) {
-			if value.Name == "true-peak-max" {
-				if math.IsNaN(*truePeak) || math.IsInf(*truePeak, 0) || *normalize {
-					badTarget = true
-					return
-				}
-				target = &renderTargetOptions{TruePeakMaxDBTP: *truePeak, Tolerance: 0.5, TruePeakOnly: true}
-			}
-		})
-		if badTarget {
-			return "", render.Options{}, nil, errUsage
+	if visited["loudness"] || visited["true-peak-max"] || *exportName != "" {
+		tolerance := delivery.DefaultToleranceLU
+		if visited["loudness-tolerance"] {
+			tolerance = *loudnessTolerance
+		}
+		ceiling := -1.0
+		if visited["true-peak-max"] {
+			ceiling = *truePeak
+		}
+		loudnessTarget := 0.0
+		if visited["loudness"] {
+			loudnessTarget = *loudness
+		}
+		target = &renderTargetOptions{
+			LoudnessTarget:       loudnessTarget,
+			TruePeakMaxDBTP:      ceiling,
+			Tolerance:            tolerance,
+			Loudness:             visited["loudness"],
+			TruePeakOnly:         visited["true-peak-max"] && !visited["loudness"],
+			ExportName:           *exportName,
+			ExplicitRate:         visited["rate"],
+			ExplicitBits:         visited["bits"],
+			ExplicitTail:         visited["tail"],
+			ExplicitNormalize:    visited["normalize"],
+			ExplicitLoudness:     visited["loudness"],
+			ExplicitTruePeak:     visited["true-peak-max"],
+			ExplicitTolerance:    visited["loudness-tolerance"],
+			ExplicitMaxInputGain: visited["max-input-gain"],
 		}
 	}
-	if wantBits == 32 && target == nil && *exportName == "" {
+	if wantBits == 32 && target == nil {
 		// Without a delivery target these tune nothing. --loudness-tolerance
-		// stays accepted, as it was before stems took a target, and a warning
-		// says so; the two limits were refused then and still are.
+		// stays accepted at any value, as it was before stems took a target,
+		// and a warning says so: the range above is checked only where a
+		// loudness target or an export makes it matter. The two limits were
+		// refused then and still are.
 		if visited["max-limiter-reduction"] || visited["max-input-gain"] {
 			return "", render.Options{}, nil, errUsage
 		}
@@ -2169,36 +2206,11 @@ func parseRenderArgs(args []string, wantBits int, warning io.Writer) (string, re
 			fmt.Fprintln(warning, "warning: --loudness-tolerance has no effect without --loudness, --true-peak-max or --export")
 		}
 	}
-	if *exportName != "" {
-		if target == nil {
-			target = &renderTargetOptions{TruePeakMaxDBTP: -1, Tolerance: 0.5}
-		}
-		target.ExportName = *exportName
-	}
 	if target != nil {
 		target.MaxLimiterReductionDB = *maxLimiterReduction
 		target.MaxInputGainDB = *maxInputGain
-		target.ExplicitMaxInputGain = true
 		target.Stems = wantBits == 32
 		target.FLACOutput = wantBits != 32 && isFLACPath(*output)
-		flags.Visit(func(value *flag.Flag) {
-			switch value.Name {
-			case "rate":
-				target.ExplicitRate = true
-			case "bits":
-				target.ExplicitBits = true
-			case "tail":
-				target.ExplicitTail = true
-			case "normalize":
-				target.ExplicitNormalize = true
-			case "loudness":
-				target.ExplicitLoudness = true
-			case "true-peak-max":
-				target.ExplicitTruePeak = true
-			case "loudness-tolerance":
-				target.ExplicitTolerance = true
-			}
-		})
 	}
 	return *output, render.Options{SampleRate: *rate, Bits: *bits, Bars: *bars, From: fromBar, TailSec: duration.Seconds(), Dither: dither, Normalize: *normalize, Block: *block, SamplerBaseline: *samplerBaseline, MaxResidentPCM: residentPCM, Jobs: jobs, StemTracks: splitTrackList(*tracks), Macros: macros.values, State: *state}, target, nil
 }

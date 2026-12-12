@@ -302,7 +302,7 @@ Flags:
   --block <frames>              offline render block size (default 4096)
   --loudness <LUFS>             target integrated loudness
   --true-peak-max <dBTP>        maximum true peak: with --loudness, the ceiling of the search (default -1); alone, a ceiling the render is held to, in at most 4 passes with no file written if it cannot be met
-  --loudness-tolerance <LU>     target tolerance (default 0.5)
+  --loudness-tolerance <LU>     target tolerance, 0 to 10 LU (default 0.5)
   --max-limiter-reduction <dB>  maximum master limiter gain reduction, 0.5 to 12 (default 6)
   --max-input-gain <dB>         maximum export input gain ahead of the last master limiter, 0 to 24 (default 12)
   --sampler-baseline            compare one recorded layer/take and 2 ms release
@@ -338,7 +338,7 @@ Flags:
   --export <name>            deliver the master stem at an export's level: the score's export block, or a built-in preset (streaming, apple, ebu-r128, atsc-a85, cd)
   --loudness <LUFS>          run render's loudness search and apply its gain to master.wav only
   --true-peak-max <dBTP>     with --loudness, the search ceiling; alone, hold master.wav's true peak under it
-  --loudness-tolerance <LU>  tolerance of the loudness search (default 0.5); with no target it has no effect and a warning says so
+  --loudness-tolerance <LU>  tolerance of the loudness search, 0 to 10 LU (default 0.5); with no target it has no effect and a warning says so
   --max-limiter-reduction <dB>  maximum master limiter gain reduction of the search, 0.5 to 12 (default 6); needs a target
   --max-input-gain <dB>      maximum export input gain of the search, 0 to 24 (default 12); needs a target
   --max-resident-pcm <size>  cap on decoded sampler-pack PCM held in memory, such as 512MiB (default 1GiB)

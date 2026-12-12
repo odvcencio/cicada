@@ -45,6 +45,35 @@ type renderDocument struct {
 	Warnings    []renderWarningJSON     `json:"warnings,omitempty"`
 	Diagnostics []checkDiagnosticReport `json:"diagnostics,omitempty"`
 	Error       *renderErrorJSON        `json:"error,omitempty"`
+	// Delivery reports where a delivered file ended: published,
+	// published_with_error (on disk, final bookkeeping failed),
+	// unpublished (nothing new reached disk) or withheld: by policy,
+	// nothing new was written; a file already at the path is left as it
+	// was (for example a pass over its true-peak ceiling). It is
+	// independent of Error: a loudness shortfall keeps its code here
+	// while a delivery failure is reported beside it.
+	Delivery *renderDeliveryJSON `json:"delivery,omitempty"`
+}
+
+// renderDeliveryJSON is the state of one output file's delivery. Stage is
+// the failed step (flac_encode, metadata, rename or permission) and Error
+// its message; both are absent for a published or withheld file.
+type renderDeliveryJSON struct {
+	Status string `json:"status"`
+	Path   string `json:"path"`
+	Stage  string `json:"stage,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// deliveryJSONFor builds the delivery report of a failed finish: the stage
+// and error of the deliveryFailureError, or a bare unpublished report when
+// the failure was not a delivery step.
+func deliveryJSONFor(output string, err error) *renderDeliveryJSON {
+	var failure *deliveryFailureError
+	if errors.As(err, &failure) {
+		return &renderDeliveryJSON{Status: failure.Status(), Path: jsonPath(output), Stage: failure.Stage, Error: failure.Err.Error()}
+	}
+	return &renderDeliveryJSON{Status: "unpublished", Path: jsonPath(output), Error: err.Error()}
 }
 
 // renderOutputJSON is one written WAV file, as its header describes it.
@@ -369,6 +398,13 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 	document := renderDocument{Schema: renderSchema, Command: command, Score: jsonPath(path), Outputs: []renderOutputJSON{}}
 	var inspection scoreInspection
 	finish := func(err error) int {
+		if command == "render" && output != "" && document.Delivery == nil {
+			if err == nil {
+				document.Delivery = &renderDeliveryJSON{Status: "published", Path: jsonPath(output)}
+			} else {
+				document.Delivery = &renderDeliveryJSON{Status: "unpublished", Path: jsonPath(output), Stage: "render"}
+			}
+		}
 		if err != nil {
 			document.Error = renderErrorFor(err, path, inspection)
 			fmt.Fprintln(stderr, err)
@@ -462,19 +498,40 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 	// the delivery has work to do (a .flac name or --meta).
 	addMix := func() error {
 		endDescribe := stagetime.Start("describe")
-		described, err := describeWAV(plan.work, "mix")
+		described, err := describeRenderedWAV(plan.work, "mix")
 		endDescribe()
 		if err != nil {
+			status := "unpublished"
+			if !plan.active {
+				// A plain .wav was rendered straight to the output, so
+				// the new file is already in place; only reading it back
+				// failed.
+				status = "published_with_error"
+			}
+			document.Delivery = &renderDeliveryJSON{Status: status, Path: jsonPath(output), Stage: "metadata", Error: err.Error()}
 			return err
 		}
 		delivered, err := plan.finish()
 		if err != nil {
+			if plan.active {
+				document.Delivery = deliveryJSONFor(output, err)
+				var failure *deliveryFailureError
+				if errors.As(err, &failure) && failure.Published {
+					// The file reached disk and only its final
+					// bookkeeping failed: list it, as the disk
+					// shows it, beside the delivery error.
+					described.Path = jsonPath(output)
+					described.Format, described.Metadata = delivered.Format, delivered.Metadata
+					document.Outputs = append(document.Outputs, described)
+				}
+			}
 			return err
 		}
 		if plan.active {
 			described.Path = jsonPath(output)
 			described.Format, described.Metadata = delivered.Format, delivered.Metadata
 		}
+		document.Delivery = &renderDeliveryJSON{Status: "published", Path: jsonPath(output)}
 		document.Outputs = append(document.Outputs, described)
 		return nil
 	}
@@ -502,12 +559,22 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 			loudness.DCCorrectionLeftFS, loudness.DCCorrectionRightFS = report.DCCorrection.LeftFS, report.DCCorrection.RightFS
 			loudness.TargetMet = err == nil
 			if fileWritten {
-				if addErr := addMix(); addErr != nil && err == nil {
-					err = addErr
+				if addErr := addMix(); addErr != nil {
+					if err == nil {
+						err = addErr
+					} else {
+						// The shortfall stays the primary error and
+						// the delivery failure is reported beside
+						// it in document.Delivery (set by addMix).
+						err = &shortfallDeliveryError{shortfall: err, delivery: addErr}
+					}
 				}
 				measured := &render.VerifyReport{TruePeakDBTP: report.TruePeakDBTP}
 				document.Warnings = renderWarnings(report.PreLimiterOvers, measured)
 			}
+		}
+		if shortfall != nil && shortfall.noFile {
+			document.Delivery = &renderDeliveryJSON{Status: "withheld", Path: jsonPath(output)}
 		}
 		document.Loudness = loudness
 		return finish(err)
@@ -520,6 +587,10 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 		result, err := renderTruePeakFile(inspection.score, plan.work, opts, *target)
 		document.TruePeak = &renderTruePeakJSON{MaxDBTP: target.TruePeakMaxDBTP, MeasuredDBTP: finiteValue(result.MeasuredDBTP), AppliedGainDB: result.AppliedGainDB, Passes: result.Passes, Met: result.Met}
 		if err != nil {
+			var failure *renderFailure
+			if errors.As(err, &failure) && failure.reason == "true_peak_over_ceiling" {
+				document.Delivery = &renderDeliveryJSON{Status: "withheld", Path: jsonPath(output)}
+			}
 			return finish(err)
 		}
 		report, measurement = result.render, &result.measurement
@@ -746,6 +817,10 @@ func finiteValue(value float64) *float64 {
 
 // describeWAV reads the format and length of a written WAV file from its
 // header: the fmt chunk and the size of the data chunk.
+// describeRenderedWAV describes the rendered mix; tests replace it to make
+// reading the file back fail.
+var describeRenderedWAV = describeWAV
+
 func describeWAV(path, role string) (renderOutputJSON, error) {
 	file, err := os.Open(path)
 	if err != nil {

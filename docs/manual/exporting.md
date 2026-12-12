@@ -87,6 +87,15 @@ renders the same packs as the entry score.
 
 `--export <name>` takes a built-in delivery preset when the score declares no
 export of that name; an export block of the same name in the score wins.
+Each option resolves on its own: an explicit `--loudness`, `--true-peak-max`,
+`--loudness-tolerance` or `--normalize` (including `=false` and a tolerance of
+0) wins over the preset or score export, which wins over the defaults. The
+same resolution serves render, stems, `measure --preset` and MCP renders, and
+the render and measure reports name the effective tolerance.
+`--normalize=false` wins over an export block's `normalize = on`, and
+`--normalize` over `normalize = off`. `--normalize` with an export that sets a
+loudness target or a true-peak ceiling, which every built-in preset sets, is
+refused (`export_settings`).
 
 | Preset | Integrated loudness | True-peak ceiling | Tolerance | Rate and bits |
 | --- | --- | --- | --- | --- |
@@ -125,7 +134,14 @@ After a loudness shortfall (`--loudness` that no pass reaches), a `.flac` or
 `--meta` render behaves like a `.wav` render: the best pass is written as the
 delivered file, encoded or tagged, listed in `outputs`, and the command exits 1
 with the shortfall error. A true-peak ceiling that is exceeded writes no file,
-in every format.
+in every format. If delivering that best pass then fails, the shortfall stays
+the error and a `delivery` report beside it names the destination, the failed
+stage (`flac_encode`, `metadata`, `rename` or `permission`) and the error,
+with status `unpublished` (nothing new reached disk; an old destination is
+preserved) or `published_with_error` (the file is on disk, a later step
+failed). A render that writes nothing by policy, such as one over its
+true-peak ceiling, reports `withheld`: by policy, nothing new was written; a
+file already at the path is left as it was. Text output prints both errors.
 
 ## Measure any file
 
@@ -219,7 +235,8 @@ target is given. The track, return and bus stems stay at mix level. A target the
 cannot reach writes no stems, and a stem folder that already exists is refused
 before the search runs. `--loudness-tolerance`, `--max-limiter-reduction` and
 `--max-input-gain` tune that search. With no target, `--loudness-tolerance`
-has no effect and stems warns; the other two are refused. The manifest, written once with the set, records `rate`, `bars`,
+has no effect and stems warns; the other two are refused. An out-of-range
+`--loudness-tolerance` is refused when a target or an export is given. The manifest, written once with the set, records `rate`, `bars`,
 `tail_seconds`, `returns` (each return file and the effect behind it) and, for a
 delivered set, `export`. `verify-stems` refuses a delivered set, because its
 master no longer sums from the other stems. A group bus that receives a send has

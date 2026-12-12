@@ -52,6 +52,7 @@ func TestRenderTimeOverBudgetCountsOverload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	// 256 frames at 48 kHz play for 5.333 ms.
 	budget := 5_333_333 * time.Nanosecond
@@ -95,6 +96,7 @@ func TestLateCommandIsCountedWithItsTrackAndTick(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	var pcm [blockFrames * 8]byte
 	for i := 0; i < 400; i++ { // about 2 s: well past tick 100
@@ -127,16 +129,19 @@ func TestReadWithHealthCountersAllocatesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	var pcm [blockFrames * 8]byte
 	_, _ = io.ReadFull(p, pcm[:])
 	before := p.Health().Blocks
+	requireNoForeignPlayerWorkers(t, p)
 	if n := testing.AllocsPerRun(500, func() { _, _ = io.ReadFull(p, pcm[:]) }); n != 0 {
 		t.Fatalf("Player.Read allocated %g times per call", n)
 	}
 	if after := p.Health().Blocks; after < before+500 {
 		t.Fatalf("blocks went from %d to %d: the counters did not run", before, after)
 	}
+	requireNoForeignPlayerWorkers(t, p)
 	if n := testing.AllocsPerRun(500, func() { _ = p.Health() }); n != 0 {
 		t.Fatalf("Player.Health allocated %g times per call", n)
 	}
@@ -186,6 +191,7 @@ func TestOverloadCountTimesTheWholeBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	var fake time.Time
 	old := blockClock

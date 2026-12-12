@@ -31,6 +31,7 @@ func sharedLivePlayer(t *testing.T, voices int) *Player {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	t.Cleanup(func() { p.Close() })
 	return p
 }
@@ -185,6 +186,7 @@ func TestLiveGroupTurnoverKeepsAnOlderHeldInput(t *testing.T) {
 			if active > voices || p.liveGroupLimit > voices+1 {
 				t.Fatal("retired input groups accumulated", active, p.liveGroupLimit)
 			}
+			requireNoForeignPlayerWorkers(t, p)
 			if allocs := testing.AllocsPerRun(100, read); allocs != 0 {
 				t.Fatal("shared live audio reader allocated", allocs)
 			}

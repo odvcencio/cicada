@@ -2,7 +2,6 @@ package liveplay
 
 import (
 	"math"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -119,6 +118,7 @@ func TestPreviewInsertSlotBoundsFollowTheKindTable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registerTestPlayer(t, p)
 		for stage := 1; stage < len(kinds); stage += 2 {
 			for control, c := range paramdefs.InsertKindControls(kinds[stage]) {
 				id, _ := engine.InsertSlotParam(stage, control)
@@ -167,6 +167,7 @@ func TestPreviewInsertSlotRefusalSentence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	id, _ := engine.InsertSlotParam(1, 0)
 	_, err = p.SetInsertPreview(0, id, 30000, "sweep")
@@ -185,6 +186,7 @@ func TestPreviewSlotOfUniqueComp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	slot, _ := engine.InsertSlotParam(0, 0)
 	_, err = p.SetInsertPreview(0, slot, -40, "glue")
@@ -252,6 +254,7 @@ func TestPreviewFollowsStageAcrossChainEdit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			registerTestPlayer(t, p)
 			defer p.Close()
 			id, _ := engine.InsertSlotParam(1, 0)
 			renderPreview(t, p, 4096)
@@ -298,6 +301,7 @@ func TestPreviewBeforeActivationNamesItsEffect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	renderPreview(t, p, 4096)
 	if err := p.Offer(slotScoreFor(t, []string{"eq", "eq", "eq"}, []string{"lo", "tone", "sweep"})); err != nil {
@@ -324,7 +328,13 @@ func TestPreviewBeforeActivationNamesItsEffect(t *testing.T) {
 // The render thread allocates nothing when an edit lands with a slot preview
 // that survives the edit, that is retired by it, or that is retired because
 // the control gained an older row: the Read in which the new engine takes over
-// makes no more allocations than the same Read of a player with no preview.
+// makes no more allocations than the same landing Read of a player with no
+// preview, and that control total is itself zero (the fixture isolates the
+// landing window, so an allocation on every landing is caught), with the
+// meter ring available and saturated alike. Allocations are
+// summed over independent isolated fixtures (see allocation_fixture_test.go),
+// never averaged over runs of one player, and the swap is asserted to have
+// happened inside the measured Read.
 func TestPreviewRetireDoesNotAllocateOnTheRenderThread(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -334,55 +344,36 @@ func TestPreviewRetireDoesNotAllocateOnTheRenderThread(t *testing.T) {
 		{"retired by the name", []string{"eq", "eq", "eq"}, []string{"lo", "tone", "sweep"}},
 		{"retired by an older row", []string{"comp", "eq"}, []string{"glue", "sweep"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			measure := func(preview bool) uint64 {
-				p, err := New(slotScoreFor(t, []string{"eq", "eq"}, []string{"tone", "sweep"}), 48_000)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer p.Close()
-				renderPreview(t, p, 4096)
-				if preview {
-					id, _ := engine.InsertSlotParam(1, 0)
-					if _, err := p.SetInsertPreview(0, id, 300, "sweep"); err != nil {
-						t.Fatal(err)
-					}
-				}
-				renderPreview(t, p, 4096)
-				if err := p.Offer(slotScoreFor(t, tc.to, tc.toNames)); err != nil {
-					t.Fatal(err)
-				}
-				buf := make([]byte, 256*8)
-				for i := 0; i < 4000; i++ {
-					before := p.trackNames.Load()
-					var m0, m1 runtime.MemStats
-					runtime.GC()
-					runtime.ReadMemStats(&m0)
-					if _, err := p.Read(buf); err != nil {
-						t.Fatal(err)
-					}
-					runtime.ReadMemStats(&m1)
-					if p.trackNames.Load() != before {
-						return m1.Mallocs - m0.Mallocs
-					}
-				}
-				t.Fatal("the edit never landed")
-				return 0
+		for _, saturated := range []bool{false, true} {
+			ring := "available ring"
+			if saturated {
+				ring = "saturated ring"
 			}
-			// Mallocs counts every goroutine, and the loudness meter and the
-			// engine retirement goroutine can allocate during the landing
-			// Read. An allocation on the render thread repeats on every
-			// attempt, so the test fails only when all attempts show one.
-			const attempts = 5
-			for attempt := 1; ; attempt++ {
+			t.Run(tc.name+" "+ring, func(t *testing.T) {
+				measure := func(preview bool) uint64 {
+					return landingAllocTotal(t, landingAllocFixtures, func(t *testing.T) *callbackAllocFixture {
+						f := newCallbackAllocFixture(t, slotScoreFor(t, []string{"eq", "eq"}, []string{"tone", "sweep"}))
+						p := f.player
+						renderPreview(t, p, 4096)
+						if preview {
+							id, _ := engine.InsertSlotParam(1, 0)
+							if _, err := p.SetInsertPreview(0, id, 300, "sweep"); err != nil {
+								t.Fatal(err)
+							}
+						}
+						renderPreview(t, p, 4096)
+						if err := p.Offer(slotScoreFor(t, tc.to, tc.toNames)); err != nil {
+							t.Fatal(err)
+						}
+						f.advanceToNextBar(t)
+						return f
+					}, saturated, false)
+				}
 				control, got := measure(false), measure(true)
-				if got <= control {
-					break
+				if control != 0 || got > control {
+					t.Fatalf("the landing Read made %d allocations with the preview and %d without, summed over %d isolated fixtures (%s): want the isolated control total to be 0", got, control, landingAllocFixtures, ring)
 				}
-				if attempt == attempts {
-					t.Fatalf("the Read in which the edit lands made %d allocations with the preview and %d without, on all %d attempts", got, control, attempts)
-				}
-			}
-		})
+			})
+		}
 	}
 }

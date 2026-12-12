@@ -11,6 +11,7 @@ func TestTelemetryRepublicationRetainsTheRenderClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerTestPlayer(t, p)
 	defer p.Close()
 	pub := NewPublisher()
 	p.SetPublisher(pub)
