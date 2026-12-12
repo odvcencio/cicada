@@ -12,6 +12,7 @@ import (
 
 type exportView struct {
 	ID                    string `json:"id"`
+	ArtifactID            string `json:"artifact_id,omitempty"`
 	Revision              string `json:"revision"`
 	SourceRevision        string `json:"source_revision"`
 	JobSourceRevision     string `json:"job_source_revision"`
@@ -57,7 +58,13 @@ func (v *exportView) project() {
 	v.Path = ""
 	v.Busy = v.State == "queued" || v.State == "rendering"
 	completed := v.State == "succeeded" || v.State == "shortfall"
-	v.DownloadHidden = v.ID == "" || !(completed || v.Downloadable)
+	// The job id changes with every render; downloads name the delivery,
+	// which a running or failed replacement leaves in place.
+	download := v.ArtifactID
+	if download == "" && completed {
+		download = v.ID
+	}
+	v.DownloadHidden = download == "" || !(completed || v.Downloadable)
 	v.DownloadLabel, v.DownloadURL, v.Progress = "Download WAV", "", v.State
 	if v.Busy && v.Pass > 0 {
 		v.Progress = fmt.Sprintf("Rendering · pass %d of %d", v.Pass, v.PassLimit)
@@ -79,7 +86,7 @@ func (v *exportView) project() {
 		v.Progress = "Render failed"
 	}
 	if !v.DownloadHidden {
-		v.DownloadURL = "/media/exports/" + url.PathEscape(v.ID) + ".wav"
+		v.DownloadURL = "/media/exports/" + url.PathEscape(download) + ".wav"
 	}
 	v.Quality = "The completed render will show its measured loudness and true peak here."
 	if r := v.Report; r != nil {

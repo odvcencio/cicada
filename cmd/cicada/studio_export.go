@@ -32,7 +32,11 @@ type studioExportRequest struct {
 }
 
 type studioExportStatus struct {
+	// ID names the current or most recent job; every start gets a new one.
+	// ArtifactID names the downloadable delivery, which stays the previous
+	// job's while a replacement renders or after it fails.
 	ID                    string `json:"id"`
+	ArtifactID            string `json:"artifact_id,omitempty"`
 	Revision              string `json:"revision"`
 	SourceRevision        string `json:"source_revision,omitempty"`
 	JobSourceRevision     string `json:"job_source_revision,omitempty"`
@@ -79,7 +83,7 @@ func (c *studioExportController) snapshot() studioExportStatus {
 	defer c.mu.Unlock()
 	status := c.status
 	if c.artifactID != "" {
-		status.ID = c.artifactID
+		status.ArtifactID = c.artifactID
 		status.Path = c.artifactPath
 		status.FileName = c.artifactName
 		status.ArtifactState = c.artifactState
@@ -89,6 +93,9 @@ func (c *studioExportController) snapshot() studioExportStatus {
 		// artifact record; describe it as its own downloadable delivery.
 		status.ArtifactState = status.State
 		status.Downloadable = status.ID != "" && status.Path != ""
+		if status.Downloadable {
+			status.ArtifactID = status.ID
+		}
 		if status.FileName == "" {
 			status.FileName = filepath.Base(status.Path)
 		}
@@ -145,18 +152,20 @@ func (c *studioExportController) start(score *notation.Score, path string, reque
 	c.sequence++
 	sequence := c.sequence
 	c.adoptCompletedLocked()
+	jobID := rand.Text()
 	friendlyName := filepath.Base(path)
 	exportsDir := filepath.Dir(path)
 	if c.artifactID != "" {
 		// Keep the completed delivery's identity and report; only the
 		// job state and its source revision describe the new attempt.
+		c.status.ID = jobID
 		c.status.State = "queued"
 		c.status.Error = ""
 		c.status.Pass = 0
 		c.status.JobSourceRevision = request.SourceRevision
 	} else {
 		c.status = studioExportStatus{
-			Revision: request.Revision, SourceRevision: request.SourceRevision,
+			ID: jobID, Revision: request.Revision, SourceRevision: request.SourceRevision,
 			JobSourceRevision: request.SourceRevision, State: "queued",
 			FileName: friendlyName, TargetLUFS: request.TargetLUFS, PassLimit: loudnessPassLimit,
 		}
@@ -224,10 +233,11 @@ func (c *studioExportController) publish(sequence uint64, request studioExportRe
 	if state == "shortfall" {
 		name = studioShortfallName(friendlyName)
 	}
-	id := rand.Text()
+	// The delivery keeps the identity of the job that produced it.
+	id := c.status.ID
 	c.artifactID, c.artifactPath, c.artifactState, c.artifactName, c.artifactOwned = id, artifactPath, state, name, true
 	status := studioExportStatus{
-		ID: id, Revision: request.Revision, SourceRevision: request.SourceRevision,
+		ID: id, ArtifactID: id, Revision: request.Revision, SourceRevision: request.SourceRevision,
 		JobSourceRevision: request.SourceRevision, State: state, Path: artifactPath,
 		FileName: name, ArtifactState: state, Downloadable: true,
 		TargetLUFS: request.TargetLUFS, PassLimit: loudnessPassLimit,

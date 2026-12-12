@@ -88,7 +88,8 @@ func TestCIC03WAVExportNeverTouchesUnrelatedFilesAndRetainsPrevious(t *testing.T
 		t.Fatal(response.Code, response.Body.String())
 	}
 	failed := waitStudioExport(t, handler, "failed")
-	if failed.ID != first.ID || !failed.Downloadable {
+	// The failed job has its own id; the delivery keeps the first job's.
+	if failed.ID == first.ID || failed.ArtifactID != first.ID || !failed.Downloadable {
 		t.Fatalf("failed replacement replaced the previous delivery identity: %+v", failed)
 	}
 	if response := studioCall(t, handler, "/api/export/file/"+first.ID, nil); response.Code != 200 || response.Body.String() != "RIFFcic03-good" {
