@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 
+	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/kernel/loudness"
 	"m31labs.dev/cicada/kernel/mix"
@@ -52,6 +53,44 @@ type VerifyReport struct {
 	Measured bool
 }
 
+// scanRenderedWAV runs the bounded RIFF scan shared with asset handling and
+// then applies the stricter checks a Cicada render must meet: a 16-byte fmt
+// chunk before the PCM, stereo at exactly sampleRate and bits, PCM encoding
+// for 16/24 bits and float for 32, and non-empty PCM. Ancillary chunks (the
+// bext/iXML/LIST a tagged delivery carries before data, or any chunk after
+// it) are located by their validated offsets, not assumed away.
+func scanRenderedWAV(file *os.File, sampleRate, bits int) (audioasset.Layout, error) {
+	layout, err := audioasset.ReadWAVLayout(file)
+	if err != nil {
+		return layout, err
+	}
+	header := layout.Header
+	encoding := "pcm"
+	if bits == 32 {
+		encoding = "float"
+	}
+	fmtIndex, dataIndex := -1, -1
+	var fmtSize int64
+	for i, chunk := range layout.Chunks {
+		switch chunk.ID {
+		case "fmt ":
+			fmtIndex, fmtSize = i, chunk.Size
+		case "data":
+			dataIndex = i
+		}
+	}
+	if fmtIndex < 0 || dataIndex < 0 || fmtIndex > dataIndex {
+		return layout, fmt.Errorf("unsupported WAV chunk layout")
+	}
+	if fmtSize != 16 || header.Channels != 2 || header.RateHz != sampleRate || header.BitDepth != bits || header.Encoding != encoding {
+		return layout, fmt.Errorf("WAV header does not match stereo %d-bit format at %d Hz", bits, sampleRate)
+	}
+	if header.Frames == 0 || header.DataBytes == 0 || header.DataBytes%int64(bits/4) != 0 {
+		return layout, fmt.Errorf("WAV size or frame alignment is invalid")
+	}
+	return layout, nil
+}
+
 // VerifyWAV checks the generated WAV container, musical duration, and signal
 // ceilings from the file bytes. The trailing cica chunk carries tempo and bars.
 func VerifyWAV(path string, opts VerifyOptions) (VerifyReport, error) {
@@ -71,43 +110,29 @@ func VerifyWAV(path string, opts VerifyOptions) (VerifyReport, error) {
 	if opts.CheckTruePeak && (math.IsNaN(opts.TruePeakMaxDBTP) || math.IsInf(opts.TruePeakMaxDBTP, 0)) {
 		return report, fmt.Errorf("true-peak ceiling must be finite")
 	}
+	if math.IsNaN(opts.PeakMaxDB) || math.IsInf(opts.PeakMaxDB, 0) || math.IsNaN(opts.DCMaxDB) || math.IsInf(opts.DCMaxDB, 0) {
+		return report, fmt.Errorf("peak and DC ceilings must be finite")
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return report, err
 	}
 	defer file.Close()
-	info, err := file.Stat()
+	layout, err := scanRenderedWAV(file, opts.SampleRate, opts.Bits)
 	if err != nil {
 		return report, err
 	}
-	if info.Size() < 68 {
-		return report, fmt.Errorf("WAV is too short")
-	}
-	var header [44]byte
-	if _, err := io.ReadFull(file, header[:]); err != nil {
-		return report, err
-	}
-	if string(header[:4]) != "RIFF" || string(header[8:12]) != "WAVE" || string(header[12:16]) != "fmt " || string(header[36:40]) != "data" {
-		return report, fmt.Errorf("unsupported WAV chunk layout")
-	}
-	get16 := func(start int) uint16 { return binary.LittleEndian.Uint16(header[start : start+2]) }
-	get32 := func(start int) uint32 { return binary.LittleEndian.Uint32(header[start : start+4]) }
-	frameBytes := opts.Bits / 4
-	format := uint16(1)
-	if opts.Bits == 32 {
-		format = 3
-	}
-	if get32(4) != uint32(info.Size()-8) || get32(16) != 16 || get16(20) != format || get16(22) != 2 || get32(24) != uint32(opts.SampleRate) || get32(28) != uint32(opts.SampleRate*frameBytes) || get16(32) != uint16(frameBytes) || get16(34) != uint16(opts.Bits) {
-		return report, fmt.Errorf("WAV header does not match stereo %d-bit format at %d Hz", opts.Bits, opts.SampleRate)
-	}
-	dataBytes := int64(get32(40))
-	if dataBytes%int64(frameBytes) != 0 {
-		return report, fmt.Errorf("WAV size or frame alignment is invalid")
-	}
-	report.Frames = dataBytes / int64(frameBytes)
+	report.Frames = layout.Header.Frames
 	report.SampleRate, report.Bars, report.From = opts.SampleRate, opts.Bars, opts.From
-	timing, err := readWAVTiming(file, 44+dataBytes, info.Size())
+	cica, err := findCicaChunk(layout.Chunks, layout.Header.DataOffset-8)
 	if err != nil {
+		return report, err
+	}
+	timing, err := readWAVTiming(file, cica.Offset, layout.FileSize)
+	if err != nil {
+		return report, err
+	}
+	if _, err := file.Seek(layout.Header.DataOffset, io.SeekStart); err != nil {
 		return report, err
 	}
 	wantTail := uint32(math.Ceil(opts.TailSec * float64(opts.SampleRate)))
@@ -146,7 +171,8 @@ func VerifyWAV(path string, opts VerifyOptions) (VerifyReport, error) {
 }
 
 // MeasureRenderedWAV measures a WAV that cicada render wrote: stereo, at
-// sampleRate and bits, in the 44-byte header layout. It reads every sample and
+// sampleRate and bits. Ancillary chunks before the PCM are located by
+// their validated offsets. It reads every sample and
 // reports the same levels as VerifyWAV (sample and true peak, loudness, DC,
 // clipped and ceiling samples) without checking bars, tail, or any ceiling, so
 // it has no limit on the length of the song. The report's Bars and From are
@@ -164,36 +190,15 @@ func MeasureRenderedWAV(path string, sampleRate, bits int) (VerifyReport, error)
 		return report, err
 	}
 	defer file.Close()
-	info, err := file.Stat()
+	layout, err := scanRenderedWAV(file, sampleRate, bits)
 	if err != nil {
 		return report, err
 	}
-	if info.Size() < 44 {
-		return report, fmt.Errorf("WAV is too short")
-	}
-	var header [44]byte
-	if _, err := io.ReadFull(file, header[:]); err != nil {
+	report.Frames = layout.Header.Frames
+	report.SampleRate = sampleRate
+	if _, err := file.Seek(layout.Header.DataOffset, io.SeekStart); err != nil {
 		return report, err
 	}
-	if string(header[:4]) != "RIFF" || string(header[8:12]) != "WAVE" || string(header[12:16]) != "fmt " || string(header[36:40]) != "data" {
-		return report, fmt.Errorf("unsupported WAV chunk layout")
-	}
-	get16 := func(start int) uint16 { return binary.LittleEndian.Uint16(header[start : start+2]) }
-	get32 := func(start int) uint32 { return binary.LittleEndian.Uint32(header[start : start+4]) }
-	frameBytes := bits / 4
-	format := uint16(1)
-	if bits == 32 {
-		format = 3
-	}
-	if get16(20) != format || get16(22) != 2 || get32(24) != uint32(sampleRate) || get16(32) != uint16(frameBytes) || get16(34) != uint16(bits) {
-		return report, fmt.Errorf("WAV header does not match stereo %d-bit format at %d Hz", bits, sampleRate)
-	}
-	dataBytes := int64(get32(40))
-	if dataBytes%int64(frameBytes) != 0 || 44+dataBytes > info.Size() {
-		return report, fmt.Errorf("WAV size or frame alignment is invalid")
-	}
-	report.Frames = dataBytes / int64(frameBytes)
-	report.SampleRate = sampleRate
 	if err := measureSignal(file, &report, sampleRate, bits); err != nil {
 		return report, err
 	}
@@ -205,6 +210,9 @@ func MeasureRenderedWAV(path string, sampleRate, bits int) (VerifyReport, error)
 // only when the samples cannot be read or the meter rejects them; the callers
 // decide which levels are too high.
 func measureSignal(file io.Reader, report *VerifyReport, sampleRate, bits int) error {
+	if report.Frames == 0 {
+		return fmt.Errorf("WAV has no PCM frames")
+	}
 	frameBytes := bits / 4
 	var sums [2]float64
 	var peak float64

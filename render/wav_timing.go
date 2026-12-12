@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/project"
 )
@@ -30,6 +31,29 @@ type wavTiming struct {
 	changes                      []project.TempoChange
 	beats, unit                  int64 // version 3's meter; 0 is 4/4
 	bytes                        int64 // size of the whole chunk, header included
+}
+
+// findCicaChunk returns the single cica chunk in a validated layout. The
+// timing chunk must follow the PCM: dataHeaderOffset is the offset of the
+// data chunk header, so a cica at or before it does not count as timing.
+func findCicaChunk(chunks []audioasset.Chunk, dataHeaderOffset int64) (audioasset.Chunk, error) {
+	var found audioasset.Chunk
+	count := 0
+	for _, chunk := range chunks {
+		if chunk.ID == "cica" {
+			found, count = chunk, count+1
+		}
+	}
+	if count == 0 {
+		return found, fmt.Errorf("missing Cicada timing metadata")
+	}
+	if count > 1 {
+		return found, fmt.Errorf("duplicate Cicada timing metadata")
+	}
+	if found.Offset <= dataHeaderOffset {
+		return found, fmt.Errorf("missing Cicada timing metadata")
+	}
+	return found, nil
 }
 
 // readWAVTiming reads the cica chunk that follows the PCM data and checks that
