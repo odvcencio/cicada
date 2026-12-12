@@ -2455,8 +2455,13 @@ func (p *Player) queueLiveNotes() {
 					eventKind = "note-off"
 				}
 				p.emit(Event{Bar: p.Position().Bar, Name: liveNoteNames[input.Note], Track: input.Track, Kind: eventKind})
-				continue
+			} else if input.On {
+				// Bypassed, detached or saturated CLAP instrument:
+				// reject explicitly instead of falling through to the
+				// engine, which would sound a different voice.
+				p.emit(Event{Track: input.Track, Name: "clap instrument rejected note-on (bypassed, detached or saturated)", Kind: "note-error"})
 			}
+			continue
 		}
 		if input.Expression {
 			if kind == "keys" {

@@ -86,9 +86,10 @@ type Slot struct {
 	stdout io.ReadCloser
 	stderr *boundedStderr
 
-	state      SlotState
-	lastCrash  string
-	crashCount atomic.Uint64
+	state         SlotState
+	lastCrash     string
+	crashCount    atomic.Uint64
+	droppedEvents atomic.Uint64
 
 	stageMu sync.Mutex
 	staged  []Event
@@ -349,23 +350,33 @@ func (s *Slot) PID() int {
 }
 
 // QueueEvent stages an event without blocking on worker IPC. Staged events are
-// flushed in the next Render call.
-func (s *Slot) QueueEvent(ev Event) {
+// flushed in the next Render call. It reports false (and counts the drop)
+// when the staging queue is full, instead of silently discarding.
+func (s *Slot) QueueEvent(ev Event) bool {
 	s.stageMu.Lock()
-	if len(s.staged) < maxStreamEvents {
-		s.staged = append(s.staged, ev)
+	defer s.stageMu.Unlock()
+	if len(s.staged) >= maxStreamEvents {
+		s.droppedEvents.Add(1)
+		return false
 	}
-	s.stageMu.Unlock()
+	s.staged = append(s.staged, ev)
+	return true
+}
+
+// DroppedEvents reports events rejected or dropped by this slot's
+// staging and render queues (excess attacks beyond the stream limit).
+func (s *Slot) DroppedEvents() uint64 {
+	return s.droppedEvents.Load()
 }
 
 // QueueParam stages a live parameter change for the next rendered block.
-func (s *Slot) QueueParam(paramID uint32, value float64) {
-	s.QueueEvent(Event{Kind: EventParam, ID: paramID, Value: value})
+func (s *Slot) QueueParam(paramID uint32, value float64) bool {
+	return s.QueueEvent(Event{Kind: EventParam, ID: paramID, Value: value})
 }
 
 // QueueMIDI stages a 3-byte MIDI event for the next rendered block.
-func (s *Slot) QueueMIDI(frameOffset uint32, status, data1, data2 byte, noteID uint32) {
-	s.QueueEvent(Event{
+func (s *Slot) QueueMIDI(frameOffset uint32, status, data1, data2 byte, noteID uint32) bool {
+	return s.QueueEvent(Event{
 		Kind:        EventMIDI,
 		FrameOffset: frameOffset,
 		ID:          noteID,
@@ -449,7 +460,7 @@ func (s *Slot) Render(events []Event, inL, inR, outL, outR []float32) error {
 
 	allEvents := s.drainStaged(events)
 	if len(allEvents) > maxStreamEvents {
-		allEvents = allEvents[:maxStreamEvents]
+		allEvents = s.fitStreamEvents(allEvents)
 	}
 
 	s.mu.Lock()
@@ -502,6 +513,52 @@ func (s *Slot) Render(events []Event, inL, inR, outL, outR []float32) error {
 		outR[i] = math.Float32frombits(binary.LittleEndian.Uint32(rep[i*8+4:]))
 	}
 	return nil
+}
+
+func isMIDIAttack(ev Event) bool {
+	return ev.Kind == EventMIDI && ev.MIDI[0]&0xf0 == 0x90 && ev.MIDI[2] > 0
+}
+
+// fitStreamEvents reduces a batch to maxStreamEvents without losing a
+// release: note-offs and parameter events are mandatory and keep their
+// relative order, excess attacks are dropped (and counted), and any
+// mandatory events beyond the limit are re-staged for the next block.
+func (s *Slot) fitStreamEvents(events []Event) []Event {
+	mandatory := 0
+	for _, ev := range events {
+		if !isMIDIAttack(ev) {
+			mandatory++
+		}
+	}
+	attackBudget := maxStreamEvents - mandatory
+	if attackBudget < 0 {
+		attackBudget = 0
+	}
+	kept := make([]Event, 0, maxStreamEvents)
+	var overflow []Event
+	attacks := 0
+	for _, ev := range events {
+		if isMIDIAttack(ev) {
+			if attacks < attackBudget {
+				attacks++
+				kept = append(kept, ev)
+			} else {
+				s.droppedEvents.Add(1)
+			}
+			continue
+		}
+		if len(kept) < maxStreamEvents {
+			kept = append(kept, ev)
+		} else {
+			overflow = append(overflow, ev)
+		}
+	}
+	if len(overflow) > 0 {
+		s.stageMu.Lock()
+		s.staged = append(overflow, s.staged...)
+		s.stageMu.Unlock()
+	}
+	return kept
 }
 
 // SaveState captures the plugin's opaque CLAP state bytes.
