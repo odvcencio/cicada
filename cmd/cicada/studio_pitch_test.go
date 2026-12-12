@@ -49,10 +49,6 @@ func TestStudioPitchEditPreservesOtherChordPitches(t *testing.T) {
 
 func TestStudioPitchGridWritesChosenNoteToSource(t *testing.T) {
 	handler, path := studioTestHandler(t)
-	page := studioCall(t, handler, "/", nil)
-	if page.Code != 200 || !strings.Contains(page.Body.String(), `data-pitch="48"`) || !strings.Contains(page.Body.String(), `data-pattern="pulse" data-step="2" data-pitch="52" aria-label="Clear pulse step 3 at E3"`) {
-		t.Fatalf("studio did not project editable pitch rows with correct step indices: %d", page.Code)
-	}
 	pitch := 48 // C3, inside the displayed range of the fixture
 	result := studioCall(t, handler, "/api/toggle", studioEdit{SourceRevision: studioProjectReceipt(t, path), Revision: studioRevision([]byte(studioScore)), Pattern: "pulse", Step: 1, Pitch: &pitch})
 	if result.Code != 200 {

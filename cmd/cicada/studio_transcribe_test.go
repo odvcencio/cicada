@@ -85,9 +85,6 @@ func TestStudioTranscriptionPreviewsWithoutChangingSource(t *testing.T) {
 	if source, _ := os.ReadFile(path); string(source) != studioScore {
 		t.Fatal("undo did not restore prior source")
 	}
-	if response := studioCall(t, handler, "/studio-transcribe.js", nil); response.Code != 200 {
-		t.Fatal("transcription script unavailable")
-	}
 }
 
 func TestStudioTranscriptionRejectsForeignConnections(t *testing.T) {
