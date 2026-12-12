@@ -522,14 +522,14 @@ Use `comb(noise() * env(gate, 1ms), 1 / pitch, 0.995, 0.5)` for a plucked
 string: a short noise burst excites a damped feedback loop. `1 / pitch` is
 typed as milliseconds. `delay(sound, 60ms)` adds a slapback tap. Each primitive
 reserves 16 KiB of ring storage, and each voice can contain at most four.
-Delay and comb times use the graph's processing rate — twice the render rate in oversampled graphs (`adsr`, `pulse` or `svf`) — so the longest tap halves there: at 48 kHz a 60 ms slapback is valid only while the graph stays at the output rate.
+Delay and comb times use the graph's processing rate, twice the render rate in oversampled graphs (`adsr`, `pulse` or `svf`), so the longest tap halves there.
 The [pluck example](../../examples/pluck.cicada) combines both operations;
 [graph delay limits](../spec/edition-2.md#graph-delays-and-plucked-strings)
 describe interpolation, time bounds, and current synthesis limits.
 
 `ddsp(pitch, loudness)` renders a quantized neural reed from eight harmonics and
-filtered noise. Use `env(gate, 620ms) * velocity` for linear loudness. Inside an oversampled graph (`adsr`, `pulse` or `svf`) DDSP still runs at the
-output rate — it advances once per output frame and interpolates into the two internal substeps — so adding an envelope or filter never changes its pitch. The
+filtered noise. Use `env(gate, 620ms) * velocity` for linear loudness. Inside an oversampled graph DDSP still runs at the
+output rate, so adding an envelope or filter never changes its pitch. The
 [neural reed example](../../examples/neural-reed.cicada) runs in the native and
 WASM kernels; its [model documentation](../../kernel/voice/ddsp/README.md)
 describes the original CC0 training data, pinned weights, and validation.
