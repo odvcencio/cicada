@@ -449,10 +449,14 @@ var intentDocs = map[string]typeDoc{
 	},
 	"ExpressionSample": {
 		Meaning: "is one drawn controller sample on a performed note",
+		Notes:   "The optional target identity (note_tick, note_end_tick, note_pitch, captured together) names the note the sample was drawn on: a stroke carrying it is refused whole when the note at note_index no longer matches, so a note inserted or deleted while the stroke was queued cannot redirect it onto the note that took the index. Samples without an identity keep the historical index-only meaning.",
 		Fields: map[string]string{
-			"NoteIndex": "the note's index, from 0",
-			"Tick":      "offset from the note's start, within its held length",
-			"Value":     "bend in cents (-9600..9600), or pressure/timbre (0..1)",
+			"NoteEndTick": "captured end of the target note",
+			"NoteIndex":   "the note's index, from 0",
+			"NotePitch":   "captured stored pitch (before pattern transpose) of the target note",
+			"NoteTick":    "captured onset of the target note; with note_end_tick and note_pitch",
+			"Tick":        "offset from the note's start, within its held length",
+			"Value":       "bend in cents (-9600..9600), or pressure/timbre (0..1)",
 		},
 	},
 	"InsertLibraryItem": {

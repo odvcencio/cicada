@@ -3,6 +3,7 @@ package edit
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"m31labs.dev/cicada/kernel/expression"
@@ -99,11 +100,20 @@ type SetSharedExpression struct {
 
 func (SetSharedExpression) Kind() string { return "setsharedexpression" }
 
-// ExpressionSample is one drawn controller sample on a performed note.
+// ExpressionSample is one drawn controller sample on a performed note. The
+// optional target identity (note_tick, note_end_tick, note_pitch, captured
+// together) names the note the sample was drawn on: a stroke carrying it is
+// refused whole when the note at note_index no longer matches, so a note
+// inserted or deleted while the stroke was queued cannot redirect it onto
+// the note that took the index. Samples without an identity keep the
+// historical index-only meaning.
 type ExpressionSample struct {
-	NoteIndex int     `json:"note_index"`        // the note's index, from 0
-	Tick      int64   `json:"tick" unit:"ticks"` // offset from the note's start, within its held length
-	Value     float64 `json:"value"`             // bend in cents (-9600..9600), or pressure/timbre (0..1)
+	NoteIndex   int     `json:"note_index"`                           // the note's index, from 0
+	Tick        int64   `json:"tick" unit:"ticks"`                    // offset from the note's start, within its held length
+	Value       float64 `json:"value"`                                // bend in cents (-9600..9600), or pressure/timbre (0..1)
+	NoteTick    *int64  `json:"note_tick,omitempty" unit:"ticks"`     // captured onset of the target note; with note_end_tick and note_pitch
+	NoteEndTick *int64  `json:"note_end_tick,omitempty" unit:"ticks"` // captured end of the target note
+	NotePitch   *int    `json:"note_pitch,omitempty"`                 // captured stored pitch (before pattern transpose) of the target note
 }
 
 // DrawPerformedExpression draws or updates a batch of expression samples for
@@ -113,9 +123,9 @@ type ExpressionSample struct {
 // Example: {"kind":"drawperformedexpression","entity":"pattern:phrase","lane":"pressure","samples":[{"note_index":0,"tick":0,"value":0.3},{"note_index":0,"tick":240,"value":0.9}]}
 // Example: {"kind":"drawperformedexpression","entity":"pattern:phrase","lane":"timbre","samples":[{"note_index":0,"tick":0,"value":0.2},{"note_index":0,"tick":240,"value":0.8}]}
 type DrawPerformedExpression struct {
-	Entity  EntityID           `json:"entity" cicada:"required"`                        // the performance pattern, as pattern:<name>
+	Entity  EntityID           `json:"entity" cicada:"required"`                                // the performance pattern, as pattern:<name>
 	Lane    string             `json:"lane" values:"expression-lane" cicada:"required,selects"` // controller lane: bend, pressure, or timbre
-	Samples []ExpressionSample `json:"samples" cicada:"required"`                       // samples to apply, 1 to 1024
+	Samples []ExpressionSample `json:"samples" cicada:"required"`                               // samples to apply, 1 to 1024
 }
 
 func (DrawPerformedExpression) Kind() string { return "drawperformedexpression" }
@@ -297,6 +307,15 @@ func editPerformance(ctx *Context, intent Intent) error {
 			if sample.NoteIndex < 0 || sample.NoteIndex >= len(performance.Notes) {
 				return fmt.Errorf("performed gesture note is out of range")
 			}
+			targetNote := performance.Notes[sample.NoteIndex]
+			if sample.NoteTick != nil || sample.NoteEndTick != nil || sample.NotePitch != nil {
+				if sample.NoteTick == nil || sample.NoteEndTick == nil || sample.NotePitch == nil {
+					return fmt.Errorf("expression target for note %d is incomplete: capture note_tick, note_end_tick and note_pitch together", sample.NoteIndex)
+				}
+				if *sample.NoteTick != targetNote.Tick || *sample.NoteEndTick != targetNote.EndTick || *sample.NotePitch != int(targetNote.Note) {
+					return fmt.Errorf("expression target conflict for note %d: captured onset %d end %d pitch %d, but that index now holds onset %d end %d pitch %d; the whole stroke is refused", sample.NoteIndex, *sample.NoteTick, *sample.NoteEndTick, *sample.NotePitch, targetNote.Tick, targetNote.EndTick, targetNote.Note)
+				}
+			}
 			note := performance.Notes[sample.NoteIndex]
 			dur := note.EndTick - note.Tick
 			if sample.Tick < 0 || sample.Tick > dur {
@@ -319,21 +338,17 @@ func editPerformance(ctx *Context, intent Intent) error {
 		}
 		for noteIdx, drawn := range byNote {
 			note := &performance.Notes[noteIdx]
-			minTick, maxTick := drawn[0].Tick, drawn[0].Tick
-			for _, s := range drawn[1:] {
-				minTick = min(minTick, s.Tick)
-				maxTick = max(maxTick, s.Tick)
-			}
-			// Preserve points outside the drawn stroke and update/merge points inside it.
-			byTick := map[int64]seq.PerformedExpression{}
-			var ordered []seq.PerformedExpression
+			// Merge the union of the original and drawn ticks: every
+			// original point survives with its other lanes, and the drawn
+			// lane follows the stroke across its span. A drawn tick sets
+			// the lane in the point at that tick (made from the preceding
+			// point when none exists); an original point strictly inside
+			// the span takes the stroke's value held from the last drawn
+			// tick before it. Drawing one lane never erases another lane's
+			// change inside the stroke interval.
+			merged := map[int64]seq.PerformedExpression{}
 			for _, pt := range note.Expressions {
-				if pt.Tick >= minTick && pt.Tick <= maxTick {
-					// Keep points at the exact stroke ticks to merge other lanes, drop replaced intermediates.
-					byTick[pt.Tick] = pt
-					continue
-				}
-				ordered = append(ordered, pt)
+				merged[pt.Tick] = pt
 			}
 			precedingAt := func(t int64) seq.Expression {
 				base := seq.Expression{Set: true, Timbre: 0.5, VibratoRateHz: 5}
@@ -344,32 +359,44 @@ func editPerformance(ctx *Context, intent Intent) error {
 				}
 				return base
 			}
+			setLane := func(params *seq.Expression, value float64) {
+				params.Set = true
+				switch in.Lane {
+				case "bend":
+					params.PitchCents = float32(value)
+				case "pressure":
+					params.Pressure = float32(value)
+				case "timbre":
+					params.Timbre = float32(value)
+				}
+			}
+			strokeAt := map[int64]float64{} // drawn tick -> value; the last sample at a tick wins
 			for _, s := range drawn {
-				pt, exists := byTick[s.Tick]
+				pt, exists := merged[s.Tick]
 				if !exists {
 					pt = seq.PerformedExpression{Tick: s.Tick, Params: precedingAt(s.Tick)}
 				}
-				pt.Params.Set = true
-				switch in.Lane {
-				case "bend":
-					pt.Params.PitchCents = float32(s.Value)
-				case "pressure":
-					pt.Params.Pressure = float32(s.Value)
-				case "timbre":
-					pt.Params.Timbre = float32(s.Value)
-				}
-				byTick[s.Tick] = pt
+				setLane(&pt.Params, s.Value)
+				merged[s.Tick] = pt
+				strokeAt[s.Tick] = s.Value
 			}
-			drawnTicks := make([]int64, 0, len(drawn))
-			seenTick := map[int64]bool{}
-			for _, s := range drawn {
-				if !seenTick[s.Tick] {
-					seenTick[s.Tick] = true
-					drawnTicks = append(drawnTicks, s.Tick)
-				}
+			strokeTicks := make([]int64, 0, len(strokeAt))
+			for tick := range strokeAt {
+				strokeTicks = append(strokeTicks, tick)
 			}
-			for _, t := range drawnTicks {
-				ordered = append(ordered, byTick[t])
+			slices.Sort(strokeTicks)
+			first, last := strokeTicks[0], strokeTicks[len(strokeTicks)-1]
+			for tick, pt := range merged {
+				if _, drawnHere := strokeAt[tick]; drawnHere || tick <= first || tick >= last {
+					continue
+				}
+				i, _ := slices.BinarySearch(strokeTicks, tick)
+				setLane(&pt.Params, strokeAt[strokeTicks[i-1]])
+				merged[tick] = pt
+			}
+			ordered := make([]seq.PerformedExpression, 0, len(merged))
+			for _, pt := range merged {
+				ordered = append(ordered, pt)
 			}
 			sort.Slice(ordered, func(i, j int) bool { return ordered[i].Tick < ordered[j].Tick })
 			note.Expressions = ordered

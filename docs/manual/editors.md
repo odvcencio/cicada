@@ -196,6 +196,24 @@ note pitches while retaining timing, velocities and both gesture layers.
 Out-of-range stored or sounding notes refuse the entire edit. Owned secondary
 sources are supported; imported libraries require a local variation first.
 
+Drawing an expression lane (bend, pressure or timbre) in Studio captures
+each touched note's index with its onset, end tick and stored pitch, and the
+stroke is validated against those references before it is applied: a note
+inserted or deleted while the stroke was queued refuses the whole stroke by
+name rather than redirecting it onto the note that took a target's index.
+The drawn lane merges with the note's existing points as a union of ticks,
+so a bend stroke never erases an intervening pressure or timbre change, and
+untouched lanes at a drawn tick keep their values. Inside the stroke's span
+the drawn lane follows the stroke: an existing point between two drawn ticks
+keeps its other lanes and takes the drawn value of the drawn tick before it.
+A selected note takes a
+drawn stroke alone; turn on "All overlapping notes" to draw on every note
+the stroke overlaps. A stroke is one edit and one Undo step. Dense strokes
+are reduced to the 1,024-sample limit keeping each note's endpoints and
+value extrema; a stroke whose endpoints and extrema cannot fit is refused
+with its preview restored, as it is when Escape or pointer cancellation
+ends a stroke before it is saved.
+
 Unknown fields and intent kinds are rejected. The arrange intents are
 `moveclip`, `resizeclip`, `splitclip`, `duplicateclip` and `deleteclip`, each
 with an `entity` such as `placement:intro`, plus `attick` or `lengthticks` where

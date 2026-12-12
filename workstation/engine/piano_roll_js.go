@@ -54,31 +54,43 @@ type velocityDrag struct {
 }
 
 type exprSample struct {
-	NoteIndex int     `json:"note_index"`
-	Tick      int64   `json:"tick"`
-	Value     float64 `json:"value"`
+	NoteIndex   int     `json:"note_index"`
+	Tick        int64   `json:"tick"`
+	Value       float64 `json:"value"`
+	NoteTick    *int64  `json:"note_tick,omitempty"`
+	NoteEndTick *int64  `json:"note_end_tick,omitempty"`
+	NotePitch   *int    `json:"note_pitch,omitempty"`
 }
 
 type exprNoteTarget struct {
 	index    int
 	start    int64
 	end      int64
+	pitch    int
+	selected bool
 	polyline js.Value
+	// original is the confirmed SVG points attribute, restored when a
+	// stroke is cancelled or refused instead of being saved.
+	original string
 	points   map[int64]float64
 	drawn    map[int64]float64
 }
 
 type exprDrag struct {
-	grid, laneTime     js.Value
-	lane               string
-	pointer            int
-	length             int64
-	left, width        float64
-	top, height        float64
-	lastTick           int64
-	lastVal            float64
-	targets            []exprNoteTarget
-	touched            map[int]bool
+	grid, laneTime js.Value
+	lane           string
+	pointer        int
+	length         int64
+	left, width    float64
+	top, height    float64
+	lastTick       int64
+	lastVal        float64
+	targets        []exprNoteTarget
+	touched        map[int]bool
+	// allOverlaps draws on every overlapping note; otherwise a selected
+	// note (when the roll has one) takes the stroke alone.
+	allOverlaps bool
+	hasSelected bool
 }
 
 type rollDrag struct {
@@ -287,12 +299,18 @@ func bindPianoRoll(u *workspaceUI) func() {
 		if vDrag != nil {
 			restoreVelocityBrush(vDrag)
 		}
+		if eDrag != nil {
+			restoreExprDraw(eDrag)
+		}
 		stopDrag()
 	})
 	u.listen(js.Global(), "blur", func(event js.Value) {
 		if event.Get("target").Equal(js.Global()) {
 			if vDrag != nil {
 				restoreVelocityBrush(vDrag)
+			}
+			if eDrag != nil {
+				restoreExprDraw(eDrag)
 			}
 			stopDrag()
 		}
@@ -305,6 +323,7 @@ func bindPianoRoll(u *workspaceUI) func() {
 				stopDrag()
 				workspaceStop(event)
 			} else if eDrag != nil {
+				restoreExprDraw(eDrag)
 				stopDrag()
 				workspaceStop(event)
 			} else if drag != nil {
@@ -358,6 +377,11 @@ func bindPianoRoll(u *workspaceUI) func() {
 	u.listen(document, "click", func(event js.Value) {
 		if time.Now().Before(skipClick) && workspacePresent(target(event, gridSelector)) {
 			workspaceStop(event)
+			return
+		}
+		if allBtn := target(event, "[data-roll-expr-all]"); workspacePresent(allBtn) {
+			on := workspaceAttr(allBtn, "aria-pressed") != "true"
+			domSet(allBtn, "aria-pressed", strconv.FormatBool(on))
 			return
 		}
 		if stripBtn := target(event, "[data-roll-strip]"); workspacePresent(stripBtn) {
@@ -721,11 +745,15 @@ func startExprDraw(grid, laneTime, event js.Value) *exprDrag {
 				pts[t] = exprValueFromNorm(lane, 1.0-yp/100.0)
 			}
 		}
+		pitch, _ := strconv.Atoi(workspaceAttr(el, "data-note-pitch"))
 		targets = append(targets, exprNoteTarget{
 			index:    idx,
 			start:    startTick,
 			end:      endTick,
+			pitch:    pitch,
+			selected: workspaceAttr(el, "data-note-selected") == "true",
 			polyline: poly,
+			original: workspaceAttr(poly, "points"),
 			points:   pts,
 			drawn:    map[int64]float64{},
 		})
@@ -733,18 +761,30 @@ func startExprDraw(grid, laneTime, event js.Value) *exprDrag {
 	if len(targets) == 0 {
 		return nil
 	}
+	hasSelected := false
+	for _, target := range targets {
+		hasSelected = hasSelected || target.selected
+	}
+	allOverlaps := false
+	if wrap := grid.Get("parentElement"); workspacePresent(wrap) {
+		if btn := wrap.Call("querySelector", "[data-roll-expr-all]"); workspacePresent(btn) {
+			allOverlaps = workspaceAttr(btn, "aria-pressed") == "true"
+		}
+	}
 	ed := &exprDrag{
-		grid:     grid,
-		laneTime: laneTime,
-		lane:     lane,
-		pointer:  event.Get("pointerId").Int(),
-		length:   length,
-		left:     left,
-		width:    width,
-		top:      top,
-		height:   height,
-		targets:  targets,
-		touched:  map[int]bool{},
+		grid:        grid,
+		laneTime:    laneTime,
+		lane:        lane,
+		pointer:     event.Get("pointerId").Int(),
+		length:      length,
+		left:        left,
+		width:       width,
+		top:         top,
+		height:      height,
+		targets:     targets,
+		touched:     map[int]bool{},
+		allOverlaps: allOverlaps,
+		hasSelected: hasSelected,
 	}
 	tick := exprTickAtX(ed, event.Get("clientX").Float())
 	val := exprValueAtY(lane, event.Get("clientY").Float(), top, height)
@@ -769,6 +809,11 @@ func paintExprSegment(ed *exprDrag, t0 int64, v0 float64, t1 int64, v1 float64) 
 	for i := range ed.targets {
 		note := &ed.targets[i]
 		if note.end < lo || note.start > hi {
+			continue
+		}
+		// A selected note takes the stroke alone unless every overlapping
+		// note was explicitly chosen.
+		if !ed.allOverlaps && ed.hasSelected && !note.selected {
 			continue
 		}
 		ed.touched[i] = true
@@ -827,12 +872,94 @@ func moveExprDraw(ed *exprDrag, event js.Value) {
 	ed.lastVal = val
 }
 
+// restoreExprDraw puts every target's confirmed SVG curve back, discarding
+// the unconfirmed stroke preview.
+func restoreExprDraw(ed *exprDrag) {
+	for i := range ed.targets {
+		note := &ed.targets[i]
+		if workspacePresent(note.polyline) && note.original != "" {
+			note.polyline.Call("setAttribute", "points", note.original)
+		}
+	}
+}
+
+// reduceExprSamples fits samples into the 1024-sample intent limit without
+// losing musical shape: each note's first and last samples and its minimum
+// and maximum values are always kept, and the remaining budget is spent
+// evenly. It reports false when even those required samples cannot fit, in
+// which case the stroke is refused rather than thinned unfaithfully.
+func reduceExprSamples(samples []exprSample) ([]exprSample, bool) {
+	const limit = 1024
+	if len(samples) <= limit {
+		return samples, true
+	}
+	first := map[int]int{}
+	last := map[int]int{}
+	minAt := map[int]int{}
+	maxAt := map[int]int{}
+	for i, sample := range samples {
+		if _, ok := first[sample.NoteIndex]; !ok {
+			first[sample.NoteIndex] = i
+			minAt[sample.NoteIndex] = i
+			maxAt[sample.NoteIndex] = i
+		}
+		last[sample.NoteIndex] = i
+		if sample.Value < samples[minAt[sample.NoteIndex]].Value {
+			minAt[sample.NoteIndex] = i
+		}
+		if sample.Value > samples[maxAt[sample.NoteIndex]].Value {
+			maxAt[sample.NoteIndex] = i
+		}
+	}
+	keep := map[int]bool{}
+	for _, index := range first {
+		keep[index] = true
+	}
+	for _, index := range last {
+		keep[index] = true
+	}
+	for _, index := range minAt {
+		keep[index] = true
+	}
+	for _, index := range maxAt {
+		keep[index] = true
+	}
+	if len(keep) > limit {
+		return nil, false
+	}
+	var rest []int
+	for i := range samples {
+		if !keep[i] {
+			rest = append(rest, i)
+		}
+	}
+	budget := limit - len(keep)
+	if budget < len(rest) {
+		picked := map[int]bool{}
+		for i := 0; i < budget; i++ {
+			picked[rest[int(float64(i)*float64(len(rest))/float64(budget))]] = true
+		}
+		for index := range picked {
+			keep[index] = true
+		}
+	}
+	out := make([]exprSample, 0, limit)
+	for i, sample := range samples {
+		if keep[i] {
+			out = append(out, sample)
+		}
+	}
+	return out, true
+}
+
 func commitExprDraw(ed *exprDrag) {
 	if len(ed.touched) == 0 {
 		return
 	}
 	form := rollExprForm(ed.grid)
 	if !workspacePresent(form) {
+		// Nothing can save this stroke; show the confirmed curve again.
+		restoreExprDraw(ed)
 		return
 	}
 	var samples []exprSample
@@ -846,23 +973,29 @@ func commitExprDraw(ed *exprDrag) {
 			ticks = append(ticks, t)
 		}
 		sort.Slice(ticks, func(a, b int) bool { return ticks[a] < ticks[b] })
+		start, end, pitch := note.start, note.end, note.pitch
 		for _, t := range ticks {
-			samples = append(samples, exprSample{NoteIndex: note.index, Tick: t, Value: note.drawn[t]})
+			// Carry the captured onset, end and stored pitch with every
+			// sample, so the stroke is refused whole if a queued note
+			// change moved another note into this index meanwhile.
+			samples = append(samples, exprSample{NoteIndex: note.index, Tick: t, Value: note.drawn[t], NoteTick: &start, NoteEndTick: &end, NotePitch: &pitch})
 		}
 	}
 	if len(samples) > 1024 {
-		thinned := make([]exprSample, 0, 1024)
-		stride := float64(len(samples)) / 1024.0
-		for i := 0; i < 1024; i++ {
-			thinned = append(thinned, samples[int(float64(i)*stride)])
+		reduced, ok := reduceExprSamples(samples)
+		if !ok {
+			restoreExprDraw(ed)
+			return
 		}
-		samples = thinned
+		samples = reduced
 	}
 	if len(samples) == 0 {
+		restoreExprDraw(ed)
 		return
 	}
 	raw, err := json.Marshal(samples)
 	if err != nil {
+		restoreExprDraw(ed)
 		return
 	}
 	workspaceField(form, "lane").Set("value", ed.lane)

@@ -98,6 +98,10 @@ func (s *studio) editPattern(w http.ResponseWriter, r *http.Request) {
 			studioJSON(w, http.StatusBadRequest, map[string]string{"error": "expression samples are required"})
 			return
 		}
+		if edit.SourceRevision == "" {
+			studioJSON(w, http.StatusConflict, map[string]string{"error": "refresh Studio before drawing expression"})
+			return
+		}
 		in := *edit.PerformanceExpressionDraw
 		in.Entity = entity
 		intent = &in
