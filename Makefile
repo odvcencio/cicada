@@ -674,3 +674,10 @@ test-director: build-kernel-wasm
 	node --test sdk/js/index.test.js
 	go test ./sdk/director ./notation ./project ./kernel/cmd ./kernel/engine -run 'TestDirector' -count=1
 	go test -timeout=5m -tags wasm_integration ./cmd/cicada-kernel-wasm -run '^TestAudioWASMDirectorM5$$' -count=1 -v
+
+.PHONY: tsbuild tsbuild-check
+tsbuild:
+	cd tools/tsbuild && GOWORK=off go run . -root ../..
+
+tsbuild-check:
+	cd tools/tsbuild && GOWORK=off go run . -check -root ../..

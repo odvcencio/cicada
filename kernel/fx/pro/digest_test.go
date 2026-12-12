@@ -35,7 +35,8 @@ func checkProDigest(t *testing.T, name string, d *bitdigest.Digest, want string)
 	}
 }
 
-const limiterDigest = "3116391bcb15f5c56eabf6315cdf4781420b804d930b7aa34e3d34e63de51842"
+// Repinned in CIC-26e: the limiter's two compensated adds and ring-minimum floor change gain bits.
+const limiterDigest = "8e9334700b4ff8a1be249801289f021cfbb990ac6a3ee000183a14bca5c7b678"
 
 func TestLimiterDigest(t *testing.T) {
 	d := bitdigest.New()
@@ -120,7 +121,8 @@ func TestRoomDigest(t *testing.T) {
 	checkProDigest(t, "room", d, roomDigest)
 }
 
-const chainDigest = "fe131f43079aadc0afd85f1c09c876844cd4b4629fabf16aabf49d3e2b67d8d7"
+// Repinned in CIC-26e: the limiter gain-bit changes above flow into the chain.
+const chainDigest = "e91c0e66d73d3eae193cb39757db3fabfac6c57370c2bdb761508ed36119c494"
 
 // The whole chain, from each preset and from one setting with every stage on.
 func TestChainDigest(t *testing.T) {

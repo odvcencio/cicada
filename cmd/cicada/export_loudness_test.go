@@ -1165,6 +1165,12 @@ func TestExportLoudnessGuardRailFlags(t *testing.T) {
 	}
 
 	// Raising --max-limiter-reduction lets a score reach a target blocked at 6 dB.
+	// Measured 2026-12-12 with the CIC-26 deadline limiter (fixed-length attack)
+	// at the original -7.5 LUFS: -7.5 is still not reachable within the +12 dB
+	// input-gain cap (it needs +15.84 dB at 11.37 dB of limiter reduction, which
+	// leaves 0.63 dB of headroom under the raised 12 dB limiter cap), so the cap
+	// and the target are unchanged. At the 6 dB limiter cap the search stops at
+	// -8.42 LUFS (gain +10.42 dB, reduction 5.95 dB).
 	inspection, opts, punchy := exportFixture(t, "punchy-limiter.cicada", "loud")
 	if err := applyExportTarget(inspection.semantic, &opts, &punchy); err != nil {
 		t.Fatal(err)
@@ -1175,7 +1181,7 @@ func TestExportLoudnessGuardRailFlags(t *testing.T) {
 	punchy.ExplicitMaxInputGain = true
 	_, defaultErr := renderLoudnessFileReport(inspection.score, filepath.Join(t.TempDir(), "default.wav"), opts, punchy, nil)
 	var limShortfall *loudnessShortfallError
-	if !errors.As(defaultErr, &limShortfall) || limShortfall.reason != "loudness_shortfall_at_limiter_maximum" {
+	if !errors.As(defaultErr, &limShortfall) || limShortfall.reason != "loudness_shortfall_at_limiter_maximum" || limShortfall.limit != "6dB" {
 		t.Fatalf("expected limiter shortfall at 6 dB cap for -7.5 LUFS, got %v", defaultErr)
 	}
 	punchy.MaxLimiterReductionDB = 12
@@ -1186,24 +1192,33 @@ func TestExportLoudnessGuardRailFlags(t *testing.T) {
 	if raisedRes.MasterLimiterReductionDB <= 6.0 || raisedRes.MasterLimiterReductionDB > 12.0 {
 		t.Fatalf("expected limiter reduction in (6, 12], got %.2f", raisedRes.MasterLimiterReductionDB)
 	}
+	if raisedRes.AppliedGainDB <= 15.0 || raisedRes.AppliedGainDB > 17.0 {
+		t.Fatalf("expected the raised caps to reach -7.5 LUFS at a gain in (+15, +17] dB (measured +15.84 dB), got %+.2f", raisedRes.AppliedGainDB)
+	}
 
 	// Raising --max-input-gain lets a score apply more than +12 dB input gain
 	// and safely clamps against combined master gain (master.level + gain <= 24 dB).
 	punchy.LoudnessTarget = -7.5
 	punchy.MaxInputGainDB = 12
 	punchy.ExplicitMaxInputGain = true
-	_, cappedErr := renderLoudnessFileReport(inspection.score, filepath.Join(t.TempDir(), "capped12.wav"), opts, punchy, nil)
+	cappedRes, cappedErr := renderLoudnessFileReport(inspection.score, filepath.Join(t.TempDir(), "capped12.wav"), opts, punchy, nil)
 	var capShortfall *loudnessShortfallError
-	if !errors.As(cappedErr, &capShortfall) || capShortfall.reason != "loudness_shortfall_at_input_gain_cap" {
+	if !errors.As(cappedErr, &capShortfall) || capShortfall.reason != "loudness_shortfall_at_input_gain_cap" || capShortfall.limit != "+12dB" {
 		t.Fatalf("expected input gain cap shortfall at +12 dB, got %v", cappedErr)
+	}
+	if cappedRes.AppliedGainDB != 12 {
+		t.Fatalf("expected the kept render at the +12 dB input gain cap, got %+.2f dB", cappedRes.AppliedGainDB)
 	}
 	punchy.MaxInputGainDB = 24
 	highGainRes, highGainErr := renderLoudnessFileReport(inspection.score, filepath.Join(t.TempDir(), "raised-gain.wav"), opts, punchy, nil)
 	if highGainErr != nil {
 		t.Fatalf("expected --max-input-gain 24 to reach -7.5 LUFS, got err=%v (result=%+v)", highGainErr, highGainRes)
 	}
-	if highGainRes.AppliedGainDB <= 12.0 || highGainRes.AppliedGainDB > 18.0 {
-		t.Fatalf("expected applied gain in (12, 18], got %.2f", highGainRes.AppliedGainDB)
+	if highGainRes.AppliedGainDB <= 15.0 || highGainRes.AppliedGainDB > 17.0 {
+		t.Fatalf("expected applied gain in (+15, +17] dB, got %.2f", highGainRes.AppliedGainDB)
+	}
+	if headroom := 12 - highGainRes.MasterLimiterReductionDB; headroom <= 0.5 {
+		t.Fatalf("expected limiter headroom under the raised 12 dB cap (measured %.2f dB at 11.37 dB reduction), got %.2f dB", headroom, headroom)
 	}
 }
 

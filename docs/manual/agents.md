@@ -1167,13 +1167,13 @@ export loud { loudness = -9LUFS true_peak = -1dBTP normalize = off }
   ],
   "loudness": {
     "target_lufs": -9,
-    "integrated_lufs": -9.287946344905963,
-    "true_peak_dbtp": -1.7761707634793302,
-    "applied_gain_db": 7.7711934508864156,
+    "integrated_lufs": -9.292844705303455,
+    "true_peak_dbtp": -1.7798955682713633,
+    "applied_gain_db": 7.778148313688162,
     "target_met": true,
     "gain_stage": "before_last_limiter",
-    "master_limiter_reduction_db": 3.3003594528612807,
-    "last_limiter_reduction_db": 3.3003594528612807
+    "master_limiter_reduction_db": 3.3088424114728503,
+    "last_limiter_reduction_db": 3.3088424114728503
   }
 }
 ```
