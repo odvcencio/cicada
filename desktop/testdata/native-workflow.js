@@ -24,13 +24,25 @@
     target.focus();
     target.dispatchEvent(new KeyboardEvent('keydown', {key: name, code, metaKey: meta, shiftKey: shift, bubbles: true, cancelable: true}));
   }
+  // saved waits until the server holds source and the page has settled on its
+  // revision: the edit engine is ready and no form is still submitting, as the
+  // Chrome tests wait, so the next shortcut acts on the new revision.
   async function saved(source) {
-    await wait(async () => {
-      const current = await state('state');
-      return current.source.replace(/\r\n?/g, '\n') === source.replace(/\r\n?/g, '\n') && current.valid &&
-        document.querySelector('#score input[name=revision]')?.value === current.revision &&
-        document.querySelector('#undo-form input[name=revision]')?.value === current.revision;
-    }, 'score and displayed revision to agree');
+    let last = '';
+    try {
+      await wait(async () => {
+        const current = await state('state');
+        const score = document.querySelector('#score input[name=revision]')?.value;
+        const undo = document.querySelector('#undo-form input[name=revision]')?.value;
+        last = `state ${current.revision}, #score ${score}, #undo-form ${undo}`;
+        return current.source.replace(/\r\n?/g, '\n') === source.replace(/\r\n?/g, '\n') && current.valid &&
+          score === current.revision && undo === current.revision &&
+          document.querySelector('#studio-shell[data-shell-edits=ready]') &&
+          !document.querySelector('#studio-shell form[data-gosx-form-state=pending], #studio-shell form[data-gosx-form-state=submitting]');
+      }, 'score and displayed revision to agree');
+    } catch (error) {
+      throw new Error(error.message + ' (' + last + ')');
+    }
   }
   (async () => {
     await wait(() => document.querySelector('#studio-shell[data-shell-actions=ready]') && window.__gosx?.commands?.available('edit.save'), 'native engines');
@@ -79,6 +91,7 @@
     checks.push('Home returns to beginning');
     if (errors.length) throw new Error(errors.join('; '));
     return {type: 'cicada-native-smoke', ok: true, checks};
-  })().catch(error => ({type: 'cicada-native-smoke', ok: false, checks, error: String(error.stack || error)}))
+  // WebKit's error.stack leaves out the message, so report both.
+  })().catch(error => ({type: 'cicada-native-smoke', ok: false, checks, error: String(error) + (error && error.stack ? ' | ' + error.stack : '')}))
     .then(result => window.chrome.webview.postMessage(JSON.stringify(result)));
 })();
