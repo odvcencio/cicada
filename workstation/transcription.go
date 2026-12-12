@@ -14,6 +14,7 @@ import (
 	"m31labs.dev/cicada/host/transcription"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
+	"m31labs.dev/cicada/workstation/internal/takespool"
 	"m31labs.dev/cicada/workstation/ui"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/action"
@@ -168,6 +169,21 @@ func (s *studioApp) transcribeMelody(ctx *action.Context) error {
 	var result transcription.Result
 	if id := ctx.FormData["takeId"]; id != "" {
 		err = s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/transcribe", map[string]any{"takeId": id, "options": options}, &result)
+	} else if id := ctx.FormData["spoolId"]; id != "" {
+		// A sealed microphone recording, analyzed through the same
+		// backend endpoint and review draft as a manual upload. The
+		// review surface supplies spoolProject (the workspace project
+		// the entry was sealed for); the owner is this session's
+		// workspace owner, as for drafts. Nothing is published or
+		// written to the score here.
+		if s.spool == nil {
+			return action.Validation("Sealed recording analysis is unavailable in this session. Upload a WAV instead.", nil, nil)
+		}
+		caller := takespool.Caller{Project: ctx.FormData["spoolProject"], Owner: workspaceOwner(ctx.Request)}
+		result, err = s.transcribeSpool(ctx.Request.Context(), s.spool, caller, id, ctx.FormData["revision"], options)
+		if err != nil {
+			return action.Validation(err.Error(), nil, nil)
+		}
 	} else {
 		files := ctx.Files("wav")
 		if len(files) != 1 || files[0].Size > workstationTranscribeMaxBytes {
@@ -181,6 +197,9 @@ func (s *studioApp) transcribeMelody(ctx *action.Context) error {
 		_ = file.Close()
 		if readErr != nil || len(data) > workstationTranscribeMaxBytes {
 			return action.Validation("Choose a WAV file up to 1.9 MiB.", nil, nil)
+		}
+		if int64(len(data)) != files[0].Size {
+			return action.Validation("The WAV file was not received in full. Choose it again.", nil, nil)
 		}
 		var body bytes.Buffer
 		writer := multipart.NewWriter(&body)
@@ -222,6 +241,14 @@ func (s *studioApp) transcribeMelody(ctx *action.Context) error {
 	if err != nil {
 		return action.Validation(err.Error(), nil, nil)
 	}
+	return s.stageTranscription(ctx, result)
+}
+
+// stageTranscription leaves a transcription result in the private review
+// draft for this session and revision, whatever source produced it (file
+// upload, completed take, or sealed spool recording). Staging never
+// writes the score; replacing the score is the separate reviewed action.
+func (s *studioApp) stageTranscription(ctx *action.Context, result transcription.Result) error {
 	data, err := json.Marshal(result)
 	if err != nil {
 		return err
