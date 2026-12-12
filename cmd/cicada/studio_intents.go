@@ -385,6 +385,11 @@ func intentDiff(before []byte, result *edits.Result, name string, root ...string
 func (s *studio) applyPreparedIntents(w http.ResponseWriter, edit studioEdit, env edits.Envelope, writer edits.ParamWriter, prepare func([]byte, *edits.Options) (edits.Envelope, error), finish func(*edits.Result) error, beforeSwap func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The envelope's source_revision is the same receipt as the
+	// X-Cicada-Source-Revision header; either one arms the checks below.
+	if edit.SourceRevision == "" {
+		edit.SourceRevision = env.SourceRevision
+	}
 	if sourceReceiptRequired(env) && edit.SourceRevision == "" {
 		studioJSON(w, http.StatusConflict, map[string]any{"error": "refresh Studio before editing the project"})
 		return
@@ -428,6 +433,17 @@ func (s *studio) applyPreparedIntents(w http.ResponseWriter, edit studioEdit, en
 		studioJSON(w, http.StatusConflict, map[string]any{"error": sourceConflictMessage(env, err.Error())})
 		return
 	}
+	// Capture the project revision preparation is about to read, so the
+	// commit tail can recheck the saved definitions immediately before
+	// writing even when the caller sent no receipt.
+	capturedSourceRevision, err := capturedScoreRevision(s.path, current)
+	if err != nil {
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
+		return
+	}
+	if edit.SourceRevision == "" {
+		edit.SourceRevision = capturedSourceRevision
+	}
 	opts, err := s.editOptions(current, nil)
 	if err != nil {
 		studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
@@ -451,7 +467,11 @@ func (s *studio) applyPreparedIntents(w http.ResponseWriter, edit studioEdit, en
 	}
 	// Other files the intents were computed against, as cicada apply checks.
 	if err := checkFileRevisions(opts, env.Revisions); err != nil {
-		studioJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "revision_mismatch", "revision": studioRevision(current), "revisions": fileRevisions(opts)})
+		studioJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "revision_mismatch", "revision": studioRevision(current), "revisions": fileRevisions(opts), "source_revision": capturedSourceRevision})
+		return
+	}
+	if err := checkSourceRevision(capturedSourceRevision, env.SourceRevision); err != nil {
+		studioJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "revision_mismatch", "revision": studioRevision(current), "source_revision": capturedSourceRevision, "revisions": fileRevisions(opts)})
 		return
 	}
 	if env.Author == "" {
@@ -520,7 +540,7 @@ func (s *studio) applyPreparedIntents(w http.ResponseWriter, edit studioEdit, en
 		}
 	}
 	if env.DryRun {
-		response := map[string]any{"diff": intentDiff(current, result, "score.cicada", filepath.Dir(s.path)), "revision": studioRevision(current), "valid": true, "dryRun": true}
+		response := map[string]any{"diff": intentDiff(current, result, "score.cicada", filepath.Dir(s.path)), "revision": studioRevision(current), "source_revision": capturedSourceRevision, "file_revisions": fileRevisions(opts), "valid": true, "dryRun": true}
 		if envelopeConverts(env) {
 			response["convertible"] = true
 		}

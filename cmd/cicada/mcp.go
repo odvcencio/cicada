@@ -212,7 +212,7 @@ func mcpToolTable() []mcpTool {
 			InputSchema: inputSchema(map[string]any{"path": mcpScoreProperty, "title": map[string]any{"type": "string"}, "limiter": map[string]any{"type": "boolean"}, "template": map[string]any{"type": "string", "description": "optional starter ID or genre"}}), OutputSchema: mcpNewSongSchema(), Annotations: readWrite()}, mcpNewSong, newSongSchema,
 			"pass a relative .cicada path inside the root"},
 		{mcpwire.Tool{Name: "apply", Title: "Apply edit intents", Description: "Preview or write revision-checked edit intents to a score (cicada.apply.v1). Set write:true to persist and record undo history." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "revision": map[string]any{"type": "string"}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpApply, applySchema,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "revisions": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}}, "required": []string{"path", "revision"}, "additionalProperties": false}}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpApply, applySchema,
 			"apply fewer intents per batch"},
 		{mcpwire.Tool{Name: "undo", Title: "Undo last score edit", Description: "Preview or apply byte-exact undo of the last edit recorded for a score (cicada.apply.v1)." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpUndo, applySchema,
@@ -570,12 +570,14 @@ func createNewSong(clean, source string) error {
 
 func mcpApply(arguments json.RawMessage) (any, bool) {
 	var in struct {
-		Score    string            `json:"score"`
-		Revision string            `json:"revision"`
-		Intents  []json.RawMessage `json:"intents"`
-		Write    bool              `json:"write"`
-		Author   string            `json:"author"`
-		Session  string            `json:"session"`
+		Score          string               `json:"score"`
+		Revision       string               `json:"revision"`
+		SourceRevision string               `json:"source_revision"`
+		Revisions      []edits.FileRevision `json:"revisions"`
+		Intents        []json.RawMessage    `json:"intents"`
+		Write          bool                 `json:"write"`
+		Author         string               `json:"author"`
+		Session        string               `json:"session"`
 	}
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(applySchema, "usage", err)
@@ -587,9 +589,11 @@ func mcpApply(arguments json.RawMessage) (any, bool) {
 		return mcpRefusal(applySchema, "usage", errors.New("intents must be non-empty"))
 	}
 	rawEnv, err := json.Marshal(map[string]any{
-		"version":  edits.EnvelopeVersion,
-		"revision": in.Revision,
-		"intents":  in.Intents,
+		"version":         edits.EnvelopeVersion,
+		"revision":        in.Revision,
+		"source_revision": in.SourceRevision,
+		"revisions":       in.Revisions,
+		"intents":         in.Intents,
 	})
 	if err != nil {
 		return mcpRefusal(applySchema, "decode", err)

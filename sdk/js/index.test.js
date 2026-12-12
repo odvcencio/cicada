@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { GameDirector, encodeCommand, decodeMessages, workletSender, SpatialAudio, CapabilitySpatial } from './index.js';
 const surface = {
  version: 1, sample_rate: 48000, tracks: 3, land: 'bar', phrase_bars: 8,
@@ -52,4 +53,42 @@ test('spatial commands retain all three coordinates and reject unsupported kerne
  assert.equal(new DataView(records.at(-1).buffer).getUint32(12, true), 0);
  assert.throws(() => new SpatialAudio(() => {}, 2, 0), /Unsupported spatial/);
  for (const call of [() => spatial.trackPosition(2, 0, 0, 0), () => spatial.trackPosition(0, NaN, 0, 0), () => spatial.listenerPosition(0, 10001, 0), () => spatial.listenerRotation(0, 0, 7), () => spatial.trackStereo(0, -1n)]) assert.throws(call);
+});
+
+test('shared command fixtures match the Go contract', () => {
+ const fixture = JSON.parse(readFileSync(new URL('../../kernel/cmd/testdata/command-fixtures.json', import.meta.url)));
+ assert.equal(fixture.version, 1);
+ for (const tc of fixture.cases) {
+  if (tc.goOnly) continue;
+  const command = { ...tc.command, Tick: tc.tick === undefined ? 0n : BigInt(tc.tick) };
+  const options = { tracks: fixture.tracks, capabilities: tc.capabilities ?? fixture.capabilities };
+  if (tc.accept) {
+   const bytes = encodeCommand(command, options);
+   assert.equal(bytes.length, 24, tc.name);
+   assert.equal(bytes[0], command.Op, tc.name);
+  } else {
+   assert.throws(() => encodeCommand(command, options), RangeError, tc.name);
+  }
+ }
+});
+
+test('director setup is validated against tracks and capabilities', () => {
+ const withSetup = setup => ({ ...structuredClone(surface), setup });
+ assert.throws(() => new GameDirector(withSetup([{ Op: 14, Track: 255 }]), () => {}));
+ assert.throws(() => new GameDirector(withSetup([{ Op: 29, Track: 255 }]), () => {}));
+ assert.throws(() => new GameDirector(withSetup([{ Op: 1, Track: 0 }]), () => {}), /track 255/);
+ assert.throws(() => new GameDirector(withSetup([{ Op: 12, Track: 3, Arg0: 45 }]), () => {}));
+ assert.throws(() => new GameDirector(withSetup([{ Op: 26, Track: 0, Index: 1 }]), () => {}), /capabilit/);
+ const records = [];
+ new GameDirector({ ...withSetup([{ Op: 26, Track: 0, Index: 1 }]), capabilities: CapabilitySpatial }, c => records.push(c)).setup();
+ assert.equal(records[0][0], 26);
+ new GameDirector(withSetup([{ Op: 31, Track: 255, Arg0: 197121 }]), () => {});
+ assert.throws(() => encodeCommand({ Op: 32, Track: 0, Index: 7, Arg0: 9 }, { tracks: 3, capabilities: 0 }), /capabilit/);
+ assert.equal(encodeCommand({ Op: 34, Track: 0, Index: 7 }, { tracks: 3, capabilities: 0 }).length, 24);
+});
+
+test('ticks beyond the safe integer range need bigint', () => {
+ assert.equal(encodeCommand({ Op: 1, Track: 255, Tick: 9007199254740993n }).length, 24);
+ assert.throws(() => encodeCommand({ Op: 1, Track: 255, Tick: 9007199254740993 }));
+ assert.throws(() => encodeCommand({ Op: 1, Track: 255, Tick: 9223372036854775808n }));
 });

@@ -1,6 +1,8 @@
 package kernelimage
 
 import (
+	"strconv"
+
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/seq"
@@ -26,6 +28,46 @@ const CapabilityLiveGroups uint32 = 1 << 22
 // a song in a meter other than 4/4.
 const CapabilityMeters uint32 = 1 << 23
 
+// portablePatternField names the first field of p that neither a portable
+// image nor the pattern-command ABI can carry: humanize, or pattern feel as
+// "nudge" (DelayTicks), "lane swing" (LaneSwing), or both. It returns ""
+// when p is admissible in this respect. Image encoding and command uploads
+// share this admission so a field refused by one path is refused by both;
+// callers phrase the refusal for their transport.
+func portablePatternField(p *seq.Pattern) string {
+	if p.Humanize != 0 {
+		return "humanize"
+	}
+	if !seq.HasFeel(p) {
+		return ""
+	}
+	field := ""
+	if seq.FeelDelay(p, 0) != 0 {
+		field = "nudge"
+	}
+	// An odd step carries the lane swing in place of the pattern swing, so a
+	// lane swing shows as an odd-step delay the pattern swing cannot explain.
+	// A lane swing numerically equal to the pattern swing needs the fallback:
+	// the ABI still cannot clear or set it exactly.
+	swing := (p.GridTicks()*int64(p.SwingPermille) + 500) / 1000
+	if seq.FeelDelay(p, 1)-seq.FeelDelay(p, 0) != swing {
+		if field != "" {
+			field += " and "
+		}
+		field += "lane swing"
+	}
+	if field == "" {
+		field = "lane swing"
+	}
+	return field
+}
+
+// patternUploadError identifies the target track and slot in an upload
+// refusal while keeping the field-specific reason that follows it.
+func patternUploadError(track, slot uint8, reason string) error {
+	return imageError("track " + strconv.Itoa(int(track)) + " slot " + strconv.Itoa(int(slot)) + ": " + reason)
+}
+
 // PatternCommands uploads one melodic slot through the unchanged 24-byte ABI.
 // A chord requires an advertised capability; no mono fallback is permitted.
 // cfg describes the currently loaded kernel, not the source project. Gate and
@@ -36,10 +78,24 @@ func PatternCommands(pattern seq.Pattern, cfg *engine.Config, track, slot uint8,
 		return nil, imageError("invalid melodic pattern upload target")
 	}
 	if pattern.Expression != nil || len(cfg.Patterns) > 0 && cfg.Patterns[track].Slots[slot].Expression != nil {
-		return nil, imageError("step expression requires a complete project image")
+		return nil, patternUploadError(track, slot, "step expression requires a complete project image")
 	}
 	if pattern.Performance != nil || len(cfg.Patterns) > 0 && cfg.Patterns[track].Slots[slot].Performance != nil {
-		return nil, imageError("performed note gates require a complete project image")
+		return nil, patternUploadError(track, slot, "performed note gates require a complete project image")
+	}
+	// Neither humanize nor pattern feel can be set or cleared by the command
+	// ABI (OpSetPatternMeta carries only grid, swing and transpose), so a
+	// replacement carrying them, or a loaded slot still carrying them, would
+	// play with different timing or dynamics than the pattern asked for.
+	// Refuse before any command is built, naming the field and its source.
+	if field := portablePatternField(&pattern); field != "" {
+		return nil, patternUploadError(track, slot, "pattern command upload cannot carry "+field+"; use a complete project image")
+	}
+	if len(cfg.Patterns) > 0 {
+		loaded := cfg.Patterns[track].Slots[slot]
+		if field := portablePatternField(&loaded); field != "" {
+			return nil, patternUploadError(track, slot, "loaded pattern "+field+" cannot be cleared by pattern commands; use a complete project image")
+		}
 	}
 	gate, seed := uint8(55), cfg.Seed
 	if len(cfg.Patterns) > 0 {
@@ -49,17 +105,17 @@ func PatternCommands(pattern seq.Pattern, cfg *engine.Config, track, slot uint8,
 		}
 	}
 	if pattern.StepTicks != 0 && capabilities&uint32(GridCapability) == 0 {
-		return nil, imageError("target kernel does not support flexible grids")
+		return nil, patternUploadError(track, slot, "target kernel does not support flexible grids")
 	}
 	if pattern.GatePercent != gate || pattern.Seed != seed {
-		return nil, imageError("command upload requires matching preloaded gate and seed metadata; use a complete project image")
+		return nil, patternUploadError(track, slot, "command upload requires matching preloaded gate and seed metadata; use a complete project image")
 	}
 	if err := pattern.Validate(); err != nil {
 		return nil, err
 	}
 	for _, chord := range pattern.Chords {
 		if chord.Count > 0 && (capabilities&CapabilityChords == 0 || cfg.Track[track].Polyphony != 4 && (!keysImageEnabled || cfg.Track[track].Kind != engine.VoiceKeys)) {
-			return nil, imageError("target kernel does not support polyphonic chord uploads")
+			return nil, patternUploadError(track, slot, "target kernel does not support polyphonic chord uploads")
 		}
 	}
 	commands := make([]cmd.Command, 0, 66+int(pattern.Len)*2)

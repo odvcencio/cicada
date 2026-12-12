@@ -2,6 +2,7 @@ package phrase
 
 import (
 	"fmt"
+	"strings"
 
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/notation"
@@ -12,9 +13,14 @@ import (
 // its length, swing and gate. Locked is a bitmask of immutable step positions.
 // If a repair would change a locked step, no result is returned.
 //
-// This API accepts the generator's step wire format: untransposed notes in its
-// pitch palette, with probability and velocity 100. Other step formats are
-// rejected rather than silently losing expression in the source projection.
+// This API accepts only the generator's own bar format: untransposed notes
+// in its pitch palette, on the default step grid (StepTicks zero or
+// TicksPerStep), with probability and velocity 100 and no performed notes,
+// chords, pattern feel (nudge or lane swing), humanize or per-step
+// expression. A bar carrying any of those fields is refused by name rather
+// than silently losing them in the returned pattern and source; the fields
+// the generator does reproduce are step pitch, accent, slide, tie and
+// ratchet, plus length, swing, gate and seed.
 func Mutate(params Params, base seq.Pattern, ops []Op, locked uint64) (Result, error) {
 	if err := base.Validate(); err != nil {
 		return Result{}, err
@@ -25,8 +31,8 @@ func Mutate(params Params, base seq.Pattern, ops []Op, locked uint64) (Result, e
 	if len(ops) > 64 {
 		return Result{}, fmt.Errorf("at most 64 mutation operations are allowed")
 	}
-	if base.Transpose != 0 {
-		return Result{}, fmt.Errorf("phrase mutation needs an untransposed generator bar")
+	if fields := unsupportedGeneratorFields(base); len(fields) > 0 {
+		return Result{}, fmt.Errorf("phrase mutation cannot reproduce %s in the generator bar", strings.Join(fields, ", "))
 	}
 	params.Steps, params.GatePercent, params.Structure = base.Len, base.GatePercent, A
 	params.SwingPercent100 = 5000 + base.SwingPermille*5
@@ -89,6 +95,84 @@ func Evolve(params Params, base seq.Pattern, generation uint64, locked uint64) (
 	return result, nil
 }
 
+// unsupportedGeneratorFields names every field of base that the generated
+// pattern and its source projection cannot reproduce. The generator writes
+// the default grid, mono steps at probability and velocity 100, and no
+// performed notes, chords, feel, humanize or step expression, so a bar
+// carrying any of those is outside the mutation contract.
+func unsupportedGeneratorFields(base seq.Pattern) []string {
+	var fields []string
+	seen := make(map[string]bool, 8)
+	add := func(field string) {
+		if !seen[field] {
+			seen[field] = true
+			fields = append(fields, field)
+		}
+	}
+	if base.Transpose != 0 {
+		add("Transpose")
+	}
+	if base.StepTicks != 0 && int64(base.StepTicks) != seq.TicksPerStep {
+		add("StepTicks")
+	}
+	if base.Performance != nil {
+		add("Performance")
+	}
+	if base.Humanize != 0 {
+		add("Humanize")
+	}
+	if seq.HasFeel(&base) {
+		feelAdded := false
+		if seq.FeelDelay(&base, 0) != 0 {
+			add("nudge")
+			feelAdded = true
+		}
+		swing := (base.GridTicks()*int64(base.SwingPermille) + 500) / 1000
+		if seq.FeelDelay(&base, 1)-seq.FeelDelay(&base, 0) != swing {
+			add("lane swing")
+			feelAdded = true
+		}
+		if !feelAdded {
+			add("lane swing")
+		}
+	}
+	for i := uint8(0); i < base.Len; i++ {
+		if base.Chords[i].Count > 0 {
+			add("Chords")
+		}
+		step, err := seq.UnpackStep(base.Steps[i])
+		if err != nil {
+			continue
+		}
+		if step.Probability != 100 {
+			add("Probability")
+		}
+		if step.Velocity != 100 {
+			add("Velocity")
+		}
+		expression := base.ExpressionAt(int(i))
+		if expression.PitchCents != 0 {
+			add("Expression.PitchCents")
+		}
+		if expression.Pressure != 0 {
+			add("Expression.Pressure")
+		}
+		if expression.Timbre != 0 {
+			add("Expression.Timbre")
+		}
+		if expression.VibratoRateHz != 0 {
+			add("Expression.VibratoRateHz")
+		}
+		if expression.VibratoDepthCents != 0 {
+			add("Expression.VibratoDepthCents")
+		}
+		if expression.Set {
+			add("Expression.Set")
+		}
+	}
+	return fields
+}
+
 func decodeGeneratorBar(base seq.Pattern, p normalizedParams) ([]noteState, error) {
 	root := 12*(int(p.RootOctave)+1) + int(p.Key)
 	notes := make([]noteState, base.Len)
@@ -97,8 +181,11 @@ func decodeGeneratorBar(base seq.Pattern, p normalizedParams) ([]noteState, erro
 		if err != nil {
 			return nil, err
 		}
-		if step.Probability != 100 || step.Velocity != 100 {
-			return nil, fmt.Errorf("step %d is outside the generator's expression format", i)
+		if step.Probability != 100 {
+			return nil, fmt.Errorf("step %d Probability %d is outside the generator's format", i, step.Probability)
+		}
+		if step.Velocity != 100 {
+			return nil, fmt.Errorf("step %d Velocity %d is outside the generator's format", i, step.Velocity)
 		}
 		if !step.Gate {
 			continue

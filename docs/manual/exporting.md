@@ -287,6 +287,8 @@ cicada check idea.cicada
 
 The importer infers an exact onset grid at 960 PPQ, including triplets.
 `--quantize 1/16` or `--quantize 1/8t` explicitly allows onset quantization.
+Quantization goes once from the file's exact tick ratios to the destination
+grid, never through a rounded 960 PPQ step.
 Melodic notes retain their MIDI velocities through `velocity:` rows; dots
 hold the preceding row value. Each MIDI track keeps its own score tracks, in
 file order, named after the MIDI track (`Lead Synth` becomes `lead-synth`; a
@@ -304,7 +306,9 @@ track's 16 slots, the importer tries longer phrases of up to 64 grid steps. The
 final phrase ends at the song's last bar. A
 track name the score cannot use falls back to `midi-N` for that track only.
 The import report counts onset and duration edits, cross-bar note retriggers,
-and velocity edits.
+and velocity edits. Each source note counts once per changed attribute,
+comparing its original interval with the final scheduled one (minimum gate
+included), so the totals match a MIDI re-export of the imported score.
 
 The importer reads the file's time signature and writes `meter N/D`: 6/8 and
 3/4 files import as 6/8 and 3/4. A file can have one meter: a second, different
@@ -314,8 +318,10 @@ that bar, so the files `cicada midi` writes for songs with tempo steps import
 and export again with equal notes and tempo (`cicada compare-midi` says
 `equal`). A tempo event inside a bar is refused with its bar and tick;
 `--snap-tempo` moves it to the nearest bar line and counts it in
-`snapped_tempo_changes`. When a song needs phrases longer than one bar, tempo
-steps must fall on phrase starts, and the importer shortens the phrase to fit;
+`snapped_tempo_changes`. Whether a tempo event is inside a bar is decided in
+the file's own ticks, before rounding: one tick short of a bar line is inside
+the bar. When a song needs phrases longer than one
+bar, tempo steps must fall on phrase starts, and the importer shortens the phrase to fit;
 if no phrase length fits, it refuses and names the bar. Controller, program,
 pitch-bend and pressure events cannot become score data, so a file with any of
 them is refused with their counts. `--drop-controllers` imports the notes and

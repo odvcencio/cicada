@@ -78,11 +78,12 @@ func TestKeyboardControlConstraintsAgreeAcrossEveryPath(t *testing.T) {
 			}
 			command := false
 			if e != nil {
-				e.Push(cmd.Command{Op: cmd.OpSetParam, Track: 0, Index: uint16(id), Arg0: math.Float32bits(float32(v))})
+				// Admission refuses an invalid value before it is queued;
+				// a value admitted but refused while rendering faults.
+				command = e.Push(cmd.Command{Op: cmd.OpSetParam, Track: 0, Index: uint16(id), Arg0: math.Float32bits(float32(v))})
 				var l, r [128]float32
 				e.Render(l[:], r[:])
 				var m cmd.Message
-				command = true
 				for e.Poll(&m) {
 					if m.Kind == cmd.Fault {
 						command = false

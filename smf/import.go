@@ -85,6 +85,7 @@ type importLane struct {
 // pitch's own velocity; the step plays the loudest.
 type importEvent struct {
 	tick, dur int64
+	srcDur    int64 // length in file ticks, for the duration count in writeImport
 	pitches   []uint8
 	vels      []uint8
 	vel       uint8
@@ -102,7 +103,17 @@ func (e patternLimitError) Is(target error) bool { return target == errTooManyPa
 
 type sourcedNote struct {
 	Note
-	source int
+	source  int
+	srcTick int64 // onset in file ticks, kept exact until the destination grid is chosen
+	srcDur  int64 // length in file ticks, kept exact for the duration count
+}
+
+// roundQuotient returns numerator/denominator rounded half up. Both
+// operands are non-negative in every use here, and carrying the file ticks
+// as an exact ratio into this single rounding is what keeps a second,
+// intermediate rounding from moving a note by a whole extra grid step.
+func roundQuotient(numerator, denominator int64) int64 {
+	return (numerator + denominator/2) / denominator
 }
 
 // ImportSource imports SMF notes to a validated edition-2 score. The file's
@@ -178,26 +189,27 @@ func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error
 				return fail("note pitch, velocity or interval is outside score limits")
 			}
 			note := original
+			ppq := int64(file.PPQ)
 			startNumerator := note.Tick * seq.PPQ
-			endNumerator := (note.Tick + note.Dur) * seq.PPQ
-			if options.GridTicks == 0 && startNumerator%int64(file.PPQ) != 0 {
-				return fail("onsets do not fit 960 PPQ; select --quantize explicitly")
+			if options.GridTicks == 0 {
+				if startNumerator%ppq != 0 {
+					return fail("onsets do not fit 960 PPQ; select --quantize explicitly")
+				}
+				// The onset is exact at 960 PPQ, so it can infer the grid.
+				note.Tick = startNumerator / ppq
+				a, b := grid, note.Tick
+				for b != 0 {
+					a, b = b, a%b
+				}
+				grid = a
 			}
-			note.Tick = (startNumerator + int64(file.PPQ)/2) / int64(file.PPQ)
-			note.Dur = max(int64(1), (endNumerator+int64(file.PPQ)/2)/int64(file.PPQ)-note.Tick)
-			if startNumerator%int64(file.PPQ) != 0 {
-				report.QuantizedOnsets++
-			}
-			if endNumerator%int64(file.PPQ) != 0 {
-				report.QuantizedDurations++
-			}
-			a, b := grid, note.Tick
-			for b != 0 {
-				a, b = b, a%b
-			}
-			grid = a
-			end = max(end, note.Tick+note.Dur)
-			notes = append(notes, sourcedNote{Note: note, source: ti})
+			// The length is rounded once, from the exact file ratio. The
+			// onset itself stays in file ticks (srcTick) until the chosen
+			// grid is validated below, so no intermediate 960-PPQ rounding
+			// can move it again. Durations are counted in writeImport,
+			// against the final scheduled interval.
+			note.Dur = max(int64(1), roundQuotient(original.Dur*seq.PPQ, ppq))
+			notes = append(notes, sourcedNote{Note: note, source: ti, srcTick: original.Tick, srcDur: original.Dur})
 		}
 	}
 	if total := dropped[0] + dropped[1] + dropped[2] + dropped[3]; total > 0 {
@@ -225,11 +237,15 @@ func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error
 	report.GridTicks = uint16(grid)
 	report.Notes = len(notes)
 	for i := range notes {
-		old := notes[i].Tick
-		notes[i].Tick = ((old + grid/2) / grid) * grid
-		if old != notes[i].Tick {
+		// One rounding, from the exact file ratio straight to the grid:
+		// at 2,000 PPQ tick 249 is 119.52 ticks at 960 PPQ and lands at 0
+		// on a 240-tick grid, not at 240 via the intermediate 120. The
+		// onset is counted once, here, when the destination moves it.
+		dest := roundQuotient(notes[i].srcTick*seq.PPQ, int64(file.PPQ)*grid) * grid
+		if notes[i].srcTick*seq.PPQ != dest*int64(file.PPQ) {
 			report.QuantizedOnsets++
 		}
+		notes[i].Tick = dest
 		end = max(end, notes[i].Tick+notes[i].Dur)
 	}
 	report.Bars = int(meterMap.BarsUntil(end))
@@ -371,7 +387,7 @@ func allocateLanes(notes []sourcedNote, splitSources map[int]bool) ([]importLane
 					return nil, err
 				}
 			}
-			lanes[selected].events = append(lanes[selected].events, importEvent{tick: note.Tick, dur: note.Dur, vel: note.Vel, vels: []uint8{note.Vel}, drum: name})
+			lanes[selected].events = append(lanes[selected].events, importEvent{tick: note.Tick, dur: note.Dur, srcDur: note.srcDur, vel: note.Vel, vels: []uint8{note.Vel}, drum: name})
 			continue
 		}
 		// A note that starts with the last chord of a lane and lasts as long
@@ -405,7 +421,7 @@ func allocateLanes(notes []sourcedNote, splitSources map[int]bool) ([]importLane
 				return nil, err
 			}
 		}
-		lanes[free].events = append(lanes[free].events, importEvent{tick: note.Tick, dur: note.Dur, pitches: []uint8{note.Note.Note}, vels: []uint8{note.Vel}, vel: note.Vel})
+		lanes[free].events = append(lanes[free].events, importEvent{tick: note.Tick, dur: note.Dur, srcDur: note.srcDur, pitches: []uint8{note.Note.Note}, vels: []uint8{note.Vel}, vel: note.Vel})
 	}
 	return lanes, nil
 }
@@ -437,6 +453,11 @@ func writeImport(file File, lanes []importLane, names []string, bpm, grid int64,
 			}
 		}
 		pool := map[string]string{}
+		// The final scheduled length of each event, summed over the bar
+		// segments a split note is retriggered in. It is counted once per
+		// source note (each pitch of a chord counts) after the phrases,
+		// against the note's exact length in file ticks.
+		scheduled := map[int]int64{}
 		meterMap := plan.meterMap
 		for phrase := range bindings {
 			bar := phrase * barsPerPattern
@@ -502,9 +523,9 @@ func writeImport(file File, lanes []importLane, names []string, bpm, grid int64,
 						}
 					}
 					rows[e.drum][index] = hit
-					if grid*gate/100 != to-from {
-						report.QuantizedDurations++
-					}
+					// The scheduled gate has a 30-tick minimum (kernel/seq and
+					// the MIDI export apply the same floor).
+					scheduled[i] += max(int64(30), grid*gate/100)
 					continue
 				}
 				cells[index] = importStep(e.pitches)
@@ -514,13 +535,11 @@ func writeImport(file File, lanes []importLane, names []string, bpm, grid int64,
 					cells[index+int(offset)] = "-"
 					velocities[index+int(offset)] = strconv.Itoa(int(e.vel))
 				}
-				duration := grid * gate / 100
+				duration := max(int64(30), grid*gate/100)
 				if width > 1 {
 					duration = width * grid
 				}
-				if duration != to-from {
-					report.QuantizedDurations++
-				}
+				scheduled[i] += duration
 			}
 			var body string
 			if lane.drums {
@@ -552,6 +571,20 @@ func writeImport(file File, lanes []importLane, names []string, bpm, grid int64,
 				fmt.Fprintf(&output, " {\n step = %d/3840\n gate = %d%%\n %s\n}\n", grid, gate, body)
 			}
 			bindings[phrase] = append(bindings[phrase], trackID+" = "+id)
+		}
+		for i, e := range lane.events {
+			total, played := scheduled[i]
+			if !played {
+				continue // a drum hit merged into a louder one; MergedHits counted it
+			}
+			if total*int64(file.PPQ) == e.srcDur*seq.PPQ {
+				continue
+			}
+			n := len(e.pitches)
+			if n == 0 {
+				n = 1 // a drum hit, which carries no pitches
+			}
+			report.QuantizedDurations += n
 		}
 	}
 	for phrase, assignments := range bindings {
@@ -776,28 +809,36 @@ func importMilliBPM(micros uint32, tick int64) (int64, error) {
 // bar line when options.SnapTempo is set. Events at or after the song end
 // change nothing and are ignored.
 func importPlanTempo(file File, events []importTempoEvent, start *int64, options ImportOptions, plan *importPlan, report *ImportReport) error {
-	endTick := plan.meterMap.BarStart(int64(report.Bars))
 	current := *start
+	// Bar alignment is decided in file ticks, before any rounding to the
+	// score's 960 PPQ: tick 7,999 of a two-bar 2,000-PPQ file is inside the
+	// first bar, one tick short of its end, even though it rounds to the
+	// bar line at 960 PPQ. importMeter gives the song one meter, so every
+	// bar has the same length; scaling a file tick by seq.PPQ keeps the
+	// comparison exact without dividing.
+	barScaled := int64(file.PPQ) * plan.meterMap.BarTicks(0)
+	endScaled := int64(report.Bars) * barScaled
 	type step struct {
 		bar   int
 		milli int64
 	}
 	var steps []step
 	for _, e := range events {
-		tick := (e.tick*seq.PPQ + int64(file.PPQ)/2) / int64(file.PPQ)
-		if tick >= endTick {
+		scaled := e.tick * seq.PPQ
+		if scaled >= endScaled {
 			continue
 		}
-		bar, offset := plan.meterMap.BarAt(tick)
+		bar := scaled / barScaled
+		offset := scaled % barScaled
 		if offset != 0 {
 			if !options.SnapTempo {
 				return fmt.Errorf("MIDI import: the tempo changes inside bar %d at tick %d; a scene changes tempo only at a bar line, so pass --snap-tempo to move it to the nearest bar line", bar+1, e.tick)
 			}
-			if offset*2 >= plan.meterMap.BarTicks(bar) {
+			if offset*2 >= barScaled {
 				bar++
 			}
 			report.SnappedTempoChanges++
-			if plan.meterMap.BarStart(bar) >= endTick {
+			if bar >= int64(report.Bars) {
 				continue
 			}
 		}

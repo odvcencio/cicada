@@ -202,6 +202,14 @@ func TestEBUTech3342Range(t *testing.T) {
 
 func TestTruePeakOfTwelveKilohertzSine(t *testing.T) {
 	x := sine(48000, 2, 12000, 0.5, math.Pi/4, 0)
+	// Taper 10 ms at each end, as EBU Tech 3341 tapers its true-peak
+	// tones: the meter measures the file's boundaries too, and an
+	// untapered edge adds its own overshoot.
+	fade := 48000 / 100
+	for i := 0; i < fade; i++ {
+		x[i] *= float64(i) / float64(fade)
+		x[len(x)-1-i] *= float64(i) / float64(fade)
+	}
 	rep := measure(t, "tp.wav", wavSpec{rate: 48000, bits: 32, float: true, channels: [][]float64{x, x}})
 	near(t, "true_peak_dbtp", rep.TruePeakDBTP, -6.02, 0.1)
 	near(t, "sample_peak_dbfs", rep.SamplePeakDBFS, -9.03, 0.05)

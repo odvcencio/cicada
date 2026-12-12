@@ -579,6 +579,9 @@ func formatCommand(args []string) {
 		if err == nil {
 			formatted, err = notation.Format(document)
 		}
+		if err == nil && !bytes.Equal(source, formatted) {
+			err = checkFormattedEquivalent(path, map[string][]byte{path: formatted})
+		}
 	} else {
 		usage()
 	}

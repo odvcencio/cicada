@@ -101,6 +101,36 @@ const (
 	OpNoteVibrato Op = 34
 )
 
+// Negotiated capability bits for the command families hosts gate before
+// sending. They mirror the gosx_audio_capabilities word; the JS SDK carries
+// the same values.
+const (
+	CapabilityChords       uint32 = 1
+	CapabilitySpatial      uint32 = 1 << 17
+	CapabilityLiveIdentity uint32 = 1 << 20
+	CapabilityLiveGroups   uint32 = 1 << 22
+)
+
+// RequiredCapabilities returns the negotiated capability bits a command
+// needs before a host may send it, or zero for commands every kernel takes.
+// Validate stays capability-free; hosts combine the two so admission matches
+// what the target kernel was negotiated to accept.
+func RequiredCapabilities(c Command) uint32 {
+	switch c.Op {
+	case OpSetChordStep:
+		return CapabilityChords
+	case OpSetTrackPosition, OpSetListenerPosition, OpSetListenerRotation:
+		return CapabilitySpatial
+	case OpBindNoteGroup, OpSetLiveGroup:
+		return CapabilityLiveGroups
+	case OpNoteOn, OpNoteOff:
+		if c.Arg1 == LiveIdentity {
+			return CapabilityLiveIdentity
+		}
+	}
+	return 0
+}
+
 type Quantize uint32
 
 // QuantizePhrase follows the live phrase length (1 to 64 bars).
@@ -260,19 +290,19 @@ func (c Command) Validate(tracks uint8) error {
 		if !ok {
 			return validationError("unknown parameter ID")
 		}
-		if !spec.Live {
+		// One numeric gate for every boundary: bounds, whole numbers,
+		// toggles and the permitted negative-infinity off sentinel.
+		switch kernel.ValidateParamValue(kernel.ParamID(c.Index), math.Float32frombits(c.Arg0)) {
+		case kernel.ParamNotLive:
 			return validationError("parameter is not live")
-		}
-		value := float64(math.Float32frombits(c.Arg0))
-		off := spec.Off && math.IsInf(value, -1)
-		if math.IsNaN(value) || math.IsInf(value, 0) && !off {
+		case kernel.ParamNotFinite:
 			return validationError("parameter must be finite")
-		}
-		if !off && (value < float64(spec.Min) || value > float64(spec.Max)) {
+		case kernel.ParamOutOfRange:
 			return validationError("parameter is out of range")
-		}
-		if spec.Curve == "toggle" && value != 0 && value != 1 {
+		case kernel.ParamNotToggle:
 			return validationError("toggle parameter must be zero or one")
+		case kernel.ParamNotWhole:
+			return validationError("parameter must be a whole number")
 		}
 		if busParamSupported && spec.Scope == "bus" {
 			if c.Track >= 8 {

@@ -302,7 +302,7 @@ position ::= "@" , integer , "." , integer , "." , integer ;
 shape ::= "step" | "linear" | "smooth" | "exponential" | "curve" , number ;
 ```
 
-**Meaning:** A lane changes a registered parameter over song time. Lanes are top-level declarations with absolute song positions. Interpolation uses the parameter's control space: for frequency and time parameters that space is logarithmic, so `exponential` has the same meaning as `linear` there. `linear_period` is not a supported shape.
+**Meaning:** A lane changes a registered parameter over song time. Lanes are top-level declarations with absolute song positions. Interpolation uses the parameter's control space: for frequency and time parameters that space is logarithmic, so `exponential` has the same meaning as `linear` there. `linear_period` is not a supported shape. A point's shape (and its curve tension) controls the incoming segment that ends at that point, not the segment that starts there; the following segment takes the next point's shape.
 
 **Types and units:** Positions are one-based bar.beat.sixteenth values (beats and steps 1–4), within the song including its end boundary. Point values use the addressed parameter's registered type and unit. A send lane (`a.send.reverb`, or `a.send.hall` by the first reverb effect's declared name) takes the unit of its points, the same for every point: levels from −60 dB to 0 dB, with `off` for silence, or linear gains from 0 to 1. A lane in dB ramps linearly in dB, as `level` does, and each point is the track block's conversion of its level (`send hall = -6dB`); a segment that starts or ends at `off` ramps linearly in gain. A lane in linear gains ramps in gain and compiles exactly as before. A lane that mixes the two reports `CICADA-UNIT` at the first point in the other unit, naming both points. Shapes are step, linear, smooth, exponential-as-linear-in-control-space, or a curve with numeric tension.
 
@@ -326,9 +326,28 @@ scene main { bass = triplet }
 song { main*4 }
 ```
 
+**Example:** `step` on the middle point changes only the segment arriving at it:
+
+```cicada
+cicada 2
+tempo 120
+fx warm drive {}
+track bass fm_bass { insert = warm }
+pattern triplet { step = 1/8t 1 3 5 }
+automate warm.tone {
+  @1.1.1 1kHz
+  @2.1.1 2kHz step
+  @3.1.1 4kHz
+}
+scene main { bass = triplet }
+song { main*4 }
+```
+
+The lane holds 1kHz until @2.1.1, then jumps to 2kHz; the segment to @3.1.1 keeps that point's default `linear` shape.
+
 **Edition history:** Additive in source editions 1 and 2, using semantic JSON version 2. Kernel images advertise capability bit 15 and append immutable parameter controls. Older readers reject that capability. The renderer remains allocation-free.
 
-The host prepares numeric targets every four ticks at 960 PPQ (2.08 ms at 120 BPM); the existing parameter smoothing connects them continuously. This uses the same float32 controls in native and WASM playback, except that a `master.level` lane or scene setting is native only, and the browser profile refuses it. Limits are 32 lanes, 1024 authored points per lane and 65535 prepared controls per project. Step segments and flat spans need only endpoints. Enum/toggle controls and static master inserts cannot be automated. `smooth` uses smoothstep; `curve n` uses `t^(2^n)` in control space with tension −8 to 8. Frequency/time lanes follow their registered logarithmic curve; other controls follow the registry curve.
+The host prepares numeric targets every four ticks at 960 PPQ (2.08 ms at 120 BPM); the existing parameter smoothing connects them continuously. This uses the same float32 controls in native and WASM playback, except that a `master.level` lane or scene setting is native only, and the browser profile refuses it. Limits are 32 lanes, 1024 authored points per lane and 2,097,152 (`1<<21`) prepared controls per project natively; the portable kernel image refuses more than 65,535, so a project between the two plays natively but cannot be encoded as a portable image. Step segments and flat spans need only endpoints. Enum/toggle controls and static master inserts cannot be automated. `smooth` uses smoothstep; `curve n` uses `t^(2^n)` in control space with tension −8 to 8. Frequency/time lanes follow their registered logarithmic curve; other controls follow the registry curve.
 
 
 A lane may also contain `recall @bar.beat.step` cues. A recall reapplies the

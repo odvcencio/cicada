@@ -761,7 +761,11 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 	}
 	if err != nil {
 		if errors.Is(err, edits.ErrProjectChanged) {
-			return fail(http.StatusConflict, map[string]any{"error": err.Error(), "revision": studioRevision(current), "source": string(current)})
+			response := map[string]any{"error": err.Error(), "revision": studioRevision(current), "source": string(current)}
+			if preserved != "" {
+				response["preserved"] = preserved
+			}
+			return fail(http.StatusConflict, response)
 		}
 		if errors.Is(err, errStudioSwapUnavailable) {
 			return fail(http.StatusConflict, map[string]any{"error": err.Error()})

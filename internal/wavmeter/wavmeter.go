@@ -165,6 +165,10 @@ func (a *accumulator) finish(rep *Report) error {
 	if err := a.flush(); err != nil {
 		return err
 	}
+	// Finish drains the meter's true-peak detector with trailing zeros, so
+	// a peak in the file's last frames is measured against the silence
+	// after the file instead of being skipped; duration and RMS are the
+	// file's own, unaffected by the drain.
 	if err := a.meter.Finish(); err != nil {
 		return fail(CodeNonFinite, "%v", err)
 	}

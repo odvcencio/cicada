@@ -46,7 +46,10 @@ type Marker struct {
 }
 
 // MusicalTicks accepts exact positions, bars, ticks, or note divisions on a
-// meter map. Values outside the fixed tick resolution fail instead of being rounded.
+// meter map, through the shared musictime division parser (decimal
+// fractions with dotted/triplet factors; ambiguous leading-zero fractions
+// are diagnosed with an explicit rewrite). Values outside the fixed tick
+// resolution fail instead of being rounded.
 func MusicalTicks(meterMap seq.MeterMap, value string, position bool) (int64, error) {
 	return musictime.MusicalTicks(meterMap, value, position)
 }

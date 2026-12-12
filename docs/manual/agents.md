@@ -454,7 +454,13 @@ diagnostics cover every listed file (each names its `file`) and whose
 folder is checked on its own and `scores` lists every one. `revision` is the
 SHA-256 of the score file's bytes in hex, the form `cicada apply` compares with
 an envelope's `revision`: put it in the next envelope for that score. It is
-absent only when the score cannot be read.
+absent only when the score cannot be read. Each entry also carries
+`source_revision` (over the score files, the manifest and imported library
+definitions, sample payloads excluded) and `file_revisions` (each source
+file's revision by project-relative `path`, the manifest included). Send them
+back as an envelope's `source_revision` and `revisions` and `cicada apply`
+refuses, naming the file, any definition changed since the check. Both are
+absent only when the project cannot be read.
 
 Each diagnostic has its `code`, `severity`, `message` and `file`. `start` is
 the position the checker reports: `line` and `column` count from 1, columns
@@ -606,10 +612,14 @@ or to the one field.
 
 `cicada apply <score> <intents.json> --json` reports what the batch did:
 `revision_before` and `revision_after` (the SHA-256 of the score's bytes),
+`source_revision` (the project revision the apply read) and
+`source_revision_after` (the candidate's; send it as the next envelope's
+`source_revision`),
 whether the score `changed` and was `written`, the unified `diff`, any other
 `files` the batch changes, `file_revisions` with the revision of every source
-file the apply read (put them in the envelope's `revisions` to have the apply
-refuse a file that changed since; see [Editors](editors.md)), and for each
+file the apply read, the manifest included (send them back as `revisions`,
+with `source_revision`, to refuse any definition changed since; see
+[Editors](editors.md)), and for each
 intent its `index` (from 0), `kind`, the `label` the edit history records and,
 when the intent made a change its flag accepted (such as `reseed`),
 `warnings` with one line for each. The batch is one revision, so the diff
@@ -621,7 +631,7 @@ When the batch fails, `error.code` is one of:
 - `usage`: the arguments are wrong.
 - `read`: the score or the intents file cannot be read.
 - `decode`: the JSON does not match the envelope or an intent's kind.
-- `revision_mismatch`: the envelope's `revision` (or the disk revision for `--undo`/`--redo`) is not the score's.
+- `revision_mismatch`: the envelope's `revision` (or the disk revision for `--undo`/`--redo`) is not the score's, or a file in `revisions`, the `source_revision` or a saved definition changed before the write. It names the changed `file` where it can, with `expected` and `found` revisions (else the project revisions).
 - `intent_refused`: an intent is refused.
 - `invalid_result`: the edited score does not compile.
 - `nothing_to_undo`: no prior written edit exists in history for `--undo`.
@@ -640,11 +650,10 @@ file the edit changed, not only the entry score. One edit that changed
 `main.cicada` and `parts/tracks.cicada` is one undo step. Before it writes, the
 command checks that every one of those files is still at the revision the edit
 left. If you changed any by hand, it refuses with `revision_mismatch`, names the
-file, and writes nothing. It also re-hashes every snapshot it would read: one
-whose contents no longer match its name refuses with `read`, naming the file,
-the snapshot and both digests, and writes nothing. Because the entry records
-every file the edit changed, the restore brings back that exact earlier state,
-even one that did not compile. The JSON gains `label` (the label of the entry
+file, and writes nothing. A snapshot whose contents no longer match its name
+refuses with `read`, naming the file, the snapshot and both digests. The entry
+records every file the edit changed, so the restore brings back that exact
+earlier state, even one that did not compile. The JSON gains `label` (the label of the entry
 undone or redone) and `files` (the auxiliary files restored); `diff` shows
 every file. An entry written by an older Cicada records only the entry file:
 undoing it restores that one file, so the command first compiles the restored
@@ -1735,38 +1744,27 @@ transport's commit lock.
 
 ## Studio automation recording recovery
 
-`GET /api/automation/recording` returns the retained recording pass (or
-`null`) plus a top-level `recovery` object with `state`, `path` and, when a
-draft is damaged, `error` and the `actions` that resolve it. The states are:
+`GET /api/automation/recording` returns the retained pass (or `null`) and a
+`recovery` object with `state`, `path` and, for a damaged draft, `error` and
+the resolving `actions`. `state` is `missing` (no draft), `recovered` (a
+valid draft; `recording.state` is `draft`, `prepared`, `invalid` or
+`capturing`, and an active pass reports `active`), `invalid` (truncated or
+trailing JSON, an unknown field, a bad header or bad point ticks or values)
+or `inaccessible` (unreadable). In the last two `recording.state` is
+`damaged`, with `recovery`, `recoveryError` and `recoveryPath`; the damaged
+bytes are kept exactly, no checkpoint overwrites them, and `start`/`prepare`
+is refused with HTTP 409 naming the state, cause and path. Only
+`POST /api/automation/recording` with `{"action":"archive-recovery"}`
+(renames the draft to `automation-take.damaged-<timestamp>.json` beside it
+and replies `archived`) or `{"action":"discard"}` (deletes it) clears the
+block, and only when that rename or removal succeeds. Studio's recorder
+shows the cause and offers both.
 
-- `missing`: no recovery draft exists for this score.
-- `recovered`: a valid retained draft was read back; `recording.state` is
-  `draft`, `prepared`, `invalid` or `capturing` as before. An active pass
-  reports `active`.
-- `invalid`: the draft exists but cannot be used (truncated or trailing
-  JSON, an unknown field, an invalid header or point ticks/values).
-- `inaccessible`: the draft exists but could not be read.
-
-In the `invalid` and `inaccessible` states `recording.state` is `damaged`
-and the recording also carries `recovery`, `recoveryError` and
-`recoveryPath`. The damaged bytes are preserved exactly: a new pass
-(`start`/`prepare`) is refused with HTTP 409 naming the state, cause and
-recovery path, and no checkpoint overwrites the draft. Only an explicit
-resolution clears the block: `POST /api/automation/recording` with
-`{"action":"archive-recovery"}` renames the draft to
-`automation-take.damaged-<timestamp>.json` beside it (replying with
-`archived`), or `{"action":"discard"}` deletes it. Either succeeds only
-when the rename/removal succeeds; afterwards a new pass may start. The
-Studio recorder shows the same cause and offers Archive damaged draft /
-Discard damaged draft.
-
-Recording itself keeps the current tick mutable until the transport
-advances: a value repeated at the same tick replaces the last point, and
-only finalized points are simplified while recording, so the checkpointed
-draft contains the unsimplified tail. The tail is finalized (simplified
-against its final values) on Keep, on stop and on loop/seek termination,
-so a peak such as `(0,0) (240,0.5) (480,1) (480,0)` survives restart, Keep
-and one Undo.
+While recording, the current tick stays mutable until the transport
+advances (a value repeated at one tick replaces the last point) and only
+finalized points are simplified. The tail is finalized on Keep, stop and
+loop or seek, so a peak such as `(0,0) (240,0.5) (480,1) (480,0)` survives
+restart, Keep and one Undo.
 
 ## Studio Create Mode endpoints
 
@@ -1835,7 +1833,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `library` | `path` | `cicada.library.v1` (`lib list --json`, `lib show --json`) |
 | `params` | `voice`, `scope`, `control` | `cicada.params_index.v1` without arguments (`params --json --index`, about 19 KB), `cicada.params.v1` with them (`params --json --voice <voice> --scope <kind> <control>`) |
 | `new_song` | `path`, `title`, `limiter` | `cicada.new_song.v1` — scaffolds a valid edition-2 score inside `--root` without overwriting existing files |
-| `apply` | `score`, `revision`, `intents`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --json`) — previews or writes revision-checked edits and records undo history |
+| `apply` | `score`, `revision`, `source_revision`, `revisions`, `intents`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --json`) — previews or writes revision-checked edits and records undo history; replay a preview's `source_revision` and `file_revisions` (as `revisions`) to commit exactly the previewed sources |
 | `undo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --undo --json`) — previews or restores the score before its last written edit |
 | `redo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --redo --json`) — previews or reapplies the last undone edit |
 | `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `normalize`, `export`, `macros`, `state` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root`, optionally with `--macro` / `--state` overrides |

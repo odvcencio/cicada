@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"strings"
 )
 
 // ScoreRevision identifies the captured score files, manifest and imported
@@ -16,11 +18,18 @@ func (s *Sources) ScoreRevision() string {
 	// fail. JSON boundaries and sorted map keys keep the snapshot deterministic.
 	_ = encoder.Encode(s.Manifest)
 	for _, file := range s.Files {
+		// A file is named by its path inside its own root (the project's or
+		// its library's) so the revision does not change when the project or
+		// a library sits in another folder.
+		root := file.Root
+		if root == "" {
+			root = s.Root
+		}
 		_ = encoder.Encode(struct {
-			Path, Library, Root string
-			Edition             int
-			Source              []byte
-		}{file.Path, file.Library, file.Root, file.Edition, file.Source})
+			Path, Library string
+			Edition       int
+			Source        []byte
+		}{revisionPath(root, file.Path), file.Library, file.Edition, file.Source})
 	}
 	for _, name := range s.LibraryOrder {
 		library := s.Libraries[name]
@@ -30,6 +39,17 @@ func (s *Sources) ScoreRevision() string {
 		}{name, library.Kind, library.ManifestSource})
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil))
+}
+
+// revisionPath is path relative to root, with forward slashes, when path lies
+// inside root; any other path is kept as it is.
+func revisionPath(root, path string) string {
+	if root != "" && filepath.IsAbs(path) {
+		if rel, err := filepath.Rel(root, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(path)
 }
 
 // ReadScoreRevision compares saved source definitions without loading sample

@@ -866,7 +866,7 @@ var intentDocs = map[string]typeDoc{
 	},
 	"SetAutomationPoint": {
 		Meaning: "adds or edits one point of a parameter's automation lane (an `automate <path> { ... }` block)",
-		Notes:   "OldAt names the point being moved; it is empty for a new point. Shape is linear, step, smooth, exponential or curve and defaults to linear; Curve is the tension and only applies to curve. A lane that does not exist yet is created. A send lane is param:<track>.send.delay or param:<track>.send.reverb, or param:<track>.send.<name> with the declared name of the delay, tape or reverb effect. Its points are all in dB (-60dB to 0dB, or off for silence), and then the lane ramps in dB, or all linear gains from 0 to 1, and then it ramps in gain.",
+		Notes:   "OldAt names the point being moved; it is empty for a new point. Shape is linear, step, smooth, exponential or curve and defaults to linear; Curve is the tension and only applies to curve. Shape controls the incoming segment, the one ending at this point, not the one starting there: with points at @1.1.1, @2.1.1 and @3.1.1, step on the @2.1.1 point holds the @1.1.1 value until @2.1.1, and the segment from @2.1.1 to @3.1.1 keeps the @3.1.1 point's shape. A lane that does not exist yet is created. A send lane is param:<track>.send.delay or param:<track>.send.reverb, or param:<track>.send.<name> with the declared name of the delay, tape or reverb effect. Its points are all in dB (-60dB to 0dB, or off for silence), and then the lane ramps in dB, or all linear gains from 0 to 1, and then it ramps in gain.",
 		Examples: []string{
 			"{\"kind\":\"setautomationpoint\",\"entity\":\"param:bass.cutoff\",\"at\":\"@4.1.1\",\"value\":\"2kHz\",\"shape\":\"smooth\"}",
 			"{\"kind\":\"setautomationpoint\",\"entity\":\"param:bass.cutoff\",\"at\":\"@4.1.1\",\"value\":\"2kHz\",\"shape\":\"linear\"}",
@@ -879,7 +879,7 @@ var intentDocs = map[string]typeDoc{
 			"Curve":  "tension −8 to 8, for shape curve",
 			"Entity": "the parameter, as param:<owner>.<field>",
 			"OldAt":  "the position of the point to move, such as \"@3.1.1\"",
-			"Shape":  "how the lane moves from this point to the next",
+			"Shape":  "shape of the incoming segment, from the previous point to this point",
 			"Value":  "the value with its unit, such as \"2kHz\" or \"-6dB\"",
 		},
 	},

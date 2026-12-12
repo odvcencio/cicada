@@ -196,11 +196,15 @@ func TestEBUTech3341TruePeakCases(t *testing.T) {
 		want   float64
 		fade   bool
 	}{
-		{15, 12_000, 0.50, 0, -6, true},          // EBU Tech 3341 case #15
-		{16, 12_000, 0.50, pi / 4, -6, false},    // EBU Tech 3341 case #16
-		{17, 8_000, 0.50, pi / 3, -6, false},     // EBU Tech 3341 case #17
-		{18, 6_000, 0.50, 3 * pi / 8, -6, false}, // EBU Tech 3341 case #18
-		{19, 12_000, 1.41, pi / 4, 3, false},     // EBU Tech 3341 case #19
+		// Tech 3341 (2023) Table 1 tapers these tones with a 10 ms fade-in
+		// and fade-out. The meter measures the programme's boundaries as
+		// well (CIC-18), so an untapered tone would add its own edge
+		// overshoot to the reading.
+		{15, 12_000, 0.50, 0, -6, true},         // EBU Tech 3341 case #15
+		{16, 12_000, 0.50, pi / 4, -6, true},    // EBU Tech 3341 case #16
+		{17, 8_000, 0.50, pi / 3, -6, true},     // EBU Tech 3341 case #17
+		{18, 6_000, 0.50, 3 * pi / 8, -6, true}, // EBU Tech 3341 case #18
+		{19, 12_000, 1.41, pi / 4, 3, true},     // EBU Tech 3341 case #19
 	}
 	for _, tc := range cases {
 		t.Run(itoa(tc.caseNo), func(t *testing.T) {

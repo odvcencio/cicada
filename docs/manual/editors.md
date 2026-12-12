@@ -134,16 +134,21 @@ What a flag accepts is listed in the intent's `warnings` in
 than written half done when the result would not validate.
 `cicada intents --json` lists each one's fields and `reasons`.
 
-The envelope can include `revision`, `author`, `session`, `dryrun` and
-`revisions`. A supplied revision must match the exact score bytes; omit it to
-use the current revision. `revision` covers only the score given to
-`cicada apply`; `revisions` lists other source files of the project, each as
-`{"path": …, "revision": …}`, at the revisions the intents were computed
-against (a dry run with `--json` reports every file's revision in the same
-form as `file_revisions`), and the batch is refused with
-`revision_mismatch` when one of them has changed. Without `revisions`, a
-change to another file between the dry run and the apply goes unnoticed: the
-apply reads every file again and computes the edit from what it finds.
+The envelope can include `revision`, `source_revision`, `author`, `session`,
+`dryrun` and `revisions`. A supplied revision must match the exact score
+bytes; omit it to use the current revision. `revision` covers only the
+score given to `cicada apply`. `revisions` lists the project's other source
+files and its `cicada.mod`, each as `{"path": …, "revision": …}`, and
+`source_revision` covers all of them plus the imported library definitions
+(sample payloads keep their own integrity checks). A dry run with `--json`
+and `cicada check --json` report both, as `file_revisions` and
+`source_revision`; a written apply reports the new project revision as
+`source_revision_after`. Send them back and the apply refuses with
+`revision_mismatch`, naming the file, when any of them changed. Without
+them, an earlier change goes unnoticed: the apply computes the edit from
+the files as it finds them. Either way, it rereads the saved definitions
+just before the write and refuses the same way, writing nothing, when one
+changed while the batch was prepared.
 
 A batch that changes several files writes the score first, then each other
 file, and checks each one against the bytes the apply read at its start; if a

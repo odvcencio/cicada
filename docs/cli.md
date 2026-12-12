@@ -215,11 +215,9 @@ cicada render song.cicada -o song.wav --max-resident-pcm 2GiB
 `cicada render`, `cicada stems`, `cicada apply`, `cicada check`, `cicada
 audition`, `cicada theory` and `cicada prove` take `--cpuprofile FILE`. The command writes a standard Go CPU
 profile of its whole run to FILE, also when it fails (a loudness shortfall
-included), and its other output does not change. FILE must be a fresh
-destination: an existing file is refused rather than overwritten, and so is
-any path that names the same file as a command input or output (through a
-`..`, a symbolic link or a hard link), so a mistyped profile path cannot
-truncate a score. Choose a new profile name for each run. Read the profile
+included), and its other output does not change. FILE must not exist
+and must not name a command input or output (through `..`, a symbolic or hard
+link), so a mistyped profile path cannot truncate a score. Read the profile
 with `go tool pprof`:
 
 ```sh

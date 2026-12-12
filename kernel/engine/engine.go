@@ -1904,15 +1904,13 @@ func (e *Engine) setParamMode(c cmd.Command, immediate bool) {
 	}
 	spec := &kernel.Params[id]
 	value := math.Float32frombits(c.Arg0)
-	off := spec.Off && math.IsInf(float64(value), -1)
-	if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) && !off || !off && (value < spec.Min || value > spec.Max) {
+	// The same numeric gate as queue admission: a value that reaches
+	// execution without passing it faults here instead of downstream.
+	if kernel.ValidateParamValue(id, value) != kernel.ParamValid {
 		e.fault(FaultParam)
 		return
 	}
-	if spec.Curve == "toggle" && value != 0 && value != 1 || keysEnabled && kernel.IsInteger(kernel.ParamID(c.Index)) && value != float32(int32(value)) {
-		e.fault(FaultParam)
-		return
-	}
+	off := kernel.ParamValueOff(*spec, value)
 	if modulationEnabled && e.mod.active && !e.mod.applying && spec.Scope == "track" && int(c.Track) < e.tracks {
 		if t := e.mod.find(c.Track, kernel.ParamID(c.Index)); t != nil {
 			t.off = off

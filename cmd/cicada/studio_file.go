@@ -84,7 +84,14 @@ func studioPublish(path string, updated []byte, mode os.FileMode, expected strin
 	}
 	if veto != nil {
 		if err := veto(); err != nil {
-			return false, "", err
+			// The score on disk stays as it is. Keep the refused candidate,
+			// with its revision receipt, so the edit is not lost; a later
+			// successful save prunes it.
+			if keepErr := studioKeepRecovery(stagePath, studioRevision(updated)); keepErr != nil {
+				return false, "", err
+			}
+			removeStage = false
+			return false, stagePath, err
 		}
 	}
 	displacedPath, err := studioSwap(path, stagePath)
