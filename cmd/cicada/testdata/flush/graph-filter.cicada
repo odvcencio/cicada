@@ -1,0 +1,45 @@
+cicada 2
+title "Flush check: enveloped saw through a graph filter, released, then again"
+tempo 120
+key c major
+seed 1
+
+instrument filtered {
+  voice mono {
+    out = lowpass(saw(pitch) * env(gate, 300ms), 800Hz)
+  }
+}
+
+instrument laddered {
+  voice mono {
+    out = ladder(saw(pitch) * env(gate, 300ms), 800Hz, 0)
+  }
+}
+
+track lead filtered {}
+track bass laddered {}
+
+pattern note notes steps=4 {
+  gate = 50%
+  c4 . . .
+}
+
+pattern hush notes steps=4 {
+  . . . .
+}
+
+scene play {
+  lead = note
+  bass = note
+}
+
+scene rest {
+  lead = hush
+  bass = hush
+}
+
+song {
+  play*1
+  rest*2
+  play*1
+}

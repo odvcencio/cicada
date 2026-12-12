@@ -163,6 +163,7 @@ func (v *Voice) nextUncached() float32 {
 		}
 		v.values[i] = y
 	}
+	v.sweepSubnormals()
 	out := v.values[v.program.Output]
 	if math.IsNaN(float64(out)) || math.IsInf(float64(out), 0) {
 		v.Reset()
