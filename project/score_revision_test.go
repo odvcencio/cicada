@@ -156,3 +156,47 @@ func TestScoreRevisionRetainsLibraryAmbiguityChecks(t *testing.T) {
 		t.Fatal("source equality bypassed differing library asset pins")
 	}
 }
+
+// The revision identifies the definitions, not where they are on disk: the
+// same project, library included, in two folders has one revision, so a
+// receipt holds after a project is moved and two identical checkouts agree.
+func TestScoreRevisionIgnoresTheProjectLocation(t *testing.T) {
+	first, _ := libraryFixture(t)
+	second := t.TempDir()
+	err := filepath.WalkDir(first, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(first, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(second, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(root string) string {
+		t.Helper()
+		revision, err := ReadScoreRevision(filepath.Join(root, "main.cicada"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return revision
+	}
+	if a, b := read(first), read(second); a != b {
+		t.Fatalf("the same project has two revisions: %s in %s, %s in %s", a, first, b, second)
+	}
+	libraryWrite(t, second, "lib/demo/tone/tone.cicada", "// moved and edited\n")
+	if read(first) == read(second) {
+		t.Fatal("an edited library definition kept the revision")
+	}
+}
