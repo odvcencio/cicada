@@ -369,9 +369,19 @@ func TestPreviewRetireDoesNotAllocateOnTheRenderThread(t *testing.T) {
 				t.Fatal("the edit never landed")
 				return 0
 			}
-			control, got := measure(false), measure(true)
-			if got > control {
-				t.Fatalf("the Read in which the edit lands made %d allocations with the preview and %d without", got, control)
+			// Mallocs counts every goroutine, and the loudness meter and the
+			// engine retirement goroutine can allocate during the landing
+			// Read. An allocation on the render thread repeats on every
+			// attempt, so the test fails only when all attempts show one.
+			const attempts = 5
+			for attempt := 1; ; attempt++ {
+				control, got := measure(false), measure(true)
+				if got <= control {
+					break
+				}
+				if attempt == attempts {
+					t.Fatalf("the Read in which the edit lands made %d allocations with the preview and %d without, on all %d attempts", got, control, attempts)
+				}
 			}
 		})
 	}
