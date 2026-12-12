@@ -144,6 +144,10 @@ func (s *server) projectDefinition(uri string, at position) any {
 }
 
 func (s *server) projectRename(uri string, at position, newName string) any {
+	// Capture the document versions alongside the source snapshot
+	// projectSources is about to take from the open buffers, so the
+	// returned edit targets the versions the rename was computed against.
+	versions := s.snapshotVersions()
 	files, err := s.projectSources(uri)
 	if err != nil {
 		return nil
@@ -163,7 +167,11 @@ func (s *server) projectRename(uri string, at position, newName string) any {
 		}
 	}
 	if !usesSourceSet(files) {
-		return rename(uri, source, at, newName)
+		edits, ok := renameEdits(uri, source, at, newName)
+		if !ok {
+			return nil
+		}
+		return s.renameWorkspaceEdit(map[string]any{uri: edits}, versions)
 	}
 	if !identifier.MatchString(newName) {
 		return nil
@@ -275,7 +283,7 @@ func (s *server) projectRename(uri string, at position, newName string) any {
 	if p, ds := project.FromScore(score); p == nil || hasErrors(ds) {
 		return nil
 	}
-	return map[string]any{"changes": changes}
+	return s.renameWorkspaceEdit(changes, versions)
 }
 
 func (s *server) projectHover(uri string, at position) any {

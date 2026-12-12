@@ -117,9 +117,21 @@ type replacement struct {
 	text       string
 }
 
+// rename returns the legacy unversioned WorkspaceEdit for one file. It is
+// kept for callers that have no server (and therefore no document versions
+// or client capability) to report against; the server path uses renameEdits
+// and renameWorkspaceEdit.
 func rename(uri string, source []byte, at position, newName string) any {
-	if !identifier.MatchString(newName) {
+	edits, ok := renameEdits(uri, source, at, newName)
+	if !ok {
 		return nil
+	}
+	return map[string]any{"changes": map[string]any{uri: edits}}
+}
+
+func renameEdits(uri string, source []byte, at position, newName string) ([]map[string]any, bool) {
+	if !identifier.MatchString(newName) {
+		return nil, false
 	}
 	selected, symbols, ok := symbolAt(source, at)
 	if !ok {
@@ -134,7 +146,7 @@ func rename(uri string, source []byte, at position, newName string) any {
 		}
 	}
 	if !ok || selected.Name == newName {
-		return nil
+		return nil, false
 	}
 	scope := localScope(source, scalarOffset(source, selected.Position))
 	var edits []map[string]any
@@ -150,7 +162,7 @@ func rename(uri string, source []byte, at position, newName string) any {
 	if selected.Kind == "track" {
 		root, walker, err := notation.ParseTree(source)
 		if err != nil {
-			return nil
+			return nil, false
 		}
 		var visit func(*gts.Node)
 		visit = func(node *gts.Node) {
@@ -169,7 +181,7 @@ func rename(uri string, source []byte, at position, newName string) any {
 	} else if selected.Kind == "effect" || selected.Kind == "bus" {
 		root, walker, err := notation.ParseTree(source)
 		if err != nil {
-			return nil
+			return nil, false
 		}
 		var visit func(*gts.Node)
 		visit = func(node *gts.Node) {
@@ -188,7 +200,7 @@ func rename(uri string, source []byte, at position, newName string) any {
 	}
 	edits, replacements = nameUseEdits(source, selected.Kind, selected.Name, newName, edits, replacements)
 	if len(edits) == 0 {
-		return nil
+		return nil, false
 	}
 	sort.Slice(replacements, func(i, j int) bool { return replacements[i].start > replacements[j].start })
 	changed := bytes.Clone(source)
@@ -197,12 +209,12 @@ func rename(uri string, source []byte, at position, newName string) any {
 	}
 	score, diagnostics := notation.Parse(changed)
 	if score == nil || hasErrors(diagnostics) {
-		return nil
+		return nil, false
 	}
 	if p, extra := project.FromScore(score); p == nil || hasErrors(extra) {
-		return nil
+		return nil, false
 	}
-	return map[string]any{"changes": map[string]any{uri: edits}}
+	return edits, true
 }
 
 // nameUseEdits adds, for a track, a pattern or a scene, the references the

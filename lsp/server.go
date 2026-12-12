@@ -58,6 +58,46 @@ type server struct {
 	checks           map[string]*cachedCheck
 }
 
+// snapshotVersions clones the remembered document versions. A rename
+// computes its edits against the open buffers projectSources reads, so the
+// versions it reports must be the ones those buffers had, captured before
+// any later didChange can replace them.
+func (s *server) snapshotVersions() map[string]*int {
+	snapshot := make(map[string]*int, len(s.versions))
+	for uri, version := range s.versions {
+		if version != nil {
+			clone := *version
+			version = &clone
+		}
+		snapshot[uri] = version
+	}
+	return snapshot
+}
+
+// renameWorkspaceEdit renders rename changes as one WorkspaceEdit. A client
+// that negotiated workspaceEdit.documentChanges gets versioned
+// documentChanges (the version is null for a document that is not open or
+// carries no version, as in the intent actions); any other client keeps the
+// legacy unversioned changes map.
+func (s *server) renameWorkspaceEdit(changes map[string]any, versions map[string]*int) any {
+	if !s.canEditDocuments {
+		return map[string]any{"changes": changes}
+	}
+	uris := make([]string, 0, len(changes))
+	for uri := range changes {
+		uris = append(uris, uri)
+	}
+	sort.Strings(uris)
+	documentChanges := make([]any, 0, len(uris))
+	for _, uri := range uris {
+		documentChanges = append(documentChanges, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": versions[uri]},
+			"edits":        changes[uri],
+		})
+	}
+	return map[string]any{"documentChanges": documentChanges}
+}
+
 // Serve reads Content-Length framed JSON-RPC messages until exit or EOF.
 func Serve(in io.Reader, out io.Writer) error {
 	s := &server{out: out, documents: map[string][]byte{}, versions: map[string]*int{}}
