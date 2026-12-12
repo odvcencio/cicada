@@ -248,7 +248,9 @@ whole range.
    track sounds (exactly the bars of `sounding_spans`, the same test), so a part that plays four bars
    of twelve is not marked masked for the eight bars it rests. A track that
    sounds in no bar has `band_vs_mix_db` 0, `masked` false and no
-   `masking_bands`.
+   `masking_bands`. Within a bar the pooling is over the whole bar, so a
+   part alone in part of a bar with a louder part elsewhere in that bar
+   can read masked.
 
 The bus gain is one number for the whole range. It follows level, mute and
 averaged compression, not a gain that changes bar by bar. The aux path of a

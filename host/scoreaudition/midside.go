@@ -11,8 +11,10 @@ import (
 // that cannot be given is absent.
 type StereoMixReport struct {
 	// LowSideVsMidDB is 20*log10(rms_side/rms_mid) after both channels pass
-	// a 100 Hz low-pass. Absent when the low mid is under -70 dBFS RMS, and
-	// when the low side is more than 120 dB under it (a mono low end).
+	// a 100 Hz low-pass. Absent when the low mid and low side powers summed
+	// are under -70 dBFS RMS, and when the low side is more than 120 dB under
+	// the low mid (a mono low end). The value is capped at +120 dB, so a mid
+	// that cancels exactly or almost exactly reads 120, never Inf.
 	LowSideVsMidDB *float64 `json:"low_side_vs_mid_db,omitempty"`
 	// SideVsMidLU is the integrated loudness of the side minus that of the
 	// mid, each measured as a mono signal. Absent when either is below the
@@ -23,12 +25,18 @@ type StereoMixReport struct {
 const (
 	// lowSideCutoffHz is the low-pass corner of low_side_vs_mid_db.
 	lowSideCutoffHz = 100.0
-	// lowMidFloorDBFS is the RMS under which the low mid is too quiet for a
-	// ratio to mean anything.
-	lowMidFloorDBFS = -70.0
+	// lowCombinedFloorDBFS is the combined low level (mid and side power
+	// together) under which the low end is too quiet for a ratio to mean
+	// anything. Gating on the mid alone would hide the strongest
+	// cancellation, which drives the mid towards zero.
+	lowCombinedFloorDBFS = -70.0
 	// lowSideFloorDB is the lowest ratio reported; under it the low end is
 	// mono for every practical purpose and the measure is left out.
 	lowSideFloorDB = -120.0
+	// lowSideCeilingDB is the highest ratio reported, the mirror of
+	// lowSideFloorDB; exact cancellation in the mid reports this instead
+	// of an infinite ratio.
+	lowSideCeilingDB = 120.0
 )
 
 // biquad is one second-order section in transposed direct form II.
@@ -96,13 +104,31 @@ func lowSideVsMid(mid, side []float32, rate int) *float64 {
 		sumMid += m * m
 		sumSide += s * s
 	}
-	n := float64(len(mid))
-	rmsMid, rmsSide := math.Sqrt(sumMid/n), math.Sqrt(sumSide/n)
-	if !(rmsMid > 0) || !(20*math.Log10(rmsMid) >= lowMidFloorDBFS) || !(rmsSide > 0) {
+	if len(mid) == 0 {
 		return nil
 	}
+	n := float64(len(mid))
+	rmsMid, rmsSide := math.Sqrt(sumMid/n), math.Sqrt(sumSide/n)
+	// Gate on the combined low level, not the low mid alone: anti-phase
+	// lows drive the mid towards zero, so a mid-only floor removes the
+	// measure exactly when the cancellation is strongest. The combined
+	// power is at least the mid power, so this only adds values where the
+	// old gate removed them.
+	if !(rmsSide > 0) || !(10*math.Log10((sumMid+sumSide)/n) >= lowCombinedFloorDBFS) {
+		return nil
+	}
+	if !(rmsMid > 0) {
+		v := lowSideCeilingDB
+		return &v
+	}
 	v := 20 * math.Log10(rmsSide/rmsMid)
-	if math.IsNaN(v) || math.IsInf(v, 0) || v < lowSideFloorDB {
+	if math.IsNaN(v) {
+		return nil
+	}
+	if math.IsInf(v, 0) || v > lowSideCeilingDB {
+		v = lowSideCeilingDB
+	}
+	if v < lowSideFloorDB {
 		return nil
 	}
 	v = round(v, 1)
