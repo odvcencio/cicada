@@ -24,6 +24,7 @@ type Synth struct {
 	ramping                         bool
 	frame                           uint8
 	start, current, target          [Harmonics + 1]int32
+	interpPrev, interpCurrent       float32
 }
 
 func New(sampleRate int) (Synth, error) {
@@ -182,4 +183,26 @@ func (s *Synth) NextFloat(f0Hz, loudness float32) float32 {
 	f0 := uint32(float32(f0Hz*1000) + 0.5)
 	l := uint16(float32(loudness*32767) + 0.5)
 	return float32(s.Next(f0, l)) * (1.0 / 32768)
+}
+
+// NextFloatOversampled feeds a host running at twice the output rate (the
+// graph executor's quality path). The synth stays on its constructed
+// output-rate time base: it advances exactly once per output-frame pair, on
+// substep 0, so pitch and the 64-frame control clock count output frames.
+// Substep 0 returns the linear midpoint between the previous and current
+// output-rate samples; substep 1 returns the current sample, placing the
+// output-rate samples on the second substep of each frame. Calls must
+// alternate 0, 1, 0, 1, ... starting at 0. Reset clears the interpolation
+// history along with the oscillator state.
+//
+//go:noinline
+func (s *Synth) NextFloatOversampled(f0Hz, loudness float32, substep uint64) float32 {
+	if substep != 0 {
+		return s.interpCurrent
+	}
+	s.interpPrev = s.interpCurrent
+	s.interpCurrent = s.NextFloat(f0Hz, loudness)
+	delta := s.interpCurrent - s.interpPrev
+	half := float32(delta * 0.5)
+	return s.interpPrev + half
 }

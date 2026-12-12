@@ -8,8 +8,38 @@ import (
 	"m31labs.dev/cicada/kernel/voice/acid"
 )
 
+// Processing rates. A program's output rate is the render sample rate. Its
+// processing rate is the rate its nodes execute and its delay/comb rings
+// store samples at: the output rate, doubled in quality graphs.
+//
+// Internal-rate nodes advance on every substep at the processing rate:
+// Saw/Square/Pulse/Sine table oscillators, ADSR, SVF, the legacy Envelope,
+// Ladder/Diode/Lowpass/Highpass and PM nodes, Noise, NeuralAmp, LFO (its
+// sample counter is doubled plus the substep), pitch glide and vibrato
+// increments, and Delay/Comb (their millisecond times convert at the
+// processing rate, which is also their ring storage rate).
+//
+// DDSP is the output-rate node: it is constructed at the output rate,
+// advances once per output frame, and interpolates into the two substeps
+// (see ddsp.Synth.NextFloatOversampled), so its pitch and 64-frame control
+// clock always count output frames. The SampleRate node exposes the
+// processing rate.
+//
 // Only graphs opting into the new primitives use this path. Legacy graph
 // programs keep their original sample rate, phases, and filter behavior.
+func processingRate(p *Program, outputRate int) int {
+	if usesQuality(p) {
+		return outputRate * 2
+	}
+	return outputRate
+}
+
+// ProcessingRate returns the sample rate this program executes at for the
+// given output rate, and at which its delay and comb rings store samples.
+func (p *Program) ProcessingRate(outputRate int) int {
+	return processingRate(p, outputRate)
+}
+
 type qualityState struct {
 	nodes            []qualityNode
 	down             halfband.FIR

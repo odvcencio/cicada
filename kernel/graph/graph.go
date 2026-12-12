@@ -167,10 +167,12 @@ func NewVoiceFromProgramWithModulators(program *Program, sampleRate int, modulat
 			}
 		}
 	}
-	v.sampleRate = float32(sampleRate)
+	// Voice.sampleRate is the processing rate: nodes execute at it, and
+	// delay/comb rings store processing-rate samples. It equals the output
+	// rate except in quality graphs, where it doubles (see quality.go).
+	v.sampleRate = float32(processingRate(program, sampleRate))
 	if usesQuality(program) {
 		v.quality = newQualityState(program, sampleRate)
-		v.sampleRate *= 2
 	}
 	if program.GlideMS > 0 {
 		v.pitchAlpha = 1 - detmath.Exp(-1/(program.GlideMS/1000*float64(v.sampleRate)))
@@ -205,6 +207,7 @@ func NewVoiceFromProgramWithModulators(program *Program, sampleRate int, modulat
 		}
 		if program.Nodes[i].Op == DDSP {
 			v.states[i].neural = uint8(neural)
+			// Output rate, deliberately not v.sampleRate (the processing rate).
 			v.ddspVoices[neural], _ = ddsp.New(sampleRate)
 			neural++
 		}
@@ -486,7 +489,14 @@ func (v *Voice) nextSample(substep uint64) float32 {
 				y = float32(modulate.LFO(modulate.Wave(n.A), seed, index, position)) / modulate.One
 			}
 		case DDSP:
-			y = v.ddspVoices[s.neural].NextFloat(a, b)
+			// DDSP runs at the output rate, not the processing rate:
+			// in quality graphs it advances once per output frame and
+			// interpolates into the two substeps.
+			if v.quality != nil {
+				y = v.ddspVoices[s.neural].NextFloatOversampled(a, b, substep)
+			} else {
+				y = v.ddspVoices[s.neural].NextFloat(a, b)
+			}
 		case Add:
 			y = a + b
 		case Subtract:
