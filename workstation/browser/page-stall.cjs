@@ -405,10 +405,15 @@ function commitDeadlockHint({ raster = '', cpu = null, renderers = new Map(), go
   if (!go || go.read || !go.terminations || go.answered) return '';
   if (blocking.length) return '';
   const idle = thread => thread && thread.state === 'S';
+  // THREADS reads each thread's stat before its wchan and syscall. Linux
+  // shows no wchan and the syscall 'running' for a running thread, so a
+  // compositor whose later reads both show a poll wait is idle: it only
+  // woke between the reads.
+  const polling = thread => thread && /poll/.test(thread.wchan) && /poll/.test(thread.syscall);
   const waiting = [...renderers].find(([pid, { threads = [], stack = '' }]) => {
     const main = threads.find(t => t.tid === pid), compositor = threads.find(t => t.comm === 'Compositor');
     return idle(main) && (main.syscall === 'futex' || /futex/.test(main.wchan))
-      && idle(compositor) && /poll/.test(`${compositor.syscall} ${compositor.wchan}`)
+      && (idle(compositor) || polling(compositor)) && /poll/.test(`${compositor.syscall} ${compositor.wchan}`)
       && (!stack || /\bpthread_cond_wait\b/.test(stack));
   });
   if (!waiting) return '';
