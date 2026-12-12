@@ -43,6 +43,27 @@ func (e *HistoryMismatchError) Error() string {
 	return fmt.Sprintf("score changed outside apply history; expected revision %s, file is at %s", expected, actual)
 }
 
+// SnapshotMismatchError reports that a snapshot file's contents no longer
+// hash to the revision its filename names: the snapshot was corrupted or
+// replaced outside apply history, so restoring it would write bytes that
+// are not the recorded revision.
+type SnapshotMismatchError struct {
+	// File is the project-relative, slash-separated path whose snapshot is
+	// corrupt; it is the entry score's base name for the entry snapshot.
+	File string
+	// Snapshot is the path of the corrupt snapshot file.
+	Snapshot string
+	Expected string
+	Actual   string
+}
+
+func (e *SnapshotMismatchError) Error() string {
+	if e.File != "" {
+		return fmt.Sprintf("snapshot for %s is corrupt: %s hashes to %s, expected %s", e.File, e.Snapshot, e.Actual, e.Expected)
+	}
+	return fmt.Sprintf("snapshot %s is corrupt: it hashes to %s, expected %s", e.Snapshot, e.Actual, e.Expected)
+}
+
 // HistoryFile is one auxiliary source file of a history entry. Path is
 // relative to the entry score's folder and slash-separated. Before and After
 // are revisions (snapshot names); an empty one means the file did not exist.
@@ -153,10 +174,28 @@ func writeAtomic(path string, data []byte, perm os.FileMode) error {
 }
 
 func writeSnapshot(scorePath string, data []byte) (string, error) {
+	return writeSnapshotFor(scorePath, filepath.Base(scorePath), data)
+}
+
+// writeSnapshotFor is writeSnapshot for affected, the project-relative path
+// the snapshot belongs to. An existing snapshot is reused only after its
+// contents are recalculated and still hash to its name. A corrupt one is
+// rewritten from data, which hashes to the name by construction, so a damaged
+// snapshot is repaired rather than blocking every later edit.
+func writeSnapshotFor(scorePath, affected string, data []byte) (string, error) {
 	rev := revisionHex(data)
 	target := filepath.Join(snapshotDir(scorePath), rev)
 	if _, err := os.Stat(target); err == nil {
-		return rev, nil
+		_, err := readVerifiedSnapshot(scorePath, affected, rev)
+		var corrupt *SnapshotMismatchError
+		if err == nil {
+			return rev, nil
+		}
+		if !errors.As(err, &corrupt) {
+			return "", err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
 	if err := writeAtomic(target, data, 0o600); err != nil {
 		return "", err
@@ -180,10 +219,26 @@ func validSnapshotName(name string) bool {
 }
 
 func readSnapshot(scorePath, rev string) ([]byte, error) {
+	return readVerifiedSnapshot(scorePath, filepath.Base(scorePath), rev)
+}
+
+// readVerifiedSnapshot reads the snapshot named rev and recalculates its
+// SHA-256: the contents must still hash to the name, or the read is refused
+// as a SnapshotMismatchError naming affected, the snapshot file, and the
+// expected and observed digests.
+func readVerifiedSnapshot(scorePath, affected, rev string) ([]byte, error) {
 	if !validSnapshotName(rev) {
 		return nil, fmt.Errorf("history names snapshot %q, which is not a 64-character lowercase hex name; refusing to read it", rev)
 	}
-	return os.ReadFile(filepath.Join(snapshotDir(scorePath), rev))
+	path := filepath.Join(snapshotDir(scorePath), rev)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if actual := revisionHex(data); actual != rev {
+		return nil, &SnapshotMismatchError{File: affected, Snapshot: path, Expected: rev, Actual: actual}
+	}
+	return data, nil
 }
 
 func loadHistory(scorePath string) (History, error) {
@@ -302,11 +357,11 @@ func checkHistoryPath(scorePath, rel, abs string) error {
 	return nil
 }
 
-func snapshotRevision(scorePath string, data []byte) (string, error) {
+func snapshotRevision(scorePath, affected string, data []byte) (string, error) {
 	if data == nil {
 		return "", nil
 	}
-	return writeSnapshot(scorePath, data)
+	return writeSnapshotFor(scorePath, affected, data)
 }
 
 // RecordApplyFiles is RecordApply for a write that also changed auxiliary
@@ -326,11 +381,11 @@ func RecordApplyFiles(scorePath string, before, after []byte, files []ChangedFil
 		if err != nil {
 			return err
 		}
-		b, err := snapshotRevision(scorePath, file.Before)
+		b, err := snapshotRevision(scorePath, rel, file.Before)
 		if err != nil {
 			return err
 		}
-		a, err := snapshotRevision(scorePath, file.After)
+		a, err := snapshotRevision(scorePath, rel, file.After)
 		if err != nil {
 			return err
 		}
@@ -356,7 +411,8 @@ func RecordApplyFiles(scorePath string, before, after []byte, files []ChangedFil
 
 // restoreFiles checks every auxiliary file of entry against the revision it
 // must have (wantAfter: the entry's after side) and loads the other side's
-// bytes. It reads only; nothing is written.
+// bytes. Both sides' snapshots are re-hashed before it returns, so a caller
+// restores nothing from a corrupt snapshot. It reads only; nothing is written.
 func restoreFiles(scorePath string, entry HistoryEntry, wantAfter bool) ([]RestoreFile, error) {
 	var out []RestoreFile
 	for _, file := range entry.Files {
@@ -390,9 +446,14 @@ func restoreFiles(scorePath string, entry HistoryEntry, wantAfter bool) ([]Resto
 		if actual != expected {
 			return nil, &HistoryMismatchError{File: file.Path, Expected: expected, Actual: actual}
 		}
+		if expected != "" {
+			if _, err := readVerifiedSnapshot(scorePath, file.Path, expected); err != nil {
+				return nil, err
+			}
+		}
 		var data []byte
 		if target != "" {
-			if data, err = readSnapshot(scorePath, target); err != nil {
+			if data, err = readVerifiedSnapshot(scorePath, file.Path, target); err != nil {
 				return nil, err
 			}
 		}
@@ -440,6 +501,9 @@ func PeekUndoFiles(scorePath string, currentDisk []byte) (HistoryEntry, []byte, 
 	}
 	files, err := restoreFiles(scorePath, entry, true)
 	if err != nil {
+		return HistoryEntry{}, nil, nil, err
+	}
+	if _, err := readVerifiedSnapshot(scorePath, filepath.Base(scorePath), entry.After); err != nil {
 		return HistoryEntry{}, nil, nil, err
 	}
 	target, err := readSnapshot(scorePath, entry.Before)
@@ -490,6 +554,9 @@ func PeekRedoFiles(scorePath string, currentDisk []byte) (HistoryEntry, []byte, 
 	}
 	files, err := restoreFiles(scorePath, entry, false)
 	if err != nil {
+		return HistoryEntry{}, nil, nil, err
+	}
+	if _, err := readVerifiedSnapshot(scorePath, filepath.Base(scorePath), entry.Before); err != nil {
 		return HistoryEntry{}, nil, nil, err
 	}
 	target, err := readSnapshot(scorePath, entry.After)

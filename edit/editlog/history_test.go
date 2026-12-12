@@ -212,3 +212,120 @@ func TestHistoryRefusesBadSnapshotName(t *testing.T) {
 		t.Fatalf("want refusal for entry before, got %v", err)
 	}
 }
+
+// corruptSnapshotForTest replaces a snapshot's contents while keeping its
+// digest-named filename.
+func corruptSnapshotForTest(t *testing.T, score, rev string, data []byte) {
+	t.Helper()
+	path := filepath.Join(snapshotDir(score), rev)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A snapshot whose contents no longer hash to its name must refuse the
+// restore, naming the affected file and both digests, with the cursor and
+// project files unchanged. A later record that would reuse it repairs it.
+func TestHistoryRefusesCorruptSnapshots(t *testing.T) {
+	setup := func(t *testing.T) (score, part string, m0, m1, a0, a1 []byte) {
+		t.Helper()
+		dir := t.TempDir()
+		score = filepath.Join(dir, "main.cicada")
+		part = filepath.Join(dir, "parts", "a.cicada")
+		if err := os.MkdirAll(filepath.Dir(part), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		m0, m1 = []byte("m0\n"), []byte("m1\n")
+		a0, a1 = []byte("a0\n"), []byte("a1\n")
+		if err := os.WriteFile(score, m1, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(part, a1, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := RecordApplyFiles(score, m0, m1, []ChangedFile{{Path: part, Before: a0, After: a1}}, "both", "cli", "", time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		return score, part, m0, m1, a0, a1
+	}
+	corrupt := []byte("corrupt\n")
+	wantActual := revisionHex(corrupt)
+	checkRefusal := func(t *testing.T, score, part string, wantFile, wantExpected string, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("corrupt snapshot was accepted")
+		}
+		for _, want := range []string{wantFile, wantExpected, wantActual} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("refusal %q does not name %q", err, want)
+			}
+		}
+		var corruptErr *SnapshotMismatchError
+		if !errors.As(err, &corruptErr) {
+			t.Fatalf("want SnapshotMismatchError, got %T %v", err, err)
+		}
+		if corruptErr.File != wantFile || corruptErr.Expected != wantExpected || corruptErr.Actual != wantActual {
+			t.Fatalf("typed refusal = %+v, want file %q expected %q actual %q", corruptErr, wantFile, wantExpected, wantActual)
+		}
+		h, loadErr := loadHistory(score)
+		if loadErr != nil || h.Cursor != 1 || len(h.Entries) != 1 {
+			t.Fatalf("cursor moved after refusal: %+v %v", h, loadErr)
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		revOf     func(m0, m1, a0, a1 []byte) string
+		wantFile  string
+		wantBytes func(m0, m1, a0, a1 []byte) string
+	}{
+		{"undo entry target", func(m0, m1, a0, a1 []byte) string { return revisionHex(m0) }, "main.cicada", func(m0, m1, a0, a1 []byte) string { return revisionHex(m0) }},
+		{"undo entry other side", func(m0, m1, a0, a1 []byte) string { return revisionHex(m1) }, "main.cicada", func(m0, m1, a0, a1 []byte) string { return revisionHex(m1) }},
+		{"undo auxiliary target", func(m0, m1, a0, a1 []byte) string { return revisionHex(a0) }, "parts/a.cicada", func(m0, m1, a0, a1 []byte) string { return revisionHex(a0) }},
+		{"undo auxiliary other side", func(m0, m1, a0, a1 []byte) string { return revisionHex(a1) }, "parts/a.cicada", func(m0, m1, a0, a1 []byte) string { return revisionHex(a1) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			score, part, m0, m1, a0, a1 := setup(t)
+			expected := tc.wantBytes(m0, m1, a0, a1)
+			corruptSnapshotForTest(t, score, tc.revOf(m0, m1, a0, a1), corrupt)
+			_, _, _, err := PeekUndoFiles(score, m1)
+			checkRefusal(t, score, part, tc.wantFile, expected, err)
+			if got, readErr := os.ReadFile(score); readErr != nil || !bytes.Equal(got, m1) {
+				t.Fatalf("score changed after refusal: %q %v", got, readErr)
+			}
+			if got, readErr := os.ReadFile(part); readErr != nil || !bytes.Equal(got, a1) {
+				t.Fatalf("auxiliary changed after refusal: %q %v", got, readErr)
+			}
+		})
+	}
+	t.Run("redo auxiliary target", func(t *testing.T) {
+		score, part, m0, _, a0, a1 := setup(t)
+		if err := os.WriteFile(score, m0, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(part, a0, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := CommitUndo(score); err != nil {
+			t.Fatal(err)
+		}
+		corruptSnapshotForTest(t, score, revisionHex(a1), corrupt)
+		_, _, _, err := PeekRedoFiles(score, m0)
+		if err == nil || !strings.Contains(err.Error(), "parts/a.cicada") {
+			t.Fatalf("want refusal naming parts/a.cicada, got %v", err)
+		}
+		if h, loadErr := loadHistory(score); loadErr != nil || h.Cursor != 0 {
+			t.Fatalf("redo cursor moved after refusal: %+v %v", h, loadErr)
+		}
+	})
+	t.Run("record reuse repairs the snapshot", func(t *testing.T) {
+		score, _, m0, _, _, _ := setup(t)
+		corruptSnapshotForTest(t, score, revisionHex(m0), corrupt)
+		if err := RecordApply(score, m0, []byte("m2\n"), "again", "cli", "", time.Now().UTC()); err != nil {
+			t.Fatalf("record over a corrupt snapshot: %v", err)
+		}
+		data, err := readSnapshot(score, revisionHex(m0))
+		if err != nil || !bytes.Equal(data, m0) {
+			t.Fatalf("snapshot after repair: %q, %v; want %q", data, err, m0)
+		}
+	})
+}
