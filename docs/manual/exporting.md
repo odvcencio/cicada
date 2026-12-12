@@ -287,6 +287,10 @@ cicada check idea.cicada
 
 The importer infers an exact onset grid at 960 PPQ, including triplets.
 `--quantize 1/16` or `--quantize 1/8t` explicitly allows onset quantization.
+Quantization is computed once, from the file's exact tick ratios straight to
+the destination grid, never through a rounded intermediate at 960 PPQ: at
+2,000 PPQ a note at tick 249 is 119.52 ticks at 960 PPQ, so on a 240-tick grid
+it lands at tick 0, not at 240.
 Melodic notes retain their MIDI velocities through `velocity:` rows; dots
 hold the preceding row value. Each MIDI track keeps its own score tracks, in
 file order, named after the MIDI track (`Lead Synth` becomes `lead-synth`; a
@@ -304,7 +308,11 @@ track's 16 slots, the importer tries longer phrases of up to 64 grid steps. The
 final phrase ends at the song's last bar. A
 track name the score cannot use falls back to `midi-N` for that track only.
 The import report counts onset and duration edits, cross-bar note retriggers,
-and velocity edits.
+and velocity edits. Each source note is counted once per changed attribute,
+by comparing its original interval with the final scheduled interval, gate
+minimum included: a 24-tick note on a 240-tick grid plays for the scheduled
+30-tick minimum gate, so it counts as one duration edit, and the totals agree
+with what a MIDI re-export of the imported score carries.
 
 The importer reads the file's time signature and writes `meter N/D`: 6/8 and
 3/4 files import as 6/8 and 3/4. A file can have one meter: a second, different
@@ -314,8 +322,11 @@ that bar, so the files `cicada midi` writes for songs with tempo steps import
 and export again with equal notes and tempo (`cicada compare-midi` says
 `equal`). A tempo event inside a bar is refused with its bar and tick;
 `--snap-tempo` moves it to the nearest bar line and counts it in
-`snapped_tempo_changes`. When a song needs phrases longer than one bar, tempo
-steps must fall on phrase starts, and the importer shortens the phrase to fit;
+`snapped_tempo_changes`. Whether a tempo event is inside a bar is decided in
+the file's own ticks before any rounding: at 2,000 PPQ a tempo at tick 7,999
+of a two-bar file is inside bar 1, one tick short of the bar line, even though
+it rounds onto that line at 960 PPQ. When a song needs phrases longer than one
+bar, tempo steps must fall on phrase starts, and the importer shortens the phrase to fit;
 if no phrase length fits, it refuses and names the bar. Controller, program,
 pitch-bend and pressure events cannot become score data, so a file with any of
 them is refused with their counts. `--drop-controllers` imports the notes and
