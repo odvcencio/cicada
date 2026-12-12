@@ -279,6 +279,9 @@ func measureSignal(file io.Reader, report *VerifyReport, sampleRate, bits int) e
 		}
 		remaining -= frames
 	}
+	// Finish drains the meter's true-peak detector with trailing zeros, so
+	// a peak in the last frames is reconstructed against the silence after
+	// the programme instead of being skipped.
 	if err := meter.Finish(); err != nil {
 		return err
 	}

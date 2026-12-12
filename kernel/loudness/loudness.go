@@ -304,14 +304,32 @@ func (m *Meter) ProcessSample(left, right float32) bool {
 	return true
 }
 
-// Finish freezes the meter after ignoring incomplete true-peak FIR edge
-// windows. It does not extend loudness or RMS integration windows.
+// Finish freezes the meter. The true-peak measurement uses a zero-extension
+// policy at both programme boundaries: interpolation windows for the first
+// samples read virtual leading zeros before sample 0, and Finish drains the
+// detector with trailing zeros so the windows for the last samples are
+// evaluated against virtual zeros after the final sample. The drained zeros
+// pass through the true-peak detector only; they do not extend the frame
+// count, RMS, momentary/short-term loudness, integrated loudness or loudness
+// range integration. Before Finish the leading windows are already measured
+// (once their look-ahead samples arrive), but the last truePeakDelay centres
+// are still in flight.
 func (m *Meter) Finish() error {
 	if m.faulted {
 		return ErrNonFinite
 	}
 	if m.finished {
 		return nil
+	}
+	if m.truePeakFrames > 0 {
+		// One drained zero per in-flight centre: feeding truePeakDelay
+		// zeros evaluates the centres of the final truePeakDelay samples
+		// (and, for a programme shorter than that, every centre). The
+		// ring is wider than the FIR window, so every tap of those
+		// windows is still the sample it was when it arrived.
+		for i := 0; i < truePeakDelay; i++ {
+			m.processTruePeak(0, 0)
+		}
 	}
 	m.finished = true
 	return nil
@@ -381,7 +399,11 @@ func (m *Meter) processTruePeak(left, right float64) {
 	n := m.truePeakFrames
 	index := int(n % truePeakRingSize)
 	m.truePeakRingL[index], m.truePeakRingR[index] = left, right
-	if n >= truePeakTaps-1 {
+	// Evaluate the centre truePeakDelay samples back as soon as its whole
+	// window has arrived. For the first centres the window reaches before
+	// sample 0; those taps are skipped (virtual leading zeros), exactly as
+	// the trailing zeros drained by Finish fill the last windows.
+	if n >= truePeakDelay {
 		base := int64(n) - truePeakDelay
 		for phase := 0; phase < m.truePeakPhases; phase++ {
 			peakL, peakR := 0.0, 0.0
