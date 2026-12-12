@@ -1,0 +1,3 @@
+cmd/cicada/studio-live.js
+cmd/cicada/test-midi-virtual.cjs
+cmd/cicada/test-mpe-virtual.cjs

@@ -60,12 +60,12 @@ func TestAcceptedMasteringCheckRenderAndVerify(t *testing.T) {
 	}
 	t.Logf("METRIC MASTER bars=16 integrated_lufs=%.4f true_peak_dbtp=%.4f passes=%d", report.IntegratedLUFS, report.TruePeakDBTP, result.Passes)
 	var page bytes.Buffer
-	if err := writeScorePage(&page, inspection.semantic, string(inspection.source), "mastering.cicada", true, "test"); err != nil {
+	if err := writeScoreView(&page, inspection.semantic, string(inspection.source), "mastering.cicada"); err != nil {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"Master chain", "glue · comp", "Safety limiter", "streaming", "-14 LUFS", "-1 dBTP"} {
 		if !strings.Contains(page.String(), text) {
-			t.Fatalf("Studio omitted %q", text)
+			t.Fatalf("static score view omitted %q", text)
 		}
 	}
 }

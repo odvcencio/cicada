@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/cicada/host/gamescore"
 	"m31labs.dev/cicada/host/kernelimage"
 	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/internal/testwav"
@@ -19,6 +20,7 @@ import (
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/cicada/render"
+	gosxhost "m31labs.dev/cicada/sdk/gosxhost"
 )
 
 const studioLibraryScore = "cicada 2\ntempo 120\nkey c minor\ntrack lead acid { cutoff=900Hz pan=0.2 }\npattern melody { c3 . g3 . }\nscene main { lead=melody }\nsong { main }\n"
@@ -164,6 +166,12 @@ func TestStudioLibraryPreviewsUseKernelAndDoNotWrite(t *testing.T) {
 			cfg, err := kernelimage.Decode(r.Body.Bytes(), 48000, 128)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if got, want := r.Header().Get("X-Cicada-Image-ID"), fmt.Sprintf("%x", sha256.Sum256(r.Body.Bytes())); got != want {
+				t.Fatalf("preview image ID %q, want %q", got, want)
+			}
+			if got, want := r.Header().Get("X-Cicada-Kernel-Flavor"), gosxhost.KernelName(gamescore.KernelFlavor(r.Body.Bytes())); got == "" || got != want {
+				t.Fatalf("preview kernel flavor %q, want %q", got, want)
 			}
 			if _, err := engine.New(cfg); err != nil {
 				t.Fatal(err)

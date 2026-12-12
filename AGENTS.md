@@ -44,6 +44,9 @@ changing the code (the sections below) and an agent making music with the
 - What Studio can do, an agent can do through a documented, versioned JSON
   interface (`docs/manual/agents.md`); a refusal names what failed.
 - Size budgets are real: report sizes when you touch the WebAssembly builds.
+- Browser, test and tool code is TypeScript: a .js, .cjs or .mjs file may exist
+  only as generated output of a TypeScript source, and TestDocumentationHygiene
+  fails on a new hand-written .js, .cjs or .mjs file.
 
 ## Generated files
 
@@ -76,12 +79,11 @@ An agent that makes music with an installed `cicada` binary starts with
    `main.cicada`. Run every other command inside `demo`.
 2. Write: replace `main.cicada` with your score (the quick start's next section).
 3. Check: `cicada check --json main.cicada`. Go on when `valid` is true.
-   `scores[0].revision` is what your next edit must send.
-4. Theory: `cicada theory main.cicada --json`. Fix each `warn` in `findings`,
-   or say why it stays.
+   `scores[0].revision` (and `source_revision`) is what your next edit must send.
+4. Theory: `cicada theory main.cicada --json`. Fix each `warn` in `findings`, or say why it stays.
 5. Prove: `cicada prove main.cicada --json`. Go on when `proved` is true. Read
-   `witnesses` on a failure. An effect goes in `--unpitched`; for a track it
-   cannot measure, hold one note longer or use `--unmeasured`.
+   `witnesses` on failure. Effects go in `--unpitched`; unmeasurable tracks:
+   hold a note longer or use `--unmeasured`.
 6. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`. Go on
    when `ok` and `loudness.target_met` are true.
 7. Listen: `cicada audition main.cicada --json`.

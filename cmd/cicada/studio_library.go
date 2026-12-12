@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"net/http"
@@ -12,10 +13,12 @@ import (
 	"strings"
 
 	edits "m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/host/gamescore"
 	"m31labs.dev/cicada/host/kernelimage"
 	"m31labs.dev/cicada/internal/paramdefs"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
+	gosxhost "m31labs.dev/cicada/sdk/gosxhost"
 )
 
 //go:embed studio-library.js
@@ -354,6 +357,10 @@ func (s *studio) libraryPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Cicada-Image-ID", fmt.Sprintf("%x", sha256.Sum256(image)))
+	if flavor := gosxhost.KernelName(gamescore.KernelFlavor(image)); flavor != "" {
+		w.Header().Set("X-Cicada-Kernel-Flavor", flavor)
+	}
 	_, _ = w.Write(image)
 }
 

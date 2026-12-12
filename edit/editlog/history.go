@@ -107,11 +107,15 @@ type HistoryEntry struct {
 	// changed, so undo and redo restore an exact earlier state. Entries
 	// written by older versions have 0: they recorded the entry score only,
 	// and a write that changed other files restores partly.
-	Journal int       `json:"journal,omitempty"`
-	Label   string    `json:"label,omitempty"`
-	Author  string    `json:"author,omitempty"`
-	Session string    `json:"session,omitempty"`
-	At      time.Time `json:"at"`
+	Journal int    `json:"journal,omitempty"`
+	Label   string `json:"label,omitempty"`
+	Author  string `json:"author,omitempty"`
+	Session string `json:"session,omitempty"`
+	// Op is the publication operation ID that wrote this entry (see
+	// transaction.go). Entries written before pending transactions have
+	// none; it makes recording the entry idempotent during recovery.
+	Op string    `json:"op,omitempty"`
+	At time.Time `json:"at"`
 }
 
 // History tracks the reversible write stack and current cursor (0..len(Entries))
@@ -304,6 +308,12 @@ func projectRoot(scorePath string) (string, error) {
 	dir, err := filepath.Abs(filepath.Dir(scorePath))
 	if err != nil {
 		return "", err
+	}
+	// Resolve symlinks first, then walk up (CIC-24a3 Finding 3): a score
+	// reached through a symlink to a project subfolder must find the real
+	// cicada.mod, so the lock and history checks agree for both paths.
+	if resolved, rerr := resolveExisting(dir); rerr == nil {
+		dir = resolved
 	}
 	for d := dir; ; {
 		if _, err := os.Stat(filepath.Join(d, "cicada.mod")); err == nil {

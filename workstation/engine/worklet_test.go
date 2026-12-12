@@ -142,3 +142,42 @@ func TestKernelWASMURLForFlavorAndStatusFormatting(t *testing.T) {
 		t.Fatal("ready status did not mention ready")
 	}
 }
+
+func TestParseCIC1AdmitsMeteredImage(t *testing.T) {
+	img := make([]byte, 32)
+	copy(img[:4], "CIC1")
+	binary.LittleEndian.PutUint16(img[4:6], 18)
+	binary.LittleEndian.PutUint32(img[12:16], 120000)
+	binary.LittleEndian.PutUint32(img[8:12], 1<<7) // CIC1 flags bit 7: meter table present
+
+	// A non-4/4 image requires the meters bit, which the Studio reactor
+	// advertises, so Studio admits it and plays it as before.
+	metered, err := parseCIC1ImageInfo(img)
+	if err != nil {
+		t.Fatalf("parseCIC1ImageInfo(metered): %v", err)
+	}
+	if metered.RequiredCapabilities&gosxhost.CapabilityMeters == 0 {
+		t.Fatalf("metered image lost the meters bit: %#x", metered.RequiredCapabilities)
+	}
+	if err := studioWorkletBackend().ValidateImage(metered); err != nil {
+		t.Fatalf("Studio backend refused a metered image: %v", err)
+	}
+	// Short and bad-magic headers fail at the same boundary.
+	if _, err := parseCIC1ImageInfo(img[:16]); err == nil {
+		t.Fatal("parseCIC1ImageInfo accepted a short header")
+	}
+	bad := append([]byte(nil), img...)
+	copy(bad, "BAD1")
+	if _, err := parseCIC1ImageInfo(bad); err == nil {
+		t.Fatal("parseCIC1ImageInfo accepted a bad-magic header")
+	}
+	// A plain 4/4 image keeps the existing behaviour.
+	binary.LittleEndian.PutUint32(img[8:12], 0)
+	info, err := parseCIC1ImageInfo(img)
+	if err != nil {
+		t.Fatalf("parseCIC1ImageInfo(plain): %v", err)
+	}
+	if info.RequiredCapabilities&gosxhost.CapabilityMeters != 0 {
+		t.Fatalf("plain image gained meters bit: %#x", info.RequiredCapabilities)
+	}
+}

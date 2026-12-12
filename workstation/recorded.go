@@ -57,7 +57,38 @@ func (s *studioApp) recorded(ctx *server.Context, v workspace, csrf string) gosx
 	if state.Modeled != "" {
 		instruments = append(instruments, gosx.El("p", gosx.Text("Model approximation · saved as a separate muted track. Samples remain the default sound for taps, clicks and knocks.")), recordedAudio(state.Modeled, "Play model approximation"))
 	}
-	return ui.Panel(ui.PanelProps{ID: "recorded-instruments", Title: "Record an instrument", Description: "Enable input in Audio. Record several clear hits from soft to loud; the noise gate rejects quiet room sounds and repeated onsets within 120 ms."}, capture, upload, gosx.Fragment(review...), gosx.Fragment(instruments...))
+	// Microphone recordings retained for review (analyze, audition,
+	// accept or discard through POST /__capture/review) are listed for
+	// their owner only; reviewed instrument hits above are the existing
+	// preview/build flow the review accept step reuses. The listing
+	// hides only entries with a registered writer (still being recorded
+	// into); every other unsealed entry — an abandoned open prefix —
+	// is shown as open, needing recover. Per-block gaps are reported
+	// only once measured (at analysis); until then the panel says so
+	// instead of showing a fictitious zero.
+	var sealedReviews []gosx.Node
+	for _, entry := range s.browserReviewEntriesForOwner(workspaceOwner(ctx.Request)) {
+		gapText := "gap frames not measured"
+		if !entry.Sealed {
+			gapText = "open, needs recover"
+		} else if entry.Gaps.Measured {
+			gapText = fmt.Sprintf("%d gap frames", entry.Gaps.gapFrames()+entry.Gaps.FinalGapFrames)
+		}
+		// An uncertain take may already be applied: the panel says so
+		// by name, and its Apply again action sends reapply:true (the
+		// user checked the score and wants it applied) instead of a
+		// plain accept, which the review route refuses while uncertain.
+		stateText := entry.ReviewState
+		if entry.ReviewState == "accept-uncertain" {
+			stateText = "may already be applied: check the score, then Apply again or Discard"
+		}
+		sealedReviews = append(sealedReviews, gosx.El("li", gosx.Attrs(gosx.Attr("class", "arrangement-block")), gosx.El("p", gosx.Text(fmt.Sprintf("%s · %s · %s · %s", entry.Purpose, entry.ID, stateText, gapText)))))
+	}
+	var reviews gosx.Node = gosx.Fragment()
+	if len(sealedReviews) > 0 {
+		reviews = gosx.Fragment(gosx.El("p", gosx.Attrs(gosx.Attr("role", "status")), gosx.Text("Recordings retained for review. Analyze, audition, accept or discard each one by its ID; gaps must be accepted explicitly before analysis; open entries need recover.")), gosx.El("ul", gosx.Fragment(sealedReviews...)))
+	}
+	return ui.Panel(ui.PanelProps{ID: "recorded-instruments", Title: "Record an instrument", Description: "Enable input in Audio. Record several clear hits from soft to loud; the noise gate rejects quiet room sounds and repeated onsets within 120 ms."}, capture, upload, gosx.Fragment(review...), reviews, gosx.Fragment(instruments...))
 }
 func recordedAudio(pin, label string) gosx.Node {
 	return gosx.El("audio", gosx.Attrs(gosx.BoolAttr("controls"), gosx.Attr("preload", "none"), gosx.Attr("aria-label", label), gosx.Attr("src", "/media/instrument?sha256="+url.QueryEscape(pin))))

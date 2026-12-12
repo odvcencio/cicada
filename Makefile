@@ -44,7 +44,7 @@ ENGINE_METRICS_ARGS ?=
 
 test: test-build-tools
 	go test ./... -count=1
-	node --test cmd/cicada/studio-chord-grid.test.cjs cmd/cicada/browser_cpu_node.test.cjs scripts/demo-browser/soak-timing.test.cjs scripts/demo-browser/server-url.test.cjs cmd/cicada/state-poll.test.cjs cmd/cicada/source-written.test.cjs cmd/cicada/audio-sync-client.test.cjs
+	node --test cmd/cicada/studio-chord-grid.test.cjs cmd/cicada/browser_cpu_node.test.cjs scripts/demo-browser/soak-timing.test.cjs scripts/demo-browser/server-url.test.cjs cmd/cicada/state-poll.test.cjs cmd/cicada/source-written.test.cjs cmd/cicada/audio-sync-client.test.cjs cmd/cicada/studio-send.test.cjs cmd/cicada/studio-waiting.test.cjs cmd/cicada/transport-order.test.cjs cmd/cicada/studio-library.test.cjs host/web/capture.test.cjs host/web/capture-contract.test.cts
 	node host/web/chord_capability_test.cjs
 	node --test host/web/render-quantum.test.cjs host/web/scene-tempo.test.cjs
 
@@ -72,7 +72,7 @@ test-ci-core-slow:
 	go test $(CORE_SLOW_PKGS) -skip '^TestRenderPathsAgree$$' -count=1
 
 test-ci-core-node:
-	node --test cmd/cicada/studio-chord-grid.test.cjs cmd/cicada/browser_cpu_node.test.cjs scripts/demo-browser/soak-timing.test.cjs scripts/demo-browser/server-url.test.cjs cmd/cicada/state-poll.test.cjs cmd/cicada/source-written.test.cjs cmd/cicada/audio-sync-client.test.cjs
+	node --test cmd/cicada/studio-chord-grid.test.cjs cmd/cicada/browser_cpu_node.test.cjs scripts/demo-browser/soak-timing.test.cjs scripts/demo-browser/server-url.test.cjs cmd/cicada/state-poll.test.cjs cmd/cicada/source-written.test.cjs cmd/cicada/audio-sync-client.test.cjs cmd/cicada/studio-send.test.cjs cmd/cicada/studio-waiting.test.cjs cmd/cicada/transport-order.test.cjs cmd/cicada/studio-library.test.cjs host/web/capture.test.cjs host/web/capture-contract.test.cts
 	node host/web/chord_capability_test.cjs
 	node --test host/web/render-quantum.test.cjs host/web/scene-tempo.test.cjs
 

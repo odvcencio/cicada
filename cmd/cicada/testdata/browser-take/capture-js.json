@@ -1,0 +1,107 @@
+{
+  "sampleRate": 48000,
+  "channels": 2,
+  "rawFrames": 10,
+  "incomplete": true,
+  "blocks": [
+    {
+      "timing": {
+        "EngineEpoch": 1,
+        "DeviceEpoch": 7,
+        "EngineFrame": -2,
+        "DeviceFrame": 0,
+        "InputPosition": {
+          "Position": 0,
+          "Frequency": 48000,
+          "Valid": false
+        },
+        "OutputPosition": {
+          "Position": 0,
+          "Frequency": 48000,
+          "Valid": false
+        },
+        "InputTime": {
+          "Nano": 0,
+          "Valid": false,
+          "Domain": 0,
+          "Reference": 0
+        },
+        "OutputTime": {
+          "Nano": 0,
+          "Valid": false,
+          "Domain": 0,
+          "Reference": 0
+        },
+        "SampleRate": 48000,
+        "Period": 4,
+        "Frames": 4,
+        "InputLatencyNano": 0,
+        "OutputLatencyNano": 0,
+        "InputLatencyValid": false,
+        "OutputLatencyValid": false,
+        "Calibration": {
+          "DeviceEpoch": 7,
+          "RemainingFrames": 0,
+          "Valid": false
+        },
+        "Layout": 2,
+        "Flags": 0,
+        "DeviceDropouts": 0,
+        "GapFrames": 0
+      },
+      "rawFrame": 0,
+      "offset": 0,
+      "length": 32
+    },
+    {
+      "timing": {
+        "EngineEpoch": 1,
+        "DeviceEpoch": 7,
+        "EngineFrame": 4,
+        "DeviceFrame": 6,
+        "InputPosition": {
+          "Position": 0,
+          "Frequency": 48000,
+          "Valid": false
+        },
+        "OutputPosition": {
+          "Position": 0,
+          "Frequency": 48000,
+          "Valid": false
+        },
+        "InputTime": {
+          "Nano": 0,
+          "Valid": false,
+          "Domain": 0,
+          "Reference": 0
+        },
+        "OutputTime": {
+          "Nano": 0,
+          "Valid": false,
+          "Domain": 0,
+          "Reference": 0
+        },
+        "SampleRate": 48000,
+        "Period": 4,
+        "Frames": 4,
+        "InputLatencyNano": 0,
+        "OutputLatencyNano": 0,
+        "InputLatencyValid": false,
+        "OutputLatencyValid": false,
+        "Calibration": {
+          "DeviceEpoch": 7,
+          "RemainingFrames": 0,
+          "Valid": false
+        },
+        "Layout": 2,
+        "Flags": 2,
+        "DeviceDropouts": 0,
+        "GapFrames": 2
+      },
+      "rawFrame": 6,
+      "offset": 32,
+      "length": 32
+    }
+  ],
+  "pcm": "AACAPgAAgL4AAIA+AACAvgAAgD4AAIC+AACAPgAAgL4AAAA/AAAAvwAAAD8AAAC/AAAAPwAAAL8AAAA/AAAAvw=="
+}

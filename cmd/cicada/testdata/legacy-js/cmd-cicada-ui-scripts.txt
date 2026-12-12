@@ -1,0 +1,9 @@
+cmd/cicada/studio-capture.js
+cmd/cicada/studio-history.js
+cmd/cicada/studio-instrument-record.js
+cmd/cicada/studio-library.js
+cmd/cicada/studio-master.js
+cmd/cicada/studio-midi.js
+cmd/cicada/studio-mix.js
+cmd/cicada/studio-transcribe.js
+cmd/cicada/studio-workspace.js

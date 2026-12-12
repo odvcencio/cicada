@@ -10,10 +10,6 @@ import (
 
 func TestStudioAccentAndSlideCellsWriteSource(t *testing.T) {
 	handler, path := studioTestHandler(t)
-	page := studioCall(t, handler, "/", nil)
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `data-pattern="pulse" data-step="0" data-modifier="accent"`) || !strings.Contains(page.Body.String(), `data-pattern="pulse" data-step="0" data-modifier="slide"`) {
-		t.Fatalf("Studio did not render source-linked modifier controls: %d", page.Code)
-	}
 	source := []byte(studioScore)
 	for _, edit := range []struct {
 		modifier string

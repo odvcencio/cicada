@@ -1,7 +1,9 @@
 package gosxhost
 
 import (
+	"encoding/binary"
 	"encoding/json"
+	"hash/crc32"
 	"os/exec"
 	"strings"
 	"testing"
@@ -110,6 +112,12 @@ func TestBackendJSONMatchesWorkletBackendShape(t *testing.T) {
 	if len(tr.QuantizedOpcodes) != 2 || tr.QuantizedOpcodes[0] != want[0] || tr.QuantizedOpcodes[1] != want[1] {
 		t.Fatalf("quantized opcodes %v, want %v", tr.QuantizedOpcodes, want)
 	}
+	// The GoSX processor iterates quantizedOpcodes as numbers; a []byte's
+	// base64 JSON string ("CQo=") would be refused / ignored. It must be
+	// a JSON array of numbers.
+	if !strings.Contains(string(BackendJSON()), `"quantizedOpcodes":[9,10]`) {
+		t.Fatalf("BackendJSON quantizedOpcodes is not [9,10]: %s", BackendJSON())
+	}
 }
 
 func TestBackendOffsetsMatchCommandLayout(t *testing.T) {
@@ -147,5 +155,222 @@ func TestPackageKeepsASmallDependencySurface(t *testing.T) {
 		default:
 			t.Errorf("sdk/gosxhost depends on %s", pkg)
 		}
+	}
+}
+
+func meteredTestImage() []byte {
+	image := testImage()
+	binary.LittleEndian.PutUint16(image[4:6], 18)
+	binary.LittleEndian.PutUint32(image[12:16], 120000)
+	binary.LittleEndian.PutUint32(image[8:12], 1<<7) // CIC1 flags bit 7: meter table present
+	return image
+}
+
+func TestCIC1InfoValidatesHeaderAndAddsMeterBit(t *testing.T) {
+	plain := testImage()
+	binary.LittleEndian.PutUint16(plain[4:6], 18)
+	binary.LittleEndian.PutUint32(plain[12:16], 90000)
+	info, err := ParseCIC1Info(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPlain := uint32(1<<16 | 1<<18 | 1<<19 | 1<<21)
+	if info.TempoMilli != 90000 || info.RequiredCapabilities != wantPlain {
+		t.Fatalf("plain CIC1Info = %+v, want tempo 90000 caps %#x", info, wantPlain)
+	}
+	metered := meteredTestImage()
+	info, err = ParseCIC1Info(metered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.RequiredCapabilities != wantPlain|CapabilityMeters {
+		t.Fatalf("metered CIC1Info caps = %#x, want %#x", info.RequiredCapabilities, wantPlain|CapabilityMeters)
+	}
+	for name, bad := range map[string][]byte{
+		"nil":         nil,
+		"short":       plain[:31],
+		"bad magic":   append([]byte("BAD1"), plain[4:]...),
+		"empty magic": {},
+	} {
+		if _, err := ParseCIC1Info(bad); err == nil {
+			t.Errorf("%s: ParseCIC1Info accepted invalid header", name)
+		}
+	}
+}
+
+func TestMeterPackRequiresMetersCapability(t *testing.T) {
+	p := testPack()
+	p.Image = meteredTestImage()
+	p.RequiredCapabilities = 0 // forged-short mask: the image itself must restore it
+	data, err := p.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParsePack(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RequiredCapabilities&CapabilityMeters == 0 {
+		t.Fatalf("metered pack caps = %#x, want CapabilityMeters ORed in", got.RequiredCapabilities)
+	}
+	if err := DefaultBackend().CheckRequiredCapabilities(got.RequiredCapabilities); err == nil || !strings.Contains(err.Error(), "meter") {
+		t.Fatalf("legacy backend metered check = %v, want a named meters refusal", err)
+	}
+
+	// A legacy pack written before the meter bit existed carries a header
+	// mask without it (valid CRC). Parsing must OR the missing requirement
+	// back in rather than trust the forged/legacy mask.
+	legacy := append([]byte(nil), data...)
+	binary.LittleEndian.PutUint32(legacy[20:24], 0)
+	binary.LittleEndian.PutUint32(legacy[len(legacy)-4:], crc32.ChecksumIEEE(legacy[:len(legacy)-4]))
+	got, err = ParsePack(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RequiredCapabilities&CapabilityMeters == 0 {
+		t.Fatalf("legacy pack caps = %#x, want CapabilityMeters restored after CRC", got.RequiredCapabilities)
+	}
+
+	// Plain 4/4 packs keep their exact mask and bytes: no meter bit appears.
+	plain := testPack()
+	plain.Image = plainImageForPack()
+	plainData, err := plain.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = ParsePack(plainData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RequiredCapabilities != plain.RequiredCapabilities || got.RequiredCapabilities&CapabilityMeters != 0 {
+		t.Fatalf("plain pack caps = %#x, want unchanged %#x", got.RequiredCapabilities, plain.RequiredCapabilities)
+	}
+	if err := DefaultBackend().CheckRequiredCapabilities(got.RequiredCapabilities); err != nil {
+		t.Fatalf("legacy backend refused a plain pack: %v", err)
+	}
+}
+
+func plainImageForPack() []byte {
+	image := testImage()
+	binary.LittleEndian.PutUint32(image[12:16], 120000)
+	return image
+}
+
+func TestCheckRequiredCapabilitiesNamesBits(t *testing.T) {
+	b := DefaultBackend()
+	if b.SupportedCapabilities&CapabilityMeters == 0 {
+		t.Fatal("default backend does not advertise meters, so GoSX would refuse the stock kernel reactor")
+	}
+	if b.SupportedCapabilities&^CapabilityMeters != PlayableCapabilities {
+		t.Fatal("playable mask is not the supported mask without meters")
+	}
+	if err := b.CheckRequiredCapabilities(0x7fffff); err != nil {
+		t.Fatalf("plain supported mask refused: %v", err)
+	}
+	err := b.CheckRequiredCapabilities(CapabilityMeters | (1 << 24))
+	if err == nil {
+		t.Fatal("accepted unsupported bits")
+	}
+	for _, want := range []string{"meter", "23", "24"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not name %q", err, want)
+		}
+	}
+	if err := b.CheckRequiredCapabilities(0); err != nil {
+		t.Fatalf("zero requirement refused: %v", err)
+	}
+	// Advertising meters for negotiation does not make a metered pack
+	// playable: the playable mask always excludes CapabilityMeters.
+	withMeters := b
+	withMeters.SupportedCapabilities |= CapabilityMeters
+	if err := withMeters.CheckRequiredCapabilities(CapabilityMeters); err == nil {
+		t.Fatal("backend accepted a metered pack via its advertised mask")
+	}
+	if err := withMeters.CheckRequiredCapabilities(0x7fffff); err != nil {
+		t.Fatalf("backend refused a plain pack: %v", err)
+	}
+}
+
+func TestMarshalRejectsInvalidCIC1Image(t *testing.T) {
+	p := testPack()
+	p.Image = p.Image[:16]
+	if _, err := p.Marshal(); err == nil {
+		t.Fatal("Marshal accepted a short CIC1 image")
+	}
+	p = testPack()
+	copy(p.Image, "BAD1")
+	if _, err := p.Marshal(); err == nil {
+		t.Fatal("Marshal accepted a bad-magic CIC1 image")
+	}
+}
+
+// The mask sent to GoSX must cover every bit the stock kernel advertises
+// (including meters, bit 23), or GoSX refuses the reactor; the playable
+// mask packs are checked against must still exclude meters, so a metered
+// pack is refused by name before kernel.Start.
+func TestPackCheckUsesPlayableMaskWhileBackendAdvertisesMeters(t *testing.T) {
+	b := DefaultBackend()
+	if b.SupportedCapabilities&CapabilityMeters == 0 {
+		t.Fatalf("SupportedCapabilities = %#x, must cover CapabilityMeters so the stock kernel negotiates", b.SupportedCapabilities)
+	}
+	if PlayableCapabilities&CapabilityMeters != 0 {
+		t.Fatalf("PlayableCapabilities = %#x, must exclude CapabilityMeters", PlayableCapabilities)
+	}
+	if b.SupportedCapabilities&^CapabilityMeters != PlayableCapabilities {
+		t.Fatalf("playable mask mismatch: supported %#x vs playable %#x", b.SupportedCapabilities, PlayableCapabilities)
+	}
+	plain := testPack()
+	plain.Image = plainImageForPack()
+	data, err := plain.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack, err := ParsePack(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pack.Check(b); err != nil {
+		t.Fatalf("plain pack Check: %v", err)
+	}
+	metered := testPack()
+	metered.Image = meteredTestImage()
+	data, err = metered.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack, err = ParsePack(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = pack.Check(b)
+	if err == nil || !strings.Contains(err.Error(), "meter") || !strings.Contains(err.Error(), "23") {
+		t.Fatalf("metered pack Check = %v, want a named meters refusal", err)
+	}
+	if !strings.Contains(err.Error(), "cannot play") || strings.Contains(err.Error(), "cannot negotiate") {
+		t.Fatalf("metered pack Check = %v, want 'cannot play' wording", err)
+	}
+	withMeters := b
+	if err := withMeters.CheckRequiredCapabilities(CapabilityMeters); err == nil {
+		t.Fatal("CheckRequiredCapabilities accepted meters via the advertised mask")
+	}
+}
+
+// TestQuantizedOpcodesDecodeBothForms: a descriptor written as numbers, and
+// one written by encoding/json for a []uint8 (base64), decode to the same
+// opcodes; a number outside a byte is refused by name.
+func TestQuantizedOpcodesDecodeBothForms(t *testing.T) {
+	for _, doc := range []string{`{"transport":{"quantizedOpcodes":[9,10]}}`, `{"transport":{"quantizedOpcodes":"CQo="}}`} {
+		var b Backend
+		if err := json.Unmarshal([]byte(doc), &b); err != nil {
+			t.Fatalf("decode %s: %v", doc, err)
+		}
+		if got := []uint8(b.Transport.QuantizedOpcodes); len(got) != 2 || got[0] != 9 || got[1] != 10 {
+			t.Fatalf("decode %s: opcodes %v, want [9 10]", doc, got)
+		}
+	}
+	var b Backend
+	err := json.Unmarshal([]byte(`{"transport":{"quantizedOpcodes":[9,256]}}`), &b)
+	if err == nil || !strings.Contains(err.Error(), "quantized opcode 256 out of range") {
+		t.Fatalf("decode out-of-range opcode: %v, want the named refusal", err)
 	}
 }

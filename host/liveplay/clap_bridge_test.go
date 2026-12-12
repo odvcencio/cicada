@@ -202,7 +202,7 @@ func TestCLAPBridgeLiveEffectAndCrashIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_ = readPeakPCM(t, p, blockFrames) // block 1 ok
+	_ = readPeakPCM(t, p, blockFrames)               // block 1 ok
 	afterCrashPeak := readPeakPCM(t, p, blockFrames) // block 2 aborts worker; dry audio continues!
 	if afterCrashPeak < 0.4 {
 		t.Fatalf("expected dry audio to survive CLAP worker crash, got peak=%g", afterCrashPeak)

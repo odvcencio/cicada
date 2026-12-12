@@ -1,0 +1,5 @@
+editors/vscode/extension.js
+host/wam2/gui.js
+host/wam2/index.js
+sdk/js/index.js
+sdk/js/index.test.js

@@ -43,7 +43,7 @@ var partialCodeLiterals = map[string]string{
 
 // emittedCodes finds every code the repository's code can emit: CICADA-*
 // inside a Go string literal of a non-test file, or anywhere in a non-test
-// JavaScript or HTML file. A CICADA- prefix that does not start a whole code
+// JavaScript, TypeScript (not .d.ts) or HTML file. A CICADA- prefix that does not start a whole code
 // (the prefix alone, "CICADA-LIB-" or "CICADA-%s") could build a code at run
 // time, so it fails the test unless partialCodeLiterals explains it.
 func emittedCodes(t *testing.T) map[string][]string {
@@ -103,7 +103,7 @@ func emittedCodes(t *testing.T) map[string][]string {
 				}
 				return true
 			})
-		case (strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".cjs") || strings.HasSuffix(name, ".mjs") || strings.HasSuffix(name, ".html")) && !strings.Contains(name, ".test."):
+		case (strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".cjs") || strings.HasSuffix(name, ".mjs") || strings.HasSuffix(name, ".html") || strings.HasSuffix(name, ".ts") || strings.HasSuffix(name, ".cts") || strings.HasSuffix(name, ".mts")) && !strings.Contains(name, ".test.") && !strings.HasSuffix(name, ".d.ts"):
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return err

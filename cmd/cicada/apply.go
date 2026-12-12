@@ -21,7 +21,7 @@ import (
 	"m31labs.dev/cicada/notation"
 )
 
-const applyUsage = "usage: cicada apply <score.cicada> (<intents.json> | --undo | --redo) [--write] [--json] [--author <name>] [--session <id>]"
+const applyUsage = "usage: cicada apply <score.cicada> (<intents.json> | --undo | --redo) [--write] [--json] [--author <name>] [--session <id>] [--revision <hex>] [--source-revision <hex>]"
 
 func applyCommand(args []string) error {
 	return applyCommandWithHooks(args, os.Stdout, nil)
@@ -36,6 +36,12 @@ type applyResult struct {
 	sourceRevision      string
 	sourceRevisionAfter string
 	written, dryRun     bool
+	published           bool // the entry score reached its new bytes on disk
+	historyRecorded     bool // the history entry / cursor movement was recorded
+	logAppended         bool // the edit log holds this operation's record
+	operationID         string
+	recoveryPending     bool
+	recovered           *recoveredInfo
 	unchanged           bool
 	intents             []edits.Intent
 	labels              []string
@@ -44,6 +50,70 @@ type applyResult struct {
 	sources             []string             // the project's source paths, which messages name as jsonPath does
 	fileRevisions       []edits.FileRevision // the revision of each source file the apply read, relative to the project folder
 	label               string               // undo and redo: the label of the entry that was undone or redone
+}
+
+// noteOutcome copies a publication outcome into the result, so a failure
+// receipt reports what actually reached disk.
+func (r *applyResult) noteOutcome(out publicationOutcome) {
+	r.published = out.Published
+	r.written = out.Written
+	r.historyRecorded = out.HistoryRecorded
+	r.logAppended = out.LogAppended
+	r.operationID = out.OperationID
+	r.recoveryPending = out.Pending
+}
+
+// noteRecoveryFailure records what a failed reconcile did and which
+// operation it belongs to (CIC-24a3 Finding 2): a reconcile can change
+// files and then fail, so files_changed/published are copied from the
+// recovery, and operation_id/recovery_pending are set whenever the
+// pending record still exists, whatever kind of error occurred.
+func (r *applyResult) noteRecoveryFailure(rec editlog.PendingRecovery, scorePath string, err error) {
+	if rec.FilesChanged {
+		r.written = true
+	}
+	if rec.Published {
+		r.published = true
+	}
+	if tx, found, lerr := editlog.LoadPendingTransaction(scorePath); lerr == nil && found {
+		r.operationID = tx.ID
+		r.recoveryPending = true
+		return
+	}
+	var pending *pendingRecoveryError
+	if errors.As(err, &pending) {
+		r.operationID = pending.operationID
+		r.recoveryPending = true
+	}
+}
+
+// recoveredInfo is the `recovered` object of cicada.apply.v1: the
+// earlier pending operation a writing command reconciled before its own
+// work, its outcome, and whether the reconcile changed any file.
+type recoveredInfo struct {
+	operationID  string
+	outcome      string
+	filesChanged bool
+}
+
+// noteRecovered records a completed/discarded reconcile in the result:
+// the recovered object names the operation, and the outcome fields say
+// what the reconcile itself did (written/published for the files it
+// changed, history_recorded/log_appended for the steps it took), never
+// claiming this command did its own work. revision_before/after are the
+// score revision after recovery, unchanged by this command's own work
+// (there was none), so an agent re-reads before retrying.
+func (r *applyResult) noteRecovered(rec editlog.PendingRecovery, scorePath string) {
+	r.recovered = &recoveredInfo{operationID: rec.OperationID, outcome: rec.Outcome, filesChanged: rec.FilesChanged}
+	r.written = rec.FilesChanged
+	r.published = rec.Published
+	r.historyRecorded = rec.HistoryRecorded
+	r.logAppended = rec.LogAppended
+	r.unchanged = true
+	if data, err := os.ReadFile(scorePath); err == nil {
+		rev := edits.Revision(data)
+		r.revisionBefore, r.revisionAfter = rev, rev
+	}
 }
 
 // pathsAsJSON rewrites the project's source paths in text as jsonPath writes
@@ -88,7 +158,7 @@ func (e *applyFailure) Unwrap() error { return e.err }
 func applyCommandWithHooks(args []string, stdout io.Writer, beforeSwap func()) error {
 	var paths []string
 	var write, asJSON, undo, redo bool
-	var author, session string
+	var author, session, revision, sourceRevision string
 	var usageErr error
 	for i := 0; i < len(args) && usageErr == nil; i++ {
 		switch args[i] {
@@ -100,17 +170,22 @@ func applyCommandWithHooks(args []string, stdout io.Writer, beforeSwap func()) e
 			undo = true
 		case "--redo":
 			redo = true
-		case "--author", "--session":
+		case "--author", "--session", "--revision", "--source-revision":
 			flag := args[i]
 			i++
 			if i == len(args) {
 				usageErr = fmt.Errorf("%s needs a value", flag)
 				break
 			}
-			if flag == "--author" {
+			switch flag {
+			case "--author":
 				author = args[i]
-			} else {
+			case "--session":
 				session = args[i]
+			case "--revision":
+				revision = args[i]
+			case "--source-revision":
+				sourceRevision = args[i]
 			}
 		default:
 			if strings.HasPrefix(args[i], "-") {
@@ -135,7 +210,7 @@ func applyCommandWithHooks(args []string, stdout io.Writer, beforeSwap func()) e
 	if usageErr != nil {
 		err = &applyFailure{stage: "usage", err: usageErr}
 	} else if undo || redo {
-		result, err = runUndoRedo(paths[0], redo, write, author, session, beforeSwap)
+		result, err = runUndoRedo(paths[0], redo, write, author, session, revision, sourceRevision, beforeSwap)
 	} else {
 		result, err = runApply(paths[0], paths[1], write, author, session, beforeSwap)
 	}
@@ -179,6 +254,28 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 		return fail("read", err)
 	}
 	path := target.Logical
+	if write && !env.DryRun {
+		lock, lockErr := acquirePublicationLock(path)
+		if lockErr != nil {
+			var staged *applyFailure
+			if errors.As(lockErr, &staged) {
+				return result, staged
+			}
+			return fail("write", lockErr)
+		}
+		defer lock.Close()
+		rec, err := reconcilePending(path)
+		if err != nil {
+			result.noteRecoveryFailure(rec, path, err)
+			return fail("write", err)
+		}
+		if rec.Outcome != "" {
+			result.noteRecovered(rec, path)
+			return fail("recovered", recoveredFailure(rec))
+		}
+	} else {
+		notePendingPreview(&result, path)
+	}
 	before, err := os.ReadFile(path)
 	if err != nil {
 		return fail("read", err)
@@ -273,14 +370,53 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 		return fail("write", err)
 	}
 	endWrite := stagetime.Start("apply.write")
-	err = writeFixedRevisionChecked(path, before, applied.Source, info.Mode().Perm(), beforeSwap, func() error {
-		defer stagetime.Start("apply.render_check")()
-		if err := verifyProjectUnchanged(path, captured, env.SourceRevision, opts, env.Revisions); err != nil {
-			return err
+	now := time.Now().UTC()
+	record, err := editlog.Commit(env, revision, result.revisionAfter, applied.Label, now)
+	if err != nil {
+		endWrite()
+		return fail("write", err)
+	}
+	changed := make([]editlog.ChangedFile, 0, len(changedFiles))
+	for _, file := range changedFiles {
+		changed = append(changed, editlog.ChangedFile{Path: file.Path, Before: file.Before, After: file.After})
+	}
+	// Stage verified snapshots and the pending transaction before any file
+	// is exchanged, so an interruption at any later step reconciles to a
+	// complete old or new state with exactly one history entry.
+	tx, err := editlog.BeginApplyTransaction(path, before, applied.Source, changed, applied.Label, env.Author, env.Session, now, record)
+	if err != nil {
+		endWrite()
+		var ambiguous *editlog.AmbiguousRecoveryError
+		if errors.As(err, &ambiguous) && ambiguous.OperationID != "" {
+			result.operationID = ambiguous.OperationID
+			result.recoveryPending = true
 		}
-		return s.verifyRenderIdentity(applied.RenderChecked, applied.RenderIdentity, applied.RenderRecheck)
+		return fail("write", err)
+	}
+	result.operationID = tx.ID
+	outcome, err := publishRecoverable(publicationRequest{
+		scorePath: path,
+		subject:   "score written",
+		verb:      "apply",
+		auxLabel:  "source",
+		tx:        tx,
+		publishScore: func() error {
+			return writeFixedRevisionChecked(path, before, applied.Source, info.Mode().Perm(), beforeSwap, func() error {
+				defer stagetime.Start("apply.render_check")()
+				if err := verifyProjectUnchanged(path, captured, env.SourceRevision, opts, env.Revisions); err != nil {
+					return err
+				}
+				return s.verifyRenderIdentity(applied.RenderChecked, applied.RenderIdentity, applied.RenderRecheck)
+			})
+		},
+		publishAux: func() error { return studioWriteAuxiliaryFiles(changedFiles) },
+		rollbackScore: func() error {
+			return writeFixedRevision(path, applied.Source, before, info.Mode().Perm(), nil)
+		},
+		logSpan: func() func() { return stagetime.Start("apply.log") },
 	})
 	endWrite()
+	result.noteOutcome(outcome)
 	if err != nil {
 		var fileErr *fileRevisionError
 		var projectErr *projectRevisionError
@@ -289,35 +425,20 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 		}
 		return fail("write", err)
 	}
-	if err := studioWriteAuxiliaryFiles(changedFiles); err != nil {
-		rollbackErr := writeFixedRevision(path, applied.Source, before, info.Mode().Perm(), nil)
-		if rollbackErr != nil {
-			return fail("write", fmt.Errorf("source auxiliary write failed: %w; source rollback failed: %v", err, rollbackErr))
-		}
-		return fail("write", fmt.Errorf("source auxiliary write failed: %w", err))
-	}
-	result.written = true
-	endLog := stagetime.Start("apply.log")
-	now := time.Now().UTC()
-	record, err := editlog.Commit(env, revision, result.revisionAfter, applied.Label, now)
-	if err == nil {
-		err = editlog.AppendCommit(editlog.Path(path), record)
-	}
-	if err == nil {
-		changed := make([]editlog.ChangedFile, 0, len(changedFiles))
-		for _, file := range changedFiles {
-			changed = append(changed, editlog.ChangedFile{Path: file.Path, Before: file.Before, After: file.After})
-		}
-		err = editlog.RecordApplyFiles(path, before, applied.Source, changed, applied.Label, env.Author, env.Session, now)
-	}
-	endLog()
-	if err != nil {
-		return fail("write", fmt.Errorf("score written; edit log failed: %w", err))
-	}
 	return result, nil
 }
 
-func runUndoRedo(scorePath string, redo, write bool, author, session string, beforeSwap func()) (applyResult, error) {
+// runUndoRedo previews or performs an undo/redo. revision (from
+// --revision or the MCP undo/redo tools), when sent, may be the entry
+// score revision (revision_before in a preview) or the project
+// (source) revision (source_revision in a preview or check --json);
+// sourceRevision (from --source-revision) must be the project revision.
+// A mismatch refuses with revision_mismatch before anything is read
+// past the revisions or written: that is what makes resending an
+// unchanged undo after it took effect (by this command, a killed
+// command, Studio or another writer) safe -- it cannot take a second
+// Undo step. Without either, undo/redo keep working as before.
+func runUndoRedo(scorePath string, redo, write bool, author, session, revision, sourceRevision string, beforeSwap func()) (applyResult, error) {
 	result := applyResult{path: scorePath}
 	fail := func(stage string, err error) (applyResult, error) {
 		return result, &applyFailure{stage: stage, err: err}
@@ -327,6 +448,28 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 		return fail("read", err)
 	}
 	path := target.Logical
+	if write {
+		lock, lockErr := acquirePublicationLock(path)
+		if lockErr != nil {
+			var staged *applyFailure
+			if errors.As(lockErr, &staged) {
+				return result, staged
+			}
+			return fail("write", lockErr)
+		}
+		defer lock.Close()
+		rec, err := reconcilePending(path)
+		if err != nil {
+			result.noteRecoveryFailure(rec, path, err)
+			return fail("write", err)
+		}
+		if rec.Outcome != "" {
+			result.noteRecovered(rec, path)
+			return fail("recovered", recoveredFailure(rec))
+		}
+	} else {
+		notePendingPreview(&result, path)
+	}
 	before, err := os.ReadFile(path)
 	if err != nil {
 		return fail("read", err)
@@ -337,6 +480,16 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 	// rather than the restore. The per-file history checks still apply.
 	captured, _ := capturedScoreRevision(path, before)
 	result.sourceRevision = captured
+	verbName := "undo"
+	if redo {
+		verbName = "redo"
+	}
+	if revision != "" && revision != result.revisionBefore && revision != captured {
+		return fail("revision_mismatch", fmt.Errorf("score changed; %s targets revision %s, file is at %s (project source revision %s)", verbName, revision, result.revisionBefore, orUnknownRevision(captured)))
+	}
+	if sourceRevision != "" && sourceRevision != captured {
+		return fail("revision_mismatch", fmt.Errorf("project changed; %s targets source revision %s, project is at %s", verbName, sourceRevision, orUnknownRevision(captured)))
+	}
 
 	var entry editlog.HistoryEntry
 	var restored []byte
@@ -416,29 +569,6 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 			return verifyProjectUnchanged(path, captured, "", edits.Options{Path: path}, nil)
 		}
 	}
-	if err := writeFixedRevisionChecked(path, before, restored, info.Mode().Perm(), beforeSwap, undoVeto); err != nil {
-		var projectErr *projectRevisionError
-		if errors.As(err, &projectErr) {
-			return fail("revision_mismatch", err)
-		}
-		return fail("write", err)
-	}
-	if err := restoreAuxiliaryFiles(restoredFiles); err != nil {
-		rollbackErr := writeFixedRevision(path, restored, before, info.Mode().Perm(), nil)
-		if rollbackErr != nil {
-			return fail("write", fmt.Errorf("%s auxiliary write failed: %w; source rollback failed: %v", verb, err, rollbackErr))
-		}
-		return fail("write", fmt.Errorf("%s auxiliary write failed: %w", verb, err))
-	}
-	if redo {
-		err = editlog.CommitRedo(path)
-	} else {
-		err = editlog.CommitUndo(path)
-	}
-	if err != nil {
-		return fail("write", fmt.Errorf("score restored; edit history update failed: %w", err))
-	}
-	result.written = true
 	// An undo or redo names its author and session as a written edit does:
 	// the flag, then CICADA_ACTOR and CICADA_SESSION, then "cli" and none.
 	if author == "" {
@@ -452,13 +582,49 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 	}
 	env := edits.Envelope{Version: edits.EnvelopeVersion, Author: author, Session: session}
 	record, err := editlog.Commit(env, result.revisionBefore, result.revisionAfter, label, time.Now().UTC())
-	if err == nil {
-		err = editlog.AppendCommit(editlog.Path(path), record)
-	}
 	if err != nil {
-		return fail("write", fmt.Errorf("score restored; edit log failed: %w", err))
+		return fail("write", err)
+	}
+	tx, err := editlog.BeginCursorTransaction(path, verb, record)
+	if err != nil {
+		var ambiguous *editlog.AmbiguousRecoveryError
+		if errors.As(err, &ambiguous) && ambiguous.OperationID != "" {
+			result.operationID = ambiguous.OperationID
+			result.recoveryPending = true
+		}
+		return fail("write", err)
+	}
+	result.operationID = tx.ID
+	outcome, err := publishRecoverable(publicationRequest{
+		scorePath: path,
+		subject:   "score restored",
+		verb:      verb,
+		auxLabel:  verb,
+		tx:        tx,
+		publishScore: func() error {
+			return writeFixedRevisionChecked(path, before, restored, info.Mode().Perm(), beforeSwap, undoVeto)
+		},
+		publishAux: func() error { return restoreAuxiliaryFiles(restoredFiles) },
+		rollbackScore: func() error {
+			return writeFixedRevision(path, restored, before, info.Mode().Perm(), nil)
+		},
+	})
+	result.noteOutcome(outcome)
+	if err != nil {
+		var projectErr *projectRevisionError
+		if errors.As(err, &projectErr) && !outcome.Published {
+			return fail("revision_mismatch", err)
+		}
+		return fail("write", err)
 	}
 	return result, nil
+}
+
+func orUnknownRevision(rev string) string {
+	if rev == "" {
+		return "(unknown)"
+	}
+	return rev
 }
 
 // checkPartialRestore refuses a restore of the entry score alone when the
@@ -534,18 +700,33 @@ func restoreAuxiliaryFiles(files []studioAuxiliaryFile) error {
 			err = os.Remove(file.Path)
 		}
 		if err != nil {
+			// Roll back what this call already wrote, and say so: a rollback
+			// failure names its file instead of being discarded, so the
+			// caller can leave the pending transaction for reconciliation
+			// rather than pretend nothing was written.
+			var rollbackFailures []string
 			for _, done := range removed[:i] {
-				_ = os.WriteFile(done.Path, done.Before, done.Mode)
+				if rbErr := os.WriteFile(done.Path, done.Before, done.Mode); rbErr != nil {
+					rollbackFailures = append(rollbackFailures, fmt.Sprintf("%s: %v", jsonPath(done.Path), rbErr))
+				}
 			}
 			for _, done := range written {
 				done.Before, done.After = done.After, done.Before
+				var rbErr error
 				if done.After == nil {
-					_ = os.Remove(done.Path)
+					rbErr = os.Remove(done.Path)
 				} else {
-					_ = studioWriteAuxiliaryFile(done)
+					rbErr = studioWriteAuxiliaryFile(done)
+				}
+				if rbErr != nil {
+					rollbackFailures = append(rollbackFailures, fmt.Sprintf("%s: %v", jsonPath(done.Path), rbErr))
 				}
 			}
-			return fmt.Errorf("%s: %w", jsonPath(file.Path), err)
+			wrapped := fmt.Errorf("%s: %w", jsonPath(file.Path), err)
+			if len(rollbackFailures) > 0 {
+				return fmt.Errorf("%w; rollback failed for %s", wrapped, strings.Join(rollbackFailures, "; "))
+			}
+			return wrapped
 		}
 	}
 	return nil
@@ -563,6 +744,12 @@ type applyDocument struct {
 	Score               string               `json:"score,omitempty"`
 	OK                  bool                 `json:"ok"`
 	Written             bool                 `json:"written"`
+	Published           bool                 `json:"published"`
+	HistoryRecorded     bool                 `json:"history_recorded"`
+	LogAppended         bool                 `json:"log_appended"`
+	OperationID         string               `json:"operation_id,omitempty"`
+	RecoveryPending     bool                 `json:"recovery_pending,omitempty"`
+	Recovered           *applyRecoveredJSON  `json:"recovered,omitempty"`
 	DryRun              bool                 `json:"dry_run"`
 	Changed             bool                 `json:"changed"`
 	RevisionBefore      string               `json:"revision_before,omitempty"`
@@ -584,6 +771,16 @@ type applyIntentJSON struct {
 	Kind     string   `json:"kind"`
 	Label    string   `json:"label,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
+}
+
+// applyRecoveredJSON names the earlier pending operation a writing
+// command reconciled (outcome "completed" or "discarded") before
+// stopping with code recovered, and whether that recovery changed any
+// score or auxiliary file.
+type applyRecoveredJSON struct {
+	OperationID  string `json:"operation_id"`
+	Outcome      string `json:"outcome"`
+	FilesChanged bool   `json:"files_changed"`
 }
 
 // applyErrorJSON says why an apply failed. Code is one of applyErrorCodes.
@@ -612,10 +809,20 @@ type applyErrorJSON struct {
 
 // applyErrorCodes are the codes of apply --json errors; docs/manual/agents.md
 // lists them.
-var applyErrorCodes = []string{"usage", "read", "decode", "revision_mismatch", "intent_refused", "invalid_result", "nothing_to_undo", "nothing_to_redo", "write"}
+var applyErrorCodes = []string{"usage", "read", "decode", "revision_mismatch", "intent_refused", "invalid_result", "nothing_to_undo", "nothing_to_redo", "write", "publication_busy", "recovered"}
 
 func applyResultDocument(result applyResult, err error) applyDocument {
-	document := applyDocument{Schema: applySchema, Score: jsonPath(result.path), OK: err == nil, Written: result.written, DryRun: result.dryRun, Changed: result.revisionAfter != "" && !result.unchanged, RevisionBefore: result.revisionBefore, RevisionAfter: result.revisionAfter, SourceRevision: result.sourceRevision, SourceRevisionAfter: result.sourceRevisionAfter, Label: result.label, Intents: []applyIntentJSON{}, Files: result.files, FileRevisions: result.fileRevisions, Diff: result.diff}
+	// operation_id is printed only when a pending record exists (a
+	// refusal/preview reporting recovery_pending); on success it is
+	// omitted so identical runs keep byte-identical documents.
+	operationID := ""
+	if result.recoveryPending {
+		operationID = result.operationID
+	}
+	document := applyDocument{Schema: applySchema, Score: jsonPath(result.path), OK: err == nil, Written: result.written, Published: result.published, HistoryRecorded: result.historyRecorded, LogAppended: result.logAppended, OperationID: operationID, RecoveryPending: result.recoveryPending, DryRun: result.dryRun, Changed: result.revisionAfter != "" && !result.unchanged, RevisionBefore: result.revisionBefore, RevisionAfter: result.revisionAfter, SourceRevision: result.sourceRevision, SourceRevisionAfter: result.sourceRevisionAfter, Label: result.label, Intents: []applyIntentJSON{}, Files: result.files, FileRevisions: result.fileRevisions, Diff: result.diff}
+	if result.recovered != nil {
+		document.Recovered = &applyRecoveredJSON{OperationID: result.recovered.operationID, Outcome: result.recovered.outcome, FilesChanged: result.recovered.filesChanged}
+	}
 	for i, intent := range result.intents {
 		entry := applyIntentJSON{Index: i, Kind: intent.Kind()}
 		if i < len(result.labels) {

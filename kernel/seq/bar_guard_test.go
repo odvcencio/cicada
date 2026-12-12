@@ -172,7 +172,7 @@ func scannedSource(d fs.DirEntry) (skipDir, scan bool) {
 		return false, false
 	}
 	switch filepath.Ext(name) {
-	case ".go", ".js", ".cjs", ".mjs", ".html", ".ts", ".gsx":
+	case ".go", ".js", ".cjs", ".mjs", ".html", ".ts", ".cts", ".mts", ".gsx":
 		return false, true
 	}
 	return false, false
@@ -459,7 +459,7 @@ func jsWithoutComments(src []byte) []byte {
 // breaks as the source.
 func textCode(rel string, data []byte) []byte {
 	switch filepath.Ext(rel) {
-	case ".js", ".cjs", ".mjs", ".ts":
+	case ".js", ".cjs", ".mjs", ".ts", ".cts", ".mts":
 		return jsWithoutComments(data)
 	case ".html":
 		out := htmlComment.ReplaceAllFunc(data, func(m []byte) []byte {

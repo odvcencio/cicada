@@ -619,11 +619,20 @@ whether the score `changed` and was `written`, the unified `diff`, any other
 `files` the batch changes, `file_revisions` with the revision of every source
 file the apply read, the manifest included (send them back as `revisions`,
 with `source_revision`, to refuse any definition changed since; see
-[Editors](editors.md)), and for each
-intent its `index` (from 0), `kind`, the `label` the edit history records and,
-when the intent made a change its flag accepted (such as `reseed`),
-`warnings` with one line for each. The batch is one revision, so the diff
-covers all of it. Without `--write` nothing is written.
+[Editors](editors.md)). The envelope `revision` covers the entry score
+only, so the check that covers every file an edit can write is the
+project revision in `source_revision` (reported by `check --json` as
+`scores[].source_revision` and in every apply receipt); send it with
+the envelope `revision` on every write, undo and redo.
+Each intent reports its `index` (from 0), `kind`, the
+`label` the edit history records and, when the intent made a change its flag
+accepted (such as `reseed`), `warnings` with one line for each. The batch is
+one revision, so the diff covers all of it. Without `--write` nothing is
+written. `written` is true once files reached disk; `published`,
+`history_recorded` and `log_appended` report the score exchange, history
+entry/cursor and edit-log record independently. `operation_id` is printed
+only when a pending record exists (below), so identical runs stay
+byte-identical; `recovery_pending` marks one awaiting reconciliation.
 
 When the batch fails, `error.code` is one of:
 
@@ -631,49 +640,102 @@ When the batch fails, `error.code` is one of:
 - `usage`: the arguments are wrong.
 - `read`: the score or the intents file cannot be read.
 - `decode`: the JSON does not match the envelope or an intent's kind.
-- `revision_mismatch`: the envelope's `revision` (or the disk revision for `--undo`/`--redo`) is not the score's, or a file in `revisions`, the `source_revision` or a saved definition changed before the write. It names the changed `file` where it can, with `expected` and `found` revisions (else the project revisions).
+- `revision_mismatch`: the envelope's `revision` (or `--revision`/`--source-revision` for `--undo`/`--redo`, or the MCP undo/redo `revision`/`source_revision`) is not the current revision, or a file in `revisions`, the `source_revision` or a saved definition changed before the write. It names the changed `file` where it can, with `expected` and `found` revisions (else the project revisions).
 - `intent_refused`: an intent is refused.
 - `invalid_result`: the edited score does not compile.
 - `nothing_to_undo`: no prior written edit exists in history for `--undo`.
 - `nothing_to_redo`: no undone edit exists in history for `--redo`.
 - `write`: the edit could not be written.
+- `publication_busy`: another publication for this project is in progress; nothing was changed and no pending record was reconciled.
+- `recovered`: this writing command first reconciled an earlier pending operation and stopped before its own work; the receipt's `recovered` object names it. Resend a write that did not return ok unchanged, with the same revision (below).
 <!-- /apply-error-codes -->
 
-Passing `--undo` or `--redo` instead of `<intents.json>` previews or restores
-byte-exact snapshots recorded by `apply --write` (stored under
-`.cicada/snapshots` with a per-score cursor). Without `--write`, only the
-unified diff is returned; with `--write`, exact bytes are restored atomically
-if the disk revision matches the cursor.
+Passing `--undo` or `--redo` instead of `<intents.json>` previews or
+restores the byte-exact snapshots recorded by `apply --write` (stored
+under `.cicada/snapshots` with a per-score cursor). Without `--write`,
+only the unified diff is returned; a preview reports `revision_after`
+and `source_revision_after`, like a preview of apply. With `--write`,
+the exact bytes are restored if the disk revision matches the cursor.
+Send `--revision <revision_before>` (the entry revision, or the
+preview's `source_revision`) and `--source-revision <source_revision>`
+with `--write` (the MCP `undo`/`redo` tools take `revision` and
+`source_revision`): a write whose score or project moved since the
+preview refuses with `revision_mismatch` and writes nothing. Without
+them, undo/redo keep working as before. (A multi-file restore
+is not atomic as a set: the entry score is exchanged first, then each
+auxiliary file, under the pending record described below.)
 
-`apply --undo` and `--redo` (and the MCP `undo` and `redo` tools) restore every
+`apply --undo`/`--redo` (and the MCP `undo`/`redo` tools) restore every
 file the edit changed, not only the entry score. One edit that changed
-`main.cicada` and `parts/tracks.cicada` is one undo step. Before it writes, the
-command checks that every one of those files is still at the revision the edit
-left. If you changed any by hand, it refuses with `revision_mismatch`, names the
-file, and writes nothing. A snapshot whose contents no longer match its name
-refuses with `read`, naming the file, the snapshot and both digests. The entry
-records every file the edit changed, so the restore brings back that exact
-earlier state, even one that did not compile. The JSON gains `label` (the label of the entry
-undone or redone) and `files` (the auxiliary files restored); `diff` shows
+`main.cicada` and `parts/tracks.cicada` is one undo step. Before it
+writes, the command checks that every one of those files is still at
+the revision the edit left. If you changed any by hand, it refuses with
+`revision_mismatch`, names the file, and writes nothing. A snapshot
+whose contents no longer match its name refuses with `read`, naming
+the file, the snapshot and both digests. The entry records every file
+the edit changed, so the restore brings back that exact earlier
+state, even one that did not compile. The JSON gains `label` (the
+label of the entry undone or redone) and `files` (the auxiliary files
+restored); `diff` shows
 every file. An entry written by an older Cicada records only the entry file:
 undoing it restores that one file, so the command first compiles the restored
 project in memory and refuses with `invalid_result`, writing nothing, if that
 would leave a valid project invalid.
 
-`index`, `kind` and, where the code knows it, `field` name the intent at
-fault. When an intent states why it refused, `reason` carries a stable code
-from the intent's `reasons` list in `cicada intents --json`. Where they
-apply, `uses` lists what still refers to the entity, `file` names another
-source file of the project that holds what the edit would have to change
-(an edit writes only the score it is given), and `range` gives the
-`parameter`, the `value` given, `min`, `max` and `unit` of a value outside
-its range (reason `value_out_of_range`). A refused `editnotes` batch also carries
+A `--write` stages verified snapshots and a pending record
+(`.cicada/history/<score>.json.pending.json`: expected/destination
+revisions, cursor move), publishes, then finalizes idempotently.
+Publications for one project are serialized by an OS lock held from
+reconcile through the log append and clear (cooperating writers, one OS
+user, one machine); a writer that cannot take it within a few seconds
+refuses with `publication_busy` and reconciles nothing. Only writing
+commands reconcile: after an interruption the next writing apply, undo
+or redo (`--write`) for that score, holding the lock, reconciles by
+hashing the files: unpublished discards it; a complete or mixed new
+state rolls forward to exactly one history entry and log record; a file
+at neither revision refuses with `write`, naming file and operation and
+preserving the hand edit. When that reconcile completes or discards an
+operation, the writing command stops before its own work and refuses
+with code `recovered`: the receipt's `recovered` object names the
+operation (`operation_id`, `outcome` and `files_changed`, whether the
+recovery changed any score or auxiliary file), and its `written`,
+`published`, `history_recorded` and `log_appended` say what the
+recovery itself did. The one resend rule, for every writing command
+and every error code, for `recovered`, and for a command killed before
+it could print anything, whoever reconciled first: Resend a write that did not return ok unchanged, with the same revision. Never put a new revision on a resend. On revision_mismatch, read the revision: if it equals the revision_after your preview reported, your edit is in; otherwise the score changed under you: read it again and decide. (For a project, also compare `source_revision` with the preview's `source_revision_after`.) Never decide from an `operation_id`: a receipt can name a record another writer left, and a killed command prints none; `operation_id` stays in receipts for diagnosis only. One resent undo therefore never takes two Undo steps: after your undo took effect, the resend refuses with `revision_mismatch`. If a reconcile changes files and then fails, the receipt
+still says so (`written`/`published` from the recovery) and sets
+`operation_id` and `recovery_pending` whenever the pending record
+still exists. A preview or dry
+run never reconciles and writes nothing: it reports an existing record
+with `recovery_pending` and its `operation_id`, and computes its diff
+from the files on disk. A write refused before the exchange (for
+example a stale render approval) also removes the snapshots and pending
+record it staged. Studio takes the same lock and reconciles the same
+way before publishing, and answers a save it reconciled with 409
+`{"code": "recovered", "recovered": {"operation_id": …, "outcome": …,
+"files_changed": …}}` (the same `recovered` object as the CLI); an
+unrecoverable pending record answers 409 with the shared code `write`
+(as the CLI does), its `operation_id`, `recovery_pending` when a record
+still exists, and `written`/`files_changed` for what the failed
+reconcile changed. A Studio lock failure that is not busy answers 500
+with code `write` too.
+
+`index`, `kind` and, where the code knows it, `field` name the intent
+at fault. When an intent states why it refused, `reason` carries a
+stable code from the intent's `reasons` list in
+`cicada intents --json`. Where they apply, `uses` lists what still
+refers to the entity, `file` names another source file of the project
+that holds what the edit would have to change (an edit may write
+several project files, but `file` is a file this intent cannot change
+itself), and `range` gives the `parameter`, the `value` given, `min`,
+`max` and `unit` of a value outside its range (reason
+`value_out_of_range`). A refused `editnotes` batch also carries
 `diagnostic` `CICADA-NOTES`, its `reason` and the `note` (see
-[Editors](editors.md)). When a batch leaves the score with an error that
-`cicada check` reports with a code, `diagnostic` is that code, and `expected`
-and `found` are its values when it has them. The text error names
-the intent the same way: `intents[1].entity (togglestep): unknown pattern
-"rif"`.
+[Editors](editors.md)). When a batch leaves the score with an error
+that `cicada check` reports with a code, `diagnostic` is that code,
+and `expected` and `found` are its values when it has them. The text
+error names the intent the same way: `intents[1].entity (togglestep):
+unknown pattern "rif"`.
 
 <!-- agent-example-file: bad.json -->
 
@@ -692,6 +754,9 @@ the intent the same way: `intents[1].entity (togglestep): unknown pattern
   "score": "song.cicada",
   "ok": false,
   "written": false,
+  "published": false,
+  "history_recorded": false,
+  "log_appended": false,
   "dry_run": false,
   "changed": false,
   "revision_before": "a62c420996d8d6468a2dd2b27ef40cd8d3ea867e5c6a53b9746d4f841dedeca2",
@@ -735,6 +800,9 @@ The same batch with the pattern's settings instead applies and writes:
   "score": "song.cicada",
   "ok": true,
   "written": true,
+  "published": true,
+  "history_recorded": true,
+  "log_appended": true,
   "dry_run": false,
   "changed": true,
   "revision_before": "a62c420996d8d6468a2dd2b27ef40cd8d3ea867e5c6a53b9746d4f841dedeca2",
@@ -1649,6 +1717,9 @@ A cutoff above the range is refused with the range as data:
   "score": "song.cicada",
   "ok": false,
   "written": false,
+  "published": false,
+  "history_recorded": false,
+  "log_appended": false,
   "dry_run": false,
   "changed": false,
   "intents": [{"index": 0, "kind": "setparam"}],
@@ -1857,8 +1928,8 @@ URI is error -32602 (-32002 after `initialize`).
 | `params` | `voice`, `scope`, `control` | `cicada.params_index.v1` without arguments (`params --json --index`, about 19 KB), `cicada.params.v1` with them (`params --json --voice <voice> --scope <kind> <control>`) |
 | `new_song` | `path`, `title`, `limiter` | `cicada.new_song.v1` — scaffolds a valid edition-2 score inside `--root` without overwriting existing files |
 | `apply` | `score`, `revision`, `source_revision`, `revisions`, `intents`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --json`) — previews or writes revision-checked edits and records undo history; replay a preview's `source_revision` and `file_revisions` (as `revisions`) to commit exactly the previewed sources |
-| `undo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --undo --json`) — previews or restores the score before its last written edit |
-| `redo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --redo --json`) — previews or reapplies the last undone edit |
+| `undo` | `score`, `revision`, `source_revision`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --undo --json`) — previews or restores the score before its last written edit |
+| `redo` | `score`, `revision`, `source_revision`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --redo --json`) — previews or reapplies the last undone edit |
 | `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `loudness_tolerance`, `normalize`, `export`, `macros`, `state` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root`, optionally with `--macro` / `--state` overrides; `loudness_tolerance` (0 to 10 LU, passed as `--loudness-tolerance`) and `normalize: false` are passed on |
 | `audition` | `score`, `from`, `bars`, `tracks`, `against`, `macros`, `state`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness, true peaks, and optional reference WAV comparison (`--against`) |
 | `studio_status` | `studio_url` | `cicada.studio_status.v1` — reads current revision, tracks, patterns, and transport status from a running loopback Studio instance |

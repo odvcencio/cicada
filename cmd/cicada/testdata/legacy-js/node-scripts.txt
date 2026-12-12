@@ -1,0 +1,9 @@
+experimental/expressive/web/check-browser.cjs
+kernel/engine/testdata/modulation-bench/run.cjs
+tools/audio/convolution-cpu.mjs
+tools/audio/kernel-cpu-compare.mjs
+tools/audio/kit-cpu.cjs
+tools/audio/mix-cpu.mjs
+tools/audio/modal-cpu.cjs
+tools/gosx/worklet-replay.mjs
+tools/piano-cpu.mjs

@@ -1,0 +1,5 @@
+host/irasset/loader.mjs
+host/irasset/loader.test.mjs
+host/irasset/processor.mjs
+host/promix/processor.mjs
+host/wam2/processor.js

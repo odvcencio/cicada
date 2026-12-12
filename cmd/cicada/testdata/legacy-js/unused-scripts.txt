@@ -1,0 +1,4 @@
+editors/vscode/extension-save.test.cjs
+editors/vscode/extension.test.js
+host/wam2/message-drain.test.cjs
+host/wam2/processor.test.cjs

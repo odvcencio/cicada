@@ -451,6 +451,10 @@ func New(initial Score, rate int) (created *Player, admissionError error) {
 		closed:            make(chan struct{}),
 		initialParameters: true, transportQueued: true,
 	}
+	// Preallocate the tapped panic-resume scratch so sorted resume
+	// on the render goroutine allocates nothing once warmed.
+	p.clap.panicTapIDs = make([]int64, 0, 128)
+	p.clap.tappedReleases = make([]clapTappedRelease, 0, 128)
 	p.retirement = newEngineRetirement(nil)
 	p.retirement.register(initial.Engine)
 	p.streamEngine.Store(initial.Engine)
@@ -2400,6 +2404,7 @@ func (p *Player) queueLiveNotes() {
 	}
 	if releaseAll {
 		p.noteEpoch.CompareAndSwap(epoch, epoch+1)
+		p.releaseAllCLAPNotesForPanic()
 		for i, held := range p.heldNotes {
 			if p.heldOrder[i] == 0 {
 				continue

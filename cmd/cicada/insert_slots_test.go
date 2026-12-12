@@ -2,21 +2,18 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math"
-	"net/http/httptest"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"m31labs.dev/cicada/host/audioencoding"
 	"m31labs.dev/cicada/host/kernelimage"
 	"m31labs.dev/cicada/host/liveplay"
@@ -629,56 +626,21 @@ func TestStudioMixerShowsTheLiveSettingsOfASlotEffect(t *testing.T) {
 	t.Fatal("no strip for the effect sweep")
 }
 
-// Studio's audio socket checks a slot value against the setting's real range,
+// Studio's live control checks a slot value against the setting's real range,
 // not the slot row's placeholder, and refuses 30 kHz on an EQ frequency before
 // it reaches the engine, with the sentence that names setting, value and range.
-func TestStudioAudioSocketRefusesASlotValueOutsideItsRange(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "score.cicada")
+func TestStudioAudioLiveRefusesASlotValueOutsideItsRange(t *testing.T) {
 	audioScore := strings.Replace(studioScore, "track bass acid {}", "fx tone eq {}\nfx sweep eq { type = lowpass frequency = 9kHz }\ntrack bass acid { insert = tone -> sweep }", 1)
-	if err := os.WriteFile(path, []byte(audioScore), 0600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := newStudio(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, stream, handler := liveParitySetup(t, audioScore)
 	defer s.transport.close()
-	initial, err := compileLiveScore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stream, err := liveplay.New(initial, liveSampleRate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.transport.stream, s.transport.playing = stream, true
-	server := httptest.NewServer(s.routes())
-	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	connection, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/api/audio/ws", &websocket.DialOptions{HTTPHeader: map[string][]string{"Origin": {server.URL}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer connection.CloseNow()
-	if err := wsjson.Write(ctx, connection, map[string]any{"type": "param", "address": "sweep.frequency", "value": 30000}); err != nil {
-		t.Fatal(err)
-	}
-	var result audioErrorMessage
-	if err := wsjson.Read(ctx, connection, &result); err != nil {
-		t.Fatal(err)
-	}
-	if want := "sweep.frequency = 30000Hz is outside 10Hz to 19845Hz"; result.Message != want {
-		t.Fatalf("reply %q, want %q", result.Message, want)
-	}
+	post := newLivePoster(handler)
+	requireLiveError(t, post.post(t, liveParamMessage("sweep.frequency", 30000)), http.StatusUnprocessableEntity, "sweep.frequency = 30000Hz is outside 10Hz to 19845Hz")
 	row, _ := kernel.FindParam(paramdefs.InsertSlotID(1, 0))
 	if _, ok := stream.OverrideValue(0, row); ok {
 		t.Fatal("the refused value reached the player")
 	}
 	// A value inside the range is heard.
-	if err := wsjson.Write(ctx, connection, map[string]any{"type": "param", "address": "sweep.frequency", "value": 3000}); err != nil {
-		t.Fatal(err)
-	}
+	requireLiveOK(t, post.post(t, liveParamMessage("sweep.frequency", 3000)))
 	for i := 0; i < 100; i++ {
 		if v, ok := stream.OverrideValue(0, row); ok && v == 3000 {
 			return
@@ -772,7 +734,7 @@ func TestStudioLivePreviewBetweenEditAndActivationIsRefused(t *testing.T) {
 // Studio's own range check answers before any stream is asked: with no stream
 // running, 30 kHz on an EQ frequency gets the range sentence, not the
 // transport's.
-func TestStudioAudioSocketRangeCheckPrecedesTheStream(t *testing.T) {
+func TestStudioAudioLiveRangeCheckPrecedesTheStream(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "score.cicada")
 	audioScore := strings.Replace(studioScore, "track bass acid {}", "fx tone eq {}\nfx sweep eq { type = lowpass frequency = 9kHz }\ntrack bass acid { insert = tone -> sweep }", 1)
 	if err := os.WriteFile(path, []byte(audioScore), 0600); err != nil {

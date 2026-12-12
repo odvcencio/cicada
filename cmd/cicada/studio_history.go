@@ -726,6 +726,59 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 		response["playingRevision"] = studioRevision(s.lastGoodSource)
 		return commitOutcome{Status: http.StatusOK, Response: response, SourceRevision: writeSources}
 	}
+	// A pending CLI publication (editlog transaction) serializes with
+	// Studio under the same per-project publication lock the CLI/MCP take:
+	// hold it from the reconcile through the publish, auxiliary writes and
+	// edit-log append below, so a live publication is never mistaken for
+	// an interrupted one. When reconciliation completed or discarded an
+	// orphaned record, reload rather than publish over the state it
+	// settled. An ambiguous record refuses and changes nothing.
+	pubLock, lockErr := editlog.AcquirePublicationLock(s.path)
+	if lockErr != nil {
+		if errors.Is(lockErr, editlog.ErrPublicationBusy) {
+			return fail(http.StatusConflict, map[string]any{"error": lockErr.Error(), "code": "publication_busy"})
+		}
+		// A lock failure that is not busy: 500 with the shared `write`
+		// code, so Studio and the CLI branch on one code set.
+		return fail(http.StatusInternalServerError, map[string]any{"error": lockErr.Error(), "code": "write"})
+	}
+	defer pubLock.Close()
+	if rec, err := editlog.ReconcilePendingOutcome(s.path); err != nil {
+		// An unrecoverable pending record (CIC-24a4 Finding 5): one code
+		// set for Studio and the CLI -- `write`, as the CLI reports it --
+		// plus what the failed reconcile did (written/files_changed) and
+		// whether a pending record still exists (recovery_pending, with
+		// its operation_id), exactly as the CLI's noteRecoveryFailure
+		// fills them in. I/O failures after a roll-forward are `write`,
+		// never a separate ambiguous-only code.
+		body := map[string]any{"error": "pending publication could not be recovered: " + err.Error(), "code": "write", "written": rec.FilesChanged}
+		operationID := rec.OperationID
+		var amb *editlog.AmbiguousRecoveryError
+		if errors.As(err, &amb) && amb.OperationID != "" {
+			operationID = amb.OperationID
+		}
+		if tx, found, lerr := editlog.LoadPendingTransaction(s.path); lerr == nil && found {
+			operationID = tx.ID
+			body["recovery_pending"] = true
+		}
+		if operationID != "" {
+			body["operation_id"] = operationID
+		}
+		if rec.FilesChanged {
+			body["files_changed"] = true
+		}
+		return fail(http.StatusConflict, body)
+	} else if rec.Outcome != "" {
+		return fail(http.StatusConflict, map[string]any{
+			"error": "a pending publication was " + rec.Outcome + "; reload before saving",
+			"code":  "recovered",
+			"recovered": map[string]any{
+				"operation_id":  rec.OperationID,
+				"outcome":       rec.Outcome,
+				"files_changed": rec.FilesChanged,
+			},
+		})
+	}
 	// Keep the watcher outside the entire exchange, auxiliary write/rollback
 	// and activation. All mutation routes use this shared commit tail.
 	if s.transport != nil {

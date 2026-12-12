@@ -39,7 +39,7 @@ func publicDocument(path string) bool {
 
 func publicSource(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".go", ".js", ".cjs", ".mjs", ".ts", ".tsx", ".html", ".css", ".py", ".sh", ".scm", ".cicada", ".yml", ".yaml", ".gsx", ".fw", ".c", ".h", ".cpp", ".rs":
+	case ".go", ".js", ".cjs", ".mjs", ".ts", ".cts", ".mts", ".tsx", ".html", ".css", ".py", ".sh", ".scm", ".cicada", ".yml", ".yaml", ".gsx", ".fw", ".c", ".h", ".cpp", ".rs":
 		return true
 	}
 	return filepath.Base(path) == "Makefile"
@@ -144,4 +144,7 @@ func TestDocumentationHygiene(t *testing.T) {
 			t.Errorf("%s: %s", path, violation)
 		}
 	}
+	t.Run("no hand-written JavaScript", func(t *testing.T) {
+		checkNoHandWrittenJavaScript(t, root)
+	})
 }

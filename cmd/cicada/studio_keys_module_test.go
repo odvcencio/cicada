@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,32 +21,33 @@ func TestStudioKernelEndpointSelectsOptionalKeysModule(t *testing.T) {
 	t.Setenv("CICADA_VOCALS_WASM", vocals)
 	t.Setenv("CICADA_MODULAR_WASM", modular)
 	t.Setenv("CICADA_KEYS_MODULAR_WASM", keysModular)
+	// The browser-enabled domain route the workstation fetches flavors from
+	// (`kernelWASMURLForFlavor`): ?flavor= selects the module, as does the
+	// legacy ?keys=1 flag the domain handler still accepts.
+	handler := new(studio).domainRoutes()
 	for _, tc := range []struct{ url, data string }{
-		{"/api/kernel.wasm", "core-module"}, {"/api/kernel.wasm?keys=0", "core-module"}, {"/api/kernel.wasm?keys=1", "keys-module"}, {"/api/kernel.wasm?vocals=1", "vocals-module"}, {"/api/kernel.wasm?vocals=1&keys=1", "keys-module"}, {"/api/kernel.wasm?modular=1", "modular-module"}, {"/api/kernel.wasm?keys-modular=1", "keys-modular-module"},
+		{"/_gosx/audio/cicada-kernel.wasm", "core-module"},
+		{"/_gosx/audio/cicada-kernel.wasm?flavor=keys", "keys-module"},
+		{"/_gosx/audio/cicada-kernel.wasm?keys=1", "keys-module"},
+		{"/_gosx/audio/cicada-kernel.wasm?flavor=vocals", "vocals-module"},
+		{"/_gosx/audio/cicada-kernel.wasm?flavor=modular", "modular-module"},
+		{"/_gosx/audio/cicada-kernel.wasm?flavor=keys-modular", "keys-modular-module"},
 	} {
-		response := httptest.NewRecorder()
-		new(studio).kernelWASM(response, httptest.NewRequest("GET", tc.url, nil))
+		response := studioCall(t, handler, tc.url, nil)
 		if response.Code != 200 || response.Body.String() != tc.data || response.Header().Get("Content-Type") != "application/wasm" || response.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("url=%s response=%d data=%q headers=%v", tc.url, response.Code, response.Body.String(), response.Header())
 		}
 	}
-	t.Setenv("CICADA_MODULAR_WASM", filepath.Join(directory, "missing-modular.wasm"))
-	modularResponse := httptest.NewRecorder()
-	new(studio).kernelWASM(modularResponse, httptest.NewRequest("GET", "/api/kernel.wasm?modular=1", nil))
-	if modularResponse.Code != 503 || !strings.Contains(modularResponse.Body.String(), "CICADA_MODULAR_WASM") {
-		t.Fatal("missing modular module silently fell back to core")
-	}
-	t.Setenv("CICADA_VOCALS_WASM", filepath.Join(directory, "missing-vocals.wasm"))
-	vocalResponse := httptest.NewRecorder()
-	new(studio).kernelWASM(vocalResponse, httptest.NewRequest("GET", "/api/kernel.wasm?vocals=1", nil))
-	if vocalResponse.Code != 503 || !strings.Contains(vocalResponse.Body.String(), "CICADA_VOCALS_WASM") {
-		t.Fatal("missing vocal module silently fell back to core")
-	}
-	t.Setenv("CICADA_KEYS_WASM", filepath.Join(directory, "missing.wasm"))
-	response := httptest.NewRecorder()
-	new(studio).kernelWASM(response, httptest.NewRequest("GET", "/api/kernel.wasm?keys=1", nil))
-	if response.Code != 503 || !strings.Contains(response.Body.String(), "CICADA_KEYS_WASM") {
-		t.Fatalf("optional failure fell back to core: %d %s", response.Code, response.Body.String())
+	for _, tc := range []struct{ env, url string }{
+		{"CICADA_MODULAR_WASM", "/_gosx/audio/cicada-kernel.wasm?flavor=modular"},
+		{"CICADA_VOCALS_WASM", "/_gosx/audio/cicada-kernel.wasm?flavor=vocals"},
+		{"CICADA_KEYS_WASM", "/_gosx/audio/cicada-kernel.wasm?flavor=keys"},
+	} {
+		t.Setenv(tc.env, filepath.Join(directory, "missing-"+tc.env+".wasm"))
+		response := studioCall(t, handler, tc.url, nil)
+		if response.Code != 503 || !strings.Contains(response.Body.String(), tc.env) || !strings.Contains(response.Body.String(), "wasm_unavailable") {
+			t.Fatalf("missing %s module silently fell back to core: %d %s", tc.env, response.Code, response.Body.String())
+		}
 	}
 }
 

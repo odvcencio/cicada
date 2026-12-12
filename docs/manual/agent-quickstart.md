@@ -1,8 +1,7 @@
 # Cicada quick start for agents
 
-Cicada turns a text score into audio. A command with `--json` prints one JSON
-document on standard output, on success and on failure: decide from it and the
-exit status (0 is success).
+Cicada turns a text score into audio. `--json` prints one JSON document on
+stdout, success or failure: decide from it and the exit status (0 success).
 
 ## The loop
 
@@ -10,12 +9,11 @@ exit status (0 is success).
    `main.cicada`. Run every other command inside `demo`.
 2. Write: replace `main.cicada` with your score (next section).
 3. Check: `cicada check --json main.cicada`. Go on when `valid` is true.
-   `scores[0].revision` is what your next edit must send.
-4. Theory: `cicada theory main.cicada --json`. Fix each `warn` in `findings`,
-   or say why it stays.
+   `scores[0].revision` (and `source_revision`) is what your next edit must send.
+4. Theory: `cicada theory main.cicada --json`. Fix each `warn` in `findings`, or say why it stays.
 5. Prove: `cicada prove main.cicada --json`. Go on when `proved` is true. Read
-   `witnesses` on a failure. An effect goes in `--unpitched`; for a track it
-   cannot measure, hold one note longer or use `--unmeasured`.
+   `witnesses` on failure. Effects go in `--unpitched`; unmeasurable tracks:
+   hold a note longer or use `--unmeasured`.
 6. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`. Go on
    when `ok` and `loudness.target_met` are true.
 7. Listen: `cicada audition main.cicada --json`.
@@ -23,7 +21,7 @@ exit status (0 is success).
    `cicada apply main.cicada edit.json --json`, then add `--write`. Go on when
    `ok` and `written` are true; repeat from step 3.
 
-For a named style: `cicada styles --recall "<words>"`, then
+Named style: `cicada styles --recall "<words>"`, then
 `cicada new demo --template <style id>`.
 
 Step 1 prints:
@@ -67,16 +65,15 @@ fx ceiling limiter { ceiling = -1dBTP }
 master { insert = ceiling }
 ```
 
-- Start every score with `cicada 2`; outside a project, one without it is
-  edition 1 and some edits are refused.
+- Start with `cicada 2`; without it (outside a project) some edits are refused.
 - `track <name> <voice> { settings }`. Voices include `drums`, `acid`, `piano`,
   `fm_bass` and `poly_keys`. Values carry units.
 - A pattern is 1 to 64 steps and repeats; 16 steps fill one bar. `.` is a
   rest, `-` holds the note before it, `|` only groups steps.
 - `1` to `7` are degrees of the key's scale; `'` raises one an octave and `,`
   lowers it; they sound in the track's `octave` (default 2). `a1` and `c#3`
-  are absolute (C4 is MIDI 60). `[1 3 5]` is a chord, except on `acid`, which
-  plays it as three fast notes.
+  are absolute (C4 is MIDI 60). `[1 3 5]` is a chord (on `acid`, three fast
+  notes).
 - A drum pattern has a row per lane (`bd sd ch oh cp rs lt mt ht cb cy`), all
   the same length: `x` hit, `X` accent, `.` silence.
 - A scene gives each track a pattern (`stop` silences it). `song` plays scenes
@@ -114,7 +111,7 @@ master { insert = ceiling }
 - Too bright or dull: `tracks[].centroid_hz`; higher is brighter.
 - Silent: `tracks[].silent`, or a bar in `bars` whose `match` is `silent`.
 - Out of key: `heard_key[0].key` differs from `score.written_key`, or
-  `harmony_mismatches` counts bars whose `match` is `disagree`.
+  `harmony_mismatches` has a bar whose `match` is `disagree`.
 - Clipping: `target_met` includes a true peak at or below
   `true_peak_max_dbtp`. Without `--loudness`, `levels.clipped_count` must be 0.
 - `--from <bar> --bars <n>` limits `render` and `audition` to some bars.
@@ -141,8 +138,9 @@ A batch is checked whole and written as one revision, or not at all:
  "revision_after": "157ddfb89b2ad22a8ce78f68ca2e0a8d65881efeb189390352474943261b9c2c"}
 ```
 
-- `revision` is the file's SHA-256 in hex. Send it: apply refuses
-  (`revision_mismatch`) if the file changed.
+- `revision` is the entry file's SHA-256 in hex. Send it with
+  `source_revision`, which covers every project file: apply refuses
+  (`revision_mismatch`) if either changed.
 - Without `--write`, apply writes nothing and returns the `diff`.
 - `entity` names what an intent changes: `param:<track>.<control>`,
   `pattern:<name>`, `step:<pattern>/<index>` (from 0), or on drums
@@ -161,32 +159,28 @@ A refusal exits non-zero; `apply` and `render` give `error` with a stable
   `intents` you apply with `fix.revision`.
 - `apply`: `error.code` is <!-- apply-error-codes -->`intent_refused`,
   `invalid_result` (the result does not check), `revision_mismatch`,
-  `nothing_to_undo`, `nothing_to_redo`, `decode`, `read`, `write` or
-  `usage`<!-- /apply-error-codes -->. `error.index` (from
+  `nothing_to_undo`, `nothing_to_redo`, `decode`, `read`, `write`,
+  `publication_busy` (nothing changed; retry), `recovered` (recovered; below) or `usage`<!-- /apply-error-codes -->. `error.index` (from
   0), `error.kind` and, when known, `error.field` name the intent at fault, and
-  `error.reason` a stable code for why. Nothing is written; resend the batch.
-- `render`: `error.code` names the cause. A missed target still writes its
-  best try, and `loudness.integrated_lufs` and `true_peak_dbtp` say what it
-  reached: with no `remedy`, aim there or lower.
+  `error.reason` a stable code for why. Resend a write that did not return ok unchanged, with the same revision. Never put a new revision on a resend. On revision_mismatch, read the revision: if it equals the revision_after your preview reported, your edit is in; otherwise the score changed under you: read it again and decide. (Undo/redo: `--revision`/`--source-revision`.)
+- `render`: `error.code` names the cause. A missed target still writes its best
+  try; `loudness.integrated_lufs`/`true_peak_dbtp` say what it reached: with
+  no `remedy`, aim there or lower.
 
 ## Three mistakes
 
 1. A loudness target with no master limiter: the song `cicada new` writes
-   fails at -14 LUFS with `loudness_shortfall_at_true_peak_ceiling`. Way out:
-   apply `error.remedy.intents` (the limiter) with `remedy.revision` and
-   `--write`, then render again. The project then fails
-   `check --profile browser` (an image cannot carry a master insert yet); for
-   the browser, keep the target at or below the error's
-   `loudness.integrated_lufs`.
-2. Reusing a revision after a write: `revision_mismatch`. Way out: send
-   `revision_after` from the last apply, or run `check --json`.
+   fails at -14 LUFS with `loudness_shortfall_at_true_peak_ceiling`. Apply
+   `error.remedy.intents` with `remedy.revision` and `--write`, then render again. The project then fails
+   `check --profile browser` (images cannot carry a master insert); for
+   the browser, keep targets at/below `loudness.integrated_lufs`.
+2. Reusing a revision: `revision_mismatch`. Send `revision_after`, or run
+   `check --json`.
 3. Guessing a name or a control: `apply` exits 1 with `intent_refused` and a
    message such as `unknown pattern "lines"` (`field` is `entity`) or
    `track keys does not expose sound parameter "cutoff"`. Way out: names from
-   `symbols --json`; a track's controls, with range, unit, value and which way
-   each moves level and brightness, from
-   `cicada explain track:<track> <score> --json`. `level` and `pan` fit any
-   track.
+   `symbols --json`; controls (range, unit, value, brightness) from
+   `cicada explain track:<track> <score> --json`. `level`/`pan` fit any track.
 
 ## Look things up
 
