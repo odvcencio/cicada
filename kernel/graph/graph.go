@@ -9,6 +9,7 @@ import (
 
 	"m31labs.dev/cicada/kernel/amp"
 	"m31labs.dev/cicada/kernel/dsp/fastmath"
+	"m31labs.dev/cicada/kernel/dsp/subnormal"
 	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/kernel/modulate"
 	"m31labs.dev/cicada/kernel/voice/ddsp"
@@ -126,6 +127,7 @@ type Voice struct {
 	amps        []amp.Model
 	ddspVoices  []ddsp.Synth
 	lfo         *lfoVoice
+	samples     uint64
 }
 
 //go:noinline
@@ -390,6 +392,7 @@ func (v *Voice) CopyStateFrom(source *Voice) {
 
 func (v *Voice) Reset() {
 	v.expression.Reset()
+	v.samples = 0
 	v.pitch, v.gate, v.velocity = 0, 0, 0
 	v.pitchLog, v.targetLog, v.gliding = 0, 0, false
 	if instrumentVibratoEnabled && v.lfo != nil {
@@ -620,6 +623,16 @@ func (v *Voice) nextSample(substep uint64) float32 {
 			y = clamp(a, b, c)
 		}
 		v.values[index] = y
+	}
+	v.samples++
+	if v.samples%subnormal.SweepFrames == 0 {
+		for i := uint8(0); i < v.program.Len; i++ {
+			index := i & (MaxNodes - 1)
+			if v.program.Nodes[index].Op == Envelope {
+				s := &v.states[index]
+				s.env = subnormal.Flush(s.env)
+			}
+		}
 	}
 	if instrumentVibratoEnabled && v.lfo != nil {
 		v.lfo.noteSample++
