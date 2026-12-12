@@ -545,8 +545,15 @@ var wavPins = map[string]string{
 	// the +12 dB cap, now at -13.81 LUFS and 6.83 LU (before: -14.42 LUFS and
 	// 6.07 LU, the same file as -14). Pinned from amd64 Linux and arm64 macOS,
 	// which agree.
-	"examples/songs/anywhere-you-are.cicada lufs-14":      "1e23111f2fb950756a2121ebc0fada9149105159a8fcc3b2cb979dedb0c08cc6",
-	"examples/songs/anywhere-you-are.cicada lufs-9":       "8aa89ab2190d3e390cdf202d640f76b0334a6c2b6ae887fdae9939c834beddd3",
+	// Re-pinned 2026-12-12 after CIC-26 (the deadline limiter with a
+	// fixed-length attack of one lookahead length): only these two loudness
+	// renders moved; the plain and normalize pins below are unchanged.
+	// Re-measured on this amd64 host, the figures above are unchanged at two
+	// decimals: -14 LUFS +11.46 dB, -14.26 LUFS, loudness range 6.93 LU; -9 LUFS
+	// still stops at the +12 dB cap at -13.81 LUFS, loudness range 6.83 LU.
+	// arm64 is not yet confirmed for these two pins (this host is amd64).
+	"examples/songs/anywhere-you-are.cicada lufs-14":      "97ce97087f90a5a78d672d9faf09317e329a4f666fd83ec48b7ee2f8aeabed2e",
+	"examples/songs/anywhere-you-are.cicada lufs-9":       "04499e7a16a2cc7f978e617d66acae61a6840cd507b26e77074d6e8dd9680b6b",
 	"examples/songs/anywhere-you-are.cicada normalize":    "5c4ebeb4803f2d45f1a0db8a77644e250008c3a794e4c19db1cc6dc4422267d2",
 	"examples/songs/anywhere-you-are.cicada plain":        "f084bbbf40601d3e8206af4ecc46586e29599a273815b6cc60bcfa665da45610",
 	"examples/songs/lanterns-after-rain.cicada lufs-14":   "68123218cd22ed9e74092a7099b728a79909a82be408061b7eb9c96da89a4f07",

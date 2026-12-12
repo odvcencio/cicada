@@ -744,12 +744,12 @@ master { insert = glue -> mclip -> ceiling }
 
 The gain-point rule: when the insert directly before the last master limiter is a clipper, the loudness gain of an export (`--loudness`, or an `export` block with `loudness`) enters ahead of that clipper, not ahead of the limiter. So the clipper sees the same hot signal that the limiter would have seen, cuts its peaks, and the limiter takes less. `cicada render --json` reports it in `loudness.gain_stage`: `before_clipper`, or `master_input` when the clipper is the first insert and the gain joins the master level ahead of the chain. A clipper anywhere else in the chain, including two in a row (only the one next to the limiter takes the gain), leaves the rule as it was. A score with no clipper in the master chain renders the same bytes as before.
 
-On `examples/fx/clipper.cicada`, measured on 8 December 2026 with `cicada render --loudness`, against the same score with the master clipper taken out (the drum clipper stays):
+On `examples/fx/clipper.cicada`, measured on 12 December 2026 with `cicada render --loudness`, against the same score with the master clipper taken out (the drum clipper stays):
 
 | Target | Without the master clipper | With it |
 | --- | --- | --- |
-| -9 LUFS | -9.46 LUFS at +10.23 dB of input gain; the last limiter reduces 4.04 dB | -9.19 LUFS at +9.17 dB; the last limiter reduces 0.00 dB |
-| -8 LUFS | stops short at -8.87 LUFS with the gain at its 12 dB cap and the limiter at 5.81 dB (`loudness_shortfall_at_limiter_maximum`) | reached: -8.37 LUFS at +10.17 dB; the last limiter reduces 0.30 dB |
+| -9 LUFS | -9.47 LUFS at +10.24 dB of input gain; the last limiter reduces 4.06 dB | -9.19 LUFS at +9.17 dB; the last limiter reduces 0.00 dB |
+| -8 LUFS | stops short at -8.88 LUFS with the gain at its 12 dB cap and the limiter at 5.82 dB (`loudness_shortfall_at_limiter_maximum`) | reached: -8.37 LUFS at +10.17 dB; the last limiter reduces 0.30 dB |
 
 Those are numbers for one score. Soft clipping also changes the sound: it adds harmonics as it flattens the peaks. The numbers do not say how it sounds, and nobody has listened to this example; listen to it before you trust it. The same example, run through `cicada audition --json` with and without the drum clipper (the master clipper does not show: audition reads the raw mix, without the export gain), has crest factor 11.7 dB and 10.5 dB, PLR 11.3 dB and 10.1 dB, sample peak -6.8 dBFS and -8.0 dBFS, and integrated loudness -18.1 LUFS both times.
 
