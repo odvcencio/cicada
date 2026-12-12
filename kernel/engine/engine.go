@@ -1291,33 +1291,12 @@ func (e *Engine) Reset() {
 		e.patterns[i].chainArmed = false
 		e.patterns[i].chainRepeat = 0
 	}
-	e.limiter.Reset()
-	e.spatial.music.Reset()
-	e.spatial.sfx.Reset()
-	if e.masterProcessor != nil {
-		e.masterProcessor.Reset()
-	}
-	if e.delayA != nil {
-		e.delayA.Reset()
-	}
 	if tapeEnabled && e.tapeA != nil {
 		// Set the authored tempo first: Reset snaps the read head to the current
 		// target, and a later tempo change would glide it across the cleared buffer.
 		_ = e.tapeA.SetTempo(e.bpmMilli)
-		e.tapeA.Reset()
 	}
-	if e.reverbB != nil {
-		e.reverbB.Reset()
-	}
-	if returnsEnabled {
-		e.resetExtraReturns()
-	}
-	if groupBusesEnabled {
-		e.resetGroupBuses()
-	}
-	if e.compMusic != nil {
-		e.compMusic.Reset()
-	}
+	e.resetSignalHistory()
 	meterMap := e.transport.MeterMap()
 	e.transport, _ = seq.NewTransport(e.sampleRate, e.bpmMilli)
 	e.transport.SetMeterMap(meterMap)
@@ -1666,27 +1645,7 @@ func (e *Engine) apply(c cmd.Command) {
 		for i := 0; i < e.tracks; i++ {
 			e.resetVoice(i)
 		}
-		e.limiter.Reset()
-		e.spatial.music.Reset()
-		e.spatial.sfx.Reset()
-		if e.delayA != nil {
-			e.delayA.Reset()
-		}
-		if tapeEnabled && e.tapeA != nil {
-			e.tapeA.Reset()
-		}
-		if e.reverbB != nil {
-			e.reverbB.Reset()
-		}
-		if returnsEnabled {
-			e.resetExtraReturns()
-		}
-		if groupBusesEnabled {
-			e.resetGroupBuses()
-		}
-		if e.compMusic != nil {
-			e.compMusic.Reset()
-		}
+		e.resetSignalHistory()
 		for i := 0; i < e.tracks; i++ {
 			e.tapRelease(i, e.transport.Tick())
 			e.patterns[i].playingNote = 0

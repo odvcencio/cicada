@@ -129,3 +129,118 @@ func TestCrossfadedLoopRenderAllocations(t *testing.T) {
 		t.Fatalf("crossfaded loop trigger/render allocations=%g", allocations)
 	}
 }
+
+// Sequential playback and SeekFrames must land on the same phase and
+// looped state, around the first wrap, later wraps and backward seeks.
+// After the first wrap the loop period is shortened by the crossfade.
+func TestSeekFramesMatchesSequentialLoopPlayback(t *testing.T) {
+	const frames = 240
+	pcm := make([]float32, 64)
+	for i := range pcm {
+		pcm[i] = float32((i*29)%97-48) / 64
+	}
+	cases := []struct {
+		name                 string
+		region               Region
+		ratio                float64
+		note                 uint8
+		exactPhase, exactPCM bool
+	}{
+		{name: "brief example unity", region: Region{Left: pcm, SampleRate: 48000, RootKey: 60, End: 32, Loop: true, LoopStart: 0, LoopEnd: 8, Crossfade: 2}, ratio: 1, note: 60, exactPhase: true, exactPCM: true},
+		{name: "nonzero loop start fractional", region: Region{Left: pcm, SampleRate: 48000, RootKey: 60, Start: 3, End: 48, Loop: true, LoopStart: 11, LoopEnd: 29, Crossfade: 4}, ratio: 1.5, note: 60, exactPhase: true, exactPCM: true},
+		{name: "nonzero loop start slow", region: Region{Left: pcm, SampleRate: 48000, RootKey: 60, Start: 3, End: 48, Loop: true, LoopStart: 11, LoopEnd: 29, Crossfade: 4}, ratio: .75, note: 60, exactPhase: true, exactPCM: true},
+		{name: "no crossfade at loop start", region: Region{Left: pcm, SampleRate: 48000, RootKey: 60, End: 48, Loop: true, LoopStart: 0, LoopEnd: 16}, ratio: 1.25, note: 60, exactPhase: true, exactPCM: true},
+		{name: "maximum crossfade", region: Region{Left: pcm, SampleRate: 48000, RootKey: 60, Start: 2, End: 48, Loop: true, LoopStart: 10, LoopEnd: 26, Crossfade: 8}, ratio: 2.5, note: 60, exactPhase: true, exactPCM: true},
+		{name: "pitched fractional", region: Region{Left: pcm, SampleRate: 48000, RootKey: 60, Start: 5, End: 48, Loop: true, LoopStart: 9, LoopEnd: 27, Crossfade: 3}, note: 61},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			newVoice := func() *Voice {
+				v, err := New(48000, tc.region)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := v.NoteOn(tc.note, 127); err != nil {
+					t.Fatal(err)
+				}
+				if tc.ratio != 0 {
+					v.ratio, v.bank = tc.ratio, bankFor(tc.ratio)
+				}
+				return v
+			}
+			seq := newVoice()
+			type snapshot struct {
+				phase  float64
+				looped bool
+			}
+			snaps := make([]snapshot, frames+1)
+			wantL, wantR := make([]float32, frames+16), make([]float32, frames+16)
+			for k := 0; k < frames; k++ {
+				snaps[k] = snapshot{seq.phase, seq.looped}
+				wantL[k], wantR[k] = seq.NextStereo()
+			}
+			snaps[frames] = snapshot{seq.phase, seq.looped}
+
+			check := func(v *Voice, k int) {
+				if tc.exactPhase {
+					if math.Float64bits(v.phase) != math.Float64bits(snaps[k].phase) {
+						t.Fatalf("seek %d: phase %v, sequential %v", k, v.phase, snaps[k].phase)
+					}
+				} else if math.Abs(v.phase-snaps[k].phase) > 1e-9 {
+					t.Fatalf("seek %d: phase %v, sequential %v", k, v.phase, snaps[k].phase)
+				}
+				if v.looped != snaps[k].looped {
+					t.Fatalf("seek %d: looped %v, sequential %v (phase %v)", k, v.looped, snaps[k].looped, v.phase)
+				}
+			}
+			sought := newVoice()
+			for k := 0; k <= frames; k++ {
+				sought.SeekFrames(int64(k))
+				check(sought, k)
+			}
+			// Backward seeks restore the pre-wrap state, then forward again.
+			for k := frames; k >= 0; k-- {
+				sought.SeekFrames(int64(k))
+				check(sought, k)
+			}
+			// PCM after a random-access seek matches sequential playback.
+			for _, k := range []int{0, 1, 5, 17, 40, 63, 100, 199} {
+				sought.SeekFrames(int64(k))
+				for j := 0; j < 8; j++ {
+					l, r := sought.NextStereo()
+					if tc.exactPCM {
+						if math.Float32bits(l) != math.Float32bits(wantL[k+j]) || math.Float32bits(r) != math.Float32bits(wantR[k+j]) {
+							t.Fatalf("seek %d frame %d: got (%g,%g), sequential (%g,%g)", k, j, l, r, wantL[k+j], wantR[k+j])
+						}
+					} else if math.Abs(float64(l-wantL[k+j])) > 1e-5 || math.Abs(float64(r-wantR[k+j])) > 1e-5 {
+						t.Fatalf("seek %d frame %d: got (%g,%g), sequential (%g,%g)", k, j, l, r, wantL[k+j], wantR[k+j])
+					}
+				}
+			}
+		})
+	}
+}
+
+// The brief's concrete example: [0,8) with a two-frame crossfade at unity
+// rate reaches source frame 4 after ten output frames.
+func TestSeekFramesBriefExample(t *testing.T) {
+	pcm := make([]float32, 8)
+	for i := range pcm {
+		pcm[i] = float32(i + 1)
+	}
+	v, err := New(48000, Region{Left: pcm, SampleRate: 48000, RootKey: 60, End: 8, Loop: true, LoopStart: 0, LoopEnd: 8, Crossfade: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.NoteOn(60, 127); err != nil {
+		t.Fatal(err)
+	}
+	v.SeekFrames(10)
+	if v.phase != 4 || !v.looped {
+		t.Fatalf("seek 10 into [0,8) crossfade 2: phase=%v looped=%v, want 4,true", v.phase, v.looped)
+	}
+	v.SeekFrames(3)
+	if v.phase != 3 || v.looped {
+		t.Fatalf("backward seek 3: phase=%v looped=%v, want 3,false", v.phase, v.looped)
+	}
+}
