@@ -325,7 +325,7 @@ points at scene boundaries. **Automation curves** edits continuous `automate`
 lanes across song or arrangement time: choose a parameter, double-click to add
 a point, drag points, or use arrow keys. Points snap to sixteenths and stay
 between their neighbors. **Transition** selects linear, smooth, step,
-exponential or tension-controlled curves. **Save point** makes one Undo step;
+exponential or tension-controlled curves. A point's transition describes the incoming segment that ends at that point, not the segment that starts there: with points at @1.1.1, @2.1.1 and @3.1.1, step on the @2.1.1 point holds the @1.1.1 value until @2.1.1, and the following segment keeps the @3.1.1 point's transition. **Save point** makes one Undo step;
 **Remove selected point** removes it. Escape cancels a drag. The numerical fields
 retain unit-aware entry, and **All saved curves** shows the complete overview.
 Existing curves are edited in the project file that owns them. **Curve recalls**
