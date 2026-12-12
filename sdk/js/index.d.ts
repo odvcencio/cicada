@@ -7,13 +7,16 @@ export interface Surface {
   states: { name: string; id: number; scene: number }[];
   stingers: { name: string; track: number; slot: number; quantize: Landing; crossfade_frames: number }[];
   transitions: { from: string; to: string; quantize: Landing; crossfade_frames: number }[];
+  capabilities?: number;
   setup: Command[];
 }
-export function encodeCommand(command: Command): Uint8Array;
+export interface EncodeOptions { tracks?: number; capabilities?: number; }
+export function encodeCommand(command: Command, options?: EncodeOptions): Uint8Array;
+export function requiredCapabilities(command: Command): number;
 export function decodeMessages(bytes: Uint8Array): Message[];
 export function workletSender(port: Pick<MessagePort, 'postMessage'>): (bytes: Uint8Array) => void;
 export class GameDirector {
-  constructor(surface: Surface, send: (bytes: Uint8Array) => void);
+  constructor(surface: Surface, send: (bytes: Uint8Array) => void, options?: { capabilities?: number });
   setup(): void;
   setState(name: string, tick?: bigint | number): void;
   setMacro(name: string, value: number, tick?: bigint | number): void;
@@ -23,7 +26,10 @@ export class GameDirector {
   readonly layerMask: number;
 }
 
+export const CapabilityChords: number;
 export const CapabilitySpatial: number;
+export const CapabilityLiveIdentity: number;
+export const CapabilityLiveGroups: number;
 export class SpatialAudio {
   constructor(send: (bytes: Uint8Array) => void, tracks: number, capabilities: number);
   trackPosition(track: number, x: number, y: number, z: number, tick?: bigint | number): void;

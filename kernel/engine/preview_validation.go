@@ -98,20 +98,19 @@ func preparedDrumParamValidator(kit *drum.Kit) PreviewParamValidator {
 // value conversion. Callers must first resolve track voice applicability.
 // Errors are static values; this also runs on the render thread.
 func (v *PreviewParamValidator) Validate(id kernel.ParamID, value float32) error {
-	spec, ok := kernel.Param(id)
-	if !ok || !spec.Live {
+	spec, _ := kernel.Param(id)
+	// The shared registry gate, with this layer's wording per failure.
+	switch kernel.ValidateParamValue(id, value) {
+	case kernel.ParamUnknown, kernel.ParamNotLive:
 		return engineError("parameter is unknown or not live")
-	}
-	off := spec.Off && math.IsInf(float64(value), -1)
-	if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) && !off || !off && (value < spec.Min || value > spec.Max) {
+	case kernel.ParamNotFinite, kernel.ParamOutOfRange:
 		return engineError("parameter value is out of range")
-	}
-	if spec.Curve == "toggle" && value != 0 && value != 1 {
+	case kernel.ParamNotToggle:
 		return engineError("toggle parameter must be zero or one")
-	}
-	if kernel.IsInteger(id) && value != float32(int32(value)) {
+	case kernel.ParamNotWhole:
 		return engineError("parameter must be a whole number")
 	}
+	off := kernel.ParamValueOff(spec, value)
 	if id >= kernel.ParamAmpDrive && id <= kernel.ParamAmpOutput && !v.ampValid {
 		return engineError("amp controls require exactly one amp insert")
 	}

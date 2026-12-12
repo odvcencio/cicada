@@ -21,6 +21,9 @@ type Surface struct {
 	Stingers    []Stinger     `json:"stingers"`
 	Transitions []Transition  `json:"transitions"`
 	Setup       []cmd.Command `json:"setup"`
+	// Capabilities is the negotiated kernel capability word the setup
+	// commands may rely on; zero claims none.
+	Capabilities uint32 `json:"capabilities,omitempty"`
 }
 type Macro struct {
 	Name         string `json:"name"`
@@ -123,6 +126,9 @@ func (s Surface) Validate() error {
 	for _, c := range s.Setup {
 		if err := c.Validate(s.Tracks); err != nil {
 			return err
+		}
+		if required := cmd.RequiredCapabilities(c); required&^s.Capabilities != 0 {
+			return fmt.Errorf("director setup opcode %d requires capability %#x", c.Op, required)
 		}
 	}
 	return nil
