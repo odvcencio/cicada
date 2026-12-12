@@ -28,19 +28,20 @@ func TestViewAutomationUsesMusicalPointsAndAccessibleCurves(t *testing.T) {
 	if !found {
 		t.Fatal("missing level lane")
 	}
-	for _, studio := range []bool{false, true} {
-		var output bytes.Buffer
-		if err := writeScorePage(&output, p, "", "score.cicada", studio, ""); err != nil {
-			t.Fatal(err)
+	var output bytes.Buffer
+	if err := writeScoreView(&output, p, "", "score.cicada"); err != nil {
+		t.Fatal(err)
+	}
+	page := output.String()
+	for _, text := range []string{`aria-label="Continuous automation lanes"`, `aria-label="bass.cutoff automation"`, "@5.1.1: 2400Hz, exponential", "automation-curve", "Bar 5"} {
+		if !strings.Contains(page, text) {
+			t.Errorf("static view missing %s", text)
 		}
-		page := output.String()
-		for _, text := range []string{`aria-label="Continuous automation lanes"`, `aria-label="bass.cutoff automation"`, "@5.1.1: 2400Hz, exponential", "automation-curve", "Bar 5"} {
-			if !strings.Contains(page, text) {
-				t.Errorf("view missing %s", text)
-			}
-		}
-		if strings.Contains(page, "NaN") {
-			t.Fatal("invalid curve geometry")
-		}
+	}
+	if strings.Contains(page, "NaN") {
+		t.Fatal("invalid curve geometry")
+	}
+	if strings.Contains(page, "<script") {
+		t.Fatal("static automation view contains a script tag")
 	}
 }

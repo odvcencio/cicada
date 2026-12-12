@@ -657,7 +657,7 @@ body[data-studio] .workspace.live-mode .projection > :not(#live-surface) { displ
         <span class="sr-only" id="export-announcement" aria-live="polite" aria-atomic="true"></span>
       </div>
     </section>{{end}}
-    {{if .Studio}}<section id="mixer-settings" data-workspace-panel="master" aria-labelledby="mixer-settings-heading">
+    <section id="mixer-settings" data-workspace-panel="master" aria-labelledby="mixer-settings-heading">
       <h2 id="mixer-settings-heading">Master chain</h2>
       <p class="section-note">Saved insert order and delivery targets. Edit the score to change these settings.</p>
       <ol class="master-chain" aria-label="Master insert order">
@@ -673,7 +673,7 @@ body[data-studio] .workspace.live-mode .projection > :not(#live-surface) { displ
       </dl></div>{{end}}{{end}}
       <h3>Music bus compressor</h3>
       {{if .HasMasterCompressor}}<div class="mixer-settings-list">{{range .MasterCompressor}}<div class="voice-param"><b>{{.Name}}</b><span>{{.Value}}</span></div>{{end}}</div>{{else}}<p class="section-note">No music bus compressor is configured in this score.</p>{{end}}
-    </section>{{end}}
+    </section>
     {{if not .Studio}}<section id="arrangement" aria-labelledby="arrangement-heading">
       <h2 id="arrangement-heading">Scenes and song</h2>
       {{if .Scenes}}<div class="scene-pads" role="group" aria-label="Scenes">{{range .Scenes}}<span class="scene-pad">{{.ID}}</span>{{end}}</div>{{end}}
