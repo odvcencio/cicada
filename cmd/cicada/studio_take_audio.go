@@ -9,7 +9,9 @@ import (
 
 	"m31labs.dev/cicada/host/capture"
 	"m31labs.dev/cicada/host/sampleasset"
+	"m31labs.dev/cicada/host/takejournal"
 	"m31labs.dev/cicada/kernel/voice/sample"
+	"m31labs.dev/cicada/project"
 )
 
 type studioBrowserBlock struct {
@@ -20,6 +22,11 @@ type studioBrowserBlock struct {
 }
 
 type studioBrowserTake struct {
+	// CaptureID is the bounded, client-reserved import identity (the browser
+	// recorder's take id). ID accepts the same value under the recorder's own
+	// field name; a direct headless import may omit both.
+	CaptureID  string               `json:"captureId,omitempty"`
+	ID         string               `json:"id,omitempty"`
 	Rate       int                  `json:"sampleRate"`
 	Channels   int                  `json:"channels"`
 	PCM        []byte               `json:"pcm"`
@@ -34,11 +41,11 @@ type studioSampleRequest struct {
 	Loop bool `json:"loop"`
 }
 
-func (s *studio) importBrowserTake(edit studioEdit) (string, error) {
+func (s *studio) importBrowserTake(edit studioEdit) (string, *captureReceipt, error) {
 	take := edit.Capture
 	if take == nil || take.Rate < 8000 || take.Rate > 192000 || take.Channels < 1 || take.Channels > 2 ||
 		len(take.Blocks) == 0 || take.RawFrames == 0 || take.RawFrames > sampleasset.MaxFrames || len(take.PCM) > 64<<20 {
-		return "", errors.New("browser take has an invalid or oversized format")
+		return "", nil, errors.New("browser take has an invalid or oversized format")
 	}
 	// Admit only the worker's committed, contiguous byte prefix. Raw frame gaps
 	// remain separate from PCM offsets, and placement is recomputed by the capture adapter.
@@ -49,63 +56,185 @@ func (s *studio) importBrowserTake(edit studioEdit) (string, error) {
 			b.GapFrames > take.RawFrames || cursor > take.RawFrames-b.GapFrames || block.RawFrame != cursor+b.GapFrames ||
 			block.RawFrame > take.RawFrames || uint64(b.Frames) > take.RawFrames-block.RawFrame ||
 			block.Offset != offset || block.Length != b.Frames*take.Channels*4 || block.Length > len(take.PCM)-offset {
-			return "", errors.New("browser capture journal or PCM prefix is inconsistent")
+			return "", nil, errors.New("browser capture journal or PCM prefix is inconsistent")
 		}
 		offset += block.Length
 		cursor = block.RawFrame + uint64(b.Frames)
 	}
 	if offset != len(take.PCM) {
-		return "", errors.New("browser take contains uncommitted PCM")
+		return "", nil, errors.New("browser take contains uncommitted PCM")
 	}
 	for i := 0; i < len(take.PCM); i += 4 {
 		value := math.Float32frombits(binary.LittleEndian.Uint32(take.PCM[i:]))
 		if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
-			return "", errors.New("browser PCM contains non-finite samples")
+			return "", nil, errors.New("browser PCM contains non-finite samples")
 		}
 	}
-	id, err := s.takes.Begin(edit.Track, edit.Scene, edit.Revision, take.Rate, take.Channels)
-	if err != nil {
-		return "", err
+	captureID := captureIDOf(edit)
+	if captureID != "" && !validCaptureID(captureID) {
+		return "", nil, fmt.Errorf("capture id %q is outside the supported bounds (1 to 128 letters, digits, '-' '_' or '.')", captureID)
 	}
-	for _, block := range take.Blocks {
-		pcm := make([][]float32, take.Channels)
-		for ch := range pcm {
-			pcm[ch] = make([]float32, block.Timing.Frames)
-			for frame := range pcm[ch] {
-				at := block.Offset + (frame*take.Channels+ch)*4
-				pcm[ch][frame] = math.Float32frombits(binary.LittleEndian.Uint32(take.PCM[at:]))
+	digest, err := captureContentDigest(edit.Track, edit.Scene, take)
+	if err != nil {
+		return "", nil, err
+	}
+	var receipt *captureReceipt
+	journalID := ""
+	resumeWrites := true
+	if captureID != "" {
+		existing, err := s.loadCaptureReceipt(captureID)
+		if err != nil {
+			return "", nil, err
+		}
+		if existing == nil && edit.SourceRevision == "" {
+			return "", nil, errors.New("capture import with a new capture id requires source_revision, the project source receipt captured when recording began; refresh Studio and retry")
+		}
+		candidate := &captureReceipt{Schema: captureReceiptSchema, CaptureID: captureID, Status: captureReceiptReserved,
+			Revision: edit.Revision, SourceRevision: edit.SourceRevision, Track: edit.Track, Scene: edit.Scene}
+		candidate.setDigest(digest)
+		receipt, err = s.reserveCaptureReceipt(candidate)
+		if err != nil {
+			if errors.Is(err, errCaptureIDConflict) {
+				journalID = ""
+				if receipt != nil {
+					journalID = receipt.JournalID
+				}
+				return journalID, receipt, fmt.Errorf("%w: %v", errTakeRevision, err)
+			}
+			return "", receipt, err
+		}
+		if receipt.JournalID != "" {
+			// Reconcile an interrupted publication from the journal before
+			// retrying: a prepared or swapped source is finished (or
+			// conflicted) there, never begun again here.
+			if err := s.recoverTakesOnOpen(); err != nil {
+				return receipt.JournalID, receipt, err
+			}
+			if receipt, err = s.reconcileCaptureReceipt(receipt); err != nil {
+				return receipt.JournalID, receipt, err
+			}
+			journal, err := s.takes.Get(receipt.JournalID)
+			if err != nil {
+				return receipt.JournalID, receipt, fmt.Errorf("capture receipt for %s names journal take %s, which is missing; the capture is retained for review and no second take was begun", captureID, receipt.JournalID)
+			}
+			if journal.Track != edit.Track || journal.Scene != edit.Scene || journal.Rate != take.Rate || journal.Channels != take.Channels {
+				return journal.ID, receipt, fmt.Errorf("%w: capture id %s names journal take %s for a different target or format; the existing take is retained", errTakeRevision, captureID, journal.ID)
+			}
+			switch journal.Stage {
+			case takejournal.Committed:
+				return journal.ID, receipt, nil
+			case takejournal.Conflict:
+				return journal.ID, receipt, fmt.Errorf("%w: capture %s committed nothing and is retained as a conflicted take; recover it against the current revision", errTakeRevision, captureID)
+			case takejournal.Prepared, takejournal.Source:
+				return journal.ID, receipt, fmt.Errorf("%w: capture %s publication is interrupted mid-commit and retained for recovery; no second take was begun", errTakeRevision, captureID)
+			case takejournal.Begun, takejournal.Chunk:
+				// The durable prefix may be partial; rewriting the same
+				// blocks into the same journal take truncates per block.
+				resumeWrites = true
+			default:
+				// Finalized or published audio is already durable; resume
+				// at publication instead of writing it again.
+				resumeWrites = false
+			}
+			journalID = journal.ID
+		}
+	}
+	if journalID == "" {
+		id, err := s.takes.Begin(edit.Track, edit.Scene, edit.Revision, take.Rate, take.Channels)
+		if err != nil {
+			return "", receipt, err
+		}
+		journalID = id
+		if receipt != nil {
+			receipt.JournalID = id
+			receipt.Stage = string(takejournal.Begun)
+			if err := s.saveCaptureReceipt(receipt); err != nil {
+				return id, receipt, err
 			}
 		}
-		record := capture.RecordedBlock{Timing: block.Timing, RawFrame: block.RawFrame, Placement: capture.Place(block.Timing)}
-		if err := s.takes.Write(id, record, pcm); err != nil {
-			return id, err
+	}
+	if resumeWrites {
+		for _, block := range take.Blocks {
+			pcm := make([][]float32, take.Channels)
+			for ch := range pcm {
+				pcm[ch] = make([]float32, block.Timing.Frames)
+				for frame := range pcm[ch] {
+					at := block.Offset + (frame*take.Channels+ch)*4
+					pcm[ch][frame] = math.Float32frombits(binary.LittleEndian.Uint32(take.PCM[at:]))
+				}
+			}
+			record := capture.RecordedBlock{Timing: block.Timing, RawFrame: block.RawFrame, Placement: capture.Place(block.Timing)}
+			if err := s.takes.Write(journalID, record, pcm); err != nil {
+				return journalID, receipt, err
+			}
+		}
+		// The worker may finish with a lost trailing interval. Save its duration as
+		// explicitly invalid silence, so the published asset never closes that gap.
+		last := take.Blocks[len(take.Blocks)-1]
+		for cursor < take.RawFrames {
+			frames := int(min(uint64(2048), take.RawFrames-cursor))
+			b := last.Timing
+			b.EngineFrame += int64(cursor - last.RawFrame)
+			b.DeviceFrame += cursor - last.RawFrame
+			b.Frames, b.Period, b.GapFrames, b.Flags = frames, frames, 0, capture.InvalidBlock
+			pcm := make([][]float32, take.Channels)
+			for ch := range pcm {
+				pcm[ch] = make([]float32, frames)
+			}
+			if err := s.takes.Write(journalID, capture.RecordedBlock{Timing: b, RawFrame: cursor, Placement: capture.Place(b)}, pcm); err != nil {
+				return journalID, receipt, err
+			}
+			cursor += uint64(frames)
 		}
 	}
-	// The worker may finish with a lost trailing interval. Save its duration as
-	// explicitly invalid silence, so the published asset never closes that gap.
 	last := take.Blocks[len(take.Blocks)-1]
-	for cursor < take.RawFrames {
-		frames := int(min(uint64(2048), take.RawFrames-cursor))
-		b := last.Timing
-		b.EngineFrame += int64(cursor - last.RawFrame)
-		b.DeviceFrame += cursor - last.RawFrame
-		b.Frames, b.Period, b.GapFrames, b.Flags = frames, frames, 0, capture.InvalidBlock
-		pcm := make([][]float32, take.Channels)
-		for ch := range pcm {
-			pcm[ch] = make([]float32, frames)
+	if err := s.takes.Finalize(journalID, take.Incomplete || take.RawFrames > last.RawFrame+uint64(last.Timing.Frames)); err != nil {
+		return journalID, receipt, err
+	}
+	if err := s.takes.Publish(journalID); err != nil {
+		return journalID, receipt, err
+	}
+	if receipt != nil {
+		if journal, err := s.takes.Get(journalID); err == nil {
+			receipt.Stage = string(journal.Stage)
+			if err := s.saveCaptureReceipt(receipt); err != nil {
+				return journalID, receipt, err
+			}
 		}
-		if err := s.takes.Write(id, capture.RecordedBlock{Timing: b, RawFrame: cursor, Placement: capture.Place(b)}, pcm); err != nil {
-			return id, err
+	}
+	if err := s.commitTakeFiles(journalID, edit.Revision, nil, nil, nil, edit.SourceRevision); err != nil {
+		if receipt != nil {
+			_, _ = s.reconcileCaptureReceipt(receipt)
 		}
-		cursor += uint64(frames)
+		return journalID, receipt, err
 	}
-	if err := s.takes.Finalize(id, take.Incomplete || take.RawFrames > last.RawFrame+uint64(last.Timing.Frames)); err != nil {
-		return id, err
+	if receipt != nil {
+		if journal, err := s.takes.Get(journalID); err == nil {
+			receipt.AfterRevision = journal.After
+		}
+		receipt.Status = captureReceiptCommitted
+		receipt.Stage = string(takejournal.Committed)
+		if sourceRevision, err := project.ReadScoreRevision(s.path); err == nil {
+			receipt.AfterSourceRevision = sourceRevision
+		}
+		// The journal commit is authoritative; a retry reconciles this
+		// receipt from it if this save is lost.
+		_ = s.saveCaptureReceipt(receipt)
+		return journalID, receipt, nil
 	}
-	if err := s.takes.Publish(id); err != nil {
-		return id, err
+	// Direct headless import (no reserved capture ID) keeps its old shape. A
+	// best-effort receipt keyed by the journal ID still records the outcome.
+	legacy := &captureReceipt{Schema: captureReceiptSchema, CaptureID: journalID, Status: captureReceiptCommitted, Stage: string(takejournal.Committed),
+		Revision: edit.Revision, SourceRevision: edit.SourceRevision, Track: edit.Track, Scene: edit.Scene}
+	legacy.setDigest(digest)
+	if journal, err := s.takes.Get(journalID); err == nil {
+		legacy.AfterRevision = journal.After
 	}
-	return id, s.commitTake(id, edit.Revision, nil)
+	if sourceRevision, err := project.ReadScoreRevision(s.path); err == nil {
+		legacy.AfterSourceRevision = sourceRevision
+	}
+	_ = s.saveCaptureReceipt(legacy)
+	return journalID, nil, nil
 }
 
 // auditionTake renders one bounded voice on the host. The browser only plays

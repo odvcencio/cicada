@@ -108,6 +108,18 @@ func (s *studio) commitTakeFiles(id, expected string, candidate []byte, env *edi
 	if err != nil {
 		return err
 	}
+	// Recheck the project source receipt (which covers imported sources the
+	// entry revision cannot see) before building a candidate from it. A
+	// changed imported file is a retained source conflict, never a commit
+	// against stale definitions.
+	if expectedSources != "" {
+		if err := checkStudioSourceRevision(s.path, expectedSources); err != nil {
+			if e := s.takes.Mark(id, takejournal.Conflict); e != nil {
+				return e
+			}
+			return fmt.Errorf("%w: %v", errTakeRevision, err)
+		}
+	}
 	var p *project.Project
 	if candidate == nil {
 		if t.Timeline != nil {
@@ -248,12 +260,18 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	responseTake := s.captureID
+	var responseReceipt *captureReceipt
 	fail := func(err error) {
 		status := http.StatusUnprocessableEntity
-		if errors.Is(err, errTakeRevision) {
+		if errors.Is(err, errTakeRevision) || errors.Is(err, edits.ErrProjectChanged) || errors.Is(err, errCaptureIDConflict) {
 			status = http.StatusConflict
 		}
-		studioJSON(w, status, map[string]any{"error": err.Error(), "take": responseTake, "retained": true})
+		body := map[string]any{"error": err.Error(), "take": responseTake, "retained": true}
+		if responseReceipt != nil {
+			body["captureReceipt"] = responseReceipt
+			body["captureId"] = responseReceipt.CaptureID
+		}
+		studioJSON(w, status, body)
 	}
 	if err := s.openTakes(); err != nil {
 		fail(err)
@@ -265,8 +283,11 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 			fail(errors.New("stop native capture before importing a browser take"))
 			return
 		}
-		id, err := s.importBrowserTake(edit)
-		responseTake = id
+		id, receipt, err := s.importBrowserTake(edit)
+		if id != "" {
+			responseTake = id
+		}
+		responseReceipt = receipt
 		if err != nil {
 			fail(err)
 			return
@@ -487,6 +508,7 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 			fail(err)
 			return
 		}
+		s.markCaptureReceiptCommitted(edit.TakeID)
 	default:
 		fail(errors.New("take action must be arm, record, start, stop, recover, select, comp, listen, listen-loop, import or audition"))
 		return
@@ -496,7 +518,12 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
-	studioJSON(w, http.StatusOK, map[string]any{"revision": studioRevision(source), "source": string(source), "take": responseTake, "takes": s.takeProjection(), "activeCapture": s.captureID})
+	body := map[string]any{"revision": studioRevision(source), "source": string(source), "take": responseTake, "takes": s.takeProjection(), "activeCapture": s.captureID}
+	if responseReceipt != nil {
+		body["captureReceipt"] = responseReceipt
+		body["captureId"] = responseReceipt.CaptureID
+	}
+	studioJSON(w, http.StatusOK, body)
 }
 
 func takeRoot(score string) string { dir, _ := takejournal.ProjectRoot(score); return dir }
