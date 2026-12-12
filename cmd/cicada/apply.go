@@ -29,19 +29,21 @@ func applyCommand(args []string) error {
 
 // applyResult is what one apply run did, for the text and JSON outputs.
 type applyResult struct {
-	path            string
-	diff            string
-	revisionBefore  string
-	revisionAfter   string
-	written, dryRun bool
-	unchanged       bool
-	intents         []edits.Intent
-	labels          []string
-	warnings        [][]string
-	files           []string
-	sources         []string             // the project's source paths, which messages name as jsonPath does
-	fileRevisions   []edits.FileRevision // the revision of each source file the apply read, relative to the project folder
-	label           string               // undo and redo: the label of the entry that was undone or redone
+	path                string
+	diff                string
+	revisionBefore      string
+	revisionAfter       string
+	sourceRevision      string
+	sourceRevisionAfter string
+	written, dryRun     bool
+	unchanged           bool
+	intents             []edits.Intent
+	labels              []string
+	warnings            [][]string
+	files               []string
+	sources             []string             // the project's source paths, which messages name as jsonPath does
+	fileRevisions       []edits.FileRevision // the revision of each source file the apply read, relative to the project folder
+	label               string               // undo and redo: the label of the entry that was undone or redone
 }
 
 // pathsAsJSON rewrites the project's source paths in text as jsonPath writes
@@ -205,6 +207,11 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 		env.Session = os.Getenv("CICADA_SESSION")
 	}
 	s := &studio{path: path, renderCheck: rendercheck.New(path)}
+	captured, err := capturedScoreRevision(path, before)
+	if err != nil {
+		return fail("read", err)
+	}
+	result.sourceRevision = captured
 	opts, err := s.editOptions(before, nil)
 	if err != nil {
 		return fail("read", err)
@@ -216,6 +223,9 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 	// The envelope's revision covers the entry; revisions covers the other
 	// files the intents were computed against.
 	if err := checkFileRevisions(opts, env.Revisions); err != nil {
+		return fail("revision_mismatch", err)
+	}
+	if err := checkSourceRevision(captured, env.SourceRevision); err != nil {
 		return fail("revision_mismatch", err)
 	}
 	endPlan := stagetime.Start("apply.plan")
@@ -239,6 +249,9 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 		}
 	}
 	result.unchanged = bytes.Equal(before, applied.Source) && len(result.files) == 0
+	if candidate, err := candidateSourceRevision(path, applied); err == nil {
+		result.sourceRevisionAfter = candidate
+	}
 	if !write || env.DryRun || result.unchanged {
 		return result, nil
 	}
@@ -262,10 +275,18 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 	endWrite := stagetime.Start("apply.write")
 	err = writeFixedRevisionChecked(path, before, applied.Source, info.Mode().Perm(), beforeSwap, func() error {
 		defer stagetime.Start("apply.render_check")()
+		if err := verifyProjectUnchanged(path, captured, env.SourceRevision, opts, env.Revisions); err != nil {
+			return err
+		}
 		return s.verifyRenderIdentity(applied.RenderChecked, applied.RenderIdentity, applied.RenderRecheck)
 	})
 	endWrite()
 	if err != nil {
+		var fileErr *fileRevisionError
+		var projectErr *projectRevisionError
+		if errors.As(err, &fileErr) || errors.As(err, &projectErr) {
+			return fail("revision_mismatch", err)
+		}
 		return fail("write", err)
 	}
 	if err := studioWriteAuxiliaryFiles(changedFiles); err != nil {
@@ -311,6 +332,11 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 		return fail("read", err)
 	}
 	result.revisionBefore = edits.Revision(before)
+	// Best effort: a broken project the history can still restore keeps
+	// restoring byte-exactly, so a capture failure disables the veto
+	// rather than the restore. The per-file history checks still apply.
+	captured, _ := capturedScoreRevision(path, before)
+	result.sourceRevision = captured
 
 	var entry editlog.HistoryEntry
 	var restored []byte
@@ -351,6 +377,9 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 	result.diff = intentDiff(before, &edits.Result{Source: restored, Files: diffFiles}, filepath.Base(path), root)
 	result.revisionAfter = edits.Revision(restored)
 	result.unchanged = bytes.Equal(before, restored) && len(restoredFiles) == 0
+	if candidate, err := candidateSourceRevision(path, &edits.Result{Source: restored, Files: diffFiles}); err == nil {
+		result.sourceRevisionAfter = candidate
+	}
 	verb := "undo"
 	if redo {
 		verb = "redo"
@@ -381,7 +410,17 @@ func runUndoRedo(scorePath string, redo, write bool, author, session string, bef
 	if err != nil {
 		return fail("write", err)
 	}
-	if err := writeFixedRevisionChecked(path, before, restored, info.Mode().Perm(), beforeSwap, nil); err != nil {
+	var undoVeto func() error
+	if captured != "" {
+		undoVeto = func() error {
+			return verifyProjectUnchanged(path, captured, "", edits.Options{Path: path}, nil)
+		}
+	}
+	if err := writeFixedRevisionChecked(path, before, restored, info.Mode().Perm(), beforeSwap, undoVeto); err != nil {
+		var projectErr *projectRevisionError
+		if errors.As(err, &projectErr) {
+			return fail("revision_mismatch", err)
+		}
 		return fail("write", err)
 	}
 	if err := restoreAuxiliaryFiles(restoredFiles); err != nil {
@@ -520,20 +559,22 @@ func fileChanged(before, after []byte) bool {
 const applySchema = "cicada.apply.v1"
 
 type applyDocument struct {
-	Schema         string               `json:"schema"`
-	Score          string               `json:"score,omitempty"`
-	OK             bool                 `json:"ok"`
-	Written        bool                 `json:"written"`
-	DryRun         bool                 `json:"dry_run"`
-	Changed        bool                 `json:"changed"`
-	RevisionBefore string               `json:"revision_before,omitempty"`
-	RevisionAfter  string               `json:"revision_after,omitempty"`
-	Label          string               `json:"label,omitempty"`
-	Intents        []applyIntentJSON    `json:"intents"`
-	Files          []string             `json:"files,omitempty"`
-	FileRevisions  []edits.FileRevision `json:"file_revisions,omitempty"`
-	Diff           string               `json:"diff"`
-	Error          *applyErrorJSON      `json:"error,omitempty"`
+	Schema              string               `json:"schema"`
+	Score               string               `json:"score,omitempty"`
+	OK                  bool                 `json:"ok"`
+	Written             bool                 `json:"written"`
+	DryRun              bool                 `json:"dry_run"`
+	Changed             bool                 `json:"changed"`
+	RevisionBefore      string               `json:"revision_before,omitempty"`
+	RevisionAfter       string               `json:"revision_after,omitempty"`
+	SourceRevision      string               `json:"source_revision,omitempty"`
+	SourceRevisionAfter string               `json:"source_revision_after,omitempty"`
+	Label               string               `json:"label,omitempty"`
+	Intents             []applyIntentJSON    `json:"intents"`
+	Files               []string             `json:"files,omitempty"`
+	FileRevisions       []edits.FileRevision `json:"file_revisions,omitempty"`
+	Diff                string               `json:"diff"`
+	Error               *applyErrorJSON      `json:"error,omitempty"`
 }
 
 // applyIntentJSON is one intent of the batch and what it did, in the words of
@@ -574,7 +615,7 @@ type applyErrorJSON struct {
 var applyErrorCodes = []string{"usage", "read", "decode", "revision_mismatch", "intent_refused", "invalid_result", "nothing_to_undo", "nothing_to_redo", "write"}
 
 func applyResultDocument(result applyResult, err error) applyDocument {
-	document := applyDocument{Schema: applySchema, Score: jsonPath(result.path), OK: err == nil, Written: result.written, DryRun: result.dryRun, Changed: result.revisionAfter != "" && !result.unchanged, RevisionBefore: result.revisionBefore, RevisionAfter: result.revisionAfter, Label: result.label, Intents: []applyIntentJSON{}, Files: result.files, FileRevisions: result.fileRevisions, Diff: result.diff}
+	document := applyDocument{Schema: applySchema, Score: jsonPath(result.path), OK: err == nil, Written: result.written, DryRun: result.dryRun, Changed: result.revisionAfter != "" && !result.unchanged, RevisionBefore: result.revisionBefore, RevisionAfter: result.revisionAfter, SourceRevision: result.sourceRevision, SourceRevisionAfter: result.sourceRevisionAfter, Label: result.label, Intents: []applyIntentJSON{}, Files: result.files, FileRevisions: result.fileRevisions, Diff: result.diff}
 	for i, intent := range result.intents {
 		entry := applyIntentJSON{Index: i, Kind: intent.Kind()}
 		if i < len(result.labels) {
@@ -603,6 +644,17 @@ func applyResultDocument(result applyResult, err error) applyDocument {
 		var compiled *scoreDiagnosticError
 		if errors.As(err, &compiled) {
 			failure.Diagnostic, failure.Expected, failure.Found = compiled.diagnostic.Code, compiled.diagnostic.Expected, compiled.diagnostic.Found
+		}
+		var fileErr *fileRevisionError
+		var projectErr *projectRevisionError
+		switch {
+		case errors.As(err, &fileErr) && !fileErr.Unknown:
+			failure.File, failure.Expected, failure.Found = revisionErrorFile(fileErr.Path), fileErr.Want, fileErr.Got
+		case errors.As(err, &projectErr):
+			failure.File, failure.Expected, failure.Found = revisionErrorFile(projectErr.Path), projectErr.FileWant, projectErr.FileGot
+			if failure.Expected == "" {
+				failure.Expected, failure.Found = projectErr.Want, projectErr.Got
+			}
 		}
 		var refusal *edits.NoteError
 		if errors.As(err, &refusal) {

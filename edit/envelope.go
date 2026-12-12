@@ -12,10 +12,16 @@ const EnvelopeVersion = 1
 type Envelope struct {
 	Version  int
 	Revision string // revision the intents were computed against; "" skips the check in Apply (cicada apply fills it)
-	Author   string
-	Session  string
-	DryRun   bool
-	Intents  []Intent
+	// SourceRevision is the project revision the intents were computed
+	// against: project.Sources.ScoreRevision() over the score files, the
+	// manifest and the imported library definitions (sample payloads
+	// excluded). "" checks none. cicada apply and Studio refuse the batch
+	// when the saved definitions have changed since.
+	SourceRevision string
+	Author         string
+	Session        string
+	DryRun         bool
+	Intents        []Intent
 	// Revisions names, for other source files of the project, the revision
 	// each was at when the intents were computed (cicada apply --json reports
 	// them as file_revisions). The host refuses the batch when a listed file
@@ -31,13 +37,14 @@ type FileRevision struct {
 }
 
 type envelopeWire struct {
-	Version   int               `json:"version"`
-	Revision  string            `json:"revision,omitempty"`
-	Author    string            `json:"author,omitempty"`
-	Session   string            `json:"session,omitempty"`
-	DryRun    bool              `json:"dryrun,omitempty"`
-	Revisions []FileRevision    `json:"revisions,omitempty"`
-	Intents   []json.RawMessage `json:"intents"`
+	Version        int               `json:"version"`
+	Revision       string            `json:"revision,omitempty"`
+	SourceRevision string            `json:"source_revision,omitempty"`
+	Author         string            `json:"author,omitempty"`
+	Session        string            `json:"session,omitempty"`
+	DryRun         bool              `json:"dryrun,omitempty"`
+	Revisions      []FileRevision    `json:"revisions,omitempty"`
+	Intents        []json.RawMessage `json:"intents"`
 }
 
 func (e Envelope) MarshalJSON() ([]byte, error) {
@@ -45,7 +52,7 @@ func (e Envelope) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(envelopeWire{Version: e.Version, Revision: e.Revision, Author: e.Author, Session: e.Session, DryRun: e.DryRun, Revisions: e.Revisions, Intents: raw})
+	return json.Marshal(envelopeWire{Version: e.Version, Revision: e.Revision, SourceRevision: e.SourceRevision, Author: e.Author, Session: e.Session, DryRun: e.DryRun, Revisions: e.Revisions, Intents: raw})
 }
 
 func (e *Envelope) UnmarshalJSON(data []byte) error {
@@ -73,7 +80,7 @@ func (e *Envelope) UnmarshalJSON(data []byte) error {
 		}
 		intents = append(intents, intent)
 	}
-	*e = Envelope{Version: wire.Version, Revision: wire.Revision, Author: wire.Author, Session: wire.Session, DryRun: wire.DryRun, Revisions: wire.Revisions, Intents: intents}
+	*e = Envelope{Version: wire.Version, Revision: wire.Revision, SourceRevision: wire.SourceRevision, Author: wire.Author, Session: wire.Session, DryRun: wire.DryRun, Revisions: wire.Revisions, Intents: intents}
 	return nil
 }
 

@@ -132,6 +132,9 @@ var (
 	mcpCheckNotes = withPositions(map[string]string{
 		"errors":                                 "error diagnostics across the scores",
 		"scores.revision":                        "SHA-256 of the score's bytes in hex; the revision cicada apply checks",
+		"scores.source_revision":                 "project revision over the score files, manifest and imported library definitions (sample payloads excluded); send it as source_revision to apply to refuse a changed project",
+		"scores.file_revisions.path":             "project source file (or the manifest), relative to the project folder",
+		"scores.file_revisions.revision":         "SHA-256 of that file's bytes in hex; send file_revisions back as revisions to apply",
 		"scores.diagnostics.severity":            "error or warning",
 		"scores.diagnostics.hint":                "advice in words",
 		"scores.diagnostics.fix":                 "a repair proven on the score at fix.revision",

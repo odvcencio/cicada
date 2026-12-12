@@ -175,6 +175,8 @@ func EnvelopeFields() []IntentField {
 	return []IntentField{
 		{Name: "version", Type: "integer", Required: true, Values: []string{"1"}, Meaning: "envelope format version"},
 		{Name: "revision", Type: "string", Meaning: "revision the intents were computed against (the SHA-256 of the score bytes, in hex); apply refuses the batch when the score has changed since"},
+		{Name: "source_revision", Type: "string", Meaning: "project revision the intents were computed against (over the score files, the manifest and the imported library definitions, sample payloads excluded); apply refuses the batch when any saved definition has changed since"},
+		{Name: "revisions", Type: "array", Items: "object", Meaning: "per-file revisions of other project sources (and the manifest) the intents were computed against, each an object with path and revision; apply refuses the batch with revision_mismatch, naming the file, when one has changed since"},
 		{Name: "author", Type: "string", Meaning: "who made the edit, recorded in the edit log (default: cli)"},
 		{Name: "session", Type: "string", Meaning: "session identifier recorded in the edit log"},
 		{Name: "dryrun", Type: "boolean", Meaning: "validate and print the diff but never write, even with --write"},

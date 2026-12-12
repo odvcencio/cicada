@@ -134,16 +134,29 @@ What a flag accepts is listed in the intent's `warnings` in
 than written half done when the result would not validate.
 `cicada intents --json` lists each one's fields and `reasons`.
 
-The envelope can include `revision`, `author`, `session`, `dryrun` and
-`revisions`. A supplied revision must match the exact score bytes; omit it to
-use the current revision. `revision` covers only the score given to
-`cicada apply`; `revisions` lists other source files of the project, each as
-`{"path": …, "revision": …}`, at the revisions the intents were computed
-against (a dry run with `--json` reports every file's revision in the same
-form as `file_revisions`), and the batch is refused with
-`revision_mismatch` when one of them has changed. Without `revisions`, a
-change to another file between the dry run and the apply goes unnoticed: the
-apply reads every file again and computes the edit from what it finds.
+The envelope can include `revision`, `source_revision`, `author`, `session`,
+`dryrun` and `revisions`. A supplied revision must match the exact score
+bytes; omit it to use the current revision. `revision` covers only the
+score given to `cicada apply`; `revisions` lists other source files of the
+project and its `cicada.mod`, each as `{"path": …, "revision": …}`, at the
+revisions the intents were computed against (a dry run with `--json`
+reports every file's revision in the same form as `file_revisions`, and
+`cicada check --json` reports the same pair per score), and the batch is
+refused with `revision_mismatch` when one of them has changed.
+`source_revision` is the project revision over all of those definitions
+plus the imported library definitions (sample payloads keep their separate
+integrity checks): a dry run and `cicada check --json` report it as
+`source_revision`, and a written apply reports the candidate's as
+`source_revision_after`. Send both receipts to commit exactly the
+previewed project. Either way, the apply also rechecks the saved
+definitions immediately before the write: a pattern file, the manifest or
+an imported instrument changed while the batch was being prepared refuses
+the write with `revision_mismatch`, naming the file, and writes nothing,
+even when the envelope carried no receipts. Without `revisions` or
+`source_revision`, a change between the dry run and the apply still goes
+unnoticed as a preview mismatch (the apply reads every file again and
+computes the edit from what it finds); it is only the prepare-to-write
+window the veto covers unconditionally.
 
 A batch that changes several files writes the score first, then each other
 file, and checks each one against the bytes the apply read at its start; if a

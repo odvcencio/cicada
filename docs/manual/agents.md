@@ -454,7 +454,14 @@ diagnostics cover every listed file (each names its `file`) and whose
 folder is checked on its own and `scores` lists every one. `revision` is the
 SHA-256 of the score file's bytes in hex, the form `cicada apply` compares with
 an envelope's `revision`: put it in the next envelope for that score. It is
-absent only when the score cannot be read.
+absent only when the score cannot be read. Each entry also carries
+`source_revision`, the project revision over the score files, the manifest
+and the imported library definitions (sample payloads excluded), and
+`file_revisions`, each owned source file's revision (the manifest
+included) by its project-relative `path`: send them back as an envelope's
+`source_revision` and `revisions` and `cicada apply` refuses, naming the
+file, any definition that changed since the check. Both are absent only
+when the score's project cannot be read.
 
 Each diagnostic has its `code`, `severity`, `message` and `file`. `start` is
 the position the checker reports: `line` and `column` count from 1, columns
@@ -606,10 +613,16 @@ or to the one field.
 
 `cicada apply <score> <intents.json> --json` reports what the batch did:
 `revision_before` and `revision_after` (the SHA-256 of the score's bytes),
+`source_revision` (the project revision the apply read: the score files, the
+manifest and the imported library definitions, sample payloads excluded) and
+`source_revision_after` (the candidate's project revision; send it as the
+next envelope's `source_revision`),
 whether the score `changed` and was `written`, the unified `diff`, any other
 `files` the batch changes, `file_revisions` with the revision of every source
-file the apply read (put them in the envelope's `revisions` to have the apply
-refuse a file that changed since; see [Editors](editors.md)), and for each
+file the apply read, the manifest included (put them in the envelope's
+`revisions`, and `source_revision` in its `source_revision`, to have the
+apply refuse a file, the manifest or an imported definition that changed
+since; see [Editors](editors.md)), and for each
 intent its `index` (from 0), `kind`, the `label` the edit history records and,
 when the intent made a change its flag accepted (such as `reseed`),
 `warnings` with one line for each. The batch is one revision, so the diff
@@ -621,7 +634,7 @@ When the batch fails, `error.code` is one of:
 - `usage`: the arguments are wrong.
 - `read`: the score or the intents file cannot be read.
 - `decode`: the JSON does not match the envelope or an intent's kind.
-- `revision_mismatch`: the envelope's `revision` (or the disk revision for `--undo`/`--redo`) is not the score's.
+- `revision_mismatch`: the envelope's `revision` (or the disk revision for `--undo`/`--redo`) is not the score's, a file in its `revisions` or its `source_revision` changed since the intents were computed, or a saved definition changed while the batch was prepared, just before the write. The error names the changed `file` where it can, with `expected` and `found` its revisions (or the project revisions when it cannot).
 - `intent_refused`: an intent is refused.
 - `invalid_result`: the edited score does not compile.
 - `nothing_to_undo`: no prior written edit exists in history for `--undo`.
@@ -1835,7 +1848,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `library` | `path` | `cicada.library.v1` (`lib list --json`, `lib show --json`) |
 | `params` | `voice`, `scope`, `control` | `cicada.params_index.v1` without arguments (`params --json --index`, about 19 KB), `cicada.params.v1` with them (`params --json --voice <voice> --scope <kind> <control>`) |
 | `new_song` | `path`, `title`, `limiter` | `cicada.new_song.v1` — scaffolds a valid edition-2 score inside `--root` without overwriting existing files |
-| `apply` | `score`, `revision`, `intents`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --json`) — previews or writes revision-checked edits and records undo history |
+| `apply` | `score`, `revision`, `source_revision`, `revisions`, `intents`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --json`) — previews or writes revision-checked edits and records undo history; replay a preview's `source_revision` and `file_revisions` (as `revisions`) to commit exactly the previewed sources |
 | `undo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --undo --json`) — previews or restores the score before its last written edit |
 | `redo` | `score`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --redo --json`) — previews or reapplies the last undone edit |
 | `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `normalize`, `export`, `macros`, `state` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root`, optionally with `--macro` / `--state` overrides |

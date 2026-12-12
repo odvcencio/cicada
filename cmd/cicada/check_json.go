@@ -67,12 +67,20 @@ func checkFailureJSON(stdout io.Writer, options checkOptions, manifest, code str
 // score's bytes in hex, the form cicada apply checks an envelope's revision
 // against; it is empty only when the score cannot be read.
 type checkScoreReport struct {
-	File        string                  `json:"file"`
-	Revision    string                  `json:"revision,omitempty"`
-	Valid       bool                    `json:"valid"`
-	Diagnostics []checkDiagnosticReport `json:"diagnostics"`
-	Browser     *checkBrowserReport     `json:"browser_profile,omitempty"`
-	Packs       []checkPackReport       `json:"packs,omitempty"`
+	File     string `json:"file"`
+	Revision string `json:"revision,omitempty"`
+	// SourceRevision is the project revision of the definitions the
+	// checker read (Sources.ScoreRevision: score files, manifest and
+	// imported library definitions, sample payloads excluded); put it
+	// in an apply envelope's source_revision to have the apply refuse a
+	// project that changed since. FileRevisions names each owned file's
+	// revision (the manifest included) for an envelope's revisions.
+	SourceRevision string                  `json:"source_revision,omitempty"`
+	FileRevisions  []edits.FileRevision    `json:"file_revisions,omitempty"`
+	Valid          bool                    `json:"valid"`
+	Diagnostics    []checkDiagnosticReport `json:"diagnostics"`
+	Browser        *checkBrowserReport     `json:"browser_profile,omitempty"`
+	Packs          []checkPackReport       `json:"packs,omitempty"`
 }
 
 // checkPosition is a place in a source file. Line and column count from 1;
@@ -174,6 +182,14 @@ func checkScoreJSON(path string, options checkOptions) checkScoreReport {
 		report.Revision = edits.Revision(inspection.source)
 	} else if source, readErr := os.ReadFile(path); readErr == nil {
 		report.Revision = edits.Revision(source)
+	}
+	if inspection.sources != nil {
+		report.SourceRevision = inspection.sources.ScoreRevision()
+		opts := edits.Options{Path: path, ManifestPath: inspection.sources.ManifestPath, Sources: inspection.sources.Files}
+		if opts.ManifestPath != "" {
+			opts.Manifest, _ = os.ReadFile(opts.ManifestPath)
+		}
+		report.FileRevisions = fileRevisions(opts)
 	}
 	if err != nil {
 		var sourceErr *project.SourceError
