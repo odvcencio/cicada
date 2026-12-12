@@ -184,6 +184,8 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	}))
 	app.Page("GET /{$}", s.page)
 	app.Page("GET /studio", s.shell)
+	// The literal publish route wins over the generic /__capture/{op} mount.
+	app.Mount("POST /__capture/publish", http.HandlerFunc(s.serveBrowserPublish))
 	app.Mount("POST /__capture/{op}", http.HandlerFunc(s.serveBrowserSpool))
 	if b == nil {
 		return &workspaceHandler{Handler: app.Build(), startupPath: startupPath}, nil
