@@ -779,10 +779,11 @@ func Encode(cfg engine.Config) ([]byte, error) {
 			if keysImageEnabled && spec.Kind == engine.VoiceKeys && pattern.Expression != nil {
 				return nil, imageError("keyboard voices do not support per-note expression")
 			}
-			if pattern.Humanize != 0 {
+			// Shared with pattern command uploads: humanize and pattern feel
+			// are fields no portable encoding carries.
+			if field := portablePatternField(&pattern); field == "humanize" {
 				return nil, imageError("portable images have no pattern humanize")
-			}
-			if seq.HasFeel(&pattern) {
+			} else if field != "" {
 				return nil, imageError("portable images have no pattern nudge or lane swing")
 			}
 			w.byte(pattern.Len)
@@ -801,8 +802,12 @@ func Encode(cfg engine.Config) ([]byte, error) {
 					return nil, imageError("missing drum lane bank")
 				}
 				for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
-					if bank.Drums != nil && seq.HasFeel(&bank.Drums[slot][lane]) {
-						return nil, imageError("portable images have no pattern nudge or lane swing")
+					if bank.Drums != nil {
+						if field := portablePatternField(&bank.Drums[slot][lane]); field == "humanize" {
+							return nil, imageError("portable images have no pattern humanize")
+						} else if field != "" {
+							return nil, imageError("portable images have no pattern nudge or lane swing")
+						}
 					}
 					for step := uint8(0); step < pattern.Len; step++ {
 						w.u32(bank.Drums[slot][lane].Steps[step])
