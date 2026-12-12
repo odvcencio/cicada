@@ -48,13 +48,30 @@ test: test-build-tools
 	node host/web/chord_capability_test.cjs
 	node --test host/web/render-quantum.test.cjs host/web/scene-tempo.test.cjs
 
-.PHONY: test-ci-core test-cmd-shard test-cmd-shard-check
+.PHONY: test-ci-core test-ci-core-fast test-ci-core-slow test-ci-core-node test-cmd-shard test-cmd-shard-check
 
 # CI runs ./cmd/cicada in parallel shards (see scripts/cmdshard), so the core
 # target covers every other package. It skips TestRenderPathsAgree, which CI
 # runs in its own job (make test-render-paths). `make test` still runs everything.
+# test-ci-core runs every package but cmd/cicada in one go test, then the Node
+# tests, as m0-core does. native-go127 splits it in two jobs that run side by
+# side: test-ci-core-fast (everything but the two slowest packages) and
+# test-ci-core-slow (render and phrase, 541 s and 460 s of test time on 12
+# December, which held the single job over the 20-minute rule).
+CORE_SLOW_PKGS := m31labs.dev/cicada/render m31labs.dev/cicada/phrase
+
 test-ci-core: test-build-tools
 	go test $$(go list ./... | grep -v '^m31labs.dev/cicada/cmd/cicada$$') -skip '^TestRenderPathsAgree$$' -count=1
+	$(MAKE) --no-print-directory test-ci-core-node
+
+test-ci-core-fast: test-build-tools
+	go test $$(go list ./... | grep -v -x -e 'm31labs.dev/cicada/cmd/cicada' $(foreach p,$(CORE_SLOW_PKGS),-e '$(p)')) -count=1
+	$(MAKE) --no-print-directory test-ci-core-node
+
+test-ci-core-slow:
+	go test $(CORE_SLOW_PKGS) -skip '^TestRenderPathsAgree$$' -count=1
+
+test-ci-core-node:
 	node --test cmd/cicada/studio-chord-grid.test.cjs cmd/cicada/browser_cpu_node.test.cjs scripts/demo-browser/soak-timing.test.cjs scripts/demo-browser/server-url.test.cjs cmd/cicada/state-poll.test.cjs cmd/cicada/source-written.test.cjs cmd/cicada/audio-sync-client.test.cjs
 	node host/web/chord_capability_test.cjs
 	node --test host/web/render-quantum.test.cjs host/web/scene-tempo.test.cjs

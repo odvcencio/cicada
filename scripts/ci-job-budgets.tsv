@@ -23,6 +23,7 @@
 2	pr	Classify changed files
 17	pr	Native Go 1.27.3 (core minimum remains 1.25)
 15	pr	Native Go 1.27.3, cmd/cicada in three shards
+14	pr	Native Go 1.27.3, render and phrase
 2	pr	Commit metadata hygiene
 4	pr	Repository and documentation checks
 15	pr	PCM24 parity (amd64, WASM)
