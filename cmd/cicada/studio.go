@@ -70,6 +70,7 @@ type studio struct {
 	nativeMIDI          studioMIDIInput
 	browserAudio        bool
 	browserSnapshots    browserSnapshotCache
+	browserCommands     *browserCommandChannel
 	sessionID           string
 	live                *studioLive
 	renderCheck         edits.RenderCheck // caches song-to-arrange renders by source revision
@@ -178,7 +179,7 @@ func studioCommand(args []string) (result error) {
 	handler := studio.routes()
 	var serviceToken string
 	if !serviceOnly {
-		handler = studio.domainRoutes()
+		handler = withBrowserChildIdentity(studio.domainRoutes())
 		handler, serviceToken, err = privateStudioService(handler)
 		if err != nil {
 			return err
@@ -409,6 +410,9 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	// service switch; the qualification mux keeps serving the image alone.
 	if !qualification {
 		mux.HandleFunc("GET /api/browser/v1/plan", s.browserPlanHandler)
+		mux.HandleFunc("POST /api/browser/v1/command", s.browserCommandHandler)
+		mux.HandleFunc("GET /api/browser/v1/status", s.browserCommandStatusHandler)
+		mux.HandleFunc("POST /api/browser/v1/session", s.browserSessionHandler)
 	}
 	mux.HandleFunc("GET /_gosx/audio/cicada-kernel.wasm", s.browserKernelWASM)
 	mux.HandleFunc("GET /api/export", s.exportStatus)
