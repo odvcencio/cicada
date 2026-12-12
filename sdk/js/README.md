@@ -18,7 +18,7 @@ forward decoded kernel messages to `game.handle`. The manifest comes from
 `project.DirectorSurfaceOf` in the Go module. Tick arguments use `bigint` and
 are absolute 960-PPQ transport ticks; omitted ticks submit now.
 
-See the [SDK reference and game examples](https://github.com/odvcencio/cicada/blob/main/docs/manual/game-director.md)
+See the [SDK reference](https://github.com/odvcencio/cicada/blob/main/docs/manual/game-director.md)
 for initialization, message-buffer handling, scheduling, and error reporting.
 
 For headphone positioning, pass the capability bits from the worklet's ready

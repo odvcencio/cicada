@@ -122,14 +122,6 @@ func TestChordGridProjectsAllPitchesAndExplicitActions(t *testing.T) {
 			pitches := []int{62, 65, 69, 72}[:count]
 			spellings := []string{"d4", "f4", "a4", "c5"}[:count]
 			source := strings.Replace(studioChordScore, "[d4 f4 a4]", "["+strings.Join(spellings, " ")+"]", 1)
-			handler, err := studioHandler(studioTestPath(t, source))
-			if err != nil {
-				t.Fatal(err)
-			}
-			page := studioCall(t, handler, "/", nil)
-			if page.Code != http.StatusOK {
-				t.Fatal(page.Body.String())
-			}
 			p := chordGridProject(t, []byte(source))
 			rows := pitchRows(p.Patterns[0].Data, 4)
 			var active []int
@@ -143,17 +135,6 @@ func TestChordGridProjectsAllPitchesAndExplicitActions(t *testing.T) {
 			}
 			if !reflect.DeepEqual(active, pitches) {
 				t.Fatalf("active rows %v, want %v", active, pitches)
-			}
-			for _, pitch := range pitches {
-				label := fmt.Sprintf(`data-pitch="%d" aria-label="Remove %s from harmony step 1 chord"`, pitch, midiNote(uint8(pitch)))
-				if !strings.Contains(page.Body.String(), label) {
-					t.Fatalf("missing pitch action %s", label)
-				}
-			}
-			for _, label := range []string{`aria-label="Add D♯4 to harmony step 1 chord"`, `aria-label="Clear chord to rest in harmony Step 1, chord`, `single remaining note uses normal set/clear editing`} {
-				if !strings.Contains(page.Body.String(), label) {
-					t.Fatalf("missing honest chord UI %s", label)
-				}
 			}
 			cell := makeViewCell(0, p.Patterns[0].Data[0], false)
 			for _, pitch := range pitches {

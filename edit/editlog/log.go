@@ -15,13 +15,24 @@ import (
 
 // Record is one committed edit.
 type Record struct {
-	Revision string            `json:"revision"`
-	Parent   string            `json:"parent"`
-	Author   string            `json:"author"`
-	Session  string            `json:"session"`
-	At       time.Time         `json:"at"`
-	Label    string            `json:"label,omitempty"`
-	Intents  []json.RawMessage `json:"intents"`
+	Revision string    `json:"revision"`
+	Parent   string    `json:"parent"`
+	Author   string    `json:"author"`
+	Session  string    `json:"session"`
+	At       time.Time `json:"at"`
+	Label    string    `json:"label,omitempty"`
+	// Op is the publication operation ID that committed this record (see
+	// transaction.go); empty for records written by other paths. It makes
+	// appending during recovery idempotent.
+	Op string `json:"op,omitempty"`
+	// RequestID, RequestHash, Generation and GenerationAfter carry the
+	// write's request identity (see requests.go/generation.go); empty
+	// for records written by other paths.
+	RequestID       string            `json:"request_id,omitempty"`
+	RequestHash     string            `json:"request_hash,omitempty"`
+	Generation      string            `json:"generation,omitempty"`
+	GenerationAfter string            `json:"generation_after,omitempty"`
+	Intents         []json.RawMessage `json:"intents"`
 }
 
 // Path is the log file beside the score.
@@ -38,7 +49,7 @@ func Commit(env edit.Envelope, parent, revision, label string, at time.Time) (Re
 	if raw == nil {
 		raw = []json.RawMessage{}
 	}
-	return Record{Revision: revision, Parent: parent, Author: env.Author, Session: env.Session, At: at, Label: label, Intents: raw}, nil
+	return Record{Revision: revision, Parent: parent, Author: env.Author, Session: env.Session, At: at, Label: label, RequestID: env.RequestID, Generation: env.Generation, Intents: raw}, nil
 }
 
 // AppendCommit appends record as one line and syncs the file.

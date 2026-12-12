@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,117 @@ func (b *boundedStderr) Reset() {
 	b.buf = b.buf[:0]
 }
 
+// slotWorkerHandle is the close/kill surface for a running worker,
+// reachable without s.mu so Close can unblock a hung worker RPC (which
+// holds s.mu) before waiting for the pipeline goroutine.
+type slotWorkerHandle struct {
+	stdin  io.WriteCloser
+	stdout io.ReadCloser
+	proc   *os.Process
+}
+
+// carryStagingCapacity bounds QueueEvent staging for both paths.
+const carryStagingCapacity = maxStreamEvents
+
+// stagingRing is a bounded producer-serialized event ring. Producers
+// publish under Slot.stageMu; the async callback consumes a published
+// snapshot without locking (single consumer). The synchronous path
+// drains under stageMu.
+type stagingRing struct {
+	buf  []Event
+	mask uint32
+	head atomic.Uint32
+	tail atomic.Uint32
+}
+
+func (r *stagingRing) init(capacity int) {
+	if r.buf != nil {
+		return
+	}
+	n := uint32(2)
+	for n < uint32(capacity) {
+		n <<= 1
+	}
+	r.buf = make([]Event, n)
+	r.mask = n - 1
+	r.head.Store(0)
+	r.tail.Store(0)
+}
+
+// queue publishes ev; caller must hold stageMu. False when full.
+func (r *stagingRing) queue(ev Event) bool {
+	if r.buf == nil {
+		return false
+	}
+	tail := r.tail.Load()
+	if tail-r.head.Load() >= uint32(len(r.buf)) {
+		return false
+	}
+	r.buf[tail&r.mask] = ev
+	r.tail.Store(tail + 1)
+	return true
+}
+
+// copyTo copies the published prefix into dst without locking (async
+// callback, single consumer) and advances the consumer head.
+func (r *stagingRing) copyTo(dst []Event) int {
+	if r.buf == nil {
+		return 0
+	}
+	head := r.head.Load()
+	n := r.tail.Load() - head
+	if uint32(len(dst)) < n {
+		n = uint32(len(dst))
+	}
+	for i := uint32(0); i < n; i++ {
+		dst[i] = r.buf[(head+i)&r.mask]
+	}
+	r.head.Store(head + n)
+	return int(n)
+}
+
+func (r *stagingRing) clear() {
+	if r.buf == nil {
+		return
+	}
+	r.head.Store(r.tail.Load())
+}
+
+func (s *Slot) clearStaged() {
+	s.stageMu.Lock()
+	s.stageRing.clear()
+	s.stageMu.Unlock()
+}
+
+// initAsyncCarry builds the staging ring, shared carry and callback
+// scratch. OpenSlot calls it at open; hand-built slots (tests) get the
+// same constructor treatment on first async use rather than callback-
+// time growth of individual buffers.
+func (s *Slot) initAsyncCarry() {
+	if s.carry != nil {
+		return
+	}
+	s.stageRing.init(carryStagingCapacity)
+	// Size the parameter table from the fetched catalog so a catalog
+	// at or beyond the default capacity cannot fill every cell at
+	// open and starve runtime inserts of their recovery cells:
+	// max(default, 2*len(catalog)), capped at maxSlotCarryParams.
+	paramCapacity := defaultCarryParams
+	if n := 2 * len(s.carryParamIDs); n > paramCapacity {
+		paramCapacity = n
+	}
+	if paramCapacity > maxSlotCarryParams {
+		paramCapacity = maxSlotCarryParams
+	}
+	s.carry = newCarryForSlot(CarryConfig{
+		VoiceCapacity: s.cfg.AsyncVoices,
+		CLAPNotes:     s.info.CLAPNotes,
+		ParamCapacity: paramCapacity,
+		ParamIDs:      s.carryParamIDs,
+	})
+	s.asyncIn = make([]Event, defaultCarryMaxIncoming)
+}
+
 // Slot hosts a single CLAP plugin instance inside an isolated, persistent
 // cicada-clap-worker --stream subprocess.
 type Slot struct {
@@ -91,8 +203,11 @@ type Slot struct {
 	crashCount    atomic.Uint64
 	droppedEvents atomic.Uint64
 
-	stageMu sync.Mutex
-	staged  []Event
+	// stageMu serializes control-side producers publishing into the
+	// staging ring (and the synchronous drain). The async callback
+	// never locks it: it snapshots the published ring prefix.
+	stageMu   sync.Mutex
+	stageRing stagingRing
 
 	cachedParams map[uint32]float64
 	lastState    []byte
@@ -100,6 +215,30 @@ type Slot struct {
 	reqScratch []byte
 	repScratch []byte
 	txPayload  []byte
+
+	// Asynchronous pipeline (nil in synchronous/offline mode). Created
+	// once by OpenSlot when SlotConfig.Async is set; pipelineGen is
+	// bumped on Reset/Restart so in-flight replies are discarded.
+	pipeline      *Pipeline
+	pipelineGen   atomic.Uint64
+	pluginLatency atomic.Uint32
+	asyncFramePos int64
+	// carry is the shared carry (carry.go), owned by the single async
+	// callback goroutine. asyncIn is its combined staging+caller
+	// scratch, preallocated at open.
+	carry   *Carry
+	asyncIn []Event
+	// carryParamIDs is the plugin parameter catalog fetched on the
+	// control plane at OpenSlot (see OpenSlot) and pre-registered in
+	// the carry. Nil when the plugin reports no parameters or the
+	// fetch failed; runtime inserts are then chain-bounded by
+	// paramUpsert.
+	carryParamIDs []uint32
+	// asyncResetRequested is posted by Reset/Restart (any goroutine) and
+	// consumed by renderAsync, which drops attacks still queued in the
+	// carry FIFO (releases and parameters stay).
+	asyncResetRequested atomic.Bool
+	workerHandle        atomic.Pointer[slotWorkerHandle]
 }
 
 // OpenSlot starts a persistent cicada-clap-worker --stream subprocess, opens the
@@ -150,6 +289,48 @@ func OpenSlot(ctx context.Context, cfg SlotConfig) (*Slot, error) {
 	if err := s.startProcessLocked(ctx); err != nil {
 		return nil, err
 	}
+	if cfg.Async {
+		mode := PipelineInstrument
+		if s.info.HasAudioIn {
+			mode = PipelineEffect
+		}
+		pipe, err := NewPipeline(PipelineConfig{
+			MaxFrames: cfg.MaxFrames, Blocks: cfg.PipelineBlocks,
+			LatencyBlocks: cfg.PipelineLatencyBlocks, MaxEvents: maxStreamEvents,
+			Mode: mode,
+			Render: func(events []Event, inL, inR, outL, outR []float32) error {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return s.renderBlockLocked(events, inL, inR, outL, outR)
+			},
+		})
+		if err != nil {
+			_ = s.Close()
+			return nil, err
+		}
+		s.pipeline = pipe
+		s.pipelineGen.Store(1)
+		// Fetch the parameter catalog on the control plane (the
+		// plugin is configured by now) so the carry's chain check
+		// and hash-seed rescue run at construction, not per-callback.
+		// Only plugins reporting parameters are queried; on any
+		// fetch error the carry starts catalog-free and paramUpsert
+		// refuses runtime inserts past the chain limit.
+		if s.info.HasParams {
+			if params, err := s.GetParams(); err == nil {
+				ids := make([]uint32, len(params))
+				for i, pv := range params {
+					ids[i] = pv.ID
+				}
+				s.carryParamIDs = ids
+			}
+		}
+		s.initAsyncCarry()
+		if err := pipe.Start(); err != nil {
+			_ = s.Close()
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -177,6 +358,7 @@ func (s *Slot) startProcessLocked(ctx context.Context) error {
 	s.cmd = cmd
 	s.stdin = stdin
 	s.stdout = stdout
+	s.workerHandle.Store(&slotWorkerHandle{stdin: stdin, stdout: stdout, proc: cmd.Process})
 	s.state = StateReady
 
 	if err := s.openAndConfigureLocked(); err != nil {
@@ -239,6 +421,7 @@ func (s *Slot) openAndConfigureLocked() error {
 	s.info.OutputChannels = outCh
 	s.info.ParamCount = paramCount
 	s.info.LatencyFrames = latency
+	s.pluginLatency.Store(latency)
 	s.info.SampleRate = s.cfg.SampleRate
 	s.info.MaxFrames = s.cfg.MaxFrames
 	return nil
@@ -355,11 +538,15 @@ func (s *Slot) PID() int {
 func (s *Slot) QueueEvent(ev Event) bool {
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
-	if len(s.staged) >= maxStreamEvents {
+	if s.stageRing.buf == nil {
+		// Zero-value slots (tests) have no constructor; build the ring
+		// on the control side here rather than growing it later.
+		s.stageRing.init(carryStagingCapacity)
+	}
+	if !s.stageRing.queue(ev) {
 		s.droppedEvents.Add(1)
 		return false
 	}
-	s.staged = append(s.staged, ev)
 	return true
 }
 
@@ -386,17 +573,21 @@ func (s *Slot) QueueMIDI(frameOffset uint32, status, data1, data2 byte, noteID u
 
 func (s *Slot) drainStaged(extra []Event) []Event {
 	s.stageMu.Lock()
-	n := len(s.staged)
-	var out []Event
-	if n > 0 {
-		out = make([]Event, n+len(extra))
-		copy(out, s.staged)
-		copy(out[n:], extra)
-		s.staged = s.staged[:0]
-	} else {
-		out = extra
+	defer s.stageMu.Unlock()
+	if s.stageRing.buf == nil {
+		return extra
 	}
-	s.stageMu.Unlock()
+	head := s.stageRing.head.Load()
+	n := int(s.stageRing.tail.Load() - head)
+	if n == 0 {
+		return extra
+	}
+	out := make([]Event, 0, n+len(extra))
+	for i := 0; i < n; i++ {
+		out = append(out, s.stageRing.buf[(head+uint32(i))&s.stageRing.mask])
+	}
+	s.stageRing.clear()
+	out = append(out, extra...)
 	return out
 }
 
@@ -446,35 +637,23 @@ func (s *Slot) PushEvents(events []Event) error {
 	return nil
 }
 
-// Render processes one fixed-size stereo float32 block through the persistent
-// CLAP worker. inL/inR may be nil for instruments without audio input.
-func (s *Slot) Render(events []Event, inL, inR, outL, outR []float32) error {
+// renderBlockLocked is the former body of Render: one synchronous RPC
+// round trip. The caller must hold s.mu (the synchronous Render and the
+// pipeline worker goroutine both do). Keeping it separate is what moves
+// the RPC off the callback in async mode without changing the wire
+// protocol or offline behavior.
+func (s *Slot) renderBlockLocked(events []Event, inL, inR, outL, outR []float32) error {
 	frames := len(outL)
-	if frames == 0 || len(outR) != frames {
-		return fmt.Errorf("output stereo buffers must be non-empty and equal length")
+	if frames > s.cfg.MaxFrames {
+		return fmt.Errorf("frame count %d exceeds configured max_frames %d", frames, s.cfg.MaxFrames)
 	}
-	hasInput := inL != nil || inR != nil
-	if hasInput && (len(inL) != frames || len(inR) != frames) {
-		return fmt.Errorf("input stereo buffers must match output frame count %d", frames)
-	}
-
-	allEvents := s.drainStaged(events)
-	if len(allEvents) > maxStreamEvents {
-		allEvents = s.fitStreamEvents(allEvents)
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if frames > s.info.MaxFrames {
-		return fmt.Errorf("frame count %d exceeds configured max_frames %d", frames, s.info.MaxFrames)
-	}
-	for _, ev := range allEvents {
+	for _, ev := range events {
 		if ev.Kind == EventParam {
 			s.cachedParams[ev.ID] = ev.Value
 		}
 	}
-
-	need := 12 + len(allEvents)*wireEventBytes
+	hasInput := inL != nil || inR != nil
+	need := 12 + len(events)*wireEventBytes
 	if hasInput {
 		need += frames * 8
 	}
@@ -488,9 +667,9 @@ func (s *Slot) Render(events []Event, inL, inR, outL, outR []float32) error {
 		flags |= 1
 	}
 	binary.LittleEndian.PutUint32(payload[4:8], flags)
-	binary.LittleEndian.PutUint32(payload[8:12], uint32(len(allEvents)))
+	binary.LittleEndian.PutUint32(payload[8:12], uint32(len(events)))
 	off := 12
-	for _, ev := range allEvents {
+	for _, ev := range events {
 		encodeWireEvent(payload[off:off+wireEventBytes], ev)
 		off += wireEventBytes
 	}
@@ -515,8 +694,117 @@ func (s *Slot) Render(events []Event, inL, inR, outL, outR []float32) error {
 	return nil
 }
 
-func isMIDIAttack(ev Event) bool {
-	return ev.Kind == EventMIDI && ev.MIDI[0]&0xf0 == 0x90 && ev.MIDI[2] > 0
+// Render processes one fixed-size stereo float32 block through the persistent
+// CLAP worker. inL/inR may be nil for instruments without audio input.
+//
+// In synchronous mode (the default, used by offline freeze) Render blocks
+// on the worker RPC and the output is this block's wet signal. In
+// asynchronous mode (SlotConfig.Async) Render is the bounded callback
+// operation: it enqueues the block for the pipeline worker goroutine and
+// returns, filling outL/outR with the due block's wet reply or aligned
+// fallback (dry input for effects, silence for instruments). Async Render
+// must be called from a single callback goroutine; QueueEvent may still
+// be called from other goroutines. Async Render never returns a worker
+// error: failures surface as fallback audio plus the pipeline counters.
+func (s *Slot) Render(events []Event, inL, inR, outL, outR []float32) error {
+	frames := len(outL)
+	if frames == 0 || len(outR) != frames {
+		return fmt.Errorf("output stereo buffers must be non-empty and equal length")
+	}
+	hasInput := inL != nil || inR != nil
+	if hasInput && (len(inL) != frames || len(inR) != frames) {
+		return fmt.Errorf("input stereo buffers must match output frame count %d", frames)
+	}
+
+	// Compare against cfg (immutable after OpenSlot), never s.info:
+	// Restart rewrites s.info under s.mu on another goroutine.
+	if frames > s.cfg.MaxFrames {
+		return fmt.Errorf("frame count %d exceeds configured max_frames %d", frames, s.cfg.MaxFrames)
+	}
+	if pipe := s.pipeline; pipe != nil {
+		return s.renderAsync(pipe, events, inL, inR, outL, outR, frames)
+	}
+
+	allEvents := s.drainStaged(events)
+	if len(allEvents) > maxStreamEvents {
+		allEvents = s.fitStreamEvents(allEvents)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.renderBlockLocked(allEvents, inL, inR, outL, outR)
+}
+
+// renderAsync is the callback-side path of Render in async mode. It
+// never locks: staged events are taken as a snapshot of the bounded
+// staging ring (producers publish under stageMu; the callback only
+// reads the published tail), then the shared carry ingests staged +
+// caller events in musical order and drains into the reserved pipeline
+// slot. Reservation happens before any carry state advances, so a
+// dropped (unreserved) block consumes nothing. Carry budgets and the
+// pipeline submission width are independent.
+func (s *Slot) renderAsync(pipe *Pipeline, events []Event, inL, inR, outL, outR []float32, frames int) error {
+	if s.carry == nil {
+		s.initAsyncCarry()
+	}
+	if s.asyncResetRequested.Swap(false) {
+		s.droppedEvents.Add(uint64(s.carry.DropQueuedAttacks()))
+	}
+	block := PipelineBlock{
+		InL: inL, InR: inR, OutL: outL, OutR: outR,
+		FramePos: s.asyncFramePos, Generation: s.pipelineGen.Load(),
+	}
+	res, reserved := pipe.ReserveBlock(block)
+	s.asyncFramePos += int64(frames)
+
+	in := s.asyncIn
+	stagedN := s.stageRing.copyTo(in)
+	s.carry.BeginBlock()
+	// One logical ingest over staged + caller events: chunking the
+	// caller slice through this scratch would sort each chunk on its
+	// own and lose musical order (hence the latest parameter value)
+	// across chunk boundaries. ingestTwo sorts the concatenation
+	// without copying the caller slice.
+	s.carry.ingestTwo(in[:stagedN], events, frames)
+	sink := pipe.ReservationEvents(res)
+	n := s.carry.DrainInto(sink)
+	if reserved {
+		// Admission (if installed) was taken by ReserveBlock before
+		// any carry state advanced, and the reserved slot guarantees
+		// ring room, so publication cannot fail here; if it ever
+		// did, the slot is aborted rather than leaked.
+		if !pipe.PublishReservation(res, block, sink[:n]) {
+			pipe.AbortReservation(res)
+		}
+	}
+	return nil
+}
+
+// Pipeline returns the slot's asynchronous pipeline, or nil in
+// synchronous mode.
+func (s *Slot) Pipeline() *Pipeline { return s.pipeline }
+
+// PipelineLatencyFrames is the total fixed live latency in frames for a
+// uniform callback block size: the plugin's own latency plus the
+// pipeline delay. A mixer compensating a parallel dry path must delay
+// the dry signal by this many frames.
+func (s *Slot) PipelineLatencyFrames(blockFrames int) uint32 {
+	latency := s.pluginLatency.Load()
+	if s.pipeline != nil {
+		latency += uint32(s.pipeline.LatencyFrames(blockFrames))
+	}
+	return latency
+}
+
+// AdvancePipelineGeneration discards every in-flight pipeline reply:
+// blocks rendered before the bump are stale and will be answered with
+// fallback audio instead of being played. Reset and Restart advance the
+// generation themselves.
+func (s *Slot) AdvancePipelineGeneration() uint64 {
+	if s.pipeline == nil {
+		return 0
+	}
+	return s.pipelineGen.Add(1)
 }
 
 // fitStreamEvents reduces a batch to maxStreamEvents without losing a
@@ -524,6 +812,29 @@ func isMIDIAttack(ev Event) bool {
 // relative order, excess attacks are dropped (and counted), and any
 // mandatory events beyond the limit are re-staged for the next block.
 func (s *Slot) fitStreamEvents(events []Event) []Event {
+	kept := make([]Event, 0, maxStreamEvents)
+	var overflow []Event
+	kept, overflow = s.fitStreamEventsCore(events, kept, overflow)
+	if len(overflow) > 0 {
+		s.stageMu.Lock()
+		if s.stageRing.buf == nil {
+			s.stageRing.init(carryStagingCapacity)
+		}
+		for _, ev := range overflow {
+			if !s.stageRing.queue(ev) {
+				s.droppedEvents.Add(1)
+			}
+		}
+		s.stageMu.Unlock()
+	}
+	return kept
+}
+
+// fitStreamEventsCore is fitStreamEvents with caller-supplied output
+// buffers (preallocated on the callback path). It returns the kept
+// events and any mandatory overflow; the caller decides where overflow
+// goes next (re-staged into the staging ring).
+func (s *Slot) fitStreamEventsCore(events []Event, kept []Event, overflow []Event) ([]Event, []Event) {
 	mandatory := 0
 	for _, ev := range events {
 		if !isMIDIAttack(ev) {
@@ -534,8 +845,6 @@ func (s *Slot) fitStreamEvents(events []Event) []Event {
 	if attackBudget < 0 {
 		attackBudget = 0
 	}
-	kept := make([]Event, 0, maxStreamEvents)
-	var overflow []Event
 	attacks := 0
 	for _, ev := range events {
 		if isMIDIAttack(ev) {
@@ -553,12 +862,7 @@ func (s *Slot) fitStreamEvents(events []Event) []Event {
 			overflow = append(overflow, ev)
 		}
 	}
-	if len(overflow) > 0 {
-		s.stageMu.Lock()
-		s.staged = append(overflow, s.staged...)
-		s.stageMu.Unlock()
-	}
-	return kept
+	return kept, overflow
 }
 
 // SaveState captures the plugin's opaque CLAP state bytes.
@@ -613,9 +917,9 @@ func (s *Slot) GetParams() ([]ParamValue, error) {
 
 // Reset clears plugin voices and delay lines without closing the worker.
 func (s *Slot) Reset() error {
-	s.stageMu.Lock()
-	s.staged = s.staged[:0]
-	s.stageMu.Unlock()
+	s.AdvancePipelineGeneration()
+	s.asyncResetRequested.Store(true)
+	s.clearStaged()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -626,9 +930,9 @@ func (s *Slot) Reset() error {
 // Restart replaces a crashed or running worker process with a clean instance
 // and restores any previously captured state and cached parameter tweaks.
 func (s *Slot) Restart(ctx context.Context) error {
-	s.stageMu.Lock()
-	s.staged = s.staged[:0]
-	s.stageMu.Unlock()
+	s.AdvancePipelineGeneration()
+	s.asyncResetRequested.Store(true)
+	s.clearStaged()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -662,11 +966,79 @@ func (s *Slot) Restart(ctx context.Context) error {
 	return nil
 }
 
+// closeWorkerPipesAndKill unblocks any in-flight worker RPC without
+// taking s.mu (which that RPC holds): it closes the worker pipes and
+// kills the process through the atomic handle stored at process start.
+// The field fallback serves slots constructed without a process start
+// (tests); production slots always have a handle.
+func (s *Slot) closeWorkerPipesAndKill() {
+	if h := s.workerHandle.Load(); h != nil {
+		if h.stdin != nil {
+			_ = h.stdin.Close()
+		}
+		if h.stdout != nil {
+			_ = h.stdout.Close()
+		}
+		if h.proc != nil {
+			_ = h.proc.Kill()
+		}
+		return
+	}
+	if s.stdin != nil {
+		_ = s.stdin.Close()
+	}
+	if s.stdout != nil {
+		_ = s.stdout.Close()
+	}
+}
+
 // Close shuts down the persistent CLAP worker cleanly and releases all pipes.
+//
+// Ordering: the worker pipes are closed (and the process killed) before
+// waiting for the pipeline goroutine, whose current render may be
+// blocked reading a hung worker; Pipeline.Close's precondition is that
+// the owner releases the render first. The pipeline pointer is kept:
+// reassigning it would race an async Render on the callback goroutine,
+// and Submit on the stopped pipeline answers with fallback audio.
 func (s *Slot) Close() error {
-	s.stageMu.Lock()
-	s.staged = nil
-	s.stageMu.Unlock()
+	s.clearStaged()
+
+	if s.pipeline != nil {
+		pipeExited := false
+		select {
+		case <-s.pipeline.exited:
+			pipeExited = true
+		default:
+		}
+		if !pipeExited {
+			// Give an in-flight block a brief grace period to finish (and
+			// the synchronous shutdown below to stay graceful); a worker
+			// still busy after that is hung for our purposes.
+			deadline := time.Now().Add(300 * time.Millisecond)
+			for (s.pipeline.workerActive.Load() > 0 || !s.pipeline.reqRing.empty()) && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			// Close the pipeline in a goroutine and wait bounded: a
+			// block enqueued after the idle sample above can still hang
+			// the worker, so kill the worker whether or not a block was
+			// in flight at the sample, then wait bounded again instead
+			// of forever.
+			closedPipe := make(chan struct{})
+			go func() {
+				s.pipeline.Close()
+				close(closedPipe)
+			}()
+			select {
+			case <-closedPipe:
+			case <-time.After(250 * time.Millisecond):
+				s.closeWorkerPipesAndKill()
+				select {
+				case <-closedPipe:
+				case <-time.After(750 * time.Millisecond):
+				}
+			}
+		}
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

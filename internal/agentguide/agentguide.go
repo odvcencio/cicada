@@ -18,8 +18,9 @@ import _ "embed"
 var QuickStart string
 
 // QuickStartBudget is the largest the quick start may be, in bytes: about
-// 2,000 tokens at four bytes a token.
-const QuickStartBudget = 8200
+// 2,100 tokens at four bytes a token. It rose from 8,300 in CIC-24a3 to
+// state the recovered decision rule without trimming unrelated text.
+const QuickStartBudget = 8400
 
 // Lookup is a command an agent runs when it needs more than the quick start
 // gives. Command is written as the quick start writes it, with placeholders

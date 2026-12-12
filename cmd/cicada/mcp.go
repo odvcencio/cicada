@@ -214,11 +214,11 @@ func mcpToolTable() []mcpTool {
 		{mcpwire.Tool{Name: "apply", Title: "Apply edit intents", Description: "Preview or write revision-checked edit intents to a score (cicada.apply.v1). Set write:true to persist and record undo history." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "revisions": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}}, "required": []string{"path", "revision"}, "additionalProperties": false}}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpApply, applySchema,
 			"apply fewer intents per batch"},
-		{mcpwire.Tool{Name: "undo", Title: "Undo last score edit", Description: "Preview or apply byte-exact undo of the last edit recorded for a score (cicada.apply.v1)." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpUndo, applySchema,
+		{mcpwire.Tool{Name: "undo", Title: "Undo last score edit", Description: "Preview or write byte-exact undo of the last recorded edit (cicada.apply.v1)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpUndo, applySchema,
 			"inspect one score at a time"},
-		{mcpwire.Tool{Name: "redo", Title: "Redo last undone edit", Description: "Preview or apply byte-exact redo of an undone score edit (cicada.apply.v1)." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpRedo, applySchema,
+		{mcpwire.Tool{Name: "redo", Title: "Redo last undone edit", Description: "Preview or write byte-exact redo of the last undone edit (cicada.apply.v1)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpRedo, applySchema,
 			"inspect one score at a time"},
 		{mcpwire.Tool{Name: "render", Title: "Render a score to WAV", Description: "Render a score inside the root to a WAV inside the root, optionally targeting loudness (cicada.render.v1)." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "output": map[string]any{"type": "string", "description": "output path inside the root ending in .wav"}, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tail": map[string]any{"type": "string"}, "rate": map[string]any{"type": "integer"}, "bits": map[string]any{"type": "integer"}, "loudness": map[string]any{"type": "number"}, "true_peak_max": map[string]any{"type": "number"}, "loudness_tolerance": map[string]any{"type": "number", "minimum": 0, "maximum": 10, "description": "loudness tolerance in LU; an explicit 0 is kept"}, "normalize": map[string]any{"type": "boolean"}, "export": map[string]any{"type": "string"}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}}), OutputSchema: mcpRenderSchema(), Annotations: readWrite()}, mcpRender, renderSchema,
@@ -622,10 +622,12 @@ func mcpRedo(arguments json.RawMessage) (any, bool) {
 
 func mcpUndoRedo(arguments json.RawMessage, redo bool) (any, bool) {
 	var in struct {
-		Score   string `json:"score"`
-		Write   bool   `json:"write"`
-		Author  string `json:"author"`
-		Session string `json:"session"`
+		Score          string `json:"score"`
+		Revision       string `json:"revision"`
+		SourceRevision string `json:"source_revision"`
+		Write          bool   `json:"write"`
+		Author         string `json:"author"`
+		Session        string `json:"session"`
 	}
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(applySchema, "usage", err)
@@ -635,7 +637,7 @@ func mcpUndoRedo(arguments json.RawMessage, redo bool) (any, bool) {
 	}
 	runlog.Current().SetActor(in.Author)
 	runlog.Current().SetSession(in.Session)
-	res, err := runUndoRedo(in.Score, redo, in.Write, in.Author, in.Session, nil)
+	res, err := runUndoRedo(in.Score, redo, in.Write, in.Author, in.Session, in.Revision, in.SourceRevision, nil)
 	recordApplyResult(res, err)
 	return applyResultDocument(res, err), err != nil
 }

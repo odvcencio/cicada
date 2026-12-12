@@ -28,6 +28,17 @@ const CapabilityLiveGroups uint32 = 1 << 22
 // a song in a meter other than 4/4.
 const CapabilityMeters uint32 = 1 << 23
 
+// KernelAdvertisedCapabilities is the capability mask the stock kernel
+// reports from gosx_audio_capabilities, apart from the flavor-specific
+// keyboard bits the kernel module ORs in. Its value also depends on the
+// trackfx build tag (bits 11 and 12 are present only under !tinygo or
+// trackfx), so native builds see that superset while the core TinyGo
+// module reports fewer bits, and keys builds add KeysCapability on top.
+// It is the single definition shared by the kernel module and by tests
+// that check a host's supported mask covers it (a GoSX host refuses a
+// reactor advertising any bit outside its supported mask).
+const KernelAdvertisedCapabilities uint32 = CapabilityChords | CapabilityUnifiedImage | CapabilitySpatial | CapabilityPerformance | CapabilityGestures | CapabilityLiveIdentity | CapabilityLiveGroups | CapabilityMeters | CapabilitySharedControls | uint32(SupportedCapabilities)
+
 // portablePatternField names the first field of p that neither a portable
 // image nor the pattern-command ABI can carry: humanize, or pattern feel as
 // "nudge" (DelayTicks), "lane swing" (LaneSwing), or both. It returns ""

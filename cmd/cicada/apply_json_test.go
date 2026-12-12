@@ -12,16 +12,21 @@ import (
 )
 
 type applyJSONResult struct {
-	Schema         string            `json:"schema"`
-	OK             bool              `json:"ok"`
-	Written        bool              `json:"written"`
-	DryRun         bool              `json:"dry_run"`
-	Changed        bool              `json:"changed"`
-	RevisionBefore string            `json:"revision_before"`
-	RevisionAfter  string            `json:"revision_after"`
-	Intents        []applyIntentJSON `json:"intents"`
-	Diff           string            `json:"diff"`
-	Error          *applyErrorJSON   `json:"error"`
+	Schema          string            `json:"schema"`
+	OK              bool              `json:"ok"`
+	Written         bool              `json:"written"`
+	Published       bool              `json:"published"`
+	HistoryRecorded bool              `json:"history_recorded"`
+	LogAppended     bool              `json:"log_appended"`
+	OperationID     string            `json:"operation_id"`
+	RecoveryPending bool              `json:"recovery_pending"`
+	DryRun          bool              `json:"dry_run"`
+	Changed         bool              `json:"changed"`
+	RevisionBefore  string            `json:"revision_before"`
+	RevisionAfter   string            `json:"revision_after"`
+	Intents         []applyIntentJSON `json:"intents"`
+	Diff            string            `json:"diff"`
+	Error           *applyErrorJSON   `json:"error"`
 }
 
 const applyJSONScore = "cicada 2\ntempo 120\ntrack bass acid { cutoff = 620Hz }\ntrack lead piano {}\npattern riff { a1 . c2 . e2 . a1 . }\npattern take performance length=3840ticks {\n  note 60 at=960ticks length=480ticks velocity=90;\n}\nscene main { bass = riff lead = take }\nsong { main*2 }\n"
@@ -51,7 +56,7 @@ func runApplyJSON(t *testing.T, intents string, extra ...string) (applyJSONResul
 
 func TestApplyJSONReportsTheWrittenRevision(t *testing.T) {
 	result, err, score := runApplyJSON(t, `{"kind":"setparam","entity":"param:bass.cutoff","value":"900Hz"},{"kind":"setpatternsettings","entity":"pattern:riff","swing100":5600,"gate":60,"transpose":0}`, "--write")
-	if err != nil || !result.OK || !result.Written || !result.Changed || result.Error != nil {
+	if err != nil || !result.OK || !result.Written || !result.Published || !result.HistoryRecorded || !result.LogAppended || result.OperationID != "" || result.RecoveryPending || !result.Changed || result.Error != nil {
 		t.Fatalf("apply --json --write: %v %+v", err, result)
 	}
 	written, readErr := os.ReadFile(score)

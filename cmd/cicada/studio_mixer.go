@@ -975,12 +975,19 @@ func studioWriteAuxiliaryFiles(files []studioAuxiliaryFile, afterWrite ...func()
 	for i, file := range files {
 		if err := studioWriteAuxiliaryFile(file); err != nil {
 			err = fmt.Errorf("%s: %w", jsonPath(file.Path), err)
+			// Roll back every file already written and name each failure:
+			// a discarded rollback error would leave a half-written
+			// project looking like a clean refusal.
+			var rollbackFailures []string
 			for j := i - 1; j >= 0; j-- {
 				previous := files[j]
 				previous.Before, previous.After = previous.After, previous.Before
 				if rollbackErr := studioWriteAuxiliaryFile(previous); rollbackErr != nil {
-					err = fmt.Errorf("%w; auxiliary rollback: %v", err, rollbackErr)
+					rollbackFailures = append(rollbackFailures, fmt.Sprintf("%s: %v", jsonPath(previous.Path), rollbackErr))
 				}
+			}
+			if len(rollbackFailures) > 0 {
+				err = fmt.Errorf("%w; auxiliary rollback failed for %s", err, strings.Join(rollbackFailures, "; "))
 			}
 			return err
 		}

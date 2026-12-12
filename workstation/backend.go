@@ -86,6 +86,11 @@ func (b *backend) request(ctx context.Context, method, path string, input any) (
 		}
 		client = &copy
 	}
+	if method == http.MethodPost && (path == "/api/source" || path == "/api/instrument-build") {
+		copy := *client
+		copy.Timeout = 120 * time.Second // a capture-review accept commit must not die at the 15 s default while the core holds its commit lock
+		client = &copy
+	}
 	if method == http.MethodPost && (path == "/api/arrange" || path == "/api/create/polish") {
 		copy := *client
 		copy.Timeout = 60 * time.Second // a placement variation or mix polish checks rendered sound
@@ -116,6 +121,40 @@ func (b *backend) request(ctx context.Context, method, path string, input any) (
 		}
 		client = &copy
 	}
+	response, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("Tymbal service is unavailable: %w", err)
+	}
+	return response, nil
+}
+
+// postStream sends one streaming JSON body to the backend without assembling
+// it in memory. The publish route uses it for sealed capture imports, whose
+// base64 PCM body can dwarf the 4 KiB forwarding helper's inputs. The child
+// bearer and the source-revision receipt travel as headers, redirects are
+// never followed (the shared client already refuses them), and the exchange
+// is time-bounded so a stalled import cannot hold the workspace open.
+func (b *backend) postStream(ctx context.Context, path, sourceRevision string, body io.Reader) (*http.Response, error) {
+	u := *b.url
+	resource, err := url.ParseRequestURI(path)
+	if err != nil || resource.IsAbs() || resource.Host != "" {
+		return nil, fmt.Errorf("audio service resource must be a local path")
+	}
+	u.Path, u.RawPath, u.RawQuery = resource.Path, resource.RawPath, resource.RawQuery
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if sourceRevision != "" {
+		req.Header.Set("X-Cicada-Source-Revision", sourceRevision)
+	}
+	if b.token != "" {
+		req.Header.Set("Authorization", "Bearer "+b.token)
+	}
+	copy := *b.client
+	copy.Timeout = 2 * time.Minute // writing a full sealed take can take longer than a small command
+	client := &copy
 	response, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("Tymbal service is unavailable: %w", err)

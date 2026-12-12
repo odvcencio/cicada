@@ -10,10 +10,6 @@ import (
 
 func TestStudioRatchetAndChanceCellsWriteSource(t *testing.T) {
 	handler, path := studioTestHandler(t)
-	page := studioCall(t, handler, "/", nil)
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `data-pattern="pulse" data-step="0" data-modifier="ratchet"`) || !strings.Contains(page.Body.String(), `data-pattern="pulse" data-step="0" data-modifier="chance"`) {
-		t.Fatalf("Studio did not render ratchet and chance controls: %d", page.Code)
-	}
 	source := []byte(studioScore)
 	for _, edit := range []struct {
 		kind string

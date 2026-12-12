@@ -68,6 +68,21 @@ type SlotConfig struct {
 	SampleRate int
 	MaxFrames  int
 	Offline    bool
+
+	// Async puts Render on the bounded pipeline in pipeline.go: the
+	// callback-side Render only enqueues a block and returns the due
+	// block's reply (or fallback), while all worker RPC runs on the
+	// pipeline goroutine. The delay is PipelineLatencyBlocks blocks
+	// (default 1) on top of the plugin latency. Async is opt-in so the
+	// synchronous Render used by offline freeze is unchanged.
+	Async                 bool
+	PipelineBlocks        int
+	PipelineLatencyBlocks int
+	// AsyncVoices bounds admitted attacks tracked by the shared carry in
+	// async mode (release records reserved at commit). 0 means the
+	// default of 128; an attack beyond the limit is declined before
+	// publication and counted.
+	AsyncVoices int
 }
 
 // SlotInfo describes the opened and configured CLAP plugin capabilities.

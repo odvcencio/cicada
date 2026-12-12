@@ -100,10 +100,6 @@ func TestStudioMixerViewAndRoutes(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"tracks"`) || !strings.Contains(response.Body.String(), `"addresses"`) {
 		t.Fatalf("mixer view: %d %s", response.Code, response.Body.String())
 	}
-	script := studioCall(t, handler, "/studio-mix.js", nil)
-	if script.Code != http.StatusOK || !strings.Contains(script.Body.String(), "faderPositionToDb") {
-		t.Fatalf("Mix view script: %d %s", script.Code, script.Body.String())
-	}
 	var view studioMixerView
 	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)

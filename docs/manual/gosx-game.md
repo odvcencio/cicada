@@ -55,6 +55,9 @@ make build-kernel-wasm
 cp build/cicada-kernel.wasm assets/
 ```
 
+For the pack it loads, the game loads the module `gosxhost.KernelName(pack.Kernel)`
+names for that pack's flavor; the example above needs the core module.
+
 `--rate` picks 44100, 48000 (the default) or 96000 Hz. The file holds the compiled
 kernel image and the control manifest at that one rate, so the game's
 AudioContext must run at it. The pack starts with the magic `CICSCORE`, ends with
@@ -79,8 +82,15 @@ import (
 	"m31labs.dev/gosx/game/audio/worklet"
 )
 
-func startMusic(score, kernelWASM []byte) (*gosxhost.Music, error) {
+func startMusic(score []byte, loadKernel func(string) ([]byte, error)) (*gosxhost.Music, error) {
 	pack, err := gosxhost.ParsePack(score)
+	if err != nil {
+		return nil, err
+	}
+	if err := pack.Check(gosxhost.DefaultBackend()); err != nil {
+		return nil, err
+	}
+	kernelWASM, err := loadKernel(gosxhost.KernelName(pack.Kernel))
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +151,16 @@ voice line plays.
 
 ## Replace the score
 
-`node.Replace(newPack.Image, info)` swaps in a different score. With the Cicada
+Check the new pack first, then swap it in:
+
+```go
+if err := newPack.Check(gosxhost.DefaultBackend()); err != nil {
+	return err
+}
+node.Replace(newPack.Image, info)
+```
+
+`node.Replace` swaps in a different score. With the Cicada
 backend the swap lands on the next bar line with a 5 ms crossfade. The processor
 computes that bar line from the opening tempo of the new image, so a score whose
 scenes change tempo can land a few milliseconds off; scene changes inside one
@@ -167,6 +186,9 @@ processor under Node's `vm`; it does not run a browser audio thread.
 
 ## Limits
 
+- GoSX itself accepts a metered pack. Call `pack.Check` before
+  `kernel.Start` and `node.Replace`; it refuses a score whose meter is
+  not 4/4 by name, and so does `cicada game-score`.
 - One sample rate per pack, and the context must match it.
 - At most 16 tracks and 32 voices (the portable kernel limit); `cicada check
   --profile browser` shows each track's share.

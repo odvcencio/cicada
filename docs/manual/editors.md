@@ -140,7 +140,10 @@ bytes; omit it to use the current revision. `revision` covers only the
 score given to `cicada apply`. `revisions` lists the project's other source
 files and its `cicada.mod`, each as `{"path": …, "revision": …}`, and
 `source_revision` covers all of them plus the imported library definitions
-(sample payloads keep their own integrity checks). A dry run with `--json`
+(sample payloads keep their own integrity checks). `apply --undo`/`--redo
+--write` take `--revision` (the entry revision, or the project
+`source_revision`) and `--source-revision`; previews of undo/redo report
+`revision_after` and `source_revision_after` like apply previews. A dry run with `--json`
 and `cicada check --json` report both, as `file_revisions` and
 `source_revision`; a written apply reports the new project revision as
 `source_revision_after`. Send them back and the apply refuses with
@@ -151,16 +154,21 @@ just before the write and refuses the same way, writing nothing, when one
 changed while the batch was prepared.
 
 A batch that changes several files writes the score first, then each other
-file, and checks each one against the bytes the apply read at its start; if a
-write fails, the files already written are put back and the error names the
-file. The writes are not atomic across a crash: a crash between two writes
-can leave some files changed and others not. `cicada check` then reports the
-references that no longer resolve (a renamed track still named in another
-file, for example), and `.cicada/edits.jsonl` has no record of the batch,
-because the record is appended after the last write.
-`dryrun: true` prevents writes even with `--write`. `--author` and `--session`
-override envelope attribution; the default author is `cli` when the envelope
-has none. Successful writes append one record to `.cicada/edits.jsonl`.
+file, each checked against the bytes the apply read at its start; if a write
+fails, written files are put back and the error names the file. The writes
+are not atomic as a set across a crash: a crash between two writes can
+leave some files changed and others not. Before the first write it stages
+snapshots and a pending record with both revisions and the cursor move, so
+a crash instead reconciles at the next writing apply, undo or redo
+(`--write`): the complete old or new state, exactly one Undo step and log
+record, or a refusal preserving a file changed outside history. That
+writing command stops after reconciling (code `recovered`). The one
+resend rule for agents, whoever reconciled first: Resend a write that did not return ok unchanged, with the same revision. Never put a new revision on a resend. On revision_mismatch, read the revision: if it equals the revision_after your preview reported, your edit is in; otherwise the score changed under you: read it again and decide. Undo/redo send it as `--revision`/`--source-revision` (or the MCP `revision`/`source_revision`). A preview or dry run never
+reconciles.
+`dryrun: true` prevents writes even with `--write`. `--author` and
+`--session` override envelope attribution; the default author is `cli`
+when the envelope has none. Successful writes append one record to
+`.cicada/edits.jsonl` (idempotently, by operation).
 
 Studio accepts the same envelope at `POST /api/intents`, with a required
 `revision`. It commits the whole batch as one undoable edit. A dry run returns

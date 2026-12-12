@@ -7,7 +7,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -18,37 +17,40 @@ import (
 	"m31labs.dev/cicada/project"
 )
 
+// browserTakeFixture builds the browser take as Go capture timing records:
+// two count-in preroll frames (the first block's engine frame is -2), a
+// two-frame device gap before the second block, and three trailing lost
+// frames the worker never delivered (rawFrames 13 over 8 written frames).
 func browserTakeFixture(t *testing.T) *studioBrowserTake {
 	t.Helper()
-	// Use F's actual adapter and writer, rather than inventing their wire data.
-	const script = `
-require('../../host/web/capture.js');
-const {CaptureWriter}=require('../../host/web/capture-worker.js');
-(async()=>{
-  const blocks=[],chunks=[];
-  let offset=0,queue=Promise.resolve();
-  const store={metadata:{channels:2,sampleRate:48000},async append(record,bytes){record.offset=offset;record.length=bytes.length;offset+=bytes.length;blocks.push(record);chunks.push(Buffer.from(bytes));},async finish(){}};
-  const writer=new CaptureWriter(store);
-  const port={postMessage(packet){queue=queue.then(()=>writer.append(packet));}};
-  const adapter=new CicadaCapture({port,channels:2,epoch:7},48000,{postMessage(){}});
-  adapter.receive({op:'begin',countInFrames:2});
-  adapter.process([[new Float32Array([0,.125,.25,.375]),new Float32Array([0,-.125,-.25,-.375])]],4,0,120000,true);
-  await queue;
-  adapter.gap=2;
-  adapter.process([[new Float32Array([.5,.625,.75,.875]),new Float32Array([-.5,-.625,-.75,-.875])]],4,2,120000,true);
-  await queue;
-  const summary=await writer.finish(3);
-  console.log(JSON.stringify({sampleRate:48000,channels:2,pcm:Buffer.concat(chunks).toString('base64'),blocks:blocks.map(({timing,rawFrame,offset,length})=>({timing,rawFrame,offset,length})),rawFrames:summary.rawFrames,incomplete:summary.incomplete}));
-})().catch(error=>{console.error(error);process.exitCode=1});`
-	output, err := exec.Command("node", "-e", script).CombinedOutput()
-	if err != nil {
-		t.Fatalf("browser capture fixture: %v\n%s", err, output)
+	const rate, channels, countInFrames = 48000, 2, 2
+	left := []float32{0, .125, .25, .375, .5, .625, .75, .875}
+	right := []float32{0, -.125, -.25, -.375, -.5, -.625, -.75, -.875}
+	pcm := make([]byte, 0, len(left)*channels*4)
+	for i := range left {
+		for _, value := range []float32{left[i], right[i]} {
+			var b [4]byte
+			binary.LittleEndian.PutUint32(b[:], math.Float32bits(value))
+			pcm = append(pcm, b[:]...)
+		}
 	}
-	var take studioBrowserTake
-	if err := json.Unmarshal(output, &take); err != nil {
+	first := capture.Block{EngineEpoch: 1, DeviceEpoch: 7, EngineFrame: -countInFrames, SampleRate: rate, Period: 4, Frames: 4, Layout: capture.LayoutStereo}
+	second := capture.Block{EngineEpoch: 1, DeviceEpoch: 7, EngineFrame: 2, DeviceFrame: 4, SampleRate: rate, Period: 4, Frames: 4, Layout: capture.LayoutStereo, Flags: capture.QueueOverrun, GapFrames: 2}
+	return &studioBrowserTake{Rate: rate, Channels: channels, PCM: pcm, RawFrames: 13, Incomplete: true, Blocks: []studioBrowserBlock{
+		{Timing: first, RawFrame: 0, Offset: 0, Length: 32},
+		{Timing: second, RawFrame: 6, Offset: 32, Length: 32},
+	}}
+}
+
+func browserImportEdit(t *testing.T, s *studio, captureID string) studioEdit {
+	t.Helper()
+	source, err := os.ReadFile(s.path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return &take
+	take := browserTakeFixture(t)
+	take.CaptureID = captureID
+	return studioEdit{Action: "import", Revision: studioRevision(source), SourceRevision: studioProjectReceipt(t, s.path), Track: "vox", Scene: "main", Capture: take}
 }
 
 func assertTakeSampler(t *testing.T, s *studio, id string, left, right []float32) {
@@ -152,13 +154,23 @@ func TestCapturedTakePublishesAndRendersExactSamples(t *testing.T) {
 	})
 	t.Run("browser-preroll-and-gaps", func(t *testing.T) {
 		s := newTakeStudio(t, t.TempDir())
-		response := studioCall(t, s.routes(), "/api/takes", studioEdit{Action: "import", Revision: studioRevision([]byte(audioTakeScore)), Track: "vox", Scene: "main", Capture: browserTakeFixture(t)})
+		response := studioCall(t, s.routes(), "/api/takes", browserImportEdit(t, s, "capture-preroll-1"))
 		if response.Code != http.StatusOK {
 			t.Fatalf("browser publication: %d %s", response.Code, response.Body)
 		}
-		var result struct{ Take string }
+		var result struct {
+			Take           string         `json:"take"`
+			CaptureReceipt captureReceipt `json:"captureReceipt"`
+		}
 		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 			t.Fatal(err)
+		}
+		if result.CaptureReceipt.CaptureID != "capture-preroll-1" || result.CaptureReceipt.JournalID != result.Take ||
+			result.CaptureReceipt.Status != captureReceiptCommitted || result.CaptureReceipt.Digest == "" ||
+			result.CaptureReceipt.Revision != studioRevision([]byte(audioTakeScore)) || result.CaptureReceipt.AfterRevision == "" ||
+			result.CaptureReceipt.SourceRevision == "" || result.CaptureReceipt.AfterSourceRevision == "" ||
+			result.CaptureReceipt.AfterSourceRevision == result.CaptureReceipt.SourceRevision {
+			t.Fatalf("committed capture receipt missing fields: %+v", result.CaptureReceipt)
 		}
 		left := []float32{.25, .375, 0, 0, .5, .625, .75, .875, 0, 0, 0}
 		right := []float32{-.25, -.375, 0, 0, -.5, -.625, -.75, -.875, 0, 0, 0}
@@ -172,11 +184,12 @@ func TestCapturedTakePublishesAndRendersExactSamples(t *testing.T) {
 
 func TestBrowserTakeConflictRetainsPublishedAudio(t *testing.T) {
 	s := newTakeStudio(t, t.TempDir())
+	edit := browserImportEdit(t, s, "capture-conflict-1")
 	current := []byte(audioTakeScore + "// concurrent source edit\n")
 	if err := os.WriteFile(s.path, current, 0600); err != nil {
 		t.Fatal(err)
 	}
-	response := studioCall(t, s.routes(), "/api/takes", studioEdit{Action: "import", Revision: studioRevision([]byte(audioTakeScore)), Track: "vox", Scene: "main", Capture: browserTakeFixture(t)})
+	response := studioCall(t, s.routes(), "/api/takes", edit)
 	if response.Code != http.StatusConflict {
 		t.Fatalf("revision race: %d %s", response.Code, response.Body)
 	}
@@ -184,7 +197,17 @@ func TestBrowserTakeConflictRetainsPublishedAudio(t *testing.T) {
 	if len(takes) != 1 || takes[0].Stage != takejournal.Conflict || takes[0].Frames != 13 {
 		t.Fatalf("conflicted audio lost: %+v", takes)
 	}
-	response = studioCall(t, s.routes(), "/api/takes", studioEdit{Action: "recover", Revision: studioRevision(current), TakeID: takes[0].ID})
+	var conflict struct {
+		Take           string         `json:"take"`
+		CaptureReceipt captureReceipt `json:"captureReceipt"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &conflict); err != nil {
+		t.Fatal(err)
+	}
+	if conflict.Take != takes[0].ID || conflict.CaptureReceipt.JournalID != takes[0].ID || conflict.CaptureReceipt.Status != captureReceiptConflict {
+		t.Fatalf("409 did not keep the existing journal ID and conflict receipt: %+v", conflict)
+	}
+	response = studioCall(t, s.routes(), "/api/takes", studioEdit{Action: "recover", Revision: studioRevision(current), SourceRevision: studioProjectReceipt(t, s.path), TakeID: takes[0].ID})
 	if response.Code != http.StatusOK {
 		t.Fatalf("explicit recovery: %d %s", response.Code, response.Body)
 	}

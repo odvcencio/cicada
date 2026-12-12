@@ -1,0 +1,3 @@
+cmd/cicada/browser_cpu_node.js
+cmd/cicada/browser_cpu_node.test.cjs
+sdk/js/parity-client.mjs

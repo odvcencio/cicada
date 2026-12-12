@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -176,8 +175,15 @@ func TestM5IntentEnvelopeRoundTrip(t *testing.T) {
 	if err = json.Unmarshal(wire, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(in, out) {
-		t.Fatalf("round trip lost intent fields: %s", wire)
+	// The decoded envelope also carries the client's raw intent bytes
+	// for request hashing (CIC-24b2 Finding 9), which is provenance,
+	// not a public field: equality is over the public wire form.
+	outWire, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(outWire) != string(wire) {
+		t.Fatalf("round trip lost intent fields: %s (want %s)", outWire, wire)
 	}
 	for _, key := range []string{`"kind":"insertlibraryitem"`, `"itemkind":"effect"`, `"effectkind":"delay"`, `"endtick":120`, `"pitchcents":20`} {
 		if !strings.Contains(string(wire), key) {

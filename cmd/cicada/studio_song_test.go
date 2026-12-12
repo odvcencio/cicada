@@ -112,27 +112,29 @@ func TestArrangementAppendDuplicateReplaceAndDelete(t *testing.T) {
 	}
 }
 
+// The play-from controls render in the GoSX arrangement (workstation
+// TestHostControls "song navigation"); here the underlying block positions
+// are checked against the semantic song entries: each block starts where
+// the previous blocks' bars end.
 func TestStudioSongLaneOffersPlayFromEachBlock(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "song.cicada")
-	if err := os.WriteFile(path, []byte(studioSongScore), 0600); err != nil {
-		t.Fatal(err)
+	p := patternProject(t, []byte(studioSongScore))
+	want := []struct {
+		scene string
+		bar   int
+	}{
+		{"dusk", 1},
+		{"chorus", 3},
+		{"dusk", 4},
 	}
-	handler, err := studioHandler(path)
-	if err != nil {
-		t.Fatal(err)
+	if len(p.Song) != len(want) {
+		t.Fatalf("song entries: %+v", p.Song)
 	}
-	page := studioCall(t, handler, "/", nil)
-	if page.Code != http.StatusOK {
-		t.Fatalf("studio page: %d", page.Code)
-	}
-	for _, label := range []string{
-		"Play song from dusk, bar 1",
-		"Play song from chorus, bar 3",
-		"Play song from dusk, bar 4",
-	} {
-		if !strings.Contains(page.Body.String(), `aria-label="`+label+`"`) {
-			t.Fatalf("missing song play control %q", label)
+	bar := 1
+	for i, entry := range p.Song {
+		if entry.Scene != want[i].scene || bar != want[i].bar {
+			t.Fatalf("block %d starts at %s bar %d, want %s bar %d", i, entry.Scene, bar, want[i].scene, want[i].bar)
 		}
+		bar += int(entry.Bars)
 	}
 }
 
@@ -144,10 +146,6 @@ func TestStudioSongRouteUpdatesFileAndRejectsStaleRevision(t *testing.T) {
 	handler, err := studioHandler(path)
 	if err != nil {
 		t.Fatal(err)
-	}
-	page := studioCall(t, handler, "/", nil)
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `class="song timeline"`) || !strings.Contains(page.Body.String(), `class="song-grip"`) || !strings.Contains(page.Body.String(), `class="song-resize"`) || !strings.Contains(page.Body.String(), `data-index="2" data-bars="3"`) {
-		t.Fatalf("song lane controls missing: %d", page.Code)
 	}
 	revision := studioRevision([]byte(studioSongScore))
 	response := studioCall(t, handler, "/api/song", studioEdit{Revision: revision, Action: "move", Index: 0, Target: 2})

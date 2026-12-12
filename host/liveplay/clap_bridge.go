@@ -4,6 +4,7 @@ package liveplay
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -43,6 +44,10 @@ type clapActiveNote struct {
 	note      uint8
 	id        uint32
 	delivered bool // its note-on has been drained toward the slot
+	// releasePending marks a delivered attack whose panic/release-all
+	// release could not be queued yet (queue full). Ownership is kept
+	// until the release is accepted; drainNotes resumes it.
+	releasePending bool
 }
 
 // CLAPMode chooses whether a hosted CLAP slot acts as a track instrument or a
@@ -108,9 +113,18 @@ type clapSlotEntry struct {
 	errMu     sync.Mutex
 	lastError string
 
-	noteMu         sync.Mutex
-	liveNotes      []clap.Event
-	active         map[clapNoteKey]*clapActiveNote
+	noteMu    sync.Mutex
+	liveNotes []clap.Event
+	active    map[clapNoteKey]*clapActiveNote
+	// scratchKeys holds packed (id<<8|note) active keys for sorted
+	// iteration under noteMu (finding 4); scratchOffs is the return
+	// buffer of releaseAllLocked. Both are used only under noteMu.
+	scratchKeys []uint64
+	scratchOffs []clap.Event
+	// panicPending records that a panic/release-all could not queue
+	// every release yet; later blocks resume the rest (see drainNotes
+	// and renderCLAPSlots).
+	panicPending   atomic.Bool
 	droppedAttacks atomic.Uint64
 }
 
@@ -166,13 +180,21 @@ func (e *clapSlotEntry) queueNote(note, velocity uint8, on bool, noteID uint32) 
 		}
 		if prev, ok := e.active[key]; ok {
 			// Retrigger of the same identity: close the previous
-			// attack first so it can never be left sounding.
-			delete(e.active, key)
+			// attack first so it can never be left sounding. Ownership
+			// is kept until the release is queued; if the queue cannot
+			// take it the new attack is rejected explicitly and the old
+			// one stays owed a release (resumed by drainNotes).
 			if prev.delivered {
-				e.appendReleaseLocked(clap.Event{Kind: clap.EventMIDI, ID: noteID, MIDI: [3]byte{0x80, note, 0}})
+				if !e.appendReleaseLocked(clap.Event{Kind: clap.EventMIDI, ID: noteID, MIDI: [3]byte{0x80, note, 0}}) {
+					prev.releasePending = true
+					e.panicPending.Store(true)
+					e.droppedAttacks.Add(1)
+					return false
+				}
 			} else {
 				e.removePendingAttackLocked(key)
 			}
+			delete(e.active, key)
 		}
 		if len(e.liveNotes) >= clapNoteQueueCap-clapNoteReleaseReserve {
 			e.droppedAttacks.Add(1)
@@ -193,27 +215,96 @@ func (e *clapSlotEntry) queueNote(note, velocity uint8, on bool, noteID uint32) 
 		// Nothing is sounding for it, so nothing must be queued.
 		return true
 	}
-	delete(e.active, key)
 	if !prev.delivered {
 		// The attack never reached the slot; cancelling it is the
 		// release. No note-off is owed.
+		delete(e.active, key)
 		e.removePendingAttackLocked(key)
 		return true
 	}
-	e.appendReleaseLocked(clap.Event{Kind: clap.EventMIDI, ID: noteID, MIDI: [3]byte{0x80, note, 0}})
+	if !e.appendReleaseLocked(clap.Event{Kind: clap.EventMIDI, ID: noteID, MIDI: [3]byte{0x80, note, 0}}) {
+		// Queue full: keep ownership and let drainNotes resume the
+		// release on a later block instead of dropping it.
+		prev.releasePending = true
+		e.panicPending.Store(true)
+		return true
+	}
+	delete(e.active, key)
 	return true
 }
 
-// appendReleaseLocked queues a note-off, evicting the oldest pending
-// (undelivered) attack when the queue is full. Evicted attacks never
-// sounded, so dropping them needs no release; they are counted.
-func (e *clapSlotEntry) appendReleaseLocked(ev clap.Event) {
-	for len(e.liveNotes) >= clapNoteQueueCap {
+// tryAppendReleaseLocked queues a release without ever growing
+// liveNotes. It evicts the oldest pending (undelivered) attack when
+// the queue is full (evicted attacks never sounded, so they need no
+// release; they are counted). It reports false when the queue is full
+// of releases: the caller must keep the note's ownership and retry on
+// a later block. Attach preallocates the storage; this function never
+// grows the slice.
+//
+// There is deliberately NO dedupe scan (finding 3): ownership is
+// deleted when a release is accepted, so an owned note's release is
+// never already queued by a retry, and two owners sharing one wire
+// identity (a live note and a tapped note on the same key/ID) each
+// own a release that must both be delivered.
+func (e *clapSlotEntry) tryAppendReleaseLocked(ev clap.Event) bool {
+	for len(e.liveNotes) >= cap(e.liveNotes) {
 		if !e.evictOldestPendingAttackLocked() {
 			break
 		}
 	}
+	if len(e.liveNotes) >= cap(e.liveNotes) {
+		return false
+	}
 	e.liveNotes = append(e.liveNotes, ev)
+	return true
+}
+
+// canAppendReleasesLocked reports whether n more releases fit,
+// evicting oldest pending attacks first. It makes no queue entry, so
+// callers can check a whole chord all-or-nothing before queueing any
+// of it (finding 2).
+func (e *clapSlotEntry) canAppendReleasesLocked(n int) bool {
+	for len(e.liveNotes)+n > cap(e.liveNotes) {
+		if !e.evictOldestPendingAttackLocked() {
+			break
+		}
+	}
+	return len(e.liveNotes)+n <= cap(e.liveNotes)
+}
+
+// appendReleaseLocked is tryAppendReleaseLocked for callers that queue a
+// release whose ownership they delete only on success. It never grows
+// the slice on the audio path.
+func (e *clapSlotEntry) appendReleaseLocked(ev clap.Event) bool {
+	return e.tryAppendReleaseLocked(ev)
+}
+
+// resumeMarkedReleasesLocked queues releases for delivered attacks
+// whose release is still owed (releasePending), deleting ownership only
+// on acceptance, in ascending (id, note) order over preallocated
+// scratch (finding 4). noteMu must be held. When no marked attack
+// remains the panic flag is cleared here; the tapped side resumes in
+// the same drainNotes lock (finding 3) and re-sets the flag if it is
+// still incomplete.
+func (e *clapSlotEntry) resumeMarkedReleasesLocked() {
+	marked := false
+	remaining := false
+	for _, packed := range e.sortedActiveKeysLocked() {
+		k := unpackClapNoteKey(packed)
+		a, ok := e.active[k]
+		if !ok || !a.releasePending {
+			continue
+		}
+		marked = true
+		if e.tryAppendReleaseLocked(clap.Event{Kind: clap.EventMIDI, ID: k.id, MIDI: [3]byte{0x80, k.note, 0}}) {
+			delete(e.active, k)
+		} else {
+			remaining = true
+		}
+	}
+	if !marked || !remaining {
+		e.panicPending.Store(false)
+	}
 }
 
 func (e *clapSlotEntry) evictOldestPendingAttackLocked() bool {
@@ -239,8 +330,11 @@ func (e *clapSlotEntry) removePendingAttackLocked(key clapNoteKey) {
 }
 
 // releaseAllLocked drops every pending attack and queues a note-off for
-// every delivered attack. It returns the note-offs it queued. Pending
-// releases already queued keep their place ahead of the new ones.
+// every delivered attack, in ascending (id, note) order over
+// preallocated scratch (finding 4). It returns the note-offs it queued
+// in the entry's scratch buffer: the slice aliases scratchOffs and is
+// valid only until the next releaseAllLocked. Pending releases already
+// queued keep their place ahead of the new ones.
 func (e *clapSlotEntry) releaseAllLocked() []clap.Event {
 	kept := e.liveNotes[:0]
 	// liveNotes may only contain note events; pending attacks are
@@ -253,27 +347,30 @@ func (e *clapSlotEntry) releaseAllLocked() []clap.Event {
 		kept = append(kept, ev)
 	}
 	e.liveNotes = kept
-	var offs []clap.Event
-	if len(e.active) > 0 {
-		keys := make([]clapNoteKey, 0, len(e.active))
-		for k, a := range e.active {
-			if a.delivered {
-				keys = append(keys, k)
-			}
+	// Pending attacks just dropped need no release; forget them.
+	for k, a := range e.active {
+		if !a.delivered {
+			delete(e.active, k)
 		}
-		sort.Slice(keys, func(i, j int) bool {
-			if keys[i].id != keys[j].id {
-				return keys[i].id < keys[j].id
-			}
-			return keys[i].note < keys[j].note
-		})
-		for _, k := range keys {
-			ev := clap.Event{Kind: clap.EventMIDI, ID: k.id, MIDI: [3]byte{0x80, k.note, 0}}
-			offs = append(offs, ev)
-			e.liveNotes = append(e.liveNotes, ev)
-		}
-		e.active = make(map[clapNoteKey]*clapActiveNote)
 	}
+	offs := e.scratchOffs[:0]
+	for _, packed := range e.sortedActiveKeysLocked() {
+		k := unpackClapNoteKey(packed)
+		a, ok := e.active[k]
+		if !ok || !a.delivered {
+			continue
+		}
+		ev := clap.Event{Kind: clap.EventMIDI, ID: k.id, MIDI: [3]byte{0x80, k.note, 0}}
+		if e.tryAppendReleaseLocked(ev) {
+			offs = append(offs, ev)
+			delete(e.active, k)
+		} else {
+			// Keep ownership; drainNotes resumes the release.
+			a.releasePending = true
+			e.panicPending.Store(true)
+		}
+	}
+	e.scratchOffs = offs
 	return offs
 }
 
@@ -282,6 +379,29 @@ func (e *clapSlotEntry) releaseAllNotes() []clap.Event {
 	e.noteMu.Lock()
 	defer e.noteMu.Unlock()
 	return e.releaseAllLocked()
+}
+
+// packClapNoteKey packs a note key so ascending order is (id, note).
+func packClapNoteKey(k clapNoteKey) uint64 {
+	return uint64(k.id)<<8 | uint64(k.note)
+}
+
+func unpackClapNoteKey(packed uint64) clapNoteKey {
+	return clapNoteKey{id: uint32(packed >> 8), note: uint8(packed)}
+}
+
+// sortedActiveKeysLocked returns every active key packed, ascending,
+// in the entry's preallocated scratch. noteMu must be held. The
+// result aliases scratchKeys and must be consumed before the next
+// call. Zero allocations once the scratch has grown to fit.
+func (e *clapSlotEntry) sortedActiveKeysLocked() []uint64 {
+	keys := e.scratchKeys[:0]
+	for k := range e.active {
+		keys = append(keys, packClapNoteKey(k))
+	}
+	slices.Sort(keys)
+	e.scratchKeys = keys
+	return keys
 }
 
 func (e *clapSlotEntry) activeNoteCount() int {
@@ -294,7 +414,35 @@ func (e *clapSlotEntry) activeNoteCount() int {
 func (e *clapSlotEntry) DroppedAttacks() uint64 { return e.droppedAttacks.Load() }
 
 func (e *clapSlotEntry) drainNotes(dst []clap.Event) []clap.Event {
+	dst, _, _ = e.drainNotesTapped(dst, nil)
+	return dst
+}
+
+// drainNotesTapped is drainNotes plus the tapped panic resume
+// (finding 3): the caller expands its tapped chords into releases
+// (in sorted order, grouped with final markers; see
+// Player.buildPanicTapReleases) before the call, and this function
+// queues them under the same single noteMu hold that drains the
+// queue and resumes marked releases, all-or-nothing per chord
+// (finding 2). It returns how many of the tapped releases were
+// consumed (whole chords only); the caller deletes tapped ownership
+// for consumed chords after the lock is released — that map is
+// render-goroutine owned, so no second lock is taken on the block.
+// Resumed releases stay queued for the next drain.
+//
+// A retired entry (done) never takes a tapped release: Attach sets
+// done before taking prev.noteMu for the queue move, so under the
+// lock either the release was queued before the move and moved with
+// the queue, or the drain sees done, queues no tapped release, and
+// reports consumed=0 — ownership stays with the player for the new
+// entry's next block. Releases already queued in the entry still
+// drain normally. The bypass flag is read under the same noteMu
+// hold and returned, so the caller filters the drained block with
+// the value from the same critical section as the drain (finding 6:
+// SetBypass stores bypass under noteMu).
+func (e *clapSlotEntry) drainNotesTapped(dst []clap.Event, tapped []clapTappedRelease) ([]clap.Event, int, bool) {
 	e.noteMu.Lock()
+	bypassed := e.bypass.Load()
 	if len(e.liveNotes) > 0 {
 		dst = append(dst, e.liveNotes...)
 		for _, ev := range e.liveNotes {
@@ -306,8 +454,89 @@ func (e *clapSlotEntry) drainNotes(dst []clap.Event) []clap.Event {
 		}
 		e.liveNotes = e.liveNotes[:0]
 	}
+	// Resume releases a full queue deferred: the queue was just
+	// emptied above, under the lock drainNotes already holds, so the
+	// continuation needs no new lock on the callback. Resumed releases
+	// stay queued for the next drain (dst was already filled).
+	if e.panicPending.Load() {
+		e.resumeMarkedReleasesLocked()
+	}
+	consumed := 0
+	if !e.done.Load() {
+		consumed = e.queueTappedReleasesLocked(tapped)
+		if consumed < len(tapped) {
+			e.panicPending.Store(true)
+		}
+	}
 	e.noteMu.Unlock()
-	return dst
+	return dst, consumed, bypassed
+}
+
+// queueTappedReleasesLocked queues tapped release groups (each ending
+// in a final marker) all-or-nothing per chord, in the order given
+// (ascending NoteID). It returns the number of releases consumed —
+// whole chords only. noteMu must be held.
+func (e *clapSlotEntry) queueTappedReleasesLocked(tapped []clapTappedRelease) int {
+	consumed := 0
+	for start := 0; start < len(tapped); {
+		end := start + 1
+		for end < len(tapped) && !tapped[end-1].final {
+			end++
+		}
+		if !e.canAppendReleasesLocked(end - start) {
+			break
+		}
+		for _, tr := range tapped[start:end] {
+			e.liveNotes = append(e.liveNotes, tr.ev)
+		}
+		consumed = end
+		start = end
+	}
+	return consumed
+}
+
+// requeueReleases puts the MIDI releases of a drained block back at
+// the FRONT of the entry queue after the device rejected that block
+// (finding 8: ownership was already deleted when each release was
+// queued, so dropping the block would strand the note). A new attack
+// of the same identity may have been queued while the failing Render
+// ran; the retried releases are already late, so they go ahead of it
+// at FrameOffset 0. The queue shifts right inside its preallocated
+// capacity. It reports false when the queue still cannot take every
+// release; the caller then resets the device, which closes voices
+// itself.
+func (e *clapSlotEntry) requeueReleases(events []clap.Event) bool {
+	e.noteMu.Lock()
+	defer e.noteMu.Unlock()
+	n := 0
+	for _, ev := range events {
+		if ev.Kind == clap.EventMIDI && ev.MIDI[0]&0xf0 == 0x80 {
+			n++
+		}
+	}
+	if n == 0 {
+		return true
+	}
+	for len(e.liveNotes)+n > cap(e.liveNotes) {
+		if !e.evictOldestPendingAttackLocked() {
+			break
+		}
+	}
+	if len(e.liveNotes)+n > cap(e.liveNotes) {
+		return false
+	}
+	oldLen := len(e.liveNotes)
+	e.liveNotes = e.liveNotes[:oldLen+n]
+	copy(e.liveNotes[n:], e.liveNotes[:oldLen])
+	i := 0
+	for _, ev := range events {
+		if ev.Kind == clap.EventMIDI && ev.MIDI[0]&0xf0 == 0x80 {
+			ev.FrameOffset = 0
+			e.liveNotes[i] = ev
+			i++
+		}
+	}
+	return true
 }
 
 type clapBridgeSnapshot struct {
@@ -361,6 +590,11 @@ func (b *CLAPBridge) Attach(spec CLAPSlotSpec) error {
 		pluginPath: spec.PluginPath,
 		pluginID:   spec.PluginID,
 		pluginName: spec.PluginName,
+		// Preallocate so the panic path's tap releases append into
+		// spare capacity instead of growing on the render goroutine.
+		liveNotes:   make([]clap.Event, 0, clapNoteQueueCap+clapTapReleaseReserve),
+		scratchKeys: make([]uint64, 0, clapNoteQueueCap),
+		scratchOffs: make([]clap.Event, 0, clapNoteReleaseReserve),
 	}
 	entry.bypass.Store(spec.Bypass)
 
@@ -368,20 +602,54 @@ func (b *CLAPBridge) Attach(spec CLAPSlotSpec) error {
 	b.nextGen++
 	entry.generation = b.nextGen
 	prev := b.slots[spec.Track]
+	if prev != nil && prev.slot == spec.Slot {
+		// Finding 5: the same slot keeps sounding under the new entry.
+		// Transfer BEFORE publishing the new entry: queue prev's
+		// releases at the front of the new entry's queue and carry
+		// over still-owed ownership, so no attack queued on the new
+		// entry can precede a transferred release. prev's queue and
+		// ownership are cleared under prev.noteMu across the copy, so
+		// an old-snapshot drain cannot deliver the same releases a
+		// second time or race the copy. b.mu is held throughout (lock
+		// order b.mu -> noteMu, as in SetBypass); snapshot readers
+		// still see prev until the rebuild below.
+		prev.done.Store(true)
+		prev.releaseAllNotes() // drops pending attacks; queues delivered releases (queued releases are transferred below)
+		prev.noteMu.Lock()
+		entry.noteMu.Lock()
+		if entry.active == nil {
+			entry.active = make(map[clapNoteKey]*clapActiveNote)
+		}
+		for _, ev := range prev.liveNotes {
+			if ev.Kind == clap.EventMIDI && ev.MIDI[0] == 0x80 {
+				entry.liveNotes = append(entry.liveNotes, ev)
+			}
+		}
+		for k, a := range prev.active {
+			if a.delivered {
+				cp := *a
+				entry.active[k] = &cp
+				if cp.releasePending {
+					entry.panicPending.Store(true)
+				}
+			}
+		}
+		prev.liveNotes = prev.liveNotes[:0]
+		clear(prev.active)
+		entry.noteMu.Unlock()
+		prev.noteMu.Unlock()
+		b.slots[spec.Track] = entry
+		b.rebuildSnapshotLocked()
+		b.mu.Unlock()
+		return nil
+	}
 	b.slots[spec.Track] = entry
 	b.rebuildSnapshotLocked()
 	b.mu.Unlock()
 
 	if prev != nil && prev != entry {
 		prev.done.Store(true)
-		releases := prev.releaseAllNotes()
-		if prev.slot == spec.Slot && len(releases) > 0 {
-			// The same slot keeps sounding under the new entry:
-			// its releases go first, ahead of any new attack.
-			entry.noteMu.Lock()
-			entry.liveNotes = append(releases, entry.liveNotes...)
-			entry.noteMu.Unlock()
-		}
+		prev.releaseAllNotes()
 		if dev := prev.dev(); dev != nil && prev.slot != spec.Slot {
 			_ = dev.Close()
 		}
@@ -590,16 +858,34 @@ const (
 	clapTapReleaseReserve = 128
 )
 
+// clapTappedRelease is one tapped chord key's panic release plus the
+// NoteID that owns it; final marks the chord's last key, grouping
+// releases all-or-nothing (findings 2 and 3).
+type clapTappedRelease struct {
+	ev    clap.Event
+	id    int64
+	final bool
+}
+
 type clapRenderState struct {
 	bridge      atomic.Pointer[CLAPBridge]
 	taps        [blockFrames]engine.TapFrame
 	tapEngine   *engine.Engine
 	tapEvents   [engine.MaxTracks][]clap.Event
 	activeNotes [engine.MaxTracks]map[int64][]uint8
-	inL, inR    [blockFrames]float32
-	outL, outR  [blockFrames]float32
-	blockEvents []clap.Event
-	droppedTaps atomic.Uint64
+	// panicTapPending marks tracks whose tapped panic releases could
+	// not all be queued yet; renderCLAPSlots resumes them inside
+	// drainNotes (finding 3). Render-goroutine owned.
+	panicTapPending [engine.MaxTracks]bool
+	// panicTapIDs / tappedReleases are preallocated scratch for the
+	// sorted tapped panic resume (findings 3 and 4). Render-goroutine
+	// owned; grown once in New, reused every block.
+	panicTapIDs    []int64
+	tappedReleases []clapTappedRelease
+	inL, inR       [blockFrames]float32
+	outL, outR     [blockFrames]float32
+	blockEvents    []clap.Event
+	droppedTaps    atomic.Uint64
 }
 
 // releaseAllInstrumentNotes queues a release for every delivered attack
@@ -860,14 +1146,40 @@ func (p *Player) renderCLAPSlots(frames int, entries []*clapSlotEntry) {
 		case CLAPModeInstrument:
 			p.clap.blockEvents = p.clap.blockEvents[:0]
 			if ok && int(trackIdx) < engine.MaxTracks && len(p.clap.tapEvents[trackIdx]) > 0 {
-				for _, ev := range p.clap.tapEvents[trackIdx] {
-					if bypassed && !(ev.Kind == clap.EventMIDI && ev.MIDI[0] == 0x80) {
-						continue // only releases are delivered while bypassed
+				// No bypass pre-filter here: the bypass value read at
+				// the top of the loop is stale by drain time, and
+				// filtering with it could drop an attack accepted
+				// after bypass turned off (finding 6). The filter
+				// below uses the value drainNotesTapped read under
+				// noteMu in the same critical section as the drain.
+				p.clap.blockEvents = append(p.clap.blockEvents, p.clap.tapEvents[trackIdx]...)
+			}
+			// Finding 3: resume tapped panic releases inside
+			// drainNotes, under its single noteMu hold. The buffer is
+			// expanded here (render-owned map, no lock needed) and
+			// queued there; ownership for consumed chords is deleted
+			// below, still without taking noteMu again.
+			tapPending := ok && int(trackIdx) < engine.MaxTracks && p.clap.panicTapPending[trackIdx]
+			var tapped []clapTappedRelease
+			if tapPending {
+				tapped = p.buildPanicTapReleases(trackIdx)
+			}
+			var tappedConsumed int
+			var drainBypassed bool
+			p.clap.blockEvents, tappedConsumed, drainBypassed = entry.drainNotesTapped(p.clap.blockEvents, tapped)
+			bypassed = drainBypassed
+			if tapPending {
+				for _, tr := range tapped[:tappedConsumed] {
+					if tr.final {
+						delete(p.clap.activeNotes[trackIdx], tr.id)
 					}
-					p.clap.blockEvents = append(p.clap.blockEvents, ev)
+				}
+				if tappedConsumed == len(tapped) {
+					p.clap.panicTapPending[trackIdx] = false
+				} else {
+					entry.panicPending.Store(true)
 				}
 			}
-			p.clap.blockEvents = entry.drainNotes(p.clap.blockEvents)
 			if bypassed {
 				// Bypass queued releases for delivered attacks and
 				// purged pending attacks; deliver the releases (and
@@ -893,6 +1205,14 @@ func (p *Player) renderCLAPSlots(frames int, entries []*clapSlotEntry) {
 			outR := p.clap.outR[:frames]
 			if err := dev.Render(p.clap.blockEvents, nil, nil, outL, outR); err != nil {
 				entry.setError(err.Error())
+				// Finding 8: ownership was deleted when these releases
+				// were queued, so dropping the block strands the notes.
+				// Re-queue its releases (they fit: the drain just
+				// emptied the queue); if even that fails, reset the
+				// device so its voices close.
+				if !entry.requeueReleases(p.clap.blockEvents) {
+					_ = dev.Reset()
+				}
 				continue
 			}
 			entry.setError("")
