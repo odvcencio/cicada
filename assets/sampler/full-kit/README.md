@@ -8,9 +8,9 @@ cp assets/sampler/full-kit/demos/reggae-one-drop.cicada demo/
 cicada render demo/reggae-one-drop.cicada -o demo/reggae.wav --tail 10s
 ```
 
-Python 3, NumPy, FFmpeg and bsdtar are required. The builder verifies the pinned official source archive, records every source WAV checksum, and checks the exact regenerated catalog, manifests and compressed WAV hashes. It stages output and refuses to replace different or corrupt banks. Files are fetched only when the browser host requests their bank; PCM is admitted before playback. Only metadata and demo scores are committed.
+Python 3, NumPy, FFmpeg and bsdtar are required. The builder verifies the pinned official source archive, records every source WAV checksum, and checks the exact regenerated catalog, manifests and compressed WAV hashes. It stages output and refuses to replace different or corrupt banks. PCM is admitted before playback. Only metadata and demo scores are committed.
 
-The distribution has **322 distinct recordings**, **34 note mappings**, and **252,612,372 compressed audio bytes** (240.91 MiB). Four physical toms cover all six GM tom notes. Shells retain 203,902,040 B (194.46 MiB) of resident float32 PCM; metals retain 252,660,624 B (240.96 MiB). Each bank stays below the existing 256 MiB cap. Together they retain 435.41 MiB PCM, plus SRC tables; browser admission temporarily holds host PCM and WASM PCM. Whole-bank loading is substantial for phones. A native render of a groove that uses both banks holds the same 435.41 MiB, inside the default 1 GiB cap of `--max-resident-pcm`.
+The distribution has **322 distinct recordings**, **34 note mappings**, and **252,612,372 compressed audio bytes** (240.91 MiB). Four physical toms cover all six GM tom notes. Shells retain 203,902,040 B (194.46 MiB) of resident float32 PCM; metals retain 252,660,624 B (240.96 MiB). Each bank stays below the existing 256 MiB cap. Together they retain 435.41 MiB PCM, plus SRC tables. A native render of a groove that uses both banks holds the same 435.41 MiB, inside the default 1 GiB cap of `--max-resident-pcm`.
 
 ## Recorded coverage and MIDI routing
 
@@ -68,10 +68,6 @@ Code remains MIT. Audio keeps its separate license. For CrocellKit recordings an
 
 > CrocellKit by DrumGizmo and Crocell; official stereo adaptation; CC-BY-4.0. Full recording/mix credits: https://drumgizmo.org/wiki/doku.php?id=kits:crocellkit. Cicada adaptation selects hits, maps velocity/takes, changes WAV encoding and fades the final 5 ms.
 
-## Browser host
-
-Use the matching optional sampler module and loader for this format: descriptor word 19 bit 9 carries `ChokeSustain`. Older modules reject this flag. Prepare both nodes while the audio context is suspended. Configure one bank per node, with 16 voices per bank for 32 bounded note slots overall. Copy each catalog manifest pin into `createSampleInstrument`; the existing [host documentation](../../../docs/sampler/packs.md) supplies the API and exact event-seed rules. All fetching, decompression, hashing and PCM upload happen before playback.
-
 ## Example grooves
 
 The five scores cover rock, funk, reggae one-drop, soca and a jazz ride pattern. Groove source notation has fixed note velocity 100; ghosts use quiet recorded mappings. Explicit MIDI event scores in the listening pack demonstrate velocities 8–127, repeated takes, a 35 ms flam, a snare roll, overlapping cymbals and choking. Jazz groove timing uses the fixed-grid ride pattern, not a claim of triplet-grid support.
@@ -90,7 +86,7 @@ python3 tools/sampler/build_full_kit.py --tier lossless --from-packs demo/packs 
 python3 tools/sampler/build_full_kit.py --tier hq16 --from-packs demo/packs --out demo/packs/tiers/hq16 --cache sample-source-cache --encoder "$PWD/build/cicada-audio-encode"
 ```
 
-The exact tier preserves original decoded PCM, using FLAC for integer recordings and gzip where float32 PCM cannot round-trip through FLAC. PCM16 FLAC quantizes after power-of-two scaling to preserve quiet recordings; it pins that reconstruction and is the default for new browser and Studio downloads. Both tiers retain the same maps, dynamics, takes, loops, licenses and resident float32 PCM. Catalog `tiers` entries pin each alternate manifest. Host admission verifies encoded hashes, dimensions and canonical decoded-PCM hashes before playback; codecs add no kernel code. The builder checks source pins, stages output and refuses to replace differing or corrupt packs. Use `--verify-catalog` (CC0) or `--verify` (full kit) with the corresponding published `tiers/<tier>/catalog.json` to verify a rebuild. Copy the published root catalog beside the generated banks to expose both tiers.
+The exact tier preserves original decoded PCM, using FLAC for integer recordings and gzip where float32 PCM cannot round-trip through FLAC. PCM16 FLAC quantizes after power-of-two scaling to preserve quiet recordings; it pins that reconstruction and is the default for new Studio downloads. Both tiers retain the same maps, dynamics, takes, loops, licenses and resident float32 PCM. Catalog `tiers` entries pin each alternate manifest. Host admission verifies encoded hashes, dimensions and canonical decoded-PCM hashes before playback; codecs add no kernel code. The builder checks source pins, stages output and refuses to replace differing or corrupt packs. Use `--verify-catalog` (CC0) or `--verify` (full kit) with the corresponding published `tiers/<tier>/catalog.json` to verify a rebuild. Copy the published root catalog beside the generated banks to expose both tiers.
 
 The full kit contains 142,689,506 encoded bytes in the exact tier or 79,681,355 bytes in PCM16 FLAC, versus 252,612,372 gzip bytes.
 
