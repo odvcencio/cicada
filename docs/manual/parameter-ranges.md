@@ -255,6 +255,9 @@ bus that has a `sidechain`; they are not live. Automatic `makeup` is capped at 2
 | `dyn_thresh` | dB | -60dB | 0dB |  |
 | `dyn_range` | dB | -24dB | 24dB |  |
 | `sidechain` | word | - | - | `none` |
+| `dyn_attack` | ms or s | 0.1ms | 100ms |  |
+| `dyn_release` | ms or s | 10ms | 1s |  |
+| `key_highpass` | Hz | 20Hz | 2000Hz | `off` |
 | `channel` | word | - | - | `stereo`, `mid`, `side` |
 
 ## EQ on the master chain (`fx name eq` listed in `master { insert }`; the frequency limit is 0.45 of 48 kHz, and the other settings use the track EQ limits)

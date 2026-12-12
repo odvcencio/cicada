@@ -658,7 +658,7 @@ func FromScore(score *notation.Score) (result *Project, diagnostics []notation.D
 			position := notation.Position{Line: 1, Column: 1}
 			for _, source := range score.Effects {
 				if source.Name == effect.ID {
-					position = source.Position
+					position = locateInParams(source.Params, messageWords(err.Error()), source.Position)
 				}
 			}
 			return nil, append(diagnostics, notation.Diagnostic{Code: masterDiagnosticCode(err), Severity: "error", Message: err.Error(), Position: position})

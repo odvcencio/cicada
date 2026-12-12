@@ -161,12 +161,13 @@ song { main*4 }
 
 ### Live insert controls
 
-A setting of an effect inserted on a track is live by the effect's name:
+A setting of an effect inserted on a track or on a group bus is live by the
+effect's name:
 `glue.threshold`, `sweep.frequency`. A scene setting, an `automate` lane, a
 `live` macro and a Studio fader move it while the song plays. Each effect
 needs one name of its own, so two EQs on a track are `fx tone eq` and
 `fx sweep eq`, and each is addressed by its own name. The effect sits on
-exactly one track, and on no bus.
+exactly one track or exactly one group bus, and nowhere else.
 
 | Kind | Live settings |
 | --- | --- |
@@ -248,13 +249,65 @@ Where it does not reach:
   says `a route cannot move sweep.frequency yet; lanes, scene settings and
   macros can`; and the settings of a delay or reverb that is a send return say
   that it is a legacy setting whose every change rebuilds the effect.
-- The master's effects are fixed while the score plays: a lane or scene
-  setting on one is refused.
+- The master's effects have no live controls: a lane, a scene setting or a
+  macro on one is refused with `effect lim is inserted on the master, whose
+  effects have no live controls; to move it while the song plays, put the
+  effect on a group bus that carries the mix (the manual's "Move an effect
+  over the whole mix")`, and `cicada check --profile browser` says `the browser
+  profile has no live master effects` instead, because the browser refuses a
+  group bus too. The next section shows the way out.
 - Native playback and render only, with one exception: a track's one amp and
   one chorus take lanes in the browser as before. For every other live insert
   setting the browser profile refuses a lane, a scene setting or a macro,
   `cicada check --profile browser` names it, and the browser build never
-  receives the control.
+  receives the control. A score with a group bus is refused by that profile
+  for the bus itself.
+
+### Move an effect over the whole mix
+
+Route every track through one group bus (`out = premaster` in each track) and
+put the effect on that bus. Its settings are live by name, as a track's are, so
+a lane on a high-pass moves the whole mix: the build of a drop thins the low
+end of every track together.
+
+```cicada
+cicada 2
+tempo 120
+fx cut eq { type = highpass frequency = 30Hz q = 0.7 }
+bus premaster { insert = cut }
+track bass fm_bass { out = premaster }
+track chords poly_keys { octave = 3 out = premaster }
+pattern groove { 1 . . 1 . . 1 . 6, . . 6, . . 7, . }
+pattern held { [1 3 5] - - - - - - . [6, 1 3] - - - - - - . }
+scene build { bass = groove chords = held }
+automate cut.frequency {
+  @1.1.1 30Hz
+  @8.4.4 1.2kHz smooth
+  @9.1.1 30Hz step
+}
+song { build*8 }
+```
+
+A group bus carries what plays through it, and only that. A track's send to a
+delay or reverb return does not pass through the bus, and neither does a track
+that plays into the sfx bus. In the example with a reverb return added
+(`fx room reverb { decay = 2s mix = 1 }` and `send room = -6dB` on the bass),
+the lane takes the energy under 100 Hz in bar 8 down by 50.2 dB on the bus
+stem, 0.0 dB on the return stem and 42.0 dB on the master: the return is not
+swept. To sweep a send too, send to an aux bus that plays into the same bus
+(`bus aux { insert = room out = premaster }` and `send aux = -6dB`); the
+master then falls 50.1 dB, as the bus does.
+
+The runnable version, with drums, is
+[`examples/fx/bus-sweep.cicada`](../../examples/fx/bus-sweep.cicada). A bus
+has no older rows for its insert settings, so every live setting of an effect
+on a bus is reached the one way, and the kinds, the settings and the refusals
+are those of a track's table above. The compressor on a group bus takes the
+native range (threshold down to -60 dB); only the music bus's compressor keeps
+the narrower one. A preview of a bus setting in Studio names the effect it
+moves and is retired when an edit moves or replaces that effect, as a track's
+is. Only a group bus has these settings: the music bus's compressor keeps its
+`comp.*` controls.
 
 ## Finish and export
 

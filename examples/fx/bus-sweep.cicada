@@ -1,0 +1,71 @@
+cicada 2
+
+title "Low cut through the build"
+
+tempo 124
+
+key a minor
+
+seed 21
+
+// Every track plays through one group bus, "premaster", so one effect on that
+// bus filters the whole mix. The high-pass "cut" sits at 30 Hz, out of the way.
+// The lane on cut.frequency raises it through the eight bars of the build,
+// which thins the low end of every track together, and its last point puts it
+// back at 30 Hz on the first beat of the drop. Native playback and render only: the browser profile
+// refuses a group bus, so play and render this score with the cicada binary.
+fx cut eq {
+  type = highpass
+  frequency = 30Hz
+  q = 0.7
+}
+
+bus premaster {
+  insert = cut
+}
+
+track bass fm_bass { out = premaster }
+
+track chords poly_keys {
+  octave = 3
+  out = premaster
+}
+
+track kit drums { out = premaster }
+
+pattern groove {
+  1 . . 1 . . 1 . 6, . . 6, . . 7, .
+}
+
+pattern held {
+  [1 3 5] - - - - - - . [6, 1 3] - - - - - - .
+}
+
+pattern beat drums {
+  bd: x . . . x . . . x . . . x . . .
+  sd: . . . . x . . . . . . . x . . .
+  ch: x x x x x x x x x x x x x x x x
+}
+
+scene build {
+  bass = groove
+  chords = held
+  kit = beat
+}
+
+scene drop {
+  bass = groove
+  chords = held
+  kit = beat
+}
+
+// A high-pass climbing from 30 Hz to 1.2 kHz in eight bars; `smooth` makes the
+// lane move in small steps. The EQ has no glide of its own. The `step` point
+// at the drop jumps back.
+automate cut.frequency {
+  @1.1.1 30Hz
+  @8.4.4 1.2kHz smooth
+  @9.1.1 30Hz step
+}
+
+song { build*8 drop*4 }

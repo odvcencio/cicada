@@ -194,6 +194,7 @@ type BarReport struct {
 type TrackReport struct {
 	ID                string    `json:"id"`
 	Silent            bool      `json:"silent"`
+	KeyOnly           bool      `json:"key_only,omitempty"`    // every output path ends at a muted bus (keyOnlyTracks); omitted when false
 	RMSdBFS           float64   `json:"rms_dbfs"`              // the track's own level, before any group bus
 	InMixRMSdBFS      float64   `json:"in_mix_rms_dbfs"`       // rms_dbfs plus bus_gain_db: the level where the track sits in the mix
 	BusGainDB         *float64  `json:"bus_gain_db,omitempty"` // gain of the group buses on the track's out path over the range; absent without a bus
@@ -358,6 +359,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 		return nil, fmt.Errorf("score cannot compile to a Cicada project")
 	}
+	keyOnly := keyOnlyTracks(p)
 	// Check a track selection before any pack loads.
 	selected := make([]bool, len(p.Tracks))
 	ids := make([]string, len(p.Tracks))
@@ -486,7 +488,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 		stems[ti] = s
 		pitched[ti] = ti < len(cfg.Track) && pitchedKind(cfg.Track[ti].Kind)
-		if pitched[ti] {
+		if pitched[ti] && !keyOnly[ti] { // a key only is not heard, so it adds no harmony
 			for i := 0; i < mix.Len() && i < s.Len(); i++ {
 				pitchedMix.L[i] += s.L[i]
 				pitchedMix.R[i] += s.R[i]
@@ -728,7 +730,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	}
 	var maxEnergy float64
 	for ti, track := range p.Tracks {
-		tr := TrackReport{ID: track.ID, Rhythm: make([]float64, framesPerBar)}
+		tr := TrackReport{ID: track.ID, Rhythm: make([]float64, framesPerBar), KeyOnly: keyOnly[ti]}
 		s := stems[ti]
 		var energy float64
 		for i := range s.L {
@@ -738,6 +740,12 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		// the buses on its path.
 		g := gainOf(ti)
 		energy *= g
+		if keyOnly[ti] {
+			// The stated rule: a key only has no share of the mix, whatever the
+			// bus gain measured for its path. The floor in trackPathGains gives
+			// the same result today; this line keeps the rule if it does not.
+			energy = 0
+		}
 		work[ti].energy = energy
 		tr.RMSdBFS = round(rmsDB(s), 1)
 		tr.InMixRMSdBFS = tr.RMSdBFS
@@ -802,14 +810,20 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 		// A track on a muted group bus (path gain at the floor) is not heard,
 		// so it has no masking verdict.
-		tr.Masked = sounds && g > minBusEnergyGain && tr.BandVsMixDB < maskedBelowDB
+		tr.Masked = sounds && g > minBusEnergyGain && !keyOnly[ti] && tr.BandVsMixDB < maskedBelowDB
 		tr.AttackMs, tr.Decay20Ms, tr.Decay20LowerBound = noteShape(s, peaks, rate)
 		tr.Rhythm, tr.SwingPercent = rhythmProfile(env, rate, clock, meterMap, baseSample, opts.From, bars, acts[ti])
 		r.Tracks = append(r.Tracks, tr)
-		a.rhythmRows = append(a.rhythmRows, tr.Rhythm)
+		if !keyOnly[ti] {
+			a.rhythmRows = append(a.rhythmRows, tr.Rhythm)
+		}
 	}
 	for ti := range r.Tracks {
 		if r.Tracks[ti].Silent {
+			continue
+		}
+		if r.Tracks[ti].KeyOnly {
+			r.Tracks[ti].LevelVsLoudestDB, r.Tracks[ti].BandVsMixDB = -120, -120
 			continue
 		}
 		share := work[ti].energy / maxEnergy
@@ -946,6 +960,9 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 			if !selected[ti] {
 				continue
 			}
+			if keyOnly[ti] {
+				continue // not in the mix: not a section's track, and no onsets of its own
+			}
 			for _, o := range work[ti].onsets {
 				if o >= s0 && o < s1 {
 					count++
@@ -973,7 +990,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	err = a.measureMix(mixInput{
 		mix: mix, stems: stems, ids: ids, selected: selected, rate: rate, clock: clock, meter: meterMap, base: baseSample,
 		fromTick: fromTick, bars: bars, barSample: barSample, notes: &notes, acts: acts, played: played,
-		bandFrames: bandFrames, layout: layout, sections: kept, peaks: opts.Peaks, noBands: opts.NoBands, stemDir: stemDir,
+		keyOnly: keyOnly, bandFrames: bandFrames, layout: layout, sections: kept, peaks: opts.Peaks, noBands: opts.NoBands, stemDir: stemDir,
 	})
 	if err != nil {
 		return nil, err

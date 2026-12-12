@@ -564,3 +564,60 @@ song { main }
 		}
 	}
 }
+
+// The strip of a keyed dynamic EQ lists dyn_attack, dyn_release and
+// key_highpass beside its other settings (they are host-only rows, so the
+// strip of an EQ with live controls does not list them, as it does not list
+// dyn_thresh), with the written value or the default, and none is live.
+func TestStudioMixerShowsDynamicEQTimingAndKey(t *testing.T) {
+	source := `cicada 2
+tempo 120
+key a minor
+
+fx duck eq { type = low_shelf frequency = 300Hz dyn_thresh = -26dB dyn_range = -9dB sidechain = kick dyn_release = 300ms key_highpass = 150Hz }
+
+bus music {}
+bus sfx {}
+
+track kick drums {
+  out = music
+}
+track bass acid {
+  insert = duck
+  out = music
+}
+
+pattern p1 acid { 1 . 5 . }
+scene main { bass = p1 }
+song { main }
+`
+	handler, _ := studioMixerTestHandler(t, source)
+	response := studioCall(t, handler, "/api/mixer", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("mixer view: %d %s", response.Code, response.Body.String())
+	}
+	var view studioMixerView
+	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]mixerField{}
+	for _, fx := range view.Effects {
+		for _, field := range fx.Fields {
+			if fx.Name == "duck" {
+				found[field.Descriptor.Source] = field
+			}
+		}
+	}
+	for name, want := range map[string]any{"dyn_attack": 5.0, "dyn_release": 300.0, "key_highpass": 150.0} {
+		field, ok := found[name]
+		if !ok {
+			t.Fatalf("the strip of the dynamic EQ lists no %s (it lists %d fields)", name, len(found))
+		}
+		if field.Value != want {
+			t.Errorf("%s value = %v, want %v", name, field.Value, want)
+		}
+		if field.Descriptor.Live || field.Address != "" {
+			t.Errorf("%s is live: %+v", name, field)
+		}
+	}
+}

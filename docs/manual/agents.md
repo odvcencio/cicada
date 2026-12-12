@@ -1536,7 +1536,11 @@ field. The default document is a summary small enough to read whole;
 `--detail` adds the per-bar and per-beat detail. Pass `--against <ref.wav>` to
 compare the rendered mix's integrated loudness, true peak, loudness range,
 7-band spectral tilt, centroid, and stereo width against any 16/24/32-bit PCM or
-float32 reference WAV (added under `reference`). `advice[]` is always present
+float32 reference WAV (added under `reference`). A track whose
+every output path ends at a muted group bus (a track that only keys a
+compressor) has `tracks[].key_only: true`; the field is omitted when false, and
+that track has no share of the mix, no band ownership and no masking verdict.
+`advice[]` is always present
 and lists what the measures suggest changing: each entry has `code`,
 `severity` (`info` or `warn`), `message` and `source` (`sourced`, `derived` or
 `convention`), and may have `measured`, `unit`, `threshold` (`kind`, `value`),

@@ -26,6 +26,7 @@ type mixInput struct {
 	stems      []stereo
 	ids        []string
 	selected   []bool
+	keyOnly    []bool // tracks that are not in the mix (keyOnlyTracks)
 	rate       int
 	clock      *project.TempoMap
 	meter      seq.MeterMap // the song's bar and beat lines
@@ -55,7 +56,7 @@ func (a *Analysis) measureMix(in mixInput) error {
 	// Tracks that count in shares: chosen and not silent.
 	use := make([]bool, len(in.ids))
 	for ti := range use {
-		use[ti] = in.selected[ti] && ti < len(r.Tracks) && !r.Tracks[ti].Silent
+		use[ti] = in.selected[ti] && ti < len(r.Tracks) && !r.Tracks[ti].Silent && !in.keyOnly[ti]
 	}
 
 	// Energy over time.
@@ -149,7 +150,7 @@ func (a *Analysis) measureMix(in mixInput) error {
 			continue
 		}
 		for b, on := range tr.Sounding {
-			if on {
+			if on && !in.keyOnly[ti] {
 				barTracks[b] = append(barTracks[b], tr.ID)
 			}
 		}
@@ -225,7 +226,7 @@ func (a *Analysis) measureMix(in mixInput) error {
 		ch := peakChannel(in.mix, c.sample)
 		var values []stemSample
 		for ti, s := range in.stems {
-			if !in.selected[ti] {
+			if !in.selected[ti] || in.keyOnly[ti] { // a key only adds nothing to the sum
 				continue
 			}
 			v := sampleAt(s, c.sample, ch)

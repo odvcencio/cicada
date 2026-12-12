@@ -1,0 +1,74 @@
+title "Ghost key"
+
+tempo 120
+
+key a minor
+
+seed 4242
+
+// The track trig plays to the muted bus ghost, so it is never in the mix.
+// The compressor on the bass takes its key from trig.
+bus ghost {
+  mute = on
+}
+
+fx duck comp {
+  sidechain = trig
+  threshold = -30dB
+  ratio = 8
+  attack = 2ms
+  release = 60ms
+  makeup = 0dB
+}
+
+instrument drone {
+  voice mono {
+    out = saw(pitch) * velocity * 0.25
+  }
+}
+
+track kick drums {}
+
+track trig drums {
+  level = -6dB
+  out = ghost
+  bd_decay = 150ms
+}
+
+track bass drone {
+  insert = duck
+}
+
+pattern kick-a drums {
+  bd: X... X... X... X...
+}
+
+pattern trig-a drums {
+  bd: X... X... X... X...
+}
+
+pattern line {
+  1 - - - - - - - - - - - - - - -
+}
+
+scene intro {
+  bass = line
+}
+
+scene full {
+  kick = kick-a
+  trig = trig-a
+  bass = line
+}
+
+scene gap {
+  kick = stop
+  trig = trig-a
+  bass = line
+}
+
+song {
+  intro
+  full*2
+  gap*2
+}

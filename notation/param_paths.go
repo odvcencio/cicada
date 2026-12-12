@@ -24,12 +24,22 @@ func validateSceneSettings(score *Score, add func(string, string, string, Positi
 			}
 			seen[setting.Path] = true
 			if effectName := matchingEffectPrefix(score, setting.Path); effectName != "" {
+				if effectOnMaster(score, effectName) {
+					add("CICADA-UNSUPPORTED", paramdefs.MasterEffectRefusal(effectName), "error", setting.Position)
+					continue
+				}
 				trackName, chainLen, effectKind, multiOwner, nonTrackInsert, dupKindOnTrack := insertedTrackEffectInfo(score, effectName)
 				sub := strings.TrimPrefix(setting.Path, effectName+".")
 				_, serialSupported := serialInsertEffectParamPath(effectKind, sub)
 				legacySingleDrive := effectKind == "drive" && chainLen == 1 && !multiOwner
 				liveSerialInsert := serialSupported && trackName != "" && !multiOwner && !dupKindOnTrack
-				if nonTrackInsert {
+				if busNames := groupBusesInserting(score, effectName); len(busNames) > 0 && !effectOnMaster(score, effectName) {
+					// A group bus's insert has live slots, by the effect's name.
+					if _, _, refusal := notationBusInsertSlot(score, effectName, effectKind, sub); refusal != "" {
+						add("CICADA-UNSUPPORTED", refusal, "error", setting.Position)
+						continue
+					}
+				} else if nonTrackInsert {
 					add("CICADA-UNSUPPORTED", "insert effect controls are fixed until the score is recompiled"+compInsertRefusalDetail(score, effectName, effectKind, sub), "error", setting.Position)
 					continue
 				}
@@ -185,6 +195,15 @@ func resolveNotationPath(score *Score, path string) (paramdefs.Descriptor, strin
 	}
 	if effectOK {
 		setting := strings.Join(parts[1:], ".")
+		if len(groupBusesInserting(score, owner)) > 0 && !effectOnMaster(score, owner) {
+			descriptor, bus, refusal := notationBusInsertSlot(score, owner, effectKind, setting)
+			if refusal != "" {
+				return paramdefs.Descriptor{}, "bus", owner, "CICADA-UNSUPPORTED", refusal
+			}
+			if bus != "" {
+				return descriptor, "bus", bus, "", ""
+			}
+		}
 		trackName, chainLen, _, multiOwner, nonTrackInsert, dupKindOnTrack := insertedTrackEffectInfo(score, owner)
 		if trackName != "" && !nonTrackInsert && !multiOwner && !dupKindOnTrack && (effectKind != "drive" || chainLen > 1) {
 			if trackPath, ok := serialInsertEffectParamPath(effectKind, setting); ok {
@@ -197,7 +216,11 @@ func resolveNotationPath(score *Score, path string) (paramdefs.Descriptor, strin
 		}
 		if trackName != "" && !nonTrackInsert && !(effectKind == "drive" && chainLen == 1 && !multiOwner) {
 			if _, ok := serialInsertEffectParamPath(effectKind, setting); !ok || multiOwner || dupKindOnTrack {
-				if descriptor, track, refusal := notationInsertSlot(score, owner, effectKind, setting); refusal == "" && track != "" {
+				descriptor, track, refusal := notationInsertSlot(score, owner, effectKind, setting)
+				if refusal != "" {
+					return paramdefs.Descriptor{}, "track", owner, "CICADA-UNSUPPORTED", refusal
+				}
+				if track != "" {
 					return descriptor, "track", track, "", ""
 				}
 			}
@@ -219,7 +242,7 @@ func resolveNotationPath(score *Score, path string) (paramdefs.Descriptor, strin
 		}
 		setting := strings.Join(parts[1:], ".")
 		for _, descriptor := range paramdefs.Registry {
-			if descriptor.Scope == scope && descriptor.Path == setting {
+			if descriptor.Scope == scope && descriptor.Path == setting && !paramdefs.IsInsertSlot(descriptor) {
 				if (owner == "music" || owner == "sfx") && (setting == "level" || setting == "pan") {
 					descriptor.Live, descriptor.Automatable = false, false
 				}
@@ -406,6 +429,9 @@ func notationInsertSlot(score *Score, effectName, kind, setting string) (paramde
 	case repeated:
 		return paramdefs.Descriptor{}, "", paramdefs.InsertTwiceRefusal(effectName, owners[0])
 	}
+	if kind == "eq" && notationEQHasNoLiveControls(score, effectName) {
+		return paramdefs.Descriptor{}, "", fmt.Sprintf("effect %s has no live controls: a dynamic EQ, or an EQ on the mid or side channel, has no live controls", effectName)
+	}
 	control, ok := paramdefs.InsertControlIndex(kind, setting)
 	if !ok {
 		return paramdefs.Descriptor{}, "", paramdefs.InsertSettingRefusal(effectName, kind, setting)
@@ -415,6 +441,34 @@ func notationInsertSlot(score *Score, effectName, kind, setting string) (paramde
 	}
 	descriptor, _ := paramdefs.InsertSlotDescriptor(kind, stage, control)
 	return descriptor, owners[0], ""
+}
+
+// notationEQHasNoLiveControls reads the score as written: an eq that writes a
+// dynamic band setting (a sidechain alone is refused by the project), or that sets
+// its channel to mid or side, has no plain eq stage for a live control to move
+// (project.EffectHasDynamicEQ and EffectHasMidSideEQ say the same of the
+// compiled effect).
+func notationEQHasNoLiveControls(score *Score, effectName string) bool {
+	for _, effect := range score.Effects {
+		if effect.Name != effectName {
+			continue
+		}
+		for _, param := range effect.Params {
+			name := param.Name
+			if name == "channel" {
+				if v := strings.Trim(param.Value, `"`); v == "mid" || v == "side" {
+					return true
+				}
+				continue
+			}
+			for _, prefix := range []string{"", "band2_", "band3_", "band4_"} {
+				if name == prefix+"dyn_thresh" || name == prefix+"dyn_range" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func notationParameterVoiceKind(score *Score, kind string) string {
@@ -767,4 +821,91 @@ func compInsertRefusalDetail(score *Score, effectName, effectKind, setting strin
 	}
 	_, live := serialInsertEffectParamPath(effectKind, setting)
 	return paramdefs.CompInsertRefusalDetail(effectName, owners, chains, false, live, setting)
+}
+
+// groupBusesInserting names the group buses (not music or sfx) whose insert
+// chain holds the effect.
+func groupBusesInserting(score *Score, effectName string) []string {
+	var names []string
+	for _, bus := range score.Buses {
+		if bus.Name == "music" || bus.Name == "sfx" {
+			continue
+		}
+		for _, param := range bus.Params {
+			if param.Name == "insert" {
+				for _, name := range insertStageNames(param.Value) {
+					if name == effectName {
+						names = append(names, bus.Name)
+					}
+				}
+			}
+		}
+	}
+	return names
+}
+
+// notationBusInsertSlot is the bus slot row that moves a setting of an effect
+// inserted on exactly one group bus, or the refusal that says why there is
+// none. It reads the score as written; the project's resolver
+// (project.resolveBusInsertSlot) makes the same choice from the compiled
+// effect and refuses what the notation cannot see.
+func notationBusInsertSlot(score *Score, effectName, kind, setting string) (paramdefs.Descriptor, string, string) {
+	if paramdefs.InsertKindControls(kind) == nil {
+		return paramdefs.Descriptor{}, "", paramdefs.InsertKindRefusal(effectName, kind)
+	}
+	buses := groupBusesInserting(score, effectName)
+	var tracks []string
+	for _, track := range score.Tracks {
+		for _, param := range track.Params {
+			if param.Name == "insert" {
+				for _, name := range insertStageNames(param.Value) {
+					if name == effectName {
+						tracks = append(tracks, track.Name)
+					}
+				}
+			}
+		}
+	}
+	onMusic := false
+	for _, bus := range score.Buses {
+		if bus.Name == "music" {
+			for _, param := range bus.Params {
+				if param.Name == "insert" {
+					for _, name := range insertStageNames(param.Value) {
+						onMusic = onMusic || name == effectName
+					}
+				}
+			}
+		}
+	}
+	switch {
+	case onMusic:
+		return paramdefs.Descriptor{}, "", paramdefs.InsertMusicBusRefusal(effectName)
+	case len(buses) != 1 || len(tracks) > 0:
+		return paramdefs.Descriptor{}, "", paramdefs.InsertBusOwnerRefusal(effectName, buses, tracks)
+	}
+	control, ok := paramdefs.InsertControlIndex(kind, setting)
+	if !ok {
+		return paramdefs.Descriptor{}, "", paramdefs.InsertSettingRefusal(effectName, kind, setting)
+	}
+	stage := -1
+	for _, bus := range score.Buses {
+		if bus.Name != buses[0] {
+			continue
+		}
+		for _, param := range bus.Params {
+			if param.Name == "insert" {
+				for i, name := range insertStageNames(param.Value) {
+					if name == effectName {
+						stage = i
+					}
+				}
+			}
+		}
+	}
+	if stage < 0 || stage >= paramdefs.InsertSlotStages {
+		return paramdefs.Descriptor{}, "", fmt.Sprintf("effect %s is stage %d of the insert chain of bus %s, and only the first %d stages have live controls", effectName, stage+1, buses[0], paramdefs.InsertSlotStages)
+	}
+	descriptor, _ := paramdefs.InsertBusSlotDescriptor(kind, stage, control)
+	return descriptor, buses[0], ""
 }

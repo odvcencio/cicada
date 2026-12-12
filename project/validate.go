@@ -249,6 +249,9 @@ func ValidateProject(p *Project) error {
 				return fmt.Errorf("effect %s: %w", effect.ID, err)
 			}
 		} else if kind == "eq" {
+			if err := EQDynOptionsError(p, effect); err != nil {
+				return err
+			}
 			if !MasterHasInsert(p, effect.ID) {
 				if _, err := compileTrackEffect(effect, 48000); err != nil {
 					return fmt.Errorf("effect %s: %w", effect.ID, err)

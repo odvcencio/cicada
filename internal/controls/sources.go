@@ -517,13 +517,13 @@ func (b *builder) effects() {
 		"clipper":  "hard or soft peak clipper with a ceiling in dB, oversampled unless turned off; native only",
 	}
 	readBy := map[string]string{
-		"drive": "kernel/fx/drive.go", "eq": "kernel/fx/pro/eq.go (channel: kernel/fx/pro/mseq.go)", "comp": "kernel/fx/comp.go", "deesser": "kernel/fx/deesser.go",
+		"drive": "kernel/fx/drive.go", "eq": "kernel/fx/pro/eq.go (channel: kernel/fx/pro/mseq.go; dyn_attack, dyn_release, key_highpass: kernel/fx/pro/dynamic_eq.go)", "comp": "kernel/fx/comp.go", "deesser": "kernel/fx/deesser.go",
 		"ampcab": "kernel/fx/ampcab", "chorus": "kernel/fx/chorus", "transient": "kernel/fx/pro/transient.go", "width": "kernel/fx/pro/width.go",
 		"limiter": "kernel/fx/pro/limiter.go", "convolution": "kernel/fx/convolution", "delay": "kernel/fx/delay.go", "reverb": "kernel/fx/reverb.go", "tape": "kernel/fx/tape",
 		"multiband": "kernel/fx/pro/multiband.go", "phaser": "kernel/fx/pro/phaser.go", "gate": "kernel/fx/pro/gate.go", "bitcrush": "kernel/fx/pro/bitcrush.go", "clipper": "kernel/fx/pro/clipper.go",
 	}
 	validatedBy := map[string]string{
-		"drive": "project.DriveParamsFromValues (project/drive.go)", "eq": "project compileTrackEffect and masterEffectParams (channel: project.EQChannelOf)", "comp": "project.CompSpecFromValues (project/comp.go)",
+		"drive": "project.DriveParamsFromValues (project/drive.go)", "eq": "project compileTrackEffect and masterEffectParams (channel: project.EQChannelOf; dyn_attack, dyn_release, key_highpass: project.EQDynOptionsOf and EQDynOptionsError)", "comp": "project.CompSpecFromValues (project/comp.go)",
 		"deesser": "project.DeesserParamsFromValues (project/track_effects.go)", "ampcab": "project.AmpCabParamsFromValues (project/track_effects.go)",
 		"chorus": "project.ChorusParamsFromValues (project/track_effects.go)", "transient": "project masterEffectParams and compileTrackEffect",
 		"width": "project masterEffectParams and compileTrackEffect", "limiter": "project masterEffectParams (project/master.go)",
@@ -584,6 +584,15 @@ func (b *builder) effects() {
 				c.Note = "music, sfx or the name of a track"
 			case "fx.eq.channel":
 				c.Note = "mid and side take no dynamic band, run native only (the browser profile refuses them), and cannot change while the score plays; every band works on the one channel, so a side high-pass is two bands at one corner with q 0.5412 and 1.3066 for 24 dB per octave"
+			case "fx.eq.dyn_attack", "fx.eq.dyn_release":
+				writes := "writing the default, 5 ms, is always accepted"
+				if d.ID == "fx.eq.dyn_release" {
+					writes = "writing the default, 80 ms, is always accepted"
+				}
+				c.Note = "one value for the whole effect, not one per band; written only on an eq that has a band with dyn_range other than 0 (" + writes + "); not live, so a scene setting, an automate lane or a macro that names it is refused; native only, like the dynamic EQ; validated by project.EQDynOptionsError (project/eq_dyn_options.go), run by NewDynamicEQWith in kernel/fx/pro/dynamic_eq.go"
+			case "fx.eq.key_highpass":
+				c.Default = "off"
+				c.Note = "off by default; 20 to 2000 Hz when set; needs sidechain = <track> on an eq with a dynamic band on a track or a group bus (a master eq has no sidechain); a second-order filter built by pro.KeyFilterParams that filters the key only; not live; native only; validated by project.EQDynOptionsError (project/eq_dyn_options.go)"
 			case "fx.eq.sidechain":
 				c.Type, c.Default, c.Values = "name", nil, nil
 				c.Note = "name of a track whose level drives dynamic EQ modulation; requires non-zero dyn_range"

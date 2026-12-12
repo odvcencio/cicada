@@ -30,12 +30,12 @@ the full text of the pages outside Optional.
 
 ## Reference
 
-- [Diagnostic codes](docs/manual/diagnostics.md): every diagnostic code with its meaning and fix
-- [Troubleshooting](docs/manual/troubleshooting.md): notation, editor, playback and export problems
 - [CLI reference](docs/cli.md): every command and flag of the cicada binary
 
 ## Optional
 
+- [Diagnostic codes](docs/manual/diagnostics.md): every diagnostic code with its meaning and fix
+- [Troubleshooting](docs/manual/troubleshooting.md): notation, editor, playback and export problems
 - [Cicada source edition 2](docs/spec/edition-2.md): what edition 2 of the language adds and changes
 - [Audition measures](docs/manual/audition-measures.md): how audition measures loudness, band owners, activity and peaks; its limits and cost
 - [Cicada Studio on Mac](docs/manual/macos.md): the native app, files, audio devices and shortcuts

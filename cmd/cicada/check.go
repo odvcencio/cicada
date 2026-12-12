@@ -249,7 +249,7 @@ func checkPathsWith(paths []string, options checkOptions, stdout, stderr io.Writ
 		}
 		for _, diagnostic := range inspection.diagnostics {
 			if options.profile == profileBrowser {
-				diagnostic.Message = project.PortableMusicLimitMessage(diagnostic.Message)
+				diagnostic.Message = project.PortableMasterMessage(project.PortableMusicLimitMessage(diagnostic.Message))
 			}
 			printCheckDiagnostic(stderr, path, inspection.source, diagnostic)
 			if diagnostic.Severity == "error" {

@@ -2,6 +2,7 @@ package project
 
 import (
 	"fmt"
+	"m31labs.dev/cicada/internal/paramdefs"
 	"math"
 	"strings"
 
@@ -233,6 +234,10 @@ func PortableMusicLimitMessage(message string) string {
 	}
 	return message[:i] + "; portable images take these limits on every compressor (-40 dB to 0 dB, 1 to 20, 0.1 ms to 100 ms)"
 }
+
+// PortableMasterMessage rewrites the refusal of a live control on a master
+// effect for the browser profile, where a group bus is no way out.
+func PortableMasterMessage(message string) string { return paramdefs.PortableMasterMessage(message) }
 
 // PortableCompRefusals lists what keeps a compressor effect out of a portable
 // browser image: a threshold, ratio or attack outside the portable kernel's

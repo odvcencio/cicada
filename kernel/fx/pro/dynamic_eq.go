@@ -48,6 +48,45 @@ func ValidateDynamicBand(sampleRate int, band DynamicBand) error {
 	return nil
 }
 
+// Dynamic EQ timing and key limits. The attack and release belong to the whole
+// effect, not to one band, and are the time in which the detector's envelope
+// covers 1 - 1/e of a step.
+const (
+	DynAttackMinMS  = 0.1
+	DynAttackMaxMS  = 100
+	DynReleaseMinMS = 10
+	DynReleaseMaxMS = 1000
+
+	// DynDefaultAttackMS and DynDefaultReleaseMS are the times the dynamic EQ
+	// had before they became settings.
+	DynDefaultAttackMS  = 5
+	DynDefaultReleaseMS = 80
+)
+
+// DynamicOptions sets the detector timing of a dynamic EQ and the high-pass
+// that filters its external key. KeyHighpassHz 0 means no key filter; the key
+// filter acts on a key from another track only, never on the audio.
+type DynamicOptions struct {
+	AttackMS, ReleaseMS float64
+	KeyHighpassHz       float64
+}
+
+// DefaultDynamicOptions are the options NewDynamicEQ uses: 5 ms, 80 ms, no key
+// filter.
+func DefaultDynamicOptions() DynamicOptions {
+	return DynamicOptions{AttackMS: DynDefaultAttackMS, ReleaseMS: DynDefaultReleaseMS}
+}
+
+// Validate checks the times and the key filter against their ranges.
+func (o DynamicOptions) Validate() error {
+	if !finite(o.AttackMS) || !finite(o.ReleaseMS) || !finite(o.KeyHighpassHz) ||
+		o.AttackMS < DynAttackMinMS || o.AttackMS > DynAttackMaxMS ||
+		o.ReleaseMS < DynReleaseMinMS || o.ReleaseMS > DynReleaseMaxMS {
+		return ErrParams
+	}
+	return KeyFilterParams{HighpassHz: o.KeyHighpassHz}.Validate()
+}
+
 type dynamicBandState struct {
 	active       bool
 	isDyn        bool
@@ -70,17 +109,37 @@ type dynamicBandState struct {
 type DynamicEQ struct {
 	sampleRate int
 	bands      [4]dynamicBandState
+	key        *KeyFilter
 	fault      bool
 }
 
-// NewDynamicEQ constructs a 4-band dynamic EQ at sampleRate.
+// NewDynamicEQ constructs a 4-band dynamic EQ at sampleRate with the default
+// attack (5 ms), release (80 ms) and no key filter.
 func NewDynamicEQ(sampleRate int, bands [4]DynamicBand) (*DynamicEQ, error) {
+	return NewDynamicEQWith(sampleRate, bands, DefaultDynamicOptions())
+}
+
+// NewDynamicEQWith constructs a 4-band dynamic EQ with the given detector
+// timing and key filter. With DefaultDynamicOptions it is NewDynamicEQ, bit for
+// bit: the times in seconds are the quotient ms / 1000, which is the double
+// nearest the literals 0.005 and 0.080 that the constructor used before.
+func NewDynamicEQWith(sampleRate int, bands [4]DynamicBand, opts DynamicOptions) (*DynamicEQ, error) {
 	if !validRate(sampleRate) {
 		return nil, ErrSampleRate
 	}
+	if err := opts.Validate(); err != nil {
+		return nil, err
+	}
 	d := &DynamicEQ{sampleRate: sampleRate}
-	att := detmath.Exp(-1.0 / (0.005 * float64(sampleRate)))
-	rel := detmath.Exp(-1.0 / (0.080 * float64(sampleRate)))
+	if opts.KeyHighpassHz != 0 {
+		key, err := NewKeyFilter(sampleRate, KeyFilterParams{HighpassHz: opts.KeyHighpassHz})
+		if err != nil {
+			return nil, err
+		}
+		d.key = key
+	}
+	att := detmath.Exp(-1.0 / ((opts.AttackMS / 1000) * float64(sampleRate)))
+	rel := detmath.Exp(-1.0 / ((opts.ReleaseMS / 1000) * float64(sampleRate)))
 
 	for i, band := range bands {
 		if !band.Enabled {
@@ -174,11 +233,19 @@ func designBandFromTrig(kind EQType, s, c, alpha, gainDB float64) biquad {
 	return biquad{b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0}
 }
 
+// Process keys the bands from the EQ's own input; the key filter, which is for
+// an external key, is not applied.
 func (d *DynamicEQ) Process(left, right float32) (float32, float32) {
-	return d.ProcessSidechain(left, right, left, right)
+	return d.process(left, right, left, right, false)
 }
 
+// ProcessSidechain keys the bands from (scL, scR), through the key high-pass
+// when one is set.
 func (d *DynamicEQ) ProcessSidechain(left, right, scL, scR float32) (float32, float32) {
+	return d.process(left, right, scL, scR, true)
+}
+
+func (d *DynamicEQ) process(left, right, scL, scR float32, external bool) (float32, float32) {
 	if d.fault || !finite(float64(left)) || !finite(float64(right)) || !finite(float64(scL)) || !finite(float64(scR)) {
 		d.fault = true
 		return 0, 0
@@ -188,6 +255,10 @@ func (d *DynamicEQ) ProcessSidechain(left, right, scL, scR float32) (float32, fl
 	}
 	l, r := float64(left), float64(right)
 	kl, kr := float64(scL), float64(scR)
+	if external && d.key != nil {
+		fl, fr := d.key.Process(scL, scR)
+		kl, kr = float64(fl), float64(fr)
+	}
 	for i := range d.bands {
 		b := &d.bands[i]
 		if !b.active {
@@ -240,6 +311,9 @@ func (d *DynamicEQ) ProcessSidechain(left, right, scL, scR float32) (float32, fl
 }
 
 func (d *DynamicEQ) Reset() {
+	if d.key != nil {
+		d.key.Reset()
+	}
 	for i := range d.bands {
 		b := &d.bands[i]
 		b.filter.z1, b.filter.z2 = [2]float64{}, [2]float64{}
@@ -257,6 +331,9 @@ func (d *DynamicEQ) Fault() bool        { return d.fault }
 func (d *DynamicEQ) LatencyFrames() int { return 0 }
 
 func (d *DynamicEQ) Silent() bool {
+	if d.key != nil && (d.key.hp.z1 != [2]float64{} || d.key.hp.z2 != [2]float64{}) {
+		return false
+	}
 	for i := range d.bands {
 		b := &d.bands[i]
 		if b.active && (b.filter.z1 != [2]float64{} || b.filter.z2 != [2]float64{} ||

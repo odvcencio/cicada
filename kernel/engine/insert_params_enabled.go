@@ -53,6 +53,9 @@ func CompControlFits(track *TrackConfig) bool {
 // own check, so a bad number stops the load instead of faulting a playing
 // engine. what names the refused thing, such as "automation".
 func insertControlError(cfg *Config, track uint8, id kernel.ParamID, lo, hi float32, what string) error {
+	if isInsertBusSlot(id) {
+		return insertBusControlError(cfg, track, id, lo, hi, what)
+	}
 	if !isInsertParam(id) {
 		return nil
 	}
@@ -133,9 +136,8 @@ func (v *PreviewParamValidator) InsertSlotRefusal(id kernel.ParamID, value float
 }
 
 func (v *PreviewParamValidator) insertError(id kernel.ParamID, value float32) error {
-	if isInsertSlot(id) {
+	if stage, control, _, isSlot := decodeAnyInsertSlot(id); isSlot {
 		set := v.slots
-		stage, control := decodeInsertSlot(id)
 		if set == nil || stage >= set.n || !set.stages[stage].live || control >= set.stages[stage].controls() {
 			return engineError("insert controls need a stage of a kind that has the control")
 		}
@@ -186,7 +188,7 @@ func (v *PreviewParamValidator) setInsertValid(chain *trackEffectChain, spec *Tr
 		stage := chain.compStage()
 		v.compValid = stage != nil
 		v.compAuto = stage != nil && stage.Params().MakeupAuto
-		v.slots = chain.captureInsertStages()
+		v.slots = chain.captureInsertStages(true)
 	} else if spec != nil {
 		v.compValid = CompControlFits(spec)
 		if v.compValid {
@@ -196,7 +198,7 @@ func (v *PreviewParamValidator) setInsertValid(chain *trackEffectChain, spec *Tr
 				}
 			}
 		}
-		v.slots = configInsertStages(spec)
+		v.slots = configInsertStages(spec, true)
 	}
 }
 
@@ -276,7 +278,7 @@ func (e *Engine) setInsertParam(track int, id kernel.ParamID, value float32, imm
 }
 
 func (e *Engine) captureInsertDefaults(v *voiceSlot, p *sceneTrackParameters) {
-	p.slots = v.chain.captureInsertStages()
+	p.slots = v.chain.captureInsertStages(true)
 }
 
 // restoreInsertDefaults returns every live stage to its authored settings and
@@ -339,6 +341,9 @@ func authoredInsertValue(p *sceneTrackParameters, id kernel.ParamID) (value floa
 // restoreInsertLane returns a lane's control to its authored value when that
 // is not one number (automatic makeup). It reports whether it handled the lane.
 func (e *Engine) restoreInsertLane(lane automationLane, base *sceneParameterState) bool {
+	if isInsertBusSlot(lane.id) {
+		return e.restoreBusInsertLane(lane, base)
+	}
 	if !isInsertParam(lane.id) || lane.track == 0xff || int(lane.track) >= e.tracks {
 		return false
 	}
@@ -394,4 +399,87 @@ func (v *PreviewParamValidator) InsertSlotSetting(id kernel.ParamID) string {
 		return ""
 	}
 	return controls[control].Name
+}
+
+// insertBusControlError is insertControlError for a group bus slot: bus is the
+// command's track byte, the bus's index.
+func insertBusControlError(cfg *Config, bus uint8, id kernel.ParamID, lo, hi float32, what string) error {
+	if int(bus) >= len(cfg.GroupBuses) {
+		return engineError("insert control " + what + " names a group bus that does not exist")
+	}
+	chain := cfg.GroupBuses[bus].InsertChain
+	index, control, _, _ := decodeAnyInsertSlot(id)
+	if index >= len(chain) {
+		return engineError("insert control " + what + " needs a stage in the group bus's insert chain")
+	}
+	stage := insertStageOfConfig(&chain[index])
+	if control >= stage.controls() {
+		return engineError("insert control " + what + " names a setting the effect at that stage does not have")
+	}
+	for _, v := range [2]float32{lo, hi} {
+		check := stage
+		check.set(control, float64(v))
+		if err := check.validate(); err != nil {
+			return engineError("insert control " + what + ": " + insertValueRefusal(stage.kind, control, v))
+		}
+	}
+	return nil
+}
+
+// restoreBusInsertLane returns a bus slot lane's control to its authored value
+// when that is not one number (a compressor's automatic makeup).
+func (e *Engine) restoreBusInsertLane(lane automationLane, base *sceneParameterState) bool {
+	if int(lane.track) >= len(e.groupBuses) {
+		return false
+	}
+	p := base.groupBuses[lane.track].slots
+	index, control, _, _ := decodeAnyInsertSlot(lane.id)
+	if p == nil || index >= p.n || !p.stages[index].live || p.stages[index].kind != TrackEffectComp || control != 4 {
+		return false
+	}
+	chain := e.groupBuses[lane.track].chain
+	now := chain.insertStageNow(index)
+	if !now.live || now.kind != TrackEffectComp {
+		return false
+	}
+	now.comp.MakeupAuto, now.comp.MakeupDB = p.stages[index].comp.MakeupAuto, p.stages[index].comp.MakeupDB
+	if chain.applyInsertStage(index, &now, false) != nil {
+		e.fault(FaultParam)
+	}
+	return true
+}
+
+// BusPreviewValidator captures what a group bus's insert chain accepts, as
+// PreviewParamValidator does for a track. Capture it before the engine renders.
+func (e *Engine) BusPreviewValidator(bus int) PreviewParamValidator {
+	var validator PreviewParamValidator
+	if bus >= 0 && bus < len(e.groupBuses) {
+		validator.slots = e.groupBuses[bus].chain.captureInsertStages(false)
+	}
+	return validator
+}
+
+// PrepareBusValidators prepares detached validation of the group buses'
+// insert slots from a configuration, without building an engine.
+func PrepareBusValidators(cfg *Config) [MaxGroupBuses]PreviewParamValidator {
+	var validators [MaxGroupBuses]PreviewParamValidator
+	for i := 0; i < len(cfg.GroupBuses) && i < MaxGroupBuses; i++ {
+		spec := TrackConfig{InsertChain: cfg.GroupBuses[i].InsertChain}
+		validators[i].slots = configInsertStages(&spec, false)
+	}
+	return validators
+}
+
+// BusInsertCount is how many stages the engine's group bus has.
+func (e *Engine) BusInsertCount(bus int) int {
+	if bus < 0 || bus >= len(e.groupBuses) || e.groupBuses[bus].chain == nil {
+		return 0
+	}
+	return e.groupBuses[bus].chain.count
+}
+
+// busInsertMacroFits reports whether a macro mapping names a group bus slot
+// row and an existing bus: the mapping's track byte is the bus's index.
+func busInsertMacroFits(id kernel.ParamID, bus uint8, cfg *Config) bool {
+	return isInsertBusSlot(id) && int(bus) < len(cfg.GroupBuses)
 }

@@ -649,7 +649,7 @@ scores and an `info` code on at most 15 %. A code that fires more often than
 that would flag ordinary writing, so it is not made as a finding. Starters hold to a stricter rule: none has
 a `warn`.
 
-<!-- theory-measured: 212 scores -->
+<!-- theory-measured: 214 scores -->
 
 | Code | Severity | Scores where it fires | Share | Threshold in force |
 | --- | --- | --- | --- | --- |
@@ -671,10 +671,10 @@ for a remark:
 
 | Least excess that counts | Scores where it fires | Share |
 | --- | --- | --- |
-| 6 semitones | 41 | 19.3 % |
-| 8 semitones | 41 | 19.3 % |
-| 10 semitones | 39 | 18.3 % |
-| 12 semitones | 33 | 15.5 % |
+| 6 semitones | 42 | 19.6 % |
+| 8 semitones | 42 | 19.6 % |
+| 10 semitones | 40 | 18.6 % |
+| 12 semitones | 33 | 15.4 % |
 
 Because it never came under the limit, `voicing_jump` is not a finding. The
 measure stays: `progressions[].excess` reports it for every pair of chords, and

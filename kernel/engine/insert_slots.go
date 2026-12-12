@@ -69,12 +69,48 @@ const (
 	insertControls  = 6
 )
 
-// isInsertSlot reports whether id is one of the 48 slot rows.
+// isInsertSlot reports whether id is one of the 48 track slot rows.
 func isInsertSlot(id kernel.ParamID) bool { return id >= insertSlotFirst && id <= insertSlotLast }
 
-// IsInsertSlotParam reports whether id is a slot row, for hosts that must not
-// send one to a portable kernel.
-func IsInsertSlotParam(id kernel.ParamID) bool { return isInsertSlot(id) }
+// The 48 group bus slot rows follow the track rows in the same order. A
+// command for one carries the bus's index in its track byte.
+const (
+	insertBusSlotFirst = kernel.ParamInsertBusS0C0
+	insertBusSlotLast  = kernel.ParamInsertBusS7C5
+)
+
+// isInsertBusSlot reports whether id is one of the 48 group bus slot rows.
+func isInsertBusSlot(id kernel.ParamID) bool {
+	return id >= insertBusSlotFirst && id <= insertBusSlotLast
+}
+
+// IsInsertSlotParam reports whether id is a slot row of a track or a group
+// bus, for hosts that must not send one to a portable kernel.
+func IsInsertSlotParam(id kernel.ParamID) bool { return isInsertSlot(id) || isInsertBusSlot(id) }
+
+// IsInsertBusSlotParam reports whether id is a group bus slot row.
+func IsInsertBusSlotParam(id kernel.ParamID) bool { return isInsertBusSlot(id) }
+
+// InsertBusSlotParam returns the bus row of a stage and a control.
+func InsertBusSlotParam(stage, control int) (kernel.ParamID, bool) {
+	if stage < 0 || stage >= MaxTrackInserts || control < 0 || control >= insertControls {
+		return 0, false
+	}
+	return insertBusSlotFirst + kernel.ParamID(stage*insertControls+control), true
+}
+
+// decodeAnyInsertSlot splits a track or bus slot row into stage and control.
+func decodeAnyInsertSlot(id kernel.ParamID) (stage, control int, bus, ok bool) {
+	switch {
+	case isInsertSlot(id):
+		stage, control = decodeInsertSlot(id)
+		return stage, control, false, true
+	case isInsertBusSlot(id):
+		n := int(id - insertBusSlotFirst)
+		return n / insertControls, n % insertControls, true, true
+	}
+	return 0, 0, false, false
+}
 
 // InsertSlotParam returns the row of a stage and a control.
 func InsertSlotParam(stage, control int) (kernel.ParamID, bool) {
@@ -92,11 +128,8 @@ func decodeInsertSlot(id kernel.ParamID) (stage, control int) {
 
 // InsertSlotOf reports the stage and control of a slot row.
 func InsertSlotOf(id kernel.ParamID) (stage, control int, ok bool) {
-	if !isInsertSlot(id) {
-		return 0, 0, false
-	}
-	stage, control = decodeInsertSlot(id)
-	return stage, control, true
+	stage, control, _, ok = decodeAnyInsertSlot(id)
+	return stage, control, ok
 }
 
 // insertStageOfConfig reads the settings of a configured stage.
@@ -479,7 +512,7 @@ func (e *Engine) canonicalInsertParam(track uint8, id kernel.ParamID) kernel.Par
 
 // captureInsertStages copies the settings of every live stage, or returns nil
 // when the chain has none.
-func (c *trackEffectChain) captureInsertStages() *insertStageSet {
+func (c *trackEffectChain) captureInsertStages(olderRows bool) *insertStageSet {
 	if c == nil {
 		return nil
 	}
@@ -495,7 +528,7 @@ func (c *trackEffectChain) captureInsertStages() *insertStageSet {
 		}
 		set.stages[i] = s
 	}
-	if set != nil {
+	if set != nil && olderRows {
 		kinds, count := c.chainKinds()
 		for i := 0; i < set.n && i < MaxTrackInserts; i++ {
 			for control := 0; control < set.stages[i].controls(); control++ {
@@ -507,7 +540,7 @@ func (c *trackEffectChain) captureInsertStages() *insertStageSet {
 }
 
 // configInsertStages is captureInsertStages for a configuration.
-func configInsertStages(spec *TrackConfig) *insertStageSet {
+func configInsertStages(spec *TrackConfig, olderRows bool) *insertStageSet {
 	var set *insertStageSet
 	for i := range spec.InsertChain {
 		if i >= MaxTrackInserts {
@@ -523,7 +556,7 @@ func configInsertStages(spec *TrackConfig) *insertStageSet {
 		}
 		set.stages[i] = s
 	}
-	if set != nil {
+	if set != nil && olderRows {
 		var kinds [MaxTrackInserts]TrackEffectKind
 		count := 0
 		for i := range spec.InsertChain {

@@ -406,7 +406,7 @@ func routable(registryID string) bool {
 
 // insertLiveNote says how an effect inserted on a track takes a setting that
 // its kind lists as live (internal/paramdefs/insert_controls.go).
-const insertLiveNote = "as an insert on one track, a scene setting, an automate lane or a macro moves it by the effect's name (glue.threshold); a modulation route reaches only the one EQ, drive or chorus of a track, never a second of the same kind; the effect must sit on exactly one track and nowhere else"
+const insertLiveNote = "as an insert on one track or one group bus, a scene setting, an automate lane or a macro moves it by the effect's name (glue.threshold); a modulation route reaches only the one EQ, drive or chorus of a track, never a second of the same kind; the effect must sit on exactly one track or exactly one group bus, and nowhere else"
 
 // withInsertPlaces adds the places a track insert's setting can be set from
 // besides the declaration: scenes and automation. A modulation route is not

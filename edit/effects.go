@@ -772,8 +772,8 @@ func effectSettingNames(kind string, master bool) []string {
 			}
 		}
 	}
-	if kind == "eq" {
-		names = append(names, eqChannelSettingName)
+	if kind == "eq" && !containsString(names, eqChannelSettingName) {
+		names = append(names, eqChannelSettingName) // the row is host-only; this keeps the list whole if it is ever removed
 	}
 	if kind == "comp" {
 		names = append(names, compKeySettingNames...)

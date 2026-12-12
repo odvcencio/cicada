@@ -53,3 +53,27 @@ func TestBrowserProfileKeepsStereoEQ(t *testing.T) {
 		}
 	}
 }
+
+// An eq that writes dyn_attack, dyn_release or key_highpass has a dynamic band,
+// so the browser profile refuses it with the dynamic EQ sentence; the desktop
+// check accepts it.
+func TestBrowserProfileRefusesDynamicEQTiming(t *testing.T) {
+	src := "cicada 2\nfx duck eq { type = low_shelf frequency = 300Hz dyn_thresh = -26dB dyn_range = -9dB sidechain = kick dyn_attack = 1ms dyn_release = 300ms key_highpass = 150Hz }\ntrack kick drums {}\ntrack bass acid { insert = duck }\npattern d drums { bd: x... }\npattern b acid { 1 . }\nscene main { kick = d bass = b }\nsong { main }\n"
+	path := t.TempDir() + "/main.cicada"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	if err := checkCommand([]string{path}, &out, &stderr); err != nil {
+		t.Fatalf("desktop check refused it: %v\n%s", err, stderr.String())
+	}
+	out.Reset()
+	stderr.Reset()
+	if err := checkCommand([]string{"--profile", "browser", path}, &out, &stderr); err == nil {
+		t.Fatal("--profile browser accepted a dynamic EQ with timing settings")
+	}
+	got := stderr.String() + out.String()
+	if !strings.Contains(got, "browser profile: effect duck uses dynamic EQ, which portable images do not have") {
+		t.Fatalf("browser refusal:\n%s", got)
+	}
+}

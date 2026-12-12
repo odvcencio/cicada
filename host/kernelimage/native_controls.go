@@ -18,7 +18,7 @@ func nativeOnlyControlRefusal(id kernel.ParamID) string {
 	if id >= kernel.ParamTrackCompThreshold && id <= kernel.ParamTrackCompGain {
 		return "portable images do not support live track compressor controls; play and render the score natively"
 	}
-	if id >= kernel.ParamInsertTrackS0C0 && id <= kernel.ParamInsertTrackS7C5 {
+	if id >= kernel.ParamInsertTrackS0C0 && id <= kernel.ParamInsertBusS7C5 {
 		return "portable images do not support live insert controls; play and render the score natively"
 	}
 	return ""

@@ -42,6 +42,10 @@ type trackEffectExtra struct {
 	// audio.
 	CompKey *pro.KeyFilterParams `json:",omitempty"`
 
+	// DynOptions sets the attack, release and key high-pass of DynamicEQ; nil
+	// keeps the defaults (5 ms, 80 ms, no key filter).
+	DynOptions *pro.DynamicOptions `json:",omitempty"`
+
 	// keyExtra is the audio delay, in frames, that a gate keyed from another
 	// track adds so the key lines up with the audio. New sets it; a config
 	// never carries it.
@@ -182,6 +186,14 @@ func (p TrackEffectConfig) validateExtra(rate int) error {
 				}
 			}
 		}
+		if p.DynOptions != nil {
+			if p.DynamicEQ == nil {
+				return engineError("track EQ attack, release and key filter need a dynamic band")
+			}
+			if err := p.DynOptions.Validate(); err != nil {
+				return engineError("track dynamic EQ attack, release or key filter is out of range")
+			}
+		}
 		return nil
 	case TrackEffectDelay:
 		if p.Delay != nil {
@@ -263,7 +275,14 @@ func (s *trackEffectStage) initExtraStage(p TrackEffectConfig, rate int, bpmMill
 			return err
 		}
 		if p.DynamicEQ != nil {
-			s.dynEQ, err = pro.NewDynamicEQ(rate, *p.DynamicEQ)
+			opts := pro.DefaultDynamicOptions()
+			if p.DynOptions != nil {
+				opts = *p.DynOptions
+			}
+			if opts.KeyHighpassHz != 0 && p.SidechainTrack == 0 {
+				return engineError("track dynamic EQ key filter requires a sidechain track")
+			}
+			s.dynEQ, err = pro.NewDynamicEQWith(rate, *p.DynamicEQ, opts)
 			if err == nil {
 				s.sidechainTrack = p.SidechainTrack
 			}

@@ -150,6 +150,10 @@ func placement(c controls.Control, owner controls.Owner, literal string) string 
 			}
 			return head + decl + "bus music { insert = e }\ntrack t drums {}\n" + drums
 		}
+		if owner.Name == "eq" && (c.Name == "dyn_attack" || c.Name == "dyn_release" || c.Name == "key_highpass") {
+			// The timing and the key filter belong to a keyed dynamic EQ.
+			return head + "fx e eq { dyn_thresh = -24dB dyn_range = -6dB sidechain = k " + setting + " }\ntrack k drums {}\ntrack t drums { insert = e }\n" + drums
+		}
 		if owner.Name == "comp" && strings.HasPrefix(c.Name, "key_") {
 			// A key filter needs a key: another track.
 			return head + "fx e comp { sidechain = k " + setting + " }\ntrack k drums {}\ntrack t drums { insert = e }\n" + drums

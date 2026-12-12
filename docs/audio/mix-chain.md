@@ -380,6 +380,24 @@ reaches only the older EQ, drive and chorus rows. The slot rows are native only;
 portable image refuses them with "portable images do not support live insert
 controls; play and render the score natively".
 
+A group bus has the same table on its own rows, `insert.bus.s0.c0` to
+`insert.bus.s7.c5` (ids 302 to 349, after the track rows), which follow the
+track rows in stage and control order and have the bus scope: a command for one
+carries the bus's index in its track byte, as `mix.bus.level` does. No older row
+moves an insert setting on a bus, so every live setting of an effect inserted on
+exactly one group bus is a slot, and none is refused as an alias. An effect on a
+bus and on a track, on two buses, or on the music bus, has no owner and is
+refused with the places named. A compressor on a group bus takes the native
+range; the music bus's compressor keeps the written limits. A route reaches no
+bus slot. The master has no slots: a lane, a scene setting or a macro on a master effect
+is refused with one sentence that names the way out, one group bus that carries
+the mix (manual: "Move an effect over the whole mix"). A group bus carries only
+what plays through it: a send to a delay or reverb return, and the sfx bus,
+bypass it, so a lane on the bus's EQ leaves a return stem unchanged (0.0 dB
+against 50.2 dB on the bus stem, in bar 8 of `examples/fx/bus-sweep.cicada`
+with a reverb return added). A send to an aux bus that plays into the same bus
+is swept with it.
+
 A setting that cannot change while audio runs without a click, a new
 allocation or a change of latency has no slot: the EQ's filter type, a
 compressor's detector and key, a drive's shape, an amp's cabinet, a chorus's
@@ -487,6 +505,84 @@ It is not a live control: a lane, a scene setting or a macro on
 filter's state with the compressor's. `cicada check --profile browser` refuses
 a threshold under -40 dB, a ratio over 20, an attack under 0.1 ms and a key
 filter, and the image encoder refuses the same.
+
+### A key nobody hears
+
+A compressor keys from a track's signal after that track's fader, so a track
+can key a compressor and still be absent from the mix. Three lines make the
+form:
+
+1. a group bus with `mute = on`: a muted bus is silent and sends nothing;
+2. a track that plays only into that bus (`out = ghost`);
+3. a compressor on another track whose `sidechain` names the track.
+
+```cicada
+cicada 2
+tempo 120
+key a minor
+bus ghost { mute = on }
+fx duck comp { sidechain = trig threshold = -30dB ratio = 8 attack = 2ms release = 60ms makeup = 0dB }
+instrument drone { voice mono { out = saw(pitch) * velocity * 0.25 } }
+track kick drums {}
+track trig drums { out = ghost level = -6dB bd_decay = 150ms }
+track bass drone { insert = duck }
+pattern hits drums { bd: X... X... X... X... }
+pattern line { 1 - - - - - - - - - - - - - - - }
+scene full { kick = hits trig = hits bass = line }
+scene gap { kick = stop trig = hits bass = line }
+song { full*2 gap*2 }
+```
+
+`examples/fx/ghost-key.cicada` is this score with a lead-in bar. Measured on
+it with `cicada stems`, against the same score with the compressor removed, in
+the 60 ms after each hit:
+
+- The bass is lower on all 16 hits, in the bars where the kick plays and in the
+  two where it is silent: every one of the 16 hits ducks the bass between 11.6 dB and 11.7 dB.
+  The `bus-ghost.wav` stem is all zeros, and the master equals the kick stem
+  plus the bass stem to within 2e-8. The measure of the standard dynamics test
+  (the bass in the 60 ms after a hit against the 60 ms that start 200 ms later)
+  gives 8.0 dB to 8.1 dB, because the later window is still ducked.
+- The track's `level` sets how hard it drives the compressor, because the key
+  is taken after the fader. With everything else unchanged:
+
+  | `trig` level | 0 dB | -6 dB | -12 dB | -18 dB | -24 dB | -30 dB |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Bass lower by | 14.8 dB | 11.7 dB | 7.8 dB | 3.5 dB | 0.3 dB | 0.0 dB |
+
+  A drum track written with no `level` gave the same 11.7 dB as `-6dB`.
+- A pump that continues when the kick drops out: the compressor keys from
+  `trig`, not from the kick, so the duck goes on in a bar where the kick does
+  not play.
+- A short key keeps every hit alike. `bd_decay = 150ms` shortens the key
+  track's kick. A hit that lands while the last one still sounds keys harder,
+  and with the default 400 ms kick the first hit ducks 11.9 dB and the other 15 hits 13.4 dB.
+- A clean key: `key_highpass` takes the low end out of the key. Bass lower by,
+  in the first 60 ms and in the 60 ms that start 0.2 s after the hit:
+
+  | Compressor key | First 60 ms | 0.2 s later |
+  | --- | --- | --- |
+  | no filter | 11.7 dB | 3.6 dB |
+  | `key_highpass = 100Hz` | 11.6 dB | 0.9 dB |
+  | `key_highpass = 200Hz` | 10.2 dB | 0.5 dB |
+
+What silences the key: it is read after the track's `mute` and `solo`. Muting
+the key track, or soloing another track (for example the bass, to hear its
+pump), stops the duck.
+
+`cicada stems` also writes the key track's own stem (`02-trig.wav` here). It is
+in no output, so a set of stems summed by hand includes the kick; `--tracks
+kick,bass` writes only those stems and `master.wav`, which stays the full mix.
+
+`cicada audition` marks such a track `key_only` and leaves it out of the mix's
+shares, band owners and masking verdicts ([Audition](../manual/audition.md#a-key-only-a-track-nobody-hears)).
+A track that also sends to a delay or reverb return, or to a group bus that is
+not muted, is heard through that send and is not marked.
+
+A score with a group bus is refused by `cicada check --profile browser`:
+`CICADA-UNSUPPORTED: browser profile: bus ghost is a custom group bus, which portable images do not support`.
+The score renders through the scheduled engine only. A score that does not use
+this form renders the same bytes as before.
 
 ## Channel strip: trim, polarity and stereo mode
 
@@ -831,6 +927,67 @@ A boost that lives only in the side channel disappears when the mix is summed to
 - It is native only. `cicada check --profile browser` reports `effect sides processes the side channel only, which portable images do not have`, and the image encoder refuses it too. A stereo EQ keeps playing in the browser as before.
 
 Sources: iZ-ms, https://izotope.com/community/blog/what-is-midside-processing; iZ-2024, https://izotope.com/community/blog/mastering-trends.
+
+## Dynamic EQ: timing and the key filter
+
+An `eq` band with a `dyn_range` other than 0 moves its gain with the level of a key: the EQ's own input, or, with `sidechain = <track>`, the signal of another track. Three settings belong to the whole effect, not to one band:
+
+| Setting | Range | Default | What it does |
+| --- | --- | --- | --- |
+| `dyn_attack` | 0.1 to 100 ms | 5 ms | the time constant of the detector when the key rises |
+| `dyn_release` | 10 to 1000 ms | 80 ms | the time constant of the detector when the key falls |
+| `key_highpass` | `off`, or 20 to 2000 Hz | `off` | a high-pass filter on the key that comes from another track: second order, 12 dB per octave, the same filter as a compressor's `key_highpass`; the audio is not filtered |
+
+A score that writes none of the three renders the bytes it rendered before (`TestDynamicEQDefaultsDigestUnchanged`); writing a default (`5ms`, `80ms`, `off`) is always accepted. After a step in the key the envelope covers 63 % of its way in the attack time plus the delay of the detector's own filter, and falls to 1/e of its value in the release time (`TestDynamicEQAttack` and `TestDynamicEQRelease` measure both: 1/e after 80, 300 and 1000 ms). The detector's filter is a low-pass for a low shelf, a band-pass for a peak band and a high-pass for a high shelf, so its delay depends on the band. Measured with `dyn_attack = 20ms`, how much later than that the envelope reaches 63 %, and with `dyn_attack = 0.1ms` how long it takes after the key starts (`TestDynamicEQAttackDetectorDelayTableIsMeasured`; a tone key in the band's passband, and the envelope compared with the same envelope of the bare key, so that the tone's rectified ripple is not counted):
+
+| Band | Key | Extra delay at 20 ms | Time to 63 % at 0.1 ms |
+| --- | --- | --- | --- |
+| low shelf at 100 Hz | a constant | 2.25 ms | 3.02 ms |
+| low shelf at 300 Hz | a constant | 0.75 ms | 1.08 ms |
+| peak at 100 Hz, Q 1 | a 100 Hz tone | 4.38 ms | 6.29 ms |
+| peak at 1 kHz, Q 1 | a 1000 Hz tone | 0.42 ms | 0.71 ms |
+| high shelf at 2 kHz | a 7919 Hz tone | 0.00 ms | 0.23 ms |
+| high shelf at 8 kHz | a 15877 Hz tone | 0.00 ms | 0.25 ms |
+
+For a low band, a short attack does not react faster than the detector's own delay: a low shelf at 100 Hz takes 3.02 ms to reach 63 % even with the attack at its 0.1 ms minimum.
+
+What you hear on release is the cut, in dB, which is 0.75 times the envelope's level above `dyn_thresh`. The envelope falls 8.69 dB for each release time, so once the cut is no longer held at `dyn_range` it shrinks by about 6.5 dB for each release time, whatever the release (`TestDynamicEQCutShrinksByAboutSixPointFiveDBPerRelease` measured 6.51 dB at 80, 300 and 1000 ms).
+
+The release times the detector, not the key. While the key stays above `dyn_thresh` the band stays cut, so a kick with a long tail holds the cut whatever the release is. The score below keys a low-shelf band on a bass from the kick. The band is cut in the low end, and `key_highpass = 100Hz` keeps the kick's tail out of the key:
+
+```cicada
+cicada 2
+tempo 124
+key a minor
+track kick drums {}
+track bass acid { insert = lowduck }
+fx lowduck eq { type = low_shelf frequency = 300Hz q = 0.707 gain = 0dB dyn_thresh = -26dB dyn_range = -9dB sidechain = kick key_highpass = 100Hz }
+pattern four drums { bd: X... X... X... X... }
+pattern line { gate = 100% 1 - - - - - - - - - - - - - - - }
+scene main { kick = four bass = line }
+song { main*2 }
+```
+
+Level of the bass stem's band under 300 Hz, against the same score without the insert, as the mean over kicks 2 to 7, in three windows after each kick (`TestDynamicEQManualTablesAreMeasured` renders it from this block, in 48 kHz float stems; the band is a fourth-order low-pass at 300 Hz):
+
+| Setting | 30 to 80 ms | 150 to 200 ms | 275 to 325 ms |
+| --- | --- | --- | --- |
+| none (default) | -8.5 dB | -8.0 dB | -6.8 dB |
+| `key_highpass = 100Hz` | -7.8 dB | -3.1 dB | 0.0 dB |
+| `key_highpass = 150Hz` | -6.3 dB | -0.4 dB | 0.0 dB |
+| `key_highpass = 200Hz` | -4.5 dB | 0.0 dB | 0.0 dB |
+| `key_highpass = 300Hz` | -1.0 dB | 0.0 dB | 0.0 dB |
+| `dyn_release = 10ms` | -7.8 dB | -6.9 dB | -5.5 dB |
+
+With a shorter kick (`bd_decay = 120ms` on the kick track, nothing else changed), the release decides how long the band stays cut:
+
+| Setting | 30 to 80 ms | 150 to 200 ms | 275 to 325 ms |
+| --- | --- | --- | --- |
+| `dyn_release = 20ms` | -7.4 dB | -2.8 dB | 0.0 dB |
+| 80 ms (default) | -8.1 dB | -4.7 dB | -0.2 dB |
+| `dyn_release = 300ms` | -8.4 dB | -7.2 dB | -5.4 dB |
+
+A setting on an `eq` that has no dynamic band is refused (`effect duck: dyn_attack needs a dynamic band: set dyn_range to a value other than 0 on a band`), and so is `key_highpass` without a sidechain (`effect duck: key_highpass needs a sidechain track: add sidechain = <track>`) and on a master `eq`, which listens to its own input. A dynamic band together with `channel = mid` or `side` stays refused. The three settings are not live: a lane, a scene setting or a macro that names one is refused, as for every dynamic EQ. A dynamic EQ is native only: `cicada check --profile browser` reports `effect duck uses dynamic EQ, which portable images do not have`.
 
 ## Reverb returns
 

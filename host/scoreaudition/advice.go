@@ -214,7 +214,7 @@ func buildAdvice(r *Report, target *GenreTarget) []Advice {
 	copy(tracks, r.Tracks)
 	sort.SliceStable(tracks, func(i, j int) bool { return tracks[i].ID < tracks[j].ID })
 	for _, t := range tracks {
-		if t.LongestSameRun < minRepeatRun {
+		if t.LongestSameRun < minRepeatRun || t.KeyOnly { // a key only is not in the mix
 			continue
 		}
 		bar := r.Score.FromBar + t.longestRunStart

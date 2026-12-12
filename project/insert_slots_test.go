@@ -202,7 +202,7 @@ scene main { chords = line }
 song { main }
 master { insert = lim }
 `)
-	check("master", master, "lim.ceiling", "master effect controls are fixed until the score is recompiled")
+	check("master", master, "lim.ceiling", paramdefs.MasterEffectRefusal("lim"))
 	// A dynamic EQ and an EQ on the mid channel have no live controls.
 	dyn := trackCompProject(t, `
 fx duck eq { dyn_range = 6dB dyn_thresh = -24dB }
