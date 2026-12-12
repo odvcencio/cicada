@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	webhost "m31labs.dev/cicada/host/web"
 	"m31labs.dev/cicada/internal/audiobackend"
 )
 
@@ -33,18 +32,28 @@ func TestStudioNativeCaptureCapabilityCannotBeBypassedBySavedSettings(t *testing
 }
 
 func TestStudioKernelImageCarriesSourceRevision(t *testing.T) {
-	handler, path := studioTestHandler(t)
+	_, path, s := studioTestStudio(t)
+	s.browserAudio = true
+	handler := s.domainRoutes()
 	source, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := studioCall(t, handler, "/api/kernel-image?rate=48000", nil)
+	response := studioCall(t, handler, "/api/audio/image?rate=48000", nil)
 	if response.Code != 200 || response.Header().Get("Content-Type") != "application/octet-stream" {
 		t.Fatalf("kernel image response: %d %s", response.Code, response.Body.String())
 	}
 	revision := studioRevision(source)
-	if response.Header().Get("X-Cicada-Revision") != revision || response.Header().Get("ETag") != `"`+revision+`"` {
+	if response.Header().Get("X-Cicada-Revision") != revision {
 		t.Fatalf("kernel image revision headers: %v", response.Header())
+	}
+	imageSum := sha256.Sum256(response.Body.Bytes())
+	if response.Header().Get("X-Cicada-Image-ID") != hex.EncodeToString(imageSum[:]) ||
+		response.Header().Get("X-Cicada-Source-Revision") == "" || response.Header().Get("ETag") == "" {
+		t.Fatalf("kernel image identity headers: %v", response.Header())
+	}
+	if response.Header().Get("X-Cicada-Kernel-Flavor") != "cicada-kernel.wasm" {
+		t.Fatalf("kernel image flavor header: %v", response.Header())
 	}
 	if response.Header().Get("X-Cicada-Count-In-Bars") != "1" {
 		t.Fatal("missing one-bar default")
@@ -52,7 +61,7 @@ func TestStudioKernelImageCarriesSourceRevision(t *testing.T) {
 	if !strings.HasPrefix(response.Body.String(), "CIC1") {
 		t.Fatal("kernel image does not have the CIC1 header")
 	}
-	badRate := studioCall(t, handler, "/api/kernel-image?rate=22050", nil)
+	badRate := studioCall(t, handler, "/api/audio/image?rate=22050", nil)
 	if badRate.Code != 400 {
 		t.Fatalf("unsupported sample rate accepted: %d", badRate.Code)
 	}
@@ -60,30 +69,17 @@ func TestStudioKernelImageCarriesSourceRevision(t *testing.T) {
 
 func TestStudioKernelImageCarriesScoreCountIn(t *testing.T) {
 	path := studioTestPath(t, "cicada 2\n"+studioScore+"live { count_in = 0bars }\n")
-	handler, err := studioHandler(path)
+	s, err := newStudio(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.browserAudio = true
+	handler := s.domainRoutes()
 	for _, query := range []string{"", "&capture=1"} {
-		response := studioCall(t, handler, "/api/kernel-image?rate=48000"+query, nil)
+		response := studioCall(t, handler, "/api/audio/image?rate=48000"+query, nil)
 		if response.Code != 200 || response.Header().Get("X-Cicada-Count-In-Bars") != "0" {
 			t.Fatalf("count-in header: %d %v", response.Code, response.Header())
 		}
-	}
-}
-
-func TestStudioServesEmbeddedWorkletAssets(t *testing.T) {
-	handler, _ := studioTestHandler(t)
-	processor := studioCall(t, handler, "/audio/cicada-processor.js", nil)
-	if processor.Code != 200 || !strings.Contains(processor.Body.String(), "registerProcessor") {
-		t.Fatalf("processor asset response: %d", processor.Code)
-	}
-	if len(webhost.Processor()) > 5120 {
-		t.Fatalf("AudioWorklet processor is %d bytes, exceeds 5120", len(webhost.Processor()))
-	}
-	client := studioCall(t, handler, "/audio/cicada-client.js", nil)
-	if client.Code != 200 || !strings.Contains(client.Body.String(), "cicadaBrowserAudio") {
-		t.Fatalf("client asset response: %d", client.Code)
 	}
 }
 

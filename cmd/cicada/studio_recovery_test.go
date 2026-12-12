@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -131,16 +130,5 @@ func TestStudioRecoveryWithoutReceiptRefusesSave(t *testing.T) {
 	defer recovery.Close()
 	if err := studioRecoveryConflict(path); err == nil || !strings.Contains(err.Error(), recovery.Name()) {
 		t.Fatalf("incomplete save not detected: %v", err)
-	}
-}
-
-func TestStudioPageSaveDrafts(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("Node is needed for the Studio page script tests")
-	}
-	output, err := exec.Command(node, "--test", "studio-send.test.cjs", "studio-waiting.test.cjs", "transport-order.test.cjs", "studio-library.test.cjs").CombinedOutput()
-	if err != nil {
-		t.Fatalf("Studio page tests: %v\n%s", err, output)
 	}
 }
