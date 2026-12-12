@@ -191,18 +191,37 @@ func (v *Voice) NoteOff() {
 
 func (v *Voice) Active() bool { return v.active || v.tailRemaining > 0 }
 
+// wrapLoopPhase maps a first-pass position that has reached LoopEnd onto
+// the crossfade-shortened loop period: later wraps resume at
+// LoopStart+Crossfade, so the overlapped head sounds once per pass. It is
+// the arithmetic live advancement in NextStereo uses, so seeking and
+// playing agree on phase. The caller guarantees phase >= LoopEnd.
+func (v *Voice) wrapLoopPhase(phase float64) float64 {
+	length := float64(v.region.LoopEnd - v.region.LoopStart - v.region.Crossfade)
+	wraps := int((phase - float64(v.region.LoopStart+v.region.Crossfade)) / length)
+	return phase - float64(float64(wraps)*length)
+}
+
 // SeekFrames positions a started voice without decoding, rendering skipped
-// frames, or allocating. The caller supplies elapsed output frames.
+// frames, or allocating. The caller supplies elapsed output frames since
+// NoteOn, so the position is derived from the start rather than from the
+// current phase: seeking backwards also restores the pre-wrap looped
+// state (and the zero-crossfade start-of-loop state NoteOn establishes).
 func (v *Voice) SeekFrames(frames int64) {
 	if frames < 0 {
 		return
 	}
-	v.phase = float64(v.region.Start) + float64(float64(frames)*v.ratio)
-	if v.region.Loop && v.phase >= float64(v.region.LoopEnd) {
-		v.phase = float64(v.region.LoopStart) + math.Mod(v.phase-float64(v.region.LoopStart), float64(v.region.LoopEnd-v.region.LoopStart))
-		v.looped = true
-	} else if v.phase >= float64(v.region.End) {
+	raw := float64(v.region.Start) + float64(float64(frames)*v.ratio)
+	switch {
+	case v.region.Loop && raw >= float64(v.region.LoopEnd):
+		v.phase, v.looped = v.wrapLoopPhase(raw), true
+	case v.region.Loop:
+		v.phase = raw
+		v.looped = v.region.Crossfade == 0 && v.region.Start == v.region.LoopStart
+	case raw >= float64(v.region.End):
 		v.Reset()
+	default:
+		v.phase = raw
 	}
 	if v.hasStream() && v.active {
 		_ = v.source.SeekFrame(int64(v.phase), 1)
@@ -390,9 +409,7 @@ func (v *Voice) NextStereo() (float32, float32) {
 		if !v.held {
 			v.phase += v.ratio
 			if v.region.Loop && v.phase >= float64(v.region.LoopEnd) {
-				length := float64(v.region.LoopEnd - v.region.LoopStart - v.region.Crossfade)
-				wraps := int((v.phase - float64(v.region.LoopStart+v.region.Crossfade)) / length)
-				v.phase -= float64(float64(wraps) * length)
+				v.phase = v.wrapLoopPhase(v.phase)
 				v.looped = true
 			} else if !v.region.Loop && v.phase >= float64(v.region.End) {
 				v.held = true

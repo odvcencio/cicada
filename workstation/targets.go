@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
+	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/action"
@@ -97,6 +100,8 @@ func targetKey(p *project.Project, path string, f map[string]string) string {
 			played := pattern.Performance
 			note := performedNoteKey(played.Notes, index("note_index"))
 			switch f["action"] {
+			case "performed-gesture-batch":
+				return expressionBatchKey(played.Notes, f["samples"])
 			case "performed-note":
 				return performedNoteKey(played.Notes, index("index"))
 			case "performance-binding":
@@ -124,20 +129,97 @@ func targetField(key string) gosx.Node {
 	return hidden("target_key", key)
 }
 
+// expressionBatchKey names every distinct note a drawn stroke captured, in
+// first-use order, as "index:tick-end-pitch" joined by ";". A stroke whose
+// samples carry no target identity has no key.
+func expressionBatchKey(notes []project.PerformedNote, samplesJSON string) string {
+	var samples []edit.ExpressionSample
+	if json.Unmarshal([]byte(samplesJSON), &samples) != nil {
+		return ""
+	}
+	seen := map[int]bool{}
+	var parts []string
+	for _, sample := range samples {
+		if seen[sample.NoteIndex] {
+			continue
+		}
+		seen[sample.NoteIndex] = true
+		parts = append(parts, fmt.Sprintf("%d:%s", sample.NoteIndex, performedNoteKey(notes, sample.NoteIndex)))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ";")
+}
+
+// expressionBatchConflict validates a drawn stroke's captured target
+// identities against p before anything is applied. It returns "" when every
+// captured note still sits at its captured index with its captured onset,
+// end and pitch, or a message naming the first conflict. Samples without an
+// identity are left to the edit layer's index-only meaning, but a partial
+// identity is a conflict: it cannot be checked.
+func expressionBatchConflict(p *project.Project, pattern, samplesJSON string) string {
+	if p == nil {
+		return ""
+	}
+	var samples []edit.ExpressionSample
+	if json.Unmarshal([]byte(samplesJSON), &samples) != nil {
+		return ""
+	}
+	var notes []project.PerformedNote
+	for _, candidate := range p.Patterns {
+		if candidate.ID == pattern && candidate.Performance != nil {
+			notes = candidate.Performance.Notes
+			break
+		}
+	}
+	if notes == nil {
+		return ""
+	}
+	for _, sample := range samples {
+		if sample.NoteTick == nil && sample.NoteEndTick == nil && sample.NotePitch == nil {
+			continue
+		}
+		if sample.NoteTick == nil || sample.NoteEndTick == nil || sample.NotePitch == nil {
+			return fmt.Sprintf("expression target for note %d is incomplete: capture onset, end and pitch together; the stroke was not saved.", sample.NoteIndex)
+		}
+		if sample.NoteIndex < 0 || sample.NoteIndex >= len(notes) {
+			return fmt.Sprintf("expression target conflict for note %d: that note no longer exists; the stroke was not saved.", sample.NoteIndex)
+		}
+		note := notes[sample.NoteIndex]
+		if *sample.NoteTick != note.Tick || *sample.NoteEndTick != note.EndTick || *sample.NotePitch != int(note.Note) {
+			return fmt.Sprintf("expression target conflict for note %d: captured onset %d end %d pitch %d, but that index now holds onset %d end %d pitch %d; the stroke was not saved.", sample.NoteIndex, *sample.NoteTick, *sample.NoteEndTick, *sample.NotePitch, note.Tick, note.EndTick, note.Note)
+		}
+	}
+	return ""
+}
+
 // checkTarget refuses a form whose target_key no longer names the item at its
 // position. It checks against the saved project only at the form's own
 // revision: at any other revision the service refuses the write itself, and
 // the revision check makes this check and the write see the same project.
+// A performed-gesture-batch form is checked the same way sample by sample:
+// its captured note identities are validated against the saved project
+// before the stroke is sent, so a queued deletion or insertion cannot
+// redirect the stroke onto the note that took a target's index.
 func (s *studioApp) checkTarget(ctx *action.Context, path string) error {
 	key := ctx.FormData["target_key"]
-	if key == "" {
+	batch := path == "/api/pattern" && ctx.FormData["action"] == "performed-gesture-batch"
+	if key == "" && !batch {
 		return nil
 	}
 	var saved workspace
 	if err := s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/workspace", nil, &saved); err != nil || saved.Revision != ctx.FormData["revision"] {
 		return nil
 	}
-	if targetKey(saved.Project, path, ctx.FormData) == key {
+	if batch {
+		if message := expressionBatchConflict(saved.Project, ctx.FormData["pattern"], ctx.FormData["samples"]); message != "" {
+			result := action.Error(http.StatusConflict, message)
+			result.Result.Values = ctx.FormData
+			return result
+		}
+	}
+	if key == "" || targetKey(saved.Project, path, ctx.FormData) == key {
 		return nil
 	}
 	result := action.Error(http.StatusConflict, "This item changed since it was shown. Check it and submit again.")

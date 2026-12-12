@@ -22,6 +22,28 @@ type ResolvedParam struct {
 	Descriptor paramdefs.Descriptor
 }
 
+// resolvedControlKey identifies one concrete kernel control: a track slot
+// (0xff for a project-level parameter) and a param address. Two spellings of
+// one control, such as a.send.hall and a.send.reverb, share a key.
+type resolvedControlKey struct {
+	track uint8
+	id    uint16
+}
+
+// recordResolvedPath remembers path as the first spelling seen for its
+// resolved control. It reports the earlier spelling when path is a different
+// spelling of a control already recorded, so scene settings and automation
+// lanes name both original paths in their duplicate diagnostics. A repeat of
+// the identical path is left to each caller's literal-path check.
+func recordResolvedPath(seen map[resolvedControlKey]string, resolved ResolvedParam, path string) (string, bool) {
+	key := resolvedControlKey{resolved.Track, uint16(resolved.ID)}
+	if first, ok := seen[key]; ok && first != path {
+		return first, true
+	}
+	seen[key] = path
+	return "", false
+}
+
 // SameParameterPath reports whether both paths resolve to the same control.
 func SameParameterPath(p *Project, a, b string) bool {
 	if a == b {

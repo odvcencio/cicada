@@ -640,12 +640,16 @@ file the edit changed, not only the entry score. One edit that changed
 `main.cicada` and `parts/tracks.cicada` is one undo step. Before it writes, the
 command checks that every one of those files is still at the revision the edit
 left. If you changed any by hand, it refuses with `revision_mismatch`, names the
-file, and writes nothing. It then compiles the restored project in memory; if
-that has errors it refuses with `invalid_result` and writes nothing. The JSON
-gains `label` (the label of the entry undone or redone) and `files` (the
-auxiliary files restored); `diff` shows every file. An entry written by an
-older Cicada records only the entry file: undoing it restores that one file,
-and the compile check refuses it if that leaves the project invalid.
+file, and writes nothing. It also re-hashes every snapshot it would read: one
+whose contents no longer match its name refuses with `read`, naming the file,
+the snapshot and both digests, and writes nothing. Because the entry records
+every file the edit changed, the restore brings back that exact earlier state,
+even one that did not compile. The JSON gains `label` (the label of the entry
+undone or redone) and `files` (the auxiliary files restored); `diff` shows
+every file. An entry written by an older Cicada records only the entry file:
+undoing it restores that one file, so the command first compiles the restored
+project in memory and refuses with `invalid_result`, writing nothing, if that
+would leave a valid project invalid.
 
 `index`, `kind` and, where the code knows it, `field` name the intent at
 fault. When an intent states why it refused, `reason` carries a stable code
@@ -1728,6 +1732,41 @@ checkpoint created by another tab after the workstation checks its store is not
 serialized with the history request. Browser AudioWorklet playback is reported
 asynchronously in qualification mode, so its start is not covered by the native
 transport's commit lock.
+
+## Studio automation recording recovery
+
+`GET /api/automation/recording` returns the retained recording pass (or
+`null`) plus a top-level `recovery` object with `state`, `path` and, when a
+draft is damaged, `error` and the `actions` that resolve it. The states are:
+
+- `missing`: no recovery draft exists for this score.
+- `recovered`: a valid retained draft was read back; `recording.state` is
+  `draft`, `prepared`, `invalid` or `capturing` as before. An active pass
+  reports `active`.
+- `invalid`: the draft exists but cannot be used (truncated or trailing
+  JSON, an unknown field, an invalid header or point ticks/values).
+- `inaccessible`: the draft exists but could not be read.
+
+In the `invalid` and `inaccessible` states `recording.state` is `damaged`
+and the recording also carries `recovery`, `recoveryError` and
+`recoveryPath`. The damaged bytes are preserved exactly: a new pass
+(`start`/`prepare`) is refused with HTTP 409 naming the state, cause and
+recovery path, and no checkpoint overwrites the draft. Only an explicit
+resolution clears the block: `POST /api/automation/recording` with
+`{"action":"archive-recovery"}` renames the draft to
+`automation-take.damaged-<timestamp>.json` beside it (replying with
+`archived`), or `{"action":"discard"}` deletes it. Either succeeds only
+when the rename/removal succeeds; afterwards a new pass may start. The
+Studio recorder shows the same cause and offers Archive damaged draft /
+Discard damaged draft.
+
+Recording itself keeps the current tick mutable until the transport
+advances: a value repeated at the same tick replaces the last point, and
+only finalized points are simplified while recording, so the checkpointed
+draft contains the unsimplified tail. The tail is finalized (simplified
+against its final values) on Keep, on stop and on loop/seek termination,
+so a peak such as `(0,0) (240,0.5) (480,1) (480,0)` survives restart, Keep
+and one Undo.
 
 ## Studio Create Mode endpoints
 

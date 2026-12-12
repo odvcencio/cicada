@@ -31,11 +31,7 @@ func lowerAutomation(p *Project, score *notation.Score) []notation.Diagnostic {
 	// Out-of-range points are all reported; the first point of any other kind
 	// of error still ends the pass.
 	var ranges []notation.Diagnostic
-	type control struct {
-		track uint8
-		id    uint16
-	}
-	controls := map[control]string{} // resolved control -> first lane's path
+	controls := map[resolvedControlKey]string{} // resolved control -> first lane's path
 	for _, source := range score.Automation {
 		lane := AutomationLane{Path: source.Path, Points: []AutomationPoint{}}
 		resolved, err := ResolveParameterPath(p, source.Path)
@@ -49,11 +45,9 @@ func lowerAutomation(p *Project, score *notation.Score) []notation.Diagnostic {
 		}
 		// Two spellings of one control, such as a.send.hall and a.send.reverb,
 		// would fight over it.
-		key := control{resolved.Track, uint16(resolved.ID)}
-		if first, ok := controls[key]; ok && first != source.Path {
+		if first, duplicate := recordResolvedPath(controls, resolved, source.Path); duplicate {
 			return append(ranges, automationDiagnostic("CICADA-DUPLICATE", fmt.Errorf("automation paths %s and %s set the same control", first, source.Path), source.Position)...)
 		}
-		controls[key] = source.Path
 		send := paramdefs.IsTrackSend(resolved.Descriptor)
 		firstUnit := ""
 		var firstPoint notation.AutomationPoint
@@ -153,11 +147,7 @@ func validateAutomation(p *Project) error {
 		end = p.SongEndTick()
 	}
 	seen := map[string]bool{}
-	type slot struct {
-		track uint8
-		id    uint16
-	}
-	slots := map[slot]string{}
+	slots := map[resolvedControlKey]string{}
 	for _, lane := range p.Automation {
 		if seen[lane.Path] {
 			return fmt.Errorf("CICADA-DUPLICATE: automation path %s", lane.Path)
@@ -169,11 +159,9 @@ func validateAutomation(p *Project) error {
 		}
 		// Two spellings of one control, such as a.send.hall and
 		// a.send.reverb, would fight over it.
-		key := slot{resolved.Track, uint16(resolved.ID)}
-		if other, ok := slots[key]; ok {
+		if other, duplicate := recordResolvedPath(slots, resolved, lane.Path); duplicate {
 			return fmt.Errorf("CICADA-DUPLICATE: automation paths %s and %s set the same control", other, lane.Path)
 		}
-		slots[key] = lane.Path
 		if !resolved.Descriptor.Automatable || !resolved.Descriptor.Live || resolved.Descriptor.Unit == "enum" || resolved.Descriptor.Curve == "toggle" {
 			return fmt.Errorf("CICADA-UNSUPPORTED: %s has no continuous numeric control", lane.Path)
 		}
@@ -195,9 +183,11 @@ func validateAutomation(p *Project) error {
 			if point.Tick < 0 || point.Tick > end || point.Tick%240 != 0 || i > 0 && point.Tick <= lane.Points[i-1].Tick {
 				return fmt.Errorf("CICADA-POSITION: automation points must increase on sixteenths within the song")
 			}
-			if paramdefs.IsTrackSend(resolved.Descriptor) && (point.Value.Unit == "db" || point.Value.Unit == "enum") {
-				// A send lane written in dB, with off for silence.
-				if _, err := sendPointValue(sceneValueSource(point.Value)); err != nil {
+			if paramdefs.IsTrackSend(resolved.Descriptor) {
+				// A send point's stored variant is checked directly: off is
+				// the only enum, otherwise a dB level or a linear gain. A
+				// lane keeps one unit class for every point.
+				if err := validateSendPointValue(point.Value); err != nil {
 					return fmt.Errorf("CICADA-UNIT: %s point %d: %w", lane.Path, i+1, err)
 				}
 				if unit := sendLaneUnit(point.Value.projectValue()); unit != sendLaneUnit(lane.Points[0].Value.projectValue()) {
@@ -212,9 +202,6 @@ func validateAutomation(p *Project) error {
 				}
 				if err := validateParameterValue(resolved.Descriptor, point.Value.projectValue()); err != nil {
 					return fmt.Errorf("CICADA-UNIT: %w", err)
-				}
-				if paramdefs.IsTrackSend(resolved.Descriptor) && sendLaneUnit(lane.Points[0].Value.projectValue()) != "a linear gain" {
-					return fmt.Errorf("CICADA-UNIT: automation %s mixes units: point 1 is %s and point %d is a linear gain; write every point of a send lane in dB (off for silence) or every point as a linear gain from 0 to 1", lane.Path, sendLaneUnit(lane.Points[0].Value.projectValue()), i+1)
 				}
 			}
 			if point.Shape != "linear" && point.Shape != "exponential" && point.Shape != "step" && point.Shape != "smooth" && point.Shape != "curve" {
@@ -272,6 +259,9 @@ func automationValue(lane AutomationLane, tick int64, space automationSpace) (fl
 	}
 	i := sort.Search(len(lane.Points), func(i int) bool { return lane.Points[i].Tick > tick })
 	a := lane.Points[i-1]
+	if !automationPointEvaluable(a.Value) {
+		return 0, false
+	}
 	decibel, logarithmic := space == decibelSpace, space == logSpace
 	if i == len(lane.Points) {
 		if decibel {
@@ -280,6 +270,9 @@ func automationValue(lane AutomationLane, tick int64, space automationSpace) (fl
 		return *a.Value.Number, true
 	}
 	b := lane.Points[i]
+	if !automationPointEvaluable(b.Value) {
+		return 0, false
+	}
 	t := float64(tick-a.Tick) / float64(b.Tick-a.Tick)
 	switch b.Shape {
 	case "step":
@@ -311,6 +304,69 @@ func automationValue(lane AutomationLane, tick int64, space automationSpace) (fl
 // silence, rather than linear gains.
 func decibelPoints(lane AutomationLane) bool {
 	return len(lane.Points) > 0 && (lane.Points[0].Value.Unit == "db" || lane.Points[0].Value.Unit == "enum" && lane.Points[0].Value.Text == "off")
+}
+
+// validateSendPointValue checks a stored send point's variant directly,
+// without round-tripping its text through the source parser: an enum point
+// is only off (silence, with no number), a numeric point is a dB level from
+// -60 to 0 or a linear gain from 0 to 1, and a point never carries both a
+// number and enum text. An enum text such as "0.5" or "-6dB" would otherwise
+// re-parse as a number while keeping a nil Number, and panic compilation.
+func validateSendPointValue(value SceneValue) error {
+	switch {
+	case value.Unit == "enum":
+		if value.Number != nil || value.Text != "off" {
+			return fmt.Errorf("a send point takes only off as an enum value; got %q", value.Text)
+		}
+		return nil
+	case value.Number != nil && value.Text != "":
+		return fmt.Errorf("a send point must not carry both a number and enum text %q", value.Text)
+	case value.Number == nil:
+		return fmt.Errorf("a send point needs a number or off")
+	case !finite(*value.Number):
+		return fmt.Errorf("expected a finite numeric value")
+	case value.Unit == "db":
+		if db := *value.Number; db < paramdefs.SendMinDB || db > paramdefs.SendMaxDB {
+			return fmt.Errorf("send level %s is outside %ddB to %ddB; write off for silence", sceneValueSource(value), paramdefs.SendMinDB, paramdefs.SendMaxDB)
+		}
+		return nil
+	case value.Unit == "unit":
+		if gain := *value.Number; gain < 0 || gain > 1 {
+			return fmt.Errorf("send level %s is outside a linear gain from 0 to 1", sceneValueSource(value))
+		}
+		return nil
+	default:
+		got, err := valueSource(value.projectValue())
+		if err != nil {
+			got = value.Unit
+		}
+		return fmt.Errorf("expected a linear gain from 0 to 1, or a level in dB from %ddB to %ddB; got %s", paramdefs.SendMinDB, paramdefs.SendMaxDB, got)
+	}
+}
+
+// validateAutomationPointValue checks one stored point's variant for direct
+// compilation, which reaches points that never passed validateAutomation.
+func validateAutomationPointValue(descriptor paramdefs.Descriptor, value SceneValue) error {
+	if paramdefs.IsTrackSend(descriptor) {
+		return validateSendPointValue(value)
+	}
+	if value.Number == nil || value.Text != "" {
+		return fmt.Errorf("continuous automation needs numeric values")
+	}
+	if !finite(*value.Number) {
+		return fmt.Errorf("expected a finite numeric value")
+	}
+	return nil
+}
+
+// automationPointEvaluable reports whether evaluation may read a point's
+// number (or, for a dB send lane, its off): a numeric point carries a number
+// and no text, and an enum point is off with no number.
+func automationPointEvaluable(value SceneValue) bool {
+	if value.Unit == "enum" {
+		return value.Number == nil && value.Text == "off"
+	}
+	return value.Number != nil && value.Text == ""
 }
 
 // sendPointValue reads one point of a send lane: a level from -60 dB to 0 dB,
@@ -421,6 +477,21 @@ func CompileAutomation(p *Project) ([]cmd.Command, error) {
 		resolved, err := ResolveParameterPath(p, lane.Path)
 		if err != nil {
 			return nil, err
+		}
+		// A lane that never passed validation must not panic compilation on a
+		// malformed point variant (or an empty lane): name the lane and point.
+		if len(lane.Points) == 0 {
+			return nil, fmt.Errorf("CICADA-LIMIT: automation %s needs 1..1024 points", lane.Path)
+		}
+		for i, point := range lane.Points {
+			if err := validateAutomationPointValue(resolved.Descriptor, point.Value); err != nil {
+				return nil, fmt.Errorf("CICADA-UNIT: %s point %d: %w", lane.Path, i+1, err)
+			}
+			if paramdefs.IsTrackSend(resolved.Descriptor) {
+				if unit := sendLaneUnit(point.Value.projectValue()); unit != sendLaneUnit(lane.Points[0].Value.projectValue()) {
+					return nil, fmt.Errorf("CICADA-UNIT: automation %s mixes units: point 1 is %s and point %d is %s; write every point of a send lane in dB (off for silence) or every point as a linear gain from 0 to 1", lane.Path, sendLaneUnit(lane.Points[0].Value.projectValue()), i+1, unit)
+				}
+			}
 		}
 		last := uint32(0)
 		measure := func(v float64) float64 { return v }

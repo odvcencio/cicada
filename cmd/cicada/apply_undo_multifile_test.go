@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -262,4 +264,75 @@ func TestUndoRemovesAFileTheEditCreated(t *testing.T) {
 	if readFileString(t, extra) != "// extra\n" {
 		t.Fatal("redo did not recreate the file")
 	}
+}
+
+// TestUndoRefusesACorruptSnapshot: a snapshot whose contents no longer hash
+// to its filename refuses undo before anything is written, naming the
+// affected file and both digests, with the cursor unchanged. Corrupting the
+// entry snapshot and then an auxiliary snapshot are both refused.
+func TestUndoRefusesACorruptSnapshot(t *testing.T) {
+	dir, score, parts := undoMultiProject(t)
+	if result := applyIntents(t, score, `{"kind":"rename","entity":"track:bass","name":"sub"}`); !result.OK {
+		t.Fatalf("rename: %+v", result.Error)
+	}
+	renamedMain, renamedParts := readFileString(t, score), readFileString(t, parts)
+	revOf := func(content string) string {
+		sum := sha256.Sum256([]byte(content))
+		return hex.EncodeToString(sum[:])
+	}
+	garbage := "not the recorded score\n"
+	actual := revOf(garbage)
+	cursor := func() int {
+		t.Helper()
+		data, err := os.ReadFile(editlog.HistoryPath(score))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var history struct {
+			Cursor int `json:"cursor"`
+		}
+		if err := json.Unmarshal(data, &history); err != nil {
+			t.Fatal(err)
+		}
+		return history.Cursor
+	}
+	if got := cursor(); got != 1 {
+		t.Fatalf("cursor after rename = %d, want 1", got)
+	}
+	refuseUndo := func(wantFile, wantExpected string) {
+		t.Helper()
+		document, err := applyUndoRedoJSON(t, score, "--undo")
+		if err == nil || document["ok"] == true {
+			t.Fatalf("undo of a corrupt snapshot should refuse: %v %v", err, document)
+		}
+		failure, _ := document["error"].(map[string]any)
+		message, _ := failure["message"].(string)
+		for _, want := range []string{wantFile, wantExpected, actual} {
+			if !strings.Contains(message, want) {
+				t.Fatalf("refusal %q does not name %q", message, want)
+			}
+		}
+		if readFileString(t, score) != renamedMain || readFileString(t, parts) != renamedParts {
+			t.Fatal("a refused undo changed a project file")
+		}
+		if got := cursor(); got != 1 {
+			t.Fatalf("cursor after refused undo = %d, want 1", got)
+		}
+	}
+
+	entryRev := revOf(undoMultiMain)
+	entrySnap := filepath.Join(dir, ".cicada", "snapshots", entryRev)
+	if err := os.WriteFile(entrySnap, []byte(garbage), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refuseUndo("main.cicada", entryRev)
+
+	if err := os.WriteFile(entrySnap, []byte(undoMultiMain), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	auxRev := revOf(undoMultiParts)
+	if err := os.WriteFile(filepath.Join(dir, ".cicada", "snapshots", auxRev), []byte(garbage), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refuseUndo("parts/tracks.cicada", auxRev)
 }

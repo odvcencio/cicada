@@ -52,6 +52,12 @@ func pianoRollTools(played, readOnly bool) gosx.Node {
 	if played && !readOnly {
 		draw = gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-roll-view", "draw"), gosx.Attr("aria-pressed", "false")), gosx.Text("Draw notes"))
 	}
+	var allOverlaps gosx.Node = gosx.Fragment()
+	if played && !readOnly {
+		// Off (the default): a selected note takes a drawn stroke alone.
+		// On: the stroke applies to every note it overlaps.
+		allOverlaps = gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("data-roll-expr-all"), gosx.Attr("aria-pressed", "false"), gosx.Attr("title", "Draw on the selected note only, or on every overlapping note")), gosx.Text("All overlapping notes"))
+	}
 	var strips gosx.Node = gosx.Fragment()
 	if played {
 		stripBtn := func(lane, label string, active bool) gosx.Node {
@@ -65,7 +71,7 @@ func pianoRollTools(played, readOnly bool) gosx.Node {
 			stripBtn("timbre", "Timbre", false))
 	}
 	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-view"), gosx.BoolAttr("data-roll-tools"), gosx.BoolAttr("hidden")),
-		button("fit", "Fit clip"), button("zoom", "Zoom in"), button("expand", "Expand roll"), draw, snap, strips)
+		button("fit", "Fit clip"), button("zoom", "Zoom in"), button("expand", "Expand roll"), draw, allOverlaps, snap, strips)
 }
 
 func rollPlaybackAttrs(p project.Pattern, song *project.Project, track, placement string) gosx.AttrList {
@@ -136,12 +142,19 @@ func performedRoll(v workspace, csrf string, p project.Pattern, selected int, tr
 		}
 		byPitch[pitch] = append(byPitch[pitch], gosx.El("a", attrs))
 		for _, lane := range []string{"bend", "pressure", "timbre"} {
-			exprByLane[lane] = append(exprByLane[lane], gosx.El("div", gosx.Attrs(
+			exprAttrs := gosx.Attrs(
 				gosx.Attr("class", "played-expr-note"),
 				gosx.Attr("style", "left:"+rollPosition(note.Tick, length)+";width:"+rollPosition(ref.Length, length)),
 				gosx.Attr("data-note-index", i),
 				gosx.Attr("data-note-start", note.Tick),
-				gosx.Attr("data-note-end", note.EndTick)),
+				gosx.Attr("data-note-end", note.EndTick),
+				// Stored pitch (before pattern transpose): the identity a drawn
+				// stroke captures alongside index, onset and end.
+				gosx.Attr("data-note-pitch", int(note.Note)))
+			if selected == i {
+				exprAttrs = append(exprAttrs, gosx.Attr("data-note-selected", "true"))
+			}
+			exprByLane[lane] = append(exprByLane[lane], gosx.El("div", exprAttrs,
 				gosx.El("svg", gosx.Attrs(gosx.Attr("viewBox", "0 0 100 100"), gosx.Attr("preserveAspectRatio", "none"), gosx.Attr("aria-hidden", "true")),
 					gosx.El("polyline", gosx.Attrs(gosx.Attr("fill", "none"), gosx.Attr("stroke", "currentColor"), gosx.Attr("stroke-width", "2"), gosx.Attr("vector-effect", "non-scaling-stroke"), gosx.Attr("points", exprNotePoints(lane, note)))))))
 		}

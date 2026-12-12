@@ -144,12 +144,19 @@ func initialScore(args []string, state hostState) string {
 	return ""
 }
 
-// nextProjectName returns the first "untitled-N" name not used in dir.
-func nextProjectName(dir string) string {
+// nextProjectName returns the first "untitled-N" name not used in dir. It
+// moves on only when a candidate exists; any other Stat error (a parent
+// that is a regular file, an unreadable folder, ...) is returned at once
+// naming the path, rather than probing candidates forever.
+func nextProjectName(dir string) (string, error) {
 	for n := 1; ; n++ {
 		name := fmt.Sprintf("untitled-%d", n)
-		if _, err := os.Stat(filepath.Join(dir, name)); errors.Is(err, os.ErrNotExist) {
-			return name
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return name, nil
+			}
+			return "", fmt.Errorf("check %s: %w", path, err)
 		}
 	}
 }
@@ -259,5 +266,9 @@ func resolveInitialScore(args []string, state hostState, cicada, parent string) 
 	if score := initialScore(args, state); score != "" {
 		return score, nil
 	}
-	return newProject(cicada, parent, nextProjectName(parent))
+	name, err := nextProjectName(parent)
+	if err != nil {
+		return "", err
+	}
+	return newProject(cicada, parent, name)
 }

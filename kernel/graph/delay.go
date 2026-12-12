@@ -6,7 +6,9 @@ import (
 	"m31labs.dev/cicada/kernel/dsp/detmath"
 )
 
-// DelaySamples is the ring storage reserved per voice, in float32 samples.
+// DelaySamples is the ring storage reserved per voice, in float32
+// processing-rate samples: 4096 per delay or comb node at any output rate.
+// The longest representable time therefore shrinks in oversampled graphs.
 func (p Program) DelaySamples() int {
 	return delaySamples(&p)
 }
@@ -42,9 +44,11 @@ func ValidateDelayPitch(p Program, rate int, pitch float32) error {
 }
 
 func validateDelayPitch(p *Program, rate int, pitch float32) error {
-	if usesQuality(p) {
-		rate *= 2
-	}
+	// Delay and comb rings store processing-rate samples (output rate,
+	// doubled in quality graphs), and their millisecond times convert at
+	// that same rate in the executor. Validation and static evaluation
+	// therefore use the processing rate, never the bare output rate.
+	rate = processingRate(p, rate)
 	var values [MaxNodes]float32
 	var known [MaxNodes]bool
 	staticValuesInto(p, float32(rate), pitch, &values, &known)
@@ -60,7 +64,7 @@ func validateDelayPitch(p *Program, rate int, pitch float32) error {
 				minSamples = 4
 			}
 			if !finite(ms) || ms*float32(rate)/1000 < minSamples || ms*float32(rate)/1000 > MaxDelaySamples {
-				return &ParameterError{i, 1, "delay time is out of range: delay needs 1..4096 samples, comb needs 4..4096 samples at the render rate"}
+				return &ParameterError{i, 1, "delay time is out of range: delay needs 1..4096 samples, comb needs 4..4096 samples at the processing rate (output rate, or twice it in oversampled graphs)"}
 			}
 		}
 		if n.Op == Comb {

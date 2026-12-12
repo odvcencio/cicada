@@ -305,14 +305,21 @@ func TestStudioExportDownloadIsBoundToCompletedJob(t *testing.T) {
 	if unknown.Code != 409 {
 		t.Fatal("a supplied path or unknown job selected a file")
 	}
+	// A replacement job rendering does not hide the last completed delivery:
+	// its artifact stays downloadable until the replacement succeeds, while
+	// the in-flight job has no identity of its own yet.
 	s.exports.mu.Lock()
 	s.exports.active = true
-	s.exports.status = studioExportStatus{ID: "new-job", State: "rendering", Path: output}
+	s.exports.artifactID, s.exports.artifactPath = "completed-job", output
+	s.exports.artifactState, s.exports.artifactName, s.exports.artifactOwned = "succeeded", "finished.wav", false
+	s.exports.status = studioExportStatus{State: "rendering", Path: output}
 	s.exports.mu.Unlock()
-	for _, id := range []string{"completed-job", "new-job"} {
-		if response := studioCall(t, handler, "/api/export/file/"+id, nil); response.Code != 409 {
-			t.Fatal("old or incomplete render was served")
-		}
+	retained := studioCall(t, handler, "/api/export/file/completed-job", nil)
+	if retained.Code != 200 || !bytes.Equal(retained.Body.Bytes(), wav) {
+		t.Fatal("completed render was hidden by its replacement job")
+	}
+	if response := studioCall(t, handler, "/api/export/file/new-job", nil); response.Code != 409 {
+		t.Fatal("incomplete render was served")
 	}
 }
 
@@ -369,23 +376,36 @@ func TestStudioExportSuccessAtomicFileAndReportFields(t *testing.T) {
 		t.Fatalf("export request: %d %s", response.Code, response.Body.String())
 	}
 	status := waitStudioExport(t, handler, "succeeded")
-	if status.Path != exportPath || status.Report == nil {
-		t.Fatalf("export status omitted path or report: %+v", status)
+	if status.Path == exportPath || !strings.Contains(status.Path, ".cicada-export-") || status.FileName != "score-minus20LUFS.wav" || status.Report == nil {
+		t.Fatalf("export status omitted the owned artifact path, friendly name, or report: %+v", status)
+	}
+	// The pre-existing file at the friendly path is not the controller's to
+	// replace: the render publishes a private artifact and serves it under
+	// the friendly name at download time.
+	if kept, err := os.ReadFile(exportPath); err != nil || string(kept) != "old-complete-file" {
+		t.Fatalf("unrelated file at the friendly path changed: %q (%v)", kept, err)
+	}
+	download := studioCall(t, handler, "/api/export/file/"+status.ID, nil)
+	if download.Code != 200 || !strings.Contains(download.Header().Get("Content-Disposition"), "score-minus20LUFS.wav") {
+		t.Fatalf("download did not publish the friendly name: %d %v", download.Code, download.Header())
 	}
 	if status.Report.Passes < 1 || status.Report.TargetLUFS != -20 || status.Report.AchievedLUFS == 0 {
 		t.Fatalf("incomplete render report: %+v", status.Report)
 	}
-	data, err := os.ReadFile(exportPath)
+	data, err := os.ReadFile(status.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(data) < 44 || string(data[:4]) != "RIFF" || bytes.Contains(data, []byte("old-complete-file")) {
-		t.Fatalf("atomic output is not a complete replacement WAV (size %d)", len(data))
+		t.Fatalf("owned artifact is not a complete WAV (size %d)", len(data))
+	}
+	if !bytes.Equal(download.Body.Bytes(), data) {
+		t.Fatal("downloaded WAV differs from the owned artifact")
 	}
 	if rate := binary.LittleEndian.Uint32(data[24:28]); rate != 48_000 {
 		t.Fatalf("render sample rate=%d, want 48000", rate)
 	}
-	entries, err := os.ReadDir(filepath.Dir(exportPath))
+	entries, err := os.ReadDir(filepath.Dir(status.Path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,14 +443,22 @@ func TestStudioExportShortfallPreservesGoodExportAndReportsRender(t *testing.T) 
 	if err := os.WriteFile(exportPath, []byte(goodExport), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// A pre-existing file at the friendly shortfall path is unrelated to
+	// this controller and must survive every job below.
+	if err := os.WriteFile(shortfallPath, []byte("sentinel-shortfall"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	response := studioExportCall(t, handler, request, "http://127.0.0.1:1234")
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("export request: %d %s", response.Code, response.Body.String())
 	}
 	status := waitStudioExport(t, handler, "shortfall")
-	if status.Path != shortfallPath || status.Report == nil || status.Report.Passes < 1 {
-		t.Fatalf("shortfall status omitted its render path or report: %+v", status)
+	if status.Path == shortfallPath || !strings.Contains(status.Path, ".cicada-export-") ||
+		status.FileName != "score-minus5LUFS-shortfall.wav" || status.ArtifactState != "shortfall" ||
+		status.Report == nil || status.Report.Passes < 1 {
+		t.Fatalf("shortfall status omitted its owned artifact, friendly name, or report: %+v", status)
 	}
+	shortfallArtifact, shortfallID := status.Path, status.ID
 	if status.Error == "" || status.Report.AchievedLUFS == 0 || status.Report.TruePeakDBTP == 0 {
 		t.Fatalf("shortfall status omitted measured loudness or true peak: %+v", status)
 	}
@@ -441,12 +469,20 @@ func TestStudioExportShortfallPreservesGoodExportAndReportsRender(t *testing.T) 
 	if string(data) != goodExport {
 		t.Fatalf("shortfall replaced the existing export: %q", data)
 	}
-	data, err = os.ReadFile(shortfallPath)
+	data, err = os.ReadFile(status.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(data) < 44 || string(data[:4]) != "RIFF" {
 		t.Fatalf("shortfall render is not a WAV: %d bytes", len(data))
+	}
+	if kept, err := os.ReadFile(shortfallPath); err != nil || string(kept) != "sentinel-shortfall" {
+		t.Fatalf("unrelated file at the friendly shortfall path changed: %q (%v)", kept, err)
+	}
+	download := studioCall(t, handler, "/api/export/file/"+status.ID, nil)
+	if download.Code != 200 || !bytes.Equal(download.Body.Bytes(), data) ||
+		!strings.Contains(download.Header().Get("Content-Disposition"), "score-minus5LUFS-shortfall.wav") {
+		t.Fatalf("shortfall download did not publish the owned artifact: %d %v", download.Code, download.Header())
 	}
 
 	started, release := make(chan struct{}), make(chan struct{})
@@ -465,11 +501,22 @@ func TestStudioExportShortfallPreservesGoodExportAndReportsRender(t *testing.T) 
 	case <-time.After(3 * time.Second):
 		t.Fatal("new export did not start")
 	}
-	if _, err := os.Stat(shortfallPath); !os.IsNotExist(err) {
-		t.Fatalf("starting another export should delete the shortfall render; stat error=%v", err)
+	// Starting another export must not delete the completed shortfall
+	// delivery: it stays downloadable until the replacement succeeds.
+	if _, err := os.Stat(shortfallArtifact); err != nil {
+		t.Fatalf("starting another export removed the completed shortfall artifact: %v", err)
+	}
+	if response := studioCall(t, handler, "/api/export/file/"+shortfallID, nil); response.Code != 200 {
+		t.Fatalf("completed shortfall was hidden during its replacement: %d", response.Code)
 	}
 	close(release)
 	waitStudioExport(t, handler, "succeeded")
+	if _, err := os.Stat(shortfallArtifact); !os.IsNotExist(err) {
+		t.Fatalf("successful replacement did not retire the owned shortfall artifact: %v", err)
+	}
+	if kept, err := os.ReadFile(shortfallPath); err != nil || string(kept) != "sentinel-shortfall" {
+		t.Fatalf("replacement touched the unrelated friendly shortfall file: %q (%v)", kept, err)
+	}
 }
 
 func TestStudioExportTargetFilenameUsesWordsForSigns(t *testing.T) {

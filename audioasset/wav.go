@@ -12,7 +12,25 @@ type WAVHeader struct {
 	RateHz, Channels, BitDepth int // BitDepth is the sample container width.
 	Frames                     int64
 	DataOffset                 int64  // first PCM byte, validated against RIFF size
+	DataBytes                  int64  // PCM payload size, excluding the data chunk header and pad
 	Encoding                   string // pcm or float
+}
+
+// Chunk is one validated RIFF chunk: where its header starts and how large
+// its payload is (the header and any pad byte are not counted in Size).
+type Chunk struct {
+	ID     string
+	Offset int64
+	Size   int64
+}
+
+// Layout is a WAVHeader plus every chunk the bounded RIFF scan validated,
+// in file order, so a caller can locate chunks by their checked offsets
+// instead of assuming a fixed header layout.
+type Layout struct {
+	Header   WAVHeader
+	Chunks   []Chunk
+	FileSize int64
 }
 
 // SHA256 hashes exact file bytes, including headers and ancillary chunks.
@@ -27,16 +45,32 @@ func SHA256(r io.Reader) (string, error) {
 // ReadWAVHeader scans bounded RIFF chunks and validates their dimensions. It
 // never reads or allocates the audio payload. RF64 and compressed WAV are later work.
 func ReadWAVHeader(r io.ReadSeeker) (WAVHeader, error) {
+	header, _, _, err := readWAV(r)
+	return header, err
+}
+
+// ReadWAVLayout is ReadWAVHeader plus the validated chunk list and file
+// size, for callers that must find a chunk (such as a trailing metadata
+// chunk) at its actual offset in a tagged file.
+func ReadWAVLayout(r io.ReadSeeker) (Layout, error) {
+	header, chunks, size, err := readWAV(r)
+	return Layout{Header: header, Chunks: chunks, FileSize: size}, err
+}
+
+func readWAV(r io.ReadSeeker) (WAVHeader, []Chunk, int64, error) {
 	var h WAVHeader
-	invalid := func(reason string) (WAVHeader, error) {
-		return h, fmt.Errorf("expected valid PCM 16/24/32 or float32 mono/stereo RIFF WAV; actual %s", reason)
+	var chunks []Chunk
+	var fileSize int64
+	invalid := func(reason string) (WAVHeader, []Chunk, int64, error) {
+		return h, chunks, fileSize, fmt.Errorf("expected valid PCM 16/24/32 or float32 mono/stereo RIFF WAV; actual %s", reason)
 	}
 	size, err := r.Seek(0, io.SeekEnd)
 	if err != nil {
-		return h, err
+		return h, chunks, fileSize, err
 	}
+	fileSize = size
 	if _, err = r.Seek(0, io.SeekStart); err != nil {
-		return h, err
+		return h, chunks, fileSize, err
 	}
 	var riff [12]byte
 	if _, err = io.ReadFull(r, riff[:]); err != nil {
@@ -57,17 +91,18 @@ func ReadWAVHeader(r io.ReadSeeker) (WAVHeader, error) {
 			return invalid("truncated chunk header")
 		}
 		if _, err = r.Seek(offset, io.SeekStart); err != nil {
-			return h, err
+			return h, chunks, fileSize, err
 		}
 		var chunk [8]byte
 		if _, err = io.ReadFull(r, chunk[:]); err != nil {
-			return h, err
+			return h, chunks, fileSize, err
 		}
 		length := int64(binary.LittleEndian.Uint32(chunk[4:]))
 		start := offset + 8
 		if length > limit-start {
 			return invalid("chunk exceeds RIFF size")
 		}
+		chunks = append(chunks, Chunk{ID: string(chunk[:4]), Offset: offset, Size: length})
 		switch string(chunk[:4]) {
 		case "fmt ":
 			if fmtSeen || length < 16 {
@@ -76,7 +111,7 @@ func ReadWAVHeader(r io.ReadSeeker) (WAVHeader, error) {
 			fmtSeen = true
 			var format [16]byte
 			if _, err = io.ReadFull(r, format[:]); err != nil {
-				return h, err
+				return h, chunks, fileSize, err
 			}
 			code := binary.LittleEndian.Uint16(format[:2])
 			h.Channels = int(binary.LittleEndian.Uint16(format[2:4]))
@@ -137,6 +172,7 @@ func ReadWAVHeader(r io.ReadSeeker) (WAVHeader, error) {
 			dataSeen = true
 			dataBytes = length
 			h.DataOffset = start
+			h.DataBytes = length
 		}
 		offset = start + length + (length & 1)
 		if offset > limit {
@@ -147,5 +183,5 @@ func ReadWAVHeader(r io.ReadSeeker) (WAVHeader, error) {
 		return invalid("missing fmt/data or incomplete source frame")
 	}
 	h.Frames = dataBytes / int64(alignment)
-	return h, nil
+	return h, chunks, fileSize, nil
 }

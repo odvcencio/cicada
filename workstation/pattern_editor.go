@@ -192,6 +192,14 @@ func (s *studioApp) patternAction(ctx *action.Context) error {
 			if err := json.Unmarshal([]byte(f["samples"]), &samples); err != nil || len(samples) == 0 {
 				return nil, fmt.Errorf("draw at least one expression sample")
 			}
+			if len(samples) > 1024 {
+				return nil, fmt.Errorf("draw at most 1024 expression samples in one stroke")
+			}
+			for _, sample := range samples {
+				if (sample.NoteTick == nil) != (sample.NoteEndTick == nil) || (sample.NoteTick == nil) != (sample.NotePitch == nil) {
+					return nil, fmt.Errorf("expression target for note %d is incomplete: capture onset, end and pitch together", sample.NoteIndex)
+				}
+			}
 			p["performanceExpressionDraw"] = map[string]any{"lane": f["lane"], "samples": samples}
 			destination = ""
 		case "performed-note":
