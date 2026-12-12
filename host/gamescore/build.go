@@ -34,10 +34,14 @@ func Build(p *project.Project, root string, rate int) (*gosxhost.Pack, error) {
 	if err != nil {
 		return nil, err
 	}
+	info, err := gosxhost.ParseCIC1Info(image)
+	if err != nil {
+		return nil, err
+	}
 	return &gosxhost.Pack{
 		SampleRate:           rate,
-		TempoMilli:           binary.LittleEndian.Uint32(image[12:16]),
-		RequiredCapabilities: ImageCapabilities(image),
+		TempoMilli:           info.TempoMilli,
+		RequiredCapabilities: info.RequiredCapabilities,
 		Kernel:               KernelFlavor(image),
 		Image:                image,
 		Surface:              surface,
@@ -45,16 +49,18 @@ func Build(p *project.Project, root string, rate int) (*gosxhost.Pack, error) {
 }
 
 // ImageCapabilities is the kernel capability mask an image needs: the 16 bits
-// its header lists, plus the bits that image versions 15 to 18 imply.
+// its header lists, plus the bits that image versions 15 to 18 imply, plus
+// gosxhost.CapabilityMeters when the header's meter flag (bit 7 of the flags
+// word) is set. A 4/4 image gains no bit, so its packs keep their existing
+// masks and bytes. An image without a valid CIC1 header needs nothing here
+// and yields 0 rather than panicking on a short slice; Build above already
+// refuses such an image.
 func ImageCapabilities(image []byte) uint32 {
-	mask := uint32(binary.LittleEndian.Uint16(image[30:32]))
-	version := int(binary.LittleEndian.Uint16(image[4:6]))
-	for i, bit := range []uint{16, 18, 19, 21} {
-		if version >= 15+i {
-			mask |= 1 << bit
-		}
+	info, err := gosxhost.ParseCIC1Info(image)
+	if err != nil {
+		return 0
 	}
-	return mask
+	return info.RequiredCapabilities
 }
 
 // KernelFlavor picks the smallest kernel module that runs the image, by the

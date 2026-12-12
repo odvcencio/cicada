@@ -61,15 +61,62 @@ func studioCall(t *testing.T, handler http.Handler, path string, body any) *http
 	return recorder
 }
 
+type studioWorkspaceSnapshot struct {
+	Valid   bool   `json:"valid"`
+	Error   string `json:"error"`
+	Source  string `json:"source"`
+	Project *struct {
+		Title  string `json:"title"`
+		Tracks []struct {
+			ID string `json:"id"`
+		} `json:"tracks"`
+		Patterns []struct {
+			ID    string                     `json:"id"`
+			Lanes map[string]json.RawMessage `json:"lanes"`
+		} `json:"patterns"`
+		Scenes []struct {
+			ID       string            `json:"id"`
+			Bindings map[string]string `json:"bindings"`
+		} `json:"scenes"`
+	} `json:"project"`
+}
+
+func studioWorkspace(t *testing.T, handler http.Handler) studioWorkspaceSnapshot {
+	t.Helper()
+	response := studioCall(t, handler, "/api/workspace", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("workspace: %d %s", response.Code, response.Body.String())
+	}
+	var snapshot studioWorkspaceSnapshot
+	if err := json.Unmarshal(response.Body.Bytes(), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
 func TestStudioProjectsAndTogglesSource(t *testing.T) {
-	handler, path := studioTestHandler(t)
+	_, path, s := studioTestStudio(t)
+	handler := s.domainRoutes()
 	originalInfo, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := studioCall(t, handler, "/", nil)
-	if page.Code != 200 || !strings.Contains(page.Body.String(), `id="source-editor"`) || !strings.Contains(page.Body.String(), `data-pattern="pulse"`) || !strings.Contains(page.Body.String(), `data-lane="bd"`) || !strings.Contains(page.Body.String(), `data-scene="main"`) || !strings.Contains(page.Body.String(), `aria-label="Scene launch matrix"`) || !strings.Contains(page.Body.String(), `data-track="bass" data-pattern="pulse"`) || !strings.Contains(page.Body.String(), `data-panel-tab="session"`) || !strings.Contains(page.Body.String(), `data-panel-tab="code"`) {
-		t.Fatalf("studio page: %d %s", page.Code, page.Body.String())
+	workspace := studioWorkspace(t, handler)
+	if !workspace.Valid || workspace.Project == nil || workspace.Project.Title != "Studio" {
+		t.Fatalf("workspace projection: %+v", workspace)
+	}
+	foundTrack, foundLane, foundScene := false, false, false
+	for _, track := range workspace.Project.Tracks {
+		foundTrack = foundTrack || track.ID == "bass"
+	}
+	for _, pattern := range workspace.Project.Patterns {
+		foundLane = foundLane || pattern.ID == "beat" && pattern.Lanes["bd"] != nil
+	}
+	for _, scene := range workspace.Project.Scenes {
+		foundScene = foundScene || scene.ID == "main" && scene.Bindings["bass"] == "pulse" && scene.Bindings["drums"] == "beat"
+	}
+	if !foundTrack || !foundLane || !foundScene {
+		t.Fatalf("workspace misses track/lane/scene: %+v", workspace.Project)
 	}
 	revision := studioRevision([]byte(studioScore))
 	updated := studioCall(t, handler, "/api/toggle", studioEdit{SourceRevision: studioProjectReceipt(t, path), Revision: revision, Pattern: "pulse", Step: 0})
@@ -102,7 +149,8 @@ func TestStudioProjectsAndTogglesSource(t *testing.T) {
 }
 
 func TestStudioValidatesSourceAndKeepsLastGoodProjection(t *testing.T) {
-	handler, path := studioTestHandler(t)
+	_, path, s := studioTestStudio(t)
+	handler := s.domainRoutes()
 	revision := studioRevision([]byte(studioScore))
 	invalid := strings.Replace(studioScore, "1 . 5 .", "8 . 5 .", 1)
 	response := studioCall(t, handler, "/api/source", studioEdit{Revision: revision, Source: invalid})
@@ -125,9 +173,21 @@ func TestStudioValidatesSourceAndKeepsLastGoodProjection(t *testing.T) {
 	if state.Code != 200 || !strings.Contains(state.Body.String(), `"valid":false`) || !strings.Contains(state.Body.String(), `"source":`) {
 		t.Fatalf("invalid disk state: %d %s", state.Code, state.Body.String())
 	}
-	page := studioCall(t, handler, "/", nil)
-	if page.Code != 200 || !strings.Contains(page.Body.String(), "Night Studio") {
-		t.Fatalf("last good projection lost: %d %s", page.Code, page.Body.String())
+	var diskState struct {
+		Valid           bool   `json:"valid"`
+		PlayingRevision string `json:"playingRevision"`
+		Source          string `json:"source"`
+	}
+	if err := json.Unmarshal(state.Body.Bytes(), &diskState); err != nil {
+		t.Fatal(err)
+	}
+	if diskState.Valid || diskState.PlayingRevision != studioRevision([]byte(valid)) || diskState.Source != invalid {
+		t.Fatalf("last-good state lost: %+v", diskState)
+	}
+	workspace := studioWorkspace(t, handler)
+	if workspace.Valid || workspace.Error == "" || workspace.Source != invalid ||
+		workspace.Project == nil || workspace.Project.Title != "Night Studio" {
+		t.Fatalf("last good workspace projection lost: %+v", workspace)
 	}
 }
 
@@ -237,21 +297,23 @@ func TestStudioEditorStartsWithInvalidScoreAndRecovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := studioCall(t, s.routes(), "/", nil)
-	if page.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("invalid startup page: %d", page.Code)
+	handler := s.domainRoutes()
+	workspace := studioWorkspace(t, handler)
+	if workspace.Valid || workspace.Error == "" || workspace.Project != nil {
+		t.Fatalf("invalid startup workspace: %+v", workspace)
 	}
 	if err := os.WriteFile(path, []byte(studioScore), 0600); err != nil {
 		t.Fatal(err)
 	}
-	page = studioCall(t, s.routes(), "/", nil)
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Studio") {
-		t.Fatalf("recovered page: %d %s", page.Code, page.Body.String())
+	workspace = studioWorkspace(t, handler)
+	if !workspace.Valid || workspace.Project == nil || workspace.Project.Title != "Studio" {
+		t.Fatalf("recovered workspace: %+v", workspace)
 	}
 }
 
 func TestStudioRejectsCrossOriginEdits(t *testing.T) {
-	handler, path := studioTestHandler(t)
+	_, path, s := studioTestStudio(t)
+	handler := s.domainRoutes()
 	request := httptest.NewRequest(http.MethodPost, "/api/source", strings.NewReader(`{"revision":"bad","source":"x"}`))
 	request.Host = "127.0.0.1:1234"
 	request.Header.Set("Content-Type", "application/json")
@@ -268,8 +330,9 @@ func TestStudioRejectsCrossOriginEdits(t *testing.T) {
 }
 
 func TestStudioRejectsReboundHost(t *testing.T) {
-	handler, path := studioTestHandler(t)
-	for _, route := range []string{"/", "/api/state", "/api/source"} {
+	_, path, s := studioTestStudio(t)
+	handler := s.domainRoutes()
+	for _, route := range []string{"/api/state", "/api/workspace", "/api/source"} {
 		method := http.MethodGet
 		if route == "/api/source" {
 			method = http.MethodPost
@@ -298,30 +361,5 @@ func TestStudioGridEditFollowsSharedPhraseSource(t *testing.T) {
 	}
 	if !strings.Contains(string(updated), "phrase hook { . . }") || !strings.Contains(string(updated), "use hook*2") {
 		t.Fatalf("phrase source was not edited in place: %s", updated)
-	}
-}
-
-func TestStudioShellHasPanelsAndNeverReloadsThePage(t *testing.T) {
-	handler, _ := studioTestHandler(t)
-	page := studioCall(t, handler, "/", nil).Body.String()
-	for _, want := range []string{`data-panel-tab="code"`, `data-panel-tab="history"`, `id="shortcut-sheet"`, `id="transport-stop"`, `id="transport-home"`, `id="bar-engine"`, `id="bar-save"`, `data-workspace-panel="record"`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("Studio page misses %s", want)
-		}
-	}
-	mixPanelStart := strings.Index(page, `<section id="tracks" data-workspace-panel="mix"`)
-	if mixPanelStart < 0 {
-		t.Fatal("Mix workspace panel is missing")
-	}
-	mixRack := strings.Index(page, `id="mix-rack"`)
-	mixPanelEnd := strings.Index(page[mixPanelStart:], `</section>`)
-	if mixPanelEnd < 0 || mixRack < mixPanelStart || mixRack >= mixPanelStart+mixPanelEnd {
-		t.Fatal("Mix rack is not mounted inside the Mix workspace panel")
-	}
-	for _, path := range []string{"/", "/studio-live.js", "/studio-workspace.js", "/studio-history.js", "/studio-mix.js"} {
-		body := studioCall(t, handler, path, nil).Body.String()
-		if strings.Contains(body, "location.reload") {
-			t.Errorf("%s calls location.reload", path)
-		}
 	}
 }

@@ -190,31 +190,8 @@ Without the zone check the note stops the render later, with engine fault 29, an
 
 Zones name an asset and declare `Root`, `KeyLow/High`, `VelocityLow/High`, velocity centre `Layer`, key `Group`, zero-based round-robin `Position` and `Count`, `Release`, linear `Gain`, `TuneCents`, source-frame region/loop bounds and `Crossfade`. `ChokeGroup` zero disables choking; matching nonzero groups release old notes in 2 ms. `OneShot` ignores key-up. Group maps may not overlap ambiguously; each declared cycle must be complete. Velocity crossfades use the neighbouring centres and linear amplitude weights. This preserves coherent recordings; unrelated samples can produce phase cancellation and still require listening review.
 
-`ChokeSustain: true` keeps a zone in its choke group while allowing successive strikes to overlap. A dedicated choke zone with the same group and `ChokeSustain: false` damps all those strikes. Omitted/false retains exclusive hat behavior. The optional sampler WASM packs this flag into descriptor word 19 bit 9; use the matching module and browser loader for packs that set it. Older modules reject the new flag during preparation.
+`ChokeSustain: true` keeps a zone in its choke group while allowing successive strikes to overlap. A dedicated choke zone with the same group and `ChokeSustain: false` damps all those strikes. Omitted/false retains exclusive hat behavior. The optional sampler WASM packs this flag into descriptor word 19 bit 9. Older modules reject the new flag during preparation.
 
-## Browser and game hosts
+## Catalog tiers
 
-Serve `web.AudioEncoding()` as the sibling `audio-encoding.js`. Serve `web.InstrumentPack()` as `instrument-pack.js` and `web.SamplerProcessor()` as its sibling `sampler-processor.js`, plus the optional WASM kernel and external pack directory. These modules are opt-in; the existing Studio client/worklet and their size gates are unchanged.
-
-```js
-import {createSampleInstrument} from './instrument-pack.js';
-const context = new AudioContext({sampleRate: 48000});
-const node = await createSampleInstrument(context, {
-  manifestURL: './packs/grand/manifest.json',
-  sha256: catalog.packs.find(p => p.id === 'grand').sha256,
-  wasmURL: './cicada-sampler.wasm',
-  processorURL: './sampler-processor.js',
-  seed: '4242'
-});
-node.connect(context.destination);
-await context.resume();
-const frame = Math.ceil(context.currentTime * context.sampleRate) + 128;
-node.port.postMessage({kind: 'on', frame, id: 1, note: 60, velocity: 64});
-node.port.postMessage({kind: 'off', frame: frame + 24000, id: 1});
-```
-
-For catalog-based downloads, pass `catalog`, `catalogURL` and `id` to `createSampleInstrument` instead of `manifestURL`/`sha256`. `selectPack(catalog, id)` and `loadCatalogPack(catalogURL, catalog, id)` choose `hq16` by default. Set `tier: 'lossless'` for exact PCM or `tier: 'gzip'` for the original bank. Catalog entries retain their legacy manifest and pin and add a `tiers` map containing each alternate manifest, pin and download size. Distribute catalogs as trusted metadata; native downloads require an explicit catalog SHA-256 pin. Studio's Instruments panel offers PCM16 FLAC and Exact download choices and provides the pinned sampler declaration after verification. Existing score declarations always load their explicit manifest/pin.
-
-Prepare instruments before resuming a suspended context: WAV admission occurs in the host, but WASM initialization and PCM upload occur in the worklet constructor and can interrupt an already running graph. The shared sinc banks use about 8.6 MB runtime memory per instance, in addition to pack PCM. Multiple large banks can therefore cost substantial memory. There is no disk streaming or acoustic resonance model.
-
-The loader fetches only a requested pack, verifies every compressed and decoded byte stream, and caches admitted compressed bytes in the Cache API. A cached pack works offline. Gzip PCM uses a bounded RIFF decoder. FLAC uses a rate-matched offline browser decoder and restores its integer grid if necessary; admission still requires the canonical PCM pin. `loadPack` and `prepareSampler` are exported for custom hosts/workers. Notes use unique nonzero uint32 owner IDs and integer output-frame positions. An optional `seed` decimal string on `on` makes timing/velocity/pitch humanization independent of unrelated triggers; use the same game-event ID on every client. Round-robin selection still follows trigger order. Send events in frame order; late events land at the next frame. `pedal` uses `down`; `legato` uses `id`, `note`, `cents`; `reset` silences all notes. A fixed 512-event queue refuses overflow. Callback PCM, scheduling and ownership storage are preallocated.
+Catalog entries retain their legacy manifest and pin and add a `tiers` map containing each alternate manifest, pin and download size, choosing `hq16` by default, `lossless` for exact PCM or `gzip` for the original bank. Distribute catalogs as trusted metadata; native downloads require an explicit catalog SHA-256 pin. Studio's Instruments panel offers PCM16 FLAC and Exact download choices and provides the pinned sampler declaration after verification. Existing score declarations always load their explicit manifest/pin.

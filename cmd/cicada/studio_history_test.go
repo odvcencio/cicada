@@ -263,26 +263,6 @@ func TestStudioHistoryEndpointKeepsTransportEventsOutOfEdits(t *testing.T) {
 	}
 }
 
-func TestStudioHistoryPanelLoadsReusableScriptAndControls(t *testing.T) {
-	handler, _ := studioTestHandler(t)
-	page := studioCall(t, handler, "/", nil)
-	if page.Code != http.StatusOK {
-		t.Fatalf("Studio page: %d %s", page.Code, page.Body.String())
-	}
-	for _, markup := range []string{
-		`data-studio-history`, `id="history-undo"`, `id="history-redo"`,
-		`id="history-show-transport"`, `Show transport events`, `src="/studio-history.js"`,
-	} {
-		if !strings.Contains(page.Body.String(), markup) {
-			t.Fatalf("History panel missing %q", markup)
-		}
-	}
-	script := studioCall(t, handler, "/studio-history.js", nil)
-	if script.Code != http.StatusOK || !strings.Contains(script.Body.String(), "renderHistory") || !strings.Contains(script.Body.String(), "bindKeys") {
-		t.Fatalf("History module: %d %s", script.Code, script.Body.String())
-	}
-}
-
 func TestStudioRevertRefusesAnOverlappingLaterChange(t *testing.T) {
 	handler, path := studioTestHandler(t)
 	first := strings.Replace(studioScore, "Studio", "Night Studio", 1)

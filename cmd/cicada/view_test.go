@@ -59,7 +59,7 @@ func TestScoreViewShowsNonDefaultMelodicVelocity(t *testing.T) {
 	}
 }
 
-func TestScoreViewMakesLegacyStopPatternLaunchable(t *testing.T) {
+func TestScoreViewShowsLegacyStopPatternWithoutLaunchControls(t *testing.T) {
 	source := "title \"Legacy stop\"\ntrack bass acid {}\npattern stop acid steps=4 { 1 . 5 . }\nscene main { bass=stop }\nsong { main }\n"
 	path := filepath.Join(t.TempDir(), "legacy-stop.cicada")
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
@@ -70,17 +70,19 @@ func TestScoreViewMakesLegacyStopPatternLaunchable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := writeScorePage(&output, p, source, filepath.Base(path), true, studioRevision([]byte(source))); err != nil {
+	if err := writeScoreView(&output, p, source, filepath.Base(path)); err != nil {
 		t.Fatal(err)
 	}
 	page := output.String()
-	if !strings.Contains(page, `<button type="button" class="scene-slot" data-track="bass" data-pattern="stop"`) {
-		index := strings.Index(page, `aria-label="Scene launch matrix"`)
-		matrix := "scene matrix not rendered"
-		if index >= 0 {
-			matrix = page[index:min(len(page), index+1000)]
+	for _, expected := range []string{"stop <small>acid</small>", `<span class="scene-pad">main</span>`, "<strong>main</strong>"} {
+		if !strings.Contains(page, expected) {
+			t.Errorf("static score view lacks %q; scenes=%+v patterns=%+v", expected, p.Scenes, p.Patterns)
 		}
-		t.Fatalf("a real pattern named stop has no launch button; scenes=%+v patterns=%+v matrix=%s", p.Scenes, p.Patterns, matrix)
+	}
+	for _, forbidden := range []string{"<button", "Scene launch matrix", `data-pattern="stop"`} {
+		if strings.Contains(page, forbidden) {
+			t.Fatalf("static score view carries the interactive launch control %q", forbidden)
+		}
 	}
 }
 
@@ -106,6 +108,9 @@ func TestScoreViewAcceptsSemanticJSON(t *testing.T) {
 	page := string(mustReadViewTest(t, outPath))
 	if !strings.Contains(page, "bass-a") || !strings.Contains(page, "First acid") {
 		t.Fatal("JSON score view lost pattern or canonical source")
+	}
+	if strings.Contains(page, "<script") {
+		t.Fatal("JSON score view is not script-free")
 	}
 }
 

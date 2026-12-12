@@ -18,29 +18,32 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/internal/audiobackend"
 	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/engine"
 )
 
-func TestStudioTransportSocketAndIdleCommand(t *testing.T) {
+func TestStudioTransportGetAndIdleCommand(t *testing.T) {
 	handler, _ := studioTestHandler(t)
 	server := httptest.NewServer(handler)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	connection, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/api/transport/ws", nil)
-	if err != nil {
-		t.Fatal(err)
+	transportState := func() transportSnapshot {
+		t.Helper()
+		response, err := http.Get(server.URL + "/api/transport")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var state transportSnapshot
+		if err := json.NewDecoder(response.Body).Decode(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
 	}
-	defer connection.CloseNow()
-	var state transportSnapshot
-	if err := wsjson.Read(ctx, connection, &state); err != nil {
-		t.Fatal(err)
-	}
+	state := transportState()
 	if state.Type != "cicada/transport" || state.Playing || state.Bar != 1 || state.Step != 1 {
 		t.Fatalf("idle transport snapshot: %+v", state)
 	}
@@ -63,6 +66,10 @@ func TestStudioTransportSocketAndIdleCommand(t *testing.T) {
 	}{Action: "stop"})
 	if idle.Code != http.StatusOK {
 		t.Fatalf("idle stop: %d %s", idle.Code, idle.Body.String())
+	}
+	subsequent := transportState()
+	if subsequent.Sequence <= state.Sequence || subsequent.Playing || subsequent.Bar != 1 || subsequent.Step != 1 {
+		t.Fatalf("subsequent transport state: %+v after %+v", subsequent, state)
 	}
 }
 
@@ -265,79 +272,32 @@ func TestStudioAudioPeriodClearsOutputWhenPausedOrRenderIsShort(t *testing.T) {
 	}
 }
 
-func TestStudioAudioSocketRejectsInvalidParametersWithTypedErrors(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "score.cicada")
+func TestStudioAudioLiveRejectsInvalidParameters(t *testing.T) {
 	audioScore := strings.Replace(studioScore, "track bass acid {}", "fx delay { feedback = 0.2 }\ntrack bass acid { send_a = 0.1 }", 1)
-	if err := os.WriteFile(path, []byte(audioScore), 0600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := newStudio(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, _, handler := liveParitySetup(t, audioScore)
 	defer s.transport.close()
-	initial, err := compileLiveScore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stream, err := liveplay.New(initial, liveSampleRate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.transport.stream, s.transport.playing = stream, true
-	server := httptest.NewServer(s.routes())
-	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/audio/ws"
-	_, response, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{"https://outside.example"}}})
-	if err == nil || response == nil || response.StatusCode != http.StatusForbidden {
-		t.Fatalf("cross-origin audio socket: response=%v err=%v", response, err)
-	}
-	connection, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{server.URL}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer connection.CloseNow()
+	post := newLivePoster(handler)
 	for _, test := range []struct {
-		message map[string]any
 		address string
+		value   float64
+		want    string
 	}{
-		{map[string]any{"type": "param", "address": "unknown.level", "value": -3.5}, "unknown.level"},
-		{map[string]any{"type": "param", "address": "bass.level", "value": 7}, "bass.level"},
-		{map[string]any{"type": "param", "address": "bass.tune", "value": 440}, "bass.tune"},
+		{"unknown.level", -3.5, "unknown parameter address"},
+		{"bass.level", 7, "out of range"},
+		{"bass.tune", 440, "parameter is not live"},
 	} {
-		if err := wsjson.Write(ctx, connection, test.message); err != nil {
-			t.Fatal(err)
-		}
-		var result audioErrorMessage
-		if err := wsjson.Read(ctx, connection, &result); err != nil {
-			t.Fatal(err)
-		}
-		if result.Type != "error" || result.Code != "CICADA-PARAM" || result.Address != test.address || result.Message == "" {
-			t.Fatalf("typed parameter error: %+v", result)
-		}
+		requireLiveError(t, post.post(t, liveParamMessage(test.address, test.value)), http.StatusUnprocessableEntity, test.want)
 	}
-	if err := wsjson.Write(ctx, connection, map[string]any{"type": "param", "address": "bass.level", "value": -3.5}); err != nil {
-		t.Fatal(err)
-	}
-	for _, param := range []map[string]any{
-		{"type": "param", "address": "bass.send.delay", "value": 0.4},
-		{"type": "param", "address": "delay.feedback", "value": 0.35},
-	} {
-		if err := wsjson.Write(ctx, connection, param); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := wsjson.Write(ctx, connection, map[string]any{"type": "mute", "track": "bass", "on": true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := wsjson.Write(ctx, connection, map[string]any{"type": "solo", "track": "drums", "on": true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := wsjson.Write(ctx, connection, map[string]any{"type": "loudness-reset"}); err != nil {
-		t.Fatal(err)
-	}
+	requireLiveOK(t, post.post(t, liveParamMessage("bass.level", -3.5)))
+	requireLiveOK(t, post.post(t,
+		liveParamMessage("bass.send.delay", 0.4),
+		liveParamMessage("delay.feedback", 0.35),
+	))
+	requireLiveOK(t, post.post(t,
+		liveToggleMessage("mute", "bass", true),
+		liveToggleMessage("solo", "drums", true),
+		audioClientMessage{Type: "loudness-reset"},
+	))
 	s.transport.publishMeter(liveplay.MeterFrame{
 		Tick: 1234, TrackCount: 1, TrackIDs: [engine.MaxTracks]string{"bass"}, Tracks: [engine.MaxTracks]liveplay.MeterValue{{Peak: .5, RMS: .25}},
 		HasReturnA: true, ReturnA: liveplay.MeterValue{Peak: 0, RMS: .1},
@@ -348,6 +308,10 @@ func TestStudioAudioSocketRejectsInvalidParametersWithTypedErrors(t *testing.T) 
 		TruePeakDBTP: -1.2, SamplePeakDBFS: -1.5, DroppedBlocks: 3,
 		HasMomentary: true, HasShortTerm: true, HasIntegrated: true, HasRange: true, HasTruePeak: true, HasSamplePeak: true,
 	}, liveplay.AnalysisSnapshot{})
+	meterResponse := studioCall(t, handler, "/api/meters", nil)
+	if meterResponse.Code != http.StatusOK {
+		t.Fatalf("meters endpoint: %d %s", meterResponse.Code, meterResponse.Body.String())
+	}
 	var meter struct {
 		Type    string                                 `json:"type"`
 		Tick    int64                                  `json:"tick"`
@@ -372,7 +336,7 @@ func TestStudioAudioSocketRejectsInvalidParametersWithTypedErrors(t *testing.T) 
 			Dropped    uint64   `json:"dropped_blocks"`
 		} `json:"loudness"`
 	}
-	if err := wsjson.Read(ctx, connection, &meter); err != nil {
+	if err := json.Unmarshal(meterResponse.Body.Bytes(), &meter); err != nil {
 		t.Fatal(err)
 	}
 	if meter.Type != "meters" || meter.Tick != 1234 || math.Abs(meter.Tracks["bass"].Peak+6.0206) > .01 || meter.Returns["a"].Peak != -120 || meter.Master.CompGR != 2.5 || meter.Master.LimiterGR != .25 {
@@ -754,39 +718,33 @@ func nextManualTransportEvent(stream *liveplay.Player) (liveplay.Event, bool) {
 	}
 }
 
-func TestTransportSnapshotSentOnWebSocketConnect(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	handler, path := studioTestHandler(t)
-	server := httptest.NewServer(handler)
-	defer server.Close()
-	transport := newStudioTransport(path)
-	transport.audioNull = true
-	if err := transport.start(); err != nil {
-		t.Fatal(err)
+func TestTransportSnapshotFromGetInitialAndSubsequent(t *testing.T) {
+	handler, _ := studioTestHandler(t)
+	get := func() transportSnapshot {
+		t.Helper()
+		response := studioCall(t, handler, "/api/transport", nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET /api/transport: %d %s", response.Code, response.Body.String())
+		}
+		var snap transportSnapshot
+		if err := json.Unmarshal(response.Body.Bytes(), &snap); err != nil {
+			t.Fatal(err)
+		}
+		return snap
 	}
-	defer transport.close()
-	time.Sleep(50 * time.Millisecond)
-	// Stop the transport so it's no longer sending periodic updates.
-	transport.stop()
-	time.Sleep(50 * time.Millisecond)
-	// Connect to the WebSocket; it should send a snapshot immediately.
-	connection, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/api/transport/ws", nil)
-	if err != nil {
-		t.Fatal(err)
+	initial := get()
+	if initial.Type != "cicada/transport" || initial.Playing || initial.Bar != 1 || initial.Step != 1 {
+		t.Fatalf("initial snapshot: %+v", initial)
 	}
-	defer connection.CloseNow()
-	readCtx, readCancel := context.WithTimeout(ctx, time.Second)
-	defer readCancel()
-	var snap transportSnapshot
-	if err := wsjson.Read(readCtx, connection, &snap); err != nil {
-		t.Fatalf("did not receive transport snapshot on connect: %v", err)
+	stop := studioCall(t, handler, "/api/transport", struct {
+		Action string `json:"action"`
+	}{Action: "stop"})
+	if stop.Code != http.StatusOK {
+		t.Fatalf("stop command: %d %s", stop.Code, stop.Body.String())
 	}
-	if snap.Type != "cicada/transport" {
-		t.Fatalf("received %q instead of cicada/transport", snap.Type)
-	}
-	if snap.Bar != 1 || snap.Step != 1 {
-		t.Fatalf("snapshot on connect: bar=%d step=%d, expected bar=1 step=1", snap.Bar, snap.Step)
+	subsequent := get()
+	if subsequent.Sequence <= initial.Sequence || subsequent.Type != "cicada/transport" || subsequent.Playing || subsequent.Bar != 1 || subsequent.Step != 1 {
+		t.Fatalf("subsequent snapshot %+v after %+v", subsequent, initial)
 	}
 }
 

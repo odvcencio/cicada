@@ -69,6 +69,8 @@ type studio struct {
 	liveControls        studioLiveControls
 	nativeMIDI          studioMIDIInput
 	browserAudio        bool
+	browserSnapshots    browserSnapshotCache
+	browserCommands     *browserCommandChannel
 	sessionID           string
 	live                *studioLive
 	renderCheck         edits.RenderCheck // caches song-to-arrange renders by source revision
@@ -177,7 +179,7 @@ func studioCommand(args []string) (result error) {
 	handler := studio.routes()
 	var serviceToken string
 	if !serviceOnly {
-		handler = studio.domainRoutes()
+		handler = withBrowserChildIdentity(studio.domainRoutes())
 		handler, serviceToken, err = privateStudioService(handler)
 		if err != nil {
 			return err
@@ -404,6 +406,14 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("GET /api/audio/config", s.browserAwareAudioConfig)
 	mux.HandleFunc("POST /api/audio/config", s.browserAwareAudioConfig)
 	mux.HandleFunc("GET /api/audio/image", s.browserAudioImage)
+	// The browser plan is mounted only on the private domain mux until the
+	// service switch; the qualification mux keeps serving the image alone.
+	if !qualification {
+		mux.HandleFunc("GET /api/browser/v1/plan", s.browserPlanHandler)
+		mux.HandleFunc("POST /api/browser/v1/command", s.browserCommandHandler)
+		mux.HandleFunc("GET /api/browser/v1/status", s.browserCommandStatusHandler)
+		mux.HandleFunc("POST /api/browser/v1/session", s.browserSessionHandler)
+	}
 	mux.HandleFunc("GET /_gosx/audio/cicada-kernel.wasm", s.browserKernelWASM)
 	mux.HandleFunc("GET /api/export", s.exportStatus)
 	mux.HandleFunc("GET /api/export/file/{id}", s.exportFile)
@@ -565,78 +575,78 @@ func (s *studio) state(w http.ResponseWriter, r *http.Request) {
 }
 
 type studioEdit struct {
-	recordedTake           bool // Set by the record route; arms the playback handoff after the commit.
-	historyFiles           []studioAuxiliaryFile
-	Hits                   []int                         `json:"hits,omitempty"`
-	File                   string                        `json:"file,omitempty"`
-	Capture                *studioBrowserTake            `json:"capture,omitempty"`
-	Sample                 *studioSampleRequest          `json:"sample,omitempty"`
-	TakeID                 string                        `json:"takeId,omitempty"`
-	Recording              *studioRecordingSettings      `json:"recording,omitempty"`
-	Scene                  string                        `json:"scene,omitempty"`
-	Revision               string                        `json:"revision"`
-	SourceRevision         string                        `json:"source_revision,omitempty"`
-	ProtectTrackIdentities bool                          `json:"protect_track_identities,omitempty"`
-	Label                  string                        `json:"label,omitempty"`
-	Author                 string                        `json:"author,omitempty"`
-	Session                string                        `json:"session,omitempty"`
-	Action                 string                        `json:"action,omitempty"`
-	Index                  int                           `json:"index,omitempty"`
-	Target                 int                           `json:"target,omitempty"`
-	Bars                   int                           `json:"bars,omitempty"`
-	Source                 string                        `json:"source"`
-	Pattern                string                        `json:"pattern"`
-	Track                  string                        `json:"track,omitempty"`
-	Count                  int                           `json:"count,omitempty"`
-	Take                   []studioTakeNote              `json:"take,omitempty"`
-	Recordings             []studioTakeRecording         `json:"recordings,omitempty"`
-	Timing                 string                        `json:"timing,omitempty"`
-	PatternCount           int                           `json:"patternCount,omitempty"`
-	Lane                   string                        `json:"lane"`
-	Step                   int                           `json:"step"`
-	Pitch                  *int                          `json:"pitch,omitempty"`
-	Modifier               string                        `json:"modifier,omitempty"`
-	Path                   string                        `json:"path,omitempty"`
-	Item                   string                        `json:"item,omitempty"`
-	Name                   string                        `json:"name,omitempty"`
-	Bus                    string                        `json:"bus,omitempty"`
-	Out                    string                        `json:"out,omitempty"`
-	Level                  json.RawMessage               `json:"level,omitempty"`
-	Mode                   string                        `json:"mode,omitempty"`
-	Rate                   int                           `json:"rate,omitempty"`
-	Value                  json.RawMessage               `json:"value,omitempty"`
-	ConfirmUpgrade         bool                          `json:"confirmUpgrade,omitempty"`
-	AcceptChanges          bool                          `json:"acceptChanges,omitempty"` // a library insert that changes what a track plays, accepted after the page showed it
-	Cascade                bool                          `json:"cascade,omitempty"`
-	Reseed                 bool                          `json:"reseed,omitempty"`
-	Revisions              []edits.FileRevision          `json:"revisions,omitempty"` // the other files' revisions the request was made against
-	ClipSettings           *studioClipSettings           `json:"clipSettings,omitempty"`
-	Placement              *studioPlaceSettings          `json:"placement,omitempty"`
-	Tempo                  *edits.SetArrangementTempo    `json:"tempo,omitempty"`
-	Metadata               *studioProjectSettings        `json:"metadata,omitempty"`
-	Range                  *studioPatternRange           `json:"range,omitempty"`
-	Length                 int                           `json:"length,omitempty"`
-	Settings                  *studioPatternSettings        `json:"settings,omitempty"`
-	MIDIFX                    *edits.SetPatternMIDIFX       `json:"midiFX,omitempty"`
+	recordedTake              bool // Set by the record route; arms the playback handoff after the commit.
+	historyFiles              []studioAuxiliaryFile
+	Hits                      []int                          `json:"hits,omitempty"`
+	File                      string                         `json:"file,omitempty"`
+	Capture                   *studioBrowserTake             `json:"capture,omitempty"`
+	Sample                    *studioSampleRequest           `json:"sample,omitempty"`
+	TakeID                    string                         `json:"takeId,omitempty"`
+	Recording                 *studioRecordingSettings       `json:"recording,omitempty"`
+	Scene                     string                         `json:"scene,omitempty"`
+	Revision                  string                         `json:"revision"`
+	SourceRevision            string                         `json:"source_revision,omitempty"`
+	ProtectTrackIdentities    bool                           `json:"protect_track_identities,omitempty"`
+	Label                     string                         `json:"label,omitempty"`
+	Author                    string                         `json:"author,omitempty"`
+	Session                   string                         `json:"session,omitempty"`
+	Action                    string                         `json:"action,omitempty"`
+	Index                     int                            `json:"index,omitempty"`
+	Target                    int                            `json:"target,omitempty"`
+	Bars                      int                            `json:"bars,omitempty"`
+	Source                    string                         `json:"source"`
+	Pattern                   string                         `json:"pattern"`
+	Track                     string                         `json:"track,omitempty"`
+	Count                     int                            `json:"count,omitempty"`
+	Take                      []studioTakeNote               `json:"take,omitempty"`
+	Recordings                []studioTakeRecording          `json:"recordings,omitempty"`
+	Timing                    string                         `json:"timing,omitempty"`
+	PatternCount              int                            `json:"patternCount,omitempty"`
+	Lane                      string                         `json:"lane"`
+	Step                      int                            `json:"step"`
+	Pitch                     *int                           `json:"pitch,omitempty"`
+	Modifier                  string                         `json:"modifier,omitempty"`
+	Path                      string                         `json:"path,omitempty"`
+	Item                      string                         `json:"item,omitempty"`
+	Name                      string                         `json:"name,omitempty"`
+	Bus                       string                         `json:"bus,omitempty"`
+	Out                       string                         `json:"out,omitempty"`
+	Level                     json.RawMessage                `json:"level,omitempty"`
+	Mode                      string                         `json:"mode,omitempty"`
+	Rate                      int                            `json:"rate,omitempty"`
+	Value                     json.RawMessage                `json:"value,omitempty"`
+	ConfirmUpgrade            bool                           `json:"confirmUpgrade,omitempty"`
+	AcceptChanges             bool                           `json:"acceptChanges,omitempty"` // a library insert that changes what a track plays, accepted after the page showed it
+	Cascade                   bool                           `json:"cascade,omitempty"`
+	Reseed                    bool                           `json:"reseed,omitempty"`
+	Revisions                 []edits.FileRevision           `json:"revisions,omitempty"` // the other files' revisions the request was made against
+	ClipSettings              *studioClipSettings            `json:"clipSettings,omitempty"`
+	Placement                 *studioPlaceSettings           `json:"placement,omitempty"`
+	Tempo                     *edits.SetArrangementTempo     `json:"tempo,omitempty"`
+	Metadata                  *studioProjectSettings         `json:"metadata,omitempty"`
+	Range                     *studioPatternRange            `json:"range,omitempty"`
+	Length                    int                            `json:"length,omitempty"`
+	Settings                  *studioPatternSettings         `json:"settings,omitempty"`
+	MIDIFX                    *edits.SetPatternMIDIFX        `json:"midiFX,omitempty"`
 	PerformanceNote           *edits.SetPerformedNote        `json:"performanceNote,omitempty"`
 	PerformanceExpression     *edits.SetPerformedExpression  `json:"performanceExpression,omitempty"`
 	PerformanceExpressionDraw *edits.DrawPerformedExpression `json:"performanceExpressionDraw,omitempty"`
-	PerformanceGroup       *edits.SetPerformanceGroup    `json:"performanceGroup,omitempty"`
-	PerformanceBinding     *edits.BindPerformedGroup     `json:"performanceBinding,omitempty"`
-	SharedExpression       *edits.SetSharedExpression    `json:"sharedExpression,omitempty"`
-	PerformanceLength      int64                         `json:"performanceLength,omitempty"`
-	PerformanceScale       *edits.ScalePerformance       `json:"performanceScale,omitempty"`
-	PerformancePitch       *edits.ShapePerformancePitch  `json:"performancePitch,omitempty"`
-	NoteEdit               *studioStepEdit               `json:"noteEdit,omitempty"`
-	Chord                  *edits.SetChord               `json:"chord,omitempty"`
-	Notes                  *edits.EditNotes              `json:"notes,omitempty"`
-	NewName                string                        `json:"newName,omitempty"`
-	Starter                string                        `json:"starter,omitempty"`
-	Machine                *patternmachine.Recipe        `json:"machine,omitempty"`
-	AmpDrive               *float64                      `json:"ampDrive,omitempty"`
-	AmpTone                *float64                      `json:"ampTone,omitempty"`
-	AmpOutput              *float64                      `json:"ampOutput,omitempty"`
-	AmpCabinet             *int                          `json:"ampCabinet,omitempty"`
+	PerformanceGroup          *edits.SetPerformanceGroup     `json:"performanceGroup,omitempty"`
+	PerformanceBinding        *edits.BindPerformedGroup      `json:"performanceBinding,omitempty"`
+	SharedExpression          *edits.SetSharedExpression     `json:"sharedExpression,omitempty"`
+	PerformanceLength         int64                          `json:"performanceLength,omitempty"`
+	PerformanceScale          *edits.ScalePerformance        `json:"performanceScale,omitempty"`
+	PerformancePitch          *edits.ShapePerformancePitch   `json:"performancePitch,omitempty"`
+	NoteEdit                  *studioStepEdit                `json:"noteEdit,omitempty"`
+	Chord                     *edits.SetChord                `json:"chord,omitempty"`
+	Notes                     *edits.EditNotes               `json:"notes,omitempty"`
+	NewName                   string                         `json:"newName,omitempty"`
+	Starter                   string                         `json:"starter,omitempty"`
+	Machine                   *patternmachine.Recipe         `json:"machine,omitempty"`
+	AmpDrive                  *float64                       `json:"ampDrive,omitempty"`
+	AmpTone                   *float64                       `json:"ampTone,omitempty"`
+	AmpOutput                 *float64                       `json:"ampOutput,omitempty"`
+	AmpCabinet                *int                           `json:"ampCabinet,omitempty"`
 }
 
 func (s *studio) editSong(w http.ResponseWriter, r *http.Request) {

@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"m31labs.dev/cicada/host/recording"
+	"m31labs.dev/cicada/workstation/internal/takespool"
 	"m31labs.dev/cicada/workstation/ui"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/action"
@@ -31,10 +32,15 @@ type studioApp struct {
 	draftMu        sync.Mutex
 	drafts         map[string]draft
 	notes          *noteStore
+	spool          *takespool.Store
+	spoolMu        sync.Mutex
+	spoolWriters   map[string]browserSpoolWriter
 	bootstrapMu    sync.Mutex
 	bootstrapToken string
 	startersMu     sync.Mutex
 	startersCache  []createStarterCard
+	browserPollMu  sync.Mutex
+	browserPolls   map[string]struct{}
 }
 
 type workspaceOptions struct {
@@ -84,7 +90,16 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	if err != nil {
 		return nil, err
 	}
-	s := &studioApp{backend: b, collaboration: newCollaboration(b), notes: notes}
+	s := &studioApp{backend: b, collaboration: newCollaboration(b), notes: notes, spoolWriters: map[string]browserSpoolWriter{}}
+	if stateDir != "" {
+		// The private capture spool lives beside the note recovery store;
+		// without a state directory the __capture routes refuse by name.
+		spool, err := takespool.Open(filepath.Join(stateDir, "capture-spool"))
+		if err != nil {
+			return nil, fmt.Errorf("open private capture spool: %w", err)
+		}
+		s.spool = spool
+	}
 	s.collaboration.access = notes
 	// Hosts parse the printed address and accept only "/" or the one-use
 	// "/__local/<token>" path (desktop/session.go, editors/vscode/extension.js,
@@ -129,6 +144,9 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	app.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			limit := int64(2 << 20)
+			if strings.HasPrefix(r.URL.Path, "/__capture/") {
+				limit = browserSpoolBatch
+			}
 			if r.URL.Path == "/__actions/note-checkpoint" || r.URL.Path == "/__actions/note-preview" {
 				limit = 32 << 20
 			}
@@ -168,6 +186,9 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	}))
 	app.Page("GET /{$}", s.page)
 	app.Page("GET /studio", s.shell)
+	// The literal publish route wins over the generic /__capture/{op} mount.
+	app.Mount("POST /__capture/publish", http.HandlerFunc(s.serveBrowserPublish))
+	app.Mount("POST /__capture/{op}", http.HandlerFunc(s.serveBrowserSpool))
 	if b == nil {
 		return &workspaceHandler{Handler: app.Build(), startupPath: startupPath}, nil
 	}
@@ -271,6 +292,10 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	app.Mount("POST /api/transport/browser-audio", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyBackendStream(w, r, b)
 	}))
+	app.Mount("GET /__browser/plan", http.HandlerFunc(s.serveBrowserPlan))
+	app.Mount("GET /api/browser/v1/plan", http.HandlerFunc(s.serveBrowserPlan))
+	app.Mount("POST /__browser/session", http.HandlerFunc(s.serveBrowserSession))
+	app.Mount("POST /__browser/preview", http.HandlerFunc(s.serveBrowserPreview))
 	app.Mount("POST /__code/analysis", http.HandlerFunc(codeAnalysis))
 	app.Mount("GET /media/takes/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.SetPathValue("id", strings.TrimSuffix(r.PathValue("id"), ".wav"))

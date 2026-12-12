@@ -1,9 +1,11 @@
 package gamescore
 
 import (
+	"encoding/binary"
 	"path/filepath"
 	"testing"
 
+	"m31labs.dev/cicada/host/kernelimage"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/cicada/sdk/gosxhost"
 )
@@ -71,6 +73,7 @@ func TestBuildRefusesScoreWithoutLiveBlock(t *testing.T) {
 
 func TestImageCapabilitiesAddsVersionBits(t *testing.T) {
 	image := make([]byte, 32)
+	copy(image, "CIC1")
 	image[4] = 15 // version 15 needs unified-image support (bit 16)
 	if got := ImageCapabilities(image); got != 1<<16 {
 		t.Fatalf("v15 capabilities = %#x", got)
@@ -82,5 +85,53 @@ func TestImageCapabilitiesAddsVersionBits(t *testing.T) {
 	image[4], image[30] = 13, 0x01
 	if got := ImageCapabilities(image); got != 1 {
 		t.Fatalf("v13 capabilities = %#x", got)
+	}
+}
+
+func TestImageCapabilitiesAddsMetersBitOnlyWithMeterFlag(t *testing.T) {
+	image := make([]byte, 32)
+	copy(image, "CIC1")
+	binary.LittleEndian.PutUint16(image[4:6], 18)
+	plain := ImageCapabilities(image)
+	if plain&gosxhost.CapabilityMeters != 0 {
+		t.Fatalf("plain 4/4 capabilities = %#x, must not gain CapabilityMeters (pack bytes must stay unchanged)", plain)
+	}
+	if err := gosxhost.DefaultBackend().CheckRequiredCapabilities(plain); err != nil {
+		t.Fatalf("legacy backend refused a plain mask: %v", err)
+	}
+	binary.LittleEndian.PutUint32(image[8:12], kernelimage.MeterFlag)
+	metered := ImageCapabilities(image)
+	if metered&gosxhost.CapabilityMeters == 0 {
+		t.Fatalf("metered capabilities = %#x, want CapabilityMeters", metered)
+	}
+	if err := gosxhost.DefaultBackend().CheckRequiredCapabilities(metered); err == nil {
+		t.Fatal("legacy backend accepted a metered mask")
+	}
+	if got := ImageCapabilities(image[:16]); got != 0 {
+		t.Fatalf("short header capabilities = %#x, want 0 without panicking", got)
+	}
+	bad := append([]byte(nil), image...)
+	copy(bad, "BAD1")
+	if got := ImageCapabilities(bad); got != 0 {
+		t.Fatalf("bad-magic capabilities = %#x, want 0", got)
+	}
+}
+
+func TestBuildMeteredScoreRequiresMetersCapability(t *testing.T) {
+	p := loadExample(t, "game-music.cicada")
+	p.Format, p.Version = project.FormatID3, 3 // a meter requires cicada.project/3
+	p.Meter = &project.Meter{Numerator: 3, Denominator: 4}
+	pack, err := Build(p, filepath.Join("..", "..", "examples"), 48000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binary.LittleEndian.Uint32(pack.Image[8:12])&kernelimage.MeterFlag == 0 {
+		t.Fatal("3/4 build did not set the image meter flag")
+	}
+	if pack.RequiredCapabilities&gosxhost.CapabilityMeters == 0 {
+		t.Fatalf("3/4 pack capabilities = %#x, want CapabilityMeters", pack.RequiredCapabilities)
+	}
+	if err := gosxhost.DefaultBackend().CheckRequiredCapabilities(pack.RequiredCapabilities); err == nil {
+		t.Fatal("legacy backend accepted a metered pack")
 	}
 }

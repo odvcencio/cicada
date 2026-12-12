@@ -103,9 +103,6 @@ func TestStudioRecordedInstrument(t *testing.T) {
 	if response := instrumentUpload(t, handler, []byte("bad WAV"), ""); response.Code != 400 {
 		t.Fatal("invalid WAV accepted")
 	}
-	if response := studioCall(t, handler, "/studio-instrument-record.js", nil); response.Code != 200 {
-		t.Fatal("missing UI script")
-	}
 }
 
 func TestOfflineRecordPack(t *testing.T) {

@@ -2,18 +2,13 @@ package main
 
 import (
 	"bytes"
-	"context"
-	"net/http/httptest"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"m31labs.dev/cicada/host/kernelimage"
-	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/engine"
@@ -121,52 +116,13 @@ func TestImageEncoderRefusesATrackCompressorControlOnEveryRoute(t *testing.T) {
 // message for glue.threshold reaches the player on the compressor's track, a
 // value out of range is refused by name, and a track without the compressor
 // has no such address.
-func TestStudioAudioSocketPreviewsATrackCompressorControl(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "score.cicada")
+func TestStudioAudioLivePreviewsATrackCompressorControl(t *testing.T) {
 	audioScore := strings.Replace(studioScore, "track bass acid {}", "fx glue comp { threshold = -14dB }\ntrack bass acid { insert = glue }", 1)
-	if err := os.WriteFile(path, []byte(audioScore), 0600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := newStudio(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, stream, handler := liveParitySetup(t, audioScore)
 	defer s.transport.close()
-	initial, err := compileLiveScore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stream, err := liveplay.New(initial, liveSampleRate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.transport.stream, s.transport.playing = stream, true
-	server := httptest.NewServer(s.routes())
-	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	connection, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/api/audio/ws", &websocket.DialOptions{HTTPHeader: map[string][]string{"Origin": {server.URL}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer connection.CloseNow()
-	// A good message gets no reply, so the next error to arrive belongs to the
-	// bad message sent after it.
-	for _, message := range []map[string]any{
-		{"type": "param", "address": "glue.threshold", "value": -24},
-		{"type": "param", "address": "glue.threshold", "value": 4},
-	} {
-		if err := wsjson.Write(ctx, connection, message); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var result audioErrorMessage
-	if err := wsjson.Read(ctx, connection, &result); err != nil {
-		t.Fatal(err)
-	}
-	if result.Address != "glue.threshold" || !strings.Contains(result.Message, "out of range") {
-		t.Fatalf("first reply %+v, want the range error for the second message", result)
-	}
+	post := newLivePoster(handler)
+	requireLiveOK(t, post.post(t, liveParamMessage("glue.threshold", -24)))
+	requireLiveError(t, post.post(t, liveParamMessage("glue.threshold", 4)), http.StatusUnprocessableEntity, "out of range")
 	// The override sits on the bass track (index 0), not on the drums.
 	if value, ok := stream.OverrideValue(0, kernel.ParamTrackCompThreshold); !ok || value != -24 {
 		t.Fatalf("track 0 threshold preview = %g, %v; want -24, true", value, ok)
@@ -174,13 +130,5 @@ func TestStudioAudioSocketPreviewsATrackCompressorControl(t *testing.T) {
 	if _, ok := stream.OverrideValue(1, kernel.ParamTrackCompThreshold); ok {
 		t.Fatal("the preview reached the drums track")
 	}
-	if err := wsjson.Write(ctx, connection, map[string]any{"type": "param", "address": "drums.comp_threshold", "value": -24}); err != nil {
-		t.Fatal(err)
-	}
-	if err := wsjson.Read(ctx, connection, &result); err != nil {
-		t.Fatal(err)
-	}
-	if result.Address != "drums.comp_threshold" || !strings.Contains(result.Message, "unknown parameter address") {
-		t.Fatalf("reply %+v, want \"unknown parameter address\" for the drums track, which has no compressor", result)
-	}
+	requireLiveError(t, post.post(t, liveParamMessage("drums.comp_threshold", -24)), http.StatusUnprocessableEntity, "unknown parameter address")
 }
