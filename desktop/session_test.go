@@ -115,13 +115,21 @@ func TestInitialScore(t *testing.T) {
 
 func TestNextProjectName(t *testing.T) {
 	dir := t.TempDir()
-	if got := nextProjectName(dir); got != "untitled-1" {
+	got, err := nextProjectName(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "untitled-1" {
 		t.Fatalf("first name = %q", got)
 	}
 	if err := os.Mkdir(filepath.Join(dir, "untitled-1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := nextProjectName(dir); got != "untitled-2" {
+	got, err = nextProjectName(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "untitled-2" {
 		t.Fatalf("second name = %q", got)
 	}
 }
@@ -268,7 +276,11 @@ printf 'project %s\ncicada 2\n' "$2" > "$2/cicada.mod"
 	if err != nil || !isFile(first) || first != filepath.Join(parent, "untitled-1", "main.cicada") {
 		t.Fatalf("new startup: %q %v", first, err)
 	}
-	second, err := newProject(cicada, parent, nextProjectName(parent))
+	name, err := nextProjectName(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := newProject(cicada, parent, name)
 	if err != nil || second != filepath.Join(parent, "untitled-2", "main.cicada") {
 		t.Fatalf("File > New: %q %v", second, err)
 	}

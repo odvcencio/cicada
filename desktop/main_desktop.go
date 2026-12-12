@@ -487,10 +487,18 @@ func (h *host) saveAsDialog() {
 
 func (h *host) newProjectDialog() {
 	parent := filepath.Join(documentsDir(), "Cicada")
-	_ = os.MkdirAll(parent, 0o755)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		showError("New project failed", fmt.Sprintf("Could not create %s: %v. Choose another folder for the new project.", parent, err))
+		return
+	}
+	initial, err := nextProjectName(parent)
+	if err != nil {
+		showError("New project failed", err.Error())
+		return
+	}
 	target, err := h.app.SaveFileDialog(desktop.SaveFileOptions{
 		Title: "New Cicada project (choose a folder name)", InitialDir: parent,
-		InitialFilename: nextProjectName(parent), OverwritePrompt: false,
+		InitialFilename: initial, OverwritePrompt: false,
 	})
 	if err != nil {
 		showError("New project failed", err.Error())
