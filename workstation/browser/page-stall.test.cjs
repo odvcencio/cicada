@@ -128,6 +128,11 @@ test('the stall report names the Chrome commit deadlock only when every fact mat
   const withoutStack = ciDeadlockFacts();
   withoutStack.renderers.get(6345).stack = '';
   assert.match(commitDeadlockHint(withoutStack), /matches the Chrome renderer commit deadlock/, 'the thread table is enough without gdb');
+  // CI run 48956301128 read the compositor as running in stat, then in an
+  // epoll wait in wchan and syscall: it woke between the reads.
+  const wokeBetweenReads = ciDeadlockFacts();
+  wokeBetweenReads.renderers.get(6345).threads[2] = { ...wokeBetweenReads.renderers.get(6345).threads[2], state: 'R' };
+  assert.match(commitDeadlockHint(wokeBetweenReads), /matches the Chrome renderer commit deadlock/, 'a compositor seen polling after its stat read is idle');
 
   const differs = {
     'GPU rasterization': f => { f.raster = 'enabled_force'; },

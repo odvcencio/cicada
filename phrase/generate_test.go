@@ -142,84 +142,112 @@ func compiledScenePattern(score *notation.Score, sceneName string) (seq.Pattern,
 }
 
 func TestGenerateDefaultSeedPopulation(t *testing.T) {
-	rootOnsets, totalOnsets := 0, 0
-	for scale := Minor; scale <= MajorPent; scale++ {
-		for seed := uint64(0); seed < 10_000; seed++ {
-			params := DefaultParams()
-			params.Scale, params.Seed = scale, seed
-			p, err := normalize(params)
-			if err != nil {
-				t.Fatal(err)
-			}
-			result, err := Generate(params)
-			if err != nil {
-				t.Fatalf("scale=%d seed=%d: %v", scale, seed, err)
-			}
-			if len(result.Bars) != 4 || result.Notation == "" || len(result.Trace) == 0 {
-				t.Fatalf("incomplete result: scale=%d seed=%d", scale, seed)
-			}
-			for index := range result.Bars {
-				if err := result.Bars[index].Validate(); err != nil {
-					t.Fatalf("invalid bar %d: scale=%d seed=%d: %v", index, scale, seed, err)
-				}
-				bar := result.Bars[index]
-				activeCells, accents, rootSeen := 0, 0, false
-				previousPitch := -1
-				for stepIndex := uint8(0); stepIndex < bar.Len; stepIndex++ {
-					step, err := seq.UnpackStep(bar.Steps[stepIndex])
-					if err != nil {
-						t.Fatalf("bar %d step %d: %v", index, stepIndex, err)
-					}
-					if step.Slide {
-						next, err := seq.UnpackStep(bar.Steps[(stepIndex+1)%bar.Len])
-						if err != nil || !next.Gate {
-							t.Fatalf("slide into rest: scale=%d seed=%d bar=%d step=%d", scale, seed, index, stepIndex)
-						}
-					}
-					if !step.Gate {
-						continue
-					}
-					activeCells++
-					if step.Tie {
-						continue
-					}
-					if step.Accent {
-						accents++
-					}
-					if step.Note%12 == params.Key {
-						rootSeen = true
-					}
-					if previousPitch >= 0 && abs(int(step.Note)-previousPitch) > 12 {
-						t.Fatalf("wide interval: scale=%d seed=%d bar=%d step=%d", scale, seed, index, stepIndex)
-					}
-					previousPitch = int(step.Note)
-				}
-				if delta := activeCells - onsetTarget(int(p.Steps), int(p.density)); delta < -1 || delta > 1 || !rootSeen {
-					t.Fatalf("distribution gate: scale=%d seed=%d bar=%d active cells=%d root=%t", scale, seed, index, activeCells, rootSeen)
-				}
-				if accents < 2 || accents > 6 {
-					t.Fatalf("accent distribution: scale=%d seed=%d bar=%d accents=%d", scale, seed, index, accents)
-				}
-			}
-			base, _, err := buildBaseBar(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, note := range base {
-				if note.active && !note.tie {
-					totalOnsets++
-					if note.class == classRoot {
-						rootOnsets++
-					}
-				}
-			}
+	// One parallel subtest per scale, each over all 10,000 seeds. Run one
+	// after another, the scales took 388 to 418 s on CI runners and over the
+	// 600 s test limit on a slow one (12 December).
+	tallies := make([]onsetTally, int(MajorPent)+1)
+	t.Run("scales", func(t *testing.T) {
+		for scale := Minor; scale <= MajorPent; scale++ {
+			t.Run(scaleNames[scale], func(t *testing.T) {
+				t.Parallel()
+				tallies[scale] = seedPopulation(t, scale)
+			})
 		}
+	})
+	if t.Failed() {
+		return
+	}
+	rootOnsets, totalOnsets := 0, 0
+	for _, tally := range tallies {
+		rootOnsets += tally.root
+		totalOnsets += tally.total
 	}
 	rootShare := float64(rootOnsets) / float64(totalOnsets)
 	if rootShare < .30 || rootShare > .45 {
 		t.Fatalf("root class share %.3f outside 30–45%% over %d onsets", rootShare, totalOnsets)
 	}
-	t.Logf("root-class share: %.3f; all 320000 bars have 2–6 accents", rootShare)
+	t.Logf("root-class share: %.3f; all %d bars have 2–6 accents", rootShare, 4*10_000*len(tallies))
+}
+
+// onsetTally counts root-class onsets and all onsets.
+type onsetTally struct{ root, total int }
+
+// seedPopulation checks every default-parameter phrase of one scale and
+// returns its onset counts.
+func seedPopulation(t *testing.T, scale Scale) onsetTally {
+	t.Helper()
+	rootOnsets, totalOnsets := 0, 0
+	for seed := uint64(0); seed < 10_000; seed++ {
+		params := DefaultParams()
+		params.Scale, params.Seed = scale, seed
+		p, err := normalize(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := Generate(params)
+		if err != nil {
+			t.Fatalf("scale=%d seed=%d: %v", scale, seed, err)
+		}
+		if len(result.Bars) != 4 || result.Notation == "" || len(result.Trace) == 0 {
+			t.Fatalf("incomplete result: scale=%d seed=%d", scale, seed)
+		}
+		for index := range result.Bars {
+			if err := result.Bars[index].Validate(); err != nil {
+				t.Fatalf("invalid bar %d: scale=%d seed=%d: %v", index, scale, seed, err)
+			}
+			bar := result.Bars[index]
+			activeCells, accents, rootSeen := 0, 0, false
+			previousPitch := -1
+			for stepIndex := uint8(0); stepIndex < bar.Len; stepIndex++ {
+				step, err := seq.UnpackStep(bar.Steps[stepIndex])
+				if err != nil {
+					t.Fatalf("bar %d step %d: %v", index, stepIndex, err)
+				}
+				if step.Slide {
+					next, err := seq.UnpackStep(bar.Steps[(stepIndex+1)%bar.Len])
+					if err != nil || !next.Gate {
+						t.Fatalf("slide into rest: scale=%d seed=%d bar=%d step=%d", scale, seed, index, stepIndex)
+					}
+				}
+				if !step.Gate {
+					continue
+				}
+				activeCells++
+				if step.Tie {
+					continue
+				}
+				if step.Accent {
+					accents++
+				}
+				if step.Note%12 == params.Key {
+					rootSeen = true
+				}
+				if previousPitch >= 0 && abs(int(step.Note)-previousPitch) > 12 {
+					t.Fatalf("wide interval: scale=%d seed=%d bar=%d step=%d", scale, seed, index, stepIndex)
+				}
+				previousPitch = int(step.Note)
+			}
+			if delta := activeCells - onsetTarget(int(p.Steps), int(p.density)); delta < -1 || delta > 1 || !rootSeen {
+				t.Fatalf("distribution gate: scale=%d seed=%d bar=%d active cells=%d root=%t", scale, seed, index, activeCells, rootSeen)
+			}
+			if accents < 2 || accents > 6 {
+				t.Fatalf("accent distribution: scale=%d seed=%d bar=%d accents=%d", scale, seed, index, accents)
+			}
+		}
+		base, _, err := buildBaseBar(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, note := range base {
+			if note.active && !note.tie {
+				totalOnsets++
+				if note.class == classRoot {
+					rootOnsets++
+				}
+			}
+		}
+	}
+	return onsetTally{root: rootOnsets, total: totalOnsets}
 }
 
 func TestDefaultStructureAccentRepairPreservesDrawTrace(t *testing.T) {
