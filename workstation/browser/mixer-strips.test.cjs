@@ -103,10 +103,13 @@ test('strip meters follow /api/meters, clip at 0 dBFS, and poll only while the M
     await until(async () => (await meter.getAttribute('data-clip')) === 'true', 'the clip indicator turns on at 0 dBFS');
     await until(async () => /clipping/.test(await meter.getAttribute('aria-label')), 'the label names the clip');
     // The hold tick stays near the loudest peak for a second after the level
-    // falls. Sample it inside the page at the first frame that shows the fall,
-    // so a slow CI runner cannot push the check past the hold time. If the page
-    // itself stalled for over a second, raise the peak again and retry.
-    const sampleHold = () => page.evaluate(() => new Promise(resolve => {
+    // falls. Sample it inside the page at the first frame that shows the fall.
+    // Exact hold, decay, clip-expiry and reset arithmetic is covered with a
+    // controlled clock in engine/meter_state_test.go; this is one visual and
+    // accessible integration check, with no retry of the musical assertion.
+    await until(async () => parseFloat(await css('--hold')) > 0.9, 'the hold tick rises to the clipped peak');
+    state.peak = -30;
+    const held = await page.evaluate(() => new Promise(resolve => {
       const meterEl = document.querySelector('#view-panel-mixer .strip[data-mixer-strip=track] .strip-meter');
       const end = Date.now() + 10_000;
       const timer = setInterval(() => {
@@ -117,14 +120,7 @@ test('strip meters follow /api/meters, clip at 0 dBFS, and poll only while the M
         }
       }, 10);
     }));
-    let held;
-    for (let attempt = 0; attempt < 5 && !(held?.hold > 0.8); attempt++) {
-      state.peak = 0;
-      await until(async () => parseFloat(await css('--hold')) > 0.9, 'the hold tick rises to the clipped peak');
-      state.peak = -30;
-      held = await sampleHold();
-      assert.ok(Math.abs(held.peak - 30 / 66) < 0.01, 'the peak falls back');
-    }
+    assert.ok(Math.abs(held.peak - 30 / 66) < 0.01, 'the peak falls back');
     assert.ok(held.hold > 0.8, `the hold tick stays high for a moment, was ${held.hold}`);
 
     // Other views do no work: no polls while the Mixer is hidden.
@@ -451,30 +447,28 @@ test('Reset peaks clears the hold tick and the clip lamp at once', {timeout: 90_
     const css = name => meter.evaluate((node, prop) => node.style.getPropertyValue(prop), name);
     // Without a reset the lamp stays lit for three seconds after a clip and the
     // tick holds for one. Press Reset peaks at the first frame that shows the
-    // level fall, and time the clear inside the page. If the page stalled long
-    // enough for the holds to run out by themselves, clip again and retry.
-    let cleared;
-    for (let attempt = 0; attempt < 5 && !(cleared?.after < 700); attempt++) {
-      state.peak = 0;
-      await until(async () => (await meter.getAttribute('data-clip')) === 'true' && parseFloat(await css('--hold')) > 0.9, 'the meter clips and holds the peak');
-      state.peak = -30;
-      cleared = await page.evaluate(() => new Promise(resolve => {
-        const meterEl = document.querySelector('#view-panel-mixer .strip[data-mixer-strip=track] .strip-meter');
-        const end = Date.now() + 10_000;
-        let fell = 0;
-        const timer = setInterval(() => {
-          const peak = parseFloat(meterEl.style.getPropertyValue('--peak'));
-          if (!fell && Math.abs(peak - 30 / 66) < 0.01) {
-            fell = performance.now();
-            document.querySelector('#view-panel-mixer [data-mixer-reset-peaks]').click();
-          }
-          if (fell && meterEl.getAttribute('data-clip') === 'false' || Date.now() > end) {
-            clearInterval(timer);
-            resolve({clip: meterEl.getAttribute('data-clip'), hold: parseFloat(meterEl.style.getPropertyValue('--hold')), label: meterEl.getAttribute('aria-label'), after: fell ? performance.now() - fell : Infinity});
-          }
-        }, 10);
-      }));
-    }
+    // level fall, and time the clear inside the page. This is a single visual
+    // and accessible integration check, with no retry; the reset arithmetic
+    // itself is covered with a controlled clock in engine/meter_state_test.go.
+    state.peak = 0;
+    await until(async () => (await meter.getAttribute('data-clip')) === 'true' && parseFloat(await css('--hold')) > 0.9, 'the meter clips and holds the peak');
+    state.peak = -30;
+    const cleared = await page.evaluate(() => new Promise(resolve => {
+      const meterEl = document.querySelector('#view-panel-mixer .strip[data-mixer-strip=track] .strip-meter');
+      const end = Date.now() + 10_000;
+      let fell = 0;
+      const timer = setInterval(() => {
+        const peak = parseFloat(meterEl.style.getPropertyValue('--peak'));
+        if (!fell && Math.abs(peak - 30 / 66) < 0.01) {
+          fell = performance.now();
+          document.querySelector('#view-panel-mixer [data-mixer-reset-peaks]').click();
+        }
+        if (fell && meterEl.getAttribute('data-clip') === 'false' || Date.now() > end) {
+          clearInterval(timer);
+          resolve({clip: meterEl.getAttribute('data-clip'), hold: parseFloat(meterEl.style.getPropertyValue('--hold')), label: meterEl.getAttribute('aria-label'), after: fell ? performance.now() - fell : Infinity});
+        }
+      }, 10);
+    }));
     assert.ok(cleared.after < 700, `Reset peaks should clear the lamp well inside its three seconds, took ${cleared.after} ms`);
     assert.equal(cleared.clip, 'false');
     assert.ok(Math.abs(cleared.hold - 30 / 66) < 0.01, `the hold tick drops to the level now, was ${cleared.hold}`);

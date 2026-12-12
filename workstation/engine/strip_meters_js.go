@@ -16,20 +16,14 @@ import (
 )
 
 const (
-	meterFloor      = -60.0 // dBFS at the bottom of a strip meter
-	meterCeiling    = 6.0   // dBFS at the top
-	meterHoldFor    = time.Second
-	meterHoldFall   = 20.0 // dB per second after the hold
-	meterClipFor    = 3 * time.Second
 	meterLabelEvery = 500 * time.Millisecond
-	meterSilent     = -96.0 // dBFS reported for "no signal" and for missing meters
-	meterLostAfter  = 3     // failed fetches in a row before the meters read no signal
+	meterLostAfter  = 3 // failed fetches in a row before the meters read no signal
 )
 
-// stripHold is the peak-hold tick and clip latch of one meter.
+// stripHold is one meter's pure state (meterState) plus the element and the
+// values last written to it, so painting can skip unchanged writes.
 type stripHold struct {
-	at, clipUntil, last time.Time
-	db                  float64
+	meterState
 	// The element and the values last written to it. A re-render brings a new
 	// element, which starts with nothing written.
 	element          js.Value
@@ -91,7 +85,7 @@ func mountStripMeters() enginewasm.Handle {
 				if failures == meterLostAfter {
 					// Show silence instead of the last level, and drop the
 					// holds and clip lamps. The next good frame paints again.
-					clear(holds)
+					resetStripHolds(holds)
 					rollingGR.reset()
 					if mixerVisible {
 						paintStripMeters(document, silent, holds, &labelled, true)
@@ -111,7 +105,7 @@ func mountStripMeters() enginewasm.Handle {
 			// level it carries, so a channel that still clips stays lit.
 			cleared := reset.Swap(false)
 			if cleared {
-				clear(holds)
+				resetStripHolds(holds)
 				rollingGR.reset()
 			}
 			if mixerVisible {
@@ -143,15 +137,12 @@ func stripMetersVisible(document js.Value) bool {
 	return !panel.IsNull() && panel.Call("getClientRects").Get("length").Int() > 0
 }
 
-func meterFraction(db float64) float64 {
-	return math.Max(0, math.Min(1, (db-meterFloor)/(meterCeiling-meterFloor)))
-}
-
-func finiteDB(db float64) float64 {
-	if math.IsNaN(db) || math.IsInf(db, 0) {
-		return meterSilent
+// resetStripHolds drops every meter's hold tick and clip latch, so the next
+// frame starts each one again at the level it carries.
+func resetStripHolds(holds map[string]*stripHold) {
+	for _, hold := range holds {
+		hold.reset()
 	}
-	return db
 }
 
 func (f meterFrame) lookup(id string) pair {
@@ -187,24 +178,14 @@ func paintStripMeters(document js.Value, frame meterFrame, holds map[string]*str
 		peak, rms := finiteDB(level.Peak), finiteDB(level.RMS)
 		hold := holds[id]
 		if hold == nil {
-			hold = &stripHold{db: peak, at: now, last: now}
+			hold = &stripHold{}
 			holds[id] = hold
 		}
 		if !hold.element.Equal(element) {
 			hold.element, hold.css, hold.clip, hold.label = element, "", "", ""
 		}
-		switch {
-		case peak >= hold.db:
-			hold.db, hold.at = peak, now
-		case now.Sub(hold.at) > meterHoldFor:
-			hold.db = math.Max(peak, hold.db-meterHoldFall*now.Sub(hold.last).Seconds())
-		}
-		hold.last = now
-		if peak >= 0 {
-			hold.clipUntil = now.Add(meterClipFor)
-		}
-		clipped := now.Before(hold.clipUntil)
-		if css := fmt.Sprintf("--peak:%.3f;--rms:%.3f;--hold:%.3f", meterFraction(peak), meterFraction(rms), meterFraction(hold.db)); css != hold.css {
+		holdDB, clipped := hold.update(now, peak)
+		if css := fmt.Sprintf("--peak:%.3f;--rms:%.3f;--hold:%.3f", meterFraction(peak), meterFraction(rms), meterFraction(holdDB)); css != hold.css {
 			element.Get("style").Set("cssText", css)
 			hold.css = css
 		}
