@@ -17,6 +17,7 @@ import (
 	edits "m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/edit/editlog"
 	"m31labs.dev/cicada/host/takejournal"
+	"m31labs.dev/cicada/internal/runlog"
 	"m31labs.dev/cicada/project"
 )
 
@@ -57,6 +58,7 @@ type studioTransportEvent struct {
 	Step   int64     `json:"step"`
 	Kind   string    `json:"kind"`
 	Detail string    `json:"detail"`
+	swap   bool      // the engine was swapped; for the live record, never in the document
 }
 
 type studioHistory struct {
@@ -134,15 +136,50 @@ func (h *studioHistory) consumeRecordedTake(key string) bool {
 // record keeps transport activity in its own bounded ring. It never changes
 // the source edit history or its undo stack.
 func (h *studioHistory) record(kind, detail string, bar, step int64, _ string) {
+	h.recordEvent(kind, detail, bar, step, false)
+}
+
+// recordEvent records one transport event. swap marks an engine swap, for the
+// live record; it is set in the same locked step, so another handler's event
+// cannot be marked, and it never reaches the history document.
+func (h *studioHistory) recordEvent(kind, detail string, bar, step int64, swap bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.nextEventSeq++
 	h.events = append(h.events, studioTransportEvent{
-		Seq: h.nextEventSeq, At: time.Now().UTC(), Bar: bar, Step: step, Kind: kind, Detail: detail,
+		Seq: h.nextEventSeq, At: time.Now().UTC(), Bar: bar, Step: step, Kind: kind, Detail: detail, swap: swap,
 	})
 	if len(h.events) > studioTransportHistoryLimit {
 		h.events = append([]studioTransportEvent(nil), h.events[len(h.events)-studioTransportHistoryLimit:]...)
 	}
+}
+
+// recentEvents lists up to max transport events from the span before now,
+// oldest first, for a glitch event. It copies; the ring is not changed.
+func (h *studioHistory) recentEvents(now time.Time, span time.Duration, max int) []runlog.Recent {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []runlog.Recent
+	for i := len(h.events) - 1; i >= 0 && len(out) < max; i-- {
+		ago := now.Sub(h.events[i].At)
+		if ago > span {
+			break
+		}
+		if ago < 0 {
+			ago = 0
+		}
+		out = append(out, runlog.Recent{
+			AgoMS: runlog.Num(float64(ago) / float64(time.Millisecond)),
+			Kind:  recentKind(h.events[i].Kind, h.events[i].swap), Detail: h.events[i].Detail,
+		})
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
 }
 
 func (h *studioHistory) observe(source []byte, _ int64, _ int64) bool {
@@ -801,6 +838,9 @@ func (s *studio) appendEditLog(edit studioEdit, envelope *edits.Envelope, curren
 	record, err := editlog.Commit(env, studioRevision(current), studioRevision(updated), studioEditLabel(edit), time.Now().UTC())
 	if err == nil {
 		err = editlog.AppendCommit(editlog.Path(s.path), record)
+	}
+	if err == nil {
+		s.live.editWritten()
 	}
 	return err
 }

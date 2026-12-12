@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -31,6 +32,7 @@ import (
 	"m31labs.dev/cicada/host/schedule"
 	"m31labs.dev/cicada/host/takejournal"
 	"m31labs.dev/cicada/internal/filetarget"
+	"m31labs.dev/cicada/internal/runlog"
 	"m31labs.dev/cicada/internal/studiohttp"
 	"m31labs.dev/cicada/lsp"
 	"m31labs.dev/cicada/notation"
@@ -68,6 +70,7 @@ type studio struct {
 	nativeMIDI          studioMIDIInput
 	browserAudio        bool
 	sessionID           string
+	live                *studioLive
 	renderCheck         edits.RenderCheck // caches song-to-arrange renders by source revision
 	samplerUndo         []padsampler.Bank
 	proposals           map[string]stagedProposal
@@ -96,7 +99,7 @@ func applyStudioResidentPCM(args []string) ([]string, error) {
 
 const studioUsage = "usage: cicada studio [score.cicada] [--listen 127.0.0.1:port] [--audio tymbal|oto|null|browser] [--lsp-stdio] [--max-resident-pcm <size>]"
 
-func studioCommand(args []string) error {
+func studioCommand(args []string) (result error) {
 	args, backendName, browserAudio, err := selectStudioAudio(args)
 	if err != nil {
 		return err
@@ -154,11 +157,20 @@ func studioCommand(args []string) error {
 		return err
 	}
 	studio.browserAudio = browserAudio
+	studio.live.begin(studio.path, studioRevision(studio.lastGoodSource), nil)
 	defer func() {
 		if err := studio.shutdown(); err != nil {
 			fmt.Fprintln(os.Stderr, "Cicada take recovery:", err)
 		}
 	}()
+	// Runs before the shutdown above: an error on any path after begin is an
+	// "error" exit; "signal" is only for a signal (see the select below).
+	defer func() {
+		if result != nil {
+			studio.live.setExit("error")
+		}
+	}()
+	var stoppedByEditor atomic.Bool
 	if err := studio.transport.initializeAudio(backendName); err != nil {
 		fmt.Fprintln(os.Stderr, "Cicada audio setup:", err)
 	}
@@ -189,6 +201,7 @@ func studioCommand(args []string) error {
 			if err := lsp.Serve(os.Stdin, os.Stdout); err != nil {
 				fmt.Fprintln(os.Stderr, "Cicada LSP:", err)
 			}
+			stoppedByEditor.Store(true) // the editor closed the pipe: not a signal
 			stop()
 		}()
 	}
@@ -228,6 +241,9 @@ func studioCommand(args []string) error {
 		}
 		return err
 	case <-ctx.Done():
+		if !stoppedByEditor.Load() {
+			studio.live.setExit("signal")
+		}
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return server.Shutdown(shutdown)
@@ -279,6 +295,8 @@ func newStudioWithInvalid(path string, allowInvalid bool) (*studio, error) {
 	history := newStudioHistory(source)
 	transport := newStudioTransport(absolute)
 	transport.history = history
+	s.live = newStudioLive("studio", s.sessionID, runlog.Options{})
+	s.live.history, transport.live, s.live.reader = history, s.live, transport.liveReading
 	s.lastGoodSource, s.lastGoodProject, s.transport, s.history, s.exports = bytes.Clone(source), p, transport, history, newStudioExportController()
 	opened = true
 	return s, nil
@@ -397,6 +415,7 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("POST /api/export/stems", s.startStemsExport)
 	mux.HandleFunc("GET /api/export/stems/file/{id}", s.stemsExportFile)
 	mux.HandleFunc("GET /api/history", s.historyState)
+	mux.HandleFunc("GET /api/health", s.healthState)
 	mux.HandleFunc("GET /api/library", s.libraryState)
 	mux.HandleFunc("POST /api/library/preview", s.libraryPreview)
 	mux.HandleFunc("POST /api/library/insert", s.libraryInsert)
@@ -435,13 +454,22 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 		mux.HandleFunc("GET /studio-capture.js", s.captureUIScript)
 		mux.HandleFunc("GET /studio-history.js", s.historyScript)
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	if s.live == nil { // a studio built by hand, as in a test
+		s.live = newStudioLive("studio", s.sessionID, runlog.Options{})
+		s.live.history = s.history
+		if s.transport != nil && s.transport.live == nil {
+			s.transport.live = s.live
+			s.live.reader = s.transport.liveReading
+		}
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !studioLoopbackHost(r.Host) {
 			http.Error(w, "Studio requires a loopback host", http.StatusForbidden)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
+	return s.live.requests.wrap(handler)
 }
 
 func studioLoopbackHost(address string) bool {

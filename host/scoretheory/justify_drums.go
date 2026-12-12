@@ -496,7 +496,7 @@ func (c *readCtx) countDrumEvents(r *Report, d *drumReading) {
 	for _, row := range d.rows {
 		byKey[drumKey{row.Pattern, row.Lane}] = row
 	}
-	for _, e := range r.Events {
+	for i, e := range r.Events {
 		if !e.Drum || !e.Named || e.Step < 0 {
 			continue
 		}
@@ -505,6 +505,7 @@ func (c *readCtx) countDrumEvents(r *Report, d *drumReading) {
 			continue
 		}
 		reason := row.Reasons[e.Step]
+		r.setReason(i, reason)
 		r.Reasons.Events++
 		r.Reasons.ByReason[reason]++
 		if reason == drumReasonNone {

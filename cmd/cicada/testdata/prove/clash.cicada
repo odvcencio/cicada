@@ -1,0 +1,31 @@
+cicada 2
+title "Glass bell lead held a semitone above a chord tone"
+tempo 100
+key c major
+seed 2026
+track pad bell_keys {
+  level = -8dB
+  op2_ratio = 2
+  op3_pan = 0
+  op4_ratio = 4
+  op5_ratio = 3
+  op5_output = 0
+}
+track lead bell_keys {
+  level = -8dB
+  op2_ratio = 2
+  op3_pan = 0
+  op4_ratio = 4
+  op5_ratio = 3
+  op5_output = 0
+}
+pattern chords notes {
+  gate = 90%
+  [c4 e4 g4] - - - [c4 e4 g4] - - - [c4 e4 g4] - - - [c4 e4 g4] - - -
+}
+pattern tune notes {
+  gate = 90%
+  c5 - - - f5 - - - c5 - - - g5 - - -
+}
+scene verse { pad = chords lead = tune }
+song { verse*2 }

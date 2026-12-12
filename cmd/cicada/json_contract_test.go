@@ -207,6 +207,11 @@ func TestJSONFailuresPrintOneDocument(t *testing.T) {
 			status := exit(intentsCommand([]string{"--json", "--index", "setstep"}, &stdout))
 			return outcome{stdout.Bytes(), status}
 		},
+		"prove usage": func() outcome {
+			var stdout bytes.Buffer
+			status := proveCommand([]string{"--json", "--bogus"}, &stdout, &bytes.Buffer{})
+			return outcome{stdout.Bytes(), status}
+		},
 	}
 	want := map[string]struct {
 		code   string
@@ -235,6 +240,7 @@ func TestJSONFailuresPrintOneDocument(t *testing.T) {
 		"explain probe of a mixer control":          {"not_probeable", 1},
 		"agents usage":                              {"usage", 2},
 		"intents index with a kind":                 {"usage", 1},
+		"prove usage":                               {"usage", 2},
 	}
 	for name, command := range run {
 		got := command()
@@ -484,6 +490,7 @@ func TestDocumentedExamplesDecode(t *testing.T) {
 		paramsIndexSchema:    func() any { return &paramsIndexDocument{} },
 		stylesRecallSchema:   func() any { return &stylesRecallDocument{} },
 		scoretheory.Schema:   func() any { return &scoretheory.Report{} },
+		proveSchema:          func() any { return &proveDocument{} },
 		genRhythmSchema:      func() any { return &genRhythmDocument{} },
 	}
 	// cicada.explain.v1 has one shape for each kind of thing explained.

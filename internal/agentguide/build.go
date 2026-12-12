@@ -92,6 +92,8 @@ var llmsSections = []struct {
 		{"docs/cli.md", "CLI reference", "every command and flag of the cicada binary"},
 	}},
 	{"Optional", []llmsPage{
+		{"docs/manual/prove.md", "Proving a score", "cicada prove: ten guarantees about rhythm, melody and the pitch each note sounds, how each is checked and how to read a failure"},
+		{"docs/manual/telemetry.md", "The run log", "what every command records on this machine, how to read it and how to turn it off"},
 		{"docs/manual/diagnostics.md", "Diagnostic codes", "every diagnostic code with its meaning and fix"},
 		{"docs/manual/troubleshooting.md", "Troubleshooting", "notation, editor, playback and export problems"},
 		{"docs/spec/edition-2.md", "Cicada source edition 2", "what edition 2 of the language adds and changes"},

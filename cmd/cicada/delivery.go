@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"m31labs.dev/cicada/internal/delivery"
+	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/internal/wavmeter"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
@@ -215,6 +216,7 @@ func (p *deliveryPlan) finish() (deliveredFile, error) {
 	if !p.active {
 		return deliveredFile{}, nil
 	}
+	defer stagetime.Start("deliver")()
 	mode := renderedFileMode
 	if info, err := os.Stat(p.output); err == nil {
 		mode = info.Mode().Perm()
@@ -327,6 +329,7 @@ func stemsExportFor(score *notation.Score, opts render.Options, target renderTar
 // renderStemsDelivered renders stems; with a target the master stem carries
 // the delivery gain that render would apply, and the manifest records it.
 func renderStemsDelivered(score *notation.Score, opts render.Options, target *renderTargetOptions, dir string) (render.Report, *render.StemExport, error) {
+	defer stagetime.Start("render.stems")()
 	if target == nil || (!target.Loudness && !target.TruePeakOnly) {
 		report, err := render.Stems(score, opts, dir)
 		return report, nil, err

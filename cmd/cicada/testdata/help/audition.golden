@@ -19,6 +19,7 @@ Flags:
   --max-resident-pcm <size>  cap on decoded sampler-pack PCM held in memory, such as 2GiB (default 1GiB)
   --jobs auto|<n>            render lanes; absent or 1 renders serially, auto picks the smaller of 4 and half the CPUs, <n> is honoured up to the number of CPUs
   --cpuprofile <file>        write a Go CPU profile of the command to file
+  --timing                   add stage times: a "timing" key in the --json document, else a table on standard error
   --help                     show this help
 
 Renders the mix and stems, then reports heard key, written and heard chords per bar, per-track level, brightness, attack, decay and rhythm, the mix's loudness per bar, beat and section (BS.1770), which track owns each of seven frequency bands per bar and where two collide, which tracks sound in each bar, repeated bars, silences, and the highest true peaks with the tracks that set them. With --against <ref.wav> or --target <genre|style>, adds a reference comparison of loudness, 7-band spectral balance, and stereo width. See docs/manual/audition.md. CICADA_MAX_RESIDENT_PCM sets the sampler-pack cap when the option is omitted.

@@ -18,6 +18,7 @@ import (
 
 	"m31labs.dev/cicada/instrument"
 	"m31labs.dev/cicada/internal/filetarget"
+	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/lsp"
 	"m31labs.dev/cicada/notation"
@@ -26,12 +27,15 @@ import (
 )
 
 func main() {
+	beginRunLog(os.Args)
+	defer finishMain()
 	args, err := startCPUProfileFlag(os.Args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cicada:", err)
 		exitProcess(2)
 	}
-	os.Args = args
+	rest, timingWanted := takeTimingFlag(args)
+	os.Args = rest
 	defer stopCPUProfile()
 	if len(os.Args) > 1 && os.Args[1] == "render" {
 		armInterruptCleanup()
@@ -41,6 +45,9 @@ func main() {
 			exitProcess(exitCode)
 		}
 		return
+	}
+	if timingWanted {
+		startTiming()
 	}
 	if len(os.Args) > 1 && os.Args[1] == "transcribe" {
 		if err := transcribeCommand(os.Args[2:], os.Stdout, os.Stderr); err != nil {
@@ -271,8 +278,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "styles" {
 		exitProcess(stylesCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "log" {
+		exitProcess(logCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "theory" {
 		exitProcess(theoryCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "prove" {
+		exitProcess(proveCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "asset" {
 		exitProcess(assetCommand(os.Args[2:], os.Stdout, os.Stderr))
@@ -362,6 +375,9 @@ func main() {
 	path := os.Args[2]
 	inspection, err := inspectScore(path)
 	if err != nil {
+		if command == "render" || command == "stems" {
+			recordErrorCode("unreadable_score")
+		}
 		fmt.Fprintln(os.Stderr, err)
 		exitProcess(1)
 	}
@@ -390,6 +406,9 @@ func main() {
 		}
 	}
 	if hasErrors {
+		if command == "render" || command == "stems" {
+			recordErrorCode("invalid_score")
+		}
 		exitProcess(1)
 	}
 	switch command {
@@ -412,7 +431,9 @@ func main() {
 	case "render":
 		renderOptions.AssetRoot = inspection.root(path)
 		renderOptions.AssetDir = inspection.root(path)
-		if err := renderFileDelivery(score, renderPath, renderOptions, renderTarget, renderRequest); err != nil {
+		err := renderFileDelivery(score, renderPath, renderOptions, renderTarget, renderRequest)
+		recordRenderText(command, err)
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			exitProcess(1)
 		}
@@ -420,6 +441,7 @@ func main() {
 		renderOptions.AssetRoot = inspection.root(path)
 		renderOptions.AssetDir = inspection.root(path)
 		report, _, err := renderStemsDelivered(score, renderOptions, renderTarget, renderPath)
+		recordRenderText(command, err)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			exitProcess(1)
@@ -428,6 +450,7 @@ func main() {
 		if len(renderOptions.StemTracks) > 0 {
 			count = len(renderOptions.StemTracks) + 1
 		}
+		recordLanes(report.LaneReport, report.LaneTimings)
 		fmt.Printf("%s: %d stems, %d bars from bar %d, %d frames at %d Hz, %s\n", renderPath, count, report.Bars, report.From+1, report.Frames, report.SampleRate, laneSummary(report.LaneReport))
 		warnNormalizeSkipped(os.Stderr, report)
 	case "midi":
@@ -818,12 +841,15 @@ func renderFileTo(score *notation.Score, work, label string, opts render.Options
 	var report render.Report
 	var measurement *render.VerifyReport
 	suffix := ""
+	var lanes render.LaneReport
+	var timings render.LaneTimings
 	if target != nil && target.TruePeakOnly {
 		result, err := renderTruePeakFile(score, path, opts, *target)
 		if err != nil {
 			return err
 		}
 		report, measurement = result.render, &result.measurement
+		lanes, timings = result.firstLanes, result.firstTimings
 		suffix = fmt.Sprintf(", true-peak ceiling %s dBTP met with applied gain %+.2f dB in %d passes", formatDBTP(target.TruePeakMaxDBTP), result.AppliedGainDB, result.Passes)
 	} else {
 		var err error
@@ -832,8 +858,10 @@ func renderFileTo(score *notation.Score, work, label string, opts render.Options
 			return err
 		}
 		measurement = measureRender(path, report, opts, os.Stderr)
+		lanes, timings = report.LaneReport, report.LaneTimings
 	}
 	path = label
+	recordLanes(lanes, timings)
 	fmt.Printf("%s: %d bars from bar %d, %d frames at %d Hz, pre-limiter peak %.3f, pre-limiter overs %d, output peak %.3f, ceiling samples %d, clipped samples %d%s, %s\n", path, report.Bars, report.From+1, report.Frames, report.SampleRate, report.Peak, report.PreLimiterOvers, report.OutputPeak, report.CeilingSamples, report.ClippedSamples, measurementSummary(measurement)+suffix, laneSummary(report.LaneReport))
 	warnNormalizeSkipped(os.Stderr, report)
 	for _, w := range renderWarnings(report.PreLimiterOvers, measurement) {
@@ -846,7 +874,9 @@ func renderFileTo(score *notation.Score, work, label string, opts render.Options
 // loudness, true peak and loudness range. A file that cannot be measured is
 // not a failed render, so the error is a warning and the result is nil.
 func measureRender(path string, report render.Report, opts render.Options, warning io.Writer) *render.VerifyReport {
+	endMeasure := stagetime.Start("render.measure")
 	measurement, err := render.MeasureRenderedWAV(path, report.SampleRate, opts.Bits)
+	endMeasure()
 	if err != nil {
 		fmt.Fprintf(warning, "warning: could not measure %s: %v\n", path, err)
 		return nil
@@ -940,7 +970,9 @@ func renderPlainFileOnce(score *notation.Score, path string, opts render.Options
 		file.Close()
 		return render.Report{}, err
 	}
+	endSynthesize := stagetime.Start("render.synthesize")
 	report, renderErr := render.WAV(score, opts, file)
+	endSynthesize()
 	if renderErr == nil {
 		renderErr = file.Sync()
 	}
@@ -974,6 +1006,11 @@ type truePeakFileReport struct {
 	Met           bool
 	render        render.Report
 	measurement   render.VerifyReport
+	// firstLanes and firstTimings are how the first synthesis used its lanes
+	// and what that cost. A later pass may replay the first one's mix and
+	// then has no lanes of its own.
+	firstLanes   render.LaneReport
+	firstTimings render.LaneTimings
 }
 
 // renderTruePeakFile renders a score so that its true peak is at or under the
@@ -1018,21 +1055,31 @@ func renderTruePeakFile(score *notation.Score, path string, opts render.Options,
 		passOptions.MasterGainDB = gain
 		passOptions.Normalize = false
 		passOptions.MasterCache = masterCache
+		replaysBefore := masterCache.Replays()
+		passStart := time.Now()
 		passReport, err := renderLoudnessPass(score, passOptions, candidatePath)
+		replayed := err == nil && masterCache.Replays() > replaysBefore
 		if err != nil && masterCache != nil {
 			masterCache.Close()
 			masterCache = nil
 			passOptions.MasterCache = nil
 			passReport, err = renderLoudnessPass(score, passOptions, candidatePath)
+			replayed = false
 		}
 		if err != nil {
 			return result, err
 		}
+		recordPassSpan(pass, replayed, passStart)
+		endMeasure := startPassSpan(pass, "measure")
 		measurement, err := render.MeasureRenderedWAV(candidatePath, passReport.SampleRate, opts.Bits)
+		endMeasure()
 		if err != nil {
 			return result, err
 		}
 		result.Passes, result.AppliedGainDB, result.render, result.measurement = pass, gain, passReport, measurement
+		if !replayed && result.firstTimings.Empty() {
+			result.firstLanes, result.firstTimings = passReport.LaneReport, passReport.LaneTimings
+		}
 		result.MeasuredDBTP = measurement.TruePeakDBTP
 		if !(measurement.TruePeakDBTP > target.TruePeakMaxDBTP) {
 			result.Met = true
@@ -1082,6 +1129,7 @@ func renderLoudnessFileAs(score *notation.Score, work, path string, opts render.
 	noFile := errors.As(err, &shortfall) && shortfall.noFile
 	if report.Passes > 0 {
 		if !noFile {
+			recordLanes(report.Lanes, report.LaneTimings)
 			fmt.Printf("%s: %d bars from bar %d, %d frames at %d Hz, achieved %.2f LUFS, true peak %.2f dBTP, applied gain %+.2f dB, DC correction L %+.7f/R %+.7f FS, passes %d (full syntheses %d, cached replays %d, repeats %d), largest limiter gain reduction %.2f dB, %s\n",
 				path, report.Bars, report.From+1, report.Frames, report.SampleRate, report.AchievedLUFS, report.TruePeakDBTP, report.AppliedGainDB, report.DCCorrection.LeftFS, report.DCCorrection.RightFS, report.Passes, report.Syntheses, report.Replays, report.Repeats, report.LargestLimiterReductionDB, laneSummary(report.Lanes))
 		}
@@ -1156,6 +1204,8 @@ type loudnessFileReport struct {
 	PreLimiterOvers int64 `json:"-"`
 	// Lanes is how the search's first synthesis used its lanes.
 	Lanes render.LaneReport `json:"-"`
+	// LaneTimings are the lane times of that same synthesis.
+	LaneTimings render.LaneTimings `json:"-"`
 }
 
 // How a pass of the loudness search got its audio.
@@ -1363,6 +1413,7 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 		masterCache = nil
 	}
 	copyBest := func() error {
+		defer stagetime.Start("render.copy_best")()
 		err := copyLoudnessFile(candidatePath, bestPath)
 		if err != nil && masterCache != nil {
 			dropMasterCache()
@@ -1416,6 +1467,7 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 			report.Repeats++
 		} else {
 			replaysBefore := masterCache.Replays()
+			passStart := time.Now()
 			passReport, err = renderLoudnessPass(score, passOptions, candidatePath)
 			if err == nil && masterCache.Replays() > replaysBefore {
 				how = passReplayed
@@ -1428,6 +1480,7 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 			if err != nil {
 				return report, err
 			}
+			recordPassSpan(pass, how == passReplayed, passStart)
 			if how == passReplayed {
 				report.Replays++
 			} else {
@@ -1436,9 +1489,12 @@ func renderLoudnessFileReportWithShortfall(score *notation.Score, path, shortfal
 					// Lanes run only when the song is synthesized: report
 					// how the first synthesis used them.
 					report.Lanes = passReport.LaneReport
+					report.LaneTimings = passReport.LaneTimings
 				}
 			}
+			endMeasure := startPassSpan(pass, "measure")
 			measurement, err = render.MeasureRenderedWAV(candidatePath, passReport.SampleRate, opts.Bits)
+			endMeasure()
 			if err != nil {
 				return report, err
 			}
@@ -2303,6 +2359,7 @@ func writeVerifyJSON(report render.VerifyReport) error {
 }
 
 func writeJSON(v any) {
+	documentWritten.Store(true)
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {

@@ -1,0 +1,44 @@
+cicada 2
+title "Glass bell notes that prove skips"
+tempo 100
+key c major
+seed 2026
+track slid bell_keys {
+  level = -6dB
+  op2_ratio = 2
+  op3_pan = 0
+  op4_ratio = 4
+  op5_ratio = 3
+  op5_output = 0
+}
+track close bell_keys {
+  level = -6dB
+  op2_ratio = 2
+  op3_pan = 0
+  op4_ratio = 4
+  op5_ratio = 3
+  op5_output = 0
+}
+track quiet bell_keys {
+  level = -6dB
+  op2_ratio = 2
+  op3_pan = 0
+  op4_ratio = 4
+  op5_ratio = 3
+  op5_output = 0
+  mute = on
+}
+pattern glide notes {
+  gate = 80%
+  c5~ e5 . . g5 . . . c5 . . . . . . .
+}
+pattern cluster notes {
+  gate = 50%
+  [c4 c#4] . . . [d4 d#4] . . . [c4 c#4] . . . [d4 d#4] . . .
+}
+pattern hush notes {
+  gate = 80%
+  c5 . e5 . g5 . c6 . c5 . e5 . g5 . c6 .
+}
+scene tune { slid = glide close = cluster quiet = hush }
+song { tune*2 }

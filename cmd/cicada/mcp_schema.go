@@ -238,6 +238,10 @@ func mcpStudioStatusSchema() json.RawMessage {
 	return mcpOutputSchema(nil, studioStatusDocument{Schema: studioStatusSchema})
 }
 
+func mcpStudioHealthSchema() json.RawMessage {
+	return mcpOutputSchema(nil, studioHealthDocument{Schema: studioHealthSchema})
+}
+
 func mcpStudioProposeSchema() json.RawMessage {
 	return mcpOutputSchema(nil, studioProposeDocument{Schema: studioProposeSchema})
 }

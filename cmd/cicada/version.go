@@ -39,6 +39,7 @@ func writeVersion(args []string, info buildinfo.Info, stdout, stderr io.Writer) 
 		}
 	}
 	if asJSON {
+		documentWritten.Store(true)
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(versionDocument{versionSchema, info.Version, info.Revision, info.Modified, info.Go, info.SoundRevision}); err != nil {

@@ -1,0 +1,15 @@
+cicada 2
+import "std/presets"
+title "Glass bell melody from the preset"
+tempo 100
+key c major
+seed 2026
+track hook presets.glass-bell {
+  level = -6dB
+}
+pattern melody notes {
+  gate = 80%
+  c5 . e5 . g5 . e5 . d5 . f5 . a5 . f5 . e5 . g5 . c6 . g5 . d5 . . . c5 . . .
+}
+scene tune { hook = melody }
+song { tune*2 }

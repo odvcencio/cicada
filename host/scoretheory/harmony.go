@@ -140,6 +140,7 @@ func (c *readCtx) harmonySegments(events []Event, bass []bassNote) (segments []H
 		segments = append(segments, HarmonySegment{
 			FromTick: p.from, ToTick: p.to, Bar: int(bar) + 1, Offset: offset, Scene: p.scene,
 			PCs: nonNil(p.set.Members()), Reading: readChord(p.pitches, bassAt(bass, p.from), tonic, usesFlats(c.sceneKeySpec(p.scene))), Tracks: tracks,
+			WithBass: withBassName(p.set, bassAt(bass, p.from), tonic, usesFlats(c.sceneKeySpec(p.scene))),
 		})
 	}
 	for bar := c.first; bar < c.last; bar++ {

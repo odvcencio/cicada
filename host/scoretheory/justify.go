@@ -40,9 +40,14 @@ import (
 //	                          is a skip the other way; X's onset is weak
 //	11  free_scale_tone       profile loop (and none); C not empty; X in K; and
 //	                          the track is not the bass or X's onset is weak
-//	12  none                  nothing above
+//	12  rootless_root         (bass only) X is in K; C not empty; X's pitch class
+//	                          is not in C; C holds at least two of X's third (3 or
+//	                          4 semitones above), fifth (7) and seventh (10 or
+//	                          11): the chord instruments leave the root out and
+//	                          the bass plays it (a convention; see rootless.go)
+//	13  none                  nothing above
 //
-// The profile modal tries rows 1, 2, 3, 8, 9 and 12 only, with the mode as K
+// The profile modal tries rows 1, 2, 3, 8, 9 and 13 only, with the mode as K
 // and C always empty (modal reads no chords).
 //
 // Terms. A is the single-note event before X on its track and B the one
@@ -63,6 +68,7 @@ const (
 	reasonPedal             = "pedal"
 	reasonOstinato          = "ostinato"
 	reasonChordTone         = "chord_tone"
+	reasonRootlessRoot      = "rootless_root"
 	reasonPassing           = "passing"
 	reasonNeighbour         = "neighbour"
 	reasonAnticipation      = "anticipation"
@@ -332,6 +338,9 @@ func (m *pitchModel) ladder(rc *rec) string {
 	}
 	if (m.profile == ProfileLoop || m.profile == ProfileNone) && hasC && inKey && !(rc.role == TrackBass && rc.strong) {
 		return reasonFreeScaleTone
+	}
+	if !modal && hasC && inKey && rc.role == TrackBass && rootlessRoot(m.chordSet(rc.seg), x%12) {
+		return reasonRootlessRoot
 	}
 	return reasonNone
 }

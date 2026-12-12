@@ -22,7 +22,7 @@ import (
 // cap.
 func TestMCPToolListBudget(t *testing.T) {
 	tools := mcpTools()
-	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true, "studio_status": true, "studio_propose": true}
+	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true, "studio_status": true, "studio_health": true, "studio_propose": true}
 	brief, seen := 0, map[string]bool{}
 	for _, tool := range tools {
 		wantRO := readOnlySet[tool.Name]
@@ -44,7 +44,7 @@ func TestMCPToolListBudget(t *testing.T) {
 	for _, tool := range tools {
 		names = append(names, tool.Name)
 	}
-	if strings.Join(names, " ") != "song check intents explain library params new_song apply undo redo render audition studio_status studio_propose studio_apply" {
+	if strings.Join(names, " ") != "song check intents explain library params new_song apply undo redo render audition studio_status studio_propose studio_apply studio_health" {
 		t.Fatalf("tools in order %v", names)
 	}
 }

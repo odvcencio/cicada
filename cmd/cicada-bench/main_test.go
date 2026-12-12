@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -191,5 +192,40 @@ func TestRenderJobsStepsAndGates(t *testing.T) {
 	}
 	if !math.IsNaN(speedup(parallel, []Result{parallel})) {
 		t.Fatal("a speed-up without its serial step is not NaN")
+	}
+}
+
+// The steps time the setup a user has, with the run log on, whatever the
+// caller's environment says, and the log goes to a folder of the bench's own.
+func TestStepsRunWithTheRunLogOn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for cicada is a shell script")
+	}
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "env.txt")
+	script := filepath.Join(dir, "cicada")
+	body := "#!/bin/sh\necho \"$CICADA_TELEMETRY|$CICADA_STATE_DIR\" >> " + seen + "\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CICADA_TELEMETRY", "off")
+	t.Setenv("CICADA_STATE_DIR", "/somewhere/else")
+	work := t.TempDir()
+	if _, err := measure(options{cicada: script, runs: 2}, script, work, "help"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 3 { // one warm-up run and two counted runs
+		t.Fatalf("%d runs, want 3: %q", len(lines), lines)
+	}
+	want := "on|" + filepath.Join(work, "state")
+	for _, line := range lines {
+		if line != want {
+			t.Fatalf("a step ran with %q, want %q", line, want)
+		}
 	}
 }

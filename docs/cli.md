@@ -80,6 +80,52 @@ Exit codes: 0 a report was printed, 1 the score could not be read or has
 errors, 2 usage or an unknown name, 3 a report was printed and `--fail-on` was
 reached.
 
+## Prove
+
+`cicada prove SCORE [flags]` states ten guarantees about a score and checks
+each over every note and hit the song plays: six exact ones from the notes
+playback plays (rhythm, melody, harmony), and four measured on the
+deterministic render (does each pitched note sound its written pitch, and does
+each kick settle on a note of the key). It exits 0 only when all ten hold. It prints one line for each guarantee, or one
+`cicada.prove.v1` document with `--json`. See [Proving a
+score](manual/prove.md).
+
+```
+cicada prove SCORE [--profile loop|voices|modal|none] [--style ID]
+    [--timeline TRACK/LANE=TIMELINE] [--role PATTERN=timeline|ostinato|pedal|fill|free]
+    [--scene-key SCENE=ROOT-SCALE] [--bass TRACK] [--unpitched A,B] [--unmeasured A,B] [--strict]
+    [--cents N] [--fundamental-floor DB] [--partial-floor DB] [--share PERCENT]
+    [--partial-cents N] [--tail MS] [--kick-cents N]
+    [--from BAR] [--bars N] [--jobs auto|N] [--max-resident-pcm SIZE] [--json]
+```
+
+- `--profile`, `--style`, `--timeline`, `--role`, `--scene-key` and `--bass`
+  are the declarations of `cicada theory`, read the same way.
+- `--unpitched` names tracks that are effects, not notes: the measured
+  guarantees skip them. The voices of `std/transitions` and the percussion
+  models are skipped without it (`unpitched_by_voice`). An unknown name is refused
+  with `unknown_track` and the score's track names.
+- `--unmeasured` names tracks that have notes or kick hits the measure cannot
+  judge (every note holds fewer than 16 cycles, or its partials are shared with
+  other notes, or the kick is still sweeping): for each statement where the
+  track is `not_measured`, it does not fail. A track measured for all three note
+  statements, or a drum track with a measured kick hit, is refused with
+  `measured_track`; a track with no pitched note and no kick hit is refused with
+  `nothing_to_measure`. Holding one note of the track longer is the better repair.
+- `--strict` makes a theory finding of severity `info` fail its guarantee too.
+- `--cents` (default 25, 1 to 100), `--fundamental-floor` (default -6 dB,
+  -40 to 0), `--partial-floor` (default -12 dB, -30 to -3), `--share`
+  (default 95 percent, 50 to 100), `--partial-cents` (default 35, 10 to 100),
+  `--tail` (default 1000 ms, 0 to 10000) and `--kick-cents` (default 35, 5 to
+  50) are the thresholds of the measured guarantees; every threshold in force is in the document.
+- `--from`, `--bars`, `--jobs` and `--max-resident-pcm` are as for
+  `cicada audition`.
+
+Exit codes: 0 every guarantee holds, 1 the score could not be read or has
+errors or the render failed, 2 usage or an unknown name, 3 a guarantee fails.
+With `--json` the document is printed in every case, with `ok` false and an
+`error` after a usage error.
+
 ## Gen rhythm
 
 `cicada gen rhythm --onsets K --steps N [--rotate R] [--group SIZES] [--lane NAME] [--json]`
@@ -125,6 +171,24 @@ A release binary prints its tag; a source build prints the module version or
 `dev`. The sound revision rises when a fix changes how existing songs sound; see
 [sound revisions](spec/sound-revisions.md). `--version` is the same command.
 
+## Run log
+
+Every command but `log`, `lsp`, `mcp`, `studio` and `play` appends one line to a
+run log on this machine when it ends: its command, score revision, exit status,
+error code, wall time and a short result. The log is `.cicada/telemetry/` in
+the project, or the user state folder outside one. `CICADA_TELEMETRY=off`, or
+`cicada log off` (inside a project, or with `--user`), stops the writing;
+nothing leaves the machine, and text you typed is not kept.
+
+`cicada log [--command NAME] [--failed] [--last N] [--since AGE]` lists runs.
+`cicada log slow [--command NAME] [ID|last]` (where one run's time went), `cicada log show ID|last`, `cicada log session [ID]` (an agent's runs and edits,
+with the gates that held), `cicada log glitches [--session ID]` (how live playback
+went) and `cicada log trend [--by binary|day]` read it;
+`cicada log path`, `prune [--keep-days N]`, `off` and `on` manage the store.
+`--json` prints one `cicada.log.*.v1` document, `--utc` prints UTC times and
+`--user` reads the user store. `--timing` on a command that takes `--cpuprofile` adds its stage times to its `--json` document, or prints them on standard error. Exit codes: 0 done, 1 unreadable store or
+unknown run or session, 2 usage. See [the run log](manual/telemetry.md).
+
 ## Sampler pack memory
 
 `cicada render SCORE -o FILE`, `cicada stems SCORE -o DIR`, `cicada play
@@ -148,8 +212,8 @@ cicada render song.cicada -o song.wav --max-resident-pcm 2GiB
 
 ## CPU profiles
 
-`cicada render`, `cicada stems`, `cicada apply`, `cicada check` and `cicada
-audition` take `--cpuprofile FILE`. The command writes a standard Go CPU
+`cicada render`, `cicada stems`, `cicada apply`, `cicada check`, `cicada
+audition`, `cicada theory` and `cicada prove` take `--cpuprofile FILE`. The command writes a standard Go CPU
 profile of its whole run to FILE, also when it fails (a loudness shortfall
 included), and its other output does not change. Read the profile with `go tool
 pprof`:

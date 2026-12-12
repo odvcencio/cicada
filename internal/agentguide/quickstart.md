@@ -1,8 +1,8 @@
 # Cicada quick start for agents
 
-Cicada turns a text score into audio. A command with `--json` prints one
-JSON document on standard output, on success and on failure: decide from it and
-the exit status (0 is success).
+Cicada turns a text score into audio. A command with `--json` prints one JSON
+document on standard output, on success and on failure: decide from it and the
+exit status (0 is success).
 
 ## The loop
 
@@ -13,14 +13,17 @@ the exit status (0 is success).
    `scores[0].revision` is what your next edit must send.
 4. Theory: `cicada theory main.cicada --json`. Fix each `warn` in `findings`,
    or say why it stays.
-5. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`. Go on
+5. Prove: `cicada prove main.cicada --json`. Go on when `proved` is true. Read
+   `witnesses` on a failure. An effect goes in `--unpitched`; for a track it
+   cannot measure, hold one note longer or use `--unmeasured`.
+6. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`. Go on
    when `ok` and `loudness.target_met` are true.
-6. Listen: `cicada audition main.cicada --json`.
-7. Edit: put intents in `edit.json`, preview with
+7. Listen: `cicada audition main.cicada --json`.
+8. Edit: put intents in `edit.json`, preview with
    `cicada apply main.cicada edit.json --json`, then add `--write`. Go on when
    `ok` and `written` are true; repeat from step 3.
 
-For a named style, start with `cicada styles --recall "<words>"` and
+For a named style: `cicada styles --recall "<words>"`, then
 `cicada new demo --template <style id>`.
 
 Step 1 prints:
@@ -53,7 +56,7 @@ pattern beat drums {
   sd: .... X... .... X...
   ch: x.x. x.x. x.x. x.xx
 }
-pattern line { 1 . 1 . 5, . 1 . 1 . 1 . 3 . 5, . }
+pattern line { 1 . 1 . 5, . 1 . 1 . 1 . 3 . 5, - }
 pattern chords { [1 3 5] - - - - - - . [6, 1 3] - - - - - - . }
 
 scene verse { drums = beat bass = line keys = chords }
@@ -85,7 +88,7 @@ master { insert = ceiling }
 ```json
 {"schema": "cicada.check.v1", "valid": true, "scores": [
   {"file": "main.cicada", "valid": true,
-   "revision": "310f3c57244d24e1cf9eaf3e7185a80ff284c8a83af140b3901552fc07a15e32"}]}
+   "revision": "4e5faea7bebf088c54c07c5de37eab27616c365f133d57a7d81c848b0a8a14a0"}]}
 ```
 
 ## Hearing the result
@@ -103,11 +106,11 @@ master { insert = ceiling }
 {"schema": "cicada.audition.v1", "score": {"written_key": "A minor"},
  "heard_key": [{"key": "A minor"}], "harmony_mismatches": 0, "tracks": [
   {"id": "drums", "masked": false},
-  {"id": "bass", "masked": true, "level_vs_loudest_db": -27.9}]}
+  {"id": "bass", "masked": true, "level_vs_loudest_db": -26.8}]}
 ```
 
 - Too quiet: `tracks[].masked` (buried), or `level_vs_loudest_db`
-  far below 0: here the bass is 27.9 dB under the drums.
+  far below 0: here the bass is 26.8 dB under the drums.
 - Too bright or dull: `tracks[].centroid_hz`; higher is brighter.
 - Silent: `tracks[].silent`, or a bar in `bars` whose `match` is `silent`.
 - Out of key: `heard_key[0].key` differs from `score.written_key`, or
@@ -123,7 +126,7 @@ A batch is checked whole and written as one revision, or not at all:
 <!-- agent-example-file: edit.json -->
 
 ```json
-{"version": 1, "revision": "310f3c57244d24e1cf9eaf3e7185a80ff284c8a83af140b3901552fc07a15e32", "intents": [
+{"version": 1, "revision": "4e5faea7bebf088c54c07c5de37eab27616c365f133d57a7d81c848b0a8a14a0", "intents": [
   {"kind": "setparam", "entity": "param:bass.level", "value": "6dB"},
   {"kind": "setparam", "entity": "param:drums.level", "value": "-10dB"},
   {"kind": "replacedeclaration", "declaration": "pattern", "name": "line",
@@ -172,8 +175,8 @@ A refusal exits non-zero; `apply` and `render` give `error` with a stable
    fails at -14 LUFS with `loudness_shortfall_at_true_peak_ceiling`. Way out:
    apply `error.remedy.intents` (the limiter) with `remedy.revision` and
    `--write`, then render again. The project then fails
-   `check --profile browser`, as a browser image cannot carry a master insert
-   yet; for the browser, keep the target at or below the error's
+   `check --profile browser` (an image cannot carry a master insert yet); for
+   the browser, keep the target at or below the error's
    `loudness.integrated_lufs`.
 2. Reusing a revision after a write: `revision_mismatch`. Way out: send
    `revision_after` from the last apply, or run `check --json`.

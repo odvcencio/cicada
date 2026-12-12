@@ -454,8 +454,9 @@ tracks
 ```
 
 Close intervals low in the register muddy a sound, because the ear's critical
-band is wider at low pitch: about a minor third wide in the lowest octaves and a
-minor second wide high up. Cicada's limits are a convention,
+band is wider, as an interval, at low pitch: about a fourth at 100 Hz and a
+whole tone from 1 kHz up (the equivalent rectangular bandwidth of Glasberg and
+Moore, 1990). Cicada's limits are a convention,
 not a sourced number, since no published table with a stated origin was found.
 The lowest MIDI note the lower of the two may be, by interval: minor second
 52 (e3), major second 50 (d3), minor third 48 (c3), major third 46 (a#2),
@@ -491,14 +492,24 @@ its pitch class is in the chord that sounds at its own start.
 | 9 | `scale_tone` | no chord sounds, and `X` is in `K` |
 | 10 | `suspension`, `appoggiatura`, `escape` | a chord sounds; `X` is in `K`; `B` is chordal. Suspension: on a strong position, `A` has `X`'s pitch and was chordal, and `X` falls by a step. Appoggiatura: on a strong position, `A` is absent or a skip away, and `X` moves by a step. Escape: on a weak position, `A` is chordal and a step away, and `X` leaves by a skip the other way |
 | 11 | `free_scale_tone` | `loop` profile only; a chord sounds; `X` is in `K`; and the track is not the bass or the note is not on a strong position |
-| 12 | `none` | nothing above |
+| 12 | `rootless_root` | a bass-role note; a chord sounds; `X` is in `K` and not in the chord; the chord holds at least two of `X`'s third (3 or 4 semitones above), fifth (7) and seventh (10 or 11) |
+| 13 | `none` | nothing above |
 
 The table follows the types of non-chord tone that harmony teaching names:
 passing, neighbour, escape, appoggiatura, suspension and anticipation. Row 11
 is the melody that ignores the chords, as in pentatonic melodies and verses;
 the report counts such notes so you can see how much of a line leans on that
-licence. In the `modal` profile only rows 1, 2, 3, 8, 9 and 12 are tried, with
-the mode in place of `K` and no chords.
+licence. Row 12 reads the bass as the root of a rootless voicing: the chord
+instruments leave the root out and the bass plays it, so pads on `[Bb D F A]`
+over a bass on G sound as Gm9. The reading is a convention. The harmony keeps
+the chord the written chords state (`Bbmaj7`), and its `with_bass` field names
+the chord formed with the bass (`Gm9`) when the chord table has a name with the
+bass as root. The bass is the root when the chord holds at least two of its
+third, its fifth and its seventh: Dm over a bass on G has the fifth (D) and the
+seventh (F) of G, a G9 without its third. A bass on the fourth of the chord
+with no second one of the three still gets `none`. In the `modal` profile
+only rows 1, 2, 3, 8, 9 and 13 are tried, with the mode in place of `K` and no
+chords.
 
 The text report prints the count for each pattern under `reasons`. The pop
 starter's lead mostly ignores its chords, and says so:
@@ -654,7 +665,7 @@ a `warn`.
 | Code | Severity | Scores where it fires | Share | Threshold in force |
 | --- | --- | --- | --- | --- |
 | `note_outside_key` | warn | 5 | 2.3 % | none |
-| `bass_off_chord` | info | 6 | 2.8 % | strong position |
+| `bass_off_chord` | info | 4 | 1.8 % | strong position |
 | `clash_semitone` | info | 1 | 0.4 % | held 1 tactus or more |
 | `chord_outside_modes` | info | 0 | 0.0 % | none |
 | `voicing_low_close` | info | 6 | 2.8 % | held 1 tactus or more; the lower note under the limit for its interval |

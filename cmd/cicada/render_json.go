@@ -16,6 +16,7 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	edits "m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/host/instrumentpack"
+	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/kernel/mix"
 	"m31labs.dev/cicada/notation"
@@ -275,7 +276,7 @@ var renderErrorCodes = []string{
 	"render_failed", "true_peak_and_dc_unmet", "loudness_unmeasurable",
 	"true_peak_over_ceiling", "limiter_reduction_over_maximum", "loudness_shortfall_at_limiter_maximum",
 	"loudness_shortfall_at_input_gain_cap", "loudness_shortfall_at_true_peak_ceiling", "loudness_shortfall_at_gain_maximum",
-	"loudness_target_missed_at_pass_limit", "loudness_target_missed",
+	"loudness_target_missed_at_pass_limit", "loudness_target_missed", "internal_error",
 }
 
 // takeJSONFlag removes --json from a command's flags and reports whether it
@@ -297,9 +298,14 @@ func takeJSONFlag(args []string) ([]string, bool) {
 // the arguments: every outcome, a usage error included, prints one document.
 // It returns the exit status: 2 for a usage error, as the text command.
 func renderJSONMain(command string, args []string, stdout, stderr io.Writer) int {
+	emit := func(document renderDocument) {
+		recordErrorCode(document.Error.Code)
+		recordRenderResult(document)
+		writeAgentJSON(stdout, document)
+	}
 	usageFailure := func(err error) int {
 		fmt.Fprintln(stderr, err)
-		writeAgentJSON(stdout, renderDocument{Schema: renderSchema, Command: command, Outputs: []renderOutputJSON{}, Error: &renderErrorJSON{Code: "usage", Message: err.Error()}})
+		emit(renderDocument{Schema: renderSchema, Command: command, Outputs: []renderOutputJSON{}, Error: &renderErrorJSON{Code: "usage", Message: err.Error()}})
 		return 2
 	}
 	entry, ok := findCommandHelp(command)
@@ -330,7 +336,7 @@ func renderJSONMain(command string, args []string, stdout, stderr io.Writer) int
 	var badRange *flagRangeError
 	if errors.As(err, &badRange) {
 		fmt.Fprintln(stderr, err)
-		writeAgentJSON(stdout, renderDocument{Schema: renderSchema, Command: command, Score: jsonPath(args[0]), Outputs: []renderOutputJSON{}, Error: &renderErrorJSON{
+		emit(renderDocument{Schema: renderSchema, Command: command, Score: jsonPath(args[0]), Outputs: []renderOutputJSON{}, Error: &renderErrorJSON{
 			Code: "flag_out_of_range", Message: err.Error(), Flag: badRange.flag, Value: badRange.value, Bound: badRange.bound, Limit: badRange.limit,
 		}})
 		return 2
@@ -338,7 +344,7 @@ func renderJSONMain(command string, args []string, stdout, stderr io.Writer) int
 	var badFormat *outputFormatError
 	if errors.As(err, &badFormat) {
 		fmt.Fprintln(stderr, err)
-		writeAgentJSON(stdout, renderDocument{Schema: renderSchema, Command: command, Score: jsonPath(args[0]), Outputs: []renderOutputJSON{}, Error: &renderErrorJSON{
+		emit(renderDocument{Schema: renderSchema, Command: command, Score: jsonPath(args[0]), Outputs: []renderOutputJSON{}, Error: &renderErrorJSON{
 			Code: "unsupported_output_format", Message: err.Error(), Value: filepath.Ext(badFormat.path), Limit: ".wav, .flac",
 		}})
 		return 2
@@ -368,6 +374,10 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 			fmt.Fprintln(stderr, err)
 		}
 		document.OK = err == nil
+		if document.Error != nil {
+			recordErrorCode(document.Error.Code)
+		}
+		recordRenderResult(document)
 		if writeErr := writeAgentJSON(stdout, document); writeErr != nil {
 			fmt.Fprintln(stderr, writeErr)
 			return 1
@@ -411,6 +421,7 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 		document.Normalize = normalizeJSON(opts, report)
 		warnNormalizeSkipped(stderr, report)
 		document.RenderLanesJSON = lanesJSON(report.LaneReport)
+		recordLanes(report.LaneReport, report.LaneTimings)
 		entries, err := os.ReadDir(output)
 		if err != nil {
 			return finish(err)
@@ -422,9 +433,13 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 			}
 		}
 		sort.Strings(names)
+		// One span for all the files: a score with many tracks would fill the
+		// run line's limit of spans with one span per file.
+		endDescribe := stagetime.Start("describe")
 		for _, name := range names {
 			described, err := describeWAV(filepath.Join(output, name), "stem:"+strings.TrimSuffix(name, ".wav"))
 			if err != nil {
+				endDescribe()
 				return finish(err)
 			}
 			if count, ok := report.StemClippedCounts[name]; ok {
@@ -432,6 +447,7 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 			}
 			document.Outputs = append(document.Outputs, described)
 		}
+		endDescribe()
 		return finish(nil)
 	}
 	if err := ensureOutputFolder(output); err != nil {
@@ -445,7 +461,9 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 	// addMix describes the rendered WAV, then turns it into the output when
 	// the delivery has work to do (a .flac name or --meta).
 	addMix := func() error {
+		endDescribe := stagetime.Start("describe")
 		described, err := describeWAV(plan.work, "mix")
+		endDescribe()
 		if err != nil {
 			return err
 		}
@@ -472,6 +490,7 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 		if written {
 			document.FromBar, document.Bars = report.From+1, report.Bars
 			document.RenderLanesJSON = lanesJSON(report.Lanes)
+			recordLanes(report.Lanes, report.LaneTimings)
 			loudness.IntegratedLUFS = finiteValue(report.AchievedLUFS)
 			loudness.TruePeakDBTP = finiteValue(report.TruePeakDBTP)
 			loudness.SamplePeakDBFS = finiteValue(report.SamplePeakDBFS)
@@ -495,6 +514,8 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 	}
 	var report render.Report
 	var measurement *render.VerifyReport
+	var lanes render.LaneReport
+	var timings render.LaneTimings
 	if target != nil && target.TruePeakOnly {
 		result, err := renderTruePeakFile(inspection.score, plan.work, opts, *target)
 		document.TruePeak = &renderTruePeakJSON{MaxDBTP: target.TruePeakMaxDBTP, MeasuredDBTP: finiteValue(result.MeasuredDBTP), AppliedGainDB: result.AppliedGainDB, Passes: result.Passes, Met: result.Met}
@@ -502,6 +523,7 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 			return finish(err)
 		}
 		report, measurement = result.render, &result.measurement
+		lanes, timings = result.firstLanes, result.firstTimings
 	} else {
 		var err error
 		report, err = renderPlainFile(inspection.score, plan.work, opts)
@@ -509,11 +531,13 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 			return finish(err)
 		}
 		measurement = measureRender(plan.work, report, opts, stderr)
+		lanes, timings = report.LaneReport, report.LaneTimings
 	}
 	document.FromBar, document.Bars = report.From+1, report.Bars
 	document.Normalize = normalizeJSON(opts, report)
 	warnNormalizeSkipped(stderr, report)
 	document.RenderLanesJSON = lanesJSON(report.LaneReport)
+	recordLanes(lanes, timings)
 	document.Levels = newRenderLevels(report, measurement)
 	document.Warnings = renderWarnings(report.PreLimiterOvers, measurement)
 	if err := addMix(); err != nil {

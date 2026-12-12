@@ -280,7 +280,7 @@ func runAssetAdd(opts assetAddOptions) (assetAddDocument, int) {
 		if err != nil {
 			return applyResult{path: opts.score}, &applyFailure{stage: "read", err: err}
 		}
-		env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: edits.Revision(before), Author: "cli", Intents: []edits.Intent{intent}}
+		env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: edits.Revision(before), Intents: []edits.Intent{intent}}
 		return runApplyEnvelope(opts.score, env, write, "", "", nil)
 	}
 	// The check behind a preview reads the file at its project path, so an

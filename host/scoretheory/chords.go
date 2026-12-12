@@ -351,6 +351,7 @@ func (c *readCtx) chordFacts(events []Event, bass []bassNote) []Chord {
 			IntervalVector: set.IntervalVector(), HuronMilli: set.HuronMilli(),
 			Spacing: spacing, Reading: readChord(e.Pitches, bassAt(bass, e.Tick), tonic, usesFlats(c.sceneKeySpec(e.Scene))),
 			InKey: inKey, Outside: outside, Modes: modes,
+			WithBass: withBassName(set, bassAt(bass, e.Tick), tonic, usesFlats(c.sceneKeySpec(e.Scene))),
 		})
 	}
 	trackOrder := map[string]int{}

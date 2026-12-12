@@ -97,6 +97,11 @@ together.
 - [Reading a score's notes](theory.md) — run `cicada theory` to name every
   rhythm, chord and line, see why each note is there, and repair the notes that
   have no reason.
+- [Proving a score](prove.md) — run `cicada prove` to check ten guarantees
+  about rhythm, melody and the pitch each note sounds, and read the notes that
+  fail.
+- [The run log](telemetry.md) — what each command records on this machine, how
+  to read it with `cicada log`, and how to turn it off.
 - [Audition measures](audition-measures.md) — how audition measures loudness,
   band owners, activity and peaks, its detail fields, limits and cost.
 - [Live playback and mixing](next-level.md) — use native audio, host macros, MIDI, and mixer settings.

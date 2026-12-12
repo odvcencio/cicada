@@ -1,0 +1,12 @@
+cicada 2
+title "sync lead hook in fifths and octaves"
+tempo 100
+key c major
+seed 2026
+track lead sync_lead { level = -6dB }
+pattern p notes {
+  gate = 80%
+  c4 . g4 . c5 . g4 . c4 . g4 . c5 . g4 . c4 . g4 . c5 . g4 . c4 . g4 . c5 . g4 .
+}
+scene s { lead = p }
+song { s*4 }

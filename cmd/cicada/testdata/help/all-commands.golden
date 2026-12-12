@@ -57,9 +57,10 @@ Flags:
   --redo           preview or reapply the last undone write
   --write          write the validated edit, undo or redo (default: print a diff only)
   --json           write the result as JSON (schema cicada.apply.v1): revisions, diff, each intent's label, or the error with the failing intent's index, kind and field
-  --author <name>  commit author (default: envelope author or cli)
-  --session <id>   commit session
+  --author <name>  commit author (default: envelope author, then CICADA_ACTOR, then cli)
+  --session <id>   commit session (default: the envelope session, then CICADA_SESSION)
   --cpuprofile <file>  write a Go CPU profile of the command to file
+  --timing             add stage times: a "timing" key in the --json document, else a table on standard error
   --help           show this help
 
 A supplied revision must match the score. Writes also check for concurrent saves and record reversible snapshots under .cicada/snapshots so --undo and --redo restore byte-exact scores. An envelope with dryrun:true never writes. An error names the failing intent as intents[<index>].<field> (<kind>); run cicada intents for every kind and its fields.
@@ -109,6 +110,7 @@ Flags:
   --max-resident-pcm <size>  cap on decoded sampler-pack PCM, as for render, such as 2GiB (default 1GiB)
   --json                     write the result as JSON (schema cicada.check.v1): each diagnostic with its position and any known fix
   --cpuprofile <file>        write a Go CPU profile of the command to file
+  --timing                   add stage times: a "timing" key in the --json document, else a table on standard error
   --help                     show this help
 
 The browser profile also builds the images cicada wam2 exports and applies the portable limits: 16 tracks, 32 allocated voices, a 2 MiB image and no master processor. It lists the voices each track reserves and fails when a limit is exceeded. For a score with sampler packs, check reads each pack's manifest, loads the packs one at a time, and reports a pack that does not load at 44.1, 48 or 96 kHz, a note outside every zone of its pack, and packs whose declared size render would refuse. Pack paths resolve from the folder of cicada.mod, as audio assets do. CICADA_MAX_RESIDENT_PCM sets the cap when the option is omitted.
@@ -312,6 +314,7 @@ Flags:
   --jobs auto|<n>               render lanes: tracks synthesized at once; absent or 1 renders serially, auto picks the smaller of 4 and half the CPUs, <n> is honoured up to the number of CPUs
   --json                        write what was rendered as JSON (schema cicada.render.v1); on failure, an error with a reason code
   --cpuprofile <file>           write a Go CPU profile of the command to file
+  --timing                      add stage times: a "timing" key in the --json document, else a table on standard error
   --help                        show this help
 
 Use --from 1 for the first bar. The legacy value --from 0 is accepted with a warning and means bar 1. Loudness targets (--loudness, or an export block with loudness) add a static gain. Both renderers apply gain immediately before the last master limiter, or before a clipper that sits directly before it so the clipper sees the gain, leaving earlier inserts at their playback level. Without a master limiter, the gain goes after the master chain, which keeps crest factor and can miss an ambitious target. With a master limiter, input gain defaults to a +12 dB cap (--max-input-gain) and limiter gain reduction to 6 dB (--max-limiter-reduction); a target that needs more is reported as a shortfall. Sampler packs stay in memory as decoded float32 PCM, and --max-resident-pcm caps their total; a project whose packs decode to more is refused before it renders, with the cap and the size measured in the message. CICADA_MAX_RESIDENT_PCM sets the cap when the option is omitted. Sizes are whole numbers with KiB, MiB, GiB, TiB, KB, MB, GB or TB, such as 512MiB. Every render measures the WAV it wrote: the summary and --json report integrated loudness and true peak, and --json adds warnings (true_peak_over_full_scale when the true peak is above 0 dBTP, safety_limiter_engaged when the safety limiter held samples at its ceiling). A render whose true peak ends above its ceiling writes no file. After a loudness shortfall a .wav render, a --meta render and a .flac render alike write the best pass as the output (tagged or encoded), list it in outputs and exit 1 with the shortfall. A .flac output renders the WAV through the same pipeline, loudness search included, and encodes it, so it holds the same samples. --meta values are checked before the render starts and refused with flag_out_of_range, naming the key; an empty value is refused. An export block with bits = 32 and a .flac output is refused before the render unless --bits 16 or 24 is given. Every --jobs value writes the same bytes; the summary line and --json report the lanes the render set up and ran, and why it stayed serial if it did.
@@ -344,6 +347,7 @@ Flags:
   --jobs auto|<n>            render lanes; absent or 1 renders serially, auto picks the smaller of 4 and half the CPUs, <n> is honoured up to the number of CPUs
   --json                     list the stem files as JSON (schema cicada.render.v1)
   --cpuprofile <file>        write a Go CPU profile of the command to file
+  --timing                   add stage times: a "timing" key in the --json document, else a table on standard error
   --help                     show this help
 
 Use --from 1 for the first bar. The legacy value --from 0 is accepted with a warning and means bar 1. With --export, --loudness or --true-peak-max the master stem carries the gain a render with the same flags applies, and master.wav holds the samples of the file render writes with those flags and the same --bits (--bits 32 for a float stem; render takes --bits 32 as float WAV); track, return and bus stems stay at mix level. The manifest records it under "export", and verify-stems refuses such a set. A target the search cannot reach writes no stems.
@@ -370,6 +374,7 @@ Flags:
   --max-resident-pcm <size>  cap on decoded sampler-pack PCM held in memory, such as 2GiB (default 1GiB)
   --jobs auto|<n>            render lanes; absent or 1 renders serially, auto picks the smaller of 4 and half the CPUs, <n> is honoured up to the number of CPUs
   --cpuprofile <file>        write a Go CPU profile of the command to file
+  --timing                   add stage times: a "timing" key in the --json document, else a table on standard error
   --help                     show this help
 
 Renders the mix and stems, then reports heard key, written and heard chords per bar, per-track level, brightness, attack, decay and rhythm, the mix's loudness per bar, beat and section (BS.1770), which track owns each of seven frequency bands per bar and where two collide, which tracks sound in each bar, repeated bars, silences, and the highest true peaks with the tracks that set them. With --against <ref.wav> or --target <genre|style>, adds a reference comparison of loudness, 7-band spectral balance, and stereo width. See docs/manual/audition.md. CICADA_MAX_RESIDENT_PCM sets the sampler-pack cap when the option is omitted.
@@ -484,6 +489,37 @@ Flags:
   --help                show this help
 
 Reads the notes playback plays, with no render: rhythms, chords, lines, and the notes that have no stated reason. Decisions use whole numbers only, so the result is the same on every machine. Exit 0 a report was printed, 1 the score could not be read or has errors, 2 usage or an unknown name, 3 a report was printed and --fail-on was reached. --json prints cicada.theory.v1 (cicada.theory.timelines.v1 with --timelines, cicada.theory.codes.v1 with --codes).
+
+### prove
+cicada prove <score.cicada> [--profile loop|voices|modal|none] [--style <id>]
+           [--timeline <track>/<lane>=<timeline>] [--role <pattern>=timeline|ostinato|pedal|fill|free]
+           [--scene-key <scene>=<root>-<scale>] [--bass <track>] [--unpitched <a,b>] [--unmeasured <a,b>] [--strict]
+           [--cents <n>] [--fundamental-floor <dB>] [--partial-floor <dB>] [--share <percent>]
+           [--partial-cents <n>] [--tail <ms>] [--kick-cents <n>]
+           [--from <bar>] [--bars <n>] [--jobs auto|<n>] [--max-resident-pcm <size>] [--json]
+
+prove a score sound in rhythm, melody and sounding pitch
+
+Flags:
+  --profile, --style, --timeline, --role, --scene-key, --bass  as for cicada theory
+  --unpitched <a,b>      tracks that are effects, not notes; the pitch checks skip them (std/transitions voices and percussion models are skipped already)
+  --unmeasured <a,b>     tracks the gate cannot judge for a statement (notes under 16 cycles, notes shared with others, a kick still sweeping); play one note alone or longer instead when you can
+  --strict               a theory finding of severity info also fails its guarantee
+  --cents <n>            how far a peak may lie from the written pitch (default 25, range 1 to 100)
+  --fundamental-floor <dB>  how far under the loudest partial of its own harmonic series the written pitch may be (default -6, range -40 to 0)
+  --partial-floor <dB>   a partial this near the loudest needs a written note behind it (default -12, range -30 to -3)
+  --share <percent>      the share of a track's measured notes that must pass (default 95, range 50 to 100)
+  --partial-cents <n>    how far a partial may lie from a harmonic of a written note (default 35, range 10 to 100)
+  --tail <ms>            how long after it ends a note still explains partials (default 1000, range 0 to 10000)
+  --kick-cents <n>       how far a kick may settle from its nearest note, and how far the two halves of its window may differ (default 35, range 5 to 50)
+  --from <bar>           first bar to read (default 1)
+  --bars <n>             number of bars to read
+  --jobs auto|<n>        render lanes (default: serial)
+  --max-resident-pcm <size>  cap on decoded sampler-pack PCM, such as 2GiB (default 1GiB)
+  --json                 print one cicada.prove.v1 document
+  --help                 show this help
+
+Checks ten guarantees about the score over the notes and hits it can judge. Six are exact, from the notes playback plays with no audio (rhythm.explained, rhythm.order, rhythm.reasons, melody.key, melody.reasons, harmony.rules). Four are measured on the deterministic render, on each pitched track alone, in the window of each note (pitch.sounds_written, pitch.loudest_is_written, pitch.harmonic_partials), and on each kick drum (pitch.kick_in_key). Exit 0 every guarantee holds, 1 the score could not be read or rendered, 2 usage or an unknown name, 3 a guarantee fails. --json prints cicada.prove.v1 in every case. A proof holds for this revision of the score; it does not mean a listener will like the song. See docs/manual/prove.md.
 
 ### verify-stems
 cicada verify-stems <directory> [flags]
@@ -614,6 +650,33 @@ Flags:
   --help  show this help
 
 cicada --version and cicada -version run the same command. The sound revision rises when a fix changes how existing songs sound.
+
+### log
+cicada log [--command <name>] [--failed] [--last <n>] [--since <age>] [--user] [--utc] [--json]
+  cicada log show <run id|last> [--utc] [--json]
+  cicada log slow [--command <name>] [<run id|last>] [--user] [--utc] [--json]
+  cicada log session [<id>] [--since <age>] [--user] [--utc] [--json]
+  cicada log glitches [--session <id>] [--user] [--utc] [--json]
+  cicada log trend [--command <name>] [--by binary|day] [--since <age>] [--user] [--utc] [--json]
+  cicada log path|off|on [--user] [--json]
+  cicada log prune [--keep-days <n>] [--user] [--json]
+
+read the run log: what ran, sessions, trends and the store
+
+Flags:
+  --json             print one document (cicada.log.runs.v1, show.v1, slow.v1, session.v1, glitches.v1, trend.v1 or store.v1)
+  --utc              print times in UTC (default: local time)
+  --since <age>      only runs within this age: 36h, 90m, 7d or 2w
+  --user             use the user store, not the project's
+  --command <name>   only runs of this command
+  --failed           only runs with a non-zero exit status
+  --last <n>         only the newest n runs
+  --by binary|day    trend groups by binary revision (default) or by day
+  --session <id>     glitches: the live session (a session id or a live id; default the newest)
+  --keep-days <n>    prune keeps this many days (default 30)
+  --help             show this help
+
+Every cicada command but log, lsp, mcp, studio and play appends one line to a run log on this machine: .cicada/telemetry/ in the project, else the user state folder. Nothing leaves the machine. CICADA_TELEMETRY=off, or cicada log off (in a project, or with --user), stops the writing; cicada log on follows the same rule. slow prints where the time of one run went: its stage spans slowest first, and the lane times of a render with two lanes or more; add --timing to a command to see the same numbers at once. A flag a view does not use is a usage error. session and glitches read both stores. Exit status: 0 for a view, 1 for an unreadable store or an unknown run or session, 2 for a usage error. See docs/manual/telemetry.md.
 
 ### golden
 cicada golden [flags]

@@ -44,12 +44,12 @@ func highlightCommand(args []string) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		exitProcess(1)
 	}
 	spans, err := language.Highlight(src)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		exitProcess(1)
 	}
 	switch {
 	case flags["spans"]:
@@ -63,10 +63,10 @@ func highlightCommand(args []string) {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		exitProcess(1)
 	}
 	if reportSyntaxErrors(path, src) {
-		os.Exit(1)
+		exitProcess(1)
 	}
 }
 
@@ -75,12 +75,12 @@ func symbolsCommand(args []string) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		exitProcess(1)
 	}
 	symbols, err := language.Symbols(src)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		exitProcess(1)
 	}
 	listed := symbols[:0]
 	for _, symbol := range symbols {
@@ -97,7 +97,7 @@ func symbolsCommand(args []string) {
 		}
 	}
 	if reportSyntaxErrors(path, src) {
-		os.Exit(1)
+		exitProcess(1)
 	}
 }
 

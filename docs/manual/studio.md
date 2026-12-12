@@ -1131,6 +1131,12 @@ round trip is their sum, and stays unknown when either report is unavailable.
 A hardware loopback measurement is needed to confirm microphone-to-headphone
 delay. Status polling does not open endpoints or repeatedly rediscover devices.
 
+While a song plays, Studio also keeps a local record of how playback went: the
+engine load, overloads, late commands and device dropouts, each glitch with the
+bar it happened at. `cicada log glitches` shows it after the session, and
+`GET /api/health` and the MCP tool `studio_health` show it while Studio runs.
+Nothing leaves the machine; see [the run log](telemetry.md#playback-health).
+
 Unmuted native monitoring continues while capture is armed and through count-in.
 Its gain only changes what you hear. Raw input is retained before monitoring,
 and a period-sized capture queue gives the disk writer at least one second of

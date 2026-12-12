@@ -14,6 +14,8 @@ import (
 	"strconv"
 
 	"m31labs.dev/cicada/host/schedule"
+	"m31labs.dev/cicada/internal/stagetime"
+	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
@@ -63,6 +65,9 @@ type Options struct {
 	// Target, when non-empty, compares the rendered mix against a built-in genre target
 	// (ambient, house, jungle, neosoul, ukg). Mutually exclusive with Against.
 	Target string
+	// Pitch, when set, measures the pitch each note of a pitched track sounds
+	// (cicada prove). It adds to Analysis.Pitch and changes nothing in Report.
+	Pitch *PitchOptions
 	// TargetStyle, when set, records that Target was reached through a style
 	// card's mix_target; the report repeats it as target_style.
 	TargetStyle *TargetStyle
@@ -278,6 +283,9 @@ type SectionReport struct {
 type Analysis struct {
 	Report Report
 
+	// Pitch is the per-note pitch measurement; nil unless Options.Pitch is set.
+	Pitch *PitchReport
+
 	rate         int
 	specRows     [][]float32 // frame x row, dB
 	specHop      int
@@ -375,10 +383,19 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 			selected[ti] = slices.Contains(opts.Tracks, id)
 		}
 	}
+	if opts.Pitch != nil {
+		if err := render.CheckTrackNames(opts.Pitch.Unpitched, ids); err != nil {
+			return nil, err
+		}
+		if err := render.CheckTrackNames(opts.Pitch.Unmeasured, ids); err != nil {
+			return nil, err
+		}
+	}
 	root := opts.AssetDir
 	if root == "" {
 		root = "."
 	}
+	endCompile := stagetime.Start("analyze.compile")
 	cfg, err := schedule.CompileWithOptions(p, root, rate, 4096, schedule.Options{MaxResidentPCM: opts.MaxResidentPCM})
 	if err != nil {
 		return nil, err
@@ -387,6 +404,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		return nil, err
 	}
 	events, err := project.CompileSchedule(p)
+	endCompile()
 	if err != nil {
 		return nil, err
 	}
@@ -426,9 +444,13 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 	}
 	ropts := render.Options{SampleRate: rate, Bits: 32, From: opts.From, Bars: bars, AssetRoot: opts.AssetDir, AssetDir: opts.AssetDir, MaxResidentPCM: opts.MaxResidentPCM, NoteTap: notes.tap, Jobs: opts.Jobs, StemTracks: stemTracks, StemBuses: len(opts.Tracks) > 0, TrackStemsOnly: true, Macros: opts.Macros, State: opts.State}
-	if _, err := render.Stems(score, ropts, stemDir); err != nil {
+	endStems := stagetime.Start("analyze.stems")
+	_, err = render.Stems(score, ropts, stemDir)
+	endStems()
+	if err != nil {
 		return nil, err
 	}
+	endMeasure := stagetime.Start("analyze.measure")
 	mix, _, err := readFloatWAV(filepath.Join(stemDir, "master.wav"))
 	if err != nil {
 		return nil, err
@@ -1019,6 +1041,25 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 			}
 		}
 		r.Tracks = chosen
+	}
+	endMeasure()
+	if opts.Pitch != nil {
+		endPitch := stagetime.Start("analyze.pitch")
+		kinds := make([]string, len(p.Tracks))
+		drums := make([]bool, len(p.Tracks))
+		muted := make([]bool, len(p.Tracks))
+		for ti, track := range p.Tracks {
+			muted[ti] = track.Mixer.Mute
+			kinds[ti] = track.Kind
+			drums[ti] = ti < len(cfg.Track) && cfg.Track[ti].Kind == engine.VoiceDrums
+		}
+		measured, err := measurePitch(pitchInput{opts: *opts.Pitch, ids: ids, kinds: kinds, pitched: pitched, drums: drums, keyOnly: keyOnly, selected: selected, muted: muted, stems: stems,
+			notes: &notes, clock: clock, meter: meterMap, base: baseSample, fromTick: fromTick, rangeEnd: rangeEnd, rate: rate, jobs: opts.Jobs, sustain: sustain})
+		if err != nil {
+			return nil, err
+		}
+		endPitch()
+		a.Pitch = measured
 	}
 	// Advice runs last. It reads finished measures, returns no error and
 	// cannot change the outcome of the analysis.

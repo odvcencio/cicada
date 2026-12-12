@@ -1,0 +1,21 @@
+cicada 2
+title "a lead whose voice never opens"
+tempo 100
+key c major
+seed 2026
+instrument v {
+  voice poly {
+    out = sine(pitch) * adsr(gate, 5ms, 100ms, 0.8, 80ms) * velocity * 0.00001
+  }
+}
+track keys v { level = -6dB }
+track pad wavetable { level = -12dB }
+pattern p notes {
+  gate = 90%
+  c4 - - - e4 - - - g4 - - - c5 - - -
+}
+pattern q notes {
+  [c3 e3 g3] - - - - - - - - - - - - - - -
+}
+scene s { keys = p pad = q }
+song { s*4 }

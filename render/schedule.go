@@ -319,7 +319,15 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 		// EnableOfflineParallel stays serial for a song with graph LFOs.
 		why = SerialGraphLFO
 	}
-	report.noteLanes(opts.Jobs, jobs, player.ParallelWorkers(), cfg.Tracks, laneCounts{segments: stats.Segments, parallel: stats.ParallelSegments, starved: stats.StarvedSegments, peak: stats.Peak}, why)
+	var timings LaneTimings
+	if !replay && player.ParallelWorkers() > 1 {
+		names := make([]string, len(p.Tracks))
+		for i, track := range p.Tracks {
+			names[i] = track.ID
+		}
+		timings = engineLaneTimings(player, names)
+	}
+	report.noteLanes(opts.Jobs, jobs, player.ParallelWorkers(), cfg.Tracks, laneCounts{segments: stats.Segments, parallel: stats.ParallelSegments, starved: stats.StarvedSegments, peak: stats.Peak, timings: timings}, why)
 	return report, nil
 }
 

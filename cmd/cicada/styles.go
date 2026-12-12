@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"sort"
@@ -90,10 +89,9 @@ type stylesErrorDocument struct {
 }
 
 func writeStylesJSON(w io.Writer, document any) {
-	encoder := json.NewEncoder(w)
-	encoder.SetIndent("", "  ")
-	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(document)
+	if data, err := marshalAgentJSON(document); err == nil {
+		_, _ = w.Write(append(data, '\n'))
+	}
 }
 
 // stylesCommand lists the style and technique cards, prints one, or finds

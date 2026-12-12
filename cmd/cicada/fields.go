@@ -94,6 +94,8 @@ func writeExplainJSON(w io.Writer, document any) error {
 	if err != nil {
 		return err
 	}
+	documentWritten.Store(true)
+	recordDocumentError(data)
 	_, err = fmt.Fprintln(w, string(data))
 	return err
 }

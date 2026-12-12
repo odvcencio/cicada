@@ -22,6 +22,7 @@ import (
 	"m31labs.dev/cicada/internal/buildinfo"
 	"m31labs.dev/cicada/internal/controls"
 	"m31labs.dev/cicada/internal/mcpwire"
+	"m31labs.dev/cicada/internal/runlog"
 	"m31labs.dev/cicada/notation"
 )
 
@@ -76,8 +77,7 @@ func mcpCommand(args []string, stdin io.Reader, stdout, stderr *os.File) int {
 			if received == syscall.SIGPIPE {
 				continue
 			}
-			cleanup()
-			os.Exit(1)
+			exitProcessAfter(1, cleanup)
 		}
 	}()
 	os.Stdout = stderr
@@ -158,7 +158,7 @@ func cicadaVersion() string {
 	return buildinfo.Current().Version
 }
 
-const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and loopback Studio co-editing (studio_status, studio_propose, studio_apply). Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
+const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and loopback Studio co-editing (studio_status, studio_health, studio_propose, studio_apply). Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
 
 // mcpCapNote ends every tool's description.
 const mcpCapNote = " A result over 256 KiB is refused with too_large."
@@ -235,6 +235,9 @@ func mcpToolTable() []mcpTool {
 		{mcpwire.Tool{Name: "studio_apply", Title: "Apply to running Studio", Description: "Apply intents or a create_action (starter, shape, progression, polish) to a loopback Studio as one Undo step (cicada.studio_apply.v1)." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"studio_url": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "create_action": map[string]any{"enum": []string{"starter", "shape", "progression", "polish"}}, "params": map[string]any{"type": "object"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioApplySchema(), Annotations: readWrite()}, mcpStudioApply, studioApplySchema,
 			"apply fewer intents per call"},
+		{mcpwire.Tool{Name: "studio_health", Title: "Read Studio playback health", Description: "Read engine load, overloads, late commands, device dropouts and recent glitches from a loopback Studio URL (cicada.studio_health.v1)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"studio_url": map[string]any{"type": "string"}}), OutputSchema: mcpStudioHealthSchema(), Annotations: readOnly()}, mcpStudioHealth, studioHealthSchema,
+			"target a loopback Studio instance"},
 	}
 }
 
@@ -258,6 +261,10 @@ func mcpCall(name string, arguments json.RawMessage) (mcpwire.Result, error) {
 		if err := json.Unmarshal(arguments, &probe); err != nil || probe == nil {
 			return mcpwire.Result{}, &mcpwire.ToolError{Code: mcpwire.CodeInvalidParams, Message: "arguments must be an object"}
 		}
+		// One run per tool call, with the tool's name and no arguments: a
+		// tool's arguments can hold score text and intents.
+		call := beginMCPRun(name)
+		defer call.abandon()
 		document, isError := entry.run(arguments)
 		data, err := json.Marshal(document)
 		if err != nil {
@@ -269,6 +276,7 @@ func mcpCall(name string, arguments json.RawMessage) (mcpwire.Result, error) {
 				return mcpwire.Result{}, err
 			}
 		}
+		call.end(data, isError)
 		return mcpwire.Result{Document: data, IsError: isError}, nil
 	}
 	return mcpwire.Result{}, &mcpwire.ToolError{Code: mcpwire.CodeInvalidParams, Message: "unknown tool: " + name}
@@ -549,9 +557,14 @@ func mcpApply(arguments json.RawMessage) (any, bool) {
 	var env edits.Envelope
 	if err := json.Unmarshal(rawEnv, &env); err != nil {
 		res, _ := runApplyEnvelope(in.Score, env, false, in.Author, in.Session, nil)
-		return applyResultDocument(res, &applyFailure{stage: "decode", err: err}), true
+		failure := &applyFailure{stage: "decode", err: err}
+		recordApplyResult(res, failure)
+		return applyResultDocument(res, failure), true
 	}
+	runlog.Current().SetActor(in.Author)
+	runlog.Current().SetSession(in.Session)
 	res, applyErr := runApplyEnvelope(in.Score, env, in.Write, in.Author, in.Session, nil)
+	recordApplyResult(res, applyErr)
 	return applyResultDocument(res, applyErr), applyErr != nil
 }
 
@@ -576,7 +589,10 @@ func mcpUndoRedo(arguments json.RawMessage, redo bool) (any, bool) {
 	if err := mcpPath(in.Score, ".cicada"); err != nil {
 		return mcpRefusal(applySchema, "path_outside_root", err)
 	}
+	runlog.Current().SetActor(in.Author)
+	runlog.Current().SetSession(in.Session)
 	res, err := runUndoRedo(in.Score, redo, in.Write, in.Author, in.Session, nil)
+	recordApplyResult(res, err)
 	return applyResultDocument(res, err), err != nil
 }
 

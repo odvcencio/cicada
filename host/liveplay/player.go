@@ -60,6 +60,7 @@ type Score struct {
 }
 
 type trackNameSnapshot struct {
+	publication   uint64 // the number of the offer this snapshot came with; 0 for the first score
 	ids           [engine.MaxTracks]string
 	incarnations  [engine.MaxTracks]uint64 // Assigned before publication when this score plays.
 	kinds         [engine.MaxTracks]string
@@ -377,6 +378,8 @@ type Player struct {
 	hostPaused              atomic.Bool
 	cpuLoad                 float64       // render-owned exponential average
 	cpuLoadBits             atomic.Uint64 // float64 bits of cpuLoad for readers
+	health                  healthCounters
+	blockFrames             int // render-owned: frames of the block in progress, 0 until it renders
 	telemetry               telemetryState
 	rangeRequest            atomic.Pointer[playbackRangeRequest]
 	rangeState              atomic.Pointer[PlaybackRange]
@@ -632,6 +635,7 @@ func (p *Player) Offer(score Score) error {
 	}
 	p.publication++
 	score.publication = p.publication
+	score.trackNames.publication = p.publication // not shared until the offer is sent
 	p.offerPublication.Store(score.publication)
 	for {
 		select {
@@ -2149,13 +2153,41 @@ func (p *Player) noteRenderTime(elapsed time.Duration, frames int) {
 	load := elapsed.Seconds() / (float64(frames) / float64(p.rate))
 	p.cpuLoad += float64(cpuLoadAlpha * (load - p.cpuLoad))
 	p.cpuLoadBits.Store(math.Float64bits(p.cpuLoad))
+	p.blockFrames = frames
+}
+
+// blockClock reads the monotonic clock for the health counters. A test
+// replaces it; it allocates nothing.
+var blockClock = time.Now
+
+// noteBlockTime counts one block in the health counters, from the time the
+// whole block took: bar-line and swap work, the render, and the crossfade of
+// the previous engine. The load average (CPULoad) keeps timing Render alone.
+func (p *Player) noteBlockTime(elapsed time.Duration, frames int) {
+	p.health.noteBlock(elapsed.Seconds() / (float64(frames) / float64(p.rate)))
 }
 
 // CPULoad returns the exponential average of render time over block time:
 // 0.5 means the engine used half of each block's real-time budget.
 func (p *Player) CPULoad() float64 { return math.Float64frombits(p.cpuLoadBits.Load()) }
 
+// renderBlock renders one block and counts it in the health counters, timed
+// from its start to its end. A call that renders nothing (a range that
+// finished, a fault) is not counted. A block reads the clock 4 times: twice here
+// and twice around Engine.Render for CPULoad. The two spans do not share an
+// edge (bar-line and swap work come before Render, the crossfade after it), and
+// moving an edge would change CPULoad, so the reads stay at 4 (a few tens of
+// nanoseconds on Linux; not measured on Windows or macOS).
 func (p *Player) renderBlock(requestedFrames int) {
+	start := blockClock()
+	p.blockFrames = 0
+	p.renderBlockWork(requestedFrames)
+	if p.blockFrames > 0 {
+		p.noteBlockTime(blockClock().Sub(start), p.blockFrames)
+	}
+}
+
+func (p *Player) renderBlockWork(requestedFrames int) {
 	if p.finishPlaybackRange() {
 		return
 	}
@@ -2288,6 +2320,9 @@ func (p *Player) renderBlock(requestedFrames int) {
 				p.fault = fmt.Errorf("live engine fault %d", message.A)
 			}
 			return
+		}
+		if message.Kind == cmd.Late {
+			p.health.noteLate(message.Track, message.A, message.Tick, tick)
 		}
 		p.collectMeter(message)
 	}

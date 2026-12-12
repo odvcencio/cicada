@@ -324,6 +324,35 @@ type quickAudition struct {
 	} `json:"tracks"`
 }
 
+type quickProve struct {
+	Schema     string `json:"schema"`
+	OK         bool   `json:"ok"`
+	Proved     bool   `json:"proved"`
+	Guarantees []struct {
+		ID        string            `json:"id"`
+		Proved    bool              `json:"proved"`
+		Witnesses []json.RawMessage `json:"witnesses"`
+	} `json:"guarantees"`
+	Declared struct {
+		Unpitched []string `json:"unpitched"`
+	} `json:"declared"`
+}
+
+// prove runs the loop's step 5 on score and returns the document and the
+// exit status. The quick start says to go on when proved is true, so the
+// document must be a cicada.prove.v1 with the ten guarantees and agree with
+// the exit status.
+func (q *quickStart) prove(score string, args ...string) (quickProve, int) {
+	q.t.Helper()
+	var doc quickProve
+	stdout, code := q.run(append([]string{"prove", score}, append(args, "--json")...)...)
+	decode(q.t, "prove "+score+" --json", stdout, &doc)
+	if doc.Schema != "cicada.prove.v1" || !doc.OK || len(doc.Guarantees) != 10 || doc.Proved != (code == 0) || code != 0 && code != 3 {
+		q.t.Fatalf("prove %s --json: exit %d, schema %q, ok %v, proved %v, %d guarantees", score, code, doc.Schema, doc.OK, doc.Proved, len(doc.Guarantees))
+	}
+	return doc, code
+}
+
 // audition runs audition --json with args and checks the fields the quick
 // start reads.
 func (q *quickStart) audition(args ...string) quickAudition {
@@ -355,7 +384,7 @@ type heardTrack struct {
 	level  float64 // level_vs_loudest_db
 }
 
-// listen runs the loop's step 5 and returns the report's tracks by id.
+// listen runs the loop's step 7 and returns the report's tracks by id.
 func (q *quickStart) listen() map[string]heardTrack {
 	q.t.Helper()
 	report := q.audition()
@@ -447,6 +476,11 @@ func followQuickStart(t *testing.T, bin string) {
 	}
 	revision := q.check()
 	q.browserProfile(true)
+	// The song cicada new writes is proved: an agent that starts from it and
+	// follows step 5 must not meet a failure it did not cause.
+	if doc, code := q.prove("main.cicada"); code != 0 || !doc.Proved {
+		t.Fatalf("the song cicada new writes is not proved: exit %d %+v", code, doc.Guarantees)
+	}
 
 	// Mistake 1, on that song: it has no master limiter, so -14 LUFS fails at
 	// the true-peak ceiling. A missed target still writes its best try.
@@ -505,7 +539,35 @@ func followQuickStart(t *testing.T, bin string) {
 		}
 	}
 
-	// Step 5: render to the target; a bar range without a target reports
+	// Step 5: prove. The page tells the agent to go on when proved is true and,
+	// for a failing guarantee, to read its witnesses and change the voice or the
+	// note, or declare the track with --unpitched when it is an effect.
+	q.uses("cicada prove main.cicada --json", "proved", "witnesses", "--unpitched", "--unmeasured")
+	q.says("Go on when `proved` is true.")
+	if doc, code := q.prove("main.cicada"); code != 0 || !doc.Proved {
+		t.Fatalf("the quick start's own score is not proved: exit %d %+v", code, doc.Guarantees)
+	}
+	// The failure the page describes: a voice that does not sound its written
+	// pitch fails a guarantee that names the track in a witness; declaring the
+	// track an effect lets the score through.
+	q.write("bell.cicada", []byte("cicada 2\ntempo 100\nkey c major\ntrack hook bell_keys { level = -6dB }\npattern melody notes { gate = 80% c5 . e5 . g5 . e5 . d5 . f5 . a5 . f5 . }\nscene tune { hook = melody }\nsong { tune*2 }\n"))
+	failed, code := q.prove("bell.cicada")
+	if code != 3 || failed.Proved {
+		t.Fatalf("a bell_keys melody must not be proved: exit %d", code)
+	}
+	witnessed := false
+	for _, g := range failed.Guarantees {
+		witnessed = witnessed || !g.Proved && len(g.Witnesses) > 0
+	}
+	if !witnessed {
+		t.Fatal("a failing guarantee has no witnesses")
+	}
+	declared, code := q.prove("bell.cicada", "--unpitched", "hook")
+	if code != 0 || !declared.Proved || len(declared.Declared.Unpitched) != 1 || declared.Declared.Unpitched[0] != "hook" {
+		t.Fatalf("prove --unpitched hook: exit %d %+v", code, declared)
+	}
+
+	// Step 6: render to the target; a bar range without a target reports
 	// clipping.
 	q.uses("cicada render main.cicada -o mix.wav --loudness -14 --json", "ok", "loudness.target_met", "target_met", "true_peak_max_dbtp", "--loudness", "levels.clipped_count", "--from <bar> --bars <n>")
 	q.rendersToTarget()
@@ -517,7 +579,7 @@ func followQuickStart(t *testing.T, bin string) {
 		t.Fatalf("audition --from 5 --bars 2: %+v", report.Score)
 	}
 
-	// Step 6: listen. The quick start says the bass is masked, and how far
+	// Step 7: listen. The quick start says the bass is masked, and how far
 	// under the drums it is, to one decimal.
 	q.uses("cicada audition main.cicada --json", "tracks[].masked", "level_vs_loudest_db", "tracks[].centroid_hz", "tracks[].silent", "bars", "match", "heard_key[0].key", "score.written_key", "harmony_mismatches", "disagree", "silent")
 	heard := q.listen()
@@ -526,7 +588,7 @@ func followQuickStart(t *testing.T, bin string) {
 	}
 	q.says(fmt.Sprintf("the bass is %.1f dB under the drums", -heard["bass"].level))
 
-	// Step 7: the quick start's batch at our revision; preview, then write.
+	// Step 8: the quick start's batch at our revision; preview, then write.
 	q.uses("cicada apply main.cicada edit.json --json", "--write", "written", "diff", "revision_after")
 	var envelope map[string]any
 	if err := json.Unmarshal([]byte(q.block("<!-- agent-example-file: edit.json -->")), &envelope); err != nil {

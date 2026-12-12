@@ -550,9 +550,19 @@ func recoverTakeFileReceipts(path, before, after string) error {
 // shutdown drains the device writer and preserves a short final batch even
 // when the application closes before the explicit Stop command.
 func (s *studio) shutdown() error {
+	// The live record ends last, after the take is saved and the lock is
+	// released, so it cannot delay saving a recorded take.
+	defer s.live.end("")
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The last reading of the player and the device comes before the stream is
+	// closed, and the monitor takes it right after, so the last half second is
+	// counted here; the watcher's later flush then adds nothing.
+	last, haveLast := s.transport.liveReading()
 	s.transport.close()
+	if haveLast {
+		s.live.flushReading(last)
+	}
 	if s.takes == nil {
 		return nil
 	}

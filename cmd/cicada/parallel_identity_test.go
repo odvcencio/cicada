@@ -170,10 +170,11 @@ func loadParallelIdentityScore(t *testing.T, score parallelIdentityScore) (score
 	return inspection, ""
 }
 
-// withoutLanes clears the lane report, the only part of a report that may
-// differ between job counts and between runs.
+// withoutLanes clears the lane report and the lane times, the only parts of a
+// report that may differ between job counts and between runs.
 func withoutLanes(report render.Report) render.Report {
 	report.LaneReport = render.LaneReport{}
+	report.LaneTimings = render.LaneTimings{}
 	return report
 }
 
@@ -416,6 +417,7 @@ func checkLoudnessJobsIdentity(t *testing.T, score *notation.Score, opts render.
 			t.Errorf("loudness jobs %d reported a replay pass's lanes: %+v", jobs, report.Lanes)
 		}
 		report.Lanes = render.LaneReport{}
+		report.LaneTimings = render.LaneTimings{}
 		return data, report, err
 	}
 	serial, serialReport, serialErr := search(1)

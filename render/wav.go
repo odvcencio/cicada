@@ -15,6 +15,7 @@ import (
 	"m31labs.dev/cicada/host/instrumentpack"
 	"m31labs.dev/cicada/host/keyboard"
 	"m31labs.dev/cicada/instrument"
+	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/fx"
@@ -152,6 +153,9 @@ type Report struct {
 	meter                       *notation.Meter // recorded in the cica chunk; nil is 4/4
 	// LaneReport says how the render used its lanes (Options.Jobs).
 	LaneReport
+	// LaneTimings are the times the lanes spent (see LaneTimings). They are
+	// not part of LaneReport.
+	LaneTimings LaneTimings
 }
 
 // masterChainWindow returns the half-open range of render sample positions
@@ -397,7 +401,9 @@ func renderWithOptions(score *notation.Score, opts Options, writer io.Writer, st
 		preview := opts
 		preview.Normalize = false
 		preview.NoteTap = nil
+		endPreview := stagetime.Start("render.normalize.preview")
 		report, err := renderWAV(score, preview, io.Discard, "", 1)
+		endPreview()
 		if err != nil {
 			return report, err
 		}
@@ -407,11 +413,14 @@ func renderWithOptions(score *notation.Score, opts Options, writer io.Writer, st
 		} else {
 			gain = float32(detmath.Pow(10, -1.0/20) / float64(report.OutputPeak))
 		}
+		endFinal := stagetime.Start("render.normalize.final")
 		final, err := renderWAV(score, opts, writer, stemsDir, gain)
+		endFinal()
 		if final.SerialReason == SerialReplay {
 			// The second render replayed the first one's mix: report how the
 			// synthesis used its lanes.
 			final.LaneReport = report.LaneReport
+			final.LaneTimings = report.LaneTimings
 		}
 		final.NormalizeGain, final.NormalizeSkipped = gain, skipped
 		return final, err

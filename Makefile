@@ -3,6 +3,10 @@
 
 export GOWORK := off
 
+# Tests and builds write no run lines into the checkout (examples/.cicada, for
+# one). A test of the run log turns telemetry on itself, in a temporary folder.
+export CICADA_TELEMETRY ?= off
+
 # The official SDK stays in build output and is copied into exported plugins.
 .PHONY: build-wam2 test-wam2
 build-wam2: build-kernel-wasm build-vocals-wasm
