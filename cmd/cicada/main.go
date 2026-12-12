@@ -29,14 +29,17 @@ import (
 func main() {
 	beginRunLog(os.Args)
 	defer finishMain()
-	args, err := startCPUProfileFlag(os.Args)
+	// Extract --cpuprofile without opening its destination: the command's
+	// own paths are validated against it below, before any file is created,
+	// so a mistyped destination can never truncate a score.
+	args, cpuprofilePath, err := extractCPUProfileFlag(os.Args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cicada:", err)
 		exitProcess(2)
 	}
 	rest, timingWanted := takeTimingFlag(args)
 	os.Args = rest
-	defer stopCPUProfile()
+	defer func() { stopCPUProfile() }()
 	if len(os.Args) > 1 && os.Args[1] == "render" {
 		armInterruptCleanup()
 	}
@@ -45,6 +48,16 @@ func main() {
 			exitProcess(exitCode)
 		}
 		return
+	}
+	if cpuprofilePath != "" {
+		if err := validateCPUProfileDestination(cpuprofilePath, cpuProfileCandidates(os.Args)); err != nil {
+			fmt.Fprintln(os.Stderr, "cicada:", err)
+			exitProcess(2)
+		}
+		if err := startCPUProfile(cpuprofilePath); err != nil {
+			fmt.Fprintln(os.Stderr, "cicada:", err)
+			exitProcess(2)
+		}
 	}
 	if timingWanted {
 		startTiming()

@@ -492,11 +492,6 @@ func mcpNewSong(arguments json.RawMessage) (any, bool) {
 		return mcpRefusal(newSongSchema, "path_outside_root", err)
 	}
 	clean := path.Clean(filepath.ToSlash(in.Path))
-	if _, err := os.Stat(clean); err == nil {
-		return mcpRefusal(newSongSchema, "destination_exists", fmt.Errorf("%s already exists", clean))
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return mcpRefusal(newSongSchema, "write", err)
-	}
 	var source string
 	if strings.TrimSpace(in.Template) != "" {
 		starter, ok := resolveStarterTemplate(in.Template)
@@ -519,13 +514,58 @@ func mcpNewSong(arguments json.RawMessage) (any, bool) {
 			source = string(formatted)
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(clean), 0o755); err != nil {
-		return mcpRefusal(newSongSchema, "write", err)
-	}
-	if err := os.WriteFile(clean, []byte(source), 0o644); err != nil {
+	if err := createNewSong(clean, source); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return mcpRefusal(newSongSchema, "destination_exists", fmt.Errorf("%s already exists", clean))
+		}
 		return mcpRefusal(newSongSchema, "write", err)
 	}
 	return newSongDocument{Schema: newSongSchema, Score: clean, Revision: edits.Revision([]byte(source))}, false
+}
+
+// newSongWriteAll writes the bytes of a new score; a seam for tests, so a
+// failed write can be forced after the exclusive create.
+var newSongWriteAll = func(file *os.File, data []byte) error {
+	_, err := file.Write(data)
+	return err
+}
+
+// createNewSong creates clean inside the root with O_CREATE|O_EXCL through
+// an os.Root handle, so creation and confinement are one step: a racing
+// creator loses with os.ErrExist instead of overwriting, and no component
+// can escape the root through a symbolic link. When the write or the close
+// fails, the file this call created is removed again, but only while the
+// path still names that same file.
+func createNewSong(clean, source string) error {
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if dir := path.Dir(clean); dir != "." {
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	file, err := root.OpenFile(clean, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	info, statErr := file.Stat()
+	writeErr := newSongWriteAll(file, []byte(source))
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		if statErr == nil {
+			if current, err := root.Stat(clean); err == nil && os.SameFile(current, info) {
+				_ = root.Remove(clean)
+			}
+		}
+		if writeErr != nil {
+			return writeErr
+		}
+		return closeErr
+	}
+	return nil
 }
 
 func mcpApply(arguments json.RawMessage) (any, bool) {
