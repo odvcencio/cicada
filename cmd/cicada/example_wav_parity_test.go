@@ -195,6 +195,10 @@ var wavParitySubset = []string{
 //     the plain render's bytes.
 //   - graph-envelope: a mono graph voice whose legacy Envelope releases at
 //     the 30 ms gate cap and stalls, then the note plays again.
+//   - graph-filter: an enveloped saw into a graph lowpass and into a ladder,
+//     both at 800 Hz, released and stalled, then the notes play again. The
+//     sweep flushes the filter state with the envelope; delay and comb rings
+//     are not flushed and are not covered here.
 //
 // The sample voice's gain sweep has no case: sampler packs are not part of
 // these renders, and its flush changes only the sign of a zero.
@@ -213,6 +217,7 @@ var wavFlushCases = []wavCase{
 	{name: "flush:drum-pan", score: "cmd/cicada/testdata/flush/drum-pan.cicada"},
 	{name: "flush:string-tail-from-bar-5", score: "cmd/cicada/testdata/flush/string-tail.cicada", args: []string{"--from", "5"}},
 	{name: "flush:graph-envelope", score: "cmd/cicada/testdata/flush/graph-envelope.cicada"},
+	{name: "flush:graph-filter", score: "cmd/cicada/testdata/flush/graph-filter.cicada"},
 }
 
 // wavCase is one score to render in every mode of wavParityModes. name is the

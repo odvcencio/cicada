@@ -624,16 +624,7 @@ func (v *Voice) nextSample(substep uint64) float32 {
 		}
 		v.values[index] = y
 	}
-	v.samples++
-	if v.samples%subnormal.SweepFrames == 0 {
-		for i := uint8(0); i < v.program.Len; i++ {
-			index := i & (MaxNodes - 1)
-			if v.program.Nodes[index].Op == Envelope {
-				s := &v.states[index]
-				s.env = subnormal.Flush(s.env)
-			}
-		}
-	}
+	v.sweepSubnormals()
 	if instrumentVibratoEnabled && v.lfo != nil {
 		v.lfo.noteSample++
 		v.lfo.localSample++
@@ -644,6 +635,39 @@ func (v *Voice) nextSample(substep uint64) float32 {
 		return 0
 	}
 	return out
+}
+
+// sweepSubnormals counts one sample and, every subnormal.SweepFrames
+// samples, flushes the decaying state that can stall subnormal. The
+// uncached regression oracle in coefficient_test.go calls it too, so both
+// paths keep the same state.
+func (v *Voice) sweepSubnormals() {
+	v.samples++
+	if v.samples%subnormal.SweepFrames == 0 {
+		// Flush decaying state that can stall subnormal on a zero input:
+		// each Envelope's env, and the filter state below. Every path from
+		// a filter state to the output is continuous at zero (linear stages
+		// and Tanh32), so flushing it cannot change a 16- or 24-bit sample.
+		// Delay and comb rings are not flushed: flushing a whole ring every
+		// sweep costs too much, and their recirculating subnormals are not
+		// covered.
+		for i := uint8(0); i < v.program.Len; i++ {
+			index := i & (MaxNodes - 1)
+			switch v.program.Nodes[index].Op {
+			case Envelope:
+				s := &v.states[index]
+				s.env = subnormal.Flush(s.env)
+			case Lowpass, Highpass:
+				s := &v.states[index]
+				s.filter[0] = subnormal.Flush(s.filter[0])
+			case Ladder, Diode:
+				s := &v.states[index]
+				for j := range s.filter {
+					s.filter[j] = subnormal.Flush(s.filter[j])
+				}
+			}
+		}
+	}
 }
 
 // ladderInputLimit bounds a ladder's input. With feedback at most 3.2 the

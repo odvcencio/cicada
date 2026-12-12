@@ -108,7 +108,7 @@ jobs:
     if: ${{ needs.changes.outputs.root == 'true' }}
     runs-on: ubuntu-24.04
     # One cold build of every package but cmd/cicada and their tests under Go
-    # 1.27.3. The cmd/cicada tests under Go 1.27.3 run in native-go127-cli: in
+    # 1.27.3, except render and phrase (native-go127-slow). The cmd/cicada tests under Go 1.27.3 run in native-go127-cli: in
     # this job they took 8m15s of 21m07s (12 November) and held it over the
     # 20-minute rule.
     timeout-minutes: 45
@@ -138,10 +138,34 @@ jobs:
           set -euo pipefail
           GOARCH=arm64 scripts/check-fma.sh
           GOARCH=amd64 GOAMD64=v3 scripts/check-fma.sh
-      - name: Native tests, every package but cmd/cicada
-        run: make test-ci-core
+      - name: Native tests, every package but cmd/cicada, render and phrase
+        run: make test-ci-core-fast
       - name: Vet (no TinyGo override)
         run: go vet ./...
+
+  # render and phrase under Go 1.27.3, on a runner of their own. In
+  # native-go127 they took 541 s and 460 s of test time and held that job at
+  # 21 to 22 minutes (12 December), over the 20-minute rule.
+  native-go127-slow:
+    name: Native Go 1.27.3, render and phrase
+    needs: changes
+    if: ${{ needs.changes.outputs.root == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GOWORK: off
+      GOTOOLCHAIN: go1.27.3
+      GOFLAGS: -timeout=20m
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Tool versions
+        run: go version
+      - name: Native tests, render and phrase
+        run: make test-ci-core-slow
 
   # The cmd/cicada tests under Go 1.27.3, in the three shards the Studio CLI
   # jobs use, one after another (as one binary they took 996 s of a 1,200 s
@@ -1048,7 +1072,7 @@ jobs:
   # self-hosted M2 AudioWorklet gates are judged when they have finished.
   ci-budgets:
     name: CI job time budgets
-    needs: [changes, native-go127, native-go127-cli, commit-hygiene, repo-checks, parity-amd64, parity-arm64, wav-parity-sweep-amd64, wav-parity-sweep-arm64, detmath-proofs, studio-cli, bench, edit-cost, lane-stress-pr, m0-core, m0-render-paths, m0-kernel, m0-wasm, m0, workstation, studio-build, studio-browser, macos-desktop, macos-native-contracts, m2-wasm-parity, m2-wasm-memory, m2-browser]
+    needs: [changes, native-go127, native-go127-slow, native-go127-cli, commit-hygiene, repo-checks, parity-amd64, parity-arm64, wav-parity-sweep-amd64, wav-parity-sweep-arm64, detmath-proofs, studio-cli, bench, edit-cost, lane-stress-pr, m0-core, m0-render-paths, m0-kernel, m0-wasm, m0, workstation, studio-build, studio-browser, macos-desktop, macos-native-contracts, m2-wasm-parity, m2-wasm-memory, m2-browser]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
