@@ -640,12 +640,16 @@ file the edit changed, not only the entry score. One edit that changed
 `main.cicada` and `parts/tracks.cicada` is one undo step. Before it writes, the
 command checks that every one of those files is still at the revision the edit
 left. If you changed any by hand, it refuses with `revision_mismatch`, names the
-file, and writes nothing. It then compiles the restored project in memory; if
-that has errors it refuses with `invalid_result` and writes nothing. The JSON
-gains `label` (the label of the entry undone or redone) and `files` (the
-auxiliary files restored); `diff` shows every file. An entry written by an
-older Cicada records only the entry file: undoing it restores that one file,
-and the compile check refuses it if that leaves the project invalid.
+file, and writes nothing. It also re-hashes every snapshot it would read: one
+whose contents no longer match its name refuses with `read`, naming the file,
+the snapshot and both digests, and writes nothing. Because the entry records
+every file the edit changed, the restore brings back that exact earlier state,
+even one that did not compile. The JSON gains `label` (the label of the entry
+undone or redone) and `files` (the auxiliary files restored); `diff` shows
+every file. An entry written by an older Cicada records only the entry file:
+undoing it restores that one file, so the command first compiles the restored
+project in memory and refuses with `invalid_result`, writing nothing, if that
+would leave a valid project invalid.
 
 `index`, `kind` and, where the code knows it, `field` name the intent at
 fault. When an intent states why it refused, `reason` carries a stable code
