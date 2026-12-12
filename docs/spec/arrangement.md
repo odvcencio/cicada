@@ -20,7 +20,21 @@ arrange {
 Placement names identify instances; content names identify reusable patterns
 or clips. Positions use a one-based `@bar.beat.step` grid in 4/4. Durations
 accept bars, ticks, or exact note divisions. A quarter note has 960 ticks;
-unsupported fractional ticks fail validation. Step patterns start on a step
+unsupported fractional ticks fail validation.
+
+A note division is an exact decimal fraction of a whole note (`1/8`) with
+one optional suffix: `.` is dotted (a factor of 3/2) and `t` or `T` is a
+triplet (a factor of 2/3), so `1/8`, `1/8.`, `1/8t` and `3/16` may all name
+placement lengths. The same parser serves the pattern grid (`step`,
+`arp_rate`, live `record`), but the bounds differ: a grid division must
+resolve to 30..3840 ticks, while a placement length need only resolve to a
+positive whole number of ticks (at most 2^53-1). A division whose
+numerator or denominator carries a leading zero, such as `1/010`, is
+ambiguous legacy text — the arrangement parser once read such components
+as octal through `big.Rat` (`1/010` was 1/8, 480 ticks), the grid parser
+as decimal (`1/10`, 384 ticks) — so it is now rejected with a diagnostic
+offering both explicit rewrites. Writing the legacy rewrite preserves the
+old arrangement timing; no score is retimed silently. Step patterns start on a step
 and restart at the placement's origin by default (`phase = local`). A pattern
 placement with `phase = song` counts steps and seeded passes from transport
 tick zero, including when playback seeks into the placement. Moving it samples
