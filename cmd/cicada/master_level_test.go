@@ -2,20 +2,15 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"math"
-	"net/http/httptest"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"m31labs.dev/cicada/host/kernelimage"
-	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
@@ -218,52 +213,13 @@ func TestBrowserProfileRefusesAMasterLevelMove(t *testing.T) {
 // Studio previews the master level while a fader moves: the param message for
 // master.level reaches the player on the global route (track 255), where it
 // used to be refused as a track parameter index out of range.
-func TestStudioAudioSocketPreviewsTheMasterLevel(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "score.cicada")
+func TestStudioAudioLivePreviewsTheMasterLevel(t *testing.T) {
 	audioScore := strings.Replace(studioScore, "track bass acid {}", "master { level = 0dB }\ntrack bass acid {}", 1)
-	if err := os.WriteFile(path, []byte(audioScore), 0600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := newStudio(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, stream, handler := liveParitySetup(t, audioScore)
 	defer s.transport.close()
-	initial, err := compileLiveScore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stream, err := liveplay.New(initial, liveSampleRate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.transport.stream, s.transport.playing = stream, true
-	server := httptest.NewServer(s.routes())
-	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	connection, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/api/audio/ws", &websocket.DialOptions{HTTPHeader: map[string][]string{"Origin": {server.URL}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer connection.CloseNow()
-	// Messages are handled in order and a good one gets no reply, so the next
-	// error to arrive must belong to the bad message sent after it.
-	for _, message := range []map[string]any{
-		{"type": "param", "address": "master.level", "value": -12},
-		{"type": "param", "address": "master.level", "value": 99},
-	} {
-		if err := wsjson.Write(ctx, connection, message); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var result audioErrorMessage
-	if err := wsjson.Read(ctx, connection, &result); err != nil {
-		t.Fatal(err)
-	}
-	if result.Address != "master.level" || !strings.Contains(result.Message, "out of range") || strings.Contains(result.Message, "track parameter") {
-		t.Fatalf("first reply %+v, want the range error for the second message", result)
-	}
+	post := newLivePoster(handler)
+	requireLiveOK(t, post.post(t, liveParamMessage("master.level", -12)))
+	requireLiveError(t, post.post(t, liveParamMessage("master.level", 99)), http.StatusUnprocessableEntity, "out of range")
 	if value, ok := stream.OverrideValue(0xff, kernel.ParamMixMasterLevel); !ok || value != -12 {
 		t.Fatalf("master level preview = %g, %v; want -12, true", value, ok)
 	}
