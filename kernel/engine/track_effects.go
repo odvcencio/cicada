@@ -55,6 +55,7 @@ const (
 	TrackEffectMultiband
 	TrackEffectPhaser
 	TrackEffectGate
+	TrackEffectConvolution
 )
 
 // TrackEffectConfig is copied into independent, bounded audio-thread state.
@@ -168,6 +169,9 @@ func trackInsertLatency(p *TrackConfig, rate int) int {
 		}
 		if inlineTimeFXEnabled && s.Kind == TrackEffectGate {
 			n += s.gateLatency(rate)
+		}
+		if inlineTimeFXEnabled && s.Kind == TrackEffectConvolution {
+			n += s.convolutionLatency()
 		}
 	}
 	return n

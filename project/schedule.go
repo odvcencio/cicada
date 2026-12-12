@@ -26,9 +26,9 @@ func CompileSchedule(p *Project) ([]engine.ScheduleEvent, error) {
 	for i, t := range p.Tracks {
 		tracks[t.ID] = i
 	}
-	clips := map[string]uint16{}
-	for i, c := range p.Clips {
-		clips[c.Name] = uint16(i)
+	placementClips, err := PlacementClips(p)
+	if err != nil {
+		return nil, err
 	}
 	events := make([]engine.ScheduleEvent, 0, 2*len(p.Arrange.Placements))
 	meterMap := p.MeterMap()
@@ -42,7 +42,7 @@ func CompileSchedule(p *Project) ([]engine.ScheduleEvent, error) {
 		end := engine.ScheduleEvent{Tick: start.EndTick, EndTick: start.EndTick, Track: start.Track, ID: start.ID}
 		if p.Tracks[ti].Kind == "audio" {
 			start.Kind = engine.ScheduleClip
-			start.Index = clips[v.Content]
+			start.Index = placementClips[i]
 			end.Kind = engine.ScheduleClipEnd
 		} else {
 			start.Kind = engine.SchedulePattern

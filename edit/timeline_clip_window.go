@@ -55,22 +55,50 @@ func sliceTimelineAudio(score *notation.Score, plan *Plan, meter seq.MeterMap, p
 	if err != nil {
 		return "", "", err
 	}
-	first, last := clip.StartFrame+(left-oldAt), clip.EndFrame
+	// The audio the placement has already skipped: its offset, plus the
+	// frames up to the cut. A reversed clip skips from the end of its region.
+	skip := p.OffsetFrames + (left - oldAt)
+	first, last := clip.StartFrame+skip, clip.EndFrame
+	if clip.Reverse {
+		first, last = clip.StartFrame, clip.EndFrame-skip
+	}
 	if first >= last {
 		return "", "", refuse("clip_boundary", "", "%s crosses %s after its audio ends. Trim its placement to the recording before cutting", p.Name, FormatPosition(meter, start))
 	}
+	// A placement that starts inside its clip plays no fade-in.
 	fadeIn, fadeOut := clip.FadeInFrames, clip.FadeOutFrames
-	if first >= clip.StartFrame+fadeIn {
+	if p.OffsetFrames > 0 {
 		fadeIn = 0
-	} else if first != clip.StartFrame || fadeIn > last-first {
+	}
+	fadeInShape, fadeOutShape := clip.FadeInShape, clip.FadeOutShape
+	if skip >= fadeIn {
+		fadeIn = 0
+	} else if skip != 0 || fadeIn > last-first {
 		return "", "", refuse("clip_boundary", "", "the cut at %s lands inside %s's fade-in", FormatPosition(meter, start), p.Name)
 	}
 	if fadeOut > last-first {
 		return "", "", refuse("clip_boundary", "", "the cut at %s lands inside %s's fade-out", FormatPosition(meter, start), p.Name)
 	}
+	// A fade that is gone is linear again, as a fade of no length has no shape.
+	if fadeIn == 0 {
+		fadeInShape = ""
+	}
+	if fadeOut == 0 {
+		fadeOutShape = ""
+	}
 	id := name(clip.Name)
-	source := fmt.Sprintf("clip %s %s { start = %dframes end = %dframes gain = %sdB fade_in = %dframes fade_out = %dframes }",
+	source := fmt.Sprintf("clip %s %s { start = %dframes end = %dframes gain = %sdB fade_in = %dframes fade_out = %dframes",
 		id, clip.Asset, first, last, strconv.FormatFloat(clip.GainDB, 'f', -1, 64), fadeIn, fadeOut)
+	if fadeInShape != "" {
+		source += " fade_in_shape = " + fadeInShape
+	}
+	if fadeOutShape != "" {
+		source += " fade_out_shape = " + fadeOutShape
+	}
+	if clip.Reverse {
+		source += " reverse = on"
+	}
+	source += " }"
 	return id, source, nil
 }
 

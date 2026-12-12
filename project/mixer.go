@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"m31labs.dev/cicada/internal/paramdefs"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/notation"
 )
@@ -441,9 +442,10 @@ func ReverbReturns(score *notation.Score) []string {
 	return names
 }
 
-// ValidateGroupBusDAG verifies that user group bus output routing is acyclic
-// and returns the topological index order (children before parents) into the
-// user group bus slice (excluding "music" and "sfx").
+// ValidateGroupBusDAG verifies that user group bus routing is acyclic and
+// returns the topological index order (feeders before the buses they feed)
+// into the user group bus slice (excluding "music" and "sfx"). A bus feeds
+// another through its out and through each send to it.
 func ValidateGroupBusDAG(buses []Bus) ([]int, error) {
 	userIdx := make(map[string]int, len(buses))
 	var userBuses []Bus
@@ -454,19 +456,34 @@ func ValidateGroupBusDAG(buses []Bus) ([]int, error) {
 		userIdx[bus.ID] = len(userBuses)
 		userBuses = append(userBuses, bus)
 	}
+	type edge struct {
+		to   int
+		kind string
+	}
+	edges := make([][]edge, len(userBuses))
+	for i, b := range userBuses {
+		if b.Mixer.Out != nil {
+			if dep, ok := userIdx[*b.Mixer.Out]; ok {
+				edges[i] = append(edges[i], edge{dep, "output"})
+			}
+		}
+		for _, send := range b.Mixer.Sends {
+			if dep, ok := userIdx[send.To]; ok {
+				edges[i] = append(edges[i], edge{dep, "send"})
+			}
+		}
+	}
 	state := make([]uint8, len(userBuses))
 	var visit func(int) error
 	visit = func(i int) error {
 		state[i] = 1
-		if out := userBuses[i].Mixer.Out; out != nil {
-			if dep, ok := userIdx[*out]; ok {
-				if state[dep] == 1 {
-					return fmt.Errorf("CICADA-ROUTE: bus %s output routing forms a cycle involving %s", userBuses[i].ID, *out)
-				}
-				if state[dep] == 0 {
-					if err := visit(dep); err != nil {
-						return err
-					}
+		for _, e := range edges[i] {
+			if state[e.to] == 1 {
+				return fmt.Errorf("CICADA-ROUTE: bus %s %s routing forms a cycle involving %s", userBuses[i].ID, e.kind, userBuses[e.to].ID)
+			}
+			if state[e.to] == 0 {
+				if err := visit(e.to); err != nil {
+					return err
 				}
 			}
 		}
@@ -481,11 +498,9 @@ func ValidateGroupBusDAG(buses []Bus) ([]int, error) {
 		}
 	}
 	inDegree := make([]int, len(userBuses))
-	for _, b := range userBuses {
-		if b.Mixer.Out != nil {
-			if dep, ok := userIdx[*b.Mixer.Out]; ok {
-				inDegree[dep]++
-			}
+	for i := range userBuses {
+		for _, e := range edges[i] {
+			inDegree[e.to]++
 		}
 	}
 	queued := make([]bool, len(userBuses))
@@ -503,10 +518,8 @@ func ValidateGroupBusDAG(buses []Bus) ([]int, error) {
 		}
 		queued[picked] = true
 		order = append(order, picked)
-		if out := userBuses[picked].Mixer.Out; out != nil {
-			if dep, ok := userIdx[*out]; ok {
-				inDegree[dep]--
-			}
+		for _, e := range edges[picked] {
+			inDegree[e.to]--
 		}
 	}
 	return order, nil
@@ -534,4 +547,71 @@ func GroupBusRootOut(buses []Bus, id string) string {
 		cur = out
 	}
 	return "music"
+}
+
+// busLevelOff reports whether a bus is off through `level = off`, which a
+// level automation lane can lift, and not through `mute`, which none can.
+func busLevelOff(bus Bus) bool {
+	return bus.Mixer.Mute && bus.Mixer.Level != nil && bus.Mixer.Level.Text == "off"
+}
+
+// sendGainLinear returns a send's level as a linear gain.
+func sendGainLinear(send MixerSend) float64 {
+	gain := *send.Level.Number
+	if send.Level.Unit == "db" {
+		gain = paramdefs.SendGainFromDB(gain)
+	}
+	return gain
+}
+
+// isGroupBusID reports whether id names a user group bus.
+func isGroupBusID(p *Project, id string) bool {
+	if id == "music" || id == "sfx" {
+		return false
+	}
+	for _, bus := range p.Buses {
+		if bus.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// validateGroupBusSend checks one send to a user group bus. owner reads
+// "track kick" or "bus drums"; out is the owner's output target; seen holds
+// the buses it already sends to.
+func validateGroupBusSend(owner, ownerID, out string, send MixerSend, seen map[string]bool) error {
+	if send.To == ownerID && strings.HasPrefix(owner, "bus ") {
+		return fmt.Errorf("CICADA-ROUTE: %s cannot send to itself", owner)
+	}
+	if out != "" && send.To == out {
+		return fmt.Errorf("CICADA-ROUTE: %s sends to bus %s, which is also its out; it would feed the bus twice", owner, send.To)
+	}
+	if seen[send.To] {
+		return fmt.Errorf("CICADA-DUPLICATE: %s has multiple sends to %s", owner, send.To)
+	}
+	seen[send.To] = true
+	if send.Tap != "" && send.Tap != "pre" && send.Tap != "post" {
+		return fmt.Errorf("%s send tap %q is invalid", owner, send.Tap)
+	}
+	if send.Level.Number == nil || send.Level.Text != "" || !finite(*send.Level.Number) {
+		return fmt.Errorf("%s send to %s needs a numeric level", owner, send.To)
+	}
+	unit, value := send.Level.Unit, *send.Level.Number
+	if unit == "ratio" || unit == "unit" {
+		if value < 0 || value > 1 {
+			return fmt.Errorf("%s linear send is outside 0..1", owner)
+		}
+	} else if unit != "db" || value < -60 || value > 0 {
+		return fmt.Errorf("CICADA-UNSUPPORTED: %s send level is outside the engine range", owner)
+	}
+	return nil
+}
+
+// busOutID returns the user bus a bus's out names, or "".
+func busOutID(bus Bus) string {
+	if bus.Mixer.Out == nil {
+		return ""
+	}
+	return *bus.Mixer.Out
 }

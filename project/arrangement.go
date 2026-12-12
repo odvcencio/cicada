@@ -21,6 +21,9 @@ type Placement struct {
 	AtTick      int64  `json:"at_tick" cicada:"Absolute start tick" unit:"tick"`
 	LengthTicks int64  `json:"length_ticks" cicada:"Exclusive duration" unit:"tick"`
 	SongPhase   bool   `json:"song_phase,omitempty" cicada:"Use the song's pattern origin for this placement" introduced:"cicada.project/2"`
+	// GainDB and OffsetFrames apply to an audio placement only. The gain adds to the clip's.
+	GainDB       *float64 `json:"gain_db,omitempty" cicada:"Placement gain added to the clip gain" unit:"dB" range:"-60..24" introduced:"cicada.project/2"`
+	OffsetFrames int64    `json:"offset_frames,omitempty" cicada:"Source frames skipped at the start of the clip region" unit:"frames" introduced:"cicada.project/2"`
 }
 type Marker struct {
 	ID     string `json:"id" cicada:"Stable marker identity"`
@@ -65,7 +68,7 @@ func lowerArrangement(p *Project, s *notation.Score) {
 	p.p2Syntax = true
 	p.Arrange = &Arrangement{Placements: []Placement{}, Markers: []Marker{}}
 	for _, v := range s.Arrange.Placements {
-		p.Arrange.Placements = append(p.Arrange.Placements, Placement{ID: v.Name, Track: v.Track, Content: v.Content, AtTick: v.AtTick, LengthTicks: v.LengthTicks, SongPhase: v.SongPhase()})
+		p.Arrange.Placements = append(p.Arrange.Placements, Placement{ID: v.Name, Track: v.Track, Content: v.Content, AtTick: v.AtTick, LengthTicks: v.LengthTicks, SongPhase: v.SongPhase(), GainDB: v.GainDB, OffsetFrames: v.OffsetFrames})
 	}
 	for _, v := range s.Arrange.Markers {
 		p.Arrange.Markers = append(p.Arrange.Markers, Marker{ID: v.Name, AtTick: v.AtTick})
@@ -88,6 +91,12 @@ func arrangementSource(a *Arrangement) string {
 		fmt.Fprintf(&out, "\n  place %s %s %s {\n    at = %dticks\n    length = %dticks", p.ID, p.Track, p.Content, p.AtTick, p.LengthTicks)
 		if p.SongPhase {
 			out.WriteString("\n    phase = song")
+		}
+		if p.GainDB != nil {
+			fmt.Fprintf(&out, "\n    gain = %sdB", decimal(*p.GainDB))
+		}
+		if p.OffsetFrames != 0 {
+			fmt.Fprintf(&out, "\n    offset = %dframes", p.OffsetFrames)
 		}
 		out.WriteString("\n  }")
 	}
@@ -136,8 +145,11 @@ func validateArrangementProject(p *Project) error {
 	for _, v := range p.Patterns {
 		s.Patterns = append(s.Patterns, notation.Pattern{Name: v.ID, Kind: v.Kind})
 	}
+	for _, v := range p.Assets {
+		s.Assets = append(s.Assets, notation.Asset{Name: v.Name, Path: v.Path, SHA256: v.SHA256, Format: v.Format, Source: v.Source, Frames: v.Frames, RateHz: v.RateHz, Channels: v.Channels})
+	}
 	for _, v := range p.Clips {
-		s.Clips = append(s.Clips, notation.Clip{Name: v.Name})
+		s.Clips = append(s.Clips, notation.Clip{Name: v.Name, Asset: v.Asset, StartFrame: v.StartFrame, EndFrame: v.EndFrame, GainDB: v.GainDB, FadeInFrames: v.FadeInFrames, FadeOutFrames: v.FadeOutFrames, FadeInShape: v.FadeInShape, FadeOutShape: v.FadeOutShape, Reverse: v.Reverse})
 	}
 	for _, v := range p.Kits {
 		s.Kits = append(s.Kits, notation.Kit{Name: v.ID})
@@ -147,7 +159,13 @@ func validateArrangementProject(p *Project) error {
 		if v.SongPhase {
 			params = append(params, notation.Param{Name: "phase", Value: "song"})
 		}
-		s.Arrange.Placements = append(s.Arrange.Placements, notation.Placement{Name: v.ID, Track: v.Track, Content: v.Content, AtTick: v.AtTick, LengthTicks: v.LengthTicks, Params: params})
+		if v.GainDB != nil {
+			params = append(params, notation.Param{Name: "gain", Value: strconv.FormatFloat(*v.GainDB, 'f', -1, 64) + "dB"})
+		}
+		if v.OffsetFrames != 0 {
+			params = append(params, notation.Param{Name: "offset", Value: strconv.FormatInt(v.OffsetFrames, 10) + "frames"})
+		}
+		s.Arrange.Placements = append(s.Arrange.Placements, notation.Placement{Name: v.ID, Track: v.Track, Content: v.Content, AtTick: v.AtTick, LengthTicks: v.LengthTicks, Params: params, GainDB: v.GainDB, OffsetFrames: v.OffsetFrames})
 	}
 	for _, v := range p.Arrange.Markers {
 		s.Arrange.Markers = append(s.Arrange.Markers, notation.Marker{Name: v.ID, AtTick: v.AtTick, Params: []notation.Param{{Name: "at", Value: strconv.FormatInt(v.AtTick, 10) + "ticks"}}})

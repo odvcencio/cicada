@@ -194,6 +194,7 @@ func patchTimelineArrangement(source []byte, file string, score *notation.Score,
 		}
 		id := walker.Text(walker.Field(n, "name"))
 		var keep bool
+		var zeroOffset bool
 		for _, part := range t.parts {
 			settings := PlacementSettings{}
 			if kind == "marker_decl" {
@@ -213,6 +214,7 @@ func patchTimelineArrangement(source []byte, file string, score *notation.Score,
 				if start >= stop {
 					continue
 				}
+				zeroOffset = false
 				if start != p.AtTick || stop != p.AtTick+p.LengthTicks {
 					clip, declaration, err := timelineClipWindow(score, plan, t.meter, p, start, stop, name)
 					if err != nil {
@@ -220,6 +222,8 @@ func patchTimelineArrangement(source []byte, file string, score *notation.Score,
 					}
 					settings.Length = strconv.FormatInt(stop-start, 10) + "ticks"
 					settings.Content = clip
+					// The new clip window starts where the offset and the cut put it.
+					zeroOffset = declaration != "" && p.OffsetFrames != 0
 					if declaration != "" {
 						content.WriteString(nl + strings.ReplaceAll(declaration, "\n", nl) + nl)
 					}
@@ -235,7 +239,7 @@ func patchTimelineArrangement(source []byte, file string, score *notation.Score,
 				keptClips++
 			}
 			if part.copy || keep {
-				row, err := timelineCopyRegion(source, n, walker, name(id), &settings)
+				row, err := timelineCopyRegion(source, n, walker, name(id), &settings, zeroOffset)
 				if err != nil {
 					return nil, changes, err
 				}
@@ -251,6 +255,11 @@ func patchTimelineArrangement(source []byte, file string, score *notation.Score,
 				return nil, changes, err
 			}
 			spans = append(spans, patches...)
+			if zeroOffset {
+				if span, ok := placementOffsetSpan(n, walker, 0, file); ok {
+					spans = append(spans, span)
+				}
+			}
 			if kind == "place_decl" && part.shift != 0 {
 				changes.moved++
 			}
@@ -283,11 +292,29 @@ func patchTimelineArrangement(source []byte, file string, score *notation.Score,
 	return updated, changes, err
 }
 
-func timelineCopyRegion(source []byte, node *gts.Node, walker *walk.Walker, name string, settings *PlacementSettings) (string, error) {
+// placementOffsetSpan rewrites a placement's offset to zero: a cut that moved
+// the offset into a new clip window leaves none for the placement to skip.
+func placementOffsetSpan(node *gts.Node, walker *walk.Walker, offset int, file string) (Span, bool) {
+	for i := 0; i < node.NamedChildCount(); i++ {
+		param := node.NamedChild(i)
+		if walker.Type(param) == "param_decl" && walker.Text(walker.Field(param, "name")) == "offset" {
+			value := walker.Field(param, "value")
+			return Span{int(value.StartByte()) - offset, int(value.EndByte()) - offset, "0frames", file}, true
+		}
+	}
+	return Span{}, false
+}
+
+func timelineCopyRegion(source []byte, node *gts.Node, walker *walk.Walker, name string, settings *PlacementSettings, zeroOffset bool) (string, error) {
 	start := int(node.StartByte())
 	patches, err := placementFieldSpans(node, walker, settings, start, "")
 	if err != nil {
 		return "", err
+	}
+	if zeroOffset {
+		if span, ok := placementOffsetSpan(node, walker, start, ""); ok {
+			patches = append(patches, span)
+		}
 	}
 	id := walker.Field(node, "name")
 	patches = append(patches, Span{int(id.StartByte()) - start, int(id.EndByte()) - start, name, ""})

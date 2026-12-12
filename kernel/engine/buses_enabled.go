@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"fmt"
 	"math"
 
 	"m31labs.dev/cicada/kernel"
@@ -32,12 +33,25 @@ type groupBusSend struct {
 	pre  bool
 }
 
+// groupBusBusSend is a send to another user group bus; bus is its 0-based index.
+type groupBusBusSend struct {
+	gain float32
+	bus  uint8
+	pre  bool
+	// delay holds the send back by the latency of its source's out path, so
+	// the send reaches the target with the dry signal and not before it. It is
+	// nil when that latency is zero.
+	delay *mix.Delay
+}
+
 type groupBusState struct {
 	mix          mix.Track
 	targetMix    mix.Track
 	gainDB, pan  float32
 	mixSmooth    float32
 	off          bool
+	mute         bool
+	busSends     []groupBusBusSend
 	outMaster    bool
 	outGroupBus  uint8
 	chain        *trackEffectChain
@@ -63,6 +77,7 @@ type sceneGroupBusParameters struct {
 type groupBusEngineState struct {
 	groupBuses        []groupBusState
 	groupBusOrder     []int
+	trackBusSends     [][]groupBusBusSend
 	hasGroupBuses     bool
 	hasTrackSidechain bool
 	hasBusSidechain   bool
@@ -89,6 +104,9 @@ func (e *Engine) initGroupBuses(cfg *Config) error {
 		}
 	}
 	if len(cfg.GroupBuses) == 0 {
+		if r := cfg.Routing; r != nil && (len(r.TrackBusSends) > 0 || len(r.BusBusSends) > 0) {
+			return engineError("bus sends need group buses")
+		}
 		return nil
 	}
 	var bySlot [MaxReturns]int
@@ -129,6 +147,7 @@ func (e *Engine) initGroupBuses(cfg *Config) error {
 			pan:         float32(b.Pan),
 			mixSmooth:   e.paramAlpha[kernel.ParamMixBusLevel],
 			off:         b.Off,
+			mute:        b.Mute,
 			outMaster:   b.OutMaster,
 			outGroupBus: b.OutGroupBus,
 			sendA:       float32(b.SendA),
@@ -169,6 +188,26 @@ func (e *Engine) initGroupBuses(cfg *Config) error {
 		}
 		buses[i] = state
 	}
+	if r := cfg.Routing; r != nil && (len(r.TrackBusSends) > 0 || len(r.BusBusSends) > 0) {
+		if len(r.TrackBusSends) > cfg.Tracks || len(r.BusBusSends) > len(buses) {
+			return engineError("bus send lists exceed the tracks or group buses")
+		}
+		e.trackBusSends = make([][]groupBusBusSend, cfg.Tracks)
+		for track, sends := range r.TrackBusSends {
+			list, err := newGroupBusSends(sends, len(buses), -1)
+			if err != nil {
+				return err
+			}
+			e.trackBusSends[track] = list
+		}
+		for bus, sends := range r.BusBusSends {
+			list, err := newGroupBusSends(sends, len(buses), bus)
+			if err != nil {
+				return err
+			}
+			buses[bus].busSends = list
+		}
+	}
 	order, err := sortGroupBusesDAG(buses)
 	if err != nil {
 		return err
@@ -185,9 +224,38 @@ func (e *Engine) initGroupBuses(cfg *Config) error {
 			b.totalLatency = b.latency
 		}
 	}
+	// A send leaves its source before the source's out buses add their chain
+	// latency, so it is delayed by that latency to arrive with the dry path.
+	for track, sends := range e.trackBusSends {
+		if err := delayGroupBusSends(sends, buses, cfg.GroupBuses, int(cfg.Track[track].GroupBus), fmt.Sprintf("track %d", track+1)); err != nil {
+			return err
+		}
+	}
+	for i := range buses {
+		if err := delayGroupBusSends(buses[i].busSends, buses, cfg.GroupBuses, int(buses[i].outGroupBus), "bus "+groupBusLabel(cfg.GroupBuses, i)); err != nil {
+			return err
+		}
+	}
 	e.groupBuses = buses
 	e.groupBusOrder = order
 	e.hasGroupBuses = true
+	return nil
+}
+
+// delayGroupBusSends gives each send a delay line of the latency of the out
+// bus (1-based, 0 for none) and every bus above it.
+func delayGroupBusSends(sends []groupBusBusSend, buses []groupBusState, configs []GroupBusConfig, out int, from string) error {
+	if out == 0 || out > len(buses) || buses[out-1].totalLatency == 0 {
+		return nil
+	}
+	for i := range sends {
+		d, err := mix.NewDelay(buses[out-1].totalLatency)
+		if err != nil {
+			return engineError(fmt.Sprintf("send from %s to bus %s needs a delay of %d frames to arrive with the dry path: %v",
+				from, groupBusLabel(configs, int(sends[i].bus)), buses[out-1].totalLatency, err))
+		}
+		sends[i].delay = d
+	}
 	return nil
 }
 
@@ -208,6 +276,17 @@ func sortGroupBusesDAG(buses []groupBusState) ([]int, error) {
 				}
 			}
 		}
+		for _, s := range buses[i].busSends {
+			target := int(s.bus)
+			if state[target] == 1 {
+				return engineError("group bus output routing forms a cycle")
+			}
+			if state[target] == 0 {
+				if err := visit(target); err != nil {
+					return err
+				}
+			}
+		}
 		state[i] = 2
 		return nil
 	}
@@ -223,6 +302,9 @@ func sortGroupBusesDAG(buses []groupBusState) ([]int, error) {
 	for i := range buses {
 		if out := buses[i].outGroupBus; out > 0 {
 			inDegree[out-1]++
+		}
+		for _, s := range buses[i].busSends {
+			inDegree[s.bus]++
 		}
 	}
 	var queued [MaxGroupBuses]bool
@@ -242,8 +324,60 @@ func sortGroupBusesDAG(buses []groupBusState) ([]int, error) {
 		if out := buses[picked].outGroupBus; out > 0 {
 			inDegree[out-1]--
 		}
+		for _, s := range buses[picked].busSends {
+			inDegree[s.bus]--
+		}
 	}
 	return order, nil
+}
+
+// newGroupBusSends checks one source's sends to group buses. self is the
+// 0-based index of the sending bus, or -1 for a track.
+func newGroupBusSends(sends []BusSendConfig, buses, self int) ([]groupBusBusSend, error) {
+	if len(sends) > MaxGroupBuses {
+		return nil, engineError("a source sends to at most eight group buses")
+	}
+	var list []groupBusBusSend
+	seen := uint16(0)
+	for _, s := range sends {
+		if s.Bus == 0 || int(s.Bus) > buses || int(s.Bus)-1 == self || seen&(1<<s.Bus) != 0 ||
+			math.IsNaN(s.Gain) || math.IsInf(s.Gain, 0) || s.Gain < 0 || s.Gain > 1 {
+			return nil, engineError("a group bus send needs another group bus, at most once, and a gain from 0 to 1")
+		}
+		seen |= 1 << s.Bus
+		if s.Gain > 0 {
+			list = append(list, groupBusBusSend{gain: float32(s.Gain), bus: s.Bus - 1, pre: s.Pre})
+		}
+	}
+	return list, nil
+}
+
+// addTrackBusSends adds a track's sends to group buses with the expressions
+// the sends to extra returns use, so a send to a bus carries the samples a
+// send of the same level to a return carries.
+func (e *Engine) addTrackBusSends(track int, left, right float32, v *voiceSlot) {
+	if e.trackBusSends == nil {
+		return
+	}
+	if v.muteGain <= 0 || v.sourceOff {
+		e.drainTrackBusSends(track)
+		return
+	}
+	for i := range e.trackBusSends[track] {
+		send := &e.trackBusSends[track][i]
+		b := &e.groupBuses[send.bus]
+		var l, r float32
+		if send.pre {
+			l, r = float32(left*send.gain*v.muteGain), float32(right*send.gain*v.muteGain)
+		} else {
+			l, r = float32(left*v.mix.Left*v.muteGain*send.gain), float32(right*v.mix.Right*v.muteGain*send.gain)
+		}
+		if send.delay != nil {
+			l, r = send.delay.Process(l, r)
+		}
+		b.sumL += l
+		b.sumR += r
+	}
 }
 
 //go:noinline
@@ -336,6 +470,18 @@ func (e *Engine) resetGroupBuses() {
 		b.sumL, b.sumR = 0, 0
 		if b.chain != nil {
 			b.chain.Reset()
+		}
+		for j := range b.busSends {
+			if d := b.busSends[j].delay; d != nil {
+				d.Reset()
+			}
+		}
+	}
+	for _, sends := range e.trackBusSends {
+		for j := range sends {
+			if d := sends[j].delay; d != nil {
+				d.Reset()
+			}
 		}
 	}
 	if len(e.sidechainTap) > 0 {
@@ -439,7 +585,11 @@ func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, send
 			b.mix.Right += float32((b.targetMix.Right - b.mix.Right) * b.mixSmooth)
 		}
 		outL, outR := float32(bL*b.mix.Left), float32(bR*b.mix.Right)
-		if !b.off {
+		if b.mute {
+			// A muted bus is silent and sends nothing; automation cannot lift it.
+			outL, outR = 0, 0
+		}
+		if !b.off && !b.mute {
 			if b.sendA > 0 {
 				if b.sendAPre {
 					*sendAL += float32(bL * b.sendA)
@@ -458,6 +608,21 @@ func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, send
 					*sendBR += float32(outR * b.sendB)
 				}
 			}
+			for i := range b.busSends {
+				s := &b.busSends[i]
+				target := &e.groupBuses[s.bus]
+				var l, r float32
+				if s.pre {
+					l, r = float32(bL*s.gain), float32(bR*s.gain)
+				} else {
+					l, r = float32(outL*s.gain), float32(outR*s.gain)
+				}
+				if s.delay != nil {
+					l, r = s.delay.Process(l, r)
+				}
+				target.sumL += l
+				target.sumR += r
+			}
 			if returnsEnabled && e.routing != nil {
 				for _, s := range b.extraSends {
 					r := &e.routing.returns[s.ret]
@@ -468,6 +633,16 @@ func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, send
 						r.sendL += float32(outL * s.gain)
 						r.sendR += float32(outR * s.gain)
 					}
+				}
+			}
+		} else {
+			// An off or muted bus sends silence, which keeps its delay lines moving.
+			for i := range b.busSends {
+				if d := b.busSends[i].delay; d != nil {
+					l, r := d.Process(0, 0)
+					target := &e.groupBuses[b.busSends[i].bus]
+					target.sumL += l
+					target.sumR += r
 				}
 			}
 		}
@@ -559,4 +734,33 @@ func (e *Engine) authoredGroupBusValue(lane automationLane, base *sceneParameter
 	default:
 		return 0, false
 	}
+}
+
+// drainTrackBusSends feeds a track's send delay lines one frame of silence and
+// adds what leaves them to the target buses. A muted track, and a track off
+// the layer mask, call it each frame, so a tail in flight drains as the dry
+// path's own latency does and nothing old comes out later. It allocates
+// nothing and does nothing for a track with no delayed send.
+func (e *Engine) drainTrackBusSends(track int) {
+	if e.trackBusSends == nil {
+		return
+	}
+	for i := range e.trackBusSends[track] {
+		send := &e.trackBusSends[track][i]
+		if send.delay == nil {
+			continue
+		}
+		l, r := send.delay.Process(0, 0)
+		b := &e.groupBuses[send.bus]
+		b.sumL += l
+		b.sumR += r
+	}
+}
+
+// groupBusLabel names group bus i (0-based) for a message.
+func groupBusLabel(configs []GroupBusConfig, i int) string {
+	if i < len(configs) && configs[i].Name != "" {
+		return configs[i].Name
+	}
+	return fmt.Sprintf("%d", i+1)
 }

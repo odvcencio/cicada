@@ -7,6 +7,7 @@ import (
 	"m31labs.dev/cicada/musictime"
 	"math"
 	"strconv"
+	"strings"
 )
 
 type Arrangement struct {
@@ -24,6 +25,11 @@ type Placement struct {
 	AtTick, LengthTicks  int64
 	Params               []Param
 	Position             Position
+	// GainDB is the placement gain of an audio placement, added to the
+	// clip's gain; nil means none. OffsetFrames is the number of source frames
+	// the placement skips at the start of its clip's region.
+	GainDB       *float64
+	OffsetFrames int64
 }
 
 // SongPhase reports whether the pattern follows the transport's pattern clock.
@@ -85,14 +91,86 @@ func resolveArrangementTicks(s *Score) {
 		}
 		return at, length
 	}
+	var clips []Clip
+	var assets []Asset
 	for i := range s.Arrange.Placements {
 		p := &s.Arrange.Placements[i]
 		p.AtTick, p.LengthTicks = ticks(p.Params)
+		if _, ok := findParam(p.Params, "gain"); ok || hasParam(p.Params, "offset") {
+			if clips == nil {
+				assets, clips, _, _ = resolveAudio(s)
+			}
+			p.GainDB, p.OffsetFrames, _ = placementAudio(p.Params, p.Content, clips, assets)
+		}
 	}
 	for i := range s.Arrange.Markers {
 		m := &s.Arrange.Markers[i]
 		m.AtTick, _ = ticks(m.Params)
 	}
+}
+
+func hasParam(params []Param, name string) bool {
+	_, ok := findParam(params, name)
+	return ok
+}
+
+// placementAudioIssue is one refusal of a placement's gain or offset field.
+type placementAudioIssue struct {
+	Code, Message string
+	Position      Position
+}
+
+// placementAudio reads the gain and offset fields of a placement of the
+// named clip. clips and assets are the resolved audio of the score. It returns
+// the values it could read and one issue for each field it refuses.
+func placementAudio(params []Param, content string, clips []Clip, assets []Asset) (*float64, int64, []placementAudioIssue) {
+	var gain *float64
+	var offset int64
+	var issues []placementAudioIssue
+	var clip *Clip
+	for i := range clips {
+		if clips[i].Name == content {
+			clip = &clips[i]
+			break
+		}
+	}
+	var asset *Asset
+	if clip != nil {
+		for i := range assets {
+			if assets[i].Name == clip.Asset {
+				asset = &assets[i]
+				break
+			}
+		}
+	}
+	if f, ok := findParam(params, "gain"); ok {
+		v, err := strconv.ParseFloat(strings.TrimSuffix(f.Value, "dB"), 64)
+		switch {
+		case err != nil || !strings.HasSuffix(f.Value, "dB") || math.IsNaN(v) || math.IsInf(v, 0) || v < -60 || v > 24:
+			issues = append(issues, placementAudioIssue{"CICADA-CLIP-RANGE", "placement gain " + strconv.Quote(f.Value) + " is not in -60..24dB", f.ValuePosition})
+		case clip != nil && (clip.GainDB+v < -60 || clip.GainDB+v > 24):
+			issues = append(issues, placementAudioIssue{"CICADA-CLIP-RANGE", fmt.Sprintf("clip gain %gdB plus placement gain %gdB is not in -60..24dB", clip.GainDB, v), f.ValuePosition})
+		default:
+			gain = &v
+		}
+	}
+	if f, ok := findParam(params, "offset"); ok {
+		if asset == nil {
+			// The clip or its asset is refused elsewhere; only whole frames can be read.
+			if v, err := SourceFrames(f.Value, 1); err == nil && strings.HasSuffix(f.Value, "frames") {
+				offset = v
+			}
+		} else if v, err := SourceFrames(f.Value, asset.RateHz); err != nil {
+			issues = append(issues, placementAudioIssue{"CICADA-CLIP-RANGE", "placement offset " + strconv.Quote(f.Value) + " is not an exact number of source frames in frames, s, or ms", f.ValuePosition})
+		} else if length := clip.EndFrame - clip.StartFrame; v < 0 || v >= length {
+			issues = append(issues, placementAudioIssue{"CICADA-CLIP-RANGE", fmt.Sprintf("placement offset %d frames is not in 0..%d, one frame less than the length of clip %s", v, length-1, clip.Name), f.ValuePosition})
+		} else if v > 0 && v < clip.FadeInFrames {
+			issues = append(issues, placementAudioIssue{"CICADA-CLIP-RANGE", fmt.Sprintf("placement offset %d frames is inside the %d-frame fade-in of clip %s, which a placement with an offset does not play; use an offset of 0 or at least %d frames", v, clip.FadeInFrames, clip.Name, clip.FadeInFrames), f.ValuePosition})
+		} else {
+			offset = v
+		}
+	}
+	return gain, offset, issues
 }
 
 func ValidateArrangement(s *Score) []Diagnostic {
@@ -132,6 +210,9 @@ func ValidateArrangement(s *Score) []Diagnostic {
 				}
 				continue
 			}
+			if placement && (f.Name == "gain" || f.Name == "offset") {
+				continue // read by placementAudio
+			}
 			if f.Name != "at" && (!placement || f.Name != "length") {
 				add("CICADA-ARRANGEMENT", "unknown arrangement field "+f.Name, f.Position)
 				continue
@@ -147,6 +228,7 @@ func ValidateArrangement(s *Score) []Diagnostic {
 			add("CICADA-ARRANGEMENT", "expected at and placement length fields", p)
 		}
 	}
+	audioAssets, audioClips, _, _ := resolveAudio(s)
 	for _, p := range a.Placements {
 		fields(p.Name, p.Params, p.AtTick, p.LengthTicks, true, p.Position)
 		if p.AtTick < 0 || p.LengthTicks <= 0 || p.AtTick > 1<<53-1-p.LengthTicks {
@@ -163,7 +245,21 @@ func ValidateArrangement(s *Score) []Diagnostic {
 			add("CICADA-REFERENCE", "unknown placement track "+p.Track, p.Position)
 			continue
 		}
+		if track.Kind != "audio" {
+			for _, name := range []string{"gain", "offset"} {
+				if f, ok := findParam(p.Params, name); ok {
+					add("CICADA-ARRANGEMENT", "gain and offset need an audio placement", f.Position)
+				}
+			}
+		}
 		if track.Kind == "audio" {
+			gain, offset, issues := placementAudio(p.Params, p.Content, audioClips, audioAssets)
+			for _, issue := range issues {
+				add(issue.Code, issue.Message, issue.Position)
+			}
+			if len(issues) == 0 && (!sameOptional(gain, p.GainDB) || offset != p.OffsetFrames) {
+				add("CICADA-ARRANGEMENT", "source and typed placement gain or offset differ", p.Position)
+			}
 			if _, ok := findParam(p.Params, "phase"); ok {
 				add("CICADA-ARRANGEMENT", "phase requires a pattern placement", p.Position)
 			}

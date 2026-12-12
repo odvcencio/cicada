@@ -239,6 +239,9 @@ type stemGroupBus struct {
 	Off           bool    `json:"off,omitempty"`
 	HasInserts    bool    `json:"has_inserts,omitempty"`
 	HasAutomation bool    `json:"has_automation,omitempty"`
+	// HasSends is set when a track or another bus sends to this bus, so its
+	// input is more than the tracks routed to it.
+	HasSends bool `json:"has_sends,omitempty"`
 }
 
 func newStemOutput(dir string, p *project.Project, report Report, opts Options, seed uint64) (*stemOutput, error) {
@@ -343,6 +346,17 @@ func newStemOutputWithReturns(dir string, p *project.Project, report Report, opt
 				}
 			}
 		}
+		hasSends := false
+		for _, track := range p.Tracks {
+			for _, send := range track.Mixer.Sends {
+				hasSends = hasSends || send.To == bus.ID
+			}
+		}
+		for _, other := range p.Buses {
+			for _, send := range other.Mixer.Sends {
+				hasSends = hasSends || send.To == bus.ID
+			}
+		}
 		names = append(names, "bus-"+bus.ID+".wav")
 		skip = append(skip, partial)
 		stems.manifest.GroupBuses = append(stems.manifest.GroupBuses, stemGroupBus{
@@ -353,6 +367,7 @@ func newStemOutputWithReturns(dir string, p *project.Project, report Report, opt
 			Off:           bus.Mixer.Mute,
 			HasInserts:    hasInserts,
 			HasAutomation: hasAuto,
+			HasSends:      hasSends,
 		})
 	}
 	names = append(names, "music.wav", "sfx.wav", "master.wav")

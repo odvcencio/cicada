@@ -560,7 +560,7 @@ func editMixerSend(source []byte, walker *walk.Walker, decl *gts.Node, owner, ta
 		return nil, "", "", LineRange{}, fmt.Errorf("invalid send destination %q", target)
 	}
 	effect := FindNotationEffect(score, target)
-	if effect == nil && target != "music" && target != "sfx" {
+	if effect == nil && target != "music" && target != "sfx" && !notationHasUserBus(score, target) {
 		return nil, "", "", LineRange{}, fmt.Errorf("send references unknown effect %s", target)
 	}
 	var request mixerSendValue
@@ -1213,6 +1213,16 @@ func mixerFieldOrder(field string) int {
 	default:
 		return int(^uint(0) >> 1)
 	}
+}
+
+// notationHasUserBus reports whether the score declares a group bus named name.
+func notationHasUserBus(score *notation.Score, name string) bool {
+	for _, bus := range score.Buses {
+		if bus.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func FindNotationEffect(score *notation.Score, name string) *notation.Effect {

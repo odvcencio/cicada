@@ -1117,6 +1117,13 @@ func validateTrackMixer(score *Score, track Track, effects map[string]Effect, na
 		case "send":
 			effect, ok := effects[param.Target]
 			if !ok {
+				if isUserBusName(score, param.Target) {
+					validateSendLevel(param.Value, param.ValuePosition, add)
+					if outputTarget(track.Params) == param.Target {
+						add("CICADA-ROUTE", "track "+track.Name+" sends to bus "+param.Target+", which is also its out; it would feed the bus twice", "error", param.Position)
+					}
+					continue
+				}
 				if param.Target == "music" || param.Target == "sfx" || namespace[param.Target] == "bus" {
 					add("CICADA-UNSUPPORTED", "send to bus "+param.Target+" is not implemented", "error", param.Position)
 				} else {
@@ -1242,6 +1249,15 @@ func validateGroupBus(score *Score, bus Bus, effects map[string]Effect, namespac
 		case "send":
 			effect, ok := effects[param.Target]
 			if !ok {
+				if userBuses[param.Target] {
+					validateSendLevel(param.Value, param.ValuePosition, add)
+					if param.Target == bus.Name {
+						add("CICADA-ROUTE", "bus "+bus.Name+" cannot send to itself", "error", param.Position)
+					} else if outputTarget(bus.Params) == param.Target {
+						add("CICADA-ROUTE", "bus "+bus.Name+" sends to bus "+param.Target+", which is also its out; it would feed the bus twice", "error", param.Position)
+					}
+					continue
+				}
 				if param.Target == "music" || param.Target == "sfx" || namespace[param.Target] == "bus" {
 					add("CICADA-UNSUPPORTED", "send to bus "+param.Target+" is not implemented", "error", param.Position)
 				} else {
@@ -1279,7 +1295,18 @@ func validateGroupBus(score *Score, bus Bus, effects map[string]Effect, namespac
 				add("CICADA-PARAM", "send_pre must be true or false", "error", param.ValuePosition)
 			}
 			legacyPre = param.Value == "true" || param.Value == "on"
-		case "mute", "solo":
+		case "mute":
+			on, ok := mixerSwitch(param.Value)
+			if !ok {
+				add("CICADA-PARAM", "mute must be on or off", "error", param.ValuePosition)
+			} else if on {
+				for _, other := range bus.Params {
+					if other.Name == "level" && other.Value == "off" {
+						add("CICADA-PARAM", bus.Name+" bus sets level = off and mute = on; level = off a level automation can lift, mute nothing can, so keep one of them", "error", param.Position)
+					}
+				}
+			}
+		case "solo":
 			add("CICADA-UNSUPPORTED", bus.Name+" bus "+param.Name+" is not implemented", "error", param.Position)
 		default:
 			add("CICADA-PARAM", "unknown bus mixer setting "+param.Name, "error", param.Position)
@@ -1299,30 +1326,64 @@ func validateGroupBus(score *Score, bus Bus, effects map[string]Effect, namespac
 	}
 }
 
+// isUserBusName reports whether name is a user-declared group bus.
+func isUserBusName(score *Score, name string) bool {
+	if name == "music" || name == "sfx" {
+		return false
+	}
+	for _, bus := range score.Buses {
+		if bus.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// outputTarget returns the value of a track's out (or bus) setting, or "".
+func outputTarget(params []Param) string {
+	target := ""
+	for _, param := range params {
+		if param.Name == "out" || param.Name == "bus" {
+			target = param.Value
+		}
+	}
+	return target
+}
+
+// validateGroupBusCycles reports a cycle among the user buses. A bus feeds
+// another through its out and through each send to it, so both are edges.
 func validateGroupBusCycles(buses []Bus, userBuses map[string]bool, add func(string, string, string, Position)) {
-	outOf := make(map[string]string, len(userBuses))
-	posOf := make(map[string]Position, len(userBuses))
+	type edge struct {
+		to   string
+		kind string
+		pos  Position
+	}
+	edges := make(map[string][]edge, len(userBuses))
 	for _, bus := range buses {
 		if !userBuses[bus.Name] {
 			continue
 		}
-		posOf[bus.Name] = bus.Position
+		var out []edge
+		var sends []edge
 		for _, param := range bus.Params {
-			if param.Name == "out" && userBuses[param.Value] {
-				outOf[bus.Name] = param.Value
-				posOf[bus.Name] = param.ValuePosition
+			switch {
+			case param.Name == "out" && userBuses[param.Value]:
+				out = []edge{{param.Value, "output", param.ValuePosition}}
+			case param.Name == "send" && userBuses[param.Target] && param.Target != bus.Name:
+				sends = append(sends, edge{param.Target, "send", param.Position})
 			}
 		}
+		edges[bus.Name] = append(out, sends...)
 	}
 	state := make(map[string]uint8, len(userBuses))
 	var visit func(string)
 	visit = func(id string) {
 		state[id] = 1
-		if dep, ok := outOf[id]; ok {
-			if state[dep] == 1 {
-				add("CICADA-ROUTE", "bus "+id+" output routing forms a cycle involving "+dep, "error", posOf[id])
-			} else if state[dep] == 0 {
-				visit(dep)
+		for _, e := range edges[id] {
+			if state[e.to] == 1 {
+				add("CICADA-ROUTE", "bus "+id+" "+e.kind+" routing forms a cycle involving "+e.to, "error", e.pos)
+			} else if state[e.to] == 0 {
+				visit(e.to)
 			}
 		}
 		state[id] = 2
