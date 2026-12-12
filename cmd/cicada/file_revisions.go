@@ -88,6 +88,11 @@ func (e *projectRevisionError) Error() string {
 	return fmt.Sprintf("project sources changed; intents target project source revision %s, project is at %s", e.Want, e.Got)
 }
 
+// Is reports a project revision that no longer holds as
+// edits.ErrProjectChanged, so callers that answer a concurrent change with a
+// conflict keep recognising it while the message still names the file.
+func (e *projectRevisionError) Is(target error) bool { return target == edits.ErrProjectChanged }
+
 // capturedScoreRevision captures the project revision of the saved
 // definitions as preparation reads them: the score files, the manifest and
 // the imported library definitions, sample payloads excluded
