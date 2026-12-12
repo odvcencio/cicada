@@ -6,11 +6,20 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/action"
 	"m31labs.dev/gosx/server"
 )
+
+type stemGroupBusView struct {
+	ID         string `json:"id"`
+	File       string `json:"file"`
+	Out        string `json:"out"`
+	HasInserts bool   `json:"has_inserts,omitempty"`
+	HasSends   bool   `json:"has_sends,omitempty"`
+}
 
 type stemsExportView struct {
 	ID                    string `json:"id"`
@@ -20,20 +29,30 @@ type stemsExportView struct {
 	State                 string `json:"state"`
 	Error                 string `json:"error"`
 	Tracks                int    `json:"tracks"`
-	Rate                  int    `json:"rate"`
-	Busy                  bool   `json:"busy"`
-	DownloadHidden        bool   `json:"downloadHidden"`
-	DownloadURL           string `json:"downloadURL"`
-	DownloadLabel         string `json:"downloadLabel"`
-	Progress              string `json:"progress"`
-	Version               string `json:"version"`
-	Delivery              string `json:"delivery"`
+	// Files, Returns, ExtraReturns, and GroupBuses are the backend's
+	// summary of the completed ZIP and its manifest (CIC-03).
+	Files          int                `json:"files"`
+	Returns        []string           `json:"returns,omitempty"`
+	ExtraReturns   []string           `json:"extra_returns,omitempty"`
+	GroupBuses     []stemGroupBusView `json:"group_buses,omitempty"`
+	Reconstruction string             `json:"reconstruction,omitempty"`
+	Rate           int                `json:"rate"`
+	Busy           bool               `json:"busy"`
+	DownloadHidden bool               `json:"downloadHidden"`
+	DownloadURL    string             `json:"downloadURL"`
+	DownloadLabel  string             `json:"downloadLabel"`
+	Progress       string             `json:"progress"`
+	Version        string             `json:"version"`
+	Delivery       string             `json:"delivery"`
 }
 
 func (v *stemsExportView) project() {
 	v.Busy = v.State == "queued" || v.State == "rendering" || v.State == "packaging"
 	v.DownloadHidden = v.ID == ""
 	v.DownloadURL, v.Version, v.Delivery = "", "", ""
+	if v.Reconstruction == "" {
+		v.Reconstruction = "Import the numbered tracks and return stems together at the same start. music.wav and sfx.wav are bus alternatives and master.wav is the compressed and limited reference: do not stack the buses or master on top of the individual tracks and returns."
+	}
 	v.DownloadLabel = "Download stems ZIP"
 	v.Progress = "Ready to render individual tracks."
 	switch v.State {
@@ -56,6 +75,19 @@ func (v *stemsExportView) project() {
 	}
 	v.DownloadURL = "/media/stem-exports/" + url.PathEscape(v.ID) + ".zip"
 	v.Delivery = fmt.Sprintf("%d tracks · %s Hz · stereo float32 WAV · 3-second tail", v.Tracks, strconv.Itoa(v.Rate))
+	if v.Files > 0 {
+		v.Delivery = fmt.Sprintf("%d tracks · %d WAV files · %s Hz · stereo float32 WAV · 3-second tail", v.Tracks, v.Files, strconv.Itoa(v.Rate))
+	}
+	if len(v.ExtraReturns) > 0 {
+		v.Delivery += " · extra returns " + strings.Join(v.ExtraReturns, ", ")
+	}
+	if len(v.GroupBuses) > 0 {
+		files := make([]string, len(v.GroupBuses))
+		for i, bus := range v.GroupBuses {
+			files[i] = bus.File
+		}
+		v.Delivery += fmt.Sprintf(" · %d group bus stems (%s)", len(v.GroupBuses), strings.Join(files, ", "))
+	}
 	switch {
 	case v.SourceRevision == "" || v.CurrentSourceRevision == "":
 		v.Version = "This ZIP's saved score version cannot be checked."
@@ -99,7 +131,7 @@ func (s *studioApp) stemsExportPanel(ctx *server.Context, v workspace, csrf stri
 	}
 	return gosx.El("details", gosx.Attrs(gosx.Attr("id", "stems-export"), gosx.Attr("class", "strip")),
 		gosx.El("summary", gosx.El("strong", gosx.Text("Individual tracks (stems)"))),
-		gosx.El("p", gosx.Text("Take your song into another DAW or send it to a collaborator. Download aligned tracks, shared effects, mix buses, and a reference master in one ZIP.")),
+		gosx.El("p", gosx.Text("Take your song into another DAW or send it to a collaborator. Download aligned tracks, effect returns (including any extra returns), group bus stems, and a reference master in one ZIP.")),
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Full saved song with a 3-second tail, in stereo float32 WAV. Track effects, levels, and panning are retained; tracks are not individually loudness-normalized.")),
 		s.form(v, csrf, "export-stems", "export-stems", hidden("source_revision", v.SourceRevision),
 			field("Stem sample rate", selectInput("rate", "48000", []string{"44100", "48000", "96000"})),
@@ -111,5 +143,5 @@ func (s *studioApp) stemsExportPanel(ctx *server.Context, v workspace, csrf stri
 			gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("data-gosx-live-bind", "version")), gosx.Text(status.Version)),
 			gosx.El("p", gosx.Attrs(gosx.Attr("class", "error"), gosx.Attr("data-gosx-live-bind", "error")), gosx.Text(status.Error)),
 			gosx.El("a", gosx.Attrs(gosx.Attr("href", status.DownloadURL), gosx.BoolAttr("download"), gosx.Attr("hidden", status.DownloadHidden), gosx.Attr("data-gosx-live-bind-attr", "href:downloadURL,hidden:downloadHidden"), gosx.Attr("data-gosx-live-bind", "downloadLabel")), gosx.Text(status.DownloadLabel))),
-		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("For mixing, import the numbered tracks and return-a/b at the same start. music.wav and sfx.wav are bus alternatives; master.wav is the compressed and limited reference. Do not stack the buses or master on top of the individual tracks.")))
+		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.Attr("data-gosx-live-bind", "reconstruction")), gosx.Text(status.Reconstruction)))
 }

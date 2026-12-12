@@ -14,14 +14,20 @@ type exportView struct {
 	ID                    string `json:"id"`
 	Revision              string `json:"revision"`
 	SourceRevision        string `json:"source_revision"`
+	JobSourceRevision     string `json:"job_source_revision"`
 	CurrentSourceRevision string `json:"current_source_revision"`
-	State                 string `json:"state"`
-	Path                  string `json:"path,omitempty"`
-	FileName              string `json:"fileName"`
-	Error                 string `json:"error"`
-	Pass                  int    `json:"pass"`
-	PassLimit             int    `json:"pass_limit"`
-	Report                *struct {
+	// Downloadable and ArtifactState describe the last completed delivery,
+	// which stays available while a replacement renders or after it fails.
+	Downloadable  bool   `json:"downloadable,omitempty"`
+	ArtifactState string `json:"artifact_state,omitempty"`
+	DownloadName  string `json:"file_name"`
+	State         string `json:"state"`
+	Path          string `json:"path,omitempty"`
+	FileName      string `json:"fileName"`
+	Error         string `json:"error"`
+	Pass          int    `json:"pass"`
+	PassLimit     int    `json:"pass_limit"`
+	Report        *struct {
 		Target   float64 `json:"target_lufs"`
 		Achieved float64 `json:"achieved_lufs"`
 		TruePeak float64 `json:"true_peak_dbtp"`
@@ -41,12 +47,17 @@ func (v *exportView) project() {
 	// The private render service needs a local path, but the browser only
 	// needs the delivered file name. Do not expose workstation directories.
 	v.FileName = ""
-	if v.Path != "" {
+	if v.DownloadName != "" {
+		// The friendly name the backend publishes at download time.
+		v.FileName = path.Base(strings.ReplaceAll(v.DownloadName, "\\", "/"))
+		v.DownloadName = ""
+	} else if v.Path != "" {
 		v.FileName = path.Base(strings.ReplaceAll(v.Path, "\\", "/"))
-		v.Path = ""
 	}
+	v.Path = ""
 	v.Busy = v.State == "queued" || v.State == "rendering"
-	v.DownloadHidden = v.ID == "" || v.State != "succeeded" && v.State != "shortfall"
+	completed := v.State == "succeeded" || v.State == "shortfall"
+	v.DownloadHidden = v.ID == "" || !(completed || v.Downloadable)
 	v.DownloadLabel, v.DownloadURL, v.Progress = "Download WAV", "", v.State
 	if v.Busy && v.Pass > 0 {
 		v.Progress = fmt.Sprintf("Rendering · pass %d of %d", v.Pass, v.PassLimit)
@@ -74,9 +85,14 @@ func (v *exportView) project() {
 	if r := v.Report; r != nil {
 		v.Quality = fmt.Sprintf("%.1f LUFS (target %.1f) · %.1f dBTP · gain %+.1f dB · maximum limiting %.1f dB", r.Achieved, r.Target, r.TruePeak, r.Gain, r.Limiter)
 	}
-	if v.State == "shortfall" {
-		v.DownloadLabel = "Download shortfall WAV"
+	if v.State == "shortfall" || v.ArtifactState == "shortfall" && v.Downloadable && (v.Busy || v.State == "failed") {
 		v.Quality = "Loudness target was not reached. Inspect the shortfall render before delivery. " + v.Quality
+		if v.State == "shortfall" {
+			v.DownloadLabel = "Download shortfall WAV"
+		}
+	}
+	if v.Downloadable && (v.Busy || v.State == "failed") && v.Report != nil {
+		v.Quality = "Last completed render: " + v.Quality
 	}
 	v.Version = ""
 	if v.ID != "" {
@@ -86,7 +102,9 @@ func (v *exportView) project() {
 			v.DownloadLabel += " (version unverified)"
 		case v.SourceRevision != v.CurrentSourceRevision:
 			v.Version = "The score has changed since this render. Render again to include your latest saved edits."
-			if v.Busy {
+			if v.Busy && v.JobSourceRevision != "" && v.JobSourceRevision == v.CurrentSourceRevision {
+				v.Version = "The score has changed since the last completed render. Rendering the saved score."
+			} else if v.Busy {
 				v.Version = "Rendering an earlier saved version. Render again after this job finishes to include your latest edits."
 			}
 			v.DownloadLabel = "Download earlier render"
@@ -97,6 +115,14 @@ func (v *exportView) project() {
 			v.Version = "Rendering the saved score."
 		default:
 			v.Version = "This render matches the saved score."
+		}
+		if v.Downloadable && (v.Busy || v.State == "failed") &&
+			v.SourceRevision != "" && v.SourceRevision == v.CurrentSourceRevision {
+			if v.ArtifactState == "shortfall" {
+				v.DownloadLabel = "Download previous shortfall WAV"
+			} else {
+				v.DownloadLabel = "Download previous WAV"
+			}
 		}
 	}
 }

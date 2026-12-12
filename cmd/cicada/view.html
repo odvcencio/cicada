@@ -653,7 +653,7 @@ body[data-studio] .workspace.live-mode .projection > :not(#live-surface) { displ
           <div><dt>Largest limiter reduction</dt><dd data-report="largest_limiter_reduction_db">—</dd></div>
           <div><dt>DC correction</dt><dd data-report="dc_correction">—</dd></div>
         </dl>
-        <p class="section-note">The export is saved beside this score with names such as score-minus14LUFS.wav. A target shortfall is saved separately; starting another export deletes the previous shortfall render. Studio does not play the file.</p>
+        <p class="section-note">The download is named after the score and target, such as score-minus14LUFS.wav, or score-minus14LUFS-shortfall.wav for a target shortfall. Studio keeps the earlier render until a new one succeeds and never changes other files in the exports folder. Studio does not play the file.</p>
         <span class="sr-only" id="export-announcement" aria-live="polite" aria-atomic="true"></span>
       </div>
     </section>{{end}}

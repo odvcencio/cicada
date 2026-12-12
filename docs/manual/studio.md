@@ -1473,12 +1473,20 @@ appears when the current job completes. A shortfall render is labeled explicitly
 for inspection before delivery. Export states whether the render matches the
 saved score files and library definitions. If you save more edits, its link
 changes to **Download earlier render**;
-the earlier WAV remains available until you start another render. Undoing back
+the earlier WAV remains available while you start another render and after a
+failed attempt, and is replaced only when the new render succeeds. Undoing back
 to the rendered score restores the matching label without rendering again.
 Rendering checks the saved score files and library definitions loaded by Studio.
 If they change before the job starts, refresh Studio and review the saved song
 before rendering again. A rejected request keeps the previous WAV available.
-Starting another job invalidates its previous download link. Audio stays outside
+Each job renders into a private per-job artifact that Studio owns; the familiar
+name (such as `score-minus14LUFS.wav`, or `...-shortfall.wav` for a shortfall) is
+the download filename, published when you download. Studio never writes to,
+moves, or deletes that friendly path itself, so files already in the exports
+folder — including an earlier `score-minus14LUFS.wav` or
+`score-minus14LUFS-shortfall.wav` that Studio did not create — are left alone.
+Only the previous artifact Studio itself created is retired, and only once its
+replacement has succeeded. Audio stays outside
 the public asset bundle, and long downloads stream through the private service.
 Offline rendering uses the same Cicada kernel as Tymbal playback. See
 [exporting](exporting.md) for stems, MIDI, and verification commands.
@@ -1490,12 +1498,19 @@ Studio in a browser uses the browser's download settings.
 **Individual tracks (stems)** prepares the song for collaboration or a new mix
 in another DAW. Choose 44.1, 48, or 96 kHz, select **Render stems**, and download
 the ZIP when it completes. It contains aligned stereo float32 WAVs for every
-track, both shared effects returns, the music and SFX buses, and a master
+track, the shared effect returns — `return-a.wav` and `return-b.wav`, plus any
+extra returns such as `return-c.wav` when a second reverb takes the next slot —
+a `bus-<id>.wav` stem for every group bus, the music and SFX buses, and a master
 reference, plus a routing manifest. All files include the whole song and a
 three-second tail. Track effects, levels, and pan are retained; stems do not
-receive separate loudness normalization. Import the numbered tracks and effect
-returns together; use the bus and master files as alternatives or references,
-so the mix is not doubled.
+receive separate loudness normalization. The status reports the WAV count,
+extra returns, and group buses from the completed ZIP and its manifest, with
+reconstruction instructions for that delivery. Import the numbered tracks and
+all return stems together at the same start to reconstruct the mix; a group
+bus stem is a processed sum of the tracks routed to it (a nested bus already
+includes the buses inside it), so use a group bus instead of those tracks
+rather than stacking both; and use the music, SFX, and master files as
+alternatives or references, so the mix is not doubled.
 
 The previous successful stems ZIP stays available while a new job runs or if
 it fails. Saved edits mark the old ZIP as an earlier export. As with WAV, Studio
