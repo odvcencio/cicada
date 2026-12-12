@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"m31labs.dev/cicada/internal/audiobackend"
 	webhost "m31labs.dev/cicada/host/web"
+	"m31labs.dev/cicada/internal/audiobackend"
 )
 
 func TestStudioNativeCaptureCapabilityCannotBeBypassedBySavedSettings(t *testing.T) {
@@ -150,6 +152,10 @@ func TestStudioBrowserAudioRoutesServeImageWASMAndStatus(t *testing.T) {
 	}
 	if imgResp.Header().Get("X-Cicada-Tempo-Milli") == "" || imgResp.Header().Get("X-Cicada-Kernel-Flavor") != "cicada-kernel.wasm" {
 		t.Fatalf("browser image headers = %v", imgResp.Header())
+	}
+	imageSum := sha256.Sum256(imgResp.Body.Bytes())
+	if imgResp.Header().Get("X-Cicada-Image-ID") != hex.EncodeToString(imageSum[:]) || imgResp.Header().Get("X-Cicada-Source-Revision") == "" {
+		t.Fatalf("browser image identity headers = %v", imgResp.Header())
 	}
 	if badRate := studioCall(t, handler, "/api/audio/image?rate=22050", nil); badRate.Code != http.StatusBadRequest {
 		t.Fatalf("invalid rate = %d, want 400", badRate.Code)

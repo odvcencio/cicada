@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,7 +16,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"m31labs.dev/cicada/host/gamescore"
 	"m31labs.dev/cicada/host/kernelimage"
 	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/host/schedule"
@@ -28,7 +26,6 @@ import (
 	"m31labs.dev/cicada/kernel/analysis"
 	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/project"
-	"m31labs.dev/cicada/sdk/gosxhost"
 )
 
 type studioParamsResponse struct {
@@ -863,58 +860,26 @@ func (s *studio) browserAudioImage(w http.ResponseWriter, r *http.Request) {
 		}
 		rate = parsed
 	}
-	s.mu.Lock()
-	source, err := os.ReadFile(s.path)
-	if err != nil {
-		s.mu.Unlock()
-		studioJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	capture := r.URL.Query().Get("capture") == "1" || r.URL.Query().Get("capture") == "true"
+	snap, failure := s.prepareBrowserSnapshot(rate, capture)
+	if failure != nil {
+		studioJSON(w, failure.status, map[string]string{"error": failure.message, "code": failure.code})
 		return
 	}
-	revision := studioRevision(source)
-	p, err := compileStudioSource(s.path, source)
-	s.mu.Unlock()
-	if err != nil {
-		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
-		return
-	}
-	root, err := studioProjectRoot(s.path)
-	if err != nil {
-		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
-		return
-	}
-	cfg, err := schedule.CompileResident(p, root, rate, 128)
-	if err != nil {
-		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
-		return
-	}
-	image, err := kernelimage.Encode(cfg)
-	if err != nil {
-		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
-		return
-	}
-	countInBars := 1
-	if p.Live != nil && p.Live.CountInBars != nil {
-		countInBars = *p.Live.CountInBars
-	}
-	tempoMilli := uint32(0)
-	var reqCaps uint32
-	if len(image) >= 32 {
-		tempoMilli = binary.LittleEndian.Uint32(image[12:16])
-		reqCaps = gamescore.ImageCapabilities(image)
-	}
-	flavor := gosxhost.KernelName(gamescore.KernelFlavor(image))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Cicada-Revision", revision)
-	w.Header().Set("X-Cicada-Count-In-Bars", strconv.Itoa(countInBars))
-	w.Header().Set("X-Cicada-Tempo-Milli", strconv.FormatUint(uint64(tempoMilli), 10))
-	w.Header().Set("X-Cicada-Required-Capabilities", strconv.FormatUint(uint64(reqCaps), 10))
-	if flavor != "" {
-		w.Header().Set("X-Cicada-Kernel-Flavor", flavor)
+	w.Header().Set("X-Cicada-Image-ID", snap.key.ImageID)
+	w.Header().Set("X-Cicada-Revision", snap.revision)
+	w.Header().Set("X-Cicada-Source-Revision", snap.key.SourceRevision)
+	w.Header().Set("X-Cicada-Count-In-Bars", strconv.Itoa(snap.countInBars))
+	w.Header().Set("X-Cicada-Tempo-Milli", strconv.FormatUint(uint64(snap.tempoMilli), 10))
+	w.Header().Set("X-Cicada-Required-Capabilities", strconv.FormatUint(uint64(snap.requiredCaps), 10))
+	if snap.flavor != "" {
+		w.Header().Set("X-Cicada-Kernel-Flavor", snap.flavor)
 	}
-	w.Header().Set("ETag", `"`+revision+`"`)
+	w.Header().Set("ETag", `"`+snap.etag+`"`)
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(image)
+	_, _ = w.Write(snap.image)
 }
 
 func (s *studio) browserAudioSnapshotState() (studioAudioState, studioAudioRuntimeState) {
