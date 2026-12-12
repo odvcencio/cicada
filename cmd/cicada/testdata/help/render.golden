@@ -14,7 +14,7 @@ Flags:
   --block <frames>              offline render block size (default 4096)
   --loudness <LUFS>             target integrated loudness
   --true-peak-max <dBTP>        maximum true peak: with --loudness, the ceiling of the search (default -1); alone, a ceiling the render is held to, in at most 4 passes with no file written if it cannot be met
-  --loudness-tolerance <LU>     target tolerance (default 0.5)
+  --loudness-tolerance <LU>     target tolerance, 0 to 10 LU (default 0.5)
   --max-limiter-reduction <dB>  maximum master limiter gain reduction, 0.5 to 12 (default 6)
   --max-input-gain <dB>         maximum export input gain ahead of the last master limiter, 0 to 24 (default 12)
   --sampler-baseline            compare one recorded layer/take and 2 ms release

@@ -19,7 +19,11 @@ type measureCheck struct {
 	Name  string   `json:"name"`
 	Value *float64 `json:"value"`
 	Limit float64  `json:"limit"`
-	Pass  bool     `json:"pass"`
+	// Tolerance is the effective loudness tolerance of an integrated_lufs
+	// check, after explicit, preset and default resolution. It is absent
+	// on every other check.
+	Tolerance *float64 `json:"tolerance,omitempty"`
+	Pass      bool     `json:"pass"`
 }
 
 type measureFile struct {
@@ -112,16 +116,24 @@ func measureCommand(args []string, stdout, stderr io.Writer) int {
 	if len(files) == 0 {
 		return usage("measure needs at least one file")
 	}
-	// A preset supplies the checks that --lufs and --true-peak-max leave
-	// unset; its loudness tolerance applies unless --lufs-tolerance is given.
+	// Each option resolves independently: --lufs, --lufs-tolerance and
+	// --true-peak-max win over the preset's values when supplied (including
+	// an explicit tolerance of 0), and the preset fills the rest. In
+	// particular the preset tolerance applies whenever a loudness check
+	// runs, even when --lufs was supplied explicitly.
 	presetFormat := false
 	if preset != nil {
 		if lufs == nil && preset.LoudnessLUFS != nil {
 			target := *preset.LoudnessLUFS
 			lufs = &target
-			if !toleranceSet {
-				tolerance = preset.ToleranceLU
+		}
+		if lufs != nil {
+			var explicit *float64
+			if toleranceSet {
+				v := tolerance
+				explicit = &v
 			}
+			tolerance = delivery.ResolveToleranceLU(explicit, preset)
 		}
 		if truePeakMax == nil {
 			ceiling := preset.TruePeakDBTP
@@ -138,7 +150,8 @@ func measureCommand(args []string, stdout, stderr io.Writer) int {
 		} else {
 			if lufs != nil {
 				pass := report.IntegratedLUFS != nil && math.Abs(*report.IntegratedLUFS-*lufs) <= tolerance
-				entry.Checks = append(entry.Checks, measureCheck{Name: "integrated_lufs", Value: report.IntegratedLUFS, Limit: *lufs, Pass: pass})
+				effective := tolerance
+				entry.Checks = append(entry.Checks, measureCheck{Name: "integrated_lufs", Value: report.IntegratedLUFS, Limit: *lufs, Tolerance: &effective, Pass: pass})
 			}
 			if presetFormat {
 				if preset.Rate != nil {
@@ -223,7 +236,11 @@ func writeMeasureText(w io.Writer, doc measureDocument) {
 			if !c.Pass {
 				verdict = "FAIL"
 			}
-			fmt.Fprintf(w, "  check %s: value %s, limit %g: %s\n", c.Name, strings.TrimSpace(measureValue(c.Value, "")), c.Limit, verdict)
+			toleranceText := ""
+			if c.Tolerance != nil {
+				toleranceText = fmt.Sprintf(", tolerance %g LU", *c.Tolerance)
+			}
+			fmt.Fprintf(w, "  check %s: value %s, limit %g%s: %s\n", c.Name, strings.TrimSpace(measureValue(c.Value, "")), c.Limit, toleranceText, verdict)
 		}
 	}
 }

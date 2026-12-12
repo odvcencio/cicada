@@ -50,3 +50,49 @@ func PresetNames() []string {
 	sort.Strings(names)
 	return names
 }
+
+// DefaultToleranceLU is the loudness tolerance when neither an explicit
+// value nor a preset supplies one.
+const DefaultToleranceLU = 0.5
+
+// ResolveToleranceLU resolves one option independently: an explicit value
+// (including 0) wins, then the preset's tolerance, then the default. A nil
+// preset (for example a score export with no preset behind it) resolves to
+// the explicit value or the default.
+func ResolveToleranceLU(explicit *float64, preset *Preset) float64 {
+	if explicit != nil {
+		return *explicit
+	}
+	if preset != nil && preset.ToleranceLU > 0 {
+		return preset.ToleranceLU
+	}
+	return DefaultToleranceLU
+}
+
+// ResolveLoudnessLUFS resolves the loudness target independently: an explicit
+// value wins over the preset's target. The result is a copy, or nil when
+// neither supplies a target.
+func ResolveLoudnessLUFS(explicit *float64, preset *Preset) *float64 {
+	if explicit != nil {
+		v := *explicit
+		return &v
+	}
+	if preset != nil && preset.LoudnessLUFS != nil {
+		v := *preset.LoudnessLUFS
+		return &v
+	}
+	return nil
+}
+
+// ResolveTruePeakDBTP resolves the ceiling independently: an explicit value
+// wins over the preset's ceiling. The second result reports whether either
+// supplied one.
+func ResolveTruePeakDBTP(explicit *float64, preset *Preset) (float64, bool) {
+	if explicit != nil {
+		return *explicit, true
+	}
+	if preset != nil {
+		return preset.TruePeakDBTP, true
+	}
+	return 0, false
+}
