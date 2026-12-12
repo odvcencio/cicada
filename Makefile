@@ -617,9 +617,11 @@ test-browser-soak: export CICADA_BROWSER_SOAK := 1
 test-browser-soak: build-demo-browser budget-browser
 	@bash -c 'set +e; bash cmd/cicada/browser-runner.sh browser_soak "^TestBrowserSoak$$" 40m build/browser-soak.log & studio_pid=$$!; node scripts/demo-browser/test.cjs --soak & demo_pid=$$!; wait $$studio_pid; studio_status=$$?; wait $$demo_pid; demo_status=$$?; test $$studio_status -eq 0 && test $$demo_status -eq 0'
 
+# wasm-unknown cannot scan the WebAssembly stack, so a collecting GC frees
+# memory that is still in use; every TinyGo build here uses -gc=leaking.
 build-phrase-wasm:
 	mkdir -p build
-	GOFLAGS=-buildvcs=false tinygo build -target=wasm-unknown -opt=2 -panic=trap -no-debug -gc=conservative -scheduler=none -o build/cicada-phrase.wasm ./cmd/cicada-phrase-wasm
+	GOFLAGS=-buildvcs=false tinygo build -target=wasm-unknown -opt=2 -panic=trap -no-debug -gc=leaking -scheduler=none -o build/cicada-phrase.wasm ./cmd/cicada-phrase-wasm
 
 test-phrase-wasm: build-phrase-wasm
 	go test -tags wasm_integration ./cmd/cicada-phrase-wasm -run '^TestPhraseWASMParity$$' -count=1
