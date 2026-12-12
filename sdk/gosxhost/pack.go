@@ -74,9 +74,18 @@ func (p *Pack) Info() (tempoMilli int, requiredCapabilities uint32) {
 //	12 sample rate u32       16 tempo milli u32 20 capabilities u32
 //	24 manifest length u32   28 image length u32
 func (p *Pack) Marshal() ([]byte, error) {
-	if len(p.Image) < 32 || p.SampleRate <= 0 {
+	if p.SampleRate <= 0 {
 		return nil, errors.New("gosxhost: pack needs an image and a sample rate")
 	}
+	// The image is the authority on what it requires: OR its derived
+	// capabilities (version-implied bits and the meter bit) into the
+	// header mask, so a pack cannot be written with a short mask that
+	// hides a requirement its image carries.
+	info, err := ParseCIC1Info(p.Image)
+	if err != nil {
+		return nil, err
+	}
+	required := p.RequiredCapabilities | info.RequiredCapabilities
 	manifest, err := json.Marshal(p.Surface)
 	if err != nil {
 		return nil, err
@@ -87,7 +96,7 @@ func (p *Pack) Marshal() ([]byte, error) {
 	out[10] = p.Kernel
 	binary.LittleEndian.PutUint32(out[12:], uint32(p.SampleRate))
 	binary.LittleEndian.PutUint32(out[16:], p.TempoMilli)
-	binary.LittleEndian.PutUint32(out[20:], p.RequiredCapabilities)
+	binary.LittleEndian.PutUint32(out[20:], required)
 	binary.LittleEndian.PutUint32(out[24:], uint32(len(manifest)))
 	binary.LittleEndian.PutUint32(out[28:], uint32(len(p.Image)))
 	out = append(out, manifest...)
@@ -128,8 +137,15 @@ func ParsePack(data []byte) (*Pack, error) {
 		return nil, errors.New("gosxhost: manifest and pack sample rates differ")
 	}
 	p.Image = data[packHeader+manifestLen : len(body)]
-	if len(p.Image) < 32 || binary.BigEndian.Uint32(p.Image) != 0x43494331 {
-		return nil, errors.New("gosxhost: pack image has no CIC1 header")
+	// Only after the CRC above has passed is the image trusted enough to
+	// read: derive its requirements from its own header and OR any the
+	// pack header is missing. A legacy pack (written before the meter bit
+	// existed) or a forged-short mask therefore cannot smuggle a metered
+	// image past negotiation.
+	info, err := ParseCIC1Info(p.Image)
+	if err != nil {
+		return nil, err
 	}
+	p.RequiredCapabilities |= info.RequiredCapabilities
 	return p, nil
 }

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/binary"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -15,7 +13,7 @@ import (
 const (
 	studioWorkletPrefix = "/_gosx/audio/"
 	studioKernelWASMURL = studioWorkletPrefix + "cicada-kernel.wasm"
-	studioCapMeters     = uint32(1 << 23)
+	studioCapMeters     = gosxhost.CapabilityMeters
 )
 
 // workletHostStatus holds the status of GoSX's AudioWorklet host in the
@@ -77,22 +75,18 @@ func applyStudioWorkletEvent(state *worklet.State, ev worklet.Event) (workletHos
 }
 
 // parseCIC1ImageInfo extracts TempoMilli and RequiredCapabilities from a
-// portable CIC1 project image header.
+// portable CIC1 project image header, via the shared SDK reader so Studio
+// validates magic and length exactly like the pack boundary.
+// A meter-required image carries the meters bit (studioCapMeters), which the
+// Studio reactor advertises, so it is admitted and plays as before.
 func parseCIC1ImageInfo(image []byte) (worklet.ImageInfo, error) {
-	if len(image) < 32 || string(image[:4]) != "CIC1" {
-		return worklet.ImageInfo{}, errors.New("audio: invalid CIC1 project image")
-	}
-	tempoMilli := int(binary.LittleEndian.Uint32(image[12:16]))
-	mask := uint32(binary.LittleEndian.Uint16(image[30:32]))
-	version := int(binary.LittleEndian.Uint16(image[4:6]))
-	for i, bit := range []uint{16, 18, 19, 21} {
-		if version >= 15+i {
-			mask |= 1 << bit
-		}
+	cic1, err := gosxhost.ParseCIC1Info(image)
+	if err != nil {
+		return worklet.ImageInfo{}, fmt.Errorf("audio: invalid CIC1 project image: %w", err)
 	}
 	info := worklet.ImageInfo{
-		TempoMilli:           tempoMilli,
-		RequiredCapabilities: mask,
+		TempoMilli:           int(cic1.TempoMilli),
+		RequiredCapabilities: cic1.RequiredCapabilities,
 	}
 	if err := studioWorkletBackend().ValidateImage(info); err != nil {
 		return worklet.ImageInfo{}, err

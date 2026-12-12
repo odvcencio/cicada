@@ -13,7 +13,12 @@
 // build can import it to decode a score pack and drive the music.
 package gosxhost
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
 
 // Backend describes the Cicada kernel to a GoSX worklet host. Its JSON form is
 // the same shape as worklet.Backend in m31labs.dev/gosx/game/audio/worklet, so
@@ -62,9 +67,75 @@ const (
 	capChords         = 1 << 0
 	capSpatial        = 1 << 17
 	capSharedControls = 1 << 22
+	// CapabilityMeters (bit 23) is required by an image whose flags word
+	// carries the meter flag: the score's meter is not 4/4, so its bar
+	// lines do not fall every TicksPerBar ticks.
+	CapabilityMeters = 1 << 23
 	// SupportedCapabilities is every capability bit the host may negotiate.
+	// It deliberately excludes CapabilityMeters: this backend's transport
+	// keeps a fixed 4/4 bar clock (TicksPerBar), so a metered pack must be
+	// refused at negotiation rather than played against the wrong meter.
 	SupportedCapabilities = 0x7fffff
 )
+
+// capabilityBitNames names the required-capability bits so a refusal can
+// say what is missing instead of only showing a hex mask. Bits follow the
+// kernel image header (bits 0-15) and the version- and flag-implied bits
+// above 15; anything else is reported by number.
+var capabilityBitNames = [...]string{
+	0:  "chords",
+	1:  "delay",
+	2:  "piano",
+	3:  "expression",
+	4:  "neural-amp",
+	5:  "pm",
+	6:  "modal",
+	7:  "ddsp",
+	8:  "modeled-kit",
+	9:  "keys",
+	10: "pack",
+	11: "track-effects",
+	12: "amp-automation",
+	13: "grid",
+	14: "chain",
+	15: "automation",
+	16: "unified-image",
+	17: "spatial",
+	18: "performance",
+	19: "gestures",
+	20: "live-identity",
+	21: "shared-controls",
+	22: "live-groups",
+	23: "meters",
+	24: "unknown",
+}
+
+// CheckRequiredCapabilities refuses a requirement this backend cannot
+// negotiate, naming each missing bit. In particular a metered score
+// (CapabilityMeters) is refused here until the host transport follows the
+// score's meter instead of assuming 4/4.
+func (b Backend) CheckRequiredCapabilities(required uint32) error {
+	missing := required &^ b.SupportedCapabilities
+	if missing == 0 {
+		return nil
+	}
+	var names []string
+	for bit := uint(0); bit < 32; bit++ {
+		if missing&(1<<bit) == 0 {
+			continue
+		}
+		name := "unknown"
+		if int(bit) < len(capabilityBitNames) {
+			name = capabilityBitNames[bit]
+		}
+		names = append(names, fmt.Sprintf("%s (bit %d)", name, bit))
+	}
+	msg := fmt.Sprintf("gosxhost: unsupported required capabilities %s (missing %#x): this host cannot negotiate every capability the score requires", strings.Join(names, ", "), missing)
+	if missing&CapabilityMeters != 0 {
+		msg += fmt.Sprintf("; a metered score is not 4/4 and this host's transport assumes %d ticks per bar", TicksPerBar)
+	}
+	return errors.New(msg)
+}
 
 // Command and message layout of the kernel ABI (kernel/cmd).
 const (
