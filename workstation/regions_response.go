@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"m31labs.dev/gosx/server"
 )
@@ -73,7 +74,17 @@ func (s *studioApp) shellRegions(r *http.Request, location string, requested []r
 	}
 	request.Method, request.Body = http.MethodGet, nil
 	ctx := &server.Context{Request: request, PageState: *server.NewPageStateForRequest(request)}
-	page, _, ok := s.loadShell(ctx)
+	totalStart := time.Now()
+	wantCode := false
+	for _, want := range requested {
+		if want.id == "code" {
+			wantCode = true
+			break
+		}
+	}
+	loadStart := time.Now()
+	page, _, ok := s.loadShellWithCode(ctx, wantCode)
+	loadMS := float64(time.Since(loadStart).Microseconds()) / 1000.0
 	if !ok || page.view.Revision == "" {
 		return workspaceProjection{}, fmt.Errorf("saved workspace is unavailable; refresh saved state to reconnect")
 	}
@@ -83,6 +94,8 @@ func (s *studioApp) shellRegions(r *http.Request, location string, requested []r
 		title = view.Project.Title
 	}
 	projection := workspaceProjection{ProjectRevision: view.ProjectRevision, SourceRevision: view.SourceRevision, FileRevision: page.codeView.FileRevision, Revision: view.Revision, Generation: view.Generation, Location: location, Title: title + " · Cicada Studio", Regions: []regionHTML{}, Unchanged: []string{}}
+	renderStart := time.Now()
+	payloadBytes := 0
 	for _, want := range requested {
 		body, digest, ok := page.renderRegion(want.id)
 		if !ok {
@@ -92,8 +105,10 @@ func (s *studioApp) shellRegions(r *http.Request, location string, requested []r
 			projection.Unchanged = append(projection.Unchanged, want.id)
 			continue
 		}
+		payloadBytes += len(body)
 		projection.Regions = append(projection.Regions, regionHTML{ID: want.id, Digest: digest, HTML: body})
 	}
+	projection.Timing = &workspaceServerTiming{LoadMS: loadMS, RenderMS: float64(time.Since(renderStart).Microseconds()) / 1000.0, TotalMS: float64(time.Since(totalStart).Microseconds()) / 1000.0, PayloadBytes: payloadBytes}
 	return projection, nil
 }
 
@@ -121,5 +136,6 @@ func (s *studioApp) serveShellRegions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	setServerTimingHeader(w, projection.Timing)
 	_ = json.NewEncoder(w).Encode(projection)
 }

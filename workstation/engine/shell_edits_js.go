@@ -393,6 +393,20 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 		return fmt.Errorf("The server returned no saved revision.")
 	}
 	document := js.Global().Get("document")
+	// Client telemetry for data-workspace-timing (below): applyTree reports
+	// its parse/state/diff/patch phases, accumulated here across regions.
+	startedAll := time.Now()
+	phaseStart := startedAll
+	measurements := map[string]float64{}
+	phase := func(name string) {
+		now := time.Now()
+		measurements[name] += float64(now.Sub(phaseStart).Microseconds()) / 1000
+		phaseStart = now
+	}
+	payloadBytes := 0
+	for _, update := range projection.Regions {
+		payloadBytes += len(update.HTML)
+	}
 	confirm := func(wrapper js.Value, digest string) {
 		if digest != "" {
 			domSet(wrapper, "data-region-digest", digest)
@@ -470,7 +484,8 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 		for j := range kept {
 			kept[j] = workspaceString(files.Index(j), "value")
 		}
-		if _, _, patchErr := u.applyTree(domCall(wrapper, "querySelector", ".update-region__body"), "update-"+update.ID, update.HTML, job, nil); patchErr != nil {
+		phaseStart = time.Now()
+		if _, _, patchErr := u.applyTree(domCall(wrapper, "querySelector", ".update-region__body"), "update-"+update.ID, update.HTML, job, phase); patchErr != nil {
 			continue
 		}
 		u.syncHistoryLock()
@@ -510,6 +525,26 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 	syncShellLocation(u.root, shellCurrentURL())
 	workspaceUpdated.run()
 	document.Call("dispatchEvent", js.Global().Get("Event").New("cicada:workspace-updated"))
+	// Stamp real timings on #studio-shell (u.root) for every shell apply, not
+	// only under the __workspace_profile flag the panel workspace uses.
+	// The payload is what this response carried; the server fields stay
+	// omitted when the server sent no timing.
+	timing := shellRegionTiming{
+		TotalMS:      float64(time.Since(startedAll).Microseconds()) / 1000,
+		ParseMS:      measurements["parse"],
+		StateMS:      measurements["state"],
+		DiffMS:       measurements["diff"],
+		PatchMS:      measurements["patch"],
+		Regions:      len(projection.Regions),
+		Unchanged:    len(projection.Unchanged),
+		PayloadBytes: payloadBytes,
+	}
+	if projection.Timing != nil {
+		timing.ServerLoadMS = projection.Timing.LoadMS
+		timing.ServerRenderMS = projection.Timing.RenderMS
+		timing.ServerTotalMS = projection.Timing.TotalMS
+	}
+	u.root.Call("setAttribute", "data-workspace-timing", timing.encode())
 	u.reloadIfNeeded()
 	return nil
 }

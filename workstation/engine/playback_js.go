@@ -20,6 +20,18 @@ type playbackUpdate struct {
 
 var nativePlayback = signal.New(playbackUpdate{})
 
+// playbackWake cuts the adaptive poll short: a transport submit wakes
+// publishPlayback at once, so Play (or Stop) is not delayed by the
+// stopped-state backoff. It holds at most one wake-up.
+var playbackWake = make(chan struct{}, 1)
+
+func wakePlayback() {
+	select {
+	case playbackWake <- struct{}{}:
+	default:
+	}
+}
+
 // Arrangement and vocal cursors consume one projection, including when both
 // surfaces are mounted. Hidden views do not need transport polling.
 var playbackPublisher = &sharedLoop{start: func(ctx context.Context) { go publishPlayback(ctx) }}
@@ -39,8 +51,11 @@ func playbackVisible() bool {
 }
 
 func publishPlayback(ctx context.Context) {
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
+	// Adaptive polling: 250ms while playing, not yet ready, or for the
+	// initial iterations, then 1000ms once steady-state stopped. A wake on
+	// playbackWake (transport submit) polls immediately whatever the delay.
+	delay := 250 * time.Millisecond
+	iterations := 0
 	for {
 		if playbackVisible() {
 			var state control.PlaybackState
@@ -50,12 +65,23 @@ func publishPlayback(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			nativePlayback.Set(playbackUpdate{State: state, At: time.Now(), Ready: err == nil})
+			ready := err == nil
+			iterations++
+			if ready && !state.Playing && iterations >= 8 {
+				delay = 1000 * time.Millisecond
+			} else {
+				delay = 250 * time.Millisecond
+			}
+			nativePlayback.Set(playbackUpdate{State: state, At: time.Now(), Ready: ready})
 		}
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-playbackWake:
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }
@@ -82,6 +108,9 @@ func bindBrowserTransport(ctx context.Context) func() {
 			return nil
 		}
 		workspaceStop(event)
+		// Wake the playback poller now, not after its stopped-state backoff,
+		// so the playhead follows this gesture promptly.
+		wakePlayback()
 		// AudioContext.resume() must execute synchronously inside the user gesture.
 		if action == "play" || action == "resume" {
 			if err := browserWorklet.unlockFromGesture(); err != nil {

@@ -48,6 +48,9 @@ type workspaceProjection struct {
 	// The /studio shell's update regions (shell_edits_js.go).
 	Regions   []regionUpdate `json:"regions"`
 	Unchanged []string       `json:"unchanged"`
+	// Timing mirrors the server's shell timing (shellServerTiming in
+	// workspace_identity.go), when the server reports one.
+	Timing *shellServerTiming `json:"timing,omitempty"`
 }
 
 type workspaceControl struct {
@@ -1462,6 +1465,9 @@ func (u *workspaceUI) statusText() string {
 
 // sendTransport serializes commands in click order, beside the edit queue.
 func (u *workspaceUI) sendTransport(command workspaceTransport) <-chan struct{} {
+	// Play must reach the playhead promptly: wake the adaptive playback
+	// poller instead of leaving it on its stopped-state backoff.
+	wakePlayback()
 	done := make(chan struct{})
 	command.done = done
 	u.transportMu.Lock()
@@ -2292,8 +2298,8 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 	if phase == nil {
 		phase = func(string) {}
 	}
-	workspaceFormKeys = make([]workspaceFormKey, 0, 32)
-	defer func() { workspaceFormKeys = nil }()
+	workspaceFormKeys = make(map[int]string, 32)
+	defer func() { workspaceFormKeys = make(map[int]string, 32) }()
 	// Native modals must release the top layer before a patch can remove
 	// their open attribute. Removing it alone can leave the workspace inert.
 	dialogs := current.Call("querySelectorAll", "dialog[open]")
@@ -2377,7 +2383,11 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 	}
 	phase("diff")
 	u.patch.Invoke(patchID, string(encoded))
-	workspaceFormKeys = nil
+	// The patch may have changed a form's hidden fields, so cached identities
+	// are dropped here -- but the map is replaced, not nilled: the
+	// workspaceSetDefaults below keys controls by form identity and gets the
+	// same O(1) cached lookups instead of a fresh 17-field scan per form.
+	workspaceFormKeys = make(map[int]string, 32)
 	phase("patch")
 	for _, control := range accepted {
 		if control.Get("isConnected").Bool() {
@@ -2549,16 +2559,18 @@ func workspaceKeepControl(node js.Value, job workspaceJob) bool {
 	return workspaceDirty(node)
 }
 
-// workspaceFormKeys caches form identities while applyTree reads the DOM
-// before its patch: each costs 17 queries, and every control asks for its
-// form's identity several times. The patch can change a form's hidden fields,
-// so the cache ends there; nil means no caching.
-type workspaceFormKey struct {
-	form js.Value
-	key  string
-}
+// workspaceFormKeys caches form identities by an integer ID stamped on the
+// form element as __cicadaFID: an O(1) map lookup replaces the former linear
+// scan over cached js.Values, and the ID stamp replaces identity comparison.
+// Each form's identity costs one hidden-field scan (see workspaceIdentity);
+// every control then asks for its form's identity several times for free.
+// The patch can change a form's hidden fields, so applyTree replaces the map
+// right after patching (and again on return) while the monotonic
+// workspaceFormNextID never reuses an ID a surviving node still carries:
+// a miss simply rescans and recaches under the node's existing ID.
+var workspaceFormKeys map[int]string
 
-var workspaceFormKeys []workspaceFormKey
+var workspaceFormNextID int
 
 func workspaceIdentity(node js.Value) string {
 	if node.Get("nodeType").Int() != 1 {
@@ -2573,23 +2585,40 @@ func workspaceIdentity(node js.Value) string {
 		key = "key:" + value
 	}
 	if strings.EqualFold(workspaceString(node, "tagName"), "form") {
-		if workspaceFormKeys != nil {
-			for _, known := range workspaceFormKeys {
-				if known.form.Equal(node) {
-					return known.key
-				}
-			}
-			defer func() { workspaceFormKeys = append(workspaceFormKeys, workspaceFormKey{node, key}) }()
-		}
 		// A step inspector is a different semantic form when its hidden step,
 		// lane or pattern changes, even when its visual container keeps an ID.
-		key += "/form:" + workspaceActionPath(workspaceAttr(node, "action"))
-		for _, name := range []string{"action", "name", "pattern", "lane", "step", "track", "scene", "slot", "newName", "path", "index", "placement", "mode", "loop", "entry", "pad", "file"} {
-			field := node.Call("querySelector", "input[type=hidden][name="+name+"]")
-			if workspacePresent(field) {
-				key += "/" + name + ":" + workspaceString(field, "value")
+		idValue := node.Get("__cicadaFID")
+		id := 0
+		if idValue.Type() == js.TypeNumber {
+			id = idValue.Int()
+		}
+		if id == 0 {
+			workspaceFormNextID++
+			id = workspaceFormNextID
+			node.Set("__cicadaFID", id)
+		}
+		if workspaceFormKeys == nil {
+			workspaceFormKeys = make(map[int]string, 32)
+		}
+		if known, ok := workspaceFormKeys[id]; ok {
+			return known
+		}
+		// One scan of every hidden field, instead of one querySelector per
+		// identity field; formatFormIdentity picks the 17 that matter, in
+		// the same order the per-field scan produced.
+		hidden := map[string]string{}
+		fields := node.Call("querySelectorAll", "input[type=hidden]")
+		for i := 0; i < fields.Length(); i++ {
+			field := fields.Index(i)
+			if name := workspaceAttr(field, "name"); name != "" {
+				// First hidden field of a name wins, as querySelector did.
+				if _, seen := hidden[name]; !seen {
+					hidden[name] = workspaceString(field, "value")
+				}
 			}
 		}
+		key = formatFormIdentity(key, workspaceActionPath(workspaceAttr(node, "action")), hidden)
+		workspaceFormKeys[id] = key
 		return key
 	}
 	if key != "" {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/taproot/walk"
@@ -90,6 +91,7 @@ type studioMixerView struct {
 }
 
 func (s *studio) mixerState(w http.ResponseWriter, _ *http.Request) {
+	start := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := studioRecoveryConflict(s.path); err != nil {
@@ -101,14 +103,33 @@ func (s *studio) mixerState(w http.ResponseWriter, _ *http.Request) {
 		studioJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	view, err := buildStudioMixerView(s.path, source)
-	if err != nil {
-		studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
+	// The revision-keyed compile snapshot is the one parse behind this
+	// view: a warm entry serves the cached mixer view without recompiling
+	// or rebuilding, and a miss compiles once and builds from that project.
+	compileStart := time.Now()
+	snap := s.compiledSnapshot(source, false)
+	compileDur := time.Since(compileStart)
+	if snap.parseErr != nil {
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": snap.parseErr.Error()})
 		return
 	}
-	if compiled, compileErr := compileStudioSource(s.path, source); compileErr == nil {
-		s.lastGoodSource, s.lastGoodProject = bytes.Clone(source), compiled
+	buildStart := time.Now()
+	var view studioMixerView
+	if snap.mixerView != nil {
+		view = *snap.mixerView
+	} else {
+		built, err := buildStudioMixerViewWithProject(s.path, source, snap.project)
+		if err != nil {
+			studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
+			return
+		}
+		view = built
+		cached := built
+		snap.mixerView = &cached
 	}
+	buildDur := time.Since(buildStart)
+	w.Header().Set("Server-Timing", fmt.Sprintf("compile;dur=%.3f, build;dur=%.3f, total;dur=%.3f",
+		timingMillis(compileDur), timingMillis(buildDur), timingMillis(time.Since(start))))
 	studioJSON(w, http.StatusOK, view)
 }
 
@@ -211,6 +232,20 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 	if err != nil {
 		return studioMixerView{}, err
 	}
+	return buildStudioMixerViewWithProject(path, source, semantic)
+}
+
+// buildStudioMixerViewWithProject builds the mixer view from a semantic
+// project the caller already compiled (the studio compile snapshot), so a
+// mixer read never parses the score a second time.
+func buildStudioMixerViewWithProject(path string, source []byte, semantic *project.Project) (studioMixerView, error) {
+	if semantic == nil {
+		compiled, err := compileStudioSource(path, source)
+		if err != nil {
+			return studioMixerView{}, err
+		}
+		semantic = compiled
+	}
 	score, diagnostics, err := parseScoreForPath(path, source)
 	if err != nil {
 		return studioMixerView{}, err
@@ -228,6 +263,7 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 	}
 	ranges := mixerSourceRanges(source, root, walker)
 	addresses := project.ParamAddresses(semantic)
+	addressIndex := buildMixerAddressIndex(addresses)
 	addressValues := make(map[string]any, len(addresses))
 	for _, address := range addresses {
 		addressValues[address.Address] = address.Value
@@ -251,7 +287,7 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 		strip := mixerStripView{ID: track.Name, Name: track.Name, Kind: "track", SourceKind: track.Kind, Meter: track.Name, SourceRange: ranges[track.Name], Fields: map[string]mixerField{}, Sends: []mixerSendView{}, Inserts: sourceInsertNames(track.Params), InsertPath: track.Name + ".insert", InsertOK: true}
 		for _, field := range []string{"level", "pan", "mute", "solo", "insert", "out"} {
 			descriptorID := trackMixerDescriptor(field)
-			apiAddress := mixerAddressFor(addresses, track.Name, descriptorID, "track")
+			apiAddress := mixerAddressFromIndex(addressIndex, track.Name, descriptorID, "track")
 			descriptor, found := project.LookupParamDescriptor(descriptorID)
 			if !found {
 				continue
@@ -275,7 +311,7 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 		}
 		strip.InsertAddr = strip.Fields["insert"].Address
 		strip.InsertOK, strip.InsertWhy = mixerInsertCapability("track", track.Name, strip.Inserts, score)
-		strip.Sends = buildMixerSends(track.Name, track.Params, semantic, score, addresses, addressValues, ranges, true)
+		strip.Sends = buildMixerSends(track.Name, track.Params, semantic, score, addressIndex, addressValues, ranges, true)
 		view.Tracks = append(view.Tracks, strip)
 	}
 
@@ -288,7 +324,7 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 		strip := mixerStripView{ID: busID, Name: busID, Kind: "bus", Meter: busID, SourceRange: ranges[busID], Fields: map[string]mixerField{}, Inserts: sourceInsertNames(params), InsertPath: busID + ".insert"}
 		for _, field := range []string{"level", "pan", "mute", "solo", "insert", "out", "send.delay", "send.reverb"} {
 			descriptorID := "mix.bus." + field
-			apiAddress := mixerAddressFor(addresses, busID, descriptorID, "bus")
+			apiAddress := mixerAddressFromIndex(addressIndex, busID, descriptorID, "bus")
 			descriptor, found := project.LookupParamDescriptor(descriptorID)
 			if !found {
 				continue
@@ -371,7 +407,7 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 			}
 			control := mixerField{Path: fieldPath, Value: value, SourceValue: sourceValue, Descriptor: descriptor, SourceRange: ranges[fieldPath]}
 			if field == "level" || field == "pan" {
-				control.Address = mixerAddressFor(addresses, bus.Name, "mix.bus."+field, "bus")
+				control.Address = mixerAddressFromIndex(addressIndex, bus.Name, "mix.bus."+field, "bus")
 			}
 			if field == "out" {
 				control.Choices = groupBusOutChoices(bus.Name, score.Buses)
@@ -380,7 +416,7 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 			strip.Fields[field] = control
 		}
 		strip.InsertOK, strip.InsertWhy = mixerInsertCapability("bus", bus.Name, strip.Inserts, score)
-		strip.Sends = buildMixerSends(bus.Name, bus.Params, semantic, score, addresses, addressValues, ranges, false)
+		strip.Sends = buildMixerSends(bus.Name, bus.Params, semantic, score, addressIndex, addressValues, ranges, false)
 		view.Buses = append(view.Buses, strip)
 	}
 
@@ -388,7 +424,7 @@ func buildStudioMixerView(path string, source []byte) (studioMixerView, error) {
 	view.Master = mixerStripView{ID: "master", Name: "Master", Kind: "master", Meter: "master", SourceRange: ranges["master"], Fields: map[string]mixerField{}, Inserts: sourceInsertNames(masterParams), InsertPath: "master.insert"}
 	for _, field := range []string{"level", "pan", "mute", "solo", "insert", "out", "send.delay", "send.reverb"} {
 		descriptorID := "mix.master." + field
-		apiAddress := mixerAddressFor(addresses, "master", descriptorID, "master")
+		apiAddress := mixerAddressFromIndex(addressIndex, "master", descriptorID, "master")
 		descriptor, found := project.LookupParamDescriptor(descriptorID)
 		if !found {
 			continue
@@ -599,7 +635,7 @@ func configureSidechainField(control *mixerField, effectName string, score *nota
 	control.Choices = choices
 }
 
-func buildMixerSends(owner string, params []notation.Param, semantic *project.Project, score *notation.Score, addresses []project.ParamAddress, addressValues map[string]any, ranges map[string]mixerLineRange, isTrack bool) []mixerSendView {
+func buildMixerSends(owner string, params []notation.Param, semantic *project.Project, score *notation.Score, addressIndex map[mixerAddrKey]string, addressValues map[string]any, ranges map[string]mixerLineRange, isTrack bool) []mixerSendView {
 	var sends []mixerSendView
 	for _, param := range params {
 		if param.Name != "send" {
@@ -621,7 +657,7 @@ func buildMixerSends(owner string, params []notation.Param, semantic *project.Pr
 			continue
 		}
 		if isTrack {
-			address = mixerAddressFor(addresses, owner, descriptorID, "track")
+			address = mixerAddressFromIndex(addressIndex, owner, descriptorID, "track")
 		}
 		// mix.send_b is the send to the first reverb (return slot B). A send
 		// to a later reverb (slots C to H) or from a group bus has no live
@@ -657,6 +693,56 @@ func trackMixerDescriptor(field string) string {
 		return "mix.insert"
 	case "out":
 		return "mix.bus"
+	}
+	return ""
+}
+
+// mixerAddrKey is the O(1) lookup key for a param address: the owner name
+// (track, bus or master), the descriptor parameter id, and the scope the
+// address query used ("track", "bus" or "master").
+type mixerAddrKey struct {
+	owner, parameter, scope string
+}
+
+// buildMixerAddressIndex indexes addresses for mixerAddressFor-equivalent
+// lookups, preserving its exact first-match semantics: a track-scope query
+// matches the first address whose Track is the owner and whose Param is the
+// parameter; any other scope matches the first address with no Track whose
+// Address begins owner+".". Non-track addresses therefore answer to the
+// canonical "bus" and "master" scopes (and the normalized empty scope),
+// as every non-track scope answers alike in mixerAddressFor.
+func buildMixerAddressIndex(addresses []project.ParamAddress) map[mixerAddrKey]string {
+	index := make(map[mixerAddrKey]string, len(addresses))
+	insert := func(key mixerAddrKey, address string) {
+		if _, present := index[key]; !present {
+			index[key] = address
+		}
+	}
+	for _, address := range addresses {
+		insert(mixerAddrKey{owner: address.Track, parameter: address.Param, scope: "track"}, address.Address)
+		if address.Track != "" {
+			continue
+		}
+		dot := strings.Index(address.Address, ".")
+		if dot <= 0 {
+			continue
+		}
+		owner := address.Address[:dot]
+		for _, scope := range []string{"bus", "master", ""} {
+			insert(mixerAddrKey{owner: owner, parameter: address.Param, scope: scope}, address.Address)
+		}
+	}
+	return index
+}
+
+// mixerAddressFromIndex is the O(1) form of mixerAddressFor over an index
+// from buildMixerAddressIndex.
+func mixerAddressFromIndex(index map[mixerAddrKey]string, owner, parameter, scope string) string {
+	if address, ok := index[mixerAddrKey{owner: owner, parameter: parameter, scope: scope}]; ok {
+		return address
+	}
+	if scope != "track" {
+		return index[mixerAddrKey{owner: owner, parameter: parameter, scope: ""}]
 	}
 	return ""
 }

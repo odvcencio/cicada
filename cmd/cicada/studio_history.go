@@ -961,6 +961,7 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 			response["editLogError"] = err.Error()
 		}
 	}
+	s.invalidateCompileCache()
 	return commitOutcome{Status: http.StatusOK, Response: response, Written: true, SourceRevision: writeSources}
 }
 

@@ -6,11 +6,17 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // workspace is the atomic score snapshot consumed by the GoSX workstation.
 // Mutations pass through the intent commit tail and its revision/file checks.
+// The compile is revision-keyed (see compiledSnapshot): repeat reads of an
+// unchanged project reuse the cached compile and, when the generation is
+// unchanged too, the cached JSON body, and an unchanged valid snapshot
+// answers If-None-Match with 304.
 func (s *studio) workspace(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	s.observeHistory()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -19,31 +25,49 @@ func (s *studio) workspace(w http.ResponseWriter, r *http.Request) {
 		studioJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	p, sources, diagnostics, parseErr := compileStudioSourceDetailed(s.path, source, nil, true)
-	if parseErr == nil {
-		s.lastGoodSource, s.lastGoodProject = bytes.Clone(source), p
-	}
-	message := ""
-	if parseErr != nil {
-		message = parseErr.Error()
-	}
-	var files []studioProjectFile
-	if sources != nil {
-		files = studioFileRows(sources, diagnostics, s.path)
-	} else {
-		files, _ = s.projectFileList()
-	}
-	projectHash, _ := playSourceHash(s.path)
-	sourceRevision := ""
-	if sources != nil {
-		sourceRevision = sources.ScoreRevision()
-	}
+	compileStart := time.Now()
+	snap := s.compiledSnapshot(source, true)
+	compileDur := time.Since(compileStart)
+
+	gen := readGenerationBestEffort(s.path)
+	etag := fmt.Sprintf("\"%s-%s-%s\"", studioRevision(source), snap.sourceRevision, gen)
+	snap.workspaceETag = etag
+	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "no-store")
-	studioJSON(w, http.StatusOK, map[string]any{
-		"files": files, "projectRevision": fmt.Sprintf("%x", projectHash),
-		"source": string(source), "revision": studioRevision(source),
-		"source_revision": sourceRevision, "generation": readGenerationBestEffort(s.path),
-		"project": s.lastGoodProject, "valid": parseErr == nil,
-		"error": message, "filename": filepath.Base(s.path),
-	})
+
+	if r.Header.Get("If-None-Match") == etag && snap.parseErr == nil {
+		w.Header().Set("Server-Timing", fmt.Sprintf("compile;dur=%.3f, total;dur=%.3f",
+			timingMillis(compileDur), timingMillis(time.Since(start))))
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	serializeStart := time.Now()
+	body := snap.workspaceJSON
+	if snap.workspaceGen != gen || len(body) == 0 {
+		message := ""
+		if snap.parseErr != nil {
+			message = snap.parseErr.Error()
+		}
+		encoded, err := marshalStudioJSON(map[string]any{
+			"files": snap.files, "projectRevision": fmt.Sprintf("%x", snap.projectHash),
+			"source": string(source), "revision": studioRevision(source),
+			"source_revision": snap.sourceRevision, "generation": gen,
+			"project": s.lastGoodProject, "valid": snap.parseErr == nil,
+			"error": message, "filename": filepath.Base(s.path),
+		})
+		if err != nil {
+			studioJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		snap.workspaceJSON, snap.workspaceGen = encoded, gen
+		body = encoded
+	}
+	serializeDur := time.Since(serializeStart)
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Server-Timing", fmt.Sprintf("compile;dur=%.3f, serialize;dur=%.3f, total;dur=%.3f",
+		timingMillis(compileDur), timingMillis(serializeDur), timingMillis(time.Since(start))))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(bytes.Clone(body))
 }

@@ -154,9 +154,13 @@ func performedRoll(v workspace, csrf string, p project.Pattern, selected int, tr
 			if selected == i {
 				exprAttrs = append(exprAttrs, gosx.Attr("data-note-selected", "true"))
 			}
-			exprByLane[lane] = append(exprByLane[lane], gosx.El("div", exprAttrs,
-				gosx.El("svg", gosx.Attrs(gosx.Attr("viewBox", "0 0 100 100"), gosx.Attr("preserveAspectRatio", "none"), gosx.Attr("aria-hidden", "true")),
-					gosx.El("polyline", gosx.Attrs(gosx.Attr("fill", "none"), gosx.Attr("stroke", "currentColor"), gosx.Attr("stroke-width", "2"), gosx.Attr("vector-effect", "non-scaling-stroke"), gosx.Attr("points", exprNotePoints(lane, note)))))))
+			exprNode := gosx.El("div", exprAttrs)
+			if len(note.Expressions) > 0 {
+				exprNode = gosx.El("div", exprAttrs,
+					gosx.El("svg", gosx.Attrs(gosx.Attr("viewBox", "0 0 100 100"), gosx.Attr("preserveAspectRatio", "none"), gosx.Attr("aria-hidden", "true")),
+						gosx.El("polyline", gosx.Attrs(gosx.Attr("fill", "none"), gosx.Attr("stroke", "currentColor"), gosx.Attr("stroke-width", "2"), gosx.Attr("vector-effect", "non-scaling-stroke"), gosx.Attr("points", exprNotePoints(lane, note))))))
+			}
+			exprByLane[lane] = append(exprByLane[lane], exprNode)
 		}
 		if readOnly {
 			continue

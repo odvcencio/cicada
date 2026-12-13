@@ -63,6 +63,7 @@ type studio struct {
 	midiPortsMu         sync.Mutex
 	lastGoodSource      []byte
 	lastGoodProject     *project.Project
+	compileCache        *studioCompileCache
 	transport           *studioTransport
 	history             *studioHistory
 	exports             *studioExportController

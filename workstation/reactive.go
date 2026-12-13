@@ -19,6 +19,22 @@ import (
 // A source command and its confirmed UI projection are one response. Native
 // forms retain GoSX's redirect-after-POST contract; the mounted GoSX workspace
 // uses the framework's incremental tree diff and patch receiver instead.
+// workspaceServerTiming carries projection timing telemetry (RFC 6797
+// Server-Timing in the header, the same values as JSON in the body).
+type workspaceServerTiming struct {
+	LoadMS       float64 `json:"load_ms"`
+	RenderMS     float64 `json:"render_ms"`
+	TotalMS      float64 `json:"total_ms"`
+	PayloadBytes int     `json:"payload_bytes,omitempty"`
+}
+
+func setServerTimingHeader(w http.ResponseWriter, timing *workspaceServerTiming) {
+	if timing == nil {
+		return
+	}
+	w.Header().Set("Server-Timing", fmt.Sprintf("load;dur=%.2f, render;dur=%.2f, total;dur=%.2f", timing.LoadMS, timing.RenderMS, timing.TotalMS))
+}
+
 type workspaceProjection struct {
 	ProjectRevision     string `json:"projectRevision"`
 	FileRevision        string `json:"fileRevision"`
@@ -36,6 +52,7 @@ type workspaceProjection struct {
 	// changed, and those the server rendered unchanged at this revision.
 	Regions   []regionHTML `json:"regions,omitempty"`
 	Unchanged []string     `json:"unchanged,omitempty"`
+	Timing    *workspaceServerTiming `json:"timing,omitempty"`
 }
 
 // Keep the native acknowledgment outside the action result: selecting a
@@ -181,6 +198,7 @@ func (s *studioApp) serveAction(w http.ResponseWriter, r *http.Request, name str
 		return
 	}
 	status := capture.status
+	var timing *workspaceServerTiming
 	if result.OK {
 		location := fields["__cicada_location"]
 		if name == "source" && validNoteID(fields["recoveryId"]) {
@@ -234,6 +252,7 @@ func (s *studioApp) serveAction(w http.ResponseWriter, r *http.Request, name str
 			if projection.RefreshRequired {
 				result.Message = "Saved. The score changed before the workspace refreshed."
 			}
+			timing = projection.Timing
 			result.Data, _ = json.Marshal(projection)
 		}
 		result.Redirect, result.Values = "", nil
@@ -252,6 +271,7 @@ func (s *studioApp) serveAction(w http.ResponseWriter, r *http.Request, name str
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
+	setServerTimingHeader(w, timing)
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(result)
 }

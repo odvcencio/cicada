@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"m31labs.dev/cicada/edit"
@@ -25,9 +26,12 @@ import (
 )
 
 type backend struct {
-	url    *url.URL
-	client *http.Client
-	token  string
+	url      *url.URL
+	client   *http.Client
+	token    string
+	wsMu     sync.Mutex
+	wsETag   string
+	wsCached workspace
 }
 
 func newBackend(address string) (*backend, error) {
@@ -54,6 +58,7 @@ type backendError struct {
 
 type expectedProjectSourcesKey struct{}
 type renderCompareTimeoutKey struct{}
+type ifNoneMatchKey struct{}
 
 func (e *backendError) Error() string { return e.Message }
 
@@ -471,6 +476,9 @@ func (b *backend) requestBytes(ctx context.Context, method, path string, data []
 	if receipt, ok := ctx.Value(expectedProjectSourcesKey{}).(string); ok && receipt != "" {
 		req.Header.Set("X-Cicada-Source-Revision", receipt)
 	}
+	if inm, ok := ctx.Value(ifNoneMatchKey{}).(string); ok && inm != "" {
+		req.Header.Set("If-None-Match", inm)
+	}
 	if b.token != "" {
 		req.Header.Set("Authorization", "Bearer "+b.token)
 	}
@@ -563,9 +571,88 @@ func (b *backend) postStream(ctx context.Context, path, sourceRevision string, b
 	return response, nil
 }
 
+func (b *backend) callWorkspace(ctx context.Context, out *workspace) error {
+	b.wsMu.Lock()
+	etag := b.wsETag
+	cached := b.wsCached
+	b.wsMu.Unlock()
+	reqCtx := ctx
+	if etag != "" {
+		reqCtx = context.WithValue(ctx, ifNoneMatchKey{}, etag)
+	}
+	response, err := b.request(reqCtx, http.MethodGet, "/api/workspace", nil)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	limit := backendResponseLimit("/api/workspace")
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(data)) > limit {
+		return fmt.Errorf("audio service response exceeds %d MiB", limit>>20)
+	}
+	if response.StatusCode == http.StatusNotModified {
+		if etag == "" {
+			return &backendError{Status: response.StatusCode, Message: strings.TrimSpace(string(data)), Data: json.RawMessage(data)}
+		}
+		*out = cached
+		out.File = ""
+		out.FileRevision = ""
+		out.DiskSource = ""
+		out.DiskRevision = ""
+		out.HasDraft = false
+		out.SourceDraft = draft{}
+		out.SourceCopies = nil
+		out.RecoveryError = ""
+		out.Edition = 0
+		out.mixer = nil
+		if out.Generation == "" {
+			out.Generation = "0"
+		}
+		return nil
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		var failure struct {
+			Error   string `json:"error"`
+			Outcome string `json:"outcome"`
+			Code    string `json:"code"`
+		}
+		_ = json.Unmarshal(data, &failure)
+		if failure.Error == "" {
+			failure.Error = strings.TrimSpace(string(data))
+		}
+		return &backendError{Status: response.StatusCode, Message: failure.Error, Data: json.RawMessage(data), Outcome: failure.Outcome, Code: failure.Code}
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return err
+	}
+	if out.Generation == "" {
+		out.Generation = "0"
+	}
+	if respETag := response.Header.Get("ETag"); respETag != "" {
+		b.wsMu.Lock()
+		b.wsETag = respETag
+		b.wsCached = *out
+		b.wsMu.Unlock()
+	} else {
+		b.wsMu.Lock()
+		b.wsETag = ""
+		b.wsCached = workspace{}
+		b.wsMu.Unlock()
+	}
+	return nil
+}
+
 func (b *backend) call(ctx context.Context, method, path string, input, output any) error {
 	if method == http.MethodPost && isCoreWritePOST(path, input) {
 		return b.write(ctx, path, input, output)
+	}
+	if method == http.MethodGet && path == "/api/workspace" {
+		if out, ok := output.(*workspace); ok {
+			return b.callWorkspace(ctx, out)
+		}
 	}
 	response, err := b.request(ctx, method, path, input)
 	if err != nil {

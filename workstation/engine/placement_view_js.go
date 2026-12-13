@@ -37,6 +37,18 @@ type placementView struct {
 	wheelCallback       js.Func
 	wheelDelta          float64
 	wheelAt             time.Time
+	// Draw cache: while stopped, most 50ms draws change nothing, yet each
+	// used to force layout (getBoundingClientRect) and rewrite attributes.
+	// Geometry is re-measured only when the world element changes or a
+	// second has passed; playhead writes only when ready/playing/tick move.
+	lastWorld        js.Value
+	cachedLabel      float64
+	cachedWorldWidth float64
+	lastMeasure      time.Time
+	lastReady        bool
+	lastPlaying      bool
+	lastTick         int64
+	hasDrawn         bool
 }
 
 // Session preferences keep a working viewport through ordinary form returns
@@ -415,7 +427,6 @@ func (v *placementView) draw() {
 	if !v.find() {
 		return
 	}
-	defer v.remember()
 	update := nativePlayback.Get()
 	line := v.root.Call("querySelector", "[data-placement-playhead]")
 	head := update.State.Playhead(v.meter)
@@ -427,17 +438,27 @@ func (v *placementView) draw() {
 		v.playing = head.Playing
 	}
 	ready := update.Ready && time.Since(update.At) < time.Second && head.ClockFresh(time.Since(update.At), time.Second)
+	worldChanged := !v.hasDrawn || !workspacePresent(v.lastWorld) || !v.lastWorld.Equal(v.world)
+	measureDue := !v.hasDrawn || worldChanged || v.lastMeasure.IsZero() || time.Since(v.lastMeasure) >= time.Second
+	changed := !v.hasDrawn || ready != v.lastReady || head.Playing != v.lastPlaying || worldChanged || measureDue
 	v.showLoop(head.Range, ready)
 	line.Set("hidden", !ready)
 	if !ready {
 		status := v.root.Call("querySelector", "[data-placement-playback-status]")
-		status.Call("setAttribute", "data-playback-unavailable", "")
+		if changed {
+			status.Call("setAttribute", "data-playback-unavailable", "")
+		}
 		text := "Playback position unavailable"
 		if update.At.IsZero() {
 			text = "Connecting to playback…"
 		}
 		if status.Get("textContent").String() != text {
 			status.Set("textContent", text)
+		}
+		v.lastReady, v.lastPlaying, v.lastTick, v.hasDrawn = ready, head.Playing, 0, true
+		v.lastWorld = v.world
+		if changed || head.Playing {
+			v.remember()
 		}
 		return
 	}
@@ -446,18 +467,32 @@ func (v *placementView) draw() {
 		return
 	}
 	tick := math.Min(ticks, math.Max(0, head.At(time.Since(update.At))))
-	label := v.labelWidth()
-	width := v.world.Call("getBoundingClientRect").Get("width").Float() - label
-	x := label + width*placementPlayheadFraction(tick, ticks)
-	leftStyle := fmt.Sprintf("%.3fpx", x)
-	if line.Get("style").Get("left").String() != leftStyle {
-		line.Get("style").Set("left", leftStyle)
+	tickInt := int64(tick)
+	changed = changed || tickInt != v.lastTick
+	// Geometry forces layout, so it is re-measured only on a world change or
+	// once a second; steady-state draws reuse the cached label and width.
+	if measureDue {
+		v.cachedLabel = v.labelWidth()
+		v.cachedWorldWidth = v.world.Call("getBoundingClientRect").Get("width").Float()
+		v.lastWorld = v.world
+		v.lastMeasure = time.Now()
 	}
-	line.Call("setAttribute", "data-playhead-tick", strconv.FormatInt(int64(tick), 10))
-	bar, beat, step, _ := v.meter.Position(int64(tick))
+	label := v.cachedLabel
+	width := v.cachedWorldWidth - label
+	x := label + width*placementPlayheadFraction(tick, ticks)
+	if changed {
+		leftStyle := fmt.Sprintf("%.3fpx", x)
+		if line.Get("style").Get("left").String() != leftStyle {
+			line.Get("style").Set("left", leftStyle)
+		}
+		line.Call("setAttribute", "data-playhead-tick", strconv.FormatInt(tickInt, 10))
+	}
+	bar, beat, step, _ := v.meter.Position(tickInt)
 	text := fmt.Sprintf("%s · @%d.%d.%d", map[bool]string{true: "Playing", false: "Stopped"}[head.Playing], bar, beat, step)
 	status := v.root.Call("querySelector", "[data-placement-playback-status]")
-	status.Call("removeAttribute", "data-playback-unavailable")
+	if changed {
+		status.Call("removeAttribute", "data-playback-unavailable")
+	}
 	if status.Get("textContent").String() != text {
 		status.Set("textContent", text)
 	}
@@ -466,6 +501,10 @@ func (v *placementView) draw() {
 		if x < left+label || x > left+v.width-24 {
 			v.setScroll(math.Max(0, x-label-24))
 		}
+	}
+	v.lastReady, v.lastPlaying, v.lastTick, v.hasDrawn = ready, head.Playing, tickInt, true
+	if changed || head.Playing {
+		v.remember()
 	}
 }
 

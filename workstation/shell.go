@@ -88,10 +88,29 @@ type shellPage struct {
 // so its source matches the saved project. When ok is false the node explains
 // why the app is unavailable.
 func (s *studioApp) loadShell(ctx *server.Context) (*shellPage, gosx.Node, bool) {
+	return s.loadShellWithCode(ctx, true)
+}
+
+func (s *studioApp) loadShellWithCode(ctx *server.Context, includeCode bool) (*shellPage, gosx.Node, bool) {
 	var view workspace
-	codeView, props, unavailable, ok := s.loadWorkspace(ctx, "code", &view)
+	panel := ""
+	if includeCode {
+		panel = "code"
+	}
+	codeView, props, unavailable, ok := s.loadWorkspace(ctx, panel, &view)
 	if !ok {
 		return nil, unavailable, false
+	}
+	if !includeCode {
+		selected := ctx.Request.URL.Query().Get("file")
+		for _, file := range view.Files {
+			if selected == file.Name || selected == "" && codeView.File == "" {
+				codeView.File, codeView.Source, codeView.FileRevision, codeView.Filename = file.Name, file.Source, file.Revision, file.Name
+				if selected != "" {
+					break
+				}
+			}
+		}
 	}
 	query := ctx.Request.URL.Query()
 	page := &shellPage{s: s, ctx: ctx, view: view, codeView: codeView, props: props, csrf: session.Token(ctx.Request), returnTo: ctx.Request.URL.RequestURI(), query: query,
