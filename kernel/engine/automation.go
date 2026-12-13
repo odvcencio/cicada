@@ -98,6 +98,16 @@ func (e *Engine) advanceAutomation() {
 	}
 	for e.automationIndex < len(e.automation) && e.automation[e.automationIndex].Tick <= tick {
 		c := e.automation[e.automationIndex]
+		if automationOverrideEnabled && e.hasAutomationOverrides() {
+			// No field access here: the TinyGo state is empty, and its
+			// no-op filter dead-code-eliminates this whole branch.
+			if filtered, apply := e.filterAutomationValue(c.Track, kernel.ParamID(c.Index), math.Float32frombits(c.Arg0)); !apply {
+				e.automationIndex++
+				continue
+			} else {
+				c.Arg0 = math.Float32bits(filtered)
+			}
+		}
 		if snap {
 			e.setParamImmediate(c)
 		} else {

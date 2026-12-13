@@ -37,6 +37,9 @@ func (e *Engine) prepareRenderFrame(frame int, scheduledTempo *int64, outL, outR
 		return false
 	}
 	e.advanceAutomation()
+	if automationOverrideEnabled && e.hasAutomationGlides() {
+		e.stepAutomationOverrideGlides()
+	}
 	if modulationEnabled {
 		e.advanceModulation()
 	}

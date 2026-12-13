@@ -46,6 +46,7 @@ func init() {
 	declareReasons("setsharedexpression", "empty_name")
 	declareReasons("settrackvoice", "revision_required", "score_invalid", "unknown_track", "voice_change_invalid", "voice_changes_sound", "voice_input_unmodeled", "voice_invalid", "voice_params_unsupported", "voice_unchanged")
 	declareReasons("shapeperformancepitch", "empty_name")
+	declareReasons("spliceautomationlane", "empty_name", "invalid_value", "value_out_of_range")
 	declareReasons("updatesoundpack", "result_invalid", "revision_required", "score_invalid", "soundpack_pin_changed", "unknown_track")
 	declareReasons("varyplacement", "empty_name")
 	declareReasons("varyrhythm", "empty_name", "lane_empty", "no_lanes", "not_drum_pattern", "onset_out_of_range", "too_long", "unknown_lane")

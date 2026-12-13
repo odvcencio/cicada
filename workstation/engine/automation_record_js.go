@@ -17,6 +17,8 @@ type recordedCurve struct {
 	ID, Path string
 	Active   bool
 	Monitor  bool
+	Mode     string `json:"mode"`
+	Touched  bool   `json:"touched"`
 	Invalid  bool
 	Prepared bool
 	Points   []curveEditorPoint
@@ -40,10 +42,17 @@ type curveRecordingUI struct {
 	form, slider, status js.Value
 	take                 *recordedCurve
 	pending              *float64
+	touchValue           float64
+	touchJobs            chan touchJob
 	saving               bool
 	awaitingRefresh      bool
 	refreshUncertain     bool
 	jobs                 chan string
+}
+
+type touchJob struct {
+	command string
+	value   float64
 }
 
 // A structured validation/conflict response is a rejection candidate. A
@@ -67,7 +76,7 @@ func (r *curveRecordingUI) unlockHistory() {
 
 func bindAutomationRecording(u *curveEditor) func() {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &curveRecordingUI{editor: u, ctx: ctx, form: u.root.Call("querySelector", ".automation-recording"), jobs: make(chan string, 8)}
+	r := &curveRecordingUI{editor: u, ctx: ctx, form: u.root.Call("querySelector", ".automation-recording"), jobs: make(chan string, 8), touchJobs: make(chan touchJob, 8)}
 	if !workspacePresent(r.form) {
 		cancel()
 		return func() {}
@@ -103,6 +112,39 @@ func bindAutomationRecording(u *curveEditor) func() {
 	if monitor := workspaceField(r.form, "monitor"); workspacePresent(monitor) {
 		u.listen(monitor, "change", func(js.Value) { r.draw() })
 	}
+	u.listen(r.slider, "pointerdown", func(js.Value) {
+		if r.take == nil || !r.take.Active {
+			return
+		}
+		mode := workspaceFieldValue(r.form, "mode")
+		if mode != "touch" && mode != "latch" && mode != "trim" {
+			return
+		}
+		value, err := strconv.ParseFloat(r.slider.Get("value").String(), 64)
+		if err != nil {
+			return
+		}
+		r.touchValue = value
+		select {
+		case r.touchJobs <- touchJob{command: "touch-start", value: value}:
+		default:
+		}
+	})
+	endTouch := func(js.Value) {
+		if r.take == nil || !r.take.Active {
+			return
+		}
+		mode := workspaceFieldValue(r.form, "mode")
+		if mode != "touch" && mode != "latch" && mode != "trim" {
+			return
+		}
+		select {
+		case r.touchJobs <- touchJob{command: "touch-end", value: r.touchValue}:
+		default:
+		}
+	}
+	u.listen(r.slider, "pointerup", endTouch)
+	u.listen(r.slider, "pointercancel", endTouch)
 	u.listen(r.slider, "input", func(js.Value) {
 		if r.saving || r.take == nil || !r.take.Active || r.take.Path != u.props.Path {
 			return
@@ -127,6 +169,11 @@ func (r *curveRecordingUI) post(command string, number float64) error {
 		gen = "0"
 	}
 	values := map[string]string{"csrf_token": workspaceFieldValue(r.form, "csrf_token"), "revision": version.Revision, "source_revision": version.SourceRevision, "generation": gen, "command": command, "path": r.editor.props.Path, "number": strconv.FormatFloat(number, 'g', -1, 64)}
+	mode := workspaceFieldValue(r.form, "mode")
+	if mode == "" {
+		mode = "write"
+	}
+	values["mode"] = mode
 	if r.take != nil {
 		values["takeId"] = r.take.ID
 	}
@@ -195,6 +242,11 @@ func (r *curveRecordingUI) run() {
 		select {
 		case <-r.ctx.Done():
 			return
+		case tj := <-r.touchJobs:
+			if err := r.post(tj.command, tj.value); err != nil && r.ctx.Err() == nil {
+				r.errorMessage = err.Error()
+				r.draw()
+			}
 		case command := <-r.jobs:
 			keepVersion := engineVersion(r.form, confirmedWorkspaceVersion.Get())
 			keepID := ""
@@ -279,6 +331,9 @@ func (r *curveRecordingUI) draw() {
 	}
 	active := r.take != nil && r.take.Active && r.take.Path == r.editor.props.Path
 	r.slider.Set("disabled", !active || r.saving)
+	if modeField := r.form.Call("querySelector", "[data-automation-record-mode]"); workspacePresent(modeField) {
+		modeField.Set("disabled", r.take != nil || r.saving)
+	}
 	if monitor := workspaceField(r.form, "monitor"); workspacePresent(monitor) {
 		monitor.Set("disabled", r.saving || r.take != nil)
 		if r.take != nil {

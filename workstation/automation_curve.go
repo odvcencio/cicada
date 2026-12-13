@@ -122,6 +122,12 @@ func (s *studioApp) continuousAutomation(ctx *server.Context, v workspace, csrf 
 		submit("action", "automation-point-set", "Save point"), submit("action", "automation-point-remove", "Remove selected point"))
 	graph := gosx.El("div", gosx.Attrs(gosx.Attr("class", "automation-curve-scroll")), gosx.El("svg", gosx.Attrs(gosx.Attr("class", "automation-curve"), gosx.Attr("data-automation-curve", ""), gosx.Attr("viewBox", "0 0 1000 240"), gosx.Attr("preserveAspectRatio", "none"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Automation curve for "+selected), gosx.Attr("tabindex", "0")),
 		gosx.El("path", gosx.Attrs(gosx.Attr("data-automation-line", ""))), gosx.El("g", gosx.Attrs(gosx.Attr("data-automation-points", "")))))
+	curveTools := gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions automation-curve-tools"), gosx.Attr("role", "toolbar"), gosx.Attr("aria-label", "Curve editing tools")),
+		gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-automation-tool", "select"), gosx.Attr("aria-pressed", "true")), gosx.Text("Select")),
+		gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-automation-tool", "draw"), gosx.Attr("aria-pressed", "false")), gosx.Text("Draw")),
+		gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-automation-tool", "ramp"), gosx.Attr("aria-pressed", "false")), gosx.Text("Ramp")))
+	spliceForm := ui.Form(ui.FormProps{Action: "/__actions/automation", CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form automation-splice-form"},
+		hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("path", selected), hidden("action", "automation-splice"), hidden("startAt", ""), hidden("endAt", ""), hidden("replace", "false"), hidden("points", "[]"))
 	var recalls gosx.Node
 	if len(recallPositions) > 0 {
 		recalls = gosx.El("details", gosx.Attrs(gosx.Attr("class", "automation-recalls"), gosx.Attr("data-automation-recalls", selected)),
@@ -133,6 +139,11 @@ func (s *studioApp) continuousAutomation(ctx *server.Context, v workspace, csrf 
 		hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("path", selected),
 		field("Perform "+selected, gosx.El("input", gosx.Attrs(gosx.Attr("type", "range"), gosx.Attr("name", "number"), gosx.Attr("min", d.Min), gosx.Attr("max", d.Max), gosx.Attr("step", "any"), gosx.Attr("value", value), gosx.Attr("data-automation-record-value", ""), gosx.Attr("data-studio-view-control", ""), gosx.Attr("aria-label", "Perform "+selected), gosx.Attr("disabled", true)))),
 		gosx.El("output", gosx.Attrs(gosx.Attr("data-automation-record-readout", "")), gosx.Text(fmt.Sprintf("%g%s", value, props.Unit))),
+		field("Recording mode", gosx.El("select", gosx.Attrs(gosx.Attr("name", "mode"), gosx.Attr("data-automation-record-mode", ""), gosx.Attr("aria-label", "Automation recording mode")),
+			gosx.El("option", gosx.Attrs(gosx.Attr("value", "write"), gosx.BoolAttr("selected")), gosx.Text("Write")),
+			gosx.El("option", gosx.Attrs(gosx.Attr("value", "touch")), gosx.Text("Touch")),
+			gosx.El("option", gosx.Attrs(gosx.Attr("value", "latch")), gosx.Text("Latch")),
+			gosx.El("option", gosx.Attrs(gosx.Attr("value", "trim")), gosx.Text("Trim")))),
 		field("Replace saved curve", gosx.El("input", gosx.Attrs(gosx.Attr("type", "checkbox"), gosx.Attr("name", "replace"), gosx.Attr("data-studio-view-control", "")))),
 		monitorWrite,
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")),
@@ -142,7 +153,7 @@ func (s *studioApp) continuousAutomation(ctx *server.Context, v workspace, csrf 
 			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-automation-record-command", "archive-recovery"), gosx.Attr("disabled", true)), gosx.Text("Archive damaged draft"))),
 		gosx.El("p", gosx.Attrs(gosx.Attr("data-automation-record-status", ""), gosx.Attr("role", "status")), gosx.Text("Ready. Start playback to record a movement.")),
 		gosx.El("details", gosx.Attrs(gosx.Attr("class", "automation-record-help")), gosx.El("summary", gosx.Text("How to record movements")), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("For playback movement, play the song or start an audio take, then record a pass and move Perform. To hear amp movements on the input, select the destination track's amp parameter, link Perform and prepare before arming or recording. Then start the audio take and move Perform. Finish the take before keeping the curve; keeping the curve is one Undo step. Movements use the song's sixteenth-note grid. A new pass starts at the saved value at its grid position; the control shows that starting value and your movements, not a continuous playback meter. If a recovery draft is damaged, Studio leaves its bytes untouched, starts no new pass over it, and offers Archive damaged draft (keeps the bytes beside the draft) or Discard damaged draft."))))
-	content := gosx.Fragment(chooser, ampNote, recorder, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(fmt.Sprintf("%s · %g to %g %s. Double-click the curve to add a point; drag a point to move it. Arrow keys adjust it; Escape cancels a drag.", selected, d.Min, d.Max, props.Unit))), graph, recalls,
+	content := gosx.Fragment(chooser, ampNote, recorder, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(fmt.Sprintf("%s · %g to %g %s. Double-click the curve to add a point; drag a point to move it. Arrow keys adjust it; Escape cancels a drag.", selected, d.Min, d.Max, props.Unit))), curveTools, graph, gosx.El("div", gosx.Attrs(gosx.BoolAttr("hidden")), spliceForm), recalls,
 		gosx.El("p", gosx.Attrs(gosx.Attr("data-automation-curve-status", ""), gosx.Attr("role", "status")), gosx.Text("Select a point, or add one with the controls below.")),
 		gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-automation-new", "")), gosx.Text("New point")), pointForm,
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Transitions describe the segment arriving at each point. Save records one Undo step. Curves override scene settings after their first point.")))

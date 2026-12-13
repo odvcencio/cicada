@@ -184,6 +184,16 @@ var intentDocs = map[string]typeDoc{
 			"SHA256":   "the file's SHA-256, 64 lowercase hex digits",
 		},
 	},
+	"AutomationPointSpec": {
+		Meaning: "is one point of a SpliceAutomationLane",
+		Notes:   "Shape is linear, step, smooth, exponential or curve and defaults to linear; Curve is the tension and only applies to curve. Shape controls the incoming segment, the one ending at this point, not the one starting there.",
+		Fields: map[string]string{
+			"At":    "the point's position, such as \"@4.1.1\" (bar.beat.step)",
+			"Curve": "tension -8 to 8, for shape curve",
+			"Shape": "shape of the incoming segment, from the previous point to this point",
+			"Value": "the value with its unit, such as \"2kHz\" or \"-6dB\"",
+		},
+	},
 	"BindPerformedGroup": {
 		Meaning: "binds one note of a performance pattern to a shared gesture lane, or unbinds it",
 		Examples: []string{
@@ -1216,6 +1226,25 @@ var intentDocs = map[string]typeDoc{
 			"Operation": "shift every note, or mirror the notes around the pivot",
 			"Pivot":     "the MIDI pitch to mirror around, for reflect",
 			"Semitones": "the shift for transpose, −48 to +48 and not 0",
+		},
+	},
+	"SpliceAutomationLane": {
+		Meaning: "splices points into a parameter's automation lane (an `automate <path> { ... }` block) in one edit",
+		Notes:   "Without Replace, the points replace the existing points in [StartAt, EndAt]; when neither is given and Points is given, the window is the span of Points. Points before and after the window are kept in their authored form. With Replace, the lane's points become exactly Points. Existing recall lines at or after the merged lane's first point are kept unless Recalls is given, which replaces them. When the merged lane has no points, its automate block is removed. A lane that does not exist yet is created when the merged lane has points.",
+		Examples: []string{
+			"{\"kind\":\"spliceautomationlane\",\"entity\":\"param:bass.cutoff\",\"start_at\":\"@2.1.1\",\"end_at\":\"@4.1.1\",\"points\":[{\"at\":\"@2.1.1\",\"value\":\"900Hz\",\"shape\":\"smooth\"},{\"at\":\"@4.1.1\",\"value\":\"2kHz\",\"shape\":\"smooth\"}]}",
+			"{\"kind\":\"spliceautomationlane\",\"entity\":\"param:bass.cutoff\",\"start_at\":\"@2.1.1\",\"end_at\":\"@4.1.1\",\"points\":[{\"at\":\"@2.1.1\",\"value\":\"900Hz\",\"shape\":\"linear\"},{\"at\":\"@4.1.1\",\"value\":\"2kHz\",\"shape\":\"linear\"}]}",
+			"{\"kind\":\"spliceautomationlane\",\"entity\":\"param:bass.cutoff\",\"start_at\":\"@2.1.1\",\"end_at\":\"@4.1.1\",\"points\":[{\"at\":\"@2.1.1\",\"value\":\"900Hz\",\"shape\":\"step\"},{\"at\":\"@4.1.1\",\"value\":\"2kHz\",\"shape\":\"step\"}]}",
+			"{\"kind\":\"spliceautomationlane\",\"entity\":\"param:bass.cutoff\",\"start_at\":\"@2.1.1\",\"end_at\":\"@4.1.1\",\"points\":[{\"at\":\"@2.1.1\",\"value\":\"900Hz\",\"shape\":\"exponential\"},{\"at\":\"@4.1.1\",\"value\":\"2kHz\",\"shape\":\"exponential\"}]}",
+			"{\"kind\":\"spliceautomationlane\",\"entity\":\"param:bass.cutoff\",\"start_at\":\"@2.1.1\",\"end_at\":\"@4.1.1\",\"points\":[{\"at\":\"@2.1.1\",\"value\":\"900Hz\",\"shape\":\"curve\",\"curve\":2},{\"at\":\"@4.1.1\",\"value\":\"2kHz\",\"shape\":\"curve\",\"curve\":2}]}",
+		},
+		Fields: map[string]string{
+			"EndAt":   "window end, such as \"@4.1.1\"; defaults to the last point or the song end",
+			"Entity":  "the parameter, as param:<owner>.<field>",
+			"Points":  "the points to splice in, in increasing position order",
+			"Recalls": "replacement recall positions, such as \"@3.1.1\"; omitted keeps existing recalls",
+			"Replace": "replace every point of the lane with Points, ignoring the window",
+			"StartAt": "window start, such as \"@2.1.1\"; defaults to the first point or the song start",
 		},
 	},
 	"SplitClip": {

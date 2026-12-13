@@ -89,7 +89,7 @@ func TestAutomationDuringCaptureKeepsDryTakeAndOwnRevision(t *testing.T) {
 		t.Fatal("the recovery draft did not retain the committed take revision", err)
 	}
 	points := append([]recordedAutomationPoint(nil), s.automationRecording.Points...)
-	response = studioCall(t, s.routes(), "/api/automation/recording", studioEdit{Action: "keep", Revision: studioRevision([]byte(audioTakeScore)), Name: id})
+	response = studioCall(t, s.routes(), "/api/automation/recording", studioEdit{Action: "keep", Revision: studioRevision(source), Name: id})
 	if response.Code != http.StatusOK {
 		t.Fatalf("keep: %s", response.Body.String())
 	}

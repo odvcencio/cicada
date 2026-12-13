@@ -122,8 +122,7 @@ func TestIntentCatalogCoversEverySelectedValue(t *testing.T) {
 					for _, value := range field.Values {
 						covered := false
 						for _, example := range examples {
-							got, ok := lookupPath(example, at)
-							covered = covered || ok && got == value
+							covered = covered || lookupPathHasValue(example, at, value)
 						}
 						if !covered {
 							t.Errorf("%s has no example with %s %q", info.Kind, strings.Join(at, "."), value)
@@ -137,17 +136,27 @@ func TestIntentCatalogCoversEverySelectedValue(t *testing.T) {
 	}
 }
 
-func lookupPath(value any, path []string) (any, bool) {
-	for _, key := range path {
-		object, ok := value.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		if value, ok = object[key]; !ok {
-			return nil, false
-		}
+func lookupPathHasValue(value any, path []string, want any) bool {
+	if len(path) == 0 {
+		return value == want
 	}
-	return value, true
+	if list, ok := value.([]any); ok {
+		for _, item := range list {
+			if lookupPathHasValue(item, path, want) {
+				return true
+			}
+		}
+		return false
+	}
+	object, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	next, ok := object[path[0]]
+	if !ok {
+		return false
+	}
+	return lookupPathHasValue(next, path[1:], want)
 }
 
 // TestIntentCatalogValuesNameHandlerLists requires every values tag to name

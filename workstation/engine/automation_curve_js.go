@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall/js"
@@ -33,6 +34,14 @@ type curveEditor struct {
 	drag            *curveEditorPoint
 	pointer         int
 	closed, writing bool
+	tool            string
+	gesture         []curveEditorPoint
+	segDrag         int
+	segStartY       float64
+	segOrigShape    string
+	segOrigCurve    float64
+	rampStart       *curveEditorPoint
+	drawDragging    bool
 }
 
 func mountAutomationCurve(host enginewasm.Context) (enginewasm.Handle, error) {
@@ -40,13 +49,16 @@ func mountAutomationCurve(host enginewasm.Context) (enginewasm.Handle, error) {
 	if err := host.DecodeProps(&p); err != nil {
 		return nil, err
 	}
-	u := &curveEditor{root: host.Mount(), props: p, selected: -1}
+	u := &curveEditor{root: host.Mount(), props: p, selected: -1, segDrag: -1, tool: "select"}
 	u.svg = u.root.Call("querySelector", "[data-automation-curve]")
 	if !workspacePresent(u.svg) || p.End <= 0 || p.Max <= p.Min {
 		return nil, fmt.Errorf("automation curve is unavailable")
 	}
 	u.reset(p)
 	u.listen(u.root, "dblclick", func(e js.Value) {
+		if u.tool != "select" {
+			return
+		}
 		if !u.busy() && workspacePresent(e.Get("target").Call("closest", "[data-automation-curve]")) {
 			e.Call("preventDefault")
 			u.newPoint(u.tick(e), u.value(e))
@@ -58,6 +70,10 @@ func mountAutomationCurve(host enginewasm.Context) (enginewasm.Handle, error) {
 	u.listen(u.root, "pointercancel", func(e js.Value) { u.cancelDrag() })
 	u.listen(u.root, "keydown", u.key)
 	u.listen(u.root, "click", func(e js.Value) {
+		if toolButton := e.Get("target").Call("closest", "[data-automation-tool]"); workspacePresent(toolButton) && !u.busy() {
+			u.setTool(workspaceAttr(toolButton, "data-automation-tool"))
+			return
+		}
 		if workspacePresent(e.Get("target").Call("closest", "[data-automation-new]")) && !u.busy() {
 			at := int64(0)
 			for _, p := range u.points {
@@ -158,6 +174,13 @@ func (u *curveEditor) busy() bool {
 }
 func (u *curveEditor) reset(p curveEditorProps) {
 	u.drag = nil
+	u.gesture = nil
+	u.segDrag = -1
+	u.rampStart = nil
+	u.drawDragging = false
+	if u.tool == "" {
+		u.tool = "select"
+	}
 	u.props = p
 	u.points = append([]curveEditorPoint(nil), p.Points...)
 	for i := range u.points {
@@ -208,13 +231,17 @@ func (u *curveEditor) draw() {
 		line.Get("parentNode").Call("replaceChild", fixed, line)
 		line = fixed
 	}
+	effective := u.points
+	if len(u.gesture) > 0 {
+		effective = u.gesture
+	}
 	var path strings.Builder
-	for i, p := range u.points {
+	for i, p := range effective {
 		if i == 0 {
 			fmt.Fprintf(&path, "M%.3f %.3f", u.x(p.Tick), u.y(p.Value))
 			continue
 		}
-		a := u.points[i-1]
+		a := effective[i-1]
 		if p.Shape == "step" {
 			fmt.Fprintf(&path, "L%.3f %.3fL%.3f %.3f", u.x(p.Tick), u.y(a.Value), u.x(p.Tick), u.y(p.Value))
 			continue
@@ -232,8 +259,8 @@ func (u *curveEditor) draw() {
 			fmt.Fprintf(&path, "L%.3f %.3f", u.x(tick), u.y(v))
 		}
 	}
-	if len(u.points) > 0 {
-		p := u.points[len(u.points)-1]
+	if len(effective) > 0 {
+		p := effective[len(effective)-1]
 		fmt.Fprintf(&path, "L%.3f %.3f", u.x(u.props.End), u.y(p.Value))
 	}
 	line.Call("setAttribute", "d", path.String())
@@ -251,6 +278,28 @@ func (u *curveEditor) draw() {
 			node.Call("setAttribute", k, v)
 		}
 		group.Call("appendChild", node)
+	}
+	if u.tool == "select" {
+		for i := 1; i < len(u.points); i++ {
+			if u.points[i].Shape == "step" {
+				continue
+			}
+			a, p := u.points[i-1], u.points[i]
+			node := js.Global().Get("document").Call("createElementNS", "http://www.w3.org/2000/svg", "circle")
+			for k, v := range map[string]string{"cx": fmt.Sprint((u.x(a.Tick) + u.x(p.Tick)) / 2), "cy": fmt.Sprint((u.y(a.Value) + u.y(p.Value)) / 2), "r": "5", "tabindex": "0", "role": "button", "data-curve-segment": strconv.Itoa(i), "aria-label": fmt.Sprintf("Curve tension for segment ending at %s, %g%s", u.pos(p.Tick), p.Curve, u.props.Unit)} {
+				node.Call("setAttribute", k, v)
+			}
+			group.Call("appendChild", node)
+		}
+	}
+	if len(u.gesture) > 0 {
+		for _, p := range u.gesture {
+			node := js.Global().Get("document").Call("createElementNS", "http://www.w3.org/2000/svg", "circle")
+			for k, v := range map[string]string{"cx": fmt.Sprint(u.x(p.Tick)), "cy": fmt.Sprint(u.y(p.Value)), "r": "4", "data-curve-gesture": "", "aria-hidden": "true"} {
+				node.Call("setAttribute", k, v)
+			}
+			group.Call("appendChild", node)
+		}
 	}
 }
 func (u *curveEditor) toFields() {
@@ -313,8 +362,162 @@ func (u *curveEditor) newPoint(t int64, v float64) {
 	u.toFields()
 	u.draw()
 }
+func (u *curveEditor) setTool(tool string) {
+	if tool != "draw" && tool != "ramp" {
+		tool = "select"
+	}
+	if u.segDrag >= 0 && u.segDrag < len(u.points) {
+		u.points[u.segDrag].Shape = u.segOrigShape
+		u.points[u.segDrag].Curve = u.segOrigCurve
+	}
+	if u.drag != nil && u.selected >= 0 && u.selected < len(u.points) {
+		u.points[u.selected] = *u.drag
+	}
+	u.drag = nil
+	u.gesture = nil
+	u.segDrag = -1
+	u.rampStart = nil
+	u.drawDragging = false
+	u.tool = tool
+	buttons := u.root.Call("querySelectorAll", "[data-automation-tool]")
+	for i := 0; i < buttons.Length(); i++ {
+		button := buttons.Index(i)
+		button.Call("setAttribute", "aria-pressed", fmt.Sprint(workspaceAttr(button, "data-automation-tool") == tool))
+	}
+	u.draw()
+}
+func simplifyDrawPoints(pts []curveEditorPoint) []curveEditorPoint {
+	if len(pts) <= 2 {
+		return pts
+	}
+	out := []curveEditorPoint{pts[0]}
+	for i := 1; i+1 < len(pts); i++ {
+		a, b, c := out[len(out)-1], pts[i], pts[i+1]
+		cross := (float64(b.Tick-a.Tick)*(c.Value-a.Value) - float64(c.Tick-a.Tick)*(b.Value-a.Value))
+		if math.Abs(cross) > 1e-9 {
+			out = append(out, b)
+		}
+	}
+	out = append(out, pts[len(pts)-1])
+	return out
+}
+func (u *curveEditor) submitSplice(startTick, endTick int64, pts []curveEditorPoint) {
+	if len(pts) == 0 {
+		return
+	}
+	if startTick > endTick {
+		startTick, endTick = endTick, startTick
+	}
+	sorted := append([]curveEditorPoint(nil), pts...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Tick < sorted[j].Tick })
+	byTick := map[int64]curveEditorPoint{}
+	for _, p := range sorted {
+		byTick[p.Tick] = p
+	}
+	merged := make([]curveEditorPoint, 0, len(u.points)+len(sorted))
+	used := map[int64]bool{}
+	for _, p := range u.points {
+		if q, ok := byTick[p.Tick]; ok {
+			q.OriginalAt = p.OriginalAt
+			merged = append(merged, q)
+			used[p.Tick] = true
+		} else if p.Tick < startTick || p.Tick > endTick {
+			merged = append(merged, p)
+		}
+	}
+	for _, q := range sorted {
+		if !used[q.Tick] {
+			merged = append(merged, q)
+		}
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].Tick < merged[j].Tick })
+	u.points = merged
+	type splicePoint struct {
+		At    string  `json:"at"`
+		Value string  `json:"value"`
+		Shape string  `json:"shape"`
+		Curve float64 `json:"curve"`
+	}
+	arr := make([]splicePoint, 0, len(sorted))
+	for _, p := range sorted {
+		shape := p.Shape
+		if shape == "" {
+			shape = "linear"
+		}
+		value := strconv.FormatFloat(p.Value, 'f', -1, 64)
+		if u.props.Unit != "" {
+			value += u.props.Unit
+		}
+		arr = append(arr, splicePoint{At: u.pos(p.Tick), Value: value, Shape: shape, Curve: p.Curve})
+	}
+	data, _ := json.Marshal(arr)
+	u.gesture = nil
+	u.rampStart = nil
+	u.drawDragging = false
+	u.segDrag = -1
+	u.draw()
+	form := u.root.Call("querySelector", ".automation-splice-form")
+	if !workspacePresent(form) {
+		return
+	}
+	setField := func(name, value string) {
+		if field := form.Call("querySelector", "[name='"+name+"']"); workspacePresent(field) {
+			field.Set("value", value)
+		}
+	}
+	setField("path", u.props.Path)
+	setField("action", "automation-splice")
+	setField("startAt", u.pos(startTick))
+	setField("endAt", u.pos(endTick))
+	setField("replace", "false")
+	setField("points", string(data))
+	form.Call("requestSubmit")
+}
 func (u *curveEditor) down(e js.Value) {
 	if u.busy() || e.Get("button").Int() != 0 {
+		return
+	}
+	if u.tool == "draw" {
+		if !workspacePresent(e.Get("target").Call("closest", "[data-automation-curve]")) {
+			return
+		}
+		e.Call("preventDefault")
+		u.pointer = e.Get("pointerId").Int()
+		u.svg.Call("setPointerCapture", u.pointer)
+		u.drawDragging = true
+		u.gesture = []curveEditorPoint{{Tick: u.tick(e), Value: u.value(e), Shape: "linear"}}
+		u.draw()
+		return
+	}
+	if u.tool == "ramp" {
+		if !workspacePresent(e.Get("target").Call("closest", "[data-automation-curve]")) {
+			return
+		}
+		e.Call("preventDefault")
+		u.pointer = e.Get("pointerId").Int()
+		u.svg.Call("setPointerCapture", u.pointer)
+		p := curveEditorPoint{Tick: u.tick(e), Value: u.value(e), Shape: "linear"}
+		u.rampStart = &p
+		u.gesture = []curveEditorPoint{p, p}
+		u.draw()
+		return
+	}
+	if seg := e.Get("target").Call("closest", "[data-curve-segment]"); workspacePresent(seg) {
+		i, _ := strconv.Atoi(workspaceAttr(seg, "data-curve-segment"))
+		if i < 1 || i >= len(u.points) || u.points[i].Shape == "step" {
+			return
+		}
+		e.Call("preventDefault")
+		u.selected = i
+		u.oldAt = u.points[i].OriginalAt
+		u.segDrag = i
+		u.segStartY = e.Get("clientY").Float()
+		u.segOrigShape = u.points[i].Shape
+		u.segOrigCurve = u.points[i].Curve
+		u.pointer = e.Get("pointerId").Int()
+		u.svg.Call("setPointerCapture", u.pointer)
+		u.toFields()
+		u.draw()
 		return
 	}
 	target := e.Get("target").Call("closest", "[data-curve-point]")
@@ -336,6 +539,49 @@ func (u *curveEditor) down(e js.Value) {
 	u.draw()
 }
 func (u *curveEditor) move(e js.Value) {
+	if u.tool == "draw" && u.drawDragging {
+		if e.Get("pointerId").Int() != u.pointer {
+			return
+		}
+		e.Call("preventDefault")
+		t, v := u.tick(e), u.value(e)
+		if len(u.gesture) == 0 {
+			u.gesture = []curveEditorPoint{{Tick: t, Value: v, Shape: "linear"}}
+		} else if u.gesture[len(u.gesture)-1].Tick == t {
+			u.gesture[len(u.gesture)-1].Value = v
+		} else {
+			u.gesture = append(u.gesture, curveEditorPoint{Tick: t, Value: v, Shape: "linear"})
+		}
+		u.draw()
+		return
+	}
+	if u.tool == "ramp" && u.rampStart != nil {
+		if e.Get("pointerId").Int() != u.pointer {
+			return
+		}
+		e.Call("preventDefault")
+		shape := "linear"
+		if e.Get("shiftKey").Bool() {
+			shape = "smooth"
+		}
+		u.gesture = []curveEditorPoint{*u.rampStart, {Tick: u.tick(e), Value: u.value(e), Shape: shape}}
+		u.draw()
+		return
+	}
+	if u.segDrag >= 0 {
+		if e.Get("pointerId").Int() != u.pointer {
+			return
+		}
+		e.Call("preventDefault")
+		delta := (u.segStartY - e.Get("clientY").Float()) / 24.0
+		c := math.Round((u.segOrigCurve+delta)*4) / 4
+		c = max(-8, min(8, c))
+		p := &u.points[u.segDrag]
+		p.Shape = "curve"
+		p.Curve = c
+		u.draw()
+		return
+	}
 	if u.drag == nil || e.Get("pointerId").Int() != u.pointer {
 		return
 	}
@@ -354,6 +600,61 @@ func (u *curveEditor) move(e js.Value) {
 	u.draw()
 }
 func (u *curveEditor) up(e js.Value) {
+	if u.drawDragging {
+		u.move(e)
+		pts := append([]curveEditorPoint(nil), u.gesture...)
+		u.drawDragging = false
+		if u.svg.Call("hasPointerCapture", u.pointer).Bool() {
+			u.svg.Call("releasePointerCapture", u.pointer)
+		}
+		if len(pts) < 2 {
+			u.gesture = nil
+			u.draw()
+			return
+		}
+		sort.Slice(pts, func(i, j int) bool { return pts[i].Tick < pts[j].Tick })
+		pts = simplifyDrawPoints(pts)
+		u.gesture = nil
+		u.submitSplice(pts[0].Tick, pts[len(pts)-1].Tick, pts)
+		return
+	}
+	if u.rampStart != nil {
+		u.move(e)
+		pts := append([]curveEditorPoint(nil), u.gesture...)
+		if u.svg.Call("hasPointerCapture", u.pointer).Bool() {
+			u.svg.Call("releasePointerCapture", u.pointer)
+		}
+		if len(pts) < 2 {
+			u.rampStart = nil
+			u.gesture = nil
+			u.draw()
+			return
+		}
+		lo, hi := pts[0], pts[1]
+		segmentShape := hi.Shape
+		if lo.Tick > hi.Tick {
+			lo, hi = hi, lo
+			hi.Shape = segmentShape
+		}
+		u.rampStart = nil
+		u.gesture = nil
+		u.submitSplice(lo.Tick, hi.Tick, []curveEditorPoint{lo, hi})
+		return
+	}
+	if u.segDrag >= 0 {
+		u.move(e)
+		i := u.segDrag
+		if u.svg.Call("hasPointerCapture", u.pointer).Bool() {
+			u.svg.Call("releasePointerCapture", u.pointer)
+		}
+		if i >= 0 && i < len(u.points) {
+			p := u.points[i]
+			u.submitSplice(p.Tick, p.Tick, []curveEditorPoint{p})
+		} else {
+			u.segDrag = -1
+		}
+		return
+	}
 	if u.drag == nil {
 		return
 	}
@@ -364,6 +665,23 @@ func (u *curveEditor) up(e js.Value) {
 	}
 }
 func (u *curveEditor) cancelDrag() {
+	if u.drawDragging || u.rampStart != nil {
+		u.drawDragging = false
+		u.rampStart = nil
+		u.gesture = nil
+		u.draw()
+		return
+	}
+	if u.segDrag >= 0 {
+		if u.segDrag < len(u.points) {
+			u.points[u.segDrag].Shape = u.segOrigShape
+			u.points[u.segDrag].Curve = u.segOrigCurve
+		}
+		u.segDrag = -1
+		u.toFields()
+		u.draw()
+		return
+	}
 	if u.drag != nil {
 		u.points[u.selected] = *u.drag
 		u.drag = nil
@@ -373,7 +691,7 @@ func (u *curveEditor) cancelDrag() {
 }
 func (u *curveEditor) key(e js.Value) {
 	key := e.Get("key").String()
-	if key == "Escape" && u.drag != nil {
+	if key == "Escape" && (u.drag != nil || u.segDrag >= 0 || u.drawDragging || u.rampStart != nil) {
 		e.Call("preventDefault")
 		u.cancelDrag()
 		return

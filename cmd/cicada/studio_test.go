@@ -52,7 +52,7 @@ func studioAdmittedPath(path string) bool {
 	case "/api/intents", "/api/source", "/api/files", "/api/takes", "/api/toggle",
 		"/api/record", "/api/instrument-build", "/api/instrument-fit",
 		"/api/song", "/api/arrange", "/api/pattern", "/api/project", "/api/clip",
-		"/api/automation", "/api/instrument", "/api/mixer", "/api/sampler",
+		"/api/automation", "/api/automation/recording", "/api/instrument", "/api/mixer", "/api/sampler",
 		"/api/undo", "/api/redo", "/api/library/insert", "/api/library/save",
 		"/api/create/starter", "/api/create/shape", "/api/create/progression",
 		"/api/create/polish", "/api/create/prompt",
@@ -81,6 +81,15 @@ func studioFillRawBody(t *testing.T, handler http.Handler, path, body string) st
 	}
 	if dry, _ := fields["dryrun"]; string(dry) == "true" {
 		return body
+	}
+	if path == "/api/automation/recording" {
+		action := ""
+		if a, ok := fields["action"]; ok {
+			_ = json.Unmarshal(a, &action)
+		}
+		if action != "keep" {
+			return body
+		}
 	}
 	wsReq := httptest.NewRequest(http.MethodGet, "/api/workspace", nil)
 	wsReq.Host = "127.0.0.1:1234"
@@ -162,6 +171,15 @@ func studioFillPreconditions(t *testing.T, handler http.Handler, path string, bo
 	if dry, _ := fields["dryrun"]; string(dry) == "true" {
 		return body
 	}
+	if path == "/api/automation/recording" {
+		action := ""
+		if a, ok := fields["action"]; ok {
+			_ = json.Unmarshal(a, &action)
+		}
+		if action != "keep" {
+			return body
+		}
+	}
 	action := ""
 	if a, ok := fields["action"]; ok {
 		_ = json.Unmarshal(a, &action)
@@ -177,6 +195,10 @@ func studioFillPreconditions(t *testing.T, handler http.Handler, path string, bo
 		}
 	case "/api/takes":
 		if action != "select" && action != "comp" && action != "recover" && action != "import" {
+			return body
+		}
+	case "/api/automation/recording":
+		if action != "keep" {
 			return body
 		}
 	case "/api/plugins/freeze", "/api/plugins/unfreeze":

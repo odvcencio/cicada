@@ -198,6 +198,26 @@ type overrideClear struct {
 	version uint64
 }
 
+// automationOverrideOp identifies one live automation override request.
+// Requests travel from control callers to the audio reader over a
+// buffered channel and are applied to the playing engine only there.
+type automationOverrideOp uint8
+
+const (
+	automationOverrideTouch automationOverrideOp = iota
+	automationOverrideTrim
+	automationOverrideRelease
+	automationOverrideClear
+)
+
+type automationOverrideRequest struct {
+	operation   automationOverrideOp
+	track       uint8
+	id          kernel.ParamID
+	value       float32 // Touch value, or Trim delta.
+	glideFrames int     // Release only.
+}
+
 type SongEntry struct {
 	Scene    string
 	StartBar uint32
@@ -483,6 +503,7 @@ type Player struct {
 	overrideSequence        atomic.Uint64
 	trackIncarnation        uint64 // Render-owned identity generation.
 	overrideClears          chan overrideClear
+	automationOverrides     chan automationOverrideRequest
 	overrideHook            func(snapshotLoaded bool)
 	trackCount              atomic.Uint32
 	appliedOverrideSnapshot *liveOverrides
@@ -567,6 +588,7 @@ func New(initial Score, rate int) (created *Player, admissionError error) {
 		offers:        make(chan Score, 1), starts: make(chan StartRequest, 1), events: make(chan Event, 32),
 		meters: make(chan MeterFrame, 1), loudness: masterLoudness,
 		overrideClears:    make(chan overrideClear, 64),
+		automationOverrides: make(chan automationOverrideRequest, 64),
 		patches:           make(chan *Patch, 32),
 		closed:            make(chan struct{}),
 		initialParameters: true, transportQueued: true,
@@ -1672,6 +1694,82 @@ func (p *Player) SetSolo(track uint8, on bool) error {
 	return p.SetParam(track, kernel.ParamMixSolo, value)
 }
 
+// enqueueAutomationOverride hands one override request to the audio
+// reader. The channel is never closed, so a send can never panic on a
+// racing Close; the closed signal (checked first and raced in the same
+// select) is the only shutdown path, mirroring CancelPreview.
+func (p *Player) enqueueAutomationOverride(request automationOverrideRequest) error {
+	if p == nil || p.automationOverrides == nil {
+		return fmt.Errorf("player is closed")
+	}
+	select {
+	case <-p.closed:
+		return fmt.Errorf("player is closed")
+	default:
+	}
+	select {
+	case <-p.closed:
+		return fmt.Errorf("player is closed")
+	case p.automationOverrides <- request:
+		return nil
+	default:
+		return fmt.Errorf("automation override queue is full")
+	}
+}
+
+// SetAutomationTouch pins one automation lane to value on the audio
+// thread: timeline values for (track, id) are suppressed until
+// ReleaseAutomationOverride or ClearAutomationOverrides.
+func (p *Player) SetAutomationTouch(track uint8, id kernel.ParamID, value float32) error {
+	return p.enqueueAutomationOverride(automationOverrideRequest{operation: automationOverrideTouch, track: track, id: id, value: value})
+}
+
+// SetAutomationTrim offsets one automation lane by delta on the audio
+// thread: timeline values apply as clamp(autoVal+delta).
+func (p *Player) SetAutomationTrim(track uint8, id kernel.ParamID, delta float32) error {
+	return p.enqueueAutomationOverride(automationOverrideRequest{operation: automationOverrideTrim, track: track, id: id, value: delta})
+}
+
+// ReleaseAutomationOverride ends one lane's override on the audio
+// thread, gliding back to the timeline value over glideFrames frames
+// (immediately when glideFrames is not positive).
+func (p *Player) ReleaseAutomationOverride(track uint8, id kernel.ParamID, glideFrames int) error {
+	return p.enqueueAutomationOverride(automationOverrideRequest{operation: automationOverrideRelease, track: track, id: id, glideFrames: glideFrames})
+}
+
+// ClearAutomationOverrides drops every automation override on the
+// audio thread; timeline values apply normally from the next point.
+func (p *Player) ClearAutomationOverrides() error {
+	return p.enqueueAutomationOverride(automationOverrideRequest{operation: automationOverrideClear})
+}
+
+// drainAutomationOverrides applies every queued override request to
+// the playing engine. It runs only on the audio reader, right after
+// drainPatches, so engine override state is touched by one goroutine.
+func (p *Player) drainAutomationOverrides() {
+	for {
+		select {
+		case request := <-p.automationOverrides:
+			eng := p.current.Engine
+			if eng == nil {
+				continue
+			}
+			switch request.operation {
+			case automationOverrideTouch:
+				eng.SetAutomationTouch(request.track, request.id, request.value)
+			case automationOverrideTrim:
+				eng.SetAutomationTrim(request.track, request.id, request.value)
+			case automationOverrideRelease:
+				eng.ReleaseAutomationOverride(request.track, request.id, request.glideFrames)
+			case automationOverrideClear:
+				eng.ClearAutomationOverrides()
+			}
+		default:
+			return
+		}
+	}
+}
+
 func (p *Player) applyOverrides(target *engine.Engine, score Score, newEngine bool) {
 	if newEngine {
 		p.assignTrackIncarnations(score.trackNames)
@@ -2379,6 +2477,10 @@ func (p *Player) renderBlockWork(requestedFrames int) {
 			p.rebuildCommitted(next, barTick)
 			p.transportQueued = true
 			p.applyOverrides(next.Engine, next, true)
+			// A swapped-in engine starts with a clean automation
+			// override state; requests queued after the swap apply
+			// to it when drained below.
+			next.Engine.ClearAutomationOverrides()
 			p.fadeTotal = p.rate / 200 // five milliseconds
 			p.fadeRemaining = p.fadeTotal
 			p.heldNotes = [128]noteInput{}
@@ -2438,6 +2540,7 @@ func (p *Player) renderBlockWork(requestedFrames int) {
 		p.initialParameters = false
 	}
 	p.drainPatches()
+	p.drainAutomationOverrides()
 	p.blockFrames = frames
 	p.queueLiveNotes()
 	p.applyMacroValues()

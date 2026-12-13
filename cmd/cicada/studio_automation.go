@@ -60,6 +60,28 @@ func (s *studio) editAutomation(w http.ResponseWriter, r *http.Request) {
 		}, nil, nil)
 		return
 	}
+	if edit.Action == "automation-splice" {
+		edition, err := mixerSourceEdition(s.path)
+		if err != nil || edition < 2 {
+			studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "continuous automation needs an edition-2 score"})
+			return
+		}
+		var splice studioCurveSplice
+		if err := json.Unmarshal(edit.Value, &splice); err != nil {
+			studioJSON(w, http.StatusBadRequest, map[string]string{"error": "choose an automation splice"})
+			return
+		}
+		intent := &edits.SpliceAutomationLane{Entity: edits.EntityID("param:" + edit.Path), StartAt: splice.StartAt, EndAt: splice.EndAt, Replace: splice.Replace, Points: splice.Points}
+		env := edits.Envelope{Intents: []edits.Intent{intent}}
+		edit.Label = studioEditLabel(edit)
+		s.applyPreparedIntents(w, edit, env, edits.ParamWriterAuto, func([]byte, *edits.Options) (edits.Envelope, error) {
+			if err := s.automationCaptureGuard(); err != nil {
+				return edits.Envelope{}, err
+			}
+			return env, nil
+		}, nil, nil)
+		return
+	}
 	if edit.Action != "automation-set" && edit.Action != "automation-remove" {
 		studioJSON(w, http.StatusBadRequest, map[string]string{"error": "choose an automation operation"})
 		return
@@ -76,6 +98,15 @@ func (s *studio) editAutomation(w http.ResponseWriter, r *http.Request) {
 	}
 	edit.Label = studioEditLabel(edit)
 	s.applyIntents(w, edit, edits.Envelope{Intents: []edits.Intent{intent}}, edits.ParamWriterAuto, nil)
+}
+
+// studioCurveSplice is an automation-splice request: points spliced into
+// one parameter lane in a single edit (one Undo step).
+type studioCurveSplice struct {
+	StartAt string                      `json:"startAt"`
+	EndAt   string                      `json:"endAt"`
+	Replace bool                        `json:"replace"`
+	Points  []edits.AutomationPointSpec `json:"points"`
 }
 
 // curvePointIntent maps one automation point request to its intent.

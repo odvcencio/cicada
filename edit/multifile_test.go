@@ -195,6 +195,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"removearrangementtempo":  &edits.RemoveArrangementTempo{At: "@2.1.1"},
 		"edittimelinetime":        &edits.EditTimelineTime{Action: "insert", Bar: 1, Bars: 1},
 		"setautomationpoint":      &edits.SetAutomationPoint{Entity: "param:lead.level", At: "@2.1.1", Value: "-3dB"},
+		"spliceautomationlane":    &edits.SpliceAutomationLane{Entity: "param:lead.level", Replace: true, Points: []edits.AutomationPointSpec{{At: "@2.1.1", Value: "-3dB", Shape: "linear"}}},
 		"removeautomationpoint":   &edits.RemoveAutomationPoint{Entity: "param:lead.level", At: "@2.1.1"},
 		"addmodulator":            &edits.AddModulator{SourceKind: "lfo", Name: "drift", Rate: "1/4", Wave: "sine"},
 		"editmodulator":           &edits.EditModulator{Operation: "set", Source: "breathing", Field: "rate", Value: "1/2"},
@@ -381,7 +382,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 							t.Fatal("published track has no compiled scene binding")
 						}
 
-					case "setautomationpoint":
+					case "setautomationpoint", "spliceautomationlane":
 						if err != nil || result == nil || !bytes.HasPrefix(result.Source, main) || len(result.Files) != 0 || !bytes.Contains(result.Source, []byte("automate lead.level")) {
 							t.Fatalf("new entry automation changed a referenced declaration: %v %v", result != nil, err)
 						}

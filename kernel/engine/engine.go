@@ -347,6 +347,7 @@ type Engine struct {
 	automationTick              int64
 	automationLanes             []automationLane // Distinct parameters the timeline moves.
 	automationCycle             int64
+	automationOverrideState
 	layerMask                   trackMask // effective: layerAuthored gated by the macro layer tables
 	layerAuthored               trackMask // set by scenes, OpSetLayerMask and source-off; never by macros
 	meterRate, meterBlock       uint32
@@ -1329,6 +1330,9 @@ func (e *Engine) Reset() {
 	e.commandRead, e.commandWrite, e.messageRead, e.messageWrite = 0, 0, 0, 0
 	e.overflowRead, e.overflowLen = 0, 0
 	e.automationIndex, e.automationTick = 0, -1
+	if automationOverrideEnabled {
+		e.clearAutomationOverrides()
+	}
 	e.pendingLen, e.meterBlock = 0, 0
 	e.liveEvents, e.phraseBars, e.lastBarTick = false, 0, -1
 	e.macroLayerEnabled = [16]bool{}

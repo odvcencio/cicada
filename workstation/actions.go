@@ -370,14 +370,14 @@ func (s *studioApp) actions() map[string]action.Handler {
 		}),
 		"automation-record": s.mutation("/api/automation/recording", func(f map[string]string) (any, error) {
 			number := 0.0
-			if f["command"] == "value" {
+			if f["command"] == "value" || f["command"] == "touch-start" {
 				var err error
 				number, err = finiteNumber(f, "number")
 				if err != nil {
 					return nil, err
 				}
 			}
-			return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["command"], "path": f["path"], "name": f["takeId"], "value": map[string]any{"number": number, "replace": f["replace"] == "on", "monitor": f["monitor"] == "on"}}, nil
+			return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["command"], "path": f["path"], "name": f["takeId"], "value": map[string]any{"number": number, "replace": f["replace"] == "on", "monitor": f["monitor"] == "on", "mode": f["mode"], "compress": f["compress"] == "on" || f["compress"] == "true"}}, nil
 		}),
 		"automation": func(ctx *action.Context) error {
 			if err := actionValues(ctx); err != nil {
@@ -403,6 +403,13 @@ func (s *studioApp) actions() map[string]action.Handler {
 				}
 				if f["action"] == "mod-route" {
 					return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": f["action"], "value": map[string]string{"operation": f["operation"], "source": f["source"], "target": f["target"], "mode": f["mode"], "depth": f["depth"]}}, nil
+				}
+				if f["action"] == "automation-splice" {
+					var pts []map[string]any
+					if err := json.Unmarshal([]byte(f["points"]), &pts); err != nil || len(pts) == 0 {
+						return nil, fmt.Errorf("automation-splice requires a non-empty points list")
+					}
+					return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": "automation-splice", "path": f["path"], "value": map[string]any{"startAt": f["startAt"], "endAt": f["endAt"], "replace": f["replace"] == "on" || f["replace"] == "true", "points": pts}}, nil
 				}
 				if f["action"] == "automation-point-set" || f["action"] == "automation-point-remove" {
 					curve := 0.0

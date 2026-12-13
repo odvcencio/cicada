@@ -18,6 +18,7 @@ import (
 	edits "m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/host/takejournal"
+	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/project"
 )
 
@@ -62,6 +63,14 @@ type studioAutomationRecording struct {
 	Recovery      string `json:"-"`
 	RecoveryError string `json:"-"`
 	RecoveryPath  string `json:"-"`
+	Mode          string `json:"mode,omitempty"`
+	Touched       bool   `json:"touched,omitempty"`
+	StartTick     int64  `json:"startTick,omitempty"`
+	TrimAnchor    float64 `json:"trimAnchor,omitempty"`
+	Compress      bool   `json:"compress,omitempty"`
+	Track         uint8  `json:"-"`
+	ParamID       kernel.ParamID `json:"-"`
+	HasEngineTarget bool     `json:"-"`
 }
 
 func (r *studioAutomationRecording) damaged() bool {
@@ -298,6 +307,11 @@ func (s *studio) restoreAutomationRecording() {
 		}
 		previous = pt.Tick
 	}
+	if !automationModeValid(draft.Mode) {
+		invalid(fmt.Errorf("automation recovery draft has an invalid mode %q", draft.Mode))
+		return
+	}
+	draft.Touched = false
 	if draft.Active && draft.Monitor {
 		draft.Invalid = true
 	}
@@ -313,7 +327,8 @@ func (s *studio) automationRecordingState(w http.ResponseWriter, _ *http.Request
 	s.restoreAutomationRecording()
 	if recording := s.automationRecording; recording != nil && recording.Active && !recording.Saving {
 		state := s.transport.snapshot()
-		if !state.Playing || recording.Epoch != 0 && state.MIDIClockEpoch != recording.Epoch || len(recording.Points) > 0 && automationTick(state, recording.End) < recording.Points[len(recording.Points)-1].Tick || recording.MonitorFollower != nil && recording.MonitorFollower.broken.Load() {
+		loopWrap := automationRecordingMode(recording) == "write" && len(recording.Points) > 0 && automationTick(state, recording.End) < recording.Points[len(recording.Points)-1].Tick
+		if !state.Playing || recording.Epoch != 0 && state.MIDIClockEpoch != recording.Epoch || loopWrap || recording.MonitorFollower != nil && recording.MonitorFollower.broken.Load() {
 			recording.Active = false
 			if recording.Monitor && s.captureID != "" {
 				recording.Invalid = true
@@ -397,6 +412,8 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		Number  float64 `json:"number"`
 		Replace bool    `json:"replace"`
 		Monitor bool    `json:"monitor"`
+		Mode    string  `json:"mode"`
+		Compress bool   `json:"compress"`
 	}
 	if len(request.Value) > 0 && json.Unmarshal(request.Value, &value) != nil {
 		fail(400, fmt.Errorf("choose an automation value"))
@@ -404,6 +421,14 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 	}
 	if request.Action == "start" || request.Action == "prepare" {
 		preparing := request.Action == "prepare"
+		mode := value.Mode
+		if mode == "" {
+			mode = "write"
+		}
+		if !automationModeValid(mode) {
+			fail(400, fmt.Errorf("choose write, touch, latch or trim recording mode"))
+			return
+		}
 		if s.automationRecording != nil {
 			if s.automationRecording.damaged() {
 				fail(409, s.automationRecording.damagedError())
@@ -466,7 +491,7 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		tick := automationTick(state, end)
 		for _, lane := range p.Automation {
 			if project.SameParameterPath(p, lane.Path, request.Path) {
-				if !value.Replace {
+				if mode == "write" && !value.Replace {
 					fail(409, fmt.Errorf("this parameter has a curve; enable Replace saved curve to record a replacement"))
 					return
 				}
@@ -485,8 +510,16 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 			fail(500, err)
 			return
 		}
-		s.automationRecording = &studioAutomationRecording{ID: hex.EncodeToString(id[:]), Path: request.Path, Revision: request.Revision, SourceRevision: request.SourceRevision, CaptureID: s.captureID, Unit: resolved.Descriptor.Unit, Active: true, End: end, Epoch: state.MIDIClockEpoch, Project: p}
-		if hasInitial {
+		s.automationRecording = &studioAutomationRecording{ID: hex.EncodeToString(id[:]), Path: request.Path, Revision: request.Revision, SourceRevision: request.SourceRevision, CaptureID: s.captureID, Unit: resolved.Descriptor.Unit, Mode: mode, Compress: value.Compress, Active: true, End: end, Epoch: state.MIDIClockEpoch, Project: p}
+		if mode != "write" {
+			if track, paramID, ok := s.automationEngineTarget(p, request.Path); ok {
+				s.automationRecording.Track, s.automationRecording.ParamID, s.automationRecording.HasEngineTarget = track, paramID, true
+			}
+			if mode == "trim" && hasInitial {
+				s.automationRecording.TrimAnchor = initial
+			}
+		}
+		if hasInitial && mode == "write" {
 			s.automationRecording.Points = []recordedAutomationPoint{{tick, initial}}
 		}
 		if preparing {
@@ -551,6 +584,63 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	switch request.Action {
+	case "touch-start":
+		state := s.transport.snapshot()
+		if !recording.Active {
+			fail(409, fmt.Errorf("this pass has ended; keep or discard its movements"))
+			return
+		}
+		if !state.Playing {
+			fail(409, fmt.Errorf("play the song before touching automation"))
+			return
+		}
+		if recording.Epoch == 0 {
+			recording.Epoch = state.MIDIClockEpoch
+		}
+		mode := automationRecordingMode(recording)
+		tick := automationTick(state, recording.End)
+		recording.Touched = true
+		if len(recording.Points) == 0 {
+			recording.StartTick = tick
+		}
+		if mode == "trim" {
+			recording.TrimAnchor = value.Number
+		}
+		if recording.HasEngineTarget {
+			if player := s.livePlayer(); player != nil {
+				if mode == "trim" {
+					_ = player.SetAutomationTrim(recording.Track, recording.ParamID, 0)
+				} else if mode == "touch" || mode == "latch" {
+					_ = player.SetAutomationTouch(recording.Track, recording.ParamID, float32(value.Number))
+				}
+			}
+		}
+		if err := s.persistAutomationRecording(true); err != nil {
+			fail(500, err)
+			return
+		}
+		s.mu.Unlock()
+		studioJSON(w, 200, map[string]any{"ok": true, "mode": mode, "touched": true})
+		return
+	case "touch-end":
+		mode := automationRecordingMode(recording)
+		recording.Touched = false
+		if mode == "touch" || mode == "trim" {
+			if recording.HasEngineTarget {
+				if player := s.livePlayer(); player != nil {
+					_ = player.ReleaseAutomationOverride(recording.Track, recording.ParamID, automationGlideFrames(s.transport.sampleRate))
+				}
+			}
+			releaseAutomationPreview(recording.Preview)
+			recording.Preview = studioAutomationPreview{}
+		}
+		if err := s.persistAutomationRecording(true); err != nil {
+			fail(500, err)
+			return
+		}
+		s.mu.Unlock()
+		studioJSON(w, 200, map[string]any{"ok": true, "mode": mode, "touched": false})
+		return
 	case "value":
 		state := s.transport.snapshot()
 		if recording.Epoch == 0 {
@@ -572,16 +662,30 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		tick := automationTick(state, recording.End)
+		mode := automationRecordingMode(recording)
 		if len(recording.Points) > 0 && tick < recording.Points[len(recording.Points)-1].Tick {
-			recording.Active = false
-			if recording.Monitor && s.captureID != "" {
-				recording.Invalid = true
+			if mode != "write" && !(recording.Monitor && s.captureID != "") {
+				truncated := recording.Points[:0]
+				for _, pt := range recording.Points {
+					if pt.Tick < tick {
+						truncated = append(truncated, pt)
+					}
+				}
+				recording.Points = truncated
+				if len(recording.Points) == 0 {
+					recording.StartTick = tick
+				}
+			} else {
+				recording.Active = false
+				if recording.Monitor && s.captureID != "" {
+					recording.Invalid = true
+				}
+				s.releaseAutomationMonitor(recording)
+				finalizeAutomationRecording(recording)
+				_ = s.persistAutomationRecording(true)
+				fail(409, fmt.Errorf("loop or seek ended this pass; keep or discard its movements"))
+				return
 			}
-			s.releaseAutomationMonitor(recording)
-			finalizeAutomationRecording(recording)
-			_ = s.persistAutomationRecording(true)
-			fail(409, fmt.Errorf("loop or seek ended this pass; keep or discard its movements"))
-			return
 		}
 		if len(recording.Points) == 1024 && tick > recording.Points[len(recording.Points)-1].Tick {
 			recording.Active = false
@@ -592,11 +696,40 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 			fail(422, fmt.Errorf("automation take is full; finish recording before keeping this pass"))
 			return
 		}
-		if err := s.applyProjectControlPreview(recording.Project, audioClientMessage{Type: "param", Address: recording.Path, Value: json.RawMessage(strconv.FormatFloat(value.Number, 'g', -1, 64))}, &recording.Preview); err != nil {
-			fail(422, err)
-			return
+		recordValue := value.Number
+		if mode == "trim" {
+			if recording.Project != nil {
+				if resolved, err := project.ResolveParameterPath(recording.Project, recording.Path); err == nil && (value.Number < resolved.Descriptor.Min || value.Number > resolved.Descriptor.Max) {
+					fail(422, fmt.Errorf("parameter value is out of range"))
+					return
+				}
+			}
+			delta := value.Number - recording.TrimAnchor
+			recordValue = delta
+			recording.Touched = true
+			if recording.HasEngineTarget {
+				if player := s.livePlayer(); player != nil {
+					_ = player.SetAutomationTrim(recording.Track, recording.ParamID, float32(delta))
+				}
+			}
+		} else {
+			if err := s.applyProjectControlPreview(recording.Project, audioClientMessage{Type: "param", Address: recording.Path, Value: json.RawMessage(strconv.FormatFloat(value.Number, 'g', -1, 64))}, &recording.Preview); err != nil {
+				fail(422, err)
+				return
+			}
+			if mode == "touch" || mode == "latch" {
+				recording.Touched = true
+				if recording.HasEngineTarget {
+					if player := s.livePlayer(); player != nil {
+						_ = player.SetAutomationTouch(recording.Track, recording.ParamID, float32(value.Number))
+					}
+				}
+			}
 		}
-		point := recordedAutomationPoint{tick, value.Number}
+		if mode != "write" && len(recording.Points) == 0 && recording.StartTick == 0 {
+			recording.StartTick = tick
+		}
+		point := recordedAutomationPoint{tick, recordValue}
 		if len(recording.Points) > 0 && tick == recording.Points[len(recording.Points)-1].Tick {
 			recording.Points[len(recording.Points)-1] = point
 		} else {
@@ -620,6 +753,7 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 			fail(500, err)
 			return
 		}
+		s.clearAutomationOverrides()
 		releaseAutomationPreview(recording.Preview)
 		s.releaseAutomationMonitor(recording)
 		s.automationRecording = nil
@@ -661,17 +795,61 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 				return
 			}
 		}
-		var intents []edits.Intent
-		for _, lane := range recording.Project.Automation {
-			if project.SameParameterPath(recording.Project, lane.Path, recording.Path) {
-				for _, point := range lane.Points {
-					intents = append(intents, &edits.RemoveAutomationPoint{Entity: edits.EntityID("param:" + recording.Path), At: listeningPosition(recording.Project.MeterMap(), point.Tick)})
+		mode := automationRecordingMode(recording)
+		s.clearAutomationOverrides()
+		if mode != "write" && len(recording.Points) == 0 {
+			releaseAutomationPreview(recording.Preview)
+			recording.Preview = studioAutomationPreview{}
+			s.automationRecording = nil
+			_ = s.removeAutomationDraft()
+			s.mu.Unlock()
+			studioJSON(w, 200, map[string]any{"ok": true, "mode": mode})
+			return
+		}
+		var specs []edits.AutomationPointSpec
+		if mode == "write" && !recording.Compress {
+			for _, point := range recording.Points {
+				specs = append(specs, edits.AutomationPointSpec{At: listeningPosition(recording.Project.MeterMap(), point.Tick), Value: strconv.FormatFloat(point.Value, 'g', -1, 64) + automationRecordUnit(recording.Unit), Shape: "linear"})
+			}
+		} else {
+			if mode == "latch" && len(recording.Points) > 0 {
+				currentTick := automationTick(s.transport.snapshot(), recording.End)
+				last := recording.Points[len(recording.Points)-1]
+				if currentTick > last.Tick && currentTick <= recording.End {
+					recording.Points = append(recording.Points, recordedAutomationPoint{currentTick, last.Value})
 				}
 			}
+			var existing []project.AutomationPoint
+			for _, lane := range recording.Project.Automation {
+				if project.SameParameterPath(recording.Project, lane.Path, recording.Path) {
+					existing = lane.Points
+					break
+				}
+			}
+			startTick := recording.Points[0].Tick
+			if recording.StartTick != 0 {
+				startTick = recording.StartTick
+			}
+			endTick := recording.Points[len(recording.Points)-1].Tick
+			var merged []project.AutomationPoint
+			if mode == "trim" {
+				deltaPts := make([]project.AutomationPoint, 0, len(recording.Points))
+				for _, pt := range recording.Points {
+					v := pt.Value
+					deltaPts = append(deltaPts, project.AutomationPoint{Tick: pt.Tick, Value: project.SceneValue{Unit: "unit", Number: &v}, Shape: "linear"})
+				}
+				merged = project.MergeAutomationWindow(recording.Project, recording.Path, existing, "trim", startTick, endTick, deltaPts)
+			} else {
+				samples := make([]project.AutomationSample, 0, len(recording.Points))
+				for _, pt := range recording.Points {
+					samples = append(samples, project.AutomationSample{Tick: pt.Tick, Value: pt.Value})
+				}
+				gesture := project.CompressAutomationGesture(recording.Project, recording.Path, samples, 0.005, 1024)
+				merged = project.MergeAutomationWindow(recording.Project, recording.Path, existing, mode, startTick, endTick, gesture)
+			}
+			specs = automationSpecsFromProjectPoints(recording, merged)
 		}
-		for _, point := range recording.Points {
-			intents = append(intents, &edits.SetAutomationPoint{Entity: edits.EntityID("param:" + recording.Path), At: listeningPosition(recording.Project.MeterMap(), point.Tick), Value: strconv.FormatFloat(point.Value, 'g', -1, 64) + automationRecordUnit(recording.Unit), Shape: "linear"})
-		}
+		intents := []edits.Intent{&edits.SpliceAutomationLane{Entity: edits.EntityID("param:" + recording.Path), Replace: true, Points: specs}}
 		recording.Saving = true
 		request.Revision, request.SourceRevision, request.Label = recording.Revision, recording.SourceRevision, "Record automation · "+recording.Path
 		s.mu.Unlock()
@@ -681,6 +859,7 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		defer s.mu.Unlock()
 		recording.Saving = false
 		if receipt.status == 200 && s.automationRecording == recording {
+			s.clearAutomationOverrides()
 			releaseAutomationPreview(recording.Preview)
 			s.automationRecording = nil
 			_ = s.removeAutomationDraft()
@@ -690,6 +869,106 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		fail(400, fmt.Errorf("choose start, value, keep, discard or archive-recovery"))
 		return
 	}
+}
+
+func automationModeValid(mode string) bool {
+	switch mode {
+	case "", "write", "touch", "latch", "trim":
+		return true
+	}
+	return false
+}
+
+func automationRecordingMode(r *studioAutomationRecording) string {
+	if r == nil || r.Mode == "" {
+		return "write"
+	}
+	return r.Mode
+}
+
+func (s *studio) livePlayer() *liveplay.Player {
+	s.transport.mu.Lock()
+	defer s.transport.mu.Unlock()
+	return s.transport.stream
+}
+
+func (s *studio) automationEngineTarget(p *project.Project, path string) (uint8, kernel.ParamID, bool) {
+	if p == nil {
+		return 0, 0, false
+	}
+	address, err := project.ParamAddressByName(p, path)
+	if err != nil {
+		return 0, 0, false
+	}
+	resolved, err := project.ResolveParameterPath(p, path)
+	if err != nil {
+		return 0, 0, false
+	}
+	track := resolved.Track
+	if resolved.Descriptor.Scope == "global" || resolved.Descriptor.Scope == "master" {
+		track = 0xff
+	} else if player := s.livePlayer(); player != nil && address.Track != "" {
+		if idx, ok := player.TrackIndex(address.Track); ok {
+			track = idx
+		}
+	}
+	return track, resolved.ID, true
+}
+
+func (s *studio) clearAutomationOverrides() {
+	if player := s.livePlayer(); player != nil {
+		_ = player.ClearAutomationOverrides()
+	}
+}
+
+func automationGlideFrames(sampleRate int) int {
+	if sampleRate <= 0 {
+		sampleRate = 48000
+	}
+	glide := sampleRate / 50
+	if glide < 1 {
+		glide = 1
+	}
+	return glide
+}
+
+func automationSpecsFromProjectPoints(recording *studioAutomationRecording, points []project.AutomationPoint) []edits.AutomationPointSpec {
+	if recording == nil || recording.Project == nil {
+		return nil
+	}
+	specs := make([]edits.AutomationPointSpec, 0, len(points))
+	for _, pt := range points {
+		var text string
+		switch {
+		case pt.Value.Unit == "enum":
+			text = pt.Value.Text
+			if text == "" {
+				text = "off"
+			}
+		case pt.Value.Unit == "db" && pt.Value.Number != nil:
+			text = strconv.FormatFloat(*pt.Value.Number, 'g', -1, 64) + "dB"
+		case pt.Value.Number != nil:
+			text = project.AutomationPointText(pt)
+			if text == "" {
+				text = strconv.FormatFloat(*pt.Value.Number, 'g', -1, 64) + automationRecordUnit(recording.Unit)
+			}
+		default:
+			text = project.AutomationPointText(pt)
+			if text == "" {
+				text = "off"
+			}
+		}
+		shape := pt.Shape
+		if shape == "" {
+			shape = "linear"
+		}
+		curve := 0.0
+		if shape == "curve" {
+			curve = math.Round(pt.Curve*1000) / 1000
+		}
+		specs = append(specs, edits.AutomationPointSpec{At: listeningPosition(recording.Project.MeterMap(), pt.Tick), Value: text, Shape: shape, Curve: curve})
+	}
+	return specs
 }
 
 func automationRecordUnit(unit string) string {
