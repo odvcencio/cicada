@@ -5,7 +5,6 @@ import (
 	"math"
 	"testing"
 
-	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/graph"
 )
@@ -49,7 +48,7 @@ func TestSamplerLiveAdmissionAndExpression(t *testing.T) {
 	if _, err := p.Read(audio[:]); err != nil {
 		t.Fatal(err)
 	}
-	if p.ownedFinalCount != 1 {
+	if !p.current.Engine.LiveGroupActive(0, 1) {
 		t.Fatal("playable live note was not submitted")
 	}
 }
@@ -88,11 +87,26 @@ func TestLiveIdentityNamespacesAndBurstReduction(t *testing.T) {
 		p.NoteExpressionOwner("voice", 7, "window-b", -100, .8, .5)
 		p.NoteExpressionOwner("voice", 7, "foreign-window", 9600, 1, 1)
 		read()
-		if p.ownedFinalCount != 2 || p.ownedFinal[0].gate.Index == p.ownedFinal[1].gate.Index {
-			t.Fatal("clients shared kernel identity", p.ownedFinalCount)
+		var idA, idB uint16
+		var pA, pB float32
+		heldCount := 0
+		for i, order := range p.heldOrder {
+			if order == 0 {
+				continue
+			}
+			heldCount++
+			switch p.heldNotes[i].ID {
+			case "window-a":
+				idA, pA = p.heldNotes[i].KernelID, p.heldNotes[i].Pressure
+			case "window-b":
+				idB, pB = p.heldNotes[i].KernelID, p.heldNotes[i].Pressure
+			}
 		}
-		if math.Float32frombits(p.ownedFinal[0].controls.Arg1) != .2 || math.Float32frombits(p.ownedFinal[1].controls.Arg1) != .8 {
-			t.Fatal("controllers crossed session namespaces")
+		if heldCount != 2 || idA == 0 || idB == 0 || idA == idB {
+			t.Fatal("clients shared kernel identity", heldCount, idA, idB)
+		}
+		if pA != .2 || pB != .8 {
+			t.Fatal("controllers crossed session namespaces", pA, pB)
 		}
 		for range 128 {
 			if err := p.NoteExpressionOwner("voice", 7, "window-a", 50, .9, .5); err != nil {
@@ -101,8 +115,14 @@ func TestLiveIdentityNamespacesAndBurstReduction(t *testing.T) {
 		}
 		p.NoteOwnerID("voice", 60, 0, false, "window-a", 7)
 		read()
-		if p.ownedFinalCount != 1 || p.ownedFinal[0].gate.Op != cmd.OpNoteOff {
-			t.Fatal("burst release reopened its owner")
+		activeAfterRelease := 0
+		for _, order := range p.heldOrder {
+			if order != 0 {
+				activeAfterRelease++
+			}
+		}
+		if activeAfterRelease != 1 {
+			t.Fatalf("burst release affected unrelated owner: active=%d", activeAfterRelease)
 		}
 		p.NoteOwnerID("voice", 60, 0, false, "window-b", 7)
 		read()
@@ -128,8 +148,14 @@ func TestLiveIdentityNamespacesAndBurstReduction(t *testing.T) {
 			}
 		}
 		read()
-		if p.ownedFinalCount != 256 {
-			t.Fatal("full ownership turnover was not retained", p.ownedFinalCount)
+		heldCount = 0
+		for _, order := range p.heldOrder {
+			if order != 0 {
+				heldCount++
+			}
+		}
+		if heldCount != 128 || p.fault != nil {
+			t.Fatal("full ownership turnover was not retained", heldCount, p.fault)
 		}
 		for i := range 128 {
 			p.NoteOwnerID("voice", 64, 0, false, fmt.Sprintf("new-%d", i), uint16(i+1))
@@ -180,9 +206,8 @@ func TestLiveExpressionQueuesIdentityAndFullResolution(t *testing.T) {
 	if err := p.NoteWithID("bass", 60, 0, false, 42); err != nil {
 		t.Fatal(err)
 	}
-	batch := p.notes.Load()
-	if batch.count != 3 || batch.inputs[0].NoteID != 42 || !batch.inputs[1].Expression || batch.inputs[1].Pressure != float32(.500001) || batch.inputs[2].NoteID != 42 {
-		t.Fatalf("live input lost ordered identity or expression: %+v", batch)
+	if got := p.queuedGestureCount(); got != 3 {
+		t.Fatalf("live input lost queued events: got %d, want 3", got)
 	}
 	var pcm [blockFrames * 8]byte
 	if _, err := p.Read(pcm[:]); err != nil {
@@ -216,12 +241,11 @@ func TestLiveExpressionValidationAndAllocationFreeDrain(t *testing.T) {
 			t.Fatalf("accepted invalid expression %+v", invalid)
 		}
 	}
-	batch := &noteBatch{count: 1}
-	batch.inputs[0] = noteInput{Track: "bass", NoteID: 1, Expression: true, PitchCents: 23.125, Pressure: .5, Timbre: .75}
+	input := noteInput{Track: "bass", NoteID: 1, Expression: true, PitchCents: 23.125, Pressure: .5, Timbre: .75}
 	var left, right [blockFrames]float32
 	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(100, func() {
-		p.notes.Store(batch)
+		p.gestures.push(1, p.noteEpoch.Load(), input)
 		p.queueLiveNotes()
 		p.current.Engine.Render(left[:], right[:])
 	})

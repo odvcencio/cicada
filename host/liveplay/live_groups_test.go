@@ -69,18 +69,30 @@ func TestLiveGroupOwnershipThroughReleaseAndSlotReuse(t *testing.T) {
 			if !p.current.Engine.LiveGroupActive(0, 1) || math.Float32frombits(p.liveGroups[0].Controls.Arg1) != .8 {
 				t.Fatal("released voice lost owned shared controls")
 			}
-			// A burst still closes its gates and never binds an unsounded press.
+			// A same-block press+bind+release fires at causal frames, closes its gate,
+			// and releases its owner while the group tracks its decay until reclaimed.
 			must(p.NoteOwnerID("voice", 64, 100, true, "burst", 8))
 			must(p.BindNoteGroupOwner("voice", 8, "burst", "input-b"))
 			must(p.NoteOwnerID("voice", 64, 0, false, "burst", 8))
 			read()
-			if p.current.Engine.LiveGroupActive(0, 2) {
-				t.Fatal("same-read release reopened a group")
+			for i, order := range p.heldOrder {
+				if order != 0 && p.heldNotes[i].ID == "burst" {
+					t.Fatal("same-read release left burst owner held")
+				}
+			}
+			// An unsounded/post-release binding never creates a group.
+			must(p.BindNoteGroupOwner("voice", 8, "burst", "input-unsounded"))
+			read()
+			if p.current.Engine.LiveGroupActive(0, 3) {
+				t.Fatal("post-release bind opened an unsounded group")
 			}
 			// Wait for actual voices, rather than a timer or arbitrary note count,
 			// before reclaiming group IDs. Reused IDs cannot address a prior tail.
 			for range 1000 {
 				read()
+			}
+			if voices > 1 && (p.current.Engine.LiveGroupActive(0, 1) || p.current.Engine.LiveGroupActive(0, 2)) {
+				t.Fatal("poly group tails did not decay and reclaim cleanly")
 			}
 			must(p.NoteOwnerID("voice", 67, 100, true, "new-note", 7))
 			must(p.BindNoteGroupOwner("voice", 7, "new-note", "input-new"))
@@ -107,19 +119,21 @@ func TestLiveGroupAudioChangesOnlyAfterReleasedMasterMovement(t *testing.T) {
 		t.Run(fmt.Sprint(voices), func(t *testing.T) {
 			render := func(move bool) []byte {
 				p := sharedLivePlayer(t, voices)
-				p.NoteOwnerID("voice", 60, 100, true, "note", 7)
-				p.BindNoteGroupOwner("voice", 7, "note", "master")
-				p.NoteExpressionOwner("voice", 7, "note", 0, .2, .5)
-				p.GroupExpressionOwner("voice", "master", 0, .3, .5)
+				at0 := p.At(1_000_000)
+				at0.NoteOwnerArticulated("voice", 60, 100, true, "note", 7, 0)
+				at0.BindNoteGroupOwner("voice", 7, "note", "master")
+				at0.NoteExpressionOwner("voice", 7, "note", 0, .2, .5)
+				at0.GroupExpressionOwner("voice", "master", 0, .3, .5)
 				result := make([]byte, blockFrames*8*12)
 				for block := range 12 {
 					if block == 2 {
-						p.NoteOwnerID("voice", 60, 0, false, "note", 7)
+						p.At(2_000_000).NoteOwnerArticulated("voice", 60, 0, false, "note", 7, 0)
 					}
 					if block == 4 {
-						p.NoteExpressionOwner("voice", 7, "note", 0, 1, .5) // ignored released member
+						at4 := p.At(4_000_000)
+						at4.NoteExpressionOwner("voice", 7, "note", 0, 1, .5) // ignored released member
 						if move {
-							p.GroupExpressionOwner("voice", "master", 0, .8, .5)
+							at4.GroupExpressionOwner("voice", "master", 0, .8, .5)
 						}
 					}
 					if _, err := p.Read(result[block*blockFrames*8 : (block+1)*blockFrames*8]); err != nil {

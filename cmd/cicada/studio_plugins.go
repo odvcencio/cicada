@@ -706,6 +706,9 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 			PluginID:   chosenID,
 			SampleRate: rate,
 			MaxFrames:  512,
+			Async:      true,
+			PipelineBlocks:        4,
+			PipelineLatencyBlocks: 1,
 		})
 		if err != nil {
 			studioPluginError(w, http.StatusUnprocessableEntity, "preview_failed", err.Error())

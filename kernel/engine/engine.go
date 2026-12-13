@@ -1200,6 +1200,20 @@ func (e *Engine) Push(c cmd.Command) bool {
 	return true
 }
 
+// PushAtFrame queues a command to fire at the given intra-block sample
+// offset within the next rendered block. The command must be an immediate
+// (Tick == 0) command; frame is a sample offset, not a tick. Deferred
+// entries past the block end fire at frame 0 of the following block.
+func (e *Engine) PushAtFrame(c cmd.Command, frame int) bool {
+	if frame < 0 || c.Tick != 0 || c.Validate(uint8(e.tracks)) != nil || e.AvailableCommands() < 1 {
+		return false
+	}
+	c.Tick = -int64(frame) - 1
+	e.commands[e.commandWrite%uint16(len(e.commands))] = c
+	e.commandWrite++
+	return true
+}
+
 // PushBatch accepts all commands or none, including on queue exhaustion.
 func (e *Engine) PushBatch(commands []cmd.Command) bool {
 	if len(commands) > e.AvailableCommands() {
@@ -1357,6 +1371,7 @@ func (e *Engine) Render(outL, outR []float32) {
 	if e.faulted {
 		return
 	}
+	e.renderFrame = 0
 	e.drainCommands()
 	e.prepareStreamWindows(len(outL))
 	if e.faulted {
@@ -1398,6 +1413,11 @@ func (e *Engine) Render(outL, outR []float32) {
 			frame++
 		}
 		e.parallelEndSegment()
+	}
+	for i := 0; i < e.pendingLen; i++ {
+		if t := e.pending[i].Tick; t < 0 {
+			e.pending[i].Tick = min(int64(-1), t+int64(len(outL)))
+		}
 	}
 	e.finishRender(len(outL), blockPeak)
 }
@@ -1495,6 +1515,45 @@ func (e *Engine) advanceMacroRamps() {
 	}
 }
 
+func noteKey(c *cmd.Command, melodic bool) uint16 {
+	if c.Op == cmd.OpNoteOn && melodic && c.Arg1 != cmd.LiveIdentity && c.Index == 0 {
+		return uint16(uint8(c.Arg0))
+	}
+	return c.Index
+}
+
+// causalTick defers an immediate live note command past an earlier pending
+// command for the same note using negative Tick (-frame-1) encoding.
+func (e *Engine) causalTick(c *cmd.Command) int64 {
+	op := c.Op
+	if op != cmd.OpNoteOn && op != cmd.OpNoteOff && op != cmd.OpNoteExpression && op != cmd.OpNoteVibrato && op != cmd.OpBindNoteGroup {
+		return c.Tick
+	}
+	melodic := int(c.Track) < e.tracks && e.voices[c.Track].kind != VoiceDrums
+	cKey := noteKey(c, melodic)
+	cWild := melodic && op == cmd.OpNoteOff && (cKey == 0 || cKey == 0xffff)
+	bt, out := min(int64(-1), c.Tick), c.Tick
+	for j := 0; j < e.pendingLen; j++ {
+		p := &e.pending[j]
+		if p.Track != c.Track || p.Tick > 0 {
+			continue
+		}
+		pKey := noteKey(p, melodic)
+		if pKey != cKey && !cWild && !(melodic && p.Op == cmd.OpNoteOff && (pKey == 0 || pKey == 0xffff)) {
+			continue
+		}
+		pt := min(int64(-1), p.Tick)
+		if p.Op == cmd.OpNoteOn && (op == cmd.OpNoteOff || op == cmd.OpNoteOn) {
+			if pt <= bt {
+				out = min(out, pt-1)
+			}
+		} else if (p.Op == cmd.OpNoteOn || (op == cmd.OpNoteOn && p.Op == cmd.OpNoteOff)) && pt < bt {
+			out = min(out, pt)
+		}
+	}
+	return out
+}
+
 func (e *Engine) drainCommands() {
 	for e.commandRead != e.commandWrite {
 		c := e.commands[e.commandRead%uint16(len(e.commands))]
@@ -1509,6 +1568,9 @@ func (e *Engine) drainCommands() {
 		}
 		if c.Tick > 0 && c.Tick < e.transport.Tick() {
 			e.emit(cmd.Message{Kind: cmd.Late, Track: c.Track, A: uint16(c.Op), Tick: c.Tick})
+		}
+		if c.Tick <= 0 && e.pendingLen > 0 {
+			c.Tick = e.causalTick(&c)
 		}
 		e.pending[e.pendingLen] = c
 		e.pendingLen++
@@ -1525,8 +1587,13 @@ func (e *Engine) applyPending() {
 		best, priority := -1, 6
 		// An edit waits while an earlier edit still waits for its tick.
 		editWaiting := false
+		nowTick, frameTick := e.transport.Tick(), -int64(e.renderFrame)-1
 		for i := 0; i < e.pendingLen; i++ {
-			due := e.pending[i].Tick <= e.transport.Tick()
+			t := e.pending[i].Tick
+			due := t <= nowTick
+			if t < 0 {
+				due = t >= frameTick
+			}
 			if isPatternEditOp(e.pending[i].Op) {
 				if !due {
 					editWaiting = true
@@ -1553,6 +1620,9 @@ func (e *Engine) applyPending() {
 		c := e.pending[best]
 		copy(e.pending[best:], e.pending[best+1:e.pendingLen])
 		e.pendingLen--
+		if c.Tick < 0 {
+			c.Tick = 0
+		}
 		e.flushLimit = best // the edits ahead of c arrived before it
 		e.apply(c)
 		e.flushLimit = -1

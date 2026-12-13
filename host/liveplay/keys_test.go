@@ -136,7 +136,7 @@ func TestKeysLiveClassificationPreservesAuthoredOverrides(t *testing.T) {
 	if err := p.NoteExpression("part", 7, 25, .5, .75); err == nil || !strings.Contains(err.Error(), "CICADA-UNSUPPORTED") {
 		t.Fatalf("keys expression did not return an explicit unsupported error: %v", err)
 	}
-	if p.notes.Load() != nil {
+	if p.queuedGestureCount() != 0 {
 		t.Fatal("unsupported keys expression entered the render queue")
 	}
 	if err := p.NoteWithID("authored", 0, 100, true, 7); err != nil {
@@ -150,7 +150,11 @@ func TestKeysLiveClassificationPreservesAuthoredOverrides(t *testing.T) {
 	}
 	// An expression queued for a previous graph score must report its rejection
 	// if a score replacement makes that track a modeled keyboard before drain.
-	p.notes.Store(&noteBatch{count: 1, inputs: [256]noteInput{{Track: "part", NoteID: 7, Expression: true, Timbre: .5}}})
+	p.queueLiveNotes()
+	for len(p.events) > 0 {
+		<-p.events
+	}
+	p.gestures.push(1, p.noteEpoch.Load(), noteInput{Track: "part", NoteID: 7, Expression: true, Timbre: .5})
 	p.queueLiveNotes()
 	select {
 	case event := <-p.Events():
@@ -245,7 +249,7 @@ func TestKeysLiveReleaseOverloadClearsHeldAndQueuedNotes(t *testing.T) {
 			t.Fatal("keyboard ownership survived release overload")
 		}
 	}
-	if p.fault != nil || p.notes.Load() != nil || p.noteEpoch.Load()&1 != 0 {
+	if p.fault != nil || p.queuedGestureCount() != 0 || p.noteEpoch.Load()&1 != 0 {
 		t.Fatal("keys overload left a fault, queued input, or pending barrier")
 	}
 }

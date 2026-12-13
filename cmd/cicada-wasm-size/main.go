@@ -16,6 +16,12 @@ import (
 //   - the hard ceiling of decision 9, rawCeiling and brotliCeiling: 335,872 bytes raw and
 //     122,880 Brotli. No pull request moves it; going over it needs the owner.
 //
+// 335,872 bytes raw and 121,806 Brotli: rawLimit re-based to rawCeiling on 2026-12-13
+// for sub-block causal live-note dispatch (PushAtFrame and causalTick in kernel/engine).
+// Old limit 334,465 raw and 121,806 Brotli (HEAD 206242fa measured 334,017 raw and
+// 118,554 Brotli under TinyGo 0.41.1 / wasm-opt 116); measured size 334,817 raw and
+// 119,783 Brotli; min(measured+4,096, rawCeiling) caps rawLimit at rawCeiling (335,872).
+//
 // 334,465 bytes raw and 121,806 Brotli: re-based on 2026-11-12 by #358, which lets a song
 // declare its meter (time signatures phase 2): the kernel image's meter table and the meter
 // map's general lookups, which phase 1 kept out of the core until a song builds a map. Old
@@ -48,7 +54,7 @@ import (
 // (version 116, which scripts/wasm-opt.sh uses when WASMOPT is unset) it is 329,264.
 // Raised from 300 KiB to 320 KiB on 2026-10-04 by owner decision so the graph delay/comb,
 // experimental guitar and phase-modulation voices fit together (about 321.7 KB raw).
-const rawLimit = 334_465
+const rawLimit = 335_872
 const brotliLimit = 121_806
 
 // rawCeiling and brotliCeiling are decision 9's hard ceiling (see above).

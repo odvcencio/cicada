@@ -238,11 +238,134 @@ type noteInput struct {
 	PitchCents, Pressure, Timbre float32
 }
 
-type noteBatch struct {
-	inputs  [256]noteInput
-	count   uint16
-	presses uint16
-	epoch   uint64
+// gestureRingCapacity is a power of two matching Engine.CommandCapacity's
+// burst headroom (256 live notes + paired commands fit in 512 engine slots).
+// Producers claim tickets with a CAS on head and publish into the preallocated
+// slot, so the audio thread never allocates or copies a batch.
+const (
+	gestureRingCapacity = 256
+	gesturePressLimit   = 128
+)
+
+type gestureSlot struct {
+	ready     atomic.Uint64 // ticket+1 once published, 0 while free
+	timestamp int64         // time.Now().UnixNano() at enqueue
+	epoch     uint64
+	input     noteInput
+}
+
+// liveGestureRing is a fixed-capacity MPSC lock-free ring. Ticket order is
+// strict FIFO arrival order; the single consumer (Read) only advances tail
+// over contiguous published tickets, so a paused producer stalls later
+// events rather than letting them overtake.
+type liveGestureRing struct {
+	slots   [gestureRingCapacity]gestureSlot
+	head    atomic.Uint64 // next ticket to claim (producers)
+	tail    atomic.Uint64 // next ticket to consume (consumer publishes, producers read)
+	presses atomic.Int32  // active queued press (On) slots capped at gesturePressLimit
+}
+
+func (r *liveGestureRing) push(ts int64, epoch uint64, input noteInput) bool {
+	if input.On {
+		for {
+			cur := r.presses.Load()
+			if cur >= gesturePressLimit {
+				return false
+			}
+			if r.presses.CompareAndSwap(cur, cur+1) {
+				break
+			}
+		}
+	}
+	for {
+		head := r.head.Load()
+		if head-r.tail.Load() >= gestureRingCapacity {
+			if input.On {
+				r.presses.Add(-1)
+			}
+			return false
+		}
+		if r.head.CompareAndSwap(head, head+1) {
+			slot := &r.slots[head&(gestureRingCapacity-1)]
+			slot.timestamp = ts
+			slot.epoch = epoch
+			slot.input = input
+			slot.ready.Store(head + 1)
+			return true
+		}
+	}
+}
+
+func (r *liveGestureRing) consume(ticket uint64) {
+	slot := &r.slots[ticket&(gestureRingCapacity-1)]
+	wasOn := slot.input.On
+	slot.ready.Store(0)
+	if wasOn {
+		r.presses.Add(-1)
+	}
+	r.tail.Store(ticket + 1)
+}
+
+// discardReady advances tail over every contiguous published ticket.
+func (r *liveGestureRing) discardReady() {
+	for {
+		ticket := r.tail.Load()
+		if r.slots[ticket&(gestureRingCapacity-1)].ready.Load() != ticket+1 {
+			return
+		}
+		r.consume(ticket)
+	}
+}
+
+// gestureFrameMapper maps arrival timestamps of one drained burst onto
+// intra-block frame offsets. Earlier arrivals fire earlier; the mapping is
+// monotonic, and when the burst fits the block every event gets a distinct
+// frame so same-tick NoteOff-before-NoteOn kernel ordering can never
+// collapse a tap, a flam, or a GM alias pair.
+type gestureFrameMapper struct {
+	frames, rate, count, idx, prev int
+	first, last                    int64
+}
+
+func newGestureFrameMapper(frames, rate, count int, first, last int64) gestureFrameMapper {
+	if frames <= 0 {
+		frames = 1
+	}
+	if rate <= 0 {
+		rate = 48000
+	}
+	return gestureFrameMapper{frames: frames, rate: rate, count: count, first: first, last: last, prev: -1}
+}
+
+func (m *gestureFrameMapper) next(ts int64) int {
+	offset := 0
+	if span := m.last - m.first; span > 0 && ts > m.first {
+		blockNs := int64(m.frames) * int64(time.Second) / int64(m.rate)
+		if span <= blockNs {
+			offset = int((ts - m.first) * int64(m.rate) / int64(time.Second))
+		} else {
+			offset = int((ts - m.first) * int64(m.frames-1) / span)
+		}
+	}
+	if m.count > 0 && m.count <= m.frames {
+		if limit := m.frames - (m.count - m.idx); offset > limit {
+			offset = limit
+		}
+		if offset <= m.prev {
+			offset = m.prev + 1
+		}
+	} else if offset < m.prev {
+		offset = m.prev
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > m.frames-1 {
+		offset = m.frames - 1
+	}
+	m.prev = offset
+	m.idx++
+	return offset
 }
 
 type sceneLaunch struct {
@@ -332,16 +455,12 @@ type Player struct {
 	startSequence           atomic.Uint64
 	pendingStart            atomic.Uint64
 	slotLaunches            atomic.Pointer[slotLaunchBatch]
-	notes                   atomic.Pointer[noteBatch]
-	noteEpoch               atomic.Uint64 // odd: release overload; batches carry their admission epoch
+	gestures                liveGestureRing // preallocated lock-free event ring; see liveGestureRing
+	noteEpoch               atomic.Uint64   // odd: release overload; events carry their admission epoch
 	heldNotes               [128]noteInput
 	heldOrder               [128]uint64
-	noteFinal               [engine.MaxTracks][128]cmd.Command
-	noteTouched             [engine.MaxTracks][128]bool
 	noteOrder               uint64
 	nextLiveIdentity        uint16
-	ownedFinal              [256]ownedNoteCommands
-	ownedFinalCount         int
 	liveGroups              [256]liveControlGroup
 	liveGroupLimit          int
 	events                  chan Event
@@ -387,6 +506,7 @@ type Player struct {
 	rangeFinished           atomic.Bool
 	rangeCycles             atomic.Uint64
 	streamEngine            atomic.Pointer[engine.Engine]
+	latencyFrames           atomic.Int64
 	macroValues             atomic.Pointer[macroValues]
 	macroSequence           atomic.Uint64
 	appliedMacroValues      *macroValues
@@ -458,6 +578,7 @@ func New(initial Score, rate int) (created *Player, admissionError error) {
 	p.retirement = newEngineRetirement(nil)
 	p.retirement.register(initial.Engine)
 	p.streamEngine.Store(initial.Engine)
+	p.latencyFrames.Store(int64(initial.Engine.LatencyFrames()))
 	p.overrides.Store(&liveOverrides{})
 	p.trackCount.Store(uint32(initial.Engine.TrackCount()))
 	p.assignTrackIncarnations(initial.trackNames)
@@ -479,6 +600,14 @@ func New(initial Score, rate int) (created *Player, admissionError error) {
 		_ = p.PlayRange(*initial.Range) // validated before creating the player
 	}
 	return p, nil
+}
+
+// LatencyFrames reports the active engine's internal lookahead latency in frames.
+func (p *Player) LatencyFrames() int {
+	if p == nil {
+		return 0
+	}
+	return int(p.latencyFrames.Load())
 }
 
 // ResetLoudness schedules a reset on the meter goroutine. It never waits for
@@ -1030,12 +1159,30 @@ func (p *Player) Note(track string, note, velocity int, on bool) error {
 	return p.NoteID(track, note, velocity, on, fmt.Sprintf("legacy:%s:%d", track, note))
 }
 
+// LiveInput stamps live note, expression, vibrato, and shared-group deliveries
+// with a caller-supplied timestamp so simultaneous messages in a single control
+// batch stay on consecutive frames regardless of handler scheduling jitter.
+type LiveInput struct {
+	player *Player
+	ts     int64
+}
+
+// At returns a zero-allocation handle that stamps live events with ts (ns).
+// A zero or negative ts falls back to the current wall clock per call.
+func (p *Player) At(ts int64) LiveInput {
+	return LiveInput{player: p, ts: ts}
+}
+
 // NoteWithID preserves the numeric identity of an expressive note.
 func (p *Player) NoteWithID(track string, note, velocity int, on bool, noteID uint16) error {
+	return p.At(0).NoteWithID(track, note, velocity, on, noteID)
+}
+
+func (l LiveInput) NoteWithID(track string, note, velocity int, on bool, noteID uint16) error {
 	if noteID == 0 {
-		return p.Note(track, note, velocity, on)
+		return l.NoteOwnerArticulated(track, note, velocity, on, fmt.Sprintf("legacy:%s:%d", track, note), 0, expression.Sustain)
 	}
-	return p.NoteOwnerID(track, note, velocity, on, fmt.Sprintf("mpe:%s:%d", track, noteID), noteID)
+	return l.NoteOwnerArticulated(track, note, velocity, on, fmt.Sprintf("mpe:%s:%d", track, noteID), noteID, expression.Sustain)
 }
 
 // NoteID binds a note to an immutable input owner.
@@ -1049,6 +1196,11 @@ func (p *Player) NoteOwnerID(track string, note, velocity int, on bool, id strin
 }
 
 func (p *Player) NoteOwnerArticulated(track string, note, velocity int, on bool, id string, noteID uint16, articulation expression.Articulation) error {
+	return p.At(0).NoteOwnerArticulated(track, note, velocity, on, id, noteID, articulation)
+}
+
+func (l LiveInput) NoteOwnerArticulated(track string, note, velocity int, on bool, id string, noteID uint16, articulation expression.Articulation) error {
+	p := l.player
 	pressEpoch := p.noteEpoch.Load()
 	if id == "" || len(id) > 1024 {
 		return fmt.Errorf("note owner ID is required and must be bounded")
@@ -1076,7 +1228,7 @@ func (p *Player) NoteOwnerArticulated(track string, note, velocity int, on bool,
 		kind := snapshot.kinds[index]
 		if p.hasCLAPInstrumentTrack(track) {
 			input := noteInput{ID: id, Track: track, Note: uint8(note), Velocity: uint8(velocity), On: on, NoteID: noteID, Articulation: articulation}
-			return p.queueOwnedNote(input, pressEpoch)
+			return p.queueOwnedNoteAt(input, pressEpoch, l.ts)
 		}
 		if articulation > expression.Staccato || articulation != expression.Sustain && kind != packTrackKind {
 			return fmt.Errorf("legato and staccato need a sample-pack track")
@@ -1099,7 +1251,7 @@ func (p *Player) NoteOwnerArticulated(track string, note, velocity int, on bool,
 			return fmt.Errorf("track %q does not accept live notes", track)
 		}
 		input := noteInput{ID: id, Track: track, Note: uint8(note), Velocity: uint8(velocity), On: on, NoteID: noteID, Articulation: articulation}
-		return p.queueOwnedNote(input, pressEpoch)
+		return p.queueOwnedNoteAt(input, pressEpoch, l.ts)
 	}
 	return fmt.Errorf("track %q is not in the playing score", track)
 }
@@ -1107,6 +1259,11 @@ func (p *Player) NoteOwnerArticulated(track string, note, velocity int, on bool,
 // NoteVibratoOwner updates one held sample-pack note. A zero note identity
 // addresses the legacy typing or pointer gate by pitch within the live lease.
 func (p *Player) NoteVibratoOwner(track string, note int, noteID uint16, owner string, depth, rate float32) error {
+	return p.At(0).NoteVibratoOwner(track, note, noteID, owner, depth, rate)
+}
+
+func (l LiveInput) NoteVibratoOwner(track string, note int, noteID uint16, owner string, depth, rate float32) error {
+	p := l.player
 	if owner == "" && noteID == 0 && note >= 0 && note <= 127 {
 		owner = fmt.Sprintf("legacy:%s:%d", track, note)
 	}
@@ -1116,20 +1273,29 @@ func (p *Player) NoteVibratoOwner(track string, note int, noteID uint16, owner s
 	if _, kind, found := findTrack(p.trackNames.Load(), track); !found || kind != packTrackKind {
 		return fmt.Errorf("live vibrato needs a sample-pack track")
 	}
-	return p.queueOwnedNote(noteInput{ID: owner, Track: track, NoteID: noteID, Expression: true, Vibrato: true,
-		VibratoDepth: depth, VibratoRate: rate}, p.noteEpoch.Load())
+	return p.queueOwnedNoteAt(noteInput{ID: owner, Track: track, NoteID: noteID, Expression: true, Vibrato: true,
+		VibratoDepth: depth, VibratoRate: rate}, p.noteEpoch.Load(), l.ts)
 }
 
 // NoteExpression queues a complete expression snapshot for one note. Values
 // remain float32 throughout the host and command path, without MIDI 1.0's
 // seven-bit controller reduction. The audio reader owns voice mutation.
 func (p *Player) NoteExpression(track string, noteID uint16, pitchCents, pressure, timbre float32) error {
-	return p.NoteExpressionOwner(track, noteID, fmt.Sprintf("mpe:%s:%d", track, noteID), pitchCents, pressure, timbre)
+	return p.At(0).NoteExpression(track, noteID, pitchCents, pressure, timbre)
+}
+
+func (l LiveInput) NoteExpression(track string, noteID uint16, pitchCents, pressure, timbre float32) error {
+	return l.NoteExpressionOwner(track, noteID, fmt.Sprintf("mpe:%s:%d", track, noteID), pitchCents, pressure, timbre)
 }
 
 // NoteExpressionOwner preserves the input session namespace as well as its
 // numeric note ID. Two clients may use the same ID without sharing controls.
 func (p *Player) NoteExpressionOwner(track string, noteID uint16, owner string, pitchCents, pressure, timbre float32) error {
+	return p.At(0).NoteExpressionOwner(track, noteID, owner, pitchCents, pressure, timbre)
+}
+
+func (l LiveInput) NoteExpressionOwner(track string, noteID uint16, owner string, pitchCents, pressure, timbre float32) error {
+	p := l.player
 	if owner == "" || len(owner) > 1024 {
 		return fmt.Errorf("invalid expression owner")
 	}
@@ -1155,10 +1321,17 @@ func (p *Player) NoteExpressionOwner(track string, noteID uint16, owner string, 
 	if !found || kind != "acid" && kind != "graph" && kind != "poly" && kind != "sampler" {
 		return fmt.Errorf("track %q is not a pitched track in the playing score", track)
 	}
-	return p.queueOwnedNote(noteInput{ID: owner, Track: track, NoteID: noteID, Expression: true, PitchCents: pitchCents, Pressure: pressure, Timbre: timbre}, p.noteEpoch.Load())
+	return p.queueOwnedNoteAt(noteInput{ID: owner, Track: track, NoteID: noteID, Expression: true, PitchCents: pitchCents, Pressure: pressure, Timbre: timbre}, p.noteEpoch.Load(), l.ts)
 }
 
 func (p *Player) queueOwnedNote(input noteInput, pressEpoch uint64) error {
+	return p.queueOwnedNoteAt(input, pressEpoch, 0)
+}
+
+func (p *Player) queueOwnedNoteAt(input noteInput, pressEpoch uint64, ts int64) error {
+	if ts <= 0 {
+		ts = time.Now().UnixNano()
+	}
 	for {
 		epoch := p.noteEpoch.Load()
 		if input.On && (epoch&1 != 0 || epoch != pressEpoch) {
@@ -1167,12 +1340,10 @@ func (p *Player) queueOwnedNote(input noteInput, pressEpoch uint64) error {
 		if epoch&1 != 0 {
 			return nil // The barrier already owns this release.
 		}
-		old := p.notes.Load()
-		next := &noteBatch{epoch: epoch}
-		if old != nil && old.epoch == epoch {
-			*next = *old
+		if p.gestures.push(ts, epoch, input) {
+			return nil
 		}
-		if next.count == uint16(len(next.inputs)) || input.On && next.presses >= 128 {
+		if true {
 			if !input.On && !input.Expression && input.Group == "" {
 				// Odd epochs release every native live owner and discard presses.
 				// Reader-side epoch checks also reject a producer paused before CAS.
@@ -1182,17 +1353,6 @@ func (p *Player) queueOwnedNote(input noteInput, pressEpoch uint64) error {
 				continue
 			}
 			return fmt.Errorf("live note queue is full")
-		}
-		next.inputs[next.count] = input
-		next.count++
-		if input.On {
-			next.presses++
-		}
-		if p.notes.CompareAndSwap(old, next) {
-			if input.On && p.noteEpoch.Load() != pressEpoch {
-				return fmt.Errorf("live note release overload interrupted this press")
-			}
-			return nil
 		}
 	}
 }
@@ -2100,6 +2260,7 @@ func (p *Player) beginRequestedSong() {
 			p.liveGroupLimit = 0
 			p.current = next
 			p.streamEngine.Store(next.Engine)
+			p.latencyFrames.Store(int64(next.Engine.LatencyFrames()))
 			p.trackCount.Store(uint32(next.Engine.TrackCount()))
 			p.trackNames.Store(next.trackNames)
 			p.resetMeters()
@@ -2226,6 +2387,7 @@ func (p *Player) renderBlockWork(requestedFrames int) {
 			p.liveGroupLimit = 0
 			p.current = next
 			p.streamEngine.Store(next.Engine)
+			p.latencyFrames.Store(int64(next.Engine.LatencyFrames()))
 			if next.Range != nil {
 				p.setPlaybackRange(next.Range)
 			}
@@ -2276,6 +2438,7 @@ func (p *Player) renderBlockWork(requestedFrames int) {
 		p.initialParameters = false
 	}
 	p.drainPatches()
+	p.blockFrames = frames
 	p.queueLiveNotes()
 	p.applyMacroValues()
 	if p.fault != nil {
@@ -2382,26 +2545,46 @@ func (p *Player) renderBlockWork(requestedFrames int) {
 	p.buffered, p.read = frames*8, 0
 }
 
+// pushLiveAt queues one live command at an exact intra-block frame. It
+// allocates nothing and formats nothing on the audio thread.
+func (p *Player) pushLiveAt(c cmd.Command, frame int, trackName string) {
+	if !p.current.Engine.PushAtFrame(c, frame) {
+		p.emit(Event{Track: trackName, Name: "live note command queue is full", Kind: "note-error"})
+		p.fault = io.ErrShortBuffer
+	}
+}
+
 func (p *Player) queueLiveNotes() {
-	p.ownedFinalCount = 0
 	p.pruneLiveGroups()
 	epoch := p.noteEpoch.Load()
-	batch := p.notes.Swap(nil)
-	releaseAll := epoch&1 != 0
-	if batch != nil && batch.epoch != epoch {
-		batch = nil // An in-flight producer from before the barrier cannot replay.
+	frames := p.blockFrames
+	if frames <= 0 || frames > blockFrames {
+		frames = blockFrames
 	}
-	if batch == nil && !releaseAll {
+	// Pre-scan the contiguous published burst so frame offsets preserve
+	// timestamp proportion and strict distinctness within the block.
+	ticket := p.gestures.tail.Load()
+	count := 0
+	var firstTS, lastTS int64
+	for {
+		slot := &p.gestures.slots[(ticket+uint64(count))&(gestureRingCapacity-1)]
+		if slot.ready.Load() != ticket+uint64(count)+1 {
+			break
+		}
+		if count == 0 {
+			firstTS = slot.timestamp
+		}
+		lastTS = slot.timestamp
+		count++
+	}
+	mapper := newGestureFrameMapper(frames, p.rate, count, firstTS, lastTS)
+	releaseAll := epoch&1 != 0
+	if count == 0 && !releaseAll {
 		return
 	}
 	snapshot := p.trackNames.Load()
-	// The kernel intentionally orders same-tick NoteOff before NoteOn. Reduce
-	// this reader's burst to the final gate command per route so a release/panic
-	// cannot be reordered ahead of its queued press and reopen the voice.
-	final, touched := &p.noteFinal, &p.noteTouched
-	for track := range touched {
-		clear(touched[track][:])
-	}
+	// Gates fire at their own arrival frames below; nothing is reduced to a
+	// final per-lane command.
 	if releaseAll {
 		p.noteEpoch.CompareAndSwap(epoch, epoch+1)
 		p.releaseAllCLAPNotesForPanic()
@@ -2413,32 +2596,41 @@ func (p *Player) queueLiveNotes() {
 			if !found {
 				continue
 			}
-			lane, command := uint16(0), cmd.Command{Op: cmd.OpNoteOff, Track: track, Index: 0xffff}
+			command := cmd.Command{Op: cmd.OpNoteOff, Track: track, Index: 0xffff}
 			if held.KernelID != 0 {
 				command.Index = held.KernelID
 				if snapshot.poly[track] || kind == "poly" {
 					command.Arg1 = cmd.LiveIdentity
 				}
-				p.addOwnedFinal(command)
+				p.pushLiveAt(command, 0, held.Track)
 				continue
 			}
 			if kind == "drums" {
-				lane, _ = GMDrumLane(int(held.Note))
+				lane, _ := GMDrumLane(int(held.Note))
 				command.Index = lane
 			} else if kind == "piano" || kind == "keys" || kind == "poly" || kind == "wavetable" || kind == "granular" {
-				lane, command.Index = uint16(held.Note), uint16(held.Note)
+				command.Index = uint16(held.Note)
 			}
-			final[track][lane], touched[track][lane] = command, true
+			p.pushLiveAt(command, 0, held.Track)
 		}
 		p.heldNotes, p.heldOrder = [128]noteInput{}, [128]uint64{}
 		for i := range p.liveGroups[:p.liveGroupLimit] {
 			p.liveGroups[i].Owner = "" // Freeze tails until their slots are safe to reuse.
 		}
-		batch = nil
+		p.gestures.discardReady() // Queued presses die with the barrier; stale epochs are also skipped below.
+		count = 0
 		p.emit(Event{Name: "live note release overload cleared held inputs and queued presses", Kind: "note-error"})
 	}
-	for index := 0; batch != nil && index < int(batch.count); index++ {
-		input := batch.inputs[index]
+	for consumed := 0; consumed < count; consumed++ {
+		gslot := &p.gestures.slots[ticket&(gestureRingCapacity-1)]
+		input := gslot.input
+		evTS, evEpoch := gslot.timestamp, gslot.epoch
+		p.gestures.consume(ticket)
+		ticket++
+		frame := mapper.next(evTS)
+		if evEpoch != epoch {
+			continue // Producer from before a release-all barrier cannot replay.
+		}
 		track, kind, found := findTrack(snapshot, input.Track)
 		if !found {
 			p.emit(Event{Track: input.Track, Name: "track is no longer in the playing score", Kind: "note-error"})
@@ -2450,11 +2642,11 @@ func (p *Player) queueLiveNotes() {
 		}
 		poly := snapshot.poly[track] || kind == "poly"
 		if input.Group != "" {
-			p.queueLiveGroup(track, input)
+			p.queueLiveGroup(track, input, frame)
 			continue
 		}
 		if !input.Expression && p.hasCLAPInstrumentTrack(input.Track) {
-			if p.queueCLAPNote(input.Track, input.Note, input.Velocity, input.On, input.NoteID) {
+			if p.queueCLAPNoteAt(input.Track, input.Note, input.Velocity, input.On, input.NoteID, uint32(frame)) {
 				eventKind := "note-on"
 				if !input.On {
 					eventKind = "note-off"
@@ -2477,9 +2669,14 @@ func (p *Player) queueLiveNotes() {
 				for i := range p.heldNotes {
 					held := &p.heldNotes[i]
 					if p.heldOrder[i] != 0 && held.ID == input.ID && held.Track == input.Track && held.NoteID == input.NoteID {
-						held.PitchCents, held.Pressure, held.Timbre, held.HasControls = input.PitchCents, input.Pressure, input.Timbre, true
-						held.Vibrato, held.VibratoDepth, held.VibratoRate = input.Vibrato, input.VibratoDepth, input.VibratoRate
-						p.addOwnedFinal(liveExpressionCommand(track, held))
+						if input.Vibrato {
+							held.Vibrato, held.HasControls = true, true
+							held.VibratoDepth, held.VibratoRate = input.VibratoDepth, input.VibratoRate
+							p.pushLiveAt(cmd.Command{Op: cmd.OpNoteVibrato, Track: track, Index: held.KernelID, Arg0: math.Float32bits(input.VibratoDepth), Arg1: math.Float32bits(input.VibratoRate)}, frame, input.Track)
+						} else {
+							held.PitchCents, held.Pressure, held.Timbre, held.HasControls = input.PitchCents, input.Pressure, input.Timbre, true
+							p.pushLiveAt(cmd.Command{Op: cmd.OpNoteExpression, Track: track, Index: held.KernelID, Arg0: math.Float32bits(input.PitchCents), Arg1: math.Float32bits(input.Pressure), Pad: math.Float32bits(input.Timbre)}, frame, input.Track)
+						}
 						break
 					}
 				}
@@ -2558,7 +2755,7 @@ func (p *Player) queueLiveNotes() {
 		command := cmd.Command{Track: track, Index: input.KernelID}
 		if kind == "acid" || kind == "piano" || kind == "keys" || kind == "graph" || kind == "poly" || kind == "sampler" || kind == "wavetable" || kind == "granular" || kind == packTrackKind {
 			if (kind == "piano" || kind == "keys") && (input.Note < 21 || input.Note > 108) {
-				p.emit(Event{Track: input.Track, Name: fmt.Sprintf("%s note must be in MIDI range 21–108", kind), Kind: "note-error"})
+				p.emit(Event{Track: input.Track, Name: "note must be in MIDI range 21-108", Kind: "note-error"})
 				continue
 			}
 			if input.On {
@@ -2591,26 +2788,18 @@ func (p *Player) queueLiveNotes() {
 				command.Op = cmd.OpNoteOff
 			}
 		} else {
-			p.emit(Event{Track: input.Track, Name: fmt.Sprintf("track %q does not accept live notes", input.Track), Kind: "note-error"})
+			p.emit(Event{Track: input.Track, Name: "track does not accept live notes", Kind: "note-error"})
 			continue
 		}
 		if poly {
 			command.Index, command.Arg1 = input.KernelID, cmd.LiveIdentity
 		}
-		lane := uint16(0)
-		if kind == "drums" || kind == "piano" || kind == "keys" || kind == "poly" || kind == "wavetable" || kind == "granular" {
-			lane = command.Index
-			if input.On && kind != "drums" {
-				lane = uint16(input.Note)
-			}
-		}
-		if poly {
-			p.addOwnedFinal(command)
-		} else {
-			final[track][lane], touched[track][lane] = command, true
-		}
+		// Every gate fires at its own arrival frame: no lane collapse, and
+		// monophonic tracks are never forced onto lane 0, so cross-pitch
+		// trills reach the kernel in arrival order.
+		p.pushLiveAt(command, frame, input.Track)
 		if input.On && input.HasControls {
-			p.addOwnedFinal(liveExpressionCommand(track, &input))
+			p.pushLiveAt(liveExpressionCommand(track, &input), frame, input.Track)
 		}
 		eventKind := "note-on"
 		if !input.On {
@@ -2618,15 +2807,6 @@ func (p *Player) queueLiveNotes() {
 		}
 		p.emit(Event{Bar: p.Position().Bar, Name: liveNoteNames[input.Note], Track: input.Track, Kind: eventKind})
 	}
-	for track := range final {
-		for lane := range final[track] {
-			if touched[track][lane] && !p.current.Engine.Push(final[track][lane]) {
-				p.emit(Event{Track: snapshot.ids[track], Name: "live note command queue is full", Kind: "note-error"})
-				p.fault = io.ErrShortBuffer
-			}
-		}
-	}
-	p.flushOwnedFinal()
 }
 
 func findTrack(snapshot *trackNameSnapshot, id string) (uint8, string, bool) {

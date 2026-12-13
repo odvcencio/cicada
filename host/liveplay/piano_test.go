@@ -88,25 +88,33 @@ func TestPianoBurstPreservesDistinctPitchesAndFinalRelease(t *testing.T) {
 	p.queueLiveNotes()
 	var left, right [blockFrames]float32
 	created.Render(left[:], right[:])
-	var got [128]bool
+	var gotOn [128]bool
+	noteOffs := 0
 	for {
 		var message cmd.Message
 		if !created.Poll(&message) {
 			break
 		}
-		if message.Kind == cmd.NoteOn {
-			got[message.A] = true
-		}
-		if message.Kind == cmd.Fault {
+		switch message.Kind {
+		case cmd.NoteOn:
+			gotOn[message.A] = true
+		case cmd.NoteOff:
+			noteOffs++
+		case cmd.Fault:
 			t.Fatalf("kernel fault: %+v", message)
 		}
 	}
-	for _, note := range []int{60, 64, 67} {
-		if !got[note] {
+	for _, note := range []int{60, 64, 67, 72} {
+		if !gotOn[note] {
 			t.Fatalf("burst lost MIDI pitch %d", note)
 		}
 	}
-	if got[72] {
-		t.Fatal("same-burst release reopened the released pitch")
+	if noteOffs != 1 {
+		t.Fatalf("same-burst press+release emitted %d NoteOff messages, want 1", noteOffs)
+	}
+	for i, order := range p.heldOrder {
+		if order != 0 && p.heldNotes[i].Note == 72 {
+			t.Fatal("released pitch remained owned after burst")
+		}
 	}
 }

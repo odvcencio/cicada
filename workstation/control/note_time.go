@@ -1,6 +1,11 @@
 package control
 
-import "m31labs.dev/cicada/host/midi"
+import (
+	"math"
+	"time"
+
+	"m31labs.dev/cicada/host/midi"
+)
 
 // NoteTime keeps a native input's position separate from UI delivery time.
 type NoteTime struct {
@@ -24,6 +29,34 @@ func NativeNoteTime(event midi.Event, epoch uint64, fallbackTick int64) (NoteTim
 		}
 	}
 	return t, true
+}
+
+// WebMIDINoteTime converts a WebMIDI hardware timestamp and monotonic browser
+// clock reading into a NoteTime without invoking browser globals from pure Go.
+func WebMIDINoteTime(stampMS, nowMS float64, sampled, now time.Time, playhead Playhead, fallbackBPM float64, epoch uint64) *NoteTime {
+	if math.IsNaN(stampMS) || math.IsInf(stampMS, 0) || math.IsNaN(nowMS) || math.IsInf(nowMS, 0) {
+		return nil
+	}
+	age := time.Duration(math.Round((nowMS - stampMS) * float64(time.Millisecond)))
+	if age < 0 {
+		age = 0
+	} else if age > 250*time.Millisecond {
+		age = 250 * time.Millisecond
+	}
+	elapsed := now.Sub(sampled) - age
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	t := &NoteTime{Tick: playhead.NoteTick(elapsed, fallbackBPM)}
+	if stampMS > 0 {
+		t.Input = &midi.NoteTiming{
+			HostNanos:  int64(math.Round(stampMS * 1e6)),
+			Source:     "webmidi",
+			ClockEpoch: epoch,
+			Estimated:  !playhead.Playing || playhead.Tempo == 0,
+		}
+	}
+	return t
 }
 
 // End closes a captured note. Forced releases keep the original onset and

@@ -7,7 +7,7 @@ class CicadaKernel extends AudioWorkletProcessor {
     const MESSAGE_BYTES = 512 * 16;
     const invalid = message => { throw new Error(message); };
     // Keep render state in constructor-scoped bindings so process reuses it.
-    let capture, active, previous, pending, bankCopy, playing = false, deferred, deferredCount = 0, rate = sampleRate, bank, clock, preciseClock, underruns = 0, timingHistogram = new Uint32Array(256), durationLimit, latency, quantumMs, lastStart = 0, callbacks = 0, view, message, transfer, ready = true, swap, swapView, faultMessage = { t: 'f', a: 0 }, stoppedMessage = { t: 's', p: false }, fadeTotal = rate / 200 | 0, fadeLeft = 0, engineSample = 0, anchorSample = 0, anchorTick = 0, bpm = 120000, nextBarTick, stallNext = false, memoryPeak = 0;
+    let capture, active, previous, pending, bankCopy, playing = false, deferred, deferredCount = 0, rate = sampleRate, bank, clock, preciseClock, underruns = 0, timingHistogram = new Uint32Array(256), durationLimit, latency, quantumMs, lastStart = 0, callbacks = 0, view, message, transfer, ready = true, swap, swapView, faultMessage = { t: 'f', a: 0 }, fadeTotal = rate / 200 | 0, fadeLeft = 0, engineSample = 0, anchorSample = 0, anchorTick = 0, bpm = 120000, nextBarTick, stallNext = false, memoryPeak = 0, live = 0, liveHeld = 0;
     const instances = [];
     let memoryCount = 0;
     const memoryBytes = () => {
@@ -18,7 +18,7 @@ class CicadaKernel extends AudioWorkletProcessor {
       return total;
     };
     // Reuse slots: deleting from a Set can resize its backing store on render.
-    const release = target => { if (target) instances[target.s] = null; };
+    const release = target => { if (target) instances[target.s] = null; return null; };
     const create = async image => {
       const bytes = new Uint8Array(image), header = new DataView(image);
       if (bytes.length < 32 || header.getUint32(0) !== 0x43494331) invalid('Invalid CIC1 header');
@@ -47,29 +47,28 @@ class CicadaKernel extends AudioWorkletProcessor {
         // Required feature bits for image versions 15 through 18. Initialization
         // may allocate these small tables; render callbacks never enter this path.
         for (let index = 0; index <= version - 15; index++) {
-          if (!(capability & (1 << [16,18,19,21][index]))) invalid(`image${version} needs Capability${['UnifiedImage', 'Performance', 'Gestures', 'SharedControls'][index]}`);
+          if (!(capability & (1 << 16 + [0, 2, 3, 5][index]))) invalid(`image${version} needs Capability${['UnifiedImage', 'Performance', 'Gestures', 'SharedControls'][index]}`);
         }
+        const mem = () => x.memory.buffer;
+        const u8 = (p, n) => new Uint8Array(mem(), p, n);
         if (bank) {
           const bankPtr = x.bank_alloc(bank.byteLength);
           if (!bankPtr) invalid('bank');
           const source = new Uint8Array(bank);
-          const destination = new Uint8Array(x.memory.buffer, bankPtr, source.length);
+          const destination = u8(bankPtr, source.length);
           const chunks = [];
-          for (let at = 0; at < source.length; at += 65_536) {
-            const end = at + 65_536;
-            chunks.push([source.subarray(at, end), destination.subarray(at, end)]);
-          }
+          for (let at = 0; at < source.length; at += 65_536) chunks.push([source.subarray(at, at + 65_536), destination.subarray(at, at + 65_536)]);
           await new Promise(resolve => { bankCopy = [chunks, 0, resolve]; });
           if (x.bank_install(rate) !== 0) invalid('bank');
         }
         const ptr = x.project_alloc(bytes.length);
         if (!ptr) invalid('image');
-        new Uint8Array(x.memory.buffer, ptr, bytes.length).set(bytes);
+        u8(ptr, bytes.length).set(bytes);
         if (x.init(rate, 128, 2) !== 0) invalid('rate');
         if (!bank) {
           const bankPtr = x.bank_image_ptr(), bankLen = x.bank_image_len();
           if (!bankPtr || !bankLen) invalid('bank');
-          bank = x.memory.buffer.slice(bankPtr, bankPtr + bankLen);
+          bank = mem().slice(bankPtr, bankPtr + bankLen);
         }
         const max = 128, out = x.out_ptr();
         const commandBuffer = x.cmd_cap() * 24;
@@ -77,10 +76,10 @@ class CicadaKernel extends AudioWorkletProcessor {
         memoryBytes();
         return {
           x, s: slot, p: capability, b: header.getUint32(12, true),
-          d: new Uint8Array(x.memory.buffer, x.cmd_ptr(), commandBuffer),
-          m: new Uint8Array(x.memory.buffer, x.msg_ptr(), MESSAGE_BYTES),
-          l: new Float32Array(x.memory.buffer, out, max),
-          r: new Float32Array(x.memory.buffer, out + max * 4, max)
+          d: u8(x.cmd_ptr(), commandBuffer),
+          m: u8(x.msg_ptr(), MESSAGE_BYTES),
+          l: new Float32Array(mem(), out, max),
+          r: new Float32Array(mem(), out + max * 4, max)
         };
       } catch (error) { instances[slot] = null; throw error; }
     };
@@ -96,29 +95,22 @@ class CicadaKernel extends AudioWorkletProcessor {
     };
     // Promote before transport commands so their seek wins over reset anchors.
     const promote = (next, tick = 0) => {
-      release(previous);
-      previous = tick ? active : null;
-      if (!tick) release(active);
+      previous = release(previous);
+      previous = tick ? active : release(active);
       pending = null;
       if (CICADA_CAPTURE && capture) capture.engineEpoch++;
       active = next;
       bpm = next.b;
-      engineSample = anchorSample = 0;
+      engineSample = anchorSample = live = liveHeld = 0;
       anchorTick = tick;
       toBar(tick);
       if (tick) fadeLeft = fadeTotal;
       flush();
     };
-    const receive = (data) => {
+    port.onmessage = ({ data }) => {
       if (CICADA_CAPTURE && data.t === 'capture-init') { if (capture) capture.port.close(); capture = new globalThis.CicadaCapture(data, rate, port); return; }
       if (CICADA_CAPTURE && data.t === 'capture-control') { if (capture) capture.receive(data); return; }
-      if (data.t === 'b') {
-        view = new Uint8Array(data.bytes);
-        message.bytes = data.bytes;
-        transfer[0] = data.bytes;
-        ready = true;
-        return;
-      }
+      if (data.t === 'b') return setBuf(data.bytes);
       if (data.t === 'c') return commit(active, data.bytes);
       if (data.t === 'i') {
         if (pending === true) return reject('Image loading', data.r);
@@ -136,10 +128,11 @@ class CicadaKernel extends AudioWorkletProcessor {
         });
       }
       if (typeof CICADA_TEST !== 'undefined' && CICADA_TEST && data.t === 'z') stallNext = true;
-      if (data.t === 'p') {
-        timingHistogram.fill(0);
+      if (data.t === 'p') timingHistogram.fill(0);
+      if (data.t === 'q') {
+        latency = data.l;
+        post({ t: 'q', u: underruns, q: quantumMs, dl: durationLimit, gl: latency + durationLimit, m: memoryBytes(), mp: memoryPeak, n: memoryCount, d: timingHistogram });
       }
-      if (data.t === 'q') { latency = data.l; report(); }
     };
     const commit = (target, bytes, start = 0, length = bytes.length) => {
       // Reject the whole batch before writing command memory or changing playback.
@@ -161,7 +154,7 @@ class CicadaKernel extends AudioWorkletProcessor {
       if (length > target.d.length) return reject();
       for (let at = start; at < start + length; at += 24) {
         const op = bytes[at];
-        if ((op === 32 || op === 33) && !(target.p & 4194304)) return reject('Unsupported live shared controls');
+        if (op === 32 || op === 33) { if (!(target.p & 4194304)) return reject('Unsupported live shared controls'); }
         if (op === 22 && !(target.p & 1)) return reject('Unsupported chord opcode22');
         if (op >= 26 && op <= 28 && !(target.p & 131072)) return reject('spatial');
         if (pending && !promotes && (op === 10 || op === 9)) queued++;
@@ -176,22 +169,33 @@ class CicadaKernel extends AudioWorkletProcessor {
         const to = (queued ? deferredCount++ : committed++) * 24;
         for (let j = 0; j < 24; j++) destination[to + j] = bytes[at + j];
         if (launch && !queued) putTick(destination, to + 16, nextBarTick);
+        // Live monitoring is only tracked for ops committed by a batch that
+        // leaves the transport stopped; queued (deferred) ops are tracked
+        // when promote() flushes them through commit().
+        if (!queued && (stops || !starts && !playing)) {
+          if (op === 12) { liveHeld++; live = 16; }
+          else if (op === 13) { live = 16; liveHeld = (bytes[at + 2] | bytes[at + 3] << 8) % 65535 && liveHeld ? liveHeld - 1 : 0; }
+          else if (op === 5 || op === 25 || op > 31) live = 16;
+        }
       }
       if (committed) target.x.cmd_commit(committed);
       if (seekTick !== null) {
         anchorSample = engineSample;
         anchorTick = seekTick;
         toBar(seekTick);
-        if (starts) { release(previous); previous = null; fadeLeft = fadeTotal; }
+        if (starts) { previous = release(previous); fadeLeft = fadeTotal; }
       }
-      if (starts) { playing = true; post({ t: 's', p: true }); }
-      if (stops) { if (CICADA_CAPTURE && capture && capture.recording) capture.stopping = true; playing = false; post(stoppedMessage); }
+      if (starts) post({ t: 's', p: playing = true });
+      if (stops) { if (CICADA_CAPTURE && capture?.recording) capture.stopping = true; post({ t: 's', p: playing = false }); }
     };
-    // The kernel owns the tempo map, so a scene tempo moves the bar boundary.
+    // Shared helpers keep bundle size below its envelope without allocating on render.
+    const setBuf = bytes => { view = new Uint8Array(bytes); message = { t: 'm', bytes, n: 0 }; transfer = [bytes]; ready = true; };
+    const setLimit = frames => durationLimit = (quantumMs = frames * 1000 / rate) + (preciseClock ? 0.1 : 1);
+    const stepBar = () => pending ? swapAtBoundary() : toBar(nextBarTick);
     const sampleAtTick = tick => anchorSample + active.x.tick_frames(anchorTick, tick);
-    const swapAtBoundary = (tick) => {
+    const swapAtBoundary = () => {
       if (!pending?.x) return void toBar(nextBarTick);
-      const next = pending;
+      const tick = nextBarTick, next = pending;
       // A seek encodes its tick as Arg0*3840 + Arg1; a bar line need not be a multiple of 3840.
       swapView.setUint32(4, tick / 3840, true);
       putTick(swap, 8, tick % 3840);
@@ -208,11 +212,10 @@ class CicadaKernel extends AudioWorkletProcessor {
         if (target.m[at] === 7) { fault = true; faultMessage.a = target.m[at + 2] | target.m[at + 3] << 8; }
       }
       if (active && count) {
-          let length = count * 16;
           // Copy the fixed message page; n bounds the valid records. A sliced
           // typed-array view would allocate inside the render callback.
           view.set(target.m);
-          message.n = length;
+          message.n = count * 16;
           ready = false;
           post(message, transfer);
       } else if (fault) {
@@ -221,90 +224,13 @@ class CicadaKernel extends AudioWorkletProcessor {
       return fault;
     };
     const reject = (e = 'cmd', r) => post({ t: 'x', e, r });
-    const report = () => {
-      post({ t: 'q', u: underruns,
-        q: quantumMs, dl: durationLimit, gl: latency + durationLimit, m: memoryBytes(), mp: memoryPeak, n: memoryCount,
-        d: timingHistogram });
-    };
-    const process = (inputs, outputs) => {
-      const start = clock();
-      const gap = lastStart ? start - lastStart : 0;
-      lastStart = start;
-      callbacks++;
-      const measuredPlaying = playing;
-      const left = outputs[0][0], right = outputs[0][1];
-      quantumMs = left.length * 1000 / rate;
-      durationLimit = quantumMs + (preciseClock ? 0.1 : 1);
-      left.fill(0); right.fill(0);
-      const lead = CICADA_CAPTURE && capture ? capture.process(inputs, left.length, engineSample - anchorSample + Math.ceil(anchorTick * 60000 * rate / (bpm * 960)), bpm, playing, left, right) : 0;
-      if (bankCopy) {
-        const c = bankCopy, chunk = c[0][c[1]++];
-        chunk[1].set(chunk[0]);
-        if (c[1] === c[0].length) { bankCopy = null; c[2](); }
-      }
-      if (playing) {
-        let offset = lead;
-        while (offset < left.length) {
-          let boundary = sampleAtTick(nextBarTick);
-          // A tempo increase can put the kernel's bar line behind the playhead.
-          while (engineSample >= boundary) {
-            if (pending) swapAtBoundary(nextBarTick);
-            else toBar(nextBarTick);
-            boundary = sampleAtTick(nextBarTick);
-          }
-          const frames = Math.min(128, left.length - offset, pending ? boundary - engineSample : left.length - offset);
-          active.x.render(frames);
-          if (previous && fadeLeft > 0) previous.x.render(frames);
-          for (let i = 0; i < frames; i++) {
-            const n = offset + i;
-            let l = active.l[i], r = active.r[i];
-            if (fadeLeft > 0) {
-              const gain = (fadeTotal - fadeLeft + 1) / fadeTotal;
-              if (previous) {
-                l = previous.l[i] * (1 - gain) + l * gain;
-                r = previous.r[i] * (1 - gain) + r * gain;
-              } else { l *= gain; r *= gain; }
-              fadeLeft--;
-              if (!fadeLeft) { release(previous); previous = null; }
-            }
-            left[n] = l; right[n] = r;
-          }
-          engineSample += frames;
-          offset += frames;
-          if (pending && engineSample >= boundary) swapAtBoundary(nextBarTick);
-          else if (!pending && engineSample >= boundary) toBar(nextBarTick);
-        }
-        if (!(callbacks & 7) && ready) {
-          if (drain(active, true) || previous && drain(previous, false)) { release(active); release(previous); active = previous = null; playing = false; post(stoppedMessage); left.fill(0); right.fill(0); }
-        }
-      }
-      if (typeof CICADA_TEST !== 'undefined' && CICADA_TEST && stallNext) {
-        stallNext = false;
-        const until = Date.now() + 20;
-        while (Date.now() < until) {}
-      }
-      const elapsed = clock() - start;
-      if (measuredPlaying) {
-        const bucket = Math.min(253, Math.max(0, elapsed * 4 | 0));
-        timingHistogram[bucket]++;
-        if (elapsed > durationLimit) timingHistogram[254]++;
-        if (gap > latency + durationLimit) timingHistogram[255]++;
-      }
-      if (elapsed > durationLimit || gap > latency + durationLimit) underruns++;
-      return true;
-    };
     preciseClock = !!globalThis.performance?.now;
     clock = preciseClock ? performance.now.bind(performance) : Date.now;
-    quantumMs = 128000 / rate;
-    durationLimit = quantumMs + (preciseClock ? 0.1 : 1);
+    setLimit(128);
     latency = o.l || 0;
-    const buffer = new ArrayBuffer(MESSAGE_BYTES);
-    view = new Uint8Array(buffer);
-    message = { t: 'm', bytes: buffer, n: 0 };
-    transfer = [buffer];
+    setBuf(new ArrayBuffer(MESSAGE_BYTES));
     swap = new Uint8Array(48);
-    swap[0] = 3; swap[1] = 255;
-    swap[24] = 1; swap[25] = 255;
+    swap[0] = 3; swap[24] = 1; swap[1] = swap[25] = 255;
     swapView = new DataView(swap.buffer);
     create(o.i).then(next => {
       active = next;
@@ -314,8 +240,70 @@ class CicadaKernel extends AudioWorkletProcessor {
     }, error => {
       post({ t: 'e', e: String(error) });
     });
-    port.onmessage = event => receive(event.data);
-    this.process = process;
+    this.process = (inputs, outputs) => {
+      const start = clock();
+      const gap = lastStart ? start - lastStart : 0;
+      lastStart = start;
+      callbacks++;
+      const measuredPlaying = playing;
+      const left = outputs[0][0], right = outputs[0][1];
+      setLimit(left.length);
+      left.fill(0); right.fill(0);
+      const lead = CICADA_CAPTURE && capture ? capture.process(inputs, left.length, engineSample - anchorSample + Math.ceil(anchorTick * 60000 * rate / (bpm * 960)), bpm, playing, left, right) : 0;
+      if (bankCopy) {
+        const c = bankCopy, chunk = c[0][c[1]++];
+        chunk[1].set(chunk[0]);
+        if (c[1] === c[0].length) { bankCopy = null; c[2](); }
+      }
+      if (playing || active && live) {
+        let offset = lead, peak = 0;
+        while (offset < left.length) {
+          let boundary = 0;
+          // A tempo increase can put the kernel's bar line behind the playhead.
+          while (playing && engineSample >= (boundary = sampleAtTick(nextBarTick))) stepBar();
+          const frames = Math.min(128, left.length - offset, playing && pending ? boundary - engineSample : 128);
+          active.x.render(frames);
+          if (playing && previous && fadeLeft > 0) previous.x.render(frames);
+          for (let i = 0; i < frames; i++) {
+            const n = offset + i;
+            let l = active.l[i], r = active.r[i];
+            if (playing && fadeLeft > 0) {
+              const gain = (fadeTotal - fadeLeft + 1) / fadeTotal;
+              if (previous) {
+                l = previous.l[i] * (1 - gain) + l * gain;
+                r = previous.r[i] * (1 - gain) + r * gain;
+              } else { l *= gain; r *= gain; }
+              if (!--fadeLeft) previous = release(previous);
+            }
+            if (l || r) peak = 1;
+            left[n] = l; right[n] = r;
+          }
+          offset += frames;
+          if (playing) {
+            engineSample += frames;
+            if (engineSample >= boundary) stepBar();
+          }
+        }
+        if (!playing) live = peak || liveHeld ? 16 : live - 1;
+        if (!(callbacks & 7) && ready) {
+          if (drain(active, true) || previous && drain(previous, false)) { active = release(active); previous = release(previous); live = liveHeld = 0; post({ t: 's', p: playing = false }); left.fill(0); right.fill(0); }
+        }
+      }
+      if (typeof CICADA_TEST !== 'undefined' && CICADA_TEST && stallNext) {
+        stallNext = false;
+        const until = Date.now() + 20;
+        while (Date.now() < until) {}
+      }
+      const elapsed = clock() - start;
+      const over = elapsed > durationLimit, late = gap > latency + durationLimit;
+      if (measuredPlaying) {
+        timingHistogram[Math.min(253, Math.max(0, elapsed * 4 | 0))]++;
+        if (over) timingHistogram[254]++;
+        if (late) timingHistogram[255]++;
+      }
+      if (over || late) underruns++;
+      return true;
+    };
   }
 }
 registerProcessor('cicada', CicadaKernel);

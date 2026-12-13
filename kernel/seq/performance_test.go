@@ -93,4 +93,26 @@ func TestPerformanceRefusesUnrepresentableGates(t *testing.T) {
 	if err := valid.Validate(); err != nil {
 		t.Fatal("adjacent retrigger was refused", err)
 	}
+	unisonMPE := Performance{
+		LengthTicks: 960,
+		Groups: []ControlGroup{
+			{Name: "mpe-1", Points: []GroupPoint{{Tick: 0}}},
+			{Name: "mpe-2", Points: []GroupPoint{{Tick: 0}}},
+		},
+		Notes: []PerformedNote{
+			{Tick: 0, EndTick: 240, Note: 60, Velocity: 90, Group: 1},
+			{Tick: 30, EndTick: 300, Note: 60, Velocity: 85, Group: 2},
+		},
+	}
+	if err := unisonMPE.Validate(); err != nil {
+		t.Fatalf("unison MPE notes across distinct non-zero groups refused: %v", err)
+	}
+	sameGroupOverlap := unisonMPE
+	sameGroupOverlap.Notes = []PerformedNote{
+		{Tick: 0, EndTick: 240, Note: 60, Velocity: 90, Group: 1},
+		{Tick: 30, EndTick: 300, Note: 60, Velocity: 85, Group: 1},
+	}
+	if sameGroupOverlap.Validate() == nil {
+		t.Fatal("accepted overlapping gates sharing one non-zero group")
+	}
 }

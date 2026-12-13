@@ -1,7 +1,8 @@
 package liveplay
 
 import (
-	"m31labs.dev/cicada/kernel/cmd"
+	"encoding/binary"
+	"math"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/graph"
 	"testing"
@@ -29,13 +30,24 @@ func TestPolyLiveNotesUseOwnedKernelCommands(t *testing.T) {
 	if _, err := p.Read(pcm[:]); err != nil {
 		t.Fatal(err)
 	}
-	if p.ownedFinalCount != 2 {
-		t.Fatal("poly notes collapsed", p.ownedFinalCount)
-	}
-	for i := 0; i < p.ownedFinalCount; i++ {
-		if p.ownedFinal[i].gate.Arg1 != cmd.LiveIdentity || p.ownedFinal[i].gate.Index == 0 {
-			t.Fatal("missing kernel ownership", p.ownedFinal[i])
+	ids := map[uint16]bool{}
+	for i, order := range p.heldOrder {
+		if order != 0 && p.heldNotes[i].KernelID != 0 {
+			ids[p.heldNotes[i].KernelID] = true
 		}
+	}
+	if len(ids) != 2 {
+		t.Fatalf("poly notes collapsed: held identities=%v", ids)
+	}
+	hasAudio := false
+	for i := 0; i < len(pcm); i += 4 {
+		if math.Float32frombits(binary.LittleEndian.Uint32(pcm[i:])) != 0 {
+			hasAudio = true
+			break
+		}
+	}
+	if !hasAudio {
+		t.Fatal("poly chord produced silence")
 	}
 	for _, note := range []int{60, 64} {
 		if err := p.Note("keys", note, 0, false); err != nil {

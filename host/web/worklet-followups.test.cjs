@@ -14,6 +14,7 @@ const commands = records => {
   const bytes = new Uint8Array(records.length * 24), view = new DataView(bytes.buffer);
   records.forEach((record, i) => {
     bytes[i * 24] = record.op; bytes[i * 24 + 1] = 255;
+    view.setUint16(i * 24 + 2, record.index || 0, true);
     view.setUint32(i * 24 + 4, record.bar || 0, true);
     view.setUint32(i * 24 + 8, record.tick || 0, true);
   });
@@ -39,7 +40,7 @@ async function setup(asset, hooks = false) {
         gosx_audio_tick_frames: (from, to) => Math.ceil((to - from) * 60000 * 48000 / (120000 * 960)), gosx_audio_next_bar: tick => (Math.floor(tick / 3840) + 1) * 3840,
         gosx_audio_render() {
           instance.renders++;
-          new Float32Array(instance.memory.buffer, 49152, 256).fill(1);
+          new Float32Array(instance.memory.buffer, 49152, 256).fill(instance.silent ? 0 : 1);
         },
         gosx_audio_msg_drain() {
           if (!instance.fault) return 0;
@@ -150,6 +151,54 @@ for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.
     h.send([{op: 1}]); await h.stage();
     h.send([{op: 3, tick: 3839}]); h.render(); assert.equal(h.metrics().n, 2);
     h.send([{op: 3, bar: 2}, {op: 1}]); assert.equal(h.metrics().n, 1);
+  });
+
+  test(`${asset}: stopped live monitoring renders without advancing transport and quiesces when silent`, async () => {
+    const h = await setup(asset);
+    const silent = () => h.output[0].every(channel => channel.every(sample => sample === 0));
+    const sounding = () => h.output[0].some(channel => channel.some(sample => sample !== 0));
+
+    // Staging a score while stopped, with no live notes, must not render.
+    await h.stage();
+    h.render(2);
+    assert.equal(h.instances[1].renders, 0, 'staged score rendered while stopped without live notes');
+    assert.ok(silent());
+
+    // Seek one tick before a bar line: if live rendering advanced
+    // engineSample/bars, the next-bar tick stamped on a launch would move.
+    h.send([{op: 3, tick: 3839}]);
+    assert.equal(h.instances[1].renders, 0);
+
+    // OpNoteOn (12) while stopped activates rendering and outputs audio.
+    h.send([{op: 12, index: 7}]);
+    h.render(2);
+    assert.equal(h.instances[1].renders, 2);
+    assert.ok(sounding(), 'live NoteOn produced no audio while stopped');
+    h.send([{op: 9}]);
+    const launch = h.instances[1].commits.at(-1);
+    assert.equal(launch[0], 9);
+    assert.equal(new DataView(launch.buffer, launch.byteOffset, launch.byteLength).getBigUint64(16, true), BigInt(3840), 'live rendering advanced the bar boundary');
+
+    // Staging a new score while stopped (promote) resets live monitoring:
+    // the new engine must not render until a fresh live note arrives.
+    await h.stage();
+    h.render(2);
+    assert.equal(h.instances[2].renders, 0, 'promoted score kept rendering live notes from the previous engine');
+    assert.ok(silent());
+
+    // A fresh NoteOn renders on the new engine; NoteOff plus 16 silent
+    // quanta auto-quiesces rendering.
+    h.send([{op: 12, index: 7}]);
+    h.render();
+    assert.equal(h.instances[2].renders, 1);
+    assert.ok(sounding());
+    h.send([{op: 13, index: 7}]);
+    h.instances[2].silent = true;
+    h.render(16);
+    const settled = h.instances[2].renders;
+    h.render(4);
+    assert.equal(h.instances[2].renders, settled, 'live rendering did not quiesce after 16 silent quanta');
+    assert.ok(silent());
   });
 }
 

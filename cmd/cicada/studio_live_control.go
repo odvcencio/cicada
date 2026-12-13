@@ -99,7 +99,9 @@ func (s *studio) liveControl(w http.ResponseWriter, r *http.Request) {
 		studioJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
+	batchTS := time.Now().UnixNano()
 	for _, message := range request.Messages {
+		message.batchTS = batchTS
 		key := ""
 		if message.Type == "note-group" || message.Type == "group-expression" {
 			if message.GroupID == "" || len(message.GroupID) > 32 || message.Track == "" || len(message.Track) > 512 {

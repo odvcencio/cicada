@@ -32,11 +32,18 @@ func (e *Engine) parallelSegmentFrames(remaining int) int {
 			}
 		}
 	}
-	if !e.transport.Playing() {
-		return max(1, count)
-	}
+	playing := e.transport.Playing()
 	for i := 0; i < e.pendingLen; i++ {
-		limitTick(e.pending[i].Tick)
+		if t := e.pending[i].Tick; t < 0 {
+			if f := int(-t - 1); f > e.renderFrame {
+				count = min(count, f-e.renderFrame)
+			}
+		} else if playing {
+			limitTick(t)
+		}
+	}
+	if !playing {
+		return max(1, count)
 	}
 	if e.songMode {
 		limitTick(e.songEndTick)

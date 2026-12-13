@@ -16,6 +16,7 @@ import (
 
 	"m31labs.dev/cicada/host/midi"
 	"m31labs.dev/cicada/workstation/control"
+	"m31labs.dev/gosx/client/browser"
 	enginewasm "m31labs.dev/gosx/engine/wasm"
 	"m31labs.dev/gosx/signal"
 )
@@ -231,22 +232,42 @@ func (u *liveUI) queue(action string, values map[string]string) bool {
 		values["sequence"] = strconv.FormatUint(u.sequence, 10)
 	}
 	job := &liveJob{action, values}
-	if action == "live" && (values["type"] == "note-expression" || values["type"] == "note-vibrato" || values["type"] == "group-expression" || values["type"] == "macro") {
-		key := expressionJobKey(values)
-		if previous := u.expressionJobs[key]; previous != nil {
-			values["sequence"] = previous.Values["sequence"]
-			previous.Values = values
-			return true
-		}
+	// Expression milestones are each FIFO jobs, never overwritten coalescences:
+	// runCommands batches up to 64 queued live messages per HTTP round-trip in
+	// order, so a backlog behind one RTT preserves intermediate MPE/expression
+	// turning points instead of keeping only the latest value per key. The
+	// 128-deep jobs channel bounds the queue; note gates travel in the same
+	// FIFO, so ordering around them is unchanged. expressionJobs now tracks
+	// only the latest queued job per key, as a full-queue fallback (below) and
+	// for consume-time cleanup. A non-expression job is an ordering barrier:
+	// clear the fallback map so a post-gate expression can never mutate a
+	// pre-gate job.
+	expression := action == "live" && (values["type"] == "note-expression" || values["type"] == "note-vibrato" || values["type"] == "group-expression" || values["type"] == "macro")
+	var key string
+	var previous *liveJob
+	if expression {
+		key = expressionJobKey(values)
+		previous = u.expressionJobs[key]
 		u.expressionJobs[key] = job
 	} else {
-		// A gate or action is an ordering barrier for controller reduction.
 		clear(u.expressionJobs)
 	}
 	select {
 	case u.jobs <- job:
 		return true
 	default:
+		if expression && previous != nil {
+			// Queue genuinely full (128 deep): degrade to the old latest-wins
+			// behaviour for this one point rather than releasing the mount,
+			// reusing the queued job's sequence so wire sequences stay ordered.
+			values["sequence"] = previous.Values["sequence"]
+			previous.Values = values
+			u.expressionJobs[key] = previous
+			return true
+		}
+		if expression && u.expressionJobs[key] == job {
+			delete(u.expressionJobs, key)
+		}
 		u.status.Set("Live command queue is full. Reopen Live to resume.")
 		u.releaseMount()
 		return false
@@ -1293,7 +1314,8 @@ func (u *liveUI) bindMIDI() {
 		count++
 		f := js.FuncOf(func(_ js.Value, args []js.Value) any {
 			if !u.closed.Load() && len(args) > 0 {
-				u.midiMessage(device, args[0].Get("data"))
+				event := args[0]
+				u.midiMessageAt(device, event.Get("data"), u.webMIDINoteTime(event.Get("timeStamp")))
 			}
 			return nil
 		})
@@ -1312,6 +1334,15 @@ func (u *liveUI) bindMIDI() {
 }
 func (u *liveUI) midiMessage(device string, data js.Value) {
 	u.midiMessageAt(device, data, nil)
+}
+
+// webMIDINoteTime converts a MIDIMessageEvent's DOMHighResTimeStamp via GoSX's
+// typed browser clock helper into the *control.NoteTime used by native capture.
+func (u *liveUI) webMIDINoteTime(stamp js.Value) *control.NoteTime {
+	if stamp.Type() != js.TypeNumber {
+		return nil
+	}
+	return control.WebMIDINoteTime(stamp.Float(), browser.Now(), u.sampled, time.Now(), u.playhead, u.props.BPM, u.clockEpoch)
 }
 
 func (u *liveUI) midiMessageAt(device string, data js.Value, at *control.NoteTime) {

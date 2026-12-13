@@ -16,18 +16,28 @@ type liveControlGroup struct {
 // BindNoteGroupOwner joins a held, owned note to a separate shared layer.
 // The binding never changes the note's own controls or its gate.
 func (p *Player) BindNoteGroupOwner(track string, noteID uint16, owner, group string) error {
+	return p.At(0).BindNoteGroupOwner(track, noteID, owner, group)
+}
+
+func (l LiveInput) BindNoteGroupOwner(track string, noteID uint16, owner, group string) error {
+	p := l.player
 	if noteID == 0 || noteID == 65535 || owner == "" || len(owner) > 1024 {
 		return fmt.Errorf("invalid live group note owner")
 	}
 	if err := p.validateLiveGroup(track, group); err != nil {
 		return err
 	}
-	return p.queueOwnedNote(noteInput{ID: owner, Track: track, NoteID: noteID, Group: group, BindGroup: true}, p.noteEpoch.Load())
+	return p.queueOwnedNoteAt(noteInput{ID: owner, Track: track, NoteID: noteID, Group: group, BindGroup: true}, p.noteEpoch.Load(), l.ts)
 }
 
 // GroupExpressionOwner keeps shared controls addressable while voices release.
 // Only an existing binding can admit controls; a snapshot cannot create one.
 func (p *Player) GroupExpressionOwner(track, owner string, pitch, pressure, timbre float32) error {
+	return p.At(0).GroupExpressionOwner(track, owner, pitch, pressure, timbre)
+}
+
+func (l LiveInput) GroupExpressionOwner(track, owner string, pitch, pressure, timbre float32) error {
+	p := l.player
 	if err := p.validateLiveGroup(track, owner); err != nil {
 		return err
 	}
@@ -38,7 +48,7 @@ func (p *Player) GroupExpressionOwner(track, owner string, pitch, pressure, timb
 	if err := c.Validate(1); err != nil {
 		return err
 	}
-	return p.queueOwnedNote(noteInput{Track: track, Group: owner, PitchCents: pitch, Pressure: pressure, Timbre: timbre}, p.noteEpoch.Load())
+	return p.queueOwnedNoteAt(noteInput{Track: track, Group: owner, PitchCents: pitch, Pressure: pressure, Timbre: timbre}, p.noteEpoch.Load(), l.ts)
 }
 
 func (p *Player) validateLiveGroup(track, owner string) error {
@@ -55,7 +65,6 @@ func (p *Player) validateLiveGroup(track, owner string) error {
 func (p *Player) pruneLiveGroups() {
 	for i := range p.liveGroups[:p.liveGroupLimit] {
 		group := &p.liveGroups[i]
-		group.Dirty = false
 		if group.Controls.Op != 0 && !p.current.Engine.LiveGroupActive(group.Controls.Track, uint16(i+1)) {
 			*group = liveControlGroup{}
 		}
@@ -65,7 +74,7 @@ func (p *Player) pruneLiveGroups() {
 	}
 }
 
-func (p *Player) queueLiveGroup(track uint8, input noteInput) {
+func (p *Player) queueLiveGroup(track uint8, input noteInput, frame int) {
 	var held *noteInput
 	if input.BindGroup {
 		for i := range p.heldNotes {
@@ -102,10 +111,10 @@ func (p *Player) queueLiveGroup(track uint8, input noteInput) {
 		p.liveGroups[index] = liveControlGroup{Owner: input.Group, Track: input.Track, Controls: cmd.Command{Op: cmd.OpSetLiveGroup, Track: track, Index: uint16(index + 1), Pad: math.Float32bits(.5)}}
 	}
 	group := &p.liveGroups[index]
-	group.Dirty = true
 	if held != nil {
-		p.addOwnedFinal(cmd.Command{Op: cmd.OpBindNoteGroup, Track: track, Index: held.KernelID, Arg0: uint32(index + 1)})
+		p.pushLiveAt(cmd.Command{Op: cmd.OpBindNoteGroup, Track: track, Index: held.KernelID, Arg0: uint32(index + 1)}, frame, input.Track)
 	} else {
 		group.Controls.Arg0, group.Controls.Arg1, group.Controls.Pad = math.Float32bits(input.PitchCents), math.Float32bits(input.Pressure), math.Float32bits(input.Timbre)
+		p.pushLiveAt(group.Controls, frame, input.Track)
 	}
 }

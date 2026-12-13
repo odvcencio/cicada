@@ -671,6 +671,7 @@ func (p *Player) releaseAllCLAPNotesForPanic() {
 				continue
 			}
 			entry.noteMu.Lock()
+			entry.mergePendingLocked()
 			kept := entry.liveNotes[:0]
 			for _, ev := range entry.liveNotes {
 				if isPipelineMIDIAttack(ev) {
@@ -694,7 +695,7 @@ func (p *Player) releaseAllCLAPNotesForPanic() {
 				if !a.delivered {
 					// Its pending attack was dropped above (or
 					// already evicted): nothing is sounding.
-					delete(entry.active, k)
+					entry.forgetActiveLocked(k)
 					continue
 				}
 				a.releasePending = true

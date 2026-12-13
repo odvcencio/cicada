@@ -125,6 +125,99 @@ func readPeakPCM(t *testing.T, p *Player, frames int) float64 {
 	return peak
 }
 
+func newLiveClapTestEntry() *clapSlotEntry {
+	e := &clapSlotEntry{track: "keys", mode: CLAPModeInstrument}
+	e.liveNotes = make([]clap.Event, 0, clapNoteQueueCap+clapTapReleaseReserve)
+	e.active = make(map[clapNoteKey]*clapActiveNote, 128)
+	e.activeSlab = make([]clapActiveNote, 128)
+	e.activeFree = make([]*clapActiveNote, 0, 128)
+	e.pendingScratch = make([]clapPendingNote, 0, 64)
+	return e
+}
+
+func TestCLAPBridgeFrameOffsetPreservedEnqueueToDrain(t *testing.T) {
+	e := newLiveClapTestEntry()
+	if !e.queueNoteAt(60, 100, true, 61, 17) {
+		t.Fatal("note-on rejected")
+	}
+	if !e.queueMIDIAt(23, 61, [3]byte{0xB0, 7, 100}) {
+		t.Fatal("expression event rejected")
+	}
+	got := e.drainNotes(nil)
+	if len(got) != 2 {
+		t.Fatalf("drained %v, want attack+expression", got)
+	}
+	if got[0].MIDI[0] != 0x90 || got[0].FrameOffset != 17 {
+		t.Fatalf("attack = %+v, want 0x90 at offset 17", got[0])
+	}
+	if got[1].MIDI[0] != 0xB0 || got[1].FrameOffset != 23 {
+		t.Fatalf("expression = %+v, want CC at offset 23", got[1])
+	}
+	if !e.queueNoteAt(60, 0, false, 61, 42) {
+		t.Fatal("note-off rejected")
+	}
+	got = e.drainNotes(nil)
+	if len(got) != 1 || got[0].MIDI[0] != 0x80 || got[0].FrameOffset != 42 {
+		t.Fatalf("release = %v, want single 0x80 at offset 42", got)
+	}
+}
+
+func TestCLAPBridgeRapidSameBlockShortHitDeliversBoth(t *testing.T) {
+	e := newLiveClapTestEntry()
+	// NoteOn -> NoteOff before any drain, at the same offset.
+	if !e.queueNoteAt(60, 100, true, 61, 10) || !e.queueNoteAt(60, 0, false, 61, 10) {
+		t.Fatal("short hit rejected")
+	}
+	// A release offset preceding its attack is bumped past it.
+	if !e.queueNoteAt(62, 100, true, 63, 20) || !e.queueNoteAt(62, 0, false, 63, 5) {
+		t.Fatal("short hit rejected")
+	}
+	got := e.drainNotes(nil)
+	if len(got) != 4 {
+		t.Fatalf("drained %v, want attack+release for both short hits (no erasure)", got)
+	}
+	if got[0].MIDI[0] != 0x90 || got[0].FrameOffset != 10 || got[1].MIDI[0] != 0x80 || got[1].FrameOffset != 11 {
+		t.Fatalf("short hit = %+v then %+v, want 0x90@10 then 0x80@11", got[0], got[1])
+	}
+	if got[2].MIDI[0] != 0x90 || got[2].FrameOffset != 20 || got[3].MIDI[0] != 0x80 || got[3].FrameOffset != 21 {
+		t.Fatalf("short hit = %+v then %+v, want 0x90@20 then 0x80@21", got[2], got[3])
+	}
+}
+
+func TestCLAPBridgeContendedEnqueueUsesRingHandoff(t *testing.T) {
+	e := newLiveClapTestEntry()
+	e.noteMu.Lock()
+	res := make(chan bool, 1)
+	go func() { res <- e.queueNoteAt(64, 100, true, 65, 9) }()
+	if !<-res {
+		e.noteMu.Unlock()
+		t.Fatal("contended note-on rejected instead of ring handoff")
+	}
+	e.noteMu.Unlock()
+	got := e.drainNotes(nil)
+	if len(got) != 1 || got[0].MIDI[0] != 0x90 || got[0].FrameOffset != 9 {
+		t.Fatalf("ringMerged drain = %v, want 0x90@9", got)
+	}
+}
+
+func TestCLAPBridgeSteadyStateZeroAlloc(t *testing.T) {
+	e := newLiveClapTestEntry()
+	dst := make([]clap.Event, 0, 8)
+	cycle := func() {
+		e.queueNoteAt(60, 100, true, 61, 3)
+		e.queueMIDIAt(5, 61, [3]byte{0xB0, 7, 100})
+		dst = e.drainNotes(dst[:0])
+		e.queueNoteAt(60, 0, false, 61, 9)
+		dst = e.drainNotes(dst[:0])
+	}
+	for i := 0; i < 4; i++ { // prime slab, free list, map buckets, scratch
+		cycle()
+	}
+	if allocs := testing.AllocsPerRun(50, cycle); allocs != 0 {
+		t.Fatalf("steady-state queue/drain allocated %v per run, want 0", allocs)
+	}
+}
+
 func TestCLAPBridgeLiveEffectAndCrashIsolation(t *testing.T) {
 	workerPath, _, effectCLAP, crashCLAP := compileLiveplayCLAPFixtures(t)
 

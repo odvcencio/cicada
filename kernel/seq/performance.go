@@ -68,8 +68,12 @@ func (p *Performance) Validate() error {
 			return validationError("performed note pitch, velocity or gate is invalid")
 		}
 		for _, other := range p.Notes[:i] {
-			if other.Note == note.Note && other.Tick < note.EndTick && note.Tick < other.EndTick {
-				return validationError("overlapping gates for the same performed pitch need separate tracks")
+			// Distinct non-zero groups are independent MPE member identities:
+			// unison pitches on separate member channels may overlap. A zero
+			// group (or two notes sharing one group) is the same identity, so
+			// overlapping same-pitch gates there remain invalid.
+			if other.Note == note.Note && (other.Group == 0 || note.Group == 0 || other.Group == note.Group) && other.Tick < note.EndTick && note.Tick < other.EndTick {
+				return validationError("overlapping gates for the same performed pitch in one group need separate tracks or distinct non-zero groups")
 			}
 		}
 		previous := int64(-1)

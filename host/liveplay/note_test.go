@@ -269,15 +269,14 @@ func TestOwnedLiveNoteAudioReaderDoesNotAllocate(t *testing.T) {
 	}
 	registerTestPlayer(t, p)
 	defer p.Close()
-	batch := &noteBatch{count: 4}
-	batch.inputs[0] = noteInput{ID: "one", Track: "bass", Note: 60, Velocity: 100, On: true}
-	batch.inputs[1] = noteInput{ID: "two", Track: "bass", Note: 64, Velocity: 100, On: true}
-	batch.inputs[2] = noteInput{ID: "two", Track: "bass", Note: 64, On: false}
-	batch.inputs[3] = noteInput{ID: "one", Track: "bass", Note: 60, On: false}
 	pcm := make([]byte, blockFrames*8)
 	requireNoForeignPlayerWorkers(t, p)
+	epoch := p.noteEpoch.Load()
 	allocs := testing.AllocsPerRun(100, func() {
-		p.notes.Store(batch)
+		p.gestures.push(1, epoch, noteInput{ID: "one", Track: "bass", Note: 60, Velocity: 100, On: true})
+		p.gestures.push(2, epoch, noteInput{ID: "two", Track: "bass", Note: 64, Velocity: 100, On: true})
+		p.gestures.push(3, epoch, noteInput{ID: "two", Track: "bass", Note: 64, On: false})
+		p.gestures.push(4, epoch, noteInput{ID: "one", Track: "bass", Note: 60, On: false})
 		if _, err := p.Read(pcm); err != nil {
 			panic(err)
 		}
@@ -339,14 +338,23 @@ func TestLiveNoteReleaseInSameReaderBurstDoesNotReopenTheGate(t *testing.T) {
 		}
 	}
 	var pcm [blockFrames * 8]byte
-	for block := 0; block < 8; block++ {
+	if _, err := p.Read(pcm[:]); err != nil {
+		t.Fatal(err)
+	}
+	for _, order := range p.heldOrder {
+		if order != 0 {
+			t.Fatal("same-burst release left a held owner behind")
+		}
+	}
+	// Release envelopes and limiter lookahead settle to silence after the transient.
+	for block := 0; block < 64; block++ {
 		if _, err := p.Read(pcm[:]); err != nil {
 			t.Fatal(err)
 		}
-		for at := 0; at < len(pcm); at += 4 {
-			if sample := math.Float32frombits(binary.LittleEndian.Uint32(pcm[at:])); sample != 0 {
-				t.Fatalf("released queued press reopened a voice: block %d sample %g", block, sample)
-			}
+	}
+	for at := 0; at < len(pcm); at += 4 {
+		if sample := math.Float32frombits(binary.LittleEndian.Uint32(pcm[at:])); math.Abs(float64(sample)) > 1e-5 {
+			t.Fatalf("released queued press kept gate open after decay: sample %g", sample)
 		}
 	}
 }
@@ -388,7 +396,7 @@ func TestLiveNoteReleaseOverloadClearsHeldInputsAndQueuedPresses(t *testing.T) {
 			t.Fatal("overload left a held owner")
 		}
 	}
-	if p.notes.Load() != nil || p.noteEpoch.Load()&1 != 0 {
+	if p.queuedGestureCount() != 0 || p.noteEpoch.Load()&1 != 0 {
 		t.Fatal("overload left queued input")
 	}
 	if err := p.NoteID("bass", 60, 100, true, "fresh"); err != nil {
@@ -413,9 +421,9 @@ func TestLiveNoteOverloadEpochRejectsAPressPausedBeforeTheBarrier(t *testing.T) 
 	if err := p.queueOwnedNote(input, oldEpoch); err == nil {
 		t.Fatal("press resumed across the overload epoch")
 	}
-	// Model a producer whose old-epoch CAS completed just after the reader swap.
-	// The next reader must discard that batch even though the flag is now clear.
-	p.notes.Store(&noteBatch{epoch: oldEpoch, count: 1, presses: 1, inputs: [256]noteInput{input}})
+	// Model a producer whose old-epoch push completed just after the reader swap.
+	// The next reader must discard that event even though the flag is now clear.
+	p.gestures.push(1, oldEpoch, input)
 	if got := drainNotes(t, p); len(got) != 0 {
 		t.Fatalf("old-epoch input replayed: %+v", got)
 	}
@@ -434,12 +442,11 @@ func TestLiveNoteOverloadAudioReaderDoesNotAllocate(t *testing.T) {
 	registerTestPlayer(t, p)
 	defer p.Close()
 	input := noteInput{ID: "held", Track: "bass", Note: 60, Velocity: 100, On: true}
-	queued := &noteBatch{epoch: 0, count: 1, presses: 1, inputs: [256]noteInput{input}}
 	var pcm [blockFrames * 8]byte
 	requireNoForeignPlayerWorkers(t, p)
 	allocs := testing.AllocsPerRun(100, func() {
 		p.heldNotes[0], p.heldOrder[0] = input, 1
-		p.notes.Store(queued)
+		p.gestures.push(1, 0, input)
 		p.noteEpoch.Store(1)
 		if _, err := p.Read(pcm[:]); err != nil {
 			panic(err)

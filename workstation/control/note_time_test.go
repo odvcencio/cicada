@@ -2,6 +2,7 @@ package control
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -71,5 +72,29 @@ func TestNativeTimingRejectsOldEpochAndMarksForcedRelease(t *testing.T) {
 	event.Position.Valid = false
 	if fallback, ok := NativeNoteTime(event, 2, 1500); !ok || fallback.Tick != 1500 || !fallback.Input.Estimated {
 		t.Fatal("unmapped input silently lost source time or implied exact timing")
+	}
+}
+
+func TestWebMIDINoteTimeUsesHardwareStampAndClampsDelta(t *testing.T) {
+	if got := WebMIDINoteTime(math.NaN(), 1000, time.Now(), time.Now(), Playhead{}, 120, 1); got != nil {
+		t.Fatal("expected nil for NaN stamp")
+	}
+	now := time.Unix(1700000000, 0)
+	sampled := now.Add(-120 * time.Millisecond)
+	p := Playhead{Tick: 1000, Tempo: 120_000, Playing: true}
+	// Event fired 50 ms before delivery (nowMS=1050, stampMS=1000 -> age=50ms -> elapsed=70ms).
+	got := WebMIDINoteTime(1000, 1050, sampled, now, p, 120, 4)
+	wantElapsed := p.NoteTick(70*time.Millisecond, 120)
+	deliveryTick := p.NoteTick(120*time.Millisecond, 120)
+	if got == nil || got.Tick != wantElapsed || got.Tick >= deliveryTick {
+		t.Fatalf("expected hardware timestamp earlier than delivery tick: got=%+v delivery=%d", got, deliveryTick)
+	}
+	if got.Input == nil || got.Input.HostNanos != 1000_000_000 || got.Input.Source != "webmidi" || got.Input.ClockEpoch != 4 || got.Input.Estimated {
+		t.Fatalf("unexpected WebMIDI NoteTiming: %+v", got.Input)
+	}
+	// Huge age clamps cleanly at 250ms and negative elapsed clamps to 0.
+	clamped := WebMIDINoteTime(100, 900, sampled, now, p, 120, 4)
+	if clamped == nil || clamped.Tick != 1000 {
+		t.Fatalf("expected clamped tick 1000, got %+v", clamped)
 	}
 }

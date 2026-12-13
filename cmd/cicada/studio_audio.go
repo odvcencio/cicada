@@ -38,10 +38,15 @@ var studioAudioSessionID atomic.Uint64
 
 func (s *studio) params(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
+	var info os.FileInfo
 	source, err := os.ReadFile(s.path)
 	if err == nil {
+		info, _ = os.Stat(s.path)
 		if compiled, compileErr := compileStudioSource(s.path, source); compileErr == nil {
 			s.lastGoodSource, s.lastGoodProject = source, compiled
+			if compiled != nil {
+				s.liveParamCache.Store(buildStudioLiveParamSnapshot(s.path, info, source, compiled))
+			}
 		}
 	}
 	goodSource, compiled := append([]byte(nil), s.lastGoodSource...), s.lastGoodProject
@@ -61,15 +66,129 @@ func (s *studio) params(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+type studioLiveParamEntry struct {
+	id         kernel.ParamID
+	track      uint8
+	trackName  string
+	descriptor paramdefs.Descriptor
+	live       bool
+}
+
+type studioLiveParamSnapshot struct {
+	path    string
+	info    os.FileInfo
+	source  []byte
+	project *project.Project
+	params  map[string]studioLiveParamEntry
+}
+
+func buildStudioLiveParamSnapshot(path string, info os.FileInfo, source []byte, p *project.Project) *studioLiveParamSnapshot {
+	if p == nil {
+		return nil
+	}
+	addresses := project.ParamAddresses(p)
+	params := make(map[string]studioLiveParamEntry, len(addresses))
+	for _, addr := range addresses {
+		resolved, err := project.ResolveParameterPath(p, addr.Address)
+		if err != nil {
+			continue
+		}
+		entry := studioLiveParamEntry{
+			id:         resolved.ID,
+			descriptor: resolved.Descriptor,
+			live:       resolved.Descriptor.Live,
+		}
+		switch resolved.Descriptor.Scope {
+		case "global", "master":
+			entry.track = 0xff
+		case "bus":
+			entry.track = resolved.Track
+		default:
+			entry.trackName = addr.Track
+		}
+		params[addr.Address] = entry
+	}
+	return &studioLiveParamSnapshot{
+		path:    path,
+		info:    info,
+		source:  bytes.Clone(source),
+		project: p,
+		params:  params,
+	}
+}
+
+func (s *studio) liveParamSnapshot() (*studioLiveParamSnapshot, error) {
+	snap := s.liveParamCache.Load()
+	if s.path == "" {
+		if snap != nil {
+			return snap, nil
+		}
+		s.mu.Lock()
+		p := s.lastGoodProject
+		src := s.lastGoodSource
+		s.mu.Unlock()
+		if p != nil {
+			built := buildStudioLiveParamSnapshot("", nil, src, p)
+			s.liveParamCache.Store(built)
+			return built, nil
+		}
+		return nil, nil
+	}
+	if snap != nil && snap.path == s.path && snap.info != nil {
+		if info, err := os.Stat(s.path); err == nil &&
+			os.SameFile(snap.info, info) &&
+			snap.info.Size() == info.Size() &&
+			snap.info.ModTime().Equal(info.ModTime()) &&
+			time.Since(info.ModTime()) > 25*time.Millisecond {
+			return snap, nil
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap = s.liveParamCache.Load()
+	info, _ := os.Stat(s.path)
+	source, err := os.ReadFile(s.path)
+	if err != nil {
+		return nil, err
+	}
+	if snap != nil && snap.path == s.path && snap.project == s.lastGoodProject && bytes.Equal(source, snap.source) {
+		if info != nil {
+			updated := *snap
+			updated.info = info
+			s.liveParamCache.Store(&updated)
+			return &updated, nil
+		}
+		return snap, nil
+	}
+	if !bytes.Equal(source, s.lastGoodSource) || s.lastGoodProject == nil {
+		if compiled, compileErr := compileStudioSource(s.path, source); compileErr == nil {
+			s.lastGoodSource, s.lastGoodProject = source, compiled
+		}
+	}
+	if s.lastGoodProject == nil {
+		return nil, nil
+	}
+	if snap != nil && snap.path == s.path && snap.project == s.lastGoodProject {
+		return snap, nil
+	}
+	built := buildStudioLiveParamSnapshot(s.path, info, s.lastGoodSource, s.lastGoodProject)
+	s.liveParamCache.Store(built)
+	return built, nil
+}
+
 func (s *studio) liveProject() (*project.Project, []byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	info, _ := os.Stat(s.path)
 	source, err := os.ReadFile(s.path)
 	if err != nil {
 		return nil, nil, err
 	}
 	if compiled, compileErr := compileStudioSource(s.path, source); compileErr == nil {
 		s.lastGoodSource, s.lastGoodProject = source, compiled
+		if compiled != nil {
+			s.liveParamCache.Store(buildStudioLiveParamSnapshot(s.path, info, source, compiled))
+		}
 	}
 	return s.lastGoodProject, append([]byte(nil), s.lastGoodSource...), nil
 }
@@ -92,6 +211,7 @@ type audioClientMessage struct {
 	Depth        *float32        `json:"depth,omitempty"`
 	Rate         *float32        `json:"rate,omitempty"`
 	owner        string
+	batchTS      int64
 }
 
 type audioErrorMessage struct {
@@ -341,12 +461,12 @@ func (s *studio) applyAudioMessage(message audioClientMessage) error {
 			if err != nil {
 				return err
 			}
-			return stream.BindNoteGroupOwner(message.Track, id, message.owner, message.GroupID)
+			return stream.At(message.batchTS).BindNoteGroupOwner(message.Track, id, message.owner, message.GroupID)
 		}
 		if message.PitchCents == nil || message.Pressure == nil || message.Timbre == nil {
 			return fmt.Errorf("shared expression needs pitchCents, pressure, and timbre")
 		}
-		return stream.GroupExpressionOwner(message.Track, message.GroupID, *message.PitchCents, *message.Pressure, *message.Timbre)
+		return stream.At(message.batchTS).GroupExpressionOwner(message.Track, message.GroupID, *message.PitchCents, *message.Pressure, *message.Timbre)
 	}
 	if message.Type == "loudness-reset" {
 		s.transport.resetLoudness()
@@ -377,7 +497,7 @@ func (s *studio) applyAudioMessage(message audioClientMessage) error {
 			if message.Note != nil {
 				note = *message.Note
 			}
-			return stream.NoteVibratoOwner(message.Track, note, noteID, owner, *message.Depth, *message.Rate)
+			return stream.At(message.batchTS).NoteVibratoOwner(message.Track, note, noteID, owner, *message.Depth, *message.Rate)
 		}
 		if message.Type == "note-expression" {
 			if noteID == 0 || message.PitchCents == nil || message.Pressure == nil || message.Timbre == nil {
@@ -390,9 +510,9 @@ func (s *studio) applyAudioMessage(message audioClientMessage) error {
 				return fmt.Errorf("audio transport is not running")
 			}
 			if message.owner != "" {
-				return stream.NoteExpressionOwner(message.Track, noteID, message.owner, *message.PitchCents, *message.Pressure, *message.Timbre)
+				return stream.At(message.batchTS).NoteExpressionOwner(message.Track, noteID, message.owner, *message.PitchCents, *message.Pressure, *message.Timbre)
 			}
-			return stream.NoteExpression(message.Track, noteID, *message.PitchCents, *message.Pressure, *message.Timbre)
+			return stream.At(message.batchTS).NoteExpression(message.Track, noteID, *message.PitchCents, *message.Pressure, *message.Timbre)
 		}
 		if err := validateAudioNote(message); err != nil {
 			return err
@@ -408,13 +528,27 @@ func (s *studio) applyAudioMessage(message audioClientMessage) error {
 			return fmt.Errorf("audio transport is not running")
 		}
 		if owner != "" {
-			return stream.NoteOwnerArticulated(message.Track, *message.Note, *message.Velocity, *message.On, owner, noteID, articulation)
+			return stream.At(message.batchTS).NoteOwnerArticulated(message.Track, *message.Note, *message.Velocity, *message.On, owner, noteID, articulation)
 		}
 		if articulation != expression.Sustain {
 			owner := fmt.Sprintf("legacy:%s:%d", message.Track, *message.Note)
-			return stream.NoteOwnerArticulated(message.Track, *message.Note, *message.Velocity, *message.On, owner, 0, articulation)
+			return stream.At(message.batchTS).NoteOwnerArticulated(message.Track, *message.Note, *message.Velocity, *message.On, owner, 0, articulation)
 		}
-		return stream.NoteWithID(message.Track, *message.Note, *message.Velocity, *message.On, noteID)
+		return stream.At(message.batchTS).NoteWithID(message.Track, *message.Note, *message.Velocity, *message.On, noteID)
+	}
+	if message.Type == "mute" || message.Type == "solo" {
+		return s.applyProjectControlPreview(nil, message, nil)
+	}
+	if message.Type == "param" {
+		snap, err := s.liveParamSnapshot()
+		if err != nil {
+			return err
+		}
+		var p *project.Project
+		if snap != nil {
+			p = snap.project
+		}
+		return s.applyProjectControlPreview(p, message, nil)
 	}
 	p, _, err := s.liveProject()
 	if err != nil {
@@ -440,24 +574,40 @@ func (s *studio) applyProjectControlPreview(p *project.Project, message audioCli
 		if message.Address == "" || p == nil {
 			return fmt.Errorf("unknown parameter address")
 		}
-		address, lookupErr := project.ParamAddressByName(p, message.Address)
-		if lookupErr != nil {
-			return fmt.Errorf("unknown parameter address")
+		var entry studioLiveParamEntry
+		var haveEntry bool
+		if snap := s.liveParamCache.Load(); snap != nil && snap.project == p {
+			entry, haveEntry = snap.params[message.Address]
 		}
-		resolved, resolveErr := project.ResolveParameterPath(p, message.Address)
-		if resolveErr != nil || !resolved.Descriptor.Live {
-			return fmt.Errorf("parameter is not live")
-		}
-		descriptor := resolved.Descriptor
-		id = resolved.ID
-		slotDescriptor = descriptor
-		if descriptor.Scope == "global" || descriptor.Scope == "master" {
-			track = 0xff
-		} else if descriptor.Scope == "bus" {
-			track = resolved.Track
+		if haveEntry {
+			if !entry.live {
+				return fmt.Errorf("parameter is not live")
+			}
+			id = entry.id
+			track = entry.track
+			trackName = entry.trackName
+			slotDescriptor = entry.descriptor
 		} else {
-			trackName = address.Track
+			address, lookupErr := project.ParamAddressByName(p, message.Address)
+			if lookupErr != nil {
+				return fmt.Errorf("unknown parameter address")
+			}
+			resolved, resolveErr := project.ResolveParameterPath(p, message.Address)
+			if resolveErr != nil || !resolved.Descriptor.Live {
+				return fmt.Errorf("parameter is not live")
+			}
+			descriptor := resolved.Descriptor
+			id = resolved.ID
+			slotDescriptor = descriptor
+			if descriptor.Scope == "global" || descriptor.Scope == "master" {
+				track = 0xff
+			} else if descriptor.Scope == "bus" {
+				track = resolved.Track
+			} else {
+				trackName = address.Track
+			}
 		}
+		descriptor := slotDescriptor
 		if string(message.Value) == "null" {
 			if !descriptor.Off {
 				return fmt.Errorf("parameter does not accept off")

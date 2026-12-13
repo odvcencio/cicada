@@ -69,6 +69,7 @@ type studio struct {
 	midiExport          studioMIDIExportController
 	stemsExport         studioStemsExportController
 	liveControls        studioLiveControls
+	liveParamCache      atomic.Pointer[studioLiveParamSnapshot]
 	nativeMIDI          studioMIDIInput
 	browserAudio        bool
 	browserSnapshots    browserSnapshotCache

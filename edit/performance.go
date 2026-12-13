@@ -2,6 +2,7 @@ package edit
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -106,41 +107,181 @@ func recordingPerformance(recording Recording, origin, length int64) (*seq.Perfo
 		if captured.Kind == "channel" {
 			prefix = "midi"
 		}
-		group := seq.ControlGroup{Name: fmt.Sprintf("%s-%d", prefix, index+1)}
+		// Clamp pre-origin points to tick 0, keep only points strictly inside
+		// the loop, then sort and collapse duplicates at one tick (several
+		// pre-origin points collapse at 0) with the latest point winning, so
+		// the lane stays strictly ordered for Performance.Validate.
+		points := make([]seq.GroupPoint, 0, len(captured.Points))
 		for _, point := range captured.Points {
-			value := seq.GroupPoint{Tick: max(0, point.Tick-origin), Value: expression.Controls{PitchCents: float32(point.PitchCents), Pressure: float32(point.Pressure), Timbre: float32(point.Timbre)}}
-			if last := len(group.Points) - 1; last >= 0 && group.Points[last].Tick == value.Tick {
-				group.Points[last] = value
+			relative := point.Tick - origin
+			if relative < 0 {
+				relative = 0
+			}
+			if relative >= length {
+				continue
+			}
+			points = append(points, seq.GroupPoint{Tick: relative, Value: expression.Controls{PitchCents: float32(point.PitchCents), Pressure: float32(point.Pressure), Timbre: float32(point.Timbre)}})
+		}
+		sort.SliceStable(points, func(i, j int) bool { return points[i].Tick < points[j].Tick })
+		collapsed := points[:0]
+		for _, point := range points {
+			if last := len(collapsed) - 1; last >= 0 && collapsed[last].Tick == point.Tick {
+				collapsed[last] = point // latest wins
 			} else {
-				group.Points = append(group.Points, value)
+				collapsed = append(collapsed, point)
 			}
 		}
+		if len(collapsed) == 0 {
+			continue
+		}
+		group := seq.ControlGroup{Name: fmt.Sprintf("%s-%d", prefix, index+1), Points: collapsed}
 		performance.Groups = append(performance.Groups, group)
 		groups[index+1] = uint16(len(performance.Groups))
 	}
+	notes := make([]seq.PerformedNote, 0, len(recording.Notes))
 	for _, note := range recording.Notes {
+		if int(note.Group) > len(recording.Groups) {
+			return nil, fmt.Errorf("performed note refers to an unknown shared gesture lane")
+		}
+		if note.Note < 0 || note.Note > 127 || note.Velocity < 1 || note.Velocity > 127 {
+			return nil, fmt.Errorf("performed note range or timing is invalid")
+		}
 		articulation, ok := expression.ParseArticulation(note.Articulation)
 		if !ok {
 			return nil, fmt.Errorf("choose sustain, legato, or staccato")
 		}
-		performed := seq.PerformedNote{Tick: note.Tick - origin, EndTick: max(note.EndTick, note.Tick+1) - origin, Note: uint8(note.Note), Velocity: uint8(note.Velocity), Group: groups[note.Group], Articulation: articulation}
+		tick := note.Tick - origin
+		if tick < 0 {
+			tick = 0
+		}
+		if tick >= length {
+			continue // onset lies outside the loop; nothing representable to keep
+		}
+		endTick := max(note.EndTick, note.Tick+1) - origin
+		if endTick > length {
+			endTick = length
+		}
+		if endTick <= tick {
+			endTick = tick + 1
+		}
+		performed := seq.PerformedNote{Tick: tick, EndTick: endTick, Note: uint8(note.Note), Velocity: uint8(note.Velocity), Group: groups[note.Group], Articulation: articulation}
 		for _, point := range note.Expressions {
-			value := seq.PerformedExpression{Tick: point.Tick - note.Tick, Params: seq.Expression{Set: true, PitchCents: float32(point.PitchCents), Pressure: float32(point.Pressure), Timbre: float32(point.Timbre)}}
+			relative := point.Tick - note.Tick
+			if relative < 0 {
+				relative = 0
+			}
+			value := seq.PerformedExpression{Tick: relative, Params: seq.Expression{Set: true, PitchCents: float32(point.PitchCents), Pressure: float32(point.Pressure), Timbre: float32(point.Timbre)}}
 			if point.VibratoDepthCents != nil && *point.VibratoDepthCents != 0 {
 				value.Params.VibratoDepthCents, value.Params.VibratoRateHz = float32(*point.VibratoDepthCents), 5
 			}
-			if last := len(performed.Expressions) - 1; last >= 0 && performed.Expressions[last].Tick == value.Tick {
-				performed.Expressions[last] = value
-			} else {
-				performed.Expressions = append(performed.Expressions, value)
-			}
+			performed.Expressions = append(performed.Expressions, value)
 		}
-		performance.Notes = append(performance.Notes, performed)
+		sort.SliceStable(performed.Expressions, func(i, j int) bool {
+			return performed.Expressions[i].Tick < performed.Expressions[j].Tick
+		})
+		performed.Expressions = collapsePerformedExpressions(performed.Expressions)
+		trimPerformedExpressions(&performed)
+		notes = append(notes, performed)
 	}
+	// Rapid same-pitch retriggers in one group (Group 0, or the same non-zero
+	// group) routinely overlap by a tick or two in a played gesture. Walk in
+	// onset order and truncate the preceding gate at the new onset instead of
+	// rejecting the take. Distinct non-zero groups never truncate each other:
+	// they are unison MPE members and validate as overlapping gates.
+	sort.SliceStable(notes, func(i, j int) bool { return notes[i].Tick < notes[j].Tick })
+	ordered := make([]seq.PerformedNote, 0, len(notes))
+	for _, next := range notes {
+		for i := 0; i < len(ordered); {
+			prev := &ordered[i]
+			if prev.Note != next.Note || !samePerformanceGroup(prev.Group, next.Group) || prev.EndTick <= next.Tick {
+				i++
+				continue
+			}
+			if prev.Tick < next.Tick {
+				if prev.EndTick-next.Tick <= 2 || prev.EndTick == prev.Tick+1 {
+					prev.EndTick = next.Tick
+					trimPerformedExpressions(prev)
+				}
+				i++
+				continue
+			}
+			// Same onset (or a previously nudged predecessor past this onset):
+			// give the predecessor a one-tick gate and advance this note by
+			// one tick when there is room inside the loop, preserving both
+			// retriggers. Otherwise drop the predecessor (latest wins).
+			target := prev.Tick + 1
+			if target < length {
+				prev.EndTick = target
+				trimPerformedExpressions(prev)
+				delta := target - next.Tick
+				next.Tick = target
+				if next.EndTick < next.Tick+1 {
+					next.EndTick = next.Tick + 1
+				}
+				for j := range next.Expressions {
+					next.Expressions[j].Tick -= delta
+					if next.Expressions[j].Tick < 0 {
+						next.Expressions[j].Tick = 0
+					}
+				}
+				next.Expressions = collapsePerformedExpressions(next.Expressions)
+				trimPerformedExpressions(&next)
+				continue // recheck this predecessor at the advanced onset
+			}
+			ordered = append(ordered[:i], ordered[i+1:]...)
+		}
+		ordered = append(ordered, next)
+	}
+	performance.Notes = ordered
 	if err := performance.Validate(); err != nil {
 		return nil, err
 	}
 	return performance, nil
+}
+
+// samePerformanceGroup reports whether two performed notes share a pitch
+// identity for overlap purposes: either is ungrouped, or both share a group.
+func samePerformanceGroup(a, b uint16) bool { return a == 0 || b == 0 || a == b }
+
+// collapsePerformedExpressions merges samples sharing one tick into a single
+// strictly-ordered sample. A non-zero field in the later sample wins; a zero
+// field is treated as unset/partial in an intra-tick burst and keeps the
+// earlier non-zero transition, so partial bursts do not erase each other.
+func collapsePerformedExpressions(points []seq.PerformedExpression) []seq.PerformedExpression {
+	collapsed := points[:0]
+	for _, point := range points {
+		if last := len(collapsed) - 1; last >= 0 && collapsed[last].Tick == point.Tick {
+			merged := collapsed[last].Params
+			if point.Params.PitchCents != 0 {
+				merged.PitchCents = point.Params.PitchCents
+			}
+			if point.Params.Pressure != 0 {
+				merged.Pressure = point.Params.Pressure
+			}
+			if point.Params.Timbre != 0 {
+				merged.Timbre = point.Params.Timbre
+			}
+			if point.Params.VibratoDepthCents != 0 || point.Params.VibratoRateHz != 0 {
+				merged.VibratoDepthCents, merged.VibratoRateHz = point.Params.VibratoDepthCents, point.Params.VibratoRateHz
+			}
+			merged.Set = true
+			collapsed[last].Params = merged
+		} else {
+			collapsed = append(collapsed, point)
+		}
+	}
+	return collapsed
+}
+
+func trimPerformedExpressions(note *seq.PerformedNote) {
+	duration := note.EndTick - note.Tick
+	kept := note.Expressions[:0]
+	for _, point := range note.Expressions {
+		if point.Tick <= duration {
+			kept = append(kept, point)
+		}
+	}
+	note.Expressions = kept
 }
 
 // Unused patterns do not have a scene binding for compilation to validate.
