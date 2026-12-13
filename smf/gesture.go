@@ -60,6 +60,29 @@ func midiTick(tempo []midiTempo, ppq uint16, seconds float64) int64 {
 	return p.tick + int64(math.Round((seconds-p.seconds)*float64(ppq)*1e6/float64(p.micros)))
 }
 
+func encodePitchBend14(cents, sensitivity float64) int {
+	scale := 8192.0
+	if cents > 0 {
+		scale = 8191.0
+	}
+	return max(0, min(16383, 8192+int(math.Round(cents/(sensitivity*100)*scale))))
+}
+
+func encodeTimbreCC74(timbre float64) byte {
+	switch {
+	case timbre <= 0:
+		return 0
+	case timbre >= 1:
+		return 127
+	case timbre == 0.5:
+		return 64
+	case timbre < 0.5:
+		return byte(max(0, min(63, int(math.Round(timbre*128)))))
+	default:
+		return byte(max(65, min(127, 64+int(math.Round((timbre-0.5)*126)))))
+	}
+}
+
 func midiGestureSamples(note Note, tempo []midiTempo, ppq uint16, budget *int) ([]midiGestureSample, int, error) {
 	points := []seq.PerformedExpression{{Params: seq.Expression{Set: true, Timbre: .5}}}
 	if note.Gesture != nil {
@@ -101,7 +124,7 @@ func midiGestureSamples(note Note, tempo []midiTempo, ppq uint16, budget *int) (
 		*budget--
 		cents := float64(active.PitchCents)
 		if active.VibratoDepthCents != 0 && active.VibratoRateHz != 0 {
-			cents += float64(float64(active.VibratoDepthCents) * detmath.Sin(2*math.Pi*phase))
+			cents += float64(float64(active.VibratoDepthCents) * detmath.SinPi(2*phase))
 		}
 		peak = max(peak, math.Abs(cents))
 		result = append(result, midiGestureSample{tick: note.Tick + at, pitch: cents, pressure: float64(active.Pressure), timbre: float64(active.Timbre)})
@@ -327,12 +350,12 @@ func prepareGestureMIDI(file File) (File, error) {
 						return fmt.Errorf("MIDI gesture export exceeds one million controller samples")
 					}
 					budget--
-					bend := max(0, min(16383, 8192+int(math.Round(float64(point.Value.PitchCents)/float64(sensitivity*100)*8192))))
+					bend := encodePitchBend14(float64(point.Value.PitchCents), float64(sensitivity))
 					at := point.Tick * factor
 					g.track.Events = append(g.track.Events,
 						ChannelEvent{Tick: at, Status: 0xe0, Data1: byte(bend & 127), Data2: byte(bend >> 7)},
 						ChannelEvent{Tick: at, Status: 0xd0, Data1: byte(math.Round(float64(point.Value.Pressure) * 127))},
-						ChannelEvent{Tick: at, Status: 0xb0, Data1: 74, Data2: byte(math.Round(float64(point.Value.Timbre) * 127))})
+						ChannelEvent{Tick: at, Status: 0xb0, Data1: 74, Data2: encodeTimbreCC74(float64(point.Value.Timbre))})
 				}
 			}
 			groups = append(groups, g)
@@ -391,19 +414,18 @@ func prepareGestureMIDI(file File) (File, error) {
 			}
 			lastBend, lastPressure, lastTimbre := -1, -1, -1
 			for _, sample := range samples {
-				bend := 8192 + int(math.Round(sample.pitch/float64(sensitivity*100)*8192))
-				bend = max(0, min(16383, bend))
-				pressure, timbre := int(math.Round(sample.pressure*127)), int(math.Round(sample.timbre*127))
+				bend := encodePitchBend14(sample.pitch, float64(sensitivity))
+				pressure, timbre := int(math.Round(sample.pressure*127)), encodeTimbreCC74(sample.timbre)
 				if bend != lastBend {
 					g.track.Events = append(g.track.Events, ChannelEvent{Tick: sample.tick, Status: 0xe0 | byte(ch), Data1: byte(bend & 127), Data2: byte(bend >> 7), BeforeRelease: sample.tick == note.Tick+note.Dur})
 				}
 				if pressure != lastPressure {
 					g.track.Events = append(g.track.Events, ChannelEvent{Tick: sample.tick, Status: 0xd0 | byte(ch), Data1: byte(pressure), BeforeRelease: sample.tick == note.Tick+note.Dur})
 				}
-				if timbre != lastTimbre {
-					g.track.Events = append(g.track.Events, ChannelEvent{Tick: sample.tick, Status: 0xb0 | byte(ch), Data1: 74, Data2: byte(timbre), BeforeRelease: sample.tick == note.Tick+note.Dur})
+				if int(timbre) != lastTimbre {
+					g.track.Events = append(g.track.Events, ChannelEvent{Tick: sample.tick, Status: 0xb0 | byte(ch), Data1: 74, Data2: timbre, BeforeRelease: sample.tick == note.Tick+note.Dur})
 				}
-				lastBend, lastPressure, lastTimbre = bend, pressure, timbre
+				lastBend, lastPressure, lastTimbre = bend, pressure, int(timbre)
 			}
 			note.Chan, note.Track, note.Gesture = byte(ch), byte(g.index), nil
 			g.track.Notes = append(g.track.Notes, note)

@@ -16,6 +16,10 @@ import (
 )
 
 type ImportOptions struct {
+	// Timing selects the onset model: "" or "grid" quantizes to a step grid;
+	// "played" preserves played ticks, per-note and shared gestures (MPE,
+	// pitch bend, pressure, CC 64/CC 74) as performed patterns.
+	Timing string
 	// Zero infers an exact onset grid. An explicit grid permits quantization.
 	GridTicks uint16
 	// DropControllers drops controller, program, pitch-bend and pressure
@@ -51,6 +55,20 @@ type ImportReport struct {
 	// Repairs counts what the decoder tolerated; the caller fills it from
 	// DecodeCounted.
 	Repairs DecodeRepairs `json:"decoder_repairs"`
+	// Timing records the import timing model actually used:
+	// ""/"grid" for step-grid import, "played" for performed import.
+	Timing string `json:"timing,omitempty"`
+	// PreservedGestures counts played notes that kept per-note expressions
+	// or a shared gesture binding (played mode only).
+	PreservedGestures int `json:"preserved_gestures,omitempty"`
+	// PreservedGroups counts distinct shared gesture lanes kept (played mode).
+	PreservedGroups int `json:"preserved_groups,omitempty"`
+	// SustainedNotes counts notes whose gate was extended by CC 64 (played).
+	SustainedNotes int `json:"sustained_notes,omitempty"`
+	// KeySignature is the SMF key signature (0x59) as "<root> <major|minor>".
+	KeySignature string `json:"key_signature,omitempty"`
+	// Markers counts SMF markers (0x06) written into the score (played).
+	Markers int `json:"markers,omitempty"`
 }
 
 // DroppedEvents counts channel events the import dropped, by kind. Pressure
@@ -126,6 +144,15 @@ func roundQuotient(numerator, denominator int64) int64 {
 // a pattern boundary are split and retriggered; the report counts timing edits.
 func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error) {
 	var report ImportReport
+	if options.Timing != "" && options.Timing != "grid" && options.Timing != "played" {
+		return nil, report, fmt.Errorf("MIDI import: unknown timing %q (want grid or played)", options.Timing)
+	}
+	if options.Timing == "played" && options.GridTicks != 0 {
+		return nil, report, fmt.Errorf("MIDI import: --timing played cannot be combined with --quantize")
+	}
+	if options.Timing == "played" {
+		return importPlayedSource(file, options)
+	}
 	meterMap, meterText, err := importMeter(file)
 	if err != nil {
 		return nil, report, err
@@ -185,7 +212,7 @@ func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error
 			if original.Gesture != nil {
 				return fail("note-owned gestures cannot yet be imported without loss; keep the source MIDI or render audio")
 			}
-			if original.Note < 12 || original.Note > 95 || original.Chan > 15 || original.Vel < 1 || original.Vel > 127 || original.Tick < 0 || original.Dur < 1 || original.Tick > 1<<40 || original.Dur > 1<<40 {
+			if original.Note > 127 || original.Chan > 15 || original.Vel < 1 || original.Vel > 127 || original.Tick < 0 || original.Dur < 1 || original.Tick > 1<<40 || original.Dur > 1<<40 {
 				return fail("note pitch, velocity or interval is outside score limits")
 			}
 			note := original
@@ -221,7 +248,7 @@ func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error
 			}
 		}
 		if !options.DropControllers {
-			return fail(fmt.Sprintf("the file has %s events that the score cannot hold without loss; pass --drop-controllers to import the notes without them, or keep the source MIDI", strings.Join(parts, ", ")))
+			return fail(fmt.Sprintf("the file has %s events that the score cannot hold without loss; pass --drop-controllers to import the notes without them, use --timing played to preserve the played performance, or keep the source MIDI", strings.Join(parts, ", ")))
 		}
 		report.Dropped = DroppedEvents{dropped[0], dropped[1], dropped[2], dropped[3]}
 	}
@@ -231,8 +258,8 @@ func ImportSource(file File, options ImportOptions) ([]byte, ImportReport, error
 	if options.GridTicks != 0 {
 		grid = int64(options.GridTicks)
 	}
-	if grid < 60 || grid > 960 || meterMap.BarTicks(0)%grid != 0 {
-		return fail("import needs an exact 60..960 tick grid dividing a bar; select --quantize 1/16 or 1/8t")
+	if grid < 30 || grid > 960 || meterMap.BarTicks(0)%grid != 0 || meterMap.BarTicks(0)/grid > 64 {
+		return fail("import needs an exact 30..960 tick grid dividing a bar in at most 64 steps; select --quantize 1/16 or 1/8t")
 	}
 	report.GridTicks = uint16(grid)
 	report.Notes = len(notes)
@@ -360,12 +387,9 @@ func allocateLanes(notes []sourcedNote, splitSources map[int]bool) ([]importLane
 	for _, note := range notes {
 		split := splitSources[note.source]
 		if note.Chan == 9 {
-			name := ""
-			for i, pitch := range drum.MIDINotes {
-				if pitch == note.Note.Note {
-					name = drum.Names[i]
-					break
-				}
+			name, ok := importGMDrumLane(note.Note.Note)
+			if !ok {
+				name = ""
 			}
 			if name == "" {
 				return fail("drum note has no built-in lane")
@@ -437,12 +461,38 @@ func writeImport(file File, lanes []importLane, names []string, bpm, grid int64,
 	if plan.meterText != "4/4" {
 		fmt.Fprintf(&output, "meter %s\n", plan.meterText)
 	}
+	// A melodic lane outside the piano's 21..108 range plays on one shared
+	// authored poly synth instead of piano.
+	needsSynth := make([]bool, len(lanes))
+	anySynth := false
+	for i, lane := range lanes {
+		if lane.drums {
+			continue
+		}
+		for _, e := range lane.events {
+			for _, p := range e.pitches {
+				if p < 21 || p > 108 {
+					needsSynth[i] = true
+					anySynth = true
+				}
+			}
+		}
+	}
+	synthID := "imported-synth"
+	if anySynth {
+		for n := 2; slices.Contains(names, synthID); n++ {
+			synthID = fmt.Sprintf("imported-synth-%d", n)
+		}
+		fmt.Fprintf(&output, "instrument %s { voice poly { out = sine(pitch) * env(gate, 300ms) * velocity * (0.2 + pressure * 0.1 + timbre * 0.1) } }\n", synthID)
+	}
 	bindings := make([][]string, (report.Bars+barsPerPattern-1)/barsPerPattern)
 	for ti, lane := range lanes {
 		trackID := names[ti]
 		kind := "piano"
 		if lane.drums {
 			kind = "drums"
+		} else if needsSynth[ti] {
+			kind = synthID
 		}
 		fmt.Fprintf(&output, "track %s %s {}\n", trackID, kind)
 		gate := int64(100)
@@ -716,7 +766,43 @@ func importStep(pitches []uint8) string {
 
 func importPitch(note uint8) string {
 	names := [12]string{"c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"}
-	return names[note%12] + strconv.Itoa(int(note)/12-1)
+	octave := int(note)/12 - 1
+	base := min(6, max(0, octave))
+	spelling := names[note%12] + strconv.Itoa(base)
+	if octave < 0 {
+		return spelling + strings.Repeat(",", -octave)
+	}
+	return spelling + strings.Repeat("'", octave-base)
+}
+
+// importGMDrumLane maps a General MIDI percussion pitch to its Cicada drum
+// lane name, grouping GM aliases onto the lane that plays them.
+func importGMDrumLane(pitch uint8) (string, bool) {
+	switch pitch {
+	case 35, 36:
+		return "bd", true
+	case 37:
+		return "rs", true
+	case 38, 40:
+		return "sd", true
+	case 39:
+		return "cp", true
+	case 41, 43:
+		return "lt", true
+	case 42, 44:
+		return "ch", true
+	case 45, 47:
+		return "mt", true
+	case 46:
+		return "oh", true
+	case 48, 50:
+		return "ht", true
+	case 49, 51, 52, 53, 55, 57, 59:
+		return "cy", true
+	case 56:
+		return "cb", true
+	}
+	return "", false
 }
 
 func importErrors(ds []notation.Diagnostic) bool {

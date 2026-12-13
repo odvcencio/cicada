@@ -115,6 +115,43 @@ func midiPatternID(p *project.Project, name string, aliases map[string]string) s
 	return name
 }
 
+// isGestureMPEFile reports whether file carries Cicada's MPE gesture
+// markers: a device-name meta event starting with "Cicada MPE ", or an
+// RPN 0,6 MPE zone configuration (CC 101=0, CC 100=6, CC 6 > 0) on
+// channel 0 or 15.
+func isGestureMPEFile(file smf.File) bool {
+	for _, track := range file.Tracks {
+		for _, meta := range track.Meta {
+			if meta.Type == 0x09 && bytes.HasPrefix(meta.Data, []byte("Cicada MPE ")) {
+				return true
+			}
+		}
+		seen101 := map[byte]bool{}
+		seen100 := map[byte]bool{}
+		seen6 := map[byte]bool{}
+		for _, event := range track.Events {
+			if event.Status != 0xb0 && event.Status != 0xbf {
+				continue
+			}
+			ch := event.Status & 0x0f
+			switch {
+			case event.Data1 == 101 && event.Data2 == 0:
+				seen101[ch] = true
+			case event.Data1 == 100 && event.Data2 == 6:
+				seen100[ch] = true
+			case event.Data1 == 6 && event.Data2 > 0:
+				seen6[ch] = true
+			}
+		}
+		for ch := range seen6 {
+			if seen101[ch] && seen100[ch] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func verifyMIDICommand(args []string) error {
 	if len(args) < 1 {
 		usage()
@@ -127,6 +164,12 @@ func verifyMIDICommand(args []string) error {
 	if err := flags.Parse(args[1:]); err != nil || len(flags.Args()) != 0 || *ppq < 1 || *ppq > 32767 || *typeID < 0 || *typeID > 1 {
 		usage()
 	}
+	ppqSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "ppq" {
+			ppqSet = true
+		}
+	})
 	input, err := os.Open(args[0])
 	if err != nil {
 		return err
@@ -147,7 +190,8 @@ func verifyMIDICommand(args []string) error {
 	if err := smf.MusicalDiff(file, decodedAgain); err != nil {
 		return fmt.Errorf("MIDI event round trip: %w", err)
 	}
-	if file.Format != uint16(*typeID) || file.PPQ != uint16(*ppq) || file.TempoMicros == 0 {
+	ppqOK := file.PPQ == uint16(*ppq) || (!ppqSet && file.PPQ == 32640 && isGestureMPEFile(file))
+	if !ppqOK || file.Format != uint16(*typeID) || file.TempoMicros == 0 {
 		return fmt.Errorf("MIDI format, PPQ, or tempo differs from request")
 	}
 	if *typeID == 1 {

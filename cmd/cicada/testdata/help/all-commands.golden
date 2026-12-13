@@ -615,10 +615,12 @@ cicada verify-midi <file.mid> [flags]
 verify a Standard MIDI File
 
 Flags:
-  --ppq <n>     expected pulses per quarter note (default 960)
+  --ppq <n>     expected pulses per quarter note (default 960; omitted --ppq also accepts 32640 for MPE gesture exports)
   --type <n>    expected SMF type (default 1)
   --report      write JSON report to stderr
   --help        show this help
+
+When --ppq is omitted, the default 960 PPQ is accepted and 32640 PPQ is also accepted for Cicada MPE gesture exports (a "Cicada MPE " device-name meta event or an RPN 0,6 MPE zone); an explicit --ppq must match the file exactly.
 
 ### compare-midi
 cicada compare-midi <a.mid> <b.mid>
@@ -636,13 +638,14 @@ import MIDI notes as a score
 
 Flags:
   -o <file>           required new score path
+  --timing <mode>     onset timing: grid (default) or played (keeps microtiming, gestures and sustain)
   --quantize <step>   explicitly quantize onsets; default infers an exact grid
   --drop-controllers  drop controller, program, pitch-bend and pressure events (counted in the report); without it a file with any of them is refused
   --snap-tempo        move a tempo change inside a bar to the nearest bar line (counted); without it such a change is refused
   --report            write JSON import report to stderr
   --help              show this help
 
-Imports notes and velocity. The file's one time signature becomes the song meter, and a tempo change on a bar line becomes a scene tempo. A second time signature is refused with its tick. Each MIDI track keeps its own named tracks; notes that start together with one length become a chord, and drums share one drums track. Timing edits, cross-bar retriggers, and velocity edits are counted. Controller, program, pitch-bend and pressure events are refused unless --drop-controllers is given.
+Imports notes and velocity. The file's one time signature becomes the song meter, and a tempo change on a bar line becomes a scene tempo. A second time signature is refused with its tick. Each MIDI track keeps its own named tracks; notes that start together with one length become a chord, and drums share one drums track. Timing edits, cross-bar retriggers, and velocity edits are counted. Controller, program, pitch-bend and pressure events are refused unless --drop-controllers is given. With --timing played, onset microtiming, per-note and shared gestures, sustain, key signature and markers are preserved instead of being quantized to a step grid; --timing played cannot be combined with --quantize.
 
 ### version
 cicada version [--json]

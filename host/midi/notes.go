@@ -407,7 +407,13 @@ func (m *NoteInput) Process(device string, data []byte) ([]NoteMessage, error) {
 			}
 			c.rangeSemitones = min(96, float64(c.coarse)+float64(c.fine)/100)
 		case 74:
-			c.timbre = float64(b) / 127
+			if b < 64 {
+				c.timbre = float64(b) / 128
+			} else if b == 64 {
+				c.timbre = 0.5
+			} else {
+				c.timbre = 0.5 + float64(b-64)/126
+			}
 		case 121:
 			for i := range d.channels {
 				dummy := inputNote{NoteMessage: NoteMessage{Device: device, Channel: uint8(i)}}

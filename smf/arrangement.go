@@ -60,6 +60,13 @@ func appendPlacementPattern(track *TrackChunk, pattern *seq.Pattern, origin, sta
 			continue
 		}
 		note.Dur = min(note.Dur, end-note.Tick)
+		if note.Gesture != nil {
+			keep := len(note.Gesture.Points)
+			for keep > 0 && note.Gesture.Points[keep-1].Tick > note.Dur {
+				keep--
+			}
+			note.Gesture.Points = note.Gesture.Points[:keep]
+		}
 		track.Notes[written] = note
 		written++
 	}

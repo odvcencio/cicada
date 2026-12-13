@@ -15,12 +15,13 @@ import (
 
 func importMIDICommand(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: cicada import-midi <file.mid> -o <score.cicada>")
+		return fmt.Errorf("usage: cicada import-midi <file.mid> -o <score.cicada> [--timing grid|played] [--quantize 1/8t] [--drop-controllers] [--snap-tempo] [--report]")
 	}
 	flags := flag.NewFlagSet("import-midi", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	output := flags.String("o", "", "new score path")
 	quantize := flags.String("quantize", "", "explicit onset grid")
+	timing := flags.String("timing", "grid", "onset timing model: grid or played")
 	reportJSON := flags.Bool("report", false, "JSON report")
 	dropControllers := flags.Bool("drop-controllers", false, "drop controller, program, pitch-bend and pressure events")
 	snapTempo := flags.Bool("snap-tempo", false, "move a tempo change inside a bar to the nearest bar line")
@@ -28,9 +29,9 @@ func importMIDICommand(args []string) error {
 		return err
 	}
 	if len(flags.Args()) != 0 || *output == "" || filepath.Ext(*output) != ".cicada" {
-		return fmt.Errorf("usage: cicada import-midi <file.mid> -o <score.cicada> [--quantize 1/8t] [--drop-controllers] [--snap-tempo] [--report]")
+		return fmt.Errorf("usage: cicada import-midi <file.mid> -o <score.cicada> [--timing grid|played] [--quantize 1/8t] [--drop-controllers] [--snap-tempo] [--report]")
 	}
-	options := smf.ImportOptions{DropControllers: *dropControllers, SnapTempo: *snapTempo}
+	options := smf.ImportOptions{Timing: *timing, DropControllers: *dropControllers, SnapTempo: *snapTempo}
 	if *quantize != "" {
 		grid, err := notation.GridTicks(*quantize)
 		if err != nil {
@@ -78,6 +79,10 @@ func importMIDICommand(args []string) error {
 	}
 	if r := report.Repairs; r.Any() {
 		extra += fmt.Sprintf(", repaired %d stray note-offs, %d zero-length notes, %d missing end-of-track events, %d unclosed notes", r.StrayNoteOffs, r.ZeroLengthNotes, r.MissingEndOfTrack, r.UnclosedNotes)
+	}
+	if report.Timing == "played" {
+		fmt.Printf("%s: imported %d notes, %d tracks, %d bars with played timing; %d preserved gestures, %d shared lanes, %d sustained notes, key signature %q, %d markers%s%s\n", *output, report.Notes, report.Tracks, report.Bars, report.PreservedGestures, report.PreservedGroups, report.SustainedNotes, report.KeySignature, report.Markers, merged, extra)
+		return nil
 	}
 	fmt.Printf("%s: imported %d notes, %d tracks, %d bars on a %d-tick grid; %d onset edits, %d duration edits, %d cross-bar retriggers, %d velocity edits%s%s\n", *output, report.Notes, report.Tracks, report.Bars, report.GridTicks, report.QuantizedOnsets, report.QuantizedDurations, report.SplitNotes, report.QuantizedVelocities, merged, extra)
 	return nil

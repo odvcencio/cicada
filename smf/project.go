@@ -287,6 +287,10 @@ func FromPattern(p *project.Project, patternID string) (File, error) {
 	return fromProject(&clone, bars, &probabilityIdentity{track: uint8(selected), slot: uint8(selectedSlot)})
 }
 
+func expressionHasContent(e seq.Expression) bool {
+	return e.Set && (e.PitchCents != 0 || e.Pressure != 0 || e.Timbre != 0.5 || (e.VibratoDepthCents != 0 && e.VibratoRateHz != 0))
+}
+
 func appendStep(track *TrackChunk, pattern *seq.Pattern, absoluteStep int64, trackIndex, probabilityTrack, probabilitySlot, drumPitch uint8, isDrum bool, channel uint8, held *heldNote) {
 	appendStepOffset(track, pattern, absoluteStep, 0, trackIndex, probabilityTrack, probabilitySlot, drumPitch, isDrum, channel, held)
 }
@@ -310,11 +314,32 @@ func appendStepOffset(track *TrackChunk, pattern *seq.Pattern, absoluteStep, tic
 	parity := absoluteStep + tickOffset/pattern.GridTicks()
 	start += seq.FeelDelay(pattern, parity)
 	end += seq.FeelDelay(pattern, parity+1)
+	var expr seq.Expression
+	if !isDrum {
+		expr = pattern.ExpressionAt(int(index))
+	}
 	if step.Tie {
 		if held.valid && held.end == start {
 			for i := 0; i < max(1, held.count); i++ {
 				note := &track.Notes[held.index+i]
 				note.Dur = max(note.Dur, end-note.Tick)
+			}
+			if !isDrum && expr.Set {
+				for i := 0; i < max(1, held.count); i++ {
+					note := &track.Notes[held.index+i]
+					if note.Gesture == nil && !expressionHasContent(expr) {
+						continue
+					}
+					relTick := start - note.Tick
+					if relTick > 0 && relTick < note.Dur {
+						if note.Gesture == nil {
+							note.Gesture = &NoteGesture{Points: []seq.PerformedExpression{{Tick: 0, Params: seq.Expression{Set: true, Timbre: 0.5}}}}
+						}
+						if len(note.Gesture.Points) == 0 || relTick > note.Gesture.Points[len(note.Gesture.Points)-1].Tick {
+							note.Gesture.Points = append(note.Gesture.Points, seq.PerformedExpression{Tick: relTick, Params: expr})
+						}
+					}
+				}
 			}
 			held.end, held.slide = end, false
 		}
@@ -356,7 +381,11 @@ func appendStepOffset(track *TrackChunk, pattern *seq.Pattern, absoluteStep, tic
 			if chord.Count > 0 {
 				pitch = uint8(int(chord.Notes[n]) + int(pattern.Transpose))
 			}
-			track.Notes = append(track.Notes, Note{Tick: onset, Dur: gate, Note: pitch, Vel: velocity, Chan: channel, Track: trackIndex + 1})
+			var gesture *NoteGesture
+			if !isDrum && expressionHasContent(expr) {
+				gesture = &NoteGesture{Points: []seq.PerformedExpression{{Tick: 0, Params: expr}}}
+			}
+			track.Notes = append(track.Notes, Note{Tick: onset, Dur: gate, Note: pitch, Vel: velocity, Chan: channel, Track: trackIndex + 1, Gesture: gesture})
 		}
 		held.end, held.slide, held.valid = end, step.Slide && !isDrum && ratchet+1 == step.Ratchet, true
 	}
@@ -368,6 +397,18 @@ func closeAt(track *TrackChunk, held *heldNote, tick int64) {
 			note := &track.Notes[held.index+i]
 			if note.Tick+note.Dur > tick {
 				note.Dur = max(int64(1), tick-note.Tick)
+				if note.Gesture != nil {
+					end := len(note.Gesture.Points)
+					for end > 0 {
+						tickAt := note.Gesture.Points[end-1].Tick
+						if tickAt > note.Dur || (tickAt == note.Dur && note.Gesture.Group == 0) {
+							end--
+							continue
+						}
+						break
+					}
+					note.Gesture.Points = note.Gesture.Points[:end]
+				}
 			}
 		}
 	}

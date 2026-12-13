@@ -105,6 +105,32 @@ func TestMIDI1SustainFreezesReleasedMPEMemberAndKeepsOtherInputs(t *testing.T) {
 	}
 }
 
+func TestCC74TimbreCenteredPiecewiseDecoding(t *testing.T) {
+	var input NoteInput
+	inputMessages(t, &input, "keys", 0x90, 60, 100)
+	for _, tc := range []struct {
+		b    byte
+		want float64
+	}{
+		{0, 0},
+		{32, 0.25},
+		{63, float64(63) / 128},
+		{64, 0.5},
+		{65, 0.5 + float64(1)/126},
+		{96, 0.5 + float64(32)/126},
+		{127, 1},
+	} {
+		values := inputMessages(t, &input, "keys", 0xb0, 74, tc.b)
+		if len(values) != 1 || values[0].Timbre != tc.want {
+			t.Fatalf("CC74 %d decoded to %+v, want timbre %v", tc.b, values, tc.want)
+		}
+	}
+	// Returning to center is exact, not 64/127.
+	if values := inputMessages(t, &input, "keys", 0xb0, 74, 64); len(values) != 1 || values[0].Timbre != 0.5 {
+		t.Fatalf("CC74 64 not exact center: %+v", values)
+	}
+}
+
 func TestMIDI1RetriggerPairingResetAndBounds(t *testing.T) {
 	var input NoteInput
 	a := inputMessages(t, &input, "keys", 0x90, 60, 100)[0]

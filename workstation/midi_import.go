@@ -40,14 +40,23 @@ func (s *studioApp) importMIDIPage(ctx *server.Context) gosx.Node {
 	}
 	grid := r.PostFormValue("grid")
 	if grid == "" {
-		grid = "Exact onsets"
+		if r.Method == http.MethodGet {
+			grid = "Played timing (keep gestures)"
+		} else {
+			grid = "Exact onsets"
+		}
 	}
+	snapTempo := r.PostFormValue("snap_tempo") != ""
+	dropControllers := r.PostFormValue("drop_controllers") != ""
 	upload := gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", midiImportPath), gosx.Attr("enctype", "multipart/form-data")),
 		hidden("csrf_token", csrf), hidden("back", back), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 		field("MIDI file", gosx.El("input", gosx.Attrs(gosx.Attr("type", "file"), gosx.Attr("name", "midi"), gosx.Attr("accept", ".mid,.midi,audio/midi"), gosx.BoolAttr("required")))),
-		field("Onset grid", selectInput("grid", grid, []string{"Exact onsets", "1/32", "1/16t", "1/16", "1/8t", "1/8", "1/4"}, "Onset grid")), submit("", "", "Preview import"))
+		field("Onset grid", selectInput("grid", grid, []string{"Played timing (keep gestures)", "Exact onsets", "1/64", "1/32t", "1/32", "1/16t", "1/16", "1/8t", "1/8", "1/4"}, "Onset grid")),
+		field("Snap mid-bar tempo changes to bar lines", checkInput("snap_tempo", snapTempo)),
+		field("Drop unsupported controllers and program changes", checkInput("drop_controllers", dropControllers)),
+		submit("", "", "Preview import"))
 	if r.Method == http.MethodGet {
-		return studioToolPage("Import MIDI", back, gosx.El("p", gosx.Text("Choose a type 0 or 1 MIDI file in fixed-tempo 4/4 to preview it as an editable score.")), upload)
+		return studioToolPage("Import MIDI", back, gosx.El("p", gosx.Text("Choose a type 0 or 1 MIDI file to preview it as an editable score. Played timing preserves MPE, bends, pressure, sustain and microtiming.")), upload)
 	}
 	_, role := s.collaboration.member(r, false)
 	if role != "owner" && role != "editor" {
@@ -102,38 +111,115 @@ func (s *studioApp) importMIDIPage(ctx *server.Context) gosx.Node {
 	}
 	defer f.Close()
 	var options smf.ImportOptions
-	if grid != "Exact onsets" {
+	options.SnapTempo = r.PostFormValue("snap_tempo") != ""
+	options.DropControllers = r.PostFormValue("drop_controllers") != ""
+	if grid == "Played timing (keep gestures)" {
+		options.Timing = "played"
+	} else if grid != "Exact onsets" {
 		options.GridTicks, err = notation.GridTicks(grid)
 	}
 	var source []byte
 	var report smf.ImportReport
 	if err == nil {
 		var file smf.File
-		file, err = smf.Decode(f)
+		var repairs smf.DecodeRepairs
+		file, repairs, err = smf.DecodeCounted(f)
 		if err == nil {
 			source, report, err = smf.ImportSource(file, options)
+			report.Repairs = repairs
 		}
 	}
 	if err != nil {
 		ctx.SetStatus(http.StatusUnprocessableEntity)
-		message := strings.NewReplacer("select --quantize 1/16 or 1/8t", "choose 1/16 or 1/8t in Onset grid", "select --quantize explicitly", "choose a division in Onset grid").Replace(err.Error())
+		message := strings.NewReplacer(
+			"pass --drop-controllers", "check the Drop unsupported controllers and program changes checkbox",
+			"pass --snap-tempo", "check the Snap mid-bar tempo changes to bar lines checkbox",
+			"use --timing played", "choose Played timing (keep gestures) in Onset grid",
+			"--timing played", "Played timing (keep gestures) in Onset grid",
+			"--drop-controllers", "the Drop unsupported controllers and program changes checkbox",
+			"--snap-tempo", "the Snap mid-bar tempo changes to bar lines checkbox",
+			"select --quantize 1/16 or 1/8t", "choose 1/16 or 1/8t in Onset grid",
+			"select --quantize explicitly", "choose a division in Onset grid explicitly",
+			"--quantize", "Onset grid division",
+		).Replace(err.Error())
 		return studioToolPage("Import MIDI", back, toolStatus(message), upload)
 	}
-	stats := []struct {
+	type importStat struct {
 		label string
-		value int
-	}{
-		{"Notes", report.Notes}, {"Tracks", report.Tracks}, {"Bars", report.Bars}, {"Ticks per step", int(report.GridTicks)},
-		{"Onsets moved", report.QuantizedOnsets}, {"Durations rounded", report.QuantizedDurations}, {"Velocities changed", report.QuantizedVelocities},
-		{"Cross-bar retriggers", report.SplitNotes}, {"Drum hits merged", report.MergedHits},
+		value string
+	}
+	stats := []importStat{
+		{"Notes", fmt.Sprint(report.Notes)}, {"Tracks", fmt.Sprint(report.Tracks)}, {"Bars", fmt.Sprint(report.Bars)}, {"Ticks per step", fmt.Sprint(report.GridTicks)},
+		{"Onsets moved", fmt.Sprint(report.QuantizedOnsets)}, {"Durations rounded", fmt.Sprint(report.QuantizedDurations)}, {"Velocities changed", fmt.Sprint(report.QuantizedVelocities)},
+		{"Cross-bar retriggers", fmt.Sprint(report.SplitNotes)}, {"Drum hits merged", fmt.Sprint(report.MergedHits)},
+	}
+	if report.Meter != "" && report.Meter != "4/4" {
+		stats = append(stats, importStat{"Meter", report.Meter})
+	}
+	if report.KeySignature != "" {
+		stats = append(stats, importStat{"Key signature", report.KeySignature})
+	}
+	if report.TempoChanges > 0 {
+		stats = append(stats, importStat{"Tempo changes", fmt.Sprint(report.TempoChanges)})
+	}
+	if report.SnappedTempoChanges > 0 {
+		stats = append(stats, importStat{"Snapped tempos", fmt.Sprint(report.SnappedTempoChanges)})
+	}
+	if report.PreservedGestures > 0 || report.Timing == "played" {
+		stats = append(stats, importStat{"Gestures preserved", fmt.Sprint(report.PreservedGestures)})
+	}
+	if report.PreservedGroups > 0 {
+		stats = append(stats, importStat{"Shared lanes", fmt.Sprint(report.PreservedGroups)})
+	}
+	if report.SustainedNotes > 0 {
+		stats = append(stats, importStat{"Sustained notes", fmt.Sprint(report.SustainedNotes)})
+	}
+	if report.Markers > 0 {
+		stats = append(stats, importStat{"Markers", fmt.Sprint(report.Markers)})
+	}
+	if report.Dropped != (smf.DroppedEvents{}) {
+		var parts []string
+		if report.Dropped.Controller > 0 {
+			parts = append(parts, fmt.Sprintf("%d controller", report.Dropped.Controller))
+		}
+		if report.Dropped.Program > 0 {
+			parts = append(parts, fmt.Sprintf("%d program", report.Dropped.Program))
+		}
+		if report.Dropped.PitchBend > 0 {
+			parts = append(parts, fmt.Sprintf("%d pitch-bend", report.Dropped.PitchBend))
+		}
+		if report.Dropped.Pressure > 0 {
+			parts = append(parts, fmt.Sprintf("%d pressure", report.Dropped.Pressure))
+		}
+		stats = append(stats, importStat{"Dropped events", strings.Join(parts, ", ")})
+	}
+	if report.Repairs.Any() {
+		var parts []string
+		if report.Repairs.StrayNoteOffs > 0 {
+			parts = append(parts, fmt.Sprintf("%d stray note-off", report.Repairs.StrayNoteOffs))
+		}
+		if report.Repairs.ZeroLengthNotes > 0 {
+			parts = append(parts, fmt.Sprintf("%d zero-length note", report.Repairs.ZeroLengthNotes))
+		}
+		if report.Repairs.UnclosedNotes > 0 {
+			parts = append(parts, fmt.Sprintf("%d unclosed note", report.Repairs.UnclosedNotes))
+		}
+		if report.Repairs.MissingEndOfTrack > 0 {
+			parts = append(parts, fmt.Sprintf("%d missing end-of-track", report.Repairs.MissingEndOfTrack))
+		}
+		stats = append(stats, importStat{"Decoder repairs", strings.Join(parts, ", ")})
 	}
 	var counts []gosx.Node
 	for _, stat := range stats {
-		counts = append(counts, gosx.El("div", gosx.El("dt", gosx.Text(stat.label)), gosx.El("dd", gosx.Text(fmt.Sprint(stat.value)))))
+		counts = append(counts, gosx.El("div", gosx.El("dt", gosx.Text(stat.label)), gosx.El("dd", gosx.Text(stat.value))))
+	}
+	previewNote := "Melodic parts use piano. Channel 10 uses the built-in drums."
+	if report.Timing == "played" {
+		previewNote = "Played timing preserves MPE, bends, pressure, sustain and microtiming. Melodic parts use piano. Channel 10 uses the built-in drums."
 	}
 	return studioToolPage("MIDI import preview", back,
 		gosx.El("p", gosx.Text(header.Filename)), gosx.El("dl", gosx.Attrs(gosx.Attr("class", "import-counts")), gosx.Fragment(counts...)),
-		gosx.El("p", gosx.Text("Melodic parts use piano. Channel 10 uses the built-in drums.")),
+		gosx.El("p", gosx.Text(previewNote)),
 		gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", midiImportPath)),
 			hidden("csrf_token", csrf), hidden("back", back), hidden("revision", revision), hidden("source_revision", sources), hidden("filename", header.Filename), hidden("generation", r.PostFormValue("generation")),
 			gosx.El("details", gosx.El("summary", gosx.Text("Generated score")), gosx.El("textarea", gosx.Attrs(gosx.Attr("name", "source"), gosx.Attr("aria-label", "Generated score"), gosx.BoolAttr("readonly"), gosx.Attr("rows", 12)), gosx.Text(string(source)))),
