@@ -415,6 +415,8 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("GET /api/params", s.params)
 	mux.HandleFunc("GET /api/audio/config", s.browserAwareAudioConfig)
 	mux.HandleFunc("POST /api/audio/config", s.browserAwareAudioConfig)
+	mux.HandleFunc("GET /api/audio/calibrate", s.audioCalibrateGet)
+	mux.HandleFunc("POST /api/audio/calibrate", s.audioCalibratePost)
 	mux.HandleFunc("GET /api/audio/image", s.browserAudioImage)
 	// The browser plan is mounted only on the private domain mux until the
 	// service switch; the qualification mux keeps serving the image alone.

@@ -264,3 +264,88 @@ func TestBrowserAudioWorkletOptionAndReadiness(t *testing.T) {
 		}
 	}
 }
+
+func TestAudioLoopbackCalibrationAndJitterTelemetryDisplay(t *testing.T) {
+	var applied bool
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/workspace":
+			_, _ = io.WriteString(w, `{"revision":"current"}`)
+		case "/api/audio/config":
+			_, _ = io.WriteString(w, `{"inventory":{"supported":true,"backendName":"tymbal","devices":[{"id":"mic","name":"Webcam","inputs":1,"defaultInput":true},{"id":"out","name":"Headphones","outputs":2,"defaultOutput":true}]},"options":{"inputEnabled":true}}`)
+		case "/api/audio/calibrate":
+			if r.Method == http.MethodPost {
+				var body struct {
+					Apply bool `json:"apply"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				applied = body.Apply
+				_, _ = io.WriteString(w, `{"ok":true,"applied":true,"recording_offset_ms":4.321,"result":{"sampleRate":48000,"totalFrames":1126,"totalMS":23.456,"subSampleFrames":0.25,"reportedRTLFrames":919,"remainingFrames":207,"remainingMS":4.321,"snrDB":48.5,"peakDBFS":-6,"inverted":true,"acousticWarning":true}}`)
+			} else {
+				_, _ = io.WriteString(w, `{"ok":true,"measured":true,"result":{"sampleRate":48000,"totalFrames":1126,"totalMS":23.456,"subSampleFrames":0.25,"reportedRTLFrames":919,"remainingFrames":207,"remainingMS":4.321,"snrDB":48.5,"peakDBFS":-6,"inverted":true,"acousticWarning":true}}`)
+			}
+		case "/api/health":
+			_, _ = io.WriteString(w, `{"ok":true,"audio_timing":{"callback_time":{"samples":100,"p50_us":12,"p95_us":34,"p99_us":56,"max_us":78},"wake_late":{"samples":100,"p50_us":5,"p95_us":9,"p99_us":11,"max_us":91},"wake_interval":{"samples":100,"p50_us":250,"p95_us":300,"p99_us":310,"max_us":320},"callback_loop_allocs":3,"engine_latency_frames":512,"engine_latency_ms":10.667},"plugins":[{"track":"vocals","mode":"insert","plugin_name":"AcmeEQ","plugin_id":"acme.eq","latency_frames":64,"pipeline_latency_frames":128,"jitter":{"blocks":10,"p50_us":20,"p95_us":45,"p99_us":60,"max_us":80,"pipeline_underruns":2,"pipeline_stale_replies":1,"pipeline_dropped_blocks":0,"pipeline_worker_errors":0}}],"loopback":{"sampleRate":48000,"totalFrames":1126,"totalMS":23.456,"remainingFrames":207,"remainingMS":4.321,"snrDB":48.5,"inverted":true,"acousticWarning":true}}`)
+		default:
+			_, _ = io.WriteString(w, `{}`)
+		}
+	}))
+	defer backend.Close()
+	b, _ := newBackend(backend.URL)
+	h, err := newApp(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := httptest.NewServer(h)
+	defer app.Close()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	page := getPage(t, client, app.URL+"/?panel=audio")
+	for _, want := range []string{
+		"Loopback latency calibration", "data-audio-calibration", "/__actions/audio-calibrate", "Measure loopback latency",
+		"Measured RTL", "23.456 ms", "1126 frames", "Residual offset", "4.321 ms", "207 frames",
+		"SNR", "48.5 dB", "Polarity", "Inverted", "Acoustic bleed warning",
+		"Callback &amp; plugin jitter", "data-audio-jitter", "12 / 34 / 56 / 78", "91 µs", "10.667 ms",
+		"vocals", "AcmeEQ", "acme.eq", "64 frames", "128 frames", "45 / 80", "Pipeline underruns",
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("audio panel missing %q", want)
+		}
+	}
+	// The calibration / jitter components are pure GoSX: no embedded script.
+	for _, html := range []string{
+		gosx.RenderHTML(audioCalibrationSection(audioCalibrateResponse{Measured: true, Result: &loopbackResult{TotalMS: 23.456, TotalFrames: 1126, RemainingMS: 4.321, RemainingFrames: 207, SNRDB: 48.5, Inverted: true, AcousticWarning: true}}, "csrf", "current", "/?panel=audio", false)),
+		gosx.RenderHTML(audioJitterSection(audioHealthResponse{AudioTiming: &audioTiming{CallbackTime: &audioTimingSummary{P50US: 12, P95US: 34, P99US: 56, MaxUS: 78}, WakeLate: &audioTimingSummary{MaxUS: 91}, EngineLatencyMS: 10.667, EngineLatencyFrames: 512}, Plugins: []pluginTiming{{Track: "vocals", PluginName: "AcmeEQ", PluginID: "acme.eq", LatencyFrames: 64, PipelineLatencyFrames: 128, Jitter: &pluginJitter{P95US: 45, MaxUS: 80, PipelineUnderruns: 2}}}})),
+	} {
+		if strings.Contains(html, "<scr"+"ipt") {
+			t.Fatalf("embedded script string in audio component: %s", html)
+		}
+	}
+	if i := strings.Index(page, "data-audio-calibration"); i >= 0 {
+		end := i + 4000
+		if end > len(page) {
+			end = len(page)
+		}
+		if strings.Contains(page[i:end], "<scr"+"ipt") {
+			t.Fatal("embedded script string in rendered audio panel calibration/jitter segment")
+		}
+	} else {
+		t.Fatal("audio calibration section missing from rendered page")
+	}
+	csrf := tokenFromPage(t, page)
+	response, result := reactivePost(t, client, app.URL, "audio-calibrate", map[string]string{
+		"csrf_token": csrf, "revision": "current", "__cicada_location": "/?panel=audio", "__gosx_return_to": "/?panel=audio",
+	})
+	if response.StatusCode != 200 || !result.OK {
+		t.Fatalf("audio-calibrate action failed: %d %+v", response.StatusCode, result)
+	}
+	if !applied {
+		t.Fatal("audio-calibrate action did not POST apply=true")
+	}
+	for _, want := range []string{"Loopback latency measured", "23.456 ms", "1126 frames", "48.5 dB", "4.321 ms"} {
+		if !strings.Contains(result.Message, want) {
+			t.Fatalf("audio-calibrate status %q missing %q", result.Message, want)
+		}
+	}
+}

@@ -236,6 +236,7 @@ type backendStudioAudio struct {
 	lifeMu                sync.Mutex // control side only
 	active                bool
 	armed                 atomic.Pointer[capture.Recorder]
+	loopback              atomic.Pointer[capture.LoopbackRunner]
 	captureChannel        atomic.Uint32 // 0 = device layout; 1/2 = selected mono
 	preparedCaptureMode   atomic.Uint32 // 0 = default; 1 = stereo; 2/3 = mono input
 	source                atomic.Pointer[studioRenderSource]
@@ -263,6 +264,13 @@ func (a *backendStudioAudio) SetSource(reader io.Reader) {
 	a.source.Store(&studioRenderSource{reader: reader, epoch: studioEngineEpoch.Add(1)})
 }
 
+func (a *backendStudioAudio) SetLoopbackRunner(r *capture.LoopbackRunner) {
+	if a == nil {
+		return
+	}
+	a.loopback.Store(r)
+}
+
 func (a *backendStudioAudio) SetAmpFollower(follower *studioAmpFollower) error {
 	if follower != nil {
 		monitor := a.monitorState.Load()
@@ -283,6 +291,10 @@ func (a *backendStudioAudio) captureInput(b capture.Block, input [][]float32) {
 	a.captureDeviceEpoch.Store(epoch)
 	a.timingSeen = true
 	a.adoptSource()
+	if runner := a.loopback.Load(); runner != nil {
+		b.EngineEpoch, b.EngineFrame = a.engineEpoch, a.engineFrame
+		runner.Capture(b, input)
+	}
 	a.periodPlaying = a.playing.Load()
 	a.periodCapture = a.armed.Load()
 	b.EngineEpoch, b.EngineFrame = a.engineEpoch, a.engineFrame
@@ -318,6 +330,14 @@ func (a *backendStudioAudio) renderPeriod(input, output [][]float32) error {
 	}
 	defer a.rendering.Add(-1)
 	if len(output) == 0 {
+		return nil
+	}
+	if runner := a.loopback.Load(); runner != nil {
+		runner.Render(output)
+		if len(output) > 0 {
+			a.engineFrame += int64(len(output[0]))
+		}
+		a.measureOutput(output)
 		return nil
 	}
 	playing := a.playing.Load()
@@ -609,6 +629,11 @@ func (a *backendStudioAudio) Snapshot() studioAudioSnapshot {
 		stats := a.stream.Stats()
 		snapshot.Callbacks, snapshot.Dropouts, snapshot.Late = stats.Callbacks, stats.Dropouts, stats.Late
 		snapshot.CallbackMaxUS = float64(stats.CallbackMax) / float64(time.Microsecond)
+		if stats.Callbacks > 0 {
+			ct, wl, wi := stats.CallbackTime, stats.WakeLate, stats.WakeInterval
+			snapshot.CallbackTime, snapshot.WakeLate, snapshot.WakeInterval = &ct, &wl, &wi
+			snapshot.CallbackLoopAllocs = stats.CallbackLoopAllocs
+		}
 	}
 	snapshot.RequestedPeriodFrames, snapshot.DevicePeriods = a.requestedPeriodFrames, a.actual.Periods
 	if snapshot.SampleRate > 0 && snapshot.PeriodFrames > 0 {

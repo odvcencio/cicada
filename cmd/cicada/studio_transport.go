@@ -85,6 +85,7 @@ type studioTransport struct {
 	meterSequence     atomic.Uint64
 	telemetry         *liveplay.Publisher
 	pendingCapture    *capture.Calibration
+	lastLoopback      *capture.LoopbackResult
 	listening         *studioListening
 	live              *studioLive // the live record of playback; nil in a test that builds a transport by hand
 	closed            bool        // close ran: the stream is stopped but still set

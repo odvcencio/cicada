@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"os"
 	"runtime/metrics"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"m31labs.dev/cicada/host/capture"
 	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/internal/audiobackend"
 	"m31labs.dev/cicada/internal/runlog"
@@ -734,16 +736,28 @@ type studioHealthGlitch struct {
 	GC            runlog.GCStats  `json:"gc"`
 }
 
+type studioHealthAudioTiming struct {
+	CallbackTime        audiobackend.TimingSummary `json:"callback_time"`
+	WakeLate            audiobackend.TimingSummary `json:"wake_late"`
+	WakeInterval        audiobackend.TimingSummary `json:"wake_interval"`
+	CallbackLoopAllocs  uint64                     `json:"callback_loop_allocs,omitempty"`
+	EngineLatencyFrames int                        `json:"engine_latency_frames"`
+	EngineLatencyMS     runlog.Num                 `json:"engine_latency_ms"`
+}
+
 // studioHealthDocument is cicada.studio_health.v1.
 type studioHealthDocument struct {
-	Schema   string               `json:"schema"`
-	OK       bool                 `json:"ok"`
-	Session  string               `json:"session"`
-	Current  *studioHealthSample  `json:"current"`
-	History  []studioHealthSample `json:"history"`
-	Totals   studioHealthTotals   `json:"totals"`
-	Device   *runlog.Device       `json:"device"`
-	Glitches []studioHealthGlitch `json:"glitches"`
+	Schema      string                   `json:"schema"`
+	OK          bool                     `json:"ok"`
+	Session     string                   `json:"session"`
+	Current     *studioHealthSample      `json:"current"`
+	History     []studioHealthSample     `json:"history"`
+	Totals      studioHealthTotals       `json:"totals"`
+	Device      *runlog.Device           `json:"device"`
+	Glitches    []studioHealthGlitch     `json:"glitches"`
+	AudioTiming *studioHealthAudioTiming `json:"audio_timing,omitempty"`
+	Plugins     []liveplay.CLAPSlotStatus `json:"plugins,omitempty"`
+	Loopback    *capture.LoopbackResult  `json:"loopback,omitempty"`
 }
 
 func healthTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
@@ -805,7 +819,66 @@ func (m *studioLive) document() studioHealthDocument {
 }
 
 func (s *studio) healthState(w http.ResponseWriter, _ *http.Request) {
-	studioJSON(w, http.StatusOK, s.live.document())
+	doc := s.live.document()
+	if s.transport != nil {
+		s.transport.mu.Lock()
+		var snap studioAudioSnapshot
+		hasAudio := s.transport.audio != nil
+		if hasAudio {
+			snap = s.transport.audio.Snapshot()
+		}
+		var engineLat int
+		var rate int
+		if s.transport.stream != nil {
+			engineLat = s.transport.stream.LatencyFrames()
+		}
+		rate = s.transport.sampleRate
+		if rate == 0 && snap.SampleRate > 0 {
+			rate = snap.SampleRate
+		}
+		if s.transport.lastLoopback != nil {
+			cp := *s.transport.lastLoopback
+			doc.Loopback = &cp
+		}
+		s.transport.mu.Unlock()
+
+		if snap.Callbacks > 0 || (hasAudio && engineLat > 0) {
+			var latMS float64
+			if rate > 0 && engineLat > 0 {
+				latMS = float64(engineLat) * 1000 / float64(rate)
+			}
+			t := &studioHealthAudioTiming{
+				CallbackLoopAllocs:  snap.CallbackLoopAllocs,
+				EngineLatencyFrames: engineLat,
+				EngineLatencyMS:     runlog.Num(latMS),
+			}
+			if snap.CallbackTime != nil {
+				t.CallbackTime = *snap.CallbackTime
+			}
+			if snap.WakeLate != nil {
+				t.WakeLate = *snap.WakeLate
+			}
+			if snap.WakeInterval != nil {
+				t.WakeInterval = *snap.WakeInterval
+			}
+			doc.AudioTiming = t
+		}
+	}
+	if v, ok := studioPluginManagers.Load(s); ok {
+		if mgr := v.(*studioPluginManager); mgr != nil && mgr.bridge != nil {
+			statuses := mgr.bridge.Status()
+			if len(statuses) > 0 {
+				doc.Plugins = make([]liveplay.CLAPSlotStatus, 0, len(statuses))
+				for _, st := range statuses {
+					doc.Plugins = append(doc.Plugins, st)
+				}
+				sort.Slice(doc.Plugins, func(i, j int) bool {
+					return doc.Plugins[i].Track < doc.Plugins[j].Track
+				})
+			}
+		}
+	}
+	studioJSON(w, http.StatusOK, doc)
 }
 
 // ---- Requests -------------------------------------------------------------

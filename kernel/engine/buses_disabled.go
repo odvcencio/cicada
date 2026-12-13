@@ -26,12 +26,24 @@ func (e *Engine) initSidechain(cfg *Config) error  { return nil }
 func (e *Engine) groupBusLatency(groupBus uint8) int {
 	return 0
 }
+func (e *Engine) trackMaxGroupBusLatency(int, uint8) int                      { return 0 }
 func (e *Engine) maxGroupBusLatency() int                                       { return 0 }
 func (e *Engine) resetGroupBuses()                                              {}
 func (e *Engine) addGroupBusFrame(groupBus uint8, left, right float32)          {}
 func (e *Engine) drainTrackBusSends(track int)                                  {}
 func (e *Engine) addTrackBusSends(track int, left, right float32, v *voiceSlot) {}
+func (e *Engine) initTrackPDCDelays(*Config, int) error                         { return nil }
+func (e *Engine) preAlignTrack(_ int, _ *voiceSlot, l, r float32) (float32, float32) {
+	return l, r
+}
+func (e *Engine) delayedTrackReturn(_ int, l, r, pl, pr float32, _ bool) (float32, float32, float32, float32) {
+	return l, r, pl, pr
+}
+func (e *Engine) drainTrackReturnDelays(int)                           {}
+func (e *Engine) delayedTrackTap(_ int, l, r float32) (float32, float32) { return l, r }
+func (e *Engine) delayedCompSidechain(l, r float32) (float32, float32)   { return l, r }
 func (e *Engine) trackSidechainActive() bool                                    { return false }
+func (e *Engine) needsSerialTracks() bool                                       { return false }
 func (e *Engine) groupBusesActive() bool                                        { return false }
 func (e *Engine) cachedTrackFrame(int) (float32, float32, bool)                 { return 0, 0, false }
 func (e *Engine) setSidechainTap(track int, left, right float32)                {}

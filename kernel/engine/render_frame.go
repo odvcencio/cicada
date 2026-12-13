@@ -227,22 +227,27 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 		var trackL, trackR float32
 		if e.layerMask&(1<<track) != 0 && v.kind != VoiceOff {
 			trackL, trackR = left*(v.mix.Left*v.muteGain), right*(v.mix.Right*v.muteGain)
+			retPreL, retPreR := left, right
+			retPostL, retPostR := float32(left*v.mix.Left*v.muteGain), float32(right*v.mix.Right*v.muteGain)
+			if groupBusesEnabled {
+				retPreL, retPreR, retPostL, retPostR = e.delayedTrackReturn(track, left, right, retPostL, retPostR, v.muteGain > 0 && !v.sourceOff)
+			}
 			if v.sendA > 0 && v.muteGain > 0 && !v.sourceOff {
 				if v.sendAPre {
-					sendAL += float32(left * v.sendA * v.muteGain)
-					sendAR += float32(right * v.sendA * v.muteGain)
+					sendAL += float32(retPreL * v.sendA * v.muteGain)
+					sendAR += float32(retPreR * v.sendA * v.muteGain)
 				} else {
-					sendAL += float32(left * v.mix.Left * v.muteGain * v.sendA)
-					sendAR += float32(right * v.mix.Right * v.muteGain * v.sendA)
+					sendAL += float32(retPostL * v.sendA)
+					sendAR += float32(retPostR * v.sendA)
 				}
 			}
 			if v.sendB > 0 && v.muteGain > 0 && !v.sourceOff {
 				if v.sendBPre {
-					sendBL += float32(left * v.sendB * v.muteGain)
-					sendBR += float32(right * v.sendB * v.muteGain)
+					sendBL += float32(retPreL * v.sendB * v.muteGain)
+					sendBR += float32(retPreR * v.sendB * v.muteGain)
 				} else {
-					sendBL += float32(left * v.mix.Left * v.muteGain * v.sendB)
-					sendBR += float32(right * v.mix.Right * v.muteGain * v.sendB)
+					sendBL += float32(retPostL * v.sendB)
+					sendBR += float32(retPostR * v.sendB)
 				}
 			}
 			// Sends to slots C to H use the same expressions as slot B, so the
@@ -251,16 +256,17 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 				for _, send := range e.routing.sends[track] {
 					r := &e.routing.returns[send.ret]
 					if send.pre {
-						r.sendL += float32(left * send.gain * v.muteGain)
-						r.sendR += float32(right * send.gain * v.muteGain)
+						r.sendL += float32(retPreL * send.gain * v.muteGain)
+						r.sendR += float32(retPreR * send.gain * v.muteGain)
 					} else {
-						r.sendL += float32(left * v.mix.Left * v.muteGain * send.gain)
-						r.sendR += float32(right * v.mix.Right * v.muteGain * send.gain)
+						r.sendL += float32(retPostL * send.gain)
+						r.sendR += float32(retPostR * send.gain)
 					}
 				}
 			}
 			if groupBusesEnabled {
-				e.addTrackBusSends(track, left, right, v)
+				preL, preR := e.preAlignTrack(track, v, left, right)
+				e.addTrackBusSends(track, preL, preR, v)
 			}
 			tap := mix.Track{Left: float32(v.mix.Left * v.muteGain), Right: float32(v.mix.Right * v.muteGain)}
 			if positioned.enabled {
@@ -289,6 +295,7 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 		} else if groupBusesEnabled {
 			// Off the layer mask, the track's sends to buses keep draining.
 			e.drainTrackBusSends(track)
+			e.drainTrackReturnDelays(track)
 		}
 		if trackSidechainEnabled || groupBusesEnabled {
 			e.setSidechainTap(track, trackL, trackR)
@@ -296,8 +303,12 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 		if modulationEnabled && e.mod.watch&(uint64(1)<<track) != 0 {
 			e.modPeak(track, trackL, trackR)
 		}
+		tapTrackL, tapTrackR := trackL, trackR
+		if groupBusesEnabled {
+			tapTrackL, tapTrackR = e.delayedTrackTap(track, trackL, trackR)
+		}
 		if e.taps != nil {
-			e.taps[frame].Tracks[track] = Stereo{trackL, trackR}
+			e.taps[frame].Tracks[track] = Stereo{tapTrackL, tapTrackR}
 		}
 		accumulateMeter(&e.trackMeter[track], trackL, trackR)
 	}
@@ -401,7 +412,11 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 		} else if e.compSidechainTrack == SFXSidechain {
 			left, right = e.compMusic.ProcessSidechain(left, right, sfxL, sfxR)
 		} else {
-			left, right = e.compMusic.ProcessSidechain(left, right, sideL, sideR)
+			scL, scR := sideL, sideR
+			if groupBusesEnabled {
+				scL, scR = e.delayedCompSidechain(sideL, sideR)
+			}
+			left, right = e.compMusic.ProcessSidechain(left, right, scL, scR)
 		}
 		if e.compMusic.Fault() {
 			e.fault(FaultCompressor)

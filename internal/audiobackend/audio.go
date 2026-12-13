@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"time"
@@ -126,11 +127,69 @@ type Format struct {
 	HasDeadline     bool
 }
 
+// TimingSummary summarizes a timing distribution in microseconds.
+type TimingSummary struct {
+	Samples uint64  `json:"samples"`
+	P50US   float64 `json:"p50_us"`
+	P95US   float64 `json:"p95_us"`
+	P99US   float64 `json:"p99_us"`
+	MaxUS   float64 `json:"max_us"`
+}
+
+func summarizeLog2Histogram(buckets [32]uint64, maxDur time.Duration) TimingSummary {
+	var total uint64
+	for _, n := range buckets {
+		if math.MaxUint64-total < n {
+			total = math.MaxUint64
+		} else {
+			total += n
+		}
+	}
+	out := TimingSummary{
+		Samples: total,
+		MaxUS:   float64(maxDur) / float64(time.Microsecond),
+	}
+	if total == 0 {
+		return out
+	}
+	pct := func(p float64) float64 {
+		target := uint64(math.Ceil(float64(total) * p))
+		if target == 0 {
+			target = 1
+		}
+		var cumulative uint64
+		for i, v := range buckets {
+			if math.MaxUint64-cumulative < v {
+				cumulative = math.MaxUint64
+			} else {
+				cumulative += v
+			}
+			if cumulative >= target {
+				return float64(uint64(1) << i)
+			}
+		}
+		return float64(uint64(1) << (len(buckets) - 1))
+	}
+	out.P50US = pct(0.50)
+	out.P95US = pct(0.95)
+	out.P99US = pct(0.99)
+	if out.MaxUS < out.P99US && out.MaxUS == 0 {
+		out.MaxUS = out.P99US
+	}
+	return out
+}
+
 type Stats struct {
-	Callbacks   uint64
-	Dropouts    uint64
-	Late        uint64
-	CallbackMax time.Duration
+	Callbacks          uint64
+	Dropouts           uint64
+	Late               uint64
+	CallbackMax        time.Duration
+	CallbackTime       TimingSummary
+	WakeLate           TimingSummary
+	WakeInterval       TimingSummary
+	WakeLateMax        time.Duration
+	WakeIntervalMax    time.Duration
+	CallbackLoopAllocs uint64
 }
 
 type Callback func(input, output [][]float32) error

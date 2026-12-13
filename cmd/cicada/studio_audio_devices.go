@@ -93,6 +93,10 @@ type studioAudioSnapshot struct {
 	Error                  string            `json:"error,omitempty"`
 	Armed                  bool              `json:"armed"`
 	Capture                *capture.Snapshot `json:"capture,omitempty"`
+	CallbackTime           *audiobackend.TimingSummary `json:"callbackTime,omitempty"`
+	WakeLate               *audiobackend.TimingSummary `json:"wakeLate,omitempty"`
+	WakeInterval           *audiobackend.TimingSummary `json:"wakeInterval,omitempty"`
+	CallbackLoopAllocs     uint64                      `json:"callbackLoopAllocs,omitempty"`
 }
 
 type studioAudioState struct {

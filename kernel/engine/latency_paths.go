@@ -6,12 +6,12 @@ import "strconv"
 
 // InsertPathLatencies reports the delay, in frames, of every track's path and
 // every group bus's path, as New counts them: a track's own inserts plus the
-// chain of its group bus and of each bus after it. Keyed gates get the extra
-// audio delay New gives them. Only SampleRate, Tracks, each track's
-// InsertChain, InsertDrive and GroupBus, and each group bus's InsertChain and
-// OutGroupBus are read. longest is the largest path of all; New delays every
-// track with a shorter path by the difference, and refuses a difference over
-// MaxAlignFrames.
+// longest downstream chain across its group bus and parallel bus sends. Keyed
+// gates get the extra audio delay New gives them. SampleRate, Tracks, each
+// track's InsertChain, InsertDrive and GroupBus, each group bus's InsertChain
+// and OutGroupBus, and Routing (TrackBusSends / BusBusSends) are read. longest
+// is the largest path of all; New aligns every track to longest, and refuses
+// an alignment delay over MaxAlignFrames.
 func InsertPathLatencies(cfg Config) (tracks, buses []int, longest int) {
 	prepareKeyedGates(&cfg)
 	own := make([]int, len(cfg.GroupBuses))
@@ -19,21 +19,65 @@ func InsertPathLatencies(cfg Config) (tracks, buses []int, longest int) {
 		own[i] = trackInsertLatency(&TrackConfig{InsertChain: cfg.GroupBuses[i].InsertChain}, cfg.SampleRate)
 	}
 	buses = make([]int, len(cfg.GroupBuses))
-	for i := range buses {
-		// A bus chain is at most len(buses) long; the cap guards a cycle.
-		for at, hops := i+1, 0; at >= 1 && at <= len(own) && hops <= len(own); hops++ {
-			buses[i] += own[at-1]
-			at = int(cfg.GroupBuses[at-1].OutGroupBus)
+	var busSends [][]BusSendConfig
+	if cfg.Routing != nil {
+		busSends = cfg.Routing.BusBusSends
+	}
+	// Walk the bus DAG with a depth bound so unvalidated configs with cycles
+	// cannot loop infinitely or panic.
+	state := make([]uint8, len(own))
+	var visitBus func(i int) int
+	visitBus = func(i int) int {
+		if i < 0 || i >= len(own) {
+			return 0
 		}
-		longest = max(longest, buses[i])
+		if state[i] == 2 {
+			return buses[i]
+		}
+		if state[i] == 1 {
+			return own[i]
+		}
+		state[i] = 1
+		down := 0
+		if out := int(cfg.GroupBuses[i].OutGroupBus); out >= 1 && out <= len(own) {
+			down = visitBus(out - 1)
+		}
+		if i < len(busSends) {
+			for _, s := range busSends[i] {
+				if s.Gain > 0 && s.Bus >= 1 && int(s.Bus) <= len(own) {
+					if d := visitBus(int(s.Bus) - 1); d > down {
+						down = d
+					}
+				}
+			}
+		}
+		buses[i] = own[i] + down
+		state[i] = 2
+		return buses[i]
+	}
+	for i := range buses {
+		longest = max(longest, visitBus(i))
 	}
 	n := max(0, min(cfg.Tracks, MaxTracks))
 	tracks = make([]int, n)
+	var trackSends [][]BusSendConfig
+	if cfg.Routing != nil {
+		trackSends = cfg.Routing.TrackBusSends
+	}
 	for i := 0; i < n; i++ {
 		tracks[i] = trackInsertLatency(&cfg.Track[i], cfg.SampleRate)
+		down := 0
 		if g := int(cfg.Track[i].GroupBus); g >= 1 && g <= len(buses) {
-			tracks[i] += buses[g-1]
+			down = buses[g-1]
 		}
+		if i < len(trackSends) {
+			for _, s := range trackSends[i] {
+				if s.Gain > 0 && s.Bus >= 1 && int(s.Bus) <= len(buses) && buses[int(s.Bus)-1] > down {
+					down = buses[int(s.Bus)-1]
+				}
+			}
+		}
+		tracks[i] += down
 		longest = max(longest, tracks[i])
 	}
 	return tracks, buses, longest

@@ -664,7 +664,7 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 	for i := 0; i < cfg.Tracks; i++ {
 		n := trackInsertLatency(&cfg.Track[i], cfg.SampleRate)
 		if groupBusesEnabled {
-			n += e.groupBusLatency(cfg.Track[i].GroupBus)
+			n += e.trackMaxGroupBusLatency(i, cfg.Track[i].GroupBus)
 		}
 		maxInsertLatency = max(maxInsertLatency, n)
 	}
@@ -925,6 +925,11 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 			return 0, engineError("unknown voice kind")
 		}
 		if err != nil {
+			return 0, err
+		}
+	}
+	if groupBusesEnabled {
+		if err := e.initTrackPDCDelays(cfg, maxInsertLatency); err != nil {
 			return 0, err
 		}
 	}

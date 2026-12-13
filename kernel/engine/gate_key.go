@@ -92,7 +92,7 @@ func (e *Engine) wireKeyedGates(cfg *Config) {
 	found := false
 	maxLatency := 0
 	for i := 0; i < cfg.Tracks; i++ {
-		maxLatency = max(maxLatency, trackInsertLatency(&cfg.Track[i], rate)+e.groupBusLatency(cfg.Track[i].GroupBus))
+		maxLatency = max(maxLatency, trackInsertLatency(&cfg.Track[i], rate)+e.trackMaxGroupBusLatency(i, cfg.Track[i].GroupBus))
 	}
 	maxLatency = max(maxLatency, e.maxGroupBusLatency())
 	wire := func(chain *trackEffectChain, specs []TrackEffectConfig, track *TrackConfig, base int) {

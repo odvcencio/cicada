@@ -111,9 +111,12 @@ type CLAPSlotStatus struct {
 	State         string `json:"state"`
 	CrashCount    uint64 `json:"crash_count"`
 	LastError     string `json:"last_error,omitempty"`
-	Generation    uint64 `json:"generation,omitempty"`
-	ActiveNotes   int    `json:"active_notes,omitempty"`
-	DroppedEvents uint64 `json:"dropped_events,omitempty"`
+	Generation            uint64                `json:"generation,omitempty"`
+	ActiveNotes           int                   `json:"active_notes,omitempty"`
+	DroppedEvents         uint64                `json:"dropped_events,omitempty"`
+	LatencyFrames         uint32                `json:"latency_frames,omitempty"`
+	PipelineLatencyFrames int                   `json:"pipeline_latency_frames,omitempty"`
+	Jitter                *clap.SlotJitterStats `json:"jitter,omitempty"`
 }
 
 type clapSlotEntry struct {
@@ -1040,23 +1043,34 @@ func (b *CLAPBridge) Status() map[string]CLAPSlotStatus {
 			}
 		}
 		dropped := entry.DroppedAttacks()
+		var latencyFrames uint32
+		var pipelineLatency int
+		var jitter *clap.SlotJitterStats
 		if slot, ok := entry.dev().(*clap.Slot); ok && slot != nil {
 			dropped += slot.DroppedEvents()
+			latencyFrames = slot.Info().LatencyFrames
+			pipelineLatency = int(slot.PipelineLatencyFrames(0))
+			if j := slot.JitterStats(); j.Blocks > 0 || j.PipelineUnderruns > 0 || j.PipelineStaleReplies > 0 || j.PipelineDroppedBlocks > 0 || j.PipelineWorkerErrors > 0 {
+				jitter = &j
+			}
 		}
 		out[entry.track] = CLAPSlotStatus{
-			Track:         entry.track,
-			Mode:          entry.mode.String(),
-			PluginPath:    entry.pluginPath,
-			PluginID:      entry.pluginID,
-			PluginName:    entry.pluginName,
-			Active:        state == clap.StateReady && !entry.bypass.Load(),
-			Bypass:        entry.bypass.Load(),
-			State:         state.String(),
-			CrashCount:    crashCount,
-			LastError:     lastErr,
-			Generation:    entry.generation,
-			ActiveNotes:   entry.activeNoteCount(),
-			DroppedEvents: dropped,
+			Track:                 entry.track,
+			Mode:                  entry.mode.String(),
+			PluginPath:            entry.pluginPath,
+			PluginID:              entry.pluginID,
+			PluginName:            entry.pluginName,
+			Active:                state == clap.StateReady && !entry.bypass.Load(),
+			Bypass:                entry.bypass.Load(),
+			State:                 state.String(),
+			CrashCount:            crashCount,
+			LastError:             lastErr,
+			Generation:            entry.generation,
+			ActiveNotes:           entry.activeNoteCount(),
+			DroppedEvents:         dropped,
+			LatencyFrames:         latencyFrames,
+			PipelineLatencyFrames: pipelineLatency,
+			Jitter:                jitter,
 		}
 	}
 	return out

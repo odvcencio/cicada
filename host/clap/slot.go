@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/bits"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -239,6 +240,91 @@ type Slot struct {
 	// carry FIFO (releases and parameters stay).
 	asyncResetRequested atomic.Bool
 	workerHandle        atomic.Pointer[slotWorkerHandle]
+
+	renderHist   [32]atomic.Uint64
+	renderBlocks atomic.Uint64
+	renderMaxNS  atomic.Int64
+}
+
+// SlotJitterStats reports per-block worker RPC render timing and async pipeline counters.
+type SlotJitterStats struct {
+	Blocks                uint64  `json:"blocks"`
+	P50US                 float64 `json:"p50_us"`
+	P95US                 float64 `json:"p95_us"`
+	P99US                 float64 `json:"p99_us"`
+	MaxUS                 float64 `json:"max_us"`
+	PipelineUnderruns     uint64  `json:"pipeline_underruns,omitempty"`
+	PipelineStaleReplies  uint64  `json:"pipeline_stale_replies,omitempty"`
+	PipelineDroppedBlocks uint64  `json:"pipeline_dropped_blocks,omitempty"`
+	PipelineWorkerErrors  uint64  `json:"pipeline_worker_errors,omitempty"`
+}
+
+func (s *Slot) recordRenderDuration(d time.Duration) {
+	ns := d.Nanoseconds()
+	if ns < 0 {
+		ns = 0
+	}
+	bucket := 0
+	if d >= time.Microsecond {
+		bucket = bits.Len64(uint64(d) / uint64(time.Microsecond))
+		if bucket >= len(s.renderHist) {
+			bucket = len(s.renderHist) - 1
+		}
+	}
+	s.renderHist[bucket].Add(1)
+	s.renderBlocks.Add(1)
+	for {
+		cur := s.renderMaxNS.Load()
+		if ns <= cur || s.renderMaxNS.CompareAndSwap(cur, ns) {
+			return
+		}
+	}
+}
+
+// JitterStats returns a lock-free snapshot of worker RPC render timing and
+// asynchronous pipeline underrun/error counters.
+func (s *Slot) JitterStats() SlotJitterStats {
+	if s == nil {
+		return SlotJitterStats{}
+	}
+	var buckets [32]uint64
+	var total uint64
+	for i := range s.renderHist {
+		v := s.renderHist[i].Load()
+		buckets[i] = v
+		total += v
+	}
+	out := SlotJitterStats{
+		Blocks: total,
+		MaxUS:  float64(s.renderMaxNS.Load()) / float64(time.Microsecond),
+	}
+	if total > 0 {
+		pct := func(p float64) float64 {
+			target := uint64(math.Ceil(float64(total) * p))
+			if target == 0 {
+				target = 1
+			}
+			var cum uint64
+			for i, v := range buckets {
+				cum += v
+				if cum >= target {
+					return float64(uint64(1) << i)
+				}
+			}
+			return float64(uint64(1) << (len(buckets) - 1))
+		}
+		out.P50US = pct(0.50)
+		out.P95US = pct(0.95)
+		out.P99US = pct(0.99)
+	}
+	if s.pipeline != nil {
+		ps := s.pipeline.Stats()
+		out.PipelineUnderruns = ps.Underruns
+		out.PipelineStaleReplies = ps.StaleReplies
+		out.PipelineDroppedBlocks = ps.DroppedBlocks
+		out.PipelineWorkerErrors = ps.WorkerErrors
+	}
+	return out
 }
 
 // OpenSlot starts a persistent cicada-clap-worker --stream subprocess, opens the
@@ -680,7 +766,9 @@ func (s *Slot) renderBlockLocked(events []Event, inL, inR, outL, outR []float32)
 		}
 	}
 
+	start := time.Now()
 	rep, err := s.rpcLocked(opRender, payload)
+	s.recordRenderDuration(time.Since(start))
 	if err != nil {
 		return err
 	}

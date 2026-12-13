@@ -17,6 +17,179 @@ type audioReadiness struct {
 	PlaybackReady                bool
 }
 
+// loopbackResult mirrors the camelCase LoopbackResult JSON document returned
+// by the audio service loopback endpoints and /api/health.
+type loopbackResult struct {
+	SampleRate        int     `json:"sampleRate"`
+	TotalFrames       int64   `json:"totalFrames"`
+	TotalMS           float64 `json:"totalMS"`
+	SubSampleFrames   float64 `json:"subSampleFrames"`
+	ReportedRTLFrames int64   `json:"reportedRTLFrames"`
+	RemainingFrames   int64   `json:"remainingFrames"`
+	RemainingMS       float64 `json:"remainingMS"`
+	SNRDB             float64 `json:"snrDB"`
+	PeakDBFS          float64 `json:"peakDBFS"`
+	Inverted          bool    `json:"inverted"`
+	AcousticWarning   bool    `json:"acousticWarning"`
+}
+
+// audioCalibrateResponse mirrors GET /api/audio/calibrate.
+type audioCalibrateResponse struct {
+	OK       bool            `json:"ok"`
+	Measured bool            `json:"measured"`
+	Result   *loopbackResult `json:"result"`
+}
+
+// audioCalibrateApplyResponse mirrors POST /api/audio/calibrate.
+type audioCalibrateApplyResponse struct {
+	OK                bool            `json:"ok"`
+	Applied           bool            `json:"applied"`
+	RecordingOffsetMS float64         `json:"recording_offset_ms"`
+	Result            *loopbackResult `json:"result"`
+}
+
+type audioTimingSummary struct {
+	Samples int64   `json:"samples"`
+	P50US   float64 `json:"p50_us"`
+	P95US   float64 `json:"p95_us"`
+	P99US   float64 `json:"p99_us"`
+	MaxUS   float64 `json:"max_us"`
+}
+
+type audioTiming struct {
+	CallbackTime          *audioTimingSummary `json:"callback_time"`
+	WakeLate              *audioTimingSummary `json:"wake_late"`
+	WakeInterval          *audioTimingSummary `json:"wake_interval"`
+	CallbackLoopAllocs    int64               `json:"callback_loop_allocs"`
+	EngineLatencyFrames   int64               `json:"engine_latency_frames"`
+	EngineLatencyMS       float64             `json:"engine_latency_ms"`
+}
+
+type pluginJitter struct {
+	Blocks                   int64   `json:"blocks"`
+	P50US                    float64 `json:"p50_us"`
+	P95US                    float64 `json:"p95_us"`
+	P99US                    float64 `json:"p99_us"`
+	MaxUS                    float64 `json:"max_us"`
+	PipelineUnderruns        int64   `json:"pipeline_underruns"`
+	PipelineStaleReplies     int64   `json:"pipeline_stale_replies"`
+	PipelineDroppedBlocks    int64   `json:"pipeline_dropped_blocks"`
+	PipelineWorkerErrors     int64   `json:"pipeline_worker_errors"`
+}
+
+type pluginTiming struct {
+	Track                 string        `json:"track"`
+	Mode                  string        `json:"mode"`
+	PluginName            string        `json:"plugin_name"`
+	PluginID              string        `json:"plugin_id"`
+	LatencyFrames         int64         `json:"latency_frames"`
+	PipelineLatencyFrames int64         `json:"pipeline_latency_frames"`
+	Jitter                *pluginJitter `json:"jitter"`
+}
+
+// audioHealthResponse mirrors the optional telemetry fields of GET /api/health.
+type audioHealthResponse struct {
+	AudioTiming *audioTiming    `json:"audio_timing"`
+	Plugins     []pluginTiming  `json:"plugins"`
+	Loopback    *loopbackResult `json:"loopback"`
+}
+
+func formatAudioNumber(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func audioCalibrationSection(cal audioCalibrateResponse, csrf, revision, returnTo string, disabled bool) gosx.Node {
+	children := []gosx.Node{
+		gosx.El("h3", gosx.Text("Loopback latency calibration")),
+		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Connect a playback output back to a recording input with a hardware cable loopback. Cicada plays a short probe and measures how long it takes to return, so the residual offset can correct recorded timing. An acoustic path through loudspeakers and a microphone is not a reliable substitute for a cable.")),
+		ui.Form(ui.FormProps{Action: "/__actions/audio-calibrate", CSRF: csrf, Revision: revision, ReturnTo: returnTo, Class: "action-form"},
+			gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("disabled", disabled)), gosx.Text("Measure loopback latency"))),
+	}
+	if cal.Measured && cal.Result != nil {
+		res := cal.Result
+		polarity := "Normal"
+		if res.Inverted {
+			polarity = "Inverted"
+		}
+		row := func(label, value string) gosx.Node {
+			return gosx.El("div", gosx.El("dt", gosx.Text(label)), gosx.El("dd", gosx.Text(value)))
+		}
+		children = append(children, gosx.El("dl",
+			row("Measured RTL", formatAudioNumber(res.TotalMS)+" ms · "+strconv.FormatInt(res.TotalFrames, 10)+" frames"),
+			row("Residual offset", formatAudioNumber(res.RemainingMS)+" ms · "+strconv.FormatInt(res.RemainingFrames, 10)+" frames"),
+			row("SNR", formatAudioNumber(res.SNRDB)+" dB"),
+			row("Polarity", polarity)))
+		if res.AcousticWarning {
+			children = append(children, gosx.El("p", gosx.Attrs(gosx.Attr("class", "error"), gosx.Attr("role", "status"), gosx.Attr("data-acoustic-warning", "")), gosx.Text("Acoustic bleed warning: the returning probe may have been heard acoustically through loudspeakers and the microphone rather than through a cable. Use a hardware cable loopback for a reliable measurement.")))
+		}
+	}
+	return gosx.El("section", gosx.Attrs(gosx.Attr("class", "audio-calibration"), gosx.Attr("data-audio-calibration", "")), gosx.Fragment(children...))
+}
+
+func audioJitterSection(health audioHealthResponse) gosx.Node {
+	if health.AudioTiming == nil && len(health.Plugins) == 0 {
+		return gosx.Fragment()
+	}
+	row := func(label, value string) gosx.Node {
+		return gosx.El("div", gosx.El("dt", gosx.Text(label)), gosx.El("dd", gosx.Text(value)))
+	}
+	children := []gosx.Node{gosx.El("h3", gosx.Text("Callback & plugin jitter"))}
+	if at := health.AudioTiming; at != nil {
+		var rows []gosx.Node
+		if at.CallbackTime != nil {
+			cb := at.CallbackTime
+			rows = append(rows, row("Callback p50 / p95 / p99 / max", formatAudioNumber(cb.P50US)+" / "+formatAudioNumber(cb.P95US)+" / "+formatAudioNumber(cb.P99US)+" / "+formatAudioNumber(cb.MaxUS)+" µs"))
+		}
+		if at.WakeLate != nil {
+			rows = append(rows, row("Wake late max", formatAudioNumber(at.WakeLate.MaxUS)+" µs"))
+		}
+		if at.WakeInterval != nil {
+			rows = append(rows, row("Wake interval max", formatAudioNumber(at.WakeInterval.MaxUS)+" µs"))
+		}
+		rows = append(rows, row("Engine latency", formatAudioNumber(at.EngineLatencyMS)+" ms · "+strconv.FormatInt(at.EngineLatencyFrames, 10)+" frames"))
+		if at.CallbackLoopAllocs != 0 {
+			rows = append(rows, row("Callback loop allocs", strconv.FormatInt(at.CallbackLoopAllocs, 10)))
+		}
+		children = append(children, gosx.El("dl", gosx.Fragment(rows...)))
+	}
+	for _, p := range health.Plugins {
+		name := p.PluginName
+		if p.PluginID != "" {
+			if name != "" {
+				name += " (" + p.PluginID + ")"
+			} else {
+				name = p.PluginID
+			}
+		}
+		if name == "" {
+			name = "Plugin"
+		}
+		heading := name
+		if p.Track != "" {
+			heading = p.Track + " — " + name
+		}
+		prows := []gosx.Node{
+			row("Track", p.Track),
+			row("Plugin", name),
+		}
+		if p.Mode != "" {
+			prows = append(prows, row("Mode", p.Mode))
+		}
+		prows = append(prows,
+			row("PDC latency", strconv.FormatInt(p.LatencyFrames, 10)+" frames"),
+			row("Pipeline latency", strconv.FormatInt(p.PipelineLatencyFrames, 10)+" frames"))
+		if p.Jitter != nil {
+			prows = append(prows,
+				row("Render p95 / max", formatAudioNumber(p.Jitter.P95US)+" / "+formatAudioNumber(p.Jitter.MaxUS)+" µs"),
+				row("Pipeline underruns", strconv.FormatInt(p.Jitter.PipelineUnderruns, 10)))
+		}
+		children = append(children,
+			gosx.El("h4", gosx.Text(heading)),
+			gosx.El("dl", gosx.Fragment(prows...)))
+	}
+	return gosx.El("section", gosx.Attrs(gosx.Attr("class", "audio-jitter"), gosx.Attr("data-audio-jitter", "")), gosx.Fragment(children...))
+}
+
 func audioCaptureSupported(state audioState) bool {
 	if state.Inventory.CaptureSupported != nil {
 		return *state.Inventory.CaptureSupported
@@ -216,6 +389,16 @@ func (s *studioApp) audio(ctx *server.Context, v workspace, csrf string) gosx.No
 	if err := s.backend.call(ctx.Request.Context(), "GET", "/api/audio/config", nil, &state); err != nil {
 		return failure(err)
 	}
+	// Optional telemetry is best-effort: older or partial services may not
+	// serve these endpoints, and the audio panel must still render.
+	var cal audioCalibrateResponse
+	if err := s.backend.call(ctx.Request.Context(), "GET", "/api/audio/calibrate", nil, &cal); err != nil {
+		cal = audioCalibrateResponse{}
+	}
+	var health audioHealthResponse
+	if err := s.backend.call(ctx.Request.Context(), "GET", "/api/health", nil, &health); err != nil {
+		health = audioHealthResponse{}
+	}
 	checkbox := func(name, label string, checked bool) gosx.Node {
 		return field(label, gosx.El("input", gosx.Attrs(gosx.Attr("type", "checkbox"), gosx.Attr("name", name), gosx.Attr("checked", checked))))
 	}
@@ -265,7 +448,7 @@ func (s *studioApp) audio(ctx *server.Context, v workspace, csrf string) gosx.No
 		permission = gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("macOS will ask for microphone access when you enable input and apply. If access was denied, open System Settings → Privacy & Security → Microphone, allow Cicada Studio, then reopen the app. Use headphones while recording with the built-in microphone."))
 	}
 	return ui.Panel(ui.PanelProps{ID: "audio", Title: "Microphone and playback", Description: "Choose where you record and listen."}, audioConnections(state), audioSummary(state),
-		gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), refresh, backControl), settingsWarning, modeControl, setup, notice, form, permission, audioPerformance(state), details)
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), refresh, backControl), settingsWarning, modeControl, setup, notice, form, permission, audioPerformance(state), audioCalibrationSection(cal, csrf, v.Revision, returnTo, locked || !recordingReadiness(state).Ready), audioJitterSection(health), details)
 }
 
 func audioPlaybackModeControl(browserMode bool) gosx.Node {

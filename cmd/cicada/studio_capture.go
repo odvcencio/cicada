@@ -1,10 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
+	"math"
+	"net/http"
 	"time"
 
 	"m31labs.dev/cicada/host/capture"
+	"m31labs.dev/cicada/internal/audiobackend"
 	"m31labs.dev/cicada/kernel/seq"
 )
 
@@ -165,4 +170,186 @@ func (t *studioTransport) disarmCapture() error {
 		}
 	}
 	return err
+}
+
+type studioCalibrateRequest struct {
+	Apply bool `json:"apply"`
+	Order int  `json:"order"`
+}
+
+func (s *studio) audioCalibrateGet(w http.ResponseWriter, _ *http.Request) {
+	var res *capture.LoopbackResult
+	if s.transport != nil {
+		s.transport.mu.Lock()
+		if s.transport.lastLoopback != nil {
+			cp := *s.transport.lastLoopback
+			res = &cp
+		}
+		s.transport.mu.Unlock()
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	studioJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"measured": res != nil,
+		"result":   res,
+	})
+}
+
+func (s *studio) audioCalibratePost(w http.ResponseWriter, r *http.Request) {
+	if !studioSameOrigin(r) {
+		studioJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin loopback calibration is not allowed"})
+		return
+	}
+	var req studioCalibrateRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil && err != io.EOF {
+		studioJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if req.Order != 0 && (req.Order < 10 || req.Order > 15) {
+		studioJSON(w, http.StatusBadRequest, map[string]string{"error": "loopback order must be between 10 and 15"})
+		return
+	}
+	t := s.transport
+	if t == nil || s.browserAudio || t.audioNull || t.selectedAudioBackend() == "browser" || t.selectedAudioBackend() == string(audiobackend.Null) {
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "loopback calibration requires a native duplex audio backend"})
+		return
+	}
+
+	t.pollMu.Lock()
+	defer t.pollMu.Unlock()
+
+	rate, err := t.ensureSampleRate()
+	if err != nil {
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+
+	t.mu.Lock()
+	options := t.audioOptions
+	if options == (studioAudioOptions{}) {
+		options = defaultStudioAudioOptions()
+	}
+	options = normalizeStudioAudioOptions(options)
+	if !options.InputEnabled {
+		t.mu.Unlock()
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "enable duplex input before measuring loopback latency"})
+		return
+	}
+	if t.playing || t.preparedCapture || t.captureRunningLocked() || (t.audio != nil && t.audio.Armed()) {
+		t.mu.Unlock()
+		studioJSON(w, http.StatusConflict, map[string]string{"error": "stop playback and capture before measuring loopback latency"})
+		return
+	}
+	dev := t.audio
+	opened := false
+	if dev == nil {
+		open := t.takeInputOpener
+		if open == nil {
+			open = openStudioRecordingAudio
+		}
+		dev, err = open(t.stream, options, t.selectedAudioBackend(), rate)
+		if err != nil {
+			t.mu.Unlock()
+			studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+			return
+		}
+		opened = true
+	}
+	setter, ok := dev.(interface{ SetLoopbackRunner(*capture.LoopbackRunner) })
+	if !ok {
+		t.mu.Unlock()
+		if opened {
+			_ = dev.Close()
+		}
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "this audio backend does not support loopback calibration"})
+		return
+	}
+	runner, err := capture.NewLoopbackRunner(capture.LoopbackConfig{
+		SampleRate: rate,
+		Order:      req.Order,
+	})
+	if err != nil {
+		t.mu.Unlock()
+		if opened {
+			_ = dev.Close()
+		}
+		studioJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	setter.SetLoopbackRunner(runner)
+	if err := dev.Play(); err != nil {
+		setter.SetLoopbackRunner(nil)
+		t.mu.Unlock()
+		if opened {
+			_ = dev.Close()
+		}
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	t.mu.Unlock()
+
+	deadline := time.NewTimer(4 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	ctxErr := error(nil)
+waitLoop:
+	for !runner.Done() {
+		select {
+		case <-r.Context().Done():
+			ctxErr = r.Context().Err()
+			break waitLoop
+		case <-deadline.C:
+			break waitLoop
+		case <-ticker.C:
+		}
+	}
+
+	setter.SetLoopbackRunner(nil)
+	dev.Pause()
+	if opened {
+		_ = dev.Close()
+	}
+
+	if ctxErr != nil {
+		studioJSON(w, http.StatusRequestTimeout, map[string]string{"error": ctxErr.Error()})
+		return
+	}
+
+	result, err := runner.Result()
+	if err != nil {
+		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+
+	t.mu.Lock()
+	cp := result
+	t.lastLoopback = &cp
+	applied := false
+	offsetMS := t.audioOptions.RecordingOffsetMS
+	if req.Apply && result.Calibration.Valid {
+		if t.audioOptions == (studioAudioOptions{}) {
+			t.audioOptions = defaultStudioAudioOptions()
+		}
+		offsetMS = math.Round(max(-500, min(500, result.RemainingMS))*100) / 100
+		t.audioOptions.RecordingOffsetMS = offsetMS
+		applied = true
+		if t.audioSettingsPath != "" {
+			if saveErr := saveStudioAudioSettings(t.audioSettingsPath, t.audioOptions); saveErr != nil {
+				t.audioSettingsWarning = saveErr.Error()
+			}
+		}
+	}
+	t.mu.Unlock()
+
+	w.Header().Set("Cache-Control", "no-store")
+	studioJSON(w, http.StatusOK, map[string]any{
+		"ok":                  true,
+		"applied":             applied,
+		"recording_offset_ms": offsetMS,
+		"result":              result,
+	})
 }

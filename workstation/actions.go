@@ -241,6 +241,40 @@ func (s *studioApp) saveSource(ctx *action.Context) error {
 	})(ctx)
 }
 
+func (s *studioApp) audioCalibrate(ctx *action.Context) error {
+	if err := actionValues(ctx); err != nil {
+		return err
+	}
+	if err := s.checkTarget(ctx, "/api/audio/calibrate"); err != nil {
+		return err
+	}
+	var result audioCalibrateApplyResponse
+	if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/audio/calibrate", map[string]any{"apply": true}, &result); err != nil {
+		var failure *backendError
+		if errors.As(err, &failure) {
+			failureResult := action.Error(failure.Status, failure.Message)
+			failureResult.Result.Values = ctx.FormData
+			return failureResult
+		}
+		return action.Error(http.StatusServiceUnavailable, "Loopback latency was not measured. The audio service is unavailable.")
+	}
+	var measured loopbackResult
+	if result.Result != nil {
+		measured = *result.Result
+	}
+	format := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+	message := fmt.Sprintf("Loopback latency measured: %s ms (%d frames), SNR %s dB. Recording offset applied: %s ms.", format(measured.TotalMS), measured.TotalFrames, format(measured.SNRDB), format(result.RecordingOffsetMS))
+	if !result.Applied {
+		message = fmt.Sprintf("Loopback latency measured: %s ms (%d frames), SNR %s dB. Recording offset not applied (would be %s ms).", format(measured.TotalMS), measured.TotalFrames, format(measured.SNRDB), format(result.RecordingOffsetMS))
+	}
+	if action.WantsJSON(ctx.Request) {
+		ctx.SetResult(action.Result{OK: true, Message: message})
+		return nil
+	}
+	ctx.RedirectBackWithMessage(shellRedirect(ctx.Request, "/?panel=audio"), message)
+	return nil
+}
+
 func (s *studioApp) fileHistory(command string) action.Handler {
 	return func(ctx *action.Context) error {
 		if err := actionValues(ctx); err != nil {
@@ -697,6 +731,7 @@ func (s *studioApp) actions() map[string]action.Handler {
 				return map[string]any{"revision": f["revision"], "protect_track_identities": pending || f["protect_track_identities"] == "true"}, nil
 			})(ctx)
 		},
+		"audio-calibrate": s.audioCalibrate,
 		"audio": s.mutation("/api/audio/config", func(f map[string]string) (any, error) {
 			period := 256
 			if f["periodFrames"] != "" {

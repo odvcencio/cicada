@@ -422,5 +422,16 @@ func (s *tymbalStream) Stats() Stats {
 	}
 	var native tymbal.Stats
 	s.stream.Stats(&native)
-	return Stats{Callbacks: native.Callbacks, Dropouts: native.Dropouts, Late: native.Late, CallbackMax: native.CallbackMax}
+	return Stats{
+		Callbacks:          native.Callbacks,
+		Dropouts:           native.Dropouts,
+		Late:               native.Late,
+		CallbackMax:        native.CallbackMax,
+		CallbackTime:       summarizeLog2Histogram(native.CallbackTime.Snapshot().Buckets, native.CallbackMax),
+		WakeLate:           summarizeLog2Histogram(native.WakeLate.Snapshot().Buckets, native.WakeLateMax),
+		WakeInterval:       summarizeLog2Histogram(native.WakeInterval.Snapshot().Buckets, native.WakeIntervalMax),
+		WakeLateMax:        native.WakeLateMax,
+		WakeIntervalMax:    native.WakeIntervalMax,
+		CallbackLoopAllocs: native.CallbackLoopAllocs,
+	}
 }

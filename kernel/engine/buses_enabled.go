@@ -57,6 +57,11 @@ type groupBusState struct {
 	chain        *trackEffectChain
 	latency      int
 	totalLatency int
+	outAfter     int
+	outDelay     *mix.Delay
+	tapDelay     *mix.Delay
+	retDelayPre  *mix.Delay
+	retDelayPost *mix.Delay
 	sendA, sendB float32
 	sendAPre     bool
 	sendBPre     bool
@@ -79,13 +84,18 @@ type groupBusEngineState struct {
 	groupBuses        []groupBusState
 	groupBusOrder     []int
 	trackBusSends     [][]groupBusBusSend
-	hasGroupBuses     bool
-	hasTrackSidechain bool
-	hasBusSidechain   bool
-	sidechainTap      []Stereo
-	keyTap            []Stereo // the track before its alignment delay; only keyed gates read it
-	sidechainSource   []bool
-	sidechainOrder    []int
+	hasGroupBuses      bool
+	hasTrackSidechain  bool
+	hasBusSidechain    bool
+	hasPreAlignBusSends bool
+	sidechainTap       []Stereo
+	keyTap             []Stereo // the track before its alignment delay; only keyed gates read it
+	sidechainSource    []bool
+	trackRetDelayPre   []*mix.Delay
+	trackRetDelayPost  []*mix.Delay
+	trackTapDelay      []*mix.Delay
+	compSidechainDelay *mix.Delay
+	sidechainOrder     []int
 	renderedCache     []Stereo
 	renderedDone      []bool
 }
@@ -214,50 +224,101 @@ func (e *Engine) initGroupBuses(cfg *Config) error {
 		return err
 	}
 	// Propagate root output (master vs music) and cumulative latency from parents to children.
+	// Walking in reverse, parents and bus-send targets are final before their
+	// children/senders: outAfter is the longest downstream latency (direct
+	// chain or any bus send), and totalLatency is the DAG horizon from here.
 	for idx := len(order) - 1; idx >= 0; idx-- {
 		bi := order[idx]
 		b := &buses[bi]
+		directDown := 0
 		if b.outGroupBus > 0 {
 			parent := &buses[b.outGroupBus-1]
 			b.outMaster = parent.outMaster
-			b.totalLatency = b.latency + parent.totalLatency
-		} else {
-			b.totalLatency = b.latency
+			directDown = parent.totalLatency
+		}
+		outAfter := directDown
+		for _, s := range b.busSends {
+			if t := buses[s.bus].totalLatency; t > outAfter {
+				outAfter = t
+			}
+		}
+		b.outAfter = outAfter
+		b.totalLatency = b.latency + outAfter
+		if diff := outAfter - directDown; diff > 0 {
+			d, err := mix.NewDelay(diff)
+			if err != nil {
+				return engineError(fmt.Sprintf("bus %s needs a delay of %d frames to arrive with the dry path: %v", groupBusLabel(cfg.GroupBuses, bi), diff, err))
+			}
+			b.outDelay = d
+		}
+		for j := range b.busSends {
+			s := &b.busSends[j]
+			dly := outAfter - buses[s.bus].totalLatency
+			if dly > 0 {
+				d, err := mix.NewDelay(dly)
+				if err != nil {
+					return engineError(fmt.Sprintf("send from bus %s to bus %s needs a delay of %d frames to arrive with the dry path: %v", groupBusLabel(cfg.GroupBuses, bi), groupBusLabel(cfg.GroupBuses, int(s.bus)), dly, err))
+				}
+				s.delay = d
+			}
+		}
+		if outAfter > 0 {
+			hasRetPre := (b.sendA > 0 && b.sendAPre) || (b.sendB > 0 && b.sendBPre)
+			hasRetPost := (b.sendA > 0 && !b.sendAPre) || (b.sendB > 0 && !b.sendBPre)
+			for _, xs := range b.extraSends {
+				if xs.gain > 0 {
+					if xs.pre {
+						hasRetPre = true
+					} else {
+						hasRetPost = true
+					}
+				}
+			}
+			if hasRetPre {
+				d, err := mix.NewDelay(outAfter)
+				if err != nil {
+					return engineError(fmt.Sprintf("bus %s pre return send needs a delay of %d frames to arrive with the dry path: %v", groupBusLabel(cfg.GroupBuses, bi), outAfter, err))
+				}
+				b.retDelayPre = d
+			}
+			if hasRetPost {
+				d, err := mix.NewDelay(outAfter)
+				if err != nil {
+					return engineError(fmt.Sprintf("bus %s post return send needs a delay of %d frames to arrive with the dry path: %v", groupBusLabel(cfg.GroupBuses, bi), outAfter, err))
+				}
+				b.retDelayPost = d
+			}
+			if outAfter <= MaxAlignFrames {
+				if d, err := mix.NewDelay(outAfter); err == nil {
+					b.tapDelay = d
+				}
+			}
 		}
 	}
 	// A send leaves its source before the source's out buses add their chain
 	// latency, so it is delayed by that latency to arrive with the dry path.
-	for track, sends := range e.trackBusSends {
-		if err := delayGroupBusSends(sends, buses, cfg.GroupBuses, int(cfg.Track[track].GroupBus), fmt.Sprintf("track %d", track+1)); err != nil {
-			return err
-		}
-	}
-	for i := range buses {
-		if err := delayGroupBusSends(buses[i].busSends, buses, cfg.GroupBuses, int(buses[i].outGroupBus), "bus "+groupBusLabel(cfg.GroupBuses, i)); err != nil {
-			return err
-		}
-	}
+	// Track bus sends are delayed in initTrackPDCDelays, once the global
+	// horizon (maxInsertLatency) is known in initTrackVoices.
 	e.groupBuses = buses
 	e.groupBusOrder = order
 	e.hasGroupBuses = true
 	return nil
 }
 
-// delayGroupBusSends gives each send a delay line of the latency of the out
-// bus (1-based, 0 for none) and every bus above it.
-func delayGroupBusSends(sends []groupBusBusSend, buses []groupBusState, configs []GroupBusConfig, out int, from string) error {
-	if out == 0 || out > len(buses) || buses[out-1].totalLatency == 0 {
-		return nil
-	}
-	for i := range sends {
-		d, err := mix.NewDelay(buses[out-1].totalLatency)
-		if err != nil {
-			return engineError(fmt.Sprintf("send from %s to bus %s needs a delay of %d frames to arrive with the dry path: %v",
-				from, groupBusLabel(configs, int(sends[i].bus)), buses[out-1].totalLatency, err))
+// trackMaxGroupBusLatency returns the longest downstream bus latency across
+// the track's main output group bus and any parallel track-to-bus sends.
+func (e *Engine) trackMaxGroupBusLatency(track int, outGroupBus uint8) int {
+	path := e.groupBusLatency(outGroupBus)
+	if track >= 0 && track < len(e.trackBusSends) {
+		for _, s := range e.trackBusSends[track] {
+			if int(s.bus) < len(e.groupBuses) {
+				if total := e.groupBuses[s.bus].totalLatency; total > path {
+					path = total
+				}
+			}
 		}
-		sends[i].delay = d
 	}
-	return nil
+	return path
 }
 
 func sortGroupBusesDAG(buses []groupBusState) ([]int, error) {
@@ -472,6 +533,11 @@ func (e *Engine) resetGroupBuses() {
 		if b.chain != nil {
 			b.chain.Reset()
 		}
+		for _, d := range []*mix.Delay{b.outDelay, b.tapDelay, b.retDelayPre, b.retDelayPost} {
+			if d != nil {
+				d.Reset()
+			}
+		}
 		for j := range b.busSends {
 			if d := b.busSends[j].delay; d != nil {
 				d.Reset()
@@ -484,6 +550,16 @@ func (e *Engine) resetGroupBuses() {
 				d.Reset()
 			}
 		}
+	}
+	for _, delays := range [][]*mix.Delay{e.trackRetDelayPre, e.trackRetDelayPost, e.trackTapDelay} {
+		for _, d := range delays {
+			if d != nil {
+				d.Reset()
+			}
+		}
+	}
+	if e.compSidechainDelay != nil {
+		e.compSidechainDelay.Reset()
 	}
 	if len(e.sidechainTap) > 0 {
 		clear(e.sidechainTap)
@@ -499,7 +575,8 @@ func (e *Engine) addGroupBusFrame(groupBus uint8, left, right float32) {
 }
 
 func (e *Engine) trackSidechainActive() bool { return e.hasTrackSidechain }
-func (e *Engine) groupBusesActive() bool     { return e.hasGroupBuses }
+func (e *Engine) needsSerialTracks() bool     { return e.hasTrackSidechain || e.hasPreAlignBusSends }
+func (e *Engine) groupBusesActive() bool      { return e.hasGroupBuses }
 
 func (e *Engine) cachedTrackFrame(track int) (float32, float32, bool) {
 	if !e.renderedDone[track] {
@@ -590,23 +667,41 @@ func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, send
 			// A muted bus is silent and sends nothing; automation cannot lift it.
 			outL, outR = 0, 0
 		}
+		retPreL, retPreR := bL, bR
+		retPostL, retPostR := outL, outR
+		if b.off || b.mute {
+			if b.retDelayPre != nil {
+				b.retDelayPre.Process(0, 0)
+			}
+			if b.retDelayPost != nil {
+				b.retDelayPost.Process(0, 0)
+			}
+			retPreL, retPreR, retPostL, retPostR = 0, 0, 0, 0
+		} else {
+			if b.retDelayPre != nil {
+				retPreL, retPreR = b.retDelayPre.Process(bL, bR)
+			}
+			if b.retDelayPost != nil {
+				retPostL, retPostR = b.retDelayPost.Process(outL, outR)
+			}
+		}
 		if !b.off && !b.mute {
 			if b.sendA > 0 {
 				if b.sendAPre {
-					*sendAL += float32(bL * b.sendA)
-					*sendAR += float32(bR * b.sendA)
+					*sendAL += float32(retPreL * b.sendA)
+					*sendAR += float32(retPreR * b.sendA)
 				} else {
-					*sendAL += float32(outL * b.sendA)
-					*sendAR += float32(outR * b.sendA)
+					*sendAL += float32(retPostL * b.sendA)
+					*sendAR += float32(retPostR * b.sendA)
 				}
 			}
 			if b.sendB > 0 {
 				if b.sendBPre {
-					*sendBL += float32(bL * b.sendB)
-					*sendBR += float32(bR * b.sendB)
+					*sendBL += float32(retPreL * b.sendB)
+					*sendBR += float32(retPreR * b.sendB)
 				} else {
-					*sendBL += float32(outL * b.sendB)
-					*sendBR += float32(outR * b.sendB)
+					*sendBL += float32(retPostL * b.sendB)
+					*sendBR += float32(retPostR * b.sendB)
 				}
 			}
 			for i := range b.busSends {
@@ -628,11 +723,11 @@ func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, send
 				for _, s := range b.extraSends {
 					r := &e.routing.returns[s.ret]
 					if s.pre {
-						r.sendL += float32(bL * s.gain)
-						r.sendR += float32(bR * s.gain)
+						r.sendL += float32(retPreL * s.gain)
+						r.sendR += float32(retPreR * s.gain)
 					} else {
-						r.sendL += float32(outL * s.gain)
-						r.sendR += float32(outR * s.gain)
+						r.sendL += float32(retPostL * s.gain)
+						r.sendR += float32(retPostR * s.gain)
 					}
 				}
 			}
@@ -647,22 +742,35 @@ func (e *Engine) processGroupBuses(frame int, dry *mix.Dry, sendAL, sendAR, send
 				}
 			}
 		}
+		tapL, tapR := outL, outR
+		if b.tapDelay != nil {
+			tapL, tapR = b.tapDelay.Process(outL, outR)
+		}
 		if e.taps != nil {
 			if b.outMaster {
-				e.taps[frame].setGroupBusTap(bi, outL, outR)
+				e.taps[frame].setGroupBusTap(bi, tapL, tapR)
 			} else {
-				e.taps[frame].setGroupBusTap(bi, outL*mix.MusicGain, outR*mix.MusicGain)
+				e.taps[frame].setGroupBusTap(bi, tapL*mix.MusicGain, tapR*mix.MusicGain)
+			}
+		}
+		directL, directR := outL, outR
+		if b.outDelay != nil {
+			if b.off || b.mute {
+				b.outDelay.Process(0, 0)
+				directL, directR = 0, 0
+			} else {
+				directL, directR = b.outDelay.Process(outL, outR)
 			}
 		}
 		if b.outGroupBus > 0 {
 			parent := &e.groupBuses[b.outGroupBus-1]
-			parent.sumL += outL
-			parent.sumR += outR
+			parent.sumL += directL
+			parent.sumR += directR
 		} else if b.outMaster {
-			masterBypassL += outL
-			masterBypassR += outR
+			masterBypassL += directL
+			masterBypassR += directR
 		} else {
-			dry.AddReturn(outL, outR)
+			dry.AddReturn(directL, directR)
 		}
 	}
 	return masterBypassL, masterBypassR, 0
@@ -758,6 +866,143 @@ func (e *Engine) authoredGroupBusValue(lane automationLane, base *sceneParameter
 	default:
 		return 0, false
 	}
+}
+
+// initTrackPDCDelays allocates the track-level PDC delay lines for the full bus
+// DAG after all track insert chains and align delays have been built:
+// parallel bus sends (from the pre-align tap), return sends, the compMusic
+// sidechain and stem taps. maxInsertLatency is the global horizon computed in
+// initTrackVoices.
+func (e *Engine) initTrackPDCDelays(cfg *Config, maxInsertLatency int) error {
+	for i := 0; i < cfg.Tracks; i++ {
+		if i >= len(e.trackBusSends) || len(e.trackBusSends[i]) == 0 {
+			continue
+		}
+		own := trackInsertLatency(&cfg.Track[i], cfg.SampleRate)
+		if e.voices[i].align != nil {
+			e.hasPreAlignBusSends = true
+			if e.keyTap == nil && cfg.Tracks > 0 {
+				e.keyTap = make([]Stereo, cfg.Tracks)
+			}
+		}
+		for j := range e.trackBusSends[i] {
+			s := &e.trackBusSends[i][j]
+			delay := maxInsertLatency - own - e.groupBuses[s.bus].totalLatency
+			if delay > 0 {
+				d, err := mix.NewDelay(delay)
+				if err != nil {
+					return engineError(fmt.Sprintf("send from track %d to bus %s needs a delay of %d frames to arrive with the dry path: %v", i+1, groupBusLabel(cfg.GroupBuses, int(s.bus)), delay, err))
+				}
+				s.delay = d
+			}
+		}
+	}
+	hasReturn := e.delayA != nil || (tapeEnabled && e.tapeA != nil) || e.reverbB != nil || e.routing != nil
+	e.trackRetDelayPre = make([]*mix.Delay, cfg.Tracks)
+	e.trackRetDelayPost = make([]*mix.Delay, cfg.Tracks)
+	e.trackTapDelay = make([]*mix.Delay, cfg.Tracks)
+	for i := 0; i < cfg.Tracks; i++ {
+		busLat := e.groupBusLatency(cfg.Track[i].GroupBus)
+		if busLat <= 0 {
+			continue
+		}
+		if busLat <= MaxAlignFrames {
+			if d, err := mix.NewDelay(busLat); err == nil {
+				e.trackTapDelay[i] = d
+			}
+		}
+		hasTrackRet := cfg.Track[i].SendA > 0 || cfg.Track[i].SendB > 0 || (e.routing != nil && i < len(e.routing.sends) && len(e.routing.sends[i]) > 0)
+		if hasTrackRet {
+			for _, slot := range []**mix.Delay{&e.trackRetDelayPre[i], &e.trackRetDelayPost[i]} {
+				d, err := mix.NewDelay(busLat)
+				if err != nil {
+					return engineError(fmt.Sprintf("track %d return send needs a delay of %d frames: %v", i+1, busLat, err))
+				}
+				*slot = d
+			}
+		} else if hasReturn && busLat <= MaxAlignFrames {
+			for _, slot := range []**mix.Delay{&e.trackRetDelayPre[i], &e.trackRetDelayPost[i]} {
+				if d, err := mix.NewDelay(busLat); err == nil {
+					*slot = d
+				}
+			}
+		}
+	}
+	if e.compSidechainTrack > 0 && e.compSidechainTrack <= cfg.Tracks {
+		if busLat := e.groupBusLatency(cfg.Track[e.compSidechainTrack-1].GroupBus); busLat > 0 {
+			d, err := mix.NewDelay(busLat)
+			if err != nil {
+				return engineError(fmt.Sprintf("comp sidechain needs a delay of %d frames: %v", busLat, err))
+			}
+			e.compSidechainDelay = d
+		}
+	}
+	return nil
+}
+
+// preAlignTrack returns the track audio before v.align (the keyTap), scaled
+// by the director gain the frame loop applies to the post-align audio.
+func (e *Engine) preAlignTrack(track int, v *voiceSlot, left, right float32) (float32, float32) {
+	if v.align == nil {
+		return left, right
+	}
+	kl, kr := e.keyTapAt(track)
+	g := e.director[track].gain
+	return kl * g, kr * g
+}
+
+func (e *Engine) delayedTrackReturn(track int, left, right, postL, postR float32, active bool) (float32, float32, float32, float32) {
+	if track < 0 || track >= len(e.trackRetDelayPre) {
+		return left, right, postL, postR
+	}
+	pre, post := e.trackRetDelayPre[track], e.trackRetDelayPost[track]
+	if pre == nil && post == nil {
+		return left, right, postL, postR
+	}
+	if !active {
+		if pre != nil {
+			pre.Process(0, 0)
+		}
+		if post != nil {
+			post.Process(0, 0)
+		}
+		return 0, 0, 0, 0
+	}
+	if pre != nil {
+		left, right = pre.Process(left, right)
+	}
+	if post != nil {
+		postL, postR = post.Process(postL, postR)
+	}
+	return left, right, postL, postR
+}
+
+func (e *Engine) drainTrackReturnDelays(track int) {
+	if track < 0 || track >= len(e.trackRetDelayPre) {
+		return
+	}
+	if d := e.trackRetDelayPre[track]; d != nil {
+		d.Process(0, 0)
+	}
+	if d := e.trackRetDelayPost[track]; d != nil {
+		d.Process(0, 0)
+	}
+}
+
+func (e *Engine) delayedTrackTap(track int, left, right float32) (float32, float32) {
+	if track >= 0 && track < len(e.trackTapDelay) {
+		if d := e.trackTapDelay[track]; d != nil {
+			return d.Process(left, right)
+		}
+	}
+	return left, right
+}
+
+func (e *Engine) delayedCompSidechain(left, right float32) (float32, float32) {
+	if e.compSidechainDelay != nil {
+		return e.compSidechainDelay.Process(left, right)
+	}
+	return left, right
 }
 
 // drainTrackBusSends feeds a track's send delay lines one frame of silence and

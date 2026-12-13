@@ -54,7 +54,7 @@ func (e *Engine) TrackLatencyFrames() int {
 			n += v.chain.latency
 		}
 		if groupBusesEnabled {
-			n += e.groupBusLatency(v.groupBus)
+			n += e.trackMaxGroupBusLatency(i, v.groupBus)
 		}
 		frames = max(frames, n)
 	}

@@ -91,7 +91,7 @@ func (e *Engine) EnableParallel(workers int) error {
 	if workers < 0 || workers > maxParallelLanes {
 		return engineError("parallel DSP requires zero to four render lanes")
 	}
-	if e.graphLFO != nil || e.hasTrackSidechain {
+	if e.graphLFO != nil || e.needsSerialTracks() {
 		return nil // Graph LFOs and track external sidechains require deterministic serial evaluation.
 	}
 	if e.parallel != nil {
@@ -160,8 +160,8 @@ func (e *Engine) EnableOfflineParallel(lanes int) error {
 	if e.parallel != nil {
 		return engineError("parallel DSP is already configured")
 	}
-	if e.graphLFO != nil || e.hasTrackSidechain {
-		return nil // Graph LFOs and track external sidechains require deterministic serial evaluation.
+	if e.graphLFO != nil || e.needsSerialTracks() {
+		return nil // Graph LFOs, track external sidechains and pre-align bus sends require deterministic serial evaluation.
 	}
 	lanes = renderlanes.Lanes(lanes, e.tracks)
 	if lanes < 2 {
@@ -224,7 +224,7 @@ func (p *parallelState) renderTrack(track, from, count int) {
 // Retired pools remain available until host teardown: a timeout must never
 // cause serial fallback to mutate voices that an outstanding worker owns.
 func (e *Engine) parallelAvailable() bool {
-	return e.parallel != nil && e.graphLFO == nil && !e.hasTrackSidechain
+	return e.parallel != nil && e.graphLFO == nil && !e.needsSerialTracks()
 }
 
 // ParallelWorkers includes the callback lane. These immutable diagnostics are
