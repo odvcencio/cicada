@@ -71,7 +71,7 @@ song { main*2 }
 			}
 			paths = append(paths, r.URL.Path)
 			payloads = append(payloads, body)
-			_, _ = io.WriteString(w, `{"revision":"rev-2","valid":true}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"request_id": body["request_id"], "outcome": "committed", "revision": "rev-2", "valid": true})
 		default:
 			_, _ = io.WriteString(w, `{}`)
 		}
@@ -178,6 +178,8 @@ func TestStudioCreateTabAndManagedActions(t *testing.T) {
 		t.Helper()
 		values.Set("csrf_token", csrf)
 		values.Set("revision", "rev-1")
+		values.Set("generation", "0")
+		values.Set("source_revision", "src-1")
 		values.Set("__gosx_return_to", "/studio?tab=create")
 		res, err := client.PostForm(baseURL+"/__actions/"+action, values)
 		if err != nil {

@@ -122,7 +122,11 @@ func bindAutomationRecording(u *curveEditor) func() {
 
 func (r *curveRecordingUI) post(command string, number float64) error {
 	version := engineVersion(r.form, confirmedWorkspaceVersion.Get())
-	values := map[string]string{"csrf_token": workspaceFieldValue(r.form, "csrf_token"), "revision": version.Revision, "source_revision": version.SourceRevision, "command": command, "path": r.editor.props.Path, "number": strconv.FormatFloat(number, 'g', -1, 64)}
+	gen := version.Generation
+	if gen == "" {
+		gen = "0"
+	}
+	values := map[string]string{"csrf_token": workspaceFieldValue(r.form, "csrf_token"), "revision": version.Revision, "source_revision": version.SourceRevision, "generation": gen, "command": command, "path": r.editor.props.Path, "number": strconv.FormatFloat(number, 'g', -1, 64)}
 	if r.take != nil {
 		values["takeId"] = r.take.ID
 	}

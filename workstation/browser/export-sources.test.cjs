@@ -93,6 +93,8 @@ test('an unseen secondary-file save cannot replace the previous export', {timeou
     form: {
       csrf_token: await otherForm.locator('[name=csrf_token]').inputValue(),
       revision: saved.revision,
+      source_revision: await otherForm.locator('[name=source_revision]').inputValue(),
+      generation: await otherForm.locator('[name=generation]').inputValue(),
       fileRevision: await otherForm.locator('[name=fileRevision]').inputValue(),
       file: 'parts/patterns.cicada', content: changed, intent: 'save',
       __gosx_return_to: '/?panel=code&file=parts/patterns.cicada',

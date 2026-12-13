@@ -70,7 +70,7 @@ func TestRenamesAndUnusedDeletesKeepTheRender(t *testing.T) {
 	if err := os.WriteFile(envelope, []byte(`{"version":1,"intents":[`+strings.Join(intents, ",")+`]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyCommandWithHooks([]string{score, envelope, "--write"}, &bytes.Buffer{}, nil); err != nil {
+	if err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{score, envelope, "--write"}), &bytes.Buffer{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	edited, err := os.ReadFile(score)
@@ -366,7 +366,7 @@ func TestEnvelopeRevisionsCoverOtherFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	err := applyCommandWithHooks([]string{"main.cicada", "go.json", "--write", "--json"}, &out, nil)
+	err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{"main.cicada", "go.json", "--write", "--json"}), &out, nil)
 	var result applyJSONResult
 	if json.Unmarshal(out.Bytes(), &result); err == nil || result.Error == nil || result.Error.Code != "revision_mismatch" || !strings.Contains(result.Error.Message, "parts/more.cicada changed") {
 		t.Fatalf("a changed file was not noticed: %v %+v", err, result.Error)

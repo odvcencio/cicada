@@ -100,7 +100,7 @@ func TestAssetAddPlaceWriteChecksRendersAndUndoes(t *testing.T) {
 
 	// One Undo step removes the asset, the clip, the track and the placement.
 	var stdout, stderr bytes.Buffer
-	if err := applyCommandWithHooks([]string{score, "--undo", "--write"}, &stdout, nil); err != nil {
+	if err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{score, "--undo", "--write"}), &stdout, nil); err != nil {
 		t.Fatalf("undo: %v\n%s%s", err, stdout.String(), stderr.String())
 	}
 	undone, _ := os.ReadFile(score)

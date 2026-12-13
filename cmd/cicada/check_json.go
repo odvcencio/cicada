@@ -54,7 +54,7 @@ func checkFailureJSON(stdout io.Writer, options checkOptions, manifest, code str
 		}
 		source, _ := os.ReadFile(file)
 		document.Errors = 1
-		document.Scores = append(document.Scores, checkScoreReport{File: jsonPath(file), Diagnostics: []checkDiagnosticReport{checkDiagnosticJSON(file, source, *diagnostic, nil)}})
+		document.Scores = append(document.Scores, checkScoreReport{File: jsonPath(file), Generation: readGenerationBestEffort(file), Diagnostics: []checkDiagnosticReport{checkDiagnosticJSON(file, source, *diagnostic, nil)}})
 	}
 	recordCheckFailure(code, document.Errors)
 	if writeErr := writeAgentJSON(stdout, document); writeErr != nil {
@@ -75,12 +75,15 @@ type checkScoreReport struct {
 	// in an apply envelope's source_revision to have the apply refuse a
 	// project that changed since. FileRevisions names each owned file's
 	// revision (the manifest included) for an envelope's revisions.
-	SourceRevision string                  `json:"source_revision,omitempty"`
-	FileRevisions  []edits.FileRevision    `json:"file_revisions,omitempty"`
-	Valid          bool                    `json:"valid"`
-	Diagnostics    []checkDiagnosticReport `json:"diagnostics"`
-	Browser        *checkBrowserReport     `json:"browser_profile,omitempty"`
-	Packs          []checkPackReport       `json:"packs,omitempty"`
+	SourceRevision string `json:"source_revision,omitempty"`
+	// Generation is the project generation (editlog.ReadGeneration)
+	// beside the revisions, for a write's generation precondition.
+	Generation    string                  `json:"generation,omitempty"`
+	FileRevisions []edits.FileRevision    `json:"file_revisions,omitempty"`
+	Valid         bool                    `json:"valid"`
+	Diagnostics   []checkDiagnosticReport `json:"diagnostics"`
+	Browser       *checkBrowserReport     `json:"browser_profile,omitempty"`
+	Packs         []checkPackReport       `json:"packs,omitempty"`
 }
 
 // checkPosition is a place in a source file. Line and column count from 1;
@@ -176,6 +179,7 @@ func checkScoreJSON(path string, options checkOptions) checkScoreReport {
 		report.Diagnostics = append(report.Diagnostics, checkDiagnosticJSON(path, source, diagnostic, inspection))
 	}
 	inspection, err := inspectScore(path)
+	report.Generation = readGenerationBestEffort(path)
 	// The revision is of the bytes the checker read, so a fix's revision and
 	// the score's agree; a score the checker could not inspect is read again.
 	if inspection.source != nil {

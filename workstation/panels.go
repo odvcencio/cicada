@@ -121,7 +121,7 @@ func (s *studioApp) code(ctx *server.Context, v workspace, csrf string) gosx.Nod
 	e := editor.New(id, editor.Options{
 		Surface: editor.SurfaceCode, Content: v.Source, Title: v.Filename, Label: "Cicada score", Language: editor.Lang("cicada"), Theme: editor.ThemeDark,
 		FormAction: "/__actions/source", CSRFToken: csrf,
-		ExtraFields:      map[string]string{"revision": v.Revision, "source_revision": v.SourceRevision, "fileRevision": fileRevision, "file": v.File, "diskRevision": v.DiskRevision, action.ReturnTargetField: returnTo, "recoveryId": v.SourceDraft.ID, "recoverySequence": strconv.FormatUint(v.SourceDraft.Sequence, 10), "recoveryParentId": v.SourceDraft.ParentID, "recoveryParentHash": v.SourceDraft.ParentHash, "recoveryHash": sourceFingerprint(v.SourceDraft.Source)},
+		ExtraFields:      map[string]string{"revision": v.Revision, "source_revision": v.SourceRevision, "generation": v.Generation, "fileRevision": fileRevision, "file": v.File, "diskRevision": v.DiskRevision, action.ReturnTargetField: returnTo, "recoveryId": v.SourceDraft.ID, "recoverySequence": strconv.FormatUint(v.SourceDraft.Sequence, 10), "recoveryParentId": v.SourceDraft.ParentID, "recoveryParentHash": v.SourceDraft.ParentHash, "recoveryHash": sourceFingerprint(v.SourceDraft.Source)},
 		Code:             &editor.CodeOptions{Language: "cicada", TabWidth: 2, InsertSpaces: true, Gutter: true, Highlights: highlights, Unsaved: v.HasDraft},
 		CodeIntelligence: &editor.CodeIntelligence{Language: "cicada", ServerURL: "/__code/analysis"},
 		Buttons:          buttons,
@@ -344,7 +344,7 @@ func (s *studioApp) trackRail(ctx *server.Context, v workspace, csrf string) fun
 			toggles = append(toggles, s.mixerToggle(v, csrf, "session", track, "mute", strip.Fields["mute"]), s.mixerToggle(v, csrf, "session", track, "solo", strip.Fields["solo"]))
 		}
 		input := gosx.El("input", gosx.Attrs(gosx.Attr("type", "text"), gosx.Attr("name", "name"), gosx.Attr("value", track), gosx.Attr("aria-label", "New name for "+track), gosx.BoolAttr("required")))
-		form := ui.Form(ui.FormProps{Action: "/__actions/track-rename", CSRF: csrf, Revision: v.Revision, ReturnTo: "/?panel=session", Class: "action-form"}, hidden("source_revision", v.SourceRevision), hidden("track", track), input, gosx.El("p", gosx.Attrs(gosx.Attr("class", "rail-rename-hint")), gosx.Text("Stop playback before renaming.")), submit("", "", "Rename track"))
+		form := ui.Form(ui.FormProps{Action: "/__actions/track-rename", CSRF: csrf, Revision: v.Revision, ReturnTo: "/?panel=session", Class: "action-form"}, hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("track", track), input, gosx.El("p", gosx.Attrs(gosx.Attr("class", "rail-rename-hint")), gosx.Text("Stop playback before renaming.")), submit("", "", "Rename track"))
 		label := "Rename"
 		if ctx != nil && ctx.Request.URL.Path == "/studio" {
 			label = "✎"
@@ -620,7 +620,7 @@ func (s *studioApp) export(ctx *server.Context, v workspace, csrf string) gosx.N
 		message = state.Message()
 	}
 	feedback := gosx.El("p", gosx.Attrs(gosx.Attr("class", "form-status"), gosx.Attr("role", "status")), gosx.Text(message))
-	form := s.form(v, csrf, "export", "export", hidden("source_revision", v.SourceRevision), field("Target LUFS", numberInput("target_lufs", "-16", "-70", "0")), field("True peak ceiling (dBTP)", numberInput("true_peak_max", "-1", "-24", "0")), field("Tolerance (LU)", numberInput("tolerance", "1", "0", "10")), field("Sample rate", selectInput("rate", "48000", []string{"44100", "48000", "96000"})), field("PCM bits", selectInput("bits", "24", []string{"16", "24", "32"})), button, feedback)
+	form := s.form(v, csrf, "export", "export", hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), field("Target LUFS", numberInput("target_lufs", "-16", "-70", "0")), field("True peak ceiling (dBTP)", numberInput("true_peak_max", "-1", "-24", "0")), field("Tolerance (LU)", numberInput("tolerance", "1", "0", "10")), field("Sample rate", selectInput("rate", "48000", []string{"44100", "48000", "96000"})), field("PCM bits", selectInput("bits", "24", []string{"16", "24", "32"})), button, feedback)
 	progress := gosx.El("section", gosx.Attrs(gosx.Attr("id", "export-result"), gosx.Attr("class", "export-result"), gosx.Attr("data-gosx-live-src", "/api/export"), gosx.Attr("data-gosx-live-interval", "1s"), gosx.Attr("data-gosx-live-focus", "allow"), gosx.Attr("aria-busy", strconv.FormatBool(status.Busy)), gosx.Attr("data-gosx-live-bind-attr", "aria-busy:busy")),
 		gosx.El("h3", gosx.Text("Render delivery")),
 		gosx.El("p", gosx.Attrs(gosx.Attr("data-gosx-live-bind", "progress"), gosx.Attr("role", "status")), gosx.Text(status.Progress)),

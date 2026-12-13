@@ -343,7 +343,7 @@ func TestCheckJSONProvesEachFixAlone(t *testing.T) {
 	first, second := document.Scores[0].Diagnostics[0].Fix, document.Scores[0].Diagnostics[1].Fix
 	envelope := filepath.Join(dir, "fix.json")
 	writeContractFile(t, envelope, `{"version":1,"revision":"`+first.Revision+`","intents":[`+string(first.Intents[0])+`,`+string(second.Intents[0])+`]}`)
-	if err := applyCommandWithHooks([]string{path, envelope, "--write"}, &bytes.Buffer{}, nil); err != nil {
+	if err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{path, envelope, "--write"}), &bytes.Buffer{}, nil); err != nil {
 		t.Fatalf("the fixes do not apply at their revision: %v", err)
 	}
 	if document, err := runCheckJSON(t, path); err != nil || !document.Valid {

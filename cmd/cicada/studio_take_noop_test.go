@@ -64,8 +64,14 @@ func TestTakeRoutesAcceptUnchangedSelection(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !bytes.Equal(bytes.TrimSpace(response.Body.Bytes()), want) {
-					t.Fatalf("take response\n got: %s\nwant: %s", response.Body.Bytes(), want)
+				gotDoc := map[string]any{}
+				if err := json.Unmarshal(response.Body.Bytes(), &gotDoc); err != nil {
+					t.Fatal(err)
+				}
+				studioStripWriteReceiptFields(gotDoc)
+				gotBody, _ := json.Marshal(gotDoc)
+				if !bytes.Equal(gotBody, bytes.TrimSpace(want)) {
+					t.Fatalf("take response\n got: %s\nwant: %s", gotBody, want)
 				}
 			}
 			// The existing recovery pass rechecks immutable asset links. The

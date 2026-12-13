@@ -91,7 +91,9 @@ type liveUI struct {
 	takeID               string
 	takeRevision         string
 	sourceRevision       string
+	generation           string
 	takeSourceRevision   string
+	takeGeneration       string
 	takeSequence         uint64
 	takeDirty            bool
 	checkpointWake       chan struct{}
@@ -157,7 +159,7 @@ func mountLive(host enginewasm.Context) (enginewasm.Handle, error) {
 	watch := signal.Watch(func() { root.Call("querySelector", "[data-live-status]").Set("textContent", u.status.Get()) })
 	revisionWatch := signal.Watch(func() {
 		if version := engineVersion(root, confirmedWorkspaceVersion.Get()); version.Revision != "" && !u.closed.Load() {
-			u.props.Revision, u.sourceRevision = version.Revision, version.SourceRevision
+			u.props.Revision, u.sourceRevision, u.generation = version.Revision, version.SourceRevision, version.Generation
 		}
 	})
 	u.bindControls()
@@ -353,6 +355,7 @@ func (u *liveUI) runCommands() {
 				u.overdub = nil
 				u.takeID, u.takeRevision = "", ""
 				u.takeSourceRevision = ""
+				u.takeGeneration = ""
 				u.takeSequence, u.takeDirty, u.finishing = 0, false, false
 				u.active = map[string]int{}
 				u.saveTake()
@@ -925,7 +928,7 @@ func (u *liveUI) finishNotes() {
 	data, _ := json.Marshal(u.takes)
 	u.finishing = true
 	u.takeSequence++
-	u.finishing = u.queue("note-preview", map[string]string{"revision": u.takeBaseRevision(), "source_revision": u.takeSourceRevision, "recordings": string(data), "takeId": u.takeID, "sequence": strconv.FormatUint(u.takeSequence, 10)})
+	u.finishing = u.queue("note-preview", map[string]string{"revision": u.takeBaseRevision(), "source_revision": u.takeSourceRevision, "generation": u.takeGeneration, "recordings": string(data), "takeId": u.takeID, "sequence": strconv.FormatUint(u.takeSequence, 10)})
 	u.persistTakeStorage()
 	u.syncControls()
 	if u.finishing {
@@ -939,7 +942,7 @@ func (u *liveUI) beginNoteTake() {
 	u.pendingShared = nil
 	u.takeID = strings.ReplaceAll(js.Global().Get("crypto").Call("randomUUID").String(), "-", "")
 	u.takeRevision, u.takeSequence = u.props.Revision, 0
-	u.takeSourceRevision = u.sourceRevision
+	u.takeSourceRevision, u.takeGeneration = u.sourceRevision, u.generation
 }
 
 func (u *liveUI) storage() js.Value {
@@ -1053,10 +1056,11 @@ func (u *liveUI) persistTakeStorage() {
 	data, _ := json.Marshal(struct {
 		Revision       string              `json:"revision"`
 		SourceRevision string              `json:"sourceRevision,omitempty"`
+		Generation     string              `json:"generation,omitempty"`
 		Takes          []control.Recording `json:"takes"`
 		ID             string              `json:"id"`
 		Sequence       uint64              `json:"sequence"`
-	}{u.takeBaseRevision(), u.takeSourceRevision, u.checkpointSnapshot(), u.takeID, u.takeSequence})
+	}{u.takeBaseRevision(), u.takeSourceRevision, u.takeGeneration, u.checkpointSnapshot(), u.takeID, u.takeSequence})
 	js.Global().Get("sessionStorage").Call("setItem", "cicada.note-take", string(data))
 }
 func (u *liveUI) restoreTake() {
@@ -1068,6 +1072,7 @@ func (u *liveUI) restoreTake() {
 	var saved struct {
 		Revision       string              `json:"revision"`
 		SourceRevision string              `json:"sourceRevision,omitempty"`
+		Generation     string              `json:"generation,omitempty"`
 		Takes          []control.Recording `json:"takes"`
 		ID             string              `json:"id"`
 		Sequence       uint64              `json:"sequence"`
@@ -1079,6 +1084,7 @@ func (u *liveUI) restoreTake() {
 		}
 		u.takeRevision, u.takeID, u.takeSequence = saved.Revision, saved.ID, saved.Sequence
 		u.takeSourceRevision = saved.SourceRevision
+		u.takeGeneration = saved.Generation
 		if u.takeID == "" {
 			u.takeID = strings.ReplaceAll(js.Global().Get("crypto").Call("randomUUID").String(), "-", "")
 		}
@@ -1370,7 +1376,7 @@ func (u *liveUI) midiMessageAt(device string, data js.Value, at *control.NoteTim
 			}
 			u.learning = false
 			u.syncMIDIState()
-			if u.queue("midi-learn", map[string]string{"revision": u.props.Revision, "source_revision": u.sourceRevision, "port": port, "message": message, "channel": strconv.Itoa(channel + 1), "number": strconv.Itoa(a), "target": portableTarget}) {
+			if u.queue("midi-learn", map[string]string{"revision": u.props.Revision, "source_revision": u.sourceRevision, "generation": u.generation, "port": port, "message": message, "channel": strconv.Itoa(channel + 1), "number": strconv.Itoa(a), "target": portableTarget}) {
 				u.status.Set("Saving MIDI mapping in the score…")
 			}
 			return

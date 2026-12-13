@@ -65,7 +65,8 @@
     const controls = Object.fromEntries(['kind','query','list','track','new-track','preset-name','save','stop','status'].map(name => [name,section.querySelector(`#library-${name}`)]));
     let items = [], busy = false, request = 0;
     const status = message => { controls.status.textContent = message; };
-    const payload = extra => ({revision: studio.revision(), ...extra});
+    const freshID = () => { const b = new Uint8Array(16); (root.crypto || globalThis.crypto).getRandomValues(b); return [...b].map(x => x.toString(16).padStart(2, '0')).join(''); };
+    const payload = extra => ({revision: studio.revision(), source_revision: studio.sourceRevision ? studio.sourceRevision() : undefined, generation: studio.generation ? studio.generation() : '0', request_id: freshID(), ...extra});
     const post = (url, body) => fetcher(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload(body))});
     function stop() {
       request++;

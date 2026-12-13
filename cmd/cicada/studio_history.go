@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -76,11 +77,13 @@ type studioHistory struct {
 }
 
 type studioHistorySnapshot struct {
-	Edits    []studioHistoryEntry   `json:"edits"`
-	Events   []studioTransportEvent `json:"events"`
-	CanUndo  bool                   `json:"canUndo"`
-	CanRedo  bool                   `json:"canRedo"`
-	Revision string                 `json:"revision"`
+	Edits          []studioHistoryEntry   `json:"edits"`
+	Events         []studioTransportEvent `json:"events"`
+	CanUndo        bool                   `json:"canUndo"`
+	CanRedo        bool                   `json:"canRedo"`
+	Revision       string                 `json:"revision"`
+	SourceRevision string                 `json:"source_revision,omitempty"`
+	Generation     string                 `json:"generation,omitempty"`
 }
 
 type studioHistoryWriteKind uint8
@@ -500,7 +503,12 @@ func historyPosition(state transportSnapshot) (bar, step int64) {
 
 func (s *studio) historyState(w http.ResponseWriter, _ *http.Request) {
 	s.observeHistory()
-	studioJSON(w, http.StatusOK, s.history.historySnapshot())
+	snapshot := s.history.historySnapshot()
+	if source, err := os.ReadFile(s.path); err == nil {
+		snapshot.SourceRevision, _ = capturedScoreRevision(s.path, source)
+	}
+	snapshot.Generation = readGenerationBestEffort(s.path)
+	studioJSON(w, http.StatusOK, snapshot)
 }
 
 func (s *studio) undo(w http.ResponseWriter, r *http.Request) {
@@ -544,6 +552,10 @@ func (s *studio) applyHistoryRequest(w http.ResponseWriter, r *http.Request, ope
 		studioJSON(w, http.StatusConflict, map[string]any{"error": "score changed on disk; reload before changing history", "revision": currentRevision})
 		return
 	}
+	// Prefer the shared durable edit-log cursor when Studio's in-memory
+	// history lacks the entry (e.g. after CLI undo/redo or server restart).
+	// External multi-file edits recorded in in-memory history keep their
+	// Outside=true refusal guard below.
 	var target studioHistoryEntry
 	var found bool
 	switch operation {
@@ -553,6 +565,34 @@ func (s *studio) applyHistoryRequest(w http.ResponseWriter, r *http.Request, ope
 		target, found = s.history.redoEntry()
 	case "revert":
 		target, found = s.history.entry(id)
+	}
+	if !found && (operation == "undo" || operation == "redo") {
+		var entry editlog.HistoryEntry
+		var restored []byte
+		var aux []editlog.RestoreFile
+		var perr error
+		if operation == "undo" {
+			entry, restored, aux, perr = editlog.PeekUndoFiles(s.path, current)
+		} else {
+			entry, restored, aux, perr = editlog.PeekRedoFiles(s.path, current)
+		}
+		if perr == nil {
+			for _, f := range aux {
+				mode := os.FileMode(0o644)
+				if info, serr := os.Stat(f.Abs); serr == nil {
+					mode = info.Mode().Perm()
+				}
+				request.historyFiles = append(request.historyFiles, studioAuxiliaryFile{Path: f.Abs, Before: f.Current, After: f.Data, Mode: mode})
+			}
+			request.Action = operation
+			request.Label = strings.ToUpper(operation[:1]) + operation[1:] + " \u00b7 " + entry.Label
+			kind := studioHistoryWriteUndo
+			if operation == "redo" {
+				kind = studioHistoryWriteRedo
+			}
+			s.commitSourceLocked(w, request, current, restored, nil, kind, 0)
+			return
+		}
 	}
 	if !found {
 		studioJSON(w, http.StatusConflict, map[string]any{"error": "there is no matching history edit"})
@@ -592,11 +632,12 @@ func (s *studio) applyHistoryRequest(w http.ResponseWriter, r *http.Request, ope
 }
 
 func (s *studio) commitSourceLocked(w http.ResponseWriter, edit studioEdit, current, updated []byte, beforeSwap func(), historyKind studioHistoryWriteKind, targetID uint64) {
-	outcome := s.commitMutationLocked(edit, current, studioMutation{Source: updated, Files: edit.historyFiles}, beforeSwap, historyKind, targetID, commitHook{historyError: true})
+	outcome := s.commitMutationLocked(edit, current, studioMutation{Source: updated, Files: edit.historyFiles}, beforeSwap, historyKind, targetID, commitHook{admission: studioAdmission(w), historyError: true})
 	outcome.write(w)
 }
 
 type commitHook struct {
+	admission  *writeAdmission
 	checkpoint func(takejournal.Stage) // take journal boundary; nil for ordinary edits
 	envelope   *edits.Envelope         // logged after a successful write; nil logs an empty intent list
 	// historyError keeps the undo, redo and revert error text for a failed
@@ -733,52 +774,61 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 	// an interrupted one. When reconciliation completed or discarded an
 	// orphaned record, reload rather than publish over the state it
 	// settled. An ambiguous record refuses and changes nothing.
-	pubLock, lockErr := editlog.AcquirePublicationLock(s.path)
-	if lockErr != nil {
-		if errors.Is(lockErr, editlog.ErrPublicationBusy) {
-			return fail(http.StatusConflict, map[string]any{"error": lockErr.Error(), "code": "publication_busy"})
+	if hook.admission == nil {
+		if !s.pubLockHeld {
+			pubLock, lockErr := editlog.AcquirePublicationLock(s.path)
+			if lockErr != nil {
+				if errors.Is(lockErr, editlog.ErrPublicationBusy) {
+					return fail(http.StatusConflict, map[string]any{"error": lockErr.Error(), "code": "publication_busy"})
+				}
+				// A lock failure that is not busy: 500 with the shared `write`
+				// code, so Studio and the CLI branch on one code set.
+				return fail(http.StatusInternalServerError, map[string]any{"error": lockErr.Error(), "code": "write"})
+			}
+			defer pubLock.Close()
 		}
-		// A lock failure that is not busy: 500 with the shared `write`
-		// code, so Studio and the CLI branch on one code set.
-		return fail(http.StatusInternalServerError, map[string]any{"error": lockErr.Error(), "code": "write"})
+		if rec, err := editlog.ReconcilePendingOutcome(s.path); err != nil {
+			// An unrecoverable pending record (CIC-24a4 Finding 5): one code
+			// set for Studio and the CLI -- `write`, as the CLI reports it --
+			// plus what the failed reconcile did (written/files_changed) and
+			// whether a pending record still exists (recovery_pending, with
+			// its operation_id), exactly as the CLI's noteRecoveryFailure
+			// fills them in. I/O failures after a roll-forward are `write`,
+			// never a separate ambiguous-only code.
+			body := map[string]any{"error": "pending publication could not be recovered: " + err.Error(), "code": "write", "written": rec.FilesChanged}
+			operationID := rec.OperationID
+			var amb *editlog.AmbiguousRecoveryError
+			if errors.As(err, &amb) && amb.OperationID != "" {
+				operationID = amb.OperationID
+			}
+			if tx, found, lerr := editlog.LoadPendingTransaction(s.path); lerr == nil && found {
+				operationID = tx.ID
+				body["recovery_pending"] = true
+			}
+			if operationID != "" {
+				body["operation_id"] = operationID
+			}
+			if rec.FilesChanged {
+				body["files_changed"] = true
+			}
+			return fail(http.StatusConflict, body)
+		} else if rec.Outcome != "" {
+			return fail(http.StatusConflict, map[string]any{
+				"error": "a pending publication was " + rec.Outcome + "; reload before saving",
+				"code":  "recovered",
+				"recovered": map[string]any{
+					"operation_id":  rec.OperationID,
+					"outcome":       rec.Outcome,
+					"files_changed": rec.FilesChanged,
+				},
+			})
+		}
+
 	}
-	defer pubLock.Close()
-	if rec, err := editlog.ReconcilePendingOutcome(s.path); err != nil {
-		// An unrecoverable pending record (CIC-24a4 Finding 5): one code
-		// set for Studio and the CLI -- `write`, as the CLI reports it --
-		// plus what the failed reconcile did (written/files_changed) and
-		// whether a pending record still exists (recovery_pending, with
-		// its operation_id), exactly as the CLI's noteRecoveryFailure
-		// fills them in. I/O failures after a roll-forward are `write`,
-		// never a separate ambiguous-only code.
-		body := map[string]any{"error": "pending publication could not be recovered: " + err.Error(), "code": "write", "written": rec.FilesChanged}
-		operationID := rec.OperationID
-		var amb *editlog.AmbiguousRecoveryError
-		if errors.As(err, &amb) && amb.OperationID != "" {
-			operationID = amb.OperationID
-		}
-		if tx, found, lerr := editlog.LoadPendingTransaction(s.path); lerr == nil && found {
-			operationID = tx.ID
-			body["recovery_pending"] = true
-		}
-		if operationID != "" {
-			body["operation_id"] = operationID
-		}
-		if rec.FilesChanged {
-			body["files_changed"] = true
-		}
-		return fail(http.StatusConflict, body)
-	} else if rec.Outcome != "" {
-		return fail(http.StatusConflict, map[string]any{
-			"error": "a pending publication was " + rec.Outcome + "; reload before saving",
-			"code":  "recovered",
-			"recovered": map[string]any{
-				"operation_id":  rec.OperationID,
-				"outcome":       rec.Outcome,
-				"files_changed": rec.FilesChanged,
-			},
-		})
+	if mutation.HistoryDetail != "" {
+		edit.Label = mutation.HistoryDetail
 	}
+	var tx editlog.PendingTransaction
 	// Keep the watcher outside the entire exchange, auxiliary write/rollback
 	// and activation. All mutation routes use this shared commit tail.
 	if s.transport != nil {
@@ -810,7 +860,27 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 				s.afterStage()
 			}
 		}
+		if hook.admission != nil {
+			// Stage the durable request after the last veto, immediately before
+			// exchange. A retry can recover even if Studio exits during the swap.
+			check := veto
+			veto = func() error {
+				if check != nil {
+					if e := check(); e != nil {
+						return e
+					}
+				}
+				var e error
+				tx, e = s.beginStudioTransaction(hook, edit, current, mutation, historyKind, writeSources)
+				return e
+			}
+		}
 		committed, preserved, err = studioPublish(s.path, updated, info.Mode().Perm(), edit.Revision, swap, hook.checkpoint, veto)
+	}
+	if tx.ID != "" && (!committed || err != nil) {
+		if discardErr := editlog.DiscardRequestTransaction(s.path, tx); discardErr != nil {
+			return fail(500, map[string]any{"code": "write", "error": discardErr.Error()})
+		}
 	}
 	if err != nil {
 		if errors.Is(err, edits.ErrProjectChanged) {
@@ -841,6 +911,11 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 		if rollbackErr != nil {
 			message += "; source rollback failed: " + rollbackErr.Error()
 		}
+		if tx.ID != "" {
+			if discardErr := editlog.DiscardRequestTransaction(s.path, tx); discardErr != nil {
+				return fail(500, map[string]any{"code": "write", "error": discardErr.Error()})
+			}
+		}
 		if hook.historyError {
 			message = fmt.Sprintf("history file write failed: %v; rollback: %v", err, rollbackErr)
 		}
@@ -860,28 +935,79 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 			}
 		}
 	}
-	if mutation.HistoryDetail != "" {
-		edit.Label = mutation.HistoryDetail
+	if tx.ID != "" {
+		if err := editlog.CompleteTransaction(s.path, tx); err != nil {
+			return fail(500, map[string]any{"code": "write", "error": err.Error()})
+		}
+		hook.admission.studioTx = &tx
+		s.live.editWritten()
 	}
 	if s.history != nil {
 		entry := s.history.recordSourceWrite(current, updated, studioEditLabel(edit), historyKind, targetID)
 		s.history.attachFiles(entry.ID, mutation.Files)
 	}
+
 	response := map[string]any{"revision": studioRevision(updated), "valid": true, "source": string(updated), "preserved": preserved}
 	for key, value := range mutation.Response {
 		response[key] = value
 	}
 	response["source"], response["revision"] = string(updated), studioRevision(updated)
 	response["playingRevision"] = studioRevision(s.lastGoodSource)
-	if err := s.appendEditLog(edit, hook.envelope, current, updated); err != nil {
-		response["editLogError"] = err.Error() // the score is already committed; report, do not fail
+	if tx.ID == "" {
+		if err := s.recordEditlogHistory(edit, current, updated, mutation.Files, historyKind); err != nil {
+			response["editLogError"] = err.Error()
+		}
+		if err := s.appendEditLog(edit, hook.envelope, current, updated); err != nil {
+			response["editLogError"] = err.Error()
+		}
 	}
 	return commitOutcome{Status: http.StatusOK, Response: response, Written: true, SourceRevision: writeSources}
 }
 
-// appendEditLog records one committed edit in .cicada/edits.jsonl. envelope is
-// nil for writers that are not intents yet; they log an empty intent list.
-func (s *studio) appendEditLog(edit studioEdit, envelope *edits.Envelope, current, updated []byte) error {
+// recordEditlogHistory keeps the durable edit-log history (the CLI's
+// undo cursor) in step with a Studio commit made under the publication
+// lock: a new or revert write appends an entry (truncating any redo
+// branch), an undo or redo moves the cursor when the entry it restored
+// matches. Failures are reported by the caller, never fatal: the score
+// is already committed.
+func (s *studio) recordEditlogHistory(edit studioEdit, current, updated []byte, files []studioAuxiliaryFile, kind studioHistoryWriteKind) error {
+	switch kind {
+	case studioHistoryWriteUndo:
+		entry, _, _, err := editlog.PeekUndoFiles(s.path, current)
+		if err != nil {
+			return nil
+		}
+		if entry.After == studioRevision(current) && entry.Before == studioRevision(updated) {
+			return editlog.CommitUndo(s.path)
+		}
+		return nil
+	case studioHistoryWriteRedo:
+		entry, _, _, err := editlog.PeekRedoFiles(s.path, current)
+		if err != nil {
+			return nil
+		}
+		if entry.Before == studioRevision(current) && entry.After == studioRevision(updated) {
+			return editlog.CommitRedo(s.path)
+		}
+		return nil
+	default:
+		changed := make([]editlog.ChangedFile, 0, len(files))
+		for _, f := range files {
+			changed = append(changed, editlog.ChangedFile{Path: f.Path, Before: f.Before, After: f.After})
+		}
+		author := edit.Author
+		if author == "" {
+			author = "local"
+		}
+		session := edit.Session
+		if session == "" {
+			session = s.sessionID
+		}
+		return editlog.RecordApplyFiles(s.path, current, updated, changed, studioEditLabel(edit), author, session, time.Now().UTC())
+	}
+}
+
+func (s *studio) logEnvelope(edit studioEdit, envelope *edits.Envelope) edits.Envelope {
 	env := edits.Envelope{Version: edits.EnvelopeVersion, Author: edit.Author, Session: edit.Session}
 	if envelope != nil {
 		env = *envelope
@@ -892,6 +1018,71 @@ func (s *studio) appendEditLog(edit studioEdit, envelope *edits.Envelope, curren
 	if env.Session == "" {
 		env.Session = s.sessionID
 	}
+
+	return env
+}
+
+func (s *studio) beginStudioTransaction(hook commitHook, edit studioEdit, current []byte, mutation studioMutation, kind studioHistoryWriteKind, sources string) (editlog.PendingTransaction, error) {
+	adm := hook.admission
+	pre := adm.pre
+	after, err := editlog.IncrementGeneration(pre.Generation)
+	if err != nil {
+		return editlog.PendingTransaction{}, err
+	}
+	beforeRev, afterRev := studioRevision(current), studioRevision(mutation.Source)
+	doc := map[string]any{}
+	for k, v := range mutation.Response {
+		doc[k] = v
+	}
+	doc["request_id"], doc["request_hash"] = pre.RequestID, adm.hash
+	doc["outcome"], doc["written"] = editlog.RequestOutcomeCommitted, true
+	doc["generation"], doc["generation_after"] = pre.Generation, after
+	doc["revision_before"], doc["revision_after"] = beforeRev, afterRev
+	doc["revision"], doc["source_revision_after"] = afterRev, sources
+	doc["valid"], doc["source"] = true, string(mutation.Source)
+	receipt, err := json.Marshal(doc)
+	if err != nil {
+		return editlog.PendingTransaction{}, err
+	}
+	req := editlog.TransactionRequest{RequestID: pre.RequestID, RequestHash: adm.hash, GenerationBefore: pre.Generation, GenerationAfter: after, Outcome: editlog.RequestOutcomeCommitted, Receipt: receipt}
+	env := s.logEnvelope(edit, hook.envelope)
+	at := time.Now().UTC()
+	label := studioEditLabel(edit)
+	record, err := editlog.Commit(env, beforeRev, afterRev, label, at)
+	if err != nil {
+		return editlog.PendingTransaction{}, err
+	}
+	if kind == studioHistoryWriteUndo || kind == studioHistoryWriteRedo {
+		cursor := editlog.TxUndo
+		if kind == studioHistoryWriteRedo {
+			cursor = editlog.TxRedo
+		}
+		tx, err := editlog.BeginCursorTransactionWithRequest(s.path, cursor, record, req)
+		if err == nil {
+			if tx.ScoreBefore != beforeRev || tx.ScoreAfter != afterRev {
+				if e := editlog.DiscardRequestTransaction(s.path, tx); e != nil {
+					return editlog.PendingTransaction{}, e
+				}
+				return editlog.PendingTransaction{}, edits.ErrProjectChanged
+			}
+			return tx, nil
+		}
+		// An external edit observed by Studio has no durable cursor entry.
+		if !errors.Is(err, editlog.ErrNothingToUndo) && !errors.Is(err, editlog.ErrNothingToRedo) {
+			return editlog.PendingTransaction{}, err
+		}
+	}
+	files := make([]editlog.ChangedFile, 0, len(mutation.Files))
+	for _, f := range mutation.Files {
+		files = append(files, editlog.ChangedFile{Path: f.Path, Before: f.Before, After: f.After})
+	}
+	return editlog.BeginApplyTransactionWithRequest(s.path, current, mutation.Source, files, label, env.Author, env.Session, at, record, req)
+}
+
+// appendEditLog records one committed edit in .cicada/edits.jsonl. envelope is
+// nil for writers that are not intents yet; they log an empty intent list.
+func (s *studio) appendEditLog(edit studioEdit, envelope *edits.Envelope, current, updated []byte) error {
+	env := s.logEnvelope(edit, envelope)
 	record, err := editlog.Commit(env, studioRevision(current), studioRevision(updated), studioEditLabel(edit), time.Now().UTC())
 	if err == nil {
 		err = editlog.AppendCommit(editlog.Path(s.path), record)

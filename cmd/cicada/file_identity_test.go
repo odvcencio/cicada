@@ -97,7 +97,11 @@ func TestScoreWriterLogicalIdentity(t *testing.T) {
 						args := []string{command, logical}
 						if command == "apply" {
 							intents := filepath.Join(root, "intents.json")
-							writeApplyEnvelope(t, intents, edits.Envelope{Version: 1, Revision: edits.Revision(before), Intents: []edits.Intent{&edits.ReplaceText{Source: string(after)}}})
+							pre, perr := fillWritePreconditions(logical, before)
+							if perr != nil {
+								t.Fatal(perr)
+							}
+							writeApplyEnvelope(t, intents, edits.Envelope{Version: 1, RequestID: pre.RequestID, Revision: pre.Revision, SourceRevision: pre.SourceRevision, Generation: pre.Generation, Intents: []edits.Intent{&edits.ReplaceText{Source: string(after)}}})
 							args = append(args, intents, "--write")
 						} else if command == "fmt" {
 							args = append(args, "-w")

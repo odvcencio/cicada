@@ -11,8 +11,11 @@ import (
 	"m31labs.dev/cicada/edit/editlog"
 )
 
-// A project that already fails to load is not made worse by a legacy partial
-// restore, so undo goes ahead.
+// A project that already fails to load cannot supply a source_revision
+// (its saved definitions cannot be captured), so a keyed undo write
+// refuses with usage naming source_revision until a history-preview
+// restore token exists (Astra section 4): no silent entry-only fallback.
+// The preview itself still reports, and changes nothing.
 func TestUndoPartialRestoreAllowedWhenProjectAlreadyBroken(t *testing.T) {
 	_, score, parts := undoMultiProject(t)
 	oldMain := strings.Replace(undoMultiMain, "bass = riff", "lowend = riff", 1)
@@ -24,12 +27,29 @@ func TestUndoPartialRestoreAllowedWhenProjectAlreadyBroken(t *testing.T) {
 		t.Fatal(err)
 	}
 	document, err := applyUndoRedoJSON(t, score, "--undo")
-	if err != nil || document["ok"] != true {
-		t.Fatalf("undo of an already broken project should go ahead: %v %v", err, document)
+	if err == nil || document["ok"] == true {
+		t.Fatalf("undo of a project that cannot supply source_revision should refuse: %v %v", err, document)
 	}
-	if readFileString(t, score) != oldMain {
-		t.Fatal("undo did not restore the old score")
+	if e, _ := document["error"].(map[string]any); e["code"] != "usage" {
+		t.Fatalf("refusal code = %v, want usage naming source_revision: %v", e["code"], document)
 	}
+	if readFileString(t, score) != undoMultiMain {
+		t.Fatal("refused undo changed the score")
+	}
+	// A made-up --source-revision must not slip past the missing capture:
+	// the write refuses with source_unavailable (outcome refused) and changes nothing.
+	preview := cic24c1UndoPreview(t, score)
+	bogus, _ := cic24c1Run(t, score, "--undo", "--write", "--request-id", cic24c1ID(t), "--revision", preview.RevisionBefore, "--source-revision", "anything", "--generation", preview.Generation)
+	if bogus.OK || bogus.Error == nil || bogus.Error.Code != "source_unavailable" || bogus.Outcome != "refused" {
+		t.Fatalf("undo with bogus source_revision on broken project: ok=%v outcome=%q err=%+v, want source_unavailable/refused", bogus.OK, bogus.Outcome, bogus.Error)
+	}
+	if !strings.Contains(bogus.Error.Message, "this project cannot supply a source revision; repair the project, then preview again") {
+		t.Fatalf("bogus-source refusal does not name the repair: %q", bogus.Error.Message)
+	}
+	if readFileString(t, score) != undoMultiMain {
+		t.Fatal("bogus-source undo changed the score")
+	}
+	_ = oldMain
 }
 
 // A history entry that names a file outside the project, or a snapshot name

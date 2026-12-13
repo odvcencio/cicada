@@ -75,21 +75,21 @@ An agent that makes music with an installed `cicada` binary starts with
 `cicada agents`, which prints the quick start
 ([docs/manual/agent-quickstart.md](docs/manual/agent-quickstart.md)). Its loop:
 
-1. Start: `cicada new demo` makes the project folder `demo` with a song in
-   `main.cicada`. Run every other command inside `demo`.
-2. Write: replace `main.cicada` with your score (the quick start's next section).
-3. Check: `cicada check --json main.cicada`. Go on when `valid` is true.
-   `scores[0].revision` (and `source_revision`) is what your next edit must send.
+1. Start: `cicada new demo`; run other commands inside `demo`.
+2. Write your score into `main.cicada` (the quick start's next section).
+3. Check: `cicada check --json main.cicada`; go on when `valid` is true.
+   `scores[0].revision`, `source_revision`, `generation`: three of the four
+   write preconditions (the fourth: a fresh `request_id`).
 4. Theory: `cicada theory main.cicada --json`. Fix each `warn` in `findings`, or say why it stays.
-5. Prove: `cicada prove main.cicada --json`. Go on when `proved` is true. Read
-   `witnesses` on failure. Effects go in `--unpitched`; unmeasurable tracks:
-   hold a note longer or use `--unmeasured`.
-6. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`. Go on
-   when `ok` and `loudness.target_met` are true.
+5. Prove: `cicada prove main.cicada --json`. Go on when `proved` is true.
+   On failure read `witnesses`; effects `--unpitched`, unmeasurable tracks
+   hold longer or `--unmeasured`.
+6. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`; go
+   on when `ok` and `loudness.target_met` are true.
 7. Listen: `cicada audition main.cicada --json`.
-8. Edit: put intents in `edit.json`, preview with
-   `cicada apply main.cicada edit.json --json`, then add `--write`. Go on when
-   `ok` and `written` are true; repeat from step 3.
+8. Edit: intents in `edit.json`; preview with
+   `cicada apply main.cicada edit.json --json`, then `--write`; go on when
+   `outcome` is `committed`; repeat from step 3.
 
 `cicada agents reference` prints the core reference, which the binary builds
 from its own catalogs, and [llms.txt](llms.txt) lists the manual for agents.

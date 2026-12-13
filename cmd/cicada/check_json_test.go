@@ -21,10 +21,12 @@ type checkJSONDocument struct {
 	Errors   int    `json:"errors"`
 	Warnings int    `json:"warnings"`
 	Scores   []struct {
-		File        string `json:"file"`
-		Revision    string `json:"revision"`
-		Valid       bool   `json:"valid"`
-		Diagnostics []struct {
+		File           string `json:"file"`
+		Revision       string `json:"revision"`
+		SourceRevision string `json:"source_revision"`
+		Generation     string `json:"generation"`
+		Valid          bool   `json:"valid"`
+		Diagnostics    []struct {
 			Code     string         `json:"code"`
 			Severity string         `json:"severity"`
 			Message  string         `json:"message"`
@@ -120,7 +122,7 @@ func TestCheckJSONOffersAnIntentFixThatApplies(t *testing.T) {
 	if err := os.WriteFile(envelope, []byte(`{"version":1,"intents":[`+string(diagnostic.Fix.Intents[0])+`]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyCommandWithHooks([]string{path, envelope, "--write"}, &bytes.Buffer{}, nil); err != nil {
+	if err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{path, envelope, "--write"}), &bytes.Buffer{}, nil); err != nil {
 		t.Fatalf("the fix does not apply: %v", err)
 	}
 	if document, err := runCheckJSON(t, path); err != nil || !document.Valid {

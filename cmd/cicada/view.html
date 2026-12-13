@@ -515,7 +515,7 @@ body[data-studio] .workspace.live-mode .projection > :not(#live-surface) { displ
 }
 </style>
 </head>
-<body data-revision="{{.Revision}}" data-source-revision="{{.SourceRevision}}" data-record-ticks="{{.RecordTicks}}"{{if .Studio}} data-studio{{end}}>
+<body data-revision="{{.Revision}}" data-source-revision="{{.SourceRevision}}" data-generation="{{.Generation}}" data-record-ticks="{{.RecordTicks}}"{{if .Studio}} data-studio{{end}}>
 <header class="hero">
   <div class="brand">Cicada / {{if .Studio}}studio{{else}}score view{{end}}</div>
   <h1>{{.Title}}</h1>
@@ -903,18 +903,45 @@ body[data-studio] .workspace.live-mode .projection > :not(#live-surface) { displ
   edit.addEventListener('click', () => showEditor(true));
   discard.addEventListener('click', () => { editor.value = original; showEditor(false); setStatus('Changes discarded'); });
   editor.addEventListener('input', () => setStatus('Unsaved source edits', '', 'draft'));
+  function freshRequestID() {
+    const bytes = new Uint8Array(16);
+    const cryptoSource = globalThis.crypto;
+    if (cryptoSource && cryptoSource.getRandomValues) cryptoSource.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
   async function send(path, payload) {
+    const freshID = () => {
+      const bytes = new Uint8Array(16);
+      const cryptoSource = globalThis.crypto;
+      if (cryptoSource && cryptoSource.getRandomValues) cryptoSource.getRandomValues(bytes);
+      else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+      return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+    };
     if (busy) return false;
     busy = true; save.disabled = true;
     idle = new Promise(resolve => { resolveIdle = resolve; });
     try {
-      const response = await fetch(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...payload, revision:revision(), source_revision:(path === '/api/toggle' || path === '/api/pattern') ? document.body.dataset.sourceRevision : undefined}) });
+      // One pending write per action, kept unchanged after a connection
+      // failure or unknown outcome: the next save resends the identical body
+      // so Studio's receipt lookup replays instead of writing twice.
+      const rev = revision();
+      const srcRev = document.body.dataset.sourceRevision || undefined;
+      const gen = document.body.dataset.generation || '0';
+      const payloadKey = JSON.stringify(payload);
+      if (!send._pending || send._pending.path !== path || send._pending.payloadKey !== payloadKey || send._pending.rev !== rev || send._pending.srcRev !== srcRev || send._pending.gen !== gen) {
+        send._pending = {path, payloadKey, rev, srcRev, gen, body: JSON.stringify({...payload, revision:rev, source_revision:srcRev, generation:gen, request_id:freshID()})};
+      }
+      const response = await fetch(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:send._pending.body });
       const result = await response.json();
+      if (result.outcome !== 'unknown') send._pending = null;
       if (!response.ok) { setStatus(result.error || 'Edit failed', 'error'); return false; }
       if (path === '/api/source') {
         original = payload.source;
         document.body.dataset.revision = result.revision;
       }
+      if (result.source_revision_after) document.body.dataset.sourceRevision = result.source_revision_after;
+      if (result.generation_after) document.body.dataset.generation = result.generation_after;
       if (typeof isBrowser === 'function' && isBrowser()) {
         const stateResponse = await fetch('/api/state', {cache:'no-store'});
         const state = await stateResponse.json();
@@ -1239,6 +1266,7 @@ body[data-studio] .workspace.live-mode .projection > :not(#live-surface) { displ
     if (nextRevision && !dirty()) {
       document.body.dataset.revision = nextRevision;
       document.body.dataset.sourceRevision = next.body.dataset.sourceRevision || '';
+      document.body.dataset.generation = next.body.dataset.generation || document.body.dataset.generation || '0';
       document.body.dataset.recordTicks = next.body.dataset.recordTicks || '0';
     }
     if (!dirty()) { original = state.source ?? hint.source ?? original; editor.value = original; }
@@ -1260,7 +1288,13 @@ body[data-studio] .workspace.live-mode .projection > :not(#live-surface) { displ
     busy = true; save.disabled = true;
     try {
       async function post(confirmUpgrade) {
-        const response = await fetch('/api/mixer', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({revision:revision(), path, value, ...(confirmUpgrade ? {confirmUpgrade:true} : {})})});
+        const body = JSON.stringify({revision:revision(), source_revision:document.body.dataset.sourceRevision || undefined, generation:document.body.dataset.generation || '0', request_id:freshRequestID(), path, value, ...(confirmUpgrade ? {confirmUpgrade:true} : {})});
+        let response;
+        try {
+          response = await fetch('/api/mixer', {method:'POST', headers:{'Content-Type':'application/json'}, body});
+        } catch (networkError) {
+          response = await fetch('/api/mixer', {method:'POST', headers:{'Content-Type':'application/json'}, body});
+        }
         return {response, result:await response.json()};
       }
       let {response, result} = await post(false);
@@ -1270,6 +1304,8 @@ body[data-studio] .workspace.live-mode .projection > :not(#live-surface) { displ
       }
       if (!response.ok) { setStatus(result.error || 'Mixer edit failed', 'error'); return false; }
       document.body.dataset.revision = result.revision;
+      if (result.source_revision_after) document.body.dataset.sourceRevision = result.source_revision_after;
+      if (result.generation_after) document.body.dataset.generation = result.generation_after;
       document.body.dataset.playing = playing ? 'true' : 'false';
       if (isBrowser() && window.cicadaBrowserAudio.context) { audioWanted = result.revision; await window.cicadaBrowserAudio.stageCurrentScore(result.revision); }
       await refreshProjection({revision:result.revision, source:result.source});
@@ -1284,7 +1320,7 @@ body[data-studio] .workspace.live-mode .projection > :not(#live-surface) { displ
       save.disabled = false;
     }
   }
-  window.cicadaStudio = {commitMixer, dirty, busy:() => busy, setStatus, revision:() => revision(), playing:() => playing};
+  window.cicadaStudio = {commitMixer, dirty, busy:() => busy, setStatus, revision:() => revision(), playing:() => playing, sourceRevision:() => document.body.dataset.sourceRevision || '', generation:() => document.body.dataset.generation || '0', freshRequestID};
   window.addEventListener('cicada:sourcewritten', async event => {
     const result = event.detail;
     if (!result?.revision) return;

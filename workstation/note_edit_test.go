@@ -232,8 +232,26 @@ func TestNotesActionReportsAnUnchangedPatternAndFailures(t *testing.T) {
 			sent = append(sent, edit)
 			if strings.Contains(reply, `"error"`) {
 				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = io.WriteString(w, reply)
+				return
 			}
-			_, _ = io.WriteString(w, reply)
+			var decoded map[string]any
+			if err := json.Unmarshal([]byte(reply), &decoded); err != nil {
+				_, _ = io.WriteString(w, reply)
+				return
+			}
+			decoded["request_id"] = edit["request_id"]
+			if unchanged, _ := decoded["unchanged"].(bool); unchanged {
+				decoded["outcome"] = "unchanged"
+			} else {
+				decoded["outcome"] = "committed"
+			}
+			encoded, err := json.Marshal(decoded)
+			if err != nil {
+				_, _ = io.WriteString(w, reply)
+				return
+			}
+			_, _ = w.Write(encoded)
 		case r.URL.Path == "/api/transport":
 			_ = json.NewEncoder(w).Encode(transport{Bar: 1, Step: 1})
 		default:

@@ -90,8 +90,9 @@ Validate the edits and print a unified diff:
 cicada apply main.cicada intents.json
 ```
 
-Add `--write` to save the validated changes. Writes check the source revision
-again at the atomic exchange, so a concurrent save is preserved. Auxiliary
+Add `--write` (with the four write preconditions in the envelope) to save
+the validated changes. Writes check the source revision again at the
+atomic exchange, so a concurrent save is preserved. Auxiliary
 changes, including a confirmed edition upgrade in `cicada.mod`, appear in the
 diff and are saved with the edit. Unchanged edits write nothing.
 
@@ -135,23 +136,49 @@ than written half done when the result would not validate.
 `cicada intents --json` lists each one's fields and `reasons`.
 
 The envelope can include `revision`, `source_revision`, `author`, `session`,
-`dryrun` and `revisions`. A supplied revision must match the exact score
-bytes; omit it to use the current revision. `revision` covers only the
-score given to `cicada apply`. `revisions` lists the project's other source
-files and its `cicada.mod`, each as `{"path": …, "revision": …}`, and
+`dryrun` and `revisions`. Every write carries four preconditions:
+`request_id` (32 lowercase hexadecimal characters, one per logical write),
+`revision`, `source_revision` and `generation` (an unsigned decimal string;
+a project that has none is at `"0"`). A write missing any of them is refused
+with `usage`, naming the missing field; previews, dry runs and reads take
+none of them, create no `.cicada` folder, take no lock and reconcile
+nothing. `revision` means only the entry score's revision and must match
+its exact bytes. `revisions` lists the project's other source files and
+its `cicada.mod`, each as `{"path": …, "revision": …}`, and
 `source_revision` covers all of them plus the imported library definitions
 (sample payloads keep their own integrity checks). `apply --undo`/`--redo
---write` take `--revision` (the entry revision, or the project
-`source_revision`) and `--source-revision`; previews of undo/redo report
-`revision_after` and `source_revision_after` like apply previews. A dry run with `--json`
-and `cicada check --json` report both, as `file_revisions` and
-`source_revision`; a written apply reports the new project revision as
-`source_revision_after`. Send them back and the apply refuses with
-`revision_mismatch`, naming the file, when any of them changed. Without
-them, an earlier change goes unnoticed: the apply computes the edit from
-the files as it finds them. Either way, it rereads the saved definitions
-just before the write and refuses the same way, writing nothing, when one
-changed while the batch was prepared.
+--write` take the four as flags (`--request-id`, `--revision`,
+`--source-revision`, `--generation`; the MCP `undo`/`redo` tools take the
+snake-case fields): previews of undo/redo and apply report `generation`
+beside `revision_after` and `source_revision_after`, and a committed
+receipt reports `generation_after`. A dry run with `--json` and
+`cicada check --json` report `file_revisions`, `source_revision` and
+`generation`. Send the preconditions back and the apply refuses with
+`revision_mismatch`, naming the file, when any of them changed. It also
+rereads the saved definitions just before the write and refuses the same
+way, writing nothing, when one changed while the batch was prepared.
+
+Give each write a fresh `request_id` and save the full request. On no reply, `publication_busy`,
+`recovered`, `read` or `write`, retry unchanged up to three times with backoff. Count `committed` even
+after Undo, fix `refused` with a new ID and stop on any unresolved outcome.
+
+Every write reply carries `outcome`:
+
+| outcome | codes | the client |
+| --- | --- | --- |
+| `committed` | success, original or replay | done; refresh before another edit |
+| `unchanged` | success that changed nothing (still a terminal receipt, no Undo step) | done |
+| `refused` | `usage`, `decode`, `intent_refused`, `invalid_result`, `nothing_to_undo`, `nothing_to_redo`, `revision_mismatch` | did not commit: fix and send with a new `request_id` |
+| `unknown` | no reply, `publication_busy`, `recovered`, `read`, `write` | resend the identical request, up to three times with backoff |
+| `conflict` | `request_id_conflict`, `recovery_conflict` | stop and read the named conflict |
+
+A resend whose `request_id` has a terminal receipt returns that receipt
+with `replayed: true`, `written: false` and `current_generation`, whatever
+the current preconditions are; it never writes, never moves the history
+cursor and never advances the generation, and Undo never releases a
+request ID. The same `request_id` with a different request returns
+`request_id_conflict` without executing. Decide from `outcome` alone,
+never from after-revisions or the score's text.
 
 A batch that changes several files writes the score first, then each other
 file, each checked against the bytes the apply read at its start; if a write
@@ -161,18 +188,24 @@ leave some files changed and others not. Before the first write it stages
 snapshots and a pending record with both revisions and the cursor move, so
 a crash instead reconciles at the next writing apply, undo or redo
 (`--write`): the complete old or new state, exactly one Undo step and log
-record, or a refusal preserving a file changed outside history. That
-writing command stops after reconciling (code `recovered`). The one
-resend rule for agents, whoever reconciled first: Resend a write that did not return ok unchanged, with the same revision. Never put a new revision on a resend. On revision_mismatch, read the revision: if it equals the revision_after your preview reported, your edit is in; otherwise the score changed under you: read it again and decide. Undo/redo send it as `--revision`/`--source-revision` (or the MCP `revision`/`source_revision`). A preview or dry run never
-reconciles.
+record, or a refusal preserving a file changed outside history (code
+`recovery_conflict`). That writing command stops after reconciling
+(code `recovered`, outcome `unknown`): resend the identical request
+under the rule above, whoever reconciled first. A preview or dry run
+never reconciles.
 `dryrun: true` prevents writes even with `--write`. `--author` and
 `--session` override envelope attribution; the default author is `cli`
 when the envelope has none. Successful writes append one record to
 `.cicada/edits.jsonl` (idempotently, by operation).
 
-Studio accepts the same envelope at `POST /api/intents`, with a required
-`revision`. It commits the whole batch as one undoable edit. A dry run returns
-`diff`, the current `revision`, `valid: true`, and `dryRun: true` without saving.
+Studio accepts the same envelope at `POST /api/intents`; a write carries
+all four preconditions (`request_id`, `revision`, `source_revision`,
+`generation`) and commits the whole batch as one undoable edit. Studio's
+replies use the same outcome table above, with the same codes in the
+top-level `code` field (`request_id_conflict` and `recovery_conflict` at
+HTTP 409), `outcome`, `replayed` and `generation_after` on committed
+receipts. A dry run returns `diff`, the current `revision`, `valid: true`,
+and `dryRun: true` without saving, and takes none of the four.
 
 Committing grid edits, recorded takes, performed-note, gesture, lane, loop-length, pitch or time edits
 through this HTTP endpoint also requires `X-Cicada-Source-Revision`, using the

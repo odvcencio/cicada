@@ -25,7 +25,7 @@ func TestStudioPerformancePitchEditsItsOwnedSourceWithAtomicHistory(t *testing.T
 				}
 				request := studioEdit{Revision: studioRevision(before[s.path]), SourceRevision: receipt, Pattern: parent, Action: "performance-pitch", PerformancePitch: &edit.ShapePerformancePitch{Entity: "pattern:another", Operation: "reflect", Pivot: 64}}
 				missing := request
-				missing.SourceRevision = ""
+				missing.SourceRevision = "stale-receipt"
 				if r := studioCall(t, s.routes(), "/api/pattern", missing); r.Code != http.StatusConflict {
 					t.Fatal("pitch shaping accepted a missing project receipt", r.Code, r.Body.String())
 				}

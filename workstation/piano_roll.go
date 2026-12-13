@@ -25,13 +25,13 @@ func pianoRollEdit(v workspace, csrf, target, pattern string, played bool) gosx.
 	if played {
 		expr = gosx.El("div", gosx.Attrs(gosx.BoolAttr("hidden"), gosx.BoolAttr("data-roll-expr-edit")),
 			ui.Form(ui.FormProps{Action: "/__actions/pattern", CSRF: csrf, Revision: v.Revision, ReturnTo: target, Class: "action-form"},
-				hidden("source_revision", v.SourceRevision), hidden("action", "performed-gesture-batch"),
+				hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("action", "performed-gesture-batch"),
 				hidden("pattern", pattern), hidden("lane", "bend"), hidden("samples", "")))
 	}
 	return gosx.Fragment(
 		gosx.El("div", gosx.Attrs(gosx.BoolAttr("hidden"), gosx.BoolAttr("data-roll-edit")),
 			ui.Form(ui.FormProps{Action: "/__actions/notes", CSRF: csrf, Revision: v.Revision, ReturnTo: target, Class: "action-form"},
-				hidden("source_revision", v.SourceRevision), hidden("pattern", pattern), hidden("edit", ""), hidden("op", ""),
+				hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("pattern", pattern), hidden("edit", ""), hidden("op", ""),
 				hidden("roll_at", ""), hidden("roll_pitch", ""), hidden("roll_step", ""))),
 		expr)
 }
@@ -166,7 +166,7 @@ func performedRoll(v workspace, csrf string, p project.Pattern, selected int, tr
 		velocity = append(velocity, gosx.El("div", gosx.Attrs(gosx.Attr("class", "velocity-cell performed-velocity"), gosx.Attr("data-selected", selected == i),
 			gosx.Attr("style", "left:"+rollPosition(note.Tick, length)+";--velocity:"+strconv.Itoa(int(note.Velocity))),
 			gosx.Attr("data-value", note.Velocity), gosx.Attr("data-velocity-note", raw), gosx.Attr("data-note-index", i)), ui.Form(ui.FormProps{Action: "/__actions/notes", CSRF: csrf, Revision: v.Revision, ReturnTo: noteURL(i), Class: "action-form"},
-			hidden("source_revision", v.SourceRevision), hidden("pattern", p.ID), hidden("op", "velocity"), hidden("note", raw), slider)))
+			hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("pattern", p.ID), hidden("op", "velocity"), hidden("note", raw), slider)))
 	}
 	low, high = max(0, low-1), min(127, high+1)
 	low = max(0, min(low, high-11))

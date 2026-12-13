@@ -82,7 +82,7 @@ func (s *studioApp) shellRegions(r *http.Request, location string, requested []r
 	if view.Project != nil && view.Project.Title != "" {
 		title = view.Project.Title
 	}
-	projection := workspaceProjection{ProjectRevision: view.ProjectRevision, SourceRevision: view.SourceRevision, FileRevision: page.codeView.FileRevision, Revision: view.Revision, Location: location, Title: title + " · Cicada Studio", Regions: []regionHTML{}, Unchanged: []string{}}
+	projection := workspaceProjection{ProjectRevision: view.ProjectRevision, SourceRevision: view.SourceRevision, FileRevision: page.codeView.FileRevision, Revision: view.Revision, Generation: view.Generation, Location: location, Title: title + " · Cicada Studio", Regions: []regionHTML{}, Unchanged: []string{}}
 	for _, want := range requested {
 		body, digest, ok := page.renderRegion(want.id)
 		if !ok {

@@ -97,7 +97,7 @@ func (s *studioApp) automation(ctx *server.Context, v workspace, csrf string) go
 		selected = ctx.Request.URL.Query().Get("automationPath")
 	}
 	form := func(children ...gosx.Node) gosx.Node {
-		return ui.Form(ui.FormProps{Action: "/__actions/automation", CSRF: csrf, Revision: v.Revision, ReturnTo: automationURL(selected), Class: "action-form"}, children...)
+		return ui.Form(ui.FormProps{Action: "/__actions/automation", CSRF: csrf, Revision: v.Revision, ReturnTo: automationURL(selected), Class: "action-form"}, append([]gosx.Node{hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation)}, children...)...)
 	}
 	scenes := map[string]project.Scene{}
 	configured := map[string]bool{}

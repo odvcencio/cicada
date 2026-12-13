@@ -117,9 +117,12 @@
       if(env.cicadaStudio.dirty()||env.cicadaStudio.busy())throw new Error('Save or discard source edits before replacing the score.');
       applying=true;update();
       try {
-        const response=await env.fetch('/api/source',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,source:result.source})});
+        const response=await env.fetch('/api/source',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,source:result.source,source_revision:env.document?.body?.dataset?.sourceRevision||undefined,generation:env.document?.body?.dataset?.generation||'0',request_id:(()=>{const b=new Uint8Array(16);(env.crypto||globalThis.crypto).getRandomValues(b);return [...b].map(x=>x.toString(16).padStart(2,'0')).join('');})()})});
         const saved=await response.json();if(!response.ok)throw new Error(saved.error||'Cannot replace the score.');
-        revision=saved.revision;env.dispatchEvent(new env.CustomEvent('cicada:sourcewritten',{detail:saved}));
+        revision=saved.revision;
+        if(saved.source_revision_after && env.document?.body?.dataset) env.document.body.dataset.sourceRevision=saved.source_revision_after;
+        if(saved.generation_after && env.document?.body?.dataset) env.document.body.dataset.generation=saved.generation_after;
+        env.dispatchEvent(new env.CustomEvent('cicada:sourcewritten',{detail:saved}));
         status.textContent='Score replaced. Undo is available in History.';
       }finally{applying=false;}
     }));

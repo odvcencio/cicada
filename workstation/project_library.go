@@ -81,7 +81,7 @@ func (s *studioApp) projectLibraryPage(ctx *server.Context) gosx.Node {
 		}
 		path, item, found := strings.Cut(selection, "#")
 		revision, sources := r.PostFormValue("revision"), r.PostFormValue("source_revision")
-		payload := map[string]any{"revision": revision, "source_revision": sources, "path": path, "item": item, "track": track}
+		payload := map[string]any{"revision": revision, "source_revision": sources, "path": path, "item": item, "track": track, "generation": r.PostFormValue("generation")}
 		var err error
 		switch {
 		case !found || item == "" || strings.TrimSpace(track) == "":
@@ -102,6 +102,10 @@ func (s *studioApp) projectLibraryPage(ctx *server.Context) gosx.Node {
 				return studioToolRedirect(ctx, back, "Inserted "+item+" on "+track+".")
 			}
 		}
+		var unknown *writeUnknownError
+		if errors.As(err, &unknown) {
+			ctx.SetStatus(http.StatusBadGateway)
+		}
 		var refusal *backendError
 		var review struct {
 			Reason, Revision string
@@ -119,7 +123,7 @@ func (s *studioApp) projectLibraryPage(ctx *server.Context) gosx.Node {
 				return studioToolPage("Review sound changes", back,
 					gosx.El("p", gosx.Text("Inserting "+item+" from "+path+" on "+track+" changes what the track plays.")),
 					gosx.El("ul", gosx.Fragment(changes...)), gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", libraryPath)),
-						hidden("csrf_token", csrf), hidden("back", back), hidden("q", q), hidden("kind", kind), hidden("revision", review.Revision), hidden("source_revision", sources),
+						hidden("csrf_token", csrf), hidden("back", back), hidden("q", q), hidden("kind", kind), hidden("revision", review.Revision), hidden("source_revision", sources), hidden("generation", r.PostFormValue("generation")),
 						hidden("item", selection), hidden("track", track), hidden("revisions", string(revisions)), submit("accept", "yes", "Accept changes and insert")),
 					gosx.El("a", gosx.Attrs(gosx.Attr("href", libraryPath+"?"+url.Values{"back": {back}, "q": {q}, "kind": {kind}, "track": {track}}.Encode())), gosx.Text("Cancel")))
 			}
@@ -157,7 +161,7 @@ func (s *studioApp) projectLibraryPage(ctx *server.Context) gosx.Node {
 		}
 	}
 	insert := gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", libraryPath)),
-		hidden("csrf_token", csrf), hidden("back", back), hidden("q", q), hidden("kind", kind), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision),
+		hidden("csrf_token", csrf), hidden("back", back), hidden("q", q), hidden("kind", kind), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 		field(fmt.Sprintf("Library items (%d)", len(options)), gosx.El("select", gosx.Attrs(gosx.Attr("name", "item"), gosx.Attr("size", min(8, len(options))), gosx.BoolAttr("required")), gosx.Fragment(options...))),
 		field("Existing or new track", gosx.El("input", gosx.Attrs(gosx.Attr("name", "track"), gosx.Attr("value", track), gosx.Attr("list", "library-tracks"), gosx.BoolAttr("required")))),
 		gosx.El("datalist", gosx.Attrs(gosx.Attr("id", "library-tracks")), gosx.Fragment(tracks...)), submit("", "", "Insert on track"))

@@ -15,6 +15,7 @@ import (
 type cic12Receipts struct {
 	RevisionBefore string `json:"revision_before"`
 	SourceRevision string `json:"source_revision"`
+	Generation     string `json:"generation"`
 	FileRevisions  []struct {
 		Path     string `json:"path"`
 		Revision string `json:"revision"`
@@ -130,8 +131,10 @@ func TestCIC12ExchangeVetoCoversSecondaryManifestAndLibrary(t *testing.T) {
 			}
 			document, err := cic12Run(t, score, map[string]any{
 				"version":         1,
+				"request_id":      cic24c1ID(t),
 				"revision":        receipts.RevisionBefore,
 				"source_revision": receipts.SourceRevision,
+				"generation":      receipts.Generation,
 				"revisions":       revisions,
 				"intents":         intents,
 			}, hook)
@@ -222,8 +225,10 @@ func TestCIC12MCPApplyRefusesChangedSecondaryBetweenPreviewAndCommit(t *testing.
 		envelope := map[string]any{
 			"score":           "main.cicada",
 			"write":           true,
+			"request_id":      cic24c1ID(t),
 			"revision":        receipts.RevisionBefore,
 			"source_revision": receipts.SourceRevision,
+			"generation":      receipts.Generation,
 			"revisions":       receipts.FileRevisions,
 			"intents":         []any{map[string]any{"kind": "rename", "entity": "track:bass", "name": "sub"}},
 		}

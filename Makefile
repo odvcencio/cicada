@@ -284,7 +284,7 @@ test-studio-pattern-machine:
 .PHONY: test-studio-shell
 # Requires a fresh Studio process with a disposable score; this suite edits the score.
 test-studio-shell:
-	node --test workstation/browser/shell.test.cjs
+	node --test workstation/browser/shell.test.cts
 
 .PHONY: test-studio-mixer-strips
 # Requires a fresh Studio process with a disposable score; this suite mutes and unmutes a track.

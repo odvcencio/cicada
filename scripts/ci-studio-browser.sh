@@ -42,7 +42,7 @@ shard_segments() {
 }
 
 # segment_runs SEGMENT prints what the segment must record with run_suite, as
-# NAME or NAME@CONFIG. NAME is the file workstation/browser/NAME.test.cjs.
+# NAME or NAME@CONFIG. NAME is the file workstation/browser/NAME.test.cjs (or .test.cts).
 segment_runs() {
 	case "$1" in
 	shutdown_proof) ;;
@@ -196,8 +196,17 @@ check_shards() {
 	done
 
 	# Every suite file on disk is declared, or listed as not run.
-	for file in "$root"/workstation/browser/*.test.cjs; do
-		name="$(basename "$file" .test.cjs)"
+	local -A seen_suite=()
+	shopt -s nullglob
+	for file in "$root"/workstation/browser/*.test.cjs "$root"/workstation/browser/*.test.cts; do
+		name="$(basename "$file")"
+		name="${name%.test.cjs}"
+		name="${name%.test.cts}"
+		if [[ -n "${seen_suite[$name]:-}" ]]; then
+			complain "suite $name has both .test.cjs and .test.cts files"
+			continue
+		fi
+		seen_suite[$name]=1
 		skip=false
 		for listed in "${not_run_by_ci[@]}"; do
 			if [[ "$listed" == "$name" ]]; then skip=true; fi
@@ -208,9 +217,10 @@ check_shards() {
 		fi
 		if [[ -z "${declared[$name]:-}" ]]; then complain "suite $name is in no shard (add it to a segment or to not_run_by_ci)"; fi
 	done
+	shopt -u nullglob
 	# Every declared name and every not-run name is a real file.
 	for name in "${!declared[@]}" "${not_run_by_ci[@]}"; do
-		if [[ ! -f "$root/workstation/browser/$name.test.cjs" ]]; then complain "no file workstation/browser/$name.test.cjs"; fi
+		if [[ ! -f "$root/workstation/browser/$name.test.cjs" && ! -f "$root/workstation/browser/$name.test.cts" ]]; then complain "no file workstation/browser/$name.test.cjs (or .test.cts)"; fi
 	done
 
 	if [[ "$problems" -gt 0 ]]; then

@@ -234,6 +234,11 @@ func TestAgentTaskSuite(t *testing.T) {
 		Schema string `json:"schema"`
 		Valid  bool   `json:"valid"`
 		Errors int    `json:"errors"`
+		Scores []struct {
+			Revision       string `json:"revision"`
+			SourceRevision string `json:"source_revision"`
+			Generation     string `json:"generation"`
+		} `json:"scores"`
 	}
 	var check checkResult
 	stdout, code = cicada(t, bin, dir, "check", "--json", "song.cicada")
@@ -249,7 +254,10 @@ func TestAgentTaskSuite(t *testing.T) {
 	}
 	setparam["entity"], setparam["value"] = "param:bass.cutoff", "900Hz"
 	settings["entity"] = "pattern:bass-a"
-	envelope, err := json.Marshal(map[string]any{"version": 1, "intents": []any{setparam, settings}})
+	if len(check.Scores) != 1 || check.Scores[0].Revision == "" || check.Scores[0].SourceRevision == "" || check.Scores[0].Generation == "" {
+		t.Fatalf("check --json before the edit: no write preconditions in %+v", check)
+	}
+	envelope, err := json.Marshal(map[string]any{"version": 1, "request_id": cic24dID(t), "revision": check.Scores[0].Revision, "source_revision": check.Scores[0].SourceRevision, "generation": check.Scores[0].Generation, "intents": []any{setparam, settings}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,6 +267,7 @@ func TestAgentTaskSuite(t *testing.T) {
 	var apply struct {
 		Schema         string `json:"schema"`
 		OK             bool   `json:"ok"`
+		Outcome        string `json:"outcome"`
 		Written        bool   `json:"written"`
 		RevisionBefore string `json:"revision_before"`
 		RevisionAfter  string `json:"revision_after"`
@@ -272,7 +281,7 @@ func TestAgentTaskSuite(t *testing.T) {
 	}
 	stdout, code = cicada(t, bin, dir, "apply", "song.cicada", "edit.json", "--write", "--json")
 	decode(t, "apply --json", stdout, &apply)
-	if code != 0 || apply.Schema != "cicada.apply.v1" || !apply.OK || !apply.Written || apply.RevisionAfter == "" || apply.RevisionAfter == apply.RevisionBefore || len(apply.Intents) != 2 {
+	if code != 0 || apply.Schema != "cicada.apply.v1" || !apply.OK || apply.Outcome != "committed" || !apply.Written || apply.RevisionAfter == "" || apply.RevisionAfter == apply.RevisionBefore || len(apply.Intents) != 2 {
 		t.Fatalf("apply --json: exit %d %+v", code, apply)
 	}
 	check = checkResult{}
@@ -427,7 +436,9 @@ func changeVoice(t *testing.T, bin, dir string, example map[string]any) {
 	}
 	var checked struct {
 		Scores []struct {
-			Revision string `json:"revision"`
+			Revision       string `json:"revision"`
+			SourceRevision string `json:"source_revision"`
+			Generation     string `json:"generation"`
 		} `json:"scores"`
 	}
 	stdout, code := cicada(t, bin, dir, "check", "--json", "voice.cicada")
@@ -436,7 +447,10 @@ func changeVoice(t *testing.T, bin, dir string, example map[string]any) {
 		t.Fatal("check did not return a score revision")
 	}
 	apply := func() (result, int) {
-		envelope, err := json.Marshal(map[string]any{"version": 1, "revision": checked.Scores[0].Revision, "intents": []any{intent}})
+		// Each attempt is a new logical write (a refused one is fixed under
+		// a fresh request_id); the check-reported preconditions are unchanged
+		// by a refusal.
+		envelope, err := json.Marshal(map[string]any{"version": 1, "request_id": cic24dID(t), "revision": checked.Scores[0].Revision, "source_revision": checked.Scores[0].SourceRevision, "generation": checked.Scores[0].Generation, "intents": []any{intent}})
 		if err != nil {
 			t.Fatal(err)
 		}

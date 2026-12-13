@@ -72,7 +72,7 @@ func detailDockAppWithMaster(t *testing.T, master mixerStrip) (string, *http.Cli
 			}
 			edits = append(edits, edit)
 			revision = "after"
-			_, _ = io.WriteString(w, `{"revision":"after","valid":true}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "after", "valid": true, "request_id": edit["request_id"], "outcome": "committed"})
 		default:
 			_, _ = io.WriteString(w, `{}`)
 		}
@@ -313,7 +313,7 @@ func mixerShellApp(t *testing.T, edition int) (string, *http.Client, *[]map[stri
 				return
 			}
 			edits = append(edits, edit)
-			_, _ = io.WriteString(w, `{"revision":"r2","valid":true}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "r2", "valid": true, "request_id": edit["request_id"], "outcome": "committed"})
 		default:
 			_, _ = io.WriteString(w, `{}`)
 		}

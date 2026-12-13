@@ -130,10 +130,12 @@ type quickCheck struct {
 	Schema string `json:"schema"`
 	Valid  bool   `json:"valid"`
 	Scores []struct {
-		File        string `json:"file"`
-		Revision    string `json:"revision"`
-		Valid       bool   `json:"valid"`
-		Diagnostics []struct {
+		File           string `json:"file"`
+		Revision       string `json:"revision"`
+		SourceRevision string `json:"source_revision"`
+		Generation     string `json:"generation"`
+		Valid          bool   `json:"valid"`
+		Diagnostics    []struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 			Start   *struct {
@@ -190,16 +192,36 @@ func (q *quickStart) check() string {
 	if want := revisionOf(q.read("main.cicada")); check.Scores[0].Revision != want {
 		q.t.Fatalf("check --json: revision %q is not the SHA-256 of the file, %s", check.Scores[0].Revision, want)
 	}
+	if check.Scores[0].SourceRevision == "" || check.Scores[0].Generation == "" {
+		q.t.Fatalf("check --json: no source_revision/generation beside the revision: %+v", check.Scores[0])
+	}
 	return check.Scores[0].Revision
 }
 
+// checkState returns a score's three check-reported write preconditions:
+// its revision, source_revision and generation. A write adds a fresh
+// request_id of its own.
+func (q *quickStart) checkState(score string) (revision, source, generation string) {
+	q.t.Helper()
+	check, _ := q.checkScore(score)
+	if len(check.Scores) != 1 || check.Scores[0].Revision == "" || check.Scores[0].SourceRevision == "" || check.Scores[0].Generation == "" {
+		q.t.Fatalf("check --json %s: %+v", score, check)
+	}
+	return check.Scores[0].Revision, check.Scores[0].SourceRevision, check.Scores[0].Generation
+}
+
 type quickApply struct {
-	Schema        string `json:"schema"`
-	OK            bool   `json:"ok"`
-	Written       bool   `json:"written"`
-	RevisionAfter string `json:"revision_after"`
-	Diff          string `json:"diff"`
-	Error         *struct {
+	Schema              string `json:"schema"`
+	OK                  bool   `json:"ok"`
+	Outcome             string `json:"outcome"`
+	RequestID           string `json:"request_id"`
+	Replayed            bool   `json:"replayed"`
+	Written             bool   `json:"written"`
+	GenerationAfter     string `json:"generation_after"`
+	RevisionAfter       string `json:"revision_after"`
+	SourceRevisionAfter string `json:"source_revision_after"`
+	Diff                string `json:"diff"`
+	Error               *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 		Index   *int   `json:"index"`
@@ -210,9 +232,37 @@ type quickApply struct {
 }
 
 // applyTo writes envelope to edit.json and applies it to score, writing when
-// write is set.
+// write is set. A write whose envelope lacks a precondition gets it the way
+// the quick start says: a fresh request_id per logical write, and revision,
+// source_revision and generation from a fresh check of the score. An
+// envelope that already carries all four (a saved request being previewed,
+// written or resent) is sent exactly as saved.
 func (q *quickStart) applyTo(score string, envelope any, write bool) (quickApply, int) {
 	q.t.Helper()
+	if write {
+		if saved, ok := envelope.(map[string]any); ok {
+			full := make(map[string]any, len(saved)+4)
+			for key, value := range saved {
+				full[key] = value
+			}
+			if full["request_id"] == nil || full["request_id"] == "" {
+				full["request_id"] = cic24dID(q.t)
+			}
+			if full["revision"] == nil || full["source_revision"] == nil || full["generation"] == nil {
+				revision, source, generation := q.checkState(score)
+				if full["revision"] == nil {
+					full["revision"] = revision
+				}
+				if full["source_revision"] == nil {
+					full["source_revision"] = source
+				}
+				if full["generation"] == nil {
+					full["generation"] = generation
+				}
+			}
+			envelope = full
+		}
+	}
 	data, err := json.Marshal(envelope)
 	if err != nil {
 		q.t.Fatal(err)
@@ -588,29 +638,46 @@ func followQuickStart(t *testing.T, bin string) {
 	}
 	q.says(fmt.Sprintf("the bass is %.1f dB under the drums", -heard["bass"].level))
 
-	// Step 8: the quick start's batch at our revision; preview, then write.
-	q.uses("cicada apply main.cicada edit.json --json", "--write", "written", "diff", "revision_after")
+	// Step 8: the quick start's batch with all four preconditions from a
+	// fresh check and a fresh request_id; preview (preconditions ignored),
+	// then write the saved request.
+	q.uses("cicada apply main.cicada edit.json --json", "--write", "written", "diff", "outcome", "committed", "request_id", "generation")
 	var envelope map[string]any
 	if err := json.Unmarshal([]byte(q.block("<!-- agent-example-file: edit.json -->")), &envelope); err != nil {
 		t.Fatalf("the quick start's edit.json: %v", err)
 	}
+	_, sourceNow, generationNow := q.checkState("main.cicada")
 	envelope["revision"] = revision
+	envelope["source_revision"] = sourceNow
+	envelope["generation"] = generationNow
+	envelope["request_id"] = cic24dID(t)
 	before := q.read("main.cicada")
 	preview, code := q.apply(envelope, false)
 	if code != 0 || !preview.OK || preview.Written || preview.Diff == "" || string(q.read("main.cicada")) != string(before) {
 		t.Fatalf("apply preview: exit %d %+v", code, preview)
 	}
 	applied, code := q.apply(envelope, true)
-	if code != 0 || !applied.OK || !applied.Written || applied.RevisionAfter == revision || applied.RevisionAfter != revisionOf(q.read("main.cicada")) {
+	if code != 0 || !applied.OK || applied.Outcome != "committed" || applied.Replayed || !applied.Written || applied.GenerationAfter != cic24dNextGeneration(t, generationNow) || applied.RevisionAfter == revision || applied.RevisionAfter != revisionOf(q.read("main.cicada")) {
 		t.Fatalf("apply --write: exit %d %+v", code, applied)
 	}
 
-	// Mistake 2: the same batch again names the old revision.
+	// Mistake 2 and the resend rule: resending the identical saved request
+	// replays its committed receipt and writes nothing; the same stale
+	// preconditions under a fresh request_id are refused.
 	q.uses("revision_mismatch", "check --json")
 	written := q.read("main.cicada")
-	stale, code := q.apply(envelope, true)
-	if code != 1 || stale.OK || stale.Error == nil || stale.Error.Code != "revision_mismatch" || string(q.read("main.cicada")) != string(written) {
-		t.Fatalf("a stale revision: exit %d %+v", code, stale.Error)
+	replayed, code := q.apply(envelope, true)
+	if code != 0 || !replayed.OK || replayed.Outcome != "committed" || !replayed.Replayed || replayed.Written || replayed.GenerationAfter != applied.GenerationAfter || string(q.read("main.cicada")) != string(written) {
+		t.Fatalf("a resent write: exit %d %+v", code, replayed)
+	}
+	staleEnvelope := make(map[string]any, len(envelope))
+	for key, value := range envelope {
+		staleEnvelope[key] = value
+	}
+	staleEnvelope["request_id"] = cic24dID(t)
+	stale, code := q.apply(staleEnvelope, true)
+	if code != 1 || stale.OK || stale.Outcome != "refused" || stale.Error == nil || stale.Error.Code != "revision_mismatch" || string(q.read("main.cicada")) != string(written) {
+		t.Fatalf("a stale revision under a fresh id: exit %d %+v", code, stale.Error)
 	}
 	revision = applied.RevisionAfter
 	if again := q.check(); again != revision {

@@ -118,6 +118,19 @@ func TestMixerEditsRefusedDuringCaptureOnEveryRoute(t *testing.T) {
 
 func studioCallRaw(t *testing.T, handler http.Handler, path, body string, sourceRevision ...string) *httptest.ResponseRecorder {
 	t.Helper()
+	body = studioFillRawBody(t, handler, path, body)
+	if len(sourceRevision) > 0 && studioAdmittedPath(path) {
+		fields := map[string]any{}
+		if json.Unmarshal([]byte(body), &fields) == nil && fields != nil {
+			if sourceRevision[0] == "" {
+				fields["source_revision"] = "stale-receipt"
+			} else {
+				fields["source_revision"] = sourceRevision[0]
+			}
+			raw, _ := json.Marshal(fields)
+			body = string(raw)
+		}
+	}
 	request := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(body))
 	request.Host = "127.0.0.1:1234"
 	request.Header.Set("Content-Type", "application/json")

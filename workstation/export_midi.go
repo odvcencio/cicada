@@ -82,7 +82,7 @@ func (s *studioApp) midiExportPanel(ctx *server.Context, v workspace, csrf strin
 	return gosx.El("details", gosx.Attrs(gosx.Attr("id", "midi-export"), gosx.Attr("class", "strip")),
 		gosx.El("summary", gosx.El("strong", gosx.Text("Notes and timing (MIDI)"))),
 		gosx.El("p", gosx.Text("Carry instrument and sampler notes, tempo, and markers into another music tool. MIDI does not include recordings, sounds, or effects. Use WAV for the finished sound.")),
-		s.form(v, csrf, "export-midi", "export-midi", hidden("source_revision", v.SourceRevision),
+		s.form(v, csrf, "export-midi", "export-midi", hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 			gosx.El("button", gosx.Attrs(gosx.Attr("id", "midi-render-button"), gosx.Attr("type", "submit"), gosx.Attr("disabled", status.Busy)), gosx.Text("Prepare MIDI")),
 			gosx.El("p", gosx.Attrs(gosx.Attr("class", "form-status"), gosx.Attr("role", "status")), gosx.Text(message))),
 		gosx.El("section", gosx.Attrs(gosx.Attr("id", "midi-export-result"), gosx.Attr("data-gosx-live-src", "/api/export/midi"), gosx.Attr("data-gosx-live-interval", "1s"), gosx.Attr("aria-busy", strconv.FormatBool(status.Busy)), gosx.Attr("data-gosx-live-bind-attr", "aria-busy:busy")),

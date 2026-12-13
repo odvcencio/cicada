@@ -51,18 +51,26 @@ import (
 // core Undo restores the previous score. A verified accept purges the
 // sealed entry (with its review state), so the same recording can never
 // be applied twice by a retry alone, even after Undo returns the score
-// to its revision and Studio restarts. An accept counts as applied only
-// on exact proof: the core's success reply to this request, or (for a
-// transcription) a workspace source byte-identical to the reviewed
-// source. A lost reply or timeout with no proof is accept-uncertain:
-// the mark is persisted with the spool entry, survives retry and
-// restart, and while it is set a retry first checks proof and otherwise
-// refuses accept-uncertain ("may already be applied: check the score,
-// then Apply again or Discard") unless the request carries reapply:true
-// ("the user checked the score and wants it applied"), which posts
-// again. A plain refusal by the core (stopReason accept-refused, naming
-// the recorded and current revisions) never sets that mark. Discard is
-// always allowed while uncertain and deletes the mark with the entry.
+// to its revision and Studio restarts. Every accept is one
+// resendable write: before the first POST the exact request (its
+// request_id, purpose, owner/project binding and body, with the
+// capture's revision pair and generation) is durably saved beside
+// the sealed entry. An accept counts as applied only on a committed
+// or unchanged receipt for that request_id — the core's success
+// reply to this request, the matching GET /api/write-receipts/{id}
+// receipt, or a replayed resend of the identical saved request. A
+// lost reply or timeout is accept-uncertain (outcome "unknown", not
+// confirmed yet): the pending and uncertain marks and the saved
+// request survive retry and restart, and a retry settles from the
+// receipt or resends the identical saved request, never a rebuilt
+// one. (A pre-contract uncertain entry with no saved request settles
+// only on exact transcription proof from the workspace.) A plain
+// refusal by the core (stopReason accept-refused, outcome
+// "refused", naming the recorded and current revisions) deletes the
+// saved request and leaves the take reviewed. There is no
+// reapply:true: reapplication is a fresh accept after the original
+// outcome has been resolved. Discard is always allowed while
+// uncertain and deletes the marks with the entry.
 // Listing is served from the store's non-repairing
 // summaries: it never hashes PCM or truncates entries. Review state is
 // held by spool ID until accept or explicit discard.
@@ -95,13 +103,9 @@ type browserReviewRequest struct {
 	// same 0-based index values analyze reports in each hit's index
 	// field (and keptHits reports back). Empty means every reviewed hit.
 	Hits []int `json:"hits,omitempty"`
-	// Reapply is the user's explicit confirmation after checking the
-	// score: while an entry is accept-uncertain, an accept without it
-	// refuses (stopReason accept-uncertain) and posts nothing; with
-	// reapply:true ("the user checked the score and wants it applied")
-	// the accept posts the edit again. It has no effect on an entry
-	// that is not uncertain.
-	Reapply bool `json:"reapply,omitempty"`
+	// Generation, when named, must be the generation the recording
+	// was made against (the manifest's, stored with its revision pair).
+	Generation string `json:"generation,omitempty"`
 }
 
 // browserReviewGaps reports the gaps measured for one entry. GapFrames
@@ -166,6 +170,7 @@ type browserReviewEntry struct {
 	Purpose            string            `json:"purpose"`
 	Revision           string            `json:"revision"`
 	SourceRevision     string            `json:"sourceRevision,omitempty"`
+	Generation         string            `json:"generation,omitempty"`
 	Track              string            `json:"track"`
 	Scene              string            `json:"scene,omitempty"`
 	Rate               int               `json:"rate"`
@@ -191,6 +196,7 @@ type browserReviewState struct {
 	Purpose        string
 	Revision       string
 	SourceRevision string
+	Generation     string
 	Gaps           browserReviewGaps
 	Frames         int64
 	WAVBytes       int64
@@ -204,13 +210,13 @@ type browserReviewState struct {
 	ManifestID       string
 	Accepted         bool
 	AcceptedRevision string
-	// AcceptUncertain marks an accept whose reply was lost without
-	// exact proof (see reviewAcceptVerified). It is also persisted as
-	// a marker file beside the spool entry, so it survives a Studio
-	// restart, and a retry re-analysis copies it into the fresh state.
-	// While set, accept checks proof first and otherwise refuses
-	// accept-uncertain unless reapply:true; discard and purge delete
-	// the mark with the entry.
+	// AcceptUncertain marks an accept whose outcome is not confirmed
+	// yet (see the saved accept request beside the entry). It is
+	// also persisted as marker files beside the spool entry, so it
+	// survives a Studio restart, and a retry re-analysis copies it
+	// into the fresh state. While set, accept settles from the
+	// saved request's write receipt or resends it identically;
+	// discard and purge delete the marks with the entry.
 	AcceptUncertain bool
 	// InFlight names the backend action currently running for this entry
 	// ("analyze", "retry" or "accept"); a second action for the same ID
@@ -223,6 +229,7 @@ type browserReviewResponse struct {
 	OK                 bool                   `json:"ok"`
 	Error              string                 `json:"error,omitempty"`
 	StopReason         string                 `json:"stopReason,omitempty"`
+	Outcome            string                 `json:"outcome,omitempty"`
 	ID                 string                 `json:"id,omitempty"`
 	Action             string                 `json:"action,omitempty"`
 	Purpose            string                 `json:"purpose,omitempty"`
@@ -535,7 +542,7 @@ func (s *studioApp) browserReviewAnalyze(w http.ResponseWriter, r *http.Request,
 
 	state := &browserReviewState{
 		ID: req.ID, Project: caller.Project, Owner: caller.Owner, Purpose: req.Purpose,
-		Revision: manifest.Revision, SourceRevision: manifest.SourceRevision, Gaps: *gaps,
+		Revision: manifest.Revision, SourceRevision: manifest.SourceRevision, Generation: generationOrZero(manifest.Generation), Gaps: *gaps,
 		Frames: wav.Frames, WAVBytes: wav.WAVBytes,
 	}
 	if req.Purpose == string(analysisPurposeTranscription) {
@@ -716,32 +723,38 @@ func (s *studioApp) claimReviewAnalysis(caller takespool.Caller, req browserRevi
 	}
 	claim = &browserReviewState{
 		ID: req.ID, Project: caller.Project, Owner: caller.Owner, Purpose: req.Purpose,
-		Revision: manifest.Revision, SourceRevision: manifest.SourceRevision, InFlight: req.Action,
+		Revision: manifest.Revision, SourceRevision: manifest.SourceRevision, Generation: generationOrZero(manifest.Generation), InFlight: req.Action,
 	}
 	s.reviews[req.ID] = claim
 	return claim, false, false, ""
 }
 
 // claimReviewAccept marks the reviewed state accepting under reviewsMu
-// and reports the same refusals as claimReviewAnalysis.
-func (s *studioApp) claimReviewAccept(caller takespool.Caller, id string) (claim *browserReviewState, accepted bool, inFlight string, missing bool) {
+// and reports the same refusals as claimReviewAnalysis. It also
+// returns a snapshot of the claimed state taken under the same lock,
+// after the disk-mark check: the caller builds its payload and reads
+// AcceptUncertain from the snapshot, never from a copy taken before
+// the claim (P10 — a concurrent accept marking the entry uncertain
+// between the copy and the claim must not let a second plain post
+// through).
+func (s *studioApp) claimReviewAccept(caller takespool.Caller, id string) (claim *browserReviewState, snapshot *browserReviewState, accepted bool, inFlight string, missing bool) {
 	s.reviewsMu.Lock()
 	defer s.reviewsMu.Unlock()
 	cur, ok := s.reviews[id]
 	if !ok || cur.Owner != caller.Owner || cur.Project != caller.Project {
-		return nil, false, "", true
+		return nil, nil, false, "", true
 	}
 	if cur.Accepted {
-		return nil, true, "", false
+		return nil, nil, true, "", false
 	}
 	if cur.InFlight != "" {
-		return nil, false, cur.InFlight, false
+		return nil, nil, false, cur.InFlight, false
 	}
-	if s.reviewAcceptUncertainMarked(id) {
+	if s.reviewAcceptUnsettled(id) {
 		cur.AcceptUncertain = true
 	}
 	cur.InFlight = "accept"
-	return cur, false, "", false
+	return cur, copyReviewState(cur), false, "", false
 }
 
 // clearReviewClaim releases an in-flight mark after a failed action: a
@@ -783,42 +796,32 @@ func (s *studioApp) reviewAcceptUncertainMarked(id string) bool {
 	return err == nil
 }
 
-func (s *studioApp) writeReviewAcceptUncertainMark(id string) {
-	path := s.reviewAcceptUncertainPath(id)
-	if path == "" {
-		return
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte("accept-uncertain\n"), 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, path)
+func (s *studioApp) writeReviewAcceptUncertainMark(id string) error {
+	return writeReviewSidecarDurable(s.reviewAcceptUncertainPath(id), []byte("accept-uncertain\n"))
 }
 
 func (s *studioApp) deleteReviewAcceptUncertainMark(id string) {
-	path := s.reviewAcceptUncertainPath(id)
-	if path == "" {
-		return
-	}
-	_ = os.Remove(path)
-	_ = os.Remove(path + ".tmp")
+	s.deleteReviewAcceptSidecars(id)
 }
 
-// markReviewAcceptUncertain keeps an accept-uncertain mark on the
-// stored state after a lost reply and persists it beside the spool
-// entry: the claim is released, but the next accept checks exact
-// proof first and otherwise refuses unless reapply:true.
-func (s *studioApp) markReviewAcceptUncertain(claim *browserReviewState) {
+// markReviewAcceptUncertain persists the uncertain mark beside the
+// spool entry while the claim is still held (so a concurrent discard
+// cannot delete the entry mid-write), then releases the claim with
+// the mark set. The next accept settles from the saved request's
+// receipt or resends it identically. A failed mark write is returned
+// to the caller, which names it in its reply.
+func (s *studioApp) markReviewAcceptUncertain(claim *browserReviewState) error {
 	if claim == nil {
-		return
+		return nil
 	}
+	err := s.writeReviewAcceptUncertainMark(claim.ID)
 	s.reviewsMu.Lock()
 	if cur, ok := s.reviews[claim.ID]; ok && cur == claim {
-		cur.InFlight = ""
 		cur.AcceptUncertain = true
+		cur.InFlight = ""
 	}
 	s.reviewsMu.Unlock()
-	s.writeReviewAcceptUncertainMark(claim.ID)
+	return err
 }
 
 // storeClaimedReviewState replaces the claim placeholder with the fresh
@@ -833,8 +836,11 @@ func (s *studioApp) storeClaimedReviewState(claim *browserReviewState, state *br
 	}
 	// A retry re-analysis (and a first analysis after a restart) keeps
 	// the accept-uncertain mark instead of silently clearing it.
-	if claim.AcceptUncertain || s.reviewAcceptUncertainMarked(state.ID) {
+	if claim.AcceptUncertain || s.reviewAcceptUnsettled(state.ID) {
 		state.AcceptUncertain = true
+	}
+	if state.Generation == "" {
+		state.Generation = claim.Generation
 	}
 	s.reviews[state.ID] = copyReviewState(state)
 	return true
@@ -928,6 +934,161 @@ func (s *studioApp) browserReviewAudition(w http.ResponseWriter, r *http.Request
 	_, _ = io.Copy(w, wav)
 }
 
+// savedAcceptRequest is the durably saved capture-accept write: the
+// exact body of the first POST, with its purpose, owner/project
+// binding and the captured revision pair + generation, written beside
+// the sealed entry (accept-request.json, fsynced with its folder)
+// before that POST leaves. An uncertain accept settles only from the
+// matching write receipt for its request_id, or by resending this
+// identical request — never from a request rebuilt later.
+type savedAcceptRequest struct {
+	RequestID      string          `json:"requestId"`
+	Purpose        string          `json:"purpose"`
+	Owner          string          `json:"owner"`
+	Project        string          `json:"project"`
+	Path           string          `json:"path"`
+	Revision       string          `json:"revision"`
+	SourceRevision string          `json:"sourceRevision"`
+	Generation     string          `json:"generation"`
+	Body           json.RawMessage `json:"body"`
+	entryID        string
+}
+
+const (
+	reviewAcceptPendingName  = "accept-pending"
+	reviewAcceptRequestName  = "accept-request.json"
+	reviewAcceptReceiptName  = "accept-receipt.json"
+	reviewAcceptSidecarNames = reviewAcceptPendingName + "\x00" + reviewAcceptRequestName + "\x00" + reviewAcceptReceiptName
+)
+
+func generationOrZero(generation string) string {
+	if generation == "" {
+		return "0"
+	}
+	return generation
+}
+
+func (s *studioApp) reviewSidecarPath(id, name string) string {
+	if s.spoolDir == "" || !validSpoolID(id) {
+		return ""
+	}
+	return filepath.Join(s.spoolDir, id, name)
+}
+
+// writeReviewSidecarDurable writes one sidecar file beside a sealed
+// entry and syncs both the file and its folder, so the record
+// survives a restart (and a power loss) — the P12 fix: a failed write
+// is returned, never silently dropped.
+func writeReviewSidecarDurable(path string, data []byte) error {
+	if path == "" {
+		return fmt.Errorf("no spool entry directory for the accept record")
+	}
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return dir.Sync()
+}
+
+// saveReviewAcceptRequest durably saves the exact accept request and
+// its accept-pending mark beside the sealed entry, before the first
+// POST. The request file lands first, so a crash between the two
+// still leaves the saved request to settle from.
+func (s *studioApp) saveReviewAcceptRequest(rec savedAcceptRequest) error {
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	reqPath := s.reviewSidecarPath(recEntryID(rec), reviewAcceptRequestName)
+	if err := writeReviewSidecarDurable(reqPath, data); err != nil {
+		return err
+	}
+	if err := writeReviewSidecarDurable(s.reviewSidecarPath(recEntryID(rec), reviewAcceptPendingName), []byte(rec.RequestID+"\n")); err != nil {
+		_ = os.Remove(reqPath)
+		return err
+	}
+	return nil
+}
+
+func recEntryID(rec savedAcceptRequest) string { return rec.entryID }
+
+func (s *studioApp) loadReviewAcceptRequest(id string) (savedAcceptRequest, bool, error) {
+	var rec savedAcceptRequest
+	path := s.reviewSidecarPath(id, reviewAcceptRequestName)
+	if path == "" {
+		return rec, false, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return rec, false, nil
+		}
+		return rec, false, err
+	}
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return rec, false, fmt.Errorf("decode saved accept request: %w", err)
+	}
+	rec.entryID = id
+	return rec, true, nil
+}
+
+func (s *studioApp) reviewAcceptPendingMarked(id string) bool {
+	path := s.reviewSidecarPath(id, reviewAcceptPendingName)
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func (s *studioApp) reviewAcceptRequestSaved(id string) bool {
+	path := s.reviewSidecarPath(id, reviewAcceptRequestName)
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// reviewAcceptUnsettled reports whether a previous accept POST may
+// still be in flight or unconfirmed: a pending mark (written before
+// the POST), an uncertain mark, or a saved request with no definite
+// refusal recorded against it.
+func (s *studioApp) reviewAcceptUnsettled(id string) bool {
+	return s.reviewAcceptUncertainMarked(id) || s.reviewAcceptPendingMarked(id) || s.reviewAcceptRequestSaved(id)
+}
+
+func (s *studioApp) deleteReviewAcceptSidecars(id string) {
+	for _, name := range append([]string{reviewAcceptUncertainName}, strings.Split(reviewAcceptSidecarNames, "\x00")...) {
+		path := s.reviewSidecarPath(id, name)
+		if path == "" {
+			continue
+		}
+		_ = os.Remove(path)
+		_ = os.Remove(path + ".tmp")
+	}
+}
+
 func (s *studioApp) browserReviewAccept(w http.ResponseWriter, r *http.Request, caller takespool.Caller, req browserReviewRequest) {
 	meta, err := s.spool.Metadata(caller, req.ID)
 	if err != nil {
@@ -961,6 +1122,11 @@ func (s *studioApp) browserReviewAccept(w http.ResponseWriter, r *http.Request, 
 			fmt.Sprintf("sealed recording %s was made against source revision %q, not the requested source revision %q; refresh Studio and record again", req.ID, meta.SourceRevision, req.SourceRevision), req.ID, &gaps)
 		return
 	}
+	if req.Generation != "" && req.Generation != generationOrZero(meta.Generation) {
+		s.writeBrowserReviewError(w, http.StatusConflict, "stale-generation",
+			fmt.Sprintf("sealed recording %s was made against generation %q, not the requested generation %q; refresh Studio and record again", req.ID, generationOrZero(meta.Generation), req.Generation), req.ID, &gaps)
+		return
+	}
 	if !reviewed || state.Purpose != req.Purpose || state.Revision != req.Revision {
 		s.writeBrowserReviewError(w, http.StatusConflict, "not-reviewed",
 			fmt.Sprintf("sealed recording %s has not been reviewed for purpose %q at revision %q; analyze it before accepting", req.ID, req.Purpose, req.Revision), req.ID, &gaps)
@@ -976,7 +1142,10 @@ func (s *studioApp) browserReviewAccept(w http.ResponseWriter, r *http.Request, 
 			fmt.Sprintf("sealed recording %s has %d gap frames, %d final gap frames, %d discontinuities and incomplete=%t; review them and retry with acceptGaps to continue", req.ID, gaps.gapFrames(), gaps.FinalGapFrames, gaps.discontinuities(), gaps.Incomplete), req.ID, &gaps)
 		return
 	}
-	claim, accepted, inFlight, missing := s.claimReviewAccept(caller, req.ID)
+	// The claimed snapshot (taken under reviewsMu after the disk-mark
+	// check) is the only state the payload and the unsettled check
+	// below may read — never the stale pre-claim copy (P10).
+	claim, snapshot, accepted, inFlight, missing := s.claimReviewAccept(caller, req.ID)
 	if missing {
 		s.writeBrowserReviewError(w, http.StatusConflict, "not-reviewed",
 			fmt.Sprintf("sealed recording %s has not been reviewed for purpose %q at revision %q; analyze it before accepting", req.ID, req.Purpose, req.Revision), req.ID, &gaps)
@@ -994,45 +1163,45 @@ func (s *studioApp) browserReviewAccept(w http.ResponseWriter, r *http.Request, 
 	}
 	failClaim := func() { s.clearReviewClaim(claim, true) }
 
+	revision := snapshot.Revision
+	if revision == "" {
+		revision = req.Revision
+	}
+	sourceRevision := snapshot.SourceRevision
+	if sourceRevision == "" {
+		sourceRevision = meta.SourceRevision
+	}
+	generation := generationOrZero(snapshot.Generation)
+
 	var keptHits []int
-	var payload map[string]any
+	base := map[string]any{}
 	switch req.Purpose {
 	case string(analysisPurposeTranscription):
-		if state.Transcription == nil || state.Transcription.Source == "" {
+		if snapshot.Transcription == nil || snapshot.Transcription.Source == "" {
 			failClaim()
 			s.writeBrowserReviewError(w, http.StatusBadGateway, "analysis-failed",
 				fmt.Sprintf("sealed recording %s has no reviewed transcription to accept; analyze it again", req.ID), req.ID, &gaps)
 			return
 		}
-		if store := session.Current(r); store != nil && store.String("score-draft") != "" {
-			failClaim()
-			s.writeBrowserReviewError(w, http.StatusConflict, "score-draft-active",
-				"save or discard the score draft before accepting a transcription", req.ID, &gaps)
-			return
-		}
-		// The same single revision-checked source replacement the
-		// transcription review panel applies; core Undo restores it.
-		payload = map[string]any{"revision": req.Revision, "source": state.Transcription.Source}
+		base["source"] = snapshot.Transcription.Source
 	case string(analysisPurposeInstrument):
-		if state.Pin == "" {
+		if snapshot.Pin == "" {
 			failClaim()
 			s.writeBrowserReviewError(w, http.StatusBadGateway, "analysis-failed",
 				fmt.Sprintf("sealed recording %s has no reviewed instrument pack to build; analyze it again", req.ID), req.ID, &gaps)
 			return
 		}
-		kept, reason := reviewKeptHits(req.Hits, len(state.Hits))
+		kept, reason := reviewKeptHits(req.Hits, len(snapshot.Hits))
 		if reason != "" {
 			failClaim()
 			s.writeBrowserReviewError(w, http.StatusBadRequest, "invalid-hits",
-				fmt.Sprintf("capture review kept hits %v are invalid for the %d reviewed hits of sealed recording %s; name each kept hit once, between 0 and %d", req.Hits, len(state.Hits), req.ID, len(state.Hits)-1), req.ID, &gaps)
+				fmt.Sprintf("capture review kept hits %v are invalid for the %d reviewed hits of sealed recording %s; name each kept hit once, between 0 and %d", req.Hits, len(snapshot.Hits), req.ID, len(snapshot.Hits)-1), req.ID, &gaps)
 			return
 		}
 		keptHits = kept
-		// The existing instrument build action: one revision-checked edit
-		// publishing only the kept hits named by this accept, undoable in
-		// the core. The preview panel's removals reach the build through
-		// these indices, never through the pin alone.
-		payload = map[string]any{"revision": req.Revision, "takeId": state.Pin, "scene": req.Scene, "hits": keptHits}
+		base["takeId"] = snapshot.Pin
+		base["scene"] = req.Scene
+		base["hits"] = keptHits
 	default:
 		failClaim()
 		s.writeBrowserReviewError(w, http.StatusBadRequest, "purpose",
@@ -1048,111 +1217,231 @@ func (s *studioApp) browserReviewAccept(w http.ResponseWriter, r *http.Request, 
 	// a caller that leaves mid-accept must not silently lose the edit.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 120*time.Second)
 	defer cancel()
-	var reply struct {
-		Revision string `json:"revision"`
+
+	draftActive := func() bool {
+		return req.Purpose == string(analysisPurposeTranscription) &&
+			session.Current(r) != nil && session.Current(r).String("score-draft") != ""
 	}
-	// An accept-uncertain retry checks exact proof first: if the
-	// earlier apply is now proven (a transcription source byte-identical
-	// to the reviewed source; instruments are never proved from the
-	// workspace), this accept answers accepted and purges without
-	// posting again. Without proof it refuses accept-uncertain and
-	// posts nothing, unless reapply:true -- "the user checked the
-	// score and wants it applied" -- posts the edit again.
-	alreadyUncertain := state.AcceptUncertain
-	acceptedRevision := ""
-	if alreadyUncertain {
-		if rev, verified := s.reviewAcceptVerified(ctx, req, state); verified {
-			acceptedRevision = rev
-		} else if !req.Reapply {
-			s.markReviewAcceptUncertain(claim)
-			s.writeBrowserReviewError(w, http.StatusBadGateway, "accept-uncertain",
-				fmt.Sprintf("accept of sealed recording %s is uncertain: an earlier accept may already have been applied; check the score, then Apply again or Discard", req.ID), req.ID, &gaps)
+
+	// settleAccepted marks the accept proven, then purges. Only a
+	// committed or unchanged receipt for the saved request_id (or
+	// the core's success reply to it) reaches here.
+	settleAccepted := func(outcome, acceptedRevision, requestID string) {
+		if acceptedRevision == "" {
+			acceptedRevision = revision
+		}
+		replyState := copyReviewState(snapshot)
+		replyState.Accepted = true
+		replyState.AcceptedRevision = acceptedRevision
+		replyState.InFlight = ""
+		s.markReviewAccepted(claim, acceptedRevision)
+		purged, purgeErr := s.purgeReviewedEntry(caller, req.ID)
+		resp := s.reviewResponse(caller, req, meta.Manifest, replyState, nil)
+		resp.KeptHits = keptHits
+		resp.Outcome = outcome
+		resp.Accepted = true
+		resp.AcceptedRevision = acceptedRevision
+		if purged {
+			resp.Purged = true
+			s.deleteReviewState(req.ID)
+		} else if purgeErr != nil {
+			resp.Warning = "accepted, but the sealed recording could not be purged and is retained with its accepted marker: " + purgeErr.Error()
+		}
+		writeBrowserReviewJSON(w, http.StatusOK, resp)
+	}
+
+	// uncertainReply keeps the saved request and the pending mark,
+	// releases the claim only after the uncertain mark is durable,
+	// and answers outcome "unknown" — not confirmed yet.
+	uncertainReply := func(err error) {
+		markErr := s.markReviewAcceptUncertain(claim)
+		msg := fmt.Sprintf("accept of sealed recording %s is uncertain: the outcome is not confirmed yet — an earlier accept may already have been applied; retrying accept resends the identical saved request or settles from its write receipt, and Discard stays available: %v", req.ID, err)
+		if markErr != nil {
+			msg += fmt.Sprintf("; the uncertain mark could not be saved and will not survive a restart: %v", markErr)
+		}
+		s.writeBrowserReviewError(w, http.StatusBadGateway, "accept-uncertain", msg, req.ID, &gaps)
+	}
+
+	var reply struct {
+		Outcome       string `json:"outcome"`
+		Revision      string `json:"revision"`
+		RevisionAfter string `json:"revision_after"`
+	}
+
+	// handleAcceptResult classifies one send of the saved (or fresh)
+	// accept request. requestID is that send's identity.
+	handleAcceptResult := func(callErr error, requestID string) {
+		if callErr == nil {
+			rev := reply.RevisionAfter
+			if rev == "" {
+				rev = reply.Revision
+			}
+			settleAccepted(reply.Outcome, rev, requestID)
 			return
 		}
-	}
-	var callErr error
-	if acceptedRevision == "" {
-		callErr = s.backend.call(ctx, http.MethodPost, path, payload, &reply)
-		acceptedRevision = reply.Revision
-	}
-	if callErr != nil {
+		if strings.Contains(callErr.Error(), "refused before sending") {
+			s.deleteReviewAcceptSidecars(req.ID)
+			failClaim()
+			s.writeBrowserReviewError(w, http.StatusBadGateway, "accept-refused",
+				fmt.Sprintf("accept of sealed recording %s was refused before sending: %v", req.ID, callErr), req.ID, &gaps)
+			return
+		}
+		var unknown *writeUnknownError
+		if errors.As(callErr, &unknown) {
+			uncertainReply(callErr)
+			return
+		}
 		var failure *backendError
-		if errors.As(callErr, &failure) {
-			// The core answered: this attempt was refused. Exact
-			// proof (transcription only) may still show an earlier
-			// apply landed; anything else is a plain refusal. It
-			// never sets the uncertain mark on an entry that was
-			// not already uncertain, and never claims the score
-			// was not changed. A revision mismatch is classified
-			// by the core's code or message, not by any 409.
-			rev, verified := s.reviewAcceptVerified(ctx, req, state)
-			if verified {
-				acceptedRevision = rev
-			} else {
-				current := rev
-				if current == "" {
-					current = backendErrorRevision(failure)
-				}
-				if current == "" {
-					current = "unknown"
-				}
-				recorded := state.Revision
-				if recorded == "" {
-					recorded = req.Revision
-				}
-				suffix := ""
-				if alreadyUncertain {
-					s.markReviewAcceptUncertain(claim)
-					suffix = "; the entry remains accept-uncertain because an earlier accept may already have been applied — check the score, then Apply again or Discard"
-				} else {
-					failClaim()
-					if isRevisionMismatch(failure) {
-						suffix = "; record again against the current score"
-					}
-				}
-				s.writeBrowserReviewError(w, failure.Status, "accept-refused",
-					fmt.Sprintf("accept of sealed recording %s was refused: recorded against revision %s, the score is now at revision %s%s: %s", req.ID, recorded, current, suffix, callErr.Error()), req.ID, &gaps)
+		if !errors.As(callErr, &failure) {
+			uncertainReply(callErr)
+			return
+		}
+		if failure.Outcome == "conflict" || failure.Code == "request_id_conflict" || failure.Code == "recovery_conflict" {
+			markErr := s.markReviewAcceptUncertain(claim)
+			msg := fmt.Sprintf("accept of sealed recording %s stopped on a write conflict (%s): the saved accept request is retained beside the entry; read the named conflict before deciding anything: %v", req.ID, failure.Code, callErr)
+			if markErr != nil {
+				msg += fmt.Sprintf("; the uncertain mark could not be saved and will not survive a restart: %v", markErr)
+			}
+			s.writeBrowserReviewError(w, http.StatusConflict, "accept-conflict", msg, req.ID, &gaps)
+			return
+		}
+		if isUnknownWriteOutcome(failure) || possiblyAppliedReviewFailure(failure) {
+			// The reply may describe a landed write (a 5xx, a
+			// preserved swap, files_changed, a rollback failure):
+			// settle only from the matching receipt, else stay
+			// uncertain with the saved request retained.
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			rec, rerr := s.backend.writeReceipt(rctx, requestID)
+			cancel()
+			if rerr == nil && rec.committed() {
+				settleAccepted(rec.Outcome, rec.acceptedRevision(), requestID)
 				return
 			}
-		} else if rev, verified := s.reviewAcceptVerified(ctx, req, state); verified {
-			// Transport error, timeout or a lost reply, but the
-			// workspace proves the reviewed result landed (exact
-			// proof is transcription-only; see reviewAcceptVerified).
-			acceptedRevision = rev
-		} else {
-			// Lost reply or timeout with no proof: uncertain. The
-			// core may already have applied the edit, so never
-			// claim the score is unchanged, and persist the mark
-			// so a retry (even after Undo, retry or a restart)
-			// cannot post the edit a second time by itself.
-			s.markReviewAcceptUncertain(claim)
-			s.writeBrowserReviewError(w, http.StatusBadGateway, "accept-uncertain",
-				fmt.Sprintf("accept of sealed recording %s is uncertain: the service reply was lost and the workspace does not confirm the accepted result; the reviewed result is retained — it may already have been applied: check the score, then Apply again or Discard: %s", req.ID, callErr.Error()), req.ID, &gaps)
+			uncertainReply(callErr)
 			return
 		}
+		// Another client may have written identical score text.
+		current := backendErrorRevision(failure)
+		if current == "" {
+			current = "unknown"
+		}
+		s.deleteReviewAcceptSidecars(req.ID)
+		failClaim()
+		suffix := ""
+		if isRevisionMismatch(failure) {
+			suffix = "; record again against the current score"
+		}
+		s.writeBrowserReviewError(w, failure.Status, "accept-refused",
+			fmt.Sprintf("accept of sealed recording %s was refused: recorded against revision %s, the score is now at revision %s%s: %s", req.ID, revision, current, suffix, callErr.Error()), req.ID, &gaps)
 	}
-	if acceptedRevision == "" {
-		acceptedRevision = req.Revision
+
+	// possiblyAppliedReviewRefusal recognizes a core reply that may
+	// describe a landed write even though it is an error: status
+	// >= 500, a preserved path, files_changed, code "write", or a
+	// rollback-failure message. Such a reply is treated like a lost
+	// reply (settle from the receipt or stay uncertain), never as a
+	// plain refusal.
+	saved, hasSaved, savedErr := s.loadReviewAcceptRequest(req.ID)
+	if savedErr != nil {
+		uncertainReply(savedErr)
+		return
 	}
-	// Verified: mark accepted (dropping the retained transcription
-	// payload), then purge the sealed entry with its review state, as
-	// publish does after a verified receipt. The purge is what makes
-	// accept exactly-once across Undo and restart.
-	replyState := copyReviewState(state)
-	replyState.Accepted = true
-	replyState.AcceptedRevision = acceptedRevision
-	replyState.InFlight = ""
-	s.markReviewAccepted(claim, acceptedRevision)
-	purged, purgeErr := s.purgeReviewedEntry(caller, req.ID)
-	resp := s.reviewResponse(caller, req, meta.Manifest, replyState, nil)
-	resp.KeptHits = keptHits
-	if purged {
-		resp.Purged = true
-		s.deleteReviewState(req.ID)
-	} else if purgeErr != nil {
-		resp.Warning = "accepted, but the sealed recording could not be purged and is retained with its accepted marker: " + purgeErr.Error()
+	if hasSaved {
+		if saved.Owner != caller.Owner || saved.Project != caller.Project || saved.Purpose != req.Purpose || saved.Path == "" || saved.RequestID == "" {
+			uncertainReply(fmt.Errorf("the saved accept request is bound to another owner, project or purpose"))
+			return
+		}
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		rec, rerr := s.backend.writeReceipt(rctx, saved.RequestID)
+		cancel()
+		if rerr == nil && rec.committed() {
+			settleAccepted(rec.Outcome, rec.acceptedRevision(), saved.RequestID)
+			return
+		}
+		if draftActive() {
+			failClaim()
+			s.writeBrowserReviewError(w, http.StatusConflict, "score-draft-active",
+				"save or discard the score draft before accepting a transcription", req.ID, &gaps)
+			return
+		}
+		callCtx := withWriteRequestID(withWritePreconditions(ctx, saved.Revision, saved.SourceRevision, saved.Generation), saved.RequestID)
+		handleAcceptResult(s.backend.write(callCtx, saved.Path, saved.Body, &reply), saved.RequestID)
+		return
 	}
-	writeBrowserReviewJSON(w, http.StatusOK, resp)
+	if snapshot.AcceptUncertain {
+		uncertainReply(fmt.Errorf("an earlier accept may already have been applied and no saved request survives for it; check the score, then Discard or re-analyze"))
+		return
+	}
+	if draftActive() {
+		failClaim()
+		s.writeBrowserReviewError(w, http.StatusConflict, "score-draft-active",
+			"save or discard the score draft before accepting a transcription", req.ID, &gaps)
+		return
+	}
+	requestID, err := newWriteRequestID()
+	if err != nil {
+		failClaim()
+		s.writeBrowserReviewError(w, http.StatusBadGateway, "accept-save-failed",
+			fmt.Sprintf("accept of sealed recording %s was not sent: minting its request_id failed: %v", req.ID, err), req.ID, &gaps)
+		return
+	}
+	bodyMap := make(map[string]any, len(base)+4)
+	for k, v := range base {
+		bodyMap[k] = v
+	}
+	bodyMap["request_id"] = requestID
+	bodyMap["revision"] = revision
+	bodyMap["source_revision"] = sourceRevision
+	bodyMap["generation"] = generation
+	bodyRaw, err := json.Marshal(bodyMap)
+	if err != nil {
+		failClaim()
+		s.writeBrowserReviewError(w, http.StatusBadGateway, "accept-save-failed",
+			fmt.Sprintf("accept of sealed recording %s was not sent: encoding its request failed: %v", req.ID, err), req.ID, &gaps)
+		return
+	}
+	rec := savedAcceptRequest{
+		entryID: req.ID, RequestID: requestID, Purpose: req.Purpose,
+		Owner: caller.Owner, Project: caller.Project, Path: path,
+		Revision: revision, SourceRevision: sourceRevision, Generation: generation,
+		Body: bodyRaw,
+	}
+	// Durably save the exact request (and the pending mark) beside
+	// the sealed entry BEFORE the first POST, while the claim is
+	// still held — nothing is posted if the save fails.
+	if err := s.saveReviewAcceptRequest(rec); err != nil {
+		failClaim()
+		s.writeBrowserReviewError(w, http.StatusBadGateway, "accept-save-failed",
+			fmt.Sprintf("accept of sealed recording %s was not sent: the accept request could not be saved durably beside the sealed entry — the uncertain mark could not be saved and will not survive a restart: %v", req.ID, err), req.ID, &gaps)
+		return
+	}
+	callCtx := withWriteRequestID(withWritePreconditions(ctx, revision, sourceRevision, generation), requestID)
+	handleAcceptResult(s.backend.write(callCtx, path, json.RawMessage(bodyRaw), &reply), requestID)
+}
+
+// possiblyAppliedReviewFailure recognizes a core error reply that may
+// describe a landed write: status >= 500, a preserved path,
+// files_changed, code "write", or a rollback-failure message.
+func possiblyAppliedReviewFailure(failure *backendError) bool {
+	if failure == nil {
+		return false
+	}
+	if failure.Status >= 500 {
+		return true
+	}
+	if len(failure.Data) > 0 {
+		var doc struct {
+			Preserved    json.RawMessage `json:"preserved"`
+			FilesChanged bool            `json:"files_changed"`
+			Code         string          `json:"code"`
+		}
+		if err := json.Unmarshal(failure.Data, &doc); err == nil {
+			if len(doc.Preserved) > 0 || doc.FilesChanged || doc.Code == "write" {
+				return true
+			}
+		}
+	}
+	return strings.Contains(strings.ToLower(failure.Message), "rollback failed")
 }
 
 // reviewKeptHits resolves an instrument accept's kept-hit indices: no
@@ -1177,33 +1466,6 @@ func reviewKeptHits(requested []int, total int) ([]int, string) {
 		seen[i] = true
 	}
 	return append([]int(nil), requested...), ""
-}
-
-// reviewAcceptVerified reports whether exact proof shows this accept
-// was applied, reading the workspace on its own fresh 15 s context
-// derived from (never reusing) the possibly expired commit context.
-// Proof is narrow by design: for a transcription, the workspace source
-// byte-identical to the reviewed source. Nothing else proves an apply
-// -- an instrument accept is proved only by the core's success reply to
-// that request, never by a recorded-asset reference in the score (an
-// earlier default-named take shares it) or by instrument state (an
-// earlier pack shares that). The returned revision is the workspace
-// revision when the read succeeded, proved or not, so a refusal can
-// name the current revision.
-func (s *studioApp) reviewAcceptVerified(ctx context.Context, req browserReviewRequest, state *browserReviewState) (string, bool) {
-	if s.backend == nil {
-		return "", false
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-	defer cancel()
-	var ws workspace
-	if err := s.backend.call(ctx, http.MethodGet, "/api/workspace", nil, &ws); err != nil {
-		return "", false
-	}
-	if req.Purpose == string(analysisPurposeTranscription) && state != nil && state.Transcription != nil && state.Transcription.Source != "" && ws.Source == state.Transcription.Source {
-		return ws.Revision, true
-	}
-	return ws.Revision, false
 }
 
 // backendErrorRevision extracts the current revision a core refusal
@@ -1415,7 +1677,7 @@ func (s *studioApp) reviewEntry(caller takespool.Caller, meta takespool.Metadata
 		head, _ = s.spool.Headroom(caller, meta.ID)
 	}
 	entry := browserReviewEntry{
-		ID: meta.ID, Project: meta.Project, Purpose: meta.Purpose, Revision: meta.Revision, SourceRevision: meta.SourceRevision,
+		ID: meta.ID, Project: meta.Project, Purpose: meta.Purpose, Revision: meta.Revision, SourceRevision: meta.SourceRevision, Generation: generationOrZero(meta.Generation),
 		Track: meta.Track, Scene: meta.Scene, Rate: meta.Rate, Channels: meta.Channels,
 		State: meta.State, Sealed: meta.Sealed, Blocks: meta.Blocks, RawFrames: meta.RawFrames,
 		PCMBytes: meta.PCMBytes, RemainingRawFrames: head.RemainingRawFrames,
@@ -1436,8 +1698,8 @@ func (s *studioApp) reviewEntry(caller takespool.Caller, meta takespool.Metadata
 		}
 		entry.Gaps = state.Gaps
 	}
-	// The persisted mark survives a restart with no in-memory state.
-	if entry.ReviewState != "accepted" && s.reviewAcceptUncertainMarked(meta.ID) {
+	// The persisted marks survive a restart with no in-memory state.
+	if entry.ReviewState != "accepted" && s.reviewAcceptUnsettled(meta.ID) {
 		entry.ReviewState = "accept-uncertain"
 	}
 	return entry
@@ -1486,7 +1748,7 @@ func (s *studioApp) reviewState(caller takespool.Caller, id string) (*browserRev
 		return nil, false
 	}
 	cp := copyReviewState(state)
-	if s.reviewAcceptUncertainMarked(id) {
+	if s.reviewAcceptUnsettled(id) {
 		cp.AcceptUncertain = true
 	}
 	return cp, true
@@ -1585,8 +1847,17 @@ func (s *studioApp) writeBrowserReviewError(w http.ResponseWriter, status int, r
 	if body == "" {
 		body = reason
 	}
+	outcome := ""
+	switch reason {
+	case "accept-uncertain":
+		outcome = "unknown"
+	case "accept-refused":
+		outcome = "refused"
+	case "accept-conflict":
+		outcome = "conflict"
+	}
 	writeBrowserReviewJSON(w, status, browserReviewResponse{
-		Schema: browserReviewSchema, OK: false, Error: body, StopReason: reason, ID: id, Gaps: gaps,
+		Schema: browserReviewSchema, OK: false, Error: body, StopReason: reason, Outcome: outcome, ID: id, Gaps: gaps,
 	})
 }
 

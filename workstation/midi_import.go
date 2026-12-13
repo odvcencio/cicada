@@ -43,7 +43,7 @@ func (s *studioApp) importMIDIPage(ctx *server.Context) gosx.Node {
 		grid = "Exact onsets"
 	}
 	upload := gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", midiImportPath), gosx.Attr("enctype", "multipart/form-data")),
-		hidden("csrf_token", csrf), hidden("back", back), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision),
+		hidden("csrf_token", csrf), hidden("back", back), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 		field("MIDI file", gosx.El("input", gosx.Attrs(gosx.Attr("type", "file"), gosx.Attr("name", "midi"), gosx.Attr("accept", ".mid,.midi,audio/midi"), gosx.BoolAttr("required")))),
 		field("Onset grid", selectInput("grid", grid, []string{"Exact onsets", "1/32", "1/16t", "1/16", "1/8t", "1/8", "1/4"}, "Onset grid")), submit("", "", "Preview import"))
 	if r.Method == http.MethodGet {
@@ -69,12 +69,15 @@ func (s *studioApp) importMIDIPage(ctx *server.Context) gosx.Node {
 				err = fmt.Errorf("commit or discard retained note takes before replacing the song")
 			}
 			if err == nil {
-				err = s.backend.call(r.Context(), http.MethodPost, "/api/source", map[string]string{"revision": revision, "source_revision": sources, "source": source, "label": "Song imported from MIDI"}, nil)
+				err = s.backend.call(r.Context(), http.MethodPost, "/api/source", map[string]string{"revision": revision, "source_revision": sources, "source": source, "label": "Song imported from MIDI", "generation": r.PostFormValue("generation")}, nil)
 			}
 		}
 		if err != nil {
+			var unknown *writeUnknownError
 			var refusal *backendError
-			if errors.As(err, &refusal) {
+			if errors.As(err, &unknown) {
+				ctx.SetStatus(http.StatusBadGateway)
+			} else if errors.As(err, &refusal) {
 				ctx.SetStatus(refusal.Status)
 			} else {
 				ctx.SetStatus(http.StatusUnprocessableEntity)
@@ -132,7 +135,7 @@ func (s *studioApp) importMIDIPage(ctx *server.Context) gosx.Node {
 		gosx.El("p", gosx.Text(header.Filename)), gosx.El("dl", gosx.Attrs(gosx.Attr("class", "import-counts")), gosx.Fragment(counts...)),
 		gosx.El("p", gosx.Text("Melodic parts use piano. Channel 10 uses the built-in drums.")),
 		gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", midiImportPath)),
-			hidden("csrf_token", csrf), hidden("back", back), hidden("revision", revision), hidden("source_revision", sources), hidden("filename", header.Filename),
+			hidden("csrf_token", csrf), hidden("back", back), hidden("revision", revision), hidden("source_revision", sources), hidden("filename", header.Filename), hidden("generation", r.PostFormValue("generation")),
 			gosx.El("details", gosx.El("summary", gosx.Text("Generated score")), gosx.El("textarea", gosx.Attrs(gosx.Attr("name", "source"), gosx.Attr("aria-label", "Generated score"), gosx.BoolAttr("readonly"), gosx.Attr("rows", 12)), gosx.Text(string(source)))),
 			gosx.El("p", gosx.Text("Download a separate score, or replace "+v.Filename+" in one Undo step.")),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")),

@@ -614,7 +614,7 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 		}
 	}
 	form := func(name string, children ...gosx.Node) gosx.Node {
-		return ui.Form(ui.FormProps{Action: "/__actions/" + name, CSRF: csrf, Revision: v.Revision, ReturnTo: contextURL(patternURL(p.ID, step, lane, octave)), Class: "action-form"}, append([]gosx.Node{hidden("octave", octave), hidden("source_revision", v.SourceRevision), hidden("track", track), hidden("scene", scene), hidden("context_placement", placement)}, children...)...)
+		return ui.Form(ui.FormProps{Action: "/__actions/" + name, CSRF: csrf, Revision: v.Revision, ReturnTo: contextURL(patternURL(p.ID, step, lane, octave)), Class: "action-form"}, append([]gosx.Node{hidden("octave", octave), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("track", track), hidden("scene", scene), hidden("context_placement", placement)}, children...)...)
 	}
 	settings := form("pattern", hidden("action", "settings"), hidden("pattern", p.ID), field("Swing (%)", numberInput("swing", strconv.FormatFloat(float64(p.SwingPercent100)/100, 'f', -1, 64), "50", "75")), field("Gate (%)", wholeInput("gate", int(p.GatePercent), 10, 100)), field("Transpose (semitones)", wholeInput("transpose", int(p.Transpose), -24, 24)), submit("", "", "Save timing"), gridFormStatus(ctx, p.ID, "settings"))
 	if p.Kind == "drums" {

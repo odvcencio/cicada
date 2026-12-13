@@ -200,7 +200,7 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 		field("Punch in", vocalPunchInput("recordStart", "@1.1.1", meterOff)),
 		field("Punch out", vocalPunchInput("recordEnd", vocalPosition(p.MeterMap(), end), meterOff)))
 	controls := ui.Form(ui.FormProps{Action: "/__actions/take", CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form"},
-		hidden("timeline", "on"), hidden("source_revision", v.SourceRevision), hidden("elasticPresent", "on"),
+		hidden("timeline", "on"), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("elasticPresent", "on"),
 		field("Vocal track", selectInput("track", chosen, tracks, "Vocal track")), sectionPicker, punchFields,
 		field("Passes", selectInput("passes", passes, []string{"1", "2", "3", "4", "5", "6", "7", "8"}, "Passes")),
 		button("record", "Record take", active || len(tracks) == 0), button("stop", "Finish take", !active), fullSong, useLoop)
@@ -284,9 +284,9 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 							fmtNum := func(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
 							playbackEditor = gosx.El("details", gosx.El("summary", gosx.Text("Edit playback amp on "+chosen)),
 								gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("These settings belong to the song. Saving enables this amp; monitor settings remain separate.")),
-								s.form(v, csrf, "session", "mixer", hidden("source_revision", v.SourceRevision), hidden("action", "amp-chain"), hidden("track", chosen),
+								s.form(v, csrf, "session", "mixer", hidden("action", "amp-chain"), hidden("track", chosen),
 									field("Playback drive", numberInput("ampDrive", fmtNum(number("drive", .35)), "0", "1")), field("Playback tone", numberInput("ampTone", fmtNum(number("tone", .5)), "0", "1")), field("Playback output (dB)", numberInput("ampOutput", fmtNum(number("output", 0)), "-24", "12")), field("Playback cabinet", ampCabinetChoices("ampCabinet", fxCab)), submit("", "", "Save playback amp")),
-								s.form(v, csrf, "session", "mixer", hidden("source_revision", v.SourceRevision), hidden("path", name+".bypass"), hidden("valueType", "bool"), field("Playback amp bypass", selectInput("value", map[bool]string{true: "true", false: "false"}[fx.Params["bypass"].Text == "true" || fx.Params["bypass"].Text == "on"], []string{"false", "true"}, "Playback amp bypass")), submit("", "", "Set playback bypass")))
+								s.form(v, csrf, "session", "mixer", hidden("path", name+".bypass"), hidden("valueType", "bool"), field("Playback amp bypass", selectInput("value", map[bool]string{true: "true", false: "false"}[fx.Params["bypass"].Text == "true" || fx.Params["bypass"].Text == "on"], []string{"false", "true"}, "Playback amp bypass")), submit("", "", "Set playback bypass")))
 						}
 						break
 					}
@@ -296,7 +296,7 @@ func (s *studioApp) vocals(ctx *server.Context, v workspace, csrf string) gosx.N
 		guitar = gosx.El("details", gosx.El("summary", gosx.Text("Guitar playback sound")),
 			gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.Attr("data-guitar-monitor-summary", "")), gosx.Text(fmt.Sprintf("Saved monitor sound: drive %.2f, tone %.2f, output %.1f dB, %s cabinet. Takes stay dry. Apply this sound to a track to hear it on playback; reapply after changing the monitor sound.", audio.Options.AmpDrive, audio.Options.AmpTone, audio.Options.AmpOutput, cabinet[cab]))),
 			gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(trackSound)), playbackEditor, ampAutomationLinks(ctx, v.Project, chosen),
-			gosx.El("div", gosx.Attrs(gosx.Attr("data-guitar-monitor", "")), s.form(v, csrf, "session", "mixer", hidden("source_revision", v.SourceRevision), hidden("action", "amp-chain"), field("Recording track", selectInput("track", chosen, tracks, "Recording track for guitar sound")),
+			gosx.El("div", gosx.Attrs(gosx.Attr("data-guitar-monitor", "")), s.form(v, csrf, "session", "mixer", hidden("action", "amp-chain"), field("Recording track", selectInput("track", chosen, tracks, "Recording track for guitar sound")),
 				hidden("ampDrive", strconv.FormatFloat(audio.Options.AmpDrive, 'f', -1, 64)), hidden("ampTone", strconv.FormatFloat(audio.Options.AmpTone, 'f', -1, 64)), hidden("ampOutput", strconv.FormatFloat(audio.Options.AmpOutput, 'f', -1, 64)), hidden("ampCabinet", strconv.Itoa(cab)), gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("disabled", !audio.Options.AmpEnabled)), gosx.Text("Apply saved amp to track")))))
 	}
 
@@ -484,7 +484,7 @@ func (s *studioApp) vocalLanes(ctx *server.Context, v workspace, csrf, track str
 	}
 	form := func(children ...gosx.Node) gosx.Node {
 		return ui.Form(ui.FormProps{Action: "/__actions/take", CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form"},
-			append([]gosx.Node{hidden("source_revision", v.SourceRevision)}, children...)...)
+			append([]gosx.Node{hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation)}, children...)...)
 	}
 	props.GainDB = control.VocalPhraseGain(props.Phrases, props.Selected, control.VocalRange{Start: props.Start, End: props.Stop})
 	props.Edits = control.VocalPhraseEdits(props.Phrases, props.Selected, control.VocalRange{Start: props.Start, End: props.Stop})

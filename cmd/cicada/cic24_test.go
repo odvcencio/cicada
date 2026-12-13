@@ -20,6 +20,12 @@ import (
 
 type cic24Doc struct {
 	OK                  bool   `json:"ok"`
+	Outcome             string `json:"outcome"`
+	RequestID           string `json:"request_id"`
+	Replayed            bool   `json:"replayed"`
+	Generation          string `json:"generation"`
+	GenerationAfter     string `json:"generation_after"`
+	CurrentGeneration   string `json:"current_generation"`
 	Written             bool   `json:"written"`
 	Published           bool   `json:"published"`
 	HistoryRecorded     bool   `json:"history_recorded"`
@@ -46,7 +52,7 @@ type cic24Doc struct {
 func cic24Run(t *testing.T, args ...string) (cic24Doc, error) {
 	t.Helper()
 	var stdout bytes.Buffer
-	err := applyCommandWithHooks(append(args, "--json"), &stdout, nil)
+	err := applyCommandWithHooks(append(cic24c1AutofillArgs(t, args), "--json"), &stdout, nil)
 	var doc cic24Doc
 	if decErr := json.Unmarshal(stdout.Bytes(), &doc); decErr != nil {
 		t.Fatalf("apply --json is not one JSON document: %v\n%s", decErr, stdout.String())
@@ -203,19 +209,19 @@ func TestCIC24ApplyFailureStagesRecover(t *testing.T) {
 			}
 			wantOp := doc.OperationID
 			if tc.stage == "staged" {
-				// Nothing was published, so reconcile discarded the failed
-				// operation: the first writing command stops with a
-				// recovered (discarded) receipt, and applying again after
-				// re-reading is a fresh operation.
+				// Nothing was published: reconcile discards this same
+				// request's staged operation, and the identical resend
+				// executes in the same invocation (no receipt exists yet,
+				// so there is nothing to replay). A further identical
+				// resend replays instead of writing again.
 				rec, err := cic24Run(t, score, env, "--write")
-				if err == nil || rec.OK || rec.Error == nil || rec.Error.Code != "recovered" || rec.Recovered == nil || rec.Recovered.OperationID != doc.OperationID || rec.Recovered.Outcome != "discarded" || rec.Recovered.FilesChanged {
-					t.Fatalf("re-apply after staged failure should stop with recovered/discarded: %v %+v recovered=%+v", err, rec.Error, rec.Recovered)
+				if err != nil || !rec.OK || !rec.Written {
+					t.Fatalf("re-apply after staged failure should execute after discarding its own operation: %v %+v err=%+v", err, rec, rec.Error)
 				}
 				re031, err := cic24Run(t, score, env, "--write")
-				if err != nil || !re031.OK {
-					t.Fatalf("re-apply after staged discard: %v %+v", err, re031.Error)
+				if err != nil || !re031.OK || !re031.Replayed || re031.Written {
+					t.Fatalf("re-apply after staged execution should replay: %v %+v", err, re031.Error)
 				}
-				_ = re031
 				wantOp = cic24EntryOp(t, score)
 			}
 			if cic24Pending(t, score) {
@@ -331,8 +337,8 @@ func TestCIC24UndoFailureStagesRecover(t *testing.T) {
 }
 
 // An external write between an interrupted publication and the next command
-// makes recovery ambiguous: the command refuses under `write`, names the
-// file, preserves the hand edit and keeps the pending record.
+// makes recovery ambiguous: the command refuses with recovery_conflict,
+// names the file, preserves the hand edit and keeps the pending record.
 func TestCIC24AmbiguousRecoveryPreservesExternalWrite(t *testing.T) {
 	dir, score, parts := undoMultiProject(t)
 	env := cic24Envelope(t, dir, cic24Rename)
@@ -348,7 +354,7 @@ func TestCIC24AmbiguousRecoveryPreservesExternalWrite(t *testing.T) {
 	mainAfterFailure := readFileString(t, score)
 
 	refused, err := cic24Run(t, score, env, "--write")
-	if err == nil || refused.OK || refused.Error == nil || refused.Error.Code != "write" {
+	if err == nil || refused.OK || refused.Error == nil || refused.Error.Code != "recovery_conflict" || refused.Outcome != "conflict" {
 		t.Fatalf("ambiguous recovery was not refused: %v %+v", err, refused)
 	}
 	if !strings.Contains(refused.Error.Message, "parts/tracks.cicada") || !strings.Contains(refused.Error.Message, doc.OperationID) {
@@ -671,11 +677,14 @@ func TestCIC24a2WriteAfterInterruptedApplyReportsRecovery(t *testing.T) {
 		t.Fatalf("setup interruption: %v %+v", err, doc)
 	}
 	rec, err := cic24Run(t, score, env, "--write")
-	if err == nil || rec.OK || rec.Error == nil || rec.Error.Code != "recovered" || rec.Recovered == nil || rec.Recovered.OperationID != doc.OperationID || rec.Recovered.Outcome != "completed" || !rec.Recovered.FilesChanged {
-		t.Fatalf("retried apply should stop with recovered/completed: %v %+v recovered=%+v", err, rec.Error, rec.Recovered)
+	// Reconcile completed this same request and stored its receipt, so
+	// the identical resend replays that receipt (written:false) instead
+	// of reporting a recovered stop.
+	if err != nil || !rec.OK || !rec.Replayed || rec.Written || rec.Outcome != "committed" || rec.GenerationAfter != "1" {
+		t.Fatalf("retried apply should replay the recovered receipt: %v %+v recovered=%+v", err, rec, rec.Recovered)
 	}
-	if !rec.Written || !rec.HistoryRecorded || !rec.LogAppended || rec.RecoveryPending {
-		t.Fatalf("recovered receipt does not say what changed: %+v", rec)
+	if rec.RecoveryPending {
+		t.Fatalf("replayed receipt should not report recovery pending: %+v", rec)
 	}
 	if cic24Pending(t, score) {
 		t.Fatal("pending record survived reconcile")
@@ -768,17 +777,20 @@ func TestCIC24a2BusyWriterDoesNotReconcilePending(t *testing.T) {
 	if err := cmd.Wait(); err == nil {
 		t.Fatal("killed lock helper exited cleanly")
 	}
-	// The next writer now reconciles the orphaned record and stops
-	// (discarded: nothing was published), then a retry applies cleanly.
+	// The next writer reconciles the orphaned record (discarded: nothing
+	// was published) -- it is this same request's staged operation, so
+	// the identical resend executes in the same invocation, and the
+	// following identical resend replays.
 	rec, err := cic24Run(t, score, env, "--write")
-	if err == nil || rec.Recovered == nil || rec.Recovered.Outcome != "discarded" || rec.Recovered.OperationID != doc.OperationID {
-		t.Fatalf("writer after kill should recover/discard: %v %+v recovered=%+v", err, rec.Error, rec.Recovered)
+	if err != nil || !rec.OK || !rec.Written || rec.Recovered != nil {
+		t.Fatalf("writer after kill should discard its own staged operation and apply: %v %+v recovered=%+v", err, rec, rec.Recovered)
 	}
 	if cic24Pending(t, score) {
 		t.Fatal("pending record survived reconcile after kill")
 	}
-	if doc, err := cic24Run(t, score, env, "--write"); err != nil || !doc.OK || !doc.Written {
-		t.Fatalf("apply after recovery: %v %+v", err, doc.Error)
+	_ = doc
+	if doc, err := cic24Run(t, score, env, "--write"); err != nil || !doc.OK || !doc.Replayed || doc.Written {
+		t.Fatalf("apply after recovery should replay: %v %+v", err, doc.Error)
 	}
 	requireValid(t, score)
 }
@@ -836,9 +848,15 @@ func TestCIC24a2StudioBusySaveDoesNotReconcilePending(t *testing.T) {
 // quick start states that rule, and following it takes exactly one undo.
 func TestCIC24a3DocumentedLoopAfterRecoveredUndoTakesOneStep(t *testing.T) {
 	quick := strings.Join(strings.Fields(agentguide.QuickStart), " ")
-	for _, want := range []string{"Resend a write that did not return ok unchanged, with the same revision.", "Never put a new revision on a resend.", "revision_after your preview reported"} {
+	rule := []string{"Give each write a fresh `request_id` and save the full request.", "On no reply, `publication_busy`, `recovered`, `read` or `write`, retry unchanged up to three times with backoff.", "Count `committed` even after Undo, fix `refused` with a new ID and stop on any unresolved outcome."}
+	for _, want := range rule {
 		if !strings.Contains(quick, want) {
-			t.Fatalf("quick start does not state the one resend rule (%q missing)", want)
+			t.Fatalf("quick start does not state the three-sentence rule (%q missing)", want)
+		}
+	}
+	for _, stale := range []string{"Resend a write that did not return ok unchanged, with the same revision.", "Never put a new revision on a resend.", "revision_after your preview reported"} {
+		if strings.Contains(quick, stale) {
+			t.Fatalf("quick start still states the old resend rule (%q present)", stale)
 		}
 	}
 	t.Setenv("CICADA_PUBLICATION_LOCK_DIR", filepath.Join(t.TempDir(), "locks"))
@@ -852,7 +870,7 @@ func TestCIC24a3DocumentedLoopAfterRecoveredUndoTakesOneStep(t *testing.T) {
 	if err != nil || !preview.OK {
 		t.Fatalf("undo preview: %v %+v", err, preview.Error)
 	}
-	args := []string{"--undo", "--write", "--revision", preview.RevisionBefore, "--source-revision", preview.SourceRevision}
+	args := []string{"--undo", "--write", "--request-id", cic24c1ID(t), "--revision", preview.RevisionBefore, "--source-revision", preview.SourceRevision, "--generation", preview.Generation}
 	cic24FailAt(t, "entry")
 	interrupted, err := cic24Run(t, append([]string{score}, args...)...)
 	if err == nil || !interrupted.RecoveryPending || interrupted.OperationID == "" {
@@ -949,8 +967,8 @@ func TestCIC24a3StudioAmbiguousSaveAnswers409WithCode(t *testing.T) {
 		Intents: []edits.Intent{&edits.SetParam{Entity: "param:bass.level", Value: json.RawMessage(`-3`)}},
 	})
 	body := r.Body.String()
-	if r.Code != 409 || !strings.Contains(body, `"code":"write"`) || strings.Contains(body, "recovery_ambiguous") || !strings.Contains(body, `"recovery_pending":true`) || !strings.Contains(body, `"written":false`) || !strings.Contains(body, doc.OperationID) {
-		t.Fatalf("Studio ambiguous save: %d %s (want 409 code write, recovery_pending, op %s)", r.Code, body, doc.OperationID)
+	if r.Code != 409 || !strings.Contains(body, `"code":"recovery_conflict"`) || strings.Contains(body, "recovery_ambiguous") || !strings.Contains(body, `"recovery_pending":true`) || !strings.Contains(body, `"written":false`) || !strings.Contains(body, doc.OperationID) {
+		t.Fatalf("Studio ambiguous save: %d %s (want 409 code recovery_conflict, recovery_pending, op %s)", r.Code, body, doc.OperationID)
 	}
 }
 
@@ -967,7 +985,7 @@ func cic24a4Envelope(t *testing.T, score, dir, intent string) (string, cic24Doc)
 	if preview.RevisionBefore == "" || preview.SourceRevision == "" {
 		t.Fatalf("preview lacks revisions: %+v", preview)
 	}
-	env := fmt.Sprintf(`{"version":1,"revision":%q,"source_revision":%q,"intents":[%s]}`, preview.RevisionBefore, preview.SourceRevision, intent)
+	env := fmt.Sprintf(`{"version":1,"request_id":%q,"revision":%q,"source_revision":%q,"generation":%q,"intents":[%s]}`, cic24c1ID(t), preview.RevisionBefore, preview.SourceRevision, preview.Generation, intent)
 	path := filepath.Join(dir, "intents.json")
 	if err := os.WriteFile(path, []byte(env), 0o644); err != nil {
 		t.Fatal(err)
@@ -1070,20 +1088,20 @@ func TestCIC24a4UndoRevisionRefusesStaleAndResent(t *testing.T) {
 	if err != nil || !preview.OK {
 		t.Fatalf("undo preview: %v %+v", err, preview.Error)
 	}
-	stale := cic24RunArgs(t, score, "--undo", "--write", "--revision", preview.RevisionAfter)
+	stale := cic24RunArgs(t, score, "--undo", "--write", "--request-id", cic24c1ID(t), "--revision", preview.RevisionAfter, "--source-revision", preview.SourceRevision, "--generation", preview.Generation)
 	if stale.Error == nil || stale.Error.Code != "revision_mismatch" {
 		t.Fatalf("undo with revision_after as revision should refuse revision_mismatch: %+v", stale.Error)
 	}
 	if c, _, _ := cic24State(t, score); c != 2 {
 		t.Fatalf("stale undo moved cursor to %d, want 2", c)
 	}
-	args := []string{"--undo", "--write", "--revision", preview.RevisionBefore, "--source-revision", preview.SourceRevision}
+	args := []string{"--undo", "--write", "--request-id", cic24c1ID(t), "--revision", preview.RevisionBefore, "--source-revision", preview.SourceRevision, "--generation", preview.Generation}
 	if d, err := cic24Run(t, append([]string{score}, args...)...); err != nil || !d.OK {
 		t.Fatalf("undo with previewed revisions: %v %+v", err, d.Error)
 	}
 	again := cic24RunArgs(t, append([]string{score}, args...)...)
-	if again.Error == nil || again.Error.Code != "revision_mismatch" {
-		t.Fatalf("resent undo should refuse revision_mismatch, got %+v ok=%v", again.Error, again.OK)
+	if again.Error != nil || !again.OK || !again.Replayed || again.Written {
+		t.Fatalf("resent undo should replay its receipt, got %+v ok=%v", again.Error, again.OK)
 	}
 	if c, n, _ := cic24State(t, score); c != 1 || n != 2 {
 		t.Fatalf("resent undo took a second step: cursor %d of %d, want 1 of 2", c, n)
@@ -1122,7 +1140,7 @@ func TestCIC24a4DocumentedLoopUndoThenStudioSave(t *testing.T) {
 	if err != nil || !preview.OK {
 		t.Fatalf("undo preview: %v %+v", err, preview.Error)
 	}
-	args := []string{"--undo", "--write", "--revision", preview.RevisionBefore, "--source-revision", preview.SourceRevision}
+	args := []string{"--undo", "--write", "--request-id", cic24c1ID(t), "--revision", preview.RevisionBefore, "--source-revision", preview.SourceRevision, "--generation", preview.Generation}
 	cic24FailAt(t, "entry")
 	interrupted, _ := cic24Run(t, append([]string{score}, args...)...)
 	if interrupted.OK || !interrupted.RecoveryPending {
@@ -1350,7 +1368,7 @@ func TestCIC24a4MCPUndoRedoRevision(t *testing.T) {
 		t.Fatalf("mcp undo preview lacks revisions: %+v", previewRaw)
 	}
 	call := func(revision, source string) (applyDocument, bool) {
-		raw, isErr := mcpUndoRedo(json.RawMessage(fmt.Sprintf(`{"score":%q,"write":true,"revision":%q,"source_revision":%q}`, rel, revision, source)), false)
+		raw, isErr := mcpUndoRedo(json.RawMessage(fmt.Sprintf(`{"score":%q,"write":true,"request_id":%q,"revision":%q,"source_revision":%q,"generation":%q}`, rel, cic24c1ID(t), revision, source, preview.Generation)), false)
 		doc, _ := raw.(applyDocument)
 		return doc, isErr
 	}
@@ -1370,6 +1388,11 @@ func TestCIC24a4MCPUndoRedoRevision(t *testing.T) {
 
 func TestCIC24a4DocsStateOneResendRule(t *testing.T) {
 	rule := []string{
+		"Give each write a fresh `request_id` and save the full request.",
+		"On no reply, `publication_busy`, `recovered`, `read` or `write`, retry unchanged up to three times with backoff.",
+		"Count `committed` even after Undo, fix `refused` with a new ID and stop on any unresolved outcome.",
+	}
+	staleRule := []string{
 		"Resend a write that did not return ok unchanged, with the same revision.",
 		"Never put a new revision on a resend.",
 		"if it equals the revision_after your preview reported, your edit is in",
@@ -1387,6 +1410,14 @@ func TestCIC24a4DocsStateOneResendRule(t *testing.T) {
 		for _, sentence := range rule {
 			if !strings.Contains(joined, sentence) {
 				t.Fatalf("%s does not state the resend rule %q", name, sentence)
+			}
+		}
+		for _, sentence := range staleRule {
+			if strings.Contains(joined, sentence) {
+				t.Fatalf("%s still states the old resend rule %q", name, sentence)
+			}
+			if strings.Contains(joined, "infer success from revision_after") {
+				t.Fatalf("%s still keys success on revision_after", name)
 			}
 		}
 	}

@@ -59,7 +59,7 @@ func TestUpgradeThenConvertAndSplitInOneEnvelope(t *testing.T) {
 			path, manifest := writeEditionOneProject(t)
 			file := filepath.Join(filepath.Dir(path), "intents.json")
 			writeApplyEnvelope(t, file, edits.Envelope{Version: 1, Intents: c.intents})
-			if err := applyCommandWithHooks([]string{path, file, "--write"}, io.Discard, nil); err != nil {
+			if err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{path, file, "--write"}), io.Discard, nil); err != nil {
 				t.Fatal(err)
 			}
 			source, _ := os.ReadFile(path)

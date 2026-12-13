@@ -215,7 +215,7 @@ func (s *studioApp) mixer(ctx *server.Context, v workspace, csrf string) gosx.No
 		target.Set("deviceTrack", c.Address())
 		return "/studio?" + target.Encode()
 	}
-	chorusFields := []gosx.Node{hidden("source_revision", v.SourceRevision), hidden("action", "add-chorus"), field("Chorus name", textInput("name", "chorus")), submit("", "", "Create chorus")}
+	chorusFields := []gosx.Node{hidden("action", "add-chorus"), field("Chorus name", textInput("name", "chorus")), submit("", "", "Create chorus")}
 	if v.Edition == 1 {
 		chorusFields = append(chorusFields, upgradeConfirm())
 	}
@@ -503,7 +503,6 @@ func (s *studioApp) addBusControl(v workspace, csrf string, mixer mixerState) go
 		body = gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Group buses are full (8)."))
 	} else {
 		fields := []gosx.Node{
-			hidden("source_revision", v.SourceRevision),
 			hidden("action", "add-bus"),
 			field("Bus name", textInput("name", "")),
 			field("Out", selectInput("out", "master", []string{"master", "music"})),
@@ -528,7 +527,7 @@ func (s *studioApp) removeBusAction(v workspace, csrf string, c mixerChannel) []
 		gosx.El("details", gosx.Attrs(gosx.Attr("class", "bus-rename"), gosx.Attr("data-bus-rename", c.ID), gosx.BoolAttr("data-discard-on-close")),
 			gosx.El("summary", gosx.Text("Rename bus")),
 			s.form(v, csrf, "mixer", "bus-rename", hidden("bus", c.ID), field("Bus name", textInput("name", c.ID)), submit("", "", "Rename bus"))),
-		s.form(v, csrf, "mixer", "mixer", hidden("source_revision", v.SourceRevision), hidden("action", "remove-bus"), hidden("bus", c.ID), submit("", "", "Remove bus")),
+		s.form(v, csrf, "mixer", "mixer", hidden("action", "remove-bus"), hidden("bus", c.ID), submit("", "", "Remove bus")),
 	}
 }
 
@@ -551,7 +550,7 @@ func (s *studioApp) addSend(v workspace, csrf string, c mixerChannel, mixer mixe
 	if len(options) == 0 {
 		return gosx.Fragment()
 	}
-	fields := []gosx.Node{hidden("source_revision", v.SourceRevision), field("Send to", gosx.El("select", gosx.Attrs(gosx.Attr("name", "path")), gosx.Fragment(options...))), field("Level (-60dB to 0dB, or gain 0 to 1)", textInput("value", "-12dB"))}
+	fields := []gosx.Node{field("Send to", gosx.El("select", gosx.Attrs(gosx.Attr("name", "path")), gosx.Fragment(options...))), field("Level (-60dB to 0dB, or gain 0 to 1)", textInput("value", "-12dB"))}
 	fields = append(fields, submit("", "", "Add send"))
 	return s.form(v, csrf, "mixer", "mixer", fields...)
 }

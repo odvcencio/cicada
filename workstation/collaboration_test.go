@@ -56,7 +56,7 @@ func sharedTestApp(t *testing.T, state *sharedTestBackend) string {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/workspace":
-			_ = json.NewEncoder(w).Encode(workspace{Source: state.source, Revision: state.revision, Filename: "shared.cicada", Valid: true})
+			_ = json.NewEncoder(w).Encode(workspace{Source: state.source, SourceRevision: "sources-" + state.revision, Generation: fmt.Sprint(state.writes), Revision: state.revision, Filename: "shared.cicada", Valid: true})
 		case "/api/collaboration/store":
 			if r.Method == "GET" {
 				if state.stored == nil {
@@ -88,7 +88,7 @@ func sharedTestApp(t *testing.T, state *sharedTestBackend) string {
 			state.writes++
 			state.source = request["source"]
 			state.revision = fmt.Sprintf("saved-%d", state.writes)
-			_ = json.NewEncoder(w).Encode(map[string]string{"revision": state.revision})
+			_ = json.NewEncoder(w).Encode(map[string]string{"revision": state.revision, "request_id": fmt.Sprint(request["request_id"]), "outcome": "committed", "generation_after": fmt.Sprint(state.writes)})
 		default:
 			_, _ = io.WriteString(w, `{}`)
 		}

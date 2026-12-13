@@ -86,7 +86,7 @@ func bindDetailsDiscard(root js.Value) func() {
 		// on a message (the refusal toast and its close button) belongs to the same
 		// task, so it keeps the draft. Another panel's summary still closes this
 		// one, through the shared name of the details group.
-		if workspacePresent(target) && target.Get("closest").Type() == js.TypeFunction && workspacePresent(target.Call("closest", "[data-dismiss-scope], [data-gosx-toast-host], .workspace-feedback")) {
+		if workspacePresent(target) && target.Get("closest").Type() == js.TypeFunction && workspacePresent(target.Call("closest", "#transport-form, [data-dismiss-scope], [data-gosx-toast-host], .workspace-feedback")) {
 			return nil
 		}
 		// The status message takes no pointer events (the phone navigation sits

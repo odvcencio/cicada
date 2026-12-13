@@ -29,7 +29,7 @@ func (s *studioApp) keepOverdub(ctx *action.Context, d draft, take control.Recor
 	if err := s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/workspace", nil, &v); err != nil {
 		return "", domainActionError(err)
 	}
-	if v.Project == nil || v.Revision != d.Revision || v.SourceRevision != d.SourceRevision {
+	if v.Project == nil || v.Revision != d.Revision || v.SourceRevision != d.SourceRevision || (d.Generation != "" && v.Generation != d.Generation) {
 		return "", action.Error(http.StatusConflict, "The song changed after recording. The pass is retained for review.")
 	}
 	name := overdubName(v.Project, take.Track)
@@ -44,7 +44,7 @@ func (s *studioApp) keepOverdub(ctx *action.Context, d draft, take control.Recor
 	intent := &edit.RecordOverdub{Track: recorded.Track, Name: name, StartTick: take.Loop.Start, LengthTicks: take.Loop.End - take.Loop.Start, Notes: recorded.Notes, Groups: recorded.Groups}
 	request := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, d.SourceRevision)
 	request = context.WithValue(request, renderCompareTimeoutKey{}, true)
-	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: d.Revision, Intents: []edit.Intent{intent}}
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: d.Revision, SourceRevision: v.SourceRevision, Generation: v.Generation, Intents: []edit.Intent{intent}}
 	if err := s.backend.call(request, http.MethodPost, "/api/intents", env, nil); err != nil {
 		return "", domainActionError(err)
 	}
@@ -74,7 +74,7 @@ func overdubReview(v workspace, csrf, key string, draft draft, take control.Reco
 	meter := v.Project.MeterMap()
 	target := "/?panel=live"
 	form := ui.Form(ui.FormProps{Action: "/__actions/note-commit", CSRF: csrf, Revision: v.Revision, ReturnTo: target, Class: "action-form"},
-		hidden("takeId", key), hidden("source_revision", v.SourceRevision),
+		hidden("takeId", key), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 		gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "intent"), gosx.Attr("value", "overdub"), gosx.Attr("class", "primary"),
 			gosx.Attr("disabled", draft.Revision != v.Revision || draft.SourceRevision != v.SourceRevision)), gosx.Text("Keep as new layer")),
 		submit("intent", "discard", "Discard note take"))
@@ -94,7 +94,7 @@ func clipOverdubForm(v workspace, csrf string, q url.Values, pattern string) gos
 		return gosx.Fragment()
 	}
 	return gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", "/__actions/overdub-start"), gosx.BoolAttr("data-gosx-native"), gosx.Attr("class", "clip-overdub-form")),
-		hidden("csrf_token", csrf), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision), hidden("placement", place.ID),
+		hidden("csrf_token", csrf), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("placement", place.ID),
 		submit("", "", "Record over clip"))
 }
 
@@ -123,7 +123,7 @@ func (s *studioApp) startClipOverdub(ctx *action.Context) error {
 		return domainActionError(err)
 	}
 	f := ctx.FormData
-	if v.Revision == "" || v.SourceRevision == "" || f["revision"] != v.Revision || f["source_revision"] != v.SourceRevision {
+	if v.Revision == "" || v.SourceRevision == "" || f["revision"] != v.Revision || f["source_revision"] != v.SourceRevision || (v.Generation != "" && f["generation"] != v.Generation) {
 		return action.Error(http.StatusConflict, "The score changed. Refresh Clip before recording.")
 	}
 	place := overdubPlacement(v.Project, f["placement"])

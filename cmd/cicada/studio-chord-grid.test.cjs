@@ -103,7 +103,9 @@ test('qualification grid sends the displayed project receipt without adopting an
     vm.runInNewContext(sendSource,state);
     assert.equal(await state.send(path,{pattern:'line',step:0}),false);
     assert.equal(requests.length,1);
-    assert.equal(requests[0].body.source_revision,path==='/api/source'?undefined:'displayed-project');
+    assert.equal(requests[0].body.source_revision,'displayed-project');
+    assert.equal(requests[0].body.generation,'0');
+    assert.match(requests[0].body.request_id,/^[0-9a-f]{32}$/);
     assert.equal(state.document.body.dataset.sourceRevision,'displayed-project');
   }
 });

@@ -53,7 +53,7 @@ func newMCPLiveStudioServer(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, content := range map[string]string{
-		"cicada.mod": "project studio\ncicada 2\nentry \"main.cicada\"\n",
+		"cicada.mod":  "project studio\ncicada 2\nentry \"main.cicada\"\n",
 		"main.cicada": "cicada 2\ntitle \"Studio Bridge\"\ntempo 120\nkey a minor\n\ntrack bass acid { cutoff = 620Hz }\ntrack drums drums {}\n\npattern riff { a1 . c2 . e2 . a1 . }\npattern beat drums {\n  bd: x... x...\n  ch: ..x. ..x.\n}\nscene main { bass = riff drums = beat }\nsong { main }\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
@@ -97,13 +97,14 @@ func TestMCPLiveStudioBridge(t *testing.T) {
 		t.Fatalf("studio_propose: isError=%v doc=%v", isError, prop)
 	}
 
-	applied, isError := mcpDocument(t, "studio_apply", `{"studio_url":`+string(mustMarshal(studioURL))+`,"revision":`+string(mustMarshal(rev0))+`,"source_revision":`+string(mustMarshal(srcRev0))+`,"intents":[{"kind":"setparam","entity":"param:bass.level","value":"-4dB"}],"author":"agent"}`)
+	applied, isError := mcpDocument(t, "studio_apply", `{"studio_url":`+string(mustMarshal(studioURL))+`,"revision":`+string(mustMarshal(rev0))+`,"source_revision":`+string(mustMarshal(srcRev0))+`,"request_id":`+string(mustMarshal(cic24c1ID(t)))+`,"generation":"0","intents":[{"kind":"setparam","entity":"param:bass.level","value":"-4dB"}],"author":"agent"}`)
 	if isError || applied["schema"] != studioApplySchema || applied["ok"] != true || applied["revision_after"] == "" || applied["revision_after"] == rev0 {
 		t.Fatalf("studio_apply intents: isError=%v doc=%v", isError, applied)
 	}
 	rev1, _ := applied["revision_after"].(string)
+	srcRev1, _ := applied["source_revision"].(string)
 
-	shaped, isError := mcpDocument(t, "studio_apply", `{"studio_url":`+string(mustMarshal(studioURL))+`,"revision":`+string(mustMarshal(rev1))+`,"create_action":"shape","params":{"track":"bass","direction":"brighter"}}`)
+	shaped, isError := mcpDocument(t, "studio_apply", `{"studio_url":`+string(mustMarshal(studioURL))+`,"revision":`+string(mustMarshal(rev1))+`,"source_revision":`+string(mustMarshal(srcRev1))+`,"request_id":`+string(mustMarshal(cic24c1ID(t)))+`,"generation":"1","create_action":"shape","params":{"track":"bass","direction":"brighter"}}`)
 	if isError || shaped["schema"] != studioApplySchema || shaped["ok"] != true || shaped["action"] != "create:shape" || shaped["revision_after"] == rev1 {
 		t.Fatalf("studio_apply create_action: isError=%v doc=%v", isError, shaped)
 	}
@@ -150,7 +151,8 @@ func TestMCPClosedLoopCreationAndUndoRedo(t *testing.T) {
 	}
 
 	// Apply an edit via MCP with revision check.
-	applied, isError := mcpDocument(t, "apply", `{"score":"sketch.cicada","revision":"`+rev0+`","intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}],"write":true,"author":"mcp-test"}`)
+	applyIntents := `,"intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}]`
+	applied, isError := mcpDocument(t, "apply", mcpKeyedWrite(t, "apply", "sketch.cicada", applyIntents, applyIntents+`,"author":"mcp-test"`))
 	if isError || applied["schema"] != applySchema || applied["written"] != true || applied["changed"] != true {
 		t.Fatalf("mcp apply: isError=%v doc=%v", isError, applied)
 	}
@@ -167,11 +169,11 @@ func TestMCPClosedLoopCreationAndUndoRedo(t *testing.T) {
 	}
 
 	// Undo & redo restore exact revisions.
-	undone, isError := mcpDocument(t, "undo", `{"score":"sketch.cicada","write":true}`)
+	undone, isError := mcpDocument(t, "undo", mcpKeyedWrite(t, "undo", "sketch.cicada", "", ""))
 	if isError || undone["written"] != true || undone["revision_after"] != rev0 {
 		t.Fatalf("mcp undo: isError=%v doc=%v", isError, undone)
 	}
-	redone, isError := mcpDocument(t, "redo", `{"score":"sketch.cicada","write":true}`)
+	redone, isError := mcpDocument(t, "redo", mcpKeyedWrite(t, "redo", "sketch.cicada", "", ""))
 	if isError || redone["written"] != true || redone["revision_after"] != rev1 {
 		t.Fatalf("mcp redo: isError=%v doc=%v", isError, redone)
 	}

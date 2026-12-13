@@ -239,7 +239,16 @@ func runClipNormalize(opts clipNormalizeOptions) (clipNormalizeDocument, int) {
 	}
 	doc.GainDB = &gain
 	intent := &edits.NormalizeClip{Entity: edits.EntityID("clip:" + opts.clip), Mode: opts.mode, Target: &target, Measured: &level}
+	// Only a write fills the preconditions (which reads the generation);
+	// a preview takes none and tolerates a corrupt publication record.
 	env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: edits.Revision(before), Intents: []edits.Intent{intent}}
+	if opts.write {
+		pre, perr := fillWritePreconditions(opts.score, before)
+		if perr != nil {
+			return refuse("read", perr)
+		}
+		env.RequestID, env.SourceRevision, env.Generation = pre.RequestID, pre.SourceRevision, pre.Generation
+	}
 	result, err := runApplyEnvelope(opts.score, env, opts.write, "", "", nil)
 	applied := applyResultDocument(result, err)
 	doc.Written, doc.Diff, doc.Unchanged = result.written, result.diff, err == nil && result.unchanged

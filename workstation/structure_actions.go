@@ -41,7 +41,7 @@ func (s *studioApp) structureAction(kind string) action.Handler {
 		if err := s.guardRetainedNoteWork(ctx); err != nil {
 			return err
 		}
-		env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: []edit.Intent{intent}}
+		env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edit.Intent{intent}}
 		request := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
 		if kind == "song-convert" {
 			request = context.WithValue(request, renderCompareTimeoutKey{}, true)

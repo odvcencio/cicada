@@ -58,6 +58,8 @@ func notesCall(t *testing.T, handler http.Handler, path, pattern string, in *edi
 	body := studioEdit{Revision: studioRevision(notesRead(t, path)), Action: "notes", Pattern: pattern, Notes: in}
 	if receipt {
 		body.SourceRevision = studioProjectReceipt(t, path)
+	} else {
+		body.SourceRevision = "stale-receipt"
 	}
 	r := studioCall(t, handler, "/api/pattern", body)
 	var reply map[string]any

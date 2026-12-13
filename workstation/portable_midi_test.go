@@ -23,8 +23,9 @@ func TestPortableMIDILearnChecksProjectRevisionAndOwner(t *testing.T) {
 			_, _ = w.Write([]byte(`{"ports":{"keys":"Synthetic Keys"}}`))
 		case "/api/intents":
 			var body struct {
-				Revision string `json:"revision"`
-				Intents  []struct {
+				Revision  string `json:"revision"`
+				RequestID string `json:"request_id"`
+				Intents   []struct {
 					Port    string `json:"port"`
 					Target  string `json:"target"`
 					Channel int    `json:"channel"`
@@ -46,7 +47,7 @@ func TestPortableMIDILearnChecksProjectRevisionAndOwner(t *testing.T) {
 				_, _ = w.Write([]byte(`{"error":"score changed"}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"revision":"r2","valid":true}`))
+			_ = json.NewEncoder(w).Encode(map[string]any{"request_id": body.RequestID, "outcome": "committed", "revision": "r2", "valid": true})
 		default:
 			_, _ = w.Write([]byte(`{}`))
 		}
@@ -65,7 +66,7 @@ func TestPortableMIDILearnChecksProjectRevisionAndOwner(t *testing.T) {
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
 	csrf := tokenFromPage(t, getPage(t, client, app.URL+"/?panel=live"))
-	values := map[string]string{"revision": "r1", "source_revision": "s1", "port": "keys", "message": "cc", "channel": "2", "number": "74", "target": "bass.cutoff"}
+	values := map[string]string{"revision": "r1", "source_revision": "s1", "port": "keys", "message": "cc", "channel": "2", "number": "74", "target": "bass.cutoff", "generation": "0"}
 	post := func(token string) *http.Response {
 		data, _ := json.Marshal(values)
 		req, _ := http.NewRequest("POST", app.URL+"/__actions/midi-learn", bytes.NewReader(data))

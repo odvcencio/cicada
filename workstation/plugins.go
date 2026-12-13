@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -80,6 +81,25 @@ func (s *studioApp) proxyPluginsPost(w http.ResponseWriter, r *http.Request, pat
 	client.Timeout = timeout
 	back.client = &client
 
+	if isCoreWritePOST(path, raw) {
+		var out json.RawMessage
+		err := back.write(r.Context(), path, raw, &out)
+		if err != nil {
+			var be *backendError
+			if errors.As(err, &be) && len(be.Data) > 0 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(be.Status)
+				_, _ = w.Write(be.Data)
+				return
+			}
+			writePluginProxyError(w, 502, "write", err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(out)
+		return
+	}
+
 	resp, err := back.request(r.Context(), http.MethodPost, path, raw)
 	if err != nil {
 		writePluginProxyError(w, http.StatusBadGateway, "bad_gateway", err.Error())
@@ -123,6 +143,7 @@ func (s *studioApp) deviceCLAPPluginsRack(ctx *server.Context, v workspace, csrf
 		gosx.Attr("data-clap-track", trackID),
 		gosx.Attr("data-clap-revision", v.Revision),
 		gosx.Attr("data-clap-source-revision", v.SourceRevision),
+		gosx.Attr("data-clap-generation", v.Generation),
 		gosx.Attr("data-clap-csrf", csrf),
 		gosx.Attr("data-clap-edition", strconv.Itoa(edition)),
 	),

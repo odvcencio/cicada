@@ -207,7 +207,7 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 		struct{ tool, arguments string }{"studio_status", `{"studio_url":` + string(mustMarshal(studioURL)) + `}`},
 		struct{ tool, arguments string }{"studio_health", `{"studio_url":` + string(mustMarshal(studioURL)) + `}`},
 		struct{ tool, arguments string }{"studio_propose", `{"studio_url":` + string(mustMarshal(studioURL)) + `,"revision":` + string(mustMarshal(rev)) + `,"intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}]}`},
-		struct{ tool, arguments string }{"studio_apply", `{"studio_url":` + string(mustMarshal(studioURL)) + `,"revision":` + string(mustMarshal(rev)) + `,"intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}]}`},
+		struct{ tool, arguments string }{"studio_apply", `{"studio_url":` + string(mustMarshal(studioURL)) + `,"request_id":"` + strings.Repeat("c", 32) + `","revision":` + string(mustMarshal(rev)) + `,"source_revision":"src","generation":"0","intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}]}`},
 	)
 	for _, call := range calls {
 		document, _ := mcpDocument(t, call.tool, call.arguments)

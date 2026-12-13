@@ -28,7 +28,7 @@ func TestSplitPlacementUsesShownTargetAndSourceReceipt(t *testing.T) {
 			calls++
 			receipt = r.Header.Get("X-Cicada-Source-Revision")
 			_ = json.NewDecoder(r.Body).Decode(&intent)
-			_, _ = io.WriteString(w, `{"revision":"next"}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "next", "request_id": intent["request_id"], "outcome": "committed"})
 		default:
 			_, _ = io.WriteString(w, `{}`)
 		}

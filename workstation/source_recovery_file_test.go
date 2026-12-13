@@ -80,7 +80,7 @@ func newRecoveryHarness(t *testing.T, name, text string) *recoveryHarness {
 		}
 		switch {
 		case r.URL.Path == "/api/workspace":
-			_ = json.NewEncoder(w).Encode(workspace{Revision: revision, Valid: true, Source: text, Files: files, Project: &project.Project{Title: "Recovery"}})
+			_ = json.NewEncoder(w).Encode(workspace{Revision: revision, Valid: true, Source: text, SourceRevision: "sources", Generation: "0", Files: files, Project: &project.Project{Title: "Recovery"}})
 		case r.URL.Path == "/api/files" && r.Method == http.MethodGet:
 			_ = json.NewEncoder(w).Encode(map[string]any{"files": files})
 		case r.URL.Path == "/api/files/revision":
@@ -116,7 +116,8 @@ func newRecoveryHarness(t *testing.T, name, text string) *recoveryHarness {
 			}
 		case (r.URL.Path == "/api/source" || r.URL.Path == "/api/files") && r.Method == http.MethodPost:
 			var body struct {
-				Source string `json:"source"`
+				Source    string `json:"source"`
+				RequestID string `json:"request_id"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			written := body.Source
@@ -129,7 +130,7 @@ func newRecoveryHarness(t *testing.T, name, text string) *recoveryHarness {
 			disk.mu.Unlock()
 			_, revision := disk.get()
 			// As the service does, the answer carries the text it wrote.
-			_ = json.NewEncoder(w).Encode(map[string]any{"revision": revision, "valid": true, "source": written})
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": revision, "valid": true, "source": written, "request_id": body.RequestID, "outcome": "committed"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -199,7 +200,7 @@ func (h *recoveryHarness) checkpointWith(id string, sequence int, revision, text
 func (h *recoveryHarness) action(id string, fields map[string]string) int {
 	h.t.Helper()
 	_, revision := h.disk.get()
-	values := map[string]string{"recoveryId": strings.Repeat(id, 32), "recoverySequence": "1", "fileRevision": revision, "revision": revision, "file": h.disk.name}
+	values := map[string]string{"recoveryId": strings.Repeat(id, 32), "recoverySequence": "1", "fileRevision": revision, "revision": revision, "file": h.disk.name, "generation": "0", "source_revision": "sources"}
 	for name, value := range fields {
 		values[name] = value
 	}

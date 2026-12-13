@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/edit/editlog"
 	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/project"
@@ -64,7 +65,7 @@ func TestStudioPerformanceSourceEditsHaveExactProjectHistory(t *testing.T) {
 					req := studioEdit{Revision: studioRevision(before[s.path]), SourceRevision: receipt, Action: c.action, Pattern: id}
 					c.set(&req)
 					missing := req
-					missing.SourceRevision = ""
+					missing.SourceRevision = "stale-receipt"
 					if r := studioCall(t, s.routes(), "/api/pattern", missing); r.Code != 409 {
 						t.Fatal("missing project receipt accepted", r.Code, r.Body.String())
 					}
@@ -184,7 +185,14 @@ func TestStudioRawPerformanceIntentRequiresProjectReceiptForCommit(t *testing.T)
 	receipt, _ := project.ReadScoreRevision(s.path)
 	env := edit.Envelope{Version: 1, Revision: studioRevision(before[s.path]), Intents: []edit.Intent{&edit.SetPerformedNote{Entity: edit.EntityID("pattern:" + id), Index: 1, Tick: 19, EndTick: 1320, Pitch: 67, Velocity: 87}}}
 	call := func(header string) *httptest.ResponseRecorder {
-		body, _ := json.Marshal(env)
+		callEnv := env
+		callEnv.RequestID = cic24c1ID(t)
+		callEnv.Generation, _ = editlog.ReadGeneration(s.path)
+		callEnv.SourceRevision = header
+		if header == "" && !callEnv.DryRun {
+			callEnv.SourceRevision = "stale-receipt"
+		}
+		body, _ := json.Marshal(callEnv)
 		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/intents", bytes.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-Cicada-Source-Revision", header)

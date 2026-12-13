@@ -67,7 +67,7 @@ func TestRecordedMultiSourceTakeHasOneExactUndoAndDurableHandoff(t *testing.T) {
 				s, before := recordingSourcesStudio(t, newline)
 				request := studioEdit{Revision: studioRevision(before[s.path]), SourceRevision: studioProjectReceipt(t, s.path), Timing: timing, Recordings: recordingSourcesTake(timing)}
 				missing := request
-				missing.SourceRevision = ""
+				missing.SourceRevision = "stale-receipt"
 				if r := studioCall(t, s.routes(), "/api/record", missing); r.Code != 409 {
 					t.Fatal("missing capture/review version accepted", r.Code)
 				}

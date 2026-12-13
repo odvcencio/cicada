@@ -215,7 +215,7 @@ func TestRenderJSONLoudnessShortfallRemedyWorks(t *testing.T) {
 				if err := os.WriteFile(envelope, []byte(`{"version":1,"revision":"`+remedy.Revision+`","intents":[`+string(remedy.Intents[0])+`]}`), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				if err := applyCommandWithHooks([]string{viaIntents, envelope, "--write"}, &bytes.Buffer{}, nil); err != nil {
+				if err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{viaIntents, envelope, "--write"}), &bytes.Buffer{}, nil); err != nil {
 					t.Fatalf("the remedy's intents do not apply: %v", err)
 				}
 				// The score text, as the remedy says: in place of replaces, or added.

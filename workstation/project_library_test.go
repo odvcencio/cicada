@@ -34,7 +34,7 @@ func TestLibraryInsertReviewsSoundChangesAtTheRefusedRevisions(t *testing.T) {
 				io.WriteString(w, `{"reason":"voice_changes_sound","uses":["acid plays the accent"],"revision":"shown","revisions":`+revisions+`,"error":"the voice changes what plays"}`)
 				return
 			}
-			io.WriteString(w, `{"revision":"saved"}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "saved", "request_id": input["request_id"], "outcome": "committed"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -60,6 +60,7 @@ func TestLibraryInsertReviewsSoundChangesAtTheRefusedRevisions(t *testing.T) {
 	form.Set("track", "lead")
 	form.Set("revision", "shown")
 	form.Set("source_revision", "sources")
+	form.Set("generation", "0")
 	review := post(t, client, app.URL+libraryPath, form, false, app.URL)
 	body, err := io.ReadAll(review.Body)
 	if err != nil || review.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "acid plays the accent") || !strings.Contains(string(body), "Accept changes and insert") || len(inserts) != 1 || inserts[0]["acceptChanges"] != nil {

@@ -49,7 +49,8 @@ type studio struct {
 	transcribing        bool
 	recordedModels      map[string]modalfit.Model
 	recordedInstruments map[string]*recording.Pack
-	takes               *takejournal.Store
+	takes                 *takejournal.Store
+	pendingCaptureReceipt *captureReceipt
 	captureElastic      *bool
 	captureID           string
 	captureRecorder     *capture.Recorder
@@ -58,6 +59,7 @@ type studio struct {
 	fileSessions        map[string]*studio
 	path                string
 	mu                  sync.Mutex
+	pubLockHeld         bool
 	midiPortsMu         sync.Mutex
 	lastGoodSource      []byte
 	lastGoodProject     *project.Project
@@ -304,6 +306,12 @@ func newStudioWithInvalid(path string, allowInvalid bool) (*studio, error) {
 	return s, nil
 }
 
+func (s *studio) playingRevision() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return studioRevision(s.lastGoodSource)
+}
+
 func (s *studio) routes() http.Handler {
 	return s.studioRoutes(true)
 }
@@ -318,34 +326,35 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/state", s.state)
 	mux.HandleFunc("GET /api/workspace", s.workspace)
+	mux.HandleFunc("GET /api/write-receipts/{request_id}", s.writeReceipt)
 	mux.HandleFunc("GET /api/midi/ports", s.midiPorts)
 	mux.HandleFunc("POST /api/midi/ports", s.setMIDIPort)
 	mux.HandleFunc("GET /api/files", s.projectFiles)
 	mux.HandleFunc("GET /api/files/revision", s.fileRevision)
 	mux.HandleFunc("GET /api/revision", s.projectRevision)
-	mux.HandleFunc("POST /api/files", s.editFile)
+	mux.HandleFunc("POST /api/files", s.admitStudioWrite("files", s.editFile))
 	mux.HandleFunc("GET /api/meters", s.meters)
 	mux.HandleFunc("GET /api/takes", s.takeState)
 	mux.HandleFunc("GET /api/takes/{id}/waveform", s.takeWaveform)
 	mux.HandleFunc("GET /api/capture", s.captureState)
-	mux.HandleFunc("POST /api/takes", s.takeCommand)
-	mux.HandleFunc("POST /api/source", s.replaceSource)
-	mux.HandleFunc("POST /api/intents", s.intents)
+	mux.HandleFunc("POST /api/takes", s.admitStudioWrite("takes", s.takeCommand))
+	mux.HandleFunc("POST /api/source", s.admitStudioWrite("source", s.replaceSource))
+	mux.HandleFunc("POST /api/intents", s.admitStudioWrite("intents", s.intents))
 	mux.HandleFunc("POST /api/proposals", s.stageProposal)
-	mux.HandleFunc("POST /api/proposals/{id}/accept", s.acceptProposal)
+	mux.HandleFunc("POST /api/proposals/{id}/accept", s.admitStudioWrite("proposal-accept", s.acceptProposal))
 	mux.HandleFunc("DELETE /api/proposals/{id}", s.discardProposal)
 	mux.HandleFunc("GET /api/collaboration/store", s.collaborationStore)
 	mux.HandleFunc("POST /api/collaboration/store", s.collaborationStore)
-	mux.HandleFunc("POST /api/toggle", s.toggleStep)
-	mux.HandleFunc("POST /api/record", s.recordTake)
+	mux.HandleFunc("POST /api/toggle", s.admitStudioWrite("toggle", s.toggleStep))
+	mux.HandleFunc("POST /api/record", s.admitStudioWrite("record", s.recordTake))
 	mux.HandleFunc("POST /api/instrument-record", s.instrumentRecord)
-	mux.HandleFunc("POST /api/instrument-build", s.buildRecorded)
+	mux.HandleFunc("POST /api/instrument-build", s.admitStudioWrite("instrument-build", s.buildRecorded))
 	mux.HandleFunc("POST /api/instrument-capture", s.instrumentCapture)
 	mux.HandleFunc("GET /api/instrument-state", s.instrumentState)
 	mux.HandleFunc("GET /api/instrument-hit", s.instrumentHit)
 	mux.HandleFunc("POST /api/transcribe", s.transcribe)
 	mux.HandleFunc("GET /studio-transcribe.js", s.transcribeScript)
-	mux.HandleFunc("POST /api/instrument-fit", s.instrumentFit)
+	mux.HandleFunc("POST /api/instrument-fit", s.admitStudioWrite("instrument-fit", s.instrumentFit))
 	mux.HandleFunc("POST /api/instrument-audition", s.instrumentAudition)
 	mux.HandleFunc("POST /api/instrument-draft/preview", s.previewInstrumentDraft)
 	mux.HandleFunc("POST /api/instrument-draft/sample", s.generateInstrumentSample)
@@ -376,29 +385,29 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("GET /api/live", s.liveSocket)
 	mux.HandleFunc("POST /api/midi/input", s.midiInput)
 	mux.HandleFunc("POST /api/loudness/reset", s.resetLiveLoudness)
-	mux.HandleFunc("POST /api/song", s.editSong)
-	mux.HandleFunc("POST /api/arrange", s.editArrangement)
-	mux.HandleFunc("POST /api/pattern", s.editPattern)
-	mux.HandleFunc("POST /api/project", s.editProject)
-	mux.HandleFunc("POST /api/clip", s.editClip)
+	mux.HandleFunc("POST /api/song", s.admitStudioWrite("song", s.editSong))
+	mux.HandleFunc("POST /api/arrange", s.admitStudioWrite("arrange", s.editArrangement))
+	mux.HandleFunc("POST /api/pattern", s.admitStudioWrite("pattern", s.editPattern))
+	mux.HandleFunc("POST /api/project", s.admitStudioWrite("project", s.editProject))
+	mux.HandleFunc("POST /api/clip", s.admitStudioWrite("clip", s.editClip))
 	mux.HandleFunc("GET /api/sampler", s.samplerState)
-	mux.HandleFunc("POST /api/sampler", s.samplerCommand)
+	mux.HandleFunc("POST /api/sampler", s.admitStudioWrite("sampler", s.samplerCommand))
 	mux.HandleFunc("POST /api/sampler/import", s.samplerImport)
 	mux.HandleFunc("GET /api/sampler/sound/{id}", s.samplerSound)
-	mux.HandleFunc("POST /api/automation", s.editAutomation)
+	mux.HandleFunc("POST /api/automation", s.admitStudioWrite("automation", s.editAutomation))
 	mux.HandleFunc("GET /api/automation/recording", s.automationRecordingState)
-	mux.HandleFunc("POST /api/automation/recording", s.automationRecordingCommand)
-	mux.HandleFunc("POST /api/instrument", s.editInstrument)
+	mux.HandleFunc("POST /api/automation/recording", s.admitStudioWrite("automation-recording", s.automationRecordingCommand))
+	mux.HandleFunc("POST /api/instrument", s.admitStudioWrite("instrument", s.editInstrument))
 	mux.HandleFunc("POST /api/instrument-pack/download", s.downloadInstrumentPack)
 	mux.HandleFunc("GET /api/instrument-pack/preview", s.samplePackPreview)
 	mux.HandleFunc("POST /api/instrument-pack/import-sfz", s.importSFZPack)
 	mux.HandleFunc("POST /api/instrument-pack/prepare-acoustic", s.prepareAcousticPack)
-	mux.HandleFunc("POST /api/arrange/place-audio", s.placeAudioFile)
-	mux.HandleFunc("POST /api/undo", s.undo)
-	mux.HandleFunc("POST /api/redo", s.redo)
-	mux.HandleFunc("POST /api/history/{id}/revert", s.revertHistory)
+	mux.HandleFunc("POST /api/arrange/place-audio", s.admitStudioWrite("place-audio", s.placeAudioFile))
+	mux.HandleFunc("POST /api/undo", s.admitStudioWrite("undo", s.undo))
+	mux.HandleFunc("POST /api/redo", s.admitStudioWrite("redo", s.redo))
+	mux.HandleFunc("POST /api/history/{id}/revert", s.admitStudioWrite("revert", s.revertHistory))
 	mux.HandleFunc("GET /api/mixer", s.mixerState)
-	mux.HandleFunc("POST /api/mixer", s.editMixer)
+	mux.HandleFunc("POST /api/mixer", s.admitStudioWrite("mixer", s.editMixer))
 	mux.HandleFunc("POST /api/transport", s.browserAwareTransportCommand)
 	mux.HandleFunc("GET /api/transport", s.browserAwareTransportState)
 	mux.HandleFunc("POST /api/transport/browser-audio", s.browserAudioStatus)
@@ -428,18 +437,18 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("GET /api/health", s.healthState)
 	mux.HandleFunc("GET /api/library", s.libraryState)
 	mux.HandleFunc("POST /api/library/preview", s.libraryPreview)
-	mux.HandleFunc("POST /api/library/insert", s.libraryInsert)
-	mux.HandleFunc("POST /api/library/save", s.librarySavePreset)
+	mux.HandleFunc("POST /api/library/insert", s.admitStudioWrite("library-insert", s.libraryInsert))
+	mux.HandleFunc("POST /api/library/save", s.admitStudioWrite("library-save", s.librarySavePreset))
 	mux.HandleFunc("GET /api/create/starters", s.listCreateStarters)
-	mux.HandleFunc("POST /api/create/starter", s.applyCreateStarter)
-	mux.HandleFunc("POST /api/create/shape", s.shapeTrackSound)
-	mux.HandleFunc("POST /api/create/progression", s.buildCreateProgression)
-	mux.HandleFunc("POST /api/create/polish", s.polishMix)
-	mux.HandleFunc("POST /api/create/prompt", s.runCreatePrompt)
+	mux.HandleFunc("POST /api/create/starter", s.admitStudioWrite("create-starter", s.applyCreateStarter))
+	mux.HandleFunc("POST /api/create/shape", s.admitStudioWrite("create-shape", s.shapeTrackSound))
+	mux.HandleFunc("POST /api/create/progression", s.admitStudioWrite("create-progression", s.buildCreateProgression))
+	mux.HandleFunc("POST /api/create/polish", s.admitStudioWrite("create-polish", s.polishMix))
+	mux.HandleFunc("POST /api/create/prompt", s.admitStudioWrite("create-prompt", s.runCreatePrompt))
 	mux.HandleFunc("GET /api/plugins", s.pluginsState)
 	mux.HandleFunc("POST /api/plugins/inspect", s.pluginsInspect)
-	mux.HandleFunc("POST /api/plugins/freeze", s.pluginsFreeze)
-	mux.HandleFunc("POST /api/plugins/unfreeze", s.pluginsUnfreeze)
+	mux.HandleFunc("POST /api/plugins/freeze", s.admitStudioWrite("plugin-freeze", s.pluginsFreeze))
+	mux.HandleFunc("POST /api/plugins/unfreeze", s.admitStudioWrite("plugin-unfreeze", s.pluginsUnfreeze))
 	mux.HandleFunc("POST /api/plugins/preview", s.pluginsPreview)
 	mux.HandleFunc("GET /studio-library.js", s.libraryScript)
 	if qualification {
@@ -540,7 +549,7 @@ func (s *studio) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var page bytes.Buffer
-	if err := writeScorePage(&page, p, string(goodSource), filepath.Base(s.path), true, studioRevision(goodSource), sourceRevision); err != nil {
+	if err := writeScorePage(&page, p, string(goodSource), filepath.Base(s.path), true, studioRevision(goodSource), sourceRevision, readGenerationBestEffort(s.path)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -563,7 +572,8 @@ func (s *studio) state(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, parseErr := compileStudioSource(s.path, source)
-	response := map[string]any{"revision": studioRevision(source), "source": string(source), "valid": parseErr == nil}
+	sourceRevision, _ := capturedScoreRevision(s.path, source)
+	response := map[string]any{"revision": studioRevision(source), "source": string(source), "valid": parseErr == nil, "source_revision": sourceRevision, "generation": readGenerationBestEffort(s.path)}
 	if parseErr != nil {
 		response["error"] = parseErr.Error()
 	}
@@ -575,6 +585,7 @@ func (s *studio) state(w http.ResponseWriter, r *http.Request) {
 }
 
 type studioEdit struct {
+	admission                 *writeAdmission
 	recordedTake              bool // Set by the record route; arms the playback handoff after the commit.
 	historyFiles              []studioAuxiliaryFile
 	Hits                      []int                          `json:"hits,omitempty"`
@@ -586,6 +597,8 @@ type studioEdit struct {
 	Scene                     string                         `json:"scene,omitempty"`
 	Revision                  string                         `json:"revision"`
 	SourceRevision            string                         `json:"source_revision,omitempty"`
+	RequestID                 string                         `json:"request_id,omitempty"`
+	Generation                string                         `json:"generation,omitempty"`
 	ProtectTrackIdentities    bool                           `json:"protect_track_identities,omitempty"`
 	Label                     string                         `json:"label,omitempty"`
 	Author                    string                         `json:"author,omitempty"`

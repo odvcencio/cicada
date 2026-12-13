@@ -17,10 +17,19 @@ import (
 )
 
 func (s *studio) placeAudioFile(w http.ResponseWriter, r *http.Request) {
-	var input struct{ Revision, SourceRevision, Path, Name, Track, At string }
+	var input struct {
+		Revision            string
+		SourceRevision      string
+		SourceRevisionSnake string `json:"source_revision"`
+		Path, Name, Track   string
+		At                  string
+	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil {
 		studioJSON(w, 400, map[string]string{"error": "choose an audio file, placement name, track and start"})
 		return
+	}
+	if input.SourceRevision == "" {
+		input.SourceRevision = input.SourceRevisionSnake
 	}
 	if input.Revision == "" || input.SourceRevision == "" || !instrumentpack.ValidPath(input.Path) || !strings.EqualFold(path.Ext(input.Path), ".wav") {
 		studioJSON(w, 422, map[string]string{"error": "refresh Studio and choose a WAV inside this project"})

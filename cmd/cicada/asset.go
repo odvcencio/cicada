@@ -280,7 +280,16 @@ func runAssetAdd(opts assetAddOptions) (assetAddDocument, int) {
 		if err != nil {
 			return applyResult{path: opts.score}, &applyFailure{stage: "read", err: err}
 		}
+		// Only a write fills the preconditions (which reads the generation);
+		// a preview takes none and tolerates a corrupt publication record.
 		env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: edits.Revision(before), Intents: []edits.Intent{intent}}
+		if write {
+			pre, err := fillWritePreconditions(opts.score, before)
+			if err != nil {
+				return applyResult{path: opts.score}, &applyFailure{stage: "read", err: err}
+			}
+			env.RequestID, env.SourceRevision, env.Generation = pre.RequestID, pre.SourceRevision, pre.Generation
+		}
 		return runApplyEnvelope(opts.score, env, write, "", "", nil)
 	}
 	// The check behind a preview reads the file at its project path, so an

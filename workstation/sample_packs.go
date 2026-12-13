@@ -149,7 +149,7 @@ func (s *studioApp) samplePackPanel(ctx *server.Context, v workspace, csrf, pane
 		}
 		install = gosx.El("section", gosx.Attrs(gosx.Attr("class", "pack-ready")),
 			gosx.El("h3", gosx.Text(readyLabel)), provenance, audio,
-			packForm("sample-pack-use", hidden("source_revision", v.SourceRevision),
+			packForm("sample-pack-use", hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 				hidden("pack_pin", ready.SHA256), hidden("metal_pin", ready.MetalSHA256),
 				field("Sound name", textInput("name", ready.ID)), field("Use on", gosx.El("select", gosx.Attrs(gosx.Attr("name", "track")), gosx.Fragment(choices...))),
 				gosx.El("details", gosx.El("summary", gosx.Text("Review playback changes")), field("Apply the reviewed changes", checkInput("acceptChanges", false))),
@@ -251,7 +251,7 @@ func (s *studioApp) useSamplePack(ctx *action.Context) error {
 
 func (s *studioApp) installSamplePack(ctx *action.Context, ready readySamplePack, message string) error {
 	f := ctx.FormData
-	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: []edit.Intent{
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edit.Intent{
 		&edit.InstallSamplePack{Name: f["name"], Track: f["track"], Manifest: ready.Manifest, SHA256: ready.SHA256, MetalManifest: ready.MetalManifest, MetalSHA256: ready.MetalSHA256, AcceptChanges: f["acceptChanges"] == "on"},
 	}}
 	request := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])

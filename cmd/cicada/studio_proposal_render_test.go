@@ -407,7 +407,7 @@ func TestPublicationBoundaryVetoesAStaleRenderApproval(t *testing.T) {
 		writeApplyEnvelope(t, file, edits.Envelope{Version: 1, Intents: []edits.Intent{&edits.ConvertSongToArrange{}}})
 		boundary(t, p.peer)
 		names := dirNames(t, filepath.Dir(p.path))
-		err := applyCommandWithHooks([]string{p.path, file, "--write"}, io.Discard, nil)
+		err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{p.path, file, "--write"}), io.Discard, nil)
 		if !errors.Is(err, edits.ErrProjectChanged) {
 			t.Fatalf("got %v", err)
 		}

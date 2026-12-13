@@ -24,7 +24,7 @@ func configuredNoteRecoveryApp(t *testing.T, dir string, local bool) *httptest.S
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/workspace":
-			_ = json.NewEncoder(w).Encode(workspace{Revision: "recorded", Valid: true, Project: &project.Project{Title: "Private recovery", TempoMilli: 120000, Tracks: []project.Track{{ID: "keys", Kind: "acid"}}, Patterns: []project.Pattern{{ID: "phrase", Kind: "acid", Steps: 16}}}})
+			_ = json.NewEncoder(w).Encode(workspace{Revision: "recorded", SourceRevision: "current-sources", Generation: "0", Valid: true, Project: &project.Project{Title: "Private recovery", TempoMilli: 120000, Tracks: []project.Track{{ID: "keys", Kind: "acid"}}, Patterns: []project.Pattern{{ID: "phrase", Kind: "acid", Steps: 16}}}})
 		case "/api/params":
 			io.WriteString(w, `{"registry":[],"addresses":[]}`)
 		case "/api/transport":
@@ -32,7 +32,9 @@ func configuredNoteRecoveryApp(t *testing.T, dir string, local bool) *httptest.S
 		case "/api/intents":
 			io.WriteString(w, `{"valid":true,"dryRun":true}`)
 		case "/api/record":
-			io.WriteString(w, `{"valid":true,"revision":"applied"}`)
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "revision": "applied", "request_id": req["request_id"], "outcome": "committed"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -74,7 +76,7 @@ func TestPrivateNoteReviewSurvivesServiceRestartAndPortChange(t *testing.T) {
 	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	csrf := tokenFromPage(t, getPage(t, client, app.URL+"/?panel=live"))
 	id := strings.Repeat("a", 32)
-	values := map[string]string{"takeId": id, "sequence": "1", "revision": "recorded", "recordings": `[{"track":"keys","pattern":"phrase","notes":[{"tick":3857,"endTick":4110,"note":64,"velocity":105,"input":{"hostNanos":1000000,"endHostNanos":2000000,"clockEpoch":7,"source":"source","endSource":"source"}}]}]`}
+	values := map[string]string{"takeId": id, "sequence": "1", "revision": "recorded", "source_revision": "current-sources", "generation": "0", "recordings": `[{"track":"keys","pattern":"phrase","notes":[{"tick":3857,"endTick":4110,"note":64,"velocity":105,"input":{"hostNanos":1000000,"endHostNanos":2000000,"clockEpoch":7,"source":"source","endSource":"source"}}]}]`}
 	if r := noteJSONPost(t, client, app.URL, "/__actions/note-checkpoint", "", values); r.StatusCode != 403 {
 		t.Fatal("checkpoint accepted without CSRF", r.StatusCode)
 	}

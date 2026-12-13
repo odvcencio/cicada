@@ -45,7 +45,7 @@ func TestInstrumentLibraryUsesGoSXFormsAndShowsOverrides(t *testing.T) {
 				w.WriteHeader(409)
 				_, _ = io.WriteString(w, `{"error":"score changed"}`)
 			} else {
-				_, _ = io.WriteString(w, `{"revision":"new","valid":true}`)
+				_ = json.NewEncoder(w).Encode(map[string]any{"revision": "new", "valid": true, "request_id": edit["request_id"], "outcome": "committed"})
 			}
 		default:
 			_, _ = io.WriteString(w, `{}`)

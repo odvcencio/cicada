@@ -14,6 +14,14 @@ import (
 
 func reactivePost(t *testing.T, client *http.Client, address, name string, fields map[string]string) (*http.Response, action.Result) {
 	t.Helper()
+	if fields["revision"] != "" {
+		if _, ok := fields["source_revision"]; !ok {
+			fields["source_revision"] = "current-sources"
+		}
+		if _, ok := fields["generation"]; !ok {
+			fields["generation"] = "0"
+		}
+	}
 	data, err := json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +208,9 @@ func TestProjectionFailureAfterSaveDoesNotReportWriteFailure(t *testing.T) {
 	// failed read. The saved=true receipt prevents a client retrying the POST.
 	audio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			_, _ = io.WriteString(w, `{"revision":"own-save","valid":true}`)
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "own-save", "valid": true, "request_id": req["request_id"], "outcome": "committed"})
 			return
 		}
 		w.WriteHeader(503)
@@ -209,7 +219,7 @@ func TestProjectionFailureAfterSaveDoesNotReportWriteFailure(t *testing.T) {
 	defer audio.Close()
 	b, _ := newBackend(audio.URL)
 	s := &studioApp{backend: b}
-	request := httptest.NewRequest(http.MethodPost, "http://localhost/__actions/pattern", strings.NewReader(`{"revision":"current","__cicada_location":"/?panel=patterns"}`))
+	request := httptest.NewRequest(http.MethodPost, "http://localhost/__actions/pattern", strings.NewReader(`{"revision":"current","source_revision":"current-sources","generation":"0","__cicada_location":"/?panel=patterns"}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("X-Cicada-Reactive", "1")
@@ -243,7 +253,9 @@ func TestReactivePartSaveAcknowledgesSelectedFileRevision(t *testing.T) {
 			audio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/files":
-					_, _ = io.WriteString(w, `{"revision":"part-saved","valid":true}`)
+					var req map[string]any
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					_ = json.NewEncoder(w).Encode(map[string]any{"revision": "part-saved", "valid": true, "request_id": req["request_id"], "outcome": "committed"})
 				case "/api/workspace":
 					_ = json.NewEncoder(w).Encode(workspace{Revision: "entry-unchanged", Filename: "main.cicada", Files: []projectFile{{Name: "parts/notes.cicada", Revision: after, Source: "pattern p { 1 . }"}}})
 				default:
@@ -253,7 +265,7 @@ func TestReactivePartSaveAcknowledgesSelectedFileRevision(t *testing.T) {
 			defer audio.Close()
 			b, _ := newBackend(audio.URL)
 			s := &studioApp{backend: b}
-			request := httptest.NewRequest(http.MethodPost, "http://localhost/__actions/source", strings.NewReader(`{"file":"parts/notes.cicada","fileRevision":"part-before","content":"pattern p { 1 . }","__cicada_location":"/?panel=code&file=parts%2Fnotes.cicada"}`))
+			request := httptest.NewRequest(http.MethodPost, "http://localhost/__actions/source", strings.NewReader(`{"file":"parts/notes.cicada","fileRevision":"part-before","content":"pattern p { 1 . }","source_revision":"current-sources","generation":"0","__cicada_location":"/?panel=code&file=parts%2Fnotes.cicada"}`))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("Accept", "application/json")
 			request.Header.Set("X-Cicada-Reactive", "1")

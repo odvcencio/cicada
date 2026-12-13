@@ -65,7 +65,7 @@ func TestStudioIntentsRejectInvalidRequests(t *testing.T) {
 	}{
 		{`{"version":1,"revision":"x","intents":[{"kind":"nope"}]}`, "application/json", "", `unknown intent kind`, 400},
 		{`{"version":2,"revision":"x","intents":[]}`, "application/json", "", `unsupported envelope version`, 400},
-		{`{"version":1,"intents":[]}`, "application/json", "", `missing revision`, 400},
+		{`{"version":1,"intents":[]}`, "application/json", "", `is missing or malformed`, 400},
 		{`{"version":1,"revision":"x","intents":[],"write":true}`, "application/json", "", `unknown field`, 400},
 		{`{"version":1,"revision":"x","intents":[{"kind":"togglestep","entity":"step:pulse/0","extra":1}]}`, "application/json", "", `unknown field`, 400},
 		{`{"version":1,"revision":"x","intents":[]} {}`, "application/json", "", `expected one JSON request`, 400},
@@ -75,7 +75,22 @@ func TestStudioIntentsRejectInvalidRequests(t *testing.T) {
 	} {
 		t.Run(c.message+c.body, func(t *testing.T) {
 			before := noopFiles(t, filepath.Dir(path))
-			req := httptest.NewRequest("POST", "/api/intents", strings.NewReader(c.body))
+			body := c.body
+			// Admitted writes carry the four preconditions; decode and
+			// intent refusals below are the handler's own.
+			var fields map[string]any
+			if json.Unmarshal([]byte(body), &fields) == nil && fields != nil {
+				if _, ok := fields["revision"]; ok {
+					ws := cic24c3Workspace(t, handler)
+					fields["revision"] = ws["revision"]
+					fields["source_revision"] = ws["source_revision"]
+					fields["generation"] = ws["generation"]
+					fields["request_id"] = cic24c1ID(t)
+					raw, _ := json.Marshal(fields)
+					body = string(raw)
+				}
+			}
+			req := httptest.NewRequest("POST", "/api/intents", strings.NewReader(body))
 			req.Host = "127.0.0.1:1234"
 			req.Header.Set("Content-Type", c.contentType)
 			req.Header.Set("Origin", c.origin)
@@ -184,7 +199,18 @@ func TestStudioIntentsNoopMatchesMixerResponse(t *testing.T) {
 	revision := studioRevision([]byte(studioMixerScore))
 	legacy := studioCall(t, handler, "/api/mixer", studioEdit{Revision: revision, Path: "bass.level", Value: json.RawMessage(`-6`)})
 	r := studioCall(t, handler, "/api/intents", edits.Envelope{Version: 1, Revision: revision, Intents: []edits.Intent{&edits.SetParam{Entity: "param:bass.level", Value: json.RawMessage(`-6`)}}})
-	if legacy.Code != r.Code || !bytes.Equal(legacy.Body.Bytes(), r.Body.Bytes()) || !reflect.DeepEqual(before, noopFiles(t, filepath.Dir(path))) {
+	stripWriteReceipt := func(body []byte) []byte {
+		var doc map[string]any
+		if json.Unmarshal(body, &doc) != nil {
+			return body
+		}
+		for _, k := range []string{"request_id", "request_hash", "generation", "generation_after", "outcome", "written", "revision_before"} {
+			delete(doc, k)
+		}
+		out, _ := json.Marshal(doc)
+		return out
+	}
+	if legacy.Code != r.Code || !bytes.Equal(stripWriteReceipt(legacy.Body.Bytes()), stripWriteReceipt(r.Body.Bytes())) || !reflect.DeepEqual(before, noopFiles(t, filepath.Dir(path))) {
 		t.Fatalf("no-op response differs: %s / %s", legacy.Body.String(), r.Body.String())
 	}
 }
@@ -204,7 +230,7 @@ func TestStudioIntentsRequireProjectReceiptForSecondaryRecordings(t *testing.T) 
 	}
 	t.Cleanup(func() { _ = s.shutdown() })
 	before := noopFiles(t, root)
-	r := studioCall(t, s.domainRoutes(), "/api/intents", edits.Envelope{Version: 1, Revision: studioRevision([]byte(entry)), Intents: []edits.Intent{&edits.RecordTake{Recordings: []edits.Recording{{Track: "bass", Pattern: "pulse", Notes: []edits.TakeNote{{Note: 60, Velocity: 90, EndTick: 60, Expressions: []edits.TakeExpression{{PitchCents: 50, Timbre: .5}}}}}}}}})
+	r := studioCall(t, s.domainRoutes(), "/api/intents", edits.Envelope{Version: 1, Revision: studioRevision([]byte(entry)), SourceRevision: "stale-receipt", Intents: []edits.Intent{&edits.RecordTake{Recordings: []edits.Recording{{Track: "bass", Pattern: "pulse", Notes: []edits.TakeNote{{Note: 60, Velocity: 90, EndTick: 60, Expressions: []edits.TakeExpression{{PitchCents: 50, Timbre: .5}}}}}}}}})
 	if r.Code != 409 || !strings.Contains(r.Body.String(), "refresh Studio") || !reflect.DeepEqual(before, noopFiles(t, root)) {
 		t.Fatalf("foreign offsets: %d %s", r.Code, r.Body.String())
 	}

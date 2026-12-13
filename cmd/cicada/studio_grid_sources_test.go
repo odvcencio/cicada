@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/edit/editlog"
 	"m31labs.dev/cicada/project"
 )
 
@@ -69,7 +70,8 @@ func gridSourceRequest(t *testing.T, s *studio, c studioOwnedGridCase, receipt s
 		t.Fatal(err)
 	}
 	if c.raw != nil {
-		body, _ := json.Marshal(edit.Envelope{Version: 1, Revision: studioRevision(source), Intents: []edit.Intent{c.raw}})
+		gen, _ := editlog.ReadGeneration(s.path)
+		body, _ := json.Marshal(edit.Envelope{Version: 1, Revision: studioRevision(source), SourceRevision: receipt, RequestID: cic24c1ID(t), Generation: gen, Intents: []edit.Intent{c.raw}})
 		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/intents", bytes.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-Cicada-Source-Revision", receipt)
@@ -90,6 +92,15 @@ func gridSourceRequest(t *testing.T, s *studio, c studioOwnedGridCase, receipt s
 // missing/stale receipts use their own requests, never this fixture helper.
 func studioIntentWithProjectReceipt(t *testing.T, handler http.Handler, path string, env edit.Envelope) *httptest.ResponseRecorder {
 	t.Helper()
+	if env.SourceRevision == "" {
+		env.SourceRevision = studioProjectReceipt(t, path)
+	}
+	if env.RequestID == "" {
+		env.RequestID = cic24c1ID(t)
+	}
+	if env.Generation == "" {
+		env.Generation, _ = editlog.ReadGeneration(path)
+	}
 	body, err := json.Marshal(env)
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +138,7 @@ func TestStudioOwnedGridEditsHaveExactProjectHistoryAndReopen(t *testing.T) {
 			t.Run(c.name+map[string]string{"\n": "/LF", "\r\n": "/CRLF"}[newline], func(t *testing.T) {
 				s, before := gridSourcesStudio(t, newline)
 				receipt := studioProjectReceipt(t, s.path)
-				if r := gridSourceRequest(t, s, c, ""); r.Code != 409 {
+				if r := gridSourceRequest(t, s, c, "stale-receipt"); r.Code != 409 {
 					t.Fatal("missing source receipt accepted", r.Code, r.Body.String())
 				}
 				if r := gridSourceRequest(t, s, c, receipt); r.Code != 200 {

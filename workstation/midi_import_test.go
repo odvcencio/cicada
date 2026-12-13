@@ -24,7 +24,7 @@ func TestMIDIImportPreviewDownloadAndStaleReplacement(t *testing.T) {
 	}
 	var data bytes.Buffer
 	form := multipart.NewWriter(&data)
-	for k, v := range map[string]string{"csrf_token": token, "back": back, "revision": "current", "source_revision": "current-sources"} {
+	for k, v := range map[string]string{"csrf_token": token, "back": back, "revision": "current", "source_revision": "current-sources", "generation": "0"} {
 		if err := form.WriteField(k, v); err != nil {
 			t.Fatal(err)
 		}
@@ -54,7 +54,7 @@ func TestMIDIImportPreviewDownloadAndStaleReplacement(t *testing.T) {
 	if err != nil || response.StatusCode != http.StatusOK || !strings.Contains(string(body), "MIDI import preview") || !strings.Contains(string(body), "Cross-bar retriggers") || len(*writes) != 0 {
 		t.Fatalf("preview: %d %v, writes %d", response.StatusCode, err, len(*writes))
 	}
-	values := url.Values{"csrf_token": {tokenFromPage(t, string(body))}, "revision": {"current"}, "source_revision": {"current-sources"}, "intent": {"replace"}, "back": {back}, "filename": {"Flute.mid"}, "source": {strings.ReplaceAll(string(source), "\n", "\r\n")}}
+	values := url.Values{"csrf_token": {tokenFromPage(t, string(body))}, "revision": {"current"}, "source_revision": {"current-sources"}, "generation": {"0"}, "intent": {"replace"}, "back": {back}, "filename": {"Flute.mid"}, "source": {strings.ReplaceAll(string(source), "\n", "\r\n")}}
 	download := post(t, client, address+midiImportPath+"/download", values, false, address)
 	downloaded, err := io.ReadAll(download.Body)
 	if err != nil || download.StatusCode != http.StatusOK || !bytes.Equal(downloaded, source) || !strings.Contains(download.Header.Get("Content-Disposition"), "Flute.cicada") || len(*writes) != 0 {

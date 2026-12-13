@@ -3,7 +3,7 @@
  * this file only drives and observes the browser.
  *
  * ./build/cicada studio /path/to/disposable.cicada --audio null --listen 127.0.0.1:8190
- * CICADA_STUDIO_URL=http://127.0.0.1:8190 node --test workstation/browser/shell.test.cjs
+ * CICADA_STUDIO_URL=http://127.0.0.1:8190 node --test workstation/browser/shell.test.cts
  *
  * Install Playwright in the test environment, or set CICADA_PLAYWRIGHT_MODULE
  * to its package path or a createRequire anchor. CICADA_CHROME_PATH selects an
@@ -297,49 +297,63 @@ test('tab lists expose roles, states and labels (axe-style structure check)', as
 });
 
 // Engines that save (sampler resample, Live note takes, finished takes) bump a
-// signal, and on /studio one watcher reloads the current URL. This test makes the
-// change behind the page's back and reloads, which is what that watcher does, and
-// checks what a reload guarantees: every revision field matches the saved score,
-// the shell is the page that came back, and the next edit is not rejected as stale.
-test('a reload after an engine save leaves the shell current', async () => {
-  const {page, requests} = await openShell('?tab=arrange');
-  const base = new URL(process.env.CICADA_STUDIO_URL);
-  const {context} = await sharedBrowser();
-  const state = async () => (await context.request.get(new URL('/api/state', base).href)).json();
-  const before = await state();
-  const csrf = await page.locator('input[name="csrf_token"]').first().inputValue();
-  const edit = await context.request.post(new URL('/__actions/source', base).href, {
-    form: {csrf_token: csrf, revision: before.revision, content: before.source + '\n// shell refresh fixture\n', __gosx_return_to: '/studio'},
-    maxRedirects: 0,
-  });
-  assert.ok(edit.status() < 400, `the behind-the-back edit must save, got ${edit.status()}`);
-  const after = await state();
-  assert.notEqual(after.revision, before.revision, 'the edit advanced the score revision');
-  const documents = requests.filter(request => request === 'GET /studio').length;
-  await page.reload();
-  await page.locator('#studio-shell').waitFor();
-  assert.ok(requests.filter(request => request === 'GET /studio').length > documents, 'the reload fetched the shell again');
-  const revisions = await page.evaluate(() => [...document.querySelectorAll('#studio-shell input[type="hidden"][name="revision"]')].map(input => input.value));
-  assert.ok(revisions.length > 0 && revisions.every(value => value === after.revision), `revision fields ${JSON.stringify(revisions)} must all be ${after.revision}`);
-  // The next edit, with no manual navigation, is not rejected as stale.
-  const undone = page.waitForResponse(response => response.url().endsWith('/__actions/undo'));
-  await page.locator('#undo-form button[type="submit"]').click();
-  assert.ok((await undone).status() < 400, 'the edit after a refresh must not conflict');
-  await page.close();
-});
-
-// Engines ask for a shell refresh through a signal; "cicada:shell-refresh" on the
-// document is the same request. A refresh never discards unsaved work: a clean
-// page reloads, and a page with typed Code lens text keeps it and shows a notice.
-test('a refresh request on a clean page reloads the shell', async () => {
+// signal, and on /studio one watcher refreshes the shell in place. This test makes the
+// change behind the page's back and asks for that refresh, and
+// checks what the refresh guarantees: every revision field matches the saved score,
+// the shell is still the page that was here, and the next edit is not rejected as stale.
+test('shell-region refreshes apply behind-the-back edits without reloading the document', async () => {
   const {page} = await openShell('?tab=arrange');
-  await page.evaluate(() => { window.__alive = true; });
-  const reloaded = page.waitForEvent('load');
-  await page.evaluate(() => document.dispatchEvent(new Event('cicada:shell-refresh')));
-  await reloaded;
-  await page.locator('#studio-shell').waitFor();
-  assert.equal(await page.evaluate(() => window.__alive === true), false, 'the page reloaded');
-  assert.ok(!(await page.locator('#studio-refresh-notice').isVisible()), 'no notice on a clean reload');
+  const base = new URL(process.env.CICADA_STUDIO_URL as string);
+  const {context} = await sharedBrowser();
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(String(error)));
+  const state = async () => (await context.request.get(new URL('/api/state', base).href)).json();
+  const csrf = await page.locator('input[name="csrf_token"]').first().inputValue();
+  await page.evaluate(() => { (window as unknown as {__alive?: boolean}).__alive = true; });
+  const editRevisions: string[] = [];
+  const edits = [
+    '\n// shell refresh fixture one\n',
+    '\n// shell refresh fixture two\n',
+  ];
+  for (const suffix of edits) {
+    const before = await state();
+    const hidden = await page.evaluate(() => Object.fromEntries(
+      [...document.querySelectorAll('#studio-shell input[type="hidden"]')].map(input => [(input as HTMLInputElement).name, (input as HTMLInputElement).value]),
+    )) as Record<string, string>;
+    const regions = page.waitForResponse(response =>
+      response.request().method() === 'GET' && new URL(response.url()).pathname === '/__studio/regions');
+    const edit = await context.request.post(new URL('/__actions/source', base).href, {
+      form: {
+        csrf_token: csrf,
+        generation: hidden.generation ?? '',
+        source_revision: hidden.source_revision ?? before.revision,
+        revision: before.revision,
+        content: before.source + suffix,
+        __gosx_return_to: '/studio',
+      },
+      maxRedirects: 0,
+    });
+    assert.ok(edit.status() < 400, `the behind-the-back edit must save, got ${edit.status()}`);
+    await page.evaluate(() => document.dispatchEvent(new Event('cicada:shell-refresh')));
+    const regionsResponse = await regions;
+    assert.ok(regionsResponse.status() < 400, `the regions refresh must succeed, got ${regionsResponse.status()}`);
+    const after = await state();
+    assert.notEqual(after.revision, before.revision, 'the edit advanced the score revision');
+    editRevisions.push(after.revision);
+    await page.waitForFunction(
+      revision => (document.querySelector('#undo-form input[name="revision"]') as HTMLInputElement | null)?.value === revision,
+      after.revision,
+    );
+    assert.equal(await page.locator('#undo-form input[name="revision"]').inputValue(), after.revision);
+  }
+  await page.locator('#undo-form button[type="submit"]').click();
+  await page.waitForFunction(
+    revision => (document.querySelector('#undo-form input[name="revision"]') as HTMLInputElement | null)?.value === revision,
+    editRevisions[0],
+  );
+  assert.equal(await page.locator('#undo-form input[name="revision"]').inputValue(), editRevisions[0]);
+  assert.equal(await page.evaluate(() => (window as unknown as {__alive?: boolean}).__alive === true), true, 'the document was not reloaded');
+  assert.deepEqual(pageErrors, [], 'no page errors during the in-place refreshes');
   await page.close();
 });
 
@@ -360,11 +374,15 @@ test('a refresh request keeps unsaved Code lens text and shows a notice', async 
   assert.ok(await page.locator('#studio-refresh-notice a[href^="/studio"]').count() > 0, 'the notice links to the current page');
   await editor.fill(original);
   await page.getByText('No unsaved Code edits.', {exact: true}).waitFor();
+  await page.locator('#studio-refresh-notice').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(() => window.__alive), true);
   await page.close();
 });
 
-// A select that renders no selected option shows its first one. Changing it and
-// changing it back leaves nothing unsaved, so a refresh request still reloads.
+// Engines ask for a shell refresh through a signal; "cicada:shell-refresh" on the
+// document is the same request. A refresh fetches the current regions in place:
+// it never discards unsaved work, never reloads the document, and keeps typed
+// Code lens text in a clean page while showing a notice if work is unsaved.
 test('changing a select and changing it back is clean', async () => {
   const {page, requests, errors} = await openShell('?tab=session');
   await page.locator('[data-live-midi-setup] summary').click();
@@ -376,13 +394,14 @@ test('changing a select and changing it back is clean', async () => {
   const other = values.find(value => value !== original);
   await select.selectOption(other);
   await select.selectOption(original);
-  await page.evaluate(() => { window.__alive = true; });
-  const documents = requests.filter(request => request === 'GET /studio').length;
+  await page.evaluate(() => { (window as unknown as {__alive?: boolean}).__alive = true; });
+  const regions = page.waitForResponse(response =>
+    response.request().method() === 'GET' && new URL(response.url()).pathname === '/__studio/regions');
   await page.evaluate(() => document.dispatchEvent(new Event('cicada:shell-refresh')));
-  await page.waitForFunction(() => window.__alive !== true);
+  const regionsResponse = await regions;
+  assert.ok(regionsResponse.status() < 400, `the regions refresh must succeed, got ${regionsResponse.status()}`);
   await page.locator('#studio-shell[data-shell-actions="ready"]').waitFor();
-  assert.equal(await page.evaluate(() => window.__alive === true), false, 'returning the select to its original value permits a real reload');
-  assert.ok(requests.filter(request => request === 'GET /studio').length > documents, 'the clean select allowed a new shell request');
+  assert.equal(await page.evaluate(() => (window as unknown as {__alive?: boolean}).__alive === true), true, 'returning the select to its original value refreshes in place without a document reload');
   assert.ok(!(await page.locator('#studio-refresh-notice').isVisible()), 'no unsaved-work notice after returning to the original value');
   assert.deepEqual(errors, []);
   await page.close();
@@ -438,7 +457,7 @@ test('a finished Live note take shows its review and commit controls without a m
   const record = page.locator('[data-live-control="record"]');
   await page.locator('#transport-form button[value=play]').click();
   await page.waitForFunction(() => document.querySelector('[data-live-control="record"]:not([disabled])'), null, {timeout: 15_000});
-  const documents = requests.filter(request => request.startsWith('GET /studio')).length;
+  await page.evaluate(() => { window.__alive = true; });
   await record.click();
   await page.keyboard.down('a');
   await page.waitForTimeout(150);
@@ -446,7 +465,7 @@ test('a finished Live note take shows its review and commit controls without a m
   await page.locator('[data-live-control="finish"]').click();
   await page.locator('.note-preview').waitFor({timeout: 15_000});
   assert.ok(await page.locator('.note-preview form[action="/__actions/note-commit"], .note-preview form[action$="note-commit"]').count() > 0, 'review shows the commit form');
-  assert.ok(requests.filter(request => request.startsWith('GET /studio')).length > documents, 'shown by a shell refresh, not by hand');
+  assert.equal(await page.evaluate(() => window.__alive === true), true, 'the page was not replaced by the refresh');
   await page.locator('#transport-form button[value=stop]').click();
   await waitUntil(async () => !(await (await page.request.get(new URL('/api/transport', process.env.CICADA_STUDIO_URL).href)).json()).playing, 'capture check stops the disposable transport');
   await page.locator('.note-preview button[value=discard]').click();
@@ -471,13 +490,14 @@ test('a sampler resample from the shell refreshes Arrange and the Code lens', {t
     assert.notEqual(source, current.source, 'the disposable song fixture became an arrangement');
     const csrf = await page.locator('input[name=csrf_token]').first().inputValue();
     const response = await context.request.post(new URL('/__actions/source', base).href, {
-      form: {csrf_token: csrf, revision: current.revision, content: source, __gosx_return_to: '/studio?tab=arrange'},
+      form: {csrf_token: csrf, generation: await page.locator('#undo-form input[name=generation]').inputValue(), source_revision: await page.locator('#undo-form input[name=source_revision]').inputValue(), revision: current.revision, content: source, __gosx_return_to: '/studio?tab=arrange'},
       maxRedirects: 0,
     });
     assert.equal(response.status(), 303, 'the arrangement fixture saved');
     const saved = await (await context.request.get(new URL('/api/state', base).href)).json();
     assert.equal(saved.source, source, 'the service accepted the arrangement fixture');
-    await page.reload();
+    await page.evaluate(() => document.dispatchEvent(new Event('cicada:shell-refresh')));
+    await page.waitForFunction(rev => document.querySelector('#undo-form input[name=revision]')?.value === rev, saved.revision);
     await page.locator('#studio-shell').waitFor();
   }
   const frames = 24000, wav = Buffer.alloc(44 + frames * 8);
@@ -508,9 +528,9 @@ test('a sampler resample from the shell refreshes Arrange and the Code lens', {t
   await page.evaluate(() => { window.__alive = true; document.dispatchEvent(new Event('cicada:shell-refresh')); });
   await page.locator('#studio-refresh-notice').waitFor({state: 'visible'});
   assert.equal(await page.evaluate(() => window.__alive === true), true, 'the unsaved boundary survived the refresh request');
-  // Saving the pad accepts it. GoSX may swap the page in place or reload it, so
-  // wait for the service to hold the new bank, then ask for a refresh until the
-  // page reloads: a saved boundary no longer holds the refresh back.
+// Saving the pad accepts it. Wait for the service to hold the new bank, then
+  // ask for a refresh: a saved boundary no longer holds the refresh back, and
+  // the shell refreshes in place.
   const bank = async () => (await context.request.get(new URL('/api/sampler', base).href)).json();
   const bankBefore = (await bank()).bankRevision;
   await page.getByRole('button', {name: 'Save pad', exact: true}).click();
@@ -518,17 +538,19 @@ test('a sampler resample from the shell refreshes Arrange and the Code lens', {t
   while ((await bank()).bankRevision === bankBefore && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
   assert.notEqual((await bank()).bankRevision, bankBefore, 'the pad saved');
   await page.waitForURL(url => url.pathname === '/studio' && url.searchParams.get('pad') === '1');
-  await page.locator('#studio-shell').waitFor();
+  await page.locator('#studio-shell[data-shell-actions="ready"]').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('[data-sampler-pad]:not([disabled])').length > 0);
+  await waitUntil(async () => !(await endField.evaluate(node => node.hasAttribute('data-edited'))), 'the saved pad clears its edited marker');
   assert.equal(new URL(page.url()).pathname, '/studio', 'the accepted managed pad save stays in the shell');
-  let reloaded = false;
-  for (let attempt = 0; attempt < 10 && !reloaded; attempt++) {
-    const loaded = page.waitForEvent('load', {timeout: 2_000}).then(() => true, () => false);
-    await page.evaluate(() => document.dispatchEvent(new Event('cicada:shell-refresh'))).catch(() => {});
-    reloaded = await loaded;
-  }
-  assert.ok(reloaded, 'after the save, a refresh request reloads the page');
-  await page.locator('#studio-shell').waitFor();
-  assert.ok(!(await page.locator('#studio-refresh-notice').isVisible()), 'no notice after the reload');
+  const regionsResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'GET' && url.pathname === '/__studio/regions';
+  });
+  await page.evaluate(() => document.dispatchEvent(new Event('cicada:shell-refresh')));
+  const response = await regionsResponse;
+  assert.ok(response.ok(), 'the regions refresh succeeded');
+  assert.equal(await page.evaluate(() => window.__alive === true), true, 'the page was not replaced by the refresh');
+  assert.ok(!(await page.locator('#studio-refresh-notice').isVisible()), 'no notice after the refresh');
   await page.waitForFunction(() => document.querySelectorAll('[data-sampler-pad]:not([disabled])').length > 0, null, {timeout: 45_000});
   await openSampler();
   await page.getByRole('button', {name: 'Record pads', exact: true}).click();
@@ -545,7 +567,7 @@ test('a sampler resample from the shell refreshes Arrange and the Code lens', {t
   await page.locator('#studio-refresh-notice').waitFor({state: 'visible'});
   assert.equal(await page.evaluate(() => window.__alive === true), true, 'the unresampled performance survived the refresh request');
   // After a confirmed resample the same request goes through.
-  const documents = requests.filter(request => request === 'GET /studio').length;
+  await page.evaluate(() => { window.__alive = true; });
   await page.locator('[data-sampler-resample] form [name=newName]').fill('shell-print');
   await page.getByRole('button', {name: 'Resample performance', exact: true}).click();
   await page.waitForFunction(() => {
@@ -553,7 +575,7 @@ test('a sampler resample from the shell refreshes Arrange and the Code lens', {t
     if (status.startsWith('Resampling failed')) throw new Error(status);
     return document.querySelector('#studio-code textarea')?.value.includes('shell-print');
   }, null, {timeout: 60_000});
-  assert.ok(requests.filter(request => request === 'GET /studio').length > documents, 'the shell refreshed by itself');
+  assert.equal(await page.evaluate(() => window.__alive === true), true, 'the shell refreshed by itself');
   assert.ok(!(await page.locator('#studio-refresh-notice').isVisible()), 'no notice after the accepted resample');
   await page.close();
 });
@@ -730,16 +752,21 @@ test('Mac record shortcut starts and finishes the chosen vocal take', async () =
       await page.locator('#detail-tab-takes[aria-selected="true"]').waitFor();
     }
   }
-  // Model the take returned by the server in the next document after capture ends.
-  await page.route('**/studio**', async route => {
-    if (!route.request().isNavigationRequest()) return route.continue();
-    const response = await route.fetch();
-    const body = (await response.text()).replace('Choose the best phrases</h3>', 'Choose the best phrases</h3><p data-test-take>keyboard-active</p>');
-    await route.fulfill({response, body});
+  await page.evaluate(() => { (window as unknown as { __alive?: boolean }).__alive = true; });
+  await page.route('**/__studio/regions?**', async route => {
+    const url = new URL(route.request().url());
+    const ids = url.searchParams.get('ids');
+    if (ids) url.searchParams.set('ids', ids.replace(/dock-takes:[^,]*/, 'dock-takes:'));
+    const response = await route.fetch({ url: url.href });
+    const body = await response.json();
+    const region = body.regions?.find((r: { id?: string }) => r.id?.startsWith('dock-takes'));
+    if (region?.html) region.html = region.html.replace('Choose the best phrases</h3>', 'Choose the best phrases</h3><p data-test-take>keyboard-active</p>');
+    await route.fulfill({ response, json: body });
   });
   active = '';
   await page.locator('#detail-panel-takes [data-test-take]').waitFor();
   assert.equal(await page.locator('#detail-panel-takes [data-test-take]').textContent(), 'keyboard-active');
+  assert.equal(await page.evaluate(() => (window as unknown as { __alive?: boolean }).__alive), true);
   await page.close();
 });
 
@@ -796,13 +823,9 @@ test('starting a musical part preserves the song and undoes in one step', {timeo
       await waitUntil(async () => (await snapshot()).source === before.source,'Undo restores the saved source');
       assert.equal((await snapshot()).source,before.source,'one Undo restores the entire original song');
       // The saved Undo asks the shell to refresh, and with nothing unsaved it
-      // reloads. Act on the refreshed page: a click on the page being replaced
-      // can be lost while the reload commits. The marker disappears with it.
-      await page.evaluate(() => { window.__beforeRefresh = true; }).catch(() => {});
-      for (const deadline = Date.now() + 3000; Date.now() < deadline;) {
-        if (!(await page.evaluate(() => window.__beforeRefresh === true).catch(() => true))) break;
-        await page.waitForTimeout(50);
-      }
+      // refreshes in place. Wait until the revision field matches the saved
+      // score, then for the shell to be ready again.
+      await page.waitForFunction((revision) => document.querySelector('#undo-form input[name="revision"]')?.value === revision, before.revision);
       await page.locator('#studio-shell[data-shell-actions="ready"]').waitFor();
       if (name === 'desktop') {
         assert.equal(await page.locator('#studio-code textarea').first().inputValue(),privateDraft,'song Undo retains the unsaved Code draft');

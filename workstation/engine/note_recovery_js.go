@@ -87,7 +87,7 @@ func (u *liveUI) checkpointNotes() {
 		if !u.props.PersistentNotes {
 			continue
 		}
-		_, err = u.post(u.ctx, "note-checkpoint", map[string]string{"takeId": id, "sequence": strconv.FormatUint(sequence, 10), "revision": u.takeBaseRevision(), "source_revision": u.takeSourceRevision, "recordings": string(data)})
+		_, err = u.post(u.ctx, "note-checkpoint", map[string]string{"takeId": id, "sequence": strconv.FormatUint(sequence, 10), "revision": u.takeBaseRevision(), "source_revision": u.takeSourceRevision, "recordings": string(data), "generation": u.takeGeneration})
 		if u.closed.Load() || u.takeID != id || u.finishing {
 			continue
 		}
@@ -148,6 +148,7 @@ func (u *liveUI) checkRestoredTake() error {
 		u.takes = nil
 		u.takeID, u.takeRevision = "", ""
 		u.takeSourceRevision = ""
+		u.takeGeneration = ""
 		u.takeDirty = false
 		u.takeSequence = 0
 		u.persistTakeStorage()

@@ -78,7 +78,19 @@ func TestStageRecordingKeepsDocumentsByteIdentical(t *testing.T) {
 			if got.code != want.code {
 				t.Fatalf("exit %d with recording, %d without\n%s\n%s", got.code, want.code, got.stderr, want.stderr)
 			}
-			if got.stdout != want.stdout {
+			// A write receipt carries its random request_id; two runs of
+			// the same logical write in twin projects differ only there.
+			stripRequestID := func(out string) string {
+				var lines []string
+				for _, line := range strings.Split(out, "\n") {
+					if strings.Contains(line, `"request_id":`) {
+						continue
+					}
+					lines = append(lines, line)
+				}
+				return strings.Join(lines, "\n")
+			}
+			if stripRequestID(got.stdout) != stripRequestID(want.stdout) {
 				t.Errorf("the document differs with recording on:\n%s\nand off:\n%s", got.stdout, want.stdout)
 			}
 			if strings.Contains(got.stdout, `"timing"`) {

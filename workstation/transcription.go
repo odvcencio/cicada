@@ -64,7 +64,7 @@ func (s *studioApp) transcription(ctx *server.Context, v workspace, csrf string)
 		meterOptions = append(meterOptions, gosx.El("option", attrs, gosx.Text(label)))
 	}
 	form := gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", "/__actions/transcribe"), gosx.Attr("enctype", "multipart/form-data"), gosx.Attr("class", "generator-form action-form")),
-		hidden("csrf_token", csrf), hidden("revision", v.Revision), hidden(action.ReturnTargetField, "/?panel=takes"),
+		hidden("csrf_token", csrf), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden(action.ReturnTargetField, "/?panel=takes"),
 		field("Recording", gosx.El("select", gosx.Attrs(gosx.Attr("name", "takeId")), gosx.Fragment(choices...))),
 		field("Single melody WAV", gosx.El("input", gosx.Attrs(gosx.Attr("type", "file"), gosx.Attr("name", "wav"), gosx.Attr("accept", ".wav,audio/wav")))),
 		field("Tempo (blank = automatic)", numberInput("tempo", "", "20", "300")),
@@ -244,12 +244,34 @@ func (s *studioApp) transcribeMelody(ctx *action.Context) error {
 	return s.stageTranscription(ctx, result)
 }
 
+type transcriptionDraft struct {
+	transcription.Result
+	SourceRevision string `json:"source_revision,omitempty"`
+	Generation     string `json:"generation,omitempty"`
+}
+
 // stageTranscription leaves a transcription result in the private review
 // draft for this session and revision, whatever source produced it (file
 // upload, completed take, or sealed spool recording). Staging never
 // writes the score; replacing the score is the separate reviewed action.
 func (s *studioApp) stageTranscription(ctx *action.Context, result transcription.Result) error {
-	data, err := json.Marshal(result)
+	draftPayload := transcriptionDraft{
+		Result:         result,
+		SourceRevision: ctx.FormData["source_revision"],
+		Generation:     ctx.FormData["generation"],
+	}
+	if draftPayload.SourceRevision == "" || draftPayload.Generation == "" {
+		var v workspace
+		if err := s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/workspace", nil, &v); err == nil {
+			if draftPayload.SourceRevision == "" {
+				draftPayload.SourceRevision = v.SourceRevision
+			}
+			if draftPayload.Generation == "" {
+				draftPayload.Generation = v.Generation
+			}
+		}
+	}
+	data, err := json.Marshal(draftPayload)
 	if err != nil {
 		return err
 	}
@@ -268,15 +290,39 @@ func (s *studioApp) applyTranscription(ctx *action.Context) error {
 		return err
 	}
 	d, ok := s.draft(session.Current(ctx.Request).String("transcription-preview"), workspaceOwner(ctx.Request))
-	var result transcription.Result
-	if !ok || d.Kind != "transcription" || json.Unmarshal([]byte(d.Source), &result) != nil {
+	var draftPayload transcriptionDraft
+	if !ok || d.Kind != "transcription" || json.Unmarshal([]byte(d.Source), &draftPayload) != nil {
 		return action.Validation("The preview expired. Transcribe the recording again.", nil, nil)
 	}
+	result := draftPayload.Result
 	if session.Current(ctx.Request).String("score-draft") != "" {
 		return action.Validation("Save or discard the score draft before replacing the score.", nil, nil)
 	}
+	// The apply's preconditions are the workspace this action reads
+	// now and checks against the draft's revision — never a fresh
+	// read inside the send path.
+	var view workspace
+	if err := s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/workspace", nil, &view); err != nil {
+		return action.Error(http.StatusServiceUnavailable, "Could not read the current score before replacing it: "+err.Error())
+	}
+	if view.Revision != d.Revision || (draftPayload.SourceRevision != "" && view.SourceRevision != draftPayload.SourceRevision) || (draftPayload.Generation != "" && view.Generation != draftPayload.Generation) {
+		return action.Error(http.StatusConflict, "The score changed since this transcription was made. Transcribe the recording again.")
+	}
+	srcRev := draftPayload.SourceRevision
+	if srcRev == "" {
+		srcRev = view.SourceRevision
+	}
+	gen := draftPayload.Generation
+	if gen == "" {
+		gen = view.Generation
+	}
+	writeCtx := withWritePreconditions(ctx.Request.Context(), view.Revision, srcRev, gen)
 	var response json.RawMessage
-	if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/source", map[string]string{"revision": d.Revision, "source": result.Source}, &response); err != nil {
+	if err := s.backend.call(writeCtx, http.MethodPost, "/api/source", map[string]any{"revision": d.Revision, "source_revision": srcRev, "generation": generationOrZero(gen), "source": result.Source}, &response); err != nil {
+		var unknown *writeUnknownError
+		if errors.As(err, &unknown) {
+			return action.Error(http.StatusBadGateway, unknown.Error()+" The preview is retained.")
+		}
 		var failure *backendError
 		if errors.As(err, &failure) {
 			return action.Error(failure.Status, failure.Message)

@@ -11,6 +11,10 @@ import (
 	"m31labs.dev/cicada/edit/editlog"
 )
 
+func init() {
+	editlog.PublicationFailpoint = applyFailpointAlias
+}
+
 // applyFailpoint, when set, is consulted at each publication stage of a
 // recoverable publish ("staged", "entry", "auxiliary", "cursor", "log") and
 // may fail that stage. It is a test seam for interrupting a publication at
@@ -66,7 +70,37 @@ type publicationRequest struct {
 }
 
 func (r publicationRequest) pendingMessageParts(head string, cause error) error {
-	return fmt.Errorf("%s; %s; operation %s remains pending recovery: the next writing apply, undo or redo (--write) command for this score reconciles it against the file revisions and refuses if a file was changed outside history", head, cause, r.tx.ID)
+	return fmt.Errorf("%s; %w; operation %s remains pending recovery: the next writing apply, undo or redo (--write) command for this score reconciles it against the file revisions and refuses if a file was changed outside history", head, cause, r.tx.ID)
+}
+
+// discardTransaction is the rollback discard of a request-carrying
+// transaction (the only way a begun publication rolls back): it proves
+// every file stands at its before revision first, and refuses (leaving
+// the pending record for recovery) when history, the log or a receipt
+// already recorded the operation.
+func discardTransaction(scorePath string, tx editlog.PendingTransaction) error {
+	if tx.RequestID != "" {
+		return editlog.DiscardRequestTransaction(scorePath, tx)
+	}
+	return editlog.DiscardPendingTransaction(scorePath, tx)
+}
+
+// applyFailpointAlias maps editlog's finalization failpoints onto the
+// cmd publication stages: "before-log" fires where the old "cursor"
+// stage did (after history, before the log) and "before-receipt" where
+// the old "log" stage did (after the log, before the receipt). The
+// newer stage names are consulted first, so a test may fail either name.
+func applyFailpointAlias(stage string) error {
+	if err := publicationHook(stage); err != nil {
+		return err
+	}
+	switch stage {
+	case "before-log":
+		return publicationHook("cursor")
+	case "before-receipt":
+		return publicationHook("log")
+	}
+	return nil
 }
 
 // filesAtBefore reports whether every file of the transaction is back at
@@ -121,9 +155,14 @@ func publishRecoverable(req publicationRequest) (publicationOutcome, error) {
 			return out, req.pendingMessageParts(req.subject, err)
 		case req.tx.ScoreBefore:
 			// Proven clean veto: nothing was exchanged, so discard the
-			// record and the snapshots/folders this Begin created.
-			_ = editlog.DiscardPendingTransaction(req.scorePath, req.tx)
-			out.Pending = false
+			// record and the snapshots/folders this Begin created. The
+			// discard proves every file (entry and auxiliary alike, so
+			// an auxiliary-only edit is not judged by the entry alone)
+			// stands at its before revision; a refusal leaves the
+			// pending record for recovery.
+			if derr := discardTransaction(req.scorePath, req.tx); derr == nil {
+				out.Pending = false
+			}
 		}
 		return out, err
 	}
@@ -140,9 +179,13 @@ func publishRecoverable(req publicationRequest) (publicationOutcome, error) {
 			}
 			if rollbackErr == nil && req.filesAtBefore() {
 				out.Published, out.Written, out.RolledBack = false, false, true
-				if clearErr := editlog.ClearPendingTransaction(req.scorePath, req.tx); clearErr == nil {
+				if derr := discardTransaction(req.scorePath, req.tx); derr == nil {
 					out.Pending = false
 					return out, fmt.Errorf("%s; the score was restored and nothing was recorded", auxErr)
+				} else {
+					// History/log/a receipt already recorded it: leave
+					// the pending record for recovery, do not clear it.
+					out.Pending = true
 				}
 			}
 			out.Published = req.scoreRevision() == req.tx.ScoreAfter
@@ -161,26 +204,19 @@ func publishRecoverable(req publicationRequest) (publicationOutcome, error) {
 	if req.logSpan != nil {
 		endLog = req.logSpan()
 	}
-	if err := editlog.FinalizeHistory(req.scorePath, req.tx); err != nil {
-		endLog()
-		return out, req.pendingMessageParts(req.subject+"; edit history update failed", err)
-	}
-	out.HistoryRecorded = true
-	if err := publicationHook("cursor"); err != nil {
-		endLog()
-		return out, req.pendingMessageParts(req.subject+"; edit history recorded", err)
-	}
-	if _, err := editlog.AppendTransactionLog(req.scorePath, req.tx); err != nil {
-		endLog()
-		return out, req.pendingMessageParts(req.subject+"; edit log failed", err)
-	}
-	out.LogAppended = true
+	// One finalization entry point: history, audit record, request
+	// receipt, generation advance, then the pending record clears.
+	// The editlog failpoints are aliased onto the cmd stage names so a
+	// test can still interrupt at "cursor" (after history) and "log"
+	// (after the audit record) as well as at the receipt and generation
+	// steps.
+	fout, ferr := editlog.FinalizeTransaction(req.scorePath, req.tx)
 	endLog()
-	if err := publicationHook("log"); err != nil {
-		return out, req.pendingMessageParts(req.subject+"; edit log recorded", err)
-	}
-	if err := editlog.ClearPendingTransaction(req.scorePath, req.tx); err != nil {
-		return out, fmt.Errorf("%s; history and edit log recorded; clearing pending operation %s failed: %w; the next writing command (--write) for this score finishes the reconciliation", req.subject, req.tx.ID, err)
+	out.HistoryRecorded = fout.History == editlog.FinalizeStepDone || fout.History == editlog.FinalizeStepAlreadyDone
+	out.LogAppended = fout.Log == editlog.FinalizeStepDone || fout.Log == editlog.FinalizeStepAlreadyDone
+	if ferr != nil {
+		out.Pending = !fout.PendingCleared
+		return out, req.pendingMessageParts(req.subject+"; finalizing the publication failed", ferr)
 	}
 	out.Pending = false
 	return out, nil
@@ -220,7 +256,7 @@ func notePendingPreview(result *applyResult, scorePath string) {
 // the command under the write stage, naming the operation (when known)
 // in result's outcome fields via the returned error.
 func reconcilePending(scorePath string) (editlog.PendingRecovery, error) {
-	rec, err := editlog.ReconcilePendingOutcome(scorePath)
+	rec, err := editlog.ReconcileProjectPending(scorePath)
 	if err != nil {
 		var ambiguous *editlog.AmbiguousRecoveryError
 		if errors.As(err, &ambiguous) && ambiguous.OperationID != "" {
@@ -239,7 +275,7 @@ func reconcilePending(scorePath string) (editlog.PendingRecovery, error) {
 // from revision_after on a revision_mismatch -- never from whose
 // operation_id the recovery named.
 func recoveredFailure(rec editlog.PendingRecovery) error {
-	return fmt.Errorf("pending operation %s was %s by recovery; no further work was done: resend a write that did not return ok unchanged, with the same revision; never put a new revision on a resend", rec.OperationID, rec.Outcome)
+	return fmt.Errorf("pending operation %s was %s by recovery; no further work was done: resend the identical request unchanged (same request_id and preconditions)", rec.OperationID, rec.Outcome)
 }
 
 type pendingRecoveryError struct {

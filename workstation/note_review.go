@@ -24,7 +24,7 @@ func (s *studioApp) noteTakeReview(v workspace, csrf, key string, d draft) gosx.
 	}
 	count := 0
 	form := func(nodes ...gosx.Node) gosx.Node {
-		return s.form(v, csrf, "live", "note-commit", append([]gosx.Node{hidden("takeId", key), hidden("source_revision", v.SourceRevision)}, nodes...)...)
+		return s.form(v, csrf, "live", "note-commit", append([]gosx.Node{hidden("takeId", key), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation)}, nodes...)...)
 	}
 	for _, take := range takes {
 		count += len(take.Notes)

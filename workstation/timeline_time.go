@@ -46,7 +46,7 @@ func timelineTimeControls(v workspace, csrf, selected string, end int64, section
 	}
 	return gosx.El("details", gosx.Attrs(gosx.Attr("class", "timeline-time")), gosx.El("summary", gosx.Text("Edit time")),
 		ui.ActionForm(ui.ActionFormProps{ID: "timeline-time-form", Action: "/__actions/timeline-time", CSRF: csrf, Revision: v.Revision, ReturnTo: placementURL(selected)},
-			hidden("source_revision", v.SourceRevision), pick,
+			hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), pick,
 			timeField("First bar", "bar", bar, limit), timeField("Bars", "bars", 1, 1<<20),
 			submit("action", "insert", "Insert bars"), submit("action", "duplicate", "Duplicate bars"), submit("action", "delete", "Delete bars")),
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Edits every track. Tempo, automation and markers follow the arrangement.")))
@@ -70,7 +70,7 @@ func (s *studioApp) editTimelineTime(ctx *action.Context) error {
 	}
 	intent := &edit.EditTimelineTime{Action: f["action"], Bar: bar, Bars: bars}
 	request := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
-	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: []edit.Intent{intent}}
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edit.Intent{intent}}
 	var saved struct {
 		Message  string   `json:"message"`
 		Warnings []string `json:"warnings"`

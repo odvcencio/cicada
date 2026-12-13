@@ -226,6 +226,9 @@ func (u *workspaceUI) checkpointSources() {
 				}
 				if current.clean {
 					u.sourceStatus("No unsaved Code edits.")
+					if notice := js.Global().Get("document").Call("getElementById", "studio-refresh-notice"); workspacePresent(notice) && !notice.Get("hidden").Bool() {
+						refreshShell()
+					}
 				} else if !kept {
 					// The file has this text: the editor takes it, at the file's
 					// revision, as its own, so the Code panel is no longer held

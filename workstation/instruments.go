@@ -107,7 +107,7 @@ func (s *studioApp) trackPreset(v workspace, csrf, label string, track gosx.Node
 	content := gosx.El("p", gosx.Text("Add a track first."))
 	if len(v.Project.Tracks) > 0 {
 		content = gosx.Fragment(gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Save the instrument settings, level and pan. Set up sends and inserts on the destination track.")),
-			s.form(v, csrf, "instruments", "preset-save", hidden("source_revision", v.SourceRevision),
+			s.form(v, csrf, "instruments", "preset-save", hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 				track, field("Preset name", textInput("name", "")), submit("", "", "Save preset")))
 	}
 	return gosx.El("details", gosx.Attrs(gosx.Attr("data-preset-save", ""), gosx.Attr("data-gosx-collapsible", "$layout.presetSaveOpen")), gosx.El("summary", gosx.Text(label)), content)

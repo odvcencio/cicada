@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -45,6 +46,39 @@ func writeApplyEnvelope(t *testing.T, path string, env edits.Envelope) {
 
 func captureApply(t *testing.T, args ...string) (string, error) {
 	t.Helper()
+	// Snapshot the envelope before completing it: restoring its bytes
+	// after a refusal that never began a publication (or a dry run)
+	// keeps a bare-envelope snapshot exact -- the completed fields were
+	// this call's transport, not a write.
+	var savedEnvelope []byte
+	var savedInfo os.FileInfo
+	var envelopePath string
+	if pos := cic24c1Positionals(args); len(pos) >= 2 && !cic24c1Contains(args, "--undo") && !cic24c1Contains(args, "--redo") {
+		envelopePath = pos[1]
+		savedEnvelope, _ = os.ReadFile(envelopePath)
+		savedInfo, _ = os.Stat(envelopePath)
+	}
+	args = cic24c1AutofillArgs(t, args)
+	restoreEnvelope := func(err error) {
+		if savedEnvelope == nil || envelopePath == "" {
+			return
+		}
+		writeBack := func() {
+			_ = os.WriteFile(envelopePath, savedEnvelope, 0o644)
+			if savedInfo != nil {
+				_ = os.Chtimes(envelopePath, savedInfo.ModTime(), savedInfo.ModTime())
+			}
+		}
+		dryRun := bytes.Contains(savedEnvelope, []byte(`"dryrun":true`))
+		var failure *applyFailure
+		if err != nil && errors.As(err, &failure) && failure.stage != "write" && failure.stage != "recovered" {
+			writeBack()
+			return
+		}
+		if dryRun {
+			writeBack()
+		}
+	}
 	file, err := os.CreateTemp(t.TempDir(), "stdout")
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +88,7 @@ func captureApply(t *testing.T, args ...string) (string, error) {
 	os.Stdout = file
 	defer func() { os.Stdout = previous }()
 	err = applyCommand(args)
+	restoreEnvelope(err)
 	if _, seekErr := file.Seek(0, 0); seekErr != nil {
 		t.Fatal(seekErr)
 	}
@@ -196,7 +231,7 @@ func TestApplyRefusesConcurrentSaveAtExchange(t *testing.T) {
 	path, intents, before := applyFixture(t)
 	external := append(bytes.Clone(before), []byte("// concurrent save\n")...)
 	var diff bytes.Buffer
-	err := applyCommandWithHooks([]string{path, intents, "--write"}, &diff, func() {
+	err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{path, intents, "--write"}), &diff, func() {
 		if err := os.WriteFile(path, external, 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -253,6 +288,7 @@ func TestApplyConvertSongPreservesTemplateAndSeededPasses(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Replace(string(template), "scene break {\n  drums = stop\n  bass = pulse\n", "scene break {\n  drums = stop\n  bass = lively\n", 1)+"\npattern lively {\n  humanize = 7\n  1?50 . 5?50 1?50 1?50 . 5?50 1?50 1?50 . 5?50 1?50 1?50 . 5?50 1?50\n}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	writeApplyEnvelope(t, intents, edits.Envelope{Version: 1, Intents: []edits.Intent{&edits.ConvertSongToArrange{}}})
 	if _, err := captureApply(t, path, intents, "--write"); err != nil {
 		t.Fatal(err)
 	}

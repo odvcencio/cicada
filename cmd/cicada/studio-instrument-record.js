@@ -55,12 +55,14 @@
     status.textContent=`${kept.size} hits kept · play and remove unwanted hits before building`;
     byId('instrument-build').hidden=false;
   }
+  function freshRequestID() { const b = new Uint8Array(16); (window.crypto || crypto).getRandomValues(b); return [...b].map(x => x.toString(16).padStart(2, '0')).join(''); }
+  function writeFields() { return {source_revision: document.body.dataset.sourceRevision || undefined, generation: document.body.dataset.generation || '0', request_id: freshRequestID()}; }
   async function refresh(result) {
     if(result.revision) document.body.dataset.revision=result.revision;
     await window.cicadaRefreshProjection?.({revision:result.revision,source:result.source});
   }
   byId('instrument-build').addEventListener('click',()=>busy(async()=>{
-    const response=await fetch('/api/instrument-build',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({takeId:preview.sha256,hits:[...kept],revision:window.cicadaStudio?.revision()||document.body.dataset.revision})});
+    const response=await fetch('/api/instrument-build',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({takeId:preview.sha256,hits:[...kept],revision:window.cicadaStudio?.revision()||document.body.dataset.revision,...writeFields()})});
     const result=await response.json();if(!response.ok)throw new Error(result.error||'Cannot build instrument');
     result.playRoot=Number(byId('instrument-root').value);sampledPack=result;modeledPack=null;selectPack(result);
     byId('instrument-build').hidden=true;byId('instrument-hits').replaceChildren();await refresh(result);
@@ -80,9 +82,12 @@
   }
   byId('instrument-fit').addEventListener('click',()=>busy(async()=>{
     status.textContent='Fitting resonances and decay times…';
-    const response=await fetch('/api/instrument-fit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sha256:sampledPack.sha256,hit:Number(byId('instrument-fit-hit').value),revision:window.cicadaStudio?.revision()||document.body.dataset.revision})});
+    const response=await fetch('/api/instrument-fit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sha256:sampledPack.sha256,hit:Number(byId('instrument-fit-hit').value),revision:window.cicadaStudio?.revision()||document.body.dataset.revision,...writeFields()})});
     const result=await response.json();if(!response.ok) throw new Error(result.error||'Cannot fit model');
-    modeledPack=result;window.cicadaModeledInstrument=result;selectPack(sampledPack);status.textContent += ' · model approximation saved separately; Sampled stays selected';await refresh(result);
+    modeledPack=result;window.cicadaModeledInstrument=result;selectPack(sampledPack);status.textContent += ' · model approximation saved separately; Sampled stays selected';
+    if(result.source_revision_after) document.body.dataset.sourceRevision=result.source_revision_after;
+    if(result.generation_after) document.body.dataset.generation=result.generation_after;
+    await refresh(result);
   }));
   byId('instrument-mode').addEventListener('click',()=>selectPack(pack.model?sampledPack:modeledPack));
   // Preserve raw frame gaps while converting committed browser PCM to WAV.

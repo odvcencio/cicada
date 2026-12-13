@@ -299,7 +299,7 @@ func placementClipSettingsEditor(p *project.Project, v workspace, csrf string, p
 		ReturnTo: placementURL(placement.ID),
 		Class:    "action-form",
 	},
-		hidden("source_revision", v.SourceRevision),
+		hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 		hidden("pattern", clip.Name),
 		hidden("action", "clip-settings"),
 		field("Start (source frame)", wholeInput("start", int(clip.StartFrame), 0, int(max(int64(0), frames-1)))),

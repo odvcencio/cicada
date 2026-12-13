@@ -75,12 +75,14 @@ func (s *studioApp) recorded(ctx *server.Context, v workspace, csrf string) gosx
 			gapText = fmt.Sprintf("%d gap frames", entry.Gaps.gapFrames()+entry.Gaps.FinalGapFrames)
 		}
 		// An uncertain take may already be applied: the panel says so
-		// by name, and its Apply again action sends reapply:true (the
-		// user checked the score and wants it applied) instead of a
-		// plain accept, which the review route refuses while uncertain.
+		// by name. There is no Apply again control here (and no
+		// reapply:true anywhere): retrying the accept through
+		// POST /__capture/review settles it from the saved request's
+		// write receipt or resends that identical request, and
+		// Discard stays available through the same route.
 		stateText := entry.ReviewState
 		if entry.ReviewState == "accept-uncertain" {
-			stateText = "may already be applied: check the score, then Apply again or Discard"
+			stateText = "may already be applied: check the score, then retry accept or Discard"
 		}
 		sealedReviews = append(sealedReviews, gosx.El("li", gosx.Attrs(gosx.Attr("class", "arrangement-block")), gosx.El("p", gosx.Text(fmt.Sprintf("%s · %s · %s · %s", entry.Purpose, entry.ID, stateText, gapText)))))
 	}

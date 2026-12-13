@@ -14,6 +14,12 @@ import (
 type applyJSONResult struct {
 	Schema          string            `json:"schema"`
 	OK              bool              `json:"ok"`
+	Outcome         string            `json:"outcome"`
+	RequestID       string            `json:"request_id"`
+	Replayed        bool              `json:"replayed"`
+	Generation      string            `json:"generation"`
+	GenerationAfter string            `json:"generation_after"`
+	SourceRevision  string            `json:"source_revision"`
 	Written         bool              `json:"written"`
 	Published       bool              `json:"published"`
 	HistoryRecorded bool              `json:"history_recorded"`
@@ -41,6 +47,11 @@ func runApplyJSON(t *testing.T, intents string, extra ...string) (applyJSONResul
 	envelope := filepath.Join(dir, "intents.json")
 	if err := os.WriteFile(envelope, []byte(`{"version":1,"intents":[`+intents+`]}`), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	for _, a := range extra {
+		if a == "--write" {
+			cic24c1FillEnvelopeFile(t, score, envelope)
+		}
 	}
 	var stdout bytes.Buffer
 	err := applyCommandWithHooks(append([]string{score, envelope, "--json"}, extra...), &stdout, nil)
@@ -138,7 +149,7 @@ func TestApplyJSONUndoRedoRoundTripAndMismatch(t *testing.T) {
 	}
 	runCmd := func(args ...string) (applyJSONResult, error) {
 		var stdout bytes.Buffer
-		err := applyCommandWithHooks(append(args, "--json"), &stdout, nil)
+		err := applyCommandWithHooks(append(cic24c1AutofillArgs(t, args), "--json"), &stdout, nil)
 		var res applyJSONResult
 		if decErr := json.Unmarshal(stdout.Bytes(), &res); decErr != nil {
 			t.Fatalf("apply --json output invalid: %v\n%s", decErr, stdout.String())

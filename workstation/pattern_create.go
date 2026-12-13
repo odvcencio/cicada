@@ -81,7 +81,7 @@ func (s *studioApp) patternCreationForTracks(ctx *server.Context, v workspace, c
 		}
 	}
 	var fields []gosx.Node
-	fields = append(fields, hidden("action", "create"), hidden("createFor", creationKey), hidden("source_revision", v.SourceRevision))
+	fields = append(fields, hidden("action", "create"), hidden("createFor", creationKey), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation))
 	if trackID != "" {
 		fields = append(fields, hidden("track", trackID), gosx.El("p", gosx.Text("For track "+trackID)))
 	} else {

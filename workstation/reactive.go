@@ -22,6 +22,7 @@ import (
 type workspaceProjection struct {
 	ProjectRevision     string `json:"projectRevision"`
 	FileRevision        string `json:"fileRevision"`
+	Generation          string `json:"generation"`
 	SourceRevision      string `json:"sourceRevision"`
 	HTML                string `json:"html"`
 	Revision            string `json:"revision"`
@@ -40,8 +41,11 @@ type workspaceProjection struct {
 // Keep the native acknowledgment outside the action result: selecting a
 // redirect replaces that result, and the subsequent read may see another save.
 type workspaceWriteReceipt struct {
-	Revision       string `json:"revision"`
-	SourceRevision string `json:"-"`
+	Revision        string `json:"revision"`
+	SourceRevision  string `json:"-"`
+	Outcome         string `json:"outcome"`
+	RequestID       string `json:"request_id"`
+	GenerationAfter string `json:"generation_after"`
 }
 
 type workspaceWriteReceiptKey struct{}
@@ -52,7 +56,7 @@ func (s *studioApp) reactiveWorkspace(ctx *server.Context, view workspace, body 
 		// Engine-only pages do not implicitly load the island patch receiver.
 		// Register GoSX's own standalone asset through its managed script API.
 		ctx.Runtime().ManagedScript("/gosx/patch.js", server.ManagedScriptOptions{Role: server.ManagedScriptRolePatch})
-		props, _ := json.Marshal(map[string]string{"revision": view.Revision, "sourceRevision": view.SourceRevision, "csrf": session.Token(ctx.Request), "projectRevision": view.ProjectRevision})
+		props, _ := json.Marshal(map[string]string{"generation": view.Generation, "revision": view.Revision, "sourceRevision": view.SourceRevision, "csrf": session.Token(ctx.Request), "projectRevision": view.ProjectRevision})
 		runtime = meterEngine(ctx, engine.Config{
 			Name: "CicadaWorkspace", Kind: engine.KindSurface,
 			MountID: "cicada-workspace-runtime", Runtime: engine.RuntimeGoWASM,
@@ -108,7 +112,7 @@ func (s *studioApp) projection(r *http.Request, location string) (workspaceProje
 	if view.Project != nil && view.Project.Title != "" {
 		title = view.Project.Title
 	}
-	return workspaceProjection{ProjectRevision: view.ProjectRevision, SourceRevision: view.SourceRevision, FileRevision: view.FileRevision, HTML: gosx.RenderHTML(body), Revision: view.Revision, Location: location, Title: title + " · Cicada Studio"}, nil
+	return workspaceProjection{Generation: view.Generation, ProjectRevision: view.ProjectRevision, SourceRevision: view.SourceRevision, FileRevision: view.FileRevision, HTML: gosx.RenderHTML(body), Revision: view.Revision, Location: location, Title: title + " · Cicada Studio"}, nil
 }
 
 func (s *studioApp) workspaceProjection(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +213,7 @@ func (s *studioApp) serveAction(w http.ResponseWriter, r *http.Request, name str
 				// Engines that save from the shell read this response through size
 				// caps, and the whole shell can exceed them (the Code lens holds the
 				// source), so they get a receipt and refresh the page themselves.
-				projection = workspaceProjection{Revision: receipt.Revision, SourceRevision: receipt.SourceRevision, Location: location}
+				projection = workspaceProjection{Generation: receipt.GenerationAfter, Revision: receipt.Revision, SourceRevision: receipt.SourceRevision, Location: location}
 			}
 		} else {
 			projection, err = s.projection(r, location)
@@ -226,7 +230,7 @@ func (s *studioApp) serveAction(w http.ResponseWriter, r *http.Request, name str
 			if (name == "source" || name == "undo" || name == "redo") && fields["file"] != "" {
 				readRevision = projection.FileRevision
 			}
-			projection.RefreshRequired = receipt.Revision != "" && (receipt.Revision != readRevision || receipt.SourceRevision != "" && receipt.SourceRevision != projection.SourceRevision)
+			projection.RefreshRequired = receipt.Revision != "" && (receipt.Revision != readRevision || receipt.SourceRevision != "" && receipt.SourceRevision != projection.SourceRevision || receipt.GenerationAfter != "" && receipt.GenerationAfter != projection.Generation)
 			if projection.RefreshRequired {
 				result.Message = "Saved. The score changed before the workspace refreshed."
 			}

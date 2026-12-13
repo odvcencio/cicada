@@ -33,7 +33,27 @@ func (s *studioApp) mutation(path string, payload func(map[string]string) (any, 
 			return action.Validation(err.Error(), nil, ctx.FormData)
 		}
 		var response json.RawMessage
-		if err := s.backend.call(ctx.Request.Context(), http.MethodPost, path, data, &response); err != nil {
+		// The payload owns the target file revision. Keep the source and
+		// generation from the form that presented it, including for actions
+		// whose payload builder only describes the musical change.
+		sendCtx := ctx.Request.Context()
+		if generation := ctx.FormData["generation"]; generation != "" {
+			sendCtx = withWritePreconditions(sendCtx, "", ctx.FormData["source_revision"], generation)
+		}
+		if err := s.backend.call(sendCtx, http.MethodPost, path, data, &response); err != nil {
+			var unknown *writeUnknownError
+			if errors.As(err, &unknown) {
+				// The outcome is not confirmed yet: the write may
+				// have committed. Say exactly that (never "not
+				// saved"), and keep the submitted values.
+				result := action.Error(http.StatusBadGateway, unknown.Error())
+				if path == "/api/source" || path == "/api/files" {
+					result.Result.Values = s.preserveDraft(ctx)
+				} else {
+					result.Result.Values = ctx.FormData
+				}
+				return result
+			}
 			var failure *backendError
 			if errors.As(err, &failure) {
 				result := action.Error(failure.Status, failure.Message)
@@ -242,6 +262,7 @@ func (s *studioApp) fileHistory(command string) action.Handler {
 			payload := map[string]any{"revision": revision, "file": f["file"], "action": command, "protect_track_identities": pending || f["protect_track_identities"] == "true"}
 			if f["file"] == "" {
 				payload["source_revision"] = f["source_revision"]
+				payload["generation"] = f["generation"]
 			}
 			return payload, nil
 		})(ctx)
@@ -249,7 +270,9 @@ func (s *studioApp) fileHistory(command string) action.Handler {
 }
 
 func (s *studioApp) actions() map[string]action.Handler {
-	edit := func(f map[string]string) map[string]any { return map[string]any{"revision": f["revision"]} }
+	edit := func(f map[string]string) map[string]any {
+		return map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "generation": f["generation"]}
+	}
 	return map[string]action.Handler{
 		"track-rename":    s.renameTrack,
 		"pattern-rename":  s.renameEntityAction("pattern", "Pattern renamed."),
@@ -834,22 +857,30 @@ func (s *studioApp) renameEntityAction(kind, notice string) action.Handler {
 			}
 		}
 		env := edit.Envelope{
-			Version:  edit.EnvelopeVersion,
-			Revision: f["revision"],
-			Intents:  []edit.Intent{&edit.RenameEntity{Entity: edit.EntityID(kind + ":" + target), Name: name}},
+			Version:        edit.EnvelopeVersion,
+			Revision:       f["revision"],
+			SourceRevision: f["source_revision"],
+			Generation:     f["generation"],
+			Intents:        []edit.Intent{&edit.RenameEntity{Entity: edit.EntityID(kind + ":" + target), Name: name}},
 		}
 		var result any
 		req := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
 		if err := s.backend.call(req, http.MethodPost, "/api/intents", env, &result); err != nil {
+			var unknown *writeUnknownError
+			if errors.As(err, &unknown) {
+				res := action.Error(http.StatusBadGateway, unknown.Error())
+				res.Result.Values = f
+				return res
+			}
 			var failure *backendError
 			if errors.As(err, &failure) {
 				refusal := action.Error(failure.Status, failure.Message)
 				refusal.Result.Values = f
 				return refusal
 			}
-			unknown := action.Error(http.StatusServiceUnavailable, "Could not confirm whether "+kind+" was renamed. Refresh saved state before retrying.")
-			unknown.Result.Values = f
-			return unknown
+			unknownErr := action.Error(http.StatusServiceUnavailable, "Could not confirm whether "+kind+" was renamed. Refresh saved state before retrying.")
+			unknownErr.Result.Values = f
+			return unknownErr
 		}
 		ctx.FormData = nil
 		ctx.RedirectBackWithMessage(shellRedirect(ctx.Request, "/?panel=session"), notice)
@@ -927,9 +958,15 @@ func (s *studioApp) groupTracksIntoBus(ctx *action.Context, f map[string]string,
 		intents = append(intents, &edit.SetParam{Entity: edit.EntityID("param:" + t + ".out"), Value: quoted})
 	}
 	req := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
-	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: intents}
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: intents}
 	var result any
 	if err := s.backend.call(req, http.MethodPost, "/api/intents", env, &result); err != nil {
+		var unknown *writeUnknownError
+		if errors.As(err, &unknown) {
+			res := action.Error(http.StatusBadGateway, unknown.Error())
+			res.Result.Values = f
+			return res
+		}
 		var failure *backendError
 		if errors.As(err, &failure) {
 			refusal := action.Error(failure.Status, failure.Message)
@@ -1012,9 +1049,15 @@ func (s *studioApp) modRackAction(ctx *action.Context) error {
 	}
 	intents = append(intents, &edit.ModulationRoute{Operation: "add", Source: sourceName, Target: target, Mode: mode, Depth: depth})
 	req := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
-	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: intents}
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: intents}
 	var result any
 	if err := s.backend.call(req, http.MethodPost, "/api/intents", env, &result); err != nil {
+		var unknown *writeUnknownError
+		if errors.As(err, &unknown) {
+			res := action.Error(http.StatusBadGateway, unknown.Error())
+			res.Result.Values = f
+			return res
+		}
 		var failure *backendError
 		if errors.As(err, &failure) {
 			refusal := action.Error(failure.Status, failure.Message)

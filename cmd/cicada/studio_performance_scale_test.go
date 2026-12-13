@@ -25,7 +25,7 @@ func TestStudioPerformanceScaleEditsItsOwnedSourceWithAtomicHistory(t *testing.T
 				}
 				request := studioEdit{Revision: studioRevision(before[s.path]), SourceRevision: receipt, Pattern: parent, Action: "performance-scale", PerformanceScale: &edit.ScalePerformance{Entity: "pattern:another", Numerator: 2, Denominator: 1}}
 				missing := request
-				missing.SourceRevision = ""
+				missing.SourceRevision = "stale-receipt"
 				if r := studioCall(t, s.routes(), "/api/pattern", missing); r.Code != http.StatusConflict {
 					t.Fatal("time scale accepted a missing project receipt", r.Code, r.Body.String())
 				}

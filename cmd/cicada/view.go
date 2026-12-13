@@ -113,6 +113,7 @@ type scoreView struct {
 	SourceText                    string
 	Revision                      string
 	SourceRevision                string
+	Generation                    string
 	Studio                        bool
 	RecordTicks                   uint16
 	LineNumbers                   []int
@@ -166,13 +167,17 @@ func writeScorePage(w io.Writer, p *project.Project, source, sourceName string, 
 		return fmt.Errorf("nil project")
 	}
 	sourceRevision := ""
+	generation := ""
 	if len(sourceRevisions) > 0 {
 		sourceRevision = sourceRevisions[0]
+	}
+	if len(sourceRevisions) > 1 {
+		generation = sourceRevisions[1]
 	}
 	view := scoreView{
 		Title: p.Title, Tempo: strconv.FormatFloat(float64(p.TempoMilli)/1000, 'f', -1, 64),
 		Key: pitchNames[p.Key.Root] + " " + p.Key.Scale, SourceName: sourceName,
-		SourceText: source, Revision: revision, SourceRevision: sourceRevision, Studio: studio,
+		SourceText: source, Revision: revision, SourceRevision: sourceRevision, Generation: generation, Studio: studio,
 		Tracks: make([]viewTrack, 0, len(p.Tracks)), Patterns: make([]viewPattern, 0, len(p.Patterns)),
 		Scenes: make([]viewScene, 0, len(p.Scenes)), Song: make([]viewSongEntry, 0, len(p.Song)),
 		MasterCompressor: make([]viewMixerParam, 0),

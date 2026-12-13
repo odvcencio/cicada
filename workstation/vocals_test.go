@@ -67,7 +67,7 @@ func TestVocalLanesProjectWaveformsAndKeepAuditionRange(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/workspace":
-			_ = json.NewEncoder(w).Encode(workspace{Revision: "current", Project: &project.Project{Edition: 2, TempoMilli: 120000, Tracks: []project.Track{{ID: "vox", Kind: "audio"}, {ID: "harmony", Kind: "audio"}}, Song: []project.SongEntry{{Scene: "main", Bars: 8}}}})
+			_ = json.NewEncoder(w).Encode(workspace{Revision: "current", SourceRevision: "current-sources", Generation: "0", Project: &project.Project{Edition: 2, TempoMilli: 120000, Tracks: []project.Track{{ID: "vox", Kind: "audio"}, {ID: "harmony", Kind: "audio"}}, Song: []project.SongEntry{{Scene: "main", Bars: 8}}}})
 		case "/api/transport":
 			_, _ = io.WriteString(w, `{}`)
 		case "/api/takes":
@@ -108,7 +108,7 @@ func TestVocalLanesProjectWaveformsAndKeepAuditionRange(t *testing.T) {
 	if strings.Contains(page, "audio/blobs/private.wav") || strings.Contains(page, "wave-private") {
 		t.Fatal("private path or credential leaked into lanes")
 	}
-	form := url.Values{"csrf_token": {tokenFromPage(t, page)}, "revision": {"current"}, "takeId": {"voice-a"}, "timeline": {"on"}, "action": {"listen"}, "recordStart": {"@5.1.1"}, "recordEnd": {"@9.1.1"}, "__gosx_return_to": {"/?panel=session&vocalTrack=harmony"}}
+	form := url.Values{"csrf_token": {tokenFromPage(t, page)}, "revision": {"current"}, "source_revision": {"current-sources"}, "takeId": {"voice-a"}, "timeline": {"on"}, "action": {"listen"}, "recordStart": {"@5.1.1"}, "recordEnd": {"@9.1.1"}, "__gosx_return_to": {"/?panel=session&vocalTrack=harmony"}}
 	form.Set("gainDB", "-3.2")
 	form.Set("auditionMode", "solo")
 	response, err := client.PostForm(app.URL+"/__actions/take", form)
@@ -172,6 +172,8 @@ func TestGuitarSoundAppliesSavedControlsToSelectedTrack(t *testing.T) {
 			if r.Method == "POST" {
 				posts++
 				_ = json.NewDecoder(r.Body).Decode(&command)
+				_ = json.NewEncoder(w).Encode(map[string]any{"request_id": command["request_id"], "outcome": "committed", "revision": "next"})
+				return
 			}
 			io.WriteString(w, `{}`)
 		default:
@@ -194,7 +196,7 @@ func TestGuitarSoundAppliesSavedControlsToSelectedTrack(t *testing.T) {
 			t.Fatalf("missing %q", want)
 		}
 	}
-	form := url.Values{"csrf_token": {tokenFromPage(t, page)}, "revision": {"rev"}, "source_revision": {"src"}, "action": {"amp-chain"}, "track": {"guitar"}, "ampDrive": {"0.7"}, "ampTone": {"0.6"}, "ampOutput": {"-3"}, "ampCabinet": {"2"}}
+	form := url.Values{"csrf_token": {tokenFromPage(t, page)}, "revision": {"rev"}, "source_revision": {"src"}, "generation": {"0"}, "action": {"amp-chain"}, "track": {"guitar"}, "ampDrive": {"0.7"}, "ampTone": {"0.6"}, "ampOutput": {"-3"}, "ampCabinet": {"2"}}
 	response, err := client.PostForm(app.URL+"/__actions/mixer", form)
 	if err != nil {
 		t.Fatal(err)

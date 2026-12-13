@@ -27,6 +27,9 @@ func noopFiles(t *testing.T, roots ...string) map[string]noopFile {
 			if err != nil || entry.IsDir() {
 				return err
 			}
+			if strings.Contains(path, "/.cicada/requests/") {
+				return nil
+			}
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return err

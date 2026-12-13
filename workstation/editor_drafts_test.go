@@ -37,6 +37,7 @@ func TestEditorDraftRecoveryIsIndependentForEachFile(t *testing.T) {
 			var edit struct {
 				File, Revision, Source, Action string
 				SourceRevision                 string `json:"source_revision"`
+				RequestID                      string `json:"request_id"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&edit); err != nil {
 				t.Error(err)
@@ -63,7 +64,7 @@ func TestEditorDraftRecoveryIsIndependentForEachFile(t *testing.T) {
 			}
 			files[edit.File] = edit.Source
 			writes++
-			_ = json.NewEncoder(w).Encode(map[string]string{"revision": edit.Revision})
+			_ = json.NewEncoder(w).Encode(map[string]string{"revision": edit.Revision, "request_id": edit.RequestID, "outcome": "committed"})
 		case r.Method == http.MethodPost:
 			t.Errorf("file action reached unexpected route %s", r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
@@ -158,6 +159,8 @@ func TestEditorDraftRecoveryIsIndependentForEachFile(t *testing.T) {
 	applyJSON := func(fields map[string]string) action.Result {
 		t.Helper()
 		fields["csrf_token"] = csrf
+		fields["generation"] = "0"
+		fields["revision"] = "project-current"
 		fields["source_revision"] = "all-sources-current"
 		data, err := json.Marshal(fields)
 		if err != nil {

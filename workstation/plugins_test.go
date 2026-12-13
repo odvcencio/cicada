@@ -50,9 +50,15 @@ func testPluginApp(t *testing.T) (string, *http.Client, *[]string) {
 		case "/api/plugins/preview":
 			_, _ = io.WriteString(w, `{"live_slots":{"bass":{"track":"bass","mode":"effect","active":true}}}`)
 		case "/api/plugins/freeze":
-			_, _ = io.WriteString(w, `{"score_written":true,"revision":"rev-2","freeze":{"source_track":"bass","frozen_track":"bass_frozen"}}`)
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			requestID, _ := req["request_id"].(string)
+			_, _ = io.WriteString(w, `{"request_id":"`+requestID+`","outcome":"committed","score_written":true,"revision":"rev-2","freeze":{"source_track":"bass","frozen_track":"bass_frozen"}}`)
 		case "/api/plugins/unfreeze":
-			_, _ = io.WriteString(w, `{"score_written":true,"revision":"rev-3","unfreeze":{"source_track":"bass"}}`)
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			requestID, _ := req["request_id"].(string)
+			_, _ = io.WriteString(w, `{"request_id":"`+requestID+`","outcome":"committed","score_written":true,"revision":"rev-3","unfreeze":{"source_track":"bass"}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"error":"not found","code":"not_found"}`)
@@ -128,8 +134,8 @@ func TestPluginProxyRoutesAndCSRF(t *testing.T) {
 	}{
 		{"/api/plugins/inspect", `{"plugin":"/tmp/effect.clap"}`, `"Gain"`},
 		{"/api/plugins/preview", `{"action":"enable","track":"bass","plugin":"/tmp/effect.clap"}`, `"bass"`},
-		{"/api/plugins/freeze", `{"revision":"rev-1","track":"bass","plugin":"/tmp/effect.clap","write":true}`, `"bass_frozen"`},
-		{"/api/plugins/unfreeze", `{"revision":"rev-2","track":"bass","write":true}`, `"score_written":true`},
+		{"/api/plugins/freeze", `{"revision":"rev-1","source_revision":"src-1","generation":"0","track":"bass","plugin":"/tmp/effect.clap","write":true}`, `"bass_frozen"`},
+		{"/api/plugins/unfreeze", `{"revision":"rev-2","source_revision":"src-2","generation":"1","track":"bass","write":true}`, `"score_written":true`},
 	} {
 		res := postJSON(tc.path, tc.body, csrf, address)
 		data, _ := io.ReadAll(res.Body)

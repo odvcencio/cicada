@@ -56,10 +56,16 @@ func (s *studioApp) addEffect(ctx *action.Context) error {
 		b, _ := json.Marshal(preset)
 		in.Settings = map[string]json.RawMessage{"preset": b}
 	}
-	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: []edit.Intent{in}}
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edit.Intent{in}}
 	var result any
 	err := s.backend.call(context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"]), http.MethodPost, "/api/intents", env, &result)
 	if err != nil {
+		var unknown *writeUnknownError
+		if errors.As(err, &unknown) {
+			refusal := action.Error(http.StatusBadGateway, unknown.Error())
+			refusal.Result.Values = f
+			return refusal
+		}
 		var failure *backendError
 		if errors.As(err, &failure) {
 			refusal := action.Error(failure.Status, failure.Message)
@@ -176,7 +182,7 @@ func (s *studioApp) addInsert(v workspace, csrf string, c mixerChannel) gosx.Nod
 	if len(kinds) == 0 {
 		return gosx.Fragment()
 	}
-	fields := append([]gosx.Node{hidden("source_revision", v.SourceRevision), hidden("inserton", c.ID)}, effectFields(kinds)...)
+	fields := append([]gosx.Node{hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("inserton", c.ID)}, effectFields(kinds)...)
 	if c.Kind == "master" {
 		fields = append(fields, field("Impulse asset (for convolution)", textInput("asset", "")))
 	} else {
@@ -216,7 +222,7 @@ func (s *studioApp) addReturn(v workspace, csrf string, mixer mixerState) gosx.N
 		notes = append(notes, gosx.El("p", gosx.Text("Reverb returns are full (7).")))
 	}
 	if len(kinds) > 0 {
-		fields := append([]gosx.Node{hidden("source_revision", v.SourceRevision)}, effectFields(kinds)...)
+		fields := append([]gosx.Node{hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation)}, effectFields(kinds)...)
 		if v.Edition == 1 {
 			fields = append(fields, upgradeConfirm())
 		}

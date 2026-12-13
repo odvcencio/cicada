@@ -28,6 +28,7 @@ type savedNotes struct {
 	Sequence       uint64              `json:"sequence"`
 	Revision       string              `json:"revision"`
 	SourceRevision string              `json:"sourceRevision,omitempty"`
+	Generation     string              `json:"generation,omitempty"`
 	State          string              `json:"state"`
 	Updated        time.Time           `json:"updated"`
 	Takes          []control.Recording `json:"takes"`
@@ -188,14 +189,14 @@ func (s *noteStore) save(owner string, saved savedNotes) (savedNotes, error) {
 		if err == nil {
 			a, _ := json.Marshal(old.Takes)
 			b, _ := json.Marshal(saved.Takes)
-			if old.Sequence == saved.Sequence && old.State == saved.State && old.Revision == saved.Revision && old.SourceRevision == saved.SourceRevision && bytes.Equal(a, b) {
+			if old.Sequence == saved.Sequence && old.State == saved.State && old.Revision == saved.Revision && old.SourceRevision == saved.SourceRevision && old.Generation == saved.Generation && bytes.Equal(a, b) {
 				saved = old
 				return nil
 			}
 			if old.State == "ready" && !bytes.Equal(a, b) {
 				return errNoteCheckpoint
 			}
-			if saved.Sequence <= old.Sequence || old.State == "applied" || old.State == "discarded" || old.State == "ready" && saved.State == "recording" || old.Revision != saved.Revision || old.SourceRevision != saved.SourceRevision {
+			if saved.Sequence <= old.Sequence || old.State == "applied" || old.State == "discarded" || old.State == "ready" && saved.State == "recording" || old.Revision != saved.Revision || old.SourceRevision != saved.SourceRevision || old.Generation != saved.Generation {
 				return errNoteCheckpoint
 			}
 		}

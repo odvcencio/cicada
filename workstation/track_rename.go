@@ -26,7 +26,7 @@ func (s *studioApp) renameTrack(ctx *action.Context) error {
 	if err := s.guardRetainedNoteWork(ctx); err != nil {
 		return err
 	}
-	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: []edit.Intent{&edit.Rename{Entity: edit.EntityID("track:" + f["track"]), Name: f["name"]}}}
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edit.Intent{&edit.Rename{Entity: edit.EntityID("track:" + f["track"]), Name: f["name"]}}}
 	var result any
 	if err := s.backend.call(context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"]), http.MethodPost, "/api/intents", env, &result); err != nil {
 		var failure *backendError

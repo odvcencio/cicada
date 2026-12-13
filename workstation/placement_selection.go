@@ -27,7 +27,7 @@ func placementSelectionBar(v workspace, csrf, primary string, selected []string)
 	start := gosx.El("input", gosx.Attrs(gosx.Attr("type", "text"), gosx.Attr("name", "at"),
 		gosx.Attr("placeholder", "@9.1.1 or ticks"), gosx.Attr("aria-label", "Start at"), gosx.BoolAttr("data-studio-view-control")))
 	form := ui.ActionForm(ui.ActionFormProps{ID: placementSelectionFormID, Action: "/__actions/placement-selection", CSRF: csrf, Revision: v.Revision, ReturnTo: placementURL(primary)},
-		hidden("source_revision", v.SourceRevision),
+		hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 		gosx.El("span", gosx.Attrs(gosx.Attr("class", "placement-selection-count"), gosx.BoolAttr("data-placement-selection-count"), gosx.Attr("aria-live", "polite"), gosx.BoolAttr("hidden"))),
 		field("Start at", start),
 		submit("action", "move", "Move selected"), submit("action", "duplicate", "Duplicate selected"),
@@ -70,7 +70,7 @@ func (s *studioApp) editPlacementSelection(ctx *action.Context) error {
 	switch f["action"] {
 	case "consolidate":
 		request := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
-		env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: []edit.Intent{&edit.ConsolidatePlacements{Placements: ids}}}
+		env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edit.Intent{&edit.ConsolidatePlacements{Placements: ids}}}
 		var result any
 		if err := s.backend.call(request, http.MethodPost, "/api/intents", env, &result); err != nil {
 			var failure *backendError
@@ -112,7 +112,7 @@ func (s *studioApp) editPlacementSelection(ctx *action.Context) error {
 	}
 	intent := &edit.EditPlacementSelection{Placements: ids, Action: f["action"], At: f["at"]}
 	request := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
-	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], Intents: []edit.Intent{intent}}
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edit.Intent{intent}}
 	var saved struct {
 		Placements []string `json:"placements"`
 	}

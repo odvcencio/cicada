@@ -298,6 +298,8 @@ func (s *studio) pluginsInspect(w http.ResponseWriter, r *http.Request) {
 type pluginFreezeRequest struct {
 	Revision       string                   `json:"revision"`
 	SourceRevision string                   `json:"source_revision,omitempty"`
+	RequestID      string                   `json:"request_id,omitempty"`
+	Generation     string                   `json:"generation,omitempty"`
 	Track          string                   `json:"track"`
 	Plugin         string                   `json:"plugin"`
 	ID             string                   `json:"id,omitempty"`
@@ -481,13 +483,15 @@ func (s *studio) pluginsFreeze(w http.ResponseWriter, r *http.Request) {
 			"score_written": true,
 		},
 	}
-	outcome := s.commitMutationLocked(edit, latest, mutation, nil, studioHistoryWriteNew, 0, commitHook{})
+	outcome := s.commitMutationLocked(edit, latest, mutation, nil, studioHistoryWriteNew, 0, commitHook{admission: studioAdmission(w)})
 	outcome.write(w)
 }
 
 type pluginUnfreezeRequest struct {
 	Revision       string `json:"revision"`
 	SourceRevision string `json:"source_revision,omitempty"`
+	RequestID      string `json:"request_id,omitempty"`
+	Generation     string `json:"generation,omitempty"`
 	Track          string `json:"track"`
 	Write          bool   `json:"write"`
 }
@@ -590,7 +594,7 @@ func (s *studio) pluginsUnfreeze(w http.ResponseWriter, r *http.Request) {
 			"score_written": true,
 		},
 	}
-	outcome := s.commitMutationLocked(edit, latest, mutation, nil, studioHistoryWriteNew, 0, commitHook{})
+	outcome := s.commitMutationLocked(edit, latest, mutation, nil, studioHistoryWriteNew, 0, commitHook{admission: studioAdmission(w)})
 	outcome.write(w)
 }
 

@@ -31,7 +31,7 @@ func TestTranscriptionPreviewIsPrivateAndRevisionChecked(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/workspace":
-			_ = json.NewEncoder(w).Encode(workspace{Revision: revision.Load().(string), Source: "title \"Existing\"", Valid: true, Project: &project.Project{Title: "Existing", Edition: 2}})
+			_ = json.NewEncoder(w).Encode(workspace{Revision: revision.Load().(string), SourceRevision: "sources", Generation: "0", Source: "title \"Existing\"", Valid: true, Project: &project.Project{Title: "Existing", Edition: 2}})
 		case "/api/transport":
 			_, _ = io.WriteString(w, `{}`)
 		case "/api/takes":
@@ -64,7 +64,7 @@ func TestTranscriptionPreviewIsPrivateAndRevisionChecked(t *testing.T) {
 				_, _ = io.WriteString(w, `{"error":"score changed"}`)
 				return
 			}
-			_, _ = io.WriteString(w, `{"revision":"saved","valid":true}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"request_id": command["request_id"], "revision": "saved", "valid": true, "outcome": "committed"})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -132,9 +132,10 @@ func TestTranscriptionPreviewIsPrivateAndRevisionChecked(t *testing.T) {
 	if response.StatusCode != http.StatusConflict {
 		t.Fatalf("stale preview applied: %d", response.StatusCode)
 	}
-	command := <-commands
-	if command["revision"] != "initial" || command["source"] != result.Source {
-		t.Fatal("preview revision or source lost")
+	select {
+	case <-commands:
+		t.Fatal("stale preview reached service")
+	default:
 	}
 	revision.Store("initial")
 	response = post(t, client, app.URL+"/__actions/transcription-apply", fields, false, app.URL)
@@ -142,7 +143,14 @@ func TestTranscriptionPreviewIsPrivateAndRevisionChecked(t *testing.T) {
 	if response.StatusCode != http.StatusSeeOther {
 		t.Fatalf("apply failed: %d", response.StatusCode)
 	}
-	<-commands
+	select {
+	case command := <-commands:
+		if command["revision"] != "initial" || command["source"] != result.Source {
+			t.Fatal("preview revision or source lost")
+		}
+	default:
+		t.Fatal("preview command not sent")
+	}
 	if strings.Contains(getPage(t, client, app.URL+"/?panel=takes"), `id="transcription-preview"`) {
 		t.Fatal("applied preview not cleared")
 	}
@@ -160,7 +168,11 @@ func TestTranscriptionPreviewIsPrivateAndRevisionChecked(t *testing.T) {
 	if response.StatusCode != http.StatusConflict {
 		t.Fatalf("draft setup failed: %d", response.StatusCode)
 	}
-	<-commands
+	select {
+	case <-commands:
+	default:
+		t.Fatal("command not sent")
+	}
 	response = post(t, client, app.URL+"/__actions/transcription-apply", fields, true, app.URL)
 	response.Body.Close()
 	if response.StatusCode != http.StatusUnprocessableEntity || len(commands) != 0 {

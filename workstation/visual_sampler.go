@@ -304,7 +304,7 @@ func (s *studioApp) saveVisualSampler(ctx context.Context, v workspace, source, 
 		location = "/studio?" + url.Values{"dock": {"clip"}, "region": {"detail"}, "track": {prepared.Name}, "placement": {id}, "pattern": {id}}.Encode()
 	}
 	ctx = context.WithValue(ctx, expectedProjectSourcesKey{}, v.SourceRevision)
-	envelope := edit.Envelope{Version: edit.EnvelopeVersion, Revision: v.Revision, Intents: intents}
+	envelope := edit.Envelope{Version: edit.EnvelopeVersion, Revision: v.Revision, SourceRevision: v.SourceRevision, Generation: v.Generation, Intents: intents}
 	return location, s.backend.call(ctx, http.MethodPost, "/api/intents", envelope, nil)
 }
 

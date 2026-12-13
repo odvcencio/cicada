@@ -22,9 +22,11 @@ import (
 )
 
 type collaborationSnapshot struct {
-	ID       string           `json:"id"`
-	Revision string           `json:"revision"`
-	Document *collab.Document `json:"document"`
+	ID             string           `json:"id"`
+	Revision       string           `json:"revision"`
+	SourceRevision string           `json:"source_revision"`
+	Generation     string           `json:"generation"`
+	Document       *collab.Document `json:"document"`
 }
 type collaborationMember struct {
 	Actor  string    `json:"actor"`
@@ -169,6 +171,16 @@ func (c *collaboration) initialize(ctx context.Context) error {
 			return err
 		}
 		saved.Document = doc
+		if saved.SourceRevision == "" || saved.Generation == "" {
+			// A snapshot stored before the write contract carries
+			// no source revision pair: capture it with the
+			// initialize read below (never a fresh read at save).
+			var view workspace
+			if err := c.backend.call(ctx, http.MethodGet, "/api/workspace", nil, &view); err == nil {
+				saved.SourceRevision = view.SourceRevision
+				saved.Generation = view.Generation
+			}
+		}
 		c.snapshot = saved
 		return nil
 	}
@@ -180,7 +192,7 @@ func (c *collaboration) initialize(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	saved = collaborationSnapshot{ID: collaborationID(), Revision: view.Revision, Document: doc}
+	saved = collaborationSnapshot{ID: collaborationID(), Revision: view.Revision, SourceRevision: view.SourceRevision, Generation: view.Generation, Document: doc}
 	if err := c.persist(ctx, saved); err != nil {
 		return err
 	}
@@ -382,9 +394,12 @@ func (c *collaboration) save(w http.ResponseWriter, r *http.Request) {
 	}
 	source, _ := c.snapshot.Document.Visible()
 	var receipt struct {
-		Revision string `json:"revision"`
+		Revision            string `json:"revision"`
+		SourceRevisionAfter string `json:"source_revision_after"`
+		GenerationAfter     string `json:"generation_after"`
 	}
-	if err := c.backend.call(r.Context(), http.MethodPost, "/api/source", map[string]string{"revision": c.snapshot.Revision, "source": source}, &receipt); err != nil {
+	writeCtx := withWritePreconditions(r.Context(), c.snapshot.Revision, c.snapshot.SourceRevision, c.snapshot.Generation)
+	if err := c.backend.call(writeCtx, http.MethodPost, "/api/source", map[string]any{"revision": c.snapshot.Revision, "source_revision": c.snapshot.SourceRevision, "generation": generationOrZero(c.snapshot.Generation), "source": source}, &receipt); err != nil {
 		status := 503
 		var failure *backendError
 		if errors.As(err, &failure) {
@@ -395,6 +410,12 @@ func (c *collaboration) save(w http.ResponseWriter, r *http.Request) {
 	}
 	next := c.snapshot
 	next.Revision = receipt.Revision
+	if receipt.SourceRevisionAfter != "" {
+		next.SourceRevision = receipt.SourceRevisionAfter
+	}
+	if receipt.GenerationAfter != "" {
+		next.Generation = receipt.GenerationAfter
+	}
 	c.snapshot = next
 	c.hub.Broadcast("state", next)
 	if err := c.persist(r.Context(), next); err != nil {

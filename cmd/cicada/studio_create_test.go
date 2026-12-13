@@ -27,6 +27,9 @@ func postCreateJSON(t *testing.T, handler http.Handler, method, path string, pay
 			t.Fatal(err)
 		}
 	}
+	if method == http.MethodPost && payload != nil {
+		bodyBytes = []byte(studioFillRawBody(t, handler, path, string(bodyBytes)))
+	}
 	req := httptest.NewRequest(method, "http://127.0.0.1"+path, bytes.NewReader(bodyBytes))
 	req.Header.Set("Origin", "http://127.0.0.1")
 	if payload != nil {

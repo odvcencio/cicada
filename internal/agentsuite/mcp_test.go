@@ -258,16 +258,36 @@ func driveMCPServer(t *testing.T, bin string) {
 		t.Fatalf("an unknown tool: %v", failure)
 	}
 	// Closed-loop authoring via MCP: new_song -> apply -> audition -> render -> undo -> redo.
+	// Every write carries the four preconditions the contract requires: a
+	// fresh request_id per logical write, and revision, source_revision and
+	// generation from a fresh check tool call.
+	checkState := func(score string) (revision, source, generation string) {
+		doc, isErr := c.call(c.modern("tools/call", map[string]any{"name": "check", "arguments": map[string]any{"score": score}}))
+		if isErr {
+			t.Fatalf("mcp check %s: %v", score, doc)
+		}
+		entry := doc["scores"].([]any)[0].(map[string]any)
+		revision, _ = entry["revision"].(string)
+		source, _ = entry["source_revision"].(string)
+		generation, _ = entry["generation"].(string)
+		if revision == "" || source == "" || generation == "" {
+			t.Fatalf("mcp check %s: no write preconditions in %v", score, doc)
+		}
+		return revision, source, generation
+	}
 	nsDoc, nsErr := c.call(c.modern("tools/call", map[string]any{"name": "new_song", "arguments": map[string]any{"path": "mcp-song.cicada", "title": "Loop"}}))
 	if nsErr || nsDoc["schema"] != "cicada.new_song.v1" || nsDoc["revision"] == "" {
 		t.Fatalf("mcp new_song: %v %v", nsErr, nsDoc)
 	}
-	rev0 := nsDoc["revision"].(string)
+	rev0, src0, gen0 := checkState("mcp-song.cicada")
+	if rev0 != nsDoc["revision"] {
+		t.Fatalf("mcp check revision %s, new_song %v", rev0, nsDoc["revision"])
+	}
 	apDoc, apErr := c.call(c.modern("tools/call", map[string]any{"name": "apply", "arguments": map[string]any{
-		"score": "mcp-song.cicada", "revision": rev0, "write": true,
+		"score": "mcp-song.cicada", "request_id": cic24dID(t), "revision": rev0, "source_revision": src0, "generation": gen0, "write": true,
 		"intents": []map[string]any{{"kind": "setparam", "entity": "param:bass.level", "value": "-3dB"}},
 	}}))
-	if apErr || apDoc["written"] != true {
+	if apErr || apDoc["outcome"] != "committed" || apDoc["written"] != true {
 		t.Fatalf("mcp apply: %v %v", apErr, apDoc)
 	}
 	rev1 := apDoc["revision_after"].(string)
@@ -279,12 +299,20 @@ func driveMCPServer(t *testing.T, bin string) {
 	if rnErr || rnDoc["ok"] != true {
 		t.Fatalf("mcp render: %v %v", rnErr, rnDoc)
 	}
-	unDoc, unErr := c.call(c.modern("tools/call", map[string]any{"name": "undo", "arguments": map[string]any{"score": "mcp-song.cicada", "write": true}}))
-	if unErr || unDoc["revision_after"] != rev0 {
+	revU, srcU, genU := checkState("mcp-song.cicada")
+	undoArgs := map[string]any{"score": "mcp-song.cicada", "request_id": cic24dID(t), "revision": revU, "source_revision": srcU, "generation": genU, "write": true}
+	unDoc, unErr := c.call(c.modern("tools/call", map[string]any{"name": "undo", "arguments": undoArgs}))
+	if unErr || unDoc["outcome"] != "committed" || unDoc["revision_after"] != rev0 {
 		t.Fatalf("mcp undo: %v %v", unErr, unDoc)
 	}
-	reDoc, reErr := c.call(c.modern("tools/call", map[string]any{"name": "redo", "arguments": map[string]any{"score": "mcp-song.cicada", "write": true}}))
-	if reErr || reDoc["revision_after"] != rev1 {
+	// Resending the identical undo replays its receipt; it does not step again.
+	unDoc, unErr = c.call(c.modern("tools/call", map[string]any{"name": "undo", "arguments": undoArgs}))
+	if unErr || unDoc["outcome"] != "committed" || unDoc["replayed"] != true || unDoc["written"] != false || unDoc["revision_after"] != rev0 {
+		t.Fatalf("mcp resent undo: %v %v", unErr, unDoc)
+	}
+	revR, srcR, genR := checkState("mcp-song.cicada")
+	reDoc, reErr := c.call(c.modern("tools/call", map[string]any{"name": "redo", "arguments": map[string]any{"score": "mcp-song.cicada", "request_id": cic24dID(t), "revision": revR, "source_revision": srcR, "generation": genR, "write": true}}))
+	if reErr || reDoc["outcome"] != "committed" || reDoc["revision_after"] != rev1 {
 		t.Fatalf("mcp redo: %v %v", reErr, reDoc)
 	}
 	old := c.send("tools/list", map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": map[string]any{}}}, false)
@@ -303,7 +331,14 @@ func driveMCPServer(t *testing.T, bin string) {
 	if list := legacy.send("tools/list", nil, false)["result"].(map[string]any); len(list["tools"].([]any)) != 16 {
 		t.Fatalf("legacy tools/list: %v", list)
 	}
-	if document, isError := legacy.call(legacy.send("tools/call", map[string]any{"name": "check", "arguments": map[string]any{"score": "main.cicada"}}, false)); isError || !bytes.Equal(mustJSON(document), mustJSON(cli)) {
+	// Re-read the CLI document now: the writes above advanced the project
+	// generation main.cicada's check reports beside its revision.
+	stdout, code = cicada(t, bin, root, "check", "--json", "main.cicada")
+	var freshCLI map[string]any
+	if err := json.Unmarshal(stdout, &freshCLI); err != nil || code != 0 {
+		t.Fatalf("check --json for the legacy comparison: exit %d %v", code, err)
+	}
+	if document, isError := legacy.call(legacy.send("tools/call", map[string]any{"name": "check", "arguments": map[string]any{"score": "main.cicada"}}, false)); isError || !bytes.Equal(mustJSON(document), mustJSON(freshCLI)) {
 		t.Fatalf("legacy check: %v %v", isError, document)
 	}
 	if read := legacy.send("resources/read", map[string]any{"uri": "cicada://guide/quickstart"}, false); read["result"] == nil {

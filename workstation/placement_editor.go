@@ -17,7 +17,7 @@ import (
 func placementURL(id string) string { return "/?panel=session&placement=" + url.QueryEscape(id) }
 
 func (s *studioApp) placementForm(v workspace, csrf, id string, children ...gosx.Node) gosx.Node {
-	children = append([]gosx.Node{hidden("source_revision", v.SourceRevision)}, children...)
+	children = append([]gosx.Node{hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation)}, children...)
 	return ui.Form(ui.FormProps{Action: "/__actions/arrange", CSRF: csrf, Revision: v.Revision, ReturnTo: placementURL(id), Class: "action-form"}, children...)
 }
 
@@ -252,7 +252,7 @@ func (s *studioApp) placementEditors(ctx *server.Context, v workspace, csrf stri
 			placeholder := gosx.El("option", gosx.Attrs(gosx.Attr("value", ""), gosx.BoolAttr("disabled"), gosx.BoolAttr("selected")), gosx.Text("Choose a position"))
 			options = append([]gosx.Node{placeholder}, options...)
 			picker := gosx.El("select", gosx.Attrs(gosx.Attr("name", "at_tick"), gosx.BoolAttr("data-studio-view-control"), gosx.BoolAttr("required"), gosx.Attr("aria-label", "Split position")), gosx.Fragment(options...))
-			form := ui.Form(ui.FormProps{Action: "/__actions/split-placement", CSRF: csrf, Revision: v.Revision, ReturnTo: placementURL(placement.ID), Class: "action-form"}, hidden("source_revision", v.SourceRevision), hidden("name", placement.ID), targetField(placementTargetKey(placement)), field("Split position", picker), submit("", "", "Split placement"))
+			form := ui.Form(ui.FormProps{Action: "/__actions/split-placement", CSRF: csrf, Revision: v.Revision, ReturnTo: placementURL(placement.ID), Class: "action-form"}, hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("name", placement.ID), targetField(placementTargetKey(placement)), field("Split position", picker), submit("", "", "Split placement"))
 			help := "Choose a pattern boundary inside this placement. Studio compares the audio before saving."
 			if more {
 				help += " Showing the first 128 boundaries."

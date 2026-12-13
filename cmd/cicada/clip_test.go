@@ -234,7 +234,11 @@ func TestSplitClipOnAudioRendersTheSameWithinATolerance(t *testing.T) {
 	whole := renderedSamples(t, renderClipScore(t, dir, score))
 	// Beat 2 of a 120 bpm score is 24000 frames in: half of the one-second clip.
 	source, _ := os.ReadFile(score)
-	env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: edits.Revision(source), Author: "cli", Intents: []edits.Intent{&edits.SplitClip{Entity: "placement:one", AtTick: 960}}}
+	pre, perr := fillWritePreconditions(score, source)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	env := edits.Envelope{Version: edits.EnvelopeVersion, RequestID: pre.RequestID, Revision: pre.Revision, SourceRevision: pre.SourceRevision, Generation: pre.Generation, Author: "cli", Intents: []edits.Intent{&edits.SplitClip{Entity: "placement:one", AtTick: 960}}}
 	if _, err := runApplyEnvelope(score, env, true, "", "", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +331,11 @@ func TestSplitClipOnAudioAtAnotherRateStaysWithinASourceFrame(t *testing.T) {
 	}
 	whole := renderedSamples(t, renderClipScore(t, dir, score))
 	source, _ := os.ReadFile(score)
-	env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: edits.Revision(source), Author: "cli", Intents: []edits.Intent{&edits.SplitClip{Entity: "placement:one", AtTick: 960}}}
+	pre, perr := fillWritePreconditions(score, source)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	env := edits.Envelope{Version: edits.EnvelopeVersion, RequestID: pre.RequestID, Revision: pre.Revision, SourceRevision: pre.SourceRevision, Generation: pre.Generation, Author: "cli", Intents: []edits.Intent{&edits.SplitClip{Entity: "placement:one", AtTick: 960}}}
 	result, err := runApplyEnvelope(score, env, true, "", "", nil)
 	if err != nil {
 		t.Fatal(err)

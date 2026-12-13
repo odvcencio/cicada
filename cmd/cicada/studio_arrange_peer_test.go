@@ -63,7 +63,7 @@ func TestArrangeIntentsWithPeerFileDefinitionsThroughStudioAndApply(t *testing.T
 			path := writeArrangePeerProject(t)
 			file := filepath.Join(filepath.Dir(path), "intents.json")
 			writeApplyEnvelope(t, file, edits.Envelope{Version: 1, Intents: []edits.Intent{c.intent}})
-			if err := applyCommandWithHooks([]string{path, file, "--write"}, io.Discard, nil); err != nil {
+			if err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{path, file, "--write"}), io.Discard, nil); err != nil {
 				t.Fatal(err)
 			}
 			if got, _ := os.ReadFile(path); string(got) != want {
@@ -85,7 +85,7 @@ func TestSplitProbabilisticPlacementIsRefusedByTheRealRender(t *testing.T) {
 	}
 	file := filepath.Join(dir, "intents.json")
 	writeApplyEnvelope(t, file, edits.Envelope{Version: 1, Intents: []edits.Intent{&edits.SplitClip{Entity: "placement:run", AtTick: 7680}}})
-	err := applyCommandWithHooks([]string{path, file, "--write"}, io.Discard, nil)
+	err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{path, file, "--write"}), io.Discard, nil)
 	var refusal *edits.RefusalError
 	if !errors.As(err, &refusal) || refusal.Cause != "splitting chance at bar 3 restarts its chance steps" {
 		t.Fatalf("got %v", err)
@@ -105,7 +105,7 @@ func TestSplitDrumsPlacementPassesTheRealRender(t *testing.T) {
 	}
 	file := filepath.Join(dir, "intents.json")
 	writeApplyEnvelope(t, file, edits.Envelope{Version: 1, Intents: []edits.Intent{&edits.SplitClip{Entity: "placement:run", AtTick: 7680}}})
-	if err := applyCommandWithHooks([]string{path, file, "--write"}, io.Discard, nil); err != nil {
+	if err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{path, file, "--write"}), io.Discard, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(path); !strings.Contains(string(got), "place run-2 drums beat") {

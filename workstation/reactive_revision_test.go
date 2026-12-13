@@ -21,7 +21,9 @@ func TestReactiveWriteReceiptDetectsInterveningSave(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/pattern":
-					_, _ = io.WriteString(w, `{"revision":"own-save","valid":true}`)
+					var req map[string]any
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					_ = json.NewEncoder(w).Encode(map[string]any{"revision": "own-save", "valid": true, "request_id": req["request_id"], "outcome": "committed"})
 				case "/api/workspace":
 					close(readStarted)
 					select {
@@ -50,7 +52,7 @@ func TestReactiveWriteReceiptDetectsInterveningSave(t *testing.T) {
 					return nil
 				}
 			}
-			request := httptest.NewRequest(http.MethodPost, "/__actions/pattern", strings.NewReader(`{"revision":"initial","__cicada_location":"/?panel=patterns"}`))
+			request := httptest.NewRequest(http.MethodPost, "/__actions/pattern", strings.NewReader(`{"revision":"initial","generation":"0","source_revision":"displayed-sources","__cicada_location":"/?panel=patterns"}`))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("Accept", "application/json")
 			request.Header.Set("X-Cicada-Reactive", "1")
@@ -101,7 +103,9 @@ func TestReactiveSourceReceiptDetectsEntryIdenticalOutsideSave(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/pattern":
 					w.Header().Set("X-Cicada-Write-Source-Revision", "own-sources")
-					io.WriteString(w, `{"revision":"same-entry","valid":true}`)
+					var req map[string]any
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					_ = json.NewEncoder(w).Encode(map[string]any{"revision": "same-entry", "valid": true, "request_id": req["request_id"], "outcome": "committed"})
 				case "/api/workspace":
 					json.NewEncoder(w).Encode(workspace{Revision: "same-entry", SourceRevision: readSources, Filename: "main.cicada", Source: "title \"Saved project\"\n", Valid: true})
 				default:
@@ -115,7 +119,7 @@ func TestReactiveSourceReceiptDetectsEntryIdenticalOutsideSave(t *testing.T) {
 			}
 			s := &studioApp{backend: backend}
 			handler := s.mutation("/api/pattern", func(fields map[string]string) (any, error) { return fields, nil })
-			request := httptest.NewRequest(http.MethodPost, "/__actions/pattern", strings.NewReader(`{"revision":"same-entry","source_revision":"displayed-sources","__cicada_location":"/?panel=patterns"}`))
+			request := httptest.NewRequest(http.MethodPost, "/__actions/pattern", strings.NewReader(`{"revision":"same-entry","generation":"0","source_revision":"displayed-sources","__cicada_location":"/?panel=patterns"}`))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("Accept", "application/json")
 			request.Header.Set("X-Cicada-Reactive", "1")

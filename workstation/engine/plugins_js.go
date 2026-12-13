@@ -27,18 +27,18 @@ type clapDiscoveredPlugin struct {
 }
 
 type clapParameterInfo struct {
-	ID      uint32   `json:"id"`
-	Name    string   `json:"name"`
-	Module  string   `json:"module"`
-	Min     float64  `json:"min"`
-	Max     float64  `json:"max"`
-	Default float64  `json:"default"`
-	Value   float64  `json:"value"`
-	Display string   `json:"display"`
-	Stepped bool     `json:"is_stepped"`
-	Hidden  bool     `json:"is_hidden"`
+	ID       uint32  `json:"id"`
+	Name     string  `json:"name"`
+	Module   string  `json:"module"`
+	Min      float64 `json:"min"`
+	Max      float64 `json:"max"`
+	Default  float64 `json:"default"`
+	Value    float64 `json:"value"`
+	Display  string  `json:"display"`
+	Stepped  bool    `json:"is_stepped"`
+	Hidden   bool    `json:"is_hidden"`
 	ReadOnly bool    `json:"is_readonly"`
-	Enum    bool     `json:"is_enum"`
+	Enum     bool    `json:"is_enum"`
 }
 
 type clapDescriptor struct {
@@ -117,7 +117,7 @@ type pluginsUI struct {
 	workerErr    string
 	busy         bool
 
-	paramSeq atomic.Uint64
+	paramSeq  atomic.Uint64
 	stopWatch func()
 }
 
@@ -200,17 +200,21 @@ func (u *pluginsUI) setStatus(msg string, isErr bool) {
 	setStatusNode(u.statusNode(), msg, isErr)
 }
 
-func (u *pluginsUI) currentRevision() (string, string) {
+func (u *pluginsUI) currentRevision() (string, string, string) {
 	v := engineVersion(u.rack, confirmedWorkspaceVersion.Get())
 	rev := v.Revision
 	srcRev := v.SourceRevision
+	generation := v.Generation
 	if rev == "" {
 		rev = workspaceAttr(u.rack, "data-clap-revision")
 	}
 	if srcRev == "" {
 		srcRev = workspaceAttr(u.rack, "data-clap-source-revision")
 	}
-	return rev, srcRev
+	if generation == "" {
+		generation = workspaceAttr(u.rack, "data-clap-generation")
+	}
+	return rev, srcRev, generation
 }
 
 func (u *pluginsUI) bind() {
@@ -679,7 +683,7 @@ func (u *pluginsUI) freezeTrack() {
 		u.setStatus("Choose a CLAP plugin before freezing.", true)
 		return
 	}
-	rev, srcRev := u.currentRevision()
+	rev, srcRev, generation := u.currentRevision()
 	u.mu.Lock()
 	id := u.selectedID
 	mode := u.mode
@@ -698,6 +702,7 @@ func (u *pluginsUI) freezeTrack() {
 	status, body, err := u.postJSON("/api/plugins/freeze", map[string]any{
 		"revision":        rev,
 		"source_revision": srcRev,
+		"generation":      generation,
 		"track":           u.track,
 		"plugin":          path,
 		"id":              id,
@@ -719,11 +724,12 @@ func (u *pluginsUI) freezeTrack() {
 }
 
 func (u *pluginsUI) unfreezeTrack() {
-	rev, srcRev := u.currentRevision()
+	rev, srcRev, generation := u.currentRevision()
 	u.setStatus("Unfreezing "+u.track+"…", false)
 	status, body, err := u.postJSON("/api/plugins/unfreeze", map[string]any{
 		"revision":        rev,
 		"source_revision": srcRev,
+		"generation":      generation,
 		"track":           u.track,
 		"write":           true,
 	}, 30*time.Second)

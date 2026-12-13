@@ -712,13 +712,15 @@
     try {
       const response = await fetch('/api/record', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({revision: recordingRevision, source_revision: recordingSourceRevision, recordings})
+        body: JSON.stringify({revision: recordingRevision, source_revision: recordingSourceRevision, generation: document.body.dataset.generation || '0', request_id: (() => { const b = new Uint8Array(16); (window.crypto || crypto).getRandomValues(b); return [...b].map(x => x.toString(16).padStart(2, '0')).join(''); })(), recordings})
       });
       const result = await response.json();
       if (!response.ok) { setStatus(result.error || 'Take commit failed', 'error'); return; }
       const count = capturedNotes.length;
       const destination = recordings.length === 1 ? recordings[0].pattern : `${recordings.length} patterns`;
       document.body.dataset.revision = result.revision;
+      if (result.source_revision_after) document.body.dataset.sourceRevision = result.source_revision_after;
+      if (result.generation_after) document.body.dataset.generation = result.generation_after;
       announce(`Committed ${count} recorded notes into ${destination}`);
       setStatus(`Committed ${count} recorded notes into ${destination}`, 'success', false);
       capturedNotes = [];

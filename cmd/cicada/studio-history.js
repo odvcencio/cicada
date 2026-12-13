@@ -147,6 +147,15 @@
       } catch { /* The score stays usable if the history request is interrupted. */ }
     }
 
+    // One pending write per action: a fresh request_id per user action,
+    // kept and resent unchanged after a connection failure so Studio's
+    // receipt lookup replays instead of writing twice.
+    let pendingWrite = null;
+    function freshRequestID() {
+      const bytes = new Uint8Array(16);
+      (root.crypto || globalThis.crypto).getRandomValues(bytes);
+      return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+    }
     async function run(path) {
       if (busy) return false;
       const before = new root.CustomEvent('cicada:historybeforechange', {cancelable: true, detail: {path}});
@@ -155,22 +164,54 @@
       busy = true;
       paint();
       try {
-        const response = await fetcher(path, {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({revision: getRevision()})
-        });
+        if (!pendingWrite || pendingWrite.path !== path) {
+          pendingWrite = {
+            path,
+            body: JSON.stringify({
+              revision: getRevision(),
+              source_revision: document.body.dataset.sourceRevision || state.source_revision || '',
+              generation: document.body.dataset.generation || state.generation || '0',
+              request_id: freshRequestID()
+            })
+          };
+        }
+        let response;
+        try {
+          response = await fetcher(path, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: pendingWrite.body
+          });
+        } catch (networkError) {
+          // Connection failure: resend the identical request unchanged.
+          response = await fetcher(path, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: pendingWrite.body
+          });
+        }
         const result = await response.json();
         if (!response.ok) {
+          if (result.outcome !== 'unknown') pendingWrite = null;
           setStatus(result.error || 'History action failed');
           return false;
         }
+        pendingWrite = null;
         if (result.revision) document.body.dataset.revision = result.revision;
+        if (result.source_revision_after) {
+          document.body.dataset.sourceRevision = result.source_revision_after;
+          state.source_revision = result.source_revision_after;
+        }
+        if (result.generation_after) {
+          document.body.dataset.generation = result.generation_after;
+          state.generation = result.generation_after;
+        }
         options.onApplied?.(result);
         root.dispatchEvent(new root.CustomEvent('cicada:sourcewritten', {detail: result}));
-        setStatus('Source updated');
+        setStatus(result.replayed ? 'Source updated (already applied)' : 'Source updated');
         return true;
       } catch (error) {
+        // Keep pendingWrite: the next run of this action resends it.
         setStatus(`History action failed: ${error.message}`);
         return false;
       } finally {

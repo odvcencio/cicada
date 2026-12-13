@@ -27,6 +27,7 @@ type studioStatusDocument struct {
 	Filename       string   `json:"filename"`
 	Revision       string   `json:"revision"`
 	SourceRevision string   `json:"source_revision,omitempty"`
+	Generation     string   `json:"generation,omitempty"`
 	Valid          bool     `json:"valid"`
 	Title          string   `json:"title"`
 	TempoMilli     int      `json:"tempo_milli"`
@@ -38,12 +39,14 @@ type studioStatusDocument struct {
 }
 
 type studioProposeDocument struct {
-	Schema        string `json:"schema"`
-	URL           string `json:"url"`
-	OK            bool   `json:"ok"`
-	DryRun        bool   `json:"dry_run"`
-	Revision      string `json:"revision"`
-	Diff          string `json:"diff"`
+	Schema         string `json:"schema"`
+	URL            string `json:"url"`
+	OK             bool   `json:"ok"`
+	DryRun         bool   `json:"dry_run"`
+	Revision       string `json:"revision"`
+	SourceRevision string `json:"source_revision,omitempty"`
+	Generation     string `json:"generation,omitempty"`
+	Diff           string `json:"diff"`
 	Convertible   *bool  `json:"convertible,omitempty"`
 	Cause         string `json:"cause,omitempty"`
 	RefusalReason string `json:"refusal_reason,omitempty"`
@@ -51,16 +54,20 @@ type studioProposeDocument struct {
 }
 
 type studioApplyDocument struct {
-	Schema         string   `json:"schema"`
-	URL            string   `json:"url"`
-	OK             bool     `json:"ok"`
-	Action         string   `json:"action"`
-	RevisionBefore string   `json:"revision_before"`
-	RevisionAfter  string   `json:"revision_after"`
-	SourceRevision string   `json:"source_revision,omitempty"`
-	Label          string   `json:"label,omitempty"`
-	Warnings       []string `json:"warnings,omitempty"`
-	Message        string   `json:"message,omitempty"`
+	Schema          string   `json:"schema"`
+	URL             string   `json:"url"`
+	OK              bool     `json:"ok"`
+	Outcome         string   `json:"outcome,omitempty"`
+	RequestID       string   `json:"request_id,omitempty"`
+	Replayed        bool     `json:"replayed,omitempty"`
+	Action          string   `json:"action"`
+	RevisionBefore  string   `json:"revision_before"`
+	RevisionAfter   string   `json:"revision_after"`
+	SourceRevision  string   `json:"source_revision,omitempty"`
+	GenerationAfter string   `json:"generation_after,omitempty"`
+	Label           string   `json:"label,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
+	Message         string   `json:"message,omitempty"`
 }
 
 var createNoteScaleNames = []string{"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}
@@ -143,21 +150,24 @@ func studioBridgeDo(method string, base *url.URL, endpoint string, sourceRev str
 
 func studioBridgeError(schema string, status int, data []byte) (any, bool) {
 	var body struct {
-		Error  string `json:"error"`
-		Code   string `json:"code"`
-		Reason string `json:"reason"`
+		Error   string `json:"error"`
+		Code    string `json:"code"`
+		Outcome string `json:"outcome"`
+		Reason  string `json:"reason"`
 	}
 	_ = json.Unmarshal(data, &body)
+	// Classify by Studio's own code. Never assume an uncoded reply means
+	// revision_mismatch (an uncoded 409 least of all): without a code the
+	// reply settles nothing, so a write reports it as unknown.
 	code := body.Code
+	outcome := ""
+	switch body.Outcome {
+	case "committed", "unchanged", "refused", "unknown", "conflict":
+		outcome = body.Outcome
+	}
 	if code == "" {
-		switch status {
-		case http.StatusConflict:
-			code = "revision_mismatch"
-		case http.StatusUnprocessableEntity:
-			code = "intent_refused"
-		default:
-			code = fmt.Sprintf("http_%d", status)
-		}
+		code = fmt.Sprintf("http_%d", status)
+		outcome = "unknown"
 	}
 	msg := body.Error
 	if msg == "" {
@@ -165,6 +175,9 @@ func studioBridgeError(schema string, status int, data []byte) (any, bool) {
 	}
 	if body.Reason != "" && !strings.Contains(msg, body.Reason) {
 		msg = fmt.Sprintf("%s (%s)", msg, body.Reason)
+	}
+	if schema == studioApplySchema {
+		return mcpWriteRefusal(schema, code, outcome, errors.New(msg))
 	}
 	return mcpRefusal(schema, code, errors.New(msg))
 }
@@ -191,6 +204,7 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 		Filename       string `json:"filename"`
 		Revision       string `json:"revision"`
 		SourceRevision string `json:"source_revision"`
+		Generation     string `json:"generation"`
 		Valid          bool   `json:"valid"`
 		Error          string `json:"error"`
 		Project        *struct {
@@ -200,8 +214,12 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 				Root  uint8  `json:"root"`
 				Scale string `json:"scale"`
 			} `json:"key"`
-			Tracks   []struct{ ID string `json:"id"` } `json:"tracks"`
-			Patterns []struct{ ID string `json:"id"` } `json:"patterns"`
+			Tracks []struct {
+				ID string `json:"id"`
+			} `json:"tracks"`
+			Patterns []struct {
+				ID string `json:"id"`
+			} `json:"patterns"`
 		} `json:"project"`
 	}
 	if err := json.Unmarshal(data, &ws); err != nil {
@@ -213,6 +231,7 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 		Filename:       ws.Filename,
 		Revision:       ws.Revision,
 		SourceRevision: ws.SourceRevision,
+		Generation:     ws.Generation,
 		Valid:          ws.Valid,
 		Tracks:         []string{},
 		Patterns:       []string{},
@@ -308,11 +327,13 @@ func mcpStudioPropose(arguments json.RawMessage) (any, bool) {
 		return studioBridgeError(studioProposeSchema, status, data)
 	}
 	var resp struct {
-		Diff        string `json:"diff"`
-		Revision    string `json:"revision"`
-		Valid       bool   `json:"valid"`
-		Convertible *bool  `json:"convertible"`
-		Cause       string `json:"cause"`
+		Diff           string `json:"diff"`
+		Revision       string `json:"revision"`
+		SourceRevision string `json:"source_revision"`
+		Generation     string `json:"generation"`
+		Valid          bool   `json:"valid"`
+		Convertible    *bool  `json:"convertible"`
+		Cause          string `json:"cause"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return mcpRefusal(studioProposeSchema, "invalid_response", err)
@@ -321,23 +342,38 @@ func mcpStudioPropose(arguments json.RawMessage) (any, bool) {
 	if !ok && resp.Convertible != nil && *resp.Convertible {
 		ok = true
 	}
+	srcRev := resp.SourceRevision
+	if srcRev == "" {
+		srcRev = in.SourceRevision
+	}
 	return studioProposeDocument{
-		Schema:      studioProposeSchema,
-		URL:         base.String(),
-		OK:          ok,
-		DryRun:      true,
-		Revision:    resp.Revision,
-		Diff:        resp.Diff,
-		Convertible: resp.Convertible,
-		Cause:       resp.Cause,
+		Schema:         studioProposeSchema,
+		URL:            base.String(),
+		OK:             ok,
+		DryRun:         true,
+		Revision:       resp.Revision,
+		SourceRevision: srcRev,
+		Generation:     resp.Generation,
+		Diff:           resp.Diff,
+		Convertible:    resp.Convertible,
+		Cause:          resp.Cause,
 	}, false
+}
+
+var createActionParams = map[string]map[string]bool{
+	"starter":     {"id": true},
+	"shape":       {"track": true, "direction": true, "strength": true},
+	"progression": {"pattern": true, "key": true, "preset": true, "octave": true},
+	"polish":      {"confirmUpgrade": true},
 }
 
 func mcpStudioApply(arguments json.RawMessage) (any, bool) {
 	var in struct {
 		StudioURL      string            `json:"studio_url"`
+		RequestID      string            `json:"request_id"`
 		Revision       string            `json:"revision"`
 		SourceRevision string            `json:"source_revision"`
+		Generation     string            `json:"generation"`
 		Intents        []json.RawMessage `json:"intents"`
 		CreateAction   string            `json:"create_action"`
 		Params         map[string]any    `json:"params"`
@@ -345,29 +381,33 @@ func mcpStudioApply(arguments json.RawMessage) (any, bool) {
 		Session        string            `json:"session"`
 	}
 	if err := mcpArguments(arguments, &in); err != nil {
-		return mcpRefusal(studioApplySchema, "usage", err)
+		return mcpWriteRefusal(studioApplySchema, "usage", "", err)
 	}
 	base, err := validateLoopbackStudioURL(in.StudioURL)
 	if err != nil {
-		return mcpRefusal(studioApplySchema, "invalid_studio_url", err)
+		return mcpWriteRefusal(studioApplySchema, "invalid_studio_url", "refused", err)
 	}
-	if in.Revision == "" {
-		return mcpRefusal(studioApplySchema, "usage", errors.New("revision is required"))
+	// Every write carries all four preconditions; nothing is filled here.
+	if field := missingPrecondition(requestPreconditions{RequestID: in.RequestID, Revision: in.Revision, SourceRevision: in.SourceRevision, Generation: in.Generation}); field != "" {
+		return mcpWriteRefusal(studioApplySchema, "usage", "", missingPreconditionError(field))
 	}
 	hasIntents := len(in.Intents) > 0
 	hasCreate := in.CreateAction != ""
 	if hasIntents == hasCreate {
-		return mcpRefusal(studioApplySchema, "usage", errors.New("give exactly one of intents or create_action"))
+		return mcpWriteRefusal(studioApplySchema, "usage", "", errors.New("give exactly one of intents or create_action"))
 	}
 	var endpoint, actionLabel string
 	var reqBody map[string]any
 	if hasIntents {
 		endpoint, actionLabel = "/api/intents", "intents"
 		reqBody = map[string]any{
-			"version":  edits.EnvelopeVersion,
-			"revision": in.Revision,
-			"dryRun":   false,
-			"intents":  in.Intents,
+			"version":         edits.EnvelopeVersion,
+			"request_id":      in.RequestID,
+			"revision":        in.Revision,
+			"source_revision": in.SourceRevision,
+			"generation":      in.Generation,
+			"dryRun":          false,
+			"intents":         in.Intents,
 		}
 		if in.Author != "" {
 			reqBody["author"] = in.Author
@@ -381,51 +421,103 @@ func mcpStudioApply(arguments json.RawMessage) (any, bool) {
 			endpoint = "/api/create/" + in.CreateAction
 			actionLabel = "create:" + in.CreateAction
 		default:
-			return mcpRefusal(studioApplySchema, "usage", fmt.Errorf("unknown create_action %q", in.CreateAction))
+			return mcpWriteRefusal(studioApplySchema, "usage", "", fmt.Errorf("unknown create_action %q", in.CreateAction))
 		}
-		reqBody = map[string]any{"revision": in.Revision}
+		reqBody = map[string]any{
+			"request_id":      in.RequestID,
+			"revision":        in.Revision,
+			"source_revision": in.SourceRevision,
+			"generation":      in.Generation,
+		}
+		// Params may only carry the create route's documented fields:
+		// a mode-changing key (dryRun, write, preview) or any other
+		// undocumented key refuses before Studio is called, so a dry
+		// run can never come back reported as a committed write.
+		allowed := createActionParams[in.CreateAction]
 		for k, v := range in.Params {
-			if k != "revision" {
+			switch k {
+			case "request_id", "revision", "source_revision", "generation":
+			default:
+				if !allowed[k] {
+					return mcpWriteRefusal(studioApplySchema, "usage", "", fmt.Errorf("params key %q is not a documented %s field (dryRun and other mode-changing keys are refused)", k, in.CreateAction))
+				}
 				reqBody[k] = v
-			}
-		}
-		if in.SourceRevision != "" {
-			if _, exists := reqBody["source_revision"]; !exists {
-				reqBody["source_revision"] = in.SourceRevision
 			}
 		}
 	}
 	status, hdr, data, err := studioBridgeDo(http.MethodPost, base, endpoint, in.SourceRevision, reqBody)
 	if err != nil {
-		return mcpRefusal(studioApplySchema, "studio_unreachable", err)
+		return mcpWriteRefusal(studioApplySchema, "studio_unreachable", "unknown", err)
 	}
 	if status != http.StatusOK {
 		return studioBridgeError(studioApplySchema, status, data)
 	}
 	var resp struct {
-		Revision       string   `json:"revision"`
-		SourceRevision string   `json:"source_revision"`
-		Label          string   `json:"label"`
-		Message        string   `json:"message"`
-		Warnings       []string `json:"warnings"`
+		Outcome         string   `json:"outcome"`
+		RequestID       string   `json:"request_id"`
+		Replayed        bool     `json:"replayed"`
+		Revision        string   `json:"revision"`
+		RevisionBefore  string   `json:"revision_before"`
+		GenerationAfter string   `json:"generation_after"`
+		SourceRevision  string   `json:"source_revision"`
+		Label           string   `json:"label"`
+		Message         string   `json:"message"`
+		Warnings        []string `json:"warnings"`
+		Unchanged       bool     `json:"unchanged"`
+		DryRun          bool     `json:"dryRun"`
+		DryRunSnake     bool     `json:"dry_run"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
-		return mcpRefusal(studioApplySchema, "invalid_response", err)
+		return mcpWriteRefusal(studioApplySchema, "invalid_response", "unknown", err)
 	}
 	srcRev := resp.SourceRevision
 	if srcRev == "" {
 		srcRev = hdr.Get("X-Cicada-Write-Source-Revision")
 	}
+	if resp.DryRun || resp.DryRunSnake {
+		return mcpWriteRefusal(studioApplySchema, "usage", "refused", errors.New("Studio replied dry-run to a write; nothing was written"))
+	}
+	revisionBefore := resp.RevisionBefore
+	if revisionBefore == "" {
+		revisionBefore = in.Revision
+	}
+	// Never copy request_id into a reply Studio did not echo: a 200
+	// without an echoed request_id comes from a Studio that cannot
+	// deduplicate, so its outcome stays unknown and resending the
+	// identical request is the client's only safe move.
+	if resp.RequestID == "" || resp.RequestID != in.RequestID {
+		return studioApplyDocument{
+			Schema: studioApplySchema, URL: base.String(), OK: false, Outcome: "unknown",
+			Action: actionLabel, RevisionBefore: revisionBefore, RevisionAfter: resp.Revision,
+			Message: "Studio reply did not echo matching request_id; outcome unknown, resend the identical request unchanged",
+		}, true
+	}
+	outcome := resp.Outcome
+	if resp.Unchanged && outcome == "" {
+		outcome = "unchanged"
+	}
+	if outcome != "committed" && outcome != "unchanged" {
+		return studioApplyDocument{
+			Schema: studioApplySchema, URL: base.String(), OK: false, Outcome: "unknown",
+			RequestID: resp.RequestID, Action: actionLabel, RevisionBefore: revisionBefore,
+			RevisionAfter: resp.Revision,
+			Message:       fmt.Sprintf("Studio reply carried unexpected outcome %q; outcome unknown, resend the identical request unchanged", resp.Outcome),
+		}, true
+	}
 	return studioApplyDocument{
-		Schema:         studioApplySchema,
-		URL:            base.String(),
-		OK:             true,
-		Action:         actionLabel,
-		RevisionBefore: in.Revision,
-		RevisionAfter:  resp.Revision,
-		SourceRevision: srcRev,
-		Label:          resp.Label,
-		Warnings:       resp.Warnings,
-		Message:        resp.Message,
+		Schema:          studioApplySchema,
+		URL:             base.String(),
+		OK:              true,
+		Outcome:         outcome,
+		RequestID:       resp.RequestID,
+		GenerationAfter: resp.GenerationAfter,
+		Replayed:        resp.Replayed,
+		Action:          actionLabel,
+		RevisionBefore:  revisionBefore,
+		RevisionAfter:   resp.Revision,
+		SourceRevision:  srcRev,
+		Label:           resp.Label,
+		Warnings:        resp.Warnings,
+		Message:         resp.Message,
 	}, false
 }

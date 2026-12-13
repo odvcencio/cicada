@@ -65,7 +65,6 @@ workstation/browser/scene-blocks.test.cjs
 workstation/browser/scene-launch-keys.test.cjs
 workstation/browser/scene-meter.test.cjs
 workstation/browser/shared-capture.test.cjs
-workstation/browser/shell.test.cjs
 workstation/browser/silent-scene-create.test.cjs
 workstation/browser/solo-clock.test.cjs
 workstation/browser/sound-context.test.cjs

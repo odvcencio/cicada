@@ -158,7 +158,7 @@ func TestSecondaryArrangementLegacyIntentsAndApply(t *testing.T) {
 				if apply {
 					file := filepath.Join(filepath.Dir(path), "intents.json")
 					writeApplyEnvelope(t, file, env)
-					if err := applyCommandWithHooks([]string{path, file, "--write"}, io.Discard, nil); err != nil {
+					if err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{path, file, "--write"}), io.Discard, nil); err != nil {
 						t.Fatal(err)
 					}
 				} else {

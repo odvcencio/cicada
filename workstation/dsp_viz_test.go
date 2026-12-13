@@ -136,7 +136,7 @@ song { main }
 				t.Fatal(err)
 			}
 			posted = append(posted, body)
-			_, _ = io.WriteString(w, `{"revision":"rev-2","valid":true}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "rev-2", "valid": true, "request_id": body["request_id"], "outcome": "committed"})
 		default:
 			_, _ = io.WriteString(w, `{}`)
 		}
@@ -246,7 +246,7 @@ arrange {
 				t.Fatal(err)
 			}
 			intentsPosted = append(intentsPosted, body)
-			_, _ = io.WriteString(w, `{"revision":"rev-2","valid":true}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "rev-2", "valid": true, "request_id": body["request_id"], "outcome": "committed"})
 		case "/api/transport":
 			if r.Method == http.MethodGet {
 				_, _ = io.WriteString(w, `{"playing":false}`)

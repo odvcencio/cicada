@@ -38,7 +38,7 @@ func TestAddEffectAction(t *testing.T) {
 				_, _ = io.WriteString(w, `{"error":"no room","reason":"chain_full"}`)
 				return
 			}
-			_, _ = io.WriteString(w, `{"revision":"next"}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "next", "request_id": envelope["request_id"], "outcome": "committed"})
 			return
 		}
 		if r.URL.Path == "/api/mixer" {

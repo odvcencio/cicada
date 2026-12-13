@@ -21,7 +21,7 @@ func (s *studioApp) patternManagement(ctx *server.Context, v workspace, csrf str
 	q := ctx.Request.URL.Query()
 	returnTo := ctx.Request.URL.RequestURI()
 	form := func(name string, children ...gosx.Node) gosx.Node {
-		return ui.Form(ui.FormProps{Action: "/__actions/" + name, CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form"}, append([]gosx.Node{hidden("source_revision", v.SourceRevision)}, children...)...)
+		return ui.Form(ui.FormProps{Action: "/__actions/" + name, CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form"}, append([]gosx.Node{hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation)}, children...)...)
 	}
 	state := action.States(ctx.Request)["pattern"]
 	failed := !state.OK() && state.Value("pattern") == pattern.ID && (state.Value("action") == "duplicate" || state.Value("action") == "bind" || state.Value("action") == "delete")

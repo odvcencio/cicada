@@ -33,7 +33,7 @@ func TestRecordRouteRequiresProjectReceiptForSecondaryDestinations(t *testing.T)
 			}
 			defer s.shutdown()
 			before := noopFiles(t, dir, isolatedState(t))
-			response := studioCall(t, s.routes(), "/api/record", studioEdit{Revision: studioRevision(entry), Track: "lead", Pattern: "melody", Take: []studioTakeNote{{Note: 60, Velocity: 90, EndTick: 120, Expressions: []studioTakeExpression{{PitchCents: 50, Timbre: .5}}}}})
+			response := studioCall(t, s.routes(), "/api/record", studioEdit{Revision: studioRevision(entry), SourceRevision: "stale-receipt", Track: "lead", Pattern: "melody", Take: []studioTakeNote{{Note: 60, Velocity: 90, EndTick: 120, Expressions: []studioTakeExpression{{PitchCents: 50, Timbre: .5}}}}})
 			var reply map[string]any
 			if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil {
 				t.Fatal(err)

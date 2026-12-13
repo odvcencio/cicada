@@ -55,7 +55,7 @@ func (s *studioApp) savedSoundpacks(ctx *server.Context, v workspace, csrf strin
 			hidden("back", back), hidden("csrf_token", csrf), hidden("edit_library_pack", ""),
 			gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.BoolAttr("disabled")), gosx.Text("Edit soundpack")))
 		load = ui.Form(ui.FormProps{Action: "/__actions/soundpack-load", CSRF: csrf, Revision: v.Revision, ReturnTo: back, Class: "action-form saved-soundpack-load"},
-			hidden("source_revision", v.SourceRevision), hidden("soundpack_pin", ""),
+			hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("soundpack_pin", ""),
 			field("Load on", gosx.El("select", gosx.Attrs(gosx.Attr("name", "track"), gosx.Attr("aria-label", "Load on")), gosx.Fragment(choices...))),
 			gosx.El("details", gosx.El("summary", gosx.Text("Load options")),
 				field("Sound name (optional)", gosx.El("input", gosx.Attrs(gosx.Attr("name", "name"), gosx.Attr("type", "text"), gosx.Attr("maxlength", "48"), gosx.Attr("spellcheck", "false")))),
@@ -137,7 +137,7 @@ func savedSoundpackComparison(v workspace, csrf, back string) gosx.Node {
 		gosx.El("audio", gosx.Attrs(gosx.Attr("aria-label", "Soundpack version audition"), gosx.Attr("preload", "none"), gosx.BoolAttr("controls"), gosx.BoolAttr("hidden"))),
 		gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("class", "muted"), gosx.BoolAttr("data-soundpack-audition-status")), gosx.Text("Compare the same passage through the saved mixer.")))
 	form := ui.Form(ui.FormProps{Action: "/__actions/soundpack-load", CSRF: csrf, Revision: v.Revision, ReturnTo: back, Class: "action-form saved-soundpack-update"},
-		hidden("source_revision", v.SourceRevision), hidden("soundpack_from", ""), hidden("soundpack_tracks", ""),
+		hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("soundpack_from", ""), hidden("soundpack_tracks", ""),
 		gosx.El("header", gosx.Attrs(gosx.Attr("class", "soundpack-compare-heading")),
 			gosx.El("div", gosx.El("h2", gosx.Attrs(gosx.Attr("id", "soundpack-compare-title")), gosx.Text("Compare soundpack versions")),
 				gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.BoolAttr("data-soundpack-current-pin")))),

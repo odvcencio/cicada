@@ -88,6 +88,7 @@ type logResult struct {
 // telemetry is on unless env says otherwise.
 func runLogChild(t *testing.T, dir string, env []string, args ...string) logResult {
 	t.Helper()
+	args = cic24c1ChildApplyArgs(t, dir, args)
 	child := exec.Command(os.Args[0], "-test.run=^TestLogChild$")
 	child.Dir = dir
 	var kept []string
@@ -385,8 +386,22 @@ func TestTelemetryDoesNotChangeACommand(t *testing.T) {
 				continue
 			}
 			got := results[mode.name][i]
+			// The generation fields depend on .cicada metadata that a mode
+			// replaces with a file (unwritable) or removes; telemetry must
+			// not change them, but the modes legitimately change whether
+			// one can be read at all.
+			stripGeneration := func(out string) string {
+				var lines []string
+				for _, line := range strings.Split(out, "\n") {
+					if strings.Contains(line, `"generation":`) {
+						continue
+					}
+					lines = append(lines, line)
+				}
+				return strings.Join(lines, "\n")
+			}
 			switch {
-			case got.stdout != base.stdout:
+			case stripGeneration(got.stdout) != stripGeneration(base.stdout):
 				t.Errorf("%v: telemetry %s changed standard output:\n%s\nagainst\n%s", command, mode.name, got.stdout, base.stdout)
 			case got.stderr != base.stderr:
 				t.Errorf("%v: telemetry %s changed standard error:\n%s\nagainst\n%s", command, mode.name, got.stderr, base.stderr)

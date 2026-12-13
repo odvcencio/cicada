@@ -52,7 +52,7 @@ test('preview leaves source unchanged and Apply uses its original revision',asyn
   assert.equal(ui.byId('melody-result').hidden,false);assert.equal(ui.byId('melody-score').textContent,'cicada 2');
   assert.match(ui.byId('melody-summary').textContent,/pitch confidence 90%/);
   ui.env.cicadaStudio.revision=()=> 'changed';await ui.byId('melody-apply').click();
-  assert.deepEqual(JSON.parse(ui.requests[1].options.body),{revision:'before',source:'cicada 2'});
+  const applied=JSON.parse(ui.requests[1].options.body);assert.match(applied.request_id,/^[0-9a-f]{32}$/);delete applied.request_id;assert.deepEqual(applied,{revision:'before',source:'cicada 2',generation:'0'});
   assert.match(ui.byId('melody-status').textContent,/score changed/);assert.equal(ui.events.length,0);
   await ui.byId('melody-cancel').click();assert.equal(ui.byId('melody-result').hidden,true);assert.deepEqual(ui.revoked,['blob:original']);
 });

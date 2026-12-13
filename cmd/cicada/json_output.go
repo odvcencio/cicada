@@ -108,8 +108,9 @@ type jsonError struct {
 // jsonErrorDocument is the document a --json command prints when it fails
 // before it has anything else to report, such as on a usage error.
 type jsonErrorDocument struct {
-	Schema string    `json:"schema"`
-	Error  jsonError `json:"error"`
+	Schema  string    `json:"schema"`
+	Outcome string    `json:"outcome,omitempty"`
+	Error   jsonError `json:"error"`
 }
 
 // hasJSONFlag reports whether the arguments ask for JSON.

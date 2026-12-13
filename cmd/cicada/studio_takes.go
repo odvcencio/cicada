@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	edits "m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/edit/editlog"
 	"m31labs.dev/cicada/host/capture"
 	"m31labs.dev/cicada/host/takejournal"
 	"m31labs.dev/cicada/internal/filetarget"
@@ -94,6 +95,10 @@ func (s *studio) commitTakeWith(id, expected string, candidate []byte, env *edit
 }
 
 func (s *studio) commitTakeFiles(id, expected string, candidate []byte, env *edits.Envelope, files []edits.File, expectedSources string, receipt ...func([]byte, string, *project.Project)) error {
+	return s.commitAdmittedTake(nil, id, expected, candidate, env, files, expectedSources, receipt...)
+}
+
+func (s *studio) commitAdmittedTake(admission *writeAdmission, id, expected string, candidate []byte, env *edits.Envelope, files []edits.File, expectedSources string, receipt ...func([]byte, string, *project.Project)) error {
 	current, err := os.ReadFile(s.path)
 	if err != nil {
 		return err
@@ -178,7 +183,30 @@ func (s *studio) commitTakeFiles(id, expected string, candidate []byte, env *edi
 	if err != nil {
 		return err
 	}
-	outcome := s.commitMutationLocked(studioEdit{Revision: expected, SourceRevision: expectedSources, Label: "Select audio take"}, current, studioMutation{Source: candidate, Files: auxiliary}, nil, studioHistoryWriteNew, 0, commitHook{checkpoint: s.takes.Checkpoint, envelope: env, compiled: p})
+	var takeResponse map[string]any
+	if admission != nil {
+		takes := s.takeProjection()
+		for i := range takes {
+			if takes[i].ID == id {
+				takes[i].Stage = takejournal.Committed
+			}
+		}
+		takeResponse = map[string]any{
+			"take":          id,
+			"takes":         takes,
+			"activeCapture": s.captureID,
+		}
+		if s.pendingCaptureReceipt != nil {
+			rc := *s.pendingCaptureReceipt
+			rc.Stage = string(takejournal.Committed)
+			rc.Status = captureReceiptCommitted
+			rc.AfterRevision = studioRevision(candidate)
+			rc.AfterSourceRevision = expectedSources
+			takeResponse["captureReceipt"] = &rc
+			takeResponse["captureId"] = rc.CaptureID
+		}
+	}
+	outcome := s.commitMutationLocked(studioEdit{Revision: expected, SourceRevision: expectedSources, Label: "Select audio take"}, current, studioMutation{Source: candidate, Files: auxiliary, Response: takeResponse}, nil, studioHistoryWriteNew, 0, commitHook{admission: admission, checkpoint: s.takes.Checkpoint, envelope: env, compiled: p})
 	// An already-selected take succeeds without exchanging the source. Both
 	// changed and unchanged successes must complete the journal transition.
 	if outcome.Status != http.StatusOK {
@@ -253,12 +281,31 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var stopPubLock *editlog.PublicationLock
+	if edit.Action == "stop" && studioAdmission(w) == nil {
+		lock, lockErr := editlog.AcquirePublicationLock(s.path)
+		if lockErr != nil {
+			if errors.Is(lockErr, editlog.ErrPublicationBusy) {
+				studioJSON(w, http.StatusConflict, map[string]any{"error": lockErr.Error(), "code": "publication_busy", "retained": true})
+				return
+			}
+			studioJSON(w, http.StatusInternalServerError, map[string]any{"error": lockErr.Error(), "code": "write", "retained": true})
+			return
+		}
+		stopPubLock = lock
+		defer stopPubLock.Close()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if stopPubLock != nil {
+		s.pubLockHeld = true
+		defer func() { s.pubLockHeld = false }()
+	}
 	if s.captureInstrument {
 		studioJSON(w, http.StatusConflict, map[string]any{"error": "stop instrument recording before changing takes", "retained": true})
 		return
 	}
+	edit.admission = studioAdmission(w)
 	responseTake := s.captureID
 	var responseReceipt *captureReceipt
 	fail := func(err error) {
@@ -504,7 +551,7 @@ func (s *studio) takeCommand(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if err = s.commitTakeFiles(edit.TakeID, edit.Revision, candidate, env, files, edit.SourceRevision); err != nil {
+		if err = s.commitAdmittedTake(edit.admission, edit.TakeID, edit.Revision, candidate, env, files, edit.SourceRevision); err != nil {
 			fail(err)
 			return
 		}

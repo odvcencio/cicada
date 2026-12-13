@@ -628,14 +628,18 @@ Save the envelope as `edit.json`, preview it with `cicada apply`, then add
 <!-- agent-example-file: edit.json -->
 
 ```json
-{"version": 1, "revision": "a3298256ac64a8a3fcff6c1c0aabeac6bbae28006c97571b6a2bc35bc87ca18e",
+{"version": 1, "request_id": "a3c5729005a1ad4c2a10d0780e29c56c",
+ "revision": "a3298256ac64a8a3fcff6c1c0aabeac6bbae28006c97571b6a2bc35bc87ca18e",
+ "source_revision": "f45ab9b0d4a5a96a1c5e96773bd1b6d501a4e030d43507210961228b9c0c8849",
+ "generation": "0",
  "intents": [{"kind": "setpitch", "entity": "step:tune/6", "pitch": 76}]}
 ```
 
 <!-- agent-example: apply main.cicada edit.json --write --json -->
 
 ```json
-{"schema": "cicada.apply.v1", "ok": true, "written": true}
+{"schema": "cicada.apply.v1", "ok": true, "outcome": "committed",
+ "written": true, "generation_after": "1"}
 ```
 
 The lead's `4#` is now `e5`, a chord tone of Am. Run the report again: no note

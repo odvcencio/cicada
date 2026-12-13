@@ -53,7 +53,7 @@ func (s *studioApp) audioClips(ctx *server.Context, v workspace, csrf string) go
 			length = fmt.Sprintf("%.3f seconds · %d Hz", float64(clip.EndFrame-clip.StartFrame)/float64(rate), rate)
 		}
 		form := func(children ...gosx.Node) gosx.Node {
-			return ui.Form(ui.FormProps{Action: "/__actions/clip", CSRF: csrf, Revision: v.Revision, ReturnTo: "/?panel=takes&clip=" + url.QueryEscape(clip.Name), Class: "action-form"}, append([]gosx.Node{hidden("pattern", clip.Name)}, children...)...)
+			return ui.Form(ui.FormProps{Action: "/__actions/clip", CSRF: csrf, Revision: v.Revision, ReturnTo: "/?panel=takes&clip=" + url.QueryEscape(clip.Name), Class: "action-form"}, append([]gosx.Node{hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("pattern", clip.Name)}, children...)...)
 		}
 		frameInput := func(name string, value, max int64) gosx.Node {
 			return wholeInput(name, int(value), 0, int(max))

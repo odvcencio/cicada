@@ -40,7 +40,7 @@ func testAppWorkspace(t *testing.T, reply *workspace) (string, *http.Client, *[]
 				t.Error(err)
 			}
 			edits = append(edits, edit)
-			_, _ = io.WriteString(w, `{"revision":"current","bankRevision":"bank-current"}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "current", "bankRevision": "bank-current", "request_id": edit["request_id"], "outcome": "committed"})
 		case "/api/sampler/import":
 			_, _ = io.WriteString(w, `{}`)
 		case "/api/instrument-record":
@@ -50,7 +50,7 @@ func testAppWorkspace(t *testing.T, reply *workspace) (string, *http.Client, *[]
 				_ = json.NewEncoder(w).Encode(*reply)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(workspace{Revision: "current", SourceRevision: "current-sources", Filename: "test.cicada", Source: "title \"Test\"\n", Valid: true, Project: &project.Project{Title: "Test", TempoMilli: 130000, Key: project.Key{Scale: "minor"}}})
+			_ = json.NewEncoder(w).Encode(workspace{Revision: "current", SourceRevision: "current-sources", Generation: "0", Filename: "test.cicada", Source: "title \"Test\"\n", Valid: true, Project: &project.Project{Title: "Test", TempoMilli: 130000, Key: project.Key{Scale: "minor"}}})
 		case "/api/transport":
 			if r.Method == http.MethodPost {
 				var edit map[string]any
@@ -76,7 +76,7 @@ func testAppWorkspace(t *testing.T, reply *workspace) (string, *http.Client, *[]
 				w.WriteHeader(422)
 				_, _ = io.WriteString(w, `{"error":"invalid score"}`)
 			} else {
-				_, _ = io.WriteString(w, `{"revision":"current","valid":true}`)
+				_ = json.NewEncoder(w).Encode(map[string]any{"revision": "current", "valid": true, "request_id": edit["request_id"], "outcome": "committed"})
 			}
 		default:
 			w.WriteHeader(404)
@@ -157,6 +157,12 @@ func tokenFromPage(t *testing.T, page string) string {
 }
 func post(t *testing.T, client *http.Client, address string, form url.Values, managed bool, origin string) *http.Response {
 	t.Helper()
+	if form.Get("revision") != "" && form.Get("generation") == "" {
+		form.Set("generation", "0")
+	}
+	if form.Get("revision") != "" && !form.Has("source_revision") && !strings.HasSuffix(address, "/export") && !strings.HasSuffix(address, "/export-stems") && !strings.HasSuffix(address, "/export-midi") && !strings.HasSuffix(address, "/preset-save") {
+		form.Set("source_revision", "current-sources")
+	}
 	req, err := http.NewRequest("POST", address, strings.NewReader(form.Encode()))
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +186,7 @@ func post(t *testing.T, client *http.Client, address string, form url.Values, ma
 func TestActionsRequireCSRFAndRejectForeignOrigin(t *testing.T) {
 	address, client, edits := testApp(t)
 	csrf := tokenFromPage(t, getPage(t, client, address+"/?panel=code"))
-	form := url.Values{"revision": {"current"}, "content": {"title \"Saved\"\n"}}
+	form := url.Values{"revision": {"current"}, "source_revision": {"current-sources"}, "content": {"title \"Saved\"\n"}}
 	if response := post(t, client, address+"/__actions/source", form, true, address); response.StatusCode != 403 {
 		t.Fatalf("missing token status: %d", response.StatusCode)
 	}
@@ -214,7 +220,7 @@ func TestNativeInvalidLargeDraftSurvivesRedirect(t *testing.T) {
 	// Native forms may exceed GoSX's default 1 MiB CSRF read limit while
 	// remaining within this app's 2 MiB score submission limit.
 	draft := strings.Repeat("// preserved draft\n", 70000) + "invalid score\n"
-	form := url.Values{"csrf_token": {csrf}, "revision": {"current"}, "content": {draft}, "__gosx_return_to": {"/?panel=code"}}
+	form := url.Values{"csrf_token": {csrf}, "revision": {"current"}, "source_revision": {"current-sources"}, "content": {draft}, "__gosx_return_to": {"/?panel=code"}}
 	response := post(t, client, address+"/__actions/source", form, false, address)
 	if response.StatusCode != 303 || response.Header.Get("Location") != "/?panel=code" {
 		t.Fatalf("native validation: %d %s", response.StatusCode, response.Header.Get("Location"))
@@ -242,7 +248,7 @@ func TestNativeInvalidLargeDraftSurvivesRedirect(t *testing.T) {
 func TestConflictingDraftCanMergeOrDiscardWithoutOverwritingNewerRevision(t *testing.T) {
 	address, client, edits := testApp(t)
 	csrf := tokenFromPage(t, getPage(t, client, address+"/?panel=code"))
-	form := url.Values{"csrf_token": {csrf}, "revision": {"older"}, "content": {"title \"My draft\"\n"}, "__gosx_return_to": {"/?panel=code"}}
+	form := url.Values{"csrf_token": {csrf}, "revision": {"older"}, "source_revision": {"current-sources"}, "content": {"title \"My draft\"\n"}, "__gosx_return_to": {"/?panel=code"}}
 	response := post(t, client, address+"/__actions/source", form, false, address)
 	response.Body.Close()
 	if response.StatusCode != 303 {
@@ -282,7 +288,7 @@ func TestSimultaneousWorkspacesKeepIndependentSessions(t *testing.T) {
 	second, _, _ := testApp(t)
 	csrf := tokenFromPage(t, getPage(t, client, first+"/?panel=code"))
 	getPage(t, client, second+"/?panel=code")
-	form := url.Values{"csrf_token": {csrf}, "revision": {"current"}, "content": {"title \"Still owned\"\n"}, "__gosx_return_to": {"/?panel=code"}}
+	form := url.Values{"csrf_token": {csrf}, "revision": {"current"}, "source_revision": {"current-sources"}, "content": {"title \"Still owned\"\n"}, "__gosx_return_to": {"/?panel=code"}}
 	response := post(t, client, first+"/__actions/source", form, true, first)
 	defer response.Body.Close()
 	if response.StatusCode != 303 {

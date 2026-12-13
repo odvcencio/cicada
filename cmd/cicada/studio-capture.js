@@ -74,7 +74,7 @@
     } catch (_) { return value || null; }
   }
   async function command(action,extra={}) {
-    const response=await fetch('/api/takes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...target,revision:revision(),action,...extra})});
+    const response=await fetch('/api/takes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...target,revision:revision(),action,source_revision:document.body?.dataset?.sourceRevision||undefined,generation:document.body?.dataset?.generation||'0',request_id:(()=>{const b=new Uint8Array(16);const c=globalThis.crypto;if(c&&c.getRandomValues)c.getRandomValues(b);else for(let i=0;i<16;i++)b[i]=Math.floor(Math.random()*256);return [...b].map(x=>x.toString(16).padStart(2,'0')).join('');})(),...extra})});
     const result=await response.json();
     if(!response.ok) throw new Error(result.error || 'Take operation failed');
     return result;
@@ -85,6 +85,9 @@
   }
   async function published(result,browserId) {
     receipt({takeId:result.take,browserId,track:target?.track,scene:target?.scene});
+    if(result.revision) document.body.dataset.revision=result.revision;
+    if(result.source_revision_after) document.body.dataset.sourceRevision=result.source_revision_after;
+    if(result.generation_after) document.body.dataset.generation=result.generation_after;
     stopSampler();
     await window.cicadaBrowserAudio.startAudio(true);
     sampler=new api.PublishedSampler(window.cicadaBrowserAudio.context,result.take,result.revision);
@@ -92,9 +95,25 @@
     byId('sampler-status').textContent=`Project take ${result.take} · shared sampler voice · browser PCM retained`;
     await window.cicadaRefreshProjection?.({revision:result.revision,source:result.source});
   }
+  let pendingCommit=null;
   async function publishBrowser() {
     const take=retained || await capture.recover();
-    try { await published(await api.publishTake(take,target),take.id); }
+    const requestID=() => {
+      const bytes=new Uint8Array(16);
+      if(globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+      else for(let i=0;i<bytes.length;i++) bytes[i]=Math.floor(Math.random()*256);
+      return [...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');
+    };
+    const commitTarget={
+      ...target,
+      source_revision:document.body.dataset.sourceRevision || window.cicadaStudio?.sourceRevision?.() || undefined,
+      generation:document.body.dataset.generation || window.cicadaStudio?.generation?.() || '0',
+    };
+    if(!pendingCommit || pendingCommit.takeId!==take.id || pendingCommit.revision!==commitTarget.revision || pendingCommit.track!==commitTarget.track || pendingCommit.scene!==commitTarget.scene || pendingCommit.source_revision!==commitTarget.source_revision || pendingCommit.generation!==commitTarget.generation) {
+      pendingCommit={takeId:take.id,revision:commitTarget.revision,track:commitTarget.track,scene:commitTarget.scene,source_revision:commitTarget.source_revision,generation:commitTarget.generation,request_id:requestID()};
+    }
+    commitTarget.request_id=pendingCommit.request_id;
+    try { const res=await api.publishTake(take,commitTarget); pendingCommit=null; await published(res,take.id); }
     catch(error) {
       if(error.takeId) receipt({takeId:error.takeId,browserId:take.id,track:target.track,scene:target.scene});
       throw error;

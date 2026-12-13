@@ -430,7 +430,7 @@ func TestShellManagedMultipartFormsReturnToTheShell(t *testing.T) {
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
 		for key, value := range map[string]string{
-			"csrf_token": csrf, "revision": "current", "bankRevision": "bank-current",
+			"csrf_token": csrf, "revision": "current", "bankRevision": "bank-current", "generation": "0", "source_revision": "current-sources",
 			"action": "effects", "preset": "clean", "__gosx_return_to": "/?panel=sampler&pad=1",
 		} {
 			if err := form.WriteField(key, value); err != nil {
@@ -472,6 +472,14 @@ func TestShellManagedMultipartFormsReturnToTheShell(t *testing.T) {
 // shellPost submits a form the way a mounted panel does from the given page.
 func shellPost(t *testing.T, client *http.Client, address, route string, form url.Values, referer string) *http.Response {
 	t.Helper()
+	if form.Get("revision") != "" {
+		if form.Get("generation") == "" {
+			form.Set("generation", "0")
+		}
+		if form.Get("source_revision") == "" {
+			form.Set("source_revision", "current-sources")
+		}
+	}
 	req, _ := http.NewRequest("POST", address+route, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", address)
@@ -852,7 +860,7 @@ func TestShellResampleReceiptStaysSmallForALargeScore(t *testing.T) {
 	}
 	csrf := tokenFromPage(t, getPage(t, client, address+"/studio?tab=session"))
 	body, _ := json.Marshal(map[string]string{
-		"csrf_token": csrf, "revision": "current", "bankRevision": "bank-current", "action": "resample", "destination": "1",
+		"csrf_token": csrf, "revision": "current", "bankRevision": "bank-current", "action": "resample", "destination": "1", "source_revision": "current-sources", "generation": "0",
 		"performance": `{"hits":[]}`, "newName": "r", "__cicada_location": "/studio?tab=session",
 	})
 	req, _ := http.NewRequest("POST", address+"/__actions/sampler", bytes.NewReader(body))

@@ -39,8 +39,208 @@ func studioTestStudio(t *testing.T) (http.Handler, string, *studio) {
 	return s.routes(), path, s
 }
 
+// studioAdmittedPath reports whether path is a CIC-24c3 admitted
+// write route whose bodies carry the four preconditions.
+func studioAdmittedPath(path string) bool {
+	if clean, _, _ := strings.Cut(path, "?"); strings.HasPrefix(clean, "/api/history/") && strings.HasSuffix(clean, "/revert") {
+		return true
+	}
+	if clean, _, _ := strings.Cut(path, "?"); strings.HasPrefix(clean, "/api/proposals/") && strings.HasSuffix(clean, "/accept") {
+		return true
+	}
+	switch path {
+	case "/api/intents", "/api/source", "/api/files", "/api/takes", "/api/toggle",
+		"/api/record", "/api/instrument-build", "/api/instrument-fit",
+		"/api/song", "/api/arrange", "/api/pattern", "/api/project", "/api/clip",
+		"/api/automation", "/api/instrument", "/api/mixer", "/api/sampler",
+		"/api/undo", "/api/redo", "/api/library/insert", "/api/library/save",
+		"/api/create/starter", "/api/create/shape", "/api/create/progression",
+		"/api/create/polish", "/api/create/prompt",
+		"/api/plugins/freeze", "/api/plugins/unfreeze":
+		return true
+	}
+	return false
+}
+
+// studioFillRawBody fills missing preconditions in a raw JSON object
+// body for an admitted route, leaving supplied fields untouched.
+func studioFillRawBody(t *testing.T, handler http.Handler, path, body string) string {
+	t.Helper()
+	if !studioAdmittedPath(path) {
+		return body
+	}
+	fields := map[string]json.RawMessage{}
+	if json.Unmarshal([]byte(body), &fields) != nil || fields == nil {
+		return body
+	}
+	if dry, _ := fields["dryRun"]; string(dry) == "true" {
+		return body
+	}
+	if dry, _ := fields["dry_run"]; string(dry) == "true" {
+		return body
+	}
+	if dry, _ := fields["dryrun"]; string(dry) == "true" {
+		return body
+	}
+	wsReq := httptest.NewRequest(http.MethodGet, "/api/workspace", nil)
+	wsReq.Host = "127.0.0.1:1234"
+	wsRec := httptest.NewRecorder()
+	handler.ServeHTTP(wsRec, wsReq)
+	if wsRec.Code != http.StatusOK {
+		return body
+	}
+	var ws map[string]any
+	if json.Unmarshal(wsRec.Body.Bytes(), &ws) != nil {
+		return body
+	}
+	setStr := func(key, value string) {
+		if value == "" {
+			return
+		}
+		if cur, ok := fields[key]; ok {
+			var curStr string
+			if json.Unmarshal(cur, &curStr) == nil && curStr != "" {
+				return
+			}
+		}
+		raw, _ := json.Marshal(value)
+		fields[key] = raw
+	}
+	if strings.HasSuffix(path, "/accept") || path == "/api/instrument-fit" {
+		if v, _ := ws["revision"].(string); v != "" {
+			setStr("revision", v)
+		}
+	}
+	setStr("request_id", cic24c1ID(t))
+	if v, _ := ws["source_revision"].(string); v != "" {
+		setStr("source_revision", v)
+	}
+	gen, _ := ws["generation"].(string)
+	if gen == "" {
+		gen = "0"
+	}
+	setStr("generation", gen)
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return body
+	}
+	return string(out)
+}
+
+// studioStripWriteReceiptFields removes the CIC-24c3 wrapper fields
+// from a captured response body for legacy parity comparisons.
+func studioStripWriteReceiptFields(body map[string]any) {
+	for _, k := range []string{"request_id", "request_hash", "generation", "generation_after", "outcome", "written", "revision_before", "code"} {
+		delete(body, k)
+	}
+}
+
+// studioFillPreconditions fills any missing write precondition of an
+// admitted-route body from the current workspace (a fresh request_id
+// per call, the workspace source_revision and generation), leaving
+// caller-supplied fields untouched so replay and stale-revision tests
+// keep their exact bodies.
+func studioFillPreconditions(t *testing.T, handler http.Handler, path string, body any) any {
+	t.Helper()
+	if body == nil || !studioAdmittedPath(path) {
+		return body
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return body
+	}
+	fields := map[string]json.RawMessage{}
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return body
+	}
+	if dry, _ := fields["dryRun"]; string(dry) == "true" {
+		return body
+	}
+	if dry, _ := fields["dry_run"]; string(dry) == "true" {
+		return body
+	}
+	if dry, _ := fields["dryrun"]; string(dry) == "true" {
+		return body
+	}
+	action := ""
+	if a, ok := fields["action"]; ok {
+		_ = json.Unmarshal(a, &action)
+	}
+	switch path {
+	case "/api/files":
+		if action == "check" {
+			return body
+		}
+	case "/api/instrument-build":
+		if action == "remove" {
+			return body
+		}
+	case "/api/takes":
+		if action != "select" && action != "comp" && action != "recover" && action != "import" {
+			return body
+		}
+	case "/api/plugins/freeze", "/api/plugins/unfreeze":
+		if w, ok := fields["write"]; string(w) != "true" && !ok {
+			return body
+		} else if string(w) != "true" {
+			return body
+		}
+	}
+	if _, ok := fields["request_id"]; ok {
+		if _, haveSource := fields["source_revision"]; haveSource {
+			if _, haveGen := fields["generation"]; haveGen {
+				return body
+			}
+		}
+	}
+	wsReq := httptest.NewRequest(http.MethodGet, "/api/workspace", nil)
+	wsReq.Host = "127.0.0.1:1234"
+	wsRec := httptest.NewRecorder()
+	handler.ServeHTTP(wsRec, wsReq)
+	if wsRec.Code != http.StatusOK {
+		return body
+	}
+	var ws map[string]any
+	if json.Unmarshal(wsRec.Body.Bytes(), &ws) != nil {
+		return body
+	}
+	setStr := func(key, value string) {
+		if value == "" {
+			return
+		}
+		if cur, ok := fields[key]; ok {
+			var curStr string
+			if json.Unmarshal(cur, &curStr) == nil && curStr != "" {
+				return
+			}
+		}
+		raw, _ := json.Marshal(value)
+		fields[key] = raw
+	}
+	if strings.HasSuffix(path, "/accept") || path == "/api/instrument-fit" {
+		if v, _ := ws["revision"].(string); v != "" {
+			setStr("revision", v)
+		}
+	}
+	setStr("request_id", cic24c1ID(t))
+	if v, _ := ws["source_revision"].(string); v != "" {
+		setStr("source_revision", v)
+	}
+	gen, _ := ws["generation"].(string)
+	if gen == "" {
+		gen = "0"
+	}
+	setStr("generation", gen)
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return body
+	}
+	return json.RawMessage(out)
+}
+
 func studioCall(t *testing.T, handler http.Handler, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
+	body = studioFillPreconditions(t, handler, path, body)
 	var input bytes.Buffer
 	if body != nil {
 		if err := json.NewEncoder(&input).Encode(body); err != nil {

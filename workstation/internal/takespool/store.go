@@ -140,6 +140,7 @@ type Spec struct {
 	Purpose        string
 	Revision       string
 	SourceRevision string
+	Generation     string
 	Track          string
 	Scene          string
 	Rate           int
@@ -163,6 +164,7 @@ type Manifest struct {
 	Purpose        string                `json:"purpose"`
 	Revision       string                `json:"revision"`
 	SourceRevision string                `json:"sourceRevision,omitempty"`
+	Generation     string                `json:"generation,omitempty"`
 	Track          string                `json:"track"`
 	Scene          string                `json:"scene,omitempty"`
 	Rate           int                   `json:"rate"`
@@ -772,11 +774,33 @@ func (m Manifest) valid() error {
 	if m.Project == "" || m.Owner == "" || m.Purpose == "" || m.Track == "" {
 		return fmt.Errorf("%w: manifest binding is incomplete", ErrCorrupt)
 	}
+	if m.Generation != "" && !ValidGeneration(m.Generation) {
+		return fmt.Errorf("%w: manifest generation", ErrCorrupt)
+	}
 	if m.Rate < 8000 || m.Rate > 192000 || m.Channels < 1 || m.Channels > 2 ||
 		m.Layout != layoutFor(m.Channels) {
 		return fmt.Errorf("%w: manifest rate or layout", ErrCorrupt)
 	}
 	return nil
+}
+
+// ValidGeneration reports whether generation is an unsigned decimal
+// string in canonical form ("0", "1", ...): the form the capture's
+// generation precondition travels in. Empty is not valid here; callers
+// normalize a missing generation to "0" at capture time.
+func ValidGeneration(generation string) bool {
+	if generation == "" {
+		return false
+	}
+	if len(generation) > 1 && generation[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(generation); i++ {
+		if generation[i] < '0' || generation[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // Create reserves a new spool entry: a random ID bound by manifest to the
@@ -793,7 +817,7 @@ func (s *Store) Create(spec Spec) (Manifest, error) {
 	for _, f := range []struct{ name, v string }{
 		{"project", spec.Project}, {"owner", spec.Owner}, {"purpose", spec.Purpose},
 		{"track", spec.Track}, {"scene", spec.Scene},
-		{"revision", spec.Revision}, {"sourceRevision", spec.SourceRevision},
+		{"revision", spec.Revision}, {"sourceRevision", spec.SourceRevision}, {"generation", spec.Generation},
 	} {
 		if err := checkField(f.name, f.v, f.name == "project" || f.name == "owner" || f.name == "purpose" || f.name == "track"); err != nil {
 			return Manifest{}, err
@@ -833,7 +857,7 @@ func (s *Store) Create(spec Spec) (Manifest, error) {
 	}
 	m := Manifest{
 		Version: 1, ID: id, Project: spec.Project, Owner: spec.Owner,
-		Purpose: spec.Purpose, Revision: spec.Revision, SourceRevision: spec.SourceRevision,
+		Purpose: spec.Purpose, Revision: spec.Revision, SourceRevision: spec.SourceRevision, Generation: spec.Generation,
 		Track: spec.Track, Scene: spec.Scene, Rate: spec.Rate, Channels: spec.Channels,
 		Layout: layout, CreatedAt: time.Now().UTC(), PublishBodyLimit: spec.PublishBodyLimit,
 	}

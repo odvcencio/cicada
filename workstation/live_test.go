@@ -48,7 +48,7 @@ func TestJSONLiveActionsKeepNotesPrivateAndCheckRevision(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/workspace":
-			_ = json.NewEncoder(w).Encode(workspace{Source: "title \"Live\"", Revision: revision.Load().(string), Valid: true, Project: &project.Project{Title: "Live"}})
+			_ = json.NewEncoder(w).Encode(workspace{Source: "title \"Live\"", SourceRevision: "current-sources", Generation: "0", Revision: revision.Load().(string), Valid: true, Project: &project.Project{Title: "Live"}})
 		case "/api/transport":
 			if r.Method == http.MethodPost {
 				var data map[string]any
@@ -91,7 +91,7 @@ func TestJSONLiveActionsKeepNotesPrivateAndCheckRevision(t *testing.T) {
 				_, _ = w.Write([]byte(`{"error":"score changed"}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"ok":true}`))
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "outcome": "committed", "request_id": data["request_id"]})
 		default:
 			w.WriteHeader(404)
 		}
@@ -197,7 +197,7 @@ func TestJSONLiveActionsKeepNotesPrivateAndCheckRevision(t *testing.T) {
 	}
 	origin, _ := url.Parse(app.URL)
 	beforePreview := jar.Cookies(origin)
-	previewResponse := jsonPost("/__actions/note-preview", map[string]string{"revision": "initial", "recordings": `[{"track":"bass","pattern":"pulse","notes":[{"tick":0,"endTick":120,"note":60,"velocity":100}]}]`}, csrf)
+	previewResponse := jsonPost("/__actions/note-preview", map[string]string{"revision": "initial", "generation": "0", "source_revision": "current-sources", "recordings": `[{"track":"bass","pattern":"pulse","notes":[{"tick":0,"endTick":120,"note":60,"velocity":100}]}]`}, csrf)
 	if previewResponse.StatusCode != 200 {
 		t.Fatalf("preview: %d", previewResponse.StatusCode)
 	}
@@ -253,7 +253,7 @@ func TestJSONLiveActionsKeepNotesPrivateAndCheckRevision(t *testing.T) {
 	}
 	refuseCheck.Store(true)
 	form.Del("takeId") // A new review form replaces the previous receipt.
-	if r := jsonPost("/__actions/note-preview", map[string]string{"revision": "newer", "recordings": `[{"track":"bass","pattern":"pulse","notes":[{"tick":20,"endTick":180,"note":64,"velocity":100}]}]`}, csrf); r.StatusCode != 200 {
+	if r := jsonPost("/__actions/note-preview", map[string]string{"revision": "newer", "generation": "0", "source_revision": "current-sources", "recordings": `[{"track":"bass","pattern":"pulse","notes":[{"tick":20,"endTick":180,"note":64,"velocity":100}]}]`}, csrf); r.StatusCode != 200 {
 		t.Fatalf("failed check discarded take: %d", r.StatusCode)
 	}
 	failed := getPage(t, client, app.URL+"/?panel=live")

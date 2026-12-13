@@ -30,12 +30,14 @@ type workspaceProps struct {
 	CSRF            string `json:"csrf"`
 	Revision        string `json:"revision"`
 	SourceRevision  string `json:"sourceRevision"`
+	Generation      string `json:"generation"`
 }
 
 type workspaceProjection struct {
 	ProjectRevision     string `json:"projectRevision"`
 	FileRevision        string `json:"fileRevision"`
 	SourceRevision      string `json:"sourceRevision"`
+	Generation          string `json:"generation"`
 	HTML                string `json:"html"`
 	Revision            string `json:"revision"`
 	Location            string `json:"location"`
@@ -56,6 +58,7 @@ type workspaceControl struct {
 type workspaceJob struct {
 	method, target, confirmed string
 	confirmedSource           string
+	confirmedGeneration       string
 	statusGeneration          uint64
 	values                    map[string]string
 	form                      js.Value
@@ -109,6 +112,7 @@ type workspaceUI struct {
 	events           []workspaceEvent
 	revision         *signal.Signal[string]
 	sourceRevision   string
+	generation       string
 	status           *signal.Signal[string]
 	transportError   *signal.Signal[string]
 	queuedTransport  int
@@ -208,7 +212,7 @@ func mountWorkspace(host enginewasm.Context) (enginewasm.Handle, error) {
 		return nil, fmt.Errorf("GoSX DOM patch receiver is unavailable")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	u := &workspaceUI{root: root, patch: patch, props: props, ctx: ctx, cancel: cancel, jobs: make(chan workspaceJob, 128), revision: signal.New(props.Revision), sourceRevision: props.SourceRevision, status: signal.New(""), transportError: signal.New(""), tool: signal.New("select"), drafts: map[string]workspaceDraft{}, editors: map[string]workspaceEditorBaseline{}}
+	u := &workspaceUI{root: root, patch: patch, props: props, ctx: ctx, cancel: cancel, jobs: make(chan workspaceJob, 128), revision: signal.New(props.Revision), sourceRevision: props.SourceRevision, generation: props.Generation, status: signal.New(""), transportError: signal.New(""), tool: signal.New("select"), drafts: map[string]workspaceDraft{}, editors: map[string]workspaceEditorBaseline{}}
 	u.projectRevision.Store(props.ProjectRevision)
 	u.seedEditorBaseline()
 	releaseExportBusy := watchExportBusy(root)
@@ -267,7 +271,7 @@ func mountWorkspace(host enginewasm.Context) (enginewasm.Handle, error) {
 	u.listen(document, "scroll", u.scrolled)
 	u.revealSelectedNote()
 	root.Call("setAttribute", "data-workspace-reactive", "ready")
-	confirmedWorkspaceVersion.Set(workspaceVersion{Revision: props.Revision, SourceRevision: props.SourceRevision})
+	confirmedWorkspaceVersion.Set(workspaceVersion{Revision: props.Revision, SourceRevision: props.SourceRevision, Generation: props.Generation})
 	go u.run()
 	go u.watchFiles()
 	go u.checkpointSources()
@@ -818,7 +822,7 @@ func (u *workspaceUI) selectCell(cell js.Value, step string) {
 }
 
 func (u *workspaceUI) editValues() map[string]string {
-	return map[string]string{"revision": u.revision.Get(), "source_revision": u.sourceRevision, "csrf": u.props.CSRF, "__cicada_reactive": "1", "__cicada_location": workspaceLocation()}
+	return map[string]string{"revision": u.revision.Get(), "source_revision": u.sourceRevision, "generation": u.generation, "csrf": u.props.CSRF, "__cicada_reactive": "1", "__cicada_location": workspaceLocation()}
 }
 
 func (u *workspaceUI) keyDown(event js.Value) {
@@ -1042,6 +1046,7 @@ func (u *workspaceUI) queue(job workspaceJob) {
 		return
 	}
 	job.confirmedSource = u.sourceRevision
+	job.confirmedGeneration = u.generation
 	job.statusGeneration = u.statusGeneration
 	workspacePending(job, 1)
 	select {
@@ -1170,6 +1175,7 @@ func (u *workspaceUI) runJob(job workspaceJob) bool {
 		job.values = values
 		job.confirmed = u.revision.Get()
 		job.confirmedSource = u.sourceRevision
+		job.confirmedGeneration = u.generation
 	}
 	// On /studio a form in a fresh update region holds the last confirmed
 	// revision; one in a stale region keeps its own, and the service refuses it.
@@ -1181,6 +1187,9 @@ func (u *workspaceUI) runJob(job workspaceJob) bool {
 	}
 	if source, exists := job.values["source_revision"]; !usesShownPlacement(job.target) && exists && (source == job.confirmedSource || fresh) {
 		job.values["source_revision"] = u.sourceRevision
+	}
+	if generation, exists := job.values["generation"]; !usesShownPlacement(job.target) && exists && (generation == job.confirmedGeneration || fresh) {
+		job.values["generation"] = u.generation
 	}
 	if job.method == methodPost {
 		location := workspaceLocation()
@@ -1302,7 +1311,7 @@ func (u *workspaceUI) runJob(job workspaceJob) bool {
 		return true
 	}
 	notice := ""
-	if projection.WriteRevision == "" && (projection.Revision != u.revision.Get() || projection.SourceRevision != u.sourceRevision) {
+	if projection.WriteRevision == "" && (projection.Revision != u.revision.Get() || projection.SourceRevision != u.sourceRevision || projection.Generation != u.generation) {
 		// A read can discover somebody else's edit. Queued gestures
 		// based on the old projection must not be rebased over it.
 		if dropped := u.clearQueue(); dropped != "" {
@@ -1311,10 +1320,11 @@ func (u *workspaceUI) runJob(job workspaceJob) bool {
 	}
 	u.revision.Set(projection.Revision)
 	u.sourceRevision = projection.SourceRevision
+	u.generation = projection.Generation
 	if projection.ProjectRevision != "" {
 		u.projectRevision.Store(projection.ProjectRevision)
 	}
-	confirmedWorkspaceVersion.Set(workspaceVersion{Revision: projection.Revision, SourceRevision: projection.SourceRevision, Seq: confirmedWorkspaceVersion.Get().Seq + 1})
+	confirmedWorkspaceVersion.Set(workspaceVersion{Revision: projection.Revision, SourceRevision: projection.SourceRevision, Generation: projection.Generation, Seq: confirmedWorkspaceVersion.Get().Seq + 1})
 	u.focusGesture(job)
 	if job.method == methodPost && job.values["action"] == "chord" {
 		u.revealSelectedNote()
@@ -1327,10 +1337,10 @@ func (u *workspaceUI) runJob(job workspaceJob) bool {
 		// The shell shows only what needs attention: a server message or the
 		// end of a refresh, never a "Saved." after every gesture.
 		if job.method == methodPost || job.refresh {
-			u.own = workspaceVersion{Revision: projection.Revision, SourceRevision: projection.SourceRevision}
+			u.own = workspaceVersion{Revision: projection.Revision, SourceRevision: projection.SourceRevision, Generation: projection.Generation}
 		}
 		outcome = holdForeign
-		if u.own.Revision == projection.Revision && u.own.SourceRevision == projection.SourceRevision {
+		if u.own.Revision == projection.Revision && u.own.SourceRevision == projection.SourceRevision && u.own.Generation == projection.Generation {
 			outcome = holdOwn
 		}
 		u.idleDelay = shellIdleRefresh
@@ -1508,7 +1518,7 @@ func (u *workspaceUI) runTransport(command workspaceTransport) {
 		}
 	} else if location != workspaceLocation() {
 		u.queue(workspaceJob{method: methodGet, current: true, form: js.Undefined()})
-	} else if !u.busy.Load() && len(u.jobs) == 0 && !u.closed.Load() && projection.Revision == u.revision.Get() && projection.SourceRevision == u.sourceRevision {
+	} else if !u.busy.Load() && len(u.jobs) == 0 && !u.closed.Load() && projection.Revision == u.revision.Get() && projection.SourceRevision == u.sourceRevision && projection.Generation == u.generation {
 		_ = u.apply(projection, job)
 	}
 	if message != "" {
@@ -1701,7 +1711,7 @@ func workspaceRestoreScrolls(scrolls []workspaceScroll, x, y float64) {
 // is left alone, and so is the file revision of an unsaved Code draft: a
 // later save of the draft takes the merge path.
 func workspaceSetRevisions(scope js.Value, projection workspaceProjection) {
-	fields := domCall(scope, "querySelectorAll", "input[type=hidden]:is([name=revision],[name=source_revision],[name=fileRevision],[name=diskRevision])")
+	fields := domCall(scope, "querySelectorAll", "input[type=hidden]:is([name=revision],[name=source_revision],[name=generation],[name=fileRevision],[name=diskRevision])")
 	editor := domCall(scope, "querySelector", "textarea")
 	for i := 0; i < fields.Length(); i++ {
 		field, value := fields.Index(i), projection.FileRevision
@@ -1710,6 +1720,8 @@ func workspaceSetRevisions(scope js.Value, projection workspaceProjection) {
 			value = projection.Revision
 		case "source_revision":
 			value = projection.SourceRevision
+		case "generation":
+			value = projection.Generation
 		case "fileRevision":
 			if workspacePresent(editor) && workspaceDirty(editor) {
 				continue
@@ -2206,13 +2218,14 @@ func workspaceHTMLTree(root *html.Node) *vm.ResolvedTree {
 }
 
 func (u *workspaceUI) apply(projection workspaceProjection, job workspaceJob) (err error) {
-	// Returning from Audio introduces the Session's input/audio surfaces.
-	// A document navigation mounts that panel's complete GoSX engine graph.
+	// Reconcile Session input and audio surfaces through GoSX navigation.
 	currentURL, _ := url.Parse(workspaceLocation())
 	nextURL, safe := workspaceURL(projection.Location)
 	if job.target == "/__actions/audio" && safe && currentURL.Query().Get("panel") != nextURL.Query().Get("panel") {
-		js.Global().Get("location").Call("assign", nextURL.RequestURI())
-		return nil
+		if studioNavigate(nextURL.RequestURI()) {
+			return nil
+		}
+		return fmt.Errorf("Audio settings saved. Session could not open in place.")
 	}
 
 	started := time.Now()

@@ -20,6 +20,7 @@ type draft struct {
 	ParentID, ParentHash                  string
 	Source, Revision, Owner               string
 	SourceRevision                        string
+	Generation                            string
 	CheckRevision, CheckError             string
 	CheckSourceRevision                   string
 	PlayedCheckRevision, PlayedCheckError string

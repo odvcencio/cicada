@@ -55,6 +55,7 @@ type samplerUI struct {
 	origin                          float64
 	recordRevision                  string
 	recordSourceRevision            string
+	recordGeneration                string
 	recordTempo                     int
 	waveKey                         string
 	drag                            string
@@ -351,6 +352,22 @@ func (u *samplerUI) load() error {
 	if selected < 1 || selected > 16 {
 		selected = 1
 	}
+	if changed && workspacePresent(u.panel) {
+		if form := u.editor(); workspacePresent(form) && workspaceFieldValue(form, "pad") == strconv.Itoa(selected) {
+			p := state.Bank.Pads[selected-1]
+			fields := map[string]string{"name": p.Name, "source": p.Source, "start": fmt.Sprint(p.Start), "end": fmt.Sprint(p.End), "pitch": fmt.Sprint(p.Pitch), "choke": fmt.Sprint(p.Choke), "mode": p.Mode, "gainDB": strconv.FormatFloat(p.GainDB, 'f', -1, 64), "attackMS": strconv.FormatFloat(p.AttackMS, 'f', -1, 64), "releaseMS": strconv.FormatFloat(p.ReleaseMS, 'f', -1, 64)}
+			if p.Reverse {
+				fields["reverse"] = "on"
+			}
+			if p.BypassEffects {
+				fields["bypassEffects"] = "on"
+			}
+			acknowledgeSubmitted(form, fields)
+			if notice := js.Global().Get("document").Call("getElementById", "studio-refresh-notice"); workspacePresent(notice) && !notice.Get("hidden").Bool() {
+				refreshShell()
+			}
+		}
+	}
 	for i := 0; i < 16; i++ {
 		u.root.Call("querySelector", fmt.Sprintf("[data-sampler-pad='%d']", i+1)).Call("closest", ".sampler-pad").Call("setAttribute", "data-pad-selected", strconv.FormatBool(i+1 == selected))
 	}
@@ -544,6 +561,7 @@ func (u *samplerUI) record() {
 	u.origin = u.now() + .1
 	u.recordRevision = u.state.Revision
 	u.recordSourceRevision = workspaceFieldValue(u.root.Call("querySelector", "form"), "source_revision")
+	u.recordGeneration = workspaceFieldValue(u.root.Call("querySelector", "form"), "generation")
 	u.recordTempo = u.state.Tempo
 	u.recording = true
 	u.events()
@@ -648,7 +666,11 @@ func (u *samplerUI) resample(form js.Value) {
 	if !place {
 		revision = u.state.Revision
 	}
-	values := map[string]string{"place": "", "source_revision": sourceRevision, "action": "resample", "performance": string(data), "revision": revision, "bankRevision": u.state.BankRevision, "__cicada_location": workspaceLocation()}
+	generation := u.recordGeneration
+	if generation == "" {
+		generation = workspaceFieldValue(form, "generation")
+	}
+	values := map[string]string{"place": "", "source_revision": sourceRevision, "generation": generation, "action": "resample", "performance": string(data), "revision": revision, "bankRevision": u.state.BankRevision, "__cicada_location": workspaceLocation()}
 	for _, key := range []string{"csrf_token", "newName", "track", "at", "destination"} {
 		values[key] = form.Call("querySelector", "[name="+key+"]").Get("value").String()
 	}
@@ -684,6 +706,7 @@ func (u *samplerUI) resample(form js.Value) {
 		acknowledgeSubmitted(form, values)
 		u.recordRevision = ""
 		u.recordSourceRevision = ""
+		u.recordGeneration = ""
 		_ = u.load()
 		u.recordRevision = u.state.Revision
 		workspaceRefreshRequested.Update(func(n uint64) uint64 { return n + 1 })

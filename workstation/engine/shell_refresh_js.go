@@ -151,24 +151,52 @@ func hasEngineUnsavedWork() bool {
 	return dirty
 }
 
-// refreshShell reloads the current /studio URL when nothing is unsaved, so the
-// score, the review controls and every revision field advance together. The
-// view, file, pattern and step are in the URL; the retained note take and failed
-// source drafts live in the server session. When something is unsaved it shows
-// the page's refresh notice and leaves everything in place. The revision fields
-// keep their old value, which the service now rejects as stale, so a later save
-// cannot silently overwrite the newer score.
+// refreshShell reads Studio regions in place when the edit queue is available.
+// Unsaved controls retain their original revisions.
 func refreshShell() {
 	if js.Global().Get("location").Get("pathname").String() != "/studio" {
 		return
 	}
-	if hasUnsavedWork() {
-		if notice := js.Global().Get("document").Call("getElementById", "studio-refresh-notice"); !notice.IsNull() {
-			notice.Set("hidden", false)
+	if shellUI != nil && !shellUI.closed.Load() && !shellUI.blocked.Load() && !hasUnsavedWork() {
+		if notice := js.Global().Get("document").Call("getElementById", "studio-refresh-notice"); !notice.IsNull() && !notice.IsUndefined() {
+			notice.Set("hidden", true)
 		}
+		shellUI.queue(workspaceJob{method: methodGet, current: true, form: js.Undefined(), regions: shellUI.shellRegions(workspaceJob{}, regionsChanged)})
 		return
 	}
-	js.Global().Get("location").Call("reload")
+	if notice := js.Global().Get("document").Call("getElementById", "studio-refresh-notice"); !notice.IsNull() && !notice.IsUndefined() {
+		notice.Set("hidden", false)
+		if link := notice.Call("querySelector", "a"); !link.IsNull() && !link.IsUndefined() {
+			link.Set("textContent", "update Studio in place")
+		}
+	}
+}
+
+func studioNavigate(target string) bool {
+	if hasUnsavedWork() {
+		return false
+	}
+	gosx := js.Global().Get("__gosx")
+	if !workspacePresent(gosx) {
+		return false
+	}
+	nav := gosx.Get("navigation")
+	if !workspacePresent(nav) {
+		return false
+	}
+	opts := js.ValueOf(map[string]any{"preserveScroll": true})
+	if target == "" {
+		if nav.Get("revalidate").Type() == js.TypeFunction {
+			nav.Call("revalidate", opts)
+			return true
+		}
+		return false
+	}
+	if nav.Get("navigate").Type() == js.TypeFunction {
+		nav.Call("navigate", target, opts)
+		return true
+	}
+	return false
 }
 
 // watchShellRefresh gives the /studio shell the refresh consumer the panel
@@ -194,10 +222,25 @@ func watchShellRefresh() {
 			return nil
 		}), true)
 	}
+	var refreshQueued bool
+	refreshFrame := js.FuncOf(func(js.Value, []js.Value) any {
+		refreshQueued = false
+		if notice := js.Global().Get("document").Call("getElementById", "studio-refresh-notice"); !notice.IsNull() && !notice.IsUndefined() && !notice.Get("hidden").Bool() {
+			refreshShell()
+		}
+		return nil
+	})
 	for _, name := range []string{"input", "change"} {
 		js.Global().Get("document").Call("addEventListener", name, js.FuncOf(func(_ js.Value, args []js.Value) any {
 			if len(args) > 0 {
 				markEdited(args[0])
+				if target := args[0].Get("target"); workspacePresent(target) && target.Get("matches").Type() == js.TypeFunction && target.Call("matches", "#score textarea").Bool() && workspacePresent(js.Global().Get("document").Call("querySelector", "[data-source-recovery-status]")) {
+					return nil
+				}
+				if notice := js.Global().Get("document").Call("getElementById", "studio-refresh-notice"); !notice.IsNull() && !notice.IsUndefined() && !notice.Get("hidden").Bool() && !refreshQueued {
+					refreshQueued = true
+					js.Global().Call("requestAnimationFrame", refreshFrame)
+				}
 			}
 			return nil
 		}), true)
@@ -206,4 +249,16 @@ func watchShellRefresh() {
 		refreshShell()
 		return nil
 	}))
+	js.Global().Get("document").Call("addEventListener", "click", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) > 0 {
+			event := args[0]
+			if target := event.Get("target"); !target.IsNull() && !target.IsUndefined() && target.Get("closest").Type() == js.TypeFunction {
+				if link := target.Call("closest", "#studio-refresh-notice a"); !link.IsNull() && !link.IsUndefined() {
+					workspaceStop(event)
+					refreshShell()
+				}
+			}
+		}
+		return nil
+	}), true)
 }

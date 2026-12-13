@@ -39,7 +39,7 @@ func TestTrackRenameCarriesVersionAndProjectReceipt(t *testing.T) {
 				_, _ = io.WriteString(w, `{"error":"name already exists"}`)
 				return
 			}
-			_, _ = io.WriteString(w, `{"revision":"next"}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "next", "request_id": body["request_id"], "outcome": "committed"})
 		default:
 			_, _ = io.WriteString(w, `{}`)
 		}
@@ -87,7 +87,19 @@ func TestTrackRenameCarriesVersionAndProjectReceipt(t *testing.T) {
 		t.Fatalf("refusal: %d %s", response.StatusCode, data)
 	}
 	fields.Del("source_revision")
-	response = post(t, client, app.URL+"/__actions/track-rename", fields, true, app.URL)
+	// Bypass the post() helper's rendered-form source_revision: this
+	// leg simulates a submit with no receipt at all.
+	rawReq, _ := http.NewRequest(http.MethodPost, app.URL+"/__actions/track-rename", strings.NewReader(fields.Encode()))
+	rawReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rawReq.Header.Set("Accept", "application/json")
+	rawReq.Header.Set("X-CSRF-Token", fields.Get("csrf_token"))
+	rawReq.Header.Set("Origin", app.URL)
+	rawResp, rawErr := client.Do(rawReq)
+	if rawErr != nil {
+		t.Fatal(rawErr)
+	}
+	defer rawResp.Body.Close()
+	response = rawResp
 	if response.StatusCode != http.StatusConflict || len(requests) != 2 {
 		t.Fatalf("missing receipt: %d requests=%d", response.StatusCode, len(requests))
 	}
@@ -100,7 +112,7 @@ func TestHistoryProtectsIdentitiesWhenSavedNotesCannotLoad(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/workspace":
-			_ = json.NewEncoder(w).Encode(workspace{Revision: "current", Valid: true, Project: &project.Project{Edition: 1, Tracks: []project.Track{{ID: "bass", Kind: "acid"}}}})
+			_ = json.NewEncoder(w).Encode(workspace{Revision: "current", SourceRevision: "sources", Generation: "0", Valid: true, Project: &project.Project{Edition: 1, Tracks: []project.Track{{ID: "bass", Kind: "acid"}}}})
 		case "/api/undo", "/api/redo", "/api/history/1/revert":
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -110,7 +122,7 @@ func TestHistoryProtectsIdentitiesWhenSavedNotesCannotLoad(t *testing.T) {
 				t.Errorf("%s did not protect identities: %v", r.URL.Path, body)
 			}
 			requests = append(requests, r.URL.Path)
-			_, _ = io.WriteString(w, `{"revision":"next"}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "next", "request_id": body["request_id"], "outcome": "committed"})
 		case "/api/intents":
 			renames++
 			_, _ = io.WriteString(w, `{}`)
@@ -152,7 +164,7 @@ func TestHistoryProtectsIdentitiesWhenSavedNotesCannotLoad(t *testing.T) {
 		t.Fatalf("rename with unreadable notes: %d %s, requests=%d", rename.StatusCode, body, renames)
 	}
 	for _, action := range []string{"undo", "redo", "revert"} {
-		response := noteJSONPost(t, client, app.URL, "/__actions/"+action, csrf, map[string]string{"revision": "current", "id": "1"})
+		response := noteJSONPost(t, client, app.URL, "/__actions/"+action, csrf, map[string]string{"revision": "current", "source_revision": "sources", "id": "1", "generation": "0"})
 		if response.StatusCode != http.StatusSeeOther {
 			body, _ := io.ReadAll(response.Body)
 			t.Fatalf("%s: %d %s", action, response.StatusCode, body)

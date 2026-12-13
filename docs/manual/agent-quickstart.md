@@ -1,30 +1,27 @@
 # Cicada quick start for agents
 
-Cicada turns a text score into audio. `--json` prints one JSON document on
-stdout, success or failure: decide from it and the exit status (0 success).
+`--json` prints one JSON document; decide from it and exit status (0).
 
 ## The loop
 
-1. Start: `cicada new demo` makes the project folder `demo` with a song in
-   `main.cicada`. Run every other command inside `demo`.
-2. Write: replace `main.cicada` with your score (next section).
-3. Check: `cicada check --json main.cicada`. Go on when `valid` is true.
-   `scores[0].revision` (and `source_revision`) is what your next edit must send.
+1. Start: `cicada new demo`; run other commands inside `demo`.
+2. Write your score into `main.cicada` (next section).
+3. Check: `cicada check --json main.cicada`; go on when `valid` is true.
+   `scores[0].revision`, `source_revision`, `generation`: three of the four
+   write preconditions (the fourth: a fresh `request_id`).
 4. Theory: `cicada theory main.cicada --json`. Fix each `warn` in `findings`, or say why it stays.
-5. Prove: `cicada prove main.cicada --json`. Go on when `proved` is true. Read
-   `witnesses` on failure. Effects go in `--unpitched`; unmeasurable tracks:
-   hold a note longer or use `--unmeasured`.
-6. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`. Go on
-   when `ok` and `loudness.target_met` are true.
+5. Prove: `cicada prove main.cicada --json`. Go on when `proved` is true.
+   On failure read `witnesses`; effects `--unpitched`, unmeasurable tracks
+   hold longer or `--unmeasured`.
+6. Render: `cicada render main.cicada -o mix.wav --loudness -14 --json`; go
+   on when `ok` and `loudness.target_met` are true.
 7. Listen: `cicada audition main.cicada --json`.
-8. Edit: put intents in `edit.json`, preview with
-   `cicada apply main.cicada edit.json --json`, then add `--write`. Go on when
-   `ok` and `written` are true; repeat from step 3.
+8. Edit: intents in `edit.json`; preview with
+   `cicada apply main.cicada edit.json --json`, then `--write`; go on when
+   `outcome` is `committed`; repeat from step 3.
 
-Named style: `cicada styles --recall "<words>"`, then
-`cicada new demo --template <style id>`.
-
-Step 1 prints:
+Style: `cicada styles --recall "<words>"`, then `cicada new demo
+--template <style id>`.
 
 <!-- agent-example: new demo -->
 
@@ -35,8 +32,6 @@ demo/main.cicada
 <!-- agent-example-folder: demo -->
 
 ## The score
-
-Eight bars, three tracks:
 
 <!-- agent-example-file: main.cicada -->
 
@@ -65,20 +60,18 @@ fx ceiling limiter { ceiling = -1dBTP }
 master { insert = ceiling }
 ```
 
-- Start with `cicada 2`; without it (outside a project) some edits are refused.
-- `track <name> <voice> { settings }`. Voices include `drums`, `acid`, `piano`,
-  `fm_bass` and `poly_keys`. Values carry units.
-- A pattern is 1 to 64 steps and repeats; 16 steps fill one bar. `.` is a
-  rest, `-` holds the note before it, `|` only groups steps.
-- `1` to `7` are degrees of the key's scale; `'` raises one an octave and `,`
-  lowers it; they sound in the track's `octave` (default 2). `a1` and `c#3`
-  are absolute (C4 is MIDI 60). `[1 3 5]` is a chord (on `acid`, three fast
-  notes).
-- A drum pattern has a row per lane (`bd sd ch oh cp rs lt mt ht cb cy`), all
-  the same length: `x` hit, `X` accent, `.` silence.
-- A scene gives each track a pattern (`stop` silences it). `song` plays scenes
-  in order: `verse*4` is four bars of `verse`.
-- The last two lines are a master limiter. Keep them (mistake 1).
+- `cicada 2` first.
+- `track <name> <voice> { settings }` (`drums`/`acid`/`piano`/`fm_bass`/
+  `poly_keys`); values carry units.
+- Pattern 1 to 64 steps, repeating; 16 steps fill one bar. `.` rest, `-`
+  holds, `|` groups only.
+- `1` to `7`: scale degrees (`'` up, `,` down), in track `octave`
+  (default 2). `a1`/`c#3` absolute (C4 is MIDI 60); `[1 3 5]` chord
+  (`acid`: three fast notes).
+- Drums: equal rows per lane (`bd sd ch oh cp rs lt mt ht cb cy`): `x` hit,
+  `X` accent, `.` silence.
+- Scene = pattern/track (`stop` silences); `song` in order: `verse*4` =
+  four bars of `verse`. Keep the master limiter (mistake 1).
 
 <!-- agent-example: check --json main.cicada -->
 
@@ -106,24 +99,25 @@ master { insert = ceiling }
   {"id": "bass", "masked": true, "level_vs_loudest_db": -26.8}]}
 ```
 
-- Too quiet: `tracks[].masked` (buried), or `level_vs_loudest_db`
-  far below 0: here the bass is 26.8 dB under the drums.
-- Too bright or dull: `tracks[].centroid_hz`; higher is brighter.
-- Silent: `tracks[].silent`, or a bar in `bars` whose `match` is `silent`.
-- Out of key: `heard_key[0].key` differs from `score.written_key`, or
-  `harmony_mismatches` has a bar whose `match` is `disagree`.
-- Clipping: `target_met` includes a true peak at or below
-  `true_peak_max_dbtp`. Without `--loudness`, `levels.clipped_count` must be 0.
-- `--from <bar> --bars <n>` limits `render` and `audition` to some bars.
+- Quiet: `tracks[].masked`, or `level_vs_loudest_db` far below 0: here
+  the bass is 26.8 dB under the drums. Bright/dull: `tracks[].centroid_hz`.
+- Silent: `tracks[].silent`, or a `bars` entry with `match` `silent`.
+- Key: `heard_key[0].key` vs `score.written_key`, or a `harmony_mismatches`
+  bar with `match` `disagree`.
+- Clipping: `target_met` needs peak <= `true_peak_max_dbtp`; without
+  `--loudness`, `levels.clipped_count` = 0. `--from <bar> --bars <n>` limits.
 
 ## The envelope
 
-A batch is checked whole and written as one revision, or not at all:
+Checked whole, written as one revision or not at all:
 
 <!-- agent-example-file: edit.json -->
 
 ```json
-{"version": 1, "revision": "4e5faea7bebf088c54c07c5de37eab27616c365f133d57a7d81c848b0a8a14a0", "intents": [
+{"version": 1, "request_id": "0123456789abcdef0123456789abcdef",
+ "revision": "4e5faea7bebf088c54c07c5de37eab27616c365f133d57a7d81c848b0a8a14a0",
+ "source_revision": "382b84fdaf35f07e3102412f113d156d10a94fab24ab9962ace40064e18ae90c",
+ "generation": "0", "intents": [
   {"kind": "setparam", "entity": "param:bass.level", "value": "6dB"},
   {"kind": "setparam", "entity": "param:drums.level", "value": "-10dB"},
   {"kind": "replacedeclaration", "declaration": "pattern", "name": "line",
@@ -134,60 +128,75 @@ A batch is checked whole and written as one revision, or not at all:
 <!-- agent-example: apply main.cicada edit.json --write --json -->
 
 ```json
-{"schema": "cicada.apply.v1", "ok": true, "written": true,
- "revision_after": "157ddfb89b2ad22a8ce78f68ca2e0a8d65881efeb189390352474943261b9c2c"}
+{"schema": "cicada.apply.v1", "ok": true, "outcome": "committed",
+ "written": true, "generation_after": "1"}
 ```
 
-- `revision` is the entry file's SHA-256 in hex. Send it with
-  `source_revision`, which covers every project file: apply refuses
-  (`revision_mismatch`) if either changed.
-- Without `--write`, apply writes nothing and returns the `diff`.
-- `entity` names what an intent changes: `param:<track>.<control>`,
-  `pattern:<name>`, `step:<pattern>/<index>` (from 0), or on drums
-  `step:<pattern>/<lane>/<index>`.
-- When no intent fits, `replacedeclaration` replaces one declaration
-  (`declaration` is `pattern`, `track_decl`, `scene_decl` or `song_decl`) and
-  `replacetext` the whole score (`source`).
+- Four write preconditions: `request_id` (32 lowercase hex, fresh per
+  logical write), `revision` (entry SHA-256), `source_revision` (project),
+  `generation` (decimal string, `"0"` if none). Missing: `usage`, naming
+  it. Changed: `revision_mismatch`. Previews/dry runs take none.
+- Give each write a fresh `request_id` and save the full request. On no reply, `publication_busy`,
+  `recovered`, `read` or `write`, retry unchanged up to three times with backoff. Count `committed` even
+  after Undo, fix `refused` with a new ID and stop on any unresolved outcome.
+- No `--write`: returns `diff`, writes nothing. Undo/redo writes:
+  `cicada apply main.cicada --undo --write --json --request-id <id>
+  --revision <R> --source-revision <S> --generation <G>` (or `--redo`).
+- `entity`: `param:<track>.<control>`, `pattern:<name>`,
+  `step:<pattern>/<index>` (from 0), drums `step:<pattern>/<lane>/<index>`.
+Every write reply carries `outcome`:
+
+| outcome | codes | you |
+| --- | --- | --- |
+| `committed` | success/replay | done; refresh |
+| `unchanged` | success, no change | done; no Undo step |
+| `refused` | `usage`/`decode`/`intent_refused`/`invalid_result`/`nothing_to_undo`/`nothing_to_redo`/`revision_mismatch` | fix, new ID |
+| `unknown` | no reply/`publication_busy`/`recovered`/`read`/`write` | retry, 3x |
+| `conflict` | `request_id_conflict`/`recovery_conflict` | stop, read it |
+
+Resend with a stored `request_id` replays its receipt (`replayed` true,
+`written` false, `current_generation`, original `generation_after`), never
+writing again; same ID,
+different request: `request_id_conflict`.
+
+- No fitting intent: `replacedeclaration` (its `declaration`: `pattern`/
+  `track_decl`/`scene_decl`/`song_decl`), or `replacetext` (`source`).
 
 ## Reading a refusal
 
-A refusal exits non-zero; `apply` and `render` give `error` with a stable
-`code` (branch on it) and a `message`.
+Refusals exit non-zero; `apply`/`render` give `error` (`code`, `message`).
 
-- `check`: `scores[].diagnostics` each have `code`, `message`,
-  `start.line`, `start.column`, often a `hint`, and sometimes a `fix` whose
-  `intents` you apply with `fix.revision`.
+- `check`: `scores[].diagnostics`: `code`, `message`, `start.line`,
+  `start.column`, often `hint`, sometimes `fix` (`intents`, `fix.revision`).
 - `apply`: `error.code` is <!-- apply-error-codes -->`intent_refused`,
   `invalid_result` (the result does not check), `revision_mismatch`,
   `nothing_to_undo`, `nothing_to_redo`, `decode`, `read`, `write`,
-  `publication_busy` (nothing changed; retry), `recovered` (recovered; below) or `usage`<!-- /apply-error-codes -->. `error.index` (from
-  0), `error.kind` and, when known, `error.field` name the intent at fault, and
-  `error.reason` a stable code for why. Resend a write that did not return ok unchanged, with the same revision. Never put a new revision on a resend. On revision_mismatch, read the revision: if it equals the revision_after your preview reported, your edit is in; otherwise the score changed under you: read it again and decide. (Undo/redo: `--revision`/`--source-revision`.)
-- `render`: `error.code` names the cause. A missed target still writes its best
-  try; `loudness.integrated_lufs`/`true_peak_dbtp` say what it reached: with
-  no `remedy`, aim there or lower.
+  `publication_busy`, `recovered`, `request_id_conflict`,
+  `recovery_conflict`, `source_unavailable` or `usage`<!-- /apply-error-codes -->. `error.index`
+  (from 0), `error.kind`/`error.field` name the intent, `error.reason` why.
+  Branch on `outcome`, never score text/after-revisions.
+- `render`: `error.code` names the cause; a missed target still writes its
+  best try—aim at `loudness.integrated_lufs`/`true_peak_dbtp`, no `remedy`.
 
 ## Three mistakes
 
-1. A loudness target with no master limiter: the song `cicada new` writes
-   fails at -14 LUFS with `loudness_shortfall_at_true_peak_ceiling`. Apply
-   `error.remedy.intents` with `remedy.revision` and `--write`, then render again. The project then fails
-   `check --profile browser` (images cannot carry a master insert); for
-   the browser, keep targets at/below `loudness.integrated_lufs`.
-2. Reusing a revision: `revision_mismatch`. Send `revision_after`, or run
-   `check --json`.
-3. Guessing a name or a control: `apply` exits 1 with `intent_refused` and a
-   message such as `unknown pattern "lines"` (`field` is `entity`) or
-   `track keys does not expose sound parameter "cutoff"`. Way out: names from
-   `symbols --json`; controls (range, unit, value, brightness) from
-   `cicada explain track:<track> <score> --json`. `level`/`pan` fit any track.
+1. No master limiter: `cicada new`'s song fails -14 LUFS with
+   `loudness_shortfall_at_true_peak_ceiling`. Apply `error.remedy.intents`
+   (`remedy.revision`, fresh preconditions, `--write`), render again. For
+   browser keep targets at/below `loudness.integrated_lufs` (then
+   `check --profile browser` fails: no master insert).
+2. Stale preconditions, fresh ID: `revision_mismatch`; same ID resent
+   replays. Refresh all four via `check --json`.
+3. Guessed name/control: `intent_refused`, e.g. `unknown pattern "lines"`
+   (`field` `entity`) or `track keys does not expose sound parameter "cutoff"`.
+   Names: `symbols --json`; controls: `cicada explain track:<track> <score> --json`.
+   `level`/`pan` fit any track.
 
 ## Look things up
 
-- `cicada intents --json --index`: every kind and its meaning.
-- `cicada intents --json <kind>`: a kind's fields and examples.
-- `cicada symbols --json <score>`: the names a score defines.
+- `cicada intents --json --index` / `cicada intents --json <kind>`: kinds.
+- `cicada symbols --json <score>`: defined names.
 - `cicada explain <score> <track>.<control>`: a control's value.
 - `cicada params --json --voice <voice>`: a voice's controls.
-- `cicada diagnostics --json <code>`: a code's meaning and fix.
-- `cicada help --json <command>`: a command's usage and flags.
+- `cicada diagnostics --json <code>`: meaning/fix.
+- `cicada help --json <command>`: usage/flags.

@@ -217,6 +217,9 @@ func TestStudioPluginsEndpointsLivePreviewAndUndoSafety(t *testing.T) {
 
 	reqJSON := func(method, target, body string) *httptest.ResponseRecorder {
 		t.Helper()
+		if method == http.MethodPost {
+			body = studioFillRawBody(t, handler, target, body)
+		}
 		req := httptest.NewRequest(method, "http://127.0.0.1"+target, strings.NewReader(body))
 		req.Host = "127.0.0.1:8080"
 		if method == http.MethodPost {

@@ -654,7 +654,7 @@ func TestGroupBusStripDeviceSelectsAndActions(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/mixer" {
 			_ = json.NewDecoder(r.Body).Decode(&posted)
-			_, _ = io.WriteString(w, `{"revision":"r2"}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": "r2", "request_id": posted["request_id"], "outcome": "committed"})
 			return
 		}
 		_, _ = io.WriteString(w, `{}`)

@@ -92,7 +92,12 @@ func mountVisualSoundpackImport(host enginewasm.Context) (enginewasm.Handle, err
 				importing = false
 				return
 			}
-			js.Global().Get("location").Call("assign", back)
+			if !studioNavigate(back) {
+				status.Set("textContent", "Imported. Finish unsaved work before opening the pack.")
+				picker.Set("disabled", false)
+				button.Set("disabled", false)
+				importing = false
+			}
 		}()
 	})
 

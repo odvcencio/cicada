@@ -208,6 +208,7 @@ type browserSpoolEntryView struct {
 	Scene          string    `json:"scene,omitempty"`
 	Revision       string    `json:"revision,omitempty"`
 	SourceRevision string    `json:"sourceRevision,omitempty"`
+	Generation     string    `json:"generation,omitempty"`
 	Rate           int       `json:"rate"`
 	Channels       int       `json:"channels"`
 	Blocks         int       `json:"blocks"`
@@ -225,6 +226,7 @@ type browserSpoolRequest struct {
 	Purpose        string              `json:"purpose,omitempty"`
 	Revision       string              `json:"revision,omitempty"`
 	SourceRevision string              `json:"sourceRevision,omitempty"`
+	Generation     string              `json:"generation,omitempty"`
 	Track          string              `json:"track,omitempty"`
 	Scene          string              `json:"scene,omitempty"`
 	Rate           int                 `json:"rate,omitempty"`
@@ -428,7 +430,7 @@ func (s *studioApp) browserSpoolOpen(w http.ResponseWriter, r *http.Request, cal
 		publishLimit = coreTakeRequestLimit
 	}
 	// A new recording pins the current revision pair; a stale tab fails here.
-	if s.backend != nil && (req.Revision != "" || req.SourceRevision != "") {
+	if s.backend != nil && (req.Revision != "" || req.SourceRevision != "" || req.Generation != "") {
 		var view workspace
 		if err := s.backend.call(r.Context(), http.MethodGet, "/api/workspace", nil, &view); err != nil {
 			s.writeBrowserSpoolError(w, http.StatusBadGateway, "workspace-unavailable", "read current workspace: "+err.Error(), "")
@@ -444,6 +446,21 @@ func (s *studioApp) browserSpoolOpen(w http.ResponseWriter, r *http.Request, cal
 				fmt.Sprintf("capture source revision %q is stale; current source revision is %q", req.SourceRevision, view.SourceRevision), "")
 			return
 		}
+		if req.Generation != "" && view.Generation != "" && req.Generation != view.Generation {
+			s.writeBrowserSpoolError(w, http.StatusConflict, "stale-revision",
+				fmt.Sprintf("capture generation %q is stale; current generation is %q", req.Generation, view.Generation), "")
+			return
+		}
+		if req.Generation == "" {
+			// The capture's generation is read with its revision
+			// pair from the workspace this open already read.
+			req.Generation = view.Generation
+		}
+	}
+	if req.Generation == "" {
+		// No workspace read named a generation: the project has
+		// none yet, which the contract numbers "0".
+		req.Generation = "0"
 	}
 	// Serialize the active-writer check and registration so two concurrent
 	// opens cannot both become the writer for one owner, without holding
@@ -476,7 +493,7 @@ func (s *studioApp) browserSpoolOpen(w http.ResponseWriter, r *http.Request, cal
 
 	spec := takespool.Spec{
 		Project: caller.Project, Owner: caller.Owner, Purpose: req.Purpose,
-		Revision: req.Revision, SourceRevision: req.SourceRevision,
+		Revision: req.Revision, SourceRevision: req.SourceRevision, Generation: req.Generation,
 		Track: req.Track, Scene: req.Scene, Rate: req.Rate, Channels: req.Channels,
 		PublishBodyLimit: publishLimit,
 	}
@@ -832,7 +849,7 @@ func (s *studioApp) browserSpoolList(w http.ResponseWriter, r *http.Request, cal
 		resp.Entries = append(resp.Entries, browserSpoolEntryView{
 			ID: e.ID, State: e.State, Sealed: e.Sealed, Purpose: e.Purpose,
 			Track: e.Track, Scene: e.Scene, Revision: e.Revision,
-			SourceRevision: e.SourceRevision, Rate: e.Rate, Channels: e.Channels,
+			SourceRevision: e.SourceRevision, Generation: e.Generation, Rate: e.Rate, Channels: e.Channels,
 			Blocks: e.Blocks, NextSequence: e.NextSequence, RawFrames: e.RawFrames,
 			PCMBytes: e.PCMBytes, CreatedAt: e.CreatedAt,
 		})

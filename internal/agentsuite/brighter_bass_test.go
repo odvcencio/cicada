@@ -149,9 +149,23 @@ func TestAgentBrighterBassTask(t *testing.T) {
 	beforeCentroid, beforeLevel := listen("audition before")
 
 	// 5. A value outside the range is refused with the range as data.
+	// The write preconditions come from cicada check, as the quick start says.
+	var preconditions struct {
+		Scores []struct {
+			Revision       string `json:"revision"`
+			SourceRevision string `json:"source_revision"`
+			Generation     string `json:"generation"`
+		} `json:"scores"`
+	}
+	stdout, code = cicada(t, bin, dir, "check", "--json", "song.cicada")
+	decode(t, "check --json", stdout, &preconditions)
+	if code != 0 || len(preconditions.Scores) != 1 || preconditions.Scores[0].Revision == "" || preconditions.Scores[0].SourceRevision == "" || preconditions.Scores[0].Generation == "" {
+		t.Fatalf("check --json: exit %d %+v", code, preconditions)
+	}
 	type applyResult struct {
-		OK    bool `json:"ok"`
-		Error *struct {
+		OK      bool   `json:"ok"`
+		Outcome string `json:"outcome"`
+		Error   *struct {
 			Reason string `json:"reason"`
 			Field  string `json:"field"`
 			Range  *struct {
@@ -162,7 +176,7 @@ func TestAgentBrighterBassTask(t *testing.T) {
 	}
 	edit := func(value float64) applyResult {
 		t.Helper()
-		envelope, err := json.Marshal(map[string]any{"version": 1, "intents": []any{map[string]any{"kind": "setparam", "entity": "param:keys." + chosen.Name, "value": value}}})
+		envelope, err := json.Marshal(map[string]any{"version": 1, "request_id": cic24dID(t), "revision": preconditions.Scores[0].Revision, "source_revision": preconditions.Scores[0].SourceRevision, "generation": preconditions.Scores[0].Generation, "intents": []any{map[string]any{"kind": "setparam", "entity": "param:keys." + chosen.Name, "value": value}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,12 +189,12 @@ func TestAgentBrighterBassTask(t *testing.T) {
 		return result
 	}
 	refused := edit(*params.Controls[0].Max + 1)
-	if refused.OK || refused.Error == nil || refused.Error.Reason != "value_out_of_range" || refused.Error.Field != "value" || refused.Error.Range == nil || refused.Error.Range.Parameter != chosen.Name || refused.Error.Range.Max != *params.Controls[0].Max {
+	if refused.OK || refused.Outcome != "refused" || refused.Error == nil || refused.Error.Reason != "value_out_of_range" || refused.Error.Field != "value" || refused.Error.Range == nil || refused.Error.Range.Parameter != chosen.Name || refused.Error.Range.Max != *params.Controls[0].Max {
 		t.Fatalf("an out-of-range value: %+v", refused.Error)
 	}
 
 	// 6. Set the control.
-	if result := edit(target); !result.OK {
+	if result := edit(target); !result.OK || result.Outcome != "committed" {
 		t.Fatalf("setparam %s = %g: %+v", chosen.Name, target, result.Error)
 	}
 	edited, err := os.ReadFile(filepath.Join(dir, "song.cicada"))

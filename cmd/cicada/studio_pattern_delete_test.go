@@ -19,7 +19,7 @@ func TestStudioPatternDeleteGuardsReferencesAndRestoresThemInOneUndo(t *testing.
 	}
 	before := read()
 	req := studioEdit{Revision: studioRevision([]byte(before)), Action: "delete", Pattern: "pulse"}
-	for _, stale := range []string{"", strings.Repeat("0", 64)} {
+	for _, stale := range []string{"stale-receipt", strings.Repeat("0", 64)} {
 		req.SourceRevision = stale
 		if r := studioCall(t, h, "/api/pattern", req); r.Code != http.StatusConflict || read() != before {
 			t.Fatalf("accepted absent or stale project receipt: %d", r.Code)

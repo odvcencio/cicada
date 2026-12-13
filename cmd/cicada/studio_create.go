@@ -1638,9 +1638,12 @@ func (s *studio) listCreateStarters(w http.ResponseWriter, r *http.Request) {
 
 func (s *studio) applyCreateStarter(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Revision string `json:"revision"`
-		ID       string `json:"id"`
-		DryRun   bool   `json:"dryRun"`
+		Revision       string `json:"revision"`
+		SourceRevision string `json:"source_revision,omitempty"`
+		RequestID      string `json:"request_id,omitempty"`
+		Generation     string `json:"generation,omitempty"`
+		ID             string `json:"id"`
+		DryRun         bool   `json:"dryRun"`
 	}
 	if !decodeCreateJSON(w, r, &req) {
 		return
@@ -1690,11 +1693,14 @@ func (s *studio) execCreateStarter(w http.ResponseWriter, revision, id string, d
 
 func (s *studio) shapeTrackSound(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Revision  string `json:"revision"`
-		Track     string `json:"track"`
-		Direction string `json:"direction"`
-		Strength  string `json:"strength"`
-		DryRun    bool   `json:"dryRun"`
+		Revision       string `json:"revision"`
+		SourceRevision string `json:"source_revision,omitempty"`
+		RequestID      string `json:"request_id,omitempty"`
+		Generation     string `json:"generation,omitempty"`
+		Track          string `json:"track"`
+		Direction      string `json:"direction"`
+		Strength       string `json:"strength"`
+		DryRun         bool   `json:"dryRun"`
 	}
 	if !decodeCreateJSON(w, r, &req) {
 		return
@@ -1762,6 +1768,8 @@ func (s *studio) execCreateShape(w http.ResponseWriter, revision, track, directi
 func (s *studio) buildCreateProgression(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Revision       string `json:"revision"`
+		RequestID      string `json:"request_id,omitempty"`
+		Generation     string `json:"generation,omitempty"`
 		SourceRevision string `json:"source_revision"`
 		Pattern        string `json:"pattern"`
 		Key            string `json:"key"`
@@ -1868,6 +1876,9 @@ func (s *studio) execCreateProgression(w http.ResponseWriter, revision, sourceRe
 func (s *studio) polishMix(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Revision       string `json:"revision"`
+		SourceRevision string `json:"source_revision,omitempty"`
+		RequestID      string `json:"request_id,omitempty"`
+		Generation     string `json:"generation,omitempty"`
 		DryRun         bool   `json:"dryRun"`
 		ConfirmUpgrade bool   `json:"confirmUpgrade"`
 	}
@@ -1936,6 +1947,7 @@ func (s *studio) execCreatePolish(w http.ResponseWriter, revision string, dryRun
 		resp := map[string]any{
 			"ok":              true,
 			"written":         false,
+			"unchanged":       true,
 			"alreadyBalanced": true,
 			"revision":        revision,
 			"findings":        findings,
@@ -1970,6 +1982,8 @@ func (s *studio) runCreatePrompt(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Revision       string `json:"revision"`
 		SourceRevision string `json:"source_revision"`
+		RequestID      string `json:"request_id,omitempty"`
+		Generation     string `json:"generation,omitempty"`
 		Prompt         string `json:"prompt"`
 		Track          string `json:"track"`
 		Pattern        string `json:"pattern"`

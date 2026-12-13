@@ -149,12 +149,18 @@ func (s *studioApp) notesAction(ctx *action.Context) error {
 	if err != nil {
 		return action.Validation(err.Error(), nil, f)
 	}
-	payload := map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "action": "notes", "pattern": f["pattern"], "notes": in}
+	payload := map[string]any{"revision": f["revision"], "source_revision": f["source_revision"], "generation": f["generation"], "action": "notes", "pattern": f["pattern"], "notes": in}
 	var reply struct {
 		Unchanged bool   `json:"unchanged"`
 		Message   string `json:"message"`
 	}
 	if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/pattern", payload, &reply); err != nil {
+		var unknown *writeUnknownError
+		if errors.As(err, &unknown) {
+			result := action.Error(http.StatusBadGateway, unknown.Error())
+			result.Result.Values = f
+			return result
+		}
 		var failure *backendError
 		if errors.As(err, &failure) {
 			result := action.Error(failure.Status, failure.Message)
@@ -299,7 +305,7 @@ func (s *studioApp) noteQuantize(ctx *server.Context, v workspace, csrf string, 
 		options = append(options, gosx.El("option", attrs, gosx.Text(choice.label)))
 	}
 	children := []gosx.Node{
-		hidden("pattern", p.ID), hidden("op", "quantize"), hidden("source_revision", v.SourceRevision),
+		hidden("pattern", p.ID), hidden("op", "quantize"), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 		field("Grid", gosx.El("select", gosx.Attrs(gosx.Attr("name", "grid")), gosx.Fragment(options...))),
 	}
 	if p.Performance != nil {

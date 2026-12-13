@@ -32,7 +32,7 @@ func applyVoiceChange(t *testing.T, score, intent string, withPack bool) (applyJ
 		t.Fatal(err)
 	}
 	var stdout bytes.Buffer
-	err := applyCommandWithHooks([]string{path, envelope, "--json", "--write"}, &stdout, nil)
+	err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{path, envelope, "--json", "--write"}), &stdout, nil)
 	var result applyJSONResult
 	if decodeErr := json.Unmarshal(stdout.Bytes(), &result); decodeErr != nil {
 		t.Fatalf("%v\n%s", decodeErr, stdout.String())
@@ -140,8 +140,28 @@ func TestVoiceAcceptanceRequiresRevision(t *testing.T) {
 		`{"kind":"settrackvoice","track":"lead","voice":"piano","dropparams":true}`,
 		`{"kind":"insertlibraryitem","track":"lead","importpath":"std/synth","reference":"synth.glassbass","acceptchanges":true}`,
 	} {
-		result, err, _ := runApplyJSON(t, intent, "--write")
-		if err == nil || result.Error == nil || result.Error.Reason != "revision_required" || result.Error.Field != "revision" {
+		// A bare envelope (no revision) sent directly: acceptchanges
+		// requires the envelope revision. (runApplyJSON now completes
+		// write envelopes, which would mask the missing revision.)
+		dir := t.TempDir()
+		score := filepath.Join(dir, "song.cicada")
+		if err := os.WriteFile(score, []byte(applyJSONScore), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		envelope := filepath.Join(dir, "intents.json")
+		if err := os.WriteFile(envelope, []byte(`{"version":1,"intents":[`+intent+`]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout bytes.Buffer
+		err := applyCommandWithHooks([]string{score, envelope, "--json"}, &stdout, nil)
+		var result applyJSONResult
+		if decErr := json.Unmarshal(stdout.Bytes(), &result); decErr != nil {
+			t.Fatalf("%s: %v\n%s", intent, decErr, stdout.String())
+		}
+		// The refusal is at prepare time (a preview): err may be nil
+		// only if the doc says otherwise.
+		_ = err
+		if result.OK || result.Error == nil || result.Error.Reason != "revision_required" || result.Error.Field != "revision" {
 			t.Fatalf("%s: %v %+v", intent, err, result.Error)
 		}
 	}

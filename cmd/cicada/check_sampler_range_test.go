@@ -168,7 +168,7 @@ func TestApplyRefusesAnEditThatPutsASamplerNoteOutOfRange(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout bytes.Buffer
-	err := applyCommandWithHooks([]string{path, envelope, "--json", "--write"}, &stdout, nil)
+	err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{path, envelope, "--json", "--write"}), &stdout, nil)
 	var result applyJSONResult
 	if decodeErr := json.Unmarshal(stdout.Bytes(), &result); decodeErr != nil {
 		t.Fatalf("%v\n%s", decodeErr, stdout.String())

@@ -482,7 +482,9 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 				if err != nil {
 					status.Set("textContent", err.Error())
 				} else {
-					js.Global().Get("location").Call("reload")
+					if !studioNavigate("") {
+						status.Set("textContent", "Joined. Finish unsaved work before opening the shared score.")
+					}
 				}
 			})
 		})

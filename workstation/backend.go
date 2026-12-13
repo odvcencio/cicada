@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/host/recording"
 	"m31labs.dev/cicada/internal/paramdefs"
 	"m31labs.dev/cicada/notation"
@@ -42,6 +46,10 @@ type backendError struct {
 	Status  int
 	Message string
 	Data    json.RawMessage
+	// Outcome and Code are the core's contract classification of the
+	// reply (committed/refused/unknown/conflict), when it sends one.
+	Outcome string
+	Code    string
 }
 
 type expectedProjectSourcesKey struct{}
@@ -49,13 +57,402 @@ type renderCompareTimeoutKey struct{}
 
 func (e *backendError) Error() string { return e.Message }
 
+// writePreconditions are the four contract fields every core write
+// carries (writeid-contract.md): request_id, revision, source_revision
+// and generation. They come from the workspace state the action read —
+// never from a fresh read at send time — and travel in the context so
+// one logical write keeps one identity across its resends.
+type writePreconditions struct {
+	Revision       string
+	SourceRevision string
+	Generation     string
+	RequestID      string
+}
+
+type writePreconditionsKey struct{}
+
+// withWritePreconditions captures the preconditions an action read.
+// A workspace that reports no generation is at generation "0" (the
+// contract's value for a project that has none), so an empty generation
+// is normalized here, at capture time.
+func withWritePreconditions(ctx context.Context, revision, sourceRevision, generation string) context.Context {
+	if generation == "" {
+		generation = "0"
+	}
+	return context.WithValue(ctx, writePreconditionsKey{}, writePreconditions{
+		Revision: revision, SourceRevision: sourceRevision, Generation: generation,
+	})
+}
+
+// withWriteRequestID pins the request identity of a resend (a saved
+// capture accept) on ctx, preserving any captured preconditions.
+func withWriteRequestID(ctx context.Context, requestID string) context.Context {
+	pre, _ := ctx.Value(writePreconditionsKey{}).(writePreconditions)
+	pre.RequestID = requestID
+	return context.WithValue(ctx, writePreconditionsKey{}, pre)
+}
+
+func writePreconditionsFrom(ctx context.Context) (writePreconditions, bool) {
+	pre, ok := ctx.Value(writePreconditionsKey{}).(writePreconditions)
+	return pre, ok
+}
+
+// newWriteRequestID mints one logical write's identity: 128 random bits
+// as 32 lowercase hex characters (edit.ValidRequestID's form).
+func newWriteRequestID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// writeUnknownError reports a write whose outcome could not be
+// confirmed: enough identical resends were lost that the workstation
+// cannot say whether the core committed. The browser reads it as
+// "not confirmed yet" — never as a refusal.
+type writeUnknownError struct {
+	Path      string
+	RequestID string
+	Err       error
+}
+
+func (e *writeUnknownError) Error() string {
+	return fmt.Sprintf("write to %s outcome unknown: the reply was lost and the result is not confirmed yet (request_id %s): %v", e.Path, e.RequestID, e.Err)
+}
+
+func (e *writeUnknownError) Unwrap() error { return e.Err }
+
+// maxWriteAttempts bounds one logical write: the first send plus up to
+// three identical resends with backoff (the contract's agent rule).
+const maxWriteAttempts = 4
+
+// writeRetryBackoff is the resend delay before attempt+1; tests may
+// lower it, production keeps the rising delays.
+var writeRetryBackoff = func(attempt int) time.Duration {
+	return 200 * time.Millisecond << attempt
+}
+
+// coreWritePaths are the POST routes that publish a score/project
+// change through the core's publication path — every one of them must
+// carry the four write fields and resend identically on a lost reply.
+// Previews (dryrun intents, /api/files intent "check", take audition)
+// and non-publication POSTs (transport, MIDI ports, draft previews,
+// exports, layout saves, streaming take imports) stay on the plain
+// call path.
+var coreWritePaths = map[string]bool{
+	"/api/intents": true, "/api/source": true, "/api/files": true,
+	"/api/undo": true, "/api/redo": true,
+	"/api/toggle": true, "/api/record": true,
+	"/api/instrument-build": true,
+	"/api/instrument-fit":   true,
+	"/api/song":             true, "/api/arrange": true, "/api/pattern": true,
+	"/api/project": true, "/api/clip": true, "/api/automation": true,
+	"/api/instrument": true, "/api/mixer": true,
+	"/api/arrange/place-audio": true, "/api/automation/recording": true, "/api/takes": true,
+	"/api/library/insert": true, "/api/library/save": true,
+	"/api/sampler": true, "/api/plugins/freeze": true, "/api/plugins/unfreeze": true,
+	"/api/create/starter": true, "/api/create/shape": true,
+	"/api/create/progression": true, "/api/create/polish": true,
+	"/api/create/prompt": true,
+}
+
+// isCoreWritePOST reports whether a POST to path with this payload is a
+// publication write that must go through backend.write. Payload peeks
+// keep previews out: a dryrun envelope, a files "check" and a take
+// "audition" publish nothing.
+func isCoreWritePOST(path string, input any) bool {
+	isWrite := coreWritePaths[path] ||
+		(strings.HasPrefix(path, "/api/history/") && strings.HasSuffix(path, "/revert")) ||
+		(strings.HasPrefix(path, "/api/proposals/") && strings.HasSuffix(path, "/accept"))
+	if !isWrite || input == nil {
+		return false
+	}
+	data, err := json.Marshal(input)
+	if err != nil {
+		return false
+	}
+	var peek struct {
+		DryRun bool   `json:"dryrun"`
+		Write  bool   `json:"write"`
+		Intent string `json:"intent"`
+		Action string `json:"action"`
+	}
+	if err := json.Unmarshal(data, &peek); err != nil {
+		return false
+	}
+	if peek.DryRun && (path == "/api/intents" || strings.HasPrefix(path, "/api/create/")) {
+		return false
+	}
+	if path == "/api/files" && (peek.Intent == "check" || peek.Action == "check") {
+		return false
+	}
+	switch path {
+	case "/api/takes":
+		return peek.Action == "import" || peek.Action == "recover" || peek.Action == "comp" || peek.Action == "select"
+	case "/api/automation/recording":
+		return peek.Action == "keep"
+	case "/api/instrument-build":
+		return peek.Action != "remove"
+	case "/api/plugins/freeze", "/api/plugins/unfreeze":
+		return peek.Write
+	}
+	return true
+}
+
+func backendResponseLimit(path string) int64 {
+	limit := int64(8 << 20)
+	if path == "/api/workspace" || path == "/api/intents" || path == "/api/record" {
+		limit = 32 << 20
+	}
+	if strings.HasPrefix(path, "/api/visual-sampler/map?") {
+		limit = recording.VisualMapRequestLimit
+	}
+	return limit
+}
+
+// write sends one logical core write: it attaches request_id, revision,
+// source_revision and generation (from the captured context
+// preconditions, else the payload itself — never a fresh workspace
+// read), refuses before sending when a field is missing, and on a lost
+// reply or an unknown outcome resends the identical body (same id)
+// up to three times with backoff before reporting the outcome unknown.
+func (b *backend) write(ctx context.Context, path string, input, output any) error {
+	data, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil || doc == nil {
+		return fmt.Errorf("write to %s refused before sending: payload is not a JSON object", path)
+	}
+	field := func(name string) string {
+		var v string
+		if raw, ok := doc[name]; ok {
+			_ = json.Unmarshal(raw, &v)
+		}
+		return v
+	}
+	pre, _ := writePreconditionsFrom(ctx)
+	revision := pre.Revision
+	if revision == "" {
+		revision = field("revision")
+	}
+	sourceRevision := pre.SourceRevision
+	if sourceRevision == "" {
+		sourceRevision = field("source_revision")
+	}
+	if sourceRevision == "" {
+		if receipt, ok := ctx.Value(expectedProjectSourcesKey{}).(string); ok {
+			sourceRevision = receipt
+		}
+	}
+	generation := pre.Generation
+	if generation == "" {
+		generation = field("generation")
+	}
+	requestID := pre.RequestID
+	if requestID == "" {
+		requestID = field("request_id")
+	}
+	if revision == "" {
+		return fmt.Errorf("write to %s refused before sending: missing revision (the entry score revision the action read)", path)
+	}
+	if sourceRevision == "" {
+		return fmt.Errorf("write to %s refused before sending: missing source_revision (the project revision the action read)", path)
+	}
+	if generation == "" {
+		return fmt.Errorf("write to %s refused before sending: missing generation (the project generation the action read)", path)
+	}
+	if !edit.ValidGeneration(generation) {
+		return fmt.Errorf("write to %s refused before sending: generation %q is not an unsigned decimal string", path, generation)
+	}
+	if requestID == "" {
+		id, err := newWriteRequestID()
+		if err != nil {
+			return fmt.Errorf("write to %s refused before sending: mint request_id: %w", path, err)
+		}
+		requestID = id
+	}
+	if !edit.ValidRequestID(requestID) {
+		return fmt.Errorf("write to %s refused before sending: request_id %q is not 32 lowercase hex characters", path, requestID)
+	}
+	setField := func(name, value string) {
+		raw, _ := json.Marshal(value)
+		doc[name] = raw
+	}
+	setField("request_id", requestID)
+	setField("revision", revision)
+	setField("source_revision", sourceRevision)
+	setField("generation", generation)
+	body, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	var lastErr error
+	for attempt := 0; attempt < maxWriteAttempts; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(writeRetryBackoff(attempt - 1))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return &writeUnknownError{Path: path, RequestID: requestID, Err: ctx.Err()}
+			case <-timer.C:
+			}
+		}
+		response, err := b.requestBytes(ctx, http.MethodPost, path, body)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		limit := backendResponseLimit(path)
+		data, readErr := io.ReadAll(io.LimitReader(response.Body, limit+1))
+		_ = response.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		if int64(len(data)) > limit {
+			return fmt.Errorf("audio service response exceeds %d MiB", limit>>20)
+		}
+		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			failure := &backendError{Status: response.StatusCode, Data: json.RawMessage(data)}
+			var doc struct {
+				Error   string `json:"error"`
+				Outcome string `json:"outcome"`
+				Code    string `json:"code"`
+			}
+			_ = json.Unmarshal(data, &doc)
+			failure.Message = doc.Error
+			if failure.Message == "" {
+				failure.Message = strings.TrimSpace(string(data))
+			}
+			failure.Outcome, failure.Code = doc.Outcome, doc.Code
+			if isUnknownWriteOutcome(failure) {
+				lastErr = failure
+				if attempt == maxWriteAttempts-1 {
+					return &writeUnknownError{Path: path, RequestID: requestID, Err: failure}
+				}
+				continue
+			}
+			return failure
+		}
+		var ack struct {
+			RequestID       string `json:"request_id"`
+			Outcome         string `json:"outcome"`
+			Revision        string `json:"revision"`
+			RevisionAfter   string `json:"revision_after"`
+			GenerationAfter string `json:"generation_after"`
+		}
+		if err := json.Unmarshal(data, &ack); err != nil || ack.RequestID != requestID || (ack.Outcome != "committed" && ack.Outcome != "unchanged") {
+			lastErr = fmt.Errorf("core did not confirm request_id %s with a terminal success", requestID)
+			continue
+		}
+		if receipt, ok := ctx.Value(workspaceWriteReceiptKey{}).(*workspaceWriteReceipt); ok {
+			revisionAfter := ack.Revision
+			if revisionAfter == "" {
+				revisionAfter = ack.RevisionAfter
+			}
+			if revisionAfter != "" {
+				receipt.Revision = revisionAfter
+			}
+			receipt.SourceRevision = response.Header.Get("X-Cicada-Write-Source-Revision")
+			receipt.Outcome = ack.Outcome
+			receipt.RequestID = requestID
+			receipt.GenerationAfter = ack.GenerationAfter
+		}
+		if output == nil {
+			return nil
+		}
+		return json.Unmarshal(data, output)
+	}
+	return &writeUnknownError{Path: path, RequestID: requestID, Err: lastErr}
+}
+
+// isUnknownWriteOutcome classifies a core error reply whose outcome is
+// unknown (contract): publication_busy, recovered, read and write are
+// resent identically; refusals and conflicts are returned at once.
+func isUnknownWriteOutcome(failure *backendError) bool {
+	if failure == nil {
+		return false
+	}
+	if failure.Outcome == "unknown" {
+		return true
+	}
+	switch failure.Code {
+	case "publication_busy", "recovered", "read", "write":
+		return true
+	}
+	return false
+}
+
+// writeReceipt reads the durable receipt for one request_id
+// (GET /api/write-receipts/{id}). An absent receipt is outcome
+// "unknown", never proof of anything — only a committed or unchanged
+// receipt for that id settles an uncertain write.
+type writeReceipt struct {
+	Outcome         string `json:"outcome"`
+	RequestID       string `json:"request_id"`
+	Revision        string `json:"revision"`
+	RevisionAfter   string `json:"revision_after"`
+	GenerationAfter string `json:"generation_after"`
+	Replayed        bool   `json:"replayed"`
+}
+
+func (b *backend) writeReceipt(ctx context.Context, requestID string) (writeReceipt, error) {
+	var doc struct {
+		writeReceipt
+		Receipt *writeReceipt `json:"receipt"`
+	}
+	err := b.call(ctx, http.MethodGet, "/api/write-receipts/"+requestID, nil, &doc)
+	if err != nil {
+		var failure *backendError
+		if errors.As(err, &failure) && failure.Status == http.StatusNotFound {
+			return writeReceipt{Outcome: "unknown", RequestID: requestID}, nil
+		}
+		return writeReceipt{Outcome: "unknown", RequestID: requestID}, err
+	}
+	rec := doc.writeReceipt
+	if rec.RequestID != requestID || (doc.Receipt != nil && (doc.Receipt.RequestID != requestID || doc.Receipt.Outcome != rec.Outcome)) {
+		return writeReceipt{Outcome: "unknown", RequestID: requestID}, fmt.Errorf("write receipt does not match request_id %s", requestID)
+	}
+	if doc.Receipt != nil {
+		rec = *doc.Receipt
+	}
+	if rec.Outcome == "" {
+		rec.Outcome = "unknown"
+	}
+	return rec, nil
+}
+
+func (r writeReceipt) committed() bool {
+	return r.Outcome == "committed" || r.Outcome == "unchanged"
+}
+
+func (r writeReceipt) acceptedRevision() string {
+	if r.RevisionAfter != "" {
+		return r.RevisionAfter
+	}
+	return r.Revision
+}
+
 func (b *backend) request(ctx context.Context, method, path string, input any) (*http.Response, error) {
-	var body io.Reader
+	var data []byte
 	if input != nil {
-		data, err := json.Marshal(input)
+		var err error
+		data, err = json.Marshal(input)
 		if err != nil {
 			return nil, err
 		}
+	}
+	return b.requestBytes(ctx, method, path, data)
+}
+
+// requestBytes is the one place a request actually leaves: write()
+// resends its exact bytes, so a retry is byte-identical by construction.
+func (b *backend) requestBytes(ctx context.Context, method, path string, data []byte) (*http.Response, error) {
+	var body io.Reader
+	if data != nil {
 		body = bytes.NewReader(data)
 	}
 	u := *b.url
@@ -68,7 +465,7 @@ func (b *backend) request(ctx context.Context, method, path string, input any) (
 	if err != nil {
 		return nil, err
 	}
-	if input != nil {
+	if data != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if receipt, ok := ctx.Value(expectedProjectSourcesKey{}).(string); ok && receipt != "" {
@@ -101,7 +498,11 @@ func (b *backend) request(ctx context.Context, method, path string, input any) (
 		copy.Timeout = 3*time.Minute + 5*time.Second
 		client = &copy
 	}
-	if payload, ok := input.(map[string]any); ok && method == http.MethodPost && path == "/api/pattern" && payload["action"] == "duplicate" {
+	var patternPeek struct {
+		Action string `json:"action"`
+	}
+	_ = json.Unmarshal(data, &patternPeek)
+	if method == http.MethodPost && path == "/api/pattern" && patternPeek.Action == "duplicate" {
 		copy := *client
 		copy.Timeout = 60 * time.Second // material copies check the original song's sound
 		client = &copy
@@ -163,18 +564,15 @@ func (b *backend) postStream(ctx context.Context, path, sourceRevision string, b
 }
 
 func (b *backend) call(ctx context.Context, method, path string, input, output any) error {
+	if method == http.MethodPost && isCoreWritePOST(path, input) {
+		return b.write(ctx, path, input, output)
+	}
 	response, err := b.request(ctx, method, path, input)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
-	limit := int64(8 << 20)
-	if path == "/api/workspace" || path == "/api/intents" || path == "/api/record" {
-		limit = 32 << 20
-	}
-	if strings.HasPrefix(path, "/api/visual-sampler/map?") {
-		limit = recording.VisualMapRequestLimit
-	}
+	limit := backendResponseLimit(path)
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
 		return err
@@ -184,27 +582,42 @@ func (b *backend) call(ctx context.Context, method, path string, input, output a
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var failure struct {
-			Error string `json:"error"`
+			Error   string `json:"error"`
+			Outcome string `json:"outcome"`
+			Code    string `json:"code"`
 		}
 		_ = json.Unmarshal(data, &failure)
 		if failure.Error == "" {
 			failure.Error = strings.TrimSpace(string(data))
 		}
-		return &backendError{Status: response.StatusCode, Message: failure.Error, Data: json.RawMessage(data)}
+		return &backendError{Status: response.StatusCode, Message: failure.Error, Data: json.RawMessage(data), Outcome: failure.Outcome, Code: failure.Code}
 	}
 	if method == http.MethodPost {
 		if receipt, ok := ctx.Value(workspaceWriteReceiptKey{}).(*workspaceWriteReceipt); ok {
 			var acknowledgment workspaceWriteReceipt
-			if json.Unmarshal(data, &acknowledgment) == nil && acknowledgment.Revision != "" {
-				receipt.Revision = acknowledgment.Revision
+			if json.Unmarshal(data, &acknowledgment) == nil {
+				if acknowledgment.Revision != "" {
+					receipt.Revision = acknowledgment.Revision
+				}
 				receipt.SourceRevision = response.Header.Get("X-Cicada-Write-Source-Revision")
+				receipt.Outcome = acknowledgment.Outcome
+				receipt.RequestID = acknowledgment.RequestID
+				receipt.GenerationAfter = acknowledgment.GenerationAfter
 			}
 		}
 	}
 	if output == nil {
 		return nil
 	}
-	return json.Unmarshal(data, output)
+	if err := json.Unmarshal(data, output); err != nil {
+		return err
+	}
+	if ws, ok := output.(*workspace); ok && ws.Generation == "" {
+		// A workspace read that reports no generation is at
+		// generation "0"; normalize once, at capture time.
+		ws.Generation = "0"
+	}
+	return nil
 }
 
 type projectFile struct {
@@ -229,6 +642,7 @@ type workspace struct {
 	Source          string           `json:"source"`
 	Revision        string           `json:"revision"`
 	SourceRevision  string           `json:"source_revision"`
+	Generation      string           `json:"generation"`
 	Filename        string           `json:"filename"`
 	Valid           bool             `json:"valid"`
 	Error           string           `json:"error"`

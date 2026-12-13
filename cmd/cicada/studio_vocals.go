@@ -16,6 +16,7 @@ import (
 	"time"
 
 	edits "m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/edit/editlog"
 	"m31labs.dev/cicada/host/capture"
 	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/host/sampleasset"
@@ -653,11 +654,23 @@ func (s *studio) watchVocalCapture(id string, r *capture.Recorder) {
 		}
 		snapshot := r.Snapshot()
 		if snapshot.Completed || snapshot.Error != "" {
-			err := s.finishVocalCapture(id)
-			if err != nil {
-				s.transport.setError(err)
+			s.mu.Unlock()
+			pubLock, lockErr := editlog.AcquirePublicationLock(s.path)
+			s.mu.Lock()
+			if s.captureID == id && s.captureRecorder == r {
+				if lockErr == nil {
+					s.pubLockHeld = true
+				}
+				err := s.finishVocalCapture(id)
+				s.pubLockHeld = false
+				if err != nil {
+					s.transport.setError(err)
+				}
 			}
 			s.mu.Unlock()
+			if pubLock != nil {
+				_ = pubLock.Close()
+			}
 			return
 		}
 		s.mu.Unlock()

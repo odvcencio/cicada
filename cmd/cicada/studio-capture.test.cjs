@@ -179,7 +179,14 @@ test('browser Stop and Recover retain local PCM; only explicit Commit imports th
  assert.equal(ui.byId('pcm-commit').disabled,false);
  await ui.byId('pcm-recover').click();assert.equal(ui.commands.length,0,'recovery is a local read');
  await ui.byId('pcm-commit').click();assert.equal(ui.commands.length,1);
- assert.deepEqual(ui.commands[0],{action:'import',takeId:'local',track:'vox',scene:'main',revision:'current'});
+ assert.equal(ui.commands.length,1);
+ assert.equal(ui.commands[0].action,'import');
+ assert.equal(ui.commands[0].takeId,'local');
+ assert.equal(ui.commands[0].track,'vox');
+ assert.equal(ui.commands[0].scene,'main');
+ assert.equal(ui.commands[0].revision,'current');
+ assert.equal(ui.commands[0].generation,'0');
+ assert.match(ui.commands[0].request_id,/^[0-9a-f]{32}$/);
 });
 
 test('a failed explicit import keeps the local take available to retry',async()=>{

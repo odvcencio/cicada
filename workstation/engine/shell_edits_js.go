@@ -46,7 +46,7 @@ func bindShellEdits(ctx context.Context, root js.Value, props workspaceProps) fu
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	u := &workspaceUI{root: root, patch: patch, props: props, ctx: ctx, cancel: cancel, jobs: make(chan workspaceJob, 128), revision: signal.New(props.Revision), sourceRevision: props.SourceRevision, status: signal.New(""), transportError: signal.New(""), drafts: map[string]workspaceDraft{}, editors: map[string]workspaceEditorBaseline{}, shell: true, own: workspaceVersion{Revision: props.Revision, SourceRevision: props.SourceRevision}}
+	u := &workspaceUI{root: root, patch: patch, props: props, ctx: ctx, cancel: cancel, jobs: make(chan workspaceJob, 128), revision: signal.New(props.Revision), sourceRevision: props.SourceRevision, generation: props.Generation, status: signal.New(""), transportError: signal.New(""), drafts: map[string]workspaceDraft{}, editors: map[string]workspaceEditorBaseline{}, shell: true, own: workspaceVersion{Revision: props.Revision, SourceRevision: props.SourceRevision, Generation: props.Generation}}
 	u.seedEditorBaseline()
 	// A page that replaced the old one in place can keep the old lock.
 	u.syncHistoryLock()
@@ -291,6 +291,7 @@ func shellVisible(wrapper js.Value) bool {
 const (
 	regionsVisible      = iota // an edit: every visible region, with the digest it shows
 	regionsAll                 // "Refresh saved state": every region, without digests, so each comes back as HTML
+	regionsChanged             // an edit that changed notes: every region whose digest differs from what the UI last showed
 	regionsStale               // the idle read: every stale region, with its digest
 	regionsVisibleStale        // a reveal: the visible stale regions, with their digests
 )
@@ -398,13 +399,16 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 		}
 		domSet(wrapper, "data-region-revision", projection.Revision)
 		domSet(wrapper, "data-region-source-revision", projection.SourceRevision)
+		domSet(wrapper, "data-region-generation", projection.Generation)
 		domDrop(wrapper, "data-region-stale")
 		domDrop(wrapper, "data-region-foreign")
 	}
-	// A region whose engines changed can only be shown by a page load. When
-	// one is visible, nothing is unsaved and no edit waits, reload before
+	// A region whose engines changed is reconciled in place by GoSX: the
+	// same-URL revalidation remounts the changed engine set without a
+	// document load, so dirty controls surrounding the region keep their
+	// unsaved edits. When a changed region is visible, reload before
 	// applying anything: the page must not look saved, and accept the next
-	// edit, while a reload is on its way.
+	// edit, while the reconciliation is on its way.
 	for _, update := range projection.Regions {
 		if wrapper := domRegion(update.ID); workspacePresent(wrapper) && !shellHeld(wrapper) && !shellEnginesKept(wrapper, update.HTML) && shellVisible(wrapper) && len(u.jobs) == 0 && !hasUnsavedWork() {
 			u.reload()
@@ -415,7 +419,7 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 	// A read that returns a revision this tab did not write reveals another
 	// change. A region it did not render still shows the song from before
 	// that change, whatever this tab saves next, until it is rendered again.
-	foreign := job.method == methodGet && (projection.Revision != u.own.Revision || projection.SourceRevision != u.own.SourceRevision)
+	foreign := job.method == methodGet && (projection.Revision != u.own.Revision || projection.SourceRevision != u.own.SourceRevision || projection.Generation != u.own.Generation)
 	wrappers := domCall(u.root, "querySelectorAll", "[data-update-region]")
 	for i := 0; i < wrappers.Length(); i++ {
 		// The pair names the saved state: a save to another project file
@@ -560,21 +564,21 @@ func applyHistoryLock() {
 	}
 }
 
-// reload renders the page again the way an edit did before update regions:
-// GoSX's same-URL revalidation reconciles the page and remounts the engines
-// whose props changed, without a document load. The queue stays blocked
-// until the new page binds a fresh one.
+// reload reconciles the page in place the way an edit did before update
+// regions: GoSX's same-URL revalidation remounts the engines whose props
+// changed, without a document load. The queue stays blocked until the new
+// page binds a fresh one.
 func (u *workspaceUI) reload() {
 	u.blocked.Store(true)
 	u.reloading = true
 	u.syncHistoryLock()
-	u.status.Set("Updating Studio to show the saved song…")
-	if gosx := js.Global().Get("__gosx"); workspacePresent(gosx) && workspacePresent(gosx.Get("navigation")) && gosx.Get("navigation").Get("revalidate").Type() == js.TypeFunction {
-		navigation := gosx.Get("navigation")
-		navigation.Call("revalidate")
+	if studioNavigate("") {
 		return
 	}
-	js.Global().Get("location").Call("reload")
+	u.reloading = false
+	u.blocked.Store(false)
+	u.syncHistoryLock()
+	u.status.Set("Studio could not update this panel. Retry to load the saved changes.")
 }
 
 // A held submit: a POST form in a stale region waits for its region's read
@@ -722,7 +726,7 @@ func shellFormValues(form, submitter js.Value) string {
 	var out strings.Builder
 	workspaceFormEntries(form, func(name, value string) {
 		switch name {
-		case "csrf_token", "revision", "source_revision", "fileRevision", "diskRevision":
+		case "csrf_token", "revision", "source_revision", "generation", "fileRevision", "diskRevision":
 			return
 		}
 		out.WriteString(name + "=" + value + "\n")
@@ -755,7 +759,11 @@ func engineVersion(node js.Value, fallback workspaceVersion) workspaceVersion {
 		return fallback
 	}
 	if region := domCall(node, "closest", "[data-update-region]"); workspacePresent(region) && workspaceAttr(region, "data-region-revision") != "" {
-		return workspaceVersion{Revision: workspaceAttr(region, "data-region-revision"), SourceRevision: workspaceAttr(region, "data-region-source-revision"), Seq: fallback.Seq}
+		g := workspaceAttr(region, "data-region-generation")
+		if g == "" && !domHas(region, "data-region-stale") {
+			g = fallback.Generation
+		}
+		return workspaceVersion{Revision: workspaceAttr(region, "data-region-revision"), SourceRevision: workspaceAttr(region, "data-region-source-revision"), Generation: g, Seq: fallback.Seq}
 	}
 	return fallback
 }

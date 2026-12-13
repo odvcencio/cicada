@@ -133,7 +133,7 @@ func (s *studioApp) stemsExportPanel(ctx *server.Context, v workspace, csrf stri
 		gosx.El("summary", gosx.El("strong", gosx.Text("Individual tracks (stems)"))),
 		gosx.El("p", gosx.Text("Take your song into another DAW or send it to a collaborator. Download aligned tracks, effect returns (including any extra returns), group bus stems, and a reference master in one ZIP.")),
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Full saved song with a 3-second tail, in stereo float32 WAV. Track effects, levels, and panning are retained; tracks are not individually loudness-normalized.")),
-		s.form(v, csrf, "export-stems", "export-stems", hidden("source_revision", v.SourceRevision),
+		s.form(v, csrf, "export-stems", "export-stems", hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 			field("Stem sample rate", selectInput("rate", "48000", []string{"44100", "48000", "96000"})),
 			gosx.El("button", gosx.Attrs(gosx.Attr("id", "stems-render-button"), gosx.Attr("type", "submit"), gosx.Attr("disabled", status.Busy)), gosx.Text("Render stems")),
 			gosx.El("p", gosx.Attrs(gosx.Attr("class", "form-status"), gosx.Attr("role", "status")), gosx.Text(message))),

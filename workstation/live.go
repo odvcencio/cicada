@@ -173,6 +173,10 @@ func liveMessage(f map[string]string) (map[string]any, error) {
 }
 
 func domainActionError(err error) error {
+	var unknown *writeUnknownError
+	if errors.As(err, &unknown) {
+		return action.Error(http.StatusBadGateway, unknown.Error())
+	}
 	var failure *backendError
 	if errors.As(err, &failure) {
 		return action.Error(failure.Status, failure.Message)
@@ -209,6 +213,7 @@ func (s *studioApp) previewNotes(ctx *action.Context) error {
 		s.draftMu.Lock()
 		d := s.drafts[key]
 		d.SourceRevision = ctx.FormData["source_revision"]
+		d.Generation = ctx.FormData["generation"]
 		s.drafts[key] = d
 		s.draftMu.Unlock()
 	}
@@ -268,9 +273,11 @@ func (s *studioApp) commitNotes(ctx *action.Context) error {
 		return nil
 	}
 	revision, sourceRevision := d.Revision, d.SourceRevision
+	generation := d.Generation
 	if intent == "rebase" || intent == "played" {
 		revision = ctx.FormData["revision"]
 		sourceRevision = ctx.FormData["source_revision"]
+		generation = ctx.FormData["generation"]
 	}
 	timing := "grid"
 	if intent == "played" {
@@ -285,7 +292,7 @@ func (s *studioApp) commitNotes(ctx *action.Context) error {
 			return err
 		}
 		message = "Overdub kept on " + name + ". Undo removes the layer."
-	} else if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/record", map[string]any{"revision": revision, "source_revision": sourceRevision, "timing": timing, "recordings": takes}, nil); err != nil {
+	} else if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/record", map[string]any{"revision": revision, "source_revision": sourceRevision, "generation": generation, "timing": timing, "recordings": takes}, nil); err != nil {
 		return domainActionError(err)
 	}
 	if s.notes != nil && d.SavedNoteID != "" {

@@ -201,6 +201,7 @@ func gridPatternRouteWithHandler(t *testing.T, c gridPatternRouteCase, factory f
 	if err := json.Unmarshal(response.Body.Bytes(), &reply.Body); err != nil {
 		t.Fatal(err)
 	}
+	studioStripWriteReceiptFields(reply.Body)
 	after, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

@@ -44,6 +44,8 @@ func TestStructureActions(t *testing.T) {
 						_, _ = io.WriteString(w, `{"error":"refused"}`)
 						return
 					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"outcome": "committed", "request_id": body["request_id"], "revision": "next"})
+					return
 				}
 				_, _ = io.WriteString(w, `{}`)
 			}))
@@ -104,7 +106,7 @@ func TestStructureActions(t *testing.T) {
 			if resp.StatusCode != 422 || !strings.Contains(string(data), "refused") || !strings.Contains(string(data), "new") {
 				t.Fatalf("refusal: %d %s", resp.StatusCode, data)
 			}
-			f.Del("source_revision")
+			f.Set("source_revision", "")
 			resp = post(t, client, app.URL+"/__actions/"+tc.name, f, true, app.URL)
 			resp.Body.Close()
 			if resp.StatusCode != 409 || calls != 2 {

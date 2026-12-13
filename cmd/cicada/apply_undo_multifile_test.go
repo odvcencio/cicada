@@ -32,7 +32,7 @@ func undoMultiProject(t *testing.T) (dir, score, parts string) {
 func applyUndoRedoJSON(t *testing.T, score string, flag string) (map[string]any, error) {
 	t.Helper()
 	var stdout bytes.Buffer
-	err := applyCommandWithHooks([]string{score, flag, "--write", "--json"}, &stdout, nil)
+	err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{score, flag, "--write", "--json"}), &stdout, nil)
 	var document map[string]any
 	if jsonErr := json.Unmarshal(stdout.Bytes(), &document); jsonErr != nil {
 		t.Fatalf("%s: %v\n%s", flag, jsonErr, stdout.String())

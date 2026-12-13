@@ -14,10 +14,13 @@ func (s *studio) instrumentFit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		Pin      string `json:"sha256"`
-		Hit      int    `json:"hit"`
-		Revision string `json:"revision"`
-		Scene    string `json:"scene"`
+		Pin            string `json:"sha256"`
+		Hit            int    `json:"hit"`
+		Revision       string `json:"revision"`
+		SourceRevision string `json:"source_revision,omitempty"`
+		RequestID      string `json:"request_id,omitempty"`
+		Generation     string `json:"generation,omitempty"`
+		Scene          string `json:"scene"`
 	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	d.DisallowUnknownFields()

@@ -147,10 +147,10 @@ func (p *shellPage) regionContent(id string) (gosx.Node, bool) {
 		return ui.Tempo(ui.TempoProps{Tempo: p.props.Tempo, Key: p.props.Key}), true
 	case "actions":
 		return gosx.Fragment(
-			p.form("undo-form", "undo", hidden("source_revision", p.view.SourceRevision), file("Undo", "↶")),
-			p.form("redo-form", "redo", hidden("source_revision", p.view.SourceRevision), file("Redo", "↷")),
+			p.form("undo-form", "undo", hidden("source_revision", p.view.SourceRevision), hidden("generation", p.view.Generation), file("Undo", "↶")),
+			p.form("redo-form", "redo", hidden("source_revision", p.view.SourceRevision), hidden("generation", p.view.Generation), file("Redo", "↷")),
 			gosx.El("div", gosx.Attrs(gosx.BoolAttr("hidden"), gosx.Attr("aria-hidden", "true")),
-				p.form("arrange-group-form", "arrange-group", hidden("source_revision", p.view.SourceRevision), hidden("track", ""), hidden("tracks", ""), gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit")), gosx.Text("Group")))),
+				p.form("arrange-group-form", "arrange-group", hidden("source_revision", p.view.SourceRevision), hidden("generation", p.view.Generation), hidden("track", ""), hidden("tracks", ""), gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit")), gosx.Text("Group")))),
 		), true
 	case "status":
 		return gosx.Fragment(
@@ -315,7 +315,7 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 	// This engine binds the surrounding document, rather than owning its
 	// rendered children. A fresh masked CSRF token gives managed navigation a
 	// fresh binding instead of retaining a listener on the previous shell.
-	shellProps, _ := json.Marshal(map[string]string{"csrf": p.csrf, "revision": view.Revision, "sourceRevision": view.SourceRevision})
+	shellProps, _ := json.Marshal(map[string]string{"csrf": p.csrf, "revision": view.Revision, "sourceRevision": view.SourceRevision, "generation": view.Generation})
 	dialogs := gosx.Fragment(
 		ui.DialogFrame(ui.DialogFrameProps{ID: "history-dialog", Title: "History"}, p.region("dialog-history")),
 		ui.DialogFrame(ui.DialogFrameProps{ID: "audio-dialog", Title: "Audio devices"}, p.region("dialog-audio")),

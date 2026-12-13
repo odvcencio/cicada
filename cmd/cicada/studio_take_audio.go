@@ -265,7 +265,9 @@ func (s *studio) importBrowserTake(edit studioEdit) (string, *captureReceipt, er
 			}
 		}
 	}
-	if err := s.commitTakeFiles(journalID, edit.Revision, nil, nil, nil, edit.SourceRevision); err != nil {
+	s.pendingCaptureReceipt = receipt
+	defer func() { s.pendingCaptureReceipt = nil }()
+	if err := s.commitAdmittedTake(edit.admission, journalID, edit.Revision, nil, nil, nil, edit.SourceRevision); err != nil {
 		if receipt != nil {
 			_, _ = s.reconcileCaptureReceipt(receipt)
 		}

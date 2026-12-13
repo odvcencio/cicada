@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -129,12 +128,16 @@ func (s *studioApp) buildInstrumentPage(ctx *server.Context) gosx.Node {
 				data, _ := json.Marshal(instrumentDraft{Declaration: declaration, Phrase: phrase})
 				preview, err = s.storeDraft(string(data), v.Revision, workspaceOwner(r), "instrument-preview")
 			case "add":
-				if version, sources := r.PostFormValue("revision"), r.PostFormValue("source_revision"); version != v.Revision || sources == "" || sources != v.SourceRevision {
+				gen := r.PostFormValue("generation")
+				if version, sources := r.PostFormValue("revision"), r.PostFormValue("source_revision"); version != v.Revision || sources == "" || sources != v.SourceRevision || (v.Generation != "" && gen != v.Generation) {
 					feedback = toolStatus("The score changed while you were editing. Check the destination track and try again.")
 					break
 				}
-				request := context.WithValue(r.Context(), expectedProjectSourcesKey{}, v.SourceRevision)
-				envelope := edit.Envelope{Version: edit.EnvelopeVersion, Revision: v.Revision, Intents: []edit.Intent{&edit.AddInstrument{Track: track, Declaration: declaration}}}
+				if gen == "" {
+					gen = v.Generation
+				}
+				request := withWritePreconditions(r.Context(), v.Revision, v.SourceRevision, gen)
+				envelope := edit.Envelope{Version: edit.EnvelopeVersion, Revision: v.Revision, SourceRevision: v.SourceRevision, Generation: gen, Intents: []edit.Intent{&edit.AddInstrument{Track: track, Declaration: declaration}}}
 				err = s.backend.call(request, http.MethodPost, "/api/intents", envelope, nil)
 				if err == nil {
 					from, _ := url.Parse(back)
@@ -173,7 +176,7 @@ func (s *studioApp) buildInstrumentPage(ctx *server.Context) gosx.Node {
 			field("Hold time · ms", numberInput("gate_ms", gate, "20", "3500"))),
 		submit("intent", "sample", "Render into Visual Sampler"))
 	form := gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", instrumentBuilderPath), gosx.Attr("class", "instrument-draft"), gosx.BoolAttr("data-gosx-native")),
-		hidden("back", back), hidden("csrf_token", csrf), hidden("starter", patch.ID), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision),
+		hidden("back", back), hidden("csrf_token", csrf), hidden("starter", patch.ID), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "instrument-source-pane")),
 			graph, field("Audition phrase", phraseControl), listen, field("New track name", textInput("track", track)),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), submit("intent", "preview", "Preview sound"), submit("intent", "add", "Add to song"))),

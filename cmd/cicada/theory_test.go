@@ -441,7 +441,7 @@ func TestTheoryFixPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	var applied bytes.Buffer
-	if err := applyCommandWithHooks([]string{path, envelope, "--write", "--json"}, &applied, nil); err != nil {
+	if err := applyCommandWithHooks(cic24c1AutofillArgs(t, []string{path, envelope, "--write", "--json"}), &applied, nil); err != nil {
 		t.Fatalf("cicada apply refused the plan: %v: %s", err, applied.String())
 	}
 	if after := theoryCodes(t, path); len(after) != 0 {

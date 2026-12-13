@@ -115,7 +115,7 @@ func (s *studioApp) continuousAutomation(ctx *server.Context, v workspace, csrf 
 	returnTo := "/?panel=session&curvePath=" + url.QueryEscape(selected)
 	chooser := gosx.El("form", gosx.Attrs(gosx.Attr("method", "get"), gosx.Attr("action", "/"), gosx.Attr("class", "action-form automation-parameter-picker")), hidden("panel", "session"), field("Automation parameter", selectInput("curvePath", selected, paths, "Automation parameter")), submit("", "", "Show curve"))
 	pointForm := ui.Form(ui.FormProps{Action: "/__actions/automation", CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form automation-point-form"},
-		hidden("source_revision", v.SourceRevision), hidden("path", selected), hidden("oldAt", map[bool]string{true: vocalPosition(v.Project.MeterMap(), at), false: ""}[len(props.Points) > 0]),
+		hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("path", selected), hidden("oldAt", map[bool]string{true: vocalPosition(v.Project.MeterMap(), at), false: ""}[len(props.Points) > 0]),
 		field("Point position", textInput("at", vocalPosition(v.Project.MeterMap(), at))), field("Point value", textInput("value", strconv.FormatFloat(value, 'f', -1, 64)+props.Unit)),
 		field("Transition", selectInput("shape", shape, []string{"linear", "smooth", "step", "exponential", "curve"}, "Transition")),
 		field("Curve tension", gosx.El("input", gosx.Attrs(gosx.Attr("type", "number"), gosx.Attr("name", "curve"), gosx.Attr("aria-label", "Curve tension"), gosx.Attr("min", -8), gosx.Attr("max", 8), gosx.Attr("step", "0.25"), gosx.Attr("value", tension)))),
@@ -130,7 +130,7 @@ func (s *studioApp) continuousAutomation(ctx *server.Context, v workspace, csrf 
 			gosx.El("p", gosx.Text(strings.Join(recallPositions, " · "))))
 	}
 	recorder := ui.Form(ui.FormProps{Action: "/__actions/automation-record", CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form automation-recording"},
-		hidden("source_revision", v.SourceRevision), hidden("path", selected),
+		hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("path", selected),
 		field("Perform "+selected, gosx.El("input", gosx.Attrs(gosx.Attr("type", "range"), gosx.Attr("name", "number"), gosx.Attr("min", d.Min), gosx.Attr("max", d.Max), gosx.Attr("step", "any"), gosx.Attr("value", value), gosx.Attr("data-automation-record-value", ""), gosx.Attr("data-studio-view-control", ""), gosx.Attr("aria-label", "Perform "+selected), gosx.Attr("disabled", true)))),
 		gosx.El("output", gosx.Attrs(gosx.Attr("data-automation-record-readout", "")), gosx.Text(fmt.Sprintf("%g%s", value, props.Unit))),
 		field("Replace saved curve", gosx.El("input", gosx.Attrs(gosx.Attr("type", "checkbox"), gosx.Attr("name", "replace"), gosx.Attr("data-studio-view-control", "")))),

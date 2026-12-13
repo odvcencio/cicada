@@ -32,7 +32,7 @@ func (s *studioApp) learnPortableMIDI(ctx *action.Context) error {
 	if f["revision"] == "" || f["source_revision"] == "" {
 		return action.Error(http.StatusConflict, "Refresh Studio before saving a MIDI mapping.")
 	}
-	env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: f["revision"], Intents: []edits.Intent{&edits.SetMIDIMapping{Port: f["port"], Message: f["message"], Channel: channel, Number: number, Target: f["target"]}}}
+	env := edits.Envelope{Version: edits.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edits.Intent{&edits.SetMIDIMapping{Port: f["port"], Message: f["message"], Channel: channel, Number: number, Target: f["target"]}}}
 	var result map[string]any
 	if err := s.backend.call(context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"]), http.MethodPost, "/api/intents", env, &result); err != nil {
 		var failure *backendError

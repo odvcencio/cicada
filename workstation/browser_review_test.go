@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -40,7 +41,24 @@ type fakeReviewCore struct {
 	builtPin        string
 	closeAfterApply bool
 	closeNoApply    bool
+	dropReplies     bool
 	failWorkspace   bool
+	generation      string
+	receipts        map[string]fakeWriteReceipt
+	seenIDs         []string
+	postBodies      []string
+	holdBuild       bool
+	holdEntered     chan struct{}
+	holdRelease     chan struct{}
+	holdOnce        bool
+}
+
+// fakeWriteReceipt is the fake core's durable terminal receipt for one
+// request_id, per the write contract: a resend replays it (committed)
+// instead of applying again, whatever the current revisions are.
+type fakeWriteReceipt struct {
+	revision        string
+	generationAfter string
 }
 
 type fakeReviewHistory struct {
@@ -49,7 +67,7 @@ type fakeReviewHistory struct {
 }
 
 func newFakeReviewCore() *fakeReviewCore {
-	return &fakeReviewCore{revision: "rev-1", source: "title \"Demo\"\n"}
+	return &fakeReviewCore{revision: "rev-1", source: "title \"Demo\"\n", generation: "0", receipts: map[string]fakeWriteReceipt{}}
 }
 
 func (f *fakeReviewCore) counts() (transcribe, instrument, source, build int) {
@@ -61,13 +79,56 @@ func (f *fakeReviewCore) counts() (transcribe, instrument, source, build int) {
 func (f *fakeReviewCore) resetEdits() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.revision, f.source, f.history = "rev-1", "title \"Demo\"\n", nil
+	f.revision, f.source, f.history, f.generation = "rev-1", "title \"Demo\"\n", nil, "0"
 	f.buildTakeID = ""
 	f.buildHits = nil
 	f.builtPin = ""
 	f.closeAfterApply = false
 	f.closeNoApply = false
+	f.dropReplies = false
 	f.failWorkspace = false
+	f.receipts = map[string]fakeWriteReceipt{}
+	f.seenIDs = nil
+	f.postBodies = nil
+}
+
+// seenRequestIDs returns the request_id of every write POST the fake core
+// received on /api/source or /api/instrument-build, in order.
+func (f *fakeReviewCore) seenRequestIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.seenIDs...)
+}
+
+func (f *fakeReviewCore) postBodyCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.postBodies)
+}
+
+// landSeenRequest simulates a slow first commit landing after its reply
+// was lost: the seen request_id gets its terminal receipt at rev-2.
+func (f *fakeReviewCore) landSeenRequest() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.source = "cicada 2\ntitle \"Demo\"\n"
+	f.revision = "rev-2"
+	f.sourceCalls++
+	f.bumpGenerationLocked()
+	if n := len(f.seenIDs); n > 0 && f.seenIDs[n-1] != "" {
+		f.receipts[f.seenIDs[n-1]] = fakeWriteReceipt{revision: "rev-2", generationAfter: f.generation}
+	}
+}
+
+func (f *fakeReviewCore) generationSnapshot() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.generation
+}
+
+func (f *fakeReviewCore) bumpGenerationLocked() {
+	n, _ := strconv.Atoi(f.generation)
+	f.generation = strconv.Itoa(n + 1)
 }
 
 func (f *fakeReviewCore) handler(w http.ResponseWriter, r *http.Request) {
@@ -76,13 +137,13 @@ func (f *fakeReviewCore) handler(w http.ResponseWriter, r *http.Request) {
 	case "/api/workspace":
 		f.mu.Lock()
 		fail := f.failWorkspace
-		rev, src := f.revision, f.source
+		rev, src, gen := f.revision, f.source, f.generation
 		f.mu.Unlock()
 		if fail {
 			http.Error(w, `{"error":"busy"}`, http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(workspace{Revision: rev, SourceRevision: "src-1", Filename: "main.cicada", Source: src, Valid: true, Project: &project.Project{Title: "Demo", TempoMilli: 120000, Key: project.Key{Scale: "minor"}, Tracks: []project.Track{{ID: "vocal", Kind: "audio"}}, Patterns: []project.Pattern{{ID: "verse", Kind: "acid", Steps: 16}}}})
+		_ = json.NewEncoder(w).Encode(workspace{Revision: rev, SourceRevision: "src-1", Generation: gen, Filename: "main.cicada", Source: src, Valid: true, Project: &project.Project{Title: "Demo", TempoMilli: 120000, Key: project.Key{Scale: "minor"}, Tracks: []project.Track{{ID: "vocal", Kind: "audio"}}, Patterns: []project.Pattern{{ID: "verse", Kind: "acid", Steps: 16}}}})
 	case "/api/params":
 		_, _ = io.WriteString(w, `{"registry":[],"addresses":[]}`)
 	case "/api/transport":
@@ -121,24 +182,40 @@ func (f *fakeReviewCore) handler(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"preview": nil, "recording": false, "sampled": sampled, "modeled": ""})
 	case "/api/source", "/api/instrument-build":
+		raw, _ := io.ReadAll(r.Body)
 		var body struct {
-			Revision string `json:"revision"`
-			Source   string `json:"source"`
-			TakeID   string `json:"takeId"`
-			Hits     []int  `json:"hits"`
+			Revision       string `json:"revision"`
+			SourceRevision string `json:"source_revision"`
+			RequestID      string `json:"request_id"`
+			Generation     string `json:"generation"`
+			Source         string `json:"source"`
+			TakeID         string `json:"takeId"`
+			Hits           []int  `json:"hits"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.Unmarshal(raw, &body)
 		f.mu.Lock()
+		f.seenIDs = append(f.seenIDs, body.RequestID)
+		f.postBodies = append(f.postBodies, string(raw))
 		if f.closeNoApply {
 			f.mu.Unlock()
 			hijackClose(w)
 			return
 		}
-		dropConn := f.closeAfterApply
+		if rec, ok := f.receipts[body.RequestID]; body.RequestID != "" && ok {
+			dropAll := f.dropReplies
+			f.mu.Unlock()
+			if dropAll {
+				hijackClose(w)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"outcome": "committed", "replayed": true, "written": false, "request_id": body.RequestID, "revision": rec.revision, "revision_after": rec.revision, "generation_after": rec.generationAfter})
+			return
+		}
 		if body.Revision != f.revision {
+			cur := f.revision
 			f.mu.Unlock()
 			w.WriteHeader(http.StatusConflict)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "stale revision"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "stale revision", "code": "revision_mismatch", "outcome": "refused", "revision": cur})
 			return
 		}
 		f.history = append(f.history, fakeReviewHistory{revision: f.revision, source: f.source})
@@ -153,12 +230,32 @@ func (f *fakeReviewCore) handler(w http.ResponseWriter, r *http.Request) {
 			f.source += "\nsampler recorded {\n  pack = \"assets/recorded/recorded-built-pin-0123456789abcdef/manifest.json\"\n  sha256 = \"built-pin-0123456789abcdef\"\n}\n"
 		}
 		f.revision = "rev-2"
+		f.bumpGenerationLocked()
+		if body.RequestID != "" {
+			if f.receipts == nil {
+				f.receipts = map[string]fakeWriteReceipt{}
+			}
+			f.receipts[body.RequestID] = fakeWriteReceipt{revision: "rev-2", generationAfter: f.generation}
+		}
+		dropConn := f.closeAfterApply || f.dropReplies
+		hold := f.holdBuild && r.URL.Path == "/api/instrument-build" && !f.holdOnce
+		var entered, release chan struct{}
+		if hold {
+			f.holdOnce = true
+			entered, release = f.holdEntered, f.holdRelease
+		}
 		f.mu.Unlock()
+		if hold {
+			close(entered)
+			<-release
+			hijackClose(w)
+			return
+		}
 		if dropConn {
 			hijackClose(w)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"revision": "rev-2"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"outcome": "committed", "request_id": body.RequestID, "revision": "rev-2", "revision_after": "rev-2", "generation_after": f.generationSnapshot()})
 	case "/api/undo":
 		var body struct {
 			Revision string `json:"revision"`
@@ -174,8 +271,21 @@ func (f *fakeReviewCore) handler(w http.ResponseWriter, r *http.Request) {
 		prev := f.history[len(f.history)-1]
 		f.history = f.history[:len(f.history)-1]
 		f.source, f.revision = prev.source, "rev-undo"
+		f.bumpGenerationLocked()
 		_ = json.NewEncoder(w).Encode(map[string]string{"revision": "rev-undo"})
 	default:
+		if strings.HasPrefix(r.URL.Path, "/api/write-receipts/") {
+			id := strings.TrimPrefix(r.URL.Path, "/api/write-receipts/")
+			f.mu.Lock()
+			rec, ok := f.receipts[id]
+			f.mu.Unlock()
+			if !ok {
+				_ = json.NewEncoder(w).Encode(map[string]any{"outcome": "unknown", "request_id": id})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"outcome": "committed", "request_id": id, "revision": rec.revision, "revision_after": rec.revision, "generation_after": rec.generationAfter, "replayed": true})
+			return
+		}
 		http.NotFound(w, r)
 	}
 }
@@ -643,15 +753,15 @@ func TestBrowserReviewAcceptUncertain(t *testing.T) {
 	browserSpoolWantStatus(t, "analyze", status, http.StatusOK, body)
 
 	// The core applies the edit, then the connection drops before any
-	// reply: the accept must reconcile through /api/workspace and report
-	// accepted (exactly one core write), not claim the score was unchanged.
+	// reply: the identical resend replays the core's receipt, so the
+	// accept reports accepted with exactly one core write.
 	core.mu.Lock()
 	core.closeAfterApply = true
 	core.mu.Unlock()
 	status, out, body := reviewPost(t, owner, base, csrf, reviewPayload(id, "accept", "transcription"))
 	browserSpoolWantStatus(t, "accept replies lost after apply", status, http.StatusOK, body)
 	if out["state"] != "accepted" || out["acceptedRevision"] != "rev-2" {
-		t.Fatalf("uncertain accept state/revision=%v/%v, want accepted/rev-2 after workspace read: %s", out["state"], out["acceptedRevision"], body)
+		t.Fatalf("uncertain accept state/revision=%v/%v, want accepted/rev-2 after replayed receipt: %s", out["state"], out["acceptedRevision"], body)
 	}
 	if _, _, sourceCalls, _ := core.counts(); sourceCalls != 1 {
 		t.Fatalf("core source writes=%d, want exactly 1", sourceCalls)
@@ -680,22 +790,33 @@ func TestBrowserReviewAcceptUncertain(t *testing.T) {
 	core.mu.Lock()
 	core.closeNoApply = false
 	core.mu.Unlock()
-	// While uncertain, a plain retry must not post again: it refuses
-	// accept-uncertain until the user checks the score and reapplies.
+	// While uncertain, a plain retry settles from the write receipt
+	// or resends the identical saved request — never a rebuilt one
+	// and never a new request_id. Here the core never applied, so
+	// the resend applies exactly once and every POST carries the
+	// one saved request_id.
+	before := core.seenRequestIDs()
 	status, out, body = reviewPost(t, owner, base, csrf, reviewPayload(id2, "accept", "transcription"))
-	browserSpoolWantStatus(t, "retry accept while uncertain", status, http.StatusBadGateway, body)
-	if out["stopReason"] != "accept-uncertain" {
-		t.Fatalf("retry while uncertain stopReason=%v, want accept-uncertain: %s", out["stopReason"], body)
+	browserSpoolWantStatus(t, "retry accept while uncertain resends saved request", status, http.StatusOK, body)
+	if out["state"] != "accepted" || out["outcome"] != "committed" {
+		t.Fatalf("retry accept state=%v outcome=%v, want accepted/committed: %s", out["state"], out["outcome"], body)
 	}
-	if _, _, sourceCalls, _ := core.counts(); sourceCalls != 1 {
-		t.Fatalf("core source writes=%d after gated retry, want still 1 (no re-post)", sourceCalls)
+	if _, _, sourceCalls, _ := core.counts(); sourceCalls != 2 {
+		t.Fatalf("core source writes=%d after settled retry, want 2 cumulative (the resend applied once)", sourceCalls)
 	}
+	for _, rid := range core.seenRequestIDs()[len(before):] {
+		if rid == "" || rid != before[len(before)-1] {
+			t.Fatalf("retry posted request_id %q, want the saved %q", rid, before[len(before)-1])
+		}
+	}
+	// reapply:true is retired: the field no longer exists on the
+	// route, so a request carrying it is a decode error.
 	payload := reviewPayload(id2, "accept", "transcription")
 	payload["reapply"] = true
 	status, out, body = reviewPost(t, owner, base, csrf, payload)
-	browserSpoolWantStatus(t, "reapply accept after uncertain", status, http.StatusOK, body)
-	if out["state"] != "accepted" {
-		t.Fatalf("reapply accept state=%v, want accepted: %s", out["state"], body)
+	browserSpoolWantStatus(t, "retired reapply field", status, http.StatusBadRequest, body)
+	if out["stopReason"] != "invalid" {
+		t.Fatalf("reapply request stopReason=%v, want invalid (decoding): %s", out["stopReason"], body)
 	}
 }
 
@@ -842,10 +963,11 @@ func TestBrowserReviewListIsNonRepairing(t *testing.T) {
 // still completes both commits instead of timing out at the default.
 func TestBackendCommitPathsOutliveShortClientTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		time.Sleep(250 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"revision":"rev-2"}`)
+		_ = json.NewEncoder(w).Encode(map[string]any{"request_id": req["request_id"], "outcome": "committed", "revision": "rev-2"})
 	}))
 	t.Cleanup(srv.Close)
 	b, err := newBackend(srv.URL)
@@ -857,7 +979,7 @@ func TestBackendCommitPathsOutliveShortClientTimeout(t *testing.T) {
 		var reply struct {
 			Revision string `json:"revision"`
 		}
-		if err := b.call(context.Background(), http.MethodPost, path, map[string]any{"revision": "rev-1"}, &reply); err != nil {
+		if err := b.call(context.Background(), http.MethodPost, path, map[string]any{"revision": "rev-1", "source_revision": "src-1", "generation": "0"}, &reply); err != nil {
 			t.Fatalf("POST %s with a slow commit: %v, want success under the commit timeout", path, err)
 		}
 		if reply.Revision != "rev-2" {
@@ -913,9 +1035,11 @@ func TestBrowserReviewInstrumentLostBuildUncertain(t *testing.T) {
 }
 
 // A lost instrument build reply is never proof, even when the build
-// really landed (the workspace shows its pack reference): only the
-// core's success reply to this request proves an instrument accept.
-// The accept is uncertain and the entry is retained, not purged.
+// really landed (the workspace shows its pack reference): only a
+// committed receipt for the saved request proves an instrument
+// accept. While every reply is lost the accept stays uncertain and
+// the entry is retained; a retry then settles from the receipt with
+// no second build.
 func TestBrowserReviewInstrumentLostReplyUncertain(t *testing.T) {
 	core := newFakeReviewCore()
 	base, owner, csrf := reviewSetup(t, core)
@@ -923,7 +1047,7 @@ func TestBrowserReviewInstrumentLostReplyUncertain(t *testing.T) {
 	status, out, body := reviewPost(t, owner, base, csrf, reviewPayload(id, "analyze", "instrument"))
 	browserSpoolWantStatus(t, "analyze", status, http.StatusOK, body)
 	core.mu.Lock()
-	core.closeAfterApply = true
+	core.dropReplies = true
 	core.mu.Unlock()
 	status, out, body = reviewPost(t, owner, base, csrf, reviewPayload(id, "accept", "instrument"))
 	browserSpoolWantStatus(t, "accept lost reply after build", status, http.StatusBadGateway, body)
@@ -939,6 +1063,17 @@ func TestBrowserReviewInstrumentLostReplyUncertain(t *testing.T) {
 	browserSpoolWantStatus(t, "list after lost instrument reply", status, http.StatusOK, body)
 	if entry := reviewListEntry(t, out, id); entry == nil || entry["reviewState"] != "accept-uncertain" {
 		t.Fatalf("entry after lost instrument reply=%v, want reviewState accept-uncertain: %s", entry, body)
+	}
+	core.mu.Lock()
+	core.dropReplies = false
+	core.mu.Unlock()
+	status, out, body = reviewPost(t, owner, base, csrf, reviewPayload(id, "accept", "instrument"))
+	browserSpoolWantStatus(t, "retry settles from receipt", status, http.StatusOK, body)
+	if out["state"] != "accepted" || out["outcome"] != "committed" || out["purged"] != true {
+		t.Fatalf("retry state/outcome/purged=%v/%v/%v, want accepted/committed/true: %s", out["state"], out["outcome"], out["purged"], body)
+	}
+	if _, builds := core.buildHitsSnapshot(); builds != 1 {
+		t.Fatalf("core builds=%d after receipt settle, want still exactly 1", builds)
 	}
 }
 
@@ -966,19 +1101,19 @@ func TestBrowserReviewAcceptUncertainRetryReconciles(t *testing.T) {
 	if entry := reviewListEntry(t, out, id); entry == nil || entry["reviewState"] != "accept-uncertain" {
 		t.Fatalf("entry after uncertain=%v, want reviewState accept-uncertain: %s", entry, body)
 	}
-	// The slow first commit lands after the lost reply.
+	// The slow first commit lands after the lost reply, receipt and
+	// all (landSeenRequest records the receipt for the saved id).
 	core.mu.Lock()
 	core.closeNoApply = false
-	core.source = "cicada 2\ntitle \"Demo\"\n"
-	core.revision = "rev-2"
 	core.mu.Unlock()
+	core.landSeenRequest()
 	status, out, body = reviewPost(t, owner, base, csrf, reviewPayload(id, "accept", "transcription"))
 	browserSpoolWantStatus(t, "retry accept reconciles", status, http.StatusOK, body)
 	if out["state"] != "accepted" || out["purged"] != true {
 		t.Fatalf("retry state/purged=%v/%v, want accepted/true: %s", out["state"], out["purged"], body)
 	}
-	if _, _, sourceCalls, _ := core.counts(); sourceCalls != 0 {
-		t.Fatalf("core source writes=%d, want 0 (retry reconciled without re-posting)", sourceCalls)
+	if _, _, sourceCalls, _ := core.counts(); sourceCalls != 1 {
+		t.Fatalf("core source writes=%d, want 1 (only the landed slow commit; the retry settled from its receipt without re-posting)", sourceCalls)
 	}
 }
 
@@ -1168,10 +1303,10 @@ func TestBrowserReviewInstrumentStateOnlyNotProof(t *testing.T) {
 	}
 }
 
-// CW-17d P7: an uncertain transcription accept that applied, then Undo
-// returns the revision to rev-1. A retry without reapply must refuse
-// accept-uncertain and not post a second time; reapply (the user
-// checked the score) posts again exactly once.
+// CW-17e P7 (receipt design): an uncertain transcription accept that
+// applied, then Undo returns the revision to rev-1. The retry settles
+// from the matching receipt — the historical acceptance, reported
+// without applying again — even though the revision matches again.
 func TestBrowserReviewUncertainUndoRetryGated(t *testing.T) {
 	core := newFakeReviewCore()
 	base, owner, csrf := reviewSetup(t, core)
@@ -1179,49 +1314,39 @@ func TestBrowserReviewUncertainUndoRetryGated(t *testing.T) {
 	status, _, body := reviewPost(t, owner, base, csrf, reviewPayload(id, "analyze", "transcription"))
 	browserSpoolWantStatus(t, "analyze", status, http.StatusOK, body)
 	core.mu.Lock()
-	core.closeAfterApply = true
-	core.failWorkspace = true
+	core.dropReplies = true
 	core.mu.Unlock()
 	status, out, body := reviewPost(t, owner, base, csrf, reviewPayload(id, "accept", "transcription"))
-	browserSpoolWantStatus(t, "accept applied but reply+reconcile lost", status, http.StatusBadGateway, body)
-	if out["stopReason"] != "accept-uncertain" {
-		t.Fatalf("P7 first accept stopReason=%v, want accept-uncertain: %s", out["stopReason"], body)
+	browserSpoolWantStatus(t, "accept applied but every reply lost", status, http.StatusBadGateway, body)
+	if out["stopReason"] != "accept-uncertain" || out["outcome"] != "unknown" {
+		t.Fatalf("P7 first accept stopReason=%v outcome=%v, want accept-uncertain/unknown: %s", out["stopReason"], out["outcome"], body)
 	}
 	if _, _, sc, _ := core.counts(); sc != 1 {
 		t.Fatalf("P7 sourceCalls=%d after first accept, want 1", sc)
 	}
-	// Undo with content-hash revision semantics: back to rev-1.
+	// Undo with content-hash revision semantics: back to rev-1. The
+	// core's receipt for the accept survives the Undo (contract).
 	core.mu.Lock()
-	core.closeAfterApply = false
-	core.failWorkspace = false
+	core.dropReplies = false
 	prev := core.history[len(core.history)-1]
 	core.history = core.history[:len(core.history)-1]
 	core.source, core.revision = prev.source, "rev-1"
+	core.bumpGenerationLocked()
 	core.mu.Unlock()
 	status, out, body = reviewPost(t, owner, base, csrf, reviewPayload(id, "accept", "transcription"))
-	browserSpoolWantStatus(t, "retry after undo without reapply", status, http.StatusBadGateway, body)
-	if out["stopReason"] != "accept-uncertain" {
-		t.Fatalf("P7 retry stopReason=%v, want accept-uncertain: %s", out["stopReason"], body)
+	browserSpoolWantStatus(t, "retry after undo settles from receipt", status, http.StatusOK, body)
+	if out["state"] != "accepted" || out["outcome"] != "committed" || out["purged"] != true {
+		t.Fatalf("P7 retry state/outcome/purged=%v/%v/%v, want accepted/committed/true: %s", out["state"], out["outcome"], out["purged"], body)
 	}
 	if _, _, sc, _ := core.counts(); sc != 1 {
-		t.Fatalf("P7 sourceCalls=%d after gated retry, want 1 (no double apply)", sc)
-	}
-	payload := reviewPayload(id, "accept", "transcription")
-	payload["reapply"] = true
-	status, out, body = reviewPost(t, owner, base, csrf, payload)
-	browserSpoolWantStatus(t, "reapply after checking score", status, http.StatusOK, body)
-	if out["state"] != "accepted" || out["purged"] != true {
-		t.Fatalf("P7 reapply state=%v purged=%v, want accepted/true: %s", out["state"], out["purged"], body)
-	}
-	if _, _, sc, _ := core.counts(); sc != 2 {
-		t.Fatalf("P7 sourceCalls=%d after reapply, want 2 (the confirmed re-post)", sc)
+		t.Fatalf("P7 sourceCalls=%d after receipt settle, want 1 (no double apply after Undo)", sc)
 	}
 }
 
 // CW-17d P8: the uncertain mark survives a Studio restart (a fresh app
 // over the same spool dir). The entry lists accept-uncertain, re-analyze
-// keeps the mark, and a retry whose workspace now proves the reviewed
-// source answers accepted with no second post.
+// keeps the mark, and a retry settles from the saved request's
+// receipt, answering accepted with no second post.
 func TestBrowserReviewUncertainRestartKeepsMark(t *testing.T) {
 	core := newFakeReviewCore()
 	dir := t.TempDir()
@@ -1236,13 +1361,11 @@ func TestBrowserReviewUncertainRestartKeepsMark(t *testing.T) {
 	if out["stopReason"] != "accept-uncertain" {
 		t.Fatalf("P8 first accept stopReason=%v, want accept-uncertain", out["stopReason"])
 	}
-	// The slow first commit lands after the lost reply.
+	// The slow first commit lands after the lost reply, receipt and all.
 	core.mu.Lock()
 	core.closeNoApply = false
-	core.source = "cicada 2\ntitle \"Demo\"\n"
-	core.revision = "rev-2"
-	core.sourceCalls++
 	core.mu.Unlock()
+	core.landSeenRequest()
 	base2, owner2, csrf2 := reviewSetupAt(t, core, dir)
 	entry := reviewListEntry(t, reviewListVia(t, owner2, base2, csrf2), id)
 	if entry == nil || entry["reviewState"] != "accept-uncertain" {
@@ -1287,50 +1410,55 @@ func TestBrowserReviewUncertainThenRetryKeepsMark(t *testing.T) {
 	if after == nil || after["reviewState"] != "accept-uncertain" {
 		t.Fatalf("P9 after retry entry=%v, want accept-uncertain (mark kept across retry)", after)
 	}
-	// And the next accept is still gated (no re-post without reapply).
+	// The next accept settles the saved request: the core never
+	// applied the first attempt, so the identical resend applies
+	// exactly once under the one saved request_id.
 	status, out, body = reviewPost(t, owner, base, csrf, reviewPayload(id, "accept", "transcription"))
-	browserSpoolWantStatus(t, "accept after retry without reapply", status, http.StatusBadGateway, body)
+	browserSpoolWantStatus(t, "accept after retry resends saved request", status, http.StatusOK, body)
+	if out["state"] != "accepted" {
+		t.Fatalf("P9 accept state=%v, want accepted: %s", out["state"], body)
+	}
+	if _, _, sc, _ := core.counts(); sc != 1 {
+		t.Fatalf("P9 sourceCalls=%d, want 1 (only the settled resend applied)", sc)
+	}
+	// Discard stays allowed while uncertain, and deletes the entry:
+	// a second entry driven uncertain discards cleanly.
+	core.resetEdits()
+	id2 := reviewSealedEntry(t, owner, base, csrf, "transcription")
+	status, _, body = reviewPost(t, owner, base, csrf, reviewPayload(id2, "analyze", "transcription"))
+	browserSpoolWantStatus(t, "analyze discard entry", status, http.StatusOK, body)
+	core.mu.Lock()
+	core.closeNoApply = true
+	core.mu.Unlock()
+	status, out, _ = reviewPost(t, owner, base, csrf, reviewPayload(id2, "accept", "transcription"))
 	if out["stopReason"] != "accept-uncertain" {
-		t.Fatalf("P9 gated accept stopReason=%v, want accept-uncertain: %s", out["stopReason"], body)
+		t.Fatalf("P9 second uncertain stopReason=%v, want accept-uncertain", out["stopReason"])
 	}
-	if _, _, sc, _ := core.counts(); sc != 0 {
-		t.Fatalf("P9 sourceCalls=%d, want 0", sc)
-	}
-	// Discard stays allowed while uncertain, and deletes the entry.
-	status, out, body = reviewPost(t, owner, base, csrf, reviewPayload(id, "discard", "transcription"))
+	status, out, body = reviewPost(t, owner, base, csrf, reviewPayload(id2, "discard", "transcription"))
 	browserSpoolWantStatus(t, "discard while uncertain", status, http.StatusOK, body)
 	if out["discarded"] != true {
 		t.Fatalf("P9 discard discarded=%v, want true: %s", out["discarded"], body)
 	}
-	if entry := reviewListEntry(t, reviewListVia(t, owner, base, csrf), id); entry != nil {
+	if entry := reviewListEntry(t, reviewListVia(t, owner, base, csrf), id2); entry != nil {
 		t.Fatalf("P9 entry after discard=%v, want gone", entry)
 	}
 }
 
-// CW-17d Finding 3: the proof check runs on its own fresh context, so
-// an already-expired commit context cannot kill the reconcile read.
-func TestBrowserReviewProofUsesFreshContext(t *testing.T) {
+// A second writer can save exactly the same transcription. Only the
+// receipt for this request can authorize purging the recording.
+func TestBrowserReviewIdenticalScoreCannotProveAccept(t *testing.T) {
 	core := newFakeReviewCore()
+	base, owner, csrf := reviewSetup(t, core)
+	id := reviewSealedEntry(t, owner, base, csrf, "transcription")
+	status, _, body := reviewPost(t, owner, base, csrf, reviewPayload(id, "analyze", "transcription"))
+	browserSpoolWantStatus(t, "analyze", status, http.StatusOK, body)
+	core.mu.Lock()
 	core.source = "cicada 2\ntitle \"Demo\"\n"
-	core.revision = "rev-2"
-	srv := httptest.NewServer(http.HandlerFunc(core.handler))
-	defer srv.Close()
-	b, err := newBackend(srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	app := &studioApp{backend: b}
-	expired, cancel := context.WithTimeout(context.Background(), time.Millisecond)
-	time.Sleep(5 * time.Millisecond)
-	defer cancel()
-	state := &browserReviewState{Transcription: &transcription.Result{Source: "cicada 2\ntitle \"Demo\"\n"}}
-	rev, verified := app.reviewAcceptVerified(expired, browserReviewRequest{Purpose: "transcription"}, state)
-	if !verified || rev != "rev-2" {
-		t.Fatalf("proof on expired ctx rev=%q verified=%v, want rev-2/true (fresh proof context)", rev, verified)
-	}
-	// An instrument accept is never proved from the workspace.
-	rev, verified = app.reviewAcceptVerified(context.Background(), browserReviewRequest{Purpose: "instrument"}, &browserReviewState{ManifestID: "recorded"})
-	if verified {
-		t.Fatalf("instrument proof rev=%q verified=true, want false (no workspace proof for instruments)", rev)
+	core.revision = "rev-other"
+	core.mu.Unlock()
+	status, out, body := reviewPost(t, owner, base, csrf, reviewPayload(id, "accept", "transcription"))
+	browserSpoolWantStatus(t, "accept", status, http.StatusConflict, body)
+	if out["stopReason"] != "accept-refused" || out["purged"] == true {
+		t.Fatalf("unconfirmed accept: %s", body)
 	}
 }

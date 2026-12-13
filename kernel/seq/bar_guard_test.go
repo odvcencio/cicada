@@ -166,7 +166,7 @@ func barGuardRoot(t *testing.T) string {
 func scannedSource(d fs.DirEntry) (skipDir, scan bool) {
 	name := d.Name()
 	if d.IsDir() {
-		return name == "build" || name == "testdata" || name == "node_modules" || strings.HasPrefix(name, "."), false
+		return name == "build" || name == "dist" || name == "records" || name == "testdata" || name == "node_modules" || strings.HasPrefix(name, "."), false
 	}
 	if strings.HasSuffix(name, "_test.go") || strings.Contains(name, ".test.") || strings.HasSuffix(name, "_test.cjs") || name == "test.cjs" || strings.HasSuffix(name, ".min.js") || strings.HasSuffix(name, ".d.ts") {
 		return false, false

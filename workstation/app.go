@@ -465,8 +465,10 @@ func (s *studioApp) workspaceContent(ctx *server.Context) (gosx.Node, workspace)
 }
 
 func (s *studioApp) form(view workspace, csrf, panel, name string, children ...gosx.Node) gosx.Node {
-	if name == "pattern" || name == "take" || name == "automation" || name == "project" || name == "scene-rename" || name == "scene-duplicate" || name == "scene-add" || name == "scene-delete" || name == "track-delete" || name == "song-convert" || name == "pattern-rename" || name == "bus-rename" || name == "arrange-group" {
-		children = append([]gosx.Node{hidden("source_revision", view.SourceRevision)}, children...)
+	switch name {
+	case "pattern", "take", "automation", "project", "mixer", "revert", "scene-rename", "scene-duplicate", "scene-add", "scene-delete", "track-delete", "song-convert", "pattern-rename", "bus-rename", "arrange-group",
+		"instrument-build", "instrument-fit", "instrument", "clip", "toggle", "song", "source", "create-starter", "create-shape", "create-progression", "create-polish", "create-prompt":
+		children = append([]gosx.Node{hidden("source_revision", view.SourceRevision), hidden("generation", view.Generation)}, children...)
 	}
 	return ui.Form(ui.FormProps{Action: "/__actions/" + name, CSRF: csrf, Revision: view.Revision, ReturnTo: "/?panel=" + panel, Class: "action-form"}, children...)
 }
@@ -480,7 +482,7 @@ func submit(name, value, label string) gosx.Node {
 func (s *studioApp) toolbar(view workspace, csrf, panel string, t transport) gosx.Node {
 	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "toolbar")),
 		s.form(view, csrf, panel, "transport", submit("action", "play", "Play"), submit("action", "pause", "Pause"), submit("action", "stop", "Stop"), submit("action", "home", "Return to start")),
-		s.form(view, csrf, panel, "undo", hidden("source_revision", view.SourceRevision), hidden("file", view.File), hidden("fileRevision", view.FileRevision), submit("", "", "Undo")), s.form(view, csrf, panel, "redo", hidden("source_revision", view.SourceRevision), hidden("file", view.File), hidden("fileRevision", view.FileRevision), submit("", "", "Redo")),
+		s.form(view, csrf, panel, "undo", hidden("source_revision", view.SourceRevision), hidden("generation", view.Generation), hidden("file", view.File), hidden("fileRevision", view.FileRevision), submit("", "", "Undo")), s.form(view, csrf, panel, "redo", hidden("source_revision", view.SourceRevision), hidden("generation", view.Generation), hidden("file", view.File), hidden("fileRevision", view.FileRevision), submit("", "", "Redo")),
 		ui.Position(ui.TransportProps{Playing: t.Playing, Bar: t.Bar, Step: t.Step, Backend: t.Backend, Error: t.Error, Listening: t.Listening}),
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "transport-capture-hint"), gosx.Attr("data-transport-capture-hint", ""), gosx.BoolAttr("hidden")), gosx.Text("Recording in progress. Stop saves your take; finish it before changing playback.")),
 	)

@@ -116,6 +116,7 @@ func probeApply(t *testing.T, score, intents string) string {
 	if err := os.WriteFile(envelope, []byte(`{"version":1,"revision":"`+studioRevision(source)+`","intents":[`+intents+`]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	cic24c1FillEnvelopeFile(t, score, envelope)
 	var stdout bytes.Buffer
 	_ = applyCommandWithHooks([]string{score, envelope, "--write", "--json"}, &stdout, nil)
 	return stdout.String()

@@ -544,7 +544,7 @@ func (s *studioApp) deviceModulatorRack(v workspace, csrf, trackID string) []gos
 		return []gosx.Node{gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Modulators require an edition 2 score."))}
 	}
 	form := func(children ...gosx.Node) gosx.Node {
-		return s.form(v, csrf, "session", "automation", append([]gosx.Node{hidden("source_revision", v.SourceRevision)}, children...)...)
+		return s.form(v, csrf, "session", "automation", append([]gosx.Node{hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation)}, children...)...)
 	}
 
 	routedSources := map[string]bool{}

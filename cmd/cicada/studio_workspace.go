@@ -42,8 +42,8 @@ func (s *studio) workspace(w http.ResponseWriter, r *http.Request) {
 	studioJSON(w, http.StatusOK, map[string]any{
 		"files": files, "projectRevision": fmt.Sprintf("%x", projectHash),
 		"source": string(source), "revision": studioRevision(source),
-		"source_revision": sourceRevision,
-		"project":         s.lastGoodProject, "valid": parseErr == nil,
+		"source_revision": sourceRevision, "generation": readGenerationBestEffort(s.path),
+		"project": s.lastGoodProject, "valid": parseErr == nil,
 		"error": message, "filename": filepath.Base(s.path),
 	})
 }

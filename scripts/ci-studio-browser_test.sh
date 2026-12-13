@@ -15,9 +15,11 @@ failures=0
 mkdir -p "$scratch/scripts" "$scratch/workstation/browser" "$scratch/build" "$scratch/examples/studio-project"
 printf '#!/bin/sh\nexit 0\n' > "$scratch/build/cicada"
 chmod +x "$scratch/build/cicada"
-for suite in "$repo"/workstation/browser/*.test.cjs; do
+shopt -s nullglob
+for suite in "$repo"/workstation/browser/*.test.cjs "$repo"/workstation/browser/*.test.cts; do
 	: > "$scratch/workstation/browser/$(basename "$suite")"
 done
+shopt -u nullglob
 
 # run_check NAME EXPECT(pass|fail) MESSAGE_PATTERN SED_EXPR...
 # Runs "check" and a dry run of every shard on a mutated copy of the script.
