@@ -139,6 +139,14 @@ func (e *Engine) nextRawTrackWithTap(track int, tap func(int) (float32, float32)
 				return 0, 0, proFault
 			}
 		}
+	case VoiceBrassSection, VoiceBandChimes:
+		if bandVoicesEnabled {
+			var bandFault uint16
+			left, right, bandFault = e.renderBandVoice(v)
+			if bandFault != 0 {
+				return 0, 0, bandFault
+			}
+		}
 	case VoiceGraphPoly:
 		if modulationEnabled && v.liveMoving {
 			e.stepLiveParams(v)
@@ -200,6 +208,8 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 		}
 	}
 	var dry mix.Dry
+	var rankInputs [4][2]float32
+	bandStageOn := bandVoicesEnabled && e.bandStageActive()
 	var buses spatial.Frame
 	var sendAL, sendAR, sendBL, sendBR, sideL, sideR float32
 	for track := 0; track < e.tracks; track++ {
@@ -289,6 +299,10 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 				e.addGroupBusFrame(v.groupBus, float32(left*tap.Left), float32(right*tap.Right))
 			} else if v.busSFX {
 				dry.AddSFX(left, right, tap)
+			} else if bandStageOn {
+				rank := e.trackBandRank(track)
+				rankInputs[rank][0] += trackL
+				rankInputs[rank][1] += trackR
 			} else {
 				dry.Add(left, right, tap)
 			}
@@ -398,6 +412,10 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 	}
 	if e.spatial.taps != nil {
 		e.spatial.taps[frame] = buses
+	}
+	if bandStageOn {
+		stageL, stageR := e.processBandStageFrame(&rankInputs)
+		dry.AddReturn(stageL, stageR)
 	}
 	left, right := dry.Music()
 	sfxL, sfxR := dry.SFX()

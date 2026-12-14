@@ -8,6 +8,12 @@ const (
 	Sustain Articulation = iota
 	Legato
 	Staccato
+	Slur
+	Tongue
+	Tenuto
+	Marcato
+	Breath
+	Cutoff
 )
 
 func ParseArticulation(name string) (Articulation, bool) {
@@ -18,6 +24,18 @@ func ParseArticulation(name string) (Articulation, bool) {
 		return Legato, true
 	case "staccato":
 		return Staccato, true
+	case "slur":
+		return Slur, true
+	case "tongue":
+		return Tongue, true
+	case "tenuto":
+		return Tenuto, true
+	case "marcato":
+		return Marcato, true
+	case "breath":
+		return Breath, true
+	case "cutoff":
+		return Cutoff, true
 	default:
 		return Sustain, false
 	}
@@ -29,7 +47,34 @@ func (a Articulation) String() string {
 		return "legato"
 	case Staccato:
 		return "staccato"
+	case Slur:
+		return "slur"
+	case Tongue:
+		return "tongue"
+	case Tenuto:
+		return "tenuto"
+	case Marcato:
+		return "marcato"
+	case Breath:
+		return "breath"
+	case Cutoff:
+		return "cutoff"
 	default:
 		return ""
 	}
 }
+
+// GestureKind is a bounded entry or release pitch gesture. Scoop and Rip
+// approach the target from below (Rip with a faster ease-out), Fall
+// approaches from above, and GestureReleaseFall starts at 0 cents on the held
+// note and drops monotonically downward to -mag through the release tail until
+// Reset or GestureNone clears it.
+type GestureKind uint8
+
+const (
+	GestureNone GestureKind = iota
+	GestureScoop
+	GestureRip
+	GestureFall
+	GestureReleaseFall
+)

@@ -1,6 +1,8 @@
 package graph
 
-import "m31labs.dev/cicada/kernel/expression"
+import (
+	"m31labs.dev/cicada/kernel/expression"
+)
 
 // MaxPolyphony is the experimental per-track limit. Storage is fixed at load.
 const MaxPolyphony = 4
@@ -28,8 +30,12 @@ type poolSlot struct {
 	gated            bool
 	release          int
 	last, tail, peak float32
-	tailLeft         int
-	quietFrames      int
+	// prev is the output sample before last; steal declick slopes are
+	// derived from (last - prev) when a slot is stolen.
+	prev float32
+	slotAcoustic
+	tailLeft    int
+	quietFrames int
 }
 
 // Pool sums four graph slots in ascending order. Allocation picks the lowest
@@ -42,6 +48,7 @@ type Pool struct {
 	authoredRelease           bool
 	releaseLimitFrames        int
 	releaseQuietFrames        int
+	poolAcoustic
 }
 
 func NewPool(program Program, sampleRate int) (*Pool, error) {
@@ -61,6 +68,7 @@ func NewPoolFromProgramWithModulators(program *Program, sampleRate int, modulato
 		return nil, err
 	}
 	p := &Pool{releaseFrames: sampleRate * 30 / 1000, tailFrames: sampleRate * 5 / 1000}
+	p.initPoolAcoustic(program, sampleRate)
 	for _, node := range program.Nodes[:program.Len] {
 		p.authoredRelease = p.authoredRelease || node.Op == ADSR
 	}
@@ -135,12 +143,16 @@ func (p *Pool) NoteOn(notes [4]uint8, count, velocity uint8, slide bool, cohort 
 		}
 		s := &p.slots[slot]
 		if !carried {
-			s.tail, s.tailLeft = s.last, p.tailFrames
-			if s.last == 0 {
-				s.tailLeft = 0
+			s.tail = s.last
+			if !p.applyPoolSteal(s) {
+				s.tailLeft = p.tailFrames
+				if s.last == 0 {
+					s.tailLeft = 0
+				}
 			}
 			s.voice.resetDeterministic()
 			s.peak = 0
+			p.applyPoolSlotSeed(s, slot, cohort)
 		}
 		s.voice.NoteOn(notes[n], velocity, carried)
 		p.serial++
@@ -162,9 +174,11 @@ func (p *Pool) NoteOff(handle Handle) bool {
 	}
 	s.voice.NoteOff()
 	s.gated = false
-	s.release = p.releaseFrames
-	if p.authoredRelease {
-		s.release = p.releaseLimitFrames
+	if !p.applyPoolNoteOff(s) {
+		s.release = p.releaseFrames
+		if p.authoredRelease {
+			s.release = p.releaseLimitFrames
+		}
 	}
 	return true
 }
@@ -229,7 +243,9 @@ func (p *Pool) ActiveVoices() int {
 
 // Reset retains the monotonic serial so pre-reset handles remain stale. The
 // opt-in pool reseeds noise; legacy mono Voice.Reset semantics are unchanged.
+// DC-blocker state is also cleared so a reset pool starts from silence.
 func (p *Pool) Reset() {
+	p.resetPoolDC()
 	for i := range p.slots {
 		v := p.slots[i].voice
 		v.resetDeterministic()
@@ -269,23 +285,35 @@ func (p *Pool) Next() float32 {
 						s.release = 1
 					}
 				}
-				if !p.authoredRelease || s.release <= p.releaseFrames {
+				if scaled, ok := p.stepAcousticRelease(s, y); ok {
+					y = scaled
+				} else if !p.authoredRelease || s.release <= p.releaseFrames {
 					y *= float32(s.release) / float32(p.releaseFrames)
 				}
 				s.release--
 				if s.release == 0 {
+					p.clearSlotReleaseTotal(s)
 					s.voice.resetDeterministic()
 				}
 			}
 		}
 		if s.tailLeft > 0 {
-			y += s.tail * float32(s.tailLeft) / float32(p.tailFrames)
+			if withTail, ok := p.stepAcousticTail(s, y); ok {
+				y = withTail
+			} else {
+				y += s.tail * float32(s.tailLeft) / float32(p.tailFrames)
+			}
 			s.tailLeft--
+			if s.tailLeft == 0 {
+				p.finishAcousticTail(s)
+				s.tail = 0
+			}
 		}
+		s.prev = s.last
 		s.last = y
 		sum += float64(y)
 	}
-	return float32(sum)
+	return p.applyPoolDC(float32(sum))
 }
 
 func (v *Voice) resetDeterministic() {
@@ -295,10 +323,14 @@ func (v *Voice) resetDeterministic() {
 	}
 }
 
-// Idle includes released voices and all steal/declick tails. It is safe to
-// omit Next calls only in this state; individual zero output samples are not
-// evidence that authored envelopes or delayed graph audio have ended.
+// Idle includes released voices, all steal/declick tails, and DC-blocker
+// settling. It is safe to omit Next calls only in this state; individual
+// zero output samples are not evidence that authored envelopes or delayed
+// graph audio have ended.
 func (p *Pool) Idle() bool {
+	if !p.acousticIdle() {
+		return false
+	}
 	for i := range p.slots {
 		s := &p.slots[i]
 		// Next clears last on the first fully inactive sample. Keep that
@@ -318,10 +350,12 @@ func (p *Pool) quietness(slot int) float64 {
 	if tail < 0 {
 		tail = -tail
 	}
-	level := float64(s.peak) * float64(s.release) / float64(p.releaseFrames)
+	releaseDenom := p.acousticReleaseDenom(s)
+	level := float64(s.peak) * float64(s.release) / float64(releaseDenom)
 	if p.authoredRelease {
 		envelope, _ := s.voice.envelopeLevel()
 		level = float64(s.peak) * float64(envelope)
 	}
-	return level + tail*float64(s.tailLeft)/float64(p.tailFrames)
+	tailFrames := p.acousticTailFrames(s)
+	return level + tail*float64(s.tailLeft)/float64(tailFrames)
 }

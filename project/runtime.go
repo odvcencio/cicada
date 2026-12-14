@@ -17,6 +17,7 @@ import (
 	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/kernel/limits"
 	"m31labs.dev/cicada/kernel/seq"
+	"m31labs.dev/cicada/kernel/spatial"
 	"m31labs.dev/cicada/kernel/voice/drum"
 	"m31labs.dev/cicada/kernel/voice/modal"
 	"m31labs.dev/cicada/kernel/voice/piano"
@@ -57,6 +58,215 @@ const (
 	compileNotes
 	compilePortable
 )
+
+// Band/acoustic substrate descriptors are ordinary authored instrument
+// parameters (see bandInstrumentSpec). They need no grammar or params.json
+// entry: an instrument declares e.g. `param band_section = 1`, and a track
+// may override it. Descriptor names that are not also graph parameters are
+// consumed here and never reach instrument lowering.
+var bandDescriptorParams = map[string]bool{
+	"band_section": true, "band_desks": true, "band_spread": true,
+	"band_rho": true, "band_rank": true, "band_dynamic": true,
+	"band_stage": true, "acoustic_mode": true, "acoustic_release": true,
+}
+
+func isBandDescriptorParam(name string) bool { return bandDescriptorParams[name] }
+
+func projectInstrument(p *Project, id string) (Instrument, bool) {
+	if p == nil {
+		return Instrument{}, false
+	}
+	for _, inst := range p.Instruments {
+		if inst.ID == id {
+			return inst, true
+		}
+	}
+	return Instrument{}, false
+}
+
+// descriptorValue resolves a band/acoustic descriptor: a track override
+// wins over the instrument parameter default.
+func descriptorValue(inst Instrument, trackParams map[string]Value, name string) (float64, bool, error) {
+	if value, ok := trackParams[name]; ok {
+		if value.Number == nil || value.Text != "" || !finite(*value.Number) {
+			return 0, true, fmt.Errorf("instrument %s parameter %s requires a finite number", inst.ID, name)
+		}
+		return *value.Number, true, nil
+	}
+	for _, param := range inst.Params {
+		if param.ID == name {
+			if !finite(param.Default) {
+				return 0, true, fmt.Errorf("instrument %s parameter %s requires a finite number", inst.ID, name)
+			}
+			return param.Default, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
+func descriptorInt(inst Instrument, trackParams map[string]Value, name string, fallback int64) (int64, error) {
+	value, present, err := descriptorValue(inst, trackParams, name)
+	if err != nil || !present {
+		return fallback, err
+	}
+	if value != math.Trunc(value) {
+		return 0, fmt.Errorf("instrument %s parameter %s must be an integer, got %v", inst.ID, name, value)
+	}
+	return int64(value), nil
+}
+
+func descriptorFloat(inst Instrument, trackParams map[string]Value, name string, fallback float64) (float64, error) {
+	value, present, err := descriptorValue(inst, trackParams, name)
+	if err != nil || !present {
+		return fallback, err
+	}
+	return value, nil
+}
+
+// bandInstrumentSpec maps the band_section descriptor (and its optional
+// companions) to a native band voice. Sections 1..4 are brass profiles
+// trumpet/mellophone/trombone/sousaphone; 5 is the band chimes. Without a
+// band_section descriptor the instrument is not a band instrument.
+func bandInstrumentSpec(inst Instrument, trackParams map[string]Value) (kind engine.VoiceKind, brass *engine.BrassSectionConfig, isBand bool, err error) {
+	sectionValue, present, err := descriptorValue(inst, trackParams, "band_section")
+	if err != nil {
+		return 0, nil, false, err
+	}
+	if !present {
+		return 0, nil, false, nil
+	}
+	if sectionValue != math.Trunc(sectionValue) || sectionValue < 1 || sectionValue > 11 {
+		return 0, nil, false, fmt.Errorf("instrument %s band_section must be an integer 1..11, got %v", inst.ID, sectionValue)
+	}
+	section := int64(sectionValue)
+	defaultRank := map[int64]uint8{
+		1: 0, 2: 1, 3: 2, 4: 2, 5: 3,
+		6: 0, 7: 1, 8: 1, 9: 2,
+		10: 1, 11: 2,
+	}[section]
+	desks, err := descriptorInt(inst, trackParams, "band_desks", 4)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	if desks < 1 || desks > 8 {
+		return 0, nil, false, fmt.Errorf("instrument %s band_desks must be 1..8, got %d", inst.ID, desks)
+	}
+	rank, err := descriptorInt(inst, trackParams, "band_rank", int64(defaultRank))
+	if err != nil {
+		return 0, nil, false, err
+	}
+	if rank < 0 || rank > 3 {
+		return 0, nil, false, fmt.Errorf("instrument %s band_rank must be 0..3, got %d", inst.ID, rank)
+	}
+	dynamic, err := descriptorInt(inst, trackParams, "band_dynamic", 1)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	if dynamic < 0 || dynamic > 3 {
+		return 0, nil, false, fmt.Errorf("instrument %s band_dynamic must be 0..3, got %d", inst.ID, dynamic)
+	}
+	spread, err := descriptorFloat(inst, trackParams, "band_spread", 0.7)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	if spread < 0 || spread > 1 {
+		return 0, nil, false, fmt.Errorf("instrument %s band_spread must be 0..1, got %v", inst.ID, spread)
+	}
+	rho, err := descriptorFloat(inst, trackParams, "band_rho", 0.35)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	if rho < 0 || rho > 1 {
+		return 0, nil, false, fmt.Errorf("instrument %s band_rho must be 0..1, got %v", inst.ID, rho)
+	}
+	brass = &engine.BrassSectionConfig{
+		Desks: uint8(desks), Spread: float32(spread), CorrelationRho: float32(rho),
+		RankGroup: uint8(rank), Dynamic: uint8(dynamic),
+	}
+	if section == 5 {
+		return engine.VoiceBandChimes, brass, true, nil
+	}
+	switch {
+	case section >= 6 && section <= 9:
+		brass.Profile = uint8(16 + (section - 6))
+	case section == 10 || section == 11:
+		brass.Profile = uint8(4 + (section - 10))
+	default:
+		brass.Profile = uint8(section - 1)
+	}
+	return engine.VoiceBrassSection, brass, true, nil
+}
+
+// isBandInstrument reports whether a track's instrument resolves to a
+// native band voice. Invalid descriptors report false here; validation
+// surfaces the underlying error.
+func isBandInstrument(p *Project, track Track) bool {
+	inst, ok := projectInstrument(p, track.Kind)
+	if !ok {
+		return false
+	}
+	_, _, isBand, err := bandInstrumentSpec(inst, track.Params)
+	return err == nil && isBand
+}
+
+// acousticInstrumentSpec resolves the acoustic_mode / acoustic_release
+// descriptors for an ordinary graph instrument.
+func acousticInstrumentSpec(inst Instrument, trackParams map[string]Value) (enabled bool, releaseMS float32, hasRelease bool, err error) {
+	mode, present, err := descriptorValue(inst, trackParams, "acoustic_mode")
+	if err != nil {
+		return false, 0, false, err
+	}
+	release, releasePresent, err := descriptorValue(inst, trackParams, "acoustic_release")
+	if err != nil {
+		return false, 0, false, err
+	}
+	if releasePresent {
+		if release < 0 {
+			return false, 0, false, fmt.Errorf("instrument %s acoustic_release must be >= 0, got %v", inst.ID, release)
+		}
+		releaseMS, hasRelease = float32(release), true
+	}
+	return present && mode > 0, releaseMS, hasRelease, nil
+}
+
+// bandStageMode reports 0 when no band_stage > 0 is requested, 1 for the
+// stadium marching band stage, and 2 for the symphonic concert hall stage.
+func bandStageMode(inst Instrument, trackParams map[string]Value) int {
+	value, present, err := descriptorValue(inst, trackParams, "band_stage")
+	if err != nil || !present || value <= 0 {
+		return 0
+	}
+	if value >= 2 {
+		return 2
+	}
+	return 1
+}
+
+// bandStageRequested reports an explicit band_stage > 0 descriptor on the
+// instrument or track; without one BandStage stays nil and the plain mix
+// path is bit-identical.
+func bandStageRequested(inst Instrument, trackParams map[string]Value) bool {
+	return bandStageMode(inst, trackParams) > 0
+}
+
+func defaultBandStageConfig() *engine.BandStageConfig {
+	return &engine.BandStageConfig{
+		Enabled: true,
+		Seats:   spatial.DefaultBandSeats(),
+		Field:   spatial.DefaultBandFieldConfig(),
+	}
+}
+
+func bandStageConfigFor(mode int) *engine.BandStageConfig {
+	if mode == 2 {
+		return &engine.BandStageConfig{
+			Enabled: true,
+			Seats:   spatial.DefaultOrchestraSeats(),
+			Field:   spatial.DefaultConcertHallConfig(),
+		}
+	}
+	return defaultBandStageConfig()
+}
 
 func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAsset, prepared []engine.StereoVoiceFactory, purpose engineCompilePurpose) (engine.Config, error) {
 	if applycount.Enabled {
@@ -500,49 +710,83 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 				if program == nil {
 					return cfg, fmt.Errorf("track %s has no compiled instrument", track.ID)
 				}
-				overrides := map[string]string{}
-				for name, value := range track.Params {
-					if notation.IsVibratoSetting(name) && !program.HasParameter(name) {
-						continue
+				instDecl, _ := projectInstrument(p, track.Kind)
+				bandKind, brass, isBand, err := bandInstrumentSpec(instDecl, track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				if isBand {
+					// Native band voice: the fallback graph is not lowered
+					// into config.Graph. Mixer/insert/send handling above
+					// and below is unchanged.
+					config.Kind = bandKind
+					config.Brass = brass
+					if stageMode := bandStageMode(instDecl, track.Params); stageMode > 0 {
+						if stageMode == 2 || cfg.BandStage == nil {
+							cfg.BandStage = bandStageConfigFor(stageMode)
+						}
 					}
-					if name == "glide" && !program.HasParameter("glide") {
-						continue
-					}
-					if name == "octave" && !program.HasParameter("octave") {
-						continue
-					}
-					literal, err := valueSource(value)
+				} else {
+					acousticOn, releaseMS, hasRelease, err := acousticInstrumentSpec(instDecl, track.Params)
 					if err != nil {
-						return cfg, fmt.Errorf("track %s parameter %s: %w", track.ID, name, err)
+						return cfg, fmt.Errorf("track %s: %w", track.ID, err)
 					}
-					overrides[name] = literal
-				}
-				graph, err := instrument.LowerWithModulators(program, overrides, modulators)
-				if err != nil {
-					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
-				}
-				if value := instrumentGlides[track.Kind]; value != nil {
-					graph.GlideMS = *value
-				}
-				if value, ok := track.Params["glide"]; ok && !program.HasParameter("glide") {
-					graph.GlideMS = *value.Number
-				}
-				graph.Vibrato, err = trackVibratoSettings(program.Vibrato, track.Params, program)
-				if err != nil {
-					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
-				}
-				config.Vibrato = graph.Vibrato
-				config.Graph = graph
-				for i, node := range program.Nodes {
-					if node.Op == "param" {
-						paramNodes[ti] = append(paramNodes[ti], i)
+					effectiveProgram := program
+					if acousticOn {
+						clone := *program
+						clone.AcousticMode = true
+						if hasRelease {
+							clone.AcousticReleaseMS = releaseMS
+						}
+						effectiveProgram = &clone
 					}
-				}
-				if program.Mode == "poly" {
-					if GraphPolyphony(p, track.Kind) == 4 {
-						config.Polyphony = 4
-					} else {
-						config.Kind = engine.VoiceGraphPoly
+					overrides := map[string]string{}
+					for name, value := range track.Params {
+						if notation.IsVibratoSetting(name) && !program.HasParameter(name) {
+							continue
+						}
+						if name == "glide" && !program.HasParameter("glide") {
+							continue
+						}
+						if name == "octave" && !program.HasParameter("octave") {
+							continue
+						}
+						if isBandDescriptorParam(name) && !program.HasParameter(name) {
+							continue
+						}
+						literal, err := valueSource(value)
+						if err != nil {
+							return cfg, fmt.Errorf("track %s parameter %s: %w", track.ID, name, err)
+						}
+						overrides[name] = literal
+					}
+					graph, err := instrument.LowerWithModulators(effectiveProgram, overrides, modulators)
+					if err != nil {
+						return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+					}
+					if value := instrumentGlides[track.Kind]; value != nil {
+						graph.GlideMS = *value
+					}
+					if value, ok := track.Params["glide"]; ok && !program.HasParameter("glide") {
+						graph.GlideMS = *value.Number
+					}
+					graph.Vibrato, err = trackVibratoSettings(program.Vibrato, track.Params, program)
+					if err != nil {
+						return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+					}
+					config.Vibrato = graph.Vibrato
+					config.Graph = graph
+					for i, node := range program.Nodes {
+						if node.Op == "param" {
+							paramNodes[ti] = append(paramNodes[ti], i)
+						}
+					}
+					if program.Mode == "poly" {
+						if GraphPolyphony(p, track.Kind) == 4 {
+							config.Polyphony = 4
+						} else {
+							config.Kind = engine.VoiceGraphPoly
+						}
 					}
 				}
 			}
@@ -801,6 +1045,17 @@ func TrackVoices(v *engine.TrackConfig) int {
 		voices += int(v.Sample.Voices)
 	case engine.VoicePrepared:
 		voices += v.Prepared.VoiceCount()
+	case engine.VoiceBrassSection:
+		desks := 4
+		if v.Brass != nil && v.Brass.Desks > 0 {
+			desks = int(v.Brass.Desks)
+		}
+		if desks > 8 {
+			desks = 8
+		}
+		voices += desks
+	case engine.VoiceBandChimes:
+		voices += 8
 	default:
 		voices++
 	}

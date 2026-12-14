@@ -73,7 +73,7 @@ func validMasterGainDB(db float64) bool {
 // WAV bytes unchanged, but decides whether Stems refuses a score, so it is compared.
 func sameNonGainOptions(a, b Options) bool {
 	sameDither := a.Dither == nil && b.Dither == nil || a.Dither != nil && b.Dither != nil && *a.Dither == *b.Dither
-	return a.AssetRoot == b.AssetRoot && a.AssetDir == b.AssetDir && a.SamplerBaseline == b.SamplerBaseline &&
+	return a.AssetRoot == b.AssetRoot && a.AssetDir == b.AssetDir && a.PackRoot == b.PackRoot && a.SamplerBaseline == b.SamplerBaseline &&
 		a.SampleRate == b.SampleRate && a.Bits == b.Bits && a.Bars == b.Bars && a.From == b.From &&
 		math.Float64bits(a.TailSec) == math.Float64bits(b.TailSec) && sameDither && a.Normalize == b.Normalize &&
 		a.Block == b.Block && math.Float32bits(a.MasterBiasL) == math.Float32bits(b.MasterBiasL) &&

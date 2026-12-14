@@ -15,6 +15,11 @@ type SamplerBank struct {
 	instrument *sample.Instrument
 	handles    [32]bankHandle
 	next       int
+	// SamplerName and ManifestPath are optional cold-path diagnostic
+	// metadata copied from the pack factory; they name the sampler and
+	// manifest a missing attack zone came from.
+	SamplerName  string
+	ManifestPath string
 }
 
 type bankHandle struct {
@@ -57,6 +62,7 @@ func (b *SamplerBank) noteOff(note uint8) {
 // samplerLane binds one kit lane to a note of a bank.
 type samplerLane struct {
 	bank         *SamplerBank
+	lane         Lane
 	note         uint8
 	gainL, gainR float64
 	// velLow and velHigh bound the velocities the pack recorded for note. A hit
@@ -80,7 +86,7 @@ func (k *Kit) SetSampler(lane Lane, bank *SamplerBank, note uint8, levelDB, pan 
 	}
 	low, high, ok := bank.instrument.AttackVelocityRange(note)
 	if !ok {
-		return validationError("sampler kit lane note has no attack sample in its pack")
+		return validationError(samplerZoneMessage(lane, bank, note))
 	}
 	level := detmath.Pow(10, levelDB/20)
 	v := &k.lanes[lane]
@@ -88,7 +94,7 @@ func (k *Kit) SetSampler(lane Lane, bank *SamplerBank, note uint8, levelDB, pan 
 	v.custom, v.customOld, v.modeled = nil, nil, nil
 	v.customActive, v.customChoke, v.fadeRemaining = false, 0, 0
 	v.current, v.old = state{}, state{}
-	v.sampler = &samplerLane{bank: bank, note: note, gainL: level * math.Min(1, 1-pan), gainR: level * math.Min(1, 1+pan), velLow: max(low, 1), velHigh: high}
+	v.sampler = &samplerLane{bank: bank, lane: lane, note: note, gainL: level * math.Min(1, 1-pan), gainR: level * math.Min(1, 1+pan), velLow: max(low, 1), velHigh: high}
 	k.addBank(bank)
 	return nil
 }

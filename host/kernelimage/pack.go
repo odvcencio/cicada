@@ -5,13 +5,24 @@ import (
 	"m31labs.dev/cicada/kernel/voice/sample"
 )
 
-func writePack(w *writer, p *engine.PackFactory) error {
+func writePack(w *writer, p *engine.PackFactory, needs *needTable) error {
 	if len(p.Zones) < 1 || len(p.Zones) > 4096 {
 		return imageError("invalid pack zone count")
 	}
 	c := p.Config
 	w.u16(uint16(len(p.Zones)))
-	w.byte(byte(c.Voices))
+	if !sample.ValidFilterTaps(c.FilterTaps) {
+		return imageError("invalid pack filter family")
+	}
+	if c.FilterTaps != 0 {
+		// The voice count is 1 to 32, so the high bits are free. Bit 6 says one
+		// byte follows with the filter family; an older reader refuses the
+		// count, which keeps a short filter from sounding as the full one.
+		w.byte(byte(c.Voices) | packTapsFlag)
+		w.byte(byte(c.FilterTaps))
+	} else {
+		w.byte(byte(c.Voices))
+	}
 	for _, v := range []float64{c.Amp.Attack, c.Amp.Decay, c.Amp.Sustain, c.Amp.Release, c.Filter.Attack, c.Filter.Decay, c.Filter.Sustain, c.Filter.Release, c.Cutoff, c.FilterDepth, c.Gain, c.TuneCents, c.Humanize.DelayMS, c.Humanize.Velocity, c.Humanize.Cents} {
 		w.f64(v)
 	}
@@ -44,6 +55,14 @@ func writePack(w *writer, p *engine.PackFactory) error {
 	for _, r := range regions {
 		w.u32(uint32(r.SampleRate))
 		w.u32(uint32(len(r.Left)))
+		if needs != nil && needs.external && len(r.Left) > inlineFrames {
+			// An external asset is a reference: flag 2 or 3, then the ID.
+			id := assetID(r.Left, r.Right)
+			w.byte(2 | boolByte(len(r.Right) > 0))
+			w.u64(id)
+			needs.add(Need{ID: id, Rate: r.SampleRate, Frames: len(r.Left), Stereo: len(r.Right) > 0, Left: r.Left, Right: r.Right})
+			continue
+		}
 		w.byte(boolByte(len(r.Right) > 0))
 		for _, pcm := range [][]float32{r.Left, r.Right} {
 			for _, x := range pcm {
@@ -56,6 +75,15 @@ func writePack(w *writer, p *engine.PackFactory) error {
 	}
 	return nil
 }
+
+// inlineFrames is the longest asset a band image keeps inline, with its audio,
+// where the image is external: the silent stub of a pruned zone is one frame.
+const inlineFrames = 64
+
+// packTapsFlag marks a pack record whose voice count byte is followed by the
+// filter family byte.
+const packTapsFlag = 0x40
+
 func readPack(r *reader) (*engine.PackFactory, error) {
 	count, err := r.u16()
 	if err != nil || count == 0 || count > 4096 {
@@ -63,10 +91,13 @@ func readPack(r *reader) (*engine.PackFactory, error) {
 	}
 	p := &engine.PackFactory{}
 	voices, err := r.byte()
+	var taps int
+	voices, taps, err = readPackTaps(r, voices, err)
 	if err != nil || voices < 1 || voices > 32 {
 		return nil, imageError("invalid pack voice count")
 	}
 	p.Config.Voices = int(voices)
+	p.Config.FilterTaps = taps
 	c := &p.Config
 	values := []*float64{&c.Amp.Attack, &c.Amp.Decay, &c.Amp.Sustain, &c.Amp.Release, &c.Filter.Attack, &c.Filter.Decay, &c.Filter.Sustain, &c.Filter.Release, &c.Cutoff, &c.FilterDepth, &c.Gain, &c.TuneCents, &c.Humanize.DelayMS, &c.Humanize.Velocity, &c.Humanize.Cents}
 	for _, v := range values {
@@ -130,6 +161,12 @@ func readPack(r *reader) (*engine.PackFactory, error) {
 			return nil, e
 		}
 		stereo, e := r.byte()
+		if e == nil && stereo >= 2 && stereo <= 3 {
+			if err := readExternalPackPCM(r, &regions[i], rate, frames, stereo); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if e != nil || stereo > 1 || frames == 0 || frames > MaxImageBytes/4 {
 			return nil, imageError("invalid pack PCM")
 		}

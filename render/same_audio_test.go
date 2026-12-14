@@ -69,6 +69,7 @@ func TestSameAudioComparesEveryOption(t *testing.T) {
 	changes := map[string]func(*Options){
 		"AssetRoot":       func(o *Options) { o.AssetRoot = "elsewhere" },
 		"AssetDir":        func(o *Options) { o.AssetDir = "elsewhere" },
+		"PackRoot":        func(o *Options) { o.PackRoot = "elsewhere" },
 		"SamplerBaseline": func(o *Options) { o.SamplerBaseline = true },
 		"SampleRate":      func(o *Options) { o.SampleRate = 44100 },
 		"Bits":            func(o *Options) { o.Bits = 16 },

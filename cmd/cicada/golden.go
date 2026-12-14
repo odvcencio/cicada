@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"m31labs.dev/cicada/host/schedule"
+	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/cicada/render"
 )
@@ -19,13 +21,18 @@ func goldenCommand(args []string) error {
 	goldenPath := flags.String("out", "testdata/golden/first-acid.fp", "fingerprint fixture")
 	rate := flags.Int("rate", 48_000, "sample rate")
 	bars := flags.Int("bars", 8, "bars to render")
+	assetRootFlag := flags.String("asset-root", "", "project root assets resolve under; default the score's project root")
+	packRootFlag := flags.String("pack-root", "", "root sampler packs resolve under; default the asset root")
 	if err := flags.Parse(args); err != nil || len(flags.Args()) != 0 {
-		return fmt.Errorf("usage: cicada golden [--update] [--score file.cicada] [--out file.fp] [--rate 48000] [--bars 8]")
+		return fmt.Errorf("usage: cicada golden [--update] [--score file.cicada] [--out file.fp] [--rate 48000] [--bars 8] [--asset-root dir] [--pack-root dir]")
 	}
-	score, diagnostics, err := project.LoadScore(*scorePath, nil)
+	// Read the project as check does, so the root is the cicada.mod folder
+	// (or the score's folder), not the process working directory.
+	sources, err := project.ReadSources(*scorePath, nil)
 	if err != nil {
 		return err
 	}
+	score, diagnostics := sources.Parse()
 	for _, diagnostic := range diagnostics {
 		if diagnostic.Severity == "error" {
 			return fmt.Errorf("%s:%d:%d: %s", *scorePath, diagnostic.Position.Line, diagnostic.Position.Column, diagnostic.Message)
@@ -35,7 +42,38 @@ func goldenCommand(args []string) error {
 	if p == nil {
 		return fmt.Errorf("score cannot be compiled: %+v", diagnostics)
 	}
-	cfg, err := project.CompileEngine(p, *rate, 128)
+	assetRoot := *assetRootFlag
+	if assetRoot == "" {
+		assetRoot = sources.Root
+	}
+	if assetRoot == "" {
+		if abs, err := filepath.Abs(*scorePath); err == nil {
+			assetRoot = filepath.Dir(abs)
+		} else {
+			assetRoot = filepath.Dir(*scorePath)
+		}
+	}
+	packRoot := *packRootFlag
+	if packRoot == "" {
+		packRoot = assetRoot
+	}
+	var cfg engine.Config
+	if p.NeedsSampleEngine() || len(p.Assets) > 0 || len(p.Samplers) > 0 {
+		// A score that references packs or assets compiles through the
+		// scheduled pack compilation under the resolved roots, as a
+		// render does, not the asset-free engine compile.
+		compileRoot := assetRoot
+		hasPacks := false
+		for _, sampler := range p.Samplers {
+			hasPacks = hasPacks || sampler.Pack != ""
+		}
+		if hasPacks {
+			compileRoot = packRoot
+		}
+		cfg, err = schedule.Compile(p, compileRoot, *rate, 128)
+	} else {
+		cfg, err = project.CompileEngine(p, *rate, 128)
+	}
 	if err != nil {
 		return err
 	}

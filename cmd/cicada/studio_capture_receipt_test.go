@@ -142,8 +142,20 @@ func TestCaptureReceiptRefusalsBeforeBegin(t *testing.T) {
 		s := newTakeStudio(t, t.TempDir())
 		edit := browserImportEdit(t, s, "capture-nosource-1")
 		edit.SourceRevision = ""
-		response := studioCall(t, s.routes(), "/api/takes", edit)
-		if response.Code != http.StatusUnprocessableEntity || !strings.Contains(response.Body.String(), "source_revision") {
+		ws := cic24c3Workspace(t, s.routes())
+		raw, err := json.Marshal(edit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		delete(body, "source_revision")
+		body["request_id"] = cic24c1ID(t)
+		body["generation"] = ws["generation"]
+		response := cic24c3CallRaw(t, s.routes(), "/api/takes", body)
+		if (response.Code != http.StatusBadRequest && response.Code != http.StatusUnprocessableEntity) || !strings.Contains(response.Body.String(), "source_revision") {
 			t.Fatalf("missing source receipt: %d %s", response.Code, response.Body)
 		}
 		if takes := s.takes.Takes(); len(takes) != 0 {

@@ -170,6 +170,79 @@ func TestDriveDoesNotAllocate(t *testing.T) {
 	}
 }
 
+func TestDriveStaticShapeBitIdentical(t *testing.T) {
+	const rate = 48_000
+	for _, shape := range []DriveShape{Soft, Hard, Fold, Diode} {
+		full, err := NewDrive(rate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		static, err := NewDrive(rate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		params := DriveParams{Shape: shape, GainDB: 18, ToneHz: 12_000, Mix: 1}
+		if err := full.SetParamsImmediate(params); err != nil {
+			t.Fatal(err)
+		}
+		if err := static.SetParamsImmediate(params); err != nil {
+			t.Fatal(err)
+		}
+		static.SetStaticShape(true)
+		if !static.StaticShape() || !static.staticFastPath() {
+			t.Fatalf("shape %d: static fast path not engaged", shape)
+		}
+		full.Reset()
+		static.Reset()
+		if static.LatencyFrames() != 21 {
+			t.Fatalf("shape %d: static latency %d want 21", shape, static.LatencyFrames())
+		}
+		for i := 0; i < 6000; i++ {
+			var inL, inR float32
+			if i < 250 || i > 400 {
+				inL = float32(0.6 * math.Sin(2*math.Pi*440*float64(i)/rate))
+				inR = float32(0.4 * math.Sin(2*math.Pi*660*float64(i)/rate+0.3))
+			}
+			wantL, wantR := full.Process(inL, inR)
+			gotL, gotR := static.Process(inL, inR)
+			if math.Float32bits(gotL) != math.Float32bits(wantL) || math.Float32bits(gotR) != math.Float32bits(wantR) {
+				t.Fatalf("shape %d frame %d: static (%g,%g) != full (%g,%g)",
+					shape, i, gotL, gotR, wantL, wantR)
+			}
+		}
+		if static.Fault() || full.Fault() {
+			t.Fatalf("shape %d: unexpected fault static=%v full=%v", shape, static.Fault(), full.Fault())
+		}
+	}
+}
+
+func TestDriveStaticShapeGatingAndNoAlloc(t *testing.T) {
+	drive, _ := NewDrive(48_000)
+	drive.SetStaticShape(true)
+	params := DriveParams{Shape: Hard, GainDB: 12, ToneHz: 12_000, Mix: 0.5}
+	if err := drive.SetParamsImmediate(params); err != nil {
+		t.Fatal(err)
+	}
+	if drive.staticFastPath() {
+		t.Fatal("static fast path engaged below Mix 1")
+	}
+	params.Mix = 1
+	if err := drive.SetParamsImmediate(params); err != nil {
+		t.Fatal(err)
+	}
+	drive.Reset()
+	if !drive.staticFastPath() {
+		t.Fatal("static fast path not engaged at Mix 1 with fixed shape")
+	}
+	if count := testing.AllocsPerRun(1_000, func() { drive.Process(.25, -.25) }); count != 0 {
+		t.Fatalf("static drive process allocated %g times", count)
+	}
+	drive.SetStaticShape(false)
+	if drive.StaticShape() {
+		t.Fatal("static shape still reported after disengaging")
+	}
+}
+
 var benchmarkDriveOutput float32
 
 func BenchmarkDriveProcess(b *testing.B) {

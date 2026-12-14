@@ -81,23 +81,23 @@ type sceneGroupBusParameters struct {
 }
 
 type groupBusEngineState struct {
-	groupBuses        []groupBusState
-	groupBusOrder     []int
-	trackBusSends     [][]groupBusBusSend
-	hasGroupBuses      bool
-	hasTrackSidechain  bool
-	hasBusSidechain    bool
+	groupBuses          []groupBusState
+	groupBusOrder       []int
+	trackBusSends       [][]groupBusBusSend
+	hasGroupBuses       bool
+	hasTrackSidechain   bool
+	hasBusSidechain     bool
 	hasPreAlignBusSends bool
-	sidechainTap       []Stereo
-	keyTap             []Stereo // the track before its alignment delay; only keyed gates read it
-	sidechainSource    []bool
-	trackRetDelayPre   []*mix.Delay
-	trackRetDelayPost  []*mix.Delay
-	trackTapDelay      []*mix.Delay
-	compSidechainDelay *mix.Delay
-	sidechainOrder     []int
-	renderedCache     []Stereo
-	renderedDone      []bool
+	sidechainTap        []Stereo
+	keyTap              []Stereo // the track before its alignment delay; only keyed gates read it
+	sidechainSource     []bool
+	trackRetDelayPre    []*mix.Delay
+	trackRetDelayPost   []*mix.Delay
+	trackTapDelay       []*mix.Delay
+	compSidechainDelay  *mix.Delay
+	sidechainOrder      []int
+	renderedCache       []Stereo
+	renderedDone        []bool
 }
 
 //go:noinline
@@ -575,8 +575,8 @@ func (e *Engine) addGroupBusFrame(groupBus uint8, left, right float32) {
 }
 
 func (e *Engine) trackSidechainActive() bool { return e.hasTrackSidechain }
-func (e *Engine) needsSerialTracks() bool     { return e.hasTrackSidechain || e.hasPreAlignBusSends }
-func (e *Engine) groupBusesActive() bool      { return e.hasGroupBuses }
+func (e *Engine) needsSerialTracks() bool    { return e.hasTrackSidechain || e.hasPreAlignBusSends }
+func (e *Engine) groupBusesActive() bool     { return e.hasGroupBuses }
 
 func (e *Engine) cachedTrackFrame(track int) (float32, float32, bool) {
 	if !e.renderedDone[track] {

@@ -43,15 +43,17 @@ const (
 	VoiceDrums
 	VoiceGraph
 	VoicePiano
-	VoiceGuitar              // explicitly experimental physical model and amp
-	VoiceModal     VoiceKind = 6
-	VoiceAudio     VoiceKind = 8
-	VoiceSample    VoiceKind = 9
-	VoicePrepared  VoiceKind = 10
-	VoiceGraphPoly VoiceKind = 11
-	VoiceKeys      VoiceKind = 12
-	VoiceWavetable VoiceKind = 13
-	VoiceGranular  VoiceKind = 14
+	VoiceGuitar                 // explicitly experimental physical model and amp
+	VoiceModal        VoiceKind = 6
+	VoiceAudio        VoiceKind = 8
+	VoiceSample       VoiceKind = 9
+	VoicePrepared     VoiceKind = 10
+	VoiceGraphPoly    VoiceKind = 11
+	VoiceKeys         VoiceKind = 12
+	VoiceWavetable    VoiceKind = 13
+	VoiceGranular     VoiceKind = 14
+	VoiceBrassSection VoiceKind = 15
+	VoiceBandChimes   VoiceKind = 16
 )
 
 type KitLaneKind uint8
@@ -62,6 +64,7 @@ const (
 	KitLaneGraph
 	KitLaneModeled
 	KitLaneSampler // one note of a sample pack; lanes of one pack share its voices
+	KitLaneBattery // persistent marching-battery drum (band builds only)
 )
 
 // KitLaneBinding selects one voice for a named drum source lane. Zero means
@@ -84,6 +87,12 @@ type KitLaneBinding struct {
 	SampleLevelDB float64      `json:",omitempty"`
 	SamplePan     float64      `json:",omitempty"`
 	Pack          *PackFactory `json:"-"`
+	// Battery lanes bind a persistent marching drum by role. Build-gated in
+	// the kit: tinygo core builds reject them at preparation time.
+	BatteryRole        modeledkit.BandDrumRole `json:",omitempty"`
+	BatteryLevelDB     float64                 `json:",omitempty"`
+	BatteryPan         float64                 `json:",omitempty"`
+	BatteryRollEnabled bool                    `json:",omitempty"`
 }
 
 type TrackConfig struct {
@@ -102,6 +111,7 @@ type TrackConfig struct {
 	Prepared     StereoVoiceFactory        `json:"-"`
 	PreparedClip bool                      `json:"-"`
 	Keys         *keyboard.Spec            `json:",omitempty"`
+	Brass        *BrassSectionConfig       `json:",omitempty"`
 	GainDB       float64
 	GainSet      bool
 	Pan          float64
@@ -214,6 +224,10 @@ type Config struct {
 	// GroupBuses holds up to MaxGroupBuses user-declared intermediate mix buses
 	// (native builds only).
 	GroupBuses []GroupBusConfig `json:",omitempty"`
+	// BandStage places every active track on the shared band stage (band
+	// builds only). Nil or disabled leaves the existing mix bit-identical.
+	// It is last for the same offset reason as LiveParams above.
+	BandStage *BandStageConfig `json:",omitempty"`
 }
 
 // DefaultParallelWaitFloor is the production parallel lane wait floor.
@@ -269,6 +283,7 @@ type voiceSlot struct {
 	acidTarget                     acid.Params
 	drumTargets                    [drum.LaneCount]drum.Params
 	voiceSlotProVoices
+	voiceSlotBandVoices
 	voiceSlotStrip
 }
 
@@ -323,30 +338,31 @@ type Engine struct {
 	compMusic                    *fx.Compressor
 	routing                      *routingState
 	groupBusEngineState
+	engineBandStage
 	masterLevelEngineState
-	compSidechainTrack          int
-	masterGain                  float32
-	masterProcessor             StereoProcessor
-	masterBiasL, masterBiasR    float32
-	taps                        []TapFrame
-	musicBusMute, musicBusSolo  bool
-	sfxBusMute, sfxBusSolo      bool
-	masterMute, masterSolo      bool
-	commands                    [CommandCapacity]cmd.Command
-	commandRead, commandWrite   uint16
-	messages                    [MessageCapacity]cmd.Message
-	performanceMessages         []cmd.Message
-	messageRead, messageWrite   uint32
-	overflowMessages            [2]cmd.Message
-	overflowRead, overflowLen   uint8
-	pending                     [CommandCapacity]cmd.Command
-	pendingLen                  int
-	flushLimit                  int // pending entries that arrived before the command being applied, or -1
-	automation                  []cmd.Command
-	automationIndex             int
-	automationTick              int64
-	automationLanes             []automationLane // Distinct parameters the timeline moves.
-	automationCycle             int64
+	compSidechainTrack         int
+	masterGain                 float32
+	masterProcessor            StereoProcessor
+	masterBiasL, masterBiasR   float32
+	taps                       []TapFrame
+	musicBusMute, musicBusSolo bool
+	sfxBusMute, sfxBusSolo     bool
+	masterMute, masterSolo     bool
+	commands                   [CommandCapacity]cmd.Command
+	commandRead, commandWrite  uint16
+	messages                   [MessageCapacity]cmd.Message
+	performanceMessages        []cmd.Message
+	messageRead, messageWrite  uint32
+	overflowMessages           [2]cmd.Message
+	overflowRead, overflowLen  uint8
+	pending                    [CommandCapacity]cmd.Command
+	pendingLen                 int
+	flushLimit                 int // pending entries that arrived before the command being applied, or -1
+	automation                 []cmd.Command
+	automationIndex            int
+	automationTick             int64
+	automationLanes            []automationLane // Distinct parameters the timeline moves.
+	automationCycle            int64
 	automationOverrideState
 	layerMask                   trackMask // effective: layerAuthored gated by the macro layer tables
 	layerAuthored               trackMask // set by scenes, OpSetLayerMask and source-off; never by macros
@@ -436,7 +452,7 @@ func (e *Engine) TrackPackNoteValidator(track int) func(note, velocity uint8) bo
 
 // TrackPolyphonic reports an immutable voice-mode capability to native hosts.
 func (e *Engine) TrackPolyphonic(track int) bool {
-	return track >= 0 && track < e.tracks && (e.voices[track].poly != nil || e.voices[track].legacyPoly != nil || e.voices[track].packNotes != nil || sampleExpressionEnabled && e.voices[track].sampler != nil || proVoicesEnabled && isProVoiceKind(e.voices[track].kind))
+	return track >= 0 && track < e.tracks && (e.voices[track].poly != nil || e.voices[track].legacyPoly != nil || e.voices[track].packNotes != nil || sampleExpressionEnabled && e.voices[track].sampler != nil || proVoicesEnabled && isProVoiceKind(e.voices[track].kind) || bandVoicesEnabled && isBandVoiceKind(e.voices[track].kind))
 }
 
 // MacroValue reports the current and target values for a macro ID. Invalid IDs return zero values.
@@ -557,6 +573,11 @@ func NewFromConfig(cfg *Config) (*Engine, error) {
 	voices, err := e.initTrackVoices(cfg)
 	if err != nil {
 		return nil, err
+	}
+	if bandVoicesEnabled && cfg.BandStage != nil {
+		if err := e.initBandStage(cfg); err != nil {
+			return nil, err
+		}
 	}
 	if trackSidechainEnabled || groupBusesEnabled {
 		if err := e.initSidechain(cfg); err != nil {
@@ -749,6 +770,9 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 			if err != nil {
 				return 0, err
 			}
+			if bandVoicesEnabled && v.insert != nil && spec.InsertDrive.Mix == 1 && bandDriveStaticEligible(cfg, i) {
+				v.insert.SetStaticShape(true)
+			}
 			v.insert.Reset()
 		}
 		trackLatency := trackInsertLatency(spec, cfg.SampleRate)
@@ -817,6 +841,9 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 			if err == nil {
 				for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
 					v.drumTargets[lane] = v.drums.Params(lane)
+				}
+				if bandVoicesEnabled {
+					e.setDrumBandRank(i)
 				}
 			}
 		case VoiceModal:
@@ -922,6 +949,13 @@ func (e *Engine) initTrackVoices(cfg *Config) (int, error) {
 			var proVoices int
 			proVoices, err = e.initProVoice(i, spec)
 			voices += proVoices
+		case VoiceBrassSection, VoiceBandChimes:
+			if !bandVoicesEnabled {
+				return 0, engineError("unknown voice kind")
+			}
+			var bandVoices int
+			bandVoices, err = e.initBandVoice(i, spec, cfg)
+			voices += bandVoices
 		default:
 			return 0, engineError("unknown voice kind")
 		}
@@ -1005,7 +1039,7 @@ func (e *Engine) loadPatterns(cfg *Config) error {
 			}
 			for step := uint8(0); step < pattern.Len; step++ {
 				kind := e.voices[track].kind
-				if pattern.Chords[step].Count > 0 && e.voices[track].poly == nil && kind != VoicePiano && (!sampleChordsEnabled || kind != VoiceSample && kind != VoicePrepared) && (!keysEnabled || kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(kind)) {
+				if pattern.Chords[step].Count > 0 && e.voices[track].poly == nil && kind != VoicePiano && (!sampleChordsEnabled || kind != VoiceSample && kind != VoicePrepared) && (!keysEnabled || kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(kind)) && (!bandVoicesEnabled || !isBandVoiceKind(kind)) {
 					return engineError("chord pattern requires a polyphonic graph track")
 				}
 			}
@@ -1317,6 +1351,9 @@ func (e *Engine) Reset() {
 		_ = e.tapeA.SetTempo(e.bpmMilli)
 	}
 	e.resetSignalHistory()
+	if bandVoicesEnabled {
+		e.resetBandStage()
+	}
 	meterMap := e.transport.MeterMap()
 	e.transport, _ = seq.NewTransport(e.sampleRate, e.bpmMilli)
 	e.transport.SetMeterMap(meterMap)
@@ -1823,6 +1860,9 @@ func (e *Engine) apply(c cmd.Command) {
 		if proVoicesEnabled && isProVoiceKind(v.kind) && e.patterns[track].playingNote != 0 {
 			e.releaseProVoicePattern(track)
 		}
+		if bandVoicesEnabled && isBandVoiceKind(v.kind) && e.patterns[track].playingNote != 0 && !slide {
+			e.releaseBandVoicePattern(track)
+		}
 		e.tapRelease(track, e.transport.Tick())
 		e.patterns[track].playingNote = 0
 		e.patterns[track].heldValid = false
@@ -1858,6 +1898,11 @@ func (e *Engine) apply(c cmd.Command) {
 				e.fault(FaultVoiceUnsupported)
 				return
 			}
+		case VoiceBrassSection, VoiceBandChimes:
+			if !bandVoicesEnabled || e.noteOnBandVoice(v, note, velocity, slide, accent) != nil {
+				e.fault(FaultVoiceUnsupported)
+				return
+			}
 		case VoiceGraphPoly:
 			v.legacyPoly.NoteOn(note, velocity, slide)
 		case VoicePrepared:
@@ -1875,7 +1920,7 @@ func (e *Engine) apply(c cmd.Command) {
 			e.fault(FaultVoiceUnsupported)
 			return
 		}
-		if performed := e.patterns[track].performed; performed != nil && (v.kind == VoicePiano || v.kind == VoiceGraphPoly || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind)) {
+		if performed := e.patterns[track].performed; performed != nil && (v.kind == VoicePiano || v.kind == VoiceGraphPoly || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind) || bandVoicesEnabled && isBandVoiceKind(v.kind)) {
 			performed.live[note/64] |= uint64(1) << (note % 64)
 		}
 		v.expressionGroup = expression.Group{}
@@ -1897,7 +1942,7 @@ func (e *Engine) apply(c cmd.Command) {
 		}
 	case cmd.OpNoteExpression:
 		v := &e.voices[c.Track]
-		if v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind) || !sampleExpressionEnabled && v.kind == VoiceSample || v.packNotes != nil {
+		if v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind) || bandVoicesEnabled && isBandVoiceKind(v.kind) || !sampleExpressionEnabled && v.kind == VoiceSample || v.packNotes != nil {
 			e.fault(FaultVoiceUnsupported)
 			return
 		}
@@ -1935,7 +1980,7 @@ func (e *Engine) apply(c cmd.Command) {
 			e.fault(FaultNoteRange)
 			return
 		}
-		if v.kind != VoiceDrums && v.kind != VoicePiano && (!keysEnabled || v.kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(v.kind)) && c.Index != 0 && c.Index != 0xffff && (!v.noteActive || c.Index != v.noteIdentity) && !(v.kind == VoiceGraph && v.noteIdentity == 0 && c.Index >= MonoNoteOffPitchFlag && c.Index < MonoNoteOffPitchFlag+128) && v.kind != VoiceGraphPoly {
+		if v.kind != VoiceDrums && v.kind != VoicePiano && (!keysEnabled || v.kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(v.kind)) && (!bandVoicesEnabled || !isBandVoiceKind(v.kind)) && c.Index != 0 && c.Index != 0xffff && (!v.noteActive || c.Index != v.noteIdentity) && !(v.kind == VoiceGraph && v.noteIdentity == 0 && c.Index >= MonoNoteOffPitchFlag && c.Index < MonoNoteOffPitchFlag+128) && v.kind != VoiceGraphPoly {
 			return
 		}
 		if e.voices[c.Track].kind == VoiceDrums && c.Index >= uint16(drum.LaneCount) {
@@ -1950,7 +1995,7 @@ func (e *Engine) apply(c cmd.Command) {
 			e.tapRelease(int(c.Track), e.transport.Tick())
 		}
 		e.noteOff(int(c.Track), index)
-		if e.voices[c.Track].kind != VoicePiano && (!keysEnabled || e.voices[c.Track].kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(e.voices[c.Track].kind)) || c.Index == 0xffff {
+		if e.voices[c.Track].kind != VoicePiano && (!keysEnabled || e.voices[c.Track].kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(e.voices[c.Track].kind)) && (!bandVoicesEnabled || !isBandVoiceKind(e.voices[c.Track].kind)) || c.Index == 0xffff {
 			e.patterns[c.Track].playingNote = 0
 			e.patterns[c.Track].heldValid = false
 		}
@@ -2481,7 +2526,7 @@ func (e *Engine) noteOff(track int, lane uint16) {
 		if lane == 0xffff {
 			e.releasePerformed(track, e.transport.Tick())
 			performed.live = [2]uint64{}
-		} else if lane < 128 && (v.kind == VoicePiano || v.kind == VoiceGraphPoly || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind)) {
+		} else if lane < 128 && (v.kind == VoicePiano || v.kind == VoiceGraphPoly || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind) || bandVoicesEnabled && isBandVoiceKind(v.kind)) {
 			performed.live[lane/64] &^= uint64(1) << (lane % 64)
 			if performed.gates[lane].id != 0 {
 				return // a live key release cannot end an independently held performance gate
@@ -2525,6 +2570,10 @@ func (e *Engine) noteOff(track int, lane uint16) {
 	case VoiceWavetable, VoiceGranular:
 		if proVoicesEnabled {
 			e.noteOffProVoice(v, lane)
+		}
+	case VoiceBrassSection, VoiceBandChimes:
+		if bandVoicesEnabled {
+			e.noteOffBandVoice(v, lane)
 		}
 	case VoiceGraphPoly:
 		if lane < 128 {
@@ -2595,6 +2644,10 @@ func (e *Engine) resetVoice(track int) {
 	case VoiceWavetable, VoiceGranular:
 		if proVoicesEnabled {
 			e.resetProVoice(v)
+		}
+	case VoiceBrassSection, VoiceBandChimes:
+		if bandVoicesEnabled {
+			e.resetBandVoice(v)
 		}
 	case VoiceDrums:
 		v.drums.Reset()

@@ -85,6 +85,49 @@ func PrepareParamValidators(cfg *Config) ([MaxTracks]PreviewParamValidator, erro
 	return validators, nil
 }
 
+// diagUint renders a small unsigned diagnostic number without importing
+// fmt/strconv into the kernel. Cold paths only.
+func diagUint(v uint64) string {
+	if v == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	for i := len(buf); v > 0; {
+		i--
+		buf[i] = byte('0' + v%10)
+		v /= 10
+		if v == 0 {
+			return string(buf[i:])
+		}
+	}
+	return "0"
+}
+
+// samplerLaneError wraps a sampler-lane preparation failure with the kit
+// binding: lane name, sampler ID, note and source manifest. Cold path only.
+func samplerLaneError(lane drum.Lane, binding *KitLaneBinding, err error) error {
+	name := binding.Sampler
+	manifest := ""
+	if binding.Pack != nil {
+		if name == "" {
+			name = binding.Pack.SamplerName
+		}
+		manifest = binding.Pack.ManifestPath
+	}
+	if name == "" {
+		name = "unknown sampler"
+	}
+	if manifest == "" {
+		manifest = "unknown manifest"
+	}
+	laneName := "unknown lane"
+	if lane < drum.LaneCount {
+		laneName = drum.Names[lane]
+	}
+	return engineError("sampler kit lane " + laneName + " (sampler \"" + name + "\", manifest \"" + manifest +
+		"\") note " + diagUint(uint64(binding.SampleNote)) + ": " + err.Error())
+}
+
 func preparedDrumParamValidator(kit *drum.Kit) PreviewParamValidator {
 	validator := PreviewParamValidator{drums: true}
 	for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
@@ -178,6 +221,11 @@ func prepareDrumKit(spec *TrackConfig, sampleRate int, seed uint32, unloaded boo
 					p.Pan = binding.GraphPan
 					err = kit.SetParams(lane, p)
 				}
+			case KitLaneBattery:
+				if !bandVoicesEnabled {
+					return nil, 0, engineError("unknown kit lane kind")
+				}
+				err = kit.BindBattery(lane, binding.BatteryRole, binding.BatteryLevelDB, binding.BatteryPan, binding.BatteryRollEnabled)
 			case KitLaneModeled:
 				err = kit.SetModeled(lane, binding.Model, binding.ModelParams, binding.ModelLevelDB, binding.ModelPan)
 			case KitLaneSampler:
@@ -200,14 +248,23 @@ func prepareDrumKit(spec *TrackConfig, sampleRate int, seed uint32, unloaded boo
 				if bank == nil {
 					bank, err = binding.Pack.NewSamplerBank(sampleRate)
 					if err != nil {
-						return nil, 0, err
+						return nil, 0, samplerLaneError(lane, binding, err)
 					}
 					banks[bankCount].pack, banks[bankCount].bank = binding.Pack, bank
 					bankCount++
 					// Each distinct bank owns an instrument with the sampler's whole voice pool.
 					voices += binding.Pack.VoiceCount()
 				}
+				if bank.SamplerName == "" {
+					bank.SamplerName = binding.Sampler
+				}
+				if bank.ManifestPath == "" {
+					bank.ManifestPath = binding.Pack.ManifestPath
+				}
 				err = kit.SetSampler(lane, bank, binding.SampleNote, binding.SampleLevelDB, binding.SamplePan)
+				if err != nil {
+					err = samplerLaneError(lane, binding, err)
+				}
 			default:
 				return nil, 0, engineError("unknown kit lane kind")
 			}

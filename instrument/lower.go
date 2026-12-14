@@ -2,6 +2,7 @@ package instrument
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +37,13 @@ func LowerWithModulators(program *Program, overrides map[string]string, modulato
 		return out, fmt.Errorf("invalid instrument program")
 	}
 	out.Vibrato = program.Vibrato
+	if program.AcousticMode {
+		if math.IsNaN(float64(program.AcousticReleaseMS)) || math.IsInf(float64(program.AcousticReleaseMS), 0) || program.AcousticReleaseMS < 0 {
+			return out, fmt.Errorf("invalid acoustic release time")
+		}
+		out.Flags |= graph.FlagAcousticMode
+		out.AcousticReleaseMS = program.EffectiveAcousticReleaseMS()
+	}
 	declared := make(map[string]bool)
 	for _, node := range program.Nodes {
 		if node.Op == "param" {
@@ -199,6 +207,10 @@ func kernelOp(n Node) (graph.Op, error) {
 		return graph.Exp2, nil
 	case "clamp":
 		return graph.Clamp, nil
+	case "bandpass":
+		return graph.Bandpass, nil
+	case "crowd":
+		return graph.Crowd, nil
 	}
 	return 0, fmt.Errorf("unsupported graph operation %q", n.Op)
 }

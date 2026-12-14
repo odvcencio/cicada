@@ -69,8 +69,12 @@ func TestTakeRoutesAcceptUnchangedSelection(t *testing.T) {
 					t.Fatal(err)
 				}
 				studioStripWriteReceiptFields(gotDoc)
-				gotBody, _ := json.Marshal(gotDoc)
-				if !bytes.Equal(gotBody, bytes.TrimSpace(want)) {
+				wantDoc := map[string]any{}
+				if err := json.Unmarshal(want, &wantDoc); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(gotDoc, wantDoc) {
+					gotBody, _ := json.Marshal(gotDoc)
 					t.Fatalf("take response\n got: %s\nwant: %s", gotBody, want)
 				}
 			}

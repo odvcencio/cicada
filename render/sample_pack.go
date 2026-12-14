@@ -14,7 +14,8 @@ type packVoice struct {
 	instrument *sample.Instrument
 	handle     sample.Handle
 	fault      error
-	heldNotes  [4]heldNote
+	pack       string
+	heldNotes  [16]heldNote
 	held       int
 }
 
@@ -66,7 +67,7 @@ func (v *packVoice) start(note, velocity uint8, slide bool) {
 				return
 			}
 		}
-		v.fault = fmt.Errorf("sample note has no baseline zone")
+		v.fault = fmt.Errorf("sample note %d has no baseline zone in pack %s", note, v.pack)
 		return
 	}
 	if v.fault != nil {
@@ -109,10 +110,7 @@ func preparePackVoices(score *notation.Score, opts Options) (map[string]*instrum
 	if err != nil {
 		return nil, err
 	}
-	dir := opts.AssetDir
-	if dir == "" {
-		dir = "."
-	}
+	_, dir, _ := ResolveRoots(opts)
 	// Open every pack and count it against the cap, from its manifest, before
 	// any audio is decoded: a score over the cap is refused without allocating
 	// any of its packs.
@@ -139,6 +137,18 @@ func preparePackVoices(score *notation.Score, opts Options) (map[string]*instrum
 			return nil, fmt.Errorf("sampler %s: %w", o.sampler.Name, err)
 		}
 		p.Manifest.Config.Voices = o.sampler.Voices
+		if o.sampler.AttackMS != nil {
+			p.Manifest.Config.Amp.Attack = *o.sampler.AttackMS
+		}
+		if o.sampler.DecayMS != nil {
+			p.Manifest.Config.Amp.Decay = *o.sampler.DecayMS
+		}
+		if o.sampler.Sustain != nil {
+			p.Manifest.Config.Amp.Sustain = *o.sampler.Sustain
+		}
+		if o.sampler.ReleaseMS != nil {
+			p.Manifest.Config.Amp.Release = *o.sampler.ReleaseMS
+		}
 		p.Manifest.Config.Humanize.Seed = score.Seed
 		banks[o.sampler.Name] = p
 	}
@@ -171,7 +181,7 @@ func legacyBaseline(p *instrumentpack.Prepared, rate int) (*packVoice, error) {
 			zones[found] = z
 		}
 	}
-	v := &packVoice{}
+	v := &packVoice{pack: p.Manifest.ID}
 	for _, z := range zones {
 		z.Region.Crossfade = 0
 		pool, err := sample.NewPool(rate, p.Manifest.Config.Voices, z.Region)

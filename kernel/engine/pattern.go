@@ -187,7 +187,7 @@ func changePattern(updated *seq.Pattern, c cmd.Command, kind VoiceKind, poly boo
 		updated.Steps[c.Index] = c.Arg0
 		updated.Chords[c.Index] = seq.ChordStep{}
 	case cmd.OpSetChordStep:
-		if !poly && kind != VoicePiano && (!keysEnabled || kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(kind)) {
+		if !poly && kind != VoicePiano && (!keysEnabled || kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(kind)) && (!bandVoicesEnabled || !isBandVoiceKind(kind)) {
 			return FaultChordUnsupported
 		}
 		notes, count, err := cmd.DecodeChordPayload(c)
@@ -827,8 +827,14 @@ func (e *Engine) processPatternEvents(kind seq.EventKind) {
 							e.releaseKeysPattern(track)
 						} else if proVoicesEnabled && isProVoiceKind(e.voices[track].kind) {
 							e.releaseProVoicePattern(track)
+						} else if bandVoicesEnabled && isBandVoiceKind(e.voices[track].kind) {
+							e.releaseBandVoicePattern(track)
 						} else if sampleExpressionEnabled && e.voices[track].sampler != nil {
 							e.voices[track].sampler.ReleaseCohort(sampleCohort(graph.Cohort{NoteID: item.event.NoteID, Generation: uint64(item.generation)}))
+						} else if sampleChordsEnabled && e.voices[track].kind == VoicePrepared && e.voices[track].packNotes != nil {
+							// Release only this step's cohort, so an overlapping
+							// later chord step keeps sounding.
+							e.voices[track].packNotes.releaseCohort(graph.Cohort{NoteID: item.event.NoteID, Generation: uint64(item.generation)})
 						} else {
 							e.noteOff(track, 0xffff)
 						}
@@ -915,7 +921,16 @@ func (e *Engine) processPatternEvents(kind seq.EventKind) {
 					notes[0] = event.Note
 				}
 				for n := uint8(0); n < count; n++ {
-					if e.voices[track].prepared.NoteOn(notes[n], event.Velocity) != nil {
+					var err error
+					if sampleChordsEnabled && e.voices[track].packNotes != nil {
+						// One per-step cohort for the whole chord: every note
+						// attacks in this same event, before the next frame
+						// renders, so simultaneous notes share one frame.
+						err = e.voices[track].packNotes.noteOnCohort(notes[n], event.Velocity, graph.Cohort{NoteID: event.NoteID, Generation: uint64(item.generation)}, expression.Sustain)
+					} else {
+						err = e.voices[track].prepared.NoteOn(notes[n], event.Velocity)
+					}
+					if err != nil {
 						e.fault(FaultPreparedVoice)
 						return
 					}
@@ -952,6 +967,10 @@ func (e *Engine) processPatternEvents(kind seq.EventKind) {
 				}
 			case VoiceWavetable, VoiceGranular:
 				if proVoicesEnabled && !e.noteOnProVoicePattern(track, p, event) {
+					return
+				}
+			case VoiceBrassSection, VoiceBandChimes:
+				if bandVoicesEnabled && !e.noteOnBandVoicePattern(track, p, event) {
 					return
 				}
 			case VoiceDrums:
@@ -1009,6 +1028,10 @@ func (e *Engine) applyStepExpression(track int, params seq.Expression) {
 			if err := v.sampler.SetExpression(v.samplerNote, params); err != nil {
 				e.fault(FaultVoiceUnsupported)
 			}
+		}
+	case VoiceBrassSection:
+		if bandVoicesEnabled {
+			e.applyBandVoiceExpression(track, params)
 		}
 	}
 }

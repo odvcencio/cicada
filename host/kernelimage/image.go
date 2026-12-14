@@ -173,6 +173,70 @@ func (r *reader) f64() (float64, error) {
 // version 15 layout for graph polyphony, schedules, and prepared audio. The decoded Config is separately
 // validated by engine.New before any audio is produced.
 func Encode(cfg engine.Config) ([]byte, error) {
+	image, _, err := encode(cfg, Options{})
+	return image, err
+}
+
+func encode(cfg engine.Config, opts Options) ([]byte, []Need, error) {
+	needs := &needTable{external: opts.ExternalPCM}
+	image, err := encodeImage(cfg, opts, needs)
+	return image, needs.list, err
+}
+
+// validateImageFields runs validateUnifiedFields, lifting its chord-kind
+// gate for the band voices only: brass-section and band-chime tracks are
+// polyphonic by construction in the engine, so a chord on one is valid
+// there even though the gate predates them. Their chords are still fully
+// validated by Pattern.Validate below, with the real payload restored.
+func validateImageFields(cfg *engine.Config) error {
+	if !bandDecodeEnabled {
+		return validateUnifiedFields(cfg)
+	}
+	type savedChords struct {
+		track, slot int
+		chords      [64]seq.ChordStep
+	}
+	var saved []savedChords
+	if len(cfg.Patterns) != 0 {
+		for track := 0; track < cfg.Tracks && track < len(cfg.Track) && track < len(cfg.Patterns); track++ {
+			if cfg.Track[track].Kind != engine.VoiceBrassSection && cfg.Track[track].Kind != engine.VoiceBandChimes {
+				continue
+			}
+			for slot := range cfg.Patterns[track].Slots {
+				pattern := &cfg.Patterns[track].Slots[slot]
+				if pattern.Chords != ([64]seq.ChordStep{}) {
+					saved = append(saved, savedChords{track, slot, pattern.Chords})
+					pattern.Chords = [64]seq.ChordStep{}
+				}
+			}
+		}
+	}
+	err := validateUnifiedFields(cfg)
+	for _, entry := range saved {
+		cfg.Patterns[entry.track].Slots[entry.slot].Chords = entry.chords
+	}
+	if err != nil {
+		return err
+	}
+	if !bandDecodeEnabled {
+		return nil
+	}
+	for _, entry := range saved {
+		pattern := &cfg.Patterns[entry.track].Slots[entry.slot]
+		if pattern.Len == 0 {
+			continue
+		}
+		if err := pattern.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, error) {
+	if opts.Band {
+		prunePacks(&cfg)
+	}
 	if len(cfg.Automation) > 65535 {
 		return nil, imageError("portable images hold at most 65535 prepared controls; this score has " + strconv.Itoa(len(cfg.Automation)) + ". Native playback and render take more")
 	}
@@ -211,7 +275,15 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	if len(cfg.LiveParams) != 0 {
 		return nil, imageError("portable images cannot move an authored instrument parameter while it plays")
 	}
-	if cfg.Tracks > limits.PortableMaxTracks || cfg.MaxVoices > limits.PortableMaxVoices {
+	if !opts.Band {
+		if text := bandSubstratePortableRefusal(&cfg); text != "" {
+			return nil, imageError(text)
+		}
+	}
+	if cfg.Tracks > limits.PortableMaxTracks || cfg.MaxVoices > opts.maxVoices() {
+		if opts.Band {
+			return nil, imageError("band images support at most 16 tracks and 128 allocated voices; lower the voices of the samplers")
+		}
 		return nil, imageError("portable browser/WAM exports support at most 16 tracks and 32 allocated voices; use native playback or WAV/stems for larger projects")
 	}
 	if cfg.Streaming != nil {
@@ -220,7 +292,7 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	if cfg.MasterProcessor != nil {
 		return nil, imageError("prepared master processor must be loaded separately from the project image")
 	}
-	if cfg.Tracks < 1 || cfg.Tracks > 16 || cfg.MaxVoices < 1 || cfg.MaxVoices > 32 ||
+	if cfg.Tracks < 1 || cfg.Tracks > 16 || cfg.MaxVoices < 1 || cfg.MaxVoices > opts.maxVoices() ||
 		cfg.SampleRate < 1 || uint64(cfg.SampleRate) > math.MaxUint32 ||
 		cfg.BPMMilli < 0 || uint64(cfg.BPMMilli) > math.MaxUint32 ||
 		cfg.MaxBlock < 1 || cfg.MaxBlock > 4096 ||
@@ -297,6 +369,16 @@ func Encode(cfg engine.Config) ([]byte, error) {
 		if spec.Kind == engine.VoiceGuitar || keysImageEnabled && spec.Kind == engine.VoiceKeys {
 			version = max(version, uint16(guitarImageVersion))
 		}
+		if opts.Band && (spec.Kind == engine.VoiceBrassSection || spec.Kind == engine.VoiceBandChimes) {
+			version = max(version, uint16(UnifiedImageVersion))
+		}
+		if spec.Kit != nil {
+			for _, binding := range spec.Kit {
+				if opts.Band && binding.Kind == engine.KitLaneBattery {
+					version = max(version, uint16(UnifiedImageVersion))
+				}
+			}
+		}
 		if spec.Polyphony != 0 && (spec.Polyphony != 4 || spec.Kind != engine.VoiceGraph) {
 			return nil, imageError("invalid polyphony image mode")
 		}
@@ -336,7 +418,7 @@ func Encode(cfg engine.Config) ([]byte, error) {
 					return nil, imageError("unused slot contains chord payload")
 				}
 				for i, chord := range pattern.Chords {
-					if chord.Count > 0 && (spec.Polyphony != 4 && spec.Kind != engine.VoicePiano && (!keysImageEnabled || spec.Kind != engine.VoiceKeys) || i >= int(pattern.Len)) {
+					if chord.Count > 0 && (spec.Polyphony != 4 && spec.Kind != engine.VoicePiano && (!keysImageEnabled || spec.Kind != engine.VoiceKeys) && !(opts.Band && isSamplerKind(spec.Kind)) && !(opts.Band && (spec.Kind == engine.VoiceBrassSection || spec.Kind == engine.VoiceBandChimes)) || i >= int(pattern.Len)) {
 						return nil, imageError("chord payload requires an active polyphonic step")
 					}
 					if chord.Count > 0 {
@@ -384,13 +466,13 @@ func Encode(cfg engine.Config) ([]byte, error) {
 		version = max(version, uint16(UnifiedImageVersion))
 	}
 	for _, track := range cfg.Track[:cfg.Tracks] {
-		if track.Kind == engine.VoiceAudio || track.Kind == engine.VoiceSample || track.Kind == engine.VoicePrepared {
+		if track.Kind == engine.VoiceAudio || track.Kind == engine.VoiceSample || track.Kind == engine.VoicePrepared || kitHasSampler(&track) {
 			version = max(version, uint16(UnifiedImageVersion))
 		}
 	}
 
 	if version >= UnifiedImageVersion {
-		if err := validateUnifiedFields(&cfg); err != nil {
+		if err := validateImageFields(&cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -421,6 +503,9 @@ func Encode(cfg engine.Config) ([]byte, error) {
 	}
 	if len(cfg.Meters) > 0 {
 		flags |= MeterFlag
+	}
+	if opts.Band && bandDecodeEnabled && bandSubstrateNeeded(&cfg) {
+		flags |= BandSubstrateFlag
 	}
 	w.u32(flags)
 	w.u32(uint32(cfg.BPMMilli))
@@ -462,7 +547,7 @@ func Encode(cfg engine.Config) ([]byte, error) {
 				return nil, imageError("portable images do not support track external sidechain; play and render the score natively")
 			}
 		}
-		if spec.Kind == engine.VoicePrepared {
+		if spec.Kind == engine.VoicePrepared || kitHasSampler(&spec) {
 			capabilities |= PackCapability
 		}
 		if spec.Kind == engine.VoicePiano {
@@ -673,6 +758,7 @@ func Encode(cfg engine.Config) ([]byte, error) {
 			}
 			w.byte(boolByte(spec.Kit != nil))
 			if spec.Kit != nil {
+				var kitPacks []*engine.PackFactory
 				for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
 					binding := spec.Kit[lane]
 					w.byte(byte(binding.Kind))
@@ -699,7 +785,44 @@ func Encode(cfg engine.Config) ([]byte, error) {
 						w.f64(binding.ModelLevelDB)
 						w.f64(binding.ModelPan)
 					case engine.KitLaneSampler:
-						return nil, imageError("portable images have no sampler kit lanes")
+						if !opts.Band {
+							return nil, imageError("portable images have no sampler kit lanes")
+						}
+						if binding.Pack == nil {
+							return nil, imageError("sampler kit lane has no loaded pack")
+						}
+						index := -1
+						for i, known := range kitPacks {
+							if known == binding.Pack {
+								index = i
+							}
+						}
+						if index < 0 {
+							index = len(kitPacks)
+							kitPacks = append(kitPacks, binding.Pack)
+							w.byte(byte(index))
+							w.byte(1)
+							if err := writePack(&w, binding.Pack, needs); err != nil {
+								return nil, err
+							}
+						} else {
+							w.byte(byte(index))
+							w.byte(0)
+						}
+						w.byte(binding.SampleNote)
+						w.f64(binding.SampleLevelDB)
+						w.f64(binding.SamplePan)
+					case engine.KitLaneBattery:
+						if !opts.Band {
+							return nil, imageError("battery kit lanes require a band image; encode the score as a band image (EncodeBand)")
+						}
+						if binding.BatteryRole < 0 || binding.BatteryRole >= modeledkit.BandDrumCount {
+							return nil, imageError("invalid battery drum role")
+						}
+						w.byte(byte(binding.BatteryRole))
+						w.f64(binding.BatteryLevelDB)
+						w.f64(binding.BatteryPan)
+						w.byte(boolByte(binding.BatteryRollEnabled))
 					default:
 						return nil, imageError("invalid kit lane kind")
 					}
@@ -723,7 +846,7 @@ func Encode(cfg engine.Config) ([]byte, error) {
 			if !ok || spec.PreparedClip {
 				return nil, imageError("unsupported prepared image voice")
 			}
-			if err := writePack(&w, pack); err != nil {
+			if err := writePack(&w, pack, needs); err != nil {
 				return nil, err
 			}
 		case engine.VoiceSample:
@@ -743,6 +866,41 @@ func Encode(cfg engine.Config) ([]byte, error) {
 				return nil, imageError("invalid piano sustain")
 			}
 			w.f32(spec.PianoSustain)
+		case engine.VoiceBrassSection:
+			if !opts.Band {
+				return nil, imageError("brass section voices require a band image; encode the score as a band image (EncodeBand)")
+			}
+			var brass engine.BrassSectionConfig
+			if spec.Brass != nil {
+				brass = *spec.Brass
+			}
+			if brass.RankGroup > 3 {
+				return nil, imageError("invalid brass rank group")
+			}
+			w.byte(brass.Profile)
+			w.byte(brass.Desks)
+			w.f32(brass.Spread)
+			w.f32(brass.CorrelationRho)
+			w.byte(brass.RankGroup)
+			w.byte(brass.Dynamic)
+			w.byte(boolByte(brass.AttackPack != nil))
+			if brass.AttackPack != nil {
+				if err := writePack(&w, brass.AttackPack, needs); err != nil {
+					return nil, err
+				}
+			}
+		case engine.VoiceBandChimes:
+			if !opts.Band {
+				return nil, imageError("band chime voices require a band image; encode the score as a band image (EncodeBand)")
+			}
+			rank := byte(3)
+			if spec.Brass != nil {
+				if spec.Brass.RankGroup > 3 {
+					return nil, imageError("invalid band chime rank group")
+				}
+				rank = spec.Brass.RankGroup
+			}
+			w.byte(rank)
 		case engine.VoiceKeys:
 			if !keysImageEnabled {
 				return nil, imageError("keyboard module is unavailable")
@@ -966,6 +1124,11 @@ func Encode(cfg engine.Config) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if flags&bandImageFlags != 0 {
+		if err := writeBandStage(&w, &cfg); err != nil {
+			return nil, err
+		}
+	}
 	if len(w.data) > MaxImageBytes {
 		return nil, imageError("project image exceeds 2 MiB")
 	}
@@ -1008,7 +1171,7 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 	scenes, _ := r.u16()
 	entries, _ := r.u16()
 	reserved, _ := r.u16()
-	if (version != SharedImageVersion && version != GestureImageVersion && version != PerformanceImageVersion && version != guitarImageVersion && version != ChordImageVersion && version != imageVersion && version != busMixerImageVersion && version != sendTapImageVersion && version != sceneSettingsImageVersion && version != priorImageVersion && version != legacyImageVersion) || tracks < 1 || tracks > 16 || voices < 1 || voices > 32 || flags&^(1|modularFlags|MeterFlag) != 0 || reserved & ^(SupportedCapabilities|keysImageCapability) != 0 || reserved != 0 && version < imageVersion || rate != uint32(sampleRate) || block != uint16(maxBlock) {
+	if (version != SharedImageVersion && version != GestureImageVersion && version != PerformanceImageVersion && version != guitarImageVersion && version != ChordImageVersion && version != imageVersion && version != busMixerImageVersion && version != sendTapImageVersion && version != sceneSettingsImageVersion && version != priorImageVersion && version != legacyImageVersion) || tracks < 1 || tracks > 16 || voices < 1 || int(voices) > limits.MaxVoices || flags&^(1|modularFlags|MeterFlag|bandImageFlags) != 0 || reserved & ^(SupportedCapabilities|keysImageCapability) != 0 || reserved != 0 && version < imageVersion || rate != uint32(sampleRate) || block != uint16(maxBlock) {
 		return imageError("project image header is incompatible")
 	}
 	*cfg = engine.Config{
@@ -1275,6 +1438,7 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 			}
 			if kitPresent == 1 {
 				spec.Kit = new([drum.LaneCount]engine.KitLaneBinding)
+				var kitPacks []*engine.PackFactory
 				for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
 					kind, err := r.byte()
 					if err != nil {
@@ -1309,6 +1473,17 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 							}
 						}
 						if err := validateModeledBinding(*binding); err != nil {
+							return err
+						}
+					case engine.KitLaneSampler:
+						if err := readKitSamplerLane(&r, version, reserved, &kitPacks, binding); err != nil {
+							return err
+						}
+					case engine.KitLaneBattery:
+						if !bandDecodeEnabled {
+							return imageError("invalid kit lane image kind")
+						}
+						if err := readBandKitLane(&r, version, binding); err != nil {
 							return err
 						}
 					default:
@@ -1406,6 +1581,20 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 				previous = int(index)
 			}
 			if err := spec.Keys.Validate(); err != nil {
+				return err
+			}
+		case engine.VoiceBrassSection:
+			if !bandDecodeEnabled {
+				return imageError("invalid track image kind")
+			}
+			if err := readBandBrassTrack(&r, version, spec); err != nil {
+				return err
+			}
+		case engine.VoiceBandChimes:
+			if !bandDecodeEnabled {
+				return imageError("invalid track image kind")
+			}
+			if err := readBandChimeTrack(&r, version, spec); err != nil {
 				return err
 			}
 		default:
@@ -1650,6 +1839,11 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 			return err
 		}
 	}
+	if bandDecodeEnabled && flags&BandSubstrateFlag != 0 {
+		if err := readBandStage(&r, cfg); err != nil {
+			return err
+		}
+	}
 	for track := 0; track < cfg.Tracks; track++ {
 		for _, stage := range cfg.Track[track].InsertChain {
 			if stage.Kind == engine.TrackEffectChorus && stage.Chorus == nil {
@@ -1694,7 +1888,7 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 		return imageError("project image has trailing bytes")
 	}
 	if version >= UnifiedImageVersion {
-		return validateUnifiedFields(cfg)
+		return validateImageFields(cfg)
 	}
 	return nil
 }
@@ -1713,8 +1907,23 @@ func writeGraph(w *writer, program graph.Program) error {
 	if math.IsNaN(program.GlideMS) || math.IsInf(program.GlideMS, 0) || program.GlideMS < 0 {
 		return imageError("invalid graph glide time")
 	}
+	if program.Flags&^graph.FlagAcousticMode != 0 {
+		return imageError("invalid graph program flags")
+	}
+	if program.Flags != 0 && (math.IsNaN(float64(program.AcousticReleaseMS)) || math.IsInf(float64(program.AcousticReleaseMS), 0) || program.AcousticReleaseMS < 0) {
+		return imageError("invalid graph acoustic release time")
+	}
 	w.byte(program.Len)
-	w.byte(program.Output)
+	if program.Flags != 0 {
+		// Len <= 128 and Output < Len, so bit 0x80 of the output byte is
+		// free on every legacy graph: it marks the two extra records that
+		// follow. A zero-flags program emits the exact legacy bytes.
+		w.byte(program.Output | 0x80)
+		w.byte(program.Flags)
+		w.f32(program.AcousticReleaseMS)
+	} else {
+		w.byte(program.Output)
+	}
 	w.f64(program.GlideMS)
 	for i := uint8(0); i < program.Len; i++ {
 		node := program.Nodes[i]
@@ -1792,8 +2001,32 @@ func readGraphInto(r *reader, version uint16, capabilities uint16, program *grap
 		return imageError("invalid graph image length")
 	}
 	program.Len = length
-	if program.Output, err = r.byte(); err != nil || program.Output >= length {
-		return imageError("invalid graph image output")
+	program.Flags, program.AcousticReleaseMS = 0, 0
+	outputByte, err := r.byte()
+	if bandDecodeEnabled {
+		if err != nil || outputByte&0x7f >= length {
+			return imageError("invalid graph image output")
+		}
+		program.Output = outputByte & 0x7f
+		if outputByte&0x80 != 0 {
+			if program.Flags, err = r.byte(); err != nil {
+				return err
+			}
+			if program.Flags&^graph.FlagAcousticMode != 0 {
+				return imageError("invalid graph program flags image")
+			}
+			if program.AcousticReleaseMS, err = r.f32(); err != nil {
+				return err
+			}
+			if math.IsNaN(float64(program.AcousticReleaseMS)) || math.IsInf(float64(program.AcousticReleaseMS), 0) || program.AcousticReleaseMS < 0 {
+				return imageError("invalid graph acoustic release time image")
+			}
+		}
+	} else {
+		if err != nil || outputByte >= length {
+			return imageError("invalid graph image output")
+		}
+		program.Output = outputByte
 	}
 	if version >= priorImageVersion {
 		if program.GlideMS, err = r.f64(); err != nil || math.IsNaN(program.GlideMS) || math.IsInf(program.GlideMS, 0) || program.GlideMS < 0 {

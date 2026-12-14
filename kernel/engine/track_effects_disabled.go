@@ -50,13 +50,15 @@ func (c *trackEffectChain) setChorusParam(kernel.ParamID, float32, bool) error {
 func (c *trackEffectChain) setChorusControls(chorus.Params, bool) error {
 	return engineError("chorus requires the modular kernel")
 }
-func (c *trackEffectChain) hasEQ() bool                 { return false }
-func (c *trackEffectChain) eqBand() (pro.Band, bool)    { return pro.Band{}, false }
-func (c *trackEffectChain) setEQBand(pro.Band) error    { return engineError("serial chain EQ is unavailable") }
+func (c *trackEffectChain) hasEQ() bool              { return false }
+func (c *trackEffectChain) eqBand() (pro.Band, bool) { return pro.Band{}, false }
+func (c *trackEffectChain) setEQBand(pro.Band) error {
+	return engineError("serial chain EQ is unavailable")
+}
 func (c *trackEffectChain) setEQParam(kernel.ParamID, float32) error {
 	return engineError("serial chain EQ is unavailable")
 }
-func (c *trackEffectChain) hasDrive() bool                  { return false }
+func (c *trackEffectChain) hasDrive() bool                      { return false }
 func (c *trackEffectChain) driveParams() (fx.DriveParams, bool) { return fx.DriveParams{}, false }
 func (c *trackEffectChain) setDriveParams(fx.DriveParams, bool) error {
 	return engineError("serial chain drive is unavailable")

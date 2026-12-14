@@ -12,6 +12,11 @@ import (
 type PackFactory struct {
 	Zones  []sample.Zone
 	Config sample.InstrumentConfig
+	// SamplerName and ManifestPath are optional cold-path diagnostic
+	// metadata. They name the sampler and the pack manifest a zone miss
+	// came from; they never affect rendering.
+	SamplerName  string
+	ManifestPath string
 }
 
 // NewSamplerBank builds a voice pool that several drum kit lanes share.
@@ -20,7 +25,9 @@ func (p *PackFactory) NewSamplerBank(rate int) (*drum.SamplerBank, error) {
 	if err != nil {
 		return nil, err
 	}
-	return drum.NewSamplerBank(inst), nil
+	bank := drum.NewSamplerBank(inst)
+	initBankDiagMeta(p, bank)
+	return bank, nil
 }
 
 func (p *PackFactory) VoiceCount() int { return p.Config.Voices }
@@ -29,13 +36,16 @@ func (p *PackFactory) NewStereoVoice(rate int) (StereoVoice, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &packVoice{instrument: inst}, nil
+	v := &packVoice{instrument: inst}
+	v.initDiagMeta(p)
+	return v, nil
 }
 
 type packVoice struct {
 	instrument *sample.Instrument
 	notes      [sample.MaxVoices]packNote
 	last       packNote
+	packDiagMeta
 }
 
 type packNote struct {
@@ -56,7 +66,10 @@ func (v *packVoice) noteOnCohort(note, velocity uint8, owner graph.Cohort, artic
 		preceding = v.last.handle
 	}
 	h, err := v.instrument.NoteOnArticulated(note, velocity, articulation, preceding)
-	if err == nil && h.ID != 0 {
+	if err != nil {
+		return v.onNoteMiss(err, note, velocity)
+	}
+	if h.ID != 0 {
 		// A stolen slot takes its new owner immediately. A late release can
 		// only match the original cohort and cannot stop the replacement.
 		entry := packNote{handle: h, owner: owner}
@@ -100,7 +113,10 @@ func (v *packVoice) releaseLive() {
 func (v *packVoice) Reset() {
 	v.instrument.Reset()
 	clear(v.notes[:])
-	v.last = packNote{}
+	if sampleExpressionEnabled {
+		v.last = packNote{}
+	}
+	v.clearZoneMiss()
 }
 func (v *packVoice) SelectSlot(uint8, int64, bool) error { return nil }
 func (v *packVoice) Play() error                         { return nil }

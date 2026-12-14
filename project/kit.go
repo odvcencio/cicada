@@ -56,8 +56,38 @@ func CompileKitWithSamplers(kit Kit, programs map[string]*instrument.Program, sa
 			bindings[lane] = engine.KitLaneBinding{Kind: engine.KitLaneBuiltin, Recipe: recipe}
 			continue
 		}
-		if strings.HasPrefix(target, "model.") {
-			profile, ok := modeledkit.ParseProfile(strings.TrimPrefix(target, "model."))
+		if strings.HasPrefix(target, "model.") && programs[target] == nil {
+			// An imported declared instrument named model.* wins over the
+			// modeled profile of the same name (handled by the graph path
+			// below); otherwise resolve the modeled profile, including
+			// the band names snare_grace / crowd_stand / crowd_shout.
+			name := strings.TrimPrefix(target, "model.")
+			if role, ok := modeledkit.BandRoleForName(name); ok {
+				bindings[lane] = engine.KitLaneBinding{
+					Kind: engine.KitLaneBattery, BatteryRole: role,
+					BatteryLevelDB: -6,
+					BatteryRollEnabled: role == modeledkit.BandDrumSnare ||
+						role == modeledkit.BandDrumConcertSnare ||
+						role == modeledkit.BandDrumTimpani1 ||
+						role == modeledkit.BandDrumTimpani2 ||
+						role == modeledkit.BandDrumTimpani3,
+				}
+				continue
+			}
+			if profile, grace, crowd, ok := modeledkit.ParseBandModel(name); ok {
+				params := modeledkit.DefaultParams()
+				if grace {
+					params = modeledkit.GraceSnareParams()
+				} else {
+					params = modeledkit.CrowdParams(crowd)
+				}
+				bindings[lane] = engine.KitLaneBinding{
+					Kind: engine.KitLaneModeled, Model: profile,
+					ModelParams: params, ModelLevelDB: -6,
+				}
+				continue
+			}
+			profile, ok := modeledkit.ParseProfile(name)
 			if !ok {
 				return nil, fmt.Errorf("kit %s has unknown modeled drum %s", kit.ID, target)
 			}
@@ -126,6 +156,12 @@ func CompileKitTrackWithSamplers(kit Kit, programs map[string]*instrument.Progra
 			}
 			continue
 		}
+		if ok && bindings[lane].Kind == engine.KitLaneBattery {
+			if err := applyBatteryLaneParam(kit.ID, name, parts[1], params[name], &bindings[lane]); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if ok && bindings[lane].Kind == engine.KitLaneGraph {
 			target := kit.Lanes[drum.Names[lane]]
 			program := programs[target]
@@ -145,6 +181,9 @@ func CompileKitTrackWithSamplers(kit Kit, programs map[string]*instrument.Progra
 		if parts[1] == "level" {
 			unit = "db"
 		}
+		if parts[1] == "tune_hz" {
+			unit = "hz"
+		}
 		if value.Unit != unit {
 			return nil, fmt.Errorf("kit %s parameter %s requires %s, got %s", kit.ID, name, unit, value.Unit)
 		}
@@ -153,6 +192,17 @@ func CompileKitTrackWithSamplers(kit Kit, programs map[string]*instrument.Progra
 		switch parts[1] {
 		case "tune":
 			binding.ModelParams.Tune = number
+		case "tune_hz":
+			// Absolute Hz tuning: Tune = hz / baseFreq, monotonic in hz
+			// and range-checked by ModelParams.Validate below.
+			if number <= 0 {
+				return nil, fmt.Errorf("kit %s parameter %s requires a positive Hz value", kit.ID, name)
+			}
+			base := modeledkit.BaseFreq(binding.Model)
+			if base <= 0 {
+				return nil, fmt.Errorf("kit %s parameter %s: modeled profile has no base frequency", kit.ID, name)
+			}
+			binding.ModelParams.Tune = number / base
 		case "decay":
 			binding.ModelParams.Decay = number
 		case "position":
@@ -240,6 +290,37 @@ func applyGraphLaneParam(kit, name, laneName, control string, value Value, progr
 		(*overrides)[control] = value
 		return nil
 	}
+}
+
+// applyBatteryLaneParam applies <lane>_level and <lane>_pan to a marching
+// battery lane. Synthesis controls belong to modeled drums, so a battery
+// lane refuses them.
+func applyBatteryLaneParam(kit, name, control string, value Value, binding *engine.KitLaneBinding) error {
+	if value.Number == nil || !finite(*value.Number) || value.Text != "" {
+		return fmt.Errorf("kit %s parameter %s requires a finite number", kit, name)
+	}
+	number := *value.Number
+	switch control {
+	case "level":
+		if value.Unit != "db" {
+			return fmt.Errorf("kit %s parameter %s requires db, got %s", kit, name, value.Unit)
+		}
+		if number < -60 || number > 6 {
+			return fmt.Errorf("kit %s parameter %s requires -60..+6 dB", kit, name)
+		}
+		binding.BatteryLevelDB = number
+	case "pan":
+		if value.Unit != "unit" {
+			return fmt.Errorf("kit %s parameter %s requires unit, got %s", kit, name, value.Unit)
+		}
+		if number < -1 || number > 1 {
+			return fmt.Errorf("kit %s parameter %s requires -1..1", kit, name)
+		}
+		binding.BatteryPan = number
+	default:
+		return fmt.Errorf("CICADA-UNSUPPORTED: kit %s parameter %s: a battery lane supports only level and pan", kit, name)
+	}
+	return nil
 }
 
 // applySamplerLaneParam applies <lane>_level and <lane>_pan to a sampler lane.

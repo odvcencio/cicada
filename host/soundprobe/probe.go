@@ -10,6 +10,7 @@ package soundprobe
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -153,9 +154,38 @@ type Measurement struct {
 	Silent                                 bool
 }
 
+// probeRoot picks the optional project root a probe renders under: the
+// first non-empty root, cleaned to an absolute path. A probe score is
+// generated in memory and names no packs, but the root is passed through
+// so a probe of a project that does resolve assets or packs reads them
+// from that project, identically whatever the working directory is.
+func probeRoot(roots []string) string {
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		root = filepath.Clean(root)
+		if abs, err := filepath.Abs(root); err == nil {
+			return abs
+		}
+		return root
+	}
+	return ""
+}
+
+// auditionOptions is the scoreaudition.Options for one probe render: a
+// non-empty root sets AssetDir, AssetRoot and PackRoot alike.
+func auditionOptions(root string) scoreaudition.Options {
+	if root == "" {
+		return scoreaudition.Options{}
+	}
+	return scoreaudition.Options{AssetDir: root, AssetRoot: root, PackRoot: root}
+}
+
 // Measure renders the probe score for a control at one value and reads the
-// probe track's report.
-func Measure(owner controls.Owner, c controls.Control, v float64) (Measurement, error) {
+// probe track's report. The optional root is the project folder assets and
+// packs resolve under; empty leaves the audition's own default.
+func Measure(owner controls.Owner, c controls.Control, v float64, roots ...string) (Measurement, error) {
 	source, _, err := score(owner, c, v)
 	if err != nil {
 		return Measurement{}, err
@@ -166,7 +196,7 @@ func Measure(owner controls.Owner, c controls.Control, v float64) (Measurement, 
 			return Measurement{}, fmt.Errorf("%s = %g: %s: %s", c.ID, v, d.Code, d.Message)
 		}
 	}
-	analysis, err := scoreaudition.Analyze(parsed, scoreaudition.Options{})
+	analysis, err := scoreaudition.Analyze(parsed, auditionOptions(probeRoot(roots)))
 	if err != nil {
 		return Measurement{}, fmt.Errorf("%s = %g: %w", c.ID, v, err)
 	}
@@ -178,8 +208,14 @@ func Measure(owner controls.Owner, c controls.Control, v float64) (Measurement, 
 	return Measurement{}, fmt.Errorf("%s = %g: the report has no probe track", c.ID, v)
 }
 
-// Probe measures one control at its three values.
-func Probe(owner controls.Owner, c controls.Control) (controls.ProbedControl, error) {
+// MeasureWithRoot is Measure under an explicit project root.
+func MeasureWithRoot(owner controls.Owner, c controls.Control, v float64, root string) (Measurement, error) {
+	return Measure(owner, c, v, root)
+}
+
+// Probe measures one control at its three values. The optional root is
+// passed to every Measure (see Measure).
+func Probe(owner controls.Owner, c controls.Control, roots ...string) (controls.ProbedControl, error) {
 	values, ok := Values(c)
 	if !ok {
 		return controls.ProbedControl{}, fmt.Errorf("%s has no probe values", c.ID)
@@ -188,7 +224,7 @@ func Probe(owner controls.Owner, c controls.Control) (controls.ProbedControl, er
 	silent := make([]bool, 0, 3)
 	anySilent := false
 	for _, v := range values {
-		m, err := Measure(owner, c, v)
+		m, err := Measure(owner, c, v, roots...)
 		if err != nil {
 			return controls.ProbedControl{}, err
 		}
@@ -212,9 +248,15 @@ type Result struct {
 	Err   error
 }
 
+// ProbeWithRoot is Probe under an explicit project root.
+func ProbeWithRoot(owner controls.Owner, c controls.Control, root string) (controls.ProbedControl, error) {
+	return Probe(owner, c, root)
+}
+
 // ProbeAll measures the given controls with workers goroutines (0 uses every
-// CPU) and returns the results in ID order.
-func ProbeAll(ids []string, workers int) []Result {
+// CPU) and returns the results in ID order. The optional root is passed to
+// every probe (see Measure).
+func ProbeAll(ids []string, workers int, roots ...string) []Result {
 	catalog := controls.All()
 	if workers <= 0 {
 		workers = runtime.GOMAXPROCS(0)
@@ -230,7 +272,7 @@ func ProbeAll(ids []string, workers int) []Result {
 			for id := range jobs {
 				c, _ := catalog.Control(id)
 				owner, _ := catalog.Owner(c.Owner)
-				probe, err := Probe(owner, c)
+				probe, err := Probe(owner, c, roots...)
 				mu.Lock()
 				results = append(results, Result{ID: id, Probe: probe, Err: err})
 				mu.Unlock()
@@ -244,6 +286,11 @@ func ProbeAll(ids []string, workers int) []Result {
 	wg.Wait()
 	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
 	return results
+}
+
+// ProbeAllWithRoot is ProbeAll under an explicit project root.
+func ProbeAllWithRoot(ids []string, workers int, root string) []Result {
+	return ProbeAll(ids, workers, root)
 }
 
 // ProbeableIDs lists every control the probe measures, in catalog order.

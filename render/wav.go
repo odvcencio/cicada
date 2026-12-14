@@ -27,14 +27,22 @@ import (
 	"m31labs.dev/cicada/kernel/voice/guitar"
 	keyvoice "m31labs.dev/cicada/kernel/voice/keyboard"
 	"m31labs.dev/cicada/kernel/voice/modal"
+	"m31labs.dev/cicada/kernel/voice/modeledkit"
 	"m31labs.dev/cicada/kernel/voice/piano"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 )
 
+// readAllLimited reads a manifest for its hash, bounded by the pack
+// manifest limit so a provenance read allocates no more than Open does.
+func readAllLimited(r io.Reader) ([]byte, error) {
+	return io.ReadAll(io.LimitReader(r, instrumentpack.MaxManifestBytes+1))
+}
+
 type Options struct {
 	AssetRoot       string // project root used during resident audio preparation
 	AssetDir        string // host-only root for pinned sample packs
+	PackRoot        string // root pinned sample packs resolve under; empty means the asset root (see ResolveRoots)
 	SamplerBaseline bool   // listening comparison: fixed layer/take and 2 ms release
 	SampleRate      int
 	Bits            int // 16, 24, or 32-bit IEEE float; zero defaults to 24
@@ -640,6 +648,8 @@ func scheduledEngineReason(score *notation.Score, opts Options) string {
 		return "live macro or state"
 	case hasNativeVoice(score):
 		return "a wavetable or granular voice"
+	case hasBandSubstrate(score):
+		return "band substrate"
 	case hasChannelStrip(score):
 		return "channel strip settings"
 	case movesMasterLevel(score):
@@ -664,12 +674,14 @@ func hasNativeVoice(score *notation.Score) bool {
 }
 
 func renderWAV(score *notation.Score, opts Options, writer io.Writer, stemsDir string, outputGain float32) (Report, error) {
-	if opts.AssetRoot == "" {
-		opts.AssetRoot = opts.AssetDir
-	}
+	assetRoot, packRoot, _ := ResolveRoots(opts)
+	opts.AssetRoot = assetRoot
 	if opts.AssetDir == "" {
-		opts.AssetDir = opts.AssetRoot
+		opts.AssetDir = assetRoot
+	} else {
+		opts.AssetDir = cleanAbs(opts.AssetDir)
 	}
+	opts.PackRoot = packRoot
 	if reason := scheduledEngineReason(score, opts); reason != "" {
 		// The baseline is a direct-mixer mode; the engine would ignore it.
 		if opts.SamplerBaseline && hasPackSampler(score) {
@@ -970,7 +982,7 @@ func renderWAV(score *notation.Score, opts Options, writer io.Writer, stemsDir s
 	var eventBuf [128]seq.Event
 	block := make([]byte, max(opts.Block, limiter.LatencyFrames())*encoder.frameBytes())
 	if cache := opts.MasterCache; cache != nil && stemsDir == "" && opts.NoteTap == nil {
-		key := masterCacheKey{score: score, sampleRate: opts.SampleRate, block: opts.Block, from: opts.From, bars: opts.Bars, tailSec: opts.TailSec, assetRoot: opts.AssetRoot, assetDir: opts.AssetDir, baseline: opts.SamplerBaseline}
+		key := masterCacheKey{score: score, sampleRate: opts.SampleRate, block: opts.Block, from: opts.From, bars: opts.Bars, tailSec: opts.TailSec, assetRoot: opts.AssetRoot, assetDir: opts.AssetDir + "\x00pack=" + opts.PackRoot, baseline: opts.SamplerBaseline}
 		use, replay, err := cache.begin(key, renderFrames+int64(insertLatency+masterLatency), masterProcessor)
 		if err != nil {
 			return report, err
@@ -2425,6 +2437,47 @@ func hasKitSampler(score *notation.Score) bool {
 	for _, kit := range score.Kits {
 		for _, binding := range kit.Bindings {
 			if name, _, ok := strings.Cut(binding.Target, "."); ok && declared[name] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isBandSubstrateParam(name string) bool {
+	switch name {
+	case "band_section", "band_stage", "acoustic_mode", "acoustic_release":
+		return true
+	}
+	return false
+}
+
+func hasBandSubstrate(score *notation.Score) bool {
+	if score == nil {
+		return false
+	}
+	declaredInst := make(map[string]bool, len(score.Instruments))
+	for _, inst := range score.Instruments {
+		declaredInst[inst.Name] = true
+		for _, p := range inst.Params {
+			if isBandSubstrateParam(p.Name) {
+				return true
+			}
+		}
+	}
+	for _, track := range score.Tracks {
+		for _, p := range track.Params {
+			if isBandSubstrateParam(p.Name) {
+				return true
+			}
+		}
+	}
+	for _, kit := range score.Kits {
+		for _, binding := range kit.Bindings {
+			if !strings.HasPrefix(binding.Target, "model.") || declaredInst[binding.Target] {
+				continue
+			}
+			if _, ok := modeledkit.BandRoleForName(strings.TrimPrefix(binding.Target, "model.")); ok {
 				return true
 			}
 		}

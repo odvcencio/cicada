@@ -114,3 +114,78 @@ func TestKitTargetsThatStartLikeAFlatPitchStillParse(t *testing.T) {
 		}
 	}
 }
+
+// Unqualified sharp and flat pitches bind a declared pack sampler. This
+// needs the rebuilt grammar, where the sampler part of a sharp pitch is a
+// full name rather than a bare identifier.
+func TestKitBindsUnqualifiedSharpAndFlatSamplerPitches(t *testing.T) {
+	source := strings.Replace(samplerKitSource, "shells.d2", "shells.c#3", 1)
+	source = strings.Replace(source, "shells.c#2", "shells.f#4", 1)
+	source = strings.Replace(source, "shells.eb2", "shells.bb2", 1)
+	score, diagnostics := Parse([]byte(source))
+	if score == nil || len(score.Kits) != 1 {
+		t.Fatalf("kit not parsed: %+v", diagnostics)
+	}
+	want := map[string]string{"sd": "shells.c#3", "rs": "shells.f#4", "cp": "shells.bb2", "bd": "builtin.bd"}
+	for _, binding := range score.Kits[0].Bindings {
+		if want[binding.Lane] != binding.Target {
+			t.Errorf("lane %s binds %q, want %q", binding.Lane, binding.Target, want[binding.Lane])
+		}
+	}
+	for _, d := range diagnostics {
+		if d.Severity == "error" {
+			t.Errorf("unexpected diagnostic: %+v", d)
+		}
+	}
+}
+
+// A library-qualified sampler name keeps its sharp or flat pitch: the
+// sampler part of a sharp pitch may itself contain dots, as in
+// tone.shells.c#3. Like the flat-start names above, these targets are
+// asserted by text so an undeclared sampler adds no syntax error.
+func TestKitBindsLibraryQualifiedSharpAndFlatSamplerPitches(t *testing.T) {
+	source := []byte("cicada 2\ntempo 120\nkit k {\n  sd = shells.c#3\n  rs = shells.f#4\n  cp = tone.shells.bb2\n  bd = tone.shells.c#3\n}\n")
+	score, diagnostics := Parse(source)
+	for _, d := range diagnostics {
+		if d.Code == "CICADA-SYNTAX" {
+			t.Fatalf("syntax error: %+v", d)
+		}
+	}
+	if score == nil || len(score.Kits) != 1 {
+		t.Fatalf("kit not parsed: %+v", diagnostics)
+	}
+	want := map[string]string{"sd": "shells.c#3", "rs": "shells.f#4", "cp": "tone.shells.bb2", "bd": "tone.shells.c#3"}
+	for _, binding := range score.Kits[0].Bindings {
+		if want[binding.Lane] != binding.Target {
+			t.Errorf("lane %s binds %q, want %q", binding.Lane, binding.Target, want[binding.Lane])
+		}
+	}
+}
+
+// A single-asset sampler may carry release alone; attack, decay and
+// sustain still need a pack, and release keeps its 1ms..10s range.
+func TestSingleAssetSamplerAllowsReleaseOnly(t *testing.T) {
+	base := strings.Replace(audioTestScore, "voices = 8 }", "voices = 8 release = 180ms }", 1)
+	score, diagnostics := ParseEdition([]byte(base), 2)
+	if parseHasErrors(diagnostics) {
+		t.Fatalf("single-asset release refused: %+v", diagnostics)
+	}
+	if score == nil || len(score.Samplers) != 1 {
+		t.Fatalf("sampler not parsed: %+v", diagnostics)
+	}
+	s := score.Samplers[0]
+	if s.ReleaseMS == nil || *s.ReleaseMS != 180 || s.AttackMS != nil || s.DecayMS != nil || s.Sustain != nil {
+		t.Fatalf("sampler envelope: %+v", s)
+	}
+	for _, bad := range []string{"release = 0ms", "release = 11s", "attack = 1ms", "decay = 1ms", "sustain = 0.5"} {
+		src := strings.Replace(base, "release = 180ms", bad, 1)
+		_, diagnostics := ParseEdition([]byte(src), 2)
+		found := false
+		for _, d := range diagnostics {
+			found = found || d.Code == "CICADA-SAMPLER-PARAM"
+		}
+		if !found {
+			t.Errorf("%s admitted on a single-asset sampler: %+v", bad, diagnostics)
+		}
+	}
+}

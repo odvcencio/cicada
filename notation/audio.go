@@ -43,6 +43,7 @@ type Sampler struct {
 	RootMIDI, Voices  int
 	// Optional amplitude envelope overrides for a pack sampler. Times are
 	// milliseconds, sustain is 0..1. Nil keeps the pack manifest's value.
+	// Release alone is also allowed on a single-asset sampler.
 	AttackMS, DecayMS, Sustain, ReleaseMS *float64
 	Params                                []Param
 	Position                              Position
@@ -361,8 +362,8 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 			add("CICADA-SAMPLER-PARAM", "absolute root c0..b6, mode oneshot or loop, voices 1..32", fmt.Sprintf("root MIDI=%d mode=%q voices=%d", sampler.RootMIDI, sampler.Mode, sampler.Voices), sampler.Position)
 		}
 		if sampler.AttackMS != nil || sampler.DecayMS != nil || sampler.Sustain != nil || sampler.ReleaseMS != nil {
-			if sampler.Pack == "" {
-				add("CICADA-SAMPLER-PARAM", "attack, decay, sustain and release only with pack", "envelope on single-asset sampler", sampler.Position)
+			if sampler.Pack == "" && (sampler.AttackMS != nil || sampler.DecayMS != nil || sampler.Sustain != nil) {
+				add("CICADA-SAMPLER-PARAM", "attack, decay and sustain only with pack; release alone is allowed on a single-asset sampler", "attack, decay or sustain on single-asset sampler", sampler.Position)
 			}
 			for _, env := range []struct {
 				name string

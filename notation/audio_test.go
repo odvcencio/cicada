@@ -189,8 +189,8 @@ song {main}
 			t.Errorf("%s admitted: %+v", bad, ds)
 		}
 	}
-	// A single-asset sampler has no manifest envelope to override.
-	single := "asset vocal \"v.wav\" {}\nsampler hit {asset=vocal root=c3 mode=oneshot voices=8 release=30ms}\n"
+	// A single-asset sampler accepts release alone, while attack/decay/sustain still require pack.
+	single := "asset vocal \"v.wav\" {}\nsampler hit {asset=vocal root=c3 mode=oneshot voices=8 attack=30ms}\n"
 	_, ds = ParseEdition([]byte(single), 2)
 	found := false
 	for _, d := range ds {

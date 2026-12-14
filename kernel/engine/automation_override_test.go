@@ -192,7 +192,7 @@ func TestAutomationTrimOffsetsAndClamps(t *testing.T) {
 	}{
 		{kernel.ParamMixPan, 5, 1},
 		{kernel.ParamMixPan, -5, -1},
-		{kernel.ParamMixPan, float32(math.Inf(-1)), -1},       // Not Off-capable: bounds.
+		{kernel.ParamMixPan, float32(math.Inf(-1)), -1},                     // Not Off-capable: bounds.
 		{kernel.ParamMixGain, float32(math.Inf(-1)), float32(math.Inf(-1))}, // Off sentinel passes.
 		{kernel.ParamMixGain, -100, -60},
 		{kernel.ParamMixGain, 100, 6},

@@ -29,6 +29,12 @@ type Zone struct {
 	Position, Count                            uint8
 	Release                                    bool
 	Gain, TuneCents                            float64
+	// Priority ranks steal preference: lower values are stolen first.
+	// Zero is the default priority of ordinary voices.
+	Priority uint8
+	// Protected voices are stolen only when every candidate is protected
+	// (chimes and ringing low-bass tails set this to survive saturation).
+	Protected bool
 }
 
 type Humanize struct {
@@ -43,6 +49,19 @@ type InstrumentConfig struct {
 	// A zero Cutoff bypasses the filter entirely.
 	Cutoff, FilterDepth, Gain, TuneCents float64
 	Humanize                             Humanize
+	// Band phrase/choke defaults (band builds only; see BandConfig).
+	// Zero selects the band defaults. SetBandConfig overrides these.
+	JoinMS, BreathGapMS, ChokeDampMS float64
+	ReleaseOnChoke                   bool
+	// FilterTaps selects the resampler filter family: 0 (the default) is the
+	// full family of 96 to 768 taps, 48 and 32 are the short families for
+	// band instruments (see FilterTaps48). A short family refuses a note
+	// whose playback ratio exceeds 2.
+	FilterTaps int `json:",omitempty"`
+	// RecordedDynamics explicitly selects the recorded-dynamics velocity
+	// law (see RecordedDynamics). Nil keeps the legacy inference from zone
+	// gains as the fallback.
+	RecordedDynamics *bool `json:",omitempty"`
 }
 
 func DefaultInstrumentConfig() InstrumentConfig {
@@ -124,6 +143,9 @@ type Instrument struct {
 	// RecordedDynamics), so velocity does not scale them again between
 	// recorded layers (see velocityScale).
 	recorded bool
+	// band holds band/modular state; nil in the tinygo core build. Its type
+	// and logic live in instrument_band_enabled.go (empty in the core).
+	band *bandState
 }
 
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
@@ -136,10 +158,14 @@ func NewInstrument(rate int, zones []Zone, config InstrumentConfig) (*Instrument
 		return nil, err
 	}
 	h := config.Humanize
-	if len(zones) == 0 || len(zones) > 4096 || config.Voices < 1 || config.Voices > MaxVoices || !validEnvelope(config.Amp) || !validEnvelope(config.Filter) || !finite(config.Gain) || config.Gain < 0 || config.Gain > 16 || !finite(config.TuneCents) || math.Abs(config.TuneCents) > 1200 || !finite(config.Cutoff) || config.Cutoff < 0 || config.Cutoff > float64(rate)/2 || !finite(config.FilterDepth) || config.FilterDepth < 0 || config.FilterDepth > float64(rate)/2 || !finite(h.DelayMS) || h.DelayMS < 0 || h.DelayMS > 100 || !finite(h.Velocity) || h.Velocity < 0 || h.Velocity > 32 || !finite(h.Cents) || h.Cents < 0 || h.Cents > 100 {
+	if len(zones) == 0 || len(zones) > 4096 || config.Voices < 1 || config.Voices > MaxVoices || !ValidFilterTaps(config.FilterTaps) || !validEnvelope(config.Amp) || !validEnvelope(config.Filter) || !finite(config.Gain) || config.Gain < 0 || config.Gain > 16 || !finite(config.TuneCents) || math.Abs(config.TuneCents) > 1200 || !finite(config.Cutoff) || config.Cutoff < 0 || config.Cutoff > float64(rate)/2 || !finite(config.FilterDepth) || config.FilterDepth < 0 || config.FilterDepth > float64(rate)/2 || !finite(h.DelayMS) || h.DelayMS < 0 || h.DelayMS > 100 || !finite(h.Velocity) || h.Velocity < 0 || h.Velocity > 32 || !finite(h.Cents) || h.Cents < 0 || h.Cents > 100 {
 		return nil, validationError("invalid sample instrument configuration")
 	}
-	p := &Instrument{rate: rate, config: config, zones: append([]Zone(nil), zones...), voices: make([]instrumentVoice, config.Voices), random: h.Seed, recorded: RecordedDynamics(zones)}
+	recorded := RecordedDynamics(zones)
+	if sampleBandEnabled && config.RecordedDynamics != nil {
+		recorded = *config.RecordedDynamics
+	}
+	p := &Instrument{rate: rate, config: config, zones: append([]Zone(nil), zones...), voices: make([]instrumentVoice, config.Voices), random: h.Seed, recorded: recorded}
 	for i, z := range p.zones {
 		if err := z.Region.Validate(); err != nil {
 			return nil, err
@@ -171,6 +197,7 @@ func NewInstrument(rate int, zones []Zone, config InstrumentConfig) (*Instrument
 		// Admit the whole key zone plus maximum humanization before publication.
 		var v Voice
 		v.configure(rate, z.Region)
+		v.taps = config.FilterTaps
 		for _, key := range []uint8{z.KeyLow, z.KeyHigh} {
 			for _, sign := range []float64{-1, 1} {
 				v.params.FineTuneCents = float64(config.TuneCents+z.TuneCents) + float64(sign*h.Cents)
@@ -180,7 +207,16 @@ func NewInstrument(rate int, zones []Zone, config InstrumentConfig) (*Instrument
 			}
 		}
 	}
-	prepareBanks()
+	if !sampleShortFilters || config.FilterTaps == FilterTapsFull {
+		prepareBanks()
+	} else {
+		prepareFamily(config.FilterTaps)
+	}
+	if sampleBandEnabled {
+		if err := p.bandInit(); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -409,8 +445,14 @@ func (p *Instrument) noteOn(note, velocity uint8, gainL, gainR float64, articula
 			old := &p.voices[i]
 			if old.active && p.zones[old.zones[0]].ChokeGroup == choke {
 				old.off, old.choked, old.deferred = true, true, false
-				for j := range old.release {
-					old.release[j].NoteOff()
+				if sampleBandEnabled {
+					old.amp.start = old.amp.level
+					old.amp.stage = 3
+					old.amp.age = 0
+					p.bandChokeRelease(old)
+					for j := range old.release {
+						old.release[j].NoteOff()
+					}
 				}
 			}
 		}
@@ -433,24 +475,32 @@ func (p *Instrument) noteOn(note, velocity uint8, gainL, gainR float64, articula
 			slot = i
 			break
 		}
-		if slot < 0 || v.off && !p.voices[slot].off || v.off == p.voices[slot].off && (v.off && v.amp.level < p.voices[slot].amp.level || !v.off && v.id < p.voices[slot].id) {
+		if slot < 0 || (sampleBandEnabled && p.stealPreferred(v, &p.voices[slot])) || (!sampleBandEnabled && (v.off && !p.voices[slot].off || v.off == p.voices[slot].off && (v.off && v.amp.level < p.voices[slot].amp.level || !v.off && v.id < p.voices[slot].id))) {
 			slot = i
 		}
 	}
 	v := &p.voices[slot]
 	joined := false
 	if sampleExpressionEnabled && articulation == expression.Legato && slot != preceding.Slot {
-		if old := p.owned(preceding); old != nil && old.delay == 0 && !old.releaseStarted &&
-			(!old.off || old.amp.age <= p.rate/50) && p.loopedLayers(old.zones) && p.loopedLayers(zs) {
+		if old := p.owned(preceding); old != nil && old.delay == 0 &&
+			(!old.releaseStarted || sampleBandEnabled && p.bandReleaseGrace(old)) &&
+			(!old.off || old.amp.age <= p.rate/50 || sampleBandEnabled && p.bandReleaseGrace(old)) &&
+			p.loopedLayers(old.zones) && (p.loopedLayers(zs) || sampleBandEnabled && p.bandCrossZoneOK(old, zs)) {
 			const joinMS = 36
 			old.off, old.deferred, old.releaseMS = true, false, joinMS
 			old.amp.stage, old.amp.age, old.amp.start = 3, 0, old.amp.level
+			if sampleBandEnabled {
+				p.bandJoinStopRelease(old)
+			}
 			joined = true
 		}
 	}
 	tl, tr, tail := v.lastL, v.lastR, 0
 	if v.active || v.tail > 0 {
 		tail = p.rate / 500
+		if sampleBandEnabled {
+			p.bandRecordSteal()
+		}
 	}
 	*v = instrumentVoice{active: true, note: note, velocity: vel, tuneCents: cents, zones: zs, delay: delay, cycle: p.rr[group], tailL: tl, tailR: tr, tail: tail, mixL: gainL, mixR: gainR}
 	if sampleExpressionEnabled {
@@ -477,9 +527,13 @@ func (p *Instrument) noteOn(note, velocity uint8, gainL, gainR float64, articula
 			}
 		}
 		v.attack[i].configure(p.rate, z.Region)
+		v.attack[i].taps = p.config.FilterTaps
 		v.attack[i].params = Params{Gain: 1, FineTuneCents: float64(p.config.TuneCents+z.TuneCents) + float64(cents)}
 		_ = v.attack[i].NoteOn(note, 127)
 		v.gain[i] = weights[i] * z.Gain * p.config.Gain * scale[0] / scale[1]
+	}
+	if sampleBandEnabled {
+		p.bandAfterNoteOn(slot, v, articulation, preceding)
 	}
 	p.rr[group]++
 	return Handle{Slot: slot, ID: v.id}, nil
@@ -494,14 +548,93 @@ func (p *Instrument) loopedLayers(layers [2]int) bool {
 	return true
 }
 
-// SetExpression updates the two recorded layers of one still-held note.
+// RatioClampCount reports how many live voice frames were clamped to the
+// active filter family's maximum ratio (see Voice.RatioClampCount).
+func (p *Instrument) RatioClampCount() uint64 {
+	var n uint64
+	for i := range p.voices {
+		for j := 0; j < 2; j++ {
+			n += p.voices[i].attack[j].RatioClampCount()
+			n += p.voices[i].release[j].RatioClampCount()
+		}
+	}
+	return n
+}
+
+// StealCount reports how many active voices have been stolen for new notes.
+func (p *Instrument) StealCount() uint64 { return p.bandStealCount() }
+
+func (p *Instrument) zoneOf(v *instrumentVoice) Zone {
+	if v == nil || v.zones[0] < 0 || v.zones[0] >= len(p.zones) {
+		return Zone{}
+	}
+	return p.zones[v.zones[0]]
+}
+
+// stealPreferred reports whether candidate v should be stolen instead of the
+// current slot holder: unprotected and lower-priority voices first, then the
+// legacy preference (releasing over held, quieter releases, older held
+// notes), with non-bass preferred over ringing low-bass tails.
+func (p *Instrument) stealPreferred(v, cur *instrumentVoice) bool {
+	if sampleBandEnabled {
+		zv, zc := p.zoneOf(v), p.zoneOf(cur)
+		if zv.Protected != zc.Protected {
+			return !zv.Protected
+		}
+		if zv.Priority != zc.Priority {
+			return zv.Priority < zc.Priority
+		}
+	}
+	if v.off != cur.off {
+		return v.off
+	}
+	if sampleBandEnabled && v.off && (v.note >= 48) != (cur.note >= 48) {
+		return v.note >= 48
+	}
+	if v.off {
+		return v.amp.level < cur.amp.level
+	}
+	return v.id < cur.id
+}
+
+// SetExpression updates the recorded layers of one note, including a note
+// whose gate has been released while its envelope or release sample still
+// sounds, so pitch bend and vibrato continue into the release tail.
 func (p *Instrument) SetExpression(h Handle, params expression.Params) error {
-	if v := p.owned(h); v != nil && !v.off {
+	v := p.owned(h)
+	if v == nil {
+		return nil
+	}
+	if !sampleBandEnabled {
+		if v.off {
+			return nil
+		}
 		for i, index := range v.zones {
 			if index >= 0 {
 				if err := v.attack[i].SetExpression(params); err != nil {
 					return err
 				}
+			}
+		}
+		return nil
+	}
+	clean, err := p.bandSetExpression(v, params)
+	if err != nil {
+		return err
+	}
+	attack := !v.off || v.amp.stage == 3 || v.releaseStarted
+	for i, index := range v.zones {
+		if index < 0 {
+			continue
+		}
+		if attack {
+			if err := v.attack[i].SetExpression(clean); err != nil {
+				return err
+			}
+		}
+		if v.releaseStarted && v.release[i].Active() {
+			if err := v.release[i].SetExpression(clean); err != nil {
+				return err
 			}
 		}
 	}
@@ -521,6 +654,9 @@ func (p *Instrument) releaseNote(v *instrumentVoice) {
 	}
 	v.off = true
 	v.deferred = false
+	if sampleBandEnabled {
+		p.bandReleaseStart(v)
+	}
 	if v.delay > 0 {
 		v.active = false
 		return
@@ -534,11 +670,15 @@ func (p *Instrument) releaseNote(v *instrumentVoice) {
 			}
 			z := p.zones[index]
 			v.release[i].configure(p.rate, z.Region)
+			v.release[i].taps = p.config.FilterTaps
 			v.release[i].params = Params{Gain: 1, FineTuneCents: p.config.TuneCents + z.TuneCents + v.tuneCents}
 			_ = v.release[i].NoteOn(v.note, 127)
 			v.releaseGain[i] = weights[i] * z.Gain * p.config.Gain * scale[0] / scale[1]
 		}
 		v.releaseStarted = true
+	}
+	if sampleBandEnabled {
+		p.bandReleaseLayers(v)
 	}
 }
 
@@ -595,6 +735,11 @@ func (p *Instrument) Legato(h Handle, note uint8, cents float64) error {
 			return err
 		}
 	}
+	if sampleBandEnabled {
+		if err := p.bandLegatoRetune(v, note, cents); err != nil {
+			return err
+		}
+	}
 	v.attack, v.note, v.tuneCents = attack, note, cents
 	return nil
 }
@@ -606,6 +751,9 @@ func (p *Instrument) Reset() {
 	p.rr = [256]uint64{}
 	p.random = p.config.Humanize.Seed
 	p.pedal = false
+	if sampleBandEnabled {
+		p.bandReset()
+	}
 }
 func (p *Instrument) ActiveVoices() int {
 	n := 0
@@ -620,6 +768,12 @@ func (p *Instrument) NextStereo() (float32, float32) {
 	var sumL, sumR float64
 	for i := range p.voices {
 		v := &p.voices[i]
+		if sampleBandEnabled && !v.active && v.tail == 0 {
+			// An idle slot adds nothing. Its output is zero, as the mix of a
+			// zero would give, so the next steal declicks from silence.
+			v.lastL, v.lastR = 0, 0
+			continue
+		}
 		var l, r float64
 		if v.active && v.delay > 0 {
 			v.delay--
@@ -635,9 +789,15 @@ func (p *Instrument) NextStereo() (float32, float32) {
 			}
 			if v.choked {
 				ampParams.Release = 2
+				if sampleBandEnabled {
+					ampParams.Release = p.bandChokeMS()
+				}
 			}
 			amp := v.amp.next(ampParams, p.rate, v.off)
 			filter := v.filter.next(p.config.Filter, p.rate, v.off)
+			if sampleBandEnabled {
+				p.bandBeforeRender(i, v)
+			}
 			attackActive, releaseActive := false, false
 			for j := 0; j < 2; j++ {
 				if v.zones[j] >= 0 {
@@ -653,6 +813,9 @@ func (p *Instrument) NextStereo() (float32, float32) {
 					r += float64(float64(b) * v.releaseGain[j] * fade)
 					releaseActive = releaseActive || v.release[j].Active()
 				}
+			}
+			if sampleBandEnabled {
+				l, r = p.bandMix(i, v, l, r)
 			}
 			if p.config.Cutoff > 0 {
 				alpha := v.cutoffLow + float64((v.cutoffHigh-v.cutoffLow)*filter)

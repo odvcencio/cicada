@@ -64,6 +64,8 @@ const (
 	DDSP      Op = 31 // harmonic-plus-noise reed: fundamental Hz, linear loudness
 	Pressure  Op = 29 // normalized 0..1; zero is neutral
 	Timbre    Op = 30 // normalized 0..1; 0.5 is neutral
+	Bandpass  Op = 37 // audio, Hz, Q: deterministic 2-pole resonator, peak gain 1
+	Crowd     Op = 38 // Hz, size 0..1, effort 0..1: 16-voice crowd source (see crowd_band_*.go)
 )
 
 type Node struct {
@@ -84,6 +86,100 @@ type Program struct {
 	Output  uint8
 	GlideMS float64                   // portamento time constant in milliseconds; zero keeps immediate pitch changes
 	Vibrato *expression.VibratoConfig `json:",omitempty"`
+	// Flags carries opt-in performance modes. The zero value is the legacy
+	// program: no flags set keeps bit-for-bit legacy behaviour.
+	Flags uint8 `json:",omitempty"`
+	// AcousticReleaseMS is the smoothstep release length used when
+	// FlagAcousticMode is set and no authored ADSR release is present.
+	// Zero resolves to 85 ms (see EffectiveAcousticReleaseMS).
+	AcousticReleaseMS float32 `json:",omitempty"`
+}
+
+// FlagAcousticMode opts a program into the acoustic performance mode:
+// deterministically seeded carrier/noise phases per slot and cohort, a
+// smoothstep release instead of stacked linear/exp fades, a Hermite cubic
+// steal declick, and a post-sum DC blocker in the pool. It is opt-in only;
+// Flags == 0 is exactly the legacy render path.
+const FlagAcousticMode uint8 = 1 << 0
+
+// EffectiveAcousticReleaseMS resolves the acoustic release length: zero
+// means 85 ms, and any other value is clamped to the 55..120 ms range.
+// It returns 0 when acoustic mode is not enabled.
+func (p *Program) EffectiveAcousticReleaseMS() float32 {
+	if p == nil || p.Flags&FlagAcousticMode == 0 {
+		return 0
+	}
+	ms := p.AcousticReleaseMS
+	if ms <= 0 {
+		return 85
+	}
+	if ms < 55 {
+		return 55
+	}
+	if ms > 120 {
+		return 120
+	}
+	return ms
+}
+
+func (p *Program) acousticEnabled() bool {
+	return graphAcousticEnabled && p != nil && p.Flags&FlagAcousticMode != 0
+}
+
+// acousticReleaseGain is 1 - smoothstep(t) for an elapsed fraction t in
+// [0, 1], where smoothstep(t) = t*t*(3-2*t). The gain is 1 at t=0 and 0
+// at t=1 with zero slope at both ends, so a release starts from the
+// current sample level without a corner.
+func acousticReleaseGain(t float32) float32 {
+	if t <= 0 {
+		return 1
+	}
+	if t >= 1 {
+		return 0
+	}
+	s := t * t * (3 - 2*t)
+	return 1 - s
+}
+
+// acousticMix is a deterministic avalanche mix (murmur3-style finalizer
+// over splitmix constants) of four 64-bit words. Integer-only, so it is
+// identical on every architecture.
+func acousticMix(a, b, c, d uint64) uint64 {
+	h := a ^ b*0x9e3779b97f4a7c15 ^ c*0xbf58476d1ce4e5b9 ^ d*0x94d049bb133111eb
+	h ^= h >> 30
+	h *= 0xbf58476d1ce4e5b9
+	h ^= h >> 27
+	h *= 0x94d049bb133111eb
+	h ^= h >> 31
+	return h
+}
+
+// acousticSeedFor derives a nonzero per-note seed from cohort identity,
+// pool slot and the pool serial. Chord members share a cohort but differ
+// in slot and serial, so they never share carrier phase or noise.
+func acousticSeedFor(noteID int64, generation uint64, slot int, serial uint64) uint64 {
+	seed := acousticMix(uint64(noteID), generation, uint64(slot)+0x100, serial)
+	if seed == 0 {
+		seed = 1
+	}
+	return seed
+}
+
+// acousticPhase returns a deterministic phase in [0, 1) for one oscillator
+// node of one acoustic note.
+func acousticPhase(seed uint64, node int, note uint8) float32 {
+	h := acousticMix(seed, uint64(node)+1, uint64(note)+0x1000, 0xac0571c)
+	return float32(h>>40) * (1.0 / 16777216.0)
+}
+
+// acousticNoiseSeed returns a nonzero xorshift seed for one noise node.
+func acousticNoiseSeed(seed uint64, node int, note uint8) uint32 {
+	h := acousticMix(seed, uint64(node)+1, uint64(note)+0x2000, 0xac0571c)
+	x := uint32(h>>32) ^ uint32(h)
+	if x == 0 {
+		x = 1
+	}
+	return x
 }
 
 type Error string
@@ -126,8 +222,10 @@ type Voice struct {
 	delayMemory []float32
 	amps        []amp.Model
 	ddspVoices  []ddsp.Synth
+	crowd       *crowdState
 	lfo         *lfoVoice
-	samples     uint64
+	samples uint64
+	voiceAcoustic
 }
 
 //go:noinline
@@ -224,6 +322,7 @@ func NewVoiceFromProgramWithModulators(program *Program, sampleRate int, modulat
 	if count > 0 {
 		v.amps = make([]amp.Model, count)
 	}
+	v.initCrowdStates(program)
 	return v, nil
 }
 
@@ -243,11 +342,19 @@ func ValidateProgram(program *Program, sampleRate int) error {
 			return err
 		}
 	}
-	if program.Len == 0 || int(program.Len) > MaxNodes || program.Output >= program.Len {
+	if program.Len == 0 || int(program.Len) > MaxNodes || program.Output >= program.Len || !graphAcousticEnabled && program.Flags != 0 {
 		return validationError("invalid graph program")
 	}
 	if math.IsNaN(program.GlideMS) || math.IsInf(program.GlideMS, 0) || program.GlideMS < 0 {
 		return validationError("invalid graph glide time")
+	}
+	if graphAcousticEnabled {
+		if program.Flags&^FlagAcousticMode != 0 {
+			return validationError("invalid graph performance flags")
+		}
+		if math.IsNaN(float64(program.AcousticReleaseMS)) || math.IsInf(float64(program.AcousticReleaseMS), 0) || program.AcousticReleaseMS < 0 {
+			return validationError("invalid graph acoustic release time")
+		}
 	}
 	if sampleRate != 44_100 && sampleRate != 48_000 && sampleRate != 96_000 {
 		return validationError("unsupported sample rate")
@@ -284,6 +391,11 @@ func ValidateProgram(program *Program, sampleRate int) error {
 			if n.Value < 0 || n.Value >= float32(i) || n.Value != float32(uint8(n.Value)) {
 				return validationError("invalid comb damping input")
 			}
+		case Bandpass, Crowd:
+			if !crowdEnabled {
+				return validationError("unknown graph operation")
+			}
+			inputs = 3
 		default:
 			return validationError("unknown graph operation")
 		}
@@ -333,6 +445,9 @@ func (v *Voice) NoteOn(note, velocity uint8, slide bool) {
 	v.pitch = float32(440 * detmath.Exp2((float64(note)-69)/12))
 	v.pitchLog, v.targetLog = targetLog, targetLog
 	v.gliding = false
+	// Acoustic mode (opt-in only): seed carrier phases, noise and the
+	// slow-control LFO offset deterministically from the note seed.
+	acoustic, seed := v.prepareAcousticNoteOn(note)
 	if instrumentVibratoEnabled && v.lfo != nil {
 		v.lfo.noteSample = 0
 	}
@@ -343,11 +458,28 @@ func (v *Voice) NoteOn(note, velocity uint8, slide bool) {
 		s := &v.states[i]
 		switch v.program.Nodes[i].Op {
 		case Saw, Square, Sine, PM:
-			s.phase = 0
+			if acoustic {
+				s.phase = acousticPhase(seed, i, note)
+			} else {
+				s.phase = 0
+			}
+		case Noise:
+			if acoustic {
+				s.noise = acousticNoiseSeed(seed, i, note)
+			}
 		case Envelope:
 			s.env = 1
 		case DDSP:
 			v.ddspVoices[s.neural].Reset()
+		case Crowd:
+			if crowdEnabled {
+				v.resetCrowdNode(s)
+			}
+		case Bandpass:
+			if crowdEnabled {
+				s.filter = [4]float32{}
+				s.coefficientInput = 0
+			}
 		}
 	}
 }
@@ -369,9 +501,14 @@ func (v *Voice) NoteOff() { v.gate = 0 }
 func (v *Voice) CopyStateFrom(source *Voice) {
 	delays, memory, amps, neural := v.delays, v.delayMemory, v.amps, v.ddspVoices
 	quality, modulators, lfo := v.quality, v.modulators, v.lfo
+	crowd := v.crowd
 	*v = *source
 	v.modulators = modulators
 	v.lfo = lfo
+	if crowdEnabled {
+		v.crowd = crowd
+		v.copyCrowdFrom(source)
+	}
 	if instrumentVibratoEnabled && lfo != nil {
 		clock, rates := lfo.clock, lfo.rates
 		*lfo = *source.lfo
@@ -393,6 +530,7 @@ func (v *Voice) CopyStateFrom(source *Voice) {
 func (v *Voice) Reset() {
 	v.expression.Reset()
 	v.samples = 0
+	v.resetVoiceAcoustic()
 	v.pitch, v.gate, v.velocity = 0, 0, 0
 	v.pitchLog, v.targetLog, v.gliding = 0, 0, false
 	if instrumentVibratoEnabled && v.lfo != nil {
@@ -411,6 +549,9 @@ func (v *Voice) Reset() {
 	clear(v.delayMemory)
 	clear(v.delays)
 	clear(v.amps)
+	if crowdEnabled {
+		v.resetAllCrowd()
+	}
 	for i := range v.ddspVoices {
 		v.ddspVoices[i].Reset()
 	}
@@ -488,6 +629,7 @@ func (v *Voice) nextSample(substep uint64) float32 {
 						}
 					}
 				}
+				sample = v.applyAcousticLFOOffset(sample)
 				position := modulate.FreePosition(sample, uint32(v.sampleRate), lfo.rates[s.neural])
 				y = float32(modulate.LFO(modulate.Wave(n.A), seed, index, position)) / modulate.One
 			}
@@ -570,7 +712,7 @@ func (v *Voice) nextSample(substep uint64) float32 {
 		case Envelope:
 			// b is time in milliseconds. Gate release is 30 ms at most.
 			ms := clamp(b, 1, 30_000)
-			if a <= 0 && ms > 30 {
+			if a <= 0 && ms > 30 && !v.program.acousticEnabled() {
 				ms = 30
 			}
 			y = s.env
@@ -611,6 +753,14 @@ func (v *Voice) nextSample(substep uint64) float32 {
 			y = s.filter[0]
 			if n.Op == Highpass {
 				y = a - y
+			}
+		case Bandpass:
+			if crowdEnabled {
+				y = v.nextBandpass(s, a, b, c)
+			}
+		case Crowd:
+			if crowdEnabled {
+				y = v.nextCrowd(s, a, b, c)
 			}
 		case Mix:
 			blend := clamp(c, 0, 1)
@@ -664,6 +814,17 @@ func (v *Voice) sweepSubnormals() {
 				s := &v.states[index]
 				for j := range s.filter {
 					s.filter[j] = subnormal.Flush(s.filter[j])
+				}
+			case Bandpass:
+				if crowdEnabled {
+					s := &v.states[index]
+					for j := range s.filter {
+						s.filter[j] = subnormal.Flush(s.filter[j])
+					}
+				}
+			case Crowd:
+				if crowdEnabled {
+					v.flushCrowdNode(&v.states[index])
 				}
 			}
 		}

@@ -615,8 +615,12 @@ func callArgumentTypes(op string) ([]instrument.Type, bool) {
 		return []instrument.Type{instrument.Gate, instrument.MS, instrument.MS, instrument.Unit, instrument.MS}, true
 	case "pulse":
 		return []instrument.Type{instrument.Hz, instrument.Unit}, true
-	case "ladder", "diode", "svf":
+	case "ladder", "diode", "svf", "formant", "bandpass":
 		return []instrument.Type{instrument.Audio, instrument.Hz, instrument.Unit}, true
+	case "crowd_formant", "brass_edge":
+		return []instrument.Type{instrument.Audio, instrument.Unit, instrument.Unit}, true
+	case "crowd":
+		return []instrument.Type{instrument.Hz, instrument.Unit, instrument.Unit}, true
 	case "lowpass", "highpass":
 		return []instrument.Type{instrument.Audio, instrument.Hz}, true
 	case "delay":
@@ -643,7 +647,7 @@ func callOutputType(op string) instrument.Type {
 	switch op {
 	case "period":
 		return instrument.MS
-	case "saw", "square", "sine", "pm", "pulse", "svf", "noise", "ladder", "diode", "lowpass", "highpass", "mix", "tanh", "delay", "comb", "neural_amp", "ddsp":
+	case "saw", "square", "sine", "pm", "pulse", "svf", "noise", "ladder", "diode", "lowpass", "highpass", "mix", "tanh", "delay", "comb", "neural_amp", "ddsp", "formant", "crowd_formant", "brass_edge", "bandpass", "crowd":
 		return instrument.Audio
 	case "env", "exp2", "clamp", "adsr", "mod", "lfo":
 		return instrument.Unit

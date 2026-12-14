@@ -220,7 +220,7 @@ func (s *studio) admitStudioWrite(operation string, next http.HandlerFunc) http.
 				"this project cannot supply a source revision; repair the project, then preview again: "+cerr.Error())
 			return
 		}
-		if pre.SourceRevision != captured {
+		if !(operation == "takes" && mode.Action == "import") && pre.SourceRevision != captured {
 			studioJSON(w, http.StatusConflict, map[string]any{
 				"error":           sourceMismatchMessage(operation),
 				"code":            "revision_mismatch",
@@ -231,7 +231,7 @@ func (s *studio) admitStudioWrite(operation string, next http.HandlerFunc) http.
 			})
 			return
 		}
-		if generation != "" && pre.Generation != generation {
+		if !(operation == "takes" && mode.Action == "import") && generation != "" && pre.Generation != generation {
 			studioWriteRefusal(w, http.StatusConflict, "revision_mismatch",
 				fmt.Sprintf("project generation is %s, write targets generation %s", generation, pre.Generation))
 			return

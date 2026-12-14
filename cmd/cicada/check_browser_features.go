@@ -16,8 +16,6 @@ const (
 	featureTape              = "tape echo"
 	featureHumanize          = "humanize"
 	featurePatternFeel       = "pattern feel"
-	featureSamplerChords     = "sampler chords"
-	featureKitLanes          = "sampler kit lanes"
 	featureEchoHighpass      = "echo highpass"
 	featureReverbReturns     = "reverb returns"
 	featureMultiband         = "multiband"
@@ -144,15 +142,7 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 			used[placement.Content] = append(used[placement.Content], placement.Track)
 		}
 	}
-	samplers := map[string]bool{}
-	for _, sampler := range p.Samplers {
-		samplers[sampler.Name] = true
-	}
-	trackKinds := map[string]string{}
-	played := map[string]bool{} // kinds that some track plays, such as a kit
 	for _, track := range p.Tracks {
-		trackKinds[track.ID] = track.Kind
-		played[track.Kind] = true
 		if track.Kind == "wavetable" {
 			kinds[featureWavetable] = true
 			messages = append(messages, fmt.Sprintf("track %s uses wavetable synthesis, which portable images do not have", track.ID))
@@ -167,8 +157,7 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 		}
 	}
 	for _, pattern := range p.Patterns {
-		tracks, ok := used[pattern.ID]
-		if !ok {
+		if _, ok := used[pattern.ID]; !ok {
 			continue
 		}
 		if pattern.Humanize != 0 {
@@ -179,33 +168,10 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 			kinds[featurePatternFeel] = true
 			messages = append(messages, fmt.Sprintf("pattern %s uses nudge or lane swing, which portable images do not have", pattern.ID))
 		}
-		chord := false
-		for _, step := range pattern.Data {
-			chord = chord || step != nil && len(step.Notes) > 1
-		}
-		if !chord {
-			continue
-		}
-		seen := map[string]bool{}
-		for _, track := range tracks {
-			if samplers[trackKinds[track]] && !seen[track] {
-				seen[track] = true
-				kinds[featureSamplerChords] = true
-				messages = append(messages, fmt.Sprintf("track %s plays chords from pattern %s on sampler %s, which portable images do not support", track, pattern.ID, trackKinds[track]))
-			}
-		}
 	}
-	for _, kit := range p.Kits {
-		if !played[kit.ID] {
-			continue // the image holds only the kits that tracks play
-		}
-		lanes, err := project.KitSamplerLanes(kit, nil, p.SamplerPackSet())
-		if err != nil || len(lanes) == 0 {
-			continue
-		}
-		kinds[featureKitLanes] = true
-		messages = append(messages, fmt.Sprintf("kit %s binds %d lane(s) to a sample pack, which portable images do not support", kit.ID, len(lanes)))
-	}
+	// Sampler chords and kit lanes bound to sample packs are not refused: the
+	// band kernel plays them (see usesBandFeatures), and the image encoder
+	// names the kernel an image needs.
 	for _, bus := range p.Buses {
 		if bus.ID == "music" || bus.ID == "sfx" {
 			continue
@@ -326,10 +292,6 @@ func imageFeatureKind(message string) string {
 		return featureHumanize
 	case strings.Contains(message, "portable images have no pattern nudge or lane swing"):
 		return featurePatternFeel
-	case strings.Contains(message, "portable images have no sampler kit lanes"):
-		return featureKitLanes
-	case strings.Contains(message, "chord payload requires an active polyphonic step"):
-		return featureSamplerChords
 	case strings.Contains(message, "multiband and phaser inserts are not supported"):
 		if strings.Contains(message, "phaser") {
 			return featurePhaser

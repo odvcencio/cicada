@@ -358,6 +358,12 @@ func ValidateProject(p *Project) error {
 		if _, err := validateExpr(inst.Out, 0); err != nil {
 			return fmt.Errorf("instrument %s output: %w", inst.ID, err)
 		}
+		if _, _, _, err := bandInstrumentSpec(inst, nil); err != nil {
+			return fmt.Errorf("instrument %s: %w", inst.ID, err)
+		}
+		if _, _, _, err := acousticInstrumentSpec(inst, nil); err != nil {
+			return fmt.Errorf("instrument %s: %w", inst.ID, err)
+		}
 		program, err := compileInstrument(inst)
 		if err != nil {
 			return fmt.Errorf("instrument %s: %w", inst.ID, err)
@@ -468,6 +474,14 @@ func ValidateProject(p *Project) error {
 				return fmt.Errorf("track %s has invalid parameter %s", track.ID, name)
 			}
 		}
+		if instDecl, ok := projectInstrument(p, track.Kind); ok {
+			if _, _, _, err := bandInstrumentSpec(instDecl, track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+			if _, _, _, err := acousticInstrumentSpec(instDecl, track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
 		if program := instruments[track.Kind]; program != nil {
 			for _, node := range program.Nodes {
 				for _, source := range p.Modulators {
@@ -491,6 +505,9 @@ func ValidateProject(p *Project) error {
 					if err := validateOctaveValue(value); err != nil {
 						return fmt.Errorf("track %s: %w", track.ID, err)
 					}
+					continue
+				}
+				if isBandDescriptorParam(name) && !program.HasParameter(name) {
 					continue
 				}
 				literal, err := valueSource(value)
@@ -1372,7 +1389,7 @@ func validExprArity(op string, n int) bool {
 		return n == 1
 	case "noise":
 		return n == 0
-	case "ladder", "diode", "mix", "clamp", "pm", "svf":
+	case "ladder", "diode", "mix", "clamp", "pm", "svf", "formant", "crowd_formant", "brass_edge", "crowd", "bandpass":
 		return n == 3
 	case "adsr":
 		return n == 5
@@ -1464,6 +1481,11 @@ func PatternTrackCompatible(p *Project, pattern Pattern, track Track) bool {
 func validatePatternSound(p *Project, track Track, pattern Pattern, polyphonic, sampler bool) error {
 	if err := validatePerformedTrack(p, track, pattern); err != nil {
 		return err
+	}
+	// A band_section instrument plays chords through its native band
+	// voice even when its fallback graph declares voice mono.
+	if !polyphonic && isBandInstrument(p, track) {
+		polyphonic = true
 	}
 	// The acid voice ignores velocity, so humanize would be stored and do nothing.
 	if track.Kind == "acid" && pattern.Humanize != 0 {

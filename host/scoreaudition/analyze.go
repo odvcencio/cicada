@@ -35,7 +35,19 @@ type Options struct {
 	From       int // zero-based first bar
 	Bars       int // zero analyzes through the song end
 	AssetDir   string
-	TempDir    string // default os.TempDir()
+	// AssetRoot is the project root assets resolve under. It wins over
+	// AssetDir, which wins over the folder of ScorePath, which wins over
+	// the working directory: see Roots.
+	AssetRoot string
+	// PackRoot is the root sampler packs resolve under; empty means the
+	// asset root.
+	PackRoot string
+	// ScorePath, when set, names the score file the analysis is for. Only
+	// its folder is used, and only when neither AssetRoot nor AssetDir is
+	// set, so an isolated project resolves its packs regardless of the
+	// process working directory.
+	ScorePath string
+	TempDir   string // default os.TempDir()
 	// MaxResidentPCM caps the decoded PCM of the score's sampler packs, in
 	// bytes. Zero selects the default cap. The compile that reads the track
 	// kinds and the render that makes the stems share one copy of each pack.
@@ -346,6 +358,43 @@ func round(x float64, places int) float64 {
 	return r
 }
 
+// Roots resolves the asset and pack roots an analysis renders under, in
+// render.ResolveRoots precedence: AssetRoot, then AssetDir, then the folder
+// of ScorePath (made absolute), then ".". The pack root is PackRoot when
+// set, else the asset root. Both roots come back as clean absolute paths.
+func Roots(opts Options) (assetRoot, packRoot string) {
+	assetRoot = opts.AssetRoot
+	if assetRoot == "" {
+		assetRoot = opts.AssetDir
+	}
+	if assetRoot == "" && opts.ScorePath != "" {
+		if abs, err := filepath.Abs(opts.ScorePath); err == nil {
+			assetRoot = filepath.Dir(abs)
+		} else {
+			assetRoot = filepath.Dir(opts.ScorePath)
+		}
+	}
+	if assetRoot == "" {
+		assetRoot = "."
+	}
+	packRoot = opts.PackRoot
+	if packRoot == "" {
+		packRoot = assetRoot
+	}
+	return cleanRoot(assetRoot), cleanRoot(packRoot)
+}
+
+func cleanRoot(path string) string {
+	if path == "" {
+		return path
+	}
+	path = filepath.Clean(path)
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
+}
+
 // Analyze renders the score and measures it.
 func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	if score == nil {
@@ -391,12 +440,20 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 			return nil, err
 		}
 	}
-	root := opts.AssetDir
-	if root == "" {
-		root = "."
+	assetRoot, packRoot := Roots(opts)
+	// schedule.Compile takes one root: packs resolve under the pack root,
+	// so a score with pack samplers compiles under packRoot; assets alone
+	// compile under the asset root. The stem render below gets both roots
+	// and resolves each against its own.
+	compileRoot := assetRoot
+	for _, sampler := range p.Samplers {
+		if sampler.Pack != "" {
+			compileRoot = packRoot
+			break
+		}
 	}
 	endCompile := stagetime.Start("analyze.compile")
-	cfg, err := schedule.CompileWithOptions(p, root, rate, 4096, schedule.Options{MaxResidentPCM: opts.MaxResidentPCM})
+	cfg, err := schedule.CompileWithOptions(p, compileRoot, rate, 4096, schedule.Options{MaxResidentPCM: opts.MaxResidentPCM})
 	if err != nil {
 		return nil, err
 	}
@@ -443,7 +500,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 			stemTracks = nil
 		}
 	}
-	ropts := render.Options{SampleRate: rate, Bits: 32, From: opts.From, Bars: bars, AssetRoot: opts.AssetDir, AssetDir: opts.AssetDir, MaxResidentPCM: opts.MaxResidentPCM, NoteTap: notes.tap, Jobs: opts.Jobs, StemTracks: stemTracks, StemBuses: len(opts.Tracks) > 0, TrackStemsOnly: true, Macros: opts.Macros, State: opts.State}
+	ropts := render.Options{SampleRate: rate, Bits: 32, From: opts.From, Bars: bars, AssetRoot: assetRoot, AssetDir: assetRoot, PackRoot: packRoot, MaxResidentPCM: opts.MaxResidentPCM, NoteTap: notes.tap, Jobs: opts.Jobs, StemTracks: stemTracks, StemBuses: len(opts.Tracks) > 0, TrackStemsOnly: true, Macros: opts.Macros, State: opts.State}
 	endStems := stagetime.Start("analyze.stems")
 	_, err = render.Stems(score, ropts, stemDir)
 	endStems()

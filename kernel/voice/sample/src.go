@@ -17,6 +17,18 @@ type sincBank struct {
 	coeff []float32
 }
 
+// Filter families. A pack selects one with InstrumentConfig.FilterTaps. Zero
+// is the full family, eight banks of 96 to 768 taps. The short families are
+// for sources that hold no energy near their Nyquist, such as a 48 kHz bank of
+// band instruments, and for bands of many voices: they cost about half and a
+// third of the multiplies per output frame at ratio 1. They hold five banks,
+// so a note whose playback ratio exceeds 2 is refused when the pack is built.
+const (
+	FilterTapsFull = 0
+	FilterTaps48   = 48
+	FilterTaps32   = 32
+)
+
 var banks = [...]sincBank{
 	{ratio: 1, taps: 96},
 	{ratio: 1.125, taps: 108},

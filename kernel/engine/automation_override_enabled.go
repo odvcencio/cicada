@@ -31,16 +31,16 @@ const (
 // recorded even while Touch/Glide suppress it, so a release can return to
 // or glide toward what the timeline currently holds.
 type automationOverrideSlot struct {
-	active          bool
-	track           uint8
-	id              kernel.ParamID
-	mode            automationOverrideMode
-	value           float32
-	lastAutoVal     float32
-	hasLastAutoVal  bool
-	glideStart      float32
-	glideFrame      int
-	glideTotal      int
+	active         bool
+	track          uint8
+	id             kernel.ParamID
+	mode           automationOverrideMode
+	value          float32
+	lastAutoVal    float32
+	hasLastAutoVal bool
+	glideStart     float32
+	glideFrame     int
+	glideTotal     int
 }
 
 type automationOverrideState struct {

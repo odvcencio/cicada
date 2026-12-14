@@ -68,11 +68,13 @@ type Voice struct {
 	sourceMissing              bool
 	params                     Params
 	rate, fadeFrames           int
+	releaseMS                  float32
 	phase, ratio, baseRatio    float64
 	expression                 expression.State
 	pressureGain               float64
 	pressureAlpha              float64
 	bank                       *sincBank
+	taps                       int // filter family; see FilterTaps48
 	velocity, gain, targetGain float64
 	gainAlpha                  float64
 	gainSteps                  uint32 // smoothing steps since New, for the gain's subnormal sweep
@@ -83,6 +85,8 @@ type Voice struct {
 	lastL, lastR               float32
 	heldL, heldR               float32
 	heldFrames                 int
+	releaseTotal               int
+	ratioClamps                uint64
 	tailL, tailR               float32
 	tailRemaining              int
 }
@@ -113,6 +117,18 @@ func (v *Voice) configure(rate int, region Region) {
 		v.pressureAlpha = 1 - detmath.Exp(-1/(float64(rate)*.005))
 		v.pressureGain = 1
 		v.expression.Reset()
+	}
+}
+
+// SetReleaseMS sets the NoteOff ramp length in milliseconds. Values <= 0
+// (the default) keep the fixed 2 ms ramp of fadeFrames. It applies to the
+// next NoteOff; a release already in progress keeps its remaining frames.
+func (v *Voice) SetReleaseMS(ms float32) { v.releaseMS = ms }
+
+// SetReleaseMS sets the NoteOff ramp length on every pool voice. See Voice.
+func (p *Pool) SetReleaseMS(ms float32) {
+	for i := 0; i < p.limit; i++ {
+		p.voices[i].SetReleaseMS(ms)
 	}
 }
 
@@ -148,6 +164,9 @@ func (v *Voice) playbackRatio(note uint8) (float64, error) {
 	if ratio < .125 || ratio > 8 {
 		return 0, validationError("sample playback ratio must be between 0.125 and 8")
 	}
+	if sampleShortFilters && ratio > maxFamilyRatio(v.taps)*(1+1e-14) {
+		return 0, validationError("sample playback ratio exceeds the short filter family")
+	}
 	return ratio, nil
 }
 
@@ -169,7 +188,7 @@ func (v *Voice) NoteOn(note, velocity uint8) error {
 		v.pressureGain = 1
 		v.expressionActive = false
 	}
-	v.phase, v.ratio, v.baseRatio, v.bank = float64(v.region.Start), ratio, ratio, bankFor(ratio)
+	v.phase, v.ratio, v.baseRatio, v.bank = float64(v.region.Start), ratio, ratio, bankIn(v.taps, ratio)
 	v.velocity = float64(velocity) / 127
 	v.gain, v.targetGain, v.gainAlpha = v.params.Gain*v.velocity, v.params.Gain*v.velocity, 0
 	v.active, v.releasing, v.looped, v.held = velocity != 0, false, false, false
@@ -181,11 +200,24 @@ func (v *Voice) NoteOn(note, velocity uint8) error {
 	return nil
 }
 
-// NoteOff linearly releases within floor(sampleRate*0.002) frames. Natural
-// one-shot completion fades the last output after the exact source frames.
+// NoteOff linearly releases over the SetReleaseMS ramp when one is set,
+// otherwise within floor(sampleRate*0.002) frames. Natural one-shot
+// completion fades the last output after the exact source frames.
+// RatioClampCount reports how many live expression-bend frames had their
+// playback ratio clamped to the active filter family's range (for a
+// short family, its maximum ratio) instead of silently falling back.
+func (v *Voice) RatioClampCount() uint64 { return v.ratioClamps }
+
 func (v *Voice) NoteOff() {
 	if v.active && !v.releasing {
-		v.releasing, v.remaining = true, v.fadeFrames
+		frames := v.fadeFrames
+		if v.releaseMS > 0 {
+			frames = int(v.releaseMS * float32(v.rate) / 1000)
+			if frames < 1 {
+				frames = 1
+			}
+		}
+		v.releasing, v.remaining, v.releaseTotal = true, frames, frames
 	}
 }
 
@@ -266,7 +298,7 @@ func (v *Voice) Retune(note uint8, cents float64) error {
 		v.params = old
 		return err
 	}
-	v.baseRatio, v.ratio, v.bank = ratio, ratio, bankFor(ratio)
+	v.baseRatio, v.ratio, v.bank = ratio, ratio, bankIn(v.taps, ratio)
 	return nil
 }
 
@@ -317,7 +349,7 @@ func (v *Voice) noteExpression(pitch, pressure, timbre float32) error {
 func (v *Voice) refreshExpressionActive() {
 	v.expressionActive = v.expression.PitchCents != 0 || v.expression.Pressure != 0 || v.expression.VibratoDepthCents != 0 || v.pressureGain != 1
 	if !v.expressionActive && v.ratio != v.baseRatio {
-		v.ratio, v.bank = v.baseRatio, bankFor(v.baseRatio)
+		v.ratio, v.bank = v.baseRatio, bankIn(v.taps, v.baseRatio)
 	}
 }
 func (v *Voice) KernelTaps() int {
@@ -332,7 +364,7 @@ func (v *Voice) Reset() {
 		v.source.Stop()
 	}
 	v.active, v.releasing, v.looped, v.held = false, false, false, false
-	v.phase, v.remaining, v.tailRemaining = 0, 0, 0
+	v.phase, v.remaining, v.releaseTotal, v.tailRemaining = 0, 0, 0, 0
 	v.lastL, v.lastR, v.tailL, v.tailR, v.heldL, v.heldR = 0, 0, 0, 0, 0, 0
 }
 
@@ -353,9 +385,26 @@ func (v *Voice) NextStereo() (float32, float32) {
 			ratio := v.baseRatio * v.expression.NextRatio()
 			// Keep live bends and vibrato within the resampler's supported range.
 			// Saturation avoids stopping the transport when a note reaches an edge.
-			ratio = math.Max(.125, math.Min(8, ratio))
+			// A short filter family admits only ratios up to its maximum (2.0)
+			// across live bend and vibrato; clamping here keeps the note on
+			// the prepared family bank with no lazy fallback allocation.
+			if !sampleBandEnabled && !sampleShortFilters {
+				ratio = math.Max(.125, math.Min(8, ratio))
+			} else {
+				limit := 8.0
+				if sampleShortFilters {
+					limit = maxFamilyRatio(v.taps)
+				}
+				if ratio > limit {
+					ratio = limit
+					v.ratioClamps++
+				} else if ratio < .125 {
+					ratio = .125
+					v.ratioClamps++
+				}
+			}
 			if ratio != v.ratio {
-				v.ratio, v.bank = ratio, bankFor(ratio)
+				v.ratio, v.bank = ratio, bankIn(v.taps, ratio)
 			}
 			pressureTarget := 1 + float64(v.expression.Pressure)
 			if v.pressureGain != pressureTarget {
@@ -387,7 +436,11 @@ func (v *Voice) NextStereo() (float32, float32) {
 			gain *= v.pressureGain
 		}
 		if v.releasing {
-			gain = float64(gain * (float64(v.remaining) / float64(v.fadeFrames)))
+			total := v.releaseTotal
+			if total < 1 {
+				total = v.fadeFrames
+			}
+			gain = float64(gain * (float64(v.remaining) / float64(total)))
 		}
 		if v.held {
 			// Continue from the captured output's release fraction, including
@@ -442,7 +495,11 @@ func (v *Voice) quietness() float64 {
 	if !v.active {
 		level = 0
 	} else if v.releasing {
-		level *= float64(v.remaining) / float64(v.fadeFrames)
+		total := v.releaseTotal
+		if total < 1 {
+			total = v.fadeFrames
+		}
+		level *= float64(v.remaining) / float64(total)
 	}
 	if v.tailRemaining > 0 {
 		level += max(math.Abs(float64(v.tailL)), math.Abs(float64(v.tailR))) * float64(v.tailRemaining) / float64(v.fadeFrames)

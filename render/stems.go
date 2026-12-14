@@ -133,6 +133,10 @@ type stemManifest struct {
 	Returns []StemReturn `json:"returns,omitempty"`
 	// Export is present when the master stem carries a delivery gain.
 	Export *StemExport `json:"export,omitempty"`
+	// Provenance is the build and root record of the render that wrote the set.
+	Provenance *BuildProvenance `json:"provenance,omitempty"`
+	// Packs records each pinned sampler pack the render used, in declaration order.
+	Packs []PackProvenance `json:"packs,omitempty"`
 }
 
 // StemReturn names the effect that a return stem file holds.
@@ -188,6 +192,25 @@ func AnnotateStemManifest(dir string, export *StemExport) error {
 		return err
 	}
 	return os.Rename(temporary.Name(), path)
+}
+
+// stemPacks records each pinned sampler pack of p, in declaration order,
+// through the same packProvenance lookup PackProvenanceFor uses for a score:
+// the asset root first, a distinct pack root on a miss, manifests only.
+// It returns nil for a project without packs.
+func stemPacks(p *project.Project, opts Options) []PackProvenance {
+	if p == nil {
+		return nil
+	}
+	assetRoot, packRoot, _ := ResolveRoots(opts)
+	var out []PackProvenance
+	for _, sampler := range p.Samplers {
+		if sampler.Pack == "" {
+			continue
+		}
+		out = append(out, packProvenance(sampler.Name, sampler.Pack, sampler.SHA256, assetRoot, packRoot))
+	}
+	return out
 }
 
 // stemReturns names the effect behind each return file, following the slots
@@ -268,7 +291,9 @@ func newStemOutputWithReturns(dir string, p *project.Project, report Report, opt
 	if err != nil {
 		return nil, err
 	}
-	stems := &stemOutput{dir: dir, temporary: temporary, report: report, manifest: stemManifest{Version: 2, From: report.From + 1, Rate: report.SampleRate, Bars: report.Bars, Returns: stemReturns(p, extraReturns), Export: opts.StemExport}}
+	stems := &stemOutput{dir: dir, temporary: temporary, report: report, manifest: stemManifest{Version: 2, From: report.From + 1, Rate: report.SampleRate, Bars: report.Bars, Returns: stemReturns(p, extraReturns), Export: opts.StemExport, Packs: stemPacks(p, opts)}}
+	provenance := BuildProvenanceFor(opts)
+	stems.manifest.Provenance = &provenance
 	if report.SampleRate > 0 {
 		stems.manifest.TailSeconds = math.Round(float64(report.TailFrames)/float64(report.SampleRate)*1e6) / 1e6
 	}

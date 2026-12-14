@@ -176,7 +176,7 @@ func parseSFZ(data string) ([]map[string]string, string, error) {
 		}
 		switch opcode {
 		case "sample", "key", "lokey", "hikey", "pitch_keycenter", "lovel", "hivel", "seq_length", "seq_position",
-			"trigger", "loop_mode", "loop_start", "loop_end", "offset", "end", "tune":
+			"trigger", "loop_mode", "loop_start", "loop_end", "offset", "end", "tune", "group", "off_by", "off_mode":
 		default:
 			return nil, "", fmt.Errorf("SFZ opcode %s is unsupported", opcode)
 		}
@@ -288,6 +288,47 @@ func sfzZone(region map[string]string) (Zone, error) {
 	}
 	if !z.Loop {
 		z.LoopStart, z.LoopEnd = 0, 0
+	}
+	// Choke opcodes. SFZ `group` names the choke group a region belongs to;
+	// as a sustain member (ChokeSustain) its hits ring until a dedicated
+	// choke zone in the same group cuts them, which is how an open hi-hat
+	// rings until the closed one plays. `off_by` names the group this region
+	// cuts: it becomes the zone's ChokeGroup with ChokeSustain false, so a
+	// closed hi-hat (group=1) or a self-choking cymbal (group=N off_by=N)
+	// damps the older sustain zones of that group. Group 0 is the sampler's
+	// "no choke group" and is accepted as an explicit no-op. `off_mode`
+	// (fast, normal or slow) describes how quickly the cut happens; the
+	// sampler zone carries no choke-fade field, so the mode is validated
+	// and the cut is the instrument's immediate choke for every mode.
+	{
+		group, offBy := 0, 0
+		for _, field := range []struct {
+			name  string
+			value *int
+		}{{"group", &group}, {"off_by", &offBy}} {
+			if v := region[field.name]; v != "" {
+				n, err := strconv.Atoi(v)
+				if err != nil || n < 0 || n > 255 {
+					return z, fmt.Errorf("%s must be an integer from 0 to 255", field.name)
+				}
+				*field.value = n
+			}
+		}
+		switch region["off_mode"] {
+		case "":
+		case "fast", "normal", "slow":
+			if _, hasOffBy := region["off_by"]; !hasOffBy {
+				return z, fmt.Errorf("off_mode needs off_by to name the group this region cuts")
+			}
+		default:
+			return z, fmt.Errorf("unsupported SFZ off_mode %s", region["off_mode"])
+		}
+		switch {
+		case offBy > 0:
+			z.ChokeGroup, z.ChokeSustain = offBy, false
+		case group > 0:
+			z.ChokeGroup, z.ChokeSustain = group, true
+		}
 	}
 	return z, nil
 }

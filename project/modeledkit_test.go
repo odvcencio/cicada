@@ -99,7 +99,7 @@ func TestModeledKitRejectsInvalidControlsAndRouting(t *testing.T) {
 	kit := Kit{ID: "modelkit", Lanes: map[string]string{"bd": "model.kick", "ch": "builtin.ch"}}
 	for _, parameter := range []struct{ name, literal string }{
 		{"bd_tune", "0.49"}, {"bd_tune", "2.01"}, {"bd_tune", "60hz"},
-		{"bd_decay", "0.24"}, {"bd_decay", "2.01"}, {"bd_decay", "250ms"},
+		{"bd_decay", "0.19"}, {"bd_decay", "2.01"}, {"bd_decay", "250ms"},
 		{"bd_position", "-0.01"}, {"bd_position", "1.01"},
 		{"bd_humanize", "-0.01"}, {"bd_humanize", "0.101"},
 		{"bd_level", "-61db"}, {"bd_level", "7db"}, {"bd_level", "0.5"},

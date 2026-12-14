@@ -44,6 +44,7 @@ func (e *Engine) preparePerformedTrack(track int, pattern *seq.Pattern) error {
 	case v.packNotes != nil:
 	case v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys:
 	case proVoicesEnabled && isProVoiceKind(v.kind):
+	case bandVoicesEnabled && isBandVoiceKind(v.kind):
 	case v.kind == VoiceAcid || v.kind == VoiceGraph || v.kind == VoiceGraphPoly:
 	default:
 		return engineError("performed notes need a pitched live-note voice")
@@ -217,8 +218,8 @@ func (e *Engine) performedEvent(track int, item patternEvent) {
 		} else if v.kind == VoiceGraphPoly && state.live[event.Note/64]&(uint64(1)<<(event.Note%64)) == 0 {
 			v.legacyPoly.NoteOffNote(event.Note)
 		} else if state.live[event.Note/64]&(uint64(1)<<(event.Note%64)) == 0 &&
-			(!v.noteActive || v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind)) &&
-			(v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind) || state.mono.id == event.NoteID && state.mono.generation == item.generation) {
+			(!v.noteActive || v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind) || bandVoicesEnabled && isBandVoiceKind(v.kind)) &&
+			(v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys || proVoicesEnabled && isProVoiceKind(v.kind) || bandVoicesEnabled && isBandVoiceKind(v.kind) || state.mono.id == event.NoteID && state.mono.generation == item.generation) {
 			e.noteOff(track, uint16(event.Note))
 		}
 		e.tap.fire(track, event)
@@ -262,6 +263,11 @@ func (e *Engine) performedEvent(track int, item patternEvent) {
 		}
 	case proVoicesEnabled && isProVoiceKind(v.kind):
 		if e.noteOnProVoice(v, event.Note, event.Velocity, false) != nil {
+			e.fault(FaultScheduledNote)
+			return
+		}
+	case bandVoicesEnabled && isBandVoiceKind(v.kind):
+		if e.noteOnBandVoice(v, event.Note, event.Velocity, false, false) != nil {
 			e.fault(FaultScheduledNote)
 			return
 		}

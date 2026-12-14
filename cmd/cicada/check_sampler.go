@@ -1,7 +1,12 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -35,17 +40,23 @@ const maxReportedKeyRanges = 6
 // path as the score spells it and the zone table. The audio is gone by the time
 // the next pack loads.
 type admittedPack struct {
-	manifest string
-	zones    instrumentpack.ZoneMap
+	manifest       string
+	manifestSHA256 string
+	resolvedRoot   string
+	license        string
+	zones          instrumentpack.ZoneMap
 }
 
 // checkPackReport names the velocity law a declared pack plays by:
 // "recorded" when its sounding zones share one gain, so its recorded layers
 // carry its dynamics, or "velocity/127" when their gains differ.
 type checkPackReport struct {
-	Sampler     string `json:"sampler"`
-	Manifest    string `json:"manifest"`
-	VelocityLaw string `json:"velocity_law"`
+	Sampler        string `json:"sampler"`
+	Manifest       string `json:"manifest"`
+	ManifestSHA256 string `json:"manifest_sha256,omitempty"`
+	ResolvedRoot   string `json:"resolved_root,omitempty"`
+	License        string `json:"license,omitempty"`
+	VelocityLaw    string `json:"velocity_law"`
 }
 
 // samplerPackReports lists the packs that loaded, in declaration order.
@@ -60,7 +71,7 @@ func samplerPackReports(score *notation.Score, packs map[string]admittedPack) []
 		if sample.RecordedDynamics(admitted.zones) {
 			law = "recorded"
 		}
-		reports = append(reports, checkPackReport{Sampler: sampler.Name, Manifest: admitted.manifest, VelocityLaw: law})
+		reports = append(reports, checkPackReport{Sampler: sampler.Name, Manifest: admitted.manifest, ManifestSHA256: admitted.manifestSHA256, ResolvedRoot: admitted.resolvedRoot, License: admitted.license, VelocityLaw: law})
 	}
 	return reports
 }
@@ -173,10 +184,51 @@ func loadSamplerPacks(root string, limit int64, samplers []project.Sampler, decl
 	packs := map[string]admittedPack{}
 	for name, entry := range samplerPack {
 		if table, ok := zones[entry]; ok {
-			packs[name] = admittedPack{manifest: entry.pack.Path(), zones: table}
+			packs[name] = admittedPack{manifest: entry.pack.Path(), manifestSHA256: manifestSHA256(root, entry.pack.Path()), resolvedRoot: resolvedPackRoot(root), license: packLicense(entry.pack), zones: table}
 		}
 	}
 	return packs, diagnostics
+}
+
+// manifestSHA256 hashes the manifest bytes a pack was opened from, under
+// root. The pack already loaded, so a read failure here only leaves the
+// provenance hash empty rather than failing the check.
+func manifestSHA256(root, manifest string) string {
+	f, err := os.Open(filepath.Join(root, manifest))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, io.LimitReader(f, instrumentpack.MaxManifestBytes+1)); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// resolvedPackRoot is root as a clean absolute path, the folder the pack
+// manifests resolved under.
+func resolvedPackRoot(root string) string {
+	if root == "" {
+		return ""
+	}
+	root = filepath.Clean(root)
+	if abs, err := filepath.Abs(root); err == nil {
+		return abs
+	}
+	return root
+}
+
+// packLicense is the first asset's licence, as render provenance records
+// it, or "" for a pack whose manifest declares no assets.
+func packLicense(pack *instrumentpack.Pack) string {
+	if pack == nil {
+		return ""
+	}
+	if assets := pack.Manifest().Assets; len(assets) > 0 {
+		return assets[0].License
+	}
+	return ""
 }
 
 // decodeZoneMap decodes the pack to prove that it loads, admits it at every

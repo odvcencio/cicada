@@ -41,7 +41,7 @@ func allocationCount() uint64 {
 
 //go:wasmexport gosx_audio_capabilities
 func capabilities() uint32 {
-	return kernelimage.KernelAdvertisedCapabilities | keyboardCapabilities
+	return kernelimage.KernelAdvertisedCapabilities | keyboardCapabilities | bandCapabilities
 }
 
 // gosx_audio_live_edits returns 1 when the kernel applies step, scene-binding

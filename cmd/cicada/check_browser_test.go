@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/cicada/internal/testband"
 	"m31labs.dev/cicada/internal/testwav"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/voice/sample"
@@ -464,5 +466,47 @@ func TestCheckBrowserProfileOfAProjectCountsEveryFile(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "main.cicada\n  browser profile: 4 of 16 tracks, 15 of 32 voices reserved") {
 		t.Fatalf("project report:\n%s", stdout.String())
+	}
+}
+
+func TestCheckBrowserProfileAcceptsASamplerBandAndNamesItsKernel(t *testing.T) {
+	source, dir := testband.Source(t)
+	path := filepath.Join(dir, "main.cicada")
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := checkCommand([]string{"--profile", "browser", path}, &stdout, &stderr); err != nil {
+		t.Fatalf("%v\n%s", err, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("diagnostics for a band: %s", stderr.String())
+	}
+	for _, want := range []string{"voices reserved", "band kernel: needs cicada-band.wasm", "sample assets", "    lead   shorn", "    drums  band"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, stdout.String())
+		}
+	}
+	// A synth score over the portable voices stays refused: the band kernel is
+	// for sample packs.
+	stdout.Reset()
+	stderr.Reset()
+	if err := checkCommand([]string{"--profile", "browser", "--json", path}, &stdout, &stderr); err != nil {
+		t.Fatalf("%v\n%s", err, stderr.String())
+	}
+	var report struct {
+		Scores []struct {
+			BrowserProfile struct {
+				Kernel     string `json:"kernel"`
+				MaxVoices  int    `json:"max_voices"`
+				NeedAssets int    `json:"need_assets"`
+			} `json:"browser_profile"`
+		} `json:"scores"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Scores) != 1 {
+		t.Fatalf("json: %v\n%s", err, stdout.String())
+	}
+	if b := report.Scores[0].BrowserProfile; b.Kernel != "band" || b.MaxVoices != 128 || b.NeedAssets < 1 {
+		t.Fatalf("browser report: %+v", b)
 	}
 }

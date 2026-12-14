@@ -36,7 +36,13 @@ type renderDocument struct {
 	// The lane report: jobs, lanes, lanes_peak, segments and the rest.
 	*RenderLanesJSON
 	Outputs   []renderOutputJSON   `json:"outputs"`
-	Levels    *renderLevelsJSON    `json:"levels,omitempty"`
+	// Provenance is the rendering binary and the roots it chose (see
+	// render.BuildProvenance); Packs names each sampler pack the render
+	// used, with its manifest hash, resolved root and licence. Absent
+	// for a score without packs and for a document that never rendered.
+	Provenance *render.BuildProvenance `json:"provenance,omitempty"`
+	Packs      []render.PackProvenance `json:"packs,omitempty"`
+	Levels     *renderLevelsJSON       `json:"levels,omitempty"`
 	Loudness  *renderLoudnessJSON  `json:"loudness,omitempty"`
 	TruePeak  *renderTruePeakJSON  `json:"true_peak,omitempty"`
 	Normalize *renderNormalizeJSON `json:"normalize,omitempty"`
@@ -444,6 +450,11 @@ func renderJSONCommandDelivery(command, path, output string, opts render.Options
 		return finish(&renderFailure{reason: "invalid_score", message: path + " has errors; run cicada check --json " + path})
 	}
 	opts.AssetRoot = inspection.root(path)
+	if opts.PackRoot == "" {
+		opts.PackRoot = opts.AssetRoot
+	}
+	document.Provenance = render.ProvenanceFor(opts)
+	document.Packs = render.PackProvenanceFor(inspection.score, opts)
 	if command == "stems" {
 		if _, err := os.Stat(output); err == nil {
 			return finish(&renderFailure{reason: "output_exists", message: "stem output directory already exists: " + output})

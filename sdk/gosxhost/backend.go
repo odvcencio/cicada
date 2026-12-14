@@ -112,12 +112,15 @@ const (
 	// carries the meter flag: the score's meter is not 4/4, so its bar
 	// lines do not fall every TicksPerBar ticks.
 	CapabilityMeters = 1 << 23
+	// CapabilityBand (bit 24) marks the band kernel (cicada-band.wasm):
+	// 128 voices, sampler chords, pack-backed kit lanes and external PCM banks.
+	CapabilityBand = 1 << 24
 	// SupportedCapabilities is every capability bit the mask sent to GoSX
 	// may negotiate. It must cover every bit the stock kernel advertises
 	// (including CapabilityMeters), or GoSX refuses the reactor before it
 	// starts. It is NOT the mask packs are checked against: that is
 	// PlayableCapabilities.
-	SupportedCapabilities = 0x7fffff | CapabilityMeters
+	SupportedCapabilities = 0x7fffff | CapabilityMeters | CapabilityBand
 	// PlayableCapabilities is SupportedCapabilities without
 	// CapabilityMeters: this backend's transport keeps a fixed bar clock
 	// (TicksPerBar), so a metered pack must be refused by name rather
@@ -154,7 +157,7 @@ var capabilityBitNames = [...]string{
 	21: "shared-controls",
 	22: "live-groups",
 	23: "meters",
-	24: "unknown",
+	24: "band",
 }
 
 // CheckRequiredCapabilities refuses a requirement this backend cannot

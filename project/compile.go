@@ -37,6 +37,29 @@ func parseOctaveLiteral(value string) (int, error) {
 	return n, nil
 }
 
+// notationBandInstrument reports whether a source instrument (or a track
+// override of it) declares a band_section in 1..11. Such instruments play
+// chords through their native band voice, so their fallback graph mode
+// does not gate chord steps.
+func notationBandInstrument(inst notation.Instrument, track notation.Track) bool {
+	value, found := "", false
+	for _, param := range inst.Params {
+		if param.Name == "band_section" {
+			value, found = param.Default, true
+		}
+	}
+	for _, param := range track.Params {
+		if param.Name == "band_section" {
+			value, found = param.Value, true
+		}
+	}
+	if !found {
+		return false
+	}
+	n, _, err := parseBaseValue(value)
+	return err == nil && n >= 1 && n <= 11 && n == float64(int(n))
+}
+
 var drumNotes = func() map[string]uint8 {
 	notes := make(map[string]uint8, drum.LaneCount)
 	for lane, name := range drum.Names {
@@ -229,7 +252,7 @@ func compileRawPattern(score *notation.Score, source notation.Pattern, track not
 		}
 		for _, inst := range score.Instruments {
 			if inst.Name == track.Kind {
-				poly = inst.Mode == "poly"
+				poly = inst.Mode == "poly" || notationBandInstrument(inst, track)
 			}
 		}
 		for i, token := range source.Steps {

@@ -267,11 +267,11 @@ func TestCheckRequiredCapabilitiesNamesBits(t *testing.T) {
 	if err := b.CheckRequiredCapabilities(0x7fffff); err != nil {
 		t.Fatalf("plain supported mask refused: %v", err)
 	}
-	err := b.CheckRequiredCapabilities(CapabilityMeters | (1 << 24))
+	err := b.CheckRequiredCapabilities(CapabilityMeters | (1 << 25))
 	if err == nil {
 		t.Fatal("accepted unsupported bits")
 	}
-	for _, want := range []string{"meter", "23", "24"} {
+	for _, want := range []string{"meter", "23", "25"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error %q does not name %q", err, want)
 		}
@@ -372,5 +372,40 @@ func TestQuantizedOpcodesDecodeBothForms(t *testing.T) {
 	err := json.Unmarshal([]byte(`{"transport":{"quantizedOpcodes":[9,256]}}`), &b)
 	if err == nil || !strings.Contains(err.Error(), "quantized opcode 256 out of range") {
 		t.Fatalf("decode out-of-range opcode: %v, want the named refusal", err)
+	}
+}
+
+func TestPackNeedsRoundTripAndPacksWithoutNeedsKeepTheirBytes(t *testing.T) {
+	plain, err := testPack().Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain[11] != 0 {
+		t.Fatalf("a pack with no needs sets flags %#x", plain[11])
+	}
+	band := testPack()
+	band.Kernel = KernelBand
+	band.Needs = []Need{{ID: 0x0123456789abcdef, Rate: 48000, Frames: 96000}, {ID: 7, Rate: 48000, Frames: 1200, Stereo: true}}
+	data, err := band.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParsePack(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kernel != KernelBand || KernelName(got.Kernel) != "cicada-band.wasm" || len(got.Needs) != 2 || got.Needs[0] != band.Needs[0] || got.Needs[1] != band.Needs[1] {
+		t.Fatalf("needs changed: %+v", got)
+	}
+	if len(got.Image) != 64 {
+		t.Fatalf("image length %d", len(got.Image))
+	}
+	for name, d := range map[string][]byte{
+		"truncated":     data[:len(data)-9],
+		"unknown flags": append(append([]byte(nil), data[:11]...), append([]byte{0x80}, data[12:]...)...),
+	} {
+		if _, err := ParsePack(d); err == nil {
+			t.Errorf("%s: parsed", name)
+		}
 	}
 }

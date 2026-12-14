@@ -91,6 +91,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "compare-set" {
+		if code := runCompareSet(os.Args[2:]); code != 0 {
+			exitProcess(code)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "plugin" {
 		if code := pluginCommand(os.Args[2:], os.Stdout, os.Stderr); code != 0 {
 			exitProcess(code)

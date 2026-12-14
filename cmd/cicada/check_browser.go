@@ -43,6 +43,60 @@ type browserProfile struct {
 	Voices     int
 	ImageBytes int  // the largest image over portableRates
 	AtLeast    bool // the encoder refused the image, so ImageBytes is the audio it holds
+	// Band is true when the score needs the band kernel (cicada-band.wasm):
+	// more than 32 voices, chords on a sampler, or kit lanes bound to sample
+	// packs. Its image holds no PCM; Needs is the sample assets the host
+	// fills in before init, and NeedFrames their total length.
+	Band       bool
+	Needs      int
+	NeedFrames int
+}
+
+// usesBandFeatures reports whether a compiled score is a sampler band that
+// needs the band kernel, and says why. Only a score whose tracks play sample
+// packs qualifies: a synth score over the 32 voices of the portable kernel
+// stays refused.
+func usesBandFeatures(cfg *engine.Config) (reason string) {
+	packs := false
+	for i := 0; i < cfg.Tracks; i++ {
+		spec := &cfg.Track[i]
+		packs = packs || spec.Kind == engine.VoicePrepared || kitHasSamplerLane(spec)
+	}
+	if !packs {
+		return ""
+	}
+	if cfg.MaxVoices > limits.PortableMaxVoices {
+		return fmt.Sprintf("%d voices", cfg.MaxVoices)
+	}
+	for i := 0; i < cfg.Tracks; i++ {
+		spec := &cfg.Track[i]
+		if kitHasSamplerLane(spec) {
+			return "kit lanes bound to sample packs"
+		}
+		if spec.Kind == engine.VoicePrepared && len(cfg.Patterns) == cfg.Tracks {
+			for slot := range cfg.Patterns[i].Slots {
+				p := &cfg.Patterns[i].Slots[slot]
+				for step := uint8(0); step < p.Len; step++ {
+					if p.Chords[step].Count > 0 {
+						return "chords on a sampler"
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func kitHasSamplerLane(spec *engine.TrackConfig) bool {
+	if spec.Kind != engine.VoiceDrums || spec.Kit == nil {
+		return false
+	}
+	for _, lane := range spec.Kit {
+		if lane.Kind == engine.KitLaneSampler {
+			return true
+		}
+	}
+	return false
 }
 
 // checkBrowser compiles the score as cicada wam2 does, at each rate it exports,
@@ -71,7 +125,20 @@ func checkBrowser(p *project.Project, root string) (browserProfile, *notation.Di
 				profile.Voices += voices
 			}
 		}
-		image, err := kernelimage.Encode(cfg)
+		var image []byte
+		if usesBandFeatures(&cfg) != "" {
+			var needs []kernelimage.Need
+			image, needs, err = kernelimage.EncodeBand(cfg, kernelimage.Options{ExternalPCM: true})
+			profile.Band = true
+			if rate == portableRate {
+				profile.Needs, profile.NeedFrames = len(needs), 0
+				for _, n := range needs {
+					profile.NeedFrames += n.Frames
+				}
+			}
+		} else {
+			image, err = kernelimage.Encode(cfg)
+		}
 		if err != nil {
 			if strings.Contains(err.Error(), imageTooLarge) {
 				// A refused image is not returned. The audio is most of what makes
@@ -146,7 +213,11 @@ func (profile browserProfile) write(w io.Writer) {
 	if len(profile.Tracks) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "  browser profile: %d of %d tracks, %d of %d voices reserved", len(profile.Tracks), limits.PortableMaxTracks, profile.Voices, limits.PortableMaxVoices)
+	maxVoices := limits.PortableMaxVoices
+	if profile.Band {
+		maxVoices = limits.BandMaxVoices
+	}
+	fmt.Fprintf(w, "  browser profile: %d of %d tracks, %d of %d voices reserved", len(profile.Tracks), limits.PortableMaxTracks, profile.Voices, maxVoices)
 	if profile.ImageBytes > 0 {
 		bound := ""
 		if profile.AtLeast {
@@ -155,6 +226,10 @@ func (profile browserProfile) write(w io.Writer) {
 		fmt.Fprintf(w, ", image %s%d of %d bytes", bound, profile.ImageBytes, kernelimage.MaxImageBytes)
 	}
 	fmt.Fprintln(w)
+	if profile.Band {
+		fmt.Fprintf(w, "  band kernel: needs cicada-band.wasm; the image holds no audio, and the host fills %d sample assets (%.1f s at 48 kHz, %.1f MiB as float32) before it starts\n",
+			profile.Needs, float64(profile.NeedFrames)/portableRate, float64(profile.NeedFrames)*4/(1<<20))
+	}
 	idWidth, kindWidth := len("track"), len("kind")
 	for _, track := range profile.Tracks {
 		idWidth, kindWidth = max(idWidth, len(track.ID)), max(kindWidth, len(track.Kind))

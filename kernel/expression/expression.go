@@ -49,6 +49,7 @@ type State struct {
 	grouped          bool
 	phase, increment float64
 	ratio            float64
+	gestureState
 }
 
 func (s *State) Reset() {
@@ -83,7 +84,7 @@ func (s *State) SetParams(p Params, rate float32) {
 // NextCents uses the same scalar formulas and evaluation order on native and
 // WASM. It leaves the legacy pitch path untouched when expression is neutral.
 func (s *State) NextCents() float64 {
-	cents := float64(s.PitchCents) + s.defaultVibrato.next()
+	cents := float64(s.PitchCents) + s.defaultVibrato.next() + s.nextGesture()
 	if s.VibratoDepthCents != 0 && s.increment != 0 {
 		cents += float64(float64(s.VibratoDepthCents) * detmath.SinPi(2*s.phase))
 		s.phase += s.increment
@@ -109,7 +110,7 @@ func (s *State) updateRatio() {
 
 // NextRatio caches static bend and evaluates only a running vibrato per sample.
 func (s *State) NextRatio() float64 {
-	if s.defaultVibrato.active() || s.VibratoDepthCents != 0 && s.increment != 0 {
+	if s.gestureState.active() || s.defaultVibrato.active() || s.VibratoDepthCents != 0 && s.increment != 0 {
 		return fastmath.Exp2(s.NextCents() / 1200)
 	}
 	return s.ratio

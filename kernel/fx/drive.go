@@ -81,6 +81,7 @@ type Drive struct {
 	position               int
 	toneState              [driveShapes]stereo
 	fault                  bool
+	staticShape            bool
 	zeroFrames             int
 	frames                 uint32 // Process calls since New or Reset, for flushSubnormals
 }
@@ -108,6 +109,42 @@ func NewDrive(sampleRate int) (*Drive, error) {
 func (d *Drive) Params() DriveParams { return d.params }
 func (d *Drive) Fault() bool         { return d.fault }
 func (d *Drive) LatencyFrames() int  { return DriveLatencyFrames }
+
+// SetStaticShape enables or disables the static fast path. When static is
+// enabled AND the mix is exactly 1 with a single fixed shape selected, the
+// 2x oversampled wave-shaper evaluates only the active shape instead of
+// all four shapes; the dry delay is untouched, so the 21-frame latency
+// and the float64 output stay bit-identical to the full evaluation.
+// Static mode is a promise that the shape stays fixed (until Reset): the
+// inactive shape paths are not kept warm while it is engaged.
+func (d *Drive) SetStaticShape(static bool) {
+	if !driveStaticEnabled || d == nil {
+		return
+	}
+	d.staticShape = static
+}
+
+// StaticShape reports whether the static fast path is engaged.
+func (d *Drive) StaticShape() bool { return driveStaticEnabled && d != nil && d.staticShape }
+
+func (d *Drive) staticFastPath() bool {
+	if !driveStaticEnabled || !d.staticShape || d.params.Shape >= driveShapes {
+		return false
+	}
+	if d.mix != 1 || d.targetMix != 1 || d.params.Mix != 1 {
+		return false
+	}
+	for shape := range d.weights {
+		want := 0.0
+		if shape == int(d.params.Shape) {
+			want = 1
+		}
+		if d.weights[shape] != want {
+			return false
+		}
+	}
+	return true
+}
 
 // Silent reports an exact zero signal state after the finite FIR histories
 // drain and every tone state is zero. Process must still run to advance
@@ -304,6 +341,49 @@ func (d *Drive) Process(left, right float32) (float32, float32) {
 	}
 	firstL, secondL := d.upLeft.Upsample(x.left)
 	firstR, secondR := d.upRight.Upsample(x.right)
+	if d.staticFastPath() {
+		active := int(d.params.Shape)
+		var signal stereo
+		switch d.params.Shape {
+		case Soft:
+			signal = stereo{
+				d.softLeft.Downsample(shapeSample(Soft, firstL*d.pre), shapeSample(Soft, secondL*d.pre)) * d.post[Soft],
+				d.softRight.Downsample(shapeSample(Soft, firstR*d.pre), shapeSample(Soft, secondR*d.pre)) * d.post[Soft],
+			}
+		case Hard:
+			signal = stereo{
+				d.hardLeft.Downsample(shapeSample(Hard, firstL*d.pre), shapeSample(Hard, secondL*d.pre)) * d.post[Hard],
+				d.hardRight.Downsample(shapeSample(Hard, firstR*d.pre), shapeSample(Hard, secondR*d.pre)) * d.post[Hard],
+			}
+		case Fold:
+			signal = stereo{
+				d.foldLeft.Downsample(shapeSample(Fold, firstL*d.pre), shapeSample(Fold, secondL*d.pre)) * d.post[Fold],
+				d.foldRight.Downsample(shapeSample(Fold, firstR*d.pre), shapeSample(Fold, secondR*d.pre)) * d.post[Fold],
+			}
+		case Diode:
+			signal = stereo{
+				d.diodeLeft.Downsample(shapeSample(Diode, firstL*d.pre), shapeSample(Diode, secondL*d.pre)) * d.post[Diode],
+				d.diodeRight.Downsample(shapeSample(Diode, firstR*d.pre), shapeSample(Diode, secondR*d.pre)) * d.post[Diode],
+			}
+		}
+		var wet stereo
+		for shape := range d.toneState {
+			state := &d.toneState[shape]
+			if shape == active {
+				state.left += float64((signal.left - state.left) * d.tone)
+				state.right += float64((signal.right - state.right) * d.tone)
+			}
+			wet.left += float64(state.left * d.weights[shape])
+			wet.right += float64(state.right * d.weights[shape])
+		}
+		outL := float64(dry.left*(1-d.mix)) + float64(wet.left*d.mix)
+		outR := float64(dry.right*(1-d.mix)) + float64(wet.right*d.mix)
+		if !finite(outL) || !finite(outR) || math.Abs(outL) > math.MaxFloat32 || math.Abs(outR) > math.MaxFloat32 {
+			d.fault = true
+			return 0, 0
+		}
+		return float32(outL), float32(outR)
+	}
 	// Every nonlinear shape needs bandlimiting. Soft saturation still creates
 	// harmonics above Nyquist; a base-rate tone filter cannot remove them once
 	// they have folded into the audible band. Keep every path warm for switches.

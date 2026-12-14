@@ -44,6 +44,15 @@ func ParseProfile(name string) (Profile, bool) {
 			return Profile(i), true
 		}
 	}
+	if modeledKitBandEnabled {
+		// Band aliases (snare_grace, crowd_stand, crowd_shout) resolve to
+		// their underlying profile here; project/kit.go uses
+		// ParseBandModel first to keep the flavor's params. In core
+		// tinygo builds the constant is false and this call is eliminated.
+		if profile, _, _, ok := ParseBandModel(name); ok {
+			return profile, true
+		}
+	}
 	return 0, false
 }
 
@@ -74,7 +83,7 @@ func (p Params) Validate() error {
 			return Error("modeled kit parameters must be finite")
 		}
 	}
-	if p.Tune < .5 || p.Tune > 2 || p.Decay < .25 || p.Decay > 2 || p.Position < 0 || p.Position > 1 || p.Humanize < 0 || p.Humanize > .1 {
+	if p.Tune < .5 || p.Tune > 2 || p.Decay < .20 || p.Decay > 2 || p.Position < 0 || p.Position > 1 || p.Humanize < 0 || p.Humanize > .1 {
 		return Error("modeled kit parameter is out of range")
 	}
 	return nil
@@ -181,6 +190,7 @@ type Voice struct {
 	seed, sequence          uint32
 	params                  Params
 	current, old            strike
+	band                    bandState // empty in core tinygo builds; see band_*.go
 	fadeLeft                int
 	chokeLeft               int
 	fadeFrames, chokeFrames int
@@ -210,15 +220,29 @@ func (v *Voice) Params() Params { return v.params }
 // Reset clears every tail and restores the four-strike variation sequence.
 func (v *Voice) Reset() {
 	v.current, v.old = strike{}, strike{}
+	if modeledKitBandEnabled {
+		v.bandClear()
+	}
 	v.sequence, v.fadeLeft, v.chokeLeft = 0, 0, 0
 }
 
-func (v *Voice) Active() bool { return v.current.active || v.fadeLeft > 0 }
+func (v *Voice) Active() bool {
+	if v.current.active || v.fadeLeft > 0 {
+		return true
+	}
+	if modeledKitBandEnabled {
+		return v.bandActive()
+	}
+	return false
+}
 
 // Choke damps all ringing state in 5 ms. Repeated choke commands cannot extend
 // a fade already in progress. Hat-family coordination belongs to the kit mixer.
 // It also closes a brush sweep's gate, which holds until it is choked.
 func (v *Voice) Choke() {
+	if modeledKitBandEnabled {
+		v.bandChoke()
+	}
 	if v.Active() && v.chokeLeft == 0 {
 		v.chokeLeft = v.chokeFrames
 	}
@@ -454,6 +478,12 @@ func (v *Voice) Next() float32 {
 		if v.fadeLeft == 0 {
 			v.old.active = false
 		}
+	}
+	if modeledKitBandEnabled {
+		// Independent grace strike (and any crowd formant bank) rides on
+		// top of the main strike; in core tinygo builds this whole call
+		// dead-code-eliminates because the constant is false.
+		output = v.nextBand(output)
 	}
 	if v.chokeLeft > 0 {
 		output *= float64(v.chokeLeft) / float64(v.chokeFrames)

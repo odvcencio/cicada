@@ -54,15 +54,25 @@ const (
 //
 // OneShot plays each hit through, ignoring note length. GainDB trims the piece
 // against the rest of the kit.
+//
+// ReleaseTakes optionally name WAV files played as release zones on the
+// piece's note (a hand muffle, a finger scrape lifted off a head): they keep
+// a non-zero gain and the piece's choke flags, and play when the note is
+// released. ChokeTakes optionally name sounding hand-choke/scrape takes that
+// play on ChokeNote instead of the silent choke command, at non-zero gain,
+// still damping the piece's sustaining hits. Both lists are round robins
+// when they hold more than one take.
 type KitPiece struct {
-	Name      string   `json:"name"`
-	Note      int      `json:"note"`
-	Takes     []string `json:"takes"`
-	Layers    int      `json:"layers"`
-	Choke     string   `json:"choke,omitempty"`
-	ChokeNote int      `json:"choke_note,omitempty"`
-	OneShot   bool     `json:"one_shot"`
-	GainDB    float64  `json:"gain_db,omitempty"`
+	Name         string   `json:"name"`
+	Note         int      `json:"note"`
+	Takes        []string `json:"takes"`
+	Layers       int      `json:"layers"`
+	Choke        string   `json:"choke,omitempty"`
+	ChokeNote    int      `json:"choke_note,omitempty"`
+	OneShot      bool     `json:"one_shot"`
+	GainDB       float64  `json:"gain_db,omitempty"`
+	ReleaseTakes []string `json:"release_takes,omitempty"`
+	ChokeTakes   []string `json:"choke_takes,omitempty"`
 }
 
 // KitRecipe lists the pieces of one kit, in the order they appear in the pack.
@@ -78,14 +88,16 @@ type rawKitRecipe struct {
 }
 
 type rawKitPiece struct {
-	Name      string   `json:"name"`
-	Note      *int     `json:"note"`
-	Takes     []string `json:"takes"`
-	Layers    *int     `json:"layers"`
-	Choke     string   `json:"choke"`
-	ChokeNote *int     `json:"choke_note"`
-	OneShot   *bool    `json:"one_shot"`
-	GainDB    float64  `json:"gain_db"`
+	Name         string   `json:"name"`
+	Note         *int     `json:"note"`
+	Takes        []string `json:"takes"`
+	Layers       *int     `json:"layers"`
+	Choke        string   `json:"choke"`
+	ChokeNote    *int     `json:"choke_note"`
+	OneShot      *bool    `json:"one_shot"`
+	GainDB       float64  `json:"gain_db"`
+	ReleaseTakes []string `json:"release_takes"`
+	ChokeTakes   []string `json:"choke_takes"`
 }
 
 // ParseKitRecipe reads and validates a recipe. Unknown fields are refused so a
@@ -120,7 +132,7 @@ func ParseKitRecipe(data []byte) (KitRecipe, error) {
 	}
 	recipe.Format = raw.Format
 	for i, p := range raw.Pieces {
-		piece := KitPiece{Name: p.Name, Takes: p.Takes, Choke: p.Choke, GainDB: p.GainDB, Layers: DefaultKitLayers, OneShot: true}
+		piece := KitPiece{Name: p.Name, Takes: p.Takes, Choke: p.Choke, GainDB: p.GainDB, Layers: DefaultKitLayers, OneShot: true, ReleaseTakes: p.ReleaseTakes, ChokeTakes: p.ChokeTakes}
 		label := pieceLabel(i, p.Name)
 		if p.Note == nil {
 			return recipe, fmt.Errorf(`%s: "note" is missing; give the MIDI note this piece plays, %d to %d`, label, MinKitNote, MaxKitNote)
@@ -307,7 +319,7 @@ func lineOf(data []byte, offset int64) int {
 // The fields of the recipe and of each piece.
 var (
 	recipeFields = []string{"format", "pieces"}
-	pieceFields  = []string{"name", "note", "takes", "layers", "choke", "choke_note", "one_shot", "gain_db"}
+	pieceFields  = []string{"name", "note", "takes", "layers", "choke", "choke_note", "one_shot", "gain_db", "release_takes", "choke_takes"}
 )
 
 // checkRecipeKeys reads the recipe once more as a stream of tokens and refuses
@@ -458,6 +470,30 @@ func (r KitRecipe) Validate() error {
 			}
 			seen[take] = true
 		}
+		checkOptional := func(field string, list []string) error {
+			if len(list) > MaxKitTakes {
+				return fmt.Errorf(`%s: %q must list at most %d WAV files`, label, field, MaxKitTakes)
+			}
+			for _, take := range list {
+				if problem := takePathProblem(take); problem != "" {
+					return fmt.Errorf("%s: %s take %q must be a path inside the recipe's folder; %s", label, field, take, problem)
+				}
+				if seen[take] {
+					return fmt.Errorf("%s: %s take %q is already listed for this piece; each file plays one role", label, field, take)
+				}
+				seen[take] = true
+			}
+			return nil
+		}
+		if err := checkOptional("release_takes", piece.ReleaseTakes); err != nil {
+			return err
+		}
+		if err := checkOptional("choke_takes", piece.ChokeTakes); err != nil {
+			return err
+		}
+		if len(piece.ChokeTakes) > 0 && piece.ChokeNote == 0 {
+			return fmt.Errorf(`%s: "choke_takes" play on "choke_note"; give the piece a choke note or drop the takes`, label)
+		}
 		if piece.Layers < 1 || piece.Layers > 8 {
 			return fmt.Errorf(`%s: "layers" %d is outside 1 to 8`, label, piece.Layers)
 		}
@@ -547,6 +583,13 @@ type KitPieceReport struct {
 	ChokeNote int
 	// Takes lists what was found in each take, in the recipe's order.
 	Takes []KitTakeReport
+	// ReleaseTakes and ChokeTakes list what was found in the optional
+	// release and sounding hand-choke takes, in recipe order. Their hits
+	// play at non-zero gain and are counted in ReleaseHits and ChokeHits.
+	ReleaseTakes []KitTakeReport
+	ChokeTakes   []KitTakeReport
+	ReleaseHits  int
+	ChokeHits    int
 }
 
 // KitReport summarizes a build for the command's receipt.
@@ -656,6 +699,51 @@ func BuildKit(name string, recipe KitRecipe, takes fs.FS) (*Pack, KitReport, err
 	}
 	var hits []Hit
 	var clipped []int // each hit's clipped frames, in hits' order
+	// Optional release and sounding hand-choke hits, per piece. They become
+	// their own assets and zones below at non-zero gain.
+	releaseFound := make([][]Hit, len(recipe.Pieces))
+	chokeFound := make([][]Hit, len(recipe.Pieces))
+	releaseReports := make([][]KitTakeReport, len(recipe.Pieces))
+	chokeReports := make([][]KitTakeReport, len(recipe.Pieces))
+	analyzeOptional := func(piece KitPiece, field string, list []string, root int) ([]Hit, []KitTakeReport, error) {
+		if len(list) == 0 {
+			return nil, nil, nil
+		}
+		inputs := make([]Audio, 0, len(list))
+		room := MaxFrames
+		for _, take := range list {
+			audio, err := readKitTake(takes, take, room)
+			var over overBudget
+			if errors.As(err, &over) {
+				return nil, nil, kitBudgetError(piece.Name, takes, list, inputs, over)
+			}
+			if err != nil {
+				return nil, nil, fmt.Errorf("piece %q: %s take %q: %w", piece.Name, field, take, err)
+			}
+			room -= len(audio.PCM)
+			inputs = append(inputs, audio)
+		}
+		found, notes, err := AnalyzeTakes(inputs, Options{Root: root, Layers: 1, Ringing: true})
+		if err != nil {
+			return nil, nil, fmt.Errorf("piece %q: %s: %w", piece.Name, field, err)
+		}
+		reports := make([]KitTakeReport, len(list))
+		for n, name := range list {
+			reports[n] = KitTakeReport{Name: name, Merged: notes[n].Merged, NoQuiet: notes[n].NoQuiet, NoRoomTone: notes[n].NoRoomTone, LoudestDB: notes[n].LoudestDB, NoiseDB: notes[n].NoiseDB, QuietDB: notes[n].QuietDB}
+		}
+		for _, h := range found {
+			if !supportedRatio(root, h) {
+				return nil, nil, fmt.Errorf("piece %q: %s take %q is sampled at %d Hz, too low to play at every output rate; record at 44.1 kHz or higher", piece.Name, field, list[h.Input], h.Rate)
+			}
+			reports[h.Input].Hits++
+		}
+		for _, take := range reports {
+			if take.Hits == 0 {
+				return nil, nil, fmt.Errorf("piece %q: %s take %q has no hits above the noise floor; play it louder or closer to the microphone, or remove it from the recipe", piece.Name, field, take.Name)
+			}
+		}
+		return found, reports, nil
+	}
 	first := make([]int, len(recipe.Pieces)+1)
 	pieceTakes := make([][]KitTakeReport, len(recipe.Pieces))
 	for i, piece := range recipe.Pieces {
@@ -713,6 +801,20 @@ func BuildKit(name string, recipe KitRecipe, takes fs.FS) (*Pack, KitReport, err
 		first[i] = len(hits)
 		hits = append(hits, found...)
 		pieceTakes[i] = reports
+		relFound, relReports, err := analyzeOptional(piece, "release_takes", piece.ReleaseTakes, piece.Note)
+		if err != nil {
+			return nil, report, err
+		}
+		releaseFound[i], releaseReports[i] = relFound, relReports
+		chokeNote := piece.ChokeNote
+		if chokeNote == 0 {
+			chokeNote = piece.Note
+		}
+		chFound, chReports, err := analyzeOptional(piece, "choke_takes", piece.ChokeTakes, chokeNote)
+		if err != nil {
+			return nil, report, err
+		}
+		chokeFound[i], chokeReports[i] = chFound, chReports
 	}
 	first[len(recipe.Pieces)] = len(hits)
 	var frames int64
@@ -720,6 +822,18 @@ func BuildKit(name string, recipe KitRecipe, takes fs.FS) (*Pack, KitReport, err
 	for _, h := range hits {
 		frames += int64(len(h.PCM))
 		maxPeak = max(maxPeak, h.Peak)
+	}
+	for _, list := range releaseFound {
+		for _, h := range list {
+			frames += int64(len(h.PCM))
+			maxPeak = max(maxPeak, h.Peak)
+		}
+	}
+	for _, list := range chokeFound {
+		for _, h := range list {
+			frames += int64(len(h.PCM))
+			maxPeak = max(maxPeak, h.Peak)
+		}
 	}
 	if frames*4 > kitPCMLimit {
 		return nil, report, fmt.Errorf("the kit holds %d MiB of audio after trimming, over the %d MiB a pack allows; trim the ring-outs or record fewer hits", frames*4>>20, int64(kitPCMLimit)>>20)
@@ -735,6 +849,30 @@ func BuildKit(name string, recipe KitRecipe, takes fs.FS) (*Pack, KitReport, err
 			}
 			pack.Files[asset.Path] = data
 			pack.Manifest.Assets = append(pack.Manifest.Assets, asset)
+		}
+	}
+	releaseIDs := make([][]string, len(recipe.Pieces))
+	chokeIDs := make([][]string, len(recipe.Pieces))
+	for i, piece := range recipe.Pieces {
+		for n, h := range releaseFound[i] {
+			id := fmt.Sprintf("%s_rel%03d", piece.Name, n+1)
+			data, asset, err := encodeHit(id, h, "owner recording")
+			if err != nil {
+				return nil, report, err
+			}
+			pack.Files[asset.Path] = data
+			pack.Manifest.Assets = append(pack.Manifest.Assets, asset)
+			releaseIDs[i] = append(releaseIDs[i], id)
+		}
+		for n, h := range chokeFound[i] {
+			id := fmt.Sprintf("%s_choke%03d", piece.Name, n+1)
+			data, asset, err := encodeHit(id, h, "owner recording")
+			if err != nil {
+				return nil, report, err
+			}
+			pack.Files[asset.Path] = data
+			pack.Manifest.Assets = append(pack.Manifest.Assets, asset)
+			chokeIDs[i] = append(chokeIDs[i], id)
 		}
 	}
 	// Choke group numbers follow the order pieces appear: named groups at the
@@ -768,7 +906,7 @@ func BuildKit(name string, recipe KitRecipe, takes fs.FS) (*Pack, KitReport, err
 		}
 		sort.SliceStable(order, func(a, b int) bool { return hits[order[a]].LoudnessDB < hits[order[b]].LoudnessDB })
 		trim := math.Round(detmath.Pow(10, piece.GainDB/20)*1e6) / 1e6
-		summary := KitPieceReport{Name: piece.Name, Note: piece.Note, Hits: len(order), Choke: piece.Choke, ChokeNote: piece.ChokeNote, Takes: pieceTakes[i]}
+		summary := KitPieceReport{Name: piece.Name, Note: piece.Note, Hits: len(order), Choke: piece.Choke, ChokeNote: piece.ChokeNote, Takes: pieceTakes[i], ReleaseTakes: releaseReports[i], ChokeTakes: chokeReports[i], ReleaseHits: len(releaseFound[i]), ChokeHits: len(chokeFound[i])}
 		start := len(pack.Manifest.Zones)
 		for layer := 0; layer < piece.Layers; layer++ {
 			from, to := layer*len(order)/piece.Layers, (layer+1)*len(order)/piece.Layers
@@ -788,7 +926,35 @@ func BuildKit(name string, recipe KitRecipe, takes fs.FS) (*Pack, KitReport, err
 				})
 			}
 		}
-		if piece.ChokeNote != 0 {
+		// Optional release zones: hand muffle/scrape takes kept at non-zero
+		// gain on the piece's own note and group, playing on release. They
+		// form their own round-robin cycle (release cycles are separate
+		// from attack cycles in the sampler).
+		for position, h := range releaseFound[i] {
+			pack.Manifest.Zones = append(pack.Manifest.Zones, Zone{
+				Asset: releaseIDs[i][position], Root: piece.Note, KeyLow: piece.Note, KeyHigh: piece.Note,
+				VelocityLow: 1, VelocityHigh: 127, Layer: 64,
+				Group: i + 1, Position: position, Count: len(releaseFound[i]), End: len(h.PCM),
+				Gain: h.Peak / maxPeak * trim, OneShot: piece.OneShot, Release: true,
+				ChokeGroup: chokeGroup[i], ChokeSustain: piece.ChokeNote != 0,
+			})
+		}
+		if len(chokeFound[i]) > 0 {
+			// Sounding hand-choke/scrape takes on the choke note: non-zero
+			// gain, in the piece's choke group with ChokeSustain false, so
+			// they sound and damp the piece's sustaining hits. One control
+			// group, round robin across the takes.
+			for position, h := range chokeFound[i] {
+				pack.Manifest.Zones = append(pack.Manifest.Zones, Zone{
+					Asset: chokeIDs[i][position], Root: piece.ChokeNote, KeyLow: piece.ChokeNote, KeyHigh: piece.ChokeNote,
+					VelocityLow: 1, VelocityHigh: 127, Layer: 64,
+					Group: nextControl, Position: position, Count: len(chokeFound[i]), End: len(h.PCM),
+					Gain: h.Peak / maxPeak * trim, OneShot: true,
+					ChokeGroup: chokeGroup[i], ChokeSustain: false,
+				})
+			}
+			nextControl++
+		} else if piece.ChokeNote != 0 {
 			// A silent zone of the piece's own group: it plays nothing and
 			// damps the group, which holds every earlier hit of the piece.
 			control := pack.Manifest.Zones[start]

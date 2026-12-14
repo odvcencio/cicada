@@ -90,10 +90,10 @@ func restoreTarget(d paramdefs.Descriptor) (track uint8, value float32, ok bool)
 // target, so a restore that misses one shows up as a difference.
 func engineState(e *Engine) string {
 	type track struct {
-		Mix, Target                                              any
-		Gain, Pan, SendA, SendB, TSendA, TSendB                  float32
-		Off, Muted, Soloed                                       bool
-		MuteGain, MuteTarget, Sustain, PosG, PosT                           float32
+		Mix, Target                                                                    any
+		Gain, Pan, SendA, SendB, TSendA, TSendB                                        float32
+		Off, Muted, Soloed                                                             bool
+		MuteGain, MuteTarget, Sustain, PosG, PosT                                      float32
 		Acid, Guitar, Drive, Amp, Chorus, Eq, ChainDrive, Comp, KeyValues, Keys, Drums any
 	}
 	var all []track

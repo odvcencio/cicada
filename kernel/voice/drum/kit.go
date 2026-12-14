@@ -184,6 +184,7 @@ type laneVoice struct {
 	modeledProfile                      modeledkit.Profile
 	modeledAccent                       float64
 	sampler                             *samplerLane
+	bandLane
 }
 
 type Kit struct {
@@ -192,8 +193,9 @@ type Kit struct {
 	seed       uint32
 	lanes      [LaneCount]laneVoice
 	banks      []*SamplerBank
-	fault      bool
-	frames     uint32 // NextStereo calls since New or Reset, for flushControls
+	kitBandDC
+	fault  bool
+	frames uint32 // NextStereo calls since New or Reset, for flushControls
 }
 
 func New(sampleRate int, seed uint32) (*Kit, error) {
@@ -201,6 +203,9 @@ func New(sampleRate int, seed uint32) (*Kit, error) {
 		return nil, validationError("drum sample rate must be 44100, 48000, or 96000")
 	}
 	k := &Kit{rate: float64(sampleRate), seed: seed, clickDecay: detmath.Exp(-1 / (.002 * float64(sampleRate)))}
+	if drumBandEnabled {
+		k.bandInitDC()
+	}
 	for lane := Lane(0); lane < LaneCount; lane++ {
 		k.lanes[lane].recipe = lane
 		k.lanes[lane].enabled = true
@@ -310,6 +315,9 @@ func (k *Kit) SetRecipe(lane, recipe Lane) error {
 	v.enabled = true
 	v.custom, v.customOld = nil, nil
 	v.modeled = nil
+	if drumBandEnabled {
+		v.clearBand()
+	}
 	v.customActive = false
 	v.customChoke = 0
 	v.current = state{noise: k.seed ^ uint32(lane+1)*0x9e3779b9}
@@ -341,6 +349,9 @@ func (k *Kit) SetGraphFromProgram(lane Lane, program *graph.Program) error {
 	}
 	v := &k.lanes[lane]
 	v.modeled = nil
+	if drumBandEnabled {
+		v.clearBand()
+	}
 	v.recipe = lane
 	v.custom, v.customOld = current, old
 	v.customActive = false
@@ -373,6 +384,9 @@ func (k *Kit) SetModeled(lane Lane, profile modeledkit.Profile, params modeledki
 	v := &k.lanes[lane]
 	v.recipe, v.enabled = lane, true
 	v.custom, v.customOld = nil, nil
+	if drumBandEnabled {
+		v.clearBand()
+	}
 	v.customActive, v.customChoke, v.fadeRemaining = false, 0, 0
 	v.current, v.old = state{}, state{}
 	v.modeled, v.modeledProfile, v.modeledAccent = voice, profile, 1
@@ -389,6 +403,9 @@ func (k *Kit) Disable(lane Lane) error {
 	v := &k.lanes[lane]
 	v.enabled = false
 	v.sampler = nil
+	if drumBandEnabled {
+		v.clearBand()
+	}
 	v.current.active = false
 	v.old.active = false
 	v.customActive = false
@@ -420,6 +437,12 @@ func (k *Kit) Reset() {
 			v.modeled.Reset()
 			v.modeledAccent = 1
 		}
+		if drumBandEnabled {
+			v.bandReset()
+		}
+	}
+	if drumBandEnabled {
+		k.bandResetDC()
 	}
 	if samplerLanesEnabled {
 		for _, bank := range k.banks {
@@ -449,6 +472,9 @@ func (k *Kit) Hit(lane Lane, velocity uint8, accent bool) {
 		return
 	}
 	if !k.lanes[lane].enabled {
+		return
+	}
+	if drumBandEnabled && k.bandHitLane(lane, velocity, accent) {
 		return
 	}
 	if v := &k.lanes[lane]; samplerLanesEnabled && v.sampler != nil {
@@ -532,6 +558,9 @@ func (k *Kit) NoteOff(lane Lane) {
 	if lane >= LaneCount {
 		return
 	}
+	if drumBandEnabled && k.bandNoteOffLane(lane) {
+		return
+	}
 	if v := &k.lanes[lane]; samplerLanesEnabled && v.sampler != nil {
 		v.sampler.bank.noteOff(v.sampler.note)
 		return
@@ -562,6 +591,7 @@ func (k *Kit) NextStereo() (left, right float32) {
 		k.flushControls()
 	}
 	var l, r float64
+	var bandL, bandR float64
 	for lane := Lane(0); lane < LaneCount; lane++ {
 		v := &k.lanes[lane]
 		if v.paramAlpha > 0 {
@@ -578,6 +608,12 @@ func (k *Kit) NextStereo() (left, right float32) {
 			v.panR += float64((v.targetPanR - v.panR) * alpha)
 		}
 		if !v.enabled || samplerLanesEnabled && v.sampler != nil {
+			continue
+		}
+		if drumBandEnabled && v.bandActive() {
+			out := v.bandNext(k)
+			bandL += out * v.panL
+			bandR += out * v.panR
 			continue
 		}
 		if v.modeled != nil {
@@ -622,6 +658,9 @@ func (k *Kit) NextStereo() (left, right float32) {
 			l += float64(bl)
 			r += float64(br)
 		}
+	}
+	if drumBandEnabled {
+		l, r = k.bandFinish(l, r, bandL, bandR)
 	}
 	if math.IsNaN(l) || math.IsNaN(r) || math.IsInf(l, 0) || math.IsInf(r, 0) {
 		k.fault = true

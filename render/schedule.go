@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"m31labs.dev/cicada/host/instrumentpack"
 	"m31labs.dev/cicada/host/schedule"
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
@@ -45,11 +46,21 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 	if err != nil {
 		return report, err
 	}
-	root := opts.AssetRoot
-	if root == "" {
-		root = "."
+	assetRoot, packRoot, _ := ResolveRoots(opts)
+	// Resolve every pinned pack through the confined root resolver (asset
+	// root first, pack root on a miss) so a pin mismatch or a symlink escape
+	// is refused here, named, before the compile loads audio.
+	if score != nil {
+		for _, sampler := range score.Samplers {
+			if sampler.Pack == "" {
+				continue
+			}
+			if _, _, _, err := instrumentpack.ResolvePackPath(assetRoot, packRoot, sampler.Pack, sampler.SHA256); err != nil {
+				return report, fmt.Errorf("sampler %s: %w", sampler.Name, err)
+			}
+		}
 	}
-	cfg, err := schedule.CompileWithOptions(p, root, opts.SampleRate, opts.Block, schedule.Options{MaxResidentPCM: opts.MaxResidentPCM})
+	cfg, err := schedule.CompileWithOptions(p, assetRoot, opts.SampleRate, opts.Block, schedule.Options{MaxResidentPCM: opts.MaxResidentPCM})
 	if err != nil {
 		return report, err
 	}
@@ -151,7 +162,7 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 	replay := false
 	var inL, inR []float32
 	if opts.MasterCache != nil && stemsDir == "" && opts.NoteTap == nil && !configMovesMasterLevel(&cfg, liveCmds) {
-		key := masterCacheKey{score: score, sampleRate: opts.SampleRate, block: opts.Block, from: opts.From, bars: opts.Bars, tailSec: opts.TailSec, assetRoot: opts.AssetRoot, assetDir: opts.AssetDir, baseline: opts.SamplerBaseline, macrosKey: canonicalMacrosKey(opts.Macros), state: opts.State}
+		key := masterCacheKey{score: score, sampleRate: opts.SampleRate, block: opts.Block, from: opts.From, bars: opts.Bars, tailSec: opts.TailSec, assetRoot: assetRoot, assetDir: opts.AssetDir + "\x00pack=" + packRoot, baseline: opts.SamplerBaseline, macrosKey: canonicalMacrosKey(opts.Macros), state: opts.State}
 		use, replaying, err := opts.MasterCache.begin(key, totalFrames, cfg.MasterProcessor)
 		if err != nil {
 			return report, err

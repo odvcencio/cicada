@@ -42,8 +42,42 @@ type Program struct {
 	StatefulNodes int
 	DelaySamples  int
 	Vibrato       *expression.VibratoConfig
+	// AcousticMode is opt-in Go-level program metadata (no parser change):
+	// when true, Lower carries FlagAcousticMode into the kernel program.
+	// The zero value keeps the exact legacy render path.
+	AcousticMode bool
+	// AcousticReleaseMS is the acoustic smoothstep release length in
+	// milliseconds; zero resolves to 85 ms when AcousticMode is true.
+	AcousticReleaseMS float32
 	// PeriodExpressions identifies the exact divisions converted from Hz to ms.
 	PeriodExpressions map[*notation.Expr]bool `json:"-"`
+}
+
+// SetAcousticMode enables the opt-in acoustic performance mode on this
+// program metadata. releaseMS follows EffectiveAcousticReleaseMS: zero
+// means 85 ms and other values clamp to 55..120 ms at lowering time.
+func (p *Program) SetAcousticMode(releaseMS float32) {
+	p.AcousticMode = true
+	p.AcousticReleaseMS = releaseMS
+}
+
+// EffectiveAcousticReleaseMS resolves the acoustic release length for
+// this program, or 0 when acoustic mode is disabled.
+func (p *Program) EffectiveAcousticReleaseMS() float32 {
+	if p == nil || !p.AcousticMode {
+		return 0
+	}
+	ms := p.AcousticReleaseMS
+	if ms <= 0 {
+		return 85
+	}
+	if ms < 55 {
+		return 55
+	}
+	if ms > 120 {
+		return 120
+	}
+	return ms
 }
 
 // HasParameter reports whether the graph declares a synthesis parameter.
@@ -243,6 +277,22 @@ func (c *compiler) expr(e *notation.Expr) (int, Type) {
 			types = append(types, typ)
 		}
 		result, stateful, ok := callResult(e.Text, types)
+		if IsSharedFunction(e.Text) {
+			// Shared graph functions (formant, crowd_formant, brass_edge)
+			// validate like any other call, then inline into core graph
+			// primitives: no new kernel op, so no new WASM bytes. Stateful
+			// accounting happens per emitted primitive in the expansion.
+			if err := ValidateSharedFunction(e.Text, types); err != nil || !ok {
+				c.errorAt("CICADA-PARAM", fmt.Sprintf("shared function %s does not accept those arguments: %v", e.Text, err), e.Position)
+				return -1, ""
+			}
+			index, expanded := c.expandSharedFunction(e.Text, inputs, e.Position)
+			if !expanded {
+				c.errorAt("CICADA-PARAM", "unknown shared function "+e.Text, e.Position)
+				return -1, ""
+			}
+			return index, Audio
+		}
 		if !ok {
 			code := "CICADA-PARAM"
 			if e.Text == "delay" && len(types) == 2 || e.Text == "comb" && len(types) == 4 || e.Text == "pm" && len(types) == 3 {
@@ -355,6 +405,10 @@ func callResult(name string, args []Type) (Type, bool, bool) {
 		return Audio, true, matches(Audio, Hz, Unit)
 	case "ladder", "diode":
 		return Audio, true, matches(Audio, Hz, Unit)
+	case "bandpass":
+		return Audio, true, matches(Audio, Hz, Unit)
+	case "crowd":
+		return Audio, true, matches(Hz, Unit, Unit)
 	case "lowpass", "highpass":
 		return Audio, true, matches(Audio, Hz)
 	case "delay":
@@ -371,6 +425,14 @@ func callResult(name string, args []Type) (Type, bool, bool) {
 		return Unit, false, matches(Unit)
 	case "clamp":
 		return Unit, false, matches(Unit, Unit, Unit)
+	case "formant":
+		// Expanded inline (see functions.go); stateful flags here only
+		// document the call for validation of direct callers.
+		return Audio, true, matches(Audio, Hz, Unit)
+	case "crowd_formant":
+		return Audio, true, matches(Audio, Unit, Unit)
+	case "brass_edge":
+		return Audio, true, matches(Audio, Unit, Unit)
 	}
 	return "", false, false
 }
