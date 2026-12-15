@@ -339,6 +339,7 @@ type Section struct {
 	arcMode           int     // (phraseSeq-1)%4, set in applyChord, 0 in Reset
 	phraseDynEnv    float32 // intra-phrase smoothed envelope (reset to 1)
 	phraseDynEdge   float32 // intra-phrase edge tilt, zeroed in Reset
+	lastPhraseJoined bool   // join flag of current phrase, zeroed in Reset
 	phraseSectionEdgeTilt float32 // per-phrase section-wide edge tilt, zeroed in Reset
 	gainAlpha float32
 	// Gentler post-release gain ramp (~55 ms tau), used when a desk is
@@ -631,6 +632,7 @@ func (s *Section) Reset() {
 	s.phraseEnergyArc = 1
 	s.phraseDynEnv = 1
 	s.phraseDynEdge = 0
+	s.lastPhraseJoined = false
 	s.phraseSectionEdgeTilt = 0
 	for i := 0; i < s.cfg.Desks; i++ {
 		d := &s.desks[i]
@@ -911,6 +913,7 @@ func (s *Section) applyChord(notes []int, vel float32, join bool) {
 	s.phraseAge = 0
 	s.phraseSeq++
 	s.arcMode = int((s.phraseSeq - 1) % 4)
+	s.lastPhraseJoined = join
 	// Per-phrase energy arc: 12-step contour plus ±0.06 seeded
 	// variation (clamped 0.78..1.18) so repeated figures develop
 	// organically instead of a flat random draw.
@@ -1516,79 +1519,111 @@ func (s *Section) ProcessStereo(left, right []float32) {
 			targetDyn := float32(1)
 			if s.phraseSeq > 0 && s.sampleRate > 0 {
 				tSec := float32(s.phraseAge) / float32(s.sampleRate)
-				if tSec > 0.70 {
-					tSec = 0.70
+				if tSec > 0.90 {
+					tSec = 0.90
 				}
-				// Per-figure crest timing (v25): each figure crests
-				// at a distinct time relative to the downbeat and
-				// tapers/lifts differently into the late hold, so
-				// consecutive figures do not crest identically.
-				// Fig2 crests early (~0.18 s), fig3 recovers to
-				// crest mid-phrase (~0.48 s) after its deeper
-				// pullback, fig1 crests late (~0.62 s), and fig4
-				// crests at ~0.38 s then keeps a mild late-hold
-				// lift to the same 1.34 peak as before (the
-				// +1.7 dB push into fig4 over fig3's crest).
+				// Per-figure crest timing (v26): fig2 crests
+				// early (~0.19 s), fig3 dips then crests mid
+				// (~0.38 s) with a shorter lyrical taper to
+				// 0.85 s, fig1 crests late (~0.62 s) with a
+				// mild late ease, and fig4 builds steadily
+				// then swells late to crest ~0.80 s, well
+				// past fig3 and past the 0.70 s battery
+				// accent. The 0.90 s clamp lets the full
+				// figures evolve instead of freezing.
 				switch s.arcMode {
-				case 0: // figure 1: restrained opening, late crest, mild late taper
-					uLate := tSec / 0.62
-					if uLate > 1 {
-						targetDyn = 0.96 - 0.04*clamp01((tSec-0.62)/0.08)
-						s.phraseDynEdge = -0.10
-					} else {
-						targetDyn = 0.74 + 0.22*uLate
-						s.phraseDynEdge = -0.24 + 0.14*uLate
-					}
-				case 1: // figure 2: early crest (~0.18 s), then settles
-					if tSec < 0.18 {
-						targetDyn = 0.98 + 0.10*(tSec/0.18)
-					} else {
-						settle := clamp01((tSec - 0.18) / 0.37)
-						targetDyn = 1.08 - 0.14*settle
-					}
-					fast1 := tSec / 0.35
-					if fast1 > 1 {
-						fast1 = 1
-					}
-					s.phraseDynEdge = 0.12 + 0.12*fast1
-				case 2: // figure 3: deeper lyrical dip, mid crest (~0.48 s), late taper
-					if tSec < 0.20 {
-						dip := tSec / 0.20
-						targetDyn = 0.90 - 0.18*dip
-						s.phraseDynEdge = -0.02 - 0.10*dip
-					} else if tSec < 0.48 {
-						rec := (tSec - 0.20) / 0.28
-						targetDyn = 0.72 + 0.28*rec
-						if tSec < 0.28 {
-							s.phraseDynEdge = -0.12 + 0.10*rec
+				case 0: // figure 1: restrained opening, late crest, mild late taper;
+					// restated post-cycle tongued phrases (phraseSeq >= 5) crest
+					// near 0.30 s and taper decisively across 0.30..0.40 s so a
+					// returning statement closes crisply ahead of the final climax
+					// without altering opening statements or slurred phrases.
+					if s.phraseSeq >= 5 && !s.lastPhraseJoined && s.profile != ProfileSousaphone && s.profile != ProfileTuba {
+						if tSec < 0.30 {
+							u := tSec / 0.30
+							targetDyn = 0.78 + 0.24*u
+							s.phraseDynEdge = -0.18 + 0.16*u
 						} else {
-							v := (tSec - 0.28) / 0.42
-							if v > 1 {
-								v = 1
-							}
-							s.phraseDynEdge = -0.06 - 0.22*v
+							// Pull the edge back slightly ahead of the breath.
+							// Slurs and low brass keep their longer contour.
+							settle := clamp01((tSec - 0.30) / 0.10)
+							targetDyn = 1.02 - 0.54*settle
+							s.phraseDynEdge = -0.02 - 0.44*clamp01((tSec-0.30)/0.065)
 						}
 					} else {
-						taper := clamp01((tSec - 0.48) / 0.22)
-						targetDyn = 1.00 - 0.04*taper
-						v := (tSec - 0.28) / 0.42
-						if v > 1 {
-							v = 1
+						uLate := tSec / 0.62
+						if uLate > 1 {
+							targetDyn = 0.96 - 0.06*clamp01((tSec-0.62)/0.23)
+							s.phraseDynEdge = -0.08
+						} else {
+							targetDyn = 0.74 + 0.22*uLate
+							s.phraseDynEdge = -0.24 + 0.16*uLate
 						}
-						s.phraseDynEdge = -0.06 - 0.22*v
 					}
-				case 3: // figure 4: crest ~0.38 s, bright sustained flare + late-hold lift
-					uCrest := tSec / 0.38
+				case 1: // figure 2 (and Bar 1 Steps[4] phraseSeq>=5 inside fig 3): early crest, then taper
+					if s.phraseSeq >= 5 {
+						if !s.lastPhraseJoined && s.profile != ProfileSousaphone && s.profile != ProfileTuba {
+							// v27 tongued punch: hold crest cleanly to ~0.14 s, then drop sharply.
+							if tSec < 0.06 {
+								targetDyn = 1.04 + 0.10*(tSec/0.06)
+							} else if tSec < 0.14 {
+								targetDyn = 1.14
+							} else {
+								settle := clamp01((tSec - 0.14) / 0.14)
+								targetDyn = 1.14 - 0.64*settle
+							}
+							s.phraseDynEdge = 0.18 - 0.56*clamp01((tSec-0.13)/0.13)
+						} else {
+							if tSec < 0.08 {
+								targetDyn = 1.00 + 0.10*(tSec/0.08)
+							} else {
+								settle := clamp01((tSec - 0.08) / 0.36)
+								targetDyn = 1.10 - 0.34*settle
+							}
+							fast1 := tSec / 0.35
+							if fast1 > 1 {
+								fast1 = 1
+							}
+							s.phraseDynEdge = 0.12 + 0.10*fast1 - 0.26*clamp01((tSec-0.10)/0.34)
+						}
+					} else {
+						if tSec < 0.18 {
+							targetDyn = 0.98 + 0.11*(tSec/0.18)
+						} else {
+							settle := clamp01((tSec - 0.18) / 0.37)
+							targetDyn = 1.09 - 0.17*settle
+						}
+						fast1 := tSec / 0.35
+						if fast1 > 1 {
+							fast1 = 1
+						}
+						s.phraseDynEdge = 0.12 + 0.12*fast1
+					}
+				case 2: // figure 3: deep lyrical dip, mid crest (~0.38 s), shorter taper to 0.85 s
+					if tSec < 0.16 {
+						dip := tSec / 0.16
+						targetDyn = 0.90 - 0.20*dip
+						s.phraseDynEdge = -0.02 - 0.02*dip
+					} else if tSec < 0.38 {
+						rec := (tSec - 0.16) / 0.22
+						targetDyn = 0.70 + 0.28*rec
+						s.phraseDynEdge = -0.04
+					} else {
+						taper := clamp01((tSec - 0.38) / 0.47)
+						targetDyn = 0.98 - 0.26*taper
+						s.phraseDynEdge = -0.04 - 0.30*taper
+					}
+				case 3: // figure 4: punchy build to 0.40 s, continued late swell cresting ~0.82 s
+					uCrest := tSec / 0.40
 					if uCrest > 1 {
 						uCrest = 1
 					}
-					lift := clamp01((tSec - 0.38) / 0.32)
-					targetDyn = 1.06 + 0.22*uCrest + 0.06*lift
-					fast := tSec / 0.25
-					if fast > 1 {
-						fast = 1
+					lift := clamp01((tSec - 0.40) / 0.42)
+					targetDyn = 1.04 + 0.28*uCrest + 0.14*lift
+					if lift > 0 {
+						s.phraseDynEdge = 0.34 + 0.12*lift
+					} else {
+						s.phraseDynEdge = 0.14 + 0.20*uCrest
 					}
-					s.phraseDynEdge = 0.08 + 0.28*fast
 				}
 			} else {
 				s.phraseDynEdge = 0

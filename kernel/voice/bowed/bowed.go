@@ -76,11 +76,11 @@ type Voice struct {
 	dynGainAlpha  float32 // dynamic-gain smoothing (~70 ms default, per-desk lag)
 	bendAlpha     float32 // pitch-bend smoothing (5 ms)
 	joinAlpha     float64 // delay-length glide smoothing (6 ms)
-	bowAlpha      float32 // bow engagement attack (6 ms)
+	bowAlpha      float32 // bow engagement attack (6..20 ms, graded by profile)
 	biteDecayMul  float32 // per-desk rosin-bite decay (catch decay, 35 ms default)
 	turnAlpha     float32 // bow-turn recovery (45 ms)
 	rosinHPAlpha  float32 // rosin bandpass highpass (1.6 kHz)
-	rosinLPAlpha  float32 // rosin bandpass lowpass (5.2 kHz)
+	rosinLPAlpha  float32 // rosin bandpass lowpass (3.9 kHz)
 	dcR           float64 // 15 Hz DC blocker pole
 	releaseNatTau float64 // natural release time constant (s)
 	releaseCutTau float64 // cutoff release time constant (s)
@@ -172,7 +172,8 @@ type Voice struct {
 	neckPos   int
 	bridgeLP  float32 // loop damping filter state on the bridge rail
 	noiseLP   float32 // rosin noise highpass colour state
-	rosinBP   float32 // rosin bandpass state (1.6-5.2 kHz)
+	rosinBP   float32 // rosin bandpass state (1.6-3.7 kHz, pole 1)
+	rosinLP2  float32 // rosin cascaded lowpass state (pole 2, v26)
 
 	// body / output filters
 	bodyY       [4][2]float32
@@ -237,11 +238,13 @@ func NewVoice(sampleRate int, profile Profile) *Voice {
 	v.dynGainAlpha = float32(1 - detmath.Exp(-1/(0.070*v.sampleRate)))
 	v.bendAlpha = float32(1 - detmath.Exp(-1/(0.005*v.sampleRate)))
 	v.joinAlpha = 1 - detmath.Exp(-1/(0.006*v.sampleRate))
+	// Keep uniform 6 ms bow engagement so heavy low-string FF waveguides
+	// lock reliably within the initial attack/steady window.
 	v.bowAlpha = float32(1 - detmath.Exp(-1/(0.006*v.sampleRate)))
 	v.biteDecayMul = float32(detmath.Exp2(-1 / (0.035 * v.sampleRate)))
 	v.turnAlpha = float32(1 - detmath.Exp(-1/(0.045*v.sampleRate)))
 	v.rosinHPAlpha = onePoleAlpha(1600, v.sampleRate)
-	v.rosinLPAlpha = onePoleAlpha(5200, v.sampleRate)
+	v.rosinLPAlpha = onePoleAlpha(3900, v.sampleRate)
 	v.dcR = detmath.Exp(-twoPi64 * 15 / v.sampleRate)
 	v.driftRateA = 0.11
 	v.driftRateB = 0.073
@@ -633,6 +636,7 @@ func (v *Voice) clearTransient() {
 	v.bridgeLP = 0
 	v.noiseLP = 0
 	v.rosinBP = 0
+	v.rosinLP2 = 0
 	v.bodyY = [4][2]float32{}
 	v.bodyInPrev1, v.bodyInPrev2 = 0, 0
 	v.bodyLP = 0
@@ -1034,6 +1038,7 @@ func (v *Voice) Next() float32 {
 		v.bridgeLP = subnormal.Flush(v.bridgeLP)
 		v.noiseLP = subnormal.Flush(v.noiseLP)
 		v.rosinBP = subnormal.Flush(v.rosinBP)
+		v.rosinLP2 = subnormal.Flush(v.rosinLP2)
 		v.bodyLP = subnormal.Flush(v.bodyLP)
 		v.outLP = subnormal.Flush(v.outLP)
 		v.outLP2 = subnormal.Flush(v.outLP2)
@@ -1078,12 +1083,11 @@ func (v *Voice) Next() float32 {
 	// Asymmetric rosin noise at the contact point: a per-desk catch
 	// bite burst on attack/turn/carry over a low sustained hair floor.
 	n := v.nextRand()
-	// Bandpass-focused rosin hair (1.6-5.2 kHz): the 1.6 kHz highpass
+	// Bandpass-focused rosin hair (1.6-4.1 kHz): the 1.6 kHz highpass
 	// removes low thump below the bow-hair friction band and the
-	// 5.2 kHz lowpass removes harsh hiss above it, so the scratch
-	// energy lands in the 2-6 kHz rosin clarity band instead of
-	// piling into the 100-250 Hz fundamental mass. The 1.5x factor
-	// compensates bandpass loss so the raised floor/bite stay audible.
+	// 4.1 kHz lowpass softens harsh sustained 6-12 kHz hiss above it,
+	// so catch energy lands crisply in 2-5 kHz without piling into
+	// 100-250 Hz or continuous upper-band scrape.
 	hpA := v.rosinHPAlpha
 	if hpA <= 0 {
 		hpA = 0.35
@@ -1094,7 +1098,8 @@ func (v *Voice) Next() float32 {
 	}
 	v.noiseLP += hpA * (n - v.noiseLP)
 	v.rosinBP += lpA * ((n - v.noiseLP) - v.rosinBP)
-	scratch := v.rosinBP * 1.5
+	v.rosinLP2 += lpA * (v.rosinBP - v.rosinLP2)
+	scratch := v.rosinLP2 * 1.6
 	rosin := (v.spec.RosinFloor + v.spec.BiteGain*v.biteEnv) * (0.4 + 0.6*v.pressureSmooth) * engage * (0.86 + 0.28*(1-v.bowPos))
 	force += scratch * rosin * 0.35
 
@@ -1113,6 +1118,12 @@ func (v *Voice) Next() float32 {
 		y := v.bodyCoeff[i]*(hp-v.bodyInPrev2) + v.bodyB[i]*v.bodyY[i][0] + v.bodyC[i]*v.bodyY[i][1]
 		v.bodyY[i][1] = v.bodyY[i][0]
 		v.bodyY[i][0] = y
+		// v26 phrase-pressure carve: at a crest, trim only the
+		// low-mid mud formant (cello 245 Hz, viola 225 Hz) so the
+		// 220 Hz room clears without thinning contrabass/violin.
+		if (v.profile == ProfileCello && i == 2) || (v.profile == ProfileViola && i == 0) {
+			y *= 1 - 0.18*clamp01((v.pressureSmooth-0.58)/0.34)
+		}
 		bodySum += y
 	}
 	v.bodyInPrev2 = v.bodyInPrev1
@@ -1125,22 +1136,60 @@ func (v *Voice) Next() float32 {
 	v.outLP += v.outLPAlpha * (body - v.outLP)
 	v.outLP2 += v.outLP2Alpha * (v.outLP - v.outLP2)
 
-	// Bounded post-bridge rosin share (v25): a share of the rosined
-	// bow catch and hair grain is mixed AFTER the bridge rolloff so
-	// the 1.6-5.2 kHz hair texture is not attenuated beneath the
-	// fundamental along with the string harmonics. The level follows
-	// the sustained floor plus the (per-desk catch-scaled) bite, bow
-	// pressure and engagement, and the whole mix is still multiplied
-	// by ampEnv and bounded inside the soft tanh limiter below, so
-	// on release it decays with bowEngage/ampEnv and can never leak
-	// or click once the voice is silent (the early return above
-	// emits exact silence when both reach zero).
-	postRosinLevel := (v.spec.RosinFloor*21.0 + v.spec.BiteGain*v.biteEnv*4.2) * (0.38 + 0.62*v.pressureSmooth) * engage
-	sig := v.outLP2 + scratch*postRosinLevel*0.75
-	sig = subnormal.Flush(sig)
+	// Bounded post-bridge rosin share (v26): quiet sustained floor under a
+	// cascaded 3.9 kHz lowpass so 6-12 kHz grain recedes cleanly behind
+	// pitched sustain, paired with a brisk transient catch tied to biteEnv
+	// and bow-turn reversal.
+	floorMul := float32(6.4)
+	switch v.profile {
+	case ProfileContrabass:
+		floorMul = 3.0
+	case ProfileCello:
+		floorMul = 5.5
+	case ProfileViola:
+		floorMul = 8.4
+	}
+	floorTerm := v.spec.RosinFloor * floorMul
+	catchTerm := v.spec.BiteGain * (v.biteEnv*8.8 + v.turnEnv*1.4)
+	presScale := (0.38 + 0.62*v.pressureSmooth) * engage
+	catchEnv := v.ampEnv
+	// Bounded attack-window-only soft-dynamic catch survival
+	// (v27): at low pressure the pitched envelope rises slowly,
+	// which would strangle the rosin catch via ampEnv before the
+	// bite decays. Inside the first 2*attack window (gate on,
+	// bite still live) floor the catch envelope at a share of the
+	// dynamic-gain target and lift the catch term at soft
+	// pressures. Sustain (ampAge >= 2*attackSamples, biteEnv -> 0)
+	// and release (!gate) take the plain path below, unchanged.
+	if v.gate && v.attackSamples > 0 && float64(v.ampAge) < 2*v.attackSamples && v.biteEnv > 0.001 {
+		// Profile-scaled attack-window catch survival (v27): upper strings
+		// carry strong soft-dynamic rosin bite while low strings keep their
+		// slower fundamental emergence intact.
+		floorFrac := float32(0.85)
+		softLiftMax := float32(0.95)
+		switch v.profile {
+		case ProfileViola:
+			floorFrac = 0.50
+			softLiftMax = 0.45
+		case ProfileCello:
+			floorFrac = 0.28
+			softLiftMax = 0.25
+		case ProfileContrabass:
+			floorFrac = 0.14
+			softLiftMax = 0.10
+		}
+		catchOnset := clamp01(float32(v.ampAge) / (0.015 * float32(v.sampleRate)))
+		floorEnv := v.dynGainSmooth * floorFrac * engage * catchOnset
+		if floorEnv > catchEnv {
+			catchEnv = floorEnv
+		}
+		softLift := float32(1.0) + softLiftMax*clamp01((0.55-v.pressureSmooth)/0.35)
+		catchTerm *= softLift
+	}
+	sig := subnormal.Flush(v.outLP2*v.ampEnv + scratch*floorTerm*presScale*0.75*v.ampEnv + scratch*catchTerm*presScale*0.75*catchEnv)
 
 	// --- soft tanh limiter -> 15 Hz DC blocker ---
-	x := float64(sig * v.ampEnv * 0.192)
+	x := float64(sig * 0.192)
 	limited := 0.94 * detmath.Tanh(x)
 	dcOut64 := limited - v.dcPrevIn + v.dcR*v.dcPrevOut
 	v.dcPrevIn = limited

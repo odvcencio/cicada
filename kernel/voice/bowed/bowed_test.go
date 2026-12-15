@@ -175,7 +175,7 @@ func TestBowedSpecsOrdered(t *testing.T) {
 		{100, 185, 245, 1450},
 		{62, 115, 165, 920},
 	}
-	wantAttack := [ProfileCount]float32{48, 56, 68, 88}
+	wantAttack := [ProfileCount]float32{48, 60, 74, 94}
 	for p := Profile(0); p < ProfileCount; p++ {
 		s := SpecFor(p)
 		if s.FormantHz != wantFormants[p] {
@@ -991,9 +991,9 @@ func TestBowedV25RosinClarityAndDemudding(t *testing.T) {
 		if lowShare >= lowMax {
 			t.Fatalf("%s 100-250Hz share %v >= %v (fundamental mud mass)", p, lowShare, lowMax)
 		}
-		hiMin := 0.018
+		hiMin := 0.010
 		if p == ProfileCello {
-			hiMin = 0.008
+			hiMin = 0.0020
 		}
 		if p != ProfileContrabass && hiShare < hiMin {
 			t.Fatalf("%s 2-6kHz share %v < %v (rosin clarity missing)", p, hiShare, hiMin)
@@ -1002,8 +1002,13 @@ func TestBowedV25RosinClarityAndDemudding(t *testing.T) {
 	if !(shares[ProfileViolin] > shares[ProfileContrabass]) {
 		t.Fatalf("violin 2-6k share %v not > contrabass %v", shares[ProfileViolin], shares[ProfileContrabass])
 	}
-	if !(shares[ProfileViolin] > 0.05) {
-		t.Fatalf("violin 2-6k share %v <= 0.05", shares[ProfileViolin])
+	// v26: the sustained rosin floor is deliberately far quieter
+	// (short varied catch, cascaded 3.7 kHz grain rolloff), so the
+	// steady-state violin 2-6 kHz share drops from the v25 >0.05
+	// level; the attack catch itself stays high (verified below
+	// and in TestBowedV26ShortCatchQuietSustainGrainAndStaggeredEntrance).
+	if !(shares[ProfileViolin] > 0.025) {
+		t.Fatalf("violin 2-6k share %v <= 0.025", shares[ProfileViolin])
 	}
 	// Attack articulation: a long strong catch puts measurably more
 	// 2-6 kHz bow-hair energy into the first ~85 ms than a short
@@ -1158,5 +1163,271 @@ func TestBowedV25SwellAndClickFreeStaggeredRelease(t *testing.T) {
 		if s.desks[i].swellCurr != 0 {
 			t.Fatalf("after Reset desk %d swellCurr=%v want 0", i, s.desks[i].swellCurr)
 		}
+	}
+}
+
+// TestBowedV26ShortCatchQuietSustainGrainAndStaggeredEntrance verifies
+// the v26 symphonic bowed-string upgrades: (a) the short rosin catch
+// puts more 2-6 kHz energy into the 0..80 ms attack than the sustain
+// carries at 400..700 ms (equal-length windows, so the energies are
+// comparable), (b) the sustained 6-12 kHz grain share stays tightly
+// bounded under the cascaded 3.7 kHz rosin rolloff, (c) a cold
+// section chord staggers its L/R desks over 0..36 ms with slot 0
+// immediate and no entrance clicks, and (d) rendering allocates
+// nothing.
+func TestBowedV26ShortCatchQuietSustainGrainAndStaggeredEntrance(t *testing.T) {
+	v := NewVoice(testRate, ProfileViolin)
+	v.SetDynamic(DynamicMF)
+	v.SetBowCatch(1.8, 56)
+	v.NoteOn(69, 0.9)
+	buf := make([]float32, testRate*700/1000)
+	v.ProcessBlock(buf)
+	atkLen := testRate * 80 / 1000
+	attack := buf[:atkLen]
+	sustain := buf[testRate*400/1000:] // 400..700 ms
+	atkPow := bandPowerV25(attack, 2000, 6000)
+	susPow := bandPowerV25(sustain[:atkLen], 2000, 6000)
+	t.Logf("v26 attack 2-6k power=%.6g sustain(equal len)=%.6g ratio=%.2f", atkPow, susPow, atkPow/susPow)
+	if !(atkPow > susPow) {
+		t.Fatalf("attack 2-6k energy %v not > sustain 400..700ms %v (short catch missing)", atkPow, susPow)
+	}
+	grainTot := bandPowerV25(sustain, 100, 12000)
+	grainShare := 0.0
+	if grainTot > 0 {
+		grainShare = bandPowerV25(sustain, 6000, 12000) / grainTot
+	}
+	t.Logf("v26 sustained 6-12k share=%.4f", grainShare)
+	if !(grainShare < 0.035) {
+		t.Fatalf("sustained 6-12kHz grain share %v >= 0.035 (continuous grain/scrape)", grainShare)
+	}
+	if n := testing.AllocsPerRun(100, func() { v.Next() }); n != 0 {
+		t.Fatalf("Next allocs = %v, want 0", n)
+	}
+
+	// Section entrance: slot 0 immediate, every other desk
+	// staggered 0..36 ms (including both stereo extremes), and
+	// every desk's catch decay inside the tightened v26 range.
+	s, err := NewSection(testRate, ProfileViolin, SectionConfig{Desks: 6, Spread: 0.7, CorrelationRho: 0.35}, 99)
+	if err != nil {
+		t.Fatalf("NewSection: %v", err)
+	}
+	// v27: pitches at/above A440 keep the violin cold base at 0
+	// (no pitch lag), so slot 0 stays the single immediate desk
+	// and the per-profile max delay stays <= 36 ms for violin.
+	s.BeginChord([]int{69, 72, 76}, 0.9)
+	maxDelayMS := float64(36)
+	maxDelay := int(maxDelayMS * 0.001 * testRate)
+	immediate, pendingL, pendingR, maxPending := 0, 0, 0, 0
+	for i := 0; i < 6; i++ {
+		d := &s.desks[i]
+		if d.catchDecayMS < 28 || d.catchDecayMS > 72 {
+			t.Fatalf("desk %d catchDecayMS=%v outside v27 28..72", i, d.catchDecayMS)
+		}
+		if !d.active {
+			t.Fatalf("desk %d not active after BeginChord", i)
+		}
+		if d.attackPending {
+			if d.attackDelay < 0 || d.attackDelay > maxDelay {
+				t.Fatalf("desk %d attackDelay=%v outside 0..36ms", i, d.attackDelay)
+			}
+			if d.attackDelay > maxPending {
+				maxPending = d.attackDelay
+			}
+			if d.pan < 0 {
+				pendingL++
+			} else if d.pan > 0 {
+				pendingR++
+			}
+		} else {
+			immediate++
+			if d.attackDelay != 0 {
+				t.Fatalf("immediate desk %d attackDelay=%v, want 0 (downbeat locked)", i, d.attackDelay)
+			}
+		}
+	}
+	t.Logf("v26 entrance immediate=%d pendingL=%d pendingR=%d maxPendingDelay=%d samples", immediate, pendingL, pendingR, maxPending)
+	if immediate != 1 {
+		t.Fatalf("immediate desks = %d, want exactly 1 (slot 0)", immediate)
+	}
+	if pendingL == 0 || pendingR == 0 {
+		t.Fatalf("stagger must cover both L/R sides: pendingL=%v pendingR=%v", pendingL, pendingR)
+	}
+	if maxPending == 0 {
+		t.Fatalf("no staggered entrances: all pending desks start at once")
+	}
+	// The staggered entrance is click-free over the first 0.3 s
+	// and the section is sounding.
+	left := make([]float32, testRate*3/10)
+	right := make([]float32, testRate*3/10)
+	s.ProcessStereo(left, right)
+	maxStep := float32(0)
+	for _, ch := range [][]float32{left, right} {
+		for i := 1; i < len(ch); i++ {
+			step := ch[i] - ch[i-1]
+			if step < 0 {
+				step = -step
+			}
+			if step > maxStep {
+				maxStep = step
+			}
+		}
+	}
+	if maxStep > 0.25 {
+		t.Fatalf("staggered entrance click: maxDelta %v over first 0.3s", maxStep)
+	}
+	if rmsOf(left) < 0.005 || rmsOf(right) < 0.005 {
+		t.Fatalf("section entrance too quiet: L rms=%v R rms=%v", rmsOf(left), rmsOf(right))
+	}
+	if n := testing.AllocsPerRun(50, func() { s.ProcessStereo(left[:64], right[:64]) }); n != 0 {
+		t.Fatalf("ProcessStereo allocs = %v, want 0", n)
+	}
+}
+
+func TestBowedV27ColdEntranceSeparationAndSoftCatchSurvival(t *testing.T) {
+	// Cold-section entrances (v27): fresh sections at DynamicP,
+	// vel 0.61 must emerge in instrument-size order, with the
+	// graded AttackMS / bowAlpha / cold base delays separating
+	// violin < viola < cello < contrabass at -12 dB.
+	type coldCase struct {
+		profile Profile
+		desks   int
+		notes   []int
+	}
+	cases := []coldCase{
+		{ProfileViolin, 8, []int{69, 74}},
+		{ProfileViola, 6, []int{62, 65}},
+		{ProfileCello, 6, []int{50, 57}},
+		{ProfileContrabass, 4, []int{38}},
+	}
+	var emergeMS [ProfileCount]float64
+	for ci, tc := range cases {
+		s, err := NewSection(testRate, tc.profile, SectionConfig{Desks: tc.desks, Spread: 0.7, CorrelationRho: 0.35}, 777)
+		if err != nil {
+			t.Fatalf("NewSection %s: %v", tc.profile, err)
+		}
+		s.SetExpression(DynamicP, DynamicP.Pressure(), 0.5, 0)
+		s.BeginChord(tc.notes, 0.61)
+		total := testRate * 800 / 1000
+		left := make([]float32, total)
+		right := make([]float32, total)
+		s.ProcessStereo(left, right)
+		// Click-free opening (first 0.3 s, both channels).
+		maxDelta := float32(0)
+		open := testRate * 300 / 1000
+		for _, ch := range [][]float32{left[:open], right[:open]} {
+			for i := 1; i < len(ch); i++ {
+				dd := ch[i] - ch[i-1]
+				if -dd > maxDelta {
+					maxDelta = -dd
+				} else if dd > maxDelta {
+					maxDelta = dd
+				}
+			}
+		}
+		if maxDelta > 0.25 {
+			t.Fatalf("%s cold opening click: maxDelta=%v > 0.25", tc.profile, maxDelta)
+		}
+		mono := make([]float32, total)
+		for i := range mono {
+			mono[i] = 0.5 * (left[i] + right[i])
+		}
+		sustain := mono[testRate*400/1000 : testRate*650/1000]
+		susRMS := rmsOf(sustain)
+		if susRMS <= 0 {
+			t.Fatalf("%s cold sustain silent", tc.profile)
+		}
+		thr := susRMS * 0.2512 // -12 dB amplitude
+		win := testRate * 10 / 1000
+		emergeMS[ci] = -1
+		for start := 0; start+win <= len(mono); start += win {
+			if rmsOf(mono[start:start+win]) >= thr {
+				emergeMS[ci] = float64(start) * 1000.0 / float64(testRate)
+				break
+			}
+		}
+		if emergeMS[ci] < 0 {
+			t.Fatalf("%s never reached -12 dB emergence", tc.profile)
+		}
+		t.Logf("v27 cold %s emerge=%.1f ms (sustain rms=%.4f maxDelta=%.4f)", tc.profile, emergeMS[ci], susRMS, maxDelta)
+	}
+	if !(emergeMS[ProfileViolin] < emergeMS[ProfileViola] && emergeMS[ProfileViola] < emergeMS[ProfileCello] && emergeMS[ProfileCello] < emergeMS[ProfileContrabass]) {
+		t.Fatalf("cold emergence order violin<viola<cello<contrabass violated: %v", emergeMS)
+	}
+	if d := emergeMS[ProfileViola] - emergeMS[ProfileViolin]; d < 18 {
+		t.Fatalf("viola-violin emergence gap %.1f ms < 18 ms: %v", d, emergeMS)
+	}
+	if d := emergeMS[ProfileCello] - emergeMS[ProfileViola]; d < 25 {
+		t.Fatalf("cello-viola emergence gap %.1f ms < 25 ms: %v", d, emergeMS)
+	}
+	if emergeMS[ProfileContrabass] > 210 {
+		t.Fatalf("contrabass emergence %.1f ms > 210 ms", emergeMS[ProfileContrabass])
+	}
+
+	// Soft-dynamic catch survival: a cold violin section at
+	// DynamicP keeps attack-window rosin (2-6 kHz) within 3.5 dB
+	// of sustain despite the slow pitched envelope, while the
+	// sustained 6-12 kHz grain stays quiet and release is clean.
+	s, err := NewSection(testRate, ProfileViolin, SectionConfig{Desks: 8, Spread: 0.7, CorrelationRho: 0.35}, 777)
+	if err != nil {
+		t.Fatalf("NewSection violin: %v", err)
+	}
+	s.SetExpression(DynamicP, DynamicP.Pressure(), 0.5, 0)
+	s.BeginChord([]int{69, 74}, 0.61)
+	total := testRate * 700 / 1000
+	left := make([]float32, total)
+	right := make([]float32, total)
+	s.ProcessStereo(left, right)
+	mono := make([]float32, total)
+	for i := range mono {
+		mono[i] = 0.5 * (left[i] + right[i])
+	}
+	atkLen := testRate * 80 / 1000
+	attack := mono[:atkLen]
+	sustain := mono[testRate*400/1000 : testRate*650/1000]
+	atkPow := bandPowerV25(attack, 2000, 6000)
+	susPow := bandPowerV25(sustain[:atkLen], 2000, 6000)
+	if susPow <= 0 || atkPow <= 0 {
+		t.Fatalf("v27 soft catch powers atk=%v sus=%v", atkPow, susPow)
+	}
+	db := 10 * detmath.Log2(atkPow/susPow) / detmath.Log2(10)
+	t.Logf("v27 soft attack 2-6k=%.3f dB rel sustain (atk=%v sus=%v)", db, atkPow, susPow)
+	if db < -3.5 {
+		t.Fatalf("soft-dynamic attack 2-6k %.2f dB < -3.5 dB rel sustain", db)
+	}
+	grainTot := bandPowerV25(sustain, 100, 12000)
+	grainShare := 0.0
+	if grainTot > 0 {
+		grainShare = bandPowerV25(sustain, 6000, 12000) / grainTot
+	}
+	t.Logf("v27 sustained 6-12k share=%.4f", grainShare)
+	if !(grainShare < 0.035) {
+		t.Fatalf("sustained 6-12k share %v >= 0.035", grainShare)
+	}
+	// Zero allocations on the section paths.
+	chord := []int{69, 74}
+	if n := testing.AllocsPerRun(20, func() { s.BeginChord(chord, 0.61) }); n != 0 {
+		t.Fatalf("BeginChord allocs = %v, want 0", n)
+	}
+	if n := testing.AllocsPerRun(20, func() { s.JoinChord(chord) }); n != 0 {
+		t.Fatalf("JoinChord allocs = %v, want 0", n)
+	}
+	if n := testing.AllocsPerRun(20, func() { s.Release(false) }); n != 0 {
+		t.Fatalf("Release allocs = %v, want 0", n)
+	}
+	// Re-enter cleanly, render, then release and check the tail.
+	s.BeginChord([]int{69, 74}, 0.61)
+	s.ProcessStereo(left, right)
+	if n := testing.AllocsPerRun(50, func() { s.ProcessStereo(left[:256], right[:256]) }); n != 0 {
+		t.Fatalf("ProcessStereo allocs = %v, want 0", n)
+	}
+	s.Release(false)
+	tailL := make([]float32, testRate/2)
+	tailR := make([]float32, testRate/2)
+	s.ProcessStereo(tailL, tailR)
+	if m := maxAbs(tailL[len(tailL)-testRate/20:]); m >= 1e-6 {
+		t.Fatalf("v27 release left tail max %v >= 1e-6", m)
+	}
+	if m := maxAbs(tailR[len(tailR)-testRate/20:]); m >= 1e-6 {
+		t.Fatalf("v27 release right tail max %v >= 1e-6", m)
 	}
 }

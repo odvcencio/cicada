@@ -2,9 +2,11 @@ package instrument_test
 
 import (
 	"math"
+	"reflect"
 	"testing"
 
 	"m31labs.dev/cicada/instrument"
+	"m31labs.dev/cicada/internal/paramdefs"
 	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/notation"
 )
@@ -165,5 +167,134 @@ func BenchmarkBuiltinPatchEightVoiceChord(b *testing.B) {
 				qualityPatchBenchmarkSink = left + right
 			}
 		})
+	}
+}
+
+// Check for a coherent component at the written pitch, including on short
+// strikes. A first derivative or a largest-bin detector alone can mistake
+// the overtones of bells and reeds for the note.
+func TestLibraryCarriesWrittenPitch(t *testing.T) {
+	const rate = 48000
+	for _, patch := range instrument.Patches() {
+		t.Run(patch.ID, func(t *testing.T) {
+			program := compileQualityPatch(t, patch)
+			for _, note := range []uint8{48, 69, 76} {
+				voice, err := graph.NewVoice(program, rate)
+				if err != nil {
+					t.Fatal(err)
+				}
+				voice.NoteOn(note, 100, false)
+				hz := 440 * math.Exp2((float64(note)-69)/12)
+				// Sum power across four short windows. A single window can
+				// land on the beat null of a deliberately detuned string pad.
+				const frames = rate / 6
+				var power [3]float64
+				var sum float64
+				offset := math.Exp2(1.0 / 24) // half a semitone
+				for range 4 {
+					var re, im [3]float64
+					for i := range frames {
+						value := float64(voice.Next())
+						sum += value * value
+						for k, ratio := range [...]float64{1, 1 / offset, offset} {
+							sn, cs := math.Sincos(2 * math.Pi * hz * ratio * float64(i) / rate)
+							re[k] += value * cs
+							im[k] += value * sn
+						}
+					}
+					for k := range power {
+						power[k] += re[k]*re[k] + im[k]*im[k]
+					}
+				}
+				if sum == 0 || power[0] < 0.01*sum*frames || power[0] < max(power[1], power[2]) {
+					t.Fatalf("MIDI %d: energy at %.1f Hz %.4g, adjacent %.4g / %.4g, total %.4g", note, hz, power[0], power[1], power[2], sum*frames)
+				}
+			}
+		})
+	}
+}
+
+func TestLibraryDesignerPreservesGraphAtFactorySettings(t *testing.T) {
+	for _, p := range instrument.Patches() {
+		t.Run(p.ID, func(t *testing.T) {
+			original, err := p.Source("quality_voice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			factory, err := instrument.ParseDeclaration(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings := make(map[string]float64)
+			for _, param := range factory.Params {
+				value, _, err := paramdefs.ParseBase(param.Default)
+				if err != nil {
+					t.Fatal(err)
+				}
+				settings[param.Name] = value
+			}
+			src, err := p.Shape("quality_voice", settings, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decl, err := instrument.ParseDeclaration(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prog, diags := instrument.Compile(decl)
+			if len(diags) != 0 {
+				t.Fatal(diags)
+			}
+			got, err := instrument.Lower(prog, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := compileQualityPatch(t, p)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatal("printing the declaration changed the graph")
+			}
+		})
+	}
+}
+
+// Compare the actual output with two independent performances of the same
+// note. Both layers must still respond to the key strike at their own rate.
+func TestLayerVelocityMixRendersBothVoices(t *testing.T) {
+	a, _ := instrument.FindPatch("felt-tines")
+	b, _ := instrument.FindPatch("wire-harp")
+	source, err := a.Shape("night", nil, &instrument.Layer{Patch: b, Soft: 0, Hard: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl, err := instrument.ParseDeclaration(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog, diags := instrument.Compile(decl)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	combined, err := instrument.Lower(prog, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, right := compileQualityPatch(t, a), compileQualityPatch(t, b)
+	for _, vel := range []uint8{22, 76, 127} {
+		play := func(p graph.Program) *graph.Voice {
+			v, err := graph.NewVoice(p, 48000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v.NoteOn(64, vel, false)
+			return v
+		}
+		va, vb, mix := play(left), play(right), play(combined)
+		gain := float32(vel) / 127
+		for i := range 12000 {
+			want := va.Next()*(1-gain) + vb.Next()*gain
+			if got := mix.Next(); math.Abs(float64(got-want)) > 1e-6 {
+				t.Fatalf("velocity %d, sample %d: got %g, want %g", vel, i, got, want)
+			}
+		}
 	}
 }

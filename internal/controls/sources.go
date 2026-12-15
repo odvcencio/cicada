@@ -476,7 +476,7 @@ func (b *builder) kitLanes() {
 		modeledOnly         bool
 	}{
 		{"tune", "", "pitch of the lane's modeled body as a ratio; 1 is unchanged", .5, 2, 1, true},
-		{"decay", "", "ring time of the lane's modeled body as a ratio; 1 is unchanged", .25, 2, 1, true},
+		{"decay", "", "ring time of the lane's modeled body as a ratio; 1 is unchanged", .20, 2, 1, true},
 		{"position", "", "strike position from the center (0) to the edge (1)", 0, 1, .35, true},
 		{"humanize", "", "random variation of each strike's position, level and pitch", 0, .1, .015, true},
 		{"level", "dB", "level of the lane in the kit", -60, 6, 0, false},

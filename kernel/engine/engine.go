@@ -2587,9 +2587,7 @@ func (e *Engine) noteOff(track int, lane uint16) {
 		if lane < uint16(drum.LaneCount) {
 			v.drums.NoteOff(drum.Lane(lane))
 		} else {
-			for n := drum.Lane(0); n < drum.LaneCount; n++ {
-				v.drums.NoteOff(n)
-			}
+			v.drums.ReleaseAll()
 		}
 	}
 }

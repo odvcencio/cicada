@@ -197,3 +197,17 @@
   .soundpack-compare-tracks ul { max-height:26dvh; }
   .soundpack-compare-listen canvas { display:none; }
 }
+
+/* Keep the selected patch within reach as the collection grows. */
+.sound-tools,.sound-filters { display:flex; align-items:center; justify-content:space-between; gap:6px; margin:8px 0; }
+.sound-tools [data-sound-count] { font:11px var(--mono); color:var(--muted); }
+.sound-filters :is(input,select) { min-width:0; flex:1; padding-inline:6px; }
+.sound-filters select { max-width:9rem; }
+#cicada-sounds .instrument-patches { max-height:min(32vh,300px); overflow:auto; overscroll-behavior:contain; scrollbar-color:var(--border) var(--field); }
+#cicada-sounds .instrument-patch:focus-visible { outline-offset:-2px; }
+#cicada-sounds .instrument-patch[hidden],#cicada-sounds .selected-sound[hidden] { display:none; }
+#cicada-sounds .instrument-patch-label { display:grid; }
+#cicada-sounds .instrument-patch[aria-pressed=true] .instrument-patch-tile { background:var(--amber); color:var(--bg); }
+#cicada-sounds .design-link { font-weight:600; }
+#cicada-sounds .selected-sound .design-link { display:block; order:6; flex:1 0 100%; margin:8px 0 2px; }
+#cicada-sounds .selected-sound [data-sound-stop]:disabled { display:none; }

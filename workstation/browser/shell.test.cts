@@ -221,7 +221,12 @@ test('factory sound previews own their keys and keep the Browser scrollable', {t
           await fs.promises.mkdir(process.env.CICADA_SHELL_PROOF_DIR, {recursive:true});
           await page.screenshot({path:path.join(process.env.CICADA_SHELL_PROOF_DIR, name + '-listening.png')});
         }
-        await listen.press('Escape');
+        if (key === 'Space') {
+          await sounds.getByLabel('Sound family').selectOption('Keys');
+          await sounds.getByLabel('Sound family').selectOption('');
+        } else {
+          await listen.press('Escape');
+        }
         await page.waitForFunction(() => document.querySelector('[data-sound-preview="warm-pad"]').getAttribute('aria-pressed') === 'false');
       }
       await sounds.locator('[data-instrument-patch="soft-bell"]').click();
@@ -922,5 +927,78 @@ test('Library filters and selects sounds without writing the score', async () =>
     await page.locator('#library-tab-takes').click();
     await page.locator('#library-tab-sounds').click();
     assert.deepEqual(writes, []);
+  } finally { await page.close(); }
+});
+
+test('sound designer renders a private velocity blend and publishes it in one Undo', {timeout: 90000}, async () => {
+  const {page, errors} = await openShell('', {width:1440,height:900}, undefined, {codeOpen:false});
+  const snapshot = async () => (await page.request.get(new URL('/api/state',process.env.CICADA_STUDIO_URL).href)).json();
+  const capture = async name => {
+    if (!process.env.CICADA_SHELL_PROOF_DIR) return;
+    await fs.promises.mkdir(process.env.CICADA_SHELL_PROOF_DIR,{recursive:true});
+    await page.screenshot({path:path.join(process.env.CICADA_SHELL_PROOF_DIR,name+'.png'),fullPage:true});
+  };
+  try {
+    const original = await snapshot();
+    const library = page.locator('#cicada-sounds[data-sounds-ready=true]');
+    await library.getByLabel('Sound family').selectOption('Keys');
+    await library.getByLabel('Search sounds').fill('piano felt');
+    assert.equal(await library.locator('[data-instrument-patch]:visible').count(),1);
+    assert.equal(await library.locator('[data-sound-detail]:not([hidden])').getAttribute('data-sound-detail'),'felt-tines');
+    await library.getByRole('link',{name:'Shape & layer',exact:true}).click();
+    const form = page.locator('.design-form[data-design-ready=true]');
+    await form.waitFor();
+    const a = form.getByLabel('Layer A sound'), b = form.getByLabel('Layer B sound');
+    assert.equal(await a.inputValue(),'felt-tines');
+    assert.equal(await b.inputValue(),'');
+    await b.selectOption('wire-harp');
+    const attack = form.locator('fieldset:visible input[name="a.attack"]');
+    await attack.press('ArrowRight');
+    assert.equal(await attack.inputValue(),'5');
+    await form.getByRole('button',{name:'Reset Layer A'}).click();
+    assert.equal(await attack.inputValue(),'4');
+    await attack.press('ArrowRight');
+    await form.getByRole('button',{name:'Fall'}).click();
+    assert.equal(await form.locator('[name=soft]').inputValue(),'100');
+    await form.getByRole('button',{name:'Rise'}).click();
+    await form.locator('[name=hard]').press('ArrowLeft');
+    await form.locator('[name=instrument]').fill('night-wire');
+    await form.locator('[name=track]').fill('night-keys');
+    const wav = page.waitForResponse(r => r.url().includes('/media/instrument-draft?'));
+    await form.getByText('Render preview',{exact:true}).click();
+    const response = await wav;
+    assert.equal(response.headers()['content-type'],'audio/wav');
+    await page.waitForFunction(() => document.querySelector('.design-form audio')?.readyState >= 2);
+    assert.ok(await form.locator('audio').evaluate(audio => audio.paused && audio.duration > 2));
+    assert.equal((await snapshot()).source,original.source);
+    await capture('designer-desktop');
+    if (process.env.CICADA_SHELL_PROOF_DIR) {
+      await fs.promises.writeFile(path.join(process.env.CICADA_SHELL_PROOF_DIR,'night-wire.wav'),await response.body());
+    }
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await capture('designer-phone');
+    await page.setViewportSize({width:1440,height:900});
+    await form.getByRole('button',{name:'Add to song'}).click();
+    await page.locator('#studio-shell[data-shell-actions="ready"]').waitFor();
+    const added = await snapshot();
+    for (const fragment of ['instrument night-wire {','param soft_mix = 0','param hard_mix = 0.99','param a_attack = 5ms','param b_bark','track night-keys night-wire {}']) {
+      assert.ok(added.source.includes(fragment),fragment);
+    }
+    await page.locator('#undo-form button').click();
+    await waitUntil(async () => (await snapshot()).source === original.source,'Undo restores the entire original source');
+    await library.getByRole('link',{name:'Sound designer',exact:true}).click();
+    await form.waitFor();
+    await form.locator('[name=instrument]').fill('custom-voice');
+    await form.getByRole('button',{name:'Edit graph'}).click();
+    const declaration = await page.getByLabel('Instrument graph',{exact:true}).inputValue();
+    for (const part of ['instrument custom-voice {', 'a_signal', 'b_signal', 'soft_mix + (hard_mix - soft_mix) * velocity']) {
+      assert.ok(declaration.includes(part),part);
+    }
+    assert.equal((await snapshot()).source,original.source);
+    assert.deepEqual(errors,[]);
+  } catch(error) {
+    await capture('designer-failure');
+    throw error;
   } finally { await page.close(); }
 });

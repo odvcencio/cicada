@@ -843,6 +843,29 @@ history remains private to the workspace owner.
 
 ## Mixer and instruments
 
+### Build a sound that changes with your touch
+
+1. Open **Library → Sounds**, choose **Keys** and search for `felt`. Select
+   **Felt tines** and choose **Shape & layer**. Every sound in the six
+   families opens in the designer. You can also open **Sound designer**
+   directly to start with two layers.
+2. Choose **Wire harp** for **Layer B**. Try **Rise** to bring out the
+   strings on harder notes. **Soft** and **Hard** set the percentage of B
+   at either end of the velocity range. **Fall** reverses the fade.
+   **Even** mixes both sounds equally at every velocity.
+3. Adjust each layer separately. **Reset** restores that sound's defaults.
+   Choose **Off** on B to keep A alone. Layer A sets the octave and whether
+   you can play chords. A mono sound in B follows each note of the chord.
+4. Choose **Render preview**, then play the result. Compare the soft and
+   hard notes or switch to the held note to hear the release. Changing a
+   control clears the old preview. The song stays unchanged.
+5. Name the instrument and track. **Edit graph** opens the full source so
+   you can replace oscillators, change the filter or add modulation.
+   **Add to song** writes the instrument and track in one Undo step.
+   Your score owns the complete sound. Edits leave the library original intact.
+
+### Record, import and reuse sounds
+
 Use **Visual sampler** to record or drop your own WAV sounds and map them to
 keys and velocity layers. Its Code view edits the same map. Save and return to
 Clip to record over it with the new sound. [Visual Sampler](recording-instruments.md#visual-sampler)

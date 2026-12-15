@@ -145,11 +145,48 @@ func controlLiteral(control controls.TrackControl, value string) (string, error)
 
 // AddPreset inserts an authored instrument and its track in one edit.
 //
+// The primary patch sets the register and polyphony. A layer adds independent
+// controls and a velocity crossfade. Parameter values use Hz, ms or unitless numbers.
+//
 // Example: {"kind":"addpreset","preset":"warm-pad","instrument":"pad","track":"pad"}
+// Example: {"kind":"addpreset","preset":"felt-tines","instrument":"night","track":"night-keys","params":{"attack":9},"layer":{"preset":"wire-harp","soft":0.1,"hard":0.7}}
 type AddPreset struct {
-	Preset     string `json:"preset" cicada:"required"`     // a built-in patch, such as warm-pad
-	Instrument string `json:"instrument" cicada:"required"` // the name of the new instrument declaration
-	Track      string `json:"track" cicada:"required"`      // the name of the new track that plays it
+	Preset     string             `json:"preset" cicada:"required"`     // a built-in patch, such as warm-pad
+	Instrument string             `json:"instrument" cicada:"required"` // the name of the new instrument declaration
+	Track      string             `json:"track" cicada:"required"`      // the name of the new track that plays it
+	Params     map[string]float64 `json:"params,omitempty"`             // numeric defaults keyed by patch control name
+	Layer      *PresetLayer       `json:"layer,omitempty"`              // second sound mixed into the same voice, 50 percent at both ends by default
+}
+
+// PresetLayer sets the second sound and the velocity response of the blend.
+type PresetLayer struct {
+	Preset string             `json:"preset" cicada:"required"` // second library patch
+	Params map[string]float64 `json:"params,omitempty"`         // numeric defaults of the second sound
+	Soft   *float64           `json:"soft,omitempty"`           // share of the second sound at minimum velocity, 0 to 1
+	Hard   *float64           `json:"hard,omitempty"`           // share of the second sound at maximum velocity, 0 to 1
+}
+
+// Declaration is also used by Studio for a non-mutating preview.
+func (in AddPreset) Declaration() (string, error) {
+	patch, ok := instrument.FindPatch(in.Preset)
+	if !ok {
+		return "", fmt.Errorf("choose a patch from the instrument library")
+	}
+	var layer *instrument.Layer
+	if l := in.Layer; l != nil {
+		second, ok := instrument.FindPatch(l.Preset)
+		if !ok {
+			return "", fmt.Errorf("choose a second patch from the instrument library")
+		}
+		layer = &instrument.Layer{Patch: second, Params: l.Params, Soft: 0.5, Hard: 0.5}
+		if l.Soft != nil {
+			layer.Soft = *l.Soft
+		}
+		if l.Hard != nil {
+			layer.Hard = *l.Hard
+		}
+	}
+	return patch.Shape(in.Instrument, in.Params, layer)
 }
 
 func (AddPreset) Kind() string { return "addpreset" }
@@ -164,23 +201,25 @@ func init() {
 		if score == nil || hasErrors(ds) {
 			return fmt.Errorf("score must validate before adding an instrument")
 		}
-		updated, err := addPresetSourceParsed(ctx.Source, ctx.Options.Path, in.Preset, in.Instrument, in.Track, score)
+		updated, err := in.addSource(ctx.Source, ctx.Options.Path, score)
 		if err != nil {
 			return err
 		}
 		patch, _ := instrument.FindPatch(in.Preset)
 		ctx.Source, ctx.plan = updated, nil
-		ctx.SetLabel("Add " + patch.Name + " instrument and track")
+		label := patch.Name
+		if in.Layer != nil {
+			second, _ := instrument.FindPatch(in.Layer.Preset)
+			label += " + " + second.Name
+		}
+		ctx.SetLabel("Add " + label + " instrument and track")
 		return nil
 	})
 }
 
-func addPresetSourceParsed(source []byte, targetFile, presetID, instrumentName, trackName string, score *notation.Score) ([]byte, error) {
-	patch, ok := instrument.FindPatch(presetID)
-	if !ok {
-		return nil, fmt.Errorf("choose a patch from the instrument library")
-	}
-	declaration, err := patch.Source(instrumentName)
+func (in AddPreset) addSource(source []byte, targetFile string, score *notation.Score) ([]byte, error) {
+	instrumentName, trackName := in.Instrument, in.Track
+	declaration, err := in.Declaration()
 	if err != nil {
 		return nil, err
 	}

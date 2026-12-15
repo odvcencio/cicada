@@ -23,20 +23,24 @@ func (s *studioApp) instruments(ctx *server.Context, v workspace, csrf string) g
 	for i, patch := range instrument.Patches() {
 		instrumentName := availableInstrumentName(p, patch.ID)
 		trackName := availableInstrumentTrack(p, patch.ID)
-		voices := "Synth · 8 voices"
+		voices := patch.Family + " · 8 voices"
 		if patch.Mode == "mono" {
-			voices = "Synth · mono"
+			voices = patch.Family + " · mono"
 		}
 		form := s.form(v, csrf, "instruments", "instrument", hidden("action", "add-preset"), hidden("pattern", patch.ID), field("Instrument name", textInput("newName", instrumentName)), field("New track name", textInput("track", trackName)), submit("", "", "Add instrument and track"))
 		listen := gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-sound-preview", patch.ID), gosx.Attr("data-sound-name", patch.Name), gosx.Attr("aria-label", "Audition "+patch.Name), gosx.Attr("aria-pressed", "false"), gosx.BoolAttr("disabled")), gosx.Text("Audition"))
-		library = append(library, gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("class", "instrument-patch"), gosx.Attr("data-instrument-patch", patch.ID), gosx.Attr("aria-controls", "sound-detail-"+patch.ID), gosx.Attr("data-sound-search-text", patch.Name+" "+patch.Description), gosx.Attr("aria-pressed", strconv.FormatBool(i == 0))),
+		library = append(library, gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("class", "instrument-patch"), gosx.Attr("data-instrument-patch", patch.ID), gosx.Attr("aria-controls", "sound-detail-"+patch.ID), gosx.Attr("data-sound-family", patch.Family), gosx.Attr("data-sound-search-text", patch.Name+" "+patch.Description+" "+voices+" "+patch.ID), gosx.Attr("aria-pressed", strconv.FormatBool(i == 0))),
 			gosx.El("span", gosx.Attrs(gosx.Attr("class", "instrument-patch-tile"), gosx.Attr("aria-hidden", "true")), gosx.Text(string([]rune(patch.Name)[0]))),
 			gosx.El("span", gosx.Attrs(gosx.Attr("class", "instrument-patch-label")), gosx.El("strong", gosx.Text(patch.Name)), gosx.El("small", gosx.Text(voices)))))
 		attrs := []any{gosx.Attr("id", "sound-detail-"+patch.ID), gosx.Attr("data-sound-detail", patch.ID)}
 		if i != 0 {
 			attrs = append(attrs, gosx.BoolAttr("hidden"))
 		}
-		details = append(details, gosx.El("div", gosx.Attrs(attrs...), gosx.El("strong", gosx.Text(patch.Name)), gosx.El("p", gosx.Text(patch.Description)), listen, gosx.El("details", gosx.El("summary", gosx.Text("Add")), form, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Adding an instrument and track is one Undo step. Use Create pattern on its card to start writing notes, or assign an existing notes pattern in the pattern editor.")))))
+		var design gosx.Node = gosx.Fragment()
+		if p.Edition >= 2 {
+			design = designLink(ctx.Request, patch.ID, "Shape & layer")
+		}
+		details = append(details, gosx.El("div", gosx.Attrs(attrs...), gosx.El("strong", gosx.Text(patch.Name)), gosx.El("p", gosx.Text(patch.Description)), listen, design, gosx.El("details", gosx.El("summary", gosx.Text("Add")), form, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Adding an instrument and track is one Undo step. Use Create pattern on its card to start writing notes, or assign an existing notes pattern in the pattern editor.")))))
 	}
 	var tracks []gosx.Node
 	for _, track := range p.Tracks {
@@ -70,8 +74,25 @@ func (s *studioApp) instruments(ctx *server.Context, v workspace, csrf string) g
 		tracks = append(tracks, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Add a patch to create your first programmable instrument track.")))
 	}
 	props, _ := json.Marshal(map[string]any{"csrf": csrf, "tempo": p.TempoMilli, "root": p.Key.Root, "scale": p.Key.Scale})
+	var families []gosx.Node
+	seen := map[string]bool{}
+	families = append(families, gosx.El("option", gosx.Attrs(gosx.Attr("value", "")), gosx.Text("All sounds")))
+	for _, patch := range instrument.Patches() {
+		if !seen[patch.Family] {
+			seen[patch.Family] = true
+			families = append(families, gosx.El("option", gosx.Attrs(gosx.Attr("value", patch.Family)), gosx.Text(patch.Family)))
+		}
+	}
+	var designer gosx.Node = gosx.Fragment()
+	if p.Edition >= 2 {
+		designer = designLink(ctx.Request, "", "Sound designer")
+	}
 	sounds := meterEngine(ctx, engine.Config{Name: "CicadaSounds", Kind: engine.KindSurface, MountID: "cicada-sounds", Runtime: engine.RuntimeGoWASM, Props: props, Capabilities: []engine.Capability{engine.CapFetch, engine.CapKeyboard}, RequiredCapabilities: []engine.Capability{engine.CapWASM, engine.CapFetch}},
-		gosx.Fragment(gosx.El("input", gosx.Attrs(gosx.Attr("type", "search"), gosx.Attr("placeholder", "Search sounds"), gosx.Attr("aria-label", "Search sounds"), gosx.Attr("data-studio-view-control", ""), gosx.Attr("data-sound-search", ""))),
+		gosx.Fragment(
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "sound-tools")), designer, gosx.El("span", gosx.Attrs(gosx.BoolAttr("data-sound-count"), gosx.Attr("aria-live", "polite")), gosx.Text(strconv.Itoa(len(instrument.Patches()))+" sounds"))),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "sound-filters")),
+				gosx.El("select", gosx.Attrs(gosx.BoolAttr("data-sound-filter"), gosx.BoolAttr("data-studio-view-control"), gosx.Attr("aria-label", "Sound family")), gosx.Fragment(families...)),
+				gosx.El("input", gosx.Attrs(gosx.Attr("type", "search"), gosx.Attr("placeholder", "Search sounds"), gosx.Attr("aria-label", "Search sounds"), gosx.Attr("data-studio-view-control", ""), gosx.Attr("data-sound-search", "")))),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "instrument-patches"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Sounds")), gosx.Fragment(library...)),
 			gosx.El("p", gosx.Attrs(gosx.Attr("data-sound-empty", ""), gosx.Attr("role", "status"), gosx.Attr("aria-live", "polite"), gosx.BoolAttr("hidden")), gosx.Text("No sounds match")),
 			gosx.El("section", gosx.Attrs(gosx.Attr("class", "selected-sound")), gosx.El("h3", gosx.Text("Selected sound")), gosx.Fragment(details...),
@@ -90,12 +111,12 @@ func (s *studioApp) instruments(ctx *server.Context, v workspace, csrf string) g
 		}
 		savePreset = s.trackPreset(v, csrf, "Save a track as a preset", target)
 	}
-	return gosx.Fragment(ui.Panel(ui.PanelProps{ID: "instrument-library", Title: "Choose a sound", Description: "Try each sound on its own in your song’s key and tempo. Then add it and make it yours."},
+	return gosx.Fragment(ui.Panel(ui.PanelProps{ID: "instrument-library", Title: "Choose a sound", Description: "Try each sound on its own in your song’s key and tempo. Then add it and make it yours."}, sounds,
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "instrument-build-link")), visualSamplerLink(p, ctx.Request.URL.RequestURI(), "")),
 		s.savedSoundpacks(ctx, v, csrf),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "instrument-build-link")), instrumentBuilderLink(ctx.Request.URL.RequestURI())),
 		gosx.El("details", gosx.Attrs(gosx.Attr("data-gosx-collapsible", "$layout.instrumentRecordOpen")), gosx.El("summary", gosx.Text("Record an instrument")), s.recorded(ctx, v, csrf)),
-		gosx.El("details", gosx.Attrs(gosx.Attr("open", selectedSamplePack(ctx.Request).Manifest != "" || ctx.Request.URL.Query().Get("soundPacks") == "open")), gosx.El("summary", gosx.Text("Sample packs")), s.samplePackPanel(ctx, v, csrf, "instruments")), sounds),
+		gosx.El("details", gosx.Attrs(gosx.Attr("open", selectedSamplePack(ctx.Request).Manifest != "" || ctx.Request.URL.Query().Get("soundPacks") == "open")), gosx.El("summary", gosx.Text("Sample packs")), s.samplePackPanel(ctx, v, csrf, "instruments"))),
 		gosx.El("nav", gosx.Attrs(gosx.Attr("class", "library-files"), gosx.Attr("aria-label", "Project library and MIDI files")),
 			studioToolLink(ctx.Request, "/studio/libraries", "Browse project libraries"),
 			studioToolLink(ctx.Request, "/studio/import-midi", "Import MIDI file")),

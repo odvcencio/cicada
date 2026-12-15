@@ -555,10 +555,22 @@ func (k *Kit) Hit(lane Lane, velocity uint8, accent bool) {
 }
 
 func (k *Kit) NoteOff(lane Lane) {
+	k.release(lane, true)
+}
+
+// ReleaseAll drops pending strokes and releases the kit at transport
+// boundaries. Only an explicit note-off plays a cymbal choke gesture.
+func (k *Kit) ReleaseAll() {
+	for lane := Lane(0); lane < LaneCount; lane++ {
+		k.release(lane, false)
+	}
+}
+
+func (k *Kit) release(lane Lane, contact bool) {
 	if lane >= LaneCount {
 		return
 	}
-	if drumBandEnabled && k.bandNoteOffLane(lane) {
+	if drumBandEnabled && k.bandNoteOffLane(lane, contact) {
 		return
 	}
 	if v := &k.lanes[lane]; samplerLanesEnabled && v.sampler != nil {

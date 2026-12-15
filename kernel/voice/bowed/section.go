@@ -342,7 +342,7 @@ func NewSection(sampleRate int, profile Profile, cfg SectionConfig, seed uint64)
 		// Seeded per-desk rosin catch: each chair catches the string
 		// with a distinct tactile bite strength and decay.
 		d.catchGain = float32(0.55 + 1.25*sectionHash01(seed, sectionDomainBowCatch, i))
-		d.catchDecayMS = float32(18 + 95*sectionHash01(seed, sectionDomainCatchDecay, i))
+		d.catchDecayMS = float32(28 + 44*sectionHash01(seed, sectionDomainCatchDecay, i))
 		d.voice.SetBowCatch(d.catchGain, d.catchDecayMS)
 		// Seeded per-desk swell contour for sustained notes.
 		d.swellTauMS = float32(650 + 1550*sectionHash01(seed, sectionDomainSwellTau, i))
@@ -528,7 +528,7 @@ func (s *Section) deskSwellGain(d *sectionDesk, ramp float32) float32 {
 // JoinChord: every distinct pitch reserves one desk before doubling,
 // desks match pitches by exact held pitch then least travel, and
 // gain per pitch follows 1/sqrt(N + rho*N*(N-1)). Slot 0 bow-starts
-// immediately (downbeats stay locked); other desks stagger 0..22 ms.
+// immediately (downbeats stay locked); other desks stagger 0..24 ms.
 func (s *Section) applyChord(notes []int, vel float32, join bool) {
 	if s == nil || s.cfg.Desks <= 0 {
 		return
@@ -638,6 +638,19 @@ func (s *Section) applyChord(notes []int, vel float32, join bool) {
 		}
 	}
 
+	// Cold-section detection (v27): a section with no desk active
+	// or audibly sounding at entry separates its opening entrances
+	// by instrument size. Warm entries (legato, re-attacks) keep
+	// totalBaseMS = 0 below and stay latency-free.
+	sectionCold := true
+	for i := 0; i < s.cfg.Desks; i++ {
+		d := &s.desks[i]
+		if wasActive[i] || (d.sounding && d.voice != nil && d.voice.ampEnv > 0.05 && d.voice.delayLen > 0) {
+			sectionCold = false
+			break
+		}
+	}
+
 	for slot := 0; slot < slots; slot++ {
 		dIdx := deskForSlot[slot]
 		if dIdx < 0 {
@@ -702,19 +715,43 @@ func (s *Section) applyChord(notes []int, vel float32, join bool) {
 			}
 			// d.sounding stays true and the voice is neither
 			// released nor cleared while the join is pending.
-		} else if slot == 0 {
-			d.attackDelay = 0
-			d.voice.BeginPhrase(pitch, effVel, d.phraseSeed)
 		} else {
-			u := sectionHash01(s.seed+s.phraseSeq+uint64(dIdx)+0x61746b, sectionDomainAttackDelay, dIdx)
-			d.attackDelay = int((0 + 22*u) * 0.001 * s.sampleRate)
-			d.attackPending = true
-			d.attackNote = pitch
-			d.attackVel = effVel
-			if wasActive[dIdx] || d.sounding {
+			// Cold-entry separation (v27): only a cold section
+			// pays a size/pitch-graded base delay; warm entries
+			// get totalBaseMS = 0 (latency-free).
+			totalBaseMS := 0.0
+			if sectionCold {
+				baseMS := [ProfileCount]float64{0, 22, 34, 52}[s.profile]
+				pitchLagMS := float64(clamp01(float32(69-pitch)/24.0)) * 10.0
+				totalBaseMS = baseMS + pitchLagMS
+				if totalBaseMS > 60.0 {
+					totalBaseMS = 60.0
+				}
+			}
+			if slot == 0 {
+				if totalBaseMS <= 0 {
+					d.attackDelay = 0
+					d.voice.BeginPhrase(pitch, effVel, d.phraseSeed)
+				} else {
+					d.attackDelay = int(totalBaseMS * 0.001 * s.sampleRate)
+					if d.attackDelay < 1 {
+						d.attackDelay = 1
+					}
+					d.attackPending = true
+					d.attackNote = pitch
+					d.attackVel = effVel
+				}
+			} else {
+				u := sectionHash01(s.seed+s.phraseSeq+uint64(dIdx)+0x61746b, sectionDomainAttackDelay, dIdx)
+				d.attackDelay = int((totalBaseMS + 24*u) * 0.001 * s.sampleRate)
+				d.attackPending = true
+				d.attackNote = pitch
+				d.attackVel = effVel
+				if wasActive[dIdx] || d.sounding {
 				// Let the previous bow lift while this desk waits,
 				// so the staggered re-bow starts near silence.
 				d.voice.Release(false)
+				}
 			}
 		}
 		s.applyExpressionToDesk(d)
@@ -753,7 +790,7 @@ func (s *Section) BeginPhrase(midiNote int, vel float32) {
 }
 
 // BeginChord attacks a chord with staggered per-desk bow onsets
-// (slot 0 immediate, others 0..22 ms).
+// (slot 0 immediate, others 0..24 ms).
 func (s *Section) BeginChord(notes []int, vel float32) {
 	s.applyChord(notes, vel, false)
 }

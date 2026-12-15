@@ -2067,3 +2067,324 @@ func TestBatteryV25MultiClusterLateBeatingHighSurvivalAndBuzzSmoothness(t *testi
 		}
 	}
 }
+
+// TestBatteryV26TapAccentRangeBronzeUpperReachAndTimpaniFeltScaling covers
+// the v26 upgrades: (a) an accented snare tap (pressure 0.66, as the kit
+// now sends for StrokeAccent) must not enter press-roll and must separate
+// clearly from a vel=94 tap, (b) crash upper bronze modes survive at
+// 1.5..2.5 s as discrete modal power without a raised broadband floor or
+// a single ~1.53 kHz whistle, (c) timpani felt contact brightens with
+// force, and (d) Next still allocates nothing.
+func TestBatteryV26TapAccentRangeBronzeUpperReachAndTimpaniFeltScaling(t *testing.T) {
+	const rate = 48000
+	mk := func(role BandDrumRole, seed uint64) *BatteryState {
+		b, err := NewBatteryState(rate, role, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	peakRMS := func(sig []float32) (float64, float64) {
+		peak := 0.0
+		for _, x := range sig {
+			if v := math.Abs(float64(x)); v > peak {
+				peak = v
+			}
+		}
+		return peak, batteryRMS(sig)
+	}
+	// (a) Accented tap vs vel=94 tap, identical seed/stroke/hand.
+	tapSig := func(force, pressure float32, seed uint64) (*BatteryState, []float32) {
+		b := mk(BandDrumSnare, 26001)
+		b.Excite(force, pressure, seq.HandLeft, seq.ZoneCenter, 0, seed)
+		sig := make([]float32, 4800)
+		for i := range sig {
+			sig[i] = b.Next()
+		}
+		return b, sig
+	}
+	accentB, accentSig := tapSig(1.0, 0.66, 26001) // Hit(vel, accent=true) contact
+	if accentB.inPressRoll {
+		t.Fatal("V26 accented tap entered press roll")
+	}
+	_, softSig := tapSig(94.0/127.0, 0.5, 26001)
+	accentPeak, accentRMS := peakRMS(accentSig)
+	softPeak, softRMS := peakRMS(softSig)
+	if softPeak == 0 || softRMS == 0 {
+		t.Fatal("V26 soft tap silent")
+	}
+	peakDB := 20 * math.Log10(accentPeak/softPeak)
+	rmsDB := 20 * math.Log10(accentRMS/softRMS)
+	t.Logf("V26 accent vs vel94: peak %.3f dB RMS %.3f dB (peak %g/%g)", peakDB, rmsDB, accentPeak, softPeak)
+	if peakDB < 2.2 || rmsDB < 3.5 {
+		t.Fatalf("V26 accent separation too small: peak %.2f dB RMS %.2f dB want >=2.2/3.5", peakDB, rmsDB)
+	}
+	if n := testing.AllocsPerRun(50, func() { _ = accentB.Next() }); n != 0 {
+		t.Fatalf("V26 snare Next allocated %g", n)
+	}
+	// (b) Crash tail 1.5..2.5 s: discrete 3..12 kHz modal power, low
+	// broadband floor (p25 bin), no single-frequency concentration.
+	{
+		b := mk(BandDrumCrash, 26002)
+		b.Excite(0.9, 0.7, seq.HandLeft, seq.ZoneCenter, 0, 26002)
+		sig := make([]float32, int(2.5*rate))
+		for i := range sig {
+			sig[i] = b.Next()
+		}
+		late := sig[int(1.5*rate) : int(1.5*rate)+4096]
+		spec := batteryCrashSpectrum(late)
+		var total float64
+		for k := 1; k < len(spec); k++ {
+			total += spec[k]
+		}
+		if total == 0 {
+			t.Fatal("V26 crash late tail silent")
+		}
+		hi := batteryBandPower(spec, rate, 3000, 12000)
+		conc153 := batteryBandPower(spec, rate, 1450, 1620) / total
+		var hiBins []float64
+		for k := 1; k < len(spec); k++ {
+			freq := float64(k) * rate / 4096
+			if freq >= 3000 && freq < 12000 {
+				hiBins = append(hiBins, spec[k])
+			}
+		}
+		sort.Float64s(hiBins)
+		p25 := hiBins[len(hiBins)/4]
+		floorShare := p25 * float64(len(hiBins)) / hi
+		t.Logf("V26 crash late hi3-12k/total %.4f conc1.53k %.3f p25floorShare %.3f hi %.4g", hi/total, conc153, floorShare, hi)
+		if hi/total < 0.002 {
+			t.Fatalf("V26 crash late 3-12k modal power too low: share %.5f", hi/total)
+		}
+		if conc153 > 0.25 {
+			t.Fatalf("V26 crash late ~1.53k concentration %.3f want <=0.25", conc153)
+		}
+		if floorShare > 0.60 {
+			t.Fatalf("V26 crash late 3-12k dominated by broadband floor: p25 share %.3f", floorShare)
+		}
+		if n := testing.AllocsPerRun(50, func() { _ = b.Next() }); n != 0 {
+			t.Fatalf("V26 crash Next allocated %g", n)
+		}
+	}
+	// (c) Timpani felt: loud strike opens the stick low-pass and raises
+	// 2..6 kHz felt power relative to the kettle body vs a soft strike.
+	feltContrast := func(force float32) (*BatteryState, float64) {
+		b := mk(BandDrumTimpani1, 26003)
+		b.Excite(force, 0.6, seq.HandRight, seq.ZoneCenter, 0, 26003)
+		sig := make([]float32, 4096)
+		for i := range sig {
+			sig[i] = b.Next()
+		}
+		spec := batteryCrashSpectrum(sig)
+		felt := batteryBandPower(spec, rate, 2000, 6000)
+		body := batteryBandPower(spec, rate, 50, 400)
+		if body == 0 {
+			t.Fatal("V26 timpani body silent")
+		}
+		return b, felt / body
+	}
+	loudB, loudContrast := feltContrast(0.95)
+	softB, softContrast := feltContrast(0.55)
+	t.Logf("V26 timpani felt/body loud %.5f soft %.5f stickLPAlphaAct loud %.5f soft %.5f", loudContrast, softContrast, loudB.stickLPAlphaAct, softB.stickLPAlphaAct)
+	if !(loudB.stickLPAlphaAct > softB.stickLPAlphaAct) {
+		t.Fatalf("V26 timpani felt cutoff did not rise with force: loud %g soft %g", loudB.stickLPAlphaAct, softB.stickLPAlphaAct)
+	}
+	if loudContrast <= softContrast {
+		t.Fatalf("V26 timpani loud felt contrast %.5f not above soft %.5f", loudContrast, softContrast)
+	}
+}
+
+func TestBatteryV27CymbalMultiClusterSnareRollExitAndTimpaniMonotonicFelt(t *testing.T) {
+	const rate = 48000
+	mk := func(role BandDrumRole, seed uint64) *BatteryState {
+		b, err := NewBatteryState(rate, role, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	// (a) Crash tail 1.5..2.5 s: the extra upper bronze clusters spread
+	// 3..12 kHz power so no band hogs it and the broadband floor stays low.
+	{
+		b := mk(BandDrumCrash, 26002)
+		b.Excite(0.9, 0.7, seq.HandLeft, seq.ZoneCenter, 0, 26002)
+		sig := make([]float32, int(2.5*rate))
+		for i := range sig {
+			sig[i] = b.Next()
+		}
+		late := sig[int(1.5*rate) : int(1.5*rate)+4096]
+		spec := batteryCrashSpectrum(late)
+		var total float64
+		for k := 1; k < len(spec); k++ {
+			total += spec[k]
+		}
+		if total == 0 {
+			t.Fatal("V27 crash late tail silent")
+		}
+		hi := batteryBandPower(spec, rate, 3000, 12000)
+		if hi == 0 {
+			t.Fatal("V27 crash late 3-12 kHz silent")
+		}
+		share44 := batteryBandPower(spec, rate, 4400, 5000) / hi
+		bands := [][2]float64{{3500, 4400}, {4400, 5000}, {5000, 7000}, {7000, 12000}}
+		nStrong := 0
+		for _, band := range bands {
+			if batteryBandPower(spec, rate, band[0], band[1])/hi >= 0.10 {
+				nStrong++
+			}
+		}
+		var hiBins []float64
+		for k := 1; k < len(spec); k++ {
+			freq := float64(k) * rate / 4096
+			if freq >= 3000 && freq < 12000 {
+				hiBins = append(hiBins, spec[k])
+			}
+		}
+		sort.Float64s(hiBins)
+		p25 := hiBins[len(hiBins)/4]
+		floorShare := p25 * float64(len(hiBins)) / hi
+		t.Logf("V27 crash late hi/total %.4f share4.4-5k %.3f strongBands %d p25floorShare %.3f", hi/total, share44, nStrong, floorShare)
+		if share44 > 0.42 {
+			t.Fatalf("V27 crash 4.4-5.0 kHz share %.3f want <=0.42 of 3-12 kHz", share44)
+		}
+		if nStrong < 3 {
+			t.Fatalf("V27 crash only %d of 4 hi bands >=10%% of 3-12 kHz, want >=3", nStrong)
+		}
+		if hi/total < 0.14 {
+			t.Fatalf("V27 crash late 3-12 kHz/total %.4f want >=0.14", hi/total)
+		}
+		if floorShare > 0.45 {
+			t.Fatalf("V27 crash late 3-12 kHz dominated by broadband floor: p25 share %.3f want <=0.45", floorShare)
+		}
+		if n := testing.AllocsPerRun(50, func() { _ = b.Next() }); n != 0 {
+			t.Fatalf("V27 crash Next allocated %g", n)
+		}
+	}
+	// (b) Snare pressed-roll exit: buzzes every 42 ms ramp 66..118/127 at
+	// p=0.80, the last ending 80 ms before a 122/127, p=0.66 accent. The
+	// <600 Hz level must bridge the gap (trough in the 10 ms just before
+	// the accent, accent RMS over its first 10 ms) without a cliff, while
+	// an isolated accent still clearly outrings a vel=94 tap.
+	{
+		segMS := func(ms float64) int { return int(ms * rate / 1000) }
+		b := mk(BandDrumSnare, 27001)
+		totalSamples := segMS(294+80+120)
+		sig := make([]float32, totalSamples)
+		idx := 0
+		render := func(n int) {
+			for j := 0; j < n; j++ {
+				sig[idx] = b.Next()
+				idx++
+			}
+		}
+		for i := 0; i < 8; i++ {
+			vel := 66 + 52*float64(i)/7
+			hand := seq.HandLeft
+			if i%2 == 1 {
+				hand = seq.HandRight
+			}
+			b.Excite(float32(vel)/127, 0.80, hand, seq.ZoneCenter, 0, uint64(27010+i))
+			if i < 7 {
+				render(segMS(42))
+			} else {
+				render(segMS(80))
+			}
+		}
+		accentIdx := idx
+		b.Excite(122.0/127.0, 0.66, seq.HandLeft, seq.ZoneCenter, 0, 27020)
+		render(segMS(120))
+		alpha600 := 1 - math.Exp(-2*math.Pi*600/rate)
+		lp := make([]float32, len(sig))
+		var lp1, lp2 float64
+		for i, x := range sig {
+			lp1 += alpha600 * (float64(x) - lp1)
+			lp2 += alpha600 * (lp1 - lp2)
+			lp[i] = float32(lp2)
+		}
+		win := segMS(10)
+		troughRMS := batteryRMS(lp[accentIdx-win : accentIdx])
+		accentRMS := batteryRMS(lp[accentIdx : accentIdx+win])
+		if troughRMS == 0 || accentRMS == 0 {
+			t.Fatalf("V27 roll-exit trough/accent silent: trough %g accent %g", troughRMS, accentRMS)
+		}
+		jumpDB := 20 * math.Log10(accentRMS/troughRMS)
+		t.Logf("V27 roll-exit <600 Hz trough %.5f accent %.5f jump %.2f dB", troughRMS, accentRMS, jumpDB)
+		if jumpDB > 22 {
+			t.Fatalf("V27 roll-exit <600 Hz jump %.2f dB want <=22", jumpDB)
+		}
+		isoRMS := func(force, pressure float32) float64 {
+			bb := mk(BandDrumSnare, 27001)
+			bb.Excite(force, pressure, seq.HandLeft, seq.ZoneCenter, 0, 27020)
+			s := make([]float32, 4800)
+			for i := range s {
+				s[i] = bb.Next()
+			}
+			return batteryRMS(s)
+		}
+		isoAccent := isoRMS(122.0/127.0, 0.66)
+		isoTap := isoRMS(94.0/127.0, 0.5)
+		if isoTap == 0 {
+			t.Fatal("V27 isolated vel94 tap silent")
+		}
+		isoDB := 20 * math.Log10(isoAccent/isoTap)
+		t.Logf("V27 isolated accent vs vel94 RMS %.2f dB (accent %.5f tap %.5f)", isoDB, isoAccent, isoTap)
+		if isoDB < 3.5 {
+			t.Fatalf("V27 isolated accent vs vel94 RMS %.2f dB want >=3.5", isoDB)
+		}
+	}
+	// (c) Timpani felt: contact/body dB (2.5..5.5 kHz over 0..12 ms vs
+	// <155 Hz over 10..45 ms) must rise strictly with force on fresh
+	// states, with no dip at mid force.
+	{
+		bandPower := func(sig []float32, lo, hi float64) float64 {
+			n := len(sig)
+			var sum float64
+			for k := 1; k*2 < n; k++ {
+				freq := float64(k) * rate / float64(n)
+				if freq < lo || freq >= hi {
+					continue
+				}
+				var re, im float64
+				for i, x := range sig {
+					w := 0.5 * (1 - math.Cos(2*math.Pi*float64(i)/float64(n-1)))
+					v := float64(x) * w
+					ang := 2 * math.Pi * float64(k) * float64(i) / float64(n)
+					re += v * math.Cos(ang)
+					im -= v * math.Sin(ang)
+				}
+				sum += re*re + im*im
+			}
+			return sum
+		}
+		metric := func(role BandDrumRole, f float32) float64 {
+			bb := mk(role, 27003)
+			bb.Excite(f, 0.5, seq.HandRight, seq.ZoneCenter, 0, 1001)
+			sig := make([]float32, 4096)
+			for i := range sig {
+				sig[i] = bb.Next()
+			}
+			contact := bandPower(sig[:int(0.012*rate)], 2500, 5500)
+			body := bandPower(sig[int(0.010*rate):int(0.045*rate)], 0, 155)
+			if contact == 0 || body == 0 {
+				t.Fatalf("V27 timpani %v f=%.2f silent contact %g body %g", role, f, contact, body)
+			}
+			return 10 * math.Log10(contact/body)
+		}
+		forces := []float32{0.35, 0.55, 0.75, 0.90, 1.00}
+		for _, role := range []BandDrumRole{BandDrumTimpani1, BandDrumTimpani2} {
+			vals := make([]float64, len(forces))
+			for i, f := range forces {
+				vals[i] = metric(role, f)
+			}
+			t.Logf("V27 timpani %v contact-body dB %v", role, vals)
+			for i := 1; i < len(vals); i++ {
+				if !(vals[i] > vals[i-1]) {
+					t.Fatalf("V27 timpani %v felt curve not strictly increasing at step %d: %v", role, i, vals)
+				}
+			}
+			if span := vals[len(vals)-1] - vals[0]; span < 3.0 {
+				t.Fatalf("V27 timpani %v felt span %.2f dB want >=3.0: %v", role, span, vals)
+			}
+		}
+	}
+}

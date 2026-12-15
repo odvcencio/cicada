@@ -249,7 +249,13 @@ func (k *Kit) bandHitLane(lane Lane, velocity uint8, accent bool) bool {
 		pressure = 0.78 + 0.16*float32(vel)/127.0
 	case accent:
 		kind = seq.StrokeAccent
-		pressure = 0.8
+		// Keep snare accents below the 0.72 press-roll threshold in
+		// modeledkit.Excite while leaving bass/plate accents untouched.
+		if v.role == modeledkit.BandDrumSnare || v.role == modeledkit.BandDrumGrace || v.role == modeledkit.BandDrumConcertSnare {
+			pressure = 0.66
+		} else {
+			pressure = 0.8
+		}
 	}
 	v.scheduleBandStroke(k, lane, vel, kind, pressure)
 	return true
@@ -258,7 +264,7 @@ func (k *Kit) bandHitLane(lane Lane, velocity uint8, accent bool) bool {
 // bandNoteOffLane handles NoteOff on a battery lane: pending contacts are
 // dropped, and a crash or choke plate is damped cleanly. Other battery
 // drums keep ringing, as a struck head does.
-func (k *Kit) bandNoteOffLane(lane Lane) bool {
+func (k *Kit) bandNoteOffLane(lane Lane, contact bool) bool {
 	v := &k.lanes[lane]
 	if v.sampler != nil {
 		v.clearBand()
@@ -269,7 +275,11 @@ func (k *Kit) bandNoteOffLane(lane Lane) bool {
 	}
 	v.queue.Reset()
 	if v.role == modeledkit.BandDrumCrash || v.role == modeledkit.BandDrumChoke || v.role == modeledkit.BandDrumOrchCrash {
-		v.battery.Choke()
+		if contact {
+			v.battery.Choke()
+		} else {
+			v.battery.Damp()
+		}
 	}
 	return true
 }
@@ -309,6 +319,11 @@ func (k *Kit) TriggerStroke(lane Lane, velocity uint8, stroke seq.StrokeKind, pr
 	}
 	if !v.enabled {
 		return
+	}
+	if stroke == seq.StrokeAccent && pressure > 0.68 && (v.role == modeledkit.BandDrumSnare || v.role == modeledkit.BandDrumGrace || v.role == modeledkit.BandDrumConcertSnare) {
+		// Snare accents stay below the press-roll threshold (0.72) in
+		// modeledkit.Excite so they take the tap dynamic curve (v26).
+		pressure = 0.68
 	}
 	v.scheduleBandStroke(k, lane, velocity, stroke, pressure)
 }

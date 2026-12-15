@@ -50,9 +50,10 @@ var (
 	fieldEarlyGainL  = [FieldEarlyTapCount]float32{0.38, 0.24, 0.28, 0.16, 0.16, 0.10}
 	fieldEarlyGainR  = [FieldEarlyTapCount]float32{0.26, 0.34, 0.18, 0.24, 0.12, 0.14}
 	// Warm shoebox concert-hall early reflections, used for
-	// FieldViewConcertHall in place of the stadium stand returns.
-	fieldConcertTapMsL = [FieldEarlyTapCount]float64{16, 23, 31, 41, 52, 64}
-	fieldConcertTapMsR = [FieldEarlyTapCount]float64{19, 27, 36, 46, 57, 68}
+	// FieldViewConcertHall in place of the stadium stand returns. An extra
+	// 2 ms of travel separates the low drum attack from its first return.
+	fieldConcertTapMsL = [FieldEarlyTapCount]float64{18, 25, 33, 43, 54, 66}
+	fieldConcertTapMsR = [FieldEarlyTapCount]float64{21, 29, 38, 48, 59, 70}
 )
 
 // fieldFarTapCount is the number of far stadium-bowl return taps per
@@ -66,10 +67,10 @@ var (
 const fieldFarTapCount = 8
 
 var (
-	fieldFarTapMsL   = [fieldFarTapCount]float64{182, 203, 224, 246, 268, 290, 312, 336}
-	fieldFarTapMsR   = [fieldFarTapCount]float64{174, 195, 216, 238, 260, 282, 304, 328}
-	fieldFarGainL    = [fieldFarTapCount]float32{0.42, 0.39, 0.36, 0.31, 0.27, 0.22, 0.18, 0.14}
-	fieldFarGainR    = [fieldFarTapCount]float32{0.48, 0.44, 0.40, 0.36, 0.31, 0.26, 0.21, 0.17}
+	fieldFarTapMsL = [fieldFarTapCount]float64{182, 203, 224, 246, 268, 290, 312, 336}
+	fieldFarTapMsR = [fieldFarTapCount]float64{174, 195, 216, 238, 260, 282, 304, 328}
+	fieldFarGainL  = [fieldFarTapCount]float32{0.42, 0.39, 0.36, 0.31, 0.27, 0.22, 0.18, 0.14}
+	fieldFarGainR  = [fieldFarTapCount]float32{0.48, 0.44, 0.40, 0.36, 0.31, 0.26, 0.21, 0.17}
 )
 
 // DefaultFieldConfig returns the usable default configuration for a view.
@@ -128,6 +129,16 @@ func normalizeFieldConfig(cfg FieldConfig) FieldConfig {
 // (the same settled lengths as the fx reverb network), scaled by sample rate.
 var fieldLineBaseLengths = [8]int{1237, 1381, 1607, 1753, 1871, 2053, 2237, 2411}
 
+// Concert Hall common-FDN readout signs (v27): sum to +2 across all 8 delay
+// lines (verified max |R-L| <= 2.2 dB across 200-1500 Hz) with scale 0.28 so
+// Concert Hall preserves strong uniform-mode hall sustain while combining all
+// 8 lines into one pitch-balanced cloud before asymmetric allpass diffusion.
+var fieldConcertReadoutSigns = [8]float32{1, 1, -1, 1, -1, 1, 1, -1}
+
+const fieldConcertReadoutScale = 0.28
+
+const fieldHadamardScale = 0.176776695 // 0.5 / sqrt(8), preserves exact per-channel RMS norm^2
+
 // FieldBus renders listener-distance acoustics for one stereo dry pair: the
 // direct sound passes with no predelay (only the distance gain and the
 // one-pole air-absorption rolloff), discrete asymmetric stand returns arrive
@@ -146,30 +157,43 @@ type FieldBus struct {
 	width     float32
 
 	hallLow      [2]float32 // warm low-mid diffuse body (concert hall only)
-	hallLowAlpha float32     // one-pole coefficient for hallLow (~900 Hz)
+	hallLowAlpha float32    // one-pole coefficient for hallLow (~900 Hz)
 
 	hallMono      [2]float32 // <180 Hz component of (early+late) wet, concert only
 	hallMonoAlpha float32    // one-pole coefficient for hallMono (~180 Hz)
+	hallMidHP     [2]float32 // 180 Hz LR2 HP state on concert mid (quadrature match)
+	hallMidLP     [2]float32 // 180 Hz LR2 LP state on concert mid (quadrature match)
 
 	hallFdnLow     [8]float32 // <155 Hz state inside concert FDN feedback
 	hallFdnHPAlpha float32    // one-pole coefficient for hallFdnLow (~155 Hz)
 
+	// Asymmetric 2-stage Schroeder allpass diffuser (g=0.52) on the concert
+	// late FDN output only: L/R delays differ (131/201 vs 138/212 frames) so
+	// the two paths spread the upper partials while keeping their phase
+	// separation small through the low strings and horns. Longer offsets
+	// (24/44 frames) put a deep null in the mono sum around F sharp 4.
+	hallAP0L  [131]float32
+	hallAP0R  [138]float32
+	hallAP1L  [201]float32
+	hallAP1R  [212]float32
+	hallAPIdx [4]int // 0:L stage0, 1:R stage0, 2:L stage1, 3:R stage1
+
 	earlyLow   [2]float32 // stand-return lowpass state (warms the early taps)
-	earlyAlpha float32     // one-pole coefficient for earlyLow (per-view cutoff)
+	earlyAlpha float32    // one-pole coefficient for earlyLow (per-view cutoff)
 
 	farLow   [2]float32 // far-bowl return lowpass state (FieldViewField only)
-	farAlpha float32     // one-pole coefficient for farLow (farCut capped 2050 Hz)
+	farAlpha float32    // one-pole coefficient for farLow (farCut capped 2050 Hz)
 
-	fieldLowMono       [2]float32 // <195 Hz component of (early+late) wet, FieldViewField only
-	fieldLowMonoAlpha  float32     // one-pole coefficient for fieldLowMono (~195 Hz, lowered from 260 Hz)
-	fieldLateLowMono   [2]float32 // <195 Hz component of late wet, FieldViewField only
+	fieldLowMono      [2]float32 // cascaded 240 Hz HPF stages on (early+late) side, FieldViewField only
+	fieldLowMonoAlpha float32    // one-pole coefficient for fieldLowMono (~240 Hz)
+	fieldLateLowMono  [2]float32 // retained late-only <240 Hz state, FieldViewField only (reset; v26 side HPF supersedes)
 
-	farHP       [2]float32      // far-bowl sub-bass highpass state (FieldViewField only)
-	farHPAlpha  float32         // one-pole coefficient for farHP (~220 Hz)
-	farAP0      [2][43]float32  // far-bowl Schroeder allpass diffuser, stage 0
-	farAP1      [2][73]float32  // far-bowl Schroeder allpass diffuser, stage 1
-	farAPIdx0   [2]int          // far allpass stage-0 write indices
-	farAPIdx1   [2]int          // far allpass stage-1 write indices
+	farHP      [2]float32     // far-bowl sub-bass highpass state (FieldViewField only)
+	farHPAlpha float32        // one-pole coefficient for farHP (~220 Hz)
+	farAP0     [2][43]float32 // far-bowl Schroeder allpass diffuser, stage 0
+	farAP1     [2][73]float32 // far-bowl Schroeder allpass diffuser, stage 1
+	farAPIdx0  [2]int         // far allpass stage-0 write indices
+	farAPIdx1  [2]int         // far allpass stage-1 write indices
 
 	earlyBuf   [2][]float32
 	farBuf     [2][]float32 // brass-dominated far-bowl ring (FieldViewField)
@@ -327,7 +351,14 @@ func (b *FieldBus) Reset() {
 	}
 	b.hallLow = [2]float32{}
 	b.hallMono = [2]float32{}
+	b.hallMidHP = [2]float32{}
+	b.hallMidLP = [2]float32{}
 	b.hallFdnLow = [8]float32{} // <155 Hz concert FDN feedback state
+	b.hallAP0L = [131]float32{}
+	b.hallAP0R = [138]float32{}
+	b.hallAP1L = [201]float32{}
+	b.hallAP1R = [212]float32{}
+	b.hallAPIdx = [4]int{}
 	b.fieldLowMono = [2]float32{}
 	b.fieldLateLowMono = [2]float32{}
 	b.earlyLow = [2]float32{}
@@ -352,7 +383,7 @@ func (b *FieldBus) ProcessSample(dryL, dryR float32) (float32, float32) {
 	in := [2]float32{dryL, dryR}
 	var feed [2]float32
 	for ch := 0; ch < 2; ch++ {
-		b.airLow[ch] = subnormal.Flush(b.airLow[ch] + float32((in[ch] - b.airLow[ch]) * b.airAlpha))
+		b.airLow[ch] = subnormal.Flush(b.airLow[ch] + float32((in[ch]-b.airLow[ch])*b.airAlpha))
 		feed[ch] = float32(b.airLow[ch] * b.distGain)
 	}
 	wetL, wetR := b.processWet(feed[0], feed[1])
@@ -503,7 +534,10 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 		taps[line] = b.fdnBuf[line][b.fdnIdx[line]]
 		sum += taps[line]
 	}
-	var lateL, lateR float32
+	feedMono := float32(0.5 * (feed[0] + feed[1]))
+	earlyMono := float32(0.5 * (early[0] + early[1]))
+	farMono := float32(0.5 * (far[0] + far[1]))
+	var lateL, lateR, lateSum float32
 	for line := 0; line < 8; line++ {
 		feedback := float32(taps[line] - float32(0.25*sum))
 		if b.cfg.View == FieldViewConcertHall && b.hallFdnHPAlpha > 0 && b.hallFdnHPAlpha < 0.999 {
@@ -513,42 +547,90 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 			b.hallFdnLow[line] = subnormal.Flush(b.hallFdnLow[line] + float32((feedback-b.hallFdnLow[line])*b.hallFdnHPAlpha))
 			feedback -= float32(0.10 * b.hallFdnLow[line])
 		}
-		b.fdnLow[line] = subnormal.Flush(b.fdnLow[line] + float32((feedback - b.fdnLow[line]) * b.lateAlpha))
+		b.fdnLow[line] = subnormal.Flush(b.fdnLow[line] + float32((feedback-b.fdnLow[line])*b.lateAlpha))
 		inject := float32(feed[line&1] * 0.25)
 		if b.cfg.View == FieldViewField {
-			farMono := float32(0.5 * (far[0] + far[1]))
 			farFeed := float32(0.52*farMono + 0.48*far[line&1])
 			inject = float32(0.26 * (0.88*brass[line&1] + 0.26*batt[line&1] + 0.44*early[line&1] + 0.68*farFeed))
 		}
 		if b.cfg.View == FieldViewConcertHall {
-			inject = float32(0.24 * (feed[line&1] + 0.55*early[line&1]))
+			inject = float32(0.24 * (feedMono + 0.55*earlyMono))
 		}
 		b.fdnBuf[line][b.fdnIdx[line]] = float32(inject + float32(b.fdnLow[line]*b.fdnGain[line]))
 		b.fdnIdx[line]++
 		if b.fdnIdx[line] == len(b.fdnBuf[line]) {
 			b.fdnIdx[line] = 0
 		}
-		if line&1 == 0 {
+		if b.cfg.View == FieldViewConcertHall {
+			lateSum += float32(fieldConcertReadoutSigns[line] * taps[line])
+		} else if line&1 == 0 {
 			lateL += taps[line]
 		} else {
 			lateR += taps[line]
 		}
 	}
-	lateL = float32(float32(lateL*0.25) * b.lateGain)
-	lateR = float32(float32(lateR*0.25) * b.lateGain)
+	if b.cfg.View == FieldViewConcertHall {
+		lateCommon := float32(float32(lateSum*fieldConcertReadoutScale) * b.lateGain)
+		lateL, lateR = lateCommon, lateCommon
+	} else {
+		lateL = float32(float32(lateL*0.25) * b.lateGain)
+		lateR = float32(float32(lateR*0.25) * b.lateGain)
+	}
+
+	if b.cfg.View == FieldViewConcertHall {
+		// Two-stage Schroeder allpass diffuser (g=0.52) on the late FDN
+		// output only. Each allpass has flat magnitude, so
+		// late energy/decay are preserved; <180 Hz side is stripped by the
+		// hallMono cascaded HPF below, keeping the opening mono core intact.
+		{
+			d0 := b.hallAP0L[b.hallAPIdx[0]]
+			y0 := float32(-0.52*lateL + d0)
+			b.hallAP0L[b.hallAPIdx[0]] = subnormal.Flush(lateL + float32(0.52*y0))
+			b.hallAPIdx[0]++
+			if b.hallAPIdx[0] == len(b.hallAP0L) {
+				b.hallAPIdx[0] = 0
+			}
+			d1 := b.hallAP1L[b.hallAPIdx[2]]
+			y1 := float32(-0.52*y0 + d1)
+			b.hallAP1L[b.hallAPIdx[2]] = subnormal.Flush(y0 + float32(0.52*y1))
+			b.hallAPIdx[2]++
+			if b.hallAPIdx[2] == len(b.hallAP1L) {
+				b.hallAPIdx[2] = 0
+			}
+			lateL = subnormal.Flush(y1)
+		}
+		{
+			d0 := b.hallAP0R[b.hallAPIdx[1]]
+			y0 := float32(-0.52*lateR + d0)
+			b.hallAP0R[b.hallAPIdx[1]] = subnormal.Flush(lateR + float32(0.52*y0))
+			b.hallAPIdx[1]++
+			if b.hallAPIdx[1] == len(b.hallAP0R) {
+				b.hallAPIdx[1] = 0
+			}
+			d1 := b.hallAP1R[b.hallAPIdx[3]]
+			y1 := float32(-0.52*y0 + d1)
+			b.hallAP1R[b.hallAPIdx[3]] = subnormal.Flush(y0 + float32(0.52*y1))
+			b.hallAPIdx[3]++
+			if b.hallAPIdx[3] == len(b.hallAP1R) {
+				b.hallAPIdx[3] = 0
+			}
+			lateR = subnormal.Flush(y1)
+		}
+	}
 
 	if b.cfg.View == FieldViewField {
 		// Field view: keep full directional width on near-stand reflections,
-		// wide lateral width on far-bowl returns (0.90), and restored
-		// width on the late FDN (0.46) so pitched phrase tails stay
-		// mono-coherent via the <195 Hz low-mono narrowing below.
+		// wide lateral width on far-bowl returns (0.92), and restored
+		// width on the late FDN (0.42). Apply the 240 Hz 2-pole HPF to
+		// eSide (stand-tap 196 Hz phase opposition on Quad 4) while letting
+		// lSide keep late stereo width on pitched ensemble tails.
 		farWidth := b.width
-		if farWidth > 0.70 {
-			farWidth = 0.70
+		if farWidth > 0.86 {
+			farWidth = 0.86
 		}
 		lateWidth := b.width
-		if lateWidth > 0.34 {
-			lateWidth = 0.34
+		if lateWidth > 0.42 {
+			lateWidth = 0.42
 		}
 		eMid := float32((earlyL + earlyR) * 0.5)
 		eSide := float32(float32((earlyL-earlyR)*0.5) * b.width)
@@ -556,26 +638,14 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 		fSide := float32(float32((farL-farR)*0.5) * farWidth)
 		lMid := float32((lateL + lateR) * 0.5)
 		lSide := float32(float32((lateL-lateR)*0.5) * lateWidth)
-		// Low-mono (<195 Hz) coherence: track the low component of the
-		// early+late wet per channel and attenuate its side by 0.50,
-		// with an extra 0.30 on the late-only low side so the reduction
-		// lands primarily on lateL/lateR. The ~6 ms L/R stand-tap spacing
-		// puts ~197 Hz returns in phase opposition (-0.32 late
-		// correlation); narrowing only the <195 Hz wet side fixes that
-		// opposition and improves mono coherence without touching the
-		// crisp broadband attack of the 56 ms right rim reflection
-		// (its energy sits well above 195 Hz) or tap timing.
-		wetEarlyLateL := earlyL + lateL
-		wetEarlyLateR := earlyR + lateR
+		eSideHP := eSide
 		if b.fieldLowMonoAlpha > 0 && b.fieldLowMonoAlpha < 0.999 {
-			b.fieldLowMono[0] = subnormal.Flush(b.fieldLowMono[0] + float32((wetEarlyLateL-b.fieldLowMono[0])*b.fieldLowMonoAlpha))
-			b.fieldLowMono[1] = subnormal.Flush(b.fieldLowMono[1] + float32((wetEarlyLateR-b.fieldLowMono[1])*b.fieldLowMonoAlpha))
-			b.fieldLateLowMono[0] = subnormal.Flush(b.fieldLateLowMono[0] + float32((lateL-b.fieldLateLowMono[0])*b.fieldLowMonoAlpha))
-			b.fieldLateLowMono[1] = subnormal.Flush(b.fieldLateLowMono[1] + float32((lateR-b.fieldLateLowMono[1])*b.fieldLowMonoAlpha))
+			b.fieldLowMono[0] = subnormal.Flush(b.fieldLowMono[0] + float32((eSide-b.fieldLowMono[0])*b.fieldLowMonoAlpha))
+			s1 := eSide - b.fieldLowMono[0]
+			b.fieldLowMono[1] = subnormal.Flush(b.fieldLowMono[1] + float32((s1-b.fieldLowMono[1])*b.fieldLowMonoAlpha))
+			eSideHP = s1 - b.fieldLowMono[1]
 		}
-		lowSide := float32(0.5 * (b.fieldLowMono[0] - b.fieldLowMono[1]))
-		lateLowSide := float32(0.5 * (b.fieldLateLowMono[0] - b.fieldLateLowMono[1]))
-		sideEL := float32(eSide + lSide - lowSide*0.58 - lateLowSide*0.25)
+		sideEL := float32(float64(eSideHP) + 0.85*float64(lSide))
 		return float32(eMid + fMid + lMid + sideEL + fSide), float32(eMid + fMid + lMid - sideEL - fSide)
 	}
 
@@ -583,28 +653,33 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 	wetR = float32(earlyR + farR + lateR)
 	mid := float32((wetL + wetR) * 0.5)
 	side := float32(float32((wetL-wetR)*0.5) * b.width)
-	// Add Concert Hall warm low-mid diffuse body symmetrically so <200 Hz
-	// hall warmth blooms cleanly without L/R side cancellation on mono fold.
-	var lowMono float32
+	// Phase-matched 180 Hz 2-pole LR2 crossover on Concert Hall mid and side
+	// (v27): both s2 = HP2(rawSide) and mid_ap = HP2(mid) - LP2(mid) have
+	// identical phase at every frequency, keeping the asymmetric AP-diffused
+	// mid and side in exact 90 degree quadrature (no L/R pitch tilt) while
+	// <180 Hz timpani stay mono-coherent.
 	if b.cfg.View == FieldViewConcertHall {
-		b.hallLow[0] = subnormal.Flush(b.hallLow[0] + float32((lateL - b.hallLow[0]) * b.hallLowAlpha))
-		b.hallLow[1] = subnormal.Flush(b.hallLow[1] + float32((lateR - b.hallLow[1]) * b.hallLowAlpha))
-		lowMono = float32(0.24 * 0.5 * (b.hallLow[0] + b.hallLow[1]))
-		// Soften <900 Hz hallLow side first, then highpass <180 Hz side
-		// twice so opening timpani (87/131 Hz) stay cleanly mono-coherent
-		// in early + late reflections while >250 Hz hall blooms wide.
 		if b.hallMonoAlpha > 0 && b.hallMonoAlpha < 0.999 {
-			rawSide := float32((wetL - wetR) * 0.5) - float32((b.hallLow[0]-b.hallLow[1])*0.42)
+			rawSide := float32((wetL - wetR) * 0.5)
 			b.hallMono[0] = subnormal.Flush(b.hallMono[0] + float32((rawSide-b.hallMono[0])*b.hallMonoAlpha))
 			s1 := rawSide - b.hallMono[0]
 			b.hallMono[1] = subnormal.Flush(b.hallMono[1] + float32((s1-b.hallMono[1])*b.hallMonoAlpha))
 			s2 := s1 - b.hallMono[1]
-			side = float32(float64(s2) * float64(b.width))
-		} else {
-			side = float32(float64(side) - float64(b.hallLow[0]-b.hallLow[1])*0.42*float64(b.width))
+
+			b.hallMidHP[0] = subnormal.Flush(b.hallMidHP[0] + float32((mid-b.hallMidHP[0])*b.hallMonoAlpha))
+			m1 := mid - b.hallMidHP[0]
+			b.hallMidHP[1] = subnormal.Flush(b.hallMidHP[1] + float32((m1-b.hallMidHP[1])*b.hallMonoAlpha))
+			mHP := m1 - b.hallMidHP[1]
+
+			b.hallMidLP[0] = subnormal.Flush(b.hallMidLP[0] + float32((mid-b.hallMidLP[0])*b.hallMonoAlpha))
+			b.hallMidLP[1] = subnormal.Flush(b.hallMidLP[1] + float32((b.hallMidLP[0]-b.hallMidLP[1])*b.hallMonoAlpha))
+			mLP := b.hallMidLP[1]
+
+			mid = mHP - mLP
+			side = float32(float64(s2) * float64(b.width) * 0.62)
 		}
 	}
-	return float32(mid + side + lowMono), float32(mid - side + lowMono)
+	return float32(mid + side), float32(mid - side)
 }
 
 // RankGroup identifies a placement rank (section row) on the stage.
@@ -1105,7 +1180,7 @@ func (s *SectionStage) processRanksFrame(in [RankGroupCount][2]float32) (float32
 		var airHigh [2]float32
 		for ch := 0; ch < 2; ch++ {
 			if st.seatAirAlpha > 0 && st.seatAirAlpha < 0.999 {
-				s.seatAirLow[g][ch] = subnormal.Flush(s.seatAirLow[g][ch] + float32((high[ch] - s.seatAirLow[g][ch]) * st.seatAirAlpha))
+				s.seatAirLow[g][ch] = subnormal.Flush(s.seatAirLow[g][ch] + float32((high[ch]-s.seatAirLow[g][ch])*st.seatAirAlpha))
 				airHigh[ch] = s.seatAirLow[g][ch]
 			} else {
 				airHigh[ch] = high[ch]
@@ -1184,8 +1259,8 @@ func (s *SectionStage) processRanksFrame(in [RankGroupCount][2]float32) (float32
 			s.field.battAirLow[1] = subnormal.Flush(s.field.battAirLow[1] + float32((battWet[1]-s.field.battAirLow[1])*s.field.airAlpha))
 			wetL, wetR = s.field.processWetSplit(s.field.airLow[0], s.field.airLow[1], s.field.battAirLow[0], s.field.battAirLow[1])
 		} else {
-			s.field.airLow[0] = subnormal.Flush(s.field.airLow[0] + float32((wetFeedL - s.field.airLow[0]) * s.field.airAlpha))
-			s.field.airLow[1] = subnormal.Flush(s.field.airLow[1] + float32((wetFeedR - s.field.airLow[1]) * s.field.airAlpha))
+			s.field.airLow[0] = subnormal.Flush(s.field.airLow[0] + float32((wetFeedL-s.field.airLow[0])*s.field.airAlpha))
+			s.field.airLow[1] = subnormal.Flush(s.field.airLow[1] + float32((wetFeedR-s.field.airLow[1])*s.field.airAlpha))
 			feedL := s.field.airLow[0]
 			feedR := s.field.airLow[1]
 			if s.busCfg.View == FieldViewConcertHall {

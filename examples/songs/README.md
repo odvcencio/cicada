@@ -6,6 +6,7 @@ folder. No audio packs or library downloads are needed.
 
 | Song | Form | Musical focus | Cicada features |
 | --- | --- | --- | --- |
+| [Switchback](switchback.cicada) | 24 bars at 144 BPM, 40 seconds | A B-flat field march with a mellophone answer, a low brass feature and a two-bar drum break | Four modeled brass sections, marching battery, stadium acoustics and editable breath pressure |
 | [Anywhere You Are](anywhere-you-are.cicada) | 80 bars at 108 BPM; about 178 seconds | Original D-major electronic soul love song for Danilo; optional vocal melody guide | Tine and reed EPs, moving strings, two-part synth choir, bespoke bass, pad, plucked string and bell, empty vocal recording track |
 | [Neon Causeway](neon-causeway.cicada) | 40 bars at 126 BPM; about 76 seconds | Acid groove with a melodic hook, breakdown, return, and fade | Phrases, slides, drum dynamics, PM synthesis, delay/reverb, continuous cutoff and level lanes |
 | [Lanterns After Rain](lanterns-after-rain.cicada) | 40 bars at 104 BPM; about 92 seconds | D-minor keyboard groove with extended chords and an A7 turnaround | Modeled tine EP, four-note chords, quarter/eighth/sixteenth grids, velocity rows, two- and four-bar patterns |
@@ -27,7 +28,7 @@ make build
 
 Choose **Play** after Studio opens. Use `--audio null` for a silent, device-free
 editing session. On a PulseAudio desktop, including WSLg, select the system
-output explicitly with `--audio oto`. Substitute either other score to open it. The native host renders the
+output explicitly with `--audio oto`. Substitute any score in the table to open it. The native host renders the
 keyboard voice in Lanterns; the legacy portable host needs its keyboard module.
 
 With the binary on your PATH, `cicada check` and `cicada fmt --check` from this
@@ -44,6 +45,7 @@ mkdir -p /tmp/my-neon
 
 ```sh
 mkdir -p build/demo-songs
+./build/cicada render examples/songs/switchback.cicada -o build/demo-songs/Switchback.wav --bits 24 --tail 2s --loudness -14 --true-peak-max -1.1 --meta title=Switchback
 ./build/cicada render examples/songs/neon-causeway.cicada -o build/demo-songs/neon-causeway.wav --bits 16 --loudness -16
 ./build/cicada render examples/songs/lanterns-after-rain.cicada -o build/demo-songs/lanterns-after-rain.wav --bits 16 --loudness -18
 ./build/cicada render examples/songs/tidal-glass.cicada -o build/demo-songs/tidal-glass.wav --bits 16 --loudness -20
@@ -117,6 +119,17 @@ does not tell you how much energy a part contributes across the phrase.
 
 For a method you can apply to your own song, read
 [Composing a complete song](../../docs/manual/composing-songs.md).
+
+## Switchback
+
+Start at bar 7 to hear the mellophones answer the trumpets. At bar 11 the
+trombones and sousaphones take the tune. The drum break at bar 15 passes
+the figure down the tenors before the brass comes back in.
+
+Try editing the last chord in `trumpets-home`. Keep the notes and velocity
+in place and lower the last two pressure values. Listen for the brass
+backing off before the cutoff. In `line-crossing`, change a lowercase
+`x` to `X` to accent a drum hit without moving it.
 
 ## Anywhere You Are
 

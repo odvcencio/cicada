@@ -345,7 +345,7 @@ func addTrack(ctx *Context, intent Intent) error {
 		}
 		// The names are checked above; what is left is an instrument, sampler
 		// or kit that already has the name.
-		updated, err := addPresetSourceParsed(ctx.Source, ctx.Options.Path, in.Preset, name, in.Name, score)
+		updated, err := (AddPreset{Preset: in.Preset, Instrument: name, Track: in.Name}).addSource(ctx.Source, ctx.Options.Path, score)
 		if err != nil {
 			return &ReasonError{Reason: "name_taken", Field: field, Message: err.Error()}
 		}

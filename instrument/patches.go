@@ -14,6 +14,7 @@ type Patch struct {
 	ID          string
 	Name        string
 	Description string
+	Family      string
 	Mode        string
 	body        string
 }
@@ -91,7 +92,7 @@ func ParameterLiteral(program *Program, name, value string) (string, error) {
 // Detune is in octaves (0.005 = 6 cents). ADSR times are milliseconds;
 // brightness is the resting filter cutoff, before its separate envelope.
 var patches = [...]Patch{
-	{ID: "warm-pad", Name: "Warm pad", Description: "Two softly detuned saws, a slow filter bloom, and a long release.", Mode: "poly", body: `  param brightness = 1100Hz
+	{ID: "warm-pad", Family: "Pads", Name: "Warm pad", Description: "Two softly detuned saws, a slow filter bloom, and a long release.", Mode: "poly", body: `  param brightness = 1100Hz
   param resonance = 0.16
   param detune = 0.005
   param attack = 320ms
@@ -105,7 +106,7 @@ var patches = [...]Patch{
     out = svf(tone, brightness * exp2(bloom * 2), resonance) * amp * (0.65 + velocity * 0.35) * 0.065
   }
 `},
-	{ID: "wide-strings", Name: "Wide strings", Description: "Three detuned saws with a gentle bow attack and sustained, airy harmonics.", Mode: "poly", body: `  param brightness = 2400Hz
+	{ID: "wide-strings", Family: "Pads", Name: "Wide strings", Description: "Three detuned saws with a gentle bow attack and sustained, airy harmonics.", Mode: "poly", body: `  param brightness = 2400Hz
   param resonance = 0.1
   param detune = 0.0085
   param attack = 180ms
@@ -119,7 +120,7 @@ var patches = [...]Patch{
     out = svf(tone, brightness * exp2(color * 1.2), resonance) * amp * (0.7 + velocity * 0.3) * 0.06
   }
 `},
-	{ID: "poly-brass", Name: "Poly brass", Description: "A saw and pulse blend with a quick, expressive filter attack for brass and keys.", Mode: "poly", body: `  param brightness = 850Hz
+	{ID: "poly-brass", Family: "Keys", Name: "Poly brass", Description: "A saw and pulse blend with a quick, expressive filter attack for brass and keys.", Mode: "poly", body: `  param brightness = 850Hz
   param resonance = 0.2
   param width = 0.43
   param attack = 12ms
@@ -133,7 +134,7 @@ var patches = [...]Patch{
     out = svf(tone, brightness * exp2(bite * (1.7 + velocity)), resonance) * amp * (0.45 + velocity * 0.55) * 0.065
   }
 `},
-	{ID: "silk-pluck", Name: "Silk pluck", Description: "A narrow pulse and sine with a bright transient and short, rounded decay.", Mode: "poly", body: `  param brightness = 720Hz
+	{ID: "silk-pluck", Family: "Plucks", Name: "Silk pluck", Description: "A narrow pulse and sine with a bright transient and short, rounded decay.", Mode: "poly", body: `  param brightness = 720Hz
   param resonance = 0.17
   param width = 0.32
   param attack = 2ms
@@ -146,7 +147,7 @@ var patches = [...]Patch{
     out = svf(tone, brightness * exp2(snap * 3.7), resonance) * amp * (0.35 + velocity * 0.65) * 0.08
   }
 `},
-	{ID: "round-bass", Name: "Round bass", Description: "A monophonic sine, saw, and sub blend with a warm, restrained filter punch.", Mode: "mono", body: `  param brightness = 260Hz
+	{ID: "round-bass", Family: "Bass", Name: "Round bass", Description: "A monophonic sine, saw, and sub blend with a warm, restrained filter punch.", Mode: "mono", body: `  param brightness = 260Hz
   param resonance = 0.12
   param attack = 4ms
   param decay = 240ms
@@ -159,7 +160,7 @@ var patches = [...]Patch{
     out = svf(tone, brightness * exp2(punch * 1.8), resonance) * amp * (0.55 + velocity * 0.45) * 0.25
   }
 `},
-	{ID: "soft-bell", Name: "Soft bell", Description: "Three gently inharmonic sine partials with a soft strike and lingering decay.", Mode: "poly", body: `  param brightness = 6500Hz
+	{ID: "soft-bell", Family: "Plucks", Name: "Soft bell", Description: "Three gently inharmonic sine partials with a soft strike and lingering decay.", Mode: "poly", body: `  param brightness = 6500Hz
   param resonance = 0.05
   param color = 0.32
   param attack = 3ms
@@ -172,6 +173,251 @@ var patches = [...]Patch{
     let shimmer = adsr(gate, 2ms, 950ms, 0, 500ms)
     let tone = body + partials * (color + shimmer * 0.68)
     out = svf(tone, brightness, resonance) * amp * (0.3 + velocity * 0.7) * 0.075
+  }
+`},
+	{ID: "felt-tines", Family: "Keys", Name: "Felt tines", Description: "A soft electric piano with a bright tine that rings out on harder strikes.", Mode: "poly", body: `  param bark = 1.65
+  param brightness = 3600Hz
+  param attack = 4ms
+  param decay = 1350ms
+  param sustain = 0.24
+  param release = 290ms
+  voice poly {
+    let hammer = adsr(gate, 1ms, 290ms, 0.08, 90ms)
+    let tine = pm(pitch, sine(pitch * 2.003), hammer * bark * velocity * velocity)
+    let body = sine(pitch) * 0.38 + tine * 0.62
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = lowpass(body, brightness) * amp * (0.18 + velocity * 0.82) * 0.092
+  }
+`},
+	{ID: "reed-console", Family: "Keys", Name: "Reed console", Description: "A reedy electric keyboard with a driven attack and slow tremolo.", Mode: "poly", body: `  param drive = 1.7
+  param motion = 0.18
+  param brightness = 1850Hz
+  param attack = 5ms
+  param decay = 780ms
+  param sustain = 0.36
+  param release = 145ms
+  voice poly {
+    let edge = adsr(gate, 2ms, 180ms, 0.1, 80ms)
+    let reed = sine(pitch) + saw(pitch * 2) * edge * velocity
+    let tone = lowpass(tanh(reed * drive), brightness)
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = tone * amp * (1 + lfo(4.8Hz, sine) * motion) * (0.2 + velocity * 0.8) * 0.073
+  }
+`},
+	{ID: "drawbar-room", Family: "Keys", Name: "Drawbar room", Description: "A sustained organ with a percussive third harmonic and pulsing upper bars.", Mode: "poly", body: `  param strike = 0.43
+  param motion = 0.25
+  param attack = 6ms
+  param decay = 220ms
+  param sustain = 0.9
+  param release = 54ms
+  voice poly {
+    let click = adsr(gate, 1ms, 160ms, 0, 45ms)
+    let bars = sine(pitch * 2) * 0.3 + sine(pitch * 4) * 0.12
+    let keys = sine(pitch) + bars * (1 + lfo(5.6Hz, sine) * motion)
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = (keys + sine(pitch * 3) * click * strike) * amp * (0.58 + velocity * 0.42) * 0.064
+  }
+`},
+	{ID: "tape-choir", Family: "Pads", Name: "Tape choir", Description: "Breathy vowel bands drift over a steady fundamental as the chord opens.", Mode: "poly", body: `  param brightness = 1050Hz
+  param motion = 0.32
+  param air = 0.13
+  param attack = 440ms
+  param decay = 1250ms
+  param sustain = 0.78
+  param release = 1850ms
+  voice poly {
+    let breath = saw(pitch) + noise() * air
+    let sweep = brightness * exp2(lfo(0.19Hz, sine) * motion)
+    let vowel = highpass(svf(breath, sweep, 0.63), sweep * 0.55)
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = (vowel * 0.55 + sine(pitch) * 0.45) * amp * (0.4 + velocity * 0.6) * 0.085
+  }
+`},
+	{ID: "polar-light", Family: "Pads", Name: "Polar light", Description: "A glassy pad with a slow wave of phase modulation and a floating octave.", Mode: "poly", body: `  param bark = 0.85
+  param motion = 0.65
+  param attack = 610ms
+  param decay = 1500ms
+  param sustain = 0.76
+  param release = 2150ms
+  voice poly {
+    let tide = 1 + lfo(0.23Hz, sine) * motion
+    let core = pm(pitch, sine(pitch * 3.002), bark * tide * velocity)
+    let halo = sine(pitch * 2.004) * 0.24
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = (core + halo) * amp * (0.35 + velocity * 0.65) * 0.067
+  }
+`},
+	{ID: "cedar-pick", Family: "Plucks", Name: "Cedar pick", Description: "A rounded string pluck with a brief pick noise and a hollow second harmonic.", Mode: "poly", body: `  param strike = 0.26
+  param brightness = 2600Hz
+  param attack = 2ms
+  param decay = 580ms
+  param release = 130ms
+  voice poly {
+    let pick = adsr(gate, 1ms, 36ms, 0, 26ms)
+    let string = sine(pitch) + sine(pitch * 2.009) * 0.35
+    let tone = lowpass(string + noise() * strike * pick * velocity, brightness)
+    let amp = adsr(gate, attack, decay, 0, release)
+    out = tone * amp * (0.2 + velocity * 0.8) * 0.076
+  }
+`},
+	{ID: "wire-harp", Family: "Plucks", Name: "Wire harp", Description: "A long wire shimmer that settles into a clear, plucked fundamental.", Mode: "poly", body: `  param bark = 1.35
+  param brightness = 5500Hz
+  param attack = 2ms
+  param decay = 1250ms
+  param release = 460ms
+  voice poly {
+    let bend = adsr(gate, 1ms, 180ms, 0.09, 70ms)
+    let wire = pm(pitch, sine(pitch * 5.01), bend * bark * velocity)
+    let body = wire * 0.7 + sine(pitch * 1.003) * 0.3
+    let amp = adsr(gate, attack, decay, 0, release)
+    out = lowpass(body, brightness) * amp * (0.26 + velocity * 0.74) * 0.095
+  }
+`},
+	{ID: "velvet-sub", Family: "Bass", Name: "Velvet sub", Description: "A deep sine bass with a quick pitch drop and soft saturation for smaller speakers.", Mode: "mono", body: `  octave = 2
+  param drop = 0.47
+  param drive = 1.8
+  param attack = 3ms
+  param decay = 960ms
+  param sustain = 0.42
+  param release = 140ms
+  voice mono {
+    let dive = adsr(gate, 1ms, 42ms, 0, 20ms)
+    let sub = sine(pitch * exp2(drop * dive))
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = lowpass(tanh(sub * drive), 950Hz) * amp * (0.32 + velocity * 0.68) * 0.18
+  }
+`},
+	{ID: "split-reese", Family: "Bass", Name: "Split reese", Description: "Two beating saws over a centred sine, with slow movement in the upper band.", Mode: "mono", body: `  octave = 2
+  param brightness = 520Hz
+  param detune = 0.016
+  param motion = 0.58
+  param attack = 9ms
+  param decay = 350ms
+  param sustain = 0.81
+  param release = 105ms
+  voice mono {
+    let pair = saw(pitch / exp2(detune)) + saw(pitch * exp2(detune))
+    let growl = svf(pair, brightness * exp2(lfo(0.56Hz, sine) * motion), 0.27)
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = (sine(pitch) * 0.62 + growl * 0.24) * amp * (0.32 + velocity * 0.68) * 0.22
+  }
+`},
+	{ID: "rubber-bass", Family: "Bass", Name: "Rubber bass", Description: "A short, springy bass with a velocity-sensitive slap and a smooth tail.", Mode: "mono", body: `  octave = 2
+  param bark = 2.85
+  param brightness = 2100Hz
+  param attack = 3ms
+  param decay = 370ms
+  param sustain = 0.18
+  param release = 86ms
+  voice mono {
+    let snap = adsr(gate, 2ms, 125ms, 0.08, 60ms)
+    let bass = pm(pitch, sine(pitch * 2), snap * bark * velocity)
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = lowpass(bass, brightness) * amp * (0.25 + velocity * 0.75) * 0.2
+  }
+`},
+	{ID: "hollow-flute", Family: "Leads", Name: "Hollow flute", Description: "A soft, breathy lead with a little pitch movement and a rounded attack.", Mode: "mono", body: `  param air = 0.16
+  param vibrato_depth = 0.004
+  param brightness = 2800Hz
+  param attack = 48ms
+  param decay = 280ms
+  param sustain = 0.86
+  param release = 170ms
+  voice mono {
+    let drift = pitch * exp2(lfo(5.2Hz, sine) * vibrato_depth)
+    let pipe = sine(drift) + sine(drift * 2) * velocity * 0.21
+    let wind = highpass(noise(), 1200Hz) * air
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = lowpass(pipe + wind, brightness) * amp * (0.22 + velocity * 0.78) * 0.16
+  }
+`},
+	{ID: "ribbon-lead", Family: "Leads", Name: "Ribbon lead", Description: "A singing saw lead that scoops up to the note as the filter opens.", Mode: "mono", body: `  param scoop = 0.065
+  param brightness = 1450Hz
+  param resonance = 0.28
+  param attack = 18ms
+  param decay = 430ms
+  param sustain = 0.78
+  param release = 235ms
+  voice mono {
+    let lip = adsr(gate, 1ms, 75ms, 0, 20ms)
+    let body = saw(pitch / exp2(lip * scoop))
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = svf(body, brightness * exp2(amp * velocity), resonance) * amp * (0.3 + velocity * 0.7) * 0.16
+  }
+`},
+	{ID: "pulse-arc", Family: "Leads", Name: "Pulse arc", Description: "A bright, moving pulse under a sharp resonant sweep.", Mode: "mono", body: `  param width = 0.38
+  param brightness = 980Hz
+  param resonance = 0.42
+  param attack = 6ms
+  param decay = 260ms
+  param sustain = 0.66
+  param release = 115ms
+  voice mono {
+    let pwm = pulse(pitch, width + lfo(0.92Hz, triangle) * 0.09)
+    let sweep = adsr(gate, 12ms, 250ms, 0.24, 85ms)
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = svf(pwm, brightness * exp2(sweep * 2.2), resonance) * amp * (0.26 + velocity * 0.74) * 0.14
+  }
+`},
+	{ID: "ember-horn", Family: "Leads", Name: "Ember horn", Description: "A warm solo horn that grows rougher with harder attacks.", Mode: "mono", body: `  param drive = 1.45
+  param brightness = 1680Hz
+  param attack = 67ms
+  param decay = 510ms
+  param sustain = 0.8
+  param release = 210ms
+  voice mono {
+    let brass = sine(pitch) * 0.78 + saw(pitch) * 0.42
+    let amp = adsr(gate, attack, decay, sustain, release)
+    let edge = tanh(brass * drive * (0.5 + velocity))
+    out = lowpass(edge, brightness * amp + 240Hz) * amp * (0.38 + velocity * 0.62) * 0.16
+  }
+`},
+	{ID: "rosewood", Family: "Percussion", Name: "Rosewood", Description: "A tuned wooden bar with a hard mallet click and a fast, hollow decay.", Mode: "poly", body: `  param strike = 0.58
+  param attack = 2ms
+  param decay = 410ms
+  param release = 135ms
+  voice poly {
+    let hit = adsr(gate, 1ms, 55ms, 0, 32ms)
+    let bar = sine(pitch * 4.02) + sine(pitch * 9.13) * 0.24
+    let amp = adsr(gate, attack, decay, 0, release)
+    out = (sine(pitch) + bar * hit * strike * velocity) * amp * (0.16 + velocity * 0.84) * 0.072
+  }
+`},
+	{ID: "copper-bowl", Family: "Percussion", Name: "Copper bowl", Description: "A ringing metal bowl with beating partials that drift into a long tail.", Mode: "poly", body: `  param strike = 0.48
+  param attack = 6ms
+  param decay = 2450ms
+  param release = 1240ms
+  voice poly {
+    let ring = sine(pitch * 2.71) + sine(pitch * 4.85) * 0.55
+    let strike_env = adsr(gate, 1ms, 620ms, 0, 320ms)
+    let bowl = sine(pitch) + sine(pitch * 1.006) * 0.45
+    let amp = adsr(gate, attack, decay, 0, release)
+    out = (bowl + ring * strike_env * strike) * amp * (0.24 + velocity * 0.76) * 0.054
+  }
+`},
+	{ID: "clay-drum", Family: "Percussion", Name: "Clay drum", Description: "A pitched hand drum with a falling tone and a short skin slap.", Mode: "poly", body: `  param drop = 0.24
+  param strike = 0.42
+  param brightness = 3400Hz
+  param attack = 2ms
+  param decay = 280ms
+  param release = 105ms
+  voice poly {
+    let tap = adsr(gate, 1ms, 48ms, 0, 15ms)
+    let drum = sine(pitch * exp2(tap * drop))
+    let slap = lowpass(noise(), brightness) * strike * tap
+    let amp = adsr(gate, attack, decay, 0, release)
+    out = (drum + slap) * amp * (0.2 + velocity * 0.8) * 0.092
+  }
+`},
+	{ID: "ice-chime", Family: "Percussion", Name: "Ice chime", Description: "A bright struck chime with a brittle attack and a clean, high ring.", Mode: "poly", body: `  param bark = 2.2
+  param attack = 1ms
+  param decay = 980ms
+  param release = 670ms
+  voice poly {
+    let sparkle = adsr(gate, 1ms, 320ms, 0.16, 125ms)
+    let bell = pm(pitch, sine(pitch * 3.47), sparkle * bark * velocity)
+    let amp = adsr(gate, attack, decay, 0, release)
+    out = (bell * 0.64 + sine(pitch * 2.001) * 0.36) * amp * (0.2 + velocity * 0.8) * 0.089
   }
 `},
 }

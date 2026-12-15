@@ -34,7 +34,7 @@ func TestPatchLibraryCompilesToBoundedGraphs(t *testing.T) {
 			}
 		})
 	}
-	if len(seen) != 6 {
+	if len(seen) != 24 {
 		t.Fatalf("patches: %d", len(seen))
 	}
 }

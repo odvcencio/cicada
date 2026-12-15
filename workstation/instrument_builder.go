@@ -56,6 +56,9 @@ func (s *studioApp) buildInstrumentPage(ctx *server.Context) gosx.Node {
 	}
 	csrf := session.Token(r)
 	starter := r.FormValue("starter")
+	if r.Method == http.MethodGet && r.URL.Query().Get("design") == "1" {
+		return designPage(ctx, v, back, starter)
+	}
 	patch, ok := instrument.FindPatch(starter)
 	if !ok {
 		patch, _ = instrument.FindPatch("silk-pluck")
@@ -85,9 +88,27 @@ func (s *studioApp) buildInstrumentPage(ctx *server.Context) gosx.Node {
 			ctx.SetStatus(http.StatusForbidden)
 			return studioToolPage("Build an instrument", back, toolStatus("Editing access is required to build an instrument."))
 		}
+		var designed *edit.AddPreset
+		if r.PostFormValue("design") == "1" {
+			values := make(map[string]string)
+			for k := range r.PostForm {
+				values[k] = r.PostFormValue(k)
+			}
+			var err error
+			designed, err = designIntent(values)
+			if err == nil {
+				declaration, err = designed.Declaration()
+			}
+			if err != nil {
+				return studioToolPage("Sound designer", back, toolStatus(err.Error()+" Go back to adjust your design."))
+			}
+			root, velocity, gate = "60", "96", "900"
+		}
 		definition, err := instrument.ParseDeclaration(declaration)
 		if err == nil {
 			switch r.PostFormValue("intent") {
+			case "graph":
+				// Open the full editable declaration without a score mutation.
 			case "pack":
 				var id string
 				id, err = s.buildGraphSoundpack(r.Context(), pack, declaration, v, workspaceOwner(r))
@@ -137,7 +158,11 @@ func (s *studioApp) buildInstrumentPage(ctx *server.Context) gosx.Node {
 					gen = v.Generation
 				}
 				request := withWritePreconditions(r.Context(), v.Revision, v.SourceRevision, gen)
-				envelope := edit.Envelope{Version: edit.EnvelopeVersion, Revision: v.Revision, SourceRevision: v.SourceRevision, Generation: gen, Intents: []edit.Intent{&edit.AddInstrument{Track: track, Declaration: declaration}}}
+				var intent edit.Intent = &edit.AddInstrument{Track: track, Declaration: declaration}
+				if designed != nil {
+					intent = designed
+				}
+				envelope := edit.Envelope{Version: edit.EnvelopeVersion, Revision: v.Revision, SourceRevision: v.SourceRevision, Generation: gen, Intents: []edit.Intent{intent}}
 				err = s.backend.call(request, http.MethodPost, "/api/intents", envelope, nil)
 				if err == nil {
 					from, _ := url.Parse(back)

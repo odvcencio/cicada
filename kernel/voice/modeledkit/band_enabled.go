@@ -495,6 +495,8 @@ func (v *Voice) bandClear() {
 
 const batteryModes = 12
 
+const batteryMaxModes = 16
+
 type batteryMode struct {
 	re, im float32
 	cosB   float32
@@ -505,9 +507,9 @@ type batteryMode struct {
 	bend   float32
 }
 
-var bronzePlateRatios = [batteryModes]float64{1.000, 1.008, 1.405, 1.417, 1.955, 1.970, 2.750, 2.772, 3.710, 3.738, 5.120, 5.160}
+var bronzePlateRatios = [batteryMaxModes]float64{1.000, 1.008, 1.405, 1.417, 1.955, 1.970, 2.750, 2.772, 3.710, 3.742, 5.920, 5.968, 4.58, 6.94, 8.62, 10.68}
 
-var bronzePlateWeights = [batteryModes]float64{0.22, 0.20, 0.34, 0.31, 0.40, 0.37, 0.62, 0.58, 0.58, 0.54, 0.48, 0.44}
+var bronzePlateWeights = [batteryMaxModes]float64{0.22, 0.20, 0.34, 0.31, 0.38, 0.35, 0.54, 0.50, 0.50, 0.47, 0.56, 0.52, 0.60, 0.62, 0.58, 0.56}
 
 // timpaniRatios are the harmonic kettle-coupled mode ratios of a timpani:
 // the fundamental (1.0) and the fifth (1.50) carry the pitch, the upper
@@ -539,9 +541,10 @@ type BatteryState struct {
 	seed         uint64
 	noiseSeed    uint32
 	initialNoise uint32
-	modes        [batteryModes]batteryMode
-	modeGain     [batteryModes]float32
-	modeQuad     [batteryModes]float32
+	modes        [batteryMaxModes]batteryMode
+	modeGain     [batteryMaxModes]float32
+	modeQuad     [batteryMaxModes]float32
+	modeCount    int
 	tension      float32
 	tensionDecay float32
 	contactLen   int
@@ -592,13 +595,14 @@ type BatteryState struct {
 	dcPrevY      float32
 	dcCoeff      float32
 	framesSinceHit int
-	stickEnv     float32
-	stickDecay   float32
-	stickTapDecay float32
-	stickLP      float32
-	stickHP      float32
-	stickLPAlpha float32
-	stickHPAlpha float32
+	stickEnv        float32
+	stickDecay      float32
+	stickTapDecay   float32
+	stickLP         float32
+	stickHP         float32
+	stickLPAlpha    float32
+	stickLPAlphaAct float32
+	stickHPAlpha    float32
 	plateLoWashEnv float32
 	plateMidWashEnv float32
 	plateHiWashEnv  float32
@@ -815,7 +819,7 @@ func NewBatteryState(sampleRate int, role BandDrumRole, seed uint64) (*BatterySt
 		b.wireBuzzSeed = 0x9e3779b9
 	}
 	b.pressRollAtkAlpha = float32(1 - detmath.Exp(-1.0/(0.014 * rate)))
-	b.pressRollRelAlpha = float32(1 - detmath.Exp(-1.0/(0.072 * rate)))
+	b.pressRollRelAlpha = float32(1 - detmath.Exp(-1.0/(0.085 * rate)))
 	b.pressRollAtkAlphaFast = float32(1 - detmath.Exp(-1.0/(0.016 * rate)))
 	b.pressRollRelAlphaFast = float32(1 - detmath.Exp(-1.0/(0.044 * rate)))
 	b.pressRollRelAlphaL = float32(1 - detmath.Exp(-1.0/(0.048 * rate)))
@@ -847,6 +851,7 @@ func NewBatteryState(sampleRate int, role BandDrumRole, seed uint64) (*BatterySt
 		b.stickDecay = float32(detmath.Exp(-1.0 / (0.0105 * rate)))
 		b.stickTapDecay = b.stickDecay
 	}
+	b.stickLPAlphaAct = b.stickLPAlpha
 	b.plateLoWashDecay = float32(detmath.Exp(-detmath.Log(1000) / (1.50 * cfg.t60 * rate)))
 	b.plateMidWashDecay = float32(detmath.Exp(-detmath.Log(1000) / (1.16 * cfg.t60 * rate)))
 	b.plateHiWashDecay = float32(detmath.Exp(-detmath.Log(1000) / (0.48 * cfg.t60 * rate)))
@@ -900,7 +905,11 @@ func NewBatteryState(sampleRate int, role BandDrumRole, seed uint64) (*BatterySt
 	b.plateAirHPAlpha = float32(1 - detmath.Exp(-2*math.Pi*6200/rate))
 	plate := isPlateRole(role)
 	timpani := isTimpaniRole(role)
-	for i := 0; i < batteryModes; i++ {
+	b.modeCount = batteryModes
+	if plate {
+		b.modeCount = batteryMaxModes
+	}
+	for i := 0; i < b.modeCount; i++ {
 		var ratio, weight float64
 		if plate {
 			ratio = bronzePlateRatios[i]
@@ -958,17 +967,25 @@ func NewBatteryState(sampleRate int, role BandDrumRole, seed uint64) (*BatterySt
 			case 5:
 				t60 = 0.89 * cfg.t60
 			case 6:
-				t60 = 1.02 * cfg.t60
+				t60 = 1.04 * cfg.t60
 			case 7:
-				t60 = 0.95 * cfg.t60
+				t60 = 0.98 * cfg.t60
 			case 8:
-				t60 = 0.92 * cfg.t60
+				t60 = 1.04 * cfg.t60
 			case 9:
-				t60 = 0.86 * cfg.t60
+				t60 = 0.98 * cfg.t60
 			case 10:
-				t60 = 0.64 * cfg.t60
+				t60 = 1.18 * cfg.t60
+			case 11:
+				t60 = 1.12 * cfg.t60
+			case 12:
+				t60 = 1.24 * cfg.t60
+			case 13:
+				t60 = 1.24 * cfg.t60
+			case 14:
+				t60 = 1.22 * cfg.t60
 			default:
-				t60 = 0.58 * cfg.t60
+				t60 = 1.20 * cfg.t60
 			}
 		} else if timpani {
 			// Fundamental and fifth ring longest; kettle modes decay faster.
@@ -1068,7 +1085,10 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 	buzzRoll := !plate && highPressSnare
 	rapidPressed := rapidHit && highPressSnare
 	b.rapidMode = rapidPressed && b.framesSinceHit < int(0.026*float64(b.sampleRate))
+	wasRoll := b.inPressRoll || b.pressRollEnv > 0.05
+	prevFramesSinceHit := b.framesSinceHit
 	b.inPressRoll = buzzRoll
+	b.stickLPAlphaAct = b.stickLPAlpha // timpani hits override below (v26)
 	densePress := rapidPressed && b.framesSinceHit < int(0.026*float64(b.sampleRate))
 	b.pressRollDense = densePress
 	prevRollHand := b.prevRollHand
@@ -1107,9 +1127,9 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 		if liveEnergy < 0 {
 			liveEnergy = 0
 		}
-		damp := float32(0.88) - 0.03*liveEnergy
-		if damp < 0.80 {
-			damp = 0.80
+		damp := float32(0.92) - 0.03*liveEnergy
+		if damp < 0.85 {
+			damp = 0.85
 		}
 		b.modes[0].re *= damp
 		b.modes[0].im *= damp
@@ -1118,10 +1138,10 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 	} else if highPressSnare {
 		// Stick-tip pressure gently damps the fundamental shell modes;
 		// the diffuse wire-buzz carpet in Next carries the roll instead.
-		b.modes[0].re *= 0.86
-		b.modes[0].im *= 0.86
-		b.modes[1].re *= 0.90
-		b.modes[1].im *= 0.90
+		b.modes[0].re *= 0.91
+		b.modes[0].im *= 0.91
+		b.modes[1].re *= 0.94
+		b.modes[1].im *= 0.94
 	}
 	if !buzzRoll {
 		b.reboundCount = 0
@@ -1146,7 +1166,7 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 		b.tension = t
 	}
 	energy := 0.0
-	for i := range b.modes {
+	for i := 0; i < b.modeCount; i++ {
 		energy += float64(float32(float64(b.modes[i].re) * float64(b.modes[i].re)))
 		energy += float64(float32(float64(b.modes[i].im) * float64(b.modes[i].im)))
 	}
@@ -1192,6 +1212,9 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 	b.contactLen = length
 	b.contactPos = 0
 	b.contactForce = impulse
+	if b.role == BandDrumSnare && !buzzRoll {
+		b.contactForce = float32(float64(impulse) * (0.96 + 0.08*f*f))
+	}
 	if rapidPressed {
 		b.contactForce = float32(float64(impulse) * 0.82)
 	}
@@ -1200,7 +1223,7 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 	}
 	if buzzRoll && b.rollRunLen >= 2 {
 		b.rollForceAvg = float32(0.65*float64(b.rollForceAvg) + 0.35*float64(impulse))
-		b.contactForce = float32(0.55*float64(b.rollForceAvg) + 0.45*float64(impulse)) * 0.76
+		b.contactForce = float32(0.55*float64(b.rollForceAvg) + 0.45*float64(impulse)) * 0.82
 	}
 	crng := uint32(batteryMix64(strokeID ^ b.seed ^ uint64(hand+1)<<40 ^ uint64(take+1)<<16 ^ uint64(zone+1)<<8))
 	if crng == 0 {
@@ -1230,7 +1253,11 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 		wireScale := 1 + (2*batteryUnit(batteryMix64(h^0xb12e57a22)) - 1) * 0.22
 		stickScale := 1 + (2*batteryUnit(batteryMix64(h^0xc53a57a33)) - 1) * 0.32
 		wireTau := 0.025 + batteryUnit(batteryMix64(h^0xd64b57a44))*(0.048-0.025)
-		if rapidPressed {
+		if rapidPressed || (buzzRoll && b.role == BandDrumSnare) {
+			// Hand-neutral scales during a snare buzz roll: no HandRight
+			// branch on head/wire/stick scale or wireTau (v26). The dense
+			// (18 ms) vs non-dense (42 ms) press distinction is preserved
+			// by rapidPressed/densePress elsewhere.
 			headScale = 1 + (2*batteryUnit(batteryMix64(h^0xa0e57a11)) - 1) * 0.04
 			wireScale = 1 + (2*batteryUnit(batteryMix64(h^0xb12e57a22)) - 1) * 0.04
 			stickScale = 1 + (2*batteryUnit(batteryMix64(h^0xc53a57a33)) - 1) * 0.10
@@ -1247,11 +1274,12 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 		}
 		if b.role == BandDrumSnare && !buzzRoll {
 			// Velocity-squared dynamic separation on taps: accented
-			// strokes gain a little wire/stick presence over soft ones
-			// without disturbing soft-tap head/wire balance.
-			dyn := float32(0.92 + 0.16*f*f)
+			// strokes gain crisp stick/wire/head pop over soft ones so
+			// 8-tap range lands near ~5.2 dB.
+			dyn := float32(0.90 + 0.20*f*f)
+			headScale *= 0.98 + 0.04*f*f
 			wireScale *= float64(dyn)
-			stickScale *= float64(dyn)
+			stickScale *= float64(0.86 + 0.32*f*f)
 		}
 		if buzzRoll {
 			// Natural snare-wire release for a pressed buzz, seeded per
@@ -1353,7 +1381,16 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 			if headMoving > 1 {
 				headMoving = 1
 			}
-			b.stickEnv = float32(f * (1.25 + 0.35*headMoving))
+			b.stickEnv = float32(f * f * (0.45 + 1.35*f) * (1.0 + 0.30*headMoving))
+			{
+				// Velocity-scaled felt cutoff: soft strikes stay dark,
+				// loud strikes open up toward ~3.1 kHz (v26).
+				rateF := float64(b.sampleRate)
+				if rateF <= 0 {
+					rateF = 48000
+				}
+				b.stickLPAlphaAct = float32(1 - detmath.Exp(-2*math.Pi*(900+2100*f*f)/rateF))
+			}
 			b.modes[0].re *= 0.25
 			b.modes[0].im *= 0.25
 			b.modes[1].re *= 0.25
@@ -1392,7 +1429,7 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 		}
 	}
 	base := float64(b.contactForce) * float64(b.limiter) * (2.60 / float64(length))
-	for i := 0; i < batteryModes; i++ {
+	for i := 0; i < b.modeCount; i++ {
 		h = batteryMix64(h + 0x9e3779b97f4a7c15)
 		gain := .45 + 1.05*batteryUnit(h)
 		if buzzRoll {
@@ -1402,13 +1439,13 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 			// and overlapping strokes never cancel destructively.
 			gain = 0.64 + 0.22*batteryUnit(h)
 			if i <= 1 {
-				gain = 0.26 + 0.04*batteryUnit(h)
+				gain = 0.40 + 0.05*batteryUnit(h)
 			}
 		}
 		// L/R contact bias: even modes favour one hand, odd the other (softened
 		// in ultra-rapid rolls so L/R alternation doesn't pump RMS at 28 Hz).
 		lrDepth := 0.18
-		if buzzRoll && b.rollRunLen >= 2 {
+		if buzzRoll && (b.rollRunLen >= 2 || b.role == BandDrumSnare) {
 			lrDepth = 0
 		} else if rapidPressed {
 			lrDepth = 0.015
@@ -1476,15 +1513,20 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 		b.modeQuad[i] = float32(-.35 + .70*batteryUnit(h2))
 	}
 	if b.role == BandDrumSnare && !buzzRoll {
-		tapDry := float32(0.48 + 0.52*float64(f)/0.82)
-		if tapDry < 0.48 {
-			tapDry = 0.48
+		tapDry := float32(0.50 + 0.50*f*f)
+		if tapDry < 0.50 {
+			tapDry = 0.50
 		}
 		if tapDry > 1 {
 			tapDry = 1
 		}
 		b.modeGain[0] *= tapDry
 		b.modeGain[1] *= tapDry
+		if wasRoll && prevFramesSinceHit < int(0.150*float64(b.sampleRate)) {
+			b.contactForce *= 0.85
+			b.modeGain[0] *= 0.58
+			b.modeGain[1] *= 0.58
+		}
 	}
 	if buzzRoll {
 		rate := float64(b.sampleRate)
@@ -1593,7 +1635,7 @@ func (b *BatteryState) fireRebound(force float32, hand seq.Hand, zone seq.Stroke
 	}
 	base := float64(force) * lim * (2.60 / float64(lenR))
 	h := seed ^ b.seed
-	for i := 0; i < batteryModes; i++ {
+	for i := 0; i < b.modeCount; i++ {
 		h = batteryMix64(h + 0x9e3779b97f4a7c15)
 		if b.modes[i].weight == 0 {
 			b.modeGain[i] = 0
@@ -1683,7 +1725,7 @@ func (b *BatteryState) Next() float32 {
 			limit = 960
 		}
 		if b.chokeFrames >= limit {
-			for i := range b.modes {
+			for i := 0; i < b.modeCount; i++ {
 				b.modes[i].re, b.modes[i].im = 0, 0
 			}
 			b.wireEnv, b.stickEnv = 0, 0
@@ -1767,7 +1809,7 @@ func (b *BatteryState) Next() float32 {
 		}
 		shRe = [3]float32{b.plateShimmer1Re, b.plateShimmer2Re, b.plateShimmer3Re}
 	}
-	for i := range b.modes {
+	for i := 0; i < b.modeCount; i++ {
 		m := &b.modes[i]
 		d := float32(float64(m.bend)*float64(b.tension) + float64(b.strokePitch)*float64(m.omega))
 		if isPlateRole(b.role) {
@@ -1800,8 +1842,16 @@ func (b *BatteryState) Next() float32 {
 			}
 		}
 		rad := m.radius
-		if b.inPressRoll && !b.pressRollDense && !b.choking && b.role == BandDrumSnare && i <= 1 {
-			rad = float32(float64(rad) * 0.9988)
+		if !b.choking && b.role == BandDrumSnare && i <= 1 {
+			if b.inPressRoll && b.framesSinceHit >= int(0.020*float64(b.sampleRate)) {
+				// Let-off release ring (v27): once the pressed buzz
+				// releases into a roll-exit gap (>20 ms since last hit),
+				// let fundamental shell modes carry across the gap to the
+				// exit accent instead of bottoming out at -52 dB.
+				rad = float32(detmath.Pow(float64(rad), 0.32))
+			} else if b.inPressRoll && !b.pressRollDense && b.framesSinceHit < int(0.020*float64(b.sampleRate)) {
+				rad = float32(float64(rad) * 0.9988)
+			}
 		}
 		if b.choking {
 			chokeRad := b.chokeDecay
@@ -1872,7 +1922,7 @@ func (b *BatteryState) Next() float32 {
 	if wireScale == 0 {
 		wireScale = 1
 	}
-	if b.inPressRoll && !b.choking && b.framesSinceHit < int(0.098*float64(b.sampleRate)) {
+	if b.inPressRoll && !b.choking && b.framesSinceHit < int(0.130*float64(b.sampleRate)) {
 		atkA := b.pressRollAtkAlpha
 		if !b.pressRollDense && b.pressRollAtkAlphaFast > 0 {
 			atkA = b.pressRollAtkAlphaFast
@@ -1892,7 +1942,7 @@ func (b *BatteryState) Next() float32 {
 		if relA > 0 {
 			b.pressRollEnv = subnormal.Flush(float32(float64(b.pressRollEnv) * (1 - float64(relA))))
 		}
-		if b.framesSinceHit >= int(0.098*float64(b.sampleRate)) {
+		if b.framesSinceHit >= int(0.130*float64(b.sampleRate)) {
 			b.inPressRoll = false
 		}
 		if b.pressRollEnv < 1e-4 {
@@ -1944,7 +1994,11 @@ func (b *BatteryState) Next() float32 {
 		out = float32(float64(out) + float64(float32(float64(wireBuzzBP)*float64(b.pressRollEnv)*float64(b.noiseLevel)*carpetWeight*buzzMod)))
 	}
 	if !plate && b.stickEnv != 0 {
-		b.stickLP = float32(float64(b.stickLP) + float64(float32(float64(b.stickLPAlpha)*(float64(white)-float64(b.stickLP)))))
+		stickLPAlphaAct := b.stickLPAlphaAct
+		if stickLPAlphaAct == 0 {
+			stickLPAlphaAct = b.stickLPAlpha
+		}
+		b.stickLP = float32(float64(b.stickLP) + float64(float32(float64(stickLPAlphaAct)*(float64(white)-float64(b.stickLP)))))
 		b.stickHP = float32(float64(b.stickHP) + float64(float32(float64(b.stickHPAlpha)*(float64(b.stickLP)-float64(b.stickHP)))))
 		stickBP := b.stickLP - b.stickHP
 		stickScale := b.strokeStickScale
@@ -1959,7 +2013,7 @@ func (b *BatteryState) Next() float32 {
 			stickCoeff = 0.74
 		}
 		if isTimpaniRole(b.role) {
-			stickCoeff = 0.95
+			stickCoeff = float32(0.70 + 0.55*float64(b.contactForce))
 		}
 		if b.role == BandDrumSnare && !b.inPressRoll {
 			cf := float64(b.contactForce)
@@ -1969,7 +2023,7 @@ func (b *BatteryState) Next() float32 {
 			if cf > 1.25 {
 				cf = 1.25
 			}
-			stickCoeff = float32(0.78 * (0.94 + 0.12*cf*cf))
+			stickCoeff = float32(0.82 * (0.86 + 0.28*cf*cf))
 		}
 		out = float32(float64(out) + float64(float32(stickBP*b.stickEnv*stickCoeff*stickScale)))
 		stickDecayCoeff := b.stickDecay
@@ -2221,6 +2275,18 @@ func (b *BatteryState) Next() float32 {
 // reaching silence within 20 ms (960 frames at 48 kHz) with no click.
 // It allocates nothing; Excite and Reset clear the choke.
 func (b *BatteryState) Choke() {
+	b.damp(true)
+}
+
+// Damp releases the remaining sound without playing the contact of a
+// musician grabbing the plate. A transport stop is not a new stroke.
+func (b *BatteryState) Damp() {
+	if b != nil && !b.choking {
+		b.damp(false)
+	}
+}
+
+func (b *BatteryState) damp(contact bool) {
 	if b == nil {
 		return
 	}
@@ -2261,7 +2327,7 @@ func (b *BatteryState) Choke() {
 	if b.pressRollEnv > 0 && b.chokeDecay > 0 {
 		b.pressRollEnv = subnormal.Flush(float32(float64(b.pressRollEnv) * float64(b.chokeDecay)))
 	}
-	if isPlateRole(b.role) && (b.plateLoWashEnv > 0.01 || b.plateMidWashEnv > 0.01 || b.platePeakEnv > 0.01) {
+	if contact && isPlateRole(b.role) && (b.plateLoWashEnv > 0.01 || b.plateMidWashEnv > 0.01 || b.platePeakEnv > 0.01) {
 		b.chokeSeq++
 		var hC uint64
 		clampDelayMS := 0.0028
@@ -2351,7 +2417,7 @@ func (b *BatteryState) Reset() {
 	if b == nil {
 		return
 	}
-	for i := range b.modes {
+	for i := 0; i < b.modeCount; i++ {
 		b.modes[i].re, b.modes[i].im = 0, 0
 		b.modeGain[i], b.modeQuad[i] = 0, 0
 	}
@@ -2384,6 +2450,7 @@ func (b *BatteryState) Reset() {
 	}
 	b.framesSinceHit = 0
 	b.stickEnv, b.stickLP, b.stickHP = 0, 0, 0
+	b.stickLPAlphaAct = b.stickLPAlpha
 	b.plateLoWashEnv, b.plateMidWashEnv, b.plateHiWashEnv = 0, 0, 0
 	b.plateAirWashEnv = 0
 	b.plateAirLP, b.plateAirLP2, b.plateAirHP = 0, 0, 0
@@ -2421,7 +2488,7 @@ func (b *BatteryState) Idle() bool {
 	if b.reboundCount > 0 || b.contactPos < b.contactLen || b.tension > 1e-4 || b.wireEnv > 1e-4 || b.pressRollEnv > 1e-4 || b.stickEnv > 1e-4 || b.plateLoWashEnv > 1e-4 || b.plateMidWashEnv > 1e-4 || b.plateHiWashEnv > 1e-4 || b.plateAirWashEnv > 1e-4 || b.plateMidBloomEnv > 1e-4 || b.plateLoBloomEnv > 1e-4 || b.chokeThudEnv > 1e-4 || b.chokeScrapeEnv > 1e-4 || b.chokeThudRe > 1e-4 || b.chokeThudRe < -1e-4 || b.chokeThudIm > 1e-4 || b.chokeThudIm < -1e-4 || b.chokeScrape1Re > 1e-4 || b.chokeScrape1Re < -1e-4 || b.chokeScrape2Re > 1e-4 || b.chokeScrape2Re < -1e-4 {
 		return false
 	}
-	for i := range b.modes {
+	for i := 0; i < b.modeCount; i++ {
 		if b.modes[i].re > 1e-5 || b.modes[i].re < -1e-5 || b.modes[i].im > 1e-5 || b.modes[i].im < -1e-5 {
 			return false
 		}

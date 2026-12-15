@@ -294,3 +294,55 @@ func TestKitBatteryRimQuadCrashNoAlloc(t *testing.T) {
 		t.Fatalf("crash NoteOff allocated %g times per run", n)
 	}
 }
+
+// TestKitBatteryAccentTapNotPressRoll (v26): Hit(..., accent=true) and a lone
+// StrokeAccent must take the tap dynamic curve, not the press-roll path:
+// the accented peak separates from a vel=94 tap by at least ~3 dB.
+func TestKitBatteryAccentTapNotPressRoll(t *testing.T) {
+	soft := bindTestKit(t, SD, modeledkit.BandDrumSnare, false)
+	soft.Hit(SD, 94, false)
+	softPeak := renderPeak(soft, 4800)
+	accent := bindTestKit(t, SD, modeledkit.BandDrumSnare, false)
+	accent.Hit(SD, 112, true)
+	accentPeak := renderPeak(accent, 4800)
+	if softPeak == 0 {
+		t.Fatal("v26 soft tap silent")
+	}
+	sepDB := 20 * math.Log10(accentPeak/softPeak)
+	t.Logf("v26 kit accent peak %g vel94 peak %g separation %.2f dB", accentPeak, softPeak, sepDB)
+	if sepDB < 2.5 {
+		t.Fatalf("v26 kit accent separation %.2f dB want >= 2.5", sepDB)
+	}
+	// TriggerStroke caps StrokeAccent pressure at 0.68 even when the caller
+	// asks for full press, so it cannot masquerade as a buzz roll.
+	trig := bindTestKit(t, SD, modeledkit.BandDrumSnare, false)
+	trig.TriggerStroke(SD, 112, seq.StrokeAccent, 0.95)
+	trigPeak := renderPeak(trig, 4800)
+	if trigPeak == 0 || trig.Fault() {
+		t.Fatalf("v26 TriggerStroke accent silent/fault peak %g fault %v", trigPeak, trig.Fault())
+	}
+	if n := testing.AllocsPerRun(100, func() { trig.Hit(SD, 100, true) }); n != 0 {
+		t.Fatalf("v26 accent Hit allocated %g times per run", n)
+	}
+}
+
+// A conductor cutting the band off must not add a second hit to an export.
+// Explicitly choking the same cymbal still plays the hand contact.
+func TestTransportReleaseIsQuieterThanAPlayedChoke(t *testing.T) {
+	for _, role := range []modeledkit.BandDrumRole{modeledkit.BandDrumCrash, modeledkit.BandDrumOrchCrash} {
+		stop, grab := bindTestKit(t, CY, role, false), bindTestKit(t, CY, role, false)
+		for _, kit := range []*Kit{stop, grab} {
+			kit.Hit(CY, 118, true)
+			renderPeak(kit, 80000) // a bar at 144 BPM
+		}
+		stop.ReleaseAll()
+		grab.NoteOff(CY)
+		quiet, played := renderPeak(stop, 1200), renderPeak(grab, 1200)
+		if !(played > 0.001 && quiet < played*0.5) {
+			t.Errorf("plate %d: transport peak %g, played choke %g", role, quiet, played)
+		}
+		if n := testing.AllocsPerRun(100, stop.ReleaseAll); n != 0 {
+			t.Fatalf("release allocated %g", n)
+		}
+	}
+}

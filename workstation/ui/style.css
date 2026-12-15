@@ -1896,6 +1896,20 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
   .soundpack-compare-listen canvas { display:none; }
 }
 
+/* Keep the selected patch within reach as the collection grows. */
+.sound-tools,.sound-filters { display:flex; align-items:center; justify-content:space-between; gap:6px; margin:8px 0; }
+.sound-tools [data-sound-count] { font:11px var(--mono); color:var(--muted); }
+.sound-filters :is(input,select) { min-width:0; flex:1; padding-inline:6px; }
+.sound-filters select { max-width:9rem; }
+#cicada-sounds .instrument-patches { max-height:min(32vh,300px); overflow:auto; overscroll-behavior:contain; scrollbar-color:var(--border) var(--field); }
+#cicada-sounds .instrument-patch:focus-visible { outline-offset:-2px; }
+#cicada-sounds .instrument-patch[hidden],#cicada-sounds .selected-sound[hidden] { display:none; }
+#cicada-sounds .instrument-patch-label { display:grid; }
+#cicada-sounds .instrument-patch[aria-pressed=true] .instrument-patch-tile { background:var(--amber); color:var(--bg); }
+#cicada-sounds .design-link { font-weight:600; }
+#cicada-sounds .selected-sound .design-link { display:block; order:6; flex:1 0 100%; margin:8px 0 2px; }
+#cicada-sounds .selected-sound [data-sound-stop]:disabled { display:none; }
+
 /* Mixer: a tool strip, then channel strips that scroll sideways with the master
    pinned at the right end. Every strip has the same rows in the same order
    (name, kind, inserts, sends, mute and solo, pan, then meter and fader), and
@@ -2100,6 +2114,53 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 }
 
 .shell #view-panel-session #live .live-keyboard button.sharp[aria-pressed=true] { background:var(--mint); }
+
+.score-tool:has(.design-form) { max-width:80rem; }
+.score-tool .design-form { padding:0; gap:14px; background:none; border:0; grid-template-columns:repeat(2,minmax(0,1fr)) minmax(18rem,0.86fr); }
+.design-form .design-part,.design-touch,.design-preview,.design-form footer { padding:18px; background:var(--chrome); border:1px solid var(--border); border-radius:8px; min-width:0; }
+.design-part { --sound:var(--mint); }
+.design-part[data-design-part=b],.design-touch { --sound:var(--amber); }
+.design-form .design-part { border-top:2px solid var(--sound); }
+.design-form .design-part header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+.design-form h2 { color:var(--sound,var(--text)); font-size:16px; }
+.design-part header button { min-height:28px; font-size:12px; background:none; color:var(--muted); }
+.design-part header button:hover { background:var(--raised); color:var(--text); }
+.design-part fieldset { min-width:0; border:0; padding:0; margin:0; }
+.design-form p { margin:10px 0 14px; color:var(--muted); line-height:1.5; }
+.design-part fieldset p { min-height:3em; }
+.design-form select { height:40px; font-weight:550; }
+.design-part:has(fieldset:not([hidden])) .design-off { display:none; }
+.design-envelope { position:relative; margin:12px 0; }
+.design-form canvas { display:block; width:100%; height:86px; background-color:var(--field); border-radius:4px; }
+.design-envelope canvas { background-image:linear-gradient(var(--panel) 1px,transparent 1px),linear-gradient(90deg,var(--panel) 1px,transparent 1px); background-size:12.5% 25%; }
+.design-envelope span { position:absolute; top:4px; right:6px; font:10px var(--mono); color:var(--muted); }
+.design-slider { display:grid; grid-template-columns:5.5rem minmax(0,1fr) 4.2rem; gap:6px; align-items:center; min-height:40px; }
+.score-tool .design-slider input { appearance:auto; accent-color:var(--sound); padding:0; background:none; margin:0; cursor:ew-resize; }
+.design-slider output { text-align:right; font:12px var(--mono); color:var(--sound); }
+.design-master { display:grid; align-content:start; min-width:0; gap:14px; }
+.design-touch h2 { color:var(--text); }
+.design-touch canvas { padding:10px; margin-bottom:6px; }
+.design-presets { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:6px; }
+.design-presets button,.design-preview button { width:100%; }
+.design-preview select,.design-preview audio { margin:12px 0 10px; width:100%; min-width:0; }
+.design-preview audio { height:36px; }
+.design-preview p { margin-bottom:0; font-size:12px; }
+.design-form footer { display:grid; grid-template-columns:1fr 1fr auto auto; gap:14px; align-items:end; }
+.design-form footer { grid-column:1/-1; }
+.design-form footer :is(button,input) { min-height:40px; }
+.design-form footer button { padding-inline:20px; }
+.design-form button[value=add] { background:var(--mint); color:var(--bg); font-weight:650; }
+.design-form button[value=add]:hover { background:#a4f2d9; }
+@media (max-width:1040px) {
+ .score-tool .design-form { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .design-master { grid-column:1/-1; grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:700px) {
+ .score-tool .design-form,.design-master { grid-template-columns:minmax(0,1fr); }
+ .design-form footer { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .design-form footer button { width:100%; padding-inline:6px; }
+ .design-form .design-part,.design-touch,.design-preview,.design-form footer { padding:14px; }
+}
 
 .visual-sampler { width:min(100%,72rem); margin:auto; padding:clamp(12px,3vw,34px); }
 .visual-sampler header > a { display:inline-block; margin-bottom:10px; }

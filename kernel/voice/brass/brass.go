@@ -1456,20 +1456,27 @@ func (v *Voice) Next() float32 {
 	duty := v.spec.LipClosureDuty(effMIDI, v.pressureSmooth)
 	leak := v.spec.AirLeakageCoupling(effMIDI, v.pressureSmooth)
 	hiBoost := float64(clamp01((hiReg - 0.60) * 2.2))
-	// Soft-register warm brass core (v25): at low-to-moderate
-	// pressure (~0.35..0.55, e.g. mf F4) the lip wave otherwise
-	// reads rounded/woodwindy with H1 taking ~67% of power. A
-	// modest H2/H3 floor here drops the F4 H1 share toward
-	// ~52-58%. The pressure window peaks mid-soft (piano gets
-	// only a third of it, f/ff none) and the register window
-	// closes above hiReg~0.75, so the p<mf<f<ff brightness
-	// ladder and the clean F5/G5 headroom are preserved.
-	softPress := float64(clamp01((v.pressureSmooth-0.18)/0.22) * clamp01((0.72-v.pressureSmooth)/0.18))
-	softReg := 1 - float64(clamp01((hiReg-0.25)/0.50))
+	// Soft-register warm brass core (v26): at low-to-moderate
+	// pressure, including the soft/fading middle of F4/Bb4
+	// where pressureSmooth dips toward ~0.22..0.48, the lip
+	// wave otherwise reads rounded/woodwindy with H1 taking
+	// ~67% of power. A modest H2/H3 floor here drops the F4
+	// H1 share toward ~52-58%. The widened pressure/register
+	// windows carry that warmth through the soft middle;
+	// f/ff get none, so the p<mf<f<ff brightness ladder and
+	// the clean F5/G5 headroom are preserved.
+	softPress := float64(clamp01((v.pressureSmooth-0.11)/0.16) * clamp01((0.74-v.pressureSmooth)/0.20))
+	softReg := 1 - float64(clamp01((hiReg-0.38)/0.44))
 	softCore := softPress * softReg
-	h2HiBoost := (1 + 0.16*float64(hiReg) + 0.44*hiBoost) * (1 + 0.34*softCore)
-	h3HiScale := (1 + 0.02*float64(hiReg) + 0.58*hiBoost) * (1 + 0.40*softCore)
-	h4Scale := 0.145 * (1 - 0.16*float64(hiReg)) * (1 + 0.30*hiBoost) * (1 + 0.22*softCore)
+	// v27 mid-register Bb4 core: gentle F-window warmth centered around MIDI 70,
+	// inactive below MF (leaving V26 P/MF H1 shares untouched), zero at D5 and FF.
+	midPress := float64(clamp01((v.pressureSmooth-0.54)/0.16) * clamp01((0.92-v.pressureSmooth)/0.16))
+	midReg := float64(clamp01((hiReg-0.06)/0.12) * (1 - clamp01((hiReg-0.28)/0.16)))
+	midCore := midPress * midReg
+	coreKeep := clamp01(float32(softCore + midCore))
+	h2HiBoost := (1 + 0.16*float64(hiReg) + 0.44*hiBoost) * (1 + 0.44*softCore) * (1 + 0.22*midCore)
+	h3HiScale := (1 + 0.02*float64(hiReg) + 0.58*hiBoost) * (1 + 0.52*softCore) * (1 + 0.34*midCore)
+	h4Scale := 0.145 * (1 - 0.16*float64(hiReg)) * (1 + 0.30*hiBoost) * (1 + 0.28*softCore) * (1 + 0.10*midCore)
 	h5Scale := 0.022 * (1 - 0.72*float64(hiReg))
 	lipWave := detmath.Sin(theta) + (0.58 * float64(0.84+0.36*duty) * h2HiBoost) * detmath.Sin(2*theta-0.22) + (0.38 * h3HiScale) * detmath.Sin(3*theta-0.50) + h4Scale*detmath.Sin(4*theta-0.75) + h5Scale*detmath.Sin(5*theta-1.0)
 	lipCarrier := float32(lipWave) * v.spec.LipStiffness
@@ -1529,7 +1536,7 @@ func (v *Voice) Next() float32 {
 	biasTanh := detmath.Tanh(float64(bias))
 	p2 := v.pressureSmooth * v.pressureSmooth
 	p3 := p2 * v.pressureSmooth
-	bodyDrive := (0.84 + v.pressureSmooth*0.95) * invStiff * (1 + 0.06*breathDrift) * (1 - 0.12*hiReg) * float32(1+0.06*softCore)
+	bodyDrive := (0.84 + v.pressureSmooth*0.95) * invStiff * (1 + 0.06*breathDrift) * (1 - 0.12*hiReg*(1-0.60*coreKeep)) * float32(1+0.06*softCore)
 	steep := float32(detmath.Tanh(float64(lip*bodyDrive+bias)) - biasTanh)
 	steep += lip*0.14*v.pressureSmooth
 
@@ -1546,14 +1553,14 @@ func (v *Voice) Next() float32 {
 		lowComp = 2.0
 	}
 	flareDrive := (0.65 + v.pressureSmooth*1.05 + p2*2.80 + p3*3.40 + edgeOpen*3.20) * invStiff * (1 + p3*lowComp*1.65) * (1 + 0.14*breathDrift)
-	flareDrive *= 1 - 0.22*hiReg
+	flareDrive *= 1 - 0.22*hiReg*(1-0.50*coreKeep)
 	// Bounded flare: absolute drive capped by register cap (6..10 scaled).
 	if driveCap := v.spec.FlareDriveCap(effMIDI) * 16; flareDrive > driveCap {
 		flareDrive = driveCap
 	}
 	v.prevP2, v.prevP3, v.prevLowComp = p2, p3, lowComp
 	flare := float32(detmath.Tanh(float64(lip*flareDrive+bias)) - biasTanh)
-	cuspDrive := (p2*0.30 + p3*1.15 + edgeOpen*0.72) * (1 - 0.22*v.spec.Lowness(effMIDI)) * (1 - 0.50*hiReg)
+	cuspDrive := (p2*0.30 + p3*1.15 + edgeOpen*0.72) * (1 - 0.22*v.spec.Lowness(effMIDI)) * (1 - 0.50*hiReg*(1-0.65*coreKeep))
 	if cuspDrive > 0.005 {
 		flare += cuspDrive * (flare*flare - 0.35) * 0.46
 	}
@@ -1617,7 +1624,7 @@ func (v *Voice) Next() float32 {
 	// is boosted while formants are register-scaled down, so F1 at
 	// MIDI 29/34 never overloads through the lowest formant.
 	directScale := float32(1) + 0.12*v.spec.Lowness(effMIDI)
-	core := (hp*directScale + formants*(0.26*(1-0.22*hiReg))) * bodyScale
+	core := (hp*directScale + formants*(0.26*(1-0.22*hiReg*(1-0.60*coreKeep)))) * bodyScale
 	shelved := core + hf*edgeGain
 
 	// Dynamic bell lowpass + gentle anti-aliasing ceiling above BellLowpassHz.

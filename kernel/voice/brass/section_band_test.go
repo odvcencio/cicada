@@ -1374,6 +1374,246 @@ func TestSectionV25DistinctFigureCrests(t *testing.T) {
 	}
 }
 
+func TestSectionV26Figure3TaperVsFigure4LatePeak(t *testing.T) {
+	// v26 over a 0.90 s window: fig3 crests mid-phrase
+	// (<= 0.45 s) then tapers strongly by 0.80 s, while fig4
+	// keeps building past 0.70 s and crests late (~0.80 s),
+	// 300+ ms after fig3.
+	s := newTestSection(t, SectionConfig{Desks: 4, Spread: 0.7, CorrelationRho: 0.35}, 777)
+	const chunk = 480 // 10 ms at 48 kHz
+	const steps = 90  // 0.90 s
+	bufL := make([]float32, chunk)
+	bufR := make([]float32, chunk)
+	var env [4][steps]float32
+	for fig := 0; fig < 4; fig++ {
+		s.BeginChord([]int{60, 64, 67}, 0.8)
+		if s.arcMode != fig {
+			t.Fatalf("figure %d arcMode=%d, want %d", fig, s.arcMode, fig)
+		}
+		for k := 0; k < steps; k++ {
+			s.ProcessStereo(bufL, bufR)
+			env[fig][k] = s.phraseDynEnv
+		}
+		s.Release(true)
+		drain := make([]float32, 2400)
+		s.ProcessStereo(drain, drain)
+	}
+	argmax := func(fig int) int {
+		best, bi := float32(-1e9), 0
+		for k := 0; k < steps; k++ {
+			if env[fig][k] > best {
+				best, bi = env[fig][k], k
+			}
+		}
+		return bi
+	}
+	peak := func(fig int) float32 {
+		m := float32(0)
+		for k := 0; k < steps; k++ {
+			if env[fig][k] > m {
+				m = env[fig][k]
+			}
+		}
+		return m
+	}
+	crest3, crest4 := argmax(2), argmax(3)
+	t.Logf("v26 crest steps (10ms): fig3=%d fig4=%d peaks=%.3f/%.3f env3@80=%.3f env4@70=%.3f env4@89=%.3f", crest3, crest4, peak(2), peak(3), env[2][80], env[3][70], env[3][89])
+	if !(crest3 <= 45) {
+		t.Fatalf("fig3 crest step %d, want <= 45 (<=0.45s)", crest3)
+	}
+	if !(crest4 >= 80) {
+		t.Fatalf("fig4 crest step %d, want >= 80 (late peak ~0.80s, past 0.70s)", crest4)
+	}
+	if !(crest4 > crest3+30) {
+		t.Fatalf("fig4 crest %d not 300+ms after fig3 crest %d", crest4, crest3)
+	}
+	if !(env[2][80] < peak(2)-0.08) {
+		t.Fatalf("fig3 env@0.80s %v not tapered well below peak %v", env[2][80], peak(2))
+	}
+	if !(env[3][89] > env[3][70]+0.01) {
+		t.Fatalf("fig4 env@0.89s %v not built past 0.70s env %v", env[3][89], env[3][70])
+	}
+	if !(env[3][steps-1] > env[3][40]) {
+		t.Fatalf("fig4 late env %v below its 0.40s env %v (no late swell)", env[3][steps-1], env[3][40])
+	}
+	if ratio := float64(peak(3)) / float64(peak(2)); !(ratio > 1.25) {
+		t.Fatalf("fig4/fig3 peak ratio = %v, want > 1.25", ratio)
+	}
+	if n := testing.AllocsPerRun(20, func() { s.ProcessStereo(bufL, bufR) }); n != 0 {
+		t.Fatalf("ProcessStereo allocs = %v, want 0", n)
+	}
+}
+
+func TestSectionV27PostCycleTonguedPunchTaperAndSlurPreservation(t *testing.T) {
+	// v27: at phraseSeq==6 (arcMode 1, post-cycle figure-3 punch) a
+	// tongued BeginChord on trumpet peaks by 0.11 s and tapers hard
+	// by 0.24 s, while a JoinChord slur keeps the gentler sustain
+	// curve and arcMode-3 phrases (seq 4 and 8) keep their late
+	// crest. All contours read phraseDynEnv in 10 ms chunks.
+	const chunk = 480 // 10 ms at 48 kHz
+	bufL := make([]float32, chunk)
+	bufR := make([]float32, chunk)
+	chord := []int{60, 64, 67}
+	capture := func(s *Section, steps int) ([90]float32, float32) {
+		var env [90]float32
+		edge260 := float32(0)
+		for k := 0; k < steps; k++ {
+			s.ProcessStereo(bufL, bufR)
+			env[k] = s.phraseDynEnv
+			if k == 25 { // chunk ending at 0.26 s
+				edge260 = s.phraseDynEdge
+			}
+		}
+		return env, edge260
+	}
+	argmax := func(env [90]float32, steps int) (int, float32) {
+		best, bi := float32(-1e9), 0
+		for k := 0; k < steps; k++ {
+			if env[k] > best {
+				best, bi = env[k], k
+			}
+		}
+		return bi, best
+	}
+	cfg := SectionConfig{Desks: 4, Spread: 0.7, CorrelationRho: 0.35}
+
+	// Tongued punch: phraseSeq==6 via BeginChord (!join).
+	st := newTestSection(t, cfg, 777)
+	for i := 0; i < 5; i++ {
+		st.BeginChord(chord, 0.8)
+	}
+	st.BeginChord(chord, 0.8)
+	if st.phraseSeq != 6 || st.arcMode != 1 || st.lastPhraseJoined {
+		t.Fatalf("tongued setup seq=%d arcMode=%d joined=%v, want 6/1/false", st.phraseSeq, st.arcMode, st.lastPhraseJoined)
+	}
+	envT, edgeT260 := capture(st, 30)
+	crestT, peakT := argmax(envT, 30)
+	taperT := peakT - envT[25]
+	t.Logf("v27 tongued crest step=%d peak=%.3f env@0.26s=%.3f taper=%.3f edge@0.26s=%.3f", crestT, peakT, envT[25], taperT, edgeT260)
+	if !(crestT <= 16) {
+		t.Fatalf("tongued punch crest step %d, want <= 16 (<=0.16 s)", crestT)
+	}
+	if !(taperT >= 0.25) {
+		t.Fatalf("tongued punch taper by 0.26 s = %v, want >= 0.25", taperT)
+	}
+	if !(edgeT260 < -0.10) {
+		t.Fatalf("tongued punch phraseDynEdge@0.26s = %v, want < -0.10", edgeT260)
+	}
+
+	// Slurred preservation: phraseSeq==6 via JoinChord (join).
+	sj := newTestSection(t, cfg, 777)
+	for i := 0; i < 5; i++ {
+		sj.BeginChord(chord, 0.8)
+	}
+	sj.JoinChord(chord)
+	if sj.phraseSeq != 6 || sj.arcMode != 1 || !sj.lastPhraseJoined {
+		t.Fatalf("join setup seq=%d arcMode=%d joined=%v, want 6/1/true", sj.phraseSeq, sj.arcMode, sj.lastPhraseJoined)
+	}
+	envJ, edgeJ260 := capture(sj, 30)
+	_, peakJ := argmax(envJ, 30)
+	taperJ := peakJ - envJ[25]
+	t.Logf("v27 join peak=%.3f env@0.26s=%.3f taper=%.3f edge@0.26s=%.3f", peakJ, envJ[25], taperJ, edgeJ260)
+	if !(envJ[25] > envT[25]+0.08) {
+		t.Fatalf("join env@0.26s %v not gentler-sustained above tongued %v by 0.08", envJ[25], envT[25])
+	}
+	if !(taperJ < taperT-0.08) {
+		t.Fatalf("join taper %v not gentler than tongued taper %v by 0.08", taperJ, taperT)
+	}
+	if !(edgeJ260 > edgeT260+0.15) {
+		t.Fatalf("join phraseDynEdge@0.26s %v not above tongued %v by 0.15 (slur preservation)", edgeJ260, edgeT260)
+	}
+
+	// arcMode==3 late crest preserved at phraseSeq 4 and 8.
+	for _, seq := range []uint64{4, 8} {
+		s4 := newTestSection(t, cfg, 777)
+		for i := uint64(0); i < seq; i++ {
+			s4.BeginChord(chord, 0.8)
+		}
+		if s4.phraseSeq != seq || s4.arcMode != 3 {
+			t.Fatalf("late-crest setup seq=%d arcMode=%d, want %d/3", s4.phraseSeq, s4.arcMode, seq)
+		}
+		env4, _ := capture(s4, 90)
+		crest4, _ := argmax(env4, 90)
+		t.Logf("v27 seq %d arcMode3 crest step=%d env@0.40s=%.3f env@0.89s=%.3f", seq, crest4, env4[40], env4[89])
+		if !(crest4 >= 80) {
+			t.Fatalf("seq %d late crest step %d, want >= 80 (late crest ~0.82 s)", seq, crest4)
+		}
+		if !(env4[89] >= env4[40]) {
+			t.Fatalf("seq %d env@0.89s %v below env@0.40s %v (late crest lost)", seq, env4[89], env4[40])
+		}
+	}
+
+	// Restated arcMode==0 at phraseSeq==9: tongued crests ~0.30 s and tapers hard by 0.48 s; slurred keeps rising.
+	st9 := newTestSection(t, cfg, 777)
+	for i := 0; i < 8; i++ {
+		st9.BeginChord(chord, 0.8)
+	}
+	st9.BeginChord(chord, 0.8)
+	if st9.phraseSeq != 9 || st9.arcMode != 0 || st9.lastPhraseJoined {
+		t.Fatalf("arcMode0 tongued setup seq=%d arcMode=%d joined=%v, want 9/0/false", st9.phraseSeq, st9.arcMode, st9.lastPhraseJoined)
+	}
+	var env9T [50]float32
+	var edge9T float32
+	for k := 0; k < 50; k++ {
+		st9.ProcessStereo(bufL, bufR)
+		env9T[k] = st9.phraseDynEnv
+		// The upper harmonics should recede ahead of the breath. The
+		// slurred control below must still rise through the same window.
+		if k == 37 && st9.phraseDynEdge > -0.4 {
+			t.Fatalf("tongued return still bright after 380 ms: edge=%v", st9.phraseDynEdge)
+		}
+		if k == 47 {
+			edge9T = st9.phraseDynEdge
+		}
+	}
+	crest9T, peak9T := 0, float32(-1e9)
+	for k := 0; k < 50; k++ {
+		if env9T[k] > peak9T {
+			peak9T, crest9T = env9T[k], k
+		}
+	}
+	t.Logf("v27 seq9 arcMode0 tongued crest step=%d peak=%.3f env@0.48s=%.3f taper=%.3f edge@0.48s=%.3f", crest9T, peak9T, env9T[47], peak9T-env9T[47], edge9T)
+	if crest9T < 28 || crest9T > 35 {
+		t.Fatalf("seq9 tongued crest step %d, want 28..35 (0.29..0.36 s)", crest9T)
+	}
+	if peak9T-env9T[47] < 0.28 {
+		t.Fatalf("seq9 tongued taper peak-env@0.48s = %v, want >= 0.28", peak9T-env9T[47])
+	}
+	if edge9T >= -0.25 {
+		t.Fatalf("seq9 tongued phraseDynEdge@0.48s = %v, want < -0.25", edge9T)
+	}
+
+	sj9 := newTestSection(t, cfg, 777)
+	for i := 0; i < 8; i++ {
+		sj9.BeginChord(chord, 0.8)
+	}
+	sj9.JoinChord(chord)
+	if sj9.phraseSeq != 9 || sj9.arcMode != 0 || !sj9.lastPhraseJoined {
+		t.Fatalf("arcMode0 join setup seq=%d arcMode=%d joined=%v, want 9/0/true", sj9.phraseSeq, sj9.arcMode, sj9.lastPhraseJoined)
+	}
+	var env9J [50]float32
+	for k := 0; k < 50; k++ {
+		sj9.ProcessStereo(bufL, bufR)
+		env9J[k] = sj9.phraseDynEnv
+	}
+	if !(env9J[47] > env9J[29]) {
+		t.Fatalf("seq9 join env@0.48s %v not above env@0.30s %v (slur rise lost)", env9J[47], env9J[29])
+	}
+
+	if n := testing.AllocsPerRun(20, func() { st.ProcessStereo(bufL, bufR) }); n != 0 {
+		t.Fatalf("ProcessStereo allocs = %v, want 0", n)
+	}
+	if n := testing.AllocsPerRun(20, func() { st.BeginChord(chord, 0.8) }); n != 0 {
+		t.Fatalf("BeginChord allocs = %v, want 0", n)
+	}
+	if n := testing.AllocsPerRun(20, func() { sj.JoinChord(chord) }); n != 0 {
+		t.Fatalf("JoinChord allocs = %v, want 0", n)
+	}
+	if n := testing.AllocsPerRun(20, func() { st.Release(false) }); n != 0 {
+		t.Fatalf("Release allocs = %v, want 0", n)
+	}
+}
+
 func TestSectionV25EdgeRiseStaggerBeyondStep4(t *testing.T) {
 	// The first four edge-rise values are unchanged
 	// (58/42/34/27 ms, pinned by earlier tests); beyond

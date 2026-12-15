@@ -37,7 +37,7 @@ func (k *Kit) bandFinish(l, r, bandL, bandR float64) (float64, float64) { return
 
 func (k *Kit) bandHitLane(lane Lane, velocity uint8, accent bool) bool { return false }
 
-func (k *Kit) bandNoteOffLane(lane Lane) bool { return false }
+func (k *Kit) bandNoteOffLane(lane Lane, contact bool) bool { return false }
 
 // BindBattery refuses in the core build: the marching battery is not part
 // of cicada-kernel.wasm.

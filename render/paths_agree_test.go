@@ -133,6 +133,7 @@ var pathsEngineOnly = map[string]string{
 	"keys/sampled/tonewheel_organ.cicada": "sample packs",
 	"shared-gestures/main.cicada":         "performance pattern phrase",
 	"songs/anywhere-you-are.cicada":       "audio clips",
+	"songs/switchback.cicada":             "an arrangement",
 	"songs/tidal-glass.cicada":            "an arrangement",
 	"voices/granular.cicada":              "a wavetable or granular voice",
 	"voices/wavetable.cicada":             "a wavetable or granular voice",
@@ -589,7 +590,7 @@ func pathsExamples(t *testing.T) []pathsScore {
 	root := filepath.Join("..", "examples")
 	var files []string
 	if err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err == nil && strings.HasSuffix(path, ".cicada") {
+		if err == nil && !info.IsDir() && strings.HasSuffix(path, ".cicada") {
 			files = append(files, path)
 		}
 		return err

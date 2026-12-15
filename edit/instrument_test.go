@@ -43,3 +43,31 @@ func TestAddPresetPreservesSourceAndLineEndings(t *testing.T) {
 		}
 	}
 }
+
+func TestAddPresetPublishesExactlyThePreview(t *testing.T) {
+	original := []byte(strings.Replace(presetEditScore, "cicada 1", "cicada 2", 1))
+	soft, hard := 0.0, 0.95
+	in := &edits.AddPreset{Preset: "warm-pad", Instrument: "breath", Track: "soft-keys", Params: map[string]float64{"attack": 180}, Layer: &edits.PresetLayer{Preset: "hollow-flute", Soft: &soft, Hard: &hard, Params: map[string]float64{"air": 0.1}}}
+	preview, err := in.Declaration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := applyM5(t, original, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(updated.Source, []byte(preview+"\ntrack soft-keys breath {}")) {
+		t.Fatalf("added a different patch:\n%s", updated.Source)
+	}
+	if !strings.Contains(preview, "param soft_mix = 0\n") || !strings.Contains(preview, "param hard_mix = 0.95") || !strings.Contains(preview, "b_signal * 0.4") {
+		t.Fatalf("lost dynamics or chord trim:\n%s", preview)
+	}
+	in.Layer.Preset = "missing"
+	if _, err := applyM5(t, original, in); err == nil {
+		t.Fatal("accepted unknown layer")
+	}
+	in.Layer.Preset = "silk-pluck"
+	if _, err := applyM5(t, original, in); err == nil {
+		t.Fatal("accepted controls from another patch")
+	}
+}

@@ -190,7 +190,8 @@ func catalogLeaves(t *testing.T, info edits.IntentInfo, raw json.RawMessage) []c
 				continue
 			}
 			at := append(append([]any(nil), path...), field.Name)
-			required := field.Required || conditionHolds(example, field.RequiredWhen)
+			// A nested field depends on its sibling in this object, including a list item.
+			required := field.Required || conditionHolds(object, field.RequiredWhen)
 			leaves = append(leaves, catalogLeaf{path: at, field: field, required: required})
 			switch value := value.(type) {
 			case map[string]any:

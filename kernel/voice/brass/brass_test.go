@@ -1459,3 +1459,163 @@ func TestBrassV25SymphonicLowMidCarve(t *testing.T) {
 		t.Fatalf("tuba Next allocs = %v, want 0", n)
 	}
 }
+
+func TestBrassV27Bb4MonoCoreAndHeadroom(t *testing.T) {
+	// v27: Bb4 (MIDI 70) MF..F midCore window lifts H2/H3/H4 core in
+	// a 4-desk Section so the (L+R)/2 mono fold keeps strong
+	// (H2+H3)/H1, while D5 (MIDI 74, midCore zero) keeps its full
+	// p..ff loudness/brightness ladder and peak headroom.
+	ratioOf := func(samples []float32, midi int) (float64, float64) {
+		f0 := 440.0 * detmath.Exp2((float64(midi)-69.0)/12.0)
+		power := fftPower(samples)
+		h1 := harmonicBandPower(power, f0, 1, 1)
+		h23 := harmonicBandPower(power, f0, 2, 3)
+		if h1 <= 0 {
+			return 0, h23
+		}
+		return h23 / h1, h23
+	}
+	// -3.5 dB / -5.0 dB as (H2+H3)/H1 power ratios.
+	thresholds := []struct {
+		profile Profile
+		min     float64
+	}{
+		{ProfileTrumpet, 0.4466835921509162},
+		{ProfileMellophone, 0.31622776601683794},
+	}
+	chunkL := make([]float32, 480)
+	chunkR := make([]float32, 480)
+	for _, tc := range thresholds {
+		for _, dyn := range []DynamicLevel{DynamicMF, DynamicF} {
+			sec, err := NewSection(testRate, tc.profile, SectionConfig{Desks: 4, Spread: 0.7, CorrelationRho: 0.35}, 777)
+			if err != nil {
+				t.Fatalf("NewSection(%s): %v", tc.profile, err)
+			}
+			sec.SetExpression(dyn, dyn.Pressure(), 0.6, 0)
+			sec.BeginChord([]int{70}, 0.9)
+			if n := sec.ActiveDesks(); n != 4 {
+				t.Fatalf("%s Bb4 active desks = %d, want 4", tc.profile, n)
+			}
+			// Discard 80 ms attack, keep a 240 ms steady window.
+			for i := 0; i < 8; i++ {
+				sec.ProcessStereo(chunkL, chunkR)
+			}
+			left := make([]float32, 0, 11520)
+			right := make([]float32, 0, 11520)
+			for i := 0; i < 24; i++ {
+				sec.ProcessStereo(chunkL, chunkR)
+				left = append(left, chunkL...)
+				right = append(right, chunkR...)
+			}
+			if len(left) == 0 {
+				t.Fatalf("%s Bb4 dyn %d rendered no samples", tc.profile, dyn)
+			}
+			mono := make([]float32, len(left))
+			for i := range left {
+				mono[i] = 0.5 * (left[i] + right[i])
+			}
+			stereoRatioL, _ := ratioOf(left, 70)
+			stereoRatioR, _ := ratioOf(right, 70)
+			monoRatio, _ := ratioOf(mono, 70)
+			t.Logf("v27 %s Bb4 dyn %d (H2+H3)/H1 L=%.3f R=%.3f mono=%.3f monoRMS=%.4f", tc.profile, dyn, stereoRatioL, stereoRatioR, monoRatio, rmsOf(mono))
+			if !(monoRatio > tc.min) {
+				t.Fatalf("%s Bb4 dyn %d mono (H2+H3)/H1 = %v, want > %v (-3.5/-5.0 dB)", tc.profile, dyn, monoRatio, tc.min)
+			}
+			if rmsOf(mono) < 0.01 {
+				t.Fatalf("%s Bb4 dyn %d mono too quiet: rms=%v", tc.profile, dyn, rmsOf(mono))
+			}
+			if n := testing.AllocsPerRun(20, func() { sec.ProcessStereo(chunkL, chunkR) }); n != 0 {
+				t.Fatalf("%s ProcessStereo allocs = %v, want 0", tc.profile, n)
+			}
+		}
+	}
+	// D5 (MIDI 74): midCore is zero, so the p..ff ladder and
+	// headroom must hold exactly as before.
+	var prevRMS, prevCent float64
+	for i, dyn := range []DynamicLevel{DynamicP, DynamicMF, DynamicF, DynamicFF} {
+		samples := renderSteady(t, ProfileTrumpet, dyn, 74)
+		r, c := rmsOf(samples), centroid(samples)
+		if i > 0 && !(r > prevRMS*1.10 && c > prevCent) {
+			t.Fatalf("D5 ladder dyn %d rms=%v cent=%v not above prev %v/%v", i, r, c, prevRMS, prevCent)
+		}
+		if peak := maxAbs(samples); peak > 1.0 {
+			t.Fatalf("D5 dyn %d headroom peak = %v, want <= 1", i, peak)
+		}
+		prevRMS, prevCent = r, c
+	}
+	v := NewVoice(testRate, ProfileTrumpet)
+	v.SetDynamic(DynamicFF)
+	v.NoteOn(74, 0.9)
+	if n := testing.AllocsPerRun(100, func() { _ = v.Next() }); n != 0 {
+		t.Fatalf("Voice.Next allocs = %v, want 0", n)
+	}
+}
+
+func TestBrassV26SoftMiddleH2H3Core(t *testing.T) {
+	// Soft middle of F4 (MIDI 65) and Bb4 (MIDI 70) at low
+	// pressure (p/mf, pressureSmooth in the ~0.22..0.48 fading
+	// band): the widened softPress/softReg window and stronger
+	// softCore multipliers carry H2+H3 through, so H1 does not
+	// dominate as it did before v26, while the strict
+	// p < mf < f < ff centroid/RMS ladder is preserved.
+	for _, midi := range []int{65, 70} {
+		f0 := 440.0 * detmath.Exp2((float64(midi)-69.0)/12.0)
+		for _, dyn := range []DynamicLevel{DynamicP, DynamicMF} {
+			samples := renderSteady(t, ProfileTrumpet, dyn, midi)
+			power := fftPower(samples)
+			h1 := harmonicBandPower(power, f0, 1, 1)
+			h2 := harmonicBandPower(power, f0, 2, 2)
+			h3 := harmonicBandPower(power, f0, 3, 3)
+			h45 := harmonicBandPower(power, f0, 4, 5)
+			tot := h1 + h2 + h3 + h45
+			if !(tot > 0 && h1 > 0) {
+				t.Fatalf("MIDI %d dyn %d missing harmonics: h1=%v tot=%v", midi, dyn, h1, tot)
+			}
+			t.Logf("MIDI %d dyn %d H1 share=%.3f (H2+H3)/tot=%.3f (H2+H3)/H1=%.3f", midi, dyn, h1/tot, (h2+h3)/tot, (h2+h3)/h1)
+			if !((h2 + h3) / tot > 0.24) {
+				t.Fatalf("MIDI %d dyn %d (H2+H3) share = %v, want > 0.24 (soft-middle core missing)", midi, dyn, (h2+h3)/tot)
+			}
+			if !((h2 + h3) / h1 > 0.40) {
+				t.Fatalf("MIDI %d dyn %d (H2+H3)/H1 = %v, want > 0.40", midi, dyn, (h2+h3)/h1)
+			}
+			if !(h1/tot < 0.68 && h1/tot > 0.35) {
+				t.Fatalf("MIDI %d dyn %d H1 share = %v, want 0.35..0.68 (warm but not over-bright)", midi, dyn, h1/tot)
+			}
+		}
+		// Strict p < mf < f < ff ladder in RMS and centroid.
+		var prevRMS, prevCent float64
+		for i, dyn := range []DynamicLevel{DynamicP, DynamicMF, DynamicF, DynamicFF} {
+			s := renderSteady(t, ProfileTrumpet, dyn, midi)
+			r, c := rmsOf(s), centroid(s)
+			if i > 0 && !(r > prevRMS && c > prevCent) {
+				t.Fatalf("MIDI %d ladder dyn %d rms=%v cent=%v not above prev %v/%v", midi, i, r, c, prevRMS, prevCent)
+			}
+			prevRMS, prevCent = r, c
+		}
+	}
+	// F5 -> G5 slur continuity is intact (soft floor gated off
+	// in the high register): Join preserves carrier phase and
+	// amplitude envelope, starts from the F5 slot, and the
+	// landed G5 keeps sounding.
+	v := NewVoice(testRate, ProfileTrumpet)
+	v.SetDynamic(DynamicFF)
+	v.NoteOn(77, 0.9)
+	pre := make([]float32, testRate/10)
+	v.ProcessBlock(pre)
+	if rmsOf(pre[testRate/20:]) < 0.02 {
+		t.Fatalf("F5 pre-slur voice too quiet")
+	}
+	phaseBefore, ampBefore := v.phase, v.ampEnv
+	v.Join(79, 0)
+	if v.phase != phaseBefore || v.ampEnv != ampBefore {
+		t.Fatalf("F5->G5 Join tore phase/amp: phase %v->%v amp %v->%v", phaseBefore, v.phase, ampBefore, v.ampEnv)
+	}
+	if v.midiSmooth != 77 {
+		t.Fatalf("midiSmooth after F5->G5 Join = %v, want 77 (pre-glide slot)", v.midiSmooth)
+	}
+	post := make([]float32, testRate/10)
+	v.ProcessBlock(post)
+	if rmsOf(post) < 0.02 {
+		t.Fatalf("G5 post-slur voice too quiet: rms=%v", rmsOf(post))
+	}
+}

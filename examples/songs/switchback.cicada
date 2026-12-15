@@ -1,0 +1,441 @@
+// Switchback — a field march for four brass choirs and battery.
+// Concert pitch. Each group of eight horn cells is one bar.
+cicada 2
+
+title "Switchback"
+
+tempo 144
+
+key bb major
+
+seed 64127
+
+// Keep the bass drums together and let the forte chords speak before compression.
+fx stands width {
+  bass_mono = 125Hz
+  amount = 0.94
+}
+
+fx shade eq {
+  type = high_shelf
+  frequency = 3900Hz
+  q = 0.707
+  gain = -1.9dB
+}
+
+fx press comp {
+  threshold = -20dB
+  ratio = 1.8
+  knee = 6dB
+  attack = 25ms
+  release = 145ms
+  makeup = 12dB
+  mix = 0.95
+}
+
+fx rail limiter {
+  release = 150ms
+  ceiling = -1dBTP
+}
+
+master {
+  insert = stands -> shade -> press -> rail
+}
+
+instrument trumpet {
+  octave = 4
+  param band_section = 1
+  param band_desks = 5
+  param band_spread = 0.8
+  param band_rho = 0.32
+  param band_dynamic = 2
+  param band_stage = 1
+  voice poly {
+    out = lowpass(saw(pitch), 3000Hz) * adsr(gate, 16ms, 180ms, 0.73, 60ms) * velocity * 0.12
+  }
+}
+
+instrument mellophone {
+  octave = 4
+  param band_section = 2
+  param band_desks = 4
+  param band_spread = 0.68
+  param band_rho = 0.34
+  param band_dynamic = 2
+  param band_stage = 1
+  voice poly {
+    out = lowpass(saw(pitch), 2100Hz) * adsr(gate, 16ms, 180ms, 0.73, 60ms) * velocity * 0.12
+  }
+}
+
+instrument trombone {
+  octave = 3
+  param band_section = 3
+  param band_desks = 4
+  param band_spread = 0.72
+  param band_rho = 0.38
+  param band_dynamic = 2
+  param band_stage = 1
+  voice poly {
+    out = lowpass(saw(pitch), 1450Hz) * adsr(gate, 16ms, 180ms, 0.73, 60ms) * velocity * 0.12
+  }
+}
+
+instrument sousaphone {
+  octave = 2
+  param band_section = 4
+  param band_desks = 3
+  param band_spread = 0.45
+  param band_rho = 0.43
+  param band_dynamic = 2
+  param band_stage = 1
+  voice mono {
+    out = lowpass(saw(pitch), 860Hz) * adsr(gate, 16ms, 180ms, 0.73, 60ms) * velocity * 0.12
+  }
+}
+
+kit line {
+  bd = model.marching_bass2
+  sd = model.marching_snare
+  ht = model.marching_quad1
+  mt = model.marching_quad2
+  lt = model.marching_quad4
+  ch = model.marching_click
+  oh = model.marching_grace
+  cy = model.marching_crash
+}
+
+track trumpets trumpet {
+  level = -6.5dB
+}
+
+track mellos mellophone {
+  level = -4.5dB
+}
+
+track bones trombone {
+  level = -7dB
+}
+
+track sousas sousaphone {
+  level = -5dB
+}
+
+track battery line {
+  level = -4dB
+  bd_level = -4dB
+  sd_level = -3.5dB
+  ch_level = -14dB
+  oh_level = -8dB
+  ht_pan = 0.16
+  mt_pan = 0.12
+  lt_pan = 0.07
+  sd_pan = -0.10
+  cy_pan = 0.22
+}
+
+// 1–2. Stick count, then the low brass gives the pickup.
+pattern trumpets-mark notes {
+  step = 1/8
+  gate = 88%
+  . . . . . . . . . . . . . . f4 a4
+  velocity: . . . . . . . . . . . . . . 92 104
+}
+
+pattern mellos-mark notes {
+  step = 1/8
+  gate = 90%
+  . . . . . . . . . . . . . . c4 f4
+  velocity: . . . . . . . . . . . . . . 85 95
+}
+
+pattern bones-mark notes {
+  step = 1/8
+  gate = 83%
+  . . . . . . . . bb2 . f3 . bb3 . . .
+  velocity: . . . . . . . . 98 . 94 . 110 . . .
+}
+
+pattern sousas-mark notes {
+  step = 1/8
+  gate = 86%
+  . . . . . . . . bb1 . f2 . bb2 . f2 .
+  velocity: . . . . . . . . 96 . 90 . 108 . 92 .
+}
+
+pattern line-mark drums {
+  humanize = 5
+  bd: X... .... ..x. .... X... x... X... ....
+  ch: x... x... x... x... .... .... .... ....
+  sd: .... .... .... ..xx X..x ..X. X.xx X...
+  ht: .... .... .... .... .... .... .... .x..
+  mt: .... .... .... .... .... .... .... ..x.
+  lt: .... .... .... .... .... .... .... ...X
+}
+
+// 3–6. The long–short call steps down against a rising inner line.
+pattern trumpets-climb notes {
+  step = 1/8
+  gate = 88%
+  bb4 - . d5 - c5 bb4 . g4 - bb4 . eb5 - d5 c5 bb4 - . f4 g4 - a4 bb4 c5 - - - . . f4 a4
+  velocity: 113 . . 98 . 81 90 . 108 . 92 . 114 . 90 87 108 . . 86 98 . 90 87 110 . . . . . 88 101
+}
+
+pattern mellos-climb notes {
+  step = 1/8
+  gate = 90%
+  d4 - . f4 - eb4 d4 . eb4 - g4 . bb4 - g4 eb4 d4 - . d4 eb4 - f4 g4 a4 - - . g4 . f4 .
+  velocity: 106 . . 82 . 77 86 . 100 . 88 . 94 . 86 83 100 . . 82 94 . 86 83 103 . . . 87 . 86 .
+}
+
+pattern bones-climb notes {
+  step = 1/8
+  gate = 83%
+  f3 . bb3 . f3 - . . g3 . bb3 . g3 - . . f3 . d3 . eb3 . g3 . [f3 a3] - . c3 f3 . . .
+  velocity: 103 . 91 . 96 . . . 103 . 91 . 103 . . . 103 . 91 . 97 . 89 . 108 . . 85 97 . . .
+}
+
+pattern sousas-climb notes {
+  step = 1/8
+  gate = 86%
+  bb1 - f2 . bb2 . f2 . eb2 - bb2 . eb2 . f2 . g2 - d2 . eb2 - eb2 . f2 - c2 . f1 . . .
+  velocity: 102 . 90 . 96 . 88 . 102 . 90 . 96 . 88 . 102 . 90 . 96 . 88 . 112 . 90 . 108 . . .
+}
+
+pattern line-climb drums {
+  humanize = 5
+  bd: X... .... x... ..x. X... ..x. X... .... X... x... X... x... X... ..x. X... ....
+  sd: X.xx ..X. x..x X.x. X..x .xX. X.xx ..X. x.X. ..xx X..x x.X. X... x.xx X.xx X...
+  oh: .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ...x
+  ht: .... .... .... ...x .... .... .... .... .... .... .... .... .... .... .... .x..
+  lt: .... .... .... .... .... .... .... ...X .... .... .... .... .... .... .... ..x.
+  cy: X... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ....
+}
+
+// 7–10. The mellophones answer across a gap in the trumpet line.
+pattern trumpets-answer notes {
+  step = 1/8
+  gate = 88%
+  [bb4 d5] - . [d5 f5] - eb5 d5 . . . . . . . bb4 c5 d5 - . bb4 c5 - a4 f4 bb4 - - . . . . .
+  velocity: 111 . . 115 . 81 90 . . . . . . . 85 87 106 . . 86 98 . 90 87 111 . . . . . . .
+}
+
+pattern mellos-answer notes {
+  step = 1/8
+  gate = 90%
+  f4 - . bb4 - g4 f4 . g4 - . bb4 - a4 g4 f4 g4 - . f4 eb4 - c4 a3 d4 - - . f4 . eb4 d4
+  velocity: 94 . . 82 . 77 86 . 102 . . 107 . 77 86 83 99 . . 82 94 . 86 83 101 . . . 90 . 86 83
+  pressure: 0.64 . . 0.52 . 0.47 0.56 . 0.72 . . 0.77 . 0.47 0.56 0.53 0.69 . . 0.52 0.64 . 0.56 0.53 0.71 . . . 0.6 . 0.56 0.53
+}
+
+pattern bones-answer notes {
+  step = 1/8
+  gate = 83%
+  bb3 . . f3 . g3 a3 . bb3 - . g3 . . eb3 . d3 . bb2 . f3 . eb3 . [bb2 f3] - - . . . d3 f3
+  velocity: 103 . . 85 . 80 89 . 105 . . 85 . . 89 . 103 . 91 . 97 . 89 . 112 . . . . . 89 86
+}
+
+pattern sousas-answer notes {
+  step = 1/8
+  gate = 86%
+  bb1 - f2 . d2 - f2 . eb2 - bb1 . eb2 . f2 . g2 - d2 . f2 - f1 . bb1 - - . bb2 . a2 .
+  velocity: 102 . 90 . 96 . 88 . 102 . 90 . 96 . 88 . 102 . 90 . 96 . 88 . 102 . . . 96 . 88 .
+}
+
+pattern line-answer drums {
+  humanize = 5
+  bd: X... ..x. .... x... X... .... x... ..x. X... .... X... x... X... .... .... ..xx
+  sd: X..x x.X. X.xx ..X. x.x. x..x X... x.x. X.xx ..X. X.xx x.X. X... .... .... xxxx
+  ht: .... .... .... .... .... .... .... ..x. .... .... .... .... .... ..x. .... ....
+  mt: .... .... .... .... .... .... .... ...x .... .... .... .... .... ...x .x.. ....
+  lt: .... .... .... .... .... .... .... .... .... .... .... .... .... .... x.x. ....
+  cy: .... .... .... .... .... .... .... .... .... .... .... .... X... .... .... ....
+}
+
+// 11–14. Low voices take the call. Horns sing over a lighter tap.
+pattern trumpets-valley notes {
+  step = 1/8
+  gate = 94%
+  . . . . . . . . . . . . . . . . . . d4 - g4 - bb4 - a4 - - . f4 . . .
+  velocity: . . . . . . . . . . . . . . . . . . 75 . 92 . 95 . 101 . . . 81 . . .
+  pressure: . . . . . . . . . . . . . . . . . . 0.35 . 0.48 . 0.5 . 0.55 . . . 0.4 . . .
+}
+
+pattern mellos-valley notes {
+  step = 1/8
+  gate = 98%
+  bb3 - - - d4 - - . c4 - eb4 - g4 - - . g4 - f4 - eb4 - d4 - c4 - - . a3 . . .
+  velocity: 78 . . . 86 . . . 80 . 88 . 92 . . . 93 . 85 . 82 . 80 . 92 . . . 78 . . .
+  pressure: 0.38 . . . 0.43 . . . 0.39 . 0.45 . 0.48 . . . 0.49 . 0.43 . 0.4 . 0.39 . 0.48 . . . 0.38 . . .
+}
+
+pattern bones-valley notes {
+  step = 1/8
+  gate = 85%
+  g3 - . bb3 - a3 g3 . eb3 - g3 . c4 - bb3 a3 bb3 - . g3 g3 - f3 eb3 f3 - c3 . f3 . . .
+  velocity: 102 . . 100 . 80 89 . 99 . 91 . 98 . 89 86 98 . . 85 97 . 89 86 101 . 91 . 108 . . .
+  pressure: 0.56 . . 0.54 . 0.39 0.46 . 0.54 . 0.47 . 0.53 . 0.46 0.43 0.53 . . 0.43 0.52 . 0.46 0.43 0.55 . 0.47 . 0.61 . . .
+}
+
+pattern sousas-valley notes {
+  step = 1/8
+  gate = 90%
+  g2 - - . d2 . g2 . c2 - - . g2 . c2 . eb2 - bb1 . eb2 . d2 . f2 - . c2 f1 . . .
+  velocity: 94 . . . 86 . 90 . 90 . . . 87 . 89 . 96 . 90 . 93 . 84 . 106 . . 84 111 . . .
+  pressure: 0.5 . . . 0.43 . 0.47 . 0.47 . . . 0.44 . 0.46 . 0.51 . 0.47 . 0.49 . 0.42 . 0.59 . . 0.42 0.64 . . .
+}
+
+pattern line-valley drums {
+  humanize = 5
+  bd: x... .... x... .... x... .... x... .... X... .... x... x... X... .... X... ....
+  sd: .... x... .... x..x .... x.x. .... x... x..x ..X. x.x. x..x X.xx ..x. X... ....
+  ch: ..x. ..x. ..x. ..x. ..x. ..x. ..x. ..x. .... .... .... .... .... .... .... ....
+  lt: .... .... .... .... .... .... .... ..x. .... .... .... .... .... .... .... ..X.
+}
+
+// 15–16. Battery break. Pass the figure down the tenor drums.
+pattern trumpets-crossing notes {
+  step = 1/8
+  gate = 88%
+  . . . . . . . . . . . . . . f4 g4
+  velocity: . . . . . . . . . . . . . . 101 112
+}
+
+pattern line-crossing drums {
+  humanize = 5
+  bd: X... ...x ..X. .... X..x ..X. X... ....
+  sd: Xxxx X..x .... ..xX ..xx X..x Xxxx X...
+  oh: .... .... .... .x.. .... .... .... ....
+  ht: .... .... xx.. .... x... .... .... ....
+  mt: .... .... ..xx .... .x.. .x.. .... ....
+  lt: .... .... .... X... ..xX ..X. .... ....
+}
+
+// 17–20. Broad answer over E flat. Leave space before the return.
+pattern trumpets-summit notes {
+  step = 1/8
+  gate = 94%
+  bb4 - - - g4 - bb4 c5 d5 - - - . f5 eb5 d5 c5 - . g4 bb4 - a4 g4 [a4 c5] - - - . . f4 a4
+  velocity: 107 . . . 93 . 90 87 112 . . . . 108 90 87 106 . . 86 104 . 90 87 115 . . . . . 92 108
+  pressure: 0.77 . . . 0.63 . 0.6 0.57 0.83 . . . . 0.78 0.6 0.57 0.76 . . 0.56 0.74 . 0.6 0.57 0.86 . . . . . 0.62 0.78
+}
+
+pattern mellos-summit notes {
+  step = 1/8
+  gate = 94%
+  g4 - - - eb4 - g4 a4 bb4 - - . d4 f4 g4 f4 eb4 - . eb4 d4 - c4 bb3 f4 - - - . . c4 f4
+  velocity: 98 . . . 94 . 86 83 106 . . . 94 77 86 83 104 . . 82 94 . 86 83 109 . . . . . 86 83
+  pressure: 0.68 . . . 0.64 . 0.56 0.53 0.76 . . . 0.64 0.47 0.56 0.53 0.74 . . 0.52 0.64 . 0.56 0.53 0.8 . . . . . 0.56 0.53
+}
+
+pattern bones-summit notes {
+  step = 1/8
+  gate = 86%
+  [eb3 bb3] - - . bb3 . g3 . [f3 bb3] - - . f3 - bb3 . g3 - eb3 . g3 - f3 eb3 [f3 c4] - - - . . . .
+  velocity: 104 . . . 97 . 89 . 106 . . . 97 . 89 . 98 . 91 . 97 . 89 86 111 . . . . . . .
+  pressure: 0.74 . . . 0.67 . 0.59 . 0.76 . . . 0.67 . 0.59 . 0.68 . 0.61 . 0.67 . 0.59 0.56 0.82 . . . . . . .
+}
+
+pattern sousas-summit notes {
+  step = 1/8
+  gate = 85%
+  eb2 - bb1 . eb2 - f2 . d2 - f2 . bb1 - d2 . c2 - g2 . eb2 - d2 . f2 - - . f1 . . .
+  velocity: 102 . 90 . 96 . 88 . 102 . 90 . 96 . 88 . 102 . 90 . 96 . 88 . 112 . . . 116 . . .
+  pressure: 0.72 . 0.6 . 0.66 . 0.58 . 0.72 . 0.6 . 0.66 . 0.58 . 0.72 . 0.6 . 0.66 . 0.58 . 0.83 . . . 0.87 . . .
+}
+
+pattern line-summit drums {
+  humanize = 5
+  bd: X... .... x... ..x. X... .... x... .... X... x... X... x... X... .... X... ....
+  sd: X... ..x. x.x. ..x. x..x ..X. X.xx x... X.x. xxX. x.xx x.X. Xxxx Xxxx X... ....
+  ht: .... .... .... .... .... .... .... .x.. .... .... .... .... .... .... .... ....
+  mt: .... .... .... .... .... .... .... ..x. .... .... .... .... .... .... .... ....
+  lt: .... .... .... .... .... .... .... ...X .... .... .... .... .... .... .... ....
+  cy: X... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ....
+}
+
+// 21–24. Split trumpets take the call up a third. Cut off together.
+pattern trumpets-home notes {
+  step = 1/8
+  gate = 90%
+  [bb4 d5] - . [d5 f5] - eb5 d5 . [g4 bb4] - c5 . [bb4 eb5] - d5 c5 [bb4 d5] - . bb4 c5 . f5 . [d5 f5] - - - - - . .
+  velocity: 115 . . 118 . 81 90 . 113 . 92 . 116 . 90 87 117 . . 86 98 . 119 . 113 . . . . . . .
+  pressure: 0.86 . . 0.9 . 0.51 0.6 . 0.84 . 0.62 . 0.87 . 0.6 0.57 0.88 . . 0.56 0.68 . 0.91 . 0.7 0.76 0.82 0.87 0.76 0.54 . .
+}
+
+pattern mellos-home notes {
+  step = 1/8
+  gate = 92%
+  f4 - . bb4 - g4 f4 . eb4 - g4 . g4 - f4 eb4 g4 - . f4 a4 . a4 . [d4 f4] - - - - - . .
+  velocity: 106 . . 82 . 77 86 . 105 . 88 . 94 . 86 83 112 . . 82 94 . 108 . 109 . . . . . . .
+  pressure: 0.76 . . 0.52 . 0.47 0.56 . 0.75 . 0.58 . 0.64 . 0.56 0.53 0.83 . . 0.52 0.64 . 0.78 . 0.7 0.76 0.82 0.87 0.76 0.54 . .
+}
+
+pattern bones-home notes {
+  step = 1/8
+  gate = 85%
+  [bb3 d4] . . bb3 . g3 f3 . g3 - eb3 . bb3 . g3 . d3 - . g3 f3 . [f3 a3] . [bb2 f3] - - - - - . .
+  velocity: 108 . . 85 . 80 89 . 103 . 91 . 97 . 89 . 110 . . 85 97 . 114 . 113 . . . . . . .
+  pressure: 0.78 . . 0.55 . 0.5 0.59 . 0.73 . 0.61 . 0.67 . 0.59 . 0.81 . . 0.55 0.67 . 0.85 . 0.7 0.76 0.82 0.87 0.76 0.54 . .
+}
+
+pattern sousas-home notes {
+  step = 1/8
+  gate = 85%
+  bb1 - f2 . bb2 . d2 . eb2 - bb1 . eb2 . f2 . g2 - . d2 f2 . f1 . bb1 - - - - - . .
+  velocity: 114 . 90 . 96 . 88 . 102 . 90 . 96 . 88 . 110 . . 84 115 . 117 . 112 . . . . . . .
+  pressure: 0.85 . 0.6 . 0.66 . 0.58 . 0.72 . 0.6 . 0.66 . 0.58 . 0.81 . . 0.54 0.86 . 0.88 . 0.7 0.76 0.82 0.87 0.76 0.54 . .
+}
+
+pattern line-home drums {
+  humanize = 5
+  bd: X... ..X. x... ..x. X... x... X... ..xx X... ..x. X... X... X... .... .... ....
+  sd: X.xx ..X. X..x X.x. X..x x.X. X.xx ..X. X.xx ..x. X... X... X... .... .... ....
+  ht: .... .... .... .... .... .... .... .... .... .... .x.. .... .... .... .... ....
+  mt: .... .... .... .... .... .... .... .... .... .... ..x. .... .... .... .... ....
+  lt: .... .... .... .... .... .... .... .... .... .... ...x .... X... .... .... ....
+  cy: X... .... .... .... .... .... .... .... .... .... .... .... X... .... .... ....
+}
+
+// Start each phrase on its own downbeat, including the pickup after the break.
+arrange {
+  marker mark { at = @1.1.1 }
+  place mark-trumpets trumpets trumpets-mark { at = @1.1.1 length = 2bars }
+  place mark-mellos mellos mellos-mark { at = @1.1.1 length = 2bars }
+  place mark-bones bones bones-mark { at = @1.1.1 length = 2bars }
+  place mark-sousas sousas sousas-mark { at = @1.1.1 length = 2bars }
+  place mark-line battery line-mark { at = @1.1.1 length = 2bars }
+  marker climb { at = @3.1.1 }
+  place climb-trumpets trumpets trumpets-climb { at = @3.1.1 length = 4bars }
+  place climb-mellos mellos mellos-climb { at = @3.1.1 length = 4bars }
+  place climb-bones bones bones-climb { at = @3.1.1 length = 4bars }
+  place climb-sousas sousas sousas-climb { at = @3.1.1 length = 4bars }
+  place climb-line battery line-climb { at = @3.1.1 length = 4bars }
+  marker answer { at = @7.1.1 }
+  place answer-trumpets trumpets trumpets-answer { at = @7.1.1 length = 4bars }
+  place answer-mellos mellos mellos-answer { at = @7.1.1 length = 4bars }
+  place answer-bones bones bones-answer { at = @7.1.1 length = 4bars }
+  place answer-sousas sousas sousas-answer { at = @7.1.1 length = 4bars }
+  place answer-line battery line-answer { at = @7.1.1 length = 4bars }
+  marker valley { at = @11.1.1 }
+  place valley-trumpets trumpets trumpets-valley { at = @11.1.1 length = 4bars }
+  place valley-mellos mellos mellos-valley { at = @11.1.1 length = 4bars }
+  place valley-bones bones bones-valley { at = @11.1.1 length = 4bars }
+  place valley-sousas sousas sousas-valley { at = @11.1.1 length = 4bars }
+  place valley-line battery line-valley { at = @11.1.1 length = 4bars }
+  marker crossing { at = @15.1.1 }
+  place crossing-trumpets trumpets trumpets-crossing { at = @15.1.1 length = 2bars }
+  place crossing-line battery line-crossing { at = @15.1.1 length = 2bars }
+  marker summit { at = @17.1.1 }
+  place summit-trumpets trumpets trumpets-summit { at = @17.1.1 length = 4bars }
+  place summit-mellos mellos mellos-summit { at = @17.1.1 length = 4bars }
+  place summit-bones bones bones-summit { at = @17.1.1 length = 4bars }
+  place summit-sousas sousas sousas-summit { at = @17.1.1 length = 4bars }
+  place summit-line battery line-summit { at = @17.1.1 length = 4bars }
+  marker home { at = @21.1.1 }
+  place home-trumpets trumpets trumpets-home { at = @21.1.1 length = 4bars }
+  place home-mellos mellos mellos-home { at = @21.1.1 length = 4bars }
+  place home-bones bones bones-home { at = @21.1.1 length = 4bars }
+  place home-sousas sousas sousas-home { at = @21.1.1 length = 4bars }
+  place home-line battery line-home { at = @21.1.1 length = 4bars }
+}

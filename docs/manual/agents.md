@@ -1674,6 +1674,28 @@ with `usage`. `cicada params` without arguments prints the live-parameter
 registry, a JSON array of the paths scenes, automation and modulation reach,
 as it always has.
 
+Use `cicada params --scope library_patch --json` to list the factory sounds
+and `cicada params --voice felt-tines --json` to read one sound's controls.
+The Studio designer uses the same `addpreset` intent as `cicada apply`.
+This example blends in a plucked string as the player strikes harder.
+
+```json
+{"version": 1, "intents": [
+  {"kind": "addpreset", "preset": "felt-tines", "instrument": "night",
+   "track": "night-keys", "params": {"attack": 9},
+   "layer": {"preset": "wire-harp", "params": {"release": 540},
+             "soft": 0.1, "hard": 0.7}}
+]}
+```
+
+Each optional `params` object sets numeric defaults in that sound's units
+(both times above use milliseconds). Omit `layer` for one sound. With two
+sounds, the first sets the octave and voice mode. `soft` and `hard` are the
+second sound's share at the ends of the velocity range. Each runs from 0 to
+1 and defaults to 0.5. The result is a regular instrument declaration with
+`soft_mix` and `hard_mix` first for live control, then the two sets of
+controls prefixed with `a_` and `b_`. The track and instrument share one Undo.
+
 `cicada explain <owner>.<name> --json` gives one control and its owner, and
 `cicada explain <owner> --json` an owner and its controls (`cicada.explain.v1`,
 with `kind` `control` or `owner`). When a name is also a language construct

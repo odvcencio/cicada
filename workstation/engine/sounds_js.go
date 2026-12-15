@@ -62,41 +62,9 @@ func mountSounds(host enginewasm.Context) (enginewasm.Handle, error) {
 		cancel()
 		return nil, fmt.Errorf("sound browser is missing")
 	}
-	u.on(u.root, "input", func(e js.Value) {
-		input := e.Get("target")
-		if !input.Call("matches", "[data-sound-search]").Bool() {
-			return
-		}
-		query := strings.ToLower(input.Get("value").String())
-		rows := u.root.Call("querySelectorAll", "[data-instrument-patch]")
-		visible := 0
-		for i := 0; i < rows.Length(); i++ {
-			row := rows.Index(i)
-			match := strings.Contains(strings.ToLower(workspaceAttr(row, "data-sound-search-text")), query)
-			row.Set("hidden", !match)
-			if match {
-				visible++
-			}
-		}
-		u.root.Call("querySelector", "[data-sound-empty]").Set("hidden", visible != 0)
-	})
-	u.on(u.root, "click", func(e js.Value) {
-		row := e.Get("target").Call("closest", "[data-instrument-patch]")
-		if !workspacePresent(row) || !u.root.Call("contains", row).Bool() {
-			return
-		}
-		id := workspaceAttr(row, "data-instrument-patch")
-		rows := u.root.Call("querySelectorAll", "[data-instrument-patch]")
-		for i := 0; i < rows.Length(); i++ {
-			item := rows.Index(i)
-			item.Call("setAttribute", "aria-pressed", strconv.FormatBool(workspaceAttr(item, "data-instrument-patch") == id))
-		}
-		details := u.root.Call("querySelectorAll", "[data-sound-detail]")
-		for i := 0; i < details.Length(); i++ {
-			detail := details.Index(i)
-			detail.Set("hidden", workspaceAttr(detail, "data-sound-detail") != id)
-		}
-	})
+	if workspacePresent(u.root.Call("querySelector", "[data-sound-search]")) {
+		u.bindLibrary()
+	}
 	u.on(u.root, "click", func(e js.Value) {
 		button := e.Get("target").Call("closest", "[data-sound-preview], [data-sound-stop]")
 		if !workspacePresent(button) || !u.root.Call("contains", button).Bool() {
@@ -175,6 +143,66 @@ func mountSounds(host enginewasm.Context) (enginewasm.Handle, error) {
 			binding.fn.Release()
 		}
 	}), nil
+}
+
+func (u *soundsUI) bindLibrary() {
+	selectRow := func(id string) {
+		if u.selected != "" && u.selected != id {
+			// Never leave a different patch playing behind hidden controls.
+			u.stop("Preview stopped.")
+		}
+		rows := u.root.Call("querySelectorAll", "[data-instrument-patch]")
+		for i := 0; i < rows.Length(); i++ {
+			item := rows.Index(i)
+			item.Call("setAttribute", "aria-pressed", strconv.FormatBool(workspaceAttr(item, "data-instrument-patch") == id))
+		}
+		details := u.root.Call("querySelectorAll", "[data-sound-detail]")
+		for i := 0; i < details.Length(); i++ {
+			detail := details.Index(i)
+			detail.Set("hidden", workspaceAttr(detail, "data-sound-detail") != id)
+		}
+		u.root.Call("querySelector", ".selected-sound").Set("hidden", id == "")
+	}
+	apply := func(e js.Value) {
+		if !e.Get("target").Call("matches", "[data-sound-search], [data-sound-filter]").Bool() {
+			return
+		}
+		search := u.root.Call("querySelector", "[data-sound-search]")
+		filter := u.root.Call("querySelector", "[data-sound-filter]")
+		query := strings.Fields(strings.ToLower(search.Get("value").String()))
+		family := filter.Get("value").String()
+		rows := u.root.Call("querySelectorAll", "[data-instrument-patch]")
+		visible, selected := 0, ""
+		for i := 0; i < rows.Length(); i++ {
+			row := rows.Index(i)
+			match := family == "" || family == workspaceAttr(row, "data-sound-family")
+			text := strings.ToLower(workspaceAttr(row, "data-sound-search-text"))
+			for _, word := range query {
+				match = match && strings.Contains(text, word)
+			}
+			row.Set("hidden", !match)
+			if match {
+				visible++
+				if selected == "" || workspaceAttr(row, "aria-pressed") == "true" {
+					selected = workspaceAttr(row, "data-instrument-patch")
+				}
+			}
+		}
+		selectRow(selected)
+		u.root.Call("querySelector", "[data-sound-empty]").Set("hidden", visible != 0)
+		count := strconv.Itoa(visible) + " sounds"
+		if visible == 1 {
+			count = "1 sound"
+		}
+		u.root.Call("querySelector", "[data-sound-count]").Set("textContent", count)
+	}
+	u.on(u.root, "input", apply)
+	u.on(u.root, "click", func(e js.Value) {
+		row := e.Get("target").Call("closest", "[data-instrument-patch]")
+		if workspacePresent(row) {
+			selectRow(workspaceAttr(row, "data-instrument-patch"))
+		}
+	})
 }
 
 func (u *soundsUI) on(node js.Value, event string, handler func(js.Value)) {

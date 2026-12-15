@@ -161,7 +161,7 @@ var specs = [TotalProfileCount]Spec{
 	ProfileMellophone: {
 		LipStiffness: 1.04, BoreFeedback: 0.38, BoreReflectionMS: 3.8,
 		BellHighpassHz: 55, BellLowpassMinHz: 1250, BellLowpassHz: 4800,
-		FormantHz: [3]float32{620, 1550, 2850}, FormantGain: [3]float32{0.44, 0.40, 0.38}, FormantQ: 0.76,
+		FormantHz: [3]float32{620, 1420, 2850}, FormantGain: [3]float32{0.44, 0.46, 0.38}, FormantQ: 0.76,
 		BrillianceEdgeThreshold: 0.25, EdgeThreshold: 0.25, EdgeRiseMS: 45,
 		AttackMS: 24, LipLockCents: -14, LipLockMS: 28, ChiffGain: 0.15,
 		LowMinMIDI: 48, LowMaxMIDI: 58, MidMinMIDI: 59, MidMaxMIDI: 67, HighMinMIDI: 68, HighMaxMIDI: 79,
@@ -169,7 +169,7 @@ var specs = [TotalProfileCount]Spec{
 	ProfileTrombone: {
 		LipStiffness: 0.86, BoreFeedback: 0.41, BoreReflectionMS: 5.2,
 		BellHighpassHz: 35, BellLowpassMinHz: 980, BellLowpassHz: 3800,
-		FormantHz: [3]float32{460, 1250, 2250}, FormantGain: [3]float32{0.42, 0.38, 0.34}, FormantQ: 0.74,
+		FormantHz: [3]float32{460, 1330, 2250}, FormantGain: [3]float32{0.42, 0.44, 0.34}, FormantQ: 0.74,
 		BrillianceEdgeThreshold: 0.28, EdgeThreshold: 0.28, EdgeRiseMS: 58,
 		AttackMS: 25, LipLockCents: -18, LipLockMS: 34, ChiffGain: 0.14,
 		LowMinMIDI: 40, LowMaxMIDI: 51, MidMinMIDI: 52, MidMaxMIDI: 60, HighMinMIDI: 61, HighMaxMIDI: 72,

@@ -129,11 +129,15 @@ var intentDocs = map[string]typeDoc{
 	},
 	"AddPreset": {
 		Meaning: "inserts an authored instrument and its track in one edit",
+		Notes:   "The primary patch sets the register and polyphony. A layer adds independent controls and a velocity crossfade. Parameter values use Hz, ms or unitless numbers.",
 		Examples: []string{
 			"{\"kind\":\"addpreset\",\"preset\":\"warm-pad\",\"instrument\":\"pad\",\"track\":\"pad\"}",
+			"{\"kind\":\"addpreset\",\"preset\":\"felt-tines\",\"instrument\":\"night\",\"track\":\"night-keys\",\"params\":{\"attack\":9},\"layer\":{\"preset\":\"wire-harp\",\"soft\":0.1,\"hard\":0.7}}",
 		},
 		Fields: map[string]string{
 			"Instrument": "the name of the new instrument declaration",
+			"Layer":      "second sound mixed into the same voice, 50 percent at both ends by default",
+			"Params":     "numeric defaults keyed by patch control name",
 			"Preset":     "a built-in patch, such as warm-pad",
 			"Track":      "the name of the new track that plays it",
 		},
@@ -595,6 +599,15 @@ var intentDocs = map[string]typeDoc{
 			"Content": "the pattern or clip the placement plays",
 			"Length":  "length, such as \"2bars\" or \"960ticks\"",
 			"Track":   "the track that plays the placement",
+		},
+	},
+	"PresetLayer": {
+		Meaning: "sets the second sound and the velocity response of the blend",
+		Fields: map[string]string{
+			"Hard":   "share of the second sound at maximum velocity, 0 to 1",
+			"Params": "numeric defaults of the second sound",
+			"Preset": "second library patch",
+			"Soft":   "share of the second sound at minimum velocity, 0 to 1",
 		},
 	},
 	"PrintAsset": {

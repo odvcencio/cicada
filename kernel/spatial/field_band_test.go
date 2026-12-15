@@ -1726,3 +1726,452 @@ func TestFieldBusV25ConcertHallOpeningMonoAndBloom(t *testing.T) {
 		t.Fatalf("concert ProcessRanks allocs = %v, want 0", allocs)
 	}
 }
+
+// TestFieldBusV26Quad4LowMidCoherenceAndConcertMidrangeSpread verifies the
+// V26 upgrades: (a) in FieldViewField a 196 Hz burst has strongly positive
+// late L/R correlation with low mono fold loss (cascaded 240 Hz HPF on the
+// early+late side) while a 4 kHz right-only burst keeps a crisp,
+// right-dominant stand return near the 56 ms tap, (b) in
+// FieldViewConcertHall the 290-1500 Hz late tail at 4.40-5.40 s is wider
+// than -7.0 dB S/M while the opening 87/131 Hz timpani stays positively
+// correlated and sub-155 Hz residue clears faster than 440 Hz bloom, and
+// (c) both views remain allocation-free per ProcessSample.
+func TestFieldBusV26Quad4LowMidCoherenceAndConcertMidrangeSpread(t *testing.T) {
+	corrOf := func(oL, oR []float32, start, end int) float64 {
+		var mL, mR float64
+		for n := start; n < end; n++ {
+			mL += float64(oL[n])
+			mR += float64(oR[n])
+		}
+		cnt := float64(end - start)
+		mL /= cnt
+		mR /= cnt
+		var cv, vL, vR float64
+		for n := start; n < end; n++ {
+			dl := float64(oL[n]) - mL
+			dr := float64(oR[n]) - mR
+			cv += dl * dr
+			vL += dl * dl
+			vR += dr * dr
+		}
+		if vL == 0 || vR == 0 {
+			return 0
+		}
+		return cv / math.Sqrt(vL*vR)
+	}
+	monoLossDB := func(oL, oR []float32, start, end int) float64 {
+		var monoE, stereoE float64
+		for n := start; n < end; n++ {
+			l, r := float64(oL[n]), float64(oR[n])
+			m := 0.5 * (l + r)
+			monoE += m * m
+			stereoE += 0.5 * (l*l + r*r)
+		}
+		if monoE <= 0 || stereoE <= 0 {
+			return 999
+		}
+		return -10 * math.Log10(monoE/stereoE)
+	}
+
+	// (a1) Quad 4: 196 Hz mono burst, then silence. The 65-165 ms window
+	// isolates early+late wet before the first far tap (174 ms).
+	fieldCfg := DefaultFieldConfig(FieldViewField)
+	fieldCfg.DistanceMeters = 5
+	fieldBus := NewFieldBus(fieldTestRate, fieldCfg)
+	if want := 1 - math.Exp(-2*math.Pi*240/fieldTestRate); math.Abs(float64(fieldBus.fieldLowMonoAlpha)-want) > 0.01 {
+		t.Fatalf("fieldLowMonoAlpha = %g, want ~%g (240 Hz)", fieldBus.fieldLowMonoAlpha, want)
+	}
+	quadEnd := int(0.060 * fieldTestRate)
+	quadFrames := int(0.170 * fieldTestRate)
+	qL := make([]float32, quadFrames)
+	qR := make([]float32, quadFrames)
+	for n := 0; n < quadFrames; n++ {
+		var s float32
+		if n < quadEnd {
+			s = float32(math.Sin(2 * math.Pi * 196 * float64(n) / fieldTestRate))
+		}
+		qL[n], qR[n] = fieldBus.ProcessSample(s, s)
+	}
+	qStart, qEnd := int(0.065*fieldTestRate), int(0.165*fieldTestRate)
+	quadCorr := corrOf(qL, qR, qStart, qEnd)
+	quadLoss := monoLossDB(qL, qR, qStart, qEnd)
+	t.Logf("V26 Quad4 196 Hz late corr=%.3f monoLoss=%.2f dB (65-165 ms)", quadCorr, quadLoss)
+	if !(quadCorr > 0.30) {
+		t.Fatalf("196 Hz late L/R correlation = %.3f, want strongly positive (>0.30)", quadCorr)
+	}
+	if !(quadLoss < 1.5) {
+		t.Fatalf("196 Hz mono fold loss = %.2f dB, want < 1.5 dB", quadLoss)
+	}
+
+	// (a2) 4 kHz right-only burst: the stand return must stay crisp and
+	// right-dominant (the >240 Hz side is untouched by the v26 HPF).
+	rimCfg := DefaultFieldConfig(FieldViewField)
+	rimCfg.DistanceMeters = 2
+	rimBus := NewFieldBus(fieldTestRate, rimCfg)
+	rimBurstEnd := int(0.005 * fieldTestRate)
+	rimFrames := int(0.160 * fieldTestRate)
+	rL := make([]float32, rimFrames)
+	rR := make([]float32, rimFrames)
+	for n := 0; n < rimFrames; n++ {
+		var s float32
+		if n < rimBurstEnd {
+			s = float32(math.Sin(2 * math.Pi * 4000 * float64(n) / fieldTestRate))
+		}
+		rL[n], rR[n] = rimBus.ProcessSample(0, s)
+	}
+	winStart, winEnd := int(0.035*fieldTestRate), int(0.115*fieldTestRate)
+	eR, eL := windowEnergy(rR, winStart, winEnd), windowEnergy(rL, winStart, winEnd)
+	target := int(0.0585 * fieldTestRate) // 56 ms tap + burst centre
+	pk := peakNear(rR, target, int(0.006*fieldTestRate))
+	pkWindow := windowEnergy(rR, int(0.050*fieldTestRate), int(0.065*fieldTestRate))
+	pkRMS := math.Sqrt(pkWindow / float64(int(0.015*fieldTestRate)))
+	pkAmp := math.Abs(float64(rR[pk]))
+	crest := pkAmp / pkRMS
+	t.Logf("V26 4 kHz right stand return: eR=%g eL=%g peakAt=%.1f ms amp=%g crest=%.2f", eR, eL, float64(pk)/fieldTestRate*1000, pkAmp, crest)
+	if !(eR > 1.5*eL) {
+		t.Fatalf("4 kHz stand return not right-dominant: eR=%g eL=%g, want eR > 1.5*eL", eR, eL)
+	}
+	if na := pk - target; na < -int(0.006*fieldTestRate) || na > int(0.006*fieldTestRate) {
+		t.Fatalf("4 kHz stand return peak at frame %d, want near 56 ms tap (target %d ±6 ms)", pk, target)
+	}
+	if !(crest > 1.5) {
+		t.Fatalf("4 kHz stand return crest = %.2f, want > 1.5 (crisp discrete tap)", crest)
+	}
+
+	// (b1) Concert opening timpani: 87.3+131 Hz mono burst, then silence.
+	concertBus := NewFieldBus(fieldTestRate, DefaultConcertHallConfig())
+	timpEnd := int(0.180 * fieldTestRate)
+	timpFrames := int(0.400 * fieldTestRate)
+	oL := make([]float32, timpFrames)
+	oR := make([]float32, timpFrames)
+	for n := 0; n < timpFrames; n++ {
+		var s float32
+		if n < timpEnd {
+			s = float32(0.5 * (math.Sin(2*math.Pi*87.3*float64(n)/fieldTestRate) + math.Sin(2*math.Pi*131*float64(n)/fieldTestRate)))
+		}
+		oL[n], oR[n] = concertBus.ProcessSample(s, s)
+	}
+	openStart, openEnd := int(0.010*fieldTestRate), int(0.170*fieldTestRate)
+	openCorr := corrOf(oL, oR, openStart, openEnd)
+	openLoss := monoLossDB(oL, oR, openStart, openEnd)
+	t.Logf("V26 concert opening timpani corr=%.3f monoLoss=%.2f dB (10-170 ms)", openCorr, openLoss)
+	if !(openCorr > 0) {
+		t.Fatalf("concert opening timpani L/R correlation = %.3f, want positive", openCorr)
+	}
+
+	// (b2) Midrange bloom spread: mono 290-1500 Hz burst, then silence;
+	// measure S/M of the pure late tail at 4.40-5.40 s.
+	spreadBus := NewFieldBus(fieldTestRate, DefaultConcertHallConfig())
+	spreadFrames := int(5.5 * fieldTestRate)
+	spreadBurstEnd := int(0.300 * fieldTestRate)
+	bandFreqs := []float64{290, 440, 660, 1000, 1500}
+	var midE, sideE float64
+	spStart, spEnd := int(4.40*fieldTestRate), int(5.40*fieldTestRate)
+	for n := 0; n < spreadFrames; n++ {
+		var x float32
+		if n < spreadBurstEnd {
+			var v float64
+			for _, f := range bandFreqs {
+				v += math.Sin(2 * math.Pi * f * float64(n) / fieldTestRate)
+			}
+			x = float32(0.2 * v)
+		}
+		l, r := spreadBus.ProcessSample(x, x)
+		if n >= spStart && n < spEnd {
+			m := 0.5 * (float64(l) + float64(r))
+			s := 0.5 * (float64(l) - float64(r))
+			midE += m * m
+			sideE += s * s
+		}
+	}
+	if midE <= 0 {
+		t.Fatalf("concert late midrange tail silent at 4.40-5.40 s: midE=%g", midE)
+	}
+	smDB := 10 * math.Log10(sideE/midE)
+	t.Logf("V26 concert 290-1500 Hz tail 4.40-5.40 s: midE=%g sideE=%g S/M=%.2f dB", midE, sideE, smDB)
+	if !(smDB > -7.0) {
+		t.Fatalf("concert late tail S/M = %.2f dB, want > -7.0 dB", smDB)
+	}
+
+	// (b3) Sub-155 Hz residue still clears faster than midrange bloom.
+	tailEnergy := func(freq, startSec, endSec float64) float64 {
+		b := NewFieldBus(fieldTestRate, DefaultConcertHallConfig())
+		total := int(2.6 * fieldTestRate)
+		bEnd := int(0.300 * fieldTestRate)
+		s, e := int(startSec*fieldTestRate), int(endSec*fieldTestRate)
+		var en float64
+		for n := 0; n < total; n++ {
+			var x float32
+			if n < bEnd {
+				x = float32(math.Sin(2 * math.Pi * freq * float64(n) / fieldTestRate))
+			}
+			l, r := b.ProcessSample(x, x)
+			if n >= s && n < e {
+				en += float64(l)*float64(l) + float64(r)*float64(r)
+			}
+		}
+		return en
+	}
+	midTail := tailEnergy(440, 0.8, 1.3)
+	lowTail := tailEnergy(87.3, 0.8, 1.3)
+	t.Logf("V26 concert tails 0.8-1.3 s: 440Hz=%g 87Hz=%g ratio=%.3f", midTail, lowTail, lowTail/midTail)
+	if midTail <= 0 || !(lowTail < 0.5*midTail) {
+		t.Fatalf("sub-155 Hz residue not clearing: 87 Hz tail %g vs 440 Hz %g, want < 50%%", lowTail, midTail)
+	}
+
+	// (c) Allocation-free hot paths in both views.
+	if allocs := testing.AllocsPerRun(100, func() { fieldBus.ProcessSample(0.25, -0.25) }); allocs != 0 {
+		t.Fatalf("FieldViewField ProcessSample allocs = %v, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() { concertBus.ProcessSample(0.25, -0.25) }); allocs != 0 {
+		t.Fatalf("FieldViewConcertHall ProcessSample allocs = %v, want 0", allocs)
+	}
+}
+
+func v27CorrOf(oL, oR []float32, start, end int) float64 {
+	var mL, mR float64
+	for n := start; n < end; n++ {
+		mL += float64(oL[n])
+		mR += float64(oR[n])
+	}
+	cnt := float64(end - start)
+	mL /= cnt
+	mR /= cnt
+	var cv, vL, vR float64
+	for n := start; n < end; n++ {
+		dl := float64(oL[n]) - mL
+		dr := float64(oR[n]) - mR
+		cv += dl * dr
+		vL += dl * dl
+		vR += dr * dr
+	}
+	if vL == 0 || vR == 0 {
+		return 0
+	}
+	return cv / math.Sqrt(vL*vR)
+}
+
+func v27MonoLossDB(oL, oR []float32, start, end int) float64 {
+	var monoE, stereoE float64
+	for n := start; n < end; n++ {
+		l, r := float64(oL[n]), float64(oR[n])
+		m := 0.5 * (l + r)
+		monoE += m * m
+		stereoE += 0.5 * (l*l + r*r)
+	}
+	if monoE <= 0 || stereoE <= 0 {
+		return 999
+	}
+	return -10 * math.Log10(monoE/stereoE)
+}
+
+func v27GoertzelPower(samples []float32, start, end int, freq float64) float64 {
+	var re, im float64
+	for n := start; n < end; n++ {
+		phase := 2 * math.Pi * freq * float64(n-start) / fieldTestRate
+		x := float64(samples[n])
+		re += x * math.Cos(phase)
+		im -= x * math.Sin(phase)
+	}
+	scale := 2 / float64(end-start)
+	return (re*re + im*im) * scale * scale
+}
+
+// TestFieldBusV27ConcertHallNarrowbandChannelBalance verifies the v27
+// Hadamard FDN readout/injection: a 300 ms multi-tone burst in the concert
+// hall leaves a late tail (0.4-1.4 s) with no per-tone L/R lean, no
+// concentrated 359-379 Hz cluster, and broadband side energy above -7 dB S/M.
+func TestFieldBusV27ConcertHallNarrowbandChannelBalance(t *testing.T) {
+	tones1 := []float64{200, 280, 300, 340, 360, 380, 400, 500}
+	tones2 := []float64{290, 440, 660, 1000, 1500}
+	tones := append(append([]float64{}, tones1...), tones2...)
+	bus := NewFieldBus(fieldTestRate, DefaultConcertHallConfig())
+	frames := int(1.4 * fieldTestRate)
+	burstEnd := int(0.300 * fieldTestRate)
+	outL := make([]float32, frames)
+	outR := make([]float32, frames)
+	for n := 0; n < frames; n++ {
+		var s float64
+		if n < burstEnd {
+			for _, f := range tones {
+				s += 0.07 * math.Sin(2*math.Pi*f*float64(n)/fieldTestRate)
+			}
+		}
+		outL[n], outR[n] = bus.ProcessSample(float32(s), float32(s))
+	}
+	start, end := int(0.4*fieldTestRate), int(1.4*fieldTestRate)
+	var denom float64
+	for _, f := range tones {
+		pL := v27GoertzelPower(outL, start, end, f)
+		pR := v27GoertzelPower(outR, start, end, f)
+		if pL <= 0 || pR <= 0 {
+			t.Fatalf("v27 tone %.0f Hz: Goertzel power L=%g R=%g, want positive", f, pL, pR)
+		}
+		diffDB := math.Abs(10 * math.Log10(pR/pL))
+		t.Logf("v27 concert tone %.0f Hz L/R diff = %.2f dB", f, diffDB)
+		if diffDB > 2.5 {
+			t.Fatalf("v27 tone %.0f Hz L/R Goertzel diff = %.2f dB, want <= 2.5 dB", f, diffDB)
+		}
+		if f >= 155 && f <= 1000 {
+			denom += 0.5 * (pL + pR)
+		}
+	}
+	var cluster float64
+	for _, f := range []float64{359, 364, 369, 374, 379} {
+		cluster += 0.5 * (v27GoertzelPower(outL, start, end, f) + v27GoertzelPower(outR, start, end, f))
+	}
+	share := 100 * cluster / (denom + cluster)
+	t.Logf("v27 concert 359-379 Hz cluster share = %.2f%%", share)
+	if share > 25 {
+		t.Fatalf("v27 359-379 Hz cluster share = %.2f%%, want <= 25%% of 155-1000 Hz", share)
+	}
+	var monoE, sideE float64
+	for n := start; n < end; n++ {
+		l, r := float64(outL[n]), float64(outR[n])
+		m := 0.5 * (l + r)
+		sd := 0.5 * (l - r)
+		monoE += m * m
+		sideE += sd * sd
+	}
+	smDB := 10 * math.Log10(sideE/monoE)
+	t.Logf("v27 concert broadband S/M = %.2f dB", smDB)
+	if !(smDB > -7.0) {
+		t.Fatalf("v27 concert broadband S/M = %.2f dB, want > -7.0 dB", smDB)
+	}
+}
+
+// TestSectionStageV27Quad4BatteryDecayBalance verifies the v27 Quad 4
+// battery wet-pan compression: a right-panned battery burst keeps its
+// attack bias but decays channel-balanced and mono-coherent.
+func TestSectionStageV27Quad4BatteryDecayBalance(t *testing.T) {
+	seats := DefaultBandSeats()
+	seats[RankBattery].Pan = 0.34
+	stage := mustSectionStage(t, seats, DefaultBandFieldConfig(), 0)
+	frames := int(0.250 * fieldTestRate)
+	burstEnd := int(0.030 * fieldTestRate)
+	outL := make([]float32, frames)
+	outR := make([]float32, frames)
+	for n := 0; n < frames; n++ {
+		var s float32
+		if n < burstEnd {
+			s = float32(math.Sin(2 * math.Pi * 196 * float64(n) / fieldTestRate))
+		}
+		var in [RankGroupCount][2]float32
+		in[RankBattery] = [2]float32{s, s}
+		outL[n], outR[n] = stage.ProcessRanks(in)
+	}
+	attackEnd := int(0.030 * fieldTestRate)
+	eL := windowEnergy(outL, 0, attackEnd)
+	eR := windowEnergy(outR, 0, attackEnd)
+	t.Logf("v27 Quad4 battery attack 0-30ms L=%g R=%g", eL, eR)
+	if !(eR > eL) {
+		t.Fatalf("v27 Quad4 battery attack: R energy %g not > L energy %g (right bias lost)", eR, eL)
+	}
+	// Measure wet decay after RankBattery arrival (15.5 ms) + direct burst (30 ms)
+	// + SectionStage 4..22 ms ground taps finish (at 67.5 ms): 75-190 ms.
+	start, end := int(0.075*fieldTestRate), int(0.190*fieldTestRate)
+	dL := windowEnergy(outL, start, end)
+	dR := windowEnergy(outR, start, end)
+	if dL <= 0 || dR <= 0 {
+		t.Fatalf("v27 Quad4 battery decay: L=%g R=%g, want positive", dL, dR)
+	}
+	diffDB := math.Abs(10 * math.Log10(dR/dL))
+	corr := v27CorrOf(outL, outR, start, end)
+	loss := v27MonoLossDB(outL, outR, start, end)
+	t.Logf("v27 Quad4 battery decay 75-190ms diff=%.2f dB corr=%.3f monoLoss=%.2f dB", diffDB, corr, loss)
+	if !(corr >= 0.40) {
+		t.Fatalf("v27 Quad4 battery decay corr = %.3f, want >= 0.40", corr)
+	}
+	if !(loss <= 1.5) {
+		t.Fatalf("v27 Quad4 battery decay mono loss = %.2f dB, want <= 1.5 dB", loss)
+	}
+}
+
+// TestFieldBusV27FieldTailMonoVsFarWidth verifies the v27 field tail
+// low-mid side attenuation: a sustained low-mid pitched burst keeps a
+// mono-safe tail beyond 400 ms, and the hot paths stay allocation-free.
+func TestFieldBusV27FieldTailMonoVsFarWidth(t *testing.T) {
+	cfg := DefaultBandFieldConfig()
+	bus := NewFieldBus(fieldTestRate, cfg)
+	tones := []float64{180, 196, 220}
+	frames := fieldTestRate
+	burstEnd := int(0.300 * fieldTestRate)
+	outL := make([]float32, frames)
+	outR := make([]float32, frames)
+	for n := 0; n < frames; n++ {
+		var s float64
+		if n < burstEnd {
+			for _, f := range tones {
+				s += 0.2 * math.Sin(2*math.Pi*f*float64(n)/fieldTestRate)
+			}
+		}
+		outL[n], outR[n] = bus.ProcessSample(float32(s), float32(s))
+	}
+	// Measure true late tail (0.65-1.10s, after 336ms far bowl finishes at 636ms).
+	frames = int(1.15 * fieldTestRate)
+	outL = make([]float32, frames)
+	outR = make([]float32, frames)
+	bus.Reset()
+	for n := 0; n < frames; n++ {
+		var s float64
+		if n < burstEnd {
+			for _, f := range tones {
+				s += 0.2 * math.Sin(2*math.Pi*f*float64(n)/fieldTestRate)
+			}
+		}
+		outL[n], outR[n] = bus.ProcessSample(float32(s), float32(s))
+	}
+	start, end := int(0.650*fieldTestRate), int(1.100*fieldTestRate)
+	loss := v27MonoLossDB(outL, outR, start, end)
+	t.Logf("v27 field tail mono loss 650-1100ms = %.2f dB", loss)
+	if !(loss <= 1.6) {
+		t.Fatalf("v27 field tail mono loss = %.2f dB, want <= 1.6 dB", loss)
+	}
+	stage := mustSectionStage(t, DefaultBandSeats(), cfg, 0)
+	var frame [RankGroupCount][2]float32
+	frame[RankBattery] = [2]float32{0.25, -0.25}
+	bus.ProcessSample(0.25, -0.25)
+	stage.ProcessRanks(frame)
+	if allocs := testing.AllocsPerRun(100, func() { bus.ProcessSample(0.25, -0.25) }); allocs != 0 {
+		t.Fatalf("v27 ProcessSample allocs = %v, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() { stage.ProcessRanks(frame) }); allocs != 0 {
+		t.Fatalf("v27 ProcessRanks allocs = %v, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(10, func() { bus.SetConfig(cfg) }); allocs != 0 {
+		t.Fatalf("v27 SetConfig allocs = %v, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(10, func() { stage.SetFieldConfig(cfg) }); allocs != 0 {
+		t.Fatalf("v27 SetFieldConfig allocs = %v, want 0", allocs)
+	}
+}
+
+// Equal power in the two channels can hide cancellation when the two
+// channels are summed. Check the pitch itself in the late hall return.
+func TestConcertHallLowMidMonoFold(t *testing.T) {
+	const start, end = fieldTestRate / 2, 3 * fieldTestRate / 2
+	for _, freq := range []float64{290, 369, 440} {
+		bus := NewFieldBus(fieldTestRate, DefaultConcertHallConfig())
+		left, right, mid := make([]float32, end), make([]float32, end), make([]float32, end)
+		for n := 0; n < end; n++ {
+			var x float32
+			if n < fieldTestRate/3 {
+				x = float32(0.35 * math.Sin(2*math.Pi*freq*float64(n)/fieldTestRate))
+			}
+			left[n], right[n] = bus.ProcessSample(x, x)
+			mid[n] = (left[n] + right[n]) * 0.5
+		}
+		energy := func(y []float32) float64 {
+			// The diffuse return can shift a peak a few hertz either side.
+			var total float64
+			for f := freq - 10; f <= freq+10; f++ {
+				total += v27GoertzelPower(y, start, end, f)
+			}
+			return total
+		}
+		stereo, mono := (energy(left)+energy(right))/2, energy(mid)
+		if stereo <= 0 || mono < 0.5*stereo {
+			t.Errorf("%.0f Hz fold-down loses more than 3 dB: mono=%g stereo=%g", freq, mono, stereo)
+		}
+	}
+}
