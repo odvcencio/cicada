@@ -951,7 +951,9 @@ func bandApplyLoopPhase(voice *Voice, phase float64) bool {
 	} else if phase > 1 {
 		phase = 1
 	}
-	voice.phase = float64(region.LoopStart+region.Crossfade) + phase*float64(length-1)
+	// Round the offset before adding the loop origin on FMA-capable CPUs.
+	offset := float64(phase * float64(length-1))
+	voice.phase = float64(region.LoopStart+region.Crossfade) + offset
 	return true
 }
 

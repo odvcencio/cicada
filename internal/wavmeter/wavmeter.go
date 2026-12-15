@@ -52,27 +52,33 @@ func fail(code, format string, args ...any) *Error {
 // Report is the cicada.measure.v1 result for one file. Every measurement is a
 // pointer: a value that cannot be measured is null, never 0.
 type Report struct {
-	Path             string     `json:"path"`
-	Format           string     `json:"format,omitempty"`
-	Encoding         string     `json:"encoding,omitempty"`
-	SampleRate       int        `json:"sample_rate,omitempty"`
-	BitDepth         int        `json:"bit_depth,omitempty"`
-	Channels         int        `json:"channels,omitempty"`
-	Frames           *int64     `json:"frames"`
-	DurationSeconds  *float64   `json:"duration_seconds"`
-	IntegratedLUFS   *float64   `json:"integrated_lufs"`
-	LoudnessRangeLU  *float64   `json:"loudness_range_lu"`
-	MaxMomentaryLUFS *float64   `json:"max_momentary_lufs"`
-	MaxShortTermLUFS *float64   `json:"max_short_term_lufs"`
-	TruePeakDBTP     *float64   `json:"true_peak_dbtp"`
-	SamplePeakDBFS   *float64   `json:"sample_peak_dbfs"`
-	RMSDBFS          *float64   `json:"rms_dbfs"`
-	PLRDB            *float64   `json:"plr_db"`
-	CrestFactorDB    *float64   `json:"crest_factor_db"`
-	DCDBFS           []*float64 `json:"dc_dbfs"`
-	ClippedSamples   *int64     `json:"clipped_samples"`
-	Silent           *bool      `json:"silent"`
-	Error            *Error     `json:"error,omitempty"`
+	Path              string     `json:"path"`
+	Format            string     `json:"format,omitempty"`
+	Encoding          string     `json:"encoding,omitempty"`
+	SampleRate        int        `json:"sample_rate,omitempty"`
+	BitDepth          int        `json:"bit_depth,omitempty"`
+	Channels          int        `json:"channels,omitempty"`
+	Frames            *int64     `json:"frames"`
+	DurationSeconds   *float64   `json:"duration_seconds"`
+	IntegratedLUFS    *float64   `json:"integrated_lufs"`
+	LoudnessRangeLU   *float64   `json:"loudness_range_lu"`
+	MaxMomentaryLUFS  *float64   `json:"max_momentary_lufs"`
+	MaxShortTermLUFS  *float64   `json:"max_short_term_lufs"`
+	TruePeakDBTP      *float64   `json:"true_peak_dbtp"`
+	SamplePeakDBFS    *float64   `json:"sample_peak_dbfs"`
+	RMSDBFS           *float64   `json:"rms_dbfs"`
+	PLRDB             *float64   `json:"plr_db"`
+	CrestFactorDB     *float64   `json:"crest_factor_db"`
+	MaxBurstDB        *float64   `json:"max_burst_db"`
+	BurstAtSeconds    *float64   `json:"burst_at_seconds"`
+	BurstRMSDBFS      *float64   `json:"burst_rms_dbfs"`
+	MaxMonoLossDB     *float64   `json:"max_mono_loss_db"`
+	MonoLossAtSeconds *float64   `json:"mono_loss_at_seconds"`
+	MonoLossRMSDBFS   *float64   `json:"mono_loss_rms_dbfs"`
+	DCDBFS            []*float64 `json:"dc_dbfs"`
+	ClippedSamples    *int64     `json:"clipped_samples"`
+	Silent            *bool      `json:"silent"`
+	Error             *Error     `json:"error,omitempty"`
 }
 
 const blockFrames = 4096
@@ -81,6 +87,7 @@ const blockFrames = 4096
 // not report: per-channel DC, clipped samples and the all-zero test.
 type accumulator struct {
 	meter    *loudness.Meter
+	dynamics dynamics
 	channels int
 	left     []float32
 	right    []float32
@@ -98,7 +105,7 @@ func newAccumulator(rate, channels int) (*accumulator, error) {
 	if err != nil {
 		return nil, fail(CodeUnsupportedSampleRate, "sample rate %d Hz is not supported: the meter reads 44100, 48000 and 96000 Hz", rate)
 	}
-	return &accumulator{meter: m, channels: channels, left: make([]float32, blockFrames), right: make([]float32, blockFrames)}, nil
+	return &accumulator{meter: m, dynamics: dynamics{hop: rate / 20}, channels: channels, left: make([]float32, blockFrames), right: make([]float32, blockFrames)}, nil
 }
 
 // add takes one frame. clipped says that a channel sample sits at full scale.
@@ -110,16 +117,30 @@ func (a *accumulator) add(l, r float32, clipL, clipR bool) error {
 	a.n++
 	a.frames++
 	a.sum[0] += float64(l)
-	a.sumSq += float64(float64(l) * float64(l))
+	leftPower := float64(float64(l) * float64(l))
+	a.sumSq += leftPower
+	d := &a.dynamics
 	if clipL {
 		a.clipped++
 	}
 	if a.channels == 2 {
 		a.sum[1] += float64(r)
-		a.sumSq += float64(float64(r) * float64(r))
+		rightPower := float64(float64(r) * float64(r))
+		a.sumSq += rightPower
+		// Sum the pair first. Identical channels then accumulate exactly
+		// twice the folded power, even for a zero-dB mono loss limit.
+		d.stereo += leftPower + rightPower
+		fold := (float64(l) + float64(r)) * .5
+		d.mono += float64(fold * fold)
 		if clipR {
 			a.clipped++
 		}
+	} else {
+		d.stereo += leftPower
+	}
+	d.frames++
+	if d.frames == d.hop {
+		d.finishHop(a.channels)
 	}
 	if l != 0 || (a.channels == 2 && r != 0) {
 		a.nonZero = true
@@ -180,6 +201,8 @@ func (a *accumulator) finish(rep *Report) error {
 	if a.frames == 0 || !a.nonZero {
 		return nil
 	}
+	rep.MaxBurstDB, rep.BurstAtSeconds, rep.BurstRMSDBFS = a.dynamics.burst.report()
+	rep.MaxMonoLossDB, rep.MonoLossAtSeconds, rep.MonoLossRMSDBFS = a.dynamics.loss.report()
 	res := a.meter.Metrics()
 	rate := float64(rep.SampleRate)
 	// Integrated loudness needs one 400 ms block; the range and the

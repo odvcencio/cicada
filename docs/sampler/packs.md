@@ -59,6 +59,8 @@ for all four techniques on one track. In the
 switch from spiccato to pizzicato in bar 17. Both short articulations
 alternate takes. Use the single-technique packs for separate faders,
 as in [Sugar Plum Fairy](../../assets/sampler/demos/sugar-plum/README.md).
+For a slurred line, try [Arc](../../assets/sampler/demos/arc/README.md).
+It uses 16 virtual players on one recorded violin track.
 
 To build a pack with your own recordings, set the optional `articulation`
 field of a zone to `"pizzicato"`, `"spiccato"` or `"tremolo"`. Leave

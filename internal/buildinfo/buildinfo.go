@@ -17,7 +17,7 @@ var Version string
 
 // SoundRevision is the sound revision of this source tree. It increases when
 // a fix changes how existing songs sound. See docs/spec/sound-revisions.md.
-const SoundRevision = 2
+const SoundRevision = 3
 
 // Info is what a binary reports about itself.
 type Info struct {

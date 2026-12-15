@@ -1355,7 +1355,8 @@ the target, so nothing was written. Its error codes are `usage` (exit 2), and `r
 ## measure --json and version --json
 
 `cicada measure <file>... [--json] [--lufs T] [--lufs-tolerance 0.5]
-[--true-peak-max X] [--preset name]` measures any PCM 16, 24 or 32-bit, float32 or extensible
+[--true-peak-max X] [--burst-max dB] [--mono-loss-max dB] [--preset name]`
+measures any PCM 16, 24 or 32-bit, float32 or extensible
 WAV and any FLAC at 44,100, 48,000 or 96,000 Hz (mono or stereo), including
 files Cicada did not write. With `--json` it prints one `cicada.measure.v1`
 document with integrated loudness, loudness range, maximum momentary and
@@ -1369,6 +1370,16 @@ it, and each `integrated_lufs` check carries `tolerance`, the effective
 tolerance in LU. The exit status is 0
 when every file is measured and every check passes, 1 otherwise, and 2 for a
 usage error.
+
+`max_burst_db` and `max_mono_loss_db` give the largest local level rise and
+the largest level loss on summing to mono. `burst_at_seconds` and
+`mono_loss_at_seconds` give the start of the first 250 ms window with that
+value. `burst_rms_dbfs` and `mono_loss_rms_dbfs` report the original level
+in each window before any mono conversion. All three fields of a measurement
+are null if no window qualifies. The optional
+`--burst-max` and `--mono-loss-max` limits accept nonnegative dB values.
+An unavailable or excessive value fails the requested check. See
+[the measurement windows](exporting.md#find-a-volume-jump-or-a-part-that-disappears-in-mono).
 
 `cicada version [--json]` (also `--version`) prints `cicada <version>
 (<revision>) sound revision <n>`. With `--json` it prints `cicada.version.v1`:

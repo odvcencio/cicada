@@ -21,6 +21,20 @@ cicada v0.2.0 (0123456789ab) sound revision 2
 | --- | --- | --- |
 | 1 | v0.1.0 | The baseline: how every voice and processor sounded at v0.1.0. |
 | 2 | next release after v0.1.0 | Granular voice tuning fix: the granular voice now plays at the written pitch at every sample rate. Before, it was flat at 44.1 kHz and sharp at 96 kHz. Songs without a granular track render the same bytes. |
+| 3 | unreleased | A slurred recorded section enters the sustain at a different position for each player. |
+
+### Revision 3 and recorded sections
+
+On native playback, a recorded sampler with `players` greater than one
+used to start every player at the same sample on a successful legato join.
+The copies reinforced each other before drifting apart. Each player now
+enters at a repeatable position in the loop. Its pressure layers share that
+position. Single players, fresh attacks and unjoined notes keep their timing.
+
+In an eight-bar study for 16 violins, the median level difference between
+the start and body of 20 joined notes fell from +6.1 dB to −0.1 dB at
+48 kHz. The comparison uses stereo RMS from 40 to 170 ms and from 270 to
+540 ms after each onset. It excludes notes shorter than those windows.
 
 ### Revision 2: granular tuning
 

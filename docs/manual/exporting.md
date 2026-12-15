@@ -158,6 +158,30 @@ measured and passes, and 1 otherwise. `--preset <name>` checks a file against
 one of the delivery presets above. `--json` prints one `cicada.measure.v1`
 document.
 
+### Find a volume jump or a part that disappears in mono
+
+```sh
+cicada measure concert.wav --burst-max 6 --mono-loss-max 4
+```
+
+For each check the meter prints the largest change, its start time and
+the original RMS level of the 250 ms window. Play from a second before
+that time to hear the lead-in. The meter checks a window every 50 ms.
+
+- **Burst** measures how far the window's RMS level rises above the louder
+  of the two surrounding half seconds. It leaves 50 ms on either side of
+  the window. All three levels must exceed −50 dBFS. A sustained
+  increase has a loud neighbor, so a crescendo can pass this check.
+- **Mono loss** compares the average power of the stereo channels with
+  the power of their mono mix, `(L + R) / 2`. Identical channels lose
+  0 dB. A signal in just one channel loses about 3 dB. The reading stops
+  at 120 dB for cancellation. Only stereo windows above −50 dBFS qualify.
+
+The example limits are listening prompts. An intentional drum accent can
+exceed the burst limit. Omit the flags to report both values without
+enforcing a limit. A requested check fails if there is no eligible window,
+including a burst check on a clip shorter than 1.35 seconds.
+
 ## Stems
 
 Stems are stereo float32 WAV files rendered in one pass. In Studio, open

@@ -445,6 +445,8 @@ Flags:
   --lufs <LUFS>               integrated-loudness target to check
   --lufs-tolerance <LU>       loudness tolerance (default 0.5)
   --true-peak-max <dBTP>      true-peak ceiling to check
+  --burst-max <dB>            maximum 250 ms rise over both 500 ms neighbors
+  --mono-loss-max <dB>        maximum 250 ms level loss when folded to mono
   --preset <name>             check against a delivery preset (streaming, apple, ebu-r128, atsc-a85, cd); --lufs, --lufs-tolerance and --true-peak-max override its values
   --help                      show this help
 

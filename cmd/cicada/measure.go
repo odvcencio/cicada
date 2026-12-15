@@ -12,7 +12,7 @@ import (
 	"m31labs.dev/cicada/internal/wavmeter"
 )
 
-const measureUsage = "usage: cicada measure <file>... [--json] [--lufs T] [--lufs-tolerance 0.5] [--true-peak-max X] [--preset name]"
+const measureUsage = "usage: cicada measure <file>... [--json] [--lufs T] [--lufs-tolerance 0.5] [--true-peak-max X] [--burst-max dB] [--mono-loss-max dB] [--preset name]"
 
 // measureCheck is one pass or fail test of a measured value against a limit.
 type measureCheck struct {
@@ -44,7 +44,7 @@ type measureDocument struct {
 func measureCommand(args []string, stdout, stderr io.Writer) int {
 	var files []string
 	asJSON := false
-	var lufs, truePeakMax *float64
+	var lufs, truePeakMax, burstMax, monoLossMax *float64
 	tolerance := 0.5
 	toleranceSet := false
 	var preset *delivery.Preset
@@ -87,7 +87,9 @@ func measureCommand(args []string, stdout, stderr io.Writer) int {
 			preset = &found
 			continue
 		}
-		if name != "--lufs" && name != "--lufs-tolerance" && name != "--true-peak-max" {
+		switch name {
+		case "--lufs", "--lufs-tolerance", "--true-peak-max", "--burst-max", "--mono-loss-max":
+		default:
 			return usage("unknown flag " + name)
 		}
 		if !hasValue {
@@ -111,6 +113,15 @@ func measureCommand(args []string, stdout, stderr io.Writer) int {
 			tolerance, toleranceSet = number, true
 		case "--true-peak-max":
 			truePeakMax = &number
+		case "--burst-max", "--mono-loss-max":
+			if number < 0 {
+				return usage(name + " must not be negative")
+			}
+			if name == "--burst-max" {
+				burstMax = &number
+			} else {
+				monoLossMax = &number
+			}
 		}
 	}
 	if len(files) == 0 {
@@ -163,10 +174,14 @@ func measureCommand(args []string, stdout, stderr io.Writer) int {
 					entry.Checks = append(entry.Checks, measureCheck{Name: "bit_depth", Value: &value, Limit: limit, Pass: value == limit})
 				}
 			}
-			if truePeakMax != nil {
-				pass := report.TruePeakDBTP != nil && *report.TruePeakDBTP <= *truePeakMax
-				entry.Checks = append(entry.Checks, measureCheck{Name: "true_peak_dbtp", Value: report.TruePeakDBTP, Limit: *truePeakMax, Pass: pass})
+			ceiling := func(name string, value, limit *float64) {
+				if limit != nil {
+					entry.Checks = append(entry.Checks, measureCheck{Name: name, Value: value, Limit: *limit, Pass: value != nil && *value <= *limit})
+				}
 			}
+			ceiling("true_peak_dbtp", report.TruePeakDBTP, truePeakMax)
+			ceiling("max_burst_db", report.MaxBurstDB, burstMax)
+			ceiling("max_mono_loss_db", report.MaxMonoLossDB, monoLossMax)
 			for _, c := range entry.Checks {
 				if !c.Pass {
 					doc.OK = false
@@ -227,6 +242,16 @@ func writeMeasureText(w io.Writer, doc measureDocument) {
 		fmt.Fprintf(w, "  rms          %s\n", measureValue(f.RMSDBFS, "dBFS"))
 		fmt.Fprintf(w, "  plr          %s\n", measureValue(f.PLRDB, "dB"))
 		fmt.Fprintf(w, "  crest        %s\n", measureValue(f.CrestFactorDB, "dB"))
+		for _, peak := range []struct {
+			label         string
+			db, at, level *float64
+		}{{"burst", f.MaxBurstDB, f.BurstAtSeconds, f.BurstRMSDBFS}, {"mono loss", f.MaxMonoLossDB, f.MonoLossAtSeconds, f.MonoLossRMSDBFS}} {
+			fmt.Fprintf(w, "  %-13s%s", peak.label, measureValue(peak.db, "dB"))
+			if peak.at != nil {
+				fmt.Fprintf(w, " at %.2f s (%s RMS)", *peak.at, measureValue(peak.level, "dBFS"))
+			}
+			fmt.Fprintln(w)
+		}
 		for ch, dc := range f.DCDBFS {
 			fmt.Fprintf(w, "  dc ch%d       %s\n", ch+1, measureValue(dc, "dBFS"))
 		}

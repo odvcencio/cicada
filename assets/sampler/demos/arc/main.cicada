@@ -1,0 +1,67 @@
+cicada 2
+
+title "Arc • a study for sixteen violins"
+
+tempo 100
+
+meter 4/4
+
+key d minor
+
+seed 527
+
+sampler desk_orchestral_violin {
+  pack = "packs/orchestral_violin/manifest.json"
+  sha256 = "90c6cf9072810816010ecb1a13ee2fc3cfe9dbdd5eca4e0941c45e48482458c8"
+  root = g4
+  voices = 32
+  players = 16
+  attack = 19ms
+  release = 146ms
+}
+
+track firsts desk_orchestral_violin {
+  level = 3dB
+  trim = 12dB
+}
+
+master {
+  level = 0dB
+}
+
+arrange {
+  place cantilena firsts song { at = @1.1.1 length = 8bars }
+}
+
+pattern song performance length = 30720ticks {
+  // Leave eight ticks between gates so the next bow can join.
+  note 62 at = 0ticks length = 1432ticks velocity = 72;
+  note 69 at = 1440ticks length = 472ticks velocity = 72 articulation = legato;
+  note 70 at = 1920ticks length = 952ticks velocity = 72 articulation = legato;
+  note 64 at = 2880ticks length = 952ticks velocity = 72 articulation = legato;
+  note 65 at = 3840ticks length = 952ticks velocity = 74 articulation = legato;
+  note 67 at = 4800ticks length = 952ticks velocity = 74 articulation = legato;
+  note 69 at = 5760ticks length = 1912ticks velocity = 74 articulation = legato;
+  note 72 at = 7680ticks length = 1432ticks velocity = 72 articulation = legato;
+  note 70 at = 9120ticks length = 472ticks velocity = 72 articulation = legato;
+  note 69 at = 9600ticks length = 952ticks velocity = 72 articulation = legato;
+  note 65 at = 10560ticks length = 952ticks velocity = 72 articulation = legato;
+  note 64 at = 11520ticks length = 952ticks velocity = 65 articulation = legato;
+  note 61 at = 12480ticks length = 952ticks velocity = 65 articulation = legato;
+  note 57 at = 13440ticks length = 1432ticks velocity = 65 articulation = legato;
+  // The opening returns after a breath, now rising to F5.
+  note 62 at = 15360ticks length = 1432ticks velocity = 78;
+  note 69 at = 16800ticks length = 472ticks velocity = 78 articulation = legato;
+  note 70 at = 17280ticks length = 952ticks velocity = 78 articulation = legato;
+  note 76 at = 18240ticks length = 952ticks velocity = 78 articulation = legato;
+  note 77 at = 19200ticks length = 952ticks velocity = 84 articulation = legato;
+  note 76 at = 20160ticks length = 472ticks velocity = 84 articulation = legato;
+  note 74 at = 20640ticks length = 472ticks velocity = 84 articulation = legato;
+  note 72 at = 21120ticks length = 952ticks velocity = 84 articulation = legato;
+  note 70 at = 22080ticks length = 952ticks velocity = 84 articulation = legato;
+  note 69 at = 23040ticks length = 1432ticks velocity = 74 articulation = legato;
+  note 67 at = 24480ticks length = 472ticks velocity = 74 articulation = legato;
+  note 65 at = 24960ticks length = 952ticks velocity = 74 articulation = legato;
+  note 64 at = 25920ticks length = 952ticks velocity = 74 articulation = legato;
+  note 62 at = 26880ticks length = 3832ticks velocity = 65 articulation = legato;
+}
