@@ -843,11 +843,46 @@ history remains private to the workspace owner.
 
 ## Mixer and instruments
 
+### Arrange a passage in Ensemble
+
+Open [Sea Glass](../../examples/songs/sea-glass.cicada) and choose **Library →
+Sounds → Ensemble**. You can also open Ensemble from a played pattern.
+Select a pattern and press **Load**. Brighter marks show harder attacks.
+
+1. Load `call` and choose **Voice**. Pick `question`, type `oo-ah ee oh`
+   and set **Harmony** to −12. Press **Preview score** to see the changes.
+   **Apply** adds an editable Cantabile instrument, track and copy of the
+   melody. The reprise stays as written. One Undo removes the whole edit.
+2. Load `tide` in **Guitar**. Try alternate strokes 18 ticks apart with
+   30% mute. The picking order reverses on chords and skips single notes.
+   A zero drive leaves the amp out. A zero bend keeps existing gestures.
+3. In **Section**, double the same passage with two bowed players. Each gets
+   an independent sound and part. Select both tracks in **Stage** to place
+   them left and right. Depth changes their direct levels and room sends.
+   The next section in the same room uses the existing reverb settings.
+
+**Touch** reshapes the original pattern's dynamics and timing. **Motif**
+adds a quieter answer or reverses the phrase. These edits affect every
+placement of the pattern. To hear an answer that extends past a placement,
+lengthen the placement. **Conductor** writes a tempo at each bar line and
+optional level curves for up to six tracks over up to sixteen bars.
+
+**Voice** uses one vowel per onset. A chord shares a vowel. Hyphens and spaces
+split syllables and `_` carries the last vowel. The score stores editable
+bend, pressure and timbre points. It does not synthesize consonants or keep
+the lyric text. Start with notes free of existing gestures.
+
+For a recorded sample pack, **Players** lists the section sizes in the
+current score. Select a part to see its settings. Other parts that share
+its sampler light up too. Set **Players per note** and **Voice reserve** together.
+A section of eight needs sixteen voices to overlap two notes. All tracks
+using that sampler inherit the edit. Multiple players use the native engine.
+
 ### Build a sound that changes with your touch
 
 1. Open **Library → Sounds**, choose **Keys** and search for `felt`. Select
-   **Felt tines** and choose **Shape & layer**. Every sound in the six
-   families opens in the designer. You can also open **Sound designer**
+   **Felt tines** and choose **Shape & layer**. Each of the 42 factory sounds opens
+   in the designer. You can also open **Sound designer**
    directly to start with two layers.
 2. Choose **Wire harp** for **Layer B**. Try **Rise** to bring out the
    strings on harder notes. **Soft** and **Hard** set the percentage of B
@@ -875,9 +910,18 @@ library. Filter by tags or favorites, preview a saved version, and load it
 onto a track in the open song.
 [Reuse a sampled instrument](recording-instruments.md#reuse-the-instrument-in-another-song)
 
-In **Sounds → Sample packs**, prepare a recorded acoustic instrument. The
-catalog includes concert flute, French horn, pizzicato upright bass, cello
-section, staccato clarinet, and marimba. Studio shows the playable range,
+In **Sounds → Sample packs**, prepare a recorded acoustic instrument.
+Choose **Orchestral violin**, **Orchestral viola** or **Orchestral cello**
+to switch between sustained bows, short bouncing strokes (spiccato),
+plucks (pizzicato) and repeated bow strokes (tremolo) on one track.
+In Live, choose **Articulation** before you play. In Clip, select a note
+to change its stroke. Single-technique packs are available for smaller
+downloads. The upright bass plays pizzicato. For winds, try flute, oboe,
+clarinet or bassoon. The
+catalog also includes staccato clarinet, French horn, marimba, marching
+battery and short and held trumpet, horn, trombone and tuba. The marching packs include
+`section.cicada` for playing a shared phrase with separate players.
+Studio shows the playable range,
 articulation, and download size. Use **Choose a sample pack** in Device to
 keep that track selected as the destination. The preview favors a note with
 recorded dynamics near the middle of the range. It plays three velocities
@@ -1013,10 +1057,13 @@ correlation bar. The surface stops polling
 when you leave the mixer. Offline export still provides the final loudness
 verification.
 
-**Instruments** offers six starting patches: Warm pad, Wide strings, Poly brass,
-Silk pluck, Round bass, and Soft bell. **Add instrument and track** saves an
-editable graph and its track in one Undo step. Five patches have eight-note
-polyphony; Round bass is monophonic. Choose the new track in **Live** to play
+Try **Keys → Celesta** in the sound library. Play the same note softly
+and firmly. The harder strike brings out the steel bar. In **Shape & layer**,
+lower **Steel** to soften that metallic edge or raise **Felt** to hear more
+of the hammer. **Release** sets how long the note rings after you lift a key.
+
+**Add instrument and track** saves an editable graph and its track in one
+Undo step. Choose the new track in **Live** to play
 it using the on-screen keyboard, typing keyboard, or MIDI. Bind a notes pattern
 in **Arrange** to sequence it and include it in WAV exports.
 

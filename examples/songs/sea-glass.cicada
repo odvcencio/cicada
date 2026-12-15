@@ -1,0 +1,277 @@
+// Sea Glass · Load tide in Ensemble to write another guitar part.
+// Try the four-note answer on call, or give its four onsets new vowels.
+cicada 2
+title "Sea Glass"
+tempo 94
+key d major
+seed 1902
+
+fx room reverb {
+  size = 1.06
+  predelay = 22ms
+  decay = 2.2s
+  highpass = 144Hz
+  damp = 7800Hz
+  mix = 1
+}
+
+instrument felt-upright {
+  param brightness = 3600Hz
+  param detune = 0.005
+  param felt = 0.16
+  param attack = 3ms
+  param decay = 1350ms
+  param sustain = 0.15
+  param release = 320ms
+  voice poly {
+    let amp = adsr(gate, attack, decay, sustain, release)
+    let hammer = adsr(gate, 1ms, 90ms, 0, 50ms)
+    let string = sine(pitch) * 0.58 + sine(pitch * exp2(detune)) * 0.24
+    let oct = sine(pitch * 2.004) * 0.19
+    let body = string + oct * (0.35 + amp)
+    let hit = noise() * felt * hammer
+    out = lowpass(body + hit, brightness * exp2(amp * velocity + hammer)) * amp * velocity * 0.09
+  }
+}
+track keys felt-upright { level = -3dB pan = -0.26 send room = -10dB }
+
+instrument bow-desk {
+  param brightness = 1800Hz
+  param resonance = 0.14
+  param vibrato_depth = 0.010
+  param motion = 0.20
+  param strike = 0.42
+  param attack = 240ms
+  param decay = 650ms
+  param release = 580ms
+  voice poly {
+    let vib_on = adsr(gate, 620ms, 950ms, 1, 420ms)
+    let fund = pitch * exp2(lfo(5.1Hz, sine, note) * vibrato_depth * vib_on)
+    let body = sine(fund) + saw(fund) * 0.48
+    let ros = env(gate, 165ms)
+    let scrape = highpass(noise(), 3000Hz) * ros * strike * velocity
+    let sway = lfo(0.27Hz, sine, note)
+    let amp = adsr(gate, attack, decay, 0.85, release)
+    out = svf(body + scrape, brightness * exp2(amp * 0.6 + sway * motion), resonance) * amp * velocity * 0.09
+  }
+}
+track viola bow-desk { level = -7dB pan = 0.25 send room = -10dB }
+
+instrument bridge-pick {
+  param brightness = 4300Hz
+  param resonance = 0.12
+  param strike = 0.32
+  param motion = 0.1
+  param attack = 2ms
+  param decay = 1050ms
+  param release = 190ms
+  voice poly {
+    let amp = adsr(gate, attack, decay, 0, release)
+    let pick = env(gate, 48ms)
+    let drift = lfo(0.31Hz, sine) * motion
+    let wire = sine(pitch) + sine(pitch * 2.003) * 0.26 + saw(pitch) * 0.1
+    let scrape = highpass(noise(), 2600Hz) * strike
+    out = svf(wire + scrape * pick * velocity, brightness * exp2(amp * 1.6 + drift), resonance) * amp * (0.32 + velocity * 0.68) * 0.088
+  }
+}
+track nylon bridge-pick { level = -7dB pan = 0.41 send room = -10dB }
+
+instrument cantabile {
+  param attack = 37ms
+  param release = 160ms
+  param air = 0.15
+  param resonance = 0.47
+  param vibrato_depth = 0.003
+  voice poly {
+    let drift = pitch * exp2(lfo(5.3Hz, sine, note) * vibrato_depth)
+    let spread = clamp(timbre * 2 - 1, 0, 1)
+    let first = 350Hz + 830Hz * timbre - 850Hz * spread
+    let second = 810Hz + 1470Hz * timbre
+    let hiss = noise() * air
+    let breath = saw(drift) + hiss
+    let mouth = svf(highpass(breath, 260Hz), first, resonance) + svf(highpass(breath, 770Hz), second, resonance)
+    let amp = adsr(gate, attack, 360ms, 0.83, release)
+    out = (sine(drift) * 0.61 + mouth * (0.55 + pressure)) * velocity * amp * 0.115
+  }
+}
+track alto cantabile { level = -10dB pan = -0.12 send room = -10dB }
+
+instrument cane-reed {
+  param brightness = 1550Hz
+  param resonance = 0.18
+  param air = 0.24
+  param motion = 0.18
+  param attack = 62ms
+  param decay = 520ms
+  param sustain = 0.82
+  param release = 260ms
+  voice poly {
+    let reed = sine(pitch) * 0.62 + pulse(pitch, 0.5) * 0.22 + sine(pitch * 3) * 0.16
+    let puff = env(gate, 150ms)
+    let sway = lfo(0.31Hz, sine, note)
+    let drift = sway * motion
+    let breath = noise() * air * (0.4 + puff + drift)
+    let amp = adsr(gate, attack, decay, sustain, release)
+    out = svf(reed + breath, brightness * exp2(velocity * 0.4 + drift), resonance) * amp * velocity * 0.09
+  }
+}
+track reed cane-reed { level = -5dB pan = 0.04 send room = -10dB }
+
+pattern tide performance length=30720ticks {
+  note 47 at=27ticks length=1435ticks velocity=84;
+  note 54 at=27ticks length=1435ticks velocity=68;
+  note 57 at=27ticks length=1435ticks velocity=78;
+  note 62 at=27ticks length=1435ticks velocity=74;
+  note 54 at=1920ticks length=425ticks velocity=66;
+  note 62 at=2400ticks length=425ticks velocity=72;
+  note 57 at=2880ticks length=425ticks velocity=66;
+  note 43 at=3867ticks length=1435ticks velocity=84;
+  note 50 at=3867ticks length=1435ticks velocity=68;
+  note 59 at=3867ticks length=1435ticks velocity=78;
+  note 66 at=3867ticks length=1435ticks velocity=74;
+  note 50 at=5760ticks length=425ticks velocity=66;
+  note 66 at=6240ticks length=425ticks velocity=72;
+  note 59 at=6720ticks length=425ticks velocity=66;
+  note 38 at=7707ticks length=1435ticks velocity=84;
+  note 50 at=7707ticks length=1435ticks velocity=68;
+  note 57 at=7707ticks length=1435ticks velocity=78;
+  note 64 at=7707ticks length=1435ticks velocity=74;
+  note 50 at=9600ticks length=425ticks velocity=66;
+  note 64 at=10080ticks length=425ticks velocity=72;
+  note 57 at=10560ticks length=425ticks velocity=66;
+  note 45 at=11547ticks length=1435ticks velocity=84;
+  note 52 at=11547ticks length=1435ticks velocity=68;
+  note 59 at=11547ticks length=1435ticks velocity=78;
+  note 61 at=11547ticks length=1435ticks velocity=74;
+  note 52 at=13440ticks length=425ticks velocity=66;
+  note 61 at=13920ticks length=425ticks velocity=72;
+  note 59 at=14400ticks length=425ticks velocity=66;
+  note 47 at=15387ticks length=1435ticks velocity=84;
+  note 54 at=15387ticks length=1435ticks velocity=68;
+  note 62 at=15387ticks length=1435ticks velocity=78;
+  note 69 at=15387ticks length=1435ticks velocity=74;
+  note 54 at=17280ticks length=425ticks velocity=66;
+  note 69 at=17760ticks length=425ticks velocity=72;
+  note 62 at=18240ticks length=425ticks velocity=66;
+  note 43 at=19227ticks length=1435ticks velocity=84;
+  note 50 at=19227ticks length=1435ticks velocity=68;
+  note 59 at=19227ticks length=1435ticks velocity=78;
+  note 66 at=19227ticks length=1435ticks velocity=74;
+  note 50 at=21120ticks length=425ticks velocity=66;
+  note 66 at=21600ticks length=425ticks velocity=72;
+  note 59 at=22080ticks length=425ticks velocity=66;
+  note 45 at=23067ticks length=1435ticks velocity=84;
+  note 52 at=23067ticks length=1435ticks velocity=68;
+  note 57 at=23067ticks length=1435ticks velocity=78;
+  note 62 at=23067ticks length=1435ticks velocity=74;
+  note 52 at=24960ticks length=425ticks velocity=66;
+  note 62 at=25440ticks length=425ticks velocity=72;
+  note 57 at=25920ticks length=425ticks velocity=66;
+  note 38 at=26907ticks length=2180ticks velocity=84;
+  note 50 at=26907ticks length=2180ticks velocity=68;
+  note 57 at=26907ticks length=2180ticks velocity=78;
+  note 66 at=26907ticks length=2180ticks velocity=74;
+}
+
+pattern ground performance length=30720ticks {
+  note 59 at=25ticks length=3580ticks velocity=60;
+  note 55 at=3861ticks length=3580ticks velocity=65;
+  note 50 at=7705ticks length=3580ticks velocity=70;
+  note 57 at=11533ticks length=3580ticks velocity=75;
+  note 59 at=15371ticks length=3580ticks velocity=79;
+  note 55 at=19234ticks length=3580ticks velocity=85;
+  note 57 at=23073ticks length=3580ticks velocity=89;
+  note 50 at=26905ticks length=3580ticks velocity=94;
+}
+
+pattern call performance length=7680ticks {
+  note 66 at=28ticks length=1290ticks velocity=84;
+  note 69 at=1435ticks length=420ticks velocity=74;
+  note 71 at=1940ticks length=1860ticks velocity=91;
+  note 69 at=3900ticks length=2850ticks velocity=82;
+}
+
+pattern echo performance length=7680ticks {
+  note 64 at=36ticks length=1690ticks velocity=85 {
+    gesture at=0ticks bend=-24ct pressure=0.43503934 timbre=0;
+    gesture at=422ticks bend=0ct pressure=0.6692913 timbre=0;
+    gesture at=1689ticks bend=0ct pressure=0.53543305 timbre=0;
+  }
+  note 62 at=1960ticks length=735ticks velocity=77 {
+    gesture at=0ticks bend=-24ct pressure=0.39409447 timbre=0.5;
+    gesture at=183ticks bend=0ct pressure=0.6062992 timbre=0.5;
+    gesture at=734ticks bend=0ct pressure=0.48503938 timbre=0.5;
+  }
+  note 66 at=2860ticks length=650ticks velocity=82 {
+    gesture at=0ticks bend=-24ct pressure=0.419685 timbre=1;
+    gesture at=162ticks bend=0ct pressure=0.6456693 timbre=1;
+    gesture at=649ticks bend=0ct pressure=0.51653546 timbre=1;
+  }
+  note 62 at=3900ticks length=3380ticks velocity=84 {
+    gesture at=0ticks bend=-24ct pressure=0.42992124 timbre=0.25;
+    gesture at=845ticks bend=0ct pressure=0.6614173 timbre=0.25;
+    gesture at=3379ticks bend=0ct pressure=0.52913386 timbre=0.25;
+  }
+}
+
+pattern shore performance length=30720ticks {
+  note 54 at=51ticks length=1153ticks velocity=81;
+  note 57 at=73ticks length=1137ticks velocity=79;
+  note 62 at=95ticks length=1121ticks velocity=77;
+  note 62 at=1971ticks length=891ticks velocity=69;
+  note 57 at=1993ticks length=875ticks velocity=67;
+  note 54 at=2015ticks length=858ticks velocity=65;
+  note 50 at=3891ticks length=1153ticks velocity=81;
+  note 59 at=3913ticks length=1137ticks velocity=79;
+  note 66 at=3935ticks length=1121ticks velocity=77;
+  note 66 at=5811ticks length=891ticks velocity=69;
+  note 59 at=5833ticks length=875ticks velocity=67;
+  note 50 at=5855ticks length=858ticks velocity=65;
+  note 50 at=7731ticks length=1153ticks velocity=81;
+  note 57 at=7753ticks length=1137ticks velocity=79;
+  note 64 at=7775ticks length=1121ticks velocity=77;
+  note 64 at=9651ticks length=891ticks velocity=69;
+  note 57 at=9673ticks length=875ticks velocity=67;
+  note 50 at=9695ticks length=858ticks velocity=65;
+  note 52 at=11571ticks length=1153ticks velocity=81;
+  note 59 at=11593ticks length=1137ticks velocity=79;
+  note 61 at=11615ticks length=1121ticks velocity=77;
+  note 61 at=13491ticks length=891ticks velocity=69;
+  note 59 at=13513ticks length=875ticks velocity=67;
+  note 52 at=13535ticks length=858ticks velocity=65;
+  note 54 at=15411ticks length=1153ticks velocity=81;
+  note 62 at=15433ticks length=1137ticks velocity=79;
+  note 69 at=15455ticks length=1121ticks velocity=77;
+  note 69 at=17331ticks length=891ticks velocity=69;
+  note 62 at=17353ticks length=875ticks velocity=67;
+  note 54 at=17375ticks length=858ticks velocity=65;
+  note 50 at=19251ticks length=1153ticks velocity=81;
+  note 59 at=19273ticks length=1137ticks velocity=79;
+  note 66 at=19295ticks length=1121ticks velocity=77;
+  note 66 at=21171ticks length=891ticks velocity=69;
+  note 59 at=21193ticks length=875ticks velocity=67;
+  note 50 at=21215ticks length=858ticks velocity=65;
+  note 52 at=23091ticks length=1153ticks velocity=81;
+  note 57 at=23113ticks length=1137ticks velocity=79;
+  note 62 at=23135ticks length=1121ticks velocity=77;
+  note 62 at=25011ticks length=891ticks velocity=69;
+  note 57 at=25033ticks length=875ticks velocity=67;
+  note 52 at=25055ticks length=858ticks velocity=65;
+  note 50 at=26931ticks length=1153ticks velocity=81;
+  note 57 at=26953ticks length=1137ticks velocity=79;
+  note 66 at=26975ticks length=1121ticks velocity=77;
+}
+
+arrange {
+  tempo @1.1.1 94
+  tempo @5.1.1 98
+  tempo @7.1.1 93
+  tempo @8.1.1 81
+  place keyboard keys tide { at = @1.1.1 length = 8bars }
+  place bass viola ground { at = @1.1.1 length = 8bars }
+  place guitar nylon shore { at = @1.1.1 length = 8bars }
+  place question reed call { at = @1.1.1 length = 2bars }
+  place reprise reed call { at = @5.1.1 length = 2bars }
+  place reply alto echo { at = @3.1.1 length = 2bars }
+  place goodbye alto echo { at = @7.1.1 length = 2bars }
+}

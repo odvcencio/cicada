@@ -5,11 +5,17 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"testing/fstest"
 
 	"m31labs.dev/cicada/host/instrumentpack"
+	"m31labs.dev/cicada/notation"
+	"m31labs.dev/cicada/project"
+	"m31labs.dev/cicada/render"
 )
 
 func TestAcousticMappingKeepsLoopTuningAndPerKeyDynamics(t *testing.T) {
@@ -19,6 +25,7 @@ func TestAcousticMappingKeepsLoopTuningAndPerKeyDynamics(t *testing.T) {
 		Root: 60, Start: 120, LoopStart: 780, LoopEnd: 7200, Crossfade: 220, TuneCents: 8.4}
 	loud := soft
 	loud.Path, loud.Layer = "loud.wav", 1
+	loud.Gain = 1.375
 	high := soft
 	high.Path, high.Root = "high.wav", 67
 	sound := AcousticSound{ID: "fixture", Name: "Fixture", low: 60, high: 69, alternates: 1, releaseMS: 220}
@@ -30,7 +37,7 @@ func TestAcousticMappingKeepsLoopTuningAndPerKeyDynamics(t *testing.T) {
 	}
 	wantVelocities := [][2]int{{1, 63}, {64, 127}, {1, 127}}
 	for i, z := range pack.Manifest.Zones {
-		if !z.Loop || z.LoopStart != soft.LoopStart || z.LoopEnd != soft.LoopEnd || z.Crossfade != soft.Crossfade ||
+		if z.Gain != []float64{1, loud.Gain, 1}[i] || !z.Loop || z.LoopStart != soft.LoopStart || z.LoopEnd != soft.LoopEnd || z.Crossfade != soft.Crossfade ||
 			z.Start != soft.Start || z.End != soft.LoopEnd || z.TuneCents != soft.TuneCents || [2]int{z.VelocityLow, z.VelocityHigh} != wantVelocities[i] {
 			t.Fatalf("zone %d %+v", i, z)
 		}
@@ -87,9 +94,87 @@ func makeTone(frames int) []float32 {
 	return pcm
 }
 
+func TestAcousticSectionSharesRecordingsAndPlaysOnePattern(t *testing.T) {
+	wav := EncodeWAV(makeTone(12000), 48000)
+	var sources []acousticSource
+	for layer := range 3 {
+		for alt := range 2 {
+			sources = append(sources, acousticSource{
+				Path: fmt.Sprintf("take%d%d.wav", layer, alt), SHA256: Digest(wav), Bytes: int64(len(wav)),
+				Root: 60, Layer: layer, Alt: alt, Start: layer*120 + alt, Gain: .7 + .1*float64(layer),
+			})
+		}
+	}
+	for _, players := range []int{2, 3} {
+		sound := AcousticSound{ID: "section_fixture", Name: "Section", low: 58, high: 62, alternates: 2, players: players}
+		p, err := buildAcoustic(sound, sources, func(acousticSource) ([]byte, error) { return wav, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		for player := 2; player <= players; player++ {
+			m, err := instrumentpack.DecodeManifest(p.Files[fmt.Sprintf("player%d.json", player)])
+			if err != nil || !slices.Equal(m.Assets, p.Manifest.Assets) || m.Config.Humanize.DelayMS == 0 {
+				t.Fatalf("player %d lost the source assets or entrance timing: %v", player, err)
+			}
+			lead, other := p.Manifest.Zones[4], m.Zones[4]
+			if lead.Position != 0 || lead.Start != 240 || other.VelocityLow != lead.VelocityLow ||
+				player == 2 && other.Position != 1 ||
+				player == 3 && (other.Start != 120 || other.Asset != p.Manifest.Zones[2].Asset) {
+				t.Fatalf("wrong chair mapping for player %d: %+v", player, other)
+			}
+		}
+		parent := t.TempDir()
+		if err := os.WriteFile(filepath.Join(parent, "cicada.mod"), []byte("project march\ncicada 2\nentry \"march.cicada\"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(parent, "pack")
+		if err := p.Write(dir); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"instrument.cicada", "section.cicada"} {
+			sources, err := project.ReadSources(filepath.Join(dir, name), nil)
+			if err != nil || sources.Root != dir {
+				t.Fatalf("cannot open %s independently of the containing song: %v", name, err)
+			}
+		}
+		score, ds := notation.Parse(p.Files["section.cicada"])
+		if len(ds) > 0 || len(score.Samplers) != players || len(score.Patterns) != 1 {
+			t.Fatalf("invalid section starter: %v", ds)
+		}
+		report, err := render.WAV(score, render.Options{AssetDir: dir, SampleRate: 48000, Bits: 32, Bars: 1}, io.Discard)
+		if err != nil || report.OutputPeak <= 0 {
+			t.Fatalf("section playback failed: %v", err)
+		}
+	}
+}
+
+func TestAcousticCacheChecksPins(t *testing.T) {
+	source := acousticIndex["trumpet_short"][0]
+	cache := fstest.MapFS{source.Path: &fstest.MapFile{Data: make([]byte, source.Bytes)}}
+	if _, err := BuildAcousticFromFS(cache, "trumpet_short"); err == nil || !strings.Contains(err.Error(), "catalog pin") {
+		t.Fatalf("expected bad recording pin, got %v", err)
+	}
+}
+
 func TestAcousticCatalogRootsAndTakes(t *testing.T) {
 	for _, sound := range AcousticSounds() {
 		t.Run(sound.ID, func(t *testing.T) {
+			if sound.section != "" {
+				var total int64
+				for _, part := range []string{"section", "pizzicato", "spiccato", "tremolo"} {
+					sources := acousticIndex[sound.section+"_"+part]
+					if len(sources) == 0 {
+						t.Fatalf("missing recordings for %s", part)
+					}
+					for _, take := range sources {
+						total += take.Bytes
+					}
+				}
+				if total != sound.DownloadBytes {
+					t.Fatalf("combined download = %d, want %d", sound.DownloadBytes, total)
+				}
+				return
+			}
 			sources := acousticIndex[sound.ID]
 			if len(sources) == 0 || sound.DownloadBytes <= 0 {
 				t.Fatal("missing catalog recordings")
@@ -102,7 +187,10 @@ func TestAcousticCatalogRootsAndTakes(t *testing.T) {
 				if take.Root != expectRoot || take.Layer != expectLayer || take.Alt != expectTake || take.Root < sound.low || take.Root > sound.high {
 					t.Fatal("broken mapping for " + fmt.Sprint(take))
 				}
-				if take.Start < 0 || take.LoopEnd != 0 && (take.LoopStart <= take.Start || take.Crossfade <= 0 || take.Crossfade*2 > take.LoopEnd-take.LoopStart) {
+				if take.Gain < 0 || take.Gain > 16 {
+					t.Fatalf("invalid gain for %s", take.Path)
+				}
+				if take.Start < 0 || take.LoopEnd != 0 && (sound.oneShot || take.LoopStart <= take.Start || take.Crossfade <= 0 || take.Crossfade*2 > take.LoopEnd-take.LoopStart) {
 					t.Fatalf("invalid loop metadata for %s", take.Path)
 				}
 				expectTake++

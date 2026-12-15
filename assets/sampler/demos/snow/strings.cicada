@@ -1,0 +1,322 @@
+// One beat is 960 ticks. The note chooses the recorded stroke.
+
+pattern violin-footprints performance length = 11520ticks {
+  // Bar 1
+  note 64 at = 963ticks length = 259ticks velocity = 75 articulation = pizzicato;
+  note 66 at = 2406ticks length = 259ticks velocity = 61 articulation = pizzicato;
+  // Bar 2
+  note 63 at = 3846ticks length = 259ticks velocity = 75 articulation = pizzicato;
+  note 63 at = 4807ticks length = 259ticks velocity = 62 articulation = pizzicato;
+  // Bar 3
+  note 64 at = 6730ticks length = 259ticks velocity = 75 articulation = pizzicato;
+  note 66 at = 8161ticks length = 259ticks velocity = 61 articulation = pizzicato;
+  // Bar 4
+  note 66 at = 9601ticks length = 259ticks velocity = 75 articulation = pizzicato;
+  note 66 at = 10566ticks length = 259ticks velocity = 62 articulation = pizzicato;
+}
+
+pattern viola-footprints performance length = 11520ticks {
+  // Bar 1
+  note 55 at = 972ticks length = 259ticks velocity = 71 articulation = pizzicato;
+  note 55 at = 1933ticks length = 259ticks velocity = 64 articulation = pizzicato;
+  // Bar 2
+  note 57 at = 3856ticks length = 259ticks velocity = 71 articulation = pizzicato;
+  note 57 at = 4809ticks length = 259ticks velocity = 64 articulation = pizzicato;
+  // Bar 3
+  note 59 at = 6727ticks length = 259ticks velocity = 71 articulation = pizzicato;
+  note 59 at = 7692ticks length = 259ticks velocity = 64 articulation = pizzicato;
+  // Bar 4
+  note 57 at = 9620ticks length = 259ticks velocity = 71 articulation = pizzicato;
+  note 57 at = 10576ticks length = 259ticks velocity = 64 articulation = pizzicato;
+}
+
+pattern cello-footprints performance length = 11520ticks {
+  // Bar 1
+  note 40 at = 8ticks length = 259ticks velocity = 86 articulation = pizzicato;
+  note 47 at = 1917ticks length = 259ticks velocity = 64 articulation = pizzicato;
+  // Bar 2
+  note 42 at = 2880ticks length = 259ticks velocity = 81 articulation = pizzicato;
+  note 47 at = 4800ticks length = 259ticks velocity = 64 articulation = pizzicato;
+  // Bar 3
+  note 43 at = 5763ticks length = 259ticks velocity = 83 articulation = pizzicato;
+  note 47 at = 7684ticks length = 259ticks velocity = 64 articulation = pizzicato;
+  // Bar 4
+  note 47 at = 8641ticks length = 259ticks velocity = 77 articulation = pizzicato;
+}
+
+pattern violin-turn performance length = 11520ticks {
+  // Bar 5
+  note 64 at = 964ticks length = 307ticks velocity = 68 articulation = spiccato;
+  note 64 at = 1920ticks length = 307ticks velocity = 57 articulation = spiccato;
+  // Bar 6
+  note 69 at = 3834ticks length = 307ticks velocity = 68 articulation = spiccato;
+  note 69 at = 4791ticks length = 307ticks velocity = 57 articulation = spiccato;
+  // Bar 7
+  note 66 at = 6719ticks length = 307ticks velocity = 68 articulation = spiccato;
+  note 66 at = 7684ticks length = 307ticks velocity = 57 articulation = spiccato;
+  // Bar 8
+  note 63 at = 9105ticks length = 2160ticks velocity = 63 articulation = tremolo {
+    gesture at = 0ticks bend = 0ct pressure = 0.16 timbre = 0.5;
+    gesture at = 1404ticks bend = 0ct pressure = 0.56 timbre = 0.5;
+    gesture at = 2030ticks bend = 0ct pressure = 0.19 timbre = 0.5;
+  }
+}
+
+pattern viola-turn performance length = 11520ticks {
+  // Bar 5
+  note 55 at = 960ticks length = 307ticks velocity = 70 articulation = spiccato;
+  note 55 at = 1917ticks length = 307ticks velocity = 59 articulation = spiccato;
+  // Bar 6
+  note 60 at = 3845ticks length = 307ticks velocity = 70 articulation = spiccato;
+  note 60 at = 4810ticks length = 307ticks velocity = 59 articulation = spiccato;
+  // Bar 7
+  note 57 at = 6723ticks length = 307ticks velocity = 70 articulation = spiccato;
+  note 57 at = 7680ticks length = 307ticks velocity = 59 articulation = spiccato;
+  // Bar 8
+  note 57 at = 9101ticks length = 2160ticks velocity = 66 articulation = tremolo {
+    gesture at = 0ticks bend = 0ct pressure = 0.12 timbre = 0.5;
+    gesture at = 1404ticks bend = 0ct pressure = 0.55 timbre = 0.5;
+    gesture at = 2030ticks bend = 0ct pressure = 0.24 timbre = 0.5;
+  }
+}
+
+pattern cello-turn performance length = 11520ticks {
+  // Bar 5
+  note 48 at = 0ticks length = 259ticks velocity = 88 articulation = pizzicato;
+  note 43 at = 1928ticks length = 259ticks velocity = 64 articulation = pizzicato;
+  // Bar 6
+  note 45 at = 2880ticks length = 259ticks velocity = 81 articulation = pizzicato;
+  note 52 at = 4798ticks length = 259ticks velocity = 64 articulation = pizzicato;
+  // Bar 7
+  note 42 at = 5764ticks length = 259ticks velocity = 83 articulation = pizzicato;
+  note 48 at = 7683ticks length = 259ticks velocity = 64 articulation = pizzicato;
+  // Bar 8
+  note 47 at = 8640ticks length = 259ticks velocity = 86 articulation = pizzicato;
+}
+
+pattern violin-lanterns performance length = 11520ticks {
+  // Bar 9
+  note 79 at = 0ticks length = 1560ticks velocity = 76;
+  note 76 at = 1412ticks length = 504ticks velocity = 69 articulation = legato;
+  note 83 at = 1900ticks length = 1056ticks velocity = 84 articulation = legato;
+  // Bar 10
+  note 81 at = 2880ticks length = 1570ticks velocity = 77 articulation = legato;
+  note 79 at = 4305ticks length = 557ticks velocity = 71 articulation = legato;
+  note 78 at = 4778ticks length = 1046ticks velocity = 72 articulation = legato;
+  // Bar 11
+  note 76 at = 5760ticks length = 1469ticks velocity = 76 articulation = legato;
+  note 72 at = 7175ticks length = 562ticks velocity = 66 articulation = legato;
+  note 79 at = 7654ticks length = 1037ticks velocity = 77 articulation = legato;
+  // Bar 12
+  note 78 at = 8640ticks length = 1810ticks velocity = 74 articulation = legato;
+  note 75 at = 10556ticks length = 307ticks velocity = 72 articulation = spiccato;
+  note 71 at = 11044ticks length = 307ticks velocity = 70 articulation = spiccato;
+}
+
+pattern viola-lanterns performance length = 11520ticks {
+  // Bar 9
+  note 55 at = 962ticks length = 307ticks velocity = 70 articulation = spiccato;
+  note 59 at = 962ticks length = 307ticks velocity = 65 articulation = spiccato;
+  note 59 at = 1923ticks length = 307ticks velocity = 57 articulation = spiccato;
+  // Bar 10
+  note 54 at = 3846ticks length = 307ticks velocity = 70 articulation = spiccato;
+  note 57 at = 3846ticks length = 307ticks velocity = 65 articulation = spiccato;
+  note 57 at = 4799ticks length = 307ticks velocity = 57 articulation = spiccato;
+  // Bar 11
+  note 52 at = 6717ticks length = 307ticks velocity = 70 articulation = spiccato;
+  note 55 at = 6717ticks length = 307ticks velocity = 65 articulation = spiccato;
+  note 55 at = 7682ticks length = 307ticks velocity = 57 articulation = spiccato;
+  // Bar 12
+  note 51 at = 9610ticks length = 307ticks velocity = 70 articulation = spiccato;
+  note 57 at = 9610ticks length = 307ticks velocity = 65 articulation = spiccato;
+  note 57 at = 10566ticks length = 307ticks velocity = 57 articulation = spiccato;
+}
+
+pattern cello-lanterns performance length = 11520ticks {
+  // Bar 9
+  note 40 at = 8ticks length = 259ticks velocity = 90 articulation = pizzicato;
+  note 47 at = 1438ticks length = 259ticks velocity = 70 articulation = pizzicato;
+  // Bar 10
+  note 38 at = 2880ticks length = 259ticks velocity = 90 articulation = pizzicato;
+  note 45 at = 4323ticks length = 259ticks velocity = 70 articulation = pizzicato;
+  // Bar 11
+  note 36 at = 5763ticks length = 259ticks velocity = 90 articulation = pizzicato;
+  note 43 at = 7201ticks length = 259ticks velocity = 70 articulation = pizzicato;
+  // Bar 12
+  note 47 at = 8641ticks length = 259ticks velocity = 90 articulation = pizzicato;
+  note 42 at = 10077ticks length = 259ticks velocity = 70 articulation = pizzicato;
+}
+
+pattern violin-flight performance length = 11520ticks {
+  // Bar 13
+  note 69 at = 0ticks length = 2774ticks velocity = 76 articulation = tremolo {
+    gesture at = 0ticks bend = 0ct pressure = 0.19 timbre = 0.5;
+    gesture at = 1803ticks bend = 0ct pressure = 0.72 timbre = 0.5;
+    gesture at = 2607ticks bend = 0ct pressure = 0.34 timbre = 0.5;
+  }
+  // Bar 14
+  note 66 at = 2880ticks length = 2774ticks velocity = 76 articulation = tremolo {
+    gesture at = 0ticks bend = 0ct pressure = 0.19 timbre = 0.5;
+    gesture at = 1803ticks bend = 0ct pressure = 0.72 timbre = 0.5;
+    gesture at = 2607ticks bend = 0ct pressure = 0.34 timbre = 0.5;
+  }
+  // Bar 15
+  note 67 at = 5760ticks length = 2774ticks velocity = 76 articulation = tremolo {
+    gesture at = 0ticks bend = 0ct pressure = 0.19 timbre = 0.5;
+    gesture at = 1803ticks bend = 0ct pressure = 0.72 timbre = 0.5;
+    gesture at = 2607ticks bend = 0ct pressure = 0.34 timbre = 0.5;
+  }
+  // Bar 16
+  note 63 at = 8640ticks length = 2774ticks velocity = 76 articulation = tremolo {
+    gesture at = 0ticks bend = 0ct pressure = 0.19 timbre = 0.5;
+    gesture at = 1803ticks bend = 0ct pressure = 0.72 timbre = 0.5;
+    gesture at = 2607ticks bend = 0ct pressure = 0.34 timbre = 0.5;
+  }
+}
+
+pattern viola-flight performance length = 11520ticks {
+  // Bar 13
+  note 60 at = 0ticks length = 2803ticks velocity = 72 articulation = tremolo {
+    gesture at = 0ticks bend = 0ct pressure = 0.1 timbre = 0.5;
+    gesture at = 1821ticks bend = 0ct pressure = 0.56 timbre = 0.5;
+    gesture at = 2634ticks bend = 0ct pressure = 0.27 timbre = 0.5;
+  }
+  // Bar 14
+  note 60 at = 2880ticks length = 2803ticks velocity = 72 articulation = tremolo {
+    gesture at = 0ticks bend = 0ct pressure = 0.1 timbre = 0.5;
+    gesture at = 1821ticks bend = 0ct pressure = 0.56 timbre = 0.5;
+    gesture at = 2634ticks bend = 0ct pressure = 0.27 timbre = 0.5;
+  }
+  // Bar 15
+  note 59 at = 5760ticks length = 2803ticks velocity = 72 articulation = tremolo {
+    gesture at = 0ticks bend = 0ct pressure = 0.1 timbre = 0.5;
+    gesture at = 1821ticks bend = 0ct pressure = 0.56 timbre = 0.5;
+    gesture at = 2634ticks bend = 0ct pressure = 0.27 timbre = 0.5;
+  }
+  // Bar 16
+  note 57 at = 8640ticks length = 2803ticks velocity = 72 articulation = tremolo {
+    gesture at = 0ticks bend = 0ct pressure = 0.1 timbre = 0.5;
+    gesture at = 1821ticks bend = 0ct pressure = 0.56 timbre = 0.5;
+    gesture at = 2634ticks bend = 0ct pressure = 0.27 timbre = 0.5;
+  }
+}
+
+pattern cello-flight performance length = 11520ticks {
+  // Bar 13
+  note 45 at = 0ticks length = 1402ticks velocity = 79;
+  note 52 at = 1312ticks length = 667ticks velocity = 70 articulation = legato;
+  note 57 at = 1899ticks length = 950ticks velocity = 77 articulation = legato;
+  // Bar 14
+  note 50 at = 2880ticks length = 1402ticks velocity = 79;
+  note 57 at = 4195ticks length = 667ticks velocity = 70 articulation = legato;
+  note 54 at = 4769ticks length = 950ticks velocity = 77 articulation = legato;
+  // Bar 15
+  note 43 at = 5760ticks length = 1402ticks velocity = 79;
+  note 50 at = 7079ticks length = 667ticks velocity = 70 articulation = legato;
+  note 55 at = 7654ticks length = 950ticks velocity = 77 articulation = legato;
+  // Bar 16
+  note 47 at = 8640ticks length = 1402ticks velocity = 79;
+  note 54 at = 9950ticks length = 667ticks velocity = 70 articulation = legato;
+  note 51 at = 10532ticks length = 950ticks velocity = 77 articulation = legato;
+}
+
+pattern violin-returning performance length = 11520ticks {
+  // Bar 17
+  note 71 at = 10ticks length = 307ticks velocity = 74 articulation = spiccato;
+  note 76 at = 474ticks length = 307ticks velocity = 62 articulation = spiccato;
+  note 79 at = 953ticks length = 307ticks velocity = 77 articulation = spiccato;
+  note 76 at = 1431ticks length = 307ticks velocity = 64 articulation = spiccato;
+  note 79 at = 1919ticks length = 307ticks velocity = 71 articulation = spiccato;
+  note 78 at = 2396ticks length = 307ticks velocity = 58 articulation = spiccato;
+  // Bar 18
+  note 75 at = 2881ticks length = 307ticks velocity = 74 articulation = spiccato;
+  note 78 at = 3359ticks length = 307ticks velocity = 62 articulation = spiccato;
+  note 81 at = 3836ticks length = 307ticks velocity = 77 articulation = spiccato;
+  note 78 at = 4324ticks length = 307ticks velocity = 64 articulation = spiccato;
+  note 75 at = 4797ticks length = 307ticks velocity = 71 articulation = spiccato;
+  note 71 at = 5280ticks length = 307ticks velocity = 58 articulation = spiccato;
+  // Bar 19
+  note 76 at = 5774ticks length = 307ticks velocity = 74 articulation = spiccato;
+  note 79 at = 6237ticks length = 307ticks velocity = 62 articulation = spiccato;
+  note 83 at = 6720ticks length = 307ticks velocity = 77 articulation = spiccato;
+  note 79 at = 7194ticks length = 307ticks velocity = 64 articulation = spiccato;
+  note 76 at = 7673ticks length = 307ticks velocity = 71 articulation = spiccato;
+  note 71 at = 8151ticks length = 307ticks velocity = 58 articulation = spiccato;
+  // Bar 20
+  note 72 at = 8644ticks length = 307ticks velocity = 74 articulation = spiccato;
+  note 76 at = 9113ticks length = 307ticks velocity = 62 articulation = spiccato;
+  note 81 at = 9591ticks length = 307ticks velocity = 77 articulation = spiccato;
+  note 79 at = 10079ticks length = 307ticks velocity = 64 articulation = spiccato;
+  note 76 at = 10556ticks length = 307ticks velocity = 71 articulation = spiccato;
+  note 72 at = 11044ticks length = 307ticks velocity = 58 articulation = spiccato;
+}
+
+pattern viola-returning performance length = 11520ticks {
+  // Bar 17
+  note 55 at = 0ticks length = 1646ticks velocity = 69;
+  note 55 at = 1933ticks length = 259ticks velocity = 68 articulation = pizzicato;
+  // Bar 18
+  note 57 at = 2880ticks length = 1646ticks velocity = 69;
+  note 57 at = 4809ticks length = 259ticks velocity = 68 articulation = pizzicato;
+  // Bar 19
+  note 59 at = 5760ticks length = 1646ticks velocity = 69;
+  note 59 at = 7692ticks length = 259ticks velocity = 68 articulation = pizzicato;
+  // Bar 20
+  note 60 at = 8640ticks length = 1646ticks velocity = 69;
+  note 60 at = 10576ticks length = 259ticks velocity = 68 articulation = pizzicato;
+}
+
+pattern cello-returning performance length = 11520ticks {
+  // Bar 17
+  note 40 at = 8ticks length = 307ticks velocity = 85 articulation = spiccato;
+  note 47 at = 1917ticks length = 259ticks velocity = 70 articulation = pizzicato;
+  // Bar 18
+  note 42 at = 2880ticks length = 307ticks velocity = 85 articulation = spiccato;
+  note 47 at = 4800ticks length = 259ticks velocity = 70 articulation = pizzicato;
+  // Bar 19
+  note 43 at = 5763ticks length = 307ticks velocity = 85 articulation = spiccato;
+  note 50 at = 7684ticks length = 259ticks velocity = 70 articulation = pizzicato;
+  // Bar 20
+  note 45 at = 8641ticks length = 307ticks velocity = 85 articulation = spiccato;
+  note 52 at = 10555ticks length = 259ticks velocity = 70 articulation = pizzicato;
+}
+
+pattern violin-afterglow performance length = 11520ticks {
+  // Bar 21
+  note 76 at = 0ticks length = 1934ticks velocity = 74;
+  note 75 at = 1901ticks length = 1536ticks velocity = 70 articulation = legato;
+  // Bar 22
+  note 71 at = 3341ticks length = 1776ticks velocity = 64 articulation = legato;
+  // Bar 23
+  note 64 at = 6729ticks length = 259ticks velocity = 80 articulation = pizzicato;
+  note 68 at = 7177ticks length = 2136ticks velocity = 46;
+  note 71 at = 7694ticks length = 259ticks velocity = 67 articulation = pizzicato;
+  // Bar 24
+  note 71 at = 8646ticks length = 259ticks velocity = 67 articulation = pizzicato;
+}
+
+pattern viola-afterglow performance length = 11520ticks {
+  // Bar 21
+  note 55 at = 0ticks length = 1896ticks velocity = 66;
+  note 54 at = 1898ticks length = 3216ticks velocity = 63 articulation = legato;
+  // Bar 23
+  note 56 at = 6733ticks length = 259ticks velocity = 67 articulation = pizzicato;
+  note 59 at = 7039ticks length = 2208ticks velocity = 44;
+  // Bar 24
+  note 56 at = 8656ticks length = 259ticks velocity = 66 articulation = pizzicato;
+}
+
+pattern cello-afterglow performance length = 11520ticks {
+  // Bar 21
+  note 47 at = 0ticks length = 5616ticks velocity = 71 articulation = tremolo {
+    gesture at = 0ticks bend = 0ct pressure = 0.19 timbre = 0.5;
+    gesture at = 3650ticks bend = 0ct pressure = 0.61 timbre = 0.5;
+    gesture at = 5279ticks bend = 0ct pressure = 0.12 timbre = 0.5;
+  }
+  // Bar 23
+  note 40 at = 5764ticks length = 259ticks velocity = 85 articulation = pizzicato;
+  note 52 at = 7419ticks length = 1680ticks velocity = 44;
+  note 47 at = 7683ticks length = 259ticks velocity = 64 articulation = pizzicato;
+  // Bar 24
+  note 40 at = 8640ticks length = 259ticks velocity = 72 articulation = pizzicato;
+}

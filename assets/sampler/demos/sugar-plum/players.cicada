@@ -1,0 +1,233 @@
+// Celesta. Raise steel for a harder attack. Both hands share this instrument.
+instrument sugar {
+  octave = 5
+  param attack = 3ms
+  param decay = 1650ms
+  param release = 470ms
+  param steel = 0.42
+  param felt = 0.07
+  voice poly {
+    let ring = adsr(gate, attack, decay, 0, release)
+    let strike = adsr(gate, 1ms, 152ms, 0, 95ms)
+    let touch = env(gate, 31ms)
+    let box = sine(pitch) + sine(pitch * 2.003) * 0.109
+    let bar = sine(pitch * 2.756) + sine(pitch * 5.408) * 0.32
+    let hammer = lowpass(noise(), 3400Hz) * touch * felt
+    let metal = bar * strike * steel * velocity
+    out = (box * ring * ring + metal + hammer) * velocity * 0.077
+  }
+}
+
+sampler violin_pizzicato {
+  pack = "packs/violin_pizzicato/manifest.json"
+  sha256 = "d858b6f9cb47a484f2a168aaf1d3eaf1d48bad7d5cd917b96e0908148f6cb0db"
+  root = a4
+  voices = 5
+}
+
+sampler viola_pizzicato {
+  pack = "packs/viola_pizzicato/manifest.json"
+  sha256 = "59a15c08d543d4cd4dd310fd44f5e1f9de55e5f82722b686a2c839e4ca703a39"
+  root = a4
+  voices = 5
+}
+
+sampler cello_pizzicato {
+  pack = "packs/cello_pizzicato/manifest.json"
+  sha256 = "b1cdb798ec9c42a1beefd52cba27578e631f2249e9fcb5301a4a96fae9879ff1"
+  root = a3
+  voices = 5
+}
+
+sampler upright_bass_pizzicato {
+  pack = "packs/upright_bass_pizzicato/manifest.json"
+  sha256 = "2c99ab26c7459d05d21419301ebcf2a18f097324f4ad1777a5d94ed4cb3d5141"
+  root = d2
+  voices = 5
+}
+
+sampler violin_section {
+  pack = "packs/violin_section/manifest.json"
+  sha256 = "ff61b4d088762074533f14703d5540415164254f978a5a5426907b957f8f119e"
+  root = a4
+  voices = 6
+}
+
+sampler viola_section {
+  pack = "packs/viola_section/manifest.json"
+  sha256 = "fe25e388f7c65b7c65df66bf756a27262cbfebf9c3a0a78a99dd722462c12b1d"
+  root = f4
+  voices = 5
+}
+
+sampler cello_section {
+  pack = "packs/cello_section/manifest.json"
+  sha256 = "12609b80efd5e22dadaf406fe307ff400cd0789a08534df771e978ca2482a6d2"
+  root = a3
+  voices = 5
+}
+
+sampler violin_spiccato {
+  pack = "packs/violin_spiccato/manifest.json"
+  sha256 = "ee06dbc7dda429da9d6f50f3fb62b91ac52bb6322a43e062fb4a57f83eeed79b"
+  root = a4
+  voices = 10
+}
+
+sampler viola_spiccato {
+  pack = "packs/viola_spiccato/manifest.json"
+  sha256 = "4eb89cd5212e9d16e06b48b5e8f5b7581316475059149b80c7f0f14189bcc24a"
+  root = a4
+  voices = 7
+}
+
+sampler cello_spiccato {
+  pack = "packs/cello_spiccato/manifest.json"
+  sha256 = "2bfc637c5ded117888eea699f9cef8f5a76f6adcbb50156acf6e530c42125550"
+  root = a3
+  voices = 7
+}
+
+sampler concert_flute {
+  pack = "packs/concert_flute/manifest.json"
+  sha256 = "93bb92bacfee8747cb9487a4eed44ab6f378c44560ea7b7df7d2935f23f1f276"
+  root = e5
+  voices = 4
+}
+
+sampler concert_oboe {
+  pack = "packs/concert_oboe/manifest.json"
+  sha256 = "ce0a57beaf96960f31a102091483ffe5daac9fdbfeeeafae07c2f72bef90c332"
+  root = d5
+  voices = 4
+}
+
+sampler concert_clarinet {
+  pack = "packs/concert_clarinet/manifest.json"
+  sha256 = "d38332fdd9df3f05fa79ea78adc1105ce1eb7b34343dfaba7a332e6aa58de426"
+  root = bb4
+  voices = 4
+}
+
+sampler concert_bassoon {
+  pack = "packs/concert_bassoon/manifest.json"
+  sha256 = "4ecf2168b53a4ee2dfa245d0b7c5af169657f0d33d8dbb061639a529eed42f4a"
+  root = g3
+  voices = 4
+}
+
+sampler horn_held {
+  pack = "packs/horn_held/manifest.json"
+  sha256 = "c08584046e3d459bb2f09a78f342d68f34399e77ca7cbd97ed7cbb0e953d6ccd"
+  root = a3
+  voices = 5
+}
+
+// Audience perspective, from first violins on the left to cellos on the right.
+track treble sugar {
+  level = -5dB
+  pan = 0.105
+  send hall = -3.5dB
+}
+
+track tenor sugar {
+  level = -9dB
+  pan = -0.115
+  send hall = -4.5dB
+}
+
+track firsts violin_pizzicato {
+  level = -3.5dB
+  pan = -0.55
+  send hall = -7dB
+}
+
+track seconds violin_pizzicato {
+  level = -4dB
+  pan = -0.27
+  send hall = -7dB
+}
+
+track altos viola_pizzicato {
+  level = -4dB
+  pan = 0.21
+  send hall = -7dB
+}
+
+track celli cello_pizzicato {
+  level = -3.5dB
+  pan = 0.44
+  send hall = -7dB
+}
+
+track basses upright_bass_pizzicato {
+  level = 4dB
+  pan = 0.11
+  send hall = -8dB
+}
+
+track fiddles violin_section {
+  level = -10dB
+  pan = -0.43
+  send hall = -6dB
+}
+
+track violas viola_section {
+  level = -9dB
+  pan = 0.19
+  send hall = -6dB
+}
+
+track bows cello_section {
+  level = -9dB
+  pan = 0.39
+  send hall = -6dB
+}
+
+track violin_tips violin_spiccato {
+  level = -9dB
+  pan = -0.44
+  send hall = -7dB
+}
+
+track viola_tips viola_spiccato {
+  level = -6.25dB
+  pan = 0.21
+  send hall = -7dB
+}
+
+track cello_tips cello_spiccato {
+  level = -5.25dB
+  pan = 0.38
+  send hall = -7dB
+}
+
+track flute concert_flute {
+  level = -6dB
+  pan = -0.16
+  send hall = -5dB
+}
+
+track oboe concert_oboe {
+  level = -5dB
+  pan = 0.09
+  send hall = -6dB
+}
+
+track clarinet concert_clarinet {
+  level = -4dB
+  pan = -0.06
+  send hall = -6dB
+}
+
+track bassoon concert_bassoon {
+  level = -8dB
+  pan = 0.14
+  send hall = -5dB
+}
+
+track horns horn_held {
+  level = -4dB
+  pan = -0.35
+  send hall = -4dB
+}

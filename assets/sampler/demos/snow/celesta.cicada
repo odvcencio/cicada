@@ -1,0 +1,176 @@
+// Rolled intervals on the celesta. One eighth note is 480 ticks.
+
+pattern stars-footprints performance length = 11520ticks {
+  // Bar 1
+  note 83 at = 1453ticks length = 341ticks velocity = 72;
+  note 88 at = 1930ticks length = 341ticks velocity = 63;
+  note 90 at = 2418ticks length = 341ticks velocity = 75;
+  // Bar 2
+  note 81 at = 2893ticks length = 341ticks velocity = 79;
+  note 90 at = 2901ticks length = 341ticks velocity = 82;
+  note 87 at = 3370ticks length = 341ticks velocity = 70;
+  note 90 at = 3858ticks length = 341ticks velocity = 82;
+  note 87 at = 4814ticks length = 341ticks velocity = 74;
+  // Bar 3
+  note 83 at = 6254ticks length = 341ticks velocity = 83;
+  note 91 at = 6262ticks length = 341ticks velocity = 86;
+  note 88 at = 6485ticks length = 163ticks velocity = 74;
+  note 83 at = 6728ticks length = 341ticks velocity = 86;
+  note 91 at = 6736ticks length = 341ticks velocity = 89;
+  note 81 at = 7207ticks length = 341ticks velocity = 78;
+  note 90 at = 7215ticks length = 341ticks velocity = 81;
+  note 88 at = 7685ticks length = 341ticks velocity = 82;
+  note 83 at = 8173ticks length = 341ticks velocity = 75;
+  // Bar 4
+  note 81 at = 8647ticks length = 341ticks velocity = 76;
+  note 87 at = 8655ticks length = 341ticks velocity = 79;
+  note 78 at = 9613ticks length = 341ticks velocity = 67;
+  note 81 at = 10090ticks length = 341ticks velocity = 79;
+  note 83 at = 10578ticks length = 341ticks velocity = 71;
+  note 87 at = 11051ticks length = 341ticks velocity = 75;
+}
+
+pattern stars-turn performance length = 11520ticks {
+  // Bar 5
+  note 79 at = 10ticks length = 341ticks velocity = 86;
+  note 88 at = 18ticks length = 341ticks velocity = 89;
+  note 84 at = 498ticks length = 341ticks velocity = 77;
+  note 88 at = 971ticks length = 341ticks velocity = 89;
+  note 91 at = 1454ticks length = 341ticks velocity = 81;
+  note 95 at = 1928ticks length = 341ticks velocity = 85;
+  note 93 at = 2407ticks length = 341ticks velocity = 78;
+  // Bar 6
+  note 84 at = 2894ticks length = 341ticks velocity = 83;
+  note 93 at = 2902ticks length = 341ticks velocity = 86;
+  note 88 at = 3847ticks length = 341ticks velocity = 74;
+  note 84 at = 4325ticks length = 341ticks velocity = 86;
+  note 81 at = 4813ticks length = 341ticks velocity = 78;
+  note 79 at = 5290ticks length = 341ticks velocity = 82;
+  // Bar 7
+  note 76 at = 5765ticks length = 341ticks velocity = 85;
+  note 84 at = 5773ticks length = 341ticks velocity = 88;
+  note 81 at = 6253ticks length = 341ticks velocity = 76;
+  note 78 at = 6730ticks length = 341ticks velocity = 88;
+  note 76 at = 7218ticks length = 341ticks velocity = 80;
+  note 72 at = 7691ticks length = 341ticks velocity = 84;
+  note 69 at = 8174ticks length = 341ticks velocity = 77;
+  // Bar 8
+  note 71 at = 8658ticks length = 341ticks velocity = 74;
+  note 75 at = 8666ticks length = 341ticks velocity = 77;
+  note 83 at = 8674ticks length = 341ticks velocity = 77;
+  note 78 at = 10088ticks length = 341ticks velocity = 65;
+  note 81 at = 10567ticks length = 341ticks velocity = 77;
+  note 83 at = 11045ticks length = 341ticks velocity = 69;
+}
+
+pattern stars-lanterns performance length = 11520ticks {
+  // Bar 9
+  note 91 at = 1930ticks length = 341ticks velocity = 60;
+  note 88 at = 2418ticks length = 341ticks velocity = 51;
+  // Bar 10
+  note 90 at = 4814ticks length = 341ticks velocity = 57;
+  note 86 at = 5288ticks length = 341ticks velocity = 48;
+  // Bar 11
+  note 88 at = 7685ticks length = 341ticks velocity = 62;
+  note 84 at = 8173ticks length = 341ticks velocity = 53;
+  // Bar 12
+  note 87 at = 9125ticks length = 341ticks velocity = 74;
+  note 90 at = 9378ticks length = 163ticks velocity = 65;
+  note 93 at = 9613ticks length = 341ticks velocity = 77;
+  note 90 at = 10090ticks length = 341ticks velocity = 69;
+  note 87 at = 10578ticks length = 341ticks velocity = 73;
+  note 83 at = 11051ticks length = 341ticks velocity = 66;
+}
+
+pattern stars-flight performance length = 11520ticks {
+  // Bar 13
+  note 81 at = 10ticks length = 341ticks velocity = 76;
+  note 84 at = 498ticks length = 341ticks velocity = 67;
+  note 88 at = 971ticks length = 341ticks velocity = 79;
+  note 93 at = 1207ticks length = 163ticks velocity = 71;
+  note 88 at = 1454ticks length = 341ticks velocity = 75;
+  note 84 at = 1928ticks length = 341ticks velocity = 68;
+  note 93 at = 1936ticks length = 341ticks velocity = 71;
+  note 88 at = 2407ticks length = 341ticks velocity = 78;
+  // Bar 14
+  note 78 at = 2894ticks length = 341ticks velocity = 78;
+  note 81 at = 3368ticks length = 341ticks velocity = 69;
+  note 86 at = 3847ticks length = 341ticks velocity = 81;
+  note 90 at = 4090ticks length = 163ticks velocity = 73;
+  note 86 at = 4325ticks length = 341ticks velocity = 77;
+  note 81 at = 4813ticks length = 341ticks velocity = 70;
+  note 90 at = 4821ticks length = 341ticks velocity = 73;
+  note 86 at = 5290ticks length = 341ticks velocity = 80;
+  // Bar 15
+  note 79 at = 5765ticks length = 341ticks velocity = 80;
+  note 83 at = 6253ticks length = 341ticks velocity = 71;
+  note 86 at = 6730ticks length = 341ticks velocity = 83;
+  note 91 at = 6974ticks length = 163ticks velocity = 75;
+  note 86 at = 7218ticks length = 341ticks velocity = 79;
+  note 83 at = 7691ticks length = 341ticks velocity = 72;
+  note 91 at = 7699ticks length = 341ticks velocity = 75;
+  note 86 at = 8174ticks length = 341ticks velocity = 82;
+  // Bar 16
+  note 75 at = 8658ticks length = 341ticks velocity = 82;
+  note 78 at = 9131ticks length = 341ticks velocity = 73;
+  note 83 at = 9614ticks length = 341ticks velocity = 85;
+  note 87 at = 9845ticks length = 163ticks velocity = 77;
+  note 83 at = 10088ticks length = 341ticks velocity = 81;
+  note 78 at = 10567ticks length = 341ticks velocity = 74;
+  note 87 at = 10575ticks length = 341ticks velocity = 77;
+  note 83 at = 11045ticks length = 341ticks velocity = 84;
+}
+
+pattern stars-returning performance length = 11520ticks {
+  // Bar 17
+  note 83 at = 8ticks length = 341ticks velocity = 83;
+  note 91 at = 965ticks length = 341ticks velocity = 74;
+  note 88 at = 1453ticks length = 341ticks velocity = 86;
+  note 91 at = 1930ticks length = 341ticks velocity = 78;
+  note 90 at = 2418ticks length = 341ticks velocity = 82;
+  // Bar 18
+  note 87 at = 2893ticks length = 341ticks velocity = 83;
+  note 93 at = 3858ticks length = 341ticks velocity = 74;
+  note 90 at = 4331ticks length = 341ticks velocity = 86;
+  note 87 at = 4814ticks length = 341ticks velocity = 78;
+  note 83 at = 5288ticks length = 341ticks velocity = 82;
+  // Bar 19
+  note 88 at = 5771ticks length = 341ticks velocity = 83;
+  note 95 at = 6728ticks length = 341ticks velocity = 74;
+  note 91 at = 7207ticks length = 341ticks velocity = 86;
+  note 88 at = 7685ticks length = 341ticks velocity = 78;
+  note 83 at = 8173ticks length = 341ticks velocity = 82;
+  // Bar 20
+  note 84 at = 8647ticks length = 341ticks velocity = 77;
+  note 93 at = 9613ticks length = 341ticks velocity = 68;
+  note 91 at = 10090ticks length = 341ticks velocity = 80;
+  note 88 at = 10578ticks length = 341ticks velocity = 72;
+  note 84 at = 11051ticks length = 341ticks velocity = 76;
+}
+
+pattern stars-afterglow performance length = 11520ticks {
+  // Bar 21
+  note 76 at = 10ticks length = 341ticks velocity = 74;
+  note 83 at = 18ticks length = 341ticks velocity = 77;
+  note 79 at = 971ticks length = 341ticks velocity = 65;
+  note 76 at = 1454ticks length = 341ticks velocity = 77;
+  note 78 at = 1928ticks length = 341ticks velocity = 69;
+  // Bar 22
+  note 75 at = 2894ticks length = 341ticks velocity = 71;
+  note 81 at = 2902ticks length = 341ticks velocity = 74;
+  note 78 at = 3847ticks length = 341ticks velocity = 62;
+  note 75 at = 4325ticks length = 341ticks velocity = 74;
+  note 71 at = 4813ticks length = 341ticks velocity = 66;
+  // Bar 23
+  note 76 at = 5765ticks length = 341ticks velocity = 70;
+  note 83 at = 5773ticks length = 341ticks velocity = 73;
+  note 80 at = 6253ticks length = 341ticks velocity = 61;
+  note 83 at = 6730ticks length = 341ticks velocity = 73;
+  note 88 at = 7218ticks length = 341ticks velocity = 65;
+  note 92 at = 7691ticks length = 341ticks velocity = 69;
+  // Bar 24
+  note 76 at = 8658ticks length = 341ticks velocity = 60;
+  note 83 at = 8666ticks length = 341ticks velocity = 63;
+  note 88 at = 8674ticks length = 341ticks velocity = 63;
+  note 100 at = 9614ticks length = 341ticks velocity = 51;
+}

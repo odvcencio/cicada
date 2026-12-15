@@ -55,6 +55,17 @@ func CompileResident(p *project.Project, root string, rate, block int) (engine.C
 	return compile(p, root, rate, block, modeResident, nil)
 }
 
+// CompileExternal prepares a portable score for EncodeBand with ExternalPCM.
+// Clips stay resident within the browser budget. The host opens sampler
+// packs under its own PCM cap before the encoder selects the required takes.
+func CompileExternal(p *project.Project, root string, rate, block int) (engine.Config, error) {
+	cap, err := instrumentpack.NewResidentCap(0)
+	if err != nil {
+		return engine.Config{}, err
+	}
+	return compile(p, root, rate, block, modeExternal, cap)
+}
+
 // Validate applies the rules that CompileWithOptions applies, without reading
 // audio. It builds the engine configuration, counts the packs' declared PCM
 // against the cap, and checks that each pack manifest matches its pin and each
@@ -90,12 +101,13 @@ func (d diskPacks) Check(path, pin string) error {
 	return pack.CheckFiles()
 }
 
-// compileMode says which of the two compiles runs.
+// compileMode separates the target engine and where its samples live.
 type compileMode uint8
 
 const (
 	modeNative   compileMode = iota // native playback and export; packs under the cap
 	modeResident                    // browser image and WAM2; assets and packs share 64 MiB
+	modeExternal                    // portable clips, external instrument bank
 )
 
 // compile builds the engine configuration. On the native path each sampler
@@ -108,12 +120,12 @@ func compile(p *project.Project, root string, rate, block int, mode compileMode,
 		return engine.Config{}, err
 	}
 	if !p.NeedsSampleEngine() {
-		if mode == modeResident {
+		if mode != modeNative {
 			return project.CompilePortableEngine(p, rate, block)
 		}
 		return project.CompileEngine(p, rate, block)
 	}
-	forceResident := mode == modeResident
+	forceResident := mode != modeNative
 	assets := make([]engine.AudioAsset, len(p.Assets))
 	var resident int64
 	streamable := rules.StreamableAssets(p)
@@ -148,7 +160,7 @@ func compile(p *project.Project, root string, rate, block int, mode compileMode,
 	}
 	var cfg engine.Config
 	var err error
-	if mode == modeResident {
+	if mode != modeNative {
 		cfg, err = project.CompilePortableEngineWithAssets(p, rate, block, assets)
 	} else {
 		cfg, err = project.CompileEngineWithAssets(p, rate, block, assets)
@@ -173,7 +185,7 @@ func compile(p *project.Project, root string, rate, block int, mode compileMode,
 		if sampler.ReleaseMS != nil {
 			config.Amp.Release = *sampler.ReleaseMS
 		}
-		packs[sampler.Name] = &engine.PackFactory{Zones: prepared.Zones, Config: config}
+		packs[sampler.Name] = &engine.PackFactory{Zones: prepared.Zones, Config: config, Players: sampler.Players}
 	}
 	// On the native path every pack is opened and counted against the cap first,
 	// from its manifest. No audio is decoded until the whole project is known to
@@ -230,12 +242,24 @@ func compile(p *project.Project, root string, rate, block int, mode compileMode,
 			if pack == nil {
 				return engine.Config{}, fmt.Errorf("track %s: kit lane %d needs sampler %s, which has no loaded pack", p.Tracks[ti].ID, lane, kit[lane].Sampler)
 			}
+			if pack.Players > 1 {
+				return cfg, fmt.Errorf("kit lanes need a single-player sampler")
+			}
 			kit[lane].Pack = pack
 		}
 	}
 	for ti, track := range p.Tracks {
 		if pack := packs[track.Kind]; pack != nil {
 			cfg.Track[ti].Kind = engine.VoicePrepared
+			if pack.Players > 1 {
+				// A separate seed for each track prevents two sections using
+				// the same pack from locking to identical takes and timing.
+				section := *pack
+				for i := 0; i < len(track.ID); i++ {
+					section.Config.Humanize.Seed = (section.Config.Humanize.Seed ^ uint64(track.ID[i])) * 1099511628211
+				}
+				pack = &section
+			}
 			cfg.Track[ti].Prepared = pack
 			cfg.Track[ti].Sample = nil
 		}

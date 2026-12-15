@@ -43,7 +43,7 @@ func threeMonoAssets() testpack.Options {
 	return testpack.Options{ID: "big", Assets: 3, Frames: 6_000_000, Zones: []testpack.Zone{{KeyLow: 48, KeyHigh: 59}, {KeyLow: 60, KeyHigh: 71}, {KeyLow: 72, KeyHigh: 83}}}
 }
 
-func TestNativeCompileHoldsAPackAboveTheResidentBudgetAndTheBrowserPathRefusesIt(t *testing.T) {
+func TestNativeAndExternalCompilesHoldPacksAboveTheInlineBrowserBudget(t *testing.T) {
 	dir := t.TempDir()
 	pack := testpack.Write(t, dir, threeMonoAssets())
 	if pack.PCMBytes != 72_000_000 || pack.PCMBytes <= 64<<20 {
@@ -57,6 +57,13 @@ func TestNativeCompileHoldsAPackAboveTheResidentBudgetAndTheBrowserPathRefusesIt
 	}
 	if _, ok := cfg.Track[0].Prepared.(*engine.PackFactory); !ok || cfg.Track[0].Kind != engine.VoicePrepared {
 		t.Fatalf("track 0 is not backed by the pack: %+v", cfg.Track[0])
+	}
+	external, err := schedule.CompileExternal(p, dir, 48000, 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pcmAddress(t, external, 0) != pcmAddress(t, cfg, 0) {
+		t.Fatal("external bank decoded a second copy of the native pack")
 	}
 	if _, err = schedule.CompileResident(p, dir, 48000, 128); err == nil || !strings.Contains(err.Error(), "64 MiB") {
 		t.Fatalf("the browser image path must keep the 64 MiB rule: %v", err)
@@ -125,5 +132,37 @@ func TestNativeCompileDefaultsToTheOneGiBCapAndRefusesNegativeCaps(t *testing.T)
 	}
 	if _, err := schedule.CompileWithOptions(p, dir, 48000, 128, schedule.Options{MaxResidentPCM: -1}); err == nil {
 		t.Fatal("a negative cap was accepted")
+	}
+}
+
+func TestRecordedSectionScore(t *testing.T) {
+	dir := t.TempDir()
+	pack := testpack.Write(t, dir, testpack.Options{ID: "cellos", Assets: 1, Frames: 8192, Zones: []testpack.Zone{{KeyLow: 52, KeyHigh: 67}}})
+	for _, count := range []int{0, 1, 6, 9, 17} {
+		src := "cicada 2\ntempo 120\n" + strings.Replace(pack.Sampler("cellos", 8), "voices = 8", fmt.Sprintf("voices = 8\n players = %d", count), 1) +
+			"track left cellos {}\ntrack right cellos {}\npattern line notes steps=4 { c4 . . . }\nscene a { left=line right=line }\nsong { a }\n"
+		score, ds := notation.Parse([]byte(src))
+		invalid := false
+		for _, d := range ds {
+			invalid = invalid || d.Severity == "error"
+		}
+		if count < 1 || count > 8 {
+			if !invalid {
+				t.Fatalf("accepted players=%d", count)
+			}
+			continue
+		}
+		p, ds := project.FromScore(score)
+		if invalid || p == nil || p.Samplers[0].Players != count {
+			t.Fatal(ds)
+		}
+		cfg, err := schedule.Compile(p, dir, 48000, 128)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, b := cfg.Track[0].Prepared.(*engine.PackFactory), cfg.Track[1].Prepared.(*engine.PackFactory)
+		if a.Players != count || a.VoiceCount() != 8 || count > 1 && a.Config.Humanize.Seed == b.Config.Humanize.Seed {
+			t.Fatal("lost independent section settings")
+		}
 	}
 }

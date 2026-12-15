@@ -114,6 +114,28 @@ On a sample-pack track, open **Live** or **Record over clip**. The
 from an overlapping or adjacent looped note into the next note's sustain.
 **Staccato** gives the note a quicker release while keeping its played duration.
 
+When the pack contains separate recordings, the selector also offers
+**Pizzicato**, **Spiccato** or **Tremolo**. Pick a stroke before striking
+the next note. A ringing pluck can finish under a sustained bow. Both
+notes keep the same pan, effects and fader.
+
+Try these four notes with **Orchestral viola**. The pitch stays on D4
+so you can hear what changes with each stroke.
+
+```cicada
+pattern strokes performance length = 3840ticks {
+  note 62 at = 0ticks length = 880ticks velocity = 86;
+  note 62 at = 960ticks length = 380ticks velocity = 86 articulation = pizzicato;
+  note 62 at = 1920ticks length = 380ticks velocity = 86 articulation = spiccato;
+  note 62 at = 2880ticks length = 880ticks velocity = 86 articulation = tremolo;
+}
+```
+
+Each short stroke cycles through its own takes. Tremolo plays a recorded
+sequence of bow changes for as long as you hold the note. Add pressure
+points to shape a swell. If a recording is missing, `cicada check` names
+the technique, pitch and velocity.
+
 Move **Vibrato depth** while holding a note, or use an unassigned MIDI
 mod wheel (CC1). Studio records changes per note at 5 Hz. Use **Keep played
 timing** in Live or **Keep as new layer** after a clip pass. Select a note in

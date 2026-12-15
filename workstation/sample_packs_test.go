@@ -49,6 +49,24 @@ func TestSamplePackFormDefaultsToPCM16AndOffersExact(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := string(pageBytes)
+	for _, instrument := range []string{"trumpet", "horn", "trombone", "tuba"} {
+		for _, articulation := range []string{"short", "held"} {
+			id := instrument + "_" + articulation
+			if !strings.Contains(page, `value="`+id+`"`) {
+				t.Fatalf("missing acoustic instrument %q", id)
+			}
+		}
+	}
+	for _, id := range []string{
+		"marching_battery", "violin_pizzicato", "viola_pizzicato", "cello_pizzicato",
+		"violin_spiccato", "viola_spiccato", "cello_spiccato",
+		"violin_section", "viola_section", "concert_oboe", "concert_clarinet", "concert_bassoon",
+		"violin_tremolo", "viola_tremolo", "cello_tremolo", "orchestral_violin", "orchestral_viola", "orchestral_cello",
+	} {
+		if !strings.Contains(page, `value="`+id+`"`) {
+			t.Fatalf("missing acoustic instrument %q", id)
+		}
+	}
 	for _, text := range []string{`id="sample-packs"`, `value="hq16" selected`, `value="lossless"`, `Download sample pack`} {
 		if !strings.Contains(page, text) {
 			t.Fatalf("missing pack control %q", text)

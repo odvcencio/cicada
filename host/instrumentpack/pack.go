@@ -23,6 +23,7 @@ import (
 
 	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/host/audioencoding"
+	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/kernel/voice/sample"
 )
 
@@ -71,6 +72,7 @@ func (a Asset) validEncoding() bool {
 }
 
 type Zone struct {
+	Articulation                              string `json:"articulation,omitempty"`
 	ChokeGroup                                int
 	OneShot                                   bool
 	ChokeSustain                              bool   `json:",omitempty"`
@@ -173,6 +175,9 @@ func DecodeManifest(data []byte) (Manifest, error) {
 		}
 	}
 	for _, z := range m.Zones {
+		if a, ok := expression.ParsePerformanceArticulation(z.Articulation); !ok || a != expression.Sustain && !a.Recorded() {
+			return m, fmt.Errorf("invalid recorded articulation %q for asset %s", z.Articulation, z.Asset)
+		}
 		if !ids[z.Asset] || z.Root < 0 || z.Root > 127 || z.KeyLow < 0 || z.KeyHigh > 127 || z.KeyLow > z.KeyHigh || z.VelocityLow < 1 || z.VelocityHigh > 127 || z.VelocityLow > z.VelocityHigh || z.Layer < 1 || z.Layer > 127 || z.Group < 0 || z.Group > 255 || z.ChokeGroup < 0 || z.ChokeGroup > 255 || z.Position < 0 || z.Count < 1 || z.Count > 32 || z.Position >= z.Count {
 			return m, fmt.Errorf("invalid pack zone")
 		}
@@ -357,7 +362,8 @@ func (pk *Pack) DecodeUnadmitted() (*Prepared, error) {
 		r.LoopStart = z.LoopStart
 		r.LoopEnd = z.LoopEnd
 		r.Crossfade = z.Crossfade
-		p.Zones = append(p.Zones, sample.Zone{ChokeGroup: uint8(z.ChokeGroup), OneShot: z.OneShot, ChokeSustain: z.ChokeSustain, Region: r, KeyLow: uint8(z.KeyLow), KeyHigh: uint8(z.KeyHigh), VelocityLow: uint8(z.VelocityLow), VelocityHigh: uint8(z.VelocityHigh), Layer: uint8(z.Layer), Group: uint8(z.Group), Position: uint8(z.Position), Count: uint8(z.Count), Release: z.Release, Gain: z.Gain, TuneCents: z.TuneCents})
+		articulation, _ := expression.ParsePerformanceArticulation(z.Articulation)
+		p.Zones = append(p.Zones, sample.Zone{Articulation: articulation, ChokeGroup: uint8(z.ChokeGroup), OneShot: z.OneShot, ChokeSustain: z.ChokeSustain, Region: r, KeyLow: uint8(z.KeyLow), KeyHigh: uint8(z.KeyHigh), VelocityLow: uint8(z.VelocityLow), VelocityHigh: uint8(z.VelocityHigh), Layer: uint8(z.Layer), Group: uint8(z.Group), Position: uint8(z.Position), Count: uint8(z.Count), Release: z.Release, Gain: z.Gain, TuneCents: z.TuneCents})
 	}
 	// A host reserves the manifest's figure against its memory cap before it
 	// decodes, so the PCM must be what the manifest says.

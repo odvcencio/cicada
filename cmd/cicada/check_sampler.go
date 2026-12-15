@@ -14,6 +14,7 @@ import (
 
 	"m31labs.dev/cicada/host/instrumentpack"
 	"m31labs.dev/cicada/host/sampleasset"
+	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/kernel/voice/sample"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
@@ -273,10 +274,14 @@ func notesOutsideEveryZone(p *project.Project, score *notation.Score, packs map[
 			if performance := pattern.Performance; performance != nil {
 				for i, n := range performance.Notes {
 					note := int(n.Note) + int(pattern.Transpose)
-					if note < 0 || note > 127 || admitted.zones.HasAttackZone(uint8(note), n.Velocity) {
+					a, _ := expression.ParsePerformanceArticulation(n.Articulation)
+					if note < 0 || note > 127 || admitted.zones.HasArticulatedZone(uint8(note), n.Velocity, a) {
 						continue
 					}
 					message := outOfZoneMessage(admitted, track, *id, nil, midiPitchName(note), note, n.Velocity)
+					if a.Recorded() {
+						message = fmt.Sprintf("track %s, pattern %s: sampler %s has no %s recording for %s (MIDI %d) at velocity %d", track.ID, *id, track.Kind, a, midiPitchName(note), note, n.Velocity)
+					}
 					diagnostics = append(diagnostics, notation.Diagnostic{
 						Code: samplerZoneCode, Severity: "error", Position: steps.sources[*id].Position,
 						Message: fmt.Sprintf("performed note %d, %s", i+1, message),

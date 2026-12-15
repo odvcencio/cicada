@@ -144,8 +144,8 @@ func ValidateRecordings(takes []Recording) error {
 			points += len(group.Points)
 		}
 		for _, n := range take.Notes {
-			if _, ok := expression.ParseArticulation(n.Articulation); !ok {
-				return fmt.Errorf("choose sustain, legato, or staccato")
+			if _, ok := expression.ParsePerformanceArticulation(n.Articulation); !ok {
+				return fmt.Errorf(expression.PerformanceChoices)
 			}
 			if n.Tick < 0 || n.EndTick < n.Tick || n.EndTick > 1<<60 || n.Note < 0 || n.Note > 127 || n.Velocity < 1 || n.Velocity > 127 || n.NoteID == 65535 || n.Channel > 15 || int(n.Group) > len(take.Groups) {
 				return fmt.Errorf("recorded note range or timing is invalid")

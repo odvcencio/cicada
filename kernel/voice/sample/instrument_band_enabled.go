@@ -147,29 +147,41 @@ type bandCenter struct {
 type bandNoteIndex struct {
 	attack  []bandCenter
 	release []bandCenter
+	held    bool
 }
 
 type bandState struct {
 	cfg         BandConfig
 	voices      []bandVoice
 	notes       [128]bandNoteIndex
+	techniques  [expression.Tremolo - expression.Pizzicato + 1]*[128]bandNoteIndex
 	ensembleSeq uint64
 	stealCount  uint64
 }
 
 // bandInit pre-allocates every band voice and the note-to-centre take index
 // at construction, so no render, morph or ensemble callback allocates or
-// searches zones. A note with more than four attack or release centres is
+// searches zones. A held note with more than four attack or release centres is
 // unsupported by the bounded morph plan and is rejected here instead of
 // being silently truncated later.
 func (p *Instrument) bandInit() error {
 	p.band = &bandState{voices: make([]bandVoice, len(p.voices))}
 	b := p.band
 	for zi, z := range p.zones {
+		notes := &b.notes
+		if z.Articulation.Recorded() {
+			idx := z.Articulation - expression.Pizzicato
+			if b.techniques[idx] == nil {
+				b.techniques[idx] = new([128]bandNoteIndex)
+			}
+			notes = b.techniques[idx]
+		}
 		for note := int(z.KeyLow); note <= int(z.KeyHigh); note++ {
-			centers := &b.notes[note].attack
+			centers := &notes[note].attack
 			if z.Release {
-				centers = &b.notes[note].release
+				centers = &notes[note].release
+			} else if !z.OneShot {
+				notes[note].held = true
 			}
 			ci := -1
 			for i := range *centers {
@@ -201,8 +213,31 @@ func (p *Instrument) bandInit() error {
 			c.groups[gi].zones[z.Position] = zi
 		}
 	}
-	for note := range b.notes {
-		for _, centers := range [][]bandCenter{b.notes[note].attack, b.notes[note].release} {
+	if err := sortTakePlan(&b.notes); err != nil {
+		return err
+	}
+	for _, notes := range b.techniques {
+		if notes != nil {
+			if err := sortTakePlan(notes); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Each playing technique has its own velocity centres. Pressure changes
+// and release samples must stay on the map used by the attack.
+func sortTakePlan(notes *[128]bandNoteIndex) error {
+	for note := range notes {
+		// A kit may have eight different strikes on the same key. A one-shot
+		// with no release map takes its full velocity choice at note-on and
+		// needs no held-pressure morph plan. Never truncate its velocity map.
+		if !notes[note].held && len(notes[note].release) == 0 && len(notes[note].attack) > 4 {
+			notes[note].attack = nil
+			continue
+		}
+		for _, centers := range [][]bandCenter{notes[note].attack, notes[note].release} {
 			if len(centers) > 4 {
 				return validationError("band morphing supports at most four velocity layers per note")
 			}
@@ -227,13 +262,10 @@ func (p *Instrument) bandInit() error {
 // bandPlan resolves one centre's intended RR take for a voice cycle,
 // preferring the voice's own group and otherwise the lowest group. It is
 // the single immutable take plan morphing, releases and ensembles share.
-func (p *Instrument) bandPlan(note uint8, release bool, layer uint8, preferGroup uint8, cycle uint64) (int, bool) {
-	if p.band == nil || note > 127 {
-		return -1, false
-	}
-	centers := p.band.notes[note].attack
+func (n *bandNoteIndex) bandPlan(release bool, layer uint8, preferGroup uint8, cycle uint64) (int, bool) {
+	centers := n.attack
 	if release {
-		centers = p.band.notes[note].release
+		centers = n.release
 	}
 	for i := range centers {
 		if centers[i].layer != layer {
@@ -254,17 +286,6 @@ func (p *Instrument) bandPlan(note uint8, release bool, layer uint8, preferGroup
 		return zi, zi >= 0
 	}
 	return -1, false
-}
-
-// bandCenters returns the sorted attack centres pre-indexed for a note.
-func (p *Instrument) bandCenters(note uint8, release bool) []bandCenter {
-	if p.band == nil || note > 127 {
-		return nil
-	}
-	if release {
-		return p.band.notes[note].release
-	}
-	return p.band.notes[note].attack
 }
 
 // bandEnsure returns the construction-time band state. It never allocates:
@@ -419,7 +440,7 @@ func (p *Instrument) bandChokeRelease(old *instrumentVoice) {
 	if !p.BandConfig().ReleaseOnChoke || old.releaseStarted {
 		return
 	}
-	zs, weights, scale, ok := p.selectZones(old.note, old.velocity, true, old.cycle)
+	zs, weights, scale, ok := p.selectZones(old.note, old.velocity, true, old.cycle, p.zones[old.zones[0]].Articulation)
 	if !ok {
 		return
 	}
@@ -470,7 +491,12 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 	// recorded-dynamics mode (explicit or inferred in p.recorded) the
 	// index covers every layer playing the note regardless of velocity
 	// range; otherwise the same plan is the legacy fallback source.
-	for _, c := range p.bandCenters(v.note, false) {
+	technique := articulation.Attack()
+	plan := &p.band.notes[v.note]
+	if technique.Recorded() {
+		plan = &p.band.techniques[technique-expression.Pizzicato][v.note]
+	}
+	for _, c := range plan.attack {
 		if bv.nCenters >= len(bv.centers) {
 			break
 		}
@@ -478,7 +504,7 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 		bv.nCenters++
 	}
 	// Full-gain (weight 1) gains for the two selected layers.
-	_, _, scale, ok := p.selectZones(v.note, v.velocity, false, v.cycle)
+	_, _, scale, ok := p.selectZones(v.note, v.velocity, false, v.cycle, technique)
 	if ok && scale[1] != 0 {
 		bv.scale0, bv.scale1 = scale[0], scale[1]
 		for j, index := range v.zones {
@@ -526,13 +552,13 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 			break
 		}
 	}
-	_, _, relScale, relOk := p.selectZones(v.note, v.velocity, true, v.cycle)
+	_, _, relScale, relOk := p.selectZones(v.note, v.velocity, true, v.cycle, technique)
 	for i := 0; i < bv.nCenters; i++ {
-		if zi, found := p.bandPlan(v.note, false, bv.centers[i], preferGroup, v.cycle); found && bv.scale1 != 0 {
+		if zi, found := plan.bandPlan(false, bv.centers[i], preferGroup, v.cycle); found && bv.scale1 != 0 {
 			bv.planZone[i] = zi
 			bv.planBase[i] = p.zones[zi].Gain * p.config.Gain * bv.scale0 / bv.scale1
 		}
-		if zi, found := p.bandPlan(v.note, true, bv.centers[i], preferGroup, v.cycle); found {
+		if zi, found := plan.bandPlan(true, bv.centers[i], preferGroup, v.cycle); found {
 			bv.relZonePlan[i] = zi
 			s0, s1 := bv.scale0, bv.scale1
 			if relOk && relScale[1] != 0 {
@@ -689,7 +715,7 @@ func (p *Instrument) bandReleaseLayers(v *instrumentVoice) {
 		}
 		return -1
 	}
-	zs, weights, scale, ok := p.selectZones(v.note, v.velocity, true, v.cycle)
+	zs, weights, scale, ok := p.selectZones(v.note, v.velocity, true, v.cycle, p.zones[v.zones[0]].Articulation)
 	if ok && scale[1] != 0 {
 		for j, index := range zs {
 			if index < 0 {

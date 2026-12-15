@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/kernel/voice/sample"
 )
 
@@ -74,12 +75,11 @@ func (p *Prepared) ZoneMap() ZoneMap {
 // note, and the engine then stops with fault 29. Velocity 0 never plays, so it
 // reports false.
 func (m ZoneMap) HasAttackZone(note, velocity uint8) bool {
-	for _, z := range m {
-		if !z.Release && note >= z.KeyLow && note <= z.KeyHigh && velocity >= z.VelocityLow && velocity <= z.VelocityHigh {
-			return true
-		}
-	}
-	return false
+	return m.HasArticulatedZone(note, velocity, expression.Sustain)
+}
+
+func (m ZoneMap) HasArticulatedZone(note, velocity uint8, a expression.Articulation) bool {
+	return a.ValidPerformance() && sample.AttackGroup(m, note, velocity, a.Attack()) >= 0
 }
 
 // HasAttackZone is ZoneMap.HasAttackZone for the pack's own zones.

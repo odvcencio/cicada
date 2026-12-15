@@ -38,14 +38,79 @@ pack** writes the pinned sampler to the score. The installed bank plays offline.
 | Instrument | Playable range | Response |
 | --- | --- | --- |
 | Concert flute | C4–A6 | Two recorded dynamics, with a crossfaded sustain and keyed release |
+| Oboe | B♭3–F6 | Sustained notes with crossfaded loops |
+| Clarinet | D3–F6 | Sustained notes with crossfaded loops or separate staccato takes |
+| Bassoon | B♭1–C5 | Sustained notes with crossfaded loops |
 | French horn | C2–E4 | Two recorded dynamics, with a crossfaded sustain and keyed release |
+| Violin section | G3–D6 | Sustained vibrato, spiccato, pizzicato and tremolo |
+| Viola section | C3–D6 | Sustained vibrato, spiccato, pizzicato and tremolo |
+| Cello section | C2–F5 | Recorded vibrato, spiccato, pizzicato and tremolo |
 | Pizzicato upright bass | E1–B3 | Two alternate takes per layer, with two recorded layers in the low register |
+| Marimba | C3–C7 | Mallet strikes with natural decay |
+| Trumpet · short and held | G3–B♭5 | Two short takes per dynamic, up to three dynamics. Two sustained dynamics |
+| Horn · short and held | B♭2–D5 | Separate tongued and sustained recordings. The upper register has fewer sampled pitches |
+| Trombone · short and held | E2–F4 | Three short dynamics with alternate takes. Two sustained dynamics |
+| Tuba · short and held | F1–F3 | Two short takes per dynamic. Looping low notes |
+| Marching battery | C2–E♭3 | Two strikes per layer, including bass drums, snare, tenors, sticks, rim and crash |
+
+Choose **Orchestral violin**, **Orchestral viola** or **Orchestral cello**
+for all four techniques on one track. In the
+[Snow project](../../assets/sampler/demos/snow/README.md), hear the cello
+switch from spiccato to pizzicato in bar 17. Both short articulations
+alternate takes. Use the single-technique packs for separate faders,
+as in [Sugar Plum Fairy](../../assets/sampler/demos/sugar-plum/README.md).
+
+To build a pack with your own recordings, set the optional `articulation`
+field of a zone to `"pizzicato"`, `"spiccato"` or `"tremolo"`. Leave
+the field out for the default bow. Give each technique its own round-robin
+group numbers. Use the same technique on a matching release zone. Two
+techniques can cover the same keys and velocities. Legato and staccato
+shape the default attack and release.
+
+For browser playback of a combined pack, use the band kernel and an
+external sample bank. `cicada check --profile browser` reports the assets
+needed by the score. The encoder keeps every velocity layer and alternate
+take of each performed pitch and technique so that pressure still works.
+The inline browser image used by the Studio worklet has a separate 2 MiB
+limit. Use native Studio playback for these full packs.
+
+For a brass part, put quick notes on **short** and tied notes on **held**.
+Short notes keep the recorded release. Held notes loop until you lift the
+key. To turn a solo into a section, open `section.cicada` in the prepared
+pack folder. Edit the `call` pattern once to change every part. Adjust
+each track's level and pan separately. The players share the audio files.
+The second player reverses the take order where alternates exist. The third
+brass player uses a softer take where available. Each has its own timing
+and tuning. Open `instrument.cicada` for a single player.
+
+For a drum pattern, map the kit lanes to the following keys.
+
+| C2 | D2 | E2 | G2 | A2 | B2 | D♭3 | E♭3 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Muted bass | Snare | Low tenor | High tenor | Sticks | Rim | Crash | Open bass |
+
+The [Switchback project](../../assets/sampler/demos/switchback/README.md)
+uses these nine packs with a modeled percussion track. It plays in native Cicada.
 
 The flute and horn play the recorded attack before entering a loop in the steady
 part of the tone. The bass keeps its plucked decay and damps on key release.
 The zone map pins the tuning, trim, and loop points alongside the original
 recording hashes. The flute and horn retain the original PCM through the end
 of each loop to reduce the memory used in playback. [Versilian recordings and credits](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e) · [CC0 license](https://github.com/sgossner/VSCO-2-CE/blob/440300901dfe9275fd84e0b7763af1f8443ae62e/LICENSE)
+
+## Play a recorded section
+
+In a pitched pack sampler, set `players = 8` alongside `voices = 24` to
+play eight seats per note with space for three overlapping notes. Each seat
+uses its own sample voice and stereo position. Players vary their entrances,
+tuning and dynamics from a repeatable seed. A slur joins each seat to its
+own previous note. Overlapping releases also use the voice reserve.
+
+The native player accepts 1–16 players and 1–32 voices per track. Omit
+`players` for the original single voice per note. A drum kit or a browser
+image needs a single player. Studio's **Ensemble → Players** and the
+`setsectionsize` edit update the sampler declaration without modifying
+the recordings or the pack manifest.
 
 ## SFZ import
 

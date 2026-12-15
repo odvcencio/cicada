@@ -1,11 +1,16 @@
 package kernelimage
 
 import (
+	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/engine"
+	"m31labs.dev/cicada/kernel/expression"
 	"m31labs.dev/cicada/kernel/voice/sample"
 )
 
 func writePack(w *writer, p *engine.PackFactory, needs *needTable) error {
+	if p.Players > 1 {
+		return imageError("recorded sections need the native player")
+	}
 	if len(p.Zones) < 1 || len(p.Zones) > 4096 {
 		return imageError("invalid pack zone count")
 	}
@@ -14,14 +19,21 @@ func writePack(w *writer, p *engine.PackFactory, needs *needTable) error {
 	if !sample.ValidFilterTaps(c.FilterTaps) {
 		return imageError("invalid pack filter family")
 	}
+	voices := byte(c.Voices)
+	if c.Voices < 1 || c.Voices > 32 {
+		return imageError("invalid pack voice count")
+	}
+	if hasRecordedTechniques(p) {
+		voices |= packTechniquesFlag
+	}
 	if c.FilterTaps != 0 {
 		// The voice count is 1 to 32, so the high bits are free. Bit 6 says one
 		// byte follows with the filter family; an older reader refuses the
 		// count, which keeps a short filter from sounding as the full one.
-		w.byte(byte(c.Voices) | packTapsFlag)
+		w.byte(voices | packTapsFlag)
 		w.byte(byte(c.FilterTaps))
 	} else {
-		w.byte(byte(c.Voices))
+		w.byte(voices)
 	}
 	for _, v := range []float64{c.Amp.Attack, c.Amp.Decay, c.Amp.Sustain, c.Amp.Release, c.Filter.Attack, c.Filter.Decay, c.Filter.Sustain, c.Filter.Release, c.Cutoff, c.FilterDepth, c.Gain, c.TuneCents, c.Humanize.DelayMS, c.Humanize.Velocity, c.Humanize.Cents} {
 		w.f64(v)
@@ -42,6 +54,9 @@ func writePack(w *writer, p *engine.PackFactory, needs *needTable) error {
 			regions = append(regions, z.Region)
 		}
 		w.u16(uint16(index))
+		if voices&packTechniquesFlag != 0 {
+			w.byte(byte(z.Articulation))
+		}
 		for _, b := range []byte{z.ChokeGroup, boolByte(z.OneShot), boolByte(z.ChokeSustain), z.KeyLow, z.KeyHigh, z.VelocityLow, z.VelocityHigh, z.Layer, z.Group, z.Position, z.Count, boolByte(z.Release), z.Region.RootKey, boolByte(z.Region.Loop)} {
 			w.byte(b)
 		}
@@ -84,13 +99,34 @@ const inlineFrames = 64
 // filter family byte.
 const packTapsFlag = 0x40
 
+// The high bit adds a technique byte after each zone's region index.
+// Older decoders refuse the out-of-range voice count before reading zones.
+const packTechniquesFlag = 0x80
+
+func hasRecordedTechniques(p *engine.PackFactory) bool {
+	for _, z := range p.Zones {
+		if z.Articulation != expression.Sustain {
+			return true
+		}
+	}
+	return false
+}
+
 func readPack(r *reader) (*engine.PackFactory, error) {
+	return readPackWithTechniques(r, false)
+}
+
+func readPackWithTechniques(r *reader, expressive bool) (*engine.PackFactory, error) {
 	count, err := r.u16()
 	if err != nil || count == 0 || count > 4096 {
 		return nil, imageError("invalid pack zone count")
 	}
 	p := &engine.PackFactory{}
 	voices, err := r.byte()
+	techniques := kernel.RecordedArticulations && expressive && voices&packTechniquesFlag != 0
+	if techniques {
+		voices &^= packTechniquesFlag
+	}
 	var taps int
 	voices, taps, err = readPackTaps(r, voices, err)
 	if err != nil || voices < 1 || voices > 32 {
@@ -117,6 +153,13 @@ func readPack(r *reader) (*engine.PackFactory, error) {
 		indices[i], err = r.u16()
 		if err != nil {
 			return nil, err
+		}
+		if techniques {
+			a, err := r.byte()
+			z.Articulation = expression.Articulation(a)
+			if err != nil || a != 0 && !z.Articulation.Recorded() {
+				return nil, imageError("invalid recorded technique")
+			}
 		}
 		b, err := r.take(14)
 		if err != nil {

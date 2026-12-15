@@ -1253,6 +1253,20 @@
     },
     {
       "construct": "sampler",
+      "name": "players",
+      "required": false,
+      "type": "integer",
+      "unit": null,
+      "range": "1..16",
+      "default": "1",
+      "meaning": "Native section players per note for a recorded pack",
+      "order": 7,
+      "introduced": "cicada.project/2",
+      "profile": "M0",
+      "layer": "semantic"
+    },
+    {
+      "construct": "sampler",
       "name": "voices",
       "required": true,
       "type": "integer",
@@ -1260,7 +1274,7 @@
       "range": "1..32",
       "default": null,
       "meaning": "Maximum simultaneous voices",
-      "order": 7,
+      "order": 8,
       "introduced": "cicada.project/2",
       "profile": "M0",
       "layer": "semantic"
@@ -1274,7 +1288,7 @@
       "range": "0..5000",
       "default": null,
       "meaning": "Pack amplitude attack override",
-      "order": 8,
+      "order": 9,
       "introduced": "cicada.project/2",
       "profile": "M0",
       "layer": "semantic"
@@ -1288,7 +1302,7 @@
       "range": "0..10000",
       "default": null,
       "meaning": "Pack amplitude decay override",
-      "order": 9,
+      "order": 10,
       "introduced": "cicada.project/2",
       "profile": "M0",
       "layer": "semantic"
@@ -1302,7 +1316,7 @@
       "range": "0..1",
       "default": null,
       "meaning": "Pack amplitude sustain level override",
-      "order": 10,
+      "order": 11,
       "introduced": "cicada.project/2",
       "profile": "M0",
       "layer": "semantic"
@@ -1316,7 +1330,7 @@
       "range": "1..10000",
       "default": null,
       "meaning": "Pack amplitude release override",
-      "order": 11,
+      "order": 12,
       "introduced": "cicada.project/2",
       "profile": "M0",
       "layer": "semantic"
@@ -2371,7 +2385,7 @@
       "unit": null,
       "range": null,
       "default": "sustain",
-      "meaning": "Sample pack articulation: sustain, legato, or staccato",
+      "meaning": "Sample pack articulation: sustain, legato, staccato, pizzicato, spiccato, or tremolo",
       "order": 5,
       "introduced": "cicada.project/1",
       "profile": "M0",

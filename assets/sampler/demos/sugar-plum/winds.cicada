@@ -1,0 +1,532 @@
+// The bassoon takes the low clarinet replies. One sixteenth is 240 ticks.
+
+// Bars 5–8
+pattern bassoon-fairy performance length = 7680ticks {
+  // Bar 8
+  note 50 at = 7176ticks length = 103ticks velocity = 95;
+  note 48 at = 7296ticks length = 103ticks velocity = 92;
+  note 47 at = 7416ticks length = 103ticks velocity = 89;
+  note 45 at = 7536ticks length = 142ticks velocity = 86;
+}
+
+// Bars 9–12
+pattern bassoon-echo performance length = 7680ticks {
+  // Bar 9
+  note 46 at = 0ticks length = 924ticks velocity = 78;
+  note 45 at = 947ticks length = 900ticks velocity = 76;
+  // Bar 10
+  note 43 at = 1920ticks length = 912ticks velocity = 75;
+  note 42 at = 2867ticks length = 1632ticks velocity = 78;
+  // Bar 12
+  note 47 at = 7176ticks length = 103ticks velocity = 95;
+  note 45 at = 7296ticks length = 103ticks velocity = 92;
+  note 43 at = 7416ticks length = 103ticks velocity = 89;
+  note 42 at = 7536ticks length = 142ticks velocity = 86;
+}
+
+// Bars 13–16
+pattern clarinet-whisper performance length = 7680ticks {
+  // Bar 16
+  note 67 at = 7176ticks length = 103ticks velocity = 74;
+  note 66 at = 7296ticks length = 103ticks velocity = 71;
+  note 64 at = 7416ticks length = 103ticks velocity = 68;
+  note 62 at = 7536ticks length = 142ticks velocity = 65;
+}
+
+// Bars 13–16
+pattern bassoon-whisper performance length = 7680ticks {
+  // Bar 13
+  note 40 at = 0ticks length = 3720ticks velocity = 69;
+}
+
+// Bars 17–19
+pattern flute-descent performance length = 5760ticks {
+  // Bar 17
+  note 76 at = 928ticks length = 470ticks velocity = 65;
+  note 70 at = 933ticks length = 470ticks velocity = 72;
+  note 75 at = 1408ticks length = 374ticks velocity = 61;
+  note 71 at = 1413ticks length = 374ticks velocity = 68;
+  // Bar 18
+  note 74 at = 2848ticks length = 470ticks velocity = 65;
+  note 68 at = 2853ticks length = 470ticks velocity = 72;
+  note 73 at = 3328ticks length = 374ticks velocity = 61;
+  note 69 at = 3333ticks length = 374ticks velocity = 68;
+  // Bar 19
+  note 72 at = 4768ticks length = 470ticks velocity = 65;
+  note 66 at = 4773ticks length = 470ticks velocity = 72;
+  note 71 at = 5248ticks length = 512ticks velocity = 61;
+  note 67 at = 5253ticks length = 507ticks velocity = 68;
+}
+
+// Bars 17–19
+pattern oboe-descent performance length = 5760ticks {
+  // Bar 17
+  note 70 at = 0ticks length = 1375ticks velocity = 67;
+  note 71 at = 1417ticks length = 202ticks velocity = 59;
+  // Bar 18
+  note 68 at = 1920ticks length = 1375ticks velocity = 69;
+  note 69 at = 3337ticks length = 202ticks velocity = 59;
+  // Bar 19
+  note 66 at = 3840ticks length = 1375ticks velocity = 71;
+  note 67 at = 5257ticks length = 202ticks velocity = 59;
+}
+
+// Bars 17–19
+pattern clarinet-descent performance length = 5760ticks {
+  // Bar 17
+  note 61 at = 13ticks length = 1373ticks velocity = 58;
+  note 66 at = 1416ticks length = 103ticks velocity = 71;
+  note 63 at = 1420ticks length = 187ticks velocity = 51;
+  note 64 at = 1536ticks length = 103ticks velocity = 68;
+  note 63 at = 1656ticks length = 103ticks velocity = 65;
+  note 61 at = 1776ticks length = 142ticks velocity = 62;
+  // Bar 18
+  note 59 at = 1933ticks length = 1373ticks velocity = 60;
+  note 64 at = 3336ticks length = 103ticks velocity = 76;
+  note 61 at = 3340ticks length = 187ticks velocity = 51;
+  note 62 at = 3456ticks length = 103ticks velocity = 73;
+  note 61 at = 3576ticks length = 103ticks velocity = 70;
+  note 59 at = 3696ticks length = 142ticks velocity = 67;
+  // Bar 19
+  note 57 at = 3853ticks length = 1373ticks velocity = 62;
+  note 62 at = 5256ticks length = 103ticks velocity = 81;
+  note 59 at = 5260ticks length = 187ticks velocity = 51;
+  note 60 at = 5376ticks length = 103ticks velocity = 78;
+  note 59 at = 5496ticks length = 103ticks velocity = 75;
+  note 57 at = 5616ticks length = 142ticks velocity = 72;
+}
+
+// Bars 17–19
+pattern bassoon-descent performance length = 5760ticks {
+  // Bar 17
+  note 64 at = 18ticks length = 1399ticks velocity = 72;
+  note 63 at = 1399ticks length = 286ticks velocity = 64;
+  // Bar 18
+  note 62 at = 1938ticks length = 1399ticks velocity = 74;
+  note 61 at = 3319ticks length = 286ticks velocity = 64;
+  // Bar 19
+  note 60 at = 3858ticks length = 1399ticks velocity = 76;
+  note 59 at = 5239ticks length = 286ticks velocity = 64;
+}
+
+// Bars 20–23
+pattern flute-mirrors performance length = 7680ticks {
+  // Bar 20
+  note 71 at = 437ticks length = 250ticks velocity = 69;
+  note 66 at = 442ticks length = 250ticks velocity = 76;
+  note 71 at = 1172ticks length = 199ticks velocity = 79;
+  note 64 at = 1177ticks length = 199ticks velocity = 86;
+  note 71 at = 1388ticks length = 286ticks velocity = 74;
+  note 83 at = 1397ticks length = 286ticks velocity = 81;
+}
+
+// Bars 20–23
+pattern oboe-mirrors performance length = 7680ticks {
+  // Bar 20
+  note 71 at = 1408ticks length = 286ticks velocity = 84;
+  // Bar 23
+  note 68 at = 6206ticks length = 480ticks velocity = 78;
+  note 69 at = 6686ticks length = 480ticks velocity = 72;
+  note 66 at = 7166ticks length = 240ticks velocity = 66;
+}
+
+// Bars 20–23
+pattern clarinet-mirrors performance length = 7680ticks {
+  // Bar 20
+  note 59 at = 214ticks length = 648ticks velocity = 65;
+  note 66 at = 219ticks length = 648ticks velocity = 72;
+  note 57 at = 935ticks length = 386ticks velocity = 74;
+  note 64 at = 940ticks length = 386ticks velocity = 81;
+  note 59 at = 1409ticks length = 286ticks velocity = 75;
+  note 64 at = 1418ticks length = 286ticks velocity = 82;
+  // Bar 21
+  note 52 at = 1920ticks length = 482ticks velocity = 50;
+  note 61 at = 1920ticks length = 482ticks velocity = 55;
+  note 54 at = 2375ticks length = 482ticks velocity = 53;
+  note 62 at = 2375ticks length = 482ticks velocity = 58;
+  note 55 at = 2855ticks length = 482ticks velocity = 57;
+  note 64 at = 2855ticks length = 482ticks velocity = 62;
+  note 57 at = 3335ticks length = 482ticks velocity = 63;
+  note 66 at = 3335ticks length = 482ticks velocity = 68;
+  // Bar 22
+  note 59 at = 3840ticks length = 482ticks velocity = 68;
+  note 67 at = 3840ticks length = 482ticks velocity = 73;
+  note 55 at = 4295ticks length = 482ticks velocity = 59;
+  note 64 at = 4295ticks length = 482ticks velocity = 64;
+  note 54 at = 4775ticks length = 305ticks velocity = 51;
+  note 63 at = 4775ticks length = 305ticks velocity = 56;
+}
+
+// Bars 20–23
+pattern bassoon-mirrors performance length = 7680ticks {
+  // Bar 20
+  note 47 at = 0ticks length = 936ticks velocity = 72;
+  note 51 at = 5ticks length = 936ticks velocity = 79;
+  note 47 at = 1177ticks length = 218ticks velocity = 78;
+  note 51 at = 1182ticks length = 218ticks velocity = 85;
+  note 40 at = 1397ticks length = 286ticks velocity = 89;
+  // Bar 21
+  note 55 at = 1920ticks length = 482ticks velocity = 58;
+  note 57 at = 2375ticks length = 482ticks velocity = 61;
+  note 61 at = 2855ticks length = 482ticks velocity = 65;
+  note 63 at = 3335ticks length = 482ticks velocity = 71;
+  // Bar 22
+  note 64 at = 3840ticks length = 482ticks velocity = 76;
+  note 61 at = 4295ticks length = 482ticks velocity = 67;
+  note 59 at = 4775ticks length = 305ticks velocity = 59;
+}
+
+// Bars 20–23
+pattern horns-mirrors performance length = 7680ticks {
+  // Bar 20
+  note 52 at = 1410ticks length = 406ticks velocity = 73;
+  note 59 at = 1419ticks length = 406ticks velocity = 80;
+  // Bar 22
+  note 53 at = 5236ticks length = 439ticks velocity = 61;
+  note 59 at = 5241ticks length = 439ticks velocity = 68;
+  // Bar 23
+  note 54 at = 5760ticks length = 1195ticks velocity = 76;
+  note 63 at = 5765ticks length = 1195ticks velocity = 83;
+  note 51 at = 6942ticks length = 480ticks velocity = 61;
+  note 59 at = 6947ticks length = 480ticks velocity = 68;
+}
+
+// Bars 24–27
+pattern flute-answer performance length = 7680ticks {
+  // Bar 24
+  note 71 at = 1388ticks length = 286ticks velocity = 77;
+  note 83 at = 1397ticks length = 286ticks velocity = 84;
+}
+
+// Bars 24–27
+pattern oboe-answer performance length = 7680ticks {
+  // Bar 24
+  note 68 at = 453ticks length = 480ticks velocity = 69;
+  note 69 at = 929ticks length = 391ticks velocity = 61;
+  note 71 at = 1408ticks length = 286ticks velocity = 87;
+  // Bar 27
+  note 68 at = 6206ticks length = 480ticks velocity = 78;
+  note 69 at = 6686ticks length = 480ticks velocity = 72;
+  note 66 at = 7166ticks length = 240ticks velocity = 66;
+}
+
+// Bars 24–27
+pattern clarinet-answer performance length = 7680ticks {
+  // Bar 24
+  note 59 at = 1409ticks length = 286ticks velocity = 78;
+  note 64 at = 1418ticks length = 286ticks velocity = 85;
+  // Bar 25
+  note 52 at = 1920ticks length = 482ticks velocity = 50;
+  note 61 at = 1920ticks length = 482ticks velocity = 55;
+  note 54 at = 2375ticks length = 482ticks velocity = 53;
+  note 62 at = 2375ticks length = 482ticks velocity = 58;
+  note 55 at = 2855ticks length = 482ticks velocity = 57;
+  note 64 at = 2855ticks length = 482ticks velocity = 62;
+  note 57 at = 3335ticks length = 482ticks velocity = 63;
+  note 66 at = 3335ticks length = 482ticks velocity = 68;
+  // Bar 26
+  note 59 at = 3840ticks length = 482ticks velocity = 68;
+  note 67 at = 3840ticks length = 482ticks velocity = 73;
+  note 55 at = 4295ticks length = 482ticks velocity = 59;
+  note 64 at = 4295ticks length = 482ticks velocity = 64;
+  note 54 at = 4775ticks length = 305ticks velocity = 51;
+  note 63 at = 4775ticks length = 305ticks velocity = 56;
+}
+
+// Bars 24–27
+pattern bassoon-answer performance length = 7680ticks {
+  // Bar 24
+  note 40 at = 1397ticks length = 286ticks velocity = 92;
+  // Bar 25
+  note 55 at = 1920ticks length = 482ticks velocity = 58;
+  note 57 at = 2375ticks length = 482ticks velocity = 61;
+  note 61 at = 2855ticks length = 482ticks velocity = 65;
+  note 63 at = 3335ticks length = 482ticks velocity = 71;
+  // Bar 26
+  note 64 at = 3840ticks length = 482ticks velocity = 76;
+  note 61 at = 4295ticks length = 482ticks velocity = 67;
+  note 59 at = 4775ticks length = 305ticks velocity = 59;
+}
+
+// Bars 24–27
+pattern horns-answer performance length = 7680ticks {
+  // Bar 24
+  note 52 at = 0ticks length = 1272ticks velocity = 69;
+  note 59 at = 5ticks length = 1272ticks velocity = 76;
+  note 52 at = 1410ticks length = 406ticks velocity = 76;
+  note 59 at = 1419ticks length = 406ticks velocity = 83;
+  // Bar 26
+  note 53 at = 5236ticks length = 439ticks velocity = 61;
+  note 59 at = 5241ticks length = 439ticks velocity = 68;
+  // Bar 27
+  note 54 at = 5760ticks length = 1195ticks velocity = 76;
+  note 63 at = 5765ticks length = 1195ticks velocity = 83;
+  note 51 at = 6942ticks length = 480ticks velocity = 61;
+  note 59 at = 6947ticks length = 480ticks velocity = 68;
+}
+
+// Bars 28–32
+pattern flute-sparks performance length = 9600ticks {
+  // Bar 28
+  note 71 at = 1388ticks length = 286ticks velocity = 68;
+  note 83 at = 1397ticks length = 286ticks velocity = 75;
+  // Bar 29
+  note 71 at = 3308ticks length = 286ticks velocity = 75;
+  note 83 at = 3317ticks length = 286ticks velocity = 82;
+  // Bar 30
+  note 71 at = 5228ticks length = 286ticks velocity = 81;
+  note 83 at = 5237ticks length = 286ticks velocity = 88;
+  // Bar 31
+  note 71 at = 7148ticks length = 286ticks velocity = 88;
+  note 83 at = 7157ticks length = 286ticks velocity = 95;
+  // Bar 32
+  note 71 at = 8108ticks length = 286ticks velocity = 95;
+  note 83 at = 8117ticks length = 286ticks velocity = 102;
+}
+
+// Bars 28–32
+pattern oboe-sparks performance length = 9600ticks {
+  // Bar 28
+  note 68 at = 453ticks length = 480ticks velocity = 69;
+  note 69 at = 929ticks length = 391ticks velocity = 61;
+  note 71 at = 1408ticks length = 286ticks velocity = 78;
+  // Bar 29
+  note 71 at = 3328ticks length = 286ticks velocity = 85;
+  // Bar 30
+  note 71 at = 5248ticks length = 286ticks velocity = 91;
+  // Bar 31
+  note 71 at = 7168ticks length = 286ticks velocity = 98;
+  // Bar 32
+  note 71 at = 8128ticks length = 286ticks velocity = 105;
+}
+
+// Bars 28–32
+pattern clarinet-sparks performance length = 9600ticks {
+  // Bar 28
+  note 59 at = 1409ticks length = 286ticks velocity = 69;
+  note 64 at = 1418ticks length = 286ticks velocity = 76;
+  // Bar 29
+  note 52 at = 1920ticks length = 482ticks velocity = 58;
+  note 61 at = 1920ticks length = 482ticks velocity = 65;
+  note 54 at = 2375ticks length = 482ticks velocity = 62;
+  note 62 at = 2380ticks length = 482ticks velocity = 69;
+  note 55 at = 2855ticks length = 396ticks velocity = 66;
+  note 64 at = 2860ticks length = 396ticks velocity = 73;
+  note 59 at = 3329ticks length = 286ticks velocity = 76;
+  note 64 at = 3338ticks length = 286ticks velocity = 83;
+  // Bar 30
+  note 54 at = 3840ticks length = 482ticks velocity = 65;
+  note 62 at = 3840ticks length = 482ticks velocity = 72;
+  note 55 at = 4295ticks length = 482ticks velocity = 69;
+  note 64 at = 4300ticks length = 482ticks velocity = 76;
+  note 57 at = 4775ticks length = 396ticks velocity = 73;
+  note 66 at = 4780ticks length = 396ticks velocity = 80;
+  note 59 at = 5249ticks length = 286ticks velocity = 82;
+  note 64 at = 5258ticks length = 286ticks velocity = 89;
+  // Bar 31
+  note 55 at = 5760ticks length = 482ticks velocity = 72;
+  note 64 at = 5760ticks length = 482ticks velocity = 79;
+  note 57 at = 6215ticks length = 482ticks velocity = 76;
+  note 66 at = 6220ticks length = 482ticks velocity = 83;
+  note 59 at = 6695ticks length = 396ticks velocity = 80;
+  note 67 at = 6700ticks length = 396ticks velocity = 87;
+  note 59 at = 7169ticks length = 286ticks velocity = 89;
+  note 64 at = 7178ticks length = 286ticks velocity = 96;
+  // Bar 32
+  note 60 at = 7680ticks length = 672ticks velocity = 74;
+  note 67 at = 7685ticks length = 672ticks velocity = 81;
+  note 59 at = 8129ticks length = 286ticks velocity = 96;
+  note 64 at = 8138ticks length = 286ticks velocity = 103;
+  note 61 at = 8380ticks length = 240ticks velocity = 66;
+  note 69 at = 8385ticks length = 240ticks velocity = 73;
+}
+
+// Bars 28–32
+pattern bassoon-sparks performance length = 9600ticks {
+  // Bar 28
+  note 40 at = 1397ticks length = 286ticks velocity = 83;
+  // Bar 29
+  note 55 at = 1920ticks length = 482ticks velocity = 68;
+  note 57 at = 2370ticks length = 482ticks velocity = 72;
+  note 61 at = 2850ticks length = 396ticks velocity = 76;
+  note 40 at = 3317ticks length = 286ticks velocity = 90;
+  // Bar 30
+  note 57 at = 3840ticks length = 482ticks velocity = 75;
+  note 61 at = 4290ticks length = 482ticks velocity = 79;
+  note 63 at = 4770ticks length = 396ticks velocity = 83;
+  note 40 at = 5237ticks length = 286ticks velocity = 96;
+  // Bar 31
+  note 61 at = 5760ticks length = 482ticks velocity = 82;
+  note 63 at = 6210ticks length = 482ticks velocity = 86;
+  note 64 at = 6690ticks length = 396ticks velocity = 90;
+  note 40 at = 7157ticks length = 286ticks velocity = 103;
+  // Bar 32
+  note 64 at = 7680ticks length = 672ticks velocity = 85;
+  note 40 at = 8117ticks length = 286ticks velocity = 110;
+  note 66 at = 8378ticks length = 240ticks velocity = 71;
+}
+
+// Bars 28–32
+pattern horns-sparks performance length = 9600ticks {
+  // Bar 28
+  note 52 at = 0ticks length = 1272ticks velocity = 69;
+  note 59 at = 5ticks length = 1272ticks velocity = 76;
+  note 52 at = 1410ticks length = 406ticks velocity = 67;
+  note 59 at = 1419ticks length = 406ticks velocity = 74;
+  // Bar 29
+  note 52 at = 3330ticks length = 406ticks velocity = 74;
+  note 59 at = 3339ticks length = 406ticks velocity = 81;
+  // Bar 30
+  note 52 at = 5250ticks length = 406ticks velocity = 80;
+  note 59 at = 5259ticks length = 406ticks velocity = 87;
+  // Bar 31
+  note 52 at = 7170ticks length = 406ticks velocity = 87;
+  note 59 at = 7179ticks length = 406ticks velocity = 94;
+  // Bar 32
+  note 52 at = 8130ticks length = 406ticks velocity = 94;
+  note 59 at = 8139ticks length = 406ticks velocity = 101;
+}
+
+// Bars 33–40
+pattern flute-cadenza performance length = 15360ticks {
+  // Bar 40
+  note 71 at = 14856ticks length = 103ticks velocity = 74;
+  note 69 at = 14976ticks length = 103ticks velocity = 71;
+  note 67 at = 15096ticks length = 103ticks velocity = 68;
+  note 66 at = 15216ticks length = 142ticks velocity = 65;
+}
+
+// Bars 33–40
+pattern bassoon-cadenza performance length = 15360ticks {
+  // Bar 40
+  note 62 at = 14856ticks length = 103ticks velocity = 73;
+  note 60 at = 14976ticks length = 103ticks velocity = 70;
+  note 59 at = 15096ticks length = 103ticks velocity = 67;
+  note 57 at = 15216ticks length = 142ticks velocity = 64;
+}
+
+// Bars 41–44
+pattern flute-on-toes performance length = 7680ticks {
+  // Bar 41
+  note 64 at = 0ticks length = 264ticks velocity = 63;
+}
+
+// Bars 41–44
+pattern clarinet-on-toes performance length = 7680ticks {
+  // Bar 44
+  note 64 at = 7176ticks length = 103ticks velocity = 79;
+  note 62 at = 7296ticks length = 103ticks velocity = 76;
+  note 60 at = 7416ticks length = 103ticks velocity = 73;
+  note 59 at = 7536ticks length = 142ticks velocity = 70;
+}
+
+// Bars 41–44
+pattern bassoon-on-toes performance length = 7680ticks {
+  // Bar 41
+  note 55 at = 0ticks length = 264ticks velocity = 65;
+}
+
+// Bars 45–48
+pattern clarinet-shadow performance length = 7680ticks {
+  // Bar 45
+  note 58 at = 0ticks length = 912ticks velocity = 78;
+  note 57 at = 960ticks length = 912ticks velocity = 60;
+  // Bar 46
+  note 55 at = 1920ticks length = 955ticks velocity = 59;
+  note 54 at = 2880ticks length = 1440ticks velocity = 54;
+  // Bar 48
+  note 59 at = 7176ticks length = 103ticks velocity = 76;
+  note 57 at = 7296ticks length = 103ticks velocity = 73;
+  note 55 at = 7416ticks length = 103ticks velocity = 70;
+  note 54 at = 7536ticks length = 142ticks velocity = 67;
+}
+
+// Bars 49–52
+pattern clarinet-vanish performance length = 7680ticks {
+  // Bar 49
+  note 52 at = 0ticks length = 5448ticks velocity = 56;
+  // Bar 52
+  note 71 at = 7176ticks length = 103ticks velocity = 73;
+  note 69 at = 7296ticks length = 103ticks velocity = 70;
+  note 67 at = 7416ticks length = 103ticks velocity = 67;
+  note 66 at = 7536ticks length = 142ticks velocity = 64;
+}
+
+// Bars 53–56
+pattern flute-curtain performance length = 7680ticks {
+  // Bar 53
+  note 82 at = 918ticks length = 458ticks velocity = 65;
+  note 88 at = 923ticks length = 458ticks velocity = 72;
+  note 83 at = 1398ticks length = 360ticks velocity = 61;
+  note 87 at = 1403ticks length = 360ticks velocity = 68;
+  // Bar 54
+  note 80 at = 2838ticks length = 458ticks velocity = 69;
+  note 86 at = 2843ticks length = 458ticks velocity = 76;
+  note 81 at = 3318ticks length = 360ticks velocity = 65;
+  note 85 at = 3323ticks length = 360ticks velocity = 72;
+  // Bar 55
+  note 78 at = 4758ticks length = 458ticks velocity = 73;
+  note 84 at = 4763ticks length = 458ticks velocity = 80;
+  note 79 at = 5238ticks length = 799ticks velocity = 69;
+  note 83 at = 5243ticks length = 799ticks velocity = 76;
+  // Bar 56
+  note 78 at = 6200ticks length = 264ticks velocity = 69;
+  note 83 at = 6205ticks length = 264ticks velocity = 76;
+  note 76 at = 6925ticks length = 269ticks velocity = 71;
+  note 83 at = 6930ticks length = 269ticks velocity = 78;
+}
+
+// Bars 53–56
+pattern oboe-curtain performance length = 7680ticks {
+  // Bar 53
+  note 66 at = 0ticks length = 1416ticks velocity = 59;
+  note 76 at = 0ticks length = 1416ticks velocity = 66;
+  note 71 at = 1408ticks length = 226ticks velocity = 54;
+  note 75 at = 1413ticks length = 226ticks velocity = 61;
+  // Bar 54
+  note 64 at = 1920ticks length = 1416ticks velocity = 62;
+  note 74 at = 1920ticks length = 1416ticks velocity = 69;
+  note 69 at = 3328ticks length = 226ticks velocity = 57;
+  note 73 at = 3333ticks length = 226ticks velocity = 64;
+  // Bar 55
+  note 62 at = 3840ticks length = 1416ticks velocity = 65;
+  note 72 at = 3840ticks length = 1416ticks velocity = 72;
+  note 67 at = 5248ticks length = 226ticks velocity = 60;
+  note 71 at = 5253ticks length = 226ticks velocity = 67;
+  // Bar 56
+  note 66 at = 5965ticks length = 341ticks velocity = 67;
+  note 71 at = 5970ticks length = 341ticks velocity = 74;
+  note 67 at = 7169ticks length = 288ticks velocity = 76;
+  note 76 at = 7174ticks length = 288ticks velocity = 83;
+}
+
+// Bars 53–56
+pattern clarinet-curtain performance length = 7680ticks {
+  // Bar 53
+  note 69 at = 1416ticks length = 103ticks velocity = 71;
+  note 66 at = 1536ticks length = 103ticks velocity = 68;
+  note 63 at = 1656ticks length = 103ticks velocity = 65;
+  note 61 at = 1776ticks length = 142ticks velocity = 62;
+  // Bar 54
+  note 67 at = 3336ticks length = 103ticks velocity = 75;
+  note 64 at = 3456ticks length = 103ticks velocity = 72;
+  note 61 at = 3576ticks length = 103ticks velocity = 69;
+  note 59 at = 3696ticks length = 142ticks velocity = 66;
+  // Bar 55
+  note 66 at = 5256ticks length = 103ticks velocity = 79;
+  note 62 at = 5376ticks length = 103ticks velocity = 76;
+  note 60 at = 5496ticks length = 103ticks velocity = 73;
+  note 59 at = 5616ticks length = 142ticks velocity = 70;
+  // Bar 56
+  note 57 at = 5760ticks length = 324ticks velocity = 72;
+  note 59 at = 6210ticks length = 413ticks velocity = 68;
+  note 57 at = 6936ticks length = 226ticks velocity = 75;
+  note 64 at = 7170ticks length = 288ticks velocity = 86;
+}
+
+// Bars 53–56
+pattern bassoon-curtain performance length = 7680ticks {
+  // Bar 56
+  note 52 at = 7169ticks length = 288ticks velocity = 80;
+  note 59 at = 7174ticks length = 288ticks velocity = 87;
+}

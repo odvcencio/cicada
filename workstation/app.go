@@ -200,6 +200,8 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	}
 	app.Page("GET /studio/libraries", s.projectLibraryPage)
 	app.Page("POST /studio/libraries", s.projectLibraryPage)
+	app.Page("GET "+ensemblePath, s.ensemblePage)
+	app.Page("POST "+ensemblePath, s.ensemblePage)
 	app.Page("GET "+instrumentBuilderPath, s.buildInstrumentPage)
 	app.Page("POST "+instrumentBuilderPath, s.buildInstrumentPage)
 	app.Mount("GET "+instrumentDraftMedia, http.HandlerFunc(s.serveInstrumentDraft))

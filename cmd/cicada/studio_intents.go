@@ -343,6 +343,7 @@ func sourceReceiptRequired(env edits.Envelope) bool {
 			*edits.SetRange, *edits.ResizePattern, *edits.RecordTake, *edits.RecordOverdub, *edits.InstallSamplePack, *edits.UpdateSoundpack, *edits.AddInstrument, *edits.SetPerformedNote, *edits.ResizePerformance, *edits.SetPerformedExpression, *edits.DrawPerformedExpression,
 			*edits.SetPerformanceGroup, *edits.BindPerformedGroup, *edits.SetSharedExpression,
 			*edits.ScalePerformance, *edits.ShapePerformancePitch,
+			*edits.SetSectionSize, *edits.PickChords, *edits.DevelopMotif, *edits.ShapeTouch, *edits.SingSyllables,
 			*edits.AddModulator, *edits.EditModulator, *edits.ModulationRoute, *edits.SetMIDIMapping,
 			*edits.EditPlacementSelection, *edits.EditTimelineTime, *edits.ConsolidatePlacements, *edits.RenameEntity:
 			return true

@@ -12,6 +12,8 @@ import (
 type PackFactory struct {
 	Zones  []sample.Zone
 	Config sample.InstrumentConfig
+	// Players multiplies a pitched gate within the reserved voice pool.
+	Players int
 	// SamplerName and ManifestPath are optional cold-path diagnostic
 	// metadata. They name the sampler and the pack manifest a zone miss
 	// came from; they never affect rendering.
@@ -32,6 +34,9 @@ func (p *PackFactory) NewSamplerBank(rate int) (*drum.SamplerBank, error) {
 
 func (p *PackFactory) VoiceCount() int { return p.Config.Voices }
 func (p *PackFactory) NewStereoVoice(rate int) (StereoVoice, error) {
+	if packSectionsEnabled && p.Players != 0 && p.Players != 1 {
+		return p.newSectionVoice(rate)
+	}
 	inst, err := sample.NewInstrument(rate, p.Zones, p.Config)
 	if err != nil {
 		return nil, err
@@ -43,6 +48,7 @@ func (p *PackFactory) NewStereoVoice(rate int) (StereoVoice, error) {
 
 type packVoice struct {
 	instrument *sample.Instrument
+	section    packSection
 	notes      [sample.MaxVoices]packNote
 	last       packNote
 	packDiagMeta
@@ -54,13 +60,16 @@ type packNote struct {
 }
 
 func (v *packVoice) NextStereo() (float32, float32) { return v.instrument.NextStereo() }
-func (v *packVoice) playable(note, velocity uint8) bool {
-	return v.instrument.HasAttackZone(note, velocity)
+func (v *packVoice) playable(note, velocity uint8, articulation expression.Articulation) bool {
+	return v.instrument.HasArticulatedZone(note, velocity, articulation)
 }
 func (v *packVoice) NoteOn(note, velocity uint8) error {
 	return v.noteOnCohort(note, velocity, graph.Cohort{}, expression.Sustain)
 }
 func (v *packVoice) noteOnCohort(note, velocity uint8, owner graph.Cohort, articulation expression.Articulation) error {
+	if v.section.active() {
+		return v.playSection(note, velocity, owner, articulation)
+	}
 	var preceding sample.Handle
 	if sampleExpressionEnabled && articulation == expression.Legato && v.last.owner.Generation == owner.Generation {
 		preceding = v.last.handle
@@ -83,7 +92,12 @@ func (v *packVoice) noteOnCohort(note, velocity uint8, owner graph.Cohort, artic
 func (v *packVoice) setCohortExpression(owner graph.Cohort, params expression.Params) error {
 	for _, note := range v.notes {
 		if note.handle.ID != 0 && note.owner == owner {
-			return v.instrument.SetExpression(note.handle, params)
+			if err := v.instrument.SetExpression(note.handle, params); err != nil {
+				return err
+			}
+			if !v.section.active() {
+				return nil
+			}
 		}
 	}
 	return nil
@@ -106,6 +120,7 @@ func (v *packVoice) releaseLive() {
 			*note = packNote{}
 		}
 	}
+	v.section.clear(true)
 	if sampleExpressionEnabled && v.last.owner.Generation == graph.LiveGeneration {
 		v.last = packNote{}
 	}
@@ -113,6 +128,7 @@ func (v *packVoice) releaseLive() {
 func (v *packVoice) Reset() {
 	v.instrument.Reset()
 	clear(v.notes[:])
+	v.section.clear(false)
 	if sampleExpressionEnabled {
 		v.last = packNote{}
 	}

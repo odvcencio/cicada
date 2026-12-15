@@ -6,6 +6,7 @@ folder. No audio packs or library downloads are needed.
 
 | Song | Form | Musical focus | Cicada features |
 | --- | --- | --- | --- |
+| [Sea Glass](sea-glass.cicada) | 8 bars, 81–98 BPM | A reed calls and a sung vowel answers | Editable felt piano, bowed strings, picked guitar and Cantabile. Try Ensemble on `call` or `tide`. |
 | [Switchback](switchback.cicada) | 24 bars at 144 BPM, 40 seconds | A B-flat field march with a mellophone answer, a low brass feature and a two-bar drum break | Four modeled brass sections, marching battery, stadium acoustics and editable breath pressure |
 | [Anywhere You Are](anywhere-you-are.cicada) | 80 bars at 108 BPM; about 178 seconds | Original D-major electronic soul love song for Danilo; optional vocal melody guide | Tine and reed EPs, moving strings, two-part synth choir, bespoke bass, pad, plucked string and bell, empty vocal recording track |
 | [Neon Causeway](neon-causeway.cicada) | 40 bars at 126 BPM; about 76 seconds | Acid groove with a melodic hook, breakdown, return, and fade | Phrases, slides, drum dynamics, PM synthesis, delay/reverb, continuous cutoff and level lanes |

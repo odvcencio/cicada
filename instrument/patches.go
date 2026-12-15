@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -35,7 +36,7 @@ func (p Patch) Source(name string) (string, error) {
 
 // Patches returns a copy of the built-in patch library in display order.
 func Patches() []Patch {
-	return append([]Patch(nil), patches[:]...)
+	return slices.Clone(patches)
 }
 
 func FindPatch(id string) (Patch, bool) {
@@ -91,7 +92,9 @@ func ParameterLiteral(program *Program, name, value string) (string, error) {
 
 // Detune is in octaves (0.005 = 6 cents). ADSR times are milliseconds;
 // brightness is the resting filter cutoff, before its separate envelope.
-var patches = [...]Patch{
+var patches = slices.Concat(originalPatches, deskPatches, guitarPatches, hammerPatches, vowelPatches)
+
+var originalPatches = []Patch{
 	{ID: "warm-pad", Family: "Pads", Name: "Warm pad", Description: "Two softly detuned saws, a slow filter bloom, and a long release.", Mode: "poly", body: `  param brightness = 1100Hz
   param resonance = 0.16
   param detune = 0.005
@@ -173,6 +176,23 @@ var patches = [...]Patch{
     let shimmer = adsr(gate, 2ms, 950ms, 0, 500ms)
     let tone = body + partials * (color + shimmer * 0.68)
     out = svf(tone, brightness, resonance) * amp * (0.3 + velocity * 0.7) * 0.075
+  }
+`},
+	{ID: "celesta", Family: "Keys", Name: "Celesta", Description: "Felt strike and a steel bar over a ringing wooden resonator. Harder strokes bring out the metal.", Mode: "poly", body: `  octave = 5
+  param attack = 3ms
+  param decay = 1650ms
+  param release = 470ms
+  param steel = 0.42
+  param felt = 0.07
+  voice poly {
+    let ring = adsr(gate, attack, decay, 0, release)
+    let strike = adsr(gate, 1ms, 152ms, 0, 95ms)
+    let touch = env(gate, 31ms)
+    let box = sine(pitch) + sine(pitch * 2.003) * 0.109
+    let bar = sine(pitch * 2.756) + sine(pitch * 5.408) * 0.32
+    let hammer = lowpass(noise(), 3400Hz) * touch * felt
+    let metal = bar * strike * steel * velocity
+    out = (box * ring * ring + metal + hammer) * velocity * 0.077
   }
 `},
 	{ID: "felt-tines", Family: "Keys", Name: "Felt tines", Description: "A soft electric piano with a bright tine that rings out on harder strikes.", Mode: "poly", body: `  param bark = 1.65
@@ -418,6 +438,110 @@ var patches = [...]Patch{
     let bell = pm(pitch, sine(pitch * 3.47), sparkle * bark * velocity)
     let amp = adsr(gate, attack, decay, 0, release)
     out = (bell * 0.64 + sine(pitch * 2.001) * 0.36) * amp * (0.2 + velocity * 0.8) * 0.089
+  }
+`},
+	{ID: "downstroke", Family: "Bass", Name: "Downstroke", Description: "Picked bass with a short fret clank over a sustained, driven low string.", Mode: "poly", body: `  octave = 2
+  param strike = 0.48
+  param drive = 2.1
+  param brightness = 1450Hz
+  param release = 31ms
+  voice poly {
+    let snap = env(gate, 37ms)
+    let wire = pitch * (1 + snap * 0.016)
+    let body = sine(wire) + sine(wire * 2.002) * 0.45 + saw(wire) * 0.38
+    let pick = (highpass(noise(), 1700Hz) * 0.45 + pulse(wire * 5, 0.29)) * strike * snap
+    let amp = adsr(gate, 1ms, 412ms, 0.42, release)
+    let bass = lowpass(tanh(body * drive + pick), brightness * (1 + 3 * snap))
+    out = highpass(bass, 22Hz) * amp * velocity * 0.137
+  }
+`},
+	{ID: "redial", Family: "Leads", Name: "Redial", Description: "Five detuned saws opening into a bright octave with a short pitch scoop.", Mode: "poly", body: `  param detune = 0.014
+  param scoop = 0.065
+  param brightness = 3950Hz
+  param release = 76ms
+  voice poly {
+    let f = pitch / exp2(env(gate, 44ms) * scoop)
+    let wide = exp2(detune)
+    let close = exp2(detune * 0.39)
+    let outside = saw(f * wide) + saw(f / wide)
+    let inside = saw(f / close) + saw(f * close)
+    let stack = saw(f) + outside + inside + saw(f * 2.003) * 0.43
+    let amp = adsr(gate, 4ms, 205ms, 0.84, release)
+    out = svf(stack, brightness * exp2(env(gate, 225ms)), 0.13) * amp * velocity * 0.053
+  }
+`},
+	{ID: "two-step", Family: "Bass", Name: "Two step", Description: "A hollow organ bass with a quick octave knock and a rounded sub.", Mode: "poly", body: `  octave = 2
+  param bark = 1.46
+  param strike = 0.39
+  param decay = 315ms
+  param release = 51ms
+  voice poly {
+    let knock = env(gate, 99ms)
+    let key = pm(pitch, sine(pitch * 2), knock * bark * velocity)
+    let organ = sine(pitch * 3) * 0.22 + sine(pitch * 2) * strike * knock
+    let amp = adsr(gate, 3ms, decay, 0.15, release)
+    out = tanh(key * 0.85 + organ) * amp * velocity * 0.248
+  }
+`},
+	{ID: "deck-stop", Family: "Percussion", Name: "Deck stop", Description: "A pitched scratch that slides down as the platter stops. Short gates cut the slide.", Mode: "poly", body: `  param drop = 0.53
+  param strike = 0.57
+  param decay = 290ms
+  param resonance = 0.64
+  voice poly {
+    let speed = env(gate, decay)
+    let f = pitch * exp2(drop * 5 * speed)
+    let rasp = pulse(f, 0.17) + noise() * strike + saw(f * 1.98)
+    let cut = adsr(gate, 3ms, decay, 0, 17ms)
+    out = (svf(rasp, f * 2.8, resonance) + sine(pitch)) * cut * velocity * 0.048
+  }
+`},
+	{ID: "flashbulb", Family: "Keys", Name: "Flashbulb", Description: "A clipped electric keyboard chord with an envelope wah that opens on hard hits.", Mode: "poly", body: `  param brightness = 500Hz
+  param resonance = 0.41
+  param motion = 0.82
+  param decay = 370ms
+  voice poly {
+    let flick = adsr(gate, 29ms, decay, 0.09, 58ms)
+    let tone = pulse(pitch, 0.26) * 0.31 + saw(pitch * 1.005) * 0.6 + sine(pitch * 2) * 0.29
+    let amp = adsr(gate, 2ms, decay, 0.18, 45ms)
+    out = svf(tone, brightness * exp2(motion * 3.5 * flick * velocity), resonance) * amp * velocity * 0.16
+  }
+`},
+	{ID: "keypad", Family: "Plucks", Name: "Keypad", Description: "A glassy pluck with two metallic side tones and a momentary button click.", Mode: "poly", body: `  param color = 0.39
+  param strike = 0.24
+  param decay = 530ms
+  param release = 167ms
+  voice poly {
+    let tap = env(gate, 17ms)
+    let pair = sine(pitch * 2.013) + sine(pitch * 4.97) * 0.42
+    let ring = sine(pitch) + pair * color * env(gate, 160ms)
+    let amp = adsr(gate, 2ms, decay, 0, release)
+    out = (ring + tap * strike * highpass(noise(), 2300Hz)) * amp * velocity * 0.107
+  }
+`},
+	{ID: "underpass", Family: "Bass", Name: "Underpass", Description: "Phase modulation sweeps a pair of moving upper voices above a steady sine bass.", Mode: "poly", body: `  octave = 2
+  param bark = 2.23
+  param motion = 0.72
+  param brightness = 1220Hz
+  param release = 48ms
+  voice poly {
+    let swing = lfo(1.39Hz, sine) * motion
+    let rasp = pm(pitch * 2, sine(pitch * 1.007), bark * (1 + swing))
+    let comb = pm(pitch * 2.014, sine(pitch * 2.02), bark * (1 - swing))
+    let top = highpass(lowpass(rasp + comb, brightness * exp2(swing)), 116Hz)
+    let amp = adsr(gate, 4ms, 330ms, 0.8, release)
+    out = (sine(pitch) + top * 0.49) * amp * velocity * 0.126
+  }
+`},
+	{ID: "porch-light", Family: "Plucks", Name: "Porch light", Description: "A doubled high course that shimmers above a plucked string and slowly settles.", Mode: "poly", body: `  param detune = 0.007
+  param strike = 0.55
+  param decay = 1780ms
+  param release = 480ms
+  voice poly {
+    let tap = env(gate, 145ms)
+    let course = sine(pitch * 2 * exp2(detune)) + sine(pitch * 2 / exp2(detune))
+    let string = pm(pitch, sine(pitch * 3.002), tap * velocity * 1.65)
+    let amp = adsr(gate, 4ms, decay, 0.04, release)
+    out = (string + course * (0.16 + tap * strike)) * amp * velocity * 0.103
   }
 `},
 }

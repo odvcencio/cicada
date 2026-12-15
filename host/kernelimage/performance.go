@@ -101,7 +101,7 @@ func writePerformedExpressions(w *writer, cfg *engine.Config, shared bool) error
 
 func performedGestureVoice(kind engine.VoiceKind, shared, samplerControls bool) bool {
 	return kind == engine.VoiceAcid || kind == engine.VoiceGraph || shared && kind == engine.VoiceGraphPoly ||
-		modularFlags != 0 && samplerControls && kind == engine.VoicePrepared
+		(modularFlags != 0 || bandDecodeEnabled) && samplerControls && kind == engine.VoicePrepared
 }
 
 func readPerformedExpressions(r *reader, cfg *engine.Config, shared, samplerControls bool) error {
@@ -186,6 +186,14 @@ func writePerformances(w *writer, cfg *engine.Config) error {
 				w.u64(uint64(note.EndTick))
 				// MIDI notes and velocities occupy seven bits. The two
 				// reserved bits carry articulation in expressive pack images.
+				if note.Articulation.Recorded() {
+					// Code 3 was reserved. An old player rejects the pack
+					// header before it can misread this extended note.
+					w.byte(note.Note | 128)
+					w.byte(note.Velocity | 128)
+					w.byte(byte(note.Articulation))
+					continue
+				}
 				w.byte(note.Note | byte(note.Articulation&1)<<7)
 				w.byte(note.Velocity | byte(note.Articulation&2)<<6)
 			}
@@ -239,9 +247,16 @@ func readPerformances(r *reader, cfg *engine.Config, samplerControls bool) error
 				return err
 			}
 			articulation := expression.Sustain
-			if modularFlags != 0 && samplerControls && cfg.Track[track].Kind == engine.VoicePrepared {
+			if (modularFlags != 0 || bandDecodeEnabled) && samplerControls && cfg.Track[track].Kind == engine.VoicePrepared {
 				articulation = expression.Articulation(pitch>>7 | velocity>>7<<1)
 				pitch, velocity = pitch&127, velocity&127
+				if articulation == 3 {
+					a, err := r.byte()
+					articulation = expression.Articulation(a)
+					if err != nil || !articulation.Recorded() {
+						return imageError("invalid performed technique")
+					}
+				}
 			}
 			p.Notes[n] = seq.PerformedNote{Tick: int64(at), EndTick: int64(end), Note: pitch, Velocity: velocity, Articulation: articulation}
 		}

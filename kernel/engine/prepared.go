@@ -27,7 +27,7 @@ type StereoVoice interface {
 // preparedNoteVoice gives each performed or live note its own gate. Prepared
 // audio clips still use only StereoVoice.
 type preparedNoteVoice interface {
-	playable(note, velocity uint8) bool
+	playable(note, velocity uint8, articulation expression.Articulation) bool
 	noteOnCohort(note, velocity uint8, owner graph.Cohort, articulation expression.Articulation) error
 	setCohortExpression(owner graph.Cohort, params expression.Params) error
 	releaseCohort(owner graph.Cohort)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"m31labs.dev/cicada/project"
@@ -87,12 +88,12 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 	var articulation gosx.Node = gosx.Fragment()
 	if selected < len(performance.Notes) {
 		note := performance.Notes[selected]
-		if note.Articulation != "" || hasPerformancePack(v.Project, p.ID, q.Get("track")) {
+		if names, pack := performanceArticulations(v, p.ID, q.Get("track")); note.Articulation != "" || pack {
 			articulation = form("performed-note",
 				hidden("index", strconv.Itoa(selected)), hidden("pitch", strconv.Itoa(pitch)),
 				hidden("tick", strconv.FormatInt(tick, 10)), hidden("end_tick", strconv.FormatInt(end, 10)),
 				hidden("velocity", strconv.Itoa(velocity)), targetField(performedNoteKey(performance.Notes, selected)),
-				field("Articulation", articulationSelect(gosx.Attrs(gosx.Attr("name", "articulation")), note.Articulation)),
+				field("Articulation", articulationSelect(gosx.Attrs(gosx.Attr("name", "articulation")), note.Articulation, names)),
 				submit("intent", "save", "Save articulation"))
 		}
 	}
@@ -100,7 +101,7 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 	if p.Transpose != 0 {
 		transpose = gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text(fmt.Sprintf("The chart includes the pattern’s %+d semitone transpose. MIDI pitch edits use the stored pitch before transpose.", p.Transpose)))
 	}
-	heading := gosx.El("h3", gosx.Text(p.ID+" · Played timing"))
+	heading := gosx.Fragment(gosx.El("h3", gosx.Text(p.ID+" · Played timing")), ensembleLink(ctx.Request, p.ID))
 	preview := s.patternPreview(ctx, v, csrf, p)
 	facts := gosx.El("p", gosx.Attrs(gosx.Attr("class", "take-summary")), gosx.Text(fmt.Sprintf("%d notes · %s loop", len(notes), performanceDuration(performance.LengthTicks))))
 	var toolbar gosx.Node = gosx.Fragment()
@@ -140,31 +141,41 @@ func (s *studioApp) performanceEditor(ctx *server.Context, v workspace, csrf str
 	return ui.Panel(ui.PanelProps{ID: "patterns", Title: "Pattern editor", Description: "Played timing, independent gates, and a score you can edit."}, s.patternCreation(ctx, v, csrf, ""), gosx.El("div", gosx.Attrs(gosx.Attr("class", "pattern-editor")), gosx.El("nav", gosx.Attrs(gosx.Attr("class", "pattern-library"), gosx.Attr("aria-label", "Pattern library")), gosx.Fragment(library...)), workspace), s.patternManagement(ctx, v, csrf, p))
 }
 
-func hasPerformancePack(p *project.Project, pattern, track string) bool {
-	for _, t := range p.Tracks {
+// A pattern shared between sections can only use recordings they share.
+func performanceArticulations(v workspace, pattern, track string) ([]string, bool) {
+	var names []string
+	found := false
+	for _, t := range v.Project.Tracks {
 		if track != "" && track != t.ID {
 			continue
 		}
-		for _, sampler := range p.Samplers {
-			if sampler.Name != t.Kind || sampler.Pack == "" {
-				continue
+		used := track != ""
+		for _, slot := range t.Slots {
+			if slot != nil && *slot == pattern {
+				used = true
 			}
-			if track != "" {
-				return true
-			}
-			for _, slot := range t.Slots {
-				if slot != nil && *slot == pattern {
-					return true
-				}
-			}
-			if p.Arrange != nil {
-				for _, place := range p.Arrange.Placements {
-					if place.Track == t.ID && place.Content == pattern {
-						return true
-					}
+		}
+		if v.Project.Arrange != nil {
+			for _, place := range v.Project.Arrange.Placements {
+				if place.Track == t.ID && place.Content == pattern {
+					used = true
 				}
 			}
 		}
+		if !used {
+			continue
+		}
+		for _, sampler := range v.Project.Samplers {
+			if sampler.Name != t.Kind || sampler.Pack == "" {
+				continue
+			}
+			available := v.PackArticulations[t.ID]
+			if !found {
+				names, found = slices.Clone(available), true
+			} else {
+				names = slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(available, name) })
+			}
+		}
 	}
-	return false
+	return names, found
 }

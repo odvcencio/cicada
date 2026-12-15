@@ -31,9 +31,15 @@ func TestBandKernelMatchesNativeWithExternalPCM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, taps := range []int{0, 32, 48} {
-		p, dir := testband.Project(t)
-		_ = taps
+	for _, tc := range []struct {
+		taps    int
+		strings bool
+	}{{0, false}, {32, false}, {48, false}, {0, true}} {
+		taps, fixture := tc.taps, testband.Project
+		if tc.strings {
+			fixture = testband.Strings
+		}
+		p, dir := fixture(t)
 		cfg, err := schedule.CompileResident(p, dir, 48000, 128)
 		if err != nil {
 			t.Fatal(err)
@@ -169,10 +175,10 @@ func TestBandKernelMatchesNativeWithExternalPCM(t *testing.T) {
 		if peak == 0 && nativePeak == 0 {
 			t.Fatalf("taps %d: the band kernel rendered silence", taps)
 		}
-		if worst > 1e-6 {
+		if worst > 1e-6 || tc.strings && worst != 0 {
 			t.Fatalf("taps %d: native and band kernel differ by %g (peaks %g and %g)", taps, worst, peak, nativePeak)
 		}
-		t.Logf("METRIC band kernel parity taps=%d needs=%d image=%d bytes max_difference=%g peak=%.3f", taps, len(needs), len(image), worst, peak)
+		t.Logf("METRIC band kernel parity taps=%d needs=%d image=%d bytes max_difference=%g peak=%.3f strings=%t", taps, len(needs), len(image), worst, peak, tc.strings)
 		_ = runtime.Close(ctx)
 	}
 }

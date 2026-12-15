@@ -116,7 +116,11 @@ func build(p *project.Project, root string, rate int, opts kernelimage.Options) 
 	if err != nil {
 		return nil, nil, engine.Config{}, err
 	}
-	cfg, err := schedule.CompileResident(p, root, rate, 128)
+	compile := schedule.CompileResident
+	if opts.Band && opts.ExternalPCM {
+		compile = schedule.CompileExternal
+	}
+	cfg, err := compile(p, root, rate, 128)
 	if err != nil {
 		return nil, nil, engine.Config{}, err
 	}

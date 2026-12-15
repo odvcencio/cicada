@@ -22,8 +22,9 @@ import (
 )
 
 // Zone is the span of MIDI keys and velocities that one zone of a pack plays.
-// Zones must not overlap. Zero velocities select 1 and 127.
+// Zones within a technique must not overlap. Zero velocities select 1 and 127.
 type Zone struct {
+	Articulation              string
 	KeyLow, KeyHigh           int
 	VelocityLow, VelocityHigh int
 	// ChokeGroup puts the zone in a choke group; zero is none. OneShot makes
@@ -149,7 +150,8 @@ func Write(t testing.TB, dir string, o Options) Pack {
 			high = 127
 		}
 		zone := instrumentpack.Zone{
-			Asset: manifest.Assets[i%o.Assets].ID, Root: (z.KeyLow + z.KeyHigh) / 2, KeyLow: z.KeyLow, KeyHigh: z.KeyHigh,
+			Articulation: z.Articulation,
+			Asset:        manifest.Assets[i%o.Assets].ID, Root: (z.KeyLow + z.KeyHigh) / 2, KeyLow: z.KeyLow, KeyHigh: z.KeyHigh,
 			VelocityLow: low, VelocityHigh: high, Layer: (low + high) / 2, Group: i, Count: 1, Gain: gain,
 			ChokeGroup: z.ChokeGroup, OneShot: z.OneShot,
 		}

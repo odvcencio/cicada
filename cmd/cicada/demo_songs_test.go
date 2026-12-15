@@ -11,7 +11,7 @@ import (
 )
 
 func TestDemoSongsValidateAndRoundTrip(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join(repositoryRoot(), "examples", "songs", "*.cicada"))
+	paths, err := filepath.Glob(filepath.Join(repositoryRoot(), "examples", "songs", "?*.cicada"))
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("demo songs: %v (%d scores)", err, len(paths))
 	}

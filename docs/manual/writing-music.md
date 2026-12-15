@@ -500,8 +500,9 @@ song { main*4 }
 Graphs have at most 128 nodes and 32 stateful nodes. Scalar `voice poly` patterns
 provide eight independent notes and release tails; chord patterns share four
 slots. Authored `adsr` releases continue after note-off, until they finish or
-a new note needs the slot. In Studio, **Instruments** offers Warm pad,
-Wide strings, Poly brass, Silk pluck, Round bass, and Soft bell. Adding a patch
+a new note needs the slot. In Studio, try **Celesta** in **Library → Sounds → Keys**.
+Its `steel` control sets the strength of the metallic overtones and `felt`
+sets the noise of the hammer touching the bar. Adding a patch
 saves its editable graph and a new track together. Use `adsr` for sustained
 amplitude and filter envelopes, `pulse` for variable-width oscillation, and
 `svf` for resonant lowpass filtering. The mixer provides stereo positioning,

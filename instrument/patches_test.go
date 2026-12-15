@@ -34,7 +34,12 @@ func TestPatchLibraryCompilesToBoundedGraphs(t *testing.T) {
 			}
 		})
 	}
-	if len(seen) != 24 {
+	for _, id := range []string{"celesta", "downstroke", "redial", "two-step", "deck-stop", "flashbulb", "keypad", "underpass", "porch-light", "bow-desk", "cane-reed", "felt-upright", "copper-kettle", "bridge-pick", "palm-stack", "open-vowel", "closed-vowel", "cantabile"} {
+		if !seen[id] {
+			t.Errorf("missing patch %s", id)
+		}
+	}
+	if len(seen) != 42 {
 		t.Fatalf("patches: %d", len(seen))
 	}
 }

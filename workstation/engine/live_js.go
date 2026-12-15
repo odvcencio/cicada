@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -22,22 +23,23 @@ import (
 )
 
 type liveProps struct {
-	CSRF             string                `json:"csrf"`
-	Revision         string                `json:"revision"`
-	BPM              float64               `json:"bpm"`
-	Meter            string                `json:"meter"`
-	TrackPatterns    map[string][]string   `json:"trackPatterns"`
-	LibraryPatterns  map[string]bool       `json:"libraryPatterns"`
-	ExpressionTracks map[string]bool       `json:"expressionTracks"`
-	PackTracks       map[string]bool       `json:"packTracks"`
-	NativeMIDI       bool                  `json:"nativeMIDI"`
-	PersistentNotes  bool                  `json:"persistentNotes"`
-	Preview          string                `json:"preview"`
-	PortableMIDI     *control.PortableMIDI `json:"portableMIDI"`
-	DrumTracks       map[string]bool       `json:"drumTracks"`
-	OverdubTrack     string                `json:"overdubTrack"`
-	OverdubPlacement string                `json:"overdubPlacement"`
-	ArmOverdub       bool                  `json:"armOverdub"`
+	CSRF              string                `json:"csrf"`
+	Revision          string                `json:"revision"`
+	BPM               float64               `json:"bpm"`
+	Meter             string                `json:"meter"`
+	TrackPatterns     map[string][]string   `json:"trackPatterns"`
+	LibraryPatterns   map[string]bool       `json:"libraryPatterns"`
+	ExpressionTracks  map[string]bool       `json:"expressionTracks"`
+	PackTracks        map[string]bool       `json:"packTracks"`
+	PackArticulations map[string][]string   `json:"packArticulations"`
+	NativeMIDI        bool                  `json:"nativeMIDI"`
+	PersistentNotes   bool                  `json:"persistentNotes"`
+	Preview           string                `json:"preview"`
+	PortableMIDI      *control.PortableMIDI `json:"portableMIDI"`
+	DrumTracks        map[string]bool       `json:"drumTracks"`
+	OverdubTrack      string                `json:"overdubTrack"`
+	OverdubPlacement  string                `json:"overdubPlacement"`
+	ArmOverdub        bool                  `json:"armOverdub"`
 }
 type liveMapping struct {
 	Device     string `json:"device"`
@@ -708,7 +710,21 @@ func (u *liveUI) syncControls() {
 		return
 	}
 	if controls := u.query("[data-live-pack-expression]"); !controls.IsNull() {
-		controls.Set("hidden", !u.props.PackTracks[u.selected("[data-live-acid]")])
+		track := u.selected("[data-live-acid]")
+		controls.Set("hidden", !u.props.PackTracks[track])
+		selectBox := u.query("[data-live-articulation]")
+		if workspacePresent(selectBox) {
+			options := selectBox.Call("querySelectorAll", "[data-recorded]")
+			for i := 0; i < options.Length(); i++ {
+				option := options.Index(i)
+				available := slices.Contains(u.props.PackArticulations[track], option.Get("value").String())
+				if !available && option.Get("selected").Bool() {
+					selectBox.Set("value", "sustain")
+				}
+				option.Set("hidden", !available)
+				option.Set("disabled", !available)
+			}
+		}
 	}
 	u.query("[data-live-control=record]").Set("disabled", u.query("[data-live-control=record]").Call("getAttribute", "data-record-unavailable").String() == "true" || !u.playing || u.recording || len(u.takes) > 0)
 	u.query("[data-live-control=record]").Call("setAttribute", "aria-pressed", strconv.FormatBool(u.recording))

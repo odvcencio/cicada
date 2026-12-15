@@ -1,0 +1,255 @@
+// P. I. Tchaikovsky, The Nutcracker Suite, Op. 71a, II b.
+// Chamber arrangement in concert pitch. Andante non troppo.
+cicada 2
+
+title "Dance of the Sugar Plum Fairy"
+
+tempo 71
+
+meter 2/4
+
+key e minor
+
+seed 1892
+
+fx hall reverb {
+  size = 1.45
+  decay = 2.4s
+  highpass = 138Hz
+  damp = 6800Hz
+  predelay = 23ms
+  mix = 1
+}
+
+fx stage width {
+  bass_mono = 235Hz
+  amount = 0.84
+}
+
+fx air eq {
+  type = high_shelf
+  frequency = 3650Hz
+  gain = 1.85dB
+  q = 0.707
+}
+
+fx lift comp {
+  threshold = -23dB
+  ratio = 1.45
+  knee = 6dB
+  attack = 38ms
+  release = 170ms
+  makeup = 10dB
+  mix = 1
+}
+
+fx safety limiter {
+  release = 150ms
+  ceiling = -1.4dBTP
+}
+
+master {
+  insert = stage -> air -> lift -> safety
+}
+
+arrange {
+  tempo @1.1.1 71
+  tempo @2.1.1 73
+  tempo @4.1.1 70
+  tempo @5.1.1 73
+  tempo @7.1.1 75
+  tempo @8.1.1 70
+  tempo @9.1.1 74
+  tempo @10.1.1 76
+  tempo @12.1.1 69
+  tempo @13.1.1 72
+  tempo @15.1.1 74
+  tempo @16.1.1 70
+  tempo @17.1.1 72
+  tempo @18.1.1 73
+  tempo @19.1.1 74
+  tempo @20.1.1 69
+  tempo @21.1.1 76
+  tempo @22.1.1 74
+  tempo @23.1.1 72
+  tempo @24.1.1 69
+  tempo @25.1.1 76
+  tempo @26.1.1 75
+  tempo @27.1.1 73
+  tempo @28.1.1 71
+  tempo @29.1.1 74
+  tempo @30.1.1 77
+  tempo @31.1.1 78
+  tempo @32.1.1 71
+  tempo @33.1.1 76
+  tempo @34.1.1 92
+  tempo @35.1.1 96
+  tempo @36.1.1 102
+  tempo @37.1.1 91
+  tempo @38.1.1 104
+  tempo @39.1.1 87
+  tempo @40.1.1 58
+  tempo @41.1.1 80
+  tempo @42.1.1 84
+  tempo @44.1.1 82
+  tempo @45.1.1 84
+  tempo @46.1.1 86
+  tempo @48.1.1 80
+  tempo @49.1.1 81
+  tempo @51.1.1 84
+  tempo @52.1.1 79
+  tempo @53.1.1 82
+  tempo @54.1.1 84
+  tempo @55.1.1 81
+  tempo @56.1.1 75
+
+  // Pizzicato, very soft. Let the basses lead each step.
+  marker footsteps { at = @1.1.1 }
+  place footsteps-firsts firsts firsts-footsteps { at = @1.1.1 length = 4bars }
+  place footsteps-seconds seconds seconds-footsteps { at = @1.1.1 length = 4bars }
+  place footsteps-altos altos altos-footsteps { at = @1.1.1 length = 4bars }
+  place footsteps-celli celli celli-footsteps { at = @1.1.1 length = 4bars }
+  place footsteps-basses basses basses-footsteps { at = @1.1.1 length = 4bars }
+
+  // First entrance of the celesta.
+  marker fairy { at = @5.1.1 }
+  place fairy-treble treble treble-fairy { at = @5.1.1 length = 4bars }
+  place fairy-tenor tenor tenor-fairy { at = @5.1.1 length = 4bars }
+  place fairy-firsts firsts firsts-fairy { at = @5.1.1 length = 4bars }
+  place fairy-seconds seconds seconds-fairy { at = @5.1.1 length = 4bars }
+  place fairy-altos altos altos-fairy { at = @5.1.1 length = 4bars }
+  place fairy-celli celli celli-fairy { at = @5.1.1 length = 4bars }
+  place fairy-basses basses basses-fairy { at = @5.1.1 length = 4bars }
+  place fairy-bassoon bassoon bassoon-fairy { at = @5.1.1 length = 4bars }
+
+  // Bassoon answers the first phrase.
+  marker echo { at = @9.1.1 }
+  place echo-treble treble treble-echo { at = @9.1.1 length = 4bars }
+  place echo-tenor tenor tenor-echo { at = @9.1.1 length = 4bars }
+  place echo-firsts firsts firsts-echo { at = @9.1.1 length = 4bars }
+  place echo-seconds seconds seconds-echo { at = @9.1.1 length = 4bars }
+  place echo-altos altos altos-echo { at = @9.1.1 length = 4bars }
+  place echo-celli celli celli-echo { at = @9.1.1 length = 4bars }
+  place echo-basses basses basses-echo { at = @9.1.1 length = 4bars }
+  place echo-bassoon bassoon bassoon-echo { at = @9.1.1 length = 4bars }
+
+  // Bring back the melody more softly.
+  marker whisper { at = @13.1.1 }
+  place whisper-treble treble treble-whisper { at = @13.1.1 length = 4bars }
+  place whisper-tenor tenor tenor-whisper { at = @13.1.1 length = 4bars }
+  place whisper-firsts firsts firsts-whisper { at = @13.1.1 length = 4bars }
+  place whisper-seconds seconds seconds-whisper { at = @13.1.1 length = 4bars }
+  place whisper-altos altos altos-whisper { at = @13.1.1 length = 4bars }
+  place whisper-celli celli celli-whisper { at = @13.1.1 length = 4bars }
+  place whisper-basses basses basses-whisper { at = @13.1.1 length = 4bars }
+  place whisper-clarinet clarinet clarinet-whisper { at = @13.1.1 length = 4bars }
+  place whisper-bassoon bassoon bassoon-whisper { at = @13.1.1 length = 4bars }
+
+  // Flute and oboe enter above the descending line.
+  marker descent { at = @17.1.1 }
+  place descent-treble treble treble-descent { at = @17.1.1 length = 3bars }
+  place descent-tenor tenor tenor-descent { at = @17.1.1 length = 3bars }
+  place descent-firsts firsts firsts-descent { at = @17.1.1 length = 3bars }
+  place descent-bows bows bows-descent { at = @17.1.1 length = 3bars }
+  place descent-flute flute flute-descent { at = @17.1.1 length = 3bars }
+  place descent-oboe oboe oboe-descent { at = @17.1.1 length = 3bars }
+  place descent-clarinet clarinet clarinet-descent { at = @17.1.1 length = 3bars }
+  place descent-bassoon bassoon bassoon-descent { at = @17.1.1 length = 3bars }
+
+  // Short orchestral accents, then a quick retreat to pianissimo.
+  marker mirrors { at = @20.1.1 }
+  place mirrors-treble treble treble-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-tenor tenor tenor-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-firsts firsts firsts-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-basses basses basses-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-fiddles fiddles fiddles-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-violas violas violas-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-bows bows bows-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-viola_tips viola_tips viola_tips-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-flute flute flute-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-oboe oboe oboe-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-clarinet clarinet clarinet-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-bassoon bassoon bassoon-mirrors { at = @20.1.1 length = 4bars }
+  place mirrors-horns horns horns-mirrors { at = @20.1.1 length = 4bars }
+
+  // Viola triplets under the horns.
+  marker answer { at = @24.1.1 }
+  place answer-treble treble treble-answer { at = @24.1.1 length = 4bars }
+  place answer-tenor tenor tenor-answer { at = @24.1.1 length = 4bars }
+  place answer-basses basses basses-answer { at = @24.1.1 length = 4bars }
+  place answer-fiddles fiddles fiddles-answer { at = @24.1.1 length = 4bars }
+  place answer-violas violas violas-answer { at = @24.1.1 length = 4bars }
+  place answer-bows bows bows-answer { at = @24.1.1 length = 4bars }
+  place answer-viola_tips viola_tips viola_tips-answer { at = @24.1.1 length = 4bars }
+  place answer-flute flute flute-answer { at = @24.1.1 length = 4bars }
+  place answer-oboe oboe oboe-answer { at = @24.1.1 length = 4bars }
+  place answer-clarinet clarinet clarinet-answer { at = @24.1.1 length = 4bars }
+  place answer-bassoon bassoon bassoon-answer { at = @24.1.1 length = 4bars }
+  place answer-horns horns horns-answer { at = @24.1.1 length = 4bars }
+
+  // Crescendo. The cadenza begins on the last beat of bar 32.
+  marker sparks { at = @28.1.1 }
+  place sparks-treble treble treble-sparks { at = @28.1.1 length = 5bars }
+  place sparks-tenor tenor tenor-sparks { at = @28.1.1 length = 5bars }
+  place sparks-basses basses basses-sparks { at = @28.1.1 length = 5bars }
+  place sparks-fiddles fiddles fiddles-sparks { at = @28.1.1 length = 5bars }
+  place sparks-violas violas violas-sparks { at = @28.1.1 length = 5bars }
+  place sparks-bows bows bows-sparks { at = @28.1.1 length = 5bars }
+  place sparks-viola_tips viola_tips viola_tips-sparks { at = @28.1.1 length = 5bars }
+  place sparks-flute flute flute-sparks { at = @28.1.1 length = 5bars }
+  place sparks-oboe oboe oboe-sparks { at = @28.1.1 length = 5bars }
+  place sparks-clarinet clarinet clarinet-sparks { at = @28.1.1 length = 5bars }
+  place sparks-bassoon bassoon bassoon-sparks { at = @28.1.1 length = 5bars }
+  place sparks-horns horns horns-sparks { at = @28.1.1 length = 5bars }
+
+  // Pass the arpeggios between hands and gradually let them fade.
+  marker cadenza { at = @33.1.1 }
+  place cadenza-treble treble treble-cadenza { at = @33.1.1 length = 8bars }
+  place cadenza-tenor tenor tenor-cadenza { at = @33.1.1 length = 8bars }
+  place cadenza-flute flute flute-cadenza { at = @33.1.1 length = 8bars }
+  place cadenza-bassoon bassoon bassoon-cadenza { at = @33.1.1 length = 8bars }
+
+  // The celesta returns an octave higher over light bow strokes.
+  marker on-toes { at = @41.1.1 }
+  place on-toes-treble treble treble-on-toes { at = @41.1.1 length = 4bars }
+  place on-toes-tenor tenor tenor-on-toes { at = @41.1.1 length = 4bars }
+  place on-toes-violin_tips violin_tips violin_tips-on-toes { at = @41.1.1 length = 4bars }
+  place on-toes-viola_tips viola_tips viola_tips-on-toes { at = @41.1.1 length = 4bars }
+  place on-toes-cello_tips cello_tips cello_tips-on-toes { at = @41.1.1 length = 4bars }
+  place on-toes-flute flute flute-on-toes { at = @41.1.1 length = 4bars }
+  place on-toes-clarinet clarinet clarinet-on-toes { at = @41.1.1 length = 4bars }
+  place on-toes-bassoon bassoon bassoon-on-toes { at = @41.1.1 length = 4bars }
+
+  // Clarinet answers in place of the bassoon.
+  marker shadow { at = @45.1.1 }
+  place shadow-treble treble treble-shadow { at = @45.1.1 length = 4bars }
+  place shadow-tenor tenor tenor-shadow { at = @45.1.1 length = 4bars }
+  place shadow-basses basses basses-shadow { at = @45.1.1 length = 4bars }
+  place shadow-violin_tips violin_tips violin_tips-shadow { at = @45.1.1 length = 4bars }
+  place shadow-viola_tips viola_tips viola_tips-shadow { at = @45.1.1 length = 4bars }
+  place shadow-cello_tips cello_tips cello_tips-shadow { at = @45.1.1 length = 4bars }
+  place shadow-clarinet clarinet clarinet-shadow { at = @45.1.1 length = 4bars }
+
+  // Very light, with the low notes receding.
+  marker vanish { at = @49.1.1 }
+  place vanish-treble treble treble-vanish { at = @49.1.1 length = 4bars }
+  place vanish-tenor tenor tenor-vanish { at = @49.1.1 length = 4bars }
+  place vanish-violin_tips violin_tips violin_tips-vanish { at = @49.1.1 length = 4bars }
+  place vanish-viola_tips viola_tips viola_tips-vanish { at = @49.1.1 length = 4bars }
+  place vanish-cello_tips cello_tips cello_tips-vanish { at = @49.1.1 length = 4bars }
+  place vanish-clarinet clarinet clarinet-vanish { at = @49.1.1 length = 4bars }
+
+  // Let the winds lead, then end on a single pluck.
+  marker curtain { at = @53.1.1 }
+  place curtain-treble treble treble-curtain { at = @53.1.1 length = 4bars }
+  place curtain-tenor tenor tenor-curtain { at = @53.1.1 length = 4bars }
+  place curtain-seconds seconds seconds-curtain { at = @53.1.1 length = 4bars }
+  place curtain-altos altos altos-curtain { at = @53.1.1 length = 4bars }
+  place curtain-celli celli celli-curtain { at = @53.1.1 length = 4bars }
+  place curtain-basses basses basses-curtain { at = @53.1.1 length = 4bars }
+  place curtain-violin_tips violin_tips violin_tips-curtain { at = @53.1.1 length = 4bars }
+  place curtain-flute flute flute-curtain { at = @53.1.1 length = 4bars }
+  place curtain-oboe oboe oboe-curtain { at = @53.1.1 length = 4bars }
+  place curtain-clarinet clarinet clarinet-curtain { at = @53.1.1 length = 4bars }
+  place curtain-bassoon bassoon bassoon-curtain { at = @53.1.1 length = 4bars }
+}

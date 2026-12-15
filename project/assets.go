@@ -44,6 +44,7 @@ type Sampler struct {
 	Asset    string `json:"asset" cicada:"Single full-asset region"`
 	RootMIDI int    `json:"root_midi" cicada:"Root MIDI note" range:"12..95"`
 	Mode     string `json:"mode" cicada:"oneshot or full-region loop"`
+	Players  int    `json:"players,omitempty" cicada:"Native section players per note for a recorded pack" range:"1..16" default:"1" introduced:"cicada.project/2"`
 	Voices   int    `json:"voices" cicada:"Maximum simultaneous voices" range:"1..32"`
 	// Optional pack envelope overrides; absent keeps the manifest value.
 	AttackMS  *float64 `json:"attack_ms,omitempty" cicada:"Pack amplitude attack override" unit:"ms" range:"0..5000" introduced:"cicada.project/2"`
@@ -178,7 +179,7 @@ func lowerAudio(p *Project, s *notation.Score) {
 		p.Clips = append(p.Clips, Clip{Name: c.Name, Asset: c.Asset, StartFrame: c.StartFrame, EndFrame: c.EndFrame, GainDB: c.GainDB, FadeInFrames: c.FadeInFrames, FadeOutFrames: c.FadeOutFrames, FadeInShape: c.FadeInShape, FadeOutShape: c.FadeOutShape, Reverse: c.Reverse})
 	}
 	for _, v := range s.Samplers {
-		p.Samplers = append(p.Samplers, Sampler{Name: v.Name, Asset: v.Asset, RootMIDI: v.RootMIDI, Mode: v.Mode, Voices: v.Voices, Pack: v.Pack, SHA256: v.SHA256, AttackMS: v.AttackMS, DecayMS: v.DecayMS, Sustain: v.Sustain, ReleaseMS: v.ReleaseMS})
+		p.Samplers = append(p.Samplers, Sampler{Name: v.Name, Asset: v.Asset, RootMIDI: v.RootMIDI, Mode: v.Mode, Voices: v.Voices, Players: v.Players, Pack: v.Pack, SHA256: v.SHA256, AttackMS: v.AttackMS, DecayMS: v.DecayMS, Sustain: v.Sustain, ReleaseMS: v.ReleaseMS})
 	}
 }
 func validateAudioProject(p *Project) error {
@@ -202,7 +203,7 @@ func validateAudioProject(p *Project) error {
 		if !validID(v.Name) {
 			return fmt.Errorf("invalid sampler name %q", v.Name)
 		}
-		s.Samplers = append(s.Samplers, notation.Sampler{Pack: v.Pack, SHA256: v.SHA256, Name: v.Name, Asset: v.Asset, RootMIDI: v.RootMIDI, Mode: v.Mode, Voices: v.Voices, AttackMS: v.AttackMS, DecayMS: v.DecayMS, Sustain: v.Sustain, ReleaseMS: v.ReleaseMS})
+		s.Samplers = append(s.Samplers, notation.Sampler{Pack: v.Pack, SHA256: v.SHA256, Name: v.Name, Asset: v.Asset, RootMIDI: v.RootMIDI, Mode: v.Mode, Voices: v.Voices, Players: v.Players, AttackMS: v.AttackMS, DecayMS: v.DecayMS, Sustain: v.Sustain, ReleaseMS: v.ReleaseMS})
 	}
 	if ds := notation.ValidateAudio(s); len(ds) > 0 {
 		return fmt.Errorf("%s: %s", ds[0].Code, ds[0].Message)
@@ -260,6 +261,9 @@ func audioSource(p *Project) []string {
 		root := samplerPitchNames[v.RootMIDI%12] + strconv.Itoa(v.RootMIDI/12-1)
 		if v.Pack != "" {
 			envelope := ""
+			if v.Players > 0 {
+				envelope = fmt.Sprintf("\n  players = %d", v.Players)
+			}
 			for _, e := range []struct {
 				name, unit string
 				v          *float64

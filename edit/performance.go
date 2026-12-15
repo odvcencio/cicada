@@ -146,9 +146,9 @@ func recordingPerformance(recording Recording, origin, length int64) (*seq.Perfo
 		if note.Note < 0 || note.Note > 127 || note.Velocity < 1 || note.Velocity > 127 {
 			return nil, fmt.Errorf("performed note range or timing is invalid")
 		}
-		articulation, ok := expression.ParseArticulation(note.Articulation)
+		articulation, ok := expression.ParsePerformanceArticulation(note.Articulation)
 		if !ok {
-			return nil, fmt.Errorf("choose sustain, legato, or staccato")
+			return nil, fmt.Errorf(expression.PerformanceChoices)
 		}
 		tick := note.Tick - origin
 		if tick < 0 {

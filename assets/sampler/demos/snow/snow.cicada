@@ -1,0 +1,82 @@
+// An original waltz on a figure from Tchaikovsky's Sugar Plum Fairy.
+// Each section stays on one track throughout the dance.
+cicada 2
+
+title "When the Snow Lifts"
+
+tempo 112
+
+meter 3/4
+
+key e minor
+
+seed 1892
+
+// The section mics keep their stereo image above the low strings.
+fx desks width {
+  bass_mono = 240Hz
+  amount = 0.69
+}
+
+fx hall reverb {
+  size = 1.27
+  decay = 2.31s
+  highpass = 185Hz
+  damp = 6400Hz
+  predelay = 22ms
+  mix = 1
+}
+
+arrange {
+  tempo @1.1.1 112
+  tempo @3.1.1 115
+  tempo @5.1.1 116
+  tempo @8.1.1 108
+  tempo @9.1.1 111
+  tempo @11.1.1 115
+  tempo @13.1.1 119
+  tempo @15.1.1 122
+  tempo @16.1.1 113
+  tempo @17.1.1 116
+  tempo @19.1.1 112
+  tempo @21.1.1 108
+  tempo @22.1.1 104
+  tempo @23.1.1 95
+  tempo @24.1.1 82
+
+  // Bars 1–4
+  place footprints-violin violin violin-footprints { at = @1.1.1 length = 4bars }
+  place footprints-viola viola viola-footprints { at = @1.1.1 length = 4bars }
+  place footprints-cello cello cello-footprints { at = @1.1.1 length = 4bars }
+  place footprints-stars stars stars-footprints { at = @1.1.1 length = 4bars }
+
+  // Bars 5–8
+  place turn-violin violin violin-turn { at = @5.1.1 length = 4bars }
+  place turn-viola viola viola-turn { at = @5.1.1 length = 4bars }
+  place turn-cello cello cello-turn { at = @5.1.1 length = 4bars }
+  place turn-stars stars stars-turn { at = @5.1.1 length = 4bars }
+
+  // Bars 9–12
+  place lanterns-violin violin violin-lanterns { at = @9.1.1 length = 4bars }
+  place lanterns-viola viola viola-lanterns { at = @9.1.1 length = 4bars }
+  place lanterns-cello cello cello-lanterns { at = @9.1.1 length = 4bars }
+  place lanterns-stars stars stars-lanterns { at = @9.1.1 length = 4bars }
+
+  // Bars 13–16
+  place flight-violin violin violin-flight { at = @13.1.1 length = 4bars }
+  place flight-viola viola viola-flight { at = @13.1.1 length = 4bars }
+  place flight-cello cello cello-flight { at = @13.1.1 length = 4bars }
+  place flight-stars stars stars-flight { at = @13.1.1 length = 4bars }
+
+  // Bars 17–20
+  place returning-violin violin violin-returning { at = @17.1.1 length = 4bars }
+  place returning-viola viola viola-returning { at = @17.1.1 length = 4bars }
+  place returning-cello cello cello-returning { at = @17.1.1 length = 4bars }
+  place returning-stars stars stars-returning { at = @17.1.1 length = 4bars }
+
+  // Bars 21–24
+  place afterglow-violin violin violin-afterglow { at = @21.1.1 length = 4bars }
+  place afterglow-viola viola viola-afterglow { at = @21.1.1 length = 4bars }
+  place afterglow-cello cello cello-afterglow { at = @21.1.1 length = 4bars }
+  place afterglow-stars stars stars-afterglow { at = @21.1.1 length = 4bars }
+}

@@ -517,9 +517,9 @@ func (s *studio) applyAudioMessage(message audioClientMessage) error {
 		if err := validateAudioNote(message); err != nil {
 			return err
 		}
-		articulation, ok := expression.ParseArticulation(message.Articulation)
+		articulation, ok := expression.ParsePerformanceArticulation(message.Articulation)
 		if !ok {
-			return fmt.Errorf("choose sustain, legato, or staccato")
+			return fmt.Errorf(expression.PerformanceChoices)
 		}
 		s.transport.mu.Lock()
 		stream := s.transport.stream

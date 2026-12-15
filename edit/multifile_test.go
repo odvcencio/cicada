@@ -98,6 +98,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"pattern keys-line notes steps=4 { c4 . . . }\n" +
 		"pattern chords-line notes steps=4 { [c4 e4 g4] . [f4 a4 c5] . }\n" +
 		"pattern empty acid steps=4 { . . . .\n bend: 0ct 0ct 0ct 0ct\n vibrato: 0ct 0ct 0ct 0ct\n pressure: 0 0 0 0\n timbre: 0.5 0.5 0.5 0.5\n}\n" +
+		"pattern voices performance length=3840ticks { note 60 at=0ticks length=480ticks velocity=80; note 64 at=0ticks length=480ticks velocity=78; }\n" +
 		"pattern played performance length=3840ticks { gesture-group touch { gesture at=0ticks bend=25ct pressure=0.2 timbre=0.5; } note 60 at=17ticks length=703ticks velocity=82 group=touch; }\n" +
 		"lfo breathing { rate=1/4 }\nscene recording { lead=empty }\n" + scene + "\nscene other { lead=melody }\nsong { main*2 other recording }\n"
 	// Every foreign line/column lands in valid unrelated entry-file comments,
@@ -122,6 +123,11 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"drawperformedexpression": &edits.DrawPerformedExpression{Entity: "pattern:played", Lane: "bend", Samples: []edits.ExpressionSample{{NoteIndex: 0, Tick: 0, Value: 0}, {NoteIndex: 0, Tick: 240, Value: 150}}},
 		"setperformednote":        &edits.SetPerformedNote{Entity: "pattern:played", Index: 0, Tick: 19, EndTick: 800, Pitch: 64, Velocity: 101},
 		"resizeperformance":       &edits.ResizePerformance{Entity: "pattern:played", LengthTicks: 7680},
+		"setsectionsize":          &edits.SetSectionSize{Name: "choir", Players: 6, Voices: 14},
+		"shapetouch":              &edits.ShapeTouch{Entity: "pattern:played", StartVelocity: 71, EndVelocity: 87},
+		"pickchords":              &edits.PickChords{Entity: "pattern:voices", Direction: "down", Spacing: 15},
+		"developmotif":            &edits.DevelopMotif{Entity: "pattern:played", Operation: "answer", Semitones: 7},
+		"singsyllables":           &edits.SingSyllables{Entity: "pattern:voices", Lyrics: "oo", Glide: 17},
 		"scaleperformance":        &edits.ScalePerformance{Entity: "pattern:played", Numerator: 2, Denominator: 1},
 		"shapeperformancepitch":   &edits.ShapePerformancePitch{Entity: "pattern:played", Operation: "transpose", Semitones: 12},
 		"togglestep":              &edits.ToggleStep{Entity: "step:melody/0", Shared: "definition"},
@@ -224,6 +230,9 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%q/host=%v", kind, newline, injected), func(t *testing.T) {
 					main := []byte(strings.ReplaceAll(entry, "\n", newline))
 					owned := part
+					if kind == "setsectionsize" {
+						owned += "sampler choir { pack=\"packs/choir/manifest.json\" sha256=\"" + strings.Repeat("a", 64) + "\" root=c4 voices=8 }\n"
+					}
 					if kind == "recordoverdub" || kind == "editplacementselection" || kind == "edittimelinetime" {
 						owned = strings.Replace(part, "song { main*2 other recording }", "arrange { place original lead melody { at = 0ticks length = 7680ticks } }", 1)
 					}
@@ -338,6 +347,11 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 						}
 						if !valid[kind] {
 							t.Fatal("performed edit changed its meaning", kind, p)
+						}
+					case "setsectionsize", "pickchords", "developmotif", "shapetouch", "singsyllables":
+						want := map[string]string{"setsectionsize": "voices=14 players = 6", "pickchords": "note 64 at=15ticks", "developmotif": "note 67 at=17ticks", "shapetouch": "velocity=71", "singsyllables": "bend=-17ct"}
+						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || !bytes.Contains(result.Files[0].After, []byte(want[kind])) {
+							t.Fatalf("%s did not change its phrase in part.cicada: %v", kind, err)
 						}
 					case "shapeperformancepitch":
 						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || !bytes.Contains(result.Files[0].After, []byte("note 72 at=17ticks length=703ticks velocity=82")) {

@@ -1,0 +1,253 @@
+// The strings strike together, then pull back to make room for the answering winds.
+
+automate fiddles.level {
+  @1.1.1 -10dB
+  @17.1.1 -10dB smooth
+  @17.2.1 -13dB smooth
+  @18.1.1 -10dB smooth
+  @19.1.1 -9dB smooth
+  @19.2.2 -11dB smooth
+  @20.1.1 -15dB smooth
+  @20.2.2 -23dB smooth
+  @20.2.3 -10dB smooth
+  @20.2.4 -16dB smooth
+  @21.1.1 -24dB smooth
+  @21.1.4 -29dB smooth
+  @22.1.1 -26dB smooth
+  @22.2.2 -32dB smooth
+  @24.2.2 -22dB smooth
+  @24.2.3 -9dB smooth
+  @24.2.4 -15dB smooth
+  @25.1.1 -23dB smooth
+  @25.1.4 -28dB smooth
+  @26.1.1 -26dB smooth
+  @26.2.2 -32dB smooth
+  @28.2.2 -24dB smooth
+  @28.2.3 -11dB smooth
+  @28.2.4 -17dB smooth
+  @29.1.1 -25dB smooth
+  @29.1.4 -30dB smooth
+  @29.2.2 -23dB smooth
+  @29.2.3 -10dB smooth
+  @29.2.4 -16dB smooth
+  @30.1.1 -24dB smooth
+  @30.1.4 -29dB smooth
+  @30.2.2 -22dB smooth
+  @30.2.3 -9dB smooth
+  @30.2.4 -15dB smooth
+  @31.1.1 -23dB smooth
+  @31.1.4 -28dB smooth
+  @31.2.2 -21dB smooth
+  @31.2.3 -8dB smooth
+  @31.2.4 -14dB smooth
+  @32.1.1 -22dB smooth
+  @32.1.2 -27dB smooth
+  @32.1.3 -6dB smooth
+  @32.1.4 -12dB smooth
+  @32.2.2 -26dB smooth
+}
+
+automate violas.level {
+  @1.1.1 -9dB
+  @17.1.1 -9dB smooth
+  @17.2.1 -12dB smooth
+  @18.1.1 -9dB smooth
+  @19.1.1 -8dB smooth
+  @19.2.2 -10dB smooth
+  @20.1.1 -14dB smooth
+  @20.2.2 -22dB smooth
+  @20.2.3 -9dB smooth
+  @20.2.4 -15dB smooth
+  @21.1.1 -23dB smooth
+  @21.1.4 -28dB smooth
+  @22.1.1 -25dB smooth
+  @22.2.2 -31dB smooth
+  @24.2.2 -21dB smooth
+  @24.2.3 -8dB smooth
+  @24.2.4 -14dB smooth
+  @25.1.1 -22dB smooth
+  @25.1.4 -27dB smooth
+  @26.1.1 -25dB smooth
+  @26.2.2 -31dB smooth
+  @28.2.2 -23dB smooth
+  @28.2.3 -10dB smooth
+  @28.2.4 -16dB smooth
+  @29.1.1 -24dB smooth
+  @29.1.4 -29dB smooth
+  @29.2.2 -22dB smooth
+  @29.2.3 -9dB smooth
+  @29.2.4 -15dB smooth
+  @30.1.1 -23dB smooth
+  @30.1.4 -28dB smooth
+  @30.2.2 -21dB smooth
+  @30.2.3 -8dB smooth
+  @30.2.4 -14dB smooth
+  @31.1.1 -22dB smooth
+  @31.1.4 -27dB smooth
+  @31.2.2 -20dB smooth
+  @31.2.3 -7dB smooth
+  @31.2.4 -13dB smooth
+  @32.1.1 -21dB smooth
+  @32.1.2 -26dB smooth
+  @32.1.3 -5dB smooth
+  @32.1.4 -11dB smooth
+  @32.2.2 -25dB smooth
+}
+
+automate bows.level {
+  @1.1.1 -9dB
+  @17.1.1 -9dB smooth
+  @17.2.1 -12dB smooth
+  @18.1.1 -9dB smooth
+  @19.1.1 -8dB smooth
+  @19.2.2 -10dB smooth
+  @20.1.1 -14dB smooth
+  @20.2.2 -22dB smooth
+  @20.2.3 -9dB smooth
+  @20.2.4 -15dB smooth
+  @21.1.1 -23dB smooth
+  @21.1.4 -28dB smooth
+  @22.1.1 -25dB smooth
+  @22.2.2 -31dB smooth
+  @24.2.2 -21dB smooth
+  @24.2.3 -8dB smooth
+  @24.2.4 -14dB smooth
+  @25.1.1 -22dB smooth
+  @25.1.4 -27dB smooth
+  @26.1.1 -25dB smooth
+  @26.2.2 -31dB smooth
+  @28.2.2 -23dB smooth
+  @28.2.3 -10dB smooth
+  @28.2.4 -16dB smooth
+  @29.1.1 -24dB smooth
+  @29.1.4 -29dB smooth
+  @29.2.2 -22dB smooth
+  @29.2.3 -9dB smooth
+  @29.2.4 -15dB smooth
+  @30.1.1 -23dB smooth
+  @30.1.4 -28dB smooth
+  @30.2.2 -21dB smooth
+  @30.2.3 -8dB smooth
+  @30.2.4 -14dB smooth
+  @31.1.1 -22dB smooth
+  @31.1.4 -27dB smooth
+  @31.2.2 -20dB smooth
+  @31.2.3 -7dB smooth
+  @31.2.4 -13dB smooth
+  @32.1.1 -21dB smooth
+  @32.1.2 -26dB smooth
+  @32.1.3 -5dB smooth
+  @32.1.4 -11dB smooth
+  @32.2.2 -25dB smooth
+}
+
+// One player takes each breath as the next picks up the phrase.
+
+automate bassoon.level {
+  @1.1.1 -8dB
+  @8.2.3 -9dB smooth
+  @9.1.2 -7.5dB smooth
+  @10.2.1 -9dB smooth
+  @11.2.1 -15dB smooth
+  @12.2.3 -9dB smooth
+  @13.1.1 -10dB smooth
+  @14.2.3 -21dB smooth
+  @16.1.1 -9dB smooth
+  @19.2.3 -6dB smooth
+  @20.2.2 -6dB smooth
+  @21.1.1 -7dB smooth
+  @21.2.4 -5dB smooth
+  @22.2.2 -9dB smooth
+  @24.2.3 -6dB smooth
+  @26.2.1 -8dB smooth
+  @28.2.3 -7dB smooth
+  @32.1.4 -4dB smooth
+  @40.1.1 -8dB smooth
+}
+
+automate clarinet.level {
+  @1.1.1 -3dB
+  @17.1.1 -2dB smooth
+  @20.2.3 -1.5dB smooth
+  @21.1.1 -3dB smooth
+  @22.1.1 0dB smooth
+  @22.2.3 -5dB smooth
+  @24.2.3 -2dB smooth
+  @26.1.1 0dB smooth
+  @26.2.3 -5dB smooth
+  @28.2.3 -2dB smooth
+  @32.1.4 0dB smooth
+  @44.2.3 -3dB smooth
+  @46.2.3 -5dB smooth
+  @48.2.3 -2dB smooth
+  @49.1.3 -5dB smooth
+  @51.2.3 -13dB smooth
+  @52.2.3 -2dB smooth
+  @56.1.1 -1dB smooth
+}
+
+automate treble.level {
+  @1.1.1 -5dB
+  @7.1.3 -5dB smooth
+  @10.2.1 -4.2dB smooth
+  @12.2.3 -5dB smooth
+  @16.2.3 -5.5dB smooth
+  @19.2.3 -4.5dB smooth
+  @20.2.3 -4dB smooth
+  @21.2.4 -3dB smooth
+  @22.2.3 -5dB smooth
+  @25.1.1 -4dB smooth
+  @26.1.1 -3.5dB smooth
+  @26.2.3 -5dB smooth
+  @29.1.1 -4.5dB smooth
+  @32.2.1 -3dB smooth
+  @33.1.1 -2dB smooth
+  @36.2.4 -3dB smooth
+  @37.2.2 -3.5dB smooth
+  @40.2.3 -7.5dB smooth
+  @41.1.3 -6dB smooth
+  @43.2.1 -7dB smooth
+  @46.2.1 -6dB smooth
+  @49.1.1 -7dB smooth
+  @52.2.3 -7.5dB smooth
+  @55.2.3 -6.5dB smooth
+  @56.2.2 -5.5dB smooth
+}
+
+automate tenor.level {
+  @1.1.1 -9dB
+  @16.2.3 -9dB smooth
+  @19.2.3 -8.5dB smooth
+  @20.2.3 -7dB smooth
+  @22.1.1 -6.5dB smooth
+  @22.2.3 -8dB smooth
+  @28.2.1 -7dB smooth
+  @32.1.4 -6dB smooth
+  @33.1.1 -2dB smooth
+  @36.1.4 -4dB smooth
+  @37.2.1 -3dB smooth
+  @40.2.3 -10dB smooth
+  @41.1.3 -9dB smooth
+  @49.1.1 -9.5dB smooth
+  @55.2.3 -8dB smooth
+}
+
+automate horns.level {
+  @1.1.1 -4dB
+  @20.2.3 -4dB smooth
+  @21.1.1 -12dB smooth
+  @22.2.3 -6dB smooth
+  @23.1.3 -3dB smooth
+  @24.1.1 -5dB smooth
+  @24.2.3 -6dB smooth
+  @25.1.1 -13dB smooth
+  @26.2.3 -8dB smooth
+  @27.1.4 -5dB smooth
+  @28.1.1 -6dB smooth
+  @28.2.3 -5dB smooth
+  @29.2.3 -4dB smooth
+  @30.2.3 -3.5dB smooth
+  @31.2.3 -2.5dB smooth
+  @32.1.3 -1.5dB smooth
+  @32.2.2 -7dB smooth
+}

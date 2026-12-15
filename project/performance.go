@@ -21,7 +21,7 @@ type PerformedNote struct {
 	EndTick      int64                 `json:"end_tick" cicada:"Exclusive note end" unit:"ticks" range:"1..1099511627776"`
 	Note         uint8                 `json:"note" cicada:"MIDI pitch" range:"0..127"`
 	Velocity     uint8                 `json:"velocity" cicada:"Played note velocity" range:"1..127"`
-	Articulation string                `json:"articulation,omitempty" cicada:"Sample pack articulation: sustain, legato, or staccato" default:"sustain"`
+	Articulation string                `json:"articulation,omitempty" cicada:"Sample pack articulation: sustain, legato, staccato, pizzicato, spiccato, or tremolo" default:"sustain"`
 	Expressions  []PerformedExpression `json:"expressions,omitempty" cicada:"Played controller samples relative to this note" range:"0..65536"`
 	Group        uint16                `json:"group,omitempty" cicada:"Shared gesture lane ordinal; zero is unbound" range:"0..512"`
 }
@@ -50,7 +50,7 @@ func (p *Performance) Kernel() *seq.Performance {
 	}
 	out := &seq.Performance{LengthTicks: p.LengthTicks, Notes: make([]seq.PerformedNote, len(p.Notes))}
 	for i, note := range p.Notes {
-		articulation, _ := expression.ParseArticulation(note.Articulation)
+		articulation, _ := expression.ParsePerformanceArticulation(note.Articulation)
 		out.Notes[i] = seq.PerformedNote{Tick: note.Tick, EndTick: note.EndTick, Note: note.Note, Velocity: note.Velocity, Group: note.Group, Articulation: articulation}
 		for _, point := range note.Expressions {
 			value := point.Value
@@ -176,9 +176,9 @@ func validatePerformedTrack(p *Project, track Track, pattern Pattern) error {
 		samplerTrack = true
 	}
 	for _, note := range pattern.Performance.Notes {
-		articulation, ok := expression.ParseArticulation(note.Articulation)
+		articulation, ok := expression.ParsePerformanceArticulation(note.Articulation)
 		if !ok || articulation != expression.Sustain && !packTrack {
-			return fmt.Errorf("CICADA-UNSUPPORTED: track %s needs a sample pack for legato or staccato", track.ID)
+			return fmt.Errorf("CICADA-UNSUPPORTED: track %s needs a sample pack for legato, staccato or recorded techniques", track.ID)
 		}
 	}
 	modeled := isModeledPiano(p, track.Kind) || isModeledKeys(p, track.Kind)

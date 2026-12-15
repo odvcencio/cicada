@@ -1,0 +1,427 @@
+// Each player has a separate fader and follows the same notes as the rest of the section.
+sampler trumpet_short {
+  pack = "packs/trumpet_short/manifest.json"
+  sha256 = "b3a4caa8a3293f83f14fc05d0d298f93c5c56628246b2ba24dafb6a4e5d3c0b3"
+  root = bb4
+  voices = 5
+}
+
+sampler trumpet_short_left {
+  pack = "packs/trumpet_short/player2.json"
+  sha256 = "52b3ade75aa512ff4a5a2b38f55ad8ea6aba0431701553f63011d3e6f93b4469"
+  root = bb4
+  voices = 5
+}
+
+sampler trumpet_short_right {
+  pack = "packs/trumpet_short/player3.json"
+  sha256 = "4dea8b998a9e395c77af11ce595586baf26648b74b4f3cb537166cc36d36a2f8"
+  root = bb4
+  voices = 5
+}
+
+sampler trumpet_held {
+  pack = "packs/trumpet_held/manifest.json"
+  sha256 = "053fff026f678df84629f88dd866cebb94d71e500bdcbcef375b77d980b8d9d8"
+  root = bb4
+  voices = 5
+}
+
+sampler trumpet_held_left {
+  pack = "packs/trumpet_held/player2.json"
+  sha256 = "1603ae504055687acc71924125d838bde2bd4861bba973a159f90993e64dacce"
+  root = bb4
+  voices = 5
+}
+
+sampler trumpet_held_right {
+  pack = "packs/trumpet_held/player3.json"
+  sha256 = "b98a63fd0b4b4211bb3374917db8aa7f303a89dcbef7d1e271e289b93522f381"
+  root = bb4
+  voices = 5
+}
+
+sampler horn_short {
+  pack = "packs/horn_short/manifest.json"
+  sha256 = "47f2f653665065fb1d01899ae4cddadb6b2858942a44476a6eb52a978dd33663"
+  root = f4
+  voices = 5
+}
+
+sampler horn_short_left {
+  pack = "packs/horn_short/player2.json"
+  sha256 = "f75bb0825ff4ebb97ec5e9b0254644b24feb86cdfbb7556d9cf4113ec3f47da5"
+  root = f4
+  voices = 5
+}
+
+sampler horn_short_right {
+  pack = "packs/horn_short/player3.json"
+  sha256 = "19fc656a4676b22cb9716dea700cbc2ab7c5e7ac743bf1385a76452367ad4407"
+  root = f4
+  voices = 5
+}
+
+sampler horn_held {
+  pack = "packs/horn_held/manifest.json"
+  sha256 = "c08584046e3d459bb2f09a78f342d68f34399e77ca7cbd97ed7cbb0e953d6ccd"
+  root = f4
+  voices = 5
+}
+
+sampler horn_held_left {
+  pack = "packs/horn_held/player2.json"
+  sha256 = "7e26530428cb2b6b05596055e380c1a88ecb87e66d0a548f86d58273b4d4b475"
+  root = f4
+  voices = 5
+}
+
+sampler horn_held_right {
+  pack = "packs/horn_held/player3.json"
+  sha256 = "d2be702a2fa6633f795387c915a65e950a2f616a798a9e75e965468f34056727"
+  root = f4
+  voices = 5
+}
+
+sampler trombone_short {
+  pack = "packs/trombone_short/manifest.json"
+  sha256 = "fa00b0f19d9a9d81872510242aebf955303767c69af79c1ef2fd321e4bf2531e"
+  root = bb3
+  voices = 5
+}
+
+sampler trombone_short_left {
+  pack = "packs/trombone_short/player2.json"
+  sha256 = "cc101c59fb124fe541bbfa24bebb2d024852f67529129fd8b2143bba6a17da63"
+  root = bb3
+  voices = 5
+}
+
+sampler trombone_short_right {
+  pack = "packs/trombone_short/player3.json"
+  sha256 = "0e0ad855a7c76dc34d6a377b30b7d2e7ccb74de6685901477dc9368587d6fb34"
+  root = bb3
+  voices = 5
+}
+
+sampler trombone_held {
+  pack = "packs/trombone_held/manifest.json"
+  sha256 = "110b3a070338d2c79c9f424d49a6543b2dabaee40dd571efc6f366c219a548bb"
+  root = bb3
+  voices = 5
+}
+
+sampler trombone_held_left {
+  pack = "packs/trombone_held/player2.json"
+  sha256 = "71a14214a1d0273ed01eb5c632575a6790cbb6b2e69518d728c19acf092c2b14"
+  root = bb3
+  voices = 5
+}
+
+sampler trombone_held_right {
+  pack = "packs/trombone_held/player3.json"
+  sha256 = "8417a310aef225fae7e4c55b29f77140c1e21dba144a3d1e9e6f9ac70f39b2cf"
+  root = bb3
+  voices = 5
+}
+
+sampler tuba_short {
+  pack = "packs/tuba_short/manifest.json"
+  sha256 = "97ce5e5ab2fe2003f3217b964241b1a2c84e7fdb7b1ffd2c2f92ea1a5479e548"
+  root = bb1
+  voices = 5
+}
+
+sampler tuba_short_left {
+  pack = "packs/tuba_short/player2.json"
+  sha256 = "34d93384eb39b704a08e4fb776411cce1123370fec4b9dc4775ccfc6b9ff8b75"
+  root = bb1
+  voices = 5
+}
+
+sampler tuba_short_right {
+  pack = "packs/tuba_short/player3.json"
+  sha256 = "83027f8d1ad43488a68ccfa80b8746c3c03852ad9b9166f4c6e1fe952c4053eb"
+  root = bb1
+  voices = 5
+}
+
+sampler tuba_held {
+  pack = "packs/tuba_held/manifest.json"
+  sha256 = "c612c0cd24571fdd1689ce59b15e5e25772903c92bc36006507a348430d1b437"
+  root = bb1
+  voices = 5
+}
+
+sampler tuba_held_left {
+  pack = "packs/tuba_held/player2.json"
+  sha256 = "91e027fc8709e525a542008e9c93001ff8005ecfb1ef4a77697fa975de1f9d15"
+  root = bb1
+  voices = 5
+}
+
+sampler tuba_held_right {
+  pack = "packs/tuba_held/player3.json"
+  sha256 = "fb1cddc495011e359b76aa7af2426264c66c1d130008c26995913428428c7ff7"
+  root = bb1
+  voices = 5
+}
+
+sampler marching_battery {
+  pack = "packs/marching_battery/manifest.json"
+  sha256 = "55a80d23e7c230915388c849ac6298da362b492bb9ffd93892d27ea5569c8c54"
+  root = d2
+  voices = 28
+}
+
+sampler marching_battery_left {
+  pack = "packs/marching_battery/player2.json"
+  sha256 = "ac73acf85bc86e232ba77fcc859f469df4245d7da061e860086d0c2aaafee8f5"
+  root = d2
+  voices = 21
+}
+
+// The second snare and higher bass drum answer from across the line.
+kit line {
+  bd = marching_battery.c2
+  sd = marching_battery.d2
+  ht = marching_battery.ab2
+  mt = marching_battery.gb2
+  lt = marching_battery.eb2
+  ch = marching_battery.a2
+  oh = marching_battery.b2
+  cy = marching_battery.db3
+}
+
+kit flank {
+  sd = marching_battery_left.d2
+  bd = marching_battery_left.eb3
+}
+
+track trumpets_short trumpet_short {
+  level = -2dB
+  pan = -0.18
+  send air = -6dB
+  send wall = -16dB
+}
+
+track trumpets_short_left trumpet_short_left {
+  level = -3dB
+  pan = -0.57
+  send air = -5dB
+  send wall = -16dB
+}
+
+track trumpets_short_right trumpet_short_right {
+  level = -2dB
+  pan = 0.25
+  send air = -4dB
+  send wall = -16dB
+}
+
+track trumpets_held trumpet_held {
+  level = -2dB
+  pan = -0.18
+  send air = -6dB
+  send wall = -16dB
+}
+
+track trumpets_held_left trumpet_held_left {
+  level = -3dB
+  pan = -0.57
+  send air = -5dB
+  send wall = -16dB
+}
+
+track trumpets_held_right trumpet_held_right {
+  level = -2dB
+  pan = 0.25
+  send air = -4dB
+  send wall = -16dB
+}
+
+track mellos_short horn_short {
+  level = -2dB
+  pan = 0.27
+  send air = -5dB
+  send wall = -16dB
+}
+
+track mellos_short_left horn_short_left {
+  level = -3dB
+  pan = -0.12
+  send air = -4dB
+  send wall = -16dB
+}
+
+track mellos_short_right horn_short_right {
+  level = -2dB
+  pan = 0.70
+  send air = -3dB
+  send wall = -16dB
+}
+
+track mellos_held horn_held {
+  level = -2dB
+  pan = 0.27
+  send air = -5dB
+  send wall = -16dB
+}
+
+track mellos_held_left horn_held_left {
+  level = -3dB
+  pan = -0.12
+  send air = -4dB
+  send wall = -16dB
+}
+
+track mellos_held_right horn_held_right {
+  level = -2dB
+  pan = 0.70
+  send air = -3dB
+  send wall = -16dB
+}
+
+track bones_short trombone_short {
+  level = -2dB
+  pan = 0.11
+  send air = -6dB
+  send wall = -16dB
+}
+
+track bones_short_left trombone_short_left {
+  level = -3dB
+  pan = -0.28
+  send air = -5dB
+  send wall = -16dB
+}
+
+track bones_short_right trombone_short_right {
+  level = -2dB
+  pan = 0.54
+  send air = -4dB
+  send wall = -16dB
+}
+
+track bones_held trombone_held {
+  level = -2dB
+  pan = 0.11
+  send air = -6dB
+  send wall = -16dB
+}
+
+track bones_held_left trombone_held_left {
+  level = -3dB
+  pan = -0.28
+  send air = -5dB
+  send wall = -16dB
+}
+
+track bones_held_right trombone_held_right {
+  level = -2dB
+  pan = 0.54
+  send air = -4dB
+  send wall = -16dB
+}
+
+track sousas_short tuba_short {
+  level = 2dB
+  pan = -0.04
+  send air = -10dB
+  send wall = -16dB
+}
+
+track sousas_short_left tuba_short_left {
+  level = 1dB
+  pan = -0.43
+  send air = -9dB
+  send wall = -16dB
+}
+
+track sousas_short_right tuba_short_right {
+  level = 2dB
+  pan = 0.39
+  send air = -8dB
+  send wall = -16dB
+}
+
+track sousas_held tuba_held {
+  level = 2dB
+  pan = -0.04
+  send air = -10dB
+  send wall = -16dB
+}
+
+track sousas_held_left tuba_held_left {
+  level = 1dB
+  pan = -0.43
+  send air = -9dB
+  send wall = -16dB
+}
+
+track sousas_held_right tuba_held_right {
+  level = 2dB
+  pan = 0.39
+  send air = -8dB
+  send wall = -16dB
+}
+
+track battery line {
+  level = 1dB
+  send air = -4dB
+  send wall = -13dB
+  bd_level = 0dB
+  sd_level = -1dB
+  ch_level = -9dB
+  oh_level = -4dB
+  ht_level = -1dB
+  mt_level = -1dB
+  lt_level = -1dB
+  ht_pan = 0.26
+  mt_pan = 0.15
+  lt_pan = 0.04
+  sd_pan = -0.2
+  cy_level = 0dB
+  cy_pan = 0.22
+}
+
+track flankers flank {
+  level = -1dB
+  send air = -5dB
+  send wall = -12dB
+  sd_level = -1dB
+  bd_level = 0dB
+  sd_pan = 0.3
+  bd_pan = -0.18
+}
+
+kit rim {
+  bd = model.marching_bass2
+  sd = model.marching_snare
+  ht = model.marching_quad4
+  mt = model.marching_quad2
+  lt = model.marching_quad1
+  ch = model.marching_click
+  oh = model.marching_grace
+  cy = model.marching_crash
+}
+
+// A second line supplies the tight heads under the recorded sticks and wires.
+track rims rim {
+  level = -9dB
+  send air = -7dB
+  send wall = -15dB
+  bd_level = -6dB
+  sd_level = -4dB
+  ch_level = -17dB
+  ht_level = -4dB
+  mt_level = -4dB
+  lt_level = -4dB
+  oh_level = -11dB
+  cy_level = -4dB
+  ht_pan = 0.18
+  mt_pan = 0.08
+  lt_pan = -0.08
+  sd_pan = 0.16
+  cy_pan = -0.28
+}

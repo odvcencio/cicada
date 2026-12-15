@@ -469,7 +469,8 @@ build-kernel-wasm:
 		tinygo version && sh scripts/wasm-opt.sh --version && \
 		tinygo build -tags cicada_reactor -target=wasm-unknown $(if $(KERNEL_WASM_LLVM_FEATURES),-llvm-features=$(KERNEL_WASM_LLVM_FEATURES)) -opt=$(KERNEL_WASM_OPT) -panic=trap -no-debug -gc=leaking -scheduler=none -o build/cicada-kernel.wasm ./cmd/cicada-kernel-wasm && \
 		sh scripts/wasm-opt.sh $(KERNEL_WASM_BINARYEN_FLAGS) build/cicada-kernel.wasm -o build/cicada-kernel.optimized.wasm && \
-		sh scripts/wasm-opt.sh --enable-bulk-memory --enable-nontrapping-float-to-int $(if $(findstring +simd128,$(KERNEL_WASM_LLVM_FEATURES)),--enable-simd) --code-folding -Oz --converge build/cicada-kernel.optimized.wasm -o build/cicada-kernel.wasm' || { \
+		sh scripts/wasm-opt.sh --enable-bulk-memory --enable-nontrapping-float-to-int $(if $(findstring +simd128,$(KERNEL_WASM_LLVM_FEATURES)),--enable-simd) --code-folding -Oz --converge build/cicada-kernel.optimized.wasm -o build/cicada-kernel.folded.wasm && \
+		sh scripts/wasm-opt.sh --enable-bulk-memory --enable-nontrapping-float-to-int $(if $(findstring +simd128,$(KERNEL_WASM_LLVM_FEATURES)),--enable-simd) --simplify-locals --code-folding -Oz --converge build/cicada-kernel.folded.wasm -o build/cicada-kernel.wasm' || { \
 		status=$$?; \
 		if [ $$status -eq 124 ] || [ $$status -eq 137 ]; then \
 			echo "FAIL build-kernel-wasm: TinyGo kernel build exceeded $(KERNEL_WASM_BUILD_TIMEOUT) budget" >&2; \
@@ -478,12 +479,12 @@ build-kernel-wasm:
 	}
 	go run ./cmd/cicada-wasm-size build/cicada-kernel.wasm
 
-# Band kernel: the core kernel plus 128 voices, chords on sampler tracks, kit
+# Band kernel: the core kernel plus 128 voices, track effects, sampler chords, kit
 # lanes bound to sample packs and a sample bank the host fills before init.
 # Game scores of a marching band need it (cicada check --profile browser).
 build-band-wasm:
 	mkdir -p build
-	GOWORK=off GOFLAGS=-buildvcs=false tinygo build -tags band,cicada_reactor -target=wasm-unknown $(if $(KERNEL_WASM_LLVM_FEATURES),-llvm-features=$(KERNEL_WASM_LLVM_FEATURES)) -opt=$(KERNEL_WASM_OPT) -panic=trap -no-debug -gc=leaking -scheduler=none -o build/cicada-band.wasm ./cmd/cicada-kernel-wasm
+	GOWORK=off GOFLAGS=-buildvcs=false tinygo build -tags band,trackfx,cicada_reactor -target=wasm-unknown $(if $(KERNEL_WASM_LLVM_FEATURES),-llvm-features=$(KERNEL_WASM_LLVM_FEATURES)) -opt=$(KERNEL_WASM_OPT) -panic=trap -no-debug -gc=leaking -scheduler=none -o build/cicada-band.wasm ./cmd/cicada-kernel-wasm
 	sh scripts/wasm-opt.sh $(KERNEL_WASM_BINARYEN_FLAGS) build/cicada-band.wasm -o build/cicada-band.optimized.wasm
 	sh scripts/wasm-opt.sh --enable-bulk-memory --enable-nontrapping-float-to-int $(if $(findstring +simd128,$(KERNEL_WASM_LLVM_FEATURES)),--enable-simd) --code-folding -Oz --converge build/cicada-band.optimized.wasm -o build/cicada-band.wasm
 	rm -f build/cicada-band.optimized.wasm

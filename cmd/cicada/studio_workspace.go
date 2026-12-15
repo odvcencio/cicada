@@ -6,7 +6,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
+
+	"m31labs.dev/cicada/host/instrumentpack"
+	"m31labs.dev/cicada/project"
 )
 
 // workspace is the atomic score snapshot consumed by the GoSX workstation.
@@ -54,7 +58,8 @@ func (s *studio) workspace(w http.ResponseWriter, r *http.Request) {
 			"source": string(source), "revision": studioRevision(source),
 			"source_revision": snap.sourceRevision, "generation": gen,
 			"project": s.lastGoodProject, "valid": snap.parseErr == nil,
-			"error": message, "filename": filepath.Base(s.path),
+			"packArticulations": studioPackArticulations(s.path, s.lastGoodProject),
+			"error":             message, "filename": filepath.Base(s.path),
 		})
 		if err != nil {
 			studioJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -70,4 +75,44 @@ func (s *studio) workspace(w http.ResponseWriter, r *http.Request) {
 		timingMillis(compileDur), timingMillis(serializeDur), timingMillis(time.Since(start))))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(bytes.Clone(body))
+}
+
+// Read the small manifest once per sampler on a workspace cache miss.
+// Missing audio and invalid pins are diagnosed by the score checker.
+func studioPackArticulations(path string, p *project.Project) map[string][]string {
+	if p == nil || len(p.Samplers) == 0 {
+		return nil
+	}
+	root, err := studioProjectRoot(path)
+	if err != nil {
+		return nil
+	}
+	return packArticulations(root, p)
+}
+
+func packArticulations(root string, p *project.Project) map[string][]string {
+	byTrack := make(map[string][]string)
+	for _, sampler := range p.Samplers {
+		if sampler.Pack == "" {
+			continue
+		}
+		pack, err := instrumentpack.Open(root, sampler.Pack, sampler.SHA256)
+		if err != nil {
+			continue
+		}
+		var names []string
+		for _, zone := range pack.Manifest().Zones {
+			if !zone.Release && zone.Articulation != "" && !slices.Contains(names, zone.Articulation) {
+				names = append(names, zone.Articulation)
+			}
+		}
+		if len(names) > 0 {
+			for _, track := range p.Tracks {
+				if track.Kind == sampler.Name {
+					byTrack[track.ID] = names
+				}
+			}
+		}
+	}
+	return byTrack
 }

@@ -1,4 +1,4 @@
-//go:build !tinygo || modular
+//go:build !tinygo || modular || band
 
 package sample
 

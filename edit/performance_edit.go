@@ -22,7 +22,7 @@ type SetPerformedNote struct {
 	EndTick      int64    `json:"end_tick" unit:"ticks" cicada:"required"` // the note's end
 	Pitch        int      `json:"pitch"`                                   // MIDI pitch 0–127
 	Velocity     int      `json:"velocity" cicada:"required"`              // MIDI velocity 1–127
-	Articulation string   `json:"articulation,omitempty"`                  // sustain, legato, or staccato for a sample pack; omission keeps it
+	Articulation string   `json:"articulation,omitempty"`                  // sample-pack playing technique; omission keeps it
 	Remove       bool     `json:"remove,omitempty"`                        // remove the note instead
 }
 
@@ -152,6 +152,14 @@ func init() {
 func editPerformance(ctx *Context, intent Intent) error {
 	var entity EntityID
 	switch in := intent.(type) {
+	case *ShapeTouch:
+		entity = in.Entity
+	case *PickChords:
+		entity = in.Entity
+	case *DevelopMotif:
+		entity = in.Entity
+	case *SingSyllables:
+		entity = in.Entity
 	case *SetPerformedNote:
 		entity = in.Entity
 	case *ResizePerformance:
@@ -201,6 +209,14 @@ func editPerformance(ctx *Context, intent Intent) error {
 		return fmt.Errorf("pattern %q is not a played-timing performance", id)
 	}
 	switch in := intent.(type) {
+	case *ShapeTouch:
+		err = shapeTouch(performance, in.StartVelocity, in.EndVelocity, in.Looseness, in.Accent, in.Seed)
+	case *PickChords:
+		err = pickChords(performance, in.Direction, in.Spacing, in.Mute)
+	case *DevelopMotif:
+		err = developMotif(performance, transpose, in.Operation, in.Semitones, in.Delay)
+	case *SingSyllables:
+		err = singSyllables(performance, in.Lyrics, in.Glide)
 	case *ShapePerformancePitch:
 		if err := shapePerformancePitch(performance, transpose, in); err != nil {
 			return err
@@ -415,9 +431,9 @@ func editPerformance(ctx *Context, intent Intent) error {
 			}
 			note := seq.PerformedNote{Tick: in.Tick, EndTick: in.EndTick, Note: uint8(in.Pitch), Velocity: uint8(in.Velocity)}
 			if in.Articulation != "" {
-				articulation, ok := expression.ParseArticulation(in.Articulation)
+				articulation, ok := expression.ParsePerformanceArticulation(in.Articulation)
 				if !ok {
-					return fmt.Errorf("choose sustain, legato, or staccato")
+					return fmt.Errorf(expression.PerformanceChoices)
 				}
 				note.Articulation = articulation
 			}
@@ -432,6 +448,9 @@ func editPerformance(ctx *Context, intent Intent) error {
 				performance.Notes[in.Index] = note
 			}
 		}
+	}
+	if err != nil {
+		return err
 	}
 	if err := performance.Validate(); err != nil {
 		return err

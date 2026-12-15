@@ -715,25 +715,26 @@ type projectFile struct {
 }
 
 type workspace struct {
-	Files           []projectFile    `json:"files"`
-	File            string           `json:"-"`
-	FileRevision    string           `json:"-"`
-	ProjectRevision string           `json:"projectRevision"`
-	DiskSource      string           `json:"-"`
-	DiskRevision    string           `json:"-"`
-	HasDraft        bool             `json:"-"`
-	SourceDraft     draft            `json:"-"`
-	SourceCopies    []savedSource    `json:"-"`
-	RecoveryError   string           `json:"-"`
-	Edition         int              `json:"-"`
-	Source          string           `json:"source"`
-	Revision        string           `json:"revision"`
-	SourceRevision  string           `json:"source_revision"`
-	Generation      string           `json:"generation"`
-	Filename        string           `json:"filename"`
-	Valid           bool             `json:"valid"`
-	Error           string           `json:"error"`
-	Project         *project.Project `json:"project"`
+	Files             []projectFile       `json:"files"`
+	File              string              `json:"-"`
+	FileRevision      string              `json:"-"`
+	ProjectRevision   string              `json:"projectRevision"`
+	DiskSource        string              `json:"-"`
+	DiskRevision      string              `json:"-"`
+	HasDraft          bool                `json:"-"`
+	SourceDraft       draft               `json:"-"`
+	SourceCopies      []savedSource       `json:"-"`
+	RecoveryError     string              `json:"-"`
+	Edition           int                 `json:"-"`
+	Source            string              `json:"source"`
+	Revision          string              `json:"revision"`
+	SourceRevision    string              `json:"source_revision"`
+	Generation        string              `json:"generation"`
+	Filename          string              `json:"filename"`
+	Valid             bool                `json:"valid"`
+	Error             string              `json:"error"`
+	Project           *project.Project    `json:"project"`
+	PackArticulations map[string][]string `json:"packArticulations,omitempty"`
 	// mixer reads /api/mixer at most once per request. loadWorkspace sets it;
 	// copies of the workspace made later share the same read.
 	mixer func() (mixerState, error)

@@ -73,6 +73,16 @@ func usesBandFeatures(cfg *engine.Config) (reason string) {
 		if kitHasSamplerLane(spec) {
 			return "kit lanes bound to sample packs"
 		}
+		if pack, ok := spec.Prepared.(*engine.PackFactory); ok && pack != nil {
+			if pack.Players > 1 {
+				return "recorded sections with multiple players"
+			}
+			for _, zone := range pack.Zones {
+				if zone.Articulation.Recorded() {
+					return "recorded sampler articulations"
+				}
+			}
+		}
 		if spec.Kind == engine.VoicePrepared && len(cfg.Patterns) == cfg.Tracks {
 			for slot := range cfg.Patterns[i].Slots {
 				p := &cfg.Patterns[i].Slots[slot]
@@ -113,8 +123,12 @@ func checkBrowser(p *project.Project, root string) (browserProfile, *notation.Di
 		}
 		return &notation.Diagnostic{Code: code, Severity: "error", Message: scope + ": " + err.Error(), Position: notation.Position{Line: 1, Column: 1}}
 	}
+	compile := schedule.CompileResident
+	if len(packArticulations(root, p)) != 0 {
+		compile = schedule.CompileExternal
+	}
 	for _, rate := range portableRates {
-		cfg, err := schedule.CompileResident(p, root, rate, 128)
+		cfg, err := compile(p, root, rate, 128)
 		if err != nil {
 			return profile, refuse("CICADA-PARAM", rate, err)
 		}

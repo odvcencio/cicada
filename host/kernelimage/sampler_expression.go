@@ -13,6 +13,9 @@ func hasSamplerExpression(cfg *engine.Config) bool {
 		if cfg.Track[i].Kind == engine.VoiceSample {
 			return true
 		}
+		if pack, ok := cfg.Track[i].Prepared.(*engine.PackFactory); ok && pack != nil && hasRecordedTechniques(pack) {
+			return true
+		}
 		if cfg.Track[i].Kind == engine.VoicePrepared && i < len(cfg.Patterns) {
 			for _, pattern := range cfg.Patterns[i].Slots {
 				if pattern.Performance == nil {

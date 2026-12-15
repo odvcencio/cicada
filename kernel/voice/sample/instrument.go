@@ -3,6 +3,7 @@ package sample
 import (
 	"math"
 
+	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/kernel/expression"
 )
@@ -22,6 +23,7 @@ type Zone struct {
 	// ChokeSustain lets a cymbal join a choke group without damping older hits.
 	// A dedicated zone in the same group with ChokeSustain false damps them.
 	ChokeSustain                               bool
+	Articulation                               expression.Articulation
 	Region                                     Region
 	KeyLow, KeyHigh, VelocityLow, VelocityHigh uint8
 	Layer                                      uint8
@@ -167,6 +169,9 @@ func NewInstrument(rate int, zones []Zone, config InstrumentConfig) (*Instrument
 	}
 	p := &Instrument{rate: rate, config: config, zones: append([]Zone(nil), zones...), voices: make([]instrumentVoice, config.Voices), random: h.Seed, recorded: recorded}
 	for i, z := range p.zones {
+		if kernel.RecordedArticulations && z.Articulation != expression.Sustain && !z.Articulation.Recorded() {
+			return nil, validationError("invalid recorded sample technique")
+		}
 		if err := z.Region.Validate(); err != nil {
 			return nil, err
 		}
@@ -177,6 +182,11 @@ func NewInstrument(rate int, zones []Zone, config InstrumentConfig) (*Instrument
 		// overlapping groups are rejected rather than depending on input order.
 		seen := uint32(0)
 		for _, o := range p.zones {
+			// Counters are indexed by group, so separate techniques cannot
+			// share one even when the layers have different centres.
+			if kernel.RecordedArticulations && o.Group == z.Group && o.Articulation != z.Articulation {
+				return nil, validationError("recorded techniques need separate round robin groups")
+			}
 			if z.Release != o.Release || z.Group != o.Group || z.Layer != o.Layer {
 				continue
 			}
@@ -190,6 +200,9 @@ func NewInstrument(rate int, zones []Zone, config InstrumentConfig) (*Instrument
 		}
 		for j := 0; j < i; j++ {
 			o := p.zones[j]
+			if kernel.RecordedArticulations && o.Articulation != z.Articulation {
+				continue
+			}
 			if o.Release == z.Release && o.Group != z.Group && max(o.KeyLow, z.KeyLow) <= min(o.KeyHigh, z.KeyHigh) && max(o.VelocityLow, z.VelocityLow) <= min(o.VelocityHigh, z.VelocityHigh) {
 				return nil, validationError("overlapping sample groups")
 			}
@@ -259,12 +272,15 @@ func RecordedDynamics(zones []Zone) bool {
 // note, whatever its velocity range or group, so the level stays continuous
 // where ranges split. Other packs choose among the zones whose range holds
 // the velocity.
-func (p *Instrument) selectZones(note, velocity uint8, release bool, cycle uint64) ([2]int, [2]float64, [2]float64, bool) {
+func (p *Instrument) selectZones(note, velocity uint8, release bool, cycle uint64, technique expression.Articulation) ([2]int, [2]float64, [2]float64, bool) {
 	indices := [2]int{-1, -1}
 	weights := [2]float64{1, 0}
 	low, high := -1, -1
 	softest, loudest := uint8(0), uint8(0)
 	for i, z := range p.zones {
+		if kernel.RecordedArticulations && z.Articulation != technique {
+			continue
+		}
 		if z.Release != release || note < z.KeyLow || note > z.KeyHigh || z.Position != uint8(cycle%uint64(z.Count)) {
 			continue
 		}
@@ -301,7 +317,7 @@ func (p *Instrument) selectZones(note, velocity uint8, release bool, cycle uint6
 	// attack has two or more layers, velocity/127 when it has one.
 	layered := softest != loudest
 	if release {
-		layered = p.attackLayered(note)
+		layered = p.attackLayered(note, technique)
 	}
 	return indices, weights, p.velocityScale(velocity, softest, layered), true
 }
@@ -309,9 +325,12 @@ func (p *Instrument) selectZones(note, velocity uint8, release bool, cycle uint6
 // attackLayered reports whether the attack zones that play note sit at two
 // or more velocity centres. A pack with recorded dynamics counts the layers of
 // the note, whatever their velocity ranges.
-func (p *Instrument) attackLayered(note uint8) bool {
+func (p *Instrument) attackLayered(note uint8, technique expression.Articulation) bool {
 	first, found := uint8(0), false
 	for _, z := range p.zones {
+		if kernel.RecordedArticulations && z.Articulation != technique {
+			continue
+		}
 		if z.Release || note < z.KeyLow || note > z.KeyHigh {
 			continue
 		}
@@ -356,18 +375,34 @@ func (p *Instrument) velocityScale(velocity, softest uint8, layered bool) [2]flo
 // HasAttackZone reports whether an attack zone maps the note at its velocity.
 // It reads only the immutable zone map and can be used to admit live input.
 func (p *Instrument) HasAttackZone(note, velocity uint8) bool {
-	for _, z := range p.zones {
+	return p.HasArticulatedZone(note, velocity, expression.Sustain)
+}
+
+// HasArticulatedZone also accepts legato and staccato on ordinary packs.
+func (p *Instrument) HasArticulatedZone(note, velocity uint8, a expression.Articulation) bool {
+	return a.ValidPerformance() && AttackGroup(p.zones, note, velocity, a.Attack()) >= 0
+}
+
+// AttackGroup is shared by score admission, live input and voice selection.
+func AttackGroup(zones []Zone, note, velocity uint8, technique expression.Articulation) int {
+	for _, z := range zones {
+		if kernel.RecordedArticulations && z.Articulation != technique {
+			continue
+		}
 		if !z.Release && note >= z.KeyLow && note <= z.KeyHigh && velocity >= z.VelocityLow && velocity <= z.VelocityHigh {
-			return true
+			return int(z.Group)
 		}
 	}
-	return false
+	return -1
 }
 
 // AttackVelocityRange reports the lowest and highest velocity at which an
 // attack zone plays note. ok is false when no attack zone covers note.
 func (p *Instrument) AttackVelocityRange(note uint8) (low, high uint8, ok bool) {
 	for _, z := range p.zones {
+		if kernel.RecordedArticulations && z.Articulation != expression.Sustain {
+			continue
+		}
 		if z.Release || note < z.KeyLow || note > z.KeyHigh {
 			continue
 		}
@@ -418,13 +453,8 @@ func (p *Instrument) noteOn(note, velocity uint8, gainL, gainR float64, articula
 		return Handle{}, nil
 	}
 	// Locate group before drawing randomness or advancing round robin state.
-	group := -1
-	for _, z := range p.zones {
-		if !z.Release && note >= z.KeyLow && note <= z.KeyHigh && velocity >= z.VelocityLow && velocity <= z.VelocityHigh {
-			group = int(z.Group)
-			break
-		}
-	}
+	technique := articulation.Attack()
+	group := AttackGroup(p.zones, note, velocity, technique)
 	if group < 0 {
 		return Handle{}, validationError("sample note has no attack zone")
 	}
@@ -432,10 +462,10 @@ func (p *Instrument) noteOn(note, velocity uint8, gainL, gainR float64, articula
 	vel := uint8(max(1, min(127, int(math.Round(float64(velocity)+float64(p.jitter()*h.Velocity))))))
 	// Humanization cannot escape a mapped velocity range. A pack with recorded
 	// dynamics blends layers across groups, so it checks the range itself.
-	zs, weights, scale, ok := p.selectZones(note, vel, false, p.rr[group])
-	if !ok || !p.recorded && p.zones[zs[0]].Group != uint8(group) || p.recorded && !p.HasAttackZone(note, vel) {
+	zs, weights, scale, ok := p.selectZones(note, vel, false, p.rr[group], technique)
+	if !ok || !p.recorded && p.zones[zs[0]].Group != uint8(group) || p.recorded && !p.HasArticulatedZone(note, vel, technique) {
 		vel = velocity
-		zs, weights, scale, _ = p.selectZones(note, vel, false, p.rr[group])
+		zs, weights, scale, _ = p.selectZones(note, vel, false, p.rr[group], technique)
 	}
 	cents := p.jitter() * h.Cents
 	delay := int((p.jitter() + 1) * .5 * h.DelayMS * float64(p.rate) / 1000)
@@ -483,6 +513,7 @@ func (p *Instrument) noteOn(note, velocity uint8, gainL, gainR float64, articula
 	joined := false
 	if sampleExpressionEnabled && articulation == expression.Legato && slot != preceding.Slot {
 		if old := p.owned(preceding); old != nil && old.delay == 0 &&
+			(!kernel.RecordedArticulations || p.zones[old.zones[0]].Articulation == technique) &&
 			(!old.releaseStarted || sampleBandEnabled && p.bandReleaseGrace(old)) &&
 			(!old.off || old.amp.age <= p.rate/50 || sampleBandEnabled && p.bandReleaseGrace(old)) &&
 			p.loopedLayers(old.zones) && (p.loopedLayers(zs) || sampleBandEnabled && p.bandCrossZoneOK(old, zs)) {
@@ -662,7 +693,11 @@ func (p *Instrument) releaseNote(v *instrumentVoice) {
 		return
 	}
 	// Match the attack's cycle, so release timbre belongs to the same take.
-	zs, weights, scale, ok := p.selectZones(v.note, v.velocity, true, v.cycle)
+	var technique expression.Articulation
+	if kernel.RecordedArticulations {
+		technique = p.zones[v.zones[0]].Articulation
+	}
+	zs, weights, scale, ok := p.selectZones(v.note, v.velocity, true, v.cycle, technique)
 	if ok {
 		for i, index := range zs {
 			if index < 0 {

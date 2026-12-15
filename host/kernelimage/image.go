@@ -451,7 +451,7 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 	if hasVibrato(&cfg) && modularFlags == 0 {
 		return nil, imageError("instrument vibrato requires the modular kernel module")
 	}
-	if hasSamplerExpression(&cfg) && modularFlags == 0 {
+	if hasSamplerExpression(&cfg) && modularFlags|bandSamplerFlags == 0 {
 		return nil, imageError("sampler expression requires the modular kernel module")
 	}
 	if hasChorus(&cfg) && modularFlags == 0 {
@@ -1171,7 +1171,7 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 	scenes, _ := r.u16()
 	entries, _ := r.u16()
 	reserved, _ := r.u16()
-	if (version != SharedImageVersion && version != GestureImageVersion && version != PerformanceImageVersion && version != guitarImageVersion && version != ChordImageVersion && version != imageVersion && version != busMixerImageVersion && version != sendTapImageVersion && version != sceneSettingsImageVersion && version != priorImageVersion && version != legacyImageVersion) || tracks < 1 || tracks > 16 || voices < 1 || int(voices) > limits.MaxVoices || flags&^(1|modularFlags|MeterFlag|bandImageFlags) != 0 || reserved & ^(SupportedCapabilities|keysImageCapability) != 0 || reserved != 0 && version < imageVersion || rate != uint32(sampleRate) || block != uint16(maxBlock) {
+	if (version != SharedImageVersion && version != GestureImageVersion && version != PerformanceImageVersion && version != guitarImageVersion && version != ChordImageVersion && version != imageVersion && version != busMixerImageVersion && version != sendTapImageVersion && version != sceneSettingsImageVersion && version != priorImageVersion && version != legacyImageVersion) || tracks < 1 || tracks > 16 || voices < 1 || int(voices) > limits.MaxVoices || flags&^(1|modularFlags|MeterFlag|bandImageFlags|bandSamplerFlags) != 0 || reserved & ^(SupportedCapabilities|keysImageCapability) != 0 || reserved != 0 && version < imageVersion || rate != uint32(sampleRate) || block != uint16(maxBlock) {
 		return imageError("project image header is incompatible")
 	}
 	*cfg = engine.Config{
@@ -1511,7 +1511,7 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 			if reserved&PackCapability == 0 || version < UnifiedImageVersion {
 				return imageError("pack image requires capability")
 			}
-			pack, readErr := readPack(&r)
+			pack, readErr := readPackWithTechniques(&r, flags&SamplerExpressionFlag != 0)
 			if readErr != nil {
 				return readErr
 			}

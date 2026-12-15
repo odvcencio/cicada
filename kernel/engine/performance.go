@@ -63,7 +63,10 @@ func (e *Engine) preparePerformedTrack(track int, pattern *seq.Pattern) error {
 					return engineError("sample pack timbre expression is not supported")
 				}
 			}
-			if pitch < 0 || pitch > 127 || !v.packNotes.playable(uint8(pitch), note.Velocity) {
+			if pitch < 0 || pitch > 127 || !v.packNotes.playable(uint8(pitch), note.Velocity, note.Articulation) {
+				if note.Articulation.Recorded() {
+					return engineError("sample pack has no recorded technique for the performed pitch and velocity")
+				}
 				return engineError("performed sample-pack note is outside its mapped key or velocity range")
 			}
 			continue

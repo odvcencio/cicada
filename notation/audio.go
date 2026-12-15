@@ -38,9 +38,9 @@ type Clip struct {
 }
 
 type Sampler struct {
-	Name, Asset, Mode string
-	Pack, SHA256      string
-	RootMIDI, Voices  int
+	Name, Asset, Mode         string
+	Pack, SHA256              string
+	RootMIDI, Voices, Players int
 	// Optional amplitude envelope overrides for a pack sampler. Times are
 	// milliseconds, sustain is 0..1. Nil keeps the pack manifest's value.
 	// Release alone is also allowed on a single-asset sampler.
@@ -308,7 +308,7 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 					break
 				}
 			}
-			f := fields(sampler.Params, required, []string{"asset", "root", "mode", "voices", "pack", "sha256", "attack", "decay", "sustain", "release"}, "CICADA-SAMPLER-PARAM", sampler.Position)
+			f := fields(sampler.Params, required, []string{"asset", "root", "mode", "voices", "players", "pack", "sha256", "attack", "decay", "sustain", "release"}, "CICADA-SAMPLER-PARAM", sampler.Position)
 			sampler.Pack, _ = strconv.Unquote(f["pack"].Value)
 			sampler.SHA256, _ = strconv.Unquote(f["sha256"].Value)
 			sampler.Asset = f["asset"].Value
@@ -317,6 +317,10 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 				sampler.Mode = "oneshot"
 			}
 			sampler.Voices = int(integer(f["voices"], 1, 32, "CICADA-SAMPLER-PARAM"))
+			sampler.Players = 0
+			if players, ok := f["players"]; ok {
+				sampler.Players = int(integer(players, 1, 16, "CICADA-SAMPLER-PARAM"))
+			}
 			sampler.AttackMS, sampler.DecayMS, sampler.Sustain, sampler.ReleaseMS = nil, nil, nil, nil
 			for _, env := range []struct {
 				name string
@@ -357,6 +361,9 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 			if sampler.SHA256 != "" {
 				add("CICADA-SAMPLER-PACK", "pack with hash pin", sampler.SHA256, sampler.Position)
 			}
+		}
+		if sampler.Players < 0 || sampler.Players > 16 || sampler.Players > sampler.Voices || sampler.Players != 0 && sampler.Pack == "" {
+			add("CICADA-SAMPLER-PARAM", "1 to 16 players on a pack sampler with at least one voice per player", fmt.Sprintf("%d players, %d voices", sampler.Players, sampler.Voices), audioFieldPosition(sampler.Params, "players", sampler.Position))
 		}
 		if sampler.RootMIDI < 12 || sampler.RootMIDI > 95 || sampler.Mode != "oneshot" && sampler.Mode != "loop" || sampler.Voices < 1 || sampler.Voices > 32 {
 			add("CICADA-SAMPLER-PARAM", "absolute root c0..b6, mode oneshot or loop, voices 1..32", fmt.Sprintf("root MIDI=%d mode=%q voices=%d", sampler.RootMIDI, sampler.Mode, sampler.Voices), sampler.Position)

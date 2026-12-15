@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"net/http"
@@ -148,13 +149,33 @@ func TestIntentRoutesKeepNoopResponsesAndEffects(t *testing.T) {
 					want["path"], want["value"], want["previous"] = "bass.level", "-6 dB", "-6 dB"
 					want["changedRange"] = mixerLineRange{Start: line, End: line}
 				}
-				wantJSON, err := json.Marshal(want)
-				if err != nil {
-					t.Fatal(err)
+				// The write envelope adds an idempotency receipt to the route's
+				// original result, including on a no-op. Check both contracts.
+				handler := s.routes()
+				request := studioFillPreconditions(t, handler, c.route, body)
+				response := studioCall(t, handler, c.route, request)
+				var actual, sent map[string]any
+				raw, _ := json.Marshal(request)
+				if json.Unmarshal(raw, &sent) != nil || json.Unmarshal(response.Body.Bytes(), &actual) != nil {
+					t.Fatal(response.Body.String())
 				}
-				response := studioCall(t, s.routes(), c.route, body)
-				if response.Code != wantStatus || !bytes.Equal(bytes.TrimSpace(response.Body.Bytes()), wantJSON) {
-					t.Fatalf("legacy no-op response\n got: %d %s\nwant: %d %s", response.Code, response.Body.String(), wantStatus, wantJSON)
+				if c.error != "" {
+					want["outcome"], want["code"] = "refused", "intent_refused"
+				} else {
+					hash, _ := actual["request_hash"].(string)
+					if _, err := hex.DecodeString(hash); err != nil || len(hash) != 64 {
+						t.Fatal("invalid request hash", hash)
+					}
+					want["request_hash"], want["request_id"] = hash, sent["request_id"]
+					want["revision_before"] = body.Revision
+					want["outcome"], want["written"] = "unchanged", false
+					want["generation"], want["generation_after"] = sent["generation"], sent["generation"]
+				}
+				// Normalize typed fields (for example changedRange) to JSON values.
+				wantJSON, _ := json.Marshal(want)
+				var expected map[string]any
+				if json.Unmarshal(wantJSON, &expected) != nil || response.Code != wantStatus || !reflect.DeepEqual(actual, expected) {
+					t.Fatalf("no-op response\n got: %d %s\nwant: %d %s", response.Code, response.Body.String(), wantStatus, wantJSON)
 				}
 				afterInfo, err := os.Stat(path)
 				if err != nil || !os.SameFile(info, afterInfo) {

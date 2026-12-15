@@ -30,9 +30,13 @@ func SeekArgs(tick int64) (arg0, arg1 uint32) {
 const LiveIdentity uint32 = 1
 const NoteArticulationShift = 18
 
-// MaxNoteArticulation is the highest valid articulation code (matches
-// expression.Staccato; kernel/cmd cannot import kernel/expression).
+// MaxNoteArticulation is the highest core articulation code. Native, modular
+// and band players also accept recorded techniques after the band phrase codes.
 const MaxNoteArticulation uint32 = 2
+
+func validNoteArticulation(a uint32) bool {
+	return a <= MaxNoteArticulation || kernel.RecordedArticulations && a >= 9 && a <= 11
+}
 
 type Error string
 
@@ -345,7 +349,7 @@ func (c Command) Validate(tracks uint8) error {
 		}
 	case OpNoteOn:
 		articulation := c.Arg0 >> NoteArticulationShift
-		if c.Arg0&0xff >= 128 || c.Arg0>>8&0xff >= 128 || articulation > MaxNoteArticulation || c.Arg1 > LiveIdentity ||
+		if c.Arg0&0xff >= 128 || c.Arg0>>8&0xff >= 128 || !validNoteArticulation(articulation) || c.Arg1 > LiveIdentity ||
 			articulation != 0 && c.Arg1 != LiveIdentity || c.Arg1 == LiveIdentity && (c.Index == 0 || c.Index == 65535 || c.Arg0&(1<<17) != 0) {
 			return validationError("live note is out of range")
 		}

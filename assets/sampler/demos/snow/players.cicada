@@ -1,0 +1,67 @@
+// Celesta. Raise steel for a harder attack. Both hands share this instrument.
+instrument sugar {
+  octave = 5
+  param attack = 3ms
+  param decay = 1830ms
+  param release = 470ms
+  param steel = 0.31
+  param felt = 0.07
+  voice poly {
+    let ring = adsr(gate, attack, decay, 0, release)
+    let strike = adsr(gate, 1ms, 152ms, 0, 95ms)
+    let touch = env(gate, 31ms)
+    let box = sine(pitch) + sine(pitch * 2.003) * 0.109
+    let bar = sine(pitch * 2.756) + sine(pitch * 5.408) * 0.32
+    let hammer = lowpass(noise(), 3400Hz) * touch * felt
+    let metal = bar * strike * steel * velocity
+    out = (box * ring * ring + metal + hammer) * velocity * 0.077
+  }
+}
+
+track stars sugar {
+  level = -6.8dB
+  pan = 0.12
+  send hall = -4dB
+}
+
+sampler orchestral_violin {
+  pack = "packs/orchestral_violin/manifest.json"
+  sha256 = "90c6cf9072810816010ecb1a13ee2fc3cfe9dbdd5eca4e0941c45e48482458c8"
+  root = g4
+  voices = 10
+}
+
+track violin orchestral_violin {
+  level = -9dB
+  pan = -0.33
+  insert = desks
+  send hall = -5.4dB
+}
+
+sampler orchestral_viola {
+  pack = "packs/orchestral_viola/manifest.json"
+  sha256 = "129278a4476e10a529d8aed25c6b8dad697a9eea690be1e97a2e64510eb28b08"
+  root = c4
+  voices = 10
+}
+
+track viola orchestral_viola {
+  level = -9dB
+  pan = -0.095
+  insert = desks
+  send hall = -5.4dB
+}
+
+sampler orchestral_cello {
+  pack = "packs/orchestral_cello/manifest.json"
+  sha256 = "2d7a9e0767e431aee1310115e3f8b4e35ccf58d977cfd8459b42358e8fbebcd8"
+  root = c3
+  voices = 10
+}
+
+track cello orchestral_cello {
+  level = -7dB
+  pan = 0.035
+  insert = desks
+  send hall = -8.5dB
+}

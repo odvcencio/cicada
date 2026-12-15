@@ -23,9 +23,12 @@ import (
 
 type packUse struct {
 	// whole is set when a track's notes are not known: its pattern bank is
-	// missing or performed. The pack keeps every zone.
+	// missing or the performance uses a legacy pack.
 	whole bool
-	notes [128]struct {
+	// Bitset of performed attack maps per pitch. A pressure gesture may
+	// reach every layer within the map, even at a soft starting velocity.
+	performed [128]uint16
+	notes     [128]struct {
 		used   bool
 		lo, hi uint8
 	}
@@ -73,7 +76,16 @@ func prunePacks(cfg *engine.Config) {
 					continue
 				}
 				if p.Performance != nil {
-					u.whole = true
+					if !hasRecordedTechniques(pack) {
+						u.whole = true
+						continue
+					}
+					for _, event := range p.Performance.Notes {
+						note := int(event.Note) + int(p.Transpose)
+						if note >= 0 && note <= 127 {
+							u.performed[note] |= 1 << event.Articulation.Attack()
+						}
+					}
 					continue
 				}
 				for i := uint8(0); i < p.Len; i++ {
@@ -136,6 +148,13 @@ func prunePack(p *engine.PackFactory, u *packUse) *engine.PackFactory {
 	recorded := sample.RecordedDynamics(p.Zones)
 	keep := make([]bool, len(p.Zones))
 	for note := range u.notes {
+		if maps := u.performed[note]; maps != 0 {
+			for i, z := range p.Zones {
+				if maps&(1<<z.Articulation) != 0 && note >= int(z.KeyLow) && note <= int(z.KeyHigh) {
+					keep[i] = true
+				}
+			}
+		}
 		n := u.notes[note]
 		if !n.used {
 			continue
@@ -145,7 +164,7 @@ func prunePack(p *engine.PackFactory, u *packUse) *engine.PackFactory {
 			below, above := -1, 256
 			minLayer, maxLayer := 256, -1
 			for _, z := range p.Zones {
-				if z.Release != release || note < int(z.KeyLow) || note > int(z.KeyHigh) {
+				if z.Articulation.Recorded() || z.Release != release || note < int(z.KeyLow) || note > int(z.KeyHigh) {
 					continue
 				}
 				layer := int(z.Layer)
@@ -167,7 +186,7 @@ func prunePack(p *engine.PackFactory, u *packUse) *engine.PackFactory {
 				above = maxLayer
 			}
 			for i, z := range p.Zones {
-				if z.Release != release || note < int(z.KeyLow) || note > int(z.KeyHigh) {
+				if z.Articulation.Recorded() || z.Release != release || note < int(z.KeyLow) || note > int(z.KeyHigh) {
 					continue
 				}
 				layer := int(z.Layer)
@@ -183,7 +202,7 @@ func prunePack(p *engine.PackFactory, u *packUse) *engine.PackFactory {
 	// audio. The instrument reads the layers of a note, not only the ones that
 	// sound, to set its level (layered and softest in velocityScale), so
 	// dropping a zone could change the notes that remain.
-	q := &engine.PackFactory{Config: p.Config, Zones: make([]sample.Zone, len(p.Zones))}
+	q := &engine.PackFactory{Players: p.Players, Config: p.Config, Zones: make([]sample.Zone, len(p.Zones))}
 	for i, z := range p.Zones {
 		if !keep[i] {
 			z.Region = sample.Region{Left: stubPCM[:], SampleRate: z.Region.SampleRate, RootKey: z.Region.RootKey, End: 1}

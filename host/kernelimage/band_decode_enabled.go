@@ -17,6 +17,7 @@ import (
 const bandDecodeEnabled = true
 
 const bandImageFlags = BandSubstrateFlag
+const bandSamplerFlags = SamplerExpressionFlag
 
 func readPackTaps(r *reader, voices byte, err error) (byte, int, error) {
 	taps := byte(0)

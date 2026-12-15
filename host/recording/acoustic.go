@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"slices"
@@ -26,9 +27,10 @@ const acousticCredit = "Versilian Studios LLC · VS Chamber Orchestra 2 Communit
 type AcousticSound struct {
 	ID, Name, Family, Detail, Range string
 	DownloadBytes                   int64
-	low, high, alternates           int
+	low, high, alternates, players  int
 	oneShot                         bool
 	releaseMS                       float64
+	section                         string
 }
 
 //go:embed acoustic-sources.json
@@ -43,6 +45,7 @@ type acousticSource struct {
 	LoopEnd          int     `json:"loop_end,omitempty"`
 	Crossfade        int     `json:"crossfade,omitempty"`
 	TuneCents        float64 `json:"tune_cents,omitempty"`
+	Gain             float64 `json:"gain,omitempty"` // zero preserves the original recording level
 }
 
 var acousticIndex = func() map[string][]acousticSource {
@@ -60,6 +63,29 @@ var acousticSounds = []AcousticSound{
 	{ID: "french_horn", Name: "French horn", Family: "Brass", Detail: "Sustained tone · two dynamics and crossfaded loops", Range: "C2–E4", low: 36, high: 64, alternates: 1, releaseMS: 260},
 	{ID: "upright_bass_pizzicato", Name: "Pizzicato upright bass", Family: "Strings", Detail: "Plucked strings · two alternate takes and recorded dynamics across the low register", Range: "E1–B3", low: 28, high: 59, alternates: 2, releaseMS: 105},
 	{ID: "marimba", Name: "Marimba", Family: "Mallet percussion", Detail: "Mallet strikes · natural decay", Range: "C3–C7", low: 48, high: 96, alternates: 1, oneShot: true},
+	{ID: "violin_pizzicato", Name: "Violin section · pizzicato", Family: "Strings", Detail: "Plucked strings · two alternate takes per dynamic", Range: "G3–D6", low: 55, high: 86, alternates: 2, oneShot: true},
+	{ID: "viola_pizzicato", Name: "Viola section · pizzicato", Family: "Strings", Detail: "Plucked strings · two alternate takes per dynamic", Range: "C3–D6", low: 48, high: 86, alternates: 2, oneShot: true},
+	{ID: "cello_pizzicato", Name: "Cello section · pizzicato", Family: "Strings", Detail: "Plucked strings · two alternate takes per dynamic", Range: "C2–F5", low: 36, high: 77, alternates: 2, oneShot: true},
+	{ID: "violin_spiccato", Name: "Violin section · spiccato", Family: "Strings", Detail: "Bouncing bow · two dynamics with two takes each", Range: "G3–D6", low: 55, high: 86, alternates: 2, oneShot: true},
+	{ID: "viola_spiccato", Name: "Viola section · spiccato", Family: "Strings", Detail: "Bouncing bow · two dynamics with two takes each", Range: "C3–D6", low: 48, high: 86, alternates: 2, oneShot: true},
+	{ID: "cello_spiccato", Name: "Cello section · spiccato", Family: "Strings", Detail: "Bouncing bow · two dynamics with two takes each", Range: "C2–F5", low: 36, high: 77, alternates: 2, oneShot: true},
+	{ID: "violin_tremolo", Name: "Violin section · tremolo", Family: "Strings", Detail: "Repeated bow strokes · crossfaded loops", Range: "G3–D6", low: 55, high: 86, alternates: 1, releaseMS: 270},
+	{ID: "viola_tremolo", Name: "Viola section · tremolo", Family: "Strings", Detail: "Repeated bow strokes · crossfaded loops", Range: "C3–D6", low: 48, high: 86, alternates: 1, releaseMS: 270},
+	{ID: "cello_tremolo", Name: "Cello section · tremolo", Family: "Strings", Detail: "Repeated bow strokes · crossfaded loops", Range: "C2–F5", low: 36, high: 77, alternates: 1, releaseMS: 270},
+	{ID: "violin_section", Name: "Violin section · arco", Family: "Strings", Detail: "Bowed vibrato · crossfaded loops", Range: "G3–D6", low: 55, high: 86, alternates: 1, releaseMS: 270},
+	{ID: "viola_section", Name: "Viola section · arco", Family: "Strings", Detail: "Bowed vibrato · crossfaded loops", Range: "C3–D6", low: 48, high: 86, alternates: 1, releaseMS: 270},
+	{ID: "concert_oboe", Name: "Oboe", Family: "Woodwind", Detail: "Sustained tone · crossfaded loops", Range: "Bb3–F6", low: 58, high: 89, alternates: 1, releaseMS: 145},
+	{ID: "concert_clarinet", Name: "Clarinet", Family: "Woodwind", Detail: "Sustained tone · crossfaded loops", Range: "D3–F6", low: 50, high: 89, alternates: 1, releaseMS: 145},
+	{ID: "concert_bassoon", Name: "Bassoon", Family: "Woodwind", Detail: "Sustained tone · crossfaded loops", Range: "Bb1–C5", low: 34, high: 72, alternates: 1, releaseMS: 145},
+	{ID: "trumpet_short", Name: "Trumpet · short", Family: "Brass", Detail: "Tongued attacks · alternate takes, up to three dynamics", Range: "G3–Bb5", low: 55, high: 82, alternates: 2, oneShot: true, players: 3},
+	{ID: "trumpet_held", Name: "Trumpet · held", Family: "Brass", Detail: "Two dynamics · crossfaded sustain", Range: "G3–Bb5", low: 55, high: 82, alternates: 1, releaseMS: 145, players: 3},
+	{ID: "horn_short", Name: "Horn · short", Family: "Brass", Detail: "Tongued attacks · two dynamics and alternate takes", Range: "Bb2–D5", low: 46, high: 74, alternates: 2, oneShot: true, players: 3},
+	{ID: "horn_held", Name: "Horn · held", Family: "Brass", Detail: "Open tone · crossfaded sustain", Range: "Bb2–D5", low: 46, high: 74, alternates: 1, releaseMS: 180, players: 3},
+	{ID: "trombone_short", Name: "Trombone · short", Family: "Brass", Detail: "Tongued attacks · three dynamics and alternate takes", Range: "E2–F4", low: 40, high: 65, alternates: 2, oneShot: true, players: 3},
+	{ID: "trombone_held", Name: "Trombone · held", Family: "Brass", Detail: "Two dynamics · crossfaded sustain", Range: "E2–F4", low: 40, high: 65, alternates: 1, releaseMS: 155, players: 3},
+	{ID: "tuba_short", Name: "Tuba · short", Family: "Brass", Detail: "Bass punches · two dynamics and alternate takes", Range: "F1–F3", low: 29, high: 53, alternates: 2, oneShot: true, players: 3},
+	{ID: "tuba_held", Name: "Tuba · held", Family: "Brass", Detail: "Round low register · crossfaded sustain", Range: "F1–F3", low: 29, high: 53, alternates: 1, releaseMS: 155, players: 3},
+	{ID: "marching_battery", Name: "Marching battery", Family: "Percussion", Detail: "Bass drums, snare, tenors, sticks, rim and crash · alternate strikes", Range: "C2–Eb3", low: 36, high: 51, alternates: 2, oneShot: true, players: 2},
 }
 
 func AcousticSounds() []AcousticSound {
@@ -69,17 +95,56 @@ func AcousticSounds() []AcousticSound {
 			sounds[i].DownloadBytes += source.Bytes
 		}
 	}
+	for _, section := range []string{"violin", "viola", "cello"} {
+		var set AcousticSound
+		var size int64
+		for _, part := range sounds {
+			switch part.ID {
+			case section+"_section":
+				set = part
+			case section+"_pizzicato", section+"_spiccato", section+"_tremolo":
+			default:
+				continue
+			}
+			size += part.DownloadBytes
+		}
+		set.ID, set.section = "orchestral_"+section, section
+		set.Name = "Orchestral " + section
+		set.Detail = "One track · bowed, pizzicato, spiccato and tremolo"
+		set.DownloadBytes = size
+		sounds = append(sounds, set)
+	}
 	return sounds
 }
 
 // BuildAcoustic prepares one recorded instrument from its checked public
 // sources. It preserves the recorded PCM through the end of each loop.
 func BuildAcoustic(ctx context.Context, client *http.Client, id string) (*Pack, error) {
-	for _, sound := range acousticSounds {
+	return prepareAcoustic(id, func(source acousticSource) ([]byte, error) {
+		return fetchAcoustic(ctx, client, source)
+	})
+}
+
+// BuildAcousticFromFS accepts a local VSCO 2 CE tree. The catalog pins apply
+// to cached recordings exactly as they do to downloads.
+func BuildAcousticFromFS(files fs.FS, id string) (*Pack, error) {
+	return prepareAcoustic(id, func(source acousticSource) ([]byte, error) {
+		file, err := files.Open(source.Path)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		return io.ReadAll(io.LimitReader(file, source.Bytes+1))
+	})
+}
+
+func prepareAcoustic(id string, read func(acousticSource) ([]byte, error)) (*Pack, error) {
+	for _, sound := range AcousticSounds() {
 		if sound.ID == id {
-			return buildAcoustic(sound, acousticIndex[id], func(source acousticSource) ([]byte, error) {
-				return fetchAcoustic(ctx, client, source)
-			})
+			if sound.section != "" {
+				return buildOrchestralStrings(sound, read)
+			}
+			return buildAcoustic(sound, acousticIndex[id], read)
 		}
 	}
 	return nil, fmt.Errorf("choose a sound from the acoustic catalog")
@@ -163,14 +228,26 @@ func buildAcoustic(sound AcousticSound, sources []acousticSource, read func(acou
 			high = (take.Root + roots[group+1]) / 2
 		}
 		velocityLow, velocityHigh := take.Layer*127/layers[take.Root]+1, (take.Layer+1)*127/layers[take.Root]
+		gain := take.Gain
+		if gain == 0 {
+			gain = 1
+		}
 		zone := Zone{Asset: id, Root: take.Root, KeyLow: low, KeyHigh: high, VelocityLow: velocityLow, VelocityHigh: velocityHigh,
 			Layer: (velocityLow + velocityHigh) / 2, Group: group + 1, Position: take.Alt, Count: sound.alternates,
-			Start: take.Start, End: asset.Frames, Gain: 1, TuneCents: take.TuneCents, OneShot: sound.oneShot,
+			Start: take.Start, End: asset.Frames, Gain: gain, TuneCents: take.TuneCents, OneShot: sound.oneShot,
 			Loop: take.LoopEnd != 0, LoopStart: take.LoopStart, LoopEnd: take.LoopEnd, Crossfade: take.Crossfade}
 		pack.Files[asset.Path] = compressed.Bytes()
 		pack.Manifest.Assets = append(pack.Manifest.Assets, asset)
 		pack.Manifest.Zones = append(pack.Manifest.Zones, zone)
 	}
+	preview := roots[len(roots)/2]
+	if sound.ID == "marching_battery" {
+		preview = 38 // Snare
+	}
+	return finishAcoustic(pack, sound, preview)
+}
+
+func finishAcoustic(pack *Pack, sound AcousticSound, preview int) (*Pack, error) {
 	manifest, err := json.MarshalIndent(pack.Manifest, "", "  ")
 	if err != nil {
 		return nil, err
@@ -182,7 +259,16 @@ func buildAcoustic(sound AcousticSound, sources []acousticSource, read func(acou
 	pack.Files["manifest.json"] = manifest
 	pack.Pin = Digest(manifest)
 	pack.Files["LICENSE.txt"] = []byte(acousticCredit + "\nCC0 1.0 Universal\n" + acousticLicense + "\n")
-	pack.Files["instrument.cicada"] = []byte(pack.Starter("manifest.json", roots[len(roots)/2]))
+	pack.Files["instrument.cicada"] = []byte(pack.Starter("manifest.json", preview))
+	if sound.section != "" {
+		pack.Files["cicada.mod"] = []byte("project " + sound.ID + "\ncicada 2\nentry \"instrument.cicada\"\n")
+		pack.Files["instrument.cicada"] = []byte(pack.stringStarter(preview))
+	}
+	if sound.players > 1 {
+		if err := pack.addSection(sound.players, preview); err != nil {
+			return nil, err
+		}
+	}
 	return pack, nil
 }
 

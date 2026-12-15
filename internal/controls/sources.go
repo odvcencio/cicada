@@ -2,7 +2,9 @@ package controls
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 
 	"m31labs.dev/cicada/instrument"
 	"m31labs.dev/cicada/instrument/keyboardpresets"
@@ -370,8 +372,27 @@ func (b *builder) libraryPatches() {
 	}
 }
 
-// PatchParams parses the parameters a library patch declares.
+// Both layers of the designer and the catalog use the same immutable
+// declarations. Limit the cache to the factory set, keyed by the entire
+// patch so a caller editing an ID cannot poison another lookup.
+var factoryParams = sync.OnceValue(func() map[instrument.Patch][]notation.InstrumentParam {
+	bank := instrument.Patches()
+	out := make(map[instrument.Patch][]notation.InstrumentParam, len(bank))
+	for _, patch := range bank {
+		out[patch] = parsePatchParams(patch)
+	}
+	return out
+})
+
+// PatchParams returns the parameters a patch declares. The caller owns the slice.
 func PatchParams(patch instrument.Patch) []notation.InstrumentParam {
+	if params, ok := factoryParams()[patch]; ok {
+		return slices.Clone(params)
+	}
+	return parsePatchParams(patch)
+}
+
+func parsePatchParams(patch instrument.Patch) []notation.InstrumentParam {
 	source, err := patch.Source("patch")
 	if err != nil {
 		return nil

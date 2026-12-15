@@ -1,0 +1,112 @@
+// The inside horns crest first on the closing chord. Each chair keeps its own level.
+
+automate trumpets_held.level {
+  @1.1.1 -2dB @6.1.1 -1.6dB smooth @6.2.3 -3.5dB smooth @7.1.1 -1.5dB smooth
+  @10.1.3 -2dB smooth @10.2.3 -4dB smooth @13.1.1 -5.5dB smooth @13.4.2 -1.4dB smooth
+  @14.2.2 -4.4dB smooth @17.1.1 -1dB smooth @17.2.1 -2.6dB smooth @17.3.2 -1.7dB smooth
+  @18.1.1 -0.4dB smooth @18.2.4 -2.8dB smooth @19.1.1 -1.6dB smooth @20.1.1 -0.7dB smooth
+  @20.2.4 -3.7dB smooth @21.1.1 -1.8dB smooth @23.4.2 -1.5dB smooth @24.1.2 -0.2dB smooth
+  @24.1.4 -2.8dB smooth @24.3.1 0.5dB smooth @24.3.4 -3.8dB smooth @24.4.2 -13dB smooth
+}
+
+automate trumpets_held_left.level {
+  @1.1.1 -3dB @6.1.1 -2.6dB smooth @6.2.3 -4.5dB smooth @7.1.1 -2.5dB smooth
+  @10.1.3 -3dB smooth @10.2.3 -5dB smooth @13.1.1 -6.5dB smooth @13.4.2 -2.4dB smooth
+  @14.2.2 -5.4dB smooth @17.1.1 -2dB smooth @17.2.1 -3.6dB smooth @17.3.2 -2.7dB smooth
+  @18.1.1 -1.4dB smooth @18.2.4 -3.8dB smooth @19.1.1 -2.6dB smooth @20.1.1 -1.7dB smooth
+  @20.2.4 -4.7dB smooth @21.1.1 -2.8dB smooth @23.4.2 -2.5dB smooth @24.1.2 -1.2dB smooth
+  @24.1.4 -3.8dB smooth @24.3.1 -0.5dB smooth @24.3.4 -4.8dB smooth @24.4.2 -14dB smooth
+}
+
+automate trumpets_held_right.level {
+  @1.1.1 -2dB @6.1.1 -1.6dB smooth @6.2.3 -3.5dB smooth @7.1.1 -1.5dB smooth
+  @10.1.3 -2dB smooth @10.2.3 -4dB smooth @13.1.1 -5.5dB smooth @13.4.2 -1.4dB smooth
+  @14.2.2 -4.4dB smooth @17.1.1 -1dB smooth @17.2.1 -2.6dB smooth @17.3.2 -1.7dB smooth
+  @18.1.1 -0.4dB smooth @18.2.4 -2.8dB smooth @19.1.1 -1.6dB smooth @20.1.1 -0.7dB smooth
+  @20.2.4 -3.7dB smooth @21.1.1 -1.8dB smooth @23.4.2 -1.5dB smooth @24.1.2 -0.2dB smooth
+  @24.1.4 -2.8dB smooth @24.3.1 0.5dB smooth @24.3.4 -3.8dB smooth @24.4.2 -13dB smooth
+}
+
+automate mellos_held.level {
+  @1.1.1 -2dB @6.1.2 -1dB smooth @6.2.3 -3.2dB smooth @7.1.1 -2dB smooth
+  @10.2.3 -3.4dB smooth @11.1.1 -5.6dB smooth @11.2.3 -2.8dB smooth @11.4.2 -5.9dB smooth
+  @12.3.3 -2.8dB smooth @13.3.2 -0.7dB smooth @14.2.2 -4.3dB smooth @17.1.1 -1.9dB smooth
+  @17.2.2 -0.5dB smooth @17.3.1 -2.3dB smooth @18.1.2 -0.9dB smooth @19.1.1 -2dB smooth
+  @20.1.4 -0.7dB smooth @20.2.4 -4dB smooth @21.1.1 -2dB smooth @23.4.1 -1.5dB smooth
+  @24.1.2 -0.4dB smooth @24.2.1 -2.3dB smooth @24.2.4 0.7dB smooth @24.3.4 -3.2dB smooth
+  @24.4.2 -15dB smooth
+}
+
+automate mellos_held_left.level {
+  @1.1.1 -3dB @6.1.2 -2dB smooth @6.2.3 -4.2dB smooth @7.1.1 -3dB smooth
+  @10.2.3 -4.4dB smooth @11.1.1 -6.6dB smooth @11.2.3 -3.8dB smooth @11.4.2 -6.9dB smooth
+  @12.3.3 -3.8dB smooth @13.3.2 -1.7dB smooth @14.2.2 -5.3dB smooth @17.1.1 -2.9dB smooth
+  @17.2.2 -1.5dB smooth @17.3.1 -3.3dB smooth @18.1.2 -1.9dB smooth @19.1.1 -3dB smooth
+  @20.1.4 -1.7dB smooth @20.2.4 -5dB smooth @21.1.1 -3dB smooth @23.4.1 -2.5dB smooth
+  @24.1.2 -1.4dB smooth @24.2.1 -3.3dB smooth @24.2.4 -0.3dB smooth @24.3.4 -4.2dB smooth
+  @24.4.2 -16dB smooth
+}
+
+automate mellos_held_right.level {
+  @1.1.1 -2dB @6.1.2 -1dB smooth @6.2.3 -3.2dB smooth @7.1.1 -2dB smooth
+  @10.2.3 -3.4dB smooth @11.1.1 -5.6dB smooth @11.2.3 -2.8dB smooth @11.4.2 -5.9dB smooth
+  @12.3.3 -2.8dB smooth @13.3.2 -0.7dB smooth @14.2.2 -4.3dB smooth @17.1.1 -1.9dB smooth
+  @17.2.2 -0.5dB smooth @17.3.1 -2.3dB smooth @18.1.2 -0.9dB smooth @19.1.1 -2dB smooth
+  @20.1.4 -0.7dB smooth @20.2.4 -4dB smooth @21.1.1 -2dB smooth @23.4.1 -1.5dB smooth
+  @24.1.2 -0.4dB smooth @24.2.1 -2.3dB smooth @24.2.4 0.7dB smooth @24.3.4 -3.2dB smooth
+  @24.4.2 -15dB smooth
+}
+
+automate bones_held.level {
+  @1.1.1 -2dB @6.1.1 -1.8dB smooth @6.2.3 -3.4dB smooth @7.1.1 -2dB smooth
+  @10.2.3 -3.2dB smooth @11.1.1 -3.3dB smooth @11.3.1 -2.3dB smooth @12.1.1 -4dB smooth
+  @13.1.1 -1.6dB smooth @14.2.2 -3dB smooth @17.1.1 -1dB smooth @17.2.3 -2.6dB smooth
+  @18.1.1 -0.9dB smooth @18.2.3 -2dB smooth @20.1.2 -0.7dB smooth @20.2.4 -3.7dB smooth
+  @21.1.1 -1.7dB smooth @23.4.1 -1.5dB smooth @24.1.2 0.2dB smooth @24.1.4 -2dB smooth
+  @24.2.3 -0.5dB smooth @24.3.2 0.4dB smooth @24.3.4 -4dB smooth @24.4.2 -16dB smooth
+}
+
+automate bones_held_left.level {
+  @1.1.1 -3dB @6.1.1 -2.8dB smooth @6.2.3 -4.4dB smooth @7.1.1 -3dB smooth
+  @10.2.3 -4.2dB smooth @11.1.1 -4.3dB smooth @11.3.1 -3.3dB smooth @12.1.1 -5dB smooth
+  @13.1.1 -2.6dB smooth @14.2.2 -4dB smooth @17.1.1 -2dB smooth @17.2.3 -3.6dB smooth
+  @18.1.1 -1.9dB smooth @18.2.3 -3dB smooth @20.1.2 -1.7dB smooth @20.2.4 -4.7dB smooth
+  @21.1.1 -2.7dB smooth @23.4.1 -2.5dB smooth @24.1.2 -0.8dB smooth @24.1.4 -3dB smooth
+  @24.2.3 -1.5dB smooth @24.3.2 -0.6dB smooth @24.3.4 -5dB smooth @24.4.2 -17dB smooth
+}
+
+automate bones_held_right.level {
+  @1.1.1 -2dB @6.1.1 -1.8dB smooth @6.2.3 -3.4dB smooth @7.1.1 -2dB smooth
+  @10.2.3 -3.2dB smooth @11.1.1 -3.3dB smooth @11.3.1 -2.3dB smooth @12.1.1 -4dB smooth
+  @13.1.1 -1.6dB smooth @14.2.2 -3dB smooth @17.1.1 -1dB smooth @17.2.3 -2.6dB smooth
+  @18.1.1 -0.9dB smooth @18.2.3 -2dB smooth @20.1.2 -0.7dB smooth @20.2.4 -3.7dB smooth
+  @21.1.1 -1.7dB smooth @23.4.1 -1.5dB smooth @24.1.2 0.2dB smooth @24.1.4 -2dB smooth
+  @24.2.3 -0.5dB smooth @24.3.2 0.4dB smooth @24.3.4 -4dB smooth @24.4.2 -16dB smooth
+}
+
+automate sousas_held.level {
+  @1.1.1 2dB @6.1.1 2.3dB smooth @6.2.3 1dB smooth @7.1.1 2dB smooth
+  @10.3.2 1.5dB smooth @11.1.2 -0.5dB smooth @11.2.2 -1dB smooth @12.1.1 -0.4dB smooth
+  @13.2.1 2.2dB smooth @14.2.4 1dB smooth @17.1.1 3dB smooth @18.1.1 3.3dB smooth
+  @19.1.1 2dB smooth @20.1.1 3.1dB smooth @20.2.3 1.2dB smooth @21.1.1 2.2dB smooth
+  @23.3.1 2.4dB smooth @24.1.2 4dB smooth @24.2.1 2.6dB smooth @24.3.1 3.8dB smooth
+  @24.3.4 0.7dB smooth @24.4.2 -8dB smooth
+}
+
+automate sousas_held_left.level {
+  @1.1.1 1dB @6.1.1 1.3dB smooth @6.2.3 0dB smooth @7.1.1 1dB smooth
+  @10.3.2 0.5dB smooth @11.1.2 -1.5dB smooth @11.2.2 -2dB smooth @12.1.1 -1.4dB smooth
+  @13.2.1 1.2dB smooth @14.2.4 0dB smooth @17.1.1 2dB smooth @18.1.1 2.3dB smooth
+  @19.1.1 1dB smooth @20.1.1 2.1dB smooth @20.2.3 0.2dB smooth @21.1.1 1.2dB smooth
+  @23.3.1 1.4dB smooth @24.1.2 3dB smooth @24.2.1 1.6dB smooth @24.3.1 2.8dB smooth
+  @24.3.4 -0.3dB smooth @24.4.2 -9dB smooth
+}
+
+automate sousas_held_right.level {
+  @1.1.1 2dB @6.1.1 2.3dB smooth @6.2.3 1dB smooth @7.1.1 2dB smooth
+  @10.3.2 1.5dB smooth @11.1.2 -0.5dB smooth @11.2.2 -1dB smooth @12.1.1 -0.4dB smooth
+  @13.2.1 2.2dB smooth @14.2.4 1dB smooth @17.1.1 3dB smooth @18.1.1 3.3dB smooth
+  @19.1.1 2dB smooth @20.1.1 3.1dB smooth @20.2.3 1.2dB smooth @21.1.1 2.2dB smooth
+  @23.3.1 2.4dB smooth @24.1.2 4dB smooth @24.2.1 2.6dB smooth @24.3.1 3.8dB smooth
+  @24.3.4 0.7dB smooth @24.4.2 -8dB smooth
+}

@@ -20,6 +20,8 @@ import (
 // intent's catalog example edits. Most examples edit song.cicada.
 func catalogFixture(kind string) string {
 	switch kind {
+	case "pickchords", "singsyllables", "shapetouch", "developmotif":
+		return "ensemble.cicada"
 	case "addmarker", "addplacement", "consolidateplacements", "copyplacement", "deleteclip", "duplicateclip", "editplacementselection", "edittimelinetime", "moveclip",
 		"placesamplerprint", "recordoverdub", "removearrangementtempo", "removemarker", "removeplacement", "resizeclip",
 		"setarrangementtempo", "setmarker", "splitclip", "updateplacement", "varyplacement":
@@ -46,6 +48,10 @@ func catalogProject(t *testing.T, kind string) string {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	if kind == "setsectionsize" {
+		pin := copyCatalogPack(t, dir, "grand")
+		source = []byte(strings.Replace(string(source), "track keys piano {}", fmt.Sprintf("sampler grand { pack=\"packs/grand/manifest.json\" sha256=%q root=c4 voices=8 }\ntrack keys grand {}", pin), 1))
+	}
 	if kind == "installsamplepack" {
 		copyCatalogPack(t, dir, "grand")
 	}

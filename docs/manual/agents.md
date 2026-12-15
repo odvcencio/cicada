@@ -183,6 +183,15 @@ meaning; `cicada intents <kind>` shows one with its fields and an example. The
 catalog is generated from the intent registry, so it lists every kind the
 binary has.
 
+Try `cicada intents --json pickchords` for an example of an Ensemble edit.
+The other phrase edits are `shapetouch`, `developmotif` and `singsyllables`.
+Use `setsectionsize` for a recorded sampler. To double a passage in one
+`cicada apply` envelope, use `addpreset` to create the instrument and track,
+`duplicatepattern` for a private copy, and `copyplacement` with the original
+start time, new track and pattern. Apply phrase edits to the copy.
+Conducting uses `setarrangementtempo` and `setautomationpoint`. Stage uses
+`addeffect` and `setparam` for the room, sends, levels and pan.
+
 `cicada intents --json` writes the whole catalog, and `cicada intents --json
 <kind>` one kind. `envelope` describes the object that carries the intents.
 For each intent:

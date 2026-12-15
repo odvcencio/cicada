@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,11 +27,23 @@ import (
 	"m31labs.dev/gosx/session"
 )
 
-func articulationSelect(attrs gosx.AttrList, value string) gosx.Node {
-	return gosx.El("select", append(attrs, gosx.Attr("aria-label", "Articulation")),
-		gosx.El("option", gosx.Attrs(gosx.Attr("value", "sustain"), gosx.Attr("selected", value == "" || value == "sustain")), gosx.Text("Sustain")),
-		gosx.El("option", gosx.Attrs(gosx.Attr("value", "legato"), gosx.Attr("selected", value == "legato")), gosx.Text("Legato")),
-		gosx.El("option", gosx.Attrs(gosx.Attr("value", "staccato"), gosx.Attr("selected", value == "staccato")), gosx.Text("Staccato")))
+func articulationSelect(attrs gosx.AttrList, value string, techniques []string) gosx.Node {
+	if value == "" {
+		value = "sustain"
+	}
+	var choices []gosx.Node
+	for i, name := range []string{"sustain", "legato", "staccato", "pizzicato", "spiccato", "tremolo"} {
+		option := gosx.Attrs(gosx.Attr("value", name), gosx.Attr("selected", value == name))
+		if i >= 3 {
+			// Keep a saved technique visible if the pack has gone missing.
+			if value != name && !slices.Contains(techniques, name) {
+				continue
+			}
+			option = append(option, gosx.BoolAttr("data-recorded"))
+		}
+		choices = append(choices, gosx.El("option", option, gosx.Text(strings.ToUpper(name[:1])+name[1:])))
+	}
+	return gosx.El("select", append(attrs, gosx.Attr("aria-label", "Articulation")), gosx.Fragment(choices...))
 }
 
 func (s *studioApp) liveAction(ctx *action.Context) error {
@@ -138,8 +151,8 @@ func liveMessage(f map[string]string) (map[string]any, error) {
 		}
 		p["on"] = on
 		if style := f["articulation"]; style != "" {
-			if _, ok := expression.ParseArticulation(style); !ok {
-				return nil, action.Validation("choose sustain, legato, or staccato", nil, nil)
+			if _, ok := expression.ParsePerformanceArticulation(style); !ok {
+				return nil, action.Validation(expression.PerformanceChoices, nil, nil)
 			}
 			p["articulation"] = style
 		}
@@ -477,8 +490,12 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 		if place != nil {
 			track = place.Track
 		}
+		var techniques []string
+		for _, names := range v.PackArticulations {
+			techniques = append(techniques, names...)
+		}
 		packControls = gosx.El("div", gosx.Attrs(gosx.BoolAttr("data-live-pack-expression"), gosx.Attr("hidden", !packTracks[track])),
-			field("Articulation", articulationSelect(gosx.Attrs(gosx.BoolAttr("data-live-articulation"), gosx.BoolAttr("data-studio-view-control")), "")),
+			field("Articulation", articulationSelect(gosx.Attrs(gosx.BoolAttr("data-live-articulation"), gosx.BoolAttr("data-studio-view-control")), "", techniques)),
 			field("Vibrato depth · cents", gosx.El("input", gosx.Attrs(gosx.Attr("type", "range"), gosx.Attr("min", 0), gosx.Attr("max", 60), gosx.Attr("value", 0), gosx.BoolAttr("data-live-vibrato"), gosx.BoolAttr("data-studio-view-control")))))
 	}
 	controls := gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions live-targets")), group("Keys", pitched, "data-live-acid", "data-live-pattern", "Keys play: pitched track", "Keys play into: pitched pattern"), group("Pads", drums, "data-live-drums", "data-live-drumpattern", "Pads play: drum track", "Pads play into: drum pattern"), octaveSelect, packControls, button("overdub", overdubLabel), button("record", "Record notes"), button("finish", finishLabel), button("panic", "Release notes"), button("midi", "Enable MIDI"))
@@ -526,6 +543,7 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 	propsFields := map[string]any{"csrf": csrf, "revision": v.Revision, "bpm": float64(v.Project.TempoMilli) / 1000, "meter": meterName(v.Project.Meter), "trackPatterns": trackPatterns, "libraryPatterns": libraryPatterns, "expressionTracks": expressionTracks, "nativeMIDI": runtime.GOOS == "darwin", "preview": previewKey, "persistentNotes": s.notes != nil, "portableMIDI": v.Project.MIDI, "drumTracks": drumTracks}
 	if len(packTracks) > 0 {
 		propsFields["packTracks"] = packTracks
+		propsFields["packArticulations"] = v.PackArticulations
 	}
 	if place != nil {
 		propsFields["overdubTrack"], propsFields["overdubPlacement"] = place.Track, place.ID

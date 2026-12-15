@@ -1,0 +1,706 @@
+// Switchback — a field march for brass and battery.
+// Concert pitch. Each group of eight horn cells is one bar.
+cicada 2
+
+title "Switchback"
+
+tempo 144
+
+key bb major
+
+seed 64127
+
+// Play the held line through a breath. The short line uses separate tongued takes.
+fx stands width {
+  bass_mono = 200Hz
+  amount = 0.67
+}
+
+fx air reverb {
+  size = 1.25
+  decay = 1.8s
+  highpass = 175Hz
+  damp = 6450Hz
+  predelay = 38ms
+  mix = 1
+}
+
+fx wall delay {
+  time = 86ms
+  feedback = 0.19
+  damp = 4750Hz
+  pingpong = on
+  width = 1
+  mix = 1
+}
+
+fx depth eq {
+  type = low_shelf
+  frequency = 155Hz
+  gain = 2.8dB
+  q = 0.707
+}
+
+fx open eq {
+  type = high_shelf
+  frequency = 4300Hz
+  gain = 1.8dB
+  q = 0.707
+}
+
+fx press comp {
+  threshold = -20dB
+  ratio = 1.8
+  knee = 6dB
+  attack = 27ms
+  release = 145ms
+  makeup = 7.7dB
+  mix = 0.95
+}
+
+fx rail limiter {
+  release = 150ms
+  ceiling = -1.2dBTP
+}
+
+master {
+  insert = stands -> depth -> open -> press -> rail
+}
+
+// 1–2. Stick count, then the low brass gives the pickup.
+pattern trumpets-mark-short notes {
+  step = 1/8
+  gate = 88%
+  humanize = 5
+  . . . . . . . . . . . . . . f4 a4
+  velocity: . . . . . . . . . . . . . . 92 104
+}
+
+pattern mellos-mark-short notes {
+  step = 1/8
+  gate = 90%
+  humanize = 7
+  . . . . . . . . . . . . . . c4 f4
+  velocity: . . . . . . . . . . . . . . 85 95
+}
+
+pattern bones-mark-short notes {
+  step = 1/8
+  gate = 83%
+  humanize = 7
+  . . . . . . . . bb2 . f3 . bb3 . . .
+  velocity: . . . . . . . . 98 . 94 . 110 . . .
+}
+
+pattern sousas-mark-short notes {
+  step = 1/8
+  gate = 86%
+  humanize = 7
+  . . . . . . . . bb1 . f2 . bb2 . f2 .
+  velocity: . . . . . . . . 96 . 90 . 108 . 92 .
+}
+
+pattern line-mark drums {
+  humanize = 5
+  bd: .... .... .... .... X... x... X... ....
+  ch: X... x... X... .... .... .... .... ....
+  sd: .... .... .... x5.x6*2x8*2 X..x ..X. X.xx X...
+  ht: .... .... .... .... .... .... .... .x..
+  mt: .... .... .... .... .... .... .... ..x.
+  lt: .... .... .... .... .... .... .... ...X
+}
+
+pattern flank-mark drums {
+  humanize = 9
+  sd: .... .... .... ..x6x8 X... ..x. X... X...
+  bd: .... .... .... .... .... ..x. .... ....
+}
+
+// 3–6. The long–short call steps down against a rising inner line.
+pattern trumpets-climb-short notes {
+  step = 1/8
+  gate = 88%
+  humanize = 5
+  . . . . . c5 bb4 . . . bb4 . . . d5 c5 . . . f4 . . a4 bb4 . . . . . . f4 a4
+  velocity: . . . . . 81 90 . . . 92 . . . 90 87 . . . 86 . . 90 87 . . . . . . 88 101
+}
+
+pattern trumpets-climb-held notes {
+  step = 1/8
+  gate = 88%
+  humanize = 5
+  bb4 - . d5 - . . . g4 - . . eb5 - . . bb4 - . . g4 - . . c5 - - - . . . .
+  velocity: 113 . . 98 . . . . 108 . . . 114 . . . 108 . . . 98 . . . 110 . . . . . . .
+}
+
+pattern mellos-climb-short notes {
+  step = 1/8
+  gate = 90%
+  humanize = 7
+  . . . . . eb4 d4 . . . g4 . . . g4 eb4 . . . d4 . . f4 g4 . . . . g4 . f4 .
+  velocity: . . . . . 77 86 . . . 88 . . . 86 83 . . . 82 . . 86 83 . . . . 87 . 86 .
+}
+
+pattern mellos-climb-held notes {
+  step = 1/8
+  gate = 90%
+  humanize = 7
+  d4 - . f4 - . . . eb4 - . . bb4 - . . d4 - . . eb4 - . . a4 - - . . . . .
+  velocity: 106 . . 82 . . . . 100 . . . 94 . . . 100 . . . 94 . . . 103 . . . . . . .
+}
+
+pattern bones-climb-short notes {
+  step = 1/8
+  gate = 83%
+  humanize = 7
+  f3 . bb3 . . . . . g3 . bb3 . . . . . f3 . d3 . eb3 . g3 . . . . c3 f3 . . .
+  velocity: 103 . 91 . . . . . 103 . 91 . . . . . 103 . 91 . 97 . 89 . . . . 85 97 . . .
+}
+
+pattern bones-climb-held notes {
+  step = 1/8
+  gate = 83%
+  humanize = 7
+  . . . . f3 - . . . . . . g3 - . . . . . . . . . . [f3 a3] - . . . . . .
+  velocity: . . . . 96 . . . . . . . 103 . . . . . . . . . . . 108 . . . . . . .
+}
+
+pattern sousas-climb-short notes {
+  step = 1/8
+  gate = 86%
+  humanize = 7
+  . . f2 . bb2 . f2 . . . bb2 . eb2 . f2 . . . d2 . . . eb2 . . . c2 . f1 . . .
+  velocity: . . 90 . 96 . 88 . . . 90 . 96 . 88 . . . 90 . . . 88 . . . 90 . 108 . . .
+}
+
+pattern sousas-climb-held notes {
+  step = 1/8
+  gate = 86%
+  humanize = 7
+  bb1 - . . . . . . eb2 - . . . . . . g2 - . . eb2 - . . f2 - . . . . . .
+  velocity: 102 . . . . . . . 102 . . . . . . . 102 . . . 96 . . . 112 . . . . . . .
+}
+
+pattern line-climb drums {
+  humanize = 5
+  bd: X... .... x... ..x. X... ..x. X... .... X... x... X... x... X... ..x. X... ....
+  sd: X.x5x6 ..X. x6..x4 X.x6. X..x .xX. X.xx ..X. x.X. ..xx X..x x.X. X... x.xx X.xx*2 X...
+  oh: .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ...x
+  ht: .... .... .... ...x .... .... .... .... .... .... .... .... .... .... .... .x..
+  lt: .... .... .... .... .... .... .... ...X .... .... .... .... .... .... .... ..x.
+  cy: X... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ....
+}
+
+pattern flank-climb drums {
+  humanize = 9
+  sd: X... ..X. .... X... X... ..x. X... ..X. ..x. .... X... ..X. X... .... X... X...
+  bd: .... ..x. .... x... .... .... ..x. .... .... .... .... ..x. .... .... .... ....
+}
+
+// 7–10. The mellophones answer across a gap in the trumpet line.
+pattern trumpets-answer-short notes {
+  step = 1/8
+  gate = 88%
+  humanize = 5
+  . . . . . eb5 d5 . . . . . . . bb4 c5 . . . bb4 . . a4 f4 . . . . . . . .
+  velocity: . . . . . 81 90 . . . . . . . 85 87 . . . 86 . . 90 87 . . . . . . . .
+}
+
+pattern trumpets-answer-held notes {
+  step = 1/8
+  gate = 88%
+  humanize = 5
+  [bb4 d5] - . [d5 f5] - . . . . . . . . . . . d5 - . . c5 - . . bb4 - - . . . . .
+  velocity: 111 . . 115 . . . . . . . . . . . . 106 . . . 98 . . . 111 . . . . . . .
+}
+
+pattern mellos-answer-short notes {
+  step = 1/8
+  gate = 90%
+  humanize = 7
+  . . . . . g4 f4 . . . . . . a4 g4 f4 . . . f4 . . c4 a3 . . . . f4 . eb4 d4
+  velocity: . . . . . 77 86 . . . . . . 77 86 83 . . . 82 . . 86 83 . . . . 90 . 86 83
+}
+
+pattern mellos-answer-held notes {
+  step = 1/8
+  gate = 90%
+  humanize = 7
+  f4 - . bb4 - . . . g4 - . bb4 - . . . g4 - . . eb4 - . . d4 - - . . . . .
+  velocity: 94 . . 82 . . . . 102 . . 107 . . . . 99 . . . 94 . . . 101 . . . . . . .
+}
+
+pattern bones-answer-short notes {
+  step = 1/8
+  gate = 83%
+  humanize = 7
+  bb3 . . f3 . g3 a3 . . . . g3 . . eb3 . d3 . bb2 . f3 . eb3 . . . . . . . d3 f3
+  velocity: 103 . . 85 . 80 89 . . . . 85 . . 89 . 103 . 91 . 97 . 89 . . . . . . . 89 86
+}
+
+pattern bones-answer-held notes {
+  step = 1/8
+  gate = 83%
+  humanize = 7
+  . . . . . . . . bb3 - . . . . . . . . . . . . . . [bb2 f3] - - . . . . .
+  velocity: . . . . . . . . 105 . . . . . . . . . . . . . . . 112 . . . . . . .
+}
+
+pattern sousas-answer-short notes {
+  step = 1/8
+  gate = 86%
+  humanize = 7
+  . . f2 . . . f2 . . . bb1 . eb2 . f2 . . . d2 . . . f1 . . . . . bb2 . a2 .
+  velocity: . . 90 . . . 88 . . . 90 . 96 . 88 . . . 90 . . . 88 . . . . . 96 . 88 .
+}
+
+pattern sousas-answer-held notes {
+  step = 1/8
+  gate = 86%
+  humanize = 7
+  bb1 - . . d2 - . . eb2 - . . . . . . g2 - . . f2 - . . bb1 - - . . . . .
+  velocity: 102 . . . 96 . . . 102 . . . . . . . 102 . . . 96 . . . 102 . . . . . . .
+}
+
+pattern line-answer drums {
+  humanize = 5
+  bd: X... ..x. .... x... X... .... x... ..x. X... .... X... x... X... .... .... ..xx
+  sd: X..x x.X. X.xx ..X. x.x. x..x X... x.x. X.xx ..X. X.xx x.X. X... .... .... x4x5x6x7
+  ht: .... .... .... .... .... .... .... ..x. .... .... .... .... .... ..x. .... ....
+  mt: .... .... .... .... .... .... .... ...x .... .... .... .... .... ...x .x.. ....
+  lt: .... .... .... .... .... .... .... .... .... .... .... .... .... .... x.x. ....
+  cy: .... .... .... .... .... .... .... .... .... .... .... .... X... .... .... ....
+}
+
+pattern flank-answer drums {
+  humanize = 9
+  sd: X... ..X. X... ..X. .... .... X... .... X... ..X. X... ..X. X... .... .... ....
+  bd: .... .... ..x. .... .... x... .... .... .... ..x. .... .... .... .... .... x...
+}
+
+// 11–14. Low voices take the call. Horns sing over a lighter tap.
+pattern trumpets-valley-short notes {
+  step = 1/8
+  gate = 94%
+  humanize = 5
+  . . . . . . . . . . . . . . . . . . . . . . . . . . . . f4 . . .
+  velocity: . . . . . . . . . . . . . . . . . . . . . . . . . . . . 81 . . .
+}
+
+pattern trumpets-valley-held notes {
+  step = 1/8
+  gate = 94%
+  humanize = 5
+  . . . . . . . . . . . . . . . . . . d4 - g4 - bb4 - a4 - - . . . . .
+  velocity: . . . . . . . . . . . . . . . . . . 75 . 92 . 95 . 101 . . . . . . .
+}
+
+pattern mellos-valley-short notes {
+  step = 1/8
+  gate = 98%
+  humanize = 7
+  . . . . . . . . . . . . . . . . . . . . . . . . . . . . a3 . . .
+  velocity: . . . . . . . . . . . . . . . . . . . . . . . . . . . . 78 . . .
+}
+
+pattern mellos-valley-held notes {
+  step = 1/8
+  gate = 98%
+  humanize = 7
+  bb3 - - - d4 - - . c4 - eb4 - g4 - - . g4 - f4 - eb4 - d4 - c4 - - . . . . .
+  velocity: 78 . . . 86 . . . 80 . 88 . 92 . . . 93 . 85 . 82 . 80 . 92 . . . . . . .
+}
+
+pattern bones-valley-short notes {
+  step = 1/8
+  gate = 85%
+  humanize = 7
+  . . . . . a3 g3 . . . g3 . . . bb3 a3 . . . g3 . . f3 eb3 . . c3 . f3 . . .
+  velocity: . . . . . 80 89 . . . 91 . . . 89 86 . . . 85 . . 89 86 . . 91 . 108 . . .
+}
+
+pattern bones-valley-held notes {
+  step = 1/8
+  gate = 85%
+  humanize = 7
+  g3 - . bb3 - . . . eb3 - . . c4 - . . bb3 - . . g3 - . . f3 - . . . . . .
+  velocity: 102 . . 100 . . . . 99 . . . 98 . . . 98 . . . 97 . . . 101 . . . . . . .
+}
+
+pattern sousas-valley-short notes {
+  step = 1/8
+  gate = 90%
+  humanize = 7
+  . . . . d2 . g2 . . . . . g2 . c2 . . . bb1 . eb2 . d2 . . . . c2 f1 . . .
+  velocity: . . . . 86 . 90 . . . . . 87 . 89 . . . 90 . 93 . 84 . . . . 84 111 . . .
+}
+
+pattern sousas-valley-held notes {
+  step = 1/8
+  gate = 90%
+  humanize = 7
+  g2 - - . . . . . c2 - - . . . . . eb2 - . . . . . . f2 - . . . . . .
+  velocity: 94 . . . . . . . 90 . . . . . . . 96 . . . . . . . 106 . . . . . . .
+}
+
+pattern line-valley drums {
+  humanize = 5
+  bd: x... .... x... .... x... .... x... .... X... .... x... x... X... .... X... ....
+  sd: .... x6... .... x6..x4 .... x6.x4. .... x6... x..x ..X. x.x. x..x X.xx ..x. X... ....
+  ch: ..x. ..x. ..x. ..x. ..x. ..x. ..x. ..x. .... .... .... .... .... .... .... ....
+  lt: .... .... .... .... .... .... .... ..x. .... .... .... .... .... .... .... ..X.
+}
+
+// 15–16. Battery break. Pass the figure down the tenor drums.
+pattern trumpets-crossing-short notes {
+  step = 1/8
+  gate = 88%
+  humanize = 5
+  . . . . . . . . . . . . . . f4 g4
+  velocity: . . . . . . . . . . . . . . 101 112
+}
+
+pattern line-crossing drums {
+  humanize = 5
+  bd: X... ...x ..X. .... X..x ..X. X... ....
+  sd: Xx5x6x8 X..x5*2 .... ..x5X ..x5x6 X..x6 Xx5x6*2x8*2 X...
+  oh: .... .... .... .x.. .... .... .... ....
+  ht: .... .... xx.. .... x... .... .... ....
+  mt: .... .... ..xx .... .x.. .x.. .... ....
+  lt: .... .... .... X... ..xX ..X. .... ....
+}
+
+pattern flank-crossing drums {
+  humanize = 9
+  sd: X... X..x .... ...X .... X... X.x6x7 X...
+  bd: .... ..x. .... .... .x.. .... ..x. ....
+}
+
+// 17–20. Broad answer over E flat. Leave space before the return.
+pattern trumpets-summit-short notes {
+  step = 1/8
+  gate = 94%
+  humanize = 5
+  . . . . . . bb4 c5 . . . . . f5 eb5 d5 . . . g4 . . a4 g4 . . . . . . f4 a4
+  velocity: . . . . . . 90 87 . . . . . 108 90 87 . . . 86 . . 90 87 . . . . . . 92 108
+}
+
+pattern trumpets-summit-held notes {
+  step = 1/8
+  gate = 94%
+  humanize = 5
+  bb4 - - - g4 - . . d5 - - - . . . . c5 - . . bb4 - . . [a4 c5] - - - . . . .
+  velocity: 107 . . . 93 . . . 112 . . . . . . . 106 . . . 104 . . . 115 . . . . . . .
+}
+
+pattern mellos-summit-short notes {
+  step = 1/8
+  gate = 94%
+  humanize = 7
+  . . . . . . g4 a4 . . . . d4 f4 g4 f4 . . . eb4 . . c4 bb3 . . . . . . c4 f4
+  velocity: . . . . . . 86 83 . . . . 94 77 86 83 . . . 82 . . 86 83 . . . . . . 86 83
+}
+
+pattern mellos-summit-held notes {
+  step = 1/8
+  gate = 94%
+  humanize = 7
+  g4 - - - eb4 - . . bb4 - - . . . . . eb4 - . . d4 - . . f4 - - - . . . .
+  velocity: 98 . . . 94 . . . 106 . . . . . . . 104 . . . 94 . . . 109 . . . . . . .
+}
+
+pattern bones-summit-short notes {
+  step = 1/8
+  gate = 86%
+  humanize = 7
+  . . . . bb3 . g3 . . . . . . . bb3 . . . eb3 . . . f3 eb3 . . . . . . . .
+  velocity: . . . . 97 . 89 . . . . . . . 89 . . . 91 . . . 89 86 . . . . . . . .
+}
+
+pattern bones-summit-held notes {
+  step = 1/8
+  gate = 86%
+  humanize = 7
+  [eb3 bb3] - - . . . . . [f3 bb3] - - . f3 - . . g3 - . . g3 - . . [f3 c4] - - - . . . .
+  velocity: 104 . . . . . . . 106 . . . 97 . . . 98 . . . 97 . . . 111 . . . . . . .
+}
+
+pattern sousas-summit-short notes {
+  step = 1/8
+  gate = 85%
+  humanize = 7
+  . . bb1 . . . f2 . . . f2 . . . d2 . . . g2 . . . d2 . . . . . f1 . . .
+  velocity: . . 90 . . . 88 . . . 90 . . . 88 . . . 90 . . . 88 . . . . . 116 . . .
+}
+
+pattern sousas-summit-held notes {
+  step = 1/8
+  gate = 85%
+  humanize = 7
+  eb2 - . . eb2 - . . d2 - . . bb1 - . . c2 - . . eb2 - . . f2 - - . . . . .
+  velocity: 102 . . . 96 . . . 102 . . . 96 . . . 102 . . . 96 . . . 112 . . . . . . .
+}
+
+pattern line-summit drums {
+  humanize = 5
+  bd: X... .... x... ..x. X... .... x... .... X... x... X... x... X... .... X... ....
+  sd: X... ..x. x.x. ..x. x..x ..X. X.xx x... X.x. xxX. x.xx x.X. Xx6x5x7 Xx6x7*2x8*2 X... ....
+  ht: .... .... .... .... .... .... .... .x.. .... .... .... .... .... .... .... ....
+  mt: .... .... .... .... .... .... .... ..x. .... .... .... .... .... .... .... ....
+  lt: .... .... .... .... .... .... .... ...X .... .... .... .... .... .... .... ....
+  cy: X... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ....
+}
+
+pattern flank-summit drums {
+  humanize = 9
+  sd: X... ..x. .... .... .... ..X. X... .... X... ..X. .... ..X. X... X.xx X... ....
+  bd: .... .... .... .... .... x... .... .... .... .... ..x. .... .... .... .... ....
+}
+
+// 21–24. Split trumpets take the call up a third. Let the inner voices
+// swell at different times, then cut off together.
+pattern trumpets-home-short notes {
+  step = 1/8
+  gate = 90%
+  humanize = 5
+  . . . . . eb5 d5 . . . c5 . . . d5 c5 . . . bb4 c5 . f5 . . . . . . . . .
+  velocity: . . . . . 81 90 . . . 92 . . . 90 87 . . . 86 98 . 119 . . . . . . . . .
+}
+
+pattern trumpets-home-held notes {
+  step = 1/8
+  gate = 90%
+  humanize = 5
+  [bb4 d5] - . [d5 f5] - . . . [g4 bb4] - . . [bb4 eb5] - . . [bb4 d5] - . . . . . . [d5 f5] - - - - - . .
+  velocity: 115 . . 118 . . . . 113 . . . 116 . . . 117 . . . . . . . 113 . . . . . . .
+}
+
+pattern mellos-home-short notes {
+  step = 1/8
+  gate = 92%
+  humanize = 7
+  . . . . . g4 f4 . . . g4 . . . f4 eb4 . . . f4 a4 . a4 . . . . . . . . .
+  velocity: . . . . . 77 86 . . . 88 . . . 86 83 . . . 82 94 . 108 . . . . . . . . .
+}
+
+pattern mellos-home-held notes {
+  step = 1/8
+  gate = 92%
+  humanize = 7
+  f4 - . bb4 - . . . eb4 - . . g4 - . . g4 - . . . . . . [d4 f4] - - - - - . .
+  velocity: 106 . . 82 . . . . 105 . . . 94 . . . 112 . . . . . . . 109 . . . . . . .
+}
+
+pattern bones-home-short notes {
+  step = 1/8
+  gate = 85%
+  humanize = 7
+  [bb3 d4] . . bb3 . g3 f3 . . . eb3 . bb3 . g3 . . . . g3 f3 . [f3 a3] . . . . . . . . .
+  velocity: 108 . . 85 . 80 89 . . . 91 . 97 . 89 . . . . 85 97 . 114 . . . . . . . . .
+}
+
+pattern bones-home-held notes {
+  step = 1/8
+  gate = 85%
+  humanize = 7
+  . . . . . . . . g3 - . . . . . . d3 - . . . . . . [bb2 f3] - - - - - . .
+  velocity: . . . . . . . . 103 . . . . . . . 110 . . . . . . . 113 . . . . . . .
+}
+
+pattern sousas-home-short notes {
+  step = 1/8
+  gate = 85%
+  humanize = 7
+  . . f2 . bb2 . d2 . . . bb1 . eb2 . f2 . . . . d2 f2 . f1 . . . . . . . . .
+  velocity: . . 90 . 96 . 88 . . . 90 . 96 . 88 . . . . 84 115 . 117 . . . . . . . . .
+}
+
+pattern sousas-home-held notes {
+  step = 1/8
+  gate = 85%
+  humanize = 7
+  bb1 - . . . . . . eb2 - . . . . . . g2 - . . . . . . bb1 - - - - - . .
+  velocity: 114 . . . . . . . 102 . . . . . . . 110 . . . . . . . 112 . . . . . . .
+}
+
+pattern line-home drums {
+  humanize = 5
+  bd: X... ..X. x... ..x. X... x... X... ..xx X... ..x. X... X... X... .... .... ....
+  sd: X.x5x6 ..X. X..x5 X.x6. X..x x.X. X.xx ..X. X.xx ..x. X... X... X... .... .... ....
+  ht: .... .... .... .... .... .... .... .... .... .... .x.. .... .... .... .... ....
+  mt: .... .... .... .... .... .... .... .... .... .... ..x. .... .... .... .... ....
+  lt: .... .... .... .... .... .... .... .... .... .... ...x .... X... .... .... ....
+  cy: X... .... .... .... .... .... .... .... .... .... .... .... X... .... .... ....
+}
+
+pattern flank-home drums {
+  humanize = 9
+  sd: X... ..X. X... X... X... ..X. X... ..X. X... .... .... .... .... .... .... ....
+  bd: .... .... .... ..x. .... .... x... .... .... x... .... .... .... .... .... ....
+}
+
+// Start each phrase on its own downbeat, including the pickup after the break.
+arrange {
+  marker mark { at = @1.1.1 }
+  place mark-trumpets-short trumpets_short trumpets-mark-short { at = @1.1.1 length = 2bars }
+  place mark-trumpets-short_left trumpets_short_left trumpets-mark-short { at = @1.1.1 length = 2bars }
+  place mark-trumpets-short_right trumpets_short_right trumpets-mark-short { at = @1.1.1 length = 2bars }
+  place mark-mellos-short mellos_short mellos-mark-short { at = @1.1.1 length = 2bars }
+  place mark-mellos-short_left mellos_short_left mellos-mark-short { at = @1.1.1 length = 2bars }
+  place mark-mellos-short_right mellos_short_right mellos-mark-short { at = @1.1.1 length = 2bars }
+  place mark-bones-short bones_short bones-mark-short { at = @1.1.1 length = 2bars }
+  place mark-bones-short_left bones_short_left bones-mark-short { at = @1.1.1 length = 2bars }
+  place mark-bones-short_right bones_short_right bones-mark-short { at = @1.1.1 length = 2bars }
+  place mark-sousas-short sousas_short sousas-mark-short { at = @1.1.1 length = 2bars }
+  place mark-sousas-short_left sousas_short_left sousas-mark-short { at = @1.1.1 length = 2bars }
+  place mark-sousas-short_right sousas_short_right sousas-mark-short { at = @1.1.1 length = 2bars }
+  place mark-line battery line-mark { at = @1.1.1 length = 2bars }
+  place mark-rims rims line-mark { at = @1.1.1 length = 2bars }
+  place mark-flank flankers flank-mark { at = @1.1.1 length = 2bars }
+  marker climb { at = @3.1.1 }
+  place climb-trumpets-short trumpets_short trumpets-climb-short { at = @3.1.1 length = 4bars }
+  place climb-trumpets-held trumpets_held trumpets-climb-held { at = @3.1.1 length = 4bars }
+  place climb-trumpets-short_left trumpets_short_left trumpets-climb-short { at = @3.1.1 length = 4bars }
+  place climb-trumpets-held_left trumpets_held_left trumpets-climb-held { at = @3.1.1 length = 4bars }
+  place climb-trumpets-short_right trumpets_short_right trumpets-climb-short { at = @3.1.1 length = 4bars }
+  place climb-trumpets-held_right trumpets_held_right trumpets-climb-held { at = @3.1.1 length = 4bars }
+  place climb-mellos-short mellos_short mellos-climb-short { at = @3.1.1 length = 4bars }
+  place climb-mellos-held mellos_held mellos-climb-held { at = @3.1.1 length = 4bars }
+  place climb-mellos-short_left mellos_short_left mellos-climb-short { at = @3.1.1 length = 4bars }
+  place climb-mellos-held_left mellos_held_left mellos-climb-held { at = @3.1.1 length = 4bars }
+  place climb-mellos-short_right mellos_short_right mellos-climb-short { at = @3.1.1 length = 4bars }
+  place climb-mellos-held_right mellos_held_right mellos-climb-held { at = @3.1.1 length = 4bars }
+  place climb-bones-short bones_short bones-climb-short { at = @3.1.1 length = 4bars }
+  place climb-bones-held bones_held bones-climb-held { at = @3.1.1 length = 4bars }
+  place climb-bones-short_left bones_short_left bones-climb-short { at = @3.1.1 length = 4bars }
+  place climb-bones-held_left bones_held_left bones-climb-held { at = @3.1.1 length = 4bars }
+  place climb-bones-short_right bones_short_right bones-climb-short { at = @3.1.1 length = 4bars }
+  place climb-bones-held_right bones_held_right bones-climb-held { at = @3.1.1 length = 4bars }
+  place climb-sousas-short sousas_short sousas-climb-short { at = @3.1.1 length = 4bars }
+  place climb-sousas-held sousas_held sousas-climb-held { at = @3.1.1 length = 4bars }
+  place climb-sousas-short_left sousas_short_left sousas-climb-short { at = @3.1.1 length = 4bars }
+  place climb-sousas-held_left sousas_held_left sousas-climb-held { at = @3.1.1 length = 4bars }
+  place climb-sousas-short_right sousas_short_right sousas-climb-short { at = @3.1.1 length = 4bars }
+  place climb-sousas-held_right sousas_held_right sousas-climb-held { at = @3.1.1 length = 4bars }
+  place climb-line battery line-climb { at = @3.1.1 length = 4bars }
+  place climb-rims rims line-climb { at = @3.1.1 length = 4bars }
+  place climb-flank flankers flank-climb { at = @3.1.1 length = 4bars }
+  marker answer { at = @7.1.1 }
+  place answer-trumpets-short trumpets_short trumpets-answer-short { at = @7.1.1 length = 4bars }
+  place answer-trumpets-held trumpets_held trumpets-answer-held { at = @7.1.1 length = 4bars }
+  place answer-trumpets-short_left trumpets_short_left trumpets-answer-short { at = @7.1.1 length = 4bars }
+  place answer-trumpets-held_left trumpets_held_left trumpets-answer-held { at = @7.1.1 length = 4bars }
+  place answer-trumpets-short_right trumpets_short_right trumpets-answer-short { at = @7.1.1 length = 4bars }
+  place answer-trumpets-held_right trumpets_held_right trumpets-answer-held { at = @7.1.1 length = 4bars }
+  place answer-mellos-short mellos_short mellos-answer-short { at = @7.1.1 length = 4bars }
+  place answer-mellos-held mellos_held mellos-answer-held { at = @7.1.1 length = 4bars }
+  place answer-mellos-short_left mellos_short_left mellos-answer-short { at = @7.1.1 length = 4bars }
+  place answer-mellos-held_left mellos_held_left mellos-answer-held { at = @7.1.1 length = 4bars }
+  place answer-mellos-short_right mellos_short_right mellos-answer-short { at = @7.1.1 length = 4bars }
+  place answer-mellos-held_right mellos_held_right mellos-answer-held { at = @7.1.1 length = 4bars }
+  place answer-bones-short bones_short bones-answer-short { at = @7.1.1 length = 4bars }
+  place answer-bones-held bones_held bones-answer-held { at = @7.1.1 length = 4bars }
+  place answer-bones-short_left bones_short_left bones-answer-short { at = @7.1.1 length = 4bars }
+  place answer-bones-held_left bones_held_left bones-answer-held { at = @7.1.1 length = 4bars }
+  place answer-bones-short_right bones_short_right bones-answer-short { at = @7.1.1 length = 4bars }
+  place answer-bones-held_right bones_held_right bones-answer-held { at = @7.1.1 length = 4bars }
+  place answer-sousas-short sousas_short sousas-answer-short { at = @7.1.1 length = 4bars }
+  place answer-sousas-held sousas_held sousas-answer-held { at = @7.1.1 length = 4bars }
+  place answer-sousas-short_left sousas_short_left sousas-answer-short { at = @7.1.1 length = 4bars }
+  place answer-sousas-held_left sousas_held_left sousas-answer-held { at = @7.1.1 length = 4bars }
+  place answer-sousas-short_right sousas_short_right sousas-answer-short { at = @7.1.1 length = 4bars }
+  place answer-sousas-held_right sousas_held_right sousas-answer-held { at = @7.1.1 length = 4bars }
+  place answer-line battery line-answer { at = @7.1.1 length = 4bars }
+  place answer-rims rims line-answer { at = @7.1.1 length = 4bars }
+  place answer-flank flankers flank-answer { at = @7.1.1 length = 4bars }
+  marker valley { at = @11.1.1 }
+  place valley-trumpets-short trumpets_short trumpets-valley-short { at = @11.1.1 length = 4bars }
+  place valley-trumpets-held trumpets_held trumpets-valley-held { at = @11.1.1 length = 4bars }
+  place valley-trumpets-short_left trumpets_short_left trumpets-valley-short { at = @11.1.1 length = 4bars }
+  place valley-trumpets-held_left trumpets_held_left trumpets-valley-held { at = @11.1.1 length = 4bars }
+  place valley-trumpets-short_right trumpets_short_right trumpets-valley-short { at = @11.1.1 length = 4bars }
+  place valley-trumpets-held_right trumpets_held_right trumpets-valley-held { at = @11.1.1 length = 4bars }
+  place valley-mellos-short mellos_short mellos-valley-short { at = @11.1.1 length = 4bars }
+  place valley-mellos-held mellos_held mellos-valley-held { at = @11.1.1 length = 4bars }
+  place valley-mellos-short_left mellos_short_left mellos-valley-short { at = @11.1.1 length = 4bars }
+  place valley-mellos-held_left mellos_held_left mellos-valley-held { at = @11.1.1 length = 4bars }
+  place valley-mellos-short_right mellos_short_right mellos-valley-short { at = @11.1.1 length = 4bars }
+  place valley-mellos-held_right mellos_held_right mellos-valley-held { at = @11.1.1 length = 4bars }
+  place valley-bones-short bones_short bones-valley-short { at = @11.1.1 length = 4bars }
+  place valley-bones-held bones_held bones-valley-held { at = @11.1.1 length = 4bars }
+  place valley-bones-short_left bones_short_left bones-valley-short { at = @11.1.1 length = 4bars }
+  place valley-bones-held_left bones_held_left bones-valley-held { at = @11.1.1 length = 4bars }
+  place valley-bones-short_right bones_short_right bones-valley-short { at = @11.1.1 length = 4bars }
+  place valley-bones-held_right bones_held_right bones-valley-held { at = @11.1.1 length = 4bars }
+  place valley-sousas-short sousas_short sousas-valley-short { at = @11.1.1 length = 4bars }
+  place valley-sousas-held sousas_held sousas-valley-held { at = @11.1.1 length = 4bars }
+  place valley-sousas-short_left sousas_short_left sousas-valley-short { at = @11.1.1 length = 4bars }
+  place valley-sousas-held_left sousas_held_left sousas-valley-held { at = @11.1.1 length = 4bars }
+  place valley-sousas-short_right sousas_short_right sousas-valley-short { at = @11.1.1 length = 4bars }
+  place valley-sousas-held_right sousas_held_right sousas-valley-held { at = @11.1.1 length = 4bars }
+  place valley-line battery line-valley { at = @11.1.1 length = 4bars }
+  place valley-rims rims line-valley { at = @11.1.1 length = 4bars }
+  marker crossing { at = @15.1.1 }
+  place crossing-trumpets-short trumpets_short trumpets-crossing-short { at = @15.1.1 length = 2bars }
+  place crossing-trumpets-short_left trumpets_short_left trumpets-crossing-short { at = @15.1.1 length = 2bars }
+  place crossing-trumpets-short_right trumpets_short_right trumpets-crossing-short { at = @15.1.1 length = 2bars }
+  place crossing-line battery line-crossing { at = @15.1.1 length = 2bars }
+  place crossing-rims rims line-crossing { at = @15.1.1 length = 2bars }
+  place crossing-flank flankers flank-crossing { at = @15.1.1 length = 2bars }
+  marker summit { at = @17.1.1 }
+  place summit-trumpets-short trumpets_short trumpets-summit-short { at = @17.1.1 length = 4bars }
+  place summit-trumpets-held trumpets_held trumpets-summit-held { at = @17.1.1 length = 4bars }
+  place summit-trumpets-short_left trumpets_short_left trumpets-summit-short { at = @17.1.1 length = 4bars }
+  place summit-trumpets-held_left trumpets_held_left trumpets-summit-held { at = @17.1.1 length = 4bars }
+  place summit-trumpets-short_right trumpets_short_right trumpets-summit-short { at = @17.1.1 length = 4bars }
+  place summit-trumpets-held_right trumpets_held_right trumpets-summit-held { at = @17.1.1 length = 4bars }
+  place summit-mellos-short mellos_short mellos-summit-short { at = @17.1.1 length = 4bars }
+  place summit-mellos-held mellos_held mellos-summit-held { at = @17.1.1 length = 4bars }
+  place summit-mellos-short_left mellos_short_left mellos-summit-short { at = @17.1.1 length = 4bars }
+  place summit-mellos-held_left mellos_held_left mellos-summit-held { at = @17.1.1 length = 4bars }
+  place summit-mellos-short_right mellos_short_right mellos-summit-short { at = @17.1.1 length = 4bars }
+  place summit-mellos-held_right mellos_held_right mellos-summit-held { at = @17.1.1 length = 4bars }
+  place summit-bones-short bones_short bones-summit-short { at = @17.1.1 length = 4bars }
+  place summit-bones-held bones_held bones-summit-held { at = @17.1.1 length = 4bars }
+  place summit-bones-short_left bones_short_left bones-summit-short { at = @17.1.1 length = 4bars }
+  place summit-bones-held_left bones_held_left bones-summit-held { at = @17.1.1 length = 4bars }
+  place summit-bones-short_right bones_short_right bones-summit-short { at = @17.1.1 length = 4bars }
+  place summit-bones-held_right bones_held_right bones-summit-held { at = @17.1.1 length = 4bars }
+  place summit-sousas-short sousas_short sousas-summit-short { at = @17.1.1 length = 4bars }
+  place summit-sousas-held sousas_held sousas-summit-held { at = @17.1.1 length = 4bars }
+  place summit-sousas-short_left sousas_short_left sousas-summit-short { at = @17.1.1 length = 4bars }
+  place summit-sousas-held_left sousas_held_left sousas-summit-held { at = @17.1.1 length = 4bars }
+  place summit-sousas-short_right sousas_short_right sousas-summit-short { at = @17.1.1 length = 4bars }
+  place summit-sousas-held_right sousas_held_right sousas-summit-held { at = @17.1.1 length = 4bars }
+  place summit-line battery line-summit { at = @17.1.1 length = 4bars }
+  place summit-rims rims line-summit { at = @17.1.1 length = 4bars }
+  place summit-flank flankers flank-summit { at = @17.1.1 length = 4bars }
+  marker home { at = @21.1.1 }
+  place home-trumpets-short trumpets_short trumpets-home-short { at = @21.1.1 length = 4bars }
+  place home-trumpets-held trumpets_held trumpets-home-held { at = @21.1.1 length = 4bars }
+  place home-trumpets-short_left trumpets_short_left trumpets-home-short { at = @21.1.1 length = 4bars }
+  place home-trumpets-held_left trumpets_held_left trumpets-home-held { at = @21.1.1 length = 4bars }
+  place home-trumpets-short_right trumpets_short_right trumpets-home-short { at = @21.1.1 length = 4bars }
+  place home-trumpets-held_right trumpets_held_right trumpets-home-held { at = @21.1.1 length = 4bars }
+  place home-mellos-short mellos_short mellos-home-short { at = @21.1.1 length = 4bars }
+  place home-mellos-held mellos_held mellos-home-held { at = @21.1.1 length = 4bars }
+  place home-mellos-short_left mellos_short_left mellos-home-short { at = @21.1.1 length = 4bars }
+  place home-mellos-held_left mellos_held_left mellos-home-held { at = @21.1.1 length = 4bars }
+  place home-mellos-short_right mellos_short_right mellos-home-short { at = @21.1.1 length = 4bars }
+  place home-mellos-held_right mellos_held_right mellos-home-held { at = @21.1.1 length = 4bars }
+  place home-bones-short bones_short bones-home-short { at = @21.1.1 length = 4bars }
+  place home-bones-held bones_held bones-home-held { at = @21.1.1 length = 4bars }
+  place home-bones-short_left bones_short_left bones-home-short { at = @21.1.1 length = 4bars }
+  place home-bones-held_left bones_held_left bones-home-held { at = @21.1.1 length = 4bars }
+  place home-bones-short_right bones_short_right bones-home-short { at = @21.1.1 length = 4bars }
+  place home-bones-held_right bones_held_right bones-home-held { at = @21.1.1 length = 4bars }
+  place home-sousas-short sousas_short sousas-home-short { at = @21.1.1 length = 4bars }
+  place home-sousas-held sousas_held sousas-home-held { at = @21.1.1 length = 4bars }
+  place home-sousas-short_left sousas_short_left sousas-home-short { at = @21.1.1 length = 4bars }
+  place home-sousas-held_left sousas_held_left sousas-home-held { at = @21.1.1 length = 4bars }
+  place home-sousas-short_right sousas_short_right sousas-home-short { at = @21.1.1 length = 4bars }
+  place home-sousas-held_right sousas_held_right sousas-home-held { at = @21.1.1 length = 4bars }
+  place home-line battery line-home { at = @21.1.1 length = 4bars }
+  place home-rims rims line-home { at = @21.1.1 length = 4bars }
+  place home-flank flankers flank-home { at = @21.1.1 length = 4bars }
+}

@@ -60,6 +60,19 @@ func positionOf(t *testing.T, source, from, text string) (line, column int) {
 	return line, column
 }
 
+func TestCheckNamesMissingRecordedTechniqueAtThePlayedPitch(t *testing.T) {
+	path, _, _ := writeSamplerProject(t, testpack.Options{}, "pattern melody performance length = 3840ticks { note 60 at = 0ticks length = 840ticks velocity = 93 articulation = spiccato; }\n")
+	var stdout, stderr bytes.Buffer
+	if err := checkPaths([]string{path}, &stdout, &stderr); err == nil {
+		t.Fatal("a sustain was substituted for a missing spiccato")
+	}
+	for _, want := range []string{samplerZoneCode, "no spiccato recording", "MIDI 60", "velocity 93"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("missing %q in %s", want, stderr.String())
+		}
+	}
+}
+
 func TestCheckReportsEachNoteOutsideEveryZoneAtItsSourcePosition(t *testing.T) {
 	path, source, pack := writeSamplerProject(t, testpack.Options{}, "pattern melody notes { c1 . c4 . c6 . . . }\n")
 	var stdout, stderr bytes.Buffer

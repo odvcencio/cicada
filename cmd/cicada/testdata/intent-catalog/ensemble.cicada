@@ -1,0 +1,13 @@
+cicada 2
+title "Ensemble"
+tempo 112
+instrument organ { voice poly { out = sine(pitch) * env(gate,400ms) } }
+track lead organ {}
+pattern phrase performance length=3840ticks {
+ note 60 at=30ticks length=650ticks velocity=86;
+ note 64 at=30ticks length=700ticks velocity=78;
+ note 67 at=990ticks length=690ticks velocity=90;
+ note 62 at=1950ticks length=730ticks velocity=88;
+ note 65 at=2910ticks length=680ticks velocity=81;
+}
+arrange { place theme lead phrase { at = @1.1.1 length = 2bars } }

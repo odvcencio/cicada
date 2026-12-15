@@ -685,9 +685,9 @@ func parsePattern(w *loweringWalker, n *gts.Node) Pattern {
 			}
 			note := seq.PerformedNote{Tick: at, EndTick: at + length, Note: uint8(pitch), Velocity: uint8(velocity)}
 			if field := w.Field(c, "articulation"); field != nil {
-				articulation, ok := expression.ParseArticulation(w.Text(field))
+				articulation, ok := expression.ParsePerformanceArticulation(w.Text(field))
 				if !ok {
-					*w.diagnostics = append(*w.diagnostics, Diagnostic{Code: "CICADA-PERFORMANCE", Severity: "error", Message: "choose sustain, legato, or staccato", Position: w.position(field)})
+					*w.diagnostics = append(*w.diagnostics, Diagnostic{Code: "CICADA-PERFORMANCE", Severity: "error", Message: expression.PerformanceChoices, Position: w.position(field)})
 					continue
 				}
 				note.Articulation = articulation

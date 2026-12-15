@@ -444,6 +444,15 @@ func (e *Engine) TrackSamplerNotePlayable(track int, note uint8) bool {
 // TrackPackNoteValidator returns the immutable attack map for host admission.
 // A nil result means the track is not backed by a pitched sample pack.
 func (e *Engine) TrackPackNoteValidator(track int) func(note, velocity uint8) bool {
+	playable := e.TrackArticulatedPackNoteValidator(track)
+	if playable == nil {
+		return nil
+	}
+	return func(note, velocity uint8) bool { return playable(note, velocity, expression.Sustain) }
+}
+
+// TrackArticulatedPackNoteValidator also checks the requested recorded technique.
+func (e *Engine) TrackArticulatedPackNoteValidator(track int) func(uint8, uint8, expression.Articulation) bool {
 	if track < 0 || track >= e.tracks || e.voices[track].packNotes == nil {
 		return nil
 	}

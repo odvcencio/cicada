@@ -84,6 +84,44 @@ func TestBandImageKeepsNoPCMAndRendersTheSameAsTheWholePack(t *testing.T) {
 	}
 }
 
+func TestRecordedTechniquesSurvivePortableAndPrunedBandImages(t *testing.T) {
+	p, dir := testband.Strings(t)
+	cfg, err := schedule.CompileResident(p, dir, 48000, 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := renderBlocks(t, cfg, 400)
+	for _, band := range []bool{false, true} {
+		var image []byte
+		if band {
+			image, _, err = kernelimage.EncodeBand(cfg, kernelimage.Options{})
+		} else {
+			image, err = kernelimage.Encode(cfg)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := kernelimage.Decode(image, 48000, 128)
+		if err != nil {
+			t.Fatal(err)
+		}
+		zones := decoded.Track[0].Prepared.(*engine.PackFactory).Zones
+		for i, note := range decoded.Patterns[0].Slots[0].Performance.Notes {
+			if note.Articulation != zones[i].Articulation || len(zones[i].Region.Left) != 2048 {
+				t.Fatalf("lost map %d for %s", i, note.Articulation)
+			}
+		}
+		if (len(zones[4].Region.Left) == 1) != band {
+			t.Fatal("only a pruned image should stub the unused tremolo")
+		}
+		for i, v := range renderBlocks(t, decoded, 400) {
+			if math.Float32bits(v) != math.Float32bits(want[i]) {
+				t.Fatalf("band=%t frame %d changed %g to %g", band, i, want[i], v)
+			}
+		}
+	}
+}
+
 func TestBandImageRefusesAnAssetTheHostDidNotFill(t *testing.T) {
 	p, dir := testband.Project(t)
 	cfg, err := schedule.CompileResident(p, dir, 48000, 128)

@@ -230,7 +230,10 @@ func TestCheckJSONNamesEachPackVelocityLaw(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := checkScoreJSON(path, checkOptions{profile: profileDesktop})
-	want := []checkPackReport{{Sampler: "even", Manifest: recorded.Manifest, VelocityLaw: "recorded"}, {Sampler: "shaped", Manifest: shaped.Manifest, VelocityLaw: "velocity/127"}}
+	want := []checkPackReport{
+		{Sampler: "even", Manifest: recorded.Manifest, ManifestSHA256: recorded.SHA256, ResolvedRoot: dir, License: "CC0-1.0", VelocityLaw: "recorded"},
+		{Sampler: "shaped", Manifest: shaped.Manifest, ManifestSHA256: shaped.SHA256, ResolvedRoot: dir, License: "CC0-1.0", VelocityLaw: "velocity/127"},
+	}
 	if !report.Valid || !reflect.DeepEqual(report.Packs, want) {
 		t.Fatalf("packs %+v (valid %v, diagnostics %+v), want %+v", report.Packs, report.Valid, report.Diagnostics, want)
 	}

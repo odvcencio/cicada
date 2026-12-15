@@ -338,6 +338,19 @@ var intentDocs = map[string]typeDoc{
 			"Track":  "the track's name",
 		},
 	},
+	"DevelopMotif": {
+		Meaning: "reverses the gates or adds a softer answer",
+		Notes:   "Contrary motion mirrors the melody around its first pitch before shifting it. The loop grows to fit the answer. Existing placements keep their length.",
+		Examples: []string{
+			"{\"kind\":\"developmotif\",\"entity\":\"pattern:phrase\",\"operation\":\"contrary\",\"delay\":960,\"semitones\":12}",
+		},
+		Fields: map[string]string{
+			"Delay":     "delay the answer by up to one loop, 0 for retrograde",
+			"Entity":    "the performance pattern, as pattern:<name>",
+			"Operation": "answer, contrary or retrograde",
+			"Semitones": "shift the answer by −48 to +48 semitones, 0 for retrograde",
+		},
+	},
 	"DrawPerformedExpression": {
 		Meaning: "draws or updates a batch of expression samples for one controller lane (bend, pressure or timbre) on a performance pattern",
 		Examples: []string{
@@ -562,6 +575,19 @@ var intentDocs = map[string]typeDoc{
 			"Length":   "length",
 			"Pitch":    "stored MIDI pitch 0–127, before the pattern's transpose",
 			"Velocity": "velocity 1–127",
+		},
+	},
+	"PickChords": {
+		Meaning: "spreads simultaneous notes into guitar strokes",
+		Notes:   "Alternation starts with a downstroke and skips single notes. Mute shortens every gate.",
+		Examples: []string{
+			"{\"kind\":\"pickchords\",\"entity\":\"pattern:phrase\",\"direction\":\"alternate\",\"spacing\":18,\"mute\":25}",
+		},
+		Fields: map[string]string{
+			"Direction": "down (low to high), up or alternate",
+			"Entity":    "the performance pattern, as pattern:<name>",
+			"Mute":      "percentage to trim from each remaining gate, 0–90",
+			"Spacing":   "ticks between strings, 1–120",
 		},
 	},
 	"PlaceSamplerPrint": {
@@ -1055,7 +1081,7 @@ var intentDocs = map[string]typeDoc{
 			"{\"kind\":\"setperformednote\",\"entity\":\"pattern:phrase\",\"index\":1,\"tick\":960,\"end_tick\":1920,\"pitch\":62,\"velocity\":100}",
 		},
 		Fields: map[string]string{
-			"Articulation": "sustain, legato, or staccato for a sample pack; omission keeps it",
+			"Articulation": "sample-pack playing technique; omission keeps it",
 			"EndTick":      "the note's end",
 			"Entity":       "the performance pattern, as pattern:<name>",
 			"Index":        "the note's index, from 0, in start order",
@@ -1154,6 +1180,18 @@ var intentDocs = map[string]typeDoc{
 			"Value":  "a number, or a string with a unit such as \"1.25kHz\" or \"-6dB\"; cicada params lists ranges and units",
 		},
 	},
+	"SetSectionSize": {
+		Meaning: "sets the number of players that sound each note of a recorded instrument on the desktop",
+		Notes:   "All tracks using the sampler change. Reserve enough voices for chords and overlapping releases.",
+		Examples: []string{
+			"{\"kind\":\"setsectionsize\",\"name\":\"grand\",\"players\":4,\"voices\":12}",
+		},
+		Fields: map[string]string{
+			"Name":    "a sample-pack sampler owned by the project",
+			"Players": "players per note, 1–16",
+			"Voices":  "total voices reserved on each track, players to 32",
+		},
+	},
 	"SetSharedExpression": {
 		Meaning: "edits, adds or removes one point of a shared gesture lane",
 		Notes:   "Index equal to the point count appends.",
@@ -1239,6 +1277,33 @@ var intentDocs = map[string]typeDoc{
 			"Operation": "shift every note, or mirror the notes around the pivot",
 			"Pivot":     "the MIDI pitch to mirror around, for reflect",
 			"Semitones": "the shift for transpose, −48 to +48 and not 0",
+		},
+	},
+	"ShapeTouch": {
+		Meaning: "draws a velocity ramp over played onsets",
+		Notes:   "Each chord keeps its internal balance. The same seed gives the same offsets in musical ticks.",
+		Examples: []string{
+			"{\"kind\":\"shapetouch\",\"entity\":\"pattern:phrase\",\"start_velocity\":60,\"end_velocity\":105,\"looseness\":4,\"accent\":30,\"seed\":42}",
+		},
+		Fields: map[string]string{
+			"Accent":        "percentage of each onset's original mean velocity to keep, 0–100",
+			"EndVelocity":   "target velocity at the last onset, 1–127",
+			"Entity":        "the performance pattern, as pattern:<name>",
+			"Looseness":     "maximum time shift, 0–120 ticks",
+			"Seed":          "repeatable timing seed, 0–65535",
+			"StartVelocity": "target velocity at the first onset, 1–127",
+		},
+	},
+	"SingSyllables": {
+		Meaning: "maps a syllable per played onset to editable note gestures for the Cantabile patch",
+		Notes:   "The score stores the gestures, not the text.",
+		Examples: []string{
+			"{\"kind\":\"singsyllables\",\"entity\":\"pattern:phrase\",\"lyrics\":\"oo ah ee _\",\"glide\":24}",
+		},
+		Fields: map[string]string{
+			"Entity": "the performance pattern, as pattern:<name>",
+			"Glide":  "pitch scoop on the attack, 0–100 cents",
+			"Lyrics": "separate syllables with spaces or hyphens, use _ to carry the preceding vowel",
 		},
 	},
 	"SpliceAutomationLane": {

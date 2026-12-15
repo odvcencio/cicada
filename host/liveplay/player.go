@@ -66,7 +66,7 @@ type trackNameSnapshot struct {
 	kinds         [engine.MaxTracks]string
 	poly          [engine.MaxTracks]bool
 	sampleNotes   [engine.MaxTracks][2]uint64
-	packNotes     [engine.MaxTracks]func(note, velocity uint8) bool
+	packNotes     [engine.MaxTracks]func(uint8, uint8, expression.Articulation) bool
 	count         uint8
 	macros        []MacroControl
 	macroTargets  [16]atomic.Uint32
@@ -857,7 +857,7 @@ func makeTrackNames(score Score) *trackNameSnapshot {
 		}
 		if score.Engine != nil {
 			snapshot.poly[index] = score.Engine.TrackPolyphonic(index)
-			if playable := score.Engine.TrackPackNoteValidator(index); playable != nil {
+			if playable := score.Engine.TrackArticulatedPackNoteValidator(index); playable != nil {
 				snapshot.kinds[index] = packTrackKind
 				snapshot.packNotes[index] = playable
 			}
@@ -1252,8 +1252,8 @@ func (l LiveInput) NoteOwnerArticulated(track string, note, velocity int, on boo
 			input := noteInput{ID: id, Track: track, Note: uint8(note), Velocity: uint8(velocity), On: on, NoteID: noteID, Articulation: articulation}
 			return p.queueOwnedNoteAt(input, pressEpoch, l.ts)
 		}
-		if articulation > expression.Staccato || articulation != expression.Sustain && kind != packTrackKind {
-			return fmt.Errorf("legato and staccato need a sample-pack track")
+		if !articulation.ValidPerformance() || articulation != expression.Sustain && kind != packTrackKind {
+			return fmt.Errorf("articulated notes need a sample-pack track")
 		}
 		if kind == "drums" {
 			if _, ok := GMDrumLane(note); !ok {
@@ -1264,7 +1264,10 @@ func (l LiveInput) NoteOwnerArticulated(track string, note, velocity int, on boo
 				return fmt.Errorf("%s note must be in MIDI range 21–108", kind)
 			}
 		} else if kind == packTrackKind {
-			if on && velocity != 0 && !snapshot.packNotes[index](uint8(note), uint8(velocity)) {
+			if on && velocity != 0 && !snapshot.packNotes[index](uint8(note), uint8(velocity), articulation) {
+				if articulation.Recorded() {
+					return fmt.Errorf("sample pack on track %s has no %s take for MIDI note %d at velocity %d", track, articulation, note, velocity)
+				}
 				return fmt.Errorf("sample pack on track %s has no attack zone for MIDI note %d at velocity %d", track, note, velocity)
 			}
 		} else if kind == "sampler" && on && velocity != 0 && snapshot.sampleNotes[index][note/64]&(uint64(1)<<(note%64)) == 0 {
@@ -2739,7 +2742,7 @@ func (p *Player) queueLiveNotes() {
 			p.emit(Event{Track: input.Track, Name: "track is no longer in the playing score", Kind: "note-error"})
 			continue
 		}
-		if playable := snapshot.packNotes[track]; playable != nil && input.On && input.Velocity != 0 && !playable(input.Note, input.Velocity) {
+		if playable := snapshot.packNotes[track]; playable != nil && input.On && input.Velocity != 0 && !playable(input.Note, input.Velocity, input.Articulation) {
 			p.emit(Event{Track: input.Track, Name: "sample pack no longer maps the queued note and velocity", Kind: "note-error"})
 			continue
 		}

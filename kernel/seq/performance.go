@@ -64,7 +64,7 @@ func (p *Performance) Validate() error {
 		if int(note.Group) > len(p.Groups) {
 			return validationError("note refers to an unknown shared gesture lane")
 		}
-		if note.Tick < 0 || note.EndTick <= note.Tick || note.EndTick > p.LengthTicks || note.Note > 127 || note.Velocity < 1 || note.Velocity > 127 || note.Articulation > expression.Staccato {
+		if note.Tick < 0 || note.EndTick <= note.Tick || note.EndTick > p.LengthTicks || note.Note > 127 || note.Velocity < 1 || note.Velocity > 127 || !note.Articulation.ValidPerformance() {
 			return validationError("performed note pitch, velocity or gate is invalid")
 		}
 		for _, other := range p.Notes[:i] {
@@ -102,45 +102,65 @@ func PerformanceEventsInBlock(p *Performance, clock Clock, track, slot uint8, st
 	if p == nil || p.LengthTicks < 30 || frames < 1 {
 		return 0, false
 	}
-	first := max(int64(0), (clock.TickAtSample(startSample)-startTick)/p.LengthTicks-1)
-	last := (clock.TickAtSample(startSample+int64(frames))-startTick)/p.LengthTicks + 1
+	// SampleAtTick returns the first sample at or beyond a tick. Invert
+	// both *exclusive* edges once per block, including the anchor itself.
+	// Most short blocks contain very few of a long phrase's note edges.
+	endSample := startSample + int64(frames)
+	if endSample <= clock.AnchorSample {
+		return 0, false
+	}
+	loTick := clock.AnchorTick
+	if startSample > clock.AnchorSample {
+		loTick = clock.TickAtSample(startSample-1) + 1
+	}
+	hiTick := clock.TickAtSample(endSample - 1)
+	if hiTick < loTick || hiTick < startTick {
+		return 0, false
+	}
+	// A release at tick zero belongs to the previous loop.
+	first := max(int64(0), (loTick-startTick-1)/p.LengthTicks)
+	last := (hiTick - startTick) / p.LengthTicks
+	lastKind := NoteOn
+	if gates {
+		lastKind = NoteOff
+	}
+	// Once a candidate overflows, no later event can enter the fixed buffer.
+iterations:
 	for iteration := first; iteration <= last; iteration++ {
 		base := startTick + iteration*p.LengthTicks
-		for i, note := range p.Notes {
-			for kind := NoteOn; kind <= NoteOff; kind++ {
-				if kind == NoteOff && !gates {
-					continue
-				}
+		from, to := loTick-base, hiTick-base
+		for i := range p.Notes {
+			note := &p.Notes[i]
+			if note.Tick > to || note.EndTick < from {
+				continue
+			}
+			for kind := NoteOn; kind <= lastKind; kind++ {
 				tick := base + note.Tick
 				if kind == NoteOff {
 					tick = base + note.EndTick
 				}
-				if tick < clock.AnchorTick {
-					continue
-				}
-				sample := clock.SampleAtTick(tick)
-				if sample < startSample || sample >= startSample+int64(frames) {
+				if tick < loTick || tick > hiTick {
 					continue
 				}
 				if written == len(dst) {
 					overflow = true
-					continue
+					break iterations
 				}
 				dst[written] = Event{Kind: kind, Group: note.Group, Articulation: note.Articulation, NoteID: iteration*MaxPerformanceNotes + int64(i) + 1,
-					Tick: tick, Sample: sample, Offset: int32(sample - startSample), Track: track, Slot: slot,
+					Tick: tick,
 					Note: uint8(int(note.Note) + int(transpose)), Velocity: note.Velocity}
 				written++
 			}
 			// A binary search skips old controller history even in a long held
 			// note. Only samples in this block enter the pre-admitted event buffer.
 			noteStart := base + note.Tick
-			if !gates || len(note.Expressions) == 0 || clock.SampleAtTick(noteStart) >= startSample+int64(frames) || clock.SampleAtTick(base+note.EndTick) < startSample {
+			if !gates || len(note.Expressions) == 0 {
 				continue
 			}
 			lo, hi := 0, len(note.Expressions)
 			for lo < hi {
 				mid := lo + (hi-lo)/2
-				if tick := noteStart + note.Expressions[mid].Tick; tick < clock.AnchorTick || clock.SampleAtTick(tick) < startSample {
+				if tick := noteStart + note.Expressions[mid].Tick; tick < loTick {
 					lo = mid + 1
 				} else {
 					hi = mid
@@ -148,58 +168,65 @@ func PerformanceEventsInBlock(p *Performance, clock Clock, track, slot uint8, st
 			}
 			for point := lo; point < len(note.Expressions); point++ {
 				tick := noteStart + note.Expressions[point].Tick
-				sample := clock.SampleAtTick(tick)
-				if sample >= startSample+int64(frames) {
+				if tick > hiTick {
 					break
 				}
 				if written == len(dst) {
 					overflow = true
-					continue
+					break iterations
 				}
 				dst[written] = Event{Kind: NoteExpression, NoteID: iteration*MaxPerformanceNotes + int64(i) + 1,
-					Tick: tick, Sample: sample, Offset: int32(sample - startSample), Track: track, Slot: slot,
+					Tick: tick,
 					Note: uint8(int(note.Note) + int(transpose)), ExpressionIndex: uint16(point)}
 				written++
 			}
 		}
 		if gates {
-			for i, group := range p.Groups {
-				if group.Points[0].Tick > 0 && base >= clock.AnchorTick {
-					sample := clock.SampleAtTick(base)
-					if sample >= startSample && sample < startSample+int64(frames) {
-						if written == len(dst) {
-							overflow = true
-						} else {
-							dst[written] = Event{Kind: GroupExpression, Group: uint16(i + 1), NoteID: iteration * MaxPerformanceNotes, Tick: base, Sample: sample, Offset: int32(sample - startSample), Track: track, Slot: slot, StepIndex: 1}
-							written++
-						}
-					}
-				}
+			for i := range p.Groups {
+				group := &p.Groups[i]
 				lo, hi := 0, len(group.Points)
 				for lo < hi {
 					mid := lo + (hi-lo)/2
 					tick := base + group.Points[mid].Tick
-					if tick < clock.AnchorTick || clock.SampleAtTick(tick) < startSample {
+					if tick < loTick {
 						lo = mid + 1
 					} else {
 						hi = mid
 					}
 				}
+				// A missing point at the origin gets one neutral reset event.
+				if base >= loTick && group.Points[0].Tick > 0 {
+					lo = -1
+				}
 				for point := lo; point < len(group.Points); point++ {
-					tick := base + group.Points[point].Tick
-					sample := clock.SampleAtTick(tick)
-					if sample >= startSample+int64(frames) {
+					tick := base
+					reset := point < 0
+					if !reset {
+						tick += group.Points[point].Tick
+					}
+					if tick > hiTick {
 						break
 					}
 					if written == len(dst) {
 						overflow = true
-						continue
+						break iterations
 					}
-					dst[written] = Event{Kind: GroupExpression, Group: uint16(i + 1), NoteID: iteration * MaxPerformanceNotes, Tick: tick, Sample: sample, Offset: int32(sample - startSample), Track: track, Slot: slot, ExpressionIndex: uint16(point)}
+					dst[written] = Event{Kind: GroupExpression, Group: uint16(i + 1), NoteID: iteration * MaxPerformanceNotes, Tick: tick, ExpressionIndex: uint16(max(0, point))}
+					if reset {
+						dst[written].StepIndex = 1
+					}
 					written++
 				}
 			}
 		}
+	}
+	// Convert only the admitted events. All kinds use the same sample
+	// rounding, including group resets and gates at loop boundaries.
+	for i := range dst[:written] {
+		event := &dst[i]
+		event.Track, event.Slot = track, slot
+		event.Sample = clock.SampleAtTick(event.Tick)
+		event.Offset = int32(event.Sample - startSample)
 	}
 	sortPerformanceEvents(dst[:written])
 	return written, overflow

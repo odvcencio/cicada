@@ -14,6 +14,7 @@ import (
 const bandDecodeEnabled = false
 
 const bandImageFlags uint32 = 0
+const bandSamplerFlags uint32 = 0
 
 func readPackTaps(_ *reader, voices byte, err error) (byte, int, error) {
 	if err == nil && voices&packTapsFlag != 0 {
