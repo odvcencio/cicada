@@ -525,6 +525,22 @@ var rimshotRatios = [batteryModes]float64{1.0, 1.593, 2.136, 2.296, 2.653, 3.52,
 
 var rimshotWeights = [batteryModes]float64{0.34, 0.26, 0.20, 0.16, 0.14, 0.22, 0.20, 0.18, 0.15, 0.12, 0.09, 0.07}
 
+// A marching bass has two coupled heads. The close second mode gives
+// their low resonance a beating tail. The single-headed quads carry
+// more of the inharmonic upper modes under the stick.
+var bassHeadRatios = [batteryModes]float64{1, 1.116, 1.58, 2.132, 2.32, 2.66, 3.07, 3.63, 4.72, 6.58, 8.62, 10.8}
+var bassHeadWeights = [batteryModes]float64{.685, .252, .375, .28, .25, .26, .20, .194, .17, .127, .116, .106}
+var quadHeadRatios = [batteryModes]float64{1, 1.593, 2.136, 2.296, 2.655, 2.93, 3.65, 4.057, 5.14, 6.21, 8.07, 9.85}
+var quadHeadWeights = [batteryModes]float64{.58, .39, .47, .36, .32, .34, .315, .29, .224, .206, .188, .17}
+
+func isMarchingBass(role BandDrumRole) bool {
+	return role >= BandDrumBass1 && role <= BandDrumBass5
+}
+
+func isMarchingQuad(role BandDrumRole) bool {
+	return role >= BandDrumQuad1 && role <= BandDrumQuad4
+}
+
 func isPlateRole(role BandDrumRole) bool {
 	return role == BandDrumCrash || role == BandDrumChoke || role == BandDrumOrchCrash
 }
@@ -725,23 +741,23 @@ func batteryConfigFor(role BandDrumRole) batteryRoleConfig {
 	case BandDrumClick:
 		return batteryRoleConfig{1320, 0.038, 1.68, 0.08, 16, 0.38, 0.02, 1600, 5400, 1800, 6200}
 	case BandDrumQuad1:
-		return batteryRoleConfig{196, .175, 1.05, .025, 15, .72, .035, 1200, 3800, 1200, 4600}
+		return batteryRoleConfig{196, .220, 1.05, .025, 15, .72, .035, 1200, 3800, 1200, 4600}
 	case BandDrumQuad2:
-		return batteryRoleConfig{247, .160, 1.05, .025, 14, .72, .035, 1200, 3800, 1200, 4600}
+		return batteryRoleConfig{247, .212, 1.05, .025, 14, .72, .035, 1200, 3800, 1200, 4600}
 	case BandDrumQuad3:
-		return batteryRoleConfig{294, .145, 1.05, .025, 13, .72, .035, 1200, 3800, 1200, 4600}
+		return batteryRoleConfig{294, .202, 1.05, .025, 13, .72, .035, 1200, 3800, 1200, 4600}
 	case BandDrumQuad4:
-		return batteryRoleConfig{349, .130, 1.05, .025, 12, .72, .035, 1200, 3800, 1200, 4600}
+		return batteryRoleConfig{349, .192, 1.05, .025, 12, .72, .035, 1200, 3800, 1200, 4600}
 	case BandDrumBass1:
-		return batteryRoleConfig{50, 0.30, 1.0, .10, 40, 1.6, .02, 600, 2600, 2200, 7500}
+		return batteryRoleConfig{50, .46, 1.0, .10, 40, 1.6, .02, 600, 2600, 600, 3100}
 	case BandDrumBass2:
-		return batteryRoleConfig{65, 0.29, 1.0, .10, 40, 1.5, .02, 600, 2600, 2200, 7500}
+		return batteryRoleConfig{65, .44, 1.0, .10, 40, 1.5, .02, 600, 2600, 600, 3100}
 	case BandDrumBass3:
-		return batteryRoleConfig{82, 0.27, 1.0, .10, 40, 1.4, .02, 600, 2600, 2200, 7500}
+		return batteryRoleConfig{82, .42, 1.0, .10, 40, 1.4, .02, 600, 2600, 600, 3100}
 	case BandDrumBass4:
-		return batteryRoleConfig{103, 0.25, 1.0, .10, 38, 1.3, .02, 600, 2600, 2200, 7500}
+		return batteryRoleConfig{103, .40, 1.0, .10, 38, 1.3, .02, 600, 2600, 600, 3100}
 	case BandDrumBass5:
-		return batteryRoleConfig{130, 0.24, 1.0, .10, 38, 1.3, .02, 600, 2600, 2200, 7500}
+		return batteryRoleConfig{130, .38, 1.0, .10, 38, 1.3, .02, 600, 2600, 600, 3100}
 	case BandDrumCrash:
 		return batteryRoleConfig{780, 2.8, .80, .58, 45, .38, .01, 2000, 4800, 2200, 7500}
 	case BandDrumChoke:
@@ -845,7 +861,11 @@ func NewBatteryState(sampleRate int, role BandDrumRole, seed uint64) (*BatterySt
 		b.stickLPAlpha = float32(1 - detmath.Exp(-2*math.Pi*stickLPHz/rate))
 		b.stickHPAlpha = float32(1 - detmath.Exp(-2*math.Pi*stickHPHz/rate))
 	}
-	if isTimpaniRole(role) {
+	if isMarchingBass(role) {
+		b.stickDecay = float32(detmath.Exp(-1.0 / (0.013 * rate)))
+	} else if isMarchingQuad(role) {
+		b.stickDecay = float32(detmath.Exp(-1.0 / (0.009 * rate)))
+	} else if isTimpaniRole(role) {
 		b.stickLPAlpha = float32(1 - detmath.Exp(-2*math.Pi*2150/rate))
 		b.stickHPAlpha = float32(1 - detmath.Exp(-2*math.Pi*820/rate))
 		b.stickDecay = float32(detmath.Exp(-1.0 / (0.0105 * rate)))
@@ -929,6 +949,10 @@ func NewBatteryState(sampleRate int, role BandDrumRole, seed uint64) (*BatterySt
 			} else if i >= 4 {
 				weight *= 0.62 // soften upper kettle modes so the pitch sings
 			}
+		} else if isMarchingBass(role) {
+			ratio, weight = bassHeadRatios[i], bassHeadWeights[i]
+		} else if isMarchingQuad(role) {
+			ratio, weight = quadHeadRatios[i], quadHeadWeights[i]
 		} else if i < 10 {
 			ratio = membraneRatios[i]
 			weight = membraneWeights[i]
@@ -1002,12 +1026,12 @@ func NewBatteryState(sampleRate int, role BandDrumRole, seed uint64) (*BatterySt
 			t60 = 0.34 * cfg.t60
 		} else if role == BandDrumSnare && i == 1 {
 			t60 = 0.42 * cfg.t60
+		} else if isMarchingBass(role) {
+			t60 = cfg.t60 / (1 + float64(.146*float64(i)))
+		} else if isMarchingQuad(role) {
+			t60 = cfg.t60 / (1 + float64(.11*float64(i)))
 		} else {
 			t60 = cfg.t60 / (1 + .18*float64(i))
-		}
-		if role >= BandDrumQuad1 && role <= BandDrumQuad4 && i == 1 {
-			t60 *= 0.62
-			weight *= 0.90
 		}
 		m.radius = float32(detmath.Exp(-detmath.Log(1000) / (t60 * rate)))
 		if role == BandDrumSnare {
@@ -1021,15 +1045,17 @@ func NewBatteryState(sampleRate int, role BandDrumRole, seed uint64) (*BatterySt
 		if role == BandDrumSnare && i >= 3 && i <= 6 {
 			weight *= 1.25
 		}
-		if role >= BandDrumQuad1 && role <= BandDrumQuad4 && i >= 2 && i <= 6 {
-			weight *= 1.35
-		}
 		m.weight = float32(weight)
 		if plate {
 			m.bend = 0
 		} else if timpani {
 			m.bend = 0.008
-		} else if role >= BandDrumQuad1 && role <= BandDrumQuad4 {
+		} else if isMarchingBass(role) {
+			// Tension changes the pitch by a fraction of each mode.
+			// A fixed increment in radians per sample doubled the
+			// offset in Hz when exporting at 96 kHz instead of 48 kHz.
+			m.bend = float32((.185 - float64(.008*float64(i))) * float64(m.omega))
+		} else if isMarchingQuad(role) {
 			m.bend = float32((0.18 + 0.015*float64(i)) * float64(m.omega))
 		} else {
 			m.bend = float32(.012 + .002*float64(i))
@@ -1152,7 +1178,7 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 		if buzzSuppress {
 			tensionK = 0.14
 		}
-		isQuad := b.role >= BandDrumQuad1 && b.role <= BandDrumQuad4
+		isQuad := isMarchingQuad(b.role)
 		if isQuad {
 			tensionK = 0.24
 		}
@@ -1411,8 +1437,12 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 			if b.role == BandDrumClick {
 				b.stickEnv *= 2.35
 			}
-			if b.role >= BandDrumQuad1 && b.role <= BandDrumQuad4 {
-				b.stickEnv *= 1.55
+			if isMarchingBass(b.role) {
+				b.stickEnv *= 5.4
+				b.strokePitch *= 0.30
+			} else if isMarchingQuad(b.role) {
+				b.stickEnv *= 3.85
+				b.strokePitch *= 0.55
 			}
 			if b.role == BandDrumSnare && !buzzRoll {
 				handStick := float32(0.93)
@@ -1429,6 +1459,7 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 		}
 	}
 	base := float64(b.contactForce) * float64(b.limiter) * (2.60 / float64(length))
+	tunedHead := isMarchingBass(b.role) || isMarchingQuad(b.role)
 	for i := 0; i < b.modeCount; i++ {
 		h = batteryMix64(h + 0x9e3779b97f4a7c15)
 		gain := .45 + 1.05*batteryUnit(h)
@@ -1505,12 +1536,20 @@ func (b *BatteryState) Excite(force, pressure float32, hand seq.Hand, zone seq.S
 				gain *= .55
 			}
 		}
+		h2 := batteryMix64(h ^ 0x7132)
+		b.modeQuad[i] = float32(-.35 + .70*batteryUnit(h2))
+		if tunedHead {
+			// Stabilize the head between hands and let the higher
+			// partials start at a wider range of phases.
+			gain = float64(0.62*gain) + 0.38
+			if i >= 3 {
+				b.modeQuad[i] *= 2.25
+			}
+		}
 		if b.modes[i].weight == 0 {
 			gain = 0
 		}
 		b.modeGain[i] = float32(base * gain)
-		h2 := batteryMix64(h ^ 0x7132)
-		b.modeQuad[i] = float32(-.35 + .70*batteryUnit(h2))
 	}
 	if b.role == BandDrumSnare && !buzzRoll {
 		tapDry := float32(0.50 + 0.50*f*f)

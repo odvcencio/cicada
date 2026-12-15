@@ -908,6 +908,35 @@ func harmonicBandPower(power []float64, f0 float64, lo, hi int) float64 {
 	return total
 }
 
+func TestLowBrassBodyAndForteEdge(t *testing.T) {
+	// On the two low B flats the 17th and higher partials used to
+	// compete with the core of a forte note. The player should still
+	// be able to bring those partials out at fortissimo.
+	for _, tc := range []struct {
+		profile Profile
+		midi    int
+	}{
+		{ProfileSousaphone, 34}, {ProfileSousaphone, 41},
+		{ProfileTrombone, 46}, {ProfileTrombone, 50},
+	} {
+		f0 := 440 * detmath.Exp2(float64(tc.midi-69)/12)
+		edge := func(dyn DynamicLevel) float64 {
+			spectrum := fftPower(renderSteady(t, tc.profile, dyn, tc.midi))
+			core := harmonicBandPower(spectrum, f0, 1, 4)
+			upper, _ := bandPower(spectrum, testRate, 16.5*f0, 32.5*f0)
+			if !(core > 0 && upper > 0) {
+				t.Fatalf("%s note %d: core %g, upper %g", tc.profile, tc.midi, core, upper)
+			}
+			return upper / core
+		}
+		f, ff := edge(DynamicF), edge(DynamicFF)
+		t.Logf("%s note %d: 17th–32nd partials/core at f %.4f, ff %.4f", tc.profile, tc.midi, f, ff)
+		if f >= 0.1 || ff < 2*f {
+			t.Errorf("%s note %d: high partials mask forte or lose the fortissimo lift", tc.profile, tc.midi)
+		}
+	}
+}
+
 func TestBrassHighRegisterRetainsHarmonics(t *testing.T) {
 	// MIDI 79 trumpet must keep a brass ring (H2-H5): the pitch-tracking
 	// bell floor stops it collapsing into a pure sine whistle.

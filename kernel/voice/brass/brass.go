@@ -1554,6 +1554,20 @@ func (v *Voice) Next() float32 {
 	}
 	flareDrive := (0.65 + v.pressureSmooth*1.05 + p2*2.80 + p3*3.40 + edgeOpen*3.20) * invStiff * (1 + p3*lowComp*1.65) * (1 + 0.14*breathDrift)
 	flareDrive *= 1 - 0.22*hiReg*(1-0.50*coreKeep)
+	// The low-register boost drives both the steepener and the edge
+	// shelf. On the long marching horns that can make a quiet low note
+	// buzz as hard as an accent. Let the bore carry the note until the
+	// player leans into it, then open the bell over the last quarter
+	// of the pressure range. Follow continuous pitch through slurs.
+	body := float32(0)
+	if v.profile == ProfileSousaphone || v.profile == ProfileTrombone {
+		open := clamp01((v.pressureSmooth - 0.75) * 4)
+		body = clamp01((63-v.midiSmooth)/17) * (0.86 - float32(0.57*open))
+		if v.profile == ProfileTrombone {
+			body *= 0.68
+		}
+		flareDrive *= 1 - float32(0.46*body)
+	}
 	// Bounded flare: absolute drive capped by register cap (6..10 scaled).
 	if driveCap := v.spec.FlareDriveCap(effMIDI) * 16; flareDrive > driveCap {
 		flareDrive = driveCap
@@ -1620,6 +1634,8 @@ func (v *Voice) Next() float32 {
 	hf := hf1 - v.edgeLP2
 	edgeGain := edgeOpen*1.92 + p2*0.85
 	edgeGain *= 1 - 0.26*hiReg
+	bodyScale *= 1 + float32(0.50*body)
+	edgeGain *= 1 - float32(0.73*body)
 	// Separate direct low path: at pedal pitches the direct hp path
 	// is boosted while formants are register-scaled down, so F1 at
 	// MIDI 29/34 never overloads through the lowest formant.
@@ -1661,6 +1677,9 @@ func (v *Voice) Next() float32 {
 	}
 	flareEdgeAmt := (edgeOpen*0.60 + p2*0.24 + lowTermEdge) * cuivreScale
 	flareEdgeAmt *= 1 - 0.30*hiReg
+	shine := 1 - float32(0.78*body)
+	cuivreAmt *= shine
+	flareEdgeAmt *= shine
 	preCeil := v.bellLP + v.cuivreLP*cuivreAmt*cuivreScale*pitchComp + hf*flareEdgeAmt
 	v.bellLP2 += v.ceilAlpha * (preCeil - v.bellLP2)
 	sig := v.bellLP2

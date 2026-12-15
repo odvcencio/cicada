@@ -1010,6 +1010,71 @@ func TestBatteryRimshotSharesSnareHeadAndWires(t *testing.T) {
 	}
 }
 
+func TestMarchingBassBendTracksHeadAcrossSampleRates(t *testing.T) {
+	for role := BandDrumBass1; role <= BandDrumBass5; role++ {
+		var reference float64
+		for _, rate := range []int{44100, 48000, 96000} {
+			// Use identical strikes. Changing the export rate must not
+			// change the interval swept by the head as it relaxes.
+			b, err := NewBatteryState(rate, role, 9753)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.Excite(1, 0.8, seq.HandRight, seq.ZoneCenter, 0, 777)
+			fraction := func() float64 {
+				m := &b.modes[0]
+				return float64(m.bend*b.tension/m.omega + b.strokePitch)
+			}
+			attack := fraction()
+			for i := 0; i < rate/10; i++ {
+				b.Next()
+			}
+			settled := fraction()
+			drop := attack - settled
+			if drop < 0.05 || drop > 0.17 || math.Abs(settled) > 0.03 {
+				t.Errorf("%s at %d Hz: attack offset %.3f, settled %.3f", role.Name(), rate, attack, settled)
+			}
+			if reference == 0 {
+				reference = drop
+			} else if math.Abs(reference-drop) > 0.001 {
+				t.Errorf("%s at %d Hz: sweep %.4f, want %.4f", role.Name(), rate, drop, reference)
+			}
+		}
+	}
+}
+
+func TestMarchingDrumHeadRingsBetweenStrokes(t *testing.T) {
+	const rate = 48000
+	// A high tenor needs enough sustain to connect a descending run,
+	// but must leave room for the next sixteenth at 144 BPM. Check the
+	// quieter head sound after the contact has died away.
+	for _, tc := range []struct {
+		role         BandDrumRole
+		startMS      int
+		minDB, maxDB float64
+	}{
+		{BandDrumQuad4, 80, -32, -18},
+		{BandDrumBass2, 120, -21, -10},
+	} {
+		b, err := NewBatteryState(rate, tc.role, 7654)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Excite(.96, .8, seq.HandRight, seq.ZoneCenter, 0, 477)
+		samples := make([]float32, (tc.startMS+20)*rate/1000)
+		for i := range samples {
+			samples[i] = b.Next()
+		}
+		attack := batteryRMS(samples[:rate/50])
+		body := batteryRMS(samples[tc.startMS*rate/1000:])
+		db := 20 * math.Log10(body/attack)
+		t.Logf("%s at %d ms: %.2f dB relative to attack", tc.role.Name(), tc.startMS, db)
+		if !(db >= tc.minDB && db <= tc.maxDB) {
+			t.Errorf("%s late head level %.2f dB outside %.0f to %.0f dB", tc.role.Name(), db, tc.minDB, tc.maxDB)
+		}
+	}
+}
+
 func TestBatteryQuadPitchDropAndNoSnareHiss(t *testing.T) {
 	const rate = 48000
 	totalRatio := func(sig []float32, lo, hi float64) float64 {
