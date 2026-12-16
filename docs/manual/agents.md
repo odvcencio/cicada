@@ -1919,6 +1919,49 @@ them:
 }
 ```
 
+## Game sound banks
+
+Run these commands from the repository root to get the factory recipe
+and build a new archive. The exporter refuses to overwrite a file.
+
+```sh
+go run ./cmd/cicada-sfx > game.json
+go run ./cmd/cicada-sfx -manifest game.json -out game.zip
+```
+
+The JSON document has `schema` equal to `cicada.sfx.v1`, integer `takes`
+from 1 to 16 and a nonempty `designs` array. Use each family at most once.
+For example, this recipe produces four different cleat steps.
+
+```json
+{
+  "schema": "cicada.sfx.v1",
+  "takes": 4,
+  "designs": [
+    {"family": "cleat", "material": "turf", "seed": 2112,
+     "pitch": 0, "length": 100, "texture": 100, "spread": 45}
+  ]
+}
+```
+
+Use `cleat`, `punt`, `pads`, `whistle`, `flag`, `chain`, `horn`, `score` or
+`crowd` with `turf`, `leather`, `polymer` or `metal`. All controls are integers.
+Seed runs from 1 to 999999, pitch from −12 to 12 semitones, length from
+40 to 150 percent, texture from 0 to 200 percent and spread from 0 to
+100 percent. A zero spread locks all takes to the same sound.
+
+Read `manifest.json` in the ZIP to repeat an export. Each pair, such as
+`cleat/cleat-01.wav` and `cleat/cleat-01.cicada`, contains a 48 kHz,
+24-bit stereo render and its score. Crowd exports also include
+`vocals/terraces.cicada`, a guide for recording live performers.
+
+In a running Studio session, GET `/media/sfx/v1` takes the same design
+fields as query parameters. Choose `format=manifest` for the JSON recipe,
+`format=zip&count=4` for a family, `format=terraces` for the vocal template,
+or `format=score`, `format=wav` or `format=preview` with `take=1` through
+`take=16` for one sound. The default family is cleat. Invalid settings
+return HTTP 400. Retry HTTP 503 after a render slot becomes free.
+
 ## Studio history requests
 
 Studio's local HTTP service accepts version-1 intent envelopes at

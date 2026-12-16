@@ -923,6 +923,30 @@ On a two-layer track, use `a_blend_x` and `a_blend_y` for A or
 `b_blend_x` and `b_blend_y` for B. Open **Edit graph** to substitute
 your own oscillators for any of the four tones.
 
+### Make a family of game sounds
+
+Open **SFX designer** from the instrument library or Ensemble. Try **Pad
+collision**, set pitch to −4 semitones and press **Preview**. Use **Next
+take** to compare related hits. Change the material from polymer to leather
+to soften the high frequencies. Length changes the envelope inside a fixed
+two-second file. Texture controls the noise layer. Each family opens with
+its factory settings, so save a sound before switching families.
+
+**Save WAV** and **Save score** export the selected take. The score contains
+an editable instrument, a pattern and a track routed to the SFX bus.
+**Export family ZIP** always starts at take 1 and includes the requested
+number of takes, up to 16. Keep the same seed and controls to reproduce
+a take. Variation at zero makes every take identical. See the
+[batch commands](agents.md#game-sound-banks) to regenerate a bank.
+
+**Download crowd vocal template** opens up a separate recording project.
+Save the score, open it in Studio and choose **Record & comp vocals**.
+Use the two synthesized vowel tracks as timing guides. Record the caller,
+then record independent responses for the west and east stands. Try letting
+the second stand enter about 100 ms later. Record a separate swell on
+`roar`. Mute both guide tracks to hear only the performances. Use **Add
+vocal chain** on the caller if the consonants need more control.
+
 ### Record, import and reuse sounds
 
 Use **Visual sampler** to record or drop your own WAV sounds and map them to

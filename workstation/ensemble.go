@@ -119,7 +119,7 @@ func ensembleView(v workspace, r *http.Request, back string, status gosx.Node) g
 		}
 		nav = append(nav, gosx.El("a", attrs, gosx.Text(tool.title)))
 	}
-	nav = append(nav, designLink(r, "", "Sound designer ↗"))
+	nav = append(nav, designLink(r, "", "Sound designer ↗"), foleyLink(r))
 	body = append(body, gosx.El("nav", gosx.Attrs(gosx.Attr("class", "ensemble-tabs"), gosx.Attr("aria-label", "Ensemble tools")), gosx.Fragment(nav...)))
 	body = append(body, status)
 	value := func(key, def string) string {
