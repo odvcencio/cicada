@@ -947,6 +947,37 @@ the second stand enter about 100 ms later. Record a separate swell on
 `roar`. Mute both guide tracks to hear only the performances. Use **Add
 vocal chain** on the caller if the consonants need more control.
 
+### Direct a stadium chant in Vocal Studio
+
+1. In **SFX designer**, open **Vocal Studio**. Choose WAV files in one
+   selection. For an announcer and three fan takes, try `caller.wav`,
+   `fans#1.wav`, `fans#2.wav` and `fans#3.wav`. Files with the same name
+   before `#` rotate as alternate performances of one phrase. To build
+   velocity layers, choose a file in **Sample mapping**, set its recorded
+   intensity and repeat for each file. Set **Velocity layer** under
+   Performance to choose the closest match. Recorded MIDI root and MIDI
+   note work the same way for pitched material.
+2. Select the caller. Choose **Stadium PA** for the narrower loudspeaker
+   sound. Keep **Clean** to hear the original tone. Set the start time,
+   trim the recording and shape its pitch and length. The length control
+   changes timing independently of the nominal pitch. Large pitch changes
+   also shift the character of the voice.
+3. Select the fans. Try 80 voices, 120 ms of arrival spread, 180 cents of
+   pitch spread, pan −50 and width 35. **Duplicate phrase** adds a second
+   entrance two seconds later. Move it closer and pan it right for a reply.
+   Stadium sets reflections across the entire mix.
+4. Set the duration long enough for the final phrase and reflections.
+   **Render preview**, press play, then **Save WAV**. The renderer folds
+   stereo takes to mono before placing them in the stands.
+5. **Save session JSON** stores the cues and filenames. Keep the original
+   recordings beside it. To reopen, select the JSON and WAV files together.
+   To replace a performance, substitute a WAV with the same filename.
+
+Vocal Studio works separately from the open song. Files go to the Studio
+server for rendering. It uses the takes you supply and does not synthesize
+speech from text. To map several pitches and intensities to a single voice,
+see [vocal sessions](agents.md#vocal-sessions).
+
 ### Record, import and reuse sounds
 
 Use **Visual sampler** to record or drop your own WAV sounds and map them to

@@ -1962,6 +1962,61 @@ or `format=score`, `format=wav` or `format=preview` with `take=1` through
 `take=16` for one sound. The default family is cleat. Invalid settings
 return HTTP 400. Retry HTTP 503 after a render slot becomes free.
 
+## Vocal sessions
+
+Save the following as `session.json` alongside your three WAV files.
+Run `go run ./cmd/cicada-vocals -out chant.wav session.json` from the
+repository root. The output must be a new file.
+
+```json
+{
+  "schema": "cicada.vocals.v1",
+  "duration_ms": 6000,
+  "seed": 2112,
+  "stadium_pct": 72,
+  "bank": {
+    "fans": [
+      {"file": "soft.wav", "root": 60, "velocity": 45},
+      {"file": "west.wav", "root": 60, "velocity": 100},
+      {"file": "east.wav", "root": 60, "velocity": 100}
+    ]
+  },
+  "cues": [
+    {"voice": "fans", "at_ms": 200, "note": 60, "velocity": 45},
+    {"voice": "fans", "at_ms": 1800, "note": 61, "velocity": 96,
+     "people": 96, "spread_ms": 140, "detune": 220, "pan": 15, "width": 70}
+  ]
+}
+```
+
+The nearest MIDI root wins, then the closest velocity. Equally close takes
+rotate in file declaration order. Omit `note` or `velocity` to ignore that
+dimension. Zero means unset. Set roots on pitched samples. The combined
+transposition must stay within one octave and the stretch ratio within
+0.5 to 2.0. Each cue can override the following integer controls.
+
+| Field | Range and meaning |
+| --- | --- |
+| `at_ms` | Start within the mix, starting at 0 |
+| `start_ms`, `end_ms` | Source trim, 0 for the original boundary |
+| `cents`, `length_pct` | −600 to 600 cents, 70 to 140 percent of trimmed length |
+| `gain_db`, `pan` | −60 to 12 dB, −100 left to 100 right |
+| `people`, `width` | 1 to 512 copies, 0 to 100 pan spread |
+| `spread_ms`, `detune` | 0 to 1500 ms additional delay, 0 to 400 cents of pitch variation |
+
+Set `pa` to true for a loudspeaker effect. Mix duration is 100–60000 ms.
+Use 0–100 for `stadium_pct`. The mixer reduces the overall gain if the
+sample peak would exceed 0.8. The seed controls timing, pitch, panning
+and dither. Sessions accept up to 128 takes and 256 cues. Use plain WAV
+filenames in the session directory. Processing limits also apply to total
+decoded frames, stretch work and crowd size over time.
+
+Studio accepts a CSRF-protected multipart POST to `/media/vocals/v1`
+with a `session` JSON text field and repeated `takes` WAV files, up to
+64 MiB for the whole request. Owners and editors receive a stereo
+48 kHz, 24-bit WAV. Malformed sessions return 400, unavailable files or
+unrenderable cues return 422, and occupied render slots return 503.
+
 ## Studio history requests
 
 Studio's local HTTP service accepts version-1 intent envelopes at

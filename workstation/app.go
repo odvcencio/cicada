@@ -158,7 +158,7 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 				(r.URL.Path == midiImportPath && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")) {
 				limit = 65 << 20
 			}
-			if r.URL.Path == visualSampleUpload || r.URL.Path == visualAutoSlicePath {
+			if r.URL.Path == vocalRenderPath || r.URL.Path == visualSampleUpload || r.URL.Path == visualAutoSlicePath {
 				limit = recording.MaxInputBytes
 			}
 			if r.URL.Path == visualSamplerPath {
@@ -202,6 +202,8 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	app.Page("POST /studio/libraries", s.projectLibraryPage)
 	app.Page("GET "+ensemblePath, s.ensemblePage)
 	app.Page("POST "+ensemblePath, s.ensemblePage)
+	app.Page("GET "+vocalPath, s.vocalStudio)
+	app.Mount("POST "+vocalRenderPath, http.HandlerFunc(s.vocalRender))
 	app.Page("GET "+foleyPagePath, foleyPage)
 	app.Mount("GET "+foleyMediaPath, http.HandlerFunc(foleyMedia))
 	app.Page("GET "+instrumentBuilderPath, s.buildInstrumentPage)

@@ -87,7 +87,7 @@ func foleyPage(ctx *server.Context) gosx.Node {
 			gosx.El("p", gosx.Attrs(gosx.Attr("role", "status")), gosx.Text("48 kHz  /  24-bit stereo")),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "foley-pair")), download("wav", "Save WAV"), download("score", "Save score")),
 			field("Batch · takes 1 through", numberInput("count", strconv.Itoa(a.count), "1", "16")), download("zip", "Export family ZIP"),
-			gosx.El("a", gosx.Attrs(gosx.Attr("href", foleyMediaPath+"?format=terraces"), gosx.BoolAttr("download"), gosx.BoolAttr("data-gosx-native")), gosx.Text("Download crowd vocal template"))))
+			gosx.El("a", gosx.Attrs(gosx.Attr("href", foleyMediaPath+"?format=terraces"), gosx.BoolAttr("download"), gosx.BoolAttr("data-gosx-native")), gosx.Text("Download crowd vocal template")), vocalLink(back)))
 	mount := meterEngine(ctx, engine.Config{Name: "CicadaFoley", Kind: engine.KindSurface, MountID: "cicada-foley", Runtime: engine.RuntimeGoWASM, RequiredCapabilities: []engine.Capability{engine.CapWASM}}, form)
 	return studioToolPage("SFX designer", back, gosx.El("div", gosx.Attrs(gosx.Attr("class", "foley-desk")), gosx.El("nav", gosx.Attrs(gosx.Attr("aria-label", "IFF game day")), gosx.El("h2", gosx.Text("IFF  /  Game day")), gosx.Fragment(pads...)), mount))
 }

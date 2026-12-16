@@ -33,6 +33,9 @@ var workspaceRefreshRequested = signal.New(uint64(0))
 // The engine owns only this meter mount. Tymbal and Cicada's kernel remain in
 // the native service. GoSX owns module boot, registration, remount and disposal.
 func main() {
+	if err := enginewasm.Register("CicadaVocalStudio", mountVocalStudio); err != nil {
+		panic(err)
+	}
 	if err := enginewasm.Register("CicadaFoley", mountFoley); err != nil {
 		panic(err)
 	}

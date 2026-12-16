@@ -2247,6 +2247,21 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
  .foley-desk small { font-size:9px; }
 }
 
+.score-tool:has(.vocal-director) { max-width:68rem; }
+.score-tool form.vocal-director { grid-template-columns:repeat(2,minmax(0,1fr)); padding:0; background:none; border:none; }
+.vocal-director section { display:grid; align-content:start; min-width:0; padding:18px; background:var(--chrome); border:1px solid var(--border); border-radius:8px; gap:14px; }
+.vocal-director h2 { margin:0; font-size:16px; color:var(--mint); }
+.vocal-director section:nth-of-type(even) h2 { color:var(--amber); }
+.vocal-director p { margin:0; color:var(--muted); line-height:1.5; overflow-wrap:anywhere; }
+.vocal-director audio { width:100%; min-width:0; }
+.vocal-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px 10px; }
+@media (max-width:860px) {
+ .score-tool form.vocal-director { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:480px) {
+ .vocal-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
 .visual-sampler { width:min(100%,72rem); margin:auto; padding:clamp(12px,3vw,34px); }
 .visual-sampler header > a { display:inline-block; margin-bottom:10px; }
 .visual-title { display:flex; align-items:baseline; flex-wrap:wrap; gap:5px 16px; }
