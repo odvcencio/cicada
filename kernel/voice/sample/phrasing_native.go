@@ -24,6 +24,7 @@ func (p *Instrument) SetPhrasing(c Phrasing) error {
 }
 
 type notePhrase struct {
+	vibratoScale           float32
 	pressure, pressureRate float64
 	air, attack, release   float64
 	seed                   uint64
@@ -48,9 +49,22 @@ func (s *notePhrase) start(c Phrasing, hz int, seed uint64, slot int, v *instrum
 		}
 	}
 	if c.Independence > 0 {
+		// Pick once, before the gain walk mutates seed. Every velocity
+		// layer of this note must follow exactly the same pitch curve.
+		speed := bandHash01(s.seed, uint64(v.note), v.cycle, 9)
+		s.vibratoScale = float32(1 + float64(speed*float64(.085*c.Independence)))
 		s.span = int(.42 * frames)
 		s.rate = 1 - detmath.Exp(-1/(.16*frames))
 	}
+}
+
+// A section shares the written vibrato depth and entry, but its players
+// gradually slip out of phase. Never add vibrato to a straight tone.
+func (s *notePhrase) vibratoRate(hz float32) float32 {
+	if s.vibratoScale == 0 {
+		return hz
+	}
+	return min(100, hz*s.vibratoScale)
 }
 
 // start initializes the pressure smoother for every enabled configuration.

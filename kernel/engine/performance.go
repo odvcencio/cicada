@@ -58,11 +58,6 @@ func (e *Engine) preparePerformedTrack(track int, pattern *seq.Pattern) error {
 			if !sampleExpressionEnabled && (len(note.Expressions) > 0 || note.Articulation != expression.Sustain) {
 				return engineError("sample pack expression and articulation require the modular kernel")
 			}
-			for _, point := range note.Expressions {
-				if point.Params.Timbre != .5 {
-					return engineError("sample pack timbre expression is not supported")
-				}
-			}
 			if pitch < 0 || pitch > 127 || !v.packNotes.playable(uint8(pitch), note.Velocity, note.Articulation) {
 				if note.Articulation.Recorded() {
 					return engineError("sample pack has no recorded technique for the performed pitch and velocity")

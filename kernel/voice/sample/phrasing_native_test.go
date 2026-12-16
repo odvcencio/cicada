@@ -145,3 +145,54 @@ func BenchmarkRecordedPhrasing(b *testing.B) {
 		})
 	}
 }
+
+func TestRecordedVibratoSharesRateAcrossLayersNotPlayers(t *testing.T) {
+	cfg := DefaultInstrumentConfig()
+	cfg.Voices = 4
+	p := newMapped(t, []Zone{mappedZone(.25, 32, 0, 0, 1, false), mappedZone(.7, 96, 0, 0, 1, false)}, cfg)
+	play := func(amount float64) [2]float32 {
+		p.Reset()
+		if err := p.SetPhrasing(Phrasing{Independence: amount}); err != nil {
+			t.Fatal(err)
+		}
+		var rates [2]float32
+		for i := range rates {
+			h, err := p.NoteOnSeated(60, 32, expression.Sustain, Handle{}, .5, .5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := p.bandVoiceAt(h.Slot)
+			if b.nLayers != 1 {
+				t.Fatalf("want an idle second layer, got %d", b.nLayers)
+			}
+			control := expression.Params{Set: true, Timbre: .5, Pressure: .4, VibratoRateHz: 5, VibratoDepthCents: 12}
+			for k := 0; k < 2; k++ {
+				if err := p.SetExpression(h, control); err != nil {
+					t.Fatal(err)
+				}
+				reader := p.owned(h).attack[0].expression
+				if k == 0 {
+					rates[i] = reader.VibratoRateHz
+				}
+				if rates[i] != reader.VibratoRateHz || rates[i] != b.layers[0].voice.expression.VibratoRateHz || reader.VibratoDepthCents != 12 || reader.PitchCents != 0 {
+					t.Fatalf("layer pitch or rate changed: %+v", reader.Params)
+				}
+				renderFrames(p, 64)
+				control.Pressure = .9
+			}
+			if rates[i] < 4.575 || rates[i] > 5.425 || b.phrase.vibratoRate(0) != 0 || b.phrase.vibratoRate(100) > 100 {
+				t.Fatal("out-of-range vibrato")
+			}
+			if err := p.SetExpression(h, expression.Params{}); err != nil || p.owned(h).attack[0].expression.VibratoRateHz != 0 {
+				t.Fatal("reset retained vibrato")
+			}
+		}
+		return rates
+	}
+	if got := play(0); got != [2]float32{5, 5} {
+		t.Fatalf("changed neutral playback: %v", got)
+	}
+	if got := play(1); got[0] == got[1] || got != play(1) {
+		t.Fatalf("rates must be distinct and repeatable: %v", got)
+	}
+}

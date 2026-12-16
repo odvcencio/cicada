@@ -32,6 +32,15 @@ func validatePortablePerformances(cfg *engine.Config) error {
 					if note.Articulation != expression.Sustain && cfg.Track[track].Kind != engine.VoicePrepared {
 						return imageError("articulation requires a sample-pack track")
 					}
+					// Version 17 only defines neutral timbre for sample packs.
+					// Keep this check at the image boundary, on both write and read.
+					if (modularFlags != 0 || bandDecodeEnabled) && cfg.Track[track].Kind == engine.VoicePrepared {
+						for _, point := range note.Expressions {
+							if point.Params.Timbre != .5 {
+								return imageError("sample pack timbre gestures require native playback")
+							}
+						}
+					}
 				}
 				busiest = max(busiest, (2*int64(len(p.Notes))*window+p.LengthTicks-1)/p.LengthTicks)
 				controllers = max(controllers, p.PeakEvents(window+1, false))

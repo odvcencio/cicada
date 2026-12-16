@@ -346,3 +346,47 @@ func TestPerformanceMessageRingKeepsOrderAcrossCounterWrap(t *testing.T) {
 		t.Fatal("wrapped message ring faulted or duplicated a record")
 	}
 }
+
+func TestPerformedPackTimbreChangesHeldNote(t *testing.T) {
+	// A quiet high-frequency source makes the shelf measurable without
+	// hitting the limiter. The tone stays neutral until the second point.
+	pcm := make([]float32, 1024)
+	for i := range pcm {
+		pcm[i] = float32(.08 * math.Sin(2*math.Pi*float64(i)/8))
+	}
+	render := func(timbre float32) [2]float64 {
+		pack := &PackFactory{Config: sample.DefaultInstrumentConfig(), Zones: []sample.Zone{{
+			Region: sample.Region{Left: pcm, SampleRate: 48000, RootKey: 60, End: len(pcm), Loop: true, LoopEnd: len(pcm)},
+			KeyLow: 48, KeyHigh: 72, VelocityLow: 1, VelocityHigh: 127, Layer: 64, Count: 1, Gain: 1,
+		}}}
+		pack.Config.Voices = 4
+		cfg := Config{SampleRate: 48000, MaxBlock: 128, Tracks: 1, BPMMilli: 120000, MaxVoices: 4}
+		cfg.Track[0] = TrackConfig{Kind: VoicePrepared, Prepared: pack}
+		perf := &seq.Performance{LengthTicks: 1920, Notes: []seq.PerformedNote{{Note: 60, Velocity: 100, EndTick: 1440, Expressions: []seq.PerformedExpression{
+			{Params: seq.Expression{Set: true, Timbre: .5}}, {Tick: 480, Params: seq.Expression{Set: true, Timbre: timbre}},
+		}}}}
+		e, err := New(performanceConfig(cfg, perf))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer e.Close()
+		e.Push(cmd.Command{Op: cmd.OpSelectPattern, Track: 0})
+		e.Push(cmd.Command{Op: cmd.OpPlay, Track: 255})
+		var energy [2]float64
+		var left, right [128]float32
+		for block := 0; block < 180; block++ {
+			e.Render(left[:], right[:])
+			if block < 40 || block >= 80 && block < 140 {
+				continue
+			}
+			for _, x := range left {
+				energy[block/100] += float64(x) * float64(x)
+			}
+		}
+		return energy
+	}
+	dark, neutral, bright := render(.1), render(.5), render(.9)
+	if !(dark[0] > 0 && dark[0] == neutral[0] && bright[0] == neutral[0] && dark[1] < neutral[1]*.7 && bright[1] > neutral[1]*1.3) {
+		t.Fatalf("pack shelf before and after gesture: dark %v, neutral %v, bright %v", dark, neutral, bright)
+	}
+}

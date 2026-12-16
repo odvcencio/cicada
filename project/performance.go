@@ -191,7 +191,9 @@ func validatePerformedTrack(p *Project, track Track, pattern Pattern) error {
 	if !pitched {
 		return fmt.Errorf("performed notes need a pitched instrument on track %s", track.ID)
 	}
-	if samplerTrack {
+	// Pack readers apply per-note timbre after mixing velocity layers.
+	// Plain asset samplers have no corresponding shelf.
+	if samplerTrack && !packTrack {
 		for _, group := range pattern.Performance.Groups {
 			for _, point := range group.Points {
 				if point.Timbre != .5 {

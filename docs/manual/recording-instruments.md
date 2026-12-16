@@ -143,6 +143,12 @@ timing** in Live or **Keep as new layer** after a clip pass. Select a note in
 Clip to set its articulation. In **Note gestures**, edit vibrato depth and
 rate, or edit the same `articulation` and gesture values in Code.
 
+In a performance pattern, set **Timbre** on an individual sample-pack
+note to change its tone as it plays. Try 0.32 at the entrance, 0.65 at
+the crest and 0.4 at the release. The shelf is neutral at 0.5 and affects
+both stereo channels together. Single-asset samplers and portable
+sample-pack images require 0.5.
+
 ### Shape recorded players
 
 Open **Ensemble → Players** and select a part. Studio highlights every
@@ -153,7 +159,7 @@ and overlapping releases. Try four players and twelve voices.
 | --- | --- | --- |
 | Pressure depth | 0.8 | Draw a pressure curve on a long note. The note grows louder and brighter as pressure rises, even with a single recorded layer. |
 | Breath | 0.6 | Detached starts and releases soften. A connected slur keeps its air. |
-| Independence | 0.5 | Two or more players vary their timing within a swell and their sustained level. Each render repeats the same variation. |
+| Independence | 0.5 | Players vary their timing within a swell and their sustained level. On notes with vibrato, each player follows the written rate with up to 8.5% variation at full independence. Each render repeats the same variation. |
 
 Values range from 0 to 1. Zero disables each control. Missing pressure
 gestures preserve the recorded dynamics. An explicit zero pressure plays

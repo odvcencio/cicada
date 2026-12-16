@@ -784,7 +784,7 @@ func (p *Instrument) bandForwardExpression(v *instrumentVoice, clean expression.
 
 // bandSetExpression records band pressure/timbre for a held (or releasing)
 // note and returns the params the core Voice should receive: pitch and
-// vibrato pass through, pressure is owned by the layer morph and timbre by
+// vibrato reach the readers, pressure is owned by the layer morph and timbre by
 // the tilt filter, so neither raises the voice-level timbre error.
 func (p *Instrument) bandSetExpression(v *instrumentVoice, params expression.Params) (expression.Params, error) {
 	if err := params.Validate(); err != nil {
@@ -821,6 +821,7 @@ func (p *Instrument) bandSetExpression(v *instrumentVoice, params expression.Par
 	v.needsBandMix = v.needsBandMix || bv.nLayers > 0 || bv.timbreTgt != .5
 	clean := params
 	clean.Pressure, clean.Timbre = 0, .5
+	clean.VibratoRateHz = bv.phrase.vibratoRate(clean.VibratoRateHz)
 	p.bandForwardExpression(v, clean)
 	return clean, nil
 }

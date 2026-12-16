@@ -126,8 +126,11 @@ acid voices apply pitch expression; pressure and timbre need a graph that uses
 those inputs. Single-asset samplers support bend, vibrato and pressure on
 individual notes and shared groups. Pressure smoothly scales amplitude from
 1× to 2×; bends and vibrato saturate at the resampler's 1/8× and 8× playback
-limits. Sampler timbre is not mapped and non-neutral timbre is rejected. Sample
-packs do not yet support expression. Browser images containing a single-asset
+limits. Single-asset samplers require neutral timbre. In performance patterns,
+sample packs accept per-note bend, vibrato, pressure and timbre. The pack
+mixes the velocity layers before applying a smoothed high shelf. Shared
+gestures remain unavailable for packs. Portable images require 0.5 timbre
+for pack notes. Browser images containing a single-asset
 sampler select the optional modular kernel, enabling later live expression;
 older unflagged sampler images remain playable in the core. Authored four-voice pools and eight-voice graphs also support
 independent live notes. Negotiate `CapabilityLiveIdentity` (bit 20) before

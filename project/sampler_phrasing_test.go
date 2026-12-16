@@ -44,3 +44,30 @@ song { main }
 		}
 	}
 }
+
+func TestPerformedPackTimbreRoundTrip(t *testing.T) {
+	source := `cicada 2
+tempo 120
+sampler desk { pack="packs/horn.json" sha256="` + strings.Repeat("a", 64) + `" root=c4 voices=4 }
+track brass desk {}
+pattern swell performance length = 3840ticks {
+  note 60 at = 0ticks length = 2100ticks velocity = 90 {
+    gesture at = 0ticks bend = 0ct pressure = 0.36 timbre = 0.24;
+    gesture at = 720ticks bend = 0ct pressure = 0.92 timbre = 0.78;
+  }
+}
+arrange { place horn brass swell { at = @1.1.1 length = 1bars } }
+`
+	p := masterProject(t, source)
+	points := p.Patterns[0].Performance.Notes[0].Expressions
+	if len(points) != 2 || points[0].Value.Timbre != .24 || points[1].Value.Timbre != .78 {
+		t.Fatal(points)
+	}
+	src, err := ToSource(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !SemanticEqual(p, masterProject(t, string(src))) {
+		t.Fatalf("lost timbre: %s", src)
+	}
+}
