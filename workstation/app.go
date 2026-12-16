@@ -203,6 +203,7 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	app.Page("GET "+ensemblePath, s.ensemblePage)
 	app.Page("POST "+ensemblePath, s.ensemblePage)
 	app.Page("GET "+vocalPath, s.vocalStudio)
+	app.Mount("POST "+speechPath, http.HandlerFunc(s.vocalSpeech))
 	app.Mount("POST "+vocalRenderPath, http.HandlerFunc(s.vocalRender))
 	app.Page("GET "+foleyPagePath, foleyPage)
 	app.Mount("GET "+foleyMediaPath, http.HandlerFunc(foleyMedia))

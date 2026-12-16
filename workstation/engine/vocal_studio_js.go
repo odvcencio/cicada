@@ -54,7 +54,7 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 	}
 	get := func(selector string) js.Value { return form.Call("querySelector", selector) }
 	field := func(key string) js.Value { return get("[name=" + key + "]") }
-	status, player, save := get("[role=status]"), get("audio"), get("a[download]")
+	status, player, save := get("[role=status]"), get("audio"), get("a[download=\"performance.wav\"]")
 	selectCue, files := field("cue"), field("takes")
 	doc, urls := js.Global().Get("document"), js.Global().Get("URL")
 	var events eventBinder
@@ -139,7 +139,111 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 		selectCue.Set("selectedIndex", idx)
 		syncCue(true)
 	}
+	type madeTake struct {
+		name string
+		blob js.Value
+	}
+	var takes []madeTake
+	var takeURLs []string
+	resetTakes := func() {
+		for _, url := range takeURLs {
+			urls.Call("revokeObjectURL", url)
+		}
+		takes = nil
+		takeURLs = nil
+		if link := get("[data-speech-download]"); workspacePresent(link) {
+			link.Set("hidden", true)
+		}
+	}
+	if speak := field("speak"); workspacePresent(speak) {
+		state := get("[data-speech-state]")
+		link := get("[data-speech-download]")
+		events.on(speak, "click", func(js.Value) {
+			text := strings.TrimSpace(field("script").Get("value").String())
+			if len(text) == 0 || len(text) > 360 {
+				state.Set("textContent", "Enter a line of 1–360 bytes.")
+				return
+			}
+			speak.Set("disabled", true)
+			files.Set("disabled", true)
+			state.Set("textContent", "Generating locally with Eos…")
+			data := js.Global().Get("FormData").New()
+			data.Call("set", "csrf_token", field("csrf_token").Get("value"))
+			data.Call("set", "script", text)
+			go func() {
+				defer func() {
+					if ctx.Err() == nil {
+						speak.Set("disabled", false)
+						files.Set("disabled", false)
+					}
+				}()
+				resp, _, err := fetchJS(ctx, "/media/vocals/v1/speech", "POST", nil, data)
+				if ctx.Err() != nil {
+					return
+				}
+				if err != nil {
+					state.Set("textContent", err.Error())
+					return
+				}
+				if !resp.Get("ok").Bool() {
+					msg, _ := awaitPromiseJS(ctx, resp.Call("text"))
+					if ctx.Err() == nil {
+						state.Set("textContent", msg.String())
+					}
+					return
+				}
+				blob, err := awaitPromiseJS(ctx, resp.Call("blob"))
+				if ctx.Err() != nil {
+					return
+				}
+				if err != nil {
+					state.Set("textContent", err.Error())
+					return
+				}
+				// A new phrase goes after the latest start. Preserve mappings and edits.
+				if s.Bank == nil {
+					s = format.Session{Schema: format.Schema, Seed: 2112, Duration: 8000, Bank: map[string][]format.Take{}}
+				}
+				at := 0
+				for _, c := range s.Cues {
+					gap := 3000
+					for _, t := range takes {
+						if t.name == s.Bank[c.Voice][0].File {
+							gap = (t.blob.Get("size").Int()-44)/96 + 300
+						}
+					}
+					at = max(at, c.At+gap)
+				}
+				key := fmt.Sprintf("eos-%d", int64(js.Global().Get("Date").Call("now").Float()))
+				name := key + ".wav"
+				url := urls.Call("createObjectURL", blob).String()
+				takeURLs = append(takeURLs, url)
+				link.Set("download", name)
+				link.Set("href", url)
+				link.Set("hidden", false)
+				link.Set("textContent", "Save "+name)
+				clear()
+				player.Set("src", url)
+				count := 0
+				for _, v := range s.Bank {
+					count += len(v)
+				}
+				if at >= 60000 || len(s.Cues) >= 256 || count >= 128 {
+					state.Set("textContent", "Session full. Save this WAV to use in another session.")
+					return
+				}
+				takes = append(takes, madeTake{name, blob})
+				s.Bank[key] = []format.Take{{File: name}}
+				s.Cues = append(s.Cues, format.Cue{Voice: key, At: at})
+				s.Duration = min(60000, max(s.Duration, at+(blob.Get("size").Int()-44)/96+1000))
+				refresh(len(s.Cues) - 1)
+				state.Set("textContent", "Added “"+text+"” · save this take before generating the next line.")
+				say("Dry take ready. Press play or render the mix.")
+			}()
+		})
+	}
 	events.on(files, "change", func(js.Value) {
+		resetTakes()
 		clear()
 		s = format.Session{}
 		refresh(-1)
@@ -162,6 +266,9 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 	events.on(selectCue, "change", func(js.Value) { syncCue(true) })
 	events.on(form, "input", func(e js.Value) {
 		el := e.Get("target")
+		if el.Get("name").String() == "script" {
+			return
+		}
 		if el.Equal(selectCue) || el.Equal(files) || el.Equal(sample) {
 			return
 		}
@@ -227,6 +334,17 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 		clear()
 		id := generation
 		body := js.Global().Get("FormData").New(form)
+		body.Call("delete", "script")
+		if field("speak").Truthy() && field("speak").Get("disabled").Bool() {
+			say("Wait for the voice take to finish.")
+			return
+		}
+		if files.Get("files").Length() == 0 {
+			body.Call("delete", "takes")
+		}
+		for _, v := range takes {
+			body.Call("append", "takes", v.blob, v.name)
+		}
 		body.Call("set", "session", text)
 		say("Rendering…")
 		go func() {
@@ -260,5 +378,5 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 			say("Ready · 48 kHz / 24-bit stereo")
 		}()
 	})
-	return enginewasm.HandleFunc(func() { cancel(); events.releaseAll(); clear() }), nil
+	return enginewasm.HandleFunc(func() { cancel(); events.releaseAll(); clear(); resetTakes() }), nil
 }

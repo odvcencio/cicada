@@ -40,6 +40,7 @@ func (s *studioApp) vocalStudio(ctx *server.Context) gosx.Node {
 	}
 	form := el("form", attrs(attr("class", "vocal-director"), attr("action", vocalRenderPath), attr("method", "post"), attr("enctype", "multipart/form-data"), gosx.BoolAttr("data-gosx-native")),
 		hidden("csrf_token", session.Token(ctx.Request)),
+		speechPanel(),
 		el("section", el("h2", txt("Voice bank")), field("Select WAV takes and an optional session JSON", file("takes", ".wav,.json")),
 			el("p", txt("Without a session, each file becomes a phrase. Use the same name before # for alternate takes, like fans#1.wav and fans#2.wav.")),
 			field("Phrase", el("select", attrs(attr("name", "cue")))),

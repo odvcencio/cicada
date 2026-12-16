@@ -2261,6 +2261,10 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 @media (max-width:480px) {
  .vocal-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
+.vocal-director > :is(.vocal-speech,details) { grid-column:1/-1; }
+.vocal-director > details { padding:12px; color:var(--muted); cursor:pointer; }
+.vocal-director .vocal-speech { border-left:3px solid var(--mint); gap:9px; }
+.vocal-speech textarea { resize:vertical; font:inherit; }
 
 .visual-sampler { width:min(100%,72rem); margin:auto; padding:clamp(12px,3vw,34px); }
 .visual-sampler header > a { display:inline-block; margin-bottom:10px; }

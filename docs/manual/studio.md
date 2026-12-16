@@ -974,9 +974,27 @@ vocal chain** on the caller if the consonants need more control.
    To replace a performance, substitute a WAV with the same filename.
 
 Vocal Studio works separately from the open song. Files go to the Studio
-server for rendering. It uses the takes you supply and does not synthesize
-speech from text. To map several pitches and intensities to a single voice,
+server for rendering. To map several pitches and intensities to a single voice,
 see [vocal sessions](agents.md#vocal-sessions).
+
+### Generate a take with a local Eos voice
+
+1. Start Eos speech on `127.0.0.1` with `--open-text` and a voice you have
+   permission to use. Use a trusted machine. Other local applications can
+   also reach this port.
+2. Start Studio in the project directory with your port and voice name.
+   For example, run
+   `CICADA_EOS_PORT=28461 CICADA_EOS_VOICE=announcer cicada studio main.cicada`.
+3. As the Studio owner, open **Vocal Studio**. Enter one short line
+   (up to 360 UTF-8 bytes) in **Announcer script** and press **Generate take**.
+   Play the dry recording and save the WAV before generating the next line.
+4. Adjust the new cue, then render the preview. Save the session JSON and
+   keep its WAV files together. The session uses those files on replay
+   so listeners need neither Eos nor your voice model.
+
+The Studio host sends the script to its loopback speech service. It keeps
+the model out of the song. Generation requires a complete mono 24 kHz PCM
+response. If a phrase cuts off, split it into shorter lines.
 
 ### Record, import and reuse sounds
 
