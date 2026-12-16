@@ -1182,14 +1182,17 @@ var intentDocs = map[string]typeDoc{
 	},
 	"SetSectionSize": {
 		Meaning: "sets the number of players that sound each note of a recorded instrument on the desktop",
-		Notes:   "All tracks using the sampler change. Reserve enough voices for chords and overlapping releases.",
+		Notes:   "All tracks using the sampler change. Reserve enough voices for chords and overlapping releases. Optional phrasing controls range from 0 to 1. Omit one to keep its value.",
 		Examples: []string{
-			"{\"kind\":\"setsectionsize\",\"name\":\"grand\",\"players\":4,\"voices\":12}",
+			"{\"kind\":\"setsectionsize\",\"name\":\"grand\",\"players\":4,\"voices\":12,\"pressure_depth\":0.8,\"independence\":0.5}",
 		},
 		Fields: map[string]string{
-			"Name":    "a sample-pack sampler owned by the project",
-			"Players": "players per note, 1–16",
-			"Voices":  "total voices reserved on each track, players to 32",
+			"Breath":        "soften detached entrances and releases",
+			"Independence":  "independent phrasing for two or more players",
+			"Name":          "a sample-pack sampler owned by the project",
+			"Players":       "players per note, 1–16",
+			"PressureDepth": "gain and brightness response to pressure",
+			"Voices":        "total voices reserved on each track, players to 32",
 		},
 	},
 	"SetSharedExpression": {

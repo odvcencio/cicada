@@ -113,7 +113,7 @@ func TestLibListStdProjectAndUserWithoutScores(t *testing.T) {
 	if err := libCommand([]string{"list"}, &output); err != nil {
 		t.Fatal(err)
 	}
-	expected := "project\tdemo/tone\nuser\tdemo/tone\nstd\tstd/drum-machines\nstd\tstd/drums\nstd\tstd/dynamics\nstd\tstd/fx\nstd\tstd/keys\nstd\tstd/presets\nstd\tstd/synth\nstd\tstd/transitions\n"
+	expected := "project\tdemo/tone\nuser\tdemo/tone\nstd\tstd/drum-machines\nstd\tstd/drums\nstd\tstd/dynamics\nstd\tstd/fx\nstd\tstd/keys\nstd\tstd/palette\nstd\tstd/presets\nstd\tstd/synth\nstd\tstd/transitions\n"
 	if output.String() != expected {
 		t.Fatalf("list: %s", &output)
 	}
@@ -431,5 +431,39 @@ func TestProjectRootNamedLibKeepsCLIWorkflows(t *testing.T) {
 	}
 	if p, err := loadProject(main); err != nil || p == nil {
 		t.Errorf("formatted named-lib project does not load: %v", err)
+	}
+}
+
+func TestLibNewFromPalette(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "lib", "lab", "tones")
+	var log bytes.Buffer
+	for _, args := range [][]string{
+		{"lab/tones", "--dir", dir, "--from", "user/sounds"},
+		{"lab/tones", "--dir", dir, "--from", "std/missing"},
+		{"lab/tones", "--dir", dir, "--from", "std/../keys"},
+		{"lab/tones", "--dir", dir, "--from", "std/synth", "--from", "std/palette"},
+	} {
+		if err := libNewCommand(args, &log); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+	args := []string{"lab/tones", "--from", "std/palette", "--dir", dir}
+	if err := libNewCommand(args, &log); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "palette.cicada")
+	data, err := os.ReadFile(src)
+	if err != nil || !bytes.Contains(data, []byte("instrument veil")) {
+		t.Fatalf("copy: %v", err)
+	}
+	if err = os.WriteFile(src, []byte("my edit"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err = libNewCommand(args, &log); err == nil {
+		t.Fatal("replaced an edited library")
+	}
+	if data, err = os.ReadFile(src); err != nil || string(data) != "my edit" {
+		t.Fatalf("lost edit: %v", err)
 	}
 }

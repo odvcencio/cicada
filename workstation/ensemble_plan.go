@@ -29,7 +29,23 @@ func ensemblePlan(p *project.Project, f url.Values) ([]edit.Intent, error) {
 		if bad != nil {
 			return nil, bad
 		}
-		return []edit.Intent{&edit.SetSectionSize{Name: f.Get("sampler"), Players: players, Voices: voices}}, nil
+		op := &edit.SetSectionSize{Name: f.Get("sampler"), Players: players, Voices: voices}
+		for _, c := range []struct {
+			key  string
+			dest **float64
+		}{
+			{"pressure_depth", &op.PressureDepth}, {"breath", &op.Breath}, {"independence", &op.Independence},
+		} {
+			if !f.Has(c.key) {
+				continue
+			}
+			n, err := strconv.ParseFloat(f.Get(c.key), 64)
+			if err != nil || !(n >= 0 && n <= 1) {
+				return nil, fmt.Errorf("Enter a number from 0 to 1 for %s.", c.key)
+			}
+			*c.dest = &n
+		}
+		return []edit.Intent{op}, nil
 	case "conductor":
 		first, last, start, end, low, high := number("first"), number("last"), number("start"), number("end"), number("low"), number("high")
 		if bad != nil {

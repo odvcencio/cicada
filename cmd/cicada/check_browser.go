@@ -74,6 +74,9 @@ func usesBandFeatures(cfg *engine.Config) (reason string) {
 			return "kit lanes bound to sample packs"
 		}
 		if pack, ok := spec.Prepared.(*engine.PackFactory); ok && pack != nil {
+			if pack.Phrasing.Enabled() {
+				return "expressive phrasing on recorded samplers"
+			}
 			if pack.Players > 1 {
 				return "recorded sections with multiple players"
 			}

@@ -58,7 +58,7 @@ func TestPMOffsetAndInvalidControls(t *testing.T) {
 		t.Fatalf("offset is not radians: %g vs %g", got, want)
 	}
 	for _, value := range []float32{float32(math.NaN()), float32(math.Inf(1))} {
-		v.program.Nodes[1].Value = value // simulate a non-finite upstream result
+		v.SetConstant(1, value) // simulate a non-finite upstream result
 		if got := v.Next(); got != 0 || math.IsNaN(float64(v.states[4].phase)) {
 			t.Fatalf("invalid control poisoned PM: %g", got)
 		}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"m31labs.dev/cicada/host/instrumentpack"
+	"m31labs.dev/cicada/host/kernelimage"
 	"m31labs.dev/cicada/host/schedule"
 	"m31labs.dev/cicada/internal/testpack"
 	"m31labs.dev/cicada/kernel/engine"
@@ -164,5 +165,26 @@ func TestRecordedSectionScore(t *testing.T) {
 		if a.Players != count || a.VoiceCount() != 8 || count > 1 && a.Config.Humanize.Seed == b.Config.Humanize.Seed {
 			t.Fatal("lost independent section settings")
 		}
+	}
+}
+
+func TestPackPhrasingNativeOnly(t *testing.T) {
+	dir := t.TempDir()
+	p := packProject(t, testpack.Write(t, dir, testpack.Options{}))
+	s := &p.Samplers[0]
+	s.PressureDepth, s.Breath = .8, .34
+	cfg, err := schedule.Compile(p, dir, 48000, 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := cfg.Track[0].Prepared.(*engine.PackFactory)
+	if f.Phrasing.PressureDepth != .8 || f.Phrasing.Breath != .34 {
+		t.Fatalf("lost phrasing: %+v", f.Phrasing)
+	}
+	if _, err := f.NewStereoVoice(48000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kernelimage.Encode(cfg); err == nil || !strings.Contains(err.Error(), "phrasing") {
+		t.Fatalf("image dropped phrasing: %v", err)
 	}
 }

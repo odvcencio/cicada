@@ -7,6 +7,9 @@ package graph
 func (v *Voice) SetConstant(node int, value float32) {
 	if node >= 0 && node < int(v.program.Len) && v.program.Nodes[node].Op == Constant {
 		v.program.Nodes[node].Value = value
+		if planned {
+			v.values[node] = value
+		}
 	}
 }
 

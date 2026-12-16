@@ -170,10 +170,10 @@ func studioLibraryPins(scorePath string, source []byte) (*project.Sources, studi
 
 func libraryReference(item studioLibraryItem) string { return path.Base(item.Path) + "." + item.Name }
 
-func libraryTarget(sources *project.Sources, item studioLibraryItem) (string, error) {
+func libraryTarget(sources *project.Sources, item studioLibraryItem) (string, *notation.Instrument, error) {
 	score, ds := notation.ParseFiles(sources.Files, 2)
 	if score == nil {
-		return "", fmt.Errorf("library declarations could not be parsed: %v", ds)
+		return "", nil, fmt.Errorf("library declarations could not be parsed: %v", ds)
 	}
 	name := strings.ReplaceAll(item.Path, "/", ".") + "." + item.Name
 	if preset, ok := notation.FindPreset(score, name); ok {
@@ -181,9 +181,31 @@ func libraryTarget(sources *project.Sources, item studioLibraryItem) (string, er
 	}
 	kind, ok := notation.PresetTarget(score, name)
 	if !ok {
-		return "", fmt.Errorf("library item has no supported target")
+		return "", nil, fmt.Errorf("library item has no supported target")
 	}
-	return kind, nil
+	if item.Kind == "instrument" {
+		for i := range score.Instruments {
+			if score.Instruments[i].Name == name {
+				return kind, &score.Instruments[i], nil
+			}
+		}
+	}
+	return kind, nil, nil
+}
+
+// A copied or authored instrument can offer the same sweep as std/palette.
+// Require the full control set so a lone param named morph keeps its default.
+func palettePreview(inst *notation.Instrument) bool {
+	if inst == nil {
+		return false
+	}
+	have := map[string]bool{}
+	for _, p := range inst.Params {
+		if p.Unit == "" || p.Name == "release" {
+			have[p.Name] = true
+		}
+	}
+	return have["morph"] && have["colour"] && have["motion"] && have["release"]
 }
 
 func libraryEffectKind(sources *project.Sources, item studioLibraryItem) string {
@@ -207,18 +229,35 @@ func libraryEffectKind(sources *project.Sources, item studioLibraryItem) string 
 }
 
 func studioLibraryPreviewProject(scorePath string, item studioLibraryItem) (*project.Project, []byte, error) {
+	return libraryAudition(scorePath, item, false)
+}
+
+func libraryAudition(scorePath string, item studioLibraryItem, portable bool) (*project.Project, []byte, error) {
 	source := []byte(fmt.Sprintf("cicada 2\ntempo 120\nkey c minor\nimport %q\n", item.Path))
 	sources, _, err := studioLibraryPins(scorePath, source)
 	if err != nil {
 		return nil, nil, err
 	}
-	kind, err := libraryTarget(sources, item)
+	kind, inst, err := libraryTarget(sources, item)
 	if err != nil {
 		return nil, nil, err
 	}
 	ref := libraryReference(item)
 	binding := "track preview " + ref + " {}\n"
 	pattern := "pattern phrase { c3 . . . g3 . . . c3 . . . g3 . . . }\n"
+	scene := "scene audition { preview=phrase }\nsong { audition }\n"
+	sweep := palettePreview(inst)
+	if sweep && portable {
+		// The portable ABI fixes graph parameters for the life of a track.
+		// Repeat the same half-bar on a second track at the other endpoint.
+		binding = "track preview " + ref + " { morph = 0 }\ntrack alternate " + ref + " { morph = 1 }\n"
+		pattern = "pattern phrase { c3 - - . g3 - - . . . . . . . . . }\npattern reply { . . . . . . . . c3 - - . g3 - - . }\n"
+		scene = "scene audition { preview=phrase alternate=reply }\nsong { audition }\n"
+	} else if sweep {
+		binding = "track preview " + ref + " { morph = 0 }\n" +
+			"automate preview.morph { @1.1.1 0 @1.4.1 1 smooth }\n"
+		pattern = "pattern phrase { c3 - - . g3 - c4 - - . g3 . c3 - - . }\n"
+	}
 	if kind == "kit" || kind == "drums" {
 		pattern = libraryPreviewBeat(sources, item)
 		if kind == "drums" {
@@ -247,7 +286,7 @@ func studioLibraryPreviewProject(scorePath string, item studioLibraryItem) (*pro
 			binding += "track preview piano { insert=" + ref + " }\n"
 		}
 	}
-	source = append(source, []byte(binding+pattern+"scene audition { preview=phrase }\nsong { audition }\n")...)
+	source = append(source, []byte(binding+pattern+scene)...)
 	_, pins, err := studioLibraryPins(scorePath, source)
 	if err != nil {
 		return nil, nil, err
@@ -320,7 +359,7 @@ func (s *studio) libraryPreview(w http.ResponseWriter, r *http.Request) {
 	item, _, err := studioLibrarySelection(s.path, edit.Path, edit.Item)
 	var p *project.Project
 	if err == nil {
-		p, _, err = studioLibraryPreviewProject(s.path, item)
+		p, _, err = libraryAudition(s.path, item, edit.Mode == "browser")
 	}
 	if err != nil {
 		studioJSON(w, 422, map[string]any{"error": err.Error()})
@@ -396,7 +435,7 @@ func (s *studio) libraryInsert(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return edits.Envelope{}, err
 		}
-		kind, err := libraryTarget(sources, item)
+		kind, _, err := libraryTarget(sources, item)
 		if err != nil {
 			return edits.Envelope{}, err
 		}

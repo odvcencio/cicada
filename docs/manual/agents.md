@@ -1716,6 +1716,23 @@ second sound's share at the ends of the velocity range. Each runs from 0 to
 `soft_mix` and `hard_mix` first for live control, then the two sets of
 controls prefixed with `a_` and `b_`. The track and instrument share one Undo.
 
+For a sound map, set `params` to `{"blend_x": 0.5, "blend_y": 0.5}` to
+start in the center. Both coordinates run from 0 to 1. X increases to
+the right and Y increases upward. The four corners of each preset are
+listed below. [Automating a map](studio.md#blend-four-tones-in-one-voice)
+uses the same controls.
+
+| Preset | (0, 0) | (1, 0) | (0, 1) | (1, 1) |
+| --- | --- | --- | --- | --- |
+| `canopy` | Rosewood | Bamboo | Gourd | Porcelain |
+| `circuit` | Suitcase | Clav | Tine | Drawbar |
+| `harbour` | Flute | Ocarina | Clarinet | Double reed |
+| `frost` | Celesta | Crotale | Chime | Glass |
+| `orbit` | Hollow | Brass | Organ | Laser |
+| `undertone` | Sub | Electric | Upright | Growl |
+| `loom` | Cellos | Fiddle | Flautando | At bridge |
+| `ember` | Harp | Mandolin | Koto | Twelve-string |
+
 `cicada explain <owner>.<name> --json` gives one control and its owner, and
 `cicada explain <owner> --json` an owner and its controls (`cicada.explain.v1`,
 with `kind` `control` or `owner`). When a name is also a language construct

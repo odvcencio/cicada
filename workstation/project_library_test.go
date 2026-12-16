@@ -14,6 +14,7 @@ import (
 func TestLibraryInsertReviewsSoundChangesAtTheRefusedRevisions(t *testing.T) {
 	const revisions = `[{"path":"main.cicada","revision":"shown"}]`
 	var inserts []map[string]any
+	var preview map[string]string
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/workspace":
@@ -23,6 +24,11 @@ func TestLibraryInsertReviewsSoundChangesAtTheRefusedRevisions(t *testing.T) {
 				t.Error("library search lost its filters", r.URL.Query())
 			}
 			io.WriteString(w, `{"items":[{"path":"std/synth","kind":"instrument","name":"glassbass"}]}`)
+		case "/api/library/preview":
+			if err := json.NewDecoder(r.Body).Decode(&preview); err != nil {
+				t.Error(err)
+			}
+			io.WriteString(w, `{"durationMs":2000}`)
 		case "/api/library/insert":
 			var input map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
@@ -55,12 +61,26 @@ func TestLibraryInsertReviewsSoundChangesAtTheRefusedRevisions(t *testing.T) {
 	back := "/studio?placement=opening&tab=mixer"
 	form := url.Values{"back": {back}, "q": {"glass"}, "kind": {"instrument"}}
 	page := getPage(t, client, app.URL+libraryPath+"?"+form.Encode())
+	if !strings.Contains(page, "formnovalidate") {
+		t.Fatal("preview requires an insertion track")
+	}
 	form.Set("csrf_token", tokenFromPage(t, page))
 	form.Set("item", "std/synth#glassbass")
 	form.Set("track", "lead")
 	form.Set("revision", "shown")
 	form.Set("source_revision", "sources")
 	form.Set("generation", "0")
+	form.Set("action", "preview")
+	form.Del("track")
+	response := post(t, client, app.URL+libraryPath, form, false, app.URL)
+	notice, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || response.StatusCode != 200 || !strings.Contains(string(notice), "Previewing glassbass") || len(inserts) != 0 || preview["mode"] != "native" || preview["item"] != "glassbass" || preview["path"] != "std/synth" || preview["revision"] != "shown" {
+		t.Fatalf("preview: %d %v", response.StatusCode, preview)
+	}
+	form.Set("csrf_token", tokenFromPage(t, string(notice)))
+	form.Del("action")
+	form.Set("track", "lead")
 	review := post(t, client, app.URL+libraryPath, form, false, app.URL)
 	body, err := io.ReadAll(review.Body)
 	if err != nil || review.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "acid plays the accent") || !strings.Contains(string(body), "Accept changes and insert") || len(inserts) != 1 || inserts[0]["acceptChanges"] != nil {

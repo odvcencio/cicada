@@ -20,6 +20,12 @@ func (p *PackFactory) newSectionVoice(rate int) (StereoVoice, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.Phrasing.Independence != 0 && p.Players < 2 {
+		return nil, engineError("independent phrasing requires at least two players")
+	}
+	if err := inst.SetPhrasing(p.Phrasing); err != nil {
+		return nil, err
+	}
 	v := &packVoice{instrument: inst, section: section}
 	v.initDiagMeta(p)
 	return v, nil

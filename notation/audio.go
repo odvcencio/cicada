@@ -38,9 +38,10 @@ type Clip struct {
 }
 
 type Sampler struct {
-	Name, Asset, Mode         string
-	Pack, SHA256              string
-	RootMIDI, Voices, Players int
+	Name, Asset, Mode                   string
+	Pack, SHA256                        string
+	RootMIDI, Voices, Players           int
+	PressureDepth, Independence, Breath float64
 	// Optional amplitude envelope overrides for a pack sampler. Times are
 	// milliseconds, sustain is 0..1. Nil keeps the pack manifest's value.
 	// Release alone is also allowed on a single-asset sampler.
@@ -308,7 +309,7 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 					break
 				}
 			}
-			f := fields(sampler.Params, required, []string{"asset", "root", "mode", "voices", "players", "pack", "sha256", "attack", "decay", "sustain", "release"}, "CICADA-SAMPLER-PARAM", sampler.Position)
+			f := fields(sampler.Params, required, []string{"asset", "root", "mode", "voices", "players", "pressure_depth", "independence", "breath", "pack", "sha256", "attack", "decay", "sustain", "release"}, "CICADA-SAMPLER-PARAM", sampler.Position)
 			sampler.Pack, _ = strconv.Unquote(f["pack"].Value)
 			sampler.SHA256, _ = strconv.Unquote(f["sha256"].Value)
 			sampler.Asset = f["asset"].Value
@@ -320,6 +321,20 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 			sampler.Players = 0
 			if players, ok := f["players"]; ok {
 				sampler.Players = int(integer(players, 1, 16, "CICADA-SAMPLER-PARAM"))
+			}
+			for _, control := range []struct {
+				key   string
+				value *float64
+			}{{"pressure_depth", &sampler.PressureDepth}, {"independence", &sampler.Independence}, {"breath", &sampler.Breath}} {
+				*control.value = 0
+				if param, ok := f[control.key]; ok {
+					value, err := strconv.ParseFloat(param.Value, 64)
+					if err != nil || !(value >= 0 && value <= 1) || sampler.Pack == "" {
+						add("CICADA-SAMPLER-PARAM", control.key+" from 0 to 1 on a recorded pack", param.Value, param.ValuePosition)
+						continue
+					}
+					*control.value = value
+				}
 			}
 			sampler.AttackMS, sampler.DecayMS, sampler.Sustain, sampler.ReleaseMS = nil, nil, nil, nil
 			for _, env := range []struct {
@@ -364,6 +379,16 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 		}
 		if sampler.Players < 0 || sampler.Players > 16 || sampler.Players > sampler.Voices || sampler.Players != 0 && sampler.Pack == "" {
 			add("CICADA-SAMPLER-PARAM", "1 to 16 players on a pack sampler with at least one voice per player", fmt.Sprintf("%d players, %d voices", sampler.Players, sampler.Voices), audioFieldPosition(sampler.Params, "players", sampler.Position))
+		}
+		if sampler.Params == nil {
+			for _, x := range [...]float64{sampler.PressureDepth, sampler.Independence, sampler.Breath} {
+				if !(x >= 0 && x <= 1) || x != 0 && sampler.Pack == "" {
+					add("CICADA-SAMPLER-PARAM", "phrasing from 0 to 1 on a recorded pack", fmt.Sprint(x), sampler.Position)
+				}
+			}
+		}
+		if sampler.Independence != 0 && sampler.Players < 2 {
+			add("CICADA-SAMPLER-PARAM", "independence needs at least two players", fmt.Sprintf("%d players", sampler.Players), audioFieldPosition(sampler.Params, "independence", sampler.Position))
 		}
 		if sampler.RootMIDI < 12 || sampler.RootMIDI > 95 || sampler.Mode != "oneshot" && sampler.Mode != "loop" || sampler.Voices < 1 || sampler.Voices > 32 {
 			add("CICADA-SAMPLER-PARAM", "absolute root c0..b6, mode oneshot or loop, voices 1..32", fmt.Sprintf("root MIDI=%d mode=%q voices=%d", sampler.RootMIDI, sampler.Mode, sampler.Voices), sampler.Position)
@@ -485,7 +510,7 @@ func ValidateAudio(s *Score) []Diagnostic {
 	}
 	for i, v := range s.Samplers {
 		resolved := samplers[i]
-		if v.Pack != resolved.Pack || v.SHA256 != resolved.SHA256 || v.Asset != resolved.Asset || v.RootMIDI != resolved.RootMIDI || v.Mode != resolved.Mode || v.Voices != resolved.Voices || !sameOptional(v.AttackMS, resolved.AttackMS) || !sameOptional(v.DecayMS, resolved.DecayMS) || !sameOptional(v.Sustain, resolved.Sustain) || !sameOptional(v.ReleaseMS, resolved.ReleaseMS) {
+		if v.Pack != resolved.Pack || v.SHA256 != resolved.SHA256 || v.Asset != resolved.Asset || v.RootMIDI != resolved.RootMIDI || v.Mode != resolved.Mode || v.Voices != resolved.Voices || v.Players != resolved.Players || v.PressureDepth != resolved.PressureDepth || v.Independence != resolved.Independence || v.Breath != resolved.Breath || !sameOptional(v.AttackMS, resolved.AttackMS) || !sameOptional(v.DecayMS, resolved.DecayMS) || !sameOptional(v.Sustain, resolved.Sustain) || !sameOptional(v.ReleaseMS, resolved.ReleaseMS) {
 			ds = append(ds, audioDiagnostic("CICADA-SAMPLER-PARAM", fmt.Sprintf("source asset=%s root=%d mode=%s voices=%d", resolved.Asset, resolved.RootMIDI, resolved.Mode, resolved.Voices), fmt.Sprintf("typed asset=%s root=%d mode=%s voices=%d", v.Asset, v.RootMIDI, v.Mode, v.Voices), v.Position))
 		}
 	}

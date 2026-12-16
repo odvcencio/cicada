@@ -521,3 +521,32 @@ func TestBandShortFilter32MultiLayerMorphAndChoke(t *testing.T) {
 	renderFrames(p, 2000)
 	_ = h2
 }
+
+func TestEnsembleFinishesLoopPhaseAfterLastSilentLayer(t *testing.T) {
+	soft := mappedZone(.2, 32, 0, 0, 1, false)
+	loud := mappedZone(.8, 96, 0, 0, 1, false)
+	soft.Region.LoopStart, loud.Region.LoopStart = 256, 1024
+	p := newMapped(t, []Zone{soft, loud}, DefaultInstrumentConfig())
+	var dst [2]Handle
+	notes, err := p.NoteOnEnsembleInto(dst[:], 60, 32, SectionDeskConfig{Desks: 2, Seed: 7}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := p.bandVoiceAt(notes[0].Slot)
+	renderFrames(p, 512)
+	if !b.loopPhasePend || b.nLayers != 1 || b.layers[0].loopDone {
+		t.Fatal("stopped before the quiet layer reached its loop")
+	}
+	renderFrames(p, 800)
+	if b.loopPhasePend || !b.layers[0].loopDone {
+		t.Fatal("phase work still pending after both loop starts")
+	}
+	if err := p.SetExpression(notes[0], expression.Params{Set: true, Pressure: 1, Timbre: .5}); err != nil {
+		t.Fatal(err)
+	}
+	before := b.layers[0].voice.phase
+	p.NextStereo()
+	if b.layers[0].voice.phase == before {
+		t.Fatal("silent reader stopped after phase alignment")
+	}
+}

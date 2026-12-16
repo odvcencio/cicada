@@ -60,6 +60,26 @@ func designSlider(name, label, value, unit, low, high, step, hint string) gosx.N
 		gosx.El("output", gosx.Text(value+unit)))
 }
 
+// The map uses the same two form fields as the keyboard-accessible sliders.
+// Corner buttons are shortcuts, never a second set of saved coordinates.
+func designMap(p instrument.Patch) gosx.Node {
+	corners, ok := p.Corners()
+	if !ok {
+		return gosx.Fragment()
+	}
+	row := func(y int) gosx.Node {
+		var buttons []gosx.Node
+		for x := 0; x < 2; x++ {
+			buttons = append(buttons, gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-map-corner", fmt.Sprintf("%d,%d", x, y))), gosx.Text(corners[2*y+x])))
+		}
+		return gosx.El("div", gosx.Attrs(gosx.Attr("class", "map-row")), gosx.Fragment(buttons...))
+	}
+	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "sound-map"), gosx.Attr("role", "group"), gosx.Attr("aria-label", p.Name+" sound map")),
+		row(1),
+		gosx.El("div", gosx.Attrs(gosx.BoolAttr("data-map-pad"), gosx.Attr("aria-hidden", "true"), gosx.Attr("title", "Drag to blend the four sounds, or use the X and Y sliders.")), gosx.El("span")),
+		row(0))
+}
+
 func designPart(id, selected string) gosx.Node {
 	var options, panes []gosx.Node
 	if id == "b" {
@@ -88,6 +108,7 @@ func designPart(id, selected string) gosx.Node {
 		}
 		panes = append(panes, gosx.El("fieldset", gosx.Attrs(attrs...),
 			gosx.El("p", gosx.Text(p.Description)),
+			designMap(p),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "design-envelope")),
 				gosx.El("canvas", gosx.Attrs(gosx.Attr("width", "720"), gosx.Attr("height", "160"), gosx.Attr("aria-label", "Amplitude envelope for "+p.Name))),
 				gosx.El("span", gosx.Text(mode))),

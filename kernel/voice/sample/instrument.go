@@ -121,6 +121,7 @@ type instrumentVoice struct {
 	amp, filter                           envState
 	attackMS, releaseMS                   float64
 	active, off, deferred, releaseStarted bool
+	morphOn, needsBandMix                 bool
 	delay, age                            int
 	cutoffLow, cutoffHigh                 float64
 	filterL, filterR                      float64
@@ -813,24 +814,28 @@ func (p *Instrument) NextStereo() (float32, float32) {
 		if v.active && v.delay > 0 {
 			v.delay--
 		} else if v.active {
-			ampParams := p.config.Amp
-			if sampleExpressionEnabled {
-				if v.attackMS != 0 {
-					ampParams.Attack = v.attackMS
+			// The sustain level is fixed for the life of this note. Resume
+			// advancing the envelope on the first release frame.
+			amp := v.amp.level
+			if !sampleBandEnabled || v.amp.stage != 2 || v.off {
+				ampParams := p.config.Amp
+				if sampleExpressionEnabled {
+					if v.attackMS != 0 {
+						ampParams.Attack = v.attackMS
+					}
+					if v.releaseMS != 0 {
+						ampParams.Release = v.releaseMS
+					}
 				}
-				if v.releaseMS != 0 {
-					ampParams.Release = v.releaseMS
+				if v.choked {
+					ampParams.Release = 2
+					if sampleBandEnabled {
+						ampParams.Release = p.bandChokeMS()
+					}
 				}
+				amp = v.amp.next(ampParams, p.rate, v.off)
 			}
-			if v.choked {
-				ampParams.Release = 2
-				if sampleBandEnabled {
-					ampParams.Release = p.bandChokeMS()
-				}
-			}
-			amp := v.amp.next(ampParams, p.rate, v.off)
-			filter := v.filter.next(p.config.Filter, p.rate, v.off)
-			if sampleBandEnabled {
+			if sampleBandEnabled && v.morphOn {
 				p.bandBeforeRender(i, v)
 			}
 			attackActive, releaseActive := false, false
@@ -849,10 +854,11 @@ func (p *Instrument) NextStereo() (float32, float32) {
 					releaseActive = releaseActive || v.release[j].Active()
 				}
 			}
-			if sampleBandEnabled {
+			if sampleBandEnabled && v.needsBandMix {
 				l, r = p.bandMix(i, v, l, r)
 			}
 			if p.config.Cutoff > 0 {
+				filter := v.filter.next(p.config.Filter, p.rate, v.off)
 				alpha := v.cutoffLow + float64((v.cutoffHigh-v.cutoffLow)*filter)
 				v.filterL += float64((l - v.filterL) * alpha)
 				v.filterR += float64((r - v.filterR) * alpha)

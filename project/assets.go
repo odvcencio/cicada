@@ -38,14 +38,17 @@ type Clip struct {
 	Reverse      bool   `json:"reverse,omitempty" cicada:"Play the region backwards" introduced:"cicada.project/2"`
 }
 type Sampler struct {
-	Pack     string `json:"pack,omitempty" cicada:"Project-relative instrument pack manifest" introduced:"cicada.project/2"`
-	SHA256   string `json:"sha256,omitempty" cicada:"SHA-256 of instrument pack manifest" introduced:"cicada.project/2"`
-	Name     string `json:"name" cicada:"Sampler instrument name"`
-	Asset    string `json:"asset" cicada:"Single full-asset region"`
-	RootMIDI int    `json:"root_midi" cicada:"Root MIDI note" range:"12..95"`
-	Mode     string `json:"mode" cicada:"oneshot or full-region loop"`
-	Players  int    `json:"players,omitempty" cicada:"Native section players per note for a recorded pack" range:"1..16" default:"1" introduced:"cicada.project/2"`
-	Voices   int    `json:"voices" cicada:"Maximum simultaneous voices" range:"1..32"`
+	Pack          string  `json:"pack,omitempty" cicada:"Project-relative instrument pack manifest" introduced:"cicada.project/2"`
+	SHA256        string  `json:"sha256,omitempty" cicada:"SHA-256 of instrument pack manifest" introduced:"cicada.project/2"`
+	Name          string  `json:"name" cicada:"Sampler instrument name"`
+	Asset         string  `json:"asset" cicada:"Single full-asset region"`
+	RootMIDI      int     `json:"root_midi" cicada:"Root MIDI note" range:"12..95"`
+	Mode          string  `json:"mode" cicada:"oneshot or full-region loop"`
+	PressureDepth float64 `json:"pressure_depth,omitempty" cicada:"Pressure response of gain and brightness" range:"0..1" default:"0" introduced:"cicada.project/2"`
+	Independence  float64 `json:"independence,omitempty" cicada:"Independent phrasing of recorded players" range:"0..1" default:"0" introduced:"cicada.project/2"`
+	Breath        float64 `json:"breath,omitempty" cicada:"Breath onset and release shaping" range:"0..1" default:"0" introduced:"cicada.project/2"`
+	Players       int     `json:"players,omitempty" cicada:"Native section players per note for a recorded pack" range:"1..16" default:"1" introduced:"cicada.project/2"`
+	Voices        int     `json:"voices" cicada:"Maximum simultaneous voices" range:"1..32"`
 	// Optional pack envelope overrides; absent keeps the manifest value.
 	AttackMS  *float64 `json:"attack_ms,omitempty" cicada:"Pack amplitude attack override" unit:"ms" range:"0..5000" introduced:"cicada.project/2"`
 	DecayMS   *float64 `json:"decay_ms,omitempty" cicada:"Pack amplitude decay override" unit:"ms" range:"0..10000" introduced:"cicada.project/2"`
@@ -179,7 +182,7 @@ func lowerAudio(p *Project, s *notation.Score) {
 		p.Clips = append(p.Clips, Clip{Name: c.Name, Asset: c.Asset, StartFrame: c.StartFrame, EndFrame: c.EndFrame, GainDB: c.GainDB, FadeInFrames: c.FadeInFrames, FadeOutFrames: c.FadeOutFrames, FadeInShape: c.FadeInShape, FadeOutShape: c.FadeOutShape, Reverse: c.Reverse})
 	}
 	for _, v := range s.Samplers {
-		p.Samplers = append(p.Samplers, Sampler{Name: v.Name, Asset: v.Asset, RootMIDI: v.RootMIDI, Mode: v.Mode, Voices: v.Voices, Players: v.Players, Pack: v.Pack, SHA256: v.SHA256, AttackMS: v.AttackMS, DecayMS: v.DecayMS, Sustain: v.Sustain, ReleaseMS: v.ReleaseMS})
+		p.Samplers = append(p.Samplers, Sampler{Name: v.Name, Asset: v.Asset, RootMIDI: v.RootMIDI, Mode: v.Mode, Voices: v.Voices, Players: v.Players, PressureDepth: v.PressureDepth, Independence: v.Independence, Breath: v.Breath, Pack: v.Pack, SHA256: v.SHA256, AttackMS: v.AttackMS, DecayMS: v.DecayMS, Sustain: v.Sustain, ReleaseMS: v.ReleaseMS})
 	}
 }
 func validateAudioProject(p *Project) error {
@@ -203,7 +206,7 @@ func validateAudioProject(p *Project) error {
 		if !validID(v.Name) {
 			return fmt.Errorf("invalid sampler name %q", v.Name)
 		}
-		s.Samplers = append(s.Samplers, notation.Sampler{Pack: v.Pack, SHA256: v.SHA256, Name: v.Name, Asset: v.Asset, RootMIDI: v.RootMIDI, Mode: v.Mode, Voices: v.Voices, Players: v.Players, AttackMS: v.AttackMS, DecayMS: v.DecayMS, Sustain: v.Sustain, ReleaseMS: v.ReleaseMS})
+		s.Samplers = append(s.Samplers, notation.Sampler{Pack: v.Pack, SHA256: v.SHA256, Name: v.Name, Asset: v.Asset, RootMIDI: v.RootMIDI, Mode: v.Mode, Voices: v.Voices, Players: v.Players, PressureDepth: v.PressureDepth, Independence: v.Independence, Breath: v.Breath, AttackMS: v.AttackMS, DecayMS: v.DecayMS, Sustain: v.Sustain, ReleaseMS: v.ReleaseMS})
 	}
 	if ds := notation.ValidateAudio(s); len(ds) > 0 {
 		return fmt.Errorf("%s: %s", ds[0].Code, ds[0].Message)
@@ -263,6 +266,14 @@ func audioSource(p *Project) []string {
 			envelope := ""
 			if v.Players > 0 {
 				envelope = fmt.Sprintf("\n  players = %d", v.Players)
+			}
+			for _, c := range []struct {
+				name  string
+				value float64
+			}{{"pressure_depth", v.PressureDepth}, {"independence", v.Independence}, {"breath", v.Breath}} {
+				if c.value != 0 {
+					envelope += fmt.Sprintf("\n  %s = %s", c.name, decimal(c.value))
+				}
 			}
 			for _, e := range []struct {
 				name, unit string

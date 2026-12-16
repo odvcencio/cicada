@@ -23,7 +23,7 @@ var ensembleTools = []struct{ id, title, hint string }{
 	{"guitar", "Guitar", "Strum a copy on a new guitar track. Space the strings in ticks, shorten the gates and add a bend or an amp."},
 	{"voice", "Voice", "Double the line with Cantabile. Give each onset a syllable, even in a chord. Use oo, oh, ah, eh, ee or _ to hold. Only the vowel gestures are saved."},
 	{"section", "Section", "Add independent players to one passage. Each gets an editable voice, track, part, attack and tone."},
-	{"recorded", "Players", "Select a part above. All highlighted parts share these settings. Reserve extra voices for chords and releases. Multiple players require native playback."},
+	{"recorded", "Players", "Highlighted parts share these settings. Pressure shapes level and brightness. Breath softens starts and releases. Independence varies the phrasing of two or more players. Use 0 for the original response. These controls require native playback."},
 	{"conductor", "Conductor", "Set tempo at each bar line and draw a level curve on selected tracks. Leave the tracks clear to change tempo alone."},
 	{"stage", "Stage", "Seat selected tracks from left to right in score order. Depth sets their level and room send. Each space shares one return."},
 }
@@ -143,6 +143,10 @@ func ensembleView(v workspace, r *http.Request, back string, status gosx.Node) g
 		} else {
 			context = gosx.Fragment(roster, hidden("sampler", selected.Name))
 			fields = append(fields, num("Players per note", "players", max(1, selected.Players), 1, 16), num("Voice reserve", "voices", selected.Voices, 1, 32))
+			shape := func(label, key string, n float64) gosx.Node {
+				return field(label+" (0–1)", numberInput(key, value(key, strconv.FormatFloat(n, 'f', -1, 64)), "0", "1"))
+			}
+			fields = append(fields, shape("Pressure depth", "pressure_depth", selected.PressureDepth), shape("Breath", "breath", selected.Breath), shape("Independence", "independence", selected.Independence))
 		}
 	} else if mode == "stage" || mode == "conductor" {
 		context = ensembleTracks(p, r)

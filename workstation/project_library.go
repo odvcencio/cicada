@@ -57,6 +57,15 @@ func studioToolRedirect(ctx *server.Context, back, message string) gosx.Node {
 	return gosx.Fragment()
 }
 
+var paletteMaterials = map[string]string{
+	"bellows":  "Airy reed → brass",
+	"hairline": "Bowed wire → glass",
+	"kiln":     "Wood → ceramic",
+	"relay":    "Tines → driven pickup",
+	"undertow": "Sub bass → twin saws",
+	"veil":     "Vowels → tape strings",
+}
+
 type librarySearchResult struct {
 	Items  []struct{ Path, Name, Kind string }
 	Errors []string
@@ -73,8 +82,29 @@ func (s *studioApp) projectLibraryPage(ctx *server.Context) gosx.Node {
 	q, kind := r.FormValue("q"), r.FormValue("kind")
 	selection, track := r.FormValue("item"), r.FormValue("track")
 	var feedback gosx.Node
-	if r.Method == http.MethodPost {
-		_, role := s.collaboration.member(r, false)
+	_, role := s.collaboration.member(r, false)
+	if r.Method == http.MethodPost && r.PostFormValue("action") == "preview" {
+		// Audition uses the owner's local audio endpoint. It never inserts a
+		// track, writes a pin or acknowledges a pending sound change.
+		if role != "owner" {
+			ctx.SetStatus(http.StatusForbidden)
+			return studioToolPage("Project libraries", back, toolStatus("Only the studio owner can preview on this device."))
+		}
+		path, item, found := strings.Cut(selection, "#")
+		switch {
+		case !found || path == "" || item == "":
+			feedback = toolStatus("Choose a sound to preview.")
+		case v.Revision == "" || r.PostFormValue("revision") != v.Revision || r.PostFormValue("source_revision") != v.SourceRevision:
+			feedback = toolStatus("The song changed. Choose a sound again.")
+		default:
+			request := map[string]string{"revision": v.Revision, "path": path, "item": item, "mode": "native"}
+			if err := s.backend.call(r.Context(), http.MethodPost, "/api/library/preview", request, nil); err != nil {
+				feedback = toolStatus(err.Error())
+			} else {
+				feedback = gosx.El("p", gosx.Attrs(gosx.Attr("role", "status")), gosx.Text("Previewing "+item+" · 2 seconds on this device"))
+			}
+		}
+	} else if r.Method == http.MethodPost {
 		if role != "owner" && role != "editor" {
 			ctx.SetStatus(http.StatusForbidden)
 			return studioToolPage("Project libraries", back, toolStatus("Editing access is required to insert a library item."))
@@ -143,7 +173,11 @@ func (s *studioApp) projectLibraryPage(ctx *server.Context) gosx.Node {
 	var options, tracks, notices []gosx.Node
 	for index, entry := range result.Items {
 		key := entry.Path + "#" + entry.Name
-		options = append(options, gosx.El("option", gosx.Attrs(gosx.Attr("value", key), gosx.Attr("selected", key == selection || selection == "" && index == 0)), gosx.Text(entry.Name+" · "+entry.Kind+" · "+entry.Path)))
+		label := entry.Name + " · " + entry.Kind + " · " + entry.Path
+		if entry.Path == "std/palette" && paletteMaterials[entry.Name] != "" && q == "std/palette" {
+			label = entry.Name + " · " + paletteMaterials[entry.Name]
+		}
+		options = append(options, gosx.El("option", gosx.Attrs(gosx.Attr("value", key), gosx.Attr("selected", key == selection || selection == "" && index == 0)), gosx.Text(label)))
 	}
 	for _, message := range result.Errors {
 		notices = append(notices, toolStatus(message))
@@ -160,12 +194,20 @@ func (s *studioApp) projectLibraryPage(ctx *server.Context) gosx.Node {
 			}
 		}
 	}
+	var preview gosx.Node = gosx.Fragment()
+	if role == "owner" {
+		preview = gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "action"), gosx.Attr("value", "preview"), gosx.BoolAttr("formnovalidate")), gosx.Text("Preview sound"))
+	}
+	palette := gosx.El("a", gosx.Attrs(gosx.Attr("href", libraryPath+"?"+url.Values{"back": {back}, "track": {track}, "q": {"std/palette"}, "kind": {"instrument"}}.Encode())), gosx.Text("Explore the six morphing instruments"))
+	if q == "std/palette" && kind == "instrument" {
+		palette = gosx.El("p", gosx.Text("Use morph to blend the two sounds. Change the instrument to keep the same notes and gestures."))
+	}
 	insert := gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", libraryPath)),
 		hidden("csrf_token", csrf), hidden("back", back), hidden("q", q), hidden("kind", kind), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
 		field(fmt.Sprintf("Library items (%d)", len(options)), gosx.El("select", gosx.Attrs(gosx.Attr("name", "item"), gosx.Attr("size", min(8, len(options))), gosx.BoolAttr("required")), gosx.Fragment(options...))),
-		field("Existing or new track", gosx.El("input", gosx.Attrs(gosx.Attr("name", "track"), gosx.Attr("value", track), gosx.Attr("list", "library-tracks"), gosx.BoolAttr("required")))),
+		preview, field("Existing or new track", gosx.El("input", gosx.Attrs(gosx.Attr("name", "track"), gosx.Attr("value", track), gosx.Attr("list", "library-tracks"), gosx.BoolAttr("required")))),
 		gosx.El("datalist", gosx.Attrs(gosx.Attr("id", "library-tracks")), gosx.Fragment(tracks...)), submit("", "", "Insert on track"))
-	return studioToolPage("Project libraries", back, search, feedback, insert, gosx.Fragment(notices...))
+	return studioToolPage("Project libraries", back, palette, search, feedback, insert, gosx.Fragment(notices...))
 }
 
 func selectLibraryKind(kind string) gosx.Node {

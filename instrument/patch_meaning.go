@@ -10,6 +10,8 @@ package instrument
 func ParameterMeaning(name string) string { return patchParameterMeanings[name] }
 
 var patchParameterMeanings = map[string]string{
+	"blend_x":       "horizontal sound map position from left (0) to right (1)",
+	"blend_y":       "vertical sound map position from bottom (0) to top (1)",
 	"felt":          "level of the brief thump as the felt hammer strikes the bar",
 	"steel":         "level of the metallic overtones, strongest on hard strikes",
 	"bark":          "depth of phase modulation in radians. Higher values add upper partials",
@@ -24,7 +26,7 @@ var patchParameterMeanings = map[string]string{
 	"resonance":     "emphasis at the filter cutoff; high values ring",
 	"detune":        "pitch offset of the outer oscillators in octaves (0.005 is about 6 cents)",
 	"width":         "pulse width of the pulse oscillator; 0.5 is square",
-	"color":         "level of the inharmonic upper partials above the fundamental",
+	"color":         "level of the upper partials above the fundamental",
 	"attack":        "time the amplitude envelope takes to reach full level",
 	"decay":         "time the amplitude envelope takes to fall to the sustain level",
 	"sustain":       "level the amplitude envelope holds while the note is down, as a fraction of full level",

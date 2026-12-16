@@ -13,7 +13,7 @@ import (
 	"m31labs.dev/cicada/project"
 )
 
-const libUsage = "usage: cicada lib list | show PATH | new PATH [--dir DIR] | update [PATH] | vendor"
+const libUsage = "usage: cicada lib list | show PATH | new PATH [--dir DIR] [--from std/NAME] | update [PATH] | vendor"
 
 func libCommand(args []string, output io.Writer) error {
 	if len(args) == 0 {
@@ -176,27 +176,40 @@ func libCommand(args []string, output io.Writer) error {
 }
 
 func libNewCommand(args []string, output io.Writer) error {
-	if len(args) != 1 && (len(args) != 3 || args[1] != "--dir") {
+	if len(args) == 0 || len(args)%2 == 0 {
 		return fmt.Errorf("%s", libUsage)
 	}
 	name := args[0]
-	var dir string
-	if len(args) == 3 {
-		dir = args[2]
-	} else if filepath.IsAbs(name) || filepath.VolumeName(name) != "" || strings.HasPrefix(name, ".") || strings.ContainsRune(name, '\\') {
-		dir = name
-		name = filepath.Base(filepath.Clean(dir))
-	} else {
-		if !edition.ValidLibraryPath(name) {
-			return fmt.Errorf("CICADA-LIB-PATH: invalid library path")
+	var dir, template string
+	for i := 1; i < len(args); i += 2 {
+		value := args[i+1]
+		switch {
+		case value == "" || strings.HasPrefix(value, "--"):
+			return fmt.Errorf("%s", libUsage)
+		case args[i] == "--dir" && dir == "":
+			dir = value
+		case args[i] == "--from" && template == "":
+			template = value
+		default:
+			return fmt.Errorf("%s", libUsage)
 		}
-		base, err := project.UserLibraryDir()
-		if err != nil {
-			return err
-		}
-		dir = filepath.Join(base, filepath.FromSlash(name))
 	}
-	if err := project.NewLibrary(name, dir); err != nil {
+	if dir == "" {
+		if filepath.IsAbs(name) || filepath.VolumeName(name) != "" || strings.HasPrefix(name, ".") || strings.ContainsRune(name, '\\') {
+			dir = name
+			name = filepath.Base(filepath.Clean(dir))
+		} else {
+			if !edition.ValidLibraryPath(name) {
+				return fmt.Errorf("CICADA-LIB-PATH: invalid library path")
+			}
+			base, err := project.UserLibraryDir()
+			if err != nil {
+				return err
+			}
+			dir = filepath.Join(base, filepath.FromSlash(name))
+		}
+	}
+	if err := project.NewLibraryFrom(name, dir, template); err != nil {
 		return err
 	}
 	fmt.Fprintf(output, "created library %s in %s\n", name, dir)

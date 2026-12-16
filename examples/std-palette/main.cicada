@@ -1,0 +1,94 @@
+cicada 2
+import "std/palette"
+
+title "Prism"
+tempo 98
+key d minor
+seed 314
+
+// Exchange the instruments on the two leads to play the same gestures
+// through different materials. Their four controls use the same units.
+track arc palette.hairline { morph = 0.1 colour = 0.57 pan = -0.18 level = -7dB send palette.gallery = -18dB }
+track answer palette.bellows { morph = 0.2 colour = 0.45 pan = 0.22 level = -11dB send palette.gallery = -14dB }
+track keys palette.relay { morph = 0.3 motion = 0.4 pan = -0.35 level = -9dB send palette.gallery = -14dB }
+track flecks palette.kiln { morph = 0.1 release = 240ms pan = 0.4 level = -8dB send palette.gallery = -11dB }
+track shadow palette.undertow { morph = 0.15 colour = 0.35 level = -11dB }
+track air palette.veil { morph = 0.4 colour = 0.55 level = -18dB send palette.gallery = -9dB }
+
+master { insert = palette.centre }
+
+// Rise from a bowed string to glass, then fall back into the room.
+automate arc.morph { @1.1.1 0.08 @3.3.1 0.92 @6.2.1 0.57 @8.4.1 0.11 smooth }
+automate arc.send.reverb { @1.1.1 -24dB @3.4.1 -7dB @6.1.1 -16dB @8.4.1 -4dB smooth }
+automate answer.morph { @1.1.1 0.17 @5.1.1 0.82 @8.3.1 0.4 smooth }
+automate keys.morph { @1.1.1 0.05 @6.1.1 0.91 @8.1.1 0.05 smooth }
+automate flecks.morph { @1.1.1 0.03 @7.1.1 0.96 smooth }
+automate shadow.morph { @1.1.1 0 @6.3.1 0.84 @8.2.1 0.04 smooth }
+automate air.morph { @1.1.1 0.85 @6.3.1 0.03 @8.4.1 0.84 smooth }
+automate palette.gallery.decay { @1.1.1 1.1s @6.3.1 2.4s @8.4.1 3.3s smooth }
+
+pattern question performance length = 7680ticks {
+  note 62 at = 0ticks length = 2440ticks velocity = 99 {
+    gesture at = 0ticks bend = 0ct pressure = 0.22 timbre = 0.3;
+    gesture at = 1440ticks bend = 0ct pressure = 0.95 timbre = 0.8;
+    gesture at = 2390ticks bend = 0ct pressure = 0.45 timbre = 0.4;
+  }
+  note 65 at = 2520ticks length = 840ticks velocity = 81;
+  note 69 at = 3600ticks length = 1320ticks velocity = 97;
+  note 67 at = 5040ticks length = 630ticks velocity = 88;
+  note 65 at = 5760ticks length = 640ticks velocity = 79;
+  note 62 at = 6480ticks length = 1000ticks velocity = 95;
+}
+
+pattern response performance length = 7680ticks {
+  note 57 at = 460ticks length = 860ticks velocity = 76;
+  note 60 at = 1440ticks length = 410ticks velocity = 81;
+  note 65 at = 1920ticks length = 1870ticks velocity = 100 {
+    gesture at = 0ticks bend = -9ct pressure = 0.22 timbre = 0.36;
+    gesture at = 1040ticks bend = 0ct pressure = 0.94 timbre = 0.72;
+    gesture at = 1850ticks bend = 0ct pressure = 0.36 timbre = 0.46;
+  }
+  note 64 at = 3840ticks length = 1380ticks velocity = 88;
+  note 62 at = 5280ticks length = 396ticks velocity = 83;
+  note 60 at = 5760ticks length = 1260ticks velocity = 74;
+}
+
+pattern sparks notes steps = 32 {
+  d5 . . a4  . . f5 .  . c5 . .  a4 . . .
+  . . f4 .  a4 . . c5  . f5 . .  . . a4 .
+}
+pattern changes notes steps = 64 {
+  [f3 a3 e4] - - . . . [a3 d4] - . . [f3 a3] - - . . .
+  [f3 a3 d4] - - . . . [f3 c4] - . . [a3 d4] - - . . .
+  [a3 c4 g4] - - . . . [c4 f4] - . . [a3 c4] - - . . .
+  [g3 c4 e4] - - . . . [g3 d4] - . . [g3 c4] - - . . .
+}
+pattern ground notes steps = 64 {
+  d2 - - - . . a2 . d3 - . . a2 . . .
+  bb1 - - - . . f2 . bb2 - . . f2 . . .
+  f2 - - - . . c3 . f3 - . . c3 . . .
+  c2 - - - . . g2 . c3 - . . c2 . . .
+}
+pattern halo notes steps = 64 {
+  [a3 c4] - - - - - - - - - - - - - - .
+  [g3 e4] - - - - - - - - - - - - - - .
+  [f4 a4] - - - - - - - - - - - - - - .
+  [d4 f4] - - - - - - - - - - - - - - .
+}
+pattern landing notes steps = 16 { d4 - - - - - - - - - - - - - . . }
+pattern close notes steps = 16 { [f3 a3 d4] - - - - - - - - - - - - - . . }
+pattern pedal notes steps = 16 { d2 - - - - - - - - - - - . . . . }
+
+arrange {
+  place opening arc question { at = @1.1.1 length = 2bars }
+  place echo answer response { at = @3.1.1 length = 2bars }
+  place return arc question { at = @5.1.1 length = 2bars }
+  place pivot answer response { at = @7.1.1 length = 1bars }
+  place rest arc landing { at = @8.1.1 length = 1bars }
+  place piano keys changes { at = @1.1.1 length = 7bars }
+  place ceramic flecks sparks { at = @2.1.1 length = 6bars }
+  place bass shadow ground { at = @5.1.1 length = 3bars }
+  place haze air halo { at = @3.1.1 length = 5bars }
+  place still keys close { at = @8.1.1 length = 1bars }
+  place root shadow pedal { at = @8.1.1 length = 1bars }
+}

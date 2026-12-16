@@ -39,7 +39,7 @@ func TestPatchLibraryCompilesToBoundedGraphs(t *testing.T) {
 			t.Errorf("missing patch %s", id)
 		}
 	}
-	if len(seen) != 42 {
+	if len(seen) != 50 {
 		t.Fatalf("patches: %d", len(seen))
 	}
 }

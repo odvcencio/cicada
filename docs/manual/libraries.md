@@ -41,6 +41,56 @@ namespace belongs to embedded libraries.
 and prints its original manifest, declaration names (including private names),
 audio file paths, content hash, and resolution directory. Neither changes pins.
 
+## Play and edit the standard palette
+
+Open [Prism](../../examples/std-palette/main.cicada) in Studio. Swap
+`palette.hairline` for `palette.relay` on the `arc` track. The notes, pressure
+gestures, room sends and tone changes stay in place.
+
+| Instrument | Morph at 0 | Morph at 1 |
+| --- | --- | --- |
+| `hairline` | Bowed wire | Glass harmonics |
+| `bellows` | Airy reed | Brass buzz |
+| `kiln` | Wooden mallet | Ceramic ring |
+| `relay` | Electric tines | Saturated pickup |
+| `undertow` | Sub bass | Detuned saws |
+| `veil` | Vowel filters | Tape strings |
+
+Each instrument has three controls from 0 to 1. `morph` blends the two
+sounds, `colour` shapes the spectrum and `motion` sets movement or detuning.
+`release` sets the tail in milliseconds. Write a setting on the track to
+automate it. Here the sound changes over two bars.
+
+```text
+import "std/palette"
+track lead palette.hairline { morph = 0 colour = 0.65 motion = 0.4 release = 320ms }
+automate lead.morph { @1.1.1 0 @2.4.1 1 smooth }
+```
+
+In **Project libraries**, choose **Explore the six morphing instruments**.
+Select a sound and choose **Preview sound**. The desktop preview sweeps
+through the blend without changing your score. Portable previews
+repeat the same two notes at the two ends of the blend. Use native playback
+for continuous instrument automation.
+
+To build a new instrument from any bundled library, copy its source into
+your project. For example, run this from your project directory.
+
+```sh
+cicada lib new lab/tones --dir lib/lab/tones --from std/palette
+```
+
+1. Open `lib/lab/tones/palette.cicada`. Duplicate the `instrument kiln` block,
+   rename the copy to `porcelain` and try changing the clay ratio `2.71` to `3.12`.
+2. Import `"lab/tones"` and use `track lead tones.porcelain { morph = 1 }`.
+   Keep the four parameter names to get the same Studio preview.
+3. Run `cicada lib update lab/tones` and `cicada check main.cicada`. Repeat
+   after editing the copied library. Each version has its own content hash.
+
+The copy keeps the original license and credits. It is independent of the
+embedded library. Leave out `--dir` to make a user library for multiple
+projects. Cicada refuses to overwrite an existing directory.
+
 ## Pin an intended change
 
 After adding an import, run these commands from the project folder:

@@ -10,7 +10,7 @@ import "std/synth"
 track bass synth.glassbass { cutoff = 680Hz }
 ```
 
-The layout groups related declarations into eight libraries. Each directory has
+The layout groups related declarations into nine libraries. Each directory has
 its own `cicada.mod`, source edition 2, license `MIT`, and author `Cicada project`.
 
 | Import | Public declarations | Source |
@@ -21,6 +21,7 @@ its own `cicada.mod`, source edition 2, license `MIT`, and author `Cicada projec
 | `std/dynamics` | `kick-duck` and `pump` compressor presets; `parallel`, `bus-glue`, `ott-drums`, `ott-master`, `soft-clip`, `sp-1200`, `limiter` effects | [Dynamics presets and their sources](dynamics/README.md), `examples/std-dynamics/main.cicada` |
 | `std/fx` | `drive`, `delay`, `reverb`, `comp`, `master-air`, `master-glue`, `master-clip`, `master-limiter`, `master-width`, `master-clean`, `drum-punch`, `drum-glue`, `drum-snap`, `warm-drive`, `sub-clean`, `pump-sidechain`, `wide-chorus`, `track-wide`, `vocal-deess`, `vocal-presence`, `mud-cut`, `slap-delay`, `dub-delay`, `plate-room`, `lush-hall`, `ott-glue`, `stereo-phaser`, `ir-hall`, `ir-plate`, `ir-room` effects | `examples/fx-bus.cicada`, `examples/fx/compressor-bus.cicada`, `examples/std-fx/main.cicada`, studio FX chains |
 | `std/keys` | 21 original native keyboard presets: electric pianos, Clav, tonewheel organ, FM, analog poly keys, ensemble strings | [Keyboard patches](keys/README.md) |
+| `std/palette` | `hairline`, `bellows`, `kiln`, `relay`, `undertow`, `veil` instruments, `gallery` reverb and `centre` width | [Prism](../../examples/std-palette/main.cicada), [edit the instruments](../../docs/manual/libraries.md#play-and-edit-the-standard-palette) |
 | `std/presets` | `acid-squelch`, `acid-round`, `acid-bite`, `mono-lead`; `kit-tight`, `kit-roomy`, `kit-lofi`, `kit-ukg`, `kit-909`, `kit-808`, `kit-boom-bap`, `kit-jungle`, `kit-neosoul`; `glass-bell`, `m1-organ-bass`, `sub-808`, `reese-fm`, `slap-fm`, `ukg-sub`, `suitcase-rhodes`, `dusty-wurli`, `juno-pad`, `solina-strings`, `prophet-stabs`, `warm-brass`, `velvet-piano`; `wt-reese`, `wt-formant-lead`, `wt-evolving-pad`, `gran-shimmer`, `gran-choir-pad` | Acid voice, built-in drum kit, curated keyboard, wavetable, and granular presets |
 | `std/transitions` | `riser`, `downlifter`, `impact`, `sub-drop`, `swell` instruments | [Transition instruments](transitions/README.md), `examples/std-transitions/main.cicada` |
 

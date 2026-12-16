@@ -463,6 +463,7 @@ probe-wasm:
 	mkdir -p build
 	GOFLAGS=-buildvcs=false tinygo build -target=wasm-unknown -opt=2 -panic=trap -no-debug -o build/cicada-seq.wasm ./cmd/cicada-seq-wasm
 
+# Give frequently called functions smaller indices after the final folding pass.
 build-kernel-wasm:
 	mkdir -p build
 	@python3 scripts/run-with-timeout.py --kill-after=5s $(KERNEL_WASM_BUILD_TIMEOUT) env GOFLAGS=-buildvcs=false GOTOOLCHAIN=$(KERNEL_WASM_GO_VERSION) sh -c '\
@@ -470,7 +471,8 @@ build-kernel-wasm:
 		tinygo build -tags cicada_reactor -target=wasm-unknown $(if $(KERNEL_WASM_LLVM_FEATURES),-llvm-features=$(KERNEL_WASM_LLVM_FEATURES)) -opt=$(KERNEL_WASM_OPT) -panic=trap -no-debug -gc=leaking -scheduler=none -o build/cicada-kernel.wasm ./cmd/cicada-kernel-wasm && \
 		sh scripts/wasm-opt.sh $(KERNEL_WASM_BINARYEN_FLAGS) build/cicada-kernel.wasm -o build/cicada-kernel.optimized.wasm && \
 		sh scripts/wasm-opt.sh --enable-bulk-memory --enable-nontrapping-float-to-int $(if $(findstring +simd128,$(KERNEL_WASM_LLVM_FEATURES)),--enable-simd) --code-folding -Oz --converge build/cicada-kernel.optimized.wasm -o build/cicada-kernel.folded.wasm && \
-		sh scripts/wasm-opt.sh --enable-bulk-memory --enable-nontrapping-float-to-int $(if $(findstring +simd128,$(KERNEL_WASM_LLVM_FEATURES)),--enable-simd) --simplify-locals --code-folding -Oz --converge build/cicada-kernel.folded.wasm -o build/cicada-kernel.wasm' || { \
+		sh scripts/wasm-opt.sh --enable-bulk-memory --enable-nontrapping-float-to-int $(if $(findstring +simd128,$(KERNEL_WASM_LLVM_FEATURES)),--enable-simd) --simplify-locals --code-folding -Oz --converge build/cicada-kernel.folded.wasm -o build/cicada-kernel.optimized.wasm && \
+		sh scripts/wasm-opt.sh --enable-bulk-memory --enable-nontrapping-float-to-int $(if $(findstring +simd128,$(KERNEL_WASM_LLVM_FEATURES)),--enable-simd) --reorder-functions build/cicada-kernel.optimized.wasm -o build/cicada-kernel.wasm' || { \
 		status=$$?; \
 		if [ $$status -eq 124 ] || [ $$status -eq 137 ]; then \
 			echo "FAIL build-kernel-wasm: TinyGo kernel build exceeded $(KERNEL_WASM_BUILD_TIMEOUT) budget" >&2; \

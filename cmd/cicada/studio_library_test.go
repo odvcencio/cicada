@@ -642,3 +642,23 @@ func TestStudioLibraryInsertAsksBeforeChangingWhatPlays(t *testing.T) {
 		t.Fatalf("not inserted:\n%s", data)
 	}
 }
+
+func TestStudioPalettePreviewIncludesUserGraphs(t *testing.T) {
+	_, filename := libraryStudio(t)
+	if err := project.NewLibraryFrom("lab/colours", filepath.Join(filepath.Dir(filename), "lib/lab/colours"), "std/palette"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"std/palette", "lab/colours", "std/synth"} {
+		name := "hairline"
+		if path == "std/synth" {
+			name = "glassbass"
+		}
+		_, preview, err := studioLibraryPreviewProject(filename, studioLibraryItem{Path: path, Kind: "instrument", Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(preview, []byte("automate preview.morph")) != (name == "hairline") {
+			t.Fatalf("%s: %s", path, preview)
+		}
+	}
+}

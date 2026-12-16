@@ -27,7 +27,7 @@ func mountSoundDesign(host enginewasm.Context) (enginewasm.Handle, error) {
 	player := get("audio")
 	touch := get(".design-touch")
 	var generation int
-	refresh := func() {
+	invalidate := func() {
 		generation++
 		player.Call("pause")
 		if !player.Get("hidden").Bool() {
@@ -36,18 +36,23 @@ func mountSoundDesign(host enginewasm.Context) (enginewasm.Handle, error) {
 			player.Call("load")
 		}
 		status.Set("textContent", "Preview leaves the song unchanged.")
+		render.Set("disabled", false)
+	}
+	refresh := func() {
+		invalidate()
 		for _, id := range []string{"a", "b"} {
 			part := get("[data-design-part=" + id + "]")
 			selected := part.Call("querySelector", "select").Get("value").String()
-			panes := part.Call("querySelectorAll", "fieldset")
-			for i := 0; i < panes.Length(); i++ {
-				pane := panes.Index(i)
-				active := workspaceAttr(pane, "data-design-patch") == selected
-				pane.Set("hidden", !active)
-				pane.Set("disabled", !active)
-				if active {
-					drawPart(pane, id)
-				}
+			old := part.Call("querySelector", "fieldset:not([hidden])")
+			if workspacePresent(old) && workspaceAttr(old, "data-design-patch") != selected {
+				old.Set("hidden", true)
+				old.Set("disabled", true)
+			}
+			if selected != "" {
+				pane := part.Call("querySelector", `fieldset[data-design-patch="`+selected+`"]`)
+				pane.Set("hidden", false)
+				pane.Set("disabled", false)
+				drawPart(pane, id)
 			}
 			part.Call("querySelector", "button").Set("disabled", selected == "")
 			if id == "b" {
@@ -55,8 +60,38 @@ func mountSoundDesign(host enginewasm.Context) (enginewasm.Handle, error) {
 			}
 		}
 		drawTouch(touch)
-		render.Set("disabled", false)
 	}
+	// While dragging, only change the two controls in this layer. There
+	// is no need to redraw either envelope or the velocity response.
+	setMap := func(target js.Value, x, y string) {
+		pane := target.Call("closest", "fieldset")
+		pane.Call("querySelector", `input[name$=".blend_x"]`).Set("value", x)
+		pane.Call("querySelector", `input[name$=".blend_y"]`).Set("value", y)
+		invalidate()
+		drawMap(pane, designValues(pane))
+	}
+	drag := func(e js.Value) {
+		pad := e.Get("target").Call("closest", "[data-map-pad]")
+		if !workspacePresent(pad) || !e.Get("isPrimary").Bool() {
+			return
+		}
+		pointer := e.Get("pointerId")
+		if e.Get("type").String() == "pointerdown" {
+			if e.Get("button").Int() != 0 {
+				return
+			}
+			pad.Call("setPointerCapture", pointer)
+		} else if !pad.Call("hasPointerCapture", pointer).Bool() {
+			return
+		}
+		box := pad.Call("getBoundingClientRect")
+		x := (e.Get("clientX").Float() - box.Get("left").Float()) / box.Get("width").Float()
+		y := (box.Get("bottom").Float() - e.Get("clientY").Float()) / box.Get("height").Float()
+		// The range inputs clamp and quantize both coordinates.
+		setMap(pad, strconv.FormatFloat(x, 'f', 4, 64), strconv.FormatFloat(y, 'f', 4, 64))
+	}
+	events.on(form, "pointerdown", drag)
+	events.on(form, "pointermove", drag)
 	events.on(form, "input", func(e js.Value) {
 		if e.Get("target").Call("matches", "select,input[type=range]").Bool() {
 			refresh()
@@ -65,6 +100,10 @@ func mountSoundDesign(host enginewasm.Context) (enginewasm.Handle, error) {
 	events.on(form, "click", func(e js.Value) {
 		button := e.Get("target").Call("closest", "button")
 		if !workspacePresent(button) {
+			return
+		}
+		if x, y, ok := strings.Cut(workspaceAttr(button, "data-map-corner"), ","); ok {
+			setMap(button, x, y)
 			return
 		}
 		if id := workspaceAttr(button, "data-reset-part"); id != "" {
@@ -156,10 +195,19 @@ func designValues(panel js.Value) map[string]float64 {
 	return values
 }
 
+func drawMap(pane js.Value, values map[string]float64) {
+	if x, ok := values["blend_x"]; ok {
+		style := pane.Call("querySelector", "[data-map-pad]").Get("style")
+		style.Call("setProperty", "--x", strconv.FormatFloat(100*x, 'f', 0, 64)+"%")
+		style.Call("setProperty", "--y", strconv.FormatFloat(100*(1-values["blend_y"]), 'f', 0, 64)+"%")
+	}
+}
+
 // Draw the editable envelope separately from the rendered audio. The hold
 // segment has a fixed display length because key-up is up to the player.
 func drawPart(pane js.Value, id string) {
 	values := designValues(pane)
+	drawMap(pane, values)
 	canvas := pane.Call("querySelector", "canvas")
 	c := canvas.Call("getContext", "2d")
 	if !workspacePresent(c) {

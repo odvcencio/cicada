@@ -202,7 +202,7 @@ func prunePack(p *engine.PackFactory, u *packUse) *engine.PackFactory {
 	// audio. The instrument reads the layers of a note, not only the ones that
 	// sound, to set its level (layered and softest in velocityScale), so
 	// dropping a zone could change the notes that remain.
-	q := &engine.PackFactory{Players: p.Players, Config: p.Config, Zones: make([]sample.Zone, len(p.Zones))}
+	q := &engine.PackFactory{Players: p.Players, Phrasing: p.Phrasing, Config: p.Config, Zones: make([]sample.Zone, len(p.Zones))}
 	for i, z := range p.Zones {
 		if !keep[i] {
 			z.Region = sample.Region{Left: stubPCM[:], SampleRate: z.Region.SampleRate, RootKey: z.Region.RootKey, End: 1}

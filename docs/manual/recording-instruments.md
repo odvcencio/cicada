@@ -143,6 +143,28 @@ timing** in Live or **Keep as new layer** after a clip pass. Select a note in
 Clip to set its articulation. In **Note gestures**, edit vibrato depth and
 rate, or edit the same `articulation` and gesture values in Code.
 
+### Shape recorded players
+
+Open **Ensemble → Players** and select a part. Studio highlights every
+track that uses the same pack sampler. Reserve enough voices for chords
+and overlapping releases. Try four players and twelve voices.
+
+| Control | Try | What changes |
+| --- | --- | --- |
+| Pressure depth | 0.8 | Draw a pressure curve on a long note. The note grows louder and brighter as pressure rises, even with a single recorded layer. |
+| Breath | 0.6 | Detached starts and releases soften. A connected slur keeps its air. |
+| Independence | 0.5 | Two or more players vary their timing within a swell and their sustained level. Each render repeats the same variation. |
+
+Values range from 0 to 1. Zero disables each control. Missing pressure
+gestures preserve the recorded dynamics. An explicit zero pressure plays
+softly. The controls use existing voices and require native playback.
+Choose **Preview score** to see all changes, then **Apply** for one Undo step.
+
+In Code, add `pressure_depth = 0.8 breath = 0.6 independence = 0.5` to a
+pitched pack sampler with `players = 4 voices = 12`. The `setsectionsize`
+edit accepts the same optional controls. Omit a control to keep its value.
+Set independence to zero when changing back to one player.
+
 ### Reuse the instrument in another song
 
 Choose **Save to library** in Visual Sampler. In any edition-2 song, open

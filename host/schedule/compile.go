@@ -185,7 +185,8 @@ func compile(p *project.Project, root string, rate, block int, mode compileMode,
 		if sampler.ReleaseMS != nil {
 			config.Amp.Release = *sampler.ReleaseMS
 		}
-		packs[sampler.Name] = &engine.PackFactory{Zones: prepared.Zones, Config: config, Players: sampler.Players}
+		packs[sampler.Name] = &engine.PackFactory{Zones: prepared.Zones, Config: config, Players: sampler.Players,
+			Phrasing: sample.Phrasing{PressureDepth: sampler.PressureDepth, Independence: sampler.Independence, Breath: sampler.Breath}}
 	}
 	// On the native path every pack is opened and counted against the cap first,
 	// from its manifest. No audio is decoded until the whole project is known to
@@ -241,6 +242,9 @@ func compile(p *project.Project, root string, rate, block int, mode compileMode,
 			pack := packs[kit[lane].Sampler]
 			if pack == nil {
 				return engine.Config{}, fmt.Errorf("track %s: kit lane %d needs sampler %s, which has no loaded pack", p.Tracks[ti].ID, lane, kit[lane].Sampler)
+			}
+			if pack.Phrasing.Enabled() {
+				return cfg, fmt.Errorf("kit lanes cannot use pitched sampler phrasing")
 			}
 			if pack.Players > 1 {
 				return cfg, fmt.Errorf("kit lanes need a single-player sampler")

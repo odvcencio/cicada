@@ -3,6 +3,7 @@ package project
 import (
 	"bytes"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -14,7 +15,7 @@ import (
 func TestStdCatalogAndMetadata(t *testing.T) {
 	root, user := t.TempDir(), t.TempDir()
 	t.Setenv("CICADA_LIBRARY", user)
-	expected := []string{"std/drum-machines", "std/drums", "std/dynamics", "std/fx", "std/keys", "std/presets", "std/synth", "std/transitions"}
+	expected := []string{"std/drum-machines", "std/drums", "std/dynamics", "std/fx", "std/keys", "std/palette", "std/presets", "std/synth", "std/transitions"}
 	if got := LibraryPaths(root); !reflect.DeepEqual(got, expected) {
 		t.Fatalf("std paths: %v", got)
 	}
@@ -116,7 +117,7 @@ func TestStdFixturesCoverEveryExport(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"synth", "drums", "fx", "presets"} {
+	for _, name := range []string{"synth", "drums", "fx", "presets", "palette"} {
 		sources, err := ReadSources(filepath.Join("..", "examples", "std-"+name, "main.cicada"), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -234,5 +235,43 @@ func TestImportedEffectPresetKeepsTemplateUntilResolution(t *testing.T) {
 	}
 	if len(p.Effects) != 1 || p.Effects[0].ID != "echo" || p.Effects[0].Kind != "delay" || *p.Effects[0].Params["feedback"].Number != .3 {
 		t.Fatalf("lost preset template: %+v", p.Effects)
+	}
+}
+
+func TestStdEditableCopies(t *testing.T) {
+	license, err := os.ReadFile("../LICENSE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	t.Setenv("CICADA_LIBRARY", t.TempDir())
+	for _, name := range LibraryPaths(root) {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := NewLibraryFrom("lab/copy", filepath.Join(dir, "lib/lab/copy"), name); err != nil {
+				t.Fatal(err)
+			}
+			copied, err := os.ReadFile(filepath.Join(dir, "lib/lab/copy/LICENSE"))
+			if err != nil || !bytes.Equal(copied, license) {
+				t.Fatalf("missing or outdated license: %v", err)
+			}
+			sources := &Sources{Root: dir}
+			orig, err := sources.resolveLibrary(name, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			copy, err := sources.resolveLibrary("lab/copy", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if copy.Manifest.Library != "lab/copy" || copy.Manifest.License != orig.Manifest.License || copy.Manifest.Author != orig.Manifest.Author {
+				t.Fatal("lost identity or license")
+			}
+			for _, path := range orig.Manifest.SourcePaths() {
+				if len(copy.content[path]) == 0 || !bytes.Equal(copy.content[path], orig.content[path]) {
+					t.Fatalf("changed source %q", path)
+				}
+			}
+		})
 	}
 }

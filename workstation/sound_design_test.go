@@ -53,3 +53,24 @@ func TestSoundDesignerConvertsTouchAndValidatesSliders(t *testing.T) {
 		}
 	}
 }
+
+func TestDesignerPublishesIndependentMaps(t *testing.T) {
+	values := map[string]string{"instrument": "duo", "a": "canopy", "b": "frost", "a.blend_x": "0", "a.blend_y": "1", "b.blend_x": "0.72", "b.blend_y": "0.32", "soft": "10", "hard": "80"}
+	in, err := designIntent(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := in.Declaration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"a_blend_x = 0\n", "a_blend_y = 1\n", "b_blend_x = 0.72\n", "b_blend_y = 0.32\n"} {
+		if !strings.Contains(source, want) {
+			t.Errorf("missing %q in %s", want, source)
+		}
+	}
+	values["b.blend_y"] = "1.01"
+	if _, err := designIntent(values); err == nil {
+		t.Fatal("out of range coordinate accepted")
+	}
+}

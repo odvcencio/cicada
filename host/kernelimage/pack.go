@@ -8,6 +8,9 @@ import (
 )
 
 func writePack(w *writer, p *engine.PackFactory, needs *needTable) error {
+	if p.Phrasing.Enabled() {
+		return imageError("recorded phrasing needs the native player")
+	}
 	if p.Players > 1 {
 		return imageError("recorded sections need the native player")
 	}

@@ -92,7 +92,7 @@ func ParameterLiteral(program *Program, name, value string) (string, error) {
 
 // Detune is in octaves (0.005 = 6 cents). ADSR times are milliseconds;
 // brightness is the resting filter cutoff, before its separate envelope.
-var patches = slices.Concat(originalPatches, deskPatches, guitarPatches, hammerPatches, vowelPatches)
+var patches = slices.Concat(originalPatches, deskPatches, guitarPatches, hammerPatches, vowelPatches, vectorPatches())
 
 var originalPatches = []Patch{
 	{ID: "warm-pad", Family: "Pads", Name: "Warm pad", Description: "Two softly detuned saws, a slow filter bloom, and a long release.", Mode: "poly", body: `  param brightness = 1100Hz

@@ -88,7 +88,7 @@ type bandLayer struct {
 }
 
 type bandVoice struct {
-	morphOn         bool
+	phrase          notePhrase
 	pressurePresent bool
 	pressureTgt     float64
 	pressureCur     float64
@@ -151,6 +151,7 @@ type bandNoteIndex struct {
 }
 
 type bandState struct {
+	phrasing    Phrasing
 	cfg         BandConfig
 	voices      []bandVoice
 	notes       [128]bandNoteIndex
@@ -617,6 +618,9 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 	case expression.Cutoff:
 		v.releaseMS = 15
 	}
+	if p.band.phrasing.Enabled() {
+		bv.phrase.start(p.band.phrasing, p.rate, p.random, slot, v, v.attackMS != 0 && (articulation == expression.Legato || articulation == expression.Slur))
+	}
 	// Extra morph layers start here, at NoteOn, from the take plan: they
 	// hear the recorded attack with the main layers (never a seek past
 	// it, never a replayed attack when morphing engages), including the
@@ -624,6 +628,8 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 	// two-centre note. Their initial gains are the triggered velocity's,
 	// restored when expression resets.
 	p.bandPrepareExtraLayers(v, bv)
+	// Extra readers must keep advancing even before pressure arrives.
+	v.needsBandMix = bv.nLayers > 0 || bv.phrase.active()
 	bv.initGain = v.gain
 }
 
@@ -669,13 +675,6 @@ func (p *Instrument) bandPrepareExtraLayers(v *instrumentVoice, bv *bandVoice) {
 // layers are read in bandMix with the same weights.
 func (p *Instrument) bandBeforeRender(slot int, v *instrumentVoice) {
 	bv := p.bandVoiceAt(slot)
-	if bv == nil {
-		return
-	}
-	if !bv.morphOn || !bv.pressurePresent || bv.nCenters <= 1 {
-		bv.morphW = [4]float64{}
-		return
-	}
 	bv.pressureCur += (bv.pressureTgt - bv.pressureCur) * bv.pressAlpha
 	if math.Abs(bv.pressureTgt-bv.pressureCur) < 1e-9 {
 		bv.pressureCur = bv.pressureTgt
@@ -796,7 +795,7 @@ func (p *Instrument) bandSetExpression(v *instrumentVoice, params expression.Par
 		if bv != nil {
 			// A reset restores the triggered velocity's layer weights and
 			// pressure position cleanly, and clears the explicit-pressure bit.
-			bv.morphOn, bv.pressurePresent = false, false
+			v.morphOn, bv.pressurePresent = false, false
 			bv.pressureTgt, bv.pressureCur = bv.initPressure, bv.initPressure
 			bv.timbreTgt = .5
 			bv.morphW = [4]float64{}
@@ -811,15 +810,15 @@ func (p *Instrument) bandSetExpression(v *instrumentVoice, params expression.Par
 	// prepared at NoteOn; the prepare call is only a fallback here.
 	bv.pressurePresent = true
 	if bv.nCenters > 1 {
-		bv.morphOn = true
+		v.morphOn = true
 		if !bv.layersReady {
 			p.bandPrepareExtraLayers(v, bv)
 		}
 	}
-	if bv.morphOn {
-		bv.pressureTgt = float64(params.Pressure)
-	}
+	bv.pressureTgt = float64(params.Pressure)
 	bv.timbreTgt = float64(params.Timbre)
+	// Once enabled, keep the tilt smoother running through a reset.
+	v.needsBandMix = v.needsBandMix || bv.nLayers > 0 || bv.timbreTgt != .5
 	clean := params
 	clean.Pressure, clean.Timbre = 0, .5
 	p.bandForwardExpression(v, clean)
@@ -873,26 +872,30 @@ func (p *Instrument) bandMix(slot int, v *instrumentVoice, l, r float64) (float6
 	// reader has played past its loop start is its phase moved inside
 	// the loop, so the recorded attack is never skipped.
 	if bv.loopPhasePend {
+		// Retire this one-shot job only after the last reader has crossed
+		// its own attack, including silent neighbours used for pressure.
+		bv.loopPhasePend = false
 		for j := 0; j < 2; j++ {
 			if !bv.loopDone[j] && v.zones[j] >= 0 {
 				voice := &v.attack[j]
 				bv.loopDone[j] = bandApplyLoopPhase(voice, bv.loopPhase)
+				bv.loopPhasePend = bv.loopPhasePend || !bv.loopDone[j]
 			}
 		}
 		for i := 0; i < bv.nLayers; i++ {
 			layer := &bv.layers[i]
 			if !layer.loopDone {
 				layer.loopDone = bandApplyLoopPhase(&layer.voice, bv.loopPhase)
+				bv.loopPhasePend = bv.loopPhasePend || !layer.loopDone
 			}
 		}
 	}
-	weights := bv.morphW
 	for i := 0; i < bv.nLayers; i++ {
 		layer := &bv.layers[i]
 		if layer.center < 0 {
 			continue
 		}
-		w := weights[layer.center]
+		w := bv.morphW[layer.center]
 		if v.releaseStarted && layer.hasRel {
 			a, b := layer.release.NextStereo()
 			fade := min(1, float64(v.releaseAge+1)/float64(p.rate/500))
@@ -908,7 +911,16 @@ func (p *Instrument) bandMix(slot int, v *instrumentVoice, l, r float64) (float6
 		l += float64(a) * g
 		r += float64(b) * g
 	}
-	if bv.timbreCur == .5 && bv.timbreTgt == .5 {
+	shade := 0.0
+	if bv.phrase.active() {
+		var gain float64
+		gain, shade = bv.phrase.shape(&p.band.phrasing, bv, v.off)
+		l, r = float64(l*gain), float64(r*gain)
+	}
+	if shade == 0 && bv.timbreCur == .5 && bv.timbreTgt == .5 {
+		if !bv.loopPhasePend && bv.nLayers == 0 && !bv.phrase.active() {
+			v.needsBandMix = false
+		}
 		return l, r
 	}
 	// The 20 ms smoother governs the timbre control only. The audio tilt
@@ -919,7 +931,10 @@ func (p *Instrument) bandMix(slot int, v *instrumentVoice, l, r float64) (float6
 	if math.Abs(bv.timbreTgt-bv.timbreCur) < 1e-9 {
 		bv.timbreCur = bv.timbreTgt
 	}
-	k := (bv.timbreCur - .5) * 1.5 // -0.75 (dark) .. +0.75 (bright)
+	k := float64((bv.timbreCur - .5) * 1.5)
+	if shade != 0 {
+		k = max(-.8, min(.8, k+shade))
+	}
 	if k == 0 {
 		return l, r
 	}
@@ -935,11 +950,14 @@ func (p *Instrument) bandMix(slot int, v *instrumentVoice, l, r float64) (float6
 }
 
 // bandApplyLoopPhase moves a reader that has reached its loop start to a
-// seeded position inside the loop. It reports whether the move happened;
-// before the loop start it leaves the reader on its recorded attack.
+// seeded position inside the loop. It returns true when the reader needs
+// no more work. A one-shot never needs a phase offset.
 func bandApplyLoopPhase(voice *Voice, phase float64) bool {
 	region := voice.region
-	if !region.Loop || voice.phase < float64(region.LoopStart) {
+	if !region.Loop {
+		return true
+	}
+	if voice.phase < float64(region.LoopStart) {
 		return false
 	}
 	length := region.LoopEnd - region.LoopStart - region.Crossfade
@@ -1112,6 +1130,7 @@ func (p *Instrument) NoteOnEnsembleInto(dst []Handle, note, velocity uint8, cfg 
 		if bv != nil {
 			bv.loopPhase = bandHash01(cfg.Seed, uint64(i), seq, 3)*.5 + .5
 			bv.loopPhasePend = true
+			v.needsBandMix = true
 		}
 		scratch[n] = h
 		n++

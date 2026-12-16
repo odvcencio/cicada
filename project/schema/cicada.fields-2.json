@@ -1253,6 +1253,48 @@
     },
     {
       "construct": "sampler",
+      "name": "pressure_depth",
+      "required": false,
+      "type": "number",
+      "unit": null,
+      "range": "0..1",
+      "default": "0",
+      "meaning": "Pressure response of gain and brightness",
+      "order": 7,
+      "introduced": "cicada.project/2",
+      "profile": "M0",
+      "layer": "semantic"
+    },
+    {
+      "construct": "sampler",
+      "name": "independence",
+      "required": false,
+      "type": "number",
+      "unit": null,
+      "range": "0..1",
+      "default": "0",
+      "meaning": "Independent phrasing of recorded players",
+      "order": 8,
+      "introduced": "cicada.project/2",
+      "profile": "M0",
+      "layer": "semantic"
+    },
+    {
+      "construct": "sampler",
+      "name": "breath",
+      "required": false,
+      "type": "number",
+      "unit": null,
+      "range": "0..1",
+      "default": "0",
+      "meaning": "Breath onset and release shaping",
+      "order": 9,
+      "introduced": "cicada.project/2",
+      "profile": "M0",
+      "layer": "semantic"
+    },
+    {
+      "construct": "sampler",
       "name": "players",
       "required": false,
       "type": "integer",
@@ -1260,7 +1302,7 @@
       "range": "1..16",
       "default": "1",
       "meaning": "Native section players per note for a recorded pack",
-      "order": 7,
+      "order": 10,
       "introduced": "cicada.project/2",
       "profile": "M0",
       "layer": "semantic"
@@ -1274,7 +1316,7 @@
       "range": "1..32",
       "default": null,
       "meaning": "Maximum simultaneous voices",
-      "order": 8,
+      "order": 11,
       "introduced": "cicada.project/2",
       "profile": "M0",
       "layer": "semantic"
@@ -1288,7 +1330,7 @@
       "range": "0..5000",
       "default": null,
       "meaning": "Pack amplitude attack override",
-      "order": 9,
+      "order": 12,
       "introduced": "cicada.project/2",
       "profile": "M0",
       "layer": "semantic"
@@ -1302,7 +1344,7 @@
       "range": "0..10000",
       "default": null,
       "meaning": "Pack amplitude decay override",
-      "order": 10,
+      "order": 13,
       "introduced": "cicada.project/2",
       "profile": "M0",
       "layer": "semantic"
@@ -1316,7 +1358,7 @@
       "range": "0..1",
       "default": null,
       "meaning": "Pack amplitude sustain level override",
-      "order": 11,
+      "order": 14,
       "introduced": "cicada.project/2",
       "profile": "M0",
       "layer": "semantic"
@@ -1330,7 +1372,7 @@
       "range": "1..10000",
       "default": null,
       "meaning": "Pack amplitude release override",
-      "order": 12,
+      "order": 15,
       "introduced": "cicada.project/2",
       "profile": "M0",
       "layer": "semantic"

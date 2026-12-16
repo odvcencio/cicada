@@ -1,0 +1,126 @@
+// The same four controls travel with a performance. Morph blends materials,
+// colour shapes the spectrum, motion adds internal movement, release sets the tail.
+// Pressure and timbre come from the player's gestures.
+
+instrument hairline {
+  param morph = 0.22
+  param colour = 0.48
+  param motion = 0.55
+  param release = 330ms
+  voice poly {
+    let swell = adsr(gate, 380ms, 700ms, 0.75, release)
+    let f = pitch * exp2(lfo(5.2Hz, sine, note) * 0.008 * motion * swell)
+    let bite = env(gate, 62ms) * velocity
+    let bow = saw(f) * -0.48 + highpass(noise(), 2200Hz) * (0.035 + 0.16 * bite)
+    let glass = sine(f * 2.007) * 0.59 + sine(f * 3.981) * 0.24
+    let body = sine(f) * 0.58 + mix(bow, glass, clamp(morph, 0, 1))
+    let open = colour * 2.4 + pressure + timbre * 0.6 + bite
+    let amp = adsr(gate, 54ms, 260ms, 0.86, release)
+    out = svf(body, 940Hz * exp2(open), 0.18) * amp * velocity * (0.155 + 0.075 * pressure)
+  }
+}
+
+instrument bellows {
+  param morph = 0.64
+  param colour = 0.51
+  param motion = 0.37
+  param release = 160ms
+  voice poly {
+    let tongue = env(gate, 85ms)
+    let rise = adsr(gate, 110ms, 370ms, 0.72, release)
+    let f = pitch * exp2(motion * (lfo(4.8Hz, sine, note) * 0.008 - tongue * 0.028))
+    let breath = highpass(noise(), 1200Hz) * (0.035 + 0.25 * tongue)
+    let reed = pulse(f * 3, 0.46) * 0.39 + breath
+    let lip = tanh(saw(f * 2) * (1.1 + rise + pressure)) * 0.58
+    let horn = sine(f) * 0.84
+    let blend = clamp(morph, 0, 1)
+    let brass = horn + mix(reed, lip, blend) * (1 + 0.66 * blend * (1 - blend))
+    let cutoff = 580Hz * exp2(rise * 1.2 + colour * 2.3 + timbre * 0.6 + pressure)
+    out = svf(brass, cutoff, 0.24) * adsr(gate, 24ms, 290ms, 0.83, release) * velocity * (0.18 + pressure * 0.08)
+  }
+}
+
+instrument kiln {
+  param morph = 0.36
+  param colour = 0.54
+  param motion = 0.31
+  param release = 510ms
+  voice poly {
+    let mallet = env(gate, 30ms)
+    let ring = adsr(gate, 1ms, 330ms, 0, release)
+    let wood = sine(pitch * 4.08) * 0.38 + highpass(noise(), 2100Hz) * mallet * 0.24
+    let clay = sine(pitch * 2.71) * 0.49 + sine(pitch * (5.37 + motion * 0.15)) * 0.26
+    let tap = mix(wood, clay, clamp(morph, 0, 1)) * (colour + timbre * 0.4 + 0.2)
+    let core = sine(pitch) + sine(pitch * 2.002) * 0.17
+    let amp = adsr(gate, 2ms, 960ms, 0.04, release)
+    out = (core * amp + tap * ring * velocity) * (0.24 + pressure * 0.07) * velocity
+  }
+}
+
+instrument relay {
+  param morph = 0.47
+  param colour = 0.57
+  param motion = 0.28
+  param release = 310ms
+  voice poly {
+    let hammer = adsr(gate, 1ms, 180ms, 0, 70ms)
+    let f = pitch * exp2(lfo(0.82Hz, sine) * motion * 0.009)
+    let tine = sine(f * 2.004) * 0.42 + sine(f * 5.99) * hammer * velocity * 0.45
+    let core = sine(f)
+    let pickup = tanh((core + square(f * 2) * 0.54) * 1.5) * 0.94
+    let body = mix(core * 0.83 + tine, pickup, clamp(morph, 0, 1))
+    let cut = 610Hz * exp2(2.4 * colour + hammer + pressure + timbre)
+    let amp = adsr(gate, 4ms, 610ms, 0.32, release)
+    out = svf(body, cut, 0.18) * amp * velocity * (0.21 + pressure * 0.06)
+  }
+}
+
+instrument undertow {
+  param morph = 0.58
+  param colour = 0.35
+  param motion = 0.43
+  param release = 95ms
+  voice poly {
+    let snap = adsr(gate, 3ms, 142ms, 0, 70ms)
+    let sub = sine(pitch) + sine(pitch * 2) * 0.25
+    let growl = saw(pitch) + saw(pitch * (1.001 + 0.015 * motion))
+    let twin = tanh(growl * 1.25) * -0.64
+    let core = sub * 0.6 + mix(sub * 0.47, twin, clamp(morph, 0, 1))
+    let cutoff = 155Hz * exp2(colour * 2.6 + snap * (1.6 + velocity) + timbre + pressure)
+    out = svf(core, cutoff, 0.3) * adsr(gate, 5ms, 185ms, 0.73, release) * (0.08 + velocity * 0.21)
+  }
+}
+
+instrument veil {
+  param morph = 0.52
+  param colour = 0.42
+  param motion = 0.65
+  param release = 940ms
+  voice poly {
+    let drift = lfo(0.21Hz, sine, note) * motion
+    let f = pitch * exp2(drift * 0.012)
+    let choir = saw(f) + noise() * 0.035
+    let vowel = svf(highpass(choir, 210Hz), 410Hz + 530Hz * timbre, 0.54)
+    let overtone = svf(highpass(choir, 740Hz), 1120Hz + 1230Hz * colour, 0.46)
+    let tape = saw(pitch * 0.995) * 0.52 + saw(f * 1.006) * 0.52
+    let blend = clamp(morph, 0, 1)
+    let bed = mix(vowel + overtone * 0.68, tape, blend) * (1 + 0.86 * blend * (1 - blend))
+    let body = lowpass(bed, 1130Hz * exp2(colour * 2 + drift + pressure)) + sine(pitch) * 0.57
+    out = body * adsr(gate, 210ms, 530ms, 0.85, release) * velocity * (0.18 + pressure * 0.09)
+  }
+}
+
+fx gallery reverb {
+  size = 1.17
+  decay = 2.1s
+  damp = 6550Hz
+  highpass = 160Hz
+  predelay = 27ms
+  mix = 1
+}
+
+fx centre width {
+  amount = 1
+  bass_mono = 130Hz
+  mono_guard = 3dB
+}

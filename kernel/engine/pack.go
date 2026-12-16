@@ -10,8 +10,9 @@ import (
 // PackFactory contains only verified immutable PCM and a bounded instrument
 // map. Native, offline and worklet engines each construct their own owner.
 type PackFactory struct {
-	Zones  []sample.Zone
-	Config sample.InstrumentConfig
+	Zones    []sample.Zone
+	Config   sample.InstrumentConfig
+	Phrasing sample.Phrasing
 	// Players multiplies a pitched gate within the reserved voice pool.
 	Players int
 	// SamplerName and ManifestPath are optional cold-path diagnostic
@@ -34,7 +35,7 @@ func (p *PackFactory) NewSamplerBank(rate int) (*drum.SamplerBank, error) {
 
 func (p *PackFactory) VoiceCount() int { return p.Config.Voices }
 func (p *PackFactory) NewStereoVoice(rate int) (StereoVoice, error) {
-	if packSectionsEnabled && p.Players != 0 && p.Players != 1 {
+	if packSectionsEnabled && (p.Players != 0 && p.Players != 1 || p.Phrasing.Enabled()) {
 		return p.newSectionVoice(rate)
 	}
 	inst, err := sample.NewInstrument(rate, p.Zones, p.Config)

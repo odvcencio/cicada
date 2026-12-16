@@ -204,6 +204,7 @@ type nodeState struct {
 // Voice owns all state and storage for one instance of a program. Next does
 // not allocate, lock, or use goroutines.
 type Voice struct {
+	executionPlan
 	program     Program
 	modulators  *[MaxModulators]float32
 	values      [MaxNodes]float32
@@ -224,7 +225,7 @@ type Voice struct {
 	ddspVoices  []ddsp.Synth
 	crowd       *crowdState
 	lfo         *lfoVoice
-	samples uint64
+	samples     uint64
 	voiceAcoustic
 }
 
@@ -323,6 +324,7 @@ func NewVoiceFromProgramWithModulators(program *Program, sampleRate int, modulat
 		v.amps = make([]amp.Model, count)
 	}
 	v.initCrowdStates(program)
+	v.preparePlan()
 	return v, nil
 }
 
@@ -546,6 +548,7 @@ func (v *Voice) Reset() {
 		v.states[index].env = 0
 		v.states[index].filter = [4]float32{}
 	}
+	v.preparePlan()
 	clear(v.delayMemory)
 	clear(v.delays)
 	clear(v.amps)
@@ -583,7 +586,8 @@ func (v *Voice) nextSample(substep uint64) float32 {
 		pitch *= float32(ratio)
 	}
 	// NewVoice validates the 128-node limit and all used input indices.
-	for i := uint8(0); i < v.program.Len; i++ {
+	for pc := uint8(0); pc < v.stepCount(); pc++ {
+		i := v.stepAt(pc)
 		index := i & (MaxNodes - 1)
 		n := v.program.Nodes[index]
 		s := &v.states[index]

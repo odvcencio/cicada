@@ -881,7 +881,7 @@ using that sampler inherit the edit. Multiple players use the native engine.
 ### Build a sound that changes with your touch
 
 1. Open **Library → Sounds**, choose **Keys** and search for `felt`. Select
-   **Felt tines** and choose **Shape & layer**. Each of the 42 factory sounds opens
+   **Felt tines** and choose **Shape & layer**. Each of the 50 factory sounds opens
    in the designer. You can also open **Sound designer**
    directly to start with two layers.
 2. Choose **Wire harp** for **Layer B**. Try **Rise** to bring out the
@@ -898,6 +898,30 @@ using that sampler inherit the edit. Multiple players use the native engine.
    you can replace oscillators, change the filter or add modulation.
    **Add to song** writes the instrument and track in one Undo step.
    Your score owns the complete sound. Edits leave the library original intact.
+
+### Blend four tones in one voice
+
+In **Sound designer**, choose **Canopy · Sound maps** for Layer A. Tap
+**Rosewood** and render a preview. Then drag the dot toward **Porcelain**
+and render again. Use the two **Blend** sliders for precise changes with
+the arrow keys. The center gives each corner a quarter of the blend.
+
+The four tones share a pitch and envelope. Play harder or add pressure to
+bring out the overtones. You can put a different map in Layer B and use
+**Rise** to move between the two maps as you play harder.
+
+After **Add to song**, automate `blend_x` and `blend_y` to move across
+the map during a held note. For example, on a single-layer track named
+`bells`, these lanes start at the lower left and end at the upper right.
+
+```cicada
+automate bells.blend_x { @1.1.1 0 @2.1.1 1 smooth }
+automate bells.blend_y { @1.1.1 0 @2.1.1 1 smooth }
+```
+
+On a two-layer track, use `a_blend_x` and `a_blend_y` for A or
+`b_blend_x` and `b_blend_y` for B. Open **Edit graph** to substitute
+your own oscillators for any of the four tones.
 
 ### Record, import and reuse sounds
 

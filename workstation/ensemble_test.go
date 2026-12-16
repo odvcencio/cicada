@@ -143,3 +143,25 @@ func TestEnsembleRosterSharedSampler(t *testing.T) {
 		t.Fatalf("unexpected shared roster %s", html)
 	}
 }
+
+func TestEnsembleRecordedPhrasing(t *testing.T) {
+	src := []byte(strings.Replace(ensembleFixture, "instrument tine { voice poly { out = sine(pitch)*env(gate,300ms) } }", `sampler tine { pack="packs/tine/manifest.json" sha256="`+strings.Repeat("a", 64)+`" root=c4 voices=8 // keep me
+ breath=0.36 }`, 1))
+	form := "mode=recorded&sampler=tine&players=2&voices=8"
+	out := applyEnsemble(t, src, form+"&pressure_depth=0.78&breath=0&independence=0.48")
+	s := ensembleProject(t, out).Samplers[0]
+	if s.Players != 2 || s.PressureDepth != .78 || s.Breath != 0 || s.Independence != .48 || !strings.Contains(string(out), "// keep me") {
+		t.Fatalf("lost patch: %s", out)
+	}
+	again := applyEnsemble(t, out, form+"&breath=0.2")
+	s = ensembleProject(t, again).Samplers[0]
+	if s.PressureDepth != .78 || s.Breath != .2 || s.Independence != .48 || strings.Count(string(again), "breath") != 1 {
+		t.Fatalf("lost partial edit: %s", again)
+	}
+	for _, bad := range []string{"2", "-0.1", "NaN", ""} {
+		fields, _ := url.ParseQuery(form + "&breath=" + bad)
+		if _, err := ensemblePlan(ensembleProject(t, src), fields); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+}
