@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/cicada/internal/testpack"
 	"m31labs.dev/cicada/internal/testwav"
 	"m31labs.dev/cicada/language/grammar"
 )
@@ -80,6 +81,17 @@ func TestDocumentationCicadaExamples(t *testing.T) {
 	}
 	for index, example := range examples {
 		path := filepath.Join(temp, fmt.Sprintf("example-%03d.cicada", index))
+		if example.kind == "cicada-sampler-pattern" {
+			// Studio supplies the track, scene and installed pack for a
+			// pasted pattern. Exercise all four strokes without downloading it.
+			var zones []testpack.Zone
+			for _, stroke := range []string{"", "pizzicato", "spiccato", "tremolo"} {
+				zones = append(zones, testpack.Zone{KeyLow: 62, KeyHigh: 62, Articulation: stroke})
+			}
+			pack := testpack.Write(t, temp, testpack.Options{ID: fmt.Sprintf("strings-%d", index), Zones: zones})
+			example.source = samplerScore(pack, example.source+"\n")
+			example.kind = "cicada"
+		}
 		if err := os.WriteFile(path, []byte(example.source), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +192,7 @@ func readDocumentationExamples(path string) ([]documentationExample, error) {
 			continue
 		}
 		kind := info[0]
-		if kind != "cicada" && kind != "cicada-invalid" {
+		if kind != "cicada" && kind != "cicada-invalid" && kind != "cicada-sampler-pattern" {
 			continue
 		}
 		startLine := i + 1

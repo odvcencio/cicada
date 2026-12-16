@@ -2,8 +2,60 @@ package sample
 
 import (
 	"math"
+	"strconv"
 	"testing"
 )
+
+// Offsets exercise unaligned reads and non-table phases. The short families
+// include a 54-tap filter that cannot be handled in groups of four.
+func TestStereoInterpolationAllBanks(t *testing.T) {
+	var left, right [1024]float32
+	for i := range left {
+		left[i] = float32(math.Sin(float64(i) * .7))
+		right[i] = float32(math.Cos(float64(i) * .33))
+	}
+	prepareBanks()
+	v := Voice{region: Region{Left: left[:], Right: right[:], End: len(left)}}
+	for _, family := range []int{FilterTapsFull, FilterTaps48, FilterTaps32} {
+		prepareFamily(family)
+		for _, ratio := range []float64{1, 1.125, 1.25, 1.5, 2, 3, 4, 8} {
+			if ratio > maxFamilyRatio(family) {
+				break
+			}
+			v.bank = bankIn(family, ratio)
+			for i := 0; i < 64; i++ {
+				v.phase = float64(512+i) + float64(i*16+1)/1025
+				l, r := v.interpolate()
+				wantL, wantR := genericInterpolate(&v)
+				if math.Float64bits(l) != math.Float64bits(wantL) || math.Float64bits(r) != math.Float64bits(wantR) {
+					t.Fatalf("%d taps at %v: got (%v, %v), want (%v, %v)", v.bank.taps, v.phase, l, r, wantL, wantR)
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkStereoInterpolation(b *testing.B) {
+	prepareBanks()
+	var left, right [2048]float32
+	for i := range left {
+		left[i], right[i] = float32(i)/2048, float32(2048-i)/2048
+	}
+	for _, ratio := range []float64{1, 1.125, 2, 8} {
+		v := Voice{bank: bankFor(ratio), region: Region{Left: left[:], Right: right[:], End: len(left)}}
+		b.Run(strconv.Itoa(v.bank.taps), func(b *testing.B) {
+			v.phase = 512.123
+			b.ReportAllocs()
+			for b.Loop() {
+				v.interpolate()
+				v.phase += .987
+				if v.phase >= 1536 {
+					v.phase -= 1024
+				}
+			}
+		})
+	}
+}
 
 // genericInterpolate keeps the frame-mapping path as an independent oracle.
 // It includes zero padding, crossfade rounding, and periodic loop mapping.

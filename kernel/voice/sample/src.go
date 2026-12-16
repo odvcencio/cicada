@@ -149,6 +149,9 @@ func (v *Voice) interpolate() (float64, float64) {
 			return left, left
 		}
 		r := v.region.Right[first : first+bank.taps]
+		if stereoAVX && bank.taps%4 == 0 {
+			return interpolateStereo4(&l[0], &r[0], &row[0], &next[0], bank.taps, fraction)
+		}
 		for i, a := range row {
 			c := float64(a) + float64((float64(next[i])-float64(a))*fraction)
 			left += float64(float64(l[i]) * c)

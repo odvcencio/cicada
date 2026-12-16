@@ -32,8 +32,9 @@ func TestAudioWASMTrackEffectsParity(t *testing.T) {
 fx hp eq { type = highpass frequency = 80Hz q = 0.707 }
 fx comp comp { threshold = -18dB ratio = 3 makeup = 0dB }
 fx deess deesser { frequency = 6000Hz threshold = -24dB ratio = 4 range = 9dB }
+fx field width { amount = 1.2 mono_guard = 2.5dB }
 instrument syllable { voice mono { out = (sine(200Hz)*0.2+sine(9000Hz)*0.25)*env(gate,100ms) } }
-track lead syllable { insert = hp -> comp -> deess }
+track lead syllable { insert = hp -> comp -> deess -> field }
 track double syllable { insert = hp -> comp -> deess level = -12dB }
 pattern line notes { c4 - . c4 . . c4 - }
 scene main { lead = line double = line }

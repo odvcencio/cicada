@@ -282,6 +282,7 @@ bus that has a `sidechain`; they are not live. Automatic `makeup` is capped at 2
 | --- | --- | --- | --- | --- |
 | `amount` | unitless | 0 | 2 |  |
 | `bass_mono` | Hz | 20Hz | 500Hz | `0` (bypass) |
+| `mono_guard` | dB | 1dB | 12dB | `0` (bypass) |
 
 ## Limiter (master) (`fx name limiter`)
 

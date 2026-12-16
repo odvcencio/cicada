@@ -182,6 +182,38 @@ exceed the burst limit. Omit the flags to report both values without
 enforcing a limit. A requested check fails if there is no eligible window,
 including a burst check on a clip shorter than 1.35 seconds.
 
+### Keep a wide mix clear in mono
+
+If the stereo image sounds right except for a few wide passages, try
+`mono_guard` on the affected track's `width` insert. For an orchestra
+recorded as a stereo pair, try it before the final limiter on the master.
+
+```cicada
+cicada 2
+fx stage width { amount = 1 mono_guard = 2.5dB }
+fx ceiling limiter { ceiling = -1.5dBTP }
+master { insert = stage -> ceiling }
+
+track left acid { pan = -1 }
+track right acid { pan = 1 }
+pattern question acid { 1 . 3 . 5 . 3 . }
+pattern answer acid { . 5 . 3 . 1 . 3 }
+scene main { left = question right = answer }
+song { main*4 }
+```
+
+The guard measures the center and sides after the bass filter and width
+setting. When the estimated loss in mono exceeds the setting, it turns
+down the sides by up to 6 dB. It leaves the center alone. A 25 ms power
+average, 12 ms attack and 240 ms release let the image narrow and reopen
+without a sudden switch. The effect adds no latency.
+
+Choose 1–12 dB. Higher values let more width through. Omit `mono_guard`
+or set it to `0` for fixed width. Render again and compare the same
+passage in stereo and mono at matched loudness. The setting is a target.
+The meter uses a longer window, and a fully cancelling signal still needs
+attention at the source.
+
 ## Stems
 
 Stems are stereo float32 WAV files rendered in one pass. In Studio, open

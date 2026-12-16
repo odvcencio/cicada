@@ -551,6 +551,8 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 			dst = &p.Width.Amount
 		case "width.bass_mono":
 			dst, unit = &p.Width.BassMonoHz, "hz"
+		case "width.mono_guard":
+			dst, unit = &p.Width.MonoGuardDB, "db"
 		case "limiter.ceiling":
 			dst, unit = &p.Limiter.CeilingDBTP, "dbtp"
 		case "limiter.lookahead":
@@ -592,8 +594,8 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 				continue
 			}
 		}
-		if kind+"."+name == "width.bass_mono" && v.Number != nil && *v.Number == 0 && v.Unit == "unit" {
-			v.Unit = "hz" // a plain 0 turns the filter off, as 0Hz does
+		if kind == "width" && (name == "bass_mono" || name == "mono_guard") && v.Number != nil && *v.Number == 0 && v.Unit == "unit" {
+			v.Unit = unit // a plain 0 bypasses either processor
 		}
 		if v.Number == nil || v.Text != "" || v.Unit != unit || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
 			return p, fmt.Errorf("CICADA-PARAM: %s %s requires %s", kind, name, unit)

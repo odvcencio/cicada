@@ -80,3 +80,25 @@ func TestPortableImageRejectsMultiBandEQAndInlineTimeFX(t *testing.T) {
 		}
 	}
 }
+
+func TestPortableWidthGuardFlags(t *testing.T) {
+	p := pro.WidthParams{Enabled: true, Amount: 1.25, BassMonoHz: 100}
+	var w writer
+	if err := writeTrackEffects(&w, 48000, []engine.TrackEffectConfig{{Kind: engine.TrackEffectWidth, Width: &p}}); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy width stages carry two float64s, preceded by count, kind and enabled.
+	if len(w.data) != 19 || w.data[2] != 1 {
+		t.Fatalf("legacy encoding changed: %x", w.data)
+	}
+	out, err := readTrackEffects(&reader{data: w.data}, 48000)
+	if err != nil || len(out) != 1 || out[0].Width == nil || *out[0].Width != p {
+		t.Fatalf("legacy width: %+v, %v", out, err)
+	}
+	for _, flag := range []byte{3, 4, 255} {
+		w.data[2] = flag
+		if _, err := readTrackEffects(&reader{data: w.data}, 48000); err == nil {
+			t.Fatalf("accepted missing guard or unknown flags: %d", flag)
+		}
+	}
+}

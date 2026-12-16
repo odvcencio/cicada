@@ -22,6 +22,7 @@ var HostOnly = []Descriptor{
 	{ID: "fx.transient.release", Path: "transient.release", Source: "release", Scope: "global", Unit: "ms", Min: 20, Max: 1000, Curve: "log"},
 	{ID: "fx.width.amount", Path: "width.amount", Source: "amount", Scope: "global", Unit: "ratio", Min: 0, Max: 2, Curve: "linear"},
 	{ID: "fx.width.bass_mono", Path: "width.bass_mono", Source: "bass_mono", Scope: "global", Unit: "Hz", Min: 20, Max: 500, Curve: "log", Isolated: []float64{0}, IsolatedNote: "bypass"},
+	{ID: "fx.width.mono_guard", Path: "width.mono_guard", Source: "mono_guard", Scope: "global", Unit: "dB", Min: 1, Max: 12, Curve: "linear", Isolated: []float64{0}, IsolatedNote: "bypass"},
 	// A master EQ is built by pro.New at 48 kHz, so its frequency limit is
 	// 0.45 * 48000. A track EQ keeps the registry row, which stops at 19845 Hz.
 	{ID: "fx.master.eq.frequency", Path: "master.eq.frequency", Source: "frequency", Scope: "global", Unit: "Hz", Min: 10, Max: 21600, Curve: "log"},

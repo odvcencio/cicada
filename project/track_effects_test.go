@@ -94,7 +94,7 @@ func TestTrackChainSourceJSONAndImagePreserveRender(t *testing.T) {
 func TestTrackTransientAndWidthRoundTripAndImage(t *testing.T) {
 	source := `cicada 2
 fx snap transient { attack = 3dB sustain = -2dB }
-fx mono_bass width { amount = 1.25 bass_mono = 120Hz }
+fx mono_bass width { amount = 1.25 bass_mono = 120Hz mono_guard = 2.5dB }
 track bass acid { insert = snap -> mono_bass }
 pattern phrase acid { 1 . 3 . 5 . 3 . }
 scene main { bass = phrase }
@@ -115,6 +115,9 @@ song { main*2 }
 	decoded, err := kernelimage.Decode(image, 48000, 128)
 	if err != nil {
 		t.Fatalf("kernelimage.Decode: %v", err)
+	}
+	if w := decoded.Track[0].InsertChain[1].Width; w == nil || w.MonoGuardDB != 2.5 {
+		t.Fatalf("lost mono guard on image round trip: %+v", w)
 	}
 	a, err := engine.New(cfg)
 	if err != nil {

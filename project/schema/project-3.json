@@ -2011,6 +2011,11 @@
           "minimum": 1,
           "maximum": 32
         },
+        "players": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
         "attack_ms": {
           "type": "number",
           "minimum": 0,

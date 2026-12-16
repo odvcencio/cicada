@@ -12,6 +12,10 @@ import (
 const enabledTrackEffectsCapability = TrackEffectsCapability
 const enabledAmpAutomationCapability = AmpAutomationCapability
 
+// Bit 0 is the original enabled boolean. Only guarded width inserts
+// append a third value. Older readers reject flags above 1.
+const widthHasGuard byte = 2
+
 func writeTrackEffects(w *writer, rate int, specs []engine.TrackEffectConfig) error {
 	if len(specs) > engine.MaxTrackInserts {
 		return imageError("track insert image exceeds eight stages")
@@ -61,9 +65,15 @@ func writeTrackEffects(w *writer, rate int, specs []engine.TrackEffectConfig) er
 				w.f64(v)
 			}
 		case engine.TrackEffectWidth:
-			w.byte(boolByte(p.Width.Enabled))
-			for _, v := range []float64{p.Width.Amount, p.Width.BassMonoHz} {
-				w.f64(v)
+			flags := boolByte(p.Width.Enabled)
+			if p.Width.MonoGuardDB != 0 {
+				flags |= widthHasGuard
+			}
+			w.byte(flags)
+			w.f64(p.Width.Amount)
+			w.f64(p.Width.BassMonoHz)
+			if flags&widthHasGuard != 0 {
+				w.f64(p.Width.MonoGuardDB)
 			}
 		}
 	}
@@ -147,12 +157,16 @@ func readTrackEffects(r *reader, rate int) ([]engine.TrackEffectConfig, error) {
 			p.Transient = &pro.TransientParams{Enabled: enabled == 1}
 			values = []*float64{&p.Transient.AttackDB, &p.Transient.SustainDB, &p.Transient.FastMs, &p.Transient.SlowMs, &p.Transient.ReleaseMs}
 		case engine.TrackEffectWidth:
-			enabled, err := r.byte()
-			if err != nil || enabled > 1 {
-				return nil, imageError("invalid width enabled flag")
+			flags, err := r.byte()
+			if err != nil || flags & ^(widthHasGuard|1) != 0 {
+				return nil, imageError("invalid width flags")
 			}
-			p.Width = &pro.WidthParams{Enabled: enabled == 1}
-			values = []*float64{&p.Width.Amount, &p.Width.BassMonoHz}
+			p.Width = &pro.WidthParams{Enabled: flags&1 != 0}
+			if flags&widthHasGuard != 0 {
+				values = []*float64{&p.Width.Amount, &p.Width.BassMonoHz, &p.Width.MonoGuardDB}
+			} else {
+				values = []*float64{&p.Width.Amount, &p.Width.BassMonoHz}
+			}
 		default:
 			return nil, imageError("unknown track insert image kind")
 		}

@@ -192,3 +192,17 @@ func boolInt(b bool) int {
 	}
 	return 0
 }
+
+func TestWidthMonoGuardDigest(t *testing.T) {
+	d := bitdigest.New()
+	for _, rate := range []int{44100, 48000, 96000} {
+		w, err := NewWidth(rate, WidthParams{Enabled: true, Amount: 1.3, MonoGuardDB: 2.5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		feedProgram(d, w.Process, 30000, uint32(rate), 1, func() []float64 {
+			return []float64{w.guard.midPower, w.guard.sidePower, w.guard.gain}
+		})
+	}
+	checkProDigest(t, "mono guard", d, "a5e077ae8e25eebfa62d31f028af3e1c6c50652f3c03112a0496b1208bc9d5f2")
+}

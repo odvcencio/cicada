@@ -747,7 +747,8 @@ func hostOnlyDefaults() map[string]float64 {
 		"fx.transient.attack": p.Transient.AttackDB, "fx.transient.sustain": p.Transient.SustainDB,
 		"fx.transient.fast": p.Transient.FastMs, "fx.transient.slow": p.Transient.SlowMs, "fx.transient.release": p.Transient.ReleaseMs,
 		"fx.width.amount": p.Width.Amount, "fx.width.bass_mono": p.Width.BassMonoHz,
-		"fx.limiter.ceiling": p.Limiter.CeilingDBTP, "fx.limiter.lookahead": p.Limiter.LookaheadMs, "fx.limiter.release": p.Limiter.ReleaseMs,
+		"fx.width.mono_guard": p.Width.MonoGuardDB,
+		"fx.limiter.ceiling":  p.Limiter.CeilingDBTP, "fx.limiter.lookahead": p.Limiter.LookaheadMs, "fx.limiter.release": p.Limiter.ReleaseMs,
 	}
 }
 

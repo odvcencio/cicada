@@ -170,6 +170,7 @@ var meanings = map[string]string{
 	"fx.transient.release":   "how quickly the shaper's gain returns to neutral",
 	"fx.width.amount":        "stereo width: 0 is mono, 1 is unchanged and 2 doubles the side signal",
 	"fx.width.bass_mono":     "frequency below which the master is made mono; 0 bypasses it",
+	"fx.width.mono_guard":    "reduce the sides when estimated mono loss exceeds this level, up to 6 dB of reduction. Set 0 to bypass",
 	"fx.master.eq.frequency": "center or corner frequency of a master EQ filter",
 	"fx.limiter.ceiling":     "highest true-peak level the limiter lets through",
 	"fx.limiter.lookahead":   "how far ahead the limiter looks to catch peaks",

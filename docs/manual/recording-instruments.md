@@ -119,11 +119,12 @@ When the pack contains separate recordings, the selector also offers
 the next note. A ringing pluck can finish under a sustained bow. Both
 notes keep the same pan, effects and fader.
 
-Try these four notes with **Orchestral viola**. The pitch stays on D4
-so you can hear what changes with each stroke.
+Load **Orchestral viola** on a track. In Code, add this pattern to your
+score and assign `melody` to the viola track in a scene. The pitch stays
+on D4 so you can hear what changes with each stroke.
 
-```cicada
-pattern strokes performance length = 3840ticks {
+```cicada-sampler-pattern
+pattern melody performance length = 3840ticks {
   note 62 at = 0ticks length = 880ticks velocity = 86;
   note 62 at = 960ticks length = 380ticks velocity = 86 articulation = pizzicato;
   note 62 at = 1920ticks length = 380ticks velocity = 86 articulation = spiccato;
