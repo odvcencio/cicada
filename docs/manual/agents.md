@@ -2011,6 +2011,43 @@ and dither. Sessions accept up to 128 takes and 256 cues. Use plain WAV
 filenames in the session directory. Processing limits also apply to total
 decoded frames, stretch work and crowd size over time.
 
+### Vocoder settings
+
+Add a `vocoder` object to any cue in a `cicada.vocals.v1` session.
+For example, this cue sings a C minor chord over the first take in the
+`fans` bank at the start of the mix.
+
+```json
+{
+  "voice": "fans", "at_ms": 0,
+  "vocoder": {
+    "root": 48, "chord": 3, "wave": 2, "mix": 100,
+    "attack": 5, "release": 65, "brightness": 50, "clarity": 45
+  }
+}
+```
+
+All settings are integers. Omit the object or set `mix` to 0 for the
+original sound. The synth follows the trimmed, pitch-adjusted phrase.
+Its root stays independent of the source note. Crowd detuning, pan,
+PA processing and room sound follow the vocoder.
+
+| Field | Values |
+| --- | --- |
+| `root` | MIDI 24–84 (C1–C6) |
+| `chord` | 0 single, 1 octave, 2 fifth, 3 minor, 4 major, 5 minor seventh, 6 major seventh |
+| `wave` | 0 saw, 1 pulse, 2 ensemble, 3 unpitched noise |
+| `attack`, `release` | 1–80 ms and 10–600 ms respectively |
+| `mix` | 0–100% processed sound |
+| `brightness`, `clarity` | 0–100% tone balance and consonant level |
+
+The mixer allows 25,165,824 vocoder frames per session. Copies of the
+same take and pitch share the result within a cue. The portable
+[keyboard instrument](studio.md#play-the-vocoder-with-keys) saves this same
+`vocoder` object beside `"schema": "cicada.vocoder.v1"` in each patch.
+
+### Render a vocal session in Studio
+
 Studio accepts a CSRF-protected multipart POST to `/media/vocals/v1`
 with a `session` JSON text field and repeated `takes` WAV files, up to
 64 MiB for the whole request. Owners and editors receive a stereo

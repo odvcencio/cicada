@@ -22,37 +22,51 @@ func (s *studioApp) takeAudio(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "root note must be 0 to 127", 400)
 		return
 	}
-	id := r.PathValue("id")
+	body := s.openTakeAudio(w, r, r.PathValue("id"), note, root, r.URL.Query().Get("loop") == "on")
+	if body == nil {
+		return
+	}
+	defer body.Close()
+	w.Header().Set("Content-Type", "audio/wav")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.Copy(w, io.LimitReader(body, maxTakeWAV))
+}
+
+const maxTakeWAV = (64 << 20) + 44
+
+// openTakeAudio shares the private audition path with the take vocoder.
+// The caller closes a successful response. Errors are written directly to w.
+func (s *studioApp) openTakeAudio(w http.ResponseWriter, r *http.Request, id string, note, root int, loop bool) io.ReadCloser {
 	if id == "" || r.URL.Query().Get("revision") == "" {
 		http.Error(w, "take and revision are required", 400)
-		return
+		return nil
 	}
-	response, err := s.backend.request(r.Context(), http.MethodPost, "/api/takes", map[string]any{"action": "audition", "takeId": id, "revision": r.URL.Query().Get("revision"), "sample": map[string]any{"root": root, "note": note, "loop": r.URL.Query().Get("loop") == "on"}})
+	response, err := s.backend.request(r.Context(), http.MethodPost, "/api/takes", map[string]any{"action": "audition", "takeId": id, "revision": r.URL.Query().Get("revision"), "sample": map[string]any{"root": root, "note": note, "loop": loop}})
 	if err != nil {
 		http.Error(w, err.Error(), 503)
-		return
+		return nil
 	}
-	defer response.Body.Close()
 	if response.StatusCode != 200 {
 		var result struct {
 			Error string `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(response.Body, 16<<10)).Decode(&result)
 		http.Error(w, result.Error, response.StatusCode)
-		return
+		response.Body.Close()
+		return nil
 	}
 	if response.Header.Get("Content-Type") != "audio/wav" {
+		response.Body.Close()
 		http.Error(w, "audio service did not return WAV", 502)
-		return
+		return nil
 	}
-	if response.ContentLength > (64<<20)+44 {
+	if response.ContentLength > maxTakeWAV {
+		response.Body.Close()
 		http.Error(w, "sample preview exceeds the output frame limit", 502)
-		return
+		return nil
 	}
-	w.Header().Set("Content-Type", "audio/wav")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = io.Copy(w, io.LimitReader(response.Body, (64<<20)+44))
+	return response.Body
 }
 
 func takePreviewURL(id, revision string, note, root int, loop bool) string {

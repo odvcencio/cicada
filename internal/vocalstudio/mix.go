@@ -8,6 +8,7 @@ import (
 	"m31labs.dev/cicada/host/elastic"
 	"m31labs.dev/cicada/host/recording"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
+	"m31labs.dev/cicada/kernel/fx/vocoder"
 )
 
 // Stretch first, then transpose by resampling. This keeps the chosen phrase
@@ -39,9 +40,43 @@ func prepare(ctx context.Context, a recording.Audio, c Cue, pitch int) ([]float3
 }
 
 type mixer struct {
-	pcm  [][2]float32
-	seed uint32
-	work int64
+	pcm           [][2]float32
+	seed          uint32
+	work          int64
+	vocoderFrames int64
+}
+
+// Process each trimmed take once per cue. The carrier keeps its MIDI root
+// when the singer is transposed. Crowd detuning still spreads the result.
+func (m *mixer) vocode(ctx context.Context, src []float32, sr int, c Cue, pitch int) ([]float32, error) {
+	step := float64(sr) / rate * detmath.Exp2(float64(pitch)/1200)
+	speech := int(float64(len(src)) / step)
+	// A detuned voice may consume the processed take faster than real time.
+	available := int(float64(len(m.pcm)-48*c.At)*detmath.Exp2(float64(c.Detune)/1200) + 1)
+	n := min(available, speech+4*c.Vocoder.Release*(rate/1000))
+	m.vocoderFrames += int64(n)
+	if m.vocoderFrames > 24<<20 {
+		return nil, fmt.Errorf("session exceeds 24 Mi frames of vocoder processing")
+	}
+	var processor vocoder.Processor
+	processor.Init(rate, *c.Vocoder)
+	dst := make([]float32, n)
+	for i := range dst {
+		if i%4096 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var x float32
+		if i < speech {
+			x = interpolate(src, float64(i)*step)
+		}
+		dst[i] = processor.Tick(x)
+	}
+	return dst, nil
+}
+
+func interpolate(x []float32, v float64) float32 {
+	j := int(v)
+	return x[j] + float32(float32(v-float64(j))*(x[min(j+1, len(x)-1)]-x[j]))
 }
 
 func (m *mixer) rand() float64 {
@@ -81,9 +116,7 @@ func (m *mixer) add(ctx context.Context, x []float32, sr int, c Cue, pitch int) 
 		if i%16384 == 0 && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		v := float64(i) * step
-		j := int(v)
-		a := x[j] + float32(float32(v-float64(j))*(x[min(j+1, len(x)-1)]-x[j]))
+		a := interpolate(x, float64(i)*step)
 		low += float32(coeff * (a - low))
 		y := low
 		if c.PA {

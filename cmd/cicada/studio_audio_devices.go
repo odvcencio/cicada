@@ -10,22 +10,25 @@ import (
 	"m31labs.dev/cicada/host/capture"
 	"m31labs.dev/cicada/internal/audiobackend"
 	"m31labs.dev/cicada/kernel/fx/ampcab"
+	"m31labs.dev/cicada/kernel/fx/vocoder"
 )
 
 type studioAudioOptions struct {
-	InputDevice       string  `json:"inputDevice"`
-	OutputDevice      string  `json:"outputDevice"`
-	InputEnabled      bool    `json:"inputEnabled"`
-	MonitorMuted      bool    `json:"monitorMuted"`
-	MonitorGain       float32 `json:"monitorGain"`
-	MonitorMode       string  `json:"monitorMode"`
-	RecordingOffsetMS float64 `json:"recordingOffsetMS"`
-	PeriodFrames      int     `json:"periodFrames"`
-	AmpEnabled        bool    `json:"ampEnabled"`
-	AmpDrive          float32 `json:"ampDrive"`
-	AmpTone           float32 `json:"ampTone"`
-	AmpOutput         float32 `json:"ampOutput"`
-	AmpCabinet        int     `json:"ampCabinet"`
+	InputDevice       string           `json:"inputDevice"`
+	OutputDevice      string           `json:"outputDevice"`
+	InputEnabled      bool             `json:"inputEnabled"`
+	MonitorMuted      bool             `json:"monitorMuted"`
+	MonitorGain       float32          `json:"monitorGain"`
+	MonitorMode       string           `json:"monitorMode"`
+	RecordingOffsetMS float64          `json:"recordingOffsetMS"`
+	PeriodFrames      int              `json:"periodFrames"`
+	VocoderEnabled    bool             `json:"vocoderEnabled,omitempty"`
+	Vocoder           vocoder.Settings `json:"vocoder,omitzero"`
+	AmpEnabled        bool             `json:"ampEnabled"`
+	AmpDrive          float32          `json:"ampDrive"`
+	AmpTone           float32          `json:"ampTone"`
+	AmpOutput         float32          `json:"ampOutput"`
+	AmpCabinet        int              `json:"ampCabinet"`
 }
 
 type studioAudioDeviceInfo struct {
@@ -56,43 +59,43 @@ type studioAudioInventory struct {
 }
 
 type studioAudioSnapshot struct {
-	Backend                string            `json:"backend"`
-	BackendName            string            `json:"backendName"`
-	Host                   string            `json:"host,omitempty"`
-	InputName              string            `json:"inputName,omitempty"`
-	OutputName             string            `json:"outputName,omitempty"`
-	InputChannels          int               `json:"inputChannels"`
-	OutputChannels         int               `json:"outputChannels"`
-	SampleRate             int               `json:"sampleRate"`
-	PeriodFrames           int               `json:"periodFrames"`
-	InputLatencyMS         float64           `json:"inputLatencyMs"`
-	OutputLatencyMS        float64           `json:"outputLatencyMs"`
-	InputLatencyKnown      bool              `json:"inputLatencyKnown"`
-	OutputLatencyKnown     bool              `json:"outputLatencyKnown"`
-	InputPeakL             float32           `json:"inputPeakL"`
-	InputPeakR             float32           `json:"inputPeakR"`
-	InputHeldL             float32           `json:"inputHeldL"`
-	InputHeldR             float32           `json:"inputHeldR"`
-	InputSession           uint64            `json:"inputSession"`
-	OutputPeakL            float32           `json:"outputPeakL"`
-	OutputPeakR            float32           `json:"outputPeakR"`
-	Dropouts               uint64            `json:"dropouts"`
-	Late                   uint64            `json:"late"`
-	Callbacks              uint64            `json:"callbacks"`
-	CallbackMaxUS          float64           `json:"callbackMaxUs"`
-	RequestedPeriodFrames  int               `json:"requestedPeriodFrames"`
-	PeriodMS               float64           `json:"periodMs"`
-	DevicePeriods          int               `json:"devicePeriods"`
-	ReportedRoundTripMS    float64           `json:"reportedRoundTripMs"`
-	ReportedRoundTripKnown bool              `json:"reportedRoundTripKnown"`
-	MonitorFXLatencyFrames int               `json:"monitorFXLatencyFrames"`
-	AudioPriority          string            `json:"audioPriority,omitempty"`
-	DeadlineKnown          bool              `json:"deadlineKnown"`
-	CallbackBudgetPercent  float64           `json:"callbackBudgetPercent"`
-	Warning                string            `json:"warning,omitempty"`
-	Error                  string            `json:"error,omitempty"`
-	Armed                  bool              `json:"armed"`
-	Capture                *capture.Snapshot `json:"capture,omitempty"`
+	Backend                string                      `json:"backend"`
+	BackendName            string                      `json:"backendName"`
+	Host                   string                      `json:"host,omitempty"`
+	InputName              string                      `json:"inputName,omitempty"`
+	OutputName             string                      `json:"outputName,omitempty"`
+	InputChannels          int                         `json:"inputChannels"`
+	OutputChannels         int                         `json:"outputChannels"`
+	SampleRate             int                         `json:"sampleRate"`
+	PeriodFrames           int                         `json:"periodFrames"`
+	InputLatencyMS         float64                     `json:"inputLatencyMs"`
+	OutputLatencyMS        float64                     `json:"outputLatencyMs"`
+	InputLatencyKnown      bool                        `json:"inputLatencyKnown"`
+	OutputLatencyKnown     bool                        `json:"outputLatencyKnown"`
+	InputPeakL             float32                     `json:"inputPeakL"`
+	InputPeakR             float32                     `json:"inputPeakR"`
+	InputHeldL             float32                     `json:"inputHeldL"`
+	InputHeldR             float32                     `json:"inputHeldR"`
+	InputSession           uint64                      `json:"inputSession"`
+	OutputPeakL            float32                     `json:"outputPeakL"`
+	OutputPeakR            float32                     `json:"outputPeakR"`
+	Dropouts               uint64                      `json:"dropouts"`
+	Late                   uint64                      `json:"late"`
+	Callbacks              uint64                      `json:"callbacks"`
+	CallbackMaxUS          float64                     `json:"callbackMaxUs"`
+	RequestedPeriodFrames  int                         `json:"requestedPeriodFrames"`
+	PeriodMS               float64                     `json:"periodMs"`
+	DevicePeriods          int                         `json:"devicePeriods"`
+	ReportedRoundTripMS    float64                     `json:"reportedRoundTripMs"`
+	ReportedRoundTripKnown bool                        `json:"reportedRoundTripKnown"`
+	MonitorFXLatencyFrames int                         `json:"monitorFXLatencyFrames"`
+	AudioPriority          string                      `json:"audioPriority,omitempty"`
+	DeadlineKnown          bool                        `json:"deadlineKnown"`
+	CallbackBudgetPercent  float64                     `json:"callbackBudgetPercent"`
+	Warning                string                      `json:"warning,omitempty"`
+	Error                  string                      `json:"error,omitempty"`
+	Armed                  bool                        `json:"armed"`
+	Capture                *capture.Snapshot           `json:"capture,omitempty"`
 	CallbackTime           *audiobackend.TimingSummary `json:"callbackTime,omitempty"`
 	WakeLate               *audiobackend.TimingSummary `json:"wakeLate,omitempty"`
 	WakeInterval           *audiobackend.TimingSummary `json:"wakeInterval,omitempty"`
@@ -312,6 +315,9 @@ func (t *studioTransport) configureAudioAuthorized(ctx context.Context, options 
 		return err
 	}
 	previousOptions := normalizeStudioAudioOptions(t.audioOptions)
+	if options.VocoderEnabled && t.audio != nil && !validMonitorRate(t.audio.Snapshot().SampleRate) {
+		return fmt.Errorf("vocoder monitoring needs a sample rate between 16 and 192 kHz")
+	}
 	if options.AmpEnabled && t.audio != nil {
 		if _, err := ampcab.New(t.audio.Snapshot().SampleRate, studioAmpParams(studioMonitorOptions(options))); err != nil {
 			return fmt.Errorf("amp monitor: %w", err)
@@ -402,6 +408,9 @@ type studioAudioMonitor struct {
 	AmpDrive, AmpTone, AmpOutput float32
 	AmpCabinet                   int
 	amp                          *ampcab.Processor
+	Vocoder                      vocoder.Settings
+	VocoderEnabled               bool
+	voice                        *studioMonitorVoice
 }
 
 type studioAudioDevice interface {
@@ -430,7 +439,7 @@ func normalizeStudioAudioOptions(options studioAudioOptions) studioAudioOptions 
 }
 
 func studioMonitorOptions(options studioAudioOptions) studioAudioMonitor {
-	return studioAudioMonitor{Muted: options.MonitorMuted, Gain: options.MonitorGain, Mode: options.MonitorMode,
+	return studioAudioMonitor{VocoderEnabled: options.VocoderEnabled, Vocoder: options.Vocoder, Muted: options.MonitorMuted, Gain: options.MonitorGain, Mode: options.MonitorMode,
 		AmpEnabled: options.AmpEnabled, AmpDrive: options.AmpDrive, AmpTone: options.AmpTone, AmpOutput: options.AmpOutput, AmpCabinet: options.AmpCabinet}
 }
 
@@ -445,6 +454,9 @@ func validateStudioAudioOptions(options studioAudioOptions) error {
 	}
 	if math.IsNaN(float64(options.MonitorGain)) || math.IsInf(float64(options.MonitorGain), 0) || options.MonitorGain < 0 || options.MonitorGain > 2 {
 		return fmt.Errorf("input monitor gain must be between 0 and 2")
+	}
+	if (options.VocoderEnabled || options.Vocoder != (vocoder.Settings{})) && !options.Vocoder.Valid() {
+		return fmt.Errorf("invalid vocoder settings: check the carrier, mix and envelope")
 	}
 	if err := studioAmpParams(studioMonitorOptions(options)).Validate(); err != nil {
 		return fmt.Errorf("invalid amp settings: %w", err)
@@ -557,6 +569,10 @@ func mixStudioMonitor(input, output [][]float32, monitor studioAudioMonitor) {
 	if len(output) == 0 || monitor.Muted || monitor.Gain == 0 || len(input) == 0 {
 		return
 	}
+	if monitor.voice != nil && monitor.voice.settings != monitor.Vocoder {
+		monitor.voice.dsp.Configure(monitor.Vocoder)
+		monitor.voice.settings = monitor.Vocoder
+	}
 	for frame := range output[0] {
 		var inLeft, inRight float32
 		switch monitor.Mode {
@@ -577,6 +593,9 @@ func mixStudioMonitor(input, output [][]float32, monitor studioAudioMonitor) {
 			} else {
 				inRight = inLeft
 			}
+		}
+		if monitor.voice != nil {
+			inLeft, inRight = monitor.voice.dsp.TickStereo(inLeft, inRight)
 		}
 		if monitor.amp != nil {
 			inLeft, inRight = monitor.amp.Process(inLeft, inRight)

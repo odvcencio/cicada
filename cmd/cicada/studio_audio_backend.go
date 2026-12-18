@@ -170,6 +170,10 @@ func openStudioAudioBackend(source io.Reader, options studioAudioOptions, backen
 			return nil, fmt.Errorf("amp monitor: %w", err)
 		}
 	}
+	if monitor.VocoderEnabled && !validMonitorRate(sampleRate) {
+		return nil, fmt.Errorf("vocoder monitoring needs a sample rate between 16 and 192 kHz")
+	}
+	monitor.prepareVoice(sampleRate, nil)
 	session.monitorState.Store(&monitor)
 	config := audiobackend.Config{
 		SampleRate: sampleRate, Channels: 2, FramesPerPeriod: options.PeriodFrames,
@@ -188,6 +192,11 @@ func openStudioAudioBackend(source io.Reader, options studioAudioOptions, backen
 		return nil, fmt.Errorf("amp monitor needs the requested %d Hz; device granted %d Hz", sampleRate, session.actual.SampleRate)
 	}
 	if !monitor.AmpEnabled && session.actual.SampleRate != sampleRate {
+		if monitor.VocoderEnabled && !validMonitorRate(session.actual.SampleRate) {
+			_ = stream.Close()
+			return nil, fmt.Errorf("vocoder monitor cannot use %d Hz", session.actual.SampleRate)
+		}
+		monitor.prepareVoice(session.actual.SampleRate, nil)
 		monitor.amp, _ = ampcab.New(session.actual.SampleRate, studioAmpParams(monitor))
 		session.monitorState.Store(&monitor)
 	}
@@ -591,6 +600,7 @@ func (a *backendStudioAudio) SetMonitor(monitor studioAudioMonitor) {
 		return
 	}
 	previous := a.monitorState.Load()
+	monitor.prepareVoice(a.actual.SampleRate, previous)
 	if previous != nil && previous.amp != nil {
 		monitor.amp = previous.amp
 	} else {

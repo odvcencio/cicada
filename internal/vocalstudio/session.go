@@ -102,6 +102,12 @@ func (s Session) Render(ctx context.Context, load Load, w io.Writer) error {
 			}
 			k := fmt.Sprintf("%s:%d", t.File, pitch)
 			pcm := prepared[k]
+			sr, playbackPitch := a.Rate, pitch
+			vocode := c.Vocoder != nil && c.Vocoder.Mix != 0
+			if vocode {
+				// The carrier runs at the output rate after nominal transposition.
+				sr, playbackPitch = rate, 0
+			}
 			if pcm == nil {
 				if pitch != 0 || c.Length != 0 && c.Length != 100 {
 					stretchFrames += int64(len(a.PCM))
@@ -111,12 +117,15 @@ func (s Session) Render(ctx context.Context, load Load, w io.Writer) error {
 				}
 				var err error
 				pcm, err = prepare(ctx, a, c, pitch)
+				if err == nil && vocode {
+					pcm, err = m.vocode(ctx, pcm, a.Rate, c, pitch)
+				}
 				if err != nil {
 					return fmt.Errorf("cue %d: %w", i+1, err)
 				}
 				prepared[k] = pcm
 			}
-			if err := m.add(ctx, pcm, a.Rate, c, pitch); err != nil {
+			if err := m.add(ctx, pcm, sr, c, playbackPitch); err != nil {
 				return err
 			}
 		}

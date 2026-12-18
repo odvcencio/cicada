@@ -695,3 +695,17 @@ tsbuild:
 
 tsbuild-check:
 	cd tools/tsbuild && GOWORK=off go run . -check -root ../..
+
+.PHONY: build-vocoder-wasm build-vocoder
+build-vocoder-wasm:
+	mkdir -p build/vocoder
+	tinygo build -target=wasm-unknown -opt=2 -panic=trap -no-debug -gc=leaking -scheduler=none -o build/vocoder/voice.wasm ./cmd/cicada-vocoder-wasm
+
+build-vocoder: build-vocoder-wasm
+	go run ./host/vocoder >build/vocoder/catalog.json
+	node host/vocoder/build.mts
+
+.PHONY: test-vocoder
+test-vocoder: build-vocoder
+	go test -tags wasm_integration -count=1 ./cmd/cicada-vocoder-wasm
+	node --test host/vocoder/instrument.test.cts

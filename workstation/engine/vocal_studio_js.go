@@ -11,6 +11,7 @@ import (
 	"syscall/js"
 
 	"m31labs.dev/cicada/internal/vocalstudio/format"
+	"m31labs.dev/cicada/kernel/fx/vocoder"
 	enginewasm "m31labs.dev/gosx/engine/wasm"
 )
 
@@ -74,6 +75,16 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 		save.Set("hidden", true)
 	}
 	selected := func() int { return selectCue.Get("selectedIndex").Int() }
+	vc := func(name string) js.Value { return field("vc" + name) }
+	enabled := field("vocoderEnabled")
+	enabled.Set("disabled", true)
+	disableVocoder := func(off bool) {
+		vc("Preset").Set("disabled", off)
+		for key := range vocoderValues(&vocoder.Settings{}) {
+			vc(key).Set("disabled", off)
+		}
+	}
+	disableVocoder(true)
 	sample := field("sample")
 	syncTake := func(show bool) {
 		i, j := selected(), sample.Get("selectedIndex").Int()
@@ -111,6 +122,13 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 			if c.Length == 0 {
 				c.Length = 100
 			}
+			settings := vocoder.Default()
+			if c.Vocoder != nil {
+				settings = *c.Vocoder
+			}
+			setVocoderFields(vc, settings)
+			enabled.Set("checked", c.Vocoder != nil)
+			disableVocoder(c.Vocoder == nil)
 		}
 		for k, p := range map[string]*int{
 			"duration_ms": &s.Duration, "stadium_pct": &s.Room, "at_ms": &c.At, "start_ms": &c.Start, "end_ms": &c.End, "gain_db": &c.Gain, "note": &c.Note, "velocity": &c.Velocity, "cents": &c.Pitch, "length_pct": &c.Length, "people": &c.People, "pan": &c.Pan, "width": &c.Width, "detune": &c.Detune, "spread_ms": &c.Spread} {
@@ -137,6 +155,11 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 			selectCue.Call("appendChild", opt)
 		}
 		selectCue.Set("selectedIndex", idx)
+		enabled.Set("disabled", idx < 0)
+		if idx < 0 {
+			enabled.Set("checked", false)
+			disableVocoder(true)
+		}
 		syncCue(true)
 	}
 	type madeTake struct {
@@ -266,14 +289,37 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 	events.on(selectCue, "change", func(js.Value) { syncCue(true) })
 	events.on(form, "input", func(e js.Value) {
 		el := e.Get("target")
-		if el.Get("name").String() == "script" {
+		name := el.Get("name").String()
+		if name == "script" {
 			return
 		}
 		if el.Equal(selectCue) || el.Equal(files) || el.Equal(sample) {
 			return
 		}
 		clear()
-		syncCue(false)
+		if el.Equal(enabled) || strings.HasPrefix(name, "vc") {
+			i := selected()
+			if i < 0 || i >= len(s.Cues) {
+				return
+			}
+			active := enabled.Get("checked").Bool()
+			disableVocoder(!active)
+			if !active {
+				s.Cues[i].Vocoder = nil
+			} else {
+				if !el.Equal(enabled) {
+					applyVocoderPreset(vc, el)
+				}
+				// Assign a new value so editing a duplicate never changes the original.
+				var settings vocoder.Settings
+				for key, p := range vocoderValues(&settings) {
+					*p, _ = strconv.Atoi(vc(key).Get("value").String())
+				}
+				s.Cues[i].Vocoder = &settings
+			}
+		} else {
+			syncCue(false)
+		}
 		say("Edited · render to hear changes.")
 	})
 	events.on(field("omit"), "click", func(js.Value) {

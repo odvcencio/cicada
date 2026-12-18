@@ -20,6 +20,7 @@ import (
 	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/host/recording"
 	"m31labs.dev/cicada/internal/paramdefs"
+	"m31labs.dev/cicada/kernel/fx/vocoder"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/cicada/workstation/control"
@@ -750,19 +751,21 @@ type transport struct {
 }
 
 type audioOptions struct {
-	InputDevice       string  `json:"inputDevice"`
-	OutputDevice      string  `json:"outputDevice"`
-	InputEnabled      bool    `json:"inputEnabled"`
-	MonitorMuted      bool    `json:"monitorMuted"`
-	MonitorGain       float64 `json:"monitorGain"`
-	MonitorMode       string  `json:"monitorMode"`
-	AmpEnabled        bool    `json:"ampEnabled"`
-	AmpDrive          float64 `json:"ampDrive"`
-	AmpTone           float64 `json:"ampTone"`
-	AmpOutput         float64 `json:"ampOutput"`
-	AmpCabinet        int     `json:"ampCabinet"`
-	RecordingOffsetMS float64 `json:"recordingOffsetMS"`
-	PeriodFrames      int     `json:"periodFrames"`
+	InputDevice       string           `json:"inputDevice"`
+	OutputDevice      string           `json:"outputDevice"`
+	InputEnabled      bool             `json:"inputEnabled"`
+	MonitorMuted      bool             `json:"monitorMuted"`
+	MonitorGain       float64          `json:"monitorGain"`
+	MonitorMode       string           `json:"monitorMode"`
+	VocoderEnabled    bool             `json:"vocoderEnabled,omitempty"`
+	Vocoder           vocoder.Settings `json:"vocoder,omitzero"`
+	AmpEnabled        bool             `json:"ampEnabled"`
+	AmpDrive          float64          `json:"ampDrive"`
+	AmpTone           float64          `json:"ampTone"`
+	AmpOutput         float64          `json:"ampOutput"`
+	AmpCabinet        int              `json:"ampCabinet"`
+	RecordingOffsetMS float64          `json:"recordingOffsetMS"`
+	PeriodFrames      int              `json:"periodFrames"`
 }
 type audioDevice struct {
 	ID                string `json:"id"`

@@ -977,6 +977,63 @@ Vocal Studio works separately from the open song. Files go to the Studio
 server for rendering. To map several pitches and intensities to a single voice,
 see [vocal sessions](agents.md#vocal-sessions).
 
+### Sing through the vocoder
+
+Your voice shapes the sound of a synthesizer. **Root** and **Chord** set
+the notes the synth plays. Start with **Midnight choir** for harmony or
+**Robot** for a single note. Choose **Whisper** to shape noise instead.
+Raise **Consonants** for clearer words. Shorten **Release** for fast lyrics,
+or lengthen it to blend adjacent syllables.
+
+1. Put on headphones and turn the monitor gain down. In **Audio**, select
+   a recording input, enable it and choose the channel carrying your mic.
+2. Open **Live vocoder**, enable the effect and pick a preset. Unmute
+   monitoring and apply your settings. Arm a take or start playback.
+3. Raise the monitor gain gradually. You hear the vocoder before the
+   optional guitar amp. Cicada records the original input. Stop playback
+   and disarm before changing device settings.
+
+Live monitoring needs the native audio engine with input support. For a
+take you already recorded, select it in **Takes** and choose **Vocode
+whole take**. Change the settings and choose **Update preview** to
+compare both players. **Save processed WAV** uses the current controls
+and leaves the original take intact. To use the effect in your song, save
+the WAV in your project and choose **Takes → Place a stereo WAV** on a
+new audio track. The take preview limit is 8,388,608
+frames, about 175 seconds at 48 kHz.
+
+For a file or a layered arrangement, open **Vocal Studio**. Select the
+phrase and check **Enable on selected phrase**. Use **Duplicate phrase**
+to layer a second sound. Render a preview, then save the WAV or save the
+session JSON to keep editing the [settings](agents.md#vocoder-settings).
+
+### Play the vocoder with keys
+
+Run `make build-vocoder` with TinyGo, Go and Node.js 22.18 or newer.
+Open `build/vocoder/Cicada-Vocoder.html` in Chrome. This instrument runs
+locally, even offline. No song or Studio server is required.
+
+1. Use headphones. Choose **Start mic** or **Open audio**. You can drop
+   an audio file onto the instrument. Files can be up to 80 MiB.
+2. Play the on-screen keys or the letter keys printed on them. The last
+   note stays active. Press **Z** or **X** to move an octave. If your
+   browser offers **MIDI input**, you can use an external keyboard.
+3. **Record** captures up to three minutes of performance, including
+   changes to the sound. With a file loaded and playback stopped,
+   **Record** starts from the beginning. Choose **End take** and save
+   **Dry take** and **Wet take** before closing or recording again.
+   **Stop mic** releases the microphone.
+4. For a single sound across the whole file, stop playback and choose
+   **Render file**. **Bypass** gives you the dry signal. Monitor level
+   only changes what you hear.
+5. Exports are 48 kHz PCM16 WAVs. The portable instrument mixes inputs
+   down to mono. Choose **Studio stereo** to put the same signal on both
+   channels. Save inside your project and use **Takes → Place a stereo
+   WAV** to add the performance to the timeline.
+
+**Save patch** stores the synth settings in a small JSON file. Load it
+again or drop it on the instrument to restore the sound.
+
 ### Generate a take with a local Eos voice
 
 1. Start Eos speech on `127.0.0.1` with `--open-text` and a voice you have

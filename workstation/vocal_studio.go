@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"m31labs.dev/cicada/internal/vocalstudio"
+	"m31labs.dev/cicada/kernel/fx/vocoder"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/server"
@@ -51,7 +52,12 @@ func (s *studioApp) vocalStudio(ctx *server.Context) gosx.Node {
 			el("div", attrs(attr("class", "foley-pair")), num("Recorded MIDI root", "root", 0, 127), num("Recorded intensity", "intensity", 0, 127))),
 		group("Performance", num("Start in mix · ms", "at_ms", 0, 59999), num("Gain · dB", "gain_db", -60, 12), num("Pitch · cents", "cents", -600, 600), num("Length · %", "length_pct", 70, 140), num("Trim in · ms", "start_ms", 0, 60000), num("Trim end · 0 = full", "end_ms", 0, 60000), num("MIDI note · 0 = native", "note", 0, 127), num("Velocity layer", "velocity", 0, 127), field("Channel", selectInput("channel", "Clean", []string{"Clean", "Stadium PA"}))),
 		group("Crowd director", num("Voices", "people", 1, 512), num("Arrival spread · ms", "spread_ms", 0, 1500), num("Pitch spread · cents", "detune", 0, 400), num("Pan · L to R", "pan", -100, 100), num("Width · %", "width", 0, 100), num("Stadium · %", "stadium_pct", 0, 100)),
-		el("section", el("h2", txt("Mix")), field("Duration · ms", numberInput("duration_ms", "8000", "100", "60000")), el("audio", attrs(gosx.BoolAttr("controls"))),
+		el("section", el("h2", txt("Vocoder")),
+			checkbox("vocoderEnabled", "Enable on selected phrase", false),
+			vocoderControls(vocoder.Default()),
+			el("p", txt("Choose a preset, then render to hear the carrier follow your voice. Noise is unpitched.")),
+			el("p", txt("Sing through the effect in Studio → Audio → Live vocoder. Use headphones and arm a take. Your recording stays dry."))),
+		el("section", attrs(attr("class", "vocal-mix")), el("h2", txt("Mix")), field("Duration · ms", numberInput("duration_ms", "8000", "100", "60000")), el("audio", attrs(gosx.BoolAttr("controls"))),
 			el("button", attrs(attr("type", "submit")), txt("Render preview")),
 			el("p", attrs(attr("role", "status")), txt("Choose your local takes to begin.")),
 			el("a", attrs(attr("download", "performance.wav"), gosx.BoolAttr("hidden")), txt("Save WAV")),

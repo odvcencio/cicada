@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Vocoder · Cicada</title>
+<style>
+:root{--ink:#f5f4ec;--quiet:#b5b7b5;--lime:#d1fc79;--coral:#ff927a;--line:#444748;--rack:#282b2c;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+body{min-height:100vh;font:15px/1.45 system-ui,sans-serif;margin:0;background:radial-gradient(ellipse at top,#2b3131,transparent 70%),#111314;color:var(--ink)}
+main{width:min(1080px,94%);margin:0 auto;padding:clamp(16px,4vh,46px) 0}
+h1,h2,p{margin:0}
+header,.row,.strip,.keyshead,footer,.header-actions{display:flex;align-items:center;gap:10px}
+header,.strip,footer,.keyshead{justify-content:space-between}
+header{padding:0 2px 20px}
+.logo{color:var(--lime);width:46px;height:46px}
+h1{font-size:clamp(26px,3.4vw,37px);line-height:1.1;font-weight:530;letter-spacing:-.05em}
+h1 span{font-weight:320;color:var(--quiet)}
+button,select{background:linear-gradient(#393c3e,#313436);border:1px solid #525658;border-radius:7px;min-height:40px;color:inherit;font:600 14px system-ui;cursor:pointer;padding:8px 14px;box-shadow:0 2px 2px #0003;white-space:nowrap}
+option{background:var(--rack)}
+button:hover:not(:disabled),select:hover:not(:disabled){border-color:var(--lime)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #fff;outline-offset:3px}
+button:disabled,select:disabled{opacity:.52;cursor:default}
+button:active:not(:disabled){transform:translateY(1px)}
+button[aria-pressed=true],.primary:enabled{background:var(--lime);border-color:var(--lime);color:#141b13}
+#mic[aria-pressed=true],#record[aria-pressed=true]{background:var(--coral);color:#1b1111;border-color:var(--coral)}
+#record:before{content:"";display:inline-block;border-radius:100%;background:var(--coral);width:10px;height:10px;margin-right:8px}
+#record[aria-pressed=true]:before{background:#151616;border-radius:1px}
+.bare{background:none;box-shadow:none;color:var(--quiet);border-color:var(--line)}
+.instrument{border:1px solid #484c4c;border-radius:18px;overflow:hidden;background:var(--rack);box-shadow:0 20px 52px #0005}
+section{padding:20px 24px}
+section+section{border-top:1px solid var(--line)}
+.source{display:grid;grid-template-columns:1fr 1.15fr;gap:24px;background:linear-gradient(120deg,#313537,#232728)}
+.source .row{flex-wrap:wrap}
+.source p{font-size:13px;color:var(--quiet);margin-top:9px}
+.source .row+.row{margin-top:12px}
+#meter{border:2px solid #161a16;border-radius:9px;background:linear-gradient(125deg,#e0fba3,#bbdb75);box-shadow:inset 0 2px 7px #38451c55;color:#23311a;position:relative;overflow:hidden;padding:10px 15px 9px;display:flex;flex-direction:column;gap:4px;justify-content:space-between;min-width:0}
+#meter .strip{font:600 13px var(--mono)}
+#meter .strip:last-child{font-size:12px}
+#sourceName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#clock{white-space:nowrap}
+canvas{display:block;width:100%;height:70px}
+#monitor{width:86px}
+h2,.mark{font:600 12px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--quiet)}
+.presets{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.presets h2{margin-right:8px}
+.presets button{flex:auto}
+.controls{margin-top:22px;display:grid;grid-template-columns:1.35fr 1.35fr repeat(5,1fr);gap:21px;align-items:end}
+.controls label{display:flex;flex-direction:column;gap:8px;color:var(--quiet);font-size:13px}
+.controls label b{font:500 16px var(--mono);color:var(--ink)}
+.controls select{color:var(--ink);padding-left:9px;width:100%;min-height:46px}
+input[type=range]{appearance:none;display:block;background:transparent;cursor:pointer;margin:0;width:100%;height:21px}
+input[type=range]::-webkit-slider-runnable-track{border-radius:6px;height:5px;background:linear-gradient(to right,var(--lime) var(--amount),#131516 var(--amount))}
+input[type=range]::-webkit-slider-thumb{appearance:none;background:var(--ink);box-shadow:0 2px 4px #0007;border-radius:4px;width:10px;height:17px;margin-top:-6px}
+input[type=range]::-moz-range-track{border-radius:6px;height:5px;background:linear-gradient(to right,var(--lime) var(--amount),#131516 var(--amount))}
+input[type=range]::-moz-range-thumb{background:var(--ink);border:none;border-radius:4px;width:10px;height:17px}
+.keyshead{margin-bottom:14px;flex-wrap:wrap}
+.keyshead button{min-height:34px;padding:5px 12px}
+#note{font:600 19px var(--mono);color:var(--lime);min-width:48px}
+#keys{display:flex;gap:2px;position:relative;height:clamp(104px,16vh,160px);touch-action:none;background:#141516;border-radius:6px;box-shadow:0 0 0 5px #17191a}
+#keys button{border:none;padding:0 0 12px;display:flex;align-items:end;justify-content:center;color:#666864;font:13px var(--mono);min-height:0;flex:1;min-width:0;background:linear-gradient(#cbccc6,#f4f3eb 28%);border-radius:3px 3px 6px 6px;box-shadow:inset 0 -5px #bebeba}
+#keys .black{background:linear-gradient(#151719,#282a2b);height:62%;border:1px solid #090908;box-shadow:inset 0 -7px #131416,0 3px 4px #0005;color:#afb3ae;position:absolute;transform:translateX(-50%);width:4.1%;z-index:1}
+#keys button:hover:enabled{background:#e2efc4;color:#222}
+#keys button[aria-pressed=true]{background:var(--lime);box-shadow:inset 0 -4px #94b65f;color:#1c2a12;font-weight:bold}
+#keys button:disabled{opacity:.8}
+.save{background:#222526;flex-wrap:wrap}
+.save .row{flex-wrap:wrap}
+#message{font-size:14px;flex:1 1 250px}
+#channels{font-size:13px}
+footer{padding:14px 3px;color:var(--quiet);font-size:13px;flex-wrap:wrap}
+footer .row{gap:6px}
+#drag{display:none;position:fixed;inset:15px;z-index:2;place-items:center;background:#1b211de8;color:var(--lime);font-size:24px;border:2px dashed;border-radius:20px;pointer-events:none}
+@media(max-width:920px){
+  .source{grid-template-columns:1fr}
+  .controls{grid-template-columns:repeat(10,minmax(0,1fr));gap:14px}
+  .controls label{grid-column:span 2}
+  .controls label:has(select){grid-column:span 5}
+  .presets h2{width:100%}
+}
+@media(max-width:590px){
+  main{width:96%;padding:14px 0}
+  section{padding:15px 12px}
+  .source{gap:12px}
+  header{flex-wrap:wrap;padding:0 4px 14px}
+  .logo{width:32px;height:32px}
+  .row,.header-actions{gap:6px}
+  button,select{padding:6px 10px;font-size:13px}
+  .header-actions button{min-height:34px;padding:4px 7px}
+  .controls{grid-template-columns:1fr 1fr}
+  .controls label,.controls label:has(select){grid-column:span 1}
+  .controls label:last-child{grid-column:span 2}
+  #keys .black{font-size:10px}
+  #keys button{font-size:11px}
+  #monitor{width:70px}
+  .save button{flex:auto}
+  footer{padding:12px}
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="row">
+      <svg class="logo" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 22v5m6-14v22m7-29v36m7-29v22m7-26v30m7-27v9m0 6v9m6-19v3m0 8v3"/>
+      </svg>
+      <h1>Cicada <span>Vocoder</span></h1>
+    </div>
+    <div class="header-actions">
+      <button class="bare" id="loadPatch">Load patch</button>
+      <button class="bare" id="savePatch">Save patch</button>
+      <input hidden id="json" type="file" accept=".json">
+    </div>
+  </header>
+  <div class="instrument">
+    <section class="source" aria-label="Voice input">
+      <div>
+        <div class="row">
+          <button id="mic" aria-pressed="false">Start mic</button>
+          <button id="load">Open audio</button>
+          <button id="example" class="bare" hidden>Try example</button>
+          <input type="file" hidden id="file" accept="audio/*">
+        </div>
+        <div class="row">
+          <button id="play" class="primary" disabled>▶ Play</button>
+          <button id="record" aria-pressed="false" disabled>Record</button>
+          <label class="row" for="monitor">Monitor <input id="monitor" type="range" min="0" max="100" value="25"></label>
+        </div>
+        <p>Use headphones before starting the mic. Monitor level only affects listening.</p>
+      </div>
+      <div id="meter">
+        <div class="strip"><span id="sourceName">No input</span><span id="clock">0:00</span></div>
+        <canvas width="960" height="140" aria-label="Output spectrum"></canvas>
+        <div class="strip"><span id="display"></span><span id="signal">STANDBY</span></div>
+      </div>
+    </section>
+    <section aria-label="Sound">
+      <div class="presets" id="presets"><h2>Presets</h2></div>
+      <div class="controls" id="controls">
+        <label>Carrier<select id="wave"></select></label>
+        <label>Chord<select id="chord"></select></label>
+      </div>
+    </section>
+    <section aria-label="Carrier keyboard">
+      <div class="keyshead">
+        <div class="row"><span class="mark">Root</span><span id="note"></span><button id="down" aria-label="Octave down">− Oct</button><button id="up" aria-label="Octave up">+ Oct</button></div>
+        <div class="row"><button id="midi" class="bare" aria-pressed="false">MIDI input</button><button id="bypass" class="bare" aria-pressed="false">Bypass</button></div>
+      </div>
+      <div id="keys" aria-label="Play a root note"></div>
+    </section>
+    <section class="strip save" aria-label="Export">
+      <p role="status" id="message">Drop a vocal here or start the mic. Play the keys to change chords.</p>
+      <div class="row">
+        <select id="channels" aria-label="WAV channels" title="Studio stereo writes the same signal to both channels">
+          <option value="1">Mono WAV</option>
+          <option value="2">Studio stereo</option>
+        </select>
+        <button id="dry" disabled>Dry take</button>
+        <button id="wet" disabled>Wet take</button>
+        <button id="bounce" class="primary" disabled>Render file ↓</button>
+      </div>
+    </section>
+  </div>
+  <footer>
+    <span>Local audio only · 48 kHz · Up to 3 minutes</span>
+    <span>Play A–K to latch a root · Z / X shift octaves</span>
+  </footer>
+</main>
+<div id="drag">Drop a vocal or a patch</div>
+<!--instrument-->
+</body>
+</html>

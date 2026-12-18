@@ -2253,6 +2253,13 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .vocal-director h2 { margin:0; font-size:16px; color:var(--mint); }
 .vocal-director section:nth-of-type(even) h2 { color:var(--amber); }
 .vocal-director p { margin:0; color:var(--muted); line-height:1.5; overflow-wrap:anywhere; }
+.vocal-director .field:has(input[type=checkbox]) { display:flex; flex-direction:row; align-items:center; gap:8px; }
+.vocal-director .field input[type=checkbox] { width:18px; height:18px; min-height:18px; padding:0; accent-color:var(--mint); }
+.vocal-director .vocal-mix { grid-column:1/-1; }
+@media (min-width:861px) {
+ .vocal-director .vocal-mix { grid-template-columns:1fr 2fr auto; align-items:center; }
+ .vocal-mix h2 { grid-column:1/-1; }
+}
 .vocal-director audio { width:100%; min-width:0; }
 .vocal-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px 10px; }
 @media (max-width:860px) {

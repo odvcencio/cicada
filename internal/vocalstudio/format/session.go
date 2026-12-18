@@ -6,6 +6,8 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+
+	"m31labs.dev/cicada/kernel/fx/vocoder"
 )
 
 const Schema = "cicada.vocals.v1"
@@ -24,21 +26,22 @@ type Take struct {
 	Velocity int    `json:"velocity,omitempty"`
 }
 type Cue struct {
-	Voice    string `json:"voice"`
-	At       int    `json:"at_ms"`
-	Note     int    `json:"note,omitempty"`
-	Velocity int    `json:"velocity,omitempty"`
-	Start    int    `json:"start_ms,omitempty"`
-	End      int    `json:"end_ms,omitempty"`
-	Pitch    int    `json:"cents,omitempty"`
-	Length   int    `json:"length_pct,omitempty"`
-	Gain     int    `json:"gain_db,omitempty"`
-	Pan      int    `json:"pan,omitempty"`
-	People   int    `json:"people,omitempty"`
-	Spread   int    `json:"spread_ms,omitempty"`
-	Width    int    `json:"width,omitempty"`
-	Detune   int    `json:"detune,omitempty"`
-	PA       bool   `json:"pa,omitempty"`
+	Voice    string            `json:"voice"`
+	At       int               `json:"at_ms"`
+	Note     int               `json:"note,omitempty"`
+	Velocity int               `json:"velocity,omitempty"`
+	Start    int               `json:"start_ms,omitempty"`
+	End      int               `json:"end_ms,omitempty"`
+	Pitch    int               `json:"cents,omitempty"`
+	Length   int               `json:"length_pct,omitempty"`
+	Gain     int               `json:"gain_db,omitempty"`
+	Pan      int               `json:"pan,omitempty"`
+	People   int               `json:"people,omitempty"`
+	Spread   int               `json:"spread_ms,omitempty"`
+	Width    int               `json:"width,omitempty"`
+	Detune   int               `json:"detune,omitempty"`
+	PA       bool              `json:"pa,omitempty"`
+	Vocoder  *vocoder.Settings `json:"vocoder,omitempty"`
 }
 
 func Parse(r io.Reader) (Session, error) {
@@ -87,6 +90,8 @@ func (s Session) Validate() error {
 			problem = "gain must be −60 to 12 dB and pan −100 to 100"
 		case c.People < 0 || c.People > 512 || c.Spread < 0 || c.Spread > 1500 || c.Width < 0 || c.Width > 100 || c.Detune < 0 || c.Detune > 400:
 			problem = "crowd limits are 512 people, 1500 ms, width 100 and 400 cents"
+		case c.Vocoder != nil && !c.Vocoder.Valid():
+			problem = "vocoder requires root 24–84, chord 0–6, wave 0–3, attack 1–80 ms, release 10–600 ms and mix, brightness and clarity 0–100"
 		}
 		if problem != "" {
 			return fmt.Errorf("cue %d (%s): %s", i+1, c.Voice, problem)

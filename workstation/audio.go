@@ -57,24 +57,24 @@ type audioTimingSummary struct {
 }
 
 type audioTiming struct {
-	CallbackTime          *audioTimingSummary `json:"callback_time"`
-	WakeLate              *audioTimingSummary `json:"wake_late"`
-	WakeInterval          *audioTimingSummary `json:"wake_interval"`
-	CallbackLoopAllocs    int64               `json:"callback_loop_allocs"`
-	EngineLatencyFrames   int64               `json:"engine_latency_frames"`
-	EngineLatencyMS       float64             `json:"engine_latency_ms"`
+	CallbackTime        *audioTimingSummary `json:"callback_time"`
+	WakeLate            *audioTimingSummary `json:"wake_late"`
+	WakeInterval        *audioTimingSummary `json:"wake_interval"`
+	CallbackLoopAllocs  int64               `json:"callback_loop_allocs"`
+	EngineLatencyFrames int64               `json:"engine_latency_frames"`
+	EngineLatencyMS     float64             `json:"engine_latency_ms"`
 }
 
 type pluginJitter struct {
-	Blocks                   int64   `json:"blocks"`
-	P50US                    float64 `json:"p50_us"`
-	P95US                    float64 `json:"p95_us"`
-	P99US                    float64 `json:"p99_us"`
-	MaxUS                    float64 `json:"max_us"`
-	PipelineUnderruns        int64   `json:"pipeline_underruns"`
-	PipelineStaleReplies     int64   `json:"pipeline_stale_replies"`
-	PipelineDroppedBlocks    int64   `json:"pipeline_dropped_blocks"`
-	PipelineWorkerErrors     int64   `json:"pipeline_worker_errors"`
+	Blocks                int64   `json:"blocks"`
+	P50US                 float64 `json:"p50_us"`
+	P95US                 float64 `json:"p95_us"`
+	P99US                 float64 `json:"p99_us"`
+	MaxUS                 float64 `json:"max_us"`
+	PipelineUnderruns     int64   `json:"pipeline_underruns"`
+	PipelineStaleReplies  int64   `json:"pipeline_stale_replies"`
+	PipelineDroppedBlocks int64   `json:"pipeline_dropped_blocks"`
+	PipelineWorkerErrors  int64   `json:"pipeline_worker_errors"`
 }
 
 type pluginTiming struct {
@@ -399,9 +399,7 @@ func (s *studioApp) audio(ctx *server.Context, v workspace, csrf string) gosx.No
 	if err := s.backend.call(ctx.Request.Context(), "GET", "/api/health", nil, &health); err != nil {
 		health = audioHealthResponse{}
 	}
-	checkbox := func(name, label string, checked bool) gosx.Node {
-		return field(label, gosx.El("input", gosx.Attrs(gosx.Attr("type", "checkbox"), gosx.Attr("name", name), gosx.Attr("checked", checked))))
-	}
+
 	returnTo, apply := "/?panel=audio", "Apply audio settings"
 	back := "/?panel=session"
 	if track := ctx.Request.URL.Query().Get("vocalTrack"); track != "" {
@@ -435,6 +433,7 @@ func (s *studioApp) audio(ctx *server.Context, v workspace, csrf string) gosx.No
 			field("Tone", numberInput("ampTone", strconv.FormatFloat(state.Options.AmpTone, 'f', -1, 64), "0", "1")),
 			field("Amp output (dB)", numberInput("ampOutput", strconv.FormatFloat(state.Options.AmpOutput, 'f', -1, 64), "-24", "12")),
 			field("Cabinet", ampCabinetChoices("ampCabinet", state.Options.AmpCabinet))),
+		liveVocoder(ctx, state),
 		gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit")), gosx.Text(apply)))
 	form := ui.Form(ui.FormProps{Action: "/__actions/audio", CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form"}, fields)
 	setup := gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Device, input, buffer, and timing choices are saved for this computer. New sessions start stopped, with headphone monitoring muted."))

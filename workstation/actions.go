@@ -793,6 +793,13 @@ func (s *studioApp) actions() map[string]action.Handler {
 			amp.InputDevice, amp.OutputDevice, amp.InputEnabled = f["inputDevice"], f["outputDevice"], f["inputEnabled"] == "on"
 			amp.MonitorMuted, amp.MonitorGain, amp.MonitorMode = f["monitorMuted"] == "on", gain, f["monitorMode"]
 			amp.AmpEnabled, amp.RecordingOffsetMS, amp.PeriodFrames = f["ampEnabled"] == "on", offset, period
+			amp.VocoderEnabled = f["vocoderEnabled"] == "on"
+			if amp.VocoderEnabled || f["vcRoot"] != "" {
+				amp.Vocoder, e = parseVocoderSettings(func(key string) string { return f[key] })
+				if e != nil {
+					return nil, e
+				}
+			}
 			return amp, nil
 		}),
 		"export-stems": s.mutation("/api/export/stems", func(f map[string]string) (any, error) {
