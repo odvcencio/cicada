@@ -12,7 +12,7 @@ import (
 
 const MaxPatchBytes = 1 << 20
 
-// ReadPatch accepts one strict JSON object or a Sound desk project archive.
+// ReadPatch accepts one strict JSON object, paste code or Sound desk project archive.
 // Read only a single root patch.json in memory. Never unpack a file or use
 // score text from an archive as an edit.
 func ReadPatch(r io.Reader) (Patch, error) {
@@ -20,7 +20,12 @@ func ReadPatch(r io.Reader) (Patch, error) {
 	if err != nil {
 		return Patch{}, err
 	}
-	if bytes.HasPrefix(data, []byte("PK\x03\x04")) {
+	if code := bytes.TrimSpace(data); bytes.HasPrefix(code, []byte("cicada:")) {
+		data, err = readCode(code)
+		if err != nil {
+			return Patch{}, err
+		}
+	} else if bytes.HasPrefix(data, []byte("PK\x03\x04")) {
 		z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
 			return Patch{}, fmt.Errorf("invalid patch archive: %w", err)

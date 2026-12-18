@@ -1925,7 +1925,9 @@ From the source checkout, run the production tool with one of these commands.
 
 ```sh
 go run ./cmd/cicada-production -list
+go run ./cmd/cicada-production -preset blank -share
 go run ./cmd/cicada-production -preset glass-taxi -zip glass.zip
+go run ./cmd/cicada-production -preset motor-glass -borrow glass.zip -part rack
 go run ./cmd/cicada-production -preset redline -wav lead.wav
 go run ./cmd/cicada-production -patch patch.json -wav edited.wav
 go run ./cmd/cicada-production -check mix.wav -target -14 -ceiling -1
@@ -1973,6 +1975,46 @@ Each of 1–64 notes has a zero-based
 `step` and a positive `length` in sixteenths within 32 steps, a `midi`
 pitch from 0 to 127 and a `velocity` from 1 to 127. Up to four different
 pitches may overlap on a polyphonic instrument.
+
+#### Build and exchange editable patches
+
+Start with the `blank` object from `-list` or use `-preset blank`. Edit
+the `patch` object in a patch response. For example, with `jq` and the
+production binary on your path, add a second oscillator tuned seven cents
+above the first.
+
+```sh
+cicada-production -preset blank |
+  jq '.patch | .synth.sources += [{"wave":"saw","semitones":0,"cents":7,"level":0.24}]' |
+  cicada-production -patch - -share -zip duet.zip
+```
+
+For `instrument: "synth"`, supply a `synth` object. Omit it on factory
+instruments. The patch's four live controls remain `colour` (cutoff),
+`motion` (modulation depth), `attack_ms` and `release_ms`.
+
+| Synth field | Values |
+| --- | --- |
+| `mode` | `poly` or `mono` |
+| `sources` | One to three objects. Set `wave` to `sine`, `saw`, `square`, `pulse` or `noise`. Set integer `semitones` from −24 to 24, integer `cents` from −100 to 100 and `level` from 0 to 1. At least one level must be positive. |
+| `filter`, `resonance` | `svf`, `ladder`, `bandpass` or `highpass`. Resonance ranges from 0 to 0.85. High pass ignores it. |
+| `decay_ms`, `sustain`, `sweep` | 1–3000 whole milliseconds, 0–1 and −3 to 3 octaves of envelope movement |
+| `route`, `rate_hz` | `pitch`, `filter` or `volume`, with a rate of 0.05–18 Hz |
+
+For `chain: "rack"`, omit `inserts`. Set `rack` to an ordered array of up
+to six objects. Each has a `kind` from `-list` → `stages[].id`, a `values`
+object with one number per control ID, and an optional `bypass` boolean.
+The catalog supplies units, bounds and defaults. Bit depth is an integer.
+Repeated effects are independent. Bypassed stages stay in the file and
+take no session slots. With no active inserts the audition skips the
+master chain.
+
+Use `-share` to include a self-contained `share_code` in the response.
+The optional `author` and `description` fields travel with the patch and
+allow 64 and 240 printable characters respectively. Read a code, JSON or
+ZIP with `-patch FILE` or `-patch -` for stdin. Use `-borrow FILE` with
+`-part voice` or `-part rack` to replace just that component. Rack includes
+the two sends. The base patch's identity, level, pan and notes stay intact.
 
 Extract the `edit` field alone for a preview. This example assumes a
 track named `keys` and a locally built production tool.

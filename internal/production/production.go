@@ -32,20 +32,24 @@ type Note struct {
 
 // Patch contains the editable instrument, mix settings and performance.
 type Patch struct {
-	ID         string   `json:"id"`
-	Title      string   `json:"title"`
-	Instrument string   `json:"instrument"`
-	Chain      string   `json:"chain"`
-	Inserts    []string `json:"inserts,omitempty"`
-	Colour     float64  `json:"colour"`
-	Motion     float64  `json:"motion"`
-	LevelDB    float64  `json:"level_db"`
-	Pan        float64  `json:"pan"`
-	DelayDB    float64  `json:"delay_db"`
-	PlateDB    float64  `json:"plate_db"`
-	AttackMS   int      `json:"attack_ms"`
-	ReleaseMS  int      `json:"release_ms"`
-	Notes      []Note   `json:"notes"`
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Author      string   `json:"author,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Instrument  string   `json:"instrument"`
+	Synth       *Synth   `json:"synth,omitempty"`
+	Chain       string   `json:"chain"`
+	Rack        []Stage  `json:"rack,omitempty"`
+	Inserts     []string `json:"inserts,omitempty"`
+	Colour      float64  `json:"colour"`
+	Motion      float64  `json:"motion"`
+	LevelDB     float64  `json:"level_db"`
+	Pan         float64  `json:"pan"`
+	DelayDB     float64  `json:"delay_db"`
+	PlateDB     float64  `json:"plate_db"`
+	AttackMS    int      `json:"attack_ms"`
+	ReleaseMS   int      `json:"release_ms"`
+	Notes       []Note   `json:"notes"`
 }
 
 // Instruments lists the Sound desk instruments.
@@ -77,6 +81,15 @@ func InsertChoices() []string {
 
 // Effects returns the active insert order. The result is read-only.
 func (p Patch) Effects() []string {
+	if p.Chain == "rack" {
+		var names []string
+		for i, s := range p.Rack {
+			if !s.Bypass {
+				names = append(names, fmt.Sprintf("fx%d_%s", i+1, s.Kind))
+			}
+		}
+		return names
+	}
 	if p.Chain == "custom" {
 		return p.Inserts
 	}
@@ -101,14 +114,37 @@ func Validate(p Patch) error {
 			return fmt.Errorf("title must contain printable characters")
 		}
 	}
-	found := false
-	for _, name := range Instruments {
-		found = found || name == p.Instrument
+	for _, field := range []struct {
+		name, text string
+		limit      int
+	}{{"author", p.Author, 64}, {"description", p.Description, 240}} {
+		if !utf8.ValidString(field.text) || utf8.RuneCountInString(field.text) > field.limit || strings.IndexFunc(field.text, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+			return fmt.Errorf("%s must be at most %d printable characters", field.name, field.limit)
+		}
 	}
-	if !found {
+	if p.Instrument == "synth" {
+		if p.Synth == nil {
+			return fmt.Errorf("add a synth design to this instrument")
+		}
+		if err := p.Synth.validate(); err != nil {
+			return err
+		}
+	} else if p.Synth != nil {
+		return fmt.Errorf("choose synth to use a custom instrument")
+	} else if !slices.Contains(Instruments, p.Instrument) {
 		return fmt.Errorf("unknown instrument %q", p.Instrument)
 	}
-	if p.Chain == "custom" {
+	if p.Chain != "rack" && len(p.Rack) > 0 {
+		return fmt.Errorf("choose rack for adjustable effects")
+	}
+	if p.Chain == "rack" {
+		if len(p.Inserts) != 0 || len(p.Rack) > MaxInserts {
+			return fmt.Errorf("an editable rack takes up to %d effects and no fixed inserts", MaxInserts)
+		}
+		if _, err := p.activeStages(); err != nil {
+			return err
+		}
+	} else if p.Chain == "custom" {
 		if len(p.Inserts) == 0 || len(p.Inserts) > MaxInserts {
 			return fmt.Errorf("choose 1 to %d inserts for a custom rack", MaxInserts)
 		}
@@ -165,7 +201,7 @@ func Validate(p Patch) error {
 		}
 	}
 	voices := 4
-	if p.Instrument == "current" || p.Instrument == "flash" {
+	if p.Mono() {
 		voices = 1
 	}
 	for _, count := range active {
@@ -185,14 +221,35 @@ func Score(p Patch) (string, error) {
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "cicada 2\nimport \"std/afterglow\"\nimport \"std/racks\"\n\ntitle %s\ntempo 128\nkey a minor\nseed 17\n\n", strconv.Quote(p.Title))
-	fmt.Fprintf(&out, "track lead afterglow.%s {\n  colour = %s\n  motion = %s\n  attack = %dms\n  release = %dms\n  level = %sdB\n  pan = %s\n", p.Instrument, number(p.Colour), number(p.Motion), p.AttackMS, p.ReleaseMS, number(p.LevelDB), number(p.Pan))
-	if chain := p.Effects(); len(chain) > 0 {
+	voice := "afterglow." + p.Instrument
+	if p.Synth != nil {
+		voice = "desk_synth"
+		fmt.Fprintf(&out, "instrument %s%s\n\n", voice, p.Synth.body())
+	}
+	chain := p.Effects()
+	prefix := "racks."
+	if p.Chain == "rack" {
+		prefix = ""
+		stages, err := p.activeStages()
+		if err != nil {
+			return "", err
+		}
+		for i, fx := range stages {
+			fmt.Fprintf(&out, "fx %s %s {\n", chain[i], fx.kind)
+			for _, s := range fx.settings {
+				fmt.Fprintf(&out, "  %s = %s\n", s.name, s.value)
+			}
+			out.WriteString("}\n\n")
+		}
+	}
+	fmt.Fprintf(&out, "track lead %s {\n  colour = %s\n  motion = %s\n  attack = %dms\n  release = %dms\n  level = %sdB\n  pan = %s\n", voice, number(p.Colour), number(p.Motion), p.AttackMS, p.ReleaseMS, number(p.LevelDB), number(p.Pan))
+	if len(chain) > 0 {
 		out.WriteString("  insert = ")
 		for i, effect := range chain {
 			if i > 0 {
 				out.WriteString(" -> ")
 			}
-			out.WriteString("racks." + effect)
+			out.WriteString(prefix + effect)
 		}
 		out.WriteByte('\n')
 	}
@@ -215,7 +272,7 @@ func Score(p Patch) (string, error) {
 		fmt.Fprintf(&out, "  note %d at = %dticks length = %dticks velocity = %d;\n", n.MIDI, n.Step*240, n.Length*240, n.Velocity)
 	}
 	out.WriteString("}\n\nscene audition { lead = phrase }\nsong { audition*2 }\n")
-	if p.Chain != "dry" {
+	if len(chain) > 0 {
 		out.WriteString("\nmaster { insert = racks.master-glue -> racks.master-width -> racks.master-clip -> racks.master-limiter }\n")
 	}
 	return out.String(), nil
@@ -265,12 +322,21 @@ func projectFiles(p Patch) (map[string][]byte, *notation.Score, error) {
 
 // WAV leaves two seconds for the returns after the longest note release.
 func WAV(p Patch) ([]byte, error) {
+	return auditionWAV(p, 2, 2+float64(p.ReleaseMS)/1000)
+}
+
+// NoteWAV plays the first bar with the same graph and routing as the export.
+func NoteWAV(p Patch) ([]byte, error) {
+	return auditionWAV(p, 1, float64(p.ReleaseMS)/1000)
+}
+
+func auditionWAV(p Patch, bars int, tail float64) ([]byte, error) {
 	_, score, err := projectFiles(p)
 	if err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer
-	_, err = render.WAV(score, render.Options{SampleRate: 48000, Bits: 24, Bars: 2, TailSec: 2 + float64(p.ReleaseMS)/1000}, &out)
+	_, err = render.WAV(score, render.Options{SampleRate: 48000, Bits: 24, Bars: bars, TailSec: tail}, &out)
 	if err != nil {
 		return nil, fmt.Errorf("render audition: %w", err)
 	}

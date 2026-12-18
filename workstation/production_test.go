@@ -71,3 +71,37 @@ func TestSoundDeskRedirectOnlyCarriesControls(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSoundDeskStageButtonsWithoutWASM(t *testing.T) {
+	p, err := deskPatch(url.Values{"preset": {"blank"}})
+	if err != nil || p.Synth == nil || len(p.Rack) != 0 {
+		t.Fatal("missing blank patch")
+	}
+	for _, action := range []string{"fx-add", "fx-copy-1", "fx-up-2", "fx-down-1", "fx-remove-1"} {
+		p, err = changeDesk(p, action, url.Values{"add_kind": {"peak"}})
+		if err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+		if action == "fx-copy-1" {
+			p.Rack[0].Values["gain"] = -2
+			if p.Rack[1].Values["gain"] == -2 {
+				t.Fatal("duplicate shares its settings")
+			}
+		}
+	}
+	if len(p.Rack) != 1 || p.Rack[0].Values["gain"] == -2 {
+		t.Fatal("incorrect stage order")
+	}
+	for _, bad := range []string{"fx-up-1", "fx-remove-0", "fx-down-1", "fx-unknown-1", "fx-add", "remix-rack"} {
+		if _, err := changeDesk(p, bad, nil); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	if _, err := deskControls(p, url.Values{"fx_count": {"1"}, "fx_1_kind": {"drive"}, "fx_1_gain": {"3"}}); err == nil {
+		t.Fatal("missing settings silently replaced")
+	}
+	dry, err := deskControls(p, url.Values{"chain": {"dry"}})
+	if err != nil || len(dry.Rack) != 0 || dry.Synth == nil {
+		t.Fatalf("dry routing: %+v, %v", dry, err)
+	}
+}

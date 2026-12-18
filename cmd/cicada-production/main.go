@@ -26,6 +26,9 @@ type artifact struct {
 }
 
 type response struct {
+	Blank          *production.Patch       `json:"blank,omitempty"`
+	Stages         []production.StageSpec  `json:"stages,omitempty"`
+	Code           string                  `json:"share_code,omitempty"`
 	Inserts        []string                `json:"inserts,omitempty"`
 	MaxInserts     int                     `json:"max_inserts,omitempty"`
 	ReferenceInput string                  `json:"reference_input,omitempty"`
@@ -49,7 +52,9 @@ type response struct {
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage")
 	fmt.Fprintln(w, "  cicada-production -list")
-	fmt.Fprintln(w, "  cicada-production -preset ID|-patch FILE [-wav FILE.wav|-zip FILE.zip]")
+	fmt.Fprintln(w, "  cicada-production -preset blank|ID|-patch FILE [-share] [-wav FILE.wav|-zip FILE.zip]")
+	fmt.Fprintln(w, "  cicada-production -preset ID|-patch FILE -borrow FILE -part voice|rack [-share]")
+	fmt.Fprintln(w, "  FILE may be JSON, a ZIP or a text file with a patch code. Use - for stdin.")
 	fmt.Fprintln(w, "  cicada-production -preset ID|-patch FILE -mode new|voice|rack -track NAME [-prefix NAME] [-dropparams] [-acceptchanges]")
 	fmt.Fprintln(w, "  cicada-production -check FILE.wav [-reference REF.wav] [-target -14] [-ceiling -1]")
 	fmt.Fprintln(w, "Results are JSON. Output files must not already exist.")
@@ -70,6 +75,9 @@ func run(args []string, output io.Writer) error {
 	flags := flag.NewFlagSet("cicada-production", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	list := flags.Bool("list", false, "list available presets, chains and instruments")
+	share := flags.Bool("share", false, "include a portable patch code")
+	borrow := flags.String("borrow", "", "patch to borrow an instrument or effects from")
+	part := flags.String("part", "", "voice or rack")
 	preset := flags.String("preset", "", "preset ID")
 	patch := flags.String("patch", "", "JSON patch or Sound desk ZIP")
 	wav := flags.String("wav", "", "create a preview WAV")
@@ -100,6 +108,17 @@ func run(args []string, output io.Writer) error {
 	if set["reference"] && !set["check"] {
 		return fmt.Errorf("-reference requires -check")
 	}
+	if *share && (*list || set["check"]) {
+		return fmt.Errorf("-share requires a preset or patch")
+	}
+	if set["borrow"] || set["part"] {
+		if *borrow == "" || (*part != "voice" && *part != "rack") || *list || set["check"] {
+			return fmt.Errorf("choose a base patch and use -borrow FILE with -part voice or -part rack")
+		}
+		if *patch == "-" && *borrow == "-" {
+			return fmt.Errorf("choose only one patch from stdin")
+		}
+	}
 	planning := set["mode"] || set["track"] || set["prefix"] || set["dropparams"] || set["acceptchanges"]
 	if planning && (!set["mode"] || !set["track"] || set["list"] || set["wav"] || set["zip"] || set["check"]) {
 		return fmt.Errorf("a session edit requires -mode and -track with one patch and no other output")
@@ -110,7 +129,11 @@ func run(args []string, output io.Writer) error {
 			return fmt.Errorf("-list cannot be combined with other options")
 		}
 		r.Inserts, r.MaxInserts = production.InsertChoices(), production.MaxInserts
-		r.Kind, r.Presets, r.Chains, r.Instruments = "list", production.Presets, production.Chains, production.Instruments
+		blank := production.Blank()
+		r.Blank, r.Stages = &blank, production.StageSpecs
+		r.Kind, r.Presets, r.Chains, r.Instruments = "list", append([]production.Patch{}, production.Presets...), production.Chains, production.Instruments
+		r.Presets = append(r.Presets, production.Designs()...)
+		r.Instruments = append(append([]string{}, r.Instruments...), "synth")
 	} else if set["check"] {
 		if set["preset"] || set["patch"] || set["wav"] || set["zip"] {
 			return fmt.Errorf("-check cannot be combined with production options")
@@ -149,9 +172,11 @@ func run(args []string, output io.Writer) error {
 			return fmt.Errorf("choose at most one of -wav or -zip")
 		}
 		var p production.Patch
-		if set["preset"] {
+		if *preset == "blank" {
+			p = production.Blank()
+		} else if set["preset"] {
 			found := false
-			for _, candidate := range production.Presets {
+			for _, candidate := range append(production.Designs(), production.Presets...) {
 				if candidate.ID == *preset {
 					p, found = candidate, true
 					break
@@ -170,11 +195,27 @@ func run(args []string, output io.Writer) error {
 		if err := production.Validate(p); err != nil {
 			return err
 		}
+		if *borrow != "" {
+			donor, err := readPatch(*borrow)
+			if err != nil {
+				return fmt.Errorf("borrow: %w", err)
+			}
+			p, err = production.Remix(p, donor, *part)
+			if err != nil {
+				return err
+			}
+		}
 		score, err := production.Score(p)
 		if err != nil {
 			return err
 		}
 		r.Kind, r.Patch, r.Score = "patch", &p, score
+		if *share {
+			r.Code, err = production.ShareCode(p)
+			if err != nil {
+				return err
+			}
+		}
 		if planning {
 			env, err := production.SessionEdit(p, placement)
 			if err != nil {
@@ -205,6 +246,9 @@ func run(args []string, output io.Writer) error {
 }
 
 func readPatch(path string) (production.Patch, error) {
+	if path == "-" {
+		return production.ReadPatch(os.Stdin)
+	}
 	var p production.Patch
 	f, err := os.Open(path)
 	if err != nil {

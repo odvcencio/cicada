@@ -24,12 +24,12 @@ func (s *studioApp) deskMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.PostFormValue("mode") == "patch" {
-		patch, err := s.patchFromDesk(r, deskValues(r.PostForm))
+		patch, err := s.patchFromDesk(r, deskSubmission(r.PostForm))
 		if err != nil {
 			http.Error(w, err.Error(), 422)
 			return
 		}
-		if patch.Chain == "dry" && patch.PlateDB <= -60 && patch.DelayDB <= -60 {
+		if len(patch.Effects()) == 0 && patch.PlateDB <= -60 && patch.DelayDB <= -60 {
 			http.Error(w, "The patch is already dry. Choose an insert chain or turn up a send.", 422)
 			return
 		}
@@ -41,7 +41,7 @@ func (s *studioApp) deskMonitor(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			return
 		}
-		patch.Chain, patch.Inserts, patch.PlateDB, patch.DelayDB = "dry", nil, -60, -60
+		patch.Chain, patch.Inserts, patch.Rack, patch.PlateDB, patch.DelayDB = "dry", nil, nil, -60, -60
 		dry, err := production.WAV(patch)
 		if err != nil {
 			http.Error(w, err.Error(), 422)

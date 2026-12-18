@@ -27,8 +27,16 @@ func productionLink(r *http.Request) gosx.Node {
 }
 
 func deskPreset(id string) (production.Patch, error) {
+	if id == "blank" {
+		return production.Blank(), nil
+	}
 	for _, p := range production.Presets {
 		if p.ID == id || id == "" {
+			return p, nil
+		}
+	}
+	for _, p := range production.Designs() {
+		if id == p.ID {
 			return p, nil
 		}
 	}
@@ -98,6 +106,9 @@ func deskControls(p production.Patch, q url.Values) (production.Patch, error) {
 	if q.Has("id") {
 		p.ID = strings.TrimSpace(q.Get("id"))
 	}
+	if err := readDesigner(&p, q); err != nil {
+		return p, err
+	}
 	if q.Has("phrase") && !(q.Get("phrase") == "imported" && q.Get("patch") != "") {
 		phrase, err := deskPreset(q.Get("phrase"))
 		if err != nil {
@@ -107,7 +118,7 @@ func deskControls(p production.Patch, q url.Values) (production.Patch, error) {
 	}
 	// The caption and selector explain the reduction. Keep the factory notes
 	// untouched when a mono voice borrows a chord performance.
-	if p.Instrument == "current" || p.Instrument == "flash" {
+	if p.Mono() {
 		notes := append([]production.Note(nil), p.Notes...)
 		sort.SliceStable(notes, func(i, j int) bool { return notes[i].Step < notes[j].Step })
 		var line []production.Note
@@ -165,7 +176,7 @@ func (s *studioApp) productionPage(ctx *server.Context) gosx.Node {
 		case "apply":
 			return s.applyDeskReview(ctx, back, v, editor)
 		}
-		q = deskValues(r.PostForm)
+		q = deskSubmission(r.PostForm)
 	}
 	p, err := s.patchFromDesk(r, q)
 	a, as, el, txt := gosx.Attr, gosx.Attrs, gosx.El, gosx.Text
@@ -178,12 +189,7 @@ func (s *studioApp) productionPage(ctx *server.Context) gosx.Node {
 	}
 	q.Set("back", back)
 	if r.Method == http.MethodPost {
-		if r.PostFormValue("action") == "update" {
-			ctx.Header().Set("Location", productionPath+"?"+q.Encode())
-			ctx.SetStatus(http.StatusSeeOther)
-			return gosx.Fragment()
-		}
-		return s.reviewDeskEdit(ctx, back, v, editor, p, q)
+		return s.submitDesk(ctx, back, v, editor, p, q)
 	}
 	csrf := session.Token(r)
 	base := q.Get("preset")
@@ -198,11 +204,15 @@ func (s *studioApp) productionPage(ctx *server.Context) gosx.Node {
 			phrase = "imported"
 		}
 		reset.Set("patch", imported)
-		options = append(options, el("option", as(a("value", "imported")), txt("From file")))
+		options = append(options, el("option", as(a("value", "imported")), txt("Saved phrase")))
 	} else if phrase == "" {
 		phrase = base
 	}
 	voices := map[string]string{"ember": "Electric keys", "current": "Bass", "flash": "Mono lead", "vapor": "String pad", "wire": "Pluck"}
+	voices["synth"] = "Custom synth"
+	if p.Synth != nil && q.Get("patch") == "" {
+		options = append(options, el("option", as(a("value", "blank")), txt("Test notes")))
+	}
 	for i, patch := range production.Presets {
 		pick := url.Values{"preset": {patch.ID}, "back": {back}, "destination": {q.Get("destination")}}
 		tabs = append(tabs, el("a", as(a("href", productionPath+"?"+pick.Encode()), a("aria-current", strconv.FormatBool(q.Get("patch") == "" && base == patch.ID)), native),
@@ -231,49 +241,99 @@ func (s *studioApp) productionPage(ctx *server.Context) gosx.Node {
 	dry.Set("plate", "-60")
 	dry.Set("delay", "-60")
 	var compare gosx.Node
-	if p.Chain != "dry" || p.DelayDB > -60 || p.PlateDB > -60 {
+	if len(p.Effects()) != 0 || p.DelayDB > -60 || p.PlateDB > -60 {
 		compare = el("details", class("desk-compare"),
 			el("summary", txt("Hear the same phrase dry")),
 			el("audio", as(gosx.BoolAttr("controls"), a("preload", "none"), a("aria-label", "Dry comparison"), a("src", productionMediaPath+"?"+dry.Encode()))))
 	}
 	code, _ := production.Score(p)
 	chain := strings.Join(p.Effects(), "   →   ")
+	if p.Chain == "rack" {
+		var names []string
+		for _, stage := range p.Rack {
+			if !stage.Bypass {
+				spec, _ := production.LookupStage(stage.Kind)
+				names = append(names, spec.Label)
+			}
+		}
+		chain = strings.Join(names, "   →   ")
+	}
 	if chain == "" {
 		chain = "No inserts"
 	}
-	nav := el("nav", class("desk-tools"), link(libraryPath, "Libraries"), link(foleyPagePath, "SFX designer"), link(vocalPath, "Vocal Studio"), link(masterCheckPath, "Master check →"))
+	start := url.Values{"preset": {"blank"}, "back": {back}, "destination": {q.Get("destination")}}
+	for _, example := range production.Designs() {
+		pick := url.Values{"preset": {example.ID}, "back": {back}, "destination": {q.Get("destination")}}
+		tabs = append(tabs, el("a", as(a("href", productionPath+"?"+pick.Encode()), a("aria-current", strconv.FormatBool(q.Get("patch") == "" && base == example.ID)), native), el("small", txt("BUILD   /   "+strings.ToUpper(example.Synth.Mode))), txt(example.Title)))
+	}
+	nav := el("nav", class("desk-tools"), link(productionPath+"?"+start.Encode(), "+ New instrument"), link(libraryPath, "Libraries"), link(foleyPagePath, "SFX designer"), link(vocalPath, "Vocal Studio"), link(masterCheckPath, "Master check →"))
 	bank := el("nav", as(a("aria-label", "Factory sounds"), a("class", "desk-bank")), gosx.Fragment(tabs...))
+	if p.Synth != nil || p.Chain == "rack" {
+		bank = el("details", class("desk-factory"), el("summary", txt("Factory sounds")), bank)
+	}
+	var credits []gosx.Node
+	if p.Author != "" {
+		credits = append(credits, el("p", txt("By "+p.Author)))
+	}
+	if p.Description != "" {
+		credits = append(credits, el("p", class("desk-tip"), txt(p.Description)))
+	}
 	panel := el("section", class("desk-audition"),
 		el("div", el("small", txt("A MINOR    /    128 BPM    /    2 BARS")), el("h2", txt(p.Title)), el("p", txt(voices[p.Instrument]+"  ·  "+chain)),
+			gosx.Fragment(credits...),
 			el("audio", as(a("controls", ""), a("preload", "none"), a("aria-label", "Play "+p.Title), a("src", media("wav")))), compare),
 		deskPhrase(p))
 	open := el("details", class("desk-source desk-open"), el("summary", txt("Open a saved patch")),
 		el("form", as(a("method", "post"), a("action", productionPath), a("enctype", "multipart/form-data"), native),
 			hidden("csrf_token", csrf), hidden("back", back), hidden("destination", q.Get("destination")),
-			field("Patch JSON or Sound desk ZIP · up to 1 MiB", el("input", as(a("type", "file"), a("name", "patch_file"), a("accept", ".json,.zip"), gosx.BoolAttr("required")))),
-			submit("action", "open", "Open patch")))
+			field("Patch JSON or Sound desk ZIP · up to 1 MiB", el("input", as(a("type", "file"), a("name", "patch_file"), a("accept", ".json,.zip,.txt"), gosx.BoolAttr("required")))),
+			submit("action", "open", "Open patch")),
+		el("form", as(a("method", "post"), a("action", productionPath), native),
+			hidden("csrf_token", csrf), hidden("back", back), hidden("destination", q.Get("destination")),
+			field("Or paste a patch code", el("textarea", as(a("name", "code"), a("rows", "2"), a("placeholder", "cicada:patch:1:…"), gosx.BoolAttr("required")))),
+			submit("action", "open", "Open code")))
 	// Download the live form, even if Update sound has not been pressed.
 	save := func(format, label string) gosx.Node {
 		return el("button", as(a("type", "submit"), a("class", "desk-save"), a("formaction", productionMediaPath), a("name", "format"), a("value", format)), txt(label))
 	}
+	voiceControl := field("Instrument", selectInput("instrument", p.Instrument, production.Instruments))
+	voiceHint := submit("action", "design", "Build a synth")
+	chainControl := field("Insert chain", deskChain(p))
+	var rackControl gosx.Node
+	var tone gosx.Node
+	if p.Synth != nil {
+		voiceControl = hidden("instrument", "synth")
+		voiceHint = field("Voices", selectInput("synth_mode", p.Synth.Mode, []string{"poly", "mono"}))
+	} else {
+		tone = el("section", el("h3", txt("Tone")),
+			number("Colour", "colour", p.Colour, "0", "1"), number("Motion", "motion", p.Motion, "0", "1"),
+			number("Attack (ms)", "attack", float64(p.AttackMS), "1", "2000"), number("Release (ms)", "release", float64(p.ReleaseMS), "10", "5000"))
+	}
+	if p.Chain == "rack" {
+		chainControl = gosx.Fragment(hidden("chain", "rack"), link("#desk-effects", "Edit effects ↓"))
+		rackControl = deskAdjustableRack(p)
+	} else {
+		rackControl = gosx.Fragment(el("div", class("desk-convert"), submit("action", "expand", "Customize effects"), submit("action", "empty", "Start empty rack"), el("p", txt("Customize each processor or clear the inserts and sends."))), deskRack(p))
+	}
 	form := el("form", as(a("method", "post"), a("action", productionPath), a("class", "desk-controls"), native),
 		hidden("back", back), hidden("preset", base), hidden("patch", q.Get("patch")), hidden("csrf_token", csrf),
+		el("button", as(a("name", "action"), a("value", "update"), a("type", "submit"), gosx.BoolAttr("hidden"))),
+		deskKeyboard(), deskSynth(p),
 		el("section", el("h3", txt("Performance")),
-			field("Instrument", selectInput("instrument", p.Instrument, production.Instruments)),
+			voiceControl,
 			field("Phrase", el("select", as(a("name", "phrase")), gosx.Fragment(options...))),
-			el("p", txt("Current and Flash play the highest note of each chord."))),
-		el("section", el("h3", txt("Tone")),
-			number("Colour", "colour", p.Colour, "0", "1"), number("Motion", "motion", p.Motion, "0", "1"),
-			number("Attack (ms)", "attack", float64(p.AttackMS), "1", "2000"), number("Release (ms)", "release", float64(p.ReleaseMS), "10", "5000")),
+			voiceHint, el("p", txt("Mono voices play the highest note of each chord."))),
+		tone,
 		el("section", el("h3", txt("Mix")),
-			field("Insert chain", deskChain(p)),
+			chainControl,
 			number("Level (dB)", "level", p.LevelDB, "-36", "0"), number("Pan", "pan", p.Pan, "-1", "1")),
 		el("section", el("h3", txt("Sends")), number("Echo (dB)", "delay", p.DelayDB, "-60", "0"), number("Plate (dB)", "plate", p.PlateDB, "-60", "0"), el("p", txt("Set either send to −60 dB to switch it off."))),
-		deskRack(p),
+		rackControl,
 		el("details", class("desk-identity"), el("summary", txt("Rename patch")), el("div", field("Title", el("input", as(a("name", "title"), a("value", p.Title), a("maxlength", "80"), gosx.BoolAttr("required")))), field("File name", el("input", as(a("name", "id"), a("value", p.ID), a("maxlength", "48"), a("pattern", "[a-z0-9]([a-z0-9\\-]*[a-z0-9])?"), gosx.BoolAttr("required")))), el("p", txt("Use lowercase letters, numbers and hyphens for the file name.")))),
+		deskExchange(p, r.URL.Query().Get("show") == "share"),
 		el("footer", submit("action", "update", "Update sound"), link(productionPath+"?"+reset.Encode(), "Reset"), el("span", txt("Saves use these settings.")), save("json", "Save patch"), save("sample", "Save WAV"), save("zip", "Save project ↓")),
 		deskDestinations(v, editor, q, p))
-	return studioToolPage("Sound desk", back, nav, bank, panel, deskMonitorPanel(ctx, ""), form, open,
+	return studioToolPage("Sound desk", back, nav, bank, open, panel, deskMonitorPanel(ctx, ""), form,
 		el("details", class("desk-source"), el("summary", txt("Editable score  ·  main.cicada")), el("pre", txt(code))))
 }
 
@@ -284,7 +344,7 @@ func (s *studioApp) productionMedia(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if r.Method == http.MethodPost {
 		format := r.PostFormValue("format")
-		q = deskValues(r.PostForm)
+		q = deskSubmission(r.PostForm)
 		q.Set("format", format)
 	}
 	p, err := s.patchFromDesk(r, q)
@@ -296,14 +356,26 @@ func (s *studioApp) productionMedia(w http.ResponseWriter, r *http.Request) {
 	name := p.ID + ".wav"
 	kind := "audio/wav"
 	switch q.Get("format") {
-	case "wav", "sample":
+	case "wav", "sample", "note":
+		if q.Get("format") == "note" {
+			note, e := strconv.Atoi(r.PostFormValue("note"))
+			if e != nil || note < 24 || note > 96 {
+				http.Error(w, "choose a note from C1 to C7", 422)
+				return
+			}
+			p.Notes = []production.Note{{Step: 0, Length: 6, MIDI: note, Velocity: 105}}
+		}
 		select {
 		case deskRenders <- struct{}{}:
 			defer func() { <-deskRenders }()
 		case <-r.Context().Done():
 			return
 		}
-		data, err = production.WAV(p)
+		if q.Get("format") == "note" {
+			data, err = production.NoteWAV(p)
+		} else {
+			data, err = production.WAV(p)
+		}
 	case "json":
 		data, err = json.MarshalIndent(p, "", "  ")
 		data = append(data, '\n')
@@ -320,7 +392,7 @@ func (s *studioApp) productionMedia(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
-	if q.Get("format") != "wav" {
+	if q.Get("format") != "wav" && q.Get("format") != "note" {
 		w.Header().Set("Content-Disposition", "attachment; filename="+name)
 	}
 	w.Header().Set("Content-Type", kind)

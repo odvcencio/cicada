@@ -18,6 +18,9 @@ import (
 )
 
 type abPlayer struct {
+	noteSource, noteGain                                    js.Value
+	noteCache                                               map[int]js.Value
+	cancelNote                                              context.CancelFunc
 	looping                                                 bool
 	ctx                                                     context.Context
 	cancelLoad                                              context.CancelFunc
@@ -92,9 +95,12 @@ func mountAB(host enginewasm.Context) (enginewasm.Handle, error) {
 	tool := panel.Call("closest", ".score-tool")
 	u.form = tool.Call("querySelector", ".desk-controls")
 	if workspacePresent(u.form) {
-		u.bindRack()
+		if workspacePresent(u.form.Call("querySelector", ".desk-rack")) {
+			u.bindRack()
+		}
+		u.bindDesign()
 		u.events.on(u.form, "input", func(e js.Value) {
-			if !workspacePresent(elClosest(e.Get("target"), ".desk-targets")) {
+			if !workspacePresent(elClosest(e.Get("target"), ".desk-targets, .desk-remix, [name=add_kind]")) {
 				u.soundChanged()
 			}
 		})
@@ -102,12 +108,13 @@ func mountAB(host enginewasm.Context) (enginewasm.Handle, error) {
 	// Native preview transport and the paired monitor are mutually exclusive.
 	audio := tool.Call("querySelectorAll", "audio")
 	for i := 0; i < audio.Length(); i++ {
-		u.events.on(audio.Index(i), "play", func(js.Value) { u.stop(false) })
+		u.events.on(audio.Index(i), "play", func(js.Value) { u.stopNote(); u.stop(false) })
 	}
-	u.events.on(js.Global(), "pagehide", func(js.Value) { u.stop(false) })
+	u.events.on(js.Global(), "pagehide", func(js.Value) { u.stopNote(); u.stop(false) })
 	panel.Call("setAttribute", "data-ab-ready", "true")
 	return enginewasm.HandleFunc(func() {
 		cancel()
+		u.stopNote()
 		u.stop(true)
 		u.events.releaseAll()
 		u.tick.Release()
@@ -135,6 +142,7 @@ func (u *abPlayer) invalidate(msg string) {
 }
 
 func (u *abPlayer) prepare() {
+	u.stopNote()
 	mode := workspaceAttr(u.root, "data-mode")
 	form := js.Global().Get("FormData").New()
 	if mode == "patch" {
@@ -142,6 +150,7 @@ func (u *abPlayer) prepare() {
 			return
 		}
 		form = js.Global().Get("FormData").New(u.form)
+		form.Call("delete", "donor")
 	} else {
 		for _, k := range []string{"review", "bar", "bars", "csrf_token"} {
 			input := u.root.Call("querySelector", "[name="+k+"]")
@@ -224,6 +233,7 @@ func (u *abPlayer) start() {
 	if u.duration <= 0 || u.playing {
 		return
 	}
+	u.stopNote()
 	native := u.root.Call("closest", ".score-tool").Call("querySelectorAll", "audio")
 	for i := 0; i < native.Length(); i++ {
 		native.Index(i).Call("pause")
@@ -388,6 +398,14 @@ func (u *abPlayer) waveforms() {
 }
 
 func (u *abPlayer) soundChanged() {
+	u.stopNote()
+	u.noteCache = nil
+	if status := u.form.Call("querySelector", ".desk-keys [role=status]"); workspacePresent(status) {
+		status.Set("textContent", "Play a note to hear your changes.")
+	}
+	if code := u.form.Call("querySelector", ".desk-code"); workspacePresent(code) {
+		code.Set("hidden", true)
+	}
 	u.invalidate("Settings changed. Prepare A/B to compare them or update the preview above.")
 	u.form.Call("setAttribute", "data-edited", "true")
 	u.form.Call("querySelector", "footer span").Set("textContent", "Save uses your edits. Update sound refreshes the preview.")

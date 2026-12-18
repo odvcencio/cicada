@@ -971,16 +971,16 @@ Open a track’s **Device** panel and choose **Open Sound desk**. Studio keeps
 that track selected as you try sounds. You can also start from Instruments
 or Project libraries.
 
-1. Pick a factory sound or choose **Open a saved patch**. The desk reads
-   a patch JSON file or the root `patch.json` from a Sound desk ZIP up to
-   1 MiB. It ignores edits to the score inside the ZIP.
+1. Pick a factory sound, start with **+ New instrument**, or choose **Open
+   a saved patch**. Paste a patch code, select a JSON file or open a Sound
+   desk ZIP up to 1 MiB. Studio reads only the root `patch.json` from a ZIP.
 2. Choose an instrument and phrase. The audition lasts two bars at 128 BPM.
-   Current and Flash play the highest note at each attack and end the
-   previous note when a new one starts. The original phrase stays intact.
+   Mono voices play the highest note at each attack and end the previous
+   note when a new one starts. Saving the patch saves this reduced phrase.
 3. Set the tone, level and pan. Choose an insert chain and set the echo
    and plate sends. A send at −60 dB is off. Choose **custom** and expand
-   **Edit insert order** to mix up to six effects. Each effect can appear
-   once. Empty slots are skipped.
+   **Edit insert order** to combine up to six distinct factory inserts.
+   **Customize effects** makes the settings editable and allows repeats.
 4. Choose **Update sound** to refresh the player, note display and score.
    **Prepare A/B** uses your current settings to compare the processed
    sound with a dry copy. The dry copy bypasses inserts, sends and the
@@ -990,6 +990,50 @@ or Project libraries.
    you a 48 kHz, 24-bit stereo audition. **Save project** includes the
    editable score, library pins and patch. Save files before leaving Studio
    if you want to keep working on them later.
+
+#### Build your first synth
+
+1. Choose **+ New instrument**. Press C4 on **Try your edits** to hear the
+   single sine wave. The first press renders the note in Studio. The keys
+   play one at a time, even for a polyphonic patch. Use **−** and **+** to
+   shift octaves. Choose a chord phrase to check polyphony.
+2. Turn Source 2 on by selecting **sine**. Set Fine to 7 cents. Play the
+   same key and listen for a slow pulse as the two pitches drift apart.
+   Turn on Source 3 for a third layer. Noise ignores tuning.
+3. Try a saw wave. In Filter, lower Colour and raise Sweep to hear the
+   filter open as the note starts. Set the attack, decay, sustain and
+   release in Envelope. In Modulation choose pitch and slowly raise Motion
+   to introduce vibrato. The rate sets how fast it moves.
+4. Under **Effects chain**, choose **Soft drive** and press **Add effect**.
+   Add **Low cut**. Move it earlier to cut the bass before distortion.
+   Duplicate a processor to give the copy its own settings. **Bypass**
+   leaves the controls in the patch and skips that processor during playback
+   and session edits. **Remove** deletes it from the current design.
+5. Choose **Update sound** to refresh the full phrase. The keyboard,
+   **Prepare A/B**, downloads and session edits use your current controls
+   even before you refresh. Use **Rename patch** to set a title and file name.
+
+On a factory sound, **Build a synth** replaces the instrument with a sine
+source and keeps the tone controls, phrase and mix. **Customize effects**
+opens the current processors with their existing settings. **Start empty
+rack** clears the inserts and turns off both sends.
+
+#### Share a sound or borrow one part
+
+1. Open **Share & remix**. Optionally add your name and a playing tip.
+   Choose **Create share code**, then **Copy code**. A code includes the
+   patch settings, credit, tip and audition notes. Anyone with the code can
+   read and edit them. Send it through a channel you choose.
+2. To open a whole sound, paste the code into **Open a saved patch** and
+   select **Open code**. You can also exchange files with **Save patch**.
+3. To combine sounds, open your own patch first. Paste a code or the JSON
+   text under **Borrow from another patch**. Choose **Use its instrument**
+   or **Use its effects**. Your title, level, pan and notes stay in place.
+   If the new voice cannot play your chords, choose a single-note phrase
+   first. The effects include the inserts and both sends.
+
+**Save patch** or keep a copy of the code before leaving. The private
+Studio draft expires. Your browser's address bar is not a sharing link.
 
 #### Use the sound in the open session
 

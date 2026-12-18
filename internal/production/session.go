@@ -58,6 +58,9 @@ func SessionEdit(p Patch, t Target) (edit.Envelope, error) {
 	}
 	if t.Mode != "rack" {
 		body, ok := catalog.voices[p.Instrument]
+		if p.Synth != nil {
+			body, ok = p.Synth.body(), true
+		}
 		if !ok {
 			return empty, fmt.Errorf("missing instrument %q", p.Instrument)
 		}
@@ -78,9 +81,8 @@ func SessionEdit(p Patch, t Target) (edit.Envelope, error) {
 		set("level", number(p.LevelDB)+"dB")
 		set("pan", number(p.Pan))
 	}
-	effect := func(id, insertOn string) (string, error) {
-		fx, ok := catalog.effects[id]
-		if !ok {
+	effect := func(id, insertOn string, fx effectDefinition) (string, error) {
+		if fx.kind == "" {
 			return "", fmt.Errorf("missing rack effect %q", id)
 		}
 		name := t.Prefix + "_" + strings.ReplaceAll(id, "-", "_")
@@ -91,8 +93,16 @@ func SessionEdit(p Patch, t Target) (edit.Envelope, error) {
 		add(&edit.AddEffect{Name: name, EffectKind: fx.kind, Settings: settings, InsertOn: insertOn})
 		return name, nil
 	}
-	for _, id := range p.Effects() {
-		if _, err := effect(id, t.Track); err != nil {
+	stages, err := p.activeStages()
+	if err != nil {
+		return empty, err
+	}
+	for i, id := range p.Effects() {
+		fx := catalog.effects[id]
+		if p.Chain == "rack" {
+			fx = stages[i]
+		}
+		if _, err := effect(id, t.Track, fx); err != nil {
 			return empty, err
 		}
 	}
@@ -103,7 +113,7 @@ func SessionEdit(p Patch, t Target) (edit.Envelope, error) {
 		if send.level <= -60 {
 			continue
 		}
-		name, err := effect(send.id, "")
+		name, err := effect(send.id, "", catalog.effects[send.id])
 		if err != nil {
 			return empty, err
 		}

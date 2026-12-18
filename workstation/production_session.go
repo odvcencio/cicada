@@ -39,24 +39,26 @@ func (s *studioApp) openDeskPatch(ctx *server.Context, back string, v workspace)
 		ctx.SetStatus(http.StatusUnprocessableEntity)
 		return studioToolPage("Open patch", back, toolStatus(message), deskLink(productionPath, "Return to Sound desk"))
 	}
-	f, _, err := r.FormFile("patch_file")
-	if err != nil {
-		return fail("Choose a patch JSON file or a Sound desk project ZIP.")
+	var p production.Patch
+	var err error
+	if code := strings.TrimSpace(r.PostFormValue("code")); code != "" {
+		p, err = production.ReadPatch(strings.NewReader(code))
+	} else {
+		f, _, e := r.FormFile("patch_file")
+		if e != nil {
+			return fail("Choose a patch JSON file, Sound desk ZIP or paste a code.")
+		}
+		defer f.Close()
+		p, err = production.ReadPatch(f)
 	}
-	defer f.Close()
-	p, err := production.ReadPatch(f)
-	if err != nil {
-		return fail(err.Error())
-	}
-	data, err := json.Marshal(p)
-	if err != nil {
-		return fail(err.Error())
-	}
-	key, err := s.storeFileDraft(string(data), v.Revision, workspaceOwner(r), "desk-patch", p.ID)
 	if err != nil {
 		return fail(err.Error())
 	}
-	ctx.Header().Set("Location", productionPath+"?"+url.Values{"patch": {key}, "back": {back}, "destination": {r.PostFormValue("destination")}}.Encode())
+	q, err := s.deskDraft(r, v, p, url.Values{"back": {back}, "destination": {r.PostFormValue("destination")}})
+	if err != nil {
+		return fail(err.Error())
+	}
+	ctx.Header().Set("Location", productionPath+"?"+q.Encode())
 	ctx.SetStatus(http.StatusSeeOther)
 	return gosx.Fragment()
 }

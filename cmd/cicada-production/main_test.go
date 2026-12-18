@@ -54,6 +54,31 @@ func TestProductionListAndPatch(t *testing.T) {
 	}
 }
 
+func TestDesignerPatches(t *testing.T) {
+	list := resultFor(t, "-list")
+	if list.Blank == nil || list.Blank.Synth == nil || len(list.Stages) != len(production.StageSpecs) {
+		t.Fatal("missing synth or stage controls")
+	}
+	for _, p := range append(production.Designs(), production.Blank()) {
+		r := resultFor(t, "-preset", p.ID, "-share")
+		if !strings.HasPrefix(r.Code, "cicada:patch:1:") || !strings.Contains(r.Score, "instrument desk_synth") {
+			t.Fatal(p.ID)
+		}
+		f := filepath.Join(t.TempDir(), "code.txt")
+		if err := os.WriteFile(f, []byte(r.Code+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		back := resultFor(t, "-patch", f, "-mode", "new", "-track", "custom")
+		if back.Edit == nil || back.Score != r.Score {
+			t.Fatalf("%s changed on import", p.ID)
+		}
+		mix := resultFor(t, "-preset", "glass-taxi", "-borrow", f, "-part", "rack")
+		if mix.Patch.Instrument != "ember" || mix.Patch.ID != "glass-taxi" || len(mix.Patch.Rack) != len(p.Rack) {
+			t.Fatalf("%s failed to transfer rack", p.ID)
+		}
+	}
+}
+
 func TestProductionArtifactsAndMasterCheck(t *testing.T) {
 	if len(production.Presets) == 0 {
 		t.Fatal("no production presets")
@@ -111,6 +136,10 @@ func TestProductionRejectsInvalidOptions(t *testing.T) {
 		{"-preset", "x", "-wav", "x", "-zip", "y"},
 		{"-preset", "x", "-target", "-16"},
 		{"-preset", "missing-preset"},
+		{"-list", "-share"},
+		{"-preset", "blank", "-part", "rack"},
+		{"-patch", "-", "-borrow", "-", "-part", "voice"},
+		{"-preset", "blank", "-borrow", "file", "-part", "master"},
 		{"-check", "x", "-preset", "x"},
 		{"-check", ""},
 		{"-preset", ""},
