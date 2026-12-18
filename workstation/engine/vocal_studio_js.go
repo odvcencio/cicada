@@ -62,6 +62,7 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 	var s format.Session
 	var src string
 	var generation int
+	var importSerial int
 	ctx, cancel := context.WithCancel(context.Background())
 	say := func(msg string) { status.Set("textContent", msg) }
 	clear := func() {
@@ -77,7 +78,20 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 	selected := func() int { return selectCue.Get("selectedIndex").Int() }
 	vc := func(name string) js.Value { return field("vc" + name) }
 	enabled := field("vocoderEnabled")
+	performance, removeChanges := field("vocoderPerformance"), field("clearVocoderChanges")
+	changeCount := get("[data-vocoder-changes]")
+	showChanges := func() {
+		i := selected()
+		n := 0
+		if i >= 0 && i < len(s.Cues) {
+			n = len(s.Cues[i].VocoderChanges)
+		}
+		changeCount.Set("textContent", fmt.Sprintf("%d imported changes", n))
+		performance.Set("disabled", i < 0 || i >= len(s.Cues))
+		removeChanges.Set("disabled", n == 0)
+	}
 	enabled.Set("disabled", true)
+	showChanges()
 	disableVocoder := func(off bool) {
 		vc("Preset").Set("disabled", off)
 		for key := range vocoderValues(&vocoder.Settings{}) {
@@ -129,6 +143,7 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 			setVocoderFields(vc, settings)
 			enabled.Set("checked", c.Vocoder != nil)
 			disableVocoder(c.Vocoder == nil)
+			showChanges()
 		}
 		for k, p := range map[string]*int{
 			"duration_ms": &s.Duration, "stadium_pct": &s.Room, "at_ms": &c.At, "start_ms": &c.Start, "end_ms": &c.End, "gain_db": &c.Gain, "note": &c.Note, "velocity": &c.Velocity, "cents": &c.Pitch, "length_pct": &c.Length, "people": &c.People, "pan": &c.Pan, "width": &c.Width, "detune": &c.Detune, "spread_ms": &c.Spread} {
@@ -159,6 +174,7 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 		if idx < 0 {
 			enabled.Set("checked", false)
 			disableVocoder(true)
+			showChanges()
 		}
 		syncCue(true)
 	}
@@ -286,14 +302,74 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 			say(fmt.Sprintf("%d phrases · %d voices in bank", len(s.Cues), len(s.Bank)))
 		}()
 	})
-	events.on(selectCue, "change", func(js.Value) { syncCue(true) })
+	events.on(selectCue, "change", func(js.Value) {
+		importSerial++
+		syncCue(true)
+	})
+	events.on(performance, "change", func(js.Value) {
+		i := selected()
+		list := performance.Get("files")
+		if i < 0 || i >= len(s.Cues) || list.Length() == 0 {
+			return
+		}
+		file := list.Index(0)
+		performance.Set("value", "")
+		importSerial++
+		if file.Get("size").Int() > 1<<20 {
+			say("Performance must be at most 1 MiB. Phrase unchanged.")
+			return
+		}
+		serial, revision := importSerial, generation
+		go func() {
+			data, err := awaitPromiseJS(ctx, file.Call("text"))
+			if ctx.Err() != nil || serial != importSerial || revision != generation || selected() != i || i >= len(s.Cues) {
+				return
+			}
+			if err != nil {
+				say("Could not read performance. Phrase unchanged.")
+				return
+			}
+			changes, frames, err := format.ParsePerformance([]byte(data.String()))
+			if err != nil {
+				say(err.Error() + ". Phrase unchanged.")
+				return
+			}
+			c := &s.Cues[i]
+			remaining := s.Duration - c.At
+			if changes[len(changes)-1].Frame >= remaining*48 {
+				say("A change falls outside the session. Extend the mix or move the phrase earlier. Phrase unchanged.")
+				return
+			}
+			patch := changes[0].Patch
+			c.Vocoder = &patch
+			c.VocoderChanges = append([]format.VocoderChange(nil), changes[1:]...)
+			clear()
+			syncCue(true)
+			ms := (frames + 47) / 48
+			if ms > remaining {
+				say(fmt.Sprintf("Imported %d ms performance. It extends %d ms beyond the session end.", ms, ms-remaining))
+			} else {
+				say(fmt.Sprintf("Imported %d ms performance. It fits within the %d ms remaining in the session.", ms, remaining))
+			}
+		}()
+	})
+	events.on(removeChanges, "click", func(js.Value) {
+		i := selected()
+		if i < 0 || i >= len(s.Cues) {
+			return
+		}
+		s.Cues[i].VocoderChanges = nil
+		clear()
+		showChanges()
+		say("Changes removed. Starting patch kept.")
+	})
 	events.on(form, "input", func(e js.Value) {
 		el := e.Get("target")
 		name := el.Get("name").String()
 		if name == "script" {
 			return
 		}
-		if el.Equal(selectCue) || el.Equal(files) || el.Equal(sample) {
+		if el.Equal(selectCue) || el.Equal(files) || el.Equal(sample) || el.Equal(performance) {
 			return
 		}
 		clear()
@@ -306,6 +382,7 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 			disableVocoder(!active)
 			if !active {
 				s.Cues[i].Vocoder = nil
+				s.Cues[i].VocoderChanges = nil
 			} else {
 				if !el.Equal(enabled) {
 					applyVocoderPreset(vc, el)
@@ -317,6 +394,7 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 				}
 				s.Cues[i].Vocoder = &settings
 			}
+			showChanges()
 		} else {
 			syncCue(false)
 		}
@@ -339,12 +417,22 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 			return
 		}
 		c := s.Cues[i]
+		c.VocoderChanges = append([]format.VocoderChange(nil), c.VocoderChanges...)
 		c.At += 2000
 		if c.At >= 60000 {
 			say("Choose an earlier phrase.")
 			return
 		}
-		s.Duration = min(60000, max(s.Duration, c.At+3000))
+		end := c.At + 3000
+		if n := len(c.VocoderChanges); n > 0 {
+			last := c.At + c.VocoderChanges[n-1].Frame/48 + 1
+			if last > 60000 {
+				say("The duplicate's changes would fall outside the maximum mix duration.")
+				return
+			}
+			end = max(end, last)
+		}
+		s.Duration = min(60000, max(s.Duration, end))
 		s.Cues = append(s.Cues, c)
 		clear()
 		refresh(len(s.Cues) - 1)
@@ -358,7 +446,16 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 			say(err.Error())
 			return ""
 		}
-		b, _ := json.MarshalIndent(s, "", "  ")
+		// Don't offer a session file too large for the loader to reopen.
+		// Keep short recipes readable. Compact dense controller data.
+		b, err := json.Marshal(s)
+		if err != nil || len(b) > 1<<20 {
+			say("Session exceeds 1 MiB. Remove changes or shorten the performance before saving or rendering.")
+			return ""
+		}
+		if len(b) <= 1<<18 {
+			b, _ = json.MarshalIndent(s, "", "  ")
+		}
 		return string(b)
 	}
 	events.on(field("save"), "click", func(js.Value) {
@@ -381,6 +478,7 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 		id := generation
 		body := js.Global().Get("FormData").New(form)
 		body.Call("delete", "script")
+		body.Call("delete", "vocoderPerformance")
 		if field("speak").Truthy() && field("speak").Get("disabled").Bool() {
 			say("Wait for the voice take to finish.")
 			return

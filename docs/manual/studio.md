@@ -1023,8 +1023,9 @@ locally, even offline. No song or Studio server is required.
    **Record** starts from the beginning. Choose **End take** and save
    **Dry take** and **Wet take** before closing or recording again.
    **Stop mic** releases the microphone.
-4. For a single sound across the whole file, stop playback and choose
-   **Render file**. **Bypass** gives you the dry signal. Monitor level
+4. Stop playback and choose **Render file** to export the current sound.
+   With **Play changes** on, the render follows the timed sounds in
+   **Performance**. **Bypass** gives you the dry signal. Monitor level
    only changes what you hear.
 5. Exports are 48 kHz PCM16 WAVs. The portable instrument mixes inputs
    down to mono. Choose **Studio stereo** to put the same signal on both
@@ -1033,6 +1034,35 @@ locally, even offline. No song or Studio server is required.
 
 **Save patch** stores the synth settings in a small JSON file. Load it
 again or drop it on the instrument to restore the sound.
+
+### Fix a chord without singing again
+
+1. Stop the mic or file and choose **Edit take**. The instrument loads
+   a copy of your dry recording and the sounds you played. **Wet take**
+   still downloads your original performance.
+2. Select a timed step, play the right note, then press **Update**.
+   Change **Time** in milliseconds to move the step. **Add** inserts
+   the current sound at a new time. The first step stays at zero.
+   **Undo** and **Redo** apply to sequence edits.
+3. Turn on **Play changes** and press **Play**. Choose **Render file**
+   to save the corrected audio. When **Play changes** is off, the current
+   sound applies to the whole file.
+4. Keep **Dry take** and **Save performance** together. The JSON stores
+   the exact timing and settings for up to 4,096 steps. Open the dry WAV
+   and load the JSON to edit it later. A different vocal follows the same
+   timing. Playback ends with the audio.
+
+For a starting point, open **Performance**, choose one of 16 four-bar
+patterns and set the tempo from 40 to 240 BPM. **Fill pattern** repeats
+the phrase across your loaded audio. With no file loaded, it fills three
+minutes. Recording from the microphone restarts the pattern on beat one.
+
+To layer a performance in **Vocal Studio**, open the dry WAV and select
+its phrase. Set the mix duration to fit the changes, then import the
+performance JSON under **Vocoder**. The controls edit the starting sound.
+**Remove changes** keeps this sound for the whole phrase. Turning the
+vocoder off removes the timed sounds too. Vocal Studio mixes up to one
+minute, so use the portable instrument to render longer performances.
 
 ### Generate a take with a local Eos voice
 

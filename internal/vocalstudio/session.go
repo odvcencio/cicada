@@ -15,6 +15,7 @@ const rate = 48000
 
 type Cue = format.Cue
 type Take = format.Take
+type VocoderChange = format.VocoderChange
 type Session format.Session
 
 func Parse(r io.Reader) (Session, error) {
@@ -103,7 +104,7 @@ func (s Session) Render(ctx context.Context, load Load, w io.Writer) error {
 			k := fmt.Sprintf("%s:%d", t.File, pitch)
 			pcm := prepared[k]
 			sr, playbackPitch := a.Rate, pitch
-			vocode := c.Vocoder != nil && c.Vocoder.Mix != 0
+			vocode := c.Vocoder != nil && (c.Vocoder.Mix != 0 || len(c.VocoderChanges) > 0)
 			if vocode {
 				// The carrier runs at the output rate after nominal transposition.
 				sr, playbackPitch = rate, 0

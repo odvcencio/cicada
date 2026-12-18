@@ -1,0 +1,18 @@
+[
+  {"name":"Runway","key":"A minor","bpm":128,"sound":{"wave":0,"mix":96,"attack":6,"release":70,"brightness":66,"clarity":55},"notes":[[0,57,5],[6,53,6],[12,60,4],[16,55,4],[22,57,5],[28,53,6],[32,60,4],[38,55,4],[44,50,5],[48,53,6],[54,55,4],[60,52,4]]},
+  {"name":"Silver screen","key":"D major","bpm":80,"sound":{"wave":2,"mix":74,"attack":16,"release":220,"brightness":63,"clarity":35},"notes":[[0,50,6],[8,57,4],[16,59,5],[24,54,3],[32,55,6],[40,50,4],[48,52,5],[56,57,4]]},
+  {"name":"Side street","key":"E minor","bpm":92,"sound":{"wave":2,"mix":84,"attack":12,"release":190,"brightness":46,"clarity":47},"notes":[[0,52,5],[6,55,6],[12,48,6],[20,47,5],[24,45,5],[30,55,6],[36,48,6],[44,45,5],[52,47,5],[60,47,4]]},
+  {"name":"After hours","key":"F minor","bpm":104,"sound":{"wave":1,"mix":100,"attack":8,"release":130,"brightness":38,"clarity":31},"notes":[[0,41,1],[12,41,1],[16,37,6],[24,37,1],[32,44,4],[40,39,4],[48,36,1],[56,36,4]]},
+  {"name":"Signal","key":"G minor","bpm":120,"sound":{"wave":0,"mix":94,"attack":3,"release":48,"brightness":58,"clarity":75},"notes":[[0,43,0],[6,50,0],[12,53,0],[16,51,0],[22,50,0],[28,46,0],[32,43,0],[38,46,0],[44,48,0],[48,51,0],[54,45,0],[60,50,4]]},
+  {"name":"Night train","key":"C minor","bpm":112,"sound":{"wave":1,"mix":91,"attack":4,"release":110,"brightness":62,"clarity":58},"notes":[[0,48,5],[6,51,4],[12,43,2],[16,44,6],[22,43,2],[28,41,5],[32,48,5],[38,51,4],[44,41,5],[48,44,6],[54,43,4],[60,47,0]]},
+  {"name":"Last light","key":"Bb major","bpm":72,"sound":{"wave":2,"mix":87,"attack":34,"release":335,"brightness":39,"clarity":39},"notes":[[0,46,6],[16,43,5],[32,39,6],[48,41,4]]},
+  {"name":"Daybreak","key":"F# minor","bpm":144,"sound":{"wave":0,"mix":100,"attack":5,"release":90,"brightness":72,"clarity":48},"notes":[[0,54,3],[4,57,4],[10,61,3],[16,50,4],[20,57,4],[26,52,4],[32,54,3],[36,57,4],[42,61,3],[48,50,4],[52,52,4],[60,61,4]]},
+  {"name":"Shortwave","key":"D minor","bpm":126,"sound":{"wave":1,"mix":97,"attack":4,"release":75,"brightness":68,"clarity":68},"notes":[[0,50,3],[6,53,4],[12,45,4],[16,46,4],[24,48,4],[32,50,3],[38,53,4],[44,46,4],[52,43,3],[56,45,4]]},
+  {"name":"Slow tide","key":"A major","bpm":84,"sound":{"wave":0,"mix":82,"attack":10,"release":210,"brightness":54,"clarity":47},"notes":[[0,45,4],[14,50,6],[24,42,5],[38,50,6],[48,47,5],[60,40,4]]},
+  {"name":"Orbit","key":"G major","bpm":100,"sound":{"wave":2,"mix":90,"attack":22,"release":240,"brightness":56,"clarity":36},"notes":[[0,55,6],[16,52,5],[32,48,6],[48,45,5],[56,50,4]]},
+  {"name":"Freight","key":"C minor","bpm":136,"sound":{"wave":1,"mix":98,"attack":2,"release":54,"brightness":46,"clarity":39},"notes":[[0,36,3],[6,43,2],[8,39,0],[14,43,4],[16,36,3],[24,43,4],[30,35,0],[32,36,3],[40,44,4],[48,41,3],[56,43,4],[62,35,0]]},
+  {"name":"Sundial","key":"E major","bpm":110,"sound":{"wave":2,"mix":64,"attack":8,"release":125,"brightness":53,"clarity":52},"notes":[[0,52,4],[8,47,4],[16,49,5],[24,45,4],[32,52,6],[40,44,3],[48,42,5],[56,47,4]]},
+  {"name":"Satellite","key":"B minor","bpm":132,"sound":{"wave":2,"mix":89,"attack":6,"release":105,"brightness":68,"clarity":49},"notes":[[0,59,5],[6,54,1],[10,62,6],[16,55,6],[22,57,4],[28,54,5],[32,59,5],[38,62,6],[44,55,6],[48,52,5],[52,57,4],[60,54,4]]},
+  {"name":"Fire escape","key":"F major","bpm":164,"sound":{"wave":0,"mix":100,"attack":5,"release":110,"brightness":66,"clarity":63},"notes":[[0,53,2],[8,58,2],[16,50,2],[24,58,2],[32,53,2],[40,60,2],[48,58,2],[56,60,2]]},
+  {"name":"Stained glass","key":"C major","bpm":64,"sound":{"wave":2,"mix":88,"attack":18,"release":260,"brightness":69,"clarity":46},"notes":[[0,48,4],[16,53,4],[32,45,3],[40,50,5],[48,43,4],[60,47,0]]}
+]

@@ -53,7 +53,13 @@ func (m *mixer) vocode(ctx context.Context, src []float32, sr int, c Cue, pitch 
 	speech := int(float64(len(src)) / step)
 	// A detuned voice may consume the processed take faster than real time.
 	available := int(float64(len(m.pcm)-48*c.At)*detmath.Exp2(float64(c.Detune)/1200) + 1)
-	n := min(available, speech+4*c.Vocoder.Release*(rate/1000))
+	// Keep enough silence after the phrase for the longest configured release,
+	// including patches that turn on the effect after a dry start.
+	release := c.Vocoder.Release
+	for _, change := range c.VocoderChanges {
+		release = max(release, change.Patch.Release)
+	}
+	n := min(available, speech+4*release*(rate/1000))
 	m.vocoderFrames += int64(n)
 	if m.vocoderFrames > 24<<20 {
 		return nil, fmt.Errorf("session exceeds 24 Mi frames of vocoder processing")
@@ -61,6 +67,7 @@ func (m *mixer) vocode(ctx context.Context, src []float32, sr int, c Cue, pitch 
 	var processor vocoder.Processor
 	processor.Init(rate, *c.Vocoder)
 	dst := make([]float32, n)
+	changeIndex := 0
 	for i := range dst {
 		if i%4096 == 0 && ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -68,6 +75,10 @@ func (m *mixer) vocode(ctx context.Context, src []float32, sr int, c Cue, pitch 
 		var x float32
 		if i < speech {
 			x = interpolate(src, float64(i)*step)
+		}
+		if changeIndex < len(c.VocoderChanges) && i == c.VocoderChanges[changeIndex].Frame {
+			processor.Configure(c.VocoderChanges[changeIndex].Patch)
+			changeIndex++
 		}
 		dst[i] = processor.Tick(x)
 	}

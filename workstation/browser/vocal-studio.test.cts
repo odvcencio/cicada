@@ -92,9 +92,51 @@ test('Vocal Studio renders, duplicates and reloads independent vocoder settings'
   assert.equal(await field('vcRelease').inputValue(), '180');
   assert.equal(await preset.inputValue(), '0');
   assert.ok(wet.equals(await preview()));
+  const patch = session.cues[0].vocoder;
+  const performance = {
+    schema: 'cicada.vocoder.performance.v1', rate: 48000, frames: 96000,
+    events: [{frame: 0, patch}, {frame: 2400, patch: {...patch, mix: 35}},
+      {frame: 4800, patch: {...patch, mix: 70}}],
+  };
+  const importPerformance = async (value: unknown) => field('vocoderPerformance').setInputFiles({
+    name: 'performance.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)),
+  });
+  const count = form.locator('[data-vocoder-changes]');
+  await importPerformance(performance);
+  await page.getByText('2 imported changes', {exact: true}).waitFor();
+  assert.equal(await field('vocoderEnabled').isChecked(), true);
+  assert.equal(await field('vcMix').inputValue(), String(patch.mix));
+  await field('vcMix').fill('52');
+  await importPerformance({...performance, events: [{frame: 1, patch}]});
+  await page.getByText(/Phrase unchanged/).waitFor();
+  assert.equal(await field('vcMix').inputValue(), '52');
+  assert.equal(await count.textContent(), '2 imported changes');
+  await importPerformance({...performance, frames: 500000, events: [{frame: 0, patch}, {frame: 400000, patch}]});
+  await page.getByText(/outside the session/).waitFor();
+  assert.equal(await count.textContent(), '2 imported changes');
+  await field('repeat').click();
+  assert.equal(await count.textContent(), '2 imported changes');
+  await field('clearVocoderChanges').click();
+  assert.equal(await count.textContent(), '0 imported changes');
+  await field('cue').selectOption({index: 0});
+  assert.equal(await count.textContent(), '2 imported changes');
+  const renderedChanges = await preview();
+  const withChanges = await save(field('save'));
+  const saved = JSON.parse(withChanges.toString());
+  assert.equal(saved.cues[0].vocoder.mix, 52);
+  assert.deepEqual(saved.cues[0].vocoder_changes.map(c => c.frame), [2400, 4800]);
+  await field('takes').setInputFiles([vowel(), {name: 'session.json', mimeType: 'application/json', buffer: withChanges}]);
+  await page.getByText(/phrases · .* voices in bank/).waitFor();
+  await page.getByText('2 imported changes', {exact: true}).waitFor();
+  assert.ok(renderedChanges.equals(await preview()), 'timed changes lost on session reload');
   if (process.env.CICADA_VOCAL_STUDIO_SCREENSHOT) {
     await page.screenshot({path: process.env.CICADA_VOCAL_STUDIO_SCREENSHOT, fullPage: true});
   }
+  await field('vocoderEnabled').uncheck();
+  assert.equal(await count.textContent(), '0 imported changes');
+  const disabled = JSON.parse((await save(field('save'))).toString());
+  assert.equal(disabled.cues[0].vocoder, undefined);
+  assert.equal(disabled.cues[0].vocoder_changes, undefined);
   await page.setViewportSize({width: 390, height: 844});
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(errors, []);

@@ -1,5 +1,5 @@
 declare const payload: {
-  binary: string; processor: string; example: string;
+  patterns: Pattern[]; binary: string; processor: string; example: string;
   catalog: { presets: { Name: string; Settings: Patch }[]; chords: string[]; waves: string[]; roots: string[] };
 };
 const { presets, chords, waves, roots } = payload.catalog;
@@ -76,6 +76,7 @@ $("wet").onclick = () => take("wet");
 $("dry").onclick = () => take("dry");
 
 function transport() {
+  syncEditor();
   const locked = busy || closing || finishing;
   const mic = !!stream, playing = !!node && !mic;
   $("mic").disabled = locked || playing;
@@ -180,6 +181,8 @@ function cleanup() {
   node?.port.close();
   node?.disconnect();
   node = undefined;
+  steps.querySelector(".now")?.classList.remove("now");
+  if (follow.checked) showStep(score.selected);
   cancelAnimationFrame(animation);
   closing = finishing = capturing = false;
   transport();
@@ -204,9 +207,10 @@ function capture(armed = false) {
     node!.port.postMessage({ stop: true });
   } else {
     takes = [];
+    takeEvents = [];
     frames = 0;
     capturing = true;
-    if (!armed) node!.port.postMessage({ start: secondsLimit * context.sampleRate });
+    if (!armed) node!.port.postMessage({ start: secondsLimit * context.sampleRate, restart: !!stream });
     message("Recording dry and wet. Play the keyboard or change the sound.");
   }
   transport();
@@ -229,20 +233,27 @@ async function start(mic: boolean, record: boolean) {
   }
   node = new AudioWorkletNode(context, "cicada-voice", {
     channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1],
-    processorOptions: { module: wasm, patch: activePatch(), recordFrames: record ? track!.length : 0 }
+    processorOptions: {
+      module: wasm, patch, bypass, events: playingChanges(),
+      sourceFrames: mic ? undefined : track!.length,
+      recordFrames: record ? track!.length : 0
+    }
   });
   node.onprocessorerror = () => {
     cleanup();
     message("Audio processor stopped. Restart the input to try again.");
   };
   node.port.onmessage = ({ data }) => {
+    if (data.step !== undefined) showStep(data.step, true);
+    if (data.event && takeEvents.length <= maxChanges) takeEvents.push(data.event);
     if (data.count) {
       frames += data.count;
       takes.push(data);
     }
     if (data.done && capturing) {
       finishing = capturing = false;
-      message(frames ? "Take ready. Save dry and wet WAVs before recording another." : "No audio captured.");
+      if (takeEvents.length > maxChanges) message("Over 4,096 changes. Both WAVs are available, but this take is too dense to edit.");
+      else message(frames ? "Save both WAVs, or stop the input and choose Edit take to correct notes." : "No audio captured.");
       transport();
     }
     if (data.closed) cleanup();
@@ -277,12 +288,40 @@ $("record").onclick = () => {
   else perform(() => start(false, true));
 };
 
+// Read our canonical PCM16 exports without a browser conversion. Chromium
+// divides positive PCM by 32767, but capture used 32768 for both signs. The
+// difference survives the filter bank and breaks sample-exact take replay.
+function readTake(bytes: ArrayBuffer): AudioBuffer | undefined {
+  if (bytes.byteLength < 44) return;
+  const v = new DataView(bytes);
+  const channels = v.getUint16(22, true);
+  const stride = channels * 2;
+  const size = bytes.byteLength - 44;
+  if (v.getUint32(0) !== 0x52494646 || v.getUint32(8) !== 0x57415645 ||
+      v.getUint32(12) !== 0x666d7420 || v.getUint32(36) !== 0x64617461 ||
+      v.getUint32(4, true) !== size + 36 || v.getUint32(40, true) !== size ||
+      v.getUint32(16, true) !== 16 || v.getUint16(20, true) !== 1 ||
+      v.getUint32(24, true) !== rate || v.getUint16(34, true) !== 16 ||
+      (channels !== 1 && channels !== 2) || v.getUint16(32, true) !== stride ||
+      v.getUint32(28, true) !== rate * stride || !size || size % stride) return;
+  const length = size / stride;
+  if (length > secondsLimit * rate) throw Error("Choose up to 3 minutes of audio.");
+  const audio = new AudioBuffer({numberOfChannels: 1, length, sampleRate: rate});
+  const pcm = audio.getChannelData(0);
+  for (let i = 0, offset = 44; i < length; i++, offset += stride) {
+    const left = v.getInt16(offset, true);
+    pcm[i] = channels === 1 ? left / 32768 : (left + v.getInt16(offset + 2, true)) / 65536;
+  }
+  return audio;
+}
+
 async function openAudio(file: File) {
   if (node) return message("Stop the current input first.");
   if (file.size > 80 * 1024 * 1024) throw Error("Choose a file under 80 MiB.");
   // Loading or dropping a file never needs an active output device.
   const decoder = new OfflineAudioContext(1, 1, 48000);
-  const decoded = await decoder.decodeAudioData(await file.arrayBuffer());
+  const data = await file.arrayBuffer();
+  const decoded = readTake(data) ?? await decoder.decodeAudioData(data);
   if (!decoded.length || decoded.duration > secondsLimit) throw Error("Choose up to 3 minutes of audio.");
   const mono = decoded.getChannelData(0);
   for (let c = 1; c < decoded.numberOfChannels; c++) {
@@ -295,26 +334,35 @@ async function openAudio(file: File) {
     track.copyToChannel(mono, 0);
   } else track = decoded;
   trackName = file.name;
-  message("Play to audition. Record captures key changes. Render file uses one fixed sound.");
+  message(playingChanges().length ? "Play or render with the current changes. Turn off Play changes for a single sound." :
+    "Play to audition. Record captures key changes. Open Performance to write a sequence.");
   draw();
 }
 
 $("bounce").onclick = () => perform(async () => {
   const input = track!.getChannelData(0);
-  const settings = activePatch();
+  const events = playingChanges();
+  const dry = bypass;
+  const sound = (i: number) => dry ? { ...events[i].patch, mix: 0 } : events[i].patch;
+  const settings = events.length ? sound(0) : activePatch();
   const dsp = new Voice(wasm, track!.sampleRate, settings);
   const file = wav(input.length, track!.sampleRate);
-  for (let i = 0; i < input.length; i += 4096) {
-    if (i % 131072 === 0) {
+  let index = 1, progress = 0;
+  for (let i = 0; i < input.length;) {
+    if (i >= progress) {
       message("Rendering " + Math.round(i * 100 / input.length) + "%");
       await new Promise(resolve => setTimeout(resolve, 0));
+      progress = i + 131072;
     }
-    const block = input.subarray(i, i + 4096);
+    if (events[index]?.frame === i) dsp.configure(sound(index++));
+    const end = Math.min(i + 4096, events[index]?.frame ?? input.length, input.length);
+    const block = input.subarray(i, end);
     dsp.run(block, dsp.block);
     file.write(dsp.block, block.length);
+    i = end;
   }
-  file.download("Cicada-" + (settings.mix ? "vocoder" : "bypass"));
-  message("Rendered the whole file with the settings at the start of export.");
+  file.download("Cicada-" + (dry ? "bypass" : events.length ? "performance" : "vocoder"));
+  message(events.length ? "Rendered the performance with timed changes." : "Rendered the whole file with the settings at the start of export.");
 });
 
 $("example").hidden = !payload.example;
@@ -328,10 +376,20 @@ $("savePatch").onclick = () => {
 async function load(file: File) {
   if (!/\.json$/i.test(file.name)) return perform(() => openAudio(file));
   try {
-    if (file.size > 65536) throw Error();
-    const { schema, vocoder } = JSON.parse(await file.text());
+    if (file.size > 1048576) return message("Choose a JSON document no larger than 1 MiB.");
+    const data = JSON.parse(await file.text());
+    if (data?.schema === schema) {
+      if (editorLocked()) return message("Stop the input before loading a performance.");
+      try {
+        edit(parsePerformance(data));
+        message(track && track.length !== score.frames ? "Different audio length. Changes keep their original times and stop with the file." :
+          "Performance loaded. Use the matching dry vocal for an exact replay.");
+      } catch (e) { message(e instanceof Error ? e.message : "Invalid performance."); }
+      return;
+    }
+    const { vocoder } = data;
     const next = { ...patch };
-    if (schema !== "cicada.vocoder.v1") throw Error();
+    if (data.schema !== "cicada.vocoder.v1") throw Error();
     for (const key of Object.keys(next) as (keyof Patch)[]) {
       const n = vocoder[key];
       if (!Number.isInteger(n) || Math.abs(n) > 1000) throw Error();
@@ -430,7 +488,8 @@ $("up").onclick = () => transpose(12);
 $("bypass").onclick = () => { bypass = !bypass; update(); };
 
 document.addEventListener("keydown", e => {
-  if (e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.target instanceof HTMLSelectElement) return;
+  if (e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.target instanceof HTMLSelectElement ||
+      e.target instanceof HTMLInputElement && e.target.type === "number") return;
   const char = e.key.toLowerCase();
   if (char === "z" || char === "x") transpose(char === "z" ? -12 : 12);
   else if (char.length === 1 && letters.includes(char)) playRoot(base + letters.indexOf(char));
@@ -467,7 +526,7 @@ $("midi").onclick = async () => {
   finally { button.disabled = false; }
 };
 
-function update() {
+function update(send = true) {
   const noise = patch.wave === 3;
   $<HTMLSelectElement>("wave").selectedIndex = patch.wave;
   $<HTMLSelectElement>("chord").selectedIndex = patch.chord;
@@ -494,8 +553,6 @@ function update() {
     $(key + "Value").textContent = slider.value + unit;
     stripe(slider);
   }
-  node?.port.postMessage({ patch: activePatch() });
+  if (send) node?.port.postMessage({ patch, bypass });
   if (!node && !track) draw();
 }
-update();
-transport();

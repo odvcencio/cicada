@@ -26,22 +26,30 @@ type Take struct {
 	Velocity int    `json:"velocity,omitempty"`
 }
 type Cue struct {
-	Voice    string            `json:"voice"`
-	At       int               `json:"at_ms"`
-	Note     int               `json:"note,omitempty"`
-	Velocity int               `json:"velocity,omitempty"`
-	Start    int               `json:"start_ms,omitempty"`
-	End      int               `json:"end_ms,omitempty"`
-	Pitch    int               `json:"cents,omitempty"`
-	Length   int               `json:"length_pct,omitempty"`
-	Gain     int               `json:"gain_db,omitempty"`
-	Pan      int               `json:"pan,omitempty"`
-	People   int               `json:"people,omitempty"`
-	Spread   int               `json:"spread_ms,omitempty"`
-	Width    int               `json:"width,omitempty"`
-	Detune   int               `json:"detune,omitempty"`
-	PA       bool              `json:"pa,omitempty"`
-	Vocoder  *vocoder.Settings `json:"vocoder,omitempty"`
+	Voice          string            `json:"voice"`
+	At             int               `json:"at_ms"`
+	Note           int               `json:"note,omitempty"`
+	Velocity       int               `json:"velocity,omitempty"`
+	Start          int               `json:"start_ms,omitempty"`
+	End            int               `json:"end_ms,omitempty"`
+	Pitch          int               `json:"cents,omitempty"`
+	Length         int               `json:"length_pct,omitempty"`
+	Gain           int               `json:"gain_db,omitempty"`
+	Pan            int               `json:"pan,omitempty"`
+	People         int               `json:"people,omitempty"`
+	Spread         int               `json:"spread_ms,omitempty"`
+	Width          int               `json:"width,omitempty"`
+	Detune         int               `json:"detune,omitempty"`
+	PA             bool              `json:"pa,omitempty"`
+	Vocoder        *vocoder.Settings `json:"vocoder,omitempty"`
+	VocoderChanges []VocoderChange   `json:"vocoder_changes,omitempty"`
+}
+
+// VocoderChange applies a patch at a 48 kHz frame offset from the start of
+// the trimmed, pitch- and time-adjusted phrase, before crowd processing.
+type VocoderChange struct {
+	Frame int              `json:"frame"`
+	Patch vocoder.Settings `json:"patch"`
 }
 
 func Parse(r io.Reader) (Session, error) {
@@ -92,6 +100,24 @@ func (s Session) Validate() error {
 			problem = "crowd limits are 512 people, 1500 ms, width 100 and 400 cents"
 		case c.Vocoder != nil && !c.Vocoder.Valid():
 			problem = "vocoder requires root 24–84, chord 0–6, wave 0–3, attack 1–80 ms, release 10–600 ms and mix, brightness and clarity 0–100"
+		case len(c.VocoderChanges) > 0 && c.Vocoder == nil:
+			problem = "vocoder changes require a base vocoder"
+		case len(c.VocoderChanges) > 4095:
+			problem = "vocoder supports at most 4095 changes per cue"
+		}
+		if problem == "" {
+			previous := 0
+			for _, change := range c.VocoderChanges {
+				if change.Frame <= previous || change.Frame >= (s.Duration-c.At)*48 {
+					problem = "vocoder change frames must be strictly increasing and inside the remaining mix"
+					break
+				}
+				if !change.Patch.Valid() {
+					problem = "invalid vocoder change patch"
+					break
+				}
+				previous = change.Frame
+			}
 		}
 		if problem != "" {
 			return fmt.Errorf("cue %d (%s): %s", i+1, c.Voice, problem)

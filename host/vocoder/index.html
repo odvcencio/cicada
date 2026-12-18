@@ -64,6 +64,40 @@ input[type=range]::-moz-range-thumb{background:var(--ink);border:none;border-rad
 #keys button:hover:enabled{background:#e2efc4;color:#222}
 #keys button[aria-pressed=true]{background:var(--lime);box-shadow:inset 0 -4px #94b65f;color:#1c2a12;font-weight:bold}
 #keys button:disabled{opacity:.8}
+#performance{padding:15px 24px;background:#242829}
+#performance .row{flex-wrap:wrap}
+#performance .strip{gap:12px;flex-wrap:wrap}
+#performance button,#performance select,#performance input{font-size:13px;min-height:34px}
+#performance button{padding:5px 11px}
+#performance input[type=number]{font:14px var(--mono);width:76px;color:var(--ink);background:#171a1a;border:1px solid var(--line);border-radius:5px;padding:6px}
+#performance label{font-size:13px;color:var(--quiet);display:flex;align-items:center;gap:7px}
+#performance input[type=checkbox]{width:18px;margin:0;accent-color:var(--lime)}
+#performance #stamp{width:119px}
+#pattern{width:235px;max-width:100%;font-weight:500}
+#performance .header{color:var(--lime);padding-left:0;background:none;box-shadow:none;border-color:transparent;font:600 13px var(--mono)}
+#performance .header:before{content:"▸ ";color:var(--lime)}
+#performance .header[aria-expanded=true]:before{content:"▾ "}
+#editor{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
+#steps{position:relative;display:flex;gap:4px;overflow:auto;padding:5px 2px 11px;scrollbar-width:thin}
+#steps button{display:grid;text-align:left;gap:3px;min-width:82px;font:500 13px var(--mono);white-space:nowrap}
+#steps small{font-size:11px;opacity:.83}
+#steps:has(.now) button:not(.now){background:#333637;color:var(--ink);border-color:var(--line)}
+#steps button.now{background:var(--lime);color:#141b13;border-color:var(--lime);outline:2px solid var(--lime);outline-offset:1px}
+#steps button:focus-visible{outline-offset:0}
+#performance p,#counter{font-size:13px;color:var(--quiet)}
+#performance p{margin:9px 0 0}
+#editor .row{gap:7px}
+#counter{font-family:var(--mono)}
+@media(max-width:590px){#performance{padding:12px}#performance .row{gap:7px}#performance button{padding:5px 8px}#performance #pattern{width:100%}
+ #editor>.strip>.row:first-child{width:100%}
+ #editor>.strip>.row:first-child button{flex:1}
+ #editor>.strip>.row:last-child{width:100%}
+ #editor>.strip>.row:last-child button{flex:1}
+ #editor>.row label{width:100%}
+ #editor>.row button{flex:1}
+ #performance>.strip>.row:last-child{display:grid;grid-template-columns:1fr 1fr;width:100%}
+ #performance #editTake{grid-column:1/-1}
+ #performance button{min-height:39px}}
 .save{background:#222526;flex-wrap:wrap}
 .save .row{flex-wrap:wrap}
 #message{font-size:14px;flex:1 1 250px}
@@ -149,8 +183,44 @@ footer .row{gap:6px}
       </div>
       <div id="keys" aria-label="Play a root note"></div>
     </section>
+    <section id="performance" aria-label="Performance">
+      <div class="strip">
+        <div class="row">
+          <button id="toggle" class="header" aria-expanded="false" aria-controls="editor">Performance</button>
+          <span id="counter">Manual</span>
+          <label><input type="checkbox" id="follow">Play changes</label>
+        </div>
+        <div class="row">
+          <button id="editTake">Edit take</button>
+          <button id="loadSong">Load performance</button>
+          <button id="saveSong">Save performance</button>
+        </div>
+      </div>
+      <div id="editor" hidden>
+        <div class="strip">
+          <div class="row">
+            <select id="pattern" aria-label="Four-bar pattern"><option value="">Choose a pattern</option></select>
+            <label><input type="number" min="40" max="240" step="1" id="tempo" value="120">BPM</label>
+            <button id="fill">Fill pattern</button>
+          </div>
+          <div class="row">
+            <button id="undo">Undo</button>
+            <button id="redo">Redo</button>
+            <button id="clear">Clear</button>
+          </div>
+        </div>
+        <div id="steps" role="group" aria-label="Timed sounds"></div>
+        <div class="row">
+          <label>Time <input type="number" min="0" step="any" id="stamp" value="0">ms</label>
+          <button id="addStep">Add</button>
+          <button id="changeStep">Update</button>
+          <button id="deleteStep">Delete</button>
+        </div>
+        <p id="hint">Choose a four-bar pattern or add the first sound at 0 ms. Recording also captures your changes.</p>
+      </div>
+    </section>
     <section class="strip save" aria-label="Export">
-      <p role="status" id="message">Drop a vocal here or start the mic. Play the keys to change chords.</p>
+      <p role="status" id="message">Drop a vocal here or start the mic. Open Performance for chord patterns.</p>
       <div class="row">
         <select id="channels" aria-label="WAV channels" title="Studio stereo writes the same signal to both channels">
           <option value="1">Mono WAV</option>

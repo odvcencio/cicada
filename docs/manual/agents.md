@@ -2046,6 +2046,35 @@ same take and pitch share the result within a cue. The portable
 [keyboard instrument](studio.md#play-the-vocoder-with-keys) saves this same
 `vocoder` object beside `"schema": "cicada.vocoder.v1"` in each patch.
 
+### Change the vocoder during a phrase
+
+Keep the starting `vocoder` on the cue. Add `vocoder_changes` to switch
+patches at exact frames without resetting the filters or oscillators.
+This example changes the chord one second into a phrase.
+
+```json
+{
+  "voice": "fans", "at_ms": 0,
+  "vocoder": {"root":48,"chord":3,"wave":2,"mix":100,"attack":5,"release":65,"brightness":50,"clarity":45},
+  "vocoder_changes": [
+    {"frame":48000,"patch":{"root":53,"chord":5,"wave":2,"mix":92,"attack":5,"release":85,"brightness":60,"clarity":50}}
+  ]
+}
+```
+
+Use up to 4,095 changes per cue. Count 48 kHz frames from the start of the
+trimmed, pitch-adjusted and stretched phrase, before crowd spread and
+detuning. Each frame must be greater than zero, strictly later than the
+previous change and inside the remaining mix duration.
+
+The [portable instrument](studio.md#fix-a-chord-without-singing-again)
+stores a performance as JSON with `schema` set to
+`cicada.vocoder.performance.v1`, `rate` set to 48000, `frames` from 1 to
+8,640,000 and an `events` array. The first event has `frame` 0 and its
+`patch` becomes the cue's `vocoder`. The remaining events become
+`vocoder_changes`. Each event has a complete patch. Performance files
+contain no audio and accept up to 1 MiB.
+
 ### Render a vocal session in Studio
 
 Studio accepts a CSRF-protected multipart POST to `/media/vocals/v1`

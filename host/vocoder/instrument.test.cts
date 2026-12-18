@@ -111,6 +111,40 @@ test("the offline document processes a file, captures a simulated mic and releas
     for (let i = 44; i < file.length; i += 2) max = Math.max(max, Math.abs(file.readInt16LE(i)));
     assert(max > 256 && max < 32767, "bad signal peak " + max);
   }
+  // A mic take can be corrected after the performance, then reproduced
+  // exactly from portable JSON and the matching PCM16 dry take.
+  await page.click("#editTake");
+  const sequence = await download("saveSong");
+  const score = JSON.parse(sequence.toString());
+  assert.equal(score.events.length, 2);
+  assert.equal(score.events[0].frame, 0);
+  assert.equal(score.events[1].patch.root, 45);
+  assert.equal(score.frames, (live.length - 44) / 2);
+  assert(live.equals(await download("bounce")), "recording did not reproduce");
+  await page.locator("#steps button").nth(1).click();
+  await page.keyboard.press("j");
+  await page.click("#changeStep");
+  const changed = await download("bounce");
+  assert(!live.equals(changed));
+  const offset = 44 + score.events[1].frame * 2;
+  assert(live.subarray(0, offset).equals(changed.subarray(0, offset)));
+  await page.click("#undo");
+  assert(live.equals(await download("bounce")));
+  await page.click("#redo");
+  assert(changed.equals(await download("bounce")));
+  await page.click("#clear");
+  await page.setInputFiles("#file", {name: "dry.wav", buffer: dry, mimeType: "audio/wav"});
+  await page.waitForFunction(() => document.querySelector("#sourceName").textContent === "dry.wav");
+  const loadSong = async (buffer: Buffer) => page.setInputFiles("#json", {name: "take.json", buffer, mimeType: "application/json"});
+  await loadSong(sequence);
+  await page.waitForFunction(() => document.querySelector("#counter").textContent === "2 steps");
+  const restored = await download("bounce");
+  assert(live.equals(restored), "reloaded take did not reproduce");
+  const bad = {...score, events: [score.events[0], score.events[0]]};
+  await loadSong(Buffer.from(JSON.stringify(bad)));
+  await page.waitForFunction(() => document.querySelector("#message").textContent.includes("in order"));
+  assert(sequence.equals(await download("saveSong")), "bad input changed the performance");
+  await page.click("#clear");
   // Start performance recording on a non-quantum-aligned file. Without
   // changes during playback this must exactly reproduce an offline bounce.
   const uneven = input.subarray(0, input.length - 66);
@@ -125,6 +159,24 @@ test("the offline document processes a file, captures a simulated mic and releas
   assert(uneven.equals(await download("dry")), "capture shifted the file");
   const pass = await download("wet");
   assert(pass.equals(await download("bounce")), "performance differs from offline render");
+  // Put a change inside a 128-frame worklet block and compare the whole file.
+  await page.selectOption("#pattern", "0");
+  await page.fill("#tempo", "137");
+  await page.click("#fill");
+  const plan = JSON.parse((await download("saveSong")).toString());
+  assert(plan.events.length >= 3 && plan.events[1].frame % 128 !== 0);
+  const automated = await download("bounce");
+  await page.click("#bypass");
+  assert(uneven.equals(await download("bounce")));
+  await page.click("#bypass");
+  page.once("dialog", d => d.accept());
+  await page.click("#record");
+  await status("● REC");
+  await status("READY");
+  assert(automated.equals(await download("wet")), "scheduled live and offline differ");
+  await page.click("#editTake");
+  assert.deepEqual(JSON.parse((await download("saveSong")).toString()), plan);
+  await page.click("#clear");
   await page.click("text=Midnight choir");
   if (await page.isVisible("#example")) {
     await page.click("#example");
@@ -134,10 +186,37 @@ test("the offline document processes a file, captures a simulated mic and releas
     await fs.writeFile(path.join(out, "fifths.wav"), await download("bounce"));
     await page.click("text=Midnight choir");
   }
+  await page.selectOption("#pattern", "5");
+  await page.click("#fill");
+  await page.locator("#steps button").nth(1).click();
   for (const [width, height] of [[1280, 880], [390, 845]]) {
     await page.setViewportSize({width, height});
     await page.screenshot({path: path.join(out, "vocoder-" + width + ".png"), fullPage: true});
     assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   }
   assert.deepEqual(errors, []);
+});
+
+test("all four-bar patterns are ordered, distinct and accepted by the shipped processor", async () => {
+  const patterns = JSON.parse(await fs.readFile(path.join(__dirname, "patterns.json"), "utf8"));
+  const {instance} = await WebAssembly.instantiate(await fs.readFile(path.join(out, "voice.wasm")));
+  const dsp = instance.exports as any;
+  dsp._initialize();
+  assert.equal(patterns.length, 16);
+  assert.equal(new Set(patterns.map(p => p.name)).size, patterns.length);
+  assert.equal(new Set(patterns.map(p => JSON.stringify(p.notes))).size, patterns.length);
+  for (const {name, notes, sound, bpm} of patterns) {
+    assert(Number.isInteger(bpm) && bpm >= 40 && bpm <= 240);
+    assert.equal(notes[0][0], 0);
+    assert(notes.length * 45 <= 4096, "three minutes at maximum BPM must fit");
+    let last = -1;
+    for (const [tick, root, chord] of notes) {
+      assert(Number.isInteger(tick) && tick > last && tick < 64, name);
+      const {wave, mix, attack, release, brightness, clarity} = sound;
+      const patch = [root, chord, wave, mix, attack, release, brightness, clarity];
+      assert(patch.every(Number.isInteger));
+      assert(dsp.configure(last < 0 ? 48000 : 0, ...patch), name);
+      last = tick;
+    }
+  }
 });
