@@ -207,7 +207,7 @@ func (s *studioApp) projectLibraryPage(ctx *server.Context) gosx.Node {
 		field(fmt.Sprintf("Library items (%d)", len(options)), gosx.El("select", gosx.Attrs(gosx.Attr("name", "item"), gosx.Attr("size", min(8, len(options))), gosx.BoolAttr("required")), gosx.Fragment(options...))),
 		preview, field("Existing or new track", gosx.El("input", gosx.Attrs(gosx.Attr("name", "track"), gosx.Attr("value", track), gosx.Attr("list", "library-tracks"), gosx.BoolAttr("required")))),
 		gosx.El("datalist", gosx.Attrs(gosx.Attr("id", "library-tracks")), gosx.Fragment(tracks...)), submit("", "", "Insert on track"))
-	return studioToolPage("Project libraries", back, palette, search, feedback, insert, gosx.Fragment(notices...))
+	return studioToolPage("Project libraries", back, productionLink(r), gosx.Text(" · "), palette, search, feedback, insert, gosx.Fragment(notices...))
 }
 
 func selectLibraryKind(kind string) gosx.Node {

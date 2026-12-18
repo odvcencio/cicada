@@ -85,7 +85,7 @@ func (s *studioApp) instruments(ctx *server.Context, v workspace, csrf string) g
 	}
 	var designer gosx.Node = gosx.Fragment()
 	if p.Edition >= 2 {
-		designer = gosx.Fragment(designLink(ctx.Request, "", "Sound designer"), foleyLink(ctx.Request), ensembleLink(ctx.Request, ""))
+		designer = gosx.Fragment(designLink(ctx.Request, "", "Sound designer"), productionLink(ctx.Request), foleyLink(ctx.Request), ensembleLink(ctx.Request, ""))
 	}
 	sounds := meterEngine(ctx, engine.Config{Name: "CicadaSounds", Kind: engine.KindSurface, MountID: "cicada-sounds", Runtime: engine.RuntimeGoWASM, Props: props, Capabilities: []engine.Capability{engine.CapFetch, engine.CapKeyboard}, RequiredCapabilities: []engine.Capability{engine.CapWASM, engine.CapFetch}},
 		gosx.Fragment(

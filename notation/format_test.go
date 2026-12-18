@@ -492,3 +492,34 @@ func TestFormatDrumLanesWithBarlinesRoundTrips(t *testing.T) {
 		t.Fatalf("drum barline format is not idempotent: %v\n%s\n---\n%s", err, formatted, again)
 	}
 }
+
+func TestFormatPreservesNamedSendOrder(t *testing.T) {
+	source := []byte(`cicada 2
+fx zebra tape {}
+fx ambience reverb {}
+track lead acid {
+  send zebra = -12dB pre
+  // Keep the second send after the first.
+  send ambience = -18dB
+  level = -3dB
+}
+pattern line acid { c3 . }
+scene main { lead = line }
+song { main }
+`)
+	formatted, err := Format(mustDocument(t, source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(formatted)
+	level := strings.Index(text, "level = -3dB")
+	first := strings.Index(text, "send zebra = -12dB pre")
+	second := strings.Index(text, "send ambience = -18dB")
+	if level < 0 || first <= level || second <= first {
+		t.Fatalf("formatter changed send order:\n%s", text)
+	}
+	again, err := Format(mustDocument(t, formatted))
+	if err != nil || !bytes.Equal(formatted, again) {
+		t.Fatalf("send formatting is not idempotent: %v", err)
+	}
+}

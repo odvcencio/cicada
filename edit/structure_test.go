@@ -188,3 +188,22 @@ func TestDeleteRefusalsListEveryUse(t *testing.T) {
 	lastTrack := "cicada 2\ntempo 120\ntrack bass acid {}\npattern riff { a1 . c2 . }\nscene main { bass = riff }\nsong { main }\n"
 	structureRefusal(t, lastTrack, &DeleteTrack{Track: "bass"}, "last_track", "track", "track bass is the only track")
 }
+
+func TestSetTrackVoiceWithDeclaration(t *testing.T) {
+	const graph = "instrument chime {\n  voice poly { out = sine(pitch) * adsr(gate, 5ms, 200ms, 0.6, 180ms) * velocity * 0.08 }\n}"
+	change := &SetTrackVoice{Track: "keys", Voice: "chime", Declaration: graph}
+	for _, nl := range []string{"\n", "\r\n"} {
+		src := strings.ReplaceAll(structureScore, "\n", nl)
+		got, err := applyStructureIntent(t, src, change)
+		if err != nil || !strings.Contains(got, strings.ReplaceAll(graph, "\n", nl)) || !strings.Contains(got, "track keys chime {}") || !strings.Contains(got, "pattern pad { [a3 c4 e4] - - . }") {
+			t.Fatalf("attach local voice (%q): %v\n%s", nl, err, got)
+		}
+		for _, s := range []string{graph, graph + "\ntrack unintended piano {}"} {
+			if _, err := applyStructureIntent(t, got, &SetTrackVoice{Track: "bass", Voice: "chime", Declaration: s}); err == nil {
+				t.Fatal("accepted duplicate voice or extra declaration")
+			}
+		}
+	}
+	structureRefusal(t, structureScore, &SetTrackVoice{Track: "keys", Voice: "other", Declaration: graph}, "voice_invalid", "voice", "defines")
+	structureRefusal(t, structureScore, &SetTrackVoice{Track: "bass", Voice: "chime", Declaration: graph}, "voice_params_unsupported", "voice", "cutoff")
+}

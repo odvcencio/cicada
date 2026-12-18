@@ -83,12 +83,14 @@ func (DeleteTrack) Kind() string { return "deletetrack" }
 // shares between its tracks, and a compressor keyed to the track. An input
 // or a voice the check does not model, the old voice or the new, is refused
 // with voice_input_unmodeled. Giving acceptchanges or dropparams requires the
-// revision of the score whose changes were reviewed.
+// revision of the score whose changes were reviewed. Supply declaration to
+// create a new, self-contained instrument named voice in the same edit.
 //
 // Example: {"kind":"settrackvoice","track":"keys","voice":"tine_ep"}
 // Example: {"kind":"settrackvoice","track":"keys","voice":"tine_ep","dropparams":true}
 // Example: {"kind":"settrackvoice","track":"keys","voice":"tine_ep","acceptchanges":true}
 type SetTrackVoice struct {
+	Declaration   string `json:"declaration,omitempty"`   // optional new instrument declaration named voice
 	Track         string `json:"track" cicada:"required"` // the track's name
 	Voice         string `json:"voice" cicada:"required"` // the new voice
 	DropParams    bool   `json:"dropparams,omitempty"`    // remove the track settings the new voice does not have
@@ -457,6 +459,15 @@ func setTrackVoice(ctx *Context, intent Intent) error {
 	in := intent.(*SetTrackVoice)
 	if (in.AcceptChanges || in.DropParams) && ctx.Envelope.Revision == "" {
 		return refuse("revision_required", "revision", "acceptchanges and dropparams require the reviewed score revision")
+	}
+	if in.Declaration != "" {
+		name, err := declareInstrument(ctx, in.Declaration)
+		if err != nil {
+			return err
+		}
+		if name != in.Voice {
+			return refuse("voice_invalid", "voice", "declaration defines %q, expected %q", name, in.Voice)
+		}
 	}
 	score, err := validScore(ctx, "changing a track's voice")
 	if err != nil {

@@ -492,7 +492,7 @@ func (b *backend) requestBytes(ctx context.Context, method, path string, data []
 		}
 		client = &copy
 	}
-	if method == http.MethodPost && (path == "/api/source" || path == "/api/instrument-build") {
+	if method == http.MethodPost && (path == "/api/source" || path == "/api/instrument-build" || path == "/api/production/preview") {
 		copy := *client
 		copy.Timeout = 120 * time.Second // a capture-review accept commit must not die at the 15 s default while the core holds its commit lock
 		client = &copy

@@ -90,7 +90,8 @@ func (s *studioApp) deviceDock(ctx *server.Context, v workspace, csrf string) go
 		// Sound forms carry the workspace revision; the mixer forms below carry
 		// the revision the mixer state was read at.
 		preset := s.trackPreset(v, csrf, "Save "+channel.ID+" as a preset", hidden("track", channel.ID))
-		sound := []gosx.Node{preset}
+		desk := productionPath + "?" + url.Values{"back": {target}, "destination": {channel.ID}}.Encode()
+		sound := []gosx.Node{preset, gosx.El("a", gosx.Attrs(gosx.Attr("class", "button-link"), gosx.Attr("href", desk), gosx.BoolAttr("data-gosx-native")), gosx.Text("Open Sound desk"))}
 		if overdubCapableTrack(v.Project, channel.ID) {
 			sound = append(sound, visualSamplerLink(v.Project, target, channel.ID))
 		}

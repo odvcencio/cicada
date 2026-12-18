@@ -381,6 +381,7 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("GET /api/studio-layouts", s.studioLayouts)
 	mux.HandleFunc("POST /api/studio-layouts", s.studioLayouts)
 	mux.HandleFunc("POST /api/sound-preview", s.soundPreview)
+	mux.HandleFunc("POST /api/production/preview", s.productionPreview)
 	mux.HandleFunc("GET /assets/recorded/{pack}/{file}", s.instrumentPackAsset)
 	mux.HandleFunc("GET /studio-instrument-record.js", s.instrumentRecordScript)
 	mux.HandleFunc("POST /api/live", s.liveControl)

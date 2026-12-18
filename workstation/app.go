@@ -158,6 +158,9 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 				(r.URL.Path == midiImportPath && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")) {
 				limit = 65 << 20
 			}
+			if r.URL.Path == masterCheckPath {
+				limit = masterCheckMaxRequestBytes
+			}
 			if r.URL.Path == vocalRenderPath || r.URL.Path == visualSampleUpload || r.URL.Path == visualAutoSlicePath {
 				limit = recording.MaxInputBytes
 			}
@@ -179,6 +182,19 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 					_ = r.MultipartForm.RemoveAll()
 				}
 			}()
+			// Spool large masters once so CSRF can read the posted token
+			// without buffering a second copy of the entire stereo file.
+			if r.URL.Path == masterCheckPath && r.Method == http.MethodPost {
+				if err := r.ParseMultipartForm(1 << 20); err != nil {
+					status := http.StatusBadRequest
+					var limitErr *http.MaxBytesError
+					if errors.As(err, &limitErr) {
+						status = http.StatusRequestEntityTooLarge
+					}
+					http.Error(w, "Choose a stereo WAV up to 64 MiB.", status)
+					return
+				}
+			}
 			next.ServeHTTP(w, r)
 		})
 	})
@@ -202,6 +218,13 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	app.Page("POST /studio/libraries", s.projectLibraryPage)
 	app.Page("GET "+ensemblePath, s.ensemblePage)
 	app.Page("POST "+ensemblePath, s.ensemblePage)
+	app.Page("GET "+productionPath, s.productionPage)
+	app.Page("POST "+productionPath, s.productionPage)
+	app.Mount("GET "+productionMediaPath, http.HandlerFunc(s.productionMedia))
+	app.Mount("POST "+productionMediaPath, http.HandlerFunc(s.productionMedia))
+	app.Mount("POST "+productionMonitorPath, http.HandlerFunc(s.deskMonitor))
+	app.Page("GET "+masterCheckPath, s.masterCheckPage)
+	app.Page("POST "+masterCheckPath, s.masterCheckPage)
 	app.Page("GET "+vocalPath, s.vocalStudio)
 	app.Page("GET "+vocoderPath, s.vocoderPage)
 	app.Mount("GET "+vocoderMediaPath, http.HandlerFunc(s.vocoderAudio))

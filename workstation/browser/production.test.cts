@@ -1,0 +1,252 @@
+// Use a disposable local Studio started with --audio null.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+
+test('Sound desk exports the edited phrase and meters its WAV', {timeout: 180000}, async t => {
+  const base = new URL(process.env.CICADA_STUDIO_URL);
+  assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname));
+  const {chromium} = require(process.env.CICADA_PLAYWRIGHT_MODULE || 'playwright');
+  const browser = await chromium.launch({executablePath: process.env.CICADA_CHROME_PATH, args: ['--mute-audio']});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport: {width: 1320, height: 960}});
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(15000);
+  await page.addInitScript(() => {
+    const proto = AudioBufferSourceNode.prototype;
+    const start = proto.start;
+    const starts: number[][] = [];
+    (window as any).monitorStarts = starts;
+    proto.start = function(...args: number[]) {
+      starts.push(args);
+      return start.apply(this, args);
+    };
+  });
+  if (base.pathname.startsWith('/__local/')) await page.goto(base.href);
+  await page.goto(new URL('/studio/production', base).href);
+  const screen = async (name: string) => {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    if (process.env.CICADA_DESK_IMAGES) {
+      await page.screenshot({path: process.env.CICADA_DESK_IMAGES + '/' + name + '.png', fullPage: true});
+    }
+  };
+  const compare = async (session: boolean) => {
+    const panel = page.locator('[data-ab-ready=true]');
+    await panel.waitFor();
+    const status = panel.getByRole('status').first();
+    if (session) {
+      await panel.locator('[name=bar]').fill('2');
+      await panel.locator('[name=bars]').selectOption('2');
+    }
+    const returned = page.waitForResponse(r => new URL(r.url()).pathname === '/media/production/compare', {timeout: 35000});
+    await panel.locator('[data-ab=load]').click();
+    const res = await returned;
+    if (!res.ok()) assert.fail('A/B request failed '+res.status()+' '+(await res.text()).slice(0, 280));
+    const pair = JSON.parse(res.headers()['x-cicada-monitor']);
+    assert.equal(pair.schema, 'cicada.monitor.v1');
+    assert.ok(pair.trim_a_db <= 0 && pair.trim_b_db <= 0);
+    assert.ok(Math.abs(pair.a_lufs + pair.trim_a_db - pair.b_lufs - pair.trim_b_db) < 0.001);
+    assert.equal(pair.identical, false);
+    await panel.locator('.ab-player').waitFor({timeout:5000}).catch(async e => assert.fail((await status.innerText())+' '+e));
+    assert.match(await status.innerText(), /Matched at/);
+    const starts = () => page.evaluate(() => (window as any).monitorStarts);
+    assert.equal((await starts()).length, 0);
+    await panel.locator('[data-ab=play]').click();
+    await page.waitForFunction(() => (document.querySelector('[data-ab=position]') as HTMLInputElement).valueAsNumber > .1);
+    const first = await starts();
+    assert.equal(first.length, 2);
+    assert.deepEqual(first[0], first[1]);
+    for (const side of ['b','diff','a']) {
+      await panel.locator('[data-ab='+side+']').click();
+      assert.equal(await panel.locator('[data-ab='+side+']').getAttribute('aria-pressed'),'true');
+    }
+    await panel.locator('[name=listen]').selectOption('Mono');
+    await panel.locator('[name=listen]').selectOption('Sides');
+    await panel.locator('[data-ab=match]').uncheck();
+    assert.match(await status.innerText(), /Original level/);
+    await panel.locator('[data-ab=match]').check();
+    await panel.locator('[name=listen]').selectOption('Stereo');
+    assert.deepEqual(await starts(), first, 'switching does not start either source over');
+    await panel.locator('[data-ab=play]').click();
+    await panel.locator('[data-ab=position]').press('Home');
+    assert.equal(await panel.locator('[data-ab=position]').inputValue(), '0');
+    await panel.locator('[data-ab=b]').click();
+    await screen(session?'Session comparison':'Patch comparison');
+    if (session) {
+      await page.setViewportSize({width:390,height:850});
+      await screen('Session comparison mobile');
+      await page.setViewportSize({width:1320,height:960});
+      await panel.locator('[name=bar]').fill('3');
+      assert.ok(await panel.locator('.ab-player').isHidden());
+    }
+  };
+  await page.locator('[data-ab-ready=true]').waitFor();
+  assert.equal(await page.locator('.desk-bank a').count(), 8);
+  await screen('Sound desk');
+  await compare(false);
+  await page.locator('input[name=motion]').fill('0.7');
+  assert.ok(await page.locator('.ab-player').isHidden());
+  await page.getByRole('link', {name: /Redline/}).click();
+  await page.locator('input[name=colour]').fill('0.62');
+  await page.locator('select[name=phrase]').selectOption('glass-taxi');
+  await page.getByRole('button', {name: 'Update sound'}).click();
+  await page.waitForURL(url => url.searchParams.get('colour') === '0.62');
+  const source = await page.locator('.desk-source pre').textContent();
+  assert.match(source, /colour = 0\.62/);
+  assert.match(source, /afterglow\.flash/);
+  assert.match(source, /note 64 at = 0ticks/);
+  const duration = await page.locator('audio[aria-label="Play Redline"]').evaluate(async (audio: HTMLAudioElement) => {
+    audio.muted = true;
+    await audio.play();
+    audio.pause();
+    return audio.duration;
+  });
+  assert.ok(duration >= 3.75);
+  await page.getByText('Hear the same phrase dry').click();
+  const dry = page.locator('audio[aria-label="Dry comparison"]');
+  const settings = new URL(await dry.getAttribute('src'), base).searchParams;
+  assert.equal(settings.get('colour'), '0.62');
+  assert.equal(settings.get('phrase'), 'glass-taxi');
+  assert.equal(settings.get('chain'), 'dry');
+  assert.equal(settings.get('delay'), '-60');
+  assert.equal(settings.get('plate'), '-60');
+  const download = async (name: RegExp) => {
+    const pending = page.waitForEvent('download');
+    await page.getByRole('button', {name}).click();
+    return fs.readFile(await (await pending).path());
+  };
+  const wav = await download(/Save WAV/);
+  assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+  const dryFile = await page.request.get(new URL(await dry.getAttribute('src'), base).href);
+  assert.ok(dryFile.ok());
+  const raw = await dryFile.body();
+  assert.equal(raw.length, wav.length);
+  assert.equal(raw.equals(wav), false);
+  const zip = await download(/Save project/);
+  assert.equal(zip.toString('ascii', 0, 2), 'PK');
+  const patch = JSON.parse((await download(/Save patch/)).toString('utf8'));
+  assert.equal(patch.colour, 0.62);
+  assert.equal(patch.notes[0].midi, 64);
+  assert.equal(new URL(page.url()).searchParams.has('csrf_token'), false);
+  await page.locator('[data-ab-ready=true]').waitFor();
+  await page.locator('input[name=motion]').fill('0.01');
+  await page.locator('select[name=chain]').selectOption('keys');
+  await page.locator('.desk-rack summary').click();
+  assert.equal(await page.locator('[name=slot1]').inputValue(),'keys-warmth');
+  await page.getByRole('button', {name:'Move slot 2 earlier'}).click();
+  assert.equal(await page.locator('[name=slot1]').inputValue(),'keys-chorus');
+  await page.locator('[name=slot3]').selectOption('keys-chorus');
+  assert.equal(await page.locator('.desk-controls').evaluate((f: HTMLFormElement) => f.checkValidity()), false);
+  await page.locator('[name=slot3]').selectOption('vocal-deesser');
+  assert.equal(await page.locator('[name=chain]').inputValue(),'custom');
+  const edited = JSON.parse((await download(/Save patch/)).toString('utf8'));
+  assert.equal(edited.motion, 0.01);
+  assert.deepEqual(edited.inserts,['keys-chorus','keys-warmth','vocal-deesser']);
+  await screen('Rack editor');
+  await page.setViewportSize({width: 390, height: 850});
+  await screen('Sound desk mobile');
+  await page.getByRole('link', {name: /Master check/}).click();
+  await page.locator('input[name=wav]').setInputFiles({name: 'preview.wav', mimeType: 'audio/wav', buffer: wav});
+  await page.locator('input[name=reference]').setInputFiles({name:'reference.wav',mimeType:'audio/wav',buffer:raw});
+  await page.getByRole('button', {name: 'Check master'}).click();
+  await page.getByRole('heading', {name: 'Master analysis'}).waitFor();
+  await page.getByRole('heading', {name:'Reference comparison'}).waitFor();
+  assert.match(await page.locator('.master-reference').textContent(),/reference.wav/);
+  assert.equal(await page.locator('.master-balance li').count(), 6);
+  assert.equal(await page.locator('.master-balance li meter').count(), 12);
+  await screen('Master check mobile');
+  await page.setViewportSize({width: 1320, height: 960});
+  await screen('Master check');
+  const fixture = process.env.CICADA_DESK_FIXTURE;
+  if (fixture) {
+    // Never edit a session supplied for a read-only check.
+    const source = () => fs.readFile(fixture, 'utf8');
+    const before = await source();
+    assert.match(before, /title "Desk fixture"/);
+    const desk = new URL('/studio/production', base).href;
+    const expectPage = async (selector: string) => {
+      await page.locator(selector + ', .score-tool [role=alert]').first().waitFor();
+      const error = await page.locator('.score-tool [role=alert]').first().textContent({timeout: 250}).catch(() => '');
+      assert.equal(error, '');
+    };
+    const click = async (label: string) => page.getByRole('button', {name: label, exact: true}).click();
+    const review = async (label: string, track: string) => {
+      const target = page.getByText('Use in this session', {exact: true});
+      await target.waitFor({timeout: 3500}).catch(async () => {
+        assert.fail('No session target on '+new URL(page.url()).pathname+' · '+(await page.locator('body').innerText()).slice(-600));
+      });
+      await target.click();
+      await page.locator('select[name=destination]').selectOption(track);
+      await page.locator('[name=prefix]').fill('onyx');
+      await click(label);
+      await expectPage('.desk-diff');
+      assert.equal(await source(), before, 'review writes nothing');
+      assert.match(await page.locator('.desk-diff').textContent(), /onyx_/);
+    };
+    const applyAndUndo = async (expected: RegExp) => {
+      await click('Apply to session');
+      await expectPage('#undo-form');
+      assert.equal(new URL(page.url()).searchParams.get('dock'),'device');
+      const saved = await source();
+      assert.match(saved, expected);
+      assert.match(saved, /master \{ insert = safety \}/);
+      assert.match(saved, /scene first \{ keys = motif low = line \}/);
+      assert.doesNotMatch(saved, /pattern phrase|scene audition|racks\.|std\/afterglow/);
+      const rev = await page.locator('#undo-form input[name=revision]').inputValue();
+      await page.locator('#undo-form button[type=submit]').click();
+      await page.waitForFunction(v => (document.querySelector('#undo-form input[name=revision]') as HTMLInputElement)?.value !== v, rev);
+      assert.equal(await source(), before, 'one Undo restores the exact score');
+      return saved;
+    };
+    await page.goto(desk);
+    await page.getByText('Open a saved patch').click();
+    await page.locator('input[name=patch_file]').setInputFiles({name:'custom.zip', mimeType:'application/zip', buffer:zip});
+    await click('Open patch');
+    await expectPage('.desk-controls');
+    assert.deepEqual(JSON.parse((await download(/Save patch/)).toString('utf8')), patch);
+    await page.locator('input[name=colour]').fill('0.37');
+    await review('Add instrument', 'keys');
+    const receipt = await page.locator('.desk-review form').evaluate((form: HTMLFormElement) => Object.fromEntries(new FormData(form)));
+    assert.match(await page.locator('.desk-diff').textContent(), /colour = 0\.37/);
+    await screen('Review patch');
+    const added = await applyAndUndo(/track layer_redline onyx_flash/);
+    assert.match(added, /colour = 0\.37/);
+    const stale = await page.request.post(desk, {form: {...receipt, action:'apply'}, maxRedirects:0});
+    assert.equal(stale.status(), 409, 'even Undo changes the session generation');
+    assert.equal(await source(), before);
+    await page.goto(desk);
+    await review('Append effects', 'keys');
+    await compare(true);
+    assert.equal(await source(), before, 'comparison writes nothing');
+    const rack = await applyAndUndo(/insert = existing -> onyx_keys_warmth -> onyx_keys_chorus/);
+    assert.match(rack, /send onyx_dotted_echo = -22dB/);
+    assert.doesNotMatch(rack, /instrument onyx/);
+    await page.goto(desk);
+    await review('Change voice', 'keys');
+    const voice = await applyAndUndo(/track keys onyx_ember/);
+    assert.match(voice, /insert = existing/);
+    assert.doesNotMatch(voice, /send onyx/);
+    await page.goto(desk);
+    await review('Change voice', 'low');
+    const consent = page.locator('.desk-consent');
+    assert.match(await consent.first().textContent(), /cutoff/);
+    await page.setViewportSize({width:390,height:850});
+    await screen('Confirm voice mobile');
+    const form = await page.locator('.desk-review form').evaluate((node: HTMLFormElement) => Object.fromEntries(new FormData(node)));
+    const noConsent = await page.request.post(desk, {form: {...form, action:'apply'}, maxRedirects:0});
+    assert.equal(noConsent.status(), 422);
+    assert.equal(await source(), before);
+    for (const box of await consent.locator('input[type=checkbox]').all()) await box.check();
+    await page.setViewportSize({width:1320,height:960});
+    const changed = await applyAndUndo(/track low onyx_ember/);
+    assert.doesNotMatch(changed, /cutoff = 620Hz/);
+    await page.goto(new URL('/studio?dock=device&region=detail&deviceTrack=low',base).href);
+    await page.locator('[data-device-track=low]').getByRole('link',{name:'Open Sound desk'}).click();
+    await page.locator('.desk-targets[open]').waitFor();
+    assert.equal(await page.locator('select[name=destination]').inputValue(),'low');
+    await page.getByRole('link',{name:/Side Street/}).click();
+    assert.equal(await page.locator('select[name=destination]').inputValue(),'low');
+  }
+  assert.deepEqual(errors, []);
+});

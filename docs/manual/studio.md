@@ -914,7 +914,25 @@ After **Add to song**, automate `blend_x` and `blend_y` to move across
 the map during a held note. For example, on a single-layer track named
 `bells`, these lanes start at the lower left and end at the upper right.
 
+Here is a complete example with four simple tones.
+
 ```cicada
+cicada 2
+tempo 96
+instrument corners {
+  param blend_x = 0.5
+  param blend_y = 0.5
+  voice poly {
+    let lower = sine(pitch) * (1 - blend_x) + sine(pitch * 2) * blend_x
+    let upper = sine(pitch * 3) * (1 - blend_x) + sine(pitch * 4) * blend_x
+    let tone = lower * (1 - blend_y) + upper * blend_y
+    out = tone * adsr(gate, 8ms, 100ms, 0.8, 400ms) * velocity * 0.3
+  }
+}
+track bells corners {}
+pattern ring { c4 - - - - - - - - - - - - - - - }
+scene phrase { bells = ring }
+song { phrase*2 }
 automate bells.blend_x { @1.1.1 0 @2.1.1 1 smooth }
 automate bells.blend_y { @1.1.1 0 @2.1.1 1 smooth }
 ```
@@ -946,6 +964,83 @@ then record independent responses for the west and east stands. Try letting
 the second stand enter about 100 ms later. Record a separate swell on
 `roar`. Mute both guide tracks to hear only the performances. Use **Add
 vocal chain** on the caller if the consonants need more control.
+
+### Build a sound and check a master
+
+Open a track’s **Device** panel and choose **Open Sound desk**. Studio keeps
+that track selected as you try sounds. You can also start from Instruments
+or Project libraries.
+
+1. Pick a factory sound or choose **Open a saved patch**. The desk reads
+   a patch JSON file or the root `patch.json` from a Sound desk ZIP up to
+   1 MiB. It ignores edits to the score inside the ZIP.
+2. Choose an instrument and phrase. The audition lasts two bars at 128 BPM.
+   Current and Flash play the highest note at each attack and end the
+   previous note when a new one starts. The original phrase stays intact.
+3. Set the tone, level and pan. Choose an insert chain and set the echo
+   and plate sends. A send at −60 dB is off. Choose **custom** and expand
+   **Edit insert order** to mix up to six effects. Each effect can appear
+   once. Empty slots are skipped.
+4. Choose **Update sound** to refresh the player, note display and score.
+   **Prepare A/B** uses your current settings to compare the processed
+   sound with a dry copy. The dry copy bypasses inserts, sends and the
+   audition master. **Play** starts the comparison.
+5. **Rename patch** sets the display title and file name. **Save patch**
+   downloads JSON with the current settings and phrase. **Save WAV** gives
+   you a 48 kHz, 24-bit stereo audition. **Save project** includes the
+   editable score, library pins and patch. Save files before leaving Studio
+   if you want to keep working on them later.
+
+#### Use the sound in the open session
+
+Expand **Use in this session**. Choose a name prefix for a separate copy
+of the instrument or rack. By default the desk uses the track name.
+
+| Action | What changes |
+| --- | --- |
+| **Add instrument** | Creates an empty track with an editable graph, its controls, level, pan, inserts and sends. Play it live or add notes. |
+| **Change voice** | Attaches a local copy of the instrument and sets its four tone controls. Keeps the existing mixer and patterns. |
+| **Append effects** | Adds the inserts after existing effects and creates independent returns for enabled sends. Keeps the existing voice, level and pan. |
+
+The audition notes, tempo and master chain stay out of your session. On
+the review screen, inspect the score changes. Confirm any settings that
+must be removed or changes to how the notes play. **Keep editing** takes
+you back without writing. **Apply to session** saves one edit and opens
+the destination in Device. **Undo** restores the previous score.
+
+For voice and effects changes, use **Listen in this session** to compare
+the saved mix with the proposed one. Pick a start bar and one to four
+bars where the track plays, then press **Prepare A/B**. Each passage can
+last up to 24 seconds, starting within bars 1–512 and ending within ten
+minutes. Rendering preserves earlier effect tails and leaves the Studio
+transport alone. If the project changes, review again before applying.
+
+**A** and **B** switch at the same point in playback. **Level match**
+turns the louder signal down and respects a −1 dBTP ceiling on both.
+When either signal is below the loudness gate, only peak protection
+applies. **Difference** plays half of A minus half of B, using the current
+monitoring gains. **Mono** plays the average of left and right. **Sides**
+plays half their difference in both speakers. These are listening controls.
+They leave the saved score and audio unchanged.
+
+#### Compare a mix with a reference
+
+Open **Master check** and select your stereo WAV. Optionally select a
+reference. Studio sends the files to the current Studio server for analysis.
+Each file can be up to 64 MiB at 44.1, 48 or 96 kHz. The two files can
+have different lengths or sample rates.
+
+Check the mix against your loudness target and peak ceiling. **Safe static
+gain** estimates how much you can raise or lower the entire mix under the
+ceiling. When the target is out of reach, lower individual peaks in the
+mix or choose a quieter target. Measure the new export again.
+
+The reference table shows mix minus reference and gives listening trims.
+The six frequency ranges show each band’s share of the file’s stereo
+energy. A large mono loss in one range can reveal a part that disappears
+on a single speaker even when the full mix folds down well. Review the
+time windows to find abrupt level changes. For larger WAV files use the
+[production command](agents.md#sound-desk-and-master-check).
 
 ### Direct a stadium chant in Vocal Studio
 

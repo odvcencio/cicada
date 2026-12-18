@@ -1,0 +1,85 @@
+// Colour controls brightness, motion controls movement, and the player supplies
+// velocity, pressure and timbre. Attack and release are editable in time units.
+
+instrument ember {
+  param colour = 0.48
+  param motion = 0.42
+  param attack = 3ms
+  param release = 340ms
+  voice poly {
+    let damper = adsr(gate, attack, 1250ms, 0.12, release)
+    let tine = adsr(gate, 1ms, 125ms, 0, 85ms)
+    let trem = 1 - motion * 0.16 * (0.5 + 0.5 * lfo(4.6Hz, sine, note))
+    let core = sine(pitch) * 0.78 + sine(pitch * 2.001) * 0.16
+    let bell = sine(pitch * 2.006) * 0.35 + sine(pitch * 5.985) * 0.23
+    let bite = tine * (0.15 + velocity * velocity * 0.85)
+    let tone = core + bell * bite * (0.4 + colour + timbre * 0.4 + pressure * 0.25)
+    out = svf(tone, 1250Hz * exp2(colour * 2 + pressure + timbre * 0.6), 0.16) * damper * trem * velocity * 0.55
+  }
+}
+
+instrument current {
+  param colour = 0.38
+  param motion = 0.46
+  param attack = 4ms
+  param release = 95ms
+  voice mono {
+    let pluck = adsr(gate, 1ms, 105ms, 0, 55ms)
+    let amp = adsr(gate, attack, 185ms, 0.74, release)
+    let sub = sine(pitch) * 0.8 + sine(pitch * 2) * 0.18
+    let reed = saw(pitch) * 0.48 + square(pitch) * 0.13
+    let tone = sub + reed * (0.32 + 0.38 * colour) + sine(pitch * 3) * pluck * velocity * motion * 0.18
+    let cutoff = 170Hz * exp2(colour * 2.6 + pluck * (0.6 + motion * 0.65 + velocity * 0.8) + pressure + timbre * 0.6)
+    out = svf(tone, cutoff, 0.24) * amp * velocity * 0.82
+  }
+}
+
+instrument flash {
+  param colour = 0.56
+  param motion = 0.48
+  param attack = 5ms
+  param release = 160ms
+  voice mono {
+    let amp = adsr(gate, attack, 180ms, 0.79, release)
+    let lip = adsr(gate, 3ms, 105ms, 0.25, release)
+    let vibrato = lfo(5.2Hz, sine, note) * (0.001 + pressure * 0.007) * motion
+    let f = pitch * exp2(vibrato)
+    let brass = saw(f) * 0.53 + square(f) * 0.30 + saw(f * 1.003) * motion * 0.23
+    let cutoff = 740Hz * exp2(colour * 2.4 + lip * (0.6 + velocity * 0.65) + pressure + timbre * 0.6)
+    out = svf(brass, cutoff, 0.26) * amp * velocity * 1.55
+  }
+}
+
+instrument vapor {
+  param colour = 0.43
+  param motion = 0.62
+  param attack = 175ms
+  param release = 760ms
+  voice poly {
+    let amp = adsr(gate, attack, 550ms, 0.87, release)
+    let drift = lfo(0.31Hz, sine, note) * motion
+    let f = pitch * exp2(drift * 0.007)
+    let strings = saw(pitch * 0.996) * 0.32 + saw(f) * 0.42 + saw(pitch * 1.005) * 0.32
+    let air = highpass(noise(), 2600Hz) * (0.015 + timbre * 0.02)
+    let cutoff = 870Hz * exp2(colour * 2.2 + pressure * 0.75 + timbre * 0.6 + drift * 0.3)
+    let tone = svf(strings + air, cutoff, 0.18) + sine(pitch) * 0.28
+    out = tone * amp * velocity * 0.78
+  }
+}
+
+instrument wire {
+  param colour = 0.53
+  param motion = 0.36
+  param attack = 2ms
+  param release = 115ms
+  voice poly {
+    let amp = adsr(gate, attack, 245ms, 0.06, release)
+    let pick = adsr(gate, 1ms, 43ms, 0, 40ms)
+    let string = sine(pitch) * 0.68 + sine(pitch * 2.002) * 0.24 + sine(pitch * 3.006) * 0.13
+    let fret = sine(pitch * 5.017) * 0.23 + highpass(noise(), 2300Hz) * 0.15
+    let snap = pick * velocity * (0.24 + colour * 0.5 + timbre * 0.3)
+    let tone = string + fret * snap + sine(pitch * 4.01) * pick * motion * 0.12
+    let cutoff = 780Hz * exp2(colour * 2.5 + pick * 1.5 + pressure * 0.7 + timbre * 0.6)
+    out = svf(tone, cutoff, 0.2) * amp * velocity * 0.56
+  }
+}

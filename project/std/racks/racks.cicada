@@ -1,0 +1,131 @@
+fx vocal-highpass eq {
+  type = highpass
+  frequency = 85Hz
+  q = 0.707
+}
+
+fx vocal-compressor comp {
+  detect = rms
+  threshold = -20dB
+  ratio = 2.5
+  knee = 6dB
+  attack = 12ms
+  release = 100ms
+  makeup = 0dB
+  mix = 1
+}
+
+fx vocal-deesser deesser {
+  frequency = 6500Hz
+  threshold = -22dB
+  ratio = 3
+  range = 4dB
+  attack = 1ms
+  release = 70ms
+  mix = 1
+}
+
+fx keys-warmth eq {
+  type = low_shelf
+  frequency = 220Hz
+  q = 0.707
+  gain = 1.2dB
+}
+
+fx keys-chorus chorus {
+  voices = 3
+  rate = 0.45Hz
+  depth = 3ms
+  spread = 0.8
+  mix = 0.18
+}
+
+fx drums-eq eq {
+  type = peak
+  frequency = 3000Hz
+  q = 0.9
+  gain = 1.5dB
+}
+
+fx drums-compressor comp {
+  detect = peak
+  threshold = -18dB
+  ratio = 3
+  knee = 4dB
+  attack = 12ms
+  release = 90ms
+  makeup = 0dB
+  mix = 0.85
+}
+
+fx bass-highpass eq {
+  type = highpass
+  frequency = 28Hz
+  q = 0.707
+}
+
+fx bass-focus eq {
+  type = peak
+  frequency = 750Hz
+  q = 0.9
+  gain = 1.5dB
+}
+
+fx bass-compressor comp {
+  detect = rms
+  threshold = -20dB
+  ratio = 2.5
+  knee = 4dB
+  attack = 15ms
+  release = 120ms
+  makeup = 0dB
+  mix = 1
+}
+
+fx master-glue comp {
+  detect = rms
+  threshold = -14dB
+  ratio = 1.5
+  knee = 6dB
+  attack = 30ms
+  release = 200ms
+  makeup = 0dB
+  mix = 1
+}
+
+fx master-width width {
+  amount = 1.06
+  bass_mono = 120Hz
+}
+
+fx master-clip clipper {
+  shape = soft
+  ceiling = -1.5dB
+  knee = 2dB
+  oversample = on
+  mix = 1
+}
+
+fx master-limiter limiter {
+  ceiling = -1dBTP
+  lookahead = 4ms
+  release = 100ms
+}
+
+fx dotted-echo delay {
+  time = 1/8.
+  feedback = 0.3
+  damp = 6500Hz
+  pingpong = true
+  width = 0.9
+  mix = 1
+}
+
+fx bright-plate reverb {
+  size = 0.7
+  decay = 1.1s
+  damp = 11kHz
+  highpass = 200Hz
+  predelay = 14ms
+  mix = 1
+}

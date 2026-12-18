@@ -1919,6 +1919,86 @@ them:
 }
 ```
 
+## Sound desk and master check
+
+From the source checkout, run the production tool with one of these commands.
+
+```sh
+go run ./cmd/cicada-production -list
+go run ./cmd/cicada-production -preset glass-taxi -zip glass.zip
+go run ./cmd/cicada-production -preset redline -wav lead.wav
+go run ./cmd/cicada-production -patch patch.json -wav edited.wav
+go run ./cmd/cicada-production -check mix.wav -target -14 -ceiling -1
+go run ./cmd/cicada-production -check mix.wav -reference ref.wav
+go run ./cmd/cicada-production -patch glass.zip -mode rack -track keys -prefix dusk
+```
+
+The output uses `cicada.production.v1`. Check `ok` before reading `kind`.
+Errors return `ok: false`, an `error` message and a nonzero exit status.
+The tool creates new files only. Use one output flag per invocation.
+
+- `list` returns `presets`, `instruments` and the ordered insert names in
+  `chains`. Each preset has an audition phrase. To borrow one, copy its
+  `notes` into another patch. For mono instruments, keep one note at a time.
+- `patch` returns `patch` and the score text in `score`. With an output flag
+  it adds `artifact` with `path`, `sha256` and `bytes`. A ZIP contains
+  `main.cicada`, `cicada.mod`, `cicada.sum` and `patch.json`.
+  Pass the patch object or the ZIP to `-patch`. Only the root `patch.json`
+  is read from an archive. The file and decompressed patch are each capped
+  at 1 MiB.
+- `edit` returns an `edit` envelope for `cicada apply`. Use `-mode new` for
+  a new empty track with its sound and mix, `-mode voice` to replace an
+  existing instrument or `-mode rack` to append the inserts and sends.
+  All three require `-track NAME`. Optionally supply `-prefix NAME` for
+  the new declarations. They do not import audition notes or master effects.
+- `check` returns `master` with schema `cicada.mastercheck.v1`. It measures
+  stereo PCM at 16, 24 or 32 bits or 32-bit float at 44.1, 48 or 96 kHz.
+  `integrated_lufs`, `true_peak_dbtp`, `mono_loss_db` and `safe_gain_db`
+  use JSON null when unavailable. Check `lra_stable` before interpreting
+  `loudness_range_lu` and inspect `warnings` and `sections` even on success.
+  Each `bands` entry has `low_hz`, `high_hz`, `share_percent` and
+  `mono_loss_db`. The analysis spans 20 Hz to the lower of 20 kHz and
+  45% of the sample rate. With `-reference`, the result also contains
+  `reference` and `comparison`. Differences are mix minus reference.
+  `trim_a_db` and `trim_b_db` are suggested listening gains for the mix
+  and reference. Neither file is changed.
+
+Use `colour` and `motion` from 0 to 1, `attack_ms` from 1 to 2000,
+`release_ms` from 10 to 5000, `level_db` from −36 to 0, `pan` from −1 to 1,
+and `delay_db` and `plate_db` from −60 (off) to 0. The `dry` chain omits
+the inserts and master processing. For a custom rack, set `chain` to
+`custom` and supply `inserts` in signal order. Choose one to six distinct
+IDs from `-list` → `inserts`. Omit `inserts` on a named factory chain.
+Each of 1–64 notes has a zero-based
+`step` and a positive `length` in sixteenths within 32 steps, a `midi`
+pitch from 0 to 127 and a `velocity` from 1 to 127. Up to four different
+pitches may overlap on a polyphonic instrument.
+
+Extract the `edit` field alone for a preview. This example assumes a
+track named `keys` and a locally built production tool.
+
+```sh
+cicada-production -preset glass-taxi -mode voice -track keys | jq -e .edit > edit.json
+cicada apply main.cicada edit.json --json
+```
+
+For a write, set `revision` to the preview’s `revision_before`, copy
+`source_revision` and `generation` and add a fresh `request_id`. Review any
+`voice_params_unsupported` or `voice_changes_sound` refusal before generating
+a new plan with `-dropparams` or `-acceptchanges`. Preview that plan against
+the reviewed revision before writing. The `settrackvoice` intent can supply
+a new instrument in `declaration`. Its graph must be self-contained and
+its name must match `voice`. Omit the field for an existing instrument.
+
+The Studio core provides a read-only `POST /api/production/preview`. Supply
+`patch`, `target` (with `mode` set to `voice` or `rack`, `track` and optional
+`prefix`, `dropparams` and `acceptchanges`), `revision`, `source_revision`,
+`generation`, one-based `bar` and `bars` (1–4). A successful response holds
+two stereo WAVs in order, saved then proposed. Read `X-Cicada-Monitor` as
+JSON (`cicada.monitor.v1`). Split the response at `a_bytes` and verify the
+remaining length against `b_bytes`. Apply `trim_a_db` and `trim_b_db` only
+for matched listening. A 409 means the project changed or capture is active.
+
 ## Game sound banks
 
 Run these commands from the repository root to get the factory recipe

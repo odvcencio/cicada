@@ -124,7 +124,6 @@ func formatMixerDeclaration(section, kind string) string {
 	}
 	type lineGroup struct {
 		order int
-		key   string
 		lines []string
 		seq   int
 	}
@@ -155,7 +154,7 @@ func formatMixerDeclaration(section, kind string) string {
 		item := append([]string(nil), pending...)
 		pending = nil
 		item = append(item, line)
-		groups = append(groups, lineGroup{order: rank, key: key, lines: item, seq: sequence})
+		groups = append(groups, lineGroup{order: rank, lines: item, seq: sequence})
 		sequence++
 	}
 	if len(pending) > 0 {
@@ -169,9 +168,8 @@ func formatMixerDeclaration(section, kind string) string {
 		if groups[i].order != groups[j].order {
 			return groups[i].order < groups[j].order
 		}
-		if groups[i].order == 5 && groups[i].key != groups[j].key {
-			return groups[i].key < groups[j].key
-		}
+		// Named sends are ordered in the project model. Keep their source
+		// order even when moving the send group after the insert.
 		return groups[i].seq < groups[j].seq
 	})
 	out := []string{lines[0]}

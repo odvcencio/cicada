@@ -138,6 +138,20 @@ func (s *Spectrum) Process(left, right []float32) {
 // four bins, so a low tone spreads over its neighbours, which still add up to
 // its level: a full-scale 50 Hz sine reads about -5.5 dB in its own band.
 func (s *Spectrum) Bands(out *[Bands]float32) {
+	var power [Bands]float64
+	s.Power(&power)
+	for i, p := range power {
+		out[i] = powerToDB(p)
+	}
+}
+
+// WindowFrames returns the number of frames in the periodic Hann window.
+func (s *Spectrum) WindowFrames() int { return len(s.ring) }
+
+// Power writes the linear band powers before the display floor and log.
+// A full-scale sine has total power one. Sum these values across windows
+// or adjacent bands before converting to decibels.
+func (s *Spectrum) Power(out *[Bands]float64) {
 	n := len(s.ring)
 	w := s.plan.window
 	idx := s.head
@@ -161,7 +175,7 @@ func (s *Spectrum) Bands(out *[Bands]float32) {
 			}
 			p += float64(s.power[span.last] * span.lastShare)
 		}
-		out[i] = powerToDB(p)
+		out[i] = p
 	}
 }
 

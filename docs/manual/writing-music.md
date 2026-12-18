@@ -655,11 +655,36 @@ Cicada embeds four MIT-licensed source libraries in its host binary. Use
 
 | Import | Contents | Complete example |
 | --- | --- | --- |
+| `std/afterglow` | `ember` tine keys, `current` bass, `flash` lead, `vapor` pad, `wire` pluck | [Sound desk](studio.md#build-a-sound-and-check-a-master) |
+| `std/racks` | 16 effects for track inserts, sends and mastering | [Sound desk](studio.md#build-a-sound-and-check-a-master) |
 | `std/synth` | `glassbass`, `nightbass`, `tymbal`, `subline`, `glass` graph instruments | [Standard synth](../../examples/std-synth/main.cicada) |
 | `std/drums` | `kick`, `circuit-kick`, `snare`, `hat`; authored `steel` and `circuit` kits | [Standard drums](../../examples/std-drums/main.cicada) |
 | `std/drum-machines` | `boom-kit`, `punch-kit`; original drum kits (older names `eight-oh-eight`, `nine-oh-nine` still work) | [Classic Drum Study](../../examples/drum-machines/main.cicada) |
 | `std/fx` | `drive`, `delay`, `reverb`, `comp` defaults for inserts, sends, and bus compression | [Standard effects](../../examples/std-fx/main.cicada) |
 | `std/presets` | `acid-squelch`, `acid-round`, `acid-bite`; built-in drum-kit `kit-tight`, `kit-roomy`, `kit-lofi` presets | [Standard presets](../../examples/std-presets/main.cicada) |
+
+Use the same four controls across the five Afterglow instruments.
+Colour adjusts brightness and motion sets the amount of movement.
+Velocity, pressure and timbre shape individual notes. Try switching
+`ember` to `wire` while keeping the chain and performance.
+
+```text
+cicada 2
+import "std/afterglow"
+import "std/racks"
+track keys afterglow.ember {
+  colour = 0.61
+  motion = 0.34
+  attack = 8ms
+  release = 470ms
+  insert = racks.keys-warmth -> racks.keys-chorus
+  send racks.dotted-echo = -21dB
+  send racks.bright-plate = -18dB
+}
+master {
+  insert = racks.master-glue -> racks.master-width -> racks.master-clip -> racks.master-limiter
+}
+```
 
 For a filtered bass graph from the Glassbass study:
 
