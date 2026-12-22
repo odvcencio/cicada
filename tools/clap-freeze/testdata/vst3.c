@@ -3,6 +3,8 @@
 // hosts that set the UI without delivering the processor's parameter queue.
 #include "../include/vst3/vst3_c_api.h"
 #include <stdbool.h>
+#include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #define call(obj, method, ...) (obj)->lpVtbl->method((obj), ##__VA_ARGS__)
@@ -86,6 +88,23 @@ static int32_t processing(void *self, uint8_t yes) { (void)self; return yes && !
 static int32_t process(void *self, struct Steinberg_Vst_ProcessData *d) {
     (void)self;
     if (!active || !d->outputParameterChanges || !d->processContext || !d->inputEvents) return 1;
+    const char *trace = getenv("CICADA_TEST_CLOCK_TRACE");
+    if (trace) {
+        struct Steinberg_Vst_ProcessContext *t = d->processContext;
+        unsigned required = Steinberg_Vst_ProcessContext_StatesAndFlags_kTempoValid |
+            Steinberg_Vst_ProcessContext_StatesAndFlags_kTimeSigValid |
+            Steinberg_Vst_ProcessContext_StatesAndFlags_kProjectTimeMusicValid |
+            Steinberg_Vst_ProcessContext_StatesAndFlags_kBarPositionValid |
+            Steinberg_Vst_ProcessContext_StatesAndFlags_kPlaying;
+        if ((t->state & required) != required) return 1;
+        FILE *f = fopen(trace, "a");
+        if (!f) return 1;
+        fprintf(f, "vst3 %lld %.5f %.5f %.3f %d/%d %.3f %.3f %d\n",
+                (long long)t->projectTimeSamples, t->projectTimeMusic, t->barPositionMusic,
+                t->tempo, t->timeSigNumerator, t->timeSigDenominator, t->cycleStartMusic, t->cycleEndMusic,
+                !!(t->state & Steinberg_Vst_ProcessContext_StatesAndFlags_kCycleActive));
+        fclose(f);
+    }
     Steinberg_Vst_IParameterChanges *changes = d->inputParameterChanges;
     Steinberg_Vst_IParamValueQueue *q = call(changes, getParameterData, 0);
     int32_t point = 0, event = 0;

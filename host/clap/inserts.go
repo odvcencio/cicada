@@ -50,11 +50,11 @@ func (s *Slot) insertLatency() uint32 {
 
 // The worker serializes the entire input before updating either output. A
 // failed insert leaves the previous signal in place for downstream effects.
-func (s *Slot) renderInserts(left, right []float32) {
+func (s *Slot) renderInserts(pos Transport, left, right []float32) {
 	if chain := s.chain.Load(); chain != nil {
 		for _, fx := range chain.effects {
 			if !fx.Bypass && fx.Slot.State() == StateReady {
-				_ = fx.Slot.Render(nil, left, right, left, right)
+				_ = fx.Slot.RenderAt(pos, nil, left, right, left, right)
 			}
 		}
 	}

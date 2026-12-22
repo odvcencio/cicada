@@ -267,6 +267,33 @@ static clap_process_status vst_process(const clap_plugin_t *p, const clap_proces
         .state = Steinberg_Vst_ProcessContext_StatesAndFlags_kPlaying,
         .sampleRate = v->setup.sampleRate, .projectTimeSamples = block->steady_time,
     };
+    const clap_event_transport_t *t = block->transport;
+    if (t) {
+        transport.state = Steinberg_Vst_ProcessContext_StatesAndFlags_kTempoValid |
+                          Steinberg_Vst_ProcessContext_StatesAndFlags_kTimeSigValid |
+                          Steinberg_Vst_ProcessContext_StatesAndFlags_kBarPositionValid |
+                          Steinberg_Vst_ProcessContext_StatesAndFlags_kProjectTimeMusicValid |
+                          Steinberg_Vst_ProcessContext_StatesAndFlags_kContTimeValid;
+        if (t->flags & CLAP_TRANSPORT_IS_PLAYING)
+            transport.state |= Steinberg_Vst_ProcessContext_StatesAndFlags_kPlaying;
+        transport.tempo = t->tempo;
+        transport.timeSigNumerator = t->tsig_num;
+        transport.timeSigDenominator = t->tsig_denom;
+        transport.projectTimeMusic = (double)t->song_pos_beats / CLAP_BEATTIME_FACTOR;
+        transport.barPositionMusic = (double)t->bar_start / CLAP_BEATTIME_FACTOR;
+        transport.projectTimeSamples = llround(t->song_pos_seconds * transport.sampleRate / CLAP_SECTIME_FACTOR);
+        transport.continousTimeSamples = block->steady_time;
+        if (t->flags & CLAP_TRANSPORT_IS_LOOP_ACTIVE) {
+            transport.state |= Steinberg_Vst_ProcessContext_StatesAndFlags_kCycleActive |
+                               Steinberg_Vst_ProcessContext_StatesAndFlags_kCycleValid;
+            transport.cycleStartMusic = (double)t->loop_start_beats / CLAP_BEATTIME_FACTOR;
+            transport.cycleEndMusic = (double)t->loop_end_beats / CLAP_BEATTIME_FACTOR;
+        }
+        for (int i = 0; i < v->notes.count; ++i) {
+            struct Steinberg_Vst_Event *event = &v->notes.events[i];
+            event->ppqPosition = transport.projectTimeMusic + event->sampleOffset * t->tempo / (60 * transport.sampleRate);
+        }
+    }
     v->feedback.count = 0;
     struct Steinberg_Vst_ProcessData data = {
         .processMode = v->setup.processMode, .symbolicSampleSize = v->setup.symbolicSampleSize,

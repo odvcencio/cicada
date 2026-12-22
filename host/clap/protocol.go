@@ -10,7 +10,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+
+	"m31labs.dev/cicada/host/claphost"
 )
+
+// Transport follows the project playhead for a single processing block.
+type Transport = claphost.Transport
 
 const (
 	opOpen       uint32 = 1

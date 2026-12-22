@@ -40,7 +40,7 @@ func insertStatePath(wav string, index int, format string) string {
 
 // Each worker compensates its own latency. Only the first render extends
 // the timeline with silence for decay. Every insert sees the same duration.
-func renderEffect(ctx context.Context, worker string, fx Insert, in, out, state string, tailFrames int64) (uint32, error) {
+func renderEffect(ctx context.Context, worker, timeline string, fx Insert, in, out, state string, tailFrames int64) (uint32, error) {
 	args := []string{"-effect", "-plugin", fx.PluginPath, "-id", fx.PluginID,
 		"-in", in, "-out", out, "-rate", strconv.Itoa(SampleRate),
 		"-tail-frames", strconv.FormatInt(tailFrames, 10), "-state-out", state}
@@ -50,6 +50,7 @@ func renderEffect(ctx context.Context, worker string, fx Insert, in, out, state 
 	for _, param := range fx.Params {
 		args = append(args, "-param", param.ID+"="+strconv.FormatFloat(param.Value, 'g', -1, 64))
 	}
+	args = append(args, "-transport", timeline)
 	cmd := exec.CommandContext(ctx, worker, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -66,7 +67,7 @@ func renderEffect(ctx context.Context, worker string, fx Insert, in, out, state 
 	return result.Latency, nil
 }
 
-func renderInsert(ctx context.Context, worker string, fx Insert, input, output, state string) (FrozenInsert, error) {
+func renderInsert(ctx context.Context, worker, timeline string, fx Insert, input, output, state string) (FrozenInsert, error) {
 	_, path, pin, err := prepareWorkerAndPlugin(worker, fx.PluginPath)
 	if err != nil {
 		return FrozenInsert{}, err
@@ -85,7 +86,7 @@ func renderInsert(ctx context.Context, worker string, fx Insert, input, output, 
 			return FrozenInsert{}, err
 		}
 	}
-	latency, err := renderEffect(ctx, worker, fx, input, output, state, 0)
+	latency, err := renderEffect(ctx, worker, timeline, fx, input, output, state, 0)
 	if err != nil {
 		return FrozenInsert{}, err
 	}
@@ -96,11 +97,11 @@ func renderInsert(ctx context.Context, worker string, fx Insert, input, output, 
 		LatencyFrames: latency, Params: fx.Params}, nil
 }
 
-func (r *FreezeResult) renderInserts(ctx context.Context, worker, dir, raw string, effects []Insert) (string, error) {
+func (r *FreezeResult) renderInserts(ctx context.Context, worker, timeline, dir, raw string, effects []Insert) (string, error) {
 	for i, fx := range effects {
 		next := filepath.Join(dir, fmt.Sprintf("insert-%d.f32", i))
 		state := filepath.Join(dir, fmt.Sprintf("insert-%d.state", i))
-		processed, err := renderInsert(ctx, worker, fx, raw, next, state)
+		processed, err := renderInsert(ctx, worker, timeline, fx, raw, next, state)
 		if err != nil {
 			return "", fmt.Errorf("insert %d (%s): %w", i+1, fx.PluginPath, err)
 		}

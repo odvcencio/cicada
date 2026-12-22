@@ -387,10 +387,10 @@ func OpenSlot(ctx context.Context, cfg SlotConfig) (*Slot, error) {
 			MaxFrames: cfg.MaxFrames, Blocks: cfg.PipelineBlocks,
 			LatencyBlocks: cfg.PipelineLatencyBlocks, MaxEvents: maxStreamEvents,
 			Mode: mode,
-			Render: func(events []Event, inL, inR, outL, outR []float32) error {
+			renderAt: func(pos Transport, events []Event, inL, inR, outL, outR []float32) error {
 				s.mu.Lock()
 				defer s.mu.Unlock()
-				return s.renderBlockLocked(events, inL, inR, outL, outR)
+				return s.renderAtLocked(pos, events, inL, inR, outL, outR)
 			},
 		})
 		if err != nil {
@@ -738,6 +738,10 @@ func (s *Slot) PushEvents(events []Event) error {
 // the RPC off the callback in async mode without changing the wire
 // protocol or offline behavior.
 func (s *Slot) renderBlockLocked(events []Event, inL, inR, outL, outR []float32) error {
+	return s.renderAtLocked(Transport{}, events, inL, inR, outL, outR)
+}
+
+func (s *Slot) renderAtLocked(pos Transport, events []Event, inL, inR, outL, outR []float32) error {
 	frames := len(outL)
 	if frames > s.cfg.MaxFrames {
 		return fmt.Errorf("frame count %d exceeds configured max_frames %d", frames, s.cfg.MaxFrames)
@@ -749,6 +753,9 @@ func (s *Slot) renderBlockLocked(events []Event, inL, inR, outL, outR []float32)
 	}
 	hasInput := inL != nil || inR != nil
 	need := 12 + len(events)*wireEventBytes
+	if pos.Tempo != 0 {
+		need += claphost.TransportBytes
+	}
 	if hasInput {
 		need += frames * 8
 	}
@@ -758,6 +765,10 @@ func (s *Slot) renderBlockLocked(events []Event, inL, inR, outL, outR []float32)
 	payload := s.txPayload[:need]
 	binary.LittleEndian.PutUint32(payload[0:4], uint32(frames))
 	var flags uint32
+	if pos.Tempo != 0 {
+		flags |= 2
+		pos.Encode(payload[need-claphost.TransportBytes:])
+	}
 	if hasInput {
 		flags |= 1
 	}
@@ -788,7 +799,7 @@ func (s *Slot) renderBlockLocked(events []Event, inL, inR, outL, outR []float32)
 		outL[i] = math.Float32frombits(binary.LittleEndian.Uint32(rep[i*8:]))
 		outR[i] = math.Float32frombits(binary.LittleEndian.Uint32(rep[i*8+4:]))
 	}
-	s.renderInserts(outL, outR)
+	s.renderInserts(pos, outL, outR)
 	return nil
 }
 
@@ -805,6 +816,12 @@ func (s *Slot) renderBlockLocked(events []Event, inL, inR, outL, outR []float32)
 // be called from other goroutines. Async Render never returns a worker
 // error: failures surface as fallback audio plus the pipeline counters.
 func (s *Slot) Render(events []Event, inL, inR, outL, outR []float32) error {
+	return s.RenderAt(Transport{}, events, inL, inR, outL, outR)
+}
+
+// RenderAt snapshots the playhead together with audio and events. A delayed
+// worker must never observe the position of a later callback.
+func (s *Slot) RenderAt(pos Transport, events []Event, inL, inR, outL, outR []float32) error {
 	frames := len(outL)
 	if frames == 0 || len(outR) != frames {
 		return fmt.Errorf("output stereo buffers must be non-empty and equal length")
@@ -820,7 +837,7 @@ func (s *Slot) Render(events []Event, inL, inR, outL, outR []float32) error {
 		return fmt.Errorf("frame count %d exceeds configured max_frames %d", frames, s.cfg.MaxFrames)
 	}
 	if pipe := s.pipeline; pipe != nil {
-		return s.renderAsync(pipe, events, inL, inR, outL, outR, frames)
+		return s.renderAsync(pipe, pos, events, inL, inR, outL, outR, frames)
 	}
 
 	allEvents := s.drainStaged(events)
@@ -830,7 +847,7 @@ func (s *Slot) Render(events []Event, inL, inR, outL, outR []float32) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.renderBlockLocked(allEvents, inL, inR, outL, outR)
+	return s.renderAtLocked(pos, allEvents, inL, inR, outL, outR)
 }
 
 // renderAsync is the callback-side path of Render in async mode. It
@@ -841,7 +858,7 @@ func (s *Slot) Render(events []Event, inL, inR, outL, outR []float32) error {
 // slot. Reservation happens before any carry state advances, so a
 // dropped (unreserved) block consumes nothing. Carry budgets and the
 // pipeline submission width are independent.
-func (s *Slot) renderAsync(pipe *Pipeline, events []Event, inL, inR, outL, outR []float32, frames int) error {
+func (s *Slot) renderAsync(pipe *Pipeline, pos Transport, events []Event, inL, inR, outL, outR []float32, frames int) error {
 	if s.carry == nil {
 		s.initAsyncCarry()
 	}
@@ -849,7 +866,8 @@ func (s *Slot) renderAsync(pipe *Pipeline, events []Event, inL, inR, outL, outR 
 		s.droppedEvents.Add(uint64(s.carry.DropQueuedAttacks()))
 	}
 	block := PipelineBlock{
-		InL: inL, InR: inR, OutL: outL, OutR: outR,
+		transport: pos,
+		InL:       inL, InR: inR, OutL: outL, OutR: outR,
 		FramePos: s.asyncFramePos, Generation: s.pipelineGen.Load(),
 	}
 	res, reserved := pipe.ReserveBlock(block)

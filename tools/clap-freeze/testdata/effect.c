@@ -62,6 +62,21 @@ static clap_process_status CLAP_ABI process(const clap_plugin_t *p, const clap_p
         block->audio_inputs[0].channel_count != 2 || block->audio_outputs[0].channel_count != 2)
         return CLAP_PROCESS_ERROR;
 
+    const char *trace = getenv("CICADA_TEST_CLOCK_TRACE");
+    if (trace) {
+        const clap_event_transport_t *t = block->transport;
+        uint32_t required = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE |
+            CLAP_TRANSPORT_HAS_SECONDS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE | CLAP_TRANSPORT_IS_PLAYING;
+        if (!t || (t->flags & required) != required) return CLAP_PROCESS_ERROR;
+        FILE *f = fopen(trace, "a");
+        if (!f) return CLAP_PROCESS_ERROR;
+        fprintf(f, "clap %lld %.5f %.5f %.3f %d/%d %.3f %.3f %d\n",
+                llround((double)t->song_pos_seconds * 48000 / CLAP_SECTIME_FACTOR),
+                (double)t->song_pos_beats / CLAP_BEATTIME_FACTOR, (double)t->bar_start / CLAP_BEATTIME_FACTOR,
+                t->tempo, t->tsig_num, t->tsig_denom, (double)t->loop_start_beats / CLAP_BEATTIME_FACTOR,
+                (double)t->loop_end_beats / CLAP_BEATTIME_FACTOR, !!(t->flags & CLAP_TRANSPORT_IS_LOOP_ACTIVE));
+        fclose(f);
+    }
     const float *in_l = block->audio_inputs[0].data32[0];
     const float *in_r = block->audio_inputs[0].data32[1];
     float *out_l = block->audio_outputs[0].data32[0];

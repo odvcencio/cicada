@@ -550,9 +550,12 @@ class ID. This file is specific to Cicada and the plugin.
 The worker renders 32-bit float audio at 48 kHz, compensates for reported
 latency and captures the main mono or stereo output. Instruments receive
 scheduled notes and velocities on the first event input. The schedule
-includes tempo changes. Effects receive a rendered track stem. The worker
-does not open the vendor's editor, automate controller lanes or send a
-host tempo map for synced effects. Use `--tail` for up to 30 seconds of
+includes tempo changes. Effects receive a rendered track stem. Every
+instrument and effect receives tempo, meter, bar and song position during
+live preview and freeze. In Studio, a looping playback range also sends the
+loop boundaries. Enable sync in a plugin that supports it to follow the
+song. Cicada does not open the vendor's editor or automate MIDI controller
+lanes. Use `--tail` for up to 30 seconds of
 release. Plugins can vary between renders. The saved WAV and its hash
 identify the take that plays in the score.
 

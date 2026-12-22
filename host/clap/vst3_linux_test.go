@@ -145,6 +145,63 @@ func TestVST3Bundle(t *testing.T) {
 		}
 	})
 
+	t.Run("transport across a tempo step and a live loop", func(t *testing.T) {
+		trace := filepath.Join(dir, "clock.txt")
+		t.Setenv("CICADA_TEST_CLOCK_TRACE", trace)
+		check := filepath.Join(dir, "check.clap")
+		compile(check, "-shared", "-fPIC", filepath.Join(source, "testdata", "effect.c"), "-lm")
+		score := filepath.Join(dir, "clock.cicada")
+		if err := os.WriteFile(score, []byte(`cicada 2
+tempo 120
+meter 3/4
+track bass fm_bass {}
+pattern riff { step = 1/4 c2 e2 g2 }
+scene a { bass = riff }
+scene b { bass = riff tempo = 90 }
+song { a b }
+`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		_, err := claphost.FreezeInstrument(ctx, claphost.FreezeOptions{ScorePath: score, Track: "bass", WorkerPath: worker, PluginPath: bundle, PluginID: synth.ID, Inserts: []claphost.Insert{{PluginPath: check}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slot, err := OpenSlot(ctx, SlotConfig{WorkerPath: worker, PluginPath: bundle, PluginID: synth.ID, Async: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer slot.Close()
+		if _, err := slot.AddInsert(ctx, check, claphost.PluginDescriptor{}, nil); err != nil {
+			t.Fatal(err)
+		}
+		pos := Transport{Tempo: 90, Beat: 3.5, Bar: 1, BarStart: 3, Numerator: 3, Denominator: 4, Frame: 88000, Playing: true, LoopStart: 3.5, LoopEnd: 5, LoopStartFrame: 88000, LoopEndFrame: 136000}
+		if err := slot.RenderAt(pos, nil, nil, nil, make([]float32, 64), make([]float32, 64)); err != nil {
+			t.Fatal(err)
+		}
+		if !slot.Pipeline().WaitIdle(2 * time.Second) {
+			t.Fatal("no live response")
+		}
+		buf, err := os.ReadFile(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, format := range []string{"vst3", "clap"} {
+			for _, marker := range []string{
+				"0 0.00000 0.00000 120.000 3/4 0.000 0.000 0",
+				"72000 3.00000 3.00000 90.000 3/4 0.000 0.000 0",
+				"72512 3.01600 3.00000 90.000 3/4 0.000 0.000 0",
+				"88000 3.50000 3.00000 90.000 3/4 3.500 5.000 1",
+			} {
+				if !strings.Contains(string(buf), format+" "+marker+"\n") {
+					t.Errorf("missing %s %s", format, marker)
+				} else {
+					t.Log(format, marker)
+				}
+			}
+		}
+	})
+
 	t.Run("freeze and restore", func(t *testing.T) {
 		score := filepath.Join(dir, "main.cicada")
 		original := []byte("cicada 2\ntempo 120\ntrack bass fm_bass {}\npattern riff { c2 . g2 . }\nscene main { bass = riff }\nsong { main }\n")

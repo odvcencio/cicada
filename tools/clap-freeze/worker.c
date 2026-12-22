@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "transport.h"
 
 enum { block_size = 512, max_ports = 16, max_param_overrides = 128 };
 
@@ -690,6 +691,8 @@ static int run_effect(const clap_plugin_factory_t *factory, int argc, char **arg
     for (uint64_t frame = 0; frame < total_frames;) {
         uint64_t remaining = total_frames - frame;
         uint32_t size = remaining > block_size ? block_size : (uint32_t)remaining;
+        clap_event_transport_t position;
+        const clap_event_transport_t *transport = offline_transport(frame, rate, &size, &position);
         for (uint32_t port = 0; port < input_count; ++port) {
             memset(input_pcm[port], 0, sizeof(input_pcm[port]));
             inputs[port].constant_mask = (port == primary_input && frame < input_frames) ? 0 : ((1u << inputs[port].channel_count) - 1u);
@@ -719,7 +722,7 @@ static int run_effect(const clap_plugin_factory_t *factory, int argc, char **arg
         }
         block.param_count = (frame == 0) ? override_count : 0;
         clap_process_t process = {
-            .steady_time = (int64_t)frame,
+            .transport = transport, .steady_time = (int64_t)frame,
             .frames_count = size,
             .audio_inputs = inputs,
             .audio_inputs_count = input_count,
@@ -1446,9 +1449,16 @@ static bool stream_handle_render(struct stream_context *sc, const uint8_t *req, 
         return write_error_reply(STREAM_OP_RENDER, -1, "too many inline events");
     bool has_input_audio = (flags & 1u) != 0;
     size_t expected = 12 + (size_t)inline_count * stream_wire_event_len + (has_input_audio ? (size_t)frames * 8 : 0);
-    if (expected != req_len)
+    bool timed = (flags & 2u) != 0;
+    if (expected + (timed ? transport_bytes : 0) != req_len)
         return write_error_reply(STREAM_OP_RENDER, -1, "render payload length mismatch");
 
+    clap_event_transport_t position;
+    if (timed) {
+        const uint8_t *row = req + expected;
+        if (!valid_marker(row)) return write_error_reply(STREAM_OP_RENDER, -1, "invalid plugin transport");
+        decode_transport(row, marker_frame(row), sc->sample_rate, &position);
+    }
     uint32_t total_events = sc->pending_count;
     if (total_events + inline_count > stream_max_events) {
         sc->pending_count = 0;
@@ -1578,6 +1588,7 @@ static bool stream_handle_render(struct stream_context *sc, const uint8_t *req, 
     clap_output_events_t out_events = {.try_push = discard_event};
 
     clap_process_t process = {
+        .transport = timed ? &position : NULL,
         .steady_time = (int64_t)sc->steady_time,
         .frames_count = frames,
         .audio_inputs = sc->input_count ? sc->inputs : NULL,
@@ -1818,6 +1829,11 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--stream") == 0)
         return run_stream_loop();
 
+    if (argc >= 4 && strcmp(argv[argc - 2], "-transport") == 0) {
+        if (!load_transport(argv[argc - 1])) return fail("invalid plugin transport map");
+        argc -= 2;
+    }
+
     bool list_mode = argc == 3 && strcmp(argv[1], "--list") == 0;
     bool params_mode = (argc == 3 || argc == 4) && (strcmp(argv[1], "-params") == 0 || strcmp(argv[1], "--params") == 0);
     bool effect_mode = argc >= 2 && (strcmp(argv[1], "-effect") == 0 || strcmp(argv[1], "--effect") == 0);
@@ -2051,6 +2067,8 @@ int main(int argc, char **argv) {
     for (uint64_t frame = 0; frame < frames + latency;) {
         uint64_t remaining = frames + latency - frame;
         uint32_t size = remaining > block_size ? block_size : (uint32_t)remaining;
+        clap_event_transport_t position;
+        const clap_event_transport_t *transport = offline_transport(frame, rate, &size, &position);
         block.events = events + next;
         block.param_count = (frame == 0) ? override_count : 0;
         uint32_t first = next;
@@ -2065,7 +2083,7 @@ int main(int argc, char **argv) {
             outputs[port].constant_mask = 0;
         }
         clap_process_t process = {
-            .steady_time = (int64_t)frame, .frames_count = size,
+            .transport = transport, .steady_time = (int64_t)frame, .frames_count = size,
             .audio_inputs = input_count ? &silent_input : NULL, .audio_inputs_count = input_count,
             .audio_outputs = outputs, .audio_outputs_count = output_count, .in_events = &in, .out_events = &out,
         };

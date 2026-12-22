@@ -1159,6 +1159,7 @@ type clapTapKeySlot struct {
 }
 
 type clapRenderState struct {
+	timing      pluginClock
 	bridge      atomic.Pointer[CLAPBridge]
 	taps        [blockFrames]engine.TapFrame
 	tapEngine   *engine.Engine
@@ -1445,6 +1446,7 @@ func (p *Player) renderCLAPSlots(frames int, entries []*clapSlotEntry) {
 		return
 	}
 	names := p.current.trackNames
+	pos := p.pluginPosition()
 	for _, entry := range entries {
 		dev := entry.dev()
 		if dev == nil {
@@ -1468,7 +1470,7 @@ func (p *Player) renderCLAPSlots(frames int, entries []*clapSlotEntry) {
 				tap := p.clap.taps[i].Tracks[trackIdx]
 				inL[i], inR[i] = tap.Left, tap.Right
 			}
-			if err := dev.Render(nil, inL, inR, outL, outR); err != nil {
+			if err := renderPlugin(dev, pos, nil, inL, inR, outL, outR); err != nil {
 				entry.setError(err.Error())
 				continue
 			}
@@ -1537,7 +1539,7 @@ func (p *Player) renderCLAPSlots(frames int, entries []*clapSlotEntry) {
 			}
 			outL := p.clap.outL[:frames]
 			outR := p.clap.outR[:frames]
-			if err := dev.Render(p.clap.blockEvents, nil, nil, outL, outR); err != nil {
+			if err := renderPlugin(dev, pos, p.clap.blockEvents, nil, nil, outL, outR); err != nil {
 				entry.setError(err.Error())
 				// Finding 8: ownership was deleted when these releases
 				// were queued, so dropping the block strands the notes.

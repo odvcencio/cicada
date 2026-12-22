@@ -27,6 +27,8 @@ const (
 // callback; in production it performs the blocking worker RPC.
 type RenderFunc func(events []Event, inL, inR, outL, outR []float32) error
 
+type timedRenderFunc func(Transport, []Event, []float32, []float32, []float32, []float32) error
+
 // PipelineConfig bounds a Pipeline. All buffers are allocated once from
 // these values: steady-state Submit calls neither allocate nor lock.
 type PipelineConfig struct {
@@ -36,6 +38,7 @@ type PipelineConfig struct {
 	MaxEvents     int
 	Mode          PipelineMode
 	Render        RenderFunc
+	renderAt      timedRenderFunc
 }
 
 // PipelineStats is a snapshot of the pipeline counters. Underruns counts
@@ -73,6 +76,7 @@ type PipelineStats struct {
 // as a delivered one (aligned dry for effects, silence for instruments),
 // so no block is ever heard twice.
 type PipelineBlock struct {
+	transport  Transport
 	Events     []Event
 	InL, InR   []float32 // dry input; for instruments pass the tap dry here and the worker still receives nil
 	OutL, OutR []float32
@@ -169,6 +173,7 @@ func (r *spscRing) peek() (uint32, bool) {
 func (r *spscRing) empty() bool { return r.head.Load() == r.tail.Load() }
 
 type pipelineSlot struct {
+	transport  Transport
 	seq        uint64
 	framePos   int64
 	generation uint64
@@ -187,7 +192,10 @@ type pipelineSlot struct {
 	outL, outR []float32
 }
 
-type renderFuncHolder struct{ fn RenderFunc }
+type renderFuncHolder struct {
+	fn RenderFunc
+	at timedRenderFunc
+}
 
 type admissionHolder struct{ b EventAdmission }
 
@@ -249,7 +257,7 @@ type Pipeline struct {
 
 // NewPipeline allocates every buffer the pipeline will ever use.
 func NewPipeline(cfg PipelineConfig) (*Pipeline, error) {
-	if cfg.Render == nil {
+	if cfg.Render == nil && cfg.renderAt == nil {
 		return nil, errors.New("pipeline render func is required")
 	}
 	if cfg.MaxFrames == 0 {
@@ -284,7 +292,7 @@ func NewPipeline(cfg PipelineConfig) (*Pipeline, error) {
 		done:    make(chan struct{}),
 		exited:  make(chan struct{}),
 	}
-	p.renderFn.Store(&renderFuncHolder{fn: cfg.Render})
+	p.renderFn.Store(&renderFuncHolder{fn: cfg.Render, at: cfg.renderAt})
 	p.openSlot = -1
 	p.slots = make([]pipelineSlot, cfg.Blocks)
 	for i := range p.slots {
@@ -378,7 +386,10 @@ func (p *Pipeline) workerLoop() {
 				inR = slot.inR[:slot.frames]
 			}
 			var err error
-			if holder == nil || holder.fn == nil {
+			if holder != nil && holder.at != nil {
+				err = holder.at(slot.transport, slot.events[:slot.eventCount], inL, inR,
+					slot.outL[:slot.frames], slot.outR[:slot.frames])
+			} else if holder == nil || holder.fn == nil {
 				err = errors.New("pipeline has no render func")
 			} else {
 				err = holder.fn(slot.events[:slot.eventCount], inL, inR,
@@ -650,6 +661,7 @@ func (p *Pipeline) PublishReservation(res PipelineReservation, block PipelineBlo
 		n = p.cfg.MaxEvents
 	}
 	slot.eventCount = n
+	slot.transport = block.transport
 	if block.InL != nil {
 		copy(slot.inL, block.InL)
 	} else {

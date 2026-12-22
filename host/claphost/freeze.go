@@ -306,6 +306,7 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 	runCtx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
 
+	timeline := filepath.Join(stageDir, "transport")
 	rawOut := filepath.Join(stageDir, "audio.f32")
 	savedState := filepath.Join(stageDir, "state")
 
@@ -337,7 +338,10 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		tailFrames := int64(opts.Tail) * SampleRate / int64(time.Second)
 		frames = hdr.Frames + tailFrames
 
-		latency, err = renderEffect(runCtx, worker, Insert{
+		if err = writeTransport(timeline, p, frames); err != nil {
+			return nil, err
+		}
+		latency, err = renderEffect(runCtx, worker, timeline, Insert{
 			PluginPath: absPlugin, PluginID: pluginID, Params: opts.Params, StatePath: opts.StatePath,
 		}, rawIn, rawOut, savedState, tailFrames)
 		if err != nil {
@@ -353,10 +357,14 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		if err := WriteNoteSchedule(schedPath, frames, events); err != nil {
 			return nil, err
 		}
+		if err = writeTransport(timeline, p, frames); err != nil {
+			return nil, err
+		}
 		args := []string{absPlugin, pluginID, schedPath, preset, rawOut, savedState}
 		for _, param := range opts.Params {
 			args = append(args, "-param", fmt.Sprintf("%s=%s", param.ID, strconv.FormatFloat(param.Value, 'g', -1, 64)))
 		}
+		args = append(args, "-transport", timeline)
 		cmd := exec.CommandContext(runCtx, worker, args...)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -405,7 +413,7 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		}
 	}()
 
-	rawOut, err = result.renderInserts(runCtx, worker, stageDir, rawOut, opts.Inserts)
+	rawOut, err = result.renderInserts(runCtx, worker, timeline, stageDir, rawOut, opts.Inserts)
 	if err != nil {
 		return nil, err
 	}
