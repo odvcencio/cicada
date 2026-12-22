@@ -1333,8 +1333,10 @@ changes are saved and recompiled. Finish a vocal take before changing saved
 mixer settings. See [track inserts](../audio/mix-chain.md#track-inserts) for
 processor syntax and supported controls.
 
-In **Device → CLAP and VST3 plugins**, select a trusted Linux plugin or
-enter its path and click **Inspect**. If the bundle contains several
+In **Device → CLAP and VST3 plugins** (**CLAP, VST3 and Audio Units** on
+macOS), select a trusted plugin or enter its path and click **Inspect**.
+On macOS, try **CoreAudio** for [Apple's built-in instruments and effects](exporting.md#play-an-audio-unit-on-macos).
+If the bundle contains several
 plugins, choose one under **Plugin in bundle**. Use **Instrument** to play
 the track's notes or **Effect** to process its sound. VST3 controls run
 from 0 to 1. **Live preview** starts a separate worker. Use **Test note**

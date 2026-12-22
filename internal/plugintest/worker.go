@@ -17,7 +17,7 @@ func WorkerArgs(root string) []string {
 	src := filepath.Join(root, "tools", "clap-freeze", "worker.c")
 	switch runtime.GOOS {
 	case "darwin":
-		return []string{src, "-framework", "CoreFoundation"}
+		return []string{src, "-framework", "CoreFoundation", "-framework", "AudioToolbox"}
 	case "windows":
 		return []string{src, "-lshell32"}
 	default:

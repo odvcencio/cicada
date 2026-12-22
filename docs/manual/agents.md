@@ -1309,16 +1309,17 @@ export loud { loudness = -9LUFS true_peak = -1dBTP normalize = off }
 
 ## plugin --json
 
-The [Linux plugin commands](exporting.md#freeze-a-clap-or-vst3-plugin)
+The [plugin commands](exporting.md#freeze-a-clap-or-vst3-plugin)
 return `cicada.plugin.v1`. Read `error.code` and `error.message` on failure.
 
 1. `plugin list --json` returns installed files in `plugins`. Each entry
-   includes `format` (`clap` or `vst3`), binary `path`, optional `bundle`,
+   includes `format` (`clap`, `vst3` or `au`), binary `path`, optional `bundle`,
    `sha256` and `size` in bytes. An absent list means no matches.
 2. `plugin inspect PATH --json` runs the trusted plugin in a worker.
    Choose a class by `descriptors[].id` and `features` (`instrument` or
    `audio-effect`). Pass `--id` to inspect a single class. Use numeric
    parameter IDs, skip read-only controls and respect `min` and `max`.
+   On macOS, [Audio Unit IDs](exporting.md#play-an-audio-unit-on-macos) may contain spaces. Keep them intact.
 3. `plugin freeze SCORE --track TRACK --plugin PATH --json` writes the
    audio and reports `format`, `plugin_id`, `plugin_sha256`, `wav`, `wav_sha256`,
    `frames`, `rate`, `metadata_file` and any saved `state`. Use `--effect` for

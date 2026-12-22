@@ -261,7 +261,7 @@ func (u *pluginsUI) bind() {
 		case "inspect":
 			path := u.selectedPluginPath()
 			if path == "" {
-				u.setStatus("Choose a plugin or enter a .clap or .vst3 path.", true)
+				u.setStatus("Choose a plugin or enter the path to its file or bundle.", true)
 				return
 			}
 			go u.inspectPlugin(path, "")
@@ -534,7 +534,7 @@ func (u *pluginsUI) loadState() {
 		return
 	}
 	if len(st.Plugins) == 0 {
-		u.setStatus("No CLAP or VST3 plugins found. Enter a plugin path to inspect it.", false)
+		u.setStatus("No plugins found. Enter a plugin path to inspect it.", false)
 		return
 	}
 	u.setStatus(fmt.Sprintf("Found %d %s.", len(st.Plugins), map[bool]string{true: "plugin", false: "plugins"}[len(st.Plugins) == 1]), false)

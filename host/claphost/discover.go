@@ -56,6 +56,15 @@ func DefaultSearchDirs() []string {
 			}
 		}
 	}
+	if runtime.GOOS == "darwin" {
+		if home != "" {
+			dirs = append(dirs, filepath.Join(home, "Library", "Audio", "Plug-Ins", "Components"))
+		}
+		// Other directories under /System/Library/Components contain codecs,
+		// menu extras and services that are not audio plugins.
+		dirs = append(dirs, "/Library/Audio/Plug-Ins/Components",
+			"/System/Library/Components/CoreAudio.component", "/System/Library/Components/AudioDSP.component")
+	}
 	return dedupeDirs(dirs)
 }
 
@@ -85,7 +94,8 @@ func DiscoverInDirs(dirs ...string) ([]DiscoveredPlugin, error) {
 			name := d.Name()
 			ext := strings.ToLower(filepath.Ext(name))
 			// The search roots ~/.clap and ~/.vst3 are directories, not bundles.
-			if len(name) == len(ext) || (ext != ".clap" && ext != ".vst3") {
+			unit := runtime.GOOS == "darwin" && ext == ".component"
+			if len(name) == len(ext) || (ext != ".clap" && ext != ".vst3" && !unit) {
 				return nil
 			}
 			stat, err := os.Stat(path)
@@ -101,7 +111,7 @@ func DiscoverInDirs(dirs ...string) ([]DiscoveredPlugin, error) {
 				}
 				return nil
 			}
-			if stat.Mode().IsRegular() {
+			if !unit && stat.Mode().IsRegular() {
 				addDiscovered(&plugins, seen, name, path, "")
 			}
 			return nil
@@ -143,7 +153,7 @@ func addDiscovered(dst *[]DiscoveredPlugin, seen map[string]bool, rawName, fileP
 		}
 	}
 	*dst = append(*dst, DiscoveredPlugin{
-		Format: strings.ToLower(filepath.Ext(rawName)[1:]),
+		Format: pluginFormat(rawName),
 		Name:   base,
 		Path:   abs,
 		Bundle: bundle,
@@ -179,7 +189,10 @@ func pluginFormat(binary string) string {
 	if filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {
 		binary = filepath.Dir(filepath.Dir(dir))
 	}
-	if ext := strings.ToLower(filepath.Ext(binary)); ext == ".vst3" || ext == ".so" {
+	switch strings.ToLower(filepath.Ext(binary)) {
+	case ".component":
+		return "au"
+	case ".vst3", ".so":
 		return "vst3"
 	}
 	return "clap"
@@ -222,6 +235,10 @@ func resolveBundleBinary(bundleDir string) (string, bool) {
 			return "", false
 		case "darwin":
 		default:
+			return "", false
+		}
+	case ".component":
+		if runtime.GOOS != "darwin" {
 			return "", false
 		}
 	case ".clap":

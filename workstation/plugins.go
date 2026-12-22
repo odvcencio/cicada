@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -12,6 +13,13 @@ import (
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/server"
 )
+
+func pluginRackTitle() string {
+	if runtime.GOOS == "darwin" {
+		return "CLAP, VST3 and Audio Units"
+	}
+	return "CLAP and VST3 plugins"
+}
 
 func (s *studioApp) mountPluginRoutes(app *server.App) {
 	app.Mount("GET /api/plugins", http.HandlerFunc(s.proxyPluginsGet))
@@ -179,7 +187,7 @@ func (s *studioApp) deviceCLAPPluginsRack(ctx *server.Context, v workspace, csrf
 					field("Custom path", gosx.El("input", gosx.Attrs(
 						gosx.Attr("type", "text"),
 						gosx.Attr("data-clap-field", "custom-path"),
-						gosx.Attr("placeholder", "Path to .clap or .vst3"),
+						gosx.Attr("placeholder", "Path to plugin or bundle"),
 						gosx.Attr("aria-label", "Custom plugin path"),
 						gosx.Attr("spellcheck", "false"),
 						gosx.BoolAttr("data-studio-view-control"),
@@ -198,7 +206,7 @@ func (s *studioApp) deviceCLAPPluginsRack(ctx *server.Context, v workspace, csrf
 					field("Insert effect", gosx.El("select", gosx.Attrs(gosx.Attr("data-clap-field", "insert"), gosx.BoolAttr("data-studio-view-control")))),
 					button("add-insert", "Add effect"),
 				),
-				gosx.El("input", gosx.Attrs(gosx.Attr("data-clap-field", "insert-path"), gosx.Attr("aria-label", "Effect path"), gosx.Attr("placeholder", "Path to .clap or .vst3"), gosx.BoolAttr("data-studio-view-control"), gosx.BoolAttr("hidden"))),
+				gosx.El("input", gosx.Attrs(gosx.Attr("data-clap-field", "insert-path"), gosx.Attr("aria-label", "Effect path"), gosx.Attr("placeholder", "Path to plugin or bundle"), gosx.BoolAttr("data-studio-view-control"), gosx.BoolAttr("hidden"))),
 				gosx.El("select", gosx.Attrs(gosx.Attr("data-clap-field", "insert-class"), gosx.Attr("aria-label", "Effect in bundle"), gosx.BoolAttr("data-studio-view-control"), gosx.BoolAttr("hidden"))),
 				gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form"), gosx.BoolAttr("data-insert-actions"), gosx.BoolAttr("hidden")),
 					button("earlier", "Move earlier"), button("later", "Move later"), button("bypass-insert", "Bypass effect"), button("remove-insert", "Remove"), button("restart-insert", "Restart effect"),
@@ -224,7 +232,7 @@ func (s *studioApp) deviceCLAPPluginsRack(ctx *server.Context, v workspace, csrf
 				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "unfreeze"), gosx.BoolAttr("hidden")), gosx.Text("Unfreeze")),
 			),
 			gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.Attr("role", "status"), gosx.BoolAttr("data-clap-frozen-info"), gosx.BoolAttr("hidden"))),
-			gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.Attr("role", "status"), gosx.BoolAttr("data-clap-status")), gosx.Text("Scanning for CLAP and VST3 plugins…")),
+			gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.Attr("role", "status"), gosx.BoolAttr("data-clap-status")), gosx.Text("Scanning for plugins…")),
 		),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "clap-params"), gosx.BoolAttr("data-clap-params"))),
 		gosx.El("section", gosx.Attrs(gosx.Attr("class", "plugin-lane"), gosx.Attr("aria-label", "Plugin automation"), gosx.BoolAttr("data-plugin-lane"), gosx.BoolAttr("hidden")),

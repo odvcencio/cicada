@@ -581,17 +581,17 @@ cicada plugin freeze <score.cicada> --track <track> --plugin <plugin> [--id <id>
 cicada plugin freeze <score.cicada> --track <track> --preset <name> [--tail <duration>] [--out <dir>] [--write] [--json]
 cicada plugin unfreeze <score.cicada> --track <track> [--write] [--json]
 
-discover, inspect, freeze and unfreeze CLAP and VST3 plugins
+discover, inspect, freeze and unfreeze CLAP, VST3 and Audio Unit plugins
 
 Flags:
   --dir <path>      explicit plugin search directory (repeatable)
   --id <id>         plugin ID within a module
   --track <name>    score track to freeze or unfreeze
-  --plugin <file>   trusted CLAP file or Linux VST3 bundle
+  --plugin <file>   trusted CLAP, VST3 or macOS Audio Unit plugin
   --effect          host the plugin as a stereo audio effect
   --param <id=val>  parameter override (repeatable)
   --automate <lane> linear or hold automation in quarter notes, e.g. Gain=0:0,4:1 or Gain=hold@0:0,4:1
-  --state <file>    saved .clap-state or .vst3-state file
+  --state <file>    saved .clap-state, .vst3-state or .au-state file
   --preset <name>   use a trusted local Studio chain preset
   --insert <file>   append an effect (up to 8). Following --id, --param, --automate and --state apply to it
   --tail <duration> ring-out tail duration, 0s to 30s (default 2s)
@@ -600,7 +600,7 @@ Flags:
   --json            write structured JSON output (schema cicada.plugin.v1)
   --help            show this help
 
-Build the Linux worker with make build-plugin-worker. Freeze runs a trusted plugin in a separate process and writes a 48 kHz float32 WAV, metadata and optional state. Use --write to update the edition-2 score.
+Build the native worker with make build-plugin-worker. On macOS, select an AUv2 .component bundle. Freeze runs a trusted plugin in a separate process and writes a 48 kHz float32 WAV, metadata and optional state. Use --write to update the edition-2 score.
 
 ### midi
 cicada midi <score.cicada> [flags]

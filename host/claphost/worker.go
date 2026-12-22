@@ -199,9 +199,9 @@ func Inspect(workerPath, pluginPath, pluginID string) (*InspectResult, error) {
 		PluginID:     pluginID,
 		Plugins:      plugins,
 	}
-	// A VST3 bundle can expose hundreds of classes. Do not instantiate them
+	// A VST3 or Audio Unit bundle can expose many classes. Do not instantiate them
 	// all to populate a picker. Fetch controls only after a class is selected.
-	if result.Format == "vst3" && pluginID == "" && len(plugins) > 1 {
+	if (result.Format == "vst3" || result.Format == "au") && pluginID == "" && len(plugins) > 1 {
 		return result, nil
 	}
 	if pluginID != "" {
@@ -303,7 +303,7 @@ func ChoosePlugin(plugins []PluginDescriptor, wantFeature string) (string, error
 
 func prepareWorkerAndPlugin(workerPath, pluginPath string) (string, string, string, error) {
 	if strings.TrimSpace(pluginPath) == "" {
-		return "", "", "", fmt.Errorf("choose a CLAP or VST3 plugin")
+		return "", "", "", fmt.Errorf("choose a plugin file or bundle")
 	}
 	worker, err := FindWorker(workerPath)
 	if err != nil {

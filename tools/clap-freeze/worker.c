@@ -967,6 +967,9 @@ static void write_f32_le(uint8_t *p, float v) {
 }
 
 #include "vst3.h"
+#ifdef __APPLE__
+#include "audio_unit.h"
+#endif
 
 static const clap_plugin_entry_t *open_entry(void *library, const char *path) {
 #ifdef __APPLE__
@@ -975,6 +978,11 @@ static const clap_plugin_entry_t *open_entry(void *library, const char *path) {
 #endif
     const char *ext = strrchr(path, '.');
     const clap_plugin_entry_t *entry;
+#ifdef __APPLE__
+    if (ext && streq_ci(ext, ".component")) {
+        entry = au_open(library, path);
+    } else
+#endif
     if (ext && (streq_ci(ext, ".vst3") || streq_ci(ext, ".so"))) {
         entry = vst_open(library, path);
     } else {
@@ -1153,14 +1161,14 @@ static bool stream_handle_open(struct stream_context *sc, const uint8_t *req, ui
         free(plugin_path);
         free(plugin_id);
         stream_close_plugin(sc);
-        return write_error_reply(STREAM_OP_OPEN, -1, "no compatible CLAP or VST3 entry");
+        return write_error_reply(STREAM_OP_OPEN, -1, "no compatible plugin entry");
     }
     sc->factory = sc->entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
     if (!sc->factory) {
         free(plugin_path);
         free(plugin_id);
         stream_close_plugin(sc);
-        return write_error_reply(STREAM_OP_OPEN, -1, "the file exposes no CLAP plugins");
+        return write_error_reply(STREAM_OP_OPEN, -1, "the file exposes no compatible plugins");
     }
 
     const char *chosen_id = plugin_id;
@@ -1372,6 +1380,15 @@ static bool stream_handle_set_param(struct stream_context *sc, const uint8_t *re
         clap_param_info_t info = {0};
         if (!stream_resolve_param(sc->plugin, pid, val, &info))
             return write_error_reply(STREAM_OP_SET_PARAM, -1, "unknown or out-of-range parameter");
+#ifdef __APPLE__
+        // AU setters can run between renders. Capture a manual change even
+        // when the user saves a preset before starting playback.
+        if (sc->processing && sc->entry == &au_entry) {
+            if (AudioUnitSetParameter(au(sc->plugin)->unit, pid, kAudioUnitScope_Global, 0, (Float32)val, 0))
+                return write_error_reply(STREAM_OP_SET_PARAM, -1, "the Audio Unit rejected this value");
+            continue;
+        }
+#endif
         if (sc->processing) {
             struct stream_event ev = {
                 .kind = STREAM_EVENT_PARAM,
@@ -1888,11 +1905,11 @@ int main(int argc, char **argv) {
     const clap_plugin_entry_t *entry = open_entry(library, plugin_path);
     if (!entry) {
         close_module(library);
-        return fail("no compatible CLAP or VST3 entry");
+        return fail("no compatible plugin entry");
     }
     const clap_plugin_factory_t *factory = entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
     if (!factory)
-        return fail("the file exposes no CLAP plugins");
+        return fail("the file exposes no compatible plugins");
 
     if (list_mode) {
         int status = list_plugins(factory);
@@ -2163,6 +2180,9 @@ int main(int argc, char **argv) {
     }
     const char *dialect = clap_notes ? "clap" : "midi1";
     if (entry == &vst_entry) dialect = "vst3";
+#ifdef __APPLE__
+    if (entry == &au_entry) dialect = "au";
+#endif
     plugin->destroy(plugin);
     entry->deinit();
     close_module(library);

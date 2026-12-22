@@ -462,8 +462,10 @@ On Linux, macOS or Windows, play a track through an installed instrument
 or effect and save the result as a stereo WAV. Anyone with the score and
 its audio files can then play the frozen track without installing the plugin.
 
-1. Build the CLI and optional worker from the checkout. Both interface
-   headers are included.
+1. Build the CLI and worker from the checkout. Use a native C compiler.
+   On Windows, use a Bash shell with Make and MinGW-w64. Build the CLI with
+   `go build -o build/cicada.exe ./cmd/cicada` and the worker with
+   `make build-plugin-worker`. On Linux and macOS, run
 
    ```sh
    make build-core build-plugin-worker
@@ -511,7 +513,7 @@ build/cicada plugin freeze my-song/main.cicada --track bass \
 The first plugin can also be an effect on the original track. Pass
 `--effect` in that case. Add up to eight inserts in either mode. Each
 `--id`, `--param` or `--state` applies to the most recent plugin. You can mix
-CLAP and VST3 and use the same effect more than once. Cicada saves each
+plugin formats and use the same effect more than once. Cicada saves each
 instance's state separately when supported. It compensates for the latency
 of each stage and applies one tail to the whole chain.
 
@@ -545,10 +547,32 @@ playback, including after a seek. It takes precedence over `--param`.
 
 Repeat `--automate` for up to eight controls per plugin and 128 points
 per control. Use the name or numeric ID from `plugin inspect`. Pick a
-visible, writable parameter marked automatable. VST3 uses 0 to 1 and
-CLAP uses its reported range. Cicada sends breakpoints at their sample
+visible, writable parameter marked automatable. VST3 uses 0 to 1.
+CLAP and Audio Units use their reported ranges. Cicada sends breakpoints at their sample
 offsets and updates ramps every 32 samples or sooner at block boundaries.
 Plugins can smooth or quantize these changes.
+
+### Play an Audio Unit on macOS
+
+This example plays Apple's DLS synthesizer through AUDelay. The delay
+mix rises from 6% to 30% over the first two quarter notes. Keep the space
+after `dls` inside the quoted ID.
+
+```sh
+au=/System/Library/Components/CoreAudio.component
+build/cicada plugin inspect "$au"
+build/cicada plugin inspect "$au" --id aufx.dely.appl
+build/cicada plugin freeze my-song/main.cicada --track keys \
+  --plugin "$au" --id 'aumu.dls .appl' \
+  --insert "$au" --id aufx.dely.appl --param 1=0.2 --param 2=32 \
+  --automate '0=0:6,2:30' --tail 900ms --json
+```
+
+Cicada hosts native AUv2 instruments and effects that expose their factory
+in a `.component` bundle and accept stereo, non-interleaved float audio.
+It reads global parameters in the unit's own range. Pick a class by ID if
+a bundle contains several. AUv3 app extensions and older components without
+an exported factory are unsupported.
 
 ### Run Windows plugins from WSL
 
@@ -579,7 +603,7 @@ plugin built for its operating system and processor.
 | --- | --- |
 | Linux | `~/.vst3`, `/usr/local/lib/vst3`, `/usr/lib/vst3` and the corresponding `clap` directories |
 | Windows | `VST3` and `CLAP` under `%CommonProgramFiles%` and `%LOCALAPPDATA%\Programs\Common` |
-| macOS | `VST3` and `CLAP` under `~/Library/Audio/Plug-Ins` and `/Library/Audio/Plug-Ins` |
+| macOS | `VST3`, `CLAP` and `Components` under `~/Library/Audio/Plug-Ins` and `/Library/Audio/Plug-Ins`, plus Apple's `CoreAudio.component` and `AudioDSP.component` |
 
 Set `VST3_PATH` or `CLAP_PATH` to add directories. Separate them with a
 semicolon on Windows or a colon on Linux and macOS. Use
@@ -588,14 +612,14 @@ semicolon on Windows or a colon on Linux and macOS. Use
 puts the binary for a 64-bit Intel or AMD machine in
 `Name.vst3/Contents/x86_64-linux/Name.so`.
 
-If a VST3 file exposes several plugins, `inspect` first lists the classes.
+If a VST3 or Audio Unit bundle contains several plugins, `inspect` first lists the classes.
 Pass `--id` with the chosen class ID to inspect its controls.
 Use the parameter IDs or names from `inspect` and repeat `--param` for
 each change. VST3 values range from 0 to 1. The display text can use
-different units. CLAP values use the ranges reported by the plugin.
-Pass `--state` a saved `.vst3-state` or `.clap-state` file to recall settings
-before applying overrides. Cicada saves the VST3 processor state with its
-class ID. This file is specific to Cicada and the plugin.
+different units. CLAP and Audio Unit values use the plugin's reported range.
+Pass `--state` a saved `.vst3-state`, `.clap-state` or `.au-state` file to
+recall settings before applying overrides. Cicada stores the class ID with
+VST3 and Audio Unit state. These files are specific to Cicada and the plugin.
 
 The worker renders 32-bit float audio at 48 kHz, compensates for reported
 latency and captures the main mono or stereo output. Instruments receive

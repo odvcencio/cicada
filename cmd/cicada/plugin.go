@@ -163,7 +163,7 @@ func runPluginList(args []string, asJSON bool, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if len(plugins) == 0 {
-		fmt.Fprintln(stdout, "no CLAP or VST3 plugins found")
+		fmt.Fprintln(stdout, "no compatible plugins found")
 		return 0
 	}
 	for _, p := range plugins {
@@ -224,7 +224,7 @@ func runPluginInspect(args []string, asJSON bool, stdout, stderr io.Writer) int 
 		return 0
 	}
 	fmt.Fprintf(stdout, "plugin: %s (sha256:%s)\n", res.Plugin, res.PluginSHA256)
-	if res.Format == "vst3" && len(res.Plugins) > 1 && res.PluginID == "" {
+	if (res.Format == "vst3" || res.Format == "au") && len(res.Plugins) > 1 && res.PluginID == "" {
 		fmt.Fprintln(stdout, "Pass --id to inspect controls for one of these plugins.")
 	}
 	for _, p := range res.Plugins {
@@ -277,7 +277,7 @@ func runPluginFreeze(args []string, asJSON bool, stdout, stderr io.Writer) int {
 		case arg == "--plugin" || strings.HasPrefix(arg, "--plugin="):
 			v, ok := takeValue("--plugin")
 			if !ok {
-				return writePluginError(asJSON, stdout, stderr, 2, "usage", "--plugin requires a CLAP or VST3 path")
+				return writePluginError(asJSON, stdout, stderr, 2, "usage", "--plugin requires a plugin file or bundle")
 			}
 			pluginPath = v
 		case arg == "--preset" || strings.HasPrefix(arg, "--preset="):

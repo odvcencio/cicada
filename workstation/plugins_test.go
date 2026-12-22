@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -162,8 +163,12 @@ func TestPluginProxyRoutesAndCSRF(t *testing.T) {
 func TestDeviceDockRendersCLAPPluginsRack(t *testing.T) {
 	address, client, _ := testPluginApp(t)
 	page := getPage(t, client, address+"/studio?dock=device&deviceTrack=bass")
+	title := "CLAP and VST3 plugins"
+	if runtime.GOOS == "darwin" {
+		title = "CLAP, VST3 and Audio Units"
+	}
 	for _, want := range []string{
-		`CLAP and VST3 plugins`,
+		title,
 		`data-clap-field="class"`,
 		`data-plugin-chain`,
 		`data-plugin-lane`, `data-lane-plot`, `data-clap-action="lane-apply"`, `data-clap-action="lane-clear"`,

@@ -125,7 +125,7 @@ CLAP_INCLUDE ?= tools/clap-freeze/include
 PLUGIN_OUTPUT_DIR ?= build
 PLUGIN_OS ?= $(shell go env GOOS)
 PLUGIN_LIBS_linux = -ldl -lm
-PLUGIN_LIBS_darwin = -framework CoreFoundation
+PLUGIN_LIBS_darwin = -framework CoreFoundation -framework AudioToolbox
 PLUGIN_LIBS_windows = -lshell32
 PLUGIN_SUFFIX_windows = .exe
 build-plugin-worker:
