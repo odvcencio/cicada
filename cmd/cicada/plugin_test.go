@@ -309,6 +309,12 @@ func TestStudioPluginsEndpointsLivePreviewAndUndoSafety(t *testing.T) {
 		t.Fatal("no insert")
 	}
 	id := fx.Inserts[0].ID
+	points := []map[string]float64{{"beat": 0, "value": .1}, {"beat": 2.5, "value": .7}}
+	preview("set_automation", map[string]any{"param_id": 1, "points": points, "curve": "linear"}, 409)
+	preview("set_automation", map[string]any{"slot_generation": fx.Generation, "param_id": 1, "points": points, "curve": "linear"}, 200)
+	preview("set_automation", map[string]any{"slot_generation": fx.Generation, "insert_id": id, "param_id": 1, "points": points, "curve": "hold"}, 200)
+	preview("set_automation", map[string]any{"slot_generation": fx.Generation, "insert_id": id, "param_id": 1, "points": points, "curve": "unknown"}, 422)
+	preview("set_param", map[string]any{"insert_id": id, "param_id": 1, "value": .9}, 422)
 	preview("set_param", map[string]any{"insert_id": id, "param_id": 0, "value": 1.25}, 200)
 	fx = preview("add_insert", map[string]any{"plugin": effectFile}, 200)
 	if len(fx.Inserts) != 2 {
@@ -326,6 +332,14 @@ func TestStudioPluginsEndpointsLivePreviewAndUndoSafety(t *testing.T) {
 	loaded := preview("load_preset", map[string]any{"preset": "Two instances"}, 200)
 	if len(loaded.Inserts) != 2 || !loaded.Inserts[0].Bypass || loaded.Inserts[1].Parameters[0].Value != 1.25 || loaded.Generation == fx.Generation {
 		t.Fatalf("bad recall: %+v", loaded)
+	}
+	if len(loaded.Automation) != 1 || loaded.Automation[0].Curve != "linear" || len(loaded.Inserts[1].Automation) != 1 || loaded.Inserts[1].Automation[0].Curve != "hold" || loaded.Inserts[1].Automation[0].Points[1].Beat != 2.5 {
+		t.Fatalf("preset lost automation: %+v", loaded)
+	}
+	preview("clear_automation", map[string]any{"slot_generation": fx.Generation, "param_id": 1}, 409)
+	cleared := preview("clear_automation", map[string]any{"slot_generation": loaded.Generation, "param_id": 1}, 200)
+	if len(cleared.Automation) != 0 || len(cleared.Inserts[1].Automation) != 1 {
+		t.Fatal("cleared wrong lane")
 	}
 	preview("remove_insert", map[string]any{"insert_id": id}, 422)
 	preview("add_insert", map[string]any{"slot_generation": fx.Generation, "plugin": effectFile}, 409)
@@ -396,7 +410,7 @@ func TestStudioPluginsEndpointsLivePreviewAndUndoSafety(t *testing.T) {
 		t.Fatalf("unexpected freeze write resp: %+v", freezeResp)
 	}
 	frozenDisk, _ := os.ReadFile(scorePath)
-	if frozen := readFrozenTracksFromScore(frozenDisk)["bass"]; len(frozen.Inserts) != 1 || frozen.Inserts[0].Params[0].Value != 1.25 || frozen.Inserts[0].StateSHA256 == "" {
+	if frozen := readFrozenTracksFromScore(frozenDisk)["bass"]; len(frozen.Inserts) != 1 || len(frozen.Inserts[0].Automation) != 1 || len(frozen.Automation) != 0 || frozen.Inserts[0].Params[0].Value != 1.25 || frozen.Inserts[0].StateSHA256 == "" {
 		t.Fatalf("frozen chain does not match active effects: %+v", frozen)
 	}
 	if !strings.Contains(string(frozenDisk), "cicada-clap-freeze") {

@@ -12,15 +12,16 @@ import (
 )
 
 type studioInsertView struct {
-	ID         uint64                   `json:"insert_id"`
-	Name       string                   `json:"plugin_name"`
-	Plugin     string                   `json:"plugin"`
-	PluginID   string                   `json:"plugin_id"`
-	Bypass     bool                     `json:"bypass"`
-	State      string                   `json:"state"`
-	LastError  string                   `json:"last_error,omitempty"`
-	Latency    uint32                   `json:"latency_frames"`
-	Parameters []claphost.ParameterInfo `json:"parameters,omitempty"`
+	Automation []claphost.AutomationLane `json:"automation,omitempty"`
+	ID         uint64                    `json:"insert_id"`
+	Name       string                    `json:"plugin_name"`
+	Plugin     string                    `json:"plugin"`
+	PluginID   string                    `json:"plugin_id"`
+	Bypass     bool                      `json:"bypass"`
+	State      string                    `json:"state"`
+	LastError  string                    `json:"last_error,omitempty"`
+	Latency    uint32                    `json:"latency_frames"`
+	Parameters []claphost.ParameterInfo  `json:"parameters,omitempty"`
 }
 
 func livePluginParameters(slot *clap.Slot, catalog []claphost.ParameterInfo) []claphost.ParameterInfo {
@@ -51,7 +52,7 @@ func liveInserts(head *clap.Slot) []studioInsertView {
 		views = append(views, studioInsertView{
 			ID: fx.ID, Name: fx.Name, Plugin: info.PluginPath, PluginID: info.PluginID, Bypass: fx.Bypass,
 			State: fx.Slot.State().String(), LastError: fx.Slot.LastError(), Latency: info.LatencyFrames,
-			Parameters: livePluginParameters(fx.Slot, fx.Parameters),
+			Parameters: livePluginParameters(fx.Slot, fx.Parameters), Automation: fx.Slot.Automation(),
 		})
 	}
 	return views
@@ -69,7 +70,7 @@ func captureInserts(head *clap.Slot) ([]claphost.Insert, error) {
 			return captured, fmt.Errorf("insert %d (%s) is unavailable. Restart or bypass it before freezing", i+1, fx.Name)
 		}
 		info := fx.Slot.Info()
-		effect := claphost.Insert{PluginPath: info.PluginPath, PluginID: info.PluginID, PluginSHA256: info.PluginSHA256, Params: fx.Slot.Overrides()}
+		effect := claphost.Insert{Automation: fx.Slot.Automation(), PluginPath: info.PluginPath, PluginID: info.PluginID, PluginSHA256: info.PluginSHA256, Params: fx.Slot.Overrides()}
 		if info.HasState {
 			state, err := captureFreezeState(fx.Slot.SaveState)
 			if err != nil {
@@ -159,6 +160,41 @@ func changeInsert(ctx context.Context, head *clap.Slot, req pluginPreviewRequest
 		}
 	}
 	return fmt.Errorf("insert %d is no longer on this track", req.InsertID)
+}
+
+// The preview edit lock guards both generation checks and instance lookup.
+func (s *studio) pluginAutomationAction(w http.ResponseWriter, mgr *studioPluginManager, track string, req pluginPreviewRequest) {
+	head, _, gen := mgr.bridge.SlotWithGeneration(track)
+	if head == nil || gen != req.SlotGeneration || req.SlotGeneration == 0 {
+		studioPluginError(w, http.StatusConflict, "slot_changed", "Refresh the rack and select a live plugin before editing automation.")
+		return
+	}
+	target := head
+	if req.InsertID != 0 {
+		target = nil
+		for _, fx := range head.Inserts() {
+			if fx.ID == req.InsertID {
+				target = fx.Slot
+				break
+			}
+		}
+		if target == nil {
+			studioPluginError(w, http.StatusConflict, "slot_changed", "The selected effect has been removed.")
+			return
+		}
+	}
+	var err error
+	if req.Action == "clear_automation" {
+		err = target.ClearAutomation(req.ParamID)
+	} else {
+		err = target.SetAutomation(claphost.AutomationLane{ParamID: req.ParamID, Curve: req.Curve, Points: req.Points})
+	}
+	if err != nil {
+		studioPluginError(w, http.StatusUnprocessableEntity, "invalid_automation", err.Error())
+		return
+	}
+	mgr.edits[track]++
+	studioJSON(w, http.StatusOK, map[string]any{"schema": pluginPreviewSchema, "live_slots": s.studioLiveSlotViews(mgr)})
 }
 
 func (s *studio) pluginInsertAction(w http.ResponseWriter, r *http.Request, mgr *studioPluginManager, req pluginPreviewRequest) {

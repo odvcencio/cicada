@@ -25,13 +25,14 @@ type pluginPreset struct {
 }
 
 type presetStage struct {
-	Plugin    string                   `json:"plugin"`
-	ID        string                   `json:"plugin_id"`
-	Pin       string                   `json:"plugin_sha256"`
-	Params    []claphost.ParamOverride `json:"params,omitempty"`
-	Bypass    bool                     `json:"bypass,omitempty"`
-	StateSHA  string                   `json:"state_sha256,omitempty"`
-	statePath string
+	Automation []claphost.AutomationLane `json:"automation,omitempty"`
+	Plugin     string                    `json:"plugin"`
+	ID         string                    `json:"plugin_id"`
+	Pin        string                    `json:"plugin_sha256"`
+	Params     []claphost.ParamOverride  `json:"params,omitempty"`
+	Bypass     bool                      `json:"bypass,omitempty"`
+	StateSHA   string                    `json:"state_sha256,omitempty"`
+	statePath  string
 }
 
 var presetNamePattern = regexp.MustCompile(`^[\pL\pN][\pL\pN ._-]{0,63}$`)
@@ -95,7 +96,7 @@ func savePluginPreset(name, mode string, head *clap.Slot) error {
 			return fmt.Errorf("restart plugin %d before saving", i+1)
 		}
 		info := fx.Slot.Info()
-		item := presetStage{Plugin: info.PluginPath, ID: info.PluginID, Pin: info.PluginSHA256, Params: fx.Slot.Overrides(), Bypass: fx.Bypass}
+		item := presetStage{Automation: fx.Slot.Automation(), Plugin: info.PluginPath, ID: info.PluginID, Pin: info.PluginSHA256, Params: fx.Slot.Overrides(), Bypass: fx.Bypass}
 		if info.HasState {
 			blob, err := fx.Slot.SaveState()
 			if err != nil {
@@ -143,6 +144,9 @@ func readPluginPreset(name string) (*pluginPreset, error) {
 	}
 	for i := range p.Stages {
 		fx := &p.Stages[i]
+		if _, err := claphost.EncodeAutomation(fx.Automation); err != nil {
+			return nil, fmt.Errorf("invalid automation for plugin %d: %w", i+1, err)
+		}
 		if !filepath.IsAbs(fx.Plugin) || fx.ID == "" {
 			return nil, fmt.Errorf("invalid plugin %d in preset", i+1)
 		}
@@ -162,10 +166,10 @@ func readPluginPreset(name string) (*pluginPreset, error) {
 func (p *pluginPreset) applyToFreeze(opts *claphost.FreezeOptions) {
 	head := p.Stages[0]
 	opts.PluginPath, opts.PluginID, opts.PluginSHA256 = head.Plugin, head.ID, head.Pin
-	opts.StatePath, opts.Params = head.statePath, head.Params
+	opts.StatePath, opts.Params, opts.Automation = head.statePath, head.Params, head.Automation
 	for _, fx := range p.Stages[1:] {
 		if !fx.Bypass {
-			opts.Inserts = append(opts.Inserts, claphost.Insert{PluginPath: fx.Plugin, PluginID: fx.ID, PluginSHA256: fx.Pin, StatePath: fx.statePath, Params: fx.Params})
+			opts.Inserts = append(opts.Inserts, claphost.Insert{Automation: fx.Automation, PluginPath: fx.Plugin, PluginID: fx.ID, PluginSHA256: fx.Pin, StatePath: fx.statePath, Params: fx.Params})
 		}
 	}
 }
@@ -208,6 +212,11 @@ func (p *pluginPreset) restore(ctx context.Context, head *clap.Slot) error {
 			}
 			if err := device.SetParam(uint32(id), param.Value); err != nil {
 				return err
+			}
+		}
+		for _, lane := range fx.Automation {
+			if err := device.SetAutomation(lane); err != nil {
+				return fmt.Errorf("restore automation for plugin %d: %w", i+1, err)
 			}
 		}
 	}

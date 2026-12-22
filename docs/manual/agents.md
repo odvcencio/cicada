@@ -1354,6 +1354,19 @@ with each instance when it moves. For `save_preset` or `load_preset`,
 send `track` and the local `preset` name. Re-read the generation and
 insert IDs after loading. A failed load preserves the previous preview.
 
+To edit one lane on the instrument or first effect, send this request
+with the current `slot_generation` and numeric parameter ID.
+
+```json
+{"action":"set_automation","track":"bass","slot_generation":1,"param_id":2084,"curve":"linear","points":[{"beat":0,"value":0.2},{"beat":4,"value":0.9}]}
+```
+
+For an insert, include its `insert_id`. Choose `linear` or `hold`. Send
+`clear_automation` with the same track, generation, parameter and optional
+insert ID to restore the manual value. Inspect `automation` on the target
+instance after either edit. An invalid curve leaves the previous one in
+place. Save a chain preset to keep the automation after preview ends.
+
 ## asset add --json
 
 `cicada asset add <file.wav> main.cicada --place --track gtr --at @1.1.1 --json`

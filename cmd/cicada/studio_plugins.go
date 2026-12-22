@@ -155,21 +155,23 @@ func (m *studioPluginManager) ensureWatcher(t *studioTransport) {
 }
 
 type studioFrozenTrack struct {
-	Inserts      []claphost.FrozenInsert  `json:"inserts,omitempty"`
-	Format       string                   `json:"format,omitempty"`
-	SourceTrack  string                   `json:"source_track"`
-	FrozenTrack  string                   `json:"frozen_track"`
-	Mode         string                   `json:"mode"`
-	Plugin       string                   `json:"plugin"`
-	PluginID     string                   `json:"plugin_id"`
-	PluginSHA256 string                   `json:"plugin_sha256"`
-	WAV          string                   `json:"wav"`
-	State        string                   `json:"state,omitempty"`
-	Params       []claphost.ParamOverride `json:"params,omitempty"`
+	Automation   []claphost.AutomationLane `json:"automation,omitempty"`
+	Inserts      []claphost.FrozenInsert   `json:"inserts,omitempty"`
+	Format       string                    `json:"format,omitempty"`
+	SourceTrack  string                    `json:"source_track"`
+	FrozenTrack  string                    `json:"frozen_track"`
+	Mode         string                    `json:"mode"`
+	Plugin       string                    `json:"plugin"`
+	PluginID     string                    `json:"plugin_id"`
+	PluginSHA256 string                    `json:"plugin_sha256"`
+	WAV          string                    `json:"wav"`
+	State        string                    `json:"state,omitempty"`
+	Params       []claphost.ParamOverride  `json:"params,omitempty"`
 }
 
 type studioLiveSlotView struct {
-	Inserts []studioInsertView `json:"inserts,omitempty"`
+	Automation []claphost.AutomationLane `json:"automation,omitempty"`
+	Inserts    []studioInsertView        `json:"inserts,omitempty"`
 	liveplay.CLAPSlotStatus
 	Parameters []claphost.ParameterInfo `json:"parameters,omitempty"`
 }
@@ -233,6 +235,7 @@ func (s *studio) studioLiveSlotViews(mgr *studioPluginManager) map[string]studio
 	for track, st := range statuses {
 		view := studioLiveSlotView{CLAPSlotStatus: st}
 		if slot, _, generation := mgr.bridge.SlotWithGeneration(track); slot != nil && generation == st.Generation {
+			view.Automation = slot.Automation()
 			view.Parameters = livePluginParameters(slot, metaCopy[track].Parameters)
 			view.Inserts = liveInserts(slot)
 		}
@@ -393,6 +396,7 @@ func (s *studio) pluginsFreeze(w http.ResponseWriter, r *http.Request) {
 	slot, slotMode, capturedGeneration := bridge.SlotWithGeneration(req.Track)
 	manager.editMu.Unlock()
 	var inserts []claphost.Insert
+	var lanes []claphost.AutomationLane
 	var pin string
 	matchedLive := false
 	if slot != nil {
@@ -405,6 +409,7 @@ func (s *studio) pluginsFreeze(w http.ResponseWriter, r *http.Request) {
 			req.ID = info.PluginID
 			mode = slotMode.String()
 			pin = info.PluginSHA256
+			lanes = slot.Automation()
 			inserts, err = captureInserts(slot)
 			defer removeInsertSnapshots(inserts)
 			if err != nil {
@@ -441,6 +446,7 @@ func (s *studio) pluginsFreeze(w http.ResponseWriter, r *http.Request) {
 	}
 
 	opts := claphost.FreezeOptions{
+		Automation:   lanes,
 		Inserts:      inserts,
 		PluginSHA256: pin,
 		ScorePath:    scorePath,
@@ -653,22 +659,24 @@ func (s *studio) pluginsUnfreeze(w http.ResponseWriter, r *http.Request) {
 }
 
 type pluginPreviewRequest struct {
-	Preset         string            `json:"preset,omitempty"`
-	InsertID       uint64            `json:"insert_id,omitempty"`
-	SlotGeneration uint64            `json:"slot_generation,omitempty"`
-	Step           int               `json:"step,omitempty"`
-	Params         []clap.ParamValue `json:"params,omitempty"`
-	Action         string            `json:"action"`
-	Track          string            `json:"track"`
-	Plugin         string            `json:"plugin,omitempty"`
-	ID             string            `json:"id,omitempty"`
-	Mode           string            `json:"mode,omitempty"`
-	ParamID        uint32            `json:"param_id,omitempty"`
-	Value          float64           `json:"value,omitempty"`
-	Bypass         bool              `json:"bypass,omitempty"`
-	Note           int               `json:"note,omitempty"`
-	Velocity       int               `json:"velocity,omitempty"`
-	On             bool              `json:"on,omitempty"`
+	Points         []claphost.AutomationPoint `json:"points,omitempty"`
+	Curve          string                     `json:"curve,omitempty"`
+	Preset         string                     `json:"preset,omitempty"`
+	InsertID       uint64                     `json:"insert_id,omitempty"`
+	SlotGeneration uint64                     `json:"slot_generation,omitempty"`
+	Step           int                        `json:"step,omitempty"`
+	Params         []clap.ParamValue          `json:"params,omitempty"`
+	Action         string                     `json:"action"`
+	Track          string                     `json:"track"`
+	Plugin         string                     `json:"plugin,omitempty"`
+	ID             string                     `json:"id,omitempty"`
+	Mode           string                     `json:"mode,omitempty"`
+	ParamID        uint32                     `json:"param_id,omitempty"`
+	Value          float64                    `json:"value,omitempty"`
+	Bypass         bool                       `json:"bypass,omitempty"`
+	Note           int                        `json:"note,omitempty"`
+	Velocity       int                        `json:"velocity,omitempty"`
+	On             bool                       `json:"on,omitempty"`
 }
 
 func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
@@ -692,6 +700,10 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 			studioPluginError(w, http.StatusConflict, "slot_changed", "The live plugin changed. Refresh the rack.")
 			return
 		}
+	}
+	if req.Action == "set_automation" || req.Action == "clear_automation" {
+		s.pluginAutomationAction(w, mgr, track, req)
+		return
 	}
 	if req.InsertID != 0 || req.Action == "add_insert" || req.Action == "move_insert" || req.Action == "remove_insert" {
 		s.pluginInsertAction(w, r, mgr, req)
