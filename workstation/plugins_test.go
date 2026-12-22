@@ -166,6 +166,7 @@ func TestDeviceDockRendersCLAPPluginsRack(t *testing.T) {
 		`CLAP and VST3 plugins`,
 		`data-clap-field="class"`,
 		`data-plugin-chain`,
+		`data-plugin-lane`, `data-lane-plot`, `data-clap-action="lane-apply"`, `data-clap-action="lane-clear"`,
 		`data-clap-action="save-preset"`,
 		`data-clap-action="load-preset"`,
 		`data-clap-field="insert"`,

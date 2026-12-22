@@ -1346,15 +1346,23 @@ for an instrument or **Bypass** to compare the whole chain.
    **Move later**, **Bypass effect** or **Remove** on a selected insert.
    If an effect crashes, the other stages keep playing. Refresh the rack
    and use **Restart effect** to try it again.
-3. To reuse the sound, enter a new **Chain name** and click **Save preset**.
+3. During **Live preview**, click **Automate** beside a control. Click the
+   graph to add a point, drag it, or type its **Beat** and **Value**. Beat 0
+   starts the song. Each beat is a quarter note. Use **Linear** for a sweep
+   or **Hold** for jumps and switches. **Apply lane** updates playback.
+   **Cancel** discards your edits. To return to the slider, reopen the lane
+   with **Edit** and click **Clear lane**. See the
+   [automation example](exporting.md#automate-a-plugin-parameter) for the CLI.
+4. To reuse the sound, enter a new **Chain name** and click **Save preset**.
    After stopping preview, select a **Saved chain** and click **Load preset**.
-   Presets store local binary paths, hashes, controls, insert bypass choices
-   and any state the plugins can save. Recall checks those files first.
+   Presets store local binary paths, hashes, controls, automation lanes,
+   insert bypass choices and any state the plugins can save. Recall checks
+   those files first.
    Opening a score never loads a preset automatically.
-4. **Freeze chain** saves the processed audio in the arrangement as one
-   edit. It skips bypassed inserts. **Unfreeze** restores the editable
-   track. Save a preset before freezing or stopping if you want to bring
-   back the live setup. See [plugin setup and limits](exporting.md#freeze-a-clap-or-vst3-plugin).
+5. **Freeze chain** saves the processed audio in the arrangement as one
+   edit. It applies the lanes and skips bypassed inserts. **Unfreeze** restores
+   the editable track. Save a preset before freezing or stopping if you want
+   to bring back the live setup. See [plugin setup and limits](exporting.md#freeze-a-clap-or-vst3-plugin).
 
 ![An ordered EQ, compressor and de-esser chain on a test vocal track.](screenshots/studio-producer-vocal-chain-1440.png)
 An edition 1 score shows its levels and pan on the strips without faders or

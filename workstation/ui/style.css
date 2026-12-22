@@ -1634,10 +1634,37 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .shell .clap-setup { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
 .shell #detail-panel-device .clap-setup .action-form { flex-wrap:wrap; gap:6px; }
 .shell #detail-panel-device .clap-setup .field { flex:1 1 116px; }
-.shell .clap-params:not(:empty) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:10px 16px; max-height:216px; overflow:auto; padding-right:4px; }
+.shell .clap-params:not(:empty):not([hidden]) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:10px 16px; max-height:216px; overflow:auto; padding-right:4px; }
 .shell .clap-params .field { display:grid; grid-template-columns:minmax(0,1fr) 96px; align-items:center; }
 .shell .clap-params .field span { grid-column:1/-1; }
 .shell #detail-panel-device .clap-params input[type="range"] { padding:0; }
+.shell .clap-rack [inert] { opacity:.58; }
+.shell .clap-params .lane-control { position:relative; }
+.shell .clap-params .lane-control .field span { padding-right:77px; min-height:22px; display:flex; align-items:center; }
+.shell #detail-panel-device .lane-control [data-clap-action=automate] { position:absolute; top:0; right:0; padding:2px 5px; min-height:21px; color:var(--muted); font:11px var(--mono); }
+.shell #detail-panel-device .lane-control [data-has-lane] { color:var(--mint); border-color:var(--clip-edge); background:var(--clip); }
+.shell .plugin-lane:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding:8px 10px; border:1px solid var(--border); border-radius:5px; background:var(--chrome); }
+.shell .lane-toolbar,.shell .lane-number { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; }
+.shell .lane-toolbar strong { flex:1 1 120px; font-size:13px; }
+.shell .lane-toolbar select { width:auto; }
+.shell .lane-number { font-size:12px; color:var(--muted); flex-wrap:nowrap; }
+.shell .lane-number input { width:86px; font:12px var(--mono); }
+.shell #detail-panel-device [data-clap-action=lane-apply] { background:var(--mint); border-color:var(--mint); color:var(--bg); font-weight:600; }
+.shell #detail-panel-device [data-clap-action=lane-clear] { margin-left:auto; }
+.shell .lane-plot { position:relative; height:86px; margin:8px 8px 3px; cursor:crosshair; touch-action:none; background-color:var(--bg); outline:1px solid var(--border); background-image:linear-gradient(to right,var(--grid-strong) 1px,transparent 1px),linear-gradient(to bottom,var(--line) 1px,transparent 1px); background-size:25% 25%; }
+.shell .lane-plot svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
+.shell .lane-plot .lane-fill { fill:var(--mint); fill-opacity:.12; }
+.shell .lane-plot .lane-line { fill:none; stroke:var(--mint); stroke-width:2; }
+.shell #detail-panel-device .lane-plot button { position:absolute; width:13px; height:13px; min-height:0; padding:0; border:2px solid var(--bg); border-radius:50%; background:var(--mint); transform:translate(-50%,-50%); cursor:grab; }
+.shell #detail-panel-device .lane-plot button::after { content:""; position:absolute; inset:-8px; }
+.shell #detail-panel-device .lane-plot button[aria-pressed=true] { background:var(--amber); box-shadow:0 0 0 1px var(--amber); z-index:1; }
+.shell .lane-axis { display:flex; justify-content:space-between; margin:0 6px; color:var(--muted); font:11px var(--mono); }
+.shell .plugin-lane .muted { font-size:12px; }
+.shell .plugin-lane [data-error] { color:var(--coral); }
+@container (max-width:719px) {
+ .shell .clap-rack .clap-setup[inert] { display:none; }
+ .shell .plugin-lane .lane-toolbar strong { flex-basis:100%; }
+}
 @container (min-width:720px) {
  .shell .clap-rack { grid-template-columns:minmax(376px,1fr) minmax(0,2fr); }
 }

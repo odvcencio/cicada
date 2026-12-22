@@ -11,6 +11,7 @@ import (
 )
 
 type liveInsert struct {
+	Automation []pluginLane        `json:"automation"`
 	ID         uint64              `json:"insert_id"`
 	Name       string              `json:"plugin_name"`
 	State      string              `json:"state"`

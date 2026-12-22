@@ -140,6 +140,11 @@ func (s *studioApp) deviceCLAPPluginsRack(ctx *server.Context, v workspace, csrf
 	button := func(action, label string) gosx.Node {
 		return gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", action)), gosx.Text(label))
 	}
+	pointNumber := func(key, label string) gosx.Node {
+		return gosx.El("label", gosx.Attrs(gosx.Attr("class", "lane-number")), gosx.Text(label),
+			gosx.El("input", gosx.Attrs(gosx.Attr("type", "number"), gosx.Attr("step", "any"), gosx.Attr("aria-label", "Point "+key),
+				gosx.BoolAttr("data-studio-view-control"), gosx.Attr("data-clap-field", "lane-"+key))))
+	}
 	rack := gosx.El("div", gosx.Attrs(
 		gosx.Attr("class", "clap-rack"),
 		gosx.BoolAttr("data-clap-rack"),
@@ -222,6 +227,19 @@ func (s *studioApp) deviceCLAPPluginsRack(ctx *server.Context, v workspace, csrf
 			gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.Attr("role", "status"), gosx.BoolAttr("data-clap-status")), gosx.Text("Scanning for CLAP and VST3 plugins…")),
 		),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "clap-params"), gosx.BoolAttr("data-clap-params"))),
+		gosx.El("section", gosx.Attrs(gosx.Attr("class", "plugin-lane"), gosx.Attr("aria-label", "Plugin automation"), gosx.BoolAttr("data-plugin-lane"), gosx.BoolAttr("hidden")),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "lane-toolbar")),
+				gosx.El("strong", gosx.Attrs(gosx.BoolAttr("data-lane-title"))),
+				gosx.El("select", gosx.Attrs(gosx.Attr("aria-label", "Curve shape"), gosx.Attr("data-clap-field", "lane-curve"), gosx.BoolAttr("data-studio-view-control")),
+					gosx.El("option", gosx.Attrs(gosx.Attr("value", "linear")), gosx.Text("Linear")),
+					gosx.El("option", gosx.Attrs(gosx.Attr("value", "hold")), gosx.Text("Hold"))),
+				button("lane-apply", "Apply lane"), button("lane-cancel", "Cancel")),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "lane-plot"), gosx.BoolAttr("data-lane-plot"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Automation points in quarter notes"))),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "lane-axis"), gosx.BoolAttr("aria-hidden"))),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "lane-toolbar")),
+				pointNumber("beat", "Beat"), pointNumber("value", "Value"), button("lane-add", "Add point"), button("lane-remove", "Remove point"), button("lane-clear", "Clear lane")),
+			gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.BoolAttr("data-lane-info"), gosx.Attr("role", "status"))),
+		),
 		mount,
 	)
 	return []gosx.Node{rack}

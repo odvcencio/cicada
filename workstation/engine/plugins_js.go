@@ -28,18 +28,19 @@ type clapDiscoveredPlugin struct {
 }
 
 type clapParameterInfo struct {
-	ID       uint32  `json:"id"`
-	Name     string  `json:"name"`
-	Module   string  `json:"module"`
-	Min      float64 `json:"min"`
-	Max      float64 `json:"max"`
-	Default  float64 `json:"default"`
-	Value    float64 `json:"value"`
-	Display  string  `json:"display"`
-	Stepped  bool    `json:"is_stepped"`
-	Hidden   bool    `json:"is_hidden"`
-	ReadOnly bool    `json:"is_readonly"`
-	Enum     bool    `json:"is_enum"`
+	Automatable bool    `json:"is_automatable"`
+	ID          uint32  `json:"id"`
+	Name        string  `json:"name"`
+	Module      string  `json:"module"`
+	Min         float64 `json:"min"`
+	Max         float64 `json:"max"`
+	Default     float64 `json:"default"`
+	Value       float64 `json:"value"`
+	Display     string  `json:"display"`
+	Stepped     bool    `json:"is_stepped"`
+	Hidden      bool    `json:"is_hidden"`
+	ReadOnly    bool    `json:"is_readonly"`
+	Enum        bool    `json:"is_enum"`
 }
 
 type clapDescriptor struct {
@@ -60,6 +61,7 @@ type clapFrozenTrack struct {
 }
 
 type clapLiveSlot struct {
+	Automation []pluginLane        `json:"automation"`
 	Inserts    []liveInsert        `json:"inserts"`
 	Latency    uint32              `json:"latency_frames"`
 	Generation uint64              `json:"generation"`
@@ -104,6 +106,7 @@ type pluginControl struct {
 }
 
 type pluginsUI struct {
+	lane     *laneEditor
 	presets  []string
 	insertID uint64
 	pending  map[pluginControl]float64
@@ -234,6 +237,7 @@ func (u *pluginsUI) currentRevision() (string, string, string) {
 }
 
 func (u *pluginsUI) bind() {
+	u.bindLane()
 	u.eb.on(u.rack, "click", func(e js.Value) {
 		btn := elClosest(e.Get("target"), "[data-clap-action]")
 		if !workspacePresent(btn) || !u.rack.Call("contains", btn).Bool() {
@@ -242,6 +246,10 @@ func (u *pluginsUI) bind() {
 		e.Call("preventDefault")
 		action := workspaceAttr(btn, "data-clap-action")
 		switch action {
+		case "automate":
+			u.openLane(btn)
+		case "lane-apply", "lane-clear", "lane-cancel", "lane-add", "lane-remove":
+			u.laneAction(action)
 		case "load-preset", "save-preset":
 			go u.presetAction(action)
 		case "select-insert":
@@ -899,9 +907,15 @@ func (u *pluginsUI) renderParams() {
 	}
 	doc := js.Global().Get("document")
 	u.mu.Lock()
+	live := u.liveSlot
+	var lanes []pluginLane
+	if live != nil {
+		lanes = live.Automation
+	}
 	params := append([]clapParameterInfo(nil), u.params...)
 	vals := make(map[uint32]float64, len(u.paramValues))
 	if fx := u.focusedEffect(); fx != nil {
+		lanes = fx.Automation
 		params = append([]clapParameterInfo(nil), fx.Parameters...)
 	} else {
 		for k, v := range u.paramValues {
@@ -910,6 +924,9 @@ func (u *pluginsUI) renderParams() {
 	}
 	u.mu.Unlock()
 
+	if u.lane != nil && (live == nil || u.lane.key.generation != live.Generation || u.lane.key.insert != u.insertID) {
+		u.endLane()
+	}
 	if len(params) == 0 {
 		container.Call("replaceChildren")
 		return
@@ -974,6 +991,24 @@ func (u *pluginsUI) renderParams() {
 		}
 		label.Call("append", span, rangeEl, numEl)
 		row.Call("append", label)
+		if live != nil && p.Automatable && !p.ReadOnly && p.Max > p.Min {
+			btn := createEl(doc, "button", "Automate")
+			btn.Set("type", "button")
+			domSet(btn, "data-clap-action", "automate")
+			domSet(btn, "data-lane-id", idStr)
+			domSet(btn, "aria-label", "Automate "+title)
+			for _, lane := range lanes {
+				if lane.ParamID == p.ID {
+					btn.Set("textContent", fmt.Sprintf("Edit · %d", len(lane.Points)))
+					domSet(btn, "data-has-lane", "")
+					numEl.Set("disabled", true)
+					rangeEl.Set("disabled", true)
+					break
+				}
+			}
+			row.Get("classList").Call("add", "lane-control")
+			row.Call("append", btn)
+		}
 		nodes = append(nodes, row)
 	}
 	container.Call("replaceChildren", nodes...)
