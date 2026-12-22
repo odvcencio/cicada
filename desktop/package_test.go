@@ -31,6 +31,11 @@ func packageFixture(t *testing.T) (root, output string) {
 		t.Fatal(err)
 	}
 	write("desktop/package.sh", string(script), 0o755)
+	helper, err := os.ReadFile("stage-plugins.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("desktop/stage-plugins.sh", string(helper), 0o755)
 	write("output/Cicada Studio.app/previous", "keep until verified", 0o644)
 	write("bin/tool", `#!/bin/bash
 set -euo pipefail
@@ -65,6 +70,22 @@ go)
     exit 1
   fi
   ;;
+make)
+  [[ "$1" == -C && "$3" == build-plugin-worker && "$6" == PLUGIN_OUTPUT_DIR=* ]] || exit 1
+  [[ "${FAIL_AT:-}" != worker ]] || exit 1
+  stage="${6#PLUGIN_OUTPUT_DIR=}"
+  mkdir -p "$stage"
+  case "$4" in
+    PLUGIN_OS=darwin) file=cicada-clap-worker ;;
+    PLUGIN_OS=windows) [[ "$5" == "CC=zig cc -target x86_64-windows-gnu" ]] || exit 1; file=cicada-clap-worker.exe ;;
+    *) exit 1 ;;
+  esac
+  printf 'worker\n' > "$stage/$file"
+  chmod +x "$stage/$file"
+  touch "$stage/cicada-clap-worker.pdb"
+  printf 'CLAP\n' > "$stage/LICENSE-CLAP"
+  printf 'VST3\n' > "$stage/LICENSE-VST3"
+  ;;
 codesign)
   [[ -f "$PREVIOUS_APP/previous" ]] || exit 1
   if [[ "$1" == --verify ]]; then
@@ -75,7 +96,7 @@ codesign)
   ;;
 esac
 `, 0o755)
-	for _, tool := range []string{"go", "tinygo", "wasm-opt", "codesign", "plutil"} {
+	for _, tool := range []string{"go", "tinygo", "wasm-opt", "cc", "make", "codesign", "plutil"} {
 		if err := os.Symlink("tool", filepath.Join(root, "bin", tool)); err != nil {
 			t.Fatal(err)
 		}
@@ -106,6 +127,24 @@ func assertPackageCleanedUp(t *testing.T, root string) {
 	}
 }
 
+func TestStageWindowsPluginWorker(t *testing.T) {
+	root, output := packageFixture(t)
+	t.Setenv("CICADA_WINDOWS_CC", "zig cc -target x86_64-windows-gnu")
+	cmd := exec.Command("bash", filepath.Join(root, "desktop", "stage-plugins.sh"), "windows", output, filepath.Join(output, "licenses"))
+	cmd.Dir = t.TempDir()
+	if log, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("stage Windows worker: %v\n%s", err, log)
+	}
+	if _, err := os.Stat(filepath.Join(output, "cicada-clap-worker.pdb")); !os.IsNotExist(err) {
+		t.Fatal("compiler debug symbols entered the package")
+	}
+	for _, file := range []string{"cicada-clap-worker.exe", "licenses/LICENSE-CLAP", "licenses/LICENSE-VST3"} {
+		if _, err := os.Stat(filepath.Join(output, file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestPackageDarwinIgnoresLocalWorkspace(t *testing.T) {
 	root, output := packageFixture(t)
 	if log, err := runPackage(t, root, output, "1.2.3-rc.1+build.8"); err != nil {
@@ -115,7 +154,7 @@ func TestPackageDarwinIgnoresLocalWorkspace(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(app, "previous")); !os.IsNotExist(err) {
 		t.Fatalf("previous app was not replaced: %v", err)
 	}
-	for _, file := range []string{"cicada-studio", "cicada", "cicada-workstation"} {
+	for _, file := range []string{"cicada-studio", "cicada", "cicada-workstation", "cicada-clap-worker"} {
 		info, err := os.Stat(filepath.Join(app, "Contents", "MacOS", file))
 		if err != nil || info.Mode()&0o111 == 0 {
 			t.Fatalf("missing executable %s: %v", file, err)
@@ -124,6 +163,8 @@ func TestPackageDarwinIgnoresLocalWorkspace(t *testing.T) {
 	for file, want := range map[string]string{
 		"Info.plist":                                    "<string>1.2.3</string>",
 		"MacOS/cicada-workstation":                      "generated server",
+		"Resources/licenses/LICENSE-CLAP":               "CLAP",
+		"Resources/licenses/LICENSE-VST3":               "VST3",
 		"MacOS/workstation/build.json":                  "{}",
 		"MacOS/workstation/assets/runtime/bootstrap.js": "runtime",
 		"MacOS/workstation/public/engine.wasm":          "engine",
@@ -161,7 +202,7 @@ func TestPackageDarwinExplainsMicrophoneUse(t *testing.T) {
 }
 
 func TestPackageDarwinFailurePreservesPreviousApp(t *testing.T) {
-	for _, stage := range []string{"backend", "host", "runtime", "signing", "verification", "prerequisite"} {
+	for _, stage := range []string{"backend", "host", "worker", "runtime", "signing", "verification", "prerequisite"} {
 		t.Run(stage, func(t *testing.T) {
 			root, output := packageFixture(t)
 			t.Setenv("FAIL_AT", stage)

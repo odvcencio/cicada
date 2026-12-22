@@ -23,7 +23,7 @@
 #   --gosx selects a prebuilt gosx CLI; by default the script installs the gosx
 #   version that desktop/go.mod requires into a temporary folder.
 #
-#   Needs: go, curl, unzip, sha256sum.
+#   Needs: go, curl, unzip, sha256sum. Make and MinGW-w64 or Zig include the plugin worker.
 #
 # macOS: assembles "Cicada Studio.app" with the desktop host, the cicada CLI
 # sidecar, cicada-workstation, and the GoSX runtime (build.json, assets,
@@ -36,7 +36,7 @@
 #   All builds use pinned modules with GOWORK=off, including the macOS host.
 #   Packaging checks backend availability before building the bundle.
 #
-#   Needs: go, tinygo (CI uses 0.41.1), wasm-opt (Binaryen), codesign, plutil.
+#   Needs: go, tinygo (CI uses 0.41.1), wasm-opt (Binaryen), make, cc, codesign, plutil.
 #   The last two ship with macOS. WASMOPT can select a wasm-opt executable.
 #
 # Runs from any directory.
@@ -100,9 +100,9 @@ package_darwin() {
 		exit 2
 	fi
 	local tool
-	for tool in go tinygo "${WASMOPT:-wasm-opt}" codesign plutil; do
+	for tool in go tinygo "${WASMOPT:-wasm-opt}" make cc codesign plutil; do
 		if ! command -v "$tool" >/dev/null 2>&1; then
-			echo "$tool not found: macOS packaging requires Go, TinyGo, wasm-opt (Binaryen), codesign, and plutil" >&2
+			echo "$tool not found: macOS packaging requires Go, TinyGo, wasm-opt (Binaryen), make, cc, codesign and plutil" >&2
 			exit 1
 		fi
 	done
@@ -148,6 +148,7 @@ GO
 	(cd "$repo" && GOWORK=off GOOS=darwin CGO_ENABLED=0 go build -trimpath \
 		-ldflags="-s -w" \
 		-o "$app/Contents/MacOS/cicada" ./cmd/cicada)
+	bash "$repo/desktop/stage-plugins.sh" darwin "$app/Contents/MacOS" "$app/Contents/Resources/licenses"
 	# Build and install the GoSX runtime (build.json, hashed assets, public
 	# tree) alongside the workstation binary. runtimeRoot() in
 	# workstation/runtime.go checks Contents/MacOS/workstation/build.json
@@ -415,6 +416,7 @@ export GOOS=windows GOARCH=amd64 CGO_ENABLED=0
 (cd "$repo/workstation" && go build -trimpath -ldflags="-s -w" -o "$stage/cicada-workstation.exe" .)
 (cd "$repo/desktop" && go build -trimpath -ldflags="-H=windowsgui -s -w -X main.buildVersion=$version" -o "$stage/cicada-studio.exe" .)
 unset GOOS GOARCH
+bash "$repo/desktop/stage-plugins.sh" windows "$stage" "$stage/licenses"
 
 cat >"$work/config.json" <<JSON
 {

@@ -54,6 +54,7 @@ Windows (development):
 
 ```sh
 make build-workstation-release
+make build-plugin-worker PLUGIN_OS=windows CC="zig cc -target x86_64-windows-gnu"
 (cd workstation && GOOS=windows GOARCH=amd64 go build -o ../build/cicada-workstation.exe .)
 GOOS=windows GOARCH=amd64 go build -o build/cicada.exe ./cmd/cicada
 (cd desktop && GOOS=windows GOARCH=amd64 go build -ldflags=-H=windowsgui -o ../build/cicada-studio.exe .)
@@ -62,7 +63,7 @@ GOOS=windows GOARCH=amd64 go build -o build/cicada.exe ./cmd/cicada
 macOS (development):
 
 ```sh
-GOWORK=off make build-workstation-release
+GOWORK=off make build-workstation-release build-plugin-worker
 (cd workstation && GOWORK=off CGO_ENABLED=0 go build -o ../build/cicada-workstation .)
 GOWORK=off CGO_ENABLED=0 go build -o build/cicada ./cmd/cicada
 (cd desktop && GOWORK=off CGO_ENABLED=0 go build -o ../build/cicada-studio .)
@@ -90,23 +91,26 @@ desktop/package.sh --version 0.1.0 \
 The script downloads the WebView2 SDK (pinned by SHA-256) for
 `WebView2Loader.dll`, builds the core, GoSX workstation, and desktop
 executables, and runs `gosx desktop package`. Output goes to `dist/desktop`.
+With Make and either MinGW-w64 or Zig installed, the package includes
+`cicada-clap-worker.exe` for native Windows CLAP and VST3 plugins. Set
+`CICADA_WINDOWS_CC` to choose another Windows x64 C compiler.
 
 ### macOS
 
 Install [TinyGo](https://tinygo.org/getting-started/install/macos/) and
 [Binaryen](https://github.com/WebAssembly/binaryen/releases) (`wasm-opt`) on
 `PATH` for the production runtime build; CI uses TinyGo 0.41.1. `WASMOPT` can
-select a `wasm-opt` executable outside `PATH`. Go, `codesign`, and `plutil`
-must also be available.
+select a `wasm-opt` executable outside `PATH`. Go, `make`, `cc`, `codesign`
+and `plutil` must also be available.
 
 ```sh
 desktop/package.sh --target darwin --version 0.1.0
 ```
 
-Builds the three executables and the GoSX runtime, assembles `Cicada
-Studio.app` with the standard macOS layout, writes an `Info.plist`
-(`CFBundleIdentifier=dev.cicada.studio`, `LSMinimumSystemVersion=12.0`), and
-ad-hoc signs the bundle. Output goes to `dist/macos`.
+The script builds the desktop host, CLI, workstation, native plugin worker
+and GoSX runtime. It assembles `Cicada Studio.app`, writes `Info.plist`
+(`CFBundleIdentifier=dev.cicada.studio`, `LSMinimumSystemVersion=12.0`)
+and signs the bundle ad hoc. Output goes to `dist/macos`.
 The bundle declares the `.cicada` score type and explains microphone access to
 macOS. Both the UI host and its bundled audio helper read that same metadata.
 
