@@ -158,10 +158,10 @@ func cicadaVersion() string {
 	return buildinfo.Current().Version
 }
 
-const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and loopback Studio co-editing (studio_status, studio_health, studio_propose, studio_apply). Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
+const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. For an open song call studio_status with its score path (default project entry), studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. studio_health reports playback issues. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
 
 // mcpCapNote ends every tool's description.
-const mcpCapNote = " A result over 256 KiB is refused with too_large."
+const mcpCapNote = " Over 256 KiB returns too_large."
 
 // mcpTool is one tool: what it lists, how it runs, the format of its
 // refusals, and how to narrow a request whose result is too large.
@@ -234,17 +234,17 @@ func mcpToolTable() []mcpTool {
 		{mcpwire.Tool{Name: "audition", Title: "Measure what a score sounds like", Description: "Measure key, masking, brightness, loudness and peaks (cicada.audition.v1)." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tracks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "against": map[string]any{"type": "string", "description": "reference WAV path inside the root ending in .wav"}, "target": map[string]any{"type": "string", "enum": scoreaudition.ValidTargetGenres()}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}, "peaks": map[string]any{"type": "integer"}, "detail": map[string]any{"type": "boolean"}, "no_bands": map[string]any{"type": "boolean"}}), OutputSchema: mcpAuditionSchema(), Annotations: readOnly()}, mcpAudition, scoreaudition.Schema,
 			"omit detail, set no_bands:true, or analyze fewer bars/tracks"},
-		{mcpwire.Tool{Name: "studio_status", Title: "Inspect running Studio", Description: "Revision, tracks, patterns and transport from loopback Studio (cicada.studio_status.v1)." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"studio_url": map[string]any{"type": "string"}}), OutputSchema: mcpStudioStatusSchema(), Annotations: readOnly()}, mcpStudioStatus, studioStatusSchema,
+		{mcpwire.Tool{Name: "studio_status", Title: "Inspect running Studio", Description: "Inspect open Studio by score (default project entry) or studio_url." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}}), OutputSchema: mcpStudioStatusSchema(), Annotations: readOnly()}, mcpStudioStatus, studioStatusSchema,
 			"target a loopback Studio instance"},
-		{mcpwire.Tool{Name: "studio_propose", Title: "Dry-run Studio intents", Description: "Dry-run intents on loopback Studio (cicada.studio_propose.v1)." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"studio_url": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioProposeSchema(), Annotations: readOnly()}, mcpStudioPropose, studioProposeSchema,
+		{mcpwire.Tool{Name: "studio_propose", Title: "Dry-run Studio intents", Description: "Preview Studio intents without saving." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioProposeSchema(), Annotations: readOnly()}, mcpStudioPropose, studioProposeSchema,
 			"propose fewer intents"},
-		{mcpwire.Tool{Name: "studio_apply", Title: "Apply to running Studio", Description: "Apply intents or create_action to loopback Studio as one Undo step (cicada.studio_apply.v1); needs all four preconditions." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"studio_url": map[string]any{"type": "string"}, "request_id": mcpRequestIDProperty, "generation": mcpGenerationProperty, "revision": mcpRevisionProperty, "source_revision": mcpSourceRevisionProperty, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "create_action": map[string]any{"enum": []string{"starter", "shape", "progression", "polish"}}, "params": map[string]any{"type": "object"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioApplySchema(), Annotations: readWrite()}, mcpStudioApply, studioApplySchema,
+		{mcpwire.Tool{Name: "studio_apply", Title: "Apply to running Studio", Description: "Apply intents or create_action as one Studio Undo step. Requires all four preconditions." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}, "request_id": mcpRequestIDProperty, "generation": mcpGenerationProperty, "revision": mcpRevisionProperty, "source_revision": mcpSourceRevisionProperty, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "create_action": map[string]any{"enum": []string{"starter", "shape", "progression", "polish"}}, "params": map[string]any{"type": "object"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioApplySchema(), Annotations: readWrite()}, mcpStudioApply, studioApplySchema,
 			"apply fewer intents per call"},
-		{mcpwire.Tool{Name: "studio_health", Title: "Read Studio playback health", Description: "Studio playback health from loopback (cicada.studio_health.v1)." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"studio_url": map[string]any{"type": "string"}}), OutputSchema: mcpStudioHealthSchema(), Annotations: readOnly()}, mcpStudioHealth, studioHealthSchema,
+		{mcpwire.Tool{Name: "studio_health", Title: "Read Studio playback health", Description: "Read Studio playback health." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}}), OutputSchema: mcpStudioHealthSchema(), Annotations: readOnly()}, mcpStudioHealth, studioHealthSchema,
 			"target a loopback Studio instance"},
 	}
 }

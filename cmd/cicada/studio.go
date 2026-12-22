@@ -180,10 +180,13 @@ func studioCommand(args []string) (result error) {
 	if err := studio.transport.initializeAudio(backendName); err != nil {
 		fmt.Fprintln(os.Stderr, "Cicada audio setup:", err)
 	}
-	handler := studio.routes()
+	var handler, domain http.Handler
 	var serviceToken string
-	if !serviceOnly {
-		handler = withBrowserChildIdentity(studio.domainRoutes())
+	if serviceOnly {
+		handler = studio.routes()
+	} else {
+		domain = studio.domainRoutes()
+		handler = withBrowserChildIdentity(domain)
 		handler, serviceToken, err = privateStudioService(handler)
 		if err != nil {
 			return err
@@ -194,6 +197,15 @@ func studioCommand(args []string) (result error) {
 		return err
 	}
 	defer listener.Close()
+	if !serviceOnly && os.Getenv("CICADA_STUDIO_AGENT") != "off" {
+		linked, unlink, linkErr := serveStudioAgent(studio.path, listener.Addr(), handler, domain)
+		if linkErr != nil {
+			fmt.Fprintln(os.Stderr, "Cicada Studio agent connection disabled:", linkErr)
+		} else {
+			defer unlink()
+			handler = linked
+		}
+	}
 	if err := rememberSoundpackSong(studio.path); err != nil {
 		fmt.Fprintln(os.Stderr, "Cicada soundpack usage:", err)
 	}

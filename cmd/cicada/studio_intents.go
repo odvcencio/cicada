@@ -541,7 +541,7 @@ func (s *studio) applyPreparedIntents(w http.ResponseWriter, edit studioEdit, en
 		}
 	}
 	if env.DryRun {
-		response := map[string]any{"diff": intentDiff(current, result, "score.cicada", filepath.Dir(s.path)), "revision": studioRevision(current), "source_revision": capturedSourceRevision, "file_revisions": fileRevisions(opts), "valid": true, "dryRun": true}
+		response := map[string]any{"diff": intentDiff(current, result, "score.cicada", filepath.Dir(s.path)), "revision": studioRevision(current), "source_revision": capturedSourceRevision, "generation": readGenerationBestEffort(s.path), "file_revisions": fileRevisions(opts), "valid": true, "dryRun": true}
 		if envelopeConverts(env) {
 			response["convertible"] = true
 		}

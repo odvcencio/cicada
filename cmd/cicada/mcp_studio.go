@@ -23,7 +23,7 @@ const (
 
 type studioStatusDocument struct {
 	Schema         string   `json:"schema"`
-	URL            string   `json:"url"`
+	URL            string   `json:"url,omitempty"`
 	Filename       string   `json:"filename"`
 	Revision       string   `json:"revision"`
 	SourceRevision string   `json:"source_revision,omitempty"`
@@ -40,22 +40,22 @@ type studioStatusDocument struct {
 
 type studioProposeDocument struct {
 	Schema         string `json:"schema"`
-	URL            string `json:"url"`
+	URL            string `json:"url,omitempty"`
 	OK             bool   `json:"ok"`
 	DryRun         bool   `json:"dry_run"`
 	Revision       string `json:"revision"`
 	SourceRevision string `json:"source_revision,omitempty"`
 	Generation     string `json:"generation,omitempty"`
 	Diff           string `json:"diff"`
-	Convertible   *bool  `json:"convertible,omitempty"`
-	Cause         string `json:"cause,omitempty"`
-	RefusalReason string `json:"refusal_reason,omitempty"`
-	Message       string `json:"message,omitempty"`
+	Convertible    *bool  `json:"convertible,omitempty"`
+	Cause          string `json:"cause,omitempty"`
+	RefusalReason  string `json:"refusal_reason,omitempty"`
+	Message        string `json:"message,omitempty"`
 }
 
 type studioApplyDocument struct {
 	Schema          string   `json:"schema"`
-	URL             string   `json:"url"`
+	URL             string   `json:"url,omitempty"`
 	OK              bool     `json:"ok"`
 	Outcome         string   `json:"outcome,omitempty"`
 	RequestID       string   `json:"request_id,omitempty"`
@@ -116,7 +116,7 @@ func studioBridgeClient() *http.Client {
 	}
 }
 
-func studioBridgeDo(method string, base *url.URL, endpoint string, sourceRev string, payload any) (int, http.Header, []byte, error) {
+func studioBridgeDo(method string, base studioConnection, endpoint string, sourceRev string, payload any) (int, http.Header, []byte, error) {
 	var body io.Reader
 	if payload != nil {
 		data, err := json.Marshal(payload)
@@ -132,6 +132,10 @@ func studioBridgeDo(method string, base *url.URL, endpoint string, sourceRev str
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", base.String())
+	}
+	if base.token != "" {
+		req.Header.Set("X-Cicada-Client", "agent")
+		req.Header.Set("Authorization", "Bearer "+base.token)
 	}
 	if sourceRev != "" {
 		req.Header.Set("X-Cicada-Source-Revision", sourceRev)
@@ -183,15 +187,13 @@ func studioBridgeError(schema string, status int, data []byte) (any, bool) {
 }
 
 func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
-	var in struct {
-		StudioURL string `json:"studio_url"`
-	}
+	var in studioTarget
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(studioStatusSchema, "usage", err)
 	}
-	base, err := validateLoopbackStudioURL(in.StudioURL)
+	base, code, err := in.connect()
 	if err != nil {
-		return mcpRefusal(studioStatusSchema, "invalid_studio_url", err)
+		return mcpRefusal(studioStatusSchema, code, err)
 	}
 	status, _, data, err := studioBridgeDo(http.MethodGet, base, "/api/workspace", "", nil)
 	if err != nil {
@@ -227,7 +229,7 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 	}
 	doc := studioStatusDocument{
 		Schema:         studioStatusSchema,
-		URL:            base.String(),
+		URL:            base.publicURL(),
 		Filename:       ws.Filename,
 		Revision:       ws.Revision,
 		SourceRevision: ws.SourceRevision,
@@ -264,15 +266,13 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 // mcpStudioHealth returns what a running Studio says about its playback:
 // the document of GET /api/health (cicada.studio_health.v1), unchanged.
 func mcpStudioHealth(arguments json.RawMessage) (any, bool) {
-	var in struct {
-		StudioURL string `json:"studio_url"`
-	}
+	var in studioTarget
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(studioHealthSchema, "usage", err)
 	}
-	base, err := validateLoopbackStudioURL(in.StudioURL)
+	base, code, err := in.connect()
 	if err != nil {
-		return mcpRefusal(studioHealthSchema, "invalid_studio_url", err)
+		return mcpRefusal(studioHealthSchema, code, err)
 	}
 	status, _, data, err := studioBridgeDo(http.MethodGet, base, "/api/health", "", nil)
 	if err != nil {
@@ -290,7 +290,7 @@ func mcpStudioHealth(arguments json.RawMessage) (any, bool) {
 
 func mcpStudioPropose(arguments json.RawMessage) (any, bool) {
 	var in struct {
-		StudioURL      string            `json:"studio_url"`
+		studioTarget
 		Revision       string            `json:"revision"`
 		SourceRevision string            `json:"source_revision"`
 		Intents        []json.RawMessage `json:"intents"`
@@ -300,9 +300,9 @@ func mcpStudioPropose(arguments json.RawMessage) (any, bool) {
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(studioProposeSchema, "usage", err)
 	}
-	base, err := validateLoopbackStudioURL(in.StudioURL)
+	base, code, err := in.connect()
 	if err != nil {
-		return mcpRefusal(studioProposeSchema, "invalid_studio_url", err)
+		return mcpRefusal(studioProposeSchema, code, err)
 	}
 	if in.Revision == "" || len(in.Intents) == 0 {
 		return mcpRefusal(studioProposeSchema, "usage", errors.New("revision and non-empty intents are required"))
@@ -348,7 +348,7 @@ func mcpStudioPropose(arguments json.RawMessage) (any, bool) {
 	}
 	return studioProposeDocument{
 		Schema:         studioProposeSchema,
-		URL:            base.String(),
+		URL:            base.publicURL(),
 		OK:             ok,
 		DryRun:         true,
 		Revision:       resp.Revision,
@@ -369,7 +369,7 @@ var createActionParams = map[string]map[string]bool{
 
 func mcpStudioApply(arguments json.RawMessage) (any, bool) {
 	var in struct {
-		StudioURL      string            `json:"studio_url"`
+		studioTarget
 		RequestID      string            `json:"request_id"`
 		Revision       string            `json:"revision"`
 		SourceRevision string            `json:"source_revision"`
@@ -383,9 +383,9 @@ func mcpStudioApply(arguments json.RawMessage) (any, bool) {
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpWriteRefusal(studioApplySchema, "usage", "", err)
 	}
-	base, err := validateLoopbackStudioURL(in.StudioURL)
+	base, code, err := in.connect()
 	if err != nil {
-		return mcpWriteRefusal(studioApplySchema, "invalid_studio_url", "refused", err)
+		return mcpWriteRefusal(studioApplySchema, code, "refused", err)
 	}
 	// Every write carries all four preconditions; nothing is filled here.
 	if field := missingPrecondition(requestPreconditions{RequestID: in.RequestID, Revision: in.Revision, SourceRevision: in.SourceRevision, Generation: in.Generation}); field != "" {
@@ -487,7 +487,7 @@ func mcpStudioApply(arguments json.RawMessage) (any, bool) {
 	// identical request is the client's only safe move.
 	if resp.RequestID == "" || resp.RequestID != in.RequestID {
 		return studioApplyDocument{
-			Schema: studioApplySchema, URL: base.String(), OK: false, Outcome: "unknown",
+			Schema: studioApplySchema, URL: base.publicURL(), OK: false, Outcome: "unknown",
 			Action: actionLabel, RevisionBefore: revisionBefore, RevisionAfter: resp.Revision,
 			Message: "Studio reply did not echo matching request_id; outcome unknown, resend the identical request unchanged",
 		}, true
@@ -498,7 +498,7 @@ func mcpStudioApply(arguments json.RawMessage) (any, bool) {
 	}
 	if outcome != "committed" && outcome != "unchanged" {
 		return studioApplyDocument{
-			Schema: studioApplySchema, URL: base.String(), OK: false, Outcome: "unknown",
+			Schema: studioApplySchema, URL: base.publicURL(), OK: false, Outcome: "unknown",
 			RequestID: resp.RequestID, Action: actionLabel, RevisionBefore: revisionBefore,
 			RevisionAfter: resp.Revision,
 			Message:       fmt.Sprintf("Studio reply carried unexpected outcome %q; outcome unknown, resend the identical request unchanged", resp.Outcome),
@@ -506,7 +506,7 @@ func mcpStudioApply(arguments json.RawMessage) (any, bool) {
 	}
 	return studioApplyDocument{
 		Schema:          studioApplySchema,
-		URL:             base.String(),
+		URL:             base.publicURL(),
 		OK:              true,
 		Outcome:         outcome,
 		RequestID:       resp.RequestID,

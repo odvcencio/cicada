@@ -2367,6 +2367,33 @@ versions the server supports. An `initialize` request selects 2025-11-25 or
 2025-06-18 instead, for the rest of the stream. Another version is refused with
 error -32022, which lists the supported ones.
 
+**Edit the song open in Studio**
+
+1. Start `cicada studio main.cicada` in the song folder. For silent editing,
+   add `--audio null`. Run `cicada mcp --root /path/to/song` from the agent
+   host on the same machine, under the same user profile.
+2. Call `studio_status` with `{}`. Studio finds the project entry or
+   `main.cicada`. For another score, pass `{"score":"verse.cicada"}` on
+   each Studio call. The returned revisions describe the saved song.
+3. Call `studio_propose` with `revision`, `source_revision` and your
+   `intents`. Review the diff. A successful preview includes the generation.
+4. Send the same intents to `studio_apply`, with the two revisions and
+   generation from the preview and a fresh 32-character lowercase hex
+   `request_id`. Retry a lost reply with the identical request. If someone
+   else saved, refresh status and preview again. Studio records one Undo step.
+5. Read `studio_health` during playback to check for dropouts.
+
+The connection uses a private per-launch credential in the user's Cicada
+cache. Studio removes it on normal exit and checks the live instance before
+sending any edits. Keep the cache outside the song. The browser startup URL
+and the workstation credential stay private. Set `CICADA_STUDIO_AGENT=off`
+when starting Studio to disable this connection. A missing session reports
+`studio_unreachable`. If two windows host the same score, close one before
+retrying `multiple_studios`. The tools never fall back to a file edit.
+
+For an explicit `--service` test server, pass its loopback origin as
+`studio_url` instead of a score. Do not paste a desktop startup link.
+
 **The root.** `--root` (default: the working folder) is the one folder the
 tools read, and every path in their documents is relative to it, with forward
 slashes. It must be a project's own folder: the server refuses to start when
@@ -2400,10 +2427,10 @@ URI is error -32602 (-32002 after `initialize`).
 | `redo` | `score`, `request_id`, `revision`, `source_revision`, `generation`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --redo --json`) — previews or reapplies the last undone edit; a write requires the four preconditions |
 | `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `loudness_tolerance`, `normalize`, `export`, `macros`, `state` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root`, optionally with `--macro` / `--state` overrides; `loudness_tolerance` (0 to 10 LU, passed as `--loudness-tolerance`) and `normalize: false` are passed on |
 | `audition` | `score`, `from`, `bars`, `tracks`, `against`, `macros`, `state`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness, true peaks, and optional reference WAV comparison (`--against`) |
-| `studio_status` | `studio_url` | `cicada.studio_status.v1` — reads current revision, tracks, patterns, and transport status from a running loopback Studio instance |
-| `studio_health` | `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
-| `studio_propose` | `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session` | `cicada.studio_propose.v1` — dry-runs revision-checked intents on a running loopback Studio instance via `POST /api/intents` (`dryRun: true`) |
-| `studio_apply` | `studio_url`, `request_id`, `revision`, `source_revision`, `generation`, `intents`, `create_action`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents or a Create Mode action (`starter`, `shape`, `progression`, `polish`) to a loopback Studio instance as one Undo step; a write carries the four preconditions, Studio's top-level `code`/`outcome` follow the same table, and a resend with the same `request_id` replays |
+| `studio_status` | `score`, `studio_url` | `cicada.studio_status.v1` — reads current revision, tracks, patterns, and transport status from a running loopback Studio instance |
+| `studio_health` | `score`, `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
+| `studio_propose` | `score`, `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session` | `cicada.studio_propose.v1` — dry-runs revision-checked intents on a running loopback Studio instance via `POST /api/intents` (`dryRun: true`) |
+| `studio_apply` | `score`, `studio_url`, `request_id`, `revision`, `source_revision`, `generation`, `intents`, `create_action`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents or a Create Mode action (`starter`, `shape`, `progression`, `polish`) to a loopback Studio instance as one Undo step; a write carries the four preconditions, Studio's top-level `code`/`outcome` follow the same table, and a resend with the same `request_id` replays |
 
 Every argument is optional except where the table says "or". A tool returns
 its document in `structuredContent` and the same JSON as the one text block.
@@ -2432,7 +2459,7 @@ folder named by `appdirs.StateDir()` (on Linux, `~/.config/Cicada Studio/revisio
 set `CICADA_STATE_DIR` to move it). Studio keeps the newest 32 verified
 recovery files per score and any file under 15 minutes old, and never removes
 a file whose receipt does not match. The
-live-coediting tools (`studio_status`, `studio_propose`, `studio_apply`) validate
+Studio tools validate an explicit
 `studio_url` as strict loopback HTTP(S) (`localhost`, `127.0.0.1`, or `::1`),
 refuse redirects, and apply every edit through Studio's single-step undo history.
 
