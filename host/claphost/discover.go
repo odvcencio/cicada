@@ -51,6 +51,9 @@ func DefaultSearchDirs() []string {
 				dirs = append(dirs, filepath.Join(home, "."+folder))
 			}
 			dirs = append(dirs, filepath.Join("/usr/lib", folder), filepath.Join("/usr/local/lib", folder))
+			if windowsWorker() != "" {
+				dirs = append(dirs, filepath.Join("/mnt/c/Program Files/Common Files", format))
+			}
 		}
 	}
 	return dedupeDirs(dirs)
@@ -210,7 +213,13 @@ func resolveBundleBinary(bundleDir string) (string, bool) {
 			case "arm":
 				arch = "armv7l"
 			}
-			return regularBinary(filepath.Join(bundleDir, "Contents", arch+"-linux", stem+".so"))
+			if path, ok := regularBinary(filepath.Join(bundleDir, "Contents", arch+"-linux", stem+".so")); ok {
+				return path, true
+			}
+			if windowsWorker() != "" {
+				return windowsBundleBinary(bundleDir, stem)
+			}
+			return "", false
 		case "darwin":
 		default:
 			return "", false

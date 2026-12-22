@@ -458,9 +458,9 @@ Pattern `step` divisions, including `1/8t` and `1/16t`, export on exact integer 
 
 ## Freeze a CLAP or VST3 plugin
 
-On Linux, play a track through an installed instrument or effect and save
-the result as a stereo WAV. Anyone with the score and its audio files can
-then play the frozen track without installing the plugin.
+On Linux, macOS or Windows, play a track through an installed instrument
+or effect and save the result as a stereo WAV. Anyone with the score and
+its audio files can then play the frozen track without installing the plugin.
 
 1. Build the CLI and optional worker from the checkout. Both interface
    headers are included.
@@ -550,13 +550,40 @@ CLAP uses its reported range. Cicada sends breakpoints at their sample
 offsets and updates ramps every 32 samples or sooner at block boundaries.
 Plugins can smooth or quantize these changes.
 
+### Run Windows plugins from WSL
+
+With Windows interoperability enabled, Cicada running in WSL can use
+Windows and Linux plugins in the same chain. Build both workers and set
+`CICADA_WINDOWS_WORKER` to the absolute Linux path of the Windows executable.
+For example, on x86-64 with Zig installed, run
+
+```sh
+make build-core build-plugin-worker
+make build-plugin-worker PLUGIN_OS=windows CC="zig cc -target x86_64-windows-gnu"
+export CICADA_WINDOWS_WORKER="$PWD/build/cicada-clap-worker.exe"
+build/cicada plugin list
+```
+
+Start Studio from the same shell. Use Linux paths like
+`/mnt/c/Program Files/Common Files/VST3/Synth.vst3`. Cicada uses `wslpath`
+to pass files to the Windows worker. Each stage keeps its original Linux
+path and file hash. A bundle with both binaries uses the native Linux one.
+Unset `CICADA_WINDOWS_WORKER` to disable Windows hosting.
+
 ### Plugin locations and limits
 
-Use a path from `plugin list` or the bundle itself. Cicada searches
-`~/.vst3`, `/usr/local/lib/vst3`, `/usr/lib/vst3` and the corresponding CLAP
-directories. Set `VST3_PATH` or `CLAP_PATH` to add colon-separated directories.
-Use `plugin list --dir /path/to/plugins` to scan only that directory.
-The worker needs a native Linux build for the host architecture. The
+Use a path from `plugin list` or the bundle itself. Each worker needs a
+plugin built for its operating system and processor.
+
+| Platform | Standard search locations |
+| --- | --- |
+| Linux | `~/.vst3`, `/usr/local/lib/vst3`, `/usr/lib/vst3` and the corresponding `clap` directories |
+| Windows | `VST3` and `CLAP` under `%CommonProgramFiles%` and `%LOCALAPPDATA%\Programs\Common` |
+| macOS | `VST3` and `CLAP` under `~/Library/Audio/Plug-Ins` and `/Library/Audio/Plug-Ins` |
+
+Set `VST3_PATH` or `CLAP_PATH` to add directories. Separate them with a
+semicolon on Windows or a colon on Linux and macOS. Use
+`plugin list --dir /path/to/plugins` to scan only that directory. The
 [VST3 bundle layout](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/Locations%2BFormat/Plugin%2BFormat.html)
 puts the binary for a 64-bit Intel or AMD machine in
 `Name.vst3/Contents/x86_64-linux/Name.so`.

@@ -429,7 +429,11 @@ func (s *Slot) startProcessLocked(ctx context.Context) error {
 		return ctx.Err()
 	}
 	s.stderr.Reset()
-	cmd := exec.Command(s.worker, "--stream")
+	exe, path, err := claphost.StreamWorker(ctx, s.worker, s.cfg.PluginPath)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, "--stream")
 	cmd.Stderr = s.stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -451,15 +455,15 @@ func (s *Slot) startProcessLocked(ctx context.Context) error {
 	s.workerHandle.Store(&slotWorkerHandle{stdin: stdin, stdout: stdout, proc: cmd.Process})
 	s.state = StateReady
 
-	if err := s.openAndConfigureLocked(); err != nil {
+	if err := s.openAndConfigureLocked(path); err != nil {
 		s.killProcessLocked()
 		return err
 	}
 	return nil
 }
 
-func (s *Slot) openAndConfigureLocked() error {
-	pathBytes := []byte(s.cfg.PluginPath)
+func (s *Slot) openAndConfigureLocked(path string) error {
+	pathBytes := []byte(path)
 	idBytes := []byte(s.cfg.PluginID)
 	openReq := make([]byte, 8+len(pathBytes)+len(idBytes))
 	binary.LittleEndian.PutUint32(openReq[0:4], uint32(len(pathBytes)))

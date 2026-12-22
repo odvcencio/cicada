@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 )
@@ -57,7 +56,10 @@ func renderEffect(ctx context.Context, worker, timeline string, fx Insert, in, o
 		return 0, err
 	}
 	args = append(args, "-transport", timeline)
-	cmd := exec.CommandContext(ctx, worker, args...)
+	cmd, err := workerCommand(ctx, worker, fx.PluginPath, args...)
+	if err != nil {
+		return 0, err
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	report, err := cmd.Output()

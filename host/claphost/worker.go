@@ -153,7 +153,10 @@ func ListPlugins(ctx context.Context, workerPath, pluginPath string) ([]PluginDe
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, worker, "--list", absPlugin)
+	cmd, err := workerCommand(ctx, worker, absPlugin, "--list", absPlugin)
+	if err != nil {
+		return nil, "", err
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -218,7 +221,10 @@ func Inspect(workerPath, pluginPath, pluginID string) (*InspectResult, error) {
 	if pluginID != "" {
 		args = append(args, pluginID)
 	}
-	cmd := exec.CommandContext(ctx, worker, args...)
+	cmd, err := workerCommand(ctx, worker, absPlugin, args...)
+	if err != nil {
+		return nil, err
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

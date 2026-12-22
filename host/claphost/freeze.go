@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -376,7 +375,10 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 			return nil, err
 		}
 		args = append(args, "-transport", timeline)
-		cmd := exec.CommandContext(runCtx, worker, args...)
+		cmd, err := workerCommand(runCtx, worker, absPlugin, args...)
+		if err != nil {
+			return nil, err
+		}
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		report, err := cmd.Output()
