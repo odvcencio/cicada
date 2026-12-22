@@ -22,7 +22,7 @@ import (
 
 const SampleRate = 48000
 
-// PluginDescriptor describes a CLAP plugin exposed by a shared library.
+// PluginDescriptor describes a plugin exposed by a shared library.
 type PluginDescriptor struct {
 	ID         string          `json:"id"`
 	Name       string          `json:"name"`
@@ -32,7 +32,7 @@ type PluginDescriptor struct {
 	Parameters []ParameterInfo `json:"parameters,omitempty"`
 }
 
-// ParameterInfo describes a CLAP parameter inspected via CLAP_EXT_PARAMS.
+// ParameterInfo describes a parameter in the worker's common control interface.
 type ParameterInfo struct {
 	ID          uint32   `json:"id"`
 	Name        string   `json:"name"`
@@ -52,8 +52,9 @@ type ParameterInfo struct {
 	Enum        bool     `json:"is_enum,omitempty"`
 }
 
-// InspectResult holds plugin descriptors and CLAP parameter metadata.
+// InspectResult holds plugin descriptors and parameter metadata.
 type InspectResult struct {
+	Format       string             `json:"format"`
 	Plugin       string             `json:"plugin"`
 	PluginSHA256 string             `json:"plugin_sha256"`
 	PluginID     string             `json:"plugin_id,omitempty"`
@@ -61,7 +62,7 @@ type InspectResult struct {
 	Parameters   []ParameterInfo    `json:"parameters,omitempty"`
 }
 
-// ParamOverride specifies a parameter value override passed to the CLAP worker.
+// ParamOverride specifies a parameter value override passed to the plugin worker.
 type ParamOverride struct {
 	ID    string  `json:"id"`
 	Value float64 `json:"value"`
@@ -115,7 +116,7 @@ func FindWorker(explicit string) (string, error) {
 			return abs, nil
 		}
 	}
-	return "", fmt.Errorf("cicada-clap-worker not found; build it with `make build-clap-freeze CLAP_INCLUDE=...` or set CICADA_CLAP_WORKER")
+	return "", fmt.Errorf("cicada-clap-worker not found; build it with `make build-plugin-worker` or set CICADA_CLAP_WORKER")
 }
 
 // FileSHA256 computes the SHA-256 digest of a regular file.
@@ -148,10 +149,10 @@ func ListPlugins(ctx context.Context, workerPath, pluginPath string) ([]PluginDe
 		return nil, "", err
 	}
 	if ctx == nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx = context.Background()
 	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, worker, "--list", absPlugin)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -181,9 +182,24 @@ func Inspect(workerPath, pluginPath, pluginID string) (*InspectResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	plugins, _, err := ListPlugins(ctx, worker, absPlugin)
+	plugins, listedPin, err := ListPlugins(ctx, worker, absPlugin)
 	if err != nil {
 		return nil, err
+	}
+	if listedPin != pinBefore {
+		return nil, fmt.Errorf("the plugin file changed during inspection")
+	}
+	result := &InspectResult{
+		Format:       pluginFormat(absPlugin),
+		Plugin:       absPlugin,
+		PluginSHA256: pinBefore,
+		PluginID:     pluginID,
+		Plugins:      plugins,
+	}
+	// A VST3 bundle can expose hundreds of classes. Do not instantiate them
+	// all to populate a picker. Fetch controls only after a class is selected.
+	if result.Format == "vst3" && pluginID == "" && len(plugins) > 1 {
+		return result, nil
 	}
 	if pluginID != "" {
 		found := false
@@ -208,13 +224,6 @@ func Inspect(workerPath, pluginPath, pluginID string) (*InspectResult, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, workerError("the plugin parameter inspector stopped", err, stderr.String())
-	}
-
-	result := &InspectResult{
-		Plugin:       absPlugin,
-		PluginSHA256: pinBefore,
-		PluginID:     pluginID,
-		Plugins:      plugins,
 	}
 
 	if pluginID != "" {
@@ -288,13 +297,13 @@ func ChoosePlugin(plugins []PluginDescriptor, wantFeature string) (string, error
 
 func prepareWorkerAndPlugin(workerPath, pluginPath string) (string, string, string, error) {
 	if strings.TrimSpace(pluginPath) == "" {
-		return "", "", "", fmt.Errorf("choose a CLAP plugin file")
+		return "", "", "", fmt.Errorf("choose a CLAP or VST3 plugin")
 	}
 	worker, err := FindWorker(workerPath)
 	if err != nil {
 		return "", "", "", err
 	}
-	absPlugin, err := filepath.Abs(pluginPath)
+	absPlugin, err := ResolvePluginPath(pluginPath)
 	if err != nil {
 		return "", "", "", err
 	}

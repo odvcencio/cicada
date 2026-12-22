@@ -51,10 +51,10 @@ type clapPendingNote struct {
 	noteID      uint32
 	frameOffset uint32
 	midi        [3]byte
-	note     uint8
-	velocity uint8
-	kind     uint8
-	on       bool
+	note        uint8
+	velocity    uint8
+	kind        uint8
+	on          bool
 }
 
 type clapActiveNote struct {
@@ -101,16 +101,16 @@ type CLAPSlotSpec struct {
 
 // CLAPSlotStatus reports live runtime status for a track's CLAP preview slot.
 type CLAPSlotStatus struct {
-	Track         string `json:"track"`
-	Mode          string `json:"mode"`
-	PluginPath    string `json:"plugin"`
-	PluginID      string `json:"plugin_id"`
-	PluginName    string `json:"plugin_name"`
-	Active        bool   `json:"active"`
-	Bypass        bool   `json:"bypass"`
-	State         string `json:"state"`
-	CrashCount    uint64 `json:"crash_count"`
-	LastError     string `json:"last_error,omitempty"`
+	Track                 string                `json:"track"`
+	Mode                  string                `json:"mode"`
+	PluginPath            string                `json:"plugin"`
+	PluginID              string                `json:"plugin_id"`
+	PluginName            string                `json:"plugin_name"`
+	Active                bool                  `json:"active"`
+	Bypass                bool                  `json:"bypass"`
+	State                 string                `json:"state"`
+	CrashCount            uint64                `json:"crash_count"`
+	LastError             string                `json:"last_error,omitempty"`
 	Generation            uint64                `json:"generation,omitempty"`
 	ActiveNotes           int                   `json:"active_notes,omitempty"`
 	DroppedEvents         uint64                `json:"dropped_events,omitempty"`
@@ -890,11 +890,21 @@ func (b *CLAPBridge) Attach(spec CLAPSlotSpec) error {
 
 // Detach removes and closes any live CLAP slot attached to track.
 func (b *CLAPBridge) Detach(track string) bool {
+	return b.detach(track, 0)
+}
+
+// DetachIfGeneration closes only the live slot captured by a completed freeze.
+func (b *CLAPBridge) DetachIfGeneration(track string, generation uint64) bool {
+	return generation != 0 && b.detach(track, generation)
+}
+
+func (b *CLAPBridge) detach(track string, generation uint64) bool {
 	if b == nil {
 		return false
 	}
 	b.mu.Lock()
 	prev, ok := b.slots[track]
+	ok = ok && (generation == 0 || prev.generation == generation)
 	if ok {
 		delete(b.slots, track)
 		b.rebuildSnapshotLocked()
@@ -912,16 +922,21 @@ func (b *CLAPBridge) Detach(track string) bool {
 
 // Slot returns the active clap.Slot for track, if any.
 func (b *CLAPBridge) Slot(track string) (*clap.Slot, CLAPMode, bool) {
-	if b == nil {
-		return nil, 0, false
+	slot, mode, generation := b.SlotWithGeneration(track)
+	return slot, mode, generation != 0
+}
+
+// SlotWithGeneration snapshots the identity as well as the mode so a later
+// detach cannot accidentally close a replacement installed during rendering.
+func (b *CLAPBridge) SlotWithGeneration(track string) (*clap.Slot, CLAPMode, uint64) {
+	if b != nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if entry := b.slots[track]; entry != nil {
+			return entry.slot, entry.mode, entry.generation
+		}
 	}
-	b.mu.Lock()
-	entry, ok := b.slots[track]
-	b.mu.Unlock()
-	if !ok {
-		return nil, 0, false
-	}
-	return entry.slot, entry.mode, true
+	return nil, 0, 0
 }
 
 // SetBypass toggles bypass for an attached track slot.

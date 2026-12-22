@@ -1,0 +1,188 @@
+//go:build !tinygo
+
+package clap
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"m31labs.dev/cicada/host/claphost"
+)
+
+func TestVST3Bundle(t *testing.T) {
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("no C compiler")
+	}
+	root := repoRoot(t)
+	dir := t.TempDir()
+	worker := filepath.Join(dir, "cicada-clap-worker")
+	source := filepath.Join(root, "tools", "clap-freeze")
+	compile := func(out string, args ...string) {
+		t.Helper()
+		flags := []string{"-std=c11", "-O2", "-Wall", "-Wextra", "-I" + clapIncludeDir(t, root), "-o", out}
+		if output, err := exec.Command(cc, append(flags, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("compile %s: %v\n%s", out, err, output)
+		}
+	}
+	compile(worker, filepath.Join(source, "worker.c"), "-ldl", "-lm")
+	machine, err := exec.Command("uname", "-m").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	search := filepath.Join(dir, ".vst3")
+	bundle := filepath.Join(search, "Cicada Proof.vst3")
+	binary := filepath.Join(bundle, "Contents", strings.TrimSpace(string(machine))+"-linux", "Cicada Proof.so")
+	if err := os.MkdirAll(filepath.Dir(binary), 0755); err != nil {
+		t.Fatal(err)
+	}
+	compile(binary, "-fPIC", "-shared", filepath.Join(source, "testdata", "vst3.c"))
+	t.Setenv("VST3_PATH", search)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(binary), "helper.so"), []byte("ignored"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(search, "Wrong.vst3")
+	if err := os.MkdirAll(filepath.Join(bad, "Contents", "x86_64-win"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claphost.ResolvePluginPath(bad); err == nil {
+		t.Fatal("accepted an incompatible bundle")
+	}
+	found, err := claphost.DiscoverInDirs(search, dir)
+	if err != nil || len(found) != 1 || found[0].Path != binary || found[0].Format != "vst3" || found[0].Bundle != bundle {
+		t.Fatalf("catalog: %+v, %v", found, err)
+	}
+	if !strings.Contains(strings.Join(claphost.DefaultSearchDirs(), "\n"), search) {
+		t.Fatal("default search missed VST3_PATH")
+	}
+	inspect, err := claphost.Inspect(worker, bundle, "")
+	if err != nil || inspect.Format != "vst3" || inspect.PluginSHA256 != found[0].SHA256 || len(inspect.Plugins) != 2 {
+		t.Fatalf("inspect: %+v, %v", inspect, err)
+	}
+	if len(inspect.Plugins[0].Parameters) != 0 || len(inspect.Plugins[1].Parameters) != 0 {
+		t.Fatal("multi-class discovery eagerly loaded parameters")
+	}
+	inspect, err = claphost.Inspect(worker, binary, inspect.Plugins[1].ID)
+	if err != nil || len(inspect.Parameters) != 1 {
+		t.Fatalf("inspect effect: %+v, %v", inspect, err)
+	}
+	synth, fx := inspect.Plugins[0], inspect.Plugins[1]
+	if synth.ID != strings.Repeat("01", 16) || fx.ID != strings.Repeat("02", 16) ||
+		synth.Features[0] != "instrument" || fx.Features[0] != "audio-effect" ||
+		len(fx.Parameters) != 1 || fx.Parameters[0].ID != 17 || fx.Parameters[0].Display != "−6" ||
+		fx.Parameters[0].Value != .5 || !fx.Parameters[0].Automatable {
+		t.Fatalf("descriptors: %+v", inspect.Plugins)
+	}
+	if _, err := claphost.Inspect(worker, bundle, "unknown"); err == nil {
+		t.Fatal("accepted unknown class ID")
+	}
+	open := func(t *testing.T, id string) *Slot {
+		t.Helper()
+		slot, err := OpenSlot(context.Background(), SlotConfig{WorkerPath: worker, PluginPath: bundle, PluginID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { slot.Close() })
+		return slot
+	}
+	t.Run("live sample offsets and state", func(t *testing.T) {
+		slot := open(t, synth.ID)
+		info := slot.Info()
+		if !info.HasNoteIn || info.HasAudioIn || !info.HasState || info.PluginSHA256 != found[0].SHA256 {
+			t.Fatalf("live capabilities: %+v", info)
+		}
+		left, right := make([]float32, 16), make([]float32, 16)
+		if err := slot.SetParam(17, 2); err == nil || slot.State() != StateReady {
+			t.Fatal("a bad parameter must fail without losing the slot")
+		}
+		events := []Event{
+			{Kind: EventMIDI, FrameOffset: 2, ID: 73, MIDI: [3]byte{0x90, 60, 127}},
+			{Kind: EventParam, FrameOffset: 4, ID: 17, Value: .25},
+			{Kind: EventParam, FrameOffset: 8, ID: 17, Value: .75},
+			{Kind: EventMIDI, FrameOffset: 12, ID: 73, MIDI: [3]byte{0x80, 60, 0}},
+		}
+		if err := slot.Render(events, nil, nil, left, right); err != nil {
+			t.Fatal(err)
+		}
+		for i, want := range []float32{0, 0, .5, .5, .25, .25, .25, .25, .75, .75, .75, .75, 0, 0, 0, 0} {
+			if left[i] != want || right[i] != want {
+				t.Fatalf("sample %d: L=%g R=%g want %g", i, left[i], right[i], want)
+			}
+		}
+		state, err := slot.SaveState()
+		if err != nil || len(state) == 0 {
+			t.Fatalf("save state: %v", err)
+		}
+		other := open(t, fx.ID)
+		if err := other.LoadState(state); err == nil {
+			t.Fatal("accepted state from a different class")
+		}
+		if err := other.SetParam(17, .25); err != nil {
+			t.Fatal(err)
+		}
+		if err := other.Render(nil, []float32{1, .5}, []float32{-.5, -1}, left[:2], right[:2]); err != nil {
+			t.Fatal(err)
+		}
+		if left[0] != .25 || right[0] != -.125 || left[1] != .125 || right[1] != -.25 {
+			t.Fatalf("stereo effect: %v / %v", left[:2], right[:2])
+		}
+		again := open(t, synth.ID)
+		if err := again.LoadState(state[:len(state)-1]); err == nil {
+			t.Fatal("accepted truncated state")
+		}
+		if err := again.LoadState(state); err != nil {
+			t.Fatal(err)
+		}
+		params, err := again.GetParams()
+		if err != nil || len(params) != 1 || params[0].Value != .75 {
+			t.Fatalf("state recall: %+v %v", params, err)
+		}
+	})
+
+	t.Run("freeze and restore", func(t *testing.T) {
+		score := filepath.Join(dir, "main.cicada")
+		original := []byte("cicada 2\ntempo 120\ntrack bass fm_bass {}\npattern riff { c2 . g2 . }\nscene main { bass = riff }\nsong { main }\n")
+		if err := os.WriteFile(score, original, 0644); err != nil {
+			t.Fatal(err)
+		}
+		opts := claphost.FreezeOptions{
+			ScorePath: score, Track: "bass", WorkerPath: worker, PluginPath: bundle,
+			Tail: 50 * time.Millisecond, Write: true, Params: []claphost.ParamOverride{{ID: "Gain", Value: .25}},
+		}
+		res, err := claphost.FreezeInstrument(context.Background(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Format != "vst3" || res.PluginID != synth.ID || res.NoteDialect != "vst3" ||
+			!strings.HasSuffix(res.State, ".vst3-state") || !strings.HasSuffix(res.MetadataFile, ".vst3-freeze.json") ||
+			res.PluginSHA256 != found[0].SHA256 || !res.ScoreWritten {
+			t.Fatalf("freeze provenance: %+v", res)
+		}
+		if _, err := claphost.Unfreeze(claphost.UnfreezeOptions{ScorePath: score, Track: "bass", Write: true}); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := os.ReadFile(score)
+		if err != nil || !bytes.Equal(restored, original) {
+			t.Fatalf("unfreeze: %s %v", restored, err)
+		}
+		opts.Write, opts.StatePath, opts.Params = false, res.State, nil
+		recalled, err := claphost.FreezeInstrument(context.Background(), opts)
+		if err != nil || recalled.WAVSHA256 != res.WAVSHA256 {
+			t.Fatalf("instrument state recall: %+v %v", recalled, err)
+		}
+		if _, err := claphost.FreezeEffect(context.Background(), opts); err == nil {
+			t.Fatal("effect accepted instrument state")
+		}
+		opts.StatePath = ""
+		effect, err := claphost.FreezeEffect(context.Background(), opts)
+		if err != nil || effect.PluginID != fx.ID || effect.WAVSHA256 == res.WAVSHA256 || effect.ScoreWritten {
+			t.Fatalf("effect preview: %+v %v", effect, err)
+		}
+	})
+}

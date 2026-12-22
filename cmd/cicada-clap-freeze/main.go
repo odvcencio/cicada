@@ -1,4 +1,4 @@
-// cicada-clap-freeze renders a score track with a desktop CLAP instrument or
+// cicada-clap-freeze renders a score track with a desktop CLAP or VST3 instrument or
 // effect through an isolated worker and publishes the resulting portable WAV.
 package main
 
@@ -35,14 +35,14 @@ func main() {
 func run(args []string, output io.Writer) error {
 	flags := flag.NewFlagSet("cicada-clap-freeze", flag.ContinueOnError)
 	track := flags.String("track", "", "score track whose note events or stem drive the plugin")
-	plugin := flags.String("plugin", "", "path to a trusted CLAP shared library")
+	plugin := flags.String("plugin", "", "path to a trusted CLAP file or Linux VST3 bundle")
 	id := flags.String("id", "", "plugin ID to use when the file contains multiple plugins")
 	list := flags.Bool("list", false, "list plugin IDs and features in the given file")
 	params := flags.Bool("params", false, "inspect plugin parameter descriptors in the given file")
 	effect := flags.Bool("effect", false, "host the plugin as a stereo audio effect instead of an instrument")
 	var paramSpecs paramListFlag
 	flags.Var(&paramSpecs, "param", "parameter override as id=value (repeatable)")
-	state := flags.String("state", "", "optional raw CLAP state file")
+	state := flags.String("state", "", "optional saved plugin state file")
 	wav := flags.String("o", "", "new stereo WAV output path")
 	tail := flags.Duration("tail", 2*time.Second, "time to let the plugin ring after the song")
 	if err := flags.Parse(args); err != nil {
@@ -52,7 +52,7 @@ func run(args []string, output io.Writer) error {
 		return err
 	}
 	if *plugin == "" {
-		return fmt.Errorf("choose a trusted CLAP file with -plugin")
+		return fmt.Errorf("choose a trusted plugin with -plugin")
 	}
 	workerPath, err := claphost.FindWorker("")
 	if err != nil {

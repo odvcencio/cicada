@@ -13,7 +13,6 @@ import (
 	"math/bits"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -189,6 +188,10 @@ func (s *Slot) initAsyncCarry() {
 // Slot hosts a single CLAP plugin instance inside an isolated, persistent
 // cicada-clap-worker --stream subprocess.
 type Slot struct {
+	insertMu                sync.Mutex
+	chain                   atomic.Pointer[insertChain]
+	isInsert, insertsClosed bool
+
 	mu     sync.Mutex
 	cfg    SlotConfig
 	worker string
@@ -337,7 +340,7 @@ func OpenSlot(ctx context.Context, cfg SlotConfig) (*Slot, error) {
 	if err != nil {
 		return nil, err
 	}
-	absPlugin, err := filepath.Abs(cfg.PluginPath)
+	absPlugin, err := claphost.ResolvePluginPath(cfg.PluginPath)
 	if err != nil {
 		return nil, err
 	}
@@ -553,6 +556,10 @@ func (s *Slot) handleCrashLocked(cause error) error {
 		msg = fmt.Sprintf("%s (%s)", msg, tail)
 	}
 	s.state = StateCrashed
+	if s.isInsert {
+		// Until restart, this effect passes audio through immediately.
+		s.pluginLatency.Store(0)
+	}
 	s.lastCrash = msg
 	s.crashCount.Add(1)
 	return fmt.Errorf("%w: %s", ErrWorkerCrashed, msg)
@@ -586,7 +593,9 @@ func (s *Slot) killProcessLocked() {
 func (s *Slot) Info() SlotInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.info
+	info := s.info
+	info.LatencyFrames += s.insertLatency()
+	return info
 }
 
 // State returns the current lifecycle state of the worker slot.
@@ -779,6 +788,7 @@ func (s *Slot) renderBlockLocked(events []Event, inL, inR, outL, outR []float32)
 		outL[i] = math.Float32frombits(binary.LittleEndian.Uint32(rep[i*8:]))
 		outR[i] = math.Float32frombits(binary.LittleEndian.Uint32(rep[i*8+4:]))
 	}
+	s.renderInserts(outL, outR)
 	return nil
 }
 
@@ -877,7 +887,7 @@ func (s *Slot) Pipeline() *Pipeline { return s.pipeline }
 // pipeline delay. A mixer compensating a parallel dry path must delay
 // the dry signal by this many frames.
 func (s *Slot) PipelineLatencyFrames(blockFrames int) uint32 {
-	latency := s.pluginLatency.Load()
+	latency := s.pluginLatency.Load() + s.insertLatency()
 	if s.pipeline != nil {
 		latency += uint32(s.pipeline.LatencyFrames(blockFrames))
 	}
@@ -1012,6 +1022,11 @@ func (s *Slot) Reset() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.rpcLocked(opReset, nil)
+	if chain := s.chain.Load(); chain != nil {
+		for _, fx := range chain.effects {
+			err = errors.Join(err, fx.Slot.Reset())
+		}
+	}
 	return err
 }
 
@@ -1089,6 +1104,7 @@ func (s *Slot) closeWorkerPipesAndKill() {
 // reassigning it would race an async Render on the callback goroutine,
 // and Submit on the stopped pipeline answers with fallback audio.
 func (s *Slot) Close() error {
+	s.closeInserts()
 	s.clearStaged()
 
 	if s.pipeline != nil {

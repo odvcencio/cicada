@@ -37,7 +37,7 @@ const (
 
 var validCicadaID = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,63}$`)
 
-// ScheduledEvent is a sample-accurate MIDI note event sent to the CLAP worker.
+// ScheduledEvent is a sample-accurate MIDI note event sent to the plugin worker.
 type ScheduledEvent struct {
 	Frame int64
 	MIDI  [3]byte
@@ -46,6 +46,8 @@ type ScheduledEvent struct {
 
 // FreezeOptions configures FreezeInstrument and FreezeEffect.
 type FreezeOptions struct {
+	Inserts         []Insert
+	PluginSHA256    string
 	ScorePath       string
 	Track           string
 	PluginPath      string
@@ -61,8 +63,10 @@ type FreezeOptions struct {
 	SkipScoreUpdate bool // render WAV/state/metadata only without planning score updates
 }
 
-// FreezeResult describes the frozen audio, CLAP state, provenance, and score update.
+// FreezeResult describes the frozen audio, plugin state, provenance, and score update.
 type FreezeResult struct {
+	Inserts       []FrozenInsert  `json:"inserts,omitempty"`
+	Format        string          `json:"format,omitempty"`
 	Schema        string          `json:"schema,omitempty"`
 	Mode          string          `json:"mode"`
 	Plugin        string          `json:"plugin"`
@@ -87,6 +91,36 @@ type FreezeResult struct {
 	ScoreWritten  bool            `json:"score_written"`
 	Diff          string          `json:"diff,omitempty"`
 	UpdatedSource []byte          `json:"-"`
+	created       map[string]os.FileInfo
+}
+
+// DiscardUncommitted removes this attempt's files if the host did not
+// commit its score. It never deletes files replaced by another writer.
+func (r *FreezeResult) DiscardUncommitted() {
+	if r == nil || r.ScoreWritten {
+		return
+	}
+	// A failed journal completion or rollback may leave the new score
+	// on disk. Preserve any files it could still reference.
+	if r.Score != "" && len(r.UpdatedSource) != 0 {
+		current, err := os.ReadFile(r.Score)
+		if err != nil || bytes.Contains(current, []byte(filepath.Base(r.WAV))) {
+			return
+		}
+	}
+	for path, original := range r.created {
+		if info, err := os.Lstat(path); err == nil && os.SameFile(original, info) {
+			_ = os.Remove(path)
+		}
+	}
+}
+
+func (r *FreezeResult) published(path string) error {
+	info, err := os.Lstat(path)
+	if err == nil {
+		r.created[path] = info
+	}
+	return err
 }
 
 // UnfreezeOptions configures Unfreeze.
@@ -98,6 +132,7 @@ type UnfreezeOptions struct {
 
 // UnfreezeResult reports the result of restoring a frozen track.
 type UnfreezeResult struct {
+	Format        string `json:"format,omitempty"`
 	Schema        string `json:"schema,omitempty"`
 	Score         string `json:"score"`
 	SourceTrack   string `json:"source_track"`
@@ -110,6 +145,8 @@ type UnfreezeResult struct {
 }
 
 type freezeProvenance struct {
+	Inserts           []FrozenInsert  `json:"inserts,omitempty"`
+	Format            string          `json:"format,omitempty"`
 	Version           int             `json:"version"`
 	Mode              string          `json:"mode"`
 	Plugin            string          `json:"plugin"`
@@ -135,15 +172,15 @@ type freezeProvenance struct {
 	AddedEdition      bool            `json:"added_edition,omitempty"`
 }
 
-// FreezeInstrument renders a score track's notes through an isolated CLAP instrument
-// worker, writes a portable stereo WAV + optional .clap-state + provenance JSON,
+// FreezeInstrument renders a score track's notes through an isolated instrument
+// worker, writes a portable stereo WAV + optional state + provenance JSON,
 // and prepares/applies clean edition-2 score updates.
 func FreezeInstrument(ctx context.Context, opts FreezeOptions) (*FreezeResult, error) {
 	return freezeTrack(ctx, opts, false)
 }
 
-// FreezeEffect renders a score track's audio stem through an isolated CLAP audio-effect
-// worker, writes a portable stereo WAV + optional .clap-state + provenance JSON,
+// FreezeEffect renders a score track's audio stem through an isolated audio-effect
+// worker, writes a portable stereo WAV + optional state + provenance JSON,
 // and prepares/applies clean edition-2 score updates.
 func FreezeEffect(ctx context.Context, opts FreezeOptions) (*FreezeResult, error) {
 	return freezeTrack(ctx, opts, true)
@@ -152,6 +189,9 @@ func FreezeEffect(ctx context.Context, opts FreezeOptions) (*FreezeResult, error
 func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*FreezeResult, error) {
 	if opts.ScorePath == "" || opts.Track == "" {
 		return nil, fmt.Errorf("score path and --track are required")
+	}
+	if len(opts.Inserts) > MaxInserts {
+		return nil, fmt.Errorf("a chain supports at most %d inserts", MaxInserts)
 	}
 	if opts.Tail < 0 || opts.Tail > 30*time.Second {
 		return nil, fmt.Errorf("tail must be between 0s and 30s")
@@ -164,6 +204,9 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		return nil, err
 	}
 
+	if opts.PluginSHA256 != "" && opts.PluginSHA256 != pluginPin {
+		return nil, fmt.Errorf("the live plugin binary changed before freeze")
+	}
 	absScore, err := filepath.Abs(opts.ScorePath)
 	if err != nil {
 		return nil, err
@@ -220,13 +263,15 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		}
 	}
 
+	opts.PluginPath = absPlugin
+	format := pluginFormat(absPlugin)
 	projectRoot := resolveProjectRoot(absScore)
 	outWAV, err := resolveOutputWAVPath(opts, projectRoot)
 	if err != nil {
 		return nil, err
 	}
 	if opts.OutWAV != "" {
-		for _, file := range []string{outWAV, outWAV + ".clap-state"} {
+		for _, file := range freezeOutputs(outWAV, format, opts) {
 			if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
 				return nil, fmt.Errorf("choose a new output path; %s already exists or cannot be checked", file)
 			}
@@ -262,7 +307,7 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 	defer cancel()
 
 	rawOut := filepath.Join(stageDir, "audio.f32")
-	savedState := filepath.Join(stageDir, "state.clap-state")
+	savedState := filepath.Join(stageDir, "state")
 
 	var frames int64
 	var latency uint32
@@ -292,36 +337,12 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		tailFrames := int64(opts.Tail) * SampleRate / int64(time.Second)
 		frames = hdr.Frames + tailFrames
 
-		args := []string{
-			"-effect",
-			"-plugin", absPlugin,
-			"-id", pluginID,
-			"-in", rawIn,
-			"-out", rawOut,
-			"-rate", strconv.Itoa(SampleRate),
-			"-tail-frames", strconv.FormatInt(tailFrames, 10),
-			"-state-out", savedState,
-		}
-		if preset != "-" {
-			args = append(args, "-state", preset)
-		}
-		for _, param := range opts.Params {
-			args = append(args, "-param", fmt.Sprintf("%s=%s", param.ID, strconv.FormatFloat(param.Value, 'g', -1, 64)))
-		}
-		cmd := exec.CommandContext(runCtx, worker, args...)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		report, err := cmd.Output()
+		latency, err = renderEffect(runCtx, worker, Insert{
+			PluginPath: absPlugin, PluginID: pluginID, Params: opts.Params, StatePath: opts.StatePath,
+		}, rawIn, rawOut, savedState, tailFrames)
 		if err != nil {
-			return nil, workerError("the offline plugin worker stopped", err, stderr.String())
+			return nil, err
 		}
-		var workerOut struct {
-			Latency uint32 `json:"latency_frames"`
-		}
-		if err := decodeLastJSONLine(report, &workerOut); err != nil {
-			return nil, fmt.Errorf("the offline plugin worker did not report a result")
-		}
-		latency = workerOut.Latency
 	} else {
 		events, totalFrames, err := BuildNoteSchedule(p, opts.Track, opts.Tail)
 		if err != nil {
@@ -359,24 +380,15 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		return nil, fmt.Errorf("the plugin file changed during the render")
 	}
 
-	stagedWAV := filepath.Join(stageDir, "freeze.wav")
-	if err := WriteFloat32WAV(stagedWAV, rawOut, SampleRate, frames); err != nil {
-		return nil, err
-	}
-	wavSHA, err := FileSHA256(stagedWAV)
-	if err != nil {
-		return nil, err
-	}
-
 	result := &FreezeResult{
 		Schema:        freezeSchema,
+		Format:        format,
 		Mode:          mode,
 		Plugin:        absPlugin,
 		PluginID:      pluginID,
 		PluginSHA256:  pluginPin,
 		SourceTrack:   opts.Track,
 		WAV:           outWAV,
-		WAVSHA256:     wavSHA,
 		Frames:        frames,
 		Rate:          SampleRate,
 		LatencyFrames: latency,
@@ -385,14 +397,38 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		Score:         absScore,
 	}
 
+	result.created = make(map[string]os.FileInfo, 3)
+	complete := false
+	defer func() {
+		if !complete {
+			result.DiscardUncommitted()
+		}
+	}()
+
+	rawOut, err = result.renderInserts(runCtx, worker, stageDir, rawOut, opts.Inserts)
+	if err != nil {
+		return nil, err
+	}
+	stagedWAV := filepath.Join(stageDir, "freeze.wav")
+	if err := WriteFloat32WAV(stagedWAV, rawOut, SampleRate, frames); err != nil {
+		return nil, err
+	}
+	result.WAVSHA256, err = FileSHA256(stagedWAV)
+	if err != nil {
+		return nil, err
+	}
+
 	var stateOutPath string
 	if _, err := os.Stat(savedState); err == nil {
-		stateOutPath = outWAV + ".clap-state"
+		stateOutPath = outWAV + "." + format + "-state"
 		result.StateSHA256, err = FileSHA256(savedState)
 		if err != nil {
 			return nil, err
 		}
 		if err := publishFile(savedState, stateOutPath); err != nil {
+			return nil, err
+		}
+		if err := result.published(stateOutPath); err != nil {
 			return nil, err
 		}
 		result.State = stateOutPath
@@ -401,9 +437,9 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 	}
 
 	if err := publishFile(stagedWAV, outWAV); err != nil {
-		if stateOutPath != "" {
-			_ = os.Remove(stateOutPath)
-		}
+		return nil, err
+	}
+	if err := result.published(outWAV); err != nil {
 		return nil, err
 	}
 
@@ -423,8 +459,11 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		result.Diff = diff
 		result.UpdatedSource = updated
 
-		metaPath := outWAV + ".clap-freeze.json"
+		metaPath := outWAV + "." + format + "-freeze.json"
 		if err := writeJSONFile(metaPath, result); err != nil {
+			return nil, err
+		}
+		if err := result.published(metaPath); err != nil {
 			return nil, err
 		}
 		result.MetadataFile = metaPath
@@ -441,6 +480,7 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		result.ClipID = uniqueIdentifier(opts.Track+"_frozen_clip", clipAndPatternNamesSet(score))
 	}
 
+	complete = true
 	return result, nil
 }
 
@@ -469,6 +509,7 @@ func Unfreeze(opts UnfreezeOptions) (*UnfreezeResult, error) {
 	}
 	return &UnfreezeResult{
 		Schema:        freezeSchema,
+		Format:        prov.Format,
 		Score:         absScore,
 		SourceTrack:   prov.SourceTrack,
 		FrozenTrack:   prov.FrozenTrack,
@@ -513,13 +554,13 @@ func BuildNoteSchedule(p *project.Project, track string, tail time.Duration) ([]
 		}
 	}
 	if len(chunk.Groups) > 0 || len(chunk.Events) > 0 {
-		return nil, 0, fmt.Errorf("the CLAP pilot accepts notes and velocity; shared gestures and MIDI controller lanes require an external host")
+		return nil, 0, fmt.Errorf("plugin freeze accepts notes and velocity; shared gestures and MIDI controller lanes require an external host")
 	}
 	events := make([]ScheduledEvent, 0, 2*len(chunk.Notes))
 	frames := frame(songEnd) + int64(tail)*SampleRate/int64(time.Second)
 	for i, n := range chunk.Notes {
 		if n.Gesture != nil {
-			return nil, 0, fmt.Errorf("the CLAP pilot accepts notes and velocity; per-note gestures require an external host")
+			return nil, 0, fmt.Errorf("plugin freeze accepts notes and velocity; per-note gestures require an external host")
 		}
 		start, end := frame(n.Tick), frame(n.Tick+n.Dur)
 		end = max(start+1, end)
@@ -531,7 +572,7 @@ func BuildNoteSchedule(p *project.Project, track string, tail time.Duration) ([]
 		)
 	}
 	if frames > 300*SampleRate || len(events) > 2000000 {
-		return nil, 0, fmt.Errorf("the CLAP pilot supports at most five minutes and two million events")
+		return nil, 0, fmt.Errorf("plugin freeze supports at most five minutes and two million events")
 	}
 	sort.SliceStable(events, func(i, j int) bool {
 		a, b := events[i], events[j]
@@ -561,27 +602,48 @@ func WriteNoteSchedule(path string, frames int64, events []ScheduledEvent) error
 	return os.WriteFile(path, buf.Bytes(), 0600)
 }
 
+func freezeOutputs(wav, format string, opts FreezeOptions) []string {
+	paths := []string{wav, wav + "." + format + "-state"}
+	for i, fx := range opts.Inserts {
+		paths = append(paths, insertStatePath(wav, i, pluginFormat(fx.PluginPath)))
+	}
+	if !opts.SkipScoreUpdate {
+		paths = append(paths, wav+"."+format+"-freeze.json")
+	}
+	return paths
+}
+
 func resolveOutputWAVPath(opts FreezeOptions, projectRoot string) (string, error) {
 	if opts.OutWAV != "" {
 		return filepath.Abs(opts.OutWAV)
 	}
+	format := pluginFormat(opts.PluginPath)
 	dir := opts.OutDir
 	if dir == "" {
-		dir = filepath.Join(projectRoot, "audio", "clap-freeze")
+		dir = filepath.Join(projectRoot, "audio", format+"-freeze")
 	}
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
 	}
 	base := "frozen-" + sanitizeFilename(opts.Track)
-	candidate := filepath.Join(absDir, base+".wav")
-	if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
-		return candidate, nil
-	}
-	for i := 2; i < 10000; i++ {
-		next := filepath.Join(absDir, fmt.Sprintf("%s-%d.wav", base, i))
-		if _, err := os.Lstat(next); errors.Is(err, os.ErrNotExist) {
-			return next, nil
+	for i := 1; i < 10000; i++ {
+		name := base
+		if i > 1 {
+			name = fmt.Sprintf("%s-%d", base, i)
+		}
+		candidate := filepath.Join(absDir, name+".wav")
+		free := true
+		for _, path := range freezeOutputs(candidate, format, opts) {
+			if _, err := os.Lstat(path); err == nil {
+				free = false
+				break
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+		}
+		if free {
+			return candidate, nil
 		}
 	}
 	return "", fmt.Errorf("could not allocate output WAV name in %s", absDir)
@@ -626,14 +688,10 @@ func insideDir(root, path string) (string, bool) {
 }
 
 func publishFile(src, dst string) error {
-	if err := os.Link(src, dst); err == nil {
-		return nil
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(dst, data, 0644)
+	// The source is always staged beside the destination. A hard link is an
+	// atomic, no-clobber publication; falling back to WriteFile here could
+	// overwrite an unrelated project asset after a race.
+	return os.Link(src, dst)
 }
 
 func writeJSONFile(path string, v any) error {
@@ -641,7 +699,25 @@ func writeJSONFile(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(data, '\n'), 0644)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
 }
 
 func writeAndVerifyScore(scorePath string, before, after []byte) error {
@@ -779,7 +855,9 @@ func planFreezeScoreEdit(before []byte, score *notation.Score, p *project.Projec
 	})
 
 	prov := freezeProvenance{
+		Inserts:       res.Inserts,
 		Version:       1,
+		Format:        res.Format,
 		Mode:          res.Mode,
 		Plugin:        res.Plugin,
 		PluginID:      res.PluginID,
@@ -1189,7 +1267,7 @@ func findFreezeBlock(src []byte, track string) (freezeProvenance, int, int, erro
 		}
 		offset += len(line)
 	}
-	return freezeProvenance{}, 0, 0, fmt.Errorf("track %q has no frozen CLAP state to unfreeze", track)
+	return freezeProvenance{}, 0, 0, fmt.Errorf("track %q has no frozen plugin state to unfreeze", track)
 }
 
 func uniqueIdentifier(base string, used map[string]bool) string {
