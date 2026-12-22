@@ -24,6 +24,25 @@
 .shell #detail-panel-device .device-controls .muted,
 .shell #detail-panel-device .device-controls small { font-size:10px; }
 
+.shell #detail-panel-device .device-group:has(.clap-rack) { grid-column:1/-1; }
+.shell #detail-panel-device .device-controls:has(.clap-rack) { container-type:inline-size; }
+.shell .clap-rack { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:10px 20px; overflow-wrap:anywhere; }
+.shell .clap-rack [hidden] { display:none; }
+.shell .plugin-chain:not([hidden]) { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding-bottom:7px; border-bottom:1px solid var(--border); }
+.shell #detail-panel-device .plugin-chain button { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.shell #detail-panel-device .plugin-chain button[aria-pressed=true] { background:var(--selected); border-color:var(--amber); color:var(--amber); }
+.shell .clap-setup :is([data-plugin-source],[data-plugin-inserts]):not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
+.shell .clap-setup { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
+.shell #detail-panel-device .clap-setup .action-form { flex-wrap:wrap; gap:6px; }
+.shell #detail-panel-device .clap-setup .field { flex:1 1 116px; }
+.shell .clap-params:not(:empty) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:10px 16px; max-height:216px; overflow:auto; padding-right:4px; }
+.shell .clap-params .field { display:grid; grid-template-columns:minmax(0,1fr) 96px; align-items:center; }
+.shell .clap-params .field span { grid-column:1/-1; }
+.shell #detail-panel-device .clap-params input[type="range"] { padding:0; }
+@container (min-width:720px) {
+ .shell .clap-rack { grid-template-columns:minmax(376px,1fr) minmax(0,2fr); }
+}
+
 .shell #detail-panel-automation .automation-parameter-picker :is(select,button) { min-height:27px; }
 .shell #detail-panel-automation .automation-curve { border-radius:4px; background:var(--bg); }
 .shell #detail-panel-automation details > summary { color:var(--muted); font-size:12px; }

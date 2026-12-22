@@ -575,27 +575,31 @@ Writes one file with the compiled kernel image and the Game Director manifest (s
 
 ### plugin
 cicada plugin list [--dir <path>] [--json]
-cicada plugin inspect <plugin.clap> [--id <id>] [--json]
-cicada plugin freeze <score.cicada> --track <track> --plugin <plugin.clap> [--id <id>] [--effect] [--param <id=val>] [--state <file>] [--tail <duration>] [--out <dir>] [--write] [--json]
+cicada plugin presets [--json]
+cicada plugin inspect <plugin> [--id <id>] [--json]
+cicada plugin freeze <score.cicada> --track <track> --plugin <plugin> [--id <id>] [--effect] [--param <id=val>] [--state <file>] [--insert <effect> ...] [--tail <duration>] [--out <dir>] [--write] [--json]
+cicada plugin freeze <score.cicada> --track <track> --preset <name> [--tail <duration>] [--out <dir>] [--write] [--json]
 cicada plugin unfreeze <score.cicada> --track <track> [--write] [--json]
 
-discover, inspect, freeze and unfreeze CLAP plugins
+discover, inspect, freeze and unfreeze CLAP and VST3 plugins
 
 Flags:
-  --dir <path>      extra or explicit CLAP search directory (repeatable)
-  --id <id>         plugin ID inside a multi-plugin CLAP file
+  --dir <path>      explicit plugin search directory (repeatable)
+  --id <id>         plugin ID within a module
   --track <name>    score track to freeze or unfreeze
-  --plugin <file>   CLAP plugin file path
+  --plugin <file>   trusted CLAP file or Linux VST3 bundle
   --effect          host the plugin as a stereo audio effect
   --param <id=val>  parameter override (repeatable)
-  --state <file>    raw .clap-state preset file to load
+  --state <file>    saved .clap-state or .vst3-state file
+  --preset <name>   use a trusted local Studio chain preset
+  --insert <file>   append an effect (up to 8). Following --id, --param and --state apply to it
   --tail <duration> ring-out tail duration, 0s to 30s (default 2s)
   --out <dir>       output directory for frozen WAV, state and metadata
   --write           write the score update to disk (default: preview diff)
   --json            write structured JSON output (schema cicada.plugin.v1)
   --help            show this help
 
-Hosts desktop CLAP instruments and audio effects in an isolated worker process, writes a deterministic 48 kHz float32 WAV alongside .clap-state and provenance metadata, and adds or reverses a frozen audio track in an edition-2 score.
+Build the Linux worker with make build-plugin-worker. Freeze runs a trusted plugin in a separate process and writes a 48 kHz float32 WAV, metadata and optional state. Use --write to update the edition-2 score.
 
 ### midi
 cicada midi <score.cicada> [flags]

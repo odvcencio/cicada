@@ -15,10 +15,13 @@ import (
 
 const (
 	pluginSchema = "cicada.plugin.v1"
-	pluginUsage  = "usage: cicada plugin <list|inspect|freeze|unfreeze> [flags]"
+	pluginUsage  = "usage: cicada plugin <list|inspect|presets|freeze|unfreeze> [flags]"
 )
 
 type pluginDocument struct {
+	Presets       []string                    `json:"presets,omitempty"`
+	Inserts       []claphost.FrozenInsert     `json:"inserts,omitempty"`
+	Format        string                      `json:"format,omitempty"`
 	Schema        string                      `json:"schema"`
 	Command       string                      `json:"command,omitempty"`
 	Plugins       []claphost.DiscoveredPlugin `json:"plugins,omitempty"`
@@ -69,6 +72,27 @@ func pluginCommand(args []string, stdout, stderr io.Writer) int {
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
+	case "presets":
+		for _, arg := range rest {
+			if arg != "--json" && arg != "--json=true" {
+				return fail(2, "usage", "usage: cicada plugin presets [--json]")
+			}
+		}
+		names, err := presetNames()
+		if err != nil {
+			return fail(1, "preset_list_failed", err.Error())
+		}
+		if asJSON {
+			if err := writeAgentJSON(stdout, pluginDocument{Schema: pluginSchema, Command: "presets", Presets: names}); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+		} else {
+			for _, name := range names {
+				fmt.Fprintln(stdout, name)
+			}
+		}
+		return 0
 	case "list":
 		return runPluginList(rest, asJSON, stdout, stderr)
 	case "inspect":
@@ -107,7 +131,7 @@ func runPluginList(args []string, asJSON bool, stdout, stderr io.Writer) int {
 		for _, dir := range dirs {
 			info, statErr := os.Stat(dir)
 			if statErr != nil || !info.IsDir() {
-				return writePluginError(asJSON, stdout, stderr, 1, "invalid_directory", fmt.Sprintf("CLAP directory does not exist: %s", dir))
+				return writePluginError(asJSON, stdout, stderr, 1, "invalid_directory", fmt.Sprintf("plugin directory does not exist: %s", dir))
 			}
 		}
 		plugins, err = claphost.DiscoverInDirs(dirs...)
@@ -138,7 +162,7 @@ func runPluginList(args []string, asJSON bool, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if len(plugins) == 0 {
-		fmt.Fprintln(stdout, "no CLAP plugins found")
+		fmt.Fprintln(stdout, "no CLAP or VST3 plugins found")
 		return 0
 	}
 	for _, p := range plugins {
@@ -146,7 +170,7 @@ func runPluginList(args []string, asJSON bool, stdout, stderr io.Writer) int {
 		if len(short) > 12 {
 			short = short[:12]
 		}
-		fmt.Fprintf(stdout, "%s\t%s\t%s\n", p.Name, short, p.Path)
+		fmt.Fprintf(stdout, "%s\t%s\t%s\t%s\n", p.Name, p.Format, short, p.Path)
 	}
 	return 0
 }
@@ -169,13 +193,13 @@ func runPluginInspect(args []string, asJSON bool, stdout, stderr io.Writer) int 
 			return writePluginError(asJSON, stdout, stderr, 2, "usage", fmt.Sprintf("unknown flag %q", arg))
 		default:
 			if pluginPath != "" {
-				return writePluginError(asJSON, stdout, stderr, 2, "usage", "usage: cicada plugin inspect <plugin.clap> [--id <id>] [--json]")
+				return writePluginError(asJSON, stdout, stderr, 2, "usage", "usage: cicada plugin inspect <plugin> [--id <id>] [--json]")
 			}
 			pluginPath = arg
 		}
 	}
 	if pluginPath == "" {
-		return writePluginError(asJSON, stdout, stderr, 2, "usage", "usage: cicada plugin inspect <plugin.clap> [--id <id>] [--json]")
+		return writePluginError(asJSON, stdout, stderr, 2, "usage", "usage: cicada plugin inspect <plugin> [--id <id>] [--json]")
 	}
 	res, err := claphost.Inspect("", pluginPath, pluginID)
 	if err != nil {
@@ -185,6 +209,7 @@ func runPluginInspect(args []string, asJSON bool, stdout, stderr io.Writer) int 
 		doc := pluginDocument{
 			Schema:       pluginSchema,
 			Command:      "inspect",
+			Format:       res.Format,
 			Plugin:       jsonPath(res.Plugin),
 			PluginID:     res.PluginID,
 			PluginSHA256: res.PluginSHA256,
@@ -198,6 +223,9 @@ func runPluginInspect(args []string, asJSON bool, stdout, stderr io.Writer) int 
 		return 0
 	}
 	fmt.Fprintf(stdout, "plugin: %s (sha256:%s)\n", res.Plugin, res.PluginSHA256)
+	if res.Format == "vst3" && len(res.Plugins) > 1 && res.PluginID == "" {
+		fmt.Fprintln(stdout, "Pass --id to inspect controls for one of these plugins.")
+	}
 	for _, p := range res.Plugins {
 		fmt.Fprintf(stdout, "  %s  %s (%s %s) [%s]\n", p.ID, p.Name, p.Vendor, p.Version, strings.Join(p.Features, ", "))
 		for _, param := range p.Parameters {
@@ -215,7 +243,9 @@ func runPluginInspect(args []string, asJSON bool, stdout, stderr io.Writer) int 
 func runPluginFreeze(args []string, asJSON bool, stdout, stderr io.Writer) int {
 	var scorePath, track, pluginPath, pluginID, statePath, outDir string
 	var effect, write bool
-	var paramSpecs []string
+	var preset string
+	var inserts []claphost.Insert
+	var overrides []claphost.ParamOverride
 	tail := 2 * time.Second
 
 	for i := 0; i < len(args); i++ {
@@ -245,27 +275,56 @@ func runPluginFreeze(args []string, asJSON bool, stdout, stderr io.Writer) int {
 		case arg == "--plugin" || strings.HasPrefix(arg, "--plugin="):
 			v, ok := takeValue("--plugin")
 			if !ok {
-				return writePluginError(asJSON, stdout, stderr, 2, "usage", "--plugin requires a CLAP file path")
+				return writePluginError(asJSON, stdout, stderr, 2, "usage", "--plugin requires a CLAP or VST3 path")
 			}
 			pluginPath = v
+		case arg == "--preset" || strings.HasPrefix(arg, "--preset="):
+			v, ok := takeValue("--preset")
+			if !ok || v == "" || preset != "" {
+				return writePluginError(asJSON, stdout, stderr, 2, "usage", "--preset requires one saved preset name")
+			}
+			preset = v
+		case arg == "--insert" || strings.HasPrefix(arg, "--insert="):
+			v, ok := takeValue("--insert")
+			if !ok || v == "" || len(inserts) >= claphost.MaxInserts {
+				return writePluginError(asJSON, stdout, stderr, 2, "usage", fmt.Sprintf("--insert requires an effect path, up to %d inserts", claphost.MaxInserts))
+			}
+			inserts = append(inserts, claphost.Insert{PluginPath: v})
 		case arg == "--id" || strings.HasPrefix(arg, "--id="):
 			v, ok := takeValue("--id")
 			if !ok {
 				return writePluginError(asJSON, stdout, stderr, 2, "usage", "--id requires a plugin ID")
 			}
-			pluginID = v
+			if len(inserts) > 0 {
+				inserts[len(inserts)-1].PluginID = v
+			} else {
+				pluginID = v
+			}
 		case arg == "--param" || strings.HasPrefix(arg, "--param="):
 			v, ok := takeValue("--param")
 			if !ok {
 				return writePluginError(asJSON, stdout, stderr, 2, "usage", "--param requires id=value")
 			}
-			paramSpecs = append(paramSpecs, v)
+			ov, err := claphost.ParseParamOverride(v)
+			if err != nil {
+				return writePluginError(asJSON, stdout, stderr, 2, "invalid_param", err.Error())
+			}
+			if len(inserts) > 0 {
+				fx := &inserts[len(inserts)-1]
+				fx.Params = append(fx.Params, ov)
+			} else {
+				overrides = append(overrides, ov)
+			}
 		case arg == "--state" || strings.HasPrefix(arg, "--state="):
 			v, ok := takeValue("--state")
 			if !ok {
 				return writePluginError(asJSON, stdout, stderr, 2, "usage", "--state requires a file path")
 			}
-			statePath = v
+			if len(inserts) > 0 {
+				inserts[len(inserts)-1].StatePath = v
+			} else {
+				statePath = v
+			}
 		case arg == "--tail" || strings.HasPrefix(arg, "--tail="):
 			v, ok := takeValue("--tail")
 			if !ok {
@@ -286,26 +345,18 @@ func runPluginFreeze(args []string, asJSON bool, stdout, stderr io.Writer) int {
 			return writePluginError(asJSON, stdout, stderr, 2, "usage", fmt.Sprintf("unknown flag %q", arg))
 		default:
 			if scorePath != "" {
-				return writePluginError(asJSON, stdout, stderr, 2, "usage", "usage: cicada plugin freeze <score.cicada> --track <track> --plugin <plugin.clap> [flags]")
+				return writePluginError(asJSON, stdout, stderr, 2, "usage", "usage: cicada plugin freeze <score.cicada> --track <track> --plugin <plugin> [flags]")
 			}
 			scorePath = arg
 		}
 	}
 
-	if scorePath == "" || track == "" || pluginPath == "" {
-		return writePluginError(asJSON, stdout, stderr, 2, "usage", "usage: cicada plugin freeze <score.cicada> --track <track> --plugin <plugin.clap> [--id <id>] [--effect] [--param id=val] [--state <file>] [--tail 2s] [--out <dir>] [--write] [--json]")
-	}
-
-	var overrides []claphost.ParamOverride
-	for _, spec := range paramSpecs {
-		ov, err := claphost.ParseParamOverride(spec)
-		if err != nil {
-			return writePluginError(asJSON, stdout, stderr, 2, "invalid_param", err.Error())
-		}
-		overrides = append(overrides, ov)
+	if scorePath == "" || track == "" || (pluginPath == "" && preset == "") {
+		return writePluginError(asJSON, stdout, stderr, 2, "usage", "usage: cicada plugin freeze <score.cicada> --track <track> --plugin <plugin> [--id <id>] [--effect] [--param id=val] [--state <file>] [--tail 2s] [--out <dir>] [--write] [--json]")
 	}
 
 	opts := claphost.FreezeOptions{
+		Inserts:    inserts,
 		ScorePath:  scorePath,
 		Track:      track,
 		PluginPath: pluginPath,
@@ -315,6 +366,17 @@ func runPluginFreeze(args []string, asJSON bool, stdout, stderr io.Writer) int {
 		Tail:       tail,
 		OutDir:     outDir,
 		Write:      write,
+	}
+	if preset != "" {
+		if pluginPath != "" || effect || pluginID != "" || len(overrides) > 0 || statePath != "" || len(inserts) > 0 {
+			return writePluginError(asJSON, stdout, stderr, 2, "usage", "--preset supplies the whole chain and cannot be combined with plugin settings")
+		}
+		saved, err := readPluginPreset(preset)
+		if err != nil {
+			return writePluginError(asJSON, stdout, stderr, 1, "preset_failed", err.Error())
+		}
+		saved.applyToFreeze(&opts)
+		effect = saved.Mode == "effect"
 	}
 	var res *claphost.FreezeResult
 	var err error
@@ -332,7 +394,9 @@ func runPluginFreeze(args []string, asJSON bool, stdout, stderr io.Writer) int {
 		doc := pluginDocument{
 			Schema:        pluginSchema,
 			Command:       "freeze",
+			Inserts:       res.Inserts,
 			Mode:          res.Mode,
+			Format:        res.Format,
 			Plugin:        jsonPath(res.Plugin),
 			PluginID:      res.PluginID,
 			PluginSHA256:  res.PluginSHA256,
@@ -417,6 +481,7 @@ func runPluginUnfreeze(args []string, asJSON bool, stdout, stderr io.Writer) int
 		doc := pluginDocument{
 			Schema:       pluginSchema,
 			Command:      "unfreeze",
+			Format:       res.Format,
 			Score:        jsonPath(res.Score),
 			SourceTrack:  res.SourceTrack,
 			FrozenTrack:  res.FrozenTrack,

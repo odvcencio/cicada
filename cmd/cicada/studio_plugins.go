@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,11 +17,17 @@ import (
 	"m31labs.dev/cicada/host/liveplay"
 )
 
+const pluginPreviewSchema = "cicada.plugin.preview.v1"
+
 type studioPluginSlotMetadata struct {
 	Parameters []claphost.ParameterInfo `json:"parameters,omitempty"`
 }
 
 type studioPluginManager struct {
+	// Serialize changes to the live graph with the final freeze commit. A
+	// render runs unlocked and must still match the captured edit number.
+	editMu  sync.Mutex
+	edits   map[string]uint64
 	mu      sync.Mutex
 	bridge  *liveplay.CLAPBridge
 	meta    map[string]studioPluginSlotMetadata
@@ -32,6 +37,27 @@ type studioPluginManager struct {
 
 var studioPluginManagers sync.Map // map[*studio]*studioPluginManager
 
+// A failed state snapshot must never turn a live preset into a default render.
+func captureFreezeState(save func() ([]byte, error)) (string, error) {
+	blob, err := save()
+	if err != nil {
+		return "", err
+	}
+	if len(blob) == 0 {
+		return "", errors.New("the live plugin returned empty state")
+	}
+	f, err := os.CreateTemp("", "cicada-clap-live-*.clap-state")
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := f.Write(blob)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
 func studioPluginsFor(s *studio) *studioPluginManager {
 	if s == nil {
 		return nil
@@ -40,6 +66,7 @@ func studioPluginsFor(s *studio) *studioPluginManager {
 		return v.(*studioPluginManager)
 	}
 	mgr := &studioPluginManager{
+		edits:  make(map[string]uint64),
 		bridge: liveplay.NewCLAPBridge(),
 		meta:   make(map[string]studioPluginSlotMetadata),
 	}
@@ -128,6 +155,8 @@ func (m *studioPluginManager) ensureWatcher(t *studioTransport) {
 }
 
 type studioFrozenTrack struct {
+	Inserts      []claphost.FrozenInsert  `json:"inserts,omitempty"`
+	Format       string                   `json:"format,omitempty"`
 	SourceTrack  string                   `json:"source_track"`
 	FrozenTrack  string                   `json:"frozen_track"`
 	Mode         string                   `json:"mode"`
@@ -140,6 +169,7 @@ type studioFrozenTrack struct {
 }
 
 type studioLiveSlotView struct {
+	Inserts []studioInsertView `json:"inserts,omitempty"`
 	liveplay.CLAPSlotStatus
 	Parameters []claphost.ParameterInfo `json:"parameters,omitempty"`
 }
@@ -202,22 +232,9 @@ func (s *studio) studioLiveSlotViews(mgr *studioPluginManager) map[string]studio
 
 	for track, st := range statuses {
 		view := studioLiveSlotView{CLAPSlotStatus: st}
-		if meta, ok := metaCopy[track]; ok {
-			params := append([]claphost.ParameterInfo(nil), meta.Parameters...)
-			if slot, _, hasSlot := mgr.bridge.Slot(track); hasSlot && st.State == "ready" {
-				if vals, err := slot.GetParams(); err == nil {
-					valMap := make(map[uint32]float64, len(vals))
-					for _, pv := range vals {
-						valMap[pv.ID] = pv.Value
-					}
-					for i := range params {
-						if v, ok := valMap[params[i].ID]; ok {
-							params[i].Value = v
-						}
-					}
-				}
-			}
-			view.Parameters = params
+		if slot, _, generation := mgr.bridge.SlotWithGeneration(track); slot != nil && generation == st.Generation {
+			view.Parameters = livePluginParameters(slot, metaCopy[track].Parameters)
+			view.Inserts = liveInserts(slot)
 		}
 		out[track] = view
 	}
@@ -263,7 +280,13 @@ func (s *studio) pluginsState(w http.ResponseWriter, r *http.Request) {
 		workerErrMsg = workerErr.Error()
 	}
 
+	presets, presetErr := presetNames()
+	if presetErr != nil {
+		workerErrMsg = presetErr.Error()
+	}
 	studioJSON(w, http.StatusOK, map[string]any{
+		"schema":           pluginPreviewSchema,
+		"presets":          presets,
 		"plugins":          plugins,
 		"frozen_tracks":    frozen,
 		"live_slots":       s.studioLiveSlotViews(mgr),
@@ -363,33 +386,47 @@ func (s *studio) pluginsFreeze(w http.ResponseWriter, r *http.Request) {
 
 	// Capture any live slot state on this track if no explicit state file was given.
 	statePath := strings.TrimSpace(req.State)
-	var tempState string
-	if statePath == "" {
-		mgr := studioPluginsFor(s)
-		if slot, slotMode, ok := mgr.bridge.Slot(req.Track); ok && slot.State() == clap.StateReady {
-			info := slot.Info()
-			absReq, _ := filepath.Abs(req.Plugin)
-			if absReq == info.PluginPath && (req.ID == "" || req.ID == info.PluginID) {
-				if mode == "" {
-					mode = slotMode.String()
+	manager := studioPluginsFor(s)
+	bridge := manager.bridge
+	manager.editMu.Lock()
+	capturedEdit := manager.edits[req.Track]
+	slot, slotMode, capturedGeneration := bridge.SlotWithGeneration(req.Track)
+	manager.editMu.Unlock()
+	var inserts []claphost.Insert
+	var pin string
+	matchedLive := false
+	if slot != nil {
+		info := slot.Info()
+		absReq, _ := claphost.ResolvePluginPath(req.Plugin)
+		matchedLive = absReq == info.PluginPath && (req.ID == "" || req.ID == info.PluginID) && (mode == "" || mode == slotMode.String())
+		if matchedLive {
+			// A single plugin binary can expose several instruments or effects.
+			// Bind saved state to the live instance's exact plugin ID.
+			req.ID = info.PluginID
+			mode = slotMode.String()
+			pin = info.PluginSHA256
+			inserts, err = captureInserts(slot)
+			defer removeInsertSnapshots(inserts)
+			if err != nil {
+				studioPluginError(w, http.StatusUnprocessableEntity, "state_capture_failed", err.Error())
+				return
+			}
+			if statePath == "" {
+				req.Params = mergePluginOverrides(slot.Overrides(), req.Params)
+			}
+			if statePath == "" && info.HasState {
+				if slot.State() != clap.StateReady {
+					studioPluginError(w, http.StatusConflict, "state_capture_failed", "The live plugin is not ready. Try again when it is running.")
+					return
 				}
-				if info.HasState {
-					if blob, saveErr := slot.SaveState(); saveErr == nil && len(blob) > 0 {
-						if tmp, tmpErr := os.CreateTemp("", "cicada-clap-live-*.clap-state"); tmpErr == nil {
-							tempState = tmp.Name()
-							_, writeErr := tmp.Write(blob)
-							_ = tmp.Close()
-							if writeErr == nil {
-								statePath = tempState
-							}
-						}
-					}
+				statePath, err = captureFreezeState(slot.SaveState)
+				if err != nil {
+					studioPluginError(w, http.StatusUnprocessableEntity, "state_capture_failed", err.Error())
+					return
 				}
+				defer os.Remove(statePath)
 			}
 		}
-	}
-	if tempState != "" {
-		defer os.Remove(tempState)
 	}
 
 	var outDir string
@@ -404,15 +441,17 @@ func (s *studio) pluginsFreeze(w http.ResponseWriter, r *http.Request) {
 	}
 
 	opts := claphost.FreezeOptions{
-		ScorePath:  scorePath,
-		Track:      req.Track,
-		PluginPath: req.Plugin,
-		PluginID:   req.ID,
-		Params:     req.Params,
-		StatePath:  statePath,
-		Tail:       tail,
-		OutDir:     outDir,
-		Write:      false,
+		Inserts:      inserts,
+		PluginSHA256: pin,
+		ScorePath:    scorePath,
+		Track:        req.Track,
+		PluginPath:   req.Plugin,
+		PluginID:     req.ID,
+		Params:       req.Params,
+		StatePath:    statePath,
+		Tail:         tail,
+		OutDir:       outDir,
+		Write:        false,
 	}
 	var res *claphost.FreezeResult
 	if mode == "effect" {
@@ -434,6 +473,15 @@ func (s *studio) pluginsFreeze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Until the score is committed, every output belongs to this attempt.
+	// Discard only those files, even if another slot replaces the live one.
+	defer res.DiscardUncommitted()
+	manager.editMu.Lock()
+	defer manager.editMu.Unlock()
+	if matchedLive && manager.edits[req.Track] != capturedEdit {
+		studioPluginError(w, http.StatusConflict, "revision_conflict", "Plugin controls or insert order changed during freeze. Preview the chain before saving.")
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if recErr := studioRecoveryConflict(s.path); recErr != nil {
@@ -466,10 +514,10 @@ func (s *studio) pluginsFreeze(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Detach any active live slot on this track once frozen so it doesn't double-play.
-	studioPluginsFor(s).bridge.Detach(req.Track)
-
-	res.ScoreWritten = true
+	if _, _, currentGeneration := bridge.SlotWithGeneration(req.Track); currentGeneration != capturedGeneration {
+		studioPluginError(w, http.StatusConflict, "revision_conflict", "The live plugin changed during freeze. Preview the new sound before saving.")
+		return
+	}
 	edit := studioEdit{
 		Revision:       req.Revision,
 		SourceRevision: req.SourceRevision,
@@ -484,6 +532,12 @@ func (s *studio) pluginsFreeze(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	outcome := s.commitMutationLocked(edit, latest, mutation, nil, studioHistoryWriteNew, 0, commitHook{admission: studioAdmission(w)})
+	if outcome.Written {
+		res.ScoreWritten = true
+		if matchedLive {
+			bridge.DetachIfGeneration(req.Track, capturedGeneration)
+		}
+	}
 	outcome.write(w)
 }
 
@@ -599,17 +653,22 @@ func (s *studio) pluginsUnfreeze(w http.ResponseWriter, r *http.Request) {
 }
 
 type pluginPreviewRequest struct {
-	Action   string  `json:"action"`
-	Track    string  `json:"track"`
-	Plugin   string  `json:"plugin,omitempty"`
-	ID       string  `json:"id,omitempty"`
-	Mode     string  `json:"mode,omitempty"`
-	ParamID  uint32  `json:"param_id,omitempty"`
-	Value    float64 `json:"value,omitempty"`
-	Bypass   bool    `json:"bypass,omitempty"`
-	Note     int     `json:"note,omitempty"`
-	Velocity int     `json:"velocity,omitempty"`
-	On       bool    `json:"on,omitempty"`
+	Preset         string            `json:"preset,omitempty"`
+	InsertID       uint64            `json:"insert_id,omitempty"`
+	SlotGeneration uint64            `json:"slot_generation,omitempty"`
+	Step           int               `json:"step,omitempty"`
+	Params         []clap.ParamValue `json:"params,omitempty"`
+	Action         string            `json:"action"`
+	Track          string            `json:"track"`
+	Plugin         string            `json:"plugin,omitempty"`
+	ID             string            `json:"id,omitempty"`
+	Mode           string            `json:"mode,omitempty"`
+	ParamID        uint32            `json:"param_id,omitempty"`
+	Value          float64           `json:"value,omitempty"`
+	Bypass         bool              `json:"bypass,omitempty"`
+	Note           int               `json:"note,omitempty"`
+	Velocity       int               `json:"velocity,omitempty"`
+	On             bool              `json:"on,omitempty"`
 }
 
 func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
@@ -624,8 +683,48 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mgr := studioPluginsFor(s)
+	if req.Action != "note" {
+		mgr.editMu.Lock()
+		defer mgr.editMu.Unlock()
+	}
+	if req.SlotGeneration != 0 {
+		if _, _, current := mgr.bridge.SlotWithGeneration(track); current != req.SlotGeneration {
+			studioPluginError(w, http.StatusConflict, "slot_changed", "The live plugin changed. Refresh the rack.")
+			return
+		}
+	}
+	if req.InsertID != 0 || req.Action == "add_insert" || req.Action == "move_insert" || req.Action == "remove_insert" {
+		s.pluginInsertAction(w, r, mgr, req)
+		return
+	}
 	switch req.Action {
-	case "enable":
+	case "save_preset":
+		slot, mode, ok := mgr.bridge.Slot(track)
+		if !ok {
+			studioPluginError(w, http.StatusNotFound, "slot_not_found", "Start a live preview to save a preset.")
+			return
+		}
+		if err := savePluginPreset(req.Preset, mode.String(), slot); err != nil {
+			studioPluginError(w, http.StatusUnprocessableEntity, "preset_failed", err.Error())
+			return
+		}
+		names, err := presetNames()
+		if err != nil {
+			studioPluginError(w, http.StatusInternalServerError, "preset_list_failed", err.Error())
+			return
+		}
+		studioJSON(w, http.StatusOK, map[string]any{"schema": pluginPreviewSchema, "presets": names, "preset": req.Preset})
+	case "enable", "load_preset":
+		var preset *pluginPreset
+		if req.Action == "load_preset" {
+			var err error
+			preset, err = readPluginPreset(req.Preset)
+			if err != nil {
+				studioPluginError(w, http.StatusUnprocessableEntity, "preset_failed", err.Error())
+				return
+			}
+			req.Plugin, req.ID, req.Mode = preset.Stages[0].Plugin, preset.Stages[0].ID, preset.Mode
+		}
 		if strings.TrimSpace(req.Plugin) == "" {
 			studioPluginError(w, http.StatusBadRequest, "missing_plugin", "plugin path is required")
 			return
@@ -702,17 +801,31 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 		}
 
 		slot, err := clap.OpenSlot(r.Context(), clap.SlotConfig{
-			PluginPath: req.Plugin,
-			PluginID:   chosenID,
-			SampleRate: rate,
-			MaxFrames:  512,
-			Async:      true,
+			PluginPath:            req.Plugin,
+			PluginID:              chosenID,
+			SampleRate:            rate,
+			MaxFrames:             512,
+			Async:                 true,
 			PipelineBlocks:        4,
 			PipelineLatencyBlocks: 1,
 		})
 		if err != nil {
 			studioPluginError(w, http.StatusUnprocessableEntity, "preview_failed", err.Error())
 			return
+		}
+		if preset != nil {
+			if err := preset.restore(r.Context(), slot); err != nil {
+				_ = slot.Close()
+				studioPluginError(w, http.StatusUnprocessableEntity, "preset_failed", err.Error())
+				return
+			}
+		}
+		for _, param := range req.Params {
+			if err := slot.SetParam(param.ID, param.Value); err != nil {
+				_ = slot.Close()
+				studioPluginError(w, http.StatusUnprocessableEntity, "invalid_param", err.Error())
+				return
+			}
 		}
 		if err := mgr.bridge.Attach(liveplay.CLAPSlotSpec{
 			Track:      track,
@@ -734,6 +847,7 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 		mgr.ensureWatcher(s.transport)
 
 		studioJSON(w, http.StatusOK, map[string]any{
+			"schema":     pluginPreviewSchema,
 			"live_slots": s.studioLiveSlotViews(mgr),
 		})
 
@@ -743,13 +857,14 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 		delete(mgr.meta, track)
 		mgr.mu.Unlock()
 		studioJSON(w, http.StatusOK, map[string]any{
+			"schema":     pluginPreviewSchema,
 			"live_slots": s.studioLiveSlotViews(mgr),
 		})
 
 	case "set_param":
 		slot, _, ok := mgr.bridge.Slot(track)
 		if !ok {
-			studioPluginError(w, http.StatusNotFound, "slot_not_found", fmt.Sprintf("no live CLAP slot on track %q", track))
+			studioPluginError(w, http.StatusNotFound, "slot_not_found", fmt.Sprintf("no live plugin slot on track %q", track))
 			return
 		}
 		if err := slot.SetParam(req.ParamID, req.Value); err != nil {
@@ -762,16 +877,20 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 			studioPluginError(w, status, code, err.Error())
 			return
 		}
+		mgr.edits[track]++
 		studioJSON(w, http.StatusOK, map[string]any{
+			"schema":     pluginPreviewSchema,
 			"live_slots": s.studioLiveSlotViews(mgr),
 		})
 
 	case "bypass":
 		if !mgr.bridge.SetBypass(track, req.Bypass) {
-			studioPluginError(w, http.StatusNotFound, "slot_not_found", fmt.Sprintf("no live CLAP slot on track %q", track))
+			studioPluginError(w, http.StatusNotFound, "slot_not_found", fmt.Sprintf("no live plugin slot on track %q", track))
 			return
 		}
+		mgr.edits[track]++
 		studioJSON(w, http.StatusOK, map[string]any{
+			"schema":     pluginPreviewSchema,
 			"live_slots": s.studioLiveSlotViews(mgr),
 		})
 
@@ -781,10 +900,11 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !mgr.bridge.QueueNote(track, uint8(req.Note), uint8(req.Velocity), req.On, uint32(req.Note)+1) {
-			studioPluginError(w, http.StatusNotFound, "slot_not_found", fmt.Sprintf("no live CLAP instrument slot on track %q", track))
+			studioPluginError(w, http.StatusNotFound, "slot_not_found", fmt.Sprintf("no live instrument slot on track %q", track))
 			return
 		}
 		studioJSON(w, http.StatusOK, map[string]any{
+			"schema":     pluginPreviewSchema,
 			"ok":         true,
 			"live_slots": s.studioLiveSlotViews(mgr),
 		})
@@ -792,7 +912,7 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 	case "restart":
 		slot, _, ok := mgr.bridge.Slot(track)
 		if !ok {
-			studioPluginError(w, http.StatusNotFound, "slot_not_found", fmt.Sprintf("no live CLAP slot on track %q", track))
+			studioPluginError(w, http.StatusNotFound, "slot_not_found", fmt.Sprintf("no live plugin slot on track %q", track))
 			return
 		}
 		if err := slot.Restart(r.Context()); err != nil {
@@ -800,7 +920,9 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mgr.bridge.ClearLastError(track)
+		mgr.edits[track]++
 		studioJSON(w, http.StatusOK, map[string]any{
+			"schema":     pluginPreviewSchema,
 			"live_slots": s.studioLiveSlotViews(mgr),
 		})
 
@@ -808,5 +930,3 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 		studioPluginError(w, http.StatusBadRequest, "invalid_action", fmt.Sprintf("unknown preview action %q", req.Action))
 	}
 }
-
-var _ context.Context

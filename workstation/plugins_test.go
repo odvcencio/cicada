@@ -8,17 +8,26 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"m31labs.dev/cicada/project"
 )
 
-func testPluginApp(t *testing.T) (string, *http.Client, *[]string) {
+func testPluginApp(t *testing.T) (string, *http.Client, func() string) {
 	t.Helper()
+	var mu sync.Mutex
 	var seen []string
+	requests := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(seen, "\n")
+	}
 	audio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
 		seen = append(seen, r.Method+" "+r.URL.RequestURI())
+		mu.Unlock()
 		switch r.URL.Path {
 		case "/api/workspace":
 			_ = json.NewEncoder(w).Encode(workspace{
@@ -77,7 +86,7 @@ func testPluginApp(t *testing.T) (string, *http.Client, *[]string) {
 	t.Cleanup(app.Close)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return app.URL, client, &seen
+	return app.URL, client, requests
 }
 
 func TestPluginProxyRoutesAndCSRF(t *testing.T) {
@@ -144,7 +153,7 @@ func TestPluginProxyRoutesAndCSRF(t *testing.T) {
 		}
 	}
 
-	joined := strings.Join(*seen, "\n")
+	joined := seen()
 	if !strings.Contains(joined, "GET /api/plugins?dir=/tmp") || !strings.Contains(joined, "POST /api/plugins/freeze") {
 		t.Fatalf("unexpected backend calls:\n%s", joined)
 	}
@@ -154,7 +163,16 @@ func TestDeviceDockRendersCLAPPluginsRack(t *testing.T) {
 	address, client, _ := testPluginApp(t)
 	page := getPage(t, client, address+"/studio?dock=device&deviceTrack=bass")
 	for _, want := range []string{
-		`CLAP Plugins`,
+		`CLAP and VST3 plugins`,
+		`data-clap-field="class"`,
+		`data-plugin-chain`,
+		`data-clap-action="save-preset"`,
+		`data-clap-action="load-preset"`,
+		`data-clap-field="insert"`,
+		`data-clap-action="add-insert"`,
+		`data-clap-action="bypass-insert"`,
+		`data-clap-action="earlier"`,
+		`data-clap-action="remove-insert"`,
 		`data-clap-rack`,
 		`data-clap-track="bass"`,
 		`data-clap-revision="rev-1"`,

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"m31labs.dev/cicada/project"
 )
 
 func compilePluginCLIFixtures(t *testing.T) (workerPath, instrumentCLAP, effectCLAP string) {
@@ -69,7 +72,8 @@ func TestPluginCLIDiscoverInspectFreezeUnfreeze(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &listDoc); err != nil {
 		t.Fatalf("plugin list JSON: %v\n%s", err, stdout.String())
 	}
-	if listDoc.Schema != pluginSchema || listDoc.Command != "list" || len(listDoc.Plugins) != 2 {
+	if listDoc.Schema != pluginSchema || listDoc.Command != "list" || len(listDoc.Plugins) != 2 ||
+		listDoc.Plugins[0].Format != "clap" || listDoc.Plugins[1].Format != "clap" {
 		t.Fatalf("unexpected plugin list doc: %+v", listDoc)
 	}
 
@@ -83,7 +87,7 @@ func TestPluginCLIDiscoverInspectFreezeUnfreeze(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &inspDoc); err != nil {
 		t.Fatalf("plugin inspect JSON: %v\n%s", err, stdout.String())
 	}
-	if inspDoc.Schema != pluginSchema || inspDoc.Command != "inspect" || len(inspDoc.Parameters) != 2 {
+	if inspDoc.Schema != pluginSchema || inspDoc.Command != "inspect" || inspDoc.Format != "clap" || len(inspDoc.Parameters) != 2 {
 		t.Fatalf("unexpected inspect doc: %+v", inspDoc)
 	}
 	if inspDoc.Parameters[0].Name != "Gain" || inspDoc.Parameters[1].Name != "Drive" {
@@ -181,6 +185,8 @@ func TestPluginCLIUsageAndErrors(t *testing.T) {
 }
 
 func TestStudioPluginsEndpointsLivePreviewAndUndoSafety(t *testing.T) {
+	t.Setenv("CICADA_STATE_DIR", t.TempDir())
+	t.Setenv("CICADA_AUDIO_SETTINGS_DIR", "")
 	_, instrumentCLAP, effectCLAP := compilePluginCLIFixtures(t)
 
 	pluginDir := t.TempDir()
@@ -256,10 +262,15 @@ func TestStudioPluginsEndpointsLivePreviewAndUndoSafety(t *testing.T) {
 	}
 
 	// 3. Live preview enable -> set_param -> bypass -> disable
-	rec = reqJSON(http.MethodPost, "/api/plugins/preview", `{"action":"enable","track":"bass","plugin":`+mustJSONString(t, effectFile)+`,"mode":"effect"}`)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"active":true`) {
+	rec = reqJSON(http.MethodPost, "/api/plugins/preview", `{"action":"enable","track":"bass","plugin":`+mustJSONString(t, effectFile)+`,"mode":"effect","params":[{"id":0,"value":1.75}]}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"active":true`) || !strings.Contains(rec.Body.String(), `"value":1.75`) {
 		t.Fatalf("preview enable: %d %s", rec.Code, rec.Body.String())
 	}
+	rec = reqJSON(http.MethodPost, "/api/plugins/preview", `{"action":"enable","track":"bass","plugin":`+mustJSONString(t, effectFile)+`,"mode":"effect","params":[{"id":0,"value":9}]}`)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"invalid_param"`) {
+		t.Fatalf("invalid preview override: %d %s", rec.Code, rec.Body.String())
+	}
+	// A failed replacement must leave the first preview usable.
 	rec = reqJSON(http.MethodPost, "/api/plugins/preview", `{"action":"set_param","track":"bass","param_id":0,"value":2.0}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"value":2`) {
 		t.Fatalf("preview set_param: %d %s", rec.Code, rec.Body.String())
@@ -267,6 +278,65 @@ func TestStudioPluginsEndpointsLivePreviewAndUndoSafety(t *testing.T) {
 	rec = reqJSON(http.MethodPost, "/api/plugins/preview", `{"action":"bypass","track":"bass","bypass":true}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"bypass":true`) {
 		t.Fatalf("preview bypass: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Preserve two instances, their independent controls and bypass state.
+	preview := func(action string, fields map[string]any, want int) studioLiveSlotView {
+		t.Helper()
+		fields["action"], fields["track"] = action, "bass"
+		b, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := reqJSON(http.MethodPost, "/api/plugins/preview", string(b))
+		if resp.Code != want {
+			t.Fatalf("%s: %d %s", action, resp.Code, resp.Body.String())
+		}
+		var view struct {
+			Schema string                        `json:"schema"`
+			Slots  map[string]studioLiveSlotView `json:"live_slots"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &view); err != nil || (want == 200 && view.Schema != pluginPreviewSchema) {
+			t.Fatalf("%s: %s %v", action, resp.Body.String(), err)
+		}
+		return view.Slots["bass"]
+	}
+	preview("add_insert", map[string]any{"plugin": instFile}, 422)
+	fx := preview("add_insert", map[string]any{"plugin": effectFile}, 200)
+	if len(fx.Inserts) != 1 {
+		t.Fatal("no insert")
+	}
+	id := fx.Inserts[0].ID
+	preview("set_param", map[string]any{"insert_id": id, "param_id": 0, "value": 1.25}, 200)
+	fx = preview("add_insert", map[string]any{"plugin": effectFile}, 200)
+	if len(fx.Inserts) != 2 {
+		t.Fatal("no second insert")
+	}
+	last := fx.Inserts[1].ID
+	preview("move_insert", map[string]any{"insert_id": last, "step": -1}, 200)
+	fx = preview("bypass", map[string]any{"insert_id": last, "bypass": true}, 200)
+	if fx.LatencyFrames != 64 || fx.Inserts[0].ID != last || fx.Inserts[1].ID != id {
+		t.Fatalf("insert order: %+v", fx)
+	}
+	preview("save_preset", map[string]any{"preset": "../escape"}, 422)
+	preview("save_preset", map[string]any{"preset": "Two instances"}, 200)
+	preview("save_preset", map[string]any{"preset": "Two instances"}, 422)
+	loaded := preview("load_preset", map[string]any{"preset": "Two instances"}, 200)
+	if len(loaded.Inserts) != 2 || !loaded.Inserts[0].Bypass || loaded.Inserts[1].Parameters[0].Value != 1.25 || loaded.Generation == fx.Generation {
+		t.Fatalf("bad recall: %+v", loaded)
+	}
+	preview("remove_insert", map[string]any{"insert_id": id}, 422)
+	preview("add_insert", map[string]any{"slot_generation": fx.Generation, "plugin": effectFile}, 409)
+	dir, err := presetDirectory("Two instances")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(presetStateFile(dir, 2), []byte("corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview("load_preset", map[string]any{"preset": "Two instances"}, 422)
+	if _, _, gen := studioPluginsFor(s).bridge.SlotWithGeneration("bass"); gen != loaded.Generation {
+		t.Fatal("failed load replaced live chain")
 	}
 
 	// 4. Freeze preview (write=false) must not alter score.
@@ -277,6 +347,35 @@ func TestStudioPluginsEndpointsLivePreviewAndUndoSafety(t *testing.T) {
 	disk, _ := os.ReadFile(scorePath)
 	if string(disk) != origScore {
 		t.Fatal("freeze preview altered score on disk")
+	}
+
+	// A rejected commit must keep the preview alive and leave no assets.
+	slot, _, live := studioPluginsFor(s).bridge.Slot("bass")
+	if !live {
+		t.Fatal("live effect missing before freeze")
+	}
+	func() {
+		previous := studioCompile
+		defer func() { studioCompile = previous }()
+		studioCompile = func(path string, source []byte, overrides map[string][]byte, inputs *studioPlanInputs) (*project.Project, error) {
+			if bytes.Contains(source, []byte("cicada-clap-freeze")) {
+				return nil, errors.New("injected compile failure")
+			}
+			return previous(path, source, overrides, inputs)
+		}
+		rec = reqJSON(http.MethodPost, "/api/plugins/freeze", `{"revision":`+mustJSONString(t, listResp.Revision)+`,"track":"bass","plugin":`+mustJSONString(t, effectFile)+`,"mode":"effect","tail_ms":100,"write":true}`)
+	}()
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "injected compile failure") {
+		t.Fatalf("failed freeze: %d %s", rec.Code, rec.Body.String())
+	}
+	if now, _, ok := studioPluginsFor(s).bridge.Slot("bass"); !ok || now != slot {
+		t.Fatal("failed freeze detached preview")
+	}
+	if data, err := os.ReadFile(scorePath); err != nil || string(data) != origScore {
+		t.Fatalf("failed freeze changed score: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(projDir, "audio", "clap-freeze")); len(entries) > 0 || (err != nil && !os.IsNotExist(err)) {
+		t.Fatalf("failed freeze left files %v: %v", entries, err)
 	}
 
 	// 5. Freeze commit (write=true) updates score and records 1 Undo entry.
@@ -295,6 +394,9 @@ func TestStudioPluginsEndpointsLivePreviewAndUndoSafety(t *testing.T) {
 		t.Fatalf("unexpected freeze write resp: %+v", freezeResp)
 	}
 	frozenDisk, _ := os.ReadFile(scorePath)
+	if frozen := readFrozenTracksFromScore(frozenDisk)["bass"]; len(frozen.Inserts) != 1 || frozen.Inserts[0].Params[0].Value != 1.25 || frozen.Inserts[0].StateSHA256 == "" {
+		t.Fatalf("frozen chain does not match active effects: %+v", frozen)
+	}
 	if !strings.Contains(string(frozenDisk), "cicada-clap-freeze") {
 		t.Fatalf("expected freeze provenance in score:\n%s", string(frozenDisk))
 	}
@@ -354,4 +456,76 @@ func mustJSONString(t *testing.T, v string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestCaptureFreezeState(t *testing.T) {
+	for _, save := range []func() ([]byte, error){
+		func() ([]byte, error) { return nil, errors.New("state unavailable") },
+		func() ([]byte, error) { return nil, nil },
+	} {
+		if path, err := captureFreezeState(save); err == nil || path != "" {
+			t.Fatalf("accepted invalid snapshot %q: %v", path, err)
+		}
+	}
+	save := func() ([]byte, error) { return []byte("live"), nil }
+	t.Setenv("TMPDIR", t.TempDir())
+	path, err := captureFreezeState(save)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "live" {
+		t.Fatalf("capture: %q %v", data, err)
+	}
+	t.Setenv("TMPDIR", path)
+	if _, err := captureFreezeState(save); err == nil {
+		t.Fatal("ignored state file failure")
+	}
+}
+
+func TestPluginInsertFreezeOrderAndRollback(t *testing.T) {
+	_, instrument, effect := compilePluginCLIFixtures(t)
+	dir := t.TempDir()
+	score := filepath.Join(dir, "main.cicada")
+	original := "cicada 2\ntempo 120\ntrack bass fm_bass {}\npattern riff { c2 . g2 . }\nscene main { bass = riff }\nsong { main }\n"
+	if err := os.WriteFile(score, []byte(original), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(out string, want int, args ...string) pluginDocument {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		base := []string{"freeze", score, "--track", "bass", "--plugin", instrument, "--tail", "100ms", "--out", filepath.Join(dir, out), "--json"}
+		if code := pluginCommand(append(base, args...), &stdout, &stderr); code != want {
+			t.Fatalf("exit %d: %s %s", code, stderr.String(), stdout.String())
+		}
+		var result pluginDocument
+		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	single := run("single", 0)
+	first := run("first", 0, "--insert", effect, "--param", "Gain=2", "--insert", effect, "--param", "Drive=1")
+	second := run("second", 0, "--insert", effect, "--param", "Drive=1", "--insert", effect, "--param", "Gain=2")
+	if first.WAVSHA256 == second.WAVSHA256 || first.Frames != single.Frames || first.LatencyFrames != single.LatencyFrames+64 || len(first.Inserts) != 2 {
+		t.Fatalf("chain order, duration or latency: %+v", first)
+	}
+	for _, fx := range first.Inserts {
+		if fx.Format != "clap" || fx.StateSHA256 == "" || fx.PluginSHA256 == "" || fx.LatencyFrames != 32 || len(fx.Params) != 1 {
+			t.Fatalf("incomplete provenance: %+v", fx)
+		}
+	}
+	if first.Inserts[0].State == first.Inserts[1].State {
+		t.Fatal("duplicate instances share state")
+	}
+	recalled := run("recall", 0, "--insert", effect, "--state", first.Inserts[0].State, "--insert", effect, "--state", first.Inserts[1].State)
+	if recalled.WAVSHA256 != first.WAVSHA256 {
+		t.Fatal("recalled chain changed audio")
+	}
+	run("rejected", 1, "--insert", effect, "--insert", effect, "--param", "Gain=999", "--write")
+	if files, err := os.ReadDir(filepath.Join(dir, "rejected")); err != nil || len(files) != 0 {
+		t.Fatalf("failed chain left files: %v %v", files, err)
+	}
+	if data, err := os.ReadFile(score); err != nil || string(data) != original {
+		t.Fatalf("chain preview or failure changed original: %v", err)
+	}
 }

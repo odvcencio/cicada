@@ -456,36 +456,116 @@ schema, field catalog, and round-trip rules.
 
 Pattern `step` divisions, including `1/8t` and `1/16t`, export on exact integer ticks at 960 PPQ. Divisions such as `1/28` are rejected because they do not fit that clock.
 
-## Freeze a CLAP instrument
+## Freeze a CLAP or VST3 plugin
 
-The Linux CLAP pilot renders a selected score track through a separate
-instrument process. It writes a stereo 48 kHz float WAV. Its JSON report
-includes the plugin ID, file hash, applied latency compensation, and saved
-plugin state path when the instrument supports state.
+On Linux, play a track through an installed instrument or effect and save
+the result as a stereo WAV. Anyone with the score and its audio files can
+then play the frozen track without installing the plugin.
 
-Build the optional helper with a local copy of the
-[CLAP SDK](https://github.com/free-audio/clap/releases/tag/1.2.7) headers:
+1. Build the CLI and optional worker from the checkout. Both interface
+   headers are included.
+
+   ```sh
+   make build-core build-plugin-worker
+   build/cicada plugin list
+   ```
+
+2. Inspect a **trusted** plugin. Listing only reads files. Inspection,
+   preview and freeze run native code with your account's permissions in
+   a separate process. A worker crash leaves the host running.
+
+   ```sh
+   build/cicada plugin inspect ~/.vst3/Nekobi.vst3 --json
+   ```
+
+3. Preview a freeze of the `bass` track in an edition-2 score. This writes
+   the WAV and sidecar files and shows the proposed score changes.
+   Add `--write` to apply the change. Each run chooses a new filename.
+
+   ```sh
+   build/cicada plugin freeze my-song/main.cicada --track bass \
+     --plugin ~/.vst3/Nekobi.vst3 --param Cutoff=0.35 --tail 1s
+   ```
+
+4. To process the track's existing sound through an effect, pass
+   `--effect`. For example, this freezes a reverb on the track.
+
+   ```sh
+   build/cicada plugin freeze my-song/main.cicada --track bass \
+     --plugin ~/.vst3/MVerb.vst3 --effect --param Mix=0.3 --write
+   build/cicada plugin unfreeze my-song/main.cicada --track bass --write
+   ```
+
+### Render a plugin chain
+
+Use `--insert` for each effect in playback order. This example sends a
+Nekobi bass through an equalizer and then a reverb.
 
 ```sh
-make build-clap-freeze CLAP_INCLUDE=/path/to/clap/include
-build/cicada-clap-freeze -list -plugin /path/to/instrument.clap
+build/cicada plugin freeze my-song/main.cicada --track bass \
+  --plugin ~/.vst3/Nekobi.vst3 --param Cutoff=0.42 \
+  --insert ~/.vst3/3BandEQ.vst3 --param Low=0.68 --param Master=0.42 \
+  --insert ~/.vst3/MVerb.vst3 --param Mix=0.48 --tail 800ms --json
+```
+
+The first plugin can also be an effect on the original track. Pass
+`--effect` in that case. Add up to eight inserts in either mode. Each
+`--id`, `--param` or `--state` applies to the most recent plugin. You can mix
+CLAP and VST3 and use the same effect more than once. Cicada saves each
+instance's state separately when supported. It compensates for the latency
+of each stage and applies one tail to the whole chain.
+
+To render a trusted [Studio preset](studio.md), use its local name.
+
+```sh
+build/cicada plugin presets
+build/cicada plugin freeze my-song/main.cicada --track bass \
+  --preset "Bass room" --tail 800ms --write
+```
+
+A preset supplies all the plugin settings, including insert order. Bypassed
+inserts stay in the preset and are skipped during freeze. The WAV travels
+with your project. The live preset stays in this user's Studio profile.
+
+### Plugin locations and limits
+
+Use a path from `plugin list` or the bundle itself. Cicada searches
+`~/.vst3`, `/usr/local/lib/vst3`, `/usr/lib/vst3` and the corresponding CLAP
+directories. Set `VST3_PATH` or `CLAP_PATH` to add colon-separated directories.
+Use `plugin list --dir /path/to/plugins` to scan only that directory.
+The worker needs a native Linux build for the host architecture. The
+[VST3 bundle layout](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/Locations%2BFormat/Plugin%2BFormat.html)
+puts the binary for a 64-bit Intel or AMD machine in
+`Name.vst3/Contents/x86_64-linux/Name.so`.
+
+If a VST3 file exposes several plugins, `inspect` first lists the classes.
+Pass `--id` with the chosen class ID to inspect its controls.
+Use the parameter IDs or names from `inspect` and repeat `--param` for
+each change. VST3 values range from 0 to 1. The display text can use
+different units. CLAP values use the ranges reported by the plugin.
+Pass `--state` a saved `.vst3-state` or `.clap-state` file to recall settings
+before applying overrides. Cicada saves the VST3 processor state with its
+class ID. This file is specific to Cicada and the plugin.
+
+The worker renders 32-bit float audio at 48 kHz, compensates for reported
+latency and captures the main mono or stereo output. Instruments receive
+scheduled notes and velocities on the first event input. The schedule
+includes tempo changes. Effects receive a rendered track stem. The worker
+does not open the vendor's editor, automate controller lanes or send a
+host tempo map for synced effects. Use `--tail` for up to 30 seconds of
+release. Plugins can vary between renders. The saved WAV and its hash
+identify the take that plays in the score.
+
+In [Studio](studio.md), freezing a live instance captures its current state
+when supported. A capture failure or rejected edit leaves the preview
+attached. A successful freeze detaches only the instance used by that edit.
+Unfreezing restores the editable track and leaves the files on disk.
+
+For a standalone WAV without a score edit, `make build-clap-freeze` also
+builds the legacy helper. For example, run the following command with a
+new output path.
+
+```sh
 build/cicada-clap-freeze -track keys -plugin /path/to/instrument.clap \
   -o my-song/frozen-keys.wav my-song/main.cicada
 ```
-
-The helper takes the track's scheduled pitches, gates, and velocities,
-including song tempo changes. It accepts CLAP note events or MIDI 1 on input
-note port 0. It renders the main mono or stereo output and supplies buffers
-for auxiliary outputs. Hybrid instruments can expose one audio input, which
-the worker feeds silence. The worker selects offline quality when the plugin
-exposes a render mode. If the file contains
-more than one instrument, use `-list` to find the ID and pass it with `-id`.
-Pass `-state` to recall saved CLAP state and `-tail` to set the release time.
-Use an external host for plugin GUIs, live monitoring, or controller
-automation.
-
-In Studio, open the same project and choose **Takes → Place a stereo WAV**.
-Enter `frozen-keys.wav` and a new audio track name. Place the frozen track
-at the start of the song. Mute or solo the editable note track to compare
-the two sounds. The project can play the pinned WAV on another machine with
-the WAV file present.

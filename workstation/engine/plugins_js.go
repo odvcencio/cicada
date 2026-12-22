@@ -19,6 +19,7 @@ import (
 )
 
 type clapDiscoveredPlugin struct {
+	Format string `json:"format"`
 	Name   string `json:"name"`
 	Path   string `json:"path"`
 	Bundle string `json:"bundle"`
@@ -59,6 +60,9 @@ type clapFrozenTrack struct {
 }
 
 type clapLiveSlot struct {
+	Inserts    []liveInsert        `json:"inserts"`
+	Latency    uint32              `json:"latency_frames"`
+	Generation uint64              `json:"generation"`
 	Track      string              `json:"track"`
 	Mode       string              `json:"mode"`
 	Plugin     string              `json:"plugin"`
@@ -73,6 +77,7 @@ type clapLiveSlot struct {
 }
 
 type clapStateResponse struct {
+	Presets         []string                   `json:"presets"`
 	Plugins         []clapDiscoveredPlugin     `json:"plugins"`
 	FrozenTracks    map[string]clapFrozenTrack `json:"frozen_tracks"`
 	LiveSlots       map[string]clapLiveSlot    `json:"live_slots"`
@@ -93,11 +98,19 @@ type clapParamOverride struct {
 	Value float64 `json:"value"`
 }
 
+type pluginControl struct {
+	generation, insert uint64
+	param              uint32
+}
+
 type pluginsUI struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	closed atomic.Bool
-	eb     eventBinder
+	presets  []string
+	insertID uint64
+	pending  map[pluginControl]float64
+	ctx      context.Context
+	cancel   context.CancelFunc
+	closed   atomic.Bool
+	eb       eventBinder
 
 	rack   js.Value
 	track  string
@@ -117,8 +130,8 @@ type pluginsUI struct {
 	workerErr    string
 	busy         bool
 
-	paramSeq  atomic.Uint64
-	stopWatch func()
+	inspectSeq atomic.Uint64
+	stopWatch  func()
 }
 
 func mountPlugins(host enginewasm.Context) (enginewasm.Handle, error) {
@@ -147,6 +160,7 @@ func mountPlugins(host enginewasm.Context) (enginewasm.Handle, error) {
 		csrf = workspaceAttr(rack, "data-clap-csrf")
 	}
 	u := &pluginsUI{
+		pending:     make(map[pluginControl]float64),
 		ctx:         ctx,
 		cancel:      cancel,
 		rack:        rack,
@@ -158,6 +172,8 @@ func mountPlugins(host enginewasm.Context) (enginewasm.Handle, error) {
 		workerOK:    true,
 	}
 	u.bind()
+	// The mount contains only the fallback for browsers without WebAssembly.
+	mount.Set("hidden", true)
 	lastSeq := confirmedWorkspaceVersion.Get().Seq
 	u.stopWatch = signal.Watch(func() {
 		ver := confirmedWorkspaceVersion.Get()
@@ -226,12 +242,18 @@ func (u *pluginsUI) bind() {
 		e.Call("preventDefault")
 		action := workspaceAttr(btn, "data-clap-action")
 		switch action {
-		case "refresh":
+		case "load-preset", "save-preset":
+			go u.presetAction(action)
+		case "select-insert":
+			u.focusStage(btn)
+		case "add-insert", "remove-insert", "earlier", "later", "bypass-insert", "restart-insert":
+			go u.editChain(action)
+		case "refresh", "refresh-live":
 			go u.loadState()
 		case "inspect":
 			path := u.selectedPluginPath()
 			if path == "" {
-				u.setStatus("Choose a CLAP plugin or enter a .clap file path.", true)
+				u.setStatus("Choose a plugin or enter a .clap or .vst3 path.", true)
 				return
 			}
 			go u.inspectPlugin(path, "")
@@ -252,18 +274,24 @@ func (u *pluginsUI) bind() {
 
 	u.eb.on(u.rack, "change", func(e js.Value) {
 		target := e.Get("target")
+		if elMatches(target, `[data-clap-field="insert"]`) {
+			u.clearInsertClass()
+			u.field("insert-path").Set("hidden", target.Get("value").String() != "custom")
+			return
+		}
 		if elMatches(target, `[data-clap-field="plugin"]`) {
 			path := target.Get("value").String()
-			u.mu.Lock()
-			u.selectedPath = path
-			u.selectedID = ""
-			u.mu.Unlock()
+			u.resetSelection()
 			if cp := u.field("custom-path"); workspacePresent(cp) {
-				cp.Set("value", path)
+				cp.Set("value", "")
 			}
 			if path != "" {
 				go u.inspectPlugin(path, "")
 			}
+			return
+		}
+		if elMatches(target, `[data-clap-field="class"]`) {
+			go u.inspectPlugin(u.selectedPluginPath(), target.Get("value").String())
 			return
 		}
 		if elMatches(target, `[data-clap-field="mode"]`) {
@@ -280,6 +308,15 @@ func (u *pluginsUI) bind() {
 
 	u.eb.on(u.rack, "input", func(e js.Value) {
 		target := e.Get("target")
+		if elMatches(target, `[data-clap-field="insert-path"]`) {
+			u.clearInsertClass()
+			return
+		}
+		if elMatches(target, `[data-clap-field="custom-path"]`) {
+			u.field("plugin").Set("value", "")
+			u.resetSelection()
+			return
+		}
 		if elMatches(target, `[data-clap-param-range]`) {
 			u.handleParamInput(target, false)
 		}
@@ -319,8 +356,24 @@ func (u *pluginsUI) handleParamInput(input js.Value, fromNumber bool) {
 	}
 
 	u.mu.Lock()
-	u.paramValues[pid] = val
+	key := pluginControl{insert: u.insertID, param: pid}
+	if fx := u.focusedEffect(); fx != nil {
+		for i, p := range fx.Parameters {
+			if p.ID == pid {
+				fx.Parameters[i].Value = val
+				break
+			}
+		}
+	} else {
+		u.paramValues[pid] = val
+	}
 	isLive := u.liveSlot != nil && u.liveSlot.State == "ready"
+	sending := false
+	if isLive {
+		key.generation = u.liveSlot.Generation
+		_, sending = u.pending[key]
+		u.pending[key] = val
+	}
 	u.mu.Unlock()
 
 	// Sync paired slider/number input.
@@ -332,23 +385,34 @@ func (u *pluginsUI) handleParamInput(input js.Value, fromNumber bool) {
 		paired.Set("value", strconv.FormatFloat(val, 'g', -1, 64))
 	}
 
-	if !isLive {
+	if !isLive || sending {
 		return
 	}
-	seq := u.paramSeq.Add(1)
+	// Coalesce only edits to this control on this particular instance.
+	// Keep freeze disabled until the worker acknowledges the last change.
+	u.actionBtn("freeze").Set("disabled", true)
 	go func() {
-		// Small coalesce window so rapid slider drags send only the latest value.
-		timer := time.NewTimer(16 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-u.ctx.Done():
-			return
-		case <-timer.C:
+		for {
+			select {
+			case <-u.ctx.Done():
+				return
+			case <-time.After(16 * time.Millisecond):
+			}
+			u.mu.Lock()
+			next := u.pending[key]
+			u.mu.Unlock()
+			u.sendPreviewParam(key, next)
+			u.mu.Lock()
+			done := u.pending[key] == next
+			if done {
+				delete(u.pending, key)
+			}
+			u.mu.Unlock()
+			if done {
+				u.renderControls()
+				return
+			}
 		}
-		if u.paramSeq.Load() != seq {
-			return
-		}
-		u.sendPreviewParam(pid, val)
 	}()
 }
 
@@ -367,7 +431,7 @@ func (u *pluginsUI) postJSON(path string, body any, timeout time.Duration) (int,
 			"X-CSRF-Token": u.csrf,
 		},
 		Timeout: timeout,
-		Limit:   2 << 20,
+		Limit:   8 << 20,
 	}
 	resp, err := req.send(u.ctx, nativeFetch, u.origin)
 	if err != nil {
@@ -392,27 +456,28 @@ func (u *pluginsUI) loadState() {
 		Path:    "/api/plugins",
 		Headers: map[string]string{"Accept": "application/json"},
 		Timeout: 10 * time.Second,
-		Limit:   2 << 20,
+		Limit:   8 << 20,
 	}
 	resp, err := req.send(u.ctx, nativeFetch, u.origin)
 	if err != nil {
 		if u.ctx.Err() == nil {
-			u.setStatus("Could not load CLAP plugins: "+err.Error(), true)
+			u.setStatus("Could not load plugins: "+err.Error(), true)
 		}
 		return
 	}
 	if resp.Status != statusOK {
-		u.setStatus(decodeAPIError(resp.Body, "Could not list CLAP plugins."), true)
+		u.setStatus(decodeAPIError(resp.Body, "Could not list plugins."), true)
 		return
 	}
 	var st clapStateResponse
 	if err := json.Unmarshal(resp.Body, &st); err != nil {
-		u.setStatus("Invalid CLAP plugin catalog response.", true)
+		u.setStatus("Invalid plugin catalog response.", true)
 		return
 	}
 
 	u.mu.Lock()
 	u.plugins = st.Plugins
+	u.presets = st.Presets
 	u.workerOK = st.WorkerAvailable
 	u.workerErr = st.WorkerError
 	if f, ok := st.FrozenTracks[u.track]; ok {
@@ -428,9 +493,7 @@ func (u *pluginsUI) loadState() {
 		u.selectedID = cp.PluginID
 		u.mode = cp.Mode
 		u.params = cp.Parameters
-		for _, p := range cp.Parameters {
-			u.paramValues[p.ID] = p.Value
-		}
+		u.paramValues = make(map[uint32]float64)
 	} else {
 		u.liveSlot = nil
 	}
@@ -440,34 +503,58 @@ func (u *pluginsUI) loadState() {
 		domSet(u.rack, "data-clap-revision", st.Revision)
 	}
 	u.renderPluginOptions()
-	u.renderParams()
+	u.renderPresetOptions("")
 	u.renderControls()
+	u.renderParams()
 
 	if !st.WorkerAvailable && st.WorkerError != "" {
 		u.setStatus(st.WorkerError, true)
 		return
 	}
 	if u.liveSlot != nil {
+		for _, fx := range u.liveSlot.Inserts {
+			if fx.State == "crashed" {
+				u.setStatus(fx.Name+" stopped. Select it to restart or bypass it.", true)
+				return
+			}
+		}
 		if u.liveSlot.State == "crashed" {
-			u.setStatus("CLAP worker crashed: "+u.liveSlot.LastError, true)
+			u.setStatus("Plugin worker crashed: "+u.liveSlot.LastError, true)
 		} else {
 			u.setStatus(fmt.Sprintf("Live %s preview active (%s).", u.liveSlot.Mode, u.liveSlot.PluginName), false)
 		}
 		return
 	}
 	if len(st.Plugins) == 0 {
-		u.setStatus("No .clap plugins found in standard directories; enter a path or install a CLAP plugin.", false)
+		u.setStatus("No CLAP or VST3 plugins found. Enter a plugin path to inspect it.", false)
 		return
 	}
-	u.setStatus(fmt.Sprintf("Found %d CLAP %s.", len(st.Plugins), map[bool]string{true: "plugin", false: "plugins"}[len(st.Plugins) == 1]), false)
+	u.setStatus(fmt.Sprintf("Found %d %s.", len(st.Plugins), map[bool]string{true: "plugin", false: "plugins"}[len(st.Plugins) == 1]), false)
+}
+
+func (u *pluginsUI) resetSelection() {
+	u.inspectSeq.Add(1)
+	u.mu.Lock()
+	u.selectedPath, u.selectedID = "", ""
+	u.params = nil
+	u.paramValues = make(map[uint32]float64)
+	u.mu.Unlock()
+	u.rack.Call("querySelector", "[data-plugin-classes]").Set("hidden", true)
+	u.renderParams()
+	u.renderControls()
 }
 
 func (u *pluginsUI) inspectPlugin(path, id string) {
+	u.resetSelection()
+	seq := u.inspectSeq.Load()
 	u.setStatus("Inspecting "+path+"…", false)
 	status, body, err := u.postJSON("/api/plugins/inspect", map[string]any{
 		"plugin": path,
 		"id":     id,
 	}, 20*time.Second)
+	if seq != u.inspectSeq.Load() || u.closed.Load() {
+		return
+	}
 	if err != nil {
 		if u.ctx.Err() == nil {
 			u.setStatus("Inspect failed: "+err.Error(), true)
@@ -483,26 +570,38 @@ func (u *pluginsUI) inspectPlugin(path, id string) {
 		u.setStatus("Could not parse inspect response.", true)
 		return
 	}
-	params := insp.Parameters
-	chosenID := insp.PluginID
+	if len(insp.Plugins) == 0 {
+		u.setStatus("This file contains no audio plugins.", true)
+		return
+	}
+	desc := insp.Plugins[0]
+	rows := make([][2]string, 0, len(insp.Plugins))
+	for _, p := range insp.Plugins {
+		rows = append(rows, [2]string{p.ID, p.Name})
+		if p.ID == insp.PluginID {
+			desc = p
+		}
+	}
+	u.rack.Call("querySelector", "[data-plugin-classes]").Set("hidden", len(rows) < 2)
+	if len(rows) > 1 && insp.PluginID == "" {
+		rows = append([][2]string{{"", "Choose a plugin…"}}, rows...)
+		setSelectOptions(u.field("class"), rows, "", "")
+		u.setStatus(fmt.Sprintf("Choose one of %d plugins in this bundle.", len(insp.Plugins)), false)
+		return
+	}
+	setSelectOptions(u.field("class"), rows, desc.ID, "")
+	chosenID := desc.ID
+	params := desc.Parameters
 	mode := "instrument"
-	if len(insp.Plugins) > 0 {
-		desc := insp.Plugins[0]
-		for _, p := range insp.Plugins {
-			if chosenID == "" || p.ID == chosenID {
-				desc = p
-				chosenID = p.ID
-				break
-			}
+	for _, feat := range desc.Features {
+		if feat == "audio-effect" {
+			mode = "effect"
 		}
-		if len(params) == 0 {
-			params = desc.Parameters
-		}
-		for _, feat := range desc.Features {
-			if feat == "audio-effect" {
-				mode = "effect"
-				break
-			}
+	}
+	visible := 0
+	for _, p := range params {
+		if !p.Hidden {
+			visible++
 		}
 	}
 
@@ -511,10 +610,6 @@ func (u *pluginsUI) inspectPlugin(path, id string) {
 	u.selectedID = chosenID
 	u.mode = mode
 	u.params = params
-	u.paramValues = make(map[uint32]float64, len(params))
-	for _, p := range params {
-		u.paramValues[p.ID] = p.Value
-	}
 	u.mu.Unlock()
 
 	if sel := u.field("mode"); workspacePresent(sel) {
@@ -522,12 +617,16 @@ func (u *pluginsUI) inspectPlugin(path, id string) {
 	}
 	u.renderParams()
 	u.renderControls()
-	u.setStatus(fmt.Sprintf("Inspected %s (%d parameters).", chosenID, len(params)), false)
+	u.setStatus(fmt.Sprintf("%s · %s · %d controls", desc.Name, desc.Vendor, visible), false)
 }
 
 func (u *pluginsUI) toggleLive() {
 	u.mu.Lock()
 	live := u.liveSlot != nil
+	var edits []map[string]any
+	for pid, val := range u.paramValues {
+		edits = append(edits, map[string]any{"id": pid, "value": val})
+	}
 	path := u.selectedPath
 	id := u.selectedID
 	mode := u.mode
@@ -537,7 +636,7 @@ func (u *pluginsUI) toggleLive() {
 	}
 
 	if live {
-		u.setStatus("Stopping live CLAP preview…", false)
+		u.setStatus("Stopping live preview…", false)
 		status, body, err := u.postJSON("/api/plugins/preview", map[string]any{
 			"action": "disable",
 			"track":  u.track,
@@ -552,19 +651,22 @@ func (u *pluginsUI) toggleLive() {
 		}
 		u.mu.Lock()
 		u.liveSlot = nil
+		u.insertID = 0
 		u.mu.Unlock()
+		u.renderParams()
 		u.renderControls()
-		u.setStatus("Live CLAP preview stopped.", false)
+		u.setStatus("Live preview stopped.", false)
 		return
 	}
 
 	if path == "" {
-		u.setStatus("Choose or enter a CLAP plugin path first.", true)
+		u.setStatus("Choose or enter a plugin path first.", true)
 		return
 	}
-	u.setStatus("Starting live CLAP preview…", false)
+	u.setStatus("Starting live preview…", false)
 	status, body, err := u.postJSON("/api/plugins/preview", map[string]any{
 		"action": "enable",
+		"params": edits,
 		"track":  u.track,
 		"plugin": path,
 		"id":     id,
@@ -594,15 +696,17 @@ func (u *pluginsUI) toggleLive() {
 	u.mu.Unlock()
 	u.renderParams()
 	u.renderControls()
-	u.setStatus("Live CLAP preview active on "+u.track+".", false)
+	u.setStatus("Live preview active on "+u.track+".", false)
 }
 
-func (u *pluginsUI) sendPreviewParam(pid uint32, val float64) {
+func (u *pluginsUI) sendPreviewParam(key pluginControl, val float64) {
 	status, body, err := u.postJSON("/api/plugins/preview", map[string]any{
-		"action":   "set_param",
-		"track":    u.track,
-		"param_id": pid,
-		"value":    val,
+		"action":          "set_param",
+		"track":           u.track,
+		"param_id":        key.param,
+		"insert_id":       key.insert,
+		"slot_generation": key.generation,
+		"value":           val,
 	}, 5*time.Second)
 	if err != nil {
 		return
@@ -665,7 +769,7 @@ func (u *pluginsUI) triggerTestNote() {
 }
 
 func (u *pluginsUI) restartWorker() {
-	u.setStatus("Restarting CLAP worker…", false)
+	u.setStatus("Restarting plugin worker…", false)
 	status, body, err := u.postJSON("/api/plugins/preview", map[string]any{
 		"action": "restart",
 		"track":  u.track,
@@ -680,14 +784,16 @@ func (u *pluginsUI) restartWorker() {
 func (u *pluginsUI) freezeTrack() {
 	path := u.selectedPluginPath()
 	if path == "" {
-		u.setStatus("Choose a CLAP plugin before freezing.", true)
+		u.setStatus("Choose a plugin before freezing.", true)
 		return
 	}
 	rev, srcRev, generation := u.currentRevision()
 	u.mu.Lock()
 	id := u.selectedID
 	mode := u.mode
-	overrides := make([]clapParamOverride, 0, len(u.params))
+	// Only edited controls belong in the override list. A VST3 synth can
+	// expose thousands of hidden MIDI controls and a live slot already has state.
+	overrides := make([]clapParamOverride, 0, len(u.paramValues))
 	for _, p := range u.params {
 		if p.ReadOnly {
 			continue
@@ -698,7 +804,20 @@ func (u *pluginsUI) freezeTrack() {
 	}
 	u.mu.Unlock()
 
-	u.setStatus("Freezing "+u.track+" with CLAP plugin…", false)
+	// A successful freeze saves these controls. Acknowledge only the values
+	// we sent so Studio can refresh the score revision without losing edits
+	// made during the render or drafts elsewhere in the workspace.
+	controls := u.rack.Call("querySelector", "[data-clap-params]")
+	submitted := make(map[string]string, len(overrides)*2)
+	for _, override := range overrides {
+		for _, kind := range []string{"range", "num"} {
+			key := "plugin-" + kind + "-" + override.ID
+			if input := controls.Call("querySelector", `[name="`+key+`"]`); workspacePresent(input) {
+				submitted[key] = controlValue(input)
+			}
+		}
+	}
+	u.setStatus("Freezing "+u.track+" with plugin…", false)
 	status, body, err := u.postJSON("/api/plugins/freeze", map[string]any{
 		"revision":        rev,
 		"source_revision": srcRev,
@@ -718,9 +837,11 @@ func (u *pluginsUI) freezeTrack() {
 		u.setStatus(decodeAPIError(body, "Freeze failed."), true)
 		return
 	}
+	acknowledgeSubmitted(controls, submitted)
 	u.setStatus("Frozen "+u.track+". Use Undo to restore.", false)
+	// The confirmed version watcher will load the new rack after the
+	// workspace refresh. Don't offer Unfreeze with the old revision.
 	workspaceRefreshRequested.Update(func(n uint64) uint64 { return n + 1 })
-	go u.loadState()
 }
 
 func (u *pluginsUI) unfreezeTrack() {
@@ -743,7 +864,6 @@ func (u *pluginsUI) unfreezeTrack() {
 	}
 	u.setStatus("Unfroze "+u.track+".", false)
 	workspaceRefreshRequested.Update(func(n uint64) uint64 { return n + 1 })
-	go u.loadState()
 }
 
 func (u *pluginsUI) renderPluginOptions() {
@@ -756,13 +876,17 @@ func (u *pluginsUI) renderPluginOptions() {
 	}
 	u.mu.Lock()
 	rows := make([][2]string, 0, len(u.plugins)+1)
-	rows = append(rows, [2]string{"", "Choose a CLAP plugin…"})
+	rows = append(rows, [2]string{"", "Choose a plugin…"})
 	for _, p := range u.plugins {
-		rows = append(rows, [2]string{p.Path, p.Name})
+		rows = append(rows, [2]string{p.Path, p.Name + " (" + strings.ToUpper(p.Format) + ")"})
 	}
 	selected := u.selectedPath
 	u.mu.Unlock()
-	setSelectOptions(sel, rows, selected, "Choose a CLAP plugin…")
+	setSelectOptions(sel, rows, selected, "Choose a plugin…")
+	rows[0][1] = "Choose an effect…"
+	rows = append(rows, [2]string{"custom", "Enter a path…"})
+	insert := u.field("insert")
+	setSelectOptions(insert, rows, insert.Get("value").String(), "Choose an effect…")
 }
 
 func (u *pluginsUI) renderParams() {
@@ -777,8 +901,12 @@ func (u *pluginsUI) renderParams() {
 	u.mu.Lock()
 	params := append([]clapParameterInfo(nil), u.params...)
 	vals := make(map[uint32]float64, len(u.paramValues))
-	for k, v := range u.paramValues {
-		vals[k] = v
+	if fx := u.focusedEffect(); fx != nil {
+		params = append([]clapParameterInfo(nil), fx.Parameters...)
+	} else {
+		for k, v := range u.paramValues {
+			vals[k] = v
+		}
 	}
 	u.mu.Unlock()
 
@@ -816,6 +944,7 @@ func (u *pluginsUI) renderParams() {
 		span := createEl(doc, "span", title)
 		rangeEl := createEl(doc, "input", "")
 		rangeEl.Set("type", "range")
+		rangeEl.Set("name", "plugin-range-"+idStr)
 		rangeEl.Set("min", strconv.FormatFloat(p.Min, 'g', -1, 64))
 		rangeEl.Set("max", strconv.FormatFloat(p.Max, 'g', -1, 64))
 		rangeEl.Set("step", step)
@@ -828,6 +957,7 @@ func (u *pluginsUI) renderParams() {
 
 		numEl := createEl(doc, "input", "")
 		numEl.Set("type", "number")
+		numEl.Set("name", "plugin-num-"+idStr)
 		numEl.Set("min", strconv.FormatFloat(p.Min, 'g', -1, 64))
 		numEl.Set("max", strconv.FormatFloat(p.Max, 'g', -1, 64))
 		numEl.Set("step", step)
@@ -838,6 +968,10 @@ func (u *pluginsUI) renderParams() {
 			numEl.Set("disabled", true)
 		}
 
+		if u.insertID != 0 {
+			domSet(rangeEl, "data-studio-view-control", "")
+			domSet(numEl, "data-studio-view-control", "")
+		}
 		label.Call("append", span, rangeEl, numEl)
 		row.Call("append", label)
 		nodes = append(nodes, row)
@@ -853,10 +987,25 @@ func (u *pluginsUI) renderControls() {
 	live := u.liveSlot
 	frozen := u.frozen
 	mode := u.mode
+	ready := u.selectedID != "" && u.workerOK && len(u.pending) == 0 && !u.busy
 	u.mu.Unlock()
+	u.renderChain(live)
+	u.actionBtn("refresh-live").Set("hidden", live == nil)
+	u.rack.Call("querySelector", "[data-preset-load]").Set("hidden", live != nil || len(u.presets) == 0)
+	u.rack.Call("querySelector", "[data-preset-save]").Set("hidden", live == nil)
+	u.actionBtn("load-preset").Set("disabled", u.busy || !u.workerOK)
+	u.actionBtn("save-preset").Set("disabled", !ready)
 
+	for _, field := range []string{"plugin", "class", "custom-path", "mode"} {
+		u.field(field).Set("disabled", live != nil)
+	}
+	u.actionBtn("inspect").Set("disabled", live != nil)
+	if sel := u.field("mode"); workspacePresent(sel) {
+		sel.Set("value", mode)
+	}
 	if liveBtn := u.actionBtn("toggle-live"); workspacePresent(liveBtn) {
 		active := live != nil
+		liveBtn.Set("disabled", u.busy || (!active && !ready))
 		domSet(liveBtn, "aria-pressed", strconv.FormatBool(active))
 		if active {
 			liveBtn.Set("textContent", "Stop preview")
@@ -877,7 +1026,12 @@ func (u *pluginsUI) renderControls() {
 		restartBtn.Set("hidden", live == nil || live.State != "crashed")
 	}
 	if freezeBtn := u.actionBtn("freeze"); workspacePresent(freezeBtn) {
-		freezeBtn.Set("disabled", frozen != nil)
+		freezeBtn.Set("disabled", frozen != nil || !ready)
+		if live != nil && len(live.Inserts) > 0 {
+			freezeBtn.Set("textContent", "Freeze chain")
+		} else {
+			freezeBtn.Set("textContent", "Freeze")
+		}
 	}
 	if unfreezeBtn := u.actionBtn("unfreeze"); workspacePresent(unfreezeBtn) {
 		unfreezeBtn.Set("hidden", frozen == nil)

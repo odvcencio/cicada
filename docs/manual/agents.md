@@ -1307,6 +1307,49 @@ export loud { loudness = -9LUFS true_peak = -1dBTP normalize = off }
 }
 ```
 
+## plugin --json
+
+The [Linux plugin commands](exporting.md#freeze-a-clap-or-vst3-plugin)
+return `cicada.plugin.v1`. Read `error.code` and `error.message` on failure.
+
+1. `plugin list --json` returns installed files in `plugins`. Each entry
+   includes `format` (`clap` or `vst3`), binary `path`, optional `bundle`,
+   `sha256` and `size` in bytes. An absent list means no matches.
+2. `plugin inspect PATH --json` runs the trusted plugin in a worker.
+   Choose a class by `descriptors[].id` and `features` (`instrument` or
+   `audio-effect`). Pass `--id` to inspect a single class. Use numeric
+   parameter IDs, skip read-only controls and respect `min` and `max`.
+3. `plugin freeze SCORE --track TRACK --plugin PATH --json` writes the
+   audio and reports `format`, `plugin_id`, `plugin_sha256`, `wav`, `wav_sha256`,
+   `frames`, `rate`, `metadata_file` and any saved `state`. Use `--effect` for
+   a stem, or omit it for notes. Inspect `diff` before applying a change.
+4. `plugin unfreeze SCORE --track TRACK --json` takes the original track ID.
+   Both score commands require `--write` to change the score. Check
+   `score_written` before reporting a saved edit.
+5. Repeat `--insert PATH` in signal order, up to eight times. Each following
+   `--id`, `--param` or `--state` belongs to that insert. The ordered
+   `inserts` array records each processed instance's plugin ID, binary hash,
+   overrides, latency and optional saved state. Top-level `latency_frames`
+   is the total. Alternatively, list local `presets` with
+   `plugin presets --json` and freeze with `--preset NAME` in place of the
+   plugin flags.
+
+Studio's `GET /api/plugins` and successful `POST /api/plugins/preview`
+responses use `cicada.plugin.preview.v1`. Only inspect and load trusted
+local binaries. For example, to add a reverb to a live bass preview, send
+
+```json
+{"action":"add_insert","track":"bass","plugin":"/usr/lib/vst3/MVerb.vst3","slot_generation":1}
+```
+
+Read `slot_generation` from `live_slots[track].generation`. Set `id` for
+a bundle with several plugins. Use the returned `inserts[].insert_id`
+to target `set_param` (`param_id`, `value`), `bypass` (`bypass` boolean),
+`move_insert` (`step` of -1 or 1), `restart` or `remove_insert`. IDs stay
+with each instance when it moves. For `save_preset` or `load_preset`,
+send `track` and the local `preset` name. Re-read the generation and
+insert IDs after loading. A failed load preserves the previous preview.
+
 ## asset add --json
 
 `cicada asset add <file.wav> main.cicada --place --track gtr --at @1.1.1 --json`

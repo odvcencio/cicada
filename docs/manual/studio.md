@@ -1333,11 +1333,28 @@ changes are saved and recompiled. Finish a vocal take before changing saved
 mixer settings. See [track inserts](../audio/mix-chain.md#track-inserts) for
 processor syntax and supported controls.
 
-In **Device → CLAP plugins**, discover installed `.clap` plugins or inspect a
-custom plugin path in **Effect** or **Instrument** mode. **Live preview** and
-**Test note** audition the plugin through Cicada's crash-isolated persistent
-`--stream` worker and liveplay bridge; **Freeze** renders a deterministic audio
-stem into the arrangement while **Unfreeze** restores the original track.
+In **Device → CLAP and VST3 plugins**, select a trusted Linux plugin or
+enter its path and click **Inspect**. If the bundle contains several
+plugins, choose one under **Plugin in bundle**. Use **Instrument** to play
+the track's notes or **Effect** to process its sound. VST3 controls run
+from 0 to 1. **Live preview** starts a separate worker. Use **Test note**
+for an instrument or **Bypass** to compare the whole chain.
+
+1. Choose an **Insert effect** and click **Add effect**. Repeat for up to
+   eight effects. The numbered buttons show the signal order.
+2. Select a numbered button to edit that instance. Use **Move earlier**,
+   **Move later**, **Bypass effect** or **Remove** on a selected insert.
+   If an effect crashes, the other stages keep playing. Refresh the rack
+   and use **Restart effect** to try it again.
+3. To reuse the sound, enter a new **Chain name** and click **Save preset**.
+   After stopping preview, select a **Saved chain** and click **Load preset**.
+   Presets store local binary paths, hashes, controls, insert bypass choices
+   and any state the plugins can save. Recall checks those files first.
+   Opening a score never loads a preset automatically.
+4. **Freeze chain** saves the processed audio in the arrangement as one
+   edit. It skips bypassed inserts. **Unfreeze** restores the editable
+   track. Save a preset before freezing or stopping if you want to bring
+   back the live setup. See [plugin setup and limits](exporting.md#freeze-a-clap-or-vst3-plugin).
 
 ![An ordered EQ, compressor and de-esser chain on a test vocal track.](screenshots/studio-producer-vocal-chain-1440.png)
 An edition 1 score shows its levels and pan on the strips without faders or

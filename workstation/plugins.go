@@ -25,7 +25,7 @@ func (s *studioApp) mountPluginRoutes(app *server.App) {
 		s.proxyPluginsPost(w, r, "/api/plugins/unfreeze", 30*time.Second)
 	}))
 	app.Mount("POST /api/plugins/preview", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.proxyPluginsPost(w, r, "/api/plugins/preview", 15*time.Second)
+		s.proxyPluginsPost(w, r, "/api/plugins/preview", 45*time.Second)
 	}))
 }
 
@@ -135,8 +135,11 @@ func (s *studioApp) deviceCLAPPluginsRack(ctx *server.Context, v workspace, csrf
 		Capabilities:         []engine.Capability{engine.CapFetch},
 		RequiredCapabilities: []engine.Capability{engine.CapWASM, engine.CapFetch},
 		Props:                props,
-	}, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("CLAP plugin controls require browser WASM support.")))
+	}, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Plugin controls require browser WASM support.")))
 
+	button := func(action, label string) gosx.Node {
+		return gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", action)), gosx.Text(label))
+	}
 	rack := gosx.El("div", gosx.Attrs(
 		gosx.Attr("class", "clap-rack"),
 		gosx.BoolAttr("data-clap-rack"),
@@ -147,46 +150,78 @@ func (s *studioApp) deviceCLAPPluginsRack(ctx *server.Context, v workspace, csrf
 		gosx.Attr("data-clap-csrf", csrf),
 		gosx.Attr("data-clap-edition", strconv.Itoa(edition)),
 	),
-		gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form")),
-			field("Plugin", gosx.El("select", gosx.Attrs(
-				gosx.Attr("data-clap-field", "plugin"),
-				gosx.Attr("aria-label", "CLAP plugin"),
-				gosx.BoolAttr("data-studio-view-control"),
-			), gosx.El("option", gosx.Attrs(gosx.Attr("value", "")), gosx.Text("Choose a CLAP plugin…")))),
-			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "refresh")), gosx.Text("Refresh")),
-		),
-		gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form")),
-			field("Plugin path", gosx.El("input", gosx.Attrs(
-				gosx.Attr("type", "text"),
-				gosx.Attr("data-clap-field", "custom-path"),
-				gosx.Attr("placeholder", "/path/to/plugin.clap"),
-				gosx.Attr("aria-label", "Custom CLAP path"),
-				gosx.Attr("spellcheck", "false"),
-				gosx.BoolAttr("data-studio-view-control"),
-			))),
-			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "inspect")), gosx.Text("Inspect")),
-		),
-		gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form")),
-			field("Mode", gosx.El("select", gosx.Attrs(
-				gosx.Attr("data-clap-field", "mode"),
-				gosx.Attr("aria-label", "CLAP plugin mode"),
-				gosx.BoolAttr("data-studio-view-control"),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "plugin-chain"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Plugin chain"), gosx.BoolAttr("data-plugin-chain"), gosx.BoolAttr("hidden"))),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "clap-setup")),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form"), gosx.BoolAttr("data-preset-load"), gosx.BoolAttr("hidden")),
+				field("Saved chain", gosx.El("select", gosx.Attrs(gosx.Attr("data-clap-field", "preset"), gosx.BoolAttr("data-studio-view-control")))),
+				button("load-preset", "Load preset"),
 			),
-				gosx.El("option", gosx.Attrs(gosx.Attr("value", "effect")), gosx.Text("Effect")),
-				gosx.El("option", gosx.Attrs(gosx.Attr("value", "instrument")), gosx.Text("Instrument")),
-			)),
-			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "toggle-live"), gosx.Attr("aria-pressed", "false")), gosx.Text("Live preview")),
-			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "toggle-bypass"), gosx.Attr("aria-pressed", "false"), gosx.BoolAttr("hidden")), gosx.Text("Bypass")),
-			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "test-note"), gosx.BoolAttr("hidden")), gosx.Text("Test note")),
-			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "restart"), gosx.BoolAttr("hidden")), gosx.Text("Restart worker")),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form"), gosx.BoolAttr("data-preset-save"), gosx.BoolAttr("hidden")),
+				field("Chain name", gosx.El("input", gosx.Attrs(gosx.Attr("type", "text"), gosx.Attr("data-clap-field", "preset-name"),
+					gosx.Attr("placeholder", "New preset name"), gosx.Attr("maxlength", "64"), gosx.BoolAttr("data-studio-view-control")))),
+				button("save-preset", "Save preset"),
+			),
+			gosx.El("div", gosx.Attrs(gosx.BoolAttr("data-plugin-source")),
+				gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form")),
+					field("Plugin", gosx.El("select", gosx.Attrs(
+						gosx.Attr("data-clap-field", "plugin"),
+						gosx.Attr("aria-label", "Installed plugin"),
+						gosx.BoolAttr("data-studio-view-control"),
+					), gosx.El("option", gosx.Attrs(gosx.Attr("value", "")), gosx.Text("Choose a plugin…")))),
+					gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "refresh")), gosx.Text("Refresh")),
+				),
+				gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form")),
+					field("Custom path", gosx.El("input", gosx.Attrs(
+						gosx.Attr("type", "text"),
+						gosx.Attr("data-clap-field", "custom-path"),
+						gosx.Attr("placeholder", "Path to .clap or .vst3"),
+						gosx.Attr("aria-label", "Custom plugin path"),
+						gosx.Attr("spellcheck", "false"),
+						gosx.BoolAttr("data-studio-view-control"),
+					))),
+					gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "inspect")), gosx.Text("Inspect")),
+				),
+				gosx.El("div", gosx.Attrs(gosx.BoolAttr("data-plugin-classes"), gosx.BoolAttr("hidden")),
+					field("Plugin in bundle", gosx.El("select", gosx.Attrs(
+						gosx.Attr("data-clap-field", "class"),
+						gosx.BoolAttr("data-studio-view-control"),
+					))),
+				),
+			),
+			gosx.El("div", gosx.Attrs(gosx.BoolAttr("data-plugin-inserts"), gosx.BoolAttr("hidden")),
+				gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form")),
+					field("Insert effect", gosx.El("select", gosx.Attrs(gosx.Attr("data-clap-field", "insert"), gosx.BoolAttr("data-studio-view-control")))),
+					button("add-insert", "Add effect"),
+				),
+				gosx.El("input", gosx.Attrs(gosx.Attr("data-clap-field", "insert-path"), gosx.Attr("aria-label", "Effect path"), gosx.Attr("placeholder", "Path to .clap or .vst3"), gosx.BoolAttr("data-studio-view-control"), gosx.BoolAttr("hidden"))),
+				gosx.El("select", gosx.Attrs(gosx.Attr("data-clap-field", "insert-class"), gosx.Attr("aria-label", "Effect in bundle"), gosx.BoolAttr("data-studio-view-control"), gosx.BoolAttr("hidden"))),
+				gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form"), gosx.BoolAttr("data-insert-actions"), gosx.BoolAttr("hidden")),
+					button("earlier", "Move earlier"), button("later", "Move later"), button("bypass-insert", "Bypass effect"), button("remove-insert", "Remove"), button("restart-insert", "Restart effect"),
+				),
+			),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form")),
+				field("Mode", gosx.El("select", gosx.Attrs(
+					gosx.Attr("data-clap-field", "mode"),
+					gosx.Attr("aria-label", "Plugin mode"),
+					gosx.BoolAttr("data-studio-view-control"),
+				),
+					gosx.El("option", gosx.Attrs(gosx.Attr("value", "effect")), gosx.Text("Effect")),
+					gosx.El("option", gosx.Attrs(gosx.Attr("value", "instrument")), gosx.Text("Instrument")),
+				)),
+				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "toggle-live"), gosx.Attr("aria-pressed", "false")), gosx.Text("Live preview")),
+				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "toggle-bypass"), gosx.Attr("aria-pressed", "false"), gosx.BoolAttr("hidden")), gosx.Text("Bypass")),
+				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "test-note"), gosx.BoolAttr("hidden")), gosx.Text("Test note")),
+				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "restart"), gosx.BoolAttr("hidden")), gosx.Text("Restart worker")),
+			),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form")),
+				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "freeze")), gosx.Text("Freeze")),
+				button("refresh-live", "Refresh rack"),
+				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "unfreeze"), gosx.BoolAttr("hidden")), gosx.Text("Unfreeze")),
+			),
+			gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.Attr("role", "status"), gosx.BoolAttr("data-clap-frozen-info"), gosx.BoolAttr("hidden"))),
+			gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.Attr("role", "status"), gosx.BoolAttr("data-clap-status")), gosx.Text("Scanning for CLAP and VST3 plugins…")),
 		),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "clap-params"), gosx.BoolAttr("data-clap-params"))),
-		gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form")),
-			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "freeze")), gosx.Text("Freeze")),
-			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-clap-action", "unfreeze"), gosx.BoolAttr("hidden")), gosx.Text("Unfreeze")),
-		),
-		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.Attr("role", "status"), gosx.BoolAttr("data-clap-frozen-info"), gosx.BoolAttr("hidden"))),
-		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.Attr("role", "status"), gosx.BoolAttr("data-clap-status")), gosx.Text("Scanning CLAP plugins…")),
 		mount,
 	)
 	return []gosx.Node{rack}

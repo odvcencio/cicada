@@ -38,6 +38,9 @@ run as GoSX Go/WASM engines. HTML forms also work with JavaScript disabled.
 production framework runtime with TinyGo. See [workstation architecture](workstation/README.md).
 
 For command-line rendering alone, `make build-core` needs no workstation build.
+On Linux with a C compiler, `make build` includes the [CLAP and VST3 worker](docs/manual/exporting.md#freeze-a-clap-or-vst3-plugin).
+Use `build/cicada plugin list` to find installed plugins, or open **Device**
+in Studio to preview and freeze a track.
 
 ## Audio
 
