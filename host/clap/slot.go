@@ -214,6 +214,7 @@ type Slot struct {
 	stageRing stagingRing
 
 	cachedParams map[uint32]float64
+	automation   []claphost.AutomationLane
 	lastState    []byte
 
 	reqScratch []byte
@@ -691,13 +692,22 @@ func (s *Slot) SetParam(paramID uint32, value float64) error {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return fmt.Errorf("parameter value must be finite")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, lane := range s.automation {
+		if lane.ParamID == paramID {
+			return fmt.Errorf("parameter %d is automated. Edit or clear its lane first", paramID)
+		}
+	}
+	return s.setParamLocked(paramID, value)
+}
+
+func (s *Slot) setParamLocked(paramID uint32, value float64) error {
 	var payload [16]byte
 	binary.LittleEndian.PutUint32(payload[0:4], 1)
 	binary.LittleEndian.PutUint32(payload[4:8], paramID)
 	binary.LittleEndian.PutUint64(payload[8:16], math.Float64bits(value))
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if _, err := s.rpcLocked(opSetParam, payload[:]); err != nil {
 		return err
 	}
@@ -1009,6 +1019,10 @@ func (s *Slot) LoadState(data []byte) error {
 func (s *Slot) GetParams() ([]ParamValue, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.getParamsLocked()
+}
+
+func (s *Slot) getParamsLocked() ([]ParamValue, error) {
 	rep, err := s.rpcLocked(opGetParams, nil)
 	if err != nil {
 		return nil, err
@@ -1082,6 +1096,11 @@ func (s *Slot) Restart(ctx context.Context) error {
 		}
 		if _, err := s.rpcLocked(opSetParam, buf); err != nil {
 			return err
+		}
+	}
+	if len(s.automation) > 0 {
+		if err := s.sendAutomationLocked(s.automation); err != nil {
+			return s.handleCrashLocked(err)
 		}
 	}
 	return nil

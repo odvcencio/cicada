@@ -19,6 +19,7 @@ const (
 )
 
 type pluginDocument struct {
+	Automation    []claphost.AutomationLane   `json:"automation,omitempty"`
 	Presets       []string                    `json:"presets,omitempty"`
 	Inserts       []claphost.FrozenInsert     `json:"inserts,omitempty"`
 	Format        string                      `json:"format,omitempty"`
@@ -246,6 +247,7 @@ func runPluginFreeze(args []string, asJSON bool, stdout, stderr io.Writer) int {
 	var preset string
 	var inserts []claphost.Insert
 	var overrides []claphost.ParamOverride
+	var lanes []claphost.AutomationLane
 	tail := 2 * time.Second
 
 	for i := 0; i < len(args); i++ {
@@ -299,6 +301,21 @@ func runPluginFreeze(args []string, asJSON bool, stdout, stderr io.Writer) int {
 				inserts[len(inserts)-1].PluginID = v
 			} else {
 				pluginID = v
+			}
+		case arg == "--automate" || strings.HasPrefix(arg, "--automate="):
+			v, ok := takeValue("--automate")
+			if !ok {
+				return writePluginError(asJSON, stdout, stderr, 2, "usage", "--automate requires parameter=beat:value,beat:value")
+			}
+			lane, err := claphost.ParseAutomation(v)
+			if err != nil {
+				return writePluginError(asJSON, stdout, stderr, 2, "invalid_automation", err.Error())
+			}
+			if len(inserts) > 0 {
+				fx := &inserts[len(inserts)-1]
+				fx.Automation = append(fx.Automation, lane)
+			} else {
+				lanes = append(lanes, lane)
 			}
 		case arg == "--param" || strings.HasPrefix(arg, "--param="):
 			v, ok := takeValue("--param")
@@ -356,6 +373,7 @@ func runPluginFreeze(args []string, asJSON bool, stdout, stderr io.Writer) int {
 	}
 
 	opts := claphost.FreezeOptions{
+		Automation: lanes,
 		Inserts:    inserts,
 		ScorePath:  scorePath,
 		Track:      track,
@@ -368,7 +386,7 @@ func runPluginFreeze(args []string, asJSON bool, stdout, stderr io.Writer) int {
 		Write:      write,
 	}
 	if preset != "" {
-		if pluginPath != "" || effect || pluginID != "" || len(overrides) > 0 || statePath != "" || len(inserts) > 0 {
+		if pluginPath != "" || effect || pluginID != "" || len(overrides) > 0 || len(lanes) > 0 || statePath != "" || len(inserts) > 0 {
 			return writePluginError(asJSON, stdout, stderr, 2, "usage", "--preset supplies the whole chain and cannot be combined with plugin settings")
 		}
 		saved, err := readPluginPreset(preset)
@@ -394,6 +412,7 @@ func runPluginFreeze(args []string, asJSON bool, stdout, stderr io.Writer) int {
 		doc := pluginDocument{
 			Schema:        pluginSchema,
 			Command:       "freeze",
+			Automation:    res.Automation,
 			Inserts:       res.Inserts,
 			Mode:          res.Mode,
 			Format:        res.Format,

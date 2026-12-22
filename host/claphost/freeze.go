@@ -46,6 +46,7 @@ type ScheduledEvent struct {
 
 // FreezeOptions configures FreezeInstrument and FreezeEffect.
 type FreezeOptions struct {
+	Automation      []AutomationLane
 	Inserts         []Insert
 	PluginSHA256    string
 	ScorePath       string
@@ -65,32 +66,33 @@ type FreezeOptions struct {
 
 // FreezeResult describes the frozen audio, plugin state, provenance, and score update.
 type FreezeResult struct {
-	Inserts       []FrozenInsert  `json:"inserts,omitempty"`
-	Format        string          `json:"format,omitempty"`
-	Schema        string          `json:"schema,omitempty"`
-	Mode          string          `json:"mode"`
-	Plugin        string          `json:"plugin"`
-	PluginID      string          `json:"plugin_id"`
-	PluginSHA256  string          `json:"plugin_sha256"`
-	SourceTrack   string          `json:"source_track"`
-	FrozenTrack   string          `json:"frozen_track,omitempty"`
-	AssetID       string          `json:"asset_id,omitempty"`
-	ClipID        string          `json:"clip_id,omitempty"`
-	PlaceID       string          `json:"place_id,omitempty"`
-	WAV           string          `json:"wav"`
-	WAVSHA256     string          `json:"wav_sha256"`
-	Frames        int64           `json:"frames"`
-	Rate          int             `json:"rate"`
-	LatencyFrames uint32          `json:"latency_frames"`
-	NoteDialect   string          `json:"note_dialect,omitempty"`
-	State         string          `json:"state,omitempty"`
-	StateSHA256   string          `json:"state_sha256,omitempty"`
-	MetadataFile  string          `json:"metadata_file,omitempty"`
-	Params        []ParamOverride `json:"params,omitempty"`
-	Score         string          `json:"score,omitempty"`
-	ScoreWritten  bool            `json:"score_written"`
-	Diff          string          `json:"diff,omitempty"`
-	UpdatedSource []byte          `json:"-"`
+	Automation    []AutomationLane `json:"automation,omitempty"`
+	Inserts       []FrozenInsert   `json:"inserts,omitempty"`
+	Format        string           `json:"format,omitempty"`
+	Schema        string           `json:"schema,omitempty"`
+	Mode          string           `json:"mode"`
+	Plugin        string           `json:"plugin"`
+	PluginID      string           `json:"plugin_id"`
+	PluginSHA256  string           `json:"plugin_sha256"`
+	SourceTrack   string           `json:"source_track"`
+	FrozenTrack   string           `json:"frozen_track,omitempty"`
+	AssetID       string           `json:"asset_id,omitempty"`
+	ClipID        string           `json:"clip_id,omitempty"`
+	PlaceID       string           `json:"place_id,omitempty"`
+	WAV           string           `json:"wav"`
+	WAVSHA256     string           `json:"wav_sha256"`
+	Frames        int64            `json:"frames"`
+	Rate          int              `json:"rate"`
+	LatencyFrames uint32           `json:"latency_frames"`
+	NoteDialect   string           `json:"note_dialect,omitempty"`
+	State         string           `json:"state,omitempty"`
+	StateSHA256   string           `json:"state_sha256,omitempty"`
+	MetadataFile  string           `json:"metadata_file,omitempty"`
+	Params        []ParamOverride  `json:"params,omitempty"`
+	Score         string           `json:"score,omitempty"`
+	ScoreWritten  bool             `json:"score_written"`
+	Diff          string           `json:"diff,omitempty"`
+	UpdatedSource []byte           `json:"-"`
 	created       map[string]os.FileInfo
 }
 
@@ -145,31 +147,32 @@ type UnfreezeResult struct {
 }
 
 type freezeProvenance struct {
-	Inserts           []FrozenInsert  `json:"inserts,omitempty"`
-	Format            string          `json:"format,omitempty"`
-	Version           int             `json:"version"`
-	Mode              string          `json:"mode"`
-	Plugin            string          `json:"plugin"`
-	PluginID          string          `json:"plugin_id"`
-	PluginSHA256      string          `json:"plugin_sha256"`
-	SourceTrack       string          `json:"source_track"`
-	FrozenTrack       string          `json:"frozen_track"`
-	AssetID           string          `json:"asset_id"`
-	ClipID            string          `json:"clip_id"`
-	PlaceID           string          `json:"place_id,omitempty"`
-	WAV               string          `json:"wav"`
-	WAVSHA256         string          `json:"wav_sha256"`
-	State             string          `json:"state,omitempty"`
-	StateSHA256       string          `json:"state_sha256,omitempty"`
-	Frames            int64           `json:"frames"`
-	Rate              int             `json:"rate"`
-	LatencyFrames     uint32          `json:"latency_frames"`
-	Params            []ParamOverride `json:"params,omitempty"`
-	PreviousMute      string          `json:"previous_mute"`
-	SceneName         string          `json:"scene_name,omitempty"`
-	CreatedScene      string          `json:"created_scene,omitempty"`
-	ReplacedSongScene string          `json:"replaced_song_scene,omitempty"`
-	AddedEdition      bool            `json:"added_edition,omitempty"`
+	Automation        []AutomationLane `json:"automation,omitempty"`
+	Inserts           []FrozenInsert   `json:"inserts,omitempty"`
+	Format            string           `json:"format,omitempty"`
+	Version           int              `json:"version"`
+	Mode              string           `json:"mode"`
+	Plugin            string           `json:"plugin"`
+	PluginID          string           `json:"plugin_id"`
+	PluginSHA256      string           `json:"plugin_sha256"`
+	SourceTrack       string           `json:"source_track"`
+	FrozenTrack       string           `json:"frozen_track"`
+	AssetID           string           `json:"asset_id"`
+	ClipID            string           `json:"clip_id"`
+	PlaceID           string           `json:"place_id,omitempty"`
+	WAV               string           `json:"wav"`
+	WAVSHA256         string           `json:"wav_sha256"`
+	State             string           `json:"state,omitempty"`
+	StateSHA256       string           `json:"state_sha256,omitempty"`
+	Frames            int64            `json:"frames"`
+	Rate              int              `json:"rate"`
+	LatencyFrames     uint32           `json:"latency_frames"`
+	Params            []ParamOverride  `json:"params,omitempty"`
+	PreviousMute      string           `json:"previous_mute"`
+	SceneName         string           `json:"scene_name,omitempty"`
+	CreatedScene      string           `json:"created_scene,omitempty"`
+	ReplacedSongScene string           `json:"replaced_song_scene,omitempty"`
+	AddedEdition      bool             `json:"added_edition,omitempty"`
 }
 
 // FreezeInstrument renders a score track's notes through an isolated instrument
@@ -263,6 +266,10 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		}
 	}
 
+	opts.Automation, err = prepareAutomation(worker, absPlugin, pluginID, opts.Automation)
+	if err != nil {
+		return nil, err
+	}
 	opts.PluginPath = absPlugin
 	format := pluginFormat(absPlugin)
 	projectRoot := resolveProjectRoot(absScore)
@@ -342,7 +349,7 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 			return nil, err
 		}
 		latency, err = renderEffect(runCtx, worker, timeline, Insert{
-			PluginPath: absPlugin, PluginID: pluginID, Params: opts.Params, StatePath: opts.StatePath,
+			PluginPath: absPlugin, PluginID: pluginID, Params: opts.Params, StatePath: opts.StatePath, Automation: opts.Automation,
 		}, rawIn, rawOut, savedState, tailFrames)
 		if err != nil {
 			return nil, err
@@ -363,6 +370,10 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 		args := []string{absPlugin, pluginID, schedPath, preset, rawOut, savedState}
 		for _, param := range opts.Params {
 			args = append(args, "-param", fmt.Sprintf("%s=%s", param.ID, strconv.FormatFloat(param.Value, 'g', -1, 64)))
+		}
+		args, err = automationArgs(args, rawOut+".automation", opts.Automation)
+		if err != nil {
+			return nil, err
 		}
 		args = append(args, "-transport", timeline)
 		cmd := exec.CommandContext(runCtx, worker, args...)
@@ -389,6 +400,7 @@ func freezeTrack(ctx context.Context, opts FreezeOptions, isEffect bool) (*Freez
 	}
 
 	result := &FreezeResult{
+		Automation:    opts.Automation,
 		Schema:        freezeSchema,
 		Format:        format,
 		Mode:          mode,
@@ -863,6 +875,7 @@ func planFreezeScoreEdit(before []byte, score *notation.Score, p *project.Projec
 	})
 
 	prov := freezeProvenance{
+		Automation:    res.Automation,
 		Inserts:       res.Inserts,
 		Version:       1,
 		Format:        res.Format,

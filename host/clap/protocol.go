@@ -28,6 +28,7 @@ const (
 	opGetParams  uint32 = 8
 	opReset      uint32 = 9
 	opShutdown   uint32 = 10
+	opAutomation uint32 = 11
 
 	maxStreamFrames  = 4096
 	maxStreamPayload = 16 * 1024 * 1024

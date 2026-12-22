@@ -15,6 +15,7 @@ const MaxInserts = 8
 
 // Insert describes an effect after the track's instrument or first effect.
 type Insert struct {
+	Automation   []AutomationLane
 	PluginPath   string
 	PluginID     string
 	PluginSHA256 string
@@ -24,14 +25,15 @@ type Insert struct {
 
 // FrozenInsert records the processing order and settings in a frozen take.
 type FrozenInsert struct {
-	Format        string          `json:"format"`
-	Plugin        string          `json:"plugin"`
-	PluginID      string          `json:"plugin_id"`
-	PluginSHA256  string          `json:"plugin_sha256"`
-	Params        []ParamOverride `json:"params,omitempty"`
-	LatencyFrames uint32          `json:"latency_frames"`
-	State         string          `json:"state,omitempty"`
-	StateSHA256   string          `json:"state_sha256,omitempty"`
+	Automation    []AutomationLane `json:"automation,omitempty"`
+	Format        string           `json:"format"`
+	Plugin        string           `json:"plugin"`
+	PluginID      string           `json:"plugin_id"`
+	PluginSHA256  string           `json:"plugin_sha256"`
+	Params        []ParamOverride  `json:"params,omitempty"`
+	LatencyFrames uint32           `json:"latency_frames"`
+	State         string           `json:"state,omitempty"`
+	StateSHA256   string           `json:"state_sha256,omitempty"`
 }
 
 func insertStatePath(wav string, index int, format string) string {
@@ -49,6 +51,10 @@ func renderEffect(ctx context.Context, worker, timeline string, fx Insert, in, o
 	}
 	for _, param := range fx.Params {
 		args = append(args, "-param", param.ID+"="+strconv.FormatFloat(param.Value, 'g', -1, 64))
+	}
+	args, err := automationArgs(args, out+".automation", fx.Automation)
+	if err != nil {
+		return 0, err
 	}
 	args = append(args, "-transport", timeline)
 	cmd := exec.CommandContext(ctx, worker, args...)
@@ -86,6 +92,10 @@ func renderInsert(ctx context.Context, worker, timeline string, fx Insert, input
 			return FrozenInsert{}, err
 		}
 	}
+	fx.Automation, err = prepareAutomation(worker, path, fx.PluginID, fx.Automation)
+	if err != nil {
+		return FrozenInsert{}, err
+	}
 	latency, err := renderEffect(ctx, worker, timeline, fx, input, output, state, 0)
 	if err != nil {
 		return FrozenInsert{}, err
@@ -94,7 +104,7 @@ func renderInsert(ctx context.Context, worker, timeline string, fx Insert, input
 		return FrozenInsert{}, fmt.Errorf("the effect binary changed during freeze")
 	}
 	return FrozenInsert{Format: pluginFormat(path), Plugin: path, PluginID: fx.PluginID, PluginSHA256: pin,
-		LatencyFrames: latency, Params: fx.Params}, nil
+		LatencyFrames: latency, Params: fx.Params, Automation: fx.Automation}, nil
 }
 
 func (r *FreezeResult) renderInserts(ctx context.Context, worker, timeline, dir, raw string, effects []Insert) (string, error) {

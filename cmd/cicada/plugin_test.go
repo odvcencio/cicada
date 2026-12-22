@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -504,6 +506,25 @@ func TestPluginInsertFreezeOrderAndRollback(t *testing.T) {
 		return result
 	}
 	single := run("single", 0)
+	automated := run("automated", 0, "--insert", effect, "--automate", "Gain=hold@0:0,0.001:1")
+	if len(automated.Inserts) != 1 || len(automated.Inserts[0].Automation) != 1 || automated.Inserts[0].Automation[0].ParamID != 0 {
+		t.Fatal("missing automation in freeze metadata")
+	}
+	wav, err := os.ReadFile(automated.WAV)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= 24; i++ {
+		v := math.Float32frombits(binary.LittleEndian.Uint32(wav[44+i*8:]))
+		if (i == 24) != (v != 0) {
+			t.Fatalf("unexpected offline gain at %d: %g", i, v)
+		}
+	}
+	t.Log("named CLAP insert opens at frame 24 after compensating for 32 samples of delay")
+	run("bad-order", 2, "--insert", effect, "--automate", "Gain=0:1,0:2")
+	run("bad-value", 1, "--insert", effect, "--automate", "0=0:5", "--write")
+	run("bad-id", 1, "--insert", effect, "--automate", "Missing=0:2")
+	run("duplicate", 1, "--insert", effect, "--automate", "0=0:1", "--automate", "Gain=0:2")
 	first := run("first", 0, "--insert", effect, "--param", "Gain=2", "--insert", effect, "--param", "Drive=1")
 	second := run("second", 0, "--insert", effect, "--param", "Drive=1", "--insert", effect, "--param", "Gain=2")
 	if first.WAVSHA256 == second.WAVSHA256 || first.Frames != single.Frames || first.LatencyFrames != single.LatencyFrames+64 || len(first.Inserts) != 2 {

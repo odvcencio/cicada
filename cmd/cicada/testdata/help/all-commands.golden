@@ -577,7 +577,7 @@ Writes one file with the compiled kernel image and the Game Director manifest (s
 cicada plugin list [--dir <path>] [--json]
 cicada plugin presets [--json]
 cicada plugin inspect <plugin> [--id <id>] [--json]
-cicada plugin freeze <score.cicada> --track <track> --plugin <plugin> [--id <id>] [--effect] [--param <id=val>] [--state <file>] [--insert <effect> ...] [--tail <duration>] [--out <dir>] [--write] [--json]
+cicada plugin freeze <score.cicada> --track <track> --plugin <plugin> [--id <id>] [--effect] [--param <id=val>] [--automate <id=beat:value,...>] [--state <file>] [--insert <effect> ...] [--tail <duration>] [--out <dir>] [--write] [--json]
 cicada plugin freeze <score.cicada> --track <track> --preset <name> [--tail <duration>] [--out <dir>] [--write] [--json]
 cicada plugin unfreeze <score.cicada> --track <track> [--write] [--json]
 
@@ -590,9 +590,10 @@ Flags:
   --plugin <file>   trusted CLAP file or Linux VST3 bundle
   --effect          host the plugin as a stereo audio effect
   --param <id=val>  parameter override (repeatable)
+  --automate <lane> linear or hold automation in quarter notes, e.g. Gain=0:0,4:1 or Gain=hold@0:0,4:1
   --state <file>    saved .clap-state or .vst3-state file
   --preset <name>   use a trusted local Studio chain preset
-  --insert <file>   append an effect (up to 8). Following --id, --param and --state apply to it
+  --insert <file>   append an effect (up to 8). Following --id, --param, --automate and --state apply to it
   --tail <duration> ring-out tail duration, 0s to 30s (default 2s)
   --out <dir>       output directory for frozen WAV, state and metadata
   --write           write the score update to disk (default: preview diff)

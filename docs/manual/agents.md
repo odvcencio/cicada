@@ -1327,12 +1327,16 @@ return `cicada.plugin.v1`. Read `error.code` and `error.message` on failure.
    Both score commands require `--write` to change the score. Check
    `score_written` before reporting a saved edit.
 5. Repeat `--insert PATH` in signal order, up to eight times. Each following
-   `--id`, `--param` or `--state` belongs to that insert. The ordered
+   `--id`, `--param`, `--automate` or `--state` belongs to that insert. The ordered
    `inserts` array records each processed instance's plugin ID, binary hash,
    overrides, latency and optional saved state. Top-level `latency_frames`
    is the total. Alternatively, list local `presets` with
    `plugin presets --json` and freeze with `--preset NAME` in place of the
    plugin flags.
+6. Use `--automate 'Cutoff=0:0.2,4:0.8'` for a ramp or
+   `--automate 'Mix=hold@0:0,2:0.5'` for a step. Each stage's
+   `automation` array reports the resolved numeric `param_id`, `curve`
+   and `points` with `beat` and `value`. See [plugin automation](exporting.md#automate-a-plugin-parameter).
 
 Studio's `GET /api/plugins` and successful `POST /api/plugins/preview`
 responses use `cicada.plugin.preview.v1`. Only inspect and load trusted

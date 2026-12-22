@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "transport.h"
+#include "automation.h"
 
 enum { block_size = 512, max_ports = 16, max_param_overrides = 128 };
 
@@ -580,11 +581,13 @@ static int run_effect(const clap_plugin_factory_t *factory, int argc, char **arg
     }
 
     clap_event_param_value_t param_events[max_param_overrides];
-    if (!resolve_and_apply_params(plugin, overrides, override_count, param_events)) {
+    bool valid_curves = load_automation(plugin);
+    if (!valid_curves || !resolve_and_apply_params(plugin, overrides, override_count, param_events)) {
         fclose(in_file);
         plugin->destroy(plugin);
         free_param_overrides(overrides, override_count);
-        return fail("could not resolve or validate -param override");
+        return fail(valid_curves ? "could not resolve or validate -param override" :
+                    "invalid automation: use an automatable parameter and values in range, with hold for switches");
     }
 
     const clap_plugin_audio_ports_t *audio_ports = plugin->get_extension(plugin, CLAP_EXT_AUDIO_PORTS);
@@ -731,7 +734,7 @@ static int run_effect(const clap_plugin_factory_t *factory, int argc, char **arg
             .in_events = &in_events,
             .out_events = &out_events,
         };
-        if (plugin->process(plugin, &process) == CLAP_PROCESS_ERROR || atomic_load(&host_state.restart_requested)) {
+        if (process_automated(plugin, &process, rate) == CLAP_PROCESS_ERROR || atomic_load(&host_state.restart_requested)) {
             fclose(pcm);
             fclose(in_file);
             free_param_overrides(overrides, override_count);
@@ -801,6 +804,7 @@ enum stream_opcode {
     STREAM_OP_GET_PARAMS  = 8,
     STREAM_OP_RESET       = 9,
     STREAM_OP_SHUTDOWN    = 10,
+    STREAM_OP_AUTOMATION  = 11,
 };
 
 enum stream_event_kind {
@@ -1033,6 +1037,7 @@ struct stream_context {
 };
 
 static void stream_close_plugin(struct stream_context *sc) {
+    automation.count = 0;
     if (sc->plugin) {
         if (sc->processing) {
             thread_role = worker_audio;
@@ -1600,7 +1605,7 @@ static bool stream_handle_render(struct stream_context *sc, const uint8_t *req, 
     };
 
     thread_role = worker_audio;
-    clap_process_status pstatus = sc->plugin->process(sc->plugin, &process);
+    clap_process_status pstatus = process_automated(sc->plugin, &process, sc->sample_rate);
     if (atomic_exchange(&sc->host_state.callback_requested, false)) {
         thread_role = worker_main;
         sc->plugin->on_main_thread(sc->plugin);
@@ -1785,6 +1790,11 @@ static int run_stream_loop(void) {
         case STREAM_OP_CONFIGURE:
             cont = stream_handle_configure(&sc, req_buf, payload_len);
             break;
+        case STREAM_OP_AUTOMATION:
+            thread_role = worker_main;
+            cont = read_automation(sc.plugin, req_buf, payload_len) ? write_reply(opcode, 0, NULL, 0) :
+                write_error_reply(opcode, -1, "invalid automation: use an automatable parameter and values in range, with hold for switches");
+            break;
         case STREAM_OP_SET_PARAM:
             cont = stream_handle_set_param(&sc, req_buf, payload_len);
             break;
@@ -1829,8 +1839,13 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--stream") == 0)
         return run_stream_loop();
 
-    if (argc >= 4 && strcmp(argv[argc - 2], "-transport") == 0) {
+    if (argc >= 9 && strcmp(argv[argc - 2], "-transport") == 0) {
         if (!load_transport(argv[argc - 1])) return fail("invalid plugin transport map");
+        argc -= 2;
+    }
+
+    if (argc >= 9 && bar_count && strcmp(argv[argc-2], "-automation") == 0) {
+        automation_file = argv[argc-1];
         argc -= 2;
     }
 
@@ -1959,10 +1974,12 @@ int main(int argc, char **argv) {
     }
 
     clap_event_param_value_t param_events[max_param_overrides];
-    if (!resolve_and_apply_params(plugin, overrides, override_count, param_events)) {
+    bool valid_curves = load_automation(plugin);
+    if (!valid_curves || !resolve_and_apply_params(plugin, overrides, override_count, param_events)) {
         free(events);
         free_param_overrides(overrides, override_count);
-        return fail("could not resolve or validate -param override");
+        return fail(valid_curves ? "could not resolve or validate -param override" :
+                    "invalid automation: use an automatable parameter and values in range, with hold for switches");
     }
 
     const clap_plugin_audio_ports_t *audio_ports = plugin->get_extension(plugin, CLAP_EXT_AUDIO_PORTS);
@@ -2087,7 +2104,7 @@ int main(int argc, char **argv) {
             .audio_inputs = input_count ? &silent_input : NULL, .audio_inputs_count = input_count,
             .audio_outputs = outputs, .audio_outputs_count = output_count, .in_events = &in, .out_events = &out,
         };
-        if (plugin->process(plugin, &process) == CLAP_PROCESS_ERROR || atomic_load(&host_state.restart_requested)) {
+        if (process_automated(plugin, &process, rate) == CLAP_PROCESS_ERROR || atomic_load(&host_state.restart_requested)) {
             fclose(pcm);
             free(events);
             free_param_overrides(overrides, override_count);

@@ -202,6 +202,37 @@ song { a b }
 		}
 	})
 
+	t.Run("VST3 parameter queues follow automation at exact offsets", func(t *testing.T) {
+		s := open(t, synth.ID)
+		lane, err := claphost.ParseAutomation("17=hold@0:0.2,0.001:0.8,1:0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetAutomation(lane); err != nil {
+			t.Fatal(err)
+		}
+		left, right := make([]float32, 80), make([]float32, 80)
+		pos := Transport{Tempo: 120, Numerator: 4, Denominator: 4, Playing: true}
+		events := []Event{{Kind: EventMIDI, ID: 7, FrameOffset: 3, MIDI: [3]byte{0x90, 60, 127}},
+			{Kind: EventMIDI, ID: 7, FrameOffset: 70, MIDI: [3]byte{0x80, 60, 0}}}
+		if err := s.RenderAt(pos, events, nil, nil, left, right); err != nil {
+			t.Fatal(err)
+		}
+		for frame, v := range left {
+			var want float32
+			switch {
+			case frame >= 3 && frame < 24:
+				want = .2
+			case frame >= 24 && frame < 70:
+				want = .8
+			}
+			if v != want || right[frame] != want {
+				t.Fatalf("frame %d = %g, want %g", frame, v, want)
+			}
+		}
+		t.Log("VST3 note starts at sample 3, gain changes at sample 24, and note ends at sample 70")
+	})
+
 	t.Run("freeze and restore", func(t *testing.T) {
 		score := filepath.Join(dir, "main.cicada")
 		original := []byte("cicada 2\ntempo 120\ntrack bass fm_bass {}\npattern riff { c2 . g2 . }\nscene main { bass = riff }\nsong { main }\n")

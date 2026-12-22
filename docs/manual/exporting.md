@@ -527,6 +527,29 @@ A preset supplies all the plugin settings, including insert order. Bypassed
 inserts stay in the preset and are skipped during freeze. The WAV travels
 with your project. The live preset stays in this user's Studio profile.
 
+### Automate a plugin parameter
+
+To sweep a synth filter and bring in reverb after two quarter notes, run
+
+```sh
+build/cicada plugin freeze my-song/main.cicada --track bass \
+  --plugin ~/.vst3/Nekobi.vst3 --automate 'Cutoff=0:0.2,2:0.9,4:0.3' \
+  --insert ~/.vst3/MVerb.vst3 --automate 'Mix=hold@0:0,2:0.45' --json
+```
+
+Each pair is a quarter-note position and a value. Start at 0. Use
+increasing positions, including fractions such as 1.5. Linear curves
+connect points with ramps. Use `hold@` for jumps or switches. Both keep
+the last value through the tail. A lane controls its parameter during
+playback, including after a seek. It takes precedence over `--param`.
+
+Repeat `--automate` for up to eight controls per plugin and 128 points
+per control. Use the name or numeric ID from `plugin inspect`. Pick a
+visible, writable parameter marked automatable. VST3 uses 0 to 1 and
+CLAP uses its reported range. Cicada sends breakpoints at their sample
+offsets and updates ramps every 32 samples or sooner at block boundaries.
+Plugins can smooth or quantize these changes.
+
 ### Plugin locations and limits
 
 Use a path from `plugin list` or the bundle itself. Cicada searches
