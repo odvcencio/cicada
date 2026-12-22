@@ -7,7 +7,8 @@
 # Linux: builds cicada, cicada-studio, and cicada-workstation (with the GoSX
 # runtime when TinyGo and wasm-opt are available) and stages a self-contained
 # cicada-studio-linux-<arch> directory and .tar.gz archive containing
-# cicada.desktop and run-studio.sh.
+# cicada.desktop and run-studio.sh. Native Linux builds with make and a C
+# compiler include the CLAP and VST3 worker.
 #
 #   desktop/package.sh --target linux [--version 0.1.0] [--arch amd64|arm64] [--output dist/linux]
 #
@@ -312,6 +313,11 @@ package_linux() {
 	fi
 
 	chmod 0755 "$stage/cicada" "$stage/cicada-studio" "$stage/cicada-workstation"
+	# Never put a host-architecture helper in a cross-compiled package.
+	if [[ "$(uname -s)" == Linux && "$host_arch" == "$arch" ]] &&
+		command -v make >/dev/null && command -v "${CC:-cc}" >/dev/null; then
+		make -C "$repo" build-plugin-worker PLUGIN_OUTPUT_DIR="$stage"
+	fi
 
 	if [[ -f "$repo/LICENSE" ]]; then
 		cp "$repo/LICENSE" "$stage/LICENSE"

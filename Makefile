@@ -115,14 +115,22 @@ grammar-check:
 	go test ./language/... -count=1
 
 build: build-core build-workstation
+	@if [ "$$(uname -s)" = Linux ] && command -v "$(firstword $(CC))" >/dev/null; then \
+		$(MAKE) --no-print-directory build-plugin-worker; \
+	fi
 
-.PHONY: build-clap-freeze
-# Optional desktop freeze pilot. CLAP_INCLUDE points to the CLAP SDK's
-# include directory (the directory containing clap/clap.h).
-build-clap-freeze:
+.PHONY: build-plugin-worker build-clap-freeze
+# Optional Linux CLAP and VST3 host. Keep the worker name for older clients.
+CLAP_INCLUDE ?= tools/clap-freeze/include
+PLUGIN_OUTPUT_DIR ?= build
+build-plugin-worker:
 	test -f "$(CLAP_INCLUDE)/clap/clap.h"
-	mkdir -p build
-	$(CC) -std=c11 -O2 -Wall -Wextra -I"$(CLAP_INCLUDE)" tools/clap-freeze/worker.c -ldl -o build/cicada-clap-worker
+	mkdir -p "$(PLUGIN_OUTPUT_DIR)"
+	$(CC) -std=c11 -O2 -Wall -Wextra -I"$(CLAP_INCLUDE)" tools/clap-freeze/worker.c -ldl -lm -o "$(PLUGIN_OUTPUT_DIR)/cicada-clap-worker"
+	cp tools/clap-freeze/include/LICENSE "$(PLUGIN_OUTPUT_DIR)/LICENSE-CLAP"
+	cp tools/clap-freeze/include/vst3/LICENSE.txt "$(PLUGIN_OUTPUT_DIR)/LICENSE-VST3"
+
+build-clap-freeze: build-plugin-worker
 	go build -o build/cicada-clap-freeze ./cmd/cicada-clap-freeze
 
 build-core:

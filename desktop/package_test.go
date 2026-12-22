@@ -217,6 +217,15 @@ func linuxPackageFixture(t *testing.T) (root, output string) {
 set -euo pipefail
 name="${0##*/}"
 case "$name" in
+uname)
+  if [[ "$1" == -m ]]; then echo x86_64; else echo Linux; fi
+  ;;
+make)
+  [[ "$1" == -C && "$3" == build-plugin-worker && "$4" == PLUGIN_OUTPUT_DIR=* ]] || exit 1
+  stage="${4#PLUGIN_OUTPUT_DIR=}"
+  touch "$stage/cicada-clap-worker" "$stage/LICENSE-CLAP" "$stage/LICENSE-VST3"
+  chmod +x "$stage/cicada-clap-worker"
+  ;;
 go)
   [[ "$CGO_ENABLED" == 0 && "$GOWORK" == off ]] || exit 1
   if [[ "$1" == run && "$2" == -trimpath && "$3" == -mod=mod ]]; then
@@ -244,7 +253,7 @@ go)
   ;;
 esac
 `, 0o755)
-	for _, tool := range []string{"go", "tinygo", "wasm-opt"} {
+	for _, tool := range []string{"go", "tinygo", "wasm-opt", "make", "uname", "cc"} {
 		if err := os.Symlink("tool", filepath.Join(root, "bin", tool)); err != nil {
 			t.Fatal(err)
 		}
@@ -254,6 +263,7 @@ esac
 	t.Setenv("TMPDIR", filepath.Join(root, "tmp")+string(os.PathSeparator))
 	t.Setenv("GOWORK", filepath.Join(root, "go.work"))
 	t.Setenv("FAIL_AT", "")
+	t.Setenv("CC", "cc")
 	t.Setenv("WASMOPT", filepath.Join(root, "bin", "wasm-opt"))
 	return root, output
 }
@@ -316,6 +326,12 @@ func TestPackageLinuxStagesBundleAndTarball(t *testing.T) {
 			out, err := exec.Command("tar", "-tzf", tarball).CombinedOutput()
 			if err != nil {
 				t.Fatalf("tar -tzf %s: %v\n%s", tarball, err, out)
+			}
+			for _, file := range []string{"cicada-clap-worker", "LICENSE-CLAP", "LICENSE-VST3"} {
+				inArchive := strings.Contains(string(out), bundleName+"/"+file+"\n")
+				if inArchive != (tc.arch == "amd64") {
+					t.Errorf("%s in %s archive = %t, expected only on native builds", file, tc.arch, inArchive)
+				}
 			}
 			for _, want := range []string{
 				bundleName + "/cicada",

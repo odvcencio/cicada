@@ -1,4 +1,4 @@
-/* An offline CLAP worker. Loading a plugin never puts it in Cicada's audio
+/* A CLAP and VST3 worker. Loading a plugin never puts it in Cicada's audio
  * callback or in Studio's process. The worker owns the whole plugin lifecycle.
  */
 #include <clap/clap.h>
@@ -50,7 +50,7 @@ struct host_state {
 };
 
 static int fail(const char *message) {
-    fprintf(stderr, "CLAP freeze: %s\n", message);
+    fprintf(stderr, "plugin worker: %s\n", message);
     return 1;
 }
 
@@ -442,7 +442,8 @@ static bool resolve_and_apply_params(const clap_plugin_t *plugin, struct param_o
             bool match = is_numeric ? ((unsigned long)info.id == numeric_id) : streq_ci(specs[i].id_str, info.name);
             if (!match)
                 continue;
-            if (specs[i].value < info.min_value || specs[i].value > info.max_value)
+            if ((info.flags & CLAP_PARAM_IS_READONLY) ||
+                specs[i].value < info.min_value || specs[i].value > info.max_value)
                 return false;
             specs[i].resolved_id = info.id;
             specs[i].cookie = info.cookie;
@@ -958,6 +959,22 @@ static void write_f32_le(uint8_t *p, float v) {
     write_u32_le(p, bits);
 }
 
+#ifdef __linux__
+#include "vst3.h"
+#endif
+
+static const clap_plugin_entry_t *open_entry(void *library, const char *path) {
+#ifdef __linux__
+    const char *ext = strrchr(path, '.');
+    if (ext && (streq_ci(ext, ".vst3") || streq_ci(ext, ".so")))
+        return vst_open(library);
+#endif
+    const clap_plugin_entry_t *entry = dlsym(library, "clap_entry");
+    if (!entry || !clap_version_is_compatible(entry->clap_version) || !entry->init(path))
+        return NULL;
+    return entry;
+}
+
 static bool write_reply(uint32_t opcode, int32_t status, const void *payload, uint32_t len) {
     uint8_t hdr[12];
     write_u32_le(hdr, opcode);
@@ -1068,7 +1085,7 @@ static bool stream_resolve_param(const clap_plugin_t *plugin, uint32_t param_id,
         if (!params->get_info(plugin, i, &info))
             continue;
         if (info.id == (clap_id)param_id) {
-            if (value < info.min_value || value > info.max_value)
+            if ((info.flags & CLAP_PARAM_IS_READONLY) || value < info.min_value || value > info.max_value)
                 return false;
             *out_info = info;
             return true;
@@ -1117,13 +1134,12 @@ static bool stream_handle_open(struct stream_context *sc, const uint8_t *req, ui
         free(plugin_id);
         return write_error_reply(STREAM_OP_OPEN, -1, err ? err : "dlopen failed");
     }
-    sc->entry = dlsym(sc->library, "clap_entry");
-    if (!sc->entry || !clap_version_is_compatible(sc->entry->clap_version) || !sc->entry->init(plugin_path)) {
+    sc->entry = open_entry(sc->library, plugin_path);
+    if (!sc->entry) {
         free(plugin_path);
         free(plugin_id);
-        sc->entry = NULL;
         stream_close_plugin(sc);
-        return write_error_reply(STREAM_OP_OPEN, -1, "the file has no compatible CLAP entry");
+        return write_error_reply(STREAM_OP_OPEN, -1, "no compatible CLAP or Linux VST3 entry");
     }
     sc->factory = sc->entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
     if (!sc->factory) {
@@ -1828,9 +1844,11 @@ int main(int argc, char **argv) {
     void *library = dlopen(plugin_path, RTLD_NOW | RTLD_LOCAL);
     if (!library)
         return fail(dlerror());
-    const clap_plugin_entry_t *entry = dlsym(library, "clap_entry");
-    if (!entry || !clap_version_is_compatible(entry->clap_version) || !entry->init(plugin_path))
-        return fail("the file has no compatible CLAP entry");
+    const clap_plugin_entry_t *entry = open_entry(library, plugin_path);
+    if (!entry) {
+        dlclose(library);
+        return fail("no compatible CLAP or Linux VST3 entry");
+    }
     const clap_plugin_factory_t *factory = entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
     if (!factory)
         return fail("the file exposes no CLAP plugins");
@@ -2098,11 +2116,15 @@ int main(int argc, char **argv) {
         free_param_overrides(overrides, override_count);
         return fail("the plugin could not save its state");
     }
+    const char *dialect = clap_notes ? "clap" : "midi1";
+#ifdef __linux__
+    if (entry == &vst_entry) dialect = "vst3";
+#endif
     plugin->destroy(plugin);
     entry->deinit();
     dlclose(library);
     free(events);
     free_param_overrides(overrides, override_count);
-    printf("{\"latency_frames\":%u,\"note_dialect\":\"%s\"}\n", latency, clap_notes ? "clap" : "midi1");
+    printf("{\"latency_frames\":%u,\"note_dialect\":\"%s\"}\n", latency, dialect);
     return 0;
 }
