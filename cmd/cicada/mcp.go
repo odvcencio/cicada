@@ -26,7 +26,7 @@ import (
 	"m31labs.dev/cicada/notation"
 )
 
-const mcpUsage = "usage: cicada mcp [--root <dir>] [--allow-user-library]"
+const mcpUsage = "usage: cicada mcp [--root <dir>] [--allow-user-library] [--call <tool> [<json>|-]]"
 
 // mcpResultCap is the largest tool result, in bytes of compact JSON: 256 KiB,
 // so one call cannot fill a model's context. A larger result is refused with
@@ -39,14 +39,11 @@ const (
 	mcpReferenceURI  = "cicada://guide/reference"
 )
 
-// mcpCommand serves the Model Context Protocol on standard input and output
-// with the read-only tools and the guide resources. --root (default: the
-// working folder) is the one folder the tools read; see mcpStart. Standard
-// output carries protocol messages only: the server points os.Stdout at
-// standard error, so nothing printed elsewhere can corrupt the stream. It
-// returns the exit status.
+// mcpCommand serves MCP over stdio or calls one of the same tools. Both
+// modes use the same root, user library policy and JSON result limits.
 func mcpCommand(args []string, stdin io.Reader, stdout, stderr *os.File) int {
 	root, allowUserLibrary := ".", false
+	tool, input := "", "{}"
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--root" && i+1 < len(args):
@@ -54,6 +51,12 @@ func mcpCommand(args []string, stdin io.Reader, stdout, stderr *os.File) int {
 			i++
 		case args[i] == "--allow-user-library":
 			allowUserLibrary = true
+		case args[i] == "--call" && i+1 < len(args) && i+3 >= len(args) && args[i+1] != "":
+			tool = args[i+1]
+			if i+2 < len(args) {
+				input = args[i+2]
+			}
+			i = len(args)
 		default:
 			fmt.Fprintln(stderr, mcpUsage)
 			return 2
@@ -61,6 +64,9 @@ func mcpCommand(args []string, stdin io.Reader, stdout, stderr *os.File) int {
 	}
 	cleanup, err := mcpStart(root, allowUserLibrary)
 	if err != nil {
+		if tool != "" {
+			return mcpCallError(stdout, "invalid_root", err)
+		}
 		fmt.Fprintln(stderr, "cicada mcp:", err)
 		return 2
 	}
@@ -81,9 +87,40 @@ func mcpCommand(args []string, stdin io.Reader, stdout, stderr *os.File) int {
 		}
 	}()
 	os.Stdout = stderr
+	if tool != "" {
+		return mcpCallOnce(tool, input, stdin, stdout)
+	}
 	server := &mcpwire.Server{Name: "cicada", Version: cicadaVersion(), Instructions: mcpInstructions, Tools: mcpTools(), Call: mcpCall, Resources: mcpResources(), Read: mcpRead, Log: stderr}
 	if err := server.Serve(stdin, stdout); err != nil {
 		fmt.Fprintln(stderr, "cicada mcp:", err)
+		return 1
+	}
+	return 0
+}
+
+func mcpCallError(out io.Writer, code string, err error) int {
+	doc, _ := mcpRefusal("cicada.mcp.v1", code, err)
+	_ = json.NewEncoder(out).Encode(doc)
+	return 2
+}
+
+func mcpCallOnce(name, input string, stdin io.Reader, stdout io.Writer) int {
+	args := []byte(input)
+	if input == "-" {
+		var err error
+		args, err = io.ReadAll(io.LimitReader(stdin, mcpwire.MaxMessage+1))
+		if err != nil {
+			return mcpCallError(stdout, "input", err)
+		}
+	}
+	if len(args) > mcpwire.MaxMessage {
+		return mcpCallError(stdout, "too_large", errors.New("tool arguments exceed 4 MiB"))
+	}
+	result, err := mcpCall(name, args)
+	if err != nil {
+		return mcpCallError(stdout, "usage", err)
+	}
+	if _, err := stdout.Write(append(result.Document, '\n')); err != nil || result.IsError {
 		return 1
 	}
 	return 0
@@ -158,7 +195,7 @@ func cicadaVersion() string {
 	return buildinfo.Current().Version
 }
 
-const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. For an open song call studio_status with its score path (default project entry), studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. studio_health reports playback issues. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
+const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. For an open song call studio_status with its score path (default project entry), studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. Use studio_apply with history for Studio undo or redo. Use studio_transport for live playback and studio_health for dropouts. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
 
 // mcpCapNote ends every tool's description.
 const mcpCapNote = " Over 256 KiB returns too_large."
@@ -180,14 +217,14 @@ func readWrite() *mcpwire.Annotations {
 	return &mcpwire.Annotations{}
 }
 
-var mcpScoreProperty = map[string]any{"type": "string", "description": "score path in root, ending .cicada"}
+var mcpScoreProperty = map[string]any{"type": "string", "description": "relative .cicada path"}
 
 // The four write preconditions every MCP write carries, with their meaning.
 var (
 	mcpRequestIDProperty      = map[string]any{"type": "string", "description": "fresh 32-hex write id"}
-	mcpRevisionProperty       = map[string]any{"type": "string", "description": "score revision from preview"}
-	mcpSourceRevisionProperty = map[string]any{"type": "string", "description": "source revision from preview"}
-	mcpGenerationProperty     = map[string]any{"type": "string", "description": "generation from preview"}
+	mcpRevisionProperty       = map[string]any{"type": "string", "description": "score revision"}
+	mcpSourceRevisionProperty = map[string]any{"type": "string", "description": "source revision"}
+	mcpGenerationProperty     = map[string]any{"type": "string", "description": "edit generation"}
 )
 
 func inputSchema(properties map[string]any) json.RawMessage {
@@ -240,12 +277,21 @@ func mcpToolTable() []mcpTool {
 		{mcpwire.Tool{Name: "studio_propose", Title: "Dry-run Studio intents", Description: "Preview Studio intents without saving." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioProposeSchema(), Annotations: readOnly()}, mcpStudioPropose, studioProposeSchema,
 			"propose fewer intents"},
-		{mcpwire.Tool{Name: "studio_apply", Title: "Apply to running Studio", Description: "Apply intents or create_action as one Studio Undo step. Requires all four preconditions." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}, "request_id": mcpRequestIDProperty, "generation": mcpGenerationProperty, "revision": mcpRevisionProperty, "source_revision": mcpSourceRevisionProperty, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "create_action": map[string]any{"enum": []string{"starter", "shape", "progression", "polish"}}, "params": map[string]any{"type": "object"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioApplySchema(), Annotations: readWrite()}, mcpStudioApply, studioApplySchema,
+		{mcpwire.Tool{Name: "studio_apply", Title: "Apply to running Studio", Description: "Apply intents, create_action or history in Studio. Needs all four preconditions." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}, "request_id": mcpRequestIDProperty, "generation": mcpGenerationProperty, "revision": mcpRevisionProperty, "source_revision": mcpSourceRevisionProperty, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "history": map[string]any{"enum": []string{"undo", "redo"}}, "create_action": map[string]any{"enum": []string{"starter", "shape", "progression", "polish"}}, "params": map[string]any{"type": "object"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioApplySchema(), Annotations: readWrite()}, mcpStudioApply, studioApplySchema,
 			"apply fewer intents per call"},
 		{mcpwire.Tool{Name: "studio_health", Title: "Read Studio playback health", Description: "Read Studio playback health." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}}), OutputSchema: mcpStudioHealthSchema(), Annotations: readOnly()}, mcpStudioHealth, studioHealthSchema,
 			"target a loopback Studio instance"},
+		{mcpwire.Tool{Name: "studio_transport", Title: "Control Studio playback", Description: "Play, pause, stop or home. Include revision for launch (scene), slot (track, pattern) or loop (start, end as @bar.beat.step)." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{
+				"action": map[string]any{"enum": []string{"play", "pause", "stop", "home", "launch", "slot", "loop"}},
+				"score":  map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"},
+				"revision": mcpRevisionProperty, "scene": map[string]any{"type": "string"},
+				"track": map[string]any{"type": "string"}, "pattern": map[string]any{"type": "string"},
+				"start": map[string]any{"type": "string"}, "end": map[string]any{"type": "string"},
+			}), OutputSchema: mcpOutputSchema(nil, studioTransportDocument{Schema: studioTransportSchema}), Annotations: readWrite()}, mcpStudioTransport, studioTransportSchema,
+			"inspect studio_status for the current scene"},
 	}
 }
 

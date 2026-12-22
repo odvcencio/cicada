@@ -61,6 +61,7 @@ func serveStudioAgent(score string, addr net.Addr, child, domain http.Handler) (
 	routes := http.NewServeMux()
 	for _, route := range []string{
 		"GET /api/workspace", "GET /api/transport", "GET /api/health",
+		"POST /api/transport", "POST /api/undo", "POST /api/redo",
 		"POST /api/intents", "POST /api/create/starter", "POST /api/create/shape",
 		"POST /api/create/progression", "POST /api/create/polish",
 	} {
@@ -139,7 +140,13 @@ func (t studioTarget) connect() (studioConnection, string, error) {
 	score := t.Score
 	if score == "" {
 		score = "main.cicada"
-		if data, err := os.ReadFile("cicada.mod"); err == nil {
+		root, err := os.OpenRoot(".")
+		if err != nil {
+			return studioConnection{}, "invalid_project", err
+		}
+		data, err := root.ReadFile("cicada.mod")
+		root.Close()
+		if err == nil {
 			manifest, err := edition.ParseProjectManifest(data)
 			if err != nil {
 				return studioConnection{}, "invalid_project", err
@@ -202,4 +209,34 @@ func (t studioTarget) connect() (studioConnection, string, error) {
 		return studioConnection{}, "studio_unreachable", fmt.Errorf("no local Studio session for %q; open that score in Studio under the same user profile", score)
 	}
 	return found, "", nil
+}
+
+// Validate at both edges. A holder of the launch credential can also make
+// requests directly, without passing through the MCP argument decoder.
+func validateAgentTransport(in studioTransportInput) error {
+	want := studioTransportInput{Action: in.Action, Revision: in.Revision}
+	switch in.Action {
+	case "play", "pause", "stop", "home":
+	case "launch":
+		if in.Scene == "" || in.Revision == "" {
+			return errors.New("launch requires scene and revision from studio_status")
+		}
+		want.Scene = in.Scene
+	case "slot":
+		if in.Track == "" || in.Pattern == "" || in.Revision == "" {
+			return errors.New("slot requires track, pattern and revision from studio_status")
+		}
+		want.Track, want.Pattern = in.Track, in.Pattern
+	case "loop":
+		if in.Start == "" || in.End == "" || in.Revision == "" {
+			return errors.New("loop requires start, end and revision from studio_status")
+		}
+		want.Start, want.End = in.Start, in.End
+	default:
+		return errors.New("action must be play, pause, stop, home, launch, slot or loop")
+	}
+	if in != want {
+		return fmt.Errorf("unexpected arguments for %s", in.Action)
+	}
+	return nil
 }

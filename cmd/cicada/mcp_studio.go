@@ -16,10 +16,48 @@ import (
 )
 
 const (
-	studioStatusSchema  = "cicada.studio_status.v1"
-	studioProposeSchema = "cicada.studio_propose.v1"
-	studioApplySchema   = "cicada.studio_apply.v1"
+	studioStatusSchema    = "cicada.studio_status.v1"
+	studioProposeSchema   = "cicada.studio_propose.v1"
+	studioApplySchema     = "cicada.studio_apply.v1"
+	studioTransportSchema = "cicada.studio_transport.v1"
 )
+
+// Report what the engine has played separately from launches waiting for
+// their quantization boundary.
+type studioPlayback struct {
+	Playing       bool              `json:"playing"`
+	Bar           int64             `json:"bar,omitempty"`
+	Step          int64             `json:"step,omitempty"`
+	Scene         string            `json:"scene,omitempty"`
+	PendingScene  string            `json:"pending_scene,omitempty"`
+	ActiveSlots   map[string]string `json:"active_slots,omitempty"`
+	PendingSlots  map[string]string `json:"pending_slots,omitempty"`
+	Backend       string            `json:"backend,omitempty"`
+	Listening     string            `json:"listening,omitempty"`
+	PlaybackError string            `json:"playback_error,omitempty"`
+}
+
+func studioPlaybackFrom(data []byte) (studioPlayback, error) {
+	var tr transportSnapshot
+	if err := json.Unmarshal(data, &tr); err != nil {
+		return studioPlayback{}, err
+	}
+	if tr.Type != "cicada/transport" {
+		return studioPlayback{}, errors.New("expected a Studio transport snapshot")
+	}
+	return studioPlayback{
+		Playing: tr.Playing || tr.BrowserPlaying, Bar: tr.Bar, Step: tr.Step,
+		Scene: tr.Scene, PendingScene: tr.PendingScene, ActiveSlots: tr.ActiveSlots,
+		PendingSlots: tr.PendingSlots, Backend: tr.ActiveBackend,
+		Listening: tr.ListeningStatus, PlaybackError: tr.Error,
+	}, nil
+}
+
+type studioTransportDocument struct {
+	Schema string `json:"schema"`
+	Action string `json:"action"`
+	studioPlayback
+}
 
 type studioStatusDocument struct {
 	Schema         string   `json:"schema"`
@@ -34,8 +72,9 @@ type studioStatusDocument struct {
 	Key            string   `json:"key"`
 	Tracks         []string `json:"tracks"`
 	Patterns       []string `json:"patterns"`
-	Playing        bool     `json:"playing"`
-	ErrorText      string   `json:"error_text,omitempty"`
+	Scenes         []string `json:"scenes"`
+	studioPlayback
+	ErrorText string `json:"error_text,omitempty"`
 }
 
 type studioProposeDocument struct {
@@ -133,8 +172,10 @@ func studioBridgeDo(method string, base studioConnection, endpoint string, sourc
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", base.String())
 	}
-	if base.token != "" {
+	if base.token != "" || endpoint == "/api/transport" && method == http.MethodPost {
 		req.Header.Set("X-Cicada-Client", "agent")
+	}
+	if base.token != "" {
 		req.Header.Set("Authorization", "Bearer "+base.token)
 	}
 	if sourceRev != "" {
@@ -222,6 +263,9 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 			Patterns []struct {
 				ID string `json:"id"`
 			} `json:"patterns"`
+			Scenes []struct {
+				ID string `json:"id"`
+			} `json:"scenes"`
 		} `json:"project"`
 	}
 	if err := json.Unmarshal(data, &ws); err != nil {
@@ -237,6 +281,7 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 		Valid:          ws.Valid,
 		Tracks:         []string{},
 		Patterns:       []string{},
+		Scenes:         []string{},
 		ErrorText:      ws.Error,
 	}
 	if ws.Project != nil {
@@ -251,16 +296,55 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 		for _, pat := range ws.Project.Patterns {
 			doc.Patterns = append(doc.Patterns, pat.ID)
 		}
+		for _, scene := range ws.Project.Scenes {
+			doc.Scenes = append(doc.Scenes, scene.ID)
+		}
 	}
-	if tStatus, _, tData, tErr := studioBridgeDo(http.MethodGet, base, "/api/transport", "", nil); tErr == nil && tStatus == http.StatusOK {
-		var tr struct {
-			Playing bool `json:"playing"`
-		}
-		if json.Unmarshal(tData, &tr) == nil {
-			doc.Playing = tr.Playing
-		}
+	status, _, data, err = studioBridgeDo(http.MethodGet, base, "/api/transport", "", nil)
+	if err == nil && status == http.StatusOK {
+		doc.studioPlayback, err = studioPlaybackFrom(data)
+	}
+	if err != nil || status != http.StatusOK {
+		doc.PlaybackError = "Studio transport state unavailable"
 	}
 	return doc, false
+}
+
+func mcpStudioTransport(arguments json.RawMessage) (any, bool) {
+	var in struct {
+		studioTarget
+		Action   string `json:"action"`
+		Revision string `json:"revision"`
+		Scene    string `json:"scene"`
+		Track    string `json:"track"`
+		Pattern  string `json:"pattern"`
+		Start    string `json:"start"`
+		End      string `json:"end"`
+	}
+	if err := mcpArguments(arguments, &in); err != nil {
+		return mcpRefusal(studioTransportSchema, "usage", err)
+	}
+	input := studioTransportInput{Action: in.Action, Revision: in.Revision, Scene: in.Scene,
+		Track: in.Track, Pattern: in.Pattern, Start: in.Start, End: in.End}
+	if err := validateAgentTransport(input); err != nil {
+		return mcpRefusal(studioTransportSchema, "usage", err)
+	}
+	base, code, err := in.connect()
+	if err != nil {
+		return mcpRefusal(studioTransportSchema, code, err)
+	}
+	status, _, data, err := studioBridgeDo(http.MethodPost, base, "/api/transport", "", input)
+	if err != nil {
+		return mcpRefusal(studioTransportSchema, "studio_unreachable", err)
+	}
+	if status != http.StatusOK {
+		return studioBridgeError(studioTransportSchema, status, data)
+	}
+	playback, err := studioPlaybackFrom(data)
+	if err != nil {
+		return mcpRefusal(studioTransportSchema, "invalid_response", err)
+	}
+	return studioTransportDocument{Schema: studioTransportSchema, Action: in.Action, studioPlayback: playback}, false
 }
 
 // mcpStudioHealth returns what a running Studio says about its playback:
@@ -376,6 +460,7 @@ func mcpStudioApply(arguments json.RawMessage) (any, bool) {
 		Generation     string            `json:"generation"`
 		Intents        []json.RawMessage `json:"intents"`
 		CreateAction   string            `json:"create_action"`
+		History        string            `json:"history"`
 		Params         map[string]any    `json:"params"`
 		Author         string            `json:"author"`
 		Session        string            `json:"session"`
@@ -393,28 +478,29 @@ func mcpStudioApply(arguments json.RawMessage) (any, bool) {
 	}
 	hasIntents := len(in.Intents) > 0
 	hasCreate := in.CreateAction != ""
-	if hasIntents == hasCreate {
-		return mcpWriteRefusal(studioApplySchema, "usage", "", errors.New("give exactly one of intents or create_action"))
+	if in.History != "" {
+		if in.History != "undo" && in.History != "redo" || hasIntents || hasCreate || len(in.Params) != 0 {
+			return mcpWriteRefusal(studioApplySchema, "usage", "", errors.New("history must be undo or redo without intents, create_action or params"))
+		}
+	} else if hasIntents == hasCreate {
+		return mcpWriteRefusal(studioApplySchema, "usage", "", errors.New("give exactly one of intents, create_action or history"))
 	}
 	var endpoint, actionLabel string
-	var reqBody map[string]any
+	reqBody := map[string]any{
+		"request_id": in.RequestID, "revision": in.Revision,
+		"source_revision": in.SourceRevision, "generation": in.Generation,
+	}
 	if hasIntents {
 		endpoint, actionLabel = "/api/intents", "intents"
-		reqBody = map[string]any{
-			"version":         edits.EnvelopeVersion,
-			"request_id":      in.RequestID,
-			"revision":        in.Revision,
-			"source_revision": in.SourceRevision,
-			"generation":      in.Generation,
-			"dryRun":          false,
-			"intents":         in.Intents,
-		}
+		reqBody["version"], reqBody["dryRun"], reqBody["intents"] = edits.EnvelopeVersion, false, in.Intents
 		if in.Author != "" {
 			reqBody["author"] = in.Author
 		}
 		if in.Session != "" {
 			reqBody["session"] = in.Session
 		}
+	} else if in.History != "" {
+		endpoint, actionLabel = "/api/"+in.History, in.History
 	} else {
 		switch in.CreateAction {
 		case "starter", "shape", "progression", "polish":
@@ -422,12 +508,6 @@ func mcpStudioApply(arguments json.RawMessage) (any, bool) {
 			actionLabel = "create:" + in.CreateAction
 		default:
 			return mcpWriteRefusal(studioApplySchema, "usage", "", fmt.Errorf("unknown create_action %q", in.CreateAction))
-		}
-		reqBody = map[string]any{
-			"request_id":      in.RequestID,
-			"revision":        in.Revision,
-			"source_revision": in.SourceRevision,
-			"generation":      in.Generation,
 		}
 		// Params may only carry the create route's documented fields:
 		// a mode-changing key (dryRun, write, preview) or any other

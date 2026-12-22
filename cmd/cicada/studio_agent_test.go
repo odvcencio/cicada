@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"m31labs.dev/cicada/internal/mcpwire"
 )
 
 const agentSong = `cicada 2
@@ -147,6 +150,147 @@ func TestMCPStudioConnectionScope(t *testing.T) {
 	}
 	if doc, bad := mcpDocument(t, "studio_status", `{"score":"mix.cicada","studio_url":"http://127.0.0.1"}`); !bad || documentError(doc) != "usage" {
 		t.Fatal(doc)
+	}
+}
+
+func TestMCPStudioTransport(t *testing.T) {
+	agentProject(t)
+	s, _ := openAgentProject(t)
+	status, bad := mcpDocument(t, "studio_status", "{}")
+	if bad || status["playing"] != false || status["bar"] != float64(1) || string(mustMarshal(status["scenes"])) != `["main","rest"]` {
+		t.Fatal(status)
+	}
+	revision := status["revision"].(string)
+	command := func(input string, code string) map[string]any {
+		t.Helper()
+		doc, bad := mcpDocument(t, "studio_transport", input)
+		if bad != (code != "") || bad && documentError(doc) != code || doc["schema"] != studioTransportSchema {
+			t.Fatalf("%s: wanted %q, got %v", input, code, doc)
+		}
+		return doc
+	}
+	for _, input := range []string{`{}`, `{"action":"record"}`, `{"action":"launch","scene":"main"}`, `{"action":"slot","revision":"123","pattern":"riff"}`, `{"action":"loop","revision":"123","start":"@1.1.1"}`, `{"action":"play","track":"bass"}`} {
+		command(input, "usage")
+	}
+	command(`{"action":"launch","scene":"rest","revision":"old"}`, "revision_mismatch")
+	if play := command(`{"action":"play"}`, ""); play["playing"] != true {
+		t.Fatal(play)
+	}
+	command(`{"action":"launch","scene":"rest","revision":"`+revision+`"}`, "")
+	if pause := command(`{"action":"pause"}`, ""); pause["playing"] != false {
+		t.Fatal(pause)
+	}
+	command(`{"action":"home"}`, "")
+	command(`{"action":"play"}`, "")
+	command(`{"action":"slot","track":"bass","pattern":"riff","revision":"`+revision+`"}`, "")
+	command(`{"action":"stop"}`, "")
+	loop := command(`{"action":"loop","start":"@1.1.1","end":"@2.1.1","revision":"`+revision+`"}`, "")
+	if loop["playing"] != true || loop["listening"] == "Full song" {
+		t.Fatal(loop)
+	}
+	s.mu.Lock()
+	s.captureID = "armed"
+	s.mu.Unlock()
+	command(`{"action":"stop"}`, "recording_active")
+	s.mu.Lock()
+	s.captureID = ""
+	s.mu.Unlock()
+	if live, bad := mcpDocument(t, "studio_status", "{}"); bad || live["playing"] != true || live["generation"] != "0" {
+		t.Fatal(live)
+	}
+	command(`{"action":"stop"}`, "")
+	c, _, err := (studioTarget{}).connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _, err := studioBridgeDo("POST", c, "/api/transport", "", studioTransportInput{Action: "fullSong"}); err != nil || code != 400 {
+		t.Fatalf("agent credential reached unsupported transport action: %d %v", code, err)
+	}
+}
+
+func TestMCPStudioHistory(t *testing.T) {
+	agentProject(t)
+	s, _ := openAgentProject(t)
+	write := func(args map[string]any, action string) {
+		t.Helper()
+		status, bad := mcpDocument(t, "studio_status", "{}")
+		if bad {
+			t.Fatal(status)
+		}
+		for _, field := range []string{"revision", "source_revision", "generation"} {
+			args[field] = status[field]
+		}
+		args["request_id"] = cic24c1ID(t)
+		body := string(mustMarshal(args))
+		result, bad := mcpDocument(t, "studio_apply", body)
+		if action == "" {
+			if !bad || documentError(result) != "usage" {
+				t.Fatal(result)
+			}
+			return
+		}
+		if bad || result["action"] != action || result["outcome"] != "committed" {
+			t.Fatal(result)
+		}
+		if repeat, bad := mcpDocument(t, "studio_apply", body); bad || repeat["replayed"] != true || repeat["revision_after"] != result["revision_after"] {
+			t.Fatal(repeat)
+		}
+	}
+	score := func() string {
+		data, err := os.ReadFile(s.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	write(map[string]any{"intents": []any{map[string]any{"kind": "setparam", "entity": "param:bass.level", "value": "-5dB"}}}, "intents")
+	edited := score()
+	write(map[string]any{"history": "../undo"}, "")
+	write(map[string]any{"history": "undo", "create_action": "polish"}, "")
+	write(map[string]any{"history": "undo"}, "undo")
+	if score() != agentSong {
+		t.Fatal("undo did not restore the original bytes")
+	}
+	write(map[string]any{"history": "redo"}, "redo")
+	if score() != edited || edited == agentSong {
+		t.Fatal("redo did not restore the edited bytes")
+	}
+}
+
+func TestMCPStudioLeavesBrowserPlaybackInTheTab(t *testing.T) {
+	s := &studio{browserAudio: true}
+	srv := httptest.NewServer(http.HandlerFunc(s.browserAwareTransportCommand))
+	defer srv.Close()
+	args := string(mustMarshal(map[string]string{"action": "stop", "studio_url": srv.URL}))
+	if doc, bad := mcpDocument(t, "studio_transport", args); !bad || documentError(doc) != "browser_audio" {
+		t.Fatal(doc)
+	}
+}
+
+func TestMCPCallOnce(t *testing.T) {
+	agentProject(t)
+	openAgentProject(t)
+	for _, tc := range []struct {
+		name, arg, stdin string
+		exit             int
+		code             string
+	}{
+		{"studio_status", "{}", "ignored", 0, ""},
+		{"studio_status", "-", `{"score":"mix.cicada"}`, 0, ""},
+		{"studio_status", `{"score":"other.cicada"}`, "", 1, "studio_unreachable"},
+		{"studio_status", "[]", "", 2, "usage"},
+		{"missing", "{}", "", 2, "usage"},
+		{"studio_apply", "-", strings.Repeat(" ", mcpwire.MaxMessage+1), 2, "too_large"},
+	} {
+		var out bytes.Buffer
+		exit := mcpCallOnce(tc.name, tc.arg, strings.NewReader(tc.stdin), &out)
+		var doc map[string]any
+		if exit != tc.exit || json.Unmarshal(out.Bytes(), &doc) != nil || bytes.Count(out.Bytes(), []byte("\n")) != 1 {
+			t.Fatalf("%s: exit %d, %s", tc.name, exit, &out)
+		}
+		if exit == 0 && doc["title"] != "Agent session" || exit != 0 && documentError(doc) != tc.code {
+			t.Fatal(doc)
+		}
 	}
 }
 

@@ -1151,6 +1151,10 @@ func (s *studio) browserAwareTransportCommand(w http.ResponseWriter, r *http.Req
 		s.transportCommand(w, r)
 		return
 	}
+	if r.Header.Get("X-Cicada-Client") == "agent" {
+		studioJSON(w, http.StatusConflict, map[string]string{"code": "browser_audio", "error": "use Studio's native or null audio backend for agent playback"})
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1024))
 	if err == nil {
 		var peek struct {

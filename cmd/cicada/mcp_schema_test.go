@@ -197,6 +197,7 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 		{"audition", `{"score":"../outside.cicada"}`},
 		{"studio_status", `{"studio_url":"http://example.com"}`},
 		{"studio_health", `{"studio_url":"http://example.com"}`},
+		{"studio_transport", `{"action":"launch"}`},
 		{"studio_propose", `{"studio_url":"http://example.com","revision":"abc","intents":[{"kind":"setparam"}]}`},
 		{"studio_apply", `{"studio_url":"http://example.com","revision":"abc","create_action":"shape"}`},
 	}
@@ -206,6 +207,7 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 	calls = append(calls,
 		struct{ tool, arguments string }{"studio_status", `{"studio_url":` + string(mustMarshal(studioURL)) + `}`},
 		struct{ tool, arguments string }{"studio_health", `{"studio_url":` + string(mustMarshal(studioURL)) + `}`},
+		struct{ tool, arguments string }{"studio_transport", `{"studio_url":` + string(mustMarshal(studioURL)) + `,"action":"stop"}`},
 		struct{ tool, arguments string }{"studio_propose", `{"studio_url":` + string(mustMarshal(studioURL)) + `,"revision":` + string(mustMarshal(rev)) + `,"intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}]}`},
 		struct{ tool, arguments string }{"studio_apply", `{"studio_url":` + string(mustMarshal(studioURL)) + `,"request_id":"` + strings.Repeat("c", 32) + `","revision":` + string(mustMarshal(rev)) + `,"source_revision":"src","generation":"0","intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}]}`},
 	)

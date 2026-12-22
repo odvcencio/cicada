@@ -24,16 +24,17 @@ Flags:
 The quick start teaches the loop (new, check, render, audition, apply), enough of the score language for a song with drums, bass and chords, the edit envelope, how to read a refusal and where to look things up. It is docs/manual/agent-quickstart.md, built into the binary, so it needs no repository checkout. cicada agents reference prints the core reference, which the binary builds from its own catalogs: the quick start, the JSON conventions in brief, and one line for every command, edit intent, diagnostic code and effect route.
 
 ### mcp
-cicada mcp [--root <dir>] [--allow-user-library]
+cicada mcp [--root <dir>] [--allow-user-library] [--call <tool> [<json>|-]]
 
-serve Cicada tools to an MCP client over stdio
+serve MCP over stdio or call a Cicada tool directly
 
 Flags:
   --root <dir>          the project folder the tools operate inside (default: the working folder)
   --allow-user-library  also read the user library outside the root (default: off)
+  --call <tool>         print one JSON result (arguments default to {}, - reads JSON from stdin)
   --help                show this help
 
-Speaks the Model Context Protocol on standard input and output, one JSON-RPC message per line: revision 2026-07-28 (stateless, server/discover) and, after an initialize request, 2025-11-25 or 2025-06-18. Read-only tools (song, check, intents, explain, library, params, audition) and workspace-confined authoring tools (new_song, apply, undo, redo, render) return the JSON documents of the CLI commands; the resources cicada://guide/quickstart and cicada://guide/reference are what cicada agents and cicada agents reference print. A result over 256 KiB is refused with too_large. All file paths stay confined inside --root. See docs/manual/agents.md.
+With Studio open, try cicada mcp --call studio_status. Use studio_propose to preview edits, studio_apply for edits or history, studio_transport for playback and studio_health for engine health. Without --call, speaks the Model Context Protocol on standard input and output, one JSON-RPC message per line: revision 2026-07-28 (stateless, server/discover) and, after an initialize request, 2025-11-25 or 2025-06-18. Read-only tools (song, check, intents, explain, library, params, audition) and workspace-confined authoring tools (new_song, apply, undo, redo, render) return the JSON documents of the CLI commands; the resources cicada://guide/quickstart and cicada://guide/reference are what cicada agents and cicada agents reference print. A result over 256 KiB is refused with too_large. All file paths stay confined inside --root. See docs/manual/agents.md.
 
 ### bundle
 cicada bundle <score.cicada> <bundle.zip>

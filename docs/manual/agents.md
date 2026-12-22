@@ -2367,6 +2367,23 @@ versions the server supports. An `initialize` request selects 2025-11-25 or
 2025-06-18 instead, for the rest of the stream. Another version is refused with
 error -32022, which lists the supported ones.
 
+**Call one tool from the shell**
+
+From the project folder, use `--call` to run a tool once and print its JSON
+document. This works with the same tools and project limits as the MCP server.
+
+```sh
+cicada mcp --call studio_status
+cicada mcp --call studio_transport '{"action":"play"}'
+printf '%s\n' '{"action":"stop"}' | cicada mcp --call studio_transport -
+```
+
+Pass `--root` and other options before `--call`. The arguments default to
+`{}`. Give `-` to read one JSON object of up to 4 MiB from standard input.
+Exit 0 means success, 1 means the tool failed, and 2 means the root,
+tool name or argument document was invalid. A tool refusal includes
+`error.code`. The single call prints the document without a JSON-RPC wrapper.
+
 **Edit the song open in Studio**
 
 1. Start `cicada studio main.cicada` in the song folder. For silent editing,
@@ -2381,7 +2398,33 @@ error -32022, which lists the supported ones.
    generation from the preview and a fresh 32-character lowercase hex
    `request_id`. Retry a lost reply with the identical request. If someone
    else saved, refresh status and preview again. Studio records one Undo step.
-5. Read `studio_health` during playback to check for dropouts.
+5. To undo the latest Studio edit, read `studio_status` again. Call
+   `studio_apply` with its two revisions and generation, a new `request_id`
+   and `"history":"undo"`. Use `"history":"redo"` to restore it. This is
+   the window's shared history, which includes edits made by the musician.
+   Check that the latest revision is the one you intend to change.
+
+**Control playback**
+
+Call `studio_transport` with an `action`. Use native audio or `--audio null`.
+Browser audio runs in the tab and returns `browser_audio` for these commands.
+Studio returns `recording_active` while a take is armed or recording. Only
+the person recording should decide when to finish it.
+
+| Action | Other fields | Result |
+| --- | --- | --- |
+| `play`, `pause`, `stop`, `home` | Optional `revision` | Start or resume, pause, stop, or return to the start |
+| `launch` | `revision`, `scene` | Queue a scene during playback |
+| `slot` | `revision`, `track`, `pattern` | Queue a pattern assigned to that track during playback |
+| `loop` | `revision`, `start`, `end` | Play a range on repeat, for example `@1.1.1` to `@3.1.1` |
+
+Take `revision` and the available `scenes`, `tracks` and `patterns` from
+`studio_status`. Both tools report `playing`, one-based `bar` and `step`,
+and the current `scene`. A launch can wait for the next musical boundary.
+Check `pending_scene` or `pending_slots` and read status again to confirm
+what played. Check `playback_error` before treating silence as a stopped
+transport. Read `studio_health` for dropouts. Playback leaves the score
+and its Undo history unchanged.
 
 The connection uses a private per-launch credential in the user's Cicada
 cache. Studio removes it on normal exit and checks the live instance before
@@ -2430,9 +2473,10 @@ URI is error -32602 (-32002 after `initialize`).
 | `studio_status` | `score`, `studio_url` | `cicada.studio_status.v1` — reads current revision, tracks, patterns, and transport status from a running loopback Studio instance |
 | `studio_health` | `score`, `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
 | `studio_propose` | `score`, `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session` | `cicada.studio_propose.v1` — dry-runs revision-checked intents on a running loopback Studio instance via `POST /api/intents` (`dryRun: true`) |
-| `studio_apply` | `score`, `studio_url`, `request_id`, `revision`, `source_revision`, `generation`, `intents`, `create_action`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents or a Create Mode action (`starter`, `shape`, `progression`, `polish`) to a loopback Studio instance as one Undo step; a write carries the four preconditions, Studio's top-level `code`/`outcome` follow the same table, and a resend with the same `request_id` replays |
+| `studio_apply` | `score`, `studio_url`, `request_id`, `revision`, `source_revision`, `generation`, `intents`, `create_action`, `history`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents, a Create Mode action (`starter`, `shape`, `progression`, `polish`), or a history action (`undo`, `redo`). All writes require the four preconditions. An identical retry replays the receipt. |
+| `studio_transport` | `score`, `studio_url`, `action`, `revision`, `scene`, `track`, `pattern`, `start`, `end` | `cicada.studio_transport.v1` — controls playback and reports the playhead, active and pending launches, and engine status |
 
-Every argument is optional except where the table says "or". A tool returns
+A tool returns
 its document in `structuredContent` and the same JSON as the one text block.
 Each tool's `outputSchema` names every field its documents can hold, with its
 JSON type, and describes the units the names do not give (a position's `line`

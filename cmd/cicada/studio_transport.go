@@ -1409,6 +1409,25 @@ func (s *studio) transportCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if r.Header.Get("X-Cicada-Client") == "agent" {
+		// The workstation's Stop button can commit a take. Leave that
+		// decision with the person recording it.
+		if s.captureInstrument || s.captureID != "" {
+			studioJSON(w, http.StatusConflict, map[string]string{"code": "recording_active", "error": "finish or cancel recording in Studio before changing playback"})
+			return
+		}
+		if err := validateAgentTransport(input); err != nil {
+			studioJSON(w, http.StatusBadRequest, map[string]string{"code": "usage", "error": err.Error()})
+			return
+		}
+		if input.Revision != "" {
+			current, err := os.ReadFile(s.path)
+			if err != nil || studioRevision(current) != input.Revision {
+				studioJSON(w, http.StatusConflict, map[string]string{"code": "revision_mismatch", "error": "refresh studio_status before changing playback"})
+				return
+			}
+		}
+	}
 	if s.captureInstrument {
 		studioJSON(w, http.StatusConflict, map[string]string{"error": "stop instrument recording before changing transport"})
 		return

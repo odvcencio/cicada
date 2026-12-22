@@ -43,6 +43,25 @@ Use CLAP and VST3 on Linux, Windows and macOS, or Audio Units on macOS.
 Run `build/cicada plugin list` to find installed plugins, or open **Device**
 in Studio to preview and freeze a track. [WSL can also host Windows plugins](docs/manual/exporting.md#run-windows-plugins-from-wsl).
 
+## Work with an agent in Studio
+
+With Studio open, start the agent's MCP server with the command
+`cicada mcp --root /path/to/night-circuit`. The agent can inspect the open
+song, preview edits, save through Studio's Undo history and control playback.
+It finds the window by score under the same user profile.
+
+An agent with shell access can call the same tools directly. From the
+`night-circuit` folder, try these commands in a second terminal.
+
+```sh
+../build/cicada mcp --call studio_status
+../build/cicada mcp --call studio_transport '{"action":"play"}'
+../build/cicada mcp --call studio_transport '{"action":"stop"}'
+```
+
+See [the agent guide](docs/manual/agents.md#the-mcp-server) for the server
+configuration, edit preconditions and playback commands.
+
 ## Audio
 
 Cicada's example scores render to byte-identical PCM24 across its native amd64

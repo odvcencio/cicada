@@ -44,7 +44,7 @@ func TestMCPToolListBudget(t *testing.T) {
 	for _, tool := range tools {
 		names = append(names, tool.Name)
 	}
-	if strings.Join(names, " ") != "song check intents explain library params new_song apply undo redo render audition studio_status studio_propose studio_apply studio_health" {
+	if strings.Join(names, " ") != "song check intents explain library params new_song apply undo redo render audition studio_status studio_propose studio_apply studio_health studio_transport" {
 		t.Fatalf("tools in order %v", names)
 	}
 }

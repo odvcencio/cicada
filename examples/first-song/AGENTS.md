@@ -8,7 +8,13 @@ and `cicada.mod` makes the folder a project in edition 2 of the language.
   diagnostic code.
 - Check after every edit: `cicada check --json main.cicada`, until `valid` is
   true.
-- Change the score one revision-checked batch at a time with
+- For a song open in Studio, call `studio_status` through MCP or run
+  `cicada mcp --call studio_status` here. Preview edits with
+  `studio_propose` and save through `studio_apply` with the preview's two
+  revisions, generation and a fresh request ID as described below. Use
+  `studio_transport` for playback. Pass tool arguments as JSON after the
+  tool name or use `-` to read them from standard input.
+- For a closed score, change one revision-checked batch at a time with
   `cicada apply main.cicada edit.json --write --json`. Every write carries
   four preconditions in `edit.json`: a fresh `request_id` (32 lowercase hex
   characters, one per logical write; save the full request and resend it

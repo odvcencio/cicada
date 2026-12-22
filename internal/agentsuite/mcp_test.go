@@ -185,7 +185,7 @@ func driveMCPServer(t *testing.T, bin string) {
 			t.Fatalf("tool %v lacks a schema or expected readOnlyHint (%v)", name, ann["readOnlyHint"])
 		}
 	}
-	if mustJSONString(names) != `["song","check","intents","explain","library","params","new_song","apply","undo","redo","render","audition","studio_status","studio_propose","studio_apply","studio_health"]` {
+	if mustJSONString(names) != `["song","check","intents","explain","library","params","new_song","apply","undo","redo","render","audition","studio_status","studio_propose","studio_apply","studio_health","studio_transport"]` {
 		t.Fatalf("tools/list: %v", names)
 	}
 
@@ -198,6 +198,20 @@ func driveMCPServer(t *testing.T, bin string) {
 	var cli map[string]any
 	if err := json.Unmarshal(stdout, &cli); err != nil || code != 0 || isError || mustJSONString(document) != mustJSONString(cli) {
 		t.Fatalf("check through the server differs from check --json:\n%v\n%s", document, stdout)
+	}
+	// A shell-only agent can call exactly the same tool from outside the
+	// project. It receives the document without JSON-RPC framing.
+	once, exit := cicada(t, bin, dir, "mcp", "--root", "demo", "--call", "check", `{"score":"main.cicada"}`)
+	var direct map[string]any
+	if err := json.Unmarshal(once, &direct); err != nil || exit != 0 || mustJSONString(direct) != mustJSONString(document) {
+		t.Fatalf("mcp --call check differs from tools/call (exit %d): %s", exit, once)
+	}
+	detached, exit := cicada(t, bin, root, "mcp", "--call", "studio_status")
+	var refusal struct {
+		Error struct{ Code string }
+	}
+	if err := json.Unmarshal(detached, &refusal); err != nil || exit != 1 || refusal.Error.Code != "studio_unreachable" {
+		t.Fatalf("studio_status without an open window (exit %d): %s", exit, detached)
 	}
 	for _, tc := range []struct {
 		tool      string
@@ -328,8 +342,8 @@ func driveMCPServer(t *testing.T, bin string) {
 		t.Fatalf("initialize: %v", initialized)
 	}
 	legacy.send("notifications/initialized", nil, true)
-	if list := legacy.send("tools/list", nil, false)["result"].(map[string]any); len(list["tools"].([]any)) != 16 {
-		t.Fatalf("legacy tools/list: %v", list)
+	if list := legacy.send("tools/list", nil, false)["result"].(map[string]any); len(list["tools"].([]any)) != len(names) {
+		t.Fatalf("legacy tools/list: got %d tools, want %d", len(list["tools"].([]any)), len(names))
 	}
 	// Re-read the CLI document now: the writes above advanced the project
 	// generation main.cicada's check reports beside its revision.
