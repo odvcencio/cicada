@@ -8,41 +8,78 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"m31labs.dev/cicada/host/claphost"
+	"m31labs.dev/cicada/internal/plugintest"
 )
 
 func TestVST3Bundle(t *testing.T) {
+	// A cross-compiled Windows test binary can run without a Windows compiler.
+	prebuilt := os.Getenv("CICADA_TEST_PLUGIN_FIXTURES")
 	cc, err := exec.LookPath("cc")
-	if err != nil {
+	if prebuilt == "" && err != nil {
 		t.Skip("no C compiler")
 	}
-	root := repoRoot(t)
 	dir := t.TempDir()
-	worker := filepath.Join(dir, "cicada-clap-worker")
+	root := ""
+	if prebuilt == "" {
+		root = repoRoot(t)
+	}
+	worker := filepath.Join(dir, plugintest.WorkerName())
 	source := filepath.Join(root, "tools", "clap-freeze")
-	compile := func(out string, args ...string) {
+	compile := func(name, out string, args ...string) {
 		t.Helper()
+		if prebuilt != "" {
+			data, err := os.ReadFile(filepath.Join(prebuilt, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(out, data, 0755); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
 		flags := []string{"-std=c11", "-O2", "-Wall", "-Wextra", "-I" + clapIncludeDir(t, root), "-o", out}
 		if output, err := exec.Command(cc, append(flags, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("compile %s: %v\n%s", out, err, output)
 		}
 	}
-	compile(worker, filepath.Join(source, "worker.c"), "-ldl", "-lm")
-	machine, err := exec.Command("uname", "-m").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	compile(plugintest.WorkerName(), worker, plugintest.WorkerArgs(root)...)
 	search := filepath.Join(dir, ".vst3")
 	bundle := filepath.Join(search, "Cicada Proof.vst3")
-	binary := filepath.Join(bundle, "Contents", strings.TrimSpace(string(machine))+"-linux", "Cicada Proof.so")
+	var binary string
+	switch runtime.GOOS {
+	case "darwin":
+		binary = filepath.Join(bundle, "Contents", "MacOS", "Proof Processor")
+	case "windows":
+		arch := map[string]string{"amd64": "x86_64", "arm64": "arm64", "386": "x86"}[runtime.GOARCH]
+		binary = filepath.Join(bundle, "Contents", arch+"-win", "Cicada Proof.vst3")
+	case "linux":
+		machine, err := exec.Command("uname", "-m").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		binary = filepath.Join(bundle, "Contents", strings.TrimSpace(string(machine))+"-linux", "Cicada Proof.so")
+	default:
+		t.Skip("no native worker")
+	}
 	if err := os.MkdirAll(filepath.Dir(binary), 0755); err != nil {
 		t.Fatal(err)
 	}
-	compile(binary, "-fPIC", "-shared", filepath.Join(source, "testdata", "vst3.c"))
+	if runtime.GOOS == "darwin" {
+		info := []byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Proof Processor</string>
+<key>CFBundleIdentifier</key><string>dev.cicada.proof</string>
+<key>CFBundlePackageType</key><string>BNDL</string></dict></plist>`)
+		if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), info, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compile("Proof.vst3", binary, "-fPIC", "-shared", filepath.Join(source, "testdata", "vst3.c"))
 	t.Setenv("VST3_PATH", search)
 	if err := os.WriteFile(filepath.Join(filepath.Dir(binary), "helper.so"), []byte("ignored"), 0644); err != nil {
 		t.Fatal(err)
@@ -149,7 +186,7 @@ func TestVST3Bundle(t *testing.T) {
 		trace := filepath.Join(dir, "clock.txt")
 		t.Setenv("CICADA_TEST_CLOCK_TRACE", trace)
 		check := filepath.Join(dir, "check.clap")
-		compile(check, "-shared", "-fPIC", filepath.Join(source, "testdata", "effect.c"), "-lm")
+		compile("check.clap", check, "-shared", "-fPIC", filepath.Join(source, "testdata", "effect.c"), "-lm")
 		score := filepath.Join(dir, "clock.cicada")
 		if err := os.WriteFile(score, []byte(`cicada 2
 tempo 120
@@ -193,7 +230,7 @@ song { a b }
 				"72512 3.01600 3.00000 90.000 3/4 0.000 0.000 0",
 				"88000 3.50000 3.00000 90.000 3/4 3.500 5.000 1",
 			} {
-				if !strings.Contains(string(buf), format+" "+marker+"\n") {
+				if !strings.Contains(strings.ReplaceAll(string(buf), "\r\n", "\n"), format+" "+marker+"\n") {
 					t.Errorf("missing %s %s", format, marker)
 				} else {
 					t.Log(format, marker)
@@ -264,6 +301,7 @@ song { a b }
 		if err != nil || recalled.WAVSHA256 != res.WAVSHA256 {
 			t.Fatalf("instrument state recall: %+v %v", recalled, err)
 		}
+		t.Logf("recalled %d frames, SHA-256 %s", recalled.Frames, recalled.WAVSHA256)
 		if _, err := claphost.FreezeEffect(context.Background(), opts); err == nil {
 			t.Fatal("effect accepted instrument state")
 		}

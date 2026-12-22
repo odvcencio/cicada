@@ -1,4 +1,4 @@
-// Linux VST3 adapter for the worker's existing CLAP-shaped processing loop.
+// VST3 adapter for the worker's existing CLAP-shaped processing loop.
 // Each process owns one module. No plugin code or SDK types enter the Go host.
 #pragma once
 #include "vst3_host.h"
@@ -12,6 +12,9 @@ struct vst_class {
 
 static struct {
     bool (*exit)(void);
+#ifdef __APPLE__
+    CFBundleRef bundle;
+#endif
     Steinberg_IPluginFactory *factory;
     struct vst_class *classes;
     uint32_t count;
@@ -430,6 +433,9 @@ static void vst_close(void) {
     free(vst_module.classes);
     if (vst_module.factory) VST_CALL(vst_module.factory, release);
     if (vst_module.exit) vst_module.exit();
+#ifdef __APPLE__
+    if (vst_module.bundle) CFRelease(vst_module.bundle);
+#endif
     memset(&vst_module, 0, sizeof(vst_module));
 }
 
@@ -481,11 +487,33 @@ static const clap_plugin_entry_t vst_entry = {
     .clap_version = CLAP_VERSION_INIT, .deinit = vst_close, .get_factory = vst_factory
 };
 
-static const clap_plugin_entry_t *vst_open(void *library) {
-    bool (*enter)(void *) = dlsym(library, "ModuleEntry");
-    bool (*leave)(void) = dlsym(library, "ModuleExit");
-    Steinberg_IPluginFactory *(*factory)(void) = dlsym(library, "GetPluginFactory");
-    if (!enter || !leave || !factory || !enter(library)) return NULL;
+static const clap_plugin_entry_t *vst_open(void *library, const char *path) {
+    (void)path;
+    Steinberg_IPluginFactory *(*factory)(void) = module_symbol(library, "GetPluginFactory");
+    if (!factory) return NULL;
+#ifdef _WIN32
+    bool (*enter)(void) = module_symbol(library, "InitDll");
+    bool (*leave)(void) = module_symbol(library, "ExitDll");
+    if (enter && !enter()) return NULL;
+#elif defined(__APPLE__)
+    bool (*enter)(CFBundleRef) = module_symbol(library, "bundleEntry");
+    bool (*leave)(void) = module_symbol(library, "bundleExit");
+    if (!enter || !leave) return NULL;
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, strlen(path), true);
+    if (!url) return NULL;
+    CFBundleRef bundle = CFBundleCreate(NULL, url);
+    CFRelease(url);
+    if (!bundle) return NULL;
+    if (!enter(bundle)) {
+        CFRelease(bundle);
+        return NULL;
+    }
+    vst_module.bundle = bundle;
+#else
+    bool (*enter)(void *) = module_symbol(library, "ModuleEntry");
+    bool (*leave)(void) = module_symbol(library, "ModuleExit");
+    if (!enter || !leave || !enter(library)) return NULL;
+#endif
     vst_module.exit = leave;
     vst_module.factory = factory();
     if (!vst_scan()) {

@@ -61,7 +61,7 @@ static bool read_automation(const clap_plugin_t *plugin, const uint8_t *p, size_
 
 static bool load_automation(const clap_plugin_t *plugin) {
     if (!automation_file) return true;
-    FILE *f = fopen(automation_file, "rb");
+    FILE *f = open_file(automation_file, "rb");
     if (!f) return false;
     uint8_t data[4 + lane_limit * (12 + 16 * point_limit) + 1];
     size_t len = fread(data, 1, sizeof(data), f);

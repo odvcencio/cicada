@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -21,41 +22,36 @@ type DiscoveredPlugin struct {
 	Size   int64  `json:"size"`
 }
 
-// DefaultSearchDirs includes Linux VST3 paths alongside the CLAP locations.
+// DefaultSearchDirs searches the native user and system plugin directories.
 func DefaultSearchDirs() []string {
 	var dirs []string
-	if runtime.GOOS == "linux" {
-		dirs = append(dirs, filepath.SplitList(os.Getenv("VST3_PATH"))...)
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			dirs = append(dirs, filepath.Join(home, ".vst3"))
-		}
-		dirs = append(dirs, "/usr/lib/vst3", "/usr/local/lib/vst3")
-	}
-	if env := os.Getenv("CLAP_PATH"); env != "" {
-		for _, dir := range filepath.SplitList(env) {
-			if dir = strings.TrimSpace(dir); dir != "" {
+	home, _ := os.UserHomeDir()
+	for _, format := range []string{"VST3", "CLAP"} {
+		for _, d := range filepath.SplitList(os.Getenv(format + "_PATH")) {
+			if dir := strings.TrimSpace(d); dir != "" {
 				dirs = append(dirs, dir)
 			}
 		}
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		dirs = append(dirs,
-			filepath.Join(home, ".clap"),
-			filepath.Join(home, "Library", "Audio", "Plug-Ins", "CLAP"),
-		)
-	}
-	dirs = append(dirs,
-		"/usr/lib/clap",
-		"/usr/local/lib/clap",
-		"/Library/Audio/Plug-Ins/CLAP",
-	)
-	for _, envName := range []string{"COMMONPROGRAMFILES", "CommonProgramFiles"} {
-		if base := os.Getenv(envName); base != "" {
-			dirs = append(dirs, filepath.Join(base, "CLAP"))
+		switch runtime.GOOS {
+		case "darwin":
+			if home != "" {
+				dirs = append(dirs, filepath.Join(home, "Library", "Audio", "Plug-Ins", format))
+			}
+			dirs = append(dirs, filepath.Join("/Library/Audio/Plug-Ins", format))
+		case "windows":
+			if base := os.Getenv("LOCALAPPDATA"); base != "" {
+				dirs = append(dirs, filepath.Join(base, "Programs", "Common", format))
+			}
+			if base := os.Getenv("CommonProgramFiles"); base != "" {
+				dirs = append(dirs, filepath.Join(base, format))
+			}
+		default:
+			folder := strings.ToLower(format)
+			if home != "" {
+				dirs = append(dirs, filepath.Join(home, "."+folder))
+			}
+			dirs = append(dirs, filepath.Join("/usr/lib", folder), filepath.Join("/usr/local/lib", folder))
 		}
-	}
-	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
-		dirs = append(dirs, filepath.Join(localAppData, "Programs", "Common", "CLAP"))
 	}
 	return dedupeDirs(dirs)
 }
@@ -102,13 +98,13 @@ func DiscoverInDirs(dirs ...string) ([]DiscoveredPlugin, error) {
 				}
 				return nil
 			}
-			if stat.Mode().IsRegular() && (ext == ".clap" || runtime.GOOS == "linux") {
+			if stat.Mode().IsRegular() {
 				addDiscovered(&plugins, seen, name, path, "")
 			}
 			return nil
 		})
 		if err != nil {
-			return nil, fmt.Errorf("scan CLAP directory %s: %w", dir, err)
+			return nil, fmt.Errorf("scan plugin directory %s: %w", dir, err)
 		}
 	}
 
@@ -176,57 +172,76 @@ func ResolvePluginPath(path string) (string, error) {
 }
 
 func pluginFormat(binary string) string {
+	dir := filepath.Dir(binary)
+	if filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {
+		binary = filepath.Dir(filepath.Dir(dir))
+	}
 	if ext := strings.ToLower(filepath.Ext(binary)); ext == ".vst3" || ext == ".so" {
 		return "vst3"
 	}
 	return "clap"
 }
 
+func regularBinary(path string) (string, bool) {
+	info, err := os.Stat(path)
+	return path, err == nil && info.Mode().IsRegular()
+}
+
 func resolveBundleBinary(bundleDir string) (string, bool) {
-	stem := strings.TrimSuffix(filepath.Base(bundleDir), filepath.Ext(bundleDir))
-	switch strings.ToLower(filepath.Ext(bundleDir)) {
+	ext := filepath.Ext(bundleDir)
+	stem := strings.TrimSuffix(filepath.Base(bundleDir), ext)
+	if stem == "" {
+		return "", false
+	}
+	switch strings.ToLower(ext) {
 	case ".vst3":
-		if runtime.GOOS != "linux" || stem == "" {
+		switch runtime.GOOS {
+		case "windows":
+			return windowsBundleBinary(bundleDir, stem)
+		case "linux":
+			arch := runtime.GOARCH
+			switch arch {
+			case "amd64":
+				arch = "x86_64"
+			case "arm64":
+				arch = "aarch64"
+			case "386":
+				arch = "i386"
+			case "arm":
+				arch = "armv7l"
+			}
+			return regularBinary(filepath.Join(bundleDir, "Contents", arch+"-linux", stem+".so"))
+		case "darwin":
+		default:
 			return "", false
 		}
-		arch := runtime.GOARCH
-		switch arch {
-		case "amd64":
-			arch = "x86_64"
-		case "arm64":
-			arch = "aarch64"
-		case "386":
-			arch = "i386"
-		case "arm":
-			arch = "armv7l"
-		}
-		// Never fall back to a helper library or another architecture.
-		path := filepath.Join(bundleDir, "Contents", arch+"-linux", stem+".so")
-		st, err := os.Stat(path)
-		return path, err == nil && st.Mode().IsRegular()
 	case ".clap":
 	default:
 		return "", false
 	}
-	macOSDir := filepath.Join(bundleDir, "Contents", "MacOS")
-	entries, err := os.ReadDir(macOSDir)
-	if err != nil {
-		return "", false
+	dir := filepath.Join(bundleDir, "Contents", "MacOS")
+	// Prefer the conventional name. Some vendors give the executable a
+	// different name. Never pick an arbitrary helper from Contents/MacOS.
+	if path, ok := regularBinary(filepath.Join(dir, stem)); ok {
+		return path, true
 	}
-	preferred := filepath.Join(macOSDir, stem)
-	if st, err := os.Stat(preferred); err == nil && st.Mode().IsRegular() {
-		return preferred, true
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		candidate := filepath.Join(macOSDir, entry.Name())
-		if st, err := os.Stat(candidate); err == nil && st.Mode().IsRegular() {
-			return candidate, true
+	if runtime.GOOS == "darwin" {
+		plist := filepath.Join(bundleDir, "Contents", "Info.plist")
+		out, err := exec.Command("/usr/bin/plutil", "-extract", "CFBundleExecutable", "raw", "-o", "-", "--", plist).Output()
+		name := strings.TrimSpace(string(out))
+		if err == nil && name != "" && filepath.Base(name) == name && name != "." && name != ".." {
+			return regularBinary(filepath.Join(dir, name))
 		}
 	}
 	return "", false
+}
+
+func windowsBundleBinary(bundle, stem string) (string, bool) {
+	arch := map[string]string{"amd64": "x86_64", "arm64": "arm64", "386": "x86"}[runtime.GOARCH]
+	if arch == "" {
+		return "", false
+	}
+	return regularBinary(filepath.Join(bundle, "Contents", arch+"-win", stem+".vst3"))
 }
 
 func dedupeDirs(dirs []string) []string {

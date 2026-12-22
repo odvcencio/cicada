@@ -1,4 +1,4 @@
-// Two audio classes and a non-audio class in a Linux VST3 module. The worker
+// Two audio classes and a non-audio class in a VST3 module. The worker
 // creates one instance at a time. Use a separate controller value to catch
 // hosts that set the UI without delivering the processor's parameter queue.
 #include "../include/vst3/vst3_c_api.h"
@@ -17,8 +17,19 @@ static Steinberg_Vst_IEditController controller;
 static Steinberg_Vst_IAudioProcessor processor;
 static Steinberg_IPluginFactory2 factory;
 
+#if defined(_WIN32)
+#define EXPORT __declspec(dllexport)
+EXPORT bool InitDll(void) { return entered = true; }
+EXPORT bool ExitDll(void) { entered = false; return true; }
+#else
+#define EXPORT
+#ifdef __APPLE__
+#define ModuleEntry bundleEntry
+#define ModuleExit bundleExit
+#endif
 bool ModuleEntry(void *module) { return entered = module != NULL; }
 bool ModuleExit(void) { entered = false; return true; }
+#endif
 
 static int32_t query(void *self, const Steinberg_TUID iid, void **out) {
     *out = NULL;
@@ -178,7 +189,7 @@ static Steinberg_IPluginFactory2Vtbl fv = {
     .queryInterface=query, .addRef=ref, .release=ref, .getFactoryInfo=info, .countClasses=count,
     .getClassInfo2=describe, .createInstance=create
 };
-Steinberg_IPluginFactory *GetPluginFactory(void) {
+EXPORT Steinberg_IPluginFactory *GetPluginFactory(void) {
     factory.lpVtbl = &fv;
     return entered ? (Steinberg_IPluginFactory *)&factory : NULL;
 }

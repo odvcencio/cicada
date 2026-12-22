@@ -53,7 +53,7 @@ static void decode_transport(const uint8_t *p, uint64_t frame, uint32_t rate, cl
 static uint8_t bar_markers[max_bars][transport_bytes];
 static size_t bar_count, current_bar;
 static bool load_transport(const char *path) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = open_file(path, "rb");
     if (!f) return false;
     char magic[8];
     bool ok = fread(magic, 1, 8, f) == 8 && memcmp(magic, "CICTIME1", 8) == 0;

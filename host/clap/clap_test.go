@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"m31labs.dev/cicada/internal/plugintest"
 )
 
 func repoRoot(t *testing.T) string {
@@ -67,8 +69,7 @@ func compileStreamTestBinaries(t *testing.T) (workerPath, instrumentCLAP, clapNo
 		return out
 	}
 
-	workerPath = compile(filepath.Join(binDir, "cicada-clap-worker"),
-		filepath.Join(root, "tools", "clap-freeze", "worker.c"), "-ldl", "-lm")
+	workerPath = compile(filepath.Join(binDir, plugintest.WorkerName()), plugintest.WorkerArgs(root)...)
 	instrumentCLAP = compile(filepath.Join(binDir, "instrument.clap"),
 		"-shared", "-fPIC", filepath.Join(root, "tools", "clap-freeze", "testdata", "instrument.c"))
 	clapNotesCLAP = compile(filepath.Join(binDir, "instrument-notes.clap"),

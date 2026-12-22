@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/cicada/internal/plugintest"
 	"m31labs.dev/cicada/project"
 )
 
@@ -42,8 +43,7 @@ func compilePluginCLIFixtures(t *testing.T) (workerPath, instrumentCLAP, effectC
 		}
 		return out
 	}
-	workerPath = compile(filepath.Join(binDir, "cicada-clap-worker"),
-		filepath.Join(root, "tools", "clap-freeze", "worker.c"), "-ldl", "-lm")
+	workerPath = compile(filepath.Join(binDir, plugintest.WorkerName()), plugintest.WorkerArgs(root)...)
 	instrumentCLAP = compile(filepath.Join(binDir, "instrument.clap"),
 		"-shared", "-fPIC", filepath.Join(root, "tools", "clap-freeze", "testdata", "instrument.c"))
 	effectCLAP = compile(filepath.Join(binDir, "effect.clap"),

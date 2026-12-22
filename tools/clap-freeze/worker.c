@@ -6,13 +6,13 @@
 #include <clap/ext/render.h>
 #include <clap/ext/thread-check.h>
 #include <ctype.h>
-#include <dlfcn.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "platform.h"
 #include "transport.h"
 #include "automation.h"
 
@@ -169,7 +169,7 @@ static int64_t CLAP_ABI write_state(const clap_ostream_t *stream, const void *bu
 
 static bool transfer_state(const clap_plugin_t *plugin, const clap_plugin_state_t *state,
                            const char *path, bool writing) {
-    FILE *file = fopen(path, writing ? "wb" : "rb");
+    FILE *file = open_file(path, writing ? "wb" : "rb");
     if (!file)
         return false;
     bool ok;
@@ -540,7 +540,7 @@ static int run_effect(const clap_plugin_factory_t *factory, int argc, char **arg
         return fail("effect tail exceeds thirty seconds");
     }
 
-    FILE *in_file = fopen(in_path, "rb");
+    FILE *in_file = open_file(in_path, "rb");
     if (!in_file) {
         free_param_overrides(overrides, override_count);
         return fail("cannot open effect audio input");
@@ -661,7 +661,7 @@ static int run_effect(const clap_plugin_factory_t *factory, int argc, char **arg
         return fail("plugin latency exceeds thirty seconds");
     }
 
-    FILE *pcm = fopen(out_path, "wb");
+    FILE *pcm = open_file(out_path, "wb");
     if (!pcm) {
         plugin->deactivate(plugin);
         plugin->destroy(plugin);
@@ -966,19 +966,25 @@ static void write_f32_le(uint8_t *p, float v) {
     write_u32_le(p, bits);
 }
 
-#ifdef __linux__
 #include "vst3.h"
-#endif
 
 static const clap_plugin_entry_t *open_entry(void *library, const char *path) {
-#ifdef __linux__
-    const char *ext = strrchr(path, '.');
-    if (ext && (streq_ci(ext, ".vst3") || streq_ci(ext, ".so")))
-        return vst_open(library);
+#ifdef __APPLE__
+    char *bundle = mac_bundle_path(path);
+    if (bundle) path = bundle;
 #endif
-    const clap_plugin_entry_t *entry = dlsym(library, "clap_entry");
-    if (!entry || !clap_version_is_compatible(entry->clap_version) || !entry->init(path))
-        return NULL;
+    const char *ext = strrchr(path, '.');
+    const clap_plugin_entry_t *entry;
+    if (ext && (streq_ci(ext, ".vst3") || streq_ci(ext, ".so"))) {
+        entry = vst_open(library, path);
+    } else {
+        entry = module_symbol(library, "clap_entry");
+        if (!entry || !clap_version_is_compatible(entry->clap_version) || !entry->init(path))
+            entry = NULL;
+    }
+#ifdef __APPLE__
+    free(bundle);
+#endif
     return entry;
 }
 
@@ -1057,7 +1063,7 @@ static void stream_close_plugin(struct stream_context *sc) {
         sc->entry = NULL;
     }
     if (sc->library) {
-        dlclose(sc->library);
+        close_module(sc->library);
         sc->library = NULL;
     }
     sc->factory = NULL;
@@ -1135,9 +1141,9 @@ static bool stream_handle_open(struct stream_context *sc, const uint8_t *req, ui
     stream_close_plugin(sc);
     thread_role = worker_main;
 
-    sc->library = dlopen(plugin_path, RTLD_NOW | RTLD_LOCAL);
+    sc->library = open_module(plugin_path);
     if (!sc->library) {
-        const char *err = dlerror();
+        const char *err = module_error();
         free(plugin_path);
         free(plugin_id);
         return write_error_reply(STREAM_OP_OPEN, -1, err ? err : "dlopen failed");
@@ -1147,7 +1153,7 @@ static bool stream_handle_open(struct stream_context *sc, const uint8_t *req, ui
         free(plugin_path);
         free(plugin_id);
         stream_close_plugin(sc);
-        return write_error_reply(STREAM_OP_OPEN, -1, "no compatible CLAP or Linux VST3 entry");
+        return write_error_reply(STREAM_OP_OPEN, -1, "no compatible CLAP or VST3 entry");
     }
     sc->factory = sc->entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
     if (!sc->factory) {
@@ -1835,7 +1841,11 @@ static int run_stream_loop(void) {
     return exit_code;
 }
 
+#ifdef _WIN32
+static int worker_main_entry(int argc, char **argv) {
+#else
 int main(int argc, char **argv) {
+#endif
     if (argc == 2 && strcmp(argv[1], "--stream") == 0)
         return run_stream_loop();
 
@@ -1872,13 +1882,13 @@ int main(int argc, char **argv) {
     }
 
     thread_role = worker_main;
-    void *library = dlopen(plugin_path, RTLD_NOW | RTLD_LOCAL);
+    void *library = open_module(plugin_path);
     if (!library)
-        return fail(dlerror());
+        return fail(module_error());
     const clap_plugin_entry_t *entry = open_entry(library, plugin_path);
     if (!entry) {
-        dlclose(library);
-        return fail("no compatible CLAP or Linux VST3 entry");
+        close_module(library);
+        return fail("no compatible CLAP or VST3 entry");
     }
     const clap_plugin_factory_t *factory = entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
     if (!factory)
@@ -1887,20 +1897,20 @@ int main(int argc, char **argv) {
     if (list_mode) {
         int status = list_plugins(factory);
         entry->deinit();
-        dlclose(library);
+        close_module(library);
         return status;
     }
     if (params_mode) {
         const char *plugin_id = argc == 4 ? argv[3] : NULL;
         int status = inspect_params(factory, plugin_id);
         entry->deinit();
-        dlclose(library);
+        close_module(library);
         return status;
     }
     if (effect_mode) {
         int status = run_effect(factory, argc - 2, argv + 2);
         entry->deinit();
-        dlclose(library);
+        close_module(library);
         return status;
     }
 
@@ -1922,7 +1932,7 @@ int main(int argc, char **argv) {
         ++override_count;
     }
 
-    FILE *schedule = fopen(argv[3], "rb");
+    FILE *schedule = open_file(argv[3], "rb");
     char magic[8];
     uint32_t rate, count;
     uint64_t frames;
@@ -2058,7 +2068,7 @@ int main(int argc, char **argv) {
         free_param_overrides(overrides, override_count);
         return fail("plugin latency exceeds thirty seconds");
     }
-    FILE *pcm = fopen(argv[5], "wb");
+    FILE *pcm = open_file(argv[5], "wb");
     if (!pcm) {
         free(events);
         free_param_overrides(overrides, override_count);
@@ -2152,12 +2162,10 @@ int main(int argc, char **argv) {
         return fail("the plugin could not save its state");
     }
     const char *dialect = clap_notes ? "clap" : "midi1";
-#ifdef __linux__
     if (entry == &vst_entry) dialect = "vst3";
-#endif
     plugin->destroy(plugin);
     entry->deinit();
-    dlclose(library);
+    close_module(library);
     free(events);
     free_param_overrides(overrides, override_count);
     printf("{\"latency_frames\":%u,\"note_dialect\":\"%s\"}\n", latency, dialect);

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"m31labs.dev/cicada/internal/plugintest"
 )
 
 func compileCLAPFixtures(t *testing.T) (workerPath, instrumentCLAP, effectCLAP string) {
@@ -39,8 +41,7 @@ func compileCLAPFixtures(t *testing.T) (workerPath, instrumentCLAP, effectCLAP s
 		}
 		return out
 	}
-	workerPath = compile(filepath.Join(binDir, "cicada-clap-worker"),
-		filepath.Join(root, "tools", "clap-freeze", "worker.c"), "-ldl", "-lm")
+	workerPath = compile(filepath.Join(binDir, plugintest.WorkerName()), plugintest.WorkerArgs(root)...)
 	instrumentCLAP = compile(filepath.Join(binDir, "instrument.clap"),
 		"-shared", "-fPIC", filepath.Join(root, "tools", "clap-freeze", "testdata", "instrument.c"))
 	effectCLAP = compile(filepath.Join(binDir, "effect.clap"),

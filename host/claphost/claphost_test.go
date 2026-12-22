@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"m31labs.dev/cicada/audioasset"
+	"m31labs.dev/cicada/internal/plugintest"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/cicada/render"
 )
@@ -72,8 +73,7 @@ func compileTestBinaries(t *testing.T) (workerPath, instrumentCLAP, clapNotesCLA
 		return out
 	}
 
-	workerPath = compile(filepath.Join(binDir, "cicada-clap-worker"),
-		filepath.Join(root, "tools", "clap-freeze", "worker.c"), "-ldl", "-lm")
+	workerPath = compile(filepath.Join(binDir, plugintest.WorkerName()), plugintest.WorkerArgs(root)...)
 	instrumentCLAP = compile(filepath.Join(binDir, "instrument.clap"),
 		"-shared", "-fPIC", filepath.Join(root, "tools", "clap-freeze", "testdata", "instrument.c"))
 	clapNotesCLAP = compile(filepath.Join(binDir, "instrument-notes.clap"),
