@@ -175,6 +175,19 @@ applies when moving the live control.
 For a fixed comparison, `--macro bloom=0.5` overrides this lane throughout
 the render. Other macros keep playing their curves.
 
+### Morph between two instrument presets
+
+Open [Tide](../../examples/detail/tide.cicada) in Studio. In **Live**, create
+a bass morph from `undertow` to `crest`. At 0 the filter rests at 240 Hz and
+decays over 410 ms. At 1 it rests at 2800 Hz and decays over 120 ms. The
+resonance and envelope depth move too.
+
+Studio writes the ranges as ordinary macro lines. You can change their
+endpoints independently of the presets. Positive logarithmic controls
+use exponential interpolation. Other continuous controls use linear
+interpolation. Studio leaves a value alone if either preset omits it, the
+values match, the control is discrete or another knob owns it.
+
 ### Portable MIDI mappings
 
 An edition-2 score can name logical input ports and map them to tracks, live

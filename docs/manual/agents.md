@@ -2450,6 +2450,23 @@ wait for it to land and refresh the revision before trying again.
 To render that setting offline, give `render` the same value in
 `"macros":{"bloom":0.75}`.
 
+**Morph between presets**
+
+Open [Tide](../../examples/detail/tide.cicada) and send `studio_sound`
+`{"action":"presets"}`. Each entry in `result.tracks` lists a track and
+the matching instrument presets declared in the main score. Preview a pair.
+
+```json
+{"action":"plan_morph","track":"bass","preset_a":"undertow","preset_b":"crest","macro":"rise","position":0.25,"smooth_ms":120}
+```
+
+Inspect `result.fragment` and `result.skipped`. To add those mappings, use
+`action: "morph"` with the same arguments and the four write fields from
+the recording instructions below. The new knob starts at `position` (default
+0) and takes `smooth_ms` (default 120) to complete a live move. `new_macro`
+takes the knob name, optional position and smoothing, and the same write
+fields. Omit the track and presets to make an unassigned control.
+
 **Record a performance**
 
 1. Start playback. Send `studio_sound` the following arguments. To overwrite
@@ -2515,7 +2532,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `studio_health` | `score`, `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
 | `studio_propose` | `score`, `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session` | `cicada.studio_propose.v1` — dry-runs revision-checked intents on a running loopback Studio instance via `POST /api/intents` (`dryRun: true`) |
 | `studio_apply` | `score`, `studio_url`, `request_id`, `revision`, `source_revision`, `generation`, `intents`, `create_action`, `history`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents, a Create Mode action (`starter`, `shape`, `progression`, `polish`), or a history action (`undo`, `redo`). All writes require the four preconditions. An identical retry replays the receipt. |
-| `studio_sound` | `score`, `studio_url`, `action`, `revision`, `source_revision`, `generation`, `request_id`, `macro`, `take_id`, `replace` | `cicada.studio_sound.v1` — record, inspect, keep or discard a macro pass |
+| `studio_sound` | `score`, `studio_url`, `action`, `revision`, `source_revision`, `generation`, `request_id`, `macro`, `take_id`, `replace`, `track`, `preset_a`, `preset_b`, `position`, `smooth_ms` | `cicada.studio_sound.v1` — create controls, morph between presets and record macro passes |
 | `studio_transport` | `score`, `studio_url`, `action`, `revision`, `scene`, `track`, `pattern`, `start`, `end`, `macro`, `value` | `cicada.studio_transport.v1` — controls playback and live macros and reports the playhead, active and pending launches, and engine status |
 
 A tool returns

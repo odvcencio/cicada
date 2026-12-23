@@ -455,6 +455,7 @@ func (s *studioApp) actions() map[string]action.Handler {
 		"pattern":         s.patternAction,
 		"notes":           s.notesAction,
 		"sound-preview":   s.soundPreviewAction,
+		"preset-morph":    s.mutation("/api/sound", morphPayload),
 		"design-preview":  s.designPreview,
 		"sampler":         s.samplerAction,
 		"live":            s.liveAction,

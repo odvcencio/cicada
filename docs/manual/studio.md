@@ -347,6 +347,13 @@ while recording audio, start the audio take first, then start the automation
 pass. Finish the take before keeping the curve. Keeping the curve is one Undo
 step; the recorded take remains separately available.
 
+In **Live**, open **Preset morph & macro setup** on an edition 2 score.
+Try the two bass presets in [Tide](../../examples/detail/tide.cicada).
+Choose A and B, name the knob, set its starting position, then choose
+**Create morph for bass**. Move the new slider while playing to hear the
+filter open as its decay shortens. You can record this movement while the
+song's pan curve keeps playing. One Undo removes the new mappings.
+
 Choose a macro such as `macro.bloom` in the parameter picker to record
 all its destinations together. In Write mode, move the recording slider,
 the Live control or the agent's `studio_transport` knob during playback.

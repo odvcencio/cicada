@@ -1,0 +1,79 @@
+cicada 2
+
+title "Tide"
+
+tempo 116
+
+key d minor
+
+seed 521
+
+preset undertow {
+  instrument = acid
+  cutoff = 240Hz
+  decay = 410ms
+  reso = 0.25
+  envmod = 0.16
+}
+
+preset crest {
+  instrument = acid
+  cutoff = 2800Hz
+  decay = 120ms
+  reso = 0.68
+  envmod = 0.54
+}
+
+fx lift comp {
+  threshold = -32dB
+  ratio = 2
+  makeup = 24dB
+}
+
+track bass undertow {
+  insert = lift
+  drive = 0.22
+}
+
+track kit drums {
+  level = -8dB
+  bd_tune = 56Hz
+  bd_decay = 250ms
+  ch_decay = 56ms
+}
+
+// In Live, create a morph on bass from undertow to crest.
+// Record that knob while the pan control below plays its own pass.
+live {
+  macro drift = 0.5 smooth 120ms
+  macro drift -> bass.pan -0.38..0.38
+}
+
+automate macro.drift {
+  @1.1.1 0.5
+  @2.1.1 0
+  @3.1.1 1
+  @4.1.1 0.5
+}
+
+pattern swell {
+  gate = 62%
+  swing = 55%
+  d2^ . d2~ a2 . d2 . f2 | . d2 c3 . a2^ . d2 . | a1^ . a1~ e2 . a1 . c2 | . c2 e2 . g2^ . a1 .
+}
+
+pattern foam drums {
+  bd: X... ..x. X... ...x
+  sd: .... X... .... X...
+  ch: x.x. x.xx x.x. x.xx
+  oh: .... .... ..x. ....
+}
+
+scene tide {
+  bass = swell
+  kit = foam
+}
+
+song {
+  tide*4
+}

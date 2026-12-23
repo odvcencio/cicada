@@ -91,14 +91,19 @@ func macroLane(p *project.Project, name string) (project.AutomationLane, bool) {
 }
 
 type soundRequest struct {
-	Action         string `json:"action"`
-	Macro          string `json:"macro,omitempty"`
-	TakeID         string `json:"take_id,omitempty"`
-	Replace        bool   `json:"replace,omitempty"`
-	Revision       string `json:"revision,omitempty"`
-	SourceRevision string `json:"source_revision,omitempty"`
-	Generation     string `json:"generation,omitempty"`
-	RequestID      string `json:"request_id,omitempty"`
+	Track          string   `json:"track,omitempty"`
+	PresetA        string   `json:"preset_a,omitempty"`
+	PresetB        string   `json:"preset_b,omitempty"`
+	Position       float64  `json:"position,omitempty"`
+	SmoothMS       *float64 `json:"smooth_ms,omitempty"`
+	Action         string   `json:"action"`
+	Macro          string   `json:"macro,omitempty"`
+	TakeID         string   `json:"take_id,omitempty"`
+	Replace        bool     `json:"replace,omitempty"`
+	Revision       string   `json:"revision,omitempty"`
+	SourceRevision string   `json:"source_revision,omitempty"`
+	Generation     string   `json:"generation,omitempty"`
+	RequestID      string   `json:"request_id,omitempty"`
 }
 
 func (s *studio) soundCommand(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +116,8 @@ func (s *studio) soundCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Action {
+	case "presets", "plan_morph", "morph", "new_macro":
+		s.presetMorph(w, r, req)
 	case "status":
 		s.mu.Lock()
 		defer s.mu.Unlock()

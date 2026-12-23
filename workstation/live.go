@@ -589,7 +589,7 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 			ui.Panel(ui.PanelProps{ID: "live", Title: "Record over clip", Description: caption}, surface, preview, exit))
 	}
 	return ui.Panel(ui.PanelProps{ID: "live", Title: "Live performance", Description: "Play with typing keys, a MIDI controller, or the on-screen keyboard."},
-		s.liveLaunch(v, csrf, ctx.Request.URL.Path == "/studio"), surface,
+		s.liveLaunch(v, csrf, ctx.Request.URL.Path == "/studio"), surface, s.morphControls(v, csrf),
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted"), gosx.BoolAttr("data-live-destination-hint")), gosx.Text("Choose a pattern on this track or an unused compatible pattern from the library. Keeping a take replaces that pattern; unused patterns stay in the library until you arrange or assign them.")),
 		s.patternCreationForTracks(ctx, v, csrf, "", recordingTracks, true, ""), preview, s.noteRecovery(v, csrf, workspaceOwner(ctx.Request), previewKey, ctx.Request.URL.Query().Get("noteHistory") == "on"))
 }

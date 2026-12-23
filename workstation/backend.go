@@ -148,7 +148,7 @@ var writeRetryBackoff = func(attempt int) time.Duration {
 // call path.
 var coreWritePaths = map[string]bool{
 	"/api/intents": true, "/api/source": true, "/api/files": true,
-	"/api/undo": true, "/api/redo": true,
+	"/api/sound": true, "/api/undo": true, "/api/redo": true,
 	"/api/toggle": true, "/api/record": true,
 	"/api/instrument-build": true,
 	"/api/instrument-fit":   true,
@@ -186,6 +186,9 @@ func isCoreWritePOST(path string, input any) bool {
 	}
 	if err := json.Unmarshal(data, &peek); err != nil {
 		return false
+	}
+	if path == "/api/sound" {
+		return peek.Action == "morph" || peek.Action == "new_macro" || peek.Action == "keep"
 	}
 	if peek.DryRun && (path == "/api/intents" || strings.HasPrefix(path, "/api/create/")) {
 		return false
