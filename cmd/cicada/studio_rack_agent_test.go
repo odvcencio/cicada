@@ -46,8 +46,9 @@ func (b bindingSession) manage(action string, fields map[string]any) map[string]
 	return reply
 }
 
-// Set CICADA_TEST_RACK_INSERT to test a second installed effect alongside
-// the opt-in external effect. The ordinary suite uses isolated fixtures.
+// Set CICADA_TEST_RACK_INSERT to test a second installed plugin alongside
+// the opt-in device. For a synth, also set CICADA_TEST_RACK_MODE=instrument.
+// The ordinary suite uses isolated fixtures.
 func TestStudioRackAgent(t *testing.T) {
 	src := makeBindingSong(t)
 	plugin, other := os.Getenv("CICADA_TEST_BINDING_PLUGIN"), os.Getenv("CICADA_TEST_RACK_INSERT")
@@ -58,6 +59,10 @@ func TestStudioRackAgent(t *testing.T) {
 	} else if !filepath.IsAbs(plugin) || !filepath.IsAbs(other) {
 		t.Skip("set absolute CICADA_TEST_BINDING_PLUGIN and CICADA_TEST_RACK_INSERT for the external rack")
 	}
+	mode := "effect"
+	if os.Getenv("CICADA_TEST_BINDING_PLUGIN") != "" && os.Getenv("CICADA_TEST_RACK_MODE") == "instrument" {
+		mode = "instrument"
+	}
 	t.Setenv("CICADA_CLAP_DIR", strings.Join([]string{filepath.Dir(plugin), filepath.Dir(other)}, string(os.PathListSeparator)))
 	var control claphost.ParameterInfo
 	var manual float64
@@ -67,7 +72,7 @@ func TestStudioRackAgent(t *testing.T) {
 		spec := b.rackAction("load_plugin")
 		spec["plugin_key"] = plugin
 		b.refuse(spec, "plugin_changed")
-		b.manage("load_plugin", map[string]any{"plugin_key": key, "plugin_id": class, "mode": "effect"})
+		b.manage("load_plugin", map[string]any{"plugin_key": key, "plugin_id": class, "mode": mode})
 		stage := soundStages(studioPluginsFor(b.s), "bass")[0]
 		i := slices.IndexFunc(stage.Parameters, func(p claphost.ParameterInfo) bool { return strings.EqualFold(p.Name, name) })
 		if i < 0 {
@@ -99,9 +104,22 @@ func TestStudioRackAgent(t *testing.T) {
 		b.saved("offline", 1)
 		b.manage("load_rack", nil)
 		b.saved("active", 1)
-		head, _, _ := studioPluginsFor(b.s).bridge.Slot("bass")
+		head, restoredMode, ok := studioPluginsFor(b.s).bridge.Slot("bass")
+		if !ok || restoredMode.String() != mode {
+			t.Fatal("rack mode changed after restart")
+		}
 		if len(head.Inserts()) != 1 || !head.Inserts()[0].Bypass {
 			t.Fatal("lost insert or bypass")
+		}
+		if mode == "instrument" {
+			if !head.Info().HasNoteIn {
+				t.Fatal("restored instrument has no note input")
+			}
+			b.call("studio_transport", map[string]any{"action": "play"})
+			waitForBindingValue(t, head, control, .25)
+			b.call("studio_transport", map[string]any{"action": "macro", "macro": "sway", "value": .75, "revision": b.call("studio_status", map[string]any{})["revision"]})
+			waitForBindingValue(t, head, control, .75)
+			b.call("studio_transport", map[string]any{"action": "stop"})
 		}
 		b.call("studio_sound", b.control("unbind", 0, int(control.ID)))
 		checkRackParam(t, head, control.ID, manual)

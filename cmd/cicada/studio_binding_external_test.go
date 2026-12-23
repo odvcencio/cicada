@@ -75,32 +75,9 @@ func TestStudioBindingExternal(t *testing.T) {
 		}
 		stage := soundStages(studioPluginsFor(b.s), "bass")[0]
 		b.call("studio_transport", map[string]any{"action": "play"})
-		check := func(x float64) {
-			t.Helper()
-			want := param.Min + (param.Max-param.Min)*x
-			for end := time.Now().Add(4 * time.Second); ; {
-				values, err := stage.slot.GetParams()
-				if err != nil {
-					t.Fatal(err)
-				}
-				i := slices.IndexFunc(values, func(p clap.ParamValue) bool { return p.ID == param.ID })
-				if i < 0 {
-					t.Fatal("parameter disappeared after recall")
-				}
-				got := values[i].Value
-				if math.Abs(got-want) < (param.Max-param.Min)*1e-4 {
-					t.Logf("macro %.2f -> %s %.6g", x, name, got)
-					return
-				}
-				if time.Now().After(end) {
-					t.Fatalf("%s after recall = %g, want %g (worker error %v)", name, got, want, stage.slot.LastError())
-				}
-				time.Sleep(25 * time.Millisecond)
-			}
-		}
-		check(.25)
+		waitForBindingValue(t, stage.slot, param, .25)
 		b.call("studio_transport", map[string]any{"action": "macro", "macro": "sway", "value": .75, "revision": b.call("studio_status", map[string]any{})["revision"]})
-		check(.75)
+		waitForBindingValue(t, stage.slot, param, .75)
 		b.call("studio_transport", map[string]any{"action": "stop"})
 		b.call("studio_sound", b.control("unbind", 0, int(param.ID)))
 		b.saved("", 0)
@@ -160,4 +137,28 @@ func renderBindingTone(t *testing.T, plugin string, stage soundStage, x float32)
 		pos.Beat = float64(pos.Frame) / 24000
 	}
 	return out
+}
+
+func waitForBindingValue(t *testing.T, slot *clap.Slot, param claphost.ParameterInfo, x float64) {
+	t.Helper()
+	want := param.Min + (param.Max-param.Min)*x
+	for end := time.Now().Add(4 * time.Second); ; {
+		values, err := slot.GetParams()
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(values, func(p clap.ParamValue) bool { return p.ID == param.ID })
+		if i < 0 {
+			t.Fatal("parameter disappeared after recall")
+		}
+		got := values[i].Value
+		if math.Abs(got-want) < (param.Max-param.Min)*1e-4 {
+			t.Logf("macro %.2f -> %s %.6g", x, param.Name, got)
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%s after recall = %g, want %g (worker error %v)", param.Name, got, want, slot.LastError())
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
