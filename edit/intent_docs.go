@@ -177,6 +177,22 @@ var intentDocs = map[string]typeDoc{
 			"Scene": "an existing scene's name",
 		},
 	},
+	"ApplyGroove": {
+		Meaning: "draws timing and accents from another played pattern, or swings alternate grid steps",
+		Notes:   "Empty guide steps leave the phrase alone. Every note keeps its pitch, gate, articulation and note-relative gestures.",
+		Examples: []string{
+			"{\"kind\":\"applygroove\",\"entity\":\"pattern:phrase\",\"guide\":\"pocket\",\"step_ticks\":240,\"timing\":75,\"velocity\":40}",
+			"{\"kind\":\"applygroove\",\"entity\":\"pattern:phrase\",\"swing\":58,\"step_ticks\":240,\"timing\":100}",
+		},
+		Fields: map[string]string{
+			"Entity":    "the played pattern to change, as pattern:<name>",
+			"Guide":     "name of another played pattern whose full loop repeats over the target, instead of swing",
+			"StepTicks": "grid interval, 60, 120, 160, 240, 320, 480 or 960 ticks",
+			"Swing":     "first step's share of each pair, 50 (straight) to 75 percent, instead of guide",
+			"Timing":    "percent of the timing difference to apply, 0–100",
+			"Velocity":  "percent of the guide's velocity difference to apply, 0–100",
+		},
+	},
 	"AssetFile": {
 		Meaning: "describes an audio file the score refers to",
 		Notes:   "The caller measures it: `cicada asset add` reads the header and hashes the file.",

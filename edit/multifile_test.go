@@ -128,6 +128,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"pickchords":              &edits.PickChords{Entity: "pattern:voices", Direction: "down", Spacing: 15},
 		"developmotif":            &edits.DevelopMotif{Entity: "pattern:played", Operation: "answer", Semitones: 7},
 		"singsyllables":           &edits.SingSyllables{Entity: "pattern:voices", Lyrics: "oo", Glide: 17},
+		"applygroove":             &edits.ApplyGroove{Entity: "pattern:played", Guide: "voices", StepTicks: 240, Timing: 100, Velocity: 100},
 		"scaleperformance":        &edits.ScalePerformance{Entity: "pattern:played", Numerator: 2, Denominator: 1},
 		"shapeperformancepitch":   &edits.ShapePerformancePitch{Entity: "pattern:played", Operation: "transpose", Semitones: 12},
 		"togglestep":              &edits.ToggleStep{Entity: "step:melody/0", Shared: "definition"},
@@ -356,6 +357,10 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 					case "shapeperformancepitch":
 						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || !bytes.Contains(result.Files[0].After, []byte("note 72 at=17ticks length=703ticks velocity=82")) {
 							t.Fatalf("pitch shaping did not edit its owning source: candidate=%v error=%v", result != nil, err)
+						}
+					case "applygroove":
+						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || !bytes.Contains(result.Files[0].After, []byte("note 60 at=0ticks length=703ticks velocity=79")) {
+							t.Fatalf("groove did not edit its owning source: candidate=%v error=%v", result != nil, err)
 						}
 					case "scaleperformance":
 						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || !bytes.Contains(result.Files[0].After, []byte("note 60 at=34ticks length=1406ticks velocity=82")) {

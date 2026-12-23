@@ -184,13 +184,29 @@ catalog is generated from the intent registry, so it lists every kind the
 binary has.
 
 Try `cicada intents --json pickchords` for an example of an Ensemble edit.
-The other phrase edits are `shapetouch`, `developmotif` and `singsyllables`.
+Other phrase edits include `applygroove`, `shapetouch`, `developmotif` and `singsyllables`.
 Use `setsectionsize` for a recorded sampler. To double a passage in one
 `cicada apply` envelope, use `addpreset` to create the instrument and track,
 `duplicatepattern` for a private copy, and `copyplacement` with the original
 start time, new track and pattern. Apply phrase edits to the copy.
 Conducting uses `setarrangementtempo` and `setautomationpoint`. Stage uses
 `addeffect` and `setparam` for the room, sends, levels and pan.
+
+To follow a recorded phrase called `pocket`, put this intent in an edit
+envelope. Preview it with `apply` or `studio_propose` before writing.
+
+```json
+{"kind":"applygroove","entity":"pattern:bassline","guide":"pocket","step_ticks":240,"timing":75,"velocity":40}
+```
+
+Both patterns must use played timing. The guide loops. Only matching grid
+positions change. At 960 ticks per beat, 240 means sixteenths. A timing or
+velocity value of 100 closes the full difference, and 0 keeps that aspect
+of the target. To swing the phrase without a guide, replace `"guide":"pocket"`
+with `"swing":58` and omit `velocity`. Use 50 for straight timing.
+Repeat the intent for other target patterns in the same envelope for one
+Undo step. Use `cicada intents --json applygroove` for the field limits
+and machine-readable refusals.
 
 `cicada intents --json` writes the whole catalog, and `cicada intents --json
 <kind>` one kind. `envelope` describes the object that carries the intents.

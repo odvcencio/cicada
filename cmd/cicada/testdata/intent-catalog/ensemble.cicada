@@ -10,4 +10,8 @@ pattern phrase performance length=3840ticks {
  note 62 at=1950ticks length=730ticks velocity=88;
  note 65 at=2910ticks length=680ticks velocity=81;
 }
+pattern pocket performance length=1920ticks {
+ note 43 at=0ticks length=160ticks velocity=115;
+ note 43 at=1020ticks length=160ticks velocity=63;
+}
 arrange { place theme lead phrase { at = @1.1.1 length = 2bars } }
