@@ -10,6 +10,40 @@ import (
 	"testing"
 )
 
+// Resolve the local references in a tool exactly as an agent would. Reject
+// cycles, unresolved names, and siblings that would be lost on expansion.
+func expandToolSchema(t *testing.T, root map[string]any) map[string]any {
+	t.Helper()
+	defs, _ := root["$defs"].(map[string]any)
+	delete(root, "$defs")
+	active := map[string]bool{}
+	var expand func(any) any
+	expand = func(value any) any {
+		switch v := value.(type) {
+		case map[string]any:
+			if ref, ok := v["$ref"].(string); ok {
+				id, local := strings.CutPrefix(ref, "#/$defs/")
+				if !local || len(v) != 1 || active[id] || defs[id] == nil {
+					t.Fatalf("invalid tool schema reference %q", ref)
+				}
+				active[id] = true
+				resolved := expand(defs[id])
+				delete(active, id)
+				return resolved
+			}
+			for k, child := range v {
+				v[k] = expand(child)
+			}
+		case []any:
+			for i, child := range v {
+				v[i] = expand(child)
+			}
+		}
+		return value
+	}
+	return expand(root).(map[string]any)
+}
+
 // validateSchema checks value against the subset of JSON Schema the tools'
 // output schemas use (type, const, properties, additionalProperties false,
 // required, items, anyOf) and returns each mismatch, with its path.
@@ -158,7 +192,7 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 		if schema["type"] != "object" {
 			t.Errorf("%s: the output schema is not an object", tool.Name)
 		}
-		schemas[tool.Name] = schema
+		schemas[tool.Name] = expandToolSchema(t, schema)
 	}
 	calls := []struct{ tool, arguments string }{
 		{"song", `{}`},
@@ -195,6 +229,10 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 		{"audition", `{"score":"sketch.cicada","bars":1,"no_bands":true,"against":"mix.wav"}`},
 		{"audition", `{"score":"sketch.cicada","bars":1,"against":"missing.wav"}`},
 		{"audition", `{"score":"../outside.cicada"}`},
+		{"prove", `{"score":"main.cicada","pitch_detail":"bass"}`},
+		{"prove", `{"score":"sketch.cicada","bars":1}`},
+		{"prove", `{"score":"sketch.cicada","pitch_detail":"missing"}`},
+		{"prove", `{"score":"../outside.cicada"}`},
 		{"studio_status", `{"studio_url":"http://example.com"}`},
 		{"studio_health", `{"studio_url":"http://example.com"}`},
 		{"studio_transport", `{"action":"launch"}`},

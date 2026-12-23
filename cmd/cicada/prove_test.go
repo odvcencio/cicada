@@ -1101,7 +1101,7 @@ func TestProveStarterIsProvedWithNoFlag(t *testing.T) {
 
 func TestProveSideStreetBass(t *testing.T) {
 	path := filepath.Join(repositoryRoot(), "examples", "detail", "side-street.cicada")
-	code, doc, out := proveJSON(t, path, "--unpitched", "shaker")
+	code, doc, out := proveJSON(t, path, "--unpitched", "shaker", "--pitch-detail", "bass")
 	if code != 0 || !doc.Proved {
 		t.Fatalf("Side Street exit %d: %.1200s", code, out)
 	}
@@ -1110,6 +1110,31 @@ func TestProveSideStreetBass(t *testing.T) {
 		if row.Measured != 32 || row.ShortWindows != 32 || row.PeriodWindows != 18 || row.Failed != 0 || row.Skipped != 0 || !row.Proved {
 			t.Errorf("%s: %+v", id, row)
 		}
+	}
+	var result proveDocument
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatal(err)
+	}
+	d := result.PitchDetail
+	if d == nil || d.Track != "bass" || len(d.Notes) != 32 {
+		t.Fatalf("pitch detail: %+v", d)
+	}
+	counts := map[string]int{}
+	for _, n := range d.Notes {
+		counts[n.Method]++
+		if n.SoundsWritten != "pass" || n.LoudestIsWritten != "pass" || n.HarmonicPartials != "pass" || n.OffsetCents == nil || n.LoudestHz <= 0 || n.Note == "" || n.Bar < 1 {
+			t.Errorf("missing evidence: %+v", n)
+		}
+		if n.Method == "period" {
+			if n.PeriodHz <= 0 || n.SpreadCents == nil || *n.SpreadCents > 5 || n.Correlation < 0.995 || n.Harmonics < 2 {
+				t.Errorf("weak period: %+v", n)
+			}
+		} else if n.SpreadCents != nil || n.PeriodHz != 0 {
+			t.Errorf("unexpected period: %+v", n)
+		}
+	}
+	if counts["period"] != 18 || counts["overlap"] != 14 {
+		t.Fatal(counts)
 	}
 }
 

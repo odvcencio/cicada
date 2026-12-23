@@ -23,7 +23,7 @@ and `cicada audition` reports no masked track and a heard key that agrees. Only
 cicada prove <score.cicada> [--profile loop|voices|modal|none] [--style <id>]
              [--timeline <track>/<lane>=<timeline>] [--role <pattern>=<role>]
              [--scene-key <scene>=<root>-<scale>] [--bass <track>]
-             [--unpitched <a,b>] [--unmeasured <a,b>] [--strict]
+             [--unpitched <a,b>] [--unmeasured <a,b>] [--pitch-detail <track>] [--strict]
              [--cents <n>] [--fundamental-floor <dB>] [--partial-floor <dB>] [--share <percent>]
              [--partial-cents <n>] [--tail <ms>] [--kick-cents <n>]
              [--from <bar>] [--bars <n>] [--jobs auto|<n>] [--max-resident-pcm <size>] [--json]
@@ -35,7 +35,7 @@ thresholds have [their own table](#the-thresholds). Without `--json` the
 command prints one line for each guarantee and a verdict line. With `--json` it
 prints one `cicada.prove.v1` document on standard output in every case,
 including a usage error or a render that failed: such a document still carries
-every key of a full one, with empty lists, the ten guarantees (each not proved
+every standard key, with empty lists, the ten guarantees (each not proved
 with nothing checked) and the thresholds in force
 ([`agents.md`](agents.md#prove---json) lists the fields).
 
@@ -794,6 +794,23 @@ The repetition check reports `period_min_cycles` (3), `period_min_harmonics`
 settings are fixed. A track's `short_windows` counts measured notes below
 16 cycles, including failures. Its `period_windows` counts the subset
 verified by repetition. Zero counts are omitted.
+
+### Inspect a single track
+
+```sh
+cicada prove examples/detail/side-street.cicada --unpitched shaker --pitch-detail bass
+```
+
+This prints each note's bar, tick, written pitch and the results of the
+three pitch checks. Side Street has 32 short bass notes. The overlapping
+spectra cover 14, and waveform repetition with supporting harmonics covers
+18. The shaker plays filtered noise, so the example excludes it from pitch
+checks. The detail option leaves the score and the pass thresholds alone.
+
+Add `--json` to read [the per-note fields](agents.md#prove---json) in
+`pitch_detail.notes`. A skipped note carries a reason. For a measured
+note, check all three verdicts because a strong fundamental can coexist
+with a stray partial.
 
 ### What a skip is
 

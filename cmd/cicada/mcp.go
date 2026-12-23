@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	edits "m31labs.dev/cicada/edit"
@@ -134,12 +135,15 @@ func mcpCallOnce(name, input string, stdin io.Reader, stdout io.Writer) int {
 // CICADA_LIBRARY at a new empty folder, so the user library outside the root
 // is not read; cleanup removes that folder.
 func mcpStart(root string, allowUserLibrary bool) (cleanup func(), err error) {
-	resolved, err := filepath.EvalSymlinks(root)
+	// Resolve the working folder too. A relative root like "." can be
+	// under a symlink (for example, /var on macOS).
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
 	if err != nil {
 		return nil, fmt.Errorf("--root %s: %w", root, err)
-	}
-	if resolved, err = filepath.Abs(resolved); err != nil {
-		return nil, err
 	}
 	if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("--root %s is not a folder", root)
@@ -195,7 +199,7 @@ func cicadaVersion() string {
 	return buildinfo.Current().Version
 }
 
-const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. For an open song call studio_status with its score path (default project entry), studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. Use studio_apply with history for Studio undo or redo. Use studio_transport for playback and live macro moves, studio_sound for macros and presets (action plugins finds modules, rack lists loaded and saved devices), and studio_health for dropouts. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
+const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition, prove), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. Use prove with pitch_detail set to a track name for individual notes. A completed proof can return proved=false with witnesses. For writes send a fresh 32-hex request_id, the score hash as revision, the project hash as source_revision and the edit version as generation. For an open song call studio_status with its score path (default project entry), studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. Use studio_apply with history for Studio undo or redo. Use studio_transport for playback and live macro moves, studio_sound for macros and presets (action plugins finds modules, rack lists loaded and saved devices), and studio_health for dropouts. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
 
 // mcpCapNote ends every tool's description.
 const mcpCapNote = " >256 KiB: too_large."
@@ -219,12 +223,12 @@ func readWrite() *mcpwire.Annotations {
 
 var mcpScoreProperty = map[string]any{"type": "string"}
 
-// The four write preconditions every MCP write carries, with their meaning.
+// Explain the shared write preconditions once in mcpInstructions.
 var (
 	mcpRequestIDProperty      = map[string]any{"type": "string", "description": "new 32 hex"}
-	mcpRevisionProperty       = map[string]any{"type": "string", "description": "score hash"}
-	mcpSourceRevisionProperty = map[string]any{"type": "string", "description": "source hash"}
-	mcpGenerationProperty     = map[string]any{"type": "string", "description": "edit version"}
+	mcpRevisionProperty       = map[string]any{"type": "string"}
+	mcpSourceRevisionProperty = map[string]any{"type": "string"}
+	mcpGenerationProperty     = map[string]any{"type": "string"}
 )
 
 func inputSchema(properties map[string]any) json.RawMessage {
@@ -233,7 +237,8 @@ func inputSchema(properties map[string]any) json.RawMessage {
 }
 
 // mcpToolTable lists the tools in the order tools/list gives them.
-func mcpToolTable() []mcpTool {
+// Build this immutable table once, including for repeated tools/call requests.
+var mcpToolTable = sync.OnceValue(func() []mcpTool {
 	return []mcpTool{
 		{mcpwire.Tool{Name: "song", Title: "Read a score", Description: "Read revisions or a score." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "include": map[string]any{"type": "array", "items": map[string]any{"enum": songIncludes}}}), OutputSchema: mcpSongSchema(), Annotations: readOnly()}, mcpSong, songSchema,
@@ -271,6 +276,7 @@ func mcpToolTable() []mcpTool {
 		{mcpwire.Tool{Name: "audition", Title: "Measure what a score sounds like", Description: "Measure pitch, masking, tone and levels." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tracks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "against": map[string]any{"type": "string", "description": "root-relative .wav"}, "target": map[string]any{"type": "string", "enum": scoreaudition.ValidTargetGenres()}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}, "peaks": map[string]any{"type": "integer"}, "detail": map[string]any{"type": "boolean"}, "no_bands": map[string]any{"type": "boolean"}}), OutputSchema: mcpAuditionSchema(), Annotations: readOnly()}, mcpAudition, scoreaudition.Schema,
 			"omit detail, set no_bands:true, or analyze fewer bars/tracks"},
+		mcpProveTool(),
 		{mcpwire.Tool{Name: "studio_status", Title: "Inspect running Studio", Description: "Studio by score or URL." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}}), OutputSchema: mcpStudioStatusSchema(), Annotations: readOnly()}, mcpStudioStatus, studioStatusSchema,
 			"target a loopback Studio instance"},
@@ -295,7 +301,7 @@ func mcpToolTable() []mcpTool {
 			"inspect studio_status for the current scene"},
 		soundTool(),
 	}
-}
+})
 
 // mcpMaxKinds is the most intent kinds one intents call describes.
 const mcpMaxKinds = 8

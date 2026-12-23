@@ -25,7 +25,7 @@ const proveSchema = "cicada.prove.v1"
 
 const proveUsage = `usage: cicada prove <score.cicada> [--profile loop|voices|modal|none] [--style <id>]
            [--timeline <track>/<lane>=<timeline>] [--role <pattern>=timeline|ostinato|pedal|fill|free]
-           [--scene-key <scene>=<root>-<scale>] [--bass <track>] [--unpitched <a,b>] [--unmeasured <a,b>] [--strict]
+           [--scene-key <scene>=<root>-<scale>] [--bass <track>] [--unpitched <a,b>] [--unmeasured <a,b>] [--pitch-detail <track>] [--strict]
            [--cents <n>] [--fundamental-floor <dB>] [--partial-floor <dB>] [--share <percent>]
            [--partial-cents <n>] [--tail <ms>] [--kick-cents <n>]
            [--from <bar>] [--bars <n>] [--jobs auto|<n>] [--max-resident-pcm <size>] [--json]`
@@ -89,25 +89,6 @@ var proveLimits = []string{
 // proveNoneLimit is added when the profile is none: no rule makes a finding.
 const proveNoneLimit = "With --profile none no rule makes a finding, so melody.key and harmony.rules hold because nothing was tested; use loop, voices or modal to test them."
 
-// proveErrorDocument is what every --json path prints when the command fails.
-// It carries every top-level key of a document, with empty lists and the
-// thresholds in force (the defaults when the flags could not be read).
-type proveErrorDocument struct {
-	Schema           string                         `json:"schema"`
-	OK               bool                           `json:"ok"`
-	Proved           bool                           `json:"proved"`
-	Score            proveScore                     `json:"score"`
-	Declared         proveDeclared                  `json:"declared"`
-	Thresholds       proveThresholds                `json:"thresholds"`
-	Guarantees       []proveGuarantee               `json:"guarantees"`
-	Noted            []proveNoted                   `json:"noted"`
-	Voices           []proveVoice                   `json:"voices"`
-	Kicks            []proveKick                    `json:"kicks"`
-	UnpitchedByVoice []scoreaudition.UnpitchedVoice `json:"unpitched_by_voice"`
-	Limits           []string                       `json:"limits"`
-	Error            proveErrorBody                 `json:"error"`
-}
-
 // proveErrorBody is jsonError with, for unknown_track, the score's track names.
 type proveErrorBody struct {
 	Code        string   `json:"code"`
@@ -117,8 +98,9 @@ type proveErrorBody struct {
 
 // proveArgs is what the command line asked for.
 type proveArgs struct {
-	theory    theoryArgs
-	unpitched []string
+	theory      theoryArgs
+	unpitched   []string
+	pitchDetail string
 	// unmeasured names tracks whose notes the gate cannot measure.
 	unmeasured []string
 	strict     bool
@@ -179,7 +161,7 @@ func parseProveArgs(args []string) (proveArgs, error) {
 				on = parsed
 			}
 			out.strict = on
-		case name == "--unpitched", name == "--unmeasured", name == "--cents", name == "--fundamental-floor", name == "--partial-floor", name == "--share", name == "--partial-cents", name == "--tail", name == "--kick-cents", name == "--jobs":
+		case name == "--pitch-detail", name == "--unpitched", name == "--unmeasured", name == "--cents", name == "--fundamental-floor", name == "--partial-floor", name == "--share", name == "--partial-cents", name == "--tail", name == "--kick-cents", name == "--jobs":
 			if !hasValue {
 				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") && !isNegativeNumber(args[i+1]) {
 					return out, fmt.Errorf("%s needs a value", name)
@@ -192,6 +174,8 @@ func parseProveArgs(args []string) (proveArgs, error) {
 			}
 			var err error
 			switch name {
+			case "--pitch-detail":
+				out.pitchDetail = value
 			case "--unpitched":
 				out.unpitched = splitTrackList(value)
 				out.opts.Unpitched = out.unpitched
@@ -270,6 +254,8 @@ type proveDocument struct {
 	// percussion or an effect.
 	UnpitchedByVoice []scoreaudition.UnpitchedVoice `json:"unpitched_by_voice"`
 	Limits           []string                       `json:"limits"`
+	PitchDetail      *provePitchDetail              `json:"pitch_detail,omitempty"`
+	Error            *proveErrorBody                `json:"error,omitempty"`
 }
 
 type proveScore struct {
@@ -424,12 +410,12 @@ func proveCommand(args []string, stdout, stderr io.Writer) int {
 	scorePath := ""
 	fail := func(code, message string, valid []string, exit int) int {
 		if asJSON {
-			_ = writeAgentJSON(stdout, proveErrorDocument{
+			_ = writeAgentJSON(stdout, proveDocument{
 				Schema: proveSchema, Score: proveScore{Path: scorePath},
 				Declared:   emptyDeclared(current),
 				Thresholds: thresholdsOf(current), Guarantees: emptyGuarantees(),
 				Noted: []proveNoted{}, Voices: []proveVoice{}, Kicks: []proveKick{}, UnpitchedByVoice: []scoreaudition.UnpitchedVoice{}, Limits: append([]string{}, proveLimits...),
-				Error: proveErrorBody{Code: code, Message: message, ValidTracks: valid}})
+				Error: &proveErrorBody{Code: code, Message: message, ValidTracks: valid}})
 		}
 		fmt.Fprintln(stderr, message)
 		if code == "usage" {
@@ -514,6 +500,16 @@ func proveCommand(args []string, stdout, stderr io.Writer) int {
 			return fail("usage", err.Error(), nil, proveExitUsage)
 		}
 		return fail("prove_failed", err.Error(), nil, 1)
+	}
+
+	if track := parsed.pitchDetail; track != "" {
+		var tracks []string
+		if analysis.Pitch != nil {
+			tracks = analysis.Pitch.Tracks
+		}
+		if !slices.Contains(tracks, track) {
+			return fail("unknown_track", fmt.Sprintf("--pitch-detail: %q is not a pitched track in this proof", track), tracks, proveExitUsage)
+		}
 	}
 
 	endJudge := stagetime.Start("prove.judge")
@@ -612,6 +608,9 @@ func buildProveDocument(report *scoretheory.Report, pitch *scoreaudition.PitchRe
 	}
 	document.Voices, document.Kicks = voices, kicks
 	if pitch != nil {
+		if args.pitchDetail != "" {
+			document.PitchDetail = pitchDetailFor(args.pitchDetail, pitch.Notes)
+		}
 		document.UnpitchedByVoice = nonNilSlice(pitch.UnpitchedByVoice)
 	}
 	document.Noted = notedFindings(report, args)
@@ -1229,6 +1228,9 @@ func writeProveText(w io.Writer, d proveDocument) {
 			}
 			fmt.Fprintf(w, "            %s\n", wit.Message)
 		}
+	}
+	if d.PitchDetail != nil {
+		d.PitchDetail.writeText(w)
 	}
 	revision := d.Score.Revision
 	if len(revision) > 8 {

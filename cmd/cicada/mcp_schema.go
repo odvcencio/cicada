@@ -2,7 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 
 	"m31labs.dev/cicada/host/scoreaudition"
@@ -35,8 +38,54 @@ func mcpOutputSchema(notes map[string]string, documents ...any) json.RawMessage 
 	if len(branches) > 1 {
 		schema = map[string]any{"type": "object", "anyOf": branches}
 	}
+	shareSchemaObjects(schema)
 	data, _ := json.Marshal(schema)
 	return data
+}
+
+// shareSchemaObjects keeps the tool list small without dropping fields.
+// Compare entire objects (including descriptions and nullability) before
+// walking children. On the second use, move the first to a local definition.
+// Sorted traversal keeps the reference names stable across processes.
+func shareSchemaObjects(root map[string]any) {
+	first := map[string]map[string]any{}
+	defs := map[string]any{}
+	var visit func(map[string]any)
+	visit = func(s map[string]any) {
+		if items, ok := s["items"].(map[string]any); ok {
+			visit(items)
+		}
+		if branches, ok := s["anyOf"].([]map[string]any); ok {
+			for _, branch := range branches {
+				visit(branch)
+			}
+		}
+		fields, ok := s["properties"].(map[string]any)
+		if !ok {
+			return
+		}
+		raw, _ := json.Marshal(s)
+		key := string(raw)
+		if prior := first[key]; prior != nil {
+			if prior["$ref"] == nil {
+				id := strconv.Itoa(len(defs))
+				defs[id] = maps.Clone(prior)
+				clear(prior)
+				prior["$ref"] = "#/$defs/" + id
+			}
+			clear(s)
+			s["$ref"] = prior["$ref"]
+			return
+		}
+		first[key] = s
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			visit(fields[name].(map[string]any))
+		}
+	}
+	visit(root)
+	if len(defs) > 0 {
+		root["$defs"] = defs
+	}
 }
 
 var rawMessageType = reflect.TypeOf(json.RawMessage{})

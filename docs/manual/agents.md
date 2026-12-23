@@ -1625,6 +1625,28 @@ declarations of `cicada theory`, `unpitched`, the tracks named in
 `period_min_harmonics`, `period_min_correlation`, `kick_cents` and `strict`, as in force), `guarantees`, `noted`, `voices`,
 `kicks`, `unpitched_by_voice` and `limits`. Every list is present, and is `[]` when empty.
 
+Add `--pitch-detail bass` to inspect one pitched track. This adds
+`pitch_detail` with `track` and `notes` to a completed proof. The score,
+verdicts and counts stay the same. Each note includes `bar`, `tick`,
+`note`, `written_hz` and `method`. Its `sounds_written`, `loudest_is_written`
+and `harmonic_partials` each give `pass`, `fail` or a skip reason such as
+`short` or `shared`. Check these separately because a note can be measurable
+for just one guarantee.
+
+| Method | Evidence |
+| --- | --- |
+| `spectrum` | A standard window |
+| `overlap` | Three agreeing views of a short note's pitch |
+| `period` | `period_hz` from waveform repetition, the weaker half's `correlation`, the count of supporting `harmonics` and the pitch estimates' `spread_cents` |
+| `silent` | No sound on an unmuted track. The written pitch fails. |
+| `skipped` | The verdicts give the reason. There is no pitch estimate. |
+
+`loudest_hz` gives the strongest peak when measured. A peak near the
+written pitch or an octave of it gives `offset_cents` relative to
+`offset_name`. A zero offset means in tune. An absent offset means no
+such peak. Use `--from` and `--bars` to limit the proof to a passage.
+An unknown or excluded detail track returns `unknown_track`.
+
 `guarantees` holds ten objects in a fixed order: `rhythm.explained`,
 `rhythm.order`, `rhythm.reasons`, `melody.key`, `melody.reasons`,
 `harmony.rules`, `pitch.sounds_written`, `pitch.loudest_is_written`, `pitch.harmonic_partials` and `pitch.kick_in_key`.
@@ -2757,6 +2779,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `undo` | `score`, `request_id`, `revision`, `source_revision`, `generation`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --undo --json`) — previews or restores the score before its last written edit; awrite requires the four preconditions, and a resent undo replays instead of stepping again |
 | `redo` | `score`, `request_id`, `revision`, `source_revision`, `generation`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --redo --json`) — previews or reapplies the last undone edit; a write requires the four preconditions |
 | `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `loudness_tolerance`, `normalize`, `export`, `macros`, `state` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root`, optionally with `--macro` / `--state` overrides; `loudness_tolerance` (0 to 10 LU, passed as `--loudness-tolerance`) and `normalize: false` are passed on |
+| `prove` | `score`, `from`, `bars`, `pitch_detail` (one track name), `unpitched` and `unmeasured` (arrays of track names), `strict`, `cents` | [`cicada.prove.v1`](#prove---json) with per-note evidence on request |
 | `audition` | `score`, `from`, `bars`, `tracks`, `against`, `macros`, `state`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness, true peaks, and optional reference WAV comparison (`--against`) |
 | `studio_status` | `score`, `studio_url` | `cicada.studio_status.v1` — reads current revision, tracks, patterns, and transport status from a running loopback Studio instance |
 | `studio_health` | `score`, `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
@@ -2770,9 +2793,18 @@ its document in `structuredContent` and the same JSON as the one text block.
 Each tool's `outputSchema` names every field its documents can hold, with its
 JSON type, and describes the units the names do not give (a position's `line`
 counts from 1, `offset` counts bytes); the server builds it from the same Go
-types that print the documents.
-`isError` is true when the command would exit with an error, and the
-document's `error.code` says why, as on the command line. A score path that is
+types that print the documents. Repeated objects use local JSON Schema
+`$ref` entries pointing into that tool's `$defs`.
+
+For example, inspect the bass in a project that uses a noise shaker.
+
+```sh
+cicada mcp --call prove '{"score":"main.cicada","pitch_detail":"bass","unpitched":["shaker"]}'
+```
+
+When a proof finds a musical failure (CLI exit 3), the tool succeeds with
+`proved: false`. Read `guarantees[].witnesses` before editing. A refusal
+sets `isError` and gives the reason in `error.code`. A score path that is
 absolute, contains `..`, leaves the root through a symbolic link or does not
 end in `.cicada` is refused with `path_outside_root`; a field a tool does not
 take, or a value that starts with `-`, with `usage`. A result over 256 KiB
@@ -2785,7 +2817,7 @@ JSON that is not a request object, an `id` that is not a string or a number,
 or a missing or non-string `method` gets -32600, with the request's `id` when
 it can be read; a line over 4 MiB is skipped and gets -32600. A tool that fails unexpectedly gets -32603 for that request alone, and its stack goes to
 standard error. Every file read or written by `new_song`, `apply`, `undo`, `redo`,
-`render`, and `audition` stays confined inside `--root` via `mcpPath`, with one
+`render`, `audition` and `prove` stays confined inside `--root` via `mcpPath`, with one
 exception: `apply`, `undo` and `redo` write the score inside `--root`, and they
 also keep the displaced score and a `.revision` receipt in the user state
 folder named by `appdirs.StateDir()` (on Linux, `~/.config/Cicada Studio/revisions`;

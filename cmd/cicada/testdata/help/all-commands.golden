@@ -34,7 +34,7 @@ Flags:
   --call <tool>         print one JSON result (arguments default to {}, - reads JSON from stdin)
   --help                show this help
 
-With Studio open, try cicada mcp --call studio_status. Use studio_propose to preview edits, studio_apply for edits or history, studio_transport for playback, studio_sound for macro recording, preset morphs and running plugins, and studio_health for engine health. Without --call, speaks the Model Context Protocol on standard input and output, one JSON-RPC message per line: revision 2026-07-28 (stateless, server/discover) and, after an initialize request, 2025-11-25 or 2025-06-18. Read-only tools (song, check, intents, explain, library, params, audition) and workspace-confined authoring tools (new_song, apply, undo, redo, render) return the JSON documents of the CLI commands; the resources cicada://guide/quickstart and cicada://guide/reference are what cicada agents and cicada agents reference print. A result over 256 KiB is refused with too_large. All file paths stay confined inside --root. See docs/manual/agents.md.
+With Studio open, try cicada mcp --call studio_status. Use studio_propose to preview edits, studio_apply for edits or history, studio_transport for playback, studio_sound for macro recording, preset morphs and running plugins, and studio_health for engine health. Without --call, speaks the Model Context Protocol on standard input and output, one JSON-RPC message per line: revision 2026-07-28 (stateless, server/discover) and, after an initialize request, 2025-11-25 or 2025-06-18. Read-only tools (song, check, intents, explain, library, params, audition, prove) and workspace-confined authoring tools (new_song, apply, undo, redo, render) return the JSON documents of the CLI commands; the resources cicada://guide/quickstart and cicada://guide/reference are what cicada agents and cicada agents reference print. A result over 256 KiB is refused with too_large. All file paths stay confined inside --root. See docs/manual/agents.md.
 
 ### bundle
 cicada bundle <score.cicada> <bundle.zip>
@@ -500,7 +500,7 @@ Reads the notes playback plays, with no render: rhythms, chords, lines, and the 
 ### prove
 cicada prove <score.cicada> [--profile loop|voices|modal|none] [--style <id>]
            [--timeline <track>/<lane>=<timeline>] [--role <pattern>=timeline|ostinato|pedal|fill|free]
-           [--scene-key <scene>=<root>-<scale>] [--bass <track>] [--unpitched <a,b>] [--unmeasured <a,b>] [--strict]
+           [--scene-key <scene>=<root>-<scale>] [--bass <track>] [--unpitched <a,b>] [--unmeasured <a,b>] [--pitch-detail <track>] [--strict]
            [--cents <n>] [--fundamental-floor <dB>] [--partial-floor <dB>] [--share <percent>]
            [--partial-cents <n>] [--tail <ms>] [--kick-cents <n>]
            [--from <bar>] [--bars <n>] [--jobs auto|<n>] [--max-resident-pcm <size>] [--json]
@@ -510,7 +510,8 @@ prove a score sound in rhythm, melody and sounding pitch
 Flags:
   --profile, --style, --timeline, --role, --scene-key, --bass  as for cicada theory
   --unpitched <a,b>      tracks that are effects, not notes; the pitch checks skip them (std/transitions voices and percussion models are skipped already)
-  --unmeasured <a,b>     tracks the gate cannot judge for a statement (notes under 16 cycles, notes shared with others, a kick still sweeping); play one note alone or longer instead when you can
+  --unmeasured <a,b>     tracks the gate cannot judge for a statement (too few stable cycles, notes shared with others, a kick still sweeping); play one note alone or longer instead when you can
+  --pitch-detail <track> show the evidence and verdicts for each note on one pitched track
   --strict               a theory finding of severity info also fails its guarantee
   --cents <n>            how far a peak may lie from the written pitch (default 25, range 1 to 100)
   --fundamental-floor <dB>  how far under the loudest partial of its own harmonic series the written pitch may be (default -6, range -40 to 0)
