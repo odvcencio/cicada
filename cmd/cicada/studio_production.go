@@ -41,8 +41,9 @@ func (s *studio) productionPreview(w http.ResponseWriter, r *http.Request) {
 	if !decodeBrowserJSON(w, r, 64<<10, &input, "CICADA-PREVIEW") {
 		return
 	}
-	if (input.Target.Mode != "voice" && input.Target.Mode != "rack") || input.Bar < 1 || input.Bar > 512 || input.Bars < 1 || input.Bars > 4 {
-		fail(http.StatusBadRequest, errors.New("compare a voice or rack on 1 to 4 bars starting at bar 1 to 512"))
+	groove := input.Target.Mode == "groove"
+	if (!groove && input.Target.Mode != "voice" && input.Target.Mode != "rack") || groove != (len(input.Grooves) > 0) || input.Bar < 1 || input.Bar > 512 || input.Bars < 1 || input.Bars > 4 {
+		fail(http.StatusBadRequest, errors.New("compare a groove, voice or rack on 1 to 4 bars starting at bar 1 to 512"))
 		return
 	}
 	select {
@@ -118,10 +119,15 @@ func (s *studio) prepareProductionPreview(input production.Preview) (scoreInspec
 			break
 		}
 	}
-	if !isTrack {
-		return none, none, fmt.Errorf("unknown track %q", input.Target.Track)
+	var env edit.Envelope
+	if input.Target.Mode == "groove" {
+		env, err = input.GrooveEnvelope()
+	} else {
+		if !isTrack {
+			return none, none, fmt.Errorf("unknown track %q", input.Target.Track)
+		}
+		env, err = production.SessionEdit(input.Patch, input.Target)
 	}
-	env, err := production.SessionEdit(input.Patch, input.Target)
 	if err != nil {
 		return none, none, err
 	}

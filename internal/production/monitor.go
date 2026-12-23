@@ -8,19 +8,42 @@ import (
 	"net/http"
 	"strconv"
 
+	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/internal/mastercheck"
 	"m31labs.dev/cicada/internal/monitor"
 )
 
 // Preview is a read-only audition of a reviewed change. Bar is one-based.
 type Preview struct {
-	Patch          Patch  `json:"patch"`
-	Target         Target `json:"target"`
-	Revision       string `json:"revision"`
-	SourceRevision string `json:"source_revision"`
-	Generation     string `json:"generation"`
-	Bar            int    `json:"bar"`
-	Bars           int    `json:"bars"`
+	Grooves        []edit.ApplyGroove `json:"grooves,omitempty"`
+	Patch          Patch              `json:"patch"`
+	Target         Target             `json:"target"`
+	Revision       string             `json:"revision"`
+	SourceRevision string             `json:"source_revision"`
+	Generation     string             `json:"generation"`
+	Bar            int                `json:"bar"`
+	Bars           int                `json:"bars"`
+}
+
+const MaxGrooveParts = 16
+
+// GrooveEnvelope is shared by the session comparison and the reviewed edit.
+// Only the stored groove operations can be replayed by the monitor.
+func (p Preview) GrooveEnvelope() (edit.Envelope, error) {
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: p.Revision, SourceRevision: p.SourceRevision, Generation: p.Generation}
+	if p.Target.Mode != "groove" || len(p.Grooves) < 1 || len(p.Grooves) > MaxGrooveParts {
+		return env, fmt.Errorf("choose between 1 and %d played parts", MaxGrooveParts)
+	}
+	seen := map[edit.EntityID]bool{}
+	for i := range p.Grooves {
+		op := &p.Grooves[i]
+		if seen[op.Entity] {
+			return env, fmt.Errorf("choose each played pattern once")
+		}
+		seen[op.Entity] = true
+		env.Intents = append(env.Intents, op)
+	}
+	return env, nil
 }
 
 // MonitorPair measures two renders before streaming either of them. Trims
