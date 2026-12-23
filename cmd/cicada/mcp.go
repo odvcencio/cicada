@@ -195,7 +195,7 @@ func cicadaVersion() string {
 	return buildinfo.Current().Version
 }
 
-const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. For an open song call studio_status with its score path (default project entry), studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. Use studio_apply with history for Studio undo or redo. Use studio_transport for playback and live macro moves, studio_sound to record macros, morph presets and bind running plugins, and studio_health for dropouts. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
+const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. For an open song call studio_status with its score path (default project entry), studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. Use studio_apply with history for Studio undo or redo. Use studio_transport for playback and live macro moves, studio_sound for macros and presets (action plugins finds modules, rack lists loaded and saved devices), and studio_health for dropouts. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
 
 // mcpCapNote ends every tool's description.
 const mcpCapNote = " >256 KiB: too_large."
@@ -221,10 +221,10 @@ var mcpScoreProperty = map[string]any{"type": "string"}
 
 // The four write preconditions every MCP write carries, with their meaning.
 var (
-	mcpRequestIDProperty      = map[string]any{"type": "string", "description": "fresh 32-hex write id"}
-	mcpRevisionProperty       = map[string]any{"type": "string", "description": "score revision"}
-	mcpSourceRevisionProperty = map[string]any{"type": "string", "description": "source revision"}
-	mcpGenerationProperty     = map[string]any{"type": "string", "description": "edit generation"}
+	mcpRequestIDProperty      = map[string]any{"type": "string", "description": "new 32-hex ID"}
+	mcpRevisionProperty       = map[string]any{"type": "string", "description": "score hash"}
+	mcpSourceRevisionProperty = map[string]any{"type": "string", "description": "source hash"}
+	mcpGenerationProperty     = map[string]any{"type": "string", "description": "edit version"}
 )
 
 func inputSchema(properties map[string]any) json.RawMessage {
@@ -235,7 +235,7 @@ func inputSchema(properties map[string]any) json.RawMessage {
 // mcpToolTable lists the tools in the order tools/list gives them.
 func mcpToolTable() []mcpTool {
 	return []mcpTool{
-		{mcpwire.Tool{Name: "song", Title: "Read a score", Description: "List revisions or read one score." + mcpCapNote,
+		{mcpwire.Tool{Name: "song", Title: "Read a score", Description: "Read revisions or a score." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "include": map[string]any{"type": "array", "items": map[string]any{"enum": songIncludes}}}), OutputSchema: mcpSongSchema(), Annotations: readOnly()}, mcpSong, songSchema,
 			"ask for one score, and include only what you need (symbols is the smallest)"},
 		{mcpwire.Tool{Name: "check", Title: "Check a score", Description: "Validate scores and suggest fixes." + mcpCapNote,
@@ -250,7 +250,7 @@ func mcpToolTable() []mcpTool {
 		{mcpwire.Tool{Name: "library", Title: "List or show libraries", Description: "List libraries or read a manifest." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"path": map[string]any{"type": "string"}}), OutputSchema: mcpLibrarySchema(), Annotations: readOnly()}, mcpLibrary, librarySchema,
 			"show one library at a time"},
-		{mcpwire.Tool{Name: "params", Title: "List the sound controls", Description: "List voices or control ranges and units." + mcpCapNote,
+		{mcpwire.Tool{Name: "params", Title: "List the sound controls", Description: "List voices or control ranges." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"voice": map[string]any{"type": "string"}, "scope": map[string]any{"enum": controls.Scopes}, "control": map[string]any{"type": "string"}}), OutputSchema: mcpParamsSchema(), Annotations: readOnly()}, mcpParams, paramsSchema,
 			"give voice, such as fm_bass, or control; params without arguments lists the voices"},
 		{mcpwire.Tool{Name: "new_song", Title: "Create a new score", Description: "Create a score without overwriting." + mcpCapNote,
@@ -259,10 +259,10 @@ func mcpToolTable() []mcpTool {
 		{mcpwire.Tool{Name: "apply", Title: "Apply edit intents", Description: "Preview edits. Writes need four preconditions." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "request_id": mcpRequestIDProperty, "generation": mcpGenerationProperty, "revision": mcpRevisionProperty, "source_revision": mcpSourceRevisionProperty, "revisions": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}}, "required": []string{"path", "revision"}, "additionalProperties": false}}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpApply, applySchema,
 			"apply fewer intents per batch"},
-		{mcpwire.Tool{Name: "undo", Title: "Undo last score edit", Description: "Preview undo. Writes need four preconditions." + mcpCapNote,
+		{mcpwire.Tool{Name: "undo", Title: "Undo last score edit", Description: "Preview undo or supply four write fields." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "request_id": mcpRequestIDProperty, "generation": mcpGenerationProperty, "revision": mcpRevisionProperty, "source_revision": mcpSourceRevisionProperty, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpUndo, applySchema,
 			"inspect one score at a time"},
-		{mcpwire.Tool{Name: "redo", Title: "Redo last undone edit", Description: "Preview redo. Writes need four preconditions." + mcpCapNote,
+		{mcpwire.Tool{Name: "redo", Title: "Redo last undone edit", Description: "Preview redo or supply four write fields." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "request_id": mcpRequestIDProperty, "generation": mcpGenerationProperty, "revision": mcpRevisionProperty, "source_revision": mcpSourceRevisionProperty, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpRedo, applySchema,
 			"inspect one score at a time"},
 		{mcpwire.Tool{Name: "render", Title: "Render a score to WAV", Description: "Render WAV with optional loudness target." + mcpCapNote,
@@ -277,7 +277,7 @@ func mcpToolTable() []mcpTool {
 		{mcpwire.Tool{Name: "studio_propose", Title: "Dry-run Studio intents", Description: "Preview Studio edits." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioProposeSchema(), Annotations: readOnly()}, mcpStudioPropose, studioProposeSchema,
 			"propose fewer intents"},
-		{mcpwire.Tool{Name: "studio_apply", Title: "Apply to running Studio", Description: "Save intents, creation or history with four preconditions." + mcpCapNote,
+		{mcpwire.Tool{Name: "studio_apply", Title: "Apply to running Studio", Description: "Edit or undo with four preconditions." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}, "request_id": mcpRequestIDProperty, "generation": mcpGenerationProperty, "revision": mcpRevisionProperty, "source_revision": mcpSourceRevisionProperty, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "history": map[string]any{"enum": []string{"undo", "redo"}}, "create_action": map[string]any{"enum": []string{"starter", "shape", "progression", "polish"}}, "params": map[string]any{"type": "object"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioApplySchema(), Annotations: readWrite()}, mcpStudioApply, studioApplySchema,
 			"apply fewer intents per call"},
 		{mcpwire.Tool{Name: "studio_health", Title: "Read Studio playback health", Description: "Read playback health." + mcpCapNote,

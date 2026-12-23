@@ -2510,6 +2510,57 @@ them to the selected stage. A plugin lane already driving a control takes
 precedence. A binding never opens a module on its own. See [hosted plugin macros](studio.md#hosted-plugin-macros)
 for the limits on printing curves.
 
+**Discover and manage hosted plugins**
+
+Use `studio_sound` against a running Studio. The following requests use a
+discovered effect on `bass`. First run `studio_status` and `rack` to read
+the score revision and any existing rack.
+
+1. Call `{"action":"plugins","query":"3BandEQ"}`. Omit `query` for a
+   full scan. Studio searches its configured plugin directories without
+   opening modules and returns names, formats and `plugin_key` values.
+2. Call `{"action":"inspect_plugin","plugin_key":"<plugin_key>"}`
+   to list classes, vendors and capabilities in a supervised worker.
+   Use `classes[].id` as `plugin_id` for a multi-class module.
+3. Open the selected class on an empty, unfrozen track.
+
+```json
+{"action":"load_plugin","track":"bass","revision":"<revision>","plugin_key":"<plugin_key>","plugin_id":"<class_id>","mode":"effect"}
+```
+
+Use `mode: "instrument"` for an instrument. Studio accepts only keys
+from this session’s catalog and verifies the binary before opening it.
+A plugin path is never an agent argument. Only open plugins the user
+trusts. A worker runs native code on the user's machine.
+
+4. Call `{"action":"rack","track":"bass"}` again. Use the returned
+   `rack_id` and `slot_generation` for the next edit. `stages` lists
+   live parameter IDs, ranges and values. Match `display_name` and the
+   selected module, since different plugins can report the same class ID.
+
+```json
+{"action":"add_insert","track":"bass","revision":"<revision>","rack_id":"<rack_id>","slot_generation":7,"plugin_key":"<effect_key>"}
+```
+
+Each rack edit needs the track, revision and current IDs. Refresh `rack`
+after every edit. For an insert, use its live `insert_id`. Zero selects
+the first device. These operations save changes to the local workspace.
+
+| Action | Additional fields |
+| --- | --- |
+| `set_param` | `param_id` and `value` in plugin units. Release macro or lane ownership first. |
+| `bypass` | `bypass` set to `true` or `false`. |
+| `move_insert` | `insert_id` and `step` of -1 or 1. |
+| `remove_insert` | `insert_id`. Removes bindings on that insert. |
+| `restart` | Optional `insert_id`. Restarts that worker. |
+| `save_preset` | `preset` with a new name. For live bindings, use `save_rack` instead. |
+| `load_preset` | `preset` from the local `presets` list in `rack`. |
+
+Close a running rack before choosing a different plugin or preset.
+To replace an existing closed rack, `load_plugin` and `load_preset` need
+its `rack_id` and `replace: true`. Retain a named preset first if you
+want to keep the old sound.
+
 **Save and reopen a track rack**
 
 Call `studio_sound` with `{"action":"rack","track":"bass"}`. The
@@ -2621,7 +2672,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `studio_health` | `score`, `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
 | `studio_propose` | `score`, `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session` | `cicada.studio_propose.v1` — dry-runs revision-checked intents on a running loopback Studio instance via `POST /api/intents` (`dryRun: true`) |
 | `studio_apply` | `score`, `studio_url`, `request_id`, `revision`, `source_revision`, `generation`, `intents`, `create_action`, `history`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents, a Create Mode action (`starter`, `shape`, `progression`, `polish`), or a history action (`undo`, `redo`). All writes require the four preconditions. An identical retry replays the receipt. |
-| `studio_sound` | `score`, `studio_url`, `action`, `revision`, `source_revision`, `generation`, `request_id`, `macro`, `take_id`, `replace`, `track`, `preset_a`, `preset_b`, `position`, `smooth_ms`, `slot_generation`, `insert_id`, `binding_id`, `rack_id`, `resume`, `param_id`, `from`, `to`, `curve` | `cicada.studio_sound.v1` — create controls, morph between presets, record passes, manage local racks and map running plugins |
+| `studio_sound` | `score`, `studio_url`, `action`, `revision`, `source_revision`, `generation`, `request_id`, `macro`, `take_id`, `replace`, `track`, `preset_a`, `preset_b`, `position`, `smooth_ms`, `slot_generation`, `insert_id`, `binding_id`, `rack_id`, `resume`, `query`, `plugin_key`, `plugin_id`, `mode`, `preset`, `step`, `bypass`, `value`, `param_id`, `from`, `to`, `curve` | `cicada.studio_sound.v1` — create controls, morph between presets, record passes, manage local racks and map running plugins |
 | `studio_transport` | `score`, `studio_url`, `action`, `revision`, `scene`, `track`, `pattern`, `start`, `end`, `macro`, `value` | `cicada.studio_transport.v1` — controls playback and live macros and reports the playhead, active and pending launches, and engine status |
 
 A tool returns

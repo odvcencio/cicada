@@ -114,6 +114,12 @@ func (s *studio) rackCommand(w http.ResponseWriter, r *http.Request, req soundRe
 		studioPluginError(w, 409, "rack_store", err.Error())
 		return
 	}
+	if observed, ok := m.rackIDs[req.Track]; ok && observed != saved.id() {
+		if _, _, active := m.bridge.Slot(req.Track); active {
+			studioPluginError(w, 409, "rack_changed", errRackChanged.Error())
+			return
+		}
+	}
 	if req.RackID != saved.id() {
 		studioPluginError(w, 409, "rack_changed", errRackChanged.Error())
 		return
@@ -125,6 +131,9 @@ func (s *studio) rackCommand(w http.ResponseWriter, r *http.Request, req soundRe
 	}
 	var warning string
 	switch req.Action {
+	case "load_plugin", "load_preset", "save_preset", "add_insert", "move_insert", "remove_insert", "set_param", "bypass", "restart":
+		s.editRack(w, r, m, req, saved, source)
+		return
 	case "forget_rack":
 		if saved == nil || live != nil {
 			studioPluginError(w, 409, "rack_conflict", "close the rack before forgetting its saved state")

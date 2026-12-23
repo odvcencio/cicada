@@ -68,12 +68,14 @@ type ParamValue struct {
 
 // SlotConfig configures a persistent out-of-process CLAP plugin worker.
 type SlotConfig struct {
-	WorkerPath string
-	PluginPath string
-	PluginID   string
-	SampleRate int
-	MaxFrames  int
-	Offline    bool
+	// ExpectedSHA256 pins the selected catalog entry before worker startup.
+	ExpectedSHA256 string
+	WorkerPath     string
+	PluginPath     string
+	PluginID       string
+	SampleRate     int
+	MaxFrames      int
+	Offline        bool
 
 	// Async puts Render on the bounded pipeline in pipeline.go: the
 	// callback-side Render only enqueues a block and returns the due

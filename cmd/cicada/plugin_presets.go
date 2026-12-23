@@ -201,7 +201,7 @@ func (p *pluginPreset) restore(ctx context.Context, head *clap.Slot) error {
 			if err != nil {
 				return err
 			}
-			id, err := head.AddInsert(ctx, fx.Plugin, desc, nil)
+			id, err := head.AddPinnedInsert(ctx, fx.Plugin, desc, nil, fx.Pin)
 			if err != nil {
 				return err
 			}

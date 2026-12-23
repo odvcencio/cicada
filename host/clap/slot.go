@@ -350,6 +350,9 @@ func OpenSlot(ctx context.Context, cfg SlotConfig) (*Slot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read plugin: %w", err)
 	}
+	if cfg.ExpectedSHA256 != "" && pin != cfg.ExpectedSHA256 {
+		return nil, fmt.Errorf("the plugin changed before opening")
+	}
 	if cfg.SampleRate == 0 {
 		cfg.SampleRate = claphost.SampleRate
 	}

@@ -17,23 +17,24 @@ type studioSoundDocument struct {
 }
 
 func soundTool() mcpTool {
-	fields := map[string]any{"action": map[string]any{"enum": []string{"status", "record", "keep", "discard", "presets", "plan_morph", "morph", "new_macro", "rack", "load_rack", "save_rack", "close_rack", "forget_rack", "restore_binding", "forget", "bind", "plan_bind", "bind_presets", "print", "unbind"}}, "replace": map[string]any{"type": "boolean"}}
+	fields := map[string]any{"action": map[string]any{"enum": []string{"status", "record", "keep", "discard", "presets", "plan_morph", "morph", "new_macro", "rack", "plugins", "inspect_plugin", "load_plugin", "load_preset", "save_preset", "add_insert", "move_insert", "remove_insert", "set_param", "bypass", "restart", "load_rack", "save_rack", "close_rack", "forget_rack", "restore_binding", "forget", "bind", "plan_bind", "bind_presets", "print", "unbind"}}, "replace": map[string]any{"type": "boolean"}}
+	fields["bypass"] = map[string]any{"type": "boolean"}
 	fields["resume"] = map[string]any{"type": "boolean"}
 	fields["revision"], fields["source_revision"] = mcpRevisionProperty, mcpSourceRevisionProperty
 	fields["request_id"], fields["generation"] = mcpRequestIDProperty, mcpGenerationProperty
-	for _, name := range []string{"score", "studio_url", "macro", "rack_id", "binding_id", "take_id", "track", "preset_a", "preset_b"} {
+	for _, name := range []string{"score", "studio_url", "macro", "rack_id", "binding_id", "plugin_key", "plugin_id", "mode", "query", "preset", "take_id", "track", "preset_a", "preset_b"} {
 		fields[name] = map[string]any{"type": "string"}
 	}
 	fields["position"] = map[string]any{"type": "number", "minimum": 0, "maximum": 1}
 	fields["smooth_ms"] = map[string]any{"type": "number", "minimum": 0, "maximum": 10000}
 	fields["curve"] = map[string]any{"enum": []string{"linear", "exp"}}
-	for _, name := range []string{"slot_generation", "insert_id", "param_id"} {
+	for _, name := range []string{"slot_generation", "insert_id", "param_id", "step"} {
 		fields[name] = map[string]any{"type": "integer"}
 	}
-	for _, name := range []string{"from", "to"} {
+	for _, name := range []string{"from", "to", "value"} {
 		fields[name] = map[string]any{"type": "number"}
 	}
-	return mcpTool{mcpwire.Tool{Name: "studio_sound", Title: "Perform in Studio", Description: "Record macros, morph presets. rack lists live and saved racks and bindings." + mcpCapNote, InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, studioSoundDocument{Schema: studioSoundSchema}), Annotations: readWrite()}, mcpStudioSound, studioSoundSchema, "inspect one macro or track"}
+	return mcpTool{mcpwire.Tool{Name: "studio_sound", Title: "Perform in Studio", Description: "Macros, morphs and racks. Start with plugins or rack." + mcpCapNote, InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, studioSoundDocument{Schema: studioSoundSchema}), Annotations: readWrite()}, mcpStudioSound, studioSoundSchema, "inspect one macro or track"}
 }
 
 func mcpStudioSound(arguments json.RawMessage) (any, bool) {

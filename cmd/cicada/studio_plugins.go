@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ type studioPluginSlotMetadata struct {
 }
 
 type studioPluginManager struct {
+	catalog map[string]claphost.DiscoveredPlugin
 	// Serialize changes to the live graph with the final freeze commit. A
 	// render runs unlocked and must still match the captured edit number.
 	editMu     sync.Mutex
@@ -867,6 +869,9 @@ func (s *studio) openLiveRack(ctx context.Context, mgr *studioPluginManager, tra
 		chosenID = insp.PluginID
 	}
 	modeStr := strings.ToLower(strings.TrimSpace(req.Mode))
+	if chosenID == "" && pin != "" && len(insp.Plugins) > 1 {
+		return "class_required", fmt.Errorf("choose a plugin_id from inspect_plugin")
+	}
 	if chosenID == "" {
 		want := "instrument"
 		if modeStr == "effect" {
@@ -900,6 +905,15 @@ func (s *studio) openLiveRack(ctx context.Context, mgr *studioPluginManager, tra
 		}
 	}
 
+	if pin != "" && preset == nil {
+		feature := "instrument"
+		if mode == liveplay.CLAPModeEffect {
+			feature = "audio-effect"
+		}
+		if !slices.Contains(desc.Features, feature) {
+			return "wrong_mode", fmt.Errorf("select a compatible plugin mode")
+		}
+	}
 	rate := claphost.SampleRate
 	if s.transport != nil {
 		s.transport.mu.Lock()
@@ -910,6 +924,7 @@ func (s *studio) openLiveRack(ctx context.Context, mgr *studioPluginManager, tra
 	}
 
 	slot, err := clap.OpenSlot(ctx, clap.SlotConfig{
+		ExpectedSHA256:        pin,
 		PluginPath:            req.Plugin,
 		PluginID:              chosenID,
 		SampleRate:            rate,

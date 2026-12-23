@@ -16,16 +16,18 @@ import (
 // Only already supervised devices appear here. Never return a path, state
 // blob or an instruction to load a module through the agent bridge.
 type soundStage struct {
-	Track      string                   `json:"track"`
-	Generation uint64                   `json:"slot_generation"`
-	InsertID   uint64                   `json:"insert_id"`
-	Name       string                   `json:"name"`
-	Parameters []claphost.ParameterInfo `json:"parameters"`
-	Bindings   []clap.MacroBinding      `json:"bindings"`
-	slot       *clap.Slot
-	stage      int
-	mode       string
-	device     string
+	DisplayName string                   `json:"display_name"`
+	Bypass      bool                     `json:"bypass"`
+	Track       string                   `json:"track"`
+	Generation  uint64                   `json:"slot_generation"`
+	InsertID    uint64                   `json:"insert_id"`
+	Name        string                   `json:"name"`
+	Parameters  []claphost.ParameterInfo `json:"parameters"`
+	Bindings    []clap.MacroBinding      `json:"bindings"`
+	slot        *clap.Slot
+	stage       int
+	mode        string
+	device      string
 }
 
 func hasSoundBindings(head *clap.Slot) bool {
@@ -42,7 +44,8 @@ func hasSoundBindings(head *clap.Slot) bool {
 
 func soundStages(m *studioPluginManager, track string) []soundStage {
 	var tracks []string
-	for id := range m.bridge.Status() {
+	status := m.bridge.Status()
+	for id := range status {
 		if track == "" || track == id {
 			tracks = append(tracks, id)
 		}
@@ -57,13 +60,13 @@ func soundStages(m *studioPluginManager, track string) []soundStage {
 		m.mu.Lock()
 		catalog := m.meta[id].Parameters
 		m.mu.Unlock()
-		stages := append([]clap.Insert{{Slot: head, Parameters: catalog}}, head.Inserts()...)
+		stages := append([]clap.Insert{{Slot: head, Parameters: catalog, Name: status[id].PluginName, Bypass: status[id].Bypass}}, head.Inserts()...)
 		for i, fx := range stages {
 			slot := fx.Slot
 			if slot.State() != clap.StateReady {
 				continue
 			}
-			view := soundStage{Track: id, Generation: generation, InsertID: fx.ID, Name: slot.Info().PluginID, Bindings: slot.MacroBindings(), slot: slot, stage: i, mode: mode.String(), device: deviceKey(head.Info(), slot.Info())}
+			view := soundStage{DisplayName: fx.Name, Bypass: fx.Bypass, Track: id, Generation: generation, InsertID: fx.ID, Name: slot.Info().PluginID, Bindings: slot.MacroBindings(), slot: slot, stage: i, mode: mode.String(), device: deviceKey(head.Info(), slot.Info())}
 			lanes := slot.Automation()
 			for _, p := range fx.Parameters {
 				b := clap.MacroBinding{ParamID: p.ID, Macro: "check", From: p.Min, To: p.Max, Curve: "linear"}

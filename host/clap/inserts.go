@@ -68,13 +68,18 @@ func (s *Slot) publishInserts(effects []Insert) {
 // AddInsert starts and validates a new worker before publishing the new order.
 // The parent takes sole responsibility for the worker's lifetime.
 func (s *Slot) AddInsert(ctx context.Context, path string, desc claphost.PluginDescriptor, values []ParamValue) (uint64, error) {
+	return s.AddPinnedInsert(ctx, path, desc, values, "")
+}
+
+// AddPinnedInsert verifies the catalog binary before publishing the effect.
+func (s *Slot) AddPinnedInsert(ctx context.Context, path string, desc claphost.PluginDescriptor, values []ParamValue, pin string) (uint64, error) {
 	if s.isInsert {
 		return 0, fmt.Errorf("add effects to the track, not to an insert")
 	}
 	if len(s.Inserts()) >= claphost.MaxInserts {
 		return 0, fmt.Errorf("the track already has %d inserts", claphost.MaxInserts)
 	}
-	device, err := OpenSlot(ctx, SlotConfig{WorkerPath: s.worker, PluginPath: path, PluginID: desc.ID,
+	device, err := OpenSlot(ctx, SlotConfig{ExpectedSHA256: pin, WorkerPath: s.worker, PluginPath: path, PluginID: desc.ID,
 		SampleRate: s.cfg.SampleRate, MaxFrames: s.cfg.MaxFrames, Offline: s.cfg.Offline})
 	if err != nil {
 		return 0, err

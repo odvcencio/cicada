@@ -78,6 +78,13 @@ func Discover(extraDirs ...string) ([]DiscoveredPlugin, error) {
 // DiscoverInDirs scans only the given directories for plugins and returns
 // sorted results with SHA-256 digests. Non-existent directories are skipped.
 func DiscoverInDirs(dirs ...string) ([]DiscoveredPlugin, error) {
+	return DiscoverMatching("", dirs...)
+}
+
+// DiscoverMatching filters by case-insensitive module name before hashing
+// any binary, keeping narrow queries cheap on large plugin installations.
+func DiscoverMatching(query string, dirs ...string) ([]DiscoveredPlugin, error) {
+	query = strings.ToLower(strings.TrimSpace(query))
 	dirs = dedupeDirs(dirs)
 	seen := make(map[string]bool)
 	plugins := make([]DiscoveredPlugin, 0)
@@ -96,6 +103,12 @@ func DiscoverInDirs(dirs ...string) ([]DiscoveredPlugin, error) {
 			// The search roots ~/.clap and ~/.vst3 are directories, not bundles.
 			unit := runtime.GOOS == "darwin" && ext == ".component"
 			if len(name) == len(ext) || (ext != ".clap" && ext != ".vst3" && !unit) {
+				return nil
+			}
+			if !strings.Contains(strings.ToLower(name[:len(name)-len(ext)]), query) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			stat, err := os.Stat(path)
