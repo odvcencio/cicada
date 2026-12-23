@@ -14,6 +14,10 @@ import (
 // Transport describes the first sample of a block. Beats are quarter notes
 // even in compound meters. Frame follows seeks, unlike the worker's steady time.
 type Transport struct {
+	// Host-local snapshot, never serialized to the transport wire format.
+	// Names are immutable for the lifetime of a score publication.
+	MacroNames                   *[16]string `json:"-"`
+	MacroValues                  [16]float32 `json:"-"`
 	Frame                        int64
 	Beat, BarStart, Tempo        float64
 	Bar                          uint32

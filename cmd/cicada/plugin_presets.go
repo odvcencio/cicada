@@ -25,6 +25,7 @@ type pluginPreset struct {
 }
 
 type presetStage struct {
+	Snapshot   []clap.ParamValue         `json:"snapshot,omitempty"`
 	Automation []claphost.AutomationLane `json:"automation,omitempty"`
 	Plugin     string                    `json:"plugin"`
 	ID         string                    `json:"plugin_id"`
@@ -89,6 +90,9 @@ func savePluginPreset(name, mode string, head *clap.Slot) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
+	if hasSoundBindings(head) {
+		return fmt.Errorf("print or unbind live macros before saving a plugin preset")
+	}
 	preset := pluginPreset{Schema: pluginPresetSchema, Mode: mode}
 	stages := append([]clap.Insert{{Slot: head}}, head.Inserts()...)
 	for i, fx := range stages {
@@ -97,6 +101,9 @@ func savePluginPreset(name, mode string, head *clap.Slot) error {
 		}
 		info := fx.Slot.Info()
 		item := presetStage{Automation: fx.Slot.Automation(), Plugin: info.PluginPath, ID: info.PluginID, Pin: info.PluginSHA256, Params: fx.Slot.Overrides(), Bypass: fx.Bypass}
+		// Numeric snapshots are only endpoints for a future morph. Restoring
+		// the preset still uses the original plugin state and overrides.
+		item.Snapshot, _ = fx.Slot.GetParams()
 		if info.HasState {
 			blob, err := fx.Slot.SaveState()
 			if err != nil {

@@ -69,6 +69,7 @@ type trackNameSnapshot struct {
 	packNotes     [engine.MaxTracks]func(uint8, uint8, expression.Articulation) bool
 	count         uint8
 	macros        []MacroControl
+	macroNames    [16]string
 	macroTargets  [16]atomic.Uint32
 	committed     [engine.MaxTracks + 1][kernel.ParamCount]atomic.Uint64 // Render writes; controls read.
 	effective     [engine.MaxTracks + 1][kernel.ParamCount]atomic.Uint64 // Render-owned targets, including automation and live controls.
@@ -821,6 +822,7 @@ func makeTrackNames(score Score) *trackNameSnapshot {
 	snapshot := &trackNameSnapshot{count: uint8(min(len(score.Tracks), engine.MaxTracks)), macros: append([]MacroControl(nil), score.Macros...)}
 	for i, macro := range snapshot.macros {
 		if i < len(snapshot.macroTargets) {
+			snapshot.macroNames[i] = macro.Name
 			snapshot.macroTargets[i].Store(math.Float32bits(macro.Default))
 		}
 	}

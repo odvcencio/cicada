@@ -402,6 +402,31 @@ The editor also supports [touch editing on phone screens](screenshots/studio-pro
 
 ![Project files open in Studio’s score editor, captured at 1440 px.](screenshots/studio-project-files-1440.png)
 
+### Hosted plugin macros
+
+Start a plugin preview, then open **Hosted plugin macros** in **Live**.
+Choose a knob, the device or insert, and a continuous parameter. Enter
+its values at 0 and 1. Reverse the endpoints for an opposing movement.
+**exp** requires two positive values. Use **Add unassigned macro** if
+you want a control that moves only the plugin.
+
+**Bind preset pair** maps differing numeric controls shared by two
+local rack presets on the same plugin version at the same chain position.
+Older presets can supply only the settings they explicitly saved. Binary
+state, switches, stepped controls and existing automation stay untouched.
+You can bind up to eight controls per device. Mappings last for the life
+of that instance. **Unbind** restores its manual value.
+
+Live devices receive the knob position once per audio block. For
+[freeze](exporting.md#freeze-a-clap-or-vst3-plugin) or preset recall, keep
+your recorded macro pass and choose **Print saved curve** on each bound
+control. This replaces that binding with a plugin automation lane. Later
+edits to the score curve leave the printed lane alone. Printing keeps
+the original points, approximates curved moves with up to 16 linear
+segments per interval and draws steps over one tick. If the result exceeds
+128 points, simplify the score curve first. The binding remains active
+when printing fails.
+
 ## Patterns
 
 In the Clip tab, use the pattern picker to switch patterns. The toolbar shows

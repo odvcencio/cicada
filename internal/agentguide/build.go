@@ -170,7 +170,10 @@ and ` + "`cicada.mod`" + ` makes the folder a project in edition 2 of the langua
   ` + "`cicada mcp --call studio_status`" + ` here. Preview edits with
   ` + "`studio_propose`" + ` and save through ` + "`studio_apply`" + ` with the preview's two
   revisions, generation and a fresh request ID as described below. Use
-  ` + "`studio_transport`" + ` for playback. Pass tool arguments as JSON after the
+  ` + "`studio_transport`" + ` for playback and macro gestures. Use ` + "`studio_sound`" + ` to
+  record a macro, morph two presets or bind a running plugin. Its ` + "`presets`" + `
+  and ` + "`rack`" + ` actions list available sounds and plugin controls.
+  Pass tool arguments as JSON after the
   tool name or use ` + "`-`" + ` to read them from standard input.
 - For a closed score, change one revision-checked batch at a time with
   ` + "`cicada apply main.cicada edit.json --write --json`" + `. Every write carries

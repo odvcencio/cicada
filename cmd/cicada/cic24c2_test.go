@@ -155,11 +155,11 @@ func TestCIC24c2MCPWriteMissingFieldRefusesUsage(t *testing.T) {
 }
 
 // Task 2: the four write fields are in the input schemas of apply, undo,
-// redo and studio_apply, each with a short description.
+// redo, studio_apply and studio_sound, each with a short description.
 func TestCIC24c2MCPWriteSchemasCarryFourFields(t *testing.T) {
 	want := map[string]bool{"request_id": true, "revision": true, "source_revision": true, "generation": true}
 	for _, tool := range mcpTools() {
-		if tool.Name != "apply" && tool.Name != "undo" && tool.Name != "redo" && tool.Name != "studio_apply" {
+		if tool.Name != "apply" && tool.Name != "undo" && tool.Name != "redo" && tool.Name != "studio_apply" && tool.Name != "studio_sound" {
 			continue
 		}
 		var schema struct {

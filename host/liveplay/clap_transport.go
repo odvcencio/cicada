@@ -37,6 +37,12 @@ func (p *Player) pluginPosition() clap.Transport {
 	}
 	pos := claphost.TransportAt(*meter, p.bar, clock, p.sample, c.projectFrame+(p.sample-clock.AnchorSample))
 	pos.Playing = e.Playing()
+	if names := p.current.trackNames; names != nil && len(names.macros) > 0 {
+		pos.MacroNames = &names.macroNames
+		for i := 0; i < min(len(names.macros), len(pos.MacroValues)); i++ {
+			pos.MacroValues[i], _ = e.MacroValue(i)
+		}
+	}
 	if r := p.playbackRange; r != nil && r.Loop {
 		if c.loop != r {
 			c.loop = r

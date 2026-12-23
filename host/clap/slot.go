@@ -213,9 +213,10 @@ type Slot struct {
 	stageMu   sync.Mutex
 	stageRing stagingRing
 
-	cachedParams map[uint32]float64
-	automation   []claphost.AutomationLane
-	lastState    []byte
+	cachedParams  map[uint32]float64
+	automation    []claphost.AutomationLane
+	macroBindings []MacroBinding
+	lastState     []byte
 
 	reqScratch []byte
 	repScratch []byte
@@ -698,6 +699,9 @@ func (s *Slot) SetParam(paramID uint32, value float64) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.bindingLocked(paramID) >= 0 {
+		return fmt.Errorf("parameter %d follows a macro. Unbind it before editing", paramID)
+	}
 	for _, lane := range s.automation {
 		if lane.ParamID == paramID {
 			return fmt.Errorf("parameter %d is automated. Edit or clear its lane first", paramID)
@@ -766,7 +770,9 @@ func (s *Slot) renderAtLocked(pos Transport, events []Event, inL, inR, outL, out
 		}
 	}
 	hasInput := inL != nil || inR != nil
-	need := 12 + len(events)*wireEventBytes
+	var controls [claphost.MaxAutomationLanes]Event
+	n := s.macroEvents(pos, controls[:max(0, min(len(controls), maxStreamEvents-len(events)))])
+	need := 12 + (n+len(events))*wireEventBytes
 	if pos.Tempo != 0 {
 		need += claphost.TransportBytes
 	}
@@ -787,8 +793,12 @@ func (s *Slot) renderAtLocked(pos Transport, events []Event, inL, inR, outL, out
 		flags |= 1
 	}
 	binary.LittleEndian.PutUint32(payload[4:8], flags)
-	binary.LittleEndian.PutUint32(payload[8:12], uint32(len(events)))
+	binary.LittleEndian.PutUint32(payload[8:12], uint32(n+len(events)))
 	off := 12
+	for _, ev := range controls[:n] {
+		encodeWireEvent(payload[off:off+wireEventBytes], ev)
+		off += wireEventBytes
+	}
 	for _, ev := range events {
 		encodeWireEvent(payload[off:off+wireEventBytes], ev)
 		off += wireEventBytes

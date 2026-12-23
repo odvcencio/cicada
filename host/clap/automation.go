@@ -34,6 +34,13 @@ func (s *Slot) sendAutomationLocked(lanes []claphost.AutomationLane) error {
 func (s *Slot) SetAutomation(lane claphost.AutomationLane) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.bindingLocked(lane.ParamID) >= 0 {
+		return fmt.Errorf("parameter %d follows a macro. Print or unbind it first", lane.ParamID)
+	}
+	return s.setAutomationLocked(lane)
+}
+
+func (s *Slot) setAutomationLocked(lane claphost.AutomationLane) error {
 	if len(lane.Points) == 0 {
 		return fmt.Errorf("supply at least one automation point")
 	}

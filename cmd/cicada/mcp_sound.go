@@ -17,13 +17,22 @@ type studioSoundDocument struct {
 }
 
 func soundTool() mcpTool {
-	fields := map[string]any{"action": map[string]any{"enum": []string{"status", "record", "keep", "discard", "presets", "plan_morph", "morph", "new_macro"}}, "replace": map[string]any{"type": "boolean"}}
-	for _, name := range []string{"score", "studio_url", "revision", "source_revision", "request_id", "generation", "macro", "take_id", "track", "preset_a", "preset_b"} {
+	fields := map[string]any{"action": map[string]any{"enum": []string{"status", "record", "keep", "discard", "presets", "plan_morph", "morph", "new_macro", "rack", "bind", "plan_bind", "bind_presets", "print", "unbind"}}, "replace": map[string]any{"type": "boolean"}}
+	fields["revision"], fields["source_revision"] = mcpRevisionProperty, mcpSourceRevisionProperty
+	fields["request_id"], fields["generation"] = mcpRequestIDProperty, mcpGenerationProperty
+	for _, name := range []string{"score", "studio_url", "macro", "take_id", "track", "preset_a", "preset_b"} {
 		fields[name] = map[string]any{"type": "string"}
 	}
 	fields["position"] = map[string]any{"type": "number", "minimum": 0, "maximum": 1}
 	fields["smooth_ms"] = map[string]any{"type": "number", "minimum": 0, "maximum": 10000}
-	return mcpTool{mcpwire.Tool{Name: "studio_sound", Title: "Perform in Studio", Description: "Record macros. Preview preset pairs with plan_morph. Saves need four preconditions." + mcpCapNote, InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, studioSoundDocument{Schema: studioSoundSchema}), Annotations: readWrite()}, mcpStudioSound, studioSoundSchema, "inspect one macro or track"}
+	fields["curve"] = map[string]any{"enum": []string{"linear", "exp"}}
+	for _, name := range []string{"slot_generation", "insert_id", "param_id"} {
+		fields[name] = map[string]any{"type": "integer"}
+	}
+	for _, name := range []string{"from", "to"} {
+		fields[name] = map[string]any{"type": "number"}
+	}
+	return mcpTool{mcpwire.Tool{Name: "studio_sound", Title: "Perform in Studio", Description: "Record macros. Preview presets with plan_morph. Find running plugins with rack." + mcpCapNote, InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, studioSoundDocument{Schema: studioSoundSchema}), Annotations: readWrite()}, mcpStudioSound, studioSoundSchema, "inspect one macro or track"}
 }
 
 func mcpStudioSound(arguments json.RawMessage) (any, bool) {

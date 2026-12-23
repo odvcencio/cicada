@@ -404,6 +404,10 @@ func (s *studio) pluginsFreeze(w http.ResponseWriter, r *http.Request) {
 		absReq, _ := claphost.ResolvePluginPath(req.Plugin)
 		matchedLive = absReq == info.PluginPath && (req.ID == "" || req.ID == info.PluginID) && (mode == "" || mode == slotMode.String())
 		if matchedLive {
+			if hasSoundBindings(slot) {
+				studioPluginError(w, 409, "macro_bound", "Print saved macro curves or unbind the controls before freezing this rack.")
+				return
+			}
 			// A single plugin binary can expose several instruments or effects.
 			// Bind saved state to the live instance's exact plugin ID.
 			req.ID = info.PluginID
