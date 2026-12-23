@@ -422,7 +422,8 @@ and removes the saved mapping.
 To use the same sound next time, save a local rack preset **before** you
 bind the controls. Reopen the score, then load that preset or start the
 same plugin preview. Studio reconnects the matching controls. Opening
-the score alone never starts a plugin. Changes to a macro curve leave
+the score starts plugins only if you enabled startup recall in the local
+workspace. Changes to a macro curve leave
 the binding in place. If you move an insert, its bindings follow it.
 Removing an insert removes its bindings.
 

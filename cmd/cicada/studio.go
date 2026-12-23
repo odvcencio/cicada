@@ -180,6 +180,7 @@ func studioCommand(args []string) (result error) {
 	if err := studio.transport.initializeAudio(backendName); err != nil {
 		fmt.Fprintln(os.Stderr, "Cicada audio setup:", err)
 	}
+	studio.resumeRacks(context.Background())
 	var handler, domain http.Handler
 	var serviceToken string
 	if serviceOnly {

@@ -190,6 +190,7 @@ func (s *studio) soundPlugin(w http.ResponseWriter, req soundRequest) {
 		}
 		saved, err := s.bindingViews(stages, req.Track)
 		result := map[string]any{"stages": stages, "presets": presets, "saved_bindings": saved}
+		s.listRacks(m, req.Track, result)
 		if err != nil {
 			result["binding_error"] = err.Error()
 		}
@@ -250,7 +251,9 @@ func (s *studio) soundPlugin(w http.ResponseWriter, req soundRequest) {
 			return
 		}
 		m.edits[st.Track]++
-		studioJSON(w, 200, map[string]any{"automation": lane})
+		result := map[string]any{"automation": lane}
+		s.checkpointRack(m, req.Track, result)
+		studioJSON(w, 200, result)
 		return
 	}
 	var routes []clap.MacroBinding

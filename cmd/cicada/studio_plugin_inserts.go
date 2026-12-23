@@ -194,7 +194,7 @@ func (s *studio) pluginAutomationAction(w http.ResponseWriter, mgr *studioPlugin
 		return
 	}
 	mgr.edits[track]++
-	studioJSON(w, http.StatusOK, map[string]any{"schema": pluginPreviewSchema, "live_slots": s.studioLiveSlotViews(mgr)})
+	s.previewUpdated(w, mgr, track, "")
 }
 
 func (s *studio) pluginInsertAction(w http.ResponseWriter, r *http.Request, mgr *studioPluginManager, req pluginPreviewRequest) {
@@ -222,5 +222,5 @@ func (s *studio) pluginInsertAction(w http.ResponseWriter, r *http.Request, mgr 
 		warning = s.recallBindings(mgr, track, len(head.Inserts()))
 	}
 
-	studioJSON(w, http.StatusOK, map[string]any{"binding_warning": warning, "schema": pluginPreviewSchema, "live_slots": s.studioLiveSlotViews(mgr)})
+	s.previewUpdated(w, mgr, track, warning)
 }

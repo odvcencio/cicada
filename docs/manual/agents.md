@@ -2507,9 +2507,42 @@ For a pair of local rack presets, replace `param_id`, `from`, `to` and
 `curve` with `preset_a` and `preset_b` from `result.presets`. Use
 `plan_bind` to inspect the numeric endpoints, then `bind_presets` to apply
 them to the selected stage. A plugin lane already driving a control takes
-precedence. The agent can neither open a module nor load a preset's binary
-state through this tool. See [hosted plugin macros](studio.md#hosted-plugin-macros)
+precedence. A binding never opens a module on its own. See [hosted plugin macros](studio.md#hosted-plugin-macros)
 for the limits on printing curves.
+
+**Save and reopen a track rack**
+
+Call `studio_sound` with `{"action":"rack","track":"bass"}`. The
+`saved_racks` array lists each track’s last local chain, including the
+instrument or effect, ordered inserts, bypass switches, state availability
+and automation counts. Omit `track` to see every rack. No module path or
+binary state crosses the agent bridge.
+
+Studio saves the rack on changes and at shutdown. To reload a closed
+rack, use its current `rack_id` and the score revision from `studio_status`.
+
+```json
+{"action":"load_rack","track":"bass","rack_id":"<rack_id>","revision":"<revision>"}
+```
+
+For a running rack, include its current `slot_generation` too.
+
+```json
+{"action":"save_rack","track":"bass","rack_id":"<rack_id>","slot_generation":7,"revision":"<revision>","resume":true}
+```
+
+Set `resume` only when the user wants Studio to reopen these devices on
+launch. The default is off. A new module needs a fresh opt-in. Omit
+`resume` to keep the current choice. `close_rack` saves, unloads and
+turns off startup recall. `forget_rack` removes a closed rack and its
+state. Named presets and saved macro bindings remain separate. Use
+`forget` to remove an inactive binding.
+
+Refresh `rack` after changes. A stale ID, generation or revision refuses
+the command. If `rack_error` is present, check the local workspace and
+plugins before closing Studio. A failed capture leaves the previous save
+intact. Missing or changed plugins and damaged state block loading the
+chain. These controls leave the score and Undo history unchanged.
 
 **Resume a saved binding**
 
@@ -2588,7 +2621,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `studio_health` | `score`, `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
 | `studio_propose` | `score`, `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session` | `cicada.studio_propose.v1` — dry-runs revision-checked intents on a running loopback Studio instance via `POST /api/intents` (`dryRun: true`) |
 | `studio_apply` | `score`, `studio_url`, `request_id`, `revision`, `source_revision`, `generation`, `intents`, `create_action`, `history`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents, a Create Mode action (`starter`, `shape`, `progression`, `polish`), or a history action (`undo`, `redo`). All writes require the four preconditions. An identical retry replays the receipt. |
-| `studio_sound` | `score`, `studio_url`, `action`, `revision`, `source_revision`, `generation`, `request_id`, `macro`, `take_id`, `replace`, `track`, `preset_a`, `preset_b`, `position`, `smooth_ms`, `slot_generation`, `insert_id`, `binding_id`, `param_id`, `from`, `to`, `curve` | `cicada.studio_sound.v1` — create controls, morph between presets, record passes and map running plugins |
+| `studio_sound` | `score`, `studio_url`, `action`, `revision`, `source_revision`, `generation`, `request_id`, `macro`, `take_id`, `replace`, `track`, `preset_a`, `preset_b`, `position`, `smooth_ms`, `slot_generation`, `insert_id`, `binding_id`, `rack_id`, `resume`, `param_id`, `from`, `to`, `curve` | `cicada.studio_sound.v1` — create controls, morph between presets, record passes, manage local racks and map running plugins |
 | `studio_transport` | `score`, `studio_url`, `action`, `revision`, `scene`, `track`, `pattern`, `start`, `end`, `macro`, `value` | `cicada.studio_transport.v1` — controls playback and live macros and reports the playhead, active and pending launches, and engine status |
 
 A tool returns

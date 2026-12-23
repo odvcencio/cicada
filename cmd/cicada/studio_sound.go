@@ -91,6 +91,8 @@ func macroLane(p *project.Project, name string) (project.AutomationLane, bool) {
 }
 
 type soundRequest struct {
+	RackID         string   `json:"rack_id,omitempty"`
+	Resume         *bool    `json:"resume,omitempty"`
 	BindingID      string   `json:"binding_id,omitempty"`
 	SlotGeneration uint64   `json:"slot_generation,omitempty"`
 	InsertID       uint64   `json:"insert_id,omitempty"`
@@ -123,6 +125,8 @@ func (s *studio) soundCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Action {
+	case "load_rack", "save_rack", "close_rack", "forget_rack":
+		s.rackCommand(w, r, req)
 	case "rack", "restore_binding", "forget", "bind", "plan_bind", "bind_presets", "print", "unbind":
 		s.soundPlugin(w, req)
 	case "presets", "plan_morph", "morph", "new_macro":

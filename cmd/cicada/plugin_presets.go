@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -150,24 +151,35 @@ func readPluginPreset(name string) (*pluginPreset, error) {
 		return nil, fmt.Errorf("invalid plugin preset %q", name)
 	}
 	for i := range p.Stages {
+		if p.Stages[i].StateSHA != "" {
+			p.Stages[i].statePath = presetStateFile(dir, i)
+		}
+	}
+	if err := p.verify(name); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (p *pluginPreset) verify(name string) error {
+	for i := range p.Stages {
 		fx := &p.Stages[i]
 		if _, err := claphost.EncodeAutomation(fx.Automation); err != nil {
-			return nil, fmt.Errorf("invalid automation for plugin %d: %w", i+1, err)
+			return fmt.Errorf("invalid automation for plugin %d: %w", i+1, err)
 		}
 		if !filepath.IsAbs(fx.Plugin) || fx.ID == "" {
-			return nil, fmt.Errorf("invalid plugin %d in preset", i+1)
+			return fmt.Errorf("invalid plugin %d in preset", i+1)
 		}
 		if pin, err := claphost.FileSHA256(fx.Plugin); err != nil || pin != fx.Pin {
-			return nil, fmt.Errorf("plugin %d (%s) is missing or has changed since you saved %q", i+1, fx.Plugin, name)
+			return fmt.Errorf("plugin %d (%s) is missing or has changed since you saved %q", i+1, fx.Plugin, name)
 		}
 		if fx.StateSHA != "" {
-			fx.statePath = presetStateFile(dir, i)
 			if pin, err := claphost.FileSHA256(fx.statePath); err != nil || pin != fx.StateSHA {
-				return nil, fmt.Errorf("state of plugin %d is missing or changed in %q", i+1, name)
+				return fmt.Errorf("state of plugin %d is missing or changed in %q", i+1, name)
 			}
 		}
 	}
-	return &p, nil
+	return nil
 }
 
 func (p *pluginPreset) applyToFreeze(opts *claphost.FreezeOptions) {
@@ -207,6 +219,9 @@ func (p *pluginPreset) restore(ctx context.Context, head *clap.Slot) error {
 			blob, err := os.ReadFile(fx.statePath)
 			if err != nil {
 				return err
+			}
+			if fmt.Sprintf("%x", sha256.Sum256(blob)) != fx.StateSHA {
+				return fmt.Errorf("state of plugin %d changed while loading", i+1)
 			}
 			if err := device.LoadState(blob); err != nil {
 				return fmt.Errorf("restore plugin %d: %w", i+1, err)

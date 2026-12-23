@@ -171,16 +171,36 @@ func (s *Slot) closeInserts() {
 // Overrides includes edits queued while transport was stopped. A component
 // state snapshot alone can lag behind the next block's parameter queue.
 func (s *Slot) Overrides() []claphost.ParamOverride {
+	return s.manualValues(false)
+}
+
+// SessionOverrides keeps the manual value under macro control. An opaque
+// state dump can contain the last gesture instead of that value.
+func (s *Slot) SessionOverrides() []claphost.ParamOverride {
+	return s.manualValues(true)
+}
+
+func (s *Slot) manualValues(includeBound bool) []claphost.ParamOverride {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids := make([]uint32, 0, len(s.cachedParams))
-	for id := range s.cachedParams {
+	values := s.cachedParams
+	if includeBound && len(s.macroBindings) > 0 {
+		values = make(map[uint32]float64, len(s.cachedParams)+len(s.macroBindings))
+		for id, value := range s.cachedParams {
+			values[id] = value
+		}
+		for _, b := range s.macroBindings {
+			values[b.ParamID] = b.base
+		}
+	}
+	ids := make([]uint32, 0, len(values))
+	for id := range values {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
 	var params []claphost.ParamOverride
 	for _, id := range ids {
-		params = append(params, claphost.ParamOverride{ID: strconv.FormatUint(uint64(id), 10), Value: s.cachedParams[id]})
+		params = append(params, claphost.ParamOverride{ID: strconv.FormatUint(uint64(id), 10), Value: values[id]})
 	}
 	return params
 }

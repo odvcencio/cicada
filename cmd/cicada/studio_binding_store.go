@@ -53,12 +53,16 @@ func deviceKey(head, slot clap.SlotInfo) string {
 	return bindingDigest([]string{head.PluginPath, head.PluginID, head.PluginSHA256, slot.PluginPath, slot.PluginID, slot.PluginSHA256})
 }
 
-func (s *studio) bindingFile() (string, error) {
+func (s *studio) workspaceDir() (string, error) {
 	path, err := filepath.Abs(s.path)
 	if err != nil {
 		return "", err
 	}
-	dir, err := studioWorkstationStateDir(path)
+	return studioWorkstationStateDir(path)
+}
+
+func (s *studio) bindingFile() (string, error) {
+	dir, err := s.workspaceDir()
 	if err != nil {
 		return "", err
 	}
@@ -114,19 +118,26 @@ func (s *studio) savedBindings() (bindingStore, error) {
 }
 
 func writeBindings(path string, doc bindingStore) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".bindings-*")
-	if err != nil {
-		return errBindingStorage
-	}
-	defer os.Remove(tmp.Name())
-	if err = json.NewEncoder(tmp).Encode(doc); err == nil {
-		err = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if err != nil || closeErr != nil || os.Rename(tmp.Name(), path) != nil {
+	if err := publishWorkspaceFile(path, func(w io.Writer) error { return json.NewEncoder(w).Encode(doc) }); err != nil {
 		return errBindingStorage
 	}
 	return nil
+}
+
+func publishWorkspaceFile(path string, write func(io.Writer) error) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".saving-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err = write(tmp); err == nil {
+		err = tmp.Sync()
+	}
+	closeErr := tmp.Close()
+	if err = errors.Join(err, closeErr); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // editMu serializes this rack. The workspace lock also covers other Studio
