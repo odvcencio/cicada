@@ -138,7 +138,10 @@ func captureRack(m *studioPluginManager, track, dir string, resume bool) (*sessi
 		return nil, fmt.Errorf("no running rack on %s", track)
 	}
 	status := m.bridge.Status()[track]
-	stages := append([]clap.Insert{{Name: status.PluginName, Slot: head, Bypass: status.Bypass}}, head.Inserts()...)
+	m.mu.Lock()
+	meta := m.meta[track]
+	m.mu.Unlock()
+	stages := append([]clap.Insert{{Name: status.PluginName, Vendor: meta.Vendor, Version: meta.Version, Parameters: meta.Parameters, Slot: head, Bypass: status.Bypass}}, head.Inserts()...)
 	rack := &sessionRack{Schema: sessionRackSchema, Track: track, Mode: mode.String(), Resume: resume}
 	for i, fx := range stages {
 		if fx.Slot.State() != clap.StateReady {
@@ -146,6 +149,8 @@ func captureRack(m *studioPluginManager, track, dir string, resume bool) (*sessi
 		}
 		info := fx.Slot.Info()
 		st := presetStage{Plugin: info.PluginPath, ID: info.PluginID, Pin: info.PluginSHA256, Bypass: fx.Bypass, Params: fx.Slot.SessionOverrides(), Automation: fx.Slot.Automation()}
+		st.Vendor, st.Version = fx.Vendor, fx.Version
+		st.Controls = rackControlNames(st, fx.Parameters)
 		if info.HasState {
 			data, err := fx.Slot.SaveState()
 			if err != nil || len(data) == 0 {

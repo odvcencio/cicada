@@ -91,6 +91,7 @@ func macroLane(p *project.Project, name string) (project.AutomationLane, bool) {
 }
 
 type soundRequest struct {
+	Library        bool     `json:"library,omitempty"`
 	PluginKey      string   `json:"plugin_key,omitempty"`
 	PluginID       string   `json:"plugin_id,omitempty"`
 	Query          string   `json:"query,omitempty"`
@@ -135,7 +136,14 @@ func (s *studio) soundCommand(w http.ResponseWriter, r *http.Request) {
 	switch req.Action {
 	case "plugins", "inspect_plugin":
 		s.pluginCatalog(w, req)
-	case "load_rack", "save_rack", "close_rack", "forget_rack",
+	case "rack_files":
+		names, err := s.rackFiles(req.Library)
+		if err != nil {
+			studioPluginError(w, 422, "rack_file", err.Error())
+			return
+		}
+		studioJSON(w, 200, map[string]any{"library": req.Library, "presets": names})
+	case "export_rack", "load_rack", "save_rack", "close_rack", "forget_rack",
 		"load_plugin", "load_preset", "save_preset", "add_insert", "move_insert", "remove_insert", "set_param", "bypass", "restart":
 		s.rackCommand(w, r, req)
 	case "rack", "restore_binding", "forget", "bind", "plan_bind", "bind_presets", "print", "unbind":

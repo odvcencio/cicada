@@ -197,6 +197,23 @@ func ResolvePluginPath(path string) (string, error) {
 	return "", fmt.Errorf("no compatible plugin binary in %s for %s/%s", abs, runtime.GOOS, runtime.GOARCH)
 }
 
+// ModuleIdentity returns the catalog name and format for a resolved binary,
+// including a binary inside a platform-specific bundle.
+func ModuleIdentity(binary string) (name, format string) {
+	for path := binary; ; path = filepath.Dir(path) {
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".component", ".clap", ".vst3":
+			base := filepath.Base(path)
+			return strings.TrimSuffix(base, filepath.Ext(base)), pluginFormat(path)
+		}
+		if filepath.Dir(path) == path {
+			break
+		}
+	}
+	base := filepath.Base(binary)
+	return strings.TrimSuffix(base, filepath.Ext(base)), pluginFormat(binary)
+}
+
 func pluginFormat(binary string) string {
 	dir := filepath.Dir(binary)
 	if filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {

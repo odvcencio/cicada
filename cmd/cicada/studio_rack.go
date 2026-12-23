@@ -134,6 +134,31 @@ func (s *studio) rackCommand(w http.ResponseWriter, r *http.Request, req soundRe
 	case "load_plugin", "load_preset", "save_preset", "add_insert", "move_insert", "remove_insert", "set_param", "bypass", "restart":
 		s.editRack(w, r, m, req, saved, source)
 		return
+	case "export_rack":
+		if live != nil {
+			saved, err = s.storeRack(m, req.Track, nil, "")
+			if err != nil {
+				studioPluginError(w, 409, "rack_store", err.Error())
+				return
+			}
+		}
+		bindings, err := s.savedBindings()
+		if err != nil {
+			studioPluginError(w, 409, "binding_store", err.Error())
+			return
+		}
+		doc, err := portableRack(saved, bindings)
+		if err != nil {
+			studioPluginError(w, 422, "rack_file", err.Error())
+			return
+		}
+		sha, err := s.writeRackFile(req.Preset, req.Library, doc)
+		if err != nil {
+			studioPluginError(w, 422, "rack_file", err.Error())
+			return
+		}
+		studioJSON(w, 200, map[string]any{"file": req.Preset + rackExtension, "library": req.Library, "sha256": sha, "rack": saved.view(m)})
+		return
 	case "forget_rack":
 		if saved == nil || live != nil {
 			studioPluginError(w, 409, "rack_conflict", "close the rack before forgetting its saved state")

@@ -17,11 +17,12 @@ import (
 // or first effect followed by synchronous effect workers. Extra inserts never
 // add a pipeline block or run a worker RPC on the audio callback.
 type Insert struct {
-	ID         uint64
-	Name       string
-	Slot       *Slot
-	Parameters []claphost.ParameterInfo
-	Bypass     bool
+	ID              uint64
+	Name            string
+	Vendor, Version string
+	Slot            *Slot
+	Parameters      []claphost.ParameterInfo
+	Bypass          bool
 }
 
 type insertChain struct{ effects []Insert }
@@ -103,7 +104,7 @@ func (s *Slot) AddPinnedInsert(ctx context.Context, path string, desc claphost.P
 		return 0, fmt.Errorf("the track was closed or has no free insert slots")
 	}
 	id := nextInsertID.Add(1)
-	s.publishInserts(append(effects, Insert{ID: id, Name: desc.Name, Parameters: desc.Parameters, Slot: device}))
+	s.publishInserts(append(effects, Insert{ID: id, Name: desc.Name, Vendor: desc.Vendor, Version: desc.Version, Parameters: desc.Parameters, Slot: device}))
 	return id, nil
 }
 

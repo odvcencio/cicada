@@ -22,7 +22,8 @@ import (
 const pluginPreviewSchema = "cicada.plugin.preview.v1"
 
 type studioPluginSlotMetadata struct {
-	Parameters []claphost.ParameterInfo `json:"parameters,omitempty"`
+	Vendor, Version string                   `json:"-"`
+	Parameters      []claphost.ParameterInfo `json:"parameters,omitempty"`
 }
 
 type studioPluginManager struct {
@@ -965,7 +966,7 @@ func (s *studio) openLiveRack(ctx context.Context, mgr *studioPluginManager, tra
 		return "preview_failed", err
 	}
 	mgr.mu.Lock()
-	mgr.meta[track] = studioPluginSlotMetadata{Parameters: desc.Parameters}
+	mgr.meta[track] = studioPluginSlotMetadata{Vendor: desc.Vendor, Version: desc.Version, Parameters: desc.Parameters}
 	mgr.mu.Unlock()
 	warning := s.recallBindings(mgr, track, -1)
 	mgr.bindTransport(s.transport)

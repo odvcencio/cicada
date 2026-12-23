@@ -2595,6 +2595,21 @@ plugins before closing Studio. A failed capture leaves the previous save
 intact. Missing or changed plugins and damaged state block loading the
 chain. These controls leave the score and Undo history unchanged.
 
+**Share a plugin rack**
+
+```json
+{"action":"export_rack","track":"bass","preset":"Space Echo","revision":"<revision>","rack_id":"<rack_id>","slot_generation":7}
+```
+
+`export_rack` captures the live devices or uses the last closed rack.
+It creates `racks/Space Echo.cicadarack` beside the score. Use a fresh
+name without the extension. Set `library:true` to share a rack across
+projects in the local Studio profile. `rack_files` lists `presets` in
+the chosen folder. The export reply includes the file's SHA-256.
+The 64 MiB file limit includes embedded plugin state. Share files only
+with people you trust. State can contain private plugin data and references
+to external samples. Install plugins and sample libraries separately.
+
 **Resume a saved binding**
 
 Both `bind` and `bind_presets` return `persisted: true` when saved.

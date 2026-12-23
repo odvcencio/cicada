@@ -26,6 +26,9 @@ type pluginPreset struct {
 }
 
 type presetStage struct {
+	Vendor     string                    `json:"vendor,omitempty"`
+	Version    string                    `json:"version,omitempty"`
+	Controls   map[uint32]string         `json:"controls,omitempty"`
 	Snapshot   []clap.ParamValue         `json:"snapshot,omitempty"`
 	Automation []claphost.AutomationLane `json:"automation,omitempty"`
 	Plugin     string                    `json:"plugin"`
