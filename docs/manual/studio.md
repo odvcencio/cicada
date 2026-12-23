@@ -427,6 +427,30 @@ choose a replacement. A track that is frozen or missing will not reopen
 its rack automatically. Agents can [manage racks through
 `studio_sound`](agents.md#the-mcp-server).
 
+#### Move a rack between projects or computers
+
+1. Under **Share rack**, give it a new name. Choose **Library** to use it
+   in other projects on this computer. Choose **Project** to write a
+   `.cicadarack` file in `racks/` beside the score. Click **Export rack**.
+2. For a transfer, copy that file to `racks/` beside the destination
+   score. Install the same plugins in the same formats on that computer.
+   Plugin state can contain private information or refer to samples.
+   Move the samples separately and open files only from trusted sources.
+3. In **Plugin racks**, pick the file and a track, then **Review import**.
+   Close any running rack on that track first. To repair an existing
+   closed rack, use **Check plugins** instead.
+4. Review the installed versions. A Windows VST3 can match its Mac VST3
+   build. For a changed or unknown version, **Try saved state** asks the
+   device to restore it. **Controls only** omits the private state.
+   **Reset device** drops settings and mappings. **Drop insert** removes
+   that stage. Choose **Check choices** after making changes.
+5. Confirm the import, including any replacements, then choose **Open rack**.
+   Automatic loading stays off. Bindings wait for matching macros in the
+   new score. Keep the original file in case you need to try another build.
+
+An agent can also [find a moved plugin or choose a substitute](agents.md#the-mcp-server).
+An Audio Unit needs macOS. A substitute starts with its own defaults.
+
 ### Hosted plugin macros
 
 Start a plugin preview, then open **Hosted plugin macros** in **Live**.

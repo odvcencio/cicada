@@ -74,6 +74,11 @@ func (s *studioApp) mutation(path string, payload func(map[string]string) (any, 
 			}
 			return err
 		}
+		if path == "/api/sound" {
+			if handled, err := s.rackTransferResponse(ctx, response); handled {
+				return err
+			}
+		}
 		if path == "/api/files" && ctx.FormData["intent"] == "check" {
 			var checked struct {
 				Valid       bool                  `json:"valid"`

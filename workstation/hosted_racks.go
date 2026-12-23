@@ -45,7 +45,7 @@ func savedRackPayload(f map[string]string) (any, error) {
 }
 
 func (s *studioApp) savedRackControls(v workspace, csrf string, rack macroRack) gosx.Node {
-	if len(rack.Racks) == 0 && rack.RackError == "" {
+	if len(rack.Racks) == 0 && rack.RackError == "" && len(rack.Files) == 0 && rack.Review == nil && rack.FileWarning == "" {
 		return gosx.Fragment()
 	}
 	lines := []gosx.Node{gosx.El("summary", gosx.Text("Plugin racks"))}
@@ -53,6 +53,15 @@ func (s *studioApp) savedRackControls(v workspace, csrf string, rack macroRack) 
 		lines = append(lines, gosx.El("p", gosx.Attrs(gosx.Attr("role", "alert")), gosx.Text(rack.RackError)))
 	}
 	lines = append(lines, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Studio saves one rack per track on this computer. Only enable automatic loading for plugins you trust.")))
+	if rack.FileWarning != "" {
+		lines = append(lines, gosx.El("p", gosx.Text(rack.FileWarning)))
+	}
+	if rack.Review != nil {
+		lines = append(lines, s.rackReviewControls(v, csrf, rack.Review))
+	}
+	if len(rack.Files) > 0 {
+		lines = append(lines, s.chooseRackFile(v, csrf, rack))
+	}
 	for _, r := range rack.Racks {
 		var parts []string
 		lanes := 0
@@ -90,7 +99,7 @@ func (s *studioApp) savedRackControls(v workspace, csrf string, rack macroRack) 
 			gosx.El("p", gosx.Text(strings.Join(parts, " → "))),
 		}
 		if r.Generation == 0 {
-			fields = append(fields, form(submit("command", "load_rack", "Open rack")),
+			fields = append(fields, form(submit("command", "load_rack", "Open rack"), submit("command", "plan_import", "Check plugins")),
 				gosx.El("details", gosx.El("summary", gosx.Text("Remove saved rack")),
 					gosx.El("p", gosx.Text("This deletes the saved chain and its state. Named presets and macro bindings stay available.")),
 					form(submit("command", "forget_rack", "Forget rack"))))
@@ -101,7 +110,14 @@ func (s *studioApp) savedRackControls(v workspace, csrf string, rack macroRack) 
 			}
 			fields = append(fields, form(submit("command", "save_rack", "Save now"), toggle, submit("command", "close_rack", "Save and close")))
 		}
+		fields = append(fields, gosx.El("details", gosx.El("summary", gosx.Text("Share rack")),
+			form(field("Rack name", textInput("preset", "")), field("Save to", selectInput("folder", "Project", []string{"Project", "Library"})), submit("command", "export_rack", "Export rack")),
+			gosx.El("p", gosx.Text("Project saves a .cicadarack file in racks/ beside the score. Library shares it with other projects on this computer."))))
 		lines = append(lines, gosx.El("section", gosx.Attrs(gosx.Attr("data-rack-track", r.Track)), gosx.Fragment(fields...)))
 	}
-	return gosx.El("details", gosx.Attrs(gosx.Attr("class", "editor-fields"), gosx.BoolAttr("data-plugin-racks")), gosx.Fragment(lines...))
+	attrs := gosx.Attrs(gosx.Attr("class", "editor-fields"), gosx.BoolAttr("data-plugin-racks"))
+	if rack.Review != nil {
+		attrs = append(attrs, gosx.BoolAttr("open"))
+	}
+	return gosx.El("details", attrs, gosx.Fragment(lines...))
 }

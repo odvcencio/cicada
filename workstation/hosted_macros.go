@@ -24,6 +24,9 @@ type savedControl struct {
 }
 
 type macroRack struct {
+	Files        []string       `json:"-"`
+	Review       *rackReview    `json:"-"`
+	FileWarning  string         `json:"-"`
 	Racks        []savedRack    `json:"saved_racks"`
 	RackError    string         `json:"rack_error"`
 	Saved        []savedControl `json:"saved_bindings"`
@@ -51,6 +54,8 @@ type macroRack struct {
 
 func hostedMacroPayload(f map[string]string) (any, error) {
 	switch f["command"] {
+	case "export_rack", "plan_import", "import_rack", "replace_rack":
+		return rackTransferPayload(f)
 	case "load_rack", "save_rack", "close_rack", "forget_rack", "resume_on", "resume_off":
 		return savedRackPayload(f)
 	}
@@ -101,6 +106,7 @@ func (s *studioApp) hostedMacroControls(ctx *server.Context, v workspace, csrf s
 	if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/sound", map[string]string{"action": "rack"}, &rack); err != nil {
 		return gosx.Fragment()
 	}
+	s.loadRackFiles(ctx.Request, v, &rack)
 	controls := s.savedRackControls(v, csrf, rack)
 	if v.Project.Edition != 2 || len(rack.Stages) == 0 && len(rack.Saved) == 0 && rack.BindingError == "" {
 		return controls
