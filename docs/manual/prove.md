@@ -155,7 +155,7 @@ numbers behind the sentence:
 
 ```json
 {"schema": "cicada.prove.v1", "ok": true, "proved": false,
- "thresholds": {"cents": 25, "fundamental_floor_db": -6, "partial_floor_db": -12, "share_percent": 95, "partial_cents": 35, "tail_ms": 1000, "min_cycles": 16, "kick_cents": 35, "strict": false},
+ "thresholds": {"cents": 25, "fundamental_floor_db": -6, "partial_floor_db": -12, "share_percent": 95, "partial_cents": 35, "tail_ms": 1000, "min_cycles": 16, "solo_min_cycles": 8, "solo_stability_cents": 5, "kick_cents": 35, "strict": false},
  "guarantees": [
   {"id": "rhythm.explained", "kind": "exact", "proved": true, "checked": 14, "failed": 0},
   {"id": "rhythm.order", "kind": "exact", "proved": true, "checked": 14, "failed": 0},
@@ -387,9 +387,14 @@ chord step counts as one note for each pitch. For each note:
 1. **Window.** From 15 ms after the note starts to 5 ms before its gate ends,
    but no later than the longer of 400 ms and 15 ms plus 20 cycles of the
    written pitch after the note starts (a C1 gets up to 627 ms), and no less
-   than 60 ms long. Ticks become samples through the song's tempo map. A
-   window that holds fewer than 16 cycles of the written pitch is skipped
-   (`short`): a peak cannot be placed within 25 cents from a handful of cycles.
+   than 60 ms long. Ticks become samples through the song's tempo map.
+   The standard window needs 16 cycles of the written pitch. For 8 to 16
+   cycles, the note must sound alone on its track and the window must fit
+   inside its trimmed gate. Cicada compares the full window with its first
+   and last three quarters. The strongest peak must stay within 5 cents
+   across all three. They must agree on whether the written pitch sounds.
+   If only the loudness or harmonic check disagrees, Cicada skips that
+   check alone. A stable detuned note can still fail.
 2. **Signal.** The track's own rendered signal, before the buses and the
    master, with its inserts: left plus right, halved. A sample that is not a
    number fails the render (exit 1, an error that names the track).
@@ -537,8 +542,8 @@ proves nothing and fails nothing). The quarter rule only turns a pass into
 `not_measured`: a track that fails on judged notes is reported failing, with
 witnesses, however many notes are shared. There are two ways out, and the first
 is the better one: play one note of the track alone for at least 16 cycles of
-its pitch (the witness says how many milliseconds that is at the track's lowest
-note), so that the gate has a note to judge; or name the track in `--unmeasured`.
+its pitch (the witness includes 20 ms for the attack and release cuts
+and a margin for sample rounding at the track's lowest note), so that the gate has a note to judge; or name the track in `--unmeasured`.
 A track that is an effect goes in `--unpitched` instead.
 
 ### The release tail
@@ -770,16 +775,17 @@ not proved: 1 of 10 guarantees fail (kick_off_key.cicada, revision 9237371b)
 | `--tail` | 1000 | 0 to 10000 | milliseconds |
 | `--kick-cents` | 35 | 5 to 50 | cents |
 
-Every threshold in force is echoed in `thresholds`, with `min_cycles`, the 16
-cycles a window must hold, which has no flag. Do not move a threshold to
-make a song pass: they say what a partial or a pitch must be, and a voice
-that fails them is usually a voice that sounds another pitch (the limits below
-list what else can fail one).
+The JSON `thresholds` include `min_cycles` (16 for a standard window),
+`solo_min_cycles` (8 for an isolated note) and `solo_stability_cents` (5).
+These three settings are fixed. Each track row reports `short_windows`
+when any measured notes used the shorter check. This count is part of
+`measured` and includes both passing and failing notes.
 
 ### What a skip is
 
 A note or kick is skipped, not judged, when it cannot be judged fairly. Each
-skip is counted under `skipped_by_reason`. A note with no sound in its window on
+skip is counted under `skipped_by_reason` for the statement and for each
+track that had skips. A note with no sound in its window on
 a track that is not muted is not skipped: it fails `pitch.sounds_written` with the
 witness "no sound in the note's window", and the other two statements do not
 judge it.
@@ -789,7 +795,8 @@ judge it.
 | `silent` | the window's loudest sample is under -80 dBFS (or no peak stands in the range read) on a track the score mutes (`mute = on`) |
 | `past_end` | the window lies past the end of the render |
 | `slide` | the note starts with a slide from the note before |
-| `short` | the window holds fewer than 16 cycles of the written pitch |
+| `short` | fewer than 8 cycles, or a window under 16 cycles that includes another note or extends past the trimmed gate |
+| `unstable` | the dominant peak moves more than 5 cents or the short windows disagree on the result |
 | `unresolved` | another sounding note lies within 150 cents of this one, and the window is shorter than 4 over the difference of their two frequencies in Hz, so the two peaks cannot be told apart |
 | `shared` | for one statement only: the note's partials cannot be told apart from those of the other notes (see above) |
 | `unsettled` | a kick hit whose two halves of the window differ by more than `--kick-cents` |
@@ -857,11 +864,11 @@ proved      melody.key                32 notes
 proved      melody.reasons            32 notes
 proved      harmony.rules             32 notes
 NOT PROVED  pitch.sounds_written      1 of 3 tracks fails: close none measured, 34 skipped (12 unresolved, 16 silent, 2 slide, 4 short)
-            close: none of its 16 notes could be measured (12 unresolved, 4 short); hold one note of this track for at least 16 cycles (62 ms at its lowest note), or name the track in --unmeasured (in --unpitched if it is an effect)
+            close: none of its 16 notes could be measured (12 unresolved, 4 short); hold one note of this track for at least 16 cycles (82 ms at its lowest note), or name the track in --unmeasured (in --unpitched if it is an effect)
 NOT PROVED  pitch.loudest_is_written  1 of 3 tracks fails: close none measured, 34 skipped (12 unresolved, 16 silent, 2 slide, 4 short)
-            close: none of its 16 notes could be measured (12 unresolved, 4 short); hold one note of this track for at least 16 cycles (62 ms at its lowest note), or name the track in --unmeasured (in --unpitched if it is an effect)
+            close: none of its 16 notes could be measured (12 unresolved, 4 short); hold one note of this track for at least 16 cycles (82 ms at its lowest note), or name the track in --unmeasured (in --unpitched if it is an effect)
 NOT PROVED  pitch.harmonic_partials   1 of 3 tracks fails: close none measured, 34 skipped (12 unresolved, 16 silent, 2 slide, 4 short)
-            close: none of its 16 notes could be measured (12 unresolved, 4 short); hold one note of this track for at least 16 cycles (62 ms at its lowest note), or name the track in --unmeasured (in --unpitched if it is an effect)
+            close: none of its 16 notes could be measured (12 unresolved, 4 short); hold one note of this track for at least 16 cycles (82 ms at its lowest note), or name the track in --unmeasured (in --unpitched if it is an effect)
 proved      pitch.kick_in_key         no kick drum hit to measure
 not proved: 3 of 10 guarantees fail (skips.cicada, revision b27563e3)
 ```

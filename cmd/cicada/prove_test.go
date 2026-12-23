@@ -44,6 +44,8 @@ type proveDoc struct {
 		PartialCents       float64 `json:"partial_cents"`
 		TailMs             float64 `json:"tail_ms"`
 		MinCycles          int     `json:"min_cycles"`
+		SoloMinCycles      int     `json:"solo_min_cycles"`
+		SoloStabilityCents float64 `json:"solo_stability_cents"`
 		KickCents          float64 `json:"kick_cents"`
 		Strict             bool    `json:"strict"`
 	} `json:"thresholds"`
@@ -98,6 +100,8 @@ type proveRowDoc struct {
 	Track              string         `json:"track"`
 	State              string         `json:"state"`
 	Measured           int            `json:"measured"`
+	ShortWindows       int            `json:"short_windows"`
+	SkippedByReason    map[string]int `json:"skipped_by_reason"`
 	Failed             int            `json:"failed"`
 	Skipped            int            `json:"skipped"`
 	Shared             int            `json:"shared"`
@@ -1094,6 +1098,53 @@ func TestProveStarterIsProvedWithNoFlag(t *testing.T) {
 	}
 }
 
+func TestProveShortBassPassAndFail(t *testing.T) {
+	const score = `cicada 2
+tempo 120
+key a minor
+instrument sub {
+ voice poly { out = sine(pitch * 1.0) * env(gate,300ms) * 0.12 }
+}
+track bass sub {}
+pattern pulse performance length=3840ticks {
+ note 33 at=0ticks length=408ticks velocity=96;
+ note 33 at=1920ticks length=120ticks velocity=96;
+}
+scene a { bass=pulse }
+song { a }
+`
+	for _, sharp := range []bool{false, true} {
+		src := score
+		if sharp {
+			src = strings.Replace(src, "* 1.0", "* 1.03", 1)
+		}
+		path := proveTempScore(t, src)
+		code, doc, out := proveJSON(t, path)
+		wantExit, wantFailed := 0, 0
+		if sharp {
+			wantExit, wantFailed = 3, 1
+		}
+		if code != wantExit || doc.Proved == sharp {
+			t.Fatalf("sharp=%v exit %d: %.1200s", sharp, code, out)
+		}
+		row := doc.row(t, "pitch.sounds_written", "bass")
+		if row.Measured != 1 || row.ShortWindows != 1 || row.Skipped != 1 || row.SkippedByReason["short"] != 1 || row.Proved == sharp || row.Failed != wantFailed || doc.Thresholds.SoloMinCycles != 8 || doc.Thresholds.SoloStabilityCents != 5 {
+			t.Errorf("sharp=%v %+v %+v", sharp, row, doc.Thresholds)
+		}
+		if sharp {
+			if len(row.Witnesses) != 1 || !strings.Contains(row.Witnesses[0].Message, "no peak within") {
+				t.Errorf("missing detuning witness %+v", row)
+			}
+			code, doc, _ = proveJSON(t, path, "--unmeasured", "bass")
+			if code != 2 || doc.Error == nil || doc.Error.Code != "measured_track" {
+				t.Fatal("waived a measured failure", code, doc.Error)
+			}
+		} else if code, text, _ := runProve(path); code != 0 || !strings.Contains(text, "1 measured in short windows") {
+			t.Errorf("missing coverage: %s", text)
+		}
+	}
+}
+
 func TestProveUnmeasuredAcceptsATrackTheGateCannotMeasure(t *testing.T) {
 	path := proveTempScore(t, proveStarter(true))
 	code, doc, out := proveJSON(t, path)
@@ -1104,7 +1155,7 @@ func TestProveUnmeasuredAcceptsATrackTheGateCannotMeasure(t *testing.T) {
 	if row.State != "not_measured" || row.Proved || row.SharePercent != nil || row.Skipped != 48 || len(row.Witnesses) != 1 {
 		t.Fatalf("bass = %+v", row)
 	}
-	want := "bass: none of its 48 notes could be measured (48 short); hold one note of this track for at least 16 cycles (184 ms at its lowest note), or name the track in --unmeasured (in --unpitched if it is an effect)"
+	want := "bass: none of its 48 notes could be measured (48 short); hold one note of this track for at least 16 cycles (204 ms at its lowest note), or name the track in --unmeasured (in --unpitched if it is an effect)"
 	if row.Witnesses[0].Message != want {
 		t.Errorf("witness = %q, want %q", row.Witnesses[0].Message, want)
 	}

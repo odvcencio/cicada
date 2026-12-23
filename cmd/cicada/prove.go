@@ -297,6 +297,8 @@ type proveThresholds struct {
 	PartialCents       float64 `json:"partial_cents"`
 	TailMs             float64 `json:"tail_ms"`
 	MinCycles          int     `json:"min_cycles"`
+	SoloMinCycles      int     `json:"solo_min_cycles"`
+	SoloStabilityCents float64 `json:"solo_stability_cents"`
 	KickCents          float64 `json:"kick_cents"`
 	Strict             bool    `json:"strict"`
 }
@@ -318,16 +320,18 @@ type proveGuarantee struct {
 
 // proveTrackRow is one track's result for a measured guarantee. state is
 // "measured", or "not_measured" when no note or hit of the track was measured;
-// share_percent is then null.
+// share_percent is null when no notes were judged.
 type proveTrackRow struct {
-	Track        string   `json:"track"`
-	State        string   `json:"state"`
-	Measured     int      `json:"measured"`
-	Failed       int      `json:"failed"`
-	Skipped      int      `json:"skipped"`
-	Shared       int      `json:"shared"` // notes skipped as shared for this guarantee
-	SharePercent *float64 `json:"share_percent"`
-	Proved       bool     `json:"proved"`
+	Track           string         `json:"track"`
+	State           string         `json:"state"`
+	Measured        int            `json:"measured"`
+	ShortWindows    int            `json:"short_windows,omitempty"`
+	SkippedByReason map[string]int `json:"skipped_by_reason,omitempty"`
+	Failed          int            `json:"failed"`
+	Skipped         int            `json:"skipped"`
+	Shared          int            `json:"shared"` // notes skipped as shared for this guarantee
+	SharePercent    *float64       `json:"share_percent"`
+	Proved          bool           `json:"proved"`
 	// ExplainedByRinging counts the measured notes that have a peak only a
 	// ringing note explains; it is on the rows of pitch.harmonic_partials.
 	ExplainedByRinging *int           `json:"explained_by_ringing,omitempty"`
@@ -616,7 +620,7 @@ func buildProveDocument(report *scoretheory.Report, pitch *scoreaudition.PitchRe
 
 // thresholdsOf is the thresholds in force for the arguments.
 func thresholdsOf(args proveArgs) proveThresholds {
-	return proveThresholds{Cents: args.opts.Cents, FundamentalFloorDB: args.opts.FundamentalFloorDB, PartialFloorDB: args.opts.PartialFloorDB, SharePercent: args.share, PartialCents: args.opts.PartialCents, TailMs: args.opts.TailMs, MinCycles: scoreaudition.PitchMinCycles, KickCents: args.opts.KickCents, Strict: args.strict}
+	return proveThresholds{Cents: args.opts.Cents, FundamentalFloorDB: args.opts.FundamentalFloorDB, PartialFloorDB: args.opts.PartialFloorDB, SharePercent: args.share, PartialCents: args.opts.PartialCents, TailMs: args.opts.TailMs, MinCycles: scoreaudition.PitchMinCycles, SoloMinCycles: scoreaudition.PitchSoloMinCycles, SoloStabilityCents: scoreaudition.PitchSoloStabilityCents, KickCents: args.opts.KickCents, Strict: args.strict}
 }
 
 // emptyDeclared is the declarations of a document of a score that was not read.
@@ -920,6 +924,7 @@ func fillRow(g *proveGuarantee, track string, items []measuredItem, share float6
 			row.Witnesses = append(row.Witnesses, it.witness())
 		}
 	}
+	row.SkippedByReason = skips
 	row.Shared = skips[scoreaudition.PitchSkipShared]
 	reasonText := func() string {
 		reasons := make([]string, 0, len(skips))
@@ -996,8 +1001,11 @@ func measuredGuarantees(report *scoretheory.Report, pitch *scoreaudition.PitchRe
 		var rows []proveTrackRow
 		for _, track := range pitch.Tracks {
 			var items []measuredItem
-			ringing := 0
+			ringing, short := 0, 0
 			for _, n := range byTrack[track] {
+				if n.ShortWindow && spec.skip(n) == "" {
+					short++
+				}
 				n := n
 				items = append(items, measuredItem{skip: spec.skip(n), pass: spec.passes(n), witness: func() proveWitness {
 					return measuredWitness(n, spec.witness(n, args), spec.own)
@@ -1007,6 +1015,7 @@ func measuredGuarantees(report *scoretheory.Report, pitch *scoreaudition.PitchRe
 				}
 			}
 			row := fillRow(g, track, items, args.share, slices.Contains(args.unmeasured, track), lowestWritten(byTrack[track]))
+			row.ShortWindows = short
 			if spec.id == "pitch.harmonic_partials" {
 				row.ExplainedByRinging = &ringing
 			}
@@ -1236,6 +1245,13 @@ func proveSummaryText(g proveGuarantee) string {
 		}
 		return fmt.Sprintf("%d of %d %s fail%s", g.Failed, g.Checked, g.unit, skipped)
 	}
+	short := 0
+	for _, row := range g.Tracks {
+		short += row.ShortWindows
+	}
+	if short > 0 {
+		skipped = fmt.Sprintf(", %d measured in short windows", short) + skipped
+	}
 	if g.Checked == 0 && len(g.Tracks) == 0 {
 		if g.noun == "kick hits" {
 			return "no kick drum hit to measure"
@@ -1282,7 +1298,7 @@ func notMeasuredMessage(track string, skipped int, noun, id, reasons string, low
 	if lowestHz <= 0 {
 		return why + "name the track in --unpitched if it is not meant to be heard as " + noun
 	}
-	ms := int(math.Ceil(scoreaudition.PitchMinCycles / lowestHz * 1000))
+	ms := scoreaudition.PitchHoldMillis(lowestHz)
 	return why + fmt.Sprintf("hold one note of this track for at least %d cycles (%d ms at its lowest note), or name the track in --unmeasured (in --unpitched if it is an effect)", scoreaudition.PitchMinCycles, ms)
 }
 

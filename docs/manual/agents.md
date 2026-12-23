@@ -1621,7 +1621,7 @@ The top-level keys are `schema`, `ok`, `proved`, `score` (`path`, `revision`,
 declarations of `cicada theory`, `unpitched`, the tracks named in
 `--unpitched`, and `unmeasured`, those named in `--unmeasured`), `thresholds` (`cents`, `fundamental_floor_db`,
 `partial_floor_db`, `share_percent`, `partial_cents`, `tail_ms`, `min_cycles`,
-`kick_cents` and `strict`, as in force), `guarantees`, `noted`, `voices`,
+`solo_min_cycles`, `solo_stability_cents`, `kick_cents` and `strict`, as in force), `guarantees`, `noted`, `voices`,
 `kicks`, `unpitched_by_voice` and `limits`. Every list is present, and is `[]` when empty.
 
 `guarantees` holds ten objects in a fixed order: `rhythm.explained`,
@@ -1629,18 +1629,26 @@ declarations of `cicada theory`, `unpitched`, the tracks named in
 `harmony.rules`, `pitch.sounds_written`, `pitch.loudest_is_written`, `pitch.harmonic_partials` and `pitch.kick_in_key`.
 Each has `id`, `kind` (`exact` or `measured`),
 `statement`, `proved`, `checked`, `failed`, `skipped`, `skipped_by_reason` (a
-count for each reason that occurred, of `silent`, `past_end`, `slide`, `short`,
+count for each reason that occurred, of `silent`, `past_end`, `slide`, `short`, `unstable`,
 `unresolved`, `shared`, `no_sound`, `crowded` and `unsettled`, for a measured
 guarantee; `checked`, `failed`, `skipped` and the share are counted for each
 statement separately, since a note can be `shared` for one; for an exact one the reasons `no_written_step`,
 `step_length_unknown`, `free_pattern`, `fx_or_audio_track`, `unwritten_hit`,
 `skipped_lane` and `not_read`), `witnesses` (up to 8 of the
-failures, first first) and `tracks`. For a measured guarantee `tracks` has one
+failures, earliest first) and `tracks`. For a measured guarantee `tracks` has one
 row for each measured track, with `track`, `measured`, `failed`, `skipped`,
 `shared`, `share_percent` (passes divided by passes plus fails; null when nothing
 was measured), `state` (`measured`, or `not_measured` when no note was judged
 for the statement or fewer than a quarter of its judged and shared notes were judged), `proved`, for `pitch.harmonic_partials` `explained_by_ringing`,
-and that track's own `witnesses`; for an exact one it is `[]`. A witness has `track`, `message` (one sentence) and, where they apply,
+and that track's own `witnesses`. The optional `short_windows` counts
+measured notes including failures that used the isolated-note check.
+Below `min_cycles` (16), a note needs at least `solo_min_cycles` (8)
+inside its trimmed gate. The three windows must agree on the verdict
+and their strongest peaks must stay within `solo_stability_cents` (5).
+Check each row's `skipped_by_reason` when `skipped` is positive. A
+`short` note lacked a usable window. An `unstable` note gave conflicting
+measurements. Both are excluded from the pass rate. For an exact
+guarantee `tracks` is `[]`. A witness has `track`, `message` (one sentence) and, where they apply,
 `pattern`, `bar`, `beat` (from 1), `tick`, `step` (from 0), `note`,
 `written_hz`, `offset_cents`, `written_vs_loudest_db`, `loudest` and, for
 `pitch.loudest_is_written`, `own_loudest` and `written_vs_own_db` (the loudest octave of the written note against it), for
@@ -1666,7 +1674,7 @@ This score has one note outside A minor. The block shows part of the output:
   "proved": false,
   "score": {"path": "theory.cicada", "revision": "7e9ebc364c00adfdeca7bf9a9aee0fe968487fd30070171208ea67fef0df154c", "key": "a minor", "tempo_milli": 100000, "meter": "4/4", "from_bar": 1, "bars_read": 2},
   "declared": {"unpitched": [], "unmeasured": []},
-  "thresholds": {"cents": 25, "fundamental_floor_db": -6, "partial_floor_db": -12, "share_percent": 95, "partial_cents": 35, "tail_ms": 1000, "min_cycles": 16, "kick_cents": 35, "strict": false},
+  "thresholds": {"cents": 25, "fundamental_floor_db": -6, "partial_floor_db": -12, "share_percent": 95, "partial_cents": 35, "tail_ms": 1000, "min_cycles": 16, "solo_min_cycles": 8, "solo_stability_cents": 5, "kick_cents": 35, "strict": false},
   "guarantees": [
     {"id": "rhythm.explained", "kind": "exact", "proved": true, "checked": 20, "failed": 0},
     {"id": "rhythm.order", "kind": "exact", "proved": true, "checked": 20, "failed": 0},

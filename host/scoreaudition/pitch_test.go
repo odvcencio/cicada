@@ -522,7 +522,7 @@ func TestPitchShortNoteIsInItsOwnSoundingSet(t *testing.T) {
 	}
 }
 
-// A window with fewer than 16 cycles of the written pitch is skipped as short.
+// A window with fewer than eight cycles cannot support the isolated-note check.
 func TestPitchShortWindowIsSkipped(t *testing.T) {
 	s := newSynthTrack(t)
 	sig := synth(testRate, 1, tone{87.31, 0})
