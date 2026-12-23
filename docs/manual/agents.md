@@ -2610,6 +2610,53 @@ The 64 MiB file limit includes embedded plugin state. Share files only
 with people you trust. State can contain private plugin data and references
 to external samples. Install plugins and sample libraries separately.
 
+**Import or repair a rack**
+
+1. Copy a trusted file into `racks/` beside the receiving score, or set
+   `library:true` for a file in the local library. Read `rack` on the
+   destination. Close any live rack and refresh its `rack_id`. Omit
+   `rack_id` for an empty track.
+2. Call `plan_import`. Omit `preset` to repair this track’s saved rack
+   in place. Planning inspects matching installed devices in workers
+   without loading the file’s state or changing the track.
+
+```json
+{"action":"plan_import","track":"bass","revision":"<revision>","preset":"Space Echo"}
+```
+
+3. Check each zero-based `stage`. `exact` matches the saved binary.
+   `platform_match` matches the format, class, product, vendor and version
+   across operating systems or architectures. A new platform still needs
+   the plugin installed in the original format.
+4. For `missing` or `ambiguous`, use `plugins` and `inspect_plugin`,
+   then pass the chosen `plugin_key` under `resolve`. For
+   `version_mismatch`, `version_unknown` or `binary_changed`, review the
+   installed identity and choose a policy. Run `plan_import` again.
+   This example accepts the head’s new version and drops a missing insert.
+
+```json
+{"action":"plan_import","track":"bass","revision":"<revision>","preset":"Space Echo","resolve":{"0":{"plugin_key":"<key>","policy":"accept"},"1":{"policy":"skip"}}}
+```
+
+| Policy | Effect |
+| --- | --- |
+| `accept` | Try the saved state on this build of the same product. |
+| `controls_only` | Discard opaque state. Keep compatible controls, lanes and bindings. |
+| `reset` | Use defaults, dropping the device’s controls, lanes, bindings and state. Required for a different product. Include `plugin_id` to choose another class. |
+| `skip` | Omit an insert and all its settings. The head cannot be skipped. |
+
+5. Review `missing_macros`, `replaced_bindings` and any discarded data
+   with the user. Missing macros leave their bindings inactive. If `ready`
+   is true, repeat the exact request with `action:"import_rack"` and
+   the returned `plan_id`. Include `replace:true` only to authorize
+   `replace_required`. Replan after a change to the file, choices,
+   installations, bindings, rack or score.
+6. Import tests the complete chain in temporary workers, pins local
+   binaries and saves a closed rack with startup disabled. If a device
+   rejects its state, the previous save remains available. Use `load_rack`
+   with the new `rack_id` to hear it. Keep the original file for retries.
+   A successful restore cannot guarantee identical sound on two platforms.
+
 **Resume a saved binding**
 
 Both `bind` and `bind_presets` return `persisted: true` when saved.

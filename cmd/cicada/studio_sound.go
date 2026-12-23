@@ -91,37 +91,39 @@ func macroLane(p *project.Project, name string) (project.AutomationLane, bool) {
 }
 
 type soundRequest struct {
-	Library        bool     `json:"library,omitempty"`
-	PluginKey      string   `json:"plugin_key,omitempty"`
-	PluginID       string   `json:"plugin_id,omitempty"`
-	Query          string   `json:"query,omitempty"`
-	Preset         string   `json:"preset,omitempty"`
-	Mode           string   `json:"mode,omitempty"`
-	Value          *float64 `json:"value,omitempty"`
-	Bypass         *bool    `json:"bypass,omitempty"`
-	Step           int      `json:"step,omitempty"`
-	RackID         string   `json:"rack_id,omitempty"`
-	Resume         *bool    `json:"resume,omitempty"`
-	BindingID      string   `json:"binding_id,omitempty"`
-	SlotGeneration uint64   `json:"slot_generation,omitempty"`
-	InsertID       uint64   `json:"insert_id,omitempty"`
-	ParamID        *uint32  `json:"param_id,omitempty"`
-	From           *float64 `json:"from,omitempty"`
-	To             *float64 `json:"to,omitempty"`
-	Curve          string   `json:"curve,omitempty"`
-	Track          string   `json:"track,omitempty"`
-	PresetA        string   `json:"preset_a,omitempty"`
-	PresetB        string   `json:"preset_b,omitempty"`
-	Position       float64  `json:"position,omitempty"`
-	SmoothMS       *float64 `json:"smooth_ms,omitempty"`
-	Action         string   `json:"action"`
-	Macro          string   `json:"macro,omitempty"`
-	TakeID         string   `json:"take_id,omitempty"`
-	Replace        bool     `json:"replace,omitempty"`
-	Revision       string   `json:"revision,omitempty"`
-	SourceRevision string   `json:"source_revision,omitempty"`
-	Generation     string   `json:"generation,omitempty"`
-	RequestID      string   `json:"request_id,omitempty"`
+	PlanID         string             `json:"plan_id,omitempty"`
+	Resolve        map[int]rackChoice `json:"resolve,omitempty"`
+	Library        bool               `json:"library,omitempty"`
+	PluginKey      string             `json:"plugin_key,omitempty"`
+	PluginID       string             `json:"plugin_id,omitempty"`
+	Query          string             `json:"query,omitempty"`
+	Preset         string             `json:"preset,omitempty"`
+	Mode           string             `json:"mode,omitempty"`
+	Value          *float64           `json:"value,omitempty"`
+	Bypass         *bool              `json:"bypass,omitempty"`
+	Step           int                `json:"step,omitempty"`
+	RackID         string             `json:"rack_id,omitempty"`
+	Resume         *bool              `json:"resume,omitempty"`
+	BindingID      string             `json:"binding_id,omitempty"`
+	SlotGeneration uint64             `json:"slot_generation,omitempty"`
+	InsertID       uint64             `json:"insert_id,omitempty"`
+	ParamID        *uint32            `json:"param_id,omitempty"`
+	From           *float64           `json:"from,omitempty"`
+	To             *float64           `json:"to,omitempty"`
+	Curve          string             `json:"curve,omitempty"`
+	Track          string             `json:"track,omitempty"`
+	PresetA        string             `json:"preset_a,omitempty"`
+	PresetB        string             `json:"preset_b,omitempty"`
+	Position       float64            `json:"position,omitempty"`
+	SmoothMS       *float64           `json:"smooth_ms,omitempty"`
+	Action         string             `json:"action"`
+	Macro          string             `json:"macro,omitempty"`
+	TakeID         string             `json:"take_id,omitempty"`
+	Replace        bool               `json:"replace,omitempty"`
+	Revision       string             `json:"revision,omitempty"`
+	SourceRevision string             `json:"source_revision,omitempty"`
+	Generation     string             `json:"generation,omitempty"`
+	RequestID      string             `json:"request_id,omitempty"`
 }
 
 func (s *studio) soundCommand(w http.ResponseWriter, r *http.Request) {
@@ -143,7 +145,7 @@ func (s *studio) soundCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		studioJSON(w, 200, map[string]any{"library": req.Library, "presets": names})
-	case "export_rack", "load_rack", "save_rack", "close_rack", "forget_rack",
+	case "plan_import", "import_rack", "export_rack", "load_rack", "save_rack", "close_rack", "forget_rack",
 		"load_plugin", "load_preset", "save_preset", "add_insert", "move_insert", "remove_insert", "set_param", "bypass", "restart":
 		s.rackCommand(w, r, req)
 	case "rack", "restore_binding", "forget", "bind", "plan_bind", "bind_presets", "print", "unbind":

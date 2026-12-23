@@ -134,6 +134,19 @@ func (s *studio) rackCommand(w http.ResponseWriter, r *http.Request, req soundRe
 	case "load_plugin", "load_preset", "save_preset", "add_insert", "move_insert", "remove_insert", "set_param", "bypass", "restart":
 		s.editRack(w, r, m, req, saved, source)
 		return
+	case "plan_import", "import_rack":
+		if live != nil {
+			studioPluginError(w, 409, "rack_conflict", "close the live rack before importing")
+			return
+		}
+		p, err := compileStudioSource(s.path, source)
+		_, frozen := readFrozenTracksFromScore(source)[req.Track]
+		if err != nil || !rackTrack(p, req.Track) || frozen {
+			studioPluginError(w, 422, "track_unavailable", "choose a valid unfrozen track")
+			return
+		}
+		s.rackImport(w, r, m, req, saved, p)
+		return
 	case "export_rack":
 		if live != nil {
 			saved, err = s.storeRack(m, req.Track, nil, "")

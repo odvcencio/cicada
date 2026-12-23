@@ -14,12 +14,20 @@ import (
 
 // Agents get opaque catalog keys. Only host-configured absolute directories
 // supply candidates, never a path from an agent argument or the score.
+func studioCatalog(query string) ([]claphost.DiscoveredPlugin, error) {
+	dirs := append(claphost.DefaultSearchDirs(), filepath.SplitList(os.Getenv("CICADA_CLAP_DIR"))...)
+	dirs = slices.DeleteFunc(dirs, func(dir string) bool { return !filepath.IsAbs(dir) })
+	return claphost.DiscoverMatching(query, dirs...)
+}
+
+func pluginKey(p claphost.DiscoveredPlugin) string {
+	return bindingDigest([]string{p.Path, p.SHA256})
+}
+
 func (s *studio) pluginCatalog(w http.ResponseWriter, req soundRequest) {
 	m := studioPluginsFor(s)
 	if req.Action == "plugins" {
-		dirs := append(claphost.DefaultSearchDirs(), filepath.SplitList(os.Getenv("CICADA_CLAP_DIR"))...)
-		dirs = slices.DeleteFunc(dirs, func(dir string) bool { return !filepath.IsAbs(dir) })
-		found, err := claphost.DiscoverMatching(req.Query, dirs...)
+		found, err := studioCatalog(req.Query)
 		if err != nil {
 			studioPluginError(w, 422, "discover_failed", "cannot read the plugin catalog")
 			return
@@ -27,7 +35,7 @@ func (s *studio) pluginCatalog(w http.ResponseWriter, req soundRequest) {
 		catalog := make(map[string]claphost.DiscoveredPlugin, len(found))
 		plugins := []map[string]string{}
 		for _, p := range found {
-			key := bindingDigest([]string{p.Path, p.SHA256})
+			key := pluginKey(p)
 			catalog[key] = p
 			plugins = append(plugins, map[string]string{"plugin_key": key, "name": p.Name, "format": p.Format})
 		}

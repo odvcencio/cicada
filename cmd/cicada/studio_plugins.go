@@ -915,14 +915,7 @@ func (s *studio) openLiveRack(ctx context.Context, mgr *studioPluginManager, tra
 			return "wrong_mode", fmt.Errorf("select a compatible plugin mode")
 		}
 	}
-	rate := claphost.SampleRate
-	if s.transport != nil {
-		s.transport.mu.Lock()
-		if s.transport.sampleRate > 0 {
-			rate = s.transport.sampleRate
-		}
-		s.transport.mu.Unlock()
-	}
+	rate := s.pluginRate()
 
 	slot, err := clap.OpenSlot(ctx, clap.SlotConfig{
 		ExpectedSHA256:        pin,
@@ -973,6 +966,18 @@ func (s *studio) openLiveRack(ctx context.Context, mgr *studioPluginManager, tra
 	mgr.ensureWatcher(s.transport)
 
 	return warning, nil
+}
+
+func (s *studio) pluginRate() int {
+	rate := claphost.SampleRate
+	if s.transport != nil {
+		s.transport.mu.Lock()
+		if s.transport.sampleRate > 0 {
+			rate = s.transport.sampleRate
+		}
+		s.transport.mu.Unlock()
+	}
+	return rate
 }
 
 func (s *studio) previewUpdated(w http.ResponseWriter, m *studioPluginManager, track, warning string) {
