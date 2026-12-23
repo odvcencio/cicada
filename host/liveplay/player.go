@@ -529,6 +529,7 @@ type Player struct {
 	streamEngine            atomic.Pointer[engine.Engine]
 	latencyFrames           atomic.Int64
 	macroValues             atomic.Pointer[macroValues]
+	writingMacro            atomic.Pointer[string]
 	macroSequence           atomic.Uint64
 	appliedMacroValues      *macroValues
 	appliedMacroEngine      *engine.Engine
@@ -587,11 +588,11 @@ func New(initial Score, rate int) (created *Player, admissionError error) {
 		nextBarSample: clock.SampleAtTick(initial.meterMap.BarStart(1)),
 		offers:        make(chan Score, 1), starts: make(chan StartRequest, 1), events: make(chan Event, 32),
 		meters: make(chan MeterFrame, 1), loudness: masterLoudness,
-		overrideClears:    make(chan overrideClear, 64),
+		overrideClears:      make(chan overrideClear, 64),
 		automationOverrides: make(chan automationOverrideRequest, 64),
-		patches:           make(chan *Patch, 32),
-		closed:            make(chan struct{}),
-		initialParameters: true, transportQueued: true,
+		patches:             make(chan *Patch, 32),
+		closed:              make(chan struct{}),
+		initialParameters:   true, transportQueued: true,
 	}
 	// Preallocate the tapped panic-resume scratch so sorted resume
 	// on the render goroutine allocates nothing once warmed.
@@ -963,7 +964,27 @@ func (p *Player) SetMacro(name string, value float32) error {
 	}
 }
 
+// WriteMacro holds a named lane while recording. An empty name returns
+// control to the saved lane. The audio callback resolves names after swaps.
+func (p *Player) WriteMacro(name string) {
+	if name == "" {
+		p.writingMacro.Store(nil)
+		return
+	}
+	p.writingMacro.Store(&name)
+}
+
 func (p *Player) applyMacroValues() {
+	var hold uint16
+	if name := p.writingMacro.Load(); name != nil {
+		for id, m := range p.current.Macros {
+			if m.Name == *name {
+				hold = 1 << id
+				break
+			}
+		}
+	}
+	p.current.Engine.HoldMacroAutomation(hold)
 	values := p.macroValues.Load()
 	if values == nil || values == p.appliedMacroValues && p.current.Engine == p.appliedMacroEngine {
 		return

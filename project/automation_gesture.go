@@ -30,10 +30,10 @@ type gestureKnot struct {
 }
 
 type gestureNorm struct {
-	lo, hi         float64
-	logLo, logHi   float64
-	logarithmic    bool
-	known          bool
+	lo, hi       float64
+	logLo, logHi float64
+	logarithmic  bool
+	known        bool
 }
 
 func gestureBounds(d paramdefs.Descriptor) (float64, float64) {
@@ -166,7 +166,7 @@ func CompressAutomationGesture(p *Project, path string, samples []AutomationSamp
 	if p == nil {
 		return nil
 	}
-	resolved, err := ResolveParameterPath(p, path)
+	resolved, err := ResolveAutomationPath(p, path)
 	if err != nil {
 		return nil
 	}
@@ -536,7 +536,7 @@ func MergeAutomationWindow(p *Project, path string, existing []AutomationPoint, 
 	var d paramdefs.Descriptor
 	known := false
 	if p != nil {
-		if resolved, err := ResolveParameterPath(p, path); err == nil {
+		if resolved, err := ResolveAutomationPath(p, path); err == nil {
 			d = resolved.Descriptor
 			known = true
 		}

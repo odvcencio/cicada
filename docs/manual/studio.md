@@ -347,6 +347,12 @@ while recording audio, start the audio take first, then start the automation
 pass. Finish the take before keeping the curve. Keeping the curve is one Undo
 step; the recorded take remains separately available.
 
+Choose a macro such as `macro.bloom` in the parameter picker to record
+all its destinations together. In Write mode, move the recording slider,
+the Live control or the agent's `studio_transport` knob during playback.
+Keep the pass to save a single curve. You can still change the mapping
+ranges without recording again.
+
 On a track with exactly one amp insert, the playback amp's
 Drive, Tone and Output are available in the parameter picker. **Automate Drive**,
 **Automate Tone**, and **Automate Output** in the track's guitar sound controls

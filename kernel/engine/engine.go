@@ -1551,6 +1551,11 @@ func meterRMS(meter *meterAccum, frames uint32) float32 {
 	return float32(math.Sqrt(meter.power / float64(frames)))
 }
 
+func (e *Engine) setMacroPosition(id uint16, value float32) {
+	e.macroCurrent[id], e.macroStart[id], e.macroTarget[id] = value, value, value
+	e.macroRampFrames[id], e.macroRampElapsed[id] = 0, 0
+}
+
 func (e *Engine) advanceMacroRamps() {
 	for id, total := range e.macroRampFrames {
 		if total == 0 {
@@ -1799,10 +1804,7 @@ func (e *Engine) apply(c cmd.Command) {
 		e.setParam(c)
 	case cmd.OpDefineMacro:
 		e.liveEvents = true
-		id := int(c.Index)
-		value := math.Float32frombits(c.Arg0)
-		e.macroCurrent[id], e.macroStart[id], e.macroTarget[id] = value, value, value
-		e.macroRampFrames[id], e.macroRampElapsed[id] = 0, 0
+		e.setMacroPosition(c.Index, math.Float32frombits(c.Arg0))
 	case cmd.OpSetMacro:
 		e.liveEvents = true
 		id := int(c.Index)

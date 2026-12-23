@@ -410,6 +410,7 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("POST /api/sampler/import", s.samplerImport)
 	mux.HandleFunc("GET /api/sampler/sound/{id}", s.samplerSound)
 	mux.HandleFunc("POST /api/automation", s.admitStudioWrite("automation", s.editAutomation))
+	mux.HandleFunc("POST /api/sound", s.soundCommand)
 	mux.HandleFunc("GET /api/automation/recording", s.automationRecordingState)
 	mux.HandleFunc("POST /api/automation/recording", s.admitStudioWrite("automation-recording", s.automationRecordingCommand))
 	mux.HandleFunc("POST /api/instrument", s.admitStudioWrite("instrument", s.editInstrument))

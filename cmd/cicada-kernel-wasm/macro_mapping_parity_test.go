@@ -27,7 +27,12 @@ func TestMappedMacroNativeWASMParity(t *testing.T) {
 	}
 	score, ds := notation.Parse([]byte(`cicada 2
 track bass acid {}
-live { macro filter -> bass.cutoff 200Hz..4kHz curve exp smooth 150ms }
+live {
+  macro filter -> bass.cutoff 200Hz..4kHz curve exp smooth 150ms
+  macro orbit -> bass.pan -0.8..0.8
+  macro orbit -> bass.level -3dB..-9dB
+}
+automate macro.orbit { @1.1.1 0 @1.1.2 1 smooth }
 pattern p { 1 . 3 . }
 scene main { bass = p }
 song { main }

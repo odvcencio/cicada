@@ -9,6 +9,7 @@ import (
 	"m31labs.dev/cicada/internal/applycount"
 	"m31labs.dev/cicada/internal/paramdefs"
 	"m31labs.dev/cicada/kernel"
+	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/dsp/granular"
 	"m31labs.dev/cicada/kernel/dsp/wavetable"
 	"m31labs.dev/cicada/kernel/engine"
@@ -960,6 +961,9 @@ func compileEngine(p *Project, sampleRate, maxBlock int, assets []engine.AudioAs
 		}
 	}
 	for _, control := range cfg.Automation {
+		if control.Op == cmd.OpSetMacro {
+			continue
+		}
 		if kernel.Params[control.Index].Scope == "bus" {
 			if int(control.Track) >= len(cfg.GroupBuses) {
 				return cfg, fmt.Errorf("automation %s tick %d: unknown group bus %d", kernel.Params[control.Index].Path, control.Tick, control.Track)
@@ -1249,6 +1253,9 @@ func bindLiveParams(p *Project, cfg *engine.Config, paramNodes [][]int) error {
 		}
 	}
 	for _, control := range cfg.Automation {
+		if control.Op == cmd.OpSetMacro {
+			continue
+		}
 		mark(control.Track, kernel.ParamID(control.Index))
 	}
 	for _, route := range cfg.Routes {
@@ -1292,6 +1299,9 @@ func validateLiveReach(p *Project, cfg *engine.Config, b engine.LiveParam) error
 		}
 	}
 	for _, control := range cfg.Automation {
+		if control.Op == cmd.OpSetMacro {
+			continue
+		}
 		if control.Track == b.Track && kernel.ParamID(control.Index) == id {
 			reach(math.Float32frombits(control.Arg0))
 		}

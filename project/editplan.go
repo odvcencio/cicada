@@ -167,7 +167,7 @@ func EditPlan(p *Project, source []byte, files ...notation.SourceFile) *edit.Pla
 	}
 	plan.SameParameterPath = func(a, b string) bool { return SameParameterPath(p, a, b) }
 	plan.ResolveParam = func(path string) (edit.Param, error) {
-		resolved, err := ResolveParameterPath(p, path)
+		resolved, err := ResolveAutomationPath(p, path)
 		if err != nil {
 			return edit.Param{}, err
 		}

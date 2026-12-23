@@ -44,9 +44,12 @@ type automationOverrideSlot struct {
 }
 
 type automationOverrideState struct {
-	overrides     [maxAutomationOverrides]automationOverrideSlot
-	overrideCount int
-	glidingCount  int
+	heldMacros      uint16
+	macroLaneValues [16]float32
+	macroLaneActive uint16
+	overrides       [maxAutomationOverrides]automationOverrideSlot
+	overrideCount   int
+	glidingCount    int
 }
 
 // clampAutomationParam bounds v to the registry row for id. The -Inf
@@ -121,7 +124,7 @@ func (e *Engine) automationOverrideSlotFor(track uint8, id kernel.ParamID) *auto
 			*s = automationOverrideSlot{track: track, id: id}
 			for j := min(e.automationIndex, len(e.automation)) - 1; j >= 0; j-- {
 				c := e.automation[j]
-				if c.Track == track && kernel.ParamID(c.Index) == id {
+				if c.Op == cmd.OpSetParam && c.Track == track && kernel.ParamID(c.Index) == id {
 					s.lastAutoVal = math.Float32frombits(c.Arg0)
 					s.hasLastAutoVal = true
 					break
@@ -290,5 +293,23 @@ func (e *Engine) stepAutomationOverrideGlides() {
 		span := slot.lastAutoVal - slot.glideStart
 		value := slot.glideStart + span*t
 		e.setAutomationOverrideParam(slot.track, slot.id, clampAutomationParam(slot.id, value))
+	}
+}
+
+func (e *Engine) macroHeld(id uint16, value float32) bool {
+	e.macroLaneValues[id] = value
+	e.macroLaneActive |= 1 << id
+	return e.heldMacros&(1<<id) != 0
+}
+
+// HoldMacroAutomation takes over the lane during a write pass. Called on
+// the render thread only. Releasing replays its latest scheduled target.
+func (e *Engine) HoldMacroAutomation(mask uint16) {
+	released := e.heldMacros &^ mask
+	e.heldMacros = mask
+	for i := uint16(0); released != 0 && i < 16; i++ {
+		if released&(1<<i) != 0 && e.macroLaneActive&(1<<i) != 0 {
+			e.setMacroPosition(i, e.macroLaneValues[i])
+		}
 	}
 }

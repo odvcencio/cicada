@@ -133,3 +133,38 @@ func TestRenderLiveErrorsNameValidControls(t *testing.T) {
 		t.Fatalf("unknown state err = %v, want valid states named", err)
 	}
 }
+
+func TestMacroAutomationExport(t *testing.T) {
+	raw := `cicada 2
+tempo 120
+track bass acid {}
+live { macro bright -> bass.cutoff 100Hz..3200Hz curve exp }
+automate macro.bright { @1.1.1 0 @1.3.1 1 }
+pattern p { a1 . c2 . }
+scene main { bass = p }
+song { main*2 }`
+	score, ds := notation.Parse([]byte(raw))
+	if len(ds) > 0 {
+		t.Fatal(ds)
+	}
+	mix := func(block int, m map[string]float64) []byte {
+		var b bytes.Buffer
+		if _, err := WAV(score, Options{Bars: 1, Block: block, Macros: m}, &b); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	a := mix(128, nil)
+	if !bytes.Equal(a, mix(4096, nil)) {
+		t.Fatal("block size changed macro lane")
+	}
+	pin := map[string]float64{"bright": .5}
+	b := mix(128, pin)
+	if bytes.Equal(a, b) {
+		t.Fatal("macro pin did not override curve")
+	}
+	score.Automation = nil
+	if !bytes.Equal(b, mix(128, pin)) {
+		t.Fatal("macro pin left part of curve playing")
+	}
+}

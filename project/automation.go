@@ -34,7 +34,7 @@ func lowerAutomation(p *Project, score *notation.Score) []notation.Diagnostic {
 	controls := map[resolvedControlKey]string{} // resolved control -> first lane's path
 	for _, source := range score.Automation {
 		lane := AutomationLane{Path: source.Path, Points: []AutomationPoint{}}
-		resolved, err := ResolveParameterPath(p, source.Path)
+		resolved, err := ResolveAutomationPath(p, source.Path)
 		if err != nil {
 			code := "CICADA-REFERENCE"
 			var pathErr *PathError
@@ -153,7 +153,7 @@ func validateAutomation(p *Project) error {
 			return fmt.Errorf("CICADA-DUPLICATE: automation path %s", lane.Path)
 		}
 		seen[lane.Path] = true
-		resolved, err := ResolveParameterPath(p, lane.Path)
+		resolved, err := ResolveAutomationPath(p, lane.Path)
 		if err != nil {
 			return err
 		}
@@ -223,7 +223,7 @@ func validateAutomation(p *Project) error {
 func AutomationValue(p *Project, lane AutomationLane, tick int64) (float64, bool) {
 	space := linearSpace
 	if len(lane.Points) > 0 && tick >= lane.Points[0].Tick {
-		if resolved, err := ResolveParameterPath(p, lane.Path); err == nil {
+		if resolved, err := ResolveAutomationPath(p, lane.Path); err == nil {
 			space = automationSpaceOf(resolved.Descriptor, lane)
 		}
 	}
@@ -474,7 +474,7 @@ func automationStepRange(d paramdefs.Descriptor) (low, high float64) {
 func CompileAutomation(p *Project) ([]cmd.Command, error) {
 	var controls []cmd.Command
 	for _, lane := range p.Automation {
-		resolved, err := ResolveParameterPath(p, lane.Path)
+		resolved, err := ResolveAutomationPath(p, lane.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -492,6 +492,11 @@ func CompileAutomation(p *Project) ([]cmd.Command, error) {
 					return nil, fmt.Errorf("CICADA-UNIT: automation %s mixes units: point 1 is %s and point %d is %s; write every point of a send lane in dB (off for silence) or every point as a linear gain from 0 to 1", lane.Path, sendLaneUnit(lane.Points[0].Value.projectValue()), i+1, unit)
 				}
 			}
+		}
+		// A late first point leaves the saved setting in force on each
+		// pass. Seed tick zero so seek and loop reconstruction agree.
+		if resolved.OwnerKind == "macro" && lane.Points[0].Tick > 0 {
+			controls = append(controls, automationControl(resolved, 0, math.Float32bits(float32(resolved.Descriptor.Default))))
 		}
 		last := uint32(0)
 		measure := func(v float64) float64 { return v }
@@ -532,7 +537,7 @@ func CompileAutomation(p *Project) ([]cmd.Command, error) {
 			if tick != lane.Points[0].Tick && bits == last {
 				return nil
 			}
-			controls = append(controls, cmd.Command{Op: cmd.OpSetParam, Track: resolved.Track, Index: uint16(resolved.ID), Arg0: bits, Tick: tick})
+			controls = append(controls, automationControl(resolved, tick, bits))
 			if len(controls) > automationMaxControls {
 				return fmt.Errorf("CICADA-LIMIT: automation exceeds %d prepared controls", automationMaxControls)
 			}

@@ -42,6 +42,14 @@ func (s *studioApp) continuousAutomation(ctx *server.Context, v workspace, csrf 
 			paths = append(paths, a.Address)
 		}
 	}
+	if p.Live != nil {
+		for _, m := range p.Live.Macros {
+			path := project.MacroPath(m.Name)
+			if r, err := project.ResolveAutomationPath(p, path); err == nil && r.OwnerKind == "macro" {
+				paths = append(paths, path)
+			}
+		}
+	}
 	if len(paths) == 0 {
 		return gosx.Fragment()
 	}
@@ -61,7 +69,7 @@ func (s *studioApp) continuousAutomation(ctx *server.Context, v workspace, csrf 
 			}
 		}
 	}
-	r, _ := project.ResolveParameterPath(p, selected)
+	r, _ := project.ResolveAutomationPath(p, selected)
 	d := r.Descriptor
 	var end int64
 	if p.Arrange != nil {
@@ -92,6 +100,9 @@ func (s *studioApp) continuousAutomation(ctx *server.Context, v workspace, csrf 
 		}
 	}
 	value := d.Min
+	if r.OwnerKind == "macro" {
+		value = d.Default
+	}
 	for _, a := range project.ParamAddresses(p) {
 		if a.Address == selected {
 			if n, ok := a.Value.(float64); ok {
@@ -135,15 +146,18 @@ func (s *studioApp) continuousAutomation(ctx *server.Context, v workspace, csrf 
 			gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Returns to the curve after a live adjustment, without changing its shape.")),
 			gosx.El("p", gosx.Text(strings.Join(recallPositions, " · "))))
 	}
+	modes := []gosx.Node{gosx.El("option", gosx.Attrs(gosx.Attr("value", "write"), gosx.BoolAttr("selected")), gosx.Text("Write"))}
+	if r.OwnerKind != "macro" {
+		for _, mode := range []string{"Touch", "Latch", "Trim"} {
+			modes = append(modes, gosx.El("option", gosx.Attrs(gosx.Attr("value", strings.ToLower(mode))), gosx.Text(mode)))
+		}
+	}
 	recorder := ui.Form(ui.FormProps{Action: "/__actions/automation-record", CSRF: csrf, Revision: v.Revision, ReturnTo: returnTo, Class: "action-form automation-recording"},
 		hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("path", selected),
 		field("Perform "+selected, gosx.El("input", gosx.Attrs(gosx.Attr("type", "range"), gosx.Attr("name", "number"), gosx.Attr("min", d.Min), gosx.Attr("max", d.Max), gosx.Attr("step", "any"), gosx.Attr("value", value), gosx.Attr("data-automation-record-value", ""), gosx.Attr("data-studio-view-control", ""), gosx.Attr("aria-label", "Perform "+selected), gosx.Attr("disabled", true)))),
 		gosx.El("output", gosx.Attrs(gosx.Attr("data-automation-record-readout", "")), gosx.Text(fmt.Sprintf("%g%s", value, props.Unit))),
 		field("Recording mode", gosx.El("select", gosx.Attrs(gosx.Attr("name", "mode"), gosx.Attr("data-automation-record-mode", ""), gosx.Attr("aria-label", "Automation recording mode")),
-			gosx.El("option", gosx.Attrs(gosx.Attr("value", "write"), gosx.BoolAttr("selected")), gosx.Text("Write")),
-			gosx.El("option", gosx.Attrs(gosx.Attr("value", "touch")), gosx.Text("Touch")),
-			gosx.El("option", gosx.Attrs(gosx.Attr("value", "latch")), gosx.Text("Latch")),
-			gosx.El("option", gosx.Attrs(gosx.Attr("value", "trim")), gosx.Text("Trim")))),
+			gosx.Fragment(modes...))),
 		field("Replace saved curve", gosx.El("input", gosx.Attrs(gosx.Attr("type", "checkbox"), gosx.Attr("name", "replace"), gosx.Attr("data-studio-view-control", "")))),
 		monitorWrite,
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")),

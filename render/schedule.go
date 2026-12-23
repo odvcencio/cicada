@@ -64,6 +64,19 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 	if err != nil {
 		return report, err
 	}
+	// Explicit --macro values pin only the requested knobs for this render.
+	if len(opts.Macros) > 0 && p.Live != nil {
+		kept := cfg.Automation[:0]
+		for _, c := range cfg.Automation {
+			if c.Op == cmd.OpSetMacro {
+				if _, pin := opts.Macros[p.Live.Macros[c.Index].Name]; pin {
+					continue
+				}
+			}
+			kept = append(kept, c)
+		}
+		cfg.Automation = kept
+	}
 	authoredGainDB := cfg.MasterGainDB
 	if chainGain := scheduledChainGain(p, cfg.MasterProcessor, opts); chainGain != 1 {
 		if !project.SetMasterExportGain(cfg.MasterProcessor, chainGain) {

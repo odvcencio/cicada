@@ -1427,7 +1427,11 @@ func (s *studio) transportCommand(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if input.Action == "macro" {
-				if code, err := s.transport.setAgentMacro(current, input.Macro, float32(*input.Value)); err != nil {
+				if err := s.performMacroLocked(input.Macro, *input.Value, current); err != nil {
+					code := "macro_unavailable"
+					if refused, ok := err.(*macroGestureError); ok {
+						code = refused.code
+					}
 					studioJSON(w, http.StatusConflict, map[string]string{"code": code, "error": err.Error()})
 					return
 				}

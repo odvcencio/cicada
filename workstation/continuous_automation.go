@@ -30,7 +30,7 @@ func continuousAutomation(p *project.Project) gosx.Node {
 	lastBar++
 	var figures []gosx.Node
 	for _, lane := range p.Automation {
-		resolved, err := project.ResolveParameterPath(p, lane.Path)
+		resolved, err := project.ResolveAutomationPath(p, lane.Path)
 		if err != nil || len(lane.Points) == 0 {
 			continue
 		}

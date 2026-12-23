@@ -316,7 +316,7 @@ func sceneSettingSource(p *Project, setting SceneSetting) (string, error) {
 	if value.Unit == "enum" {
 		return value.Text, nil
 	}
-	resolved, err := ResolveParameterPath(p, setting.Path)
+	resolved, err := ResolveAutomationPath(p, setting.Path)
 	if err != nil {
 		return "", err
 	}

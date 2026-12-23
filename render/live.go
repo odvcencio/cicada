@@ -28,6 +28,13 @@ func hasMacroSound(score *notation.Score) bool {
 	if score == nil || score.Live == nil {
 		return false
 	}
+	for _, lane := range score.Automation {
+		for _, m := range score.Live.Macros {
+			if lane.Path == project.MacroPath(m.Name) {
+				return true
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, m := range score.Live.Macros {
 		if m.Target != "" && seen[m.Name] {

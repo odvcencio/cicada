@@ -160,6 +160,21 @@ cicada render examples/detail/bloom.cicada --macro bloom=0 --bars 2 -o reply.wav
 cicada render examples/detail/bloom.cicada --macro bloom=1 --bars 2 -o bass.wav
 ```
 
+To replay a gesture, give the knob one curve. Add this to the Bloom score.
+
+```text
+automate macro.bloom {
+  @1.1.1 0
+  @2.1.1 1
+}
+```
+
+The knob starts at its saved value until the first point. Each destination
+follows its own range. Playback follows the points directly. Smoothing
+applies when moving the live control.
+For a fixed comparison, `--macro bloom=0.5` overrides this lane throughout
+the render. Other macros keep playing their curves.
+
 ### Portable MIDI mappings
 
 An edition-2 score can name logical input ports and map them to tracks, live

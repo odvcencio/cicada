@@ -1,12 +1,29 @@
 package kernelimage
 
-import "m31labs.dev/cicada/kernel/engine"
+import (
+	"m31labs.dev/cicada/kernel/cmd"
+	"m31labs.dev/cicada/kernel/engine"
+)
+
+// A lane can drive a layer or a hosted control with no native destinations.
+// Its empty table selects the same modular decoder as a mapped knob.
+func hasMacroTable(cfg *engine.Config) bool {
+	if len(cfg.MacroMappings) > 0 {
+		return true
+	}
+	for _, c := range cfg.Automation {
+		if c.Op == cmd.OpSetMacro {
+			return true
+		}
+	}
+	return false
+}
 
 // MacroMappingFlag marks the appended parameter-mapped macro table.
 const MacroMappingFlag uint32 = 1 << 2
 
 func writeMacroMappings(w *writer, cfg *engine.Config) error {
-	if len(cfg.MacroMappings) == 0 || len(cfg.MacroMappings) > 16 {
+	if !hasMacroTable(cfg) || len(cfg.MacroMappings) > 16 {
 		return imageError("invalid mapped macro count")
 	}
 	w.byte(byte(len(cfg.MacroMappings)))
@@ -23,7 +40,7 @@ func writeMacroMappings(w *writer, cfg *engine.Config) error {
 
 func readMacroMappings(r *reader, cfg *engine.Config) error {
 	count, err := r.byte()
-	if err != nil || count == 0 || count > 16 {
+	if err != nil || count == 0 && !hasMacroTable(cfg) || count > 16 {
 		return imageError("invalid mapped macro count")
 	}
 	cfg.MacroMappings = make([]engine.MacroMapping, count)

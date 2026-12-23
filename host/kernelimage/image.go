@@ -311,6 +311,9 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 	// and the master level in the scene settings. portableControlRefusal holds
 	// the list.
 	for _, control := range cfg.Automation {
+		if control.Op == cmd.OpSetMacro {
+			continue
+		}
 		if text := portableControlRefusal(kernel.ParamID(control.Index)); text != "" {
 			return nil, imageError(text)
 		}
@@ -445,7 +448,7 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 			return nil, imageError("modulators require the modular kernel module")
 		}
 	}
-	if len(cfg.MacroMappings) > 0 && modularFlags == 0 {
+	if hasMacroTable(&cfg) && modularFlags == 0 {
 		return nil, imageError("mapped macros require the modular kernel module")
 	}
 	if hasVibrato(&cfg) && modularFlags == 0 {
@@ -486,7 +489,7 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 	if hasModulation(&cfg) {
 		flags |= ModulatorFlag
 	}
-	if len(cfg.MacroMappings) > 0 {
+	if hasMacroTable(&cfg) {
 		flags |= MacroMappingFlag
 	}
 	if hasVibrato(&cfg) {
@@ -1069,7 +1072,7 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 		}
 		w.u16(uint16(len(cfg.Automation)))
 		for i, control := range cfg.Automation {
-			if control.Op != cmd.OpSetParam || i > 0 && control.Tick < cfg.Automation[i-1].Tick {
+			if control.Op != cmd.OpSetParam && (modularFlags == 0 || control.Op != cmd.OpSetMacro || control.Arg1 != 0) || i > 0 && control.Tick < cfg.Automation[i-1].Tick {
 				return nil, imageError("invalid automation timeline")
 			}
 			data, err := cmd.EncodeCommand(control, uint8(cfg.Tracks))
@@ -1104,7 +1107,7 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 			return nil, err
 		}
 	}
-	if modularFlags != 0 && len(cfg.MacroMappings) > 0 {
+	if modularFlags != 0 && hasMacroTable(&cfg) {
 		if err := writeMacroMappings(&w, &cfg); err != nil {
 			return nil, err
 		}
@@ -1787,7 +1790,7 @@ func DecodeInto(data []byte, sampleRate, maxBlock int, cfg *engine.Config) error
 			if enabledAmpAutomationCapability != 0 && control.Index >= uint16(kernel.ParamAmpDrive) && control.Index <= uint16(kernel.ParamAmpOutput) && reserved&AmpAutomationCapability == 0 {
 				return imageError("amp automation requires capability")
 			}
-			if control.Op != cmd.OpSetParam || i > 0 && control.Tick < cfg.Automation[i-1].Tick {
+			if control.Op != cmd.OpSetParam && (modularFlags == 0 || control.Op != cmd.OpSetMacro || control.Arg1 != 0) || i > 0 && control.Tick < cfg.Automation[i-1].Tick {
 				return imageError("invalid automation timeline")
 			}
 			cfg.Automation[i] = control

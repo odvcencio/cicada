@@ -61,7 +61,7 @@ func serveStudioAgent(score string, addr net.Addr, child, domain http.Handler) (
 	routes := http.NewServeMux()
 	for _, route := range []string{
 		"GET /api/workspace", "GET /api/transport", "GET /api/health",
-		"POST /api/transport", "POST /api/undo", "POST /api/redo",
+		"POST /api/transport", "POST /api/sound", "POST /api/undo", "POST /api/redo",
 		"POST /api/intents", "POST /api/create/starter", "POST /api/create/shape",
 		"POST /api/create/progression", "POST /api/create/polish",
 	} {

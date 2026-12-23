@@ -42,3 +42,6 @@ func (e *Engine) filterAutomationValue(track uint8, id kernel.ParamID, autoVal f
 }
 
 func (e *Engine) stepAutomationOverrideGlides() {}
+
+func (e *Engine) macroHeld(id uint16, value float32) bool { return false }
+func (e *Engine) HoldMacroAutomation(mask uint16)         {}

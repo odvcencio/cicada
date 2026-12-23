@@ -8,12 +8,18 @@ import (
 )
 
 // loadAutomation copies a prepared, ordered parameter timeline before rendering.
-// Only parameter commands are accepted; the callback never grows a queue.
+// Parameter and normalized macro targets share one clock and one queue.
 func (e *Engine) loadAutomation(cfg *Config) error {
 	if len(cfg.Automation) > maxAutomationControls {
 		return engineError(automationLimitMessage)
 	}
 	for i, c := range cfg.Automation {
+		if modulationEnabled && c.Op == cmd.OpSetMacro {
+			if c.Arg1 != 0 || i > 0 && c.Tick < cfg.Automation[i-1].Tick || c.Validate(uint8(cfg.Tracks)) != nil {
+				return engineError("invalid macro automation")
+			}
+			continue
+		}
 		if int(c.Index) >= len(kernel.Params) || !kernel.Params[c.Index].Automatable || c.Op != cmd.OpSetParam || c.Tick < 0 || i > 0 && c.Tick < cfg.Automation[i-1].Tick || int(c.Track) >= cfg.Tracks && c.Track != 0xff && !(groupBusesEnabled && e.validBusAutomation(cfg, c)) || c.Validate(uint8(cfg.Tracks)) != nil {
 			return engineError("invalid automation timeline")
 		}
@@ -59,6 +65,9 @@ func (e *Engine) loadAutomation(cfg *Config) error {
 	e.automation = append([]cmd.Command(nil), cfg.Automation...)
 	e.automationLanes = e.automationLanes[:0]
 	for _, c := range e.automation {
+		if modulationEnabled && c.Op == cmd.OpSetMacro {
+			continue
+		}
 		known := false
 		for _, lane := range e.automationLanes {
 			known = known || lane.track == c.Track && lane.id == kernel.ParamID(c.Index)
@@ -98,6 +107,15 @@ func (e *Engine) advanceAutomation() {
 	}
 	for e.automationIndex < len(e.automation) && e.automation[e.automationIndex].Tick <= tick {
 		c := e.automation[e.automationIndex]
+		if modulationEnabled && c.Op == cmd.OpSetMacro {
+			// Curves already describe the movement. Reapplying live
+			// smoothing at every grid point would never reach the endpoint.
+			if !automationOverrideEnabled || !e.macroHeld(c.Index, math.Float32frombits(c.Arg0)) {
+				e.setMacroPosition(c.Index, math.Float32frombits(c.Arg0))
+			}
+			e.automationIndex++
+			continue
+		}
 		if automationOverrideEnabled && e.hasAutomationOverrides() {
 			// No field access here: the TinyGo state is empty, and its
 			// no-op filter dead-code-eliminates this whole branch.

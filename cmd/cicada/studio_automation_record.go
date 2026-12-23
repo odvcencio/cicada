@@ -38,6 +38,8 @@ type recordedAutomationPoint struct {
 	Value float64 `json:"value"`
 }
 type studioAutomationRecording struct {
+	Macro           string                    `json:"macro,omitempty"`
+	BeforeMacro     float32                   `json:"-"`
 	Preview         studioAutomationPreview   `json:"-"`
 	ID              string                    `json:"id"`
 	Path            string                    `json:"path"`
@@ -60,17 +62,17 @@ type studioAutomationRecording struct {
 	// "recovered" for a readable retained draft, "invalid" or
 	// "inaccessible" for a damaged one that must not be overwritten.
 	// It is session state only and is never persisted over the draft.
-	Recovery      string `json:"-"`
-	RecoveryError string `json:"-"`
-	RecoveryPath  string `json:"-"`
-	Mode          string `json:"mode,omitempty"`
-	Touched       bool   `json:"touched,omitempty"`
-	StartTick     int64  `json:"startTick,omitempty"`
-	TrimAnchor    float64 `json:"trimAnchor,omitempty"`
-	Compress      bool   `json:"compress,omitempty"`
-	Track         uint8  `json:"-"`
-	ParamID       kernel.ParamID `json:"-"`
-	HasEngineTarget bool     `json:"-"`
+	Recovery        string         `json:"-"`
+	RecoveryError   string         `json:"-"`
+	RecoveryPath    string         `json:"-"`
+	Mode            string         `json:"mode,omitempty"`
+	Touched         bool           `json:"touched,omitempty"`
+	StartTick       int64          `json:"startTick,omitempty"`
+	TrimAnchor      float64        `json:"trimAnchor,omitempty"`
+	Compress        bool           `json:"compress,omitempty"`
+	Track           uint8          `json:"-"`
+	ParamID         kernel.ParamID `json:"-"`
+	HasEngineTarget bool           `json:"-"`
 }
 
 func (r *studioAutomationRecording) damaged() bool {
@@ -329,6 +331,7 @@ func (s *studio) automationRecordingState(w http.ResponseWriter, _ *http.Request
 		state := s.transport.snapshot()
 		loopWrap := automationRecordingMode(recording) == "write" && len(recording.Points) > 0 && automationTick(state, recording.End) < recording.Points[len(recording.Points)-1].Tick
 		if !state.Playing || recording.Epoch != 0 && state.MIDIClockEpoch != recording.Epoch || loopWrap || recording.MonitorFollower != nil && recording.MonitorFollower.broken.Load() {
+			s.finishMacroPass(recording, false)
 			recording.Active = false
 			if recording.Monitor && s.captureID != "" {
 				recording.Invalid = true
@@ -409,11 +412,11 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		studioJSON(w, status, body)
 	}
 	var value struct {
-		Number  float64 `json:"number"`
-		Replace bool    `json:"replace"`
-		Monitor bool    `json:"monitor"`
-		Mode    string  `json:"mode"`
-		Compress bool   `json:"compress"`
+		Number   float64 `json:"number"`
+		Replace  bool    `json:"replace"`
+		Monitor  bool    `json:"monitor"`
+		Mode     string  `json:"mode"`
+		Compress bool    `json:"compress"`
 	}
 	if len(request.Value) > 0 && json.Unmarshal(request.Value, &value) != nil {
 		fail(400, fmt.Errorf("choose an automation value"))
@@ -467,7 +470,7 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 			fail(422, fmt.Errorf("recorded automation requires a Cicada 2 project"))
 			return
 		}
-		resolved, err := project.ResolveParameterPath(p, request.Path)
+		resolved, err := project.ResolveAutomationPath(p, request.Path)
 		if err != nil || !resolved.Descriptor.Live || !resolved.Descriptor.Automatable || resolved.Descriptor.Curve == "toggle" || resolved.Descriptor.Unit == "enum" {
 			fail(422, fmt.Errorf("choose a live numeric automation parameter"))
 			return
@@ -479,6 +482,23 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		}
 		initial := 0.
 		hasInitial := false
+		isMacro := resolved.OwnerKind == "macro"
+		if r.URL.Path == "/api/sound" && !isMacro {
+			fail(422, fmt.Errorf("choose a declared macro"))
+			return
+		}
+		if isMacro {
+			if mode != "write" || preparing || value.Monitor {
+				fail(422, fmt.Errorf("macro recording uses Write mode during native playback"))
+				return
+			}
+			initial = resolved.Descriptor.Default
+			hasInitial = true
+			if state.Pending || s.livePlayer() == nil {
+				fail(409, fmt.Errorf("wait until playback reaches this score"))
+				return
+			}
+		}
 		for _, a := range project.ParamAddresses(p) {
 			if a.Address == request.Path {
 				if n, ok := a.Value.(float64); ok {
@@ -501,6 +521,14 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 				}
 			}
 		}
+		if isMacro {
+			if v, ok := state.MacroTargets[resolved.Owner]; ok {
+				initial = float64(v)
+			} else {
+				fail(409, fmt.Errorf("macro is missing from playback"))
+				return
+			}
+		}
 		if err = s.openTakes(); err != nil {
 			fail(409, err)
 			return
@@ -518,6 +546,10 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 			if mode == "trim" && hasInitial {
 				s.automationRecording.TrimAnchor = initial
 			}
+		}
+		if isMacro {
+			s.automationRecording.Macro = resolved.Owner
+			s.automationRecording.BeforeMacro = float32(initial)
 		}
 		if hasInitial && mode == "write" {
 			s.automationRecording.Points = []recordedAutomationPoint{{tick, initial}}
@@ -548,11 +580,21 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 			fail(500, err)
 			return
 		}
+		idText := s.automationRecording.ID
+		if isMacro {
+			if player := s.livePlayer(); player != nil {
+				player.WriteMacro(resolved.Owner)
+			}
+		}
 		s.mu.Unlock()
-		studioJSON(w, 200, map[string]any{"ok": true})
+		studioJSON(w, 200, map[string]any{"ok": true, "take_id": idText})
 		return
 	}
 	if damaged := s.automationRecording; damaged.damaged() {
+		if r.URL.Path == "/api/sound" {
+			fail(409, fmt.Errorf("resolve the damaged automation draft in Studio before editing a take"))
+			return
+		}
 		switch request.Action {
 		case "archive-recovery":
 			archived, err := s.archiveAutomationDraft()
@@ -579,7 +621,7 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	recording := s.automationRecording
-	if recording == nil || request.Name != recording.ID || recording.Saving {
+	if recording == nil || request.Name != recording.ID || recording.Saving || r.URL.Path == "/api/sound" && recording.Macro == "" {
 		fail(409, fmt.Errorf("automation take changed; refresh the recording controls"))
 		return
 	}
@@ -642,6 +684,19 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 		studioJSON(w, 200, map[string]any{"ok": true, "mode": mode, "touched": false})
 		return
 	case "value":
+		if recording.Macro != "" {
+			if !recording.Active {
+				fail(409, fmt.Errorf("keep or discard the ended pass"))
+				return
+			}
+			if err := s.performMacroLocked(recording.Macro, value.Number, nil); err != nil {
+				fail(409, err)
+				return
+			}
+			s.mu.Unlock()
+			studioJSON(w, 200, map[string]any{"ok": true})
+			return
+		}
 		state := s.transport.snapshot()
 		if recording.Epoch == 0 {
 			recording.Epoch = state.MIDIClockEpoch
@@ -753,6 +808,7 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 			fail(500, err)
 			return
 		}
+		s.finishMacroPass(recording, true)
 		s.clearAutomationOverrides()
 		releaseAutomationPreview(recording.Preview)
 		s.releaseAutomationMonitor(recording)
@@ -773,6 +829,7 @@ func (s *studio) automationRecordingCommand(w http.ResponseWriter, r *http.Reque
 			fail(409, fmt.Errorf("finish the audio take before keeping automation"))
 			return
 		}
+		s.finishMacroPass(recording, false)
 		recording.Active = false
 		s.releaseAutomationMonitor(recording)
 		// Keep finalizes the tail: repeated ticks are already resolved,
