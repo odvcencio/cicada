@@ -13,6 +13,7 @@ import (
 	"time"
 
 	edits "m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/project"
 )
 
 const (
@@ -25,16 +26,17 @@ const (
 // Report what the engine has played separately from launches waiting for
 // their quantization boundary.
 type studioPlayback struct {
-	Playing       bool              `json:"playing"`
-	Bar           int64             `json:"bar,omitempty"`
-	Step          int64             `json:"step,omitempty"`
-	Scene         string            `json:"scene,omitempty"`
-	PendingScene  string            `json:"pending_scene,omitempty"`
-	ActiveSlots   map[string]string `json:"active_slots,omitempty"`
-	PendingSlots  map[string]string `json:"pending_slots,omitempty"`
-	Backend       string            `json:"backend,omitempty"`
-	Listening     string            `json:"listening,omitempty"`
-	PlaybackError string            `json:"playback_error,omitempty"`
+	Playing       bool               `json:"playing"`
+	Bar           int64              `json:"bar,omitempty"`
+	Step          int64              `json:"step,omitempty"`
+	Scene         string             `json:"scene,omitempty"`
+	PendingScene  string             `json:"pending_scene,omitempty"`
+	ActiveSlots   map[string]string  `json:"active_slots,omitempty"`
+	PendingSlots  map[string]string  `json:"pending_slots,omitempty"`
+	MacroTargets  map[string]float32 `json:"macro_targets,omitempty"`
+	Backend       string             `json:"backend,omitempty"`
+	Listening     string             `json:"listening,omitempty"`
+	PlaybackError string             `json:"playback_error,omitempty"`
 }
 
 func studioPlaybackFrom(data []byte) (studioPlayback, error) {
@@ -49,30 +51,47 @@ func studioPlaybackFrom(data []byte) (studioPlayback, error) {
 		Playing: tr.Playing || tr.BrowserPlaying, Bar: tr.Bar, Step: tr.Step,
 		Scene: tr.Scene, PendingScene: tr.PendingScene, ActiveSlots: tr.ActiveSlots,
 		PendingSlots: tr.PendingSlots, Backend: tr.ActiveBackend,
-		Listening: tr.ListeningStatus, PlaybackError: tr.Error,
+		Listening: tr.ListeningStatus, PlaybackError: tr.Error, MacroTargets: tr.MacroTargets,
 	}, nil
 }
 
 type studioTransportDocument struct {
-	Schema string `json:"schema"`
-	Action string `json:"action"`
+	Schema string   `json:"schema"`
+	Action string   `json:"action"`
+	Macro  string   `json:"macro,omitempty"`
+	Value  *float64 `json:"value,omitempty"`
 	studioPlayback
 }
 
+type studioMacro struct {
+	Name     string               `json:"name"`
+	Default  float64              `json:"default"`
+	SmoothMS float64              `json:"smooth_ms"`
+	Mappings []studioMacroMapping `json:"mappings,omitempty"`
+}
+
+type studioMacroMapping struct {
+	Target string `json:"target"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Curve  string `json:"curve"`
+}
+
 type studioStatusDocument struct {
-	Schema         string   `json:"schema"`
-	URL            string   `json:"url,omitempty"`
-	Filename       string   `json:"filename"`
-	Revision       string   `json:"revision"`
-	SourceRevision string   `json:"source_revision,omitempty"`
-	Generation     string   `json:"generation,omitempty"`
-	Valid          bool     `json:"valid"`
-	Title          string   `json:"title"`
-	TempoMilli     int      `json:"tempo_milli"`
-	Key            string   `json:"key"`
-	Tracks         []string `json:"tracks"`
-	Patterns       []string `json:"patterns"`
-	Scenes         []string `json:"scenes"`
+	Schema         string        `json:"schema"`
+	URL            string        `json:"url,omitempty"`
+	Filename       string        `json:"filename"`
+	Revision       string        `json:"revision"`
+	SourceRevision string        `json:"source_revision,omitempty"`
+	Generation     string        `json:"generation,omitempty"`
+	Valid          bool          `json:"valid"`
+	Title          string        `json:"title"`
+	TempoMilli     int           `json:"tempo_milli"`
+	Key            string        `json:"key"`
+	Tracks         []string      `json:"tracks"`
+	Patterns       []string      `json:"patterns"`
+	Scenes         []string      `json:"scenes"`
+	Macros         []studioMacro `json:"macros,omitempty"`
 	studioPlayback
 	ErrorText string `json:"error_text,omitempty"`
 }
@@ -266,6 +285,7 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 			Scenes []struct {
 				ID string `json:"id"`
 			} `json:"scenes"`
+			Live *project.Live `json:"live"`
 		} `json:"project"`
 	}
 	if err := json.Unmarshal(data, &ws); err != nil {
@@ -299,6 +319,20 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 		for _, scene := range ws.Project.Scenes {
 			doc.Scenes = append(doc.Scenes, scene.ID)
 		}
+		if live := ws.Project.Live; live != nil {
+			for _, macro := range live.Macros {
+				control := studioMacro{Name: macro.Name, Default: macro.Default, SmoothMS: macro.SmoothMS}
+				for _, mapping := range macro.Mappings() {
+					from, to := mapping.Endpoints()
+					curve := mapping.Curve
+					if curve == "" {
+						curve = "linear"
+					}
+					control.Mappings = append(control.Mappings, studioMacroMapping{Target: mapping.Target, From: from, To: to, Curve: curve})
+				}
+				doc.Macros = append(doc.Macros, control)
+			}
+		}
 	}
 	status, _, data, err = studioBridgeDo(http.MethodGet, base, "/api/transport", "", nil)
 	if err == nil && status == http.StatusOK {
@@ -313,19 +347,21 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 func mcpStudioTransport(arguments json.RawMessage) (any, bool) {
 	var in struct {
 		studioTarget
-		Action   string `json:"action"`
-		Revision string `json:"revision"`
-		Scene    string `json:"scene"`
-		Track    string `json:"track"`
-		Pattern  string `json:"pattern"`
-		Start    string `json:"start"`
-		End      string `json:"end"`
+		Action   string   `json:"action"`
+		Revision string   `json:"revision"`
+		Scene    string   `json:"scene"`
+		Track    string   `json:"track"`
+		Pattern  string   `json:"pattern"`
+		Start    string   `json:"start"`
+		End      string   `json:"end"`
+		Macro    string   `json:"macro"`
+		Value    *float64 `json:"value"`
 	}
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(studioTransportSchema, "usage", err)
 	}
 	input := studioTransportInput{Action: in.Action, Revision: in.Revision, Scene: in.Scene,
-		Track: in.Track, Pattern: in.Pattern, Start: in.Start, End: in.End}
+		Track: in.Track, Pattern: in.Pattern, Start: in.Start, End: in.End, Macro: in.Macro, Value: in.Value}
 	if err := validateAgentTransport(input); err != nil {
 		return mcpRefusal(studioTransportSchema, "usage", err)
 	}
@@ -344,7 +380,7 @@ func mcpStudioTransport(arguments json.RawMessage) (any, bool) {
 	if err != nil {
 		return mcpRefusal(studioTransportSchema, "invalid_response", err)
 	}
-	return studioTransportDocument{Schema: studioTransportSchema, Action: in.Action, studioPlayback: playback}, false
+	return studioTransportDocument{Schema: studioTransportSchema, Action: in.Action, Macro: in.Macro, Value: in.Value, studioPlayback: playback}, false
 }
 
 // mcpStudioHealth returns what a running Studio says about its playback:

@@ -1426,6 +1426,14 @@ func (s *studio) transportCommand(w http.ResponseWriter, r *http.Request) {
 				studioJSON(w, http.StatusConflict, map[string]string{"code": "revision_mismatch", "error": "refresh studio_status before changing playback"})
 				return
 			}
+			if input.Action == "macro" {
+				if code, err := s.transport.setAgentMacro(current, input.Macro, float32(*input.Value)); err != nil {
+					studioJSON(w, http.StatusConflict, map[string]string{"code": code, "error": err.Error()})
+					return
+				}
+				studioJSON(w, http.StatusOK, s.transport.snapshot())
+				return
+			}
 		}
 	}
 	if s.captureInstrument {

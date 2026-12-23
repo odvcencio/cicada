@@ -31,6 +31,12 @@
 .shell #view-panel-session #live td.live-arrangement-link { padding:12px 8px; color:var(--muted); font-size:12px; }
 .shell #view-panel-session #live .live-arrangement-link button { display:inline; width:auto; min-height:24px; padding:0 6px; border:0; background:none; color:var(--mint); text-decoration:underline; font:inherit; }
 /* Live input below the matrix. */
+.live-macros { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr)); gap:12px; }
+.live-macro { min-width:0; border-top:1px solid var(--border); padding-block:8px; }
+.live-macro .field { display:grid; gap:4px; margin:0 0 6px; overflow-wrap:anywhere; }
+.live-macro input[type=range] { width:100%; min-width:0; margin:0; accent-color:var(--mint); }
+.live-macro .macro-destination { display:flex; justify-content:space-between; flex-wrap:wrap; gap:2px 10px; padding-block:2px; overflow-wrap:anywhere; font:500 11px/1.5 var(--mono); }
+.live-macro .macro-destination span:last-child { color:var(--muted); }
 .shell #view-panel-session #live > :not(details):not(.panel-heading) { margin-inline:12px; }
 .shell #view-panel-session #live .live-keyboard,
 .shell #view-panel-session #live .live-drums { gap:4px; margin:8px 0; }

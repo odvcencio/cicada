@@ -13,7 +13,23 @@ import (
 
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/cicada/workstation/control"
+	"m31labs.dev/gosx"
 )
+
+func TestLiveMacroListsEveryDestinationUnderOneSlider(t *testing.T) {
+	value := func(n float64, unit string) project.Value { return project.Value{Number: &n, Unit: unit} }
+	live := &project.Live{Macros: []project.LiveMacro{{
+		Name: "bloom", Default: .35, SmoothMS: 240,
+		Mapping:            &project.LiveMacroMapping{Target: "bass.cutoff", Min: value(160, "hz"), Max: value(3200, "hz"), Curve: "exp"},
+		AdditionalMappings: []project.LiveMacroMapping{{Target: "bass.level", Min: value(-6, "db"), Max: value(-12, "db")}},
+	}}}
+	html := gosx.RenderHTML(liveMacroControls(live))
+	for _, want := range []string{`data-live-macro="bloom"`, `value="0.35"`, "240 ms", "bass.cutoff", "160Hz → 3200Hz · exp", "bass.level", "-6dB → -12dB"} {
+		if strings.Count(html, want) != 1 {
+			t.Errorf("expected %q once in %s", want, html)
+		}
+	}
+}
 
 func TestLiveSharedMessagesRetainFullInputIdentityAndRejectInvalidControls(t *testing.T) {
 	group := "18446744073709551615"

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"m31labs.dev/cicada/internal/mcpwire"
 )
@@ -254,6 +255,72 @@ func TestMCPStudioHistory(t *testing.T) {
 	write(map[string]any{"history": "redo"}, "redo")
 	if score() != edited || edited == agentSong {
 		t.Fatal("redo did not restore the edited bytes")
+	}
+}
+
+func TestMCPStudioMacroGesture(t *testing.T) {
+	agentProject(t)
+	source := strings.Replace(agentSong, "pattern riff", `live {
+  macro bloom = 0.35 smooth 240ms
+  macro bloom -> bass.cutoff 160Hz..3200Hz curve exp
+  macro bloom -> bass.level -6dB..-12dB
+}
+pattern riff`, 1)
+	if err := os.WriteFile("mix.cicada", []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := openAgentProject(t)
+	status, bad := mcpDocument(t, "studio_status", "{}")
+	if bad || status["macros"] == nil {
+		t.Fatal(status)
+	}
+	var doc studioStatusDocument
+	if err := json.Unmarshal(mustMarshal(status), &doc); err != nil || len(doc.Macros) != 1 {
+		t.Fatalf("macro status: %+v, %v", doc, err)
+	}
+	control := doc.Macros[0]
+	if control.Name != "bloom" || control.Default != .35 || control.SmoothMS != 240 || len(control.Mappings) != 2 ||
+		control.Mappings[0].Curve != "exp" || control.Mappings[1].From != "-6dB" || control.Mappings[1].To != "-12dB" {
+		t.Fatal(control)
+	}
+	move := func(name, rev string, value any, wantError string) {
+		t.Helper()
+		args := map[string]any{"action": "macro", "macro": name, "revision": rev, "value": value}
+		reply, bad := mcpDocument(t, "studio_transport", string(mustMarshal(args)))
+		if bad != (wantError != "") || bad && documentError(reply) != wantError || !bad && (reply["macro"] != name || reply["value"] != value) {
+			t.Fatalf("gesture %v: wanted %q, got %v", args, wantError, reply)
+		}
+	}
+	move("bloom", doc.Revision, 0.5, "not_playing")
+	move("bloom", doc.Revision, nil, "usage")
+	move("bloom", doc.Revision, 1.01, "usage")
+	move("bloom", "", 0.5, "usage")
+	if play, bad := mcpDocument(t, "studio_transport", `{"action":"play"}`); bad || play["playing"] != true {
+		t.Fatal(play)
+	}
+	move("missing", doc.Revision, 0.5, "macro_unavailable")
+	move("bloom", "old", 0.5, "revision_mismatch")
+	// A valid revision of a newer score still cannot drive the old sound.
+	next := strings.Replace(source, "3200Hz", "2500Hz", 1)
+	if code, err := s.transport.setAgentMacro([]byte(next), "bloom", 1); code != "revision_mismatch" || err == nil {
+		t.Fatalf("sent a gesture to a different sound: %q %v", code, err)
+	}
+	for _, target := range []float64{1, 0, .625} {
+		move("bloom", doc.Revision, target, "")
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			live, bad := mcpDocument(t, "studio_status", "{}")
+			if bad || live["generation"] != doc.Generation || time.Now().After(deadline) {
+				t.Fatal(live)
+			}
+			if values, ok := live["macro_targets"].(map[string]any); ok && values["bloom"] == target {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if data, err := os.ReadFile(s.path); err != nil || string(data) != source {
+		t.Fatal("macro move changed the saved score")
 	}
 }
 

@@ -13,6 +13,8 @@ import (
 
 type studioTransportInput struct {
 	Action, Scene, Revision, Track, Pattern string
+	Macro                                   string   `json:"macro,omitempty"`
+	Value                                   *float64 `json:"value,omitempty"`
 	Entry                                   int
 	Quantize                                *uint32 `json:",omitempty"`
 	Placement, Section, Start, End, Mode    string

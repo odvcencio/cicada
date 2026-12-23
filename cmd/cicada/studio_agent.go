@@ -217,6 +217,11 @@ func validateAgentTransport(in studioTransportInput) error {
 	want := studioTransportInput{Action: in.Action, Revision: in.Revision}
 	switch in.Action {
 	case "play", "pause", "stop", "home":
+	case "macro":
+		if in.Macro == "" || len(in.Macro) > 64 || in.Revision == "" || in.Value == nil || *in.Value < 0 || *in.Value > 1 {
+			return errors.New("macro requires revision, a macro name and a value from 0 to 1")
+		}
+		want.Macro, want.Value = in.Macro, in.Value
 	case "launch":
 		if in.Scene == "" || in.Revision == "" {
 			return errors.New("launch requires scene and revision from studio_status")
@@ -233,10 +238,31 @@ func validateAgentTransport(in studioTransportInput) error {
 		}
 		want.Start, want.End = in.Start, in.End
 	default:
-		return errors.New("action must be play, pause, stop, home, launch, slot or loop")
+		return errors.New("action must be play, pause, stop, home, launch, slot, loop or macro")
 	}
 	if in != want {
 		return fmt.Errorf("unexpected arguments for %s", in.Action)
 	}
 	return nil
+}
+
+// A saved edit can still be waiting for the next bar. Avoid sending a
+// gesture intended for the new mappings to the previous playing score.
+func (t *studioTransport) setAgentMacro(source []byte, name string, value float32) (string, error) {
+	fingerprint, err := playSourceHashBytes(t.path, source)
+	if err != nil {
+		return "score_unavailable", err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.playing || t.stream == nil {
+		return "not_playing", errors.New("start Studio playback before moving a macro")
+	}
+	if t.last != fingerprint || t.pending {
+		return "revision_mismatch", errors.New("wait for the playing score to catch up and refresh studio_status")
+	}
+	if err := t.stream.SetMacro(name, value); err != nil {
+		return "macro_unavailable", err
+	}
+	return "", nil
 }

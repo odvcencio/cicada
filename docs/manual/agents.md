@@ -2417,6 +2417,7 @@ the person recording should decide when to finish it.
 | `launch` | `revision`, `scene` | Queue a scene during playback |
 | `slot` | `revision`, `track`, `pattern` | Queue a pattern assigned to that track during playback |
 | `loop` | `revision`, `start`, `end` | Play a range on repeat, for example `@1.1.1` to `@3.1.1` |
+| `macro` | `revision`, `macro`, `value` | Move a named live macro during playback. The value runs from 0 to 1. |
 
 Take `revision` and the available `scenes`, `tracks` and `patterns` from
 `studio_status`. Both tools report `playing`, one-based `bar` and `step`,
@@ -2425,6 +2426,29 @@ Check `pending_scene` or `pending_slots` and read status again to confirm
 what played. Check `playback_error` before treating silence as a stopped
 transport. Read `studio_health` for dropouts. Playback leaves the score
 and its Undo history unchanged.
+
+**Perform a sound change**
+
+In a song with [mapped macros](next-level.md#move-several-controls-with-one-macro),
+`studio_status` lists the names, defaults, smoothing times in milliseconds
+and every destination in `macros`. The `from` and `to` values include units
+and correspond to 0 and 1 respectively. Either value can be higher.
+
+For [Bloom](../../examples/detail/bloom.cicada), call `studio_transport`
+with `{"action":"play"}`, then send the following arguments to the same tool
+using the revision from `studio_status`.
+
+```json
+{"action":"macro","macro":"bloom","value":0.75,"revision":"<revision>"}
+```
+
+The reply echoes the accepted name and value. Read `macro_targets` again
+in `studio_status` to confirm the audio engine has picked up the target.
+The current sound can still be moving toward it. A stopped transport
+reports `not_playing`. If a score change is waiting to take effect,
+wait for it to land and refresh the revision before trying again.
+To render that setting offline, give `render` the same value in
+`"macros":{"bloom":0.75}`.
 
 The connection uses a private per-launch credential in the user's Cicada
 cache. Studio removes it on normal exit and checks the live instance before
@@ -2474,7 +2498,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `studio_health` | `score`, `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
 | `studio_propose` | `score`, `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session` | `cicada.studio_propose.v1` — dry-runs revision-checked intents on a running loopback Studio instance via `POST /api/intents` (`dryRun: true`) |
 | `studio_apply` | `score`, `studio_url`, `request_id`, `revision`, `source_revision`, `generation`, `intents`, `create_action`, `history`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents, a Create Mode action (`starter`, `shape`, `progression`, `polish`), or a history action (`undo`, `redo`). All writes require the four preconditions. An identical retry replays the receipt. |
-| `studio_transport` | `score`, `studio_url`, `action`, `revision`, `scene`, `track`, `pattern`, `start`, `end` | `cicada.studio_transport.v1` — controls playback and reports the playhead, active and pending launches, and engine status |
+| `studio_transport` | `score`, `studio_url`, `action`, `revision`, `scene`, `track`, `pattern`, `start`, `end`, `macro`, `value` | `cicada.studio_transport.v1` — controls playback and live macros and reports the playhead, active and pending launches, and engine status |
 
 A tool returns
 its document in `structuredContent` and the same JSON as the one text block.

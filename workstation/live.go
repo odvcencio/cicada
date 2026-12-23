@@ -343,6 +343,33 @@ func (s *studioApp) live(ctx *server.Context, v workspace, csrf string) gosx.Nod
 	return s.renderLive(ctx, v, csrf, nil)
 }
 
+func liveMacroControls(live *project.Live) gosx.Node {
+	if live == nil || len(live.Macros) == 0 {
+		return gosx.Fragment()
+	}
+	var controls []gosx.Node
+	for _, macro := range live.Macros {
+		input := gosx.El("input", gosx.Attrs(gosx.Attr("type", "range"), gosx.Attr("min", "0"), gosx.Attr("max", "1"), gosx.Attr("step", "0.001"), gosx.Attr("value", macro.Default), gosx.Attr("data-live-macro", macro.Name), gosx.BoolAttr("disabled")))
+		label := macro.Name
+		if macro.SmoothMS > 0 {
+			label += " · " + strconv.FormatFloat(macro.SmoothMS, 'f', -1, 64) + " ms"
+		}
+		items := []gosx.Node{field(label, input)}
+		for _, mapping := range macro.Mappings() {
+			from, to := mapping.Endpoints()
+			text := from + " → " + to
+			if mapping.Curve == "exp" {
+				text += " · exp"
+			}
+			items = append(items, gosx.El("div", gosx.Attrs(gosx.Attr("class", "macro-destination")),
+				gosx.El("span", gosx.Text(mapping.Target)), gosx.El("span", gosx.Text(text))))
+		}
+		controls = append(controls, gosx.El("div", gosx.Attrs(gosx.Attr("class", "live-macro")), gosx.Fragment(items...)))
+	}
+	return gosx.El("section", gosx.El("h3", gosx.Text("Macros")),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "live-macros")), gosx.Fragment(controls...)))
+}
+
 func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, place *project.Placement) gosx.Node {
 	if v.Project == nil {
 		return failure(fmt.Errorf("save a valid score before live performance"))
@@ -517,21 +544,7 @@ func (s *studioApp) renderLive(ctx *server.Context, v workspace, csrf string, pl
 		midiPorts = gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), field("Score MIDI port", viewSelect("data-live-port", options(v.Project.MIDI.Ports))), field("Device on this machine", viewSelect("data-live-device", gosx.El("option", gosx.Attrs(gosx.Attr("value", "")), gosx.Text("Enable MIDI to see devices")))), button("bind", "Bind device"), button("reload-ports", "Reload bindings"))
 	}
 	var preview gosx.Node = gosx.Fragment()
-	var macroControls []gosx.Node
-	if v.Project.Live != nil {
-		for _, macro := range v.Project.Live.Macros {
-			input := gosx.El("input", gosx.Attrs(gosx.Attr("type", "range"), gosx.Attr("min", "0"), gosx.Attr("max", "1"), gosx.Attr("step", "0.001"), gosx.Attr("value", macro.Default), gosx.Attr("data-live-macro", macro.Name), gosx.BoolAttr("disabled")))
-			label := macro.Name
-			if macro.Mapping != nil {
-				label += " · " + macro.Mapping.Target
-			}
-			macroControls = append(macroControls, field(label, input))
-		}
-	}
-	var macros gosx.Node = gosx.Fragment()
-	if len(macroControls) > 0 {
-		macros = gosx.El("section", gosx.El("h3", gosx.Text("Macros")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "actions")), gosx.Fragment(macroControls...)))
-	}
+	macros := liveMacroControls(v.Project.Live)
 	previewKey := notePreviewKey(ctx.Request)
 	d, hasReview := s.draft(previewKey, workspaceOwner(ctx.Request))
 	hasReview = hasReview && d.Kind == "notes"
