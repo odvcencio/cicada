@@ -290,17 +290,20 @@ type proveDeclared struct {
 }
 
 type proveThresholds struct {
-	Cents              float64 `json:"cents"`
-	FundamentalFloorDB float64 `json:"fundamental_floor_db"`
-	PartialFloorDB     float64 `json:"partial_floor_db"`
-	SharePercent       float64 `json:"share_percent"`
-	PartialCents       float64 `json:"partial_cents"`
-	TailMs             float64 `json:"tail_ms"`
-	MinCycles          int     `json:"min_cycles"`
-	SoloMinCycles      int     `json:"solo_min_cycles"`
-	SoloStabilityCents float64 `json:"solo_stability_cents"`
-	KickCents          float64 `json:"kick_cents"`
-	Strict             bool    `json:"strict"`
+	Cents                float64 `json:"cents"`
+	FundamentalFloorDB   float64 `json:"fundamental_floor_db"`
+	PartialFloorDB       float64 `json:"partial_floor_db"`
+	SharePercent         float64 `json:"share_percent"`
+	PartialCents         float64 `json:"partial_cents"`
+	TailMs               float64 `json:"tail_ms"`
+	MinCycles            int     `json:"min_cycles"`
+	SoloMinCycles        int     `json:"solo_min_cycles"`
+	SoloStabilityCents   float64 `json:"solo_stability_cents"`
+	PeriodMinCycles      int     `json:"period_min_cycles"`
+	PeriodMinHarmonics   int     `json:"period_min_harmonics"`
+	PeriodMinCorrelation float64 `json:"period_min_correlation"`
+	KickCents            float64 `json:"kick_cents"`
+	Strict               bool    `json:"strict"`
 }
 
 type proveGuarantee struct {
@@ -326,6 +329,7 @@ type proveTrackRow struct {
 	State           string         `json:"state"`
 	Measured        int            `json:"measured"`
 	ShortWindows    int            `json:"short_windows,omitempty"`
+	PeriodWindows   int            `json:"period_windows,omitempty"`
 	SkippedByReason map[string]int `json:"skipped_by_reason,omitempty"`
 	Failed          int            `json:"failed"`
 	Skipped         int            `json:"skipped"`
@@ -620,7 +624,13 @@ func buildProveDocument(report *scoretheory.Report, pitch *scoreaudition.PitchRe
 
 // thresholdsOf is the thresholds in force for the arguments.
 func thresholdsOf(args proveArgs) proveThresholds {
-	return proveThresholds{Cents: args.opts.Cents, FundamentalFloorDB: args.opts.FundamentalFloorDB, PartialFloorDB: args.opts.PartialFloorDB, SharePercent: args.share, PartialCents: args.opts.PartialCents, TailMs: args.opts.TailMs, MinCycles: scoreaudition.PitchMinCycles, SoloMinCycles: scoreaudition.PitchSoloMinCycles, SoloStabilityCents: scoreaudition.PitchSoloStabilityCents, KickCents: args.opts.KickCents, Strict: args.strict}
+	return proveThresholds{
+		Cents: args.opts.Cents, FundamentalFloorDB: args.opts.FundamentalFloorDB, PartialFloorDB: args.opts.PartialFloorDB,
+		SharePercent: args.share, PartialCents: args.opts.PartialCents, TailMs: args.opts.TailMs,
+		MinCycles: scoreaudition.PitchMinCycles, SoloMinCycles: scoreaudition.PitchSoloMinCycles, SoloStabilityCents: scoreaudition.PitchSoloStabilityCents,
+		PeriodMinCycles: scoreaudition.PitchPeriodMinCycles, PeriodMinHarmonics: scoreaudition.PitchPeriodMinHarmonics, PeriodMinCorrelation: scoreaudition.PitchPeriodMinCorrelation,
+		KickCents: args.opts.KickCents, Strict: args.strict,
+	}
 }
 
 // emptyDeclared is the declarations of a document of a score that was not read.
@@ -1001,10 +1011,13 @@ func measuredGuarantees(report *scoretheory.Report, pitch *scoreaudition.PitchRe
 		var rows []proveTrackRow
 		for _, track := range pitch.Tracks {
 			var items []measuredItem
-			ringing, short := 0, 0
+			ringing, short, periods := 0, 0, 0
 			for _, n := range byTrack[track] {
 				if n.ShortWindow && spec.skip(n) == "" {
 					short++
+					if n.Period != nil {
+						periods++
+					}
 				}
 				n := n
 				items = append(items, measuredItem{skip: spec.skip(n), pass: spec.passes(n), witness: func() proveWitness {
@@ -1015,7 +1028,7 @@ func measuredGuarantees(report *scoretheory.Report, pitch *scoreaudition.PitchRe
 				}
 			}
 			row := fillRow(g, track, items, args.share, slices.Contains(args.unmeasured, track), lowestWritten(byTrack[track]))
-			row.ShortWindows = short
+			row.ShortWindows, row.PeriodWindows = short, periods
 			if spec.id == "pitch.harmonic_partials" {
 				row.ExplainedByRinging = &ringing
 			}

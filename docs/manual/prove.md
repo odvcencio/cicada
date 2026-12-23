@@ -155,7 +155,7 @@ numbers behind the sentence:
 
 ```json
 {"schema": "cicada.prove.v1", "ok": true, "proved": false,
- "thresholds": {"cents": 25, "fundamental_floor_db": -6, "partial_floor_db": -12, "share_percent": 95, "partial_cents": 35, "tail_ms": 1000, "min_cycles": 16, "solo_min_cycles": 8, "solo_stability_cents": 5, "kick_cents": 35, "strict": false},
+ "thresholds": {"cents": 25, "fundamental_floor_db": -6, "partial_floor_db": -12, "share_percent": 95, "partial_cents": 35, "tail_ms": 1000, "min_cycles": 16, "solo_min_cycles": 8, "solo_stability_cents": 5, "period_min_cycles": 3, "period_min_harmonics": 2, "period_min_correlation": 0.995, "kick_cents": 35, "strict": false},
  "guarantees": [
   {"id": "rhythm.explained", "kind": "exact", "proved": true, "checked": 14, "failed": 0},
   {"id": "rhythm.order", "kind": "exact", "proved": true, "checked": 14, "failed": 0},
@@ -388,13 +388,25 @@ chord step counts as one note for each pitch. For each note:
    but no later than the longer of 400 ms and 15 ms plus 20 cycles of the
    written pitch after the note starts (a C1 gets up to 627 ms), and no less
    than 60 ms long. Ticks become samples through the song's tempo map.
-   The standard window needs 16 cycles of the written pitch. For 8 to 16
-   cycles, the note must sound alone on its track and the window must fit
-   inside its trimmed gate. Cicada compares the full window with its first
+   The standard window needs 16 cycles of the written pitch. For shorter
+   measurements, the note must sound alone on its track. Cicada trims
+   15 ms from the start and 5 ms from the end and drops the 60 ms minimum.
+   With at least 8 cycles left, Cicada compares the full window with its first
    and last three quarters. The strongest peak must stay within 5 cents
    across all three. They must agree on whether the written pitch sounds.
    If only the loudness or harmonic check disagrees, Cicada skips that
    check alone. A stable detuned note can still fail.
+
+   With 3 to fewer than 8 cycles left, Cicada looks for a repeated waveform.
+   It reads from 5 ms after the attack to 2 ms before note-off. It estimates
+   the period from the strongest peak and needs two more peaks among
+   harmonics 2 through 8, each within 10 cents and 24 dB of the expected
+   frequency and strongest level, respectively. In both halves of the
+   overlap, shifting by one period must give a normalized correlation
+   of at least 0.995. Both estimates and the strongest peak must agree
+   within 5 cents. The period and the spectrum must also agree on whether
+   the pitch matches the score. Cicada applies the same pitch, level and
+   partial limits to the original peaks.
 2. **Signal.** The track's own rendered signal, before the buses and the
    master, with its inserts: left plus right, halved. A sample that is not a
    number fails the render (exit 1, an error that names the track).
@@ -777,9 +789,11 @@ not proved: 1 of 10 guarantees fail (kick_off_key.cicada, revision 9237371b)
 
 The JSON `thresholds` include `min_cycles` (16 for a standard window),
 `solo_min_cycles` (8 for an isolated note) and `solo_stability_cents` (5).
-These three settings are fixed. Each track row reports `short_windows`
-when any measured notes used the shorter check. This count is part of
-`measured` and includes both passing and failing notes.
+The repetition check reports `period_min_cycles` (3), `period_min_harmonics`
+(2 supporting harmonics) and `period_min_correlation` (0.995). These
+settings are fixed. A track's `short_windows` counts measured notes below
+16 cycles, including failures. Its `period_windows` counts the subset
+verified by repetition. Zero counts are omitted.
 
 ### What a skip is
 
@@ -795,8 +809,8 @@ judge it.
 | `silent` | the window's loudest sample is under -80 dBFS (or no peak stands in the range read) on a track the score mutes (`mute = on`) |
 | `past_end` | the window lies past the end of the render |
 | `slide` | the note starts with a slide from the note before |
-| `short` | fewer than 8 cycles, or a window under 16 cycles that includes another note or extends past the trimmed gate |
-| `unstable` | the dominant peak moves more than 5 cents or the short windows disagree on the result |
+| `short` | fewer than 3 usable cycles, another note inside a short window, or too few harmonics for a period check |
+| `unstable` | the estimates differ by more than 5 cents, the waveform does not repeat reliably or the short checks disagree |
 | `unresolved` | another sounding note lies within 150 cents of this one, and the window is shorter than 4 over the difference of their two frequencies in Hz, so the two peaks cannot be told apart |
 | `shared` | for one statement only: the note's partials cannot be told apart from those of the other notes (see above) |
 | `unsettled` | a kick hit whose two halves of the window differ by more than `--kick-cents` |

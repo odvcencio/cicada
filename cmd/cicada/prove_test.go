@@ -101,6 +101,7 @@ type proveRowDoc struct {
 	State              string         `json:"state"`
 	Measured           int            `json:"measured"`
 	ShortWindows       int            `json:"short_windows"`
+	PeriodWindows      int            `json:"period_windows"`
 	SkippedByReason    map[string]int `json:"skipped_by_reason"`
 	Failed             int            `json:"failed"`
 	Skipped            int            `json:"skipped"`
@@ -1098,6 +1099,20 @@ func TestProveStarterIsProvedWithNoFlag(t *testing.T) {
 	}
 }
 
+func TestProveSideStreetBass(t *testing.T) {
+	path := filepath.Join(repositoryRoot(), "examples", "detail", "side-street.cicada")
+	code, doc, out := proveJSON(t, path, "--unpitched", "shaker")
+	if code != 0 || !doc.Proved {
+		t.Fatalf("Side Street exit %d: %.1200s", code, out)
+	}
+	for _, id := range proveNoteIDs {
+		row := doc.row(t, id, "bass")
+		if row.Measured != 32 || row.ShortWindows != 32 || row.PeriodWindows != 18 || row.Failed != 0 || row.Skipped != 0 || !row.Proved {
+			t.Errorf("%s: %+v", id, row)
+		}
+	}
+}
+
 func TestProveShortBassPassAndFail(t *testing.T) {
 	const score = `cicada 2
 tempo 120
@@ -1155,7 +1170,7 @@ func TestProveUnmeasuredAcceptsATrackTheGateCannotMeasure(t *testing.T) {
 	if row.State != "not_measured" || row.Proved || row.SharePercent != nil || row.Skipped != 48 || len(row.Witnesses) != 1 {
 		t.Fatalf("bass = %+v", row)
 	}
-	want := "bass: none of its 48 notes could be measured (48 short); hold one note of this track for at least 16 cycles (204 ms at its lowest note), or name the track in --unmeasured (in --unpitched if it is an effect)"
+	want := "bass: none of its 48 notes could be measured (16 short, 32 unstable); hold one note of this track for at least 16 cycles (204 ms at its lowest note), or name the track in --unmeasured (in --unpitched if it is an effect)"
 	if row.Witnesses[0].Message != want {
 		t.Errorf("witness = %q, want %q", row.Witnesses[0].Message, want)
 	}

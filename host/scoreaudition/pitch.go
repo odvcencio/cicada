@@ -24,7 +24,7 @@ import (
 //  1. Window. From the note's start plus 15 ms to the earlier of its end minus
 //     5 ms and its start plus the longer of 400 ms and 15 ms plus 20 cycles of
 //     the written pitch, at least 60 ms long. Below 16 cycles only an
-//     isolated, stable note can be judged (see judgeShortPitch).
+//     isolated, stable note can be judged (judgeShortPitch or judgePeriodicPitch).
 //  2. Signal. The track's stem, left plus right, halved (what trackCentroid reads).
 //  3. Spectrum. Hann window, zero padding to the next power of two that is at
 //     least 8 times the window, magnitudes from 25 Hz to 9 kHz.
@@ -150,8 +150,10 @@ type PitchNote struct {
 	// NoSound is true when the window of a note on a track that is not muted
 	// holds no sound: it fails pitch.sounds_written.
 	NoSound bool
-	// ShortWindow marks an isolated note verified using overlapping windows.
+	// ShortWindow marks a note verified with fewer than 16 written cycles.
 	ShortWindow bool
+	// Period is set only for a note verified by waveform repetition and harmonics.
+	Period *PitchPeriod
 
 	// What was measured (set when Skip is "").
 	HasWritten         bool    // a peak stands near the written pitch
@@ -837,6 +839,7 @@ func measureNotes(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 	type job struct {
 		index          int // of the note in out.Notes
 		short          bool
+		periodic       bool
 		w0, w1         int
 		sound, ringing []float64
 	}
@@ -852,6 +855,14 @@ func measureNotes(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 			note.Beat = round2(1 + float64(offset)/float64(bt))
 		}
 		w0, w1 := pitchWindow(sp.s0, sp.s1, in.rate, sp.hz)
+		// A short measurement cannot borrow a release to fill the 60 ms window.
+		// Keep the usual trim for the repeat check. Its independent spectrum
+		// uses more of the attack to separate peaks in the shortest notes.
+		end := sp.s1 - int(math.Round(pitchEndMs*float64(in.rate)/1000))
+		cycles := func(n int) float64 { return float64(n) * sp.hz / float64(in.rate) }
+		if cycles(w1-w0) < PitchMinCycles && cycles(end-w0) >= PitchPeriodMinCycles {
+			w1 = min(w1, end)
+		}
 		switch {
 		case w0 < 0 || w0 >= len(mono):
 			note.Skip = PitchSkipPastEnd // the window lies outside the rendered signal
@@ -869,13 +880,17 @@ func measureNotes(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 		if note.Skip == "" && !note.NoSound && sp.slide {
 			note.Skip = PitchSkipSlide
 		}
-		cycles := float64(w1-w0) / float64(in.rate) * sp.hz
-		short := cycles < PitchMinCycles
+		short := cycles(w1-w0) < PitchMinCycles
+		periodic := cycles(w1-w0) < PitchSoloMinCycles
 		if note.Skip == "" && !note.NoSound && short {
-			// Never borrow time from a release or the following attack to
-			// qualify for the short-window check.
-			if cycles < PitchSoloMinCycles || w1 > sp.s1-int(math.Round(pitchEndMs*float64(in.rate)/1000)) {
+			if cycles(w1-w0) < PitchPeriodMinCycles || w1 > end || periodic && (sp.s0 < 0 || w1 != end) {
 				note.Skip = PitchSkipShort
+			} else if periodic {
+				w0 = sp.s0 + int(math.Round(pitchPeriodStartMs*float64(in.rate)/1000))
+				w1 = sp.s1 - int(math.Round(pitchPeriodEndMs*float64(in.rate)/1000))
+				if w1 > len(in.stems[ti].L) {
+					note.Skip = PitchSkipShort
+				}
 			}
 		}
 		if note.Skip == "" && !note.NoSound {
@@ -905,7 +920,7 @@ func measureNotes(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 		}
 		out.Notes = append(out.Notes, note)
 		if note.Skip == "" && !note.NoSound {
-			jobs = append(jobs, job{index: len(out.Notes) - 1, short: short, w0: w0, w1: w1, sound: sound, ringing: ringing})
+			jobs = append(jobs, job{index: len(out.Notes) - 1, short: short, periodic: periodic, w0: w0, w1: w1, sound: sound, ringing: ringing})
 		}
 	}
 	runPool(len(jobs), pitchJobs(in.jobs), func(i int, scratch *pitchScratch) {
@@ -914,6 +929,10 @@ func measureNotes(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 			return spectrumPeaks(plans, mono, from, to, in.rate, pitchLowHz, pitchHighHz, pitchKeepDB, scratch)
 		}
 		note := &out.Notes[j.index]
+		if j.periodic {
+			judgePeriodicPitch(note, in.stems[ti], in.rate, j.w0, j.w1, spectrum(j.w0, j.w1), j.sound, j.ringing, in.opts, muted)
+			return
+		}
 		if j.short {
 			judgeShortPitch(note, j.w0, j.w1, spectrum, j.sound, j.ringing, in.opts, muted)
 			return
