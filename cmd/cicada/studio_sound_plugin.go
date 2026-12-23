@@ -25,6 +25,7 @@ type soundStage struct {
 	slot       *clap.Slot
 	stage      int
 	mode       string
+	device     string
 }
 
 func hasSoundBindings(head *clap.Slot) bool {
@@ -62,7 +63,7 @@ func soundStages(m *studioPluginManager, track string) []soundStage {
 			if slot.State() != clap.StateReady {
 				continue
 			}
-			view := soundStage{Track: id, Generation: generation, InsertID: fx.ID, Name: slot.Info().PluginID, Bindings: slot.MacroBindings(), slot: slot, stage: i, mode: mode.String()}
+			view := soundStage{Track: id, Generation: generation, InsertID: fx.ID, Name: slot.Info().PluginID, Bindings: slot.MacroBindings(), slot: slot, stage: i, mode: mode.String(), device: deviceKey(head.Info(), slot.Info())}
 			lanes := slot.Automation()
 			for _, p := range fx.Parameters {
 				b := clap.MacroBinding{ParamID: p.ID, Macro: "check", From: p.Min, To: p.Max, Curve: "linear"}
@@ -187,7 +188,16 @@ func (s *studio) soundPlugin(w http.ResponseWriter, req soundRequest) {
 		for i := range stages {
 			stages[i].Parameters = livePluginParameters(stages[i].slot, stages[i].Parameters)
 		}
-		studioJSON(w, 200, map[string]any{"stages": stages, "presets": presets})
+		saved, err := s.bindingViews(stages, req.Track)
+		result := map[string]any{"stages": stages, "presets": presets, "saved_bindings": saved}
+		if err != nil {
+			result["binding_error"] = err.Error()
+		}
+		studioJSON(w, 200, result)
+		return
+	}
+	if req.Action == "restore_binding" || req.Action == "forget" {
+		s.manageBinding(w, m, stages, req)
 		return
 	}
 	idx := slices.IndexFunc(stages, func(st soundStage) bool {
@@ -201,7 +211,7 @@ func (s *studio) soundPlugin(w http.ResponseWriter, req soundRequest) {
 	if req.Action == "unbind" {
 		binding, err := selectedBinding(st, req)
 		if err == nil {
-			err = st.slot.ReleaseMacro(binding, nil)
+			err = s.releaseAndForget(st, binding, nil)
 		}
 		if err != nil {
 			studioPluginError(w, 422, "invalid_binding", err.Error())
@@ -233,7 +243,7 @@ func (s *studio) soundPlugin(w http.ResponseWriter, req soundRequest) {
 			lane, err = printMacro(p, p.Live.Macros[i], binding)
 		}
 		if err == nil {
-			err = st.slot.ReleaseMacro(binding, &lane)
+			err = s.releaseAndForget(st, binding, &lane)
 		}
 		if err != nil {
 			studioPluginError(w, 422, "invalid_print", err.Error())
@@ -258,7 +268,7 @@ func (s *studio) soundPlugin(w http.ResponseWriter, req soundRequest) {
 		routes, skipped, err = hostedPair(st, req)
 	}
 	if err == nil && req.Action != "plan_bind" {
-		err = st.slot.BindMacros(routes, st.Parameters)
+		err = s.bindAndSave(st, routes)
 		if err == nil {
 			m.edits[st.Track]++
 		}
@@ -267,7 +277,7 @@ func (s *studio) soundPlugin(w http.ResponseWriter, req soundRequest) {
 		studioPluginError(w, 422, "invalid_binding", err.Error())
 		return
 	}
-	studioJSON(w, 200, map[string]any{"bindings": routes, "skipped": skipped, "applied": req.Action != "plan_bind"})
+	studioJSON(w, 200, map[string]any{"bindings": routes, "skipped": skipped, "applied": req.Action != "plan_bind", "persisted": req.Action != "plan_bind"})
 }
 
 func selectedBinding(st soundStage, req soundRequest) (clap.MacroBinding, error) {

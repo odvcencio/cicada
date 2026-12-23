@@ -204,10 +204,23 @@ func (s *studio) pluginInsertAction(w http.ResponseWriter, r *http.Request, mgr 
 		studioPluginError(w, http.StatusConflict, "slot_changed", "The preview changed. Refresh the plugin rack.")
 		return
 	}
-	if err := changeInsert(r.Context(), head, req); err != nil {
+	apply := func() error { return changeInsert(r.Context(), head, req) }
+	var err error
+	if req.Action == "move_insert" || req.Action == "remove_insert" {
+		req.Track = track
+		err = s.editBoundInsert(mgr, req, apply)
+	} else {
+		err = apply()
+	}
+	if err != nil {
 		studioPluginError(w, http.StatusUnprocessableEntity, "insert_failed", err.Error())
 		return
 	}
 	mgr.edits[track]++
-	studioJSON(w, http.StatusOK, map[string]any{"schema": pluginPreviewSchema, "live_slots": s.studioLiveSlotViews(mgr)})
+	warning := ""
+	if req.Action == "add_insert" {
+		warning = s.recallBindings(mgr, track, len(head.Inserts()))
+	}
+
+	studioJSON(w, http.StatusOK, map[string]any{"binding_warning": warning, "schema": pluginPreviewSchema, "live_slots": s.studioLiveSlotViews(mgr)})
 }

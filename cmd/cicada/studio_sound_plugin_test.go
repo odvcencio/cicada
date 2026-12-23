@@ -13,7 +13,7 @@ import (
 
 func TestStudioSoundHosted(t *testing.T) {
 	agentProject(t)
-	_, _, effect := compilePluginCLIFixtures(t)
+	effect, _ := bindingFixture(t)
 	src := strings.Replace(agentSong, "pattern riff", `live {
  macro sway = 0 smooth 20ms
  macro printme = 0

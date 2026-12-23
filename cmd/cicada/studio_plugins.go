@@ -859,12 +859,14 @@ func (s *studio) pluginsPreview(w http.ResponseWriter, r *http.Request) {
 		mgr.mu.Lock()
 		mgr.meta[track] = studioPluginSlotMetadata{Parameters: desc.Parameters}
 		mgr.mu.Unlock()
+		warning := s.recallBindings(mgr, track, -1)
 		mgr.bindTransport(s.transport)
 		mgr.ensureWatcher(s.transport)
 
 		studioJSON(w, http.StatusOK, map[string]any{
-			"schema":     pluginPreviewSchema,
-			"live_slots": s.studioLiveSlotViews(mgr),
+			"binding_warning": warning,
+			"schema":          pluginPreviewSchema,
+			"live_slots":      s.studioLiveSlotViews(mgr),
 		})
 
 	case "disable":
