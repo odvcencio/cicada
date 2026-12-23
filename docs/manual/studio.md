@@ -414,8 +414,25 @@ you want a control that moves only the plugin.
 local rack presets on the same plugin version at the same chain position.
 Older presets can supply only the settings they explicitly saved. Binary
 state, switches, stepped controls and existing automation stay untouched.
-You can bind up to eight controls per device. Mappings last for the life
-of that instance. **Unbind** restores its manual value.
+You can bind up to eight controls per device. Studio saves each mapping
+with this score’s local workspace. The mapping stays on this computer
+when you share the score. **Unbind** restores the device's manual value
+and removes the saved mapping.
+
+To use the same sound next time, save a local rack preset **before** you
+bind the controls. Reopen the score, then load that preset or start the
+same plugin preview. Studio reconnects the matching controls. Opening
+the score alone never starts a plugin. Changes to a macro curve leave
+the binding in place. If you move an insert, its bindings follow it.
+Removing an insert removes its bindings.
+
+Open **Hosted plugin macros** even while the rack is closed to see which
+devices to reopen. Studio checks the track, plugin location, class,
+binary version, insert position and parameter. If a match fails, Studio
+leaves the binding inactive and shows the reason. Once the control is
+available, use **Restore binding**. **Forget binding** deletes an
+inactive mapping. Both actions are available through
+[`studio_sound`](agents.md#the-mcp-server).
 
 Live devices receive the knob position once per audio block. For
 [freeze](exporting.md#freeze-a-clap-or-vst3-plugin) or preset recall, keep
