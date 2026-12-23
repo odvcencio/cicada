@@ -89,6 +89,29 @@ func (r *sessionRack) target(i int) bindingTarget {
 
 func rackSHA(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
+// Older local saves predate the vendor, version and control names. Only
+// the original pinned binary can supply that history. A newer installation
+// must not silently become the source version during export or repair.
+func completeRackMetadata(st *presetStage, name string) {
+	if st.Vendor != "" || st.Version != "" || st.Controls != nil {
+		return
+	}
+	if pin, err := claphost.FileSHA256(st.Plugin); err != nil || pin != st.Pin {
+		return
+	}
+	info, err := claphost.Inspect("", st.Plugin, st.ID)
+	if err != nil || info.PluginSHA256 != st.Pin {
+		return
+	}
+	for _, desc := range info.Plugins {
+		if desc.ID == st.ID && desc.Name == name {
+			st.Vendor, st.Version = desc.Vendor, desc.Version
+			st.Controls = rackControlNames(*st, desc.Parameters)
+			return
+		}
+	}
+}
+
 func portableRack(r *sessionRack, bindings bindingStore) (*rackFile, error) {
 	if r == nil {
 		return nil, errors.New("save a rack first")
@@ -96,8 +119,12 @@ func portableRack(r *sessionRack, bindings bindingStore) (*rackFile, error) {
 	doc := &rackFile{Schema: rackFileSchema, OS: runtime.GOOS, Arch: runtime.GOARCH, Mode: r.Mode}
 	remaining := int64(maxRackBytes)
 	for i, st := range r.Stages {
+		completeRackMetadata(&st, r.Names[i])
 		module, format := claphost.ModuleIdentity(st.Plugin)
-		fx := fileStage{rackIdentity: rackIdentity{Format: format, Module: module, ID: st.ID, Name: r.Names[i], Vendor: st.Vendor, Version: st.Version, Pin: st.Pin}, Bypass: st.Bypass, Params: st.Params, Controls: st.Controls, Automation: st.Automation, StateSHA: st.StateSHA}
+		fx := fileStage{
+			rackIdentity: rackIdentity{Format: format, Module: module, ID: st.ID, Name: r.Names[i], Vendor: st.Vendor, Version: st.Version, Pin: st.Pin},
+			Bypass:       st.Bypass, Params: st.Params, Controls: st.Controls, Automation: st.Automation, StateSHA: st.StateSHA,
+		}
 		if st.StateSHA != "" {
 			data, err := readRackBytes(st.statePath, remaining)
 			if err != nil || rackSHA(data) != st.StateSHA {
