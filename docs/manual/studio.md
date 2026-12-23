@@ -402,6 +402,31 @@ The editor also supports [touch editing on phone screens](screenshots/studio-pro
 
 ![Project files open in Studio’s score editor, captured at 1440 px.](screenshots/studio-project-files-1440.png)
 
+### Plugin racks
+
+Open a plugin preview in **Device**, then add effects. In **Live**, open
+**Plugin racks** to see the chain on each track. Studio saves one rack
+per track in this score’s local workspace. It remembers the main device,
+insert order, bypass switches, manual settings, automation and any
+private state the plugins supply. The score and its Undo history stay
+unchanged. These racks stay on this computer when you share the song.
+
+- **Save now** captures the current sound. Studio also saves after rack
+  edits and on normal shutdown. A new preview replaces this track’s
+  previous rack. Save a named preset first to keep another version.
+- **Open rack** starts the saved chain and reconnects matching macros.
+  **Reopen on launch** does this each time you open the score. Only
+  enable it for trusted plugins. **Open manually** turns it off.
+- **Save and close** saves the chain, unloads the devices and turns off
+  automatic loading. Under **Remove saved rack**, **Forget rack** deletes
+  that closed rack and its state. Named presets and macro bindings remain.
+
+Studio checks the plugin files and saved state before loading a rack.
+If a device is missing or has changed, restore the original version or
+choose a replacement. A track that is frozen or missing will not reopen
+its rack automatically. Agents can [manage racks through
+`studio_sound`](agents.md#the-mcp-server).
+
 ### Hosted plugin macros
 
 Start a plugin preview, then open **Hosted plugin macros** in **Live**.
@@ -419,12 +444,9 @@ with this score’s local workspace. The mapping stays on this computer
 when you share the score. **Unbind** restores the device's manual value
 and removes the saved mapping.
 
-To use the same sound next time, save a local rack preset **before** you
-bind the controls. Reopen the score, then load that preset or start the
-same plugin preview. Studio reconnects the matching controls. Opening
-the score starts plugins only if you enabled startup recall in the local
-workspace. Changes to a macro curve leave
-the binding in place. If you move an insert, its bindings follow it.
+Reopen the [saved rack](#plugin-racks) to use the same sound next time.
+Studio reconnects the matching controls even if you changed a macro
+curve. If you move an insert, its bindings follow it.
 Removing an insert removes its bindings.
 
 Open **Hosted plugin macros** even while the rack is closed to see which
@@ -436,7 +458,7 @@ inactive mapping. Both actions are available through
 [`studio_sound`](agents.md#the-mcp-server).
 
 Live devices receive the knob position once per audio block. For
-[freeze](exporting.md#freeze-a-clap-or-vst3-plugin) or preset recall, keep
+[freeze](exporting.md#freeze-a-clap-or-vst3-plugin) or a new named preset, keep
 your recorded macro pass and choose **Print saved curve** on each bound
 control. This replaces that binding with a plugin automation lane. Later
 edits to the score curve leave the printed lane alone. Printing keeps

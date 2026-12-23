@@ -24,15 +24,18 @@ type savedControl struct {
 }
 
 type macroRack struct {
+	Racks        []savedRack    `json:"saved_racks"`
+	RackError    string         `json:"rack_error"`
 	Saved        []savedControl `json:"saved_bindings"`
 	BindingError string         `json:"binding_error"`
 	Presets      []string       `json:"presets"`
 	Stages       []struct {
-		Track      string `json:"track"`
-		Name       string `json:"name"`
-		Generation uint64 `json:"slot_generation"`
-		Insert     uint64 `json:"insert_id"`
-		Parameters []struct {
+		Track       string `json:"track"`
+		Name        string `json:"name"`
+		DisplayName string `json:"display_name"`
+		Generation  uint64 `json:"slot_generation"`
+		Insert      uint64 `json:"insert_id"`
+		Parameters  []struct {
 			ID       uint32
 			Min, Max float64
 			Name     string
@@ -47,6 +50,10 @@ type macroRack struct {
 }
 
 func hostedMacroPayload(f map[string]string) (any, error) {
+	switch f["command"] {
+	case "load_rack", "save_rack", "close_rack", "forget_rack", "resume_on", "resume_off":
+		return savedRackPayload(f)
+	}
 	m := map[string]any{"revision": f["revision"], "macro": f["macro"], "track": f["track"], "action": f["command"]}
 	if f["command"] == "forget" || f["command"] == "restore_binding" {
 		if f["binding_id"] == "" {
@@ -87,14 +94,18 @@ func hostedMacroPayload(f map[string]string) (any, error) {
 }
 
 func (s *studioApp) hostedMacroControls(ctx *server.Context, v workspace, csrf string) gosx.Node {
-	if v.Project == nil || v.Project.Edition != 2 {
+	if v.Project == nil {
 		return gosx.Fragment()
 	}
 	var rack macroRack
-	if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/sound", map[string]string{"action": "rack"}, &rack); err != nil || len(rack.Stages) == 0 && len(rack.Saved) == 0 && rack.BindingError == "" {
+	if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/sound", map[string]string{"action": "rack"}, &rack); err != nil {
 		return gosx.Fragment()
 	}
-	return s.macroRackControls(v, csrf, rack)
+	controls := s.savedRackControls(v, csrf, rack)
+	if v.Project.Edition != 2 || len(rack.Stages) == 0 && len(rack.Saved) == 0 && rack.BindingError == "" {
+		return controls
+	}
+	return gosx.Fragment(controls, s.macroRackControls(v, csrf, rack))
 }
 
 func (s *studioApp) pendingControl(v workspace, csrf string, b savedControl) gosx.Node {
@@ -157,7 +168,11 @@ func (s *studioApp) macroRackControls(v workspace, csrf string, rack macroRack) 
 			common := []gosx.Node{hidden("track", st.Track), hidden("slot_generation", fmt.Sprint(st.Generation)), hidden("insert_id", fmt.Sprint(st.Insert))}
 			return s.form(v, csrf, "live", "hosted-macro", append(common, children...)...)
 		}
-		label := st.Track + " · " + st.Name
+		name := st.DisplayName
+		if name == "" {
+			name = st.Name
+		}
+		label := st.Track + " · " + name
 		if st.Insert != 0 {
 			label += fmt.Sprintf(" · insert %d", st.Insert)
 		}
