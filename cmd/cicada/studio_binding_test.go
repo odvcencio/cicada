@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/cicada/host/clap"
 	"m31labs.dev/cicada/internal/plugintest"
 )
 
@@ -299,4 +300,104 @@ func TestStudioBindingMoves(t *testing.T) {
 	b.saved("active", 1)
 	b.preview("remove_insert", map[string]any{"insert_id": b.control("bind", 1, 1)["insert_id"]})
 	b.saved("", 0)
+}
+
+func TestStudioBindingDeviceIdentity(t *testing.T) {
+	original := clap.SlotInfo{PluginPath: "Filter.vst3", PluginID: "bandpass", PluginSHA256: "pin1"}
+	want := deviceKey(original, original)
+	for _, changed := range []clap.SlotInfo{
+		{PluginPath: "New/Filter.vst3", PluginID: "bandpass", PluginSHA256: "pin1"},
+		{PluginPath: "Filter.vst3", PluginID: "highpass", PluginSHA256: "pin1"},
+		{PluginPath: "Filter.vst3", PluginID: "bandpass", PluginSHA256: "pin2"},
+	} {
+		if deviceKey(original, changed) == want || deviceKey(changed, original) == want {
+			t.Fatalf("would reconnect a different device or rack head: %+v", changed)
+		}
+	}
+}
+
+func TestStudioBindingConflicts(t *testing.T) {
+	makeBindingSong(t)
+	fx, _ := bindingFixture(t)
+	b := openBindingSession(t)
+	enable := func() { b.preview("enable", map[string]any{"plugin": fx, "mode": "effect"}) }
+	enable()
+	lane := func() map[string]any {
+		return map[string]any{"slot_generation": b.rack()["stages"].([]any)[0].(map[string]any)["slot_generation"], "param_id": 0}
+	}
+	points := lane()
+	points["curve"], points["points"] = "linear", []map[string]float64{{"beat": 0, "value": .2}, {"beat": 3, "value": 1.4}}
+	b.preview("set_automation", points)
+	b.preview("save_preset", map[string]any{"preset": "Automated"})
+	b.preview("clear_automation", lane())
+	bind := b.control("bind", 0, 0)
+	bind["from"], bind["to"] = .1, .8
+	b.call("studio_sound", bind)
+	id := b.saved("active", 1)[0].(map[string]any)["binding_id"]
+	b.preview("disable", nil)
+	b.preview("load_preset", map[string]any{"preset": "Automated"})
+	b.saved("automated", 1)
+	req := b.control("restore_binding", 0, 0)
+	req["binding_id"] = id
+	if _, failed := mcpDocument(t, "studio_sound", string(mustMarshal(req))); !failed {
+		t.Fatal("replaced a preset automation lane")
+	}
+	head, _, _ := studioPluginsFor(b.s).bridge.SlotWithGeneration("bass")
+	if lanes := head.Automation(); len(lanes) != 1 || len(lanes[0].Points) != 2 || lanes[0].Points[1].Value != 1.4 || hasSoundBindings(head) {
+		t.Fatal("changed preset automation", lanes)
+	}
+	b.preview("clear_automation", lane())
+	b.saved("ready", 1)
+	rev := req["revision"]
+	req["revision"] = strings.Repeat("0", 64)
+	if _, failed := mcpDocument(t, "studio_sound", string(mustMarshal(req))); !failed {
+		t.Fatal("restored over a stale revision")
+	}
+	b.saved("ready", 1)
+	req["revision"] = rev
+	b.call("studio_sound", req)
+	b.saved("active", 1)
+	b.preview("disable", nil)
+
+	// Simulate a previous installation at the same path with a different binary.
+	if err := b.s.changeBindings(func(d *bindingStore) error {
+		d.Entries[0].Device = strings.Repeat("0", 64)
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	enable()
+	changed := b.saved("device_changed", 1)[0].(map[string]any)
+	req = b.control("restore_binding", 0, 0)
+	req["binding_id"] = changed["binding_id"]
+	if _, failed := mcpDocument(t, "studio_sound", string(mustMarshal(req))); !failed {
+		t.Fatal("restored to a different device")
+	}
+	head, _, _ = studioPluginsFor(b.s).bridge.SlotWithGeneration("bass")
+	if hasSoundBindings(head) {
+		t.Fatal("a mismatched control became active")
+	}
+}
+
+func TestStudioBindingRollback(t *testing.T) {
+	makeBindingSong(t)
+	fx, _ := bindingFixture(t)
+	b := openBindingSession(t)
+	b.preview("enable", map[string]any{"plugin": fx, "mode": "effect"})
+	b.preview("set_param", map[string]any{"param_id": 0, "value": 1.25})
+	req := b.control("bind", 0, 0)
+	req["from"], req["to"] = .1, .8
+	b.call("studio_sound", req)
+	id := b.saved("active", 1)[0].(map[string]any)["binding_id"]
+	stage := soundStages(studioPluginsFor(b.s), "bass")[0]
+	// ReleaseMacro refuses a stale manual base even when all public fields
+	// match. This forces a refusal after the new file has been published.
+	live := stage.Bindings[0]
+	stale := clap.MacroBinding{Macro: live.Macro, ParamID: live.ParamID, From: live.From, To: live.To, Curve: live.Curve}
+	if err := b.s.releaseAndForget(stage, stale, nil); err == nil {
+		t.Fatal("released a stale binding")
+	}
+	if b.saved("active", 1)[0].(map[string]any)["binding_id"] != id {
+		t.Fatal("worker refusal lost the binding")
+	}
 }
