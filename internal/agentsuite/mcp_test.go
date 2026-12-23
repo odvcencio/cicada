@@ -185,7 +185,7 @@ func driveMCPServer(t *testing.T, bin string) {
 			t.Fatalf("tool %v lacks a schema or expected readOnlyHint (%v)", name, ann["readOnlyHint"])
 		}
 	}
-	if mustJSONString(names) != `["song","check","intents","explain","library","params","new_song","apply","undo","redo","render","audition","studio_status","studio_propose","studio_apply","studio_health","studio_transport"]` {
+	if mustJSONString(names) != `["song","check","intents","explain","library","params","new_song","apply","undo","redo","render","audition","studio_status","studio_propose","studio_apply","studio_health","studio_transport","studio_sound"]` {
 		t.Fatalf("tools/list: %v", names)
 	}
 
@@ -260,6 +260,13 @@ func driveMCPServer(t *testing.T, bin string) {
 	}
 	if failure, _ := c.modern("resources/read", map[string]any{"uri": "cicada://guide/nosuch"})["error"].(map[string]any); failure["code"] != float64(-32602) {
 		t.Fatalf("an unknown resource: %v", failure)
+	}
+
+	// Sound tools are discoverable even before Studio starts. An incomplete
+	// request should give the agent a typed refusal without a connection.
+	document, isError = c.call(c.modern("tools/call", map[string]any{"name": "studio_sound", "arguments": map[string]any{}}))
+	if failure, _ := document["error"].(map[string]any); !isError || document["schema"] != "cicada.studio_sound.v1" || failure["code"] != "usage" {
+		t.Fatalf("studio_sound missing action: %v", document)
 	}
 
 	// A refusal is a result with isError and the tool's own format; an

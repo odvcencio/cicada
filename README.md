@@ -60,7 +60,10 @@ An agent with shell access can call the same tools directly. From the
 ```
 
 See [the agent guide](docs/manual/agents.md#the-mcp-server) for the server
-configuration, edit preconditions and playback commands.
+configuration, edit preconditions and playback commands. Try
+[Tide](examples/detail/tide.cicada) to [morph two bass presets](docs/manual/next-level.md#morph-between-two-instrument-presets)
+and record the knob with `studio_sound`. The same performance can drive
+[hosted plugin controls](docs/manual/studio.md#hosted-plugin-macros).
 
 ## Audio
 
