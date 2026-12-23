@@ -1008,6 +1008,7 @@ func parseLive(w *loweringWalker, n *gts.Node, ds []Diagnostic) (*Live, []Diagno
 				ms = parseDurationMS(w.Text(smooth))
 			}
 			macro := LiveMacro{Name: w.Text(w.Field(c, "name")), SmoothMS: ms, Position: w.position(c), ValuePosition: w.position(value), SmoothPosition: w.position(smooth)}
+			macro.SmoothSet = smooth != nil
 			if value != nil {
 				macro.Value = parseLiveNumber(w.Text(value))
 			}

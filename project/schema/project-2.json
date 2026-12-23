@@ -2100,7 +2100,8 @@
           "type": "number",
           "minimum": 0
         },
-        "mapping": {"$ref": "#/$defs/live_macro_mapping"}
+        "mapping": {"$ref": "#/$defs/live_macro_mapping"},
+        "additional_mappings": {"type": "array", "items": {"$ref": "#/$defs/live_macro_mapping"}, "maxItems": 15}
       },
       "required": [
         "name",

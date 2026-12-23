@@ -119,13 +119,46 @@ acid track named `bass`, add this declaration to `live`:
 macro filter -> bass.cutoff 200Hz..4kHz curve exp smooth 150ms
 ```
 
-The control starts at zero, corresponding to 200 Hz; one selects 4 kHz.
+The control starts at zero, corresponding to 200 Hz. One selects 4 kHz.
 `curve linear` is the default, while `curve exp` requires positive endpoints.
 Each target can have one mapped macro, and switch or integer parameters are
 not supported. Parameter mappings run on the 128-frame modulation grid before
 modulation routes. Studio's Live panel provides a slider for each declared
 macro while playing. Browser playback of mapped macros uses the modular audio
 kernel.
+
+#### Move several controls with one macro
+
+Open [Bloom](../../examples/detail/bloom.cicada), press **Play** and move
+**bloom** in Live. The bass filter opens while its level drops. The higher
+line gets darker and crosses from left to right. The drums stay fixed.
+
+```text
+live {
+  macro bloom = 0.35 smooth 240ms
+  macro bloom -> bass.cutoff 160Hz..3200Hz curve exp
+  macro bloom -> bass.level -6dB..-12dB
+  macro bloom -> reply.cutoff 4800Hz..240Hz curve exp
+  macro bloom -> reply.pan -0.45..0.45
+}
+```
+
+Repeat the name on each mapping. The left endpoint is the value at 0
+and the right endpoint is the value at 1. Swap them to reverse a movement.
+The first line sets the shared smoothing time and can set an initial value.
+Starting directly with an arrow gives the control an initial value of 0.
+A song can have 16 named macros and 16 mappings in total.
+
+A plain render uses the saved sound for multi-target controls and mappings
+with a nonzero starting value. It keeps all track layers audible. Use
+`--macro` to set a performance value and apply layer thresholds.
+
+To compare the two extremes, run these commands from the repository root.
+
+```sh
+cicada render examples/detail/bloom.cicada --macro bloom=0 --bars 2 -o reply.wav
+cicada render examples/detail/bloom.cicada --macro bloom=1 --bars 2 -o bass.wav
+```
 
 ### Portable MIDI mappings
 

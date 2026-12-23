@@ -222,7 +222,11 @@ func TestLiveBlockIsOptional(t *testing.T) {
 			if walkErr != nil {
 				return walkErr
 			}
-			if entry.IsDir() || filepath.Ext(path) != ".cicada" || (filepath.Base(path) == "live-intensity.cicada" || filepath.Base(path) == "game-director.cicada" || filepath.Base(path) == "game-music.cicada") {
+			if entry.IsDir() || filepath.Ext(path) != ".cicada" {
+				return nil
+			}
+			switch filepath.Base(path) {
+			case "live-intensity.cicada", "game-director.cicada", "game-music.cicada", "bloom.cicada":
 				return nil
 			}
 			score, ds, err := LoadScore(path, nil)

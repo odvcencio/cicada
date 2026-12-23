@@ -54,8 +54,10 @@ func detailPCM24(t *testing.T, path string, rate int) string {
 		t.Fatalf("song clock: %v", err)
 	}
 	frames := int(tempo.SampleAtTick(endTick)) + 3*rate
-	if !e.Push(cmd.Command{Op: cmd.OpPlay, Track: 0xff}) {
-		t.Fatal("play command refused")
+	for _, command := range detailPlayback(p) {
+		if !e.Push(command) {
+			t.Fatalf("command refused: %+v", command)
+		}
 	}
 	hash := sha256.New()
 	var left, right [block]float32
@@ -88,6 +90,12 @@ func detailPCM24(t *testing.T, path string, rate int) string {
 		t.Fatal("silent render")
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil))
+}
+
+// Exercise the saved position inside each range, including exponential
+// curves. Playing with every macro at zero would only test the endpoints.
+func detailPlayback(p *project.Project) []cmd.Command {
+	return append(project.LiveCommands(p), cmd.Command{Op: cmd.OpPlay, Track: 0xff})
 }
 
 // TestDetailVectors pins the PCM24 SHA-256 of every examples/detail score at

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"m31labs.dev/cicada/kernel/cmd"
+	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 )
 
@@ -20,14 +21,41 @@ type LiveOptionError struct {
 
 func (e *LiveOptionError) Error() string { return e.Message }
 
+// A grouped mapping or a nonzero mapped default defines a sound even
+// without a performance override. Preserve the direct mix of older scores
+// with just one arrow per name, including after a project round trip.
+func hasMacroSound(score *notation.Score) bool {
+	if score == nil || score.Live == nil {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, m := range score.Live.Macros {
+		if m.Target != "" && seen[m.Name] {
+			return true
+		}
+		if m.Target != "" || m.Value != 0 {
+			seen[m.Name] = true
+		}
+	}
+	return false
+}
+
 // ResolveLiveProject validates macro and state overrides against p.Live,
 // pins any selected state onto p.Song so it holds steady from bar 1, and
 // returns the kernel setup commands that settle macros and macro layer masks at
-// frame 0 with no ramp-in. When both macros and state are empty, it leaves p
-// untouched and returns nil, nil.
+// frame 0 with no ramp-in. Without overrides only mapped sound parameters
+// need their initial values. The full arrangement stays audible.
 func ResolveLiveProject(p *project.Project, macros map[string]float64, state string) ([]cmd.Command, error) {
 	if len(macros) == 0 && state == "" {
-		return nil, nil
+		var defaults []cmd.Command
+		if p != nil && p.Live != nil {
+			for i, m := range p.Live.Macros {
+				if m.Mapping != nil && m.Default != 0 {
+					defaults = append(defaults, cmd.Command{Op: cmd.OpDefineMacro, Track: 255, Index: uint16(i), Arg0: math.Float32bits(float32(m.Default))})
+				}
+			}
+		}
+		return defaults, nil
 	}
 	if p == nil || p.Live == nil {
 		return nil, &LiveOptionError{

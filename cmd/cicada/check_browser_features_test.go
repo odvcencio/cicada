@@ -10,6 +10,32 @@ import (
 	"m31labs.dev/cicada/project"
 )
 
+func TestBrowserAdditionalMacroTarget(t *testing.T) {
+	source := `cicada 2
+track lead acid {}
+master { level = -3dB }
+live {
+  macro lift -> lead.cutoff 300Hz..2kHz
+  macro lift -> master.level -3dB..-6dB
+}
+pattern line { 1 . 3 . }
+scene main { lead = line }
+song { main }
+`
+	score, ds := notation.Parse([]byte(source))
+	if len(ds) != 0 {
+		t.Fatal(ds)
+	}
+	p, ds := project.FromScore(score)
+	if len(ds) != 0 {
+		t.Fatal(ds)
+	}
+	diagnostics, kinds := portableFeatureRefusals(p)
+	if !kinds[featureMasterLevel] || len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Message, "macro lift moves master.level") {
+		t.Fatalf("missing refusal for the second destination: %v", diagnostics)
+	}
+}
+
 // Every portable refusal is listed, not just the first the image hits.
 func TestPortableFeatureRefusalsListsEveryBlocker(t *testing.T) {
 	source := "cicada 2\ntempo 120\nfx echo tape { time = 1/8 }\ntrack lead acid { send echo = 0.2 }\ntrack beat drums {}\n" +

@@ -308,6 +308,7 @@ type LiveMacro struct {
 	Name           string
 	Value          float64
 	SmoothMS       float64
+	SmoothSet      bool
 	Target         string
 	Min            string
 	Max            string

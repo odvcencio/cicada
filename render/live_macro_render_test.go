@@ -58,6 +58,31 @@ func TestRenderLiveMacroAndUnflaggedByteIdentical(t *testing.T) {
 	}
 }
 
+func TestRenderMacroSoundDefaultAndOverrides(t *testing.T) {
+	score := parseExampleScore(t, filepath.Join("examples", "detail", "bloom.cicada"))
+	mix := func(block int, overrides map[string]float64) []byte {
+		t.Helper()
+		var out bytes.Buffer
+		if _, err := WAV(score, Options{SampleRate: 48000, Bits: 24, Block: block, Bars: 2, Macros: overrides}, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	base := mix(4096, nil)
+	if !bytes.Equal(base, mix(128, map[string]float64{"bloom": .35})) {
+		t.Fatal("plain export should match the saved sound across block sizes")
+	}
+	low := mix(128, map[string]float64{"bloom": 0})
+	high := mix(128, map[string]float64{"bloom": 1})
+	if bytes.Equal(low, high) || bytes.Equal(low, base) || bytes.Equal(high, base) {
+		t.Fatal("expected three different sounds")
+	}
+	score.Live.Macros[0].Value = 0
+	if !bytes.Equal(low, mix(128, nil)) {
+		t.Fatal("a grouped mapping starting at zero lost its first endpoints")
+	}
+}
+
 func TestRenderLiveStateHoldsSceneSteady(t *testing.T) {
 	score := parseExampleScore(t, filepath.Join("examples", "game-director.cicada"))
 

@@ -45,12 +45,12 @@ func validateMappedMacros(s *Score) []Diagnostic {
 		}
 		min, _, minErr := paramdefs.ParseBase(m.Min)
 		max, _, maxErr := paramdefs.ParseBase(m.Max)
-		if minErr != nil || maxErr != nil || float32(min) >= float32(max) {
-			add("macro range minimum must be below maximum")
+		if minErr != nil || maxErr != nil || float32(min) == float32(max) {
+			add("macro range endpoints must differ")
 			continue
 		}
-		if m.Curve == "exp" && min <= 0 {
-			add("exponential macro ranges require a positive minimum")
+		if m.Curve == "exp" && (min <= 0 || max <= 0) {
+			add("exponential macro ranges require two positive endpoints")
 		}
 	}
 	return ds

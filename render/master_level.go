@@ -11,8 +11,7 @@ import (
 // the master level while the song plays. Only the scheduled engine moves
 // them: the direct WAV mixer holds each as one static factor. A route or a
 // macro that targets the master level reaches the engine the way every macro
-// target does: scheduledEngineReason sends a macro there only with --macro or
-// --state, so a macro mapped to master.level alone does not select it.
+// target does: --macro, --state or a grouped sound control selects it.
 func movesMasterLevel(score *notation.Score) bool {
 	for _, lane := range score.Automation {
 		if isMasterLevelPath(lane.Path) {

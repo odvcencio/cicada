@@ -200,9 +200,11 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 	}
 	if p.Live != nil {
 		for _, macro := range p.Live.Macros {
-			if macro.Mapping != nil && macro.Mapping.Target == "master.level" {
-				kinds[featureMasterLevel] = true
-				messages = append(messages, fmt.Sprintf("macro %s moves master.level, which portable images do not have", macro.Name))
+			for _, mapping := range macro.Mappings() {
+				if mapping.Target == "master.level" {
+					kinds[featureMasterLevel] = true
+					messages = append(messages, fmt.Sprintf("macro %s moves master.level, which portable images do not have", macro.Name))
+				}
 			}
 		}
 	}
@@ -222,9 +224,11 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 	}
 	if p.Live != nil {
 		for _, macro := range p.Live.Macros {
-			if macro.Mapping != nil && isTrackCompControl(p, macro.Mapping.Target) {
-				kinds[featureTrackComp] = true
-				messages = append(messages, fmt.Sprintf("macro %s moves %s, a live track compressor control, which portable images do not have", macro.Name, macro.Mapping.Target))
+			for _, mapping := range macro.Mappings() {
+				if isTrackCompControl(p, mapping.Target) {
+					kinds[featureTrackComp] = true
+					messages = append(messages, fmt.Sprintf("macro %s moves %s, a live track compressor control, which portable images do not have", macro.Name, mapping.Target))
+				}
 			}
 		}
 	}
@@ -250,9 +254,11 @@ func portableFeatureRefusals(p *project.Project) (diagnostics []notation.Diagnos
 	}
 	if p.Live != nil {
 		for _, macro := range p.Live.Macros {
-			if macro.Mapping != nil && isInsertSlotControl(p, macro.Mapping.Target) {
-				kinds[featureInsertSlots] = true
-				messages = append(messages, fmt.Sprintf("macro %s moves %s, a live insert control, which portable images do not have", macro.Name, macro.Mapping.Target))
+			for _, mapping := range macro.Mappings() {
+				if isInsertSlotControl(p, mapping.Target) {
+					kinds[featureInsertSlots] = true
+					messages = append(messages, fmt.Sprintf("macro %s moves %s, a live insert control, which portable images do not have", macro.Name, mapping.Target))
+				}
 			}
 		}
 	}

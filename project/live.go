@@ -25,17 +25,33 @@ type Live struct {
 }
 
 type LiveMacro struct {
-	Name     string            `cicada:"Host control name" json:"name" introduced:"cicada.project/2"`
-	Default  float64           `cicada:"Initial macro value" json:"default" introduced:"cicada.project/2"`
-	SmoothMS float64           `cicada:"Default smoothing duration in milliseconds" json:"smooth_ms" introduced:"cicada.project/2"`
-	Mapping  *LiveMacroMapping `cicada:"Parameter range controlled by this macro" json:"mapping,omitempty" introduced:"cicada.project/2"`
+	Name               string             `cicada:"Host control name" json:"name" introduced:"cicada.project/2"`
+	Default            float64            `cicada:"Initial macro value" json:"default" introduced:"cicada.project/2"`
+	SmoothMS           float64            `cicada:"Default smoothing duration in milliseconds" json:"smooth_ms" introduced:"cicada.project/2"`
+	Mapping            *LiveMacroMapping  `cicada:"Parameter range controlled by this macro" json:"mapping,omitempty" introduced:"cicada.project/2"`
+	AdditionalMappings []LiveMacroMapping `cicada:"Other destinations sharing the same control and smoothing" json:"additional_mappings,omitempty" introduced:"cicada.project/2"`
+}
+
+// Mappings preserves declaration order and the original single-mapping JSON.
+func (m LiveMacro) Mappings() []LiveMacroMapping {
+	if m.Mapping == nil {
+		return nil
+	}
+	return append([]LiveMacroMapping{*m.Mapping}, m.AdditionalMappings...)
 }
 
 type LiveMacroMapping struct {
 	Target string `cicada:"Registered parameter path" json:"target" introduced:"cicada.project/2"`
-	Min    Value  `cicada:"Minimum parameter value" json:"min" introduced:"cicada.project/2"`
-	Max    Value  `cicada:"Maximum parameter value" json:"max" introduced:"cicada.project/2"`
+	Min    Value  `cicada:"Parameter value at macro position 0" json:"min" introduced:"cicada.project/2"`
+	Max    Value  `cicada:"Parameter value at macro position 1" json:"max" introduced:"cicada.project/2"`
 	Curve  string `cicada:"Mapping curve" json:"curve,omitempty" introduced:"cicada.project/2"`
+}
+
+// Endpoints returns the two score literals in knob order, including units.
+func (m LiveMacroMapping) Endpoints() (start, end string) {
+	start, _ = valueSource(m.Min)
+	end, _ = valueSource(m.Max)
+	return
 }
 
 type LiveLayers struct {
@@ -77,14 +93,25 @@ func liveFromScore(source *notation.Live) *Live {
 		bars := *source.CountInBars
 		live.CountInBars = &bars
 	}
+	ids := map[string]int{}
 	for _, m := range source.Macros {
-		macro := LiveMacro{Name: m.Name, Default: m.Value, SmoothMS: m.SmoothMS}
+		id, exists := ids[m.Name]
+		if !exists {
+			id = len(live.Macros)
+			ids[m.Name] = id
+			live.Macros = append(live.Macros, LiveMacro{Name: m.Name, Default: m.Value, SmoothMS: m.SmoothMS})
+		}
 		if m.Target != "" {
+			macro := &live.Macros[id]
 			min, _ := projectValue(m.Min)
 			max, _ := projectValue(m.Max)
-			macro.Mapping = &LiveMacroMapping{Target: m.Target, Min: min, Max: max, Curve: m.Curve}
+			mapping := LiveMacroMapping{Target: m.Target, Min: min, Max: max, Curve: m.Curve}
+			if macro.Mapping == nil {
+				macro.Mapping = &mapping
+			} else {
+				macro.AdditionalMappings = append(macro.AdditionalMappings, mapping)
+			}
 		}
-		live.Macros = append(live.Macros, macro)
 	}
 	for _, l := range source.Layers {
 		layers := LiveLayers{Macro: l.Macro, AttackBars: l.AttackBars, ReleaseBars: l.ReleaseBars, Rules: []LiveLayer{}}
@@ -114,15 +141,7 @@ func liveToScore(source *Live) *notation.Live {
 		bars := *source.CountInBars
 		live.CountInBars = &bars
 	}
-	for _, m := range source.Macros {
-		macro := notation.LiveMacro{Name: m.Name, Value: m.Default, SmoothMS: m.SmoothMS}
-		if m.Mapping != nil {
-			macro.Target, macro.Curve = m.Mapping.Target, m.Mapping.Curve
-			macro.Min, _ = valueSource(m.Mapping.Min)
-			macro.Max, _ = valueSource(m.Mapping.Max)
-		}
-		live.Macros = append(live.Macros, macro)
-	}
+	live.Macros = macroDeclarations(source.Macros)
 	for _, l := range source.Layers {
 		layers := notation.LiveLayers{Macro: l.Macro, AttackBars: l.AttackBars, ReleaseBars: l.ReleaseBars}
 		for _, r := range l.Rules {
@@ -215,18 +234,21 @@ func LiveSurfaceOf(p *Project) LiveSurface {
 		return LiveSurface{}
 	}
 	surface := LiveSurface{Land: p.Live.Land, PhraseBars: p.Live.PhraseBars, Record: p.Live.Record, Macros: append([]LiveMacro{}, p.Live.Macros...)}
-	for i := range surface.Macros {
-		if source := surface.Macros[i].Mapping; source != nil {
-			mapping := *source
-			if source.Min.Number != nil {
-				value := *source.Min.Number
-				mapping.Min.Number = &value
+	for i, macro := range surface.Macros {
+		mappings := macro.Mappings()
+		for j := range mappings {
+			for _, endpoint := range []*Value{&mappings[j].Min, &mappings[j].Max} {
+				if endpoint.Number != nil {
+					value := *endpoint.Number
+					endpoint.Number = &value
+				}
 			}
-			if source.Max.Number != nil {
-				value := *source.Max.Number
-				mapping.Max.Number = &value
-			}
-			surface.Macros[i].Mapping = &mapping
+		}
+		if len(mappings) > 0 {
+			surface.Macros[i].Mapping = &mappings[0]
+		}
+		if len(mappings) > 1 {
+			surface.Macros[i].AdditionalMappings = mappings[1:]
 		}
 	}
 	if p.Live.CountInBars != nil {
@@ -249,6 +271,23 @@ func (m LiveMacro) SmoothingFrames(sampleRate int) uint32 {
 	return uint32(frames)
 }
 
+func macroDeclarations(macros []LiveMacro) []notation.LiveMacro {
+	var lines []notation.LiveMacro
+	for _, m := range macros {
+		smooth := m.SmoothMS
+		if m.Mapping == nil || m.Default != 0 {
+			lines = append(lines, notation.LiveMacro{Name: m.Name, Value: m.Default, SmoothMS: smooth})
+			smooth = 0
+		}
+		for _, mapping := range m.Mappings() {
+			start, end := mapping.Endpoints()
+			lines = append(lines, notation.LiveMacro{Name: m.Name, Target: mapping.Target, Curve: mapping.Curve, Min: start, Max: end, SmoothMS: smooth})
+			smooth = 0
+		}
+	}
+	return lines
+}
+
 func liveSource(live *Live) string {
 	var out strings.Builder
 	out.WriteString("live {\n")
@@ -264,16 +303,14 @@ func liveSource(live *Live) string {
 	if live.Record != "" {
 		out.WriteString("  record = " + live.Record + "\n")
 	}
-	for _, m := range live.Macros {
+	for _, m := range macroDeclarations(live.Macros) {
 		out.WriteString("  macro " + m.Name)
-		if m.Mapping == nil {
-			out.WriteString(" = " + decimal(m.Default))
+		if m.Target == "" {
+			out.WriteString(" = " + decimal(m.Value))
 		} else {
-			min, _ := valueSource(m.Mapping.Min)
-			max, _ := valueSource(m.Mapping.Max)
-			out.WriteString(" -> " + m.Mapping.Target + " " + min + ".." + max)
-			if m.Mapping.Curve != "" {
-				out.WriteString(" curve " + m.Mapping.Curve)
+			out.WriteString(" -> " + m.Target + " " + m.Min + ".." + m.Max)
+			if m.Curve != "" {
+				out.WriteString(" curve " + m.Curve)
 			}
 		}
 		if m.SmoothMS > 0 {

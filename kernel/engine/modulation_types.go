@@ -68,6 +68,7 @@ type RouteSpec struct {
 }
 
 // MacroMapping maps a named macro's normalized value into one parameter range.
+// Min is the value at 0 and Max the value at 1, even on a descending sweep.
 type MacroMapping struct {
 	Macro       uint8
 	Track       uint8

@@ -36,7 +36,7 @@ import (
 //     - an `automate` lane (Project.Automation[].Path), with dB points for a
 //     bus level;
 //     - a scene setting (Project.Scenes[].Settings[].Path);
-//     - a live macro mapping (Project.Live.Macros[].Mapping.Target);
+//     - a live macro mapping (Project.Live.Macros[].Mappings());
 //     - a MIDI mapping (Project.MIDI.Maps[].Target);
 //     - a modulation route (Project.Routes[].Target), for a track's send only:
 //     a route to a bus level is refused ("routes reach track mixer and voice
@@ -176,8 +176,8 @@ func raisedLevels(p *project.Project) (sends, buses map[string]bool) {
 	}
 	if p.Live != nil {
 		for _, macro := range p.Live.Macros {
-			if macro.Mapping != nil {
-				note(macro.Mapping.Target)
+			for _, mapping := range macro.Mappings() {
+				note(mapping.Target)
 			}
 		}
 	}

@@ -145,12 +145,22 @@ func TestExamplesPCM24Parity(t *testing.T) {
 					if call("gosx_audio_init", uint64(rate), blockSize, 2) != 0 {
 						t.Fatal("WASM init failed")
 					}
-					play := cmd.Command{Op: cmd.OpPlay, Track: 0xff}
-					record, err := cmd.EncodeCommand(play, uint8(cfg.Tracks))
-					if err != nil || !module.Memory().Write(uint32(call("gosx_audio_cmd_ptr")), record[:]) || !native.Push(play) {
-						t.Fatalf("play command: %v", err)
+					commands := []cmd.Command{{Op: cmd.OpPlay, Track: 0xff}}
+					if c.prefix == "detail-" {
+						commands = detailPlayback(p)
 					}
-					call("gosx_audio_cmd_commit", 1)
+					var wire []byte
+					for _, command := range commands {
+						record, err := cmd.EncodeCommand(command, uint8(cfg.Tracks))
+						if err != nil || !native.Push(command) {
+							t.Fatalf("command %+v: %v", command, err)
+						}
+						wire = append(wire, record[:]...)
+					}
+					if !module.Memory().Write(uint32(call("gosx_audio_cmd_ptr")), wire) {
+						t.Fatal("WASM command buffer unavailable")
+					}
+					call("gosx_audio_cmd_commit", uint64(len(commands)))
 					outPtr := uint32(call("gosx_audio_out_ptr"))
 					msgPtr := uint32(call("gosx_audio_msg_ptr"))
 					memorySize := module.Memory().Size()

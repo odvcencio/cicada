@@ -644,7 +644,7 @@ func scheduledEngineReason(score *notation.Score, opts Options) string {
 		return "sampler expression rows"
 	case extraReverbReturns(score):
 		return "more than one reverb return"
-	case len(opts.Macros) > 0 || opts.State != "":
+	case len(opts.Macros) > 0 || opts.State != "" || hasMacroSound(score):
 		return "live macro or state"
 	case hasNativeVoice(score):
 		return "a wavetable or granular voice"

@@ -123,7 +123,8 @@ func (e *Engine) loadModulation(cfg *Config) error {
 	m.macros = append([]MacroMapping(nil), cfg.MacroMappings...)
 	for i, mapping := range m.macros {
 		spec, ok := kernel.Param(kernel.ParamID(mapping.Param))
-		if !ok || !spec.Live || kernel.IsInteger(spec.ID) || spec.Curve == "toggle" || mapping.Macro >= 16 || math.IsNaN(float64(mapping.Min)) || math.IsNaN(float64(mapping.Max)) || math.IsInf(float64(mapping.Min), 0) || math.IsInf(float64(mapping.Max), 0) || mapping.Min >= mapping.Max || mapping.Min < spec.Min || mapping.Max > spec.Max || mapping.Exponential && mapping.Min <= 0 || spec.Scope == "track" && int(mapping.Track) >= e.tracks || spec.Scope != "track" && mapping.Track != 0xff && !busInsertMacroFits(spec.ID, mapping.Track, cfg) {
+		lo, hi := min(mapping.Min, mapping.Max), max(mapping.Min, mapping.Max)
+		if !ok || !spec.Live || kernel.IsInteger(spec.ID) || spec.Curve == "toggle" || mapping.Macro >= 16 || math.IsNaN(float64(mapping.Min)) || math.IsNaN(float64(mapping.Max)) || math.IsInf(float64(mapping.Min), 0) || math.IsInf(float64(mapping.Max), 0) || lo == hi || lo < spec.Min || hi > spec.Max || mapping.Exponential && lo <= 0 || spec.Scope == "track" && int(mapping.Track) >= e.tracks || spec.Scope != "track" && mapping.Track != 0xff && !busInsertMacroFits(spec.ID, mapping.Track, cfg) {
 			return engineError("invalid mapped macro")
 		}
 		if spec.ID >= kernel.ParamChorusRate && spec.ID <= kernel.ParamChorusMix && (int(mapping.Track) >= cfg.Tracks || !ChorusControlFits(&cfg.Track[mapping.Track])) {
@@ -136,7 +137,7 @@ func (e *Engine) loadModulation(cfg *Config) error {
 			return engineError("drive macro mapping requires exactly one drive insert")
 		}
 		if insertParamsEnabled {
-			if err := insertControlError(cfg, mapping.Track, spec.ID, mapping.Min, mapping.Max, "macro mapping"); err != nil {
+			if err := insertControlError(cfg, mapping.Track, spec.ID, lo, hi, "macro mapping"); err != nil {
 				return err
 			}
 		}
@@ -483,7 +484,10 @@ func (e *Engine) advanceModulation() {
 		} else if value == 1 {
 			target = mapping.Max
 		}
-		target = max(mapping.Min, min(mapping.Max, target))
+		// Min and Max are the values at knob positions 0 and 1. Keep
+		// interpolation directional, but clamp in ascending order.
+		lo, hi := min(mapping.Min, mapping.Max), max(mapping.Min, mapping.Max)
+		target = max(lo, min(hi, target))
 		e.setParam(cmd.Command{Op: cmd.OpSetParam, Track: mapping.Track, Index: mapping.Param, Arg0: math.Float32bits(target)})
 		if e.faulted {
 			return

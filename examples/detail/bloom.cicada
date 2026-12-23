@@ -1,0 +1,81 @@
+cicada 2
+
+title "Bloom"
+
+tempo 120
+
+key a minor
+
+seed 831
+
+fx edge comp {
+  threshold = -32dB
+  ratio = 2
+  makeup = 24dB
+}
+
+fx glass comp {
+  threshold = -32dB
+  ratio = 2
+  makeup = 24dB
+}
+
+track bass acid {
+  insert = edge
+  reso = 0.48
+  envmod = 0.28
+  decay = 230ms
+  drive = 0.2
+}
+
+track reply acid {
+  level = -6dB
+  insert = glass
+  reso = 0.35
+  envmod = 0.18
+  decay = 420ms
+}
+
+track kit drums {
+  level = -7dB
+  bd_tune = 54Hz
+  bd_decay = 290ms
+  ch_decay = 48ms
+}
+
+// Turn bloom up to pass the bright part from the reply to the bass.
+live {
+  macro bloom = 0.35 smooth 240ms
+  macro bloom -> bass.cutoff 160Hz..3200Hz curve exp
+  macro bloom -> bass.level -6dB..-12dB
+  macro bloom -> reply.cutoff 4800Hz..240Hz curve exp
+  macro bloom -> reply.pan -0.45..0.45
+}
+
+pattern pulse {
+  gate = 62%
+  swing = 54%
+  a1^ . a1~ e2 . a1 . g2 | . a1 c2 . e2^ . a1 . | f1^ . f1~ c2 . f1 . e2 | . g1 b1 . e2^ . g1 .
+}
+
+pattern answer {
+  gate = 72%
+  . . e4 - . . c4 . | . . . b3 . g3 . . | . . c4 - . . a3 . | . . . b3 . e4 - .
+}
+
+pattern pocket drums {
+  bd: X... ..x. X... ..x.
+  sd: .... X... .... X...
+  ch: x.x. x.xx x.x. x.xx
+  oh: .... .... ..x. ....
+}
+
+scene groove {
+  bass = pulse
+  reply = answer
+  kit = pocket
+}
+
+song {
+  groove*8
+}

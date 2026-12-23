@@ -935,9 +935,17 @@ func checkRequiredFields(data []byte) error {
 					return err
 				}
 				if mapping, exists := macro["mapping"]; exists {
-					_, err = require(mapping, "live_macro_mapping", "macro mapping", pointer+"/mapping")
+					if _, err := require(mapping, "live_macro_mapping", "macro mapping", pointer+"/mapping"); err != nil {
+						return err
+					}
 				}
-				return err
+				if extra, exists := macro["additional_mappings"]; exists {
+					return checkObjectArray(extra, "additional mappings", pointer+"/additional_mappings", func(value any, pointer string) error {
+						_, err := require(value, "live_macro_mapping", "macro mapping", pointer)
+						return err
+					})
+				}
+				return nil
 			}); err != nil {
 				return err
 			}

@@ -1,9 +1,41 @@
 package notation
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
+
+func TestMacroDestinationsShareOneControl(t *testing.T) {
+	const song = "cicada 2\ntrack b acid {}\nlive {\n%s\n}\npattern p { a2 . }\nscene s { b = p }\nsong { s }\n"
+	const first = "macro move = 0.25 smooth 120ms\nmacro move -> b.cutoff 4kHz..200Hz curve exp\n"
+	for _, tc := range []struct{ last, want string }{
+		{"macro move -> b.level -14dB..-6dB", ""},
+		{"macro move -> b.level -14dB..-6dB smooth 120ms", ""},
+		{"macro move -> b.level -14dB..-6dB smooth 0ms", "smoothing"},
+		{"macro move -> b.level -14dB..-6dB smooth 200ms", "smoothing"},
+		{"macro move -> b.cutoff 400Hz..800Hz", "duplicate mapped"},
+		{"macro move -> b.level -6dB..-14dB curve exp", "positive"},
+		{"macro move = 0.5", "duplicate macro"},
+	} {
+		_, ds := Parse([]byte(fmt.Sprintf(song, first+tc.last)))
+		if tc.want == "" && len(ds) != 0 || tc.want != "" && (len(ds) == 0 || !strings.Contains(ds[0].Message, tc.want)) {
+			t.Errorf("%s: got %v, want %q", tc.last, ds, tc.want)
+		}
+	}
+	live := &Live{}
+	for i := 0; i < 16; i++ {
+		live.Macros = append(live.Macros, LiveMacro{Name: fmt.Sprintf("m%d", i)})
+		live.Macros = append(live.Macros, LiveMacro{Name: "m0", Target: fmt.Sprintf("t%d.pan", i)})
+	}
+	if ds := ValidateLive(live, nil); len(ds) > 0 {
+		t.Fatal(ds)
+	}
+	live.Macros = append(live.Macros, LiveMacro{Name: "m0", Target: "b.pan"})
+	if ds := ValidateLive(live, nil); len(ds) != 1 || ds[0].Code != "CICADA-LIVE-LIMIT" {
+		t.Fatalf("17 mappings: %v", ds)
+	}
+}
 
 func TestMappedMacroValidatesRangesAndTargets(t *testing.T) {
 	source := `cicada 2
@@ -21,7 +53,7 @@ song { main }
 		t.Fatalf("mapping lost: %+v", s.Live.Macros)
 	}
 	for _, bad := range []string{
-		strings.Replace(source, "200Hz..4kHz", "4kHz..200Hz", 1),
+		strings.Replace(source, "200Hz..4kHz", "4000Hz..4kHz", 1),
 		strings.Replace(source, "200Hz..4kHz", "0Hz..4kHz", 1),
 		strings.Replace(source, "curve exp", "curve spline", 1),
 		strings.Replace(source, "bass.cutoff", "bass.missing", 1),

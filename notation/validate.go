@@ -1560,18 +1560,32 @@ func ValidateLive(live *Live, tracks []Track) []Diagnostic {
 			add("CICADA-LIVE-RECORD", "record must be a musical division resolving exactly to 30..3840 ticks", live.RecordPosition)
 		}
 	}
-	if len(live.Macros) > 16 {
-		add("CICADA-LIVE-LIMIT", "live block allows at most 16 macros", live.Macros[16].Position)
-	}
-	macros := map[string]bool{}
+	// A macro's first line defines its host ID and smoothing. Subsequent
+	// arrows add destinations without allocating another control.
+	macros := map[string]float64{}
+	mappings := 0
 	for _, macro := range live.Macros {
-		if macros[macro.Name] {
-			add("CICADA-LIVE-MACRO", "duplicate macro "+macro.Name, macro.Position)
+		if smooth, exists := macros[macro.Name]; exists {
+			if macro.Target == "" {
+				add("CICADA-LIVE-MACRO", "duplicate macro "+macro.Name, macro.Position)
+			} else if (macro.SmoothSet || macro.SmoothMS != 0) && macro.SmoothMS != smooth {
+				add("CICADA-LIVE-MACRO", "set smoothing on the first declaration of "+macro.Name, macro.Position)
+			}
+		} else {
+			macros[macro.Name] = macro.SmoothMS
+			if len(macros) == 17 {
+				add("CICADA-LIVE-LIMIT", "live block allows at most 16 macros", macro.Position)
+			}
+		}
+		if macro.Target != "" {
+			mappings++
+			if mappings == 17 {
+				add("CICADA-LIVE-LIMIT", "live block allows at most 16 macro mappings", macro.Position)
+			}
 		}
 		if len(macro.Name) == 0 || len(macro.Name) > 64 {
 			add("CICADA-LIVE-MACRO", "macro name must contain 1 to 64 bytes", macro.Position)
 		}
-		macros[macro.Name] = true
 		if !unit(macro.Value) {
 			add("CICADA-LIVE-MACRO", "macro value must be a unitless number from 0 to 1", macro.ValuePosition)
 		}
@@ -1585,7 +1599,7 @@ func ValidateLive(live *Live, tracks []Track) []Diagnostic {
 	}
 	layerMacros := map[string]bool{}
 	for _, layers := range live.Layers {
-		if !macros[layers.Macro] {
+		if _, exists := macros[layers.Macro]; !exists {
 			add("CICADA-LIVE-MACRO", "unknown macro "+layers.Macro, layers.MacroPosition)
 		}
 		if layerMacros[layers.Macro] {

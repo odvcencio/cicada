@@ -369,7 +369,9 @@
     },
     {
       "name": "live_macro",
-      "child_roles": [],
+      "child_roles": [
+        "additional_mappings"
+      ],
       "variants": [],
       "introduced": "cicada.project/2",
       "profile": "M0",
@@ -3599,6 +3601,20 @@
       "layer": "semantic"
     },
     {
+      "construct": "live_macro",
+      "name": "additional_mappings",
+      "required": false,
+      "type": "array\u003clive_macro_mapping\u003e",
+      "unit": null,
+      "range": null,
+      "default": null,
+      "meaning": "Other destinations sharing the same control and smoothing",
+      "order": 5,
+      "introduced": "cicada.project/2",
+      "profile": "M0",
+      "layer": "semantic"
+    },
+    {
       "construct": "live_macro_mapping",
       "name": "target",
       "required": true,
@@ -3620,7 +3636,7 @@
       "unit": null,
       "range": null,
       "default": null,
-      "meaning": "Minimum parameter value",
+      "meaning": "Parameter value at macro position 0",
       "order": 2,
       "introduced": "cicada.project/2",
       "profile": "M0",
@@ -3634,7 +3650,7 @@
       "unit": null,
       "range": null,
       "default": null,
-      "meaning": "Maximum parameter value",
+      "meaning": "Parameter value at macro position 1",
       "order": 3,
       "introduced": "cicada.project/2",
       "profile": "M0",
