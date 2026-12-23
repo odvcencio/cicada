@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/server"
@@ -19,6 +18,7 @@ const ensemblePath = "/studio/ensemble"
 
 var ensembleTools = []struct{ id, title, hint string }{
 	{"touch", "Touch", "Shape a crescendo or pull back. Chord tones move together and keep their relative accents."},
+	{"groove", "Groove", "Borrow timing and accents from a played guide, or swing the grid. Set swing to 50% for straight time. Edits affect every use of the selected patterns."},
 	{"motif", "Motif", "Add a quieter answer, mirror its intervals in contrary motion or reverse the phrase. A longer loop keeps its current placement length."},
 	{"guitar", "Guitar", "Strum a copy on a new guitar track. Space the strings in ticks, shorten the gates and add a bend or an amp."},
 	{"voice", "Voice", "Double the line with Cantabile. Give each onset a syllable, even in a chord. Use oo, oh, ah, eh, ee or _ to hold. Only the vowel gestures are saved."},
@@ -57,9 +57,8 @@ func (s *studioApp) ensemblePage(ctx *server.Context) gosx.Node {
 		case r.PostFormValue("action") != "preview" && r.PostFormValue("action") != "apply":
 			status = toolStatus("Choose Preview or Apply.")
 		default:
-			ops, err := ensemblePlan(v.Project, r.PostForm)
+			env, groove, err := s.ensembleSubmission(v, r)
 			if err == nil {
-				env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: v.Revision, SourceRevision: v.SourceRevision, Generation: v.Generation, Intents: ops, DryRun: r.PostFormValue("action") == "preview"}
 				req := withWritePreconditions(r.Context(), v.Revision, v.SourceRevision, v.Generation)
 				var result struct{ Diff string }
 				err = s.backend.call(req, http.MethodPost, "/api/intents", env, &result)
@@ -67,7 +66,11 @@ func (s *studioApp) ensemblePage(ctx *server.Context) gosx.Node {
 					if !env.DryRun {
 						return studioToolRedirect(ctx, back, "Ensemble · Changes applied in one Undo step")
 					}
-					status = gosx.El("details", gosx.Attrs(gosx.Attr("class", "ensemble-diff"), gosx.BoolAttr("open")), gosx.El("summary", gosx.Text("Score preview · No changes saved")), gosx.El("pre", gosx.Text(result.Diff)))
+					if groove != nil {
+						status, err = s.grooveReview(ctx, v, *groove, back, result.Diff)
+					} else {
+						status = gosx.El("details", gosx.Attrs(gosx.Attr("class", "ensemble-diff"), gosx.BoolAttr("open")), gosx.El("summary", gosx.Text("Score preview · No changes saved")), gosx.El("pre", gosx.Text(result.Diff)))
+					}
 				}
 			}
 			if err != nil {
@@ -166,6 +169,8 @@ func ensembleView(v workspace, r *http.Request, back string, status gosx.Node) g
 	}
 	switch mode {
 	case "recorded": // Controls and seating list share the same selection above.
+	case "groove":
+		fields = grooveFields(r, patterns, id)
 	case "touch":
 		fields = append(fields, num("First velocity", "start", 56, 1, 127), num("Last velocity", "end", 104, 1, 127), num("Keep accents (%)", "accent", 30, 0, 100), num("Timing (± ticks)", "looseness", 0, 0, 120), num("Timing seed", "seed", 42, 0, 65535))
 	case "motif":
@@ -203,8 +208,13 @@ func ensembleView(v workspace, r *http.Request, back string, status gosx.Node) g
 	}
 	controls := toolStatus(disabled)
 	if disabled == "" {
+		actions := gosx.Fragment(submit("action", "preview", "Preview score"), submit("action", "apply", "Apply"), gosx.El("small", gosx.Text("One Undo step")))
+		if mode == "groove" {
+			context = grooveParts(r, patterns, id)
+			actions = gosx.Fragment(submit("action", "preview", "Preview groove"), gosx.El("small", gosx.Text("Compare before applying")))
+		}
 		controls = gosx.Fragment(gosx.El("div", gosx.Attrs(gosx.Attr("class", "ensemble-fields")), gosx.Fragment(fields...)),
-			gosx.El("div", gosx.Attrs(gosx.Attr("class", "ensemble-actions")), submit("action", "preview", "Preview score"), submit("action", "apply", "Apply"), gosx.El("small", gosx.Text("One Undo step"))))
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "ensemble-actions")), actions))
 	}
 	form := gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", ensemblePath), gosx.Attr("class", "ensemble-edit"), gosx.BoolAttr("data-gosx-native")),
 		hidden("csrf_token", session.Token(r)), hidden("back", back), hidden("mode", mode), hidden("pattern", id), hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),

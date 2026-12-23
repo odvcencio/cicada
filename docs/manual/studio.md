@@ -980,6 +980,29 @@ its sampler light up too. Set **Players per note** and **Voice reserve** togethe
 A section of eight needs sixteen voices to overlap two notes. All tracks
 using that sampler inherit the edit. Multiple players use the native engine.
 
+#### Give several parts the same groove
+
+1. In **Ensemble → Groove**, load a played pattern such as a bass line.
+   Choose another played pattern as **Groove source**. Try a loose hi-hat
+   take on a 1/16 grid with 80% timing and 50% velocity. Each target follows
+   the guide from the start of its own loop. Empty guide steps leave notes
+   alone. Set either amount to zero to keep that part of the performance.
+2. For swing without a guide, choose **Grid swing**. Try 58% swing, or use
+   50% swing and 100% timing to straighten the attacks.
+3. Check any other parts to change together, up to 16 including the loaded
+   pattern. Leave the guide unchecked. **Preview groove** shows the timing
+   and velocity changes for each part. Choose one to four bars that contain
+   the parts and press **Prepare A/B**. Press **Play** and switch between
+   the saved song, the preview and the difference.
+4. **Apply reviewed groove** saves the preview across all placements in one
+   Undo step. If you adjust the controls, preview again to hear and save the
+   new settings. If any part would stay unchanged, overlap another note of
+   the same pitch or run past its loop, the batch stops without writing.
+
+Chords keep their spread and relative accents. Pitches and note lengths
+stay the same. This tool works on played patterns. For the equivalent
+agent edit, see [the `applygroove` example](agents.md#intents---json).
+
 ### Build a sound that changes with your touch
 
 1. Open **Library → Sounds**, choose **Keys** and search for `felt`. Select

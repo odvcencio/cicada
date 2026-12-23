@@ -61,9 +61,16 @@ func (s *studioApp) deskMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved, ok := s.draft(r.PostFormValue("review"), workspaceOwner(r))
-	var d deskReview
-	if !ok || saved.Kind != "desk-review" || json.Unmarshal([]byte(saved.Source), &d) != nil {
-		http.Error(w, "Review the patch again before comparing.", 409)
+	var input production.Preview
+	if ok && saved.Kind == grooveReviewKind {
+		input, ok = reviewedGroove(saved)
+	} else {
+		var d deskReview
+		ok = ok && saved.Kind == "desk-review" && json.Unmarshal([]byte(saved.Source), &d) == nil
+		input = production.Preview{Patch: d.Patch, Target: d.Target, Revision: d.Revision, SourceRevision: d.SourceRevision, Generation: d.Generation}
+	}
+	if !ok {
+		http.Error(w, "Preview the edit again before comparing.", 409)
 		return
 	}
 	bar, e1 := strconv.Atoi(r.PostFormValue("bar"))
@@ -72,7 +79,7 @@ func (s *studioApp) deskMonitor(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Choose a starting bar from 1 to 512 and a length of 1 to 4 bars.", 400)
 		return
 	}
-	input := production.Preview{Patch: d.Patch, Target: d.Target, Revision: d.Revision, SourceRevision: d.SourceRevision, Generation: d.Generation, Bar: bar, Bars: bars}
+	input.Bar, input.Bars = bar, bars
 	resp, err := s.backend.request(r.Context(), http.MethodPost, "/api/production/preview", input)
 	if err != nil {
 		http.Error(w, "The preview service could not render this passage. Try fewer bars.", 502)
