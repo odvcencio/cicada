@@ -229,7 +229,7 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 		{"audition", `{"score":"sketch.cicada","bars":1,"no_bands":true,"against":"mix.wav"}`},
 		{"audition", `{"score":"sketch.cicada","bars":1,"against":"missing.wav"}`},
 		{"audition", `{"score":"../outside.cicada"}`},
-		{"prove", `{"score":"main.cicada","pitch_detail":"bass"}`},
+		{"prove", `{"score":"main.cicada","pitch_detail":"bass","require_measured":["bass"]}`},
 		{"prove", `{"score":"sketch.cicada","bars":1}`},
 		{"prove", `{"score":"sketch.cicada","pitch_detail":"missing"}`},
 		{"prove", `{"score":"../outside.cicada"}`},

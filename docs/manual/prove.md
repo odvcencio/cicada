@@ -23,7 +23,7 @@ and `cicada audition` reports no masked track and a heard key that agrees. Only
 cicada prove <score.cicada> [--profile loop|voices|modal|none] [--style <id>]
              [--timeline <track>/<lane>=<timeline>] [--role <pattern>=<role>]
              [--scene-key <scene>=<root>-<scale>] [--bass <track>]
-             [--unpitched <a,b>] [--unmeasured <a,b>] [--pitch-detail <track>] [--strict]
+             [--unpitched <a,b>] [--unmeasured <a,b>] [--require-measured <a,b>] [--pitch-detail <track>] [--strict]
              [--cents <n>] [--fundamental-floor <dB>] [--partial-floor <dB>] [--share <percent>]
              [--partial-cents <n>] [--tail <ms>] [--kick-cents <n>]
              [--from <bar>] [--bars <n>] [--jobs auto|<n>] [--max-resident-pcm <size>] [--json]
@@ -798,7 +798,7 @@ verified by repetition. Zero counts are omitted.
 ### Inspect a single track
 
 ```sh
-cicada prove examples/detail/side-street.cicada --unpitched shaker --pitch-detail bass
+cicada prove examples/detail/side-street.cicada --unpitched shaker --require-measured bass --pitch-detail bass
 ```
 
 This prints each note's bar, tick, written pitch and the results of the
@@ -811,6 +811,21 @@ Add `--json` to read [the per-note fields](agents.md#prove---json) in
 `pitch_detail.notes`. A skipped note carries a reason. For a measured
 note, check all three verdicts because a strong fundamental can coexist
 with a stray partial.
+
+### Require complete measurement
+
+Use `--require-measured bass,kit` when every bass note and kick hit in
+the selected bars needs a verdict. Each named pitched track must have
+measurements for all three pitch checks. A drum track needs a measurement
+for each kick. A single skip on a required track fails that guarantee
+(exit 3). The first gap appears in the witnesses with its bar, beat and
+`skip_reason`. A track with no eligible events in the range cannot satisfy
+the request. Leave required tracks out of `--unpitched` and `--unmeasured`.
+
+`--share 100` requires every measured note to pass. If one note passes and
+a second is too short to measure, the pass rate is still 100%. Add
+`--require-measured bass` to catch the missing measurement too. Use both
+options when you need every note measured and passing.
 
 ### What a skip is
 

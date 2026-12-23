@@ -500,7 +500,7 @@ Reads the notes playback plays, with no render: rhythms, chords, lines, and the 
 ### prove
 cicada prove <score.cicada> [--profile loop|voices|modal|none] [--style <id>]
            [--timeline <track>/<lane>=<timeline>] [--role <pattern>=timeline|ostinato|pedal|fill|free]
-           [--scene-key <scene>=<root>-<scale>] [--bass <track>] [--unpitched <a,b>] [--unmeasured <a,b>] [--pitch-detail <track>] [--strict]
+           [--scene-key <scene>=<root>-<scale>] [--bass <track>] [--unpitched <a,b>] [--unmeasured <a,b>] [--require-measured <a,b>] [--pitch-detail <track>] [--strict]
            [--cents <n>] [--fundamental-floor <dB>] [--partial-floor <dB>] [--share <percent>]
            [--partial-cents <n>] [--tail <ms>] [--kick-cents <n>]
            [--from <bar>] [--bars <n>] [--jobs auto|<n>] [--max-resident-pcm <size>] [--json]
@@ -511,6 +511,7 @@ Flags:
   --profile, --style, --timeline, --role, --scene-key, --bass  as for cicada theory
   --unpitched <a,b>      tracks that are effects, not notes; the pitch checks skip them (std/transitions voices and percussion models are skipped already)
   --unmeasured <a,b>     tracks the gate cannot judge for a statement (too few stable cycles, notes shared with others, a kick still sweeping); play one note alone or longer instead when you can
+  --require-measured <a,b>  fail if a pitch check skips any note or kick on these tracks
   --pitch-detail <track> show the evidence and verdicts for each note on one pitched track
   --strict               a theory finding of severity info also fails its guarantee
   --cents <n>            how far a peak may lie from the written pitch (default 25, range 1 to 100)

@@ -1647,6 +1647,15 @@ written pitch or an octave of it gives `offset_cents` relative to
 such peak. Use `--from` and `--bars` to limit the proof to a passage.
 An unknown or excluded detail track returns `unknown_track`.
 
+To reject gaps, pass `--require-measured bass,kit` or the MCP argument
+`"require_measured":["bass","kit"]`. The proof echoes the names in
+`declared.require_measured`. Any skipped note or kick on these tracks
+sets `proved` to false for that guarantee. The first gap on the track
+has a witness with `skip_reason` and `tick`. A skip only increments
+`skipped`. The pass rate and `failed` still describe measured events.
+The default accepts partial coverage under the rules below. A track
+cannot be both required and waived.
+
 `guarantees` holds ten objects in a fixed order: `rhythm.explained`,
 `rhythm.order`, `rhythm.reasons`, `melody.key`, `melody.reasons`,
 `harmony.rules`, `pitch.sounds_written`, `pitch.loudest_is_written`, `pitch.harmonic_partials` and `pitch.kick_in_key`.
@@ -2779,7 +2788,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `undo` | `score`, `request_id`, `revision`, `source_revision`, `generation`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --undo --json`) — previews or restores the score before its last written edit; awrite requires the four preconditions, and a resent undo replays instead of stepping again |
 | `redo` | `score`, `request_id`, `revision`, `source_revision`, `generation`, `write`, `author`, `session` | `cicada.apply.v1` (`apply --redo --json`) — previews or reapplies the last undone edit; a write requires the four preconditions |
 | `render` | `score`, `output`, `from`, `bars`, `tail`, `rate`, `bits`, `loudness`, `true_peak_max`, `loudness_tolerance`, `normalize`, `export`, `macros`, `state` | `cicada.render.v1` (`render --json`) — renders a WAV inside `--root`, optionally with `--macro` / `--state` overrides; `loudness_tolerance` (0 to 10 LU, passed as `--loudness-tolerance`) and `normalize: false` are passed on |
-| `prove` | `score`, `from`, `bars`, `pitch_detail` (one track name), `unpitched` and `unmeasured` (arrays of track names), `strict`, `cents` | [`cicada.prove.v1`](#prove---json) with per-note evidence on request |
+| `prove` | `score`, `from`, `bars`, `pitch_detail` (one track name), `unpitched`, `unmeasured` and `require_measured` (arrays of track names), `strict`, `cents` | [`cicada.prove.v1`](#prove---json) with per-note evidence on request |
 | `audition` | `score`, `from`, `bars`, `tracks`, `against`, `macros`, `state`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness, true peaks, and optional reference WAV comparison (`--against`) |
 | `studio_status` | `score`, `studio_url` | `cicada.studio_status.v1` — reads current revision, tracks, patterns, and transport status from a running loopback Studio instance |
 | `studio_health` | `score`, `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
@@ -2799,7 +2808,7 @@ types that print the documents. Repeated objects use local JSON Schema
 For example, inspect the bass in a project that uses a noise shaker.
 
 ```sh
-cicada mcp --call prove '{"score":"main.cicada","pitch_detail":"bass","unpitched":["shaker"]}'
+cicada mcp --call prove '{"score":"main.cicada","pitch_detail":"bass","unpitched":["shaker"],"require_measured":["bass"]}'
 ```
 
 When a proof finds a musical failure (CLI exit 3), the tool succeeds with

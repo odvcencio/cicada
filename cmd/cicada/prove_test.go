@@ -1101,7 +1101,7 @@ func TestProveStarterIsProvedWithNoFlag(t *testing.T) {
 
 func TestProveSideStreetBass(t *testing.T) {
 	path := filepath.Join(repositoryRoot(), "examples", "detail", "side-street.cicada")
-	code, doc, out := proveJSON(t, path, "--unpitched", "shaker", "--pitch-detail", "bass")
+	code, doc, out := proveJSON(t, path, "--unpitched", "shaker", "--pitch-detail", "bass", "--require-measured", "bass")
 	if code != 0 || !doc.Proved {
 		t.Fatalf("Side Street exit %d: %.1200s", code, out)
 	}

@@ -18,7 +18,7 @@ func mcpProveTool() mcpTool {
 		InputSchema: inputSchema(map[string]any{
 			"score": mcpScoreProperty, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"},
 			"pitch_detail": map[string]any{"type": "string", "description": "track name"},
-			"unpitched":    tracks, "unmeasured": tracks, "strict": map[string]any{"type": "boolean"}, "cents": map[string]any{"type": "number"},
+			"unpitched":    tracks, "unmeasured": tracks, "require_measured": tracks, "strict": map[string]any{"type": "boolean"}, "cents": map[string]any{"type": "number"},
 		}),
 		OutputSchema: mcpOutputSchema(nil, proveDocument{Schema: proveSchema}),
 		Annotations:  readOnly(),
@@ -28,14 +28,15 @@ func mcpProveTool() mcpTool {
 
 func mcpProve(arguments json.RawMessage) (any, bool) {
 	var in struct {
-		Score       string   `json:"score"`
-		From        *int     `json:"from"`
-		Bars        *int     `json:"bars"`
-		PitchDetail *string  `json:"pitch_detail"`
-		Unpitched   []string `json:"unpitched"`
-		Unmeasured  []string `json:"unmeasured"`
-		Strict      bool     `json:"strict"`
-		Cents       *float64 `json:"cents"`
+		Score           string   `json:"score"`
+		From            *int     `json:"from"`
+		Bars            *int     `json:"bars"`
+		PitchDetail     *string  `json:"pitch_detail"`
+		Unpitched       []string `json:"unpitched"`
+		Unmeasured      []string `json:"unmeasured"`
+		RequireMeasured []string `json:"require_measured"`
+		Strict          bool     `json:"strict"`
+		Cents           *float64 `json:"cents"`
 	}
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(proveSchema, "usage", err)
@@ -62,7 +63,7 @@ func mcpProve(arguments json.RawMessage) (any, bool) {
 	for _, list := range []struct {
 		flag   string
 		tracks []string
-	}{{"--unpitched", in.Unpitched}, {"--unmeasured", in.Unmeasured}} {
+	}{{"--unpitched", in.Unpitched}, {"--unmeasured", in.Unmeasured}, {"--require-measured", in.RequireMeasured}} {
 		for _, name := range list.tracks {
 			if strings.TrimSpace(name) == "" || strings.Contains(name, ",") {
 				return mcpRefusal(proveSchema, "usage", fmt.Errorf("%s needs one track name per entry", list.flag))

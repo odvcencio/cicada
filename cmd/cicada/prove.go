@@ -25,7 +25,7 @@ const proveSchema = "cicada.prove.v1"
 
 const proveUsage = `usage: cicada prove <score.cicada> [--profile loop|voices|modal|none] [--style <id>]
            [--timeline <track>/<lane>=<timeline>] [--role <pattern>=timeline|ostinato|pedal|fill|free]
-           [--scene-key <scene>=<root>-<scale>] [--bass <track>] [--unpitched <a,b>] [--unmeasured <a,b>] [--pitch-detail <track>] [--strict]
+           [--scene-key <scene>=<root>-<scale>] [--bass <track>] [--unpitched <a,b>] [--unmeasured <a,b>] [--require-measured <a,b>] [--pitch-detail <track>] [--strict]
            [--cents <n>] [--fundamental-floor <dB>] [--partial-floor <dB>] [--share <percent>]
            [--partial-cents <n>] [--tail <ms>] [--kick-cents <n>]
            [--from <bar>] [--bars <n>] [--jobs auto|<n>] [--max-resident-pcm <size>] [--json]`
@@ -102,13 +102,14 @@ type proveArgs struct {
 	unpitched   []string
 	pitchDetail string
 	// unmeasured names tracks whose notes the gate cannot measure.
-	unmeasured []string
-	strict     bool
-	opts       scoreaudition.PitchOptions
-	share      float64
-	jobs       int
-	pcm        int64
-	asJSON     bool
+	unmeasured      []string
+	requireMeasured []string
+	strict          bool
+	opts            scoreaudition.PitchOptions
+	share           float64
+	jobs            int
+	pcm             int64
+	asJSON          bool
 }
 
 // proveTheoryValueFlags are the flags of cicada theory that prove passes on
@@ -161,7 +162,7 @@ func parseProveArgs(args []string) (proveArgs, error) {
 				on = parsed
 			}
 			out.strict = on
-		case name == "--pitch-detail", name == "--unpitched", name == "--unmeasured", name == "--cents", name == "--fundamental-floor", name == "--partial-floor", name == "--share", name == "--partial-cents", name == "--tail", name == "--kick-cents", name == "--jobs":
+		case name == "--require-measured", name == "--pitch-detail", name == "--unpitched", name == "--unmeasured", name == "--cents", name == "--fundamental-floor", name == "--partial-floor", name == "--share", name == "--partial-cents", name == "--tail", name == "--kick-cents", name == "--jobs":
 			if !hasValue {
 				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") && !isNegativeNumber(args[i+1]) {
 					return out, fmt.Errorf("%s needs a value", name)
@@ -174,6 +175,8 @@ func parseProveArgs(args []string) (proveArgs, error) {
 			}
 			var err error
 			switch name {
+			case "--require-measured":
+				out.requireMeasured = splitTrackList(value)
 			case "--pitch-detail":
 				out.pitchDetail = value
 			case "--unpitched":
@@ -227,6 +230,14 @@ func parseProveArgs(args []string) (proveArgs, error) {
 			return out, fmt.Errorf("--unmeasured: %w", err)
 		}
 	}
+	if err := render.CheckTrackNames(out.requireMeasured, out.requireMeasured); err != nil {
+		return out, fmt.Errorf("--require-measured: %w", err)
+	}
+	for _, track := range out.requireMeasured {
+		if slices.Contains(out.unpitched, track) || slices.Contains(out.unmeasured, track) {
+			return out, fmt.Errorf("--require-measured: %q cannot also be in --unpitched or --unmeasured", track)
+		}
+	}
 	return out, nil
 }
 
@@ -271,8 +282,9 @@ type proveScore struct {
 // proveDeclared is cicada theory's declarations plus the tracks declared not to be notes.
 type proveDeclared struct {
 	scoretheory.Declared
-	Unpitched  []string `json:"unpitched"`
-	Unmeasured []string `json:"unmeasured"`
+	Unpitched       []string `json:"unpitched"`
+	Unmeasured      []string `json:"unmeasured"`
+	RequireMeasured []string `json:"require_measured,omitempty"`
 }
 
 type proveThresholds struct {
@@ -364,6 +376,7 @@ type provePartial struct {
 
 // proveWitness is one note, hit or finding that breaks a guarantee.
 type proveWitness struct {
+	SkipReason         string        `json:"skip_reason,omitempty"`
 	Track              string        `json:"track"`
 	Pattern            string        `json:"pattern,omitempty"`
 	Bar                int           `json:"bar,omitempty"`
@@ -512,6 +525,30 @@ func proveCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	if len(parsed.requireMeasured) > 0 {
+		tracks := make([]string, 0, len(analysis.Report.Tracks))
+		for _, t := range analysis.Report.Tracks {
+			tracks = append(tracks, t.ID)
+		}
+		events := map[string]bool{}
+		if pitch := analysis.Pitch; pitch != nil {
+			for _, n := range pitch.Notes {
+				events[n.Track] = true
+			}
+			for _, k := range pitch.Kicks {
+				events[k.Track] = true
+			}
+		}
+		if err := render.CheckTrackNames(parsed.requireMeasured, tracks); err != nil {
+			return fail("unknown_track", "--require-measured: "+err.Error(), tracks, proveExitUsage)
+		}
+		for _, track := range parsed.requireMeasured {
+			if !events[track] {
+				return fail("nothing_to_measure", fmt.Sprintf("--require-measured: %q has no notes or kick hits in this range", track), nil, proveExitUsage)
+			}
+		}
+	}
+
 	endJudge := stagetime.Start("prove.judge")
 	document := buildProveDocument(report, analysis.Pitch, parsed)
 	endJudge()
@@ -587,7 +624,7 @@ func buildProveDocument(report *scoretheory.Report, pitch *scoreaudition.PitchRe
 	document := proveDocument{
 		Schema: proveSchema, OK: true,
 		Score:      proveScore{Path: report.Score.Path, Revision: report.Score.Revision, Key: report.Score.Key, TempoMilli: report.Score.TempoMilli, Meter: report.Score.Meter, FromBar: report.Score.FromBar, BarsRead: report.Score.BarsRead},
-		Declared:   proveDeclared{Declared: report.Declared, Unpitched: nonNilStrings(args.unpitched), Unmeasured: nonNilStrings(args.unmeasured)},
+		Declared:   proveDeclared{Declared: report.Declared, Unpitched: nonNilStrings(args.unpitched), Unmeasured: nonNilStrings(args.unmeasured), RequireMeasured: args.requireMeasured},
 		Thresholds: thresholdsOf(args),
 		Noted:      []proveNoted{}, Voices: []proveVoice{}, Kicks: []proveKick{}, UnpitchedByVoice: []scoreaudition.UnpitchedVoice{}, Limits: append([]string{}, proveLimits...),
 	}
@@ -634,7 +671,7 @@ func thresholdsOf(args proveArgs) proveThresholds {
 
 // emptyDeclared is the declarations of a document of a score that was not read.
 func emptyDeclared(args proveArgs) proveDeclared {
-	d := proveDeclared{Unpitched: nonNilStrings(args.unpitched), Unmeasured: nonNilStrings(args.unmeasured)}
+	d := proveDeclared{Unpitched: nonNilStrings(args.unpitched), Unmeasured: nonNilStrings(args.unmeasured), RequireMeasured: args.requireMeasured}
 	d.Declared.Timelines = []scoretheory.TimelineDecl{}
 	d.Declared.Roles = []scoretheory.RoleDecl{}
 	d.Declared.SceneKeys = []scoretheory.SceneKeyDecl{}
@@ -969,6 +1006,18 @@ func fillRow(g *proveGuarantee, track string, items []measuredItem, share float6
 	return row
 }
 
+// A coverage failure never counts a skipped note as a measured failure.
+// Name the first gap instead of suggesting a waiver the caller ruled out.
+func (r *proveTrackRow) requireCoverage(first proveWitness) {
+	r.Proved = false
+	first.Track = r.Track
+	first.Message = fmt.Sprintf("%s, bar %d beat %s: skipped %d of %d events under --require-measured (first reason: %s)", r.Track, first.Bar, formatBeat(first.Beat), r.Skipped, r.Measured+r.Skipped, first.SkipReason)
+	if r.Failed == 0 {
+		r.Witnesses = nil
+	}
+	r.Witnesses = append([]proveWitness{first}, r.Witnesses[:min(len(r.Witnesses), proveWitnessesJSON-1)]...)
+}
+
 // sharedMajorityMessage says that fewer than a quarter of a track's notes could be judged.
 func sharedMajorityMessage(track string, measured, shared int, noun string, lowestHz float64) string {
 	return fmt.Sprintf("%s: only %d of its %d %s could be judged, fewer than a quarter (%d shared); play one note of this track alone for at least %d cycles, or name the track in --unmeasured", track, measured, measured+shared, noun, shared, scoreaudition.PitchMinCycles)
@@ -1027,6 +1076,15 @@ func measuredGuarantees(report *scoretheory.Report, pitch *scoreaudition.PitchRe
 				}
 			}
 			row := fillRow(g, track, items, args.share, slices.Contains(args.unmeasured, track), lowestWritten(byTrack[track]))
+			if row.Skipped > 0 && slices.Contains(args.requireMeasured, track) {
+				for _, n := range byTrack[track] {
+					if reason := spec.skip(n); reason != "" {
+						tick := n.Tick
+						row.requireCoverage(proveWitness{Bar: n.Bar, Beat: n.Beat, Tick: &tick, Note: n.Name, WrittenHz: n.WrittenHz, SkipReason: reason})
+						break
+					}
+				}
+			}
 			row.ShortWindows, row.PeriodWindows = short, periods
 			if spec.id == "pitch.harmonic_partials" {
 				row.ExplainedByRinging = &ringing
@@ -1105,6 +1163,15 @@ func kickGuarantee(g *proveGuarantee, report *scoretheory.Report, pitch *scoreau
 			}
 		}
 		row := fillRow(g, track, items, args.share, slices.Contains(args.unmeasured, track), 0)
+		if row.Skipped > 0 && slices.Contains(args.requireMeasured, track) {
+			for _, k := range byTrack[track] {
+				if k.Skip != "" {
+					tick := k.Tick
+					row.requireCoverage(proveWitness{Bar: k.Bar, Beat: k.Beat, Tick: &tick, SkipReason: k.Skip})
+					break
+				}
+			}
+		}
 		rows = append(rows, row)
 		entry := proveKick{Track: track, Hits: len(byTrack[track]), Measured: row.Measured}
 		if len(hz) > 0 {
@@ -1283,6 +1350,10 @@ func proveSummaryText(g proveGuarantee) string {
 	var bad []string
 	for _, row := range g.Tracks {
 		if !row.Proved {
+			if len(row.Witnesses) > 0 && row.Witnesses[0].SkipReason != "" {
+				bad = append(bad, fmt.Sprintf("%s %d of %d %s measured, %d failed", row.Track, row.Measured, row.Measured+row.Skipped, g.noun, row.Failed))
+				continue
+			}
 			if row.State == "not_measured" && row.Measured == 0 {
 				bad = append(bad, fmt.Sprintf("%s none measured", row.Track))
 				continue

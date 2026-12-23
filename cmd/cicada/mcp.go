@@ -202,7 +202,7 @@ func cicadaVersion() string {
 const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition, prove), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. Use prove with pitch_detail set to a track name for individual notes. A completed proof can return proved=false with witnesses. For writes send a fresh 32-hex request_id, the score hash as revision, the project hash as source_revision and the edit version as generation. For an open song call studio_status with its score path (default project entry), studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. Use studio_apply with history for Studio undo or redo. Use studio_transport for playback and live macro moves, studio_sound for macros and presets (action plugins finds modules, rack lists loaded and saved devices), and studio_health for dropouts. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
 
 // mcpCapNote ends every tool's description.
-const mcpCapNote = " >256 KiB: too_large."
+const mcpCapNote = " >256 KiB: too_large"
 
 // mcpTool is one tool: what it lists, how it runs, the format of its
 // refusals, and how to narrow a request whose result is too large.
