@@ -664,18 +664,18 @@ scores and an `info` code on at most 15 %. A code that fires more often than
 that would flag ordinary writing, so it is not made as a finding. Starters hold to a stricter rule: none has
 a `warn`.
 
-<!-- theory-measured: 214 scores -->
+<!-- theory-measured: 220 scores -->
 
 | Code | Severity | Scores where it fires | Share | Threshold in force |
 | --- | --- | --- | --- | --- |
-| `note_outside_key` | warn | 5 | 2.3 % | none |
-| `bass_off_chord` | info | 4 | 1.8 % | strong position |
-| `clash_semitone` | info | 1 | 0.4 % | held 1 tactus or more |
+| `note_outside_key` | warn | 5 | 2.2 % | none |
+| `bass_off_chord` | info | 5 | 2.2 % | strong position |
+| `clash_semitone` | info | 2 | 0.9 % | held 1 tactus or more |
 | `chord_outside_modes` | info | 0 | 0.0 % | none |
-| `voicing_low_close` | info | 6 | 2.8 % | held 1 tactus or more; the lower note under the limit for its interval |
+| `voicing_low_close` | info | 6 | 2.7 % | held 1 tactus or more; the lower note under the limit for its interval |
 | `timeline_broken` | warn | 0 | 0.0 % | none |
 | `timeline_rotated` | info | 0 | 0.0 % | none |
-| `hit_outside_cell` | info | 4 | 1.8 % | 2 hits |
+| `hit_outside_cell` | info | 5 | 2.2 % | 2 hits |
 
 `voicing_jump` is the one code that failed this test. It was tried at four
 least excesses, 6, 8, 10 and 12 semitones, for connected chords that do not
@@ -686,10 +686,10 @@ for a remark:
 
 | Least excess that counts | Scores where it fires | Share |
 | --- | --- | --- |
-| 6 semitones | 42 | 19.6 % |
-| 8 semitones | 42 | 19.6 % |
-| 10 semitones | 40 | 18.6 % |
-| 12 semitones | 33 | 15.4 % |
+| 6 semitones | 43 | 19.5 % |
+| 8 semitones | 43 | 19.5 % |
+| 10 semitones | 41 | 18.6 % |
+| 12 semitones | 34 | 15.4 % |
 
 Because it never came under the limit, `voicing_jump` is not a finding. The
 measure stays: `progressions[].excess` reports it for every pair of chords, and

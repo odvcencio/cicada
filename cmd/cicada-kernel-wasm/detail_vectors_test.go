@@ -19,6 +19,18 @@ const detailVectorFile = "../../examples/detail/vectors.json"
 // detailVectorRates are the rates every detail score is rendered at.
 var detailVectorRates = []int{44_100, 48_000, 96_000}
 
+// Both parity checks must render the last placement even when the
+// project has no scene sequence or ends between bar lines.
+func parityEndTick(p *project.Project) int64 {
+	end := p.SongEndTick()
+	if p.Arrange != nil {
+		for _, part := range p.Arrange.Placements {
+			end = max(end, part.AtTick+part.LengthTicks)
+		}
+	}
+	return end
+}
+
 // detailPCM24 renders a project the way the parity test does (128-frame blocks,
 // the song, then three seconds of tail) and returns the SHA-256 of its PCM24.
 func detailPCM24(t *testing.T, path string, rate int) string {
@@ -45,12 +57,12 @@ func detailPCM24(t *testing.T, path string, rate int) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var endTick int64
-	for _, entry := range cfg.Song {
-		endTick += int64(entry.Bars) * ticksPerBar
+	endTick := parityEndTick(p)
+	if endTick <= 0 {
+		t.Fatalf("%s has no song or arrangement to render", path)
 	}
 	tempo, err := project.NewTempoMap(p.MeterMap(), rate, cfg.BPMMilli, project.SongTempoChanges(p))
-	if err != nil || endTick == 0 {
+	if err != nil {
 		t.Fatalf("song clock: %v", err)
 	}
 	frames := int(tempo.SampleAtTick(endTick)) + 3*rate
@@ -115,7 +127,14 @@ func TestDetailVectors(t *testing.T) {
 			})
 		}
 	}
+	if t.Failed() {
+		return
+	}
+	expected := len(paths) * len(detailVectorRates)
 	if os.Getenv("CICADA_UPDATE_VECTORS") != "" {
+		if len(got) != expected {
+			t.Fatal("run all detail scores and sample rates before updating the pinned vectors")
+		}
 		data, _ := json.MarshalIndent(got, "", "  ")
 		if err := os.WriteFile(detailVectorFile, append(data, '\n'), 0o644); err != nil {
 			t.Fatal(err)
@@ -135,7 +154,9 @@ func TestDetailVectors(t *testing.T) {
 			t.Errorf("%s: PCM24 sha256 %s, pinned %s", name, hash, want[name])
 		}
 	}
-	if len(want) != len(got) {
-		t.Errorf("%d pinned vectors, %d rendered", len(want), len(got))
+	// A focused -run filter renders a subset. Compare the inventory to
+	// the corpus, and only the selected hashes to this run.
+	if len(want) != expected {
+		t.Errorf("%d pinned vectors, %d expected", len(want), expected)
 	}
 }

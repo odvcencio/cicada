@@ -982,6 +982,13 @@ using that sampler inherit the edit. Multiple players use the native engine.
 
 #### Give several parts the same groove
 
+Try [Side Street](../../examples/detail/side-street.cicada). Load `riff`, use
+`pocket` as the guide and check `low`. Set timing to 100% and velocity
+to 65%. Listen for the piano and bass falling behind the kick on the
+offbeats. To check the pitches, run
+`cicada prove examples/detail/side-street.cicada --unpitched shaker`.
+The shaker plays filtered noise.
+
 1. In **Ensemble → Groove**, load a played pattern such as a bass line.
    Choose another played pattern as **Groove source**. Try a loose hi-hat
    take on a 1/16 grid with 80% timing and 50% velocity. Each target follows

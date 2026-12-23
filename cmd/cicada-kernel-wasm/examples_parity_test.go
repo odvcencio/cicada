@@ -165,29 +165,26 @@ func TestExamplesPCM24Parity(t *testing.T) {
 					msgPtr := uint32(call("gosx_audio_msg_ptr"))
 					memorySize := module.Memory().Size()
 					allocBytes := call("gosx_audio_alloc_bytes")
-					bars := 0
-					for _, entry := range cfg.Song {
-						bars += int(entry.Bars)
-					}
-					endTick := int64(bars) * ticksPerBar
-					if p.Arrange != nil {
-						for _, placement := range p.Arrange.Placements {
-							endTick = max(endTick, placement.AtTick+placement.LengthTicks)
-						}
-						bars = int((endTick + ticksPerBar - 1) / ticksPerBar)
+					endTick := parityEndTick(p)
+					meter := p.MeterMap()
+					last, _ := meter.BarAt(max(0, endTick-1))
+					bars := int(last) + 1
+					if endTick <= 0 {
+						t.Fatalf("%s has no song or arrangement to render", path)
 					}
 					tempo, err := project.NewTempoMap(p.MeterMap(), rate, cfg.BPMMilli, project.SongTempoChanges(p))
-					if err != nil || bars == 0 {
+					if err != nil {
 						t.Fatalf("song clock: %v, bars=%d", err, bars)
 					}
 					// The kernel's own bar placement, as the AudioWorklet asks for it,
 					// must agree between native and WASM and with the tempo map.
 					for from := 0; from < bars; from += 3 {
 						for bar := from + 1; bar <= bars; bar++ {
-							got := math.Float64frombits(call("gosx_audio_tick_frames", math.Float64bits(float64(int64(from)*ticksPerBar)), math.Float64bits(float64(int64(bar)*ticksPerBar))))
-							want := native.FramesBetweenTicks(int64(from)*ticksPerBar, int64(bar)*ticksPerBar)
-							if from == 0 && want != tempo.SampleAtTick(int64(bar)*ticksPerBar) || int64(got) != want {
-								t.Fatalf("frames from bar %d to bar %d: WASM %v, native %d, tempo map %d", from, bar, got, want, tempo.SampleAtTick(int64(bar)*ticksPerBar))
+							start, end := meter.BarStart(int64(from)), meter.BarStart(int64(bar))
+							got := math.Float64frombits(call("gosx_audio_tick_frames", math.Float64bits(float64(start)), math.Float64bits(float64(end))))
+							want := native.FramesBetweenTicks(start, end)
+							if from == 0 && want != tempo.SampleAtTick(end) || int64(got) != want {
+								t.Fatalf("frames from bar %d to bar %d: WASM %v, native %d, tempo map %d", from, bar, got, want, tempo.SampleAtTick(end))
 							}
 						}
 					}

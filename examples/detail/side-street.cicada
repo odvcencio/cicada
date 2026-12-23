@@ -1,0 +1,162 @@
+// Load riff in Ensemble → Groove. Choose pocket as the guide and include low.
+// Use a 1/16 grid, 100% timing and 65% velocity. Leave the shaker untouched.
+cicada 2
+
+title "Side Street"
+
+tempo 120
+
+key a dorian
+
+seed 915
+
+fx air reverb {
+  size = 0.82
+  predelay = 18ms
+  decay = 1.1s
+  highpass = 190Hz
+  damp = 5700Hz
+  mix = 1
+}
+
+fx glue comp {
+  threshold = -27dB
+  ratio = 4
+  knee = 6dB
+  attack = 0.3ms
+  release = 70ms
+  makeup = 9dB
+}
+
+instrument grain {
+  voice poly {
+    out = highpass(noise(), 6700Hz) * env(gate, 44ms) * velocity * 0.09
+  }
+}
+
+track keys piano {
+  level = -12dB
+  pan = -0.19
+  send air = -14dB
+}
+
+track bass acid {
+  level = 0dB
+  cutoff = 314Hz
+  reso = 0.26
+  envmod = 0.23
+  decay = 235ms
+  drive = 0.24
+}
+
+track shaker grain {
+  level = 4dB
+  pan = 0.25
+}
+
+track kit drums {
+  level = -12dB
+  bd_tune = 54Hz
+  bd_decay = 210ms
+  ch_decay = 57ms
+}
+
+pattern steps drums {
+  bd: X... X... X... X...
+  sd: .... x... .... X...
+  ch: ..x. ..X. ..x. ..X.
+}
+
+pattern pocket performance length = 3840ticks {
+  note 69 at = 0ticks length = 88ticks velocity = 90;
+  note 69 at = 304ticks length = 88ticks velocity = 55;
+  note 69 at = 488ticks length = 88ticks velocity = 115;
+  note 69 at = 775ticks length = 88ticks velocity = 72;
+  note 69 at = 952ticks length = 88ticks velocity = 91;
+  note 69 at = 1275ticks length = 88ticks velocity = 53;
+  note 69 at = 1456ticks length = 88ticks velocity = 108;
+  note 69 at = 1734ticks length = 88ticks velocity = 78;
+  note 69 at = 1920ticks length = 88ticks velocity = 95;
+  note 69 at = 2228ticks length = 88ticks velocity = 62;
+  note 69 at = 2389ticks length = 88ticks velocity = 112;
+  note 69 at = 2701ticks length = 88ticks velocity = 68;
+  note 69 at = 2893ticks length = 88ticks velocity = 98;
+  note 69 at = 3199ticks length = 88ticks velocity = 46;
+  note 69 at = 3368ticks length = 88ticks velocity = 119;
+  note 69 at = 3653ticks length = 88ticks velocity = 97;
+}
+
+pattern riff performance length = 7680ticks {
+  note 55 at = 240ticks length = 380ticks velocity = 80;
+  note 60 at = 240ticks length = 380ticks velocity = 83;
+  note 64 at = 240ticks length = 380ticks velocity = 86;
+  note 71 at = 240ticks length = 380ticks velocity = 89;
+  note 55 at = 1200ticks length = 178ticks velocity = 88;
+  note 60 at = 1200ticks length = 178ticks velocity = 91;
+  note 64 at = 1200ticks length = 178ticks velocity = 94;
+  note 71 at = 1200ticks length = 178ticks velocity = 97;
+  note 60 at = 1680ticks length = 354ticks velocity = 75;
+  note 64 at = 1680ticks length = 354ticks velocity = 78;
+  note 67 at = 1680ticks length = 354ticks velocity = 81;
+  note 71 at = 1680ticks length = 354ticks velocity = 84;
+  note 55 at = 2640ticks length = 129ticks velocity = 86;
+  note 60 at = 2640ticks length = 129ticks velocity = 89;
+  note 64 at = 2640ticks length = 129ticks velocity = 92;
+  note 71 at = 2640ticks length = 129ticks velocity = 95;
+  note 55 at = 3120ticks length = 420ticks velocity = 77;
+  note 60 at = 3120ticks length = 420ticks velocity = 80;
+  note 64 at = 3120ticks length = 420ticks velocity = 83;
+  note 71 at = 3120ticks length = 420ticks velocity = 86;
+  note 54 at = 4080ticks length = 405ticks velocity = 80;
+  note 60 at = 4080ticks length = 405ticks velocity = 83;
+  note 64 at = 4080ticks length = 405ticks velocity = 86;
+  note 69 at = 4080ticks length = 405ticks velocity = 89;
+  note 54 at = 5040ticks length = 179ticks velocity = 91;
+  note 60 at = 5040ticks length = 179ticks velocity = 94;
+  note 64 at = 5040ticks length = 179ticks velocity = 97;
+  note 69 at = 5040ticks length = 179ticks velocity = 100;
+  note 60 at = 5520ticks length = 220ticks velocity = 74;
+  note 64 at = 5520ticks length = 220ticks velocity = 77;
+  note 66 at = 5520ticks length = 220ticks velocity = 80;
+  note 69 at = 5520ticks length = 220ticks velocity = 83;
+  note 59 at = 6240ticks length = 194ticks velocity = 87;
+  note 64 at = 6240ticks length = 194ticks velocity = 90;
+  note 66 at = 6240ticks length = 194ticks velocity = 93;
+  note 69 at = 6240ticks length = 194ticks velocity = 96;
+  note 60 at = 6960ticks length = 325ticks velocity = 81;
+  note 64 at = 6960ticks length = 325ticks velocity = 84;
+  note 66 at = 6960ticks length = 325ticks velocity = 87;
+  note 69 at = 6960ticks length = 325ticks velocity = 90;
+  note 67 at = 7440ticks length = 140ticks velocity = 78;
+  note 71 at = 7440ticks length = 140ticks velocity = 81;
+}
+
+pattern low performance length = 7680ticks {
+  note 33 at = 0ticks length = 425ticks velocity = 95;
+  note 40 at = 720ticks length = 180ticks velocity = 86;
+  note 45 at = 1200ticks length = 205ticks velocity = 79;
+  note 33 at = 1680ticks length = 350ticks velocity = 101;
+  note 43 at = 2160ticks length = 164ticks velocity = 82;
+  note 40 at = 2640ticks length = 175ticks velocity = 94;
+  note 33 at = 3360ticks length = 202ticks velocity = 98;
+  note 36 at = 3600ticks length = 128ticks velocity = 76;
+  note 38 at = 3840ticks length = 412ticks velocity = 94;
+  note 45 at = 4560ticks length = 158ticks velocity = 92;
+  note 50 at = 5040ticks length = 152ticks velocity = 73;
+  note 38 at = 5520ticks length = 320ticks velocity = 96;
+  note 42 at = 6000ticks length = 180ticks velocity = 85;
+  note 45 at = 6480ticks length = 287ticks velocity = 79;
+  note 36 at = 6960ticks length = 195ticks velocity = 83;
+  note 40 at = 7440ticks length = 128ticks velocity = 83;
+}
+
+arrange {
+  place beat kit steps { at = @1.1.1 length = 4bars }
+  place shake shaker pocket { at = @1.1.1 length = 4bars }
+  place harmony keys riff { at = @1.1.1 length = 4bars }
+  place floor bass low { at = @1.1.1 length = 4bars }
+}
+
+bus music {
+  insert = glue
+}
