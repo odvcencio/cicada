@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -90,7 +91,12 @@ func TestStageRecordingKeepsDocumentsByteIdentical(t *testing.T) {
 				}
 				return strings.Join(lines, "\n")
 			}
-			if stripRequestID(got.stdout) != stripRequestID(want.stdout) {
+			gotStdout, wantStdout := got.stdout, want.stdout
+			if c.args[0] == "render" || c.args[0] == "stems" {
+				gotStdout = normalizeRenderRootPaths(gotStdout, on)
+				wantStdout = normalizeRenderRootPaths(wantStdout, off)
+			}
+			if stripRequestID(gotStdout) != stripRequestID(wantStdout) {
 				t.Errorf("the document differs with recording on:\n%s\nand off:\n%s", got.stdout, want.stdout)
 			}
 			if strings.Contains(got.stdout, `"timing"`) {
@@ -98,6 +104,27 @@ func TestStageRecordingKeepsDocumentsByteIdentical(t *testing.T) {
 			}
 		})
 	}
+}
+
+var renderRootField = regexp.MustCompile(`"(?:asset_root|pack_root)"\s*:\s*"(?:\\.|[^"\\])*"`)
+
+// normalizeRenderRootPaths removes only this fixture's differing project
+// paths from the two root fields in render receipts.
+func normalizeRenderRootPaths(out, project string) string {
+	if abs, err := filepath.Abs(project); err == nil {
+		project = abs
+	}
+	project = filepath.Clean(project)
+	return renderRootField.ReplaceAllStringFunc(out, func(field string) string {
+		colon := strings.IndexByte(field, ':')
+		prefix, value := field[:colon+1], field[colon+1:]
+		quote := strings.IndexByte(value, '"')
+		var root string
+		if err := json.Unmarshal([]byte(value[quote:]), &root); err != nil || filepath.Clean(root) != project {
+			return field
+		}
+		return prefix + value[:quote] + `"<project-root>"`
+	})
 }
 
 // For each command, the run line holds the spans the design names, every name

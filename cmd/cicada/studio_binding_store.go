@@ -143,7 +143,7 @@ func publishWorkspaceFile(path string, write func(io.Writer) error) error {
 // editMu serializes this rack. The workspace lock also covers other Studio
 // processes. Publish before changing live ownership, so a read-only profile
 // never leaves an unsaved live edit. Restore the file on a worker refusal.
-func (s *studio) changeBindings(edit func(*bindingStore) error, apply func() error) error {
+func (s *studio) changeBindings(edit func(*bindingStore) error, updateInsert func() error) error {
 	path, err := s.bindingFile()
 	if err != nil || os.MkdirAll(filepath.Dir(path), 0700) != nil {
 		return errBindingStorage
@@ -170,8 +170,8 @@ func (s *studio) changeBindings(edit func(*bindingStore) error, apply func() err
 			return err
 		}
 	}
-	if apply != nil {
-		if err = apply(); err != nil && changed {
+	if updateInsert != nil {
+		if err = updateInsert(); err != nil && changed {
 			if undo := writeBindings(path, before); undo != nil {
 				return fmt.Errorf("%v. Could not restore saved bindings, refresh the rack", err)
 			}

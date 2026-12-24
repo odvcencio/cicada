@@ -204,13 +204,13 @@ func (s *studio) pluginInsertAction(w http.ResponseWriter, r *http.Request, mgr 
 		studioPluginError(w, http.StatusConflict, "slot_changed", "The preview changed. Refresh the plugin rack.")
 		return
 	}
-	apply := func() error { return changeInsert(r.Context(), head, req) }
+	updateInsert := func() error { return changeInsert(r.Context(), head, req) }
 	var err error
 	if req.Action == "move_insert" || req.Action == "remove_insert" {
 		req.Track = track
-		err = s.editBoundInsert(mgr, req, apply)
+		err = s.editBoundInsert(mgr, req, updateInsert)
 	} else {
-		err = apply()
+		err = updateInsert()
 	}
 	if err != nil {
 		studioPluginError(w, http.StatusUnprocessableEntity, "insert_failed", err.Error())

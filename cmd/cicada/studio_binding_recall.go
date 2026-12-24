@@ -197,11 +197,11 @@ func (s *studio) manageBinding(w http.ResponseWriter, m *studioPluginManager, st
 
 // Follow insert moves by the current instance ID. On removal, drop only the
 // removed device's routes and renumber the surviving devices together.
-func (s *studio) editBoundInsert(m *studioPluginManager, req pluginPreviewRequest, apply func() error) error {
+func (s *studio) editBoundInsert(m *studioPluginManager, req pluginPreviewRequest, updateInsert func() error) error {
 	stages := soundStages(m, req.Track)
 	at := slices.IndexFunc(stages, func(st soundStage) bool { return st.InsertID == req.InsertID })
 	if at < 0 || req.InsertID == 0 {
-		return apply()
+		return updateInsert()
 	}
 	pos := stages[at].stage
 	return s.changeBindings(func(d *bindingStore) error {
@@ -225,5 +225,5 @@ func (s *studio) editBoundInsert(m *studioPluginManager, req pluginPreviewReques
 		}
 		d.Entries = kept
 		return nil
-	}, apply)
+	}, updateInsert)
 }

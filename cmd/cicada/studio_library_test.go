@@ -75,19 +75,26 @@ func TestStudioLibraryListFiltersAndLocations(t *testing.T) {
 }
 
 func TestStudioLibraryPreviewsUseKernelAndDoNotWrite(t *testing.T) {
-	h, filename := libraryStudio(t)
+	_, filename := libraryStudio(t)
+	s, err := newStudio(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.transport.audioNull = true
+	t.Cleanup(s.transport.stop)
+	h := s.routes()
 	r := studioCall(t, h, "/api/library", nil)
 	var state struct{ Items []studioLibraryItem }
 	_ = json.Unmarshal(r.Body.Bytes(), &state)
 	for _, item := range state.Items {
 		t.Run(item.Path+"/"+item.Name, func(t *testing.T) {
-			if item.Path == "std/fx" || item.Path == "std/dynamics" {
+			if item.Path == "std/fx" || item.Path == "std/dynamics" || item.Path == "std/racks" {
 				sources, _, err := studioLibraryPins(filename, []byte(fmt.Sprintf("cicada 2\nimport %q\n", item.Path)))
 				if err != nil {
 					t.Fatal(err)
 				}
 				effectKind := libraryEffectKind(sources, item)
-				if effectKind == "limiter" || effectKind == "convolution" || effectKind == "multiband" || effectKind == "phaser" || effectKind == "bitcrush" {
+				if effectKind == "limiter" || effectKind == "convolution" || effectKind == "multiband" || effectKind == "phaser" || effectKind == "bitcrush" || effectKind == "clipper" {
 					r := studioCall(t, h, "/api/library/preview", studioEdit{Revision: studioRevision([]byte(studioLibraryScore)), Path: item.Path, Item: item.Name, Mode: "browser", Rate: 48000})
 					wantErr := "prepared master processor must be loaded separately"
 					if effectKind == "multiband" || effectKind == "phaser" {
@@ -98,6 +105,19 @@ func TestStudioLibraryPreviewsUseKernelAndDoNotWrite(t *testing.T) {
 					}
 					if r.Code != 422 || !strings.Contains(r.Body.String(), wantErr) {
 						t.Fatalf("%s browser preview: %d %s", effectKind, r.Code, r.Body.String())
+					}
+					if item.Path == "std/racks" && (item.Name == "master-clip" || item.Name == "master-limiter") {
+						p, _, err := studioLibraryPreviewProject(filename, item)
+						if err != nil {
+							t.Fatalf("native preview project: %v", err)
+						}
+						if p.Master == nil || !project.MasterHasInsert(p, strings.ReplaceAll(item.Path, "/", ".")+"."+item.Name) {
+							t.Fatalf("native preview did not route the processor through the master chain: %+v", p.Master)
+						}
+						native := studioCall(t, h, "/api/library/preview", studioEdit{Revision: studioRevision([]byte(studioLibraryScore)), Path: item.Path, Item: item.Name, Mode: "native"})
+						if native.Code != 200 {
+							t.Fatalf("native preview: %d %s", native.Code, native.Body.String())
+						}
 					}
 					p, _, err := studioLibraryPreviewProject(filename, item)
 					if err != nil {

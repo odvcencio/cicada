@@ -98,20 +98,61 @@ func TestRouteParity_MixerErrors(t *testing.T) {
 
 func TestRouteParity_MixerResponseFields(t *testing.T) {
 	path := studioTestPath(t, studioMixerScore)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	reply := mixerRoute(t, path, studioEdit{Path: "bass.level", Value: json.RawMessage(`-3.47`)})
 	var keys []string
 	for key := range reply.Body {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	if got := strings.Join(keys, ","); got != "changedRange,path,playingRevision,preserved,previous,revision,source,valid,value" {
+	if got := strings.Join(keys, ","); got != "changedRange,generation,generation_after,outcome,path,playingRevision,preserved,previous,request_hash,request_id,revision,revision_before,source,valid,value,written" {
 		t.Fatalf("response fields: %s", got)
 	}
 	if reply.Body["path"] != "bass.level" || reply.Body["value"] != "-3.5 dB" || reply.Body["previous"] != "-6 dB" || reply.Body["source"] != string(reply.Score) || reply.Body["valid"] != true {
 		t.Fatalf("response values: %+v", reply.Body)
 	}
-	if reply.Body["revision"] != studioRevision(reply.Score) || reply.Body["playingRevision"] != studioRevision(reply.Score) {
+	preserved, _ := reply.Body["preserved"].(string)
+	if original, err := os.ReadFile(preserved); err != nil || string(original) != string(before) {
+		t.Fatalf("preserved score does not match original: %v", err)
+	}
+	if reply.Body["revision_before"] != studioRevision(before) || reply.Body["revision"] != studioRevision(reply.Score) || reply.Body["playingRevision"] != studioRevision(reply.Score) {
 		t.Fatalf("revisions: %+v", reply.Body)
+	}
+	if reply.Body["generation"] != "0" || reply.Body["generation_after"] != "1" || reply.Body["outcome"] != "committed" || reply.Body["written"] != true {
+		t.Fatalf("write receipt: %+v", reply.Body)
+	}
+	requestID, _ := reply.Body["request_id"].(string)
+	if !edits.ValidRequestID(requestID) {
+		t.Fatalf("request_id: %q", reply.Body["request_id"])
+	}
+	payload, err := json.Marshal(studioEdit{Revision: studioRevision(before), Path: "bass.level", Value: json.RawMessage(`-3.47`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloadFields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(payload, &payloadFields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"request_id", "revision", "source_revision", "generation"} {
+		delete(payloadFields, key)
+	}
+	payload, err = json.Marshal(payloadFields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceRevision, err := capturedScoreRevision(path, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHash, err := edits.RequestHash(edits.RequestHashInput{
+		Operation: "mixer", Target: projectTarget(path), Revision: studioRevision(before),
+		SourceRevision: sourceRevision, Generation: "0", Payload: payload,
+	})
+	if err != nil || reply.Body["request_hash"] != wantHash {
+		t.Fatalf("request_hash: got %v, want %q (error %v)", reply.Body["request_hash"], wantHash, err)
 	}
 	changed, _ := reply.Body["changedRange"].(map[string]any)
 	if changed["start"] == nil || changed["end"] == nil {
