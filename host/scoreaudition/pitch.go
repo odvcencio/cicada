@@ -23,8 +23,8 @@ import (
 //
 //  1. Window. From the note's start plus 15 ms to the earlier of its end minus
 //     5 ms and its start plus the longer of 400 ms and 15 ms plus 20 cycles of
-//     the written pitch, at least 60 ms long. Below 16 cycles only an
-//     isolated, stable note can be judged (judgeShortPitch or judgePeriodicPitch).
+//     the written pitch, at least 60 ms long. Below 16 cycles we require
+//     either a stable solo signal or separated, stable chord fundamentals.
 //  2. Signal. The track's stem, left plus right, halved (what trackCentroid reads).
 //  3. Spectrum. Hann window, zero padding to the next power of two that is at
 //     least 8 times the window, magnitudes from 25 Hz to 9 kHz.
@@ -154,6 +154,8 @@ type PitchNote struct {
 	ShortWindow bool
 	// Period is set only for a note verified by waveform repetition and harmonics.
 	Period *PitchPeriod
+	// Chord records a direct fundamental tracked in three views of a chord.
+	Chord *PitchChord
 
 	// What was measured (set when Skip is "").
 	HasWritten         bool    // a peak stands near the written pitch
@@ -836,6 +838,7 @@ func measureNotes(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 	}
 	tail := int(math.Round(in.opts.TailMs * float64(in.rate) / 1000))
 	spans := trackSpans(in, ti)
+	firstNote := len(out.Notes)
 	type job struct {
 		index          int // of the note in out.Notes
 		short          bool
@@ -939,6 +942,7 @@ func measureNotes(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 		}
 		judgeInto(note, spectrum(j.w0, j.w1), j.sound, j.ringing, in.opts, muted)
 	})
+	measureChords(in, ti, plans, spans, out.Notes[firstNote:])
 	return nil
 }
 

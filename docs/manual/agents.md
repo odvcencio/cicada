@@ -1637,6 +1637,7 @@ for just one guarantee.
 | --- | --- |
 | `spectrum` | A standard window |
 | `overlap` | Three agreeing views of a short note's pitch |
+| `chord` | `fundamental_hz` tracked directly in three views of a simultaneous chord. `spread_cents` gives the largest difference between the estimates. |
 | `period` | `period_hz` from waveform repetition, the weaker half's `correlation`, the count of supporting `harmonics` and the pitch estimates' `spread_cents` |
 | `silent` | No sound on an unmuted track. The written pitch fails. |
 | `skipped` | The verdicts give the reason. There is no pitch estimate. |

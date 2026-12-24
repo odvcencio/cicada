@@ -1099,6 +1099,37 @@ func TestProveStarterIsProvedWithNoFlag(t *testing.T) {
 	}
 }
 
+func TestProveSideStreetKeys(t *testing.T) {
+	path := filepath.Join(repositoryRoot(), "examples", "detail", "side-street.cicada")
+	code, doc, out := proveJSON(t, path, "--unpitched", "shaker", "--pitch-detail", "keys", "--require-measured", "keys")
+	if code != 0 && code != proveExitNotProved {
+		t.Fatalf("exit %d: %.400s", code, out)
+	}
+	row := doc.row(t, "pitch.sounds_written", "keys")
+	if row.Measured != 84 || row.ShortWindows != 8 || row.Skipped != 0 || row.Failed != 0 || !row.Proved {
+		t.Fatalf("keys: %+v", row)
+	}
+	var result proveDocument
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.PitchDetail == nil || len(result.PitchDetail.Notes) != 84 {
+		t.Fatal("missing keys")
+	}
+	chords := 0
+	for _, n := range result.PitchDetail.Notes {
+		if n.Method == "chord" {
+			chords++
+			if n.FundamentalHz <= 0 || n.SpreadCents == nil || *n.SpreadCents > 5 || n.SoundsWritten != "pass" {
+				t.Errorf("bad chord reading %+v", n)
+			}
+		}
+	}
+	if chords != 8 {
+		t.Fatalf("%d short chord readings", chords)
+	}
+}
+
 func TestProveSideStreetBass(t *testing.T) {
 	path := filepath.Join(repositoryRoot(), "examples", "detail", "side-street.cicada")
 	code, doc, out := proveJSON(t, path, "--unpitched", "shaker", "--pitch-detail", "bass", "--require-measured", "bass")

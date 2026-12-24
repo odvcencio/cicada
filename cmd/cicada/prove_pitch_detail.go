@@ -23,6 +23,7 @@ type provePitchReading struct {
 	LoudestHz        float64  `json:"loudest_hz,omitempty"`
 	OffsetName       string   `json:"offset_name,omitempty"`
 	OffsetCents      *float64 `json:"offset_cents,omitempty"`
+	FundamentalHz    float64  `json:"fundamental_hz,omitempty"`
 	PeriodHz         float64  `json:"period_hz,omitempty"`
 	Correlation      float64  `json:"correlation,omitempty"`
 	Harmonics        int      `json:"harmonics,omitempty"`
@@ -60,6 +61,10 @@ func pitchDetailFor(track string, notes []scoreaudition.PitchNote) *provePitchDe
 			r.Method = "skipped"
 		case n.NoSound:
 			r.Method = "silent"
+		case n.Chord != nil:
+			r.Method = "chord"
+			r.FundamentalHz = math.Round(n.Chord.Hz*100) / 100
+			r.SpreadCents = &n.Chord.SpreadCents
 		case n.Period != nil:
 			r.Method = "period"
 			r.PeriodHz = math.Round(n.Period.Hz*1000) / 1000
@@ -93,7 +98,10 @@ func (d *provePitchDetail) writeText(w io.Writer) {
 		if r.OffsetCents != nil {
 			fmt.Fprintf(w, "  %+.1f cents from %s", *r.OffsetCents, r.OffsetName)
 		}
-		if r.SpreadCents != nil {
+		if r.FundamentalHz > 0 {
+			fmt.Fprintf(w, "  fundamental %.2f Hz, spread %.1f cents", r.FundamentalHz, *r.SpreadCents)
+		}
+		if r.PeriodHz > 0 {
 			fmt.Fprintf(w, "  period %.3f Hz, correlation %.6f, %d harmonics, spread %.1f cents", r.PeriodHz, r.Correlation, r.Harmonics, *r.SpreadCents)
 		}
 		fmt.Fprintln(w)

@@ -389,15 +389,15 @@ chord step counts as one note for each pitch. For each note:
    written pitch after the note starts (a C1 gets up to 627 ms), and no less
    than 60 ms long. Ticks become samples through the song's tempo map.
    The standard window needs 16 cycles of the written pitch. For shorter
-   measurements, the note must sound alone on its track. Cicada trims
-   15 ms from the start and 5 ms from the end and drops the 60 ms minimum.
-   With at least 8 cycles left, Cicada compares the full window with its first
+   measurements, Cicada counts cycles after trimming 15 ms from the start
+   and 5 ms from the end and drops the 60 ms minimum. For an isolated note
+   with at least 8 cycles left, it compares the full window with its first
    and last three quarters. The strongest peak must stay within 5 cents
    across all three. They must agree on whether the written pitch sounds.
    If only the loudness or harmonic check disagrees, Cicada skips that
    check alone. A stable detuned note can still fail.
 
-   With 3 to fewer than 8 cycles left, Cicada looks for a repeated waveform.
+   For a solo note with 3 to fewer than 8 cycles left, Cicada looks for a repeated waveform.
    It reads from 5 ms after the attack to 2 ms before note-off. It estimates
    the period from the strongest peak and needs two more peaks among
    harmonics 2 through 8, each within 10 cents and 24 dB of the expected
@@ -407,6 +407,16 @@ chord step counts as one note for each pitch. For each note:
    within 5 cents. The period and the spectrum must also agree on whether
    the pitch matches the score. Cicada applies the same pitch, level and
    partial limits to the original peaks.
+
+   A chord of 2 to 8 notes with the same start and end needs at least
+   8 trimmed cycles per note. The notes must be more than 150 cents apart
+   and the peaks must be separable. Cicada leaves 2 ms inside each gate
+   edge and compares the full spectrum with the first and last seven
+   eighths. A direct peak must stay within 5 cents across the three views
+   and give the same pitch verdict. A competing harmonic blocks the reading.
+   If the stem stayed below the silence floor for the preceding 60 ms,
+   earlier notes no longer compete. Slides and staggered notes are excluded
+   from this check.
 2. **Signal.** The track's own rendered signal, before the buses and the
    master, with its inserts: left plus right, halved. A sample that is not a
    number fails the render (exit 1, an error that names the track).
@@ -841,7 +851,7 @@ judge it.
 | `silent` | the window's loudest sample is under -80 dBFS (or no peak stands in the range read) on a track the score mutes (`mute = on`) |
 | `past_end` | the window lies past the end of the render |
 | `slide` | the note starts with a slide from the note before |
-| `short` | fewer than 3 usable cycles, another note inside a short window, or too few harmonics for a period check |
+| `short` | fewer than 3 usable cycles, a short chord without separable stable peaks, or too few harmonics for a period check |
 | `unstable` | the estimates differ by more than 5 cents, the waveform does not repeat reliably or the short checks disagree |
 | `unresolved` | another sounding note lies within 150 cents of this one, and the window is shorter than 4 over the difference of their two frequencies in Hz, so the two peaks cannot be told apart |
 | `shared` | for one statement only: the note's partials cannot be told apart from those of the other notes (see above) |
