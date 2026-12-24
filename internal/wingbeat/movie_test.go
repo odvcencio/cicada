@@ -12,6 +12,15 @@ import (
 	"testing"
 )
 
+func TestMovieSweep(t *testing.T) {
+	end := .8
+	look := Look{Mix: Mix{A: "Ember", B: "Halo", Position: .2}, To: &end}
+	const duration = 2*frameSamples + 1
+	if look.at(0, duration).Position != .2 || look.at(frameSamples, duration).Position != .5 || look.at(2*frameSamples, duration).Position != end {
+		t.Fatal("sweep misses its endpoints")
+	}
+}
+
 func TestMovieSampleClock(t *testing.T) {
 	s, _ := sideStreet(t)
 	for _, samples := range []int64{137, 3200, 3637} {
@@ -24,7 +33,7 @@ func TestMovieSampleClock(t *testing.T) {
 			data[i] = byte(i)
 		}
 		var p Progress
-		err = s.mux(t.Context(), out, bytes.NewReader(data), samples, DefaultMix(), func(v Progress) { p = v })
+		err = s.mux(t.Context(), out, bytes.NewReader(data), samples, Look{Mix: DefaultMix()}, func(v Progress) { p = v })
 		if closeErr := out.Close(); err != nil || closeErr != nil {
 			t.Fatal(err, closeErr)
 		}
@@ -72,12 +81,12 @@ func TestMovieRefusesShortAudioAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dst.Close()
-	if err = s.mux(t.Context(), dst, bytes.NewReader(nil), 3200, DefaultMix(), nil); !errors.Is(err, io.EOF) {
+	if err = s.mux(t.Context(), dst, bytes.NewReader(nil), 3200, Look{Mix: DefaultMix()}, nil); !errors.Is(err, io.EOF) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err = s.mux(ctx, dst, bytes.NewReader(nil), 3200, DefaultMix(), nil); !errors.Is(err, context.Canceled) {
+	if err = s.mux(ctx, dst, bytes.NewReader(nil), 3200, Look{Mix: DefaultMix()}, nil); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

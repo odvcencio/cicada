@@ -27,12 +27,32 @@ type Progress struct {
 	Samples int64 `json:"samples"`
 }
 
+// Look can hold a mix or sweep continuously to a second position.
+type Look struct {
+	Mix
+	To *float64 `json:"to,omitempty"`
+}
+
+func (l Look) at(sample, total int64) Mix {
+	m := l.Mix
+	if l.To != nil {
+		last := ((total - 1) / frameSamples) * frameSamples
+		if last > 0 {
+			m.Position += (*l.To - m.Position) * float64(sample) / float64(last)
+		}
+	}
+	return m
+}
+
 // Movie writes a self-contained QuickTime file. The caller owns the output
 // and publishes it only on success. The audio spool keeps memory independent
 // of song length except for the sample tables, one entry per frame.
-func (s *Score) Movie(ctx context.Context, dst io.WriteSeeker, song *notation.Score, root string, m Mix, update func(Progress)) error {
+func (s *Score) Movie(ctx context.Context, dst io.WriteSeeker, song *notation.Score, root string, m Look, update func(Progress)) error {
 	if err := m.Validate(); err != nil {
 		return err
+	}
+	if m.To != nil && !(*m.To >= 0 && *m.To <= 1) {
+		return fmt.Errorf("Wingbeat end position must be between 0 and 1")
 	}
 	audio, err := os.CreateTemp("", "cicada-wingbeat-*.wav")
 	if err != nil {
@@ -68,7 +88,7 @@ func (w contextWriter) Write(p []byte) (int, error) {
 	return w.w.Write(p)
 }
 
-func (s *Score) mux(ctx context.Context, dst io.WriteSeeker, pcm io.Reader, samples int64, m Mix, update func(Progress)) error {
+func (s *Score) mux(ctx context.Context, dst io.WriteSeeker, pcm io.Reader, samples int64, m Look, update func(Progress)) error {
 	progress := Progress{Samples: samples, Total: int((samples + frameSamples - 1) / frameSamples)}
 	video, audio := media{kind: "vide"}, media{kind: "soun"}
 	ftyp := atom("ftyp", []byte("qt  "), words(0), []byte("qt  "))
@@ -97,7 +117,7 @@ func (s *Score) mux(ctx context.Context, dst io.WriteSeeker, pcm io.Reader, samp
 		}
 		frame.Reset()
 		tick := s.tempo.TickAtSample(start)
-		if err := jpeg.Encode(&frame, c.Draw(s.Frame(tick, nil), m), &jpeg.Options{Quality: 90}); err != nil {
+		if err := jpeg.Encode(&frame, c.Draw(s.Frame(tick, nil), m.at(start, samples)), &jpeg.Options{Quality: 90}); err != nil {
 			return err
 		}
 		video.offsets = binary.BigEndian.AppendUint64(video.offsets, pos)

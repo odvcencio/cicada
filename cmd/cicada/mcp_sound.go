@@ -17,7 +17,7 @@ type studioSoundDocument struct {
 }
 
 func soundTool() mcpTool {
-	fields := map[string]any{"action": map[string]any{"enum": []string{"status", "record", "keep", "discard", "presets", "plan_morph", "morph", "new_macro", "rack", "plugins", "inspect_plugin", "load_plugin", "load_preset", "save_preset", "add_insert", "move_insert", "remove_insert", "set_param", "bypass", "restart", "load_rack", "save_rack", "close_rack", "forget_rack", "rack_files", "export_rack", "plan_import", "import_rack", "restore_binding", "forget", "bind", "plan_bind", "bind_presets", "print", "unbind"}}, "replace": map[string]any{"type": "boolean"}}
+	fields := map[string]any{"action": map[string]any{"enum": []string{"wingbeat", "status", "record", "keep", "discard", "presets", "plan_morph", "morph", "new_macro", "rack", "plugins", "inspect_plugin", "load_plugin", "load_preset", "save_preset", "add_insert", "move_insert", "remove_insert", "set_param", "bypass", "restart", "load_rack", "save_rack", "close_rack", "forget_rack", "rack_files", "export_rack", "plan_import", "import_rack", "restore_binding", "forget", "bind", "plan_bind", "bind_presets", "print", "unbind"}}, "replace": map[string]any{"type": "boolean"}}
 	fields["bypass"] = map[string]any{"type": "boolean"}
 	fields["resolve"] = map[string]any{"type": "object"}
 	fields["library"] = map[string]any{"type": "boolean"}
@@ -36,7 +36,7 @@ func soundTool() mcpTool {
 	for _, name := range []string{"from", "to", "value"} {
 		fields[name] = map[string]any{"type": "number"}
 	}
-	return mcpTool{mcpwire.Tool{Name: "studio_sound", Title: "Perform in Studio", Description: "Macros, morphs and plugin racks." + mcpCapNote, InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, studioSoundDocument{Schema: studioSoundSchema}), Annotations: readWrite()}, mcpStudioSound, studioSoundSchema, "inspect one macro or track"}
+	return mcpTool{mcpwire.Tool{Name: "studio_sound", Title: "Perform in Studio", Description: "Macros, plugin racks and Wingbeat visuals." + mcpCapNote, InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, studioSoundDocument{Schema: studioSoundSchema}), Annotations: readWrite()}, mcpStudioSound, studioSoundSchema, "inspect one macro or track"}
 }
 
 func mcpStudioSound(arguments json.RawMessage) (any, bool) {

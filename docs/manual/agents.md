@@ -2516,6 +2516,49 @@ wait for it to land and refresh the revision before trying again.
 To render that setting offline, give `render` the same value in
 `"macros":{"bloom":0.75}`.
 
+**Perform and export Wingbeat visuals**
+
+With the song open in Studio, call `studio_sound` with
+`{"action":"wingbeat"}`. Its `result` is `cicada.wingbeat.v1`. Read
+`presets`, `mix`, `frame` (tick, bar, beat and sounding score pitches),
+`source_revision`, `movie` and the last completed `artifact`. Set both
+presets and their blend in one call.
+
+```json
+{"action":"wingbeat","mode":"mix","preset_a":"Iris","preset_b":"Halo","position":0.35}
+```
+
+Use `mode` of `open`, `perform` or `close` to cue the Studio view. A cue
+is a request to the open editor. Its ID confirms dispatch, not browser
+fullscreen permission. Performance fills the workspace. Use Studio’s
+fullscreen button for OS fullscreen. Playback stays under `studio_transport`.
+The mix changes visuals only and lasts for the Studio session.
+
+To render the saved song with a sweep from the current mix to preset B,
+copy the revision returned by Wingbeat into the next call.
+
+```json
+{"action":"wingbeat","mode":"export","source_revision":"<source_revision>","to":1}
+```
+
+Omit `to` for a constant blend. Both positions range from 0 (A) to 1 (B).
+Supply `preset_a`, `preset_b` and `position` together to override the
+live mix for this movie alone. Poll `{"action":"wingbeat"}` until
+`movie.state` is `ready`, `cancelled` or `failed`. Check `movie.error`
+on failure. Match `artifact.id` to `movie.id` before using `artifact.path`,
+relative to the score’s directory. A previous success remains available
+during another render. To cancel, send `mode` of `cancel` and the running
+`movie.id` as `take_id`. Refresh status on `stale_source` or `stale_job`.
+Only one render runs at a time.
+
+Studio exposes the same document through `GET /api/wingbeat` and
+`POST /api/wingbeat` with the same fields. Get the live JPEG from
+`/api/wingbeat/frame` or append `?tick=960` for a specific frame.
+Download the last completed movie at `/api/wingbeat/movie/{id}`.
+The MOV contains 1280 × 720 JPEG video at 30 fps and 48 kHz stereo
+PCM with a three-second tail. It follows the saved arrangement and its
+tempo changes. It excludes live launches and unsaved device changes.
+
 **Morph between presets**
 
 Open [Tide](../../examples/detail/tide.cicada) and send `studio_sound`

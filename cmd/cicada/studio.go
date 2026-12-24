@@ -66,6 +66,7 @@ type studio struct {
 	compileCache        *studioCompileCache
 	transport           *studioTransport
 	history             *studioHistory
+	wingbeat            wingbeatStudio
 	exports             *studioExportController
 	midiExport          studioMIDIExportController
 	stemsExport         studioStemsExportController
@@ -411,6 +412,10 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("POST /api/sampler/import", s.samplerImport)
 	mux.HandleFunc("GET /api/sampler/sound/{id}", s.samplerSound)
 	mux.HandleFunc("POST /api/automation", s.admitStudioWrite("automation", s.editAutomation))
+	mux.HandleFunc("GET /api/wingbeat", s.wingbeatStatus)
+	mux.HandleFunc("POST /api/wingbeat", s.wingbeatControl)
+	mux.HandleFunc("GET /api/wingbeat/frame", s.wingbeatFrame)
+	mux.HandleFunc("GET /api/wingbeat/movie/{id}", s.wingbeatMovie)
 	mux.HandleFunc("POST /api/sound", s.soundCommand)
 	mux.HandleFunc("GET /api/automation/recording", s.automationRecordingState)
 	mux.HandleFunc("POST /api/automation/recording", s.admitStudioWrite("automation-recording", s.automationRecordingCommand))

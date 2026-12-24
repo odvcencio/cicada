@@ -136,6 +136,8 @@ func (s *studio) soundCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Action {
+	case "wingbeat":
+		s.wingbeatCommand(w,req)
 	case "plugins", "inspect_plugin":
 		s.pluginCatalog(w, req)
 	case "rack_files":

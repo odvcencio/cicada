@@ -624,6 +624,7 @@ func recoverTakeFileReceipts(path, before, after string) error {
 // shutdown drains the device writer and preserves a short final batch even
 // when the application closes before the explicit Stop command.
 func (s *studio) shutdown() error {
+	defer s.wingbeat.close()
 	defer closeStudioPlugins(s)
 	// The live record ends last, after the take is saved and the lock is
 	// released, so it cannot delay saving a recorded take.
