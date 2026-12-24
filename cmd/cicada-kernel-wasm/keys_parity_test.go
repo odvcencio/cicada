@@ -53,3 +53,37 @@ func TestAudioWASMKeysScoreParity(t *testing.T) {
 		t.Logf("keys_score_golden rate=%d sha256=%x patches=%d", rate, golden, len(keyboard.Names))
 	}
 }
+
+// The original keys digest above protects every default patch. Exercise both
+// sides of the optional strike curve without changing those reference scores.
+func TestAudioWASMKeysVelocityResponse(t *testing.T) {
+	wasm, err := os.ReadFile(wasmModulePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, patch := range []string{"tine_ep", "reed_ep"} {
+		t.Run(patch, func(t *testing.T) {
+			source := fmt.Sprintf(`cicada 2
+tempo 180
+track keys %s { voices = 4 velocity_response = 1 }
+pattern p notes {
+  d4 . d4 . [d4 f4 a4] - . .
+  velocity: 25 . 120 . 100 . . .
+}
+scene main { keys = p }
+song { main }
+`, patch)
+			score, diagnostics := notation.Parse([]byte(source))
+			for _, d := range diagnostics {
+				if d.Severity == "error" {
+					t.Fatal(d)
+				}
+			}
+			p, diagnostics := project.FromScore(score)
+			if p == nil {
+				t.Fatalf("compile %s: %v", patch, diagnostics)
+			}
+			compareWASMProject(t, "keys-response-"+patch, p, 1, true, wasm)
+		})
+	}
+}

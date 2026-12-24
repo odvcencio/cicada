@@ -2,8 +2,22 @@
 
 Tine EP and Reed EP are original modal instruments with velocity-dependent
 pickup coloration. The six patches are `tine_ep`, `tine_bell`, `tine_bark`,
-`tine_tremolo`, `reed_ep` and `reed_tremolo`. The package documentation describes
-the physical controls and ranges. Playback uses a fixed 1–8 voice limit.
+`tine_tremolo`, `reed_ep` and `reed_tremolo`. Playback uses a fixed limit of
+one to eight voices.
+
+## Velocity response
+
+On a Tine or Reed EP track, set `velocity_response = 1` for a bigger change
+in tone between soft and hard strikes. The default of 0 keeps the original
+sound. In Go, set `Params.VelocityResponse` to `VelocityResponseMeasured`
+or call `Patch("tine_ep_expressive")` or `Patch("reed_ep_expressive")`.
+The two names are Go presets. Scores use the ordinary patch names.
+
+The recorded references below show stronger growth of upper partials at
+higher velocities. The optional response multiplies upper-mode excitation
+by `0.55 + 1.2*v²`, where `v` is MIDI velocity divided by 127. It leaves
+the fundamental unchanged. `TestMeasuredVelocityResponseSoftHard` checks
+brightness, strike energy and repeatability for both models.
 
 ## Recorded reference measurements
 

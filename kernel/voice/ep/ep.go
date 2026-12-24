@@ -29,10 +29,21 @@ const (
 	Reed
 )
 
+// VelocityResponse selects the strike response. The default preserves the
+// original velocity curve; VelocityResponseMeasured adds the measured
+// soft-to-hard timbral expansion without changing the instrument's PCM pins.
+type VelocityResponse uint8
+
+const (
+	VelocityResponseDefault VelocityResponse = iota
+	VelocityResponseMeasured
+)
+
 // Params uses normalized physical controls. TremoloRate is Hz; Decay is the
 // fundamental T60 in seconds at middle C. Oversample is 2 or 4.
 type Params struct {
 	Model                                                  Model
+	VelocityResponse                                       VelocityResponse
 	PickupPosition, PickupDistance, HammerFelt             float64
 	Decay, Release, Drive, Tremolo, TremoloRate, Pan, Gain float64
 	Oversample                                             int
@@ -45,6 +56,8 @@ func Patch(name string) (Params, error) {
 	p := DefaultParams()
 	switch name {
 	case "tine_ep":
+	case "tine_ep_expressive":
+		p.VelocityResponse = VelocityResponseMeasured
 	case "tine_bell":
 		p.PickupDistance = .8
 		p.HammerFelt = .4
@@ -63,6 +76,14 @@ func Patch(name string) (Params, error) {
 		p.PickupPosition = .45
 		p.Drive = .12
 		p.HammerFelt = .46
+	case "reed_ep_expressive":
+		p.Model = Reed
+		p.Decay = 3.4
+		p.PickupDistance = .68
+		p.PickupPosition = .45
+		p.Drive = .12
+		p.HammerFelt = .46
+		p.VelocityResponse = VelocityResponseMeasured
 	case "reed_tremolo":
 		p.Model = Reed
 		p.PickupPosition = .32
@@ -126,8 +147,8 @@ func New(rate int, p Params) (*Instrument, error) {
 	if rate != 44100 && rate != 48000 && rate != 96000 && rate != 192000 {
 		return nil, Error("electric piano sample rate is unsupported")
 	}
-	if p.Model > Reed || (p.Oversample != 2 && p.Oversample != 4) {
-		return nil, Error("invalid electric piano model or oversampling")
+	if p.Model > Reed || (p.Oversample != 2 && p.Oversample != 4) || p.VelocityResponse > VelocityResponseMeasured {
+		return nil, Error("invalid electric piano model, oversampling or velocity response")
 	}
 	for _, x := range []float64{p.PickupPosition, p.PickupDistance, p.HammerFelt, p.Decay, p.Release, p.Drive, p.Tremolo, p.TremoloRate, p.Pan, p.Gain} {
 		if math.IsNaN(x) || math.IsInf(x, 0) {
@@ -246,6 +267,15 @@ func (i *Instrument) NoteOn(note, velocity uint8) error {
 			// Round before adding the bias so an arm64 FMA cannot change
 			// the strike from the same float32 excitation rendered in WASM.
 			brightness = float32(.06) + float32(float32(x*x)*float32(excitation))
+			if i.params.VelocityResponse == VelocityResponseMeasured {
+				// Measurements show much stronger upper-partial growth in the
+				// harder layers than this model's legacy curve. Keep low strikes
+				// soft, then expand upper-mode excitation smoothly with velocity.
+				velocity2 := float32(x * x)
+				response := float32(1.2 * velocity2)
+				response = float32(.55 + response)
+				brightness = float32(brightness * response)
+			}
 		}
 		v.modes[m].p = float32(strike * brightness)
 	}

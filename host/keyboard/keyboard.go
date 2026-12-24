@@ -102,7 +102,7 @@ func New(rate int, s *keyboard.Spec) (keyboard.Voice, error) {
 		if s.Patch >= 5 {
 			model = ep.Reed
 		}
-		voice, err = ep.New(rate, ep.Params{Model: model, PickupPosition: f(1), PickupDistance: f(2), HammerFelt: f(3), Decay: f(4), Release: f(5), Drive: f(6), Tremolo: f(7), TremoloRate: f(8), Pan: f(9), Gain: f(10), Oversample: int(c[11])})
+		voice, err = ep.New(rate, ep.Params{Model: model, VelocityResponse: ep.VelocityResponse(c[12]), PickupPosition: f(1), PickupDistance: f(2), HammerFelt: f(3), Decay: f(4), Release: f(5), Drive: f(6), Tremolo: f(7), TremoloRate: f(8), Pan: f(9), Gain: f(10), Oversample: int(c[11])})
 	case s.Patch <= 9:
 		voice, err = clav.New(rate, clav.Params{Pickup: clav.Pickup(c[1]), Mute: f(2), Tangent: f(3), Click: f(4), Drive: f(5), Gain: f(6)})
 	case s.Patch <= 13:

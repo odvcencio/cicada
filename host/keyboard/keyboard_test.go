@@ -162,3 +162,85 @@ func TestDefaultSpecDelegatesUnchanged(t *testing.T) {
 		t.Fatalf("preset table changed: %s", got)
 	}
 }
+
+func TestEPVelocityResponseCatalogAndValidation(t *testing.T) {
+	for _, name := range []string{"tine_ep", "tine_bell", "tine_bark", "tine_tremolo", "reed_ep", "reed_tremolo"} {
+		var parameter *Parameter
+		for _, p := range Parameters(name) {
+			if p.Name == "velocity_response" {
+				parameter = &p
+				break
+			}
+		}
+		if parameter == nil || parameter.Index != 12 || parameter.Min != 0 || parameter.Max != 1 || !parameter.Integer {
+			t.Fatalf("%s velocity_response catalog entry = %+v", name, parameter)
+		}
+		s, err := DefaultSpec(name)
+		if err != nil || s.Controls[12] != 0 {
+			t.Fatalf("%s changed default response: value=%g err=%v", name, s.Controls[12], err)
+		}
+		for _, response := range []float32{0, 1} {
+			s.Controls[12] = response
+			if _, err := New(48000, &s); err != nil {
+				t.Errorf("%s velocity_response %g rejected: %v", name, response, err)
+			}
+		}
+	}
+	for _, bad := range []float32{-1, .5, 2} {
+		s, _ := DefaultSpec("tine_ep")
+		s.Controls[12] = bad
+		if _, err := New(48000, &s); err == nil {
+			t.Errorf("accepted velocity_response %g", bad)
+		}
+	}
+	if hasParameter(Parameters("clav"), "velocity_response") {
+		t.Fatal("velocity_response unexpectedly added to clav")
+	}
+}
+
+func hasParameter(parameters []Parameter, name string) bool {
+	for _, p := range parameters {
+		if p.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func TestEPVelocityResponseAudibleAndDeterministic(t *testing.T) {
+	s, err := DefaultSpec("tine_ep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := func(response float32) []float32 {
+		t.Helper()
+		spec := s
+		spec.Controls[12] = response
+		voice, err := New(48000, &spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := voice.NoteOn(60, 127); err != nil {
+			t.Fatal(err)
+		}
+		out := make([]float32, 2048)
+		for n := 0; n < len(out)/2; n++ {
+			out[2*n], out[2*n+1] = voice.NextStereo()
+		}
+		return out
+	}
+	legacy, measured := render(0), render(1)
+	repeat := render(1)
+	different := false
+	for n := range measured {
+		if measured[n] != repeat[n] {
+			t.Fatalf("measured response is nondeterministic at sample %d", n)
+		}
+		if measured[n] != legacy[n] {
+			different = true
+		}
+	}
+	if !different {
+		t.Fatal("measured velocity response did not change rendered audio")
+	}
+}
