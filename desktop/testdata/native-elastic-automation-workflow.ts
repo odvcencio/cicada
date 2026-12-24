@@ -26,7 +26,7 @@
     }
     throw new Error('Timed out: ' + label);
   };
-  const ready = () => wait(() => window.__gosx?.ready && document.querySelector('#studio-shell[data-shell-actions=ready]') && !document.querySelector('form[data-gosx-form-state=pending],form[data-gosx-form-state=submitting]'), 'managed forms');
+  const ready = () => wait(() => window.__gosx?.ready && document.querySelector('#studio-shell[data-shell-actions=ready]') && !document.querySelector('#studio-shell[aria-busy=true],form[data-gosx-form-state=pending],form[data-gosx-form-state=submitting]'), 'managed forms');
   const click = (selector, scope = document) => {
     const node = scope.querySelector(selector);
     if (!node || node.disabled) throw new Error('Unavailable control: ' + selector);
@@ -124,7 +124,18 @@
         }
         case 9: {
           await saved(source => source === state.recorded);
-          const form = document.querySelector('#score form[action$="/__actions/source"]');
+          // A collapsed Code pane can still show the version from before Undo/Redo.
+          if (!document.querySelector('#studio-code > details')?.open) {
+            click('.shell-pane-toggle[data-pane=code][data-pane-action=show]');
+          }
+          const codeForm = () => document.querySelector('#score form[action$="/__actions/source"]');
+          await wait(() => {
+            const form = codeForm();
+            const generation = document.querySelector('#undo-form input[name=generation]')?.value;
+            return generation && form?.querySelector('[name=generation]')?.value === generation &&
+              form.querySelector('textarea')?.value === state.recorded;
+          }, 'Code pane at the restored generation');
+          const form = codeForm();
           if (!form?.querySelector('[name=source_revision]')?.value) throw new Error('Code save missing project revision');
           input(form.querySelector('textarea'), state.recorded.replace(/^tempo 116$/m, 'tempo 112'));
           phase(10); click('button[type=submit]', form); break;

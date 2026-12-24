@@ -441,9 +441,14 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 	foreign := job.method == methodGet && (projection.Revision != u.own.Revision || projection.SourceRevision != u.own.SourceRevision || projection.Generation != u.own.Generation)
 	wrappers := domCall(u.root, "querySelectorAll", "[data-update-region]")
 	for i := 0; i < wrappers.Length(); i++ {
-		// The pair names the saved state: a save to another project file
-		// moves only the source revision, and forms carry both.
-		if wrapper := wrappers.Index(i); workspaceAttr(wrapper, "data-region-revision") != projection.Revision || workspaceAttr(wrapper, "data-region-source-revision") != projection.SourceRevision {
+		// Undo followed by Redo can restore both hashes at a newer generation.
+		// Until the first patch, a region shares the initial page generation.
+		wrapper := wrappers.Index(i)
+		generation := workspaceAttr(wrapper, "data-region-generation")
+		if generation == "" {
+			generation = u.own.Generation
+		}
+		if workspaceAttr(wrapper, "data-region-revision") != projection.Revision || workspaceAttr(wrapper, "data-region-source-revision") != projection.SourceRevision || generation != projection.Generation {
 			domSet(wrapper, "data-region-stale", "")
 			if foreign {
 				domSet(wrapper, "data-region-foreign", "")
