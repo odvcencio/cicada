@@ -628,9 +628,10 @@ var intentDocs = map[string]typeDoc{
 			"{\"kind\":\"placevocalcomp\",\"comp\":{\"track\":\"vox\",\"tempoMilli\":120000,\"segments\":[{\"take\":\"take-1\",\"startTick\":0,\"endTick\":3840}],\"asset\":\"comp\"},\"asset\":{\"path\":\"audio/example.wav\",\"sha256\":\"528059ad119b79f269c9580505858c14d3636f77ade0e908942653e4c708f6ee\",\"frames\":4800,\"ratehz\":48000}}",
 		},
 		Fields: map[string]string{
-			"Asset":    "the printed comp file",
-			"Comp":     "which take plays where",
-			"Previous": "the print this comp replaces",
+			"Asset":       "the printed comp file",
+			"Comp":        "which take plays where",
+			"CreateTrack": "create a new audio track for this first selection",
+			"Previous":    "the print this comp replaces",
 		},
 	},
 	"PlacementSettings": {
@@ -1467,6 +1468,9 @@ var intentDocs = map[string]typeDoc{
 	"VocalComp": {
 		Meaning: "is the comp for one track: which take plays where, and the name of the printed asset",
 		Notes:   "It is stored in the score as a `// cicada-vocal-comp` comment.",
+		Fields: map[string]string{
+			"Stereo": "preserve both sides of a stereo recording",
+		},
 	},
 	"VocalPrevious": {
 		Meaning: "names the print this comp replaces",

@@ -197,18 +197,23 @@ func (s *studio) elasticVocalTake(t takejournal.Take, c vocalComp, meterMap seq.
 }
 
 func monoVocalWAV(rate int, frames int64) []byte {
-	data := make([]byte, 44+frames*4)
+	return compWAV(rate, frames, 1)
+}
+
+func compWAV(rate int, frames int64, channels int) []byte {
+	stride := 4 * channels
+	data := make([]byte, 44+frames*int64(stride))
 	copy(data, "RIFF")
 	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
 	copy(data[8:], "WAVEfmt ")
 	binary.LittleEndian.PutUint32(data[16:], 16)
 	binary.LittleEndian.PutUint16(data[20:], 3)
-	binary.LittleEndian.PutUint16(data[22:], 1)
+	binary.LittleEndian.PutUint16(data[22:], uint16(channels))
 	binary.LittleEndian.PutUint32(data[24:], uint32(rate))
-	binary.LittleEndian.PutUint32(data[28:], uint32(rate*4))
-	binary.LittleEndian.PutUint16(data[32:], 4)
+	binary.LittleEndian.PutUint32(data[28:], uint32(rate*stride))
+	binary.LittleEndian.PutUint16(data[32:], uint16(stride))
 	binary.LittleEndian.PutUint16(data[34:], 32)
 	copy(data[36:], "data")
-	binary.LittleEndian.PutUint32(data[40:], uint32(frames*4))
+	binary.LittleEndian.PutUint32(data[40:], uint32(len(data)-44))
 	return data
 }

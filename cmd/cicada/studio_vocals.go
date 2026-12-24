@@ -244,7 +244,7 @@ func (c vocalSourceCompiler) Compile(source []byte, _ map[string][]byte) (*edits
 	return &edits.Plan{Revision: edits.Revision(source)}, nil
 }
 
-// Comp audio is a bounded mono print; every source pass remains in the journal.
+// Comp audio is a bounded PCM print; every source pass remains in the journal.
 // Only this track's generated asset/clip/placement is replaced. Older prints
 // stay on disk so Undo, Redo, recovery and exported projects retain their audio.
 //
@@ -319,12 +319,16 @@ func (s *studio) vocalTakeResult(source []byte, t takejournal.Take, settings *st
 	for i := range comps {
 		if comps[i].Track == t.Track {
 			previous = &comps[i]
+			next.Stereo = comps[i].Stereo
 			next.Segments = comps[i].Segments
 			break
 		}
 	}
 	if previous != nil && !follow && (previous.Tempo != next.Tempo || !slices.Equal(previous.TempoChanges, next.TempoChanges)) {
 		return nil, env, fmt.Errorf("vocal comp tempo differs from this take")
+	}
+	if t.Timeline.Wingbeat != "" && t.Channels == 2 {
+		next.Stereo = true
 	}
 	segment := vocalSegment{Take: t.ID, Start: lo, End: hi, GainDB: gainDB}
 	if settings != nil {
@@ -334,6 +338,9 @@ func (s *studio) vocalTakeResult(source []byte, t takejournal.Take, settings *st
 	asset, err := s.printVocalComp(next, t.Rate, p.MeterMap())
 	if err != nil {
 		return nil, env, err
+	}
+	if t.Timeline.Wingbeat != "" || next.Stereo {
+		asset.Name += "-" + next.Track
 	}
 	next.Asset = asset.Name
 	intent := &edits.PlaceVocalComp{Comp: next, Asset: edits.PrintAsset{Path: asset.Path, SHA256: asset.SHA256, Frames: asset.Frames, RateHz: asset.RateHz}}
@@ -381,10 +388,21 @@ func (s *studio) printVocalComp(c vocalComp, rate int, meterMap seq.MeterMap) (p
 	first, last := c.Segments[0].Start, c.Segments[len(c.Segments)-1].End
 	origin := clock.SampleAtTick(first)
 	frames := clock.SampleAtTick(last) - origin
-	if frames <= 0 || frames > 16<<20 {
-		return result, fmt.Errorf("vocal comp exceeds the 64 MiB mono PCM budget")
+	channels := 1
+	if c.Stereo {
+		if c.Elastic {
+			return result, fmt.Errorf("stereo takes need their recorded tempo")
+		}
+		channels = 2
 	}
-	data := monoVocalWAV(rate, frames)
+	if frames <= 0 || frames > (16<<20)/int64(channels) {
+		return result, fmt.Errorf("comp exceeds the 64 MiB PCM budget")
+	}
+	data := compWAV(rate, frames, channels)
+	writeStereo := func(i int64, l, r float32) {
+		binary.LittleEndian.PutUint32(data[44+i*8:], math.Float32bits(l))
+		binary.LittleEndian.PutUint32(data[48+i*8:], math.Float32bits(r))
+	}
 	var left, right [4096]float32
 	streams := map[string]*sampleasset.WAVSource{}
 	defer func() {
@@ -480,6 +498,10 @@ func (s *studio) printVocalComp(c vocalComp, rate int, meterMap seq.MeterMap) (p
 						gain *= float32(min(1, float64(count-1-at-i)/float64(region.fade)))
 					}
 				}
+				if c.Stereo {
+					writeStereo(region.start+at+i, left[i]*gain, right[i]*gain)
+					continue
+				}
 				// Rounded products: the comp print is the same file on every target.
 				v := (float32(left[i]*0.5) + float32(right[i]*0.5)) * gain
 				binary.LittleEndian.PutUint32(data[44+(region.start+at+i)*4:], math.Float32bits(v))
@@ -500,6 +522,12 @@ func (s *studio) printVocalComp(c vocalComp, rate int, meterMap seq.MeterMap) (p
 			}
 			for i := int64(0); i < n; i++ {
 				blend := float32(at+i-join.start) / float32(join.end-join.start-1)
+				if c.Stereo {
+					l := float32(left[i]*a.gain*(1-blend)) + float32(otherLeft[i]*b.gain*blend)
+					r := float32(right[i]*a.gain*(1-blend)) + float32(otherRight[i]*b.gain*blend)
+					writeStereo(at+i, l, r)
+					continue
+				}
 				monoA := float32(left[i]*.5) + float32(right[i]*.5)
 				monoB := float32(otherLeft[i]*.5) + float32(otherRight[i]*.5)
 				v := float32(monoA*a.gain*(1-blend)) + float32(monoB*b.gain*blend)
@@ -514,7 +542,7 @@ func (s *studio) printVocalComp(c vocalComp, rate int, meterMap seq.MeterMap) (p
 func (s *studio) storeVocalPCM(data []byte, rate int, frames int64, directory string) (project.Asset, error) {
 	var result project.Asset
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
-	result = project.Asset{Name: "vocal-" + hash[:16], Path: "audio/" + directory + "/" + hash + ".wav", SHA256: hash, Format: "wav", Frames: frames, RateHz: rate, Channels: 1, Source: "recorded"}
+	result = project.Asset{Name: "vocal-" + hash[:16], Path: "audio/" + directory + "/" + hash + ".wav", SHA256: hash, Format: "wav", Frames: frames, RateHz: rate, Channels: int(binary.LittleEndian.Uint16(data[22:])), Source: "recorded"}
 	root, err := os.OpenRoot(takeRoot(s.path))
 	if err != nil {
 		return result, err

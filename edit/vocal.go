@@ -36,6 +36,7 @@ type VocalSegment struct {
 // the printed asset. It is stored in the score as a `// cicada-vocal-comp`
 // comment.
 type VocalComp struct {
+	Stereo       bool                    `json:"stereo,omitempty"` // preserve both sides of a stereo recording
 	Elastic      bool                    `json:"elastic,omitempty"`
 	Track        string                  `json:"track" cicada:"required"`
 	Tempo        int64                   `json:"tempoMilli" cicada:"required"`
@@ -57,9 +58,10 @@ const VocalCompPrefix = "// cicada-vocal-comp "
 //
 // Example: {"kind":"placevocalcomp","comp":{"track":"vox","tempoMilli":120000,"segments":[{"take":"take-1","startTick":0,"endTick":3840}],"asset":"comp"},"asset":{"path":"audio/example.wav","sha256":"528059ad119b79f269c9580505858c14d3636f77ade0e908942653e4c708f6ee","frames":4800,"ratehz":48000}}
 type PlaceVocalComp struct {
-	Comp     VocalComp      `json:"comp" cicada:"required"`  // which take plays where
-	Asset    PrintAsset     `json:"asset" cicada:"required"` // the printed comp file
-	Previous *VocalPrevious `json:"previous,omitempty"`      // the print this comp replaces
+	CreateTrack bool           `json:"create_track,omitempty"`  // create a new audio track for this first selection
+	Comp        VocalComp      `json:"comp" cicada:"required"`  // which take plays where
+	Asset       PrintAsset     `json:"asset" cicada:"required"` // the printed comp file
+	Previous    *VocalPrevious `json:"previous,omitempty"`      // the print this comp replaces
 }
 
 // VocalPrevious names the print this comp replaces.
@@ -241,9 +243,22 @@ func vocalCompSource(ctx *Context, in PlaceVocalComp) ([]byte, error) {
 	} else {
 		stageProjectSource(ctx, owner, original, updated)
 	}
+	if in.CreateTrack {
+		if in.Previous != nil || slices.ContainsFunc(plan.Tracks, func(t Track) bool { return t.ID == track }) {
+			return nil, fmt.Errorf("track %s already exists", track)
+		}
+		source, err = audioTrackSyntax(source, file, track)
+		if err != nil {
+			return nil, err
+		}
+	}
+	channels := 1
+	if next.Stereo {
+		channels = 2
+	}
 	asset := in.Asset
 	metadata, _ := json.Marshal(next)
-	text := fmt.Sprintf("\n// cicada-vocal-begin %s\n%s%s\nasset %s %s { sha256 = %s format = wav frames = %d rate = %dHz channels = 1 source = recorded }\nclip %s-clip %s { start = 0frames end = %dframes }\n// cicada-vocal-end %s\n", track, VocalCompPrefix, metadata, next.Asset, strconv.Quote(asset.Path), strconv.Quote(asset.SHA256), asset.Frames, asset.RateHz, next.Asset, next.Asset, asset.Frames, track)
+	text := fmt.Sprintf("\n// cicada-vocal-begin %s\n%s%s\nasset %s %s { sha256 = %s format = wav frames = %d rate = %dHz channels = %d source = recorded }\nclip %s-clip %s { start = 0frames end = %dframes }\n// cicada-vocal-end %s\n", track, VocalCompPrefix, metadata, next.Asset, strconv.Quote(asset.Path), strconv.Quote(asset.SHA256), asset.Frames, asset.RateHz, channels, next.Asset, next.Asset, asset.Frames, track)
 	if owner != file {
 		text = strings.ReplaceAll(text, "\n", Newline(source))
 	}
