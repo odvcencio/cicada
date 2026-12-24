@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"m31labs.dev/cicada/host/capture"
+	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/tymbal"
 )
 
@@ -61,9 +62,9 @@ func newRateBridge(input, output tymbal.Actual) *rateBridge {
 			a := 2 * math.Pi * x / filterTaps
 			h := cutoff
 			if x != 0 {
-				h = math.Sin(math.Pi*x*cutoff) / (math.Pi * x)
+				h = detmath.Sin(math.Pi*x*cutoff) / (math.Pi * x)
 			}
-			h *= .42 + .5*math.Cos(a) + .08*math.Cos(2*a)
+			h *= .42 + float64(.5*detmath.Cos(a)) + float64(.08*detmath.Cos(2*a))
 			b.table[phase][k] = float32(h)
 			sum += h
 		}

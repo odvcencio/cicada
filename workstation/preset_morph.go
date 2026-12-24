@@ -30,9 +30,15 @@ func (s *studioApp) morphControls(v workspace, csrf string) gosx.Node {
 	if v.Project == nil || v.Project.Edition != 2 {
 		return gosx.Fragment()
 	}
-	score, _ := notation.ParseEdition([]byte(v.Source), v.Project.Edition)
-	if score == nil {
-		return gosx.Fragment()
+	// A morph needs two declarations. Avoid parsing a whole valid score
+	// again just to offer an unassigned macro when a pair is impossible.
+	var pairs []project.PresetPairing
+	if !v.Valid || strings.Count(v.Source, "preset") >= 2 {
+		score, _ := notation.ParseEdition([]byte(v.Source), v.Project.Edition)
+		if score == nil {
+			return gosx.Fragment()
+		}
+		pairs = project.PresetPairings(v.Project, score)
 	}
 	knob := func(name, label string, inputs ...gosx.Node) gosx.Node {
 		fields := []gosx.Node{hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation)}
@@ -44,7 +50,6 @@ func (s *studioApp) morphControls(v workspace, csrf string) gosx.Node {
 			submit("create", "macro", label))...)
 	}
 	content := []gosx.Node{gosx.El("summary", gosx.Text("Preset morph & macro setup"))}
-	pairs := project.PresetPairings(v.Project, score)
 	if len(pairs) == 0 {
 		content = append(content, gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Define two presets for the same track instrument in this score to morph between them.")))
 	} else {

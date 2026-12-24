@@ -84,10 +84,7 @@ func (s *studioApp) proxyPluginsPost(w http.ResponseWriter, r *http.Request, pat
 		return
 	}
 
-	back := *s.backend
-	client := *back.client
-	client.Timeout = timeout
-	back.client = &client
+	back := s.backend.withTimeout(timeout)
 
 	if isCoreWritePOST(path, raw) {
 		var out json.RawMessage
@@ -169,7 +166,7 @@ func (s *studioApp) deviceCLAPPluginsRack(ctx *server.Context, v workspace, csrf
 				field("Saved chain", gosx.El("select", gosx.Attrs(gosx.Attr("data-clap-field", "preset"), gosx.BoolAttr("data-studio-view-control")))),
 				button("load-preset", "Load preset"),
 			),
-			gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form"), gosx.BoolAttr("data-preset-save"), gosx.BoolAttr("hidden")),
+			gosx.El("div", gosx.Attrs(gosx.Attr("class", "action-form"), gosx.BoolAttr("data-clap-preset-save"), gosx.BoolAttr("hidden")),
 				field("Chain name", gosx.El("input", gosx.Attrs(gosx.Attr("type", "text"), gosx.Attr("data-clap-field", "preset-name"),
 					gosx.Attr("placeholder", "New preset name"), gosx.Attr("maxlength", "64"), gosx.BoolAttr("data-studio-view-control")))),
 				button("save-preset", "Save preset"),

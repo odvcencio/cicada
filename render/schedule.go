@@ -60,7 +60,7 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 			}
 		}
 	}
-	cfg, err := schedule.CompileWithOptions(p, assetRoot, opts.SampleRate, opts.Block, schedule.Options{MaxResidentPCM: opts.MaxResidentPCM})
+	cfg, err := schedule.CompileWithOptions(p, assetRoot, opts.SampleRate, opts.Block, schedule.Options{MaxResidentPCM: opts.MaxResidentPCM, PackRoot: packRoot})
 	if err != nil {
 		return report, err
 	}

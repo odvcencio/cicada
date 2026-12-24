@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"m31labs.dev/cicada/host/claphost"
+	"m31labs.dev/cicada/kernel/dsp/detmath"
 )
 
 // MacroBinding belongs to one running slot. It never names a binary or device.
@@ -28,7 +29,7 @@ func (b MacroBinding) Value(x float64) float64 {
 		return b.To
 	}
 	if b.Curve == "exp" {
-		return math.Exp(math.Log(b.From)*(1-x) + math.Log(b.To)*x)
+		return detmath.Exp(float64(detmath.Log(b.From)*(1-x)) + float64(detmath.Log(b.To)*x))
 	}
 	return b.From*(1-x) + b.To*x
 }

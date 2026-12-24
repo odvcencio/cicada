@@ -15,6 +15,9 @@ import (
 
 // Options tune a native compile.
 type Options struct {
+	// PackRoot is the fallback root for sampler packs. Assets always resolve
+	// under the root passed to CompileWithOptions. Empty uses that same root.
+	PackRoot string
 	// MaxResidentPCM caps the decoded float32 PCM, in bytes, of all sampler
 	// packs in the project. Zero selects the default cap: 1 GiB
 	// (instrumentpack.DefaultMaxResidentPCM), unless the process changed it with
@@ -44,7 +47,7 @@ func CompileWithOptions(p *project.Project, root string, rate, block int, opts O
 	if err != nil {
 		return engine.Config{}, err
 	}
-	return compile(p, root, rate, block, modeNative, packCap)
+	return compile(p, root, opts.PackRoot, rate, block, modeNative, packCap)
 }
 
 // CompileResident retains the bounded PCM kernel-image/browser path. Native
@@ -52,7 +55,7 @@ func CompileWithOptions(p *project.Project, root string, rate, block int, opts O
 // to hold sampler packs outside the 64 MiB budget. Here the assets and the
 // packs share that budget.
 func CompileResident(p *project.Project, root string, rate, block int) (engine.Config, error) {
-	return compile(p, root, rate, block, modeResident, nil)
+	return compile(p, root, "", rate, block, modeResident, nil)
 }
 
 // CompileExternal prepares a portable score for EncodeBand with ExternalPCM.
@@ -63,7 +66,7 @@ func CompileExternal(p *project.Project, root string, rate, block int) (engine.C
 	if err != nil {
 		return engine.Config{}, err
 	}
-	return compile(p, root, rate, block, modeExternal, cap)
+	return compile(p, root, "", rate, block, modeExternal, cap)
 }
 
 // Validate applies the rules that CompileWithOptions applies, without reading
@@ -83,18 +86,33 @@ func Validate(p *project.Project, root string, rate, block int, opts Options) er
 	if err != nil {
 		return err
 	}
-	return rules.Validate(p, rate, block, diskPacks{root: root, cap: packCap})
+	return rules.Validate(p, rate, block, diskPacks{root: root, packRoot: opts.PackRoot, cap: packCap})
 }
 
 // diskPacks checks sampler packs from their manifests in the project folder,
 // counting each against one compile's cap, as a native compile opens them.
 type diskPacks struct {
-	root string
-	cap  *instrumentpack.ResidentCap
+	root     string
+	packRoot string
+	cap      *instrumentpack.ResidentCap
+}
+
+// samplerRoot gives validation and decoding the same asset-first lookup.
+// Only a missing manifest permits a fallback to the separate pack folder.
+func samplerRoot(root, packRoot, path, pin string) (string, error) {
+	if packRoot == "" || packRoot == root {
+		return root, nil
+	}
+	resolved, _, _, err := instrumentpack.ResolvePackPath(root, packRoot, path, pin)
+	return resolved, err
 }
 
 func (d diskPacks) Check(path, pin string) error {
-	pack, err := d.cap.Open(d.root, path, pin)
+	root, err := samplerRoot(d.root, d.packRoot, path, pin)
+	if err != nil {
+		return err
+	}
+	pack, err := d.cap.Open(root, path, pin)
 	if err != nil {
 		return err
 	}
@@ -115,7 +133,7 @@ const (
 // the resident path packCap is nil and the packs count against
 // rules.ResidentBudget together with the assets. Validate applies the same
 // rules without reading audio (package rules).
-func compile(p *project.Project, root string, rate, block int, mode compileMode, packCap *instrumentpack.ResidentCap) (engine.Config, error) {
+func compile(p *project.Project, root, packRoot string, rate, block int, mode compileMode, packCap *instrumentpack.ResidentCap) (engine.Config, error) {
 	if err := project.ValidateProject(p); err != nil {
 		return engine.Config{}, err
 	}
@@ -200,9 +218,13 @@ func compile(p *project.Project, root string, rate, block int, mode compileMode,
 		if sampler.Pack == "" {
 			continue
 		}
+		packDir, err := samplerRoot(root, packRoot, sampler.Pack, sampler.SHA256)
+		if err != nil {
+			return engine.Config{}, err
+		}
 		switch mode {
 		case modeResident:
-			prepared, err := instrumentpack.LoadAtRate(root, sampler.Pack, sampler.SHA256, rate)
+			prepared, err := instrumentpack.LoadAtRate(packDir, sampler.Pack, sampler.SHA256, rate)
 			if err != nil {
 				return engine.Config{}, err
 			}
@@ -213,7 +235,7 @@ func compile(p *project.Project, root string, rate, block int, mode compileMode,
 			resident += prepared.ResidentPCMBytes()
 			use(sampler, prepared)
 		default:
-			pack, err := packCap.Open(root, sampler.Pack, sampler.SHA256)
+			pack, err := packCap.Open(packDir, sampler.Pack, sampler.SHA256)
 			if err != nil {
 				return engine.Config{}, err
 			}

@@ -77,6 +77,7 @@ Where a code is reported:
 | `CICADA-PRESET-TARGET` | error | score | a preset's instrument target is missing or incompatible | set instrument = an existing instrument or built-in voice |
 | `CICADA-PRESET-TYPE` | error | score | a preset value has the wrong type: not one of the allowed values, not on or off, not a finite number or not an integer | use a value of the type the message expects |
 | `CICADA-PRESET-UNIT` | error | score | a preset value has the wrong unit | use the unit the message names |
+| `CICADA-PREVIEW` | error | studio | a production preview request has malformed JSON, exceeds the 64 KiB body limit, contains unknown fields, or has trailing data | send one valid JSON object with only supported preview fields, within the 64 KiB limit |
 | `CICADA-RATE` | error, warning | score | a modulator's rate is not what it plays: the warning when loop = continue fits whole cycles to the song at another rate, the error when a routed modulator exceeds 20 Hz at the song's fastest tempo | choose a rate that fits the song's length, or a slower one; the message gives the rate that plays |
 | `CICADA-REFERENCE` | error | score | a name refers to nothing: an unknown track, pattern, scene, instrument, effect, bus, clip, asset or profile; close names get a spelling suggestion | declare it, or use one of the names the message suggests |
 | `CICADA-REVISION` | error | studio | the public demo session changed since the client read it | refresh, then edit again |

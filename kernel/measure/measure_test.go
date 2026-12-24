@@ -212,14 +212,14 @@ func TestEveryFamilyHasAnEntry(t *testing.T) {
 	}
 	for _, name := range []string{
 		"comp", "deesser", "delay", "drive_soft", "reverb", "ampcab", "chorus", "convolution", "tape",
-		"pro_eq", "pro_limiter", "pro_transient", "pro_width", "pro_reverb", "pro_normalize",
+		"pro_eq", "pro_limiter", "pro_transient", "pro_width", "pro_reverb", "pro_normalize", "vocoder",
 	} {
 		if !have["fx/"+name] {
 			t.Errorf("effect %s has no measurement entry", name)
 		}
 	}
 	// A new directory under kernel/fx must be added to the list above.
-	known := map[string]bool{"ampcab": true, "chorus": true, "convolution": true, "pro": true, "tape": true}
+	known := map[string]bool{"ampcab": true, "chorus": true, "convolution": true, "pro": true, "tape": true, "vocoder": true}
 	fxDirs, err := os.ReadDir("../fx")
 	if err != nil {
 		t.Fatal(err)

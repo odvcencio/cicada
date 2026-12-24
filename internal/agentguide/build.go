@@ -1,6 +1,8 @@
 package agentguide
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -342,10 +344,26 @@ func BuildFull(root string) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			fmt.Fprintf(&full, "\n# %s\n\n%s", page.path, rebaseLinks(string(data), path.Dir(page.path), "."))
+			fmt.Fprintf(&full, "\n# %s\n\n%s", page.path, compactExamples(rebaseLinks(string(data), path.Dir(page.path), ".")))
 		}
 	}
 	return []byte(full.String()), nil
+}
+
+// Preserve the manual and every example in llms-full.txt. Omit only
+// insignificant JSON whitespace in complete fenced examples. Compact
+// preserves number spellings, key order, escapes and strings verbatim.
+var jsonExample = regexp.MustCompile("(?ms)^```json\n.*?\n```$")
+
+func compactExamples(page string) string {
+	return jsonExample.ReplaceAllStringFunc(page, func(block string) string {
+		const open, close = "```json\n", "\n```"
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, []byte(block[len(open):len(block)-len(close)])); err != nil {
+			return block // A partial example can include placeholders or comments.
+		}
+		return open + compact.String() + close
+	})
 }
 
 // section returns the text of a page from the heading line to the next

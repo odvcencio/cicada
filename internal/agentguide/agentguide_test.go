@@ -96,3 +96,13 @@ func TestLLMsFullFitsItsBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactManualExamples(t *testing.T) {
+	const prefix = "Text  here.\n```json\n"
+	const suffix = "\n```\n```json\n{ ... }\n```\n```text\n{  }\n```\n"
+	const input = "{\n  \"z\": \"two  spaces\", \"a\": 1.00\n}"
+	const want = "{\"z\":\"two  spaces\",\"a\":1.00}"
+	if got := compactExamples(prefix + input + suffix); got != prefix+want+suffix {
+		t.Fatalf("changed content or missed an example: %q", got)
+	}
+}

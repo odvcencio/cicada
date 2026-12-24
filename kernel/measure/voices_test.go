@@ -2,15 +2,19 @@ package measure
 
 import (
 	"math"
+	"testing"
 
 	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/kernel/voice/acid"
+	"m31labs.dev/cicada/kernel/voice/bowed"
+	"m31labs.dev/cicada/kernel/voice/brass"
 	"m31labs.dev/cicada/kernel/voice/clav"
 	"m31labs.dev/cicada/kernel/voice/ddsp"
 	"m31labs.dev/cicada/kernel/voice/drum"
 	"m31labs.dev/cicada/kernel/voice/ep"
 	"m31labs.dev/cicada/kernel/voice/fm"
 	"m31labs.dev/cicada/kernel/voice/guitar"
+	"m31labs.dev/cicada/kernel/voice/hybrid"
 	"m31labs.dev/cicada/kernel/voice/modal"
 	"m31labs.dev/cicada/kernel/voice/modeledkit"
 	"m31labs.dev/cicada/kernel/voice/organ"
@@ -58,6 +62,70 @@ func voiceCases() []voiceCase {
 				return func(l, r []float32) { v.Render(l); copy(r, l) }, nil
 			},
 			ResponseNA: "the ladder and diode filters are unexported; their -3 dB cutoff is gated inside the package by TestDecision0002AcidFilterCutoffGate and TestLadderLinearResponse",
+		},
+		{
+			Name:        "bowed",
+			Description: "Physical bowed-string model (kernel/voice/bowed), violin profile, seed 1, mezzo-forte.",
+			AliasNA:     "bowed strings inject band-limited rosin noise and continuous pitch drift into the physical model; the harmonic-bin metric counts this designed energy as aliasing",
+			New: func(note int) (block, error) {
+				v := bowed.NewVoice(sampleRate, bowed.ProfileViolin)
+				v.SetSeed(1)
+				v.SetDynamic(bowed.DynamicMF)
+				if note >= 0 {
+					v.NoteOn(note, 0.85)
+				}
+				return monoBlock(v.Next), nil
+			},
+		},
+		{
+			Name:        "brass",
+			Description: "Physical marching-brass model (kernel/voice/brass), trumpet profile, seed 1, mezzo-forte. Alias notes C5 and C6 stay within the trumpet's authored register.",
+			Notes:       []int{72, 84},
+			New: func(note int) (block, error) {
+				v := brass.NewVoice(sampleRate, brass.ProfileTrumpet)
+				v.SetSeed(1)
+				v.SetDynamic(brass.DynamicMF)
+				if note >= 0 {
+					v.NoteOn(note, 0.85)
+				}
+				return monoBlock(v.Next), nil
+			},
+		},
+		{
+			Name:        "hybrid",
+			Description: "Hybrid sampled-attack/modelled-sustain voice (kernel/voice/hybrid), deterministic harmonic attack blended into a trumpet model with a 45 ms handoff.",
+			Notes:       []int{84},
+			New: func(note int) (block, error) {
+				const attackFrames = 1 << 17
+				attack := make([]float32, attackFrames)
+				f := midiHz(72)
+				for i := range attack {
+					t := 2 * math.Pi * f * float64(i) / sampleRate
+					attack[i] = float32(.4*math.Sin(t) + .2*math.Sin(2*t+.3) + .1*math.Sin(3*t+.7))
+				}
+				p, err := sample.NewInstrument(sampleRate, []sample.Zone{{
+					Region: sample.Region{Left: attack, SampleRate: sampleRate, RootKey: 72, End: attackFrames},
+					KeyLow: 60, KeyHigh: 84, VelocityLow: 1, VelocityHigh: 127, Layer: 64, Count: 1, Gain: 1,
+				}}, sample.DefaultInstrumentConfig())
+				if err != nil {
+					return nil, err
+				}
+				layer, err := hybrid.NewAttackLayer(sampleRate, p, hybrid.Config{HandoffMS: 45, LowBassHandoffMS: 75, CorrelationRho: 0.25})
+				if err != nil {
+					return nil, err
+				}
+				v := brass.NewVoice(sampleRate, brass.ProfileTrumpet)
+				v.SetSeed(1)
+				v.SetDynamic(brass.DynamicMF)
+				if note >= 0 {
+					v.NoteOn(note, 0.85)
+					layer.Trigger(uint8(note), velocity, false, 0)
+				}
+				return stereoBlock(func() (float32, float32) {
+					model := v.Next()
+					return layer.MixFrame(model, model)
+				}), nil
+			},
 		},
 		{
 			Name:        "clav",
@@ -324,6 +392,44 @@ func voiceCases() []voiceCase {
 	}
 	// Graph voices with a cutoff or comb period that moves on every sample.
 	return append(cases, graphModulationCases()...)
+}
+
+// The bowed model deliberately adds rosin noise and drift. Check its pitched
+// output directly because the harmonic-bin alias metric includes both.
+func TestBowedViolinSustainsAudiblePitch(t *testing.T) {
+	for _, note := range []int{84, 96} {
+		newVoice := func() *bowed.Voice {
+			v := bowed.NewVoice(sampleRate, bowed.ProfileViolin)
+			v.SetSeed(1)
+			v.SetDynamic(bowed.DynamicMF)
+			v.NoteOn(note, 0.85)
+			return v
+		}
+		a, b := newVoice(), newVoice()
+		x := make([]float64, aliasSize)
+		var energy [2]float64
+		for i := 0; i < aliasSkip+aliasSize; i++ {
+			y, repeat := a.Next(), b.Next()
+			if math.IsNaN(float64(y)) || math.IsInf(float64(y), 0) || math.Abs(float64(y)) > 1 || y != repeat {
+				t.Fatalf("note %d frame %d: invalid or nondeterministic sample %v / %v", note, i, y, repeat)
+			}
+			if i >= aliasSkip {
+				j := i - aliasSkip
+				x[j] = float64(y)
+				energy[j/(aliasSize/2)] += float64(y) * float64(y)
+			}
+		}
+		for _, e := range energy {
+			if math.Sqrt(e/(aliasSize/2)) < 1e-6 {
+				t.Fatalf("note %d: sustained output is silent", note)
+			}
+		}
+		pitch, err := aliasing(x, note, nil)
+		// The waveguide's fractional delay can shift the top register slightly.
+		if err != nil || math.Abs(pitch.F0/midiHz(note)-1) > 0.02 {
+			t.Fatalf("note %d: fundamental %.2f Hz, error %v", note, pitch.F0, err)
+		}
+	}
 }
 
 func sawProgram(op graph.Op) graph.Program {

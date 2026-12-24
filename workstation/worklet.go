@@ -85,10 +85,7 @@ func proxyBackendStream(w http.ResponseWriter, r *http.Request, b *backend) {
 			}
 			if r.URL.Path == "/api/wingbeat" && (payload["mode"] == "place" || payload["mode"] == "comp") {
 				// Match the agent's deadline for disk-backed take imports and prints.
-				back, client := *b, *b.client
-				client.Timeout = time.Hour
-				back.client = &client
-				b = &back
+				b = b.withTimeout(time.Hour)
 			}
 			body = payload
 		}

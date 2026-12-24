@@ -87,7 +87,20 @@ type bandLayer struct {
 	loopDone bool
 }
 
+// Key packs can contain up to 16 recorded velocity centres. Larger held
+// maps need a reader for every centre to preserve the attack and phase during
+// pressure morphs. Allocate the additional readers only for such maps.
+const maxBandVelocityLayers = 16
+
+type bandVoiceExtended struct {
+	centers                    [maxBandVelocityLayers]uint8
+	weights, base, releaseBase [maxBandVelocityLayers]float64
+	zones, releaseZones        [maxBandVelocityLayers]int
+	layers                     []bandLayer
+}
+
 type bandVoice struct {
+	extended        *bandVoiceExtended
 	phrase          notePhrase
 	pressurePresent bool
 	pressureTgt     float64
@@ -127,6 +140,49 @@ type bandVoice struct {
 	loopDone        [2]bool
 }
 
+func (b *bandVoice) bandCenters() []uint8 {
+	if b.extended != nil {
+		return b.extended.centers[:]
+	}
+	return b.centers[:]
+}
+func (b *bandVoice) bandWeights() []float64 {
+	if b.extended != nil {
+		return b.extended.weights[:]
+	}
+	return b.morphW[:]
+}
+func (b *bandVoice) bandZones() []int {
+	if b.extended != nil {
+		return b.extended.zones[:]
+	}
+	return b.planZone[:]
+}
+func (b *bandVoice) bandBases() []float64 {
+	if b.extended != nil {
+		return b.extended.base[:]
+	}
+	return b.planBase[:]
+}
+func (b *bandVoice) bandReleaseZones() []int {
+	if b.extended != nil {
+		return b.extended.releaseZones[:]
+	}
+	return b.relZonePlan[:]
+}
+func (b *bandVoice) bandReleaseBases() []float64 {
+	if b.extended != nil {
+		return b.extended.releaseBase[:]
+	}
+	return b.relBasePlan[:]
+}
+func (b *bandVoice) bandLayers() []bandLayer {
+	if b.extended != nil {
+		return b.extended.layers
+	}
+	return b.layers[:]
+}
+
 // bandCenterGroup is one round-robin group's takes at one velocity centre:
 // zones[position] is the instrument zone index, pre-indexed at load.
 type bandCenterGroup struct {
@@ -162,9 +218,7 @@ type bandState struct {
 
 // bandInit pre-allocates every band voice and the note-to-centre take index
 // at construction, so no render, morph or ensemble callback allocates or
-// searches zones. A held note with more than four attack or release centres is
-// unsupported by the bounded morph plan and is rejected here instead of
-// being silently truncated later.
+// searches zones. Held maps support up to maxBandVelocityLayers centres.
 func (p *Instrument) bandInit() error {
 	p.band = &bandState{voices: make([]bandVoice, len(p.voices))}
 	b := p.band
@@ -224,6 +278,24 @@ func (p *Instrument) bandInit() error {
 			}
 		}
 	}
+	maxCenters := func(notes *[128]bandNoteIndex) int {
+		n := 0
+		for _, note := range notes {
+			n = max(n, len(note.attack))
+		}
+		return n
+	}
+	n := maxCenters(&b.notes)
+	for _, notes := range b.techniques {
+		if notes != nil {
+			n = max(n, maxCenters(notes))
+		}
+	}
+	if n > len(bandVoice{}.centers) {
+		for i := range b.voices {
+			b.voices[i].extended = &bandVoiceExtended{layers: make([]bandLayer, n-1)}
+		}
+	}
 	return nil
 }
 
@@ -239,8 +311,8 @@ func sortTakePlan(notes *[128]bandNoteIndex) error {
 			continue
 		}
 		for _, centers := range [][]bandCenter{notes[note].attack, notes[note].release} {
-			if len(centers) > 4 {
-				return validationError("band morphing supports at most four velocity layers per note")
+			if len(centers) > maxBandVelocityLayers {
+				return validationError("band morphing supports at most sixteen velocity layers per note")
 			}
 			for i := 1; i < len(centers); i++ {
 				for j := i; j > 0 && centers[j].layer < centers[j-1].layer; j-- {
@@ -397,7 +469,8 @@ func (p *Instrument) bandReset() {
 		return
 	}
 	for i := range p.band.voices {
-		p.band.voices[i] = bandVoice{}
+		extended := p.band.voices[i].extended
+		p.band.voices[i] = bandVoice{extended: extended}
 	}
 	p.band.ensembleSeq = 0
 }
@@ -474,7 +547,9 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 	if bv == nil {
 		return
 	}
+	extended := bv.extended
 	*bv = bandVoice{
+		extended:  extended,
 		timbreTgt: .5, timbreCur: .5,
 		pressAlpha: 1 - detmath.Exp(-1/(float64(p.rate)*.03)),
 		tiltAlpha:  1 - detmath.Exp(-1/(float64(p.rate)*.02)),
@@ -484,8 +559,10 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 	}
 	bv.centerIndex = [2]int{-1, -1}
 	bv.relCenterIndex = [2]int{-1, -1}
-	for i := range bv.planZone {
-		bv.planZone[i], bv.relZonePlan[i] = -1, -1
+	clear(bv.bandBases())
+	clear(bv.bandReleaseBases())
+	for i := range bv.bandZones() {
+		bv.bandZones()[i], bv.bandReleaseZones()[i] = -1, -1
 	}
 	// Centres come from the immutable load-time index, already sorted:
 	// note -> sorted layer centres -> RR group and positions. In
@@ -498,10 +575,10 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 		plan = &p.band.techniques[technique-expression.Pizzicato][v.note]
 	}
 	for _, c := range plan.attack {
-		if bv.nCenters >= len(bv.centers) {
+		if bv.nCenters >= len(bv.bandCenters()) {
 			break
 		}
-		bv.centers[bv.nCenters] = c.layer
+		bv.bandCenters()[bv.nCenters] = c.layer
 		bv.nCenters++
 	}
 	// Full-gain (weight 1) gains for the two selected layers.
@@ -517,7 +594,7 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 	// Start any later pressure morph from the triggered velocity's layer
 	// position so engaging it never steps the level.
 	if bv.nCenters > 1 {
-		lo, hi := float64(bv.centers[0]), float64(bv.centers[bv.nCenters-1])
+		lo, hi := float64(bv.bandCenters()[0]), float64(bv.bandCenters()[bv.nCenters-1])
 		if hi > lo {
 			bv.initPressure = (float64(v.velocity) - lo) / (hi - lo)
 			if bv.initPressure < 0 {
@@ -530,7 +607,7 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 	bv.pressureCur, bv.pressureTgt = bv.initPressure, bv.initPressure
 	centerOf := func(layer uint8) int {
 		for i := 0; i < bv.nCenters; i++ {
-			if bv.centers[i] == layer {
+			if bv.bandCenters()[i] == layer {
 				return i
 			}
 		}
@@ -555,18 +632,18 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 	}
 	_, _, relScale, relOk := p.selectZones(v.note, v.velocity, true, v.cycle, technique)
 	for i := 0; i < bv.nCenters; i++ {
-		if zi, found := plan.bandPlan(false, bv.centers[i], preferGroup, v.cycle); found && bv.scale1 != 0 {
-			bv.planZone[i] = zi
-			bv.planBase[i] = p.zones[zi].Gain * p.config.Gain * bv.scale0 / bv.scale1
+		if zi, found := plan.bandPlan(false, bv.bandCenters()[i], preferGroup, v.cycle); found && bv.scale1 != 0 {
+			bv.bandZones()[i] = zi
+			bv.bandBases()[i] = p.zones[zi].Gain * p.config.Gain * bv.scale0 / bv.scale1
 		}
-		if zi, found := plan.bandPlan(true, bv.centers[i], preferGroup, v.cycle); found {
-			bv.relZonePlan[i] = zi
+		if zi, found := plan.bandPlan(true, bv.bandCenters()[i], preferGroup, v.cycle); found {
+			bv.bandReleaseZones()[i] = zi
 			s0, s1 := bv.scale0, bv.scale1
 			if relOk && relScale[1] != 0 {
 				s0, s1 = relScale[0], relScale[1]
 			}
 			if s1 != 0 {
-				bv.relBasePlan[i] = p.zones[zi].Gain * p.config.Gain * s0 / s1
+				bv.bandReleaseBases()[i] = p.zones[zi].Gain * p.config.Gain * s0 / s1
 			}
 		}
 	}
@@ -607,9 +684,9 @@ func (p *Instrument) bandAfterNoteOn(slot int, v *instrumentVoice, articulation 
 			v.gain[j] *= 1.2
 			bv.base[j] *= 1.2
 		}
-		for j := range bv.planBase {
-			bv.planBase[j] *= 1.2
-			bv.relBasePlan[j] *= 1.2
+		for j := range bv.bandBases() {
+			bv.bandBases()[j] *= 1.2
+			bv.bandReleaseBases()[j] *= 1.2
 		}
 	case expression.Tenuto:
 		if p.config.Amp.Release > v.releaseMS {
@@ -648,17 +725,17 @@ func (p *Instrument) bandPrepareExtraLayers(v *instrumentVoice, bv *bandVoice) {
 	for ci := 0; ci < bv.nCenters; ci++ {
 		main := false
 		for _, index := range v.zones {
-			if index >= 0 && p.zones[index].Layer == bv.centers[ci] {
+			if index >= 0 && p.zones[index].Layer == bv.bandCenters()[ci] {
 				main = true
 				break
 			}
 		}
-		if main || bv.planZone[ci] < 0 || bv.nLayers >= len(bv.layers) {
+		if main || bv.bandZones()[ci] < 0 || bv.nLayers >= len(bv.bandLayers()) {
 			continue
 		}
-		z := p.zones[bv.planZone[ci]]
-		layer := &bv.layers[bv.nLayers]
-		*layer = bandLayer{zoneIdx: bv.planZone[ci], relZone: bv.relZonePlan[ci], layer: z.Layer, center: ci, base: bv.planBase[ci], relBase: bv.relBasePlan[ci]}
+		z := p.zones[bv.bandZones()[ci]]
+		layer := &bv.bandLayers()[bv.nLayers]
+		*layer = bandLayer{zoneIdx: bv.bandZones()[ci], relZone: bv.bandReleaseZones()[ci], layer: z.Layer, center: ci, base: bv.bandBases()[ci], relBase: bv.bandReleaseBases()[ci]}
 		layer.voice.configure(p.rate, z.Region)
 		layer.voice.taps = p.config.FilterTaps
 		layer.voice.params = Params{Gain: 1, FineTuneCents: p.config.TuneCents + z.TuneCents + v.tuneCents}
@@ -679,16 +756,16 @@ func (p *Instrument) bandBeforeRender(slot int, v *instrumentVoice) {
 	if math.Abs(bv.pressureTgt-bv.pressureCur) < 1e-9 {
 		bv.pressureCur = bv.pressureTgt
 	}
-	bv.morphW = bv.morphWeights(bv.pressureCur)
+	bv.morphWeights(bv.pressureCur)
 	for j, index := range v.zones {
 		if index >= 0 && bv.centerIndex[j] >= 0 {
-			v.gain[j] = bv.base[j] * bv.morphW[bv.centerIndex[j]]
+			v.gain[j] = bv.base[j] * bv.bandWeights()[bv.centerIndex[j]]
 		}
 	}
 	if v.releaseStarted {
 		for j := range v.releaseGain {
 			if bv.relCenterIndex[j] >= 0 {
-				v.releaseGain[j] = bv.relBaseMain[j] * bv.morphW[bv.relCenterIndex[j]]
+				v.releaseGain[j] = bv.relBaseMain[j] * bv.bandWeights()[bv.relCenterIndex[j]]
 			}
 		}
 	}
@@ -708,7 +785,7 @@ func (p *Instrument) bandReleaseLayers(v *instrumentVoice) {
 	}
 	centerOf := func(layer uint8) int {
 		for i := 0; i < bv.nCenters; i++ {
-			if bv.centers[i] == layer {
+			if bv.bandCenters()[i] == layer {
 				return i
 			}
 		}
@@ -729,7 +806,7 @@ func (p *Instrument) bandReleaseLayers(v *instrumentVoice) {
 		}
 	}
 	for i := 0; i < bv.nLayers; i++ {
-		layer := &bv.layers[i]
+		layer := &bv.bandLayers()[i]
 		if layer.relZone < 0 {
 			continue
 		}
@@ -751,16 +828,19 @@ func (p *Instrument) bandLegatoRetune(v *instrumentVoice, note uint8, cents floa
 	if bv == nil {
 		return nil
 	}
-	var prepared [3]Voice
+	// Validate every retune on a copy before publishing any of them.
 	for i := 0; i < bv.nLayers; i++ {
-		prepared[i] = bv.layers[i].voice
-		z := p.zones[bv.layers[i].zoneIdx]
-		if err := prepared[i].Retune(note, p.config.TuneCents+z.TuneCents+cents); err != nil {
+		layer := &bv.bandLayers()[i]
+		prepared := layer.voice
+		z := p.zones[layer.zoneIdx]
+		if err := prepared.Retune(note, p.config.TuneCents+z.TuneCents+cents); err != nil {
 			return err
 		}
 	}
 	for i := 0; i < bv.nLayers; i++ {
-		bv.layers[i].voice = prepared[i]
+		layer := &bv.bandLayers()[i]
+		z := p.zones[layer.zoneIdx]
+		_ = layer.voice.Retune(note, p.config.TuneCents+z.TuneCents+cents)
 	}
 	return nil
 }
@@ -775,9 +855,9 @@ func (p *Instrument) bandForwardExpression(v *instrumentVoice, clean expression.
 		return
 	}
 	for i := 0; i < bv.nLayers; i++ {
-		_ = bv.layers[i].voice.SetExpression(clean)
-		if bv.layers[i].hasRel {
-			_ = bv.layers[i].release.SetExpression(clean)
+		_ = bv.bandLayers()[i].voice.SetExpression(clean)
+		if bv.bandLayers()[i].hasRel {
+			_ = bv.bandLayers()[i].release.SetExpression(clean)
 		}
 	}
 }
@@ -798,7 +878,7 @@ func (p *Instrument) bandSetExpression(v *instrumentVoice, params expression.Par
 			v.morphOn, bv.pressurePresent = false, false
 			bv.pressureTgt, bv.pressureCur = bv.initPressure, bv.initPressure
 			bv.timbreTgt = .5
-			bv.morphW = [4]float64{}
+			clear(bv.bandWeights())
 			v.gain = bv.initGain
 			p.bandForwardExpression(v, params)
 		}
@@ -826,9 +906,10 @@ func (p *Instrument) bandSetExpression(v *instrumentVoice, params expression.Par
 	return clean, nil
 }
 
-// morphWeights returns triangular weights over bv.centers for pressure.
-func (bv *bandVoice) morphWeights(pressure float64) [4]float64 {
-	var w [4]float64
+// morphWeights returns triangular weights over bv.bandCenters() for pressure.
+func (bv *bandVoice) morphWeights(pressure float64) []float64 {
+	w := bv.bandWeights()
+	clear(w)
 	if bv.nCenters == 0 {
 		return w
 	}
@@ -837,17 +918,17 @@ func (bv *bandVoice) morphWeights(pressure float64) [4]float64 {
 	} else if pressure > 1 {
 		pressure = 1
 	}
-	ev := float64(bv.centers[0]) + pressure*float64(bv.centers[bv.nCenters-1]-bv.centers[0])
-	if ev <= float64(bv.centers[0]) {
+	ev := float64(bv.bandCenters()[0]) + pressure*float64(bv.bandCenters()[bv.nCenters-1]-bv.bandCenters()[0])
+	if ev <= float64(bv.bandCenters()[0]) {
 		w[0] = 1
 		return w
 	}
-	if ev >= float64(bv.centers[bv.nCenters-1]) {
+	if ev >= float64(bv.bandCenters()[bv.nCenters-1]) {
 		w[bv.nCenters-1] = 1
 		return w
 	}
 	for i := 0; i+1 < bv.nCenters; i++ {
-		lo, hi := float64(bv.centers[i]), float64(bv.centers[i+1])
+		lo, hi := float64(bv.bandCenters()[i]), float64(bv.bandCenters()[i+1])
 		if ev >= lo && ev <= hi && hi > lo {
 			t := (ev - lo) / (hi - lo)
 			w[i], w[i+1] = 1-t, t
@@ -884,7 +965,7 @@ func (p *Instrument) bandMix(slot int, v *instrumentVoice, l, r float64) (float6
 			}
 		}
 		for i := 0; i < bv.nLayers; i++ {
-			layer := &bv.layers[i]
+			layer := &bv.bandLayers()[i]
 			if !layer.loopDone {
 				layer.loopDone = bandApplyLoopPhase(&layer.voice, bv.loopPhase)
 				bv.loopPhasePend = bv.loopPhasePend || !layer.loopDone
@@ -892,11 +973,11 @@ func (p *Instrument) bandMix(slot int, v *instrumentVoice, l, r float64) (float6
 		}
 	}
 	for i := 0; i < bv.nLayers; i++ {
-		layer := &bv.layers[i]
+		layer := &bv.bandLayers()[i]
 		if layer.center < 0 {
 			continue
 		}
-		w := bv.morphW[layer.center]
+		w := bv.bandWeights()[layer.center]
 		if v.releaseStarted && layer.hasRel {
 			a, b := layer.release.NextStereo()
 			fade := min(1, float64(v.releaseAge+1)/float64(p.rate/500))
@@ -1182,7 +1263,7 @@ func (p *Instrument) CrossZoneLegato(h Handle, note uint8, cents float64) (Handl
 		}
 		if bv := p.bandVoiceAt(nh.Slot); bv != nil {
 			for i := 0; i < bv.nLayers; i++ {
-				_ = bv.layers[i].voice.Retune(note, bv.layers[i].voice.params.FineTuneCents+cents)
+				_ = bv.bandLayers()[i].voice.Retune(note, bv.bandLayers()[i].voice.params.FineTuneCents+cents)
 			}
 		}
 		nv.tuneCents += cents

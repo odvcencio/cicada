@@ -320,13 +320,103 @@ func TestAuditShortFilterBendClampCounterNoAlloc(t *testing.T) {
 	}
 }
 
-func TestAuditMoreThanFourCentersRejectedAtLoad(t *testing.T) {
+func TestAuditTooManyCentersRejectedAtLoad(t *testing.T) {
 	var zones []Zone
-	for _, layer := range []uint8{20, 40, 60, 80, 100} {
-		zones = append(zones, mappedZone(.5, layer, 0, 0, 1, false))
+	for i := 0; i <= maxBandVelocityLayers; i++ {
+		zones = append(zones, mappedZone(.5, uint8(i+1), 0, 0, 1, false))
 	}
 	if _, err := NewInstrument(48000, zones, DefaultInstrumentConfig()); err == nil {
-		t.Fatal("accepted five velocity centres for one note")
+		t.Fatal("accepted more than the supported velocity centres")
+	}
+}
+
+func TestBandExtendedVelocityCenters(t *testing.T) {
+	for _, count := range []int{5, 8, maxBandVelocityLayers} {
+		var zones []Zone
+		for i := 0; i < count; i++ {
+			layer := uint8(1 + i*126/(count-1))
+			zones = append(zones, mappedZone(float32(i+1)/float32(count), layer, 0, 0, 1, false))
+		}
+		cfg := DefaultInstrumentConfig()
+		cfg.Voices = 2
+		p := newMapped(t, zones, cfg)
+		h, err := p.NoteOn(60, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := p.bandVoiceAt(h.Slot)
+		if b.nCenters != count || b.nLayers < count-2 {
+			t.Fatalf("%d centers: got %d centers and %d extra readers", count, b.nCenters, b.nLayers)
+		}
+		for _, pressure := range []float32{0, .25, .5, .75, 1, 0} {
+			if err := p.SetExpression(h, expression.Params{Set: true, Pressure: pressure, Timbre: .5}); err != nil {
+				t.Fatal(err)
+			}
+			got := renderFrames(p, 12000)
+			want := float64(1)/float64(count) + float64(pressure)*float64(count-1)/float64(count)
+			if math.Abs(float64(got)-want) > .015 {
+				t.Fatalf("%d centers pressure %g: got %g, want %g", count, pressure, got, want)
+			}
+		}
+		p.Reset()
+		h, err = p.NoteOn(60, 64)
+		if err != nil || p.bandVoiceAt(h.Slot).nCenters != count {
+			t.Fatalf("%d centers lost after reset: %v", count, err)
+		}
+	}
+}
+
+func extendedReleaseInstrument(t *testing.T) *Instrument {
+	t.Helper()
+	var zones []Zone
+	for i := 0; i < maxBandVelocityLayers; i++ {
+		layer := uint8(1 + i*126/(maxBandVelocityLayers-1))
+		for _, release := range []bool{false, true} {
+			zones = append(zones, mappedZone(.2, layer, 0, 0, 1, release))
+		}
+	}
+	cfg := DefaultInstrumentConfig()
+	cfg.Voices = 2
+	return newMapped(t, zones, cfg)
+}
+
+func TestBandExtendedVelocityZeroAllocs(t *testing.T) {
+	p := extendedReleaseInstrument(t)
+	if allocs := testing.AllocsPerRun(20, func() {
+		p.Reset()
+		h, err := p.NoteOn(60, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.SetExpression(h, expression.Params{Set: true, Pressure: 1, Timbre: .5}); err != nil {
+			t.Fatal(err)
+		}
+		renderFrames(p, 128)
+		p.NoteOff(h)
+		renderFrames(p, 128)
+	}); allocs != 0 {
+		t.Fatalf("extended velocity attack, morph and release allocated %v times, want 0", allocs)
+	}
+}
+
+func TestBandExtendedReleaseCenters(t *testing.T) {
+	p := extendedReleaseInstrument(t)
+	h, err := p.NoteOn(60, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SetExpression(h, expression.Params{Set: true, Pressure: 1, Timbre: .5}); err != nil {
+		t.Fatal(err)
+	}
+	renderFrames(p, 100)
+	p.NoteOff(h)
+	b := p.bandVoiceAt(h.Slot)
+	for i := 0; i < b.nLayers; i++ {
+		layer := &b.bandLayers()[i]
+		if !layer.hasRel || layer.relZone < 0 || !p.zones[layer.relZone].Release ||
+			p.zones[layer.relZone].Layer != layer.layer {
+			t.Fatalf("center %d lost its matching release", layer.layer)
+		}
 	}
 }
 

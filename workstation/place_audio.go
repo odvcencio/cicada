@@ -23,10 +23,7 @@ func (s *studioApp) placeAudioAction(ctx *action.Context) error {
 		return err
 	}
 	f := ctx.FormData
-	backend := *s.backend
-	client := *backend.client
-	client.Timeout = 120 * time.Second
-	backend.client = &client
+	backend := s.backend.withTimeout(120 * time.Second)
 	request := withWritePreconditions(ctx.Request.Context(), f["revision"], f["source_revision"], f["generation"])
 	payload := map[string]string{"revision": f["revision"], "sourceRevision": f["source_revision"], "generation": f["generation"],
 		"path": f["path"], "track": f["track"], "name": f["name"], "at": f["at"]}

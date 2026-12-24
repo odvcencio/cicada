@@ -1,8 +1,7 @@
 package scoreaudition
 
 import (
-	"math"
-
+	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/kernel/voice/piano"
 )
 
@@ -65,7 +64,7 @@ func separatePiano(keys *piano.Instrument, start int, observed []float32, group 
 			part[j] = float32(float64(observed[j]) - gain*(sum[j]-float64(y)))
 		}
 	}
-	return components, round1(10 * math.Log10(max(worst, 1e-15)))
+	return components, round1(10 * detmath.Log10(max(worst, 1e-15)))
 }
 
 // Only fill an undecided verdict. A failed pitch, an unaccounted peak or a

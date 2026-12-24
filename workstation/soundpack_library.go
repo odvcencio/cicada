@@ -227,10 +227,7 @@ func (s *studioApp) prepareSavedSoundpack(ctx context.Context, pin string) (read
 	if _, err := recording.VisualSoundpackManifest(pin); err != nil {
 		return ready, err
 	}
-	back := *s.backend
-	client := *back.client
-	client.Timeout = 2 * time.Minute
-	back.client = &client
+	back := s.backend.withTimeout(2 * time.Minute)
 	err = back.call(ctx, http.MethodPost, "/api/soundpack-library/prepare", map[string]string{"sha256": pin}, &ready)
 	if err == nil && (ready.SHA256 != pin || !recording.ValidName(ready.ID) || !recording.IsVisualMap(ready.Manifest, ready.SHA256)) {
 		err = &backendError{Status: http.StatusBadGateway, Message: "Studio did not receive the selected soundpack version."}
@@ -246,10 +243,7 @@ func (s *studioApp) updateSavedSoundpack(ctx *action.Context, pin, track string)
 			return action.Validation("Choose tracks to update.", nil, f)
 		}
 	}
-	back := *s.backend
-	client := *back.client
-	client.Timeout = 2 * time.Minute
-	back.client = &client
+	back := s.backend.withTimeout(2 * time.Minute)
 	input := map[string]any{
 		"version": 1, "action": "apply", "tracks": tracks, "from_sha256": f["soundpack_from"], "sha256": pin,
 		"revision": f["revision"], "source_revision": f["source_revision"],
