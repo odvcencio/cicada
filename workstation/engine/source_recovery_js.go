@@ -235,6 +235,17 @@ func (u *workspaceUI) checkpointSources() {
 					// and follows the file like an editor without changes.
 					if form := current.control.Call("closest", "form"); reply.Data.Revision != "" && current.control.Get("value").String() == snapshot.content {
 						current.control.Set("defaultValue", snapshot.content)
+						// The checkpoint acknowledged the exact text still on screen.
+						// Drop the shell's old input baseline as well as the Code
+						// draft marker, or a later refresh treats it as unsaved.
+						domDrop(current.control, "data-edited")
+						domDrop(current.control, "data-baseline")
+						// This changed the editor outside a region patch. If a
+						// second window now undoes the save, the old digest would
+						// incorrectly say this pane already showed the undone text.
+						if region := form.Call("closest", "[data-update-region]"); workspacePresent(region) {
+							domDrop(region, "data-region-digest")
+						}
 						if field := workspaceField(form, "fileRevision"); workspacePresent(field) {
 							field.Set("value", reply.Data.Revision)
 						}

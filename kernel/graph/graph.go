@@ -137,7 +137,7 @@ func acousticReleaseGain(t float32) float32 {
 	if t >= 1 {
 		return 0
 	}
-	s := t * t * (3 - 2*t)
+	s := float32(t * t * (3 - 2*t))
 	return 1 - s
 }
 

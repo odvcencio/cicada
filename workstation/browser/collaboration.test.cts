@@ -43,10 +43,8 @@ test('shared score respects focus, follows selection anchors, merges offline edi
   const invitation = pages[0].getByRole('textbox', {name: 'Invitation code'});
   await wait(async () => (await invitation.inputValue()).length === 32, 'invitation was not created');
   await pages[1].getByRole('textbox', {name: 'Invitation code'}).fill(await invitation.inputValue());
-  await Promise.all([
-    pages[1].waitForEvent('domcontentloaded'),
-    pages[1].getByRole('button', {name: 'Use invitation'}).click(),
-  ]);
+  // Joining updates the workspace through Studio navigation without a document load.
+  await pages[1].getByRole('button', {name: 'Use invitation'}).click();
   await wait(async () => await second.count() && !(await second.evaluate(node => node.readOnly)), 'invited editor remained read-only');
 
   // Deterministic WebKit behavior: setSelectionRange can focus its textarea.

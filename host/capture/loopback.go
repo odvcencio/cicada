@@ -438,10 +438,10 @@ func AnalyzeLoopback(cfg LoopbackConfig, probe, recorded []float32, blocks []Rec
 		if peakVal < 0 {
 			sign = -1
 		}
-		y0 := sign * corr[peakTau-1]
-		y1 := sign * corr[peakTau]
-		y2 := sign * corr[peakTau+1]
-		denom := y0 - float64(2)*y1 + y2
+		y0 := float64(sign * corr[peakTau-1])
+		y1 := float64(sign * corr[peakTau])
+		y2 := float64(sign * corr[peakTau+1])
+		denom := y0 - float64(float64(2)*y1) + y2
 		if denom != 0 {
 			sub = float64(0.5) * (y0 - y2) / denom
 		}

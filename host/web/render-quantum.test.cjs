@@ -44,7 +44,7 @@ async function processor(asset) {
   };
 }
 
-for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.js']) {
+for (const asset of ['processor.ts', 'processor.min.js', 'processor-capture.min.js']) {
   test(`${asset}: variable quanta preserve ordered PCM and actual deadlines`, async () => {
     const h = await processor(asset);
     let frame = 0;

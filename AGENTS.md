@@ -78,8 +78,7 @@ An agent that makes music with an installed `cicada` binary starts with
 1. Start: `cicada new demo`; run other commands inside `demo`.
 2. Write your score into `main.cicada` (the quick start's next section).
 3. Check: `cicada check --json main.cicada`; go on when `valid` is true.
-   `scores[0].revision`, `source_revision`, `generation`: three of the four
-   write preconditions (the fourth: a fresh `request_id`).
+   Writes need `scores[0].revision`, `source_revision`, `generation` and a fresh `request_id`.
 4. Theory: `cicada theory main.cicada --json`. Fix each `warn` in `findings`, or say why it stays.
 5. Prove: `cicada prove main.cicada --json`. Go on when `proved` is true.
    On failure read `witnesses`; effects `--unpitched`, unmeasurable tracks

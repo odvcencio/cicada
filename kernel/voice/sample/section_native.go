@@ -21,7 +21,7 @@ func (p *Instrument) NoteOnSeated(note, velocity uint8, a expression.Articulatio
 	// transient. Enter the sustain at a different position per player, before
 	// the first output frame. Use the current humanization state without
 	// advancing it, so later attacks and round-robin choices are unchanged.
-	phase := .5 + .5*bandHash01(p.random, uint64(note), uint64(velocity), 3)
+	phase := .5 + float64(.5*bandHash01(p.random, uint64(note), uint64(velocity), 3))
 	for i, z := range v.zones {
 		if z >= 0 {
 			bandApplyLoopPhase(&v.attack[i], phase)

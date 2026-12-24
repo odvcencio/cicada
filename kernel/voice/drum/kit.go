@@ -624,8 +624,8 @@ func (k *Kit) NextStereo() (left, right float32) {
 		}
 		if drumBandEnabled && v.bandActive() {
 			out := v.bandNext(k)
-			bandL += out * v.panL
-			bandR += out * v.panR
+			bandL += float64(out * v.panL)
+			bandR += float64(out * v.panR)
 			continue
 		}
 		if v.modeled != nil {

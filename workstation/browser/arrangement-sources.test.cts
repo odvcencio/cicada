@@ -32,14 +32,14 @@ test('secondary arrangement controls, source conflicts, WAV and reopen', {timeou
  page.on('pageerror',error=>errors.push(error.message));
  const read=async name=>{const response=await page.request.get(origin+'/api/'+name);assert.equal(response.status(),200);return response.json()};
  const owner=()=>fs.readFileSync(fixture.arrangement,'utf8');
- const ready=async()=>{await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();await until(async()=>!await page.locator('form[data-gosx-form-state=pending],form[data-gosx-form-state=submitting]').count(),'managed form finished')};
+ const ready=async()=>{await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();await page.waitForFunction(()=>!document.querySelector('#studio-shell[aria-busy=true],form[data-gosx-form-state=pending],form[data-gosx-form-state=submitting]'))};
  const inspector=name=>page.locator(`[data-placement-inspector="${name}"]`);
  const block=name=>page.locator(`[data-placement-block="${name}"]`);
  const action=(kind,name)=>page.locator(`#arrangement form[action$="/__actions/arrange"]:not([data-arrange-write] *):has(input[name=action][value="${kind}"])${name?`:has(input[name=name][value="${name}"])`:''}`);
  const saved=async check=>{await until(()=>check(owner()),'owning arrangement saved');await ready();assert.equal(fs.readFileSync(fixture.score,'utf8'),entry)};
  const undo=async expected=>{await page.locator('#undo-form button').click();await saved(source=>source===expected)};
  const select=async name=>{await page.getByRole('link',{name:new RegExp('^Edit placement '+name+':')}).click();await until(async()=>await block(name).getAttribute('data-placement-selected')==='true','placement selected');await ready()};
- const edit=async(form,values,label)=>{for(const details of await form.locator('xpath=ancestor::details').all())if(await details.getAttribute('open')===null)await details.locator(':scope > summary').click();for(const [name,value]of Object.entries(values))await form.locator(`[name="${name}"]`).fill(value);await form.getByRole('button',{name:label,exact:true}).click()};
+ const edit=async(form,values,label)=>{for(const details of await form.locator('xpath=ancestor::details').all())if(await details.getAttribute('open')===null)await details.locator(':scope > summary').click();for(const [name,value]of Object.entries(values))await form.locator(`[name="${name}"]`).fill(value);await ready();await form.getByRole('button',{name:label,exact:true}).click()};
  async function render(filename){
   await page.getByRole('toolbar',{name:'Transport'}).getByRole('button',{name:'Export',exact:true}).click();const previous=(await read('export')).id;
   await page.locator('#export').getByRole('button',{name:'Render WAV',exact:true}).click();let job;

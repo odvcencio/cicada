@@ -210,9 +210,9 @@ func (p *Pool) stepAcousticTail(s *poolSlot, y float32) (float32, bool) {
 			n = p.tailCubicFrames
 		}
 		t := float32(n-s.tailLeft) / float32(n)
-		t2 := t * t
-		t3 := t2 * t
-		y += s.tail*(1-3*t2+2*t3) + s.tailSlope*(t-2*t2+t3)
+		t2 := float32(t * t)
+		t3 := float32(t2 * t)
+		y += float32(s.tail*(1-float32(3*t2)+float32(2*t3))) + float32(s.tailSlope*(t-float32(2*t2)+t3))
 		return y, true
 	}
 	return y, false
@@ -227,7 +227,7 @@ func (p *Pool) applyPoolDC(out float32) float32 {
 	if !p.dcActive() {
 		return out
 	}
-	y := subnormal.Flush(out - p.dcXPrev + p.dcAlpha*p.dcYPrev)
+	y := subnormal.Flush(out - p.dcXPrev + float32(p.dcAlpha*p.dcYPrev))
 	if y < 1e-12 && y > -1e-12 {
 		y = 0
 	}

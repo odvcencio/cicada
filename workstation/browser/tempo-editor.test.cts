@@ -18,13 +18,27 @@ test('tempo forms move, change and remove steps with history, source conflicts, 
  const {chromium}=require(process.env.CICADA_PLAYWRIGHT_MODULE||'playwright');
  const browser=await chromium.launch({headless:true,executablePath:process.env.CICADA_CHROME_PATH,args:['--mute-audio','--no-sandbox']}),context=await browser.newContext({viewport:{width:1440,height:1100},reducedMotion:'reduce'}),page=await context.newPage(),errors=[],checks=[];
  page.on('pageerror',error=>errors.push(error.message));let completed=false;
- t.after(async()=>{if(!completed)await page.screenshot({path:path.join(proof,'failure.png'),timeout:5000}).catch(()=>{});await browser.close()},{timeout:15000});
+ t.after(async()=>{if(!completed)console.error('Tempo edit status',await page.locator('[data-workspace-status],[role=alert],.form-status').allTextContents().catch(()=>[]));if(!completed)await page.screenshot({path:path.join(proof,'failure.png'),timeout:5000}).catch(()=>{});await browser.close()},{timeout:15000});
  const owner=()=>fs.readFileSync(fixture.owner,'utf8'),read=async name=>{const r=await page.request.get(origin+'/api/'+name);assert.equal(r.status(),200);return r.json()};
- const ready=async()=>{await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();await page.waitForFunction(()=>window.__gosx?.ready&&!document.querySelector('form[data-gosx-form-state=pending],form[data-gosx-form-state=submitting]'))};
+ const ready=async()=>{await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();await page.waitForFunction(()=>window.__gosx?.ready&&!document.querySelector('#studio-shell[aria-busy=true],form[data-gosx-form-state=pending],form[data-gosx-form-state=submitting]'))};
  const open=async()=>{await ready();const details=page.locator('[data-arrangement-tempos]');if(await details.getAttribute('open')===null)await details.locator(':scope > summary').click();return details};
  const row=bar=>page.locator(`[data-tempo-step="@${bar}.1.1"]`),add=()=>page.locator('[data-tempo-add] form');
  const saved=async check=>{await until(()=>check(owner()),'tempo source saved');await ready();if(!fixture.primary)assert.equal(fs.readFileSync(fixture.score,'utf8'),entry)};
- async function submit(form,values,label){await open();for(const [name,value]of Object.entries(values))await form.locator(`[name="${name}"]`).fill(value);await page.locator('#cicada-workspace[aria-busy=true]').waitFor({state:'hidden'});const reply=page.waitForResponse(r=>new URL(r.url()).pathname==='/__actions/arrange'&&r.request().method()==='POST');const action=form.getByRole('button',{name:label,exact:true});if(label==='Save tempo step')await action.press('Enter');else await action.click();await reply;await ready()}
+ async function submit(form,values,label){
+  await open();
+  for(const [name,value]of Object.entries(values))await form.locator(`[name="${name}"]`).fill(value);
+  await ready();
+  // Undo can finish before the shell schedules its idle read. That read also
+  // blocks tempo edits. Wait for its regions, excluding the Code pane and
+  // remounts which refresh only on reveal (shellRegions, regionsStale).
+  await page.waitForFunction(()=>!document.querySelector(
+   '#studio-shell[aria-busy=true],#studio-shell [data-region-stale]:not([data-region-reload]):not([data-update-region="code"])'
+  ));
+  const reply=page.waitForResponse(r=>new URL(r.url()).pathname==='/__actions/arrange'&&r.request().method()==='POST');
+  const action=form.getByRole('button',{name:label,exact:true});
+  if(label==='Save tempo step')await action.press('Enter');else await action.click();
+  await reply;await ready();
+ }
  async function history(name,source){const response=page.waitForResponse(r=>new URL(r.url()).pathname===`/__actions/${name.toLowerCase()}`&&r.request().method()==='POST');await page.locator(name==='Undo'?'#undo-form button':'#redo-form button').click();assert.ok((await response).ok());await saved(value=>value===source);await page.waitForFunction(()=>!document.querySelector('#studio-shell[aria-busy=true]'));await open()}
  async function render(name){await page.getByRole('toolbar',{name:'Transport'}).getByRole('button',{name:'Export',exact:true}).click();const previous=(await read('export')).id;await page.locator('#export').getByRole('button',{name:'Render WAV',exact:true}).click();let job;await until(async()=>{job=await read('export');assert.notEqual(job.state,'failed',JSON.stringify(job));return job.id!==previous&&['succeeded','shortfall'].includes(job.state)},'WAV render');const r=await page.request.get(new URL(job.downloadURL,origin).href);assert.equal(r.status(),200);const wav=await r.body();assert.equal(wav.subarray(0,4).toString(),'RIFF');fs.writeFileSync(path.join(proof,name),wav);await page.keyboard.press('Escape');return wav}
  await page.goto(startup.href);await page.goto(origin+'/studio?tab=arrange&placement=run');await open();

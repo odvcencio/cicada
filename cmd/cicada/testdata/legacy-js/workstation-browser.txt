@@ -1,7 +1,6 @@
 workstation/browser/add-insert.test.cjs
 workstation/browser/amp-automation.test.cjs
 workstation/browser/arrangement-navigation.test.cjs
-workstation/browser/arrangement-sources.test.cjs
 workstation/browser/audio-performance.cjs
 workstation/browser/automation-recall.test.cjs
 workstation/browser/chorus.test.cjs
@@ -9,9 +8,7 @@ workstation/browser/chrome-gpu-raster.cjs
 workstation/browser/chrome-gpu-raster.test.cjs
 workstation/browser/code-editor.test.cjs
 workstation/browser/code-recovery.test.cjs
-workstation/browser/collaboration.test.cjs
 workstation/browser/columns.test.cjs
-workstation/browser/continuity.test.cjs
 workstation/browser/direct-variation.test.cjs
 workstation/browser/dock-fit.test.cjs
 workstation/browser/edit-undo-benchmark.cjs
@@ -19,7 +16,6 @@ workstation/browser/engine-requests.test.cjs
 workstation/browser/export-sources.test.cjs
 workstation/browser/export-stems.test.cjs
 workstation/browser/first-song.test.cjs
-workstation/browser/grid-sources.test.cjs
 workstation/browser/library-recording.test.cjs
 workstation/browser/live-fixture.cjs
 workstation/browser/live-release.cjs
@@ -58,7 +54,6 @@ workstation/browser/print-roundtrip.test.cjs
 workstation/browser/producer-workflow.test.cjs
 workstation/browser/recording-levels.test.cjs
 workstation/browser/recording-setup.test.cjs
-workstation/browser/recording-sources.test.cjs
 workstation/browser/sampler-waveform.test.cjs
 workstation/browser/sampler.test.cjs
 workstation/browser/scene-blocks.test.cjs
@@ -71,11 +66,8 @@ workstation/browser/sound-context.test.cjs
 workstation/browser/split-placement.test.cjs
 workstation/browser/startup.test.cjs
 workstation/browser/structure-controls.test.cjs
-workstation/browser/studio-edits.test.cjs
 workstation/browser/tempo-arrangement.test.cjs
 workstation/browser/tempo-clock.test.cjs
-workstation/browser/tempo-editor.test.cjs
 workstation/browser/testdata/page-stall/frozen-suite.cjs
-workstation/browser/track-rename.test.cjs
 workstation/browser/vocal-levels.test.cjs
 workstation/browser/vocals.test.cjs

@@ -106,7 +106,7 @@ func synthesizeStadiumIR(preset string, sampleRate int, includeDirect bool) (lef
 	}
 	rate := float64(sampleRate)
 	durationSec := spec.lateDecay * 2
-	frames := int(durationSec*rate + 0.5)
+	frames := int(float64(durationSec*rate) + 0.5)
 	if frames < 64 {
 		frames = 64
 	}
@@ -136,8 +136,8 @@ func synthesizeStadiumIR(preset string, sampleRate int, includeDirect bool) (lef
 	earlyBufL := make([]float64, frames)
 	earlyBufR := make([]float64, frames)
 	for i := 0; i < 6; i++ {
-		idxL := int(meta.EarlyTapMsL[i]*0.001*rate + 0.5)
-		idxR := int(meta.EarlyTapMsR[i]*0.001*rate + 0.5)
+		idxL := int(float64(meta.EarlyTapMsL[i]*0.001*rate) + 0.5)
+		idxR := int(float64(meta.EarlyTapMsR[i]*0.001*rate) + 0.5)
 		if idxL >= 0 && idxL < frames {
 			earlyBufL[idxL] += meta.EarlyGainL[i]
 		}

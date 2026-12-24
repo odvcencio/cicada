@@ -142,7 +142,7 @@ func (s *Score) Frame(tick int64, stopped []string) Frame {
 				continue
 			}
 			if n.Note < 49 {
-				f.bass = max(f.bass, v*(.32*decay+.68*detmath.Exp(-age*2)))
+				f.bass = max(f.bass, v*(float64(.32*decay)+float64(.68*detmath.Exp(-age*2))))
 			}
 			keys = append(keys, key{n, v * decay})
 		}
@@ -167,7 +167,7 @@ func (s *Score) Frame(tick int64, stopped []string) Frame {
 
 func (f Frame) withWings() Frame {
 	if len(f.wings) == 0 {
-		f.wings = []voice{{55, .32 + .3*f.pulse}, {69, .35 + .2*f.shimmer}}
+		f.wings = []voice{{55, .32 + float64(.3*f.pulse)}, {69, .35 + float64(.2*f.shimmer)}}
 	}
 	return f
 }

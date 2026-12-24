@@ -176,7 +176,7 @@ func (w *inputWriter) sample(buf []byte, program stereo, mic []float32) error {
 		if mic == nil {
 			return writeSample(buf, program)
 		}
-		return writeSample(buf, stereo{program.l + mic[0]*w.mix.Gain, program.r + mic[1]*w.mix.Gain})
+		return writeSample(buf, stereo{program.l + float32(mic[0]*w.mix.Gain), program.r + float32(mic[1]*w.mix.Gain)})
 	}
 	if err := writeSample(buf, program); err != nil {
 		return err

@@ -3,7 +3,7 @@
  * on a disposable Studio project. One run is one cell of the matrix: one
  * fixture, one viewport, one playback state.
  *
- * node workstation/browser/continuity.test.cjs --write-fixture <new-score>
+ * node workstation/browser/continuity.test.cts --write-fixture <new-score>
  *   (or: node workstation/browser/placements.test.cjs --write-fixture <new-score>)
  * ./build/cicada studio <new-score> --audio null --listen 127.0.0.1:8190 > <startup-log>
  * CICADA_STUDIO_URL=http://127.0.0.1:8190 CICADA_STUDIO_STARTUP_LOG=<startup-log> \

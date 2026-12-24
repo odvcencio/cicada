@@ -74,6 +74,19 @@ test(
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await page.goto(new URL("/studio", url).href, { waitUntil: "domcontentloaded" });
+    // Reproduce a streamed panel whose recovery controls arrive in a later chunk.
+    await page.waitForFunction(() => !!document.querySelector<HTMLElement>("#wb-play")?.onclick);
+    await page.evaluate(async () => {
+      const panel = document.getElementById("wingbeat")!;
+      const next = panel.cloneNode(true) as HTMLElement;
+      const recovery = next.querySelector("#wb-recovery")!;
+      recovery.remove();
+      panel.replaceWith(next);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      next.append(recovery);
+    });
+    await page.waitForFunction(() => !!document.querySelector<HTMLElement>("#wb-hide-recovery")?.onclick);
+    assert.deepEqual(errors, []);
     await page.locator('[aria-controls="wingbeat"]').click();
     await page.locator("#wb-frame[src]").waitFor();
     const record = page.locator("#wb-record");

@@ -4,7 +4,7 @@
  * the update regions whose content changed, without a GoSX navigation.
  * JavaScript in this file only drives and observes the browser.
  *
- * node workstation/browser/continuity.test.cjs --write-fixture <new-score>
+ * node workstation/browser/continuity.test.cts --write-fixture <new-score>
  * ./build/cicada studio <new-score> --audio null --listen 127.0.0.1:8190
  * CICADA_STUDIO_URL=http://127.0.0.1:8190 node --test workstation/browser/studio-edits.test.cjs
  *
@@ -797,6 +797,8 @@ test('a checkpoint of the saved text that lands after the save keeps no copy, an
     // Its editor takes the file's text as its own, so it is no longer held.
     await until(async () => await other.locator('#score textarea').first().evaluate(node => node.value === node.defaultValue) && !(await codeUnsaved(other)),
       'the other window still holds the saved text as an edit');
+    assert.equal(await other.locator('#score textarea').first().getAttribute('data-edited'), null,
+      'the shell still treated the acknowledged editor as dirty');
     // The window got that one answer: it did not send the checkpoint again.
     assert.equal(answers.length, 1, 'the other window sent its checkpoint again, so it lost an answer');
   } finally {
@@ -813,6 +815,16 @@ test('a checkpoint of the saved text that lands after the save keeps no copy, an
     const el = document.querySelector(selector);
     return el?.getAttribute('data-active') === active && !el.hasAttribute('data-workspace-pending');
   }, {selector, active});
+  // Undo restores the original content at a new generation. Refresh in
+  // place and require both Code and the grid to follow that generation.
+  const undone = await state('/api/state');
+  await other.evaluate(() => document.dispatchEvent(new Event('cicada:shell-refresh')));
+  await other.waitForFunction(({selector, source, revision, generation}) => {
+    const region = document.querySelector(selector)?.closest('[data-update-region]');
+    return document.querySelector('#score textarea')?.value === source &&
+      region?.dataset.regionRevision === revision && region.dataset.regionGeneration === generation &&
+      !region.hasAttribute('data-region-stale') && !document.querySelector('#studio-shell[aria-busy=true]');
+  }, {selector: cell(60), source: before.source.replace(/\r\n/g, '\n'), revision: before.revision, generation: undone.generation});
   const initial = await other.locator(cell(60)).getAttribute('data-active');
   await other.locator(cell(60)).click();
   await done(cell(60), initial === 'true' ? 'false' : 'true');
@@ -823,6 +835,14 @@ test('a checkpoint of the saved text that lands after the save keeps no copy, an
   await other.locator(cell(60)).click();
   await done(cell(60), initial);
   await until(async () => (await state('/api/state')).source === before.source, 'the other window\'s draw was not taken back');
+  // Both draws advanced the generation. The first window is reused by
+  // the next test, so confirm it has seen the second window's edits.
+  const restored = await state('/api/state');
+  await page.evaluate(() => document.dispatchEvent(new Event('cicada:shell-refresh')));
+  await page.waitForFunction(generation => {
+    const region = document.querySelector('#score textarea').closest('[data-update-region]');
+    return region.dataset.regionGeneration === generation && !region.hasAttribute('data-region-stale');
+  }, restored.generation);
 });
 
 test('a save does not stop another window that typed the same text from keeping its later typing', async () => {

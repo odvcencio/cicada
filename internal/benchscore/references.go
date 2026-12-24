@@ -48,7 +48,7 @@ type Reference struct {
 }
 
 // The marker lines Studio's browser runners require before they edit a score
-// (workstation/browser/continuity.test.cjs and placements.test.cjs).
+// (workstation/browser/continuity.test.cts and placements.test.cjs).
 const (
 	sceneMarker     = "// cicada-continuity-test: disposable fixture"
 	placementMarker = "// cicada-placement-test: disposable fixture"

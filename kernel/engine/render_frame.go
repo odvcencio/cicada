@@ -239,7 +239,7 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 		right *= e.director[track].gain
 		var trackL, trackR float32
 		if e.layerMask&(1<<track) != 0 && v.kind != VoiceOff {
-			trackL, trackR = left*(v.mix.Left*v.muteGain), right*(v.mix.Right*v.muteGain)
+			trackL, trackR = float32(left*(v.mix.Left*v.muteGain)), float32(right*(v.mix.Right*v.muteGain))
 			retPreL, retPreR := left, right
 			retPostL, retPostR := float32(left*v.mix.Left*v.muteGain), float32(right*v.mix.Right*v.muteGain)
 			if groupBusesEnabled {
@@ -283,7 +283,7 @@ func (e *Engine) renderMixedFrame(frame int, outL, outR []float32) (float32, boo
 			}
 			tap := mix.Track{Left: float32(v.mix.Left * v.muteGain), Right: float32(v.mix.Right * v.muteGain)}
 			if positioned.enabled {
-				mono := float32((float32(left)+float32(right))*.5) * float32(positioned.gain*v.muteGain)
+				mono := float32(float32((float32(left)+float32(right))*.5) * float32(positioned.gain*v.muteGain))
 				if v.sourceOff {
 					mono = 0
 				}

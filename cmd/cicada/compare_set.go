@@ -17,8 +17,8 @@ import (
 // Wired into main's early dispatch alongside wam2/director/game-score
 // via runCompareSet below.
 //
-// Usage: cicada compare-set <score> [-o dir] [-rate 48000] [-bits 16]
-//        [-bars N] [-tail 0.5] [-lufs -14] [-true-peak -1] [-json]
+// Usage: cicada compare-set [-o dir] [-rate 48000] [-bits 16]
+//        [-bars N] [-tail 0.5] [-lufs -14] [-true-peak -1] [-json] <score>
 
 func compareSetCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("compare-set", flag.ContinueOnError)
@@ -36,7 +36,7 @@ func compareSetCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: cicada compare-set <score> [-o dir] [-json]")
+		fmt.Fprintln(stderr, "usage: cicada compare-set [-o dir] [-json] <score>")
 		return 2
 	}
 	path := fs.Arg(0)

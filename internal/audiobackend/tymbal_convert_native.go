@@ -54,17 +54,17 @@ func newRateBridge(input, output tymbal.Actual) *rateBridge {
 		b.ring[i] = make([]float32, size)
 	}
 	// Blackman-windowed sinc, normalized per phase for unity DC gain.
-	cutoff := .92 * min(1, 1/ratio)
+	cutoff := float64(.92 * min(1, 1/ratio))
 	for phase := range b.table {
 		var sum float64
 		for k := range b.table[phase] {
-			x := float64(k-filterTaps/2+1) - float64(phase)/filterPhases
-			a := 2 * math.Pi * x / filterTaps
+			x := float64(k-filterTaps/2+1) - float64(float64(phase)/filterPhases)
+			a := float64(2 * math.Pi * x / filterTaps)
 			h := cutoff
 			if x != 0 {
-				h = detmath.Sin(math.Pi*x*cutoff) / (math.Pi * x)
+				h = float64(detmath.Sin(math.Pi*x*cutoff) / (math.Pi * x))
 			}
-			h *= .42 + float64(.5*detmath.Cos(a)) + float64(.08*detmath.Cos(2*a))
+			h = float64(h * (.42 + float64(.5*detmath.Cos(a)) + float64(.08*detmath.Cos(float64(2*a)))))
 			b.table[phase][k] = float32(h)
 			sum += h
 		}
@@ -130,10 +130,10 @@ func (b *rateBridge) read(t *tymbal.Time) {
 	// hardware clocks gradually, without dropping or repeating whole periods.
 	fill := float64(w) - b.position + filterTaps/2
 	seconds := float64(n) / float64(b.outRate)
-	b.filtered += (fill - b.target - b.filtered) * min(1, seconds)
+	b.filtered += float64((fill - b.target - b.filtered) * min(1, seconds))
 	adjust := max(-.002, min(.002, b.filtered/(float64(b.inRate)*5)))
-	step := b.nominal * (1 + adjust)
-	if !b.primed || int64(b.position+float64(n-1)*step)+filterTaps/2 >= w {
+	step := float64(b.nominal * (1 + adjust))
+	if !b.primed || int64(b.position+float64(float64(n-1)*step))+filterTaps/2 >= w {
 		for _, ch := range b.samples {
 			clear(ch)
 		}
@@ -148,7 +148,7 @@ func (b *rateBridge) read(t *tymbal.Time) {
 			for ch, src := range b.ring {
 				var value float32
 				for k, h := range kernel {
-					value += h * src[(center-filterTaps/2+1+int64(k))&b.mask]
+					value += float32(h * src[(center-filterTaps/2+1+int64(k))&b.mask])
 				}
 				b.samples[ch][i] = value
 			}

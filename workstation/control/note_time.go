@@ -50,8 +50,10 @@ func WebMIDINoteTime(stampMS, nowMS float64, sampled, now time.Time, playhead Pl
 	t := &NoteTime{Tick: playhead.NoteTick(elapsed, fallbackBPM)}
 	if stampMS > 0 {
 		t.Input = &midi.NoteTiming{
-			HostNanos:  int64(math.Round(stampMS * 1e6)),
-			Source:     "webmidi",
+			HostNanos: int64(math.Round(stampMS * 1e6)),
+			// The browser supplies the event timestamp, using the same source
+			// timestamp contract as native MIDI packets.
+			Source:     "source",
 			ClockEpoch: epoch,
 			Estimated:  !playhead.Playing || playhead.Tempo == 0,
 		}

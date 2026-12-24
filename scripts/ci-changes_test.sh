@@ -80,7 +80,7 @@ expect_groups "edit benchmark references" all-but-gates internal/benchscore/larg
 expect_groups "command" all-but-sweep cmd/cicada/studio.go
 expect_groups "audio kernel" all-but-sweep kernel/graph/graph.go
 expect_groups "audio voice" all-but-sweep kernel/voice/strings/strings.go
-expect_groups "host package" all-but-sweep host/web/processor.js
+expect_groups "host package" all-but-sweep host/web/processor.ts
 expect_groups "one unknown path among docs" all-but-gates docs/manual/README.md mystery.bin
 expect_groups "one CI path among docs" all-but-sweep docs/manual/README.md .github/workflows/ci.yml
 expect_groups "one kernel file among workstation files" all-but-sweep workstation/panels.go kernel/graph/graph.go
@@ -151,7 +151,7 @@ expect_groups "workstation readme" none workstation/README.md
 
 # --- the workstation module and desktop ---
 expect_groups "Studio front end" "workstation studio_browser macos_desktop" workstation/panels.go
-expect_groups "Studio browser suite" "workstation studio_browser macos_desktop" workstation/browser/shell.test.cts workstation/browser/continuity.test.cjs
+expect_groups "Studio browser suite" "workstation studio_browser macos_desktop" workstation/browser/shell.test.cts workstation/browser/continuity.test.cts
 expect_groups "Studio ui output" "workstation studio_browser macos_desktop" workstation/ui/app.gsx
 expect_groups "workstation go.mod is read by buildaudit" all-but-gates workstation/go.mod
 expect_groups "workstation go.sum" all-but-gates workstation/go.sum

@@ -425,7 +425,7 @@ run_suite() {
 # continuity_fixture NAME writes the continuity fixture score used by several suites.
 continuity_fixture() {
 	mkdir -p "$browser_root/$1"
-	node workstation/browser/continuity.test.cjs --write-fixture "$browser_root/$1/continuity.cicada"
+	node workstation/browser/continuity.test.cts --write-fixture "$browser_root/$1/continuity.cicada"
 }
 
 # --- segments ---------------------------------------------------------------
@@ -732,9 +732,9 @@ seg_placement_commands() { # 13 s
 }
 
 seg_track_rename() {
-	node workstation/browser/track-rename.test.cjs --write-fixture "$browser_root/track-rename"
+	node workstation/browser/track-rename.test.cts --write-fixture "$browser_root/track-rename"
 	start_studio "$browser_root/track-rename/main.cicada" build/studio-track-rename-server.log
-	run_suite track-rename env CICADA_TRACK_RENAME_DIR="$browser_root/track-rename" node --test workstation/browser/track-rename.test.cjs | tee build/studio-track-rename-report.txt
+	run_suite track-rename env CICADA_TRACK_RENAME_DIR="$browser_root/track-rename" node --test workstation/browser/track-rename.test.cts | tee build/studio-track-rename-report.txt
 	stop_studio
 }
 
@@ -747,14 +747,14 @@ seg_split_placement() {
 
 seg_arrangement_sources() { # 22 s
 	local phase
-	node workstation/browser/arrangement-sources.test.cjs --write-fixture "$browser_root/arrangement-sources" > build/studio-arrangement-sources-fixture.json
+	node workstation/browser/arrangement-sources.test.cts --write-fixture "$browser_root/arrangement-sources" > build/studio-arrangement-sources-fixture.json
 	export CICADA_ARRANGEMENT_FIXTURE="$PWD/build/studio-arrangement-sources-fixture.json"
 	export CICADA_ARRANGEMENT_PROOF_DIR="$PWD/build/studio-arrangement-sources-proof"
 	for phase in edit reopen; do
 		start_studio "$browser_root/arrangement-sources/main.cicada" "build/studio-arrangement-sources-$phase-server.log"
 		export CICADA_ARRANGEMENT_REOPEN=0
 		if [[ "$phase" == reopen ]]; then export CICADA_ARRANGEMENT_REOPEN=1; fi
-		run_suite "arrangement-sources@$phase" node --test workstation/browser/arrangement-sources.test.cjs | tee "build/studio-arrangement-sources-$phase-report.txt"
+		run_suite "arrangement-sources@$phase" node --test workstation/browser/arrangement-sources.test.cts | tee "build/studio-arrangement-sources-$phase-report.txt"
 		stop_studio
 	done
 	unset CICADA_ARRANGEMENT_REOPEN
@@ -765,14 +765,14 @@ seg_tempo_editor() { # 43 s
 	for tempo_layout in primary secondary; do
 		tempo_args=()
 		if [[ "$tempo_layout" == primary ]]; then tempo_args+=(--primary); fi
-		node workstation/browser/tempo-editor.test.cjs --write-fixture "$browser_root/tempo-$tempo_layout" ${tempo_args[@]+"${tempo_args[@]}"} > "build/studio-tempo-$tempo_layout-fixture.json"
+		node workstation/browser/tempo-editor.test.cts --write-fixture "$browser_root/tempo-$tempo_layout" ${tempo_args[@]+"${tempo_args[@]}"} > "build/studio-tempo-$tempo_layout-fixture.json"
 		export CICADA_TEMPO_FIXTURE="$PWD/build/studio-tempo-$tempo_layout-fixture.json"
 		export CICADA_TEMPO_PROOF_DIR="$PWD/build/studio-tempo-$tempo_layout-proof"
 		for tempo_phase in edit reopen; do
 			start_studio "$browser_root/tempo-$tempo_layout/main.cicada" "build/studio-tempo-$tempo_layout-$tempo_phase-server.log"
 			export CICADA_TEMPO_REOPEN=0
 			if [[ "$tempo_phase" == reopen ]]; then export CICADA_TEMPO_REOPEN=1; fi
-			run_suite "tempo-editor@$tempo_layout-$tempo_phase" node --test workstation/browser/tempo-editor.test.cjs | tee "build/studio-tempo-$tempo_layout-$tempo_phase-report.txt"
+			run_suite "tempo-editor@$tempo_layout-$tempo_phase" node --test workstation/browser/tempo-editor.test.cts | tee "build/studio-tempo-$tempo_layout-$tempo_phase-report.txt"
 			stop_studio
 		done
 	done
@@ -1073,14 +1073,14 @@ seg_performance_sources() { # 17 s
 
 seg_recording_sources() { # 36 s
 	local record_sources_phase
-	node workstation/browser/recording-sources.test.cjs --write-fixture "$browser_root/recording-sources" > build/studio-recording-sources-fixture.json
+	node workstation/browser/recording-sources.test.cts --write-fixture "$browser_root/recording-sources" > build/studio-recording-sources-fixture.json
 	export CICADA_RECORD_SOURCES_FIXTURE="$PWD/build/studio-recording-sources-fixture.json"
 	for record_sources_phase in journey reopen; do
 		start_studio "$browser_root/recording-sources/main.cicada" "build/studio-recording-sources-$record_sources_phase-server.log"
 		CICADA_RECORD_SOURCES_REOPEN=0
 		if [[ "$record_sources_phase" == reopen ]]; then CICADA_RECORD_SOURCES_REOPEN=1; fi
 		export CICADA_RECORD_SOURCES_REOPEN
-		run_suite "recording-sources@$record_sources_phase" env CICADA_RECORD_SOURCES_PROOF_DIR="$PWD/build/studio-recording-sources-proof" node --test workstation/browser/recording-sources.test.cjs | tee "build/studio-recording-sources-$record_sources_phase-report.txt"
+		run_suite "recording-sources@$record_sources_phase" env CICADA_RECORD_SOURCES_PROOF_DIR="$PWD/build/studio-recording-sources-proof" node --test workstation/browser/recording-sources.test.cts | tee "build/studio-recording-sources-$record_sources_phase-report.txt"
 		if [[ "$record_sources_phase" == journey ]]; then stop_studio; fi
 	done
 	python3 workstation/browser/recording-sources-audio.py --cicada build/cicada --proof build/studio-recording-sources-proof
@@ -1089,14 +1089,14 @@ seg_recording_sources() { # 36 s
 
 seg_grid_sources() { # 63 s
 	local grid_sources_phase
-	node workstation/browser/grid-sources.test.cjs --write-fixture "$browser_root/grid-sources" > build/studio-grid-sources-fixture.json
+	node workstation/browser/grid-sources.test.cts --write-fixture "$browser_root/grid-sources" > build/studio-grid-sources-fixture.json
 	export CICADA_GRID_SOURCES_FIXTURE="$PWD/build/studio-grid-sources-fixture.json"
 	for grid_sources_phase in journey reopen; do
 		start_studio "$browser_root/grid-sources/main.cicada" "build/studio-grid-sources-$grid_sources_phase-server.log"
 		CICADA_GRID_SOURCES_REOPEN=0
 		if [[ "$grid_sources_phase" == reopen ]]; then CICADA_GRID_SOURCES_REOPEN=1; fi
 		export CICADA_GRID_SOURCES_REOPEN
-		run_suite "grid-sources@$grid_sources_phase" env CICADA_GRID_SOURCES_PROOF_DIR="$PWD/build/studio-grid-sources-proof" node --test workstation/browser/grid-sources.test.cjs | tee "build/studio-grid-sources-$grid_sources_phase-report.txt"
+		run_suite "grid-sources@$grid_sources_phase" env CICADA_GRID_SOURCES_PROOF_DIR="$PWD/build/studio-grid-sources-proof" node --test workstation/browser/grid-sources.test.cts | tee "build/studio-grid-sources-$grid_sources_phase-report.txt"
 		if [[ "$grid_sources_phase" == journey ]]; then stop_studio; fi
 	done
 	python3 workstation/browser/grid-sources-audio.py --cicada build/cicada --proof build/studio-grid-sources-proof

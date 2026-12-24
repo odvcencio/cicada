@@ -74,7 +74,9 @@ type Status = {
 let mounted: HTMLElement | null = null;
 function connect() {
   const dialog = document.getElementById("wingbeat");
-  if (dialog && dialog !== mounted && dialog.querySelector("#wb-export")) {
+  // The HTML parser can yield after the export button, before the recovery
+  // controls exist. Bind once the final button of the panel has arrived.
+  if (dialog && dialog !== mounted && dialog.querySelector("#wb-hide-recovery")) {
     mounted = dialog;
     mountWingbeat(dialog);
   }

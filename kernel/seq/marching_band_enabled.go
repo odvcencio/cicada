@@ -220,7 +220,7 @@ func BuzzRollEnvelope(sampleRate int, durationFrames int, pressDensity float32) 
 	releaseStart := durationFrames - release
 	// Bounce ripple: a firmer press bounces faster and shallower.
 	rippleDepth := 0.30 * (1 - density) // 0..0.30
-	rippleHz := 18.0 + 26.0*density     // 18..44 Hz stick bounce
+	rippleHz := 18.0 + float64(26.0*density) // 18..44 Hz stick bounce
 	rate := float64(sampleRate)
 	if rate <= 0 {
 		rate = 48000
@@ -240,9 +240,9 @@ func BuzzRollEnvelope(sampleRate int, durationFrames int, pressDensity float32) 
 				v = 0
 			}
 		default:
-			phase := float64(i) / rate * rippleHz
-			ripple := detmath.SinPi(2 * phase)
-			v = 1 - rippleDepth*0.5*(1+ripple)
+			phase := float64(float64(i) / rate * rippleHz)
+			ripple := detmath.SinPi(float64(2 * phase))
+			v = 1 - float64(rippleDepth*0.5*(1+ripple))
 		}
 		if v < 0 {
 			v = 0
@@ -725,7 +725,7 @@ func PlanStrokeInto(alt *HandAlternator, seed uint64, frame int64, lane uint8, s
 		if gapMS > 200 {
 			gapMS = 200
 		}
-		scale := 0.65 + 0.20*contactUnit(contactHash(seed, strokeID, 0x64))
+		scale := 0.65 + float64(0.20*contactUnit(contactHash(seed, strokeID, 0x64)))
 		first := alt.Next(kind)
 		zone := alt.Zone(kind)
 		c1 := PlannedContact{
@@ -823,7 +823,7 @@ func CompileRollContacts(alt *HandAlternator, seed uint64, startFrame int64, dur
 		if h == HandRight {
 			handSalt = 2
 		}
-		microMS := (contactUnit(contactHash(seed, rollID+uint64(idx), 0x100+handSalt))*6.0 - 3.0)
+		microMS := (float64(contactUnit(contactHash(seed, rollID+uint64(idx), 0x100+handSalt))*6.0) - 3.0)
 		// Keep the residual inside +-1..3 ms (never exactly near zero in
 		// magnitude is not required; clamp into the stated band's span).
 		if microMS > -1 && microMS < 1 {
@@ -849,8 +849,8 @@ func CompileRollContacts(alt *HandAlternator, seed uint64, startFrame int64, dur
 		adjPrimaryForce := primaryForce
 		gapRatio := 0.78
 		if pressure >= 0.70 {
-			adjPrimaryForce = primaryForce * (0.68 + 0.24*contactUnit(contactHash(seed, baseID, 0x202)))
-			gapRatio = 0.68 + 0.20*contactUnit(contactHash(seed, baseID, 0x203))
+			adjPrimaryForce = primaryForce * (0.68 + float64(0.24*contactUnit(contactHash(seed, baseID, 0x202))))
+			gapRatio = 0.68 + float64(0.20*contactUnit(contactHash(seed, baseID, 0x203)))
 		}
 		pc := PlannedContact{
 			Frame: primary, Lane: lane, StrokeID: baseID, Hand: h, Zone: zone,
@@ -862,19 +862,19 @@ func CompileRollContacts(alt *HandAlternator, seed uint64, startFrame int64, dur
 		count++
 		rh := contactHash(seed, baseID, 0x200)
 		rebounds := 2 + int(rh%3)
-		gapMS := 12.0 + 10.0*contactUnit(contactHash(seed, baseID, 0x201))
+		gapMS := 12.0 + float64(10.0*contactUnit(contactHash(seed, baseID, 0x201)))
 		if pressure >= 0.70 {
 			rebounds = 3 + int(rh%2)
-			gapMS = 12.0 + 7.5*contactUnit(contactHash(seed, baseID, 0x201))
+			gapMS = 12.0 + float64(7.5*contactUnit(contactHash(seed, baseID, 0x201)))
 		}
 		var weights [4]float64
 		var gaps [4]float64
 		cum := 1.0
 		g := gapMS
 		for j := 0; j < rebounds; j++ {
-			factor := 0.55 + 0.20*contactUnit(contactHash(seed, baseID+uint64(j+1), 0x202))
+			factor := 0.55 + float64(0.20*contactUnit(contactHash(seed, baseID+uint64(j+1), 0x202)))
 			if pressure >= 0.70 {
-				factor = 0.62 + 0.18*contactUnit(contactHash(seed, baseID+uint64(j+1), 0x204))
+				factor = 0.62 + float64(0.18*contactUnit(contactHash(seed, baseID+uint64(j+1), 0x204)))
 			}
 			cum = float64(float32(cum * factor))
 			weights[j] = cum
@@ -1017,10 +1017,10 @@ func (s *BuzzRollState) Next() float32 {
 		}
 	default:
 		rippleDepth := 0.30 * (1 - s.density)
-		rippleHz := 18.0 + 26.0*s.density
-		phase := float64(i) / s.rate * rippleHz
-		ripple := detmath.SinPi(2 * phase)
-		v = 1 - rippleDepth*0.5*(1+ripple)
+		rippleHz := 18.0 + float64(26.0*s.density)
+		phase := float64(float64(i) / s.rate * rippleHz)
+		ripple := detmath.SinPi(float64(2 * phase))
+		v = 1 - float64(rippleDepth*0.5*(1+ripple))
 	}
 	if v < 0 {
 		v = 0

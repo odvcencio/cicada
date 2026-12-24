@@ -54,20 +54,20 @@ test: test-build-tools
 # CI runs ./cmd/cicada in parallel shards (see scripts/cmdshard), so the core
 # target covers every other package. It skips TestRenderPathsAgree, which CI
 # runs in its own job (make test-render-paths). `make test` still runs everything.
-# test-ci-core runs every package but cmd/cicada in one go test, then the Node
-# tests, as m0-core does. native-go127 splits it in two jobs that run side by
-# side: test-ci-core-fast (everything but the two slowest packages) and
+# Both Go versions split the core suite into two parallel jobs:
+# test-ci-core-fast (everything but the two slowest packages) and
 # test-ci-core-slow (render and phrase, 541 s and 460 s of test time on 12
 # December, which held the single job over the 20-minute rule).
 CORE_SLOW_PKGS := m31labs.dev/cicada/render m31labs.dev/cicada/phrase
 
-test-ci-core: test-build-tools
-	go test $$(go list ./... | grep -v '^m31labs.dev/cicada/cmd/cicada$$') -skip '^TestRenderPathsAgree$$' -count=1
-	$(MAKE) test-apply-work
-	$(MAKE) --no-print-directory test-ci-core-node
+# Measure callback deadlines without other package tests competing for CPU.
+CORE_TIMING_PKG := m31labs.dev/cicada/cmd/cicada-band-bank
+
+test-ci-core: test-ci-core-fast test-ci-core-slow
 
 test-ci-core-fast: test-build-tools
-	go test $$(go list ./... | grep -v -x -e 'm31labs.dev/cicada/cmd/cicada' $(foreach p,$(CORE_SLOW_PKGS),-e '$(p)')) -count=1
+	go test $(CORE_TIMING_PKG) -count=1
+	go test $$(go list ./... | grep -v -x -e 'm31labs.dev/cicada/cmd/cicada' $(foreach p,$(CORE_SLOW_PKGS) $(CORE_TIMING_PKG),-e '$(p)')) -count=1
 	$(MAKE) test-apply-work
 	$(MAKE) --no-print-directory test-ci-core-node
 
@@ -269,11 +269,11 @@ test-collaboration:
 .PHONY: test-studio-continuity
 # Requires a running Studio with the marked disposable browser-test score.
 test-studio-continuity:
-	node --test workstation/browser/continuity.test.cjs
+	node --test workstation/browser/continuity.test.cts
 
 .PHONY: test-studio-latency
 # Requires a fresh Studio (the benchmark claims its one-use owner session) on a
-# disposable fixture from continuity.test.cjs or placements.test.cjs, with
+# disposable fixture from continuity.test.cts or placements.test.cjs, with
 # CICADA_STUDIO_URL and CICADA_STUDIO_STARTUP_LOG set. Report mode by default;
 # CICADA_BENCH_GATES=enforce fails on a missed gate. Also reads
 # CICADA_BENCH_VIEWPORT, CICADA_BENCH_PLAYBACK, CICADA_BENCH_WARMUPS and CICADA_BENCH_TRIALS.
@@ -317,7 +317,7 @@ test-studio-mixer-strips:
 # Requires a fresh Studio process with a disposable continuity score; this suite
 # draws notes, undoes and redoes, and refuses a stale write.
 test-studio-edits:
-	node --test workstation/browser/studio-edits.test.cjs
+	node --test workstation/browser/studio-edits.test.cts
 
 .PHONY: test-studio-notes
 # Requires a fresh Studio process on note-editor.test.cjs --write-fixture; this suite quantizes and undoes.
@@ -360,10 +360,10 @@ test-studio-placements:
 
 .PHONY: test-studio-collaboration
 test-studio-collaboration:
-	node --test workstation/browser/collaboration.test.cjs
+	node --test workstation/browser/collaboration.test.cts
 
 .PHONY: test-studio-dock-fit
-# Requires a fresh Studio on a continuity.test.cjs fixture and an absolute CICADA_DOCK_PROOF_DIR.
+# Requires a fresh Studio on a continuity.test.cts fixture and an absolute CICADA_DOCK_PROOF_DIR.
 test-studio-dock-fit:
 	node --test workstation/browser/dock-fit.test.cjs
 
@@ -393,7 +393,7 @@ test-studio-vocal-levels:
 	node --test workstation/browser/vocal-levels.test.cjs
 
 .PHONY: test-studio-shared-capture
-# Requires a fresh Studio on a continuity.test.cjs fixture and CICADA_SHARED_CAPTURE_PROOF_DIR;
+# Requires a fresh Studio on a continuity.test.cts fixture and CICADA_SHARED_CAPTURE_PROOF_DIR;
 # run it once for MPE and once with CICADA_CAPTURE_KIND=channel, each on a fresh Studio.
 test-studio-shared-capture:
 	node --test workstation/browser/shared-capture.test.cjs
@@ -405,7 +405,7 @@ test-studio-performance:
 	node --test workstation/browser/performance.test.cjs
 
 .PHONY: test-studio-scene-launch-keys
-# Requires a fresh Studio on a continuity.test.cjs fixture.
+# Requires a fresh Studio on a continuity.test.cts fixture.
 test-studio-scene-launch-keys:
 	node --test workstation/browser/scene-launch-keys.test.cjs
 
@@ -681,8 +681,8 @@ test-phrase-wasm: build-phrase-wasm
 
 # One source, two profiles: the core asset keeps its existing 5 KiB gate.
 build-worklets:
-	npm exec --yes --package=terser@5.39.0 -- terser host/web/processor.js --define CICADA_CAPTURE=false --define CICADA_TEST=false --ecma 2020 -c passes=5,unsafe=true -m toplevel -o host/web/processor.min.js
-	npm exec --yes --package=terser@5.39.0 -- terser host/web/processor.js --define CICADA_CAPTURE=true --define CICADA_TEST=false --ecma 2020 -c passes=5,unsafe=true -m toplevel -o host/web/processor-capture.min.js
+	npm exec --yes --package=terser@5.39.0 -- terser host/web/processor.ts --define CICADA_CAPTURE=false --define CICADA_TEST=false --ecma 2020 -c passes=5,unsafe=true -m toplevel -o host/web/processor.min.js
+	npm exec --yes --package=terser@5.39.0 -- terser host/web/processor.ts --define CICADA_CAPTURE=true --define CICADA_TEST=false --ecma 2020 -c passes=5,unsafe=true -m toplevel -o host/web/processor-capture.min.js
 
 # Optional sample kernel: one prepared immutable instrument per instance.
 # Audio packs stay external; the core kernel keeps its shared size gate.

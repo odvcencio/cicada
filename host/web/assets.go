@@ -3,7 +3,7 @@ package web
 
 import _ "embed"
 
-// Run make build-worklets to rebuild both profiles from processor.js.
+// Run make build-worklets to rebuild both profiles from processor.ts.
 // processor.min.js is Terser 5.39.0 output (ECMA 2020, 5 compression passes, unsafe compression, top-level mangling).
 //
 //go:embed processor.min.js

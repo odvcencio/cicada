@@ -680,6 +680,22 @@ func (u *samplerUI) resample(form js.Value) {
 	u.status("Resampling the recorded pad sounds…")
 	go func() {
 		defer func() { u.posting = false }()
+		if !place {
+			// Bank-only prints use the captured sounds, independent of the score
+			// arrangement that was current during recording. The shared write
+			// admission still requires a current project receipt. Keep the bank
+			// revision from the displayed state so concurrent bank edits refuse.
+			var receipt struct {
+				SourceRevision string `json:"sourceRevision"`
+				Generation     string `json:"generation"`
+			}
+			if err := readNativeJSON(u.ctx, "/api/sampler?receipt=1", 15*time.Second, 16<<10, &receipt); err != nil || receipt.SourceRevision == "" || receipt.Generation == "" {
+				u.status("Resampling failed; your performance is retained. Refresh Studio and try again.")
+				return
+			}
+			values["source_revision"] = receipt.SourceRevision
+			values["generation"] = receipt.Generation
+		}
 		encoded, _ := json.Marshal(values)
 		response, err := nativeRequest{Method: methodPost, Path: "/__actions/sampler", Body: encoded, Timeout: 30 * time.Second, Limit: 1 << 20, Headers: map[string]string{
 			"Content-Type": "application/json", "Accept": "application/json", "X-Cicada-Reactive": "1", "X-CSRF-Token": values["csrf_token"],

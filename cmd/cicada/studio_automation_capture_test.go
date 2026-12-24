@@ -320,7 +320,16 @@ func TestBoundAmpWriteMonitorsAndKeepsDryCapture(t *testing.T) {
 	if right := math.Float32frombits(binary.LittleEndian.Uint32(pcm[48:])); right != input[0][0] {
 		t.Fatal("prepared mono input was not duplicated in the dry take")
 	}
-	response = studioCall(t, s.routes(), "/api/automation/recording", studioEdit{Action: "keep", Name: pass.ID, Revision: studioRevision([]byte(source))})
+	// The selected take changed the score. Keep must use the receipt rebased
+	// by finishVocalCapture, including the project source revision.
+	savedSource, err := os.ReadFile(s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pass.Revision != studioRevision(savedSource) || pass.SourceRevision == revision {
+		t.Fatal("automation pass did not follow the committed take")
+	}
+	response = studioCall(t, s.routes(), "/api/automation/recording", studioEdit{Action: "keep", Name: pass.ID, Revision: pass.Revision, SourceRevision: pass.SourceRevision})
 	if response.Code != http.StatusOK {
 		t.Fatalf("keep: %s; capture: %+v", response.Body.String(), recorder.Snapshot())
 	}

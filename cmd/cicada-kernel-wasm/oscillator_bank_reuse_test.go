@@ -19,7 +19,7 @@ import (
 
 // TestOscillatorBankReuseWASM checks the path a score edit takes in the
 // browser: the worklet copies the acid oscillator bank from the running kernel
-// instance to a new one and installs it there (host/web/processor.js), so the
+// instance to a new one and installs it there (host/web/processor.ts), so the
 // new instance does not rebuild the tables. It runs two instances of the
 // shipped core kernel: the first renders an acid score and exports its bank;
 // the second installs that bank before it starts, renders the same score, and

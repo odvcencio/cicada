@@ -278,7 +278,7 @@ func libraryAudition(scorePath string, item studioLibraryItem, portable bool) (*
 		switch libraryEffectKind(sources, item) {
 		case "comp":
 			binding += "bus music { insert=" + ref + " }\ntrack preview piano {}\n"
-		case "limiter", "convolution":
+		case "limiter", "convolution", "clipper":
 			binding += "master { insert=" + ref + " }\ntrack preview piano {}\n"
 		case "delay", "tape", "reverb":
 			binding += "track preview piano { send " + ref + " = 0.4 }\n"

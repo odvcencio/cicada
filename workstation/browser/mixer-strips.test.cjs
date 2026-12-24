@@ -5,7 +5,7 @@
  * ./build/cicada studio /path/to/disposable.cicada --audio null --listen 127.0.0.1:8190
  * CICADA_STUDIO_URL=http://127.0.0.1:8190 node --test workstation/browser/mixer-strips.test.cjs
  *
- * Use a disposable score from continuity.test.cjs --write-fixture on a fresh
+ * Use a disposable score from continuity.test.cts --write-fixture on a fresh
  * Studio process. The suite mutes, pans and restores one track, and sets and
  * undoes a bus level, the master level and a track's output in Device. It answers
  * /api/meters with a fixed frame, so it needs no audio. CICADA_MIXER_PROOF_DIR

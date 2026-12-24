@@ -83,9 +83,9 @@ func (b *bandMeter) finish() []Band {
 				continue
 			}
 			fraction := width / (hi - lo)
-			bins[j].mid += fraction * m
-			bins[j].side += fraction * b.sideSum[i]
-			total += fraction * (m + b.sideSum[i])
+			bins[j].mid += float64(fraction * m)
+			bins[j].side += float64(fraction * b.sideSum[i])
+			total += float64(fraction * (m + b.sideSum[i]))
 		}
 	}
 	_, top := analysis.BandHz(b.rate, analysis.Bands-1)

@@ -353,7 +353,11 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 		app.Mount("GET "+path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			var data json.RawMessage
-			if err := b.call(r.Context(), http.MethodGet, path, nil, &data); err != nil {
+			target := path
+			if path == "/api/sampler" && r.URL.Query().Get("receipt") == "1" {
+				target += "?receipt=1"
+			}
+			if err := b.call(r.Context(), http.MethodGet, target, nil, &data); err != nil {
 				http.Error(w, err.Error(), http.StatusBadGateway)
 				return
 			}

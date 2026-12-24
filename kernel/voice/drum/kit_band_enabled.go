@@ -91,9 +91,9 @@ func (k *Kit) bandFinish(l, r, bandL, bandR float64) (float64, float64) {
 	if k.dcCoeff == 0 {
 		k.dcCoeff = detmath.Exp(-2 * math.Pi * 20 / k.rate)
 	}
-	yl := bandL - k.xPrevL + k.dcCoeff*k.yPrevL
+	yl := bandL - k.xPrevL + float64(k.dcCoeff*k.yPrevL)
 	k.xPrevL, k.yPrevL = bandL, yl
-	yr := bandR - k.xPrevR + k.dcCoeff*k.yPrevR
+	yr := bandR - k.xPrevR + float64(k.dcCoeff*k.yPrevR)
 	k.xPrevR, k.yPrevR = bandR, yr
 	k.bandFrame++
 	return l + yl, r + yr
@@ -174,7 +174,7 @@ func (v *laneVoice) scheduleBandStroke(k *Kit, lane Lane, velocity uint8, kind s
 		frame += int64(jitterFrames)
 		if velocity > 0 {
 			u := float64((h>>16)&0xffff) / 65536.0
-			mv := int(float64(velocity)*(0.84+0.21*u) + 0.5)
+			mv := int(float64(float64(velocity)*(0.84+float64(0.21*u))) + 0.5)
 			if mv < 1 {
 				mv = 1
 			}
@@ -193,13 +193,13 @@ func (v *laneVoice) scheduleBandStroke(k *Kit, lane Lane, velocity uint8, kind s
 			// Slow phrase drift keyed on strokeSeq>>2 rather than alternating
 			// per stroke so L/R handoffs do not pump at 11.9 Hz.
 			driftH := uint64(k.seed)<<32 ^ (v.strokeSeq>>2)*0x9e3779b97f4a7c15
-			factor = 0.97 + 0.06*(float64((driftH>>8)&0xffff)/65536.0)
+			factor = 0.97 + float64(0.06*(float64((driftH>>8)&0xffff)/65536.0))
 			if !v.hasLastHit || k.bandFrame-v.lastHitFrame >= int64(0.065*float64(k.rate)) {
 				h := uint64(k.seed)<<32 ^ v.strokeSeq*0x9e3779b97f4a7c15
 				frame += int64(int(float64(h&0xffff) / 65536.0 * 0.009 * float64(k.rate)))
 			}
 		}
-		mv := int(float64(velocity)*factor + 0.5)
+		mv := int(float64(float64(velocity)*factor) + 0.5)
 		if mv < 1 {
 			mv = 1
 		}

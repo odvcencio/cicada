@@ -29,6 +29,10 @@ func testAppWorkspace(t *testing.T, reply *workspace) (string, *http.Client, *[]
 		switch r.URL.Path {
 		case "/api/sampler":
 			if r.Method == http.MethodGet {
+				if r.URL.RawQuery == "receipt=1" {
+					_, _ = io.WriteString(w, `{"sourceRevision":"latest","generation":"2"}`)
+					return
+				}
 				b := padsampler.DefaultBank()
 				b.Sources = []padsampler.Source{{ID: strings.Repeat("a", 64), Name: "Test stereo sample", Asset: project.Asset{Frames: 16000, RateHz: 48000, Channels: 2}}}
 				_ = padsampler.Chop(&b, b.Sources[0].ID, 16)
@@ -97,6 +101,17 @@ func testAppWorkspace(t *testing.T, reply *workspace) (string, *http.Client, *[]
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return app.URL, client, &edits
+}
+
+func TestSamplerReceiptThroughStudio(t *testing.T) {
+	base, client, _ := testApp(t)
+	got := getPage(t, client, base+"/api/sampler?receipt=1&ignored=value")
+	if got != `{"sourceRevision":"latest","generation":"2"}` {
+		t.Fatalf("unexpected sampler receipt: %.200s", got)
+	}
+	if bank := getPage(t, client, base+"/api/sampler?receipt=0"); !strings.Contains(bank, `"bankRevision":"bank-current"`) {
+		t.Fatalf("expected the full bank: %.200s", bank)
+	}
 }
 
 func TestBuildWorkspaceRemainsPrivateAndHasNoDomainRoutes(t *testing.T) {

@@ -11,7 +11,6 @@ host/web/client_capability_test.cjs
 host/web/keys_client.test.cjs
 host/web/message-drain.test.cjs
 host/web/processor-capture.min.js
-host/web/processor.js
 host/web/processor.min.js
 host/web/processor_alloc_test.js
 host/web/processor_stop_test.js

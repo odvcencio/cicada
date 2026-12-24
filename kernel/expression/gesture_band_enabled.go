@@ -65,7 +65,7 @@ func (s *State) nextGesture() float64 {
 	}
 	var ease float64
 	if s.gestureState.kind == GestureRip {
-		ease = 1 - (1-t)*(1-t) // ease-out: rips up fast, then settles
+		ease = 1 - float64((1-t)*(1-t)) // ease-out: rips up fast, then settles
 	} else {
 		ease = t * t * (3 - 2*t) // smoothstep
 	}

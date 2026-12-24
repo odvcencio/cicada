@@ -109,9 +109,9 @@ var barAllowlist = map[[2]string]barAllowance{
 	// JavaScript: the seek wire encoding.
 	{"host/web/client.js", "this.sendCommands([{ op: 3, arg0: Math.floor(tick / 3840), arg1: tick % 3840 }, ...(playing ? [{ op: 1 }] : [])]);"}: {2, seekUnit},
 	{"host/web/client.js", "if (node === this.node && record.op === 3) this.anchorTick((record.arg0 || 0) * 3840 + (record.arg1 || 0));"}:        {1, seekUnit},
-	{"host/web/processor.js", "seekTick = bar * 3840 + tick;"}:                                                                                   {1, seekUnit},
-	{"host/web/processor.js", "swapView.setUint32(4, tick / 3840, true);"}:                                                                       {1, seekUnit},
-	{"host/web/processor.js", "putTick(swap, 8, tick % 3840);"}:                                                                                  {1, seekUnit},
+	{"host/web/processor.ts", "seekTick = bar * 3840 + tick;"}:                                                                                   {1, seekUnit},
+	{"host/web/processor.ts", "swapView.setUint32(4, tick / 3840, true);"}:                                                                       {1, seekUnit},
+	{"host/web/processor.ts", "putTick(swap, 8, tick % 3840);"}:                                                                                  {1, seekUnit},
 
 	// JavaScript: named phase 5 exceptions (page display and the count-in).
 	{"cmd/cicada/studio-live.js", "const map = {1: 960, 2: 3840, 5: 3840, 6: 7680, 8: 15360};"}:                                                            {4, phase5Pages + ": live pad quantize lengths"},

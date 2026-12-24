@@ -316,7 +316,7 @@ func (c TempoCurve) TicksForDuration(seconds float64) int64 {
 		k := float64(60000.0 / float64(seq.PPQ))
 		a, b := pts[i].milli, endMilli
 		exponent := float64(remaining * float64(b-a)) / float64(k*float64(segTicks))
-		bs := a * detmath.Exp(exponent)
+		bs := float64(a * detmath.Exp(exponent))
 		s := float64(segTicks) * float64(bs-a) / float64(b-a)
 		if s < 0 {
 			s = 0

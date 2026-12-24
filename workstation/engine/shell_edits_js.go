@@ -371,8 +371,13 @@ func shellEnginesKept(wrapper js.Value, markup string) bool {
 	for i := 0; i < mounts.Length(); i++ {
 		// data-engine-props hashes the props the engine mounted with, without
 		// its revision fields. A change means only a remount brings them.
-		props := workspaceAttr(mounts.Index(i), "data-engine-props")
-		if !strings.Contains(markup, `id="`+workspaceAttr(mounts.Index(i), "id")+`"`) || props != "" && !strings.Contains(markup, `data-engine-props="`+props+`"`) {
+		mount := mounts.Index(i)
+		props := workspaceAttr(mount, "data-engine-props")
+		// The automation curve reads its current props from the patched DOM
+		// in its workspaceUpdated hook. A saved curve changes its props hash
+		// while keeping the same mount and bindings.
+		updatesInPlace := workspaceAttr(mount, "data-gosx-engine") == "CicadaAutomationCurve"
+		if !strings.Contains(markup, `id="`+workspaceAttr(mount, "id")+`"`) || !updatesInPlace && props != "" && !strings.Contains(markup, `data-engine-props="`+props+`"`) {
 			return false
 		}
 	}
@@ -436,9 +441,14 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 	foreign := job.method == methodGet && (projection.Revision != u.own.Revision || projection.SourceRevision != u.own.SourceRevision || projection.Generation != u.own.Generation)
 	wrappers := domCall(u.root, "querySelectorAll", "[data-update-region]")
 	for i := 0; i < wrappers.Length(); i++ {
-		// The pair names the saved state: a save to another project file
-		// moves only the source revision, and forms carry both.
-		if wrapper := wrappers.Index(i); workspaceAttr(wrapper, "data-region-revision") != projection.Revision || workspaceAttr(wrapper, "data-region-source-revision") != projection.SourceRevision {
+		// Undo followed by Redo can restore both hashes at a newer generation.
+		// Until the first patch, a region shares the initial page generation.
+		wrapper := wrappers.Index(i)
+		generation := workspaceAttr(wrapper, "data-region-generation")
+		if generation == "" {
+			generation = u.own.Generation
+		}
+		if workspaceAttr(wrapper, "data-region-revision") != projection.Revision || workspaceAttr(wrapper, "data-region-source-revision") != projection.SourceRevision || generation != projection.Generation {
 			domSet(wrapper, "data-region-stale", "")
 			if foreign {
 				domSet(wrapper, "data-region-foreign", "")

@@ -833,6 +833,23 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 	if mutation.HistoryDetail != "" {
 		edit.Label = mutation.HistoryDetail
 	}
+	if hook.historyError {
+		// An auxiliary file may have been edited since the history entry was
+		// recorded. Refuse before staging a durable transaction: that file
+		// cannot be restored to the transaction's expected before revision.
+		for _, file := range mutation.Files {
+			currentFile, readErr := os.ReadFile(file.Path)
+			if os.IsNotExist(readErr) && file.Before == nil {
+				currentFile, readErr = nil, nil
+			}
+			if readErr == nil && (!bytes.Equal(currentFile, file.Before) || (currentFile == nil) != (file.Before == nil)) {
+				readErr = fmt.Errorf("%s changed during source edit", filepath.Base(file.Path))
+			}
+			if readErr != nil {
+				return fail(http.StatusConflict, map[string]any{"error": fmt.Sprintf("history file write failed: %s: %v; rollback: <nil>", jsonPath(file.Path), readErr)})
+			}
+		}
+	}
 	var tx editlog.PendingTransaction
 	// Keep the watcher outside the entire exchange, auxiliary write/rollback
 	// and activation. All mutation routes use this shared commit tail.
@@ -911,13 +928,24 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 			hook.checkpoint(takejournal.AuxiliaryFileSwapped)
 		}
 	}); err != nil {
-		_, _, rollbackErr := studioWriteIfRevision(s.path, current, info.Mode().Perm(), studioRevision(updated), nil)
+		rolledBack, _, rollbackErr := studioWriteIfRevision(s.path, current, info.Mode().Perm(), studioRevision(updated), nil)
+		if !rolledBack && rollbackErr == nil {
+			rollbackErr = fmt.Errorf("score changed during rollback; reload before saving")
+		}
 		message := "source auxiliary write failed: " + err.Error()
 		if rollbackErr != nil {
 			message += "; source rollback failed: " + rollbackErr.Error()
 		}
 		if tx.ID != "" {
 			if discardErr := editlog.DiscardRequestTransaction(s.path, tx); discardErr != nil {
+				if hook.historyError {
+					// An outside write after staging can prevent a safe discard.
+					// Keep the pending record and report both failures.
+					return fail(http.StatusConflict, map[string]any{
+						"code": "write", "recovery_pending": true, "operation_id": tx.ID,
+						"error": fmt.Sprintf("history file write failed: %v; rollback: %v; pending publication retained: %v", err, rollbackErr, discardErr),
+					})
+				}
 				return fail(500, map[string]any{"code": "write", "error": discardErr.Error()})
 			}
 		}

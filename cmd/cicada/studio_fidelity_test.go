@@ -291,6 +291,13 @@ func TestUndoAuxiliaryWriteFailureKeepsHistoryErrorText(t *testing.T) {
 	if undo.Code != 409 || !strings.Contains(undo.Body.String(), "history file write failed: ") || !strings.Contains(undo.Body.String(), "; rollback: ") {
 		t.Fatalf("undo error text: %d %s", undo.Code, undo.Body.String())
 	}
+	after, err := os.ReadFile(score)
+	if err != nil || !bytes.Equal(after, content) {
+		t.Fatalf("failed undo changed the score: %v", err)
+	}
+	if _, found, err := editlog.LoadPendingTransaction(score); err != nil || found {
+		t.Fatalf("failed undo left a pending publication: found=%v err=%v", found, err)
+	}
 }
 
 func TestFileSessionsGetSessionIDs(t *testing.T) {

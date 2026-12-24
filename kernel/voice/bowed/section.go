@@ -83,15 +83,15 @@ func sectionAvalanche(z uint64) uint64 {
 // sectionHash01 maps (seed, domain, desk) to a deterministic [0,1).
 func sectionHash01(seed, domain uint64, desk int) float64 {
 	z := sectionAvalanche(seed ^ domain ^ (uint64(desk+1) * 0x9e3779b97f4a7c15))
-	return float64(z>>11) * (1.0 / 9007199254740992.0)
+	return float64(float64(z>>11) * (1.0 / 9007199254740992.0))
 }
 
 func sectionNextUnit01(state *uint64) float64 {
 	*state += 0x9e3779b97f4a7c15
-	return float64(sectionAvalanche(*state)>>11) * (1.0 / 9007199254740992.0)
+	return float64(float64(sectionAvalanche(*state)>>11) * (1.0 / 9007199254740992.0))
 }
 
-func sectionNextSigned(state *uint64) float64 { return 2*sectionNextUnit01(state) - 1 }
+func sectionNextSigned(state *uint64) float64 { return float64(2*sectionNextUnit01(state)) - 1 }
 
 // sectionTickAlpha is the AR(1) coefficient for tau (ms) on the
 // 64-frame tick grid.
@@ -260,7 +260,7 @@ func NewSection(sampleRate int, profile Profile, cfg SectionConfig, seed uint64)
 		lastVel:    0.8,
 		gainAlpha:  float32(1 - detmath.Exp(-1/(0.025*float64(sampleRate)))),
 	}
-	tauSharedMS := 300 + 400*sectionHash01(seed, sectionDomainSharedPress, 0)
+	tauSharedMS := 300 + float64(400*sectionHash01(seed, sectionDomainSharedPress, 0))
 	s.aShared = sectionTickAlpha(s.sampleRate, tauSharedMS)
 	s.sharedScale = float32(0.035) / sectionExpectedStd(s.aShared)
 	s.sharedInitRNG = sectionAvalanche(seed ^ sectionDomainSharedPress)
@@ -273,18 +273,18 @@ func NewSection(sampleRate int, profile Profile, cfg SectionConfig, seed uint64)
 		d.initRNG = sectionAvalanche(seed ^ sectionDomainRNG ^ (uint64(i+1) * 0x9e3779b97f4a7c15))
 		d.rng = d.initRNG
 
-		tauPressMS := 250 + 550*sectionHash01(seed, sectionDomainPressure, i)
-		tauTiltMS := 200 + 500*sectionHash01(seed, sectionDomainTilt, i)
-		tauTuneMS := 600 + 1200*sectionHash01(seed, sectionDomainTuning, i)
+		tauPressMS := 250 + float64(550*sectionHash01(seed, sectionDomainPressure, i))
+		tauTiltMS := 200 + float64(500*sectionHash01(seed, sectionDomainTilt, i))
+		tauTuneMS := 600 + float64(1200*sectionHash01(seed, sectionDomainTuning, i))
 		d.aPress = sectionTickAlpha(s.sampleRate, tauPressMS)
 		d.aTilt = sectionTickAlpha(s.sampleRate, tauTiltMS)
 		d.aTune = sectionTickAlpha(s.sampleRate, tauTuneMS)
 		d.pressScale = float32(0.05) / sectionExpectedStd(d.aPress)
 		d.tiltScale = float32(0.055) / sectionExpectedStd(d.aTilt)
-		tuneRMS := float32(1.2 + 1.6*sectionHash01(seed, sectionDomainTuning^0x51ab, i))
+		tuneRMS := float32(1.2 + float64(1.6*sectionHash01(seed, sectionDomainTuning^0x51ab, i)))
 		d.tuneScale = tuneRMS / sectionExpectedStd(d.aTune)
 
-		mag := float32(1 + 3*sectionHash01(seed, sectionDomainStaticTune, i))
+		mag := float32(1 + float64(3*sectionHash01(seed, sectionDomainStaticTune, i)))
 		if sectionHash01(seed, sectionDomainStaticTune^0x51ab, i) < 0.5 {
 			mag = -mag
 		}
@@ -292,16 +292,16 @@ func NewSection(sampleRate int, profile Profile, cfg SectionConfig, seed uint64)
 
 		if profile == ProfileContrabass {
 			// Gentler vibrato on the big instrument.
-			d.vibDepth = float32(7 + 5*sectionHash01(seed, sectionDomainVibrato, i))
-			d.vibRate = float32(4.9 + 1.5*sectionHash01(seed, sectionDomainVibrato^0x51ab, i))
-			d.vibDelay = float32(110 + 250*sectionHash01(seed, sectionDomainVibrato^0x9e37, i))
+			d.vibDepth = float32(7 + float64(5*sectionHash01(seed, sectionDomainVibrato, i)))
+			d.vibRate = float32(4.9 + float64(1.5*sectionHash01(seed, sectionDomainVibrato^0x51ab, i)))
+			d.vibDelay = float32(110 + float64(250*sectionHash01(seed, sectionDomainVibrato^0x9e37, i)))
 		} else {
-			d.vibDepth = float32(14 + 12*sectionHash01(seed, sectionDomainVibrato, i))
-			d.vibRate = float32(4.9 + 1.5*sectionHash01(seed, sectionDomainVibrato^0x51ab, i))
-			d.vibDelay = float32(110 + 250*sectionHash01(seed, sectionDomainVibrato^0x9e37, i))
+			d.vibDepth = float32(14 + float64(12*sectionHash01(seed, sectionDomainVibrato, i)))
+			d.vibRate = float32(4.9 + float64(1.5*sectionHash01(seed, sectionDomainVibrato^0x51ab, i)))
+			d.vibDelay = float32(110 + float64(250*sectionHash01(seed, sectionDomainVibrato^0x9e37, i)))
 		}
 		// Slow AR(1) wander of the vibrato rate (±0.25 Hz std).
-		tauVibMS := 1200 + 1800*sectionHash01(seed, sectionDomainVibRate, i)
+		tauVibMS := 1200 + float64(1800*sectionHash01(seed, sectionDomainVibRate, i))
 		d.aVib = sectionTickAlpha(s.sampleRate, tauVibMS)
 		d.vibRateScale = float32(0.25) / sectionExpectedStd(d.aVib)
 
@@ -312,45 +312,45 @@ func NewSection(sampleRate int, profile Profile, cfg SectionConfig, seed uint64)
 		d.phraseSeed = phraseSeed
 		d.voice.SetSeed(phraseSeed)
 
-		d.bodyScale = float32(0.90 + 0.20*sectionHash01(seed, sectionDomainTimbre, i))
-		d.brightScale = float32(0.85 + 0.31*sectionHash01(seed, sectionDomainTimbre^0x51ab, i))
-		d.attackScale = float32(0.80 + 0.50*sectionHash01(seed, sectionDomainTimbre^0x9e37, i))
+		d.bodyScale = float32(0.90 + float64(0.20*sectionHash01(seed, sectionDomainTimbre, i)))
+		d.brightScale = float32(0.85 + float64(0.31*sectionHash01(seed, sectionDomainTimbre^0x51ab, i)))
+		d.attackScale = float32(0.80 + float64(0.50*sectionHash01(seed, sectionDomainTimbre^0x9e37, i)))
 		uRel := sectionHash01(seed, sectionDomainReleaseScale, i)
 		switch profile {
 		case ProfileViola:
-			d.releaseScale = float32(0.82 + 0.34*uRel)
+			d.releaseScale = float32(0.82 + float64(0.34*uRel))
 		case ProfileCello:
-			d.releaseScale = float32(0.95 + 0.40*uRel)
+			d.releaseScale = float32(0.95 + float64(0.40*uRel))
 		case ProfileContrabass:
-			d.releaseScale = float32(1.05 + 0.40*uRel)
+			d.releaseScale = float32(1.05 + float64(0.40*uRel))
 		default:
-			d.releaseScale = float32(0.78 + 0.30*uRel)
+			d.releaseScale = float32(0.78 + float64(0.30*uRel))
 		}
 		d.voice.SetTimbreVariation(d.bodyScale, d.brightScale, d.attackScale)
 		d.voice.SetReleaseScale(d.releaseScale)
 		// Asynchronous bow travel per desk, so stroke reversals
 		// never synchronise across the section.
-		d.voice.SetBowStroke(float32(1.05+1.30*sectionHash01(seed, sectionDomainBowStroke, i)), float32(sectionHash01(seed, sectionDomainBowInitial, i)))
+		d.voice.SetBowStroke(float32(1.05+float64(1.30*sectionHash01(seed, sectionDomainBowStroke, i))), float32(sectionHash01(seed, sectionDomainBowInitial, i)))
 		d.voice.turnEnv = 0.55
 		// Per-desk control lags: pressure and dynamic-gain changes
 		// swell asynchronously across players instead of pulsing
 		// together on a chord-change step. Stratified over the full
 		// v25 ranges: pressure 25..190 ms, dynamic gain 40..250 ms.
-		d.pressTauMS = float32(25 + 165*sectionHash01(seed, sectionDomainPressLag, i))
-		d.dynTauMS = float32(40 + 210*sectionHash01(seed, sectionDomainDynLag, i))
+		d.pressTauMS = float32(25 + float64(165*sectionHash01(seed, sectionDomainPressLag, i)))
+		d.dynTauMS = float32(40 + float64(210*sectionHash01(seed, sectionDomainDynLag, i)))
 		d.voice.SetControlLag(d.pressTauMS, d.dynTauMS)
 		// Seeded per-desk rosin catch: each chair catches the string
 		// with a distinct tactile bite strength and decay.
-		d.catchGain = float32(0.55 + 1.25*sectionHash01(seed, sectionDomainBowCatch, i))
-		d.catchDecayMS = float32(28 + 44*sectionHash01(seed, sectionDomainCatchDecay, i))
+		d.catchGain = float32(0.55 + float64(1.25*sectionHash01(seed, sectionDomainBowCatch, i)))
+		d.catchDecayMS = float32(28 + float64(44*sectionHash01(seed, sectionDomainCatchDecay, i)))
 		d.voice.SetBowCatch(d.catchGain, d.catchDecayMS)
 		// Seeded per-desk swell contour for sustained notes.
-		d.swellTauMS = float32(650 + 1550*sectionHash01(seed, sectionDomainSwellTau, i))
+		d.swellTauMS = float32(650 + float64(1550*sectionHash01(seed, sectionDomainSwellTau, i)))
 		d.aSwell = sectionTickAlpha(s.sampleRate, float64(d.swellTauMS))
-		d.swellAmp = float32(0.05 + 0.07*sectionHash01(seed, sectionDomainSwell, i))
+		d.swellAmp = float32(0.05 + float64(0.07*sectionHash01(seed, sectionDomainSwell, i)))
 		d.swellScale = d.swellAmp / sectionExpectedStd(d.aSwell)
-		d.edgeBias = float32(-0.08 + 0.16*sectionHash01(seed, sectionDomainEdgeBias, i))
-		d.edgeRiseMS = clamp(d.voice.spec.EdgeRiseMS*float32(0.85+0.35*sectionHash01(seed, sectionDomainEdgeBias^0x51ab, i)), 25, 90)
+		d.edgeBias = float32(-0.08 + float64(0.16*sectionHash01(seed, sectionDomainEdgeBias, i)))
+		d.edgeRiseMS = clamp(d.voice.spec.EdgeRiseMS*float32(0.85+float64(0.35*sectionHash01(seed, sectionDomainEdgeBias^0x51ab, i))), 25, 90)
 
 		if cfg.Desks == 1 {
 			d.pan = 0
@@ -442,7 +442,7 @@ func (s *Section) ActiveDesks() int {
 // pEff is a desk's effective bow pressure: phrase pressure plus
 // shared and individual AR(1) bow wander.
 func (s *Section) pEff(d *sectionDesk) float32 {
-	return clamp01(s.pPhrase + 0.35*s.sharedCurr*s.sharedScale + d.pressCurr*d.pressScale)
+	return clamp01(s.pPhrase + float32(0.35*s.sharedCurr*s.sharedScale) + float32(d.pressCurr*d.pressScale))
 }
 
 // applyExpressionToDesk pushes the stored phrase expression (with
@@ -453,32 +453,32 @@ func (s *Section) applyExpressionToDesk(d *sectionDesk) {
 	}
 	d.voice.SetDynamic(s.dynamic)
 	d.voice.SetPressure(s.pEff(d))
-	d.voice.SetEdge(clamp01(s.edge + d.edgeBias + d.tiltCurr*d.tiltScale))
+	d.voice.SetEdge(clamp01(s.edge + d.edgeBias + float32(d.tiltCurr*d.tiltScale)))
 	if d.edgeRiseMS > 0 {
 		d.voice.SetEdgeRiseMS(d.edgeRiseMS)
 	}
 	d.voice.SetPitchBendCents(s.bend)
-	d.voice.SetVibrato(d.vibDepth, clamp(d.vibRate+d.vibRateCurr*d.vibRateScale, 0.5, 12), d.vibDelay)
-	d.voice.SetDetuneCents(clamp(d.staticCents+d.tuneCurr*d.tuneScale, -100, 100))
+	d.voice.SetVibrato(d.vibDepth, clamp(d.vibRate+float32(d.vibRateCurr*d.vibRateScale), 0.5, 12), d.vibDelay)
+	d.voice.SetDetuneCents(clamp(d.staticCents+float32(d.tuneCurr*d.tuneScale), -100, 100))
 }
 
 // advanceTicks steps every AR(1) bow state by one 64-frame tick and
 // pushes the refreshed expression into every desk voice.
 func (s *Section) advanceTicks() {
 	u := float32(sectionNextSigned(&s.sharedRNG))
-	s.sharedCurr = s.aShared*s.sharedCurr + (1-s.aShared)*u
+	s.sharedCurr = float32(s.aShared*s.sharedCurr) + float32((1-s.aShared)*u)
 	for i := 0; i < s.cfg.Desks; i++ {
 		d := &s.desks[i]
 		u = float32(sectionNextSigned(&d.rng))
-		d.pressCurr = d.aPress*d.pressCurr + (1-d.aPress)*u
+		d.pressCurr = float32(d.aPress*d.pressCurr) + float32((1-d.aPress)*u)
 		u = float32(sectionNextSigned(&d.rng))
-		d.tiltCurr = d.aTilt*d.tiltCurr + (1-d.aTilt)*u
+		d.tiltCurr = float32(d.aTilt*d.tiltCurr) + float32((1-d.aTilt)*u)
 		u = float32(sectionNextSigned(&d.rng))
-		d.tuneCurr = d.aTune*d.tuneCurr + (1-d.aTune)*u
+		d.tuneCurr = float32(d.aTune*d.tuneCurr) + float32((1-d.aTune)*u)
 		u = float32(sectionNextSigned(&d.rng))
-		d.vibRateCurr = d.aVib*d.vibRateCurr + (1-d.aVib)*u
+		d.vibRateCurr = float32(d.aVib*d.vibRateCurr) + float32((1-d.aVib)*u)
 		u = float32(sectionNextSigned(&d.rng))
-		d.swellCurr = d.aSwell*d.swellCurr + (1-d.aSwell)*u
+		d.swellCurr = float32(d.aSwell*d.swellCurr) + float32((1-d.aSwell)*u)
 		s.applyExpressionToDesk(d)
 	}
 }
@@ -667,7 +667,7 @@ func (s *Section) applyChord(notes []int, vel float32, join bool) {
 		d.midiNote = pitch
 		n := float64(groupCount[slotGroup[slot]])
 		rho := float64(s.cfg.CorrelationRho)
-		d.targetGain = float32(1 / detmath.Pow(n+rho*n*(n-1), 0.5))
+		d.targetGain = float32(1 / detmath.Pow(n+float64(rho*n*(n-1)), 0.5))
 		d.releasePending = false
 		d.releaseDelay = 0
 		d.releaseCutoff = false
@@ -702,7 +702,7 @@ func (s *Section) applyChord(notes []int, vel float32, join bool) {
 			d.voice.ContinueHold(effVel)
 		} else if movingActive {
 			u := sectionHash01(s.seed+s.phraseSeq+uint64(dIdx)+0x6a6f696e, sectionDomainJoinDelay, dIdx)
-			d.joinDelay = int((10 + 38*u) * 0.001 * s.sampleRate)
+			d.joinDelay = int((10 + float64(38*u)) * 0.001 * s.sampleRate)
 			if d.joinDelay < 1 {
 				d.joinDelay = 1
 			}
@@ -722,7 +722,7 @@ func (s *Section) applyChord(notes []int, vel float32, join bool) {
 			totalBaseMS := 0.0
 			if sectionCold {
 				baseMS := [ProfileCount]float64{0, 22, 34, 52}[s.profile]
-				pitchLagMS := float64(clamp01(float32(69-pitch)/24.0)) * 10.0
+				pitchLagMS := float64(float64(clamp01(float32(69-pitch)/24.0)) * 10.0)
 				totalBaseMS = baseMS + pitchLagMS
 				if totalBaseMS > 60.0 {
 					totalBaseMS = 60.0
@@ -743,7 +743,7 @@ func (s *Section) applyChord(notes []int, vel float32, join bool) {
 				}
 			} else {
 				u := sectionHash01(s.seed+s.phraseSeq+uint64(dIdx)+0x61746b, sectionDomainAttackDelay, dIdx)
-				d.attackDelay = int((totalBaseMS + 24*u) * 0.001 * s.sampleRate)
+				d.attackDelay = int((totalBaseMS + float64(24*u)) * 0.001 * s.sampleRate)
 				d.attackPending = true
 				d.attackNote = pitch
 				d.attackVel = effVel
@@ -827,7 +827,7 @@ func (s *Section) Retongue(vel float32) {
 			d.voice.Retongue(vel)
 		} else {
 			u := sectionHash01(s.seed+s.phraseSeq+uint64(i)+0x7265746f, sectionDomainRetongueDelay, i)
-			d.retongueDelay = int((1 + 5*u) * 0.001 * s.sampleRate)
+			d.retongueDelay = int((1 + float64(5*u)) * 0.001 * s.sampleRate)
 			if d.retongueDelay < 1 {
 				d.retongueDelay = 1
 			}
@@ -873,22 +873,22 @@ func (s *Section) Release(cutoff bool) {
 		if cutoff {
 			switch s.profile {
 			case ProfileCello:
-				delayMS = 14 + 24*u
+				delayMS = 14 + float64(24*u)
 			case ProfileContrabass:
-				delayMS = 18 + 30*u
+				delayMS = 18 + float64(30*u)
 			default:
-				delayMS = 10 + 18*u
+				delayMS = 10 + float64(18*u)
 			}
 		} else {
 			switch s.profile {
 			case ProfileViola:
-				delayMS = 24 + 54*u + 22*remBow
+				delayMS = 24 + float64(54*u) + float64(22*remBow)
 			case ProfileCello:
-				delayMS = 52 + 72*u + 34*remBow
+				delayMS = 52 + float64(72*u) + float64(34*remBow)
 			case ProfileContrabass:
-				delayMS = 78 + 82*u + 38*remBow
+				delayMS = 78 + float64(82*u) + float64(38*remBow)
 			default:
-				delayMS = 16 + 48*u + 18*remBow
+				delayMS = 16 + float64(48*u) + float64(18*remBow)
 			}
 		}
 		d.releaseDelay = int(delayMS * 0.001 * s.sampleRate)
@@ -991,10 +991,10 @@ func (s *Section) ProcessStereo(left, right []float32) {
 			if !d.sounding {
 				continue
 			}
-			d.gain += s.gainAlpha * (d.targetGain - d.gain)
+			d.gain += float32(s.gainAlpha * (d.targetGain - d.gain))
 			sample := d.voice.Next() * d.gain * s.deskSwellGain(d, swellRamp)
-			sumL += sample * d.gainL
-			sumR += sample * d.gainR
+			sumL += float32(sample * d.gainL)
+			sumR += float32(sample * d.gainR)
 			if !d.active && !d.attackPending && !d.releasePending &&
 				d.voice.ampEnv < 1e-7 && d.voice.bowEngage < 1e-4 {
 				d.sounding = false

@@ -26,11 +26,17 @@
     }
     throw new Error('Timed out: ' + label);
   };
-  const ready = () => wait(() => window.__gosx?.ready && document.querySelector('#studio-shell[data-shell-actions=ready]') && !document.querySelector('form[data-gosx-form-state=pending],form[data-gosx-form-state=submitting]'), 'managed forms');
+  const ready = () => wait(() => window.__gosx?.ready && document.querySelector('#studio-shell[data-shell-actions=ready]') && !document.querySelector('#studio-shell[aria-busy=true],form[data-gosx-form-state=pending],form[data-gosx-form-state=submitting]'), 'managed forms');
   const click = (selector, scope = document) => {
     const node = scope.querySelector(selector);
     if (!node || node.disabled) throw new Error('Unavailable control: ' + selector);
     node.click();
+  };
+  const startRecording = async () => {
+    // The transport can be playing while the recorder is still rebinding after Redo.
+    const selector = '[data-automation-record-command=start]';
+    await wait(() => document.querySelector(selector)?.disabled === false, 'recorder binding');
+    click(selector);
   };
   const input = (node, value) => {
     node.value = value;
@@ -77,8 +83,7 @@
         case 4: {
           await wait(() => document.querySelector('.automation-recording [name=path]')?.value === 'danilo.level', 'vocal automation');
           click('#transport-form button[value=play]'); await wait(async () => (await read('transport')).playing, 'native playback');
-          await wait(() => !document.querySelector('[data-automation-record-command=start]')?.disabled, 'recorder binding');
-          click('[data-automation-record-command=start]'); await wait(async () => (await read('automation/recording')).recording?.active, 'recording pass');
+          await startRecording(); await wait(async () => (await read('automation/recording')).recording?.active, 'recording pass');
           const slider = document.querySelector('[data-automation-record-value]');
           await wait(() => !slider.disabled, 'perform control');
           for (const value of ['-18', '-5', '-11']) {
@@ -105,12 +110,12 @@
           phase(8); break;
         case 8: {
           click('#transport-form button[value=play]'); await wait(async () => (await read('transport')).playing, 'replacement playback');
-          click('[data-automation-record-command=start]');
+          await startRecording();
           await wait(() => /Replace saved curve/.test(document.querySelector('[data-automation-record-status]')?.textContent), 'explicit replacement required');
           if ((await read('automation/recording')).recording) throw new Error('Existing lane was silently replaced');
           const replace = document.querySelector('.automation-recording [name=replace]'); replace.checked = true; replace.dispatchEvent(new Event('change', {bubbles: true}));
-          click('[data-automation-record-command=start]'); await wait(async () => (await read('automation/recording')).recording?.active, 'replacement pass');
-          await wait(() => !document.querySelector('[data-automation-record-command=discard]')?.disabled, 'discard control');
+          await startRecording(); await wait(async () => (await read('automation/recording')).recording?.active, 'replacement pass');
+          await wait(() => document.querySelector('[data-automation-record-command=discard]')?.disabled === false, 'discard control');
           click('[data-automation-record-command=discard]'); await wait(async () => !(await read('automation/recording')).recording, 'discarded pass');
           click('#transport-form button[value=stop]');
           if ((await read('state')).source !== state.recorded) throw new Error('Discard changed the saved song');
@@ -119,7 +124,18 @@
         }
         case 9: {
           await saved(source => source === state.recorded);
-          const form = document.querySelector('#score form[action$="/__actions/source"]');
+          // A collapsed Code pane can still show the version from before Undo/Redo.
+          if (!document.querySelector('#studio-code > details')?.open) {
+            click('.shell-pane-toggle[data-pane=code][data-pane-action=show]');
+          }
+          const codeForm = () => document.querySelector('#score form[action$="/__actions/source"]');
+          await wait(() => {
+            const form = codeForm();
+            const generation = document.querySelector('#undo-form input[name=generation]')?.value;
+            return generation && form?.querySelector('[name=generation]')?.value === generation &&
+              form.querySelector('textarea')?.value === state.recorded;
+          }, 'Code pane at the restored generation');
+          const form = codeForm();
           if (!form?.querySelector('[name=source_revision]')?.value) throw new Error('Code save missing project revision');
           input(form.querySelector('textarea'), state.recorded.replace(/^tempo 116$/m, 'tempo 112'));
           phase(10); click('button[type=submit]', form); break;
