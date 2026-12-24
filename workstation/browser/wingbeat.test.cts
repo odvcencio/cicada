@@ -212,13 +212,23 @@ test(
     assert.equal(wav.length, 44 + 8 * recovered.saved_samples);
     assert.deepEqual(fs.readFileSync(path.join(cwd, "main.cicada")), score);
 
-    // Reuse this test's recovered WAV as an older two-track export.
+    // Split the recovered WAV into two aligned parts of an older two-track export.
     // The real Studio write gate, take journal and waveform API handle it.
     const id = "ABCD2345EFGH2345IJKL2345MN";
     const set = path.join(exportsDir, "wingbeat-" + id);
     fs.mkdirSync(set);
-    for (const file of ["program.wav", "track-01-Keys.wav", "track-02-Room.wav"])
-      fs.writeFileSync(path.join(set, file), wav);
+    const middle = 44 + Math.floor(recovered.saved_samples / 2) * 8;
+    const splitFiles: string[] = [];
+    for (const [n, pcm] of [wav.subarray(44, middle), wav.subarray(middle)].entries()) {
+      const piece = Buffer.concat([wav.subarray(0, 44), pcm]);
+      piece.writeUInt32LE(piece.length - 8, 4);
+      piece.writeUInt32LE(pcm.length, 40);
+      for (const stem of ["program", "track-01-Keys", "track-02-Room"]) {
+        const file = stem + "-00" + (n + 1) + ".wav";
+        fs.writeFileSync(path.join(set, file), piece);
+        splitFiles.push("exports/wingbeat-" + id + "/" + file);
+      }
+    }
     await page.locator("#wb-lane-toggle").click();
     const apply = page.locator("#wb-lane-apply");
     const expectPanel = async (el: typeof apply) =>
@@ -227,6 +237,7 @@ test(
       });
     await expectPanel(page.locator("#wb-lane-apply:enabled"));
     assert.equal(await page.locator("#wb-lane-group").inputValue(), id);
+    assert.match(await page.locator("#wb-lane-rate").innerText(), /2 parts/);
     await apply.click();
     await expectPanel(page.locator("#wb-lane-detail", { hasText: "Placed in arrangement" }));
     const rail = page.locator(".wb-rail").first();
@@ -245,6 +256,8 @@ test(
     await expectPanel(page.locator("#wb-lane-detail", { hasText: "Comp saved" }));
     const retained = agent({ mode: "lanes" }).groups.find((g) => g.id === id);
     assert.equal(retained.tracks.length, 2);
+    assert.equal(retained.parts, 2);
+    assert.equal(retained.frames, recovered.saved_samples);
     for (const lane of retained.tracks) assert.deepEqual(lane.selected[1], { from: a, to: b });
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(retained.tracks.some((t) => t.track === "keys-in"));
@@ -308,6 +321,11 @@ test(
             else routing.tracks[i] = track;
           } else if (payload.mode === "unroute") routing.tracks.splice(i, 1);
           else routing.tracks[i].armed = payload.mode === "arm";
+          return route.fulfill({ json: fixture });
+        }
+        if (payload.mode === "finish_audio") {
+          fixture.movie = { ...fixture.movie, id, state: "ready", files: splitFiles };
+          fixture.cue.recording = false;
           return route.fulfill({ json: fixture });
         }
         const routed = payload.mode === "multitrack" && !payload.input;
@@ -406,6 +424,7 @@ test(
     if (env.CICADA_WINGBEAT_ROUTES_MOBILE)
       await page.locator("#wingbeat").screenshot({ path: env.CICADA_WINGBEAT_ROUTES_MOBILE });
     await page.setViewportSize({ width: 1390, height: 900 });
+    await page.locator("#wb-part-length").selectOption("600");
     await page.locator("#wb-punch-on").check();
     await page.locator("#wb-punch-from").fill("240");
     await page.locator("#wb-punch-to").fill("840");
@@ -422,6 +441,16 @@ test(
     assert.equal(await row("Vocal").locator(".wb-arm").isDisabled(), true);
     if (env.CICADA_WINGBEAT_ROUTES_UI)
       await page.locator("#wingbeat").screenshot({ path: env.CICADA_WINGBEAT_ROUTES_UI });
+    await page.locator("#wb-audio").click();
+    const picker = page.locator("#wb-files select");
+    await picker.waitFor();
+    assert.equal(posted.part_seconds, 600);
+    assert.equal(posted.mode, "finish_audio");
+    assert.equal(await page.locator("#wb-files a").count(), 3);
+    await picker.selectOption({ index: 1 });
+    const room = page.locator("#wb-files a").last();
+    assert.equal(await room.innerText(), "track-02-Room-002.wav");
+    assert.match(await room.getAttribute("href"), /track=5$/);
     assert.deepEqual(errors, []);
   },
 );

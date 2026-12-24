@@ -2670,7 +2670,7 @@ change the playback mixer.
 
 The snapshot in `movie.input.routes` contains only armed tracks.
 `movie.input.track_peaks` reports each track's peak after gain in the
-same order while recording. `finish` or `finish_audio` writes one dry WAV
+same order while recording. By default `finish` or `finish_audio` writes one dry WAV
 per armed track, in routing order after `program.wav`. The first track
 in the example produces `track-01-keys.wav`. Recovery uses the captured
 routes even after a device change. Saved routes belong to the workspace
@@ -2686,7 +2686,12 @@ set. `busy` means a job is using the controls. A request with an explicit
 Call `studio_sound` with `{"action":"wingbeat","mode":"lanes"}`.
 The `cicada.wingbeat.lanes.v1` reply lists multitrack exports and
 retained passes for the open score in `groups`. Each group lists
-`id`, `sample_rate`, `start`, `end`, `retained` and `tracks`. Check
+`id`, `sample_rate`, `frames`, `parts`, `start`, `end`, `retained` and `tracks`.
+Before placement, `part_frames` lists frame counts in order. Each track's
+`files` lists its WAV names in the same order. `file` names the first one.
+Place the group once. All parts become one retained take per input, so
+a single comp can cross a file boundary. If a part is missing, reordered
+or misaligned, restore the complete export and refresh `lanes`. Check
 `error` and the target track names. An input named `Keys` targets
 `keys`. If `keys` is an instrument, the target is `keys-in`. A leading
 digit gets the prefix `in-`. The stereo program stays out of the score.
@@ -2743,6 +2748,22 @@ export writes `mix.wav`. Multitrack export writes `program.wav` and one mono
 WAV per directly selected input or one WAV per armed track, with timing correction and unity gain. `input_gain`
 affects the movie mix. Read `movie.files` for the WAV paths relative to the
 score. Long WAVs split into numbered parts at common sample boundaries.
+
+To split a multitrack export every 30 minutes, send
+
+```json
+{"action":"wingbeat","mode":"finish_audio","take_id":"<movie.id>","part_seconds":1800}
+```
+
+`finish`, `finish_audio`, `recover` and `recover_audio` accept `part_seconds`
+in multiples of 0.5 seconds. Zero or omission uses the largest safe RIFF
+part. The RIFF limit always takes precedence. The movie stays continuous.
+`movie.files` lists the program followed by its inputs for each part,
+starting with `program-001.wav` and `track-01-keys-001.wav` for the example
+above. If the split would exceed 1,024 WAV files, retry recovery with
+longer parts. Comp prints and retained takes use RF64 above the RIFF limit.
+The agent bridge allows up to one hour for `place` and `comp`. Reuse
+the original request ID and preconditions to check an interrupted write.
 
 After a crash, failed write or cancelled render, open the same workspace
 and ask `studio_sound` for its interrupted sets.

@@ -747,6 +747,14 @@ your interface in **Audio**, enable input and apply the settings.
    or **Finish & export** to include the movie. For this setup you get
    `program.wav`, `track-01-Vocal.wav` and `track-02-Keys.wav`.
 
+For a long set, leave **WAV parts** on **Auto** to split just before the
+stereo WAV reaches the RIFF size limit, or choose 10, 30 or 60 minutes.
+The setting applies when you finish or recover a multitrack set. Every
+track splits at the same sample. The movie stays in one piece. Choose a
+part in **Last WAV export** to download its program and inputs. If a
+split would produce more than 1,024 WAV files, recover the original set
+with longer parts or **Auto**.
+
 Track names can match score tracks or identify new recording tracks.
 Export leaves the score alone. **Edit** changes an assignment
 and disarms it on save. **Remove** clears the assignment. Routing stays
@@ -791,14 +799,16 @@ Track names become lowercase. An instrument named `bass` keeps playing
 and the recording goes to `bass-in`. The first recorded transport tick
 anchors all tracks. A seek or loop during recording stays in the linear
 performance. Older exports without timing metadata start at tick zero.
-Studio reads complete, unsplit multitrack folders in `exports/` beside
-the score. After placement, it uses the retained copies in the project.
+Keep all numbered WAVs and `lanes.json` together under `exports/` beside
+the score. Studio checks each part against its stereo program before
+placement. It joins the dry parts into one retained take per track. You
+can punch or comp across a split and reopen the project without the export.
 
 Use the recorded tempo, meter and sample rate. Stereo comps preserve
-both channels and use fixed timing. A printed comp can contain up to
-64 MiB of sample data, about 175 seconds of stereo or 350 seconds of
-mono at 48 kHz. For a long recording, choose a shorter range before
-placement. The project playback limits also apply.
+both channels and use fixed timing. Studio prints in blocks and uses RF64
+when the audio outgrows a standard WAV. Allow disk space for the originals,
+retained copies and new prints. Placement stops at the end of the
+arrangement. The project keeps the full dry recordings on disk.
 
 ### Recover an interrupted set
 
@@ -2065,10 +2075,9 @@ Studio retains raw takes and their tempo/origin in the durable journal. The
 chosen vocal is printed as a mono WAV (stereo input is averaged). Native playback
 streams long audio clips from verified files through a bounded prefetch cache;
 separate lead, double and harmony prints no longer consume the shared resident
-sample budget. Short sampler assets retain a 64 MiB resident limit. A mono comp
-print can contain up to 16,777,216 frames, about 5 minutes 49 seconds at 48 kHz.
-Long takes are verified and read in bounded chunks when
-printing the comp. Failed or conflicting passes remain available for selection.
+sample budget. Short sampler assets retain a 64 MiB resident limit.
+Studio verifies long takes and prints both comps and elastic vocals in
+blocks. Failed or conflicting passes remain available for selection.
 **Follow song tempo (keep pitch)** is enabled for new Session recordings. It
 keeps the raw recording and its journal unchanged, and prints a pitch-preserving
 elastic version when you change the song's tempo or tempo steps in Studio.
@@ -2162,9 +2171,9 @@ verified pack map as native playback and offline render. The portable image
 keeps its 2 MiB size limit and its 64 MiB resident-PCM budget for assets and
 packs together.
 
-Resident stereo/sample assets retain their 8,388,608-frame limit. Recorded mono
-assets support 16,777,216 frames; the native streamed clip path avoids loading
-long vocals into the resident arena. Portable AudioWorklet/WAM projects retain
+Resident stereo and sampler assets allow 8,388,608 frames. Resident
+recorded mono assets allow 16,777,216 frames. Native playback streams
+longer audio clips from disk. Portable AudioWorklet/WAM projects retain
 their resident image limits. Native Session streaming does not provide browser
 worker page transfer.
 

@@ -9,7 +9,13 @@ before appending and flushing its timing records. Finalization also flushes a
 short last batch. At most the unacknowledged batch is omitted after a crash. Gaps remain silence in the raw frame domain; discontinuities
 mark the take incomplete. Recovery streams the journal, ignores only a torn final
 line, and finalizes acknowledged PCM. Timing records stay on disk, so memory does
-not grow with capture duration. RIFF capacity is checked before writing; RF64 is not supported. The audio callback never performs journal I/O.
+not grow with capture duration. Direct capture checks RIFF capacity before
+writing. The audio callback never performs journal I/O.
+
+`ImportLaneParts` joins the aligned WAVs of one Wingbeat input in order.
+It checks each source pin while copying the audio and writes one RF64 file
+if the joined take exceeds RIFF capacity. The journal acknowledges the take
+after the private file is complete and synced.
 
 Finalization verifies WAV dimensions and hashes exact container bytes. Publication
 uses immutable `audio/blobs/<sha256>.wav` and friendly

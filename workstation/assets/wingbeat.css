@@ -69,10 +69,12 @@
 
 #wb-files:not(:empty),#wb-recovery:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; padding:10px 18px; font-size:12px; background:var(--panel); color:var(--muted); border-top:1px solid var(--border); }
 #wb-files a,#wingbeat #wb-recover { color:var(--mint); }
-#wb-files a { white-space:nowrap; }
+#wb-files a { overflow-wrap:anywhere; min-width:0; }
+#wb-files:not(:empty) { max-height:130px; overflow:auto; }
 #wingbeat #wb-refresh { color:var(--muted); font-size:12px; }
 #wb-recovery #wb-recovery-title { display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; gap:8px; color:var(--text); margin:0; min-width:0; }
-#wb-sets { max-width:100%; background:var(--raised); color:var(--text); border:1px solid var(--border); padding:5px; border-radius:5px; }
+#wb-recovery #wb-recover-length-label { display:flex; align-items:center; flex-direction:row; gap:6px; margin:0; }
+#wb-sets,#wb-recover-length,#wb-files select { max-width:100%; background:var(--raised); color:var(--text); border:1px solid var(--border); padding:5px; border-radius:5px; }
 #wb-detail { flex:1 1 135px; font-variant-numeric:tabular-nums; }
 #wingbeat #wb-forget { color:var(--amber); }
 #wb-separate { margin:0; width:15px; height:15px; accent-color:var(--mint); }

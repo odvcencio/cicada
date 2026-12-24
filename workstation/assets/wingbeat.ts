@@ -342,6 +342,8 @@ function mountWingbeat(dialog: HTMLElement) {
   type TickRange = { from: number; to: number };
   type Lane = { track: string; file?: string; channels: number; take_id?: string; selected?: TickRange[] };
   type Group = {
+    parts: number;
+    frames: number;
     id: string;
     plan_id?: string;
     created: number;
@@ -367,6 +369,8 @@ function mountWingbeat(dialog: HTMLElement) {
     laneRefresh = node<HTMLButtonElement>("lane-refresh"),
     laneDetail = node("lane-detail"),
     laneRows = node("lane-rows"),
+    partLength = node<HTMLSelectElement>("part-length"),
+    recoverLength = node<HTMLSelectElement>("recover-length"),
     punchOn = node<HTMLInputElement>("punch-on"),
     punchFrom = node<HTMLInputElement>("punch-from"),
     punchTo = node<HTMLInputElement>("punch-to");
@@ -392,6 +396,8 @@ function mountWingbeat(dialog: HTMLElement) {
   function showPunch() {
     const on = input.value === "routed" || (!!input.value && separate.checked);
     node("punch").hidden = !on || recording;
+    node("part-length-label").hidden = !on;
+    partLength.disabled = command;
     punchOn.disabled = command || recording;
     for (const el of [punchFrom, punchTo]) el.disabled = !punchOn.checked || command || recording;
   }
@@ -491,7 +497,13 @@ function mountWingbeat(dialog: HTMLElement) {
       ...g.tracks.map((t) => new Option(t.track, t.track)),
     );
     laneApply.textContent = g.retained ? "Comp selection" : "Place in arrangement";
-    node("lane-rate").textContent = g.sample_rate / 1000 + " kHz · " + g.start + "–" + g.end + " ticks";
+    node("lane-rate").textContent = [
+      g.sample_rate / 1000 + " kHz",
+      g.parts > 1 ? g.parts + " parts · " + duration(g.frames / g.sample_rate) : "",
+      g.start + "–" + g.end + " ticks",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     laneFrom.min = String(g.start);
     laneFrom.max = String(g.end - 1);
     laneTo.min = String(g.start + 1);
@@ -732,13 +744,28 @@ function mountWingbeat(dialog: HTMLElement) {
     fileJob = job.id;
     const files = node("files");
     files.replaceChildren(document.createTextNode("Last WAV export"));
-    job.files.forEach((file, index) => {
-      const link = document.createElement("a");
-      link.textContent = file.split("/").pop()!;
-      link.href = "/api/wingbeat/movie/" + encodeURIComponent(job.id) + "?track=" + index;
-      link.download = link.textContent;
-      files.append(link);
-    });
+    const paths = job.files;
+    const width = paths.findIndex((path) => /\/(program|mix)-002\.wav$/.test(path));
+    const picker = document.createElement("select");
+    if (width > 0) {
+      picker.setAttribute("aria-label", "Download WAV part");
+      for (let i = 0; i < paths.length; i += width)
+        picker.add(new Option("Part " + (1 + i / width) + " of " + paths.length / width, String(i)));
+      files.append(picker);
+    }
+    function links() {
+      for (const link of files.querySelectorAll("a")) link.remove();
+      const first = Number(picker.value);
+      paths.slice(first, first + (width > 0 ? width : paths.length)).forEach((file, index) => {
+        const link = document.createElement("a");
+        link.textContent = file.split("/").pop()!;
+        link.href = "/api/wingbeat/movie/" + encodeURIComponent(job.id) + "?track=" + (first + index);
+        link.download = link.textContent;
+        files.append(link);
+      });
+    }
+    picker.onchange = links;
+    links();
   }
 
   function showSet(busy: boolean) {
@@ -746,6 +773,8 @@ function mountWingbeat(dialog: HTMLElement) {
     sets.hidden = !entry;
     busy ||= !!offlineJob;
     sets.disabled = command;
+    node("recover-length-label").hidden = !entry?.multitrack;
+    recoverLength.disabled = busy;
     recoverVideo.hidden = recoverAudio.hidden = forget.hidden = !entry;
     recoverVideo.disabled = recoverAudio.disabled = busy || !!entry?.error;
     forget.disabled = busy;
@@ -818,7 +847,15 @@ function mountWingbeat(dialog: HTMLElement) {
     command = true;
     showSet(true);
     try {
-      const doc = await request<RecoveryStatus>("", { mode, take_id: id });
+      const doc = await request<RecoveryStatus>("", {
+        mode,
+        take_id: id,
+        ...(mode !== "forget_recording" &&
+        interrupted[sets.selectedIndex]?.multitrack &&
+        Number(recoverLength.value)
+          ? { part_seconds: Number(recoverLength.value) }
+          : {}),
+      });
       errorUntil = 0;
       if (mode === "forget_recording") displaySets(doc.recoveries || [], false);
       else {
@@ -1028,7 +1065,13 @@ function mountWingbeat(dialog: HTMLElement) {
     epoch++;
     const payload = live
       ? recording
-        ? { mode: audioOnly ? "finish_audio" : "finish", take_id: job.id }
+        ? {
+            mode: audioOnly ? "finish_audio" : "finish",
+            take_id: job.id,
+            ...(job.multitrack && Number(partLength.value)
+              ? { part_seconds: Number(partLength.value) }
+              : {}),
+          }
         : {
             mode: input.value === "routed" || (input.value && separate.checked) ? "multitrack" : "record",
             source_revision: active.source_revision,

@@ -99,6 +99,14 @@ func wingbeatPanel() gosx.Node {
 	number := func(id, value, step string) gosx.Node {
 		return el("input", gosx.Attrs(a("id", "wb-"+id), a("type", "number"), a("step", step), a("value", value), a("data-studio-view-control", "")))
 	}
+	partLength := func(id string) gosx.Node {
+		return item("label", id+"-label", text("WAV parts"), item("select", id,
+			el("option", gosx.Attrs(a("value", "0")), text("Auto")),
+			el("option", gosx.Attrs(a("value", "600")), text("10 min")),
+			el("option", gosx.Attrs(a("value", "1800")), text("30 min")),
+			el("option", gosx.Attrs(a("value", "3600")), text("60 min")),
+		))
+	}
 	selectPreset := func(side string) gosx.Node {
 		return el("label", gosx.Attrs(a("class", "wb-preset")), text(side), item("select", "preset-"+side))
 	}
@@ -125,6 +133,7 @@ func wingbeatPanel() gosx.Node {
 			)),
 			item("label", "gain-label", text("Input gain"), el("input", gosx.Attrs(a("type", "range"), a("id", "wb-gain"), a("min", "1"), a("max", "200"), a("value", "100"))), item("output", "gain-value", text("100%"))),
 			item("label", "separate-label", el("input", gosx.Attrs(a("type", "checkbox"), a("id", "wb-separate"))), text("Separate WAVs")),
+			partLength("part-length"),
 			el("meter", gosx.Attrs(a("id", "wb-meter"), a("min", "0"), a("max", "1"), a("value", "0"), a("high", "0.9"), a("optimum", "0.5"), a("aria-label", "Recorded input peak"))),
 			el("button", gosx.Attrs(a("id", "wb-routes"), a("type", "button"), a("aria-expanded", "false"), a("aria-controls", "wb-routing")), text("Input routing")),
 			item("span", "device"),
@@ -174,6 +183,7 @@ func wingbeatPanel() gosx.Node {
 		el("section", gosx.Attrs(a("id", "wb-recovery"), a("aria-label", "Recording recovery"), gosx.BoolAttr("hidden")),
 			item("label", "recovery-title", text("Interrupted sets"), item("select", "sets")),
 			item("span", "detail"),
+			partLength("recover-length"),
 			button("recover", "Recover video"),
 			button("recover-audio", "Recover WAVs"),
 			button("forget", "Discard"),
