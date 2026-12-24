@@ -670,6 +670,34 @@ Studio reports the conflict.
 It checks the original revision; it cannot overwrite another editor's save.
 **Undo** restores the previous score.
 
+## Wingbeat visuals
+
+Open [Side Street](../../examples/detail/side-street.cicada) in Studio
+and choose **Wingbeat** beside **Export**. Press **Play**. Watch the low
+notes light the center, the higher voices trace wings and the drums
+send out rings. The readout shows pitches from the score. Use
+[proof](agents.md) to measure pitch in the rendered audio.
+
+1. Choose **A** and **B** from Iris, Ember, Tidal and Halo. Drag **Morph**
+   to blend their shapes and colors. The mix lasts for this session.
+2. Select **Fullscreen**. The controls fade out. Use the left and right
+   arrows to morph, Space to play or pause and Escape to return. Move
+   the pointer to reveal **Exit performance**. If the host blocks
+   fullscreen, the performance fills the Studio window.
+3. Choose **Export video** to keep this blend for the whole song.
+   Check **Sweep to B** first for a gradual change to B. The export
+   freezes these choices so you can keep performing.
+4. Choose **Download MOV** when ready. Studio also keeps the movie
+   in `exports/` beside the score. Cancel stops the current render
+   and keeps your last completed download.
+
+Wingbeat follows the saved arrangement on Studio’s native transport.
+Playback of a different live slot can diverge from the written notes.
+Video uses the saved mix and tempo map with three seconds for effects
+to fade. It contains 720p video at 30 frames per second and 48 kHz
+stereo PCM. Every frame is a JPEG, so allow space for large files.
+[Agents](agents.md) can control the view and render through `studio_sound`.
+
 ## Live performance
 
 ![GoSX Live performance with scene launches, note input, and MIDI learning.](screenshots/studio-live-1440.png)

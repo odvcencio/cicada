@@ -3,6 +3,8 @@ package wingbeat
 import (
 	"image"
 	"math"
+
+	"m31labs.dev/cicada/kernel/dsp/detmath"
 )
 
 const tau = 2 * math.Pi
@@ -10,8 +12,12 @@ const tau = 2 * math.Pi
 type rgb struct{ r, g, b float64 }
 
 func (a rgb) mix(b rgb, w float64) rgb {
-	return rgb{a.r*(1-w) + b.r*w, a.g*(1-w) + b.g*w, a.b*(1-w) + b.b*w}
+	return rgb{lerp(a.r, b.r, w), lerp(a.g, b.g, w), lerp(a.b, b.b, w)}
 }
+
+// Round explicitly so an arm64 fused multiply-add cannot move a channel
+// across a byte boundary. Endpoints must reproduce the unmixed preset.
+func lerp(a, b, w float64) float64 { return float64(a*(1-w)) + float64(b*w) }
 
 type style struct {
 	ink                      [5]rgb
@@ -31,10 +37,10 @@ func (m Mix) style() style {
 	for i := range a.ink {
 		a.ink[i] = a.ink[i].mix(b.ink[i], w)
 	}
-	a.fold = a.fold*(1-w) + b.fold*w
-	a.twist = a.twist*(1-w) + b.twist*w
-	a.lift = a.lift*(1-w) + b.lift*w
-	a.orbit = a.orbit*(1-w) + b.orbit*w
+	a.fold = lerp(a.fold, b.fold, w)
+	a.twist = lerp(a.twist, b.twist, w)
+	a.lift = lerp(a.lift, b.lift, w)
+	a.orbit = lerp(a.orbit, b.orbit, w)
 	return a
 }
 
@@ -53,7 +59,7 @@ func NewCanvas(width int) *Canvas {
 	for y := 0; y < h; y++ {
 		for x := 0; x < width; x++ {
 			dx, dy := float64(x-width/2)/float64(width), float64(y-h/2)/float64(h)
-			light := math.Exp(-14 * (dx*dx + .7*dy*dy))
+			light := detmath.Exp(-14 * (float64(dx*dx) + float64(.7*dy*dy)))
 			i := y*dst.Stride + x*4
 			c.sky[i], c.sky[i+1], c.sky[i+2], c.sky[i+3] = byte(2+16*light), byte(5+26*light), byte(14+28*light), 255
 		}
@@ -73,7 +79,7 @@ func (c *Canvas) add(x, y int, ink rgb, a float64) {
 }
 
 func (c *Canvas) point(x, y float64, ink rgb, a float64) {
-	i, j := int(x), int(y)
+	i, j := int(math.Floor(x)), int(math.Floor(y))
 	dx, dy := x-float64(i), y-float64(j)
 	c.add(i, j, ink, a*(1-dx)*(1-dy))
 	c.add(i+1, j, ink, a*dx*(1-dy))
@@ -81,8 +87,13 @@ func (c *Canvas) point(x, y float64, ink rgb, a float64) {
 	c.add(i+1, j+1, ink, a*dx*dy)
 }
 
+func subpixel(x float64) float64 { return math.Round(x*4096) / 4096 }
+
 // Sample uniformly along the major axis with subpixel coverage.
 func (c *Canvas) line(x, y, u, v float64, ink rgb, a float64) {
+	// Snap vertices to 1/4096 pixel before selecting an integer sample
+	// count. Near-axis curves can otherwise pick a different step count.
+	x, y, u, v = subpixel(x), subpixel(y), subpixel(u), subpixel(v)
 	dx, dy := u-x, v-y
 	n := math.Max(math.Abs(dx), math.Abs(dy))
 	steps := math.Ceil(n)
@@ -100,11 +111,12 @@ func (c *Canvas) line(x, y, u, v float64, ink rgb, a float64) {
 }
 
 func (c *Canvas) glow(x, y, r float64, ink rgb, a float64) {
+	x, y, r = subpixel(x), subpixel(y), subpixel(r)
 	for j := int(y - r); j <= int(y+r); j++ {
 		dy := (float64(j) - y) / r
 		for i := int(x - r); i <= int(x+r); i++ {
 			dx := (float64(i) - x) / r
-			v := 1 - dy*dy - dx*dx
+			v := 1 - float64(dy*dy) - float64(dx*dx)
 			if v > 0 {
 				c.add(i, j, ink, a*v*v*v)
 			}
@@ -113,10 +125,10 @@ func (c *Canvas) glow(x, y, r float64, ink rgb, a float64) {
 }
 
 func (c *Canvas) ring(r, h, rot float64, ink rgb, a float64) {
-	s, b := math.Sincos(rot)
+	s, b := detmath.Sincos(rot)
 	var px, py float64
 	for i := 0; i <= 128; i++ {
-		y, x := math.Sincos(float64(i) * tau / 128)
+		y, x := detmath.Sincos(float64(i) * tau / 128)
 		u, v := float64(c.w/2)+r*(x*b-y*h*s), float64(c.h/2)+r*(x*s+y*h*b)
 		if i != 0 {
 			c.line(px, py, u, v, ink, a)
@@ -136,52 +148,52 @@ func (c *Canvas) Draw(f Frame, m Mix) *image.RGBA {
 	seed := uint32(51)
 	random := func() float64 { seed = 1664525*seed + 1013904223; return float64(seed) / 4294967296 }
 	for i := 0; i < 780; i++ {
-		a := random()*tau + t*math.Cos(float64(i))
+		a := random()*tau + t*detmath.Cos(float64(i))
 		d := r * (.16 + 1.27*random())
-		c.point(cx+d*math.Cos(a), cy+.73*d*math.Sin(a), ink[i%4], .09+.68*random()*random())
+		c.point(cx+d*detmath.Cos(a), cy+.73*d*detmath.Sin(a), ink[i%4], .09+.68*random()*random())
 	}
 	for _, hit := range f.hits[:min(64, len(f.hits))] {
 		k := hit.age / 1.6
 		if hit.pitch <= 36 {
 			c.ring(r*(.11+.57*k), 1, 0, ink[4], hit.strength*.6*(1-k)*(1-k))
 		} else if k < .45 {
-			c.ring(r*(.31+.85*k), .28, .35*math.Sin(float64(hit.pitch)+t), ink[0], hit.strength*.44*(.45-k))
+			c.ring(r*(.31+.85*k), .28, .35*detmath.Sin(float64(hit.pitch)+t), ink[0], hit.strength*.44*(.45-k))
 		}
 	}
 	for k, n := range f.wings {
 		phi := (n.pitch-63)*.073 + 2*t
-		lean := (float64(k)-float64(len(f.wings)-1)*.5)*.15 + .05*math.Sin(phi) + .038*math.Sin(2*t) - st.lift
-		span := .82 + .19*math.Tanh((n.pitch-63)/15) + .04*math.Cos(4*t+float64(k)) + .07*n.strength
+		lean := (float64(k)-float64(len(f.wings)-1)*.5)*.15 + .05*detmath.Sin(phi) + .038*detmath.Sin(2*t) - st.lift
+		span := .82 + .19*detmath.Tanh((n.pitch-63)/15) + .04*detmath.Cos(4*t+float64(k)) + .07*n.strength
 		color := ink[k%4]
 		for _, sign := range []float64{-1, 1} {
 			c.glow(cx+sign*r*span*.72, cy+r*lean, .36*r, color, .052*n.strength)
 			const strands = 28
 			for j := 0; j <= strands; j++ {
 				q := float64(j)/strands - .5
-				glint := math.Pow(.5+.5*math.Cos(2*tau*q-6*t+float64(k)), 5)
-				alpha := .125 + .2*glint
+				glint := detmath.Pow(.5+.5*detmath.Cos(float64(2*tau*q)-float64(6*t)+float64(k)), 5)
+				alpha := .125 + float64(.2*glint)
 				if j == 0 || j == strands {
 					alpha = .78
 				}
-				bead := int(112 * math.Mod(.16+t/tau*4+(q+.5)*.41+.19*float64(k), 1))
+				bead := int(math.Round(112 * math.Mod(.16+t/tau*4+(q+.5)*.41+.19*float64(k), 1)))
 				var px, py float64
 				for step := 0; step <= 112; step++ {
 					a := math.Pi * float64(step) / 112
-					w, b := math.Sincos(a)
-					z := math.Sin(3*a + phi + sign*.19 + q*1.8)
-					swirl := .05 * math.Cos(5*a+4*t+q*2.3+float64(k))
+					w, b := detmath.Sincos(a)
+					z := detmath.Sin(3*a + phi + sign*.19 + q*1.8)
+					swirl := .05 * detmath.Cos(5*a+4*t+q*2.3+float64(k))
 					x := .026 + span*w*(1+.15*q+.082*z) + swirl*w*w + .029*b
-					y := w*(lean+.14*q+.192*b+.146*z*st.fold+.105*math.Sin(2*a-q*2.7+phi*.5+sign*.14)) + .054*b + .019*math.Sin(t*4+float64(k))
-					rot := st.orbit*(1.62*b+.45*math.Sin(2*t+q)) + (st.twist-1)*.46*z
-					s, d := math.Sincos(rot)
+					y := w*(lean+.14*q+.192*b+.146*z*st.fold+.105*detmath.Sin(2*a-q*2.7+phi*.5+sign*.14)) + .054*b + .019*detmath.Sin(t*4+float64(k))
+					rot := st.orbit*(1.62*b+.45*detmath.Sin(2*t+q)) + (st.twist-1)*.46*z
+					s, d := detmath.Sincos(rot)
 					x, y = x*d-y*s, x*s+y*d
 					u, v := cx+sign*r*x, cy+r*y/(1+.68*y*y)
 					if step != 0 {
-						hue := color.mix(ink[(k+1)%4], max(0, 1-w*1.75)).mix(white, glint*.25)
+						hue := color.mix(ink[(k+1)%4], max(0, 1-float64(w*1.75))).mix(white, glint*.25)
 						c.line(px, py, u, v, hue, alpha*n.strength*min(1.65, c.scale))
 					}
 					if j%4 == 0 && step == bead {
-						c.glow(u, v, max(1.6, 2.1*c.scale), white, n.strength*(.65+.45*glint))
+						c.glow(u, v, max(1.6, 2.1*c.scale), white, n.strength*(.65+float64(.45*glint)))
 					}
 					px, py = u, v
 				}
@@ -191,7 +203,7 @@ func (c *Canvas) Draw(f Frame, m Mix) *image.RGBA {
 	for i := 0; i < 140; i++ {
 		a := float64(i)*2.39996 + 3*t
 		d := r * (.37 + .26*random() + .07*f.shimmer)
-		c.point(cx+1.44*d*math.Cos(a), cy+.78*d*math.Sin(a), ink[4], .26+f.shimmer)
+		c.point(cx+1.44*d*detmath.Cos(a), cy+.78*d*detmath.Sin(a), ink[4], .26+f.shimmer)
 	}
 	core := r * (.087 + .048*f.bass + .022*f.pulse)
 	c.glow(cx, cy, 2.55*core, ink[4], .26+.27*f.pulse)
@@ -209,7 +221,7 @@ func (c *Canvas) Draw(f Frame, m Mix) *image.RGBA {
 	}
 	for j := 0; j < 24; j++ {
 		a := float64(j) / 24
-		c.ring(core*(.91+.1*math.Cos(tau*a+4*t)), .35+.62*a, tau*a+2*t, ink[4], .2+.39*a)
+		c.ring(core*(.91+.1*detmath.Cos(tau*a+4*t)), .35+.62*a, tau*a+2*t, ink[4], .2+.39*a)
 	}
 	c.glow(cx, cy, core*.88, ink[4], .45+.4*f.bass)
 	c.glow(cx, cy, 4*c.scale, white, 1.6+f.pulse)

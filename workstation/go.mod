@@ -8,6 +8,7 @@ tool m31labs.dev/gosx/cmd/gosx
 
 require (
 	github.com/andybalholm/brotli v1.2.4
+	github.com/evanw/esbuild v0.28.1
 	github.com/gorilla/websocket v1.5.3
 	golang.org/x/net v0.52.0
 	golang.org/x/sys v0.47.0
@@ -21,7 +22,6 @@ require (
 	github.com/chromedp/chromedp v0.15.1 // indirect
 	github.com/chromedp/sysutil v1.1.0 // indirect
 	github.com/ebitengine/purego v0.11.0 // indirect
-	github.com/evanw/esbuild v0.28.1 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260214004413-d219187c3433 // indirect
 	github.com/gobwas/httphead v0.1.0 // indirect

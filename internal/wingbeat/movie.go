@@ -38,7 +38,7 @@ func (l Look) at(sample, total int64) Mix {
 	if l.To != nil {
 		last := ((total - 1) / frameSamples) * frameSamples
 		if last > 0 {
-			m.Position += (*l.To - m.Position) * float64(sample) / float64(last)
+			m.Position = lerp(m.Position, *l.To, float64(sample)/float64(last))
 		}
 	}
 	return m

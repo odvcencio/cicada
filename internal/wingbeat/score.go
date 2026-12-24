@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 
+	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/cicada/smf"
@@ -104,7 +105,7 @@ func pitch(n uint8) string {
 func (s *Score) Frame(tick int64, stopped []string) Frame {
 	bar, off := s.meter.BarAt(tick)
 	unit := s.meter.BeatTicks(bar)
-	f := Frame{Tick: tick, Bar: bar + 1, Beat: off/unit + 1, phase: float64(tick) * 2 * math.Pi / float64(16*seq.PPQ), pulse: math.Exp(-5.5 * float64(off%unit) / float64(unit)), Voices: []string{}}
+	f := Frame{Tick: tick, Bar: bar + 1, Beat: off/unit + 1, phase: float64(tick) * 2 * math.Pi / float64(16*seq.PPQ), pulse: detmath.Exp(-5.5 * float64(off%unit) / float64(unit)), Voices: []string{}}
 	type key struct {
 		note  smf.Note
 		force float64
@@ -124,15 +125,15 @@ func (s *Score) Frame(tick int64, stopped []string) Frame {
 					break
 				}
 				f.hits = append(f.hits, hit{age, v, n.Note})
-				f.shimmer = max(f.shimmer, v*math.Exp(-age*6))
+				f.shimmer = max(f.shimmer, v*detmath.Exp(-age*6))
 				continue
 			}
-			decay := math.Exp(-float64(max(0, tick-n.Tick-n.Dur)) / 390)
+			decay := detmath.Exp(-float64(max(0, tick-n.Tick-n.Dur)) / 390)
 			if decay < .015 {
 				continue
 			}
 			if n.Note < 49 {
-				f.bass = max(f.bass, v*(.32*decay+.68*math.Exp(-age*2)))
+				f.bass = max(f.bass, v*(.32*decay+.68*detmath.Exp(-age*2)))
 			}
 			keys = append(keys, key{n, v * decay})
 		}

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"time"
 
 	"m31labs.dev/cicada/host/midi"
 	"m31labs.dev/cicada/internal/wingbeat"
@@ -20,18 +21,20 @@ import (
 )
 
 type wingbeatStudio struct {
-	mu       sync.Mutex
-	score    *wingbeat.Score
-	revision string
-	mix      wingbeat.Mix
-	cue      visualCue
-	job      visualJob
-	artifact *visualArtifact
-	cancel   context.CancelFunc
-	done     chan struct{}
-	closed   bool
-	draw     sync.Mutex
-	canvas   *wingbeat.Canvas
+	mu         sync.Mutex
+	score      *wingbeat.Score
+	revision   string
+	mix        wingbeat.Mix
+	cue        visualCue
+	cueChanged chan struct{}
+	job        visualJob
+	artifact   *visualArtifact
+	cancel     context.CancelFunc
+	done       chan struct{}
+	closed     bool
+	draw       sync.Mutex
+	canvas     *wingbeat.Canvas
+	hd         *wingbeat.Canvas
 }
 
 type visualCue struct {
@@ -109,9 +112,27 @@ func (t *studioTransport) visualPosition() (int64, bool, []string) {
 
 func (s *studio) wingbeatStatus(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Has("cue") {
-		s.wingbeat.mu.Lock()
-		cue := s.wingbeat.cue
-		s.wingbeat.mu.Unlock()
+		v := &s.wingbeat
+		v.mu.Lock()
+		cue := v.cue
+		if v.cueChanged == nil {
+			v.cueChanged = make(chan struct{})
+		}
+		changed := v.cueChanged
+		v.mu.Unlock()
+		// Closed panels sleep until an agent sends a cue. Stay within the
+		// workstation proxy's request timeout, including a slow connection.
+		if r.URL.Query().Get("after") == strconv.FormatUint(cue.ID, 10) {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Second):
+			case <-changed:
+				v.mu.Lock()
+				cue = v.cue
+				v.mu.Unlock()
+			}
+		}
 		studioJSON(w, 200, cue)
 		return
 	}
@@ -181,6 +202,10 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 	case "", "status":
 	case "open", "perform", "close":
 		v.cue = visualCue{v.cue.ID + 1, req.Mode}
+		if v.cueChanged != nil {
+			close(v.cueChanged)
+			v.cueChanged = nil
+		}
 	case "mix":
 		mix := wingbeat.Mix{A: req.PresetA, B: req.PresetB, Position: req.Position}
 		if err := mix.Validate(); err != nil {
@@ -257,15 +282,21 @@ func (s *studio) wingbeatFrame(w http.ResponseWriter, r *http.Request) {
 		tick = n
 	}
 	f := score.Frame(tick, stopped)
-	if v.canvas == nil {
-		v.canvas = wingbeat.NewCanvas(960)
+	canvas := &v.canvas
+	width := 960
+	if r.URL.Query().Has("hd") {
+		canvas = &v.hd
+		width = wingbeat.Width
+	}
+	if *canvas == nil {
+		*canvas = wingbeat.NewCanvas(width)
 	}
 	meta, _ := json.Marshal(f)
 	w.Header().Set("X-Wingbeat-Frame", string(meta))
 	w.Header().Set("X-Wingbeat-Playing", strconv.FormatBool(playing))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "image/jpeg")
-	_ = jpeg.Encode(w, v.canvas.Draw(f, mix), &jpeg.Options{Quality: 90})
+	_ = jpeg.Encode(w, (*canvas).Draw(f, mix), &jpeg.Options{Quality: 90})
 }
 
 func (v *wingbeatStudio) export(ctx context.Context, done chan struct{}, path string, inspection scoreInspection, score *wingbeat.Score, job visualJob) {

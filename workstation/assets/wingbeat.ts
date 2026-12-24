@@ -1,0 +1,346 @@
+// Wingbeat drives the native renderer on demand. At most one frame is in
+// flight. A slow display drops intermediate frames instead of slipping behind.
+type Mix = { preset_a: string; preset_b: string; position: number };
+type Cue = { id: number; mode: string };
+type Frame = { tick: number; bar: number; beat: number; voices: string[] };
+type Status = {
+  score: { title: string };
+  presets: string[];
+  mix: Mix;
+  cue: Cue;
+  source_revision: string;
+  playing: boolean;
+  frame: Frame;
+  movie: { id: string; state: string; error?: string; progress: { frames: number; total: number } };
+  artifact?: { id: string; source_revision: string };
+};
+
+// The shell can be reconciled or replaced without a document navigation.
+let mounted: HTMLElement | null = null;
+function connect() {
+  const dialog = document.getElementById("wingbeat");
+  if (dialog && dialog !== mounted && dialog.querySelector("#wb-export")) {
+    mounted = dialog;
+    mountWingbeat(dialog);
+  }
+}
+new MutationObserver(connect).observe(document.documentElement, { childList: true, subtree: true });
+connect();
+function mountWingbeat(dialog: HTMLElement) {
+  const node = <T extends HTMLElement = HTMLElement>(id: string) => dialog.querySelector<T>("#wb-" + id)!;
+  const stage = node("stage"),
+    image = node<HTMLImageElement>("frame");
+  const presetA = node<HTMLSelectElement>("preset-A"),
+    presetB = node<HTMLSelectElement>("preset-B");
+  const position = node<HTMLInputElement>("position"),
+    sweep = node<HTMLInputElement>("sweep");
+  const download = node<HTMLAnchorElement>("download"),
+    render = node<HTMLButtonElement>("export");
+  const status = node("status"),
+    play = node("play");
+  render.disabled = true;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  let active: Status | undefined,
+    lastCue = 0,
+    playing = false,
+    dirty = true;
+  let disposed = false,
+    fullscreen = false,
+    hideTimer = 0,
+    imageURL = "";
+  let pendingMix: Mix | undefined,
+    mixing = false,
+    command = false,
+    epoch = 0;
+  let errorUntil = 0;
+  let sleeping: AbortController | undefined;
+  const visible = () => !dialog.hidden && !document.hidden;
+
+  async function request<T>(query = "", payload?: object, signal?: AbortSignal): Promise<T> {
+    const res = await fetch(
+      "/api/wingbeat" + query,
+      payload
+        ? {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-CSRF-Token":
+                document.querySelector<HTMLInputElement>('#transport-form [name="csrf_token"]')?.value ||
+                "",
+            },
+            body: JSON.stringify(payload),
+          }
+        : { signal },
+    );
+    if (!res.ok) {
+      const problem = await res.json().catch(() => null);
+      throw Error(problem?.error || "Wingbeat is unavailable (" + res.status + ")");
+    }
+    return res.json();
+  }
+
+  function report(reason: unknown) {
+    errorUntil = performance.now() + 3500;
+    status.textContent = reason instanceof Error ? reason.message : "Wingbeat disconnected";
+  }
+
+  function transport() {
+    const action = playing ? "pause" : "play";
+    document.querySelector<HTMLButtonElement>('#transport-form button[value="' + action + '"]')?.click();
+    dirty = true;
+  }
+
+  function showPlay(on: boolean) {
+    playing = on;
+    play.textContent = on ? "Ⅱ  Pause" : "▶  Play";
+  }
+
+  function mix(): Mix {
+    return { preset_a: presetA.value, preset_b: presetB.value, position: Number(position.value) / 100 };
+  }
+
+  function paintSlider() {
+    node("amount").textContent = position.value + "%";
+    position.setAttribute("aria-valuetext", position.value + "% toward " + presetB.value);
+  }
+
+  function sync(doc: Status) {
+    if (
+      !active ||
+      active.source_revision !== doc.source_revision ||
+      active.frame.tick !== doc.frame.tick ||
+      active.playing !== doc.playing ||
+      JSON.stringify(active.mix) !== JSON.stringify(doc.mix)
+    )
+      dirty = true;
+    active = doc;
+    node("title").textContent = doc.score.title || "Untitled";
+    showPlay(doc.playing);
+    if (!presetA.options.length) {
+      for (const name of doc.presets) {
+        presetA.add(new Option(name, name));
+        presetB.add(new Option(name, name));
+      }
+    }
+    if (!mixing) {
+      presetA.value = doc.mix.preset_a;
+      presetB.value = doc.mix.preset_b;
+      position.value = String(Math.round(doc.mix.position * 100));
+      paintSlider();
+    }
+    const job = doc.movie,
+      p = job.progress;
+    const running = job.state === "rendering";
+    render.textContent = running ? "Cancel" : "Export video";
+    render.disabled = command;
+    sweep.disabled = running;
+    download.hidden = !doc.artifact;
+    if (doc.artifact) {
+      download.href = "/api/wingbeat/movie/" + doc.artifact.id;
+      download.textContent =
+        doc.artifact.id === job.id && doc.artifact.source_revision === doc.source_revision
+          ? "Download MOV"
+          : "Previous MOV";
+    }
+    if (performance.now() >= errorUntil) {
+      status.textContent = running
+        ? p.total
+          ? "Rendering " + Math.floor((100 * p.frames) / p.total) + "%"
+          : "Rendering audio…"
+        : job.error || (job.state === "cancelled" ? "Cancelled" : "MOV · 720p · 30 fps · Stereo");
+    }
+  }
+
+  // Coalesce sliders while a write is pending. The last pointer/keyboard value
+  // always wins, and stale polling responses cannot reset the control.
+  async function adjust() {
+    if (!active) return;
+    paintSlider();
+    pendingMix = mix();
+    if (mixing) return;
+    mixing = true;
+    epoch++;
+    try {
+      while (pendingMix) {
+        const value = pendingMix;
+        pendingMix = undefined;
+        sync(await request<Status>("", { mode: "mix", ...value }));
+      }
+    } catch (e) {
+      report(e);
+    } finally {
+      mixing = false;
+      epoch++;
+    }
+  }
+
+  async function exportVideo() {
+    if (!active || command) return;
+    command = render.disabled = true;
+    epoch++;
+    const job = active.movie;
+    const payload =
+      job.state === "rendering"
+        ? { mode: "cancel", take_id: job.id }
+        : {
+            mode: "export",
+            source_revision: active.source_revision,
+            ...mix(),
+            to: sweep.checked ? 1 : undefined,
+          };
+    try {
+      errorUntil = 0;
+      sync(await request<Status>("", payload));
+    } catch (e) {
+      report(e);
+    } finally {
+      command = render.disabled = false;
+      epoch++;
+    }
+  }
+
+  function reveal() {
+    if (!fullscreen) return;
+    stage.classList.remove("quiet");
+    clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(() => stage.classList.add("quiet"), 1500);
+  }
+
+  function performanceMode(on: boolean) {
+    fullscreen = on;
+    dirty = true;
+    dialog.classList.toggle("perform", on);
+    if (on) {
+      node("leave").focus({ preventScroll: true });
+      reveal();
+    } else {
+      if (document.fullscreenElement === stage) void document.exitFullscreen();
+      clearTimeout(hideTimer);
+      stage.classList.remove("quiet");
+      if (visible()) node("full").focus({ preventScroll: true });
+    }
+  }
+
+  function cue(c: Cue) {
+    if (c.id <= lastCue) return;
+    lastCue = c.id;
+    if (c.mode === "close") {
+      performanceMode(false);
+      if (!dialog.hidden) dialog.querySelector<HTMLButtonElement>("[data-gosx-disclosure-close]")?.click();
+      return;
+    }
+    if (dialog.hidden) document.querySelector<HTMLButtonElement>('[aria-controls="wingbeat"]')?.click();
+    performanceMode(c.mode === "perform");
+  }
+
+  async function poll() {
+    if (disposed || !dialog.isConnected) return;
+    const before = epoch;
+    try {
+      if (visible() && !mixing && !command) {
+        const doc = await request<Status>();
+        if (before === epoch) {
+          sync(doc);
+          cue(doc.cue);
+        }
+      } else if (!document.hidden && dialog.hidden) {
+        sleeping = new AbortController();
+        cue(await request<Cue>("?cue&after=" + lastCue, undefined, sleeping.signal));
+      }
+    } catch (e) {
+      if (visible() && !sleeping?.signal.aborted) report(e);
+    } finally {
+      sleeping = undefined;
+    }
+    if (!disposed) window.setTimeout(poll, visible() ? 500 : 300);
+  }
+
+  async function draw() {
+    if (disposed || !dialog.isConnected) return;
+    const start = performance.now();
+    if (visible() && active && (dirty || playing)) {
+      dirty = false;
+      try {
+        const res = await fetch("/api/wingbeat/frame" + (fullscreen ? "?hd" : ""));
+        if (!res.ok) throw Error("Frame unavailable");
+        const f: Frame = JSON.parse(res.headers.get("X-Wingbeat-Frame")!);
+        const url = URL.createObjectURL(await res.blob());
+        if (disposed) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        const old = imageURL;
+        image.src = imageURL = url;
+        URL.revokeObjectURL(old);
+        stage.dataset.tick = String(f.tick);
+        node("notes").textContent = f.voices.join("  ·  ");
+        node("time").textContent = "Bar " + f.bar + "  ·  Beat " + f.beat;
+        showPlay(res.headers.get("X-Wingbeat-Playing") === "true");
+      } catch (e) {
+        report(e);
+      }
+    }
+    const period = !visible() ? 300 : reduce.matches ? 125 : 1000 / 30;
+    if (!disposed) window.setTimeout(draw, Math.max(0, period - (performance.now() - start)));
+  }
+
+  function keys(e: KeyboardEvent) {
+    if (!visible() || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape" && fullscreen) performanceMode(false);
+    else if (
+      e.code === "Space" &&
+      (fullscreen || !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement))
+    ) {
+      if (!e.repeat) transport();
+    } else if (fullscreen && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+      position.value = String(Number(position.value) + (e.key === "ArrowRight" ? 2 : -2));
+      void adjust();
+    } else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+
+  for (const control of [presetA, presetB, position, sweep])
+    control.setAttribute("data-studio-view-control", "");
+  for (const control of [presetA, presetB, position]) control.addEventListener("input", adjust);
+  play.onclick = transport;
+  render.onclick = exportVideo;
+  node("full").onclick = () => {
+    performanceMode(true);
+    // Desktop webviews may only offer a borderless in-window performance.
+    if (stage.requestFullscreen) void stage.requestFullscreen().catch(() => {});
+  };
+  node("leave").onclick = () => performanceMode(false);
+  stage.onpointermove = reveal;
+  stage.onpointerdown = reveal;
+  const changed = () => {
+    if (!document.fullscreenElement && fullscreen) performanceMode(false);
+  };
+  document.addEventListener("fullscreenchange", changed);
+  window.addEventListener("keydown", keys, true);
+  const observer = new MutationObserver((changes) => {
+    if (!dialog.isConnected) {
+      disposed = true;
+      sleeping?.abort();
+      observer.disconnect();
+      URL.revokeObjectURL(imageURL);
+      document.removeEventListener("fullscreenchange", changed);
+      window.removeEventListener("keydown", keys, true);
+    } else if (!changes.some((change) => change.target === dialog)) return;
+    else if (dialog.hidden && fullscreen) performanceMode(false);
+    else if (!dialog.hidden) {
+      sleeping?.abort();
+      dirty = true;
+      const before = epoch;
+      void request<Status>()
+        .then((doc) => {
+          if (!disposed && before === epoch) sync(doc);
+        })
+        .catch(report);
+    }
+  });
+  observer.observe(dialog, { attributes: true, attributeFilter: ["hidden"] });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  void poll();
+  void draw();
+}

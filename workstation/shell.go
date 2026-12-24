@@ -239,6 +239,8 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 	query, current, view, props := p.query, p.query, p.view, p.props
 	tab, dock := p.tab, p.dock
 	region := oneOf(query.Get("region"), shellPhones)
+	ctx.AddHead(server.Stylesheet("/wingbeat.css"))
+	ctx.Runtime().ManagedScript("/wingbeat.js", server.ManagedScriptOptions{Role: server.ManagedScriptRoleLifecycle}, gosx.BoolAttr("defer"))
 	ctx.Runtime().ManagedScript("/studio-startup.js", server.ManagedScriptOptions{Role: server.ManagedScriptRoleLifecycle}, gosx.BoolAttr("defer"))
 	// The shell engine applies edit responses with GoSX's patch receiver.
 	// Engine-only pages do not load it implicitly; register GoSX's own asset.
@@ -285,6 +287,7 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 			ui.PaneToggle(ui.PaneToggleProps{Show: "layout.library.show", Hide: "layout.library.hide", Label: "Library", Pane: "library"}),
 			ui.PaneToggle(ui.PaneToggleProps{Show: "layout.code.show", Hide: "layout.code.hide", Label: "Code", Pane: "code"}),
 			ui.PaneToggle(ui.PaneToggleProps{Show: "layout.detail.show", Hide: "layout.detail.hide", Label: "Detail", Pane: "detail"}),
+			ui.DialogTrigger(ui.DialogTriggerProps{Target: "#wingbeat", Controls: "wingbeat", Label: "Wingbeat"}),
 			ui.DialogTrigger(ui.DialogTriggerProps{Target: "#export-dialog", Controls: "export-dialog", Label: "Export"}),
 			ui.IconDialogTrigger(ui.IconDialogTriggerProps{Target: "#palette", Controls: "palette", Label: "Shortcuts", Glyph: "?"}),
 		),
@@ -338,6 +341,7 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 	dialogs := gosx.Fragment(
 		ui.DialogFrame(ui.DialogFrameProps{ID: "history-dialog", Title: "History"}, p.region("dialog-history")),
 		ui.DialogFrame(ui.DialogFrameProps{ID: "audio-dialog", Title: "Audio devices"}, p.region("dialog-audio")),
+		ui.DialogFrame(ui.DialogFrameProps{ID: "wingbeat", Title: "Wingbeat"}, wingbeatPanel()),
 		ui.DialogFrame(ui.DialogFrameProps{ID: "export-dialog", Title: "Export"}, p.region("dialog-export")),
 		ui.DialogFrame(ui.DialogFrameProps{ID: "palette", Title: "Keyboard shortcuts"}, shortcuts(), ui.ShortcutNotes()),
 		// Level meters in the Mixer strips. The engine polls only while that view shows.

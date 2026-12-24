@@ -60,3 +60,38 @@ func TestScoreAndSeek(t *testing.T) {
 		}
 	}
 }
+
+func TestSceneTempoAndLongSong(t *testing.T) {
+	data, err := os.ReadFile("../../examples/scene-tempo.cicada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	song, d := notation.Parse(data)
+	if song == nil {
+		t.Fatal(d)
+	}
+	p, d := project.FromScore(song)
+	if p == nil {
+		t.Fatal(d)
+	}
+	s, err := Compile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two 120 BPM bars (4 s) and one 100 BPM bar (2.4 s). These are
+	// exact frame boundaries at 30 fps and exact samples at 48 kHz.
+	for frame, bar := range map[int64]int64{119: 2, 120: 3, 191: 3, 192: 4} {
+		tick := s.tempo.TickAtSample(frame * frameSamples)
+		if got := s.Frame(tick, nil); got.Bar != bar {
+			t.Fatalf("frame %d: bar %d, want %d", frame, got.Bar, bar)
+		}
+	}
+	p.Song[0].Bars = 257
+	long, err := Compile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if long.End != p.MeterMap().BarStart(261) || long.Notes <= s.Notes {
+		t.Fatalf("timeline cut short at %d", long.End)
+	}
+}

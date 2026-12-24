@@ -1,0 +1,114 @@
+package main
+
+import (
+	_ "embed"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/evanw/esbuild/pkg/api"
+	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/server"
+)
+
+//go:embed assets/wingbeat.ts
+var wingbeatTS string
+
+//go:embed assets/wingbeat.css
+var wingbeatCSS []byte
+
+var wingbeatScript = sync.OnceValue(func() api.TransformResult {
+	return api.Transform(wingbeatTS, api.TransformOptions{Loader: api.LoaderTS, Target: api.ES2020, Format: api.FormatIIFE, Sourcefile: "wingbeat.ts"})
+})
+
+func (s *studioApp) mountWingbeat(app *server.App) {
+	app.Mount("GET /wingbeat.js", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		script := wingbeatScript()
+		if len(script.Errors) != 0 {
+			http.Error(w, script.Errors[0].Text, 500)
+			return
+		}
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write(script.Code)
+	}))
+	app.Mount("GET /wingbeat.css", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		_, _ = w.Write(wingbeatCSS)
+	}))
+	for _, path := range []string{"GET /api/wingbeat", "GET /api/wingbeat/frame", "GET /api/wingbeat/movie/{id}", "POST /api/wingbeat"} {
+		app.Mount(path, http.HandlerFunc(s.serveWingbeat))
+	}
+}
+
+func (s *studioApp) serveWingbeat(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodPost {
+		if r.Header.Get("Origin") != "http://"+r.Host || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			writePluginProxyError(w, 403, "origin", "Wingbeat requires a same-origin JSON request.")
+			return
+		}
+		_, role := s.collaboration.member(r, false)
+		if role != "owner" && role != "editor" {
+			writePluginProxyError(w, 403, "forbidden", "Editing access is required.")
+			return
+		}
+		proxyBackendStream(w, r, s.backend)
+		return
+	}
+	// Stream large movies straight to the client. Only the backend's matching
+	// completed job can be read and no filesystem path comes from the browser.
+	back := *s.backend
+	if r.PathValue("id") != "" {
+		client := *back.client
+		client.Timeout = 30 * time.Minute
+		back.client = &client
+	}
+	resp, err := back.request(r.Context(), http.MethodGet, r.URL.RequestURI(), nil)
+	if err != nil {
+		writePluginProxyError(w, 502, "backend", err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	for _, name := range []string{"Content-Type", "Content-Length", "Content-Disposition", "X-Wingbeat-Frame", "X-Wingbeat-Playing"} {
+		if value := resp.Header.Get(name); value != "" {
+			w.Header().Set(name, value)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+}
+
+func wingbeatPanel() gosx.Node {
+	el, a, text := gosx.El, gosx.Attr, gosx.Text
+	item := func(tag, id string, children ...gosx.Node) gosx.Node {
+		return el(tag, gosx.Attrs(a("id", "wb-"+id)), gosx.Fragment(children...))
+	}
+	button := func(id, label string) gosx.Node {
+		return el("button", gosx.Attrs(a("type", "button"), a("id", "wb-"+id)), text(label))
+	}
+	selectPreset := func(side string) gosx.Node {
+		return el("label", gosx.Attrs(a("class", "wb-preset")), text(side), item("select", "preset-"+side))
+	}
+	return item("section", "panel",
+		item("div", "stage",
+			el("img", gosx.Attrs(a("id", "wb-frame"), a("alt", "Wingbeat · score-driven light ribbons"), a("draggable", "false"))),
+			item("div", "top", item("div", "title"), button("full", "⛶  Fullscreen")),
+			item("div", "readout", item("span", "notes"), item("span", "time")),
+			button("leave", "Exit performance"),
+		),
+		item("div", "controls",
+			button("play", "▶  Play"),
+			selectPreset("A"),
+			item("label", "blend", text("Morph"), el("input", gosx.Attrs(a("type", "range"), a("id", "wb-position"), a("min", "0"), a("max", "100"), a("value", "0"))), item("output", "amount", text("0%"))),
+			selectPreset("B"),
+		),
+		item("div", "delivery",
+			item("label", "sweep-label", el("input", gosx.Attrs(a("type", "checkbox"), a("id", "wb-sweep"))), text("Sweep to B")),
+			el("span", gosx.Attrs(a("id", "wb-status"), a("role", "status")), text("Connecting to Studio…")),
+			el("a", gosx.Attrs(a("id", "wb-download"), gosx.BoolAttr("download"), gosx.BoolAttr("hidden")), text("Download MOV")),
+			button("export", "Export video"),
+		),
+	)
+}

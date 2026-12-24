@@ -1,0 +1,121 @@
+// From the checkout, after building Studio, run
+// node --test workstation/browser/wingbeat.test.cts
+// CICADA_BIN, CICADA_PLAYWRIGHT_MODULE and CICADA_CHROME_PATH override local defaults.
+const assert = require("node:assert/strict");
+const { spawn, execFileSync } = require("node:child_process");
+const { once } = require("node:events");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+const { setTimeout: delay } = require("node:timers/promises");
+
+test(
+  "Wingbeat performs, follows MCP and exports a disposable saved score",
+  { timeout: 120_000 },
+  async (t) => {
+    const root = path.resolve(__dirname, "../..");
+    const cli = path.resolve(
+      process.env.CICADA_BIN ||
+        path.join(root, "build", process.platform === "win32" ? "cicada.exe" : "cicada"),
+    );
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cicada-wingbeat-"));
+    const cwd = path.join(tmp, "project");
+    const env = { ...process.env, CICADA_STATE_DIR: path.join(tmp, "state"), CICADA_TELEMETRY: "off" };
+    const run = (args: string[]) => execFileSync(cli, args, { env, cwd, encoding: "utf8", timeout: 15000 });
+    const agent = (fields = {}) =>
+      JSON.parse(
+        run([
+          "mcp",
+          "--root",
+          cwd,
+          "--call",
+          "studio_sound",
+          JSON.stringify({ action: "wingbeat", ...fields }),
+        ]),
+      ).result;
+    let studio, browser;
+    t.after(async () => {
+      if (browser) await browser.close();
+      if (studio?.pid && studio.exitCode === null && studio.signalCode === null) {
+        const exit = once(studio, "exit");
+        studio.kill();
+        await exit;
+      }
+      fs.rmSync(tmp, { force: true, recursive: true, maxRetries: 4, retryDelay: 300 });
+    });
+    fs.mkdirSync(cwd);
+    const score = fs.readFileSync(path.join(root, "examples/detail/side-street.cicada"));
+    fs.writeFileSync(path.join(cwd, "main.cicada"), score);
+    fs.writeFileSync(path.join(cwd, "cicada.mod"), 'project test\ncicada 2\nentry "main.cicada"\n');
+    studio = spawn(cli, ["studio", "main.cicada", "--audio", "null"], {
+      env,
+      cwd,
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    let output = "";
+    studio.stdout.on("data", (data) => (output += data));
+    for (
+      let i = 0;
+      i < 200 && !/Cicada Studio: http:\/\/\S+\n/.test(output) && studio.exitCode === null;
+      i++
+    )
+      await delay(100);
+    const url = output.match(/Cicada Studio: (http:\/\/\S+)/)?.[1];
+    assert.ok(url, "Studio failed to open");
+    const { chromium } = require(process.env.CICADA_PLAYWRIGHT_MODULE || "playwright");
+    browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.CICADA_CHROME_PATH,
+      args: ["--mute-audio"],
+    });
+    const page = await browser.newPage({ viewport: { width: 1390, height: 900 } });
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await page.goto(new URL("/studio", url).href, { waitUntil: "domcontentloaded" });
+    await page.locator('[aria-controls="wingbeat"]').click();
+    await page.locator("#wb-frame[src]").waitFor();
+    await page.locator("#wb-play").click();
+    await page.waitForFunction(
+      () => Number(document.querySelector<HTMLElement>("#wb-stage")?.dataset.tick) > 960,
+    );
+    await page.locator("#wb-play").click();
+    await page.getByRole("button", { name: "▶ Play", exact: true }).waitFor();
+    await page.locator("#wb-preset-B").selectOption("Halo");
+    await page.locator("#wb-position").fill("63");
+    await page.waitForFunction(
+      async () => (await (await fetch("/api/wingbeat")).json()).mix.position === 0.63,
+    );
+    assert.equal(agent().mix.preset_b, "Halo");
+    await page.locator("#wb-full").click();
+    await page.waitForFunction(() => document.fullscreenElement?.id === "wb-stage");
+    await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(
+      async () => (await (await fetch("/api/wingbeat")).json()).mix.position === 0.65,
+    );
+    await page.evaluate(() => document.exitFullscreen());
+    await page.locator("#wingbeat:not(.perform)").waitFor();
+    agent({ mode: "perform" });
+    await page.locator("#wingbeat.perform").waitFor();
+    agent({ mode: "open" });
+    await page.locator("#wingbeat:not(.perform)").waitFor();
+    await page.locator("#wb-sweep").check();
+    await page.locator("#wb-export").click();
+    const download = page.locator("#wb-download");
+    await download.waitFor({ timeout: 80000 });
+    const { movie, artifact } = agent();
+    assert.equal(artifact.id, movie.id);
+    assert.equal(movie.look.to, 1);
+    assert.equal(movie.progress.frames, 330);
+    assert.equal(movie.progress.samples, 528000);
+    const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
+    assert.deepEqual(fs.readFileSync(await file.path()), fs.readFileSync(path.join(cwd, artifact.path)));
+    await page.locator("#wb-export").click();
+    await page.locator("#wb-export", { hasText: "Cancel" }).click();
+    await page.locator("#wb-status", { hasText: "Cancelled" }).waitFor();
+    assert.equal(agent().artifact.id, artifact.id);
+    assert.deepEqual(fs.readFileSync(path.join(cwd, "main.cicada")), score);
+    assert.deepEqual(errors, []);
+  },
+);
