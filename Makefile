@@ -317,7 +317,7 @@ test-studio-mixer-strips:
 # Requires a fresh Studio process with a disposable continuity score; this suite
 # draws notes, undoes and redoes, and refuses a stale write.
 test-studio-edits:
-	node --test workstation/browser/studio-edits.test.cjs
+	node --test workstation/browser/studio-edits.test.cts
 
 .PHONY: test-studio-notes
 # Requires a fresh Studio process on note-editor.test.cjs --write-fixture; this suite quantizes and undoes.

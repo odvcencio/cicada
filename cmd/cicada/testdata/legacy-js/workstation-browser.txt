@@ -66,7 +66,6 @@ workstation/browser/sound-context.test.cjs
 workstation/browser/split-placement.test.cjs
 workstation/browser/startup.test.cjs
 workstation/browser/structure-controls.test.cjs
-workstation/browser/studio-edits.test.cjs
 workstation/browser/tempo-arrangement.test.cjs
 workstation/browser/tempo-clock.test.cjs
 workstation/browser/testdata/page-stall/frozen-suite.cjs
