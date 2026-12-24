@@ -42,7 +42,7 @@ func (m *DriftMeter) Observe(b Block) {
 	if m.count == 0 && m.frames == 0 {
 		m.published.Store(1)
 	}
-	m.sum += float64(out.Nano-in.Nano) * float64(b.Frames)
+	m.sum += float64(float64(out.Nano-in.Nano) * float64(b.Frames))
 	m.frames += b.Frames
 	if m.frames < 2*m.rate {
 		return

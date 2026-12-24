@@ -54,7 +54,7 @@ func onePoleAlpha(freqHz, sampleRate float64) float32 {
 // through the stick region, peaks at |dv| = 1/3 and falls through the
 // slip region, which is what feeds energy into the Helmholtz motion.
 func bowCurve(dv float32) float32 {
-	return dv / (1 + 4.5*dv*dv)
+	return dv / (1 + float32(4.5*dv*dv))
 }
 
 // Voice is one deterministic bowed-string voice: a two-rail
@@ -315,9 +315,9 @@ func (v *Voice) SetSeed(seed uint32) {
 		v.driftPhaseB = float64(h2&0xffff) / 65536.0
 		uFormant := (float64(h3&0xffff)/65535.0)*2.0 - 1.0
 		uDrift := (float64(h4&0xffff)/65535.0)*2.0 - 1.0
-		v.driftRateA = 0.11 * (1.0 + 0.25*uDrift)
-		v.driftRateB = 0.073 * (1.0 - 0.25*uDrift)
-		v.formantCenterScale = 1.0 + 0.035*uFormant
+		v.driftRateA = 0.11 * (1.0 + float64(0.25*uDrift))
+		v.driftRateB = 0.073 * (1.0 - float64(0.25*uDrift))
+		v.formantCenterScale = 1.0 + float64(0.035*uFormant)
 		v.setBodyScale(v.formantCenterScale * float64(v.bodyScale))
 		v.rng = seed ^ 0xa5a55a5a
 		if v.rng == 0 {
@@ -502,7 +502,7 @@ func (v *Voice) nextRand() float32 {
 	v.rng ^= v.rng << 13
 	v.rng ^= v.rng >> 17
 	v.rng ^= v.rng << 5
-	return float32(int32(v.rng)) * (1.0 / 2147483648.0)
+	return float32(float32(int32(v.rng)) * (1.0 / 2147483648.0))
 }
 
 // readRail reads a fractional delay of n samples behind the rail's
@@ -523,7 +523,7 @@ func readRail(buf *[maxDelaySamples]float32, pos int, n float64) float32 {
 	if j >= maxDelaySamples {
 		j = 0
 	}
-	return buf[i]*(1-f) + buf[j]*f
+	return float32(buf[i]*(1-f)) + float32(buf[j]*f)
 }
 
 // tickUpdate refreshes slow coefficients on a fixed 64-frame grid:
@@ -534,7 +534,7 @@ func readRail(buf *[maxDelaySamples]float32, pos int, n float64) float32 {
 // so the first periods are already in tune.
 func (v *Voice) tickUpdate(snap bool) {
 	// Slow pitch drift: two detuned sinusoids, a few cents peak.
-	driftCents := 1.2*detmath.Sin(twoPi64*v.driftPhaseA) + 0.9*detmath.Sin(twoPi64*v.driftPhaseB)
+	driftCents := float64(1.2*detmath.Sin(twoPi64*v.driftPhaseA)) + float64(0.9*detmath.Sin(twoPi64*v.driftPhaseB))
 	// Delayed vibrato: ramps in over 350 ms after its delay.
 	vibCents := 0.0
 	if v.vibDepth > 0 && v.gate {
@@ -564,7 +564,7 @@ func (v *Voice) tickUpdate(snap bool) {
 	// authored DampLPHz, per-desk brightness, bow pressure (harder
 	// bow, brighter string) and low-register extra damping.
 	loopHz := float64(v.spec.DampLPHz) * float64(v.brightScale) *
-		(0.85 + 0.75*float64(v.pressureSmooth))
+		(0.85 + float64(0.75*float64(v.pressureSmooth)))
 	if loopHz < 300 {
 		loopHz = 300
 	} else if loopHz > 0.40*v.sampleRate {
@@ -577,7 +577,7 @@ func (v *Voice) tickUpdate(snap bool) {
 	// from the speaking length so the loop period is sr/f0 to
 	// within a small fraction of a cent.
 	w := twoPi64 * freq / v.sampleRate
-	lag := detmath.Atan(v.loopPole*detmath.Sin(w)/(1-v.loopPole*detmath.Cos(w))) / w
+	lag := detmath.Atan(v.loopPole*detmath.Sin(w)/(1-float64(v.loopPole*detmath.Cos(w)))) / w
 	period := v.sampleRate / freq
 	if lag < 0 {
 		lag = 0
@@ -597,7 +597,7 @@ func (v *Voice) tickUpdate(snap bool) {
 
 	// Bow contact fraction: edge (sul ponticello) moves the contact
 	// toward the bridge; harder pressure settles it slightly back.
-	beta := float64(v.spec.BowBeta) * (1 - 0.45*float64(v.edgeEnv)) * (1 + 0.10*float64(v.pressureSmooth))
+	beta := float64(v.spec.BowBeta) * (1 - float64(0.45*float64(v.edgeEnv))) * (1 + float64(0.10*float64(v.pressureSmooth)))
 	if beta < 0.03 {
 		beta = 0.03
 	} else if beta > 0.35 {
@@ -606,7 +606,7 @@ func (v *Voice) tickUpdate(snap bool) {
 	if snap {
 		v.betaSmooth = float32(beta)
 	} else {
-		v.betaSmooth += float32(v.joinAlpha) * (float32(beta) - v.betaSmooth)
+		v.betaSmooth += float32(float32(v.joinAlpha) * (float32(beta) - v.betaSmooth))
 	}
 
 	// Body highpass: authored cutoff capped below the fundamental.
@@ -619,7 +619,7 @@ func (v *Voice) tickUpdate(snap bool) {
 	// Bridge rolloff: gentle two-pole LP at DampLPHz scaled by
 	// brightness, pressure and edge opening.
 	outHz := float64(v.spec.DampLPHz) * float64(v.brightScale) *
-		(0.70 + 0.60*float64(v.pressureSmooth)) * (0.75 + 0.55*float64(v.edgeEnv))
+		(0.70 + float64(0.60*float64(v.pressureSmooth))) * (0.75 + float64(0.55*float64(v.edgeEnv)))
 	if outHz < 400 {
 		outHz = 400
 	} else if outHz > 0.42*v.sampleRate {
@@ -790,7 +790,7 @@ func (v *Voice) NoteOn(midiNote int, vel float32) {
 		v.vibPhase = 0
 	}
 
-	attackMS := float64(v.spec.AttackMS) * float64(v.attackScale) * (1 - 0.22*float64(v.pressureSmooth))
+	attackMS := float64(v.spec.AttackMS) * float64(v.attackScale) * (1 - float64(0.22*float64(v.pressureSmooth)))
 	if attackMS < 6 {
 		attackMS = 6
 	}
@@ -819,7 +819,7 @@ func (v *Voice) NoteOn(midiNote int, vel float32) {
 			v.bowDir = 1
 		}
 		v.bowPos = clamp(v.bowPos, 0.08, 0.92)
-		v.triggerCatch(0.72 + 0.28*v.velocity)
+		v.triggerCatch(0.72 + float32(0.28*v.velocity))
 		v.turnEnv = 0.68
 	} else {
 		v.triggerCatch(1)
@@ -934,26 +934,26 @@ func (v *Voice) Next() float32 {
 	if pressAlpha <= 0 {
 		pressAlpha = v.controlAlpha
 	}
-	v.pressureSmooth += pressAlpha * (v.pressure - v.pressureSmooth)
-	v.edgeReqSmooth += v.controlAlpha * (v.edge - v.edgeReqSmooth)
-	v.pitchBendSmooth += v.bendAlpha * (v.pitchBendCents - v.pitchBendSmooth)
+	v.pressureSmooth += float32(pressAlpha * (v.pressure - v.pressureSmooth))
+	v.edgeReqSmooth += float32(v.controlAlpha * (v.edge - v.edgeReqSmooth))
+	v.pitchBendSmooth += float32(v.bendAlpha * (v.pitchBendCents - v.pitchBendSmooth))
 
 	// --- envelopes ---
 	if v.gate {
 		v.age++
 		v.ampAge++
-		target := v.velocity * v.dynamic.Gain()
+		target := float32(v.velocity * v.dynamic.Gain())
 		if v.dynGainAlpha > 0 {
-			v.dynGainSmooth += v.dynGainAlpha * (target - v.dynGainSmooth)
+			v.dynGainSmooth += float32(v.dynGainAlpha * (target - v.dynGainSmooth))
 		} else {
 			v.dynGainSmooth = target
 		}
 		t := smoothStep(float64(v.ampAge) / v.attackSamples)
-		v.ampEnv = v.ampStart + (v.dynGainSmooth-v.ampStart)*float32(t)
+		v.ampEnv = v.ampStart + float32((v.dynGainSmooth-v.ampStart)*float32(t))
 		v.edgeAge++
 		et := smoothStep(float64(v.edgeAge) / v.edgeSamples)
-		v.edgeEnv = v.edgeStart + (v.edgeReqSmooth-v.edgeStart)*float32(et)
-		v.bowEngage += v.bowAlpha * (1 - v.bowEngage)
+		v.edgeEnv = v.edgeStart + float32((v.edgeReqSmooth-v.edgeStart)*float32(et))
+		v.bowEngage += float32(v.bowAlpha * (1 - v.bowEngage))
 		// Continuous bow travel: advance along the stroke while
 		// gated; at either end flip direction, dip turnEnv and
 		// nudge a rosin bite, without clearing the string rails.
@@ -983,7 +983,7 @@ func (v *Voice) Next() float32 {
 			}
 		}
 		if v.turnAlpha > 0 {
-			v.turnEnv += v.turnAlpha * (1 - v.turnEnv)
+			v.turnEnv += float32(v.turnAlpha * (1 - v.turnEnv))
 		}
 	} else {
 		if v.releaseDecayEff <= 0 {
@@ -1019,7 +1019,7 @@ func (v *Voice) Next() float32 {
 		}
 	}
 	if v.delayLen > 0 {
-		v.delayLen += v.joinAlpha * (v.targetLen - v.delayLen)
+		v.delayLen += float64(v.joinAlpha * (v.targetLen - v.delayLen))
 	}
 	if v.currentFreq > 0 {
 		v.phase += v.currentFreq / v.sampleRate
@@ -1065,20 +1065,20 @@ func (v *Voice) Next() float32 {
 	neckIn := readRail(&v.neckBuf, v.neckPos, (1-beta)*v.delayLen)
 
 	// Damped bridge reflection (phase-corrected on the tick grid).
-	v.bridgeLP += v.loopAlpha * (bridgeIn - v.bridgeLP)
-	bridgeGain := float32(0.990 + 0.007*float64(v.pressureSmooth))
+	v.bridgeLP += float32(v.loopAlpha * (bridgeIn - v.bridgeLP))
+	bridgeGain := float32(0.990 + float64(0.007*float64(v.pressureSmooth)))
 	if !v.gate && v.bowEngage < 0.05 {
 		freeDamp := float32(0.012)
-		bridgeGain = bridgeGain*(1-freeDamp) + 0.988*freeDamp
+		bridgeGain = float32(bridgeGain*(1-freeDamp)) + float32(0.988*freeDamp)
 	}
-	refBridge := -bridgeGain * v.bridgeLP
-	refNut := -0.999 * neckIn
+	refBridge := float32(-bridgeGain * v.bridgeLP)
+	refNut := float32(-0.999 * neckIn)
 
 	// --- bow friction junction (Helmholtz stick-slip) ---
-	bowVel := v.bowEngage * (0.135 + 0.020*v.pressureSmooth) * (0.85 + 0.25*v.velocity) * (0.85 + 0.30*v.turnEnv)
+	bowVel := float32(v.bowEngage * (0.135 + float32(0.020*v.pressureSmooth)) * (0.85 + float32(0.25*v.velocity)) * (0.85 + float32(0.30*v.turnEnv)))
 	relative := bowVel - refBridge - refNut
 	engage := clamp01(v.bowEngage * 1.6)
-	force := bowCurve(relative*2.6) * 0.34 * engage
+	force := float32(bowCurve(relative*2.6) * 0.34 * engage)
 
 	// Asymmetric rosin noise at the contact point: a per-desk catch
 	// bite burst on attack/turn/carry over a low sustained hair floor.
@@ -1096,12 +1096,12 @@ func (v *Voice) Next() float32 {
 	if lpA <= 0 {
 		lpA = hpA
 	}
-	v.noiseLP += hpA * (n - v.noiseLP)
-	v.rosinBP += lpA * ((n - v.noiseLP) - v.rosinBP)
-	v.rosinLP2 += lpA * (v.rosinBP - v.rosinLP2)
+	v.noiseLP += float32(hpA * (n - v.noiseLP))
+	v.rosinBP += float32(lpA * ((n - v.noiseLP) - v.rosinBP))
+	v.rosinLP2 += float32(lpA * (v.rosinBP - v.rosinLP2))
 	scratch := v.rosinLP2 * 1.6
-	rosin := (v.spec.RosinFloor + v.spec.BiteGain*v.biteEnv) * (0.4 + 0.6*v.pressureSmooth) * engage * (0.86 + 0.28*(1-v.bowPos))
-	force += scratch * rosin * 0.35
+	rosin := (v.spec.RosinFloor + float32(v.spec.BiteGain*v.biteEnv)) * (0.4 + float32(0.6*v.pressureSmooth)) * engage * (0.86 + float32(0.28*(1-v.bowPos)))
+	force += float32(scratch * rosin * 0.35)
 
 	pushB := clamp(refNut+force, -2.5, 2.5)
 	pushN := clamp(refBridge+force, -2.5, 2.5)
@@ -1111,30 +1111,30 @@ func (v *Voice) Next() float32 {
 	v.neckPos = (v.neckPos + 1) & maxDelayMask
 
 	// --- Cremonese body: highpass, 4-mode resonator bank ---
-	v.bodyLP += v.hpAlpha * (bridgeIn - v.bodyLP)
+	v.bodyLP += float32(v.hpAlpha * (bridgeIn - v.bodyLP))
 	hp := bridgeIn - v.bodyLP
 	bodySum := float32(0)
 	for i := 0; i < 4; i++ {
-		y := v.bodyCoeff[i]*(hp-v.bodyInPrev2) + v.bodyB[i]*v.bodyY[i][0] + v.bodyC[i]*v.bodyY[i][1]
+		y := float32(v.bodyCoeff[i]*(hp-v.bodyInPrev2)) + float32(v.bodyB[i]*v.bodyY[i][0]) + float32(v.bodyC[i]*v.bodyY[i][1])
 		v.bodyY[i][1] = v.bodyY[i][0]
 		v.bodyY[i][0] = y
 		// v26 phrase-pressure carve: at a crest, trim only the
 		// low-mid mud formant (cello 245 Hz, viola 225 Hz) so the
 		// 220 Hz room clears without thinning contrabass/violin.
 		if (v.profile == ProfileCello && i == 2) || (v.profile == ProfileViola && i == 0) {
-			y *= 1 - 0.18*clamp01((v.pressureSmooth-0.58)/0.34)
+			y *= 1 - float32(0.18*clamp01((v.pressureSmooth-0.58)/0.34))
 		}
 		bodySum += y
 	}
 	v.bodyInPrev2 = v.bodyInPrev1
 	v.bodyInPrev1 = hp
-	rosinDirect := float32(0.24) + float32(0.40)*clamp01((v.pressureSmooth-0.30)/0.50)
-	frogBody := float32(0.44) + float32(0.05)*(1-v.bowPos)
-	body := hp*0.80 + bodySum*frogBody + scratch*rosin*rosinDirect
+	rosinDirect := float32(0.24) + float32(float32(0.40)*clamp01((v.pressureSmooth-0.30)/0.50))
+	frogBody := float32(0.44) + float32(float32(0.05)*(1-v.bowPos))
+	body := float32(hp*0.80) + float32(bodySum*frogBody) + float32(scratch*rosin*rosinDirect)
 
 	// --- gentle bridge rolloff (two poles) ---
-	v.outLP += v.outLPAlpha * (body - v.outLP)
-	v.outLP2 += v.outLP2Alpha * (v.outLP - v.outLP2)
+	v.outLP += float32(v.outLPAlpha * (body - v.outLP))
+	v.outLP2 += float32(v.outLP2Alpha * (v.outLP - v.outLP2))
 
 	// Bounded post-bridge rosin share (v26): quiet sustained floor under a
 	// cascaded 3.9 kHz lowpass so 6-12 kHz grain recedes cleanly behind
@@ -1150,8 +1150,8 @@ func (v *Voice) Next() float32 {
 		floorMul = 8.4
 	}
 	floorTerm := v.spec.RosinFloor * floorMul
-	catchTerm := v.spec.BiteGain * (v.biteEnv*8.8 + v.turnEnv*1.4)
-	presScale := (0.38 + 0.62*v.pressureSmooth) * engage
+	catchTerm := v.spec.BiteGain * (float32(v.biteEnv*8.8) + float32(v.turnEnv*1.4))
+	presScale := (0.38 + float32(0.62*v.pressureSmooth)) * engage
 	catchEnv := v.ampEnv
 	// Bounded attack-window-only soft-dynamic catch survival
 	// (v27): at low pressure the pitched envelope rises slowly,
@@ -1183,15 +1183,15 @@ func (v *Voice) Next() float32 {
 		if floorEnv > catchEnv {
 			catchEnv = floorEnv
 		}
-		softLift := float32(1.0) + softLiftMax*clamp01((0.55-v.pressureSmooth)/0.35)
+		softLift := float32(1.0) + float32(softLiftMax*clamp01((0.55-v.pressureSmooth)/0.35))
 		catchTerm *= softLift
 	}
-	sig := subnormal.Flush(v.outLP2*v.ampEnv + scratch*floorTerm*presScale*0.75*v.ampEnv + scratch*catchTerm*presScale*0.75*catchEnv)
+	sig := subnormal.Flush(float32(v.outLP2*v.ampEnv) + float32(scratch*floorTerm*presScale*0.75*v.ampEnv) + float32(scratch*catchTerm*presScale*0.75*catchEnv))
 
 	// --- soft tanh limiter -> 15 Hz DC blocker ---
 	x := float64(sig * 0.192)
-	limited := 0.94 * detmath.Tanh(x)
-	dcOut64 := limited - v.dcPrevIn + v.dcR*v.dcPrevOut
+	limited := float64(0.94 * detmath.Tanh(x))
+	dcOut64 := limited - v.dcPrevIn + float64(v.dcR*v.dcPrevOut)
 	v.dcPrevIn = limited
 	v.dcPrevOut = dcOut64
 	return float32(dcOut64)

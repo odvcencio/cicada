@@ -31,7 +31,7 @@ func (b MacroBinding) Value(x float64) float64 {
 	if b.Curve == "exp" {
 		return detmath.Exp(float64(detmath.Log(b.From)*(1-x)) + float64(detmath.Log(b.To)*x))
 	}
-	return b.From*(1-x) + b.To*x
+	return float64(b.From*(1-x)) + float64(b.To*x)
 }
 
 func (b MacroBinding) Validate(p claphost.ParameterInfo) error {

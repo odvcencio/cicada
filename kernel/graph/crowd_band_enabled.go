@@ -54,7 +54,7 @@ func crowdHash(x uint32) uint32 {
 }
 
 func crowdUnit(x uint32) float32 {
-	return float32(x>>8) / 16777216.0
+	return float32(float32(x>>8) / 16777216.0)
 }
 
 func (v *Voice) seedCrowdNode(ordinal int) {
@@ -74,8 +74,8 @@ func (v *Voice) seedCrowdNode(ordinal int) {
 		voice.phase = crowdUnit(crowdHash(base ^ 0x165667b1))
 		voice.sylPhase = crowdUnit(crowdHash(base ^ 0x9fb21c65))
 		voice.slowPhase = crowdUnit(crowdHash(base ^ 0x2545f491))
-		voice.sylRate = 1.6 + 2.2*crowdUnit(crowdHash(base^0x4f6cd03d))
-		voice.slowRate = 0.07 + 0.16*crowdUnit(crowdHash(base^0x6a09e667))
+		voice.sylRate = 1.6 + float32(2.2*crowdUnit(crowdHash(base^0x4f6cd03d)))
+		voice.slowRate = 0.07 + float32(0.16*crowdUnit(crowdHash(base^0x6a09e667)))
 		voice.sylAlpha = detmath.OneMinusExpNeg2Pi32((voice.sylRate * 2.5) / sr)
 		voice.gain = 0.5
 		voice.noise = crowdHash(base ^ 0xbb67ae85) | 1
@@ -164,20 +164,20 @@ func (v *Voice) nextCrowd(s *nodeState, hz, size, effort float32) float32 {
 	fundamental := finiteClamp(hz, 20, sr*0.45)
 	sizeC := finiteClamp(size, 0, 1)
 	effortC := finiteClamp(effort, 0, 1)
-	drive := 1.1 + 2.4*effortC
+	drive := 1.1 + float32(2.4*effortC)
 	tanhNorm := detmath.Tanh32(drive)
 	if tanhNorm == 0 {
 		return 0
 	}
-	harmAmt := 0.08 + 0.30*effortC
-	breathAmt := 0.22 - 0.14*effortC
-	nodeGain := 0.30 + 0.70*effortC
-	continuity := 0.30 * effortC
+	harmAmt := 0.08 + float32(0.30*effortC)
+	breathAmt := 0.22 - float32(0.14*effortC)
+	nodeGain := 0.30 + float32(0.70*effortC)
+	continuity := float32(0.30 * effortC)
 	node := &v.crowd.nodes[s.neural]
 	var sum float32
 	for i := range node.voices {
 		voice := &node.voices[i]
-		weight := clamp(sizeC*crowdVoices-float32(i), 0, 1)
+		weight := clamp(float32(sizeC*crowdVoices)-float32(i), 0, 1)
 		frequency := finiteClamp(fundamental*voice.detune, 20, sr*0.45)
 		voice.phase = frac(voice.phase + frequency/sr)
 		voice.sylPhase = frac(voice.sylPhase + voice.sylRate/sr)
@@ -185,23 +185,23 @@ func (v *Voice) nextCrowd(s *nodeState, hz, size, effort float32) float32 {
 		sylBump := triangleBump(voice.sylPhase)
 		slowBump := triangleBump(voice.slowPhase)
 		active := sylBump * sylBump
-		target := (0.15 + 0.85*active) * (0.30 + 0.70*slowBump)
-		target = target*(1-continuity) + continuity
-		voice.gain += voice.sylAlpha * (target - voice.gain)
+		target := (0.15 + float32(0.85*active)) * (0.30 + float32(0.70*slowBump))
+		target = float32(target*(1-continuity)) + continuity
+		voice.gain += float32(voice.sylAlpha * (target - voice.gain))
 		if weight == 0 {
 			continue
 		}
 		phase := float64(voice.phase)
 		carrier := float32(detmath.SinPi(2 * phase))
 		harm := float32(detmath.SinPi(4 * phase))
-		shaped := detmath.Tanh32((carrier+harmAmt*harm)*drive) / tanhNorm
+		shaped := float32(detmath.Tanh32((carrier+float32(harmAmt*harm))*drive) / tanhNorm)
 		x := voice.noise
 		x ^= x << 13
 		x ^= x >> 17
 		x ^= x << 5
 		voice.noise = x
-		breath := float32(int32(x)) / 2147483648 * breathAmt * (0.4 + 0.6*active)
-		sum += weight * voice.gain * (shaped + breath)
+		breath := float32(float32(int32(x)) / 2147483648 * breathAmt * (0.4 + float32(0.6*active)))
+		sum += float32(weight * voice.gain * (shaped + breath))
 	}
 	return sum * nodeGain / crowdVoices
 }
@@ -224,7 +224,7 @@ func (v *Voice) nextBandpass(s *nodeState, a, b, c float32) float32 {
 		bp.freq = frequency
 		bp.q = q
 	}
-	y := bp.b0*(a-s.filter[1]) - bp.a1*s.filter[2] - bp.a2*s.filter[3]
+	y := float32(bp.b0*(a-s.filter[1])) - float32(bp.a1*s.filter[2]) - float32(bp.a2*s.filter[3])
 	s.filter[1] = s.filter[0]
 	s.filter[0] = a
 	s.filter[3] = s.filter[2]

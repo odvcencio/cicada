@@ -285,7 +285,7 @@ func quantizePCM16(v float32) float32 {
 	if q < -32768 {
 		q = -32768
 	}
-	return float32(q) / 32768
+	return float32(float32(q) / 32768)
 }
 
 // writeWAVFile writes stereo samples with linear gain, clipping counted,
@@ -438,7 +438,7 @@ func measureFloat(l, r []float32, rate int) (integrated, truePeakDB float64, has
 			if res.RMS > 0 {
 				// Gated meter had no blocks; use its RMS reading
 				// offset like a broadband BS.1770 estimate.
-				db := 20 * detmath.Log10(res.RMS)
+				db := float64(20 * detmath.Log10(res.RMS))
 				return db + 0.691, tpDB, true
 			}
 		}
@@ -454,7 +454,7 @@ func measureFloat(l, r []float32, rate int) (integrated, truePeakDB float64, has
 	}
 	rms := math.Sqrt(sum / float64(2*len(l)))
 	if rms > 0 {
-		return 20*detmath.Log10(rms) + 0.691, tpDB, false
+		return float64(20*detmath.Log10(rms)) + 0.691, tpDB, false
 	}
 	return math.Inf(-1), tpDB, false
 }

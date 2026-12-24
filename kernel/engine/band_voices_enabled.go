@@ -262,11 +262,11 @@ func bandVoiceVel(vel float32) float32 {
 	} else if vel > 1 {
 		vel = 1
 	}
-	return 0.50 + 0.50*vel
+	return 0.50 + float32(0.50*vel)
 }
 
 func bandNoteEdge(pressure, vel float32) float32 {
-	e := pressure * (0.50 + 0.50*vel)
+	e := pressure * (0.50 + float32(0.50*vel))
 	if e < 0 {
 		return 0
 	}
@@ -282,7 +282,7 @@ func bandNotePressure(dyn brass.DynamicLevel, vel float32, accent bool) float32 
 	} else if vel > 1 {
 		vel = 1
 	}
-	p := dyn.Pressure() * (0.82 + 0.18*vel)
+	p := float32(dyn.Pressure() * (0.82 + float32(0.18*vel)))
 	if accent {
 		p += 0.06
 	}
@@ -342,7 +342,7 @@ func (e *Engine) applyBandVoiceExpression(track int, params seq.Expression) {
 				if p > 1 {
 					p = 1
 				}
-				pressure = 0.55*baseP + 0.45*p
+				pressure = float32(0.55*baseP) + float32(0.45*p)
 				if p > baseP+0.25 {
 					switch {
 					case p >= 0.85:
@@ -369,7 +369,7 @@ func (e *Engine) applyBandVoiceExpression(track int, params seq.Expression) {
 		}
 		if !timbreOverride {
 			if params.Timbre == 0.5 {
-				edge = 0.60*bandNoteEdge(baseP, v.brassLastVel) + 0.40*bandNoteEdge(pressure, v.brassLastVel)
+				edge = float32(0.60*bandNoteEdge(baseP, v.brassLastVel)) + float32(0.40*bandNoteEdge(pressure, v.brassLastVel))
 			} else {
 				edge = bandNoteEdge(pressure, v.brassLastVel)
 			}
@@ -389,7 +389,7 @@ func (e *Engine) applyBandVoiceExpression(track int, params seq.Expression) {
 			if p > 1 {
 				p = 1
 			}
-			pressure = 0.55*baseP + 0.45*p
+			pressure = float32(0.55*baseP) + float32(0.45*p)
 			if p > baseP+0.25 {
 				switch {
 				case p >= 0.85:
@@ -416,7 +416,7 @@ func (e *Engine) applyBandVoiceExpression(track int, params seq.Expression) {
 	}
 	if !timbreOverride {
 		if params.Timbre == 0.5 {
-			edge = 0.60*bandNoteEdge(baseP, v.brassLastVel) + 0.40*bandNoteEdge(pressure, v.brassLastVel)
+			edge = float32(0.60*bandNoteEdge(baseP, v.brassLastVel)) + float32(0.40*bandNoteEdge(pressure, v.brassLastVel))
 		} else {
 			edge = bandNoteEdge(pressure, v.brassLastVel)
 		}

@@ -225,18 +225,18 @@ func (m *performanceMonitor) push(p *Player, entries []*clapSlotEntry, frames in
 	var power, edge float32
 	for i := 0; i < frames; i++ {
 		l, r := p.left[i], p.right[i]
-		power += l*l + r*r
+		power += float32(l*l) + float32(r*r)
 		mono := l + r
 		diff := mono - m.prev
-		edge += diff * diff
+		edge += float32(diff * diff)
 		m.prev = mono
 	}
 	level := min(1, float32(math.Sqrt(float64(power)/float64(2*frames)))*4)
 	brightness := min(1, float32(math.Sqrt(float64(edge)/(float64(power)+.00001))))
-	m.level = max(level, m.level*(1-5*elapsed))
-	m.brightness += (brightness - m.brightness) * min(1, elapsed*30)
+	m.level = max(level, m.level*(1-float32(5*elapsed)))
+	m.brightness += float32((brightness - m.brightness) * min(1, elapsed*30))
 	state.Level, state.Brightness, state.Movement, state.Changes = m.level, m.brightness, m.movement, m.changes
-	m.movement = max(0, m.movement-3*elapsed)
+	m.movement = max(0, m.movement-float32(3*elapsed))
 	m.expected = p.clock.TickAtSample(p.sample + int64(frames))
 	m.output(state, p.left[:frames], p.right[:frames])
 }

@@ -121,7 +121,7 @@ func (s *chimeSlot) energy() float64 {
 	energy := 0.0
 	for m := 0; m < s.count; m++ {
 		mode := &s.modes[m]
-		energy += mode.x*mode.x + mode.y*mode.y
+		energy += float64(mode.x*mode.x) + float64(mode.y*mode.y)
 	}
 	return energy
 }
@@ -179,7 +179,7 @@ func chimeTakeVariation(take uint32) (contactScale, tilt float64) {
 	x ^= x >> 17
 	x ^= x << 5
 	uTilt := float64(x>>8)/16777215*2 - 1
-	return 1 + 0.08*uContact, 0.08 * uTilt
+	return 1 + float64(0.08*uContact), 0.08 * uTilt
 }
 
 // Trigger strikes a chime. vel is clamped to [0,1]; a non-positive velocity
@@ -258,13 +258,13 @@ func (v *ChimeVoice) triggerTake(midiNote int, vel float32, attackRampMS float32
 		// Crossfade the victim out over stealFadeSamples rather than
 		// cutting its sample value in one step.
 		victim := &v.slots[index]
-		v.stealTail = v.stealTail*float64(v.stealLeft)/stealFadeSamples + victim.outputApprox()
+		v.stealTail = float64(v.stealTail*float64(v.stealLeft)/stealFadeSamples) + victim.outputApprox()
 		v.stealLeft = stealFadeSamples
 		v.stealTotal++
 	} else if v.slots[index].active {
 		// Same-note re-strike: keep the same short crossfade courtesy.
 		victim := &v.slots[index]
-		v.stealTail = v.stealTail*float64(v.stealLeft)/stealFadeSamples + victim.outputApprox()
+		v.stealTail = float64(v.stealTail*float64(v.stealLeft)/stealFadeSamples) + victim.outputApprox()
 		v.stealLeft = stealFadeSamples
 	}
 	s := &v.slots[index]
@@ -277,26 +277,26 @@ func (v *ChimeVoice) triggerTake(midiNote int, vel float32, attackRampMS float32
 	if s.noise == 0 {
 		s.noise = 0x2545f491
 	}
-	hardness := velocity * velocity
+	hardness := float64(velocity * velocity)
 	// A long soft ramp means a soft mallet: longer contact, quieter upper
 	// partials. A zero ramp keeps the short, bright metallic contact.
 	softness := 0.0
 	if attackRampMS > 0 {
 		softness = float64(attackRampMS) / (float64(attackRampMS) + 40)
 	}
-	brightness := (1 - 0.75*softness) * (.25 + .75*hardness)
+	brightness := (1 - float64(0.75*softness)) * (.25 + float64(.75*hardness))
 	if attackRampMS > 0 {
 		s.attackLen = int(float64(attackRampMS) * v.rate / 1000)
 	}
-	contactSec := (0.00035 + 0.00065*(1-hardness) + 0.0012*softness) * s.contactScale
-	s.contact = int(contactSec*v.rate + 0.5)
+	contactSec := (0.00035 + float64(0.00065*(1-hardness)) + float64(0.0012*softness)) * s.contactScale
+	s.contact = int(float64(contactSec*v.rate) + 0.5)
 	if s.contact < 4 {
 		s.contact = 4
 	}
 	s.excitation = s.contact
 	s.excitationLeft = s.contact
 	s.force = 2 / float64(s.contact)
-	s.noiseMix = 0.07 + 0.10*softness
+	s.noiseMix = 0.07 + float64(0.10*softness)
 	angle := 2 * chimePi / float64(s.contact)
 	s.pulseC, s.pulseS = detmath.Cos(angle), detmath.Sin(angle)
 	s.pulseX, s.pulseY = detmath.Cos(angle/2), detmath.Sin(angle/2)
@@ -312,7 +312,7 @@ func (v *ChimeVoice) triggerTake(midiNote int, vel float32, attackRampMS float32
 		s.active = false
 		return
 	}
-	level := .6 * velocity * (0.35 + 0.65*velocity)
+	level := .6 * velocity * (0.35 + float64(0.65*velocity))
 	for m := 0; m < maxChimeModes; m++ {
 		freq := frequency * chimeRatios[m]
 		if freq >= .45*v.rate {
@@ -378,7 +378,7 @@ func (v *ChimeVoice) ConductorCutoff(dampMS float32) {
 			p0 := float64(s.dampAge) / float64(s.dampLen)
 			s.dampFrom = s.dampFrom * 0.5 * (1 + detmath.Cos(chimePi*p0))
 			oldP := float64(s.dampAge) / float64(s.dampLen)
-			slotN = int(float64(slotN)*(1-oldP) + 0.5)
+			slotN = int(float64(float64(slotN)*(1-oldP)) + 0.5)
 			if slotN < 1 {
 				slotN = 1
 			}
@@ -403,10 +403,10 @@ func (v *ChimeVoice) drive(s *chimeSlot) float64 {
 	}
 	s.excitationLeft--
 	pulse := .5 * (1 - s.pulseX)
-	x := s.pulseC*s.pulseX - s.pulseS*s.pulseY
-	s.pulseY = s.pulseS*s.pulseX + s.pulseC*s.pulseY
+	x := float64(s.pulseC*s.pulseX) - float64(s.pulseS*s.pulseY)
+	s.pulseY = float64(s.pulseS*s.pulseX) + float64(s.pulseC*s.pulseY)
 	s.pulseX = x
-	return pulse * s.force * ((1 - s.noiseMix) + s.noiseMix*chimeRandom(s))
+	return pulse * s.force * ((1 - s.noiseMix) + float64(s.noiseMix*chimeRandom(s)))
 }
 
 // Next renders one sample. It performs no allocation.
@@ -426,8 +426,8 @@ func (v *ChimeVoice) Next() float32 {
 			if !mode.active {
 				continue
 			}
-			x := (mode.c*mode.x - mode.s*mode.y) + excitation*mode.gain
-			mode.y = mode.s*mode.x + mode.c*mode.y
+			x := (float64(mode.c*mode.x) - float64(mode.s*mode.y)) + float64(excitation*mode.gain)
+			mode.y = float64(mode.s*mode.x) + float64(mode.c*mode.y)
 			mode.x = x
 			// Truncate far below audibility so finished tails free
 			// their slot (and become stealable) instead of ringing on.
@@ -438,7 +438,7 @@ func (v *ChimeVoice) Next() float32 {
 			slotOut += mode.y
 			alive = true
 		}
-		output += slotOut * env
+		output += float64(slotOut * env)
 		if s.dampLen > 0 {
 			s.dampAge++
 			if s.dampAge >= s.dampLen {
@@ -453,7 +453,7 @@ func (v *ChimeVoice) Next() float32 {
 		}
 	}
 	if v.stealLeft > 0 {
-		output += v.stealTail * float64(v.stealLeft) / stealFadeSamples
+		output += float64(v.stealTail * float64(v.stealLeft) / stealFadeSamples)
 		v.stealLeft--
 		if v.stealLeft == 0 {
 			v.stealTail = 0

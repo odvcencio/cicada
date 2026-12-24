@@ -273,7 +273,7 @@ func (b *FieldBus) SetConfig(cfg FieldConfig) {
 	// Inverse-distance scaling beyond one metre, as in Coefficients.
 	b.distGain = float32(1 / d)
 	// Air absorption: the one-pole cutoff falls as the listener recedes.
-	cutoff := 20000 / (1 + 0.45*(d-1))
+	cutoff := 20000 / (1 + float64(0.45*(d-1)))
 	if cutoff < 700 {
 		cutoff = 700
 	}
@@ -423,8 +423,8 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 	b.earlyBuf[0][head] = feed[0]
 	b.earlyBuf[1][head] = feed[1]
 	if len(b.farBuf[0]) > 0 {
-		b.farBuf[0][head] = brass[0] + 0.16*batt[0]
-		b.farBuf[1][head] = brass[1] + 0.16*batt[1]
+		b.farBuf[0][head] = brass[0] + float32(0.16*batt[0])
+		b.farBuf[1][head] = brass[1] + float32(0.16*batt[1])
 	}
 	var earlyL, earlyR float32
 	for i := 0; i < FieldEarlyTapCount; i++ {
@@ -440,9 +440,9 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 		earlyR += float32(b.earlyBuf[1][atR] * b.tapGainR[i])
 	}
 	if b.earlyAlpha > 0 && b.earlyAlpha < 0.999 {
-		b.earlyLow[0] = subnormal.Flush(float32(float64(b.earlyLow[0]) + float64(b.earlyAlpha)*(float64(earlyL)-float64(b.earlyLow[0]))))
+		b.earlyLow[0] = subnormal.Flush(float32(float64(b.earlyLow[0]) + float64(float64(b.earlyAlpha)*(float64(earlyL)-float64(b.earlyLow[0])))))
 		earlyL = b.earlyLow[0]
-		b.earlyLow[1] = subnormal.Flush(float32(float64(b.earlyLow[1]) + float64(b.earlyAlpha)*(float64(earlyR)-float64(b.earlyLow[1]))))
+		b.earlyLow[1] = subnormal.Flush(float32(float64(b.earlyLow[1]) + float64(float64(b.earlyAlpha)*(float64(earlyR)-float64(b.earlyLow[1])))))
 		earlyR = b.earlyLow[1]
 	}
 	// Far stadium-bowl returns (174-336 ms), FieldViewField only: read the
@@ -466,17 +466,17 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 				atR += farLen
 			}
 			if len(b.farBuf[0]) > 0 {
-				farL += float32((0.38*b.farBuf[0][atL] + 0.62*b.farBuf[1][atL]) * b.farTapGainL[i])
-				farR += float32((0.38*b.farBuf[1][atR] + 0.62*b.farBuf[0][atR]) * b.farTapGainR[i])
+				farL += float32((float32(0.38*b.farBuf[0][atL]) + float32(0.62*b.farBuf[1][atL])) * b.farTapGainL[i])
+				farR += float32((float32(0.38*b.farBuf[1][atR]) + float32(0.62*b.farBuf[0][atR])) * b.farTapGainR[i])
 			} else {
-				farL += float32((0.38*b.earlyBuf[0][atL] + 0.62*b.earlyBuf[1][atL]) * b.farTapGainL[i])
-				farR += float32((0.38*b.earlyBuf[1][atR] + 0.62*b.earlyBuf[0][atR]) * b.farTapGainR[i])
+				farL += float32((float32(0.38*b.earlyBuf[0][atL]) + float32(0.62*b.earlyBuf[1][atL])) * b.farTapGainL[i])
+				farR += float32((float32(0.38*b.earlyBuf[1][atR]) + float32(0.62*b.earlyBuf[0][atR])) * b.farTapGainR[i])
 			}
 		}
 		if b.farAlpha > 0 && b.farAlpha < 0.999 {
-			b.farLow[0] = subnormal.Flush(float32(float64(b.farLow[0]) + float64(b.farAlpha)*(float64(farL)-float64(b.farLow[0]))))
+			b.farLow[0] = subnormal.Flush(float32(float64(b.farLow[0]) + float64(float64(b.farAlpha)*(float64(farL)-float64(b.farLow[0])))))
 			farL = b.farLow[0]
-			b.farLow[1] = subnormal.Flush(float32(float64(b.farLow[1]) + float64(b.farAlpha)*(float64(farR)-float64(b.farLow[1]))))
+			b.farLow[1] = subnormal.Flush(float32(float64(b.farLow[1]) + float64(float64(b.farAlpha)*(float64(farR)-float64(b.farLow[1])))))
 			farR = b.farLow[1]
 		}
 		// 220 Hz one-pole highpass strips sub-bass from the far bowl so the
@@ -496,14 +496,14 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 			for ch := 0; ch < 2; ch++ {
 				v := raw[ch]
 				d0 := b.farAP0[ch][b.farAPIdx0[ch]]
-				y0 := float32(-0.58*v + d0)
+				y0 := float32(float32(-0.58*v) + d0)
 				b.farAP0[ch][b.farAPIdx0[ch]] = subnormal.Flush(v + float32(0.58*y0))
 				b.farAPIdx0[ch]++
 				if b.farAPIdx0[ch] == len(b.farAP0[ch]) {
 					b.farAPIdx0[ch] = 0
 				}
 				d1 := b.farAP1[ch][b.farAPIdx1[ch]]
-				y1 := float32(-0.58*y0 + d1)
+				y1 := float32(float32(-0.58*y0) + d1)
 				b.farAP1[ch][b.farAPIdx1[ch]] = subnormal.Flush(y0 + float32(0.58*y1))
 				b.farAPIdx1[ch]++
 				if b.farAPIdx1[ch] == len(b.farAP1[ch]) {
@@ -511,8 +511,8 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 				}
 				diff[ch] = y1
 			}
-			farL = subnormal.Flush(float32(0.15*raw[0] + 0.85*diff[0]))
-			farR = subnormal.Flush(float32(0.15*raw[1] + 0.85*diff[1]))
+			farL = subnormal.Flush(float32(float32(0.15*raw[0]) + float32(0.85*diff[0])))
+			farR = subnormal.Flush(float32(float32(0.15*raw[1]) + float32(0.85*diff[1])))
 		}
 	}
 	far := [2]float32{farL, farR}
@@ -550,11 +550,11 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 		b.fdnLow[line] = subnormal.Flush(b.fdnLow[line] + float32((feedback-b.fdnLow[line])*b.lateAlpha))
 		inject := float32(feed[line&1] * 0.25)
 		if b.cfg.View == FieldViewField {
-			farFeed := float32(0.52*farMono + 0.48*far[line&1])
-			inject = float32(0.26 * (0.88*brass[line&1] + 0.26*batt[line&1] + 0.44*early[line&1] + 0.68*farFeed))
+			farFeed := float32(float32(0.52*farMono) + float32(0.48*far[line&1]))
+			inject = float32(0.26 * (float32(0.88*brass[line&1]) + float32(0.26*batt[line&1]) + float32(0.44*early[line&1]) + float32(0.68*farFeed)))
 		}
 		if b.cfg.View == FieldViewConcertHall {
-			inject = float32(0.24 * (feedMono + 0.55*earlyMono))
+			inject = float32(0.24 * (feedMono + float32(0.55*earlyMono)))
 		}
 		b.fdnBuf[line][b.fdnIdx[line]] = float32(inject + float32(b.fdnLow[line]*b.fdnGain[line]))
 		b.fdnIdx[line]++
@@ -584,14 +584,14 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 		// hallMono cascaded HPF below, keeping the opening mono core intact.
 		{
 			d0 := b.hallAP0L[b.hallAPIdx[0]]
-			y0 := float32(-0.52*lateL + d0)
+			y0 := float32(float32(-0.52*lateL) + d0)
 			b.hallAP0L[b.hallAPIdx[0]] = subnormal.Flush(lateL + float32(0.52*y0))
 			b.hallAPIdx[0]++
 			if b.hallAPIdx[0] == len(b.hallAP0L) {
 				b.hallAPIdx[0] = 0
 			}
 			d1 := b.hallAP1L[b.hallAPIdx[2]]
-			y1 := float32(-0.52*y0 + d1)
+			y1 := float32(float32(-0.52*y0) + d1)
 			b.hallAP1L[b.hallAPIdx[2]] = subnormal.Flush(y0 + float32(0.52*y1))
 			b.hallAPIdx[2]++
 			if b.hallAPIdx[2] == len(b.hallAP1L) {
@@ -601,14 +601,14 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 		}
 		{
 			d0 := b.hallAP0R[b.hallAPIdx[1]]
-			y0 := float32(-0.52*lateR + d0)
+			y0 := float32(float32(-0.52*lateR) + d0)
 			b.hallAP0R[b.hallAPIdx[1]] = subnormal.Flush(lateR + float32(0.52*y0))
 			b.hallAPIdx[1]++
 			if b.hallAPIdx[1] == len(b.hallAP0R) {
 				b.hallAPIdx[1] = 0
 			}
 			d1 := b.hallAP1R[b.hallAPIdx[3]]
-			y1 := float32(-0.52*y0 + d1)
+			y1 := float32(float32(-0.52*y0) + d1)
 			b.hallAP1R[b.hallAPIdx[3]] = subnormal.Flush(y0 + float32(0.52*y1))
 			b.hallAPIdx[3]++
 			if b.hallAPIdx[3] == len(b.hallAP1R) {
@@ -645,7 +645,7 @@ func (b *FieldBus) processWetSplit(brassL, brassR, battL, battR float32) (wetL, 
 			b.fieldLowMono[1] = subnormal.Flush(b.fieldLowMono[1] + float32((s1-b.fieldLowMono[1])*b.fieldLowMonoAlpha))
 			eSideHP = s1 - b.fieldLowMono[1]
 		}
-		sideEL := float32(float64(eSideHP) + 0.85*float64(lSide))
+		sideEL := float32(float64(eSideHP) + float64(0.85*float64(lSide)))
 		return float32(eMid + fMid + lMid + sideEL + fSide), float32(eMid + fMid + lMid - sideEL - fSide)
 	}
 
@@ -813,17 +813,17 @@ func sectionDepth(distance float64) (directScale, wetSend float64) {
 		if distance > 2 {
 			t = (distance - 2) / 1.5
 		}
-		return 1 - 0.14*t, 0.56 + 0.58*t
+		return 1 - float64(0.14*t), 0.56 + float64(0.58*t)
 	}
 	if distance <= 6 {
 		t := (distance - 3.5) / 2.5
-		return 0.86 - 0.20*t, 1.14 + 0.66*t
+		return 0.86 - float64(0.20*t), 1.14 + float64(0.66*t)
 	}
 	t := (distance - 6) / 2.5
 	if t > 1 {
 		t = 1
 	}
-	return 0.66 - 0.12*t, 1.80 + 0.45*t
+	return 0.66 - float64(0.12*t), 1.80 + float64(0.45*t)
 }
 
 // SectionStage places four rank groups on a stage in front of one shared
@@ -941,7 +941,7 @@ func NewSectionStage(sampleRate int, seats [RankGroupCount]SeatConfig, busCfg Fi
 	for i := range seats {
 		s.seats[i] = normalizeSeatConfig(i, seats[i])
 	}
-	s.maxRelFrames = int(sectionMaxRelMs*0.001*sr + 0.5)
+	s.maxRelFrames = int(float64(sectionMaxRelMs*0.001*sr) + 0.5)
 	ringLen := driveLatencyFrames + s.maxRelFrames + 2
 	for g := range s.arrivalBuf {
 		for ch := range s.arrivalBuf[g] {
@@ -983,7 +983,7 @@ func (s *SectionStage) recomputeSeats() {
 		}
 	}
 	if s.maxRelFrames == 0 {
-		s.maxRelFrames = int(sectionMaxRelMs*0.001*sr + 0.5)
+		s.maxRelFrames = int(float64(sectionMaxRelMs*0.001*sr) + 0.5)
 	}
 	for i := range s.seats {
 		seat := s.seats[i]
@@ -997,7 +997,7 @@ func (s *SectionStage) recomputeSeats() {
 			if relMs > sectionMaxRelMs {
 				relMs = sectionMaxRelMs
 			}
-			relFrames = int(relMs*0.001*sr + 0.5)
+			relFrames = int(float64(relMs*0.001*sr) + 0.5)
 			if relFrames > s.maxRelFrames {
 				relFrames = s.maxRelFrames
 			}
@@ -1020,7 +1020,7 @@ func (s *SectionStage) recomputeSeats() {
 		effDB := seat.HighShelfDB * factor
 		st.shelfCoeff = float32(detmath.Pow(10, effDB/20) - 1)
 		for k := range st.tapFrames {
-			st.tapFrames[k] = int(sectionGroundTapMs[i][k]*0.001*sr + 0.5)
+			st.tapFrames[k] = int(float64(sectionGroundTapMs[i][k]*0.001*sr) + 0.5)
 			st.tapGain[k] = sectionGroundTapGain[i][k] * st.earlyGain
 		}
 		directScale, wetSend := sectionDepth(seat.DistanceMeters)
@@ -1043,7 +1043,7 @@ func (s *SectionStage) recomputeSeats() {
 		if d < 1 {
 			d = 1
 		}
-		cutoff := 20000 / (1 + 0.45*(d-1))
+		cutoff := 20000 / (1 + float64(0.45*(d-1)))
 		if cutoff < 700 {
 			cutoff = 700
 		}
@@ -1229,8 +1229,8 @@ func (s *SectionStage) processRanksFrame(in [RankGroupCount][2]float32) (float32
 			srcR := s.earlyBuf[1][at]
 			gain := st.tapGain[k]
 			cross := float32(sectionTapCross) * gain
-			tapL += float32(gain*srcL + cross*srcR)
-			tapR += float32(cross*srcL + gain*srcR)
+			tapL += float32(float32(gain*srcL) + float32(cross*srcR))
+			tapR += float32(float32(cross*srcL) + float32(gain*srcR))
 		}
 	}
 	earlyHead++

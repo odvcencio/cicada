@@ -108,7 +108,7 @@ func handoffMSForNote(note uint8, cfg Config) float64 {
 		return float64(cfg.HandoffMS)
 	}
 	factor := float64(57-int(note)) / 12
-	return float64(cfg.HandoffMS) + factor*(float64(cfg.LowBassHandoffMS)-float64(cfg.HandoffMS))
+	return float64(cfg.HandoffMS) + float64(factor*(float64(cfg.LowBassHandoffMS)-float64(cfg.HandoffMS)))
 }
 
 // Trigger starts a recorded attack for note/velocity when one is mapped.
@@ -213,9 +213,9 @@ func (l *AttackLayer) MixFrame(modelL, modelR float32) (float32, float32) {
 	}
 	a := detmath.Cos(0.5 * hybridPi * t)
 	b := detmath.Sin(0.5 * hybridPi * t)
-	corrNorm := 1.0 / detmath.Pow(1.0+2.0*l.rho*a*b, 0.5)
-	return float32(a*corrNorm*float64(atkL) + b*corrNorm*float64(modelL)),
-		float32(a*corrNorm*float64(atkR) + b*corrNorm*float64(modelR))
+	corrNorm := 1.0 / detmath.Pow(1.0+float64(2.0*l.rho*a*b), 0.5)
+	return float32(float64(a*corrNorm*float64(atkL)) + float64(b*corrNorm*float64(modelL))),
+		float32(float64(a*corrNorm*float64(atkR)) + float64(b*corrNorm*float64(modelR)))
 }
 
 // MixBlock is MixFrame over blocks. It processes the shortest of the four

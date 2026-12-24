@@ -33,7 +33,7 @@ func Played(p liveplay.Performance) Frame {
 		f.Voices = append(f.Voices, pitch(n.Pitch))
 		strength := float64(n.Velocity) / 110
 		if n.Pitch < 49 {
-			f.bass = max(f.bass, strength*(.32+.68*detmath.Exp(-2*float64(n.Age))))
+			f.bass = max(f.bass, strength*(.32+float64(.68*detmath.Exp(-2*float64(n.Age)))))
 			if notes[len(notes)-1].Pitch >= 49 {
 				continue
 			}

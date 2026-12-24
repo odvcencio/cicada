@@ -231,7 +231,7 @@ func AllSpecs() [TotalProfileCount]Spec { return specs }
 // behaviour is essentially unchanged while low registers gain the
 // extra cycles / leakage / bounded flare they physically need.
 
-func lerpF32(a, b, t float32) float32 { return a + (b-a)*clamp01(t) }
+func lerpF32(a, b, t float32) float32 { return a + float32((b-a)*clamp01(t)) }
 
 // RegisterT returns 0 at/below the low bound and 1 at/above the high
 // bound of this spec's authored register range.
@@ -252,8 +252,8 @@ func (s Spec) Lowness(midi int) float32 {
 func (s Spec) attackCyclesRaw(midi int) float32 {
 	t := s.RegisterT(midi)
 	stiffDeficit := 1.22 - s.LipStiffness
-	low := 22 + stiffDeficit*14
-	high := 9 + stiffDeficit*6
+	low := 22 + float32(stiffDeficit*14)
+	high := 9 + float32(stiffDeficit*6)
 	if low < 18 {
 		low = 18
 	}
@@ -282,7 +282,7 @@ func (s Spec) AttackCycleScale(midi int) float32 {
 // RegisterAttackMS is the effective attack time for a pitch/pressure:
 // authored AttackMS, pressure-crispened, scaled by AttackCycleScale.
 func (s Spec) RegisterAttackMS(midi int, pressure float32) float32 {
-	ms := float64(s.AttackMS) * (0.95 - 0.25*float64(clamp01(pressure))) * float64(s.AttackCycleScale(midi))
+	ms := float64(s.AttackMS) * (0.95 - float64(0.25*float64(clamp01(pressure)))) * float64(s.AttackCycleScale(midi))
 	if ms < 6 {
 		ms = 6
 	}
@@ -296,7 +296,7 @@ func (s Spec) RegisterAttackMS(midi int, pressure float32) float32 {
 // closed: heavier closure in the high register, looser (more open,
 // leakier) in the pedal register. Range clamped to 0.40..0.95.
 func (s Spec) LipClosureDuty(midi int, pressure float32) float32 {
-	d := lerpF32(0.58, 0.86, s.RegisterT(midi)) + 0.08*(clamp01(pressure)-0.5)
+	d := lerpF32(0.58, 0.86, s.RegisterT(midi)) + float32(0.08*(clamp01(pressure)-0.5))
 	return clamp(d, 0.40, 0.95)
 }
 
@@ -304,7 +304,7 @@ func (s Spec) LipClosureDuty(midi int, pressure float32) float32 {
 // high in the pedal register (leaky, breathy coupling to the bore),
 // lower in the high register, and reduced as pressure seals the lips.
 func (s Spec) AirLeakageCoupling(midi int, pressure float32) float32 {
-	v := lerpF32(0.85, 0.30, s.RegisterT(midi)) * (1.15 - 0.5*clamp01(pressure))
+	v := lerpF32(0.85, 0.30, s.RegisterT(midi)) * (1.15 - float32(0.5*clamp01(pressure)))
 	return clamp(v, 0.12, 1.0)
 }
 
@@ -337,14 +337,14 @@ func (s Spec) FormantGainScaleFor(band int, midi int) float32 {
 	if d77 < 0 {
 		d77 = -d77
 	}
-	f5Bridge := clamp01(1 - d77/2.0)
+	f5Bridge := clamp01(1 - float32(d77/2.0))
 	switch band {
 	case 0:
-		return base * (1 - 0.18*low)
+		return base * (1 - float32(0.18*low))
 	case 1:
-		return base * (1 + 0.56*f5Bridge)
+		return base * (1 + float32(0.56*f5Bridge))
 	case 2:
-		return base * (1 - 0.06*low) * (1 - 0.42*f5Bridge)
+		return base * (1 - float32(0.06*low)) * (1 - float32(0.42*f5Bridge))
 	default:
 		return base
 	}
@@ -365,7 +365,7 @@ func (s Spec) EdgeCeiling(midi int) float32 {
 // 6..10: 6 at MIDI 29 rising to 10 by MIDI 52. It replaces the
 // former unbounded p^3*lowComp^2 boost (which reached ~24x).
 func (s Spec) FlareDriveCap(midi int) float32 {
-	return clamp(10-4*s.Lowness(midi), 6, 10)
+	return clamp(10-float32(4*s.Lowness(midi)), 6, 10)
 }
 
 // LowFlareCap is an alias for FlareDriveCap.

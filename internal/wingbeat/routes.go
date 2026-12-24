@@ -82,12 +82,12 @@ func (m InputMix) movieSample(p []byte) stereo {
 	sample := func(i int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(p[4*i:])) }
 	out := stereo{sample(0), sample(1)}
 	if len(m.Routes) == 0 {
-		return stereo{out.l + sample(2)*m.Gain, out.r + sample(3)*m.Gain}
+		return stereo{out.l + float32(sample(2)*m.Gain), out.r + float32(sample(3)*m.Gain)}
 	}
 	pos := 2
 	for _, r := range m.Routes {
-		out.l += sample(pos) * r.Gain
-		out.r += sample(pos+r.Width()-1) * r.Gain
+		out.l += float32(sample(pos) * r.Gain)
+		out.r += float32(sample(pos+r.Width()-1) * r.Gain)
 		pos += r.Width()
 	}
 	return out

@@ -264,7 +264,7 @@ func gestureRDP(samples []gesturePoint, tol float64) []gestureKnot {
 			if b.tick > a.tick {
 				u = float64(samples[k].tick-a.tick) / float64(b.tick-a.tick)
 			}
-			pred := a.norm + (b.norm-a.norm)*u
+			pred := a.norm + float64((b.norm-a.norm)*u)
 			if err := math.Abs(samples[k].norm - pred); err > maxErr {
 				maxErr, maxK = err, k
 			}
@@ -304,7 +304,7 @@ func gestureShapedErr(samples []gesturePoint, a, b int, shape string, curve floa
 		if pb.tick > pa.tick {
 			u = float64(samples[k].tick-pa.tick) / float64(pb.tick-pa.tick)
 		}
-		pred := pa.norm + (pb.norm-pa.norm)*shaped(u)
+		pred := pa.norm + float64((pb.norm-pa.norm)*shaped(u))
 		if err := math.Abs(samples[k].norm - pred); err > maxErr {
 			maxErr = err
 		}
@@ -324,9 +324,9 @@ func gestureCurveMSE(samples []gesturePoint, a, b int, c float64) float64 {
 			u = float64(samples[k].tick-pa.tick) / float64(pb.tick-pa.tick)
 		}
 		t := float64(detmath.Pow(u, exp))
-		pred := pa.norm + (pb.norm-pa.norm)*t
+		pred := pa.norm + float64((pb.norm-pa.norm)*t)
 		d := samples[k].norm - pred
-		sum += d * d
+		sum += float64(d * d)
 	}
 	return sum
 }
@@ -345,12 +345,12 @@ func gestureGoldenCurve(samples []gesturePoint, a, b int) float64 {
 		if f1 < f2 {
 			hi = c2
 			c2, f2 = c1, f1
-			c1 = hi - gr*(hi-lo)
+			c1 = hi - float64(gr*(hi-lo))
 			f1 = gestureCurveMSE(samples, a, b, c1)
 		} else {
 			lo = c1
 			c1, f1 = c2, f2
-			c2 = lo + gr*(hi-lo)
+			c2 = lo + float64(gr*(hi-lo))
 			f2 = gestureCurveMSE(samples, a, b, c2)
 		}
 	}
@@ -653,7 +653,7 @@ func gestureTrimWindow(p *Project, path string, d paramdefs.Descriptor, known bo
 			return av
 		}
 		u := float64(tick-a.Tick) / float64(b.Tick-a.Tick)
-		return av + (bv-av)*u
+		return av + float64((bv-av)*u)
 	}
 
 	baseLane := AutomationLane{Path: path, Points: existing}

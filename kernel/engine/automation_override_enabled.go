@@ -291,7 +291,7 @@ func (e *Engine) stepAutomationOverrideGlides() {
 		}
 		t := float32(slot.glideFrame) / float32(slot.glideTotal)
 		span := slot.lastAutoVal - slot.glideStart
-		value := slot.glideStart + span*t
+		value := slot.glideStart + float32(span*t)
 		e.setAutomationOverrideParam(slot.track, slot.id, clampAutomationParam(slot.id, value))
 	}
 }

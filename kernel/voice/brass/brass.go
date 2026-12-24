@@ -266,7 +266,7 @@ func NewVoice(sampleRate int, profile Profile) *Voice {
 	v.chiffHPAlpha = onePoleAlpha(1500, v.sampleRate)
 	v.chiffLPAlpha = onePoleAlpha(5800, v.sampleRate)
 	v.chiffAttackRate = float32(1 / (0.002 * v.sampleRate))
-	chiffDecaySec := 0.030 + 0.008*float64(profile)
+	chiffDecaySec := 0.030 + float64(0.008*float64(profile))
 	v.chiffDecayMul = float32(detmath.Exp(-1 / (chiffDecaySec * v.sampleRate)))
 	// LipLockMS is the nominal catch duration; the one-pole tau is
 	// 0.4*LipLockMS so the residual pitch error is <<0.5 cents by 120 ms
@@ -291,7 +291,7 @@ func NewVoice(sampleRate int, profile Profile) *Voice {
 	v.slurBloomDecay = float32(detmath.Exp(-1 / (0.055 * v.sampleRate)))
 	v.atkBloomDecayMul = float32(detmath.Exp(-1 / (0.036 * v.sampleRate)))
 	v.lipFlowAlpha = onePoleAlpha(300, v.sampleRate)
-	v.bellAlphaTick = onePoleAlpha(float64(spec.BellLowpassMinHz)+0.35*float64(spec.BellLowpassHz-spec.BellLowpassMinHz), v.sampleRate)
+	v.bellAlphaTick = onePoleAlpha(float64(spec.BellLowpassMinHz)+float64(0.35*float64(spec.BellLowpassHz-spec.BellLowpassMinHz)), v.sampleRate)
 	v.lip = LipState{Amax: 1.0, omega: twoPi64 * 220, zeta: 0.08, gainK: 8000, subDt: 0.5 / v.sampleRate}
 	v.lip.denom = 1
 	v.updateLipCoeffs(220)
@@ -362,9 +362,9 @@ func (v *Voice) SetSeed(seed uint32) {
 		v.driftPhaseB = float64(h2&0xffff) / 65536.0
 		uFormant := (float64(h3&0xffff)/65535.0)*2.0 - 1.0
 		uDrift := (float64(h4&0xffff)/65535.0)*2.0 - 1.0
-		v.driftRateA = 0.43 * (1.0 + 0.035*uDrift)
-		v.driftRateB = 0.71 * (1.0 - 0.035*uDrift)
-		v.formantCenterScale = 1.0 + 0.035*uFormant
+		v.driftRateA = 0.43 * (1.0 + float64(0.035*uDrift))
+		v.driftRateB = 0.71 * (1.0 - float64(0.035*uDrift))
+		v.formantCenterScale = 1.0 + float64(0.035*uFormant)
 		v.setFormantScale(v.formantCenterScale * float64(v.formantScale))
 		v.rng = seed ^ 0xa5a55a5a
 		if v.rng == 0 {
@@ -665,7 +665,7 @@ func (v *Voice) nextRand() float32 {
 	v.rng ^= v.rng >> 17
 	v.rng ^= v.rng << 5
 	// Map to [-1, +1]
-	return float32(int32(v.rng)) * (1.0 / 2147483648.0)
+	return float32(float32(int32(v.rng)) * (1.0 / 2147483648.0))
 }
 
 // updateLipCoeffs precomputes bilinear coefficients for a lip
@@ -688,7 +688,7 @@ func (v *Voice) updateLipCoeffs(freqHz float64) {
 	a := v.lip.subDt / 2
 	w := v.lip.omega
 	c := 2 * v.lip.zeta * w
-	v.lip.denom = 1 + a*c + a*a*w*w
+	v.lip.denom = 1 + float64(a*c) + float64(a*a*w*w)
 	v.lipFlowAlpha = onePoleAlpha(f*0.5, v.sampleRate)
 }
 
@@ -704,7 +704,7 @@ func (v *Voice) SetLipSolver(enabled bool) {
 		}
 		v.updateLipCoeffs(f)
 		x0 := v.lipEquilibrium()
-		v.lip.X = x0 + float64(v.nextRand())*0.08
+		v.lip.X = x0 + float64(float64(v.nextRand())*0.08)
 		v.lip.V = 0
 		v.lip.Equilibrium = x0
 		v.lip.Aperture = float64(clamp(float32(v.lip.X), 0, float32(v.lip.Amax)))
@@ -729,7 +729,7 @@ func (v *Voice) lipEquilibrium() float64 {
 	duty := float64(v.spec.LipClosureDuty(v.midiNote, v.pressureSmooth))
 	leak := float64(v.spec.AirLeakageCoupling(v.midiNote, v.pressureSmooth))
 	// x0: mostly closed at rest, opens with pressure & leakage.
-	x0 := (0.15 + 0.55*p) * (0.7 + 0.5*leak) * (1.15 - 0.4*duty)
+	x0 := (0.15 + float64(0.55*p)) * (0.7 + float64(0.5*leak)) * (1.15 - float64(0.4*duty))
 	if x0 < 0 {
 		x0 = 0
 	}
@@ -756,12 +756,12 @@ func (v *Voice) stepLip(dp float64) float64 {
 	w2 := l.omega * l.omega
 	c := 2 * l.zeta * l.omega
 	x0 := l.Equilibrium
-	kdp := l.gainK * dp
+	kdp := float64(l.gainK * dp)
 	for s := 0; s < 2; s++ {
-		f := -c*l.V - w2*(l.X-x0) + kdp
-		rhs := l.V + a*f + a*(-w2*(l.X-x0)-w2*a*l.V+kdp)
+		f := float64(-c*l.V) - float64(w2*(l.X-x0)) + kdp
+		rhs := l.V + float64(a*f) + float64(a*(float64(-w2*(l.X-x0))-float64(w2*a*l.V)+kdp))
 		vNext := rhs / l.denom
-		xNext := l.X + a*(l.V+vNext)
+		xNext := l.X + float64(a*(l.V+vNext))
 		l.X, l.V = xNext, vNext
 		// Hard bounds guarantee finite state even if driven hard.
 		if l.X != l.X || l.V != l.V {
@@ -804,16 +804,16 @@ func dpAbs(x float64) float64 {
 // loss + bounded phase correction, lip flow smoothing) on a fixed
 // 64-frame grid so Next does no transcendentals per sample.
 func (v *Voice) tickUpdate(instFreqEst float64) {
-	bellHz := (float64(v.spec.BellLowpassMinHz) + float64(v.prevOpenFrac)*float64(v.spec.BellLowpassHz-v.spec.BellLowpassMinHz)) * float64(v.bellScale)
+	bellHz := (float64(v.spec.BellLowpassMinHz) + float64(float64(v.prevOpenFrac)*float64(v.spec.BellLowpassHz-v.spec.BellLowpassMinHz))) * float64(v.bellScale)
 	// Pitch-tracking harmonic floor: high notes keep H2/H3/H4 ring
 	// instead of collapsing into a sine whistle when the bell LP
 	// (indexed by opening fraction alone) falls below the harmonics.
-	minBell := instFreqEst * (3.4 + 2.4*float64(v.prevOpenFrac))
+	minBell := instFreqEst * (3.4 + float64(2.4*float64(v.prevOpenFrac)))
 	// Warm non-whistle upper register: couple the bell body to the
 	// enriched H2-H4 lip wave (capped below by the spec bell ceiling).
 	if v.profile == ProfileTrumpet {
 		if hiT := float64(v.spec.RegisterT(v.midiNote)); hiT > 0.45 {
-			minBell *= 1 + 0.15*float64(clamp01(float32((hiT - 0.45) / 0.55)))
+			minBell *= 1 + float64(0.15*float64(clamp01(float32((hiT-0.45)/0.55))))
 		}
 	}
 	if capBell := float64(v.spec.BellLowpassHz) * 1.15 * float64(v.bellScale); minBell > capBell {
@@ -893,20 +893,20 @@ func (v *Voice) BeginPhrase(midiNote int, vel float32, seed uint32) {
 // tongueDrive couples tongue/lip catch strength cleanly to the
 // attack velocity and the requested blowing pressure (0..1).
 func (v *Voice) tongueDrive(vel float32) float32 {
-	return clamp01(0.55*clamp01(vel) + 0.45*clamp01(v.pressure))
+	return clamp01(float32(0.55*clamp01(vel)) + float32(0.45*clamp01(v.pressure)))
 }
 
 // lipLockInitial is the velocity/pressure-coupled initial lip-in
 // pitch offset: the full authored LipLockCents at full drive,
 // shallower for soft, low-pressure attacks.
 func (v *Voice) lipLockInitial(vel float32) float32 {
-	return v.spec.LipLockCents * (0.75 + 0.25*v.tongueDrive(vel))
+	return v.spec.LipLockCents * (0.75 + float32(0.25*v.tongueDrive(vel)))
 }
 
 // chiffScaleFor is the velocity/pressure-coupled tongue chiff
 // amplitude scale (0.70..1.20).
 func (v *Voice) chiffScaleFor(vel float32) float32 {
-	return 0.70 + 0.50*v.tongueDrive(vel)
+	return 0.70 + float32(0.50*v.tongueDrive(vel))
 }
 
 func (v *Voice) chiffGainScale() float32 {
@@ -945,7 +945,7 @@ func (v *Voice) Retongue(vel float32) {
 	v.atkBloomState = bloomInit
 	v.edgeAge = 0
 	v.edgeStart = v.edgeEnv
-	v.lip.V += float64(v.nextRand()) * 12 // deterministic tongue kick for solver
+	v.lip.V += float64(float64(v.nextRand()) * 12) // deterministic tongue kick for solver
 }
 
 // ContinueHold re-engages a held note smoothly after a brief release
@@ -998,8 +998,8 @@ func (v *Voice) Join(midiNote int, cents float32) {
 		speedScale := v.slurSpeedScaleOr1()
 		lockScale := v.lipLockScaleOr1()
 		speedNorm := (float64(speedScale) - 0.60) / (1.55 - 0.60)
-		effSpeed := 0.48 + 1.48*speedNorm
-		tauMS := (13.0 + 2.6*float64(dCap)) * (1.0 + 0.35*highT) * effSpeed
+		effSpeed := 0.48 + float64(1.48*speedNorm)
+		tauMS := (13.0 + float64(2.6*float64(dCap))) * (1.0 + float64(0.35*highT)) * effSpeed
 		if tauMS < 9 {
 			tauMS = 9
 		} else if tauMS > 88 {
@@ -1007,10 +1007,10 @@ func (v *Voice) Join(midiNote int, cents float32) {
 		}
 		v.slurAlpha = 1 - detmath.Exp(-1/(tauMS*0.001*v.sampleRate))
 		// Seeded per-player variation in the lip catch (0.82..1.18).
-		rnd := float32(0.82 + 0.36*(0.5+0.5*v.nextRand()))
-		envScale := clamp(lockScale, 0.8, 1.2) * (0.90 + 0.20*float32(highT))
-		v.slurBreakEnv = clamp((0.10+0.025*float32(absDelta))*envScale, 0.12, 0.24)
-		v.slurBloomEnv = clamp((0.06+0.015*float32(absDelta))*envScale, 0.07, 0.14)
+		rnd := float32(0.82 + float32(0.36*(0.5+float32(0.5*v.nextRand()))))
+		envScale := clamp(lockScale, 0.8, 1.2) * (0.90 + float32(0.20*float32(highT)))
+		v.slurBreakEnv = clamp((0.10+float32(0.025*float32(absDelta)))*envScale, 0.12, 0.24)
+		v.slurBloomEnv = clamp((0.06+float32(0.015*float32(absDelta)))*envScale, 0.07, 0.14)
 		if v.slurHoldMS > 0 {
 			v.slurHoldRem = int(float64(v.slurHoldMS) * 0.001 * v.sampleRate)
 			v.slurBreathDip = 0.14 * v.slurBreakEnv
@@ -1026,9 +1026,9 @@ func (v *Voice) Join(midiNote int, cents float32) {
 		}
 		if delta > 0 {
 			if v.slurCatchBias != 0 {
-				v.lipLockCents = (-(11.0 + 5.0*float32(highT))*(1 - 0.55*v.slurCatchBias) + 7.5*v.slurCatchBias) * lockScale * rnd
+				v.lipLockCents = (float32(-(11.0+float32(5.0*float32(highT)))*(1-float32(0.55*v.slurCatchBias))) + float32(7.5*v.slurCatchBias)) * lockScale * rnd
 			} else {
-				v.lipLockCents = -(10.5 + 5.5*float32(highT)) * lockScale * rnd
+				v.lipLockCents = -(10.5 + float32(5.5*float32(highT))) * lockScale * rnd
 			}
 		} else {
 			v.lipLockCents = 4.5 * lockScale * rnd
@@ -1121,7 +1121,7 @@ func (v *Voice) NoteOn(midiNote int, vel float32) {
 	v.updateLipCoeffs(v.freq)
 	if v.lipEnabled {
 		x0 := v.lipEquilibrium()
-		v.lip.X = x0 + float64(v.nextRand())*0.08*float64(0.70+0.30*v.tongueDrive(vel))
+		v.lip.X = x0 + float64(float64(v.nextRand())*0.08*float64(0.70+float32(0.30*v.tongueDrive(vel))))
 		v.lip.V = 0
 		v.lip.Equilibrium = x0
 		v.lip.Aperture = float64(clamp(float32(v.lip.X), 0, float32(v.lip.Amax)))
@@ -1168,7 +1168,7 @@ func (v *Voice) Reset() {
 	v.loopAlpha = onePoleAlpha(3000, v.sampleRate)
 	v.edgeAlpha = onePoleAlpha(1850, v.sampleRate)
 	v.lipFlowAlpha = onePoleAlpha(300, v.sampleRate)
-	v.bellAlphaTick = onePoleAlpha(float64(v.spec.BellLowpassMinHz)+0.35*float64(v.spec.BellLowpassHz-v.spec.BellLowpassMinHz), v.sampleRate)
+	v.bellAlphaTick = onePoleAlpha(float64(v.spec.BellLowpassMinHz)+float64(0.35*float64(v.spec.BellLowpassHz-v.spec.BellLowpassMinHz)), v.sampleRate)
 	v.velocity = 0
 	v.bore = [maxDelaySamples]float32{}
 	v.borePos = 0
@@ -1258,12 +1258,12 @@ func (v *Voice) Next() float32 {
 	if v.freqSmooth <= 0 {
 		v.freqSmooth = v.freq
 	} else {
-		v.freqSmooth += stepAlpha * (v.freq - v.freqSmooth)
+		v.freqSmooth += float64(stepAlpha * (v.freq - v.freqSmooth))
 	}
 	if v.midiSmooth == 0 {
 		v.midiSmooth = float32(v.midiNote)
 	} else {
-		v.midiSmooth += float32(stepAlpha) * (float32(v.midiNote) - v.midiSmooth)
+		v.midiSmooth += float32(float32(stepAlpha) * (float32(v.midiNote) - v.midiSmooth))
 	}
 	v.slurBreakEnv = subnormal.Flush(v.slurBreakEnv * v.slurBreakDecay)
 	v.slurBloomEnv = subnormal.Flush(v.slurBloomEnv * v.slurBloomDecay)
@@ -1284,13 +1284,13 @@ func (v *Voice) Next() float32 {
 		if v.slurBloomDelayRem > 0 {
 			v.slurBloomDelayRem--
 		} else if v.slurBloomPending != 0 {
-			pressTarget = clamp01(pressTarget + 0.08*v.slurBloomPending)
+			pressTarget = clamp01(pressTarget + float32(0.08*v.slurBloomPending))
 			v.slurBloomPending = subnormal.Flush(v.slurBloomPending * v.slurBloomDecay)
 		}
-		v.pressureSmooth += v.controlAlpha * (pressTarget - v.pressureSmooth)
+		v.pressureSmooth += float32(v.controlAlpha * (pressTarget - v.pressureSmooth))
 	}
-	v.edgeReqSmooth += v.controlAlpha * (v.edge - v.edgeReqSmooth)
-	v.pitchBendSmooth += v.bendAlpha * (v.pitchBendCents - v.pitchBendSmooth)
+	v.edgeReqSmooth += float32(v.controlAlpha * (v.edge - v.edgeReqSmooth))
+	v.pitchBendSmooth += float32(v.bendAlpha * (v.pitchBendCents - v.pitchBendSmooth))
 
 	// Envelopes. Amplitude depends only on gate, velocity and dynamic gain
 	// (not edge), so changing edgeRiseMS moves spectrum without altering RMS.
@@ -1303,7 +1303,7 @@ func (v *Voice) Next() float32 {
 		if v.dynGainAlpha <= 0 {
 			v.dynGainSmooth = dynTarget
 		} else {
-			v.dynGainSmooth += v.dynGainAlpha * (dynTarget - v.dynGainSmooth)
+			v.dynGainSmooth += float32(v.dynGainAlpha * (dynTarget - v.dynGainSmooth))
 		}
 		target := v.velocity * v.dynGainSmooth * (1 - v.slurBreathDip)
 		// Crisp profile attack (register-cycle scaled, quicker at f/ff).
@@ -1322,7 +1322,7 @@ func (v *Voice) Next() float32 {
 			u := clamp01(float32(float64(v.ampAge) / attackSamples))
 			computed := target * (u * u * (3 - 2*u)) * (1 + atkBloom)
 			if v.ampStart > 0 {
-				v.ampEnv = v.ampStart*(1-u) + computed*u
+				v.ampEnv = float32(v.ampStart*(1-u)) + float32(computed*u)
 			} else {
 				v.ampEnv = computed
 			}
@@ -1337,7 +1337,7 @@ func (v *Voice) Next() float32 {
 		smooth := t * t * (3 - 2*t)
 		computedEdge := v.edgeReqSmooth * smooth
 		if v.edgeStart > 0 {
-			v.edgeEnv = v.edgeStart*(1-t) + computedEdge*t
+			v.edgeEnv = float32(v.edgeStart*(1-t)) + float32(computedEdge*t)
 		} else {
 			v.edgeEnv = computedEdge
 		}
@@ -1394,10 +1394,10 @@ func (v *Voice) Next() float32 {
 		}
 		dA := float32(detmath.Sin(twoPi64 * v.driftPhaseA))
 		dB := float32(detmath.Sin(twoPi64 * v.driftPhaseB))
-		driftCents = (dA*0.65 + dB*0.35) * driftScale
+		driftCents = (float32(dA*0.65) + float32(dB*0.35)) * driftScale
 		breathRamp := clamp01((ageMS - 120) / 250)
-		breathMod = 1.0 + 0.045*dA*breathRamp
-		breathDrift = (dA*0.65 + dB*0.35) * breathRamp
+		breathMod = 1.0 + float32(0.045*dA*breathRamp)
+		breathDrift = (float32(dA*0.65) + float32(dB*0.35)) * breathRamp
 	}
 	vibCents := float32(0)
 	if v.vibDepth > 0 && v.gate {
@@ -1413,7 +1413,7 @@ func (v *Voice) Next() float32 {
 
 	totalCents := v.detuneCents + v.pitchBendSmooth + v.lipLockCents + driftCents + vibCents
 	if v.gate && ageMS < 26 {
-		totalCents += (1 - ageMS/26) * 7.5 * v.nextRand()
+		totalCents += float32((1 - ageMS/26) * 7.5 * v.nextRand())
 	}
 	instFreq := v.freqSmooth * detmath.Exp2(float64(totalCents)/1200.0)
 	if instFreq < 24 {
@@ -1440,10 +1440,10 @@ func (v *Voice) Next() float32 {
 	dFrac := float32(corrPeriod - float64(dInt))
 	idx0 := (v.borePos - dInt) & maxDelayMask
 	idx1 := (idx0 - 1) & maxDelayMask
-	delayedRaw := v.bore[idx0]*(1-dFrac) + v.bore[idx1]*dFrac
+	delayedRaw := float32(v.bore[idx0]*(1-dFrac)) + float32(v.bore[idx1]*dFrac)
 	// One-pole loop loss in the bore reflection path.
-	v.boreLP += v.loopAlpha * (delayedRaw - v.boreLP)
-	delayed := 0.70*v.boreLP + 0.30*delayedRaw
+	v.boreLP += float32(v.loopAlpha * (delayedRaw - v.boreLP))
+	delayed := float32(0.70*v.boreLP) + float32(0.30*delayedRaw)
 
 	// Asymmetric outward-striking brass lip reed:
 	// fundamental + second-harmonic lip closure component ensures rich
@@ -1452,7 +1452,7 @@ func (v *Voice) Next() float32 {
 	if v.phase >= 1 {
 		v.phase -= float64(int(v.phase))
 	}
-	theta := twoPi64 * v.phase
+	theta := float64(twoPi64 * v.phase)
 	duty := v.spec.LipClosureDuty(effMIDI, v.pressureSmooth)
 	leak := v.spec.AirLeakageCoupling(effMIDI, v.pressureSmooth)
 	hiBoost := float64(clamp01((hiReg - 0.60) * 2.2))
@@ -1467,27 +1467,27 @@ func (v *Voice) Next() float32 {
 	// the clean F5/G5 headroom are preserved.
 	softPress := float64(clamp01((v.pressureSmooth-0.11)/0.16) * clamp01((0.74-v.pressureSmooth)/0.20))
 	softReg := 1 - float64(clamp01((hiReg-0.38)/0.44))
-	softCore := softPress * softReg
+	softCore := float64(softPress * softReg)
 	// v27 mid-register Bb4 core: gentle F-window warmth centered around MIDI 70,
 	// inactive below MF (leaving V26 P/MF H1 shares untouched), zero at D5 and FF.
 	midPress := float64(clamp01((v.pressureSmooth-0.54)/0.16) * clamp01((0.92-v.pressureSmooth)/0.16))
 	midReg := float64(clamp01((hiReg-0.06)/0.12) * (1 - clamp01((hiReg-0.28)/0.16)))
-	midCore := midPress * midReg
+	midCore := float64(midPress * midReg)
 	coreKeep := clamp01(float32(softCore + midCore))
-	h2HiBoost := (1 + 0.16*float64(hiReg) + 0.44*hiBoost) * (1 + 0.44*softCore) * (1 + 0.22*midCore)
-	h3HiScale := (1 + 0.02*float64(hiReg) + 0.58*hiBoost) * (1 + 0.52*softCore) * (1 + 0.34*midCore)
-	h4Scale := 0.145 * (1 - 0.16*float64(hiReg)) * (1 + 0.30*hiBoost) * (1 + 0.28*softCore) * (1 + 0.10*midCore)
-	h5Scale := 0.022 * (1 - 0.72*float64(hiReg))
-	lipWave := detmath.Sin(theta) + (0.58 * float64(0.84+0.36*duty) * h2HiBoost) * detmath.Sin(2*theta-0.22) + (0.38 * h3HiScale) * detmath.Sin(3*theta-0.50) + h4Scale*detmath.Sin(4*theta-0.75) + h5Scale*detmath.Sin(5*theta-1.0)
-	lipCarrier := float32(lipWave) * v.spec.LipStiffness
+	h2HiBoost := (1 + float64(0.16*float64(hiReg)) + float64(0.44*hiBoost)) * (1 + float64(0.44*softCore)) * (1 + float64(0.22*midCore))
+	h3HiScale := (1 + float64(0.02*float64(hiReg)) + float64(0.58*hiBoost)) * (1 + float64(0.52*softCore)) * (1 + float64(0.34*midCore))
+	h4Scale := 0.145 * (1 - float64(0.16*float64(hiReg))) * (1 + float64(0.30*hiBoost)) * (1 + float64(0.28*softCore)) * (1 + float64(0.10*midCore))
+	h5Scale := 0.022 * (1 - float64(0.72*float64(hiReg)))
+	lipWave := detmath.Sin(theta) + float64((0.58*float64(0.84+float32(0.36*duty))*h2HiBoost)*detmath.Sin(float64(2*theta)-0.22)) + float64((0.38*h3HiScale)*detmath.Sin(float64(3*theta)-0.50)) + float64(h4Scale*detmath.Sin(float64(4*theta)-0.75)) + float64(h5Scale*detmath.Sin(float64(5*theta)-1.0))
+	lipCarrier := float32(float32(lipWave) * v.spec.LipStiffness)
 	// Small colored aperture-gated noise injected before bore write:
 	// gated by lip opening (1-duty) and leakage, so a closed lip
 	// stays clean and a leaky pedal register breathes.
 	apertureNoise := float32(0)
 	if v.gate {
-		openGate := clamp01((0.5 + 0.5*float32(detmath.Sin(theta-1.0))) * (1.25 - duty) * (0.5 + leak))
+		openGate := clamp01((0.5 + float32(0.5*float32(detmath.Sin(theta-1.0)))) * (1.25 - duty) * (0.5 + leak))
 		n := v.nextRand()
-		v.apertureNoiseLP += v.apertureAlpha * (n - v.apertureNoiseLP)
+		v.apertureNoiseLP += float32(v.apertureAlpha * (n - v.apertureNoiseLP))
 		apertureNoise = v.apertureNoiseLP * openGate * leak * v.pressureSmooth * 0.07
 	}
 	var lip float32
@@ -1500,22 +1500,22 @@ func (v *Voice) Next() float32 {
 		} else {
 			mouthTarget *= float64(clamp01(v.ampEnv * 2.4))
 		}
-		v.lip.MouthPressure += float64(v.controlAlpha) * (mouthTarget - v.lip.MouthPressure)
+		v.lip.MouthPressure += float64(float64(v.controlAlpha) * (mouthTarget - v.lip.MouthPressure))
 		v.lip.ReturnPressure = float64(delayed) * float64(v.spec.BoreFeedback) * 0.7
 		v.lip.Equilibrium = v.lipEquilibrium()
 		dp := v.lip.MouthPressure - v.lip.ReturnPressure
 		flow := v.stepLip(dp)
-		v.lip.flowLP += float64(v.lipFlowAlpha) * (flow - v.lip.flowLP)
+		v.lip.flowLP += float64(float64(v.lipFlowAlpha) * (flow - v.lip.flowLP))
 		flowAC := float32(flow - v.lip.flowLP)
-		lip = flowAC*1.35 + lipCarrier*0.30 + delayed*v.spec.BoreFeedback + apertureNoise
+		lip = float32(flowAC*1.35) + float32(lipCarrier*0.30) + float32(delayed*v.spec.BoreFeedback) + apertureNoise
 	} else {
-		lip = lipCarrier + delayed*v.spec.BoreFeedback + apertureNoise
+		lip = lipCarrier + float32(delayed*v.spec.BoreFeedback) + apertureNoise
 	}
 	v.bore[v.borePos] = lip * 0.72
 	v.borePos = (v.borePos + 1) & maxDelayMask
 
 	// Brilliance: pressure plus evolving edge above the profile threshold.
-	brilliance := clamp01(v.pressureSmooth*0.56 + v.edgeEnv*0.68)
+	brilliance := clamp01(float32(v.pressureSmooth*0.56) + float32(v.edgeEnv*0.68))
 	threshold := v.spec.BrillianceEdgeThreshold
 	edgeOpen := float32(0)
 	if brilliance > threshold {
@@ -1524,7 +1524,7 @@ func (v *Voice) Next() float32 {
 	if ceil := v.spec.EdgeCeiling(effMIDI); edgeOpen > ceil {
 		edgeOpen = ceil
 	}
-	edgeOpen *= 1 - 0.55*v.slurBreakEnv
+	edgeOpen *= 1 - float32(0.55*v.slurBreakEnv)
 	v.prevEdgeOpen = edgeOpen
 
 	// DC-compensated asymmetric shock-wave steepening:
@@ -1532,13 +1532,13 @@ func (v *Voice) Next() float32 {
 	// guarantees strictly monotonic p < mf < f < ff loudness on every horn, while
 	// the flare branch feeds a warm, buzz-free cuivré shine at f/ff.
 	invStiff := float32(1.0) / v.spec.LipStiffness
-	bias := 0.22 + 0.20*v.pressureSmooth
+	bias := 0.22 + float32(0.20*v.pressureSmooth)
 	biasTanh := detmath.Tanh(float64(bias))
 	p2 := v.pressureSmooth * v.pressureSmooth
 	p3 := p2 * v.pressureSmooth
-	bodyDrive := (0.84 + v.pressureSmooth*0.95) * invStiff * (1 + 0.06*breathDrift) * (1 - 0.12*hiReg*(1-0.60*coreKeep)) * float32(1+0.06*softCore)
-	steep := float32(detmath.Tanh(float64(lip*bodyDrive+bias)) - biasTanh)
-	steep += lip*0.14*v.pressureSmooth
+	bodyDrive := (0.84 + float32(v.pressureSmooth*0.95)) * invStiff * (1 + float32(0.06*breathDrift)) * (1 - float32(0.12*hiReg*(1-float32(0.60*coreKeep)))) * float32(1+float64(0.06*softCore))
+	steep := float32(detmath.Tanh(float64(float32(lip*bodyDrive)+bias)) - biasTanh)
+	steep += float32(lip * 0.14 * v.pressureSmooth)
 
 	pitchComp := float32(360.0 / instFreq)
 	if pitchComp < 1.02 {
@@ -1552,8 +1552,8 @@ func (v *Voice) Next() float32 {
 	} else if lowComp > 2.0 {
 		lowComp = 2.0
 	}
-	flareDrive := (0.65 + v.pressureSmooth*1.05 + p2*2.80 + p3*3.40 + edgeOpen*3.20) * invStiff * (1 + p3*lowComp*1.65) * (1 + 0.14*breathDrift)
-	flareDrive *= 1 - 0.22*hiReg*(1-0.50*coreKeep)
+	flareDrive := (0.65 + float32(v.pressureSmooth*1.05) + float32(p2*2.80) + float32(p3*3.40) + float32(edgeOpen*3.20)) * invStiff * (1 + float32(p3*lowComp*1.65)) * (1 + float32(0.14*breathDrift))
+	flareDrive *= 1 - float32(0.22*hiReg*(1-float32(0.50*coreKeep)))
 	// The low-register boost drives both the steepener and the edge
 	// shelf. On the long marching horns that can make a quiet low note
 	// buzz as hard as an accent. Let the bore carry the note until the
@@ -1573,34 +1573,34 @@ func (v *Voice) Next() float32 {
 		flareDrive = driveCap
 	}
 	v.prevP2, v.prevP3, v.prevLowComp = p2, p3, lowComp
-	flare := float32(detmath.Tanh(float64(lip*flareDrive+bias)) - biasTanh)
-	cuspDrive := (p2*0.30 + p3*1.15 + edgeOpen*0.72) * (1 - 0.22*v.spec.Lowness(effMIDI)) * (1 - 0.50*hiReg*(1-0.65*coreKeep))
+	flare := float32(detmath.Tanh(float64(float32(lip*flareDrive)+bias)) - biasTanh)
+	cuspDrive := (float32(p2*0.30) + float32(p3*1.15) + float32(edgeOpen*0.72)) * (1 - float32(0.22*v.spec.Lowness(effMIDI))) * (1 - float32(0.50*hiReg*(1-float32(0.65*coreKeep))))
 	if cuspDrive > 0.005 {
-		flare += cuspDrive * (flare*flare - 0.35) * 0.46
+		flare += float32(cuspDrive * (float32(flare*flare) - 0.35) * 0.46)
 	}
 	dSteep := flare - v.prevSteep
 	v.prevSteep = flare
 
 	// Band-limited tongue air chiff transient plus quiet continuous breath air floor.
 	chiff := float32(0)
-	airLevel := v.chiffEnv * v.spec.ChiffGain * v.chiffGainScale()
+	airLevel := float32(v.chiffEnv * v.spec.ChiffGain * v.chiffGainScale())
 	if v.gate {
-		airLevel += 0.015 * (0.4 + 0.6*v.pressureSmooth)
+		airLevel += float32(0.015 * (0.4 + float32(0.6*v.pressureSmooth)))
 	}
-	airLevel *= 0.85 + 0.30*leak
-	chiffBonus := clamp01(1-ageMS/22.0) * 0.35
+	airLevel *= 0.85 + float32(0.30*leak)
+	chiffBonus := float32(clamp01(1-ageMS/22.0) * 0.35)
 	airLevel *= 1 + chiffBonus
 	if airLevel > 0.001 {
 		n := v.nextRand()
-		v.chiffLP += v.chiffLPAlpha * (n - v.chiffLP)
-		v.chiffHP += v.chiffHPAlpha * (v.chiffLP - v.chiffHP)
+		v.chiffLP += float32(v.chiffLPAlpha * (n - v.chiffLP))
+		v.chiffHP += float32(v.chiffHPAlpha * (v.chiffLP - v.chiffHP))
 		chiffHP := v.chiffLP - v.chiffHP
-		chiff = chiffHP * airLevel * (0.45 + 0.55*v.velocity)
+		chiff = chiffHP * airLevel * (0.45 + float32(0.55*v.velocity))
 	}
 	excited := steep + chiff
 
 	// True one-pole flare highpass (removes sub-brass DC cleanly).
-	v.bellLPDC += v.bellHPAlpha * (excited - v.bellLPDC)
+	v.bellLPDC += float32(v.bellHPAlpha * (excited - v.bellLPDC))
 	hp := excited - v.bellLPDC
 
 	// Peak-normalised 2-pole resonators, numerator (1 - z^-2):
@@ -1611,7 +1611,7 @@ func (v *Voice) Next() float32 {
 	formants := float32(0)
 	for i := 0; i < 3; i++ {
 		gs := v.spec.FormantGainScaleFor(i, effMIDI)
-		y := inDiff*v.formantCoeff[i]*gs + v.formantB[i]*v.formantY[i][0] + v.formantC[i]*v.formantY[i][1]
+		y := float32(inDiff*v.formantCoeff[i]*gs) + float32(v.formantB[i]*v.formantY[i][0]) + float32(v.formantC[i]*v.formantY[i][1])
 		v.formantY[i][1] = v.formantY[i][0]
 		v.formantY[i][0] = y
 		formants += y
@@ -1620,44 +1620,44 @@ func (v *Voice) Next() float32 {
 	// Additive HF edge shelf fed by the saturated flare branch above threshold:
 	// preserves monotonic fundamental body loudness while delivering warm brass presence.
 	// Scaling low-stiffness bore gain keeps sousaphone RMS matched with upper brass.
-	bodyScale := float32(0.42) + float32(0.34)*(v.spec.LipStiffness/1.22)
+	bodyScale := float32(0.42) + float32(float32(0.34)*(v.spec.LipStiffness/1.22))
 	if v.profile == ProfileSousaphone {
 		bodyScale = 0.42
 	} else if v.profile == ProfileTuba {
 		bodyScale = 0.52 // clearer singing fundamental/low formant
 	}
-	bodyScale *= 1 + 0.34*hiReg
-	flareBlend := hp + flare*(edgeOpen*0.85+p2*0.55)
-	v.edgeLP += v.edgeAlpha * (flareBlend - v.edgeLP)
+	bodyScale *= 1 + float32(0.34*hiReg)
+	flareBlend := hp + float32(flare*(float32(edgeOpen*0.85)+float32(p2*0.55)))
+	v.edgeLP += float32(v.edgeAlpha * (flareBlend - v.edgeLP))
 	hf1 := flareBlend - v.edgeLP
-	v.edgeLP2 += v.edgeAlpha * (hf1 - v.edgeLP2)
+	v.edgeLP2 += float32(v.edgeAlpha * (hf1 - v.edgeLP2))
 	hf := hf1 - v.edgeLP2
-	edgeGain := edgeOpen*1.92 + p2*0.85
-	edgeGain *= 1 - 0.26*hiReg
+	edgeGain := float32(edgeOpen*1.92) + float32(p2*0.85)
+	edgeGain *= 1 - float32(0.26*hiReg)
 	bodyScale *= 1 + float32(0.50*body)
 	edgeGain *= 1 - float32(0.73*body)
 	// Separate direct low path: at pedal pitches the direct hp path
 	// is boosted while formants are register-scaled down, so F1 at
 	// MIDI 29/34 never overloads through the lowest formant.
-	directScale := float32(1) + 0.12*v.spec.Lowness(effMIDI)
-	core := (hp*directScale + formants*(0.26*(1-0.22*hiReg*(1-0.60*coreKeep)))) * bodyScale
-	shelved := core + hf*edgeGain
+	directScale := float32(1) + float32(0.12*v.spec.Lowness(effMIDI))
+	core := float32((float32(hp*directScale) + float32(formants*(0.26*(1-float32(0.22*hiReg*(1-float32(0.60*coreKeep))))))) * bodyScale)
+	shelved := core + float32(hf*edgeGain)
 
 	// Dynamic bell lowpass + gentle anti-aliasing ceiling above BellLowpassHz.
 	var openFrac float32
 	if v.gate {
-		openFrac = clamp01(0.05 + 0.52*v.pressureSmooth + 0.43*edgeOpen + 0.035*breathDrift)
+		openFrac = clamp01(0.05 + float32(0.52*v.pressureSmooth) + float32(0.43*edgeOpen) + float32(0.035*breathDrift))
 		v.openFracHold = openFrac
 	} else {
 		openFrac = v.openFracHold
 	}
 	v.prevOpenFrac = openFrac
-	v.bellLP += v.bellAlphaTick * (shelved - v.bellLP)
+	v.bellLP += float32(v.bellAlphaTick * (shelved - v.bellLP))
 
 	// On-axis brass cuivré wavefront steepening + warm flare shine,
 	// shaped through the bell radiation ceiling (v.bellLP2) so no
 	// unfiltered >8 kHz glare leaks past the bell.
-	v.cuivreLP += v.cuivreAlpha * (dSteep - v.cuivreLP)
+	v.cuivreLP += float32(v.cuivreAlpha * (dSteep - v.cuivreLP))
 	// Bounded low-register flare terms: p^3*lowComp^2 boosts capped
 	// to FlareDriveCap (6..10) instead of the former unbounded ~24x.
 	flareCap := v.spec.FlareDriveCap(effMIDI)
@@ -1669,19 +1669,19 @@ func (v *Voice) Next() float32 {
 	if instFreq > 520 {
 		hiDiffNorm = float32(520 / instFreq)
 	}
-	cuivreAmt := ((edgeOpen*1.55 + p2*0.65 + p3*1.25)*1.75 + lowTermCuivre) * (1 - 0.26*hiReg) * hiDiffNorm
-	cuivreScale := float32(0.55) + 0.45*(v.spec.BellLowpassHz/6400.0)
+	cuivreAmt := (float32((float32(edgeOpen*1.55)+float32(p2*0.65)+float32(p3*1.25))*1.75) + lowTermCuivre) * (1 - float32(0.26*hiReg)) * hiDiffNorm
+	cuivreScale := float32(0.55) + float32(0.45*(v.spec.BellLowpassHz/6400.0))
 	lowTermEdge := p3 * lowComp * lowComp * 2.2
 	if lowTermEdge > flareCap {
 		lowTermEdge = flareCap
 	}
-	flareEdgeAmt := (edgeOpen*0.60 + p2*0.24 + lowTermEdge) * cuivreScale
-	flareEdgeAmt *= 1 - 0.30*hiReg
+	flareEdgeAmt := (float32(edgeOpen*0.60) + float32(p2*0.24) + lowTermEdge) * cuivreScale
+	flareEdgeAmt *= 1 - float32(0.30*hiReg)
 	shine := 1 - float32(0.78*body)
 	cuivreAmt *= shine
 	flareEdgeAmt *= shine
-	preCeil := v.bellLP + v.cuivreLP*cuivreAmt*cuivreScale*pitchComp + hf*flareEdgeAmt
-	v.bellLP2 += v.ceilAlpha * (preCeil - v.bellLP2)
+	preCeil := v.bellLP + float32(v.cuivreLP*cuivreAmt*cuivreScale*pitchComp) + float32(hf*flareEdgeAmt)
+	v.bellLP2 += float32(v.ceilAlpha * (preCeil - v.bellLP2))
 	sig := v.bellLP2
 
 	// Amplitude envelope (with seeded organic breath motion) -> soft limiter -> 15 Hz DC blocker.
@@ -1689,12 +1689,12 @@ func (v *Voice) Next() float32 {
 	// RMS headroom and prevents HF transient peak compression at ff.
 	effAmp := v.ampEnv
 	if v.slurBreakEnv > 0 || v.slurBloomEnv > 0 {
-		slurGain := float32(1) - v.slurBreakEnv + v.slurBloomEnv*(1-clamp01(v.slurBreakEnv*3))
+		slurGain := float32(1) - v.slurBreakEnv + float32(v.slurBloomEnv*(1-clamp01(v.slurBreakEnv*3)))
 		effAmp *= slurGain
 	}
 	x := float64(sig * effAmp * breathMod * 0.16)
-	limited := 0.90 * detmath.Tanh(x)
-	dcOut64 := limited - v.dcPrevIn + v.dcR*v.dcPrevOut
+	limited := float64(0.90 * detmath.Tanh(x))
+	dcOut64 := limited - v.dcPrevIn + float64(v.dcR*v.dcPrevOut)
 	v.dcPrevIn = limited
 	v.dcPrevOut = dcOut64
 	dcOut := float32(dcOut64)

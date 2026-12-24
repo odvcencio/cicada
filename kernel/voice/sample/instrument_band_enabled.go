@@ -752,7 +752,7 @@ func (p *Instrument) bandPrepareExtraLayers(v *instrumentVoice, bv *bandVoice) {
 // layers are read in bandMix with the same weights.
 func (p *Instrument) bandBeforeRender(slot int, v *instrumentVoice) {
 	bv := p.bandVoiceAt(slot)
-	bv.pressureCur += (bv.pressureTgt - bv.pressureCur) * bv.pressAlpha
+	bv.pressureCur += float64((bv.pressureTgt - bv.pressureCur) * bv.pressAlpha)
 	if math.Abs(bv.pressureTgt-bv.pressureCur) < 1e-9 {
 		bv.pressureCur = bv.pressureTgt
 	}
@@ -918,7 +918,7 @@ func (bv *bandVoice) morphWeights(pressure float64) []float64 {
 	} else if pressure > 1 {
 		pressure = 1
 	}
-	ev := float64(bv.bandCenters()[0]) + pressure*float64(bv.bandCenters()[bv.nCenters-1]-bv.bandCenters()[0])
+	ev := float64(bv.bandCenters()[0]) + float64(pressure*float64(bv.bandCenters()[bv.nCenters-1]-bv.bandCenters()[0]))
 	if ev <= float64(bv.bandCenters()[0]) {
 		w[0] = 1
 		return w
@@ -982,16 +982,16 @@ func (p *Instrument) bandMix(slot int, v *instrumentVoice, l, r float64) (float6
 			a, b := layer.release.NextStereo()
 			fade := min(1, float64(v.releaseAge+1)/float64(p.rate/500))
 			g := layer.relBase * w * fade
-			extraL := float64(a) * g
-			extraR := float64(b) * g
+			extraL := float64(float64(a) * g)
+			extraR := float64(float64(b) * g)
 			l += extraL
 			r += extraR
 			continue
 		}
 		a, b := layer.voice.NextStereo()
 		g := layer.base * w * v.amp.level
-		l += float64(a) * g
-		r += float64(b) * g
+		l += float64(float64(a) * g)
+		r += float64(float64(b) * g)
 	}
 	shade := 0.0
 	if bv.phrase.active() {
@@ -1009,7 +1009,7 @@ func (p *Instrument) bandMix(slot int, v *instrumentVoice, l, r float64) (float6
 	// below is a separate about-1.5 kHz shelf: its one-pole lowpass state
 	// uses tiltAudioAlpha, so DC passes at unity (gain compensated) and
 	// the band above about 1.5 kHz is shelved by k.
-	bv.timbreCur += (bv.timbreTgt - bv.timbreCur) * bv.tiltAlpha
+	bv.timbreCur += float64((bv.timbreTgt - bv.timbreCur) * bv.tiltAlpha)
 	if math.Abs(bv.timbreTgt-bv.timbreCur) < 1e-9 {
 		bv.timbreCur = bv.timbreTgt
 	}
@@ -1024,10 +1024,10 @@ func (p *Instrument) bandMix(slot int, v *instrumentVoice, l, r float64) (float6
 	if audioAlpha == 0 {
 		audioAlpha = bv.tiltAlpha
 	}
-	bv.tiltL += (l - bv.tiltL) * audioAlpha
-	bv.tiltR += (r - bv.tiltR) * audioAlpha
-	l += k * (l - bv.tiltL)
-	r += k * (r - bv.tiltR)
+	bv.tiltL += float64((l - bv.tiltL) * audioAlpha)
+	bv.tiltR += float64((r - bv.tiltR) * audioAlpha)
+	l += float64(k * (l - bv.tiltL))
+	r += float64(k * (r - bv.tiltR))
 	return l, r
 }
 
@@ -1062,7 +1062,7 @@ func bandHash01(seed uint64, a, b, salt uint64) float64 {
 	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
 	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
 	x ^= x >> 31
-	return float64(x>>11)/float64(uint64(1)<<53)*2 - 1 // [-1,1)
+	return float64(float64(float64(x>>11)/float64(uint64(1)<<53))*2) - 1 // [-1,1)
 }
 
 // NoteOnEnsembleInto starts one written note on every desk of a section,
@@ -1138,13 +1138,13 @@ func (p *Instrument) NoteOnEnsembleInto(dst []Handle, note, velocity uint8, cfg 
 	var residuals [16]float64
 	mean := 0.0
 	for i := 0; i < cfg.Desks; i++ {
-		residuals[i] = bandHash01(cfg.Seed, uint64(i), seq, 1) * spread
+		residuals[i] = float64(bandHash01(cfg.Seed, uint64(i), seq, 1) * spread)
 		mean += residuals[i]
 	}
 	mean /= float64(cfg.Desks)
 	// Energy normalization for N partially correlated (rho) desks.
 	const ensembleRho = .5
-	norm := 1 / math.Sqrt(float64(cfg.Desks)+ensembleRho*float64(cfg.Desks)*float64(cfg.Desks-1))
+	norm := 1 / math.Sqrt(float64(cfg.Desks)+float64(ensembleRho*float64(cfg.Desks)*float64(cfg.Desks-1)))
 	var scratch [16]Handle
 	n := 0
 	for i := 0; i < cfg.Desks; i++ {
@@ -1200,9 +1200,9 @@ func (p *Instrument) NoteOnEnsembleInto(dst []Handle, note, velocity uint8, cfg 
 			bv.pan = pos
 		}
 		if pos > 0 {
-			v.mixL *= 1 - .5*pos
+			v.mixL *= 1 - float64(.5*pos)
 		} else if pos < 0 {
-			v.mixR *= 1 + .5*pos
+			v.mixR *= 1 + float64(.5*pos)
 		}
 		v.mixL *= norm
 		v.mixR *= norm
@@ -1210,7 +1210,7 @@ func (p *Instrument) NoteOnEnsembleInto(dst []Handle, note, velocity uint8, cfg 
 		// bandMix. Seeking here would skip the recorded attack, so the
 		// desk starts at the region start like every other voice.
 		if bv != nil {
-			bv.loopPhase = bandHash01(cfg.Seed, uint64(i), seq, 3)*.5 + .5
+			bv.loopPhase = float64(bandHash01(cfg.Seed, uint64(i), seq, 3)*.5) + .5
 			bv.loopPhasePend = true
 			v.needsBandMix = true
 		}
