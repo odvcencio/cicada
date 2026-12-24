@@ -70,7 +70,12 @@ func TestChoir(t *testing.T) {
 }
 
 func TestTakeSelection(t *testing.T) {
-	bank := []Take{{"low.wav", 50, 80}, {"quiet.wav", 60, 30}, {"a.wav", 60, 90}, {"b.wav", 60, 90}}
+	bank := []Take{
+		{File: "low.wav", Root: 50, Velocity: 80},
+		{File: "quiet.wav", Root: 60, Velocity: 30},
+		{File: "a.wav", Root: 60, Velocity: 90},
+		{File: "b.wav", Root: 60, Velocity: 90},
+	}
 	z := zone(bank, Cue{Note: 61, Velocity: 96})
 	if len(z) != 2 || z[0].File != "a.wav" || z[1].File != "b.wav" {
 		t.Fatal(z)

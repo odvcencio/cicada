@@ -1,4 +1,7 @@
+//go:build ignore
+
 // Prepare the same pinned acoustic packs as Studio for a portable score.
+// Run with go run ./tools/sampler/prepare_acoustic.go.
 package main
 
 import (
