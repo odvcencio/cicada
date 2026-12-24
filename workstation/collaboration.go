@@ -171,16 +171,8 @@ func (c *collaboration) initialize(ctx context.Context) error {
 			return err
 		}
 		saved.Document = doc
-		if saved.SourceRevision == "" || saved.Generation == "" {
-			// A snapshot stored before the write contract carries
-			// no source revision pair: capture it with the
-			// initialize read below (never a fresh read at save).
-			var view workspace
-			if err := c.backend.call(ctx, http.MethodGet, "/api/workspace", nil, &view); err == nil {
-				saved.SourceRevision = view.SourceRevision
-				saved.Generation = view.Generation
-			}
-		}
+		// Older snapshots have no complete write preconditions. Keep them
+		// incomplete so Save requires an explicit review of the current score.
 		c.snapshot = saved
 		return nil
 	}
@@ -260,7 +252,7 @@ func (c *collaboration) sync(ctx *hub.Context) {
 	if c.access != nil {
 		access, err := c.access.membership(user, false, false)
 		if err != nil {
-			c.hub.Send(ctx.Client.ID, "error", "Workspace access could not be verified. Your local edits are retained.")
+			c.hub.Send(ctx.Client.ID, "sync-retry", "Workspace access could not be verified. Your local edits are retained. Retry sync when ready.")
 			return
 		}
 		c.owner, c.roles = access.Owner, access.Roles
@@ -291,7 +283,7 @@ func (c *collaboration) sync(ctx *hub.Context) {
 	ctxStore, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := c.persist(ctxStore, next); err != nil {
-		c.hub.Send(ctx.Client.ID, "error", "The shared draft could not be stored. Your local edits are retained.")
+		c.hub.Send(ctx.Client.ID, "sync-retry", "The shared draft could not be stored. Your local edits are retained. Retry sync when ready.")
 		return
 	}
 	c.snapshot = next
@@ -379,8 +371,12 @@ func (c *collaboration) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		ID       string           `json:"id"`
-		Document *collab.Document `json:"document"`
+		ID               string           `json:"id"`
+		Document         *collab.Document `json:"document"`
+		Reviewed         bool             `json:"reviewed"`
+		ReviewedRevision string           `json:"reviewed_revision"`
+		ReviewedSource   string           `json:"reviewed_source_revision"`
+		ReviewedGen      string           `json:"reviewed_generation"`
 	}
 	if json.NewDecoder(r.Body).Decode(&request) != nil || request.Document == nil {
 		http.Error(w, "Invalid score draft.", 400)
@@ -392,18 +388,55 @@ func (c *collaboration) save(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The shared draft changed. Sync before saving.", 409)
 		return
 	}
+	pre := c.snapshot
+	if !request.Reviewed && (pre.Revision == "" || pre.SourceRevision == "" || pre.Generation == "") {
+		var view workspace
+		if err := c.backend.call(r.Context(), http.MethodGet, "/api/workspace", nil, &view); err != nil {
+			http.Error(w, "The current saved score could not be checked. The shared draft is unchanged.", 503)
+			return
+		}
+		writeConflictComparison(w, http.StatusConflict, view, c.snapshot)
+		return
+	}
+	if request.Reviewed {
+		if request.ReviewedRevision == "" || request.ReviewedSource == "" || request.ReviewedGen == "" {
+			http.Error(w, "Review the current saved score before recovering the shared draft.", 400)
+			return
+		}
+		var view workspace
+		if err := c.backend.call(r.Context(), http.MethodGet, "/api/workspace", nil, &view); err != nil {
+			http.Error(w, "The current saved score could not be checked. The shared draft is unchanged.", 503)
+			return
+		}
+		if view.Generation == "" {
+			view.Generation = "0"
+		}
+		if request.ReviewedRevision != view.Revision || request.ReviewedSource != view.SourceRevision || request.ReviewedGen != view.Generation {
+			writeConflictComparison(w, http.StatusConflict, view, c.snapshot)
+			return
+		}
+		pre.Revision, pre.SourceRevision, pre.Generation = view.Revision, view.SourceRevision, view.Generation
+	}
 	source, _ := c.snapshot.Document.Visible()
 	var receipt struct {
 		Revision            string `json:"revision"`
 		SourceRevisionAfter string `json:"source_revision_after"`
 		GenerationAfter     string `json:"generation_after"`
 	}
-	writeCtx := withWritePreconditions(r.Context(), c.snapshot.Revision, c.snapshot.SourceRevision, c.snapshot.Generation)
-	if err := c.backend.call(writeCtx, http.MethodPost, "/api/source", map[string]any{"revision": c.snapshot.Revision, "source_revision": c.snapshot.SourceRevision, "generation": generationOrZero(c.snapshot.Generation), "source": source}, &receipt); err != nil {
+	writeCtx := withWritePreconditions(r.Context(), pre.Revision, pre.SourceRevision, pre.Generation)
+	payload := map[string]any{"revision": pre.Revision, "source_revision": pre.SourceRevision, "generation": generationOrZero(pre.Generation), "source": source}
+	if err := c.backend.call(writeCtx, http.MethodPost, "/api/source", payload, &receipt); err != nil {
 		status := 503
 		var failure *backendError
 		if errors.As(err, &failure) {
 			status = failure.Status
+		}
+		if status == http.StatusConflict {
+			var view workspace
+			if readErr := c.backend.call(r.Context(), http.MethodGet, "/api/workspace", nil, &view); readErr == nil {
+				writeConflictComparison(w, status, view, c.snapshot)
+				return
+			}
 		}
 		http.Error(w, err.Error(), status)
 		return
@@ -426,6 +459,17 @@ func (c *collaboration) save(w http.ResponseWriter, r *http.Request) {
 	c.storeDirty = false
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"revision": receipt.Revision})
+}
+
+func writeConflictComparison(w http.ResponseWriter, status int, current workspace, shared collaborationSnapshot) {
+	sharedSource, _ := shared.Document.Visible()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error":   "The saved score changed. Compare the current saved score with the shared draft before choosing recovery.",
+		"current": map[string]string{"source": current.Source, "revision": current.Revision, "source_revision": current.SourceRevision, "generation": generationOrZero(current.Generation)},
+		"draft":   map[string]string{"source": sharedSource},
+	})
 }
 
 func sameCollaborationDocument(a, b *collab.Document) bool {
