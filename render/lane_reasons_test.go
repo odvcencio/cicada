@@ -4,6 +4,7 @@ package render
 
 import (
 	"bytes"
+	"os"
 	"runtime"
 	"slices"
 	"testing"
@@ -26,6 +27,9 @@ func TestNoteLanesReasons(t *testing.T) {
 		{"auto chose one lane", AutoJobs, 1, 1, 4, laneCounts{segments: 9}, "", SerialJobs},
 		{"one track", 4, 4, 1, 1, laneCounts{segments: 9}, "", SerialOneTrack},
 		{"graph LFO", 4, 4, 1, 4, laneCounts{segments: 9}, SerialGraphLFO, SerialGraphLFO},
+		{"track external sidechain", 4, 4, 1, 4, laneCounts{segments: 9}, SerialTrackSidechain, SerialTrackSidechain},
+		{"pre-align bus send", 4, 4, 1, 4, laneCounts{segments: 9}, SerialPreAlignBusSend, SerialPreAlignBusSend},
+		{"disabled parallel build", 4, 4, 4, 4, laneCounts{segments: 9}, SerialParallelDisabled, SerialParallelDisabled},
 		{"replayed mix", 4, 4, 1, 4, laneCounts{}, SerialReplay, SerialReplay},
 		{"no processor free", 4, 4, 4, 4, laneCounts{segments: 9, starved: 9}, "", SerialNoProcessor},
 		{"some segments starved, the rest light", 4, 4, 4, 4, laneCounts{segments: 9, starved: 2}, "", SerialNoProcessor},
@@ -115,6 +119,19 @@ func TestSerialReasonsFromRenders(t *testing.T) {
 		report := renderReason(t, score, Options{SampleRate: 48000, Bars: 1, Jobs: 4})
 		if report.Lanes != 1 || report.SerialReason != SerialGraphLFO {
 			t.Fatalf("%+v", report.LaneReport)
+		}
+	})
+	t.Run("examples_keep_track_sidechains_serial", func(t *testing.T) {
+		for _, name := range []string{"ghost-key", "gate"} {
+			source, err := os.ReadFile("../examples/fx/" + name + ".cicada")
+			if err != nil {
+				t.Fatal(err)
+			}
+			score := reasonScore(t, string(source))
+			report := renderReason(t, score, Options{SampleRate: 48000, Bars: 1, Jobs: 4})
+			if report.SerialReason != SerialTrackSidechain {
+				t.Errorf("%s: %+v", name, report.LaneReport)
+			}
 		}
 	})
 	t.Run("replay", func(t *testing.T) {

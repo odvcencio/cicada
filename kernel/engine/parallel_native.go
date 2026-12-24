@@ -91,8 +91,8 @@ func (e *Engine) EnableParallel(workers int) error {
 	if workers < 0 || workers > maxParallelLanes {
 		return engineError("parallel DSP requires zero to four render lanes")
 	}
-	if e.graphLFO != nil || e.needsSerialTracks() {
-		return nil // Graph LFOs and track external sidechains require deterministic serial evaluation.
+	if e.parallelSerialReason() != "" {
+		return nil // This graph or routing requires deterministic serial evaluation.
 	}
 	if e.parallel != nil {
 		return engineError("parallel DSP is already configured")
@@ -147,9 +147,10 @@ func (e *Engine) EnableParallel(workers int) error {
 // track order, as the serial render does, as soon as every lane has published
 // the frame; so the output is bit-identical to the serial render whatever the
 // lane count, and the mix overlaps the synthesis. A segment with too little
-// work runs on the caller alone. Below two lanes, or with graph LFOs, which share
-// the serial frame clock, the render stays serial. Call it once, after New
-// and before the first Render; Close stops the lanes.
+// work runs on the caller alone. Below two lanes, or when graph LFOs,
+// track sidechains or pre-align bus sends need serial evaluation, the render
+// stays serial. Call it once, after New and before the first Render; Close
+// stops the lanes.
 //
 // Live playback uses EnableParallel, whose thresholds and fixed track
 // assignment this does not change.
@@ -160,8 +161,8 @@ func (e *Engine) EnableOfflineParallel(lanes int) error {
 	if e.parallel != nil {
 		return engineError("parallel DSP is already configured")
 	}
-	if e.graphLFO != nil || e.needsSerialTracks() {
-		return nil // Graph LFOs, track external sidechains and pre-align bus sends require deterministic serial evaluation.
+	if e.parallelSerialReason() != "" {
+		return nil // This graph or routing requires deterministic serial evaluation.
 	}
 	lanes = renderlanes.Lanes(lanes, e.tracks)
 	if lanes < 2 {
@@ -179,6 +180,24 @@ func (e *Engine) EnableOfflineParallel(lanes int) error {
 	}
 	e.parallel = p
 	return nil
+}
+
+// ParallelSerialReason reports why the engine cannot use track-parallel
+// rendering, or the empty string when track parallelism is available. The
+// reason is decided from the same engine state used by EnableOfflineParallel.
+func (e *Engine) ParallelSerialReason() string { return e.parallelSerialReason() }
+
+func (e *Engine) parallelSerialReason() string {
+	if e.graphLFO != nil {
+		return "graph_lfo"
+	}
+	if e.trackSidechainActive() {
+		return "track_external_sidechain"
+	}
+	if e.needsSerialTracks() {
+		return "pre_align_bus_send"
+	}
+	return ""
 }
 
 // OfflineParallelStats reports how an offline render used its lanes.

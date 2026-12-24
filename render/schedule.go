@@ -335,13 +335,9 @@ func renderScheduleWAV(score *notation.Score, opts Options, w io.Writer, stemsDi
 		}
 	}
 	stats := player.OfflineLaneStats()
-	why := ""
-	switch {
-	case replay:
+	why := player.ParallelSerialReason()
+	if replay {
 		why = SerialReplay
-	case player.ParallelWorkers() == 1 && jobs > 1 && cfg.Tracks > 1:
-		// EnableOfflineParallel stays serial for a song with graph LFOs.
-		why = SerialGraphLFO
 	}
 	var timings LaneTimings
 	if !replay && player.ParallelWorkers() > 1 {

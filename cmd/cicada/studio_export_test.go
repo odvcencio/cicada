@@ -519,6 +519,121 @@ func TestStudioExportShortfallPreservesGoodExportAndReportsRender(t *testing.T) 
 	}
 }
 
+func TestStudioExportUsesAutomaticJobsWhenStoppedAndSerialWhenBusy(t *testing.T) {
+	_, path := studioTestHandler(t)
+	s, err := newStudio(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.transport.close()
+
+	if got := studioExportJobs(s); got != render.AutoJobs {
+		t.Fatalf("stopped Studio jobs = %d, want AutoJobs (%d)", got, render.AutoJobs)
+	}
+	encoded, err := json.Marshal(studioExportRequest{Jobs: render.AutoJobs})
+	if err != nil || bytes.Contains(encoded, []byte(`"jobs"`)) {
+		t.Fatalf("internal lane selection leaked into the Studio API: %s (%v)", encoded, err)
+	}
+	busy := []struct {
+		name string
+		set  func()
+	}{
+		{"playback", func() { s.transport.mu.Lock(); s.transport.playing = true; s.transport.mu.Unlock() }},
+		{"browser playback", func() { s.transport.mu.Lock(); s.transport.browserPlaying = true; s.transport.mu.Unlock() }},
+		{"live monitoring", func() { s.transport.mu.Lock(); s.transport.monitorWrite = true; s.transport.mu.Unlock() }},
+		{"recording", func() { s.mu.Lock(); s.captureID = "recording"; s.mu.Unlock() }},
+	}
+	for _, tc := range busy {
+		t.Run(tc.name, func(t *testing.T) {
+			s.transport.mu.Lock()
+			s.transport.playing, s.transport.browserPlaying, s.transport.monitorWrite = false, false, false
+			s.transport.mu.Unlock()
+			s.mu.Lock()
+			s.captureID = ""
+			s.mu.Unlock()
+			tc.set()
+			if got := studioExportJobs(s); got != 0 {
+				t.Fatalf("active Studio jobs = %d, want serial (0)", got)
+			}
+		})
+	}
+}
+
+func TestStudioExportPassesAutomaticJobsToRunner(t *testing.T) {
+	_, path := studioTestHandler(t)
+	s, err := newStudio(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.transport.close()
+	inspection, err := inspectScore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := studioExportJobs(s)
+	gotJobs := make(chan int, 1)
+	s.exports.render = func(_ *notation.Score, target string, options render.Options, _ renderTargetOptions, _ func(int)) (loudnessFileReport, error) {
+		gotJobs <- options.Jobs
+		if err := os.WriteFile(target, []byte("RIFFrunner-test-WAVE"), 0600); err != nil {
+			return loudnessFileReport{}, err
+		}
+		return loudnessFileReport{Passes: 1}, nil
+	}
+	friendly := filepath.Join(filepath.Dir(path), "exports", "lane-test.wav")
+	request := studioExportRequest{ProjectDir: filepath.Dir(path), TargetLUFS: -14, Rate: 48000, Bits: 24, Jobs: jobs}
+	if !s.exports.start(inspection.score, friendly, request) {
+		t.Fatal("could not start export controller")
+	}
+	select {
+	case got := <-gotJobs:
+		if got != render.AutoJobs {
+			t.Fatalf("mix runner Jobs = %d, want AutoJobs (%d)", got, render.AutoJobs)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("mix runner did not start")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for s.exports.snapshot().State != "succeeded" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if status := s.exports.snapshot(); status.State != "succeeded" {
+		t.Fatalf("mix export did not finish: %+v", status)
+	}
+
+	s.transport.mu.Lock()
+	s.transport.playing = true
+	s.transport.mu.Unlock()
+	request.Jobs = studioExportJobs(s)
+	if request.Jobs != 0 {
+		t.Fatalf("playing Studio jobs = %d, want serial (0)", request.Jobs)
+	}
+	s.exports.render = func(_ *notation.Score, target string, options render.Options, _ renderTargetOptions, _ func(int)) (loudnessFileReport, error) {
+		gotJobs <- options.Jobs
+		if err := os.WriteFile(target, []byte("RIFFrunner-test-WAVE"), 0600); err != nil {
+			return loudnessFileReport{}, err
+		}
+		return loudnessFileReport{Passes: 1}, nil
+	}
+	if !s.exports.start(inspection.score, filepath.Join(filepath.Dir(path), "exports", "serial-lane-test.wav"), request) {
+		t.Fatal("could not start serial export controller")
+	}
+	select {
+	case got := <-gotJobs:
+		if got != 0 {
+			t.Fatalf("playing mix runner Jobs = %d, want serial (0)", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("serial mix runner did not start")
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for s.exports.snapshot().State != "succeeded" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if status := s.exports.snapshot(); status.State != "succeeded" {
+		t.Fatalf("serial mix export did not finish: %+v", status)
+	}
+}
+
 func TestStudioExportTargetFilenameUsesWordsForSigns(t *testing.T) {
 	for target, want := range map[float64]string{-14: "minus14", 14: "plus14", 0: "0", -14.5: "minus14.5"} {
 		if got := studioTargetFilename(target); got != want {

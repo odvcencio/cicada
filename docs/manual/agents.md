@@ -1073,6 +1073,9 @@ document says what the render chose and what happened:
 - `jobs`: the job count is 1: no `--jobs`, `--jobs 1`, or `--jobs auto` on a machine with three CPUs or fewer.
 - `one_track`: the song has one track; lanes split tracks.
 - `graph_lfo`: a graph LFO shares the scheduled renderer's serial frame clock.
+- `track_external_sidechain` indicates that a track needs another track’s signal in order.
+- `pre_align_bus_send` indicates that a send taps audio before track alignment.
+- `parallel_disabled` indicates a build without parallel rendering.
 - `replay`: the render replayed a stored mix and synthesized nothing.
 - `no_processor`: lanes were set up but no processor was free for them.
 - `light`: every segment had too little work to pay for waking a lane.

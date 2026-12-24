@@ -17,6 +17,14 @@ const (
 	SerialGraphLFO = "graph_lfo"
 	// SerialReplay: the render replayed a stored mix and synthesized nothing.
 	SerialReplay = "replay"
+	// SerialTrackSidechain: a track external sidechain or keyed gate requires
+	// track-order evaluation.
+	SerialTrackSidechain = "track_external_sidechain"
+	// SerialPreAlignBusSend: a send from before track alignment requires the
+	// serial track pass.
+	SerialPreAlignBusSend = "pre_align_bus_send"
+	// SerialParallelDisabled: this engine build has no parallel renderer.
+	SerialParallelDisabled = "parallel_disabled"
 	// SerialNoProcessor: lanes were set up, but no processor was free for
 	// them (GOMAXPROCS 1, or other renders in the process held them all).
 	SerialNoProcessor = "no_processor"
@@ -25,7 +33,7 @@ const (
 )
 
 // SerialReasons lists every LaneReport.SerialReason code.
-var SerialReasons = []string{SerialJobs, SerialOneTrack, SerialGraphLFO, SerialReplay, SerialNoProcessor, SerialLight}
+var SerialReasons = []string{SerialJobs, SerialOneTrack, SerialGraphLFO, SerialTrackSidechain, SerialPreAlignBusSend, SerialReplay, SerialParallelDisabled, SerialNoProcessor, SerialLight}
 
 // LaneReport says how a render used its lanes (Options.Jobs), so a caller can
 // tell why a render was or was not faster. Every field other than
@@ -86,8 +94,8 @@ type laneCounts struct {
 	timings                     LaneTimings
 }
 
-// noteLanes fills the lane report. why is SerialGraphLFO or SerialReplay
-// when that is known to have kept the render serial, or "".
+// noteLanes fills the lane report. why is an engine-level reason that kept
+// the render serial, or "".
 func (r *Report) noteLanes(requested, jobs, lanes, tracks int, counts laneCounts, why string) {
 	l := LaneReport{JobsRequested: requested, Jobs: jobs, Lanes: lanes, LanesPeak: max(1, counts.peak), Segments: counts.segments, ParallelSegments: counts.parallel}
 	l.LanesRequested = jobs
