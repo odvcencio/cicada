@@ -196,10 +196,32 @@
         "measured_when_set": -30.587
       }
     },
+    "fx/vocoder": {
+      "noise_floor_dbfs": {
+        "limit": -120,
+        "measured_when_set": -200
+      }
+    },
     "voice/acid": {
       "aliasing_db": {
         "limit": -51,
         "measured_when_set": -54.039
+      },
+      "noise_floor_dbfs": {
+        "limit": -120,
+        "measured_when_set": -200
+      }
+    },
+    "voice/bowed": {
+      "noise_floor_dbfs": {
+        "limit": -120,
+        "measured_when_set": -200
+      }
+    },
+    "voice/brass": {
+      "aliasing_db": {
+        "limit": -36,
+        "measured_when_set": -39.022
       },
       "noise_floor_dbfs": {
         "limit": -120,
@@ -320,6 +342,16 @@
       "aliasing_db": {
         "limit": -64,
         "measured_when_set": -67.09
+      },
+      "noise_floor_dbfs": {
+        "limit": -120,
+        "measured_when_set": -200
+      }
+    },
+    "voice/hybrid": {
+      "aliasing_db": {
+        "limit": -36,
+        "measured_when_set": -39.022
       },
       "noise_floor_dbfs": {
         "limit": -120,

@@ -10,6 +10,7 @@ import (
 	"m31labs.dev/cicada/kernel/fx/convolution"
 	"m31labs.dev/cicada/kernel/fx/pro"
 	"m31labs.dev/cicada/kernel/fx/tape"
+	"m31labs.dev/cicada/kernel/fx/vocoder"
 )
 
 const tempoMilliBPM = 120_000
@@ -111,6 +112,14 @@ func fxCases() []fxCase {
 				return nil, err
 			}
 			return t.Process, nil
+		}})
+	add(fxCase{Name: "vocoder", Description: "Channel vocoder (kernel/fx/vocoder), default wet settings with a fixed carrier. Noise and CPU use the real stereo processor; spectral transfer is checked by TestVocoderTransfersSpectralEnvelope.",
+		THDNNA:     "the output uses an independent pitched carrier, so distortion relative to the modulator's 1 kHz fundamental does not describe the effect",
+		ResponseNA: "a vocoder is a time-varying analysis/synthesis system without a single linear frequency response",
+		New: func() (processor, error) {
+			var v vocoder.Processor
+			v.Init(sampleRate, vocoder.Default())
+			return v.TickStereo, nil
 		}})
 
 	add(fxCase{Name: "pro_eq", Description: "Four-band equalizer (kernel/fx/pro), mastering preset curve. Frequency response is compared with the RBJ cookbook.", Settle: 24_000,
