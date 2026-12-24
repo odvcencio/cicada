@@ -33,6 +33,24 @@ func FromProject(p *project.Project, bars int) (File, error) {
 }
 
 func fromProject(p *project.Project, bars int, identity *probabilityIdentity) (File, error) {
+	file, err := noteTimeline(p, bars, identity, true)
+	if err != nil {
+		return file, err
+	}
+	return prepareGestureMIDI(file)
+}
+
+// NoteTimeline exposes the played notes before MIDI channel allocation for
+// gestures. It covers the complete song, including scores over 256 bars.
+func NoteTimeline(p *project.Project) ([]TrackChunk, error) {
+	file, err := noteTimeline(p, 0, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	return file.Tracks[1:], nil
+}
+
+func noteTimeline(p *project.Project, bars int, identity *probabilityIdentity, midiExport bool) (File, error) {
 	var file File
 	meterMap := p.MeterMap()
 	cfg, err := project.CompileNoteSchedule(p)
@@ -53,7 +71,7 @@ func fromProject(p *project.Project, bars int, identity *probabilityIdentity) (F
 	if bars == 0 {
 		bars = totalBars
 	}
-	if bars < 1 || bars > totalBars || bars > 256 {
+	if bars < 1 || bars > totalBars || (midiExport && bars > 256) {
 		return file, fmt.Errorf("MIDI export requires 1 to 256 song bars")
 	}
 	endTick := meterMap.BarStart(int64(bars))
@@ -114,7 +132,7 @@ func fromProject(p *project.Project, bars int, identity *probabilityIdentity) (F
 	}
 	if p.Arrange != nil {
 		appendPlacements(&file, p, &cfg, channels, endTick)
-		return prepareGestureMIDI(file)
+		return file, nil
 	}
 	var slots [engine.MaxTracks]int
 	for i := range slots {
@@ -222,7 +240,7 @@ func fromProject(p *project.Project, bars int, identity *probabilityIdentity) (F
 			break
 		}
 	}
-	return prepareGestureMIDI(file)
+	return file, nil
 }
 
 // FromPattern exports a selected pattern with its first compatible track.
