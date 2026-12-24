@@ -98,7 +98,7 @@ func TestSplitPlacementUsesShownTargetAndSourceReceipt(t *testing.T) {
 		t.Fatalf("off-boundary status=%d calls=%d", response.StatusCode, calls)
 	}
 	score.Patterns[0] = project.Pattern{ID: "pulse", Steps: 16, StepTicks: 160}
-	form.Set("at_tick", "2560")
+	form.Set("at_tick", "2561")
 	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
 	if response.StatusCode != 422 || calls != 1 {
 		t.Fatalf("off-grid boundary status=%d calls=%d", response.StatusCode, calls)
@@ -106,36 +106,81 @@ func TestSplitPlacementUsesShownTargetAndSourceReceipt(t *testing.T) {
 	score.Patterns[0] = project.Pattern{ID: "pulse", Kind: "acid", Steps: 16}
 	form.Set("at_tick", "3840")
 	score.Tracks[0].Kind = "audio"
+	score.Clips = []project.Clip{{Name: "pulse"}}
+	form.Set("at_tick", "100")
 	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
-	if response.StatusCode != 422 || calls != 1 {
-		t.Fatalf("audio scope status=%d calls=%d", response.StatusCode, calls)
+	if response.StatusCode >= 400 || calls != 2 {
+		t.Fatalf("valid arbitrary audio tick status=%d calls=%d", response.StatusCode, calls)
+	}
+	form.Set("at_tick", "0")
+	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
+	if response.StatusCode != 422 || calls != 2 {
+		t.Fatalf("audio placement boundary status=%d calls=%d", response.StatusCode, calls)
+	}
+	form.Set("at_tick", "7680")
+	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
+	if response.StatusCode != 422 || calls != 2 {
+		t.Fatalf("audio placement end status=%d calls=%d", response.StatusCode, calls)
+	}
+	form.Set("at_tick", "100")
+	form.Set("target_key", placementTargetKey(placement))
+	form.Set("revision", "stale-revision")
+	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
+	if response.StatusCode != 409 || calls != 2 {
+		t.Fatalf("stale revision status=%d calls=%d", response.StatusCode, calls)
+	}
+	form.Set("revision", "current")
+	form.Set("at_tick", "100.5")
+	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
+	if response.StatusCode != 422 || calls != 2 {
+		t.Fatalf("fractional audio tick status=%d calls=%d", response.StatusCode, calls)
+	}
+	score.Clips = nil
+	form.Set("at_tick", "100")
+	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
+	if response.StatusCode != 422 || calls != 2 {
+		t.Fatalf("missing audio clip status=%d calls=%d", response.StatusCode, calls)
 	}
 	score.Tracks[0].Kind = "acid"
-	score.Patterns[0].Performance = &project.Performance{}
+	score.Patterns[0] = project.Pattern{ID: "pulse", Kind: "acid", Steps: 16, StepTicks: 160}
+	form.Set("at_tick", "2560")
 	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
-	if response.StatusCode != 422 || calls != 1 {
-		t.Fatalf("performance scope status=%d calls=%d", response.StatusCode, calls)
+	if response.StatusCode >= 400 || calls != 3 {
+		t.Fatalf("exact off-grid pattern boundary status=%d calls=%d", response.StatusCode, calls)
+	}
+	score.Patterns[0] = project.Pattern{ID: "pulse", Kind: "acid", Performance: &project.Performance{LengthTicks: 960}}
+	form.Set("at_tick", "960")
+	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
+	if response.StatusCode >= 400 || calls != 4 {
+		t.Fatalf("performed pattern boundary status=%d calls=%d", response.StatusCode, calls)
 	}
 }
 
-func TestSplitControlExcludesAudioAndShortOrPerformedPatterns(t *testing.T) {
+func TestSplitControlOffersAudioAndPerformedPatterns(t *testing.T) {
 	p := project.Placement{ID: "one", Track: "bass", Content: "p", LengthTicks: 3840}
 	projectFor := func(pattern project.Pattern) *project.Project {
 		return &project.Project{Edition: 2, Tracks: []project.Track{{ID: "bass", Kind: "acid"}}, Patterns: []project.Pattern{pattern}, Arrange: &project.Arrangement{Placements: []project.Placement{p}}}
 	}
-	for _, pattern := range []project.Pattern{{ID: "p", Steps: 16}, {ID: "p", Steps: 4, Performance: &project.Performance{}}, {ID: "other", Steps: 4}} {
+	for _, pattern := range []project.Pattern{{ID: "p", Steps: 16}, {ID: "p", Performance: &project.Performance{LengthTicks: 960}}, {ID: "other", Steps: 4}} {
 		address, client, _ := testAppWorkspace(t, &workspace{Revision: "current", SourceRevision: "sources", Valid: true, Project: projectFor(pattern)})
 		if page := getPage(t, client, address+"/?panel=session"); strings.Contains(page, `/__actions/split-placement`) {
-			t.Fatalf("unexpected split for %+v", pattern)
+			if pattern.Performance == nil {
+				t.Fatalf("unexpected split for %+v", pattern)
+			}
+		} else if pattern.Performance != nil {
+			t.Fatal("performed pattern boundary missing")
 		}
 	}
 	audio := projectFor(project.Pattern{ID: "p", Steps: 4})
 	audio.Tracks[0].Kind = "audio"
+	audio.Clips = []project.Clip{{Name: "p"}}
 	address, client, _ := testAppWorkspace(t, &workspace{Revision: "current", SourceRevision: "sources", Valid: true, Project: audio})
-	if page := getPage(t, client, address+"/?panel=session"); strings.Contains(page, `/__actions/split-placement`) {
-		t.Fatal("audio track must not offer pattern split, even with matching names")
+	page := getPage(t, client, address+"/?panel=session")
+	for _, want := range []string{"action=\"/__actions/split-placement\"", "name=\"at_tick\"", "value=\"1920\"", "whole tick strictly inside this audio placement", "within one source frame"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("audio split control missing %q", want)
+		}
 	}
-
 }
 
 func TestSplitPickerBoundsAndGridPositions(t *testing.T) {
@@ -155,24 +200,21 @@ func TestSplitPickerBoundsAndGridPositions(t *testing.T) {
 		t.Fatal("unclosed split picker")
 	}
 	picker := page[start : start+end]
-	// One disabled placeholder, then one option per on-grid boundary.
+	// One disabled placeholder, then one option per pattern boundary.
 	if got := strings.Count(picker, "<option "); got != 129 {
 		t.Fatalf("got %d options, want the placeholder and 128 boundaries", got)
 	}
-	for _, want := range []string{`value="480">@1.1.3`, `value="960">@1.2.1`, `value="61440"`} {
+	for _, want := range []string{`value="160">@1.1.1 + 160 ticks`, `value="320">@1.1.2 + 80 ticks`, `value="20480"`} {
 		if !strings.Contains(picker, want) {
 			t.Errorf("missing exact boundary %s", want)
 		}
 	}
-	if strings.Contains(picker, `value="160"`) || strings.Contains(picker, `value="320"`) {
-		t.Fatal("picker offered an off-grid boundary")
-	}
 	if !strings.Contains(page, "Showing the first 128 boundaries.") {
 		t.Fatal("missing bounded-list explanation")
 	}
-	p.Arrange.Placements[0].LengthTicks = 400
+	p.Arrange.Placements[0].LengthTicks = 160
 	address, client, _ = testAppWorkspace(t, &workspace{Revision: "current", SourceRevision: "sources", Valid: true, Project: p})
 	if page := getPage(t, client, address+"/?panel=session"); strings.Contains(page, `/__actions/split-placement`) {
-		t.Fatal("picker offered with no on-grid boundary")
+		t.Fatal("picker offered with no internal pattern boundary")
 	}
 }

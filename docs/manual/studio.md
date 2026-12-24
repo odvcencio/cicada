@@ -245,13 +245,15 @@ supports Undo. The **Placement list** shows exact starts and exclusive ends;
 sub-sixteenth boundaries retain their exact ticks. Content links open the
 pattern or clip editor. Returning from Score reads the current saved project.
 
-For a named placement of a step pattern with a complete pattern boundary
-inside it, open **Split placement** in its inspector. Choose a position at a pattern-length boundary strictly between its
-start and end. For long placements the picker shows the first 128 boundaries.
-Studio compares the original and split renders before saving and refuses the
-edit if the sound would change. Audio clips and performed-note patterns are not
-split by this control. A successful split is one Undo step; a changed project
-or placement must be refreshed before retrying.
+Open **Split placement** in the placement inspector. For step and performed-note
+patterns, choose a pattern-length boundary strictly between the start and end.
+The picker shows the first 128 boundaries. Studio compares the original and
+split renders before saving and refuses the edit if the sound would change.
+For an audio clip, enter a whole tick inside the placement. Studio refuses cuts
+inside the fade-in or beyond the recording. The split is continuous within one
+source frame and is exact when the render rate matches the recording rate.
+A successful split is one Undo step. Refresh a changed project or placement
+before retrying.
 
 With a placement inspected in Arrange, **Command-D** on Mac (**Control-D**
 elsewhere) duplicates it after the existing placements on its track.
@@ -512,6 +514,14 @@ acid, or drum pattern type, including a custom kit's lanes. Choose a scene to
 create and assign together in one Undo step, or **Library only** to leave the
 arrangement unchanged. The new grid opens immediately for editing. An authored
 instrument's card also offers **Create pattern** for that track.
+
+**Generate pattern** uses the song's key, scale, and meter. Choose **New idea**
+for a fresh pattern, **Keep source rhythm** to reuse the onsets and velocities
+of a sixteenth-note source, or **Add a final-beat fill** to replace the last
+beat. Pitches are generated in the song's key. **New variation** changes the
+seed. Preview or loop the idea before keeping it. Keeping creates an editable
+pattern and leaves existing patterns unchanged. Source rhythms are copied into
+the preview, so later source edits do not change the generated idea.
 
 **Start with** keeps the grid empty or fills it with an editable idea: a
 **Pulse**, an **Arpeggio**, **Held chords** for a polyphonic instrument, or a

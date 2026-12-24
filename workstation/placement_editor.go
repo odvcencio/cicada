@@ -207,14 +207,28 @@ func (s *studioApp) placementEditors(ctx *server.Context, v workspace, csrf stri
 		remove := s.placementForm(v, csrf, "", hidden("name", placement.ID), gosx.El("button", removeAttrs, gosx.Text("Remove placement")))
 		var split gosx.Node = gosx.Fragment()
 		stepTrack := false
+		audioTrack := false
 		for _, track := range p.Tracks {
-			if track.ID == placement.Track && track.Kind != "audio" {
-				stepTrack = true
+			if track.ID == placement.Track {
+				audioTrack = track.Kind == "audio"
+				stepTrack = track.Kind != "audio"
+				break
+			}
+		}
+		if audioTrack {
+			for _, clip := range p.Clips {
+				if clip.Name != placement.Content || placement.LengthTicks < 2 {
+					continue
+				}
+				midpoint := placement.AtTick + placement.LengthTicks/2
+				picker := gosx.El("input", gosx.Attrs(gosx.Attr("type", "number"), gosx.Attr("name", "at_tick"), gosx.Attr("value", strconv.FormatInt(midpoint, 10)), gosx.Attr("min", strconv.FormatInt(placement.AtTick+1, 10)), gosx.Attr("max", strconv.FormatInt(placement.AtTick+placement.LengthTicks-1, 10)), gosx.Attr("step", "1"), gosx.BoolAttr("required"), gosx.BoolAttr("data-studio-view-control"), gosx.Attr("aria-label", "Split position in ticks")))
+				form := ui.Form(ui.FormProps{Action: "/__actions/split-placement", CSRF: csrf, Revision: v.Revision, ReturnTo: placementURL(placement.ID), Class: "action-form"}, hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("name", placement.ID), targetField(placementTargetKey(placement)), field("Split position (ticks)", picker), submit("", "", "Split placement"))
+				split = gosx.El("details", gosx.Attrs(gosx.Attr("class", "placement-split")), gosx.El("summary", gosx.Text("Split placement")), gosx.El("p", gosx.Text("Enter any whole tick strictly inside this audio placement. The split follows the recording within one source frame; it is exact only when the render rate matches the recording rate.")), form)
 				break
 			}
 		}
 		for _, pattern := range p.Patterns {
-			if !stepTrack || pattern.ID != placement.Content || pattern.Performance != nil {
+			if !stepTrack || pattern.ID != placement.Content {
 				continue
 			}
 			step := int64(pattern.StepTicks)
@@ -222,6 +236,9 @@ func (s *studioApp) placementEditors(ctx *server.Context, v workspace, csrf stri
 				step = seq.TicksPerStep
 			}
 			length := int64(pattern.Steps) * step
+			if pattern.Performance != nil {
+				length = pattern.Performance.LengthTicks
+			}
 			if length <= 0 || length >= placement.LengthTicks {
 				break
 			}
@@ -232,9 +249,6 @@ func (s *studioApp) placementEditors(ctx *server.Context, v workspace, csrf stri
 			more := false
 			for n := int64(1); n <= count; n++ {
 				at := placement.AtTick + n*length
-				if at%seq.TicksPerStep != 0 {
-					continue
-				}
 				if len(options) == 128 {
 					more = true
 					break

@@ -68,7 +68,19 @@ func (s *studioApp) patternAction(ctx *action.Context) error {
 			}
 			p["newName"], p["track"], p["scene"], p["length"] = f["newName"], f["track"], f["scene"], length
 			p["starter"] = f["starter"]
-			if f["starter"] == "machine" {
+			if f["starter"] == "machine" && f["machine_recipe"] != "" {
+				var recipe patternmachine.Recipe
+				if err := json.Unmarshal([]byte(f["machine_recipe"]), &recipe); err != nil {
+					return nil, fmt.Errorf("invalid pattern machine recipe")
+				}
+				if err := recipe.Validate(); err != nil {
+					return nil, err
+				}
+				if length != recipe.Steps() {
+					return nil, fmt.Errorf("pattern length must match the generated bars")
+				}
+				p["machine"] = recipe
+			} else if f["starter"] == "machine" {
 				seed, err := strconv.ParseUint(f["machine_seed"], 10, 32)
 				if err != nil {
 					return nil, fmt.Errorf("seed must be a whole number from 0 to 4294967295")
@@ -620,39 +632,55 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 	if p.Kind == "drums" {
 		settings = form("pattern", hidden("action", "settings"), hidden("pattern", p.ID), hidden("transpose", "0"), field("Swing (%)", numberInput("swing", strconv.FormatFloat(float64(p.SwingPercent100)/100, 'f', -1, 64), "50", "75")), field("Gate (%)", wholeInput("gate", int(p.GatePercent), 10, 100)), submit("", "", "Save timing"), gridFormStatus(ctx, p.ID, "settings"))
 	}
-	var ruler []gosx.Node
+	ruler := make([]gosx.Node, 0, int(p.Steps)+1)
 	ruler = append(ruler, gosx.El("span", gosx.Attrs(gosx.Attr("class", "roll-label")), gosx.Text("STEP")))
 	meter := v.Project.MeterMap()
+	stepTicks := patternStepTicks(p)
+	stepNumbers := make([]string, p.Steps)
+	stepLabels := make([]string, p.Steps)
 	gridLines := make([]string, p.Steps)
 	for i := 1; i <= int(p.Steps); i++ {
+		stepNumber := strconv.Itoa(i)
+		stepNumbers[i-1] = stepNumber
+		stepLabels[i-1] = p.ID + " step " + stepNumber + " "
 		attrs := gosx.Attrs(gosx.Attr("href", contextURL(patternURL(p.ID, i, lane, octave))), gosx.Attr("class", "step-number"))
-		bar, offset := meter.BarAt(int64(i-1) * patternStepTicks(p))
+		bar, offset := meter.BarAt(int64(i-1) * stepTicks)
 		beat := meter.BeatTicks(bar)
 		if offset%beat == 0 {
 			gridLines[i-1] = "beat"
 			if offset == 0 {
 				gridLines[i-1] = "bar"
 			}
-			attrs = append(attrs, gosx.Attr("data-grid-line", gridLines[i-1]), gosx.Attr("title", fmt.Sprintf("Bar %d, beat %d · step %d", bar+1, offset/beat+1, i)))
+			attrs = append(attrs, gosx.Attr("data-grid-line", gridLines[i-1]), gosx.Attr("title", "Bar "+strconv.FormatInt(bar+1, 10)+", beat "+strconv.FormatInt(offset/beat+1, 10)+" · step "+stepNumber))
 		}
 		if i == step {
 			attrs = append(attrs, gosx.Attr("aria-current", "true"))
 		}
-		ruler = append(ruler, gosx.El("a", attrs, gosx.Text(strconv.Itoa(i))))
+		ruler = append(ruler, gosx.El("a", attrs, gosx.Text(stepNumber)))
 	}
-	var rows []gosx.Node
+	rowCapacity := 1
+	if p.Kind == "drums" {
+		rowCapacity += len(laneNames)
+	} else {
+		rowCapacity += ceiling - base + 1
+	}
+	rows := make([]gosx.Node, 0, rowCapacity)
 	rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-row ruler"), gosx.Attr("data-gosx-key", "ruler")), gosx.Fragment(ruler...)))
 	var viewport gosx.Node = gosx.Fragment()
 	if p.Kind == "drums" {
 		for _, name := range laneNames {
-			buttons := []gosx.Node{hidden("action", "toggle"), hidden("pattern", p.ID), hidden("lane", name), gosx.El("a", gosx.Attrs(gosx.Attr("class", "roll-label"), gosx.Attr("href", contextURL(patternURL(p.ID, step, name, octave)))), gosx.Text(strings.ToUpper(name)))}
+			buttons := make([]gosx.Node, 4, 4+int(p.Steps))
+			buttons[0] = hidden("action", "toggle")
+			buttons[1] = hidden("pattern", p.ID)
+			buttons[2] = hidden("lane", name)
+			buttons[3] = gosx.El("a", gosx.Attrs(gosx.Attr("class", "roll-label"), gosx.Attr("href", contextURL(patternURL(p.ID, step, name, octave)))), gosx.Text(strings.ToUpper(name)))
 			for i := 0; i < int(p.Steps); i++ {
 				note := p.Lanes[name][i]
 				text := "·"
 				if note != nil {
 					text = "×"
 				}
-				buttons = append(buttons, rollButton(i+1, fmt.Sprintf("%s %s step %d", p.ID, name, i+1), text, gridLines[i], note, note != nil, false, i+1 == step && name == lane, "", false))
+				buttons = append(buttons, rollButton(i+1, p.ID+" "+name+" step "+stepNumbers[i], text, gridLines[i], note, note != nil, false, i+1 == step && name == lane, "", false))
 			}
 			rows = append(rows, gosx.El("div", gosx.Attrs(gosx.Attr("class", "roll-row drum-row"), gosx.Attr("data-gosx-key", "lane-"+name)), form("pattern", buttons...)))
 		}
@@ -663,7 +691,13 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 			refs[i], _ = gridVelocityRef(p, i)
 		}
 		for pitch := ceiling; pitch >= base; pitch-- {
-			buttons := []gosx.Node{hidden("action", "pitch"), hidden("pattern", p.ID), hidden("pitch", strconv.Itoa(pitch)), hidden("octave", octave), gosx.El("span", gosx.Attrs(gosx.Attr("class", "roll-label")), gosx.Text(noteName(pitch)))}
+			pitchLabel := noteName(pitch)
+			buttons := make([]gosx.Node, 5, 5+int(p.Steps))
+			buttons[0] = hidden("action", "pitch")
+			buttons[1] = hidden("pattern", p.ID)
+			buttons[2] = hidden("pitch", strconv.Itoa(pitch))
+			buttons[3] = hidden("octave", octave)
+			buttons[4] = gosx.El("span", gosx.Attrs(gosx.Attr("class", "roll-label")), gosx.Text(pitchLabel))
 			sounding := false
 			var ref edit.NoteRef
 			for i := 0; i < int(p.Steps); i++ {
@@ -681,8 +715,8 @@ func (s *studioApp) patterns(ctx *server.Context, v workspace, csrf string) gosx
 				if (active || held) && !strings.Contains(p.ID, ".") && ctx.Request.URL.Path == "/studio" {
 					raw = rollNoteJSON(ref)
 				}
-				finalCell := int64(i+1)*patternStepTicks(p) == ref.At+ref.Length
-				buttons = append(buttons, rollButton(i+1, fmt.Sprintf("%s step %d %s", p.ID, i+1, noteName(pitch)), text, gridLines[i], note, active, held, i+1 == step, raw, finalCell))
+				finalCell := int64(i+1)*stepTicks == ref.At+ref.Length
+				buttons = append(buttons, rollButton(i+1, stepLabels[i]+pitchLabel, text, gridLines[i], note, active, held, i+1 == step, raw, finalCell))
 			}
 			class := "roll-row"
 			if strings.Contains(noteNames[pitch%12], "♯") {
