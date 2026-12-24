@@ -194,7 +194,15 @@ func TestApplyBatchOfFiftyIntents(t *testing.T) {
 		}
 		want = result.Source
 	}
-	data, err := json.Marshal(edits.Envelope{Version: edits.EnvelopeVersion, Revision: edits.Revision(score), Intents: intents})
+	receipt, err := project.ReadScoreRevision(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(edits.Envelope{
+		Version: edits.EnvelopeVersion, Revision: edits.Revision(score),
+		SourceRevision: receipt, Generation: "0", RequestID: "ab13287ac917bf64680a3efae00ac490",
+		Intents: intents,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
