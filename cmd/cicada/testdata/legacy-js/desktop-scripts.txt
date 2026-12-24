@@ -11,7 +11,6 @@ desktop/testdata/native-columns-workflow.js
 desktop/testdata/native-direct-variation-workflow.js
 desktop/testdata/native-dock-fit-workflow.js
 desktop/testdata/native-editor-workflow.js
-desktop/testdata/native-elastic-automation-workflow.js
 desktop/testdata/native-export-workflow.js
 desktop/testdata/native-grid-sources-workflow.js
 desktop/testdata/native-host-workflow.js

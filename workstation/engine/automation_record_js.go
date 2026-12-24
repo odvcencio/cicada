@@ -297,7 +297,11 @@ func (r *curveRecordingUI) run() {
 				remove = workspaceUpdated.add(func() {
 					form := js.Global().Get("document").Call("querySelector", "#undo-form input[name=revision]")
 					if workspacePresent(form) && workspaceString(form, "value") != keepVersion.Revision {
+						// The editor can survive the workspace patch. Re-arm its
+						// controls only once the successful Keep has reached the form.
+						r.awaitingRefresh = false
 						r.unlockHistory()
+						r.draw()
 						remove()
 					}
 				})

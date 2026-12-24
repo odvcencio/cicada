@@ -32,6 +32,12 @@
     if (!node || node.disabled) throw new Error('Unavailable control: ' + selector);
     node.click();
   };
+  const startRecording = async () => {
+    // The transport can be playing while the recorder is still rebinding after Redo.
+    const selector = '[data-automation-record-command=start]';
+    await wait(() => document.querySelector(selector)?.disabled === false, 'recorder binding');
+    click(selector);
+  };
   const input = (node, value) => {
     node.value = value;
     node.dispatchEvent(new Event('input', {bubbles: true}));
@@ -77,8 +83,7 @@
         case 4: {
           await wait(() => document.querySelector('.automation-recording [name=path]')?.value === 'danilo.level', 'vocal automation');
           click('#transport-form button[value=play]'); await wait(async () => (await read('transport')).playing, 'native playback');
-          await wait(() => !document.querySelector('[data-automation-record-command=start]')?.disabled, 'recorder binding');
-          click('[data-automation-record-command=start]'); await wait(async () => (await read('automation/recording')).recording?.active, 'recording pass');
+          await startRecording(); await wait(async () => (await read('automation/recording')).recording?.active, 'recording pass');
           const slider = document.querySelector('[data-automation-record-value]');
           await wait(() => !slider.disabled, 'perform control');
           for (const value of ['-18', '-5', '-11']) {
@@ -105,12 +110,12 @@
           phase(8); break;
         case 8: {
           click('#transport-form button[value=play]'); await wait(async () => (await read('transport')).playing, 'replacement playback');
-          click('[data-automation-record-command=start]');
+          await startRecording();
           await wait(() => /Replace saved curve/.test(document.querySelector('[data-automation-record-status]')?.textContent), 'explicit replacement required');
           if ((await read('automation/recording')).recording) throw new Error('Existing lane was silently replaced');
           const replace = document.querySelector('.automation-recording [name=replace]'); replace.checked = true; replace.dispatchEvent(new Event('change', {bubbles: true}));
-          click('[data-automation-record-command=start]'); await wait(async () => (await read('automation/recording')).recording?.active, 'replacement pass');
-          await wait(() => !document.querySelector('[data-automation-record-command=discard]')?.disabled, 'discard control');
+          await startRecording(); await wait(async () => (await read('automation/recording')).recording?.active, 'replacement pass');
+          await wait(() => document.querySelector('[data-automation-record-command=discard]')?.disabled === false, 'discard control');
           click('[data-automation-record-command=discard]'); await wait(async () => !(await read('automation/recording')).recording, 'discarded pass');
           click('#transport-form button[value=stop]');
           if ((await read('state')).source !== state.recorded) throw new Error('Discard changed the saved song');
