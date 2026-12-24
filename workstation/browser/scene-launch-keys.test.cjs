@@ -1,6 +1,6 @@
 'use strict';
 // Keyboard scene launch (F1 to F8) must keep working after the user moves between views.
-// Needs a fresh Studio on a continuity.test.cjs fixture (scenes "main" and "alternate"), CICADA_STUDIO_URL.
+// Needs a fresh Studio on a continuity.test.cts fixture (scenes "main" and "alternate"), CICADA_STUDIO_URL.
 // The engine finds the launch button by its form's action. Managed navigation can rewrite that
 // attribute to an absolute URL, which a selector on the literal path misses.
 const test = require('node:test');

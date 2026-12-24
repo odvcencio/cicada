@@ -322,16 +322,13 @@ test('shell-region refreshes apply behind-the-back edits without reloading the d
   ];
   for (const suffix of edits) {
     const before = await state();
-    const hidden = await page.evaluate(() => Object.fromEntries(
-      [...document.querySelectorAll('#studio-shell input[type="hidden"]')].map(input => [(input as HTMLInputElement).name, (input as HTMLInputElement).value]),
-    )) as Record<string, string>;
     const regions = page.waitForResponse(response =>
       response.request().method() === 'GET' && new URL(response.url()).pathname === '/__studio/regions');
     const edit = await context.request.post(new URL('/__actions/source', base).href, {
       form: {
         csrf_token: csrf,
-        generation: hidden.generation ?? '',
-        source_revision: hidden.source_revision ?? before.revision,
+        generation: before.generation,
+        source_revision: before.source_revision,
         revision: before.revision,
         content: before.source + suffix,
         __gosx_return_to: '/studio',
@@ -942,7 +939,7 @@ test('sound designer renders a private velocity blend and publishes it in one Un
     const original = await snapshot();
     const library = page.locator('#cicada-sounds[data-sounds-ready=true]');
     await library.getByLabel('Sound family').selectOption('Keys');
-    await library.getByLabel('Search sounds').fill('piano felt');
+    await library.getByLabel('Search sounds').fill('piano felt tines');
     assert.equal(await library.locator('[data-instrument-patch]:visible').count(),1);
     assert.equal(await library.locator('[data-sound-detail]:not([hidden])').getAttribute('data-sound-detail'),'felt-tines');
     await library.getByRole('link',{name:'Shape & layer',exact:true}).click();

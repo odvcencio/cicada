@@ -31,7 +31,6 @@ desktop/testdata/native-placement-precision-workflow.js
 desktop/testdata/native-placement-variation-workflow.js
 desktop/testdata/native-portable-song-workflow.js
 desktop/testdata/native-print-sources-workflow.js
-desktop/testdata/native-recording-sources-workflow.js
 desktop/testdata/native-recording-workflow.js
 desktop/testdata/native-sampler-waveform-prefix.js
 desktop/testdata/native-shared-capture-workflow.js

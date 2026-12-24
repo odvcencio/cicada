@@ -1,10 +1,10 @@
 /*
  * Disposable Studio continuity regression. Application behavior remains GoSX;
- * JavaScript in this file only drives and observes the browser.
+ * TypeScript in this file only drives and observes the browser.
  *
- * node workstation/browser/continuity.test.cjs --write-fixture /tmp/continuity.cicada
+ * node workstation/browser/continuity.test.cts --write-fixture /tmp/continuity.cicada
  * ./build/cicada studio /tmp/continuity.cicada --audio null --listen 127.0.0.1:8190
- * CICADA_STUDIO_URL=http://127.0.0.1:8190 node --test workstation/browser/continuity.test.cjs
+ * CICADA_STUDIO_URL=http://127.0.0.1:8190 node --test workstation/browser/continuity.test.cts
  *
  * Install Playwright in the test environment, or set CICADA_PLAYWRIGHT_MODULE
  * to its package path or a createRequire anchor such as the runtime's browser.cjs.
@@ -151,7 +151,8 @@ async function scenario(t) {
     const csrf = await page.locator('input[name="csrf_token"]').first().inputValue();
     const current = await state('/api/state');
     return context.request.post(new URL(`/__actions/${name}`, base).href, {
-      form: {csrf_token: csrf, revision: current.revision, __gosx_return_to: '/?panel=patterns', ...values},
+      form: {csrf_token: csrf, revision: current.revision, source_revision: current.source_revision,
+        generation: current.generation, __gosx_return_to: '/?panel=patterns', ...values},
       maxRedirects: 0,
     });
   };
@@ -677,7 +678,10 @@ async function scenario(t) {
     await click('.toolbar form[action="/__actions/undo"] button');
     await waitRequests(start + 1);
     await projectedRevision(requests[start]);
-    assert.deepEqual(await state('/api/state'), beforeCode, 'Score Undo did not restore the exact saved source');
+    // Both Save and Undo are writes. Undo restores the bytes and their
+    // revision, while the generation advances to reject stale editors.
+    const afterUndo = {...beforeCode, generation: String(BigInt(beforeCode.generation) + 2n)};
+    assert.deepEqual(await state('/api/state'), afterUndo, 'Score Undo did not restore the exact saved source');
     await assertCodeContinuity({value: cleanCode, dirty: false});
     const codeUnsaved = `${codeOriginal}${codeOriginal.endsWith('\n') ? '' : '\n'}// cicada-continuity-unsaved-draft\n${'// retained editor draft\n'.repeat(40)}`;
     const checkpointed = page.waitForResponse(response => new URL(response.url()).pathname === '/__actions/source-checkpoint' &&
@@ -690,13 +694,13 @@ async function scenario(t) {
     await click('.toolbar form[action="/__actions/transport"] button[value="play"]');
     await waitRequests(start + 1);
     await projectedRevision(requests[start]);
-    assert.deepEqual(await state('/api/state'), beforeCode, 'unrelated transport action saved the Score draft');
+    assert.deepEqual(await state('/api/state'), afterUndo, 'unrelated transport action saved the Score draft');
     await assertCodeContinuity(codeDraft);
     start = requests.length;
     await page.keyboard.press('Control+z');
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(requests.length, start, 'editor Ctrl-Z escaped into a global score action');
-    assert.deepEqual(await state('/api/state'), beforeCode, 'editor Ctrl-Z changed the saved score');
+    assert.deepEqual(await state('/api/state'), afterUndo, 'editor Ctrl-Z changed the saved score');
     assert.equal(documentRequests, 0, 'editor Ctrl-Z navigated the document');
     t.diagnostic('Score Save preserved exact visible text/editor/caret/scroll; Undo restored exact canonical whitespace and a clean visible buffer; unrelated action retained unsaved text and native Ctrl-Z issued no score action.');
     assert.deepEqual(errors, [], 'browser callback errors');

@@ -4,7 +4,7 @@
  * the update regions whose content changed, without a GoSX navigation.
  * JavaScript in this file only drives and observes the browser.
  *
- * node workstation/browser/continuity.test.cjs --write-fixture <new-score>
+ * node workstation/browser/continuity.test.cts --write-fixture <new-score>
  * ./build/cicada studio <new-score> --audio null --listen 127.0.0.1:8190
  * CICADA_STUDIO_URL=http://127.0.0.1:8190 node --test workstation/browser/studio-edits.test.cjs
  *

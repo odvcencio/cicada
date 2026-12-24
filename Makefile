@@ -269,11 +269,11 @@ test-collaboration:
 .PHONY: test-studio-continuity
 # Requires a running Studio with the marked disposable browser-test score.
 test-studio-continuity:
-	node --test workstation/browser/continuity.test.cjs
+	node --test workstation/browser/continuity.test.cts
 
 .PHONY: test-studio-latency
 # Requires a fresh Studio (the benchmark claims its one-use owner session) on a
-# disposable fixture from continuity.test.cjs or placements.test.cjs, with
+# disposable fixture from continuity.test.cts or placements.test.cjs, with
 # CICADA_STUDIO_URL and CICADA_STUDIO_STARTUP_LOG set. Report mode by default;
 # CICADA_BENCH_GATES=enforce fails on a missed gate. Also reads
 # CICADA_BENCH_VIEWPORT, CICADA_BENCH_PLAYBACK, CICADA_BENCH_WARMUPS and CICADA_BENCH_TRIALS.
@@ -360,10 +360,10 @@ test-studio-placements:
 
 .PHONY: test-studio-collaboration
 test-studio-collaboration:
-	node --test workstation/browser/collaboration.test.cjs
+	node --test workstation/browser/collaboration.test.cts
 
 .PHONY: test-studio-dock-fit
-# Requires a fresh Studio on a continuity.test.cjs fixture and an absolute CICADA_DOCK_PROOF_DIR.
+# Requires a fresh Studio on a continuity.test.cts fixture and an absolute CICADA_DOCK_PROOF_DIR.
 test-studio-dock-fit:
 	node --test workstation/browser/dock-fit.test.cjs
 
@@ -393,7 +393,7 @@ test-studio-vocal-levels:
 	node --test workstation/browser/vocal-levels.test.cjs
 
 .PHONY: test-studio-shared-capture
-# Requires a fresh Studio on a continuity.test.cjs fixture and CICADA_SHARED_CAPTURE_PROOF_DIR;
+# Requires a fresh Studio on a continuity.test.cts fixture and CICADA_SHARED_CAPTURE_PROOF_DIR;
 # run it once for MPE and once with CICADA_CAPTURE_KIND=channel, each on a fresh Studio.
 test-studio-shared-capture:
 	node --test workstation/browser/shared-capture.test.cjs
@@ -405,7 +405,7 @@ test-studio-performance:
 	node --test workstation/browser/performance.test.cjs
 
 .PHONY: test-studio-scene-launch-keys
-# Requires a fresh Studio on a continuity.test.cjs fixture.
+# Requires a fresh Studio on a continuity.test.cts fixture.
 test-studio-scene-launch-keys:
 	node --test workstation/browser/scene-launch-keys.test.cjs
 

@@ -371,8 +371,13 @@ func shellEnginesKept(wrapper js.Value, markup string) bool {
 	for i := 0; i < mounts.Length(); i++ {
 		// data-engine-props hashes the props the engine mounted with, without
 		// its revision fields. A change means only a remount brings them.
-		props := workspaceAttr(mounts.Index(i), "data-engine-props")
-		if !strings.Contains(markup, `id="`+workspaceAttr(mounts.Index(i), "id")+`"`) || props != "" && !strings.Contains(markup, `data-engine-props="`+props+`"`) {
+		mount := mounts.Index(i)
+		props := workspaceAttr(mount, "data-engine-props")
+		// The automation curve reads its current props from the patched DOM
+		// in its workspaceUpdated hook. A saved curve changes its props hash
+		// while keeping the same mount and bindings.
+		updatesInPlace := workspaceAttr(mount, "data-gosx-engine") == "CicadaAutomationCurve"
+		if !strings.Contains(markup, `id="`+workspaceAttr(mount, "id")+`"`) || !updatesInPlace && props != "" && !strings.Contains(markup, `data-engine-props="`+props+`"`) {
 			return false
 		}
 	}
