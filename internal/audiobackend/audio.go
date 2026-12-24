@@ -119,6 +119,7 @@ type Format struct {
 	SampleRate      int
 	Channels        int
 	CaptureChannels int
+	CaptureRate     int // nonzero when converting a separate native input clock
 	FramesPerPeriod int
 	Latency         time.Duration
 	CaptureLatency  time.Duration

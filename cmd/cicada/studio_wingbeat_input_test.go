@@ -39,7 +39,10 @@ func (p *wingbeatProbe) Read(dst []byte) (int, error) {
 	}
 	clear(dst)
 	for i, v := range p.signal[:n] {
+		// Send the probe to both physical speakers. Keep one movie
+		// channel free of program audio to isolate the microphone.
 		binary.LittleEndian.PutUint32(dst[8*i:], math.Float32bits(v))
+		binary.LittleEndian.PutUint32(dst[8*i+4:], math.Float32bits(v))
 	}
 	for start := 0; start < n; start += 256 {
 		end := min(start+256, n)
@@ -80,7 +83,7 @@ func TestWingbeatDeviceRates(t *testing.T) {
 		{ID: "other", Outputs: 2, SampleRate: 48000},
 	}
 	var d wingbeatInputDevice
-	if m := d.fromDevices(devices, studioAudioOptions{}, "windows"); m.Channels != 0 || m.Reason == "" {
+	if m := d.fromDevices(devices, studioAudioOptions{}, "windows"); m.Channels != 2 || m.SourceRate != 48000 || m.Rate != 44100 || m.Reason != "" {
 		t.Fatal(m)
 	}
 	if m := d.fromDevices(devices, studioAudioOptions{OutputDevice: "other"}, "windows"); m.Channels != 2 || m.Reason != "" {
@@ -177,7 +180,7 @@ func TestWingbeatDeviceInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stage wingbeat.Stage
-	cfg := capture.LoopbackConfig{SampleRate: rate, Order: 14, LeadInMS: 400, TailMS: 450, Amplitude: .05}
+	cfg := capture.LoopbackConfig{SampleRate: rate, Order: 15, LeadInMS: 650, TailMS: 1000, MaxLagMS: 1000, Amplitude: .075}
 	runner, err := capture.NewLoopbackRunner(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -192,6 +195,7 @@ func TestWingbeatDeviceInput(t *testing.T) {
 	if a.actual.CaptureChannels < 1 {
 		t.Fatal("no native input")
 	}
+	t.Logf("input %s, output %s (%d Hz), converter source %d Hz", a.actual.CaptureDevice, a.actual.Device, rate, a.actual.CaptureRate)
 	n := a.actual.FramesPerPeriod
 	p.dev, p.signal, p.silent = a, make([]float32, n), make([]float32, n)
 	// Apply a previous measurement only to this test, never to Studio's
@@ -250,7 +254,14 @@ func TestWingbeatDeviceInput(t *testing.T) {
 	}
 	r, err := runner.Result()
 	if err != nil {
-		t.Fatalf("program and movie clock verified, acoustic round trip unverified: %v", err)
+		for i := 0; i+rate/2 <= len(mic); i += rate / 2 {
+			var power float64
+			for _, v := range mic[i : i+rate/2] {
+				power += float64(v) * float64(v)
+			}
+			t.Logf("mic %.1f s RMS %.5f", float64(i)/float64(rate), math.Sqrt(power/float64(rate/2)))
+		}
+		t.Fatalf("program and movie clock verified, acoustic round trip unverified: %v (peak %.1f dBFS, SNR %.1f dB)", err, r.PeakDBFS, r.SNRDB)
 	}
 	t.Logf("acoustic round trip %.3f ms, SNR %.1f dB", r.TotalMS, r.SNRDB)
 	// Include negative residuals by starting 100 ms before the program.

@@ -73,7 +73,7 @@ func (b tymbalBackend) SampleRate(config Config) (int, error) {
 			if rateErr != nil {
 				return 0, rateErr
 			}
-			if inputRate != rate && b.host.Name() != "coreaudio" {
+			if inputRate != rate && b.host.Name() != "coreaudio" && b.host.Name() != "wasapi" {
 				return 0, fmt.Errorf("Tymbal shared duplex needs matching input/output rates; %q is %d Hz and %q is %d Hz", input.Name, inputRate, output.Name, rate)
 			}
 		} else if !config.AllowMissingInput || config.CaptureDevice != "" {
@@ -123,6 +123,9 @@ func (b tymbalBackend) Open(config Config, render Callback) (Stream, error) {
 			inputRate, rateErr := preferredDeviceRate(selected)
 			if rateErr != nil {
 				return nil, rateErr
+			}
+			if inputRate != config.SampleRate && b.host.Name() == "wasapi" {
+				return b.openConverted(config, render, output, selected, inputRate)
 			}
 			if inputRate != config.SampleRate && b.host.Name() != "coreaudio" {
 				return nil, fmt.Errorf("Tymbal shared duplex needs matching input/output rates; %q is %d Hz and %q is %d Hz", selected.Name, inputRate, output.Name, config.SampleRate)

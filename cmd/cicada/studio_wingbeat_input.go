@@ -9,11 +9,13 @@ import (
 )
 
 type wingbeatInputDevice struct {
-	Name     string  `json:"name,omitempty"`
-	Channels int     `json:"channels"`
-	OffsetMS float64 `json:"offset_ms"`
-	Reason   string  `json:"reason,omitempty"`
-	route    string
+	SourceRate int     `json:"source_rate,omitempty"`
+	Rate       int     `json:"rate,omitempty"`
+	Name       string  `json:"name,omitempty"`
+	Channels   int     `json:"channels"`
+	OffsetMS   float64 `json:"offset_ms"`
+	Reason     string  `json:"reason,omitempty"`
+	route      string
 }
 
 // Discovery is read-only. Only Studio's normal audio settings flow can
@@ -36,6 +38,7 @@ func (s *studio) wingbeatInput(refresh bool) wingbeatInputDevice {
 	}
 	if a != nil {
 		d.Name, d.Channels = a.inputName, a.actual.CaptureChannels
+		d.SourceRate, d.Rate = a.actual.CaptureRate, a.actual.SampleRate
 		if d.Channels == 0 {
 			d.Reason = "No input is open. Check Studio audio settings"
 		}
@@ -64,8 +67,7 @@ func (s *studio) wingbeatInput(refresh bool) wingbeatInputDevice {
 	return d.fromDevices(inv.Devices, opts, runtime.GOOS)
 }
 
-// Catch mismatched Windows shared-mode rates before arming a set. Core
-// Audio can convert input rates, so the restriction is backend-specific.
+// Report the separate device clocks before arming a converted WASAPI input.
 func (d wingbeatInputDevice) fromDevices(devices []studioAudioDeviceInfo, opts studioAudioOptions, goos string) wingbeatInputDevice {
 	var in, out int
 	for _, dev := range devices {
@@ -80,8 +82,7 @@ func (d wingbeatInputDevice) fromDevices(devices []studioAudioDeviceInfo, opts s
 	if d.Channels == 0 {
 		d.Reason = "No recording input is available"
 	} else if goos == "windows" && in > 0 && out > 0 && in != out {
-		d.Reason = fmt.Sprintf("Match Windows audio rates. Input %d Hz, output %d Hz", in, out)
-		d.Channels = 0
+		d.SourceRate, d.Rate = in, out
 	}
 	return d
 }
