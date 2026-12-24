@@ -239,6 +239,11 @@ func TestStudioLibraryInsertPinsAndUndoRedo(t *testing.T) {
 				}
 				studioLibraryPCMEqual(t, filename, current, []byte(hand))
 			}
+			pinPath := filepath.Join(filepath.Dir(filename), "cicada.sum")
+			pins, err := os.ReadFile(pinPath)
+			if err != nil || len(pins) == 0 {
+				t.Fatalf("insert did not save pins: %v", err)
+			}
 			r = studioCall(t, h, "/api/undo", studioEdit{Revision: studioRevision(current)})
 			if r.Code != 200 {
 				t.Fatalf("undo: %d %s", r.Code, r.Body.String())
@@ -247,9 +252,15 @@ func TestStudioLibraryInsertPinsAndUndoRedo(t *testing.T) {
 			if string(undone) != studioLibraryScore {
 				t.Fatal("undo did not restore source")
 			}
+			if _, err := os.Stat(pinPath); !os.IsNotExist(err) {
+				t.Fatalf("undo did not remove the new pin file: %v", err)
+			}
 			r = studioCall(t, h, "/api/redo", studioEdit{Revision: studioRevision(undone)})
 			if r.Code != 200 {
 				t.Fatalf("redo: %d %s", r.Code, r.Body.String())
+			}
+			if restored, err := os.ReadFile(pinPath); err != nil || !bytes.Equal(restored, pins) {
+				t.Fatalf("redo did not restore exact pins: %v", err)
 			}
 			redone, _ := os.ReadFile(filename)
 			if !bytes.Equal(redone, current) {

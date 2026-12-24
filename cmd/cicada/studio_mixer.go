@@ -1009,8 +1009,16 @@ func studioWriteAuxiliaryFile(file studioAuxiliaryFile) error {
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(current, file.Before) {
+	if !bytes.Equal(current, file.Before) || (current == nil) != (file.Before == nil) {
 		return fmt.Errorf("%s changed during source edit", filepath.Base(file.Path))
+	}
+	// History distinguishes a file created by this edit from a preexisting
+	// empty file. Undo must restore absence so Redo can safely create it.
+	if file.After == nil {
+		if file.Before == nil {
+			return nil
+		}
+		return os.Remove(file.Path)
 	}
 	if file.Before != nil {
 		committed, _, err := studioWriteIfRevision(path, file.After, file.Mode, studioRevision(file.Before), nil)
@@ -1051,7 +1059,7 @@ func studioWriteAuxiliaryFile(file studioAuxiliaryFile) error {
 	if os.IsNotExist(err) && file.Before == nil {
 		latest, err = nil, nil
 	}
-	if err != nil || !bytes.Equal(latest, file.Before) {
+	if err != nil || latest != nil {
 		return fmt.Errorf("%s changed during source edit", filepath.Base(file.Path))
 	}
 	return os.Rename(stagePath, path)
