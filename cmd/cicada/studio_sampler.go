@@ -12,6 +12,7 @@ import (
 	"time"
 
 	edits "m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/edit/editlog"
 	"m31labs.dev/cicada/host/audition"
 	"m31labs.dev/cicada/host/padsampler"
 	"m31labs.dev/cicada/host/schedule"
@@ -56,6 +57,28 @@ func (s *studio) padStore() (*padsampler.Store, error) {
 func (s *studio) samplerState(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A bank-only resample does not use the recorded score arrangement. Fetch
+	// current write preconditions on demand without changing the recording or
+	// weakening the admission checks on the subsequent write.
+	if r.URL.Query().Get("receipt") == "1" {
+		source, err := os.ReadFile(s.path)
+		if err != nil {
+			studioJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+		revision, err := capturedScoreRevision(s.path, source)
+		if err != nil {
+			studioJSON(w, 422, map[string]any{"error": err.Error()})
+			return
+		}
+		generation, err := editlog.ReadGeneration(s.path)
+		if err != nil {
+			studioJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+		studioJSON(w, 200, map[string]string{"sourceRevision": revision, "generation": generation})
+		return
+	}
 	store, err := s.padStore()
 	if err != nil {
 		studioJSON(w, 422, map[string]any{"error": err.Error()})
@@ -81,7 +104,13 @@ func (s *studio) samplerState(w http.ResponseWriter, r *http.Request) {
 	if s.lastGoodProject != nil {
 		tempo = s.lastGoodProject.TempoMilli
 	}
-	studioJSON(w, 200, map[string]any{"revision": studioRevision(source), "bankRevision": padsampler.Revision(b), "bank": b, "sounds": ids, "canUndo": len(s.samplerUndo) > 0, "tempo": tempo})
+	// Present an empty hit list to clients even for a new bank. Keep the
+	// stored representation and its revision unchanged.
+	view := b
+	if view.Performance.Hits == nil {
+		view.Performance.Hits = []padsampler.Hit{}
+	}
+	studioJSON(w, 200, map[string]any{"revision": studioRevision(source), "bankRevision": padsampler.Revision(b), "bank": view, "sounds": ids, "canUndo": len(s.samplerUndo) > 0, "tempo": tempo})
 }
 
 func (s *studio) samplerSound(w http.ResponseWriter, r *http.Request) {
