@@ -211,16 +211,26 @@ func (h *studioHistory) recordSourceWrite(before, after []byte, label string, ki
 
 func (h *studioHistory) recordSourceWriteLocked(before, after []byte, label string, kind studioHistoryWriteKind, targetID uint64) studioHistoryEntry {
 	h.nextEditID++
+	var beforeSource []byte
+	// Adjacent writes usually describe the same score snapshot at this
+	// boundary. Reuse the tracked immutable snapshot only after an exact byte
+	// comparison; caller-owned buffers are never retained or shared.
+	if bytes.Equal(h.lastSource, before) {
+		beforeSource = h.lastSource
+	} else {
+		beforeSource = bytes.Clone(before)
+	}
+	afterSource := bytes.Clone(after)
 	entry := studioHistoryEntry{
 		ID: h.nextEditID, At: time.Now().UTC(), Label: normalizeStudioHistoryLabel(label),
 		RevisionBefore: studioRevision(before), RevisionAfter: studioRevision(after),
-		Diff: studioUnifiedDiff(before, after), beforeSource: bytes.Clone(before), afterSource: bytes.Clone(after),
+		Diff: studioUnifiedDiff(before, after), beforeSource: beforeSource, afterSource: afterSource,
 	}
 	h.edits = append(h.edits, entry)
 	if len(h.edits) > studioEditHistoryLimit {
 		h.edits = append([]studioHistoryEntry(nil), h.edits[len(h.edits)-studioEditHistoryLimit:]...)
 	}
-	h.lastSource = bytes.Clone(after)
+	h.lastSource = entry.afterSource
 	h.lastRevision = entry.RevisionAfter
 
 	switch kind {

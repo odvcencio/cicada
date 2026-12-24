@@ -600,8 +600,7 @@ func (s *studio) state(w http.ResponseWriter, r *http.Request) {
 		studioJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	_, parseErr := compileStudioSource(s.path, source)
-	sourceRevision, _ := capturedScoreRevision(s.path, source)
+	sourceRevision, parseErr := s.stateRevision(source)
 	response := map[string]any{"revision": studioRevision(source), "source": string(source), "valid": parseErr == nil, "source_revision": sourceRevision, "generation": readGenerationBestEffort(s.path)}
 	if parseErr != nil {
 		response["error"] = parseErr.Error()

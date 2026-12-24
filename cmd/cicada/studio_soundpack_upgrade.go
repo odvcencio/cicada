@@ -178,11 +178,18 @@ func (s *studio) previewSoundpackUpdate(source []byte, env edits.Envelope) (*pro
 	if err != nil {
 		return nil, err
 	}
-	// Render the same staged entry and included files that Apply would write.
-	if p := opts.Compiler.(*studioCompiler).compiled(result.Source, result.Files); p != nil {
-		return p, nil
+	// Samplers depend on pack contents outside the score, so compiled() cannot
+	// reuse the source-only cache. Compile the staged files against the prepared
+	// pack on disk, including changes to declarations in other score files.
+	overrides := make(map[string][]byte, len(result.Files))
+	for _, file := range result.Files {
+		overrides[file.Path] = file.After
 	}
-	return nil, fmt.Errorf("could not compile the soundpack preview")
+	p, err := compileStudioSourceWithOverrides(s.path, result.Source, overrides)
+	if err != nil {
+		return nil, fmt.Errorf("compile soundpack preview: %w", err)
+	}
+	return p, nil
 }
 
 func soundpackTrackVersion(p *project.Project, id, pin string) (project.Track, project.Sampler, bool) {

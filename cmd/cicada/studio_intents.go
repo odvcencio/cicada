@@ -74,7 +74,8 @@ func (c *studioCompiler) compiled(source []byte, files []edits.File) *project.Pr
 
 // compiledState is compiled, with the state the project came from.
 func (c *studioCompiler) compiledState(source []byte, files []edits.File) (*project.Project, *project.State) {
-	if c.project == nil || !bytes.Equal(c.source, source) || len(c.files) != len(files) {
+	// A matching score cannot prove that samples or pack manifests still match.
+	if c.project == nil || len(c.project.Assets) != 0 || len(c.project.Samplers) != 0 || !bytes.Equal(c.source, source) || len(c.files) != len(files) {
 		return nil, nil
 	}
 	for _, file := range files {
@@ -862,6 +863,13 @@ func (s *studio) acceptProposal(w http.ResponseWriter, r *http.Request) {
 	opts, err := s.editOptions(result.Source, overrides)
 	if err == nil {
 		_, err = opts.Compiler.Compile(result.Source, overrides)
+	}
+	// Compilation can read assets introduced by the batch. If those inputs
+	// changed during validation, the render approval has expired even when
+	// compilation itself failed. The publication step checks again before swap.
+	if identityErr := s.verifyRenderIdentity(staged.rendered, verified, recheck); identityErr != nil {
+		studioJSON(w, http.StatusConflict, map[string]any{"error": identityErr.Error()})
+		return
 	}
 	if err != nil {
 		studioJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})

@@ -1018,7 +1018,45 @@ func studioWriteAuxiliaryFile(file studioAuxiliaryFile) error {
 		if file.Before == nil {
 			return nil
 		}
-		return os.Remove(file.Path)
+		// Undo of a newly created file must restore absence. Keep the displaced
+		// inode so an editor writing through an open handle remains detectable.
+		dir, err := studioRecoveryDir(path)
+		if err != nil {
+			return err
+		}
+		stage, err := os.CreateTemp(dir, studioRecoveryPattern(path))
+		if err != nil {
+			return err
+		}
+		stagePath := stage.Name()
+		if err := stage.Close(); err != nil {
+			_ = os.Remove(stagePath)
+			return err
+		}
+		// Record the expected revision before moving the file. A failure to
+		// write the recovery receipt must leave the project untouched.
+		if err := studioKeepRecovery(stagePath, studioRevision(file.Before)); err != nil {
+			_ = os.Remove(stagePath)
+			return err
+		}
+		if err := os.Rename(path, stagePath); err != nil {
+			_ = os.Remove(stagePath)
+			_ = os.Remove(stagePath + ".revision")
+			return err
+		}
+		displaced, err := os.ReadFile(stagePath)
+		if err != nil || !bytes.Equal(displaced, file.Before) {
+			// Restore only if nobody has created another file at the path.
+			// A failed restoration leaves both versions available for recovery.
+			if restoreErr := os.Link(stagePath, path); restoreErr != nil {
+				return fmt.Errorf("%s changed during source edit; displaced file retained at %s: %w", filepath.Base(file.Path), stagePath, restoreErr)
+			}
+			_ = os.Remove(stagePath)
+			_ = os.Remove(stagePath + ".revision")
+			return fmt.Errorf("%s changed during source edit", filepath.Base(file.Path))
+		}
+		studioPruneRecovery(dir, path)
+		return nil
 	}
 	if file.Before != nil {
 		committed, _, err := studioWriteIfRevision(path, file.After, file.Mode, studioRevision(file.Before), nil)
@@ -1062,7 +1100,11 @@ func studioWriteAuxiliaryFile(file studioAuxiliaryFile) error {
 	if err != nil || latest != nil {
 		return fmt.Errorf("%s changed during source edit", filepath.Base(file.Path))
 	}
-	return os.Rename(stagePath, path)
+	// Publish without replacing a file created since the absence check.
+	if err := os.Link(stagePath, path); err != nil {
+		return fmt.Errorf("%s changed during source edit: %w", filepath.Base(file.Path), err)
+	}
+	return nil
 }
 
 func studioWriteAuxiliaryFiles(files []studioAuxiliaryFile, afterWrite ...func()) error {
