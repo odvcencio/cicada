@@ -441,19 +441,8 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		}
 	}
 	assetRoot, packRoot := Roots(opts)
-	// schedule.Compile takes one root: packs resolve under the pack root,
-	// so a score with pack samplers compiles under packRoot; assets alone
-	// compile under the asset root. The stem render below gets both roots
-	// and resolves each against its own.
-	compileRoot := assetRoot
-	for _, sampler := range p.Samplers {
-		if sampler.Pack != "" {
-			compileRoot = packRoot
-			break
-		}
-	}
 	endCompile := stagetime.Start("analyze.compile")
-	cfg, err := schedule.CompileWithOptions(p, compileRoot, rate, 4096, schedule.Options{MaxResidentPCM: opts.MaxResidentPCM})
+	cfg, err := schedule.CompileWithOptions(p, assetRoot, rate, 4096, schedule.Options{MaxResidentPCM: opts.MaxResidentPCM, PackRoot: packRoot})
 	if err != nil {
 		return nil, err
 	}
