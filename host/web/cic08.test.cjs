@@ -64,7 +64,7 @@ async function persistAndRecover(id,writes) {
 
 test('CIC-08 arm, reload unchanged stopped score, record, stop, recover: complete',async()=>{
   const {adapter,writes}=adapterHarness();
-  // Stopped-engine promotion (processor.js promote() bumps engineEpoch)
+  // Stopped-engine promotion (processor.ts promote() bumps engineEpoch)
   // after arming but before `begin`: the empty revision bypasses the
   // client's early return, so this is the ordinary accompanied path.
   adapter.engineEpoch++;

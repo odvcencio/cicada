@@ -63,5 +63,5 @@ async function check(asset, capture, module, image) {
   const bytes = fs.readFileSync(imagePath);
   assert.ok([15,16,17,18].includes(bytes.readUInt16LE(4)), 'test requires a unified chord or performance image');
   const image = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  for (const [asset, capture] of [['processor.js', false], ['processor.js', true], ['processor.min.js', false], ['processor-capture.min.js', true]]) await check(asset, capture, module, image);
+  for (const [asset, capture] of [['processor.ts', false], ['processor.ts', true], ['processor.min.js', false], ['processor-capture.min.js', true]]) await check(asset, capture, module, image);
 })().catch(error => { console.error(error.stack || error); process.exitCode = 1; });

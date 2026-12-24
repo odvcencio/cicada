@@ -65,7 +65,7 @@ async function setup(asset, capture, version, capability, options = {}) {
 }
 
 (async () => {
-  const profiles = [['processor.js', false], ['processor.js', true]];
+  const profiles = [['processor.ts', false], ['processor.ts', true]];
   if (!process.argv.includes('--source-only')) profiles.push(['processor.min.js', false], ['processor-capture.min.js', true]);
   for (const [asset, capture] of profiles) {
     for (const version of [8, 9, 10, 11, 12, 13]) {

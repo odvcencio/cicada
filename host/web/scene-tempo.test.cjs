@@ -51,7 +51,7 @@ async function harness(asset, framesFn = frames, nextBar = tick => (Math.floor(t
   return { instance, port: () => port, instances, messages, image };
 }
 
-for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.js']) {
+for (const asset of ['processor.ts', 'processor.min.js', 'processor-capture.min.js']) {
   test(`${asset}: a live edit swaps on the bar after a scene tempo change`, async () => {
     const h = await harness(asset);
     const command = op => { const bytes = new Uint8Array(24); bytes[0] = op; bytes[1] = 255; h.port().onmessage({ data: { t: 'c', bytes } }); };
@@ -81,7 +81,7 @@ for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.
 // playhead: 95854 when 95872 frames are already rendered. The processor swaps
 // the queued edit at once and never asks the kernel to render a negative or an
 // oversized length.
-for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.js']) {
+for (const asset of ['processor.ts', 'processor.min.js', 'processor-capture.min.js']) {
   test(`${asset}: a queued edit and an immediate speedup never render a bad length`, async () => {
     let sped = false;
     const base = (from, to) => Math.ceil((to - from) * 60000 * rate / (120000 * 960));
@@ -106,7 +106,7 @@ for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.
 // The kernel's meter map places bar lines; the worklet keeps no bar length. A
 // kernel whose bars last 7680 ticks (8/4) at 120 BPM ends its first bar at frame
 // 192000, so a staged edit swaps there and seeks to tick 7680, not to 3840.
-for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.js']) {
+for (const asset of ['processor.ts', 'processor.min.js', 'processor-capture.min.js']) {
   test(`${asset}: a live edit swaps on the kernel's bar line`, async () => {
     const long = 2 * bar;
     const h = await harness(asset, (from, to) => Math.ceil((to - from) * 60000 * rate / (120000 * 960)), tick => (Math.floor(tick / long) + 1) * long);
@@ -127,7 +127,7 @@ for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.
 // A 3/4 kernel's first bar line is tick 2880, which is not a multiple of the
 // seek unit 3840: the swap must seek with Arg0 = 0 and Arg1 = 2880, or the new
 // engine would restart at tick 0 while the worklet anchors at 2880.
-for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.js']) {
+for (const asset of ['processor.ts', 'processor.min.js', 'processor-capture.min.js']) {
   test(`${asset}: a live edit swaps on a 3/4 bar line and seeks the new engine there`, async () => {
     const waltzBar = 2880;
     const h = await harness(asset, (from, to) => Math.ceil((to - from) * 60000 * rate / (120000 * 960)), tick => (Math.floor(tick / waltzBar) + 1) * waltzBar);

@@ -681,8 +681,8 @@ test-phrase-wasm: build-phrase-wasm
 
 # One source, two profiles: the core asset keeps its existing 5 KiB gate.
 build-worklets:
-	npm exec --yes --package=terser@5.39.0 -- terser host/web/processor.js --define CICADA_CAPTURE=false --define CICADA_TEST=false --ecma 2020 -c passes=5,unsafe=true -m toplevel -o host/web/processor.min.js
-	npm exec --yes --package=terser@5.39.0 -- terser host/web/processor.js --define CICADA_CAPTURE=true --define CICADA_TEST=false --ecma 2020 -c passes=5,unsafe=true -m toplevel -o host/web/processor-capture.min.js
+	npm exec --yes --package=terser@5.39.0 -- terser host/web/processor.ts --define CICADA_CAPTURE=false --define CICADA_TEST=false --ecma 2020 -c passes=5,unsafe=true -m toplevel -o host/web/processor.min.js
+	npm exec --yes --package=terser@5.39.0 -- terser host/web/processor.ts --define CICADA_CAPTURE=true --define CICADA_TEST=false --ecma 2020 -c passes=5,unsafe=true -m toplevel -o host/web/processor-capture.min.js
 
 # Optional sample kernel: one prepared immutable instrument per instance.
 # Audio packs stay external; the core kernel keeps its shared size gate.

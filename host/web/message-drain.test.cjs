@@ -66,7 +66,7 @@ function client() {
   return {audio, received, errors};
 }
 
-for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.js']) {
+for (const asset of ['processor.ts', 'processor.min.js', 'processor-capture.min.js']) {
   for (const count of [300, MESSAGES]) {
     test(`${asset}: ${count} drained messages reach the client intact`, async () => {
       const posts = await worklet(asset, count);
@@ -85,7 +85,7 @@ for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.
   }
 }
 
-test('processor.js keeps its message buffer equal to the kernel message capacity', () => {
-  const source = fs.readFileSync(`${__dirname}/processor.js`, 'utf8');
+test('processor.ts keeps its message buffer equal to the kernel message capacity', () => {
+  const source = fs.readFileSync(`${__dirname}/processor.ts`, 'utf8');
   assert.match(source, new RegExp(`MESSAGE_BYTES = ${MESSAGES} \\* 16`));
 });

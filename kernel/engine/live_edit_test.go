@@ -701,7 +701,7 @@ func TestPatternEditsValidFollowsExecutionOrderAcrossPendingAndRing(t *testing.T
 func TestMessageBlockReadersMatchTheMessageCapacity(t *testing.T) {
 	want := fmt.Sprintf("MESSAGE_BYTES = %d * 16", MessageCapacity)
 	for _, file := range []string{
-		"host/web/processor.js", "host/wam2/processor.js", "cmd/cicada/browser_cpu_node.js",
+		"host/web/processor.ts", "host/wam2/processor.js", "cmd/cicada/browser_cpu_node.js",
 		"tools/audio/kernel-cpu-compare.mjs", "tools/audio/kit-cpu.cjs",
 	} {
 		source, err := os.ReadFile("../../" + file)

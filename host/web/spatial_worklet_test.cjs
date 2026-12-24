@@ -57,5 +57,5 @@ async function check(asset, capture, module) {
 }
 (async () => {
   const module = await WebAssembly.compile(fs.readFileSync(wasmPath));
-  for (const [asset, capture] of [['processor.js', false], ['processor.js', true], ['processor.min.js', false], ['processor-capture.min.js', true]]) await check(asset, capture, module);
+  for (const [asset, capture] of [['processor.ts', false], ['processor.ts', true], ['processor.min.js', false], ['processor-capture.min.js', true]]) await check(asset, capture, module);
 })().catch(error => { console.error(error.stack || error); process.exitCode = 1; });

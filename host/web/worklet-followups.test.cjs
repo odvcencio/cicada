@@ -70,7 +70,7 @@ async function setup(asset, hooks = false) {
   return {instances, messages, output, render, send, metrics, beginStage, stage, port, failNext: () => {failNext = true;}};
 }
 
-for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.js']) {
+for (const asset of ['processor.ts', 'processor.min.js', 'processor-capture.min.js']) {
   test(`${asset}: seek-and-start immediately promotes the staged score`, async () => {
     const h = await setup(asset);
     h.send([{op: 1}]); await h.stage();
@@ -133,7 +133,7 @@ for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.
     const h = await setup(asset);
     h.port.onmessage({data: {t: 'z'}}); h.render();
     assert.equal(h.metrics().u, 0);
-    if (asset !== 'processor.js') assert.doesNotMatch(fs.readFileSync(`${__dirname}/${asset}`, 'utf8'), /["']z["']|Date\.now\(\)\s*\+\s*20/);
+    if (asset !== 'processor.ts') assert.doesNotMatch(fs.readFileSync(`${__dirname}/${asset}`, 'utf8'), /["']z["']|Date\.now\(\)\s*\+\s*20/);
   });
 
   test(`${asset}: a fading instance fault reports its own code and stops playback`, async () => {
@@ -203,7 +203,7 @@ for (const asset of ['processor.js', 'processor.min.js', 'processor-capture.min.
 }
 
 test('test processor retains stall injection', async () => {
-  const h = await setup('processor.js', true);
+  const h = await setup('processor.ts', true);
   const started = performance.now(); h.port.onmessage({data: {t: 'z'}}); h.render();
   assert.ok(performance.now() - started >= 18);
 });

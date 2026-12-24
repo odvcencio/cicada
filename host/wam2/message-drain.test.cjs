@@ -57,7 +57,7 @@ for (const index of [0, 255, 256, 300, 511]) {
 
 test('the plugin and every other drained-block reader use the shared message capacity', () => {
   const root = path.resolve(__dirname, '../..');
-  for (const file of ['host/wam2/processor.js', 'host/web/processor.js', 'cmd/cicada/browser_cpu_node.js', 'tools/audio/kernel-cpu-compare.mjs', 'tools/audio/kit-cpu.cjs']) {
+  for (const file of ['host/wam2/processor.js', 'host/web/processor.ts', 'cmd/cicada/browser_cpu_node.js', 'tools/audio/kernel-cpu-compare.mjs', 'tools/audio/kit-cpu.cjs']) {
     assert.match(fs.readFileSync(path.join(root, file), 'utf8'), /MESSAGE_BYTES = 512 \* 16/, `${file} must size its message view from the 512-message capacity`);
   }
 });

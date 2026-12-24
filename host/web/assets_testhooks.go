@@ -7,7 +7,7 @@ import _ "embed"
 // Only the explicit test build exposes stall injection. Production assets are
 // still used by parity, allocation, size, and soak checks.
 //
-//go:embed processor.js
+//go:embed processor.ts
 var testProcessor []byte
 
 func init() {

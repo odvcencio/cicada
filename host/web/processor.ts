@@ -7,7 +7,7 @@ class CicadaKernel extends AudioWorkletProcessor {
     const MESSAGE_BYTES = 512 * 16;
     const invalid = message => { throw new Error(message); };
     // Keep render state in constructor-scoped bindings so process reuses it.
-    let capture, active, previous, pending, bankCopy, playing = false, deferred, deferredCount = 0, rate = sampleRate, bank, clock, preciseClock, underruns = 0, timingHistogram = new Uint32Array(256), durationLimit, latency, quantumMs, lastStart = 0, callbacks = 0, view, message, transfer, ready = true, swap, swapView, faultMessage = { t: 'f', a: 0 }, fadeTotal = rate / 200 | 0, fadeLeft = 0, engineSample = 0, anchorSample = 0, anchorTick = 0, bpm = 120000, nextBarTick, stallNext = false, memoryPeak = 0, live = 0, liveHeld = 0;
+    let capture, active, previous, pending, bankCopy, playing = false, deferred, deferredCount = 0, rate = sampleRate, bank, clock, preciseClock, underruns = 0, timingHistogram = new Uint32Array(256), durationLimit, latency, quantumMs, lastStart = 0, callbacks = 0, view, ready = true, swap, swapView, faultMessage = { t: 'f', a: 0 }, fadeTotal = rate / 200 | 0, fadeLeft = 0, engineSample = 0, anchorSample = 0, anchorTick = 0, bpm = 120000, nextBarTick, stallNext = false, memoryPeak = 0, live = 0, liveHeld = 0;
     const instances = [];
     let memoryCount = 0;
     const memoryBytes = () => {
@@ -189,7 +189,15 @@ class CicadaKernel extends AudioWorkletProcessor {
       if (stops) { if (CICADA_CAPTURE && capture?.recording) capture.stopping = true; post({ t: 's', p: playing = false }); }
     };
     // Shared helpers keep bundle size below its envelope without allocating on render.
-    const setBuf = bytes => { view = new Uint8Array(bytes); message = { t: 'm', bytes, n: 0 }; transfer = [bytes]; ready = true; };
+    // postMessage clones the envelope and transfers only its buffer.
+    // A returned buffer can have a new identity, so rebind both references.
+    const message = { t: 'm', bytes: new ArrayBuffer(MESSAGE_BYTES), n: 0 };
+    const transfer = [message.bytes];
+    const setBuf = bytes => {
+      message.bytes = transfer[0] = bytes;
+      view = new Uint8Array(bytes);
+      ready = true;
+    };
     const setLimit = frames => durationLimit = (quantumMs = frames * 1000 / rate) + (preciseClock ? 0.1 : 1);
     const stepBar = () => pending ? swapAtBoundary() : toBar(nextBarTick);
     const sampleAtTick = tick => anchorSample + active.x.tick_frames(anchorTick, tick);
@@ -228,7 +236,7 @@ class CicadaKernel extends AudioWorkletProcessor {
     clock = preciseClock ? performance.now.bind(performance) : Date.now;
     setLimit(128);
     latency = o.l || 0;
-    setBuf(new ArrayBuffer(MESSAGE_BYTES));
+    setBuf(message.bytes);
     swap = new Uint8Array(48);
     swap[0] = 3; swap[24] = 1; swap[1] = swap[25] = 255;
     swapView = new DataView(swap.buffer);

@@ -80,7 +80,7 @@ expect_groups "edit benchmark references" all-but-gates internal/benchscore/larg
 expect_groups "command" all-but-sweep cmd/cicada/studio.go
 expect_groups "audio kernel" all-but-sweep kernel/graph/graph.go
 expect_groups "audio voice" all-but-sweep kernel/voice/strings/strings.go
-expect_groups "host package" all-but-sweep host/web/processor.js
+expect_groups "host package" all-but-sweep host/web/processor.ts
 expect_groups "one unknown path among docs" all-but-gates docs/manual/README.md mystery.bin
 expect_groups "one CI path among docs" all-but-sweep docs/manual/README.md .github/workflows/ci.yml
 expect_groups "one kernel file among workstation files" all-but-sweep workstation/panels.go kernel/graph/graph.go
