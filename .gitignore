@@ -4,3 +4,4 @@ go.work
 go.work.sum
 /llms-full.txt
 .cicada/
+/.eusocia/
