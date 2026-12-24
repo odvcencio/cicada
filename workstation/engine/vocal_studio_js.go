@@ -57,12 +57,14 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 	field := func(key string) js.Value { return get("[name=" + key + "]") }
 	status, player, save := get("[role=status]"), get("audio"), get("a[download=\"performance.wav\"]")
 	selectCue, files := field("cue"), field("takes")
+	keepButton, arrangement := field("keep"), get("[data-vocal-arrangement]")
 	doc, urls := js.Global().Get("document"), js.Global().Get("URL")
 	var events eventBinder
 	var s format.Session
 	var src string
 	var generation int
 	var importSerial int
+	var submitting bool
 	ctx, cancel := context.WithCancel(context.Background())
 	say := func(msg string) { status.Set("textContent", msg) }
 	clear := func() {
@@ -366,7 +368,7 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 	events.on(form, "input", func(e js.Value) {
 		el := e.Get("target")
 		name := el.Get("name").String()
-		if name == "script" {
+		if name == "script" || strings.HasPrefix(name, "keep_") {
 			return
 		}
 		if el.Equal(selectCue) || el.Equal(files) || el.Equal(sample) || el.Equal(performance) {
@@ -470,18 +472,33 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 	})
 	events.on(form, "submit", func(e js.Value) {
 		e.Call("preventDefault")
+		if submitting {
+			return
+		}
+		if field("speak").Truthy() && field("speak").Get("disabled").Bool() {
+			say("Wait for the voice take to finish.")
+			return
+		}
 		text := recipe()
 		if text == "" {
 			return
 		}
-		clear()
+		submitter := e.Get("submitter")
+		keep := workspacePresent(submitter) && workspaceAttr(submitter, "name") == "keep" && workspaceAttr(submitter, "value") == "1"
+		if !keep {
+			clear()
+		}
+		submitting = true
+		if keep {
+			keepButton.Set("disabled", true)
+		}
 		id := generation
 		body := js.Global().Get("FormData").New(form)
 		body.Call("delete", "script")
 		body.Call("delete", "vocoderPerformance")
-		if field("speak").Truthy() && field("speak").Get("disabled").Bool() {
-			say("Wait for the voice take to finish.")
-			return
+		body.Call("delete", "keep")
+		if keep {
+			body.Call("set", "keep", "1")
 		}
 		if files.Get("files").Length() == 0 {
 			body.Call("delete", "takes")
@@ -492,8 +509,14 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 		body.Call("set", "session", text)
 		say("Rendering…")
 		go func() {
+			defer func() {
+				submitting = false
+				if ctx.Err() == nil {
+					keepButton.Set("disabled", false)
+				}
+			}()
 			resp, _, err := fetchJS(ctx, "/media/vocals/v1", "POST", nil, body)
-			if ctx.Err() != nil || id != generation {
+			if ctx.Err() != nil || !keep && id != generation {
 				return
 			}
 			if err != nil {
@@ -502,9 +525,22 @@ func mountVocalStudio(host enginewasm.Context) (enginewasm.Handle, error) {
 			}
 			if !resp.Get("ok").Bool() {
 				msg, _ := awaitPromiseJS(ctx, resp.Call("text"))
-				if ctx.Err() == nil && id == generation {
+				if ctx.Err() == nil && (keep || id == generation) {
 					say(msg.String())
 				}
+				return
+			}
+			if keep {
+				msg, err := awaitPromiseJS(ctx, resp.Call("text"))
+				if ctx.Err() != nil || !keep && id != generation {
+					return
+				}
+				if err != nil {
+					say(err.Error())
+					return
+				}
+				arrangement.Set("hidden", false)
+				say(strings.TrimSpace(msg.String()))
 				return
 			}
 			blob, err := awaitPromiseJS(ctx, resp.Call("blob"))

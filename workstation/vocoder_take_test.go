@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -12,11 +13,13 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/host/recording"
 	"m31labs.dev/cicada/host/takejournal"
 	"m31labs.dev/cicada/kernel/fx/vocoder"
@@ -40,6 +43,7 @@ func TestVocoderTakeFromSelectedLaneToPrivateDownload(t *testing.T) {
 	t.Setenv("CICADA_BACKEND_TOKEN", "private-key")
 	wav := vocoderTakeFixture(4800)
 	var auditions atomic.Int32
+	var kept []byte
 	audio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer private-key" {
 			t.Error("missing backend credential")
@@ -47,7 +51,18 @@ func TestVocoderTakeFromSelectedLaneToPrivateDownload(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/workspace":
-			_ = json.NewEncoder(w).Encode(workspace{Revision: "current", Project: &project.Project{Edition: 2, TempoMilli: 120000, Tracks: []project.Track{{ID: "vox", Kind: "audio"}}, Song: []project.SongEntry{{Scene: "main", Bars: 8}}}})
+			_ = json.NewEncoder(w).Encode(workspace{Revision: "current", SourceRevision: "sources", Generation: "5", Project: &project.Project{Edition: 2, TempoMilli: 120000, Tracks: []project.Track{{ID: "vox", Kind: "audio"}}, Song: []project.SongEntry{{Scene: "main", Bars: 8}}}})
+		case "/api/arrange/place-audio":
+			header, err := base64.RawStdEncoding.DecodeString(r.Header.Get("X-Cicada-Placement"))
+			var placement map[string]string
+			if err != nil || json.Unmarshal(header, &placement) != nil || placement["request_id"] == "" || placement["track"] != "processed" {
+				t.Error("invalid placement metadata")
+			}
+			kept, err = io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"request_id": placement["request_id"], "outcome": "committed"})
 		case "/api/takes":
 			if r.Method == "GET" {
 				take := takejournal.Take{ID: "voice-a", Track: "vox", Rate: 48000, Frames: 4800, Timeline: &takejournal.Timeline{StartTick: 0, EndTick: 30720, TempoMilli: 120000}, Asset: project.Asset{Path: "audio/private.wav"}}
@@ -99,6 +114,31 @@ func TestVocoderTakeFromSelectedLaneToPrivateDownload(t *testing.T) {
 			t.Errorf("vocoder page missing %s", want)
 		}
 	}
+	getForm := regexp.MustCompile(`<form [^>]*action="/(studio/vocoder|media/vocoder/v1/keep)"[^>]*>.*?</form>`).FindAllString(page, -1)
+	if len(getForm) != 2 {
+		t.Fatalf("want separate preview and keep forms, got %d", len(getForm))
+	}
+	var previewForm, keepForm string
+	for _, form := range getForm {
+		if strings.Contains(form, `method="get"`) {
+			previewForm = form
+		} else if strings.Contains(form, `method="post"`) {
+			keepForm = form
+		}
+	}
+	if previewForm == "" || keepForm == "" || strings.Contains(previewForm, "csrf_token") {
+		t.Fatalf("preview must remain a CSRF-free GET, keep must be a separate POST: %q", getForm)
+	}
+	for _, want := range []string{`name="csrf_token"`, `name="takeId" value="voice-a"`, `name="revision" value="current"`, `name="source_revision"`, `name="generation"`, `name="keep_name"`, `name="keep_track"`, `name="keep_at"`, "Keep in song", "last updated preview"} {
+		if !strings.Contains(keepForm, want) {
+			t.Errorf("keep form missing %s", want)
+		}
+	}
+	for _, key := range []string{"vcRoot", "vcChord", "vcWave", "vcMix", "vcAttack", "vcRelease", "vcBrightness", "vcClarity"} {
+		if !strings.Contains(keepForm, `name="`+key+`"`) {
+			t.Errorf("keep form does not submit preview setting %s", key)
+		}
+	}
 	links := regexp.MustCompile(`src="(/media/vocoder/v1[^"]+)"`).FindAllStringSubmatch(page, -1)
 	if len(links) != 2 || !strings.Contains(links[0][1], "vcMix=0") || !strings.Contains(links[1][1], "vcRoot=65") || strings.Contains(page, "audio/private.wav") || strings.Contains(page, "private-key") || auditions.Load() != 0 {
 		t.Fatalf("invalid preview or private information leak %v", links)
@@ -132,6 +172,27 @@ func TestVocoderTakeFromSelectedLaneToPrivateDownload(t *testing.T) {
 	}
 	if auditions.Load() != 4 {
 		t.Fatal("invalid controls or missing identity reached the private backend")
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	values := url.Values{"csrf_token": {tokenFromPage(t, page)}, "takeId": {"voice-a"}, "revision": {"current"}, "source_revision": {"sources"}, "generation": {"4"}, "keep_name": {"take-part"}, "keep_track": {"processed"}, "keep_at": {"@1.1.1"}, "vcRoot": {"65"}}
+	check := func(want int) {
+		t.Helper()
+		response := post(t, client, app.URL+vocoderKeepPath, values, false, app.URL)
+		defer response.Body.Close()
+		if response.StatusCode != want {
+			data, _ := io.ReadAll(response.Body)
+			t.Fatalf("keep: %d %s", response.StatusCode, data)
+		}
+	}
+	check(http.StatusConflict)
+	if auditions.Load() != 4 || len(kept) != 0 {
+		t.Fatal("stale generation reached audition or placement")
+	}
+	values.Set("generation", "5")
+	check(http.StatusSeeOther)
+	kind, settings, err := audioasset.ReadRecipe(bytes.NewReader(kept))
+	if err != nil || kind != "vocoder" || !bytes.Contains(settings, []byte("voice-a")) || len(kept) <= len(preview) || !bytes.Equal(kept[44:len(preview)], []byte(preview[44:])) {
+		t.Fatalf("kept audio or settings differ from the preview: %s %s %v", kind, settings, err)
 	}
 }
 

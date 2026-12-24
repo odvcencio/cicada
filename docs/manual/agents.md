@@ -2218,6 +2218,13 @@ or `format=score`, `format=wav` or `format=preview` with `take=1` through
 `take=16` for one sound. The default family is cleat. Invalid settings
 return HTTP 400. Retry HTTP 503 after a render slot becomes free.
 
+Studio stores sounds kept in the song in `audio/prints`. The WAV’s `cicr`
+chunk holds JSON with `schema` set to `cicada.recipe.v1`, `kind` set to
+`foley` or `vocoder`, and a `settings` object. Read it with
+`audioasset.ReadRecipe`. An owner or editor can also POST a single
+`print` file (up to 66 MiB) and the session’s `csrf_token` as multipart
+form data to `/media/song-recipe/v1` to download just the settings.
+
 ## Vocal sessions
 
 Save the following as `session.json` alongside your three WAV files.

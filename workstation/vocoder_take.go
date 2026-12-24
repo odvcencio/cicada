@@ -9,13 +9,17 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/kernel/fx/vocoder"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/server"
+	"m31labs.dev/gosx/session"
 )
+
+const vocoderKeepPath = vocoderMediaPath + "/keep"
 
 func (s *studioApp) vocoderPage(ctx *server.Context) gosx.Node {
 	v, _, problem, ok := s.loadWorkspace(ctx, "", nil)
@@ -61,7 +65,65 @@ func (s *studioApp) vocoderPage(ctx *server.Context) gosx.Node {
 			player("Processed take", vocoderMediaPath+"?"+preview.Encode()),
 			el("p", txt("Update the preview to hear changes. Saving renders the full take with the current controls and leaves the recording untouched.")),
 			el("button", attrs(attr("type", "submit"), attr("formaction", vocoderMediaPath), attr("name", "download"), attr("value", "1")), txt("Save processed WAV"))))
-	return studioToolPage("Take vocoder", back, form, more)
+	keep := el("form", attrs(attr("class", "vocal-director"), attr("action", vocoderKeepPath), attr("method", "post"), gosx.BoolAttr("data-gosx-native")),
+		hidden("csrf_token", session.Token(ctx.Request)), hidden("takeId", id), keepSongFields(v, "vocoder"),
+		el("section", el("h2", txt("Keep in song")),
+			hidden("vcRoot", strconv.Itoa(settings.Root)), hidden("vcChord", strconv.Itoa(settings.Chord)),
+			hidden("vcWave", strconv.Itoa(settings.Wave)), hidden("vcMix", strconv.Itoa(settings.Mix)),
+			hidden("vcAttack", strconv.Itoa(settings.Attack)), hidden("vcRelease", strconv.Itoa(settings.Release)),
+			hidden("vcBrightness", strconv.Itoa(settings.Brightness)), hidden("vcClarity", strconv.Itoa(settings.Clarity)),
+			el("p", txt("This places the last updated preview in your song as a processed take.")),
+			el("button", attrs(attr("type", "submit")), txt("Keep in song"))))
+	return studioToolPage("Take vocoder", back, form, keep, recoverSongRecipeForm(ctx.Request), more)
+}
+
+func (s *studioApp) keepVocoder(w http.ResponseWriter, r *http.Request) {
+	_, role := s.collaboration.member(r, false)
+	if role != "owner" && role != "editor" {
+		http.Error(w, "Editing access is required.", http.StatusForbidden)
+		return
+	}
+	select {
+	case foleySlots <- struct{}{}:
+		defer func() { <-foleySlots }()
+	default:
+		http.Error(w, "Render slots busy. Try again.", http.StatusServiceUnavailable)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid keep request.", http.StatusBadRequest)
+		return
+	}
+	var v workspace
+	if err := s.backend.call(r.Context(), http.MethodGet, "/api/workspace", nil, &v); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	if r.PostFormValue("revision") != v.Revision || r.PostFormValue("source_revision") == "" || r.PostFormValue("source_revision") != v.SourceRevision || r.PostFormValue("generation") != v.Generation {
+		http.Error(w, "The song changed. Update the preview and try again.", http.StatusConflict)
+		return
+	}
+	settings, err := parseVocoderSettings(func(key string) string { return r.PostForm.Get(key) })
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	id := r.PostFormValue("takeId")
+	if id == "" {
+		http.Error(w, "A take is required.", http.StatusBadRequest)
+		return
+	}
+	body := s.openTakeAudio(w, r, id, v.Revision, 60, 60, false)
+	if body == nil {
+		return
+	}
+	defer body.Close()
+	data, err := vocodeTake(r.Context(), body, settings)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	s.keepSongAudio(w, r, "vocoder", data, map[string]any{"settings": settings, "take": id})
 }
 
 func (s *studioApp) vocoderAudio(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +141,7 @@ func (s *studioApp) vocoderAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Equal root and note play the private native audition at its recorded pitch.
-	body := s.openTakeAudio(w, r, q.Get("takeId"), 60, 60, false)
+	body := s.openTakeAudio(w, r, q.Get("takeId"), q.Get("revision"), 60, 60, false)
 	if body == nil {
 		return
 	}

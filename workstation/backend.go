@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -485,6 +486,17 @@ func (b *backend) requestBytes(ctx context.Context, method, path string, data []
 	if data != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// A print travels with the small, retryable JSON placement receipt.
+	// Keep the audio out of the JSON decoder and the write log.
+	if method == http.MethodPost && path == "/api/arrange/place-audio" {
+		if wav, ok := ctx.Value(songPrintKey{}).([]byte); ok {
+			req.Header.Set("Content-Type", "audio/wav")
+			req.Header.Set("X-Cicada-Placement", base64.RawStdEncoding.EncodeToString(data))
+			req.Body = io.NopCloser(bytes.NewReader(wav))
+			req.ContentLength = int64(len(wav))
+			req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(wav)), nil }
+		}
+	}
 	if receipt, ok := ctx.Value(expectedProjectSourcesKey{}).(string); ok && receipt != "" {
 		req.Header.Set("X-Cicada-Source-Revision", receipt)
 	}
@@ -508,7 +520,7 @@ func (b *backend) requestBytes(ctx context.Context, method, path string, data []
 		copy.Timeout = 120 * time.Second // a capture-review accept commit must not die at the 15 s default while the core holds its commit lock
 		client = &copy
 	}
-	if method == http.MethodPost && (path == "/api/arrange" || path == "/api/create/polish") {
+	if method == http.MethodPost && (path == "/api/arrange" || path == "/api/create/polish" || path == "/api/arrange/place-audio") {
 		copy := *client
 		copy.Timeout = 60 * time.Second // a placement variation or mix polish checks rendered sound
 		client = &copy

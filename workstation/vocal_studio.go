@@ -25,7 +25,7 @@ func vocalLink(back string) gosx.Node {
 }
 
 func (s *studioApp) vocalStudio(ctx *server.Context) gosx.Node {
-	_, _, problem, ok := s.loadWorkspace(ctx, "", nil)
+	v, _, problem, ok := s.loadWorkspace(ctx, "", nil)
 	if !ok {
 		return problem
 	}
@@ -41,6 +41,7 @@ func (s *studioApp) vocalStudio(ctx *server.Context) gosx.Node {
 	}
 	form := el("form", attrs(attr("class", "vocal-director"), attr("action", vocalRenderPath), attr("method", "post"), attr("enctype", "multipart/form-data"), gosx.BoolAttr("data-gosx-native")),
 		hidden("csrf_token", session.Token(ctx.Request)),
+		keepSongFields(v, "vocals"),
 		speechPanel(),
 		el("section", el("h2", txt("Voice bank")), field("Select WAV takes and an optional session JSON", file("takes", ".wav,.json")),
 			el("p", txt("Without a session, each file becomes a phrase. Use the same name before # for alternate takes, like fans#1.wav and fans#2.wav.")),
@@ -63,11 +64,13 @@ func (s *studioApp) vocalStudio(ctx *server.Context) gosx.Node {
 			el("p", txt("Sing through the effect in Studio → Audio → Live vocoder. Use headphones and arm a take. Your recording stays dry."))),
 		el("section", attrs(attr("class", "vocal-mix")), el("h2", txt("Mix")), field("Duration · ms", numberInput("duration_ms", "8000", "100", "60000")), el("audio", attrs(gosx.BoolAttr("controls"))),
 			el("button", attrs(attr("type", "submit")), txt("Render preview")),
+			el("button", attrs(attr("type", "submit"), attr("name", "keep"), attr("value", "1")), txt("Keep in song")),
 			el("p", attrs(attr("role", "status")), txt("Choose your local takes to begin.")),
+			el("a", attrs(attr("href", "/studio?tab=arrange"), attr("data-vocal-arrangement", ""), gosx.BoolAttr("hidden")), txt("Open arrangement")),
 			el("a", attrs(attr("download", "performance.wav"), gosx.BoolAttr("hidden")), txt("Save WAV")),
 			el("button", attrs(attr("type", "button"), attr("name", "save")), txt("Save session JSON"))))
 	mount := meterEngine(ctx, engine.Config{Name: "CicadaVocalStudio", Kind: engine.KindSurface, MountID: "vocal-studio", Runtime: engine.RuntimeGoWASM, RequiredCapabilities: []engine.Capability{engine.CapWASM, engine.CapFetch}}, form)
-	return studioToolPage("Vocal Studio", studioToolBack(ctx.Request), mount)
+	return studioToolPage("Vocal Studio", studioToolBack(ctx.Request), mount, recoverSongRecipeForm(ctx.Request))
 }
 
 func (s *studioApp) vocalRender(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +120,10 @@ func (s *studioApp) vocalRender(w http.ResponseWriter, r *http.Request) {
 	}, &b)
 	if err != nil {
 		http.Error(w, err.Error(), 422)
+		return
+	}
+	if r.PostFormValue("keep") == "1" {
+		s.keepSongAudio(w, r, "vocal", b.Bytes(), doc)
 		return
 	}
 	w.Header().Set("Content-Type", "audio/wav")
