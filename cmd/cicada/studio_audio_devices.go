@@ -327,16 +327,13 @@ func (t *studioTransport) configureAudioAuthorized(ctx context.Context, options 
 		}
 	}
 	routeChanged := options.InputEnabled != previousOptions.InputEnabled || options.InputDevice != previousOptions.InputDevice || options.OutputDevice != previousOptions.OutputDevice || options.PeriodFrames != previousOptions.PeriodFrames
-	if t.audioSettingsErr != nil {
-		return fmt.Errorf("%w: %v", errStudioAudioSettings, t.audioSettingsErr)
+	if err := t.saveTimingLocked(options, t.profiles); err != nil {
+		return err
 	}
-	if t.audioSettingsPath != "" {
-		if err := saveStudioAudioSettings(t.audioSettingsPath, options); err != nil {
-			return fmt.Errorf("%w: %v", errStudioAudioSettings, err)
-		}
-		t.audioSettingsWarning = ""
+	if routeChanged {
+		t.lastLoopback = nil
+		t.timingCheck = nil
 	}
-	t.audioOptions = options
 	if routeChanged {
 		t.stopPreviewLocked()
 	}

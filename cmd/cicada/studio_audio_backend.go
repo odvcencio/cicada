@@ -680,6 +680,12 @@ func (a *backendStudioAudio) Snapshot() studioAudioSnapshot {
 	if snapshot.Dropouts > 0 || snapshot.Late > 0 || snapshot.CallbackBudgetPercent >= 100 {
 		snapshot.Warning = "Audio missed its buffer budget; stop and select a larger buffer."
 	}
+	if snapshot.ClockDrift.State == "drift" {
+		if snapshot.Warning != "" {
+			snapshot.Warning += " "
+		}
+		snapshot.Warning += fmt.Sprintf("Input timing changed by %+.2f ms in %.1f s. Recheck calibration before the next take.", snapshot.ClockDrift.ChangeMS, float64(snapshot.ClockDrift.WindowMS)/1000)
+	}
 	if a.startupWarning != "" {
 		if snapshot.Warning != "" {
 			snapshot.Warning += " "

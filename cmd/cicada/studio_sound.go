@@ -91,6 +91,7 @@ func macroLane(p *project.Project, name string) (project.AutomationLane, bool) {
 }
 
 type soundRequest struct {
+	ProfileID      string             `json:"profile_id,omitempty"`
 	Input          string             `json:"input,omitempty"`
 	InputGain      *float64           `json:"input_gain,omitempty"`
 	PlanID         string             `json:"plan_id,omitempty"`
@@ -138,6 +139,11 @@ func (s *studio) soundCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Action {
+	case "calibration":
+		if req.Mode == "" {
+			req.Mode = "status"
+		}
+		s.runAudioCalibration(w, r, studioCalibrateRequest{Mode: req.Mode, ProfileID: req.ProfileID})
 	case "wingbeat":
 		s.wingbeatCommand(w, req)
 	case "plugins", "inspect_plugin":

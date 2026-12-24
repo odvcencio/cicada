@@ -16,8 +16,9 @@ import (
 var errStudioAudioSettings = errors.New("audio setup could not be saved")
 
 type studioAudioSettings struct {
-	Version int                 `json:"version"`
-	Options *studioAudioOptions `json:"options"`
+	Profiles []timingProfile     `json:"profiles,omitempty"`
+	Version  int                 `json:"version"`
+	Options  *studioAudioOptions `json:"options"`
 }
 
 // Routing belongs to this computer, not to a song. Separate backend files keep
@@ -39,6 +40,10 @@ func studioAudioSettingsPath(backend audiobackend.Name) (string, error) {
 }
 
 func loadStudioAudioSettings(path string, defaults studioAudioOptions) (studioAudioOptions, error) {
+	return readStudioAudioSettings(path, defaults, nil)
+}
+
+func readStudioAudioSettings(path string, defaults studioAudioOptions, profiles *[]timingProfile) (studioAudioOptions, error) {
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return defaults, nil
@@ -47,7 +52,7 @@ func loadStudioAudioSettings(path string, defaults studioAudioOptions) (studioAu
 		return defaults, err
 	}
 	defer file.Close()
-	const limit = 16 << 10
+	const limit = 128 << 10
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return defaults, err
@@ -74,21 +79,30 @@ func loadStudioAudioSettings(path string, defaults studioAudioOptions) (studioAu
 	if err := validateStudioAudioOptions(options); err != nil {
 		return defaults, err
 	}
+	if err := validateTimingProfiles(saved.Profiles); err != nil {
+		return defaults, err
+	}
+	if profiles != nil {
+		*profiles = saved.Profiles
+	}
 	// An enabled input is a routing preference, not an instruction to record.
 	// Transport and capture are never restored; monitoring starts muted.
 	options.MonitorMuted = true
 	return options, nil
 }
 
-func saveStudioAudioSettings(path string, options studioAudioOptions) error {
+func saveStudioAudioSettings(path string, options studioAudioOptions, profiles ...timingProfile) error {
 	options = normalizeStudioAudioOptions(options)
 	if err := validateStudioAudioOptions(options); err != nil {
 		return err
 	}
 	options.MonitorMuted = true
-	data, err := json.MarshalIndent(studioAudioSettings{Version: 1, Options: &options}, "", "  ")
+	data, err := json.MarshalIndent(studioAudioSettings{Version: 1, Options: &options, Profiles: profiles}, "", "  ")
 	if err != nil {
 		return err
+	}
+	if len(data)+1 > 128<<10 {
+		return fmt.Errorf("saved audio setup is too large")
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -121,7 +135,8 @@ func (t *studioTransport) initializeAudio(backend audiobackend.Name) error {
 	path, err := studioAudioSettingsPath(backend)
 	t.audioSettingsPath, t.audioSettingsErr = path, err
 	if err == nil {
-		t.audioOptions, err = loadStudioAudioSettings(path, t.audioOptions)
+		t.profiles = nil
+		t.audioOptions, err = readStudioAudioSettings(path, t.audioOptions, &t.profiles)
 	}
 	if err != nil {
 		t.audioSettingsWarning = "Saved audio setup could not be read. Defaults are in use; the saved file is unchanged. Apply your choices to save a new setup."

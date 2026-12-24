@@ -89,6 +89,11 @@ type studioTransport struct {
 	telemetry         *liveplay.Publisher
 	pendingCapture    *capture.Calibration
 	lastLoopback      *capture.LoopbackResult
+	profiles          []timingProfile
+	timingCheck       *timingCheck
+	calibrationBusy   bool
+	wingbeatRoute     string
+	wingbeatOffset    float64
 	listening         *studioListening
 	live              *studioLive // the live record of playback; nil in a test that builds a transport by hand
 	closed            bool        // close ran: the stream is stopped but still set
@@ -454,7 +459,7 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 			t.stream.ResetLoudness()
 		}
 		if t.audio == nil && (!t.playing || audioFailed) {
-			audio, openErr := openStudioAudio(t.stream, t.audioOptions, t.selectedAudioBackend(), sampleRate)
+			audio, openErr := t.openPlaybackAudio(t.stream, sampleRate)
 			if openErr != nil {
 				t.playing, t.errText = false, openErr.Error()
 				return openErr
@@ -556,7 +561,7 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 	if audio != nil && audio.Armed() {
 		audio.SetSource(stream)
 	} else {
-		audio, err = openStudioAudio(stream, t.audioOptions, t.selectedAudioBackend(), sampleRate)
+		audio, err = t.openPlaybackAudio(stream, sampleRate)
 		if err != nil {
 			return err
 		}

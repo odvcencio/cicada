@@ -24,6 +24,9 @@ func (t *studioTransport) recordingCalibration() (capture.Calibration, error) {
 
 func (t *studioTransport) recordingCalibrationLocked() (capture.Calibration, error) {
 	ms := t.audioOptions.RecordingOffsetMS
+	if t.audio != nil && len(t.profiles) > 0 {
+		ms = profileOffset(ms, t.profiles, openedRoute(t.audio), t.audio.Snapshot().PeriodFrames)
+	}
 	if ms == 0 {
 		return capture.Calibration{}, nil
 	}
@@ -173,14 +176,19 @@ func (t *studioTransport) disarmCapture() error {
 }
 
 type studioCalibrateRequest struct {
-	Apply bool `json:"apply"`
-	Order int  `json:"order"`
+	Mode      string `json:"mode,omitempty"`
+	ProfileID string `json:"profile_id,omitempty"`
+	Apply     bool   `json:"apply"`
+	Order     int    `json:"order"`
 }
 
 func (s *studio) audioCalibrateGet(w http.ResponseWriter, _ *http.Request) {
 	var res *capture.LoopbackResult
+	var status calibrationStatus
 	if s.transport != nil {
+		inv := s.transport.calibrationInventory()
 		s.transport.mu.Lock()
+		status = s.transport.calibrationStatusLocked(inventoryRoute(inv, s.transport.audioOptions))
 		if s.transport.lastLoopback != nil {
 			cp := *s.transport.lastLoopback
 			res = &cp
@@ -190,8 +198,8 @@ func (s *studio) audioCalibrateGet(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	studioJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
-		"measured": res != nil,
-		"result":   res,
+		"measured": res != nil, "calibration": status,
+		"result": res,
 	})
 }
 
@@ -207,6 +215,22 @@ func (s *studio) audioCalibratePost(w http.ResponseWriter, r *http.Request) {
 		studioJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	if dec.Decode(new(any)) != io.EOF {
+		studioPluginError(w, 400, "usage", "expected one calibration request")
+		return
+	}
+	s.runAudioCalibration(w, r, req)
+}
+
+func (s *studio) runAudioCalibration(w http.ResponseWriter, r *http.Request, req studioCalibrateRequest) {
+	if req.Mode == "status" {
+		s.audioCalibrateGet(w, r)
+		return
+	}
+	if req.Mode != "" && (req.Mode != "auto" && req.Mode != "check" && req.Mode != "forget" || req.ProfileID == "" || req.Apply || req.Order != 0) {
+		studioPluginError(w, 400, "usage", "choose auto, check or forget with profile_id from calibration status")
+		return
+	}
 	if req.Order != 0 && (req.Order < 10 || req.Order > 15) {
 		studioJSON(w, http.StatusBadRequest, map[string]string{"error": "loopback order must be between 10 and 15"})
 		return
@@ -220,6 +244,25 @@ func (s *studio) audioCalibratePost(w http.ResponseWriter, r *http.Request) {
 	t.pollMu.Lock()
 	defer t.pollMu.Unlock()
 
+	if req.Mode == "forget" {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.calibrationBlockedLocked() {
+			studioPluginError(w, 409, "busy", "stop playback and capture before changing calibration")
+			return
+		}
+		if matchingProfile(t.profiles, req.ProfileID) == nil {
+			studioPluginError(w, 404, "profile", "unknown calibration profile")
+			return
+		}
+		if err := t.replaceProfileLocked(req.ProfileID, nil); err != nil {
+			studioPluginError(w, 500, "settings", err.Error())
+			return
+		}
+		t.lastLoopback = nil
+		studioJSON(w, 200, map[string]any{"ok": true, "forgotten": req.ProfileID})
+		return
+	}
 	rate, err := t.ensureSampleRate()
 	if err != nil {
 		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
@@ -237,7 +280,7 @@ func (s *studio) audioCalibratePost(w http.ResponseWriter, r *http.Request) {
 		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "enable duplex input before measuring loopback latency"})
 		return
 	}
-	if t.playing || t.preparedCapture || t.captureRunningLocked() || (t.audio != nil && t.audio.Armed()) {
+	if t.calibrationBlockedLocked() {
 		t.mu.Unlock()
 		studioJSON(w, http.StatusConflict, map[string]string{"error": "stop playback and capture before measuring loopback latency"})
 		return
@@ -257,99 +300,87 @@ func (s *studio) audioCalibratePost(w http.ResponseWriter, r *http.Request) {
 		}
 		opened = true
 	}
-	setter, ok := dev.(interface{ SetLoopbackRunner(*capture.LoopbackRunner) })
-	if !ok {
-		t.mu.Unlock()
-		if opened {
-			_ = dev.Close()
-		}
-		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "this audio backend does not support loopback calibration"})
-		return
-	}
-	runner, err := capture.NewLoopbackRunner(capture.LoopbackConfig{
-		SampleRate: rate,
-		Order:      req.Order,
-	})
-	if err != nil {
-		t.mu.Unlock()
-		if opened {
-			_ = dev.Close()
-		}
-		studioJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	setter.SetLoopbackRunner(runner)
-	if err := dev.Play(); err != nil {
-		setter.SetLoopbackRunner(nil)
-		t.mu.Unlock()
-		if opened {
-			_ = dev.Close()
-		}
-		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
-		return
-	}
-	t.mu.Unlock()
-
-	deadline := time.NewTimer(4 * time.Second)
-	defer deadline.Stop()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-
-	ctxErr := error(nil)
-waitLoop:
-	for !runner.Done() {
-		select {
-		case <-r.Context().Done():
-			ctxErr = r.Context().Err()
-			break waitLoop
-		case <-deadline.C:
-			break waitLoop
-		case <-ticker.C:
-		}
-	}
-
-	setter.SetLoopbackRunner(nil)
-	dev.Pause()
 	if opened {
-		_ = dev.Close()
+		defer dev.Close()
 	}
-
-	if ctxErr != nil {
-		studioJSON(w, http.StatusRequestTimeout, map[string]string{"error": ctxErr.Error()})
+	route := openedRoute(dev)
+	if req.Mode != "" && (route.ID != req.ProfileID || route.Rate != rate) {
+		t.mu.Unlock()
+		studioPluginError(w, 409, "profile", "device or sample rate changed, refresh calibration status")
 		return
 	}
-
-	result, err := runner.Result()
-	if err != nil {
-		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+	if req.Mode == "check" && matchingProfile(t.profiles, route.ID) == nil {
+		t.mu.Unlock()
+		studioPluginError(w, 422, "profile", "calibrate this route before checking it")
 		return
 	}
-
-	t.mu.Lock()
-	cp := result
-	t.lastLoopback = &cp
-	applied := false
-	offsetMS := t.audioOptions.RecordingOffsetMS
-	if req.Apply && result.Calibration.Valid {
-		if t.audioOptions == (studioAudioOptions{}) {
-			t.audioOptions = defaultStudioAudioOptions()
-		}
-		offsetMS = math.Round(max(-500, min(500, result.RemainingMS))*100) / 100
-		t.audioOptions.RecordingOffsetMS = offsetMS
-		applied = true
-		if t.audioSettingsPath != "" {
-			if saveErr := saveStudioAudioSettings(t.audioSettingsPath, t.audioOptions); saveErr != nil {
-				t.audioSettingsWarning = saveErr.Error()
+	if !opened && dev.StopClosesDevice() {
+		// Calibration pauses the device. Native streams cannot restart once paused.
+		defer func() {
+			t.mu.Lock()
+			if t.audio == dev {
+				t.audio = nil
 			}
+			t.mu.Unlock()
+			_ = dev.Close()
+		}()
+	}
+	t.calibrationBusy = true
+	t.mu.Unlock()
+	defer func() { t.mu.Lock(); t.calibrationBusy = false; t.mu.Unlock() }()
+	passes := 1
+	cfg := capture.LoopbackConfig{SampleRate: rate, Order: req.Order}
+	if req.Mode != "" {
+		cfg = profileProbe(rate)
+		if req.Mode == "auto" {
+			passes = 3
 		}
 	}
-	t.mu.Unlock()
-
+	results, err := measureTiming(r.Context(), dev, cfg, passes)
+	if err != nil {
+		code := 422
+		if r.Context().Err() != nil {
+			code = 408
+		}
+		studioPluginError(w, code, "measurement", err.Error())
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := r.Context().Err(); err != nil {
+		studioPluginError(w, 408, "cancelled", err.Error())
+		return
+	}
+	result := results[len(results)/2]
+	t.lastLoopback = &result
+	applied := false
+	period := dev.Snapshot().PeriodFrames
+	if req.Mode != "" {
+		if err := validateProbes(results); err != nil {
+			studioPluginError(w, 422, "unreliable", err.Error())
+			return
+		}
+		if req.Mode == "auto" {
+			p := timingProfile{calibrationRoute: route, Measured: time.Now().UTC(), Period: period, OffsetMS: math.Round(result.RemainingMS*100) / 100, RoundTripMS: result.TotalMS, SNR: result.SNRDB, Spread: results[len(results)-1].RemainingMS - results[0].RemainingMS}
+			if err := t.replaceProfileLocked(route.ID, &p); err != nil {
+				studioPluginError(w, 500, "settings", err.Error())
+				return
+			}
+			applied = true
+		} else {
+			saved := matchingProfile(t.profiles, route.ID)
+			delta := result.RemainingMS - saved.OffsetMS
+			t.timingCheck = &timingCheck{ID: route.ID, Delta: delta, Drift: math.Abs(delta) >= 2 || period != saved.Period}
+		}
+	} else if req.Apply && result.Calibration.Valid {
+		options.RecordingOffsetMS = math.Round(max(-500, min(500, result.RemainingMS))*100) / 100
+		if err := t.saveTimingLocked(options, t.profiles); err != nil {
+			studioPluginError(w, 500, "settings", err.Error())
+			return
+		}
+		applied = true
+	}
+	status := t.calibrationStatusLocked(route)
 	w.Header().Set("Cache-Control", "no-store")
-	studioJSON(w, http.StatusOK, map[string]any{
-		"ok":                  true,
-		"applied":             applied,
-		"recording_offset_ms": offsetMS,
-		"result":              result,
-	})
+	studioJSON(w, 200, map[string]any{"ok": true, "applied": applied, "recording_offset_ms": status.Offset, "result": result, "passes": passes, "calibration": status})
 }

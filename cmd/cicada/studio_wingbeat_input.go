@@ -9,13 +9,15 @@ import (
 )
 
 type wingbeatInputDevice struct {
-	SourceRate int     `json:"source_rate,omitempty"`
-	Rate       int     `json:"rate,omitempty"`
-	Name       string  `json:"name,omitempty"`
-	Channels   int     `json:"channels"`
-	OffsetMS   float64 `json:"offset_ms"`
-	Reason     string  `json:"reason,omitempty"`
-	route      string
+	SourceRate    int     `json:"source_rate,omitempty"`
+	Rate          int     `json:"rate,omitempty"`
+	Name          string  `json:"name,omitempty"`
+	Channels      int     `json:"channels"`
+	OffsetMS      float64 `json:"offset_ms"`
+	Reason        string  `json:"reason,omitempty"`
+	route         string
+	profileRoute  calibrationRoute
+	profilePeriod int
 }
 
 // Discovery is read-only. Only Studio's normal audio settings flow can
@@ -24,8 +26,9 @@ func (s *studio) wingbeatInput(refresh bool) wingbeatInputDevice {
 	t := s.transport
 	t.mu.Lock()
 	opts, name := t.audioOptions, t.selectedAudioBackend()
-	a, _ := t.audio.(*backendStudioAudio)
+	a := nativeInputDevice(t.audio)
 	cached := t.wingbeatInventory
+	profiles := t.profiles
 	t.mu.Unlock()
 	d := wingbeatInputDevice{OffsetMS: opts.RecordingOffsetMS, route: opts.InputDevice}
 	if s.browserAudio || name != string(audiobackend.Tymbal) {
@@ -37,6 +40,8 @@ func (s *studio) wingbeatInput(refresh bool) wingbeatInputDevice {
 		return d
 	}
 	if a != nil {
+		d.profileRoute, d.profilePeriod = a.calibrationRoute(), a.actual.FramesPerPeriod
+		d.OffsetMS = profileOffset(opts.RecordingOffsetMS, profiles, d.profileRoute, d.profilePeriod)
 		d.Name, d.Channels = a.inputName, a.actual.CaptureChannels
 		d.SourceRate, d.Rate = a.actual.CaptureRate, a.actual.SampleRate
 		if d.Channels == 0 {
@@ -64,6 +69,8 @@ func (s *studio) wingbeatInput(refresh bool) wingbeatInputDevice {
 		d.Reason = "Allow microphone access in Studio audio settings"
 		return d
 	}
+	d.profileRoute = inventoryRoute(*inv, opts)
+	d.OffsetMS = profileOffset(opts.RecordingOffsetMS, profiles, d.profileRoute, 0)
 	return d.fromDevices(inv.Devices, opts, runtime.GOOS)
 }
 
@@ -117,8 +124,12 @@ func (t *studioTransport) recordWingbeat(m wingbeat.Mix, in *wingbeat.InputMix, 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	opts := t.audioOptions
-	if !opts.InputEnabled || opts.InputDevice != d.route || opts.RecordingOffsetMS != d.OffsetMS {
+	if t.calibrationBusy || !opts.InputEnabled || opts.InputDevice != d.route || profileOffset(opts.RecordingOffsetMS, t.profiles, d.profileRoute, d.profilePeriod) != d.OffsetMS {
 		return nil, fmt.Errorf("audio settings changed, refresh Wingbeat")
 	}
-	return t.performance.RecordInput(m, in)
+	take, err := t.performance.RecordInput(m, in)
+	if err == nil {
+		t.wingbeatRoute, t.wingbeatOffset = d.profileRoute.ID, d.OffsetMS
+	}
+	return take, err
 }
