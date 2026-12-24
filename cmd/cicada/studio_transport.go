@@ -23,6 +23,7 @@ import (
 	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/host/midi"
 	"m31labs.dev/cicada/internal/audiobackend"
+	"m31labs.dev/cicada/internal/wingbeat"
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/musictime"
@@ -31,6 +32,7 @@ import (
 )
 
 type studioTransport struct {
+	performance     wingbeat.Stage
 	takeInputOpener studioTakeInputOpener
 	// healthTicks starts the health frame schedule. Tests replace it with a
 	// manual clock; nil selects a wall-clock ticker.
@@ -530,6 +532,8 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 		return err
 	}
 	preparedConsumed = true
+	t.performance.Reset()
+	stream.ObservePerformance(t.performance.Observe)
 	streamAdopted := false
 	defer func() {
 		if !streamAdopted {

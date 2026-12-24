@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"image/jpeg"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/host/midi"
 	"m31labs.dev/cicada/internal/wingbeat"
 	"m31labs.dev/cicada/kernel/seq"
@@ -27,6 +30,7 @@ type wingbeatStudio struct {
 	mix        wingbeat.Mix
 	cue        visualCue
 	cueChanged chan struct{}
+	take       *wingbeat.Take
 	job        visualJob
 	artifact   *visualArtifact
 	cancel     context.CancelFunc
@@ -38,11 +42,14 @@ type wingbeatStudio struct {
 }
 
 type visualCue struct {
-	ID   uint64 `json:"id"`
-	Mode string `json:"mode"`
+	Recording bool   `json:"recording"`
+	ID        uint64 `json:"id"`
+	Mode      string `json:"mode"`
 }
 
 type visualJob struct {
+	Live           bool              `json:"live,omitempty"`
+	SampleRate     int64             `json:"sample_rate,omitempty"`
 	ID             string            `json:"id"`
 	State          string            `json:"state"`
 	SourceRevision string            `json:"source_revision"`
@@ -59,6 +66,7 @@ type visualArtifact struct {
 }
 
 type visualStatus struct {
+	CanRecord      bool            `json:"can_record"`
 	Schema         string          `json:"schema"`
 	Modes          []string        `json:"modes"`
 	Presets        []string        `json:"presets"`
@@ -85,11 +93,18 @@ func (v *wingbeatStudio) close() {
 	}
 }
 
-// Reuse the latency-corrected MIDI observation. Never draw while holding
-// the transport or score lock. A stopped transport keeps its seek position.
-func (t *studioTransport) visualPosition() (int64, bool, []string) {
+// Take a snapshot, then draw outside the transport lock. Explicit tick
+// requests always address the saved arrangement.
+func (t *studioTransport) visualPosition() (liveplay.Performance, int64, bool, []string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	var p liveplay.Performance
+	if t.stream != nil {
+		p = t.performance.Latest()
+		if p.Rate > 0 {
+			return p, p.Tick, t.playing, nil
+		}
+	}
 	var stopped []string
 	for id, mute := range t.stoppedTracks {
 		if mute {
@@ -97,17 +112,35 @@ func (t *studioTransport) visualPosition() (int64, bool, []string) {
 		}
 	}
 	if t.stream == nil {
-		return 0, false, stopped
+		return p, 0, false, stopped
 	}
 	if t.playing {
 		t.observeMIDIClockLocked()
-		p := t.midiTimeline.PositionAt(midi.HostTimeNanos(), true)
-		if p.Valid {
-			return max(0, p.Tick), true, stopped
+		pos := t.midiTimeline.PositionAt(midi.HostTimeNanos(), true)
+		if pos.Valid {
+			return p, max(0, pos.Tick), true, stopped
 		}
 	}
 	pos, meter := t.stream.PositionWithMap()
-	return max(0, meter.BarStart(pos.Bar-1)+(pos.Step-1)*seq.TicksPerStep), t.playing, stopped
+	return p, max(0, meter.BarStart(pos.Bar-1)+(pos.Step-1)*seq.TicksPerStep), t.playing, stopped
+}
+
+func (t *studioTransport) visualFrame(score *wingbeat.Score) (wingbeat.Frame, bool) {
+	p, tick, playing, stopped := t.visualPosition()
+	if p.Rate > 0 {
+		return wingbeat.Played(p), playing
+	}
+	return score.Frame(tick, stopped), playing
+}
+
+// Wake closed panels too, so an agent recording is visible from the
+// launcher without opening the visualizer over the performer's controls.
+func (v *wingbeatStudio) notifyLocked() {
+	v.cue.Recording = v.job.State == "recording"
+	if v.cueChanged != nil {
+		close(v.cueChanged)
+		v.cueChanged = nil
+	}
 }
 
 func (s *studio) wingbeatStatus(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +155,8 @@ func (s *studio) wingbeatStatus(w http.ResponseWriter, r *http.Request) {
 		v.mu.Unlock()
 		// Closed panels sleep until an agent sends a cue. Stay within the
 		// workstation proxy's request timeout, including a slow connection.
-		if r.URL.Query().Get("after") == strconv.FormatUint(cue.ID, 10) {
+		q := r.URL.Query()
+		if q.Get("after") == strconv.FormatUint(cue.ID, 10) && (!q.Has("recording") || q.Get("recording") == strconv.FormatBool(cue.Recording)) {
 			select {
 			case <-r.Context().Done():
 				return
@@ -158,9 +192,9 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 	var inspection scoreInspection
 	var rev string
 	v.mu.Lock()
-	initial := v.score == nil
+	initial, capturing := v.score == nil, v.take != nil
 	v.mu.Unlock()
-	if initial || req.Mode == "" || req.Mode == "status" || req.Mode == "export" {
+	if initial || (!capturing && (req.Mode == "" || req.Mode == "status")) || req.Mode == "export" || req.Mode == "record" {
 		sources, err := project.ReadSources(s.path, nil)
 		if err != nil {
 			studioPluginError(w, 422, "score", err.Error())
@@ -201,11 +235,9 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 	switch req.Mode {
 	case "", "status":
 	case "open", "perform", "close":
-		v.cue = visualCue{v.cue.ID + 1, req.Mode}
-		if v.cueChanged != nil {
-			close(v.cueChanged)
-			v.cueChanged = nil
-		}
+		v.cue.ID++
+		v.cue.Mode = req.Mode
+		v.notifyLocked()
 	case "mix":
 		mix := wingbeat.Mix{A: req.PresetA, B: req.PresetB, Position: req.Position}
 		if err := mix.Validate(); err != nil {
@@ -213,20 +245,53 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 			return
 		}
 		v.mix = mix
+		s.transport.performance.SetMix(mix)
+	case "finish":
+		if v.take == nil || v.job.State != "recording" || req.TakeID != v.job.ID {
+			refuse(409, "stale_job", "supply the recording movie id as take_id")
+			return
+		}
+		v.take.Stop()
+		v.job.State = "rendering"
+		v.notifyLocked()
 	case "cancel":
 		if v.cancel == nil || req.TakeID != v.job.ID {
 			refuse(409, "stale_job", "supply the running movie id as take_id")
 			return
 		}
 		v.cancel()
-	case "export":
+		if v.take != nil {
+			v.take.Stop()
+		}
+	case "record", "export":
 		if rev == "" || req.SourceRevision != rev {
 			refuse(409, "stale_source", "refresh Wingbeat and supply the current source_revision")
 			return
 		}
 		if v.cancel != nil {
-			refuse(409, "busy", "a Wingbeat export is running")
+			refuse(409, "busy", "a Wingbeat recording or export is running")
 			return
+		}
+		if req.Mode == "record" {
+			if s.browserAudio {
+				refuse(409, "audio_backend", "live recording needs Studio's native audio transport")
+				return
+			}
+			if req.To != nil || req.PresetA != "" || req.PresetB != "" || req.Position != 0 {
+				refuse(422, "mix", "use mode mix before or during a live recording")
+				return
+			}
+			take, err := s.transport.performance.Record(v.mix)
+			if err != nil {
+				refuse(500, "record", err.Error())
+				return
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			v.cancel, v.done, v.take = cancel, make(chan struct{}), take
+			v.job = visualJob{ID: rand.Text(), State: "recording", Live: true, SourceRevision: rev, Look: wingbeat.Look{Mix: v.mix}}
+			v.notifyLocked()
+			go v.export(ctx, v.done, s.path, v.job, take, take.Movie)
+			break
 		}
 		look := wingbeat.Look{Mix: v.mix, To: req.To}
 		if req.PresetA != "" || req.PresetB != "" {
@@ -243,18 +308,24 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 		ctx, cancel := context.WithCancel(context.Background())
 		v.cancel, v.done = cancel, make(chan struct{})
 		v.job = visualJob{ID: rand.Text(), State: "rendering", SourceRevision: rev, Look: look}
-		go v.export(ctx, v.done, s.path, inspection, score, v.job)
+		go v.export(ctx, v.done, s.path, v.job, nil, func(ctx context.Context, dst io.WriteSeeker, update func(wingbeat.Progress)) error {
+			return score.Movie(ctx, dst, inspection.score, inspection.root(s.path), look, update)
+		})
 	default:
 		refuse(400, "usage", "unknown Wingbeat mode")
 		return
 	}
-	out := visualStatus{Schema: "cicada.wingbeat.v1", Modes: []string{"status", "mix", "open", "perform", "close", "export", "cancel"}, Presets: wingbeat.Presets, SourceRevision: v.revision, Score: v.score, Mix: v.mix, Cue: v.cue, Movie: v.job, Artifact: v.artifact}
-	v.mu.Unlock()
-	tick, playing, stopped := s.transport.visualPosition()
-	out.Playing = playing
-	if out.Score != nil {
-		out.Frame = out.Score.Frame(tick, stopped)
+	if v.take != nil && v.job.State == "recording" {
+		v.job.Progress, v.job.SampleRate = v.take.Progress()
 	}
+	out := visualStatus{
+		CanRecord: !s.browserAudio, Schema: "cicada.wingbeat.v1",
+		Modes:   []string{"status", "mix", "open", "perform", "close", "export", "record", "finish", "cancel"},
+		Presets: wingbeat.Presets, SourceRevision: v.revision, Score: v.score, Mix: v.mix,
+		Cue: v.cue, Movie: v.job, Artifact: v.artifact,
+	}
+	v.mu.Unlock()
+	out.Frame, out.Playing = s.transport.visualFrame(out.Score)
 	studioJSON(w, 200, out)
 }
 
@@ -272,16 +343,15 @@ func (s *studio) wingbeatFrame(w http.ResponseWriter, r *http.Request) {
 		studioPluginError(w, 409, "not_ready", "read Wingbeat status first")
 		return
 	}
-	tick, playing, stopped := s.transport.visualPosition()
+	f, playing := s.transport.visualFrame(score)
 	if raw := r.URL.Query().Get("tick"); raw != "" {
 		n, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || n < 0 || n > score.End {
 			studioPluginError(w, 400, "tick", "tick is outside the song")
 			return
 		}
-		tick = n
+		f = score.Frame(n, nil)
 	}
-	f := score.Frame(tick, stopped)
 	canvas := &v.canvas
 	width := 960
 	if r.URL.Query().Has("hd") {
@@ -292,20 +362,37 @@ func (s *studio) wingbeatFrame(w http.ResponseWriter, r *http.Request) {
 		*canvas = wingbeat.NewCanvas(width)
 	}
 	meta, _ := json.Marshal(f)
-	w.Header().Set("X-Wingbeat-Frame", string(meta))
+	// Fetch exposes header bytes as Latin-1. Keep sharp signs intact.
+	w.Header().Set("X-Wingbeat-Frame", strings.ReplaceAll(string(meta), "♯", `\u266f`))
 	w.Header().Set("X-Wingbeat-Playing", strconv.FormatBool(playing))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "image/jpeg")
 	_ = jpeg.Encode(w, (*canvas).Draw(f, mix), &jpeg.Options{Quality: 90})
 }
 
-func (v *wingbeatStudio) export(ctx context.Context, done chan struct{}, path string, inspection scoreInspection, score *wingbeat.Score, job visualJob) {
+type movieWriter func(context.Context, io.WriteSeeker, func(wingbeat.Progress)) error
+
+func (v *wingbeatStudio) export(ctx context.Context, done chan struct{}, path string, job visualJob, take *wingbeat.Take, write movieWriter) {
 	defer close(done)
-	artifact, err := v.writeMovie(ctx, path, inspection, score, job)
+	if take != nil {
+		select {
+		case <-ctx.Done():
+			take.Stop()
+		case <-take.Done():
+		}
+		<-take.Done()
+		v.mu.Lock()
+		v.job.Progress, v.job.SampleRate = take.Progress()
+		v.mu.Unlock()
+	}
+	artifact, err := v.writeMovie(ctx, path, job, write)
+	if take != nil {
+		take.Close()
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.cancel()
-	v.cancel = nil
+	v.cancel, v.take = nil, nil
 	switch {
 	case errors.Is(err, context.Canceled):
 		v.job.State = "cancelled"
@@ -316,9 +403,15 @@ func (v *wingbeatStudio) export(ctx context.Context, done chan struct{}, path st
 		v.job.State = "ready"
 		v.artifact = artifact
 	}
+	if v.cue.Recording {
+		v.notifyLocked()
+	}
 }
 
-func (v *wingbeatStudio) writeMovie(ctx context.Context, path string, inspection scoreInspection, score *wingbeat.Score, job visualJob) (*visualArtifact, error) {
+func (v *wingbeatStudio) writeMovie(ctx context.Context, path string, job visualJob, write movieWriter) (*visualArtifact, error) {
+	if err := ctx.Err(); err != nil && job.Live {
+		return nil, err
+	}
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return nil, err
@@ -334,7 +427,7 @@ func (v *wingbeatStudio) writeMovie(ctx context.Context, path string, inspection
 		return nil, err
 	}
 	defer root.Remove(tmp)
-	err = score.Movie(ctx, f, inspection.score, inspection.root(path), job.Look, func(p wingbeat.Progress) {
+	err = write(ctx, f, func(p wingbeat.Progress) {
 		v.mu.Lock()
 		v.job.Progress = p
 		v.mu.Unlock()
