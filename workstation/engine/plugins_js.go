@@ -1027,7 +1027,7 @@ func (u *pluginsUI) renderControls() {
 	u.renderChain(live)
 	u.actionBtn("refresh-live").Set("hidden", live == nil)
 	u.rack.Call("querySelector", "[data-preset-load]").Set("hidden", live != nil || len(u.presets) == 0)
-	u.rack.Call("querySelector", "[data-preset-save]").Set("hidden", live == nil)
+	u.rack.Call("querySelector", "[data-clap-preset-save]").Set("hidden", live == nil)
 	u.actionBtn("load-preset").Set("disabled", u.busy || !u.workerOK)
 	u.actionBtn("save-preset").Set("disabled", !ready)
 
