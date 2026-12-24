@@ -11,7 +11,7 @@ const test = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
 
 test(
-  "Wingbeat performs, follows MCP and exports a disposable saved score",
+  "Wingbeat records a performance across panel changes and exports the saved score",
   { timeout: 120_000 },
   async (t) => {
     const root = path.resolve(__dirname, "../..");
@@ -76,11 +76,24 @@ test(
     await page.goto(new URL("/studio", url).href, { waitUntil: "domcontentloaded" });
     await page.locator('[aria-controls="wingbeat"]').click();
     await page.locator("#wb-frame[src]").waitFor();
+    const record = page.locator("#wb-record");
+    await record.click();
+    await page.locator("#wb-status", { hasText: "Armed" }).waitFor();
+    assert.equal(agent().movie.state, "recording");
     await page.locator("#wb-play").click();
     await page.waitForFunction(
       () => Number(document.querySelector<HTMLElement>("#wb-stage")?.dataset.tick) > 960,
     );
-    await page.locator("#wb-play").click();
+    await page.locator("#wb-time", { hasText: "Live" }).waitFor();
+    await page.locator("#wb-status", { hasText: "Recording" }).waitFor();
+    await page.locator("#wingbeat [data-gosx-disclosure-close]").first().click();
+    const indicator = page.locator('[aria-controls="wingbeat"][data-recording]');
+    await indicator.waitFor();
+    const before = agent().movie.progress.samples;
+    await delay(180);
+    assert.ok(agent().movie.progress.samples > before);
+    await indicator.click();
+    await page.locator("#wb-play", { hasText: "Pause" }).click();
     await page.getByRole("button", { name: "▶ Play", exact: true }).waitFor();
     await page.locator("#wb-preset-B").selectOption("Halo");
     await page.locator("#wb-position").fill("63");
@@ -100,10 +113,36 @@ test(
     await page.locator("#wingbeat.perform").waitFor();
     agent({ mode: "open" });
     await page.locator("#wingbeat:not(.perform)").waitFor();
+    await page.locator("#wb-play").click();
+    await page.locator("#wb-status", { hasText: "Recording" }).waitFor();
+    await page.waitForFunction(
+      () => (document.querySelector("#wb-notes")?.textContent?.split("·").length ?? 0) >= 4,
+    );
+    if (env.CICADA_WINGBEAT_SCREENSHOT) {
+      await page.locator("#wingbeat").screenshot({ path: env.CICADA_WINGBEAT_SCREENSHOT });
+    }
+    await record.click();
+    await page.locator("#wb-play", { hasText: "Pause" }).click();
+    const download = page.locator("#wb-download");
+    await download.waitFor({ timeout: 30000 });
+    const live = agent();
+    assert.equal(live.movie.state, "ready");
+    assert.equal(live.movie.live, true);
+    assert.ok(live.movie.progress.samples > before);
+    assert.equal(
+      live.movie.progress.frames,
+      Math.ceil((live.movie.progress.samples * 30) / live.movie.sample_rate),
+    );
+    const [performanceFile] = await Promise.all([page.waitForEvent("download"), download.click()]);
+    assert.deepEqual(
+      fs.readFileSync(await performanceFile.path()),
+      fs.readFileSync(path.join(cwd, live.artifact.path)),
+    );
+    if (env.CICADA_WINGBEAT_VIDEO) await performanceFile.saveAs(env.CICADA_WINGBEAT_VIDEO);
     await page.locator("#wb-sweep").check();
     await page.locator("#wb-export").click();
-    const download = page.locator("#wb-download");
-    await download.waitFor({ timeout: 80000 });
+    await page.locator("#wb-download", { hasText: "Previous MOV" }).waitFor();
+    await page.locator("#wb-download", { hasText: "Download MOV" }).waitFor({ timeout: 80000 });
     const { movie, artifact } = agent();
     assert.equal(artifact.id, movie.id);
     assert.equal(movie.look.to, 1);
@@ -113,6 +152,17 @@ test(
     assert.deepEqual(fs.readFileSync(await file.path()), fs.readFileSync(path.join(cwd, artifact.path)));
     await page.locator("#wb-export").click();
     await page.locator("#wb-export", { hasText: "Cancel" }).click();
+    await page.locator("#wb-status", { hasText: "Cancelled" }).waitFor();
+    assert.equal(agent().artifact.id, artifact.id);
+    await page.locator("#wingbeat [data-gosx-disclosure-close]").first().click();
+    const armed = agent({ mode: "record", source_revision: live.source_revision });
+    await indicator.waitFor();
+    await indicator.click();
+    await page.locator("#wb-export", { hasText: "Discard" }).click();
+    assert.equal(agent().movie.id, armed.movie.id);
+    assert.equal(agent().movie.state, "recording");
+    await page.locator("#wb-export", { hasText: "Confirm discard" }).click();
+    await indicator.waitFor({ state: "detached" });
     await page.locator("#wb-status", { hasText: "Cancelled" }).waitFor();
     assert.equal(agent().artifact.id, artifact.id);
     assert.deepEqual(fs.readFileSync(path.join(cwd, "main.cicada")), score);

@@ -93,7 +93,7 @@ func wingbeatPanel() gosx.Node {
 	}
 	return item("section", "panel",
 		item("div", "stage",
-			el("img", gosx.Attrs(a("id", "wb-frame"), a("alt", "Wingbeat · score-driven light ribbons"), a("draggable", "false"))),
+			el("img", gosx.Attrs(a("id", "wb-frame"), a("alt", "Wingbeat · light ribbons follow the performance"), a("draggable", "false"))),
 			item("div", "top", item("div", "title"), button("full", "⛶  Fullscreen")),
 			item("div", "readout", item("span", "notes"), item("span", "time")),
 			button("leave", "Exit performance"),
@@ -108,6 +108,7 @@ func wingbeatPanel() gosx.Node {
 			item("label", "sweep-label", el("input", gosx.Attrs(a("type", "checkbox"), a("id", "wb-sweep"))), text("Sweep to B")),
 			el("span", gosx.Attrs(a("id", "wb-status"), a("role", "status")), text("Connecting to Studio…")),
 			el("a", gosx.Attrs(a("id", "wb-download"), gosx.BoolAttr("download"), gosx.BoolAttr("hidden")), text("Download MOV")),
+			button("record", "Record set"),
 			button("export", "Export video"),
 		),
 	)

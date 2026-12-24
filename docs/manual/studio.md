@@ -675,8 +675,11 @@ It checks the original revision; it cannot overwrite another editor's save.
 Open [Side Street](../../examples/detail/side-street.cicada) in Studio
 and choose **Wingbeat** beside **Export**. Press **Play**. Watch the low
 notes light the center, the higher voices trace wings and the drums
-send out rings. The readout shows pitches from the score. Use
-[proof](agents.md) to measure pitch in the rendered audio.
+send out rings. During native playback, Wingbeat follows notes as clips
+and scenes start. Turning a hosted plugin control sends a ripple through
+the wings. The output level and brightness shape the ribbons as the sound
+changes. The readout shows played notes. Use [proof](agents.md) to
+measure pitch in the rendered audio.
 
 1. Choose **A** and **B** from Iris, Ember, Tidal and Halo. Drag **Morph**
    to blend their shapes and colors. The mix lasts for this session.
@@ -684,19 +687,31 @@ send out rings. The readout shows pitches from the score. Use
    arrows to morph, Space to play or pause and Escape to return. Move
    the pointer to reveal **Exit performance**. If the host blocks
    fullscreen, the performance fills the Studio window.
-3. Choose **Export video** to keep this blend for the whole song.
-   Check **Sweep to B** first for a gradual change to B. The export
-   freezes these choices so you can keep performing.
-4. Choose **Download MOV** when ready. Studio also keeps the movie
-   in `exports/` beside the score. Cancel stops the current render
-   and keeps your last completed download.
+3. Choose **Record set** before pressing **Play** or during playback.
+   Close Wingbeat to launch clips and adjust racks. The red dot on its
+   button stays on. Reopen Wingbeat to change the blend or presets.
+   Pause and resume to skip a break. Loops and jumps stay in the movie.
+4. Let the last effects ring out, then choose **Finish & export**.
+   Playback can continue. Choose **Download MOV** when ready. Studio
+   also keeps the file in `exports/` beside the score.
 
-Wingbeat follows the saved arrangement on Studio’s native transport.
-Playback of a different live slot can diverge from the written notes.
-Video uses the saved mix and tempo map with three seconds for effects
-to fade. It contains 720p video at 30 frames per second and 48 kHz
-stereo PCM. Every frame is a JPEG, so allow space for large files.
-[Agents](agents.md) can control the view and render through `studio_sound`.
+**Record set** captures the native player’s stereo output after hosted
+plugins, with the visual changes you made. It excludes microphone
+monitoring, pauses and time with the transport stopped. Keep Studio
+open and use one sample rate throughout. The separate browser audio
+engine cannot record a set. **Discard** asks for confirmation before
+dropping the current recording.
+
+**Export video** renders the saved arrangement at 48 kHz with a
+three-second tail. Choose **Sweep to B** first for a gradual change
+to B across the song. This render uses the saved tempo map and skips
+live launches and unsaved plugin changes.
+
+Both options produce 720p JPEG video at 30 frames per second. Allow
+space for the movie and temporary audio. Live audio uses 32-bit float
+stereo at the player rate, about 23 MB per minute at 48 kHz before
+video. Cancelling a render keeps the last completed download.
+[Agents](agents.md) can perform and record through `studio_sound`.
 
 ## Live performance
 

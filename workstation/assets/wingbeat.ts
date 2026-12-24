@@ -1,8 +1,15 @@
 // Wingbeat drives the native renderer on demand. At most one frame is in
 // flight. A slow display drops intermediate frames instead of slipping behind.
 type Mix = { preset_a: string; preset_b: string; position: number };
-type Cue = { id: number; mode: string };
-type Frame = { tick: number; bar: number; beat: number; voices: string[] };
+type Cue = { id: number; mode: string; recording: boolean };
+type Frame = {
+  tick: number;
+  bar: number;
+  beat: number;
+  voices: string[];
+  live?: boolean;
+  plugins?: number;
+};
 type Status = {
   score: { title: string };
   presets: string[];
@@ -10,8 +17,16 @@ type Status = {
   cue: Cue;
   source_revision: string;
   playing: boolean;
+  can_record: boolean;
   frame: Frame;
-  movie: { id: string; state: string; error?: string; progress: { frames: number; total: number } };
+  movie: {
+    id: string;
+    state: string;
+    error?: string;
+    live?: boolean;
+    sample_rate?: number;
+    progress: { frames: number; total: number; samples: number };
+  };
   artifact?: { id: string; source_revision: string };
 };
 
@@ -35,10 +50,14 @@ function mountWingbeat(dialog: HTMLElement) {
   const position = node<HTMLInputElement>("position"),
     sweep = node<HTMLInputElement>("sweep");
   const download = node<HTMLAnchorElement>("download"),
+    record = node<HTMLButtonElement>("record"),
     render = node<HTMLButtonElement>("export");
   const status = node("status"),
     play = node("play");
-  render.disabled = true;
+  record.disabled = render.disabled = true;
+  let recording = false,
+    discardID = "",
+    discardTimer = 0;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   let active: Status | undefined,
     lastCue = 0,
@@ -104,6 +123,32 @@ function mountWingbeat(dialog: HTMLElement) {
     position.setAttribute("aria-valuetext", position.value + "% toward " + presetB.value);
   }
 
+  function indicate(on: boolean) {
+    recording = on;
+    dialog.toggleAttribute("data-recording", on);
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-controls="wingbeat"]');
+    trigger?.toggleAttribute("data-recording", on);
+    if (on) trigger?.setAttribute("aria-label", "Wingbeat · recording set");
+    else trigger?.removeAttribute("aria-label");
+  }
+
+  function movieStatus(doc: Status) {
+    const job = doc.movie,
+      p = job.progress;
+    if (job.state === "recording") {
+      if (!p.samples || !job.sample_rate) return "Armed · Press Play to start";
+      const seconds = Math.floor(p.samples / job.sample_rate);
+      const elapsed = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+      return (doc.playing ? "Recording " : "Paused ") + elapsed + " · " + job.sample_rate / 1000 + " kHz";
+    }
+    if (job.state === "rendering") {
+      if (p.total) return "Rendering " + Math.floor((100 * p.frames) / p.total) + "%";
+      return job.live ? "Preparing live video…" : "Rendering audio…";
+    }
+    if (job.error) return job.error;
+    return job.state === "cancelled" ? "Cancelled" : "MOV · 720p · 30 fps · Stereo";
+  }
+
   function sync(doc: Status) {
     if (
       !active ||
@@ -131,9 +176,23 @@ function mountWingbeat(dialog: HTMLElement) {
     const job = doc.movie,
       p = job.progress;
     const running = job.state === "rendering";
-    render.textContent = running ? "Cancel" : "Export video";
+    indicate(job.state === "recording");
+    render.textContent = recording
+      ? discardID === job.id
+        ? "Confirm discard"
+        : "Discard"
+      : running
+        ? "Cancel"
+        : "Export video";
     render.disabled = command;
-    sweep.disabled = running;
+    record.textContent = recording ? "Finish & export" : "Record set";
+    record.disabled = command || !doc.can_record || running || (recording && !p.samples);
+    record.title = !doc.can_record
+      ? "Live capture requires Studio’s native audio transport"
+      : recording
+        ? "Save the performance as a movie"
+        : "Capture playback, including hosted plugins and visual changes";
+    sweep.disabled = running || recording;
     download.hidden = !doc.artifact;
     if (doc.artifact) {
       download.href = "/api/wingbeat/movie/" + doc.artifact.id;
@@ -142,13 +201,7 @@ function mountWingbeat(dialog: HTMLElement) {
           ? "Download MOV"
           : "Previous MOV";
     }
-    if (performance.now() >= errorUntil) {
-      status.textContent = running
-        ? p.total
-          ? "Rendering " + Math.floor((100 * p.frames) / p.total) + "%"
-          : "Rendering audio…"
-        : job.error || (job.state === "cancelled" ? "Cancelled" : "MOV · 720p · 30 fps · Stereo");
-    }
+    if (performance.now() >= errorUntil) status.textContent = movieStatus(doc);
   }
 
   // Coalesce sliders while a write is pending. The last pointer/keyboard value
@@ -174,13 +227,31 @@ function mountWingbeat(dialog: HTMLElement) {
     }
   }
 
-  async function exportVideo() {
+  async function exportVideo(live: boolean) {
     if (!active || command) return;
-    command = render.disabled = true;
-    epoch++;
     const job = active.movie;
-    const payload =
-      job.state === "rendering"
+    // An agent can change the take while the panel is closed. Wait for
+    // matching controls and job identity before sending a state change.
+    if (recording !== (job.state === "recording")) return;
+    if (recording && !live && discardID !== job.id) {
+      discardID = job.id;
+      render.textContent = "Confirm discard";
+      clearTimeout(discardTimer);
+      discardTimer = window.setTimeout(() => {
+        discardID = "";
+        if (recording) render.textContent = "Discard";
+      }, 4000);
+      return;
+    }
+    discardID = "";
+    clearTimeout(discardTimer);
+    command = render.disabled = record.disabled = true;
+    epoch++;
+    const payload = live
+      ? recording
+        ? { mode: "finish", take_id: job.id }
+        : { mode: "record", source_revision: active.source_revision }
+      : recording || job.state === "rendering"
         ? { mode: "cancel", take_id: job.id }
         : {
             mode: "export",
@@ -194,7 +265,8 @@ function mountWingbeat(dialog: HTMLElement) {
     } catch (e) {
       report(e);
     } finally {
-      command = render.disabled = false;
+      command = false;
+      if (active) sync(active);
       epoch++;
     }
   }
@@ -222,6 +294,7 @@ function mountWingbeat(dialog: HTMLElement) {
   }
 
   function cue(c: Cue) {
+    indicate(c.recording);
     if (c.id <= lastCue) return;
     lastCue = c.id;
     if (c.mode === "close") {
@@ -245,7 +318,13 @@ function mountWingbeat(dialog: HTMLElement) {
         }
       } else if (!document.hidden && dialog.hidden) {
         sleeping = new AbortController();
-        cue(await request<Cue>("?cue&after=" + lastCue, undefined, sleeping.signal));
+        cue(
+          await request<Cue>(
+            "?cue&after=" + lastCue + "&recording=" + recording,
+            undefined,
+            sleeping.signal,
+          ),
+        );
       }
     } catch (e) {
       if (visible() && !sleeping?.signal.aborted) report(e);
@@ -274,7 +353,11 @@ function mountWingbeat(dialog: HTMLElement) {
         URL.revokeObjectURL(old);
         stage.dataset.tick = String(f.tick);
         node("notes").textContent = f.voices.join("  ·  ");
-        node("time").textContent = "Bar " + f.bar + "  ·  Beat " + f.beat;
+        const source = f.live
+          ? "Live  ·  " +
+            (f.plugins ? f.plugins + (f.plugins === 1 ? " plugin" : " plugins") + "  ·  " : "")
+          : "";
+        node("time").textContent = source + "Bar " + f.bar + "  ·  Beat " + f.beat;
         showPlay(res.headers.get("X-Wingbeat-Playing") === "true");
       } catch (e) {
         report(e);
@@ -304,7 +387,8 @@ function mountWingbeat(dialog: HTMLElement) {
     control.setAttribute("data-studio-view-control", "");
   for (const control of [presetA, presetB, position]) control.addEventListener("input", adjust);
   play.onclick = transport;
-  render.onclick = exportVideo;
+  record.onclick = () => void exportVideo(true);
+  render.onclick = () => void exportVideo(false);
   node("full").onclick = () => {
     performanceMode(true);
     // Desktop webviews may only offer a borderless in-window performance.
@@ -321,6 +405,7 @@ function mountWingbeat(dialog: HTMLElement) {
   const observer = new MutationObserver((changes) => {
     if (!dialog.isConnected) {
       disposed = true;
+      clearTimeout(discardTimer);
       sleeping?.abort();
       observer.disconnect();
       URL.revokeObjectURL(imageURL);

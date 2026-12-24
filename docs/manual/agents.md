@@ -2520,7 +2520,7 @@ To render that setting offline, give `render` the same value in
 
 With the song open in Studio, call `studio_sound` with
 `{"action":"wingbeat"}`. Its `result` is `cicada.wingbeat.v1`. Read
-`presets`, `mix`, `frame` (tick, bar, beat and sounding score pitches),
+`presets`, `mix`, `frame` (tick, bar, beat and sounding voices),
 `source_revision`, `movie` and the last completed `artifact`. Set both
 presets and their blend in one call.
 
@@ -2533,6 +2533,37 @@ is a request to the open editor. Its ID confirms dispatch, not browser
 fullscreen permission. Performance fills the workspace. Use Studio’s
 fullscreen button for OS fullscreen. Playback stays under `studio_transport`.
 The mix changes visuals only and lasts for the Studio session.
+
+To capture a live set, check `can_record` and copy `source_revision`
+from status. Send the following calls to `studio_sound`.
+
+```json
+{"action":"wingbeat","mode":"record","source_revision":"<source_revision>"}
+```
+
+Save `movie.id`. With `movie.state` of `recording`, use `studio_transport`
+to play, launch scenes or trigger slots. Use `studio_sound` to change
+rack parameters or send Wingbeat `mix` calls. Watch `frame.live` and
+`frame.voices` to see when a clip lands. `frame.plugins` counts active
+hosted slots. `frame.plugin_changes` counts changes observed by this
+player, including attachment and bypass. `movement` decays after an
+edit. `level` and `brightness` follow the stereo mix. Absent numeric
+fields on the frame mean zero.
+
+`movie.progress.samples` counts stereo frames at `movie.sample_rate`,
+which appears after playback starts. Pausing or stopping the transport
+leaves the take armed. After the last sound, send the original ID.
+
+```json
+{"action":"wingbeat","mode":"finish","take_id":"<movie.id>"}
+```
+
+The state moves to `rendering`. The live movie uses the native player's
+32-bit float stereo output after hosted processing, including jumps,
+loops and visual mix moves. It excludes microphone monitoring and
+paused time. Keep one player rate divisible by 30 throughout the set.
+An empty recording, lost audio block or rate change fails the take.
+Closing the panel keeps recording. Quitting Studio cancels it.
 
 To render the saved song with a sweep from the current mix to preset B,
 copy the revision returned by Wingbeat into the next call.
@@ -2549,15 +2580,15 @@ on failure. Match `artifact.id` to `movie.id` before using `artifact.path`,
 relative to the score’s directory. A previous success remains available
 during another render. To cancel, send `mode` of `cancel` and the running
 `movie.id` as `take_id`. Refresh status on `stale_source` or `stale_job`.
-Only one render runs at a time.
+Only one recording or render runs at a time.
 
 Studio exposes the same document through `GET /api/wingbeat` and
 `POST /api/wingbeat` with the same fields. Get the live JPEG from
-`/api/wingbeat/frame` or append `?tick=960` for a specific frame.
+`/api/wingbeat/frame` or append `?tick=960` to preview the saved score.
 Download the last completed movie at `/api/wingbeat/movie/{id}`.
-The MOV contains 1280 × 720 JPEG video at 30 fps and 48 kHz stereo
-PCM with a three-second tail. It follows the saved arrangement and its
-tempo changes. It excludes live launches and unsaved device changes.
+Both modes produce 1280 × 720 JPEG video at 30 fps. The saved-song
+export uses 48 kHz stereo PCM with a three-second tail. It follows the
+saved tempo map and excludes live launches and unsaved device changes.
 
 **Morph between presets**
 
