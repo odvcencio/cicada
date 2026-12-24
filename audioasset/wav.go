@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 )
 
 type WAVHeader struct {
@@ -43,7 +44,8 @@ func SHA256(r io.Reader) (string, error) {
 }
 
 // ReadWAVHeader scans bounded RIFF chunks and validates their dimensions. It
-// never reads or allocates the audio payload. RF64 and compressed WAV are later work.
+// never reads or allocates the audio payload. RF64 files must use a leading
+// ds64 chunk and a single large data chunk without a size table.
 func ReadWAVHeader(r io.ReadSeeker) (WAVHeader, error) {
 	header, _, _, err := readWAV(r)
 	return header, err
@@ -76,10 +78,18 @@ func readWAV(r io.ReadSeeker) (WAVHeader, []Chunk, int64, error) {
 	if _, err = io.ReadFull(r, riff[:]); err != nil {
 		return invalid("truncated RIFF header")
 	}
-	if string(riff[:4]) != "RIFF" || string(riff[8:]) != "WAVE" {
+	rf64 := string(riff[:4]) == "RF64"
+	if (!rf64 && string(riff[:4]) != "RIFF") || string(riff[8:]) != "WAVE" {
 		return invalid("non-WAV header")
 	}
 	limit := int64(binary.LittleEndian.Uint32(riff[4:8])) + 8
+	var largeData, sampleCount int64
+	if rf64 {
+		if limit != math.MaxUint32+8 || size < 48 {
+			return invalid("missing RF64 sentinel or ds64")
+		}
+		limit = size
+	}
 	if limit != size || limit < 12 {
 		return invalid(fmt.Sprintf("RIFF size %d, file size %d", limit, size))
 	}
@@ -99,6 +109,31 @@ func readWAV(r io.ReadSeeker) (WAVHeader, []Chunk, int64, error) {
 		}
 		length := int64(binary.LittleEndian.Uint32(chunk[4:]))
 		start := offset + 8
+		if rf64 {
+			switch string(chunk[:4]) {
+			case "ds64":
+				if offset != 12 || length != 28 {
+					return invalid("expected leading 28-byte ds64")
+				}
+				var ds [28]byte
+				if _, err := io.ReadFull(r, ds[:]); err != nil || binary.LittleEndian.Uint64(ds[:]) != uint64(size-8) || binary.LittleEndian.Uint32(ds[24:]) != 0 {
+					return invalid("inconsistent RF64 size or unsupported size table")
+				}
+				largeData = int64(binary.LittleEndian.Uint64(ds[8:]))
+				sampleCount = int64(binary.LittleEndian.Uint64(ds[16:]))
+				if largeData <= 0 || sampleCount <= 0 {
+					return invalid("invalid RF64 dimensions")
+				}
+			case "data":
+				if length != math.MaxUint32 {
+					return invalid("expected RF64 data sentinel")
+				}
+				length = largeData
+			}
+			if offset == 12 && largeData == 0 {
+				return invalid("missing leading ds64")
+			}
+		}
 		if length > limit-start {
 			return invalid("chunk exceeds RIFF size")
 		}
@@ -174,14 +209,20 @@ func readWAV(r io.ReadSeeker) (WAVHeader, []Chunk, int64, error) {
 			h.DataOffset = start
 			h.DataBytes = length
 		}
-		offset = start + length + (length & 1)
-		if offset > limit {
-			return invalid("missing chunk padding")
+		offset = start + length
+		if length&1 != 0 {
+			if offset == limit {
+				return invalid("missing chunk padding")
+			}
+			offset++
 		}
 	}
 	if !fmtSeen || !dataSeen || dataBytes == 0 || alignment == 0 || dataBytes%int64(alignment) != 0 {
 		return invalid("missing fmt/data or incomplete source frame")
 	}
 	h.Frames = dataBytes / int64(alignment)
+	if rf64 && h.Frames != sampleCount {
+		return invalid("inconsistent RF64 sample count")
+	}
 	return h, chunks, fileSize, nil
 }
