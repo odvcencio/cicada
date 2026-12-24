@@ -7,7 +7,7 @@ class CicadaKernel extends AudioWorkletProcessor {
     const MESSAGE_BYTES = 512 * 16;
     const invalid = message => { throw new Error(message); };
     // Keep render state in constructor-scoped bindings so process reuses it.
-    let capture, active, previous, pending, bankCopy, playing = false, deferred, deferredCount = 0, rate = sampleRate, bank, clock, preciseClock, underruns = 0, timingHistogram = new Uint32Array(256), durationLimit, latency, quantumMs, lastStart = 0, callbacks = 0, view, ready = true, swap, swapView, faultMessage = { t: 'f', a: 0 }, fadeTotal = rate / 200 | 0, fadeLeft = 0, engineSample = 0, anchorSample = 0, anchorTick = 0, bpm = 120000, nextBarTick, stallNext = false, memoryPeak = 0, live = 0, liveHeld = 0;
+    let capture, active, previous, pending, bankCopy, playing = false, deferred, deferredCount = 0, rate = sampleRate, bank, clock, preciseClock, underruns = 0, timingHistogram = new Uint32Array(256), durationLimit, latency, quantumMs, lastStart = 0, callbacks = 0, view, ready, swap, swapView, faultMessage = { t: 'f', a: 0 }, fadeTotal = rate / 200 | 0, fadeLeft = 0, engineSample = 0, anchorSample = 0, anchorTick = 0, nextBarTick, stallNext = false, memoryPeak = 0, live = 0, liveHeld = 0;
     const instances = [];
     let memoryCount = 0;
     const memoryBytes = () => {
@@ -22,7 +22,7 @@ class CicadaKernel extends AudioWorkletProcessor {
     const create = async image => {
       const bytes = new Uint8Array(image), header = new DataView(image);
       if (bytes.length < 32 || header.getUint32(0) !== 0x43494331) invalid('Invalid CIC1 header');
-      const version = bytes[4] | bytes[5] << 8;
+      const version = header.getUint16(4, true);
       if (version === 14) invalid('Ambiguous image14; recompile');
       if (version < 8 || version > 18) invalid(`Unsupported image ${version}`);
       const instance = await WebAssembly.instantiate(o.m);
@@ -75,7 +75,7 @@ class CicadaKernel extends AudioWorkletProcessor {
         if (!deferred) deferred = new Uint8Array(commandBuffer);
         memoryBytes();
         return {
-          x, s: slot, p: capability, b: header.getUint32(12, true),
+          x, s: slot, p: capability, b: CICADA_CAPTURE && header.getUint32(12, true),
           d: u8(x.cmd_ptr(), commandBuffer),
           m: u8(x.msg_ptr(), MESSAGE_BYTES),
           l: new Float32Array(mem(), out, max),
@@ -100,7 +100,6 @@ class CicadaKernel extends AudioWorkletProcessor {
       pending = null;
       if (CICADA_CAPTURE && capture) capture.engineEpoch++;
       active = next;
-      bpm = next.b;
       engineSample = anchorSample = live = liveHeld = 0;
       anchorTick = tick;
       toBar(tick);
@@ -242,7 +241,6 @@ class CicadaKernel extends AudioWorkletProcessor {
     swapView = new DataView(swap.buffer);
     create(o.i).then(next => {
       active = next;
-      bpm = next.b;
       toBar(0);
       post({ t: 'r', r: o.r, mem: next.x.memory.buffer.byteLength, c: preciseClock, p: next.p });
     }, error => {
@@ -257,6 +255,7 @@ class CicadaKernel extends AudioWorkletProcessor {
       const left = outputs[0][0], right = outputs[0][1];
       setLimit(left.length);
       left.fill(0); right.fill(0);
+      const bpm = CICADA_CAPTURE && (active?.b ?? 120000);
       const lead = CICADA_CAPTURE && capture ? capture.process(inputs, left.length, engineSample - anchorSample + Math.ceil(anchorTick * 60000 * rate / (bpm * 960)), bpm, playing, left, right) : 0;
       if (bankCopy) {
         const c = bankCopy, chunk = c[0][c[1]++];
