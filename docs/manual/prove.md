@@ -478,6 +478,20 @@ between it is `shared`: its partials cannot be told apart from those of the
 other notes. A shared note is skipped for that statement, counted under
 `skipped_by_reason`, and not proved. `pitch.sounds_written` has no shared notes.
 
+For simultaneous chords on the native `piano`, Cicada has one more way
+to check a shared verdict. It models each key separately at the velocity
+the renderer played, then fits a single positive gain to their sum.
+In each half of the window the unexplained signal must be at least
+30 dB below even the quietest key. A missing key, sustain or processing
+that changes the waveform can prevent a match.
+
+Cicada subtracts the other modeled keys from the recorded signal and
+checks the remaining audio at the original thresholds. Each key needs
+its own written peak. The loudest check uses that key's spectrum, and
+the harmonic check needs every separated key to pass. This can resolve a
+shared verdict. It never overrides a failure or supplies a missing pitch.
+Use `--pitch-detail keys --json` to see `piano_residual_db` on those notes.
+
 `pitch.loudest_is_written` compares a note with its own harmonics. In a chord
 the loudest partial of the window can be another note of the chord, and in a slow
 pad it can be the chord before; that says nothing about this note, so the strict

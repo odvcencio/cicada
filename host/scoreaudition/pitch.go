@@ -156,6 +156,8 @@ type PitchNote struct {
 	Period *PitchPeriod
 	// Chord records a direct fundamental tracked in three views of a chord.
 	Chord *PitchChord
+	// PianoResidualDB is the worst half-window error relative to the weakest key.
+	PianoResidualDB *float64
 
 	// What was measured (set when Skip is "").
 	HasWritten         bool    // a peak stands near the written pitch
@@ -715,6 +717,7 @@ func pitchWindow(s0, s1, rate int, hz float64) (w0, w1 int) {
 
 // pitchSpan is one note of one track as the measurement reads it.
 type pitchSpan struct {
+	velocity   uint8
 	tick       int64
 	s0, s1     int // samples from the render start: the gate sounds [s0, s1)
 	pitch      int
@@ -994,7 +997,7 @@ func trackSpans(in pitchInput, ti int) []pitchSpan {
 		s0 := int(in.clock.SampleAtTick(n.tick) - in.base)
 		s1 := int(in.clock.SampleAtTick(end) - in.base)
 		for _, pitch := range n.notes[:n.count] {
-			spans = append(spans, pitchSpan{tick: n.tick, s0: s0, s1: s1, pitch: int(pitch), hz: noteHz(int(pitch)), slide: n.slide, measurable: n.tick >= in.fromTick})
+			spans = append(spans, pitchSpan{tick: n.tick, velocity: n.velocity, s0: s0, s1: s1, pitch: int(pitch), hz: noteHz(int(pitch)), slide: n.slide, measurable: n.tick >= in.fromTick})
 		}
 	}
 	sort.SliceStable(spans, func(i, j int) bool { return spans[i].s0 < spans[j].s0 })

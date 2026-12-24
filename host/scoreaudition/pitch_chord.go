@@ -3,6 +3,8 @@ package scoreaudition
 import (
 	"math"
 	"slices"
+
+	"m31labs.dev/cicada/kernel/voice/piano"
 )
 
 // PitchChord is evidence for a direct (non-octave) peak in a chord.
@@ -14,6 +16,8 @@ type PitchChord struct {
 // trackSpans and the measured notes have the same order after the pre-roll.
 func measureChords(in pitchInput, ti int, plans *spectrumPlans, spans []pitchSpan, notes []PitchNote) {
 	var scratch pitchScratch
+	var keys *piano.Instrument
+	isPiano := ti < len(in.kinds) && in.kinds[ti] == "piano"
 	for start := 0; start < len(spans); {
 		end := start + 1
 		for end < len(spans) && spans[end].tick == spans[start].tick {
@@ -31,17 +35,20 @@ func measureChords(in pitchInput, ti int, plans *spectrumPlans, spans []pitchSpa
 		}
 		needed := false
 		for _, n := range chord {
-			if n.Skip == PitchSkipShort {
+			if n.Skip == PitchSkipShort || isPiano && (n.SkipLoudest == PitchSkipShared || n.SkipHarmonic == PitchSkipShared) {
 				needed = true
 			}
 		}
 		if needed {
-			measureChord(in, ti, plans, &scratch, spans, group, chord)
+			if isPiano && keys == nil {
+				keys, _ = piano.New(in.rate)
+			}
+			measureChord(in, ti, plans, &scratch, spans, group, chord, keys)
 		}
 	}
 }
 
-func measureChord(in pitchInput, ti int, plans *spectrumPlans, scratch *pitchScratch, spans, group []pitchSpan, notes []PitchNote) {
+func measureChord(in pitchInput, ti int, plans *spectrumPlans, scratch *pitchScratch, spans, group []pitchSpan, notes []PitchNote, keys *piano.Instrument) {
 	rate, stem := in.rate, in.stems[ti]
 	ms := func(x float64) int { return int(math.Round(x * float64(rate) / 1000)) }
 	s := group[0]
@@ -97,6 +104,15 @@ func measureChord(in pitchInput, ti int, plans *spectrumPlans, scratch *pitchScr
 	for i := range mono {
 		mono[i] = (stem.L[lo+i] + stem.R[lo+i]) / 2
 	}
+	if slices.ContainsFunc(notes, func(n PitchNote) bool { return n.Skip == PitchSkipShort }) {
+		measureShortChord(plans, scratch, mono, rate, notes, sounding, ringing, in.opts)
+	}
+	if keys != nil && slices.ContainsFunc(notes, func(n PitchNote) bool { return n.SkipLoudest == PitchSkipShared || n.SkipHarmonic == PitchSkipShared }) {
+		resolvePiano(plans, scratch, keys, rate, lo-s.s0, mono, group, notes, in.opts)
+	}
+}
+
+func measureShortChord(plans *spectrumPlans, scratch *pitchScratch, mono []float32, rate int, notes []PitchNote, sounding, ringing []float64, opts PitchOptions) {
 	// Recheck with either end removed. Each FFT reuses scratch storage.
 	var views [3][]specPeak
 	cut := len(mono) / 8
@@ -115,19 +131,19 @@ func measureChord(in pitchInput, ti int, plans *spectrumPlans, scratch *pitchScr
 		if n.Skip != PitchSkipShort {
 			continue
 		}
-		evidence := chordFundamental(views, written, sounding, ringing, in.opts)
+		evidence := chordFundamental(views, written, sounding, ringing, opts)
 		if evidence == nil {
 			continue
 		}
 		candidate := *n
 		candidate.Skip, candidate.SkipLoudest, candidate.SkipHarmonic = "", "", ""
-		judgeInto(&candidate, views[0], sounding, ringing, in.opts, false)
+		judgeInto(&candidate, views[0], sounding, ringing, opts, false)
 		// An octave alone must not rescue a detuned fundamental.
-		if candidate.SoundsWritten != (math.Abs(round1(centsBetween(evidence.Hz, written))) <= in.opts.Cents) {
+		if candidate.SoundsWritten != (math.Abs(round1(centsBetween(evidence.Hz, written))) <= opts.Cents) {
 			continue
 		}
 		for _, peaks := range views[1:] {
-			v := judge(peaks, written, sounding, ringing, in.opts)
+			v := judge(peaks, written, sounding, ringing, opts)
 			if v.loudestShared || v.loudestIs != candidate.LoudestIsWritten {
 				candidate.SkipLoudest = PitchSkipShared
 			}

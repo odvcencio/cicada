@@ -1642,6 +1642,12 @@ for just one guarantee.
 | `silent` | No sound on an unmuted track. The written pitch fails. |
 | `skipped` | The verdicts give the reason. There is no pitch estimate. |
 
+When `piano_residual_db` is present, Cicada resolved at least one shared
+verdict by subtracting the other piano keys from the recorded stem.
+This is the worst residual level relative to the weakest key in either
+half of the window. It must be at most −30 dB. The `method` still
+describes how Cicada measured the written pitch.
+
 `loudest_hz` gives the strongest peak when measured. A peak near the
 written pitch or an octave of it gives `offset_cents` relative to
 `offset_name`. A zero offset means in tune. An absent offset means no

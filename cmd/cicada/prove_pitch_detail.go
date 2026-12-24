@@ -23,6 +23,7 @@ type provePitchReading struct {
 	LoudestHz        float64  `json:"loudest_hz,omitempty"`
 	OffsetName       string   `json:"offset_name,omitempty"`
 	OffsetCents      *float64 `json:"offset_cents,omitempty"`
+	PianoResidualDB  *float64 `json:"piano_residual_db,omitempty"`
 	FundamentalHz    float64  `json:"fundamental_hz,omitempty"`
 	PeriodHz         float64  `json:"period_hz,omitempty"`
 	Correlation      float64  `json:"correlation,omitempty"`
@@ -51,7 +52,7 @@ func pitchDetailFor(track string, notes []scoreaudition.PitchNote) *provePitchDe
 			continue
 		}
 		r := provePitchReading{
-			Bar: n.Bar, Tick: n.Tick, Note: n.Name, WrittenHz: n.WrittenHz,
+			Bar: n.Bar, Tick: n.Tick, Note: n.Name, WrittenHz: n.WrittenHz, PianoResidualDB: n.PianoResidualDB,
 			SoundsWritten:    pitchVerdict(n.Skip, n.SoundsWritten),
 			LoudestIsWritten: pitchVerdict(n.SkipLoudest, n.LoudestIsWritten),
 			HarmonicPartials: pitchVerdict(n.SkipHarmonic, n.HarmonicPartials),
@@ -100,6 +101,9 @@ func (d *provePitchDetail) writeText(w io.Writer) {
 		}
 		if r.FundamentalHz > 0 {
 			fmt.Fprintf(w, "  fundamental %.2f Hz, spread %.1f cents", r.FundamentalHz, *r.SpreadCents)
+		}
+		if r.PianoResidualDB != nil {
+			fmt.Fprintf(w, "  separated piano keys, residual %.1f dB", *r.PianoResidualDB)
 		}
 		if r.PeriodHz > 0 {
 			fmt.Fprintf(w, "  period %.3f Hz, correlation %.6f, %d harmonics, spread %.1f cents", r.PeriodHz, r.Correlation, r.Harmonics, *r.SpreadCents)
