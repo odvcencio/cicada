@@ -178,14 +178,17 @@ func (b tymbalBackend) Open(config Config, render Callback) (Stream, error) {
 	}
 	actual := nativeStream.Actual()
 	timing.actual = actual
-	captureName := ""
+	captureName, captureID := "", ""
+	var captureRate int
 	if input != nil {
-		captureName = input.Name
+		captureName, captureID = input.Name, input.ID
+		captureRate, _ = preferredDeviceRate(*input)
 	}
 	return &tymbalStream{
 		stream:      nativeStream,
 		callbackErr: callbackErr,
 		format: Format{
+			DeviceID: output.ID, CaptureID: captureID, CaptureRate: captureRate,
 			Backend: Tymbal, Host: b.host.Name(), Device: output.Name, CaptureDevice: captureName, SampleRate: actual.SampleRate,
 			Channels: actual.OutChannels, CaptureChannels: actual.InChannels,
 			FramesPerPeriod: actual.Period, Latency: actual.LatencyOut, CaptureLatency: actual.LatencyIn,

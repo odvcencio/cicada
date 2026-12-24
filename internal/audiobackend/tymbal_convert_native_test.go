@@ -115,11 +115,17 @@ func TestRateBridgeConcurrent(t *testing.T) {
 		}
 	}()
 	for range 60 {
-		for b.written.Load()-b.free.Load() < int64(b.target) {
+		// Once the producer finishes the queue can sit just below the
+		// target due to the fractional drift correction. Let read check
+		// actual filter headroom instead of waiting for a nonexistent write.
+		for b.written.Load()-b.free.Load() < int64(b.target) && b.written.Load() < 64*480 {
 			runtime.Gosched()
 		}
 		var stamp tymbal.Time
 		b.read(&stamp)
+		if stamp.Dropouts != 0 {
+			t.Fatal("concurrent underrun")
+		}
 	}
 	<-done
 }

@@ -237,6 +237,7 @@ type backendStudioAudio struct {
 	inputHeldR            atomic.Uint32
 	inputSession          atomic.Uint64
 	captureDeviceEpoch    atomic.Uint64
+	drift                 capture.DriftMeter
 	outputPeakL           atomic.Uint32
 	outputPeakR           atomic.Uint32
 	pcm                   []byte
@@ -303,6 +304,9 @@ func (a *backendStudioAudio) captureInput(b capture.Block, input [][]float32) {
 		epoch = b.DeviceEpoch
 	}
 	a.captureDeviceEpoch.Store(epoch)
+	if len(input) > 0 {
+		a.drift.Observe(b)
+	}
 	a.timingSeen = true
 	a.adoptSource()
 	if runner := a.loopback.Load(); runner != nil {
@@ -634,7 +638,8 @@ func (a *backendStudioAudio) Snapshot() studioAudioSnapshot {
 		return studioAudioSnapshot{}
 	}
 	snapshot := studioAudioSnapshot{
-		Backend: a.formatName, BackendName: string(a.actual.Backend), Host: a.actual.Host,
+		ClockDrift: a.drift.Snapshot(),
+		Backend:    a.formatName, BackendName: string(a.actual.Backend), Host: a.actual.Host,
 		InputName: a.inputName, OutputName: a.outputName,
 		InputChannels: a.actual.CaptureChannels, OutputChannels: a.actual.Channels,
 		SampleRate: a.actual.SampleRate, PeriodFrames: a.actual.FramesPerPeriod,

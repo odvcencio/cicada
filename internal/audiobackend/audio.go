@@ -112,6 +112,8 @@ type Config struct {
 }
 
 type Format struct {
+	DeviceID        string
+	CaptureID       string
 	Backend         Name
 	Host            string
 	Device          string
@@ -119,7 +121,7 @@ type Format struct {
 	SampleRate      int
 	Channels        int
 	CaptureChannels int
-	CaptureRate     int // nonzero when converting a separate native input clock
+	CaptureRate     int // native input rate before conversion, if known
 	FramesPerPeriod int
 	Latency         time.Duration
 	CaptureLatency  time.Duration

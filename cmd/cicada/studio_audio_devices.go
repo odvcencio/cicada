@@ -59,6 +59,7 @@ type studioAudioInventory struct {
 }
 
 type studioAudioSnapshot struct {
+	ClockDrift             capture.Drift               `json:"clockDrift"`
 	Backend                string                      `json:"backend"`
 	BackendName            string                      `json:"backendName"`
 	Host                   string                      `json:"host,omitempty"`

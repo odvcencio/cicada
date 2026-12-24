@@ -245,6 +245,7 @@ func (b tymbalBackend) openConverted(config Config, render Callback, output, inp
 	actual := reader.Actual()
 	converter = newRateBridge(actual, hw.stream.Actual())
 	hw.format.CaptureDevice = input.Name
+	hw.format.CaptureID = input.ID
 	hw.format.CaptureChannels = actual.InChannels
 	hw.format.CaptureRate = actual.SampleRate
 	hw.format.CaptureLatency = actual.LatencyIn
