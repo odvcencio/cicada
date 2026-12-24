@@ -99,6 +99,7 @@ var codes = []Code{
 	{"CICADA-PRESET-TARGET", errorOnly, score, "a preset's instrument target is missing or incompatible", "set instrument = an existing instrument or built-in voice", nil},
 	{"CICADA-PRESET-TYPE", errorOnly, score, "a preset value has the wrong type: not one of the allowed values, not on or off, not a finite number or not an integer", "use a value of the type the message expects", nil},
 	{"CICADA-PRESET-UNIT", errorOnly, score, "a preset value has the wrong unit", "use the unit the message names", nil},
+	{"CICADA-PREVIEW", errorOnly, []string{"studio"}, "a production preview request has malformed JSON, exceeds the 64 KiB body limit, contains unknown fields, or has trailing data", "send one valid JSON object with only supported preview fields, within the 64 KiB limit", nil},
 	{"CICADA-RATE", both, score, "a modulator's rate is not what it plays: the warning when loop = continue fits whole cycles to the song at another rate, the error when a routed modulator exceeds 20 Hz at the song's fastest tempo", "choose a rate that fits the song's length, or a slower one; the message gives the rate that plays", nil},
 	{"CICADA-REFERENCE", errorOnly, score, "a name refers to nothing: an unknown track, pattern, scene, instrument, effect, bus, clip, asset or profile; close names get a spelling suggestion", "declare it, or use one of the names the message suggests", nil},
 	{"CICADA-REVISION", errorOnly, []string{"studio"}, "the public demo session changed since the client read it", "refresh, then edit again", nil},
