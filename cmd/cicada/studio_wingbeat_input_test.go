@@ -224,21 +224,7 @@ func TestWingbeatDeviceInput(t *testing.T) {
 	if !runner.Done() {
 		t.Fatal("device stalled", a.Err())
 	}
-	out, err := os.CreateTemp(t.TempDir(), "loopback-*.mov")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = take.Movie(t.Context(), out, nil)
-	closeErr := out.Close()
-	if err != nil || closeErr != nil {
-		t.Fatal(err, closeErr)
-	}
-	data, err := os.ReadFile(out.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	progress, _ := take.Progress()
-	left, mic := inputMovieChannels(t, data, rate, progress.Samples)
+	left, mic, progress := decodedInputTake(t, take, rate)
 	var peak float32
 	for _, v := range mic {
 		peak = max(peak, v, -v)
@@ -277,5 +263,72 @@ func TestWingbeatDeviceInput(t *testing.T) {
 	}
 	if residual != r.TotalFrames-int64(status.Advance) {
 		t.Fatal("movie shift differs from measured timing")
+	}
+}
+
+func decodedInputTake(t *testing.T, take *wingbeat.Take, rate int) ([]float32, []float32, wingbeat.Progress) {
+	t.Helper()
+	out, err := os.CreateTemp(t.TempDir(), "loopback-*.mov")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = take.Movie(t.Context(), out, nil)
+	closeErr := out.Close()
+	if err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+	data, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress, _ := take.Progress()
+	left, mic := inputMovieChannels(t, data, rate, progress.Samples)
+	return left, mic, progress
+}
+
+// Replay timing alone, never microphone audio. Both cases exercise the
+// two-decimal millisecond correction Studio saves, across block boundaries.
+func TestWingbeatRecordingCorrection(t *testing.T) {
+	for _, tc := range []struct {
+		rate, period, mapped, residual int
+		offsetMS                       float64
+	}{
+		{44100, 441, 2194, 13524, 306.67},
+		{48000, 256, 1629, 1766, 36.79},
+	} {
+		var stage wingbeat.Stage
+		take, err := stage.RecordInput(wingbeat.DefaultMix(), &wingbeat.InputMix{Source: "mono1", Gain: 1, OffsetMS: tc.offsetMS})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer take.Close()
+		input := capture.Timestamp{Nano: 1e9, Valid: true, Domain: capture.ClockHostMonotonic, Reference: capture.ReferenceFirstFrame}
+		output := input
+		output.Nano += int64(tc.mapped) * 1e9 / int64(tc.rate)
+		output.Reference = capture.ReferenceEstimatedFirstFrame
+		clock := capture.Block{SampleRate: tc.rate, Period: tc.period, Frames: tc.period, InputTime: input, OutputTime: output}
+		delay := tc.mapped + tc.residual
+		const marker = 319
+		n := delay + 2*tc.period + marker
+		program, mic, silent := make([]float32, n), make([]float32, n), make([]float32, n)
+		program[marker], mic[marker+delay] = .5, .25
+		program[n-1] = .125
+		for pos := 0; pos < n; pos += tc.period {
+			end := min(n, pos+tc.period)
+			for start := pos; start < end; start += 256 {
+				stop := min(end, start+256)
+				stage.ObserveInput(liveplay.Performance{Rate: tc.rate}, program[start:stop], silent[start:stop], clock, 1, [][]float32{mic[pos:end]}, start-pos)
+			}
+		}
+		take.Stop()
+		l, r, progress := decodedInputTake(t, take, tc.rate)
+		if progress.Samples != int64(n) || take.InputStatus().Advance != delay || l[n-1] != .125 || r[n-1] != 0 {
+			t.Fatalf("%d Hz: wrong duration, tail or shift: %+v, %+v", tc.rate, progress, take.InputStatus())
+		}
+		for i := range n - 1 {
+			if l[i] != program[i]*1.5 || r[i] != program[i]*.5 {
+				t.Fatalf("%d Hz: shifted marker at %d: %v, %v", tc.rate, i, l[i], r[i])
+			}
+		}
 	}
 }
