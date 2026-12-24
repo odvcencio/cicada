@@ -40,7 +40,10 @@ func (t *Take) WriteTracks(ctx context.Context, dir *os.Root, update func(Progre
 	if t.journal == nil || t.journal.Samples == 0 {
 		return nil, errors.New("no recorded audio")
 	}
-	j := t.journal
+	return t.journal.writeTracks(ctx, dir, wavePartSamples(t.journal.Rate), update)
+}
+
+func (j *journal) writeTracks(ctx context.Context, dir *os.Root, part int64, update func(Progress)) ([]string, error) {
 	lanes := []audioLane{{name: "mix", channels: 2}}
 	if j.Multitrack {
 		lanes[0].name = "program"
@@ -67,7 +70,6 @@ func (t *Take) WriteTracks(ctx context.Context, dir *os.Root, update func(Progre
 	}
 	defer closeAll(false)
 	var files []string
-	part := wavePartSamples(j.Rate)
 	r := j.reader()
 	scratch := make([]byte, j.Rate*8*packetFrames/FPS)
 	for r.pos < j.Samples {

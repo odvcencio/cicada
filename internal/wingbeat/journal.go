@@ -73,14 +73,52 @@ func (j *journal) close(remove bool) error {
 	err := j.file.Close()
 	if remove && err == nil {
 		err = os.Remove(j.file.Name())
+		if err == nil {
+			err = takejournal.SyncDirectory(filepath.Dir(j.file.Name()))
+		}
 	}
 	return err
 }
+
+// Remember which ancestors were absent before MkdirAll. Flushing the new
+// journal's directory alone cannot persist its name in a newly created parent.
+func makeRecordingDir(dir string) error {
+	var parents []string
+	for path := filepath.Clean(dir); ; {
+		if _, err := os.Stat(path); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		parent := filepath.Dir(path)
+		if path == parent {
+			return os.ErrNotExist
+		}
+		parents = append(parents, parent)
+		path = parent
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	for _, parent := range parents {
+		if err := takejournal.SyncDirectory(parent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func startJournal(dir, revision string, m Mix, in *InputMix, tracks bool) (*journal, error) {
+	if in != nil {
+		// The caller can reuse its input settings after arming. Keep this
+		// recording's mix identical for live and recovered exports.
+		selected := *in
+		in = &selected
+	}
 	if tracks && in == nil {
 		return nil, fmt.Errorf("select one or both inputs for multitrack recording")
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := makeRecordingDir(dir); err != nil {
 		return nil, err
 	}
 	d, err := os.Open(dir)
@@ -185,6 +223,7 @@ func (t *Take) checkpoint(final bool) error {
 	return nil
 }
 
+// SavedSamples counts only frames successfully flushed to the journal.
 func (t *Take) SavedSamples() int64 { return t.saved.Load() }
 func (t *Take) RecordingID() string {
 	if t.journal == nil {
@@ -206,7 +245,10 @@ func (j *journal) readPacket(off, limit, at int64, full bool) (next, rate, frame
 	m, n := int64(binary.LittleEndian.Uint32(h[:])), int64(binary.LittleEndian.Uint32(h[4:]))
 	rate = int64(binary.LittleEndian.Uint32(h[8:]))
 	frames = n / int64(j.stride())
-	if m == 0 || m > maxMetadata || int64(binary.LittleEndian.Uint64(h[12:])) != at || off == 0 && (rate != 0 || n != 0) || off != 0 && (rate < 8000 || rate > 384000 || rate%FPS != 0 || n%int64(j.stride()) != 0 || frames < 1 || frames > packetFrames*rate/FPS || j.Rate != 0 && rate != j.Rate) {
+	badHeader := m == 0 || m > maxMetadata || int64(binary.LittleEndian.Uint64(h[12:])) != at
+	badRate := rate < 8000 || rate > 384000 || rate%FPS != 0 || j.Rate != 0 && rate != j.Rate
+	badAudio := n%int64(j.stride()) != 0 || frames < 1 || frames > packetFrames*rate/FPS
+	if badHeader || off == 0 && (rate != 0 || n != 0) || off != 0 && (badRate || badAudio) {
 		err = errDamage
 		return
 	}
@@ -278,7 +320,9 @@ func openJournal(dir, id string) (*journal, error) {
 		return nil, err
 	}
 	next, _, _, meta, _, err := j.readPacket(0, st.Size(), 0, true)
-	if err != nil || json.Unmarshal(meta, &j.Recovery) != nil || j.Schema != RecoverySchema || j.ID != id || j.Samples != 0 || j.Rate != 0 || j.Mix.Validate() != nil || j.Input != nil && j.Input.Validate() != nil || j.Multitrack && j.Input == nil {
+	if err != nil || json.Unmarshal(meta, &j.Recovery) != nil || j.Schema != RecoverySchema || j.ID != id ||
+		j.Samples != 0 || j.Rate != 0 || j.Mix.Validate() != nil || j.Input != nil && j.Input.Validate() != nil ||
+		j.Multitrack && j.Input == nil {
 		return nil, errDamage
 	}
 	j.start, j.end = next, next

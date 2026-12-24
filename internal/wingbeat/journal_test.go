@@ -201,7 +201,9 @@ func TestJournalMovieAndDamage(t *testing.T) {
 func TestJournalBoundedAndAligned(t *testing.T) {
 	var stage Stage
 	dir := t.TempDir()
-	take, err := stage.RecordSession(DefaultMix(), &InputMix{Source: "mono2", Gain: .5, OffsetMS: 100}, dir, "rev", true)
+	selection := InputMix{Source: "mono2", Gain: .5, OffsetMS: 100}
+	take, err := stage.RecordSession(DefaultMix(), &selection, filepath.Join(dir, "new", "workspace", "wingbeat"), "rev", true)
+	selection.Gain = 1
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,5 +222,50 @@ func TestJournalBoundedAndAligned(t *testing.T) {
 	}
 	if err := take.Verify(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestJournalLongWAVBoundaries(t *testing.T) {
+	for _, rate := range []int64{44100, 48000, 96000, 192000, 384000} {
+		part, block := wavePartSamples(rate), rate*packetFrames/FPS
+		if part%block != 0 || 36+part*8 > math.MaxUint32 || 36+(part+block)*8 <= math.MaxUint32 {
+			t.Fatalf("bad split at %d Hz: %d", rate, part)
+		}
+		if h := waveHeader(rate, part, 2); int64(binary.LittleEndian.Uint32(h[4:])) != 36+part*8 {
+			t.Fatalf("oversize WAV at %d Hz", rate)
+		}
+	}
+	// Use the same writer with a short part size to check the crossing
+	// without allocating a 4 GiB fixture or writing gigabytes during CI.
+	var s Stage
+	take, err := s.RecordSession(DefaultMix(), &InputMix{Source: "stereo", Gain: 1}, t.TempDir(), "long", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer take.Close()
+	feedSet(t, &s, take, 48000, 48000+77)
+	take.Stop()
+	<-take.Done()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	files, err := take.journal.writeTracks(t.Context(), root, 24000, nil)
+	if err != nil || len(files) != 9 || files[0] != "program-001.wav" || files[8] != "input-2-003.wav" {
+		t.Fatal(files, err)
+	}
+	for i, name := range files {
+		data, err := root.ReadFile(name)
+		frames, channels := 24000, 1
+		if i >= 6 {
+			frames = 77
+		}
+		if i%3 == 0 {
+			channels = 2
+		}
+		if err != nil || len(data) != 44+frames*channels*4 || int(binary.LittleEndian.Uint32(data[40:])) != len(data)-44 || sample(data[44:], (frames-1)*channels) != []float32{.125, .5, -.125}[i%3] {
+			t.Fatal(name, len(data), err)
+		}
 	}
 }
