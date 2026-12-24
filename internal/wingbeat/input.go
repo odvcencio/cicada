@@ -65,17 +65,18 @@ func (b *block) selectInput(m InputMix, clock capture.Block, session uint64, in 
 	b.input.clock, b.input.session, b.input.valid = clock, session, true
 	var peak float32
 	for i := 0; i < b.n; i++ {
-		x := stereo{in[left][start+i] * m.Gain, in[right][start+i] * m.Gain}
+		x := stereo{in[left][start+i], in[right][start+i]}
 		b.input.samples[i] = x
 		peak = max(peak, x.l, -x.l, x.r, -x.r)
 	}
-	return peak
+	return peak * m.Gain
 }
 
 // The spool worker delays only the earlier stream. No callback waits for
-// alignment. Only the resulting mix reaches disk. Start a new delay line
-// on resume so input from a later passage cannot bleed across a pause.
+// alignment. Only explicit multitrack sessions retain dry input. Reset
+// the delay on resume so input from a later passage cannot bleed across a pause.
 type inputWriter struct {
+	separate        bool
 	mix             InputMix
 	session, device uint64
 	started         bool
@@ -139,6 +140,22 @@ func writeSample(p []byte, x stereo) error {
 	return nil
 }
 
+func (w *inputWriter) stride() int {
+	if w.separate {
+		return 16
+	}
+	return 8
+}
+func (w *inputWriter) sample(buf []byte, program, mic stereo) error {
+	if !w.separate {
+		return writeSample(buf, stereo{program.l + mic.l*w.mix.Gain, program.r + mic.r*w.mix.Gain})
+	}
+	if err := writeSample(buf, program); err != nil {
+		return err
+	}
+	return writeSample(buf[8:], mic)
+}
+
 func (w *inputWriter) write(dst io.Writer, b *block, buf []byte) error {
 	in := &b.input
 	if !in.valid {
@@ -177,10 +194,10 @@ func (w *inputWriter) write(dst io.Writer, b *block, buf []byte) error {
 				}
 			}
 		}
-		if err := writeSample(buf[n:], stereo{program.l + mic.l, program.r + mic.r}); err != nil {
+		if err := w.sample(buf[n:], program, mic); err != nil {
 			return err
 		}
-		n += 8
+		n += w.stride()
 	}
 	if n == 0 {
 		return nil
@@ -197,14 +214,14 @@ func (w *inputWriter) flush(dst io.Writer, buf []byte) error {
 	}
 	i := (w.cursor + len(w.ring) - w.filled) % len(w.ring)
 	for w.filled > 0 {
-		n := min(w.filled, len(buf)/8)
+		n := min(w.filled, len(buf)/w.stride())
 		for j := 0; j < n; j++ {
-			if err := writeSample(buf[j*8:], w.ring[i]); err != nil {
+			if err := w.sample(buf[j*w.stride():], w.ring[i], stereo{}); err != nil {
 				return err
 			}
 			i = (i + 1) % len(w.ring)
 		}
-		if _, err := dst.Write(buf[:n*8]); err != nil {
+		if _, err := dst.Write(buf[:n*w.stride()]); err != nil {
 			return err
 		}
 		w.filled -= n

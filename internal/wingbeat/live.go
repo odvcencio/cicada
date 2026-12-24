@@ -142,6 +142,8 @@ type Take struct {
 	q        chan block
 	done     chan struct{}
 	audio    *os.File
+	journal  *journal
+	saved    atomic.Int64
 	samples  atomic.Int64
 	rate     atomic.Int64
 	overrun  atomic.Bool
@@ -154,6 +156,12 @@ func (s *Stage) Record(m Mix) (*Take, error) {
 }
 
 func (s *Stage) RecordInput(m Mix, input *InputMix) (*Take, error) {
+	return s.RecordSession(m, input, "", "", false)
+}
+
+// RecordSession journals live sets in a private workspace. An empty directory
+// keeps the ephemeral in-process API used by non-Studio clients.
+func (s *Stage) RecordSession(m Mix, input *InputMix, dir, revision string, tracks bool) (*Take, error) {
 	if input != nil {
 		if err := input.Validate(); err != nil {
 			return nil, err
@@ -162,18 +170,34 @@ func (s *Stage) RecordInput(m Mix, input *InputMix) (*Take, error) {
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
-	f, err := os.CreateTemp("", "cicada-wingbeat-*.pcm")
+	var f *os.File
+	var err error
+	var j *journal
+	if dir != "" {
+		j, err = startJournal(dir, revision, m, input, tracks)
+		if err == nil {
+			f = j.file
+		}
+	} else if tracks {
+		return nil, fmt.Errorf("multitrack sessions need recovery storage")
+	} else {
+		f, err = os.CreateTemp("", "cicada-wingbeat-*.pcm")
+	}
 	if err != nil {
 		return nil, err
 	}
-	t := &Take{stage: s, q: make(chan block, 1024), done: make(chan struct{}), audio: f}
+	t := &Take{journal: j, stage: s, q: make(chan block, 1024), done: make(chan struct{}), audio: f}
 	if input != nil {
-		t.input = &inputWriter{mix: *input}
+		t.input = &inputWriter{mix: *input, separate: tracks}
 	}
 	t.mix.Store(&m)
 	if !s.take.CompareAndSwap(nil, t) {
-		f.Close()
-		os.Remove(f.Name())
+		if j != nil {
+			j.close(true)
+		} else {
+			f.Close()
+			os.Remove(f.Name())
+		}
 		return nil, fmt.Errorf("Wingbeat is already recording")
 	}
 	go t.spool()
@@ -185,16 +209,22 @@ func (s *Stage) RecordInput(m Mix, input *InputMix) (*Take, error) {
 func (t *Take) Stop() {
 	t.gate.Lock()
 	defer t.gate.Unlock()
-	if t.stage.take.CompareAndSwap(t, nil) {
+	if t.stage != nil && t.stage.take.CompareAndSwap(t, nil) {
 		close(t.q)
 	}
 }
 
-func (t *Take) Close() {
+func (t *Take) Close() { _ = t.Release(false) }
+
+// Release keeps an interrupted or failed export for another attempt.
+func (t *Take) Release(keep bool) error {
 	t.Stop()
 	<-t.done
+	if t.journal != nil {
+		return t.journal.close(!keep || t.samples.Load() == 0 && t.saved.Load() == 0)
+	}
 	t.audio.Close()
-	os.Remove(t.audio.Name())
+	return os.Remove(t.audio.Name())
 }
 
 func (t *Take) Progress() (Progress, int64) {
@@ -208,8 +238,12 @@ func (t *Take) Done() <-chan struct{} { return t.done }
 
 func (t *Take) spool() {
 	defer close(t.done)
-	var pcm [256 * 8]byte
-	var samples, rate int64
+	var pcm [256 * 16]byte
+	var dst io.Writer = t.audio
+	if t.journal != nil {
+		dst = &t.journal.buffer
+	}
+	var samples, rate, pictures int64
 	for b := range t.q {
 		if t.overrun.Load() {
 			break
@@ -227,29 +261,36 @@ func (t *Take) spool() {
 			t.err = fmt.Errorf("Wingbeat set exceeds the movie duration limit")
 			return
 		}
-		for int64(len(t.pictures))*(rate/FPS) < end {
+		for pictures*(rate/FPS) < end {
+			pictures++
 			t.pictures = append(t.pictures, b.picture)
 		}
 		if t.input != nil {
-			t.err = t.input.write(t.audio, &b, pcm[:])
+			t.err = t.input.write(dst, &b, pcm[:])
 		} else {
 			for i := 0; i < b.n; i++ {
 				if t.err = writeSample(pcm[8*i:], stereo{b.left[i], b.right[i]}); t.err != nil {
 					return
 				}
 			}
-			_, t.err = t.audio.Write(pcm[:b.n*8])
+			_, t.err = dst.Write(pcm[:b.n*8])
 		}
 		if t.err != nil {
 			return
 		}
 		samples = end
 		t.samples.Store(samples)
+		if t.err = t.checkpoint(false); t.err != nil {
+			return
+		}
 	}
 	if t.overrun.Load() {
 		t.err = fmt.Errorf("Wingbeat recording overran the audio queue, no movie was published")
 	} else if t.input != nil {
-		t.err = t.input.flush(t.audio, pcm[:])
+		t.err = t.input.flush(dst, pcm[:])
+	}
+	if t.err == nil {
+		t.err = t.checkpoint(true)
 	}
 }
 
@@ -266,6 +307,10 @@ func (t *Take) Movie(ctx context.Context, dst io.WriteSeeker, update func(Progre
 	samples, rate := t.samples.Load(), t.rate.Load()
 	if samples == 0 {
 		return fmt.Errorf("no playback captured, start transport before finishing the set")
+	}
+	if t.journal != nil {
+		r := t.journal.reader()
+		return muxMovie(ctx, dst, r, samples, rate, true, r.picture, update)
 	}
 	return muxMovie(ctx, dst, io.NewSectionReader(t.audio, 0, samples*8), samples, rate, true, func(start int64) (Frame, Mix) {
 		p := t.pictures[start/(rate/FPS)]
