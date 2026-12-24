@@ -6,10 +6,8 @@ import (
 	"strings"
 )
 
-// Recipe describes version 1 of the pattern machine. Seed is kept as text at
-// the HTTP boundary so JavaScript never rounds a 64-bit integer. The cicada
-// tags mark the fields Validate refuses at their zero value, for the intent
-// catalog (cicada intents).
+// Recipe describes a versioned pattern machine request. The cicada tags
+// identify required fields for the intent catalog (cicada intents).
 type Recipe struct {
 	Version int    `json:"version" cicada:"required"`
 	Seed    uint32 `json:"seed"`
@@ -18,6 +16,9 @@ type Recipe struct {
 	Scale   string `json:"scale" cicada:"required"`
 	Density int    `json:"density"`
 	Motion  int    `json:"motion"`
+	// Variation is omitted for version 1, keeping its serialized recipe shape
+	// byte-for-byte compatible. Version 2 opts in to song-aware generation.
+	Variation *Variation `json:"variation,omitempty"`
 }
 
 type Step struct {
@@ -30,10 +31,10 @@ type Pattern struct {
 }
 
 func (r Recipe) Validate() error {
-	if r.Version != 1 {
+	if r.Version != 1 && r.Version != 2 {
 		return fmt.Errorf("unsupported pattern machine version")
 	}
-	if r.Bars != 1 && r.Bars != 2 && r.Bars != 4 {
+	if r.Bars < 1 || r.Bars > 4 || r.Version == 1 && r.Bars != 1 && r.Bars != 2 && r.Bars != 4 {
 		return fmt.Errorf("choose 1, 2, or 4 bars")
 	}
 	if r.Root < 0 || r.Root > 11 {
@@ -44,6 +45,21 @@ func (r Recipe) Validate() error {
 	}
 	if r.Density < 0 || r.Density > 100 || r.Motion < 0 || r.Motion > 100 {
 		return fmt.Errorf("density and motion must be between 0 and 100")
+	}
+	if r.Version == 2 {
+		if r.Variation == nil {
+			return fmt.Errorf("version 2 needs song variation settings")
+		}
+		if err := r.Variation.Validate(); err != nil {
+			return err
+		}
+		if r.Steps() > 64 {
+			return fmt.Errorf("pattern must fit in 64 steps")
+		}
+		return nil
+	}
+	if r.Variation != nil {
+		return fmt.Errorf("version 1 cannot contain variation settings")
 	}
 	return nil
 }
@@ -64,6 +80,9 @@ func random(seed uint32, stream, n uint64) uint64 {
 func Generate(r Recipe, kind string, lanes []string) (Pattern, error) {
 	if err := r.Validate(); err != nil {
 		return Pattern{}, err
+	}
+	if r.Version == 2 {
+		return generateSongAware(r, kind, lanes)
 	}
 	length := r.Bars * 16
 	out := Pattern{}

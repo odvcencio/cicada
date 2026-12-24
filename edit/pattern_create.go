@@ -106,8 +106,20 @@ func createPattern(ctx *Context, intent Intent) error {
 	var rows map[string]string
 	var velocities string
 	if in.Machine != nil {
-		if in.Starter != "machine" || in.Steps != in.Machine.Bars*16 {
+		if in.Starter != "machine" || in.Steps != in.Machine.Steps() {
 			return fmt.Errorf("generated pattern length must match its recipe")
+		}
+		if in.Machine.Version == 2 {
+			if err := in.Machine.Validate(); err != nil {
+				return err
+			}
+			beats, unit := 4, 4
+			if meter := score.SongMeter(); meter != nil {
+				beats, unit = int(meter.Beats), int(meter.Unit)
+			}
+			if in.Machine.Variation.Beats != beats || in.Machine.Variation.Unit != unit {
+				return fmt.Errorf("pattern machine meter must match the song's %d/%d meter", beats, unit)
+			}
 		}
 		generated, err := patternmachine.Generate(*in.Machine, kind, lanes)
 		if err != nil {
