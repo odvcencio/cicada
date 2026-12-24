@@ -116,3 +116,19 @@ func TestInvalidMappingAndCancellationDoNotWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestLongElasticBlocks(t *testing.T) {
+	const frames = (16 << 20) + 1
+	var written int64
+	err := Render(context.Background(), Config{48000, frames, frames, []Anchor{{}, {frames, frames}}}, func(_ context.Context, at int64, values []float32) error {
+		if len(values) > 4096 || at != written {
+			t.Fatalf("unexpected block %d+%d", at, len(values))
+		}
+		return nil
+	}, func(_ context.Context, at int64, values []float32) error {
+		written += int64(len(values))
+		return nil
+	})
+	if err != nil || written != frames {
+		t.Fatalf("%d frames: %v", written, err)
+	}
+}

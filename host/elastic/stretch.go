@@ -25,7 +25,7 @@ type Reader func(context.Context, int64, []float32) error
 type Writer func(context.Context, int64, []float32) error
 
 func (c Config) validate() error {
-	if c.Rate < 8000 || c.Rate > 192000 || c.SourceFrames < 1 || c.TargetFrames < 1 || c.TargetFrames > 16<<20 || len(c.Anchors) < 2 || len(c.Anchors) > 4096 {
+	if c.Rate < 8000 || c.Rate > 192000 || c.SourceFrames < 1 || c.TargetFrames < 1 || c.SourceFrames > math.MaxInt64/4 || c.TargetFrames > math.MaxInt64/4 || len(c.Anchors) < 2 || len(c.Anchors) > 4096 {
 		return fmt.Errorf("elastic audio needs a supported rate, bounded duration and at least two anchors")
 	}
 	if c.Anchors[0] != (Anchor{}) || c.Anchors[len(c.Anchors)-1] != (Anchor{c.SourceFrames, c.TargetFrames}) {

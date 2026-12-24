@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -137,8 +135,8 @@ func (s *studio) elasticVocalTake(t takejournal.Take, c vocalComp, meterMap seq.
 	from := source.SampleAtTick(begin)
 	to := target.SampleAtTick(begin)
 	sourceFrames, targetFrames := source.SampleAtTick(end)-from, target.SampleAtTick(end)-to
-	if raw < 0 || raw+sourceFrames > int64(t.Frames) || targetFrames <= 0 || targetFrames > 16<<20 {
-		return t, fmt.Errorf("elastic vocal exceeds its retained audio or 64 MiB print budget")
+	if raw < 0 || raw+sourceFrames > int64(t.Frames) || targetFrames <= 0 {
+		return t, fmt.Errorf("elastic vocal needs a positive duration within the retained audio")
 	}
 	ticks := []int64{begin, end}
 	for i, changes := range [][]project.TempoChange{t.Timeline.TempoChanges, c.TempoChanges} {
@@ -164,26 +162,20 @@ func (s *studio) elasticVocalTake(t takejournal.Take, c vocalComp, meterMap seq.
 		return t, err
 	}
 	defer stream.Close()
-	data := monoVocalWAV(t.Rate, targetFrames)
-	right := make([]float32, max(4096, t.Rate/10))
-	err = elastic.Render(context.Background(), elastic.Config{Rate: t.Rate, SourceFrames: sourceFrames, TargetFrames: targetFrames, Anchors: anchors}, func(ctx context.Context, at int64, values []float32) error {
-		if err := stream.ReadFrames(ctx, raw+at, values, right[:len(values)]); err != nil {
-			return err
-		}
-		for i := range values {
-			values[i] = float32(values[i]*.5) + float32(right[i]*.5) // rounded products: the print is the same file on every target
-		}
-		return nil
-	}, func(_ context.Context, at int64, values []float32) error {
-		for i, v := range values {
-			binary.LittleEndian.PutUint32(data[44+(at+int64(i))*4:], math.Float32bits(v))
-		}
-		return nil
+	asset, err := s.printPCM("elastic", t.Rate, 1, targetFrames, func(print *vocalPrint) error {
+		right := make([]float32, max(4096, t.Rate/10))
+		return elastic.Render(context.Background(), elastic.Config{Rate: t.Rate, SourceFrames: sourceFrames, TargetFrames: targetFrames, Anchors: anchors}, func(ctx context.Context, at int64, values []float32) error {
+			if err := stream.ReadFrames(ctx, raw+at, values, right[:len(values)]); err != nil {
+				return err
+			}
+			for i := range values {
+				values[i] = float32(values[i]*.5) + float32(right[i]*.5) // rounded products: the print is the same file on every target
+			}
+			return nil
+		}, func(_ context.Context, at int64, values []float32) error {
+			return print.write(at, values, nil)
+		})
 	})
-	if err != nil {
-		return t, err
-	}
-	asset, err := s.storeVocalPCM(data, t.Rate, targetFrames, "elastic")
 	if err != nil {
 		return t, err
 	}
@@ -194,26 +186,4 @@ func (s *studio) elasticVocalTake(t takejournal.Take, c vocalComp, meterMap seq.
 	timeline.TempoChanges = slices.Clone(c.TempoChanges)
 	t.Asset, t.Frames, t.Channels, t.FirstBlock, t.Timeline = asset, uint64(targetFrames), 1, nil, &timeline
 	return t, nil
-}
-
-func monoVocalWAV(rate int, frames int64) []byte {
-	return compWAV(rate, frames, 1)
-}
-
-func compWAV(rate int, frames int64, channels int) []byte {
-	stride := 4 * channels
-	data := make([]byte, 44+frames*int64(stride))
-	copy(data, "RIFF")
-	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
-	copy(data[8:], "WAVEfmt ")
-	binary.LittleEndian.PutUint32(data[16:], 16)
-	binary.LittleEndian.PutUint16(data[20:], 3)
-	binary.LittleEndian.PutUint16(data[22:], uint16(channels))
-	binary.LittleEndian.PutUint32(data[24:], uint32(rate))
-	binary.LittleEndian.PutUint32(data[28:], uint32(rate*stride))
-	binary.LittleEndian.PutUint16(data[32:], uint16(stride))
-	binary.LittleEndian.PutUint16(data[34:], 32)
-	copy(data[36:], "data")
-	binary.LittleEndian.PutUint32(data[40:], uint32(len(data)-44))
-	return data
 }

@@ -3,13 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -395,14 +392,6 @@ func (s *studio) printVocalComp(c vocalComp, rate int, meterMap seq.MeterMap) (p
 		}
 		channels = 2
 	}
-	if frames <= 0 || frames > (16<<20)/int64(channels) {
-		return result, fmt.Errorf("comp exceeds the 64 MiB PCM budget")
-	}
-	data := compWAV(rate, frames, channels)
-	writeStereo := func(i int64, l, r float32) {
-		binary.LittleEndian.PutUint32(data[44+i*8:], math.Float32bits(l))
-		binary.LittleEndian.PutUint32(data[48+i*8:], math.Float32bits(r))
-	}
 	var left, right [4096]float32
 	streams := map[string]*sampleasset.WAVSource{}
 	defer func() {
@@ -481,110 +470,70 @@ func (s *studio) printVocalComp(c vocalComp, rate int, meterMap seq.MeterMap) (p
 		a.fadeOut, b.fadeIn = false, false
 		joins = append(joins, printJoin{i - 1, i, start, end})
 	}
-	for _, region := range regions {
-		count := region.end - region.start
-		for at := int64(0); at < count; {
-			n := min(int64(len(left)), count-at)
-			if err := region.stream.ReadFrames(context.Background(), region.raw+at, left[:n], right[:n]); err != nil {
-				return result, err
-			}
-			for i := int64(0); i < n; i++ {
-				gain := region.gain
-				if region.fade > 0 {
-					if region.fadeIn {
-						gain *= float32(min(1, float64(at+i)/float64(region.fade)))
+	return s.printPCM("comps", rate, channels, frames, func(print *vocalPrint) error {
+		for _, region := range regions {
+			count := region.end - region.start
+			for at := int64(0); at < count; {
+				n := min(int64(len(left)), count-at)
+				if err := region.stream.ReadFrames(context.Background(), region.raw+at, left[:n], right[:n]); err != nil {
+					return err
+				}
+				for i := int64(0); i < n; i++ {
+					gain := region.gain
+					if region.fade > 0 {
+						if region.fadeIn {
+							gain *= float32(min(1, float64(at+i)/float64(region.fade)))
+						}
+						if region.fadeOut {
+							gain *= float32(min(1, float64(count-1-at-i)/float64(region.fade)))
+						}
 					}
-					if region.fadeOut {
-						gain *= float32(min(1, float64(count-1-at-i)/float64(region.fade)))
+					if c.Stereo {
+						left[i], right[i] = left[i]*gain, right[i]*gain
+						continue
 					}
+					// Rounded products: the comp print is the same file on every target.
+					v := (float32(left[i]*0.5) + float32(right[i]*0.5)) * gain
+					left[i] = v
 				}
-				if c.Stereo {
-					writeStereo(region.start+at+i, left[i]*gain, right[i]*gain)
-					continue
+				if err := print.write(region.start+at, left[:n], right[:n]); err != nil {
+					return err
 				}
-				// Rounded products: the comp print is the same file on every target.
-				v := (float32(left[i]*0.5) + float32(right[i]*0.5)) * gain
-				binary.LittleEndian.PutUint32(data[44+(region.start+at+i)*4:], math.Float32bits(v))
+				at += n
 			}
-			at += n
 		}
-	}
-	var otherLeft, otherRight [4096]float32
-	for _, join := range joins {
-		a, b := regions[join.left], regions[join.right]
-		for at := join.start; at < join.end; {
-			n := min(int64(len(left)), join.end-at)
-			if err := a.stream.ReadFrames(context.Background(), a.raw+at-a.start, left[:n], right[:n]); err != nil {
-				return result, err
-			}
-			if err := b.stream.ReadFrames(context.Background(), b.raw+at-b.start, otherLeft[:n], otherRight[:n]); err != nil {
-				return result, err
-			}
-			for i := int64(0); i < n; i++ {
-				blend := float32(at+i-join.start) / float32(join.end-join.start-1)
-				if c.Stereo {
-					l := float32(left[i]*a.gain*(1-blend)) + float32(otherLeft[i]*b.gain*blend)
-					r := float32(right[i]*a.gain*(1-blend)) + float32(otherRight[i]*b.gain*blend)
-					writeStereo(at+i, l, r)
-					continue
+		var otherLeft, otherRight [4096]float32
+		for _, join := range joins {
+			a, b := regions[join.left], regions[join.right]
+			for at := join.start; at < join.end; {
+				n := min(int64(len(left)), join.end-at)
+				if err := a.stream.ReadFrames(context.Background(), a.raw+at-a.start, left[:n], right[:n]); err != nil {
+					return err
 				}
-				monoA := float32(left[i]*.5) + float32(right[i]*.5)
-				monoB := float32(otherLeft[i]*.5) + float32(otherRight[i]*.5)
-				v := float32(monoA*a.gain*(1-blend)) + float32(monoB*b.gain*blend)
-				binary.LittleEndian.PutUint32(data[44+(at+i)*4:], math.Float32bits(v))
+				if err := b.stream.ReadFrames(context.Background(), b.raw+at-b.start, otherLeft[:n], otherRight[:n]); err != nil {
+					return err
+				}
+				for i := int64(0); i < n; i++ {
+					blend := float32(at+i-join.start) / float32(join.end-join.start-1)
+					if c.Stereo {
+						l := float32(left[i]*a.gain*(1-blend)) + float32(otherLeft[i]*b.gain*blend)
+						r := float32(right[i]*a.gain*(1-blend)) + float32(otherRight[i]*b.gain*blend)
+						left[i], right[i] = l, r
+						continue
+					}
+					monoA := float32(left[i]*.5) + float32(right[i]*.5)
+					monoB := float32(otherLeft[i]*.5) + float32(otherRight[i]*.5)
+					v := float32(monoA*a.gain*(1-blend)) + float32(monoB*b.gain*blend)
+					left[i] = v
+				}
+				if err := print.write(at, left[:n], right[:n]); err != nil {
+					return err
+				}
+				at += n
 			}
-			at += n
 		}
-	}
-	return s.storeVocalPCM(data, rate, frames, "comps")
-}
-
-func (s *studio) storeVocalPCM(data []byte, rate int, frames int64, directory string) (project.Asset, error) {
-	var result project.Asset
-	hash := fmt.Sprintf("%x", sha256.Sum256(data))
-	result = project.Asset{Name: "vocal-" + hash[:16], Path: "audio/" + directory + "/" + hash + ".wav", SHA256: hash, Format: "wav", Frames: frames, RateHz: rate, Channels: int(binary.LittleEndian.Uint16(data[22:])), Source: "recorded"}
-	root, err := os.OpenRoot(takeRoot(s.path))
-	if err != nil {
-		return result, err
-	}
-	defer root.Close()
-	if err = root.MkdirAll("audio/"+directory, 0700); err != nil {
-		return result, err
-	}
-	if _, err := root.Stat(result.Path); err == nil {
-		return result, takejournal.Verify(root, result.Path, result)
-	} else if !os.IsNotExist(err) {
-		return result, err
-	}
-	temporary := fmt.Sprintf("audio/%s/.print-%d.tmp", directory, time.Now().UnixNano())
-	file, err := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return result, err
-	}
-	defer root.Remove(temporary)
-	n, err := file.Write(data)
-	if err == nil && n != len(data) {
-		err = fmt.Errorf("incomplete comp write")
-	}
-	if err == nil {
-		err = file.Sync()
-	}
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return result, err
-	}
-	if err = root.Rename(temporary, result.Path); err != nil {
-		return result, err
-	}
-	for _, dir := range []string{"audio/" + directory, "audio", "."} {
-		if err = takejournal.SyncDirectory(filepath.Join(takeRoot(s.path), dir)); err != nil {
-			return result, err
-		}
-	}
-	return result, nil
+		return nil
+	})
 }
 
 type automationTakeCommit struct {

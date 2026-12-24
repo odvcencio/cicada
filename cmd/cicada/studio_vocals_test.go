@@ -187,9 +187,9 @@ func TestVocalSceneConversionPreservesBacking(t *testing.T) {
 func TestVocalFullLengthBeyondOldAssetLimit(t *testing.T) {
 	t.Parallel() // Independent of every other test: private temp directory and engine.
 	s := newTakeStudio(t, t.TempDir())
-	source := []byte(strings.Replace(strings.Replace(audioTakeScore, "cicada 2\n", "cicada 2\ntempo 120\n", 1), "song { main }", "song { main*93 }", 1))
+	source := []byte(strings.Replace(strings.Replace(audioTakeScore, "cicada 2\n", "cicada 2\ntempo 120\n", 1), "song { main }", "song { main*180 }", 1))
 	os.WriteFile(s.path, source, 0600)
-	take := fakeTimelineTake(t, s, 0, 93*ticksPerBar, 93*96000, .2)
+	take := fakeTimelineTake(t, s, 0, 180*ticksPerBar, 180*96000, .2)
 	if err := s.commitTake(take.ID, take.Expected, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -198,8 +198,8 @@ func TestVocalFullLengthBeyondOldAssetLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Assets[0].Frames <= 8<<20 {
-		t.Fatal("fixture does not cover the old frame limit")
+	if p.Assets[0].Frames <= 16<<20 {
+		t.Fatal("fixture does not cover the old 64 MiB comp limit")
 	}
 	cfg, err := schedule.Compile(p, takeRoot(s.path), 48000, 128)
 	if err != nil {
@@ -210,7 +210,7 @@ func TestVocalFullLengthBeyondOldAssetLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.Close()
-	e.Push(cmd.Command{Op: cmd.OpSeek, Track: 0xff, Arg0: 92})
+	e.Push(cmd.Command{Op: cmd.OpSeek, Track: 0xff, Arg0: 179})
 	e.Push(cmd.Command{Op: cmd.OpPlay, Track: 0xff})
 	left, right := make([]float32, 128), make([]float32, 128)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -229,7 +229,7 @@ func TestVocalFullLengthBeyondOldAssetLimit(t *testing.T) {
 			t.Fatalf("full-length vocal faulted: %+v", m)
 		}
 	}
-	if cfg.Assets[0].Frames != 93*96000 || cfg.Assets[0].StreamID == 0 || len(cfg.Assets[0].Left) != 0 {
+	if cfg.Assets[0].Frames != 180*96000 || cfg.Assets[0].StreamID == 0 || len(cfg.Assets[0].Left) != 0 {
 		t.Fatal("long vocal was truncated")
 	}
 	if stats := e.StreamStats(); stats.MissingFrames != 0 {
