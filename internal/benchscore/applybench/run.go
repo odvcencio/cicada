@@ -2,6 +2,7 @@ package applybench
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"time"
 
