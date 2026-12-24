@@ -254,7 +254,15 @@ func (s *studioApp) audioCalibrate(ctx *action.Context) error {
 		return err
 	}
 	var result audioCalibrateApplyResponse
-	if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/audio/calibrate", map[string]any{"apply": true}, &result); err != nil {
+	mode, id := ctx.FormData["mode"], ctx.FormData["profile_id"]
+	payload := map[string]any{"apply": true}
+	if mode != "" || id != "" {
+		if id == "" || (mode != "auto" && mode != "check" && mode != "forget") {
+			return action.Validation("Refresh Audio and choose a calibration action.", nil, ctx.FormData)
+		}
+		payload = map[string]any{"mode": mode, "profile_id": id}
+	}
+	if err := s.backend.call(ctx.Request.Context(), http.MethodPost, "/api/audio/calibrate", payload, &result); err != nil {
 		var failure *backendError
 		if errors.As(err, &failure) {
 			failureResult := action.Error(failure.Status, failure.Message)
@@ -271,6 +279,19 @@ func (s *studioApp) audioCalibrate(ctx *action.Context) error {
 	message := fmt.Sprintf("Loopback latency measured: %s ms (%d frames), SNR %s dB. Recording offset applied: %s ms.", format(measured.TotalMS), measured.TotalFrames, format(measured.SNRDB), format(result.RecordingOffsetMS))
 	if !result.Applied {
 		message = fmt.Sprintf("Loopback latency measured: %s ms (%d frames), SNR %s dB. Recording offset not applied (would be %s ms).", format(measured.TotalMS), measured.TotalFrames, format(measured.SNRDB), format(result.RecordingOffsetMS))
+	}
+	switch mode {
+	case "forget":
+		message = "Calibration profile removed."
+	case "check":
+		message = result.Calibration.checkText()
+	case "auto":
+		message = fmt.Sprintf("Three passes agreed. Recording correction %.2f ms.", result.RecordingOffsetMS)
+		if result.Calibration.Persistent {
+			message += " Profile saved on this computer."
+		} else {
+			message += " This profile lasts for this session."
+		}
 	}
 	if action.WantsJSON(ctx.Request) {
 		ctx.SetResult(action.Result{OK: true, Message: message})

@@ -35,17 +35,19 @@ type loopbackResult struct {
 
 // audioCalibrateResponse mirrors GET /api/audio/calibrate.
 type audioCalibrateResponse struct {
-	OK       bool            `json:"ok"`
-	Measured bool            `json:"measured"`
-	Result   *loopbackResult `json:"result"`
+	Calibration audioCalibration `json:"calibration"`
+	OK          bool             `json:"ok"`
+	Measured    bool             `json:"measured"`
+	Result      *loopbackResult  `json:"result"`
 }
 
 // audioCalibrateApplyResponse mirrors POST /api/audio/calibrate.
 type audioCalibrateApplyResponse struct {
-	OK                bool            `json:"ok"`
-	Applied           bool            `json:"applied"`
-	RecordingOffsetMS float64         `json:"recording_offset_ms"`
-	Result            *loopbackResult `json:"result"`
+	Calibration       audioCalibration `json:"calibration"`
+	OK                bool             `json:"ok"`
+	Applied           bool             `json:"applied"`
+	RecordingOffsetMS float64          `json:"recording_offset_ms"`
+	Result            *loopbackResult  `json:"result"`
 }
 
 type audioTimingSummary struct {
@@ -99,12 +101,7 @@ func formatAudioNumber(v float64) string {
 }
 
 func audioCalibrationSection(cal audioCalibrateResponse, csrf, revision, returnTo string, disabled bool) gosx.Node {
-	children := []gosx.Node{
-		gosx.El("h3", gosx.Text("Loopback latency calibration")),
-		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Connect a playback output back to a recording input with a hardware cable loopback. Cicada plays a short probe and measures how long it takes to return, so the residual offset can correct recorded timing. An acoustic path through loudspeakers and a microphone is not a reliable substitute for a cable.")),
-		ui.Form(ui.FormProps{Action: "/__actions/audio-calibrate", CSRF: csrf, Revision: revision, ReturnTo: returnTo, Class: "action-form"},
-			gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("disabled", disabled)), gosx.Text("Measure loopback latency"))),
-	}
+	children := cal.Calibration.controls(csrf, revision, returnTo, disabled)
 	if cal.Measured && cal.Result != nil {
 		res := cal.Result
 		polarity := "Normal"
@@ -123,7 +120,7 @@ func audioCalibrationSection(cal audioCalibrateResponse, csrf, revision, returnT
 			children = append(children, gosx.El("p", gosx.Attrs(gosx.Attr("class", "error"), gosx.Attr("role", "status"), gosx.Attr("data-acoustic-warning", "")), gosx.Text("Acoustic bleed warning: the returning probe may have been heard acoustically through loudspeakers and the microphone rather than through a cable. Use a hardware cable loopback for a reliable measurement.")))
 		}
 	}
-	return gosx.El("section", gosx.Attrs(gosx.Attr("class", "audio-calibration"), gosx.Attr("data-audio-calibration", "")), gosx.Fragment(children...))
+	return gosx.El("section", gosx.Attrs(gosx.Attr("class", "audio-calibration audio-readiness"), gosx.Attr("data-audio-calibration", "")), gosx.Fragment(children...))
 }
 
 func audioJitterSection(health audioHealthResponse) gosx.Node {
@@ -423,7 +420,7 @@ func (s *studioApp) audio(ctx *server.Context, v workspace, csrf string) gosx.No
 		gosx.El("legend", gosx.Text("Input and playback")), field("Output", audioChoices(state, false)), captureSettings,
 		field("Buffer size", audioBufferChoices(state)),
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Smaller buffers reduce monitoring delay. Choose more headroom if playback drops out. Your device may grant a larger buffer; sample rate and sound quality stay the same.")),
-		gosx.El("details", gosx.El("summary", gosx.Text("Recording timing")), field("Recording timing correction (ms)", numberInput("recordingOffsetMS", strconv.FormatFloat(state.Options.RecordingOffsetMS, 'f', -1, 64), "-500", "500")), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Device timing is already applied. If recorded phrases consistently land late, a positive correction advances them; a negative correction delays them. This corrects remaining input timing, not headphone monitoring latency."))),
+		gosx.El("details", gosx.El("summary", gosx.Text("Recording timing")), field("Recording timing correction (ms)", numberInput("recordingOffsetMS", strconv.FormatFloat(state.Options.RecordingOffsetMS, 'f', -1, 64), "-500", "500")), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Zero uses the matching calibration profile. A manual correction overrides it. Positive values advance late recordings. Negative values delay them. Headphone latency stays the same."))),
 		gosx.El("details", gosx.El("summary", gosx.Text("Headphone monitoring")), gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Monitoring only changes what you hear. Your microphone is recorded even when monitoring is muted.")),
 			checkbox("monitorMuted", "Mute monitoring", state.Options.MonitorMuted), field("Monitor gain", numberInput("monitorGain", strconv.FormatFloat(state.Options.MonitorGain, 'f', -1, 64), "0", "2")), field("Monitor mode", selectInput("monitorMode", state.Options.MonitorMode, []string{"stereo", "mono1", "mono2"}, "Monitor mode"))),
 		gosx.El("details", gosx.El("summary", gosx.Text("Guitar amp and cabinet")),

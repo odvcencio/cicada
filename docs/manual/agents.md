@@ -2516,6 +2516,46 @@ wait for it to land and refresh the revision before trying again.
 To render that setting offline, give `render` the same value in
 `"macros":{"bloom":0.75}`.
 
+**Calibrate native recording timing**
+
+Call `studio_sound` with `{"action":"calibration","mode":"status"}`.
+Read `result.calibration` (`cicada.calibration.v1`). Status discovers
+the current `route` and saved `profiles` without starting a stream.
+`enabled` describes the input setting. `active` is the matching profile
+when in use. `offset_ms` is the effective correction. A nonzero
+`manual_ms` overrides a profile. `persistent` means the local settings
+file is available across projects.
+
+Only run a probe when the user has authorized playback and input
+capture. Stop playback and finish any take. Confirm the route, mute
+monitoring and connect a line output to the first line input. Copy
+`route.profile_id` from status into this `studio_sound` call.
+
+```json
+{"action":"calibration","mode":"auto","profile_id":"<profile_id>"}
+```
+
+`auto` plays three probes and saves the median residual when all three
+pass. It clears the manual override. Each return needs a valid clock
+mapping, at least 18 dB signal to noise, no clipping or ambiguous echo,
+and an offset within ±500 ms. The spread must be at most 2 ms.
+A changed route, dropout or failed measurement leaves saved profiles
+untouched. Read the refusal before retrying. No profile stores audio.
+
+- `check` uses the current `profile_id` and one probe. Read
+  `calibration.check.change_ms` and `drift`. A change of at least 2 ms
+  or a different granted buffer triggers the warning. Checking never
+  replaces a profile.
+- `forget` removes the specified `profile_id` from `profiles` without
+  playing audio. Profiles match the native host, both endpoint IDs,
+  both rates and the requested buffer. Studio checks the granted period
+  when it opens the device. The local limit is 32 profiles.
+- `clock_drift.state` is `unavailable`, `warming`, `stable` or `drift`.
+  Live timestamps measure changes in input age after rate conversion.
+  A positive `change_ms` means the input arrived later. Read `window_ms`
+  and `ppm` for the interval and estimated rate of change. A warning
+  never changes timing mid-take. Use `check` to verify physical delay.
+
 **Perform and export Wingbeat visuals**
 
 With the song open in Studio, call `studio_sound` with
@@ -2901,7 +2941,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `studio_health` | `score`, `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
 | `studio_propose` | `score`, `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session` | `cicada.studio_propose.v1` — dry-runs revision-checked intents on a running loopback Studio instance via `POST /api/intents` (`dryRun: true`) |
 | `studio_apply` | `score`, `studio_url`, `request_id`, `revision`, `source_revision`, `generation`, `intents`, `create_action`, `history`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents, a Create Mode action (`starter`, `shape`, `progression`, `polish`), or a history action (`undo`, `redo`). All writes require the four preconditions. An identical retry replays the receipt. |
-| `studio_sound` | `score`, `studio_url`, `action`, `revision`, `source_revision`, `generation`, `request_id`, `macro`, `take_id`, `replace`, `track`, `preset_a`, `preset_b`, `position`, `smooth_ms`, `slot_generation`, `insert_id`, `binding_id`, `rack_id`, `resume`, `query`, `plugin_key`, `plugin_id`, `mode`, `preset`, `step`, `bypass`, `value`, `param_id`, `from`, `to`, `curve` | `cicada.studio_sound.v1` — create controls, morph between presets, record passes, manage local racks and map running plugins |
+| `studio_sound` | `score`, `studio_url`, `action`, `revision`, `source_revision`, `generation`, `request_id`, `macro`, `take_id`, `replace`, `track`, `preset_a`, `preset_b`, `position`, `smooth_ms`, `slot_generation`, `insert_id`, `binding_id`, `rack_id`, `resume`, `query`, `plugin_key`, `plugin_id`, `mode`, `profile_id`, `input`, `input_gain`, `preset`, `step`, `bypass`, `value`, `param_id`, `from`, `to`, `curve` | `cicada.studio_sound.v1` — create controls, morph between presets, record passes, manage local racks, map running plugins, calibrate audio and record Wingbeat visuals |
 | `studio_transport` | `score`, `studio_url`, `action`, `revision`, `scene`, `track`, `pattern`, `start`, `end`, `macro`, `value` | `cicada.studio_transport.v1` — controls playback and live macros and reports the playhead, active and pending launches, and engine status |
 
 A tool returns

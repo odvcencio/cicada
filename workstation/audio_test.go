@@ -356,3 +356,59 @@ func TestAudioLoopbackCalibrationAndJitterTelemetryDisplay(t *testing.T) {
 		}
 	}
 }
+
+func TestAudioProfileControls(t *testing.T) {
+	route := `{"profile_id":"pairA","input":"Interface","output":"Speakers","input_rate":48000,"rate":44100,"buffer":256,"period":441,"offset_ms":4.32,"spread_ms":0.15}`
+	status := `{"calibration":{"schema":"cicada.calibration.v1","persistent":true,"route":` + route + `,"active":` + route + `,"profiles":[` + route + `],"check":{"change_ms":3.5,"drift":true},"clock_drift":{"state":"stable","change_ms":0.05,"window_ms":8000}},"applied":true,"recording_offset_ms":4.32}`
+	commands := make(chan map[string]any, 3)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/workspace":
+			_, _ = io.WriteString(w, `{"revision":"current"}`)
+		case "/api/audio/config":
+			_, _ = io.WriteString(w, `{"inventory":{"supported":true,"backendName":"tymbal","devices":[{"id":"a","name":"Interface","inputs":1,"defaultInput":true},{"id":"b","name":"Speakers","outputs":2,"defaultOutput":true}]},"options":{"inputEnabled":true}}`)
+		case "/api/audio/calibrate":
+			if r.Method == "POST" {
+				var args map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
+					t.Error(err)
+				}
+				commands <- args
+			}
+			_, _ = io.WriteString(w, status)
+		default:
+			_, _ = io.WriteString(w, `{}`)
+		}
+	}))
+	defer backend.Close()
+	b, _ := newBackend(backend.URL)
+	handler, err := newApp(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := httptest.NewServer(handler)
+	defer app.Close()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	page := getPage(t, client, app.URL+"/?panel=audio")
+	for _, want := range []string{"Calibrate this pair", "Check timing", "Forget profile", "pairA", "4.32 ms", "48 → 44.1 kHz", "Clock timing stable", "Timing or buffer changed"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+	for mode, want := range map[string]string{"auto": "Three passes agreed", "check": "Saved offset unchanged", "forget": "Calibration profile removed"} {
+		resp, result := reactivePost(t, client, app.URL, "audio-calibrate", map[string]string{"csrf_token": tokenFromPage(t, page), "revision": "current", "__cicada_location": "/?panel=audio", "__gosx_return_to": "/?panel=audio", "mode": mode, "profile_id": "pairA"})
+		if resp.StatusCode != 200 || !result.OK || !strings.Contains(result.Message, want) {
+			t.Fatal(mode, result)
+		}
+		select {
+		case c := <-commands:
+			if c["mode"] != mode || c["profile_id"] != "pairA" || c["apply"] != nil {
+				t.Fatal(c)
+			}
+		default:
+			t.Fatal("missing calibration command")
+		}
+	}
+}

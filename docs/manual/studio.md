@@ -1809,13 +1809,35 @@ Positive **Recording timing correction (ms)** advances late input; negative
 values delay it. The range is −500 to +500 ms. This preserves raw PCM and does
 not reduce the latency of headphone monitoring.
 
-To measure the offset on an audio interface, mute input monitoring and
-connect a line output to a line input with a loopback cable. Choose
-**Measure loopback latency** in **Audio**. Studio plays a short probe
-and applies the remaining recording offset when it can map the return
-to the device clock. Check the result before recording. A microphone
-can pick up room noise and reflections, which make speaker tests less
-reliable. Measure again after changing devices or sample rates.
+**Calibrate an input and output pair**
+
+1. Stop playback, finish any take and open **Audio**. Select the native
+   devices, enable input, mute monitoring and apply the settings.
+2. Connect a line output to the first line input with a loopback cable.
+   Use a low output level. Room noise and reflections can make a speaker
+   and microphone test unreliable.
+3. Choose **Calibrate this pair**. Studio plays three short probes.
+   It saves the median remaining delay if the returns agree within 2 ms,
+   have enough signal and map to the device clock. A failed measurement
+   leaves the previous correction in place.
+4. Disconnect the loopback cable before recording. Studio applies the
+   correction to new takes and Wingbeat input. It keeps the raw take
+   intact and leaves system device settings alone.
+
+Profiles follow the input and output devices, sample rates and buffer
+setting across projects on this computer. A change to the system default
+can select a different profile. A nonzero manual correction overrides
+automatic matching. Set it to zero to use the matching profile again.
+Successful calibration clears the manual override. Expand **Calibration
+profiles** to remove a saved pair.
+
+While the devices run, Studio compares input and output timestamps.
+After about ten seconds it can warn if timing changes by 2 ms or more
+over eight seconds. A stable clock can still have a fixed delay. If a
+warning persists after startup, stop playback, reconnect the cable and
+choose **Check timing**. This plays one probe and compares it with the
+saved correction. It leaves the profile unchanged. Recalibrate if the
+delay or the granted buffer size has changed.
 
 Choose **Passes** from 2 to 8 to record a punch range repeatedly. There is one
 initial count-in; subsequent passes loop the selected backing without another
