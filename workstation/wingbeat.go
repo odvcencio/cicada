@@ -44,6 +44,14 @@ func (s *studioApp) mountWingbeat(app *server.App) {
 
 func (s *studioApp) serveWingbeat(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Query().Has("track") {
+		// Dry inputs may contain material that wasn't audible in the mix.
+		_, role := s.collaboration.member(r, false)
+		if role != "owner" && role != "editor" {
+			writePluginProxyError(w, 403, "forbidden", "Editing access is required for separate tracks.")
+			return
+		}
+	}
 	if r.Method == http.MethodPost {
 		if r.Header.Get("Origin") != "http://"+r.Host || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			writePluginProxyError(w, 403, "origin", "Wingbeat requires a same-origin JSON request.")
@@ -112,15 +120,27 @@ func wingbeatPanel() gosx.Node {
 				el("option", gosx.Attrs(a("value", "stereo")), text("Playback + stereo")),
 			)),
 			item("label", "gain-label", text("Input gain"), el("input", gosx.Attrs(a("type", "range"), a("id", "wb-gain"), a("min", "1"), a("max", "200"), a("value", "100"))), item("output", "gain-value", text("100%"))),
+			item("label", "separate-label", el("input", gosx.Attrs(a("type", "checkbox"), a("id", "wb-separate"))), text("Separate WAVs")),
 			el("meter", gosx.Attrs(a("id", "wb-meter"), a("min", "0"), a("max", "1"), a("value", "0"), a("high", "0.9"), a("optimum", "0.5"), a("aria-label", "Recorded input peak"))),
 			item("span", "device"),
 		),
 		item("div", "delivery",
+			button("refresh", "Recovery"),
 			item("label", "sweep-label", el("input", gosx.Attrs(a("type", "checkbox"), a("id", "wb-sweep"))), text("Sweep to B")),
 			el("span", gosx.Attrs(a("id", "wb-status"), a("role", "status")), text("Connecting to Studio…")),
 			el("a", gosx.Attrs(a("id", "wb-download"), gosx.BoolAttr("download"), gosx.BoolAttr("hidden")), text("Download MOV")),
+			el("button", gosx.Attrs(a("type", "button"), a("id", "wb-audio"), gosx.BoolAttr("hidden")), text("Finish WAVs")),
 			button("record", "Record set"),
 			button("export", "Export video"),
+		),
+		item("div", "files"),
+		el("section", gosx.Attrs(a("id", "wb-recovery"), a("aria-label", "Recording recovery"), gosx.BoolAttr("hidden")),
+			item("label", "recovery-title", text("Interrupted sets"), item("select", "sets")),
+			item("span", "detail"),
+			button("recover", "Recover video"),
+			button("recover-audio", "Recover WAVs"),
+			button("forget", "Discard"),
+			button("hide-recovery", "Close"),
 		),
 	)
 }

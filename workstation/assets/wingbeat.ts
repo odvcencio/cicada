@@ -18,6 +18,17 @@ type RecordedInput = {
   peak: number;
   dropouts: number;
 };
+type Recovery = {
+  id: string;
+  created: string;
+  samples?: number;
+  sample_rate?: number;
+  multitrack?: boolean;
+  input?: { source: string };
+  torn_tail?: boolean;
+  error?: string;
+};
+type RecoveryStatus = Pick<Status, "movie" | "artifact"> & { recoveries: Recovery[] | null };
 type Status = {
   input: {
     name?: string;
@@ -41,6 +52,11 @@ type Status = {
     state: string;
     error?: string;
     live?: boolean;
+    multitrack?: boolean;
+    audio_only?: boolean;
+    saved_samples?: number;
+    recording_id?: string;
+    files?: string[];
     sample_rate?: number;
     progress: { frames: number; total: number; samples: number };
   };
@@ -67,6 +83,10 @@ function mountWingbeat(dialog: HTMLElement) {
   const position = node<HTMLInputElement>("position"),
     sweep = node<HTMLInputElement>("sweep");
   const input = node<HTMLSelectElement>("input"),
+    separate = node<HTMLInputElement>("separate"),
+    audio = node<HTMLButtonElement>("audio"),
+    sets = node<HTMLSelectElement>("sets"),
+    recovery = node("recovery"),
     gain = node<HTMLInputElement>("gain"),
     meter = node<HTMLMeterElement>("meter");
   const download = node<HTMLAnchorElement>("download"),
@@ -164,7 +184,9 @@ function mountWingbeat(dialog: HTMLElement) {
     } else if (input.selectedOptions[0]?.disabled) input.value = "";
     input.disabled = recording || command || !device.channels;
     gain.disabled = recording || command;
-    node("gain-label").hidden = !input.value;
+    node("gain-label").hidden = node("separate-label").hidden = !input.value;
+    separate.disabled = command || recording;
+    if (recording || !input.value) separate.checked = recording && !!doc.movie.multitrack;
     node("gain-value").textContent = gain.value + "%";
     meter.hidden = !captured;
     meter.value = captured?.peak || 0;
@@ -194,22 +216,215 @@ function mountWingbeat(dialog: HTMLElement) {
     info.textContent = info.title = text;
   }
 
-  function movieStatus(doc: Status) {
+  function duration(seconds: number) {
+    if (seconds > 0 && seconds < 1) return seconds.toFixed(2) + " s";
+    return Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
+  }
+
+  function movieStatus(doc: Pick<Status, "movie" | "playing">) {
     const job = doc.movie,
       p = job.progress;
     if (job.state === "recording") {
       if (!p.samples || !job.sample_rate) return "Armed · Press Play to start";
-      const seconds = Math.floor(p.samples / job.sample_rate);
-      const elapsed = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
-      return (doc.playing ? "Recording " : "Paused ") + elapsed + " · " + job.sample_rate / 1000 + " kHz";
+      const seconds = p.samples / job.sample_rate;
+      const saved = job.saved_samples
+        ? "Saved " + duration(job.saved_samples / job.sample_rate)
+        : "Saving…";
+      return (doc.playing ? "Recording " : "Paused ") + duration(seconds) + " · " + saved;
     }
     if (job.state === "rendering") {
-      if (p.total) return "Rendering " + Math.floor((100 * p.frames) / p.total) + "%";
+      if (p.total)
+        return (
+          (job.audio_only ? "Writing WAVs " : "Rendering ") + Math.floor((100 * p.frames) / p.total) + "%"
+        );
+      if (job.audio_only) return "Writing WAVs…";
       return job.live ? "Preparing live video…" : "Rendering audio…";
     }
-    if (job.error) return job.error;
+    if (job.error) {
+      if (
+        job.saved_samples &&
+        job.recording_id &&
+        interrupted.some((entry) => entry.id === job.recording_id)
+      )
+        return "Saved recording available in Recovery";
+      return job.error;
+    }
+    if (job.state === "ready" && job.files?.length)
+      return job.audio_only ? "WAVs saved" : "Video & WAVs saved";
     return job.state === "cancelled" ? "Cancelled" : "MOV · 720p · 30 fps · Stereo";
   }
+
+  let fileJob = "",
+    discovery = 0,
+    forgetID = "",
+    forgetTimer = 0;
+  let interrupted: Recovery[] = [];
+  const recoverVideo = node<HTMLButtonElement>("recover"),
+    recoverAudio = node<HTMLButtonElement>("recover-audio"),
+    forget = node<HTMLButtonElement>("forget");
+  function showFiles(job: Status["movie"]) {
+    if (job.state === "ready" && !job.files?.length && fileJob) {
+      fileJob = "";
+      node("files").replaceChildren();
+    }
+    if (!job.files?.length || fileJob === job.id) return;
+    fileJob = job.id;
+    const files = node("files");
+    files.replaceChildren(document.createTextNode("Last WAV export"));
+    job.files.forEach((file, index) => {
+      const link = document.createElement("a");
+      link.textContent = file.split("/").pop()!;
+      link.href = "/api/wingbeat/movie/" + encodeURIComponent(job.id) + "?track=" + index;
+      link.download = link.textContent;
+      files.append(link);
+    });
+  }
+
+  function showSet(busy: boolean) {
+    const entry = interrupted[sets.selectedIndex];
+    sets.hidden = !entry;
+    busy ||= !!offlineJob;
+    sets.disabled = command;
+    recoverVideo.hidden = recoverAudio.hidden = forget.hidden = !entry;
+    recoverVideo.disabled = recoverAudio.disabled = busy || !!entry?.error;
+    forget.disabled = busy;
+    forget.textContent = forgetID && forgetID === entry?.id ? "Confirm discard" : "Discard";
+    let text = "No interrupted recordings";
+    if (entry) {
+      const source = entry.multitrack ? "Multitrack" : "Stereo mix";
+      const time = duration((entry.samples || 0) / (entry.sample_rate || 1));
+      text =
+        entry.error ||
+        [time, source, entry.input?.source, entry.torn_tail ? "Incomplete ending skipped" : ""]
+          .filter(Boolean)
+          .join(" · ");
+    }
+    node("detail").textContent = text;
+  }
+
+  function displaySets(entries: Recovery[], manual: boolean) {
+    const previous = sets.value;
+    interrupted = entries;
+    if (active?.movie.error && performance.now() >= errorUntil) status.textContent = movieStatus(active);
+    sets.replaceChildren(
+      ...entries.map(
+        (e) =>
+          new Option(
+            (e.error ? "Check recording" : new Date(e.created).toLocaleString()) + " · " + e.id.slice(0, 6),
+            e.id,
+          ),
+      ),
+    );
+    if (entries.some((e) => e.id === previous)) sets.value = previous;
+    forgetID = "";
+    recovery.hidden = !manual && !entries.length;
+    showSet(command || recording || active?.movie.state === "rendering");
+  }
+
+  async function loadSets(manual: boolean) {
+    const token = ++discovery;
+    try {
+      const doc = await request<RecoveryStatus>("", { mode: "recoveries" });
+      if (disposed || token !== discovery) return;
+      displaySets(doc.recoveries || [], manual);
+      showFiles(doc.movie);
+    } catch (e) {
+      if (manual) report(e);
+    }
+  }
+
+  async function restore(mode: string) {
+    const id = sets.value;
+    if (!id || command || recording || offlineJob || active?.movie.state === "rendering") return;
+    if (mode === "forget_recording" && forgetID !== id) {
+      forgetID = id;
+      showSet(false);
+      clearTimeout(forgetTimer);
+      forgetTimer = window.setTimeout(() => {
+        forgetID = "";
+        forget.textContent = "Discard";
+      }, 4000);
+      return;
+    }
+    forgetID = "";
+    discovery++;
+    epoch++;
+    command = true;
+    showSet(true);
+    try {
+      const doc = await request<RecoveryStatus>("", { mode, take_id: id });
+      errorUntil = 0;
+      if (mode === "forget_recording") displaySets(doc.recoveries || [], false);
+      else {
+        displaySets(
+          interrupted.filter((e) => e.id !== id),
+          false,
+        );
+        if (active) sync({ ...active, movie: doc.movie, artifact: doc.artifact });
+        else showRecoveryJob(doc);
+      }
+    } catch (e) {
+      report(e);
+    } finally {
+      epoch++;
+      command = false;
+      if (active) sync(active);
+      else showSet(false);
+    }
+  }
+
+  // A broken score can disable the preview. Keep the saved recording
+  // and the export controls usable without polling the entire directory.
+  let offlineJob = "",
+    offlineFinished = "";
+  function showRecoveryJob(doc: RecoveryStatus) {
+    if (active) {
+      errorUntil = 0;
+      sync({ ...active, movie: doc.movie, artifact: doc.artifact });
+      return;
+    }
+    const running = doc.movie.state === "rendering";
+    offlineJob = running ? doc.movie.id : "";
+    render.disabled = !running;
+    render.textContent = running ? "Cancel" : "Export video";
+    showSet(running);
+    showFiles(doc.movie);
+    status.textContent = movieStatus({ ...doc, playing: false });
+    if (doc.artifact) {
+      download.href = "/api/wingbeat/movie/" + doc.artifact.id;
+      download.hidden = false;
+    }
+    if (!running) {
+      offlineFinished = doc.movie.id;
+      void loadSets(false);
+    }
+  }
+  async function unavailableScore(error: unknown, before: number) {
+    try {
+      const doc = await request<RecoveryStatus>("", { mode: "recovery_status" });
+      if (before !== epoch || !visible()) return;
+      if (doc.movie.recording_id && doc.movie.id !== doc.movie.recording_id) {
+        if (active || offlineJob || doc.movie.state === "rendering" || offlineFinished !== doc.movie.id)
+          showRecoveryJob(doc);
+        return;
+      }
+    } catch {
+      /* Report the first failed request. */
+    }
+    report(error);
+  }
+  sets.onchange = () => {
+    forgetID = "";
+    showSet(command || recording || active?.movie.state === "rendering");
+  };
+  node("refresh").onclick = () => void loadSets(true);
+  node("hide-recovery").onclick = () => {
+    recovery.hidden = true;
+    forgetID = "";
+  };
+  recoverVideo.onclick = () => void restore("recover");
+  recoverAudio.onclick = () => void restore("recover_audio");
+  forget.onclick = () => void restore("forget_recording");
 
   function sync(doc: Status) {
     if (
@@ -221,7 +436,13 @@ function mountWingbeat(dialog: HTMLElement) {
     )
       dirty = true;
     if (active?.movie.state === "recording" && doc.movie.state !== "recording") input.value = "";
+    const ended =
+      (active?.movie.state === "rendering" || active?.movie.state === "recording") &&
+      doc.movie.state !== "rendering" &&
+      doc.movie.state !== "recording";
+    offlineJob = "";
     active = doc;
+    if (ended) void loadSets(false);
     node("title").textContent = doc.score.title || "Untitled";
     showPlay(doc.playing);
     if (!presetA.options.length) {
@@ -241,6 +462,10 @@ function mountWingbeat(dialog: HTMLElement) {
     const running = job.state === "rendering";
     indicate(job.state === "recording");
     showInput(doc);
+    audio.hidden = !recording;
+    audio.disabled = command || !p.samples;
+    showFiles(job);
+    showSet(command || running || recording);
     render.textContent = recording
       ? discardID === job.id
         ? "Confirm discard"
@@ -261,10 +486,11 @@ function mountWingbeat(dialog: HTMLElement) {
     if (doc.artifact) {
       download.href = "/api/wingbeat/movie/" + doc.artifact.id;
       download.textContent =
-        doc.artifact.id === job.id && doc.artifact.source_revision === doc.source_revision
+        doc.artifact.id === job.id && (job.live || doc.artifact.source_revision === doc.source_revision)
           ? "Download MOV"
           : "Previous MOV";
     }
+    status.title = job.error || "";
     if (performance.now() >= errorUntil) status.textContent = movieStatus(doc);
   }
 
@@ -291,7 +517,7 @@ function mountWingbeat(dialog: HTMLElement) {
     }
   }
 
-  async function exportVideo(live: boolean) {
+  async function exportVideo(live: boolean, audioOnly = false) {
     if (!active || command) return;
     const job = active.movie;
     // An agent can change the take while the panel is closed. Wait for
@@ -313,9 +539,9 @@ function mountWingbeat(dialog: HTMLElement) {
     epoch++;
     const payload = live
       ? recording
-        ? { mode: "finish", take_id: job.id }
+        ? { mode: audioOnly ? "finish_audio" : "finish", take_id: job.id }
         : {
-            mode: "record",
+            mode: input.value && separate.checked ? "multitrack" : "record",
             source_revision: active.source_revision,
             ...(input.value ? { input: input.value, input_gain: Number(gain.value) / 100 } : {}),
           }
@@ -395,7 +621,7 @@ function mountWingbeat(dialog: HTMLElement) {
         );
       }
     } catch (e) {
-      if (visible() && !sleeping?.signal.aborted) report(e);
+      if (visible() && !sleeping?.signal.aborted) await unavailableScore(e, before);
     } finally {
       sleeping = undefined;
     }
@@ -454,12 +680,21 @@ function mountWingbeat(dialog: HTMLElement) {
   input.onchange = gain.oninput = () => {
     if (active) showInput(active);
   };
-  for (const control of [presetA, presetB, position, sweep, input, gain])
+  for (const control of [presetA, presetB, position, sweep, input, gain, separate, sets])
     control.setAttribute("data-studio-view-control", "");
   for (const control of [presetA, presetB, position]) control.addEventListener("input", adjust);
   play.onclick = transport;
+  audio.onclick = () => {
+    if (recording) void exportVideo(true, true);
+  };
   record.onclick = () => void exportVideo(true);
-  render.onclick = () => void exportVideo(false);
+  render.onclick = () => {
+    if (offlineJob) {
+      void request("", { mode: "cancel", take_id: offlineJob }).catch(report);
+      return;
+    }
+    void exportVideo(false);
+  };
   node("full").onclick = () => {
     performanceMode(true);
     // Desktop webviews may only offer a borderless in-window performance.
@@ -477,6 +712,7 @@ function mountWingbeat(dialog: HTMLElement) {
     if (!dialog.isConnected) {
       disposed = true;
       clearTimeout(discardTimer);
+      clearTimeout(forgetTimer);
       sleeping?.abort();
       observer.disconnect();
       URL.revokeObjectURL(imageURL);
@@ -486,6 +722,7 @@ function mountWingbeat(dialog: HTMLElement) {
     else if (dialog.hidden && fullscreen) performanceMode(false);
     else if (!dialog.hidden) {
       sleeping?.abort();
+      void loadSets(false);
       dirty = true;
       const before = epoch;
       void request<Status>()
@@ -497,6 +734,7 @@ function mountWingbeat(dialog: HTMLElement) {
   });
   observer.observe(dialog, { attributes: true, attributeFilter: ["hidden"] });
   observer.observe(document.documentElement, { childList: true, subtree: true });
+  if (visible()) void loadSets(false);
   void poll();
   void draw();
 }

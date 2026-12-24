@@ -692,13 +692,18 @@ measure pitch in the rendered audio.
    settings. In Wingbeat, choose **Playback + input 1**, **Playback +
    input 2** or **Playback + stereo**. Set **Input gain** for the movie.
    A single input plays in both channels. Stereo keeps left and right.
+   Check **Separate WAVs** to save the stereo program and a dry mono
+   track for each selected input. Input gain changes the movie mix.
+   The separate tracks keep the original input level.
 4. Choose **Record set** before pressing **Play** or during playback.
    Close Wingbeat to launch clips and adjust racks. The red dot on its
    button stays on. Reopen Wingbeat to change the blend or presets.
    Pause and resume to skip a break. Loops and jumps stay in the movie.
 5. Let the last effects ring out, then choose **Finish & export**.
    Playback can continue. Choose **Download MOV** when ready. Studio
-   also keeps the file in `exports/` beside the score.
+   also keeps the file in `exports/` beside the score. Choose **Finish
+   WAVs** instead to skip the video and save just the audio. Without
+   **Separate WAVs**, this writes a single stereo mix.
 
 **Record set** captures the native player’s stereo output after hosted
 plugins, with the visual changes you made. A selected input adds the
@@ -718,9 +723,45 @@ callback period and manual offset are available. Check a loopback
 recording before a show. Finish or discard before changing devices,
 buffer size or timing.
 
-Keep Studio open. Time with playback paused or stopped stays out of
-the movie. The separate browser audio engine cannot record a set.
-**Discard** asks for confirmation before dropping the current recording.
+Time with playback paused or stopped stays out of the movie. The
+separate browser audio engine cannot record a set. **Discard** asks
+for confirmation before dropping the current recording.
+
+### Recover an interrupted set
+
+1. Reopen the same score on the same computer. Open **Wingbeat**.
+   Interrupted sets appear automatically. Choose **Recovery** to refresh.
+2. Select the set by date and time. Check its duration and input.
+   **Incomplete ending skipped** means Studio found a partial last write.
+3. Choose **Recover video** for the original performance and any separate
+   WAVs, or **Recover WAVs** for audio alone. The recording contains the
+   played sound and visual changes. You can recover it without reopening
+   the plugins. Recovery leaves the score unchanged.
+4. Download the files or find them in `exports/` beside the score. Each
+   multitrack set has a folder with `program.wav` and `input-1.wav`,
+   `input-2.wav` or both. A video export adds `performance.mov`. All WAVs
+   are 32-bit float at the player rate. Long files split before 4 GiB.
+   Join numbered parts of each track in order, without crossfades.
+
+**Saved** shows how much of your performance has reached disk. Studio
+writes a checkpoint every half second of aligned sound. A crash can lose
+the unfinished checkpoint, input waiting for timing correction and audio
+still queued for disk. Quitting normally flushes the last partial block.
+A set that ends before the first complete write may have no usable audio.
+
+Studio keeps interrupted sets in your local profile, including any
+selected mic or instrument audio. Cancelling an export or running out
+of disk space leaves saved checkpoints available for another attempt.
+A checksum failure stops export and keeps the original. A successful
+export or confirmed **Discard** removes the recovery copy.
+
+Allow room for both the recording and the export. At 48 kHz, the audio
+in the recovery copy takes about 23 MB per minute for a stereo mix or
+46 MB per minute with separate tracks, plus visual data. A single set
+can span up to 4,294,967,295 sample frames, about 24 hours 51 minutes at
+48 kHz. Finish a set before reaching this limit.
+
+### Export the arrangement
 
 **Export video** renders the saved arrangement at 48 kHz with a
 three-second tail. Choose **Sweep to B** first for a gradual change
@@ -1988,8 +2029,10 @@ manual arrangement work; Studio refuses a conversion that cannot retain them.
 Selecting a short phrase keeps a quiet song ending intact. Its arrangement span
 can outlast the recorded audio without stretching or padding the recording.
 Arrangement-only scores keep their existing placements and markers. Original
-PCM and previous comp prints remain on disk for recovery and Undo. Simultaneous
-multitrack input capture is not provided.
+PCM and previous comp prints remain on disk for recovery and Undo.
+Vocal takes use one source at a time. To capture two simultaneous inputs
+as separate tracks, choose **Playback + stereo** and **Separate WAVs**
+in [Wingbeat](#wingbeat-visuals).
 
 When the arrangement lives in a separate project source, a vocal selection
 updates its placement there. Generated audio declarations and comp metadata

@@ -169,6 +169,49 @@ test(
     await page.locator("#wb-status", { hasText: "Cancelled" }).waitFor();
     assert.equal(agent().artifact.id, artifact.id);
     assert.deepEqual(fs.readFileSync(path.join(cwd, "main.cicada")), score);
+    // Block publication after a live checkpoint. An interrupted take must
+    // survive the failed export and be recoverable from the panel.
+    await record.click();
+    await page.locator("#wb-play", { hasText: "Play" }).click();
+    await page.locator("#wb-status", { hasText: "Saved" }).waitFor();
+    await page.locator("#wb-play", { hasText: "Pause" }).click();
+    const interrupted = agent().movie;
+    assert.ok(interrupted.saved_samples >= interrupted.sample_rate / 2);
+    const exportsDir = path.join(cwd, "exports");
+    fs.renameSync(exportsDir, exportsDir + ".previous");
+    fs.writeFileSync(exportsDir, "occupied");
+    await page.locator("#wb-audio").click();
+    await page.locator("#wb-sets").waitFor();
+    await page.locator("#wb-status", { hasText: "Saved recording available" }).waitFor();
+    assert.equal(await page.locator("#wb-sets").inputValue(), interrupted.id);
+    assert.equal(agent({ mode: "recoveries" }).recoveries[0].id, interrupted.id);
+    fs.unlinkSync(exportsDir);
+    fs.renameSync(exportsDir + ".previous", exportsDir);
+    await page.locator("#wb-forget").click();
+    assert.equal(await page.locator("#wb-forget").textContent(), "Confirm discard");
+    if (env.CICADA_WINGBEAT_RECOVERY_UI)
+      await page.locator("#wingbeat").screenshot({ path: env.CICADA_WINGBEAT_RECOVERY_UI });
+    // The score can stop compiling between the crash and recovery.
+    // Keep the real job and export requests, just remove the live preview.
+    await page.route("**/api/wingbeat", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ status: 422, json: { error: "score unavailable" } });
+      await route.continue();
+    });
+    await page.locator("#wb-recover-audio").click();
+    const wavLink = page.locator("#wb-files a", { hasText: "mix.wav" });
+    await wavLink.waitFor();
+    await page.unroute("**/api/wingbeat");
+    const recovered = agent().movie;
+    assert.equal(recovered.recording_id, interrupted.id);
+    assert.ok(recovered.audio_only);
+    assert.deepEqual(agent({ mode: "recoveries" }).recoveries, []);
+    const [wavFile] = await Promise.all([page.waitForEvent("download"), wavLink.click()]);
+    const wav = fs.readFileSync(await wavFile.path());
+    assert.deepEqual(wav, fs.readFileSync(path.join(cwd, recovered.files[0])));
+    assert.equal(wav.length, 44 + 8 * recovered.saved_samples);
+    assert.deepEqual(fs.readFileSync(path.join(cwd, "main.cicada")), score);
+
     // The null transport has no physical input. Exercise the UI separately
     // with a two-channel inventory and inspect the outgoing record request.
     const fixture = agent();
@@ -182,10 +225,14 @@ test(
     let posted;
     await page.route("**/api/wingbeat", async (route) => {
       if (route.request().method() === "POST") {
-        posted = route.request().postDataJSON();
+        const payload = route.request().postDataJSON();
+        if (payload.mode === "recoveries")
+          return route.fulfill({ json: { recoveries: [], movie: fixture.movie } });
+        posted = payload;
         fixture.movie = {
           ...fixture.movie,
           state: "recording",
+          multitrack: posted.mode === "multitrack",
           live: true,
           input: {
             source: posted.input,
@@ -204,9 +251,12 @@ test(
     assert.match(await page.locator("#wb-device").textContent(), /48 → 44\.1 kHz/);
     await source.selectOption("mono2");
     await page.locator("#wb-gain").fill("65");
+    await page.locator("#wb-separate").check();
     await record.click();
     await page.locator("#wb-meter").waitFor();
+    assert.equal(posted.mode, "multitrack");
     assert.equal(posted.input, "mono2");
+    assert.equal(await page.locator("#wb-separate").isDisabled(), true);
     assert.equal(posted.input_gain, 0.65);
     assert.equal(await source.isDisabled(), true);
     assert.match(await page.locator("#wb-device").textContent(), /Shift -96 samples/);
@@ -219,6 +269,7 @@ test(
     await page.locator("#wb-input:enabled").waitFor();
     assert.equal(await source.inputValue(), "");
     assert.equal(await page.locator("#wb-gain").isVisible(), false);
+    assert.equal(await page.locator("#wb-separate").isChecked(), false);
     assert.deepEqual(errors, []);
   },
 );
