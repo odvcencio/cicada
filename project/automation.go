@@ -259,20 +259,26 @@ func automationValue(lane AutomationLane, tick int64, space automationSpace) (fl
 	}
 	i := sort.Search(len(lane.Points), func(i int) bool { return lane.Points[i].Tick > tick })
 	a := lane.Points[i-1]
-	if !automationPointEvaluable(a.Value) {
-		return 0, false
-	}
-	decibel, logarithmic := space == decibelSpace, space == logSpace
 	if i == len(lane.Points) {
-		if decibel {
+		if !automationPointEvaluable(a.Value) {
+			return 0, false
+		}
+		if space == decibelSpace {
 			return sendPointGain(a.Value), true
 		}
 		return *a.Value.Number, true
 	}
-	b := lane.Points[i]
-	if !automationPointEvaluable(b.Value) {
+	return automationBetween(a, lane.Points[i], tick, space)
+}
+
+// automationBetween evaluates the incoming segment between adjacent points.
+// The grid compiler already knows this pair, so it can avoid searching the
+// lane for each sample. Keep the interpolation shared with arbitrary lookups.
+func automationBetween(a, b AutomationPoint, tick int64, space automationSpace) (float64, bool) {
+	if !automationPointEvaluable(a.Value) || !automationPointEvaluable(b.Value) {
 		return 0, false
 	}
+	decibel, logarithmic := space == decibelSpace, space == logSpace
 	t := float64(tick-a.Tick) / float64(b.Tick-a.Tick)
 	switch b.Shape {
 	case "step":
@@ -483,7 +489,11 @@ func CompileAutomation(p *Project) ([]cmd.Command, error) {
 		if len(lane.Points) == 0 {
 			return nil, fmt.Errorf("CICADA-LIMIT: automation %s needs 1..1024 points", lane.Path)
 		}
+		ordered := true
 		for i, point := range lane.Points {
+			if i > 0 && point.Tick <= lane.Points[i-1].Tick {
+				ordered = false
+			}
 			if err := validateAutomationPointValue(resolved.Descriptor, point.Value); err != nil {
 				return nil, fmt.Errorf("CICADA-UNIT: %s point %d: %w", lane.Path, i+1, err)
 			}
@@ -515,8 +525,7 @@ func CompileAutomation(p *Project) ([]cmd.Command, error) {
 		}
 		var lastMeasure float64
 		var lastTick int64
-		emit := func(tick int64) error {
-			value, _ := automationValue(lane, tick, space)
+		emit := func(tick int64, value float64) error {
 			// Interpolating in the log domain (exp(log(0.01))) can land a few
 			// ULP outside a range that both end points lie inside. The range
 			// is closed, so the value belongs on its bound.
@@ -544,27 +553,38 @@ func CompileAutomation(p *Project) ([]cmd.Command, error) {
 			last, lastMeasure, lastTick = bits, measure(float64(compiled)), tick
 			return nil
 		}
-		if err := emit(lane.Points[0].Tick); err != nil {
+		emitAt := func(tick int64) error {
+			value, _ := automationValue(lane, tick, space)
+			return emit(tick, value)
+		}
+		if err := emitAt(lane.Points[0].Tick); err != nil {
 			return nil, err
 		}
 		for i := 1; i < len(lane.Points); i++ {
 			a, b := lane.Points[i-1], lane.Points[i]
 			if b.Shape == "step" || sameAutomationValue(a.Value, b.Value) {
-				if err := emit(b.Tick); err != nil {
+				if err := emitAt(b.Tick); err != nil {
 					return nil, err
 				}
 				continue
 			}
 			for tick := a.Tick + automationGridTicks; tick < b.Tick; tick += automationGridTicks {
-				value, _ := automationValue(lane, tick, space)
+				var value float64
+				if ordered {
+					value, _ = automationBetween(a, b, tick, space)
+				} else {
+					// Direct callers can supply an unvalidated lane. Preserve
+					// the lookup behavior for unordered or repeated ticks.
+					value, _ = automationValue(lane, tick, space)
+				}
 				if math.Abs(measure(value)-lastMeasure) < step && tick-lastTick < automationMaxGapTicks {
 					continue
 				}
-				if err := emit(tick); err != nil {
+				if err := emit(tick, value); err != nil {
 					return nil, err
 				}
 			}
-			if err := emit(b.Tick); err != nil {
+			if err := emitAt(b.Tick); err != nil {
 				return nil, err
 			}
 		}
@@ -575,7 +595,7 @@ func CompileAutomation(p *Project) ([]cmd.Command, error) {
 		for i, entry := range p.Song {
 			if i > 0 && boundary >= lane.Points[0].Tick {
 				last = math.Float32bits(float32(math.NaN()))
-				if err := emit(boundary); err != nil {
+				if err := emitAt(boundary); err != nil {
 					return nil, err
 				}
 			}
@@ -584,7 +604,7 @@ func CompileAutomation(p *Project) ([]cmd.Command, error) {
 		}
 		for _, tick := range lane.Recalls {
 			last = math.Float32bits(float32(math.NaN()))
-			if err := emit(tick); err != nil {
+			if err := emitAt(tick); err != nil {
 				return nil, err
 			}
 		}
