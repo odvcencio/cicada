@@ -1,5 +1,5 @@
-// Package wingbeat draws a score at a musical tick. Nothing here runs on
-// the audio thread. A seek, a live frame and an offline frame use the same view.
+// Package wingbeat draws scored and performed music. Only the bounded
+// performance handoff runs on the audio thread.
 package wingbeat
 
 import (
@@ -84,6 +84,12 @@ type Frame struct {
 	Bar                         int64    `json:"bar"`
 	Beat                        int64    `json:"beat"`
 	Voices                      []string `json:"voices"`
+	Live                        bool     `json:"live,omitempty"`
+	Plugins                     int      `json:"plugins,omitempty"`
+	PluginChanges               uint64   `json:"plugin_changes,omitempty"`
+	Level                       float32  `json:"level,omitempty"`
+	Brightness                  float32  `json:"brightness,omitempty"`
+	Movement                    float32  `json:"movement,omitempty"`
 	phase, pulse, bass, shimmer float64
 	wings                       []voice
 	hits                        []hit
@@ -153,6 +159,10 @@ func (s *Score) Frame(tick int64, stopped []string) Frame {
 		}
 		f.wings = append(f.wings, voice{float64(n), min(1.2, math.Sqrt(k.force))})
 	}
+	return f.withWings()
+}
+
+func (f Frame) withWings() Frame {
 	if len(f.wings) == 0 {
 		f.wings = []voice{{55, .32 + .3*f.pulse}, {69, .35 + .2*f.shimmer}}
 	}

@@ -145,6 +145,17 @@ func (c *Canvas) Draw(f Frame, m Mix) *image.RGBA {
 	r := 370 * c.scale
 	t := f.phase
 	white := rgb{239, 250, 255}
+	if f.Live {
+		// A rack change sends a ripple out through the ribbons. The sound
+		// itself keeps shaping them after the control has stopped moving.
+		move := float64(f.Movement)
+		st.twist += .62*move + .35*float64(f.Brightness)
+		st.fold += .32 * float64(f.Level)
+		r *= .94 + .1*float64(f.Level)
+		if move > 0 {
+			c.ring(r*(.9-.74*move), .62, .35*detmath.Sin(t), ink[2].mix(white, .4), .78*move)
+		}
+	}
 	seed := uint32(51)
 	random := func() float64 { seed = 1664525*seed + 1013904223; return float64(seed) / 4294967296 }
 	for i := 0; i < 780; i++ {
