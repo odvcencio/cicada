@@ -53,6 +53,11 @@ func (s *studio) wingbeatRecovery(w http.ResponseWriter, req soundRequest) {
 			studioPluginError(w, 409, "recovery", e.Error())
 			return
 		}
+		if req.PartSeconds != 0 && !info.Multitrack {
+			take.Release(true)
+			studioPluginError(w, 422, "part_seconds", "choose multitrack to split WAV files")
+			return
+		}
 		v.mu.Lock()
 		if v.closed || v.cancel != nil {
 			v.mu.Unlock()
@@ -62,7 +67,7 @@ func (s *studio) wingbeatRecovery(w http.ResponseWriter, req soundRequest) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		v.cancel, v.done, v.discard = cancel, make(chan struct{}), false
-		v.job = visualJob{ID: rand.Text(), RecordingID: info.ID, State: "rendering", Live: true, SourceRevision: info.Revision, Look: wingbeat.Look{Mix: info.Mix}, Multitrack: info.Multitrack, AudioOnly: req.Mode == "recover_audio", SavedSamples: info.Samples, SampleRate: info.Rate}
+		v.job = visualJob{ID: rand.Text(), RecordingID: info.ID, PartSeconds: req.PartSeconds, State: "rendering", Live: true, SourceRevision: info.Revision, Look: wingbeat.Look{Mix: info.Mix}, Multitrack: info.Multitrack, AudioOnly: req.Mode == "recover_audio", SavedSamples: info.Samples, SampleRate: info.Rate}
 		out.Movie, out.Artifact = v.job, v.artifact
 		go v.export(ctx, v.done, s.path, v.job, take, take.Movie)
 		v.mu.Unlock()
@@ -125,7 +130,7 @@ func (v *wingbeatStudio) publish(ctx context.Context, path string, job visualJob
 		if job.AudioOnly {
 			progress = update
 		}
-		files, err := take.WriteTracks(ctx, dir, progress)
+		files, err := take.WriteTrackParts(ctx, dir, job.PartSeconds, progress)
 		if err != nil {
 			return nil, nil, err
 		}

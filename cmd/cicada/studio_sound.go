@@ -121,6 +121,7 @@ type soundRequest struct {
 	SmoothMS       *float64           `json:"smooth_ms,omitempty"`
 	Action         string             `json:"action"`
 	Macro          string             `json:"macro,omitempty"`
+	PartSeconds    float64            `json:"part_seconds,omitempty"`
 	TakeID         string             `json:"take_id,omitempty"`
 	Replace        bool               `json:"replace,omitempty"`
 	Revision       string             `json:"revision,omitempty"`

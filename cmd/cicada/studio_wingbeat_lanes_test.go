@@ -45,17 +45,17 @@ func (b bindingSession) laneEdit(mode, id string) map[string]any {
 	return nil
 }
 
-func (b bindingSession) publishLanes(take *wingbeat.Take) string {
+func (b bindingSession) publishLanes(take *wingbeat.Take, seconds float64) string {
 	b.t.Helper()
 	id := rand.Text()
-	job := visualJob{ID: id, Live: true, AudioOnly: true, Multitrack: true}
+	job := visualJob{ID: id, PartSeconds: seconds, Live: true, AudioOnly: true, Multitrack: true}
 	if _, _, err := b.s.wingbeat.publish(b.t.Context(), b.s.path, job, take, nil); err != nil {
 		b.t.Fatal(err)
 	}
 	return id
 }
 
-func (b bindingSession) laneFixture(level float32, punch bool) string {
+func (b bindingSession) laneFixture(level float32, punch bool, split bool) string {
 	t := b.t
 	t.Helper()
 	var stage wingbeat.Stage
@@ -73,11 +73,17 @@ func (b bindingSession) laneFixture(level float32, punch bool) string {
 	if err = preparePunch(&mix, p, req); err != nil {
 		t.Fatal(err)
 	}
-	take, err := stage.RecordSession(wingbeat.DefaultMix(), &mix, t.TempDir(), studioRevision(source), true)
+	dir, err := b.s.wingbeatDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer take.Close()
+	take, err := stage.RecordSession(wingbeat.DefaultMix(), &mix, dir, studioRevision(source), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !split {
+		defer take.Close()
+	}
 	in := [][]float32{make([]float32, 240), make([]float32, 240), make([]float32, 240)}
 	for i := range in[0] {
 		in[0][i], in[1][i], in[2][i] = level, -level, level*.5
@@ -86,13 +92,30 @@ func (b bindingSession) laneFixture(level float32, punch bool) string {
 	for pos := 0; pos < 48000; pos += 240 {
 		stage.ObserveInput(liveplay.Performance{Rate: 48000, Tick: int64(480 + pos/25)}, silence, silence, capture.Block{SampleRate: 48000}, 1, in, 0)
 	}
-	return b.publishLanes(take)
+	if !split {
+		return b.publishLanes(take, 0)
+	}
+	id := take.RecordingID()
+	if err := take.Release(true); err != nil {
+		t.Fatal(err)
+	}
+	b.call("studio_sound", map[string]any{"action": "wingbeat", "mode": "recover_audio", "take_id": id, "part_seconds": .5})
+	b.waitExport()
+	job := b.recovery("recovery_status", "").Movie
+	if job.State != "ready" || job.PartSeconds != .5 || len(job.Files) != 6 {
+		t.Fatal(job)
+	}
+	return job.ID
 }
 
 func TestMCPWingbeatLanes(t *testing.T) {
 	agentProject(t)
 	b := openBindingSession(t)
-	first := b.laneFixture(.125, false)
+	first := b.laneFixture(.125, false, true)
+	g := b.lanes().Groups[0]
+	if g.Parts != 2 || g.Frames != 48000 || len(g.PartFrames) != 2 || g.PartFrames[0] != 24000 || g.PartFrames[1] != 24000 || len(g.Tracks) != 2 || len(g.Tracks[1].Files) != 2 || g.Tracks[1].Files[1] != "track-02-Keys-002.wav" {
+		t.Fatal(g)
+	}
 	req := b.laneEdit("place", first)
 	if first == "" || req["plan_id"] == "" {
 		t.Fatal(req)
@@ -106,7 +129,7 @@ func TestMCPWingbeatLanes(t *testing.T) {
 	b.call("studio_sound", req)
 	b.call("studio_sound", req)
 	doc := b.lanes()
-	if len(doc.Groups) != 1 || !doc.Groups[0].Retained || len(doc.Groups[0].Tracks) != 2 || doc.Groups[0].Start != 480 || doc.Groups[0].End != 2400 {
+	if len(doc.Groups) != 1 || !doc.Groups[0].Retained || doc.Groups[0].Parts != 2 || len(doc.Groups[0].Tracks) != 2 || doc.Groups[0].Start != 480 || doc.Groups[0].End != 2400 {
 		t.Fatal(doc.Groups)
 	}
 	for _, lane := range doc.Groups[0].Tracks {
@@ -125,7 +148,7 @@ func TestMCPWingbeatLanes(t *testing.T) {
 	if !strings.Contains(string(initial), "track bass-in audio") || !strings.Contains(string(initial), "track keys audio") || !strings.Contains(string(initial), "track bass acid") {
 		t.Fatal(string(initial))
 	}
-	second := b.laneFixture(.375, true)
+	second := b.laneFixture(.375, true, false)
 	b.call("studio_sound", b.laneEdit("place", second))
 	check := func(mono, stereo float32, nmono, nstereo int) {
 		t.Helper()
@@ -159,7 +182,7 @@ func TestMCPWingbeatLanes(t *testing.T) {
 				if err != nil || a.Channels != width || a.Frames != 48000 {
 					t.Fatal(a, err)
 				}
-				for _, at := range []int{1000, 10000, 30000} {
+				for _, at := range []int{1000, 10000, 23999, 24000, 30000} {
 					want := float32(.125)
 					if at == 10000 {
 						want = level
@@ -227,7 +250,7 @@ func TestWingbeatPunchGuards(t *testing.T) {
 func TestMCPWingbeatLaneGuards(t *testing.T) {
 	agentProject(t)
 	b := openBindingSession(t)
-	id := b.laneFixture(.25, false)
+	id := b.laneFixture(.25, false, false)
 	req := b.laneEdit("place", id)
 	path := filepath.Join("exports", "wingbeat-"+id)
 	if err := os.Truncate(filepath.Join(path, "track-02-Keys.wav"), 200); err != nil {
@@ -241,7 +264,7 @@ func TestMCPWingbeatLaneGuards(t *testing.T) {
 	if s, _ := os.ReadFile(b.s.path); string(s) != agentSong || len(b.s.takeProjection()) != 0 {
 		t.Fatal("partial import")
 	}
-	id = b.laneFixture(.25, false)
+	id = b.laneFixture(.25, false, false)
 	raw := strings.Replace(agentSong, "tempo 120", "tempo 135", 1)
 	if err := os.WriteFile(b.s.path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
@@ -251,4 +274,62 @@ func TestMCPWingbeatLaneGuards(t *testing.T) {
 			t.Fatal("changed tempo map accepted", g)
 		}
 	}
+}
+func TestMCPWingbeatSplitGuards(t *testing.T) {
+	agentProject(t)
+	b := openBindingSession(t)
+	id := b.laneFixture(.25, false, true)
+	req := b.laneEdit("place", id)
+	folder := filepath.Join("exports", "wingbeat-"+id)
+	path := filepath.Join(folder, "lanes.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta laneMetadata
+	if err = json.Unmarshal(data, &meta); err != nil {
+		t.Fatal(err)
+	}
+	for _, files := range [][]string{
+		meta.Files[:5],
+		{meta.Files[0], meta.Files[1], meta.Files[2], meta.Files[3], meta.Files[5], meta.Files[4]},
+		{meta.Files[0], meta.Files[1], meta.Files[2], meta.Files[3], meta.Files[4], meta.Files[2]},
+		{meta.Files[0], meta.Files[1], meta.Files[2], "program-003.wav", meta.Files[4], meta.Files[5]},
+	} {
+		bad := meta
+		bad.Files = files
+		if err = os.WriteFile(path, mustMarshal(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		g := b.lanes().Groups[0]
+		if g.Error == "" || g.Plan != "" {
+			t.Fatal("accepted partial or reordered export", files, g)
+		}
+		b.refuse(req, "intent_refused")
+	}
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	last := filepath.Join(folder, meta.Files[5])
+	if err = os.Rename(last, last+".hold"); err != nil {
+		t.Fatal(err)
+	}
+	if g := b.lanes().Groups[0]; g.Error == "" || g.Plan != "" {
+		t.Fatal("missing final part accepted")
+	}
+	if err = os.Rename(last+".hold", last); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	g := b.lanes().Groups[0]
+	if g.Error != "" || !g.Legacy || g.Parts != 2 || g.Frames != 48000 || g.Start != 0 {
+		t.Fatal("legacy split", g)
+	}
+	b.refuse(req, "intent_refused")
+	if s, _ := os.ReadFile(b.s.path); string(s) != agentSong || len(b.s.takeProjection()) != 0 {
+		t.Fatal("partial import")
+	}
+	b.call("studio_sound", b.laneEdit("place", id))
 }

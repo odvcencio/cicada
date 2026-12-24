@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -184,12 +185,16 @@ func TestWingbeatRecoveryDevice(t *testing.T) {
 		// temporary score. Never audition, export or log the private PCM.
 		agentProject(t)
 		b := openBindingSession(t)
-		id := b.publishLanes(restored)
+		id := b.publishLanes(restored, .5)
+		g := b.lanes().Groups[0]
+		if g.Parts < 2 || g.Frames != info.Samples || len(g.PartFrames) < 2 || g.PartFrames[0] != int64(rate)/2 {
+			t.Fatal("missing split recording", g)
+		}
 		edit := b.laneEdit("place", id)
-		edit["from"], edit["to"] = 120, 600
+		edit["from"], edit["to"] = 120, 1680
 		b.call("studio_sound", edit)
 		edit = b.laneEdit("comp", id)
-		edit["from"], edit["to"], edit["value"] = 240, 480, -6
+		edit["from"], edit["to"], edit["value"] = 720, 1200, -6
 		b.call("studio_sound", edit)
 		src, err := os.ReadFile(b.s.path)
 		if err != nil {
@@ -204,18 +209,36 @@ func TestWingbeatRecoveryDevice(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, c := range comps {
-			if len(c.Segments) != 3 || c.Segments[0].Start != 120 || c.Segments[1].Start != 240 || c.Segments[1].End != 480 || c.Segments[2].End != 600 {
+			if len(c.Segments) != 3 || c.Segments[0].Start != 120 || c.Segments[1].Start != 720 || c.Segments[1].End != 1200 || c.Segments[2].End != 1680 {
 				t.Fatal("incorrect punch boundaries", c)
 			}
 			take, err := b.s.takes.Get(c.Segments[0].Take)
 			if err != nil || take.Timeline.Wingbeat != id || int64(take.Frames) != info.Samples {
 				t.Fatal("take selection lost its clock", err)
 			}
+			matches := 0
+			for i, route := range mix.Routes {
+				if route.Track != c.Track {
+					continue
+				}
+				original, err := root.ReadFile(files[i+1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				retained, err := os.ReadFile(filepath.Join(takeRoot(b.s.path), take.Asset.Path))
+				if err != nil || !bytes.Equal(original, retained) {
+					t.Fatal("joined capture differs from unsplit WAV", err)
+				}
+				matches++
+			}
+			if matches != 1 {
+				t.Fatal("lost microphone route", c.Track)
+			}
 			if len(project.Assets) != len(comps) {
 				t.Fatal("missing arrangement prints")
 			}
 		}
-		t.Logf("placed %d recovered microphone lanes, verified a linked punch at 120–600 ticks and a -6 dB comp at 240–480", len(comps))
+		t.Logf("joined %d parts on %d recovered microphone lanes, matched unsplit WAVs byte for byte and verified a punch at 120–1680 ticks with a -6 dB comp across the split at 720–1200", g.Parts, len(comps))
 	}
 	if peak == 0 {
 		t.Error("input remained silent")

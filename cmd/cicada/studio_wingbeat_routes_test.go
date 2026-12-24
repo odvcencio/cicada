@@ -93,20 +93,23 @@ func TestMCPWingbeatRouting(t *testing.T) {
 	if !slices.Equal(v.Movie.Input.TrackPeaks, []float32{.1875, .25}) || out[0][17] != 0 || out[1][17] != 0 {
 		t.Fatal(v.Movie.Input)
 	}
-	b.visual("finish", live.ID)
+	b.refuse(map[string]any{"action": "wingbeat", "mode": "finish", "take_id": live.ID, "part_seconds": .3}, "part_seconds")
+	b.call("studio_sound", map[string]any{"action": "wingbeat", "mode": "finish", "take_id": live.ID, "part_seconds": .5})
 	b.waitExport()
 	v = b.visual("", "")
-	if v.Movie.State != "ready" || len(v.Movie.Files) != 3 || !strings.HasSuffix(v.Movie.Files[1], "track-01-bass.wav") || !strings.HasSuffix(v.Movie.Files[2], "track-02-keys.wav") {
+	if v.Movie.State != "ready" || len(v.Movie.Files) != 6 || !strings.HasSuffix(v.Movie.Files[1], "track-01-bass-001.wav") || !strings.HasSuffix(v.Movie.Files[5], "track-02-keys-002.wav") {
 		t.Fatal(v.Movie)
 	}
 	for i, channels := range [][]int{{0, 0}, {6}, {8, 3}} {
-		data, err := os.ReadFile(v.Movie.Files[i])
-		if err != nil || len(data) != 44+55*480*len(channels)*4 {
-			t.Fatal(i, len(data), err)
-		}
-		for c, physical := range channels {
-			if value := math.Float32frombits(binary.LittleEndian.Uint32(data[44+4*(17*len(channels)+c):])); value != float32(physical)/16 {
-				t.Fatal(i, c, value)
+		for j, periods := range []int{50, 5} {
+			data, err := os.ReadFile(v.Movie.Files[i+j*3])
+			if err != nil || len(data) != 44+periods*480*len(channels)*4 {
+				t.Fatal(i, len(data), err)
+			}
+			for c, physical := range channels {
+				if value := math.Float32frombits(binary.LittleEndian.Uint32(data[44+4*(17*len(channels)+c):])); value != float32(physical)/16 {
+					t.Fatal(i, c, value)
+				}
 			}
 		}
 	}

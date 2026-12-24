@@ -42,10 +42,23 @@ func (t *Take) FirstTick() (int64, error) {
 	return r.pics[0].State.Tick, nil
 }
 
+// MaxTrackFiles bounds the export manifest and agent response even when a
+// caller asks for very short parts on a wide interface.
+const MaxTrackFiles = 1024
+
 // WriteTracks writes only to a caller-owned staging directory. Multitrack
 // files contain the stereo program and separate, aligned unity-gain inputs.
 // A playback-only or mixed set yields just its recorded stereo mix.
 func (t *Take) WriteTracks(ctx context.Context, dir *os.Root, update func(Progress)) ([]string, error) {
+	return t.WriteTrackParts(ctx, dir, 0, update)
+}
+
+// WriteTrackParts caps the length of all tracks at the same journal packet.
+// Zero keeps automatic splitting at the largest safe stereo RIFF boundary.
+func (t *Take) WriteTrackParts(ctx context.Context, dir *os.Root, seconds float64, update func(Progress)) ([]string, error) {
+	if !ValidPartSeconds(seconds) {
+		return nil, errors.New("part_seconds must be zero or a multiple of half a second")
+	}
 	t.Stop()
 	<-t.done
 	if t.err != nil {
@@ -54,7 +67,16 @@ func (t *Take) WriteTracks(ctx context.Context, dir *os.Root, update func(Progre
 	if t.journal == nil || t.journal.Samples == 0 {
 		return nil, errors.New("no recorded audio")
 	}
-	return t.journal.writeTracks(ctx, dir, wavePartSamples(t.journal.Rate), update)
+	rate := t.journal.Rate
+	part := wavePartSamples(rate)
+	if seconds > 0 && seconds < float64(part)/float64(rate) {
+		part = int64(seconds*2) * (rate * packetFrames / FPS)
+	}
+	return t.journal.writeTracks(ctx, dir, part, update)
+}
+
+func ValidPartSeconds(seconds float64) bool {
+	return seconds >= 0 && !math.IsInf(seconds, 1) && math.Mod(seconds, .5) == 0
 }
 
 func (j *journal) writeTracks(ctx context.Context, dir *os.Root, part int64, update func(Progress)) ([]string, error) {
@@ -72,6 +94,9 @@ func (j *journal) writeTracks(ctx context.Context, dir *os.Root, part int64, upd
 		} else {
 			lanes = append(lanes, audioLane{name: "input-1", channels: 1, offset: 8}, audioLane{name: "input-2", channels: 1, offset: 12})
 		}
+	}
+	if (1+(j.Samples-1)/part)*int64(len(lanes)) > MaxTrackFiles {
+		return nil, fmt.Errorf("split would exceed %d WAV files; recover with longer parts or automatic splitting", MaxTrackFiles)
 	}
 	closeAll := func(sync bool) error {
 		var err error

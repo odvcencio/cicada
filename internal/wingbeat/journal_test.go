@@ -251,7 +251,10 @@ func TestJournalLongWAVBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	files, err := take.journal.writeTracks(t.Context(), root, 24000, nil)
+	if _, err := take.WriteTrackParts(t.Context(), root, .25, nil); err == nil {
+		t.Fatal("accepted a cut inside a packet")
+	}
+	files, err := take.WriteTrackParts(t.Context(), root, .5, nil)
 	if err != nil || len(files) != 9 || files[0] != "program-001.wav" || files[8] != "input-2-003.wav" {
 		t.Fatal(files, err)
 	}

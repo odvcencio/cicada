@@ -91,7 +91,9 @@ func cloneSourceChanges(files []SourceChange) []SourceChange {
 // Timeline pins the musical origin and tempo of an arrangement recording.
 // Raw PCM includes count-in/pre-roll; StartTick/EndTick define the usable punch.
 type Timeline struct {
-	Wingbeat          string                  `json:"wingbeat,omitempty"` // shared export id of synchronized takes
+	WingbeatParts     int                     `json:"wingbeatParts,omitempty"`
+	WingbeatSource    string                  `json:"wingbeatSource,omitempty"` // ordered source pins for resuming a split import
+	Wingbeat          string                  `json:"wingbeat,omitempty"`       // shared export id of synchronized takes
 	StartTick         int64                   `json:"startTick"`
 	EndTick           int64                   `json:"endTick"`
 	PlaybackStartTick int64                   `json:"playbackStartTick"`

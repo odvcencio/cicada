@@ -51,6 +51,7 @@ type visualCue struct {
 }
 
 type visualJob struct {
+	PartSeconds    float64               `json:"part_seconds,omitempty"`
 	RecordingID    string                `json:"recording_id,omitempty"`
 	SavedSamples   int64                 `json:"saved_samples,omitempty"`
 	Multitrack     bool                  `json:"multitrack,omitempty"`
@@ -295,6 +296,11 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 			refuse(409, "stale_job", "supply the recording movie id as take_id")
 			return
 		}
+		if req.PartSeconds != 0 && !v.job.Multitrack {
+			refuse(422, "part_seconds", "choose multitrack to split WAV files")
+			return
+		}
+		v.job.PartSeconds = req.PartSeconds
 		v.job.AudioOnly = req.Mode == "finish_audio"
 		v.take.Stop()
 		v.job.State = "rendering"

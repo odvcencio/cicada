@@ -200,7 +200,13 @@ func studioBridgeDo(method string, base studioConnection, endpoint string, sourc
 	if sourceRev != "" {
 		req.Header.Set("X-Cicada-Source-Revision", sourceRev)
 	}
-	resp, err := studioBridgeClient().Do(req)
+	client := studioBridgeClient()
+	// Placement and comping stream complete takes and sync to disk before a
+	// revision can be acknowledged. Keep the short deadline for other calls.
+	if edit, ok := payload.(soundRequest); ok && edit.Action == "wingbeat" && (edit.Mode == "place" || edit.Mode == "comp") {
+		client.Timeout = time.Hour
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, nil, err
 	}

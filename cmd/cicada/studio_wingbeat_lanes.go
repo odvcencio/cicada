@@ -17,7 +17,7 @@ import (
 
 	"m31labs.dev/cicada/audioasset"
 	edits "m31labs.dev/cicada/edit"
-	"m31labs.dev/cicada/host/capture"
+	"m31labs.dev/cicada/host/takejournal"
 	"m31labs.dev/cicada/internal/wingbeat"
 	"m31labs.dev/cicada/project"
 )
@@ -84,20 +84,24 @@ type inputLane struct {
 	Take     string           `json:"take_id,omitempty"`
 	File     string           `json:"file,omitempty"`
 	Selected []wingbeat.Punch `json:"selected,omitempty"`
-	asset    project.Asset
+	Files    []string         `json:"files,omitempty"`
+	parts    []project.Asset
 }
 type laneGroup struct {
-	ID       string          `json:"id"`
-	Plan     string          `json:"plan_id,omitempty"`
-	Date     int64           `json:"created"`
-	Start    int64           `json:"start"`
-	End      int64           `json:"end"`
-	Rate     int             `json:"sample_rate"`
-	Punch    *wingbeat.Punch `json:"punch,omitempty"`
-	Tracks   []inputLane     `json:"tracks"`
-	Retained bool            `json:"retained"`
-	Legacy   bool            `json:"legacy,omitempty"`
-	Error    string          `json:"error,omitempty"`
+	Parts      int             `json:"parts"`
+	Frames     int64           `json:"frames"`
+	PartFrames []int64         `json:"part_frames,omitempty"`
+	ID         string          `json:"id"`
+	Plan       string          `json:"plan_id,omitempty"`
+	Date       int64           `json:"created"`
+	Start      int64           `json:"start"`
+	End        int64           `json:"end"`
+	Rate       int             `json:"sample_rate"`
+	Punch      *wingbeat.Punch `json:"punch,omitempty"`
+	Tracks     []inputLane     `json:"tracks"`
+	Retained   bool            `json:"retained"`
+	Legacy     bool            `json:"legacy,omitempty"`
+	Error      string          `json:"error,omitempty"`
 }
 type laneStatus struct {
 	Schema         string       `json:"schema"`
@@ -146,21 +150,9 @@ func (g *laneGroup) scan(dir *os.Root, p *project.Project) error {
 		// Earlier Wingbeat exports have no transport origin. Require an explicit
 		// placement and show the assumed zero origin before the first write.
 		g.Legacy = true
-		doc.Files = []string{"program.wav"}
-		d, err := dir.Open(".")
+		doc.Files, err = legacyLaneFiles(dir)
 		if err != nil {
 			return err
-		}
-		defer d.Close()
-		names, err := d.Readdirnames(132)
-		if err != nil && err != io.EOF {
-			return err
-		}
-		slices.Sort(names)
-		for _, name := range names {
-			if inputFile.MatchString(name) {
-				doc.Files = append(doc.Files, name)
-			}
 		}
 	} else if err != nil {
 		return err
@@ -171,19 +163,16 @@ func (g *laneGroup) scan(dir *os.Root, p *project.Project) error {
 			return fmt.Errorf("invalid recording metadata")
 		}
 	}
-	if len(doc.Files) < 2 || len(doc.Files) > capture.MaxInputChannels+1 || doc.Files[0] != "program.wav" {
-		return fmt.Errorf("choose an unsplit multitrack export")
+	stamps, err := g.scanParts(dir, p, doc.Files)
+	if err != nil {
+		return err
 	}
-	h, err := readLaneHeader(dir, "program.wav")
-	if err != nil || h.Channels != 2 {
-		return fmt.Errorf("missing stereo program")
-	}
-	g.Start, g.Rate, g.Punch = doc.Start, h.RateHz, doc.Punch
+	g.Start, g.Punch = doc.Start, doc.Punch
 	clock, err := project.NewTempoMap(p.MeterMap(), g.Rate, int64(p.TempoMilli), project.SongTempoChanges(p))
 	if err != nil {
 		return err
 	}
-	end := clock.SampleAtTick(g.Start) + h.Frames
+	end := clock.SampleAtTick(g.Start) + g.Frames
 	g.End = min(studioArrangementEnd(p), clock.TickAtSample(end))
 	if clock.SampleAtTick(g.End) > end {
 		g.End--
@@ -194,35 +183,7 @@ func (g *laneGroup) scan(dir *os.Root, p *project.Project) error {
 	if doc.Clock != "" && doc.Clock != laneClock(p) {
 		return fmt.Errorf("restore the recorded tempo and meter before placing takes")
 	}
-	var stamps []int64
-	seen := map[string]bool{}
-	width := 0
-	for _, file := range doc.Files[1:] {
-		parts := inputFile.FindStringSubmatch(file)
-		if parts == nil {
-			return fmt.Errorf("invalid or split input WAV")
-		}
-		name := laneTarget(p, parts[1]+parts[2])
-		if seen[name] {
-			return fmt.Errorf("two inputs target %s", name)
-		}
-		seen[name] = true
-		hdr, err := readLaneHeader(dir, file)
-		if err != nil {
-			return err
-		}
-		width += hdr.Channels
-		if width > capture.MaxInputChannels || hdr.Frames != h.Frames || hdr.RateHz != h.RateHz {
-			return fmt.Errorf("unaligned input %s", file)
-		}
-		info, err := dir.Stat(file)
-		if err != nil {
-			return err
-		}
-		stamps = append(stamps, info.ModTime().UnixNano())
-		g.Tracks = append(g.Tracks, inputLane{Track: name, File: file, Channels: hdr.Channels, asset: project.Asset{Format: "wav", Frames: h.Frames, Channels: hdr.Channels, RateHz: g.Rate}})
-	}
-	g.Plan = bindingDigest([]any{g.ID, doc, g.Tracks, h, stamps})
+	g.Plan = bindingDigest([]any{g.ID, doc, g.Tracks, g.Rate, g.PartFrames, stamps})
 	return nil
 }
 func (s *studio) laneGroups(p *project.Project, source []byte) ([]*laneGroup, error) {
@@ -239,7 +200,7 @@ func (s *studio) laneGroups(p *project.Project, source []byte) ([]*laneGroup, er
 		g := groups[id]
 		from, to := t.Coverage()
 		if g == nil {
-			g = &laneGroup{ID: id, Start: from, End: to, Rate: t.Rate, Date: t.Created.UnixMilli(), Retained: true}
+			g = &laneGroup{ID: id, Parts: max(1, t.Timeline.WingbeatParts), Frames: int64(t.Frames), Start: from, End: to, Rate: t.Rate, Date: t.Created.UnixMilli(), Retained: true}
 			groups[id] = g
 		}
 		lane := inputLane{Track: t.Track, Channels: t.Channels, Take: t.ID}
@@ -348,6 +309,10 @@ func (s *studio) laneStatus() (laneStatus, error) {
 // Both the private Studio route and studio_sound enter the normal four-field
 // write gate. Replaying a receipt never scans an export or copies PCM again.
 func (s *studio) wingbeatRequest(w http.ResponseWriter, r *http.Request, req soundRequest) {
+	if req.PartSeconds != 0 && (!wingbeat.ValidPartSeconds(req.PartSeconds) || (req.Mode != "finish" && req.Mode != "finish_audio" && req.Mode != "recover" && req.Mode != "recover_audio")) {
+		studioPluginError(w, 422, "part_seconds", "use part_seconds in half-second steps when finishing or recovering multitrack audio")
+		return
+	}
 	switch req.Mode {
 	case "lanes":
 		doc, err := s.laneStatus()
@@ -393,20 +358,29 @@ func (s *studio) retainLanes(g *laneGroup, p *project.Project, revision string) 
 	}
 	for i := range g.Tracks {
 		lane := &g.Tracks[i]
-		a := &lane.asset
-		a.Path = filepath.ToSlash(filepath.Join(path, lane.File))
-		f, err := root.Open(a.Path)
-		if err != nil {
-			return err
-		}
-		a.SHA256, err = audioasset.SHA256(f)
-		f.Close()
-		if err != nil {
-			return err
+		for j := range lane.parts {
+			a := &lane.parts[j]
+			a.Path = filepath.ToSlash(filepath.Join(path, lane.Files[j]))
+			f, err := root.Open(a.Path)
+			if err != nil {
+				return err
+			}
+			a.SHA256, err = audioasset.SHA256(f)
+			f.Close()
+			if err != nil {
+				return err
+			}
 		}
 		if lane.Take != "" {
 			prev, err := s.takes.Get(lane.Take)
-			if err != nil || prev.Asset.SHA256 != a.SHA256 || prev.Timeline.StartTick != g.Start {
+			if err != nil || prev.Timeline == nil || prev.Timeline.StartTick != g.Start {
+				return fmt.Errorf("retained lane %s changed", lane.Track)
+			}
+			pin := prev.Asset.SHA256
+			if prev.Timeline.WingbeatSource != "" {
+				pin = prev.Timeline.WingbeatSource
+			}
+			if pin != takejournal.LanePin(lane.parts) {
 				return fmt.Errorf("export changed since retaining %s", lane.Track)
 			}
 		}
@@ -416,7 +390,7 @@ func (s *studio) retainLanes(g *laneGroup, p *project.Project, revision string) 
 		if lane.Take != "" {
 			continue
 		}
-		t, err := s.takes.ImportLane(lane.Track, revision, *timeline, lane.asset)
+		t, err := s.takes.ImportLaneParts(lane.Track, revision, *timeline, lane.parts)
 		if err != nil {
 			return err
 		}
