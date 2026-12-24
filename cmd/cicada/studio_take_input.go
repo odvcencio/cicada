@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"io"
+
+	"m31labs.dev/cicada/host/capture"
 )
 
 type studioTakeInputOpener func(io.Reader, studioAudioOptions, string, int) (studioAudioDevice, error)
@@ -42,7 +44,7 @@ func (t *studioTransport) prepareTakeInput() (int, int, error) {
 		}
 		return 0, 0, fmt.Errorf("instrument input 2 is unavailable on this device")
 	}
-	if actual.InputChannels < 1 || actual.InputChannels > 2 || actual.SampleRate != rate || actual.PeriodFrames < 1 || actual.PeriodFrames > 8192 {
+	if actual.InputChannels < 1 || actual.InputChannels > capture.MaxInputChannels || actual.SampleRate != rate || actual.PeriodFrames < 1 || actual.PeriodFrames > 8192 {
 		if opened {
 			_ = t.audio.Close()
 			t.audio = nil
@@ -52,7 +54,7 @@ func (t *studioTransport) prepareTakeInput() (int, int, error) {
 		}
 		return 0, 0, fmt.Errorf("capture requires mono/stereo input at the selected %d Hz", rate)
 	}
-	return rate, actual.InputChannels, nil
+	return rate, min(2, actual.InputChannels), nil
 }
 
 // Allocate at least one second of writer headroom for the actual callback

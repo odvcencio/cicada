@@ -34,6 +34,10 @@ type DevicePosition struct {
 	Valid               bool
 }
 
+// MaxInputChannels bounds native capture and the buffers allocated before
+// the first callback. A single take still receives a mono or stereo selection.
+const MaxInputChannels = 64
+
 type ChannelLayout uint8
 
 const (

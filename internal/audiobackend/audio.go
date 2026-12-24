@@ -274,8 +274,8 @@ func audioConfigError(config Config) error {
 	if config.SampleRate <= 0 || config.Channels < 1 || config.Channels > 2 || config.FramesPerPeriod <= 0 {
 		return fmt.Errorf("audio format must have a positive sample rate and period, with 1 or 2 output channels")
 	}
-	if config.CaptureChannels < 0 || config.CaptureChannels > 2 {
-		return fmt.Errorf("audio capture must request 0, 1, or 2 channels")
+	if config.CaptureChannels < 0 || config.CaptureChannels > capture.MaxInputChannels {
+		return fmt.Errorf("audio capture must request 0 through %d channels", capture.MaxInputChannels)
 	}
 	return nil
 }

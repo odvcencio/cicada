@@ -94,7 +94,7 @@ func studioAudioSampleRate(backendName string, options studioAudioOptions) (int,
 	}
 	captureChannels := 0
 	if options.InputEnabled && studioInputAccessError(backend) == nil {
-		captureChannels = 2
+		captureChannels = capture.MaxInputChannels
 	}
 	return backend.SampleRate(audiobackend.Config{
 		Channels: 2, FramesPerPeriod: options.PeriodFrames,
@@ -152,7 +152,7 @@ func openStudioAudioBackend(source io.Reader, options studioAudioOptions, backen
 		if err := studioInputAccessError(backend); err != nil {
 			inputWarning = err.Error() + "; playback is running without recording input."
 		} else {
-			captureChannels = 2
+			captureChannels = capture.MaxInputChannels
 		}
 	}
 	session := &backendStudioAudio{
@@ -324,8 +324,15 @@ func (a *backendStudioAudio) captureInput(b capture.Block, input [][]float32) {
 		if mode > 0 && len(input) >= 2 {
 			ch := int(mode - 1)
 			selected := [2][]float32{input[ch], input[ch]}
+			b.Layout = capture.LayoutStereo
 			a.periodCapture.Capture(b, selected[:])
 		} else {
+			// Individual scene and vocal takes retain their original layout.
+			// Wingbeat reads the full device period independently.
+			if len(input) > 2 {
+				input = input[:2]
+				b.Layout = capture.LayoutStereo
+			}
 			a.periodCapture.Capture(b, input)
 		}
 	}
@@ -499,7 +506,7 @@ func (a *backendStudioAudio) ArmCapture(recorder *capture.Recorder) error {
 	if a.actual.CaptureChannels == 0 && a.startupWarning != "" {
 		return fmt.Errorf("%s", a.startupWarning)
 	}
-	if !recorder.FormatFits(a.actual.FramesPerPeriod, a.actual.CaptureChannels) {
+	if !recorder.FormatFits(a.actual.FramesPerPeriod, min(2, a.actual.CaptureChannels)) {
 		return fmt.Errorf("capture ring must match the device's mono/stereo input and actual period")
 	}
 	if a.Armed() {

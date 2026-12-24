@@ -21,13 +21,9 @@ const (
 	filterPhases = 512
 )
 
-type inputFrame struct {
-	left, right float32
-	nano        int64
-}
-
 type rateBridge struct {
-	ring          []inputFrame
+	ring          [][]float32
+	nanos         []int64
 	mask          int64
 	written, free atomic.Int64
 	lost          atomic.Uint64
@@ -50,10 +46,11 @@ func newRateBridge(input, output tymbal.Actual) *rateBridge {
 	for size < 4*target {
 		size *= 2
 	}
-	b := &rateBridge{inRate: input.SampleRate, outRate: output.SampleRate, nominal: ratio, target: float64(target), ring: make([]inputFrame, size), mask: int64(size - 1)}
+	b := &rateBridge{inRate: input.SampleRate, outRate: output.SampleRate, nominal: ratio, target: float64(target), ring: make([][]float32, input.InChannels), nanos: make([]int64, size), mask: int64(size - 1)}
 	b.samples = make([][]float32, input.InChannels)
 	for i := range b.samples {
 		b.samples[i] = make([]float32, output.Period)
+		b.ring[i] = make([]float32, size)
 	}
 	// Blackman-windowed sinc, normalized per phase for unity DC gain.
 	cutoff := .92 * min(1, 1/ratio)
@@ -79,25 +76,39 @@ func newRateBridge(input, output tymbal.Actual) *rateBridge {
 
 func (b *rateBridge) capture(t tymbal.Time, in, _ [][]float32) {
 	w := b.written.Load()
+	if len(in) != len(b.ring) || len(in) == 0 {
+		b.discontinuity.Store(true)
+		b.lost.Add(1)
+		return
+	}
 	n := len(in[0])
 	b.inputDrops.Store(t.Dropouts)
 	if t.Discontinuity {
 		b.discontinuity.Store(true)
 	}
-	if w+int64(n)-b.free.Load() > int64(len(b.ring)) {
+	if w+int64(n)-b.free.Load() > int64(len(b.nanos)) {
 		b.discontinuity.Store(true)
 		b.lost.Add(1)
 		return
 	}
-	for i, x := range in[0] {
-		f := inputFrame{left: x}
-		if len(in) > 1 {
-			f.right = in[1][i]
+	// Publish all channels together. Every channel uses exactly the same
+	// fractional cursor, drift adjustment and timestamp.
+	start := int(w & b.mask)
+	for ch, src := range in {
+		if len(src) != n {
+			b.discontinuity.Store(true)
+			b.lost.Add(1)
+			return
 		}
-		if t.InputNano != 0 {
-			f.nano = t.InputNano + int64(i)*1e9/int64(b.inRate)
+		count := copy(b.ring[ch][start:], src)
+		copy(b.ring[ch], src[count:])
+	}
+	for i := range n {
+		nano := t.InputNano
+		if nano != 0 {
+			nano += int64(i) * 1e9 / int64(b.inRate)
 		}
-		b.ring[(w+int64(i))&b.mask] = f
+		b.nanos[(w+int64(i))&b.mask] = nano
 	}
 	b.written.Store(w + int64(n))
 }
@@ -129,19 +140,16 @@ func (b *rateBridge) read(t *tymbal.Time) {
 		t.Discontinuity = true
 		b.primed = false
 	} else {
-		t.InputNano = b.ring[int64(b.position)&b.mask].nano
+		t.InputNano = b.nanos[int64(b.position)&b.mask]
 		for i := 0; i < n; i++ {
 			center := int64(b.position)
 			kernel := &b.table[int((b.position-float64(center))*filterPhases)]
-			var l, r float32
-			for k, h := range kernel {
-				x := &b.ring[(center-filterTaps/2+1+int64(k))&b.mask]
-				l += h * x.left
-				r += h * x.right
-			}
-			b.samples[0][i] = l
-			if len(b.samples) > 1 {
-				b.samples[1][i] = r
+			for ch, src := range b.ring {
+				var value float32
+				for k, h := range kernel {
+					value += h * src[(center-filterTaps/2+1+int64(k))&b.mask]
+				}
+				b.samples[ch][i] = value
 			}
 			b.position += step
 		}

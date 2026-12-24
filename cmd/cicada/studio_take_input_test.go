@@ -7,8 +7,8 @@ import (
 )
 
 func TestNativeTakeArmUsesNegotiatedInputLayout(t *testing.T) {
-	for _, channels := range []int{1, 2} {
-		t.Run(map[int]string{1: "mono", 2: "stereo"}[channels], func(t *testing.T) {
+	for _, channels := range []int{1, 2, 8} {
+		t.Run(map[int]string{1: "mono", 2: "stereo", 8: "interface"}[channels], func(t *testing.T) {
 			s := newTakeStudio(t, t.TempDir())
 			s.transport.sampleRate = 48000
 			s.transport.audioNull = true
@@ -29,10 +29,10 @@ func TestNativeTakeArmUsesNegotiatedInputLayout(t *testing.T) {
 				t.Fatal(err)
 			}
 			take, err := s.takes.Get(result.ActiveCapture)
-			if err != nil || take.Channels != channels || take.Rate != 48000 || opens != 1 || device.starts != 1 {
+			if err != nil || take.Channels != min(2, channels) || take.Rate != 48000 || opens != 1 || device.starts != 1 {
 				t.Fatalf("negotiated format not used: take=%+v opens=%d starts=%d err=%v", take, opens, device.starts, err)
 			}
-			if s.captureRecorder == nil || !s.captureRecorder.FormatFits(256, channels) {
+			if s.captureRecorder == nil || !s.captureRecorder.FormatFits(256, min(2, channels)) {
 				t.Fatal("ring does not match the opened device")
 			}
 		})

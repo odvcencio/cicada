@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 
+	"m31labs.dev/cicada/host/capture"
 	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/internal/audiobackend"
 	"m31labs.dev/cicada/internal/wingbeat"
@@ -80,7 +81,7 @@ func (d wingbeatInputDevice) fromDevices(devices []studioAudioDeviceInfo, opts s
 	var in, out int
 	for _, dev := range devices {
 		if dev.Inputs > 0 && ((opts.InputDevice == "" && dev.DefaultInput) || (opts.InputDevice != "" && dev.ID == opts.InputDevice)) {
-			d.Name, d.Channels = dev.Name, min(2, dev.Inputs)
+			d.Name, d.Channels = dev.Name, min(capture.MaxInputChannels, dev.Inputs)
 			in = dev.SampleRate
 		}
 		if dev.Outputs > 0 && ((opts.OutputDevice == "" && dev.DefaultOutput) || (opts.OutputDevice != "" && dev.ID == opts.OutputDevice)) {
