@@ -11,7 +11,7 @@ import (
 func TestWingbeatInStudioShell(t *testing.T) {
 	address, client, _ := testApp(t)
 	body := getPage(t, client, address+"/studio")
-	for _, s := range []string{`aria-controls="wingbeat"`, `id="wb-frame"`, `id="wb-full"`, `id="wb-position"`, `id="wb-input"`, `id="wb-gain"`, `id="wb-record"`, `id="wb-export"`, `id="wb-separate"`, `id="wb-routing"`, `id="wb-route-left"`, `id="wb-route-right"`, `id="wb-audio"`, `id="wb-recovery"`, `id="wb-recover-audio"`, `id="wb-files"`, `src="/wingbeat.js"`, `href="/wingbeat.css"`} {
+	for _, s := range []string{`aria-controls="wingbeat"`, `id="wb-frame"`, `id="wb-full"`, `id="wb-position"`, `id="wb-input"`, `id="wb-gain"`, `id="wb-record"`, `id="wb-export"`, `id="wb-separate"`, `id="wb-routing"`, `id="wb-lane-apply"`, `id="wb-punch-from"`, `id="wb-route-left"`, `id="wb-route-right"`, `id="wb-audio"`, `id="wb-recovery"`, `id="wb-recover-audio"`, `id="wb-files"`, `src="/wingbeat.js"`, `href="/wingbeat.css"`} {
 		if !strings.Contains(body, s) {
 			t.Errorf("missing %s", s)
 		}

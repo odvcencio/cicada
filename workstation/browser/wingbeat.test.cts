@@ -212,6 +212,73 @@ test(
     assert.equal(wav.length, 44 + 8 * recovered.saved_samples);
     assert.deepEqual(fs.readFileSync(path.join(cwd, "main.cicada")), score);
 
+    // Reuse this test's recovered WAV as an older two-track export.
+    // The real Studio write gate, take journal and waveform API handle it.
+    const id = "ABCD2345EFGH2345IJKL2345MN";
+    const set = path.join(exportsDir, "wingbeat-" + id);
+    fs.mkdirSync(set);
+    for (const file of ["program.wav", "track-01-Keys.wav", "track-02-Room.wav"])
+      fs.writeFileSync(path.join(set, file), wav);
+    await page.locator("#wb-lane-toggle").click();
+    const apply = page.locator("#wb-lane-apply");
+    const expectPanel = async (el: typeof apply) =>
+      el.waitFor({ timeout: 10000 }).catch(async (e) => {
+        throw Error((await page.locator("#wb-lane-detail").innerText()) + " " + e);
+      });
+    await expectPanel(page.locator("#wb-lane-apply:enabled"));
+    assert.equal(await page.locator("#wb-lane-group").inputValue(), id);
+    await apply.click();
+    await expectPanel(page.locator("#wb-lane-detail", { hasText: "Placed in arrangement" }));
+    const rail = page.locator(".wb-rail").first();
+    await rail.locator('canvas[data-ready="true"]').waitFor({ timeout: 10000 });
+    const box = await rail.boundingBox();
+    await page.mouse.move(box.x + box.width * 0.25, box.y + 15);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.75, box.y + 15, { steps: 6 });
+    await page.mouse.up();
+    const a = Number(await page.locator("#wb-lane-from").inputValue()),
+      b = Number(await page.locator("#wb-lane-to").inputValue());
+    assert.ok(a > 0 && b > a);
+    await page.locator("#wb-lane-gain").fill("-3");
+    if (env.CICADA_LANES_UI) await page.locator("#wingbeat").screenshot({ path: env.CICADA_LANES_UI });
+    await apply.click();
+    await expectPanel(page.locator("#wb-lane-detail", { hasText: "Comp saved" }));
+    const retained = agent({ mode: "lanes" }).groups.find((g) => g.id === id);
+    assert.equal(retained.tracks.length, 2);
+    for (const lane of retained.tracks) assert.deepEqual(lane.selected[1], { from: a, to: b });
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(retained.tracks.some((t) => t.track === "keys-in"));
+    assert.equal(await page.locator("#wb-lane-from").inputValue(), String(a));
+    assert.equal(await page.locator("#wb-lane-to").inputValue(), String(b));
+    assert.equal(await page.locator("#wb-lane-gain").inputValue(), "-3");
+    await page.locator("#wb-lane-scope").selectOption("keys-in");
+    await page.locator("#wb-lane-gain").fill("-6");
+    await apply.click();
+    await expectPanel(page.locator("#wb-lane-apply:enabled"));
+    await expectPanel(page.locator("#wb-lane-detail", { hasText: "Comp saved" }));
+    await rail.locator('canvas[data-ready="true"]').waitFor();
+    assert.equal(await page.locator("#wb-lane-scope").inputValue(), "keys-in");
+    assert.equal(await page.locator("#wb-lane-gain").inputValue(), "-6");
+    const phrases = fs
+      .readFileSync(path.join(cwd, "main.cicada"), "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("// cicada-vocal-comp "))
+      .map((line) => JSON.parse(line.slice("// cicada-vocal-comp ".length)));
+    assert.equal(phrases.length, 2);
+    for (const phrase of phrases) {
+      const seg = phrase.segments[1];
+      assert.equal(seg.startTick, a);
+      assert.equal(seg.endTick, b);
+      assert.equal(seg.gainDB, phrase.track === "keys-in" ? -6 : -3);
+    }
+    assert.equal(await page.locator(".wb-lane.excluded").count(), 1);
+    assert.ok(await page.locator("#wb-lanes").evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await apply.scrollIntoViewIfNeeded();
+    if (env.CICADA_LANES_PHONE)
+      await page.locator("#wingbeat").screenshot({ path: env.CICADA_LANES_PHONE });
+    await page.locator("#wb-lane-toggle").click();
+    await page.setViewportSize({ width: 1390, height: 900 });
+
     // The null transport has no physical input. Exercise the UI separately
     // with an eight-channel inventory and inspect the outgoing record request.
     const fixture = agent();
@@ -252,7 +319,11 @@ test(
           input: {
             source: routed ? "routed" : posted.input,
             ...(routed
-              ? { routes: fixture.routing.tracks.filter((t) => t.armed), track_peaks: [0.45, 0.25] }
+              ? {
+                  routes: fixture.routing.tracks.filter((t) => t.armed),
+                  track_peaks: [0.45, 0.25],
+                  punch: { from: posted.from, to: posted.to },
+                }
               : {}),
             gain: posted.input_gain,
             timing: "reported",
@@ -335,12 +406,18 @@ test(
     if (env.CICADA_WINGBEAT_ROUTES_MOBILE)
       await page.locator("#wingbeat").screenshot({ path: env.CICADA_WINGBEAT_ROUTES_MOBILE });
     await page.setViewportSize({ width: 1390, height: 900 });
+    await page.locator("#wb-punch-on").check();
+    await page.locator("#wb-punch-from").fill("240");
+    await page.locator("#wb-punch-to").fill("840");
     const revision = fixture.routing.revision;
     await record.click();
     await row("Keys").locator("meter").waitFor();
     assert.equal(posted.mode, "multitrack");
     assert.equal(posted.input, undefined);
     assert.equal(posted.revision, revision);
+    assert.equal(posted.from, 240);
+    assert.equal(posted.to, 840);
+    assert.match(await page.locator("#wb-device").innerText(), /240–840 ticks/);
     assert.equal(await row("Room").locator("meter").isVisible(), false);
     assert.equal(await row("Vocal").locator(".wb-arm").isDisabled(), true);
     if (env.CICADA_WINGBEAT_ROUTES_UI)

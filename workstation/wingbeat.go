@@ -96,6 +96,9 @@ func wingbeatPanel() gosx.Node {
 	button := func(id, label string) gosx.Node {
 		return el("button", gosx.Attrs(a("type", "button"), a("id", "wb-"+id)), text(label))
 	}
+	number := func(id, value, step string) gosx.Node {
+		return el("input", gosx.Attrs(a("id", "wb-"+id), a("type", "number"), a("step", step), a("value", value), a("data-studio-view-control", "")))
+	}
 	selectPreset := func(side string) gosx.Node {
 		return el("label", gosx.Attrs(a("class", "wb-preset")), text(side), item("select", "preset-"+side))
 	}
@@ -138,7 +141,27 @@ func wingbeatPanel() gosx.Node {
 				button("route-save", "Add track"), button("route-clear", "Cancel edit"),
 			),
 		),
+		el("div", gosx.Attrs(a("id", "wb-punch"), gosx.BoolAttr("hidden")),
+			item("label", "punch-label", el("input", gosx.Attrs(a("type", "checkbox"), a("id", "wb-punch-on"), a("data-studio-view-control", ""))), text("Punch in")),
+			item("label", "punch-start", text("In"), number("punch-from", "0", "1")),
+			item("label", "punch-end", text("Out"), number("punch-to", "960", "1")),
+			item("span", "punch-info", text("Song ticks · Keep the full pass, select only the punch")),
+		),
+		el("section", gosx.Attrs(a("id", "wb-lanes"), a("aria-label", "Synced take lanes"), gosx.BoolAttr("hidden")),
+			item("div", "lane-head", item("strong", "lane-title", text("Take lanes")), item("select", "lane-group"), item("span", "lane-rate"), button("lane-refresh", "Refresh")),
+			item("div", "lane-rows"),
+			item("div", "lane-form",
+				item("label", "lane-target", text("Apply to"), item("select", "lane-scope")),
+				item("label", "lane-start", text("In"), number("lane-from", "0", "1")),
+				item("label", "lane-end", text("Out"), number("lane-to", "960", "1")),
+				item("label", "lane-db", text("Gain dB"), number("lane-gain", "0", "0.1")),
+				item("label", "lane-ms", text("Crossfade ms"), number("lane-fade", "5", "1")),
+				button("lane-apply", "Place in arrangement"),
+			),
+			el("div", gosx.Attrs(a("role", "status"), a("id", "wb-lane-detail"))),
+		),
 		item("div", "delivery",
+			el("button", gosx.Attrs(a("id", "wb-lane-toggle"), a("type", "button"), a("aria-expanded", "false"), a("aria-controls", "wb-lanes")), text("Take lanes")),
 			button("refresh", "Recovery"),
 			item("label", "sweep-label", el("input", gosx.Attrs(a("type", "checkbox"), a("id", "wb-sweep"))), text("Sweep to B")),
 			el("span", gosx.Attrs(a("id", "wb-status"), a("role", "status")), text("Connecting to Studio…")),

@@ -748,7 +748,7 @@ your interface in **Audio**, enable input and apply the settings.
    `program.wav`, `track-01-Vocal.wav` and `track-02-Keys.wav`.
 
 Track names can match score tracks or identify new recording tracks.
-The WAVs stay separate from the score. **Edit** changes an assignment
+Export leaves the score alone. **Edit** changes an assignment
 and disarms it on save. **Remove** clears the assignment. Routing stays
 with this score, input device and channel count on this computer.
 Reopening Studio starts with all tracks disarmed. Routing stays fixed
@@ -759,6 +759,46 @@ Cicada accepts up to 64 inputs from one native interface. Arm up to
 operating system may expose fewer channels than the physical interface
 has. The headphone monitor and individual vocal and scene takes still use
 the first input pair. To capture a different input, use Wingbeat.
+
+### Edit synchronized takes
+
+Record two passes with the same input names, then use the middle
+of the second pass for both tracks.
+
+1. In **Wingbeat**, finish the first multitrack recording. Open
+   **Take lanes**, select the export and check its target tracks.
+   Choose **Place in arrangement**. Studio keeps one dry Session take
+   per track. It creates missing audio tracks and converts a song of
+   scenes to an arrangement. The stereo program stays out of the score.
+2. To punch in on the second pass, select **Playback + armed tracks**
+   or an input with **Separate WAVs**. Check **Punch in** and enter
+   the start and end in song ticks. For example, 960 to 1920 selects
+   the second quarter note of the song. Play through both boundaries.
+   Finish the recording and place it. Only the selected range changes.
+   Recording continues until you finish. Both sides of the punch stay
+   available for trimming and crossfades.
+3. In **Take lanes**, choose either retained pass. The green bars show
+   which parts are in the current comp. Drag across a waveform or type
+   the **In** and **Out** ticks. A selection includes its first tick and
+   stops just before the last. **All tracks** switches the pass together.
+   Choose a single track to replace just its phrase.
+4. Adjust **Gain dB** and **Crossfade ms**, then choose **Comp selection**.
+   A crossfade uses the audio available on both sides of a cut.
+   Each placement or comp is one Undo step. You can also edit the
+   retained phrases in **Takes**. The original recordings stay intact.
+
+Track names become lowercase. An instrument named `bass` keeps playing
+and the recording goes to `bass-in`. The first recorded transport tick
+anchors all tracks. A seek or loop during recording stays in the linear
+performance. Older exports without timing metadata start at tick zero.
+Studio reads complete, unsplit multitrack folders in `exports/` beside
+the score. After placement, it uses the retained copies in the project.
+
+Use the recorded tempo, meter and sample rate. Stereo comps preserve
+both channels and use fixed timing. A printed comp can contain up to
+64 MiB of sample data, about 175 seconds of stereo or 350 seconds of
+mono at 48 kHz. For a long recording, choose a shorter range before
+placement. The project playback limits also apply.
 
 ### Recover an interrupted set
 

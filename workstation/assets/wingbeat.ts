@@ -14,6 +14,7 @@ type TrackRoute = { track: string; channel: number; right?: number; gain: number
 type InputTrack = TrackRoute & { armed: boolean };
 type Routing = { revision: string; tracks: InputTrack[]; max_channels: number; error?: string };
 type RecordedInput = {
+  punch?: { from: number; to: number };
   routes?: TrackRoute[];
   track_peaks?: number[];
   source: string;
@@ -191,6 +192,7 @@ function mountWingbeat(dialog: HTMLElement) {
     routeSource = "",
     editingTrack = "";
   function openRouting(on: boolean) {
+    if (on) openLanes(false);
     routingPanel.hidden = !on;
     routesButton.setAttribute("aria-expanded", String(on));
     dialog.classList.toggle("routing", on);
@@ -337,6 +339,273 @@ function mountWingbeat(dialog: HTMLElement) {
     }
   };
 
+  type TickRange = { from: number; to: number };
+  type Lane = { track: string; file?: string; channels: number; take_id?: string; selected?: TickRange[] };
+  type Group = {
+    id: string;
+    plan_id?: string;
+    created: number;
+    start: number;
+    end: number;
+    sample_rate: number;
+    punch?: TickRange;
+    tracks: Lane[];
+    retained: boolean;
+    legacy?: boolean;
+    error?: string;
+  };
+  type LaneState = { revision: string; source_revision: string; generation: string; groups: Group[] };
+  const lanePanel = node("lanes"),
+    laneToggle = node<HTMLButtonElement>("lane-toggle"),
+    laneGroup = node<HTMLSelectElement>("lane-group"),
+    laneScope = node<HTMLSelectElement>("lane-scope"),
+    laneFrom = node<HTMLInputElement>("lane-from"),
+    laneTo = node<HTMLInputElement>("lane-to"),
+    laneGain = node<HTMLInputElement>("lane-gain"),
+    laneFade = node<HTMLInputElement>("lane-fade"),
+    laneApply = node<HTMLButtonElement>("lane-apply"),
+    laneRefresh = node<HTMLButtonElement>("lane-refresh"),
+    laneDetail = node("lane-detail"),
+    laneRows = node("lane-rows"),
+    punchOn = node<HTMLInputElement>("punch-on"),
+    punchFrom = node<HTMLInputElement>("punch-from"),
+    punchTo = node<HTMLInputElement>("punch-to");
+  let laneDoc: LaneState | undefined,
+    loadingLanes = false;
+  const currentGroup = () => laneDoc?.groups.find((g) => g.id === laneGroup.value);
+  laneGroup.setAttribute("aria-label", "Recording pass");
+  laneGain.min = "-24";
+  laneGain.max = "18";
+  laneFade.min = "0";
+  laneFade.max = "100";
+  for (const el of [laneGroup, laneScope]) el.setAttribute("data-studio-view-control", "");
+  function laneLock() {
+    const group = currentGroup(),
+      locked = command || recording || active?.movie.state === "rendering" || loadingLanes;
+    laneToggle.disabled = locked && lanePanel.hidden;
+    laneRefresh.disabled = locked;
+    laneGroup.disabled = locked || !group;
+    laneScope.disabled = locked || !group?.retained;
+    for (const el of [laneFrom, laneTo, laneGain, laneFade, laneApply])
+      el.disabled = locked || !group || !!group.error;
+  }
+  function showPunch() {
+    const on = input.value === "routed" || (!!input.value && separate.checked);
+    node("punch").hidden = !on || recording;
+    punchOn.disabled = command || recording;
+    for (const el of [punchFrom, punchTo]) el.disabled = !punchOn.checked || command || recording;
+  }
+  punchOn.onchange = separate.onchange = showPunch;
+
+  function highlight() {
+    const g = currentGroup();
+    if (!g) return;
+    const frac = (v: number) => Math.max(0, Math.min(1, (v - g.start) / (g.end - g.start)));
+    const a = frac(laneFrom.valueAsNumber),
+      b = frac(laneTo.valueAsNumber);
+    laneRows.style.setProperty("--wb-in", 100 * a + "%");
+    laneRows.style.setProperty("--wb-width", 100 * Math.max(0, b - a) + "%");
+    for (const row of laneRows.querySelectorAll<HTMLElement>(".wb-lane")) {
+      row.classList.toggle("excluded", !!laneScope.value && laneScope.value !== row.dataset.name);
+    }
+  }
+  laneFrom.oninput = laneTo.oninput = laneScope.onchange = highlight;
+  async function waveform(canvas: HTMLCanvasElement, id: string) {
+    try {
+      const res = await fetch("/api/takes/" + encodeURIComponent(id) + "/waveform?bins=768");
+      if (!res.ok) throw Error();
+      const { peaks, peak } = (await res.json()) as { peaks: [number, number][]; peak: number };
+      if (!canvas.isConnected) return;
+      canvas.width = peaks.length;
+      canvas.height = 80;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = "#93f0d3";
+      const scale = 36 / Math.max(0.001, peak);
+      peaks.forEach(([lo, hi], i) => ctx.fillRect(i, 40 - hi * scale, 1, Math.max(1, (hi - lo) * scale)));
+      canvas.dataset.ready = "true";
+    } catch {
+      if (canvas.isConnected) canvas.replaceWith("Waveform unavailable");
+    }
+  }
+  function laneRow(g: Group, t: Lane) {
+    const row = document.createElement("div");
+    row.className = "wb-lane";
+    row.dataset.name = t.track;
+    const name = document.createElement("strong");
+    name.textContent = name.title = t.track;
+    const format = document.createElement("small");
+    format.textContent = t.channels === 2 ? "Stereo" : "Mono";
+    const rail = document.createElement("div");
+    rail.className = "wb-rail";
+    rail.title = "Drag to select a range in song ticks";
+    if (t.take_id) {
+      const canvas = document.createElement("canvas");
+      canvas.setAttribute("aria-label", t.track + " waveform");
+      rail.append(canvas);
+      void waveform(canvas, t.take_id);
+    } else {
+      const file = document.createElement("span");
+      file.textContent = t.file || "";
+      rail.append(file);
+    }
+    for (const seg of t.selected || []) {
+      const block = document.createElement("i");
+      block.style.left = ((seg.from - g.start) * 100) / (g.end - g.start) + "%";
+      block.style.width = ((seg.to - seg.from) * 100) / (g.end - g.start) + "%";
+      rail.append(block);
+    }
+    const tick = (x: number) => {
+      const r = rail.getBoundingClientRect();
+      return g.start + Math.round((g.end - g.start) * Math.max(0, Math.min(1, (x - r.left) / r.width)));
+    };
+    rail.onpointerdown = (e) => {
+      if (e.button !== 0 || laneApply.disabled) return;
+      const start = tick(e.clientX);
+      rail.setPointerCapture(e.pointerId);
+      rail.onpointermove = (p) => {
+        const end = tick(p.clientX);
+        if (end === start) return;
+        laneFrom.value = String(Math.min(start, end));
+        laneTo.value = String(Math.max(start, end));
+        highlight();
+      };
+      rail.onlostpointercapture = () => {
+        rail.onpointermove = null;
+      };
+    };
+    row.append(name, format, rail);
+    return row;
+  }
+  function showGroup() {
+    const g = currentGroup();
+    laneRows.replaceChildren();
+    node("lane-rate").textContent = "";
+    node("lane-form").hidden = !g || !!g.error;
+    laneLock();
+    if (!g || g.error) {
+      laneDetail.textContent = g?.error || "Finish a multitrack recording to place its dry inputs here.";
+      return;
+    }
+    laneScope.replaceChildren(
+      new Option("All tracks", ""),
+      ...g.tracks.map((t) => new Option(t.track, t.track)),
+    );
+    laneApply.textContent = g.retained ? "Comp selection" : "Place in arrangement";
+    node("lane-rate").textContent = g.sample_rate / 1000 + " kHz · " + g.start + "–" + g.end + " ticks";
+    laneFrom.min = String(g.start);
+    laneFrom.max = String(g.end - 1);
+    laneTo.min = String(g.start + 1);
+    laneTo.max = String(g.end);
+    laneFrom.value = String(g.punch?.from ?? g.start);
+    laneTo.value = String(g.punch?.to ?? g.end);
+    laneGain.value = "0";
+    laneRows.replaceChildren(...g.tracks.map((t) => laneRow(g, t)));
+    laneDetail.textContent = g.retained
+      ? "Green marks the current comp. Drag a range or enter song ticks. Other phrases stay in place."
+      : (g.legacy ? "Older export starts at tick 0. " : "") +
+        "Place the dry tracks together. A song of scenes becomes an arrangement.";
+    highlight();
+  }
+  laneGroup.onchange = showGroup;
+  async function refreshLanes(id = "") {
+    if (loadingLanes) return;
+    loadingLanes = true;
+    laneLock();
+    try {
+      laneDoc = await request<LaneState>("", { mode: "lanes" });
+      laneGroup.replaceChildren(
+        ...laneDoc.groups.map(
+          (g, i) =>
+            new Option(
+              (g.retained ? "Take " : "Export ") +
+                (laneDoc!.groups.length - i) +
+                " · " +
+                new Date(g.created).toLocaleTimeString() +
+                " · " +
+                (g.tracks?.length || 0) +
+                (g.tracks?.length === 1 ? " track" : " tracks"),
+              g.id,
+            ),
+        ),
+      );
+      if (laneDoc.groups.some((g) => g.id === id)) laneGroup.value = id;
+      showGroup();
+    } catch (e) {
+      laneDoc = undefined;
+      showGroup();
+      laneDetail.textContent = String(e);
+    } finally {
+      loadingLanes = false;
+      laneLock();
+    }
+  }
+  function openLanes(on: boolean) {
+    lanePanel.hidden = !on;
+    laneToggle.setAttribute("aria-expanded", String(on));
+    dialog.classList.toggle("lanes", on);
+    if (on) {
+      openRouting(false);
+      void refreshLanes(active?.movie.id);
+    }
+  }
+  laneToggle.onclick = () => openLanes(lanePanel.hidden);
+  laneRefresh.onclick = () => void refreshLanes(laneGroup.value);
+  laneApply.onclick = async () => {
+    const g = currentGroup();
+    if (!laneDoc || !g || laneApply.disabled) return;
+    for (const el of [laneFrom, laneTo, laneGain, laneFade]) {
+      el.required = true;
+      if (!el.reportValidity()) return;
+    }
+    if (laneFrom.valueAsNumber >= laneTo.valueAsNumber) {
+      laneDetail.textContent = "Choose an end after the start.";
+      return;
+    }
+    command = true;
+    epoch++;
+    laneLock();
+    const request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+      n.toString(16).padStart(2, "0"),
+    ).join("");
+    try {
+      const selection = {
+        track: laneScope.value || undefined,
+        from: laneFrom.valueAsNumber,
+        to: laneTo.valueAsNumber,
+        value: laneGain.valueAsNumber,
+        smooth_ms: laneFade.valueAsNumber,
+      };
+      await request("", {
+        mode: g.retained ? "comp" : "place",
+        take_id: g.id,
+        plan_id: g.plan_id,
+        ...selection,
+        revision: laneDoc.revision,
+        source_revision: laneDoc.source_revision,
+        generation: laneDoc.generation,
+        request_id,
+      });
+      await refreshLanes(g.id);
+      if (currentGroup()?.retained && laneGroup.value === g.id) {
+        // Keep a follow-up gain or fade edit inside the same phrase.
+        laneScope.value = selection.track ?? "";
+        laneFrom.valueAsNumber = selection.from;
+        laneTo.valueAsNumber = selection.to;
+        laneGain.valueAsNumber = selection.value;
+        laneFade.valueAsNumber = selection.smooth_ms;
+        highlight();
+        laneDetail.textContent =
+          (g.retained ? "Comp saved. " : "Placed in arrangement. ") + laneDetail.textContent;
+      }
+    } catch (e) {
+      laneDetail.textContent = String(e);
+    } finally {
+      command = false;
+      epoch++;
+      laneLock();
+    }
+  };
+
   function showInput(doc: Status) {
     const device = doc.input;
     const captured = recording ? doc.movie.input : undefined;
@@ -377,6 +646,17 @@ function mountWingbeat(dialog: HTMLElement) {
     let warn = false;
     if (captured) {
       const parts = [text];
+      if (captured.punch) {
+        const { from, to } = captured.punch;
+        parts.push(
+          (doc.frame.tick < from ? "Before punch" : doc.frame.tick < to ? "In punch" : "Past punch") +
+            " · " +
+            from +
+            "–" +
+            to +
+            " ticks",
+        );
+      }
       if (captured.timing === "period") {
         parts.push("Device latency unknown");
         warn = true;
@@ -628,7 +908,10 @@ function mountWingbeat(dialog: HTMLElement) {
       doc.movie.state !== "recording";
     offlineJob = "";
     active = doc;
-    if (ended) void loadSets(false);
+    if (ended) {
+      void loadSets(false);
+      if (!lanePanel.hidden) void refreshLanes(doc.movie.id);
+    }
     node("title").textContent = doc.score.title || "Untitled";
     showPlay(doc.playing);
     if (!presetA.options.length) {
@@ -649,6 +932,8 @@ function mountWingbeat(dialog: HTMLElement) {
     indicate(job.state === "recording");
     showInput(doc);
     showRouting(doc);
+    showPunch();
+    laneLock();
     audio.hidden = !recording;
     audio.disabled = command || !p.samples;
     showFiles(job);
@@ -728,6 +1013,17 @@ function mountWingbeat(dialog: HTMLElement) {
     }
     discardID = "";
     clearTimeout(discardTimer);
+    const punching = live && !recording && punchOn.checked && !node("punch").hidden;
+    if (
+      punching &&
+      (!Number.isInteger(punchFrom.valueAsNumber) ||
+        !Number.isInteger(punchTo.valueAsNumber) ||
+        punchFrom.valueAsNumber < 0 ||
+        punchFrom.valueAsNumber >= punchTo.valueAsNumber)
+    ) {
+      report(Error("Choose punch in and out in whole song ticks"));
+      return;
+    }
     command = render.disabled = record.disabled = input.disabled = gain.disabled = true;
     epoch++;
     const payload = live
@@ -736,6 +1032,7 @@ function mountWingbeat(dialog: HTMLElement) {
         : {
             mode: input.value === "routed" || (input.value && separate.checked) ? "multitrack" : "record",
             source_revision: active.source_revision,
+            ...(punching ? { from: punchFrom.valueAsNumber, to: punchTo.valueAsNumber } : {}),
             ...(input.value === "routed"
               ? { revision: active.routing.revision }
               : input.value
@@ -862,6 +1159,8 @@ function mountWingbeat(dialog: HTMLElement) {
     if (!visible() || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape" && fullscreen) performanceMode(false);
     else if (
+      !lanePanel.contains(e.target as Node) &&
+      !node("punch").contains(e.target as Node) &&
       !routingPanel.contains(e.target as Node) &&
       e.code === "Space" &&
       (fullscreen || !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement))
