@@ -15,13 +15,21 @@ import (
 // InputMix is opt-in. Gain applies only to the dry input in the movie.
 // Positive offset advances late input after device timing compensation.
 type InputMix struct {
-	Source   string  `json:"source"`
-	Gain     float32 `json:"gain"`
-	OffsetMS float64 `json:"offset_ms"`
+	Routes   []InputRoute `json:"routes,omitempty"`
+	Source   string       `json:"source"`
+	Gain     float32      `json:"gain"`
+	OffsetMS float64      `json:"offset_ms"`
 }
 
 func (m InputMix) Validate() error {
-	if m.Source != "mono1" && m.Source != "mono2" && m.Source != "stereo" {
+	if m.Source == "routed" {
+		if m.Gain != 1 {
+			return fmt.Errorf("use the gain on each routed track")
+		}
+		if err := ValidateRoutes(m.Routes, capture.MaxInputChannels); err != nil {
+			return err
+		}
+	} else if len(m.Routes) != 0 || m.Source != "mono1" && m.Source != "mono2" && m.Source != "stereo" {
 		return fmt.Errorf("choose mono1, mono2 or stereo for Wingbeat input")
 	}
 	if !(m.Gain > 0 && m.Gain <= 2) {
@@ -34,6 +42,7 @@ func (m InputMix) Validate() error {
 }
 
 type InputStatus struct {
+	TrackPeaks []float32 `json:"track_peaks,omitempty"`
 	InputMix
 	Timing   string  `json:"timing"`
 	Advance  int     `json:"advance_frames"`
@@ -43,39 +52,21 @@ type InputStatus struct {
 
 type stereo struct{ l, r float32 }
 type inputBlock struct {
-	samples [256]stereo
+	samples []float32
 	clock   capture.Block
 	session uint64
 	valid   bool
-}
-
-// Only the selected channels cross the audio callback boundary. Never
-// retain borrowed slices or feed the mix back into the device monitor.
-func (b *block) selectInput(m InputMix, clock capture.Block, session uint64, in [][]float32, start int) float32 {
-	left, right := 0, 1
-	switch m.Source {
-	case "mono1":
-		right = 0
-	case "mono2":
-		left = 1
-	}
-	if start < 0 || max(left, right) >= len(in) || start+b.n > min(len(in[left]), len(in[right])) || clock.SampleRate != b.state.Rate {
-		return 0
-	}
-	b.input.clock, b.input.session, b.input.valid = clock, session, true
-	var peak float32
-	for i := 0; i < b.n; i++ {
-		x := stereo{in[left][start+i], in[right][start+i]}
-		b.input.samples[i] = x
-		peak = max(peak, x.l, -x.l, x.r, -x.r)
-	}
-	return peak * m.Gain
 }
 
 // The spool worker delays only the earlier stream. No callback waits for
 // alignment. Only explicit multitrack sessions retain dry input. Reset
 // the delay on resume so input from a later passage cannot bleed across a pause.
 type inputWriter struct {
+	width           int
+	free            chan []float32
+	channels        []int
+	peaks           []atomic.Uint32
+	inputDelay      []float32
 	separate        bool
 	mix             InputMix
 	session, device uint64
@@ -97,6 +88,9 @@ func (t *Take) InputStatus() *InputStatus {
 	out := InputStatus{InputMix: w.mix, Timing: "waiting"}
 	if v := w.timing.Load(); v != nil {
 		out = *v
+	}
+	for i := range w.peaks {
+		out.TrackPeaks = append(out.TrackPeaks, math.Float32frombits(w.peaks[i].Load()))
 	}
 	out.Dropouts = w.drops.Load()
 	out.Peak = math.Float32frombits(w.peak.Load())
@@ -125,7 +119,8 @@ func (w *inputWriter) start(in *inputBlock) error {
 	w.advance = int(shift)
 	w.session, w.device, w.started = in.session, b.DeviceEpoch, true
 	w.cursor, w.filled, w.lastDrops = 0, 0, b.DeviceDropouts
-	w.ring = make([]stereo, max(w.advance, -w.advance))
+	w.ring = make([]stereo, max(0, w.advance))
+	w.inputDelay = make([]float32, max(0, -w.advance)*w.width)
 	w.timing.Store(&InputStatus{InputMix: w.mix, Timing: label, Advance: w.advance})
 	return nil
 }
@@ -142,18 +137,32 @@ func writeSample(p []byte, x stereo) error {
 
 func (w *inputWriter) stride() int {
 	if w.separate {
-		return 16
+		return 8 + 4*w.width
 	}
 	return 8
 }
-func (w *inputWriter) sample(buf []byte, program, mic stereo) error {
+func (w *inputWriter) sample(buf []byte, program stereo, mic []float32) error {
 	if !w.separate {
-		return writeSample(buf, stereo{program.l + mic.l*w.mix.Gain, program.r + mic.r*w.mix.Gain})
+		if mic == nil {
+			return writeSample(buf, program)
+		}
+		return writeSample(buf, stereo{program.l + mic[0]*w.mix.Gain, program.r + mic[1]*w.mix.Gain})
 	}
 	if err := writeSample(buf, program); err != nil {
 		return err
 	}
-	return writeSample(buf[8:], mic)
+	if mic == nil {
+		clear(buf[8:w.stride()])
+		return nil
+	}
+	for c, x := range mic {
+		bits := math.Float32bits(x)
+		if bits&0x7fffffff >= 0x7f800000 {
+			return fmt.Errorf("Wingbeat received non-finite input")
+		}
+		binary.LittleEndian.PutUint32(buf[8+c*4:], bits)
+	}
+	return nil
 }
 
 func (w *inputWriter) write(dst io.Writer, b *block, buf []byte) error {
@@ -179,19 +188,19 @@ func (w *inputWriter) write(dst io.Writer, b *block, buf []byte) error {
 	n := 0
 	for i := 0; i < b.n; i++ {
 		program := stereo{b.left[i], b.right[i]}
-		mic := in.samples[i]
-		if len(w.ring) > 0 {
-			delayed := &program
-			if w.advance < 0 {
-				delayed = &mic
+		mic := in.samples[i*w.width : (i+1)*w.width]
+		if w.advance < 0 {
+			delayed := w.inputDelay[w.cursor*w.width:]
+			for c := range mic {
+				mic[c], delayed[c] = delayed[c], mic[c]
 			}
-			*delayed, w.ring[w.cursor] = w.ring[w.cursor], *delayed
+			w.cursor = (w.cursor + 1) % (-w.advance)
+		} else if w.advance > 0 {
+			program, w.ring[w.cursor] = w.ring[w.cursor], program
 			w.cursor = (w.cursor + 1) % len(w.ring)
 			if w.filled < len(w.ring) {
 				w.filled++
-				if w.advance > 0 {
-					continue
-				}
+				continue
 			}
 		}
 		if err := w.sample(buf[n:], program, mic); err != nil {
@@ -216,7 +225,7 @@ func (w *inputWriter) flush(dst io.Writer, buf []byte) error {
 	for w.filled > 0 {
 		n := min(w.filled, len(buf)/w.stride())
 		for j := 0; j < n; j++ {
-			if err := w.sample(buf[j*w.stride():], w.ring[i], stereo{}); err != nil {
+			if err := w.sample(buf[j*w.stride():], w.ring[i], nil); err != nil {
 				return err
 			}
 			i = (i + 1) % len(w.ring)

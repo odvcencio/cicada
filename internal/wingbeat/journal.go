@@ -59,12 +59,13 @@ type journal struct {
 	file       *os.File
 	unlock     func()
 	start, end int64
+	width      int
 	buffer     bytes.Buffer
 }
 
 func (j *journal) stride() int {
 	if j.Multitrack {
-		return 16
+		return 8 + 4*j.width
 	}
 	return 8
 }
@@ -109,12 +110,6 @@ func makeRecordingDir(dir string) error {
 }
 
 func startJournal(dir, revision string, m Mix, in *InputMix, tracks bool) (*journal, error) {
-	if in != nil {
-		// The caller can reuse its input settings after arming. Keep this
-		// recording's mix identical for live and recovered exports.
-		selected := *in
-		in = &selected
-	}
 	if tracks && in == nil {
 		return nil, fmt.Errorf("select one or both inputs for multitrack recording")
 	}
@@ -138,6 +133,9 @@ func startJournal(dir, revision string, m Mix, in *InputMix, tracks bool) (*jour
 		return nil, err
 	}
 	j := &journal{Recovery: Recovery{Schema: RecoverySchema, ID: id, Created: time.Now().UTC(), Revision: revision, Mix: m, Input: in, Multitrack: tracks}, file: f, unlock: unlock}
+	if tracks {
+		j.width = in.width()
+	}
 	meta, err := json.Marshal(j.Recovery)
 	if err == nil {
 		err = j.packet(meta, nil, 0)
@@ -322,8 +320,11 @@ func openJournal(dir, id string) (*journal, error) {
 	next, _, _, meta, _, err := j.readPacket(0, st.Size(), 0, true)
 	if err != nil || json.Unmarshal(meta, &j.Recovery) != nil || j.Schema != RecoverySchema || j.ID != id ||
 		j.Samples != 0 || j.Rate != 0 || j.Mix.Validate() != nil || j.Input != nil && j.Input.Validate() != nil ||
-		j.Multitrack && j.Input == nil {
+		j.Multitrack && j.Input == nil || !j.Multitrack && j.Input != nil && len(j.Input.Routes) > 0 {
 		return nil, errDamage
+	}
+	if j.Multitrack {
+		j.width = j.Input.width()
 	}
 	j.start, j.end = next, next
 	for j.end < st.Size() {
@@ -448,11 +449,9 @@ func (r *replay) Read(p []byte) (int, error) {
 	if !r.j.Multitrack {
 		copy(p, r.pcm[:n*8])
 	} else {
-		gain := r.j.Input.Gain
 		for i := range n {
-			x := r.pcm[i*16:]
-			value := func(off int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(x[off:])) }
-			if err := writeSample(p[8*i:], stereo{value(0) + value(8)*gain, value(4) + value(12)*gain}); err != nil {
+			x := r.pcm[i*r.j.stride():]
+			if err := writeSample(p[8*i:], r.j.Input.movieSample(x)); err != nil {
 				return 0, err
 			}
 		}

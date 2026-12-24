@@ -27,7 +27,7 @@ func TestInputAlignment(t *testing.T) {
 		{"mono1", -0.125, -3, .25, .25}, {"mono2", -.0625, 0, -.125, -.125},
 	} {
 		var stage Stage
-		take, err := stage.RecordInput(DefaultMix(), &InputMix{tc.src, .5, tc.offset})
+		take, err := stage.RecordInput(DefaultMix(), &InputMix{Source: tc.src, Gain: .5, OffsetMS: tc.offset})
 		if err != nil {
 			t.Fatal(err)
 		}

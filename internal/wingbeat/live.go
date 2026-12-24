@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -116,7 +117,13 @@ func (s *Stage) ObserveInput(p liveplay.Performance, l, r []float32, clock captu
 	}
 	b.state, b.mix, b.n = p, *t.mix.Load(), len(l)
 	if w := t.input; w != nil {
-		peak := b.selectInput(w.mix, clock, session, input, start)
+		select {
+		case b.input.samples = <-w.free:
+		default:
+			t.overrun.Store(true)
+			return
+		}
+		peak := b.selectInput(w, clock, session, input, start)
 		if peak >= 0 && peak <= math.MaxFloat32 {
 			w.peak.Store(math.Float32bits(peak))
 			p.Level = max(p.Level, min(1, peak*2))
@@ -163,6 +170,12 @@ func (s *Stage) RecordInput(m Mix, input *InputMix) (*Take, error) {
 // keeps the ephemeral in-process API used by non-Studio clients.
 func (s *Stage) RecordSession(m Mix, input *InputMix, dir, revision string, tracks bool) (*Take, error) {
 	if input != nil {
+		if input.Source == "routed" && !tracks {
+			return nil, fmt.Errorf("routed inputs require multitrack recording")
+		}
+		frozen := *input
+		frozen.Routes = slices.Clone(input.Routes)
+		input = &frozen
 		if err := input.Validate(); err != nil {
 			return nil, err
 		}
@@ -186,9 +199,14 @@ func (s *Stage) RecordSession(m Mix, input *InputMix, dir, revision string, trac
 	if err != nil {
 		return nil, err
 	}
-	t := &Take{journal: j, stage: s, q: make(chan block, 1024), done: make(chan struct{}), audio: f}
+	// Cap preallocated capture storage at 16 MiB of selected input.
+	slots := 1024
 	if input != nil {
-		t.input = &inputWriter{mix: *input, separate: tracks}
+		slots = min(slots, 16384/input.width())
+	}
+	t := &Take{journal: j, stage: s, q: make(chan block, slots), done: make(chan struct{}), audio: f}
+	if input != nil {
+		t.input = newInputWriter(*input, tracks, slots+1)
 	}
 	t.mix.Store(&m)
 	if !s.take.CompareAndSwap(nil, t) {
@@ -238,7 +256,11 @@ func (t *Take) Done() <-chan struct{} { return t.done }
 
 func (t *Take) spool() {
 	defer close(t.done)
-	var pcm [256 * 16]byte
+	stride := 8
+	if t.input != nil {
+		stride = t.input.stride()
+	}
+	pcm := make([]byte, 256*stride)
 	var dst io.Writer = t.audio
 	if t.journal != nil {
 		dst = &t.journal.buffer
@@ -266,7 +288,8 @@ func (t *Take) spool() {
 			t.pictures = append(t.pictures, b.picture)
 		}
 		if t.input != nil {
-			t.err = t.input.write(dst, &b, pcm[:])
+			t.err = t.input.write(dst, &b, pcm)
+			t.input.free <- b.input.samples
 		} else {
 			for i := 0; i < b.n; i++ {
 				if t.err = writeSample(pcm[8*i:], stereo{b.left[i], b.right[i]}); t.err != nil {

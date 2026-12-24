@@ -47,11 +47,19 @@ func (j *journal) writeTracks(ctx context.Context, dir *os.Root, part int64, upd
 	lanes := []audioLane{{name: "mix", channels: 2}}
 	if j.Multitrack {
 		lanes[0].name = "program"
-		if j.Input.Source != "mono2" {
-			lanes = append(lanes, audioLane{name: "input-1", channels: 1, offset: 8})
-		}
-		if j.Input.Source != "mono1" {
-			lanes = append(lanes, audioLane{name: "input-2", channels: 1, offset: 12})
+		if len(j.Input.Routes) > 0 {
+			offset := 8
+			for i, r := range j.Input.Routes {
+				lanes = append(lanes, audioLane{name: fmt.Sprintf("track-%02d-%s", i+1, r.Track), channels: r.Width(), offset: offset})
+				offset += 4 * r.Width()
+			}
+		} else {
+			if j.Input.Source != "mono2" {
+				lanes = append(lanes, audioLane{name: "input-1", channels: 1, offset: 8})
+			}
+			if j.Input.Source != "mono1" {
+				lanes = append(lanes, audioLane{name: "input-2", channels: 1, offset: 12})
+			}
 		}
 	}
 	closeAll := func(sync bool) error {
