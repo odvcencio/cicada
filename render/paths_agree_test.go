@@ -90,6 +90,10 @@ var pathsKnownDifferences = []pathsKnown{
 // routing to the engine is intended, and remove it when the direct mixer can
 // render it again.
 var pathsEngineOnly = map[string]string{
+	"detail/side-street.cicada":           "performance pattern pocket",
+	"detail/tide.cicada":                  "serial track effects",
+	"songs/sea-glass.cicada":              "performance pattern tide",
+	"std-palette/main.cicada":             "performance pattern question",
 	"arrangement-audition.cicada":         "performance pattern picked",
 	"arrangement-tempo.cicada":            "an arrangement",
 	"arrangement/named.cicada":            "an arrangement",

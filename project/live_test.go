@@ -226,7 +226,7 @@ func TestLiveBlockIsOptional(t *testing.T) {
 				return nil
 			}
 			switch filepath.Base(path) {
-			case "live-intensity.cicada", "game-director.cicada", "game-music.cicada", "bloom.cicada":
+			case "live-intensity.cicada", "game-director.cicada", "game-music.cicada", "bloom.cicada", "tide.cicada":
 				return nil
 			}
 			score, ds, err := LoadScore(path, nil)
