@@ -171,7 +171,7 @@ test('Sound desk exports the edited phrase and meters its WAV', {timeout: 180000
       assert.equal(error, '');
     };
     const click = async (label: string) => page.getByRole('button', {name: label, exact: true}).click();
-    const review = async (label: string, track: string) => {
+    const review = async (label: string, track: string, keepPhraseAndMaster = false) => {
       const target = page.getByText('Use in this session', {exact: true});
       await target.waitFor({timeout: 3500}).catch(async () => {
         assert.fail('No session target on '+new URL(page.url()).pathname+' · '+(await page.locator('body').innerText()).slice(-600));
@@ -179,18 +179,31 @@ test('Sound desk exports the edited phrase and meters its WAV', {timeout: 180000
       await target.click();
       await page.locator('select[name=destination]').selectOption(track);
       await page.locator('[name=prefix]').fill('onyx');
+      for (const option of ['keepphrase', 'keepmaster']) {
+        const box = page.locator('.desk-targets input[type=checkbox][name=' + option + ']');
+        assert.equal(await box.isChecked(), false, option + ' must be opt-in');
+        if (keepPhraseAndMaster) await box.check();
+      }
       await click(label);
       await expectPage('.desk-diff');
       assert.equal(await source(), before, 'review writes nothing');
       assert.match(await page.locator('.desk-diff').textContent(), /onyx_/);
     };
-    const applyAndUndo = async (expected: RegExp) => {
+    const applyAndUndo = async (expected: RegExp, keptPhraseAndMaster = false) => {
       await click('Apply to session');
       await expectPage('#undo-form');
       assert.equal(new URL(page.url()).searchParams.get('dock'),'device');
       const saved = await source();
       assert.match(saved, expected);
-      assert.match(saved, /master \{ insert = safety \}/);
+      if (keptPhraseAndMaster) {
+        assert.match(saved, /pattern onyx_phrase\b/);
+        assert.match(saved, /scene onyx_phrase_scene\b/);
+        assert.match(saved, /song\s*\{[^}]*first\*4[^}]*onyx_phrase_scene\*2/);
+        assert.match(saved, /safety -> onyx_master_glue -> onyx_master_width -> onyx_master_clip -> onyx_master_limiter/);
+      } else {
+        assert.doesNotMatch(saved, /onyx_phrase|onyx_master_/);
+        assert.match(saved, /master \{ insert = safety \}/);
+      }
       assert.match(saved, /scene first \{ keys = motif low = line \}/);
       assert.doesNotMatch(saved, /pattern phrase|scene audition|racks\.|std\/afterglow/);
       const rev = await page.locator('#undo-form input[name=revision]').inputValue();
@@ -215,6 +228,9 @@ test('Sound desk exports the edited phrase and meters its WAV', {timeout: 180000
     const stale = await page.request.post(desk, {form: {...receipt, action:'apply'}, maxRedirects:0});
     assert.equal(stale.status(), 409, 'even Undo changes the session generation');
     assert.equal(await source(), before);
+    await page.goto(desk);
+    await review('Add instrument', 'keys', true);
+    await applyAndUndo(/track layer_\w+ onyx_ember/, true);
     await page.goto(desk);
     await review('Append effects', 'keys');
     await compare(true);

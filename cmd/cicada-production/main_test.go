@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/internal/production"
 )
 
@@ -28,6 +29,46 @@ func resultFor(t *testing.T, args ...string) response {
 		t.Fatalf("invalid response: %+v", r)
 	}
 	return r
+}
+
+func TestSessionPhraseAndMasterFlags(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "main.cicada")
+	source := []byte("cicada 2\ntrack keys piano {}\npattern motif { c4 . }\nscene main { keys=motif }\nsong { main }\n")
+	if err := os.WriteFile(path, source, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"-keepphrase", "-keepmaster"} {
+		if err := run([]string{"-preset", "glass-taxi", "-mode", "new", "-track", "lead", flag}, &bytes.Buffer{}); err == nil {
+			t.Fatalf("%s accepted without a destination score", flag)
+		}
+	}
+	r := resultFor(t, "-preset", "glass-taxi", "-mode", "new", "-track", "lead", "-score", path, "-keepphrase", "-keepmaster")
+	if r.Edit == nil || r.Edit.Revision != edit.Revision(source) || r.Edit.SourceRevision == "" {
+		t.Fatalf("missing score preconditions: %+v", r.Edit)
+	}
+	kinds := map[string]int{}
+	for _, intent := range r.Edit.Intents {
+		kinds[intent.Kind()]++
+	}
+	if kinds["recordtake"] != 1 || kinds["appendsongentry"] != 1 || kinds["addeffect"] < 4 {
+		t.Fatalf("missing phrase or master intents: %+v", kinds)
+	}
+	if err := os.WriteFile(path, []byte("cicada 2\nmeter 3/4\ntrack keys piano {}\npattern motif { c4 . }\nscene main { keys=motif }\nsong { main }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = resultFor(t, "-preset", "glass-taxi", "-mode", "new", "-track", "lead", "-score", path, "-keepphrase")
+	if r.Edit == nil {
+		t.Fatal("3/4 phrase transfer did not produce an edit")
+	}
+	var length int64
+	for _, intent := range r.Edit.Intents {
+		if resize, ok := intent.(*edit.ResizePerformance); ok {
+			length = resize.LengthTicks
+		}
+	}
+	if length != 5760 {
+		t.Fatalf("3/4 phrase length %d, want 5760 ticks", length)
+	}
 }
 
 func TestProductionListAndPatch(t *testing.T) {

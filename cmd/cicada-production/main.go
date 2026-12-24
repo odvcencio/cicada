@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/internal/mastercheck"
 	"m31labs.dev/cicada/internal/production"
+	"m31labs.dev/cicada/project"
 )
 
 const schema = "cicada.production.v1"
@@ -55,7 +57,8 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  cicada-production -preset blank|ID|-patch FILE [-share] [-wav FILE.wav|-zip FILE.zip]")
 	fmt.Fprintln(w, "  cicada-production -preset ID|-patch FILE -borrow FILE -part voice|rack [-share]")
 	fmt.Fprintln(w, "  FILE may be JSON, a ZIP or a text file with a patch code. Use - for stdin.")
-	fmt.Fprintln(w, "  cicada-production -preset ID|-patch FILE -mode new|voice|rack -track NAME [-prefix NAME] [-dropparams] [-acceptchanges]")
+	fmt.Fprintln(w, "  cicada-production -preset ID|-patch FILE -mode new|voice|rack -track NAME [-prefix NAME] [-dropparams] [-acceptchanges] [-score FILE] [-keepphrase] [-keepmaster]")
+	fmt.Fprintln(w, "  -keepphrase and -keepmaster require -score FILE. Phrase timing fits two bars of the session meter.")
 	fmt.Fprintln(w, "  cicada-production -check FILE.wav [-reference REF.wav] [-target -14] [-ceiling -1]")
 	fmt.Fprintln(w, "Results are JSON. Output files must not already exist.")
 }
@@ -88,6 +91,9 @@ func run(args []string, output io.Writer) error {
 	flags.StringVar(&placement.Prefix, "prefix", "", "local instrument and effect prefix")
 	flags.BoolVar(&placement.DropParams, "dropparams", false, "remove reviewed incompatible settings on a voice change")
 	flags.BoolVar(&placement.AcceptChanges, "acceptchanges", false, "accept reviewed changes to how notes play")
+	flags.BoolVar(&placement.KeepPhrase, "keepphrase", false, "append the audition phrase to the session")
+	flags.BoolVar(&placement.KeepMaster, "keepmaster", false, "append the Sound desk mastering chain after existing master inserts")
+	sessionScore := flags.String("score", "", "destination score for revision-checked session edits")
 	reference := flags.String("reference", "", "optional stereo reference for -check")
 	check := flags.String("check", "", "measure a stereo WAV master")
 	target := flags.Float64("target", -14, "target integrated loudness in LUFS")
@@ -100,7 +106,7 @@ func run(args []string, output io.Writer) error {
 	}
 	set := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	for name, value := range map[string]string{"preset": *preset, "patch": *patch, "wav": *wav, "zip": *zip, "check": *check, "reference": *reference, "mode": placement.Mode, "track": placement.Track, "prefix": placement.Prefix} {
+	for name, value := range map[string]string{"preset": *preset, "patch": *patch, "wav": *wav, "zip": *zip, "check": *check, "reference": *reference, "mode": placement.Mode, "track": placement.Track, "prefix": placement.Prefix, "score": *sessionScore} {
 		if set[name] && value == "" {
 			return fmt.Errorf("-%s requires a value", name)
 		}
@@ -119,9 +125,15 @@ func run(args []string, output io.Writer) error {
 			return fmt.Errorf("choose only one patch from stdin")
 		}
 	}
-	planning := set["mode"] || set["track"] || set["prefix"] || set["dropparams"] || set["acceptchanges"]
+	planning := set["mode"] || set["track"] || set["prefix"] || set["dropparams"] || set["acceptchanges"] || set["score"] || set["keepphrase"] || set["keepmaster"]
 	if planning && (!set["mode"] || !set["track"] || set["list"] || set["wav"] || set["zip"] || set["check"]) {
 		return fmt.Errorf("a session edit requires -mode and -track with one patch and no other output")
+	}
+	if (placement.KeepPhrase || placement.KeepMaster) && !set["score"] {
+		return fmt.Errorf("-keepphrase and -keepmaster require -score FILE")
+	}
+	if set["score"] && *sessionScore == "-" {
+		return fmt.Errorf("-score requires a destination file path")
 	}
 	r := response{Schema: schema, OK: true}
 	if *list {
@@ -217,10 +229,38 @@ func run(args []string, output io.Writer) error {
 			}
 		}
 		if planning {
+			var revision, sourceRevision string
+			if set["score"] {
+				data, err := os.ReadFile(*sessionScore)
+				if err != nil {
+					return fmt.Errorf("score: %w", err)
+				}
+				absolute, err := filepath.Abs(*sessionScore)
+				if err != nil {
+					return fmt.Errorf("score: %w", err)
+				}
+				sources, err := project.ReadSources(*sessionScore, map[string][]byte{absolute: data})
+				if err != nil {
+					return fmt.Errorf("score: %w", err)
+				}
+				score, diagnostics := sources.Parse()
+				for _, d := range diagnostics {
+					if d.Severity == "error" {
+						return fmt.Errorf("score: %s", d.Text())
+					}
+				}
+				p, diagnostics := project.FromScore(score)
+				if p == nil {
+					return fmt.Errorf("score: %v", diagnostics)
+				}
+				placement.SetSessionProject(p)
+				revision, sourceRevision = edit.Revision(data), sources.ScoreRevision()
+			}
 			env, err := production.SessionEdit(p, placement)
 			if err != nil {
 				return err
 			}
+			env.Revision, env.SourceRevision = revision, sourceRevision
 			r.Kind, r.Edit = "edit", &env
 		}
 		if set["wav"] || set["zip"] {

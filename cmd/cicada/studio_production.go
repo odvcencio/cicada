@@ -112,6 +112,10 @@ func (s *studio) prepareProductionPreview(input production.Preview) (scoreInspec
 	if hasDiagnosticErrors(before.diagnostics) {
 		return none, none, diagnosticError(before.diagnostics)
 	}
+	if before.semantic == nil {
+		return none, none, fmt.Errorf("the session score must compile before previewing a patch")
+	}
+	input.Target.SetSessionProject(before.semantic)
 	isTrack := false
 	for _, t := range before.score.Tracks {
 		if t.Name == input.Target.Track {

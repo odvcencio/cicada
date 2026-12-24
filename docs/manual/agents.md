@@ -2079,7 +2079,11 @@ The tool creates new files only. Use one output flag per invocation.
   a new empty track with its sound and mix, `-mode voice` to replace an
   existing instrument or `-mode rack` to append the inserts and sends.
   All three require `-track NAME`. Optionally supply `-prefix NAME` for
-  the new declarations. They do not import audition notes or master effects.
+  the new declarations. By default the patch leaves out the audition phrase
+  and master effects. Pass `-score main.cicada` with `-keepphrase` to include
+  editable notes over two bars in the session meter. Use `-keepmaster` with
+  `-score` to append the mastering chain.
+  Preview the resulting envelope against the same score before writing.
 - `check` returns `master` with schema `cicada.mastercheck.v1`. It measures
   stereo PCM at 16, 24 or 32 bits or 32-bit float at 44.1, 48 or 96 kHz.
   `integrated_lufs`, `true_peak_dbtp`, `mono_loss_db` and `safe_gain_db`
