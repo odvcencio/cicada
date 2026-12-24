@@ -98,7 +98,7 @@ func ValidateEngine(p *project.Project, root string, rate, block int, opts Optio
 	if err != nil {
 		return err
 	}
-	return rules.ValidateEngine(p, rate, block, diskPacks{root: root, cap: packCap}, build)
+	return rules.ValidateEngine(p, rate, block, diskPacks{root: root, packRoot: opts.PackRoot, cap: packCap}, build)
 }
 
 // StateRules are the rules Studio's edit service and cicada apply apply to
