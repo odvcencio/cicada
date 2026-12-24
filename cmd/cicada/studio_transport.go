@@ -34,6 +34,7 @@ import (
 type studioTransport struct {
 	wingbeatInventory *studioAudioInventory
 	performance       wingbeat.Stage
+	performanceInput  atomic.Pointer[backendStudioAudio]
 	takeInputOpener   studioTakeInputOpener
 	// healthTicks starts the health frame schedule. Tests replace it with a
 	// manual clock; nil selects a wall-clock ticker.
@@ -459,7 +460,7 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 			t.stream.ResetLoudness()
 		}
 		if t.audio == nil && (!t.playing || audioFailed) {
-			audio, openErr := t.openPlaybackAudio(t.stream, sampleRate)
+			audio, openErr := openStudioAudio(t.stream, t.audioOptions, t.selectedAudioBackend(), sampleRate)
 			if openErr != nil {
 				t.playing, t.errText = false, openErr.Error()
 				return openErr
@@ -472,7 +473,7 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 			if err := t.prepareCaptureLocked(t.audio, t.stream.MeterMap(), t.stream.BPMMilli(), t.stream.CountInBars()); err != nil {
 				return err
 			}
-			if err := t.audio.Play(); err != nil {
+			if err := t.playPerformanceAudio(t.audio); err != nil {
 				t.audio.Pause()
 				_ = t.audio.Close()
 				t.audio = nil
@@ -561,16 +562,12 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 	if audio != nil && audio.Armed() {
 		audio.SetSource(stream)
 	} else {
-		audio, err = t.openPlaybackAudio(stream, sampleRate)
+		audio, err = openStudioAudio(stream, t.audioOptions, t.selectedAudioBackend(), sampleRate)
 		if err != nil {
 			return err
 		}
 	}
-	if native, ok := audio.(*backendStudioAudio); ok && !native.rawOutput {
-		stream.ObservePerformance(func(p liveplay.Performance, l, r []float32) { native.observeWingbeat(&t.performance, p, l, r) })
-	} else {
-		stream.ObservePerformance(t.performance.Observe)
-	}
+	stream.ObservePerformance(t.observePerformance)
 	audio.SetMonitor(studioMonitorOptions(t.audioOptions))
 	bound := false
 	defer func() {
@@ -595,7 +592,7 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 		if err := t.prepareCaptureLocked(audio, stream.MeterMap(), initial.BPMMilli, countInBars); err != nil {
 			return err
 		}
-		if err := audio.Play(); err != nil {
+		if err := t.playPerformanceAudio(audio); err != nil {
 			audio.Pause()
 			_ = audio.Close()
 			return err
@@ -816,6 +813,7 @@ func (t *studioTransport) pauseLocked() {
 			t.audio = nil
 		}
 	}
+	t.performanceInput.Store(nil)
 	if t.stream != nil {
 		t.stream.CancelScene()
 		t.stream.CancelPatterns()

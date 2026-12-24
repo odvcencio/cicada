@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 
+	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/internal/audiobackend"
 	"m31labs.dev/cicada/internal/wingbeat"
 )
@@ -132,4 +133,30 @@ func (t *studioTransport) recordWingbeat(m wingbeat.Mix, in *wingbeat.InputMix, 
 		t.wingbeatRoute, t.wingbeatOffset = d.profileRoute.ID, d.OffsetMS
 	}
 	return take, err
+}
+
+// The player survives Pause but a native input stream may not. Keep one
+// observer on the player and bind the current device before every Play.
+func (t *studioTransport) playPerformanceAudio(dev studioAudioDevice) error {
+	native := nativeInputDevice(dev)
+	if t.performance.RecordingInput() && t.wingbeatRoute != "" {
+		r := openedRoute(dev)
+		if r.ID != t.wingbeatRoute || profileOffset(t.audioOptions.RecordingOffsetMS, t.profiles, r, dev.Snapshot().PeriodFrames) != t.wingbeatOffset {
+			return fmt.Errorf("audio route or timing changed, rearm Wingbeat")
+		}
+	}
+	t.performanceInput.Store(native)
+	if err := dev.Play(); err != nil {
+		t.performanceInput.Store(nil)
+		return err
+	}
+	return nil
+}
+
+func (t *studioTransport) observePerformance(p liveplay.Performance, l, r []float32) {
+	if native := t.performanceInput.Load(); native != nil && !native.rawOutput {
+		native.observeWingbeat(&t.performance, p, l, r)
+	} else {
+		t.performance.Observe(p, l, r)
+	}
 }

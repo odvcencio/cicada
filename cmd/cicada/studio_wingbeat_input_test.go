@@ -332,3 +332,48 @@ func TestWingbeatRecordingCorrection(t *testing.T) {
 		}
 	}
 }
+
+func TestWingbeatProfileOnResume(t *testing.T) {
+	tx := newStudioTransport("")
+	tx.audioOptions.InputEnabled = true
+	device := func(id string) *backendStudioAudio {
+		a, _ := simulatedCaptureAudio(256, zeroAudioSource{})
+		a.actual.Host = "wasapi"
+		a.actual.CaptureID, a.actual.DeviceID = id, "speaker"
+		a.actual.CaptureRate = 48000
+		a.requestedPeriodFrames = 256
+		return a
+	}
+	first := device("mic")
+	route := openedRoute(first)
+	tx.profiles = []timingProfile{{calibrationRoute: route, Period: 256, OffsetMS: 2}}
+	take, err := tx.recordWingbeat(wingbeat.DefaultMix(), &wingbeat.InputMix{Source: "mono1", Gain: 1, OffsetMS: 2}, wingbeatInputDevice{profileRoute: route, OffsetMS: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer take.Close()
+	observe := tx.observePerformance
+	silent := make([]float32, 256)
+	for i, dev := range []*backendStudioAudio{first, device("mic")} {
+		tx.audio = dev
+		if err := tx.playPerformanceAudio(dev); err != nil {
+			t.Fatal(err)
+		}
+		dev.periodInput = [][]float32{make([]float32, 256)}
+		dev.periodInput[0][100] = float32(i+1) / 4
+		dev.periodClock = capture.Block{SampleRate: 48000, DeviceEpoch: uint64(i + 1)}
+		observe(liveplay.Performance{Rate: 48000}, silent, silent)
+		tx.pause()
+		if tx.performanceInput.Load() != nil {
+			t.Fatal("paused input still attached")
+		}
+	}
+	if tx.playPerformanceAudio(device("other")) == nil {
+		t.Fatal("new default inherited a different microphone's profile")
+	}
+	take.Stop()
+	l, r, _ := decodedInputTake(t, take, 48000)
+	if len(l) != 512 || l[4] != .25 || r[260] != .5 || take.InputStatus().Advance != 96 {
+		t.Fatal("resume lost the device or correction", take.InputStatus())
+	}
+}

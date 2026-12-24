@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"slices"
 	"time"
@@ -199,19 +198,6 @@ func (t *studioTransport) calibrationInventory() studioAudioInventory {
 	}
 	inv, _ := enumerateStudioAudio(t.selectedAudioBackend())
 	return inv
-}
-
-// A system default may change between arming Wingbeat and pressing Play.
-func (t *studioTransport) openPlaybackAudio(src io.Reader, rate int) (studioAudioDevice, error) {
-	dev, err := openStudioAudio(src, t.audioOptions, t.selectedAudioBackend(), rate)
-	if err == nil && t.performance.RecordingInput() && t.wingbeatRoute != "" {
-		r := openedRoute(dev)
-		if r.ID != t.wingbeatRoute || profileOffset(t.audioOptions.RecordingOffsetMS, t.profiles, r, dev.Snapshot().PeriodFrames) != t.wingbeatOffset {
-			_ = dev.Close()
-			return nil, fmt.Errorf("audio route or timing changed, rearm Wingbeat")
-		}
-	}
-	return dev, err
 }
 
 func (t *studioTransport) calibrationBlockedLocked() bool {
