@@ -77,3 +77,43 @@
 #wingbeat #wb-forget { color:var(--amber); }
 #wb-separate { margin:0; width:15px; height:15px; accent-color:var(--mint); }
 #wingbeat :is(#wb-recovery,#wb-delivery) [hidden],#wingbeat.perform :is(#wb-files,#wb-recovery) { display:none; }
+
+/* Keep the preview and transport visible while the input patch is open. */
+#wingbeat.routing:not(.perform) #wb-stage { width:100%; height:clamp(155px,30dvh,330px); }
+#wingbeat.perform #wb-routing,#wb-routing [hidden],#wb-routing[hidden] { display:none; }
+#wb-routing { padding:12px 18px; background:var(--panel); border-top:1px solid var(--border); font-size:12px; }
+#wb-route-bar,#wb-route-editor,.wb-route-row { display:flex; gap:10px; align-items:center; }
+#wb-route-bar,#wb-route-editor { flex-wrap:wrap; }
+#wb-route-help,#wb-routing label,.wb-route-row span { color:var(--muted); }
+#wb-route-count { color:var(--mint); }
+#wb-route-list { max-height:22dvh; overflow:auto; margin:10px 0; }
+#wb-route-list:empty { margin-top:0; }
+.wb-route-row { padding:6px 0; border-top:1px solid var(--border); font-variant-numeric:tabular-nums; }
+.wb-route-row strong { flex:1; min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.wb-route-row span { min-width:135px; }
+.wb-route-row meter { width:90px; }
+#wingbeat #wb-routes[aria-expanded=true] { color:var(--mint); border-color:var(--mint); }
+#wb-routing .wb-arm { min-width:70px; }
+#wb-routing .wb-arm[aria-pressed=true] { color:#ff9fa9; border-color:#ff616e99; background:#ff616e15; }
+#wb-routing .wb-arm[aria-pressed=true]::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; background:#ff616e; }
+#wb-routing label { margin:0; display:flex; align-items:center; gap:7px; flex-direction:row; white-space:nowrap; }
+#wb-routing select,#wb-routing input { background:var(--raised); color:var(--text); padding:6px; border-radius:5px; border:1px solid var(--border); margin:0; font:inherit; }
+#wb-route-name-label { flex:1 1 180px; min-width:0; }
+#wb-route-name { width:100%; min-width:0; }
+#wb-route-gain { width:64px; }
+#wingbeat #wb-route-save { color:var(--mint); }
+#wb-files:not(:empty) { max-height:14dvh; overflow:auto; }
+@media (max-width:720px) {
+ #wb-routing { padding:9px 12px; }
+ .shell #wingbeat.routing:not(.perform) #wb-stage { height:clamp(130px,18dvh,200px); }
+ .wb-route-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; gap:4px 7px; }
+ .wb-route-row .wb-arm { grid-row:span 2; }
+ .wb-route-row span { grid-area:2 / 2; font-size:11px; min-width:0; overflow-wrap:anywhere; }
+ .wb-route-row button:not(.wb-arm) { grid-row:span 2; }
+ .wb-route-row meter { grid-area:1 / 3 / 3 / 5; }
+ #wingbeat[data-recording] .wb-route-row button:not(.wb-arm) { display:none; }
+ .wb-route-row meter { width:66px; }
+ #wb-routing #wb-route-name-label { flex-basis:100%; }
+ #wb-route-editor { gap:8px; }
+ #wb-route-list { max-height:24dvh; }
+}

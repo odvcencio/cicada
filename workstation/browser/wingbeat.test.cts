@@ -213,11 +213,11 @@ test(
     assert.deepEqual(fs.readFileSync(path.join(cwd, "main.cicada")), score);
 
     // The null transport has no physical input. Exercise the UI separately
-    // with a two-channel inventory and inspect the outgoing record request.
+    // with an eight-channel inventory and inspect the outgoing record request.
     const fixture = agent();
     fixture.input = {
       name: "Studio interface",
-      channels: 2,
+      channels: 8,
       offset_ms: 0,
       source_rate: 48000,
       rate: 44100,
@@ -229,13 +229,31 @@ test(
         if (payload.mode === "recoveries")
           return route.fulfill({ json: { recoveries: [], movie: fixture.movie } });
         posted = payload;
+        if (["route", "arm", "disarm", "unroute"].includes(payload.mode)) {
+          const routing = fixture.routing;
+          assert.equal(payload.revision, routing.revision);
+          routing.revision += "x";
+          const i = routing.tracks.findIndex((t) => t.track === payload.track);
+          if (payload.mode === "route") {
+            const [channel, right] = payload.input.split("+").map(Number);
+            const track = { track: payload.track, channel, right, gain: payload.input_gain, armed: false };
+            if (i < 0) routing.tracks.push(track);
+            else routing.tracks[i] = track;
+          } else if (payload.mode === "unroute") routing.tracks.splice(i, 1);
+          else routing.tracks[i].armed = payload.mode === "arm";
+          return route.fulfill({ json: fixture });
+        }
+        const routed = payload.mode === "multitrack" && !payload.input;
         fixture.movie = {
           ...fixture.movie,
           state: "recording",
           multitrack: posted.mode === "multitrack",
           live: true,
           input: {
-            source: posted.input,
+            source: routed ? "routed" : posted.input,
+            ...(routed
+              ? { routes: fixture.routing.tracks.filter((t) => t.armed), track_peaks: [0.45, 0.25] }
+              : {}),
             gain: posted.input_gain,
             timing: "reported",
             advance_frames: 96,
@@ -249,6 +267,7 @@ test(
     });
     await page.locator("#wb-input:enabled").waitFor();
     assert.match(await page.locator("#wb-device").textContent(), /48 → 44\.1 kHz/);
+    assert.equal(await source.locator("option[value=mono8]").count(), 1);
     await source.selectOption("mono2");
     await page.locator("#wb-gain").fill("65");
     await page.locator("#wb-separate").check();
@@ -270,6 +289,62 @@ test(
     assert.equal(await source.inputValue(), "");
     assert.equal(await page.locator("#wb-gain").isVisible(), false);
     assert.equal(await page.locator("#wb-separate").isChecked(), false);
+    await page.locator("#wb-routes").click();
+    const row = (name: string) => page.locator('[data-track="' + name + '"].wb-route-row');
+    const add = async (name: string, left: string, right: string) => {
+      await page.locator("#wb-route-name").fill(name);
+      await page.locator("#wb-route-left").selectOption(left);
+      await page.locator("#wb-route-right").selectOption(right);
+      await page.locator("#wb-route-gain").fill("65");
+      await page.locator("#wb-route-save").click();
+      await row(name).waitFor();
+      assert.equal(posted.input, left + (right === "0" ? "" : "+" + right));
+      assert.equal(posted.input_gain, 0.65);
+    };
+    await source.selectOption("routed");
+    assert.equal(await record.isDisabled(), true);
+    await add("Guide", "2", "0");
+    await row("Guide").getByRole("button", { name: "Arm Guide", exact: true }).click();
+    await row("Guide").getByRole("button", { name: "Disarm Guide", exact: true }).waitFor();
+    await row("Guide").getByRole("button", { name: "Edit Guide" }).click();
+    assert.equal(await page.locator("#wb-route-name").isEditable(), false);
+    await page.locator("#wb-route-left").selectOption("5");
+    await page.locator("#wb-route-save").click();
+    await row("Guide").getByRole("button", { name: "Arm Guide", exact: true }).waitFor();
+    assert.equal(posted.input, "5");
+    assert.equal(await record.isDisabled(), true);
+    await row("Guide").getByRole("button", { name: "Remove Guide" }).click();
+    await row("Guide").waitFor({ state: "detached" });
+    await add("Vocal", "6", "0");
+    await add("Keys", "8", "3");
+    await add("Room", "4", "0");
+    for (const name of ["Vocal", "Keys", "Room"]) {
+      await row(name)
+        .getByRole("button", { name: "Arm " + name, exact: true })
+        .click();
+      await row(name)
+        .getByRole("button", { name: "Disarm " + name })
+        .waitFor();
+    }
+    await row("Room").getByRole("button", { name: "Disarm Room" }).click();
+    await row("Room").getByRole("button", { name: "Arm Room", exact: true }).waitFor();
+    assert.equal(await source.inputValue(), "routed");
+    assert.ok(await page.locator("#wb-routing").evaluate((el) => el.scrollWidth <= el.clientWidth));
+    assert.ok(await page.locator("#wb-route-list").evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await record.scrollIntoViewIfNeeded();
+    if (env.CICADA_WINGBEAT_ROUTES_MOBILE)
+      await page.locator("#wingbeat").screenshot({ path: env.CICADA_WINGBEAT_ROUTES_MOBILE });
+    await page.setViewportSize({ width: 1390, height: 900 });
+    const revision = fixture.routing.revision;
+    await record.click();
+    await row("Keys").locator("meter").waitFor();
+    assert.equal(posted.mode, "multitrack");
+    assert.equal(posted.input, undefined);
+    assert.equal(posted.revision, revision);
+    assert.equal(await row("Room").locator("meter").isVisible(), false);
+    assert.equal(await row("Vocal").locator(".wb-arm").isDisabled(), true);
+    if (env.CICADA_WINGBEAT_ROUTES_UI)
+      await page.locator("#wingbeat").screenshot({ path: env.CICADA_WINGBEAT_ROUTES_UI });
     assert.deepEqual(errors, []);
   },
 );

@@ -10,7 +10,12 @@ type Frame = {
   live?: boolean;
   plugins?: number;
 };
+type TrackRoute = { track: string; channel: number; right?: number; gain: number };
+type InputTrack = TrackRoute & { armed: boolean };
+type Routing = { revision: string; tracks: InputTrack[]; max_channels: number; error?: string };
 type RecordedInput = {
+  routes?: TrackRoute[];
+  track_peaks?: number[];
   source: string;
   gain: number;
   timing: string;
@@ -24,12 +29,13 @@ type Recovery = {
   samples?: number;
   sample_rate?: number;
   multitrack?: boolean;
-  input?: { source: string };
+  input?: { source: string; routes?: TrackRoute[] };
   torn_tail?: boolean;
   error?: string;
 };
 type RecoveryStatus = Pick<Status, "movie" | "artifact"> & { recoveries: Recovery[] | null };
 type Status = {
+  routing: Routing;
   input: {
     name?: string;
     channels: number;
@@ -38,7 +44,7 @@ type Status = {
     source_rate?: number;
     rate?: number;
   };
-  score: { title: string };
+  score: { title: string; tracks?: string[] };
   presets: string[];
   mix: Mix;
   cue: Cue;
@@ -172,11 +178,184 @@ function mountWingbeat(dialog: HTMLElement) {
     else trigger?.removeAttribute("aria-label");
   }
 
+  const routingPanel = node("routing"),
+    routesButton = node<HTMLButtonElement>("routes"),
+    routeList = node("route-list"),
+    routeName = node<HTMLInputElement>("route-name"),
+    routeLeft = node<HTMLSelectElement>("route-left"),
+    routeRight = node<HTMLSelectElement>("route-right"),
+    routeGain = node<HTMLInputElement>("route-gain"),
+    routeSave = node<HTMLButtonElement>("route-save"),
+    routeClear = node<HTMLButtonElement>("route-clear");
+  let routeRevision = "",
+    routeSource = "",
+    editingTrack = "";
+  function openRouting(on: boolean) {
+    routingPanel.hidden = !on;
+    routesButton.setAttribute("aria-expanded", String(on));
+    dialog.classList.toggle("routing", on);
+  }
+
+  function editTrack(track?: InputTrack) {
+    editingTrack = track?.track || "";
+    routeName.value = editingTrack;
+    routeName.readOnly = !!track;
+    routeLeft.value = String(track?.channel || 1);
+    routeRight.value = String(track?.right || 0);
+    routeGain.value = String(Math.round((track?.gain ?? 1) * 100));
+    routeSave.textContent = track ? "Save & disarm" : "Add track";
+    routeClear.hidden = !track;
+    if (track) routeLeft.focus();
+  }
+
+  async function routeCommand(mode: string, track: string, fields: object = {}) {
+    if (!active || command || recording || active.movie.state === "rendering") return;
+    const revision = active.routing.revision;
+    command = true;
+    epoch++;
+    sync(active);
+    try {
+      const doc = await request<Status>("", { mode, track, revision, ...fields });
+      errorUntil = 0;
+      if (mode === "route" || (mode === "unroute" && track === editingTrack)) editTrack();
+      if (mode === "arm") input.value = "routed";
+      sync(doc);
+    } catch (e) {
+      report(e);
+    } finally {
+      command = false;
+      epoch++;
+      if (active) sync(active);
+    }
+  }
+
+  function trackRow(t: InputTrack) {
+    const row = document.createElement("div");
+    row.className = "wb-route-row";
+    row.dataset.track = t.track;
+    const action = (label: string, fn: () => void) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.setAttribute("aria-label", label + " " + t.track);
+      button.onclick = fn;
+      return button;
+    };
+    const name = document.createElement("strong");
+    name.textContent = name.title = t.track;
+    const selection = document.createElement("span");
+    selection.textContent =
+      "In " + t.channel + (t.right ? " + " + t.right : "") + " · " + Math.round(t.gain * 100) + "%";
+    const arm = action(
+      t.armed ? "Disarm" : "Arm",
+      () => void routeCommand(t.armed ? "disarm" : "arm", t.track),
+    );
+    arm.className = "wb-arm";
+    arm.setAttribute("aria-pressed", String(t.armed));
+    const peak = document.createElement("meter");
+    peak.min = 0;
+    peak.max = 1;
+    peak.high = 0.9;
+    peak.optimum = 0.5;
+    peak.setAttribute("aria-label", t.track + " recording level");
+    row.append(
+      arm,
+      name,
+      selection,
+      peak,
+      action("Edit", () => editTrack(t)),
+      action("Remove", () => void routeCommand("unroute", t.track)),
+    );
+    return row;
+  }
+
+  function showRouting(doc: Status) {
+    const options = doc.routing,
+      tracks = options.tracks || [],
+      channels = doc.input.channels;
+    routesButton.disabled = !channels;
+    const armed = tracks.filter((t) => t.armed);
+    routesButton.textContent = "Input routing" + (armed.length ? " · " + armed.length + " armed" : "");
+    node("route-count").textContent = options.error || channels + " in · " + armed.length + " armed";
+    if (routeSource !== doc.source_revision) {
+      routeSource = doc.source_revision;
+      node("track-names").replaceChildren(...(doc.score.tracks || []).map((t) => new Option(t, t)));
+    }
+    if (routeLeft.options.length !== channels) {
+      routeLeft.replaceChildren();
+      routeRight.replaceChildren(new Option("Mono", "0"));
+      for (let n = 1; n <= channels; n++) {
+        routeLeft.add(new Option(String(n), String(n)));
+        routeRight.add(new Option(String(n), String(n)));
+      }
+      editTrack();
+    }
+    if (routeRevision !== options.revision) {
+      routeRevision = options.revision;
+      routeList.replaceChildren(...tracks.map(trackRow));
+      if (editingTrack) editTrack();
+    }
+    const locked = command || recording || doc.movie.state === "rendering" || !channels || !!options.error;
+    for (const el of routingPanel.querySelectorAll<
+      HTMLInputElement | HTMLSelectElement | HTMLButtonElement
+    >("input,select,button"))
+      el.disabled = locked;
+    const recorded = recording ? doc.movie.input : undefined;
+    for (const row of routeList.querySelectorAll<HTMLElement>(".wb-route-row")) {
+      const n = recorded?.routes?.findIndex((r) => r.track === row.dataset.track) ?? -1;
+      const peak = row.querySelector("meter")!;
+      peak.value = n < 0 ? 0 : recorded?.track_peaks?.[n] || 0;
+      peak.hidden = n < 0;
+    }
+    node("route-editor").hidden = recording;
+  }
+
+  routesButton.onclick = () => openRouting(routingPanel.hidden);
+  routeClear.onclick = () => editTrack();
+  routeSave.onclick = () => {
+    const track = routeName.value.trim();
+    if (!track) {
+      routeName.focus();
+      report(Error("Name the recording track"));
+      return;
+    }
+    if (
+      !editingTrack &&
+      active?.routing.tracks.some((t) => t.track.toLowerCase() === track.toLowerCase())
+    ) {
+      report(Error("Use Edit to change an existing track"));
+      return;
+    }
+    if (!routeGain.value || !routeGain.reportValidity()) return;
+    const input = routeLeft.value + (routeRight.value === "0" ? "" : "+" + routeRight.value);
+    void routeCommand("route", track, { input, input_gain: Number(routeGain.value) / 100 });
+  };
+  routeName.onkeydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      routeSave.click();
+    }
+  };
+
   function showInput(doc: Status) {
     const device = doc.input;
     const captured = recording ? doc.movie.input : undefined;
+    if (input.dataset.channels !== String(device.channels)) {
+      const previous = input.value;
+      for (const el of input.querySelectorAll("option[data-channel]")) el.remove();
+      for (let n = 3; n <= device.channels; n++) {
+        const option = new Option("Playback + input " + n, "mono" + n);
+        option.dataset.channel = String(n);
+        input.add(option, input.options.length - 2);
+      }
+      input.dataset.channels = String(device.channels);
+      input.value = previous;
+      if (input.selectedIndex < 0) input.value = "";
+    }
     for (const option of Array.from(input.options)) {
-      option.disabled = option.value !== "" && device.channels < (option.value === "mono1" ? 1 : 2);
+      option.disabled =
+        option.value !== "" &&
+        device.channels < (option.value === "mono1" || option.value === "routed" ? 1 : 2);
     }
     if (recording) {
       input.value = captured?.source || "";
@@ -184,9 +363,10 @@ function mountWingbeat(dialog: HTMLElement) {
     } else if (input.selectedOptions[0]?.disabled) input.value = "";
     input.disabled = recording || command || !device.channels;
     gain.disabled = recording || command;
-    node("gain-label").hidden = node("separate-label").hidden = !input.value;
+    node("gain-label").hidden = node("separate-label").hidden = !input.value || input.value === "routed";
     separate.disabled = command || recording;
-    if (recording || !input.value) separate.checked = recording && !!doc.movie.multitrack;
+    if (recording || !input.value || input.value === "routed")
+      separate.checked = recording && !!doc.movie.multitrack && input.value !== "routed";
     node("gain-value").textContent = gain.value + "%";
     meter.hidden = !captured;
     meter.value = captured?.peak || 0;
@@ -211,7 +391,8 @@ function mountWingbeat(dialog: HTMLElement) {
         warn = true;
       }
       text = parts.join(" · ");
-    } else if (input.value) text += " · Dry signal";
+    } else if (input.value === "routed") text += " · " + device.channels + " inputs";
+    else if (input.value) text += " · Dry signal";
     info.classList.toggle("warning", warn);
     info.textContent = info.title = text;
   }
@@ -295,7 +476,12 @@ function mountWingbeat(dialog: HTMLElement) {
       const time = duration((entry.samples || 0) / (entry.sample_rate || 1));
       text =
         entry.error ||
-        [time, source, entry.input?.source, entry.torn_tail ? "Incomplete ending skipped" : ""]
+        [
+          time,
+          source,
+          entry.input?.routes?.length ? entry.input.routes.length + " tracks" : entry.input?.source,
+          entry.torn_tail ? "Incomplete ending skipped" : "",
+        ]
           .filter(Boolean)
           .join(" · ");
     }
@@ -462,6 +648,7 @@ function mountWingbeat(dialog: HTMLElement) {
     const running = job.state === "rendering";
     indicate(job.state === "recording");
     showInput(doc);
+    showRouting(doc);
     audio.hidden = !recording;
     audio.disabled = command || !p.samples;
     showFiles(job);
@@ -474,8 +661,14 @@ function mountWingbeat(dialog: HTMLElement) {
         ? "Cancel"
         : "Export video";
     render.disabled = command;
-    record.textContent = recording ? "Finish & export" : "Record set";
-    record.disabled = command || !doc.can_record || running || (recording && !p.samples);
+    const routed = input.value === "routed";
+    record.textContent = recording ? "Finish & export" : routed ? "Record armed" : "Record set";
+    record.disabled =
+      command ||
+      !doc.can_record ||
+      running ||
+      (recording && !p.samples) ||
+      (!recording && routed && !doc.routing.tracks?.some((t) => t.armed));
     record.title = !doc.can_record
       ? "Live capture requires Studio’s native audio transport"
       : recording
@@ -541,9 +734,13 @@ function mountWingbeat(dialog: HTMLElement) {
       ? recording
         ? { mode: audioOnly ? "finish_audio" : "finish", take_id: job.id }
         : {
-            mode: input.value && separate.checked ? "multitrack" : "record",
+            mode: input.value === "routed" || (input.value && separate.checked) ? "multitrack" : "record",
             source_revision: active.source_revision,
-            ...(input.value ? { input: input.value, input_gain: Number(gain.value) / 100 } : {}),
+            ...(input.value === "routed"
+              ? { revision: active.routing.revision }
+              : input.value
+                ? { input: input.value, input_gain: Number(gain.value) / 100 }
+                : {}),
           }
       : recording || job.state === "rendering"
         ? { mode: "cancel", take_id: job.id }
@@ -665,6 +862,7 @@ function mountWingbeat(dialog: HTMLElement) {
     if (!visible() || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape" && fullscreen) performanceMode(false);
     else if (
+      !routingPanel.contains(e.target as Node) &&
       e.code === "Space" &&
       (fullscreen || !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement))
     ) {
@@ -677,10 +875,27 @@ function mountWingbeat(dialog: HTMLElement) {
     e.stopImmediatePropagation();
   }
 
-  input.onchange = gain.oninput = () => {
+  input.onchange = () => {
+    if (input.value === "routed") openRouting(true);
+    if (active) sync(active);
+  };
+  gain.oninput = () => {
     if (active) showInput(active);
   };
-  for (const control of [presetA, presetB, position, sweep, input, gain, separate, sets])
+  for (const control of [
+    presetA,
+    presetB,
+    position,
+    sweep,
+    input,
+    gain,
+    separate,
+    sets,
+    routeName,
+    routeLeft,
+    routeRight,
+    routeGain,
+  ])
     control.setAttribute("data-studio-view-control", "");
   for (const control of [presetA, presetB, position]) control.addEventListener("input", adjust);
   play.onclick = transport;

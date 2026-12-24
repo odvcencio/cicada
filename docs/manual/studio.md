@@ -690,7 +690,8 @@ measure pitch in the rendered audio.
 3. Leave **Record** on **Playback only** to exclude external sound.
    For a mic or instrument, enable input in **Audio** and apply the
    settings. In Wingbeat, choose **Playback + input 1**, **Playback +
-   input 2** or **Playback + stereo**. Set **Input gain** for the movie.
+   input 2**, another available input or **Playback + stereo**. Set
+   **Input gain** for the movie.
    A single input plays in both channels. Stereo keeps left and right.
    Check **Separate WAVs** to save the stereo program and a dry mono
    track for each selected input. Input gain changes the movie mix.
@@ -727,6 +728,38 @@ Time with playback paused or stopped stays out of the movie. The
 separate browser audio engine cannot record a set. **Discard** asks
 for confirmation before dropping the current recording.
 
+### Route and arm an interface
+
+To record vocals on input 6 and stereo keys on inputs 7 and 8, select
+your interface in **Audio**, enable input and apply the settings.
+
+1. In Wingbeat, open **Input routing**. Type `Vocal` in **Track**. Choose
+   input 6 and leave **Right** on **Mono**. Choose **Add track**.
+2. Add `Keys` with **Input** 7 and **Right** 8. You can select any two
+   distinct channels in either order. Choose **Arm** on each track you
+   want in this recording. **Disarm** leaves the track ready for later.
+3. Check that **Record** says **Playback + armed tracks**. Choose
+   **Record armed** and start playback. Watch each armed track's meter.
+   The movie mixes mono tracks to both sides and keeps stereo pairs in
+   order. **Gain %** changes that mix. Reusing an input on multiple tracks
+   adds it to the movie once per track.
+4. Choose **Finish WAVs** for the stereo program and the dry recordings,
+   or **Finish & export** to include the movie. For this setup you get
+   `program.wav`, `track-01-Vocal.wav` and `track-02-Keys.wav`.
+
+Track names can match score tracks or identify new recording tracks.
+The WAVs stay separate from the score. **Edit** changes an assignment
+and disarms it on save. **Remove** clears the assignment. Routing stays
+with this score, input device and channel count on this computer.
+Reopening Studio starts with all tracks disarmed. Routing stays fixed
+during recording and export.
+
+Cicada accepts up to 64 inputs from one native interface. Arm up to
+64 mono channels in total, counting each stereo pair as two. The
+operating system may expose fewer channels than the physical interface
+has. The headphone monitor and individual vocal and scene takes still use
+the first input pair. To capture a different input, use Wingbeat.
+
 ### Recover an interrupted set
 
 1. Reopen the same score on the same computer. Open **Wingbeat**.
@@ -734,12 +767,13 @@ for confirmation before dropping the current recording.
 2. Select the set by date and time. Check its duration and input.
    **Incomplete ending skipped** means Studio found a partial last write.
 3. Choose **Recover video** for the original performance and any separate
-   WAVs, or **Recover WAVs** for audio alone. The recording contains the
-   played sound and visual changes. You can recover it without reopening
-   the plugins. Recovery leaves the score unchanged.
+   WAVs, or **Recover WAVs** for audio alone. You can disconnect the
+   interface before recovery. The recording contains the played sound
+   and visual changes. You can recover it without reopening the plugins.
+   Recovery leaves the score unchanged.
 4. Download the files or find them in `exports/` beside the score. Each
-   multitrack set has a folder with `program.wav` and `input-1.wav`,
-   `input-2.wav` or both. A video export adds `performance.mov`. All WAVs
+   multitrack set has a folder with `program.wav` and named tracks or
+   numbered input files. A video export adds `performance.mov`. All WAVs
    are 32-bit float at the player rate. Long files split before 4 GiB.
    Join numbered parts of each track in order, without crossfades.
 
@@ -757,9 +791,11 @@ export or confirmed **Discard** removes the recovery copy.
 
 Allow room for both the recording and the export. At 48 kHz, the audio
 in the recovery copy takes about 23 MB per minute for a stereo mix or
-46 MB per minute with separate tracks, plus visual data. A single set
-can span up to 4,294,967,295 sample frames, about 24 hours 51 minutes at
-48 kHz. Finish a set before reaching this limit.
+46 MB per minute with the direct **Separate WAVs** option. For routed
+tracks, allow 23 MB per minute for the program plus 11.5 MB per minute
+per armed channel. Visual data and the finished export take extra space.
+A single set can span up to 4,294,967,295 sample frames, about 24 hours
+51 minutes at 48 kHz. Finish a set before reaching this limit.
 
 ### Export the arrangement
 
@@ -2030,9 +2066,8 @@ Selecting a short phrase keeps a quiet song ending intact. Its arrangement span
 can outlast the recorded audio without stretching or padding the recording.
 Arrangement-only scores keep their existing placements and markers. Original
 PCM and previous comp prints remain on disk for recovery and Undo.
-Vocal takes use one source at a time. To capture two simultaneous inputs
-as separate tracks, choose **Playback + stereo** and **Separate WAVs**
-in [Wingbeat](#wingbeat-visuals).
+Vocal takes use one source at a time. To capture simultaneous inputs,
+[route and arm tracks in Wingbeat](#route-and-arm-an-interface).
 
 When the arrangement lives in a separate project source, a vocal selection
 updates its placement there. Generated audio declarations and comp metadata
