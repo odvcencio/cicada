@@ -19,7 +19,14 @@ type RecordedInput = {
   dropouts: number;
 };
 type Status = {
-  input: { name?: string; channels: number; reason?: string; offset_ms: number };
+  input: {
+    name?: string;
+    channels: number;
+    reason?: string;
+    offset_ms: number;
+    source_rate?: number;
+    rate?: number;
+  };
   score: { title: string };
   presets: string[];
   mix: Mix;
@@ -163,6 +170,8 @@ function mountWingbeat(dialog: HTMLElement) {
     meter.value = captured?.peak || 0;
     const info = node("device");
     let text = device.reason || device.name || "Studio input";
+    if (device.source_rate && device.rate && device.source_rate !== device.rate)
+      text += " · " + device.source_rate / 1000 + " → " + device.rate / 1000 + " kHz";
     let warn = false;
     if (captured) {
       const parts = [text];

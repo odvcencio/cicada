@@ -2547,6 +2547,10 @@ and any `input.reason`. Zero channels means the user needs to check
 **Audio** in Studio. The agent cannot grant microphone access. With
 permission and an enabled device, explicitly select a dry input.
 
+On Windows, when `input.source_rate` and `input.rate` differ, Studio
+converts the native input to the output rate. Both are in Hz. Count
+`advance_frames` at the output rate. Windows settings stay unchanged.
+
 ```json
 {"action":"wingbeat","mode":"record","source_revision":"<source_revision>","input":"mono1","input_gain":0.7}
 ```

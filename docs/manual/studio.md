@@ -706,6 +706,11 @@ dry signal once. Muting the headphone monitor still records it. Monitor
 gain, amp and vocoder settings affect listening only. Use headphones
 to keep the backing out of a live microphone.
 
+If the Windows microphone and speakers run at different rates, Studio
+converts the input to the speaker rate for monitoring and recording.
+For example, **48 → 44.1 kHz** means the mic runs at 48 kHz and the
+movie uses 44.1 kHz. Windows device settings stay unchanged.
+
 The input meter shows the selected signal after gain. Wingbeat uses
 device timing and the recording offset from **Audio**. Positive offsets
 move late input earlier. **Device latency unknown** means only the
@@ -1802,8 +1807,15 @@ excluded from the chosen vocal. Reported device timing compensates input delay;
 **Recording timing** in Audio adds a manual correction for the remaining delay.
 Positive **Recording timing correction (ms)** advances late input; negative
 values delay it. The range is −500 to +500 ms. This preserves raw PCM and does
-not reduce the latency of headphone monitoring. Automatic loopback measurement
-is not implemented.
+not reduce the latency of headphone monitoring.
+
+To measure the offset on an audio interface, mute input monitoring and
+connect a line output to a line input with a loopback cable. Choose
+**Measure loopback latency** in **Audio**. Studio plays a short probe
+and applies the remaining recording offset when it can map the return
+to the device clock. Check the result before recording. A microphone
+can pick up room noise and reflections, which make speaker tests less
+reliable. Measure again after changing devices or sample rates.
 
 Choose **Passes** from 2 to 8 to record a punch range repeatedly. There is one
 initial count-in; subsequent passes loop the selected backing without another

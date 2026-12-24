@@ -172,7 +172,13 @@ test(
     // The null transport has no physical input. Exercise the UI separately
     // with a two-channel inventory and inspect the outgoing record request.
     const fixture = agent();
-    fixture.input = { name: "Studio interface", channels: 2, offset_ms: 0 };
+    fixture.input = {
+      name: "Studio interface",
+      channels: 2,
+      offset_ms: 0,
+      source_rate: 48000,
+      rate: 44100,
+    };
     let posted;
     await page.route("**/api/wingbeat", async (route) => {
       if (route.request().method() === "POST") {
@@ -195,6 +201,7 @@ test(
       await route.fulfill({ json: fixture });
     });
     await page.locator("#wb-input:enabled").waitFor();
+    assert.match(await page.locator("#wb-device").textContent(), /48 → 44\.1 kHz/);
     await source.selectOption("mono2");
     await page.locator("#wb-gain").fill("65");
     await record.click();
