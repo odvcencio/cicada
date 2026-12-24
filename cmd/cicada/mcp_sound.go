@@ -27,7 +27,7 @@ func soundTool() mcpTool {
 	for _, name := range []string{"profile_id", "score", "studio_url", "plan_id", "macro", "rack_id", "binding_id", "plugin_key", "plugin_id", "mode", "query", "preset", "take_id", "track", "preset_a", "preset_b"} {
 		fields[name] = map[string]any{"type": "string"}
 	}
-	fields["input"] = map[string]any{"enum": []string{"mono1", "mono2", "stereo"}}
+	fields["input"] = map[string]any{"type": "string"}
 	fields["input_gain"] = map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 2}
 	fields["position"] = map[string]any{"type": "number", "minimum": 0, "maximum": 1}
 	fields["smooth_ms"] = map[string]any{"type": "number", "minimum": 0, "maximum": 10000}
@@ -38,7 +38,7 @@ func soundTool() mcpTool {
 	for _, name := range []string{"from", "to", "value"} {
 		fields[name] = map[string]any{"type": "number"}
 	}
-	return mcpTool{mcpwire.Tool{Name: "studio_sound", Title: "Perform in Studio", Description: "Macros, racks, calibration and Wingbeat." + mcpCapNote, InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, studioSoundDocument{Schema: studioSoundSchema}), Annotations: readWrite()}, mcpStudioSound, studioSoundSchema, "inspect one macro or track"}
+	return mcpTool{mcpwire.Tool{Name: "studio_sound", Title: "Perform in Studio", Description: "Macros, racks, calibration and Wingbeat routing." + mcpCapNote, InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, studioSoundDocument{Schema: studioSoundSchema}), Annotations: readWrite()}, mcpStudioSound, studioSoundSchema, "inspect one macro or track"}
 }
 
 func mcpStudioSound(arguments json.RawMessage) (any, bool) {

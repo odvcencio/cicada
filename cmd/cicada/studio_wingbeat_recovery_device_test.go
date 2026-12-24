@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"m31labs.dev/cicada/host/capture"
 	"m31labs.dev/cicada/internal/audiobackend"
 	"m31labs.dev/cicada/internal/wingbeat"
 )
@@ -51,7 +55,41 @@ func TestWingbeatRecoveryDevice(t *testing.T) {
 		source = "stereo"
 	}
 	dir := t.TempDir()
-	take, err := stage.RecordSession(wingbeat.DefaultMix(), &wingbeat.InputMix{Source: source, Gain: 1}, dir, "hardware", true)
+	mix := &wingbeat.InputMix{Source: source, Gain: 1}
+	routed := os.Getenv("CICADA_TEST_ROUTING") == "1"
+	if routed {
+		d := wingbeatInputDevice{Channels: a.actual.CaptureChannels}
+		if inv, e := enumerateStudioAudio(name); e == nil {
+			for _, dev := range inv.Devices {
+				if dev.Inputs > 0 {
+					t.Logf("available input %s, %d channels", dev.Name, dev.Inputs)
+				}
+			}
+		}
+		r := studioRouting{path: filepath.Join(dir, "routes.json")}
+		for i := d.Channels; i >= 0; i-- {
+			if i == 0 && d.Channels == capture.MaxInputChannels {
+				break
+			}
+			track := fmt.Sprintf("mic%d", i)
+			gain := 1 / float64(d.Channels)
+			if err = r.edit(soundRequest{Mode: "route", Track: track, Input: strconv.Itoa(max(i, 1)), InputGain: &gain}, d); err != nil {
+				t.Fatal(err)
+			}
+			// Leave the extra copy disarmed. It must never become a WAV.
+			if i > 0 {
+				if err = r.edit(soundRequest{Mode: "arm", Track: track}, d); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		mix, err = r.mix(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source = fmt.Sprintf("%d armed, %d disarmed", len(mix.Routes), len(r.Tracks)-len(mix.Routes))
+	}
+	take, err := stage.RecordSession(wingbeat.DefaultMix(), mix, dir, "hardware", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,12 +132,20 @@ func TestWingbeatRecoveryDevice(t *testing.T) {
 	}
 	defer root.Close()
 	files, err := restored.WriteTracks(t.Context(), root, nil)
-	if err != nil || len(files) != 1+min(2, a.actual.CaptureChannels) {
+	expected := 1 + min(2, a.actual.CaptureChannels)
+	if routed {
+		expected = 1 + a.actual.CaptureChannels
+	}
+	if err != nil || len(files) != expected {
 		t.Fatal(files, err)
 	}
 	left, right, prog := decodedInputTake(t, restored, rate)
 	var peak float32
+	sum := make([]float32, len(left))
 	for i, file := range files {
+		if routed && i > 0 && !strings.HasSuffix(file, fmt.Sprintf("-mic%d.wav", expected-i)) {
+			t.Fatal(file)
+		}
 		data, err := root.ReadFile(file)
 		channels := 1
 		if i == 0 {
@@ -117,10 +163,19 @@ func TestWingbeatRecoveryDevice(t *testing.T) {
 				}
 				continue
 			}
-			if i == 1 && left[j] != x || i == 2 && right[j] != x || source == "mono1" && right[j] != x {
+			if routed {
+				sum[j] += x * mix.Routes[i-1].Gain
+			} else if i == 1 && left[j] != x || i == 2 && right[j] != x || source == "mono1" && right[j] != x {
 				t.Fatal("input differs between WAV and movie", i, j)
 			}
 			peak = max(peak, x, -x)
+		}
+	}
+	if routed {
+		for j := range sum {
+			if left[j] != sum[j] || right[j] != sum[j] {
+				t.Fatal("recovered mix mismatch", j)
+			}
 		}
 	}
 	t.Logf("recovered %d frames, %d pictures, %d aligned tracks, peak %.6f", info.Samples, prog.Frames, len(files), peak)

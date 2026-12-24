@@ -17,6 +17,7 @@ type wingbeatInputDevice struct {
 	Channels      int     `json:"channels"`
 	OffsetMS      float64 `json:"offset_ms"`
 	Reason        string  `json:"reason,omitempty"`
+	deviceID      string
 	route         string
 	profileRoute  calibrationRoute
 	profilePeriod int
@@ -44,6 +45,7 @@ func (s *studio) wingbeatInput(refresh bool) wingbeatInputDevice {
 	if a != nil {
 		d.profileRoute, d.profilePeriod = a.calibrationRoute(), a.actual.FramesPerPeriod
 		d.OffsetMS = profileOffset(opts.RecordingOffsetMS, profiles, d.profileRoute, d.profilePeriod)
+		d.deviceID = a.actual.CaptureID
 		d.Name, d.Channels = a.inputName, a.actual.CaptureChannels
 		d.SourceRate, d.Rate = a.actual.CaptureRate, a.actual.SampleRate
 		if d.Channels == 0 {
@@ -81,6 +83,7 @@ func (d wingbeatInputDevice) fromDevices(devices []studioAudioDeviceInfo, opts s
 	var in, out int
 	for _, dev := range devices {
 		if dev.Inputs > 0 && ((opts.InputDevice == "" && dev.DefaultInput) || (opts.InputDevice != "" && dev.ID == opts.InputDevice)) {
+			d.deviceID = dev.ID
 			d.Name, d.Channels = dev.Name, min(capture.MaxInputChannels, dev.Inputs)
 			in = dev.SampleRate
 		}
@@ -113,7 +116,7 @@ func (d wingbeatInputDevice) selection(req soundRequest) (*wingbeat.InputMix, er
 	if d.Reason != "" {
 		return nil, fmt.Errorf("%s", d.Reason)
 	}
-	if d.Channels == 0 || d.Channels < 2 && req.Input != "mono1" {
+	if mix.MonoChannel() > d.Channels || req.Input == "stereo" && d.Channels < 2 {
 		return nil, fmt.Errorf("selected input %s is unavailable on the current device", req.Input)
 	}
 	return &mix, nil

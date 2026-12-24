@@ -17,12 +17,13 @@ import (
 const Rate = 48000
 
 type Score struct {
-	Title string `json:"title"`
-	End   int64  `json:"end_tick"`
-	Notes int    `json:"notes"`
-	tempo *project.TempoMap
-	meter seq.MeterMap
-	parts []part
+	Tracks []string `json:"tracks"`
+	Title  string   `json:"title"`
+	End    int64    `json:"end_tick"`
+	Notes  int      `json:"notes"`
+	tempo  *project.TempoMap
+	meter  seq.MeterMap
+	parts  []part
 }
 
 type part struct {
@@ -43,6 +44,7 @@ func Compile(p *project.Project) (*Score, error) {
 	s := &Score{Title: p.Title, tempo: tempo, meter: meter}
 	solo := slices.ContainsFunc(p.Tracks, func(t project.Track) bool { return t.Mixer.Solo })
 	for i, t := range tracks {
+		s.Tracks = append(s.Tracks, t.Name)
 		s.End = max(s.End, t.EndTick)
 		m := p.Tracks[i].Mixer
 		if m.Mute || solo && !m.Solo {

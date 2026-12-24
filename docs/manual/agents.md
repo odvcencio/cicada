@@ -2595,8 +2595,8 @@ converts the native input to the output rate. Both are in Hz. Count
 {"action":"wingbeat","mode":"record","source_revision":"<source_revision>","input":"mono1","input_gain":0.7}
 ```
 
-`mono1` and `mono2` copy one channel to both sides. `stereo` keeps both.
-The last two options require two channels. `input_gain` defaults to 1,
+`mono1` through `mono64` copy one available channel to both sides.
+`stereo` keeps inputs 1 and 2 in order. Check `input.channels` first. `input_gain` defaults to 1,
 must exceed 0 and may reach 2. Monitoring is independent. A missing
 channel or invalid gain returns `input`. Select the source and gain
 when arming the take.
@@ -2632,10 +2632,59 @@ An empty recording, lost audio block or rate change fails the take.
 Closing the panel keeps recording. Quitting Studio saves captured
 audio for recovery. `cancel` during recording discards that take.
 
+**Route and arm recording tracks**
+
+Use `studio_sound` with `{"action":"wingbeat"}`. Read `input.channels`,
+`input.name` and `routing`. The interface exposes up to 64 channels.
+`score.tracks` suggests names. A recording track names a WAV and can
+share a name with a score track. It does not write to the score or
+change the playback mixer.
+
+1. Pass `routing.revision` as `revision` on every route or arm command.
+   Read the new value after each response. `input` is a one-based channel
+   or an ordered pair. For example, `"8+3"` selects input 8 on the left
+   and input 3 on the right. Track names start with a letter or digit
+   and use up to 48 ASCII letters, digits, underscores or hyphens.
+
+```json
+{"action":"wingbeat","mode":"route","track":"keys","input":"8+3","input_gain":0.7,"revision":"<routing.revision>"}
+```
+
+2. Inspect `routing.tracks`. Each entry has `track`, `channel`, optional
+   `right`, `gain` and `armed`. The movie gain defaults to 1. Routing a
+   track again replaces its settings and disarms it. Use `arm` only for
+   sources the user wants to record. `disarm` keeps the assignment.
+   `unroute` removes it. These modes take the same fields as `arm`.
+
+```json
+{"action":"wingbeat","mode":"arm","track":"keys","revision":"<routing.revision>"}
+```
+
+3. Repeat for other tracks. Check the armed set. Its total width must
+   fit `routing.max_channels`. Start `multitrack` without `input`, using
+   both the routing revision and the score's `source_revision`.
+
+```json
+{"action":"wingbeat","mode":"multitrack","revision":"<routing.revision>","source_revision":"<source_revision>"}
+```
+
+The snapshot in `movie.input.routes` contains only armed tracks.
+`movie.input.track_peaks` reports each track's peak after gain in the
+same order while recording. `finish` or `finish_audio` writes one dry WAV
+per armed track, in routing order after `program.wav`. The first track
+in the example produces `track-01-keys.wav`. Recovery uses the captured
+routes even after a device change. Saved routes belong to the workspace
+and input interface. New Studio sessions start disarmed.
+
+On `stale_routing` refresh status and check the routing before retrying.
+`input` reports unavailable channels, invalid gains or an empty armed
+set. `busy` means a job is using the controls. A request with an explicit
+`input` records only that selection, independent of the armed set.
+
 **Recover recordings and export separate tracks**
 
-For separate tracks, use `multitrack` in place of `record`. It requires
-an explicit input. This example saves both inputs and the stereo program.
+For the first two inputs, this shorter call saves both channels as
+separate mono WAVs alongside the stereo program.
 
 ```json
 {"action":"wingbeat","mode":"multitrack","source_revision":"<source_revision>","input":"stereo","input_gain":0.7}
@@ -2646,7 +2695,7 @@ counts frames flushed to disk, zero when absent. `finish` creates the movie
 and, for multitrack, aligned 32-bit float WAVs. `finish_audio` skips video.
 Use `movie.id` as `take_id` for either. In a mixed recording, audio-only
 export writes `mix.wav`. Multitrack export writes `program.wav` and one mono
-WAV per selected input, with timing correction and unity gain. `input_gain`
+WAV per directly selected input or one WAV per armed track, with timing correction and unity gain. `input_gain`
 affects the movie mix. Read `movie.files` for the WAV paths relative to the
 score. Long WAVs split into numbered parts at common sample boundaries.
 

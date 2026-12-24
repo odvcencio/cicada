@@ -93,11 +93,32 @@ func (m InputMix) movieSample(p []byte) stereo {
 	return out
 }
 
+// Hold transients across the 500 ms Studio poll. Pack the remaining
+// sample count and the peak into one snapshot so callers never consume
+// each other's readings. The live visual still gets the current block.
+type trackMeter struct{ value atomic.Uint64 }
+
+func (m *trackMeter) peak() float32 {
+	return math.Float32frombits(uint32(m.value.Load()))
+}
+
+func (m *trackMeter) observe(level float32, frames, rate int) {
+	last := m.value.Load()
+	remaining := int(last>>32) - frames
+	bits := math.Float32bits(level)
+	if remaining > 0 && bits < uint32(last) {
+		bits = uint32(last)
+	} else {
+		remaining = rate * 3 / 4
+	}
+	m.value.Store(uint64(remaining)<<32 | uint64(bits))
+}
+
 // The callback borrows one preallocated block and the disk worker returns
 // it after copying. A stalled writer cannot force an allocation or a wait.
 func newInputWriter(m InputMix, separate bool, slots int) *inputWriter {
 	width := m.width()
-	w := &inputWriter{mix: m, separate: separate, width: width, free: make(chan []float32, slots), peaks: make([]atomic.Uint32, len(m.Routes))}
+	w := &inputWriter{mix: m, separate: separate, width: width, free: make(chan []float32, slots), peaks: make([]trackMeter, len(m.Routes))}
 	samples := make([]float32, slots*256*width)
 	for range slots {
 		n := 256 * width
@@ -106,10 +127,8 @@ func newInputWriter(m InputMix, separate bool, slots int) *inputWriter {
 	}
 	if len(m.Routes) == 0 {
 		a, b := 0, 1
-		if m.Source == "mono1" {
-			b = 0
-		} else if m.Source == "mono2" {
-			a = 1
+		if n := m.MonoChannel(); n > 0 {
+			a, b = n-1, n-1
 		}
 		w.channels = []int{a, b}
 	} else {
@@ -150,7 +169,7 @@ func (b *block) selectInput(w *inputWriter, clock capture.Block, session uint64,
 			if !(level >= 0 && level <= math.MaxFloat32) {
 				return level
 			}
-			w.peaks[track].Store(math.Float32bits(level))
+			w.peaks[track].observe(level, b.n, b.state.Rate)
 			peak = max(peak, level)
 			trackPeak = 0
 			track++

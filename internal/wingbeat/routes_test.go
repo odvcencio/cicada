@@ -143,3 +143,46 @@ func TestRoutedLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutedPeakHold(t *testing.T) {
+	var meter trackMeter
+	meter.observe(.875, 256, 48000)
+	for range 100 {
+		meter.observe(.125, 240, 48000)
+	}
+	if meter.peak() != .875 || meter.peak() != .875 {
+		t.Fatal("transient lost or consumed")
+	}
+	for range 52 {
+		meter.observe(.125, 240, 48000)
+	}
+	if meter.peak() != .125 {
+		t.Fatal("peak never expired")
+	}
+}
+
+func TestRoutedDirectInput(t *testing.T) {
+	var stage Stage
+	mix := InputMix{Source: "mono8", Gain: 1}
+	take, err := stage.RecordSession(DefaultMix(), &mix, t.TempDir(), "rev", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer take.Close()
+	input := make([][]float32, 8)
+	input[7] = []float32{.25}
+	stage.ObserveInput(liveplay.Performance{Rate: 48000}, []float32{0}, []float32{0}, capture.Block{SampleRate: 48000}, 1, input, 0)
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	files, err := take.WriteTracks(t.Context(), root, nil)
+	if err != nil || !slices.Equal(files, []string{"program.wav", "input-8.wav"}) {
+		t.Fatal(files, err)
+	}
+	data, err := root.ReadFile(files[1])
+	if err != nil || sample(data[44:], 0) != .25 {
+		t.Fatal(err)
+	}
+}

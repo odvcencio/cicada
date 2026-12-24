@@ -24,6 +24,7 @@ import (
 )
 
 type wingbeatStudio struct {
+	routing    studioRouting
 	mu         sync.Mutex
 	score      *wingbeat.Score
 	revision   string
@@ -74,6 +75,7 @@ type visualArtifact struct {
 }
 
 type visualStatus struct {
+	Routing        studioRouting       `json:"routing"`
 	Input          wingbeatInputDevice `json:"input"`
 	CanRecord      bool                `json:"can_record"`
 	Schema         string              `json:"schema"`
@@ -196,7 +198,9 @@ func (s *studio) wingbeatControl(w http.ResponseWriter, r *http.Request) {
 func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 	v := &s.wingbeat
 	recording := req.Mode == "record" || req.Mode == "multitrack"
-	if (req.Input != "" || req.InputGain != nil) && !recording {
+	editing := req.Mode == "route" || req.Mode == "arm" || req.Mode == "disarm" || req.Mode == "unroute"
+	routed := req.Mode == "multitrack" && req.Input == ""
+	if (req.Input != "" || req.InputGain != nil) && !recording && req.Mode != "route" {
 		studioPluginError(w, 422, "input", "select Wingbeat input when starting a recording")
 		return
 	}
@@ -205,11 +209,7 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 		s.wingbeatRecovery(w, req)
 		return
 	}
-	if req.Mode == "multitrack" && req.Input == "" {
-		studioPluginError(w, 422, "input", "select an input for multitrack recording")
-		return
-	}
-	device := s.wingbeatInput(recording && req.Input != "")
+	device := s.wingbeatInput(editing || routed || recording && req.Input != "")
 	// A cue or slider movement must not recompile the project. Status follows
 	// saved sources and export always validates a fresh, pinned snapshot.
 	var score *wingbeat.Score
@@ -258,7 +258,25 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 		}
 	}
 	refuse := func(status int, code, msg string) { v.mu.Unlock(); studioPluginError(w, status, code, msg) }
+	routing := s.routingLocked(device)
+	if editing && v.cancel != nil {
+		refuse(409, "busy", "finish or cancel Wingbeat before changing input routes")
+		return
+	}
+	if routed && req.InputGain != nil {
+		refuse(422, "input", "set gain on each routed track")
+		return
+	}
+	if (editing || routed && len(routing.Tracks) > 0) && req.Revision != routing.Revision {
+		refuse(409, "stale_routing", "refresh Wingbeat and supply routing.revision as revision")
+		return
+	}
 	switch req.Mode {
+	case "route", "arm", "disarm", "unroute":
+		if err := routing.edit(req, device); err != nil {
+			refuse(422, "input", err.Error())
+			return
+		}
 	case "", "status":
 	case "open", "perform", "close":
 		v.cue.ID++
@@ -309,7 +327,13 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 				refuse(422, "mix", "use mode mix before or during a live recording")
 				return
 			}
-			mix, err := device.selection(req)
+			var mix *wingbeat.InputMix
+			var err error
+			if routed {
+				mix, err = routing.mix(device)
+			} else {
+				mix, err = device.selection(req)
+			}
 			if err != nil {
 				refuse(422, "input", err.Error())
 				return
@@ -360,8 +384,8 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 		v.job.Input = v.take.InputStatus()
 	}
 	out := visualStatus{
-		Input: device, CanRecord: !s.browserAudio, Schema: "cicada.wingbeat.v1",
-		Modes:   []string{"status", "mix", "open", "perform", "close", "export", "record", "multitrack", "finish", "finish_audio", "cancel", "recoveries", "recovery_status", "recover", "recover_audio", "forget_recording"},
+		Routing: *routing, Input: device, CanRecord: !s.browserAudio, Schema: "cicada.wingbeat.v1",
+		Modes:   []string{"status", "mix", "open", "perform", "close", "export", "record", "route", "arm", "disarm", "unroute", "multitrack", "finish", "finish_audio", "cancel", "recoveries", "recovery_status", "recover", "recover_audio", "forget_recording"},
 		Presets: wingbeat.Presets, SourceRevision: v.revision, Score: v.score, Mix: v.mix,
 		Cue: v.cue, Movie: v.job, Artifact: v.artifact,
 	}

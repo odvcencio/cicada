@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"m31labs.dev/cicada/host/capture"
@@ -21,6 +23,19 @@ type InputMix struct {
 	OffsetMS float64      `json:"offset_ms"`
 }
 
+// MonoChannel returns the one-based device input or zero for other selections.
+func (m InputMix) MonoChannel() int {
+	raw, ok := strings.CutPrefix(m.Source, "mono")
+	if !ok {
+		return 0
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > capture.MaxInputChannels || strconv.Itoa(n) != raw {
+		return 0
+	}
+	return n
+}
+
 func (m InputMix) Validate() error {
 	if m.Source == "routed" {
 		if m.Gain != 1 {
@@ -29,8 +44,8 @@ func (m InputMix) Validate() error {
 		if err := ValidateRoutes(m.Routes, capture.MaxInputChannels); err != nil {
 			return err
 		}
-	} else if len(m.Routes) != 0 || m.Source != "mono1" && m.Source != "mono2" && m.Source != "stereo" {
-		return fmt.Errorf("choose mono1, mono2 or stereo for Wingbeat input")
+	} else if len(m.Routes) != 0 || m.MonoChannel() == 0 && m.Source != "stereo" {
+		return fmt.Errorf("choose a mono input such as mono3, or stereo for inputs 1 and 2")
 	}
 	if !(m.Gain > 0 && m.Gain <= 2) {
 		return fmt.Errorf("input_gain must be greater than 0 and at most 2")
@@ -65,7 +80,7 @@ type inputWriter struct {
 	width           int
 	free            chan []float32
 	channels        []int
-	peaks           []atomic.Uint32
+	peaks           []trackMeter
 	inputDelay      []float32
 	separate        bool
 	mix             InputMix
@@ -90,10 +105,13 @@ func (t *Take) InputStatus() *InputStatus {
 		out = *v
 	}
 	for i := range w.peaks {
-		out.TrackPeaks = append(out.TrackPeaks, math.Float32frombits(w.peaks[i].Load()))
+		out.TrackPeaks = append(out.TrackPeaks, w.peaks[i].peak())
 	}
 	out.Dropouts = w.drops.Load()
 	out.Peak = math.Float32frombits(w.peak.Load())
+	for _, v := range out.TrackPeaks {
+		out.Peak = max(out.Peak, v)
+	}
 	return &out
 }
 
