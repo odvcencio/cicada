@@ -199,10 +199,10 @@ func cicadaVersion() string {
 	return buildinfo.Current().Version
 }
 
-const mcpInstructions = "Cicada turns a text score into audio. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition, prove), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. Use prove with pitch_detail set to a track name for individual notes. A completed proof can return proved=false with witnesses. For writes send a fresh 32-hex request_id, the score hash as revision, the project hash as source_revision and the edit version as generation. For an open song call studio_status with its score path (default project entry), studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. Use studio_apply with history for Studio undo or redo. Use studio_transport for playback and live macro moves, studio_sound for macros and presets (action plugins finds modules, rack lists loaded and saved devices, calibration status reports device profiles and drift without a probe, wingbeat lists input channels, routing and performance modes. Use route with track and input like 3 or 5+6, then arm with track and multitrack with source_revision. Pass routing.revision as revision for these. On finish, finish_audio, recover or recover_audio, part_seconds splits multitrack WAVs in half-second steps. For synced takes, lanes lists groups, part_frames and ordered track files. Use place with take_id and plan_id, then comp with take_id, from and to ticks. Both use the four write fields), and studio_health for dropouts. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
+const mcpInstructions = "Cicada turns a text score into audio. Only send listed arguments. Unknown fields are refused. output and against are root-relative WAV paths. template is a starter ID or genre. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition, prove), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. Use prove with pitch_detail set to a track name for individual notes. A completed proof can return proved=false with witnesses. For writes send a fresh 32-hex request_id, the score hash as revision, the project hash as source_revision and the edit version as generation. For an open song call studio_status with its score path (default project entry), studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. Use studio_apply with history for Studio undo or redo. Use studio_transport for playback and live macro moves, studio_sound for macros and presets (action plugins finds modules, rack lists loaded and saved devices, calibration status reports device profiles and drift without a probe, wingbeat lists input channels, routing and performance modes. Use route with track and input like 3 or 5+6, then arm with track and multitrack with source_revision. Pass routing.revision as revision for these. On finish, finish_audio, recover or recover_audio, part_seconds splits multitrack WAVs in half-second steps. For synced takes, lanes lists groups, part_frames and ordered track files. Use place with take_id and plan_id, then comp with take_id, from and to ticks. Both use the four write fields), and studio_health for dropouts. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
 
 // mcpCapNote ends every tool's description.
-const mcpCapNote = " >256 KiB: too_large"
+const mcpCapNote = " >256 KiB=too_large"
 
 // mcpTool is one tool: what it lists, how it runs, the format of its
 // refusals, and how to narrow a request whose result is too large.
@@ -223,16 +223,22 @@ func readWrite() *mcpwire.Annotations {
 
 var mcpScoreProperty = map[string]any{"type": "string"}
 
-// Explain the shared write preconditions once in mcpInstructions.
+// Keep field hints short. mcpInstructions describes the write protocol.
 var (
-	mcpRequestIDProperty      = map[string]any{"type": "string"}
-	mcpRevisionProperty       = map[string]any{"type": "string"}
-	mcpSourceRevisionProperty = map[string]any{"type": "string"}
-	mcpGenerationProperty     = map[string]any{"type": "string"}
+	mcpRequestIDProperty      = map[string]any{"type": "string", "description": "New 32-hex ID"}
+	mcpRevisionProperty       = map[string]any{"type": "string", "description": "Score hash"}
+	mcpSourceRevisionProperty = map[string]any{"type": "string", "description": "Project hash"}
+	mcpGenerationProperty     = map[string]any{"type": "string", "description": "Edit version"}
 )
 
 func inputSchema(properties map[string]any) json.RawMessage {
-	data, _ := json.Marshal(map[string]any{"type": "object", "properties": properties, "additionalProperties": false})
+	// All tools reject unknown fields in mcpArguments. Repeat the closed
+	// schema on revision-checked writes so clients can catch typos locally.
+	schema := map[string]any{"type": "object", "properties": properties}
+	if _, write := properties["request_id"]; write {
+		schema["additionalProperties"] = false
+	}
+	data, _ := json.Marshal(schema)
 	return data
 }
 
@@ -243,25 +249,25 @@ var mcpToolTable = sync.OnceValue(func() []mcpTool {
 		{mcpwire.Tool{Name: "song", Title: "Read a score", Description: "Score or revisions." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "include": map[string]any{"type": "array", "items": map[string]any{"enum": songIncludes}}}), OutputSchema: mcpSongSchema(), Annotations: readOnly()}, mcpSong, songSchema,
 			"ask for one score, and include only what you need (symbols is the smallest)"},
-		{mcpwire.Tool{Name: "check", Title: "Check a score", Description: "Validate scores and suggest fixes." + mcpCapNote,
+		{mcpwire.Tool{Name: "check", Title: "Check a score", Description: "Check and suggest fixes." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "profile": map[string]any{"enum": []string{profileDesktop, profileBrowser}}}), OutputSchema: mcpCheckSchema(), Annotations: readOnly()}, mcpCheck, checkSchema,
 			"check one score at a time"},
-		{mcpwire.Tool{Name: "intents", Title: "Describe edit intents", Description: "List intents or describe up to 8." + mcpCapNote,
+		{mcpwire.Tool{Name: "intents", Title: "Describe edit intents", Description: "List or describe up to 8." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"kinds": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": mcpMaxKinds}}), OutputSchema: mcpIntentsSchema(), Annotations: readOnly()}, mcpIntents, intentsSchema,
 			"ask for fewer kinds"},
-		{mcpwire.Tool{Name: "explain", Title: "Explain a code or construct", Description: "Explain a diagnostic or construct." + mcpCapNote,
+		{mcpwire.Tool{Name: "explain", Title: "Explain a code or construct", Description: "Diagnostic or syntax." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"diagnostic": map[string]any{"type": "string"}, "construct": map[string]any{"type": "string"}}), OutputSchema: mcpExplainSchema(), Annotations: readOnly()}, mcpExplain, explainSchema,
 			"ask for one field, such as track.mixer"},
-		{mcpwire.Tool{Name: "library", Title: "List or show libraries", Description: "Browse libraries." + mcpCapNote,
+		{mcpwire.Tool{Name: "library", Title: "List or show libraries", Description: "List or show." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"path": map[string]any{"type": "string"}}), OutputSchema: mcpLibrarySchema(), Annotations: readOnly()}, mcpLibrary, librarySchema,
 			"show one library at a time"},
-		{mcpwire.Tool{Name: "params", Title: "List the sound controls", Description: "Voices or control ranges." + mcpCapNote,
+		{mcpwire.Tool{Name: "params", Title: "List the sound controls", Description: "Voices or ranges." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"voice": map[string]any{"type": "string"}, "scope": map[string]any{"enum": controls.Scopes}, "control": map[string]any{"type": "string"}}), OutputSchema: mcpParamsSchema(), Annotations: readOnly()}, mcpParams, paramsSchema,
 			"give voice, such as fm_bass, or control; params without arguments lists the voices"},
 		{mcpwire.Tool{Name: "new_song", Title: "Create a new score", Description: "New score." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"path": mcpScoreProperty, "title": map[string]any{"type": "string"}, "limiter": map[string]any{"type": "boolean"}, "template": map[string]any{"type": "string", "description": "starter ID or genre"}}), OutputSchema: mcpNewSongSchema(), Annotations: readWrite()}, mcpNewSong, newSongSchema,
+			InputSchema: inputSchema(map[string]any{"path": mcpScoreProperty, "title": map[string]any{"type": "string"}, "limiter": map[string]any{"type": "boolean"}, "template": map[string]any{"type": "string"}}), OutputSchema: mcpNewSongSchema(), Annotations: readWrite()}, mcpNewSong, newSongSchema,
 			"pass a relative .cicada path inside the root"},
-		{mcpwire.Tool{Name: "apply", Title: "Apply edit intents", Description: "Preview or edit with 4 fields." + mcpCapNote,
+		{mcpwire.Tool{Name: "apply", Title: "Apply edit intents", Description: "Preview or edit." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "request_id": mcpRequestIDProperty, "generation": mcpGenerationProperty, "revision": mcpRevisionProperty, "source_revision": mcpSourceRevisionProperty, "revisions": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}}, "required": []string{"path", "revision"}, "additionalProperties": false}}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpApply, applySchema,
 			"apply fewer intents per batch"},
 		{mcpwire.Tool{Name: "undo", Title: "Undo last score edit", Description: "Preview or undo." + mcpCapNote,
@@ -270,11 +276,11 @@ var mcpToolTable = sync.OnceValue(func() []mcpTool {
 		{mcpwire.Tool{Name: "redo", Title: "Redo last undone edit", Description: "Preview or redo." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "request_id": mcpRequestIDProperty, "generation": mcpGenerationProperty, "revision": mcpRevisionProperty, "source_revision": mcpSourceRevisionProperty, "write": map[string]any{"type": "boolean"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpApplySchema(), Annotations: readWrite()}, mcpRedo, applySchema,
 			"inspect one score at a time"},
-		{mcpwire.Tool{Name: "render", Title: "Render a score to WAV", Description: "Render WAV. Loudness optional." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "output": map[string]any{"type": "string", "description": "root-relative .wav"}, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tail": map[string]any{"type": "string"}, "rate": map[string]any{"type": "integer"}, "bits": map[string]any{"type": "integer"}, "loudness": map[string]any{"type": "number"}, "true_peak_max": map[string]any{"type": "number"}, "loudness_tolerance": map[string]any{"type": "number", "minimum": 0, "maximum": 10, "description": "LU, including 0"}, "normalize": map[string]any{"type": "boolean"}, "export": map[string]any{"type": "string"}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}}), OutputSchema: mcpRenderSchema(), Annotations: readWrite()}, mcpRender, renderSchema,
+		{mcpwire.Tool{Name: "render", Title: "Render a score to WAV", Description: "Export WAV." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "output": map[string]any{"type": "string"}, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tail": map[string]any{"type": "string"}, "rate": map[string]any{"type": "integer"}, "bits": map[string]any{"type": "integer"}, "loudness": map[string]any{"type": "number"}, "true_peak_max": map[string]any{"type": "number"}, "loudness_tolerance": map[string]any{"type": "number", "minimum": 0, "maximum": 10, "description": "loudness tolerance in LU, explicit 0 is kept"}, "normalize": map[string]any{"type": "boolean"}, "export": map[string]any{"type": "string"}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}}), OutputSchema: mcpRenderSchema(), Annotations: readWrite()}, mcpRender, renderSchema,
 			"render fewer bars"},
-		{mcpwire.Tool{Name: "audition", Title: "Measure what a score sounds like", Description: "Pitch, masking, tone and levels." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tracks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "against": map[string]any{"type": "string", "description": "root-relative .wav"}, "target": map[string]any{"type": "string", "enum": scoreaudition.ValidTargetGenres()}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}, "peaks": map[string]any{"type": "integer"}, "detail": map[string]any{"type": "boolean"}, "no_bands": map[string]any{"type": "boolean"}}), OutputSchema: mcpAuditionSchema(), Annotations: readOnly()}, mcpAudition, scoreaudition.Schema,
+		{mcpwire.Tool{Name: "audition", Title: "Measure what a score sounds like", Description: "Analyze audio." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"}, "tracks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "against": map[string]any{"type": "string"}, "target": map[string]any{"enum": scoreaudition.ValidTargetGenres()}, "macros": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "number"}}, "state": map[string]any{"type": "string"}, "peaks": map[string]any{"type": "integer"}, "detail": map[string]any{"type": "boolean"}, "no_bands": map[string]any{"type": "boolean"}}), OutputSchema: mcpAuditionSchema(), Annotations: readOnly()}, mcpAudition, scoreaudition.Schema,
 			"omit detail, set no_bands:true, or analyze fewer bars/tracks"},
 		mcpProveTool(),
 		{mcpwire.Tool{Name: "studio_status", Title: "Inspect running Studio", Description: "By score or URL." + mcpCapNote,
@@ -283,7 +289,7 @@ var mcpToolTable = sync.OnceValue(func() []mcpTool {
 		{mcpwire.Tool{Name: "studio_propose", Title: "Dry-run Studio intents", Description: "Preview edits." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}, "revision": map[string]any{"type": "string"}, "source_revision": map[string]any{"type": "string"}, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioProposeSchema(), Annotations: readOnly()}, mcpStudioPropose, studioProposeSchema,
 			"propose fewer intents"},
-		{mcpwire.Tool{Name: "studio_apply", Title: "Apply to running Studio", Description: "Edit or undo with 4 fields." + mcpCapNote,
+		{mcpwire.Tool{Name: "studio_apply", Title: "Apply to running Studio", Description: "Edit or undo." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}, "request_id": mcpRequestIDProperty, "generation": mcpGenerationProperty, "revision": mcpRevisionProperty, "source_revision": mcpSourceRevisionProperty, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "history": map[string]any{"enum": []string{"undo", "redo"}}, "create_action": map[string]any{"enum": []string{"starter", "shape", "progression", "polish"}}, "params": map[string]any{"type": "object"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioApplySchema(), Annotations: readWrite()}, mcpStudioApply, studioApplySchema,
 			"apply fewer intents per call"},
 		{mcpwire.Tool{Name: "studio_health", Title: "Read Studio playback health", Description: "Playback health." + mcpCapNote,

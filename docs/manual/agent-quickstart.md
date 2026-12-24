@@ -1,14 +1,13 @@
 # Cicada quick start for agents
 
-`--json` prints one JSON document; decide from it and exit status (0).
+Read the `--json` document and check for exit code 0.
 
 ## The loop
 
 1. Start: `cicada new demo`; run other commands inside `demo`.
 2. Write your score into `main.cicada` (next section).
 3. Check: `cicada check --json main.cicada`; go on when `valid` is true.
-   `scores[0].revision`, `source_revision`, `generation`: three of the four
-   write preconditions (the fourth: a fresh `request_id`).
+   Writes need `scores[0].revision`, `source_revision`, `generation` and a fresh `request_id`.
 4. Theory: `cicada theory main.cicada --json`. Fix each `warn` in `findings`, or say why it stays.
 5. Prove: `cicada prove main.cicada --json`. Go on when `proved` is true.
    On failure read `witnesses`; effects `--unpitched`, unmeasurable tracks
@@ -195,8 +194,9 @@ Refusals exit non-zero; `apply`/`render` give `error` (`code`, `message`).
 ## Look things up
 
 - `cicada intents --json --index` / `cicada intents --json <kind>`: kinds.
-- `cicada symbols --json <score>`: defined names.
-- `cicada explain <score> <track>.<control>`: a control's value.
+- `cicada symbols --json <score>` lists names.
+- `cicada explain <score> <track>.<control>` shows its value.
 - `cicada params --json --voice <voice>`: a voice's controls.
 - `cicada diagnostics --json <code>`: meaning/fix.
-- `cicada help --json <command>`: usage/flags.
+- `cicada help --json <command>` lists flags.
+- `cicada mcp --call studio_status` finds open Studio sessions.

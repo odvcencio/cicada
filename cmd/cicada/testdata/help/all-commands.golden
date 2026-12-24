@@ -641,6 +641,22 @@ Flags:
   (no command flags)
   --help      show this help
 
+### compare-set
+cicada compare-set [flags] <score>
+
+export a reproducible comparison set
+
+Flags:
+  -o, --out <dir>  output directory
+  --rate <Hz>  sample rate (48000)
+  --bits <16|24|32>  sample bits (16)
+  --bars <n>  bars to render (0 for all)
+  --tail <seconds>  tail duration (0.5)
+  --lufs <value>  loudness target (-14)
+  --true-peak <dBTP>  peak ceiling (-1)
+  --json  print a JSON report
+  --help      show this help
+
 ### import-midi
 cicada import-midi <file.mid> -o <score.cicada> [flags]
 
