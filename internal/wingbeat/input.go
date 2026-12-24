@@ -1,0 +1,213 @@
+//go:build !tinygo && !js
+
+package wingbeat
+
+import (
+	"encoding/binary"
+	"fmt"
+	"io"
+	"math"
+	"sync/atomic"
+
+	"m31labs.dev/cicada/host/capture"
+)
+
+// InputMix is opt-in. Gain applies only to the dry input in the movie.
+// Positive offset advances late input after device timing compensation.
+type InputMix struct {
+	Source   string  `json:"source"`
+	Gain     float32 `json:"gain"`
+	OffsetMS float64 `json:"offset_ms"`
+}
+
+func (m InputMix) Validate() error {
+	if m.Source != "mono1" && m.Source != "mono2" && m.Source != "stereo" {
+		return fmt.Errorf("choose mono1, mono2 or stereo for Wingbeat input")
+	}
+	if !(m.Gain > 0 && m.Gain <= 2) {
+		return fmt.Errorf("input_gain must be greater than 0 and at most 2")
+	}
+	if !(m.OffsetMS >= -500 && m.OffsetMS <= 500) {
+		return fmt.Errorf("recording offset must be between -500 and 500 ms")
+	}
+	return nil
+}
+
+type InputStatus struct {
+	InputMix
+	Timing   string  `json:"timing"`
+	Advance  int     `json:"advance_frames"`
+	Peak     float32 `json:"peak"`
+	Dropouts uint64  `json:"dropouts"`
+}
+
+type stereo struct{ l, r float32 }
+type inputBlock struct {
+	samples [256]stereo
+	clock   capture.Block
+	session uint64
+	valid   bool
+}
+
+// Only the selected channels cross the audio callback boundary. Never
+// retain borrowed slices or feed the mix back into the device monitor.
+func (b *block) selectInput(m InputMix, clock capture.Block, session uint64, in [][]float32, start int) float32 {
+	left, right := 0, 1
+	switch m.Source {
+	case "mono1":
+		right = 0
+	case "mono2":
+		left = 1
+	}
+	if start < 0 || max(left, right) >= len(in) || start+b.n > min(len(in[left]), len(in[right])) || clock.SampleRate != b.state.Rate {
+		return 0
+	}
+	b.input.clock, b.input.session, b.input.valid = clock, session, true
+	var peak float32
+	for i := 0; i < b.n; i++ {
+		x := stereo{in[left][start+i] * m.Gain, in[right][start+i] * m.Gain}
+		b.input.samples[i] = x
+		peak = max(peak, x.l, -x.l, x.r, -x.r)
+	}
+	return peak
+}
+
+// The spool worker delays only the earlier stream. No callback waits for
+// alignment. Only the resulting mix reaches disk. Start a new delay line
+// on resume so input from a later passage cannot bleed across a pause.
+type inputWriter struct {
+	mix             InputMix
+	session, device uint64
+	started         bool
+	advance         int
+	ring            []stereo
+	cursor, filled  int
+	lastDrops       uint32
+	drops           atomic.Uint64
+	peak            atomic.Uint32
+	timing          atomic.Pointer[InputStatus]
+}
+
+func (t *Take) InputStatus() *InputStatus {
+	if t == nil || t.input == nil {
+		return nil
+	}
+	w := t.input
+	out := InputStatus{InputMix: w.mix, Timing: "waiting"}
+	if v := w.timing.Load(); v != nil {
+		out = *v
+	}
+	out.Dropouts = w.drops.Load()
+	out.Peak = math.Float32frombits(w.peak.Load())
+	return &out
+}
+
+func (s *Stage) RecordingInput() bool {
+	t := s.take.Load()
+	return t != nil && t.input != nil
+}
+
+func (w *inputWriter) start(in *inputBlock) error {
+	b := in.clock
+	p := capture.Place(b)
+	label := "period"
+	switch p.Confidence {
+	case capture.TimingTimestamps:
+		label = "timestamps"
+	case capture.TimingReportedLatency:
+		label = "reported"
+	}
+	shift := p.RawEngineFrame - p.MappedEngineFrame + int64(math.Round(w.mix.OffsetMS*float64(b.SampleRate)/1000))
+	if shift < -int64(b.SampleRate) || shift > int64(b.SampleRate) {
+		return fmt.Errorf("Wingbeat input clock differs by more than a second")
+	}
+	w.advance = int(shift)
+	w.session, w.device, w.started = in.session, b.DeviceEpoch, true
+	w.cursor, w.filled, w.lastDrops = 0, 0, b.DeviceDropouts
+	w.ring = make([]stereo, max(w.advance, -w.advance))
+	w.timing.Store(&InputStatus{InputMix: w.mix, Timing: label, Advance: w.advance})
+	return nil
+}
+
+func writeSample(p []byte, x stereo) error {
+	l, r := math.Float32bits(x.l), math.Float32bits(x.r)
+	if l&0x7fffffff >= 0x7f800000 || r&0x7fffffff >= 0x7f800000 {
+		return fmt.Errorf("Wingbeat received non-finite audio")
+	}
+	binary.LittleEndian.PutUint32(p, l)
+	binary.LittleEndian.PutUint32(p[4:], r)
+	return nil
+}
+
+func (w *inputWriter) write(dst io.Writer, b *block, buf []byte) error {
+	in := &b.input
+	if !in.valid {
+		return fmt.Errorf("Wingbeat lost the selected input channel or sample rate, check Studio audio settings")
+	}
+	if !w.started || w.session != in.session || w.device != in.clock.DeviceEpoch {
+		if err := w.flush(dst, buf); err != nil {
+			return err
+		}
+		if err := w.start(in); err != nil {
+			return err
+		}
+	}
+	if in.clock.DeviceDropouts > w.lastDrops {
+		w.drops.Add(uint64(in.clock.DeviceDropouts - w.lastDrops))
+	}
+	w.lastDrops = in.clock.DeviceDropouts
+	if in.clock.GapFrames != 0 || in.clock.Flags != 0 {
+		w.drops.Add(1)
+	}
+	n := 0
+	for i := 0; i < b.n; i++ {
+		program := stereo{b.left[i], b.right[i]}
+		mic := in.samples[i]
+		if len(w.ring) > 0 {
+			delayed := &program
+			if w.advance < 0 {
+				delayed = &mic
+			}
+			*delayed, w.ring[w.cursor] = w.ring[w.cursor], *delayed
+			w.cursor = (w.cursor + 1) % len(w.ring)
+			if w.filled < len(w.ring) {
+				w.filled++
+				if w.advance > 0 {
+					continue
+				}
+			}
+		}
+		if err := writeSample(buf[n:], stereo{program.l + mic.l, program.r + mic.r}); err != nil {
+			return err
+		}
+		n += 8
+	}
+	if n == 0 {
+		return nil
+	}
+	_, err := dst.Write(buf[:n])
+	return err
+}
+
+// Preserve the exact transport duration even if capture ends inside a
+// device period. Never append or replay input beyond the take boundary.
+func (w *inputWriter) flush(dst io.Writer, buf []byte) error {
+	if w.advance <= 0 {
+		return nil
+	}
+	i := (w.cursor + len(w.ring) - w.filled) % len(w.ring)
+	for w.filled > 0 {
+		n := min(w.filled, len(buf)/8)
+		for j := 0; j < n; j++ {
+			if err := writeSample(buf[j*8:], w.ring[i]); err != nil {
+				return err
+			}
+			i = (i + 1) % len(w.ring)
+		}
+		if _, err := dst.Write(buf[:n*8]); err != nil {
+			return err
+		}
+		w.filled -= n
+	}
+	return nil
+}

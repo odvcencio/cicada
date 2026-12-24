@@ -80,6 +80,7 @@ func (m Mix) Validate() error {
 }
 
 type Frame struct {
+	input                       bool
 	Tick                        int64    `json:"tick"`
 	Bar                         int64    `json:"bar"`
 	Beat                        int64    `json:"beat"`

@@ -131,6 +131,16 @@ func muxMovie(ctx context.Context, dst io.WriteSeeker, pcm io.Reader, samples, r
 		}
 		frame.Reset()
 		picture, mix := at(start)
+		if picture.input {
+			// Derive the pulse from the aligned audio actually in this picture.
+			var peak float32
+			for i := 0; i < len(data); i += 4 {
+				v := math.Float32frombits(binary.LittleEndian.Uint32(data[i:]))
+				peak = max(peak, v, -v)
+			}
+			picture.Level = max(picture.Level, min(1, 2*peak))
+			picture.bass = max(picture.bass, float64(picture.Level)*.48)
+		}
 		if err := jpeg.Encode(&frame, c.Draw(picture, mix), &jpeg.Options{Quality: 90}); err != nil {
 			return err
 		}

@@ -4,7 +4,6 @@ package wingbeat
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
 	"io"
 	"math"
@@ -13,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"m31labs.dev/cicada/host/capture"
 	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/kernel/seq"
@@ -80,18 +80,29 @@ type picture struct {
 }
 type block struct {
 	picture
+	input       inputBlock
 	n           int
 	left, right [256]float32
 }
 
 // Observe must never wait for a viewer, a disk write or the movie encoder.
 func (s *Stage) Observe(p liveplay.Performance, l, r []float32) {
+	s.ObserveInput(p, l, r, capture.Block{}, 0, nil, 0)
+}
+
+func (s *Stage) preview(p liveplay.Performance) {
 	if s.mu.TryLock() {
 		s.latest = p
 		s.mu.Unlock()
 	}
+}
+
+// ObserveInput borrows the current native period. start identifies this
+// player block inside the period, including a possible partial count-in.
+func (s *Stage) ObserveInput(p liveplay.Performance, l, r []float32, clock capture.Block, session uint64, input [][]float32, start int) {
 	t := s.take.Load()
 	if t == nil || !t.gate.TryRLock() {
+		s.preview(p)
 		return
 	}
 	defer t.gate.RUnlock()
@@ -104,6 +115,16 @@ func (s *Stage) Observe(p liveplay.Performance, l, r []float32) {
 		return
 	}
 	b.state, b.mix, b.n = p, *t.mix.Load(), len(l)
+	if w := t.input; w != nil {
+		peak := b.selectInput(w.mix, clock, session, input, start)
+		if peak >= 0 && peak <= math.MaxFloat32 {
+			w.peak.Store(math.Float32bits(peak))
+			p.Level = max(p.Level, min(1, peak*2))
+		} else {
+			b.input.valid = false
+		}
+	}
+	s.preview(p)
 	copy(b.left[:], l)
 	copy(b.right[:], r)
 	select {
@@ -114,6 +135,7 @@ func (s *Stage) Observe(p liveplay.Performance, l, r []float32) {
 }
 
 type Take struct {
+	input    *inputWriter
 	stage    *Stage
 	mix      atomic.Pointer[Mix]
 	gate     sync.RWMutex
@@ -128,6 +150,15 @@ type Take struct {
 }
 
 func (s *Stage) Record(m Mix) (*Take, error) {
+	return s.RecordInput(m, nil)
+}
+
+func (s *Stage) RecordInput(m Mix, input *InputMix) (*Take, error) {
+	if input != nil {
+		if err := input.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
@@ -136,6 +167,9 @@ func (s *Stage) Record(m Mix) (*Take, error) {
 		return nil, err
 	}
 	t := &Take{stage: s, q: make(chan block, 1024), done: make(chan struct{}), audio: f}
+	if input != nil {
+		t.input = &inputWriter{mix: *input}
+	}
 	t.mix.Store(&m)
 	if !s.take.CompareAndSwap(nil, t) {
 		f.Close()
@@ -196,16 +230,17 @@ func (t *Take) spool() {
 		for int64(len(t.pictures))*(rate/FPS) < end {
 			t.pictures = append(t.pictures, b.picture)
 		}
-		for i := 0; i < b.n; i++ {
-			l, r := math.Float32bits(b.left[i]), math.Float32bits(b.right[i])
-			if l&0x7fffffff >= 0x7f800000 || r&0x7fffffff >= 0x7f800000 {
-				t.err = fmt.Errorf("Wingbeat received non-finite audio at sample %d", samples+int64(i))
-				return
+		if t.input != nil {
+			t.err = t.input.write(t.audio, &b, pcm[:])
+		} else {
+			for i := 0; i < b.n; i++ {
+				if t.err = writeSample(pcm[8*i:], stereo{b.left[i], b.right[i]}); t.err != nil {
+					return
+				}
 			}
-			binary.LittleEndian.PutUint32(pcm[8*i:], l)
-			binary.LittleEndian.PutUint32(pcm[8*i+4:], r)
+			_, t.err = t.audio.Write(pcm[:b.n*8])
 		}
-		if _, t.err = t.audio.Write(pcm[:b.n*8]); t.err != nil {
+		if t.err != nil {
 			return
 		}
 		samples = end
@@ -213,6 +248,8 @@ func (t *Take) spool() {
 	}
 	if t.overrun.Load() {
 		t.err = fmt.Errorf("Wingbeat recording overran the audio queue, no movie was published")
+	} else if t.input != nil {
+		t.err = t.input.flush(t.audio, pcm[:])
 	}
 }
 
@@ -232,6 +269,8 @@ func (t *Take) Movie(ctx context.Context, dst io.WriteSeeker, update func(Progre
 	}
 	return muxMovie(ctx, dst, io.NewSectionReader(t.audio, 0, samples*8), samples, rate, true, func(start int64) (Frame, Mix) {
 		p := t.pictures[start/(rate/FPS)]
-		return Played(p.state), p.mix
+		frame := Played(p.state)
+		frame.input = t.input != nil
+		return frame, p.mix
 	}, update)
 }
