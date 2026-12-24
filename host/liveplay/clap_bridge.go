@@ -1555,6 +1555,9 @@ func (p *Player) renderCLAPSlots(frames int, entries []*clapSlotEntry) {
 			if bypassed {
 				continue
 			}
+			if p.performance != nil && ok && int(trackIdx) < engine.MaxTracks {
+				p.performance.instrument(trackIdx, entry, p.clap.blockEvents)
+			}
 			for i := 0; i < frames; i++ {
 				var dryL, dryR float32
 				if ok && int(trackIdx) < engine.MaxTracks {

@@ -354,11 +354,16 @@ func TestCLAPBridgeLiveInstrumentNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.SetCLAPBridge(bridge)
+	var visual Performance
+	p.ObservePerformance(func(state Performance, _, _ []float32) { visual = state })
 
 	if err := p.Note("keys", 60, 127, true); err != nil {
 		t.Fatalf("Player.Note on CLAP instrument track: %v", err)
 	}
 	peak := readPeakPCM(t, p, blockFrames)
+	if visual.Count != 1 || visual.Notes[0].Pitch != 60 || visual.Plugins != 1 {
+		t.Fatal("missing hosted key", visual)
+	}
 	if math.Abs(peak-0.2) > 0.02 {
 		t.Fatalf("expected CLAP instrument live note peak ~0.2, got %g", peak)
 	}
@@ -367,6 +372,9 @@ func TestCLAPBridgeLiveInstrumentNotes(t *testing.T) {
 	}
 	_ = readPeakPCM(t, p, blockFrames)
 	offPeak := readPeakPCM(t, p, blockFrames)
+	if visual.Count != 0 {
+		t.Fatal("stuck hosted key", visual)
+	}
 	if offPeak != 0 {
 		t.Fatalf("expected silence after note off, got %g", offPeak)
 	}

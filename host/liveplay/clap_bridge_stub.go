@@ -2,11 +2,11 @@
 
 package liveplay
 
-import "m31labs.dev/cicada/kernel/engine"
-
 type performanceMonitor struct{}
 
-func (*performanceMonitor) prepare(*engine.Engine, int64)              {}
+func (*performanceMonitor) prepare(*Player, int64)                     {}
+func (*performanceMonitor) releaseKeys()                               {}
+func (*performanceMonitor) key(uint8, string, bool, noteInput)         {}
 func (*performanceMonitor) push(*Player, []*clapSlotEntry, int, int64) {}
 
 type clapSlotEntry struct{}

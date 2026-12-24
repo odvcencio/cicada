@@ -3,8 +3,9 @@
 package liveplay
 
 import (
-	"m31labs.dev/cicada/kernel/seq"
 	"testing"
+
+	"m31labs.dev/cicada/kernel/seq"
 )
 
 func TestPerformanceFollowsLandedSlotAndDeliveredPCM(t *testing.T) {
@@ -47,6 +48,41 @@ func TestPerformanceFollowsLandedSlotAndDeliveredPCM(t *testing.T) {
 	if state.Count != 0 {
 		t.Fatalf("released note stuck: %+v", state)
 	}
+}
+
+func TestPerformanceFollowsLiveKeysAndDrums(t *testing.T) {
+	p, err := New(noteScore(t), 48000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registerTestPlayer(t, p)
+	defer p.Close()
+	var state Performance
+	p.ObservePerformance(func(f Performance, _, _ []float32) { state = f })
+	if err := p.Note("drums", 36, 90, true); err != nil {
+		t.Fatal(err)
+	}
+	press := func(key int, on bool, want int) {
+		t.Helper()
+		if err := p.Note("bass", key, 100, on); err != nil {
+			t.Fatal(err)
+		}
+		readFrames(t, p, blockFrames)
+		if want == 0 {
+			if state.Count != 0 {
+				t.Fatal("stuck note", state)
+			}
+		} else if state.Count != 1 || int(state.Notes[0].Pitch) != want {
+			t.Fatalf("want %d, got %+v", want, state)
+		}
+	}
+	press(60, true, 60)
+	if state.Drums[0].Strength == 0 {
+		t.Fatal("missing drum strike")
+	}
+	press(67, true, 67)
+	press(67, false, 60)
+	press(60, false, 0)
 }
 
 func TestPerformanceNoAudioThreadAllocations(t *testing.T) {

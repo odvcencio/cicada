@@ -2569,6 +2569,9 @@ func (p *Player) renderBlockWork(requestedFrames int) {
 	p.drainPatches()
 	p.drainAutomationOverrides()
 	p.blockFrames = frames
+	if p.performance != nil {
+		p.performance.prepare(p, tick)
+	}
 	p.queueLiveNotes()
 	p.applyMacroValues()
 	if p.fault != nil {
@@ -2580,9 +2583,6 @@ func (p *Player) renderBlockWork(requestedFrames int) {
 	p.applyOverrides(p.current.Engine, p.current, false)
 	clapEntries := p.activeCLAPEntries()
 	p.prepareCLAPEngine(clapEntries)
-	if p.performance != nil {
-		p.performance.prepare(p.current.Engine, tick)
-	}
 	renderStart := time.Now()
 	if len(clapEntries) > 0 {
 		p.current.Engine.RenderWithTaps(p.left[:frames], p.right[:frames], p.clap.taps[:frames])
@@ -2724,6 +2724,9 @@ func (p *Player) queueLiveNotes() {
 	if releaseAll {
 		p.noteEpoch.CompareAndSwap(epoch, epoch+1)
 		p.releaseAllCLAPNotesForPanic()
+		if p.performance != nil {
+			p.performance.releaseKeys()
+		}
 		for i, held := range p.heldNotes {
 			if p.heldOrder[i] == 0 {
 				continue
@@ -2934,6 +2937,9 @@ func (p *Player) queueLiveNotes() {
 		// monophonic tracks are never forced onto lane 0, so cross-pitch
 		// trills reach the kernel in arrival order.
 		p.pushLiveAt(command, frame, input.Track)
+		if p.performance != nil && p.fault == nil {
+			p.performance.key(track, kind, poly, input)
+		}
 		if input.On && input.HasControls {
 			p.pushLiveAt(liveExpressionCommand(track, &input), frame, input.Track)
 		}

@@ -5,6 +5,7 @@ package liveplay
 import (
 	"math"
 
+	"m31labs.dev/cicada/host/clap"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/kernel/voice/drum"
@@ -34,6 +35,8 @@ type Strike struct{ Strength, Age float32 }
 type PerformanceOutput func(Performance, []float32, []float32)
 
 type heldPerformanceNote struct {
+	manual          bool
+	slot            *clapSlotEntry
 	id              int64
 	track           uint8
 	at              int64
@@ -42,6 +45,8 @@ type heldPerformanceNote struct {
 }
 
 type performanceMonitor struct {
+	tick                              int64
+	instruments                       [engine.MaxTracks]*clapSlotEntry
 	engine                            *engine.Engine
 	output                            PerformanceOutput
 	tap                               engine.NoteTap
@@ -61,24 +66,100 @@ func (p *Player) ObservePerformance(out PerformanceOutput) {
 	p.performance = m
 }
 
-func (m *performanceMonitor) prepare(e *engine.Engine, tick int64) {
+func (m *performanceMonitor) prepare(p *Player, tick int64) {
+	e := p.current.Engine
+	m.tick = tick
+	clear(m.instruments[:])
+	// Voices from the fading engine are already in the mixed signal.
+	// Only the new engine may change ownership of displayed notes.
+	if p.previous != nil && p.previous != e && p.previous == m.engine {
+		p.previous.SetPerformanceTap(nil)
+	}
 	if m.engine != e || tick != m.expected {
 		clear(m.strikes[:])
+		clear(m.held[:m.n])
 		m.n = 0
 		m.engine = e
 		e.SetPerformanceTap(m.tap)
 	}
 }
 
+func (m *performanceMonitor) drop(i int) {
+	copy(m.held[i:], m.held[i+1:m.n])
+	m.n--
+	m.held[m.n] = heldPerformanceNote{}
+}
+
+func (m *performanceMonitor) release(h heldPerformanceNote) {
+	for i := m.n - 1; i >= 0; i-- {
+		n := &m.held[i]
+		if n.track == h.track && n.id == h.id && n.manual == h.manual && n.slot == h.slot {
+			m.drop(i)
+			return
+		}
+	}
+}
+
+func (m *performanceMonitor) hold(h heldPerformanceNote) {
+	if m.n == len(m.held) {
+		m.drop(0)
+	}
+	m.held[m.n] = h
+	m.n++
+}
+
+func (m *performanceMonitor) releaseKeys() {
+	for i := m.n - 1; i >= 0; i-- {
+		if m.held[i].manual {
+			m.drop(i)
+		}
+	}
+}
+
+// Live commands use the player's resolved route, including the previous
+// held key restored when the latest monophonic note is released.
+func (m *performanceMonitor) key(track uint8, kind string, poly bool, in noteInput) {
+	if kind == "drums" {
+		if lane, ok := GMDrumLane(int(in.Note)); ok && in.On && m.engine.TrackAudible(int(track)) {
+			m.strikes[lane] = Strike{Strength: float32(in.Velocity) / 110}
+		}
+		return
+	}
+	h := heldPerformanceNote{manual: true, track: track, at: m.tick, count: 1, velocity: in.Velocity}
+	switch {
+	case poly:
+		h.id = int64(in.KernelID)
+	case kind == "piano" || kind == "keys":
+		h.id = int64(in.Note)
+	}
+	m.release(h)
+	if in.On {
+		h.notes[0] = in.Note
+		m.hold(h)
+	}
+}
+
+// Use the MIDI that the hosted instrument actually rendered. The engine's
+// pattern tap alone would miss live keys and double-count routed notes.
+func (m *performanceMonitor) instrument(track uint8, slot *clapSlotEntry, events []clap.Event) {
+	m.instruments[track] = slot
+	for _, ev := range events {
+		op := ev.MIDI[0] & 0xf0
+		if ev.Kind != clap.EventMIDI || op != 0x80 && op != 0x90 {
+			continue
+		}
+		h := heldPerformanceNote{slot: slot, track: track, id: int64(ev.ID)<<8 | int64(ev.MIDI[1]), at: m.tick, count: 1, velocity: ev.MIDI[2]}
+		m.release(h)
+		if op == 0x90 && h.velocity > 0 {
+			h.notes[0] = ev.MIDI[1]
+			m.hold(h)
+		}
+	}
+}
+
 func (m *performanceMonitor) event(track uint8, e seq.Event) {
 	if e.Kind == seq.NoteOff {
-		for i := m.n - 1; i >= 0; i-- {
-			if m.held[i].track == track && m.held[i].id == e.NoteID {
-				copy(m.held[i:], m.held[i+1:m.n])
-				m.n--
-				return
-			}
-		}
+		m.release(heldPerformanceNote{track: track, id: e.NoteID})
 		return
 	}
 	if e.Kind != seq.NoteOn || !m.engine.TrackAudible(int(track)) {
@@ -90,26 +171,27 @@ func (m *performanceMonitor) event(track uint8, e seq.Event) {
 		}
 		return
 	}
-	if m.n == len(m.held) {
-		copy(m.held[:], m.held[1:])
-		m.n--
-	}
-	h := heldPerformanceNote{e.NoteID, track, e.Tick, e.Notes, min(4, e.NoteCount), e.Velocity}
+	h := heldPerformanceNote{id: e.NoteID, track: track, at: e.Tick, notes: e.Notes, count: min(4, e.NoteCount), velocity: e.Velocity}
 	if h.count == 0 {
 		h.notes[0] = e.Note
 		h.count = 1
 	}
-	m.held[m.n] = h
-	m.n++
+	m.hold(h)
 }
 
 func (m *performanceMonitor) push(p *Player, entries []*clapSlotEntry, frames int, tick int64) {
 	bar, off := p.current.meterMap.BarAt(tick)
 	unit := p.current.meterMap.BeatTicks(bar)
 	state := Performance{Tick: tick, Bar: bar + 1, Beat: off/unit + 1, BeatTicks: unit, BeatOffset: off % unit, Rate: p.rate}
-	for i := m.n - 1; i >= 0 && state.Count < len(state.Notes); i-- {
+	for i := m.n - 1; i >= 0; i-- {
 		h := m.held[i]
-		if !m.engine.TrackAudible(int(h.track)) {
+		if slot := m.instruments[h.track]; h.slot != slot {
+			if h.slot != nil {
+				m.drop(i)
+			}
+			continue
+		}
+		if state.Count == len(state.Notes) || !m.engine.TrackAudible(int(h.track)) {
 			continue
 		}
 		for j := 0; j < int(h.count) && state.Count < len(state.Notes); j++ {

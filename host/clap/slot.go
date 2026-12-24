@@ -837,15 +837,14 @@ func (s *Slot) renderAtLocked(pos Transport, events []Event, inL, inR, outL, out
 		outR[i] = math.Float32frombits(binary.LittleEndian.Uint32(rep[i*8+4:]))
 	}
 	s.renderInserts(pos, outL, outR)
-	stamp := s.edits
-	for _, ev := range controls[:n] {
-		stamp = stamp*31 + uint64(ev.ID) + math.Float64bits(ev.Value)
-	}
 	for _, ev := range events {
 		if ev.Kind == EventParam {
 			s.edits++
-			stamp++
 		}
+	}
+	stamp := s.edits
+	for _, ev := range controls[:n] {
+		stamp = stamp*31 + uint64(ev.ID) + math.Float64bits(ev.Value)
 	}
 	if chain := s.chain.Load(); chain != nil {
 		for _, fx := range chain.effects {
