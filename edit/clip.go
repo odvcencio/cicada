@@ -80,7 +80,7 @@ func editClip(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(label)
 	return nil
 }
@@ -100,7 +100,7 @@ func editClipSettings(ctx *Context, in *SetClipSettings) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel("Audio region edited · " + in.Entity.Name())
 	return nil
 }
@@ -110,7 +110,7 @@ func editNormalizeClip(ctx *Context, in *NormalizeClip) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(label)
 	return nil
 }

@@ -78,7 +78,7 @@ func init() {
 		if err != nil {
 			return err
 		}
-		ctx.Source, ctx.plan = updated, nil
+		ctx.Source = updated
 		ctx.SetLabel("Select audio take")
 		return nil
 	})

@@ -45,7 +45,7 @@ func init() {
 	Register("replacetext", func() Intent { return &ReplaceText{} })
 	Register("replacedeclaration", func() Intent { return &ReplaceDeclaration{} })
 	Handle("replacetext", func(ctx *Context, intent Intent) error {
-		ctx.Source, ctx.plan = []byte(intent.(*ReplaceText).Source), nil
+		ctx.Source = []byte(intent.(*ReplaceText).Source)
 		ctx.SetLabel("Source saved")
 		return nil
 	})
@@ -118,7 +118,7 @@ func replaceDeclaration(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel("Source saved")
 	return nil
 }

@@ -295,7 +295,7 @@ func (s *State) Plan() (*edit.Plan, error) {
 		if err != nil {
 			s.planErr = err
 		} else {
-			s.plan = editPlan(p, s.source, s.sources.Files, s.parsed.Outlines)
+			s.plan = editPlan(p, s.source, s.sources.Files, s.parsed.Outlines, s.parsed.Score)
 		}
 	}
 	return s.plan, s.planErr

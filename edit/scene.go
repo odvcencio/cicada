@@ -58,7 +58,7 @@ func editSceneSetting(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	action := "set"
 	if remove {
 		action = "removed"

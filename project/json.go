@@ -359,6 +359,33 @@ func CanonicalJSON(p *Project) ([]byte, error) {
 // canonicalProjectBytes also runs during source lowering. Every project that
 // validates must fit the same canonical body that DecodeJSON can accept.
 func canonicalProjectBytes(p *Project) ([]byte, error) {
+	normalized := normalizeCanonicalProject(p)
+	raw, err := json.Marshal(&normalized)
+	if err != nil {
+		return nil, err
+	}
+	return canonicalFromJSON(raw)
+}
+
+func canonicalFromJSON(raw []byte) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	var output bytes.Buffer
+	if err := writeCanonical(&output, value, 0); err != nil {
+		return nil, err
+	}
+	output.WriteByte('\n')
+	if output.Len() > maxJSONBytes {
+		return nil, errCanonicalJSONLimit
+	}
+	return output.Bytes(), nil
+}
+
+func normalizeCanonicalProject(p *Project) Project {
 	// Project-1 accepts explicit acid/note kinds and keep actions for older
 	// data. Canonical output drops distinctions that the current track and scene
 	// already imply, matching headerless source after a round trip.
@@ -400,8 +427,9 @@ func canonicalProjectBytes(p *Project) ([]byte, error) {
 		}
 	}
 	normalized.Patterns = append([]Pattern(nil), p.Patterns...)
+	acidOnly := acidOnlyPatterns(p)
 	for i := range normalized.Patterns {
-		if normalized.Patterns[i].Kind == "notes" && projectPatternUsedOnlyByAcid(p, normalized.Patterns[i].ID) {
+		if normalized.Patterns[i].Kind == "notes" && acidOnly[normalized.Patterns[i].ID] {
 			normalized.Patterns[i].Kind = "acid"
 		}
 	}
@@ -415,58 +443,139 @@ func canonicalProjectBytes(p *Project) ([]byte, error) {
 		}
 		normalized.Scenes[i].Bindings = bindings
 	}
-	raw, err := json.Marshal(&normalized)
-	if err != nil {
-		return nil, err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, err
-	}
-	var output bytes.Buffer
-	if err := writeCanonical(&output, value, 0); err != nil {
-		return nil, err
-	}
-	output.WriteByte('\n')
-	if output.Len() > maxJSONBytes {
-		return nil, errCanonicalJSONLimit
-	}
-	return output.Bytes(), nil
+	return normalized
 }
 
-func projectPatternUsedOnlyByAcid(p *Project, patternID string) bool {
-	used := false
-	for _, v := range arrangementPlacements(p) {
-		if v.Content == patternID {
-			for _, t := range p.Tracks {
-				if t.ID == v.Track {
-					if t.Kind != "acid" {
-						return false
-					}
-					used = true
-				}
-			}
+// acidOnlyPatterns indexes all assignments once instead of scanning every
+// scene and track for each pattern in the canonical project.
+func acidOnlyPatterns(p *Project) map[string]bool {
+	tracks := make(map[string]bool, len(p.Tracks))
+	for _, track := range p.Tracks {
+		acid, seen := tracks[track.ID]
+		tracks[track.ID] = track.Kind == "acid" && (!seen || acid)
+	}
+	patterns := make(map[string]bool, len(p.Patterns))
+	add := func(pattern, track string) {
+		if acid, known := tracks[track]; known {
+			previous, seen := patterns[pattern]
+			patterns[pattern] = acid && (!seen || previous)
 		}
+	}
+	for _, placement := range arrangementPlacements(p) {
+		add(placement.Content, placement.Track)
 	}
 	for _, scene := range p.Scenes {
-		for trackID, assigned := range scene.Bindings {
-			if assigned != patternID {
-				continue
-			}
-			for _, track := range p.Tracks {
-				if track.ID != trackID {
-					continue
-				}
-				if track.Kind != "acid" {
-					return false
-				}
-				used = true
-			}
+		for track, pattern := range scene.Bindings {
+			add(pattern, track)
 		}
 	}
-	return used
+	return patterns
+}
+
+// validateCanonicalProjectSize checks the same limit as canonicalProjectBytes.
+// Most projects are far below the limit. Count a conservative bound on the
+// pretty-printed form without building a second object tree and output buffer.
+// Near the limit, use the canonical writer for the exact decision.
+func validateCanonicalProjectSize(p *Project) error {
+	normalized := normalizeCanonicalProject(p)
+	raw, err := json.Marshal(&normalized)
+	if err != nil {
+		return err
+	}
+	if canonicalSizeUpperBound(raw) <= maxJSONBytes {
+		return nil
+	}
+	_, err = canonicalFromJSON(raw)
+	return err
+}
+
+// raw is compact JSON produced by json.Marshal. Object key order does not
+// affect the size. String escapes and numbers may change when canonicalized.
+func canonicalSizeUpperBound(raw []byte) int64 {
+	size := int64(len(raw)) + 1 // final newline
+	depth := int64(0)
+	for i := 0; i < len(raw); {
+		switch raw[i] {
+		case '"':
+			start := i
+			i++
+			escaped := false
+			for i < len(raw) && raw[i] != '"' {
+				if raw[i] == '\\' {
+					escaped = true
+					i++
+				}
+				i++
+			}
+			if i >= len(raw) {
+				return maxJSONBytes + 1
+			}
+			i++
+			if escaped || bytes.ContainsAny(raw[start:i], "<>&") {
+				var value string
+				if err := json.Unmarshal(raw[start:i], &value); err != nil {
+					return maxJSONBytes + 1
+				}
+				encoded, err := json.Marshal(value)
+				if err != nil {
+					return maxJSONBytes + 1
+				}
+				if extra := len(encoded) - (i - start); extra > 0 {
+					size += int64(extra)
+				}
+			}
+		case '{', '[':
+			depth++
+			if i+1 < len(raw) && raw[i+1] != '}' && raw[i+1] != ']' {
+				size += 1 + 2*depth
+			}
+			i++
+		case '}', ']':
+			depth--
+			if i > 0 && raw[i-1] != '{' && raw[i-1] != '[' {
+				size += 1 + 2*depth
+			}
+			i++
+		case ',':
+			size += 1 + 2*depth
+			i++
+		case ':':
+			size++
+			i++
+		default:
+			if raw[i] == '-' || raw[i] >= '0' && raw[i] <= '9' {
+				start := i
+				for i < len(raw) && (raw[i] >= '0' && raw[i] <= '9' || raw[i] == '-' || raw[i] == '+' || raw[i] == '.' || raw[i] == 'e' || raw[i] == 'E') {
+					i++
+				}
+				// Short integers have an exact float64 representation and the
+				// canonical writer cannot expand them.
+				if i-start <= 15 && !bytes.ContainsAny(raw[start:i], ".eE") {
+					continue
+				}
+				n, err := strconv.ParseFloat(string(raw[start:i]), 64)
+				if err != nil || math.IsInf(n, 0) || math.IsNaN(n) {
+					return maxJSONBytes + 1
+				}
+				var scratch [400]byte
+				var formatted []byte
+				if n == 0 {
+					formatted = scratch[:1]
+				} else {
+					formatted = strconv.AppendFloat(scratch[:0], n, 'f', -1, 64)
+				}
+				if extra := len(formatted) - (i - start); extra > 0 {
+					size += int64(extra)
+				}
+			} else {
+				i++
+			}
+		}
+		if size > maxJSONBytes {
+			return size
+		}
+	}
+	return size
 }
 
 func writeCanonical(output *bytes.Buffer, value any, depth int) error {
@@ -666,7 +775,7 @@ func DecodeJSON(data []byte) (*Project, error) {
 	if m := p.Meter; m != nil && m.Numerator == 4 && m.Denominator == 4 && len(m.Groups) == 0 {
 		p.Meter = nil
 	}
-	if _, err := canonicalProjectBytes(&p); err != nil {
+	if err := validateCanonicalProjectSize(&p); err != nil {
 		code := "CICADA-PARAM"
 		if errors.Is(err, errCanonicalJSONLimit) {
 			code = "CICADA-LIMIT"

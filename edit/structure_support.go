@@ -60,7 +60,6 @@ func (s *staged) commit() {
 		before, _ := s.ctx.FileSource(path)
 		s.ctx.AddFile(File{Path: path, Before: before, After: s.files[path]})
 	}
-	s.ctx.plan = nil
 }
 
 // sourceFile is one source of the project, the entry first.
@@ -168,7 +167,7 @@ func stagedDiagnostics(st *staged) ([]notation.Diagnostic, error) {
 		return ctx.Options.Diagnose(st.entry(), st.overrides())
 	}
 	working := *ctx
-	working.Source, working.plan = st.entry(), nil
+	working.Source = st.entry()
 	working.files = append([]File(nil), ctx.files...)
 	working.fileIndex = maps.Clone(ctx.fileIndex)
 	for path, data := range st.files {

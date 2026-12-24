@@ -119,7 +119,7 @@ func editTimelineTime(ctx *Context, in *EditTimelineTime) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = stageProjectSource(ctx, file, before, after), nil
+	ctx.Source = stageProjectSource(ctx, file, before, after)
 	if err := patchTimelineAutomation(ctx, score, plan, t, changes.end); err != nil {
 		return err
 	}

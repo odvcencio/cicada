@@ -156,13 +156,13 @@ func createPattern(ctx *Context, intent Intent) error {
 	// byte intact. Cicada declarations may appear after the song or arrangement.
 	updated := append(bytes.Clone(ctx.Source), []byte(newline+newline+body.String())...)
 	if in.Scene != "" {
-		ctx.Source, ctx.plan = updated, nil
+		ctx.Source = updated
 		updated, err = bindPatternSource(ctx, in.Scene, in.Track, in.Name)
 		if err != nil {
 			return err
 		}
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(fmt.Sprintf("Pattern · %s created for %s", in.Name, in.Track))
 	return nil
 }

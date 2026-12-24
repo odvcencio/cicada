@@ -689,7 +689,7 @@ func fromScore(score *notation.Score, parsed *notation.Parsed, instruments *inst
 			return nil, diagnostics
 		}
 	}
-	if _, err := canonicalProjectBytes(p); err != nil {
+	if err := validateCanonicalProjectSize(p); err != nil {
 		code := projectDiagnosticCode(err)
 		if errors.Is(err, errCanonicalJSONLimit) {
 			code = "CICADA-LIMIT"

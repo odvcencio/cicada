@@ -79,7 +79,7 @@ func convertSongToArrange(ctx *Context, _ Intent) error {
 		}
 		return refuseConvert("the converted score renders differently")
 	}
-	ctx.Source, ctx.plan = converted, nil
+	ctx.Source = converted
 	ctx.SetLabel("Song converted to arrange")
 	return nil
 }

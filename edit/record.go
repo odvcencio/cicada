@@ -63,7 +63,7 @@ func init() {
 			if err != nil {
 				return err
 			}
-			ctx.Source, ctx.plan = updated, nil
+			ctx.Source = updated
 			count += len(recording.Notes)
 		}
 		if err := validateRecordedDestinations(ctx, in.Recordings); err != nil {

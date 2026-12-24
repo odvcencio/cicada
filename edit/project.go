@@ -46,7 +46,7 @@ func init() {
 		if err != nil {
 			return err
 		}
-		ctx.Source, ctx.plan = updated, nil
+		ctx.Source = updated
 		label := "Project title, tempo, and key changed"
 		if settings.Meter != "" && old != nil {
 			fraction, groups, _ := strings.Cut(strings.TrimSpace(settings.Meter), " ")

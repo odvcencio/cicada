@@ -46,7 +46,7 @@ func init() {
 		if err != nil {
 			return err
 		}
-		ctx.Source, ctx.plan = updated, nil
+		ctx.Source = updated
 		ctx.SetLabel("Add audio · " + in.Name)
 		return nil
 	})

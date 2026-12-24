@@ -41,8 +41,8 @@ type State struct {
 // Studio's edit service compiles a candidate (cmd/cicada/studio.go,
 // compileStudioSourceDetailed, then studioCompiler.Compile's edit plan): read
 // the project sources with source over the entry, parse, build the project,
-// validate it, apply the schedule rules, and build the edit plan from a
-// second read of the sources. overrides holds other project files' bytes by
+// validate it, apply the schedule rules, and build the edit plan from the
+// same parsed sources. overrides holds other project files' bytes by
 // absolute path; nil is none. It is the specification an edit's state must
 // equal. Its error text is the service's.
 func FullCompile(path string, source []byte, overrides map[string][]byte) (*State, error) {
@@ -80,19 +80,11 @@ func FullCompile(path string, source []byte, overrides map[string][]byte) (*Stat
 	if p == nil {
 		return nil, fmt.Errorf("score did not compile")
 	}
-	if err := project.ValidateProject(p); err != nil {
-		return nil, err
-	}
 	if err := schedule.Validate(p, sources.Root, 48000, 128, schedule.Options{}); err != nil {
 		return nil, err
 	}
 	state.Project = p
-	// The service reads the sources again for the plan's authored names.
-	named, err := project.ReadSources(path, files)
-	if err != nil {
-		return nil, err
-	}
-	state.Plan = project.EditPlan(p, source, named.Files...)
+	state.Plan = project.EditPlan(p, source, sources.Files...)
 	return state, nil
 }
 

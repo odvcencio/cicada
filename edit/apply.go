@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"m31labs.dev/cicada/kernel/seq"
@@ -66,7 +67,9 @@ type Context struct {
 	Source       []byte // working source; handlers replace it
 	Options      Options
 	Envelope     Envelope
-	plan         *Plan
+	planCache    *workingPlanCache
+	parseCache   *workingParseCache
+	bufferCache  *workingParseCache
 	parseProject func([]byte, map[string][]byte) (*notation.Score, []notation.Diagnostic, error)
 	files        []File
 	fileIndex    map[string]int
@@ -97,6 +100,56 @@ func (c *Context) state() (State, bool) {
 		return nil, false
 	}
 	return state, true
+}
+
+// These caches live for one Apply. They compare the entry and all staged
+// files, since handlers can replace Source directly or stage another file.
+type workingRevision struct {
+	source  []byte
+	files   map[string][]byte
+	sources []notation.SourceFile
+	path    string
+	edition int
+}
+
+func workingRevisionOf(c *Context) workingRevision {
+	sources := append([]notation.SourceFile(nil), c.Options.Sources...)
+	for i := range sources {
+		sources[i].Source = bytes.Clone(sources[i].Source)
+		sources[i].Bindings = maps.Clone(sources[i].Bindings)
+		sources[i].Declarations = maps.Clone(sources[i].Declarations)
+	}
+	return workingRevision{source: bytes.Clone(c.Source), files: c.fileOverrides(), sources: sources, path: c.Options.Path, edition: c.Options.Edition}
+}
+
+func (r workingRevision) matches(c *Context) bool {
+	if r.path != c.Options.Path || r.edition != c.Options.Edition || !bytes.Equal(r.source, c.Source) || len(r.files) != len(c.files) || len(r.sources) != len(c.Options.Sources) {
+		return false
+	}
+	for i, file := range c.Options.Sources {
+		old := r.sources[i]
+		if old.Path != file.Path || old.Library != file.Library || old.Root != file.Root || old.Edition != file.Edition || !bytes.Equal(old.Source, file.Source) || !maps.Equal(old.Bindings, file.Bindings) || !maps.Equal(old.Declarations, file.Declarations) {
+			return false
+		}
+	}
+	for _, file := range c.files {
+		data, ok := r.files[file.Path]
+		if !ok || !bytes.Equal(data, file.After) {
+			return false
+		}
+	}
+	return true
+}
+
+type workingPlanCache struct {
+	revision workingRevision
+	plan     *Plan
+}
+
+type workingParseCache struct {
+	revision    workingRevision
+	score       *notation.Score
+	diagnostics []notation.Diagnostic
 }
 
 // warn records, for the running intent, a change the result reports beside
@@ -173,15 +226,34 @@ func (c *Context) Parse() (*notation.Score, []notation.Diagnostic) {
 		}
 		return score, ds
 	}
-	if c.Options.Edition == 0 {
-		return notation.Parse(c.Source)
+	if cached := c.bufferCache; cached != nil && cached.revision.matches(c) {
+		return cached.score, cached.diagnostics
 	}
-	return notation.ParseEdition(c.Source, c.Options.Edition)
+	var score *notation.Score
+	var diagnostics []notation.Diagnostic
+	if c.Options.Edition == 0 {
+		score, diagnostics = notation.Parse(c.Source)
+	} else {
+		score, diagnostics = notation.ParseEdition(c.Source, c.Options.Edition)
+	}
+	c.bufferCache = &workingParseCache{revision: workingRevisionOf(c), score: score, diagnostics: diagnostics}
+	return score, diagnostics
 }
 
 // ParseProject parses with the other project sources, through
 // Options.ParseProject when the host provides it.
 func (c *Context) ParseProject() (*notation.Score, []notation.Diagnostic, error) {
+	if cached := c.parseCache; cached != nil && cached.revision.matches(c) {
+		return cached.score, cached.diagnostics, nil
+	}
+	score, diagnostics, err := c.parseProjectUncached()
+	if err == nil {
+		c.parseCache = &workingParseCache{revision: workingRevisionOf(c), score: score, diagnostics: diagnostics}
+	}
+	return score, diagnostics, err
+}
+
+func (c *Context) parseProjectUncached() (*notation.Score, []notation.Diagnostic, error) {
 	if c.parseProject != nil {
 		return c.parseProject(c.Source, c.fileOverrides())
 	}
@@ -211,8 +283,8 @@ func (c *Context) ParseProject() (*notation.Score, []notation.Diagnostic, error)
 
 // CurrentPlan compiles the working source once for entity resolution.
 func (c *Context) CurrentPlan() (*Plan, error) {
-	if c.plan != nil {
-		return c.plan, nil
+	if cached := c.planCache; cached != nil && cached.revision.matches(c) {
+		return cached.plan, nil
 	}
 	var plan *Plan
 	var err error
@@ -224,7 +296,7 @@ func (c *Context) CurrentPlan() (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.plan = plan
+	c.planCache = &workingPlanCache{revision: workingRevisionOf(c), plan: plan}
 	return plan, nil
 }
 
@@ -268,7 +340,6 @@ func (c *Context) AddFile(file File) {
 		c.fileIndex[file.Path] = len(c.files)
 		c.files = append(c.files, File{Path: file.Path, Before: bytes.Clone(file.Before), After: bytes.Clone(file.After)})
 	}
-	c.plan = nil
 }
 
 func (c *Context) fileOverrides() map[string][]byte {
@@ -325,12 +396,8 @@ func Apply(source []byte, env Envelope, opts Options) (result *Result, err error
 			labels = append(labels, "")
 		}
 		warnings = append(warnings, ctx.warnings)
-		// A handler may replace Source without resolving a plan. The next
-		// intent must compile the latest entry and auxiliary bytes together.
-		ctx.plan = nil
 	}
 	for _, final := range ctx.final {
-		ctx.plan = nil
 		if err := final.check(ctx); err != nil {
 			return nil, intentError(final.index, final.kind, err)
 		}

@@ -146,7 +146,7 @@ func addBus(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(fmt.Sprintf("Mix: bus %s added (out = %s)", in.Name, out))
 	return nil
 }
@@ -192,7 +192,7 @@ func removeBus(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel("Mix: bus " + target + " removed")
 	return nil
 }

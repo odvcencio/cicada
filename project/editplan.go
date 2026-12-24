@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"sync"
 
 	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/internal/applycount"
@@ -15,13 +16,13 @@ import (
 // project sources, including templates omitted by compilation. When omitted,
 // source supplies the authored names in the current buffer.
 func EditPlan(p *Project, source []byte, files ...notation.SourceFile) *edit.Plan {
-	return editPlan(p, source, files, nil)
+	return editPlan(p, source, files, nil, nil)
 }
 
 // editPlan is EditPlan. outlines, from the parse that read files, supplies
 // each file's names and imports in place of parsing it again; a file without
 // its outline (same index, same path) is parsed as EditPlan parses it.
-func editPlan(p *Project, source []byte, files []notation.SourceFile, outlines []notation.Outline) *edit.Plan {
+func editPlan(p *Project, source []byte, files []notation.SourceFile, outlines []notation.Outline, score *notation.Score) *edit.Plan {
 	if applycount.Enabled {
 		applycount.PlanBuilt()
 	}
@@ -46,10 +47,11 @@ func editPlan(p *Project, source []byte, files []notation.SourceFile, outlines [
 			}
 			continue
 		}
-		for name := range notation.DeclarationNames([]notation.SourceFile{file}) {
+		symbols, imports := notation.SourceSymbols(file)
+		for name := range symbols {
 			plan.Names[prefix+strings.Join(strings.Fields(name), "")] = true
 		}
-		for _, imp := range notation.ReadImports(file) {
+		for _, imp := range imports {
 			plan.Names[prefix+path.Base(imp.Path)] = true
 		}
 	}
@@ -60,6 +62,38 @@ func editPlan(p *Project, source []byte, files []notation.SourceFile, outlines [
 	plan.TempoChanges = SongTempoChanges(p)
 	plan.KeyRoot = p.Key.Root
 	plan.Scale = p.Key.Scale
+	// CopyForTrack needs authored patterns, which the runtime project may
+	// flatten. Resolve them once per plan, and only if a copy is requested.
+	var copyOnce sync.Once
+	var copyScore *notation.Score
+	var copyErr error
+	loadCopyScore := func() (*notation.Score, error) {
+		copyOnce.Do(func() {
+			var ds []notation.Diagnostic
+			copyScore = score
+			if copyScore == nil {
+				copyScore, ds = notation.ParseFiles(files, p.Edition)
+				for _, diagnostic := range ds {
+					if diagnostic.Severity == "error" {
+						copyErr = fmt.Errorf("pattern sources must parse before copying: %s", diagnostic.Message)
+						return
+					}
+				}
+			}
+			if copyScore == nil {
+				copyErr = fmt.Errorf("pattern sources are unavailable")
+				return
+			}
+			copyScore, ds = notation.ResolvePresets(copyScore)
+			for _, diagnostic := range ds {
+				if diagnostic.Severity == "error" {
+					copyErr = fmt.Errorf("pattern sources must resolve before copying: %s", diagnostic.Message)
+					return
+				}
+			}
+		})
+		return copyScore, copyErr
+	}
 	recordingPatterns := RecordingPatternChoices(p)
 	for _, track := range p.Tracks {
 		plan.Tracks = append(plan.Tracks, edit.Track{ID: track.ID, Kind: track.Kind, Polyphony: GraphPolyphony(p, track.Kind), Slots: track.Slots, RecordingPatterns: recordingPatterns[track.ID]})
@@ -79,20 +113,9 @@ func editPlan(p *Project, source []byte, files []notation.SourceFile, outlines [
 		}
 		out.CopySource = func(name string) (string, error) { return copySource(pattern, name) }
 		out.CopyForTrack = func(name, track string) (string, error) {
-			score, ds := notation.ParseFiles(files, p.Edition)
-			for _, diagnostic := range ds {
-				if diagnostic.Severity == "error" {
-					return "", fmt.Errorf("pattern sources must parse before copying: %s", diagnostic.Message)
-				}
-			}
-			if score == nil {
-				return "", fmt.Errorf("pattern sources are unavailable")
-			}
-			score, ds = notation.ResolvePresets(score)
-			for _, diagnostic := range ds {
-				if diagnostic.Severity == "error" {
-					return "", fmt.Errorf("pattern sources must resolve before copying: %s", diagnostic.Message)
-				}
+			score, err := loadCopyScore()
+			if err != nil {
+				return "", err
 			}
 			for _, authored := range score.Patterns {
 				if authored.Name != pattern.ID {

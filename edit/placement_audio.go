@@ -102,7 +102,7 @@ func editPlacementAudio(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = stageProjectSource(ctx, file, source, updated), nil
+	ctx.Source = stageProjectSource(ctx, file, source, updated)
 	ctx.SetLabel("Placement audio set · " + placement.Name)
 	return nil
 }

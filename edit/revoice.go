@@ -392,7 +392,7 @@ func revoiceChords(ctx *Context, id string, in *RevoiceChords) error {
 	}
 	beforeLargest, skipped := revoiceLargest(sortedChords(written))
 	afterLargest, _ := revoiceLargest(out)
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(fmt.Sprintf("Chords · %s revoiced: motion %d to %d semitones", id, before, after))
 	words := fmt.Sprintf("pattern %s: %d of %d chords revoiced; total motion round the loop %d to %d semitones; largest single move %d to %d semitones",
 		id, changed, len(steps), before, after, beforeLargest, afterLargest)

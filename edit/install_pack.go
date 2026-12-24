@@ -71,7 +71,6 @@ func installSamplePack(ctx *Context, intent Intent) error {
 		if err != nil {
 			return err
 		}
-		ctx.plan = nil
 	} else if err := declareSamplePack(ctx, score, plan, in.Name, in.Manifest, in.SHA256); err != nil {
 		return err
 	}
@@ -107,7 +106,7 @@ func declareSamplePack(ctx *Context, score *notation.Score, plan *Plan, name, ma
 	}
 	text := fmt.Sprintf("sampler %s { pack = %q sha256 = %q root = c4 voices = 16 }", name, manifest, pin)
 	updated, err := insertAfterLast(ctx.Source, []string{"sampler_decl"}, []string{"track_decl"}, text)
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	return err
 }
 

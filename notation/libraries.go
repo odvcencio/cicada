@@ -175,3 +175,31 @@ func DeclarationNames(files []SourceFile) map[string]bool {
 	}
 	return names
 }
+
+// SourceSymbols reads the names and imports authored in one file. Editors use
+// both sets to reserve names, so they can share a single syntax tree.
+func SourceSymbols(file SourceFile) (map[string]bool, []Import) {
+	names := make(map[string]bool)
+	tree, walker, _ := parseSyntax(file.Source)
+	if tree == nil {
+		return names, nil
+	}
+	defer tree.Release()
+	root := tree.RootNode()
+	if root == nil || walker == nil {
+		return names, nil
+	}
+	w := &loweringWalker{Walker: walker, file: file.Path}
+	var imports []Import
+	for i := 0; i < root.NamedChildCount(); i++ {
+		node := root.NamedChild(i)
+		if name := w.Field(node, "name"); name != nil {
+			names[w.Text(name)] = true
+		}
+		if w.Type(node) == "import_decl" {
+			value, _ := strconv.Unquote(w.Text(w.Field(node, "path")))
+			imports = append(imports, Import{Path: value, Position: w.position(node)})
+		}
+	}
+	return names, imports
+}

@@ -157,7 +157,7 @@ func editArrangementTempo(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = stageProjectSource(ctx, file, source, updated), nil
+	ctx.Source = stageProjectSource(ctx, file, source, updated)
 	label := fmt.Sprintf("Tempo · bar %d · %s BPM", barNumber(ctx.MeterMap(), tick), value)
 	if remove {
 		label = fmt.Sprintf("Tempo · bar %d step removed", barNumber(ctx.MeterMap(), tick))

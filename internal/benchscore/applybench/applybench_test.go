@@ -211,7 +211,17 @@ func TestApplyBenchmark(t *testing.T) {
 			}
 			m.Reference = reference.Name
 			measurements = append(measurements, m)
-			t.Logf("%s %s: median %v, p95 %v", reference.Name, edit.Name, m.Median, m.P95)
+			switch {
+			case edit.Intent == nil:
+				t.Logf("%s %s: skipped (%s)", reference.Name, edit.Name, m.Note)
+			case m.Refused != "":
+				t.Logf("%s %s: refused after %v (median): %s", reference.Name, edit.Name, m.RefusedAfter, m.Refused)
+				if !refusedUnderPortableLimits(reference.Name) {
+					t.Errorf("%s %s: unexpected refusal", reference.Name, edit.Name)
+				}
+			default:
+				t.Logf("%s %s: median %v, p95 %v", reference.Name, edit.Name, m.Median, m.P95)
+			}
 		}
 	}
 	fmt.Fprintln(&table)

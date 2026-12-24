@@ -206,7 +206,7 @@ func init() {
 			return err
 		}
 		patch, _ := instrument.FindPatch(in.Preset)
-		ctx.Source, ctx.plan = updated, nil
+		ctx.Source = updated
 		label := patch.Name
 		if in.Layer != nil {
 			second, _ := instrument.FindPatch(in.Layer.Preset)

@@ -70,7 +70,7 @@ func init() {
 		if err != nil {
 			return err
 		}
-		ctx.Source, ctx.plan = updated, nil
+		ctx.Source = updated
 		binding, err := sceneBindingSource(before, path, t.Scene, t.Track, t.ID+"-clip")
 		if err != nil {
 			return err

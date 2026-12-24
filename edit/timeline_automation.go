@@ -60,7 +60,7 @@ func patchTimelineAutomation(ctx *Context, score *notation.Score, plan *Plan, t 
 			if err != nil {
 				return err
 			}
-			ctx.Source, ctx.plan = stageProjectSource(ctx, file, before, after), nil
+			ctx.Source = stageProjectSource(ctx, file, before, after)
 		}
 	}
 	return nil

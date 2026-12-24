@@ -334,7 +334,7 @@ func setRhythm(ctx *Context, id string, in *SetRhythm) error {
 			now++
 		}
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(label)
 	words += fmt.Sprintf("; %d %s, was %d", now, rhythmWord(now, "onset", "onsets"), was)
 	if len(spans) == 0 {
@@ -423,7 +423,7 @@ func addRhythmLane(ctx *Context, id string, in *SetRhythm, pattern *notation.Pat
 		return notInKit()
 	}
 	now := target.K() * (n / period)
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(label)
 	words += fmt.Sprintf("; new lane added after the last lane; %d %s", now, rhythmWord(now, "onset", "onsets"))
 	if in.Accent == "first" {
@@ -536,7 +536,7 @@ func varyRhythm(ctx *Context, id string, in *VaryRhythm) error {
 		words += "; the lane did not change"
 	}
 	words += rhythmFeelNote(pattern)
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(label)
 	ctx.warn("%s", words)
 	ctx.Respond("message", words)
