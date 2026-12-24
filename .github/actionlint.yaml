@@ -1,0 +1,5 @@
+self-hosted-runner:
+  labels:
+    - tailnet-mac
+    - tailnet-pool
+    - audio-soak

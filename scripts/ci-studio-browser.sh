@@ -36,27 +36,27 @@ shard_count=4
 shard_segments() {
 	case "$1" in
 	1) echo "print_sources structure_controls placements performance_pitch performance_sources placement_commands track_rename split_placement code_recovery pattern_machine portable_midi macro_controls preset_save" ;;
-	2) echo "pattern_song precision first_song silent_scene_create gestures portable_song sound_context continuity modulation_source collaboration columns midi_pickup shared_capture vocals vocal_levels dock_fit" ;;
-	3) echo "owner_session chrome_gpu_raster page_stall scene_launch_keys pattern_grid tempo_editor recording_sources autoscroll arrangement_sources solo_clock mixer_strips navigation sampler_waveform export_sources library_recording midi_binding studio_edits recording_setup recording_levels meter_performance performance amp_automation" ;;
-	4) echo "shutdown_proof live_write grid_sources shell direct_variation placement_variation editor performance_time startup scene_blocks tempo_clock export_stems chorus add_insert observation_clock note_editor engine_requests" ;;
+	2) echo "pattern_song precision first_song silent_scene_create gestures portable_song sound_context continuity modulation_source collaboration columns midi_pickup shared_capture vocals vocal_levels vocal_studio dock_fit" ;;
+	3) echo "owner_session chrome_gpu_raster page_stall scene_launch_keys pattern_grid tempo_editor recording_sources autoscroll arrangement_sources solo_clock mixer_strips navigation sampler_waveform export_sources library_recording midi_binding studio_edits recording_setup recording_levels meter_performance performance production amp_automation" ;;
+	4) echo "shutdown_proof live_write grid_sources shell direct_variation placement_variation editor performance_time startup scene_blocks wingbeat tempo_clock export_stems chorus add_insert observation_clock note_editor engine_requests" ;;
 	*) echo "unknown shard: $1" >&2; return 1 ;;
 	esac
 }
 
 # Segments require an explicit portability decision.
 portable_segments=(
-	print_sources placements performance_pitch performance_sources split_placement code_recovery
+	print_sources structure_controls placements performance_pitch performance_sources split_placement code_recovery
 	pattern_machine macro_controls preset_save pattern_song precision
 	first_song silent_scene_create gestures portable_song sound_context continuity
 	modulation_source collaboration columns shared_capture vocals
-	vocal_levels dock_fit owner_session chrome_gpu_raster page_stall scene_launch_keys
+	vocal_levels vocal_studio dock_fit owner_session chrome_gpu_raster page_stall scene_launch_keys
 	pattern_grid tempo_editor recording_sources autoscroll arrangement_sources solo_clock
 	mixer_strips navigation sampler_waveform export_sources library_recording
-	recording_setup recording_levels meter_performance performance amp_automation shutdown_proof
+	recording_setup recording_levels meter_performance performance production amp_automation shutdown_proof
 	live_write grid_sources shell direct_variation placement_variation editor performance_time
-	startup tempo_clock export_stems chorus add_insert observation_clock
+	startup wingbeat tempo_clock export_stems chorus add_insert observation_clock
 	engine_requests
- )
+)
 linux_only_segments=(
 	# Each entry failed on macOS (arm64, Chrome for Testing headless) on
 	# 17 November 2026 for the reason given.
@@ -119,6 +119,9 @@ segment_runs() {
 	precision) echo placement-precision ;;
 	startup) echo startup ;;
 	scene_blocks) echo scene-blocks scene-meter placement-meter ;;
+	wingbeat) echo wingbeat ;;
+	production) echo production ;;
+	vocal_studio) echo vocal-studio ;;
 	structure_controls) echo structure-controls ;;
 	sampler_waveform) echo sampler-waveform ;;
 	autoscroll) echo placement-autoscroll ;;
@@ -661,6 +664,25 @@ seg_startup() { # 13 s
 	stop_studio
 }
 
+seg_wingbeat() {
+	# The suite starts and restarts its own disposable Studio process.
+	run_suite wingbeat env NODE_OPTIONS="$base_node_options" CICADA_BIN="$PWD/build/cicada" node --test workstation/browser/wingbeat.test.cts | tee build/studio-wingbeat-report.txt
+}
+
+seg_production() {
+	node workstation/browser/placements.test.cjs --write-fixture "$browser_root/production.cicada"
+	start_studio "$browser_root/production.cicada" build/studio-production-server.log
+	run_suite production node --test workstation/browser/production.test.cts | tee build/studio-production-report.txt
+	stop_studio
+}
+
+seg_vocal_studio() {
+	node workstation/browser/placements.test.cjs --write-fixture "$browser_root/vocal-studio.cicada"
+	start_studio "$browser_root/vocal-studio.cicada" build/studio-vocal-studio-server.log
+	run_suite vocal-studio node --test workstation/browser/vocal-studio.test.cts | tee build/studio-vocal-studio-report.txt
+	stop_studio
+}
+
 seg_structure_controls() { # new; time to be recorded in CI
 	mkdir -p "$browser_root/structure-controls"
 	node workstation/browser/structure-controls.test.cjs --write-fixture "$browser_root/structure-controls/main.cicada"
@@ -1149,9 +1171,13 @@ seg_editor() { # 22 s
 # --- run ------------------------------------------------------------------
 
 run_shard() {
-	local shard="$1" seg run missing=0
+	local shard="$1" seg run segments missing=0
 	if [[ "$shard" == portable ]]; then segments="${portable_pick:-$(list_portable)}"; else segments="$(shard_segments "$shard")"; fi
 	for seg in $segments; do
+		if [[ "$shard" == portable && " ${portable_segments[*]} " != *" $seg "* ]]; then
+			echo "not a portable segment: $seg" >&2
+			return 2
+		fi
 		if ! declare -F "seg_$seg" > /dev/null; then echo "no segment named $seg" >&2; return 2; fi
 	done
 
@@ -1172,17 +1198,20 @@ run_shard() {
 	else
 		browser_root="$RUNNER_TEMP/cicada-studio-browser-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$shard"
 		mkdir -p "$browser_root" build
-		npm install --prefix "$browser_root" --no-save --ignore-scripts playwright@1.62.1
-		export CICADA_PLAYWRIGHT_MODULE="$browser_root/node_modules/playwright"
-		local platform=linux64 tool_root
-		if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]; then platform=mac-arm64; fi
-		tool_root="$RUNNER_TOOL_CACHE/chrome-for-testing/$CHROME_VERSION/$platform"
-		export CICADA_CHROME_PATH="$tool_root/chrome-headless-shell-$platform/chrome-headless-shell"
-		if [[ ! -x "$CICADA_CHROME_PATH" ]]; then
-			mkdir -p "$tool_root"
-			curl --fail --location --retry 3 --output "$browser_root/chrome.zip" "https://storage.googleapis.com/chrome-for-testing-public/$CHROME_VERSION/$platform/chrome-headless-shell-$platform.zip"
-			unzip -q "$browser_root/chrome.zip" -d "$browser_root"
-			mv "$browser_root/chrome-headless-shell-$platform" "$tool_root/"
+		# Local checks can supply an installed browser and Playwright together.
+		if [[ -z "${CICADA_PLAYWRIGHT_MODULE:-}" || -z "${CICADA_CHROME_PATH:-}" ]]; then
+			npm install --prefix "$browser_root" --no-save --ignore-scripts playwright@1.62.1
+			export CICADA_PLAYWRIGHT_MODULE="$browser_root/node_modules/playwright"
+			local platform=linux64 tool_root
+			if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]; then platform=mac-arm64; fi
+			tool_root="$RUNNER_TOOL_CACHE/chrome-for-testing/$CHROME_VERSION/$platform"
+			export CICADA_CHROME_PATH="$tool_root/chrome-headless-shell-$platform/chrome-headless-shell"
+			if [[ ! -x "$CICADA_CHROME_PATH" ]]; then
+				mkdir -p "$tool_root"
+				curl --fail --location --retry 3 --output "$browser_root/chrome.zip" "https://storage.googleapis.com/chrome-for-testing-public/$CHROME_VERSION/$platform/chrome-headless-shell-$platform.zip"
+				unzip -q "$browser_root/chrome.zip" -d "$browser_root"
+				mv "$browser_root/chrome-headless-shell-$platform" "$tool_root/"
+			fi
 		fi
 		# A page that stops responding gets native stacks in its report. On a
 		# GitHub-hosted runner gdb is installed only then, inside that failure
