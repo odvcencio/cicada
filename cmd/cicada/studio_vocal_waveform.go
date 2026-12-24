@@ -114,13 +114,18 @@ func analyzeVocalWaveform(ctx context.Context, dir string, take takejournal.Take
 			return result, err
 		}
 		for i := int64(0); i < n; i++ {
-			v := float32(left[i]*.5) + float32(right[i]*.5) // same mono signal as the comp print
+			v := float32(left[i]*.5) + float32(right[i]*.5)
+			low, high := v, v
+			if take.Timeline.Wingbeat != "" && take.Channels == 2 {
+				// Retain both extrema even when a stereo pair cancels in mono.
+				low, high = min(left[i], right[i]), max(left[i], right[i])
+			}
 			for bin+1 < bins && at+i >= ends[bin] {
 				bin++
 			}
-			result.Peaks[bin][0] = min(result.Peaks[bin][0], v)
-			result.Peaks[bin][1] = max(result.Peaks[bin][1], v)
-			result.Peak = max(result.Peak, math.Abs(float64(v)))
+			result.Peaks[bin][0] = min(result.Peaks[bin][0], low)
+			result.Peaks[bin][1] = max(result.Peaks[bin][1], high)
+			result.Peak = max(result.Peak, math.Abs(float64(low)), math.Abs(float64(high)))
 		}
 		at += n
 	}

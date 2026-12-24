@@ -14,9 +14,18 @@ import (
 	"m31labs.dev/cicada/host/capture"
 )
 
+// Punch selects the audible part of a pass. The raw recording retains
+// the handles on both sides, including through recovery.
+type Punch struct {
+	From int64 `json:"from"`
+	To   int64 `json:"to"`
+}
+
 // InputMix is opt-in. Gain applies only to the dry input in the movie.
 // Positive offset advances late input after device timing compensation.
 type InputMix struct {
+	Clock    string       `json:"clock,omitempty"`
+	Punch    *Punch       `json:"punch,omitempty"`
 	Routes   []InputRoute `json:"routes,omitempty"`
 	Source   string       `json:"source"`
 	Gain     float32      `json:"gain"`
@@ -37,6 +46,9 @@ func (m InputMix) MonoChannel() int {
 }
 
 func (m InputMix) Validate() error {
+	if p := m.Punch; p != nil && (p.From < 0 || p.To <= p.From || p.To > 1<<40) {
+		return fmt.Errorf("invalid punch range")
+	}
 	if m.Source == "routed" {
 		if m.Gain != 1 {
 			return fmt.Errorf("use the gain on each routed track")

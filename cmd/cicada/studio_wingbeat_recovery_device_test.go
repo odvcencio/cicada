@@ -179,6 +179,44 @@ func TestWingbeatRecoveryDevice(t *testing.T) {
 		}
 	}
 	t.Logf("recovered %d frames, %d pictures, %d aligned tracks, peak %.6f", info.Samples, prog.Frames, len(files), peak)
+	if routed && os.Getenv("CICADA_TEST_LANES") == "1" {
+		// Use the recovered mic audio and the real agent bridge in a fresh
+		// temporary score. Never audition, export or log the private PCM.
+		agentProject(t)
+		b := openBindingSession(t)
+		id := b.publishLanes(restored)
+		edit := b.laneEdit("place", id)
+		edit["from"], edit["to"] = 120, 600
+		b.call("studio_sound", edit)
+		edit = b.laneEdit("comp", id)
+		edit["from"], edit["to"], edit["value"] = 240, 480, -6
+		b.call("studio_sound", edit)
+		src, err := os.ReadFile(b.s.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		comps, err := vocalComps(src)
+		if err != nil || len(comps) != len(mix.Routes) {
+			t.Fatal("wrong lane count", len(comps), err)
+		}
+		project, err := compileStudioSource(b.s.path, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range comps {
+			if len(c.Segments) != 3 || c.Segments[0].Start != 120 || c.Segments[1].Start != 240 || c.Segments[1].End != 480 || c.Segments[2].End != 600 {
+				t.Fatal("incorrect punch boundaries", c)
+			}
+			take, err := b.s.takes.Get(c.Segments[0].Take)
+			if err != nil || take.Timeline.Wingbeat != id || int64(take.Frames) != info.Samples {
+				t.Fatal("take selection lost its clock", err)
+			}
+			if len(project.Assets) != len(comps) {
+				t.Fatal("missing arrangement prints")
+			}
+		}
+		t.Logf("placed %d recovered microphone lanes, verified a linked punch at 120–600 ticks and a -6 dB comp at 240–480", len(comps))
+	}
 	if peak == 0 {
 		t.Error("input remained silent")
 	}

@@ -38,7 +38,7 @@ func soundTool() mcpTool {
 	for _, name := range []string{"from", "to", "value"} {
 		fields[name] = map[string]any{"type": "number"}
 	}
-	return mcpTool{mcpwire.Tool{Name: "studio_sound", Title: "Perform in Studio", Description: "Macros, racks, calibration and Wingbeat routing." + mcpCapNote, InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, studioSoundDocument{Schema: studioSoundSchema}), Annotations: readWrite()}, mcpStudioSound, studioSoundSchema, "inspect one macro or track"}
+	return mcpTool{mcpwire.Tool{Name: "studio_sound", Title: "Perform in Studio", Description: "Macros, racks, calibration, Wingbeat routing and comping." + mcpCapNote, InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, studioSoundDocument{Schema: studioSoundSchema}), Annotations: readWrite()}, mcpStudioSound, studioSoundSchema, "inspect one macro or track"}
 }
 
 func mcpStudioSound(arguments json.RawMessage) (any, bool) {

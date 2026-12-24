@@ -129,6 +129,11 @@ func (v *wingbeatStudio) publish(ctx context.Context, path string, job visualJob
 		if err != nil {
 			return nil, nil, err
 		}
+		if job.Multitrack {
+			if err := saveLaneMetadata(dir, take, files); err != nil {
+				return nil, nil, err
+			}
+		}
 		for _, file := range files {
 			info, err := dir.Stat(file)
 			if err != nil {

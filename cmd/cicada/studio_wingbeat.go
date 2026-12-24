@@ -191,7 +191,7 @@ func (s *studio) wingbeatControl(w http.ResponseWriter, r *http.Request) {
 	}
 	var req soundRequest
 	if decodePluginJSON(w, r, 4096, &req) {
-		s.wingbeatCommand(w, req)
+		s.wingbeatRequest(w, r, req)
 	}
 }
 
@@ -228,7 +228,7 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 		v.mu.Lock()
 		cached := v.score != nil && rev == v.revision
 		v.mu.Unlock()
-		if !cached || req.Mode == "export" {
+		if !cached || req.Mode == "export" || req.Mode == "multitrack" {
 			inspection, err = inspectSources(s.path, sources)
 			if err == nil && hasDiagnosticErrors(inspection.diagnostics) {
 				err = diagnosticError(inspection.diagnostics)
@@ -323,7 +323,7 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 				refuse(409, "audio_backend", "live recording needs Studio's native audio transport")
 				return
 			}
-			if req.To != nil || req.PresetA != "" || req.PresetB != "" || req.Position != 0 {
+			if (req.From != nil || req.To != nil) && req.Mode != "multitrack" || req.PresetA != "" || req.PresetB != "" || req.Position != 0 {
 				refuse(422, "mix", "use mode mix before or during a live recording")
 				return
 			}
@@ -337,6 +337,12 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 			if err != nil {
 				refuse(422, "input", err.Error())
 				return
+			}
+			if req.Mode == "multitrack" {
+				if err := preparePunch(mix, inspection.semantic, req); err != nil {
+					refuse(422, "punch", err.Error())
+					return
+				}
 			}
 			dir, err := s.wingbeatDir()
 			if err != nil {
@@ -385,7 +391,7 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 	}
 	out := visualStatus{
 		Routing: *routing, Input: device, CanRecord: !s.browserAudio, Schema: "cicada.wingbeat.v1",
-		Modes:   []string{"status", "mix", "open", "perform", "close", "export", "record", "route", "arm", "disarm", "unroute", "multitrack", "finish", "finish_audio", "cancel", "recoveries", "recovery_status", "recover", "recover_audio", "forget_recording"},
+		Modes:   []string{"status", "lanes", "place", "comp", "mix", "open", "perform", "close", "export", "record", "route", "arm", "disarm", "unroute", "multitrack", "finish", "finish_audio", "cancel", "recoveries", "recovery_status", "recover", "recover_audio", "forget_recording"},
 		Presets: wingbeat.Presets, SourceRevision: v.revision, Score: v.score, Mix: v.mix,
 		Cue: v.cue, Movie: v.job, Artifact: v.artifact,
 	}

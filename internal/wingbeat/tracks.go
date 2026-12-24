@@ -28,6 +28,20 @@ type audioLane struct {
 
 func (t *Take) Multitrack() bool { return t.journal != nil && t.journal.Multitrack }
 
+// FirstTick reads the same durable first picture on live and recovered
+// exports. Later transport jumps never move one input relative to another.
+func (t *Take) FirstTick() (int64, error) {
+	if !t.Multitrack() {
+		return 0, errors.New("choose a multitrack recording")
+	}
+	<-t.done
+	r := t.journal.reader()
+	if err := r.next(); err != nil {
+		return 0, err
+	}
+	return r.pics[0].State.Tick, nil
+}
+
 // WriteTracks writes only to a caller-owned staging directory. Multitrack
 // files contain the stereo program and separate, aligned unity-gain inputs.
 // A playback-only or mixed set yields just its recorded stereo mix.

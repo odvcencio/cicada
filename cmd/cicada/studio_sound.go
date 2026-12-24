@@ -145,7 +145,7 @@ func (s *studio) soundCommand(w http.ResponseWriter, r *http.Request) {
 		}
 		s.runAudioCalibration(w, r, studioCalibrateRequest{Mode: req.Mode, ProfileID: req.ProfileID})
 	case "wingbeat":
-		s.wingbeatCommand(w, req)
+		s.wingbeatRequest(w, r, req)
 	case "plugins", "inspect_plugin":
 		s.pluginCatalog(w, req)
 	case "rack_files":

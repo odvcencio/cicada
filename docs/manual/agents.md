@@ -2681,6 +2681,51 @@ On `stale_routing` refresh status and check the routing before retrying.
 set. `busy` means a job is using the controls. A request with an explicit
 `input` records only that selection, independent of the armed set.
 
+**Place and comp synchronized takes**
+
+Call `studio_sound` with `{"action":"wingbeat","mode":"lanes"}`.
+The `cicada.wingbeat.lanes.v1` reply lists multitrack exports and
+retained passes for the open score in `groups`. Each group lists
+`id`, `sample_rate`, `start`, `end`, `retained` and `tracks`. Check
+`error` and the target track names. An input named `Keys` targets
+`keys`. If `keys` is an instrument, the target is `keys-in`. A leading
+digit gets the prefix `in-`. The stereo program stays out of the score.
+
+1. To set a punch before recording, include `from` and `to` on the
+   `multitrack` call. Use whole song ticks, start inclusive and end
+   exclusive, at 960 ticks per quarter note. Record across the range
+   and finish as usual. The dry recording includes the audio on both
+   sides so you can move the boundaries later.
+2. Refresh `lanes`. To place a group with `retained:false`, use
+   `place`. Copy its `id` and `plan_id` and the three top-level
+   revisions below. Use a fresh 32-hex request ID. Omit `from` and
+   `to` to use the saved punch or, without a punch, the covered range.
+   Supply both to override it. This creates one Session take per
+   input track, adds any missing audio tracks and selects the same
+   phrase on all of them in a single edit. A song of scenes becomes
+   an arrangement. Retry a lost reply with the identical request.
+
+```json
+{"action":"wingbeat","mode":"place","take_id":"<group.id>","plan_id":"<group.plan_id>","revision":"<revision>","source_revision":"<source_revision>","generation":"<generation>","request_id":"<new id>"}
+```
+
+3. Refresh `lanes` and check `tracks[].take_id` and `selected`. To
+   replace a phrase from a retained group, use its **group** ID as
+   `take_id`. Omit `track` to switch all its tracks together. Supply a
+   target track name for an independent edit. `value` is gain in dB,
+   default 0. `smooth_ms` requests a crossfade of 0 to 100 ms using
+   the available handles. Both options also work with `place`.
+
+```json
+{"action":"wingbeat","mode":"comp","take_id":"<group.id>","track":"keys","from":960,"to":1920,"value":-2,"smooth_ms":10,"revision":"<revision>","source_revision":"<source_revision>","generation":"<generation>","request_id":"<new id>"}
+```
+
+A stale score or generation returns `revision_mismatch`. A stale
+plan, unavailable channel file or uncovered range returns
+`intent_refused`. Refresh `lanes` and inspect the group before retrying.
+See [recording limits](studio.md#edit-synchronized-takes) for clock,
+format and duration limits.
+
 **Recover recordings and export separate tracks**
 
 For the first two inputs, this shorter call saves both channels as
