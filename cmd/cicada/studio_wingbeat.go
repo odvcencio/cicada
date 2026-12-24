@@ -32,6 +32,8 @@ type wingbeatStudio struct {
 	cueChanged chan struct{}
 	take       *wingbeat.Take
 	job        visualJob
+	discard    bool
+	tracks     []visualArtifact
 	artifact   *visualArtifact
 	cancel     context.CancelFunc
 	done       chan struct{}
@@ -48,6 +50,11 @@ type visualCue struct {
 }
 
 type visualJob struct {
+	RecordingID    string                `json:"recording_id,omitempty"`
+	SavedSamples   int64                 `json:"saved_samples,omitempty"`
+	Multitrack     bool                  `json:"multitrack,omitempty"`
+	AudioOnly      bool                  `json:"audio_only,omitempty"`
+	Files          []string              `json:"files,omitempty"`
 	Input          *wingbeat.InputStatus `json:"input,omitempty"`
 	Live           bool                  `json:"live,omitempty"`
 	SampleRate     int64                 `json:"sample_rate,omitempty"`
@@ -188,11 +195,21 @@ func (s *studio) wingbeatControl(w http.ResponseWriter, r *http.Request) {
 
 func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 	v := &s.wingbeat
-	if (req.Input != "" || req.InputGain != nil) && req.Mode != "record" {
+	recording := req.Mode == "record" || req.Mode == "multitrack"
+	if (req.Input != "" || req.InputGain != nil) && !recording {
 		studioPluginError(w, 422, "input", "select Wingbeat input when starting a recording")
 		return
 	}
-	device := s.wingbeatInput(req.Mode == "record" && req.Input != "")
+	switch req.Mode {
+	case "recoveries", "recovery_status", "recover", "recover_audio", "forget_recording":
+		s.wingbeatRecovery(w, req)
+		return
+	}
+	if req.Mode == "multitrack" && req.Input == "" {
+		studioPluginError(w, 422, "input", "select an input for multitrack recording")
+		return
+	}
+	device := s.wingbeatInput(recording && req.Input != "")
 	// A cue or slider movement must not recompile the project. Status follows
 	// saved sources and export always validates a fresh, pinned snapshot.
 	var score *wingbeat.Score
@@ -201,7 +218,7 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 	v.mu.Lock()
 	initial, capturing := v.score == nil, v.take != nil
 	v.mu.Unlock()
-	if initial || (!capturing && (req.Mode == "" || req.Mode == "status")) || req.Mode == "export" || req.Mode == "record" {
+	if (initial && req.Mode != "cancel") || (!capturing && (req.Mode == "" || req.Mode == "status")) || req.Mode == "export" || recording {
 		sources, err := project.ReadSources(s.path, nil)
 		if err != nil {
 			studioPluginError(w, 422, "score", err.Error())
@@ -236,7 +253,9 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 	}
 	if v.mix.A == "" {
 		v.mix = wingbeat.DefaultMix()
-		v.job.State = "idle"
+		if v.job.State == "" {
+			v.job.State = "idle"
+		}
 	}
 	refuse := func(status int, code, msg string) { v.mu.Unlock(); studioPluginError(w, status, code, msg) }
 	switch req.Mode {
@@ -253,11 +272,12 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 		}
 		v.mix = mix
 		s.transport.performance.SetMix(mix)
-	case "finish":
+	case "finish", "finish_audio":
 		if v.take == nil || v.job.State != "recording" || req.TakeID != v.job.ID {
 			refuse(409, "stale_job", "supply the recording movie id as take_id")
 			return
 		}
+		v.job.AudioOnly = req.Mode == "finish_audio"
 		v.take.Stop()
 		v.job.State = "rendering"
 		v.notifyLocked()
@@ -266,11 +286,12 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 			refuse(409, "stale_job", "supply the running movie id as take_id")
 			return
 		}
+		v.discard = v.job.State == "recording"
 		v.cancel()
 		if v.take != nil {
 			v.take.Stop()
 		}
-	case "record", "export":
+	case "record", "multitrack", "export":
 		if rev == "" || req.SourceRevision != rev {
 			refuse(409, "stale_source", "refresh Wingbeat and supply the current source_revision")
 			return
@@ -279,7 +300,7 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 			refuse(409, "busy", "a Wingbeat recording or export is running")
 			return
 		}
-		if req.Mode == "record" {
+		if recording {
 			if s.browserAudio {
 				refuse(409, "audio_backend", "live recording needs Studio's native audio transport")
 				return
@@ -293,14 +314,20 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 				refuse(422, "input", err.Error())
 				return
 			}
-			take, err := s.transport.recordWingbeat(v.mix, mix, device)
+			dir, err := s.wingbeatDir()
+			if err != nil {
+				refuse(500, "record", err.Error())
+				return
+			}
+			take, err := s.transport.recordWingbeat(v.mix, mix, device, dir, rev, req.Mode == "multitrack")
 			if err != nil {
 				refuse(500, "record", err.Error())
 				return
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			v.cancel, v.done, v.take = cancel, make(chan struct{}), take
-			v.job = visualJob{ID: rand.Text(), State: "recording", Live: true, SourceRevision: rev, Look: wingbeat.Look{Mix: v.mix}}
+			v.discard = false
+			v.job = visualJob{ID: take.RecordingID(), RecordingID: take.RecordingID(), Multitrack: take.Multitrack(), State: "recording", Live: true, SourceRevision: rev, Look: wingbeat.Look{Mix: v.mix}}
 			v.notifyLocked()
 			go v.export(ctx, v.done, s.path, v.job, take, take.Movie)
 			break
@@ -328,17 +355,20 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 		return
 	}
 	if v.take != nil && v.job.State == "recording" {
+		v.job.SavedSamples = v.take.SavedSamples()
 		v.job.Progress, v.job.SampleRate = v.take.Progress()
 		v.job.Input = v.take.InputStatus()
 	}
 	out := visualStatus{
 		Input: device, CanRecord: !s.browserAudio, Schema: "cicada.wingbeat.v1",
-		Modes:   []string{"status", "mix", "open", "perform", "close", "export", "record", "finish", "cancel"},
+		Modes:   []string{"status", "mix", "open", "perform", "close", "export", "record", "multitrack", "finish", "finish_audio", "cancel", "recoveries", "recovery_status", "recover", "recover_audio", "forget_recording"},
 		Presets: wingbeat.Presets, SourceRevision: v.revision, Score: v.score, Mix: v.mix,
 		Cue: v.cue, Movie: v.job, Artifact: v.artifact,
 	}
 	v.mu.Unlock()
-	out.Frame, out.Playing = s.transport.visualFrame(out.Score)
+	if out.Score != nil {
+		out.Frame, out.Playing = s.transport.visualFrame(out.Score)
+	}
 	studioJSON(w, 200, out)
 }
 
@@ -397,11 +427,22 @@ func (v *wingbeatStudio) export(ctx context.Context, done chan struct{}, path st
 		v.mu.Lock()
 		v.job.Progress, v.job.SampleRate = take.Progress()
 		v.job.Input = take.InputStatus()
+		if v.job.Input != nil && v.job.ID != v.job.RecordingID {
+			// A recovered file has no running input meter or device clock.
+			v.job.Input.Timing = "recovered"
+		}
+		v.job.SavedSamples = take.SavedSamples()
+		job = v.job
 		v.mu.Unlock()
 	}
-	artifact, err := v.writeMovie(ctx, path, job, write)
+	artifact, tracks, err := v.publish(ctx, path, job, take, write)
 	if take != nil {
-		take.Close()
+		v.mu.Lock()
+		keep := err != nil && !v.discard
+		v.mu.Unlock()
+		if releaseErr := take.Release(keep); releaseErr != nil {
+			err = errors.Join(err, releaseErr)
+		}
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -415,60 +456,30 @@ func (v *wingbeatStudio) export(ctx context.Context, done chan struct{}, path st
 		v.job.Error = err.Error()
 	default:
 		v.job.State = "ready"
-		v.artifact = artifact
+		if artifact != nil {
+			v.artifact = artifact
+		}
+		v.tracks = tracks
+		for _, track := range tracks {
+			v.job.Files = append(v.job.Files, track.Path)
+		}
 	}
 	if v.cue.Recording {
 		v.notifyLocked()
 	}
 }
 
-func (v *wingbeatStudio) writeMovie(ctx context.Context, path string, job visualJob, write movieWriter) (*visualArtifact, error) {
-	if err := ctx.Err(); err != nil && job.Live {
-		return nil, err
-	}
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	if err = root.MkdirAll("exports", 0755); err != nil {
-		return nil, err
-	}
-	name := "exports/wingbeat-" + job.ID + ".mov"
-	tmp := name + ".part"
-	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Remove(tmp)
-	err = write(ctx, f, func(p wingbeat.Progress) {
-		v.mu.Lock()
-		v.job.Progress = p
-		v.mu.Unlock()
-	})
-	info, statErr := f.Stat()
-	closeErr := f.Close()
-	if err != nil {
-		return nil, err
-	}
-	if statErr != nil {
-		return nil, statErr
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	if err = ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err = root.Rename(tmp, name); err != nil {
-		return nil, err
-	}
-	return &visualArtifact{job.ID, name, job.SourceRevision, info}, nil
-}
-
 func (s *studio) wingbeatMovie(w http.ResponseWriter, r *http.Request) {
 	s.wingbeat.mu.Lock()
 	a := s.wingbeat.artifact
+	contentType := "video/quicktime"
+	if q := r.URL.Query(); q.Has("track") {
+		a = nil
+		if i, err := strconv.Atoi(q.Get("track")); err == nil && i >= 0 && i < len(s.wingbeat.tracks) {
+			a = &s.wingbeat.tracks[i]
+			contentType = "audio/wav"
+		}
+	}
 	s.wingbeat.mu.Unlock()
 	if a == nil || r.PathValue("id") != a.ID {
 		http.NotFound(w, r)
@@ -486,6 +497,6 @@ func (s *studio) wingbeatMovie(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(a.Path)))
-	w.Header().Set("Content-Type", "video/quicktime")
+	w.Header().Set("Content-Type", contentType)
 	http.ServeContent(w, r, a.Path, info.ModTime(), f)
 }

@@ -2629,7 +2629,55 @@ The state moves to `rendering`. The live movie uses the native player's
 loops, visual mix moves and any selected dry input. It excludes
 monitor effects and paused time. Keep one player rate divisible by 30 throughout the set.
 An empty recording, lost audio block or rate change fails the take.
-Closing the panel keeps recording. Quitting Studio cancels it.
+Closing the panel keeps recording. Quitting Studio saves captured
+audio for recovery. `cancel` during recording discards that take.
+
+**Recover recordings and export separate tracks**
+
+For separate tracks, use `multitrack` in place of `record`. It requires
+an explicit input. This example saves both inputs and the stereo program.
+
+```json
+{"action":"wingbeat","mode":"multitrack","source_revision":"<source_revision>","input":"stereo","input_gain":0.7}
+```
+
+`movie.recording_id` identifies the private recording. `movie.saved_samples`
+counts frames flushed to disk, zero when absent. `finish` creates the movie
+and, for multitrack, aligned 32-bit float WAVs. `finish_audio` skips video.
+Use `movie.id` as `take_id` for either. In a mixed recording, audio-only
+export writes `mix.wav`. Multitrack export writes `program.wav` and one mono
+WAV per selected input, with timing correction and unity gain. `input_gain`
+affects the movie mix. Read `movie.files` for the WAV paths relative to the
+score. Long WAVs split into numbered parts at common sample boundaries.
+
+After a crash, failed write or cancelled render, open the same workspace
+and ask `studio_sound` for its interrupted sets.
+
+```json
+{"action":"wingbeat","mode":"recoveries"}
+```
+
+This returns `cicada.wingbeat.recovery.v1` with `movie`, any previous
+`artifact` and `recoveries`. Each entry identifies a closed recording by
+`id`. Check `created`, `source_revision`, `samples`, `sample_rate`,
+`multitrack` and any `input`. `torn_tail` means the last incomplete packet
+was excluded. Skip entries with `error`. Export verifies the checksums.
+Use the recording ID to start a new job, even if the score has changed.
+
+```json
+{"action":"wingbeat","mode":"recover_audio","take_id":"<recording id>"}
+```
+
+Use `recover` for video plus any separate tracks. Both return the recovery
+schema and a new `movie.id`. Poll `recovery_status` and match that job ID.
+This skips rescanning other recordings and works with an invalid score.
+The original revision stays in `movie.source_revision`. Recovered input
+reports `timing` of `recovered` without live metering. To cancel rendering,
+send `cancel` with the new job ID. Failed and cancelled renders retain
+the recording. Success removes it. Only use `forget_recording` with a
+recording ID when the user asks to discard the original. An unknown,
+damaged or still-open recording can refuse recovery with `recovery`.
+These operations do not edit the score or reopen devices or plugins.
 
 To render the saved song with a sweep from the current mix to preset B,
 copy the revision returned by Wingbeat into the next call.
@@ -2652,6 +2700,8 @@ Studio exposes the same document through `GET /api/wingbeat` and
 `POST /api/wingbeat` with the same fields. Get the live JPEG from
 `/api/wingbeat/frame` or append `?tick=960` to preview the saved score.
 Download the last completed movie at `/api/wingbeat/movie/{id}`.
+For WAVs from the last successful job, use its `movie.id` and append
+`?track=0` for the first entry in `movie.files`, counting from zero.
 Both modes produce 1280 × 720 JPEG video at 30 fps. The saved-song
 export uses 48 kHz stereo PCM with a three-second tail. It follows the
 saved tempo map and excludes live launches and unsaved device changes.

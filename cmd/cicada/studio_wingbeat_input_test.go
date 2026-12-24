@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,6 +159,26 @@ func TestMCPWingbeatInput(t *testing.T) {
 		if l[i] != want || r[i] != want {
 			t.Fatal("wrong channel, gain or timing", i, l[i], r[i])
 		}
+	}
+	req["mode"] = "multitrack"
+	b.call("studio_sound", req)
+	multi := b.visual("", "").Movie
+	if !multi.Multitrack || multi.State != "recording" {
+		t.Fatal(multi)
+	}
+	a.captureInput(capture.Block{SampleRate: 48000, Frames: 480, DeviceEpoch: 1, InputLatencyValid: true, OutputLatencyValid: true}, in)
+	if err := a.renderPeriod(in, out); err != nil {
+		t.Fatal(err)
+	}
+	b.call("studio_sound", map[string]any{"action": "wingbeat", "mode": "finish_audio", "take_id": multi.ID})
+	b.waitExport()
+	audio := b.visual("", "")
+	if audio.Movie.State != "ready" || len(audio.Movie.Files) != 2 || audio.Artifact.ID != done.Artifact.ID {
+		t.Fatal(audio.Movie)
+	}
+	data, err = os.ReadFile(audio.Movie.Files[1])
+	if err != nil || !strings.HasSuffix(audio.Movie.Files[1], "/input-2.wav") || len(data) != 44+480*4 || math.Float32frombits(binary.LittleEndian.Uint32(data[44+340*4:])) != .5 {
+		t.Fatal("lost dry mono 2 or applied movie gain", err)
 	}
 }
 
@@ -347,7 +368,7 @@ func TestWingbeatProfileOnResume(t *testing.T) {
 	first := device("mic")
 	route := openedRoute(first)
 	tx.profiles = []timingProfile{{calibrationRoute: route, Period: 256, OffsetMS: 2}}
-	take, err := tx.recordWingbeat(wingbeat.DefaultMix(), &wingbeat.InputMix{Source: "mono1", Gain: 1, OffsetMS: 2}, wingbeatInputDevice{profileRoute: route, OffsetMS: 2})
+	take, err := tx.recordWingbeat(wingbeat.DefaultMix(), &wingbeat.InputMix{Source: "mono1", Gain: 1, OffsetMS: 2}, wingbeatInputDevice{profileRoute: route, OffsetMS: 2}, t.TempDir(), "test", false)
 	if err != nil {
 		t.Fatal(err)
 	}

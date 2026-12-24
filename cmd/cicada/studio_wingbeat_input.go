@@ -118,9 +118,9 @@ func (d wingbeatInputDevice) selection(req soundRequest) (*wingbeat.InputMix, er
 	return &mix, nil
 }
 
-func (t *studioTransport) recordWingbeat(m wingbeat.Mix, in *wingbeat.InputMix, d wingbeatInputDevice) (*wingbeat.Take, error) {
+func (t *studioTransport) recordWingbeat(m wingbeat.Mix, in *wingbeat.InputMix, d wingbeatInputDevice, dir, revision string, tracks bool) (*wingbeat.Take, error) {
 	if in == nil {
-		return t.performance.Record(m)
+		return t.performance.RecordSession(m, nil, dir, revision, tracks)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -128,7 +128,7 @@ func (t *studioTransport) recordWingbeat(m wingbeat.Mix, in *wingbeat.InputMix, 
 	if t.calibrationBusy || !opts.InputEnabled || opts.InputDevice != d.route || profileOffset(opts.RecordingOffsetMS, t.profiles, d.profileRoute, d.profilePeriod) != d.OffsetMS {
 		return nil, fmt.Errorf("audio settings changed, refresh Wingbeat")
 	}
-	take, err := t.performance.RecordInput(m, in)
+	take, err := t.performance.RecordSession(m, in, dir, revision, tracks)
 	if err == nil {
 		t.wingbeatRoute, t.wingbeatOffset = d.profileRoute.ID, d.OffsetMS
 	}
