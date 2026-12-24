@@ -373,11 +373,11 @@ func TestStudioPluginsEndpointsLivePreviewAndUndoSafety(t *testing.T) {
 	func() {
 		previous := studioCompile
 		defer func() { studioCompile = previous }()
-		studioCompile = func(path string, source []byte, overrides map[string][]byte) (*project.Project, error) {
-			if bytes.Contains(source, []byte("cicada-clap-freeze")) {
+		studioCompile = func(state *project.State) (*project.Project, error) {
+			if bytes.Contains(state.Source(), []byte("cicada-clap-freeze")) {
 				return nil, errors.New("injected compile failure")
 			}
-			return previous(path, source, overrides)
+			return previous(state)
 		}
 		rec = reqJSON(http.MethodPost, "/api/plugins/freeze", `{"revision":`+mustJSONString(t, listResp.Revision)+`,"track":"bass","plugin":`+mustJSONString(t, effectFile)+`,"mode":"effect","tail_ms":100,"write":true}`)
 	}()

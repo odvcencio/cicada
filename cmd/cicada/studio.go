@@ -41,48 +41,53 @@ import (
 )
 
 type studio struct {
-	automationRecording *studioAutomationRecording
-	recordingPreview    string
-	recordedSampled     string
-	recordedModeled     string
-	captureInstrument   bool
-	transcribing        bool
-	recordedModels      map[string]modalfit.Model
-	recordedInstruments map[string]*recording.Pack
+	automationRecording   *studioAutomationRecording
+	recordingPreview      string
+	recordedSampled       string
+	recordedModeled       string
+	captureInstrument     bool
+	transcribing          bool
+	recordedModels        map[string]modalfit.Model
+	recordedInstruments   map[string]*recording.Pack
 	takes                 *takejournal.Store
 	pendingCaptureReceipt *captureReceipt
-	captureElastic      *bool
-	captureID           string
-	captureRecorder     *capture.Recorder
-	vocalLoop           *vocalLoopCapture
-	vocalWaveforms      vocalWaveformCache
-	fileSessions        map[string]*studio
-	path                string
-	mu                  sync.Mutex
-	pubLockHeld         bool
-	midiPortsMu         sync.Mutex
-	lastGoodSource      []byte
-	lastGoodProject     *project.Project
-	compileCache        *studioCompileCache
-	transport           *studioTransport
-	history             *studioHistory
-	wingbeat            wingbeatStudio
-	exports             *studioExportController
-	midiExport          studioMIDIExportController
-	stemsExport         studioStemsExportController
-	liveControls        studioLiveControls
-	liveParamCache      atomic.Pointer[studioLiveParamSnapshot]
-	nativeMIDI          studioMIDIInput
-	browserAudio        bool
-	browserSnapshots    browserSnapshotCache
-	browserCommands     *browserCommandChannel
-	sessionID           string
-	live                *studioLive
-	renderCheck         edits.RenderCheck // caches song-to-arrange renders by source revision
-	samplerUndo         []padsampler.Bank
-	proposals           map[string]stagedProposal
-	previewProposal     string
-	afterStage          func() // Test seam: nil in production; see commitMutationLocked.
+	captureElastic        *bool
+	captureID             string
+	captureRecorder       *capture.Recorder
+	vocalLoop             *vocalLoopCapture
+	vocalWaveforms        vocalWaveformCache
+	fileSessions          map[string]*studio
+	path                  string
+	mu                    sync.Mutex
+	pubLockHeld           bool
+	midiPortsMu           sync.Mutex
+	lastGoodSource        []byte
+	lastGoodProject       *project.Project
+	compileCache          *studioCompileCache
+	// kept is the compiled state of the score as the edit service last read
+	// or wrote it, kept between edits and workspace reads. A route uses it
+	// only while it holds exactly the project on disk (keptState); s.mu
+	// guards it.
+	kept             *project.State
+	transport        *studioTransport
+	history          *studioHistory
+	wingbeat         wingbeatStudio
+	exports          *studioExportController
+	midiExport       studioMIDIExportController
+	stemsExport      studioStemsExportController
+	liveControls     studioLiveControls
+	liveParamCache   atomic.Pointer[studioLiveParamSnapshot]
+	nativeMIDI       studioMIDIInput
+	browserAudio     bool
+	browserSnapshots browserSnapshotCache
+	browserCommands  *browserCommandChannel
+	sessionID        string
+	live             *studioLive
+	renderCheck      edits.RenderCheck // caches song-to-arrange renders by source revision
+	samplerUndo      []padsampler.Bank
+	proposals        map[string]stagedProposal
+	previewProposal  string
+	afterStage       func() // Test seam: nil in production; see commitMutationLocked.
 
 	// filePaths maps a project file's name to its studioFileLocation for
 	// fileRevision, which takes no lock; a name is checked once.
@@ -833,7 +838,10 @@ func (e *scoreDiagnosticError) Error() string {
 
 // compileStudioSourceDetailed also returns the complete parse and conversion
 // diagnostics of the captured sources so callers can render file rows without
-// re-reading or re-parsing.
+// re-reading or re-parsing. It compiles through a project.State, which runs
+// each check once: the parse, FromScore (with ValidateProject), and the
+// schedule rules on the host's files. overrides gains the entry, as it always
+// has.
 func compileStudioSourceDetailed(path string, source []byte, overrides map[string][]byte, fileDiagnostics bool) (*project.Project, *project.Sources, []notation.Diagnostic, error) {
 	if !utf8.Valid(source) {
 		return nil, nil, nil, fmt.Errorf("score is not UTF-8")
@@ -846,54 +854,42 @@ func compileStudioSourceDetailed(path string, source []byte, overrides map[strin
 		return nil, nil, nil, err
 	}
 	overrides[absolute] = source
-	sources, err := project.ReadSources(path, overrides)
+	return studioDetailed(newStudioState(path, source, overrides), fileDiagnostics)
+}
+
+// studioStateOptions are the options of every state the edit service builds:
+// the host's files and the schedule rules Studio applies before it writes a
+// score (schedule.StateRules).
+var studioStateOptions = project.StateOptions{
+	Rules: schedule.StateRules,
+	Diagnostics: func(p *project.Project, score *notation.Score, scheduleErr error) []notation.Diagnostic {
+		if scheduleErr != nil {
+			return []notation.Diagnostic{engineDiagnostic(scheduleErr, score)}
+		}
+		// Match cicada check at 48 kHz. Other output rates only warn.
+		return append(samplerRangeDiagnostics(p, score), assetRateDiagnostics(p, score)...)
+	},
+}
+
+// Keep the diagnostic code and expected/found fields available to JSON
+// callers for both a fresh compile and an edit using the kept state.
+func studioDetailed(state *project.State, fileDiagnostics bool) (*project.Project, *project.Sources, []notation.Diagnostic, error) {
+	p, sources, diagnostics, err := state.Detailed(fileDiagnostics)
 	if err != nil {
-		return nil, nil, nil, err
-	}
-	score, diagnostics := sources.Parse()
-	for _, d := range diagnostics {
-		if d.Severity == "error" {
-			if fileDiagnostics && score != nil {
-				// Code still reports semantic diagnostics on the parsed portion.
-				_, extra := project.FromScore(score)
-				diagnostics = append(diagnostics, extra...)
+		for _, d := range diagnostics {
+			if d.Severity == "error" {
+				return nil, sources, diagnostics, &scoreDiagnosticError{d}
 			}
-			return nil, sources, diagnostics, &scoreDiagnosticError{d}
 		}
 	}
-	p, extra := project.FromScore(score)
-	diagnostics = append(diagnostics, extra...)
-	for _, d := range extra {
-		if d.Severity == "error" {
-			return nil, sources, diagnostics, &scoreDiagnosticError{d}
-		}
-	}
-	if p == nil {
-		return nil, sources, diagnostics, fmt.Errorf("score did not compile")
-	}
-	if err := project.ValidateProject(p); err != nil {
-		return nil, sources, diagnostics, err
-	}
-	// Studio asks this on every request and every edit. It applies the compile's
-	// rules without reading the project's audio; the engine that plays the score
-	// decodes it, once, when it builds its plan.
-	if err := schedule.Validate(p, sources.Root, 48000, 128, schedule.Options{}); err != nil {
-		d := engineDiagnostic(err, score)
-		diagnostics = append(diagnostics, d)
-		return nil, sources, diagnostics, &scoreDiagnosticError{d}
-	}
-	// A note that a single-asset sampler cannot play at 48 kHz, or an asset a
-	// sampler or clip cannot read there, is refused here as cicada check
-	// refuses it, so that no edit can write it. The warnings for other output
-	// rates do not refuse.
-	playable := append(samplerRangeDiagnostics(p, score), assetRateDiagnostics(p, score)...)
-	diagnostics = append(diagnostics, playable...)
-	for _, d := range playable {
-		if d.Severity == "error" {
-			return nil, sources, diagnostics, &scoreDiagnosticError{d}
-		}
-	}
-	return p, sources, diagnostics, nil
+	return p, sources, diagnostics, err
+}
+
+// newStudioState returns the compiled state of source at path with files in
+// place of the saved bytes of other project files, compiled as Studio
+// compiles a score before it writes it.
+func newStudioState(path string, source []byte, files map[string][]byte) *project.State {
+	return project.NewState(path, source, files, studioStateOptions)
 }
 
 func studioJSON(w http.ResponseWriter, status int, value any) {

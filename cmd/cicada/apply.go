@@ -353,7 +353,7 @@ func runApplyEnvelope(scorePath string, env edits.Envelope, write bool, author, 
 		return fail("read", err)
 	}
 	result.sourceRevision = captured
-	opts, err := s.editOptions(before, nil)
+	opts, err := s.keptEditOptions(before)
 	if err != nil {
 		return fail("read", err)
 	}

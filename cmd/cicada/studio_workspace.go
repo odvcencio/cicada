@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"m31labs.dev/cicada/host/instrumentpack"
+	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 )
 
@@ -115,4 +117,27 @@ func packArticulations(root string, p *project.Project) map[string][]string {
 		}
 	}
 	return byTrack
+}
+
+// workspaceCompile is compileStudioSourceDetailed for workspace and mixer reads,
+// through the kept state when it still holds exactly the project on disk, so
+// a workspace read and the next edit compile the score once between them.
+// The caller holds s.mu.
+func (s *studio) workspaceCompile(source []byte, fileDiagnostics bool) (*project.Project, *project.Sources, []notation.Diagnostic, error) {
+	if !utf8.Valid(source) {
+		return compileStudioSourceDetailed(s.path, source, nil, fileDiagnostics)
+	}
+	absolute, err := filepath.Abs(s.path)
+	if err != nil {
+		return compileStudioSourceDetailed(s.path, source, nil, fileDiagnostics)
+	}
+	sources, err := project.ReadSources(s.path, map[string][]byte{absolute: source})
+	if err != nil {
+		return compileStudioSourceDetailed(s.path, source, nil, fileDiagnostics)
+	}
+	state := s.keptState(source, sources)
+	if state == nil {
+		return compileStudioSourceDetailed(s.path, source, nil, fileDiagnostics)
+	}
+	return studioDetailed(state, fileDiagnostics)
 }

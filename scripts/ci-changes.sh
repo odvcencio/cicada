@@ -108,12 +108,8 @@ classify_path() {
 # that serve and time them; the WASM toolchain; and this workflow.
 # scripts/ci-changes_test.sh --graph checks the Go part against the import graph.
 #
-# edit/ is left out on purpose. The image path reaches it in two places, and
-# neither can change the image the gate times: project imports it only for
-# project/editplan.go, a view of an already compiled project, and the Studio
-# handler calls edit.Revision (studioRevision, cmd/cicada/studio.go) for the
-# content hash in a response header. The graph test fails if the compile path
-# (project outside editplan.go, host/schedule, host/kernelimage) calls EditPlan.
+# The compiled project state shares its edit plan and validation with Studio.
+# Cover edit/ in the image path along with the other project dependencies.
 #
 # internal/applycount is in because notation and project import it for the
 # edit counters; in a normal build its hooks compile to nothing.
@@ -138,7 +134,7 @@ gate_input() {
 	internal/soaktiming/* | internal/isolatetest/* | internal/paramdefs/* | internal/filetarget/* | internal/renderlanes/* | internal/applycount/*) return 0 ;;
 	# The control catalog reaches the image path only through edit (setparam
 	# looks controls up in it); listed so the import-graph check holds.
-	internal/controls/*) return 0 ;;
+	edit/* | internal/controls/*) return 0 ;;
 	# The integer theory math reaches the image path only through edit (the
 	# chord revoicing and drum rhythm intents); listed so the import-graph
 	# check holds.

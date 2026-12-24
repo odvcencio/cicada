@@ -103,12 +103,17 @@ func NewMeterMap(changes []MeterChange) (MeterMap, error) {
 	if len(segments) == 1 && segments[0].barTicks == TicksPerWhole && segments[0].beatTicks == PPQ {
 		return MeterMap{}, nil
 	}
-	return MeterMap{segments: segments, lookups: &meterLookups{
-		barAt: MeterMap.barAt, barStart: MeterMap.barStart, barSegment: MeterMap.barSegment,
-		nextBarLine: MeterMap.nextBarLine, barsUntil: MeterMap.barsUntil, barsTicks: MeterMap.barsTicks,
-		wholeBars: MeterMap.wholeBars, quantizeBars: MeterMap.quantizeBars, quantizeBeat: MeterMap.quantizeBeat,
-		position: MeterMap.position, positionTick: MeterMap.positionTick,
-	}}, nil
+	return MeterMap{segments: segments, lookups: &segmentLookups}, nil
+}
+
+// Segment data belongs to each map. The lookup functions are immutable and
+// shared, so equal maps have equal data even after independent parses.
+// Only NewMeterMap references this table, keeping it out of 4/4-only builds.
+var segmentLookups = meterLookups{
+	barAt: MeterMap.barAt, barStart: MeterMap.barStart, barSegment: MeterMap.barSegment,
+	nextBarLine: MeterMap.nextBarLine, barsUntil: MeterMap.barsUntil, barsTicks: MeterMap.barsTicks,
+	wholeBars: MeterMap.wholeBars, quantizeBars: MeterMap.quantizeBars, quantizeBeat: MeterMap.quantizeBeat,
+	position: MeterMap.position, positionTick: MeterMap.positionTick,
 }
 
 // segment returns the segment that holds a tick (byBar false) or a zero-based

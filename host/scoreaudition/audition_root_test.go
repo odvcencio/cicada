@@ -28,9 +28,9 @@ func TestAnalyzeResolvesPackFromAssetAndPackRoots(t *testing.T) {
 		t.Fatalf("Analyze via PackRoot: %v", err)
 	}
 	// Roots precedence: AssetRoot wins over AssetDir and ScorePath.
-	assetRoot, packRoot := Roots(Options{AssetRoot: "/a", AssetDir: "/b", ScorePath: "/c/song.cicada"})
-	if assetRoot != "/a" || packRoot != "/a" {
-		t.Fatalf("Roots = %q, %q; want /a, /a", assetRoot, packRoot)
+	assetRoot, packRoot := Roots(Options{AssetRoot: dir, AssetDir: t.TempDir(), ScorePath: filepath.Join(t.TempDir(), "song.cicada")})
+	if assetRoot != dir || packRoot != dir {
+		t.Fatalf("Roots = %q, %q; want both to be %q", assetRoot, packRoot, dir)
 	}
 	assetRoot, packRoot = Roots(Options{ScorePath: filepath.Join(dir, "song.cicada")})
 	if assetRoot != dir || packRoot != dir {

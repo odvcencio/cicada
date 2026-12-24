@@ -95,7 +95,7 @@ var barAllowlist = map[[2]string]barAllowance{
 	{"notation/modulators.go", "ParseModRate"}:                                  {1, wholeNote},
 	{"project/modulators.go", "rateSource"}:                                     {2, wholeNote},
 	{"project/meter.go", "validMeter"}:                                          {1, "a bar is the meter's beats of a whole note divided by its unit"},
-	{"project/validate.go", "ValidateProject"}:                                  {1, wholeNote},
+	{"project/validate.go", "validateProject"}:                                  {1, wholeNote},
 	{"host/claphost/transport.go", "TransportAt"}:                               {1, "a whole note divided by the beat gives the CLAP time-signature denominator"},
 	{"internal/wingbeat/live.go", "Played"}:                                     {1, "visual rotation period of 16 quarter notes, independent of the bar"},
 	{"internal/wingbeat/score.go", "Score.Frame"}:                               {1, "same visual rotation period as live playback"},

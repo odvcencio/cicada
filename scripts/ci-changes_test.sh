@@ -94,7 +94,7 @@ for render_input in render/wav.go render/schedule.go kernel/engine/engine.go ker
 done
 
 # --- the self-hosted M2 CPU gate: only its own inputs queue it ---
-expect_groups "edit package" all-but-gates edit/intents.go
+expect_groups "edit package" all-but-sweep edit/intents.go
 expect_groups "Studio vocal handlers" all-but-gates cmd/cicada/studio_vocals.go
 expect_groups "Studio project root (feeds CompileResident)" all-but-sweep cmd/cicada/studio_files.go
 expect_groups "the gate test's TestMain" all-but-sweep cmd/cicada/isolate_test.go
@@ -231,7 +231,7 @@ if [[ "$("$classifier" --classify kernel/x.go)" != "all m2_gates" ]]; then fail 
 if [[ "$("$classifier" --classify kernel/engine/parallel_native.go)" != "all m2_gates lane_stress" ]]; then fail "--classify kernel/engine/parallel_native.go"; fi
 if [[ "$("$classifier" --classify kernel/dsp/detmath/x.go)" != "all m2_gates wav_sweep detmath_proofs" ]]; then fail "--classify kernel/dsp/detmath/x.go"; fi
 if [[ "$("$classifier" --classify go.mod)" != "all m2_gates lane_stress detmath_proofs" ]]; then fail "--classify go.mod"; fi
-if [[ "$("$classifier" --classify edit/x.go)" != all ]]; then fail "--classify edit/x.go"; fi
+if [[ "$("$classifier" --classify edit/x.go)" != "all m2_gates" ]]; then fail "--classify edit/x.go"; fi
 if "$classifier" --bogus </dev/null >/dev/null 2>&1; then fail "unknown flag was accepted"; fi
 # A last line with no newline still counts.
 if [[ "$(printf 'README.md' | "$classifier" | grep -c '=false')" != 13 ]]; then fail "unterminated last line"; fi
@@ -275,24 +275,9 @@ go_build_deps() { # go_build_deps GOOS GOARCH TAGS PACKAGE...: packages a build 
 
 if [[ "${1:-}" == "--graph" ]]; then
 	# The M2 CPU gate times the kernel WASM (TinyGo, cicada_reactor) on the
-	# kernel image Studio compiles; every package of both must queue it, except
-	# edit, which project imports only for project/editplan.go (checked below).
+	# kernel image Studio compiles. Every package of both must queue it.
 	check_imports m2_gates "M2 CPU gate (kernel WASM)" < <( (go_build_deps linux amd64 cicada_reactor ./cmd/cicada-kernel-wasm; go_build_deps wasip1 wasm cicada_reactor ./cmd/cicada-kernel-wasm) | sort -u)
-	check_imports m2_gates "M2 CPU gate (kernel image path)" < <(go_build_deps linux amd64 "" ./project ./host/schedule ./host/kernelimage | grep -vx 'm31labs.dev/cicada/edit')
-	importers="$(cd "$repo" && GOWORK=off go list -f '{{.ImportPath}} {{join .Imports " "}}' $(go_build_deps linux amd64 "" ./project ./host/schedule ./host/kernelimage | grep '^m31labs.dev/cicada/') | awk '/ m31labs.dev\/cicada\/edit( |$)/ {print $1}')"
-	if [[ "$importers" != m31labs.dev/cicada/project ]]; then fail "the kernel image path reaches edit through [$importers], not only project; add edit to gate_input"; fi
-	editplan="$(cd "$repo" && grep -l '"m31labs.dev/cicada/edit"' project/*.go | grep -v '_test\.go$' || true)"
-	if [[ "$editplan" != project/editplan.go ]]; then fail "project imports edit outside project/editplan.go ([$editplan]); add edit to gate_input"; fi
-	# The real risk is the compile path building an edit plan: reject any
-	# EditPlan call in project (other than its definition) and in the packages
-	# that turn a project into the kernel image.
-	# The search below is a text search. A renamed folder would match no files
-	# and pass silently, so each folder must still hold Go files.
-	for dir in project host/schedule host/kernelimage; do
-		if ! compgen -G "$repo/$dir/*.go" >/dev/null; then fail "the EditPlan check reads $dir/*.go, which matches no files; update the check for the renamed folder"; fi
-	done
-	callers="$(cd "$repo" && grep -n 'EditPlan(' project/*.go host/schedule/*.go host/kernelimage/*.go | grep -v '_test\.go:' | grep -v '^project/editplan\.go:[0-9]*:func EditPlan(' || true)"
-	if [[ -n "$callers" ]]; then fail "the kernel image path calls EditPlan ($callers); add edit to gate_input"; fi
+	check_imports m2_gates "M2 CPU gate (kernel image path)" < <(go_build_deps linux amd64 "" ./project ./host/schedule ./host/kernelimage)
 	check_imports studio_cli "cmd/cicada" < <(go_deps linux "" ./cmd/cicada)
 	check_imports parity "cmd/cicada-kernel-wasm" < <(go_deps linux "wasm_integration" ./cmd/cicada-kernel-wasm)
 	# The parity jobs also run TestExampleWAVParity in cmd/cicada.
