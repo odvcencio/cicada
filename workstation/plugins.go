@@ -84,10 +84,7 @@ func (s *studioApp) proxyPluginsPost(w http.ResponseWriter, r *http.Request, pat
 		return
 	}
 
-	back := *s.backend
-	client := *back.client
-	client.Timeout = timeout
-	back.client = &client
+	back := s.backend.withTimeout(timeout)
 
 	if isCoreWritePOST(path, raw) {
 		var out json.RawMessage

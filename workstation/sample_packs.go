@@ -166,10 +166,7 @@ func (s *studioApp) prepareAcousticPack(ctx *action.Context) error {
 	if err := actionValues(ctx); err != nil {
 		return err
 	}
-	backend := *s.backend
-	client := *backend.client
-	client.Timeout = 2 * time.Minute
-	backend.client = &client
+	backend := s.backend.withTimeout(2 * time.Minute)
 	var result readySamplePack
 	if err := backend.call(ctx.Request.Context(), http.MethodPost, "/api/instrument-pack/prepare-acoustic", map[string]string{"id": ctx.FormData["id"]}, &result); err != nil {
 		return domainActionError(err)
@@ -193,10 +190,7 @@ func (s *studioApp) downloadSamplePack(ctx *action.Context) error {
 		return action.Validation("Choose a download quality.", nil, f)
 	}
 	// Large verified banks have a longer preparation deadline than controls.
-	backend := *s.backend
-	client := *backend.client
-	client.Timeout = 10 * time.Minute
-	backend.client = &client
+	backend := s.backend.withTimeout(10 * time.Minute)
 	var result readySamplePack
 	if err := backend.call(ctx.Request.Context(), http.MethodPost, "/api/instrument-pack/download", map[string]string{"catalogURL": f["catalogURL"], "sha256": f["sha256"], "id": f["id"], "tier": tier}, &result); err != nil {
 		return action.Validation(err.Error(), nil, f)
@@ -213,10 +207,7 @@ func (s *studioApp) importSamplePack(ctx *action.Context) error {
 		return err
 	}
 	f := ctx.FormData
-	backend := *s.backend
-	client := *backend.client
-	client.Timeout = 2 * time.Minute
-	backend.client = &client
+	backend := s.backend.withTimeout(2 * time.Minute)
 	var result readySamplePack
 	if err := backend.call(ctx.Request.Context(), http.MethodPost, "/api/instrument-pack/import-sfz", map[string]string{"path": f["path"], "name": f["name"]}, &result); err != nil {
 		return action.Validation(err.Error(), nil, f)

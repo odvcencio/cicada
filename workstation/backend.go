@@ -35,6 +35,14 @@ type backend struct {
 	wsCached workspace
 }
 
+// withTimeout shares the transport and credentials for one request. The
+// workspace cache and its mutex belong to the original backend.
+func (b *backend) withTimeout(timeout time.Duration) *backend {
+	client := *b.client
+	client.Timeout = timeout
+	return &backend{url: b.url, client: &client, token: b.token}
+}
+
 func newBackend(address string) (*backend, error) {
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {

@@ -67,11 +67,9 @@ func (s *studioApp) serveWingbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	// Stream large movies straight to the client. Only the backend's matching
 	// completed job can be read and no filesystem path comes from the browser.
-	back := *s.backend
+	back := s.backend
 	if r.PathValue("id") != "" {
-		client := *back.client
-		client.Timeout = 30 * time.Minute
-		back.client = &client
+		back = back.withTimeout(30 * time.Minute)
 	}
 	resp, err := back.request(r.Context(), http.MethodGet, r.URL.RequestURI(), nil)
 	if err != nil {

@@ -161,10 +161,7 @@ func (s *studioApp) exportDownload(w http.ResponseWriter, r *http.Request, exten
 	}
 	// The native regular file and request context bound streaming. Long
 	// deliveries are not cut off by the JSON client's whole-request timeout.
-	stream := *s.backend
-	client := *s.backend.client
-	client.Timeout = 0
-	stream.client = &client
+	stream := s.backend.withTimeout(0)
 	response, err := stream.request(r.Context(), http.MethodGet, backendPath+id, nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
