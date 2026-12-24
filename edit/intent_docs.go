@@ -277,11 +277,11 @@ var intentDocs = map[string]typeDoc{
 			"{\"kind\":\"createpattern\",\"name\":\"riff-2\",\"track\":\"bass\",\"steps\":16,\"starter\":\"machine\",\"machine\":{\"version\":1,\"seed\":7,\"bars\":1,\"root\":9,\"scale\":\"minor\",\"density\":60,\"motion\":40}}",
 		},
 		Fields: map[string]string{
-			"Machine": "a pattern-machine recipe, for starter machine",
+			"Machine": "for starter machine. Version 2 needs variation with the song meter and mode new, rhythm or fill. For rhythm or fill, supply source velocities (0–127) or drum lanes (0–9).",
 			"Name":    "the new pattern's name",
 			"Scene":   "a scene that plays the new pattern on the track",
 			"Starter": "what the grid starts with; chords needs a notes pattern and backbeat a drum track",
-			"Steps":   "the number of steps, 1–64; a machine recipe needs 16 per bar",
+			"Steps":   "1–64 steps. For machine v1 use bars × 16. For v2 use bars × beats × 16 / unit.",
 			"Track":   "the track whose instrument the grid is for",
 		},
 	},

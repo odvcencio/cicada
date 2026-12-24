@@ -168,3 +168,36 @@ func TestSongAwarePatternUsesMeterLength(t *testing.T) {
 		t.Fatal("accepted a recipe in a different song meter")
 	}
 }
+
+func TestCreatePatternCatalogDescribesVariation(t *testing.T) {
+	info, ok := edit.DescribeIntent("createpattern")
+	if !ok {
+		t.Fatal("missing createpattern")
+	}
+	field := func(fields []edit.IntentField, name string) edit.IntentField {
+		t.Helper()
+		for _, f := range fields {
+			if f.Name == name {
+				return f
+			}
+		}
+		t.Fatalf("missing field %q", name)
+		return edit.IntentField{}
+	}
+	machine := field(info.Fields, "machine")
+	variation := field(machine.Fields, "variation")
+	when := variation.RequiredWhen
+	if variation.Required || when == nil || when.Field != "version" || len(when.Values) != 1 || when.Values[0] != "2" {
+		t.Fatalf("variation must be required only for recipe v2: %+v", variation)
+	}
+	for _, name := range []string{"beats", "unit", "mode"} {
+		if !field(variation.Fields, name).Required {
+			t.Errorf("missing required %s", name)
+		}
+	}
+	for _, name := range []string{"groups", "source", "lanes"} {
+		if field(variation.Fields, name).Required {
+			t.Errorf("unexpected required %s", name)
+		}
+	}
+}

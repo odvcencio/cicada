@@ -18,7 +18,7 @@ type Recipe struct {
 	Motion  int    `json:"motion"`
 	// Variation is omitted for version 1, keeping its serialized recipe shape
 	// byte-for-byte compatible. Version 2 opts in to song-aware generation.
-	Variation *Variation `json:"variation,omitempty"`
+	Variation *Variation `json:"variation,omitempty" when:"version=2"`
 }
 
 type Step struct {
@@ -34,7 +34,10 @@ func (r Recipe) Validate() error {
 	if r.Version != 1 && r.Version != 2 {
 		return fmt.Errorf("unsupported pattern machine version")
 	}
-	if r.Bars < 1 || r.Bars > 4 || r.Version == 1 && r.Bars != 1 && r.Bars != 2 && r.Bars != 4 {
+	if r.Version == 2 && (r.Bars < 1 || r.Bars > 4) {
+		return fmt.Errorf("choose 1 to 4 bars")
+	}
+	if r.Version == 1 && r.Bars != 1 && r.Bars != 2 && r.Bars != 4 {
 		return fmt.Errorf("choose 1, 2, or 4 bars")
 	}
 	if r.Root < 0 || r.Root > 11 {

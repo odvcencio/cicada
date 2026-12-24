@@ -6,10 +6,10 @@ import "fmt"
 // version 2 recipe. Source velocities are a snapshot of sixteenth-note
 // onsets, so a saved recipe remains reproducible after its source is edited.
 type Variation struct {
-	Beats  int              `json:"beats"`
-	Unit   int              `json:"unit"`
+	Beats  int              `json:"beats" cicada:"required"`
+	Unit   int              `json:"unit" cicada:"required"`
 	Groups []int            `json:"groups,omitempty"`
-	Mode   string           `json:"mode"` // new, rhythm, or fill
+	Mode   string           `json:"mode" cicada:"required"` // new, rhythm, or fill
 	Source []int            `json:"source,omitempty"`
 	Lanes  map[string][]int `json:"lanes,omitempty"`
 }

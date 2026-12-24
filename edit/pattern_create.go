@@ -20,10 +20,10 @@ import (
 type CreatePattern struct {
 	Name    string                 `json:"name" cicada:"required"`                                             // the new pattern's name
 	Track   string                 `json:"track" cicada:"required"`                                            // the track whose instrument the grid is for
-	Steps   int                    `json:"steps" cicada:"required"`                                            // the number of steps, 1–64; a machine recipe needs 16 per bar
+	Steps   int                    `json:"steps" cicada:"required"`                                            // 1–64 steps. For machine v1 use bars × 16. For v2 use bars × beats × 16 / unit.
 	Scene   string                 `json:"scene,omitempty"`                                                    // a scene that plays the new pattern on the track
 	Starter string                 `json:"starter,omitempty" values:"starter" cicada:"selects" when:"machine"` // what the grid starts with; chords needs a notes pattern and backbeat a drum track
-	Machine *patternmachine.Recipe `json:"machine,omitempty" when:"starter=machine"`                           // a pattern-machine recipe, for starter machine
+	Machine *patternmachine.Recipe `json:"machine,omitempty" when:"starter=machine"`                           // for starter machine. Version 2 needs variation with the song meter and mode new, rhythm or fill. For rhythm or fill, supply source velocities (0–127) or drum lanes (0–9).
 }
 
 func (CreatePattern) Kind() string { return "createpattern" }
