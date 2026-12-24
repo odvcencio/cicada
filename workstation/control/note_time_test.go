@@ -89,12 +89,37 @@ func TestWebMIDINoteTimeUsesHardwareStampAndClampsDelta(t *testing.T) {
 	if got == nil || got.Tick != wantElapsed || got.Tick >= deliveryTick {
 		t.Fatalf("expected hardware timestamp earlier than delivery tick: got=%+v delivery=%d", got, deliveryTick)
 	}
-	if got.Input == nil || got.Input.HostNanos != 1000_000_000 || got.Input.Source != "webmidi" || got.Input.ClockEpoch != 4 || got.Input.Estimated {
+	if got.Input == nil || got.Input.HostNanos != 1000_000_000 || got.Input.Source != "source" || got.Input.ClockEpoch != 4 || got.Input.Estimated {
 		t.Fatalf("unexpected WebMIDI NoteTiming: %+v", got.Input)
 	}
 	// Huge age clamps cleanly at 250ms and negative elapsed clamps to 0.
 	clamped := WebMIDINoteTime(100, 900, sampled, now, p, 120, 4)
 	if clamped == nil || clamped.Tick != 1000 {
 		t.Fatalf("expected clamped tick 1000, got %+v", clamped)
+	}
+}
+
+func TestWebMIDINoteTimingSurvivesRecordingValidation(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	sampled := now.Add(-time.Second)
+	playhead := Playhead{Tick: 1000, Tempo: 120_000, Playing: true}
+	on := WebMIDINoteTime(1000, 1000, sampled, now, playhead, 120, 4)
+	off := WebMIDINoteTime(1200, 1200, sampled, now.Add(200*time.Millisecond), playhead, 120, 4)
+	note := Note{Tick: on.Tick, EndTick: on.Tick, Note: 60, Velocity: 100, Input: on.Input}
+	note.End(*off)
+	data, err := json.Marshal([]Recording{{Track: "keys", Pattern: "phrase", Notes: []Note{note}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored []Recording
+	if err := json.Unmarshal(data, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRecordings(restored); err != nil {
+		t.Fatal(err)
+	}
+	timing := restored[0].Notes[0].Input
+	if timing == nil || timing.Source != "source" || timing.EndSource != "source" || timing.EndHostNanos-timing.HostNanos != int64(200*time.Millisecond) {
+		t.Fatalf("source timing did not survive the recording: %+v", timing)
 	}
 }

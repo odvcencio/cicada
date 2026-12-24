@@ -105,7 +105,15 @@ test('track rename updates project references, guards conflicts, and is one Undo
   await until(async()=>/Commit or discard unsaved performances before removing or renaming tracks through history/i.test(await page.locator('body').innerText()),'unfinished take refusal not shown');
   assert.ok(fs.readFileSync(file,'utf8').includes('track low acid'));
   await page.locator('#view-tab-session').click();
+  // Check dispatch separately from the two pattern checks and durable write.
+  const retained = page.waitForRequest(request =>
+    new URL(request.url()).pathname === '/__actions/note-preview' && request.method() === 'POST',
+    {timeout: 10000}).catch(() => null);
   await page.locator('[data-live-control=finish]').click();
+  const request = await retained;
+  if (!request) assert.fail('Live did not request a take preview: ' + await page.locator('[data-live-status]').innerText() + ' ' + errors.join(', '));
+  const retainedResponse = await request.response();
+  assert.equal(retainedResponse?.status(), 200, 'finishing the take failed: ' + await page.locator('[data-live-status]').innerText());
   await page.locator('.note-preview').waitFor({timeout:15000});
   await page.locator('#view-tab-arrange').click();
   const retainedSummary=page.locator('.timeline-track .rail-rename summary[aria-label="Rename low"]');

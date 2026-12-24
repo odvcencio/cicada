@@ -70,6 +70,5 @@ workstation/browser/studio-edits.test.cjs
 workstation/browser/tempo-arrangement.test.cjs
 workstation/browser/tempo-clock.test.cjs
 workstation/browser/testdata/page-stall/frozen-suite.cjs
-workstation/browser/track-rename.test.cjs
 workstation/browser/vocal-levels.test.cjs
 workstation/browser/vocals.test.cjs

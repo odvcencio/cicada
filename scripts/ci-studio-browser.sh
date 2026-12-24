@@ -732,9 +732,9 @@ seg_placement_commands() { # 13 s
 }
 
 seg_track_rename() {
-	node workstation/browser/track-rename.test.cjs --write-fixture "$browser_root/track-rename"
+	node workstation/browser/track-rename.test.cts --write-fixture "$browser_root/track-rename"
 	start_studio "$browser_root/track-rename/main.cicada" build/studio-track-rename-server.log
-	run_suite track-rename env CICADA_TRACK_RENAME_DIR="$browser_root/track-rename" node --test workstation/browser/track-rename.test.cjs | tee build/studio-track-rename-report.txt
+	run_suite track-rename env CICADA_TRACK_RENAME_DIR="$browser_root/track-rename" node --test workstation/browser/track-rename.test.cts | tee build/studio-track-rename-report.txt
 	stop_studio
 }
 
