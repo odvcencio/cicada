@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -132,6 +133,73 @@ func (v *exportView) project() {
 			}
 		}
 	}
+}
+
+func (s *studioApp) currentExport(ctx context.Context) (exportView, error) {
+	var status exportView
+	err := s.backend.call(ctx, http.MethodGet, "/api/export", nil, &status)
+	if err != nil {
+		return exportView{}, err
+	}
+	status.project()
+	return status, nil
+}
+
+func exportArtifactID(v exportView) string {
+	id := v.ArtifactID
+	if id == "" && (v.State == "succeeded" || v.State == "shortfall") {
+		id = v.ID
+	}
+	if !validExportArtifactID(id) {
+		return ""
+	}
+	return id
+}
+
+func validExportArtifactID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
+			return false
+		}
+	}
+	return id != "." && id != ".."
+}
+
+func exportArtifactAvailable(v exportView) bool {
+	return exportArtifactID(v) != "" && (v.State == "succeeded" || v.State == "shortfall" || v.Downloadable)
+}
+
+// exportAudioBytes obtains the same authorized Studio artifact as the normal
+// download route, but bounds memory before Master Check analyzes it.
+func (s *studioApp) exportAudioBytes(ctx context.Context, id string) ([]byte, int, error) {
+	if !validExportArtifactID(id) {
+		return nil, http.StatusBadRequest, fmt.Errorf("choose a completed Studio export")
+	}
+	response, err := s.backend.request(ctx, http.MethodGet, "/api/export/file/"+id, nil)
+	if err != nil {
+		return nil, http.StatusServiceUnavailable, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, response.StatusCode, fmt.Errorf("the Studio export is no longer available")
+	}
+	if response.Header.Get("Content-Type") != "audio/wav" {
+		return nil, http.StatusBadGateway, fmt.Errorf("the export service returned an unexpected file format")
+	}
+	if response.ContentLength > masterCheckMaxFileBytes {
+		return nil, http.StatusRequestEntityTooLarge, fmt.Errorf("choose a stereo WAV up to 64 MiB")
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, masterCheckMaxFileBytes+1))
+	if err != nil {
+		return nil, http.StatusBadGateway, fmt.Errorf("could not read the Studio export")
+	}
+	if int64(len(data)) > masterCheckMaxFileBytes {
+		return nil, http.StatusRequestEntityTooLarge, fmt.Errorf("choose a stereo WAV up to 64 MiB")
+	}
+	return data, http.StatusOK, nil
 }
 
 func (s *studioApp) exportStatus(w http.ResponseWriter, r *http.Request) {

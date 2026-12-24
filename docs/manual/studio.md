@@ -1391,8 +1391,11 @@ They leave the saved score and audio unchanged.
 
 #### Compare a mix with a reference
 
-Open **Master check** and select your stereo WAV. Optionally select a
-reference. Studio sends the files to the current Studio server for analysis.
+Open **Master check** and select your stereo WAV, or choose **Analyze
+latest export** to check a completed Studio mix. If the saved song has
+changed since that export, render it again first. Either way, you can
+add a reference WAV. Studio sends uploaded files to the current Studio
+server for analysis.
 Each file can be up to 64 MiB at 44.1, 48 or 96 kHz. The two files can
 have different lengths or sample rates.
 
