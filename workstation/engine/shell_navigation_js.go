@@ -5,12 +5,42 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"syscall/js"
 
 	enginewasm "m31labs.dev/gosx/engine/wasm"
 )
 
 const arrangeSectionStorage = "cicada:arrange:section"
+
+func clearShellSelectionPending(root js.Value) {
+	if link := root.Call("querySelector", "[data-selection-pending]"); workspacePresent(link) {
+		link.Call("removeAttribute", "data-selection-pending")
+		link.Call("removeAttribute", "aria-busy")
+	}
+}
+
+// Placement gestures activate a link after updating the address locally.
+// Mark that link before dispatching its click so the pending state is visible
+// even when the synthetic click is handled during a Go callback.
+func markShellSelectionPending(root, link js.Value) {
+	if domHas(link, "data-selection-pending") {
+		return
+	}
+	clearShellSelectionPending(root)
+	domSet(link, "data-selection-pending", "")
+	domSet(link, "aria-busy", "true")
+	document := js.Global().Get("document")
+	var check js.Func
+	check = js.FuncOf(func(js.Value, []js.Value) any {
+		defer check.Release()
+		if root.Get("isConnected").Bool() && workspaceAttr(document.Get("documentElement"), "data-gosx-navigation-state") != "pending" {
+			clearShellSelectionPending(root)
+		}
+		return nil
+	})
+	js.Global().Call("setTimeout", check, 0)
+}
 
 var rememberedArrangeSection string
 
@@ -121,6 +151,7 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 					continue
 				}
 				url := shellCurrentURL()
+				previous := url.Get("href").String()
 				key := name
 				if name == "layout.libraryTab" {
 					key = "library"
@@ -134,7 +165,11 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 					}
 				}
 				url.Get("searchParams").Call("set", key, value)
-				syncShellLocation(root, url)
+				// A placement open may already have synchronized this context
+				// before setting the signal. Do not walk every link twice.
+				if url.Get("href").String() != previous {
+					syncShellLocation(root, url)
+				}
 				return
 			}
 		})
@@ -147,6 +182,17 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 		releases = append(releases, release)
 	}
 	document := js.Global().Get("document")
+	// Mark the requested link while GoSX loads its destination. The current
+	// selection remains unchanged until navigation succeeds.
+	clearSelection := func() { clearShellSelectionPending(root) }
+	selectionState := js.FuncOf(func(js.Value, []js.Value) any {
+		if workspaceAttr(document.Get("documentElement"), "data-gosx-navigation-state") != "pending" {
+			clearSelection()
+		}
+		return nil
+	})
+	selectionObserver := js.Global().Get("MutationObserver").New(selectionState)
+	selectionObserver.Call("observe", document.Get("documentElement"), map[string]any{"attributes": true, "attributeFilter": []any{"data-gosx-navigation-state"}})
 	remember := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		if len(args) > 0 && root.Get("isConnected").Bool() {
 			rememberRevealActivation(args[0])
@@ -158,6 +204,7 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 	// dock: it can be refused while the user has unsaved work.
 	pendingScenePatternURL := ""
 	restore := js.FuncOf(func(js.Value, []js.Value) any {
+		clearSelection()
 		restorePendingShellChoice(host, root)
 		if pendingScenePatternURL != "" && root.Get("isConnected").Bool() && shellCurrentURL().Get("href").String() == pendingScenePatternURL {
 			_ = host.SetSignal("$dock", "clip")
@@ -211,6 +258,19 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 		target := event.Get("target")
 		if !workspacePresent(target) || target.Get("closest").Type() != js.TypeFunction {
 			return nil
+		}
+		if link := target.Call("closest", "a.pattern-choice, a.placement-select, a.timeline-clip"); workspacePresent(link) {
+			held := false
+			heldLiveNotes.Range(func(_, check any) bool {
+				held = check.(func() bool)()
+				return !held
+			})
+			// Placement selection updates the URL before it activates the
+			// managed link, so the destination may already match location.
+			if !held && !hasUnsavedWork() && nativeCapture.Get().State.Active == "" &&
+				workspaceAttr(document.Get("documentElement"), "data-gosx-navigation-state") != "pending" {
+				markShellSelectionPending(root, link)
+			}
 		}
 		pendingScenePatternURL = ""
 		if summary := target.Call("closest", "#arrangement details.arrangement-block > summary"); workspacePresent(summary) {
@@ -383,6 +443,9 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 	})
 	root.Call("addEventListener", "keydown", nativeKeys)
 	return func() {
+		clearSelection()
+		selectionObserver.Call("disconnect")
+		selectionState.Release()
 		document.Call("removeEventListener", "click", remember, true)
 		document.Call("removeEventListener", "gosx:navigate", restore)
 		document.Call("removeEventListener", "focusin", focusChanged, true)
@@ -478,7 +541,28 @@ func shellCurrentURL() js.Value {
 func syncShellLocation(root, url js.Value) {
 	window := js.Global()
 	window.Get("history").Call("replaceState", window.Get("history").Get("state"), "", url.Get("href"))
-	links := root.Call("querySelectorAll", "a[href]")
+	syncShellRegionLocation(root, url)
+}
+
+// Context changes affect links and form returns in newly projected regions as
+// well as in the existing shell. This scoped form leaves browser history alone.
+func syncShellRegionLocation(root, url js.Value) {
+	window := js.Global()
+	context := shellLocationContextFor(url)
+	shell := root.Call("closest", "#studio-shell")
+	if !workspacePresent(shell) {
+		shell = root
+	}
+	phoneRegion := workspaceAttr(shell, "data-phone-region")
+	ordinary := root.Call("querySelectorAll", "a[href]:not([data-mixer-select], [data-reveal-vocals], [data-scene-pattern-open], [data-clip-show-code], [data-code-show-clip], [data-shell-region], [data-gosx-tab])")
+	for i := 0; i < ordinary.Length(); i++ {
+		link := ordinary.Index(i)
+		href := link.Call("getAttribute", "href").String()
+		if next := shellContextualURL(href, url, context, true); next != href {
+			link.Call("setAttribute", "href", next)
+		}
+	}
+	links := root.Call("querySelectorAll", "a[href]:is([data-mixer-select], [data-reveal-vocals], [data-scene-pattern-open], [data-clip-show-code], [data-code-show-clip], [data-shell-region], [data-gosx-tab])")
 	for i := 0; i < links.Length(); i++ {
 		link := links.Index(i)
 		href := workspaceAttr(link, "href")
@@ -512,7 +596,7 @@ func syncShellLocation(root, url js.Value) {
 			target.Get("searchParams").Call("set", "region", "detail")
 		}
 		if region := workspaceAttr(link, "data-shell-region"); region != "" {
-			if region == workspaceAttr(root, "data-phone-region") {
+			if region == phoneRegion {
 				link.Call("setAttribute", "aria-current", "page")
 			} else {
 				link.Call("removeAttribute", "aria-current")
@@ -528,26 +612,31 @@ func syncShellLocation(root, url js.Value) {
 			}
 			target.Get("searchParams").Call("set", key, workspaceAttr(link, "data-gosx-tab"))
 		}
-		link.Call("setAttribute", "href", target.Get("pathname").String()+target.Get("search").String()+target.Get("hash").String())
+		next := target.Get("pathname").String() + target.Get("search").String() + target.Get("hash").String()
+		if href != next {
+			link.Call("setAttribute", "href", next)
+		}
 	}
 	// Managed form returns and GET pickers were rendered before the local tab
 	// switch. Carry the same workspace context through their next server update.
 	returns := root.Call("querySelectorAll", "input[name=__gosx_return_to]")
 	for i := 0; i < returns.Length(); i++ {
 		field := returns.Index(i)
-		target := window.Get("URL").New(field.Get("value"), url.Get("href"))
-		if shellContextTarget(target, url) {
-			copyShellContext(target, url)
-			field.Set("value", target.Get("pathname").String()+target.Get("search").String()+target.Get("hash").String())
+		value := field.Get("value").String()
+		if next := shellContextualURL(value, url, context, false); next != value {
+			field.Set("value", next)
 		}
 	}
 	forms := root.Call("querySelectorAll", "form[method=get]")
 	for i := 0; i < forms.Length(); i++ {
 		form := forms.Index(i)
-		if !shellContextTarget(window.Get("URL").New(form.Get("action")), url) {
+		// The DOM action property is already an absolute, resolved URL.
+		action := form.Get("action").String()
+		studio := context.origin + "/studio"
+		if action != studio && !strings.HasPrefix(action, studio+"?") && !strings.HasPrefix(action, studio+"#") {
 			continue
 		}
-		for _, key := range []string{"tab", "dock", "library", "region"} {
+		for index, key := range []string{"tab", "dock", "library", "region"} {
 			field := form.Call("querySelector", "input[type=hidden][name="+key+"]")
 			if !workspacePresent(field) {
 				field = window.Get("document").Call("createElement", "input")
@@ -555,17 +644,87 @@ func syncShellLocation(root, url js.Value) {
 				field.Set("name", key)
 				form.Call("appendChild", field)
 			}
-			value := url.Get("searchParams").Call("get", key)
-			if value.IsNull() {
-				value = js.ValueOf("")
+			value := ""
+			if context.values[index] != "" {
+				value = context.values[index][1:]
 			}
-			field.Set("value", value)
+			if field.Get("value").String() != value {
+				field.Set("value", value)
+			}
 		}
 	}
 }
 
 func shellContextTarget(target, current js.Value) bool {
 	return target.Get("origin").String() == current.Get("origin").String() && target.Get("pathname").String() == "/studio"
+}
+
+type shellLocationContext struct {
+	origin, path string
+	values       [4]string
+}
+
+func shellLocationContextFor(url js.Value) shellLocationContext {
+	key := shellLocationContext{origin: url.Get("origin").String(), path: url.Get("pathname").String()}
+	params := url.Get("searchParams")
+	for i, name := range []string{"tab", "dock", "library", "region"} {
+		if value := params.Call("get", name); !value.IsNull() {
+			key.values[i] = "1" + value.String()
+		}
+	}
+	return key
+}
+
+type shellURLCacheKey struct {
+	context shellLocationContext
+	raw     string
+	link    bool
+}
+
+// Cache URL transformations, never DOM nodes. A newly patched node or a
+// changed form value is therefore processed even when the context is stable.
+var shellURLCache = make(map[shellURLCacheKey]string)
+
+func shellContextualURL(raw string, url js.Value, context shellLocationContext, link bool) string {
+	if link && (raw == "" || strings.HasPrefix(raw, "#") || !strings.Contains(raw, "?")) {
+		return raw
+	}
+	// Most Studio links point to other routes. A single leading slash
+	// resolves on this origin, so these cannot be shell context targets.
+	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
+		path := raw
+		if i := strings.IndexAny(path, "?#"); i >= 0 {
+			path = path[:i]
+		}
+		if path != "/studio" && !strings.ContainsAny(path, ".%\\") {
+			return raw
+		}
+	}
+	key := shellURLCacheKey{context: context, raw: raw, link: link}
+	if raw == "" || strings.HasPrefix(raw, "#") {
+		// Empty and fragment-only return values inherit the entire current
+		// query, including parameters outside the shell context.
+		key.context.path = url.Get("href").String()
+	}
+	if cached, ok := shellURLCache[key]; ok {
+		return cached
+	}
+	next := raw
+	target := js.Global().Get("URL").New(raw, url.Get("href"))
+	if shellContextTarget(target, url) && (!link || target.Get("search").String() != "") {
+		copyShellContext(target, url)
+		next = target.Get("pathname").String() + target.Get("search").String() + target.Get("hash").String()
+	}
+	if len(raw) <= 4096 && len(next) <= 4096 {
+		if len(shellURLCache) >= 4096 {
+			clear(shellURLCache)
+		}
+		shellURLCache[key] = next
+		// Rewritten URLs are the usual input on the next sync.
+		key.raw = next
+		shellURLCache[key] = next
+	}
+	return next
 }
 
 func copyShellContext(target, current js.Value) {

@@ -161,7 +161,7 @@ func refreshShell() {
 		if notice := js.Global().Get("document").Call("getElementById", "studio-refresh-notice"); !notice.IsNull() && !notice.IsUndefined() {
 			notice.Set("hidden", true)
 		}
-		shellUI.queue(workspaceJob{method: methodGet, current: true, form: js.Undefined(), regions: shellUI.shellRegions(workspaceJob{}, regionsChanged)})
+		shellUI.queue(workspaceJob{method: methodGet, current: true, form: js.Undefined(), regions: shellUI.shellRegions(workspaceJob{}, regionsVisible)})
 		return
 	}
 	if notice := js.Global().Get("document").Call("getElementById", "studio-refresh-notice"); !notice.IsNull() && !notice.IsUndefined() {

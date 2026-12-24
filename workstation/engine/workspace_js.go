@@ -132,8 +132,9 @@ type workspaceUI struct {
 	projectRevision atomic.Value
 	// shell is set on /studio, where the queue patches update regions
 	// (shell_edits_js.go) instead of the whole workspace.
-	shell   bool
-	reading bool // a background read of stale regions is queued or running
+	shell       bool
+	clipHistory clipHistory
+	reading     bool // a background read of stale regions is queued or running
 	// edits counts queued and running POST jobs other than transport. Each edit moves
 	// the saved revision, so a form that GoSX would send itself holds the
 	// revision from before it: submit holds such a form until they finish.
@@ -1140,9 +1141,15 @@ func (u *workspaceUI) run() {
 				// Stale regions are read when they show, when the queue has
 				// been idle for a moment, and before a form in one is sent.
 				u.reloadIfNeeded()
-				if u.revealWanted {
+				if u.revealWanted || job.method == methodPost && !u.blocked.Load() && !u.reading {
 					u.revealWanted = false
 					u.refreshStale(regionsVisibleStale)
+					// A fast edit confirms its own region first. Keep the
+					// shell busy until the cancellable read confirms the
+					// remaining visible regions or fails.
+					if u.reading {
+						u.root.Call("setAttribute", "aria-busy", "true")
+					}
 				}
 				u.scheduleIdle()
 			}
@@ -1160,6 +1167,11 @@ func (u *workspaceUI) runJob(job workspaceJob) bool {
 	defer func() {
 		if read && job.ctx != nil {
 			u.reading = false
+			if u.cancelRead != nil {
+				u.cancelRead()
+				u.cancelRead = nil
+			}
+			u.root.Call("removeAttribute", "aria-busy")
 		}
 		if job.then != nil {
 			job.then(outcome)
@@ -1319,6 +1331,13 @@ func (u *workspaceUI) runJob(job workspaceJob) bool {
 		// based on the old projection must not be rebased over it.
 		if dropped := u.clearQueue(); dropped != "" {
 			notice = "Another change to the song was saved, so this was not sent: " + dropped + ". Make it again."
+		}
+	}
+	if u.shell {
+		if job.method == methodPost {
+			u.clipHistory = u.clipHistory.recorded(job.target, job.values["action"], u.revision.Get(), projection.Revision)
+		} else if job.refresh || projection.Revision != u.revision.Get() || projection.SourceRevision != u.sourceRevision || projection.Generation != u.generation {
+			u.clipHistory = clipHistory{}
 		}
 	}
 	u.revision.Set(projection.Revision)
@@ -1733,7 +1752,7 @@ func workspaceSetRevisions(scope js.Value, projection workspaceProjection) {
 				continue
 			}
 		}
-		if value != "" && workspaceString(field, "value") != "" {
+		if current := workspaceString(field, "value"); value != "" && current != "" && current != value {
 			field.Set("value", value)
 			field.Set("defaultValue", value)
 		}
@@ -1833,9 +1852,25 @@ func workspaceHTMLWalk(node *html.Node, visit func(*html.Node)) {
 	}
 }
 
-func workspaceHTMLIdentity(node *html.Node) string {
+// A snapshot is local to one apply. A form can contain hundreds of cells.
+// Collect its hidden identity fields once, even when every editable control
+// and both reconciliation passes ask for the same form.
+type workspaceSnapshot struct {
+	forms map[*html.Node]string
+	nodes int
+}
+
+func (s *workspaceSnapshot) identity(node *html.Node) string {
 	if node.Type != html.ElementNode {
 		return ""
+	}
+	if len(node.Attr) == 0 && node.Data != "form" {
+		return ""
+	}
+	if node.Data == "form" {
+		if key, ok := s.forms[node]; ok {
+			return key
+		}
 	}
 	key := ""
 	for _, name := range []string{"data-gosx-key", "id", "key"} {
@@ -1850,7 +1885,6 @@ func workspaceHTMLIdentity(node *html.Node) string {
 	}
 	if node.Data == "form" {
 		action, _ := workspaceHTMLAttr(node, "action")
-		key += "/form:" + workspaceActionPath(action)
 		fields := map[string]string{}
 		workspaceHTMLWalk(node, func(child *html.Node) {
 			if child.Type == html.ElementNode && child.Data == "input" {
@@ -1863,11 +1897,11 @@ func workspaceHTMLIdentity(node *html.Node) string {
 				}
 			}
 		})
-		for _, name := range []string{"action", "name", "pattern", "lane", "step", "track", "scene", "slot", "newName", "path", "index", "placement", "mode", "loop", "entry", "pad", "takeId", "timeline", "file"} {
-			if value, exists := fields[name]; exists {
-				key += "/" + name + ":" + value
-			}
+		key = formatFormIdentity(key, workspaceActionPath(action), fields)
+		if s.forms == nil {
+			s.forms = make(map[*html.Node]string, 16)
 		}
+		s.forms[node] = key
 		return key
 	}
 	if key != "" {
@@ -1897,7 +1931,7 @@ func workspaceActionPath(action string) string {
 	return action
 }
 
-func workspaceHTMLDraftKey(node *html.Node) string {
+func (s *workspaceSnapshot) draftKey(node *html.Node) string {
 	name, _ := workspaceHTMLAttr(node, "name")
 	kind, _ := workspaceHTMLAttr(node, "type")
 	if name == "" || kind == "hidden" || kind == "file" {
@@ -1905,7 +1939,7 @@ func workspaceHTMLDraftKey(node *html.Node) string {
 	}
 	for form := node.Parent; form != nil; form = form.Parent {
 		if form.Type == html.ElementNode && form.Data == "form" {
-			key := workspaceHTMLIdentity(form) + "/control:" + name
+			key := s.identity(form) + "/control:" + name
 			if kind == "radio" {
 				value, _ := workspaceHTMLAttr(node, "value")
 				key += "/" + value
@@ -1916,11 +1950,15 @@ func workspaceHTMLDraftKey(node *html.Node) string {
 	return ""
 }
 
-func workspaceHTMLControls(root *html.Node) map[string]*html.Node {
+func (s *workspaceSnapshot) controls(root *html.Node) map[string]*html.Node {
+	s.nodes = 0
 	controls := map[string]*html.Node{}
 	workspaceHTMLWalk(root, func(node *html.Node) {
+		if node.Type == html.ElementNode || node.Type == html.TextNode {
+			s.nodes++
+		}
 		if node.Type == html.ElementNode && (node.Data == "input" || node.Data == "textarea" || node.Data == "select") {
-			if key := workspaceHTMLDraftKey(node); key != "" {
+			if key := s.draftKey(node); key != "" {
 				controls[key] = node
 			}
 		}
@@ -1976,9 +2014,9 @@ func workspaceHTMLValue(node *html.Node) string {
 	return ""
 }
 
-func workspaceHTMLDefaults(root *html.Node) map[string]workspaceDraft {
+func (s *workspaceSnapshot) defaults(root *html.Node) map[string]workspaceDraft {
 	defaults := map[string]workspaceDraft{}
-	for key, control := range workspaceHTMLControls(root) {
+	for key, control := range s.controls(root) {
 		draft := workspaceDraft{value: workspaceHTMLValue(control)}
 		if control.Data == "input" {
 			_, checked := workspaceHTMLAttr(control, "checked")
@@ -2042,7 +2080,7 @@ func workspaceHTMLOpaque(node *html.Node) (bool, string) {
 	return opaque, engine + "/" + island + "/" + surface
 }
 
-func workspaceHTMLPreserve(current, next *html.Node) {
+func (s *workspaceSnapshot) preserve(current, next *html.Node) {
 	if current.Type != html.ElementNode || next.Type != html.ElementNode || current.Data != next.Data {
 		return
 	}
@@ -2086,7 +2124,7 @@ func workspaceHTMLPreserve(current, next *html.Node) {
 			return
 		}
 	}
-	if opaque, kind := workspaceHTMLOpaque(current); opaque && workspaceHTMLIdentity(current) != "" && workspaceHTMLIdentity(current) == workspaceHTMLIdentity(next) {
+	if opaque, kind := workspaceHTMLOpaque(current); opaque && s.identity(current) != "" && s.identity(current) == s.identity(next) {
 		if nextOpaque, nextKind := workspaceHTMLOpaque(next); nextOpaque && nextKind == kind {
 			if current.Data != "audio" && current.Data != "video" && current.Data != "iframe" {
 				next.Attr = append([]html.Attribute(nil), current.Attr...)
@@ -2137,12 +2175,22 @@ func workspaceHTMLPreserve(current, next *html.Node) {
 		_, open := workspaceHTMLAttr(current, "open")
 		workspaceHTMLBool(next, "open", open)
 	}
-	oldChildren := []*html.Node{}
-	byKey := map[string]*html.Node{}
+	// Leaf elements and text-only nodes have no element children to
+	// reconcile. Piano rolls contain many such nodes.
+	if current.FirstChild == nil || next.FirstChild == nil ||
+		(current.FirstChild.NextSibling == nil && current.FirstChild.Type != html.ElementNode) ||
+		(next.FirstChild.NextSibling == nil && next.FirstChild.Type != html.ElementNode) {
+		return
+	}
+	var oldChildren []*html.Node
+	var byKey map[string]*html.Node
 	for child := current.FirstChild; child != nil; child = child.NextSibling {
 		if child.Type == html.ElementNode {
 			oldChildren = append(oldChildren, child)
-			if key := workspaceHTMLIdentity(child); key != "" {
+			if key := s.identity(child); key != "" {
+				if byKey == nil {
+					byKey = make(map[string]*html.Node)
+				}
 				byKey[key] = child
 			}
 		}
@@ -2152,26 +2200,26 @@ func workspaceHTMLPreserve(current, next *html.Node) {
 		if child.Type != html.ElementNode {
 			continue
 		}
-		key := workspaceHTMLIdentity(child)
+		key := s.identity(child)
 		old := byKey[key]
-		if old == nil && key == "" && index < len(oldChildren) && workspaceHTMLIdentity(oldChildren[index]) == "" {
+		if old == nil && key == "" && index < len(oldChildren) && s.identity(oldChildren[index]) == "" {
 			old = oldChildren[index]
 		}
 		if old != nil {
-			workspaceHTMLPreserve(old, child)
+			s.preserve(old, child)
 		}
 		index++
 	}
 }
 
-func workspaceHTMLTree(root *html.Node) *vm.ResolvedTree {
-	tree := &vm.ResolvedTree{}
+func (s *workspaceSnapshot) tree(root *html.Node) *vm.ResolvedTree {
+	tree := &vm.ResolvedTree{Nodes: make([]vm.ResolvedNode, 0, s.nodes)}
 	var appendNode func(*html.Node, string) int
 	appendNode = func(node *html.Node, path string) int {
 		if node.Type != html.ElementNode && node.Type != html.TextNode {
 			return -1
 		}
-		resolved := vm.ResolvedNode{Key: workspaceHTMLIdentity(node)}
+		resolved := vm.ResolvedNode{Key: s.identity(node)}
 		if resolved.Key == "" {
 			resolved.Key = "position:" + path
 		} else {
@@ -2183,6 +2231,9 @@ func workspaceHTMLTree(root *html.Node) *vm.ResolvedTree {
 			resolved.Text = node.Data
 		} else {
 			resolved.Tag = node.Data
+			if len(node.Attr) > 0 {
+				resolved.Attrs = make([]vm.ResolvedAttr, 0, len(node.Attr))
+			}
 			for _, attr := range node.Attr {
 				if attr.Key != "value" && attr.Key != "checked" && attr.Key != "selected" {
 					name := attr.Key
@@ -2318,7 +2369,8 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 		return 0, 0, fmt.Errorf("The server returned an invalid workspace root")
 	}
 	phase("parse")
-	defaults := workspaceHTMLDefaults(nextHTML)
+	var previous, next workspaceSnapshot
+	defaults := next.defaults(nextHTML)
 	var accepted []js.Value
 	for _, control := range job.controls {
 		if control.node.Get("isConnected").Bool() && control.signature == workspaceControlSignature(control.node) {
@@ -2326,7 +2378,7 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 		}
 	}
 	controls := current.Call("querySelectorAll", workspaceEditable)
-	previousControls := workspaceHTMLControls(previousHTML)
+	previousControls := previous.controls(previousHTML)
 	keep := map[string]workspaceDraft{}
 	canonicalEditors := map[string]workspaceDraft{}
 	var editorUpdates []workspaceEditorUpdate
@@ -2345,7 +2397,7 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 		if node := previousControls[key]; node != nil {
 			workspaceHTMLSetControl(node, draft)
 		}
-		if workspaceKeepControl(control, job) {
+		if u.keepControl(control, key, draft, job) {
 			keep[key] = draft
 		} else if workspaceAttr(control, "id") == "editor-content" {
 			if canonicalExists {
@@ -2354,9 +2406,8 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 			}
 		}
 	}
-	u.cacheDrafts(current, job)
-	workspaceHTMLPreserve(previousHTML, nextHTML)
-	nextControls := workspaceHTMLControls(nextHTML)
+	previous.preserve(previousHTML, nextHTML)
+	nextControls := next.controls(nextHTML)
 	for key, draft := range keep {
 		if node := nextControls[key]; node != nil {
 			workspaceHTMLSetControl(node, draft)
@@ -2375,7 +2426,7 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 		}
 	}
 	phase("state")
-	previousTree, nextTree := workspaceHTMLTree(previousHTML), workspaceHTMLTree(nextHTML)
+	previousTree, nextTree := previous.tree(previousHTML), next.tree(nextHTML)
 	ops := vm.ReconcileTrees(previousTree, nextTree, nil)
 	encoded, err := workspaceEncodePatches(ops)
 	if err != nil {
@@ -2386,7 +2437,7 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 	// The patch may have changed a form's hidden fields, so cached identities
 	// are dropped here -- but the map is replaced, not nilled: the
 	// workspaceSetDefaults below keys controls by form identity and gets the
-	// same O(1) cached lookups instead of a fresh 17-field scan per form.
+	// same O(1) cached lookups instead of a fresh field scan per form.
 	workspaceFormKeys = make(map[int]string, 32)
 	phase("patch")
 	for _, control := range accepted {
@@ -2434,6 +2485,9 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 // applying that baseline, so later unrelated changes do not mistake a clean
 // newly-created control for an unsaved edit.
 func workspaceSetDefaults(root js.Value, defaults map[string]workspaceDraft) {
+	if len(defaults) == 0 {
+		return
+	}
 	controls := root.Call("querySelectorAll", workspaceEditable)
 	for i := 0; i < controls.Length(); i++ {
 		control := controls.Index(i)
@@ -2442,8 +2496,8 @@ func workspaceSetDefaults(root js.Value, defaults map[string]workspaceDraft) {
 			continue
 		}
 		tag := strings.ToLower(workspaceString(control, "tagName"))
-		value := workspaceString(control, "value")
-		if tag == "input" || tag == "textarea" {
+		if (tag == "input" || tag == "textarea") && workspaceString(control, "defaultValue") != baseline.value {
+			value := workspaceString(control, "value")
 			control.Set("defaultValue", baseline.value)
 			if workspaceString(control, "value") != value {
 				control.Set("value", value)
@@ -2451,13 +2505,24 @@ func workspaceSetDefaults(root js.Value, defaults map[string]workspaceDraft) {
 		}
 		// Only an input has a checked state: a select or textarea that shares
 		// a draft key with an input must not be read as one.
-		if baseline.checked != nil && tag == "input" {
+		if baseline.checked != nil && tag == "input" && control.Get("defaultChecked").Bool() != *baseline.checked {
 			checked := control.Get("checked").Bool()
 			control.Set("defaultChecked", *baseline.checked)
 			control.Set("checked", checked)
 		}
 		if tag == "select" {
 			options := control.Get("options")
+			changed := false
+			for j := 0; j < options.Length(); j++ {
+				option := options.Index(j)
+				if option.Get("defaultSelected").Bool() != baseline.selected[workspaceString(option, "value")] {
+					changed = true
+					break
+				}
+			}
+			if !changed {
+				continue
+			}
 			selected := make([]bool, options.Length())
 			for j := 0; j < options.Length(); j++ {
 				selected[j] = options.Index(j).Get("selected").Bool()
@@ -2548,15 +2613,37 @@ func workspaceDirty(node js.Value) bool {
 	return false
 }
 
-func workspaceKeepControl(node js.Value, job workspaceJob) bool {
-	if workspacePresent(job.form) && job.form.Call("contains", node).Bool() {
-		for _, control := range job.controls {
-			if control.node.Equal(node) {
-				return control.signature != workspaceControlSignature(node)
-			}
+// keepControl decides both whether to preserve a live control and whether
+// to retain a draft if this patch removes it. A user may have edited a
+// submitted control while the request was in flight, even back to its
+// default. Preserve that value in place but only cache actual dirty drafts.
+func (u *workspaceUI) keepControl(node js.Value, key string, draft workspaceDraft, job workspaceJob) bool {
+	submitted, accepted := false, false
+	for _, c := range job.controls {
+		if c.node.Equal(node) {
+			submitted = workspacePresent(job.form) && job.form.Call("contains", node).Bool()
+			accepted = c.signature == workspaceControlSignature(node)
+			break
 		}
 	}
-	return workspaceDirty(node)
+	dirty := workspaceDirty(node)
+	if key != "" {
+		if accepted || !dirty {
+			delete(u.drafts, key)
+		} else {
+			if _, exists := u.drafts[key]; !exists && len(u.drafts) >= 512 {
+				for old := range u.drafts {
+					delete(u.drafts, old)
+					break
+				}
+			}
+			u.drafts[key] = draft
+		}
+	}
+	if submitted {
+		return !accepted
+	}
+	return dirty
 }
 
 // workspaceFormKeys caches form identities by an integer ID stamped on the
@@ -2604,7 +2691,7 @@ func workspaceIdentity(node js.Value) string {
 			return known
 		}
 		// One scan of every hidden field, instead of one querySelector per
-		// identity field; formatFormIdentity picks the 17 that matter, in
+		// identity field; formatFormIdentity picks the fields that matter, in
 		// the same order the per-field scan produced.
 		hidden := map[string]string{}
 		fields := node.Call("querySelectorAll", "input[type=hidden]")
@@ -2635,61 +2722,35 @@ func workspaceIdentity(node js.Value) string {
 }
 
 func workspaceDraftKey(control js.Value) string {
-	name := workspaceAttr(control, "name")
-	if name == "" || workspaceString(control, "type") == "hidden" || workspaceString(control, "type") == "file" {
+	nameValue := control.Call("getAttribute", "name")
+	if nameValue.IsNull() || nameValue.String() == "" {
+		return ""
+	}
+	name := nameValue.String()
+	kind := workspaceString(control, "type")
+	if kind == "hidden" || kind == "file" {
 		return ""
 	}
 	form := control.Get("form")
 	if !workspacePresent(form) {
 		return ""
 	}
-	key := workspaceIdentity(form) + "/control:" + name
-	if kind := workspaceString(control, "type"); kind == "radio" {
+	// A form's stamped identity is stable throughout either side of an
+	// apply. Most controls hit the cache, so avoid rescanning its tag and
+	// identity attributes on each lookup. applyTree clears the cache after
+	// the patch changes the form's hidden fields.
+	identity := ""
+	if id := form.Get("__cicadaFID"); id.Type() == js.TypeNumber {
+		identity = workspaceFormKeys[id.Int()]
+	}
+	if identity == "" {
+		identity = workspaceIdentity(form)
+	}
+	key := identity + "/control:" + name
+	if kind == "radio" {
 		key += "/" + workspaceString(control, "value")
 	}
 	return key
-}
-
-func (u *workspaceUI) cacheDrafts(root js.Value, job workspaceJob) {
-	controls := root.Call("querySelectorAll", workspaceEditable)
-	for i := 0; i < controls.Length(); i++ {
-		control := controls.Index(i)
-		key := workspaceDraftKey(control)
-		if key == "" {
-			continue
-		}
-		accepted := false
-		for _, submitted := range job.controls {
-			if submitted.node.Equal(control) && submitted.signature == workspaceControlSignature(control) {
-				accepted = true
-				break
-			}
-		}
-		if accepted || !workspaceDirty(control) {
-			delete(u.drafts, key)
-			continue
-		}
-		draft := workspaceDraft{value: workspaceString(control, "value")}
-		if checked := control.Get("checked"); checked.Type() == js.TypeBoolean {
-			value := checked.Bool()
-			draft.checked = &value
-		}
-		if strings.EqualFold(workspaceString(control, "tagName"), "select") {
-			draft.selected = map[string]bool{}
-			options := control.Get("options")
-			for j := 0; j < options.Length(); j++ {
-				option := options.Index(j)
-				draft.selected[workspaceString(option, "value")] = option.Get("selected").Bool()
-			}
-		}
-		if _, exists := u.drafts[key]; !exists && len(u.drafts) >= 512 {
-			for old := range u.drafts {
-				delete(u.drafts, old)
-				break
-			}
-		}
-		u.drafts[key] = draft
-	}
 }
 
 func workspaceScrolls(root js.Value) []workspaceScroll {

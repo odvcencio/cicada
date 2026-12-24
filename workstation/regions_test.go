@@ -1,13 +1,92 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
 	"golang.org/x/net/html"
 )
 
-func TestRegionDigestBlanksOnlyTheFiveRevisionFields(t *testing.T) {
+func referenceRegionDigest(body string) string {
+	sum := sha256.New()
+	rest := body
+	for {
+		start := strings.Index(rest, "<input")
+		if start < 0 {
+			break
+		}
+		end := strings.IndexByte(rest[start:], '>')
+		if end < 0 {
+			break
+		}
+		end += start + 1
+		_, _ = sum.Write([]byte(rest[:start]))
+		_, _ = sum.Write([]byte(referenceBlankRevisionInput(rest[start:end])))
+		rest = rest[end:]
+	}
+	_, _ = sum.Write([]byte(rest))
+	return hex.EncodeToString(sum.Sum(nil)[:8])
+}
+
+func referenceBlankRevisionInput(tag string) string {
+	if len(tag) > 6 && tag[6] != ' ' && tag[6] != '\t' && tag[6] != '\n' && tag[6] != '/' && tag[6] != '>' {
+		return tag
+	}
+	attrs := htmlAttrs(tag)
+	if !strings.EqualFold(attrs["type"], "hidden") || !regionBlankedFields[attrs["name"]] {
+		return tag
+	}
+	at := strings.Index(tag, ` value="`)
+	if at < 0 {
+		return tag
+	}
+	close := strings.IndexByte(tag[at+8:], '"')
+	if close < 0 {
+		return tag
+	}
+	return tag[:at+8] + tag[at+8+close:]
+}
+
+func TestRegionDigestMatchesFragmentReference(t *testing.T) {
+	fragments := []string{
+		`<input type="hidden" name="csrf_token" value="masked&amp;one">`,
+		`<input name="revision" type="HIDDEN" value="r1"/>`,
+		`<input type="text" name="revision" value="visible">`,
+		`<input type="hidden" name="unrelated" value="x">`,
+		`<inputmode type="hidden" name="revision" value="x">`,
+		`<input type="hidden" name="fileRevision" value="first" name="revision" value="second">`,
+		`<input type="hidden" name="source_revision" value="unterminated`,
+		`<input type="hidden" name="diskRevision" value="d1"/>tail`,
+	}
+	for _, body := range []string{"", "text without controls", strings.Join(fragments, "\n"), strings.Repeat(strings.Join(fragments[:6], ""), 128)} {
+		if got, want := regionDigest(body), referenceRegionDigest(body); got != want {
+			t.Errorf("regionDigest differs for %d-byte body: got %s, want %s", len(body), got, want)
+		}
+	}
+}
+
+func BenchmarkRegionDigestLargePianoRoll(b *testing.B) {
+	var body strings.Builder
+	body.Grow(256 * 1024)
+	body.WriteString(`<form>`)
+	for i := 0; i < 1024; i++ {
+		body.WriteString(`<input type="hidden" name="revision" value="r123456789">`)
+		body.WriteString(`<input type="checkbox" name="note" value="C#4" checked>`)
+		body.WriteString(`<label class="step" data-step="123" aria-label="note"><span>♪</span></label>`)
+	}
+	body.WriteString(`</form>`)
+	input := body.String()
+	b.SetBytes(int64(len(input)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = regionDigest(input)
+	}
+}
+
+func TestRegionDigestBlanksOnlyRevisionFields(t *testing.T) {
 	body := func(values map[string]string) string {
 		field := func(name string) string { return values[name] }
 		return regionBody(`<form method="post" action="/__actions/pattern">` +
@@ -16,13 +95,15 @@ func TestRegionDigestBlanksOnlyTheFiveRevisionFields(t *testing.T) {
 			`<input name="source_revision" type="hidden" value="` + field("source_revision") + `">` +
 			`<input type="hidden" value="` + field("fileRevision") + `" name="fileRevision">` +
 			`<input type="hidden" name="diskRevision" value="` + field("diskRevision") + `"/>` +
+			`<input type="hidden" name="generation" value="` + field("generation") + `"/>` +
+			`<input type="text" name="generation" value="` + field("visibleGeneration") + `"/>` +
 			`<input type="hidden" name="__gosx_return_to" value="` + field("__gosx_return_to") + `" />` +
 			`<input type="hidden" name="file" value="` + field("file") + `" />` +
 			`<input type="text" name="revision" value="` + field("visible") + `" />` +
 			`<input type="hidden" name="revisions" value="` + field("revisions") + `" />` +
 			`<button type="submit" data-value="` + field("button") + `" value="4">` + field("text") + `</button></form>`)
 	}
-	base := map[string]string{"csrf_token": "masked:one", "revision": "r1", "source_revision": "s1", "fileRevision": "f1", "diskRevision": "d1",
+	base := map[string]string{"csrf_token": "masked:one", "revision": "r1", "source_revision": "s1", "fileRevision": "f1", "diskRevision": "d1", "generation": "1", "visibleGeneration": "typed",
 		"__gosx_return_to": "/studio?step=1", "file": "main.cicada", "visible": "typed", "revisions": "x", "button": "a", "text": "●"}
 	digest := regionDigest(body(base))
 	if len(digest) != 16 {
@@ -38,13 +119,13 @@ func TestRegionDigestBlanksOnlyTheFiveRevisionFields(t *testing.T) {
 	}
 	// The CSRF token is masked again for each response, and the revision fields
 	// advance under rule R1, so neither may make a region look changed.
-	for _, name := range []string{"csrf_token", "revision", "source_revision", "fileRevision", "diskRevision"} {
+	for _, name := range []string{"csrf_token", "revision", "source_revision", "fileRevision", "diskRevision", "generation"} {
 		if got := with(name, "changed-value"); got != digest {
 			t.Errorf("changing hidden %s changed the digest", name)
 		}
 	}
 	// Any other change is content the page must receive.
-	for _, name := range []string{"__gosx_return_to", "file", "visible", "revisions", "button", "text"} {
+	for _, name := range []string{"__gosx_return_to", "file", "visible", "visibleGeneration", "revisions", "button", "text"} {
 		if got := with(name, "changed-value"); got == digest {
 			t.Errorf("changing %s left the digest unchanged", name)
 		}

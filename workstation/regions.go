@@ -22,9 +22,9 @@ import (
 
 // regionBlankedFields are the hidden inputs whose values change on every
 // render or every save without changing what the region shows: the CSRF token
-// is masked again for each response, and the revision fields advance under
-// rule R1. Only these five are blanked; any other change alters the digest.
-var regionBlankedFields = map[string]bool{"csrf_token": true, "revision": true, "source_revision": true, "fileRevision": true, "diskRevision": true}
+// is masked again for each response, and the revision and generation fields
+// advance under rule R1. Other changes alter the digest.
+var regionBlankedFields = map[string]bool{"csrf_token": true, "revision": true, "source_revision": true, "generation": true, "fileRevision": true, "diskRevision": true}
 
 func regionBody(content string) string {
 	return `<div class="update-region__body">` + content + `</div>`
@@ -37,45 +37,102 @@ func regionWrapper(id, digest, revision, sourceRevision, body string) string {
 // regionDigest is the first 16 hex digits of the SHA-256 of a region body
 // with the values of the blanked hidden inputs removed.
 func regionDigest(body string) string {
+	// Convert once rather than allocating a new byte slice for every text and
+	// input fragment in a large region.
+	content := []byte(body)
 	sum := sha256.New()
-	rest := body
-	for {
-		start := strings.Index(rest, "<input")
-		if start < 0 {
+	position := 0
+	for search := 0; ; {
+		relative := strings.Index(body[search:], "<input")
+		if relative < 0 {
 			break
 		}
-		end := strings.IndexByte(rest[start:], '>')
+		start := search + relative
+		end := strings.IndexByte(body[start:], '>')
 		if end < 0 {
 			break
 		}
 		end += start + 1
-		sum.Write([]byte(rest[:start]))
-		sum.Write([]byte(blankRevisionInput(rest[start:end])))
-		rest = rest[end:]
+		_, _ = sum.Write(content[position:start])
+		valueStart, valueEnd, blank := regionBlankValue(body[start:end])
+		if blank {
+			_, _ = sum.Write(content[start : start+valueStart])
+			_, _ = sum.Write(content[start+valueEnd : end])
+		} else {
+			_, _ = sum.Write(content[start:end])
+		}
+		position = end
+		search = end
 	}
-	sum.Write([]byte(rest))
+	_, _ = sum.Write(content[position:])
 	return hex.EncodeToString(sum.Sum(nil)[:8])
 }
 
 // blankRevisionInput empties the value of a hidden input named in
 // regionBlankedFields. Every other tag is returned unchanged.
 func blankRevisionInput(tag string) string {
-	if len(tag) > 6 && tag[6] != ' ' && tag[6] != '\t' && tag[6] != '\n' && tag[6] != '/' && tag[6] != '>' {
-		return tag // <inputmode…> or another element name
-	}
-	attrs := htmlAttrs(tag)
-	if !strings.EqualFold(attrs["type"], "hidden") || !regionBlankedFields[attrs["name"]] {
+	start, end, blank := regionBlankValue(tag)
+	if !blank {
 		return tag
+	}
+	return tag[:start] + tag[end:]
+}
+
+// regionBlankValue reports the value's half-open byte range within a tag.
+// Keeping the operation as indexes lets regionDigest hash the unchanged tag
+// spans without constructing a replacement string.
+func regionBlankValue(tag string) (int, int, bool) {
+	if len(tag) > 6 && tag[6] != ' ' && tag[6] != '\t' && tag[6] != '\n' && tag[6] != '/' && tag[6] != '>' {
+		return 0, 0, false // <inputmode…> or another element name
+	}
+	// Avoid parsing attributes for the overwhelmingly common non-revision
+	// controls in large piano-roll regions.
+	if !strings.Contains(tag, `name="csrf_token"`) &&
+		!strings.Contains(tag, `name="revision"`) &&
+		!strings.Contains(tag, `name="source_revision"`) &&
+		!strings.Contains(tag, `name="generation"`) &&
+		!strings.Contains(tag, `name="fileRevision"`) &&
+		!strings.Contains(tag, `name="diskRevision"`) {
+		return 0, 0, false
+	}
+	typeName, _ := regionAttr(tag, "type")
+	name, _ := regionAttr(tag, "name")
+	if !strings.EqualFold(typeName, "hidden") || !regionBlankedFields[name] {
+		return 0, 0, false
 	}
 	at := strings.Index(tag, ` value="`)
 	if at < 0 {
-		return tag
+		return 0, 0, false
 	}
 	close := strings.IndexByte(tag[at+8:], '"')
 	if close < 0 {
-		return tag
+		return 0, 0, false
 	}
-	return tag[:at+8] + tag[at+8+close:]
+	return at + 8, at + 8 + close, true
+}
+
+// regionAttr finds an attribute using the same first-value and quoting rules
+// as htmlAttrs, but without allocating a map for the two fields digesting uses.
+func regionAttr(tag, wanted string) (string, bool) {
+	rest := tag
+	for {
+		eq := strings.Index(rest, `="`)
+		if eq < 0 {
+			return "", false
+		}
+		name := rest[:eq]
+		if space := strings.LastIndexAny(name, " \t\n"); space >= 0 {
+			name = name[space+1:]
+		}
+		close := strings.IndexByte(rest[eq+2:], '"')
+		if close < 0 {
+			return "", false
+		}
+		if name == wanted {
+			return rest[eq+2 : eq+2+close], true
+		}
+		rest = rest[eq+2+close+1:]
+	}
 }
 
 // htmlAttrs reads the double-quoted attributes of one start tag. GoSX writes

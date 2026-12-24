@@ -35,13 +35,7 @@ func selectedPlacementInspector(arrange js.Value) js.Value {
 		return js.Undefined()
 	}
 	id := workspaceAttr(blocks.Index(0), "data-placement-block")
-	inspectors := arrange.Call("querySelectorAll", "[data-placement-inspector]")
-	for i := 0; i < inspectors.Length(); i++ {
-		if inspector := inspectors.Index(i); workspaceAttr(inspector, "data-placement-inspector") == id {
-			return inspector
-		}
-	}
-	return js.Undefined()
+	return placementInspector(arrange, id)
 }
 
 // Capture-phase updates run before GoSX matches commands. The When guard then
@@ -49,15 +43,26 @@ func selectedPlacementInspector(arrange js.Value) js.Value {
 // and discovering afterward that there was no eligible placement.
 func watchPlacementCommands(host enginewasm.Context, root js.Value) func() {
 	document := js.Global().Get("document")
+	initialized, selectionActive, groupActive := false, false, false
 	update := func() {
 		arrange := placementCommandArrange(root)
-		_ = host.SetSignal("$placementSelectionActive", workspacePresent(selectedPlacementInspector(arrange)))
+		selection := workspacePresent(selectedPlacementInspector(arrange))
 		active := false
 		if workspacePresent(arrange) {
 			active = workspacePresent(arrange.Call("querySelector", ".placement-selection[open]")) &&
 				workspacePresent(arrange.Call("querySelector", ".placement-pick input:checked"))
 		}
-		_ = host.SetSignal("$placementGroupActive", active)
+		// Capture listeners also run for typing and focus changes elsewhere.
+		// Avoid notifying the reactive runtime when these guards did not change.
+		if !initialized || selection != selectionActive {
+			_ = host.SetSignal("$placementSelectionActive", selection)
+			selectionActive = selection
+		}
+		if !initialized || active != groupActive {
+			_ = host.SetSignal("$placementGroupActive", active)
+			groupActive = active
+		}
+		initialized = true
 	}
 	callback := js.FuncOf(func(js.Value, []js.Value) any { update(); return nil })
 	for _, name := range []string{"focusin", "pointerdown", "keydown", "input", "change"} {
@@ -93,7 +98,7 @@ func submitPlacementCommand(ctx context.Context, root js.Value, id string) strin
 	case "edit.split":
 		form := inspector.Call("querySelector", "form[action$='/__actions/split-placement']")
 		if !workspacePresent(form) {
-			return "The selected placement has no internal pattern boundary to split."
+			return "The selected placement has no internal position to split."
 		}
 		if details := form.Call("closest", "details"); workspacePresent(details) {
 			details.Set("open", true)
@@ -102,7 +107,7 @@ func submitPlacementCommand(ctx context.Context, root js.Value, id string) strin
 			if value := middleSplitBoundaryValue(picker); value != "" {
 				picker.Set("value", value)
 			} else {
-				return "The selected placement has no internal pattern boundary to split."
+				return "The selected placement has no internal position to split."
 			}
 		}
 		button = form.Call("querySelector", "button[type=submit]")

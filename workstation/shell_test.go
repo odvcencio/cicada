@@ -25,6 +25,19 @@ func shellBody(t *testing.T, query string) string {
 	return getPage(t, client, address+"/studio"+query)
 }
 
+func TestShellPlacementReturnsRetainDockAndFile(t *testing.T) {
+	current, _ := url.Parse("/studio?placement=old&dock=automation&file=part%20one.cicada&tab=arrange")
+	form := (&studioApp{}).placementForm(workspace{}, "csrf", "new + name")
+	before := gosx.RenderHTML(form)
+	body := gosx.RenderHTML(shellPanelLinks(current, form, true))
+	if !strings.Contains(body, `name="__gosx_return_to" value="/studio?dock=automation&amp;file=part+one.cicada&amp;tab=arrange&amp;placement=new+%2B+name"`) {
+		t.Fatalf("placement form lost shell context: %s", body)
+	}
+	if !strings.Contains(before, `value="/?panel=session&amp;placement=new+%2B+name"`) {
+		t.Fatalf("legacy form changed: %s", before)
+	}
+}
+
 func TestShellRouteAndRegions(t *testing.T) {
 	address, client, _ := testApp(t)
 	response, err := client.Get(address + "/studio")

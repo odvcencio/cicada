@@ -117,6 +117,14 @@ func bindShellEdits(ctx context.Context, root js.Value, props workspaceProps) fu
 	// Watch the tab panels, sections, panes and dialogs that hold regions, not
 	// their contents: engines inside regions change these attributes too.
 	observer := js.Global().Get("MutationObserver").New(reveal)
+	// A viewport change can reveal a pane through CSS alone, without changing
+	// any of the attributes observed below.
+	u.listen(js.Global(), "resize", func(js.Value) {
+		if !u.blocked.Load() && !u.busy.Load() && !u.closed.Load() {
+			u.reloadIfNeeded()
+			u.refreshStale(regionsVisibleStale)
+		}
+	})
 	options := map[string]any{"attributes": true, "attributeOldValue": true, "attributeFilter": []any{"hidden", "open", "data-phone-region"}}
 	var watched []js.Value
 	for i := 0; i < wrappers.Length(); i++ {
@@ -291,9 +299,7 @@ func shellVisible(wrapper js.Value) bool {
 const (
 	regionsVisible      = iota // an edit: every visible region, with the digest it shows
 	regionsAll                 // "Refresh saved state": every region, without digests, so each comes back as HTML
-	regionsChanged             // an edit that changed notes: every region whose digest differs from what the UI last showed
-	regionsStale               // the idle read: every stale region, with its digest
-	regionsVisibleStale        // a reveal: the visible stale regions, with their digests
+	regionsVisibleStale        // visible stale regions, with their digests
 )
 
 // shellRegions writes a region list, "id:digest,…".
@@ -303,15 +309,21 @@ func (u *workspaceUI) shellRegions(job workspaceJob, mode int) string {
 	if workspacePresent(job.form) {
 		first = workspaceAttr(domCall(job.form, "closest", "[data-update-region]"), "data-update-region")
 	}
-	for i, id := range append([]string{first}, shellPatchOrder...) {
+	order := shellPatchOrder
+	if mode == regionsVisible && job.method == methodPost && (first == "" || first == "dock-clip" || first == "actions") &&
+		u.clipHistory.matches(job.target, job.values["action"], u.revision.Get()) {
+		if clip := domRegion("dock-clip"); workspacePresent(clip) && shellVisible(clip) && !shellHeld(clip) {
+			first, order = "", clipPatchOrder
+		}
+	}
+	for i, id := range append([]string{first}, order...) {
 		if id == "" || i > 0 && id == first {
 			continue
 		}
 		wrapper := domRegion(id)
 		if !workspacePresent(wrapper) || shellHeld(wrapper) ||
-			// Background reads skip the Code lens (it is read when it shows,
-			// Phase 3 owns its updates) and regions that need a page reload.
-			mode >= regionsStale && (!domHas(wrapper, "data-region-stale") || domHas(wrapper, "data-region-reload") || mode == regionsStale && id == "code") ||
+			// Background reads skip regions that need a page reload.
+			mode == regionsVisibleStale && (!domHas(wrapper, "data-region-stale") || domHas(wrapper, "data-region-reload")) ||
 			(mode == regionsVisible || mode == regionsVisibleStale) && !shellVisible(wrapper) {
 			continue
 		}
@@ -326,8 +338,7 @@ func (u *workspaceUI) shellRegions(job workspaceJob, mode int) string {
 	return out.String()
 }
 
-// refreshStale queues a cancellable read of the stale regions: only the
-// visible ones when a region opens, all of them when the queue is idle.
+// refreshStale queues a cancellable read of visible stale regions.
 func (u *workspaceUI) refreshStale(mode int) {
 	if u.reading || u.busy.Load() || u.closed.Load() {
 		// Retry a reveal after the current read or job finishes, when its
@@ -349,8 +360,8 @@ func (u *workspaceUI) refreshStale(mode int) {
 	}
 }
 
-// scheduleIdle refreshes stale regions once the queue has been idle for
-// 250 ms. The wait doubles after a failed read, up to 8 s.
+// scheduleIdle refreshes visible stale regions once the queue has been idle
+// for 250 ms. Hidden regions refresh when revealed.
 func (u *workspaceUI) scheduleIdle() {
 	if u.idle != nil {
 		u.idle.Stop()
@@ -358,7 +369,7 @@ func (u *workspaceUI) scheduleIdle() {
 	u.idleDelay = max(u.idleDelay, shellIdleRefresh)
 	u.idle = time.AfterFunc(u.idleDelay, func() {
 		if !u.blocked.Load() && !u.busy.Load() && len(u.jobs) == 0 {
-			u.refreshStale(regionsStale)
+			u.refreshStale(regionsVisibleStale)
 		}
 	})
 }
@@ -428,8 +439,19 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 	// unsaved edits. When a changed region is visible, reload before
 	// applying anything: the page must not look saved, and accept the next
 	// edit, while the reconciliation is on its way.
-	for _, update := range projection.Regions {
-		if wrapper := domRegion(update.ID); workspacePresent(wrapper) && !shellHeld(wrapper) && !shellEnginesKept(wrapper, update.HTML) && shellVisible(wrapper) && len(u.jobs) == 0 && !hasUnsavedWork() {
+	// The first region is patched before yielding. Its mounts cannot have
+	// changed since this check. Later regions must be rechecked after input.
+	firstKept := false
+	for i, update := range projection.Regions {
+		wrapper := domRegion(update.ID)
+		if !workspacePresent(wrapper) || shellHeld(wrapper) {
+			continue
+		}
+		kept := shellEnginesKept(wrapper, update.HTML)
+		if i == 0 {
+			firstKept = kept
+		}
+		if !kept && shellVisible(wrapper) && len(u.jobs) == 0 && !hasUnsavedWork() {
 			u.reload()
 			return nil
 		}
@@ -457,6 +479,7 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 	}
 	scrolls := u.captureScrolls()
 	x, y := js.Global().Get("scrollX").Float(), js.Global().Get("scrollY").Float()
+	patched := make([]js.Value, 0, len(projection.Regions))
 	for i, update := range projection.Regions {
 		if i == 1 {
 			// The first region is the one the user is looking at. Confirm the
@@ -479,7 +502,7 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 		if ruleR1(update.ID, shellHeld(wrapper), true, false, false) != regionPatch {
 			continue
 		}
-		if !shellEnginesKept(wrapper, update.HTML) {
+		if (i > 0 || !firstKept) && !shellEnginesKept(wrapper, update.HTML) {
 			// Not patched, so not confirmed fresh: it keeps its revision
 			// fields (rule R1). Background reads skip it; the page reloads
 			// once it shows, nothing is unsaved and no edit waits.
@@ -498,6 +521,7 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 		if _, _, patchErr := u.applyTree(domCall(wrapper, "querySelector", ".update-region__body"), "update-"+update.ID, update.HTML, job, phase); patchErr != nil {
 			continue
 		}
+		patched = append(patched, wrapper)
 		u.syncHistoryLock()
 		if shellHeld(wrapper) {
 			if files = domCall(wrapper, "querySelectorAll", "input[type=hidden]:is([name=fileRevision],[name=diskRevision])"); files.Length() == len(kept) {
@@ -510,7 +534,6 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 		}
 		workspaceSetRevisions(wrapper, projection)
 		confirm(wrapper, update.Digest)
-		u.syncHistoryLock()
 	}
 	if len(projection.Regions) < 2 {
 		u.advanceRegions(projection, job, confirm)
@@ -520,19 +543,28 @@ func (u *workspaceUI) applyRegions(projection workspaceProjection, job workspace
 	if projection.Title != "" {
 		document.Set("title", projection.Title)
 	}
+	// Local tab switches already update the shell. If the returned location
+	// keeps that context, only freshly patched regions have new forms/links.
+	current := shellCurrentURL()
+	target := current
 	if location, safe := workspaceURL(projection.Location); safe && job.method == methodPost {
-		// The response names the selection; the address keeps its fragment.
-		current := shellCurrentURL()
+		target = js.Global().Get("URL").New(location.RequestURI(), current.Get("href"))
 		if job.layoutGeneration != workspaceAttr(u.root, "data-layout-generation") {
-			target := js.Global().Get("URL").New(location.RequestURI(), current.Get("href"))
 			copyShellContext(target, current)
-			target.Set("hash", current.Get("hash"))
-			syncShellLocation(u.root, target)
-		} else {
-			js.Global().Get("history").Call("replaceState", js.Global().Get("history").Get("state"), "", location.RequestURI()+current.Get("hash").String())
+		}
+		target.Set("hash", current.Get("hash"))
+	}
+	if shellLocationContextFor(target) != shellLocationContextFor(current) {
+		syncShellLocation(u.root, target)
+	} else {
+		if target.Get("href").String() != current.Get("href").String() {
+			history := js.Global().Get("history")
+			history.Call("replaceState", history.Get("state"), "", target.Get("href"))
+		}
+		for _, wrapper := range patched {
+			syncShellRegionLocation(wrapper, target)
 		}
 	}
-	syncShellLocation(u.root, shellCurrentURL())
 	workspaceUpdated.run()
 	document.Call("dispatchEvent", js.Global().Get("Event").New("cicada:workspace-updated"))
 	// Stamp real timings on #studio-shell (u.root) for every shell apply, not

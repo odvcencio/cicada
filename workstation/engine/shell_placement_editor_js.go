@@ -64,12 +64,7 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
 			return js.Undefined()
 		}
 		id := workspaceAttr(block, "data-placement-block")
-		inspectors := root.Call("querySelectorAll", "[data-placement-inspector]")
-		for i := 0; i < inspectors.Length(); i++ {
-			inspector := inspectors.Index(i)
-			if workspaceAttr(inspector, "data-placement-inspector") != id {
-				continue
-			}
+		if inspector := placementInspector(root, id); workspacePresent(inspector) {
 			return inspector.Call("querySelector", "[data-placement-open]")
 		}
 		return js.Undefined()
@@ -80,14 +75,20 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
 			return false
 		}
 		if !blocked() {
+			if control := block.Call("querySelector", ".placement-select"); workspacePresent(control) {
+				markShellSelectionPending(root, control)
+			}
 			selectPlacement(root, block)
-			_ = host.SetSignal("$dock", "clip")
-			_ = host.SetSignal("$layout.detailOpen", true)
 			root.Call("setAttribute", "data-phone-region", "detail")
 			location := shellCurrentURL()
-			location.Get("searchParams").Call("set", "dock", "clip")
-			location.Get("searchParams").Call("set", "region", "detail")
-			syncShellLocation(root, location)
+			params := location.Get("searchParams")
+			if params.Call("get", "dock").String() != "clip" || params.Call("get", "region").String() != "detail" {
+				params.Call("set", "dock", "clip")
+				params.Call("set", "region", "detail")
+				syncShellLocation(root, location)
+			}
+			_ = host.SetSignal("$dock", "clip")
+			_ = host.SetSignal("$layout.detailOpen", true)
 			if focusEditor {
 				// GoSX focuses a managed navigation's fragment target. Keyboard
 				// activation lands in the editor rather than the Arrange pane.
@@ -105,37 +106,34 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
 			return
 		}
 		id := workspaceAttr(block, "data-placement-block")
-		forms := root.Call("querySelectorAll", "[data-placement-inspector]")
-		for i := 0; i < forms.Length(); i++ {
-			if inspector := forms.Index(i); workspaceAttr(inspector, "data-placement-inspector") == id {
-				form := inspector.Call("querySelector", "form")
-				control := workspaceField(form, field)
-				submit := form.Call("querySelector", "button[type=submit]")
-				if !workspacePresent(control) || !workspacePresent(submit) {
-					return
-				}
-				// A prior rejected form may retain its fields. Read untouched
-				// values from the canonical block, not that rejected draft.
-				for name, canonical := range map[string]string{
-					"track":   workspaceAttr(block, "data-placement-track"),
-					"content": workspaceAttr(block, "data-placement-content"),
-					"at":      workspaceAttr(block, "data-placement-at") + "ticks",
-					"length":  workspaceAttr(block, "data-placement-length") + "ticks",
-				} {
-					if input := workspaceField(form, name); workspacePresent(input) {
-						input.Set("value", canonical)
-					}
-				}
-				control.Set("value", strconv.FormatInt(value, 10)+"ticks")
-				focusControl := ".placement-select"
-				if active := document.Get("activeElement"); workspacePresent(active) && active.Call("hasAttribute", "data-placement-resize").Bool() {
-					focusControl = "[data-placement-resize]"
-				}
-				js.Global().Set(placementFocusKey, map[string]any{"id": id, "control": focusControl, "field": "data-placement-" + field, "value": strconv.FormatInt(value, 10)})
-				status("Saving " + id + "…")
-				form.Call("requestSubmit", submit)
+		if inspector := placementInspector(root, id); workspacePresent(inspector) {
+			form := inspector.Call("querySelector", "form")
+			control := workspaceField(form, field)
+			submit := form.Call("querySelector", "button[type=submit]")
+			if !workspacePresent(control) || !workspacePresent(submit) {
 				return
 			}
+			// A prior rejected form may retain its fields. Read untouched
+			// values from the canonical block, not that rejected draft.
+			for name, canonical := range map[string]string{
+				"track":   workspaceAttr(block, "data-placement-track"),
+				"content": workspaceAttr(block, "data-placement-content"),
+				"at":      workspaceAttr(block, "data-placement-at") + "ticks",
+				"length":  workspaceAttr(block, "data-placement-length") + "ticks",
+			} {
+				if input := workspaceField(form, name); workspacePresent(input) {
+					input.Set("value", canonical)
+				}
+			}
+			control.Set("value", strconv.FormatInt(value, 10)+"ticks")
+			focusControl := ".placement-select"
+			if active := document.Get("activeElement"); workspacePresent(active) && active.Call("hasAttribute", "data-placement-resize").Bool() {
+				focusControl = "[data-placement-resize]"
+			}
+			js.Global().Set(placementFocusKey, map[string]any{"id": id, "control": focusControl, "field": "data-placement-" + field, "value": strconv.FormatInt(value, 10)})
+			status("Saving " + id + "…")
+			form.Call("requestSubmit", submit)
+			return
 		}
 	}
 	u.placementCopy = func(block js.Value, at int64) {

@@ -11,7 +11,6 @@ workstation/browser/code-recovery.test.cjs
 workstation/browser/columns.test.cjs
 workstation/browser/direct-variation.test.cjs
 workstation/browser/dock-fit.test.cjs
-workstation/browser/edit-undo-benchmark.cjs
 workstation/browser/engine-requests.test.cjs
 workstation/browser/export-sources.test.cjs
 workstation/browser/export-stems.test.cjs
@@ -41,7 +40,6 @@ workstation/browser/performance-sources.test.cjs
 workstation/browser/performance-time.test.cjs
 workstation/browser/performance.test.cjs
 workstation/browser/placement-autoscroll.test.cjs
-workstation/browser/placement-commands.test.cjs
 workstation/browser/placement-gestures.test.cjs
 workstation/browser/placement-meter.test.cjs
 workstation/browser/placement-precision.test.cjs

@@ -1289,6 +1289,14 @@ number of takes, up to 16. Keep the same seed and controls to reproduce
 a take. Variation at zero makes every take identical. See the
 [batch commands](agents.md#game-sound-banks) to regenerate a bank.
 
+To put a sound on the timeline, choose a placement name, an audio track
+and a start such as `@3.1.1` under **Place in arrangement**. Choose
+**Keep in song**. Studio saves the selected take as a stereo WAV in
+`audio/prints` with a copy of its settings. A scene song converts to an
+arrangement in the same edit. **Undo** restores the score. The WAV stays
+available for **Redo**. To retrieve the settings, select the print in
+**Recover recipe from a local WAV** and choose **Recover settings**.
+
 **Download crowd vocal template** opens up a separate recording project.
 Save the score, open it in Studio and choose **Record & comp vocals**.
 Use the two synthesized vowel tracks as timing guides. Record the caller,
@@ -1378,8 +1386,15 @@ of the instrument or rack. By default the desk uses the track name.
 | **Change voice** | Attaches a local copy of the instrument and sets its four tone controls. Keeps the existing mixer and patterns. |
 | **Append effects** | Adds the inserts after existing effects and creates independent returns for enabled sends. Keeps the existing voice, level and pan. |
 
-The audition notes, tempo and master chain stay out of your session. On
-the review screen, inspect the score changes. Confirm any settings that
+By default the desk leaves the phrase and mastering chain behind. Select
+**Keep the two-bar audition phrase** to add editable notes at the end of the
+song. The phrase's timing is scaled to fit two bars of the song's meter,
+with pitches and velocities preserved. In an arrangement the phrase starts on
+a bar boundary after the last clip. The song keeps its tempo. For a patch
+with mastering enabled, you can also append the desk's mastering chain
+after the current master inserts. This affects the whole mix.
+
+On the review screen, inspect the score changes. Confirm any settings that
 must be removed or changes to how the notes play. **Keep editing** takes
 you back without writing. **Apply to session** saves one edit and opens
 the destination in Device. **Undo** restores the previous score.
@@ -1447,9 +1462,11 @@ time windows to find abrupt level changes. For larger WAV files use the
    recordings beside it. To reopen, select the JSON and WAV files together.
    To replace a performance, substitute a WAV with the same filename.
 
-Vocal Studio works separately from the open song. Files go to the Studio
-server for rendering. To map several pitches and intensities to a single voice,
-see [vocal sessions](agents.md#vocal-sessions).
+Preview sends the files to the Studio server for rendering and leaves the
+song untouched. **Keep in song** places the stereo mix in the arrangement
+with its session JSON inside the WAV. Use **Recover settings** to retrieve
+the session. Keep the source takes so you can edit it again. For several
+pitches and intensities per voice, see [vocal sessions](agents.md#vocal-sessions).
 
 ### Sing through the vocoder
 
@@ -1471,9 +1488,10 @@ Live monitoring needs the native audio engine with input support. For a
 take you already recorded, select it in **Takes** and choose **Vocode
 whole take**. Change the settings and choose **Update preview** to
 compare both players. **Save processed WAV** uses the current controls
-and leaves the original take intact. To use the effect in your song, save
-the WAV in your project and choose **Takes → Place a stereo WAV** on a
-new audio track. The take preview limit is 8,388,608
+and leaves the original take intact. **Keep in song** places the last
+updated preview with its settings. Update the preview after adjusting
+controls so the saved effect matches what you hear. The take preview
+limit is 8,388,608
 frames, about 175 seconds at 48 kHz.
 
 For a file or a layered arrangement, open **Vocal Studio**. Select the
@@ -1854,7 +1872,7 @@ History changes also check the disk revision.
 Open **Takes → Place a stereo WAV** to add a project-relative WAV to the
 timeline. Choose an audio track name and the start position. Studio pins
 the file by SHA-256 and sets the clip length using the song's tempo changes.
-Use this for a [frozen CLAP instrument](exporting.md#freeze-a-clap-instrument)
+Use this for a [standalone plugin render](exporting.md#freeze-a-clap-or-vst3-plugin)
 or other rendered stems alongside their editable parts.
 
 **Audio** names the selected microphone and playback output and explains missing

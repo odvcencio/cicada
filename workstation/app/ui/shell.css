@@ -1,5 +1,6 @@
 /* Studio shell. Every rule is scoped to .shell or a gsx- recipe class, so the
    panel application served at / keeps its own layout. */
+.shell [data-selection-pending] { outline:2px solid var(--amber); outline-offset:-2px; cursor:progress; }
 html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .shell {
 	--bg:#11151b;

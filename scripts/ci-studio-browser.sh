@@ -35,7 +35,7 @@ shard_count=4
 # shard_segments SHARD prints the segments the shard runs, in order.
 shard_segments() {
 	case "$1" in
-	1) echo "print_sources structure_controls placements performance_pitch performance_sources placement_commands track_rename split_placement code_recovery pattern_machine portable_midi macro_controls preset_save" ;;
+	1) echo "print_sources structure_controls placements performance_pitch performance_sources placement_commands keep_in_song track_rename split_placement code_recovery pattern_machine portable_midi macro_controls preset_save" ;;
 	2) echo "pattern_song precision first_song silent_scene_create gestures portable_song sound_context continuity modulation_source collaboration columns midi_pickup shared_capture vocals vocal_levels vocal_studio dock_fit" ;;
 	3) echo "owner_session chrome_gpu_raster page_stall scene_launch_keys pattern_grid tempo_editor recording_sources autoscroll arrangement_sources solo_clock mixer_strips navigation sampler_waveform export_sources library_recording midi_binding studio_edits recording_setup recording_levels meter_performance performance production amp_automation" ;;
 	4) echo "shutdown_proof live_write grid_sources shell direct_variation placement_variation editor performance_time startup scene_blocks wingbeat tempo_clock export_stems chorus add_insert observation_clock note_editor engine_requests" ;;
@@ -46,7 +46,7 @@ shard_segments() {
 # Segments require an explicit portability decision.
 portable_segments=(
 	print_sources structure_controls placements performance_pitch performance_sources split_placement code_recovery
-	pattern_machine macro_controls preset_save pattern_song precision
+	keep_in_song pattern_machine macro_controls preset_save pattern_song precision
 	first_song silent_scene_create gestures portable_song sound_context continuity
 	modulation_source collaboration columns shared_capture vocals
 	vocal_levels vocal_studio dock_fit owner_session chrome_gpu_raster page_stall scene_launch_keys
@@ -120,8 +120,6 @@ segment_runs() {
 	startup) echo startup ;;
 	scene_blocks) echo scene-blocks scene-meter placement-meter ;;
 	wingbeat) echo wingbeat ;;
-	production) echo production ;;
-	vocal_studio) echo vocal-studio ;;
 	structure_controls) echo structure-controls ;;
 	sampler_waveform) echo sampler-waveform ;;
 	autoscroll) echo placement-autoscroll ;;
@@ -163,6 +161,9 @@ segment_runs() {
 	recording_levels) echo recording-levels ;;
 	vocals) echo vocals ;;
 	vocal_levels) echo vocal-levels ;;
+	vocal_studio) echo vocal-studio ;;
+	keep_in_song) echo keep-in-song ;;
+	production) echo production ;;
 	shared_capture) echo shared-capture@mpe shared-capture@channel ;;
 	performance) echo performance@capacity performance@buffer ;;
 	amp_automation) echo amp-automation ;;
@@ -620,6 +621,41 @@ seg_collaboration() { # 5 s
 	stop_studio
 }
 
+seg_keep_in_song() {
+	node workstation/browser/placements.test.cjs --write-fixture "$browser_root/keep-in-song.cicada"
+	start_studio "$browser_root/keep-in-song.cicada" build/studio-keep-in-song-server.log
+	run_suite keep-in-song node --test workstation/browser/keep-in-song.test.cts | tee build/studio-keep-in-song-report.txt
+	stop_studio
+}
+
+seg_vocal_studio() {
+	node workstation/browser/placements.test.cjs --write-fixture "$browser_root/vocal-studio.cicada"
+	start_studio "$browser_root/vocal-studio.cicada" build/studio-vocal-studio-server.log
+	run_suite vocal-studio node --test workstation/browser/vocal-studio.test.cts | tee build/studio-vocal-studio-report.txt
+	stop_studio
+}
+
+seg_production() {
+	local score="$browser_root/production.cicada"
+	cat > "$score" <<'SCORE'
+cicada 2
+title "Desk fixture"
+tempo 108
+fx existing drive {}
+fx safety limiter {}
+track keys piano { level = -9dB pan = 0.2 insert = existing }
+track low acid { level = -16dB cutoff = 620Hz }
+pattern motif { c4 . e4 . }
+pattern line { c2 . g2 . }
+scene first { keys = motif low = line }
+song { first*4 }
+master { insert = safety }
+SCORE
+	start_studio "$score" build/studio-production-server.log
+	run_suite production env CICADA_DESK_FIXTURE="$score" node --test workstation/browser/production.test.cts | tee build/studio-production-report.txt
+	stop_studio
+}
+
 seg_placements() { # 24 s
 	node workstation/browser/placements.test.cjs --write-fixture "$browser_root/placements.cicada"
 	export CICADA_PLACEMENT_PROOF_DIR="$PWD/build/studio-placement-proof"
@@ -669,20 +705,6 @@ seg_wingbeat() {
 	run_suite wingbeat env NODE_OPTIONS="$base_node_options" CICADA_BIN="$PWD/build/cicada" node --test workstation/browser/wingbeat.test.cts | tee build/studio-wingbeat-report.txt
 }
 
-seg_production() {
-	node workstation/browser/placements.test.cjs --write-fixture "$browser_root/production.cicada"
-	start_studio "$browser_root/production.cicada" build/studio-production-server.log
-	run_suite production node --test workstation/browser/production.test.cts | tee build/studio-production-report.txt
-	stop_studio
-}
-
-seg_vocal_studio() {
-	node workstation/browser/placements.test.cjs --write-fixture "$browser_root/vocal-studio.cicada"
-	start_studio "$browser_root/vocal-studio.cicada" build/studio-vocal-studio-server.log
-	run_suite vocal-studio node --test workstation/browser/vocal-studio.test.cts | tee build/studio-vocal-studio-report.txt
-	stop_studio
-}
-
 seg_structure_controls() { # new; time to be recorded in CI
 	mkdir -p "$browser_root/structure-controls"
 	node workstation/browser/structure-controls.test.cjs --write-fixture "$browser_root/structure-controls/main.cicada"
@@ -725,9 +747,9 @@ seg_autoscroll() { # 27 s
 }
 
 seg_placement_commands() { # 13 s
-	node workstation/browser/placement-commands.test.cjs --write-fixture "$browser_root/placement-commands.cicada"
+	node workstation/browser/placement-commands.test.cts --write-fixture "$browser_root/placement-commands.cicada"
 	start_studio "$browser_root/placement-commands.cicada" build/studio-placement-commands-server.log
-	run_suite placement-commands env CICADA_PLACEMENT_OPEN_PROOF_DIR="$PWD/build/studio-clip-open-proof" node --test workstation/browser/placement-commands.test.cjs | tee build/studio-placement-commands-report.txt
+	run_suite placement-commands env CICADA_PLACEMENT_OPEN_PROOF_DIR="$PWD/build/studio-clip-open-proof" node --test workstation/browser/placement-commands.test.cts | tee build/studio-placement-commands-report.txt
 	stop_studio
 }
 

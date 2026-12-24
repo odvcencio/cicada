@@ -1,6 +1,6 @@
 /* Real Mac placement commands against a fresh, disposable Studio process.
- * node workstation/browser/placement-commands.test.cjs --write-fixture /tmp/keys.cicada
- * CICADA_STUDIO_URL=... node --test workstation/browser/placement-commands.test.cjs
+ * node workstation/browser/placement-commands.test.cts --write-fixture /tmp/keys.cicada
+ * CICADA_STUDIO_URL=... node --test workstation/browser/placement-commands.test.cts
  * CICADA_PLAYWRIGHT_MODULE / CICADA_CHROME_PATH select local browser tooling.
  */
 'use strict';
@@ -208,9 +208,42 @@ test('Studio views, Record entry and Mac placement commands retain drafts and Un
 
     // The opened grid remains an editor, and its change is one Undo step.
     await page.locator('#studio-shell[data-shell-edits=ready]').waitFor();
+    let releaseRefresh, heldRefresh=false, refreshError;
+    const refreshGate=new Promise(resolve=>releaseRefresh=resolve);
+    const refreshURL=url=>url.pathname==='/__studio/regions' &&
+      (url.searchParams.get('ids')||'').split(',').some(id=>id.startsWith('center-arrange:'));
+    await page.route(refreshURL,async route=>{
+      try {
+        const response=await route.fetch();
+        heldRefresh=true;
+        await refreshGate;
+        await route.fulfill({response});
+      } catch(error) {
+        refreshError=error;
+        await route.abort().catch(()=>{});
+      }
+    });
     const empty=page.locator('#detail-panel-clip .piano-roll .roll-cell[data-active=false]').first();
-    await empty.click();
-    try { await until(async()=>(await state()).source!==fixture,'drawing into opened pattern did not save'); }
+    try {
+      await empty.click();
+      await until(async()=>(await state()).source!==fixture,'drawing into opened pattern did not save');
+      const drawn=await state();
+      await until(async()=>await page.locator('#update-dock-clip').getAttribute('data-region-revision')===drawn.revision &&
+        await page.locator('#update-dock-clip').getAttribute('data-region-stale')===null,
+        'the edited Clip region was not confirmed');
+      for(const id of ['actions','status','transport','dock-header']) {
+        await until(async()=>await page.locator('#update-'+id).getAttribute('data-region-revision')===drawn.revision,
+          id+' was not confirmed with the note edit');
+      }
+      await until(async()=>heldRefresh||!!refreshError,'idle refresh did not request the visible Arrange region');
+      if(refreshError) throw refreshError;
+      assert.notEqual(await page.locator('#update-center-arrange').getAttribute('data-region-stale'),null,
+        'Arrange must remain marked stale until its idle response is applied');
+      assert.notEqual(await page.locator('#update-center-arrange').getAttribute('data-region-revision'),drawn.revision,
+        'Arrange must retain its old revision while the response is held');
+      const drawPost=posts.findLast(request=>new URL(request.url()).pathname==='/__actions/pattern');
+      assert.ok(drawPost,'the draw must submit a real pattern action');
+    }
     catch (error) {
       const sent=[];
       for (const request of posts.slice(initialPosts)) {
@@ -219,10 +252,23 @@ test('Studio views, Record entry and Mac placement commands retain drafts and Un
       }
       assert.fail(error.message+' '+JSON.stringify({sent,status:await page.locator('[data-workspace-status]').allTextContents(),errors}));
     }
+    finally { releaseRefresh(); await page.unroute(refreshURL); }
+    const drawn=await state();
+    await until(async()=>await page.locator('#update-center-arrange').getAttribute('data-region-revision')===drawn.revision &&
+      await page.locator('#update-center-arrange').getAttribute('data-region-stale')===null,
+      'idle refresh did not revalidate Arrange');
     await sameClipContext('after note edit');
+    if(!(await page.locator('#studio-code > details').evaluate(node=>node.open)))
+      await page.locator('.shell-pane-toggle[data-pane=code][data-pane-action=show]').click();
+    const undoDraft=page.locator('#score textarea').first(), draftText=drawn.source+'// keep this draft through Undo\n';
+    await undoDraft.fill(draftText);
     await page.getByRole('button',{name:'Undo',exact:true}).click();
     await sourceIs(fixture); await ready();
+    assert.equal(await undoDraft.inputValue(),draftText,'Undo discarded the Code draft');
     await sameClipContext('after Undo');
+    await undoDraft.fill(fixture);
+    await until(async()=>/No unsaved Code edits/.test(await page.locator('[data-source-recovery-status]').textContent()),
+      'restored Code draft was not cleared');
     if(proof) await page.screenshot({path:path.join(proof,'draw-undone.png')});
 
     const newPanel=page.locator('#detail-panel-clip details[name="clip-toolbar"][aria-label="Create pattern"]');
@@ -427,12 +473,31 @@ test('Studio views, Record entry and Mac placement commands retain drafts and Un
     const selectionSeen=new Promise(resolve=>selectionRequested=resolve);
     const selectionURL=url=>url.pathname==='/studio'&&url.searchParams.get('placement')==='two';
     await page.route(selectionURL,async route=>{selectionRequested();await selectionGate;await route.continue()});
+    await page.evaluate(()=>{
+      window.__placementSelectionChanges=[];
+      window.__placementSelectionObserver=new MutationObserver(records=>{
+        for(const record of records) window.__placementSelectionChanges.push(record.target.getAttribute('data-placement-block'));
+      });
+      window.__placementSelectionObserver.observe(document.querySelector('#view-panel-arrange'),{
+        subtree:true,attributes:true,attributeFilter:['data-placement-selected']
+      });
+    });
     await page.getByRole('link',{name:/^Edit placement two:/}).click();
     await selectionSeen;
+    assert.equal(await page.locator('[data-selection-pending][aria-busy=true]').count(),1,
+      'a pending placement navigation must be visible while its response is held');
+    const selectionChanges=await page.evaluate(()=>{
+      window.__placementSelectionObserver.disconnect();
+      return window.__placementSelectionChanges;
+    });
+    assert.deepEqual(selectionChanges.sort(),['one','two'],
+      'a placement gesture should update only the previous and new selection once');
     await shellTab('detail','automation');
     await shellTab('view','mixer');
     releaseSelection();
     await until(async()=>await page.evaluate(()=>document.documentElement.getAttribute('data-gosx-navigation-state')==='idle'),'placement navigation did not complete');
+    assert.equal(await page.locator('[data-selection-pending]').count(),0,
+      'the pending selection indicator must clear after navigation');
     await page.unroute(selectionURL);await ready();
     assert.equal(await page.locator('#view-panel-mixer').isVisible(),true,'in-flight placement selection replaced the newer Mixer view');
     assert.equal(await page.locator('#detail-panel-automation').isVisible(),true,'in-flight placement selection replaced the newer Automation dock');
@@ -440,7 +505,22 @@ test('Studio views, Record entry and Mac placement commands retain drafts and Un
     assert.equal(new URL(page.url()).searchParams.get('dock'),'automation');
     assert.equal((await state()).source,fixture,'local choices during selection changed the score');
     await shellTab('view','arrange');
+    const assertReturnContext=async id=>{
+      const field=page.locator('[data-placement-inspector="'+id+'"] form[action$="/__actions/arrange"] input[name="__gosx_return_to"]').first();
+      const target=new URL(await field.inputValue(),page.url());
+      assert.equal(target.pathname,'/studio');
+      assert.equal(target.searchParams.get('tab')||'arrange','arrange');
+      assert.equal(target.searchParams.get('dock'),'automation','placement form retained a stale dock');
+    };
+    await assertReturnContext('two');
+    const beforeContextSave=posts.length;
     await key('Meta+d'); await block('two-copy').waitFor(); await ready();
+    await assertReturnContext('two-copy');
+    const contextPost=posts.slice(beforeContextSave).find(request=>new URL(request.url()).pathname==='/__actions/arrange');
+    assert.ok(contextPost,'the context test must save a real placement edit');
+    const contextValues=await actionValues(contextPost);
+    assert.equal(new URL(contextValues.__gosx_return_to,page.url()).searchParams.get('dock'),'automation',
+      'the submitted placement form retained a stale dock');
     assert.equal(await page.locator('#view-panel-arrange').isVisible(),true,'placement mutation changed the current view');
     assert.equal(await page.locator('#detail-panel-automation').isVisible(),true,'placement mutation revived a stale dock');
     assert.equal(new URL(page.url()).searchParams.get('dock'),'automation');
@@ -553,6 +633,8 @@ test('Studio views, Record entry and Mac placement commands retain drafts and Un
     await page.evaluate(()=>{window.__heldClipNavigationCount=0;document.addEventListener('gosx:navigate',()=>window.__heldClipNavigationCount++);});
     const heldURL=page.url(), heldReleaseCount=liveReleases.length, heldSource=(await state()).source, heldPosts=posts.length;
     await block('two').locator('.placement-select').click();
+    assert.equal(await page.locator('[data-selection-pending]').count(),0,
+      'a placement blocked by held notes must not show a pending navigation');
     await block('two').locator('.placement-select').focus();
     await page.keyboard.press('Enter');
     await page.waitForFunction(()=>document.documentElement.getAttribute('data-gosx-navigation-state')==='idle');
