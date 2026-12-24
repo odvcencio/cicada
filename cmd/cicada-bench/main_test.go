@@ -229,3 +229,63 @@ func TestStepsRunWithTheRunLogOn(t *testing.T) {
 		}
 	}
 }
+
+// Whole-song gates must ignore --large-bars and count one run.
+func TestWholeSongAuditionSteps(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for cicada is a shell script")
+	}
+	dir := t.TempDir()
+	score := filepath.Join(dir, "song.cicada")
+	if err := os.WriteFile(score, []byte("score"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(dir, "calls")
+	binary := filepath.Join(dir, "cicada")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + calls + "\nprintf '{}\\n'\n"
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"audition-size:large", "audition-memory:large"} {
+		if err := validStep(step); err != nil {
+			t.Fatal(err)
+		}
+		result, err := measure(options{scores: map[string]string{"large": score}, largeBars: 1, runs: 3}, binary, t.TempDir(), step)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Bars != 0 || len(result.RunsMS) != 1 {
+			t.Fatalf("%s: %+v", step, result)
+		}
+	}
+	data, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("calls: %q", lines)
+	}
+	for _, line := range lines {
+		if line != "audition song.cicada --json --jobs auto" {
+			t.Errorf("unexpected call: %q", line)
+		}
+	}
+	var output strings.Builder
+	report, err := run(options{cicada: binary, scores: map[string]string{"large": score}, largeBars: 1, runs: 1,
+		steps: []string{"audition-size:large", "audition-memory:large"}}, &output)
+	if err != nil || len(report.Results) != 2 {
+		t.Fatalf("combined checks: %+v %v", report, err)
+	}
+	data, err = os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(strings.TrimSpace(string(data)), "\n"); len(lines) != 3 {
+		t.Fatalf("combined checks should share one invocation: %q", lines)
+	}
+	outcomes, passed := checkGates([]Result{{Step: "audition-memory:large", PeakRSSMB: 1025}})
+	if len(outcomes) != 1 || passed {
+		t.Fatalf("memory gate: %+v %v", outcomes, passed)
+	}
+}

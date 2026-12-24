@@ -82,32 +82,50 @@ func measureStereoMix(mix stereo, rate int) *StereoMixReport {
 	if n == 0 || rate <= 0 {
 		return nil
 	}
-	mid, side := make([]float32, n), make([]float32, n)
-	for i := range mid {
-		l, r := float64(mix.L[i]), float64(mix.R[i])
-		mid[i], side[i] = float32((l+r)/2), float32((l-r)/2)
+	// Process the mid and side in blocks. Keeping both full-song arrays
+	// would duplicate the stereo mix just to feed stateful meters.
+	const block = 4096
+	var mid, side, zeros [block]float32
+	fm, fs := newLowpass100(rate), newLowpass100(rate)
+	var sumMid, sumSide float64
+	midMeter, midErr := loudness.New(rate)
+	sideMeter, sideErr := loudness.New(rate)
+	for pos := 0; pos < n; pos += block {
+		count := min(block, n-pos)
+		for i := 0; i < count; i++ {
+			l, r := float64(mix.L[pos+i]), float64(mix.R[pos+i])
+			mid[i], side[i] = float32((l+r)/2), float32((l-r)/2)
+			m, s := fm.process(float64(mid[i])), fs.process(float64(side[i]))
+			sumMid += m * m
+			sumSide += s * s
+		}
+		if midErr == nil {
+			midErr = midMeter.ProcessBlock(mid[:count], zeros[:count])
+		}
+		if sideErr == nil {
+			sideErr = sideMeter.ProcessBlock(side[:count], zeros[:count])
+		}
 	}
 	out := &StereoMixReport{}
-	out.LowSideVsMidDB = lowSideVsMid(mid, side, rate)
-	out.SideVsMidLU = sideVsMidLU(mid, side, rate)
+	out.LowSideVsMidDB = lowSideResult(sumMid, sumSide, n)
+	if midErr == nil && sideErr == nil {
+		m, s := midMeter.Metrics().IntegratedLUFS, sideMeter.Metrics().IntegratedLUFS
+		if !math.IsNaN(m) && !math.IsInf(m, 0) && !math.IsNaN(s) && !math.IsInf(s, 0) {
+			v := round(s-m, 1)
+			out.SideVsMidLU = &v
+		}
+	}
 	if out.LowSideVsMidDB == nil && out.SideVsMidLU == nil {
 		return nil
 	}
 	return out
 }
 
-func lowSideVsMid(mid, side []float32, rate int) *float64 {
-	fm, fs := newLowpass100(rate), newLowpass100(rate)
-	var sumMid, sumSide float64
-	for i := range mid {
-		m, s := fm.process(float64(mid[i])), fs.process(float64(side[i]))
-		sumMid += m * m
-		sumSide += s * s
-	}
-	if len(mid) == 0 {
+func lowSideResult(sumMid, sumSide float64, count int) *float64 {
+	if count == 0 {
 		return nil
 	}
-	n := float64(len(mid))
+	n := float64(count)
 	rmsMid, rmsSide := math.Sqrt(sumMid/n), math.Sqrt(sumSide/n)
 	// Gate on the combined low level, not the low mid alone: anti-phase
 	// lows drive the mid towards zero, so a mid-only floor removes the
@@ -133,38 +151,4 @@ func lowSideVsMid(mid, side []float32, rate int) *float64 {
 	}
 	v = round(v, 1)
 	return &v
-}
-
-func sideVsMidLU(mid, side []float32, rate int) *float64 {
-	m, ok1 := monoIntegratedLUFS(mid, rate)
-	s, ok2 := monoIntegratedLUFS(side, rate)
-	if !ok1 || !ok2 {
-		return nil
-	}
-	v := round(s-m, 1)
-	return &v
-}
-
-// monoIntegratedLUFS measures one channel as a mono signal: it goes to the
-// left input of the BS.1770 meter and the right input is silent, so the
-// channel counts once. The mid and the side share this offset, so it cancels
-// in their difference.
-func monoIntegratedLUFS(sig []float32, rate int) (float64, bool) {
-	meter, err := loudness.New(rate)
-	if err != nil {
-		return 0, false
-	}
-	const block = 4096
-	zeros := make([]float32, block)
-	for pos := 0; pos < len(sig); pos += block {
-		end := min(len(sig), pos+block)
-		if err := meter.ProcessBlock(sig[pos:end], zeros[:end-pos]); err != nil {
-			return 0, false
-		}
-	}
-	v := meter.Metrics().IntegratedLUFS
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, false
-	}
-	return v, true
 }

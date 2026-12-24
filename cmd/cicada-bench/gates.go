@@ -62,6 +62,9 @@ var gates = []Gate{
 	// song it was 63,790 bytes when the limit was set (pull request #339,
 	// 2026-11-12); the limit is 64 KiB. The step runs the whole song once
 	// with --jobs auto, whatever --large-bars says.
+	// This step measures the whole song even when --large-bars is set.
+	{Step: "audition-memory:large", Metric: "peak_rss_mb", Max: 1024,
+		Why: "whole-song audition must keep peak resident memory within 1 GiB"},
 	{Step: "audition-size:large", Metric: "report_bytes", Max: 65536,
 		Why: "the default audition --json report on the large song must stay within 65,536 bytes: per-bar and per-beat data belong under --detail"},
 	// Render lanes (plan.cicada.speed, row F2): the large song's first bars

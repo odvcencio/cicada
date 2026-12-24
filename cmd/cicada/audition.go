@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -16,6 +17,27 @@ import (
 )
 
 const auditionUsage = "usage: cicada audition <score.cicada> [-o <dir>] [--from <bar>] [--bars <n>] [--tracks <a,b>] [--macro <name=value>] [--state <name>] [--against <ref.wav>] [--target <genre|style>] [--peaks <n>] [--detail] [--no-bands] [--image-width <px>] [--json] [--max-resident-pcm <size>] [--jobs auto|<n>]"
+
+// Keep the historical indentation when it fits the default report size budget.
+const auditionJSONBudget = 65536
+
+func marshalAuditionReport(report scoreaudition.Report, detail bool) ([]byte, error) {
+	if detail {
+		return json.MarshalIndent(report, "", "  ")
+	}
+	data, err := json.Marshal(report)
+	if err != nil || len(data)+1 > auditionJSONBudget {
+		return data, err
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, data, "", "  "); err != nil {
+		return nil, err
+	}
+	if pretty.Len()+1 <= auditionJSONBudget {
+		return pretty.Bytes(), nil
+	}
+	return data, nil
+}
 
 // auditionErrorDocument is what audition --json prints when it fails.
 type auditionErrorDocument struct {
@@ -175,7 +197,8 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 	if failed {
 		return &codedError{"invalid_score", fmt.Errorf("%s has errors", path)}
 	}
-	analysis, err := scoreaudition.Analyze(inspection.score, scoreaudition.Options{From: fromBar, Bars: *bars, AssetDir: inspection.root(path), MaxResidentPCM: residentPCM, Jobs: jobs, Tracks: splitTrackList(*tracks), Peaks: peakCount, NoBands: *noBands, Macros: macros.values, State: *state, Against: *against, Target: *target, TargetStyle: targetStyle})
+	analysis, err := scoreaudition.Analyze(inspection.score, scoreaudition.Options{
+		NoPictures: *output == "", From: fromBar, Bars: *bars, AssetDir: inspection.root(path), MaxResidentPCM: residentPCM, Jobs: jobs, Tracks: splitTrackList(*tracks), Peaks: peakCount, NoBands: *noBands, Macros: macros.values, State: *state, Against: *against, Target: *target, TargetStyle: targetStyle})
 	if err != nil {
 		var unknown *render.UnknownTrackError
 		if errors.As(err, &unknown) {
@@ -229,7 +252,7 @@ func auditionRun(args []string, stdout, stderr io.Writer) error {
 		if !*detail {
 			analysis.Report.DropDetail()
 		}
-		data, err := json.MarshalIndent(analysis.Report, "", "  ")
+		data, err := marshalAuditionReport(analysis.Report, *detail)
 		if err != nil {
 			return err
 		}

@@ -369,12 +369,12 @@ all) puts them at about a fifth of the run:
 | The render that makes the stems, for comparison | 6.34 s | 48% |
 
 Band ownership grows with the number of tracks and the length; the loudness
-passes only with the length. `--no-bands` skips band ownership. Memory does
-not change measurably: the report already holds every analyzed stem in memory
-as 32-bit float, about 23 MB per track per minute of song, and `--tracks`
-lowers that.
+passes only with the length. `--no-bands` skips band ownership. Analysis reads
+one track stem at a time and retains spectrogram rows only when `-o` requests
+pictures. `--tracks` limits the tracks analyzed. Group buses can require
+additional stems.
 
-Measured on the 181-second, twelve-track reference song
+Earlier measurements, before streaming stems, on the 181-second, twelve-track reference song
 `examples/songs/anywhere-you-are.cicada` (Apple M1 Max, four Go threads,
 load average 4 to 9):
 
@@ -384,8 +384,11 @@ load average 4 to 9):
 | With them | 70 to 75 s | 1.83 GB |
 | With them, `--no-bands` | 63 s | 1.85 GB |
 
-The JSON stays small by default: 63.8 KB for that song, against about
-49 KB before these measures, and 439 KB with `--detail`
-([JSON schema](audition.md#json-schema)). The `audition-size:large` step of
-`cicada-bench` fails when the default report on that song passes 65,536
-bytes.
+The `audition-size:large` step of `cicada-bench` checks the default report
+against 65,536 bytes. The `audition-memory:large` step checks peak resident
+memory against 1 GiB. Both run the whole reference song with `--jobs auto`,
+even when `--large-bars` is set. Use `--detail` for the expanded report.
+
+On George's Apple Silicon Mac, the whole reference song with `--jobs auto`
+took 51.51 seconds, used 538 MiB peak resident memory, and printed 38,173 bytes
+of default JSON. These measurements vary with the host and load.

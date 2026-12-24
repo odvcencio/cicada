@@ -57,7 +57,7 @@ const silentBars = 16
 
 // defaultSteps is the set CI runs: the plan's first gates, then the decay
 // steps, which are reported only.
-const defaultSteps = "help,check:large,apply1:large,apply50:large,render:medium,render:large,render-jobs1:large,render-jobs4:large,render-auto:medium,render-auto:large,loudness:medium,audition:large,audition-size:large,render:held,render:silent"
+const defaultSteps = "help,check:large,apply1:large,apply50:large,render:medium,render:large,render-jobs1:large,render-jobs4:large,render-auto:medium,render-auto:large,loudness:medium,audition:large,audition-size:large,audition-memory:large,render:held,render:silent"
 
 type options struct {
 	cicada    string
@@ -179,7 +179,7 @@ func parseOptions(args []string) (options, error) {
 	o := options{scores: map[string]string{}}
 	flags.StringVar(&o.cicada, "cicada", "build/cicada", "cicada binary to measure")
 	flags.IntVar(&o.runs, "runs", 5, "runs per step; the median is kept")
-	steps := flags.String("steps", defaultSteps, "comma-separated steps: help, check:<size>, apply1:<size>, apply50:<size>, render:<size>, render-jobs<N>:<size> (render with --jobs N), render-auto:<size> (--jobs auto), loudness:<size>, audition:<size>, audition-size:<size> (the default report's bytes on the whole song, one run); size is small, medium or large, or for render held (a piano chord held through a reverb) or silent (the large score with every track off)")
+	steps := flags.String("steps", defaultSteps, "comma-separated steps: help, check:<size>, apply1:<size>, apply50:<size>, render:<size>, render-jobs<N>:<size> (render with --jobs N), render-auto:<size> (--jobs auto), loudness:<size>, audition:<size>, audition-size:<size>, audition-memory:<size> (whole-song report size and peak memory, one run each); size is small, medium or large, or for render held (a piano chord held through a reverb) or silent (the large score with every track off)")
 	for _, size := range []string{"small", "medium", "large"} {
 		o.scores[size] = defaultScores[size]
 		flags.Func(size, "score for the "+size+" steps (default "+defaultScores[size]+")", func(value string) error {
@@ -225,7 +225,7 @@ func validStep(step string) error {
 	}
 	kind, size, ok := strings.Cut(step, ":")
 	_, jobs := renderJobs(kind)
-	if !ok || !jobs && !slices.Contains([]string{"check", "apply1", "apply50", "render", "loudness", "audition", "audition-size"}, kind) {
+	if !ok || !jobs && !slices.Contains([]string{"check", "apply1", "apply50", "render", "loudness", "audition", "audition-size", "audition-memory"}, kind) {
 		return fmt.Errorf("unknown step %q", step)
 	}
 	if generatedScores[size] && kind == "render" {
@@ -252,11 +252,24 @@ func run(o options, out io.Writer) (Report, error) {
 	defer os.RemoveAll(work)
 	report := Report{Schema: "cicada.bench.v1", Cicada: displayPath(binary), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, CPUs: runtime.NumCPU(), CPUList: cpuList(), LoadBefore: loadAverage(), Runs: o.runs, Enforced: o.enforce}
 	fmt.Fprintf(out, "cicada-bench: %s on %s/%s, %d CPUs (%s), load %s, %d runs per step after 1 warm-up run\n", binary, runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), report.CPUList, report.LoadBefore, o.runs)
+	// The size and memory checks use the same whole-song invocation. Reuse
+	// its result when both are requested, regardless of their order.
+	wholeAuditions := map[string]Result{}
 	for _, step := range o.steps {
-		result, err := measure(o, binary, work, step)
-		if err != nil {
-			return report, fmt.Errorf("%s: %w", step, err)
+		kind, size, _ := strings.Cut(step, ":")
+		whole := kind == "audition-size" || kind == "audition-memory"
+		result, cached := wholeAuditions[size]
+		if !whole || !cached {
+			var err error
+			result, err = measure(o, binary, work, step)
+			if err != nil {
+				return report, fmt.Errorf("%s: %w", step, err)
+			}
+			if whole {
+				wholeAuditions[size] = result
+			}
 		}
+		result.Step = step
 		fmt.Fprintln(out, formatResult(result))
 		report.Results = append(report.Results, result)
 	}
@@ -343,7 +356,7 @@ func measure(o options, binary, work, step string) (Result, error) {
 		args = []string{"render", score, "-o", "out.wav", "--loudness", strconv.FormatFloat(o.loudness, 'g', -1, 64)}
 	case "audition":
 		args = []string{"audition", score, "--json"}
-	case "audition-size":
+	case "audition-size", "audition-memory":
 		// The whole song, whatever --large-bars says: the gate is on the
 		// report an agent reads for that song. Render lanes make it faster
 		// and give the same report.
@@ -361,10 +374,10 @@ func measure(o options, binary, work, step string) (Result, error) {
 		args = append(args, "--bars", strconv.Itoa(result.Bars))
 	}
 	result.Args = args
-	// The first run warms the file cache and is not counted. A size step
-	// measures bytes, not time: it runs once and counts that run.
+	// The first run warms the file cache and is not counted. Whole-song
+	// size and memory checks run once and count that run.
 	runs := o.runs + 1
-	if kind == "audition-size" {
+	if kind == "audition-size" || kind == "audition-memory" {
 		runs = 1
 	}
 	for run := range runs {
@@ -390,7 +403,7 @@ func measure(o options, binary, work, step string) (Result, error) {
 		if result.ExitCode != 0 && !(kind == "loudness" && strings.Contains(stdout.String(), "passes")) {
 			return result, fmt.Errorf("%s exited %d: %s", strings.Join(args, " "), result.ExitCode, lastLine(stderr.String()))
 		}
-		if kind == "audition-size" {
+		if kind == "audition-size" || kind == "audition-memory" {
 			result.ReportBytes = stdout.Len()
 		} else if run == 0 {
 			continue

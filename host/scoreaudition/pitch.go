@@ -308,6 +308,13 @@ func (s *spectrumPlans) plan(n int) *fftPlan {
 // the side lobes of the Hann window are not partials. scratch is scratch space
 // of the size the call needs (grown as asked).
 func spectrumPeaks(plans *spectrumPlans, mono []float32, from, to, rate int, lowHz, highHz, keepDB float64, scratch *pitchScratch) []specPeak {
+	return spectrumPeaksFrom(plans, mono, stereo{}, from, to, rate, lowHz, highHz, keepDB, scratch)
+}
+
+// spectrumPeaksFrom can read a stereo stem as a mono view, avoiding a
+// song-length copy for each measured track. The view uses the same float32
+// addition and division as a materialized mono signal.
+func spectrumPeaksFrom(plans *spectrumPlans, mono []float32, stem stereo, from, to, rate int, lowHz, highHz, keepDB float64, scratch *pitchScratch) []specPeak {
 	w := to - from
 	if w < 8 {
 		return nil
@@ -321,7 +328,13 @@ func spectrumPeaks(plans *spectrumPlans, mono []float32, from, to, rate int, low
 	denom := float64(w - 1)
 	for i := 0; i < w; i++ {
 		window := 0.5 - float64(0.5*detmath.Cos(2*math.Pi*float64(i)/denom))
-		re[i] = float64(mono[from+i]) * window
+		var sample float32
+		if mono != nil {
+			sample = mono[from+i]
+		} else {
+			sample = monoSample(stem, from+i)
+		}
+		re[i] = float64(sample) * window
 	}
 	plan.transform(re, im)
 	kLo := int(math.Ceil(lowHz * float64(n) / float64(rate)))
@@ -337,7 +350,7 @@ func spectrumPeaks(plans *spectrumPlans, mono []float32, from, to, rate int, low
 		mag[k-kLo+1] = math.Sqrt(float64(re[k]*re[k]) + float64(im[k]*im[k]))
 	}
 	binHz := float64(rate) / float64(n)
-	var peaks []specPeak
+	peaks := scratch.peaks[:0]
 	best := math.Inf(-1)
 	for k := kLo; k <= kHi; k++ {
 		m := mag[k-kLo+1]
@@ -355,6 +368,7 @@ func spectrumPeaks(plans *spectrumPlans, mono []float32, from, to, rate int, low
 		peaks = append(peaks, specPeak{hz: hz, db: db})
 		best = math.Max(best, db)
 	}
+	scratch.peaks = peaks
 	kept := peaks[:0]
 	for _, p := range peaks {
 		if p.db >= best+keepDB {
@@ -364,7 +378,7 @@ func spectrumPeaks(plans *spectrumPlans, mono []float32, from, to, rate int, low
 	// A peak must be the largest within 2/T Hz on each side (T is the window
 	// length in seconds). The peaks are in order of rising frequency.
 	lobe := pitchLobeWidths * float64(rate) / float64(w)
-	out := make([]specPeak, 0, len(kept))
+	out := scratch.result[:0]
 	for i, p := range kept {
 		largest := true
 		for j := i - 1; j >= 0 && p.hz-kept[j].hz <= lobe; j-- {
@@ -382,12 +396,14 @@ func spectrumPeaks(plans *spectrumPlans, mono []float32, from, to, rate int, low
 			out = append(out, p)
 		}
 	}
+	scratch.result = out
 	return out
 }
 
 // pitchScratch holds one worker's buffers.
 type pitchScratch struct {
-	re, im, mag []float64
+	re, im, mag   []float64
+	peaks, result []specPeak
 }
 
 func (s *pitchScratch) buffers(n int) (re, im []float64) {
@@ -737,6 +753,7 @@ type pitchInput struct {
 	selected []bool
 	muted    []bool // the score mutes the track: a silent note is expected
 	stems    []stereo
+	reader   *stemReader
 	notes    *noteLog
 	clock    *project.TempoMap
 	meter    seq.MeterMap
@@ -759,18 +776,17 @@ func pitchJobs(jobs int) int {
 	return 1
 }
 
-// monoOf is a track's signal: left plus right, halved. A sample that is not a
-// number makes the render a failed one.
-func monoOf(id string, stem stereo) ([]float32, error) {
-	mono := make([]float32, stem.Len())
-	for i := range mono {
-		x := (stem.L[i] + stem.R[i]) / 2
+func monoSample(stem stereo, i int) float32 { return (stem.L[i] + stem.R[i]) / 2 }
+
+// validateMono checks the entire stem, including samples outside note windows.
+func validateMono(id string, stem stereo) error {
+	for i := range stem.L {
+		x := monoSample(stem, i)
 		if f := float64(x); math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil, fmt.Errorf("track %s: the render holds a sample that is not a number (at sample %d)", id, i)
+			return fmt.Errorf("track %s: the render holds a sample that is not a number (at sample %d)", id, i)
 		}
-		mono[i] = x
 	}
-	return mono, nil
+	return nil
 }
 
 // runPool calls fn(i, scratch) for every i below count on up to workers goroutines.
@@ -810,6 +826,9 @@ func measurePitch(in pitchInput) (*PitchReport, error) {
 		declared[name] = true
 	}
 	plans := &spectrumPlans{}
+	if in.reader != nil {
+		in.stems = make([]stereo, len(in.ids))
+	}
 	for ti, id := range in.ids {
 		if ti >= len(in.stems) || !in.selected[ti] || in.keyOnly[ti] || declared[id] {
 			continue
@@ -820,10 +839,24 @@ func measurePitch(in pitchInput) (*PitchReport, error) {
 				out.UnpitchedByVoice = append(out.UnpitchedByVoice, UnpitchedVoice{Track: id, Voice: in.kinds[ti]})
 				continue
 			}
+			if in.reader != nil {
+				s, err := in.reader.track(ti, id)
+				if err != nil {
+					return nil, err
+				}
+				in.stems[ti] = s
+			}
 			if err := measureNotes(in, ti, id, plans, out); err != nil {
 				return nil, err
 			}
 		case ti < len(in.drums) && in.drums[ti]:
+			if in.reader != nil {
+				s, err := in.reader.track(ti, id)
+				if err != nil {
+					return nil, err
+				}
+				in.stems[ti] = s
+			}
 			if err := measureKicks(in, ti, id, plans, out); err != nil {
 				return nil, err
 			}
@@ -835,8 +868,8 @@ func measurePitch(in pitchInput) (*PitchReport, error) {
 // measureNotes measures the notes of one pitched track.
 func measureNotes(in pitchInput, ti int, id string, plans *spectrumPlans, out *PitchReport) error {
 	out.Tracks = append(out.Tracks, id)
-	mono, err := monoOf(id, in.stems[ti])
-	if err != nil {
+	stem := in.stems[ti]
+	if err := validateMono(id, stem); err != nil {
 		return err
 	}
 	tail := int(math.Round(in.opts.TailMs * float64(in.rate) / 1000))
@@ -870,13 +903,13 @@ func measureNotes(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 			w1 = min(w1, end)
 		}
 		switch {
-		case w0 < 0 || w0 >= len(mono):
+		case w0 < 0 || w0 >= stem.Len():
 			note.Skip = PitchSkipPastEnd // the window lies outside the rendered signal
 		default:
-			w1 = min(w1, len(mono))
+			w1 = min(w1, stem.Len())
 			var peak float64
-			for _, x := range mono[w0:w1] {
-				peak = math.Max(peak, math.Abs(float64(x)))
+			for i := w0; i < w1; i++ {
+				peak = math.Max(peak, math.Abs(float64(monoSample(stem, i))))
 			}
 			if peak < pitchSilentPeak {
 				silentNote(&note, muted)
@@ -894,7 +927,7 @@ func measureNotes(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 			} else if periodic {
 				w0 = sp.s0 + int(math.Round(pitchPeriodStartMs*float64(in.rate)/1000))
 				w1 = sp.s1 - int(math.Round(pitchPeriodEndMs*float64(in.rate)/1000))
-				if w1 > len(in.stems[ti].L) {
+				if w1 > stem.Len() {
 					note.Skip = PitchSkipShort
 				}
 			}
@@ -932,7 +965,7 @@ func measureNotes(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 	runPool(len(jobs), pitchJobs(in.jobs), func(i int, scratch *pitchScratch) {
 		j := jobs[i]
 		spectrum := func(from, to int) []specPeak {
-			return spectrumPeaks(plans, mono, from, to, in.rate, pitchLowHz, pitchHighHz, pitchKeepDB, scratch)
+			return spectrumPeaksFrom(plans, nil, stem, from, to, in.rate, pitchLowHz, pitchHighHz, pitchKeepDB, scratch)
 		}
 		note := &out.Notes[j.index]
 		if j.periodic {
@@ -1052,8 +1085,8 @@ func measureKicks(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 		return nil
 	}
 	out.KickTracks = append(out.KickTracks, id)
-	mono, err := monoOf(id, in.stems[ti])
-	if err != nil {
+	stem := in.stems[ti]
+	if err := validateMono(id, stem); err != nil {
 		return err
 	}
 	type job struct{ index, w0, w1 int }
@@ -1077,13 +1110,13 @@ func measureKicks(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 		}
 		w0, w1 := h.sample+ms(kickStartMs), h.sample+ms(kickEndMs)
 		if kick.Skip == "" {
-			if w0 < 0 || w0 >= len(mono) {
+			if w0 < 0 || w0 >= stem.Len() {
 				kick.Skip = PitchSkipSilent
 			} else {
-				w1 = min(w1, len(mono))
+				w1 = min(w1, stem.Len())
 				var peak float64
-				for _, x := range mono[w0:w1] {
-					peak = math.Max(peak, math.Abs(float64(x)))
+				for i := w0; i < w1; i++ {
+					peak = math.Max(peak, math.Abs(float64(monoSample(stem, i))))
 				}
 				if peak < pitchSilentPeak {
 					kick.Skip = PitchSkipSilent
@@ -1097,7 +1130,7 @@ func measureKicks(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 	}
 	runPool(len(jobs), pitchJobs(in.jobs), func(i int, scratch *pitchScratch) {
 		j := jobs[i]
-		peaks := spectrumPeaks(plans, mono, j.w0, j.w1, in.rate, kickLowHz, kickHighHz, math.Inf(-1), scratch)
+		peaks := spectrumPeaksFrom(plans, nil, stem, j.w0, j.w1, in.rate, kickLowHz, kickHighHz, math.Inf(-1), scratch)
 		kick := &out.Kicks[j.index]
 		if len(peaks) == 0 {
 			kick.Skip = PitchSkipSilent
@@ -1117,7 +1150,7 @@ func measureKicks(in pitchInput, ti int, id string, plans *spectrumPlans, out *P
 		mid := (j.w0 + j.w1) / 2
 		var halves [2]float64
 		for h, span := range [2][2]int{{j.w0, mid}, {mid, j.w1}} {
-			hp := spectrumPeaks(plans, mono, span[0], span[1], in.rate, kickLowHz, kickHighHz, math.Inf(-1), scratch)
+			hp := spectrumPeaksFrom(plans, nil, stem, span[0], span[1], in.rate, kickLowHz, kickHighHz, math.Inf(-1), scratch)
 			if len(hp) == 0 {
 				kick.Skip = PitchSkipUnsettled
 				return
