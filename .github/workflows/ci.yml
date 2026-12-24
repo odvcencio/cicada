@@ -820,9 +820,8 @@ jobs:
           if-no-files-found: warn
           path: build/render-paths-audio.log
 
-  # M0 ran as one job of about 29 minutes. It is now three parallel jobs and an
-  # aggregate. Every command that was in the single job is in exactly one part.
-  # A fourth part, m0-render-paths, was added later.
+  # M0 keeps each check in one parallel job. As on Go 1.27.3, render and
+  # phrase run separately because the combined core job exceeded 20 minutes.
   m0-core:
     name: M0 grammar and Go tests
     needs: changes
@@ -830,9 +829,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      # As in native-go127: go test's default limit is 10 minutes, and the
-      # phrase package reached it on a slow runner (12 December, run
-      # 48960537893), so use twice that.
       GOFLAGS: -timeout=20m
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -853,7 +849,7 @@ jobs:
         run: |
           set -euo pipefail
           make grammar-check
-          make test-ci-core
+          make test-ci-core-fast
       - name: Save gate reports
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -862,11 +858,31 @@ jobs:
           if-no-files-found: error
           path: build/grammar-doctor.txt
 
+  m0-render-phrase:
+    name: M0 render and phrase
+    needs: changes
+    if: ${{ needs.changes.outputs.root == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GOWORK: off
+      GOFLAGS: -timeout=20m
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Tool versions
+        run: go version
+      - name: Native tests, render and phrase
+        run: make test-ci-core-slow
+
   # Renders every example score the direct mixer can render, whole, and the
   # targeted scores in render/paths_agree_test.go through the direct mixer and
   # the scheduled engine, and fails when their note events or audio bytes
   # differ outside the listed known differences. It runs only here:
-  # `make test-ci-core` skips it, so the two Go test jobs do not wait for it.
+  # `make test-ci-core-slow` skips it on both Go versions.
   m0-render-paths:
     name: M0 render paths agree
     needs: changes
@@ -1020,7 +1036,7 @@ jobs:
   # and a skipped required check counts as passing.
   m0:
     name: M0 language and kernel
-    needs: [changes, commit-hygiene, repo-checks, m0-core, m0-kernel, m0-wasm, m0-render-paths, workstation, detmath-proofs]
+    needs: [changes, commit-hygiene, repo-checks, m0-core, m0-render-phrase, m0-kernel, m0-wasm, m0-render-paths, workstation, detmath-proofs]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1036,6 +1052,7 @@ jobs:
           HYGIENE_RESULT: ${{ needs.commit-hygiene.result }}
           REPO_CHECKS_RESULT: ${{ needs.repo-checks.result }}
           CORE_RESULT: ${{ needs.m0-core.result }}
+          RENDER_PHRASE_RESULT: ${{ needs.m0-render-phrase.result }}
           KERNEL_RESULT: ${{ needs.m0-kernel.result }}
           WASM_RESULT: ${{ needs.m0-wasm.result }}
           RENDER_PATHS_RESULT: ${{ needs.m0-render-paths.result }}
@@ -1048,7 +1065,7 @@ jobs:
           # Expected result of each needed job:
           #   changes                    success on every event
           #   commit-hygiene, repo-checks  success on pull_request, skipped otherwise
-          #   m0-core/kernel/wasm/render-paths  success when root=true, skipped when root=false
+          #   m0-core/render-phrase/kernel/wasm/render-paths  success when root=true, skipped when root=false
           #   workstation                success when workstation=true, skipped otherwise
           #                              (its go generate enforces the UI engine size limit)
           #   detmath-proofs             success when detmath_proofs=true, skipped otherwise
@@ -1080,6 +1097,7 @@ jobs:
           check commit-hygiene "$HYGIENE_RESULT" "$always_on"
           check repo-checks "$REPO_CHECKS_RESULT" "$always_on"
           check m0-core "$CORE_RESULT" "$part_expected"
+          check m0-render-phrase "$RENDER_PHRASE_RESULT" "$part_expected"
           check m0-kernel "$KERNEL_RESULT" "$part_expected"
           check m0-wasm "$WASM_RESULT" "$part_expected"
           check m0-render-paths "$RENDER_PATHS_RESULT" "$part_expected"
@@ -1104,7 +1122,7 @@ jobs:
   # self-hosted M2 AudioWorklet gates are judged when they have finished.
   ci-budgets:
     name: CI job time budgets
-    needs: [changes, native-go127, native-go127-slow, native-go127-cli, commit-hygiene, repo-checks, parity-amd64, parity-arm64, wav-parity-sweep-amd64, wav-parity-sweep-arm64, detmath-proofs, studio-cli, bench, edit-cost, lane-stress-pr, m0-core, m0-render-paths, m0-kernel, m0-wasm, m0, workstation, studio-build, studio-browser, macos-desktop, macos-native-contracts, m2-wasm-parity, m2-wasm-memory, m2-browser]
+    needs: [changes, native-go127, native-go127-slow, native-go127-cli, commit-hygiene, repo-checks, parity-amd64, parity-arm64, wav-parity-sweep-amd64, wav-parity-sweep-arm64, detmath-proofs, studio-cli, bench, edit-cost, lane-stress-pr, m0-core, m0-render-phrase, m0-render-paths, m0-kernel, m0-wasm, m0, workstation, studio-build, studio-browser, macos-desktop, macos-native-contracts, m2-wasm-parity, m2-wasm-memory, m2-browser]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

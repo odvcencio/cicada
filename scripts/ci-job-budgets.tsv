@@ -40,6 +40,7 @@
 150	nightly	Render lanes under scheduling stress (GOMAXPROCS *)
 70	nightly	Render paths, audio comparison report
 16	pr	M0 grammar and Go tests
+14	pr	M0 render and phrase
 4	pr	M0 render paths agree
 14	pr	M0 kernel, golden, realtime, CLI and generator
 16	pr	M0 audio WASM and size gate

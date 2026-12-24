@@ -54,20 +54,20 @@ test: test-build-tools
 # CI runs ./cmd/cicada in parallel shards (see scripts/cmdshard), so the core
 # target covers every other package. It skips TestRenderPathsAgree, which CI
 # runs in its own job (make test-render-paths). `make test` still runs everything.
-# test-ci-core runs every package but cmd/cicada in one go test, then the Node
-# tests, as m0-core does. native-go127 splits it in two jobs that run side by
-# side: test-ci-core-fast (everything but the two slowest packages) and
+# Both Go versions split the core suite into two parallel jobs:
+# test-ci-core-fast (everything but the two slowest packages) and
 # test-ci-core-slow (render and phrase, 541 s and 460 s of test time on 12
 # December, which held the single job over the 20-minute rule).
 CORE_SLOW_PKGS := m31labs.dev/cicada/render m31labs.dev/cicada/phrase
 
-test-ci-core: test-build-tools
-	go test $$(go list ./... | grep -v '^m31labs.dev/cicada/cmd/cicada$$') -skip '^TestRenderPathsAgree$$' -count=1
-	$(MAKE) test-apply-work
-	$(MAKE) --no-print-directory test-ci-core-node
+# Measure callback deadlines without other package tests competing for CPU.
+CORE_TIMING_PKG := m31labs.dev/cicada/cmd/cicada-band-bank
+
+test-ci-core: test-ci-core-fast test-ci-core-slow
 
 test-ci-core-fast: test-build-tools
-	go test $$(go list ./... | grep -v -x -e 'm31labs.dev/cicada/cmd/cicada' $(foreach p,$(CORE_SLOW_PKGS),-e '$(p)')) -count=1
+	go test $(CORE_TIMING_PKG) -count=1
+	go test $$(go list ./... | grep -v -x -e 'm31labs.dev/cicada/cmd/cicada' $(foreach p,$(CORE_SLOW_PKGS) $(CORE_TIMING_PKG),-e '$(p)')) -count=1
 	$(MAKE) test-apply-work
 	$(MAKE) --no-print-directory test-ci-core-node
 
