@@ -440,6 +440,7 @@ type Position struct {
 // Player implements io.Reader for interleaved stereo float32 little-endian PCM.
 // Read is owned by the audio device; Offer may be called from a file watcher.
 type Player struct {
+	performance             *performanceMonitor
 	retirement              *engineRetirement
 	retirementFault         atomic.Bool
 	current                 Score
@@ -2579,6 +2580,9 @@ func (p *Player) renderBlockWork(requestedFrames int) {
 	p.applyOverrides(p.current.Engine, p.current, false)
 	clapEntries := p.activeCLAPEntries()
 	p.prepareCLAPEngine(clapEntries)
+	if p.performance != nil {
+		p.performance.prepare(p.current.Engine, tick)
+	}
 	renderStart := time.Now()
 	if len(clapEntries) > 0 {
 		p.current.Engine.RenderWithTaps(p.left[:frames], p.right[:frames], p.clap.taps[:frames])
@@ -2661,6 +2665,9 @@ func (p *Player) renderBlockWork(requestedFrames int) {
 	// The engine output is post-limiter. Copy it only after transport fades have
 	// been applied, and never wait for the independent meter worker.
 	p.loudness.push(p.left[:frames], p.right[:frames])
+	if p.performance != nil {
+		p.performance.push(p, clapEntries, frames, tick)
+	}
 	for i := 0; i < frames; i++ {
 		binary.LittleEndian.PutUint32(p.pcm[i*8:], math.Float32bits(p.left[i]))
 		binary.LittleEndian.PutUint32(p.pcm[i*8+4:], math.Float32bits(p.right[i]))

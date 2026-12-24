@@ -188,6 +188,10 @@ func (s *Slot) initAsyncCarry() {
 // Slot hosts a single CLAP plugin instance inside an isolated, persistent
 // cicada-clap-worker --stream subprocess.
 type Slot struct {
+	// Only worker/control paths under mu write these. The audio callback
+	// observes the controls of the last successful block without an RPC.
+	performance             atomic.Uint64
+	edits                   uint64
 	insertMu                sync.Mutex
 	chain                   atomic.Pointer[insertChain]
 	isInsert, insertsClosed bool
@@ -660,6 +664,10 @@ func (s *Slot) DroppedEvents() uint64 {
 	return s.droppedEvents.Load()
 }
 
+// PerformanceStamp changes with successful parameter writes, rendered
+// macro values and changes to the insert chain. It is not a device ID.
+func (s *Slot) PerformanceStamp() uint64 { return s.performance.Load() }
+
 // QueueParam stages a live parameter change for the next rendered block.
 func (s *Slot) QueueParam(paramID uint32, value float64) bool {
 	return s.QueueEvent(Event{Kind: EventParam, ID: paramID, Value: value})
@@ -723,6 +731,7 @@ func (s *Slot) setParamLocked(paramID uint32, value float64) error {
 		return err
 	}
 	s.cachedParams[paramID] = value
+	s.edits++
 	return nil
 }
 
@@ -748,6 +757,7 @@ func (s *Slot) PushEvents(events []Event) error {
 	for _, ev := range events {
 		if ev.Kind == EventParam {
 			s.cachedParams[ev.ID] = ev.Value
+			s.edits++
 		}
 	}
 	return nil
@@ -827,6 +837,25 @@ func (s *Slot) renderAtLocked(pos Transport, events []Event, inL, inR, outL, out
 		outR[i] = math.Float32frombits(binary.LittleEndian.Uint32(rep[i*8+4:]))
 	}
 	s.renderInserts(pos, outL, outR)
+	stamp := s.edits
+	for _, ev := range controls[:n] {
+		stamp = stamp*31 + uint64(ev.ID) + math.Float64bits(ev.Value)
+	}
+	for _, ev := range events {
+		if ev.Kind == EventParam {
+			s.edits++
+			stamp++
+		}
+	}
+	if chain := s.chain.Load(); chain != nil {
+		for _, fx := range chain.effects {
+			stamp = stamp*31 + fx.ID
+			if !fx.Bypass {
+				stamp = stamp*31 + 1 + fx.Slot.PerformanceStamp()
+			}
+		}
+	}
+	s.performance.Store(stamp)
 	return nil
 }
 
