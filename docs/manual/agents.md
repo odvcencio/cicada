@@ -498,7 +498,13 @@ of a duplicate. `expected` and `found`, when the checker knows them, are the
 value it wanted and the value it found, as short text such as `MIDI 24 to 82`
 and `MIDI 119`. `hint` is the advice `cicada check` prints. With
 `--profile browser`, `browser_profile` lists the voices each track reserves
-against the portable limits. A score with sampler packs lists each pack that
+and the kernel the browser needs. For an instrument export, use
+`cicada check --profile wam2 --midi-track bass --json main.cicada`.
+The optional `wam2_profile` gives the track count in `tracks`, the selected
+track ID in `midi_track` and encoded byte counts in `images`, keyed by sample
+rate in Hz. Omit `--midi-track` to select the first eligible track. A band
+score can play in the browser and still exceed WAM2 limits. The check
+requires no SDK or kernel files. A score with sampler packs lists each pack that
 loaded in `packs`: its `sampler`, its `manifest` path and the `velocity_law` it
 plays by, `recorded` or `velocity/127` (see
 [how velocity sets the level](../sampler/packs.md#how-velocity-sets-the-level)).
@@ -3104,7 +3110,7 @@ URI is error -32602 (-32002 after `initialize`).
 | Tool | Arguments | Returns, as the command line prints it |
 | --- | --- | --- |
 | `song` | `score`, `include` | `cicada.song.v1` (`song --json`) |
-| `check` | `score`, `profile` | `cicada.check.v1` (`check --json`) |
+| `check` | `score`, `profile`, `midi_track` (wam2 only) | `cicada.check.v1` (`check --json`) |
 | `intents` | `kinds`, up to 8 | `cicada.intents_index.v1` without kinds (`intents --json --index`), `cicada.intents.v1` with them |
 | `explain` | `diagnostic` or `construct` | `cicada.diagnostics.v1` (`diagnostics --json`) or `cicada.explain.v1` (`explain --json`) |
 | `library` | `path` | `cicada.library.v1` (`lib list --json`, `lib show --json`) |

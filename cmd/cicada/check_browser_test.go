@@ -431,7 +431,7 @@ func TestCheckArgsTakeTheProfileAndScore(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--profile", "mobile", path}, `unknown profile "mobile" (valid: desktop, browser)`},
+		{[]string{"--profile", "mobile", path}, `unknown profile "mobile" (valid: desktop, browser, wam2)`},
 		{[]string{"--profile"}, checkUsage},
 		{[]string{"--bogus", path}, checkUsage},
 		{[]string{path, path}, checkUsage},

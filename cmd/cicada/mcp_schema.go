@@ -187,6 +187,8 @@ var (
 		"scores.diagnostics.severity":            "error or warning",
 		"scores.diagnostics.hint":                "advice in words",
 		"scores.diagnostics.fix":                 "a repair proven on the score at fix.revision",
+		"scores.wam2_profile.midi_track":         "ID of the track selected for live MIDI notes",
+		"scores.wam2_profile.images":             "encoded bytes per image, keyed by sample rate in Hz",
 		"scores.browser_profile.image_bytes":     "bytes",
 		"scores.browser_profile.max_image_bytes": "bytes",
 		"scores.packs.velocity_law":              "recorded or velocity/127",

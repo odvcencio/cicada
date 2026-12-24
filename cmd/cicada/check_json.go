@@ -83,6 +83,7 @@ type checkScoreReport struct {
 	Valid         bool                    `json:"valid"`
 	Diagnostics   []checkDiagnosticReport `json:"diagnostics"`
 	Browser       *checkBrowserReport     `json:"browser_profile,omitempty"`
+	WAM2          *checkWAM2Report        `json:"wam2_profile,omitempty"`
 	Packs         []checkPackReport       `json:"packs,omitempty"`
 }
 
@@ -136,6 +137,12 @@ type checkBrowserReport struct {
 	Kernel     string `json:"kernel"`
 	NeedAssets int    `json:"need_assets,omitempty"`
 	NeedFrames int    `json:"need_frames,omitempty"`
+}
+
+type checkWAM2Report struct {
+	Tracks    int            `json:"tracks"`
+	MIDITrack string         `json:"midi_track"`
+	Images    map[string]int `json:"images"`
 }
 
 type checkBrowserTrack struct {
@@ -239,6 +246,16 @@ func checkScoreJSON(path string, options checkOptions) checkScoreReport {
 				browser.Tracks = append(browser.Tracks, checkBrowserTrack{ID: track.ID, Kind: track.Kind, Voices: track.Voices})
 			}
 			report.Browser = browser
+		} else if !hasDiagnosticErrors(packDiagnostics) && options.profile == profileWAM2 {
+			profile, diagnostics := checkWAM2(inspection.semantic, inspection.root(path), options.midiTrack)
+			for _, diagnostic := range diagnostics {
+				add(inspection.source, diagnostic, &inspection)
+			}
+			wam2Report := &checkWAM2Report{Tracks: profile.Tracks, MIDITrack: profile.MIDITrack, Images: map[string]int{}}
+			for rate, size := range profile.Images {
+				wam2Report.Images[fmt.Sprint(rate)] = size
+			}
+			report.WAM2 = wam2Report
 		}
 	}
 	report.Valid = true

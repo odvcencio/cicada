@@ -250,7 +250,7 @@ var mcpToolTable = sync.OnceValue(func() []mcpTool {
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "include": map[string]any{"type": "array", "items": map[string]any{"enum": songIncludes}}}), OutputSchema: mcpSongSchema(), Annotations: readOnly()}, mcpSong, songSchema,
 			"ask for one score, and include only what you need (symbols is the smallest)"},
 		{mcpwire.Tool{Name: "check", Title: "Check a score", Description: "Check and suggest fixes." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "profile": map[string]any{"enum": []string{profileDesktop, profileBrowser}}}), OutputSchema: mcpCheckSchema(), Annotations: readOnly()}, mcpCheck, checkSchema,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "profile": map[string]any{"enum": []string{profileDesktop, profileBrowser, profileWAM2}}, "midi_track": map[string]any{"type": "string"}}), OutputSchema: mcpCheckSchema(), Annotations: readOnly()}, mcpCheck, checkSchema,
 			"check one score at a time"},
 		{mcpwire.Tool{Name: "intents", Title: "Describe edit intents", Description: "List or describe up to 8." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"kinds": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": mcpMaxKinds}}), OutputSchema: mcpIntentsSchema(), Annotations: readOnly()}, mcpIntents, intentsSchema,
@@ -439,8 +439,9 @@ func mcpSong(arguments json.RawMessage) (any, bool) {
 
 func mcpCheck(arguments json.RawMessage) (any, bool) {
 	var in struct {
-		Score   string `json:"score"`
-		Profile string `json:"profile"`
+		Score     string `json:"score"`
+		Profile   string `json:"profile"`
+		MIDITrack string `json:"midi_track"`
 	}
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(checkSchema, "usage", err)
@@ -451,11 +452,15 @@ func mcpCheck(arguments json.RawMessage) (any, bool) {
 	}
 	options := checkOptions{profile: profileDesktop, maxResidentPCM: limit, json: true}
 	if in.Profile != "" {
-		if in.Profile != profileDesktop && in.Profile != profileBrowser {
-			return mcpRefusal(checkSchema, "usage", fmt.Errorf("unknown profile %q (valid: desktop, browser)", in.Profile))
+		if in.Profile != profileDesktop && in.Profile != profileBrowser && in.Profile != profileWAM2 {
+			return mcpRefusal(checkSchema, "usage", fmt.Errorf("unknown profile %q (valid: desktop, browser, wam2)", in.Profile))
 		}
 		options.profile = in.Profile
 	}
+	if in.MIDITrack != "" && options.profile != profileWAM2 {
+		return mcpRefusal(checkSchema, "usage", fmt.Errorf("midi_track requires the wam2 profile"))
+	}
+	options.midiTrack = in.MIDITrack
 	if in.Score != "" {
 		if err := mcpPath(in.Score, ".cicada"); err != nil {
 			return mcpRefusal(checkSchema, "path_outside_root", err)

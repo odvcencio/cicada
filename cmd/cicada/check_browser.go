@@ -7,6 +7,7 @@ import (
 
 	"m31labs.dev/cicada/host/kernelimage"
 	"m31labs.dev/cicada/host/schedule"
+	"m31labs.dev/cicada/host/wam2"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/limits"
 	"m31labs.dev/cicada/notation"
@@ -19,6 +20,7 @@ import (
 const (
 	profileDesktop = "desktop"
 	profileBrowser = "browser"
+	profileWAM2    = "wam2"
 )
 
 // imageTooLarge starts the encoder's messages for an image over its size limit.
@@ -29,6 +31,7 @@ const imageTooLarge = "project image exceeds"
 const portableRate = 48_000
 
 var portableRates = []int{portableRate, 44_100, 96_000}
+var wam2Rates = wam2.SampleRates()
 
 // browserTrack is one track's share of the portable image's voice budget.
 type browserTrack struct {
@@ -110,6 +113,53 @@ func kitHasSamplerLane(spec *engine.TrackConfig) bool {
 		}
 	}
 	return false
+}
+
+type wam2Profile struct {
+	Tracks    int
+	MIDITrack string
+	Images    map[int]int
+}
+
+func checkWAM2(p *project.Project, root, requestedMIDI string) (wam2Profile, []notation.Diagnostic) {
+	profile := wam2Profile{Tracks: len(p.Tracks), Images: map[int]int{}}
+	diagnostics := []notation.Diagnostic{}
+	refuse := func(rate int, err error) {
+		diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-LIMIT", Severity: "error", Message: fmt.Sprintf("WAM2 profile at %d Hz: %v", rate, err), Position: notation.Position{Line: 1, Column: 1}})
+	}
+	for _, rate := range wam2Rates {
+		cfg, image, err := wam2.CompileImage(p, root, rate)
+		if err != nil {
+			refuse(rate, err)
+			break
+		}
+		profile.Images[rate] = len(image)
+		if rate == 48_000 {
+			index, err := wam2.SelectMIDITrack(p, cfg, requestedMIDI)
+			if err != nil {
+				refuse(rate, err)
+			} else {
+				profile.MIDITrack = p.Tracks[index].ID
+			}
+		}
+	}
+	return profile, diagnostics
+}
+
+func checkWAM2Score(path string, inspection scoreInspection, midiTrack string, stdout, stderr io.Writer) int {
+	profile, diagnostics := checkWAM2(inspection.semantic, inspection.root(path), midiTrack)
+	for _, diagnostic := range diagnostics {
+		printCheckDiagnostic(stderr, path, inspection.source, diagnostic)
+	}
+	if len(diagnostics) != 0 {
+		return len(diagnostics)
+	}
+	fmt.Fprintln(stdout, path)
+	fmt.Fprintf(stdout, "  WAM2 profile: %d tracks, MIDI input %s\n", profile.Tracks, profile.MIDITrack)
+	for _, rate := range wam2Rates {
+		fmt.Fprintf(stdout, "    %d Hz image: %d bytes\n", rate, profile.Images[rate])
+	}
+	return 0
 }
 
 // checkBrowser compiles the score as cicada wam2 does, at each rate it exports,

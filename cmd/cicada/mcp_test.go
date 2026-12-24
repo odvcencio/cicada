@@ -353,6 +353,8 @@ func TestMCPToolsReturnTheCommandDocuments(t *testing.T) {
 		{"check", `{}`, true, check("--json")},
 		{"check", `{"score":"main.cicada"}`, false, check("--json", "main.cicada")},
 		{"check", `{"score":"main.cicada","profile":"browser"}`, false, check("--json", "--profile", "browser", "main.cicada")},
+		{"check", `{"score":"main.cicada","profile":"wam2"}`, false, check("--json", "--profile", "wam2", "main.cicada")},
+		{"check", `{"score":"main.cicada","profile":"wam2","midi_track":"missing"}`, true, check("--json", "--profile", "wam2", "--midi-track", "missing", "main.cicada")},
 		{"check", `{"score":"bad.cicada"}`, true, check("--json", "bad.cicada")},
 		{"intents", `{}`, false, func(w io.Writer) error { return intentsCommand([]string{"--json", "--index"}, w) }},
 		{"intents", `{"kinds":["setparam"]}`, false, func(w io.Writer) error { return intentsCommand([]string{"--json", "setparam"}, w) }},
