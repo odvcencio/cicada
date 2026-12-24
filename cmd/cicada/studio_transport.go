@@ -32,8 +32,9 @@ import (
 )
 
 type studioTransport struct {
-	performance     wingbeat.Stage
-	takeInputOpener studioTakeInputOpener
+	wingbeatInventory *studioAudioInventory
+	performance       wingbeat.Stage
+	takeInputOpener   studioTakeInputOpener
 	// healthTicks starts the health frame schedule. Tests replace it with a
 	// manual clock; nil selects a wall-clock ticker.
 	healthTicks       func(period time.Duration) (ticks <-chan time.Time, stop func())
@@ -533,7 +534,6 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 	}
 	preparedConsumed = true
 	t.performance.Reset()
-	stream.ObservePerformance(t.performance.Observe)
 	streamAdopted := false
 	defer func() {
 		if !streamAdopted {
@@ -560,6 +560,11 @@ func (t *studioTransport) startPrepared(index int, scene string, prepared *livep
 		if err != nil {
 			return err
 		}
+	}
+	if native, ok := audio.(*backendStudioAudio); ok && !native.rawOutput {
+		stream.ObservePerformance(func(p liveplay.Performance, l, r []float32) { native.observeWingbeat(&t.performance, p, l, r) })
+	} else {
+		stream.ObservePerformance(t.performance.Observe)
 	}
 	audio.SetMonitor(studioMonitorOptions(t.audioOptions))
 	bound := false

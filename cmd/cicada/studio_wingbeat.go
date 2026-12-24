@@ -48,14 +48,15 @@ type visualCue struct {
 }
 
 type visualJob struct {
-	Live           bool              `json:"live,omitempty"`
-	SampleRate     int64             `json:"sample_rate,omitempty"`
-	ID             string            `json:"id"`
-	State          string            `json:"state"`
-	SourceRevision string            `json:"source_revision"`
-	Look           wingbeat.Look     `json:"look"`
-	Progress       wingbeat.Progress `json:"progress"`
-	Error          string            `json:"error,omitempty"`
+	Input          *wingbeat.InputStatus `json:"input,omitempty"`
+	Live           bool                  `json:"live,omitempty"`
+	SampleRate     int64                 `json:"sample_rate,omitempty"`
+	ID             string                `json:"id"`
+	State          string                `json:"state"`
+	SourceRevision string                `json:"source_revision"`
+	Look           wingbeat.Look         `json:"look"`
+	Progress       wingbeat.Progress     `json:"progress"`
+	Error          string                `json:"error,omitempty"`
 }
 
 type visualArtifact struct {
@@ -66,18 +67,19 @@ type visualArtifact struct {
 }
 
 type visualStatus struct {
-	CanRecord      bool            `json:"can_record"`
-	Schema         string          `json:"schema"`
-	Modes          []string        `json:"modes"`
-	Presets        []string        `json:"presets"`
-	SourceRevision string          `json:"source_revision"`
-	Score          *wingbeat.Score `json:"score"`
-	Playing        bool            `json:"playing"`
-	Frame          wingbeat.Frame  `json:"frame"`
-	Mix            wingbeat.Mix    `json:"mix"`
-	Cue            visualCue       `json:"cue"`
-	Movie          visualJob       `json:"movie"`
-	Artifact       *visualArtifact `json:"artifact,omitempty"`
+	Input          wingbeatInputDevice `json:"input"`
+	CanRecord      bool                `json:"can_record"`
+	Schema         string              `json:"schema"`
+	Modes          []string            `json:"modes"`
+	Presets        []string            `json:"presets"`
+	SourceRevision string              `json:"source_revision"`
+	Score          *wingbeat.Score     `json:"score"`
+	Playing        bool                `json:"playing"`
+	Frame          wingbeat.Frame      `json:"frame"`
+	Mix            wingbeat.Mix        `json:"mix"`
+	Cue            visualCue           `json:"cue"`
+	Movie          visualJob           `json:"movie"`
+	Artifact       *visualArtifact     `json:"artifact,omitempty"`
 }
 
 func (v *wingbeatStudio) close() {
@@ -186,6 +188,11 @@ func (s *studio) wingbeatControl(w http.ResponseWriter, r *http.Request) {
 
 func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 	v := &s.wingbeat
+	if (req.Input != "" || req.InputGain != nil) && req.Mode != "record" {
+		studioPluginError(w, 422, "input", "select Wingbeat input when starting a recording")
+		return
+	}
+	device := s.wingbeatInput(req.Mode == "record" && req.Input != "")
 	// A cue or slider movement must not recompile the project. Status follows
 	// saved sources and export always validates a fresh, pinned snapshot.
 	var score *wingbeat.Score
@@ -281,7 +288,12 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 				refuse(422, "mix", "use mode mix before or during a live recording")
 				return
 			}
-			take, err := s.transport.performance.Record(v.mix)
+			mix, err := device.selection(req)
+			if err != nil {
+				refuse(422, "input", err.Error())
+				return
+			}
+			take, err := s.transport.recordWingbeat(v.mix, mix, device)
 			if err != nil {
 				refuse(500, "record", err.Error())
 				return
@@ -317,9 +329,10 @@ func (s *studio) wingbeatCommand(w http.ResponseWriter, req soundRequest) {
 	}
 	if v.take != nil && v.job.State == "recording" {
 		v.job.Progress, v.job.SampleRate = v.take.Progress()
+		v.job.Input = v.take.InputStatus()
 	}
 	out := visualStatus{
-		CanRecord: !s.browserAudio, Schema: "cicada.wingbeat.v1",
+		Input: device, CanRecord: !s.browserAudio, Schema: "cicada.wingbeat.v1",
 		Modes:   []string{"status", "mix", "open", "perform", "close", "export", "record", "finish", "cancel"},
 		Presets: wingbeat.Presets, SourceRevision: v.revision, Score: v.score, Mix: v.mix,
 		Cue: v.cue, Movie: v.job, Artifact: v.artifact,
@@ -383,6 +396,7 @@ func (v *wingbeatStudio) export(ctx context.Context, done chan struct{}, path st
 		<-take.Done()
 		v.mu.Lock()
 		v.job.Progress, v.job.SampleRate = take.Progress()
+		v.job.Input = take.InputStatus()
 		v.mu.Unlock()
 	}
 	artifact, err := v.writeMovie(ctx, path, job, write)

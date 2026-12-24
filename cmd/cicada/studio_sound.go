@@ -91,6 +91,8 @@ func macroLane(p *project.Project, name string) (project.AutomationLane, bool) {
 }
 
 type soundRequest struct {
+	Input          string             `json:"input,omitempty"`
+	InputGain      *float64           `json:"input_gain,omitempty"`
 	PlanID         string             `json:"plan_id,omitempty"`
 	Resolve        map[int]rackChoice `json:"resolve,omitempty"`
 	Library        bool               `json:"library,omitempty"`
@@ -137,7 +139,7 @@ func (s *studio) soundCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	switch req.Action {
 	case "wingbeat":
-		s.wingbeatCommand(w,req)
+		s.wingbeatCommand(w, req)
 	case "plugins", "inspect_plugin":
 		s.pluginCatalog(w, req)
 	case "rack_files":

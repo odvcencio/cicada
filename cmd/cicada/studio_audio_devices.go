@@ -168,6 +168,7 @@ func (t *studioTransport) audioState() studioAudioState {
 		inventory.Message = err.Error()
 	}
 	t.mu.Lock()
+	t.wingbeatInventory = &inventory
 	options := t.audioOptions
 	if options == (studioAudioOptions{}) {
 		options = defaultStudioAudioOptions()
@@ -314,6 +315,7 @@ func (t *studioTransport) configureAudioAuthorized(ctx context.Context, options 
 	if err := t.checkAudioConfigurationLocked(options); err != nil {
 		return err
 	}
+	t.wingbeatInventory = nil // Permission or the chosen input may have changed.
 	previousOptions := normalizeStudioAudioOptions(t.audioOptions)
 	if options.VocoderEnabled && t.audio != nil && !validMonitorRate(t.audio.Snapshot().SampleRate) {
 		return fmt.Errorf("vocoder monitoring needs a sample rate between 16 and 192 kHz")
@@ -387,6 +389,9 @@ func (t *studioTransport) checkAudioConfigurationLocked(options studioAudioOptio
 	}
 	if t.audio != nil && t.audio.Armed() && routeChanged {
 		return fmt.Errorf("disarm capture before changing audio devices")
+	}
+	if t.performance.RecordingInput() && (routeChanged || options.RecordingOffsetMS != previous.RecordingOffsetMS) {
+		return fmt.Errorf("finish or discard the Wingbeat input recording before changing audio devices or timing")
 	}
 	if t.audio != nil && t.audio.Armed() && options.RecordingOffsetMS != previous.RecordingOffsetMS {
 		return fmt.Errorf("finish the take before changing recording timing correction")

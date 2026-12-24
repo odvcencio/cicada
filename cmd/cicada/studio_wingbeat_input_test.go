@@ -1,0 +1,270 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"io"
+	"math"
+	"os"
+	"strconv"
+	"testing"
+	"time"
+
+	"m31labs.dev/cicada/host/capture"
+	"m31labs.dev/cicada/host/liveplay"
+	"m31labs.dev/cicada/internal/audiobackend"
+	"m31labs.dev/cicada/internal/wingbeat"
+)
+
+// Use the built-in calibration signal as the program on the left. The
+// right channel in the movie contains only the selected microphone.
+type wingbeatProbe struct {
+	dev            *backendStudioAudio
+	stage          *wingbeat.Stage
+	runner         *capture.LoopbackRunner
+	signal, silent []float32
+}
+
+func (p *wingbeatProbe) Read(dst []byte) (int, error) {
+	a := p.dev
+	n := len(dst) / 8
+	if n > len(p.signal) {
+		return 0, io.ErrShortBuffer
+	}
+	clear(p.signal)
+	if p.runner != nil {
+		p.runner.Capture(a.periodClock, a.periodInput)
+		p.runner.Render([][]float32{p.signal[:n]})
+	}
+	clear(dst)
+	for i, v := range p.signal[:n] {
+		binary.LittleEndian.PutUint32(dst[8*i:], math.Float32bits(v))
+	}
+	for start := 0; start < n; start += 256 {
+		end := min(start+256, n)
+		a.observeWingbeat(p.stage, liveplay.Performance{Rate: a.actual.SampleRate}, p.signal[start:end], p.silent[start:end])
+	}
+	return len(dst), nil
+}
+
+// Follow QuickTime chunk offsets instead of assuming PCM placement.
+func inputMovieChannels(t *testing.T, data []byte, rate int, samples int64) ([]float32, []float32) {
+	t.Helper()
+	off := bytes.LastIndex(data, []byte("co64"))
+	if off < 0 || !bytes.Contains(data, []byte("lpcm")) {
+		t.Fatal("missing live sample tables")
+	}
+	table := data[off+8:]
+	count := int(binary.BigEndian.Uint32(table))
+	step := int64(rate / wingbeat.FPS)
+	if int64(count) != (samples+step-1)/step {
+		t.Fatal("misaligned pictures", count, samples)
+	}
+	var l, r []float32
+	for i := 0; i < count; i++ {
+		pos := binary.BigEndian.Uint64(table[4+8*i:])
+		for range min(step, samples-int64(i)*step) {
+			l = append(l, math.Float32frombits(binary.LittleEndian.Uint32(data[pos:])))
+			r = append(r, math.Float32frombits(binary.LittleEndian.Uint32(data[pos+4:])))
+			pos += 8
+		}
+	}
+	return l, r
+}
+
+func TestWingbeatDeviceRates(t *testing.T) {
+	devices := []studioAudioDeviceInfo{
+		{Inputs: 2, DefaultInput: true, SampleRate: 48000},
+		{Outputs: 2, DefaultOutput: true, SampleRate: 44100},
+		{ID: "other", Outputs: 2, SampleRate: 48000},
+	}
+	var d wingbeatInputDevice
+	if m := d.fromDevices(devices, studioAudioOptions{}, "windows"); m.Channels != 0 || m.Reason == "" {
+		t.Fatal(m)
+	}
+	if m := d.fromDevices(devices, studioAudioOptions{OutputDevice: "other"}, "windows"); m.Channels != 2 || m.Reason != "" {
+		t.Fatal(m)
+	}
+	if m := d.fromDevices(devices, studioAudioOptions{}, "darwin"); m.Channels != 2 || m.Reason != "" {
+		t.Fatal(m)
+	}
+}
+
+func TestMCPWingbeatInput(t *testing.T) {
+	agentProject(t)
+	b := openBindingSession(t)
+	v := b.visual("", "")
+	req := map[string]any{"action": "wingbeat", "mode": "record", "input": "mono2", "input_gain": .5, "source_revision": v.SourceRevision}
+	b.refuse(req, "input")
+	a := &backendStudioAudio{actual: audiobackend.Format{CaptureChannels: 2, SampleRate: 48000, FramesPerPeriod: 480}, pcm: make([]byte, 480*8), inputName: "Interface"}
+	tr := b.s.transport
+	tr.mu.Lock()
+	tr.audioNull = false
+	tr.audioBackend = string(audiobackend.Tymbal)
+	tr.audioOptions = defaultStudioAudioOptionsFor(audiobackend.Tymbal)
+	tr.audioOptions.InputEnabled = true
+	tr.audio = a
+	tr.mu.Unlock()
+	t.Cleanup(func() { tr.mu.Lock(); tr.audio = nil; tr.mu.Unlock() })
+	a.reader = &wingbeatProbe{dev: a, stage: &tr.performance, signal: make([]float32, 480), silent: make([]float32, 480)}
+	a.playing.Store(true)
+	a.SetMonitor(studioAudioMonitor{Muted: true})
+	if got := b.visual("", "").Input; got.Channels != 2 || got.Name != "Interface" {
+		t.Fatal(got)
+	}
+	req["input_gain"] = 3.
+	b.refuse(req, "input")
+	req["input_gain"] = .5
+	b.call("studio_sound", req)
+	active := b.visual("", "")
+	if in := active.Movie.Input; in == nil || in.Source != "mono2" || in.Gain != .5 {
+		t.Fatal(in)
+	}
+	opts := tr.audioOptions
+	opts.InputDevice = "changed"
+	if tr.checkAudioConfigurationLocked(opts) == nil {
+		t.Fatal("device could change during capture")
+	}
+	in, out := [][]float32{make([]float32, 480), make([]float32, 480)}, [][]float32{make([]float32, 480), make([]float32, 480)}
+	in[0][20], in[1][340] = .75, .5
+	for i := 0; i < 4; i++ {
+		a.captureInput(capture.Block{SampleRate: 48000, Frames: 480, DeviceEpoch: 1, InputLatencyValid: true, OutputLatencyValid: true, InputLatencyNano: 2000000}, in)
+		if err := a.renderPeriod(in, out); err != nil {
+			t.Fatal(err)
+		}
+		if out[0][340] != 0 || out[1][340] != 0 {
+			t.Fatal("changed muted monitor")
+		}
+	}
+	b.visual("finish", active.Movie.ID)
+	done := b.awaitVisual(10*time.Second, func(v visualStatus) bool { return v.Movie.State == "ready" })
+	if d := done.Movie.Input; d == nil || d.Timing != "reported" || d.Advance != 96 || d.Peak != .25 {
+		t.Fatal(d)
+	}
+	data, err := os.ReadFile(done.Artifact.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, r := inputMovieChannels(t, data, 48000, 1920)
+	for i := range l {
+		var want float32
+		if i%480 == 244 {
+			want = .25
+		}
+		if l[i] != want || r[i] != want {
+			t.Fatal("wrong channel, gain or timing", i, l[i], r[i])
+		}
+	}
+}
+
+func TestWingbeatDeviceInput(t *testing.T) {
+	if os.Getenv("CICADA_WINGBEAT_LOOPBACK") != "1" {
+		t.Skip("enable physical input and acoustic calibration with CICADA_WINGBEAT_LOOPBACK=1")
+	}
+	opt := defaultStudioAudioOptionsFor(audiobackend.Tymbal)
+	opt.InputEnabled, opt.MonitorMuted = true, true
+	name := string(audiobackend.Tymbal)
+	if os.Getenv("CICADA_WINGBEAT_PERMISSION") == "1" {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
+		defer cancel()
+		if err := requestStudioInputAccess(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rate, err := studioAudioSampleRate(name, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stage wingbeat.Stage
+	cfg := capture.LoopbackConfig{SampleRate: rate, Order: 14, LeadInMS: 400, TailMS: 450, Amplitude: .05}
+	runner, err := capture.NewLoopbackRunner(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &wingbeatProbe{runner: runner, stage: &stage}
+	dev, err := openStudioRecordingAudio(p, opt, name, rate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	a := dev.(*backendStudioAudio)
+	if a.actual.CaptureChannels < 1 {
+		t.Fatal("no native input")
+	}
+	n := a.actual.FramesPerPeriod
+	p.dev, p.signal, p.silent = a, make([]float32, n), make([]float32, n)
+	// Apply a previous measurement only to this test, never to Studio's
+	// saved device settings. Verify against another physical round trip.
+	offset := os.Getenv("CICADA_WINGBEAT_OFFSET_MS")
+	if offset != "" {
+		opt.RecordingOffsetMS, err = strconv.ParseFloat(offset, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	take, err := stage.RecordInput(wingbeat.DefaultMix(), &wingbeat.InputMix{Source: "mono1", Gain: 1, OffsetMS: opt.RecordingOffsetMS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer take.Close()
+	if err = a.Play(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for !runner.Done() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond * 10)
+	}
+	a.Pause()
+	take.Stop()
+	if !runner.Done() {
+		t.Fatal("device stalled", a.Err())
+	}
+	out, err := os.CreateTemp(t.TempDir(), "loopback-*.mov")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = take.Movie(t.Context(), out, nil)
+	closeErr := out.Close()
+	if err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+	data, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress, _ := take.Progress()
+	left, mic := inputMovieChannels(t, data, rate, progress.Samples)
+	var peak float32
+	for _, v := range mic {
+		peak = max(peak, v, -v)
+	}
+	status := take.InputStatus()
+	t.Logf("%s %d Hz period %d, captured %d samples / %d pictures, timing %s advance %d, dropouts %d, input peak %.5f", a.actual.Host, rate, n, len(mic), progress.Frames, status.Timing, status.Advance, status.Dropouts, peak)
+	probe := capture.GenerateMLS(cfg.Order, cfg.Amplitude)
+	start := rate * cfg.LeadInMS / 1000
+	for i, x := range probe {
+		if math.Abs(float64(left[start+i]-mic[start+i]-x)) > 1e-6 {
+			t.Fatal("program moved in movie", i)
+		}
+	}
+	r, err := runner.Result()
+	if err != nil {
+		t.Fatalf("program and movie clock verified, acoustic round trip unverified: %v", err)
+	}
+	t.Logf("acoustic round trip %.3f ms, SNR %.1f dB", r.TotalMS, r.SNRDB)
+	// Include negative residuals by starting 100 ms before the program.
+	from := start - rate/10
+	aligned, err := capture.AnalyzeLoopback(cfg, probe, mic[from:], nil, 0)
+	if err != nil {
+		t.Fatal("no reliable return in decoded movie", err)
+	}
+	residual := aligned.TotalFrames - int64(rate/10)
+	t.Logf("decoded movie residual %d frames (%.3f ms)", residual, float64(residual)*1000/float64(rate))
+	if offset != "" && math.Abs(float64(residual)) > float64(n) {
+		t.Fatalf("calibrated residual exceeds one %d-frame device period", n)
+	}
+	if residual != r.TotalFrames-int64(status.Advance) {
+		t.Fatal("movie shift differs from measured timing")
+	}
+}

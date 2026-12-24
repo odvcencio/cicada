@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"m31labs.dev/cicada/host/capture"
+	"m31labs.dev/cicada/host/liveplay"
 	"m31labs.dev/cicada/internal/audiobackend"
+	"m31labs.dev/cicada/internal/wingbeat"
 	"m31labs.dev/cicada/kernel/fx/ampcab"
 )
 
@@ -255,6 +257,9 @@ type backendStudioAudio struct {
 	engineFrame           int64  // callback owned
 	currentSource         *studioRenderSource
 	periodCapture         *capture.Recorder
+	periodClock           capture.Block
+	periodInput           [][]float32
+	inputCursor           int
 	periodPlaying         bool
 	timingSeen            bool
 	requestedPeriodFrames int
@@ -307,6 +312,7 @@ func (a *backendStudioAudio) captureInput(b capture.Block, input [][]float32) {
 	a.periodPlaying = a.playing.Load()
 	a.periodCapture = a.armed.Load()
 	b.EngineEpoch, b.EngineFrame = a.engineEpoch, a.engineFrame
+	a.periodClock = b
 	if a.periodCapture != nil && a.periodPlaying {
 		// Keep the selected instrument input dry. A mono selection is duplicated
 		// in the retained stereo take so its reamp matches the monitored source.
@@ -330,6 +336,13 @@ func (a *backendStudioAudio) adoptSource() {
 		a.currentSource = source
 		a.engineEpoch, a.engineFrame = source.epoch, 0
 	}
+}
+
+// A native device period can contain several player blocks. Consume the
+// matching input slice once per block, before any amp or headphone monitor.
+func (a *backendStudioAudio) observeWingbeat(s *wingbeat.Stage, p liveplay.Performance, l, r []float32) {
+	s.ObserveInput(p, l, r, a.periodClock, a.inputSession.Load(), a.periodInput, a.inputCursor)
+	a.inputCursor += len(l)
 }
 
 func (a *backendStudioAudio) renderPeriod(input, output [][]float32) error {
@@ -388,11 +401,13 @@ func (a *backendStudioAudio) renderPeriod(input, output [][]float32) error {
 	for ch := range min(len(output), 2) {
 		tail[ch] = output[ch][delay:]
 	}
+	a.periodInput, a.inputCursor = input, delay
 	if frames > 0 && a.rawOutput {
 		err = renderLivePlayPeriod(reader, a.pcm, tail[:min(len(output), 2)])
 	} else if frames > 0 {
 		err = renderStudioAudioPeriod(reader, a.pcm, nil, tail[:min(len(output), 2)], studioMutedMonitor)
 	}
+	a.periodInput = nil
 	if follower != nil && frames == 0 && monitor.amp != nil {
 		_ = monitor.amp.SetParams(follower.initial)
 	}

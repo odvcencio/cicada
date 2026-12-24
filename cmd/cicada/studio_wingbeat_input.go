@@ -1,0 +1,123 @@
+package main
+
+import (
+	"fmt"
+	"runtime"
+
+	"m31labs.dev/cicada/internal/audiobackend"
+	"m31labs.dev/cicada/internal/wingbeat"
+)
+
+type wingbeatInputDevice struct {
+	Name     string  `json:"name,omitempty"`
+	Channels int     `json:"channels"`
+	OffsetMS float64 `json:"offset_ms"`
+	Reason   string  `json:"reason,omitempty"`
+	route    string
+}
+
+// Discovery is read-only. Only Studio's normal audio settings flow can
+// request microphone permission or enable a native input device.
+func (s *studio) wingbeatInput(refresh bool) wingbeatInputDevice {
+	t := s.transport
+	t.mu.Lock()
+	opts, name := t.audioOptions, t.selectedAudioBackend()
+	a, _ := t.audio.(*backendStudioAudio)
+	cached := t.wingbeatInventory
+	t.mu.Unlock()
+	d := wingbeatInputDevice{OffsetMS: opts.RecordingOffsetMS, route: opts.InputDevice}
+	if s.browserAudio || name != string(audiobackend.Tymbal) {
+		d.Reason = "Choose native audio to record an input"
+		return d
+	}
+	if !opts.InputEnabled {
+		d.Reason = "Enable input in Studio audio settings"
+		return d
+	}
+	if a != nil {
+		d.Name, d.Channels = a.inputName, a.actual.CaptureChannels
+		if d.Channels == 0 {
+			d.Reason = "No input is open. Check Studio audio settings"
+		}
+		return d
+	}
+	// Share explicit Audio device refreshes. Slider moves and status polls
+	// reuse the inventory. Always recheck before arming a physical input.
+	if cached == nil || refresh {
+		inv, err := enumerateStudioAudio(name)
+		if err != nil {
+			d.Reason = "Cannot read Studio input devices"
+			return d
+		}
+		t.mu.Lock()
+		if t.wingbeatInventory == cached {
+			t.wingbeatInventory = &inv
+		}
+		t.mu.Unlock()
+		cached = &inv
+	}
+	inv := cached
+	if inv.InputAccess != audiobackend.InputAccessGranted {
+		d.Reason = "Allow microphone access in Studio audio settings"
+		return d
+	}
+	return d.fromDevices(inv.Devices, opts, runtime.GOOS)
+}
+
+// Catch mismatched Windows shared-mode rates before arming a set. Core
+// Audio can convert input rates, so the restriction is backend-specific.
+func (d wingbeatInputDevice) fromDevices(devices []studioAudioDeviceInfo, opts studioAudioOptions, goos string) wingbeatInputDevice {
+	var in, out int
+	for _, dev := range devices {
+		if dev.Inputs > 0 && ((opts.InputDevice == "" && dev.DefaultInput) || (opts.InputDevice != "" && dev.ID == opts.InputDevice)) {
+			d.Name, d.Channels = dev.Name, min(2, dev.Inputs)
+			in = dev.SampleRate
+		}
+		if dev.Outputs > 0 && ((opts.OutputDevice == "" && dev.DefaultOutput) || (opts.OutputDevice != "" && dev.ID == opts.OutputDevice)) {
+			out = dev.SampleRate
+		}
+	}
+	if d.Channels == 0 {
+		d.Reason = "No recording input is available"
+	} else if goos == "windows" && in > 0 && out > 0 && in != out {
+		d.Reason = fmt.Sprintf("Match Windows audio rates. Input %d Hz, output %d Hz", in, out)
+		d.Channels = 0
+	}
+	return d
+}
+
+func (d wingbeatInputDevice) selection(req soundRequest) (*wingbeat.InputMix, error) {
+	if req.Input == "" {
+		if req.InputGain != nil {
+			return nil, fmt.Errorf("input_gain needs an explicit input channel")
+		}
+		return nil, nil
+	}
+	mix := wingbeat.InputMix{Source: req.Input, Gain: 1, OffsetMS: d.OffsetMS}
+	if req.InputGain != nil {
+		mix.Gain = float32(*req.InputGain)
+	}
+	if err := mix.Validate(); err != nil {
+		return nil, err
+	}
+	if d.Reason != "" {
+		return nil, fmt.Errorf("%s", d.Reason)
+	}
+	if d.Channels == 0 || d.Channels < 2 && req.Input != "mono1" {
+		return nil, fmt.Errorf("selected input %s is unavailable on the current device", req.Input)
+	}
+	return &mix, nil
+}
+
+func (t *studioTransport) recordWingbeat(m wingbeat.Mix, in *wingbeat.InputMix, d wingbeatInputDevice) (*wingbeat.Take, error) {
+	if in == nil {
+		return t.performance.Record(m)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	opts := t.audioOptions
+	if !opts.InputEnabled || opts.InputDevice != d.route || opts.RecordingOffsetMS != d.OffsetMS {
+		return nil, fmt.Errorf("audio settings changed, refresh Wingbeat")
+	}
+	return t.performance.RecordInput(m, in)
+}

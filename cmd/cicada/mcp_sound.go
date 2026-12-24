@@ -27,6 +27,8 @@ func soundTool() mcpTool {
 	for _, name := range []string{"score", "studio_url", "plan_id", "macro", "rack_id", "binding_id", "plugin_key", "plugin_id", "mode", "query", "preset", "take_id", "track", "preset_a", "preset_b"} {
 		fields[name] = map[string]any{"type": "string"}
 	}
+	fields["input"] = map[string]any{"enum": []string{"mono1", "mono2", "stereo"}}
+	fields["input_gain"] = map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": 2}
 	fields["position"] = map[string]any{"type": "number", "minimum": 0, "maximum": 1}
 	fields["smooth_ms"] = map[string]any{"type": "number", "minimum": 0, "maximum": 10000}
 	fields["curve"] = map[string]any{"enum": []string{"linear", "exp"}}
