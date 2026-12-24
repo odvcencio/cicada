@@ -429,7 +429,7 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("GET /api/instrument-pack/preview", s.samplePackPreview)
 	mux.HandleFunc("POST /api/instrument-pack/import-sfz", s.importSFZPack)
 	mux.HandleFunc("POST /api/instrument-pack/prepare-acoustic", s.prepareAcousticPack)
-	mux.HandleFunc("POST /api/arrange/place-audio", s.admitStudioWrite("place-audio", s.placeAudioFile))
+	mux.HandleFunc("POST /api/arrange/place-audio", s.placeSongAudio)
 	mux.HandleFunc("POST /api/undo", s.admitStudioWrite("undo", s.undo))
 	mux.HandleFunc("POST /api/redo", s.admitStudioWrite("redo", s.redo))
 	mux.HandleFunc("POST /api/history/{id}/revert", s.admitStudioWrite("revert", s.revertHistory))
