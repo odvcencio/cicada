@@ -687,20 +687,35 @@ measure pitch in the rendered audio.
    arrows to morph, Space to play or pause and Escape to return. Move
    the pointer to reveal **Exit performance**. If the host blocks
    fullscreen, the performance fills the Studio window.
-3. Choose **Record set** before pressing **Play** or during playback.
+3. Leave **Record** on **Playback only** to exclude external sound.
+   For a mic or instrument, enable input in **Audio** and apply the
+   settings. In Wingbeat, choose **Playback + input 1**, **Playback +
+   input 2** or **Playback + stereo**. Set **Input gain** for the movie.
+   A single input plays in both channels. Stereo keeps left and right.
+4. Choose **Record set** before pressing **Play** or during playback.
    Close Wingbeat to launch clips and adjust racks. The red dot on its
    button stays on. Reopen Wingbeat to change the blend or presets.
    Pause and resume to skip a break. Loops and jumps stay in the movie.
-4. Let the last effects ring out, then choose **Finish & export**.
+5. Let the last effects ring out, then choose **Finish & export**.
    Playback can continue. Choose **Download MOV** when ready. Studio
    also keeps the file in `exports/` beside the score.
 
 **Record set** captures the native player’s stereo output after hosted
-plugins, with the visual changes you made. It excludes microphone
-monitoring, pauses and time with the transport stopped. Keep Studio
-open and use one sample rate throughout. The separate browser audio
-engine cannot record a set. **Discard** asks for confirmation before
-dropping the current recording.
+plugins, with the visual changes you made. A selected input adds the
+dry signal once. Muting the headphone monitor still records it. Monitor
+gain, amp and vocoder settings affect listening only. Use headphones
+to keep the backing out of a live microphone.
+
+The input meter shows the selected signal after gain. Wingbeat uses
+device timing and the recording offset from **Audio**. Positive offsets
+move late input earlier. **Device latency unknown** means only the
+callback period and manual offset are available. Check a loopback
+recording before a show. Finish or discard before changing devices,
+buffer size or timing.
+
+Keep Studio open. Time with playback paused or stopped stays out of
+the movie. The separate browser audio engine cannot record a set.
+**Discard** asks for confirmation before dropping the current recording.
 
 **Export video** renders the saved arrangement at 48 kHz with a
 three-second tail. Choose **Sweep to B** first for a gradual change

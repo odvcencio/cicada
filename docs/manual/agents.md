@@ -2541,6 +2541,28 @@ from status. Send the following calls to `studio_sound`.
 {"action":"wingbeat","mode":"record","source_revision":"<source_revision>"}
 ```
 
+The call above excludes all device input. To include a microphone or
+instrument, first read `input.channels`, `input.name`, `input.offset_ms`
+and any `input.reason`. Zero channels means the user needs to check
+**Audio** in Studio. The agent cannot grant microphone access. With
+permission and an enabled device, explicitly select a dry input.
+
+```json
+{"action":"wingbeat","mode":"record","source_revision":"<source_revision>","input":"mono1","input_gain":0.7}
+```
+
+`mono1` and `mono2` copy one channel to both sides. `stereo` keeps both.
+The last two options require two channels. `input_gain` defaults to 1,
+must exceed 0 and may reach 2. Monitoring is independent. A missing
+channel or invalid gain returns `input`. Select the source and gain
+when arming the take.
+
+Read `movie.input` for the recorded source, gain, peak, dropouts and
+`advance_frames`. Positive values move input earlier. `timing` starts
+at `waiting` and becomes `timestamps`, `reported` or `period`. The last
+means the device gave no usable latency mapping. The manual recording
+offset still applies. None of these labels proves acoustic alignment.
+
 Save `movie.id`. With `movie.state` of `recording`, use `studio_transport`
 to play, launch scenes or trigger slots. Use `studio_sound` to change
 rack parameters or send Wingbeat `mix` calls. Watch `frame.live` and
@@ -2560,8 +2582,8 @@ leaves the take armed. After the last sound, send the original ID.
 
 The state moves to `rendering`. The live movie uses the native player's
 32-bit float stereo output after hosted processing, including jumps,
-loops and visual mix moves. It excludes microphone monitoring and
-paused time. Keep one player rate divisible by 30 throughout the set.
+loops, visual mix moves and any selected dry input. It excludes
+monitor effects and paused time. Keep one player rate divisible by 30 throughout the set.
 An empty recording, lost audio block or rate change fails the take.
 Closing the panel keeps recording. Quitting Studio cancels it.
 

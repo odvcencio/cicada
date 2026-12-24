@@ -77,6 +77,9 @@ test(
     await page.locator('[aria-controls="wingbeat"]').click();
     await page.locator("#wb-frame[src]").waitFor();
     const record = page.locator("#wb-record");
+    const source = page.locator("#wb-input");
+    assert.equal(await source.inputValue(), "");
+    assert.equal(await source.isDisabled(), true);
     await record.click();
     await page.locator("#wb-status", { hasText: "Armed" }).waitFor();
     assert.equal(agent().movie.state, "recording");
@@ -166,6 +169,49 @@ test(
     await page.locator("#wb-status", { hasText: "Cancelled" }).waitFor();
     assert.equal(agent().artifact.id, artifact.id);
     assert.deepEqual(fs.readFileSync(path.join(cwd, "main.cicada")), score);
+    // The null transport has no physical input. Exercise the UI separately
+    // with a two-channel inventory and inspect the outgoing record request.
+    const fixture = agent();
+    fixture.input = { name: "Studio interface", channels: 2, offset_ms: 0 };
+    let posted;
+    await page.route("**/api/wingbeat", async (route) => {
+      if (route.request().method() === "POST") {
+        posted = route.request().postDataJSON();
+        fixture.movie = {
+          ...fixture.movie,
+          state: "recording",
+          live: true,
+          input: {
+            source: posted.input,
+            gain: posted.input_gain,
+            timing: "reported",
+            advance_frames: 96,
+            peak: 0.4,
+            dropouts: 0,
+          },
+        };
+        fixture.cue.recording = true;
+      }
+      await route.fulfill({ json: fixture });
+    });
+    await page.locator("#wb-input:enabled").waitFor();
+    await source.selectOption("mono2");
+    await page.locator("#wb-gain").fill("65");
+    await record.click();
+    await page.locator("#wb-meter").waitFor();
+    assert.equal(posted.input, "mono2");
+    assert.equal(posted.input_gain, 0.65);
+    assert.equal(await source.isDisabled(), true);
+    assert.match(await page.locator("#wb-device").textContent(), /Shift -96 samples/);
+    if (env.CICADA_WINGBEAT_INPUT_UI)
+      await page.locator("#wingbeat").screenshot({ path: env.CICADA_WINGBEAT_INPUT_UI });
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.locator("#wb-source").evaluate((el) => el.scrollWidth <= el.clientWidth));
+    fixture.movie.state = "cancelled";
+    fixture.cue.recording = false;
+    await page.locator("#wb-input:enabled").waitFor();
+    assert.equal(await source.inputValue(), "");
+    assert.equal(await page.locator("#wb-gain").isVisible(), false);
     assert.deepEqual(errors, []);
   },
 );

@@ -1,5 +1,5 @@
 /* The projector keeps its own dark backdrop in either Studio theme. */
-.shell #wingbeat { width:min(1020px,96vw,calc((90dvh - 184px) * 16 / 9)); min-width:min(96vw,450px); top:50%; transform:translate(-50%,-50%); max-height:96dvh; }
+.shell #wingbeat { width:min(1020px,96vw,calc((92dvh - 230px) * 16 / 9)); min-width:min(96vw,450px); top:50%; transform:translate(-50%,-50%); max-height:96dvh; }
 .shell #wingbeat .shell-dialog__body { padding:0; }
 #wingbeat .shell-dialog__bar h2 { display:flex; align-items:center; gap:9px; }
 #wingbeat .shell-dialog__bar h2:before { content:""; width:21px; height:21px; background:var(--mint); mask:var(--brand-mark) center/contain no-repeat; }
@@ -26,6 +26,16 @@
 #wb-position { flex:1; min-width:60px; width:100%; margin:0; padding:0; cursor:ew-resize; accent-color:var(--mint); }
 #wb-amount { color:var(--text); min-width:4ch; text-align:right; font-variant-numeric:tabular-nums; }
 #wingbeat #wb-play { color:#061d1e; background:var(--mint); border:0; min-width:89px; padding:9px 12px; font-weight:650; }
+#wb-source,#wb-source label { display:flex; align-items:center; gap:10px; flex-direction:row; }
+#wb-source { padding:10px 18px; background:var(--panel); border-top:1px solid var(--border); gap:18px; flex-wrap:wrap; }
+#wb-source label { margin:0; color:var(--muted); font-weight:550; font-size:13px; }
+#wb-source select { background:var(--raised); color:var(--text); border:1px solid var(--border); border-radius:5px; padding:6px 9px; }
+#wb-source [hidden] { display:none; }
+#wb-gain { margin:0; padding:0; width:105px; accent-color:var(--mint); }
+#wb-gain-value { min-width:4ch; font-variant-numeric:tabular-nums; }
+#wb-device { color:var(--muted); flex:1 1 145px; font-size:12px; text-align:right; overflow-wrap:anywhere; }
+#wb-device.warning { color:var(--amber); }
+#wb-meter { width:72px; height:13px; }
 #wb-delivery { border-top:1px solid var(--border); background:var(--chrome); font-size:12px; flex-wrap:wrap; gap:10px 14px; }
 #wb-delivery #wb-sweep { width:15px; height:15px; margin:0; accent-color:var(--mint); }
 #wb-delivery #wb-status { flex:1; min-width:130px; color:var(--muted); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
@@ -41,13 +51,14 @@
 #wingbeat :is(button,select,a,input):focus-visible { outline:2px solid var(--mint); outline-offset:2px; }
 #wb-leave { display:none; }
 .shell #wingbeat.perform { inset:0; transform:none; width:100vw; height:100dvh; max-height:none; border:0; border-radius:0; background:#02050e; }
-#wingbeat.perform :is(.shell-dialog__bar,#wb-controls,#wb-delivery,#wb-top,#wb-readout) { display:none; }
+#wingbeat.perform :is(.shell-dialog__bar, #wb-source,#wb-controls,#wb-delivery,#wb-top,#wb-readout) { display:none; }
 #wingbeat.perform :is(.shell-dialog__body,#wb-panel,#wb-stage) { height:100%; width:100%; padding:0; overflow:hidden; }
 #wingbeat.perform #wb-leave { display:block; position:absolute; right:3%; top:4%; }
 #wingbeat.perform #wb-stage.quiet { cursor:none; }
 #wingbeat.perform #wb-stage.quiet #wb-leave { opacity:0; }
 @media (max-width:720px), (max-height:620px) {
- #wb-controls,#wb-delivery { padding:9px 12px; gap:9px; }
+ #wb-device { text-align:left; }
+ #wb-controls,#wb-source,#wb-delivery { padding:9px 12px; gap:9px; }
  #wb-blend { order:4; flex-basis:100%; }
  #wb-controls .wb-preset { flex:1; }
  #wb-controls select { flex:1; min-width:64px; padding:6px 4px; }

@@ -10,7 +10,16 @@ type Frame = {
   live?: boolean;
   plugins?: number;
 };
+type RecordedInput = {
+  source: string;
+  gain: number;
+  timing: string;
+  advance_frames: number;
+  peak: number;
+  dropouts: number;
+};
 type Status = {
+  input: { name?: string; channels: number; reason?: string; offset_ms: number };
   score: { title: string };
   presets: string[];
   mix: Mix;
@@ -20,6 +29,7 @@ type Status = {
   can_record: boolean;
   frame: Frame;
   movie: {
+    input?: RecordedInput;
     id: string;
     state: string;
     error?: string;
@@ -49,6 +59,9 @@ function mountWingbeat(dialog: HTMLElement) {
     presetB = node<HTMLSelectElement>("preset-B");
   const position = node<HTMLInputElement>("position"),
     sweep = node<HTMLInputElement>("sweep");
+  const input = node<HTMLSelectElement>("input"),
+    gain = node<HTMLInputElement>("gain"),
+    meter = node<HTMLMeterElement>("meter");
   const download = node<HTMLAnchorElement>("download"),
     record = node<HTMLButtonElement>("record"),
     render = node<HTMLButtonElement>("export");
@@ -132,6 +145,46 @@ function mountWingbeat(dialog: HTMLElement) {
     else trigger?.removeAttribute("aria-label");
   }
 
+  function showInput(doc: Status) {
+    const device = doc.input;
+    const captured = recording ? doc.movie.input : undefined;
+    for (const option of Array.from(input.options)) {
+      option.disabled = option.value !== "" && device.channels < (option.value === "mono1" ? 1 : 2);
+    }
+    if (recording) {
+      input.value = captured?.source || "";
+      gain.value = String(Math.round((captured?.gain ?? 1) * 100));
+    } else if (input.selectedOptions[0]?.disabled) input.value = "";
+    input.disabled = recording || command || !device.channels;
+    gain.disabled = recording || command;
+    node("gain-label").hidden = !input.value;
+    node("gain-value").textContent = gain.value + "%";
+    meter.hidden = !captured;
+    meter.value = captured?.peak || 0;
+    const info = node("device");
+    let text = device.reason || device.name || "Studio input";
+    let warn = false;
+    if (captured) {
+      const parts = [text];
+      if (captured.timing === "period") {
+        parts.push("Device latency unknown");
+        warn = true;
+      }
+      if (captured.advance_frames) parts.push("Shift " + -captured.advance_frames + " samples");
+      if (captured.dropouts) {
+        parts.push("Dropouts " + captured.dropouts);
+        warn = true;
+      }
+      if (captured.peak >= 1) {
+        parts.push("Input overload");
+        warn = true;
+      }
+      text = parts.join(" · ");
+    } else if (input.value) text += " · Dry signal";
+    info.classList.toggle("warning", warn);
+    info.textContent = info.title = text;
+  }
+
   function movieStatus(doc: Status) {
     const job = doc.movie,
       p = job.progress;
@@ -158,6 +211,7 @@ function mountWingbeat(dialog: HTMLElement) {
       JSON.stringify(active.mix) !== JSON.stringify(doc.mix)
     )
       dirty = true;
+    if (active?.movie.state === "recording" && doc.movie.state !== "recording") input.value = "";
     active = doc;
     node("title").textContent = doc.score.title || "Untitled";
     showPlay(doc.playing);
@@ -177,6 +231,7 @@ function mountWingbeat(dialog: HTMLElement) {
       p = job.progress;
     const running = job.state === "rendering";
     indicate(job.state === "recording");
+    showInput(doc);
     render.textContent = recording
       ? discardID === job.id
         ? "Confirm discard"
@@ -245,12 +300,16 @@ function mountWingbeat(dialog: HTMLElement) {
     }
     discardID = "";
     clearTimeout(discardTimer);
-    command = render.disabled = record.disabled = true;
+    command = render.disabled = record.disabled = input.disabled = gain.disabled = true;
     epoch++;
     const payload = live
       ? recording
         ? { mode: "finish", take_id: job.id }
-        : { mode: "record", source_revision: active.source_revision }
+        : {
+            mode: "record",
+            source_revision: active.source_revision,
+            ...(input.value ? { input: input.value, input_gain: Number(gain.value) / 100 } : {}),
+          }
       : recording || job.state === "rendering"
         ? { mode: "cancel", take_id: job.id }
         : {
@@ -383,7 +442,10 @@ function mountWingbeat(dialog: HTMLElement) {
     e.stopImmediatePropagation();
   }
 
-  for (const control of [presetA, presetB, position, sweep])
+  input.onchange = gain.oninput = () => {
+    if (active) showInput(active);
+  };
+  for (const control of [presetA, presetB, position, sweep, input, gain])
     control.setAttribute("data-studio-view-control", "");
   for (const control of [presetA, presetB, position]) control.addEventListener("input", adjust);
   play.onclick = transport;
