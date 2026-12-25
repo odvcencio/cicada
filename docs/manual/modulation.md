@@ -60,6 +60,29 @@ Sources default to `loop = wrap`, which restarts them at the song loop. Set
 the authored rate by more than 10%. The envelope follower resets at load,
 seek, and loop wrap.
 
+## Rhythmic effects
+
+In Studio, select a track and open **Device → Rhythmic effects**. Pick a
+different track to trigger ducking, or set a cycle for gate, tremolo or
+auto-pan. The gate closes for half a cycle with short ramps. Tremolo fades
+smoothly down and back. Neither raises the level above its starting value.
+Auto-pan sweeps around the saved pan position and stops at the stereo limits.
+
+Agents can use one `rhythmfx` intent per movement in `cicada apply`. For
+the tracks above, try these inside the envelope’s `intents` array.
+
+```json
+[
+  {"kind":"rhythmfx","effect":"duck","track":"lead","sidechain":"beat","name":"pump"},
+  {"kind":"rhythmfx","effect":"autopan","track":"lead","rate":"2bars","depth":"0.6","name":"orbit"}
+]
+```
+
+Duck inserts an 8:1 compressor at −30 dB with 2 ms attack and 120 ms
+release. Adjust `pump.release` with `setparam`. The synced effects create
+a modulation source and route. Use `editmodulator` for timing and
+`modulationroute` for depth. Run `cicada intents --json` for all four examples.
+
 ## Sources in authored instruments
 
 An authored instrument can read a named source with `mod(name)`. It returns a

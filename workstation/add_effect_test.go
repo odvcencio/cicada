@@ -71,6 +71,13 @@ func TestAddEffectAction(t *testing.T) {
 	if intent["kind"] != "addeffect" || intent["effectkind"] != "comp" || intent["name"] != "glue" || intent["inserton"] != "bass" || intent["confirmupgrade"] != true {
 		t.Fatalf("intent %v", intent)
 	}
+	rhythm := url.Values{"csrf_token": {tokenFromPage(t, page)}, "revision": {"r1"}, "source_revision": {"all"}, "generation": {"7"}, "track": {"bass"}, "effect": {"tremolo"}, "rate": {"1/8"}, "depth": {"6dB"}}
+	response = post(t, client, server.URL+"/__actions/rhythm-fx", rhythm, true, server.URL)
+	response.Body.Close()
+	intent = envelope["intents"].([]any)[0].(map[string]any)
+	if response.StatusCode >= 400 || intent["kind"] != "rhythmfx" || intent["name"] != "tremolo_bass" || intent["track"] != "bass" || intent["rate"] != "1/8" || intent["depth"] != "6dB" || receipt != "all" || envelope["generation"] != "7" {
+		t.Fatalf("rhythm status %d envelope %v", response.StatusCode, envelope)
+	}
 	// An empty name is filled in from the kind, past the names already in use.
 	form.Set("name", "")
 	response = post(t, client, server.URL+"/__actions/add-effect", form, true, server.URL)
@@ -223,5 +230,20 @@ func TestAddInsertFullChains(t *testing.T) {
 		if !strings.Contains(html, tc.message) || strings.Contains(html, "<form") {
 			t.Error(html)
 		}
+	}
+}
+
+func TestRhythmControls(t *testing.T) {
+	s := new(studioApp)
+	channel := mixerChannel{Kind: "track", ID: "bass"}
+	mixer := mixerState{Tracks: []mixerStrip{{ID: "bass"}, {ID: "drums"}}}
+	html := gosx.RenderHTML(s.rhythmControls(workspace{Edition: 2}, "csrf", channel, mixer))
+	for _, want := range []string{`name="track" value="bass"`, `value="drums"`, `value="autopan"`, `value="gate"`, `value="tremolo"`, `value="1/8T"`, `name="depth"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %s in %s", want, html)
+		}
+	}
+	if strings.Contains(html, `<option value="bass"`) {
+		t.Error("self sidechain offered")
 	}
 }

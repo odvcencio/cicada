@@ -349,6 +349,7 @@ func (s *studioApp) actions() map[string]action.Handler {
 		"placement-selection": s.editPlacementSelection,
 		"timeline-time":       s.editTimelineTime,
 		"add-effect":          s.addEffect,
+		"rhythm-fx":           s.addRhythmFX,
 		"midi-learn":          s.learnPortableMIDI,
 		"midi-bind":           s.bindPortableMIDI,
 		"preset-save": s.mutation("/api/library/save", func(f map[string]string) (any, error) {

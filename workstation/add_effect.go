@@ -56,6 +56,11 @@ func (s *studioApp) addEffect(ctx *action.Context) error {
 		b, _ := json.Marshal(preset)
 		in.Settings = map[string]json.RawMessage{"preset": b}
 	}
+	return s.submitEffect(ctx, in)
+}
+
+func (s *studioApp) submitEffect(ctx *action.Context, in edit.Intent) error {
+	f := ctx.FormData
 	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edit.Intent{in}}
 	var result any
 	err := s.backend.call(context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"]), http.MethodPost, "/api/intents", env, &result)

@@ -879,6 +879,24 @@ var intentDocs = map[string]typeDoc{
 			"Spacing": "largest gap between neighbouring voices, 1 to 24; default 12",
 		},
 	},
+	"RhythmFX": {
+		Meaning: "ducks a track from another track or adds a tempo-synced gate, tremolo or auto-pan",
+		Notes:   "The compressor or modulation source and route remain ordinary editable score declarations. One intent makes one Undo step.",
+		Examples: []string{
+			"{\"kind\":\"rhythmfx\",\"effect\":\"duck\",\"track\":\"bass\",\"name\":\"pump\",\"sidechain\":\"drums\"}",
+			"{\"kind\":\"rhythmfx\",\"effect\":\"gate\",\"track\":\"bass\",\"name\":\"chop\",\"rate\":\"1/8\",\"depth\":\"36dB\"}",
+			"{\"kind\":\"rhythmfx\",\"effect\":\"tremolo\",\"track\":\"keys\",\"name\":\"pulse\",\"rate\":\"1/4\",\"depth\":\"9dB\"}",
+			"{\"kind\":\"rhythmfx\",\"effect\":\"autopan\",\"track\":\"lead\",\"name\":\"orbit\",\"rate\":\"2bars\",\"depth\":\"0.6\"}",
+		},
+		Fields: map[string]string{
+			"Depth":     "positive attenuation up to 60dB (gate 36dB, tremolo 9dB), or pan distance up to 1 (default 0.75)",
+			"Effect":    "duck follows a track, gate and tremolo attenuate level, autopan moves pan",
+			"Name":      "the new compressor or modulation source",
+			"Rate":      "period as a note length or bar count, such as 1/8T or 2bars",
+			"Sidechain": "the other track that triggers compression",
+			"Track":     "the destination track",
+		},
+	},
 	"SavePreset": {
 		Meaning: "appends the declaration prepared by the host, including any direct import or snapshot of a private library instrument",
 		Examples: []string{

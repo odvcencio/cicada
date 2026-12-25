@@ -204,6 +204,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"setautomationpoint":      &edits.SetAutomationPoint{Entity: "param:lead.level", At: "@2.1.1", Value: "-3dB"},
 		"spliceautomationlane":    &edits.SpliceAutomationLane{Entity: "param:lead.level", Replace: true, Points: []edits.AutomationPointSpec{{At: "@2.1.1", Value: "-3dB", Shape: "linear"}}},
 		"removeautomationpoint":   &edits.RemoveAutomationPoint{Entity: "param:lead.level", At: "@2.1.1"},
+		"rhythmfx":                &edits.RhythmFX{Effect: "autopan", Track: "lead", Name: "drift", Rate: "1/4"},
 		"addmodulator":            &edits.AddModulator{SourceKind: "lfo", Name: "drift", Rate: "1/4", Wave: "sine"},
 		"editmodulator":           &edits.EditModulator{Operation: "set", Source: "breathing", Field: "rate", Value: "1/2"},
 		"modulationroute":         &edits.ModulationRoute{Operation: "add", Source: "drift", Target: "lead.pan", Mode: "add", Depth: "0.2"},
@@ -405,7 +406,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 						if err != nil || result == nil || !bytes.HasPrefix(result.Source, main) || len(result.Files) != 0 || !bytes.Contains(result.Source, []byte("automate lead.level")) {
 							t.Fatalf("new entry automation changed a referenced declaration: %v %v", result != nil, err)
 						}
-					case "addmodulator":
+					case "addmodulator", "rhythmfx":
 						if err != nil || result == nil || !bytes.HasPrefix(result.Source, main) || len(result.Files) != 0 || !bytes.Contains(result.Source, []byte("lfo drift")) {
 							t.Fatalf("new source changed another file: %v %v", result != nil, err)
 						}

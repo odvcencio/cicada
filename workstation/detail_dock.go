@@ -141,7 +141,7 @@ func (s *studioApp) deviceDock(ctx *server.Context, v workspace, csrf string) go
 		}
 		inserts = append(inserts, s.addInsert(v, csrf, channel))
 		if channel.Kind == "track" {
-			inserts = append(inserts, ampAutomationLinks(ctx, v.Project, channel.ID))
+			inserts = append(inserts, s.rhythmControls(v, csrf, channel, mixer), ampAutomationLinks(ctx, v.Project, channel.ID))
 		}
 		inserts = append(inserts, s.vocalChainAction(v, csrf, channel)...)
 		for _, name := range channel.Strip.Inserts {
