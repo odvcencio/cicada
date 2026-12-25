@@ -1,0 +1,64 @@
+// Four active operators. Each patch disconnects the final pair from both
+// the modulation matrix and the outputs of its six-operator parent.
+preset keys {
+  instrument = builtin.fm_ep
+  op1_pan = 0.18
+  op1_decay = 3200ms
+  op1_amp_sustain = 0.22
+  op2_ratio = 1
+  op2_level = 1.9
+  op2_velocity = 1
+  op2_decay = 640ms
+  op3_ratio = 2
+  op3_pan = -0.28
+  op3_level = 0.42
+  op4_ratio = 5
+  op4_level = 2.8
+  op4_feedback = 0.18
+  op4_decay = 125ms
+  op5_level = 0
+  op5_output = 0
+  op6_level = 0
+  op6_feedback = 0
+  route6_5 = 0
+}
+
+preset bells {
+  instrument = builtin.bell_keys
+  op1_decay = 3900ms
+  op1_release = 1400ms
+  op2_ratio = 2.01
+  op2_level = 1.6
+  op2_decay = 1900ms
+  op3_ratio = 3.005
+  op3_level = 0.36
+  op3_pan = 0.35
+  op4_ratio = 6.91
+  op4_level = 1.8
+  op4_decay = 350ms
+  route3_2 = 0.28
+  op5_level = 0
+  op5_output = 0
+  op6_level = 0
+  route6_5 = 0
+}
+
+preset bass {
+  instrument = builtin.fm_bass
+  stereo_spread = 0
+  op1_amp_sustain = 0.55
+  op2_ratio = 1
+  op2_level = 0.55
+  op2_output = 0
+  op3_ratio = 2
+  op3_level = 2.6
+  op3_decay = 240ms
+  op3_feedback = 0.24
+  op4_ratio = 3
+  op4_decay = 80ms
+  route2_1 = 1
+  route5_2 = 0
+  op5_level = 0
+  op6_level = 0
+  route6_5 = 0
+}

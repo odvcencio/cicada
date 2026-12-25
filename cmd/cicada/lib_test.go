@@ -113,7 +113,7 @@ func TestLibListStdProjectAndUserWithoutScores(t *testing.T) {
 	if err := libCommand([]string{"list"}, &output); err != nil {
 		t.Fatal(err)
 	}
-	expected := "project\tdemo/tone\nuser\tdemo/tone\nstd\tstd/afterglow\nstd\tstd/drum-machines\nstd\tstd/drums\nstd\tstd/dynamics\nstd\tstd/fx\nstd\tstd/keys\nstd\tstd/palette\nstd\tstd/presets\nstd\tstd/racks\nstd\tstd/synth\nstd\tstd/transitions\n"
+	expected := "project\tdemo/tone\nuser\tdemo/tone\nstd\tstd/afterglow\nstd\tstd/drum-machines\nstd\tstd/drums\nstd\tstd/dx\nstd\tstd/dynamics\nstd\tstd/fx\nstd\tstd/keys\nstd\tstd/palette\nstd\tstd/presets\nstd\tstd/racks\nstd\tstd/synth\nstd\tstd/transitions\n"
 	if output.String() != expected {
 		t.Fatalf("list: %s", &output)
 	}

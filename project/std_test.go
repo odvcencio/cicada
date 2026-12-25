@@ -15,7 +15,7 @@ import (
 func TestStdCatalogAndMetadata(t *testing.T) {
 	root, user := t.TempDir(), t.TempDir()
 	t.Setenv("CICADA_LIBRARY", user)
-	expected := []string{"std/afterglow", "std/drum-machines", "std/drums", "std/dynamics", "std/fx", "std/keys", "std/palette", "std/presets", "std/racks", "std/synth", "std/transitions"}
+	expected := []string{"std/afterglow", "std/drum-machines", "std/drums", "std/dx", "std/dynamics", "std/fx", "std/keys", "std/palette", "std/presets", "std/racks", "std/synth", "std/transitions"}
 	if got := LibraryPaths(root); !reflect.DeepEqual(got, expected) {
 		t.Fatalf("std paths: %v", got)
 	}
