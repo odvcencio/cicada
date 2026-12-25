@@ -1,4 +1,3 @@
-workstation/browser/add-insert.test.cjs
 workstation/browser/amp-automation.test.cjs
 workstation/browser/arrangement-navigation.test.cjs
 workstation/browser/audio-performance.cjs

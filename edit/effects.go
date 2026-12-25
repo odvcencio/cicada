@@ -64,7 +64,7 @@ var (
 // Insert chain limits of the language.
 const (
 	maxTrackInserts  = 8
-	maxMasterInserts = 16
+	MaxMasterInserts = 16
 )
 
 // effectRouteNames describes the routes a kind takes, for messages.
@@ -170,7 +170,7 @@ func checkNewEffect(score *notation.Score, name, kind, target string) (route str
 	if route == "bus" {
 		routeCheck = "track"
 	}
-	if !containsString(effectInsertRoutes[kind], routeCheck) {
+	if !SupportsInsert(kind, routeCheck) {
 		where := "master"
 		switch route {
 		case "track":
@@ -193,8 +193,8 @@ func checkNewEffect(score *notation.Score, name, kind, target string) (route str
 		}
 	case "master":
 		chain = insertChain(paramValue(score.Master, "insert"))
-		if len(chain) >= maxMasterInserts {
-			return "", nil, refuse("insert_chain_full", "inserton", "master already has %d inserts, the most it takes", maxMasterInserts)
+		if len(chain) >= MaxMasterInserts {
+			return "", nil, refuse("insert_chain_full", "inserton", "master already has %d inserts, the most it takes", MaxMasterInserts)
 		}
 	case "bus":
 		chain = insertChain(paramValue(BusParams(score, target), "insert"))

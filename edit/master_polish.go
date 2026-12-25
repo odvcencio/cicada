@@ -44,7 +44,7 @@ func masterPolish(ctx *Context, intent Intent) error {
 		{"_width", "width", `{"amount":1.08,"bass_mono":"120Hz","mono_guard":"3dB"}`},
 	}
 	chain := insertChain(paramValue(score.Master, "insert"))
-	if len(chain)+len(stages) > maxMasterInserts {
+	if len(chain)+len(stages) > MaxMasterInserts {
 		return refuse("insert_chain_full", "name", "master polish needs three free master insert slots")
 	}
 	before := ""

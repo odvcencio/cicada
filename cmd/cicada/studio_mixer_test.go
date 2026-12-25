@@ -617,3 +617,34 @@ song { main }
 		}
 	}
 }
+
+func TestStudioMixerMasterPolishChain(t *testing.T) {
+	const src = `cicada 2
+tempo 120
+fx bands multiband { ratio = 1.5 }
+fx shine drive { mode = exciter mix = 0.15 }
+fx image width { bass_mono = 120Hz }
+fx safe limiter {}
+master { insert = bands -> shine -> image -> safe }
+track bass acid {}
+pattern p { 1 . }
+scene main { bass = p }
+song { main }
+`
+	handler, _ := studioMixerTestHandler(t, src)
+	response := studioCall(t, handler, "/api/mixer", nil)
+	var view studioMixerView
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &view) != nil {
+		t.Fatal(response.Body.String())
+	}
+	m := view.Master
+	if !m.InsertOK || !m.Fields["insert"].Supported || strings.Join(m.Inserts, ",") != "bands,shine,image,safe" {
+		t.Fatalf("master insert chain %v unavailable: %q %q", m.Inserts, m.InsertWhy, m.Fields["insert"].Reason)
+	}
+	score, _ := notation.Parse([]byte(src + "fx bad chorus {}\n"))
+	for _, names := range [][]string{{"bad"}, {"unknown"}, make([]string, 17)} {
+		if ok, why := mixerInsertCapability("master", "master", names, score); ok || why == "" {
+			t.Fatalf("unsupported chain %v: ok=%v reason=%q", names, ok, why)
+		}
+	}
+}

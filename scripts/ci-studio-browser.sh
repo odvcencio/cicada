@@ -472,7 +472,7 @@ seg_modulation_source() { # 5 s
 seg_add_insert() {
 	mkdir -p "$browser_root/add-insert"
 	export CICADA_ADD_INSERT_SCORE="$browser_root/add-insert/main.cicada"
-	node workstation/browser/add-insert.test.cjs --write-fixture "$CICADA_ADD_INSERT_SCORE"
+	node workstation/browser/add-insert.test.cts --write-fixture "$CICADA_ADD_INSERT_SCORE"
 	start_studio "$CICADA_ADD_INSERT_SCORE" build/studio-add-insert-server.log /
 	run_suite add-insert make test-studio-add-insert | tee build/studio-add-insert-report.txt
 	stop_studio

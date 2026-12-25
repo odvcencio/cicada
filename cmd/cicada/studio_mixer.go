@@ -933,10 +933,7 @@ func mixerFieldCapability(kind, owner, field, sourceValue string, score *notatio
 		case "level", "mute", "solo":
 			return true, ""
 		case "insert":
-			if sourceValue == "" || sourceValue == "none" {
-				return true, ""
-			}
-			return unsupported("master inserts are not implemented")
+			return mixerInsertCapability("master", owner, sourceInsertNames(score.Master), score)
 		case "pan":
 			return unsupported("master pan is not implemented")
 		case "out", "send.delay", "send.reverb":
@@ -952,7 +949,10 @@ func mixerInsertCapability(kind, owner string, names []string, score *notation.S
 	if (kind == "track" || isGroupBus) && len(names) > 8 {
 		return unsupported(kind + " insert chain exceeds eight stages")
 	}
-	if kind != "track" && !isGroupBus && len(names) > 1 {
+	if kind == "master" && len(names) > edits.MaxMasterInserts {
+		return unsupported("master insert chain exceeds sixteen stages")
+	}
+	if kind != "master" && kind != "track" && !isGroupBus && len(names) > 1 {
 		return unsupported(kind + " insert chain is not implemented")
 	}
 	for _, name := range names {
@@ -960,14 +960,14 @@ func mixerInsertCapability(kind, owner string, names []string, score *notation.S
 		if effect == nil {
 			return unsupported("insert references undeclared effect " + name)
 		}
-		if (kind == "track" || isGroupBus) && effect.Kind != "drive" && effect.Kind != "eq" && effect.Kind != "comp" && effect.Kind != "deesser" && effect.Kind != "ampcab" && effect.Kind != "chorus" && effect.Kind != "transient" && effect.Kind != "width" && effect.Kind != "delay" && effect.Kind != "tape" && effect.Kind != "reverb" && effect.Kind != "multiband" && effect.Kind != "phaser" && effect.Kind != "gate" && effect.Kind != "bitcrush" && effect.Kind != "clipper" {
+		if (kind == "track" || isGroupBus) && !edits.SupportsInsert(effect.Kind, "track") {
 			return unsupported(effect.Kind + " as a " + kind + " insert is not implemented")
 		}
 		if kind == "bus" && !isGroupBus && (owner != "music" || effect.Kind != "comp") {
 			return unsupported("music bus insert must be a compressor")
 		}
-		if kind == "master" {
-			return unsupported("master inserts are not implemented")
+		if kind == "master" && !edits.SupportsInsert(effect.Kind, "master") {
+			return unsupported(effect.Kind + " cannot be inserted on master")
 		}
 	}
 	return true, ""

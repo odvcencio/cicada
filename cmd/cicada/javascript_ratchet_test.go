@@ -199,7 +199,6 @@ var legacyJavaScriptStart = map[string]bool{
 	"43b4e2c989d69755": true,
 	"4680bfb4386b15fd": true,
 	"47bc2820c2540ae2": true,
-	"486c35236fb363f9": true,
 	"49caeae88c039b0a": true,
 	"4d10b9c8bf8c735e": true,
 	"59212f5ec1b2ca72": true,

@@ -22,3 +22,9 @@ func EffectRoutes() []EffectRoute {
 	sort.Slice(routes, func(i, j int) bool { return routes[i].Kind < routes[j].Kind })
 	return routes
 }
+
+// SupportsInsert reports whether an effect kind can be inserted on the given
+// route (track, music or master). Group buses use the track routes.
+func SupportsInsert(kind, route string) bool {
+	return containsString(effectInsertRoutes[kind], route)
+}
