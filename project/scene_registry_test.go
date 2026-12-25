@@ -177,6 +177,20 @@ func sceneRegistryScore(descriptor paramdefs.Descriptor, value string) string {
 			trackKind, patternKind = "granular", "notes"
 		} else if sceneRegistryHasVoice(descriptor, "piano") {
 			trackKind, patternKind = "piano", "notes"
+		} else if sceneRegistryHasVoice(descriptor, "studio_analog") {
+			trackKind, patternKind = "analog", "notes"
+		} else if sceneRegistryHasVoice(descriptor, "bass") {
+			trackKind, patternKind = "bass", "notes"
+		} else if sceneRegistryHasVoice(descriptor, "pluck") {
+			trackKind, patternKind = "pluck", "notes"
+		} else if sceneRegistryHasVoice(descriptor, "choir") {
+			trackKind, patternKind = "choir", "notes"
+		} else if sceneRegistryHasVoice(descriptor, "wind") {
+			trackKind, patternKind = "wind", "notes"
+		} else if sceneRegistryHasVoice(descriptor, "orch") {
+			trackKind, patternKind = "orch", "notes"
+		} else if sceneRegistryHasVoice(descriptor, "solo") {
+			trackKind, patternKind = "solo", "notes"
 		} else if patch := sceneRegistryKeysPatch(descriptor); patch != "" {
 			trackKind, patternKind = patch, "notes"
 		} else {
@@ -203,7 +217,7 @@ func sceneRegistryScore(descriptor paramdefs.Descriptor, value string) string {
 	if patternKind == "drums" {
 		lane := strings.Split(descriptor.ID, ".")[1]
 		fmt.Fprintf(&source, "pattern riff drums steps=1 { %s: X }\n", lane)
-	} else if trackKind == "piano" || trackKind == "wavetable" || trackKind == "granular" || patternKind == "notes" && keyboard.ID(trackKind) != 0 {
+	} else if trackKind == "piano" || trackKind == "wavetable" || trackKind == "granular" || trackKind == "analog" || trackKind == "bass" || trackKind == "pluck" || trackKind == "choir" || trackKind == "wind" || trackKind == "orch" || trackKind == "solo" || patternKind == "notes" && keyboard.ID(trackKind) != 0 {
 		fmt.Fprintln(&source, "pattern riff notes steps=1 { c4 }")
 	} else {
 		fmt.Fprintf(&source, "pattern riff %s steps=1 { 1 }\n", patternKind)

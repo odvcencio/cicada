@@ -289,6 +289,9 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 	if cfg.Streaming != nil {
 		return nil, imageError("native streamed assets require resident compilation for a portable kernel image")
 	}
+	if cfg.HasMasterLimiterStudio() {
+		return nil, imageError("portable images support legacy limiter only; remove mode, clip or link, or play and render the score natively")
+	}
 	if cfg.MasterProcessor != nil {
 		return nil, imageError("prepared master processor must be loaded separately from the project image")
 	}
@@ -349,6 +352,27 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 		}
 		if spec.Kind == engine.VoiceGranular {
 			return nil, imageError("portable images do not support granular voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoicePlucked {
+			return nil, imageError("portable images do not support plucked bass/guitar voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceChoir {
+			return nil, imageError("portable images do not support choir voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceWind {
+			return nil, imageError("portable images do not support woodwind voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceOrch {
+			return nil, imageError("portable images do not support orchestral percussion voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceHandPerc {
+			return nil, imageError("portable images do not support hand percussion voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceAnalog {
+			return nil, imageError("portable images do not support studio analog voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceSolo {
+			return nil, imageError("portable images do not support solo strings and world instrument voices; play and render the score natively")
 		}
 		if spec.GroupBus > 0 {
 			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
@@ -539,6 +563,27 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 		if spec.Kind == engine.VoiceGranular {
 			return nil, imageError("portable images do not support granular voices; play and render the score natively")
 		}
+		if spec.Kind == engine.VoicePlucked {
+			return nil, imageError("portable images do not support plucked bass/guitar voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceChoir {
+			return nil, imageError("portable images do not support choir voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceWind {
+			return nil, imageError("portable images do not support woodwind voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceOrch {
+			return nil, imageError("portable images do not support orchestral percussion voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceHandPerc {
+			return nil, imageError("portable images do not support hand percussion voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceAnalog {
+			return nil, imageError("portable images do not support studio analog voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceSolo {
+			return nil, imageError("portable images do not support solo strings and world instrument voices; play and render the score natively")
+		}
 		if spec.GroupBus > 0 {
 			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
 		}
@@ -604,6 +649,9 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 	if cfg.DelayA == nil {
 		w.byte(0)
 	} else {
+		if cfg.HasDelayAStudio() {
+			return nil, imageError("portable images support legacy delay only; remove mode, mod, duck or drive, or play and render the score natively")
+		}
 		if err := cfg.DelayA.ValidateTempo(cfg.BPMMilli); err != nil {
 			return nil, err
 		}
@@ -619,6 +667,9 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 	if cfg.ReverbB == nil {
 		w.byte(0)
 	} else {
+		if cfg.ReverbB.Studio != nil && !cfg.ReverbB.Studio.IsDefault() {
+			return nil, imageError("portable images support legacy reverb settings only; remove mode, early, diffusion, mod, bass_decay, width or shimmer, or play and render the score natively")
+		}
 		if err := cfg.ReverbB.Validate(); err != nil {
 			return nil, err
 		}
@@ -636,6 +687,9 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 		}
 		w.byte(0)
 	} else {
+		if cfg.HasCompMusicStudio() {
+			return nil, imageError("portable images support legacy compressor only; remove character, sc_highpass or warmth, or play and render the score natively")
+		}
 		if err := cfg.CompMusic.Validate(); err != nil {
 			return nil, err
 		}
@@ -689,6 +743,27 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 		if spec.Kind == engine.VoiceGranular {
 			return nil, imageError("portable images do not support granular voices; play and render the score natively")
 		}
+		if spec.Kind == engine.VoicePlucked {
+			return nil, imageError("portable images do not support plucked bass/guitar voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceChoir {
+			return nil, imageError("portable images do not support choir voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceWind {
+			return nil, imageError("portable images do not support woodwind voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceOrch {
+			return nil, imageError("portable images do not support orchestral percussion voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceHandPerc {
+			return nil, imageError("portable images do not support hand percussion voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceAnalog {
+			return nil, imageError("portable images do not support studio analog voices; play and render the score natively")
+		}
+		if spec.Kind == engine.VoiceSolo {
+			return nil, imageError("portable images do not support solo strings and world instrument voices; play and render the score natively")
+		}
 		if spec.GroupBus > 0 {
 			return nil, imageError("portable images do not support custom group buses; play and render the score natively")
 		}
@@ -724,6 +799,9 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 		if spec.InsertDrive == nil {
 			w.byte(0)
 		} else {
+			if spec.HasDriveStudio() {
+				return nil, imageError("portable images support legacy drive only; remove mode, head_bump, bias or air, or play and render the score natively")
+			}
 			if err := spec.InsertDrive.Validate(); err != nil {
 				return nil, err
 			}
@@ -756,6 +834,9 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 		case engine.VoiceAcid:
 			writeAcid(&w, spec.Acid)
 		case engine.VoiceDrums:
+			if spec.HasDrumStudio() {
+				return nil, imageError("portable images support legacy drums only; remove kit, room, punch, width, tightness or tone, or play and render the score natively")
+			}
 			for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
 				writeDrum(&w, spec.Drums[lane])
 			}
@@ -865,6 +946,9 @@ func encodeImage(cfg engine.Config, opts Options, needs *needTable) ([]byte, err
 				return nil, err
 			}
 		case engine.VoicePiano:
+			if spec.Piano != nil && !spec.Piano.IsLegacy() {
+				return nil, imageError("portable images support legacy piano voicing only; remove voicing, brightness, felt, body, width or voices, or play and render the score natively")
+			}
 			if math.IsNaN(float64(spec.PianoSustain)) || math.IsInf(float64(spec.PianoSustain), 0) || spec.PianoSustain < 0 || spec.PianoSustain > 1 {
 				return nil, imageError("invalid piano sustain")
 			}

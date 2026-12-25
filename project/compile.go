@@ -109,9 +109,10 @@ func compileRawPattern(score *notation.Score, source notation.Pattern, track not
 			break
 		}
 	}
-	compatible := ((track.Kind == "drums" || kitTrack) && source.Kind == "drums") ||
+	drumTrack := track.Kind == "drums" || kitTrack || (track.Kind == "handperc" && !sourceHasDeclared(score, track.Kind))
+	compatible := (drumTrack && source.Kind == "drums") ||
 		(track.Kind == "acid" && (source.Kind == "acid" || source.Kind == "notes")) ||
-		(track.Kind != "acid" && track.Kind != "drums" && !kitTrack && source.Kind == "notes")
+		(track.Kind != "acid" && !drumTrack && source.Kind == "notes")
 	if !compatible {
 		return nil, fmt.Errorf("pattern %s kind differs from track %s", source.Name, track.Name)
 	}
@@ -214,6 +215,8 @@ func compileRawPattern(score *notation.Score, source notation.Pattern, track not
 		octave := notation.DefaultAcidOctave
 		if _, ok := modal.ParseTrackKind(track.Kind); ok {
 			octave = 4
+		} else if !sourceHasDeclared(score, track.Kind) && (track.Kind == "pluck" || track.Kind == "choir" || track.Kind == "wind" || track.Kind == "orch" || track.Kind == "analog" || track.Kind == "solo") {
+			octave = 4
 		}
 		for _, sampler := range score.Samplers {
 			if sampler.Name == track.Kind {
@@ -242,7 +245,7 @@ func compileRawPattern(score *notation.Score, source notation.Pattern, track not
 				octave = n
 			}
 		}
-		poly := track.Kind == "piano" || track.Kind == "wavetable" || track.Kind == "granular" || notationKeysBuiltin(score, track.Kind) || track.Kind == "unused_notes" && track.Name == ""
+		poly := (!sourceHasDeclared(score, track.Kind) && (track.Kind == "piano" || track.Kind == "bowed" || track.Kind == "brass" || track.Kind == "bass" || track.Kind == "pluck" || track.Kind == "choir" || track.Kind == "wind" || track.Kind == "orch" || track.Kind == "analog" || track.Kind == "solo")) || track.Kind == "wavetable" || track.Kind == "granular" || notationKeysBuiltin(score, track.Kind) || track.Kind == "unused_notes" && track.Name == ""
 		for _, sampler := range score.Samplers {
 			if sampler.Name == track.Kind {
 				// Sampler voices own several slots, so a chord step starts one

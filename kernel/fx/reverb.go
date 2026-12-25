@@ -16,6 +16,7 @@ type ReverbParams struct {
 	HighpassHz float64
 	PredelayMs float64
 	Mix        float64
+	Studio     *ReverbStudioParams `json:",omitempty"`
 }
 
 func DefaultReverbParams() ReverbParams {
@@ -27,6 +28,11 @@ func (p ReverbParams) Validate() error {
 		p.Size < .5 || p.Size > 1.5 || p.DecaySec < .3 || p.DecaySec > 12 || p.DampHz < 2_000 || p.DampHz > 16_000 ||
 		p.HighpassHz < 40 || p.HighpassHz > 400 || p.PredelayMs < 0 || p.PredelayMs > 200 || p.Mix < 0 || p.Mix > 1 {
 		return validationError("reverb parameter is invalid or out of range")
+	}
+	if reverbStudioEnabled && p.Studio != nil {
+		if err := p.Studio.Validate(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -117,6 +123,7 @@ type Reverb struct {
 	excited    bool
 	quiet      uint32    // consecutive excited frames of silent input on both channels, for flushSubnormals
 	quietIn    [2]uint32 // excited frames of silent input on each channel, for flushSubnormals
+	studio     reverbStudio
 }
 
 func NewReverb(sampleRate int) (*Reverb, error) {
@@ -140,6 +147,9 @@ func NewReverb(sampleRate int) (*Reverb, error) {
 		capacity := int(math.Ceil(base*1.5*float64(sampleRate)/48_000)) + 8
 		r.lines[line].buffer = make([]float64, capacity)
 	}
+	if reverbStudioEnabled {
+		r.initStudio(sampleRate)
+	}
 	if err := r.SetParams(DefaultReverbParams()); err != nil {
 		return nil, err
 	}
@@ -160,6 +170,15 @@ func (r *Reverb) Silent() bool { return !r.excited && !r.fault }
 func (r *Reverb) SetParams(p ReverbParams) error {
 	if err := p.Validate(); err != nil {
 		return err
+	}
+	if reverbStudioEnabled && p.Studio != nil && !p.Studio.IsDefault() {
+		r.params = p
+		r.setStudioParams(p)
+		return nil
+	}
+	if reverbStudioEnabled && r.studioActive() {
+		r.disableStudio()
+		r.newLength = [8]float64{}
 	}
 	initial := r.newLength[0] == 0
 	lengthFade := r.lengthFade
@@ -212,6 +231,9 @@ func (r *Reverb) Reset() {
 	r.fault = false
 	r.excited = false
 	r.quiet, r.quietIn = 0, [2]uint32{}
+	if reverbStudioEnabled {
+		r.resetStudio()
+	}
 }
 
 func (r *Reverb) preRead(channel int, frames float64, input float64) float64 {
@@ -247,6 +269,9 @@ func (r *Reverb) Process(left, right float32) (float32, float32) {
 	if !finite(input[0]) || !finite(input[1]) {
 		r.fault = true
 		return 0, 0
+	}
+	if reverbStudioEnabled && r.studioActive() {
+		return r.processStudio(left, right)
 	}
 	r.damp += float64((r.targetDamp - r.damp) * r.smooth)
 	r.highpass += float64((r.targetHP - r.highpass) * r.smooth)

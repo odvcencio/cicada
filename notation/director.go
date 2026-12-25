@@ -88,7 +88,7 @@ func ValidateDirector(live *Live, tracks []Track, patterns []Pattern, scenes []S
 		if !found {
 			add("unknown stinger pattern "+stinger.Pattern, stinger.Position)
 		}
-		if ok && found && (track.Kind == "audio" || (pattern.Kind == "drums") != (track.Kind == "drums" || kitNames[track.Kind]) || pattern.Kind == "acid" && track.Kind != "acid") {
+		if ok && found && (track.Kind == "audio" || (pattern.Kind == "drums") != (track.Kind == "drums" || track.Kind == "handperc" || kitNames[track.Kind]) || pattern.Kind == "acid" && track.Kind != "acid") {
 			add("stinger pattern kind differs from track instrument", stinger.Position)
 		}
 		for _, scene := range scenes {

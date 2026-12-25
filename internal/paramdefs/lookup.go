@@ -18,12 +18,15 @@ func Lookup(id string) (Descriptor, bool) {
 // percussion, whose vibraphone has a damper pedal.
 func HasVoice(descriptor Descriptor, kind string) bool {
 	family := false
+	studioVoice := false
 	switch kind {
 	case "ep", "clav", "organ", "fm", "analog", "strings", "modal":
 		family = true
+	case "bass", "pluck", "choir", "wind", "orch", "solo", "studio_analog":
+		studioVoice = true
 	}
 	for _, voice := range descriptor.Voices {
-		if voice == kind || family && voice == "piano" {
+		if voice == kind || family && voice == "piano" || studioVoice && voice == "instrument" {
 			return true
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/kernel/limits"
 	"m31labs.dev/cicada/kernel/voice/modal"
+	"m31labs.dev/cicada/kernel/voice/piano"
 	"m31labs.dev/cicada/notation"
 )
 
@@ -112,6 +113,15 @@ func Check(score *notation.Score) (map[string]*instrument.Program, []notation.Di
 					Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position,
 				})
 			}
+			if _, err := CompileGranularStudio(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompileGranularStudio(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{
+					Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position,
+				})
+			}
 		}
 		if track.Kind == "acid" {
 			if _, err := CompileAcidParams(track); err != nil {
@@ -128,6 +138,85 @@ func Check(score *notation.Score) (map[string]*instrument.Program, []notation.Di
 			if _, err := CompileDrumParams(track); err != nil {
 				position := parameterErrorPosition(track, func(single notation.Track) error {
 					_, err := CompileDrumParams(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position})
+			}
+			if _, err := CompileDrumStudio(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompileDrumStudio(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position})
+			}
+		}
+		if (track.Kind == "bowed" || track.Kind == "brass") && !sourceHasDeclared(score, track.Kind) {
+			if _, err := CompileEnsembleConfig(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompileEnsembleConfig(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position})
+			}
+		}
+		if (track.Kind == "bass" || track.Kind == "pluck") && !sourceHasDeclared(score, track.Kind) {
+			if _, err := CompilePluckedParams(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompilePluckedParams(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position})
+			}
+		}
+		if track.Kind == "choir" && !sourceHasDeclared(score, track.Kind) {
+			if _, err := CompileChoirParams(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompileChoirParams(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position})
+			}
+		}
+		if track.Kind == "wind" && !sourceHasDeclared(score, track.Kind) {
+			if _, err := CompileWindParams(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompileWindParams(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position})
+			}
+		}
+		if track.Kind == "orch" && !sourceHasDeclared(score, track.Kind) {
+			if _, err := CompileOrchParams(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompileOrchParams(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position})
+			}
+		}
+		if track.Kind == "handperc" && !sourceHasDeclared(score, track.Kind) {
+			if _, err := CompileHandPercParams(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompileHandPercParams(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position})
+			}
+		}
+		if track.Kind == "analog" && !sourceHasDeclared(score, track.Kind) {
+			if _, err := CompileAnalogParams(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompileAnalogParams(single)
+					return err
+				})
+				diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position})
+			}
+		}
+		if track.Kind == "solo" && !sourceHasDeclared(score, track.Kind) {
+			if _, err := CompileSoloParams(track); err != nil {
+				position := parameterErrorPosition(track, func(single notation.Track) error {
+					_, err := CompileSoloParams(single)
 					return err
 				})
 				diagnostics = append(diagnostics, notation.Diagnostic{Code: "CICADA-PARAM", Severity: "error", Message: err.Error(), Position: position})
@@ -379,6 +468,36 @@ func checkSourceVoiceBudget(score *notation.Score, tracks map[string]notation.Tr
 			kind := tracks[trackID].Kind
 			if _, ok := modal.ParseTrackKind(kind); ok {
 				voices += modal.MaxVoices
+			} else if kind == "piano" && notation.BuiltinVoice(score.Version, kind) && !sourceHasDeclared(score, kind) {
+				pv := piano.MaxVoices
+				if _, params, err := CompilePianoParams(tracks[trackID]); err == nil && params != nil && params.Voices > pv {
+					pv = params.Voices
+				}
+				voices += pv
+			} else if (kind == "bowed" || kind == "brass") && notation.BuiltinVoice(score.Version, kind) && !sourceHasDeclared(score, kind) {
+				if cfg, err := CompileEnsembleConfig(tracks[trackID]); err == nil && cfg != nil && cfg.Desks > 0 {
+					voices += int(cfg.Desks)
+				} else {
+					voices += 4
+				}
+			} else if (kind == "bass" || kind == "pluck") && notation.BuiltinVoice(score.Version, kind) && !sourceHasDeclared(score, kind) {
+				voices += pluckedVoiceCount(kind)
+			} else if kind == "choir" && notation.BuiltinVoice(score.Version, kind) && !sourceHasDeclared(score, kind) {
+				if cfg, err := CompileChoirParams(tracks[trackID]); err == nil && cfg.Desks > 0 {
+					voices += cfg.Desks
+				} else {
+					voices += 4
+				}
+			} else if kind == "wind" && notation.BuiltinVoice(score.Version, kind) && !sourceHasDeclared(score, kind) {
+				voices += windVoiceCount()
+			} else if kind == "orch" && notation.BuiltinVoice(score.Version, kind) && !sourceHasDeclared(score, kind) {
+				voices += orchVoiceCount()
+			} else if kind == "handperc" && notation.BuiltinVoice(score.Version, kind) && !sourceHasDeclared(score, kind) {
+				voices += handPercVoiceCount()
+			} else if kind == "analog" && notation.BuiltinVoice(score.Version, kind) && !sourceHasDeclared(score, kind) {
+				voices += analogVoiceCount()
+			} else if kind == "solo" && notation.BuiltinVoice(score.Version, kind) && !sourceHasDeclared(score, kind) {
+				voices += soloVoiceCount()
 			} else if kind == "wavetable" {
 				voices += wavetable.MaxVoices
 			} else if kind == "granular" {
@@ -437,6 +556,25 @@ func sourceTrackIsPoly(score *notation.Score, kind string) bool {
 	for _, inst := range score.Instruments {
 		if inst.Name == kind {
 			return inst.Mode == "poly"
+		}
+	}
+	return false
+}
+
+func sourceHasDeclared(score *notation.Score, kind string) bool {
+	for _, inst := range score.Instruments {
+		if inst.Name == kind {
+			return true
+		}
+	}
+	for _, kit := range score.Kits {
+		if kit.Name == kind {
+			return true
+		}
+	}
+	for _, sampler := range score.Samplers {
+		if sampler.Name == kind {
+			return true
 		}
 	}
 	return false

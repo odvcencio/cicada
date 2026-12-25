@@ -1285,3 +1285,24 @@ A default render does not change its audio. `render -o` takes a `.wav` or a
 `.flac` name; any other extension is refused with `unsupported_output_format`. `--bits`
 takes 16, 24 or 32 and `--rate` takes 44100, 48000 or 96000; other values give
 `flag_out_of_range`. A new rendered file has mode 0644.
+
+## Studio reverb
+
+Optional native `fx <name> reverb` settings (defaults keep `legacy` bit-identity; static, refused by browser/WASM):
+
+- `mode`: `legacy`, `hall`, `plate`, `room`, `chamber`, `shimmer` (`legacy`)
+- `early` 0–1 (0): early reflections
+- `diffusion` 0–1 (0.7): input diffuser
+- `mod` 0–1 (0): tank modulation
+- `bass_decay` 0.25–2 (1): <250 Hz decay
+- `width` 0–2 (1): wet width
+- `shimmer` 0–1 (0): +1 octave feedback
+
+```cicada
+cicada 2
+fx h reverb { mode = hall early = 0.5 diffusion = 0.8 mod = 0.3 bass_decay = 0.8 width = 1.2 }
+track p piano { send h = -12dB }
+pattern m notes steps=4 { c4 e4 g4 c5 }
+scene s { p = m }
+song { s }
+```

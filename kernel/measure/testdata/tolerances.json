@@ -212,6 +212,16 @@
         "measured_when_set": -200
       }
     },
+    "voice/analog": {
+      "aliasing_db": {
+        "limit": -35.6,
+        "measured_when_set": -38.616
+      },
+      "noise_floor_dbfs": {
+        "limit": -120,
+        "measured_when_set": -200
+      }
+    },
     "voice/bowed": {
       "noise_floor_dbfs": {
         "limit": -120,
@@ -384,10 +394,30 @@
         "measured_when_set": -200
       }
     },
+    "voice/perc": {
+      "aliasing_db": {
+        "limit": -63.5,
+        "measured_when_set": -66.512
+      },
+      "noise_floor_dbfs": {
+        "limit": -120,
+        "measured_when_set": -200
+      }
+    },
     "voice/piano": {
       "aliasing_db": {
         "limit": -48.8,
         "measured_when_set": -51.827
+      },
+      "noise_floor_dbfs": {
+        "limit": -120,
+        "measured_when_set": -200
+      }
+    },
+    "voice/plucked": {
+      "aliasing_db": {
+        "limit": -83.8,
+        "measured_when_set": -86.801
       },
       "noise_floor_dbfs": {
         "limit": -120,
@@ -414,10 +444,30 @@
         "measured_when_set": -200
       }
     },
+    "voice/solo": {
+      "aliasing_db": {
+        "limit": -89,
+        "measured_when_set": -92.097
+      },
+      "noise_floor_dbfs": {
+        "limit": -120,
+        "measured_when_set": -200
+      }
+    },
     "voice/strings": {
       "aliasing_db": {
         "limit": -88.9,
         "measured_when_set": -91.978
+      },
+      "noise_floor_dbfs": {
+        "limit": -120,
+        "measured_when_set": -200
+      }
+    },
+    "voice/vocalwind": {
+      "aliasing_db": {
+        "limit": -75.7,
+        "measured_when_set": -78.778
       },
       "noise_floor_dbfs": {
         "limit": -120,

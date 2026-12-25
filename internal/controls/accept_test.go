@@ -101,8 +101,8 @@ func placement(c controls.Control, owner controls.Owner, literal string) string 
 		switch owner.Name {
 		case "acid":
 			return head + "track t acid { " + setting + " }\npattern p acid steps=1 { 1 }\nscene s { t = p }\nsong { s }\n"
-		case "drums":
-			return head + "track t drums { " + setting + " }\n" + drums
+		case "drums", "handperc":
+			return head + "track t " + owner.Name + " { " + setting + " }\n" + drums
 		case "guitar":
 			if c.Name == "experimental" {
 				return head + "track t guitar { " + setting + " }\n" + notes

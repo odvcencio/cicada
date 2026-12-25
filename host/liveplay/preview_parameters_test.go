@@ -99,6 +99,10 @@ func (previewPreparedVoice) Play() error                         { return nil }
 // uses. TestPreviewParameterVoicePairsAndBoundaries runs it once per family.
 var previewKeysPatch = hostkeys.Names[0]
 
+// previewTrackKind overrides TrackSlots.Kind for multi-surface voice kinds
+// such as VoicePlucked ("bass" vs "pluck").
+var previewTrackKind string
+
 func previewParameterConfig(t *testing.T, kind engine.VoiceKind) engine.Config {
 	t.Helper()
 	program := graph.Program{Len: 2, Output: 1}
@@ -143,7 +147,7 @@ func previewParameterScore(t *testing.T, kind engine.VoiceKind) Score {
 	if err != nil {
 		t.Fatal(err)
 	}
-	score := Score{Engine: created, SampleRate: 48_000, BPMMilli: 120_000, Tracks: []TrackSlots{{ID: "bass"}}}
+	score := Score{Engine: created, SampleRate: 48_000, BPMMilli: 120_000, Tracks: []TrackSlots{{ID: "bass", Kind: previewTrackKind}}}
 	for _, spec := range kernel.Params {
 		if spec.Scope == "track" && spec.Live {
 			score.Parameters = append(score.Parameters, ParameterValue{Track: 0, ID: spec.ID, Value: spec.Default})
@@ -202,6 +206,7 @@ func TestPreviewParameterVoicePairsAndBoundaries(t *testing.T) {
 		keysPatches["VoiceKeys/"+patch] = patch
 		voices = append(voices, previewVoiceKind{"VoiceKeys/" + patch, engine.VoiceKeys})
 	}
+	voices = append(voices, previewVoiceKind{"VoicePlucked/pluck", engine.VoicePlucked})
 	accepted, rejected, slotRows := 0, 0, 0
 	boundaryAccepted, boundaryRejected := 0, 0
 	for _, voice := range voices {
@@ -210,6 +215,10 @@ func TestPreviewParameterVoicePairsAndBoundaries(t *testing.T) {
 				previewKeysPatch = patch
 				defer func() { previewKeysPatch = hostkeys.Names[0] }()
 			}
+			if voice.name == "VoicePlucked/pluck" {
+				previewTrackKind = "pluck"
+				defer func() { previewTrackKind = "" }()
+			}
 			p, err := New(previewParameterScore(t, voice.kind), 48_000)
 			if err != nil {
 				t.Fatal(err)
@@ -217,11 +226,25 @@ func TestPreviewParameterVoicePairsAndBoundaries(t *testing.T) {
 			registerTestPlayer(t, p)
 			defer p.Close()
 			family := strings.ToLower(strings.TrimPrefix(voice.name, "Voice"))
-			if voice.kind == engine.VoiceKeys {
+			switch voice.kind {
+			case engine.VoiceKeys:
 				family = hostkeys.FamilyName(previewKeysPatch) // The compiler resolves each keyboard to its family.
+			case engine.VoicePlucked:
+				if previewTrackKind == "pluck" {
+					family = "pluck"
+				} else {
+					family = "bass"
+				}
+			case engine.VoiceAnalog:
+				family = "studio_analog"
 			}
-			if family != "acid" && family != "drums" && family != "guitar" && family != "piano" && family != "modal" && family != "wavetable" && family != "granular" && voice.kind != engine.VoiceKeys {
-				family = "instrument"
+			switch family {
+			case "acid", "drums", "guitar", "piano", "modal", "wavetable", "granular",
+				"bass", "pluck", "choir", "wind", "orch", "studio_analog", "solo":
+			default:
+				if voice.kind != engine.VoiceKeys {
+					family = "instrument"
+				}
 			}
 			var pcm [blockFrames * 8]byte
 			for _, spec := range kernel.Params {

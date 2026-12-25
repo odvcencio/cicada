@@ -60,6 +60,7 @@ type Processor struct {
 	// channels use it every frame, and it changes only while the drive moves.
 	normGain, norm float64
 	frames         uint32 // Process calls since New or Reset, for flushSubnormals
+	studio         ampStudio
 	// blend caches the three impulses mixed by weights, keyed on the weights'
 	// bits: both channels use it every frame, and it changes only while a
 	// cabinet change fades in. The values are the ones the mix computed per
@@ -96,6 +97,9 @@ func New(rate int, params Params) (*Processor, error) {
 		halfband.Init(&c.down1)
 		halfband.Init(&c.down2)
 	}
+	if StudioEnabled {
+		p.initStudio(rate)
+	}
 	p.SetParams(params)
 	p.Reset()
 	return p, nil
@@ -107,6 +111,9 @@ func (p *Processor) SetParams(v Params) error {
 	p.params = v
 	p.targetTone = 1 - detmath.Exp(-2*math.Pi*(1200+float64(6800*v.Tone))/float64(p.rate))
 	p.targetOut = detmath.Pow(10, v.Output/20)
+	if StudioEnabled && p.studioActive() {
+		p.syncStudioParams(false)
+	}
 	return nil
 }
 
@@ -119,6 +126,9 @@ func (p *Processor) SetParamsImmediate(v Params) error {
 		return err
 	}
 	p.drive, p.tone, p.out = v.Drive, p.targetTone, p.targetOut
+	if StudioEnabled && p.studioActive() {
+		p.syncStudioParams(true)
+	}
 	return nil
 }
 func (p *Processor) LatencyFrames() int { return Latency }
@@ -155,6 +165,9 @@ func (p *Processor) Reset() {
 		p.bypass = 1
 	}
 	p.frames = 0
+	if StudioEnabled {
+		p.resetStudio()
+	}
 }
 
 // flushSubnormals replaces a subnormal value with a zero of the same sign
@@ -177,6 +190,9 @@ func (p *Processor) flushSubnormals() {
 	}
 }
 func (p *Processor) Process(l, r float32) (float32, float32) {
+	if StudioEnabled && p.studioActive() {
+		return p.processStudio(l, r)
+	}
 	p.drive += float64(p.smooth * (p.params.Drive - p.drive))
 	p.tone += float64(p.smooth * (p.targetTone - p.tone))
 	p.out += float64(p.smooth * (p.targetOut - p.out))

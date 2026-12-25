@@ -324,7 +324,7 @@ func Validate(s *Score) (ds []Diagnostic) {
 		trackByName[t.Name] = t
 		namespace[t.Name] = "track"
 		_, isModal := modal.ParseTrackKind(t.Kind)
-		if t.Kind != "acid" && !isModal && t.Kind != "drums" && t.Kind != "piano" && keyboard.ID(t.Kind) == 0 && t.Kind != "guitar" && t.Kind != "wavetable" && t.Kind != "granular" && !(s.Version == 2 && t.Kind == "audio") && !scoreHasSampler(s, t.Kind) {
+		if t.Kind != "acid" && !isModal && t.Kind != "drums" && t.Kind != "piano" && t.Kind != "bowed" && t.Kind != "brass" && t.Kind != "bass" && t.Kind != "pluck" && t.Kind != "choir" && t.Kind != "wind" && t.Kind != "orch" && t.Kind != "handperc" && t.Kind != "analog" && t.Kind != "solo" && keyboard.ID(t.Kind) == 0 && t.Kind != "guitar" && t.Kind != "wavetable" && t.Kind != "granular" && !(s.Version == 2 && t.Kind == "audio") && !scoreHasSampler(s, t.Kind) {
 			if _, instrumentOK := instruments[t.Kind]; !instrumentOK {
 				if _, kitOK := kits[t.Kind]; !kitOK {
 					add("CICADA-REFERENCE", "unknown instrument "+t.Kind, "error", t.Position)
@@ -646,9 +646,12 @@ func Validate(s *Score) (ds []Diagnostic) {
 				add("CICADA-REFERENCE", "scene references unknown pattern "+b.Pattern, "error", b.Position)
 			} else if trackOK {
 				_, kitTrack := kits[track.Kind]
-				compatible := ((track.Kind == "drums" || kitTrack) && pattern.Kind == "drums") ||
+				_, instTrack := instruments[track.Kind]
+				handPercTrack := track.Kind == "handperc" && !instTrack && !scoreHasSampler(s, track.Kind)
+				drumTrack := track.Kind == "drums" || kitTrack || handPercTrack
+				compatible := (drumTrack && pattern.Kind == "drums") ||
 					(track.Kind == "acid" && (pattern.Kind == "acid" || pattern.Kind == "notes")) ||
-					(track.Kind != "acid" && track.Kind != "drums" && !kitTrack && pattern.Kind == "notes")
+					(track.Kind != "acid" && !drumTrack && pattern.Kind == "notes")
 				if !compatible {
 					add("CICADA-PARAM", "pattern kind differs from track instrument", "error", b.Position)
 				}
@@ -1020,7 +1023,7 @@ func VoiceDeclared(s *Score, kind string) bool {
 // built in, rather than a declared instrument, kit, sampler or preset.
 func BuiltinVoice(version int, kind string) bool {
 	_, isModal := modal.ParseTrackKind(kind)
-	return kind == "acid" || isModal || kind == "drums" || kind == "piano" || keyboard.ID(kind) != 0 || kind == "guitar" || kind == "wavetable" || kind == "granular" || version == 2 && kind == "audio"
+	return kind == "acid" || isModal || kind == "drums" || kind == "piano" || kind == "bowed" || kind == "brass" || kind == "bass" || kind == "pluck" || kind == "choir" || kind == "wind" || kind == "orch" || kind == "handperc" || kind == "analog" || kind == "solo" || keyboard.ID(kind) != 0 || kind == "guitar" || kind == "wavetable" || kind == "granular" || version == 2 && kind == "audio"
 }
 
 func validTrackParam(kind, name string, instruments map[string]Instrument, kits map[string]Kit) bool {
@@ -1046,9 +1049,73 @@ func validTrackParam(kind, name string, instruments map[string]Instrument, kits 
 		return validKeysParam(kind, name)
 	}
 	if kind == "piano" && instruments[kind].Name == "" {
-		return name == "sustain" || name == "octave"
+		switch name {
+		case "sustain", "octave", "voicing", "brightness", "felt", "body", "width", "voices":
+			return true
+		}
+		return false
+	}
+	if (kind == "bowed" || kind == "brass") && instruments[kind].Name == "" {
+		switch name {
+		case "section", "desks", "dynamic", "spread", "cohesion", "octave":
+			return true
+		}
+		return false
+	}
+	if (kind == "bass" || kind == "pluck") && instruments[kind].Name == "" && kits[kind].Name == "" {
+		switch name {
+		case "model", "tone", "body", "pluck", "damping", "fret_noise", "width", "glide", "octave":
+			return true
+		}
+		return false
+	}
+	if kind == "choir" && instruments[kind].Name == "" && kits[kind].Name == "" {
+		switch name {
+		case "section", "vowel", "desks", "breath", "vibrato", "warmth", "spread", "attack", "release", "octave":
+			return true
+		}
+		return false
+	}
+	if kind == "wind" && instruments[kind].Name == "" && kits[kind].Name == "" {
+		switch name {
+		case "model", "breath", "vibrato", "brightness", "glide", "spread", "octave":
+			return true
+		}
+		return false
+	}
+	if kind == "orch" && instruments[kind].Name == "" && kits[kind].Name == "" {
+		switch name {
+		case "model", "tone", "body", "decay", "width", "octave":
+			return true
+		}
+		return false
+	}
+	if kind == "handperc" && instruments[kind].Name == "" && kits[kind].Name == "" {
+		switch name {
+		case "kit", "room", "tightness", "tone", "width":
+			return true
+		}
+		return false
+	}
+	if kind == "analog" && instruments[kind].Name == "" && kits[kind].Name == "" {
+		switch name {
+		case "model", "tone", "res", "warmth", "chorus", "attack", "release", "width", "glide", "octave":
+			return true
+		}
+		return false
+	}
+	if kind == "solo" && instruments[kind].Name == "" && kits[kind].Name == "" {
+		switch name {
+		case "model", "tone", "body", "vibrato", "expression", "width", "glide", "octave":
+			return true
+		}
+		return false
 	}
 	if kind == "drums" {
+		switch name {
+		case "kit", "room", "punch", "width", "tightness", "tone":
+			return true
+		}
 		parts := strings.SplitN(name, "_", 2)
 		if len(parts) == 2 && drumParams[parts[0]] != nil && (parts[1] == "level" || parts[1] == "pan") {
 			return true

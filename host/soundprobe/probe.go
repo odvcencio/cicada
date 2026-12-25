@@ -121,11 +121,17 @@ func score(owner controls.Owner, c controls.Control, v float64) (string, string,
 		case "acid":
 			return head + "track t acid { " + setting + " }\npattern p { 1^ - - . . . . . 5 - - . . . . . }\nscene s { t = p }\nsong { s*2 }\n", "acid", nil
 		case "drums":
-			// Every drum control belongs to one lane (<lane>_<control>). The
+			// Every lane drum control belongs to one lane (<lane>_<control>). The
 			// probe plays that lane alone: with all eleven lanes in the
 			// phrase, a quiet lane's level or tone hardly moves the track.
-			lane, _, _ := strings.Cut(c.Name, "_")
-			return head + "track t drums { " + setting + " }\npattern p drums { " + lane + ": x... x... x... x... }\nscene s { t = p }\nsong { s*2 }\n", "drums", nil
+			// Kit-wide studio controls (room, punch, width, tightness, tone)
+			// run a small studio kit groove so they exercise the full bus.
+			if lane, _, ok := strings.Cut(c.Name, "_"); ok {
+				return head + "track t drums { " + setting + " }\npattern p drums { " + lane + ": x... x... x... x... }\nscene s { t = p }\nsong { s*2 }\n", "drums", nil
+			}
+			return head + "track t drums { kit = studio\n  " + setting + " }\npattern p drums {\n  bd: x... .... x... ....\n  sd: .... x... .... x...\n  ch: ..x. ..x. ..x. ..x.\n}\nscene s { t = p }\nsong { s*2 }\n", "drums", nil
+		case "handperc":
+			return head + "track t handperc { " + setting + " }\npattern p drums {\n  bd: x... .... x... ....\n  sd: .... x... .... x...\n  ch: x.x. x.x. x.x. x.x.\n  cp: .... x... .... x...\n  lt: ..x. .... ..x. ....\n}\nscene s { t = p }\nsong { s*2 }\n", "drums", nil
 		case "guitar":
 			return head + "track t guitar { experimental = on\n  " + setting + " }\n" + notes, "notes", nil
 		}

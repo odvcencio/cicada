@@ -384,6 +384,7 @@ func compileEngineWith(p *Project, sampleRate, maxBlock int, assets []engine.Aud
 	}
 	effectsByID := make(map[string]Effect, len(p.Effects))
 	var delayParams *fx.DelayParams
+	var delayStudio *fx.DelayStudioParams
 	var tapeParams *tape.Params
 	var reverbParams *fx.ReverbParams
 	// returnSlots maps each reverb to its slot: the first declared reverb is
@@ -391,6 +392,7 @@ func compileEngineWith(p *Project, sampleRate, maxBlock int, assets []engine.Aud
 	returnSlots := map[string]uint8{}
 	var routing engine.RoutingConfig
 	var compParams *fx.CompParams
+	var compStudio *fx.CompStudioParams
 	var compSidechain string
 	for _, effect := range p.Effects {
 		effectsByID[effect.ID] = effect
@@ -406,7 +408,11 @@ func compileEngineWith(p *Project, sampleRate, maxBlock int, assets []engine.Aud
 			if err != nil {
 				return cfg, err
 			}
-			delayParams = &params
+			studio, err := DelayStudioFromValues(effect.Params)
+			if err != nil {
+				return cfg, err
+			}
+			delayParams, delayStudio = &params, studio
 		} else if kind == "tape" {
 			params, err := TapeParamsFromValues(effect.Params)
 			if err != nil {
@@ -431,10 +437,14 @@ func compileEngineWith(p *Project, sampleRate, maxBlock int, assets []engine.Aud
 			if err != nil {
 				return cfg, err
 			}
+			studio, err := CompStudioFromValues(effect.Params)
+			if err != nil {
+				return cfg, err
+			}
 			if err := CompMusicLimitError(p, effect); err != nil {
 				return cfg, err
 			}
-			compParams, compSidechain = &params, sidechain
+			compParams, compStudio, compSidechain = &params, studio, sidechain
 		}
 	}
 	var masterErr error
@@ -442,8 +452,21 @@ func compileEngineWith(p *Project, sampleRate, maxBlock int, assets []engine.Aud
 	if masterErr != nil {
 		return cfg, masterErr
 	}
+	if p.Master != nil {
+		for _, name := range p.Master.Mixer.Inserts {
+			if effect, ok := effectsByID[name]; ok && semanticEffectKind(effect) == "limiter" {
+				if limStudio, err := LimiterStudioFromValues(effect.Params); err != nil {
+					return cfg, err
+				} else if limStudio != nil {
+					cfg.MasterLimiterStudio = limStudio
+				}
+			}
+		}
+	}
 	cfg.CompMusic = compParams
+	cfg.CompMusicStudio = compStudio
 	cfg.DelayA = delayParams
+	cfg.DelayAStudio = delayStudio
 	cfg.TapeA = tapeParams
 	cfg.ReverbB = reverbParams
 	trackIndex := make(map[string]int, len(p.Tracks))
@@ -619,6 +642,7 @@ func compileEngineWith(p *Project, sampleRate, maxBlock int, assets []engine.Aud
 			}
 			if len(inserts) == 1 && stage.Kind == engine.TrackEffectDrive {
 				config.InsertDrive = stage.Drive
+				config.DriveStudio = stage.DriveStudio
 			} else {
 				config.InsertChain = append(config.InsertChain, stage)
 			}
@@ -628,17 +652,100 @@ func compileEngineWith(p *Project, sampleRate, maxBlock int, assets []engine.Aud
 			config.PreparedClip = p.Edition == 2 && track.Kind == "audio"
 		} else {
 			kind := track.Kind
-			if kind == "piano" && !isModeledPiano(p, kind) || kind == "audio" && p.Edition != 2 {
+			if kind == "piano" && !isModeledPiano(p, kind) ||
+				kind == "bowed" && !isBuiltinBowed(p, kind) ||
+				kind == "brass" && !isBuiltinBrass(p, kind) ||
+				kind == "bass" && !isBuiltinBass(p, kind) ||
+				kind == "pluck" && !isBuiltinPluck(p, kind) ||
+				kind == "choir" && !isBuiltinChoir(p, kind) ||
+				kind == "wind" && !isBuiltinWind(p, kind) ||
+				kind == "orch" && !isBuiltinOrch(p, kind) ||
+				kind == "handperc" && !isBuiltinHandPerc(p, kind) ||
+				kind == "analog" && !isBuiltinAnalog(p, kind) ||
+				kind == "solo" && !isBuiltinSolo(p, kind) ||
+				kind == "audio" && p.Edition != 2 {
 				kind = "declared"
 			}
 			switch kind {
+			case "bowed":
+				config.Kind = engine.VoiceBrassSection
+				brassCfg, err := BowedConfigFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.Brass = brassCfg
+			case "brass":
+				config.Kind = engine.VoiceBrassSection
+				brassCfg, err := BrassConfigFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.Brass = brassCfg
+			case "bass":
+				config.Kind = engine.VoicePlucked
+				params, err := BassParamsFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.Plucked = &params
+			case "pluck":
+				config.Kind = engine.VoicePlucked
+				params, err := PluckParamsFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.Plucked = &params
+			case "choir":
+				config.Kind = engine.VoiceChoir
+				params, err := ChoirParamsFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.Choir = &params
+			case "wind":
+				config.Kind = engine.VoiceWind
+				params, err := WindParamsFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.Wind = &params
+			case "orch":
+				config.Kind = engine.VoiceOrch
+				params, err := OrchParamsFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.Orch = &params
+			case "handperc":
+				config.Kind = engine.VoiceHandPerc
+				params, err := HandPercParamsFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.HandPerc = &params
+				cfg.Patterns[ti].Drums = new([16][drum.LaneCount]seq.Pattern)
+			case "analog":
+				config.Kind = engine.VoiceAnalog
+				params, err := AnalogParamsFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.Analog = &params
+			case "solo":
+				config.Kind = engine.VoiceSolo
+				params, err := SoloParamsFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.SoloVoice = &params
 			case "piano":
 				config.Kind = engine.VoicePiano
-				sustain, err := PianoSustainFromValues(track.Params)
+				sustain, pianoParams, err := PianoParamsFromValues(track.Params)
 				if err != nil {
 					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
 				}
 				config.PianoSustain = sustain
+				config.Piano = pianoParams
 			case "guitar":
 				config.Kind, config.Experimental = engine.VoiceGuitar, true
 				params, err := guitarParamsFromValues(track.Params)
@@ -661,7 +768,12 @@ func compileEngineWith(p *Project, sampleRate, maxBlock int, assets []engine.Aud
 				if err != nil {
 					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
 				}
+				studioParams, err := GranularStudioFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
 				config.Granular = &params
+				config.GranularStudio = studioParams
 			case "acid":
 				config.Kind = engine.VoiceAcid
 				params, err := acidParamsFromValues(track.Params)
@@ -680,6 +792,11 @@ func compileEngineWith(p *Project, sampleRate, maxBlock int, assets []engine.Aud
 					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
 				}
 				config.Drums = params
+				studioDrums, err := drumStudioFromValues(track.Params)
+				if err != nil {
+					return cfg, fmt.Errorf("track %s: %w", track.ID, err)
+				}
+				config.DrumStudio = studioDrums
 				for lane, enabled := range projectDrumLanes(p, track) {
 					if !enabled {
 						config.Drums[lane] = drum.Params{}
@@ -831,7 +948,7 @@ func compileEngineWith(p *Project, sampleRate, maxBlock int, assets []engine.Aud
 				}
 				seq.SetFeel(&base, delay, 0)
 			}
-			if config.Kind == engine.VoiceDrums {
+			if config.Kind == engine.VoiceDrums || config.Kind == engine.VoiceHandPerc {
 				if pattern.Transpose != 0 {
 					return cfg, fmt.Errorf("drum pattern %s cannot transpose lanes", pattern.ID)
 				}
@@ -1054,7 +1171,11 @@ func TrackVoices(v *engine.TrackConfig) int {
 			}
 		}
 	case engine.VoicePiano:
-		voices += piano.MaxVoices
+		if v.Piano != nil && v.Piano.Voices > piano.MaxVoices {
+			voices += v.Piano.Voices
+		} else {
+			voices += piano.MaxVoices
+		}
 	case engine.VoiceWavetable:
 		voices += wavetable.MaxVoices
 	case engine.VoiceGranular:
@@ -1082,6 +1203,31 @@ func TrackVoices(v *engine.TrackConfig) int {
 		voices += desks
 	case engine.VoiceBandChimes:
 		voices += 8
+	case engine.VoicePlucked:
+		if v.Plucked == nil || v.Plucked.Profile.IsBass() {
+			voices += 4
+		} else {
+			voices += 6
+		}
+	case engine.VoiceChoir:
+		desks := 4
+		if v.Choir != nil && v.Choir.Desks > 0 {
+			desks = v.Choir.Desks
+		}
+		if desks > 8 {
+			desks = 8
+		}
+		voices += desks
+	case engine.VoiceWind:
+		voices += windVoiceCount()
+	case engine.VoiceOrch:
+		voices += orchVoiceCount()
+	case engine.VoiceHandPerc:
+		voices += handPercVoiceCount()
+	case engine.VoiceAnalog:
+		voices += analogVoiceCount()
+	case engine.VoiceSolo:
+		voices += soloVoiceCount()
 	default:
 		voices++
 	}

@@ -194,6 +194,7 @@ type Kit struct {
 	lanes      [LaneCount]laneVoice
 	banks      []*SamplerBank
 	kitBandDC
+	studio studioKit
 	fault  bool
 	frames uint32 // NextStereo calls since New or Reset, for flushControls
 }
@@ -449,6 +450,9 @@ func (k *Kit) Reset() {
 			bank.reset()
 		}
 	}
+	if drumStudioEnabled {
+		k.studioReset()
+	}
 	k.frames = 0
 }
 
@@ -464,6 +468,9 @@ func (k *Kit) flushControls() {
 		v := &k.lanes[lane]
 		v.level = subnormal.Flush64(v.level)
 		v.panL, v.panR = subnormal.Flush64(v.panL), subnormal.Flush64(v.panR)
+	}
+	if drumStudioEnabled && k.studioActive() {
+		k.studioFlushSubnormals()
 	}
 }
 
@@ -489,6 +496,10 @@ func (k *Kit) Hit(lane Lane, velocity uint8, accent bool) {
 		if err := v.sampler.bank.noteOn(v.sampler.note, velocity, v.sampler.gainL, v.sampler.gainR); err != nil {
 			k.fault = true
 		}
+		return
+	}
+	if drumStudioEnabled && k.studioActive() {
+		k.studioHit(lane, velocity, accent)
 		return
 	}
 	if lane == CH && k.lanes[lane].modeled == nil {
@@ -577,6 +588,10 @@ func (k *Kit) release(lane Lane, contact bool) {
 		v.sampler.bank.noteOff(v.sampler.note)
 		return
 	}
+	if drumStudioEnabled && k.studioActive() {
+		k.studioRelease(lane)
+		return
+	}
 	if v := &k.lanes[lane]; v.modeled != nil {
 		v.modeled.Choke()
 		return
@@ -601,6 +616,9 @@ func (k *Kit) NextStereo() (left, right float32) {
 	k.frames++
 	if k.frames%subnormal.SweepFrames == 0 {
 		k.flushControls()
+	}
+	if drumStudioEnabled && k.studioActive() {
+		return k.studioNextStereo()
 	}
 	var l, r float64
 	var bandL, bandR float64

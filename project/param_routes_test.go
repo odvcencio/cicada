@@ -43,15 +43,38 @@ func kernelAccepts(t *testing.T, d paramdefs.Descriptor, literal, route string) 
 		_, err = CompileWavetableParams(notation.Track{Kind: "wavetable", Params: []notation.Param{param}})
 	case "granular":
 		_, err = CompileGranularParams(notation.Track{Kind: "granular", Params: []notation.Param{param}})
+		if err == nil {
+			_, err = CompileGranularStudio(notation.Track{Kind: "granular", Params: []notation.Param{param}})
+		}
 	case "drum":
-		_, err = CompileDrumParams(notation.Track{Kind: "drums", Params: []notation.Param{param}})
+		if isDrumStudioParam(d.Source) {
+			_, err = CompileDrumStudio(notation.Track{Kind: "drums", Params: []notation.Param{param}})
+		} else {
+			_, err = CompileDrumParams(notation.Track{Kind: "drums", Params: []notation.Param{param}})
+		}
+	case "bowed", "brass":
+		_, err = CompileEnsembleConfig(notation.Track{Kind: parts[0], Params: []notation.Param{param}})
+	case "bass", "pluck":
+		_, err = CompilePluckedParams(notation.Track{Kind: parts[0], Params: []notation.Param{param}})
+	case "choir":
+		_, err = CompileChoirParams(notation.Track{Kind: "choir", Params: []notation.Param{param}})
+	case "wind":
+		_, err = CompileWindParams(notation.Track{Kind: "wind", Params: []notation.Param{param}})
+	case "orch":
+		_, err = CompileOrchParams(notation.Track{Kind: "orch", Params: []notation.Param{param}})
+	case "handperc":
+		_, err = CompileHandPercParams(notation.Track{Kind: "handperc", Params: []notation.Param{param}})
+	case "analog":
+		_, err = CompileAnalogParams(notation.Track{Kind: "analog", Params: []notation.Param{param}})
+	case "solo":
+		_, err = CompileSoloParams(notation.Track{Kind: "solo", Params: []notation.Param{param}})
 	case "guitar":
 		_, err = CompileGuitarParams(notation.Track{Kind: "guitar", Params: []notation.Param{{Name: "experimental", Value: "on"}, param}})
 	case "piano":
 		if route == routeKeyboard {
 			_, err = KeysSpecFromValues("tine_ep", values)
 		} else {
-			_, err = CompilePianoSustain(notation.Track{Kind: "piano", Params: []notation.Param{param}})
+			_, _, err = CompilePianoParams(notation.Track{Kind: "piano", Params: []notation.Param{param}})
 		}
 	case "keys":
 		_, err = KeysSpecFromValues(sceneRegistryKeysPatch(d), values)
@@ -84,6 +107,8 @@ func kernelAccepts(t *testing.T, d paramdefs.Descriptor, literal, route string) 
 			_, err = DeesserParamsFromValues(values)
 		case "chorus":
 			_, err = ChorusParamsFromValues(values)
+		case "ampcab":
+			_, err = AmpCabParamsFromValues(values)
 		case "eq", "transient", "width", "multiband", "phaser":
 			_, err = compileTrackEffect(Effect{ID: "e", Kind: kind, Params: values}, 48000)
 		default:
@@ -115,7 +140,7 @@ func routesFor(kind string) []string {
 		return []string{routeTrack, routeMaster}
 	case "comp":
 		return []string{routeTrack, routeMaster, routeBus}
-	case "chorus", "phaser":
+	case "chorus", "phaser", "ampcab":
 		return []string{routeTrack}
 	}
 	return []string{routeFree} // delay, reverb
@@ -211,9 +236,11 @@ func agreementCases() []agreementCase {
 			}
 		case parts[0] == "piano" && parts[1] == "sustain":
 			cases = append(cases, agreementCase{d, routeTrack}, agreementCase{d, routeKeyboard})
+		case parts[0] == "piano":
+			cases = append(cases, agreementCase{d, routeTrack})
 		case parts[0] == "keys":
 			cases = append(cases, agreementCase{d, routeKeyboard})
-		case parts[0] == "acid", parts[0] == "drum", parts[0] == "guitar", parts[0] == "wavetable", parts[0] == "granular":
+		case parts[0] == "acid", parts[0] == "drum", parts[0] == "guitar", parts[0] == "wavetable", parts[0] == "granular", parts[0] == "bowed", parts[0] == "brass", parts[0] == "bass", parts[0] == "pluck", parts[0] == "choir", parts[0] == "wind", parts[0] == "orch", parts[0] == "handperc", parts[0] == "analog":
 			cases = append(cases, agreementCase{d, routeTrack})
 		}
 	}
@@ -288,7 +315,7 @@ func scoreOnRoute(d paramdefs.Descriptor, literal, route, mode string) ([]byte, 
 	var track, devices, path, bindings string
 	track = "d"
 	switch parts[0] {
-	case "acid", "drum", "guitar", "piano", "keys", "wavetable", "granular":
+	case "acid", "drum", "guitar", "piano", "keys", "wavetable", "granular", "bowed", "brass", "bass", "pluck", "choir", "wind", "orch", "handperc", "analog":
 		return voiceScore(d, literal, route, mode)
 	case "fx":
 		kind := parts[1]
@@ -352,6 +379,33 @@ func voiceScore(d paramdefs.Descriptor, literal, route, mode string) ([]byte, bo
 		prefix = "cicada 2\ntempo 120\n"
 	case "granular":
 		head, pat, name = "track b granular { %s }\nautomate_here", "pattern riff notes steps=1 { c4 }\nscene main { b = riff SCENE }", "b"
+		prefix = "cicada 2\ntempo 120\n"
+	case "bowed":
+		head, pat, name = "track b bowed { %s }\nautomate_here", "pattern riff notes steps=1 { c4 }\nscene main { b = riff SCENE }", "b"
+		prefix = "cicada 2\ntempo 120\n"
+	case "brass":
+		head, pat, name = "track b brass { %s }\nautomate_here", "pattern riff notes steps=1 { c4 }\nscene main { b = riff SCENE }", "b"
+		prefix = "cicada 2\ntempo 120\n"
+	case "bass":
+		head, pat, name = "track b bass { %s }\nautomate_here", "pattern riff notes steps=1 { c2 }\nscene main { b = riff SCENE }", "b"
+		prefix = "cicada 2\ntempo 120\n"
+	case "pluck":
+		head, pat, name = "track b pluck { %s }\nautomate_here", "pattern riff notes steps=1 { c4 }\nscene main { b = riff SCENE }", "b"
+		prefix = "cicada 2\ntempo 120\n"
+	case "choir":
+		head, pat, name = "track b choir { %s }\nautomate_here", "pattern riff notes steps=1 { c4 }\nscene main { b = riff SCENE }", "b"
+		prefix = "cicada 2\ntempo 120\n"
+	case "wind":
+		head, pat, name = "track b wind { %s }\nautomate_here", "pattern riff notes steps=1 { c4 }\nscene main { b = riff SCENE }", "b"
+		prefix = "cicada 2\ntempo 120\n"
+	case "orch":
+		head, pat, name = "track b orch { %s }\nautomate_here", "pattern riff notes steps=1 { c4 }\nscene main { b = riff SCENE }", "b"
+		prefix = "cicada 2\ntempo 120\n"
+	case "handperc":
+		head, pat, name = "track b handperc { %s }\nautomate_here", "pattern riff drums steps=1 { bd: x }\nscene main { b = riff SCENE }", "b"
+		prefix = "cicada 2\ntempo 120\n"
+	case "analog":
+		head, pat, name = "track b analog { %s }\nautomate_here", "pattern riff notes steps=1 { c4 }\nscene main { b = riff SCENE }", "b"
 		prefix = "cicada 2\ntempo 120\n"
 	case "drum":
 		head, pat, name = "track b drums { %s }\nautomate_here", "pattern riff drums steps=1 { bd: x }\nscene main { b = riff SCENE }", "b"

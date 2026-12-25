@@ -82,6 +82,7 @@ type Drive struct {
 	toneState              [driveShapes]stereo
 	fault                  bool
 	staticShape            bool
+	studio                 driveStudio
 	zeroFrames             int
 	frames                 uint32 // Process calls since New or Reset, for flushSubnormals
 }
@@ -99,6 +100,9 @@ func NewDrive(sampleRate int) (*Drive, error) {
 		diodeLeft: halfband.New(), diodeRight: halfband.New(),
 	}
 	d.buildTables()
+	if DriveStudioEnabled {
+		d.initStudio(sampleRate)
+	}
 	if err := d.SetParams(DefaultDriveParams()); err != nil {
 		return nil, err
 	}
@@ -128,6 +132,9 @@ func (d *Drive) SetStaticShape(static bool) {
 func (d *Drive) StaticShape() bool { return driveStaticEnabled && d != nil && d.staticShape }
 
 func (d *Drive) staticFastPath() bool {
+	if DriveStudioEnabled && d.studioActive() {
+		return false
+	}
 	if !driveStaticEnabled || !d.staticShape || d.params.Shape >= driveShapes {
 		return false
 	}
@@ -150,6 +157,9 @@ func (d *Drive) staticFastPath() bool {
 // drain and every tone state is zero. Process must still run to advance
 // automated parameter smoothing; silent output alone cannot prove this state.
 func (d *Drive) Silent() bool {
+	if DriveStudioEnabled && d.studioActive() {
+		return d.studioSilent()
+	}
 	return !d.fault && d.zeroFrames >= halfband.Taps && d.toneState == [driveShapes]stereo{}
 }
 
@@ -172,6 +182,9 @@ func (d *Drive) SetParams(p DriveParams) error {
 	d.targetWeights[p.Shape] = 1
 	d.targetTone = 1 - detmath.Exp(-2*math.Pi*p.ToneHz/d.sampleRate)
 	d.targetMix = p.Mix
+	if DriveStudioEnabled && d.studioActive() {
+		d.syncStudioParams(false)
+	}
 	return nil
 }
 
@@ -181,6 +194,9 @@ func (d *Drive) SetParamsImmediate(p DriveParams) error {
 		return err
 	}
 	d.pre, d.post, d.tone, d.mix, d.weights = d.targetPre, d.targetPost, d.targetTone, d.targetMix, d.targetWeights
+	if DriveStudioEnabled && d.studioActive() {
+		d.syncStudioParams(true)
+	}
 	return nil
 }
 
@@ -201,6 +217,9 @@ func (d *Drive) Reset() {
 	d.zeroFrames = halfband.Taps
 	d.pre, d.post, d.tone, d.mix, d.weights = d.targetPre, d.targetPost, d.targetTone, d.targetMix, d.targetWeights
 	d.frames = 0
+	if DriveStudioEnabled {
+		d.resetStudio()
+	}
 }
 
 // flushSubnormals replaces a subnormal value with a zero of the same sign
@@ -279,6 +298,9 @@ func (d *Drive) Process(left, right float32) (float32, float32) {
 	if !finite(x.left) || !finite(x.right) {
 		d.fault = true
 		return 0, 0
+	}
+	if DriveStudioEnabled && d.studioActive() {
+		return d.processStudio(left, right)
 	}
 	d.pre += float64((d.targetPre - d.pre) * d.smooth)
 	d.tone += float64((d.targetTone - d.tone) * d.smooth)

@@ -122,11 +122,37 @@ func keysSplit() int {
 		}
 	}
 	for _, d := range Registry[split:] {
-		if !strings.HasPrefix(d.ID, "keys.") && !strings.HasPrefix(d.ID, "amp.") && !strings.HasPrefix(d.ID, "chorus.") && !strings.HasPrefix(d.ID, "fx.chorus.") && !strings.HasPrefix(d.ID, "fx.tape.") && !strings.HasPrefix(d.ID, "instrument.p") && d.ID != "fx.delay.highpass" && !strings.HasPrefix(d.ID, "track.eq.") && !strings.HasPrefix(d.ID, "track.drive.") && !strings.HasPrefix(d.ID, "wavetable.") && !strings.HasPrefix(d.ID, "granular.") && !strings.HasPrefix(d.ID, "track.comp.") && !IsInsertSlot(d) && !isStripRow(d.ID) {
+		if !strings.HasPrefix(d.ID, "keys.") && !strings.HasPrefix(d.ID, "amp.") && !strings.HasPrefix(d.ID, "chorus.") && !strings.HasPrefix(d.ID, "fx.chorus.") && !strings.HasPrefix(d.ID, "fx.tape.") && !strings.HasPrefix(d.ID, "instrument.p") && d.ID != "fx.delay.highpass" && !strings.HasPrefix(d.ID, "track.eq.") && !strings.HasPrefix(d.ID, "track.drive.") && !strings.HasPrefix(d.ID, "wavetable.") && !strings.HasPrefix(d.ID, "granular.") && !strings.HasPrefix(d.ID, "track.comp.") && !IsInsertSlot(d) && !isStripRow(d.ID) && !isStudioVoiceRow(d.ID) {
 			panic("paramdefs: only append-only extensions may follow keyboard rows")
 		}
 	}
 	return split
+}
+
+// isStudioVoiceRow reports whether id is a native-only studio voice live row.
+func isStudioVoiceRow(id string) bool {
+	return strings.HasPrefix(id, "analog.") || strings.HasPrefix(id, "bass.") ||
+		strings.HasPrefix(id, "pluck.") || strings.HasPrefix(id, "choir.") ||
+		strings.HasPrefix(id, "wind.") || strings.HasPrefix(id, "orch.") ||
+		strings.HasPrefix(id, "solo.")
+}
+
+// nativeStudioSplit returns the index of the first native-only studio voice
+// extension row (granular.shimmer onward). Portable keys and trackfx WASM
+// tables stop here so adding native studio automation rows leaves their tables
+// and binaries unchanged by zero bytes.
+func nativeStudioSplit() int {
+	for i, d := range Registry {
+		if d.ID == "granular.shimmer" {
+			for _, tail := range Registry[i:] {
+				if !strings.HasPrefix(tail.ID, "granular.") && !isStudioVoiceRow(tail.ID) {
+					panic("paramdefs: only native-only studio voice rows may follow granular.shimmer")
+				}
+			}
+			return i
+		}
+	}
+	return len(Registry)
 }
 
 // isStripRow reports whether id is a channel strip row (trim, polarity, stereo
@@ -190,8 +216,9 @@ func GenerateKernelKeys() ([]byte, error) {
 	fmt.Fprintln(&b, "type ParamSpec struct { ID ParamID; Scope, Curve string; Min, Max, Default, DisplayStep float32; SmoothingMS float32; Live, Automatable, Off bool }")
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "var Params = [...]ParamSpec{")
-	for i, d := range Registry {
-		if strings.HasPrefix(d.ID, "wavetable.") || strings.HasPrefix(d.ID, "granular.") || strings.HasPrefix(d.ID, "track.comp.") || IsInsertSlot(d) || isStripRow(d.ID) {
+	for i := 0; i < nativeStudioSplit(); i++ {
+		d := Registry[i]
+		if strings.HasPrefix(d.ID, "wavetable.") || strings.HasPrefix(d.ID, "granular.") || strings.HasPrefix(d.ID, "track.comp.") || IsInsertSlot(d) || isStripRow(d.ID) || isStudioVoiceRow(d.ID) {
 			fmt.Fprintln(&b, "\t{},")
 			continue
 		}
@@ -211,8 +238,9 @@ func GenerateKernelTrackFX() ([]byte, error) {
 	fmt.Fprintln(&b, "\npackage kernel")
 	fmt.Fprintln(&b, "type ParamSpec struct { ID ParamID; Scope, Curve string; Min, Max, Default, DisplayStep float32; SmoothingMS float32; Live, Automatable, Off bool }")
 	fmt.Fprintln(&b, "var Params = [...]ParamSpec{")
-	for i, d := range Registry {
-		if strings.HasPrefix(d.ID, "keys.") || strings.HasPrefix(d.ID, "wavetable.") || strings.HasPrefix(d.ID, "granular.") || strings.HasPrefix(d.ID, "track.comp.") || IsInsertSlot(d) || isStripRow(d.ID) {
+	for i := 0; i < nativeStudioSplit(); i++ {
+		d := Registry[i]
+		if strings.HasPrefix(d.ID, "keys.") || strings.HasPrefix(d.ID, "wavetable.") || strings.HasPrefix(d.ID, "granular.") || strings.HasPrefix(d.ID, "track.comp.") || IsInsertSlot(d) || isStripRow(d.ID) || isStudioVoiceRow(d.ID) {
 			fmt.Fprintln(&b, "{},")
 			continue
 		}

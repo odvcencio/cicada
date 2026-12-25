@@ -187,7 +187,7 @@ func changePattern(updated *seq.Pattern, c cmd.Command, kind VoiceKind, poly boo
 		updated.Steps[c.Index] = c.Arg0
 		updated.Chords[c.Index] = seq.ChordStep{}
 	case cmd.OpSetChordStep:
-		if !poly && kind != VoicePiano && (!keysEnabled || kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(kind)) && (!bandVoicesEnabled || !isBandVoiceKind(kind)) {
+		if !poly && kind != VoicePiano && (!keysEnabled || kind != VoiceKeys) && (!proVoicesEnabled || !isProVoiceKind(kind) || isProDrumVoiceKind(kind)) && (!bandVoicesEnabled || !isBandVoiceKind(kind)) {
 			return FaultChordUnsupported
 		}
 		notes, count, err := cmd.DecodeChordPayload(c)
@@ -204,7 +204,7 @@ func changePattern(updated *seq.Pattern, c cmd.Command, kind VoiceKind, poly boo
 		updated.StepTicks = c.Index
 		updated.SwingPermille = uint16(c.Arg0)
 		updated.Transpose = int8(int16(c.Arg0 >> 16))
-		if kind == VoiceDrums && updated.Transpose != 0 {
+		if (kind == VoiceDrums || proVoicesEnabled && isProDrumVoiceKind(kind)) && updated.Transpose != 0 {
 			return FaultPatternEdit
 		}
 	}
@@ -224,7 +224,7 @@ func syncDrumLanes(lanes *[drum.LaneCount]seq.Pattern, shared *seq.Pattern) {
 // track, its lane patterns) by the rules the engine uses, and reports whether
 // the engine would accept it.
 func editSlot(slot *seq.Pattern, lanes *[drum.LaneCount]seq.Pattern, c cmd.Command, kind VoiceKind, poly bool) bool {
-	if kind == VoiceDrums {
+	if kind == VoiceDrums || proVoicesEnabled && isProDrumVoiceKind(kind) {
 		if lanes == nil {
 			return false
 		}
@@ -244,7 +244,7 @@ func editSlot(slot *seq.Pattern, lanes *[drum.LaneCount]seq.Pattern, c cmd.Comma
 // changeSlot makes the change of editSlot without validating the result. It
 // carries queued edits that precede a batch, which the engine has already judged.
 func changeSlot(slot *seq.Pattern, lanes *[drum.LaneCount]seq.Pattern, c cmd.Command, kind VoiceKind, poly bool) {
-	if kind == VoiceDrums && c.Op == cmd.OpSetStep {
+	if (kind == VoiceDrums || proVoicesEnabled && isProDrumVoiceKind(kind)) && c.Op == cmd.OpSetStep {
 		if step, err := seq.UnpackStep(c.Arg0); err == nil && step.Note < uint8(drum.LaneCount) && lanes != nil {
 			lanes[step.Note].Steps[c.Index] = c.Arg0
 		}
@@ -502,7 +502,7 @@ func (e *Engine) scheduleTrack(track int) {
 	if p.active >= 0 {
 		var n int
 		var overflow bool
-		if e.voices[track].kind == VoiceDrums {
+		if e.voices[track].kind == VoiceDrums || proVoicesEnabled && isProDrumVoiceKind(e.voices[track].kind) {
 			for lane := drum.Lane(0); lane < drum.LaneCount; lane++ {
 				n, overflow = seq.EventsAtTickInBlock(&p.drumSlots[p.active][lane], clock, uint8(track), uint8(p.active), p.startTick, startSample, frames, e.eventScratch[:])
 				if overflow || p.eventCount+n > len(p.eventStorage()) {
@@ -980,10 +980,16 @@ func (e *Engine) processPatternEvents(kind seq.EventKind) {
 				}
 				e.voices[track].drums.Hit(drum.Lane(event.Note), event.Velocity, event.Accent)
 			default:
+				if proVoicesEnabled && isProVoiceKind(e.voices[track].kind) {
+					if !e.noteOnProVoicePattern(track, p, event) {
+						return
+					}
+					break
+				}
 				e.fault(FaultVoiceUnsupported)
 				return
 			}
-			if e.voices[track].kind != VoiceDrums {
+			if e.voices[track].kind != VoiceDrums && (!proVoicesEnabled || !isProDrumVoiceKind(e.voices[track].kind)) {
 				e.voices[track].noteActive = false // score notes use scheduler identities
 				p.playingNote, p.playingGen = event.NoteID, item.generation
 				e.applyStepExpression(track, p.slots[p.active].ExpressionAt(int(event.StepIndex)))
@@ -1032,6 +1038,10 @@ func (e *Engine) applyStepExpression(track int, params seq.Expression) {
 	case VoiceBrassSection:
 		if bandVoicesEnabled {
 			e.applyBandVoiceExpression(track, params)
+		}
+	default:
+		if proVoicesEnabled && isProVoiceKind(e.voices[track].kind) {
+			e.applyProVoiceExpression(track, params)
 		}
 	}
 }

@@ -1,0 +1,516 @@
+// Velvet Hour — Neo-Soul & R&B showcase for Cicada's native studio engine.
+// Warm Rhodes Mk I chords, J-Bass legato groove, lo-fi kit, studio hand percussion,
+// Juno analog pad, and an expressive tenor sax hook through ducking delay and tape warmth.
+// Form (18 bars, 86 BPM): Intro (2) -> Groove (4) -> Chorus (4) -> Interlude (2) -> Solo & Reprise (4) -> Outro (2).
+cicada 2
+
+title "Velvet Hour"
+
+tempo 86
+
+key a minor
+
+seed 42
+
+// --- Aux effects: ducking echo, vocal/keys plate, and lush hall ---
+
+fx echo delay {
+  mode = duck
+  time = 3/16
+  feedback = 0.40
+  damp = 4800Hz
+  mod = 0.22
+  duck = 0.65
+  drive = 0.18
+  width = 0.80
+  mix = 1
+}
+
+fx plate reverb {
+  mode = plate
+  decay = 1.6s
+  predelay = 16ms
+  damp = 8200Hz
+  highpass = 220Hz
+  early = 0.36
+  diffusion = 0.86
+  mod = 0.28
+  bass_decay = 0.68
+  width = 1.15
+  mix = 1
+}
+
+fx hall reverb {
+  mode = hall
+  decay = 2.4s
+  size = 1.12
+  predelay = 28ms
+  damp = 6800Hz
+  highpass = 200Hz
+  early = 0.46
+  diffusion = 0.84
+  mod = 0.32
+  bass_decay = 0.70
+  width = 1.18
+  mix = 1
+}
+
+// --- Rhythm bus: optical glue and warm studio tape ---
+
+fx rhythm_opto comp {
+  character = opto
+  threshold = -14dB
+  ratio = 2.5
+  knee = 5dB
+  attack = 18ms
+  release = 140ms
+  sc_highpass = 100Hz
+  warmth = 0.26
+  makeup = auto
+}
+
+fx rhythm_tape drive {
+  mode = tape
+  gain = 3.5dB
+  tone = 13500Hz
+  head_bump = 0.26
+  bias = 0.20
+  air = 0.56
+  mix = 0.55
+}
+
+bus rhythm {
+  level = 0dB
+  insert = rhythm_opto -> rhythm_tape
+}
+
+// --- Master chain: sub-cleanse, opto glue, tape sheen, mono-safe width, limiter ---
+
+fx low_cut eq {
+  type = highpass
+  frequency = 28Hz
+  q = 0.707
+}
+
+fx master_opto comp {
+  character = opto
+  threshold = -16dB
+  ratio = 2.0
+  knee = 6dB
+  attack = 22ms
+  release = 160ms
+  sc_highpass = 95Hz
+  warmth = 0.22
+  makeup = 2.5dB
+}
+
+fx master_tape drive {
+  mode = tape
+  gain = 2.0dB
+  tone = 15500Hz
+  head_bump = 0.16
+  bias = 0.16
+  air = 0.58
+  mix = 0.48
+}
+
+fx stereo width {
+  amount = 1.32
+  bass_mono = 150Hz
+}
+
+fx ceiling limiter {
+  ceiling = -1dBTP
+  lookahead = 3ms
+  release = 100ms
+}
+
+master {
+  insert = low_cut -> master_opto -> master_tape -> stereo -> ceiling
+}
+
+// --- Tracks ---
+
+// Lo-fi kit with kick tuned to A1 (55 Hz) to lock with the key of A minor.
+track kit drums {
+  level = -5.0dB
+  send plate = -20dB
+  out = rhythm
+  kit = lofi
+  bd_tune = 55Hz
+  room = 0.24
+  punch = 0.52
+  width = 0.70
+  tightness = 0.58
+  tone = 0.48
+}
+
+// Studio acoustic hand percussion: 16th shaker (ch), tambourine (cp), clave (rs), congas (lt/mt), bongo (ht).
+track perc handperc {
+  level = -5.5dB
+  send plate = -18dB
+  out = rhythm
+  kit = studio
+  room = 0.36
+  tightness = 0.54
+  tone = 0.56
+  width = 0.80
+}
+
+track jbass bass {
+  level = -3.0dB
+  out = rhythm
+  model = jbass
+  tone = 0.52
+  body = 0.58
+  pluck = 0.44
+  damping = 0.44
+  fret_noise = 0.28
+  width = 0.14
+  glide = 38ms
+}
+
+track rhodes analog {
+  level = -3.5dB
+  pan = -0.22
+  send echo = -14dB
+  send plate = -13dB
+  model = rhodes
+  tone = 0.56
+  res = 0.18
+  warmth = 0.52
+  chorus = 0.55
+  attack = 6ms
+  release = 340ms
+  width = 0.72
+}
+
+track pad analog {
+  level = -6.0dB
+  pan = 0.24
+  send hall = -12dB
+  model = juno
+  tone = 0.44
+  res = 0.18
+  warmth = 0.56
+  chorus = 0.65
+  attack = 160ms
+  release = 460ms
+  width = 0.82
+}
+
+track sax wind {
+  level = -1.5dB
+  pan = 0.12
+  send echo = -11dB
+  send plate = -11dB
+  model = tenor_sax
+  breath = 0.44
+  vibrato = 0.52
+  brightness = 0.56
+  glide = 36ms
+  spread = 0.28
+}
+
+// --- Rhythm patterns ---
+
+pattern kit_soft drums {
+  bd: x8... .... ..x5. ....
+  rs: .... x6... .... x6...
+  ch: ..x3. ..x3. ..x4. ..x3.
+}
+
+pattern kit_full drums {
+  bd: X... ...x4 ..x7. ....
+  sd: .... x9... ...x2 x9...
+  ch: x5.x4. x5.x4. x5.x4. x5..x3
+  oh: .... .... .... .x5..
+}
+
+pattern perc_intro drums {
+  ch: x4x2x4x2 x4x2x4x2 x4x2x4x2 x4x2x4x2
+  lt: ..x4. .... ..x5. ....
+  rs: .... x4... .... ..x4.
+}
+
+pattern perc_groove drums {
+  ch: x5x3x5x3 x5x3x5x3 x5x3x5x3 x5x3x5x3
+  cp: .... x6... .... x6...
+  lt: ..x5. .... ..x6. ....
+  mt: .... ...x4 .... .x5..
+  ht: .... .... .x4.. ...x4
+}
+
+// --- Bass patterns (Am9 -> Dm9 / Fmaj7 -> Em7 with legato slides) ---
+
+pattern bass_verse_a notes steps = 16 {
+  gate = 84%
+  a1 - - . . . g1~ a1 d2 - - . . . c2~ a1
+  velocity: 78 . . . . . 62 70 76 . . . . . 64 72
+}
+
+pattern bass_verse_b notes steps = 16 {
+  gate = 84%
+  f1 - - . . . g1~ a1 e1 - - . . . g1~ e1
+  velocity: 78 . . . . . 62 70 80 . . . . . 66 72
+}
+
+pattern bass_a notes steps = 16 {
+  gate = 84%
+  a1 - - . . . g1~ a1 d2 - - . . . c2~ a1
+  velocity: 102 . . . . . 82 92 100 . . . . . 84 94
+}
+
+pattern bass_b notes steps = 16 {
+  gate = 84%
+  f1 - - . . . g1~ a1 e1 - - . . . g1~ e1
+  velocity: 102 . . . . . 82 92 104 . . . . . 86 94
+}
+
+pattern bass_outro notes steps = 16 {
+  gate = 96%
+  a1 - - - - - - - - - - - - - - .
+  velocity: 82 . . . . . . . . . . . . . . .
+}
+
+// --- Rhodes Mk I chord patterns ---
+
+pattern rhodes_intro_a notes steps = 16 {
+  gate = 94%
+  [a2 g3 c4 e4] - - - - - b3 . [d3 c4 f4 a4] - - - - - e4 .
+  velocity: 58 . . . . . 48 . 56 . . . . . 50 .
+}
+
+pattern rhodes_intro_b notes steps = 16 {
+  gate = 94%
+  [f2 e3 a3 c4] - - - - - g3 . [e2 d3 g3 b3] - - - - - e3 .
+  velocity: 60 . . . . . 50 . 62 . . . . . 52 .
+}
+
+pattern rhodes_verse_a notes steps = 16 {
+  gate = 92%
+  [a2 g3 c4 e4] - - [c4 e4 g4] - - - . [d3 c4 f4 a4] - - [f3 a3 c4 e4] - - . .
+  velocity: 70 . . 62 . . . . 68 . . 62 . . . .
+  pressure: 0.20 0.26 0.32 0.38 0.34 0.28 0.24 0.20 0.20 0.28 0.34 0.40 0.36 0.30 0.24 0.20
+}
+
+pattern rhodes_verse_b notes steps = 16 {
+  gate = 92%
+  [f2 e3 a3 c4] - - [a3 c4 e4 g4] - - - . [e2 d3 g3 b3] - - [g3 b3 d4 e4] - - . .
+  velocity: 70 . . 64 . . . . 72 . . 66 . . . .
+  pressure: 0.22 0.28 0.34 0.40 0.36 0.30 0.24 0.20 0.24 0.30 0.36 0.42 0.38 0.32 0.26 0.20
+}
+
+pattern rhodes_a notes steps = 16 {
+  gate = 92%
+  [a2 g3 c4 e4] - - [c4 e4 g4] - - - . [d3 c4 f4 a4] - - [f3 a3 c4 e4] - - . .
+  velocity: 94 . . 84 . . . . 92 . . 84 . . . .
+  pressure: 0.28 0.38 0.46 0.54 0.50 0.42 0.34 0.28 0.28 0.40 0.48 0.56 0.52 0.44 0.34 0.28
+}
+
+pattern rhodes_b notes steps = 16 {
+  gate = 92%
+  [f2 e3 a3 c4] - - [a3 c4 e4 g4] - - - . [e2 d3 g3 b3] - - [g3 b3 d4 e4] - - . .
+  velocity: 94 . . 86 . . . . 96 . . 88 . . . .
+  pressure: 0.30 0.40 0.50 0.58 0.52 0.44 0.36 0.28 0.34 0.44 0.54 0.62 0.56 0.46 0.36 0.28
+}
+
+pattern rhodes_outro notes steps = 16 {
+  gate = 98%
+  [a2 g3 c4 e4] - - - - - - - - - - - - - - .
+  velocity: 62 . . . . . . . . . . . . . . .
+}
+
+// --- Juno analog pad swells ---
+
+pattern pad_a notes steps = 16 {
+  gate = 96%
+  [a3 e4 b4] - - - - - - . [d3 a3 e4] - - - - - - .
+  velocity: 84 . . . . . . . 82 . . . . . . .
+  pressure: 0.24 0.36 0.48 0.60 0.68 0.74 0.64 0.50 0.26 0.38 0.50 0.62 0.70 0.76 0.64 0.48
+}
+
+pattern pad_b notes steps = 16 {
+  gate = 96%
+  [f3 c4 g4] - - - - - - . [e3 b3 g4] - - - - - - .
+  velocity: 84 . . . . . . . 86 . . . . . . .
+  pressure: 0.26 0.38 0.52 0.64 0.72 0.78 0.66 0.52 0.28 0.42 0.54 0.66 0.74 0.80 0.68 0.52
+}
+
+pattern pad_outro notes steps = 16 {
+  gate = 98%
+  [a3 e4 b4] - - - - - - - - - - - - - - .
+  velocity: 54 . . . . . . . . . . . . . . .
+  pressure: 0.30 0.42 0.50 0.52 0.46 0.40 0.34 0.28 0.24 0.20 0.16 0.14 0.12 0.10 0.08 0.06
+}
+
+// --- Tenor sax hook and upper-register solo variation ---
+
+pattern sax_a notes steps = 16 {
+  gate = 92%
+  e4 - - g4~ a4 - - . g4 - e4~ d4 c4 - - .
+  velocity: 98 . . 102 106 . . . 96 . 90 86 92 . . .
+  pressure: 0.54 0.66 0.76 0.86 0.92 0.86 0.76 0.66 0.80 0.74 0.68 0.62 0.76 0.68 0.60 0.50
+}
+
+pattern sax_b notes steps = 16 {
+  gate = 92%
+  a4 - c5~ b4 g4 - e4 . d4 - e4~ g4 a4 - - .
+  velocity: 100 . 104 96 92 . 88 . 90 . 94 100 104 . . .
+  pressure: 0.58 0.70 0.82 0.88 0.80 0.72 0.64 0.58 0.66 0.74 0.82 0.90 0.88 0.78 0.66 0.54
+}
+
+pattern sax_solo_a notes steps = 16 {
+  gate = 92%
+  c5 - - b4~ a4 - g4 . a4 - c5~ d5 c5 - a4 .
+  velocity: 100 . . 102 104 . 94 . 96 . 104 108 100 . 92 .
+  pressure: 0.56 0.68 0.78 0.86 0.90 0.82 0.72 0.62 0.70 0.78 0.86 0.94 0.88 0.76 0.66 0.54
+}
+
+pattern sax_solo_b notes steps = 16 {
+  gate = 92%
+  c5 - d5~ c5 a4 - g4 . b4 - a4~ g4 e4 - - .
+  velocity: 102 . 106 98 94 . 90 . 98 . 94 90 96 . . .
+  pressure: 0.60 0.72 0.84 0.90 0.82 0.74 0.66 0.58 0.74 0.80 0.76 0.68 0.78 0.70 0.60 0.50
+}
+
+// --- Scenes ---
+
+scene intro_a {
+  kit = stop
+  perc = perc_intro
+  jbass = stop
+  rhodes = rhodes_intro_a
+  pad = stop
+  sax = stop
+}
+
+scene intro_b {
+  kit = stop
+  perc = perc_intro
+  jbass = stop
+  rhodes = rhodes_intro_b
+  pad = stop
+  sax = stop
+}
+
+scene groove_a {
+  kit = kit_soft
+  perc = perc_groove
+  jbass = bass_verse_a
+  rhodes = rhodes_verse_a
+  pad = stop
+  sax = stop
+}
+
+scene groove_b {
+  kit = kit_soft
+  perc = perc_groove
+  jbass = bass_verse_b
+  rhodes = rhodes_verse_b
+  pad = stop
+  sax = stop
+}
+
+scene groove_lift {
+  kit = kit_soft
+  perc = perc_groove
+  jbass = bass_verse_b
+  rhodes = rhodes_verse_b
+  pad = pad_b
+  sax = stop
+}
+
+scene chorus_a {
+  kit = kit_full
+  perc = perc_groove
+  jbass = bass_a
+  rhodes = rhodes_a
+  pad = pad_a
+  sax = sax_a
+}
+
+scene chorus_b {
+  kit = kit_full
+  perc = perc_groove
+  jbass = bass_b
+  rhodes = rhodes_b
+  pad = pad_b
+  sax = sax_b
+}
+
+scene interlude_a {
+  kit = kit_soft
+  perc = perc_groove
+  jbass = bass_verse_a
+  rhodes = rhodes_verse_a
+  pad = pad_a
+  sax = stop
+}
+
+scene interlude_b {
+  kit = kit_soft
+  perc = perc_groove
+  jbass = bass_verse_b
+  rhodes = rhodes_verse_b
+  pad = pad_b
+  sax = stop
+}
+
+scene solo_a {
+  kit = kit_full
+  perc = perc_groove
+  jbass = bass_a
+  rhodes = rhodes_a
+  pad = pad_a
+  sax = sax_solo_a
+}
+
+scene solo_b {
+  kit = kit_full
+  perc = perc_groove
+  jbass = bass_b
+  rhodes = rhodes_b
+  pad = pad_b
+  sax = sax_solo_b
+}
+
+scene outro_a {
+  kit = stop
+  perc = perc_intro
+  jbass = bass_outro
+  rhodes = rhodes_outro
+  pad = pad_outro
+  sax = stop
+}
+
+scene outro_tail {
+  kit = stop
+  perc = stop
+  jbass = stop
+  rhodes = stop
+  pad = stop
+  sax = stop
+}
+
+// 18 bars (~50 seconds at 86 BPM): Intro -> Groove -> Chorus -> Interlude -> Solo & Reprise -> Outro.
+song {
+  intro_a
+  intro_b
+  groove_a
+  groove_b
+  groove_a
+  groove_lift
+  chorus_a
+  chorus_b
+  chorus_a
+  chorus_b
+  interlude_a
+  interlude_b
+  solo_a
+  solo_b
+  chorus_a
+  chorus_b
+  outro_a
+  outro_tail
+}

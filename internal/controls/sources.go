@@ -11,10 +11,12 @@ import (
 	"m31labs.dev/cicada/internal/paramdefs"
 	"m31labs.dev/cicada/kernel/fx"
 	"m31labs.dev/cicada/kernel/fx/ampcab"
+	"m31labs.dev/cicada/kernel/fx/chorus"
 	"m31labs.dev/cicada/kernel/fx/pro"
 	"m31labs.dev/cicada/kernel/fx/tape"
 	"m31labs.dev/cicada/kernel/voice/keyboard"
 	"m31labs.dev/cicada/kernel/voice/modal"
+	"m31labs.dev/cicada/kernel/voice/piano"
 	"m31labs.dev/cicada/notation"
 )
 
@@ -166,6 +168,26 @@ func (b *builder) voices() {
 		ValidatedBy: "notation validTrackParam (drumParams, notation/validate.go); project.CompileDrumParams (project/drum.go)", ReadBy: "kernel/voice/drum (kit.go)"})
 	b.owner(Owner{Name: "piano", Kind: KindVoice, Meaning: "the modeled grand piano",
 		ValidatedBy: "notation validTrackParam; project.PianoSustainFromValues (project/piano.go)", ReadBy: "kernel/voice/piano"})
+	b.owner(Owner{Name: "bowed", Kind: KindVoice, Meaning: "the native bowed string ensemble (violin, viola, cello, contrabass) with per-desk physical modeling and stereo seating",
+		ValidatedBy: "notation validTrackParam; project.BowedConfigFromValues (project/ensemble.go)", ReadBy: "kernel/voice/bowed"})
+	b.owner(Owner{Name: "brass", Kind: KindVoice, Meaning: "the native brass ensemble (trumpet, mellophone, trombone, sousaphone, french_horn, tuba) with per-desk physical modeling and stereo seating",
+		ValidatedBy: "notation validTrackParam; project.BrassConfigFromValues (project/ensemble.go)", ReadBy: "kernel/voice/brass"})
+	b.owner(Owner{Name: "bass", Kind: KindVoice, Meaning: "the native studio plucked bass engine (pbass, jbass, upright, fretless, pick_bass) with phase-compensated waveguide synthesis and mono-coherent low end",
+		ValidatedBy: "notation validTrackParam; project.BassParamsFromValues (project/plucked.go)", ReadBy: "kernel/voice/plucked"})
+	b.owner(Owner{Name: "pluck", Kind: KindVoice, Meaning: "the native studio plucked guitar engine (steel, nylon, clean, jazz, muted) with resonant wood-body and pickup modeling",
+		ValidatedBy: "notation validTrackParam; project.PluckParamsFromValues (project/plucked.go)", ReadBy: "kernel/voice/plucked"})
+	b.owner(Owner{Name: "choir", Kind: KindVoice, Meaning: "the native studio choir and vocal pad engine (mixed, soprano, alto, tenor, bass, air) with bandlimited LF glottal synthesis and 5-formant vowel shaping",
+		ValidatedBy: "notation validTrackParam; project.ChoirParamsFromValues (project/vocalwind.go)", ReadBy: "kernel/voice/vocalwind"})
+	b.owner(Owner{Name: "wind", Kind: KindVoice, Meaning: "the native studio solo woodwind engine (flute, clarinet, oboe, alto_sax, tenor_sax) with bore harmonics, formant shaping, chiff and expressive breath pressure",
+		ValidatedBy: "notation validTrackParam; project.WindParamsFromValues (project/vocalwind.go)", ReadBy: "kernel/voice/vocalwind"})
+	b.owner(Owner{Name: "orch", Kind: KindVoice, Meaning: "the native orchestral tuned percussion and harp engine (harp, celesta, timpani, kalimba, glockenspiel) with modal/waveguide body modeling",
+		ValidatedBy: "notation validTrackParam; project.OrchParamsFromValues (project/perc.go)", ReadBy: "kernel/voice/perc"})
+	b.owner(Owner{Name: "handperc", Kind: KindVoice, Meaning: "the native studio acoustic hand percussion engine (studio, latin, acoustic, cinematic) played via 11-lane drum patterns (cajon, shaker, tambourine, clave, congas, bongos, chimes)",
+		ValidatedBy: "notation validTrackParam; project.HandPercParamsFromValues (project/perc.go)", ReadBy: "kernel/voice/perc"})
+	b.owner(Owner{Name: "analog", Kind: KindVoice, Meaning: "the native studio analog polysynth and classic electric keys engine (prophet, juno, moog, rhodes, wurli, b3) with ladder/SVF filters, BBD chorus, and Leslie rotary modeling",
+		ValidatedBy: "notation validTrackParam; project.AnalogParamsFromValues (project/analog.go)", ReadBy: "kernel/voice/analog"})
+	b.owner(Owner{Name: "solo", Kind: KindVoice, Meaning: "the native expressive solo strings and world plucked/bowed engine (violin, cello, erhu, mandolin, koto, oud, sitar) with Helmholtz bowing, cavity resonators, portamento/meend slides, and pressure/bend expression",
+		ValidatedBy: "notation validTrackParam; project.SoloParamsFromValues (project/solo.go)", ReadBy: "kernel/voice/solo"})
 	b.owner(Owner{Name: "guitar", Kind: KindVoice, Meaning: "the experimental plucked-string guitar; needs edition 2 and experimental = on",
 		ValidatedBy: "project.CompileGuitarParams (project/guitar.go)", ReadBy: "kernel/voice/guitar"})
 	b.owner(Owner{Name: "wavetable", Kind: KindVoice, Meaning: "the built-in wavetable voice: a morphing wavetable bank with unison, a resonant low-pass filter and an amplitude and filter envelope",
@@ -179,6 +201,20 @@ func (b *builder) voices() {
 			owner = "wavetable"
 		case strings.HasPrefix(d.ID, "granular."):
 			owner = "granular"
+		case strings.HasPrefix(d.ID, "bass."):
+			owner = "bass"
+		case strings.HasPrefix(d.ID, "pluck."):
+			owner = "pluck"
+		case strings.HasPrefix(d.ID, "choir."):
+			owner = "choir"
+		case strings.HasPrefix(d.ID, "wind."):
+			owner = "wind"
+		case strings.HasPrefix(d.ID, "orch."):
+			owner = "orch"
+		case strings.HasPrefix(d.ID, "analog."):
+			owner = "analog"
+		case strings.HasPrefix(d.ID, "solo."):
+			owner = "solo"
 		case strings.HasPrefix(d.ID, "acid."):
 			owner = "acid"
 		case strings.HasPrefix(d.ID, "drum."):
@@ -203,6 +239,57 @@ func (b *builder) voices() {
 		b.add(c)
 	}
 	b.add(octaveControl("piano", 2))
+	for _, d := range paramdefs.HostOnly {
+		if !strings.HasPrefix(d.ID, "piano.") {
+			continue
+		}
+		c := fromDescriptor("piano", d.Source, d)
+		c.Live, c.SetIn, c.Meaning = false, []string{InTrack}, paramdefs.Meaning(d.ID)
+		c.Note = "native only; fixed when the score is compiled"
+		b.add(c)
+	}
+	for _, d := range paramdefs.HostOnly {
+		var owner string
+		switch {
+		case strings.HasPrefix(d.ID, "drum."):
+			owner = "drums"
+		case strings.HasPrefix(d.ID, "bowed."):
+			owner = "bowed"
+		case strings.HasPrefix(d.ID, "brass."):
+			owner = "brass"
+		case strings.HasPrefix(d.ID, "bass."):
+			owner = "bass"
+		case strings.HasPrefix(d.ID, "pluck."):
+			owner = "pluck"
+		case strings.HasPrefix(d.ID, "choir."):
+			owner = "choir"
+		case strings.HasPrefix(d.ID, "wind."):
+			owner = "wind"
+		case strings.HasPrefix(d.ID, "orch."):
+			owner = "orch"
+		case strings.HasPrefix(d.ID, "handperc."):
+			owner = "handperc"
+		case strings.HasPrefix(d.ID, "analog."):
+			owner = "analog"
+		case strings.HasPrefix(d.ID, "solo."):
+			owner = "solo"
+		default:
+			continue
+		}
+		c := fromDescriptor(owner, d.Source, d)
+		c.Live, c.SetIn, c.Meaning = false, []string{InTrack}, paramdefs.Meaning(d.ID)
+		c.Note = "native only; fixed when the score is compiled"
+		b.add(c)
+	}
+	b.add(octaveControl("bowed", 4))
+	b.add(octaveControl("brass", 4))
+	b.add(octaveControl("bass", 2))
+	b.add(octaveControl("pluck", 4))
+	b.add(octaveControl("choir", 4))
+	b.add(octaveControl("wind", 4))
+	b.add(octaveControl("orch", 4))
+	b.add(octaveControl("analog", 4))
+	b.add(octaveControl("solo", 4))
 	for _, name := range modal.Names {
 		kind := "model_" + name
 		b.owner(Owner{Name: kind, Kind: KindVoice, Family: "modal", Meaning: "modeled " + name + ": struck modes of a " + name + " body",
@@ -736,7 +823,29 @@ func (b *builder) eqBands(kind string) {
 func hostOnlyDefaults() map[string]float64 {
 	p := pro.DefaultParams()
 	mb, ph := pro.DefaultMultibandParams(), pro.DefaultPhaserParams()
+	rs := fx.DefaultReverbStudioParams()
+	cs := fx.DefaultCompStudioParams()
+	ds := fx.DefaultDriveStudioParams()
+	dls := fx.DefaultDelayStudioParams()
+	chs := chorus.DefaultStudioParams()
+	amps := ampcab.DefaultStudioParams()
+	eqs := pro.DefaultEQStudioParams()
+	lims := pro.DefaultLimiterStudioParams()
+	phs := pro.DefaultPhaserStudioParams()
+	pp := piano.DefaultParams()
 	return map[string]float64{
+		"piano.brightness": pp.Brightness, "piano.felt": pp.Felt, "piano.body": pp.Body,
+		"piano.width": pp.Width, "piano.voices": float64(pp.Voices),
+		"fx.reverb.early": rs.Early, "fx.reverb.diffusion": rs.Diffusion, "fx.reverb.mod": rs.Mod,
+		"fx.reverb.bass_decay": rs.BassDecay, "fx.reverb.width": rs.Width, "fx.reverb.shimmer": rs.Shimmer,
+		"fx.comp.sc_highpass": cs.SCHighpassHz, "fx.comp.warmth": cs.Warmth,
+		"fx.drive.head_bump": ds.HeadBump, "fx.drive.bias": ds.Bias, "fx.drive.air": ds.Air,
+		"fx.delay.mod": dls.Mod, "fx.delay.duck": dls.Duck, "fx.delay.drive": dls.Drive,
+		"fx.chorus.warmth": chs.Warmth, "fx.chorus.feedback": chs.Feedback,
+		"fx.ampcab.presence": amps.Presence, "fx.ampcab.spring": amps.Spring, "fx.ampcab.mic": amps.Mic,
+		"fx.eq.air": eqs.Air, "fx.eq.punch": eqs.Punch, "fx.eq.warmth": eqs.Warmth,
+		"fx.limiter.clip": lims.Clip, "fx.limiter.link": lims.Link,
+		"fx.phaser.warmth":       phs.Warmth,
 		"fx.multiband.low_xover": mb.LowXover, "fx.multiband.high_xover": mb.HighXover,
 		"fx.multiband.low_thresh": mb.LowThresh, "fx.multiband.mid_thresh": mb.MidThresh, "fx.multiband.high_thresh": mb.HighThresh,
 		"fx.multiband.ratio": mb.Ratio, "fx.multiband.upward": mb.Upward,

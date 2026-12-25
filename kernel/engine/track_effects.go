@@ -98,6 +98,11 @@ func (p TrackEffectConfig) Validate(rate int) error {
 	switch p.Kind {
 	case TrackEffectDrive:
 		if p.Drive != nil {
+			if inlineTimeFXEnabled {
+				if err := p.validateExtra(rate); err != nil {
+					return err
+				}
+			}
 			return p.Drive.Validate()
 		}
 	case TrackEffectEQ:
@@ -109,6 +114,11 @@ func (p TrackEffectConfig) Validate(rate int) error {
 		}
 	case TrackEffectComp:
 		if p.Comp != nil {
+			if inlineTimeFXEnabled {
+				if err := p.validateExtra(rate); err != nil {
+					return err
+				}
+			}
 			return p.Comp.Validate()
 		}
 	case TrackEffectDeesser:
@@ -117,6 +127,11 @@ func (p TrackEffectConfig) Validate(rate int) error {
 		}
 	case TrackEffectAmpCab:
 		if p.AmpCab != nil {
+			if inlineTimeFXEnabled {
+				if err := p.validateExtra(rate); err != nil {
+					return err
+				}
+			}
 			return p.AmpCab.Validate()
 		}
 	case TrackEffectChorus:
@@ -124,6 +139,11 @@ func (p TrackEffectConfig) Validate(rate int) error {
 			return engineError("chorus requires the modular kernel")
 		}
 		if p.Chorus != nil {
+			if inlineTimeFXEnabled {
+				if err := p.validateExtra(rate); err != nil {
+					return err
+				}
+			}
 			return p.Chorus.Validate()
 		}
 	case TrackEffectTransient:

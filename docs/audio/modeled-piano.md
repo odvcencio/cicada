@@ -58,3 +58,32 @@ forces into the struck strings. Those approximations affect acoustic realism.
 The [DAFx piano-model paper](https://www.dafx.de/paper-archive/2004/P_089.PDF)
 describes how longitudinal motion contributes to low-register piano timbre.
 No source code, sample, or measured impulse response from that paper is included.
+
+## Studio voicings (native only)
+
+Native playback and rendering also accept optional studio voicings with
+velocity-driven felt hammer spectra, two-stage prompt/aftersound double decay,
+a six-mode stereo spruce soundboard radiator, subtle keybed/felt/damper cues,
+and up to 24 simultaneous struck keys. Leaving all studio settings at their
+defaults keeps the legacy eight-voice model bit-for-bit unchanged (and works in
+portable browser builds).
+
+| Setting | Range | Default | What it does |
+| --- | --- | --- | --- |
+| `voicing` | `legacy`, `concert`, `felt`, `bright`, `upright` | `legacy` | Selects the acoustic voicing character. |
+| `brightness` | 0–1 | 0.5 | Scales felt hammer contact brightness and soundboard lowpass. |
+| `felt` | 0–1 | 0.5 | Softens hammer attack and raises intimate felt/keybed/damper cues. |
+| `body` | 0–1 | 0.5 | Scales spruce soundboard and sympathetic harp resonance. |
+| `width` | 0–1 | 0.5 | Controls stereo width across the keyboard. |
+| `voices` | 8–24 | 8 | Maximum simultaneous struck keys. |
+
+```cicada
+cicada 2
+track grand piano {
+  voicing = concert
+  brightness = 0.55
+  body = 0.6
+  width = 0.7
+  voices = 16
+}
+```

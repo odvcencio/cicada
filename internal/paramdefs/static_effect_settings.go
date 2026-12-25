@@ -10,6 +10,15 @@ import "slices"
 // controls the catalog prints.
 var StaticEffectSettings = map[string][]string{
 	"clipper": {"ceiling", "shape", "knee", "oversample", "mix"},
+	"reverb":  {"mode", "early", "diffusion", "mod", "bass_decay", "width", "shimmer"},
+	"comp":    {"character", "sc_highpass", "warmth"},
+	"drive":   {"mode", "head_bump", "bias", "air"},
+	"delay":   {"mode", "mod", "duck", "drive"},
+	"chorus":  {"mode", "warmth", "feedback"},
+	"ampcab":  {"model", "presence", "spring", "mic"},
+	"eq":      {"character", "air", "punch", "warmth"},
+	"limiter": {"mode", "clip", "link"},
+	"phaser":  {"mode", "warmth"},
 }
 
 // IsStaticEffectSetting reports whether setting is a setting of kind that is

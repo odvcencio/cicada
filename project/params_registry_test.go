@@ -211,6 +211,30 @@ func projectValidatorAccepts(descriptor paramdefs.Descriptor, number float64) bo
 		return err == nil
 	case strings.HasPrefix(descriptor.ID, "granular."):
 		_, err := granularParamsFromValues(values)
+		if err == nil {
+			_, err = GranularStudioFromValues(values)
+		}
+		return err == nil
+	case strings.HasPrefix(descriptor.ID, "analog."):
+		_, err := AnalogParamsFromValues(values)
+		return err == nil
+	case strings.HasPrefix(descriptor.ID, "bass."):
+		_, err := BassParamsFromValues(values)
+		return err == nil
+	case strings.HasPrefix(descriptor.ID, "pluck."):
+		_, err := PluckParamsFromValues(values)
+		return err == nil
+	case strings.HasPrefix(descriptor.ID, "choir."):
+		_, err := ChoirParamsFromValues(values)
+		return err == nil
+	case strings.HasPrefix(descriptor.ID, "wind."):
+		_, err := WindParamsFromValues(values)
+		return err == nil
+	case strings.HasPrefix(descriptor.ID, "orch."):
+		_, err := OrchParamsFromValues(values)
+		return err == nil
+	case strings.HasPrefix(descriptor.ID, "solo."):
+		_, err := SoloParamsFromValues(values)
 		return err == nil
 	default:
 		return false

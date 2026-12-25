@@ -21,5 +21,8 @@ func nativeOnlyControlRefusal(id kernel.ParamID) string {
 	if id >= kernel.ParamInsertTrackS0C0 && id <= kernel.ParamInsertBusS7C5 {
 		return "portable images do not support live insert controls; play and render the score natively"
 	}
+	if id >= kernel.ParamGranularShimmer && id <= kernel.ParamSoloWidth {
+		return "portable images do not support live studio voice controls; play and render the score natively"
+	}
 	return ""
 }

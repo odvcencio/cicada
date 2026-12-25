@@ -153,6 +153,7 @@ type Delay struct {
 	smooth                   float64
 	feedbackState            stereo
 	highpass                 EchoHighpass
+	studio                   delayStudio
 	fault                    bool
 	excited                  bool
 	frames                   uint32 // Process calls since New or Reset, for flushControls
@@ -167,6 +168,9 @@ func NewDelay(sampleRate int, bpmMilli int64) (*Delay, error) {
 		buffer:   make([]stereo, 4*sampleRate+2),
 		fadeStep: 1 / (.02 * float64(sampleRate)),
 		smooth:   1 - detmath.Exp(-1/(.005*float64(sampleRate))),
+	}
+	if DelayStudioEnabled {
+		d.initStudio(sampleRate)
 	}
 	if err := d.SetParams(DefaultDelayParams()); err != nil {
 		return nil, err
@@ -223,6 +227,9 @@ func (d *Delay) SetParams(p DelayParams) error {
 	if p.PingPong {
 		d.targetPing = 1
 	}
+	if DelayStudioEnabled && d.studioActive() {
+		d.syncStudioParams(false)
+	}
 	return nil
 }
 
@@ -268,6 +275,9 @@ func (d *Delay) Reset() {
 		d.highpass.Reset()
 	}
 	d.frames = 0
+	if DelayStudioEnabled {
+		d.resetStudio()
+	}
 }
 
 // flushControls replaces a subnormal smoothed control with a zero of the same
@@ -312,6 +322,9 @@ func (d *Delay) Process(left, right float32) (float32, float32) {
 	if !finite(x.left) || !finite(x.right) {
 		d.fault = true
 		return 0, 0
+	}
+	if DelayStudioEnabled && d.studioActive() {
+		return d.processStudio(left, right)
 	}
 	d.feedback += float64((d.targetFeedback - d.feedback) * d.smooth)
 	d.damp += float64((d.targetDamp - d.damp) * d.smooth)

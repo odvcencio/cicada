@@ -66,6 +66,7 @@ type Compressor struct {
 	reduction                   float64
 	lastLevel, lastTarget       float64
 	fault                       bool
+	studio                      compStudio
 	frames                      uint32 // process calls since New or Reset, for flushControls
 }
 
@@ -79,6 +80,9 @@ func NewCompressor(sampleRate int) (*Compressor, error) {
 		holdFrames: int(math.Round(float64(sampleRate) / 1000)),
 		sideAlpha:  1 - detmath.Exp(-2*math.Pi*80/float64(sampleRate)),
 		smooth:     1 - detmath.Exp(-1/(.005*float64(sampleRate))),
+	}
+	if CompStudioEnabled {
+		c.initStudio(sampleRate)
 	}
 	if err := c.SetParams(DefaultCompParams()); err != nil {
 		return nil, err
@@ -106,6 +110,9 @@ func (c *Compressor) SetParams(p CompParams) error {
 		c.targetMakeup = capAutoMakeup(-(p.Threshold * (1 - 1/p.Ratio)) / 2)
 	}
 	c.targetMix = p.Mix
+	if CompStudioEnabled && c.studioActive() {
+		c.syncStudioParams()
+	}
 	return nil
 }
 
@@ -118,6 +125,9 @@ func (c *Compressor) Reset() {
 	c.makeup, c.mix, c.reduction, c.fault = c.targetMakeup, c.targetMix, 0, false
 	c.lastLevel, c.lastTarget = math.NaN(), 0
 	c.frames = 0
+	if CompStudioEnabled {
+		c.resetStudio()
+	}
 }
 
 // flushControls replaces a subnormal value with a zero of the same sign
@@ -177,6 +187,9 @@ func (c *Compressor) process(left, right, detectL, detectR float32, external boo
 	if !compressorFinite(l) || !compressorFinite(r) || !compressorFinite(dl) || !compressorFinite(dr) {
 		c.fault = true
 		return 0, 0
+	}
+	if CompStudioEnabled && c.studioActive() {
+		return c.processStudio(left, right, detectL, detectR, external)
 	}
 	changed := false
 	if c.params.Threshold != c.targetParams.Threshold {

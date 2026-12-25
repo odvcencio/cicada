@@ -495,10 +495,35 @@ func notationParameterVoiceKind(score *Score, kind string) string {
 	if notationModeledKeys(score, kind) {
 		return keyboard.FamilyOf(keyboard.ID(kind)).String()
 	}
+	if !notationHasDeclaredVoice(score, kind) {
+		switch kind {
+		case "analog":
+			return "studio_analog"
+		case "bass", "pluck", "choir", "wind", "orch", "solo":
+			return kind
+		}
+	}
 	if _, ok := modal.ParseTrackKind(kind); ok {
 		return "modal"
 	}
 	return "instrument"
+}
+
+func notationHasDeclaredVoice(score *Score, kind string) bool {
+	if scoreHasSampler(score, kind) {
+		return true
+	}
+	for _, instrument := range score.Instruments {
+		if instrument.Name == kind {
+			return true
+		}
+	}
+	for _, kit := range score.Kits {
+		if kit.Name == kind {
+			return true
+		}
+	}
+	return false
 }
 
 func notationModeledPiano(score *Score, kind string) bool {

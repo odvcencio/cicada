@@ -80,7 +80,7 @@ func GenerateRangesDoc() ([]byte, error) {
 				lines = append(lines, rangeDocRow(d))
 			}
 		}
-		fmt.Fprintf(&b, "\n## %s\n\n| Setting | Unit | Minimum | Maximum | Also accepts |\n| --- | --- | --- | --- | --- |\n", s.title)
+		fmt.Fprintf(&b, "\n## %s\n\n|Setting|Unit|Minimum|Maximum|Also accepts|\n|---|---|---|---|---|\n", s.title)
 		b.WriteString(strings.Join(lines, "\n"))
 		b.WriteString("\n")
 		if comp {
@@ -127,5 +127,8 @@ func rangeDocRow(d Descriptor) string {
 		low, high = "-", "-"
 		unit = "word"
 	}
-	return fmt.Sprintf("| `%s` | %s | %s | %s | %s |", d.Source, unit, low, high, strings.Join(accepts, ", "))
+	if len(accepts) == 0 {
+		return fmt.Sprintf("|`%s`|%s|%s|%s||", d.Source, unit, low, high)
+	}
+	return fmt.Sprintf("|`%s`|%s|%s|%s|%s|", d.Source, unit, low, high, strings.Join(accepts, ", "))
 }

@@ -7,6 +7,12 @@ import (
 
 	"m31labs.dev/cicada/internal/controls"
 	"m31labs.dev/cicada/internal/paramdefs"
+	"m31labs.dev/cicada/kernel/dsp/granular"
+	"m31labs.dev/cicada/kernel/fx"
+	"m31labs.dev/cicada/kernel/fx/ampcab"
+	"m31labs.dev/cicada/kernel/fx/chorus"
+	"m31labs.dev/cicada/kernel/fx/pro"
+	"m31labs.dev/cicada/kernel/voice/piano"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 )
@@ -30,24 +36,81 @@ func compiled(owner controls.Owner, c controls.Control, literal string) (any, bo
 		params = append(params, notation.Param{Name: c.Name, Value: literal})
 	}
 	effect := map[string]func(map[string]project.Value) (any, error){
-		"drive":     func(v map[string]project.Value) (any, error) { return project.DriveParamsFromValues(v) },
-		"delay":     func(v map[string]project.Value) (any, error) { return project.DelayParamsFromValues(v) },
-		"reverb":    func(v map[string]project.Value) (any, error) { return project.ReverbParamsFromValues(v) },
-		"chorus":    func(v map[string]project.Value) (any, error) { return project.ChorusParamsFromValues(v) },
-		"deesser":   func(v map[string]project.Value) (any, error) { return project.DeesserParamsFromValues(v) },
-		"ampcab":    func(v map[string]project.Value) (any, error) { return project.AmpCabParamsFromValues(v) },
+		"drive": func(v map[string]project.Value) (any, error) {
+			p, err := project.DriveParamsFromValues(v)
+			if err != nil {
+				return nil, err
+			}
+			s, err := project.DriveStudioFromValues(v)
+			return struct {
+				Params fx.DriveParams
+				Studio *fx.DriveStudioParams
+			}{Params: p, Studio: s}, err
+		},
+		"delay": func(v map[string]project.Value) (any, error) {
+			p, err := project.DelayParamsFromValues(v)
+			if err != nil {
+				return nil, err
+			}
+			s, err := project.DelayStudioFromValues(v)
+			return struct {
+				Params fx.DelayParams
+				Studio *fx.DelayStudioParams
+			}{Params: p, Studio: s}, err
+		},
+		"reverb": func(v map[string]project.Value) (any, error) { return project.ReverbParamsFromValues(v) },
+		"chorus": func(v map[string]project.Value) (any, error) {
+			p, err := project.ChorusParamsFromValues(v)
+			if err != nil {
+				return nil, err
+			}
+			s, err := project.ChorusStudioFromValues(v)
+			return struct {
+				Params chorus.Params
+				Studio *chorus.StudioParams
+			}{Params: p, Studio: s}, err
+		},
+		"deesser": func(v map[string]project.Value) (any, error) { return project.DeesserParamsFromValues(v) },
+		"ampcab": func(v map[string]project.Value) (any, error) {
+			p, err := project.AmpCabParamsFromValues(v)
+			if err != nil {
+				return nil, err
+			}
+			s, err := project.AmpCabStudioFromValues(v)
+			return struct {
+				Params ampcab.Params
+				Studio *ampcab.StudioParams
+			}{Params: p, Studio: s}, err
+		},
 		"tape":      func(v map[string]project.Value) (any, error) { return project.TapeParamsFromValues(v) },
 		"multiband": func(v map[string]project.Value) (any, error) { return project.MultibandParamsFromValues(v) },
-		"phaser":    func(v map[string]project.Value) (any, error) { return project.PhaserParamsFromValues(v) },
-		"bitcrush":  func(v map[string]project.Value) (any, error) { return project.BitcrushParamsFromValues(v) },
-		"clipper":   func(v map[string]project.Value) (any, error) { return project.ClipperParamsFromValues(v) },
+		"phaser": func(v map[string]project.Value) (any, error) {
+			p, err := project.PhaserParamsFromValues(v)
+			if err != nil {
+				return nil, err
+			}
+			s, err := project.PhaserStudioFromValues(v)
+			return struct {
+				Params pro.PhaserParams
+				Studio *pro.PhaserStudioParams
+			}{Params: p, Studio: s}, err
+		},
+		"bitcrush": func(v map[string]project.Value) (any, error) { return project.BitcrushParamsFromValues(v) },
+		"clipper":  func(v map[string]project.Value) (any, error) { return project.ClipperParamsFromValues(v) },
 		"gate": func(v map[string]project.Value) (any, error) {
 			p, _, err := project.GateParamsFromValues(v)
 			return p, err
 		},
 		"comp": func(v map[string]project.Value) (any, error) {
 			p, _, err := project.CompSpecFromValues(v)
-			return p, err
+			if err != nil {
+				return nil, err
+			}
+			s, err := project.CompStudioFromValues(v)
+			return struct {
+				Params fx.CompParams
+				Studio *fx.CompStudioParams
+			}{Params: p, Studio: s}, err
 		},
 	}
 	switch owner.Kind {
@@ -93,14 +156,69 @@ func compiled(owner controls.Owner, c controls.Control, literal string) (any, bo
 			if c.Name == "octave" {
 				return nil, false, nil
 			}
-			v, err := project.CompileGranularParams(track)
-			return v, true, err
-		case "piano":
-			if c.Name != "sustain" {
+			p, err := project.CompileGranularParams(track)
+			if err != nil {
+				return nil, true, err
+			}
+			s, err := project.CompileGranularStudio(track)
+			return struct {
+				Params granular.Params
+				Studio *granular.StudioParams
+			}{Params: p, Studio: s}, true, err
+		case "bowed", "brass":
+			if c.Name == "octave" {
 				return nil, false, nil
 			}
-			v, err := project.PianoSustainFromValues(values)
-			return v, true, err
+			cfg, err := project.CompileEnsembleConfig(track)
+			return cfg, true, err
+		case "bass", "pluck":
+			if c.Name == "octave" {
+				return nil, false, nil
+			}
+			cfg, err := project.CompilePluckedParams(track)
+			return cfg, true, err
+		case "choir":
+			if c.Name == "octave" {
+				return nil, false, nil
+			}
+			cfg, err := project.CompileChoirParams(track)
+			return cfg, true, err
+		case "wind":
+			if c.Name == "octave" {
+				return nil, false, nil
+			}
+			cfg, err := project.CompileWindParams(track)
+			return cfg, true, err
+		case "orch":
+			if c.Name == "octave" {
+				return nil, false, nil
+			}
+			cfg, err := project.CompileOrchParams(track)
+			return cfg, true, err
+		case "handperc":
+			cfg, err := project.CompileHandPercParams(track)
+			return cfg, true, err
+		case "analog":
+			if c.Name == "octave" {
+				return nil, false, nil
+			}
+			cfg, err := project.CompileAnalogParams(track)
+			return cfg, true, err
+		case "solo":
+			if c.Name == "octave" {
+				return nil, false, nil
+			}
+			cfg, err := project.CompileSoloParams(track)
+			return cfg, true, err
+		case "piano":
+			if c.Name == "octave" {
+				return nil, false, nil
+			}
+			sustain, params, err := project.CompilePianoParams(track)
+			return struct {
+				Sustain float32
+				Params  *piano.Params
+			}{Sustain: sustain, Params: params}, true, err
 		}
 		if strings.HasPrefix(owner.Name, "model_") && c.Name == "sustain" {
 			v, err := project.CompileModalSustain(track)

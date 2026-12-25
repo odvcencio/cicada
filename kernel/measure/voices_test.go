@@ -6,6 +6,7 @@ import (
 
 	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/kernel/voice/acid"
+	"m31labs.dev/cicada/kernel/voice/analog"
 	"m31labs.dev/cicada/kernel/voice/bowed"
 	"m31labs.dev/cicada/kernel/voice/brass"
 	"m31labs.dev/cicada/kernel/voice/clav"
@@ -18,10 +19,14 @@ import (
 	"m31labs.dev/cicada/kernel/voice/modal"
 	"m31labs.dev/cicada/kernel/voice/modeledkit"
 	"m31labs.dev/cicada/kernel/voice/organ"
+	"m31labs.dev/cicada/kernel/voice/perc"
 	"m31labs.dev/cicada/kernel/voice/piano"
+	"m31labs.dev/cicada/kernel/voice/plucked"
 	"m31labs.dev/cicada/kernel/voice/polykeys"
 	"m31labs.dev/cicada/kernel/voice/sample"
+	"m31labs.dev/cicada/kernel/voice/solo"
 	"m31labs.dev/cicada/kernel/voice/strings"
+	"m31labs.dev/cicada/kernel/voice/vocalwind"
 )
 
 const velocity = 100
@@ -358,6 +363,90 @@ func voiceCases() []voiceCase {
 					return nil, err
 				}
 				return keyedBlock(i, note)
+			},
+		},
+		{
+			Name:        "analog",
+			Description: "Studio analog polysynth and classic electric keys (kernel/voice/analog), prophet model, chorus and warmth off, open filter.",
+			New: func(note int) (block, error) {
+				p := analog.DefaultParams()
+				p.Model, p.Tone, p.Res, p.Warmth, p.Chorus, p.AttackMs, p.Width = analog.ModelProphet, 0.9, 0, 0, 0, 1, 0
+				s, err := analog.New(sampleRate, 1, p)
+				if err != nil {
+					return nil, err
+				}
+				if note >= 0 {
+					s.NoteOn(note, velocity, false, false)
+				}
+				return stereoBlock(s.NextStereo), nil
+			},
+		},
+		{
+			Name:        "perc",
+			Description: "Orchestral tuned percussion and harp (kernel/voice/perc), harp model, seed 1. Alias notes C5 and C6 stay inside the concert harp register.",
+			Notes:       []int{72, 84},
+			New: func(note int) (block, error) {
+				p := perc.DefaultOrchParams()
+				p.Model, p.Decay, p.Width = perc.OrchHarp, 0.9, 0
+				o, err := perc.NewOrch(sampleRate, 1, p)
+				if err != nil {
+					return nil, err
+				}
+				if note >= 0 {
+					o.NoteOn(note, velocity, false, false)
+				}
+				return stereoBlock(o.NextStereo), nil
+			},
+		},
+		{
+			Name:        "plucked",
+			Description: "Studio plucked bass and guitar waveguide (kernel/voice/plucked), clean guitar model, fret noise off, seed 1. Alias notes C5 and C6 stay inside the guitar register.",
+			Notes:       []int{72, 84},
+			New: func(note int) (block, error) {
+				p := plucked.DefaultGuitarParams()
+				p.Profile, p.FretNoise, p.Damping, p.Width = plucked.ProfileClean, 0, 0.1, 0
+				s, err := plucked.New(sampleRate, 1, p)
+				if err != nil {
+					return nil, err
+				}
+				if note >= 0 {
+					s.NoteOn(note, velocity, false, false)
+				}
+				return stereoBlock(s.NextStereo), nil
+			},
+		},
+		{
+			Name:        "vocalwind",
+			Description: "Studio solo woodwind and choir engine (kernel/voice/vocalwind), solo flute model, breath and vibrato off, seed 1. Alias notes C5 and C6 stay inside the flute register.",
+			Notes:       []int{72, 84},
+			New: func(note int) (block, error) {
+				p := vocalwind.DefaultWindParams()
+				p.Model, p.Breath, p.Vibrato, p.Spread = vocalwind.WindFlute, 0, 0, 0
+				w, err := vocalwind.NewWind(sampleRate, 1, p)
+				if err != nil {
+					return nil, err
+				}
+				if note >= 0 {
+					w.NoteOn(note, velocity, false, false)
+				}
+				return stereoBlock(w.NextStereo), nil
+			},
+		},
+		{
+			Name:        "solo",
+			Description: "Studio solo strings and world instruments engine (kernel/voice/solo), solo violin model, vibrato and width off, seed 1. Alias notes C5 and C6 stay inside the violin register.",
+			Notes:       []int{72, 84},
+			New: func(note int) (block, error) {
+				p := solo.DefaultParams()
+				p.Model, p.Vibrato, p.Expression, p.Width = solo.ModelViolin, 0, 0, 0
+				s, err := solo.New(sampleRate, 1, p)
+				if err != nil {
+					return nil, err
+				}
+				if note >= 0 {
+					s.NoteOn(note, velocity, false, false)
+				}
+				return stereoBlock(s.NextStereo), nil
 			},
 		},
 

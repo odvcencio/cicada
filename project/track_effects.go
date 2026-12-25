@@ -14,6 +14,13 @@ func ChorusParamsFromValues(values map[string]Value) (chorus.Params, error) {
 	p := chorus.DefaultParams()
 	for _, name := range sortedKeys(values) {
 		v := values[name]
+		switch name {
+		case "mode", "warmth", "feedback":
+			if _, err := ChorusStudioFromValues(map[string]Value{name: v}); err != nil {
+				return p, err
+			}
+			continue
+		}
 		if v.Number == nil || v.Text != "" || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
 			return p, fmt.Errorf("invalid chorus %s", name)
 		}
@@ -43,6 +50,43 @@ func ChorusParamsFromValues(values map[string]Value) (chorus.Params, error) {
 		}
 	}
 	return p, p.Validate()
+}
+
+// ChorusStudioFromValues lowers optional native studio analog chorus, ensemble,
+// and flanger settings. It returns nil when all studio settings are at legacy defaults.
+func ChorusStudioFromValues(values map[string]Value) (*chorus.StudioParams, error) {
+	studio := chorus.DefaultStudioParams()
+	for _, name := range sortedKeys(values) {
+		v := values[name]
+		switch name {
+		case "mode":
+			if v.Unit != "enum" || v.Number != nil {
+				return nil, fmt.Errorf("chorus mode requires legacy, juno, dimension, ensemble or flanger")
+			}
+			mode, ok := chorus.ParseStudioMode(v.Text)
+			if !ok {
+				return nil, fmt.Errorf("chorus mode %s is not one of legacy, juno, dimension, ensemble, flanger", v.Text)
+			}
+			studio.Mode = mode
+		case "warmth":
+			if v.Unit != "unit" || v.Number == nil || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+				return nil, fmt.Errorf("chorus warmth requires a unitless value")
+			}
+			studio.Warmth = *v.Number
+		case "feedback":
+			if v.Unit != "unit" || v.Number == nil || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+				return nil, fmt.Errorf("chorus feedback requires a unitless value")
+			}
+			studio.Feedback = *v.Number
+		}
+	}
+	if err := studio.Validate(); err != nil {
+		return nil, err
+	}
+	if studio.IsLegacy() {
+		return nil, nil
+	}
+	return &studio, nil
 }
 
 func trackChorusParams(p *Project, track Track) (chorus.Params, error) {
@@ -146,6 +190,13 @@ func AmpCabParamsFromValues(values map[string]Value) (ampcab.Params, error) {
 	p := ampcab.DefaultParams()
 	for _, name := range sortedKeys(values) {
 		v := values[name]
+		switch name {
+		case "model", "presence", "spring", "mic":
+			if _, err := AmpCabStudioFromValues(map[string]Value{name: v}); err != nil {
+				return p, err
+			}
+			continue
+		}
 		if name == "bypass" {
 			if v.Unit != "enum" || (v.Text != "on" && v.Text != "off" && v.Text != "true" && v.Text != "false") {
 				return p, fmt.Errorf("ampcab bypass requires on or off")
@@ -183,6 +234,49 @@ func AmpCabParamsFromValues(values map[string]Value) (ampcab.Params, error) {
 	}
 	return p, p.Validate()
 }
+
+// AmpCabStudioFromValues lowers optional native studio guitar/bass amp,
+// cabinet mic, and mechanical spring reverb settings. It returns nil when all
+// studio settings are at legacy defaults.
+func AmpCabStudioFromValues(values map[string]Value) (*ampcab.StudioParams, error) {
+	studio := ampcab.DefaultStudioParams()
+	for _, name := range sortedKeys(values) {
+		v := values[name]
+		switch name {
+		case "model":
+			if v.Unit != "enum" || v.Number != nil {
+				return nil, fmt.Errorf("ampcab model requires legacy, twin, tweed, british, modern or svt")
+			}
+			model, ok := ampcab.ParseAmpModel(v.Text)
+			if !ok {
+				return nil, fmt.Errorf("ampcab model %s is not one of legacy, twin, tweed, british, modern, svt", v.Text)
+			}
+			studio.Model = model
+		case "presence":
+			if v.Unit != "unit" || v.Number == nil || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+				return nil, fmt.Errorf("ampcab presence requires a unitless value")
+			}
+			studio.Presence = *v.Number
+		case "spring":
+			if v.Unit != "unit" || v.Number == nil || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+				return nil, fmt.Errorf("ampcab spring requires a unitless value")
+			}
+			studio.Spring = *v.Number
+		case "mic":
+			if v.Unit != "unit" || v.Number == nil || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+				return nil, fmt.Errorf("ampcab mic requires a unitless value")
+			}
+			studio.Mic = *v.Number
+		}
+	}
+	if err := studio.Validate(); err != nil {
+		return nil, err
+	}
+	if studio.IsLegacy() {
+		return nil, nil
+	}
+	return &studio, nil
+}
 func compileTrackEffect(effect Effect, rate int) (engine.TrackEffectConfig, error) {
 	p, _, err := compileTrackEffectWithSidechain(effect, rate)
 	return p, err
@@ -194,9 +288,16 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 	case "drive":
 		v, err := DriveParamsFromValues(effect.Params)
 		p.Kind, p.Drive = engine.TrackEffectDrive, &v
+		if err == nil {
+			p.DriveStudio, err = DriveStudioFromValues(effect.Params)
+		}
 		return p, "", err
 	case "eq":
 		channel, err := EQChannelOf(effect)
+		if err != nil {
+			return p, "", err
+		}
+		eqStudio, err := EQStudioFromValues(effect.Params)
 		if err != nil {
 			return p, "", err
 		}
@@ -204,10 +305,19 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 		if err != nil {
 			return p, "", err
 		}
+		if eqStudio != nil {
+			if channel != pro.EQChannelStereo {
+				return p, "", fmt.Errorf("CICADA-UNSUPPORTED: eq %s sets studio character options with channel; split them into two eq effects", effect.ID)
+			}
+			if hasDyn {
+				return p, "", fmt.Errorf("CICADA-UNSUPPORTED: eq %s sets studio character options with a dynamic band; split them into two eq effects", effect.ID)
+			}
+		}
 		p.Kind = engine.TrackEffectEQ
 		p.EQChannel = channel
 		p.EQ = &dynBands[0].Band
 		p.EQBands = [3]pro.Band{dynBands[1].Band, dynBands[2].Band, dynBands[3].Band}
+		p.EQStudio = eqStudio
 		dynOptions, err := EQDynOptionsOf(effect)
 		if err != nil {
 			return p, "", err
@@ -228,6 +338,9 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 			v.Mix = 0.25
 		}
 		p.Kind, p.Delay = engine.TrackEffectDelay, &v
+		if err == nil {
+			p.DelayStudio, err = DelayStudioFromValues(effect.Params)
+		}
 		if err != nil {
 			return p, "", err
 		}
@@ -253,6 +366,9 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 		v, sidechain, err := CompSpecFromValues(effect.Params)
 		p.Kind, p.Comp = engine.TrackEffectComp, &v
 		if err == nil {
+			p.CompStudio, err = CompStudioFromValues(effect.Params)
+		}
+		if err == nil {
 			p.CompKey, err = CompKeyFromValues(effect.Params)
 			if err == nil && p.CompKey != nil && sidechain == "" {
 				err = fmt.Errorf("CICADA-PARAM: %s needs a sidechain track: add sidechain = <track>", compKeyName(effect.Params))
@@ -262,6 +378,9 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 	case "ampcab":
 		v, err := AmpCabParamsFromValues(effect.Params)
 		p.Kind, p.AmpCab = engine.TrackEffectAmpCab, &v
+		if err == nil {
+			p.AmpCabStudio, err = AmpCabStudioFromValues(effect.Params)
+		}
 		return p, "", err
 	case "deesser":
 		v, err := DeesserParamsFromValues(effect.Params)
@@ -270,6 +389,9 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 	case "chorus":
 		v, err := ChorusParamsFromValues(effect.Params)
 		p.Kind, p.Chorus = engine.TrackEffectChorus, &v
+		if err == nil {
+			p.ChorusStudio, err = ChorusStudioFromValues(effect.Params)
+		}
 		return p, "", err
 	case "transient":
 		v, err := masterEffectParams(effect)
@@ -298,6 +420,10 @@ func compileTrackEffectWithSidechain(effect Effect, rate int) (engine.TrackEffec
 			return p, "", err
 		}
 		p.Kind, p.Phaser = engine.TrackEffectPhaser, &v
+		p.PhaserStudio, err = PhaserStudioFromValues(effect.Params)
+		if err != nil {
+			return p, "", err
+		}
 		return p, "", p.Validate(rate)
 	case "gate":
 		v, sidechain, err := GateParamsFromValues(effect.Params)

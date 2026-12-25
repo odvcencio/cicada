@@ -888,6 +888,22 @@ func makeTrackNames(score Score) *trackNameSnapshot {
 				family = "wavetable"
 			case engine.VoiceGranular:
 				family = "granular"
+			case engine.VoicePlucked:
+				if score.Tracks[index].Kind == "pluck" {
+					family = "pluck"
+				} else {
+					family = "bass"
+				}
+			case engine.VoiceChoir:
+				family = "choir"
+			case engine.VoiceWind:
+				family = "wind"
+			case engine.VoiceOrch:
+				family = "orch"
+			case engine.VoiceAnalog:
+				family = "studio_analog"
+			case engine.VoiceSolo:
+				family = "solo"
 			}
 			for _, spec := range kernel.Params {
 				if descriptor, ok := paramdefs.Lookup(spec.Name); ok && spec.Live && spec.Scope == "track" {

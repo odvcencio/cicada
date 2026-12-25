@@ -70,6 +70,7 @@ type Phaser struct {
 	mix      float64
 	z1       [2][phaserMaxStages]float64
 	fbState  [2]float64
+	studio   phaserStudio
 	fault    bool
 }
 
@@ -82,7 +83,7 @@ func NewPhaser(sampleRate int, p PhaserParams) (*Phaser, error) {
 		return nil, err
 	}
 	rate := float64(sampleRate)
-	return &Phaser{
+	ph := &Phaser{
 		enabled:  p.Enabled,
 		stages:   p.Stages,
 		invRate:  1 / rate,
@@ -93,7 +94,11 @@ func NewPhaser(sampleRate int, p PhaserParams) (*Phaser, error) {
 		feedback: p.Feedback,
 		stereo:   p.Stereo,
 		mix:      p.Mix,
-	}, nil
+	}
+	if PhaserStudioEnabled {
+		ph.initStudio(sampleRate, p)
+	}
+	return ph, nil
 }
 
 func (p *Phaser) coeffAtPhase(phase float64) float64 {
@@ -109,6 +114,9 @@ func (p *Phaser) coeffAtPhase(phase float64) float64 {
 }
 
 func (p *Phaser) Process(left, right float32) (float32, float32) {
+	if PhaserStudioEnabled && p.studioActive() {
+		return p.processStudio(left, right)
+	}
 	if p.fault || !finite(float64(left)) || !finite(float64(right)) {
 		p.fault = true
 		return 0, 0
@@ -168,12 +176,18 @@ func (p *Phaser) Reset() {
 	p.z1 = [2][phaserMaxStages]float64{}
 	p.fbState = [2]float64{}
 	p.fault = false
+	if PhaserStudioEnabled {
+		p.resetStudio()
+	}
 }
 
 func (p *Phaser) Fault() bool        { return p.fault }
 func (p *Phaser) LatencyFrames() int { return 0 }
 
 func (p *Phaser) Silent() bool {
+	if PhaserStudioEnabled && p.studioActive() {
+		return p.studioSilent()
+	}
 	if p.fbState != [2]float64{} {
 		return false
 	}

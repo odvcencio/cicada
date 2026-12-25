@@ -90,7 +90,7 @@ func (l *noteLog) tap(track int, ev seq.Event) {
 
 func pitchedKind(k engine.VoiceKind) bool {
 	switch k {
-	case engine.VoiceOff, engine.VoiceDrums, engine.VoiceAudio:
+	case engine.VoiceOff, engine.VoiceDrums, engine.VoiceAudio, engine.VoiceHandPerc:
 		return false
 	}
 	return true

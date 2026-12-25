@@ -1,0 +1,571 @@
+// Silk and Cedar — Intimate World & Chamber Cinema showcase for Cicada's Milestone 6 studio engine.
+// Solo cello, solo violin, concert koto, fretless oud, and singing erhu with portamento/meend slides,
+// bow-pressure swells, pitch bends, and live studio voice automation over a shimmering granular cloud
+// and acoustic hand percussion through concert hall reverb and Pultec + Air + Analog limiter mastering.
+// Form (18 bars, 88 BPM, D minor): Prologue (2) -> Dialogue (4) -> Blossom (4) -> Sanctuary (2) -> Radiance (4) -> Epilogue (2).
+cicada 2
+
+title "Silk and Cedar"
+
+tempo 88
+
+key d minor
+
+seed 108
+
+// --- Aux effects: ducked subtle echo and lush concert hall ---
+
+fx echo delay {
+  mode = duck
+  time = 3/16
+  feedback = 0.34
+  damp = 5400Hz
+  mod = 0.22
+  duck = 0.48
+  drive = 0.12
+  width = 0.76
+  mix = 1
+}
+
+fx hall reverb {
+  mode = hall
+  decay = 2.6s
+  size = 1.18
+  predelay = 28ms
+  damp = 6800Hz
+  highpass = 190Hz
+  early = 0.52
+  diffusion = 0.86
+  mod = 0.30
+  bass_decay = 0.68
+  width = 1.32
+  mix = 1
+}
+
+// Gentle low-cut keeps the granular ambient cloud airy above cello fundamentals.
+fx cloud_hp eq {
+  type = highpass
+  frequency = 210Hz
+  q = 0.707
+}
+
+// --- Master chain: sub-cleanse -> Pultec warmth -> Air silk -> mono-safe width -> Analog limiter ---
+
+fx low_cut eq {
+  type = highpass
+  frequency = 28Hz
+  q = 0.707
+}
+
+fx master_pultec eq {
+  character = pultec
+  type = low_shelf
+  frequency = 90Hz
+  q = 0.707
+  gain = 0.8dB
+  punch = 0.24
+  warmth = 0.20
+}
+
+fx master_air eq {
+  character = air
+  type = high_shelf
+  frequency = 10000Hz
+  q = 0.707
+  gain = 1.0dB
+  air = 0.28
+  warmth = 0.12
+}
+
+fx stereo width {
+  amount = 1.28
+  bass_mono = 175Hz
+}
+
+fx ceiling limiter {
+  mode = analog
+  ceiling = -1.0dBTP
+  lookahead = 3ms
+  release = 110ms
+  clip = 0.20
+  link = 0.90
+}
+
+master {
+  insert = low_cut -> master_pultec -> master_air -> stereo -> ceiling
+}
+
+// --- Tracks ---
+
+// Solo cello anchors the warm D-minor harmonic foundation (D2-A3).
+track cello solo {
+  level = -3.0dB
+  pan = -0.10
+  send hall = -11dB
+  model = cello
+  tone = 0.46
+  body = 0.66
+  vibrato = 0.42
+  expression = 0.56
+  width = 0.24
+  glide = 55ms
+}
+
+// Fretless oud weaves woody mid-low counterpoint and meend slides on the right.
+track oud solo {
+  level = -4.0dB
+  pan = 0.48
+  send hall = -10dB
+  send echo = -16dB
+  model = oud
+  tone = 0.54
+  body = 0.62
+  vibrato = 0.30
+  expression = 0.52
+  width = 0.42
+  glide = 48ms
+}
+
+// Concert koto sparkles on the left with crystalline plucks and expressive bends.
+track koto solo {
+  level = -4.0dB
+  pan = -0.50
+  send hall = -9dB
+  send echo = -14dB
+  model = koto
+  tone = 0.60
+  body = 0.58
+  vibrato = 0.28
+  expression = 0.54
+  width = 0.46
+  glide = 40ms
+}
+
+// Expressive erhu sings mid-high phrases with lyrical portamento and bow swells.
+track erhu solo {
+  level = -3.0dB
+  pan = 0.30
+  send hall = -8dB
+  send echo = -15dB
+  model = erhu
+  tone = 0.52
+  body = 0.60
+  vibrato = 0.50
+  expression = 0.56
+  width = 0.40
+  glide = 68ms
+}
+
+// Solo violin crowns the chamber ensemble in the upper soprano register.
+track violin solo {
+  level = -2.5dB
+  pan = -0.30
+  send hall = -8dB
+  send echo = -15dB
+  model = violin
+  tone = 0.56
+  body = 0.58
+  vibrato = 0.46
+  expression = 0.54
+  width = 0.42
+  glide = 52ms
+}
+
+// Shimmering granular cloud floats as an evolving atmospheric halo.
+track cloud granular {
+  level = -8.5dB
+  insert = cloud_hp
+  send hall = -8dB
+  source = cloud
+  density = 10
+  grain_ms = 340ms
+  position = 0.38
+  spray = 0.08
+  spread = 0.72
+  attack = 180ms
+  decay = 500ms
+  sustain = 0.86
+  release = 720ms
+  gain = 0.85
+  shimmer = 0.45
+  warmth = 0.35
+  width = 0.85
+}
+
+// Acoustic hand percussion provides organic cajon, shaker, and wood pulse.
+track perc handperc {
+  level = -5.5dB
+  send hall = -16dB
+  kit = acoustic
+  room = 0.32
+  tightness = 0.56
+  tone = 0.50
+  width = 0.62
+}
+
+// --- Acoustic hand percussion patterns ---
+
+pattern perc_soft drums {
+  bd: x6... .... ..x4. ....
+  ch: x4.x3. x4.x3. x4.x3. x4.x3.
+  rs: .... ..x4. .... ..x5.
+}
+
+pattern perc_groove drums {
+  bd: x7... ..x4. x6... ....
+  sd: .... x5... .... x6..x3
+  ch: x5.x4. x5.x4. x5.x4. x5.x4.
+  rs: ..x4. .... ..x5. ....
+  lt: .... .... ..x4. ..x5.
+}
+
+pattern perc_bridge drums {
+  ch: x4... ..x3. x4... ..x3.
+  rs: .... ..x4. .... ....
+}
+
+// --- Solo cello patterns (Dm -> Bb / Gm -> C) ---
+
+pattern cello_intro_a notes steps = 16 {
+  gate = 95%
+  d2 - - - - - - - bb2 - - - - - - -
+  velocity: 78 . . . . . . . 80 . . . . . . .
+  pressure: 0.32 0.40 0.48 0.56 0.62 0.66 0.60 0.50 0.36 0.44 0.52 0.60 0.66 0.70 0.62 0.50
+}
+
+pattern cello_intro_b notes steps = 16 {
+  gate = 95%
+  g2 - - - - - - - c3 - - - a2~ - - -
+  velocity: 78 . . . . . . . 82 . . . 76 . . .
+  pressure: 0.34 0.42 0.52 0.60 0.64 0.68 0.60 0.50 0.40 0.50 0.60 0.66 0.58 0.52 0.46 0.38
+}
+
+pattern cello_a notes steps = 16 {
+  gate = 92%
+  d2 - - - a2~ - f2 - bb2 - - - f2~ - d2 -
+  velocity: 88 . . . 82 . 80 . 86 . . . 80 . 78 .
+  pressure: 0.44 0.54 0.64 0.72 0.78 0.72 0.62 0.54 0.46 0.56 0.66 0.74 0.76 0.68 0.60 0.50
+}
+
+pattern cello_b notes steps = 16 {
+  gate = 92%
+  g2 - - - d3~ - bb2 - c3 - - - a2~ - g2 -
+  velocity: 86 . . . 84 . 80 . 88 . . . 82 . 78 .
+  pressure: 0.46 0.56 0.66 0.74 0.80 0.74 0.64 0.56 0.48 0.58 0.68 0.76 0.74 0.64 0.56 0.48
+}
+
+pattern cello_outro notes steps = 16 {
+  gate = 96%
+  d2 - - - - - - - - - - - - - - .
+  velocity: 78 . . . . . . . . . . . . . . .
+  pressure: 0.54 0.58 0.62 0.64 0.62 0.58 0.52 0.46 0.40 0.36 0.32 0.28 0.24 0.20 0.18 0.15
+}
+
+// --- Fretless oud patterns (woody mid-low rhythmic counterpoint) ---
+
+pattern oud_a notes steps = 16 {
+  gate = 86%
+  d3 - a3 - f3~ - d3 - bb2 - f3 - d3~ - f3 -
+  velocity: 82 . 76 . 78 . 74 . 82 . 76 . 78 . 74 .
+}
+
+pattern oud_b notes steps = 16 {
+  gate = 86%
+  g3 - d3 - bb3~ - g3 - c3 - g3 - e3~ - g3 -
+  velocity: 82 . 76 . 80 . 74 . 84 . 78 . 80 . 76 .
+}
+
+pattern oud_bridge_a notes steps = 16 {
+  gate = 90%
+  d3 - - . a3 - f3~ - bb2 - - . f3 - d3 -
+  velocity: 76 . . . 72 . 74 . 76 . . . 72 . 70 .
+}
+
+pattern oud_bridge_b notes steps = 16 {
+  gate = 90%
+  g3 - - . d3 - bb2~ - c3 - - . g3 - e3 -
+  velocity: 76 . . . 74 . 72 . 78 . . . 74 . 72 .
+}
+
+// --- Concert koto patterns (plucked pentatonic/minor arpeggio & bends) ---
+
+pattern koto_a notes steps = 16 {
+  gate = 84%
+  d4 - f4 - a4 - d5 - d4 - f4 - bb4 - f4 -
+  velocity: 80 . 74 . 82 . 86 . 78 . 74 . 84 . 76 .
+  bend: 0ct 0ct 0ct 0ct +30ct 0ct 0ct 0ct 0ct 0ct 0ct 0ct +35ct 0ct 0ct 0ct
+}
+
+pattern koto_b notes steps = 16 {
+  gate = 84%
+  g4 - bb4 - d5 - g4 - c4 - e4 - g4 - c5 -
+  velocity: 82 . 76 . 86 . 76 . 82 . 78 . 84 . 88 .
+  bend: 0ct 0ct +30ct 0ct 0ct 0ct 0ct 0ct 0ct 0ct 0ct 0ct 0ct 0ct +25ct 0ct
+}
+
+pattern koto_outro notes steps = 16 {
+  gate = 92%
+  d4 - a4 - f4 - d5 - - - - - - - - .
+  velocity: 76 . 72 . 74 . 80 . . . . . . . . .
+}
+
+// --- Singing erhu patterns (lyrical portamento & pressure swells) ---
+
+pattern erhu_a notes steps = 16 {
+  gate = 94%
+  a4 - - - f4~ - e4 - d4 - - - f4~ - g4 -
+  velocity: 84 . . . 80 . 78 . 82 . . . 80 . 82 .
+  pressure: 0.36 0.48 0.62 0.72 0.78 0.74 0.64 0.54 0.42 0.54 0.66 0.76 0.80 0.74 0.66 0.56
+}
+
+pattern erhu_b notes steps = 16 {
+  gate = 94%
+  g4 - - - bb4~ - a4 - g4 - - - e4~ - d4 -
+  velocity: 86 . . . 84 . 82 . 84 . . . 78 . 76 .
+  pressure: 0.42 0.54 0.68 0.78 0.84 0.80 0.70 0.60 0.48 0.58 0.68 0.74 0.66 0.56 0.48 0.40
+}
+
+pattern erhu_bridge_a notes steps = 16 {
+  gate = 95%
+  f4 - - - a4~ - g4 - f4 - - - d4~ - - -
+  velocity: 82 . . . 84 . 78 . 80 . . . 74 . . .
+  pressure: 0.34 0.46 0.60 0.72 0.82 0.78 0.68 0.58 0.48 0.58 0.66 0.70 0.60 0.50 0.42 0.34
+}
+
+pattern erhu_bridge_b notes steps = 16 {
+  gate = 95%
+  g4 - - - d5~ - c5 - a4 - - - g4~ - - -
+  velocity: 84 . . . 88 . 84 . 82 . . . 78 . . .
+  pressure: 0.38 0.52 0.66 0.78 0.88 0.84 0.76 0.66 0.56 0.64 0.70 0.72 0.62 0.52 0.44 0.36
+}
+
+// --- Solo violin patterns (soaring upper melody over erhu counterpoint) ---
+
+pattern violin_a notes steps = 16 {
+  gate = 94%
+  d5 - - - f5~ - e5 - d5 - - - bb4~ - a4 -
+  velocity: 86 . . . 88 . 84 . 84 . . . 80 . 78 .
+  pressure: 0.42 0.54 0.68 0.78 0.86 0.82 0.72 0.62 0.50 0.60 0.70 0.76 0.70 0.60 0.52 0.44
+}
+
+pattern violin_b notes steps = 16 {
+  gate = 94%
+  bb4 - - - d5~ - c5 - e5 - - - c5~ - a4 -
+  velocity: 86 . . . 88 . 84 . 90 . . . 84 . 80 .
+  pressure: 0.44 0.56 0.70 0.80 0.86 0.82 0.74 0.66 0.56 0.68 0.80 0.86 0.76 0.64 0.54 0.46
+}
+
+pattern violin_finale_a notes steps = 16 {
+  gate = 94%
+  f5 - - - e5~ - d5 - f5 - - - d5~ - a4 -
+  velocity: 90 . . . 88 . 86 . 90 . . . 86 . 82 .
+  pressure: 0.52 0.64 0.78 0.88 0.90 0.84 0.76 0.68 0.58 0.70 0.82 0.88 0.80 0.68 0.58 0.48
+}
+
+pattern violin_finale_b notes steps = 16 {
+  gate = 94%
+  d5 - - - g5~ - f5 - e5 - - - c5~ - d5 -
+  velocity: 88 . . . 92 . 88 . 90 . . . 86 . 84 .
+  pressure: 0.50 0.64 0.78 0.90 0.92 0.86 0.78 0.70 0.60 0.72 0.84 0.88 0.80 0.70 0.62 0.52
+}
+
+// --- Granular ambient cloud voicings (Dm -> Bb / Gm -> C) ---
+
+pattern cloud_a notes steps = 16 {
+  gate = 96%
+  [d4 a4] - - - - - - . [bb3 f4] - - - - - - .
+  velocity: 78 . . . . . . . 78 . . . . . . .
+}
+
+pattern cloud_b notes steps = 16 {
+  gate = 96%
+  [g3 d4] - - - - - - . [c4 g4] - - - - - - .
+  velocity: 78 . . . . . . . 80 . . . . . . .
+}
+
+pattern cloud_outro notes steps = 16 {
+  gate = 96%
+  [d4 a4] - - - - - - - - - - - - - - .
+  velocity: 74 . . . . . . . . . . . . . . .
+}
+
+// --- Live studio voice automation across the 18-bar arc ---
+
+automate cello.tone {
+  @1.1.1 0.36
+  @3.1.1 0.48
+  @7.1.1 0.64
+  @11.1.1 0.42
+  @13.1.1 0.70
+  @17.1.1 0.38
+}
+
+automate violin.vibrato {
+  @7.1.1 0.38
+  @10.4.4 0.64
+  @13.1.1 0.58
+  @16.4.4 0.72
+}
+
+automate erhu.expression {
+  @7.1.1 0.48
+  @11.1.1 0.76
+  @13.1.1 0.72
+  @16.4.4 0.54
+}
+
+automate cloud.shimmer {
+  @1.1.1 0.25
+  @7.1.1 0.52
+  @11.1.1 0.64
+  @13.1.1 0.58
+  @17.1.1 0.30
+}
+
+// --- Scenes ---
+
+scene intro_a {
+  cello = cello_intro_a
+  oud = oud_bridge_a
+  koto = stop
+  erhu = stop
+  violin = stop
+  cloud = cloud_a
+  perc = stop
+}
+
+scene intro_b {
+  cello = cello_intro_b
+  oud = oud_bridge_b
+  koto = koto_b
+  erhu = stop
+  violin = stop
+  cloud = cloud_b
+  perc = stop
+}
+
+scene verse_a {
+  cello = cello_a
+  oud = oud_a
+  koto = koto_a
+  erhu = stop
+  violin = stop
+  cloud = cloud_a
+  perc = perc_soft
+}
+
+scene verse_b {
+  cello = cello_b
+  oud = oud_b
+  koto = koto_b
+  erhu = erhu_b
+  violin = stop
+  cloud = cloud_b
+  perc = perc_soft
+}
+
+scene chorus_a {
+  cello = cello_a
+  oud = oud_a
+  koto = koto_a
+  erhu = erhu_a
+  violin = violin_a
+  cloud = cloud_a
+  perc = perc_groove
+}
+
+scene chorus_b {
+  cello = cello_b
+  oud = oud_b
+  koto = koto_b
+  erhu = erhu_b
+  violin = violin_b
+  cloud = cloud_b
+  perc = perc_groove
+}
+
+scene bridge_a {
+  cello = cello_intro_a
+  oud = oud_bridge_a
+  koto = koto_a
+  erhu = erhu_bridge_a
+  violin = stop
+  cloud = cloud_a
+  perc = perc_bridge
+  erhu.tone = 0.68
+}
+
+scene bridge_b {
+  cello = cello_intro_b
+  oud = oud_bridge_b
+  koto = koto_b
+  erhu = erhu_bridge_b
+  violin = stop
+  cloud = cloud_b
+  perc = perc_bridge
+  erhu.tone = 0.74
+}
+
+scene finale_a {
+  cello = cello_a
+  oud = oud_a
+  koto = koto_a
+  erhu = erhu_a
+  violin = violin_finale_a
+  cloud = cloud_a
+  perc = perc_groove
+  violin.tone = 0.72
+}
+
+scene finale_b {
+  cello = cello_b
+  oud = oud_b
+  koto = koto_b
+  erhu = erhu_b
+  violin = violin_finale_b
+  cloud = cloud_b
+  perc = perc_groove
+  violin.tone = 0.76
+}
+
+scene outro_a {
+  cello = cello_outro
+  oud = stop
+  koto = koto_outro
+  erhu = stop
+  violin = stop
+  cloud = cloud_outro
+  perc = stop
+}
+
+scene outro_tail {
+  cello = stop
+  oud = stop
+  koto = stop
+  erhu = stop
+  violin = stop
+  cloud = stop
+  perc = stop
+}
+
+// 18 bars (~49 seconds at 88 BPM): Prologue -> Dialogue -> Blossom -> Sanctuary -> Radiance -> Epilogue.
+song {
+  intro_a
+  intro_b
+  verse_a
+  verse_b
+  verse_a
+  verse_b
+  chorus_a
+  chorus_b
+  chorus_a
+  chorus_b
+  bridge_a
+  bridge_b
+  finale_a
+  finale_b
+  chorus_a
+  chorus_b
+  outro_a
+  outro_tail
+}

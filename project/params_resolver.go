@@ -492,6 +492,27 @@ func parameterVoiceKind(p *Project, kind string) string {
 	if isModeledKeys(p, kind) {
 		return keyboard.FamilyName(kind)
 	}
+	if isBuiltinAnalog(p, kind) {
+		return "studio_analog"
+	}
+	if isBuiltinBass(p, kind) {
+		return "bass"
+	}
+	if isBuiltinPluck(p, kind) {
+		return "pluck"
+	}
+	if isBuiltinChoir(p, kind) {
+		return "choir"
+	}
+	if isBuiltinWind(p, kind) {
+		return "wind"
+	}
+	if isBuiltinOrch(p, kind) {
+		return "orch"
+	}
+	if isBuiltinSolo(p, kind) {
+		return "solo"
+	}
 	if _, ok := modal.ParseTrackKind(kind); ok {
 		return "modal"
 	}

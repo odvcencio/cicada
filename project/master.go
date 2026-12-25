@@ -447,6 +447,8 @@ func PrepareMaster(p *Project, rate int) (engine.StereoProcessor, error) {
 			stage, err = prepareMasterConvolution(p, effect, rate)
 		case "drive":
 			stage, err = prepareMasterDrive(effect, rate)
+		case "comp":
+			stage, err = prepareMasterComp(effect, rate)
 		case "deesser":
 			stage, err = prepareMasterDeesser(effect, rate)
 		case "multiband":
@@ -458,21 +460,53 @@ func PrepareMaster(p *Project, rate int) (engine.StereoProcessor, error) {
 			var sidechain string
 			var hasDyn bool
 			var channel pro.EQChannel
+			var studio *pro.EQStudioParams
 			channel, err = EQChannelOf(effect)
+			if err == nil {
+				studio, err = EQStudioFromValues(effect.Params)
+			}
 			if err == nil && channel != pro.EQChannelStereo {
-				stage, err = prepareMasterMidSideEQ(effect, channel, rate)
+				if studio != nil {
+					err = fmt.Errorf("CICADA-UNSUPPORTED: eq %s sets studio character options with channel; split them into two eq effects", effect.ID)
+				} else {
+					stage, err = prepareMasterMidSideEQ(effect, channel, rate)
+				}
 				break
 			}
-			dynBands, sidechain, hasDyn, err = eqSpecFromValues(effect.Params)
+			if err == nil {
+				dynBands, sidechain, hasDyn, err = eqSpecFromValues(effect.Params)
+			}
 			if err == nil && sidechain != "" {
 				err = fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
 			} else if err == nil && hasDyn {
-				stage, err = newMasterDynamicEQ(effect, rate, dynBands)
+				if studio != nil {
+					err = fmt.Errorf("CICADA-UNSUPPORTED: eq %s sets studio character options with a dynamic band; split them into two eq effects", effect.ID)
+				} else {
+					stage, err = newMasterDynamicEQ(effect, rate, dynBands)
+				}
 			} else if err == nil {
 				var params pro.Params
 				params, err = masterEffectParams(effect)
 				if err == nil {
-					stage, err = pro.New(rate, params)
+					if studio != nil {
+						stage, err = prepareMasterStudioEQ(params.EQ, *studio, rate)
+					} else {
+						stage, err = pro.New(rate, params)
+					}
+				}
+			}
+		case "limiter":
+			var params pro.Params
+			params, err = masterEffectParams(effect)
+			if err == nil {
+				var studio *pro.LimiterStudioParams
+				studio, err = LimiterStudioFromValues(effect.Params)
+				if err == nil {
+					if studio != nil {
+						stage, err = prepareMasterStudioLimiter(params.Limiter, *studio, rate)
+					} else {
+						stage, err = pro.New(rate, params)
+					}
 				}
 			}
 		default:
@@ -537,6 +571,11 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 			return p, fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
 		case "eq.channel", "eq.dyn_attack", "eq.dyn_release", "eq.key_highpass":
 			continue // read by EQChannelOf and EQDynOptionsOf
+		case "eq.character", "eq.air", "eq.punch", "eq.warmth":
+			if _, err := EQStudioFromValues(map[string]Value{name: v}); err != nil {
+				return p, fmt.Errorf("CICADA-PARAM: %w", err)
+			}
+			continue
 		case "transient.attack":
 			dst, unit = &p.Transient.AttackDB, "db"
 		case "transient.sustain":
@@ -559,6 +598,11 @@ func masterEffectParams(effect Effect) (pro.Params, error) {
 			dst, unit = &p.Limiter.LookaheadMs, "ms"
 		case "limiter.release":
 			dst, unit = &p.Limiter.ReleaseMs, "ms"
+		case "limiter.mode", "limiter.clip", "limiter.link":
+			if _, err := LimiterStudioFromValues(map[string]Value{name: v}); err != nil {
+				return p, fmt.Errorf("CICADA-PARAM: %w", err)
+			}
+			continue
 		default:
 			if kind != "eq" {
 				return p, fmt.Errorf("CICADA-PARAM: unknown %s parameter %s", kind, name)
@@ -682,6 +726,12 @@ func eqSpecFromValues(values map[string]Value) (bands [4]pro.DynamicBand, sidech
 		}
 		if name == "channel" || isEQDynOption(name) {
 			continue // read by EQChannelOf and EQDynOptionsOf
+		}
+		if isEQStudioParam(name) {
+			if _, err := EQStudioFromValues(map[string]Value{name: v}); err != nil {
+				return bands, "", false, fmt.Errorf("CICADA-PARAM: %w", err)
+			}
+			continue
 		}
 		bandIdx, field, ok := eqBandParam(name)
 		if !ok {
@@ -867,15 +917,57 @@ func prepareMasterDrive(effect Effect, rate int) (engine.StereoProcessor, error)
 	if err != nil {
 		return nil, err
 	}
+	studio, err := DriveStudioFromValues(effect.Params)
+	if err != nil {
+		return nil, fmt.Errorf("CICADA-PARAM: %w", err)
+	}
 	drive, err := fx.NewDrive(rate)
 	if err == nil {
 		err = drive.SetParams(params)
+	}
+	if err == nil && studio != nil {
+		err = drive.SetStudio(*studio)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("CICADA-PARAM: %w", err)
 	}
 	drive.Reset()
 	return &masterDrive{drive: drive}, nil
+}
+
+type masterComp struct {
+	comp *fx.Compressor
+}
+
+func (c *masterComp) Process(l, r float32) (float32, float32) { return c.comp.Process(l, r) }
+func (c *masterComp) Reset()                                  { c.comp.Reset() }
+func (c *masterComp) Fault() bool                             { return c.comp.Fault() }
+func (c *masterComp) LatencyFrames() int                      { return 0 }
+
+func prepareMasterComp(effect Effect, rate int) (engine.StereoProcessor, error) {
+	params, sidechain, err := CompSpecFromValues(effect.Params)
+	if err != nil {
+		return nil, err
+	}
+	if sidechain != "" {
+		return nil, fmt.Errorf("CICADA-UNSUPPORTED: master compressor uses its own input; external sidechain is unavailable")
+	}
+	studio, err := CompStudioFromValues(effect.Params)
+	if err != nil {
+		return nil, fmt.Errorf("CICADA-PARAM: %w", err)
+	}
+	comp, err := fx.NewCompressor(rate)
+	if err == nil {
+		err = comp.SetParams(params)
+	}
+	if err == nil && studio != nil {
+		err = comp.SetStudio(*studio)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("CICADA-PARAM: %w", err)
+	}
+	comp.Reset()
+	return &masterComp{comp: comp}, nil
 }
 
 type masterDeesser struct {
@@ -955,6 +1047,13 @@ func PhaserParamsFromValues(values map[string]Value) (pro.PhaserParams, error) {
 	p.Enabled = true
 	for _, name := range sortedKeys(values) {
 		v := values[name]
+		switch name {
+		case "mode", "warmth":
+			if _, err := PhaserStudioFromValues(map[string]Value{name: v}); err != nil {
+				return p, fmt.Errorf("CICADA-PARAM: %w", err)
+			}
+			continue
+		}
 		if name == "stages" {
 			if v.Number == nil || v.Text != "" || v.Unit != "unit" || math.IsNaN(*v.Number) || math.Trunc(*v.Number) != *v.Number {
 				return p, fmt.Errorf("CICADA-PARAM: phaser stages requires 4, 6, or 8")
@@ -989,6 +1088,115 @@ func PhaserParamsFromValues(values map[string]Value) (pro.PhaserParams, error) {
 		return p, fmt.Errorf("CICADA-PARAM: %w", err)
 	}
 	return p, nil
+}
+
+// PhaserStudioFromValues lowers optional native studio analog optical and
+// bi-phase stereo phaser settings. It returns nil when all studio settings are
+// at legacy defaults.
+func PhaserStudioFromValues(values map[string]Value) (*pro.PhaserStudioParams, error) {
+	studio := pro.DefaultPhaserStudioParams()
+	for _, name := range sortedKeys(values) {
+		v := values[name]
+		switch name {
+		case "mode":
+			if v.Unit != "enum" || v.Number != nil {
+				return nil, fmt.Errorf("phaser mode requires legacy, vintage4, studio8 or biphase")
+			}
+			mode, ok := pro.ParsePhaserMode(v.Text)
+			if !ok {
+				return nil, fmt.Errorf("phaser mode %s is not one of legacy, vintage4, studio8, biphase", v.Text)
+			}
+			studio.Mode = mode
+		case "warmth":
+			if v.Unit != "unit" || v.Number == nil || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+				return nil, fmt.Errorf("phaser warmth requires a unitless value")
+			}
+			studio.Warmth = *v.Number
+		}
+	}
+	if err := studio.Validate(); err != nil {
+		return nil, err
+	}
+	if studio.IsLegacy() {
+		return nil, nil
+	}
+	return &studio, nil
+}
+
+// LimiterStudioFromValues lowers optional native studio mastering limiter
+// settings. It returns nil when all studio settings are at legacy defaults.
+func LimiterStudioFromValues(values map[string]Value) (*pro.LimiterStudioParams, error) {
+	studio := pro.DefaultLimiterStudioParams()
+	for _, name := range sortedKeys(values) {
+		v := values[name]
+		switch name {
+		case "mode":
+			if v.Unit != "enum" || v.Number != nil {
+				return nil, fmt.Errorf("limiter mode requires legacy, transparent, punch or analog")
+			}
+			mode, ok := pro.ParseLimiterMode(v.Text)
+			if !ok {
+				return nil, fmt.Errorf("limiter mode %s is not one of legacy, transparent, punch, analog", v.Text)
+			}
+			studio.Mode = mode
+		case "clip":
+			if v.Unit != "unit" || v.Number == nil || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+				return nil, fmt.Errorf("limiter clip requires a unitless value")
+			}
+			studio.Clip = *v.Number
+		case "link":
+			if v.Unit != "unit" || v.Number == nil || math.IsNaN(*v.Number) || math.IsInf(*v.Number, 0) {
+				return nil, fmt.Errorf("limiter link requires a unitless value")
+			}
+			studio.Link = *v.Number
+		}
+	}
+	if err := studio.Validate(); err != nil {
+		return nil, err
+	}
+	if studio.IsLegacy() {
+		return nil, nil
+	}
+	return &studio, nil
+}
+
+type masterStudioLimiter struct {
+	limiter *pro.Limiter
+	fault   bool
+}
+
+func (l *masterStudioLimiter) Process(left, right float32) (float32, float32) {
+	if l.fault || math.IsNaN(float64(left)) || math.IsInf(float64(left), 0) || math.IsNaN(float64(right)) || math.IsInf(float64(right), 0) {
+		l.fault = true
+		return 0, 0
+	}
+	outL, outR := l.limiter.Process(left, right)
+	if l.limiter.Fault() || math.IsNaN(float64(outL)) || math.IsInf(float64(outL), 0) || math.IsNaN(float64(outR)) || math.IsInf(float64(outR), 0) {
+		l.fault = true
+		return 0, 0
+	}
+	return outL, outR
+}
+
+func (l *masterStudioLimiter) Reset() {
+	l.limiter.Reset()
+	l.fault = false
+}
+
+func (l *masterStudioLimiter) Fault() bool                     { return l.fault || l.limiter.Fault() }
+func (l *masterStudioLimiter) LatencyFrames() int              { return l.limiter.LatencyFrames() }
+func (l *masterStudioLimiter) LimiterGainReductionDB() float64 { return l.limiter.GainReductionDB() }
+
+func prepareMasterStudioLimiter(params pro.LimiterParams, studio pro.LimiterStudioParams, rate int) (engine.StereoProcessor, error) {
+	lim, err := pro.NewLimiter(rate, params)
+	if err != nil {
+		return nil, fmt.Errorf("CICADA-PARAM: %w", err)
+	}
+	if err := lim.SetStudio(studio); err != nil {
+		return nil, fmt.Errorf("CICADA-PARAM: %w", err)
+	}
+	lim.Reset()
+	return &masterStudioLimiter{limiter: lim}, nil
 }
 
 func prepareMasterMultiband(effect Effect, rate int) (engine.StereoProcessor, error) {
@@ -1026,6 +1234,9 @@ func validateMasterEffect(p *Project, effect Effect) error {
 	case "drive":
 		_, err := prepareMasterDrive(effect, 48000)
 		return err
+	case "comp":
+		_, err := prepareMasterComp(effect, 48000)
+		return err
 	case "deesser":
 		_, err := prepareMasterDeesser(effect, 48000)
 		return err
@@ -1040,7 +1251,14 @@ func validateMasterEffect(p *Project, effect Effect) error {
 		if err != nil {
 			return err
 		}
+		studio, err := EQStudioFromValues(effect.Params)
+		if err != nil {
+			return fmt.Errorf("CICADA-PARAM: %w", err)
+		}
 		if channel != pro.EQChannelStereo {
+			if studio != nil {
+				return fmt.Errorf("CICADA-UNSUPPORTED: eq %s sets studio character options with channel; split them into two eq effects", effect.ID)
+			}
 			_, err := prepareMasterMidSideEQ(effect, channel, 48000)
 			return err
 		}
@@ -1052,10 +1270,34 @@ func validateMasterEffect(p *Project, effect Effect) error {
 			return fmt.Errorf("CICADA-UNSUPPORTED: master EQ uses its own input; external sidechain is unavailable")
 		}
 		if hasDyn {
+			if studio != nil {
+				return fmt.Errorf("CICADA-UNSUPPORTED: eq %s sets studio character options with a dynamic band; split them into two eq effects", effect.ID)
+			}
 			_, err := newMasterDynamicEQ(effect, 48000, dynBands)
 			return err
 		}
 		if _, err := EQDynOptionsOf(effect); err != nil {
+			return err
+		}
+		if studio != nil {
+			params, err := masterEffectParams(effect)
+			if err != nil {
+				return err
+			}
+			_, err = prepareMasterStudioEQ(params.EQ, *studio, 48000)
+			return err
+		}
+	case "limiter":
+		studio, err := LimiterStudioFromValues(effect.Params)
+		if err != nil {
+			return fmt.Errorf("CICADA-PARAM: %w", err)
+		}
+		if studio != nil {
+			params, err := masterEffectParams(effect)
+			if err != nil {
+				return err
+			}
+			_, err = prepareMasterStudioLimiter(params.Limiter, *studio, 48000)
 			return err
 		}
 	}

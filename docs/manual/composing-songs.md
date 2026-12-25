@@ -225,8 +225,8 @@ Where it does not reach:
   settings are frequency, q and gain of band 1`. The refused settings of the
   live kinds are the EQ's `type`, `channel` and bands 2 to 4 (and a dynamic
   or mid/side EQ), the drive's `shape`, the compressor's `knee`, `detect`,
-  `sidechain` and key filters, the amp's `cabinet` and `bypass`, the chorus's `voices`, and the delay's
-  `time`, `pingpong` and `highpass`.
+  `sidechain` and key filters, the amp's `cabinet` and `bypass`, the chorus's `voices`, the delay's
+  `time`, `pingpong` and `highpass`, and the reverb's studio settings (`mode`, `early`, `diffusion`, `mod`, `bass_decay`, `width` and `shimmer`).
 - The kinds `deesser`, `transient`, `width`, `multiband`, `phaser`, `gate`,
   `bitcrush`, `convolution`, `tape` and `clipper` have no live setting: their processors have no
   setter, and a gate's lookahead or a convolution's partition changes the

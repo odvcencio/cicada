@@ -46,10 +46,34 @@ const (
 	SourceGlass
 	SourceWarm
 	SourceAir
+	SourceCloud
+	SourceTapePad
+	SourceCrystal
+	SourceSubDrone
+	SourceVocalHalo
 	SourceCount
 )
 
-var SourceNames = [SourceCount]string{"shimmer", "choir", "glass", "warm", "air"}
+var SourceNames = [SourceCount]string{
+	"shimmer",
+	"choir",
+	"glass",
+	"warm",
+	"air",
+	"cloud",
+	"tape_pad",
+	"crystal",
+	"sub_drone",
+	"vocal_halo",
+}
+
+// String returns the canonical name of the source preset.
+func (s SourcePreset) String() string {
+	if s < SourceCount {
+		return SourceNames[s]
+	}
+	return "unknown"
+}
 
 // ParseSource parses a granular source preset name.
 func ParseSource(name string) (SourcePreset, bool) {
@@ -134,8 +158,10 @@ func (p Params) Validate() error {
 }
 
 type sourceBank struct {
-	sources [SourceCount][sourceSamples]float32
-	hann    [hannSize + 1]float32
+	sources  [SourceCount][sourceSamples]float32
+	shimWarm [sourceSamples]float32
+	shimPure [sourceSamples]float32
+	hann     [hannSize + 1]float32
 }
 
 var (
@@ -181,6 +207,10 @@ func buildSourceBank() *sourceBank {
 	// exactly sourceHz at sourceRefRate (179 whole cycles in 32768 samples).
 	const baseCycles = sourceCycles
 	for preset := SourcePreset(0); preset < SourceCount; preset++ {
+		if preset >= SourceCloud {
+			buildStudioSource(preset, &b.sources[preset])
+			continue
+		}
 		rng := uint64(0x517cc1b727220a95) ^ uint64(preset+1)*0x9e3779b97f4a7c15
 		maxAbs := 0.0
 		// First generate smooth filtered noise texture for air/breath presets.
@@ -252,6 +282,7 @@ func buildSourceBank() *sourceBank {
 			}
 		}
 	}
+	buildStudioShimmerTables(&b.shimWarm, &b.shimPure)
 	return b
 }
 
@@ -281,6 +312,7 @@ type noteVoice struct {
 type grain struct {
 	active     bool
 	voiceIdx   int
+	source     SourcePreset
 	age        uint64
 	readPos    float64
 	readInc    float64
@@ -325,6 +357,7 @@ type Voice struct {
 	grainClock uint64
 	flushCount uint32
 	fault      bool
+	studio     studioState
 }
 
 // New constructs a granular Voice at sampleRate (44100, 48000, or 96000).
@@ -339,6 +372,7 @@ func New(sampleRate int, p Params) (*Voice, error) {
 		sampleRate: float64(sampleRate),
 		bank:       getSourceBank(),
 	}
+	v.initStudio(sampleRate)
 	_ = v.SetParams(p)
 	v.Reset()
 	return v, nil
@@ -406,12 +440,21 @@ func (v *Voice) Reset() {
 	v.gain = v.targetParams.Gain
 	v.params = v.targetParams
 	v.smoothing = false
+	v.resetStudio()
 }
 
 // SetParams applies parameters immediately without glide.
 func (v *Voice) SetParams(p Params) error {
 	if err := p.Validate(); err != nil {
 		return err
+	}
+	if v.studioActive() && !v.isIdleForStudioSnap() {
+		v.params = p
+		v.targetParams = p
+		v.paramAlpha = v.studio.smooth
+		v.smoothing = true
+		v.updateEnvelopeRates(p)
+		return nil
 	}
 	v.params = p
 	v.targetParams = p
@@ -491,7 +534,11 @@ func (v *Voice) NoteOn(note, velocity uint8, slide bool) error {
 				v.grains[g].active = false
 			}
 		}
+		if v.studioActive() {
+			v.retireStudioGrains(idx)
+		}
 	}
+	v.studio.noteFirstGrain[idx] = false
 	nv.active = true
 	nv.held = true
 	nv.note = note
@@ -617,10 +664,21 @@ func (v *Voice) spawnGrain(voiceIdx int) {
 		pan = 1
 	}
 
+	preset := v.targetParams.Source
+	if preset >= SourceCount {
+		preset = SourceShimmer
+	}
+
+	if v.studioActive() {
+		pan = v.applyStudioPan(pan)
+		v.maybeSpawnShimmerGrain(voiceIdx, pos, readInc, grainSamples, external, bufLen, preset)
+	}
+
 	v.grainClock++
 	v.grains[slot] = grain{
 		active:   true,
 		voiceIdx: voiceIdx,
+		source:   preset,
 		age:      v.grainClock,
 		readPos:  readPos,
 		readInc:  readInc,
@@ -636,6 +694,10 @@ func (v *Voice) spawnGrain(voiceIdx int) {
 func (v *Voice) NextStereo() (float32, float32) {
 	if v.fault {
 		return 0, 0
+	}
+	studioOn := v.studioActive()
+	if studioOn {
+		v.stepStudioSmoothers()
 	}
 	if v.smoothing {
 		a := v.paramAlpha
@@ -715,9 +777,9 @@ func (v *Voice) NextStereo() (float32, float32) {
 		}
 	}
 
-	preset := v.targetParams.Source
-	if preset >= SourceCount {
-		preset = SourceShimmer
+	legacyPreset := v.targetParams.Source
+	if legacyPreset >= SourceCount {
+		legacyPreset = SourceShimmer
 	}
 	useExt := len(v.extL) > 0
 	bufLen := sourceSamples
@@ -766,7 +828,11 @@ func (v *Voice) NextStereo() (float32, float32) {
 			sL = float64(float32(v.extL[idx0]*rInv) + float32(v.extL[idx1]*rFrac))
 			sR = float64(float32(v.extR[idx0]*rInv) + float32(v.extR[idx1]*rFrac))
 		} else {
-			src := &v.bank.sources[preset]
+			srcPreset := legacyPreset
+			if studioOn {
+				srcPreset = g.source
+			}
+			src := &v.bank.sources[srcPreset]
 			s := float64(float32(src[idx0]*rInv) + float32(src[idx1]*rFrac))
 			sL, sR = s, s
 		}
@@ -785,6 +851,10 @@ func (v *Voice) NextStereo() (float32, float32) {
 		}
 	}
 
+	if studioOn {
+		outL, outR = v.mixStudioShimmer(outL, outR, useExt, bufLen)
+	}
+
 	// Normalize by expected overlap factor sqrt(max(1, density * grainSec)).
 	overlap := v.density * (v.grainMS * 0.001)
 	if overlap < 1.0 {
@@ -794,6 +864,10 @@ func (v *Voice) NextStereo() (float32, float32) {
 	scale := float64(norm * v.gain)
 	outL *= scale
 	outR *= scale
+
+	if studioOn {
+		outL, outR = v.processStudioPost(outL, outR)
+	}
 
 	if math.IsNaN(outL) || math.IsInf(outL, 0) || math.IsNaN(outR) || math.IsInf(outR, 0) {
 		v.fault = true
@@ -805,6 +879,9 @@ func (v *Voice) NextStereo() (float32, float32) {
 		v.flushCount = 0
 		for i := range v.voices {
 			v.voices[i].env = subnormal.Flush64(v.voices[i].env)
+		}
+		if studioOn {
+			v.flushStudioSubnormals()
 		}
 	}
 

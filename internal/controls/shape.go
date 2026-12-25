@@ -191,6 +191,10 @@ func isShapeEligible(tc TrackControl) bool {
 
 func matchShapeControl(tc TrackControl, dir string) (int, int, string) {
 	prop, wantSign := targetPropertyAndSign(dir)
+	name := strings.ToLower(tc.Name)
+	if prop == PropertyLevel && !(tc.Owner == "mix" && name == "level") && name != "level" && name != "gain" && name != "output" {
+		return 0, 0, ""
+	}
 	for _, d := range tc.Directions {
 		if d.Property != prop {
 			continue
@@ -225,7 +229,6 @@ func matchShapeControl(tc TrackControl, dir string) (int, int, string) {
 	}
 
 	// Fallback name matching for voices/authored instruments without probe entries.
-	name := strings.ToLower(tc.Name)
 	var sign int
 	switch dir {
 	case ShapeBrighter, ShapeDarker:

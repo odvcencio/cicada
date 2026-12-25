@@ -1,0 +1,626 @@
+// Starlight Overture — Epic Cinematic Film Score showcase for Cicada's native studio engine.
+// Concert harp, celesta, timpani, cinematic percussion, bowed violins and cellos, French horns,
+// studio mixed choir vowel swells, and solo flute through shimmer delay, concert hall, and console/tape glue.
+// Form (18 bars, 90 BPM): Prologue (2) -> Ascent (4) -> Climax (4) -> Interlude (2) -> Finale (4) -> Epilogue (2).
+cicada 2
+
+title "Starlight Overture"
+
+tempo 90
+
+key d minor
+
+seed 77
+
+// --- Aux effects: celestial shimmer delay and wide concert hall ---
+
+fx shim delay {
+  mode = shimmer
+  time = 3/16
+  feedback = 0.42
+  damp = 6200Hz
+  mod = 0.30
+  duck = 0.32
+  drive = 0.14
+  width = 0.84
+  mix = 1
+}
+
+fx hall reverb {
+  mode = hall
+  decay = 2.8s
+  size = 1.20
+  predelay = 30ms
+  damp = 7600Hz
+  highpass = 180Hz
+  early = 0.54
+  diffusion = 0.86
+  mod = 0.34
+  bass_decay = 0.70
+  width = 1.20
+  mix = 1
+}
+
+// Gentle high-shelf tames celesta upper partials so it sparkles without harshness.
+fx celesta_warm eq {
+  type = high_shelf
+  frequency = 1350Hz
+  q = 0.707
+  gain = -6.5dB
+}
+
+// --- Master chain: sub-cleanse, VCA glue (90 Hz HPF), console + tape warmth, width, limiter ---
+
+fx low_cut eq {
+  type = highpass
+  frequency = 28Hz
+  q = 0.707
+}
+
+fx master_vca comp {
+  character = vca
+  threshold = -14dB
+  ratio = 1.8
+  knee = 6dB
+  attack = 24ms
+  release = 170ms
+  sc_highpass = 90Hz
+  warmth = 0.20
+  makeup = 2.0dB
+}
+
+fx master_console drive {
+  mode = console
+  gain = 2.0dB
+  tone = 16000Hz
+  bias = 0.14
+  air = 0.62
+  mix = 0.45
+}
+
+fx master_tape drive {
+  mode = tape
+  gain = 1.5dB
+  tone = 15500Hz
+  head_bump = 0.12
+  bias = 0.10
+  air = 0.58
+  mix = 0.35
+}
+
+fx stereo width {
+  amount = 1.22
+  bass_mono = 150Hz
+}
+
+fx ceiling limiter {
+  ceiling = -1dBTP
+  lookahead = 3ms
+  release = 100ms
+}
+
+master {
+  insert = low_cut -> master_vca -> master_console -> master_tape -> stereo -> ceiling
+}
+
+// --- Tracks ---
+
+// Cinematic kit with kick tuned to A1 (55 Hz), the dominant fifth of D minor.
+track drums drums {
+  level = -4.5dB
+  send hall = -16dB
+  kit = cinematic
+  bd_tune = 55Hz
+  room = 0.40
+  punch = 0.54
+  width = 0.78
+  tightness = 0.48
+  tone = 0.52
+}
+
+track timpani orch {
+  level = -3.0dB
+  send hall = -13dB
+  model = timpani
+  tone = 0.54
+  body = 0.64
+  decay = 0.60
+  width = 0.42
+}
+
+track harp orch {
+  level = -3.5dB
+  pan = -0.34
+  send hall = -10dB
+  send shim = -14dB
+  model = harp
+  tone = 0.60
+  body = 0.58
+  decay = 0.64
+  width = 0.68
+}
+
+track celesta orch {
+  level = -1.0dB
+  pan = 0.36
+  insert = celesta_warm
+  send hall = -10dB
+  send shim = -11dB
+  model = celesta
+  tone = 0.06
+  body = 0.95
+  decay = 0.54
+  width = 0.66
+}
+
+track violins bowed {
+  level = 0.0dB
+  send hall = -9dB
+  send shim = -18dB
+  section = violin
+  desks = 6
+  dynamic = f
+  spread = 0.80
+  cohesion = 0.36
+}
+
+track cellos bowed {
+  level = 0.5dB
+  send hall = -11dB
+  section = cello
+  desks = 3
+  dynamic = f
+  spread = 0.68
+  cohesion = 0.68
+}
+
+track horns brass {
+  level = 3.0dB
+  pan = -0.14
+  send hall = -10dB
+  section = french_horn
+  desks = 4
+  dynamic = f
+  spread = 0.74
+  cohesion = 0.58
+}
+
+track vox choir {
+  level = -5.0dB
+  send hall = -9dB
+  send shim = -16dB
+  section = mixed
+  vowel = swell
+  desks = 4
+  breath = 0.34
+  vibrato = 0.46
+  warmth = 0.58
+  spread = 0.80
+  attack = 180ms
+  release = 420ms
+}
+
+track flute wind {
+  level = -1.5dB
+  pan = -0.16
+  send hall = -10dB
+  send shim = -14dB
+  model = flute
+  breath = 0.44
+  vibrato = 0.48
+  brightness = 0.58
+  glide = 30ms
+  spread = 0.28
+}
+
+// --- Percussion & timpani patterns ---
+
+pattern cine_pulse drums {
+  bd: x8... .... x7... ....
+  lt: ..x5. .x4.. ..x5. .x5..
+  mt: .... x5... .... x6...
+}
+
+pattern cine_epic drums {
+  bd: X... ..x5. X... ..x6.
+  sd: .... x9... .... x9..x5
+  lt: ..x6. .... ..x6. .x5..
+  mt: .... ..x5. .... ..x6.
+  cy: X... .... .... ....
+}
+
+pattern timp_a notes steps = 16 {
+  gate = 88%
+  d2 . . . . . a1 . bb1 . . . . . f2 .
+  velocity: 96 . . . . . 80 . 94 . . . . . 82 .
+}
+
+pattern timp_b notes steps = 16 {
+  gate = 88%
+  c2 . . . . . g2 . a1 . . . . . d2 .
+  velocity: 94 . . . . . 80 . 96 . . . . . 86 .
+}
+
+pattern timp_outro notes steps = 16 {
+  gate = 95%
+  d2 - - - - - - - - - - - - - - .
+  velocity: 88 . . . . . . . . . . . . . . .
+}
+
+// --- Harp arpeggios & celesta constellations (Dm -> Bb / C -> Am) ---
+
+pattern harp_soft_a notes steps = 16 {
+  gate = 94%
+  d3 a3 d4 f4 a4 f4 d4 a3 bb2 f3 bb3 d4 f4 d4 bb3 f3
+  velocity: 54 44 50 56 60 50 48 42 52 44 50 56 60 50 48 42
+}
+
+pattern harp_soft_b notes steps = 16 {
+  gate = 94%
+  c3 g3 c4 e4 g4 e4 c4 g3 a2 e3 a3 c4 e4 c4 a3 e3
+  velocity: 54 44 50 56 60 50 48 42 54 46 52 58 62 52 48 44
+}
+
+pattern harp_a notes steps = 16 {
+  gate = 94%
+  d3 a3 d4 f4 a4 f4 d4 a3 bb2 f3 bb3 d4 f4 d4 bb3 f3
+  velocity: 78 66 74 80 86 74 70 64 76 66 74 80 86 74 70 64
+}
+
+pattern harp_b notes steps = 16 {
+  gate = 94%
+  c3 g3 c4 e4 g4 e4 c4 g3 a2 e3 a3 c4 e4 c4 a3 e3
+  velocity: 78 66 74 80 86 74 70 64 78 68 76 82 88 76 72 66
+}
+
+pattern harp_outro notes steps = 16 {
+  gate = 98%
+  [d3 a3 d4 f4] - - - - - - - - - - - - - - .
+  velocity: 62 . . . . . . . . . . . . . . .
+}
+
+pattern celesta_soft_a notes steps = 16 {
+  gate = 90%
+  a5 . . f5 d5 . . . f5 . . d5 bb4 . . .
+  velocity: 52 . . 46 50 . . . 52 . . 46 48 . . .
+}
+
+pattern celesta_soft_b notes steps = 16 {
+  gate = 90%
+  g5 . . e5 c5 . . . e5 . . c5 a4 . . .
+  velocity: 52 . . 46 50 . . . 54 . . 48 50 . . .
+}
+
+pattern celesta_a notes steps = 16 {
+  gate = 90%
+  a5 . . f5 d5 . . . f5 . . d5 bb4 . . .
+  velocity: 72 . . 66 70 . . . 72 . . 66 68 . . .
+}
+
+pattern celesta_b notes steps = 16 {
+  gate = 90%
+  g5 . . e5 c5 . . . e5 . . c5 a4 . . .
+  velocity: 72 . . 66 70 . . . 74 . . 68 70 . . .
+}
+
+pattern celesta_outro notes steps = 16 {
+  gate = 98%
+  [d5 a5] - - - - - - - - - - - - - - .
+  velocity: 54 . . . . . . . . . . . . . . .
+}
+
+// --- Bowed strings: cellos & soaring violins ---
+
+pattern cel_soft_a notes steps = 16 {
+  gate = 88%
+  d3 - - - - - . . bb2 - - - - - . .
+  velocity: 58 . . . . . . . 56 . . . . . . .
+}
+
+pattern cel_soft_b notes steps = 16 {
+  gate = 88%
+  c3 - - - - - . . a2 - - - - - . .
+  velocity: 56 . . . . . . . 60 . . . . . . .
+}
+
+pattern cel_a notes steps = 16 {
+  gate = 88%
+  d3 - - - - - . . bb2 - - - - - . .
+  velocity: 88 . . . . . . . 86 . . . . . . .
+}
+
+pattern cel_b notes steps = 16 {
+  gate = 88%
+  c3 - - - - - . . a2 - - - - - . .
+  velocity: 86 . . . . . . . 90 . . . . . . .
+}
+
+pattern cel_outro notes steps = 16 {
+  gate = 90%
+  d3 - - - - - - - - - - - . . . .
+  velocity: 76 . . . . . . . . . . . . . . .
+}
+
+pattern vln_a notes steps = 16 {
+  gate = 90%
+  a4 - - - - - . . d5 - - - - - . .
+  velocity: 86 . . . . . . . 92 . . . . . . .
+  pressure: 0.42 0.50 0.58 0.64 0.60 0.52 0.45 0.42 0.46 0.56 0.64 0.70 0.66 0.58 0.48 0.44
+}
+
+pattern vln_b notes steps = 16 {
+  gate = 90%
+  c5 - - - - - . . a4 - - - - - . .
+  velocity: 88 . . . . . . . 86 . . . . . . .
+  pressure: 0.46 0.54 0.62 0.68 0.64 0.56 0.48 0.44 0.44 0.52 0.60 0.66 0.62 0.54 0.48 0.44
+}
+
+pattern vln_finale_a notes steps = 16 {
+  gate = 90%
+  d5 - - - - - . . f5 - - - - - . .
+  velocity: 92 . . . . . . . 96 . . . . . . .
+  pressure: 0.48 0.58 0.68 0.74 0.70 0.60 0.52 0.46 0.52 0.62 0.72 0.78 0.74 0.64 0.54 0.48
+}
+
+pattern vln_finale_b notes steps = 16 {
+  gate = 90%
+  e5 - - - - - . . c5 - - - - - . .
+  velocity: 94 . . . . . . . 90 . . . . . . .
+  pressure: 0.50 0.60 0.70 0.76 0.72 0.62 0.54 0.48 0.48 0.58 0.66 0.72 0.68 0.58 0.50 0.46
+}
+
+// --- French horn heroic theme & finale answer ---
+
+pattern horn_a notes steps = 16 {
+  gate = 94%
+  d4 - - - f4 - a4 . f4 - - - d4 - - .
+  velocity: 92 . . . 96 . 100 . 94 . . . 90 . . .
+  pressure: 0.48 0.58 0.70 0.78 0.84 0.88 0.84 0.74 0.86 0.82 0.76 0.70 0.66 0.60 0.54 0.48
+}
+
+pattern horn_b notes steps = 16 {
+  gate = 94%
+  e4 - - - g4 - e4 . c4 - - - e4 - d4 .
+  velocity: 92 . . . 98 . 92 . 90 . . . 94 . 98 .
+  pressure: 0.52 0.62 0.74 0.82 0.88 0.84 0.76 0.68 0.70 0.76 0.82 0.88 0.90 0.86 0.76 0.64
+}
+
+pattern horn_finale_a notes steps = 16 {
+  gate = 94%
+  a4 - - - f4 - a4 . f4 - - - d4 - f4 .
+  velocity: 96 . . . 94 . 102 . 96 . . . 92 . 98 .
+  pressure: 0.54 0.64 0.76 0.84 0.88 0.90 0.86 0.76 0.88 0.84 0.78 0.72 0.70 0.66 0.62 0.54
+}
+
+pattern horn_finale_b notes steps = 16 {
+  gate = 94%
+  g4 - - - e4 - g4 . e4 - - - a4 - g4 .
+  velocity: 96 . . . 94 . 102 . 94 . . . 100 . 96 .
+  pressure: 0.56 0.66 0.78 0.86 0.90 0.86 0.78 0.70 0.74 0.80 0.86 0.92 0.90 0.84 0.76 0.64
+}
+
+// --- Mixed choir vowel swells & solo flute descant ---
+
+pattern choir_a notes steps = 16 {
+  gate = 96%
+  [d3 a3 f4] - - - - - - . [bb2 f3 d4] - - - - - - .
+  velocity: 78 . . . . . . . 76 . . . . . . .
+  pressure: 0.34 0.44 0.56 0.68 0.78 0.84 0.76 0.64 0.36 0.48 0.60 0.72 0.82 0.86 0.78 0.62
+}
+
+pattern choir_b notes steps = 16 {
+  gate = 96%
+  [c3 g3 e4] - - - - - - . [a3 e4 c5] - - - - - - .
+  velocity: 78 . . . . . . . 80 . . . . . . .
+  pressure: 0.36 0.46 0.58 0.70 0.80 0.86 0.78 0.66 0.40 0.52 0.64 0.76 0.86 0.88 0.78 0.64
+}
+
+pattern choir_soft_b notes steps = 16 {
+  gate = 96%
+  [c3 g3 e4] - - - - - - . [a3 e4 c5] - - - - - - .
+  velocity: 54 . . . . . . . 56 . . . . . . .
+  pressure: 0.24 0.30 0.38 0.46 0.52 0.56 0.50 0.42 0.26 0.34 0.42 0.50 0.56 0.58 0.50 0.40
+}
+
+pattern choir_outro notes steps = 16 {
+  gate = 98%
+  [d3 a3 f4] - - - - - - - - - - - - - - .
+  velocity: 58 . . . . . . . . . . . . . . .
+  pressure: 0.36 0.48 0.58 0.64 0.64 0.58 0.50 0.42 0.36 0.30 0.26 0.22 0.18 0.16 0.14 0.12
+}
+
+pattern flute_soft_a notes steps = 16 {
+  gate = 92%
+  a5 - - f5~ d5 - - . f5 - g5~ a5 f5 - - .
+  velocity: 64 . . 68 62 . . . 66 . 70 72 64 . . .
+  pressure: 0.34 0.42 0.50 0.56 0.60 0.56 0.50 0.44 0.52 0.56 0.62 0.66 0.60 0.52 0.44 0.38
+}
+
+pattern flute_soft_b notes steps = 16 {
+  gate = 92%
+  g5 - - e5~ c5 - - . e5 - g5~ a5 g5 - e5 .
+  velocity: 64 . . 66 60 . . . 64 . 68 72 64 . 58 .
+  pressure: 0.36 0.44 0.52 0.58 0.54 0.48 0.42 0.38 0.46 0.52 0.58 0.64 0.60 0.54 0.46 0.38
+}
+
+pattern flute_a notes steps = 16 {
+  gate = 92%
+  a5 - - f5~ d5 - - . f5 - g5~ a5 f5 - - .
+  velocity: 88 . . 92 86 . . . 90 . 94 98 88 . . .
+  pressure: 0.48 0.58 0.68 0.76 0.82 0.78 0.70 0.62 0.72 0.78 0.84 0.90 0.82 0.72 0.62 0.52
+}
+
+pattern flute_b notes steps = 16 {
+  gate = 92%
+  g5 - - e5~ c5 - - . e5 - g5~ a5 g5 - e5 .
+  velocity: 88 . . 90 84 . . . 88 . 92 96 88 . 82 .
+  pressure: 0.52 0.62 0.72 0.78 0.74 0.68 0.60 0.54 0.62 0.72 0.80 0.88 0.82 0.74 0.64 0.52
+}
+
+// --- Scenes ---
+
+scene intro_a {
+  drums = stop
+  timpani = stop
+  harp = harp_soft_a
+  celesta = celesta_soft_a
+  violins = stop
+  cellos = cel_soft_a
+  horns = stop
+  vox = stop
+  flute = flute_soft_a
+}
+
+scene intro_b {
+  drums = stop
+  timpani = stop
+  harp = harp_soft_b
+  celesta = celesta_soft_b
+  violins = stop
+  cellos = cel_soft_b
+  horns = stop
+  vox = choir_soft_b
+  flute = flute_soft_b
+}
+
+scene build_a {
+  drums = cine_pulse
+  timpani = timp_a
+  harp = harp_a
+  celesta = stop
+  violins = vln_a
+  cellos = cel_a
+  horns = horn_a
+  vox = stop
+  flute = stop
+}
+
+scene build_b {
+  drums = cine_pulse
+  timpani = timp_b
+  harp = harp_b
+  celesta = celesta_b
+  violins = vln_b
+  cellos = cel_b
+  horns = horn_b
+  vox = choir_b
+  flute = stop
+}
+
+scene climax_a {
+  drums = cine_epic
+  timpani = timp_a
+  harp = harp_a
+  celesta = celesta_a
+  violins = vln_a
+  cellos = cel_a
+  horns = horn_a
+  vox = choir_a
+  flute = flute_a
+}
+
+scene climax_b {
+  drums = cine_epic
+  timpani = timp_b
+  harp = harp_b
+  celesta = celesta_b
+  violins = vln_b
+  cellos = cel_b
+  horns = horn_b
+  vox = choir_b
+  flute = flute_b
+}
+
+scene interlude_a {
+  drums = stop
+  timpani = stop
+  harp = harp_soft_a
+  celesta = celesta_soft_a
+  violins = stop
+  cellos = cel_soft_a
+  horns = stop
+  vox = stop
+  flute = flute_soft_a
+}
+
+scene interlude_b {
+  drums = stop
+  timpani = stop
+  harp = harp_soft_b
+  celesta = celesta_soft_b
+  violins = stop
+  cellos = cel_soft_b
+  horns = stop
+  vox = choir_soft_b
+  flute = flute_soft_b
+}
+
+scene finale_a {
+  drums = cine_epic
+  timpani = timp_a
+  harp = harp_a
+  celesta = celesta_a
+  violins = vln_finale_a
+  cellos = cel_a
+  horns = horn_finale_a
+  vox = choir_a
+  flute = flute_a
+}
+
+scene finale_b {
+  drums = cine_epic
+  timpani = timp_b
+  harp = harp_b
+  celesta = celesta_b
+  violins = vln_finale_b
+  cellos = cel_b
+  horns = horn_finale_b
+  vox = choir_b
+  flute = flute_b
+}
+
+scene outro_a {
+  drums = stop
+  timpani = timp_outro
+  harp = harp_outro
+  celesta = celesta_outro
+  violins = stop
+  cellos = cel_outro
+  horns = stop
+  vox = choir_outro
+  flute = stop
+}
+
+scene outro_tail {
+  drums = stop
+  timpani = stop
+  harp = stop
+  celesta = stop
+  violins = stop
+  cellos = stop
+  horns = stop
+  vox = stop
+  flute = stop
+}
+
+// 18 bars (48 seconds at 90 BPM): Prologue -> Ascent -> Climax -> Interlude -> Finale -> Epilogue.
+song {
+  intro_a
+  intro_b
+  build_a
+  build_b
+  build_a
+  build_b
+  climax_a
+  climax_b
+  climax_a
+  climax_b
+  interlude_a
+  interlude_b
+  finale_a
+  finale_b
+  climax_a
+  climax_b
+  outro_a
+  outro_tail
+}

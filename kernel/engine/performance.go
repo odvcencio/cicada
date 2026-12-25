@@ -43,7 +43,7 @@ func (e *Engine) preparePerformedTrack(track int, pattern *seq.Pattern) error {
 	case sampleExpressionEnabled && v.sampler != nil:
 	case v.packNotes != nil:
 	case v.kind == VoicePiano || keysEnabled && v.kind == VoiceKeys:
-	case proVoicesEnabled && isProVoiceKind(v.kind):
+	case proVoicesEnabled && isProVoiceKind(v.kind) && !isProDrumVoiceKind(v.kind):
 	case bandVoicesEnabled && isBandVoiceKind(v.kind):
 	case v.kind == VoiceAcid || v.kind == VoiceGraph || v.kind == VoiceGraphPoly:
 	default:
@@ -259,8 +259,8 @@ func (e *Engine) performedEvent(track int, item patternEvent) {
 			e.fault(FaultScheduledNote)
 			return
 		}
-	case proVoicesEnabled && isProVoiceKind(v.kind):
-		if e.noteOnProVoice(v, event.Note, event.Velocity, false) != nil {
+	case proVoicesEnabled && isProVoiceKind(v.kind) && !isProDrumVoiceKind(v.kind):
+		if e.noteOnProVoice(v, event.Note, event.Velocity, false, false) != nil {
 			e.fault(FaultScheduledNote)
 			return
 		}

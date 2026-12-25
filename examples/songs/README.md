@@ -6,6 +6,12 @@ folder. No audio packs or library downloads are needed.
 
 | Song | Form | Musical focus | Cicada features |
 | --- | --- | --- | --- |
+| [Silk and Cedar](silk-and-cedar.cicada) | 18 bars at 88 BPM; about 49 seconds | Intimate D-minor World / Chamber Cinema piece with prologue, dialogue, blossom, sanctuary interlude, radiance finale, and epilogue | Native studio engine: solo cello, solo violin, concert koto, fretless oud & singing erhu (`solo`) with `~` slides, `pressure:` swells, `bend:` & live automation, granular ambient cloud (`granular` `cloud` + live `shimmer`), acoustic hand percussion (`handperc`), ducked delay, concert hall reverb, Pultec + Air EQ & Analog mastering limiter (`limiter`) |
+| [Neon Overdrive](neon-overdrive.cicada) | 20 bars at 118 BPM; about 41 seconds | Driving A-minor Nu-Disco / Synthwave track with intro build, verse, chorus, breakdown filter sweep, peak drop, and outro | Native studio engine: club 909 kit (`drums`), Moog bass, Prophet stabs, Juno pad & Hammond B3 rotary (`analog`) with dramatic live `automate` filter/resonance sweeps, slow→fast Leslie rotary ramp & scene overrides, Rhodes & muted funk guitar (`pluck`) through Bi-Phase analog phaser (`phaser`) and ducked delay (`delay`), Pultec + Air EQ, VCA comp & Punch mastering limiter (`limiter`) |
+| [Velvet Hour](velvet-hour.cicada) | 18 bars at 86 BPM; about 50 seconds | Warm A-minor Neo-Soul / R&B pocket with intro, groove, chorus, breakdown interlude, tenor sax solo, and outro | Native studio engine: Rhodes Mk I & Juno pad (`analog`), J-Bass (`bass`), lo-fi kit (`drums`), studio hand percussion (`handperc`), tenor sax (`wind`) with `pressure:` & slides, ducking delay, plate/hall reverb, opto comp, tape drive |
+| [Midnight Pulse](midnight-pulse.cicada) | 20 bars at 122 BPM; about 39 seconds | Driving G-minor Synthpop / French House club track with intro lift, verse, chorus, breakdown build, peak drop, and outro | Native studio engine: club 909 kit (`drums`), Moog bass, Prophet stabs, Juno pad & Hammond B3 rotary (`analog`), Juno BBD chorus, muted funk guitar (`pluck`), ducked tape delay, plate/hall reverb, VCA bus/master comp, console drive |
+| [Starlight Overture](starlight-overture.cicada) | 18 bars at 90 BPM; 48 seconds | Sweeping D-minor cinematic film score from quiet prologue through ascent, climax, starlit interlude, grand finale, and epilogue | Native studio engine: concert harp, celesta & timpani (`orch`), cinematic kit (`drums`), bowed violins & cellos (`bowed`), French horns (`brass`), mixed choir vowel swells (`choir`), solo flute (`wind`), shimmer delay, concert hall reverb, VCA comp, console & tape drive |
+| [Copper Horizon](copper-horizon.cicada) | 18 bars at 110 BPM; about 39 seconds | Driving A-minor Indie / Alternative Rock arrangement with clean arpeggio intro, verse, crunch chorus, atmospheric bridge, final chorus, and spring-tailed outro | Native studio engine: rock kit (`drums`), pick bass (`bass`) through Ampeg SVT amp, clean guitars (`pluck`) through Fender Twin spring-reverb & Marshall British crunch amps (`ampcab`), Hammond B3 Leslie organ (`analog`), Neve & SSL console EQ, Pultec + Air + VCA + Tape mastering chain (`eq`, `comp`, `drive`) |
 | [Sea Glass](sea-glass.cicada) | 8 bars, 81–98 BPM | A reed calls and a sung vowel answers | Editable felt piano, bowed strings, picked guitar and Cantabile. Try Ensemble on `call` or `tide`. |
 | [Switchback](switchback.cicada) | 24 bars at 144 BPM, 40 seconds | A B-flat field march with a mellophone answer, a low brass feature and a two-bar drum break | Four modeled brass sections, marching battery, stadium acoustics and editable breath pressure |
 | [Anywhere You Are](anywhere-you-are.cicada) | 80 bars at 108 BPM; about 178 seconds | Original D-major electronic soul love song for Danilo; optional vocal melody guide | Tine and reed EPs, moving strings, two-part synth choir, bespoke bass, pad, plucked string and bell, empty vocal recording track |
@@ -16,6 +22,18 @@ folder. No audio packs or library downloads are needed.
 Durations exclude the exported effect tail. These are authored compositions,
 not generated seed variations. The drum grooves repeat, but the arrangements
 change density, harmony, timbre, or register between sections.
+
+[Silk and Cedar](silk-and-cedar.cicada),
+[Neon Overdrive](neon-overdrive.cicada),
+[Velvet Hour](velvet-hour.cicada), [Midnight Pulse](midnight-pulse.cicada),
+[Starlight Overture](starlight-overture.cicada), and
+[Copper Horizon](copper-horizon.cicada) showcase Cicada's native studio
+engine (built-in modeled voices including expressive solo strings and world
+instruments, granular studio clouds, live studio voice automation, modern drum
+and hand-percussion kits, studio guitar/bass amps, analog mastering EQ and
+limiters, studio modulating delays, choruses, and bi-phase phasers, character
+compressors, and console/tape drive) and require the native host rather than
+the compact portable WebAssembly image.
 
 ## Play and edit
 
@@ -155,3 +173,34 @@ enabled to try different tempos after comping. In Automation, select
 available when either edit is undone. The disposable album workflow test also
 records four bars of the synthesized guide to exercise this path without opening
 a microphone.
+
+## Native studio engine showcase songs
+
+Four self-contained studio compositions demonstrate Cicada's native studio
+engine across contrasting genres without external samples:
+
+- **Velvet Hour** (`velvet-hour.cicada`, 18 bars at 86 BPM, A minor): opens with
+  Rhodes Mk I extended chords (`Am9 -> Dm9 -> Fmaj7 -> Em7`) and 16th-note
+  studio hand percussion, locks in a lo-fi kit and gliding J-Bass groove at bar
+  3, brings in a Juno pad lift at bar 6 and a breath-shaped tenor sax hook at
+  bar 7, pulls back for an intimate interlude at bar 11, and climbs through an
+  upper-register sax solo at bar 13 before resolving into a two-bar outro.
+- **Midnight Pulse** (`midnight-pulse.cicada`, 20 bars at 122 BPM, G minor):
+  layers a club 909 kick tuned to G1 (49 Hz), octave-pumping Moog bass, and
+  Juno-chorused Prophet chord stabs (`Gm -> Eb -> Cm -> Dm`), adds muted funk
+  guitar at bar 3, blooms with a wide Juno pad at bar 5 and Hammond B3 rotary
+  stabs at bar 9, drops the kick for a tension build at bars 13–14, and hits a
+  lifted peak drop at bar 15.
+- **Starlight Overture** (`starlight-overture.cicada`, 18 bars at 90 BPM,
+  D minor): contrasts *piano* concert harp, celesta, cello, and solo flute in
+  the prologue (bars 1–2) and starlit interlude (bars 11–12) against *forte*
+  cinematic percussion, concert timpani, bowed violins, heroic French horns, and
+  mixed choir vowel swells across the ascent (bars 3–6), first climax (bars
+  7–10), and grand finale (bars 13–16).
+- **Copper Horizon** (`copper-horizon.cicada`, 18 bars at 110 BPM, A minor):
+  pairs a Fender Twin spring-reverb clean arpeggio guitar (left) and Marshall
+  British crunch rhythm guitar (right) with an Ampeg SVT pick bass, studio rock
+  drums tuned to A1 (55 Hz), and a Hammond B3 Leslie organ across an intro,
+  verse, crunch chorus, half-time bridge build, lifted final chorus, and
+  spring-tailed outro, shaped by Neve/SSL console EQ and a Pultec, Air, VCA,
+  and Tape mastering chain.

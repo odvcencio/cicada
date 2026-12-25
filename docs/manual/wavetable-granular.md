@@ -3,8 +3,9 @@
 Cicada has two built-in voices for pads, leads and evolving bass. A `wavetable`
 track morphs between the frames of a built-in wavetable and can stack up to
 seven detuned copies of each note. A `granular` track builds a note from many
-short overlapping grains cut from a built-in texture. Both play up to six notes
-at once, and both are played by the native engine only: the browser refuses
+short overlapping grains cut from a built-in texture. A `wavetable` track plays
+up to twelve notes at once and a `granular` track plays up to six; both are
+played by the native engine only: the browser refuses
 them (see [In the browser](#in-the-browser)).
 
 You use either one as a track kind, like `acid` or `piano`:
@@ -29,25 +30,42 @@ Write notes as in any `notes` pattern; a bracket plays a chord.
 
 | Setting | Unit | Range | Default | What it does |
 | --- | --- | --- | --- | --- |
-| `table` | name | `basic`, `reese`, `formant`, `bell`, `vocal` | `basic` | The built-in wavetable. |
+| `table` | name | `basic`, `reese`, `formant`, `bell`, `vocal`, `analog`, `pwm`, `acid`, `fm_bass`, `pluck`, `organ`, `pad` | `basic` | The built-in wavetable. |
 | `morph` | 0 to 1 | 0 to 1 | 0.25 | Position across the table's eight frames. |
 | `unison` | whole number | 1 to 7 | 1 | Copies of each note played together. |
 | `detune` | 0 to 1 | 0 to 1 | 0.15 | How far the unison copies spread apart. |
-| `cutoff` | Hz | 20 to 18000 | 2400 | Low-pass filter cutoff. |
+| `cutoff` | Hz | 20 to 18000 | 2400 | Filter cutoff. |
 | `res` | 0 to 1 | 0 to 0.98 | 0.2 | Filter resonance. |
 | `env_amt` | -1 to 1 | -1 to 1 | 0.35 | Depth of the envelope's effect on the cutoff. |
-| `attack` | ms | 1 to 10000 | 10 | Envelope attack. |
-| `decay` | ms | 5 to 10000 | 350 | Envelope decay. |
-| `sustain` | 0 to 1 | 0 to 1 | 0.7 | Envelope sustain level. |
-| `release` | ms | 5 to 10000 | 250 | Envelope release. |
+| `attack` | ms | 1 to 10000 | 10 | Amplitude envelope attack. |
+| `decay` | ms | 5 to 10000 | 350 | Amplitude envelope decay. |
+| `sustain` | 0 to 1 | 0 to 1 | 0.7 | Amplitude envelope sustain level. |
+| `release` | ms | 5 to 10000 | 250 | Amplitude and filter envelope release. |
 | `gain` | linear | 0 to 2 | 0.8 | Output level, as a multiplier. |
 | `octave` | whole number | 0 to 6 | 4 | Home octave for the track's patterns. |
+| `filter` | name | `svf`, `ladder`, `bandpass`, `highpass` | `svf` | Filter topology (`ladder` is a 4-pole ZDF analog ladder with feedback saturation). |
+| `drive` | 0 to 1 | 0 to 1 | 0 | Pre-filter soft analog saturation. |
+| `sub` | 0 to 1 | 0 to 1 | 0 | Clean mono sub oscillator one octave down. |
+| `filter_attack` | ms | 0 to 10000 | 0 | Independent filter envelope attack when `filter_decay` is above 0. |
+| `filter_decay` | ms | 0 to 10000 | 0 | Independent filter envelope decay; 0 follows the amplitude envelope. |
+| `filter_sustain` | 0 to 1 | 0 to 1 | 0 | Independent filter envelope sustain when `filter_decay` is above 0. |
+| `vel_cutoff` | 0 to 1 | 0 to 1 | 0 | Velocity sensitivity opening the filter cutoff and envelope punch. |
+| `keytrack` | 0 to 1 | 0 to 1 | 0 | Keyboard tracking shifting filter cutoff relative to C4. |
+| `glide` | ms | 0 to 2000 | 0 | Exponential portamento glide time constant on slid notes (`~`). |
+| `morph_env` | -1 to 1 | -1 to 1 | 0 | Envelope modulation depth sweeping the wavetable morph position. |
+| `lfo_rate` | Hz | 0.05 to 20 | 1.5 | Built-in sine LFO rate. |
+| `lfo_morph` | 0 to 1 | 0 to 1 | 0 | LFO modulation depth sweeping the wavetable morph position. |
+| `lfo_cutoff` | 0 to 1 | 0 to 1 | 0 | LFO modulation depth sweeping the filter cutoff. |
+| `lfo_pitch` | 0 to 1 | 0 to 1 | 0 | LFO vibrato depth (±50 cents at 1). |
 
-The envelope shapes both the loudness and the filter cutoff. `table`, `unison`,
-`attack`, `decay`, `sustain`, `release` and `octave` are set on the track.
-`morph`, `detune`, `cutoff`, `res`, `env_amt` and `gain` can also be set in a
-scene, automated and driven by a modulation route (see
-[Modulation](modulation.md)). The ranges and defaults come from
+The amplitude envelope shapes loudness; when `filter_decay` is above 0, an
+independent filter envelope shapes `env_amt` and `morph_env`. `table`, `filter`,
+`unison`, `attack`, `decay`, `sustain`, `release`, `filter_attack`,
+`filter_decay`, `filter_sustain`, `glide` and `octave` are set on the track.
+`morph`, `detune`, `cutoff`, `res`, `env_amt`, `gain`, `drive`, `sub`,
+`vel_cutoff`, `keytrack`, `morph_env`, `lfo_rate`, `lfo_morph`, `lfo_cutoff`
+and `lfo_pitch` can also be set in a scene, automated and driven by a modulation
+route (see [Modulation](modulation.md)). The ranges and defaults come from
 `cicada params --json --voice wavetable`, which lists the same table.
 
 Give values their unit: `cutoff = 700Hz`, `attack = 8ms`. A bare `cutoff = 700`

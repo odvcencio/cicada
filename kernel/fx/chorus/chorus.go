@@ -50,6 +50,7 @@ type Processor struct {
 	ring                           []frame
 	at                             int
 	slowPhase, fastPhase, fastStep [3]uint32
+	studio                         chorusStudio
 	fault                          bool
 	frames                         uint32 // Process calls since New or Reset, for flushSubnormals
 }
@@ -68,6 +69,9 @@ func New(sampleRate int, params Params) (*Processor, error) {
 	for i, hz := range [...]float64{5.73, 6.347, 6.964} {
 		p.fastStep[i] = uint32(float64(hz*(4294967296/r)) + .5)
 	}
+	if StudioEnabled {
+		p.initStudio(sampleRate)
+	}
 	p.Reset()
 	return p, nil
 }
@@ -85,6 +89,9 @@ func (p *Processor) SetParams(params Params) error {
 		return ErrParams
 	}
 	p.params = params
+	if StudioEnabled && p.studioActive() {
+		p.syncStudioParams(false)
+	}
 	return nil
 }
 
@@ -94,6 +101,9 @@ func (p *Processor) SetParamsImmediate(params Params) error {
 		return err
 	}
 	p.current = params
+	if StudioEnabled && p.studioActive() {
+		p.syncStudioParams(true)
+	}
 	return nil
 }
 
@@ -105,6 +115,9 @@ func (p *Processor) Reset() {
 	for i := range p.slowPhase {
 		phase := uint32(uint64(i) * (1 << 32) / 3)
 		p.slowPhase[i], p.fastPhase[i] = phase, phase
+	}
+	if StudioEnabled {
+		p.resetStudio()
 	}
 }
 
@@ -135,6 +148,9 @@ func (p *Processor) Process(left, right float32) (float32, float32) {
 	if !finite32(left) || !finite32(right) {
 		p.fault = true
 		return 0, 0
+	}
+	if StudioEnabled && p.studioActive() {
+		return p.processStudio(left, right)
 	}
 	p.current.Rate += float64((p.params.Rate - p.current.Rate) * p.smooth)
 	p.current.Depth += float64((p.params.Depth - p.current.Depth) * p.smooth)

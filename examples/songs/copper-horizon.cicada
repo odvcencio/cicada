@@ -1,0 +1,566 @@
+// Copper Horizon — Indie & Alternative Rock showcase for Cicada's native studio engine.
+// Studio rock kit, Ampeg SVT pick bass, Fender Twin spring-reverb clean arpeggios,
+// Marshall British crunch rhythm guitar, and Hammond B3 Leslie organ through Neve/SSL EQ
+// and a Pultec + Air + VCA + Tape studio mastering chain.
+// Form (18 bars, 110 BPM): Intro (2) -> Verse (4) -> Chorus (4) -> Bridge (2) -> Final Chorus (4) -> Outro (2).
+cicada 2
+
+title "Copper Horizon"
+
+tempo 110
+
+key a minor
+
+seed 110
+
+// --- Amp & cabinet rigs ---
+
+fx svt_rig ampcab {
+  model = svt
+  drive = 0.35
+  tone = 0.50
+  presence = 0.45
+  mic = 0.45
+  output = 0dB
+}
+
+fx twin_rig ampcab {
+  model = twin
+  drive = 0.22
+  tone = 0.58
+  presence = 0.55
+  spring = 0.45
+  mic = 0.50
+  output = 0dB
+}
+
+fx brit_rig ampcab {
+  model = british
+  drive = 0.62
+  tone = 0.56
+  presence = 0.58
+  mic = 0.42
+  output = -2dB
+}
+
+// --- Track console EQ and aux returns ---
+
+fx arpg_eq eq {
+  character = neve
+  type = highpass
+  frequency = 180Hz
+  q = 0.707
+  warmth = 0.18
+}
+
+fx crunch_eq eq {
+  character = ssl
+  type = highpass
+  frequency = 140Hz
+  q = 0.707
+  band2_type = peak
+  band2_frequency = 2200Hz
+  band2_q = 1.1
+  band2_gain = 1.5dB
+  warmth = 0.15
+}
+
+fx organ_eq eq {
+  character = neve
+  type = highpass
+  frequency = 200Hz
+  q = 0.707
+  band2_type = peak
+  band2_frequency = 950Hz
+  band2_q = 1.0
+  band2_gain = -1.5dB
+  warmth = 0.18
+}
+
+fx echo delay {
+  mode = tape
+  time = 3/16
+  feedback = 0.34
+  damp = 5200Hz
+  mod = 0.22
+  duck = 0.45
+  drive = 0.18
+  width = 0.78
+  mix = 1
+}
+
+fx room_verb reverb {
+  mode = room
+  decay = 1.3s
+  predelay = 16ms
+  damp = 7800Hz
+  highpass = 240Hz
+  early = 0.42
+  diffusion = 0.84
+  mod = 0.22
+  bass_decay = 0.65
+  width = 1.15
+  mix = 1
+}
+
+// --- Rhythm bus ---
+
+fx rhythm_vca comp {
+  character = vca
+  threshold = -14dB
+  ratio = 2.4
+  knee = 5dB
+  attack = 14ms
+  release = 105ms
+  sc_highpass = 100Hz
+  warmth = 0.20
+  makeup = auto
+}
+
+bus rhythm {
+  level = 0dB
+  insert = rhythm_vca
+}
+
+// --- Studio mastering chain: HPF -> Pultec -> Air -> VCA -> Tape -> Width -> Limiter ---
+
+fx low_cut eq {
+  type = highpass
+  frequency = 30Hz
+  q = 0.707
+}
+
+fx master_pultec eq {
+  character = pultec
+  punch = 0.50
+}
+
+fx master_air eq {
+  character = air
+  air = 0.45
+  warmth = 0.25
+}
+
+fx master_vca comp {
+  character = vca
+  threshold = -13dB
+  ratio = 2.0
+  knee = 5dB
+  attack = 16ms
+  release = 110ms
+  sc_highpass = 100Hz
+  warmth = 0.25
+  makeup = 1.8dB
+}
+
+fx master_tape drive {
+  mode = tape
+  gain = 1.8dB
+  tone = 15500Hz
+  head_bump = 0.25
+  bias = 0.14
+  air = 0.58
+  mix = 0.45
+}
+
+fx stereo width {
+  amount = 1.14
+  bass_mono = 150Hz
+}
+
+fx ceiling limiter {
+  ceiling = -1dBTP
+  lookahead = 3ms
+  release = 100ms
+}
+
+master {
+  insert = low_cut -> master_pultec -> master_air -> master_vca -> master_tape -> stereo -> ceiling
+}
+
+// --- Tracks ---
+
+// Studio rock kit with kick tuned to A1 (55 Hz) to lock with A minor.
+track kit drums {
+  level = -4.0dB
+  send room_verb = -18dB
+  out = rhythm
+  kit = rock
+  bd_tune = 55Hz
+  room = 0.26
+  punch = 0.58
+  width = 0.74
+  tightness = 0.56
+  tone = 0.56
+}
+
+track bass bass {
+  level = -3.0dB
+  insert = svt_rig
+  out = rhythm
+  model = pick_bass
+  tone = 0.56
+  body = 0.54
+  pluck = 0.62
+  damping = 0.42
+  fret_noise = 0.30
+  width = 0.12
+  glide = 24ms
+}
+
+track arpg pluck {
+  level = -2.5dB
+  pan = -0.44
+  insert = twin_rig -> arpg_eq
+  send echo = -14dB
+  send room_verb = -15dB
+  model = clean
+  tone = 0.64
+  body = 0.48
+  pluck = 0.58
+  damping = 0.36
+  fret_noise = 0.28
+  width = 0.48
+}
+
+track crunch pluck {
+  level = -2.0dB
+  pan = 0.46
+  insert = brit_rig -> crunch_eq
+  send room_verb = -16dB
+  model = clean
+  tone = 0.60
+  body = 0.46
+  pluck = 0.66
+  damping = 0.40
+  fret_noise = 0.26
+  width = 0.44
+}
+
+track organ analog {
+  level = -4.0dB
+  pan = -0.22
+  insert = organ_eq
+  send room_verb = -13dB
+  model = b3
+  tone = 0.56
+  res = 0.16
+  warmth = 0.48
+  chorus = 0.55
+  attack = 8ms
+  release = 220ms
+  width = 0.76
+}
+
+// --- Rock drum patterns ---
+
+pattern kit_intro drums {
+  rs: .... x5... .... x5...
+  ch: x4.x3. x4.x3. x4.x3. x4.x3.
+}
+
+pattern kit_verse drums {
+  bd: x7... .... x6... ....
+  sd: .... x7... .... x7...
+  ch: x5.x3. x5.x3. x5.x3. x5.x3.
+}
+
+pattern kit_chorus drums {
+  bd: X... ..x8. X... ....
+  sd: .... X... .... X...
+  ch: x7.x5. x7.x5. x7.x5. x7.x5.
+  oh: ..x6. ..x6. ..x6. ..x7.
+  cy: x7... .... .... ....
+}
+
+pattern kit_bridge drums {
+  bd: x6... .... .... ....
+  ch: x3.x2. x3.x2. x3.x2. x3.x2.
+  rs: .... .... x5... ....
+}
+
+pattern kit_build drums {
+  bd: x7... .... x8... ....
+  sd: .... x6... ..x7. x8x8x9X
+  ch: x4.x3. x4.x3. x5.x4. x6.x6.
+}
+
+// --- Ampeg SVT pick bass patterns (Am -> F / Dm -> Em, bridge Dm -> Em) ---
+
+pattern bass_intro notes steps = 16 {
+  gate = 82%
+  . . . . . . . . a1 . a1 . a1 . e1 .
+  velocity: . . . . . . . . 62 . 60 . 66 . 64 .
+}
+
+pattern bass_verse_a notes steps = 16 {
+  gate = 82%
+  a1 . . . a1 . e1 . f1 . . . f1 . e1 .
+  velocity: 74 . . . 66 . 62 . 72 . . . 66 . 62 .
+}
+
+pattern bass_verse_b notes steps = 16 {
+  gate = 82%
+  d2 . . . d2 . a1 . e1 . . . e1 . g1 .
+  velocity: 74 . . . 66 . 62 . 74 . . . 68 . 66 .
+}
+
+pattern bass_chorus_a notes steps = 16 {
+  gate = 82%
+  a1 . a1 . c2 . a1 . f1 . f1 . a1 . f1 .
+  velocity: 100 . 90 . 94 . 88 . 98 . 88 . 92 . 86 .
+}
+
+pattern bass_chorus_b notes steps = 16 {
+  gate = 82%
+  d2 . d2 . f2 . d2 . e1 . e1 . g1 . e1 .
+  velocity: 100 . 90 . 94 . 88 . 100 . 90 . 94 . 92 .
+}
+
+pattern bass_bridge_a notes steps = 16 {
+  gate = 90%
+  d2 - - . . . . . f1 - - . . . . .
+  velocity: 66 . . . . . . . 66 . . . . . . .
+}
+
+pattern bass_bridge_b notes steps = 16 {
+  gate = 84%
+  e1 - - . e1 . e1 . e1 . g1 . a1 . e1 .
+  velocity: 70 . . . 72 . 74 . 78 . 82 . 86 . 90 .
+}
+
+pattern bass_outro notes steps = 16 {
+  gate = 96%
+  a1 - - - - - - - - - - - - - - .
+  velocity: 76 . . . . . . . . . . . . . . .
+}
+
+// --- Fender Twin clean spring-reverb arpeggios ---
+
+pattern arpg_intro_a notes steps = 16 {
+  gate = 88%
+  a3 . e4 . a4 . c5 . e4 . a4 . c5 . e5 .
+  velocity: 68 . 62 . 70 . 64 . 66 . 62 . 68 . 64 .
+}
+
+pattern arpg_intro_b notes steps = 16 {
+  gate = 88%
+  e3 . b3 . e4 . g4 . a3 . e4 . a4 . c5 .
+  velocity: 68 . 62 . 70 . 64 . 72 . 66 . 74 . 68 .
+}
+
+pattern arpg_verse_a notes steps = 16 {
+  gate = 88%
+  a3 . e4 . a4 . c5 . f3 . c4 . f4 . a4 .
+  velocity: 72 . 66 . 74 . 68 . 70 . 64 . 72 . 66 .
+}
+
+pattern arpg_verse_b notes steps = 16 {
+  gate = 88%
+  d4 . a4 . d5 . f5 . e3 . b3 . e4 . g4 .
+  velocity: 72 . 66 . 74 . 68 . 70 . 66 . 72 . 68 .
+}
+
+pattern arpg_chorus_a notes steps = 16 {
+  gate = 86%
+  a4 . c5 . e5 . a5 . f4 . a4 . c5 . f5 .
+  velocity: 96 . 90 . 98 . 92 . 94 . 88 . 96 . 90 .
+}
+
+pattern arpg_chorus_b notes steps = 16 {
+  gate = 86%
+  d4 . f4 . a4 . d5 . e4 . g4 . b4 . e5 .
+  velocity: 96 . 90 . 98 . 92 . 96 . 90 . 98 . 94 .
+}
+
+pattern arpg_bridge_a notes steps = 16 {
+  gate = 90%
+  d4 . a4 . d5 . f5 . f4 . a4 . c5 . f5 .
+  velocity: 64 . 58 . 66 . 60 . 64 . 58 . 66 . 60 .
+}
+
+pattern arpg_bridge_b notes steps = 16 {
+  gate = 90%
+  e4 . b4 . e5 . g5 . e4 . b4 . e5 . g5 .
+  velocity: 68 . 64 . 72 . 68 . 76 . 74 . 82 . 86 .
+}
+
+pattern arpg_outro notes steps = 16 {
+  gate = 96%
+  [a3 e4 a4 c5] - - - - - - - - - - - - - - .
+  velocity: 72 . . . . . . . . . . . . . . .
+}
+
+// --- Marshall British crunch rhythm guitar (octave-doubled power riff) ---
+
+pattern crunch_a notes steps = 16 {
+  gate = 82%
+  [a3 a4] - . [a3 a4] - . [a3 a4] . [f3 f4] - . [f3 f4] - . [f3 f4] .
+  velocity: 100 . . 92 . . 94 . 98 . . 90 . . 92 .
+}
+
+pattern crunch_b notes steps = 16 {
+  gate = 82%
+  [d3 d4] - . [d3 d4] - . [d3 d4] . [e3 e4] - . [e3 e4] - . [e3 e4] .
+  velocity: 100 . . 92 . . 94 . 100 . . 92 . . 96 .
+}
+
+pattern crunch_outro notes steps = 16 {
+  gate = 96%
+  [a3 a4] - - - - - - - - - - - - - - .
+  velocity: 76 . . . . . . . . . . . . . . .
+}
+
+// --- Hammond B3 Leslie organ ---
+
+pattern organ_verse_a notes steps = 16 {
+  gate = 94%
+  [a3 c4 e4] - - - - - - . [a3 c4 f4] - - - - - - .
+  velocity: 62 . . . . . . . 62 . . . . . . .
+  pressure: 0.22 0.28 0.34 0.38 0.40 0.36 0.30 0.24 0.22 0.28 0.34 0.38 0.40 0.36 0.30 0.24
+}
+
+pattern organ_verse_b notes steps = 16 {
+  gate = 94%
+  [a3 d4 f4] - - - - - - . [g3 b3 e4] - - - - - - .
+  velocity: 62 . . . . . . . 64 . . . . . . .
+  pressure: 0.22 0.28 0.34 0.38 0.40 0.36 0.30 0.24 0.24 0.30 0.36 0.40 0.42 0.38 0.32 0.26
+}
+
+pattern organ_chorus_a notes steps = 16 {
+  gate = 92%
+  [a3 c4 e4] - - . . [a3 c4 e4] - . [a3 c4 f4] - - . . [a3 c4 f4] - .
+  velocity: 92 . . . . 88 . . 92 . . . . 88 . .
+  pressure: 0.28 0.38 0.44 0.34 0.28 0.40 0.46 0.36 0.28 0.38 0.44 0.34 0.28 0.40 0.46 0.36
+}
+
+pattern organ_chorus_b notes steps = 16 {
+  gate = 92%
+  [a3 d4 f4] - - . . [a3 d4 f4] - . [g3 b3 e4] - - . . [g3 b3 e4] - .
+  velocity: 92 . . . . 88 . . 94 . . . . 90 . .
+  pressure: 0.28 0.38 0.44 0.34 0.28 0.40 0.46 0.36 0.30 0.40 0.46 0.36 0.30 0.42 0.48 0.38
+}
+
+pattern organ_bridge_a notes steps = 16 {
+  gate = 96%
+  [a3 d4 f4] - - - - - - . [a3 c4 f4] - - - - - - .
+  velocity: 60 . . . . . . . 62 . . . . . . .
+  pressure: 0.20 0.26 0.32 0.36 0.38 0.36 0.32 0.26 0.22 0.28 0.34 0.38 0.40 0.38 0.34 0.28
+}
+
+pattern organ_bridge_b notes steps = 16 {
+  gate = 96%
+  [g3 b3 e4] - - - - - - - - - - - - - - .
+  velocity: 68 . . . . . . . . . . . . . . .
+  pressure: 0.22 0.24 0.26 0.28 0.30 0.32 0.34 0.36 0.38 0.40 0.42 0.44 0.46 0.46 0.44 0.38
+}
+
+pattern organ_outro notes steps = 16 {
+  gate = 98%
+  [a3 c4 e4] - - - - - - - - - - - - - - .
+  velocity: 68 . . . . . . . . . . . . . . .
+}
+
+// --- Scenes ---
+
+scene intro_a {
+  kit = kit_intro
+  bass = stop
+  arpg = arpg_intro_a
+  crunch = stop
+  organ = stop
+}
+
+scene intro_b {
+  kit = kit_intro
+  bass = bass_intro
+  arpg = arpg_intro_b
+  crunch = stop
+  organ = stop
+}
+
+scene verse_a {
+  kit = kit_verse
+  bass = bass_verse_a
+  arpg = arpg_verse_a
+  crunch = stop
+  organ = organ_verse_a
+}
+
+scene verse_b {
+  kit = kit_verse
+  bass = bass_verse_b
+  arpg = arpg_verse_b
+  crunch = stop
+  organ = organ_verse_b
+}
+
+scene chorus_a {
+  kit = kit_chorus
+  bass = bass_chorus_a
+  arpg = arpg_chorus_a
+  crunch = crunch_a
+  organ = organ_chorus_a
+}
+
+scene chorus_b {
+  kit = kit_chorus
+  bass = bass_chorus_b
+  arpg = arpg_chorus_b
+  crunch = crunch_b
+  organ = organ_chorus_b
+}
+
+scene bridge_a {
+  kit = kit_bridge
+  bass = bass_bridge_a
+  arpg = arpg_bridge_a
+  crunch = stop
+  organ = organ_bridge_a
+}
+
+scene bridge_b {
+  kit = kit_build
+  bass = bass_bridge_b
+  arpg = arpg_bridge_b
+  crunch = stop
+  organ = organ_bridge_b
+}
+
+scene outro_a {
+  kit = stop
+  bass = bass_outro
+  arpg = arpg_outro
+  crunch = crunch_outro
+  organ = organ_outro
+}
+
+scene outro_tail {
+  kit = stop
+  bass = stop
+  arpg = stop
+  crunch = stop
+  organ = stop
+}
+
+// 18 bars (~39 seconds at 110 BPM): Intro -> Verse -> Chorus -> Bridge -> Final Chorus -> Outro.
+song {
+  intro_a
+  intro_b
+  verse_a
+  verse_b
+  verse_a
+  verse_b
+  chorus_a
+  chorus_b
+  chorus_a
+  chorus_b
+  bridge_a
+  bridge_b
+  chorus_a
+  chorus_b
+  chorus_a
+  chorus_b
+  outro_a
+  outro_tail
+}

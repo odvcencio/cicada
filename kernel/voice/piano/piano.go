@@ -79,6 +79,7 @@ type Instrument struct {
 	tailFrames, stealFrames                     int
 	excited                                     bool
 	frames                                      uint32 // excited samples since New or Reset, for flushSubnormals
+	studio                                      studioState
 }
 
 func New(sampleRate int) (*Instrument, error) {
@@ -198,6 +199,9 @@ func newResonator(f, tau, rate, gain float64) resonator {
 }
 
 func (p *Instrument) NoteOn(note, velocity uint8) error {
+	if pianoStudioEnabled && p.studioActive() {
+		return p.studioNoteOn(note, velocity)
+	}
 	if note < MinNote || note > MaxNote || velocity > 127 {
 		return Error("piano note or velocity is out of range")
 	}
@@ -259,6 +263,10 @@ func (p *Instrument) NoteOn(note, velocity uint8) error {
 }
 
 func (p *Instrument) NoteOff(note uint8) {
+	if pianoStudioEnabled && p.studioActive() {
+		p.studioNoteOff(note)
+		return
+	}
 	if note < MinNote || note > MaxNote {
 		return
 	}
@@ -271,6 +279,10 @@ func (p *Instrument) NoteOff(note uint8) {
 }
 
 func (p *Instrument) AllNotesOff() {
+	if pianoStudioEnabled && p.studioActive() {
+		p.studioAllNotesOff()
+		return
+	}
 	clear(p.held[:])
 	for i := range p.voices {
 		p.voices[i].held = false
@@ -280,6 +292,9 @@ func (p *Instrument) AllNotesOff() {
 // SetSustain supports continuous half pedaling. Zero lowers the dampers; one
 // raises them. Upper keys (MIDI 89 and above) have no dampers, as on a grand.
 func (p *Instrument) SetSustain(value float32) error {
+	if pianoStudioEnabled && p.studioActive() {
+		return p.studioSetSustain(value)
+	}
 	if value != value || value < 0 || value > 1 {
 		return Error("piano sustain must be between zero and one")
 	}
@@ -288,6 +303,9 @@ func (p *Instrument) SetSustain(value float32) error {
 }
 
 func (p *Instrument) ActiveVoices() int {
+	if pianoStudioEnabled && p.studioActive() {
+		return p.studioActiveVoices()
+	}
 	n := 0
 	for i := range p.voices {
 		if p.voices[i].key != nil {
@@ -341,6 +359,9 @@ func (p *Instrument) hammer(v *voice) {
 }
 
 func (p *Instrument) NextStereo() (float32, float32) {
+	if pianoStudioEnabled && p.studioActive() {
+		return p.studioNextStereo()
+	}
 	p.pedal += float32((p.pedalTarget - p.pedal) * p.pedalAlpha)
 	// Before the first hammer strike every string, soundboard, sympathetic
 	// resonator and output filter is exactly zero. Pedal smoothing still runs;
@@ -507,4 +528,7 @@ func (p *Instrument) Reset() {
 	p.tailL, p.tailR, p.tailFrames = 0, 0, 0
 	p.excited = false
 	p.frames = 0
+	if pianoStudioEnabled && p.studioActive() {
+		p.studioReset()
+	}
 }

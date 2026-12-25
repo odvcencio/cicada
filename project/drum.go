@@ -8,6 +8,77 @@ import (
 	"m31labs.dev/cicada/notation"
 )
 
+func isDrumStudioParam(name string) bool {
+	switch name {
+	case "kit", "room", "punch", "width", "tightness", "tone":
+		return true
+	}
+	return false
+}
+
+// CompileDrumStudio validates the optional studio acoustic drum settings on a
+// drums track. It returns nil when all studio settings are at legacy defaults.
+func CompileDrumStudio(track notation.Track) (*drum.StudioParams, error) {
+	values := make(map[string]Value, len(track.Params))
+	for _, source := range track.Params {
+		if isMixerSourceParam(source.Name) || !isDrumStudioParam(source.Name) {
+			continue
+		}
+		v, err := projectValue(source.Value)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", source.Name, err)
+		}
+		values[source.Name] = v
+	}
+	return drumStudioFromValues(values)
+}
+
+func drumStudioFromValues(source map[string]Value) (*drum.StudioParams, error) {
+	params := drum.DefaultStudioParams()
+	hasStudio := false
+	for _, name := range sortedKeys(source) {
+		if !isDrumStudioParam(name) {
+			continue
+		}
+		value := source[name]
+		hasStudio = true
+		switch name {
+		case "kit":
+			if value.Unit != "enum" || value.Number != nil {
+				return nil, fmt.Errorf("drum kit requires a kit name")
+			}
+			kit, ok := drum.ParseStudioKit(value.Text)
+			if !ok {
+				return nil, fmt.Errorf("drum kit %s is not one of legacy, studio, vintage, rock, tight, jazz, trap, club, lofi, cinematic", value.Text)
+			}
+			params.Kit = kit
+		case "room", "punch", "width", "tightness", "tone":
+			if value.Unit != "unit" || value.Number == nil || !finite(*value.Number) || *value.Number < 0 || *value.Number > 1 {
+				return nil, fmt.Errorf("drum %s must be a unitless value from 0 to 1", name)
+			}
+			switch name {
+			case "room":
+				params.Room = *value.Number
+			case "punch":
+				params.Punch = *value.Number
+			case "width":
+				params.Width = *value.Number
+			case "tightness":
+				params.Tightness = *value.Number
+			case "tone":
+				params.Tone = *value.Number
+			}
+		}
+	}
+	if !hasStudio || params.IsLegacy() {
+		return nil, nil
+	}
+	if err := params.Validate(); err != nil {
+		return nil, err
+	}
+	return &params, nil
+}
+
 // CompileDrumParams applies authored values to the eleven built-in voices.
 func CompileDrumParams(track notation.Track) ([drum.LaneCount]drum.Params, error) {
 	var values [drum.LaneCount]drum.Params
@@ -15,7 +86,7 @@ func CompileDrumParams(track notation.Track) ([drum.LaneCount]drum.Params, error
 		values[lane] = drum.DefaultParams(lane)
 	}
 	for _, source := range track.Params {
-		if isMixerSourceParam(source.Name) {
+		if isMixerSourceParam(source.Name) || isDrumStudioParam(source.Name) {
 			continue
 		}
 		parts := strings.SplitN(source.Name, "_", 2)
@@ -66,6 +137,9 @@ func drumParamsFromValues(source map[string]Value) ([drum.LaneCount]drum.Params,
 		values[lane] = drum.DefaultParams(lane)
 	}
 	for _, name := range sortedKeys(source) {
+		if isDrumStudioParam(name) {
+			continue
+		}
 		parts := strings.SplitN(name, "_", 2)
 		if len(parts) != 2 {
 			return values, fmt.Errorf("invalid drum parameter %s", name)

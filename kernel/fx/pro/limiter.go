@@ -122,6 +122,7 @@ type Limiter struct {
 	lookahead     int // W = L, the fixed attack length in frames
 	release       float64
 	gain          float64
+	studio        limiterStudio
 	fault         bool
 	// GainReductionDB's value for the gain whose bits are reductionBits.
 	reductionBits  uint64
@@ -189,6 +190,9 @@ func NewLimiter(sampleRate int, p LimiterParams) (*Limiter, error) {
 		for tap := 0; tap < limiterTaps; tap++ {
 			l.coeff[tap][phase] /= sum
 		}
+	}
+	if LimiterStudioEnabled {
+		l.initStudio(sampleRate, p)
 	}
 	return l, nil
 }
@@ -336,6 +340,9 @@ func (l *Limiter) envelopeTarget(required float64, centre, out int64) float64 {
 }
 
 func (l *Limiter) Process(left, right float32) (float32, float32) {
+	if LimiterStudioEnabled && l.studioActive() {
+		return l.processStudio(left, right)
+	}
 	if l.fault || !finite(float64(left)) || !finite(float64(right)) {
 		l.fault = true
 		return 0, 0
@@ -383,6 +390,9 @@ func (l *Limiter) Reset() {
 	l.mHead, l.mCount, l.avgPos, l.avgSince, l.write, l.frames = 0, 0, 0, 0, 0, 0
 	l.avgSum, l.avgComp, l.avgSeq = float64(l.lookahead), 0, 0
 	l.gain, l.fault = 1, false
+	if LimiterStudioEnabled {
+		l.resetStudio()
+	}
 }
 
 func (l *Limiter) LatencyFrames() int { return l.delay }

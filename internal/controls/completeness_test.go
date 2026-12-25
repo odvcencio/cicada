@@ -68,7 +68,7 @@ func TestEveryParserEffectKindHasAnOwner(t *testing.T) {
 // every modeled percussion profile (model_<name>) and every keyboard patch.
 func TestEveryBuiltinVoiceKindHasAnOwner(t *testing.T) {
 	catalog := controls.All()
-	kinds := []string{"acid", "drums", "piano", "guitar", "wavetable", "granular"}
+	kinds := []string{"acid", "drums", "piano", "bowed", "brass", "bass", "pluck", "choir", "wind", "orch", "handperc", "analog", "solo", "guitar", "wavetable", "granular"}
 	for _, name := range modal.Names {
 		kinds = append(kinds, "model_"+name)
 	}
@@ -129,12 +129,12 @@ func TestBuiltinVoiceListIsComplete(t *testing.T) {
 // effect owners added for completeness list every host-only row.
 func TestCompletenessOwnersListEveryRow(t *testing.T) {
 	catalog := controls.All()
-	for owner, want := range map[string]int{"wavetable": 13, "granular": 13, "multiband": 13, "phaser": 7} {
+	for owner, want := range map[string]int{"wavetable": 27, "granular": 16, "multiband": 13, "phaser": 9} {
 		if got := len(catalog.Of(owner)); got != want {
 			t.Errorf("owner %s lists %d controls, want %d", owner, got, want)
 		}
 	}
-	for _, id := range []string{"eq.band2_type", "eq.band3_frequency", "eq.band4_dyn_range", "group_bus.level", "group_bus.pan", "group_bus.out"} {
+	for _, id := range []string{"eq.band2_type", "eq.band3_frequency", "eq.band4_dyn_range", "eq.character", "eq.air", "eq.punch", "eq.warmth", "ampcab.model", "ampcab.presence", "ampcab.spring", "ampcab.mic", "limiter.mode", "limiter.clip", "limiter.link", "phaser.mode", "phaser.warmth", "granular.shimmer", "granular.warmth", "granular.width", "solo.model", "solo.tone", "group_bus.level", "group_bus.pan", "group_bus.out"} {
 		if _, ok := catalog.Control(id); !ok {
 			t.Errorf("control %s is missing", id)
 		}

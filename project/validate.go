@@ -15,7 +15,6 @@ import (
 	"m31labs.dev/cicada/kernel/graph"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/kernel/voice/modal"
-	"m31labs.dev/cicada/kernel/voice/piano"
 	"m31labs.dev/cicada/notation"
 )
 
@@ -412,7 +411,7 @@ func validateProject(p *Project, cache *instrumentCache) error {
 		tracks[track.ID] = track
 		_, isKit := kits[track.Kind]
 		_, isModal := modal.ParseTrackKind(track.Kind)
-		if !isModal && !isModeledKeys(p, track.Kind) && track.Kind != "acid" && track.Kind != "drums" && track.Kind != "piano" && track.Kind != "guitar" && track.Kind != "wavetable" && track.Kind != "granular" && !(p.Edition == 2 && track.Kind == "audio") && samplers[track.Kind].Name == "" && !isKit && instruments[track.Kind] == nil {
+		if !isModal && !isModeledKeys(p, track.Kind) && !isBuiltinBowed(p, track.Kind) && !isBuiltinBrass(p, track.Kind) && !isBuiltinBass(p, track.Kind) && !isBuiltinPluck(p, track.Kind) && !isBuiltinChoir(p, track.Kind) && !isBuiltinWind(p, track.Kind) && !isBuiltinOrch(p, track.Kind) && !isBuiltinHandPerc(p, track.Kind) && !isBuiltinAnalog(p, track.Kind) && !isBuiltinSolo(p, track.Kind) && track.Kind != "acid" && track.Kind != "drums" && track.Kind != "piano" && track.Kind != "guitar" && track.Kind != "wavetable" && track.Kind != "granular" && !(p.Edition == 2 && track.Kind == "audio") && samplers[track.Kind].Name == "" && !isKit && instruments[track.Kind] == nil {
 			return fmt.Errorf("track %s has unknown instrument %s", track.ID, track.Kind)
 		}
 		if (p.Edition == 2 && track.Kind == "audio" || samplers[track.Kind].Name != "") && len(track.Params) > 0 {
@@ -443,6 +442,9 @@ func validateProject(p *Project, cache *instrumentCache) error {
 			if _, err := granularParamsFromValues(track.Params); err != nil {
 				return fmt.Errorf("track %s: %w", track.ID, err)
 			}
+			if _, err := GranularStudioFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
 		}
 		if track.Kind == "acid" {
 			if _, err := acidParamsFromValues(track.Params); err != nil {
@@ -454,6 +456,59 @@ func validateProject(p *Project, cache *instrumentCache) error {
 		}
 		if track.Kind == "drums" {
 			if _, err := drumParamsFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+			if _, err := drumStudioFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if isBuiltinBowed(p, track.Kind) {
+			if _, err := BowedConfigFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if isBuiltinBrass(p, track.Kind) {
+			if _, err := BrassConfigFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if isBuiltinBass(p, track.Kind) {
+			if _, err := BassParamsFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if isBuiltinPluck(p, track.Kind) {
+			if _, err := PluckParamsFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if isBuiltinChoir(p, track.Kind) {
+			if _, err := ChoirParamsFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if isBuiltinWind(p, track.Kind) {
+			if _, err := WindParamsFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if isBuiltinOrch(p, track.Kind) {
+			if _, err := OrchParamsFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if isBuiltinHandPerc(p, track.Kind) {
+			if _, err := HandPercParamsFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if isBuiltinAnalog(p, track.Kind) {
+			if _, err := AnalogParamsFromValues(track.Params); err != nil {
+				return fmt.Errorf("track %s: %w", track.ID, err)
+			}
+		}
+		if isBuiltinSolo(p, track.Kind) {
+			if _, err := SoloParamsFromValues(track.Params); err != nil {
 				return fmt.Errorf("track %s: %w", track.ID, err)
 			}
 		}
@@ -817,7 +872,23 @@ func validateProject(p *Project, cache *instrumentCache) error {
 			}
 			allocatedVoices += int(spec.Controls[127])
 		} else if isModeledPiano(p, track.Kind) {
-			allocatedVoices += piano.MaxVoices
+			allocatedVoices += pianoVoiceCount(track.Params)
+		} else if isBuiltinBowed(p, track.Kind) || isBuiltinBrass(p, track.Kind) {
+			allocatedVoices += ensembleVoiceCount(track.Params)
+		} else if isBuiltinBass(p, track.Kind) || isBuiltinPluck(p, track.Kind) {
+			allocatedVoices += pluckedVoiceCount(track.Kind)
+		} else if isBuiltinChoir(p, track.Kind) {
+			allocatedVoices += choirVoiceCount(track.Params)
+		} else if isBuiltinWind(p, track.Kind) {
+			allocatedVoices += windVoiceCount()
+		} else if isBuiltinOrch(p, track.Kind) {
+			allocatedVoices += orchVoiceCount()
+		} else if isBuiltinHandPerc(p, track.Kind) {
+			allocatedVoices += handPercVoiceCount()
+		} else if isBuiltinAnalog(p, track.Kind) {
+			allocatedVoices += analogVoiceCount()
+		} else if isBuiltinSolo(p, track.Kind) {
+			allocatedVoices += soloVoiceCount()
 		} else if track.Kind == "wavetable" {
 			allocatedVoices += wavetable.MaxVoices
 		} else if track.Kind == "granular" {
@@ -950,7 +1021,7 @@ func validateProject(p *Project, cache *instrumentCache) error {
 				continue
 			}
 			pattern, ok := patterns[*slot]
-			if !ok || seen[*slot] || !compatible(track.Kind, pattern.Kind, kits) {
+			if !ok || seen[*slot] || !compatible(p, track.Kind, pattern.Kind, kits) {
 				return fmt.Errorf("track %s has invalid or duplicate slot %s", track.ID, *slot)
 			}
 			if err := validatePatternSound(p, track, pattern, instruments[track.Kind] != nil && instruments[track.Kind].Mode == "poly", samplers[track.Kind].Name != ""); err != nil {
@@ -985,7 +1056,7 @@ func validateProject(p *Project, cache *instrumentCache) error {
 				continue
 			}
 			pattern, ok := patterns[patternID]
-			if !ok || !compatible(track.Kind, pattern.Kind, kits) || !hasSlot(track, patternID) {
+			if !ok || !compatible(p, track.Kind, pattern.Kind, kits) || !hasSlot(track, patternID) {
 				return fmt.Errorf("scene %s cannot bind %s to %s", scene.ID, trackID, patternID)
 			}
 		}
@@ -1052,7 +1123,23 @@ func validateProject(p *Project, cache *instrumentCache) error {
 				}
 				voices += int(spec.Controls[127])
 			} else if isModeledPiano(p, kind) {
-				voices += piano.MaxVoices
+				voices += pianoVoiceCount(tracks[trackID].Params)
+			} else if isBuiltinBowed(p, kind) || isBuiltinBrass(p, kind) {
+				voices += ensembleVoiceCount(tracks[trackID].Params)
+			} else if isBuiltinBass(p, kind) || isBuiltinPluck(p, kind) {
+				voices += pluckedVoiceCount(kind)
+			} else if isBuiltinChoir(p, kind) {
+				voices += choirVoiceCount(tracks[trackID].Params)
+			} else if isBuiltinWind(p, kind) {
+				voices += windVoiceCount()
+			} else if isBuiltinOrch(p, kind) {
+				voices += orchVoiceCount()
+			} else if isBuiltinHandPerc(p, kind) {
+				voices += handPercVoiceCount()
+			} else if isBuiltinAnalog(p, kind) {
+				voices += analogVoiceCount()
+			} else if isBuiltinSolo(p, kind) {
+				voices += soloVoiceCount()
 			} else if kind == "wavetable" {
 				voices += wavetable.MaxVoices
 			} else if kind == "granular" {
@@ -1435,8 +1522,8 @@ func validateSteps(steps []*Step) error {
 	return nil
 }
 
-func compatible(trackKind, patternKind string, kits map[string]Kit) bool {
-	if trackKind == "drums" || kits[trackKind].Lanes != nil {
+func compatible(p *Project, trackKind, patternKind string, kits map[string]Kit) bool {
+	if trackKind == "drums" || (p != nil && isBuiltinHandPerc(p, trackKind)) || kits[trackKind].Lanes != nil {
 		return patternKind == "drums"
 	}
 	if trackKind == "acid" {
@@ -1467,7 +1554,7 @@ func PatternTrackCompatible(p *Project, pattern Pattern, track Track) bool {
 			break
 		}
 	}
-	if !compatible(kind, pattern.Kind, nil) {
+	if !compatible(p, kind, pattern.Kind, nil) {
 		return false
 	}
 	polyphonic := false
@@ -1532,12 +1619,33 @@ func validatePatternSound(p *Project, track Track, pattern Pattern, polyphonic, 
 	if isModeledPiano(p, track.Kind) && len(pattern.Expression) > 0 {
 		return fmt.Errorf("CICADA-UNSUPPORTED: modeled piano track %s cannot play note expression in pattern %s", track.ID, pattern.ID)
 	}
-	if (track.Kind == "wavetable" || track.Kind == "granular") && len(pattern.Expression) > 0 {
+	if (track.Kind == "wavetable" || track.Kind == "granular" || isBuiltinOrch(p, track.Kind)) && len(pattern.Expression) > 0 {
 		return fmt.Errorf("CICADA-UNSUPPORTED: %s track %s cannot play note expression in pattern %s", track.Kind, track.ID, pattern.ID)
+	}
+	if (isBuiltinBowed(p, track.Kind) || isBuiltinBrass(p, track.Kind) || isBuiltinChoir(p, track.Kind) || isBuiltinWind(p, track.Kind) || isBuiltinAnalog(p, track.Kind)) && len(pattern.Expression) > 0 {
+		for _, expr := range pattern.Expression {
+			if expr.Timbre != .5 || expr.PitchCents != 0 || expr.VibratoDepthCents != 0 {
+				return fmt.Errorf("CICADA-UNSUPPORTED: %s track %s supports pressure expression only in pattern %s", track.Kind, track.ID, pattern.ID)
+			}
+		}
+	}
+	if (isBuiltinBass(p, track.Kind) || isBuiltinPluck(p, track.Kind)) && len(pattern.Expression) > 0 {
+		for _, expr := range pattern.Expression {
+			if expr.Timbre != .5 || expr.Pressure != 0 || expr.VibratoDepthCents != 0 {
+				return fmt.Errorf("CICADA-UNSUPPORTED: %s track %s supports bend expression only in pattern %s", track.Kind, track.ID, pattern.ID)
+			}
+		}
+	}
+	if isBuiltinSolo(p, track.Kind) && len(pattern.Expression) > 0 {
+		for _, expr := range pattern.Expression {
+			if expr.Timbre != .5 || expr.VibratoDepthCents != 0 {
+				return fmt.Errorf("CICADA-UNSUPPORTED: %s track %s supports pressure and bend expression only in pattern %s", track.Kind, track.ID, pattern.ID)
+			}
+		}
 	}
 	for _, step := range pattern.Data {
 		if step != nil && len(step.Notes) > 0 {
-			if !isModeledPiano(p, track.Kind) && !isModeledKeys(p, track.Kind) && track.Kind != "wavetable" && track.Kind != "granular" && !polyphonic && !sampler || pattern.Kind != "notes" {
+			if !isModeledPiano(p, track.Kind) && !isModeledKeys(p, track.Kind) && !isBuiltinBowed(p, track.Kind) && !isBuiltinBrass(p, track.Kind) && !isBuiltinBass(p, track.Kind) && !isBuiltinPluck(p, track.Kind) && !isBuiltinChoir(p, track.Kind) && !isBuiltinWind(p, track.Kind) && !isBuiltinOrch(p, track.Kind) && !isBuiltinAnalog(p, track.Kind) && !isBuiltinSolo(p, track.Kind) && track.Kind != "wavetable" && track.Kind != "granular" && !polyphonic && !sampler || pattern.Kind != "notes" {
 				return fmt.Errorf("chords require a voice poly instrument and a notes pattern")
 			}
 		}

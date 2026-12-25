@@ -20,6 +20,16 @@ func (s *trackEffectStage) resetExtraStage() {}
 
 func (s *trackEffectStage) setTempoExtraStage(bpmMilli int64) error { return nil }
 
+func (s *trackEffectStage) initDriveStudio(p TrackEffectConfig) error { return nil }
+
+func (s *trackEffectStage) initCompStudio(p TrackEffectConfig) error { return nil }
+
+func (s *trackEffectStage) initChorusStudio(p TrackEffectConfig) error { return nil }
+
+func (s *trackEffectStage) initAmpCabStudio(p TrackEffectConfig) error { return nil }
+
+func (s *trackEffectStage) initEQStudio(p TrackEffectConfig) error { return nil }
+
 func (s *trackEffectStage) initCompKey(p TrackEffectConfig, rate int) error { return nil }
 
 func (s *trackEffectStage) filterCompKey(l, r float32) (float32, float32) { return l, r }

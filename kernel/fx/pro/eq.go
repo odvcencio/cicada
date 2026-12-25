@@ -45,6 +45,7 @@ type EQ struct {
 	sampleRate int
 	filters    [4]biquad
 	active     [4]bool
+	studio     eqStudio
 }
 
 func validateBand(sampleRate int, band Band) error {
@@ -75,6 +76,9 @@ func NewEQ(sampleRate int, bands [4]Band) (*EQ, error) {
 		e.filters[i] = designBand(sampleRate, band)
 		e.active[i] = true
 	}
+	if EQStudioEnabled {
+		e.initStudio(sampleRate, bands)
+	}
 	return e, nil
 }
 
@@ -86,6 +90,9 @@ func (e *EQ) SetBand(index int, band Band) error {
 	}
 	if !band.Enabled {
 		e.active[index] = false
+		if EQStudioEnabled {
+			e.setStudioBand(index, band)
+		}
 		return nil
 	}
 	if err := validateBand(e.sampleRate, band); err != nil {
@@ -93,12 +100,18 @@ func (e *EQ) SetBand(index int, band Band) error {
 	}
 	if band.GainDB == 0 && band.Type <= HighShelf {
 		e.active[index] = false
+		if EQStudioEnabled {
+			e.setStudioBand(index, band)
+		}
 		return nil
 	}
 	z1, z2 := e.filters[index].z1, e.filters[index].z2
 	e.filters[index] = designBand(e.sampleRate, band)
 	e.filters[index].z1, e.filters[index].z2 = z1, z2
 	e.active[index] = true
+	if EQStudioEnabled {
+		e.setStudioBand(index, band)
+	}
 	return nil
 }
 
@@ -145,6 +158,9 @@ func designBand(rate int, p Band) biquad {
 }
 
 func (e *EQ) Process(left, right float32) (float32, float32) {
+	if EQStudioEnabled && e.studioActive() {
+		return e.processStudio(left, right)
+	}
 	if left == 0 && right == 0 && e.Silent() {
 		return 0, 0
 	}
@@ -162,6 +178,9 @@ func (e *EQ) Reset() {
 	for i := range e.filters {
 		e.filters[i].z1, e.filters[i].z2 = [2]float64{}, [2]float64{}
 	}
+	if EQStudioEnabled {
+		e.resetStudio()
+	}
 }
 
 func (e *EQ) LatencyFrames() int { return 0 }
@@ -170,6 +189,9 @@ func (e *EQ) LatencyFrames() int { return 0 }
 // cleanup can eventually return it to exact zero; no new tail threshold is
 // introduced by the zero-input fast path.
 func (e *EQ) Silent() bool {
+	if EQStudioEnabled && e.studioActive() {
+		return e.studioSilent()
+	}
 	for i := range e.filters {
 		if e.active[i] && (e.filters[i].z1 != [2]float64{} || e.filters[i].z2 != [2]float64{}) {
 			return false

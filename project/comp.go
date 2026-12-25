@@ -80,6 +80,12 @@ func CompSpecFromValues(values map[string]Value) (fx.CompParams, string, error) 
 			if _, err := compKeyHz(name, value); err != nil {
 				return params, sidechain, err
 			}
+		case "character", "sc_highpass", "warmth":
+			// Native studio analog compressor options: validated here and
+			// lowered by CompStudioFromValues.
+			if _, err := CompStudioFromValues(map[string]Value{name: value}); err != nil {
+				return params, sidechain, err
+			}
 		default:
 			return params, sidechain, fmt.Errorf("unknown compressor parameter %s", name)
 		}
@@ -88,6 +94,43 @@ func CompSpecFromValues(values map[string]Value) (fx.CompParams, string, error) 
 		return params, sidechain, err
 	}
 	return params, sidechain, nil
+}
+
+// CompStudioFromValues lowers optional native studio analog compressor
+// settings. It returns nil when all studio settings are at legacy defaults.
+func CompStudioFromValues(values map[string]Value) (*fx.CompStudioParams, error) {
+	studio := fx.DefaultCompStudioParams()
+	for _, name := range sortedKeys(values) {
+		value := values[name]
+		switch name {
+		case "character":
+			if value.Unit != "enum" || value.Number != nil {
+				return nil, fmt.Errorf("compressor character requires clean, vca, opto or fet")
+			}
+			ch, ok := fx.ParseCompCharacter(value.Text)
+			if !ok {
+				return nil, fmt.Errorf("compressor character %s is not one of clean, vca, opto, fet", value.Text)
+			}
+			studio.Character = ch
+		case "sc_highpass":
+			if value.Unit != "hz" || value.Number == nil || math.IsNaN(*value.Number) || math.IsInf(*value.Number, 0) {
+				return nil, fmt.Errorf("compressor sc_highpass requires Hz")
+			}
+			studio.SCHighpassHz = *value.Number
+		case "warmth":
+			if value.Unit != "unit" || value.Number == nil || math.IsNaN(*value.Number) || math.IsInf(*value.Number, 0) {
+				return nil, fmt.Errorf("compressor warmth requires a unitless value")
+			}
+			studio.Warmth = *value.Number
+		}
+	}
+	if err := studio.Validate(); err != nil {
+		return nil, err
+	}
+	if studio.IsLegacy() {
+		return nil, nil
+	}
+	return &studio, nil
 }
 
 // compKeyHz reads one key filter setting: off (0) or a frequency in hertz
@@ -270,6 +313,9 @@ func PortableCompRefusals(p *Project, effect Effect) []string {
 	}
 	if key, err := CompKeyFromValues(effect.Params); err == nil && key != nil {
 		messages = append(messages, fmt.Sprintf("effect %s filters its key, which portable images do not have", effect.ID))
+	}
+	if studio, err := CompStudioFromValues(effect.Params); err == nil && studio != nil {
+		messages = append(messages, fmt.Sprintf("effect %s uses studio compressor options, which portable images do not have", effect.ID))
 	}
 	return messages
 }

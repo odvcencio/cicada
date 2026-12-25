@@ -20,209 +20,233 @@ the range. Mixer settings (`level`, `pan`, sends) are described in the
 
 ## Piano (`track name piano`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `sustain` | unitless | 0 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`sustain`|unitless|0|1||
+|`voicing`|word|-|-|`legacy`, `concert`, `felt`, `bright`, `upright`|
+|`brightness`|unitless|0|1||
+|`felt`|unitless|0|1||
+|`body`|unitless|0|1||
+|`width`|unitless|0|1||
+|`voices`|unitless|8|24||
 
 ## Drums, bass drum (`track name drums`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `bd_tune` | Hz | 40Hz | 120Hz |  |
-| `bd_decay` | ms or s | 80ms | 1.5s |  |
-| `bd_sweep` | unitless | 1 | 8 |  |
-| `bd_sweep_time` | ms or s | 10ms | 80ms |  |
-| `bd_click` | unitless | 0 | 1 |  |
-| `bd_drive` | unitless | 0 | 1 |  |
-| `bd_level` | dB | -60dB | 6dB | `off` |
-| `bd_pan` | unitless | -1 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`bd_tune`|Hz|40Hz|120Hz||
+|`bd_decay`|ms or s|80ms|1.5s||
+|`bd_sweep`|unitless|1|8||
+|`bd_sweep_time`|ms or s|10ms|80ms||
+|`bd_click`|unitless|0|1||
+|`bd_drive`|unitless|0|1||
+|`bd_level`|dB|-60dB|6dB|`off`|
+|`bd_pan`|unitless|-1|1||
 
 ## Drums, snare (`track name drums`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `sd_tune` | unitless | 0.7 | 1.4 |  |
-| `sd_tone` | unitless | 0.5 | 2 |  |
-| `sd_mix` | unitless | 0 | 1 |  |
-| `sd_snappy` | ms or s | 60ms | 400ms |  |
-| `sd_decay` | ms or s | 40ms | 300ms |  |
-| `sd_level` | dB | -60dB | 6dB | `off` |
-| `sd_pan` | unitless | -1 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`sd_tune`|unitless|0.7|1.4||
+|`sd_tone`|unitless|0.5|2||
+|`sd_mix`|unitless|0|1||
+|`sd_snappy`|ms or s|60ms|400ms||
+|`sd_decay`|ms or s|40ms|300ms||
+|`sd_level`|dB|-60dB|6dB|`off`|
+|`sd_pan`|unitless|-1|1||
 
 ## Drums, closed hat (`track name drums`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `ch_tune` | unitless | 0.8 | 1.25 |  |
-| `ch_tone` | Hz | 5000Hz | 10000Hz |  |
-| `ch_decay` | ms or s | 20ms | 150ms |  |
-| `ch_metal` | word | - | - | `off`, `on` |
-| `ch_level` | dB | -60dB | 6dB | `off` |
-| `ch_pan` | unitless | -1 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`ch_tune`|unitless|0.8|1.25||
+|`ch_tone`|Hz|5000Hz|10000Hz||
+|`ch_decay`|ms or s|20ms|150ms||
+|`ch_metal`|word|-|-|`off`, `on`|
+|`ch_level`|dB|-60dB|6dB|`off`|
+|`ch_pan`|unitless|-1|1||
 
 ## Drums, open hat (`track name drums`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `oh_tune` | unitless | 0.8 | 1.25 |  |
-| `oh_tone` | Hz | 5000Hz | 10000Hz |  |
-| `oh_decay` | ms or s | 150ms | 1.2s |  |
-| `oh_metal` | word | - | - | `off`, `on` |
-| `oh_level` | dB | -60dB | 6dB | `off` |
-| `oh_pan` | unitless | -1 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`oh_tune`|unitless|0.8|1.25||
+|`oh_tone`|Hz|5000Hz|10000Hz||
+|`oh_decay`|ms or s|150ms|1.2s||
+|`oh_metal`|word|-|-|`off`, `on`|
+|`oh_level`|dB|-60dB|6dB|`off`|
+|`oh_pan`|unitless|-1|1||
 
 ## Drums, clap (`track name drums`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `cp_tone` | Hz | 700Hz | 2000Hz |  |
-| `cp_decay` | ms or s | 60ms | 400ms |  |
-| `cp_spread` | ms or s | 6ms | 16ms |  |
-| `cp_level` | dB | -60dB | 6dB | `off` |
-| `cp_pan` | unitless | -1 | 1 |  |
-| `cp_tune` | unitless | 0.5 | 2 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`cp_tone`|Hz|700Hz|2000Hz||
+|`cp_decay`|ms or s|60ms|400ms||
+|`cp_spread`|ms or s|6ms|16ms||
+|`cp_level`|dB|-60dB|6dB|`off`|
+|`cp_pan`|unitless|-1|1||
+|`cp_tune`|unitless|0.5|2||
 
 ## Drums, rimshot (`track name drums`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `rs_tune` | unitless | 0.7 | 1.4 |  |
-| `rs_decay` | ms or s | 4ms | 50ms |  |
-| `rs_level` | dB | -60dB | 6dB | `off` |
-| `rs_pan` | unitless | -1 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`rs_tune`|unitless|0.7|1.4||
+|`rs_decay`|ms or s|4ms|50ms||
+|`rs_level`|dB|-60dB|6dB|`off`|
+|`rs_pan`|unitless|-1|1||
 
 ## Drums, low tom (`track name drums`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `lt_tune` | unitless | 0.66742 | 1.4983 |  |
-| `lt_decay` | ms or s | 80ms | 1s |  |
-| `lt_sweep` | unitless | 0 | 2 |  |
-| `lt_level` | dB | -60dB | 6dB | `off` |
-| `lt_pan` | unitless | -1 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`lt_tune`|unitless|0.66742|1.4983||
+|`lt_decay`|ms or s|80ms|1s||
+|`lt_sweep`|unitless|0|2||
+|`lt_level`|dB|-60dB|6dB|`off`|
+|`lt_pan`|unitless|-1|1||
 
 ## Drums, mid tom (`track name drums`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `mt_tune` | unitless | 0.66742 | 1.4983 |  |
-| `mt_decay` | ms or s | 80ms | 1s |  |
-| `mt_sweep` | unitless | 0 | 2 |  |
-| `mt_level` | dB | -60dB | 6dB | `off` |
-| `mt_pan` | unitless | -1 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`mt_tune`|unitless|0.66742|1.4983||
+|`mt_decay`|ms or s|80ms|1s||
+|`mt_sweep`|unitless|0|2||
+|`mt_level`|dB|-60dB|6dB|`off`|
+|`mt_pan`|unitless|-1|1||
 
 ## Drums, high tom (`track name drums`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `ht_tune` | unitless | 0.66742 | 1.4983 |  |
-| `ht_decay` | ms or s | 80ms | 1s |  |
-| `ht_sweep` | unitless | 0 | 2 |  |
-| `ht_level` | dB | -60dB | 6dB | `off` |
-| `ht_pan` | unitless | -1 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`ht_tune`|unitless|0.66742|1.4983||
+|`ht_decay`|ms or s|80ms|1s||
+|`ht_sweep`|unitless|0|2||
+|`ht_level`|dB|-60dB|6dB|`off`|
+|`ht_pan`|unitless|-1|1||
 
 ## Drums, cowbell (`track name drums`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `cb_tune` | unitless | 0.7 | 1.4 |  |
-| `cb_decay` | ms or s | 40ms | 400ms |  |
-| `cb_level` | dB | -60dB | 6dB | `off` |
-| `cb_pan` | unitless | -1 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`cb_tune`|unitless|0.7|1.4||
+|`cb_decay`|ms or s|40ms|400ms||
+|`cb_level`|dB|-60dB|6dB|`off`|
+|`cb_pan`|unitless|-1|1||
 
 ## Drums, cymbal (`track name drums`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `cy_tune` | unitless | 0.8 | 1.25 |  |
-| `cy_decay` | ms or s | 500ms | 4s |  |
-| `cy_tone` | unitless | 0.5 | 2 |  |
-| `cy_level` | dB | -60dB | 6dB | `off` |
-| `cy_pan` | unitless | -1 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`cy_tune`|unitless|0.8|1.25||
+|`cy_decay`|ms or s|500ms|4s||
+|`cy_tone`|unitless|0.5|2||
+|`cy_level`|dB|-60dB|6dB|`off`|
+|`cy_pan`|unitless|-1|1||
 
 ## Acid voice (`track name acid`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `tune` | unitless | -12 | 12 |  |
-| `fine` | unitless | -100 | 100 |  |
-| `wave` | unitless | 0 | 1 |  |
-| `pw` | unitless | 0.1 | 0.9 |  |
-| `detune` | unitless | 0 | 50 |  |
-| `sub` | unitless | 0 | 1 |  |
-| `cutoff` | Hz | 20Hz | 8000Hz |  |
-| `reso` | unitless | 0 | 1 |  |
-| `envmod` | unitless | 0 | 1 |  |
-| `decay` | ms or s | 100ms | 3s |  |
-| `accent` | unitless | 0 | 1 |  |
-| `drive` | unitless | 0 | 1 |  |
-| `release` | ms or s | 5ms | 500ms |  |
-| `slide` | ms or s | 20ms | 200ms |  |
-| `gate` | unitless | 10 | 100 |  |
-| `filter` | word | - | - | `diode`, `ladder` |
-| `savage` | word | - | - | `off`, `on` |
-| `octave` | word | - | - | `0`, `1`, `2`, `3`, `4`, `5`, `6` |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`tune`|unitless|-12|12||
+|`fine`|unitless|-100|100||
+|`wave`|unitless|0|1||
+|`pw`|unitless|0.1|0.9||
+|`detune`|unitless|0|50||
+|`sub`|unitless|0|1||
+|`cutoff`|Hz|20Hz|8000Hz||
+|`reso`|unitless|0|1||
+|`envmod`|unitless|0|1||
+|`decay`|ms or s|100ms|3s||
+|`accent`|unitless|0|1||
+|`drive`|unitless|0|1||
+|`release`|ms or s|5ms|500ms||
+|`slide`|ms or s|20ms|200ms||
+|`gate`|unitless|10|100||
+|`filter`|word|-|-|`diode`, `ladder`|
+|`savage`|word|-|-|`off`, `on`|
+|`octave`|word|-|-|`0`, `1`, `2`, `3`, `4`, `5`, `6`|
 
 ## Guitar voice (`track name guitar`, edition 2, experimental)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `bend` | semitones | -12 | 12 |  |
-| `vibrato` | cents | 0 | 100 |  |
-| `brightness` | unitless | 0 | 1 |  |
-| `damping` | unitless | 0 | 1 |  |
-| `pickup` | unitless | 0.05 | 0.45 |  |
-| `drive` | unitless | 0 | 1 |  |
-| `experimental` | word | - | - | `off`, `on` |
-| `octave` | unitless | 0 | 6 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`bend`|semitones|-12|12||
+|`vibrato`|cents|0|100||
+|`brightness`|unitless|0|1||
+|`damping`|unitless|0|1||
+|`pickup`|unitless|0.05|0.45||
+|`drive`|unitless|0|1||
+|`experimental`|word|-|-|`off`, `on`|
+|`octave`|unitless|0|6||
 
 ## Drive (`fx name drive`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `shape` | word | - | - | `soft`, `hard`, `fold`, `diode` |
-| `gain` | dB | 0dB | 36dB |  |
-| `tone` | Hz | 1000Hz | 20000Hz |  |
-| `mix` | unitless | 0 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`shape`|word|-|-|`soft`, `hard`, `fold`, `diode`|
+|`gain`|dB|0dB|36dB||
+|`tone`|Hz|1000Hz|20000Hz||
+|`mix`|unitless|0|1||
+|`mode`|word|-|-|`legacy`, `tape`, `console`, `tube`|
+|`head_bump`|unitless|0|1||
+|`bias`|unitless|0|1||
+|`air`|unitless|0|1||
 
 ## Delay (`fx name delay`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `time` | ms or s | 1ms | 2s | `1/32`, `1/16`, `1/16T`, `1/16.`, `1/8`, `1/8T`, `1/8.`, `3/16`, `1/4`, `1/4.`, `1/2`, `3/8`, `1/4T`, `1/2.`, `1/2T`, `1/32T`, `1/32.` |
-| `feedback` | unitless | 0 | 0.95 |  |
-| `damp` | Hz | 1000Hz | 16000Hz |  |
-| `pingpong` | word | - | - | `false`, `true` |
-| `width` | unitless | 0 | 1 |  |
-| `mix` | unitless | 0 | 1 |  |
-| `highpass` | Hz | 20Hz | 2000Hz | `off` |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`time`|ms or s|1ms|2s|`1/32`, `1/16`, `1/16T`, `1/16.`, `1/8`, `1/8T`, `1/8.`, `3/16`, `1/4`, `1/4.`, `1/2`, `3/8`, `1/4T`, `1/2.`, `1/2T`, `1/32T`, `1/32.`|
+|`feedback`|unitless|0|0.95||
+|`damp`|Hz|1000Hz|16000Hz||
+|`pingpong`|word|-|-|`false`, `true`|
+|`width`|unitless|0|1||
+|`mix`|unitless|0|1||
+|`highpass`|Hz|20Hz|2000Hz|`off`|
+|`mode`|word|-|-|`legacy`, `tape`, `bbd`, `duck`, `shimmer`|
+|`mod`|unitless|0|1||
+|`duck`|unitless|0|1||
+|`drive`|unitless|0|1||
 
 ## Reverb (`fx name reverb`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `size` | unitless | 0.5 | 1.5 |  |
-| `decay` | ms or s | 300ms | 12s |  |
-| `damp` | Hz | 2000Hz | 16000Hz |  |
-| `highpass` | Hz | 40Hz | 400Hz |  |
-| `predelay` | ms or s | 0ms | 200ms |  |
-| `mix` | unitless | 0 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`size`|unitless|0.5|1.5||
+|`decay`|ms or s|300ms|12s||
+|`damp`|Hz|2000Hz|16000Hz||
+|`highpass`|Hz|40Hz|400Hz||
+|`predelay`|ms or s|0ms|200ms||
+|`mix`|unitless|0|1||
+|`mode`|word|-|-|`legacy`, `hall`, `plate`, `room`, `chamber`, `shimmer`|
+|`early`|unitless|0|1||
+|`diffusion`|unitless|0|1||
+|`mod`|unitless|0|1||
+|`bass_decay`|unitless|0.25|2||
+|`width`|unitless|0|2||
+|`shimmer`|unitless|0|1||
 
 ## Compressor (`fx name comp`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `detect` | word | - | - | `peak`, `rms` |
-| `threshold` | dB | -60dB | 0dB |  |
-| `ratio` | unitless | 1 | 100 |  |
-| `knee` | dB | 0dB | 12dB |  |
-| `attack` | ms or s | 0.01ms | 100ms |  |
-| `release` | ms or s | 10ms | 1s |  |
-| `makeup` | dB | -24dB | 24dB | `auto` |
-| `mix` | unitless | 0 | 1 |  |
-| `sidechain` | word | - | - | `music`, `sfx` |
-| `key_highpass` | Hz | 20Hz | 2000Hz | `off` |
-| `key_lowpass` | Hz | 200Hz | 20000Hz | `off` |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`detect`|word|-|-|`peak`, `rms`|
+|`threshold`|dB|-60dB|0dB||
+|`ratio`|unitless|1|100||
+|`knee`|dB|0dB|12dB||
+|`attack`|ms or s|0.01ms|100ms||
+|`release`|ms or s|10ms|1s||
+|`makeup`|dB|-24dB|24dB|`auto`|
+|`mix`|unitless|0|1||
+|`sidechain`|word|-|-|`music`, `sfx`|
+|`character`|word|-|-|`clean`, `vca`, `opto`, `fet`|
+|`sc_highpass`|Hz|0Hz|300Hz||
+|`warmth`|unitless|0|1||
+|`key_highpass`|Hz|20Hz|2000Hz|`off`|
+|`key_lowpass`|Hz|200Hz|20000Hz|`off`|
 
 The table is the range on a track, a group bus and the master. The compressor on `bus music` takes
 `threshold` -40dB to 0dB, `ratio` 1 to 20 and `attack` 0.1ms to 100ms: its live controls
@@ -234,60 +258,67 @@ bus that has a `sidechain`; they are not live. Automatic `makeup` is capped at 2
 
 ## De-esser (`fx name deesser`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `frequency` | Hz | 2000Hz | 12000Hz |  |
-| `threshold` | dB | -60dB | 0dB |  |
-| `ratio` | unitless | 1 | 20 |  |
-| `range` | dB | 0dB | 24dB |  |
-| `attack` | ms or s | 0.1ms | 20ms |  |
-| `release` | ms or s | 10ms | 500ms |  |
-| `mix` | unitless | 0 | 1 |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`frequency`|Hz|2000Hz|12000Hz||
+|`threshold`|dB|-60dB|0dB||
+|`ratio`|unitless|1|20||
+|`range`|dB|0dB|24dB||
+|`attack`|ms or s|0.1ms|20ms||
+|`release`|ms or s|10ms|500ms||
+|`mix`|unitless|0|1||
 
 ## EQ (track insert) (`fx name eq`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `type` | word | - | - | `peak`, `low_shelf`, `high_shelf`, `highpass`, `lowpass` |
-| `frequency` | Hz | 10Hz | 19845Hz |  |
-| `q` | unitless | 0.1 | 20 |  |
-| `gain` | dB | -24dB | 24dB |  |
-| `dyn_thresh` | dB | -60dB | 0dB |  |
-| `dyn_range` | dB | -24dB | 24dB |  |
-| `sidechain` | word | - | - | `none` |
-| `dyn_attack` | ms or s | 0.1ms | 100ms |  |
-| `dyn_release` | ms or s | 10ms | 1s |  |
-| `key_highpass` | Hz | 20Hz | 2000Hz | `off` |
-| `channel` | word | - | - | `stereo`, `mid`, `side` |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`type`|word|-|-|`peak`, `low_shelf`, `high_shelf`, `highpass`, `lowpass`|
+|`frequency`|Hz|10Hz|19845Hz||
+|`q`|unitless|0.1|20||
+|`gain`|dB|-24dB|24dB||
+|`dyn_thresh`|dB|-60dB|0dB||
+|`dyn_range`|dB|-24dB|24dB||
+|`sidechain`|word|-|-|`none`|
+|`dyn_attack`|ms or s|0.1ms|100ms||
+|`dyn_release`|ms or s|10ms|1s||
+|`key_highpass`|Hz|20Hz|2000Hz|`off`|
+|`channel`|word|-|-|`stereo`, `mid`, `side`|
+|`character`|word|-|-|`clean`, `pultec`, `neve`, `ssl`, `air`|
+|`air`|unitless|0|1||
+|`punch`|unitless|0|1||
+|`warmth`|unitless|0|1||
 
 ## EQ on the master chain (`fx name eq` listed in `master { insert }`; the frequency limit is 0.45 of 48 kHz, and the other settings use the track EQ limits)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `frequency` | Hz | 10Hz | 21600Hz |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`frequency`|Hz|10Hz|21600Hz||
 
 ## Transient shaper (master) (`fx name transient`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `attack` | dB | -18dB | 18dB |  |
-| `sustain` | dB | -18dB | 18dB |  |
-| `fast` | ms or s | 0.1ms | 10ms |  |
-| `slow` | ms or s | 10ms | 100ms |  |
-| `release` | ms or s | 20ms | 1s |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`attack`|dB|-18dB|18dB||
+|`sustain`|dB|-18dB|18dB||
+|`fast`|ms or s|0.1ms|10ms||
+|`slow`|ms or s|10ms|100ms||
+|`release`|ms or s|20ms|1s||
 
 ## Width (master) (`fx name width`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `amount` | unitless | 0 | 2 |  |
-| `bass_mono` | Hz | 20Hz | 500Hz | `0` (bypass) |
-| `mono_guard` | dB | 1dB | 12dB | `0` (bypass) |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`amount`|unitless|0|2||
+|`bass_mono`|Hz|20Hz|500Hz|`0` (bypass)|
+|`mono_guard`|dB|1dB|12dB|`0` (bypass)|
 
 ## Limiter (master) (`fx name limiter`)
 
-| Setting | Unit | Minimum | Maximum | Also accepts |
-| --- | --- | --- | --- | --- |
-| `ceiling` | dBTP | -12dBTP | 0dBTP |  |
-| `lookahead` | ms or s | 1ms | 10ms |  |
-| `release` | ms or s | 20ms | 1s |  |
+|Setting|Unit|Minimum|Maximum|Also accepts|
+|---|---|---|---|---|
+|`ceiling`|dBTP|-12dBTP|0dBTP||
+|`lookahead`|ms or s|1ms|10ms||
+|`release`|ms or s|20ms|1s||
+|`mode`|word|-|-|`legacy`, `transparent`, `punch`, `analog`|
+|`clip`|unitless|0|1||
+|`link`|unitless|0|1||

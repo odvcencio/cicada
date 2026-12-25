@@ -4,6 +4,8 @@ package engine
 
 import (
 	"m31labs.dev/cicada/kernel/fx"
+	"m31labs.dev/cicada/kernel/fx/ampcab"
+	"m31labs.dev/cicada/kernel/fx/chorus"
 	"m31labs.dev/cicada/kernel/fx/pro"
 	"m31labs.dev/cicada/kernel/fx/tape"
 )
@@ -41,6 +43,38 @@ type trackEffectExtra struct {
 	// track (SidechainTrack). The filter acts on the key only, never on the
 	// audio.
 	CompKey *pro.KeyFilterParams `json:",omitempty"`
+
+	// CompStudio enables native analog compressor topology, sidechain HPF,
+	// and harmonic warmth. Nil or legacy default preserves exact legacy DSP.
+	CompStudio *fx.CompStudioParams `json:",omitempty"`
+
+	// DriveStudio enables native analog drive modes (tape, console, tube),
+	// head bump, bias, and air. Nil or legacy default preserves exact legacy DSP.
+	DriveStudio *fx.DriveStudioParams `json:",omitempty"`
+
+	// DelayStudio enables native studio delay modes (tape, bbd, duck, shimmer),
+	// modulation, ducking, and drive. Nil or legacy default preserves exact legacy DSP.
+	DelayStudio *fx.DelayStudioParams `json:",omitempty"`
+
+	// ChorusStudio enables native analog chorus/ensemble/flanger modes (juno,
+	// dimension, ensemble, flanger), warmth, and feedback. Nil or legacy default
+	// preserves exact legacy DSP.
+	ChorusStudio *chorus.StudioParams `json:",omitempty"`
+
+	// AmpCabStudio enables native studio guitar/bass amp models (twin, tweed,
+	// british, modern, svt), presence, mechanical spring reverb, and cabinet
+	// mic placement. Nil or legacy default preserves exact legacy DSP.
+	AmpCabStudio *ampcab.StudioParams `json:",omitempty"`
+
+	// EQStudio enables native studio analog mastering and console EQ character
+	// (pultec, neve, ssl, air), air, punch, and warmth. Nil or legacy default
+	// preserves exact legacy DSP.
+	EQStudio *pro.EQStudioParams `json:",omitempty"`
+
+	// PhaserStudio enables native studio analog phaser topology (vintage4,
+	// studio8, biphase) and optical/JFET preamp warmth. Nil or legacy default
+	// preserves exact legacy DSP.
+	PhaserStudio *pro.PhaserStudioParams `json:",omitempty"`
 
 	// DynOptions sets the attack, release and key high-pass of DynamicEQ; nil
 	// keeps the defaults (5 ms, 80 ms, no key filter).
@@ -160,6 +194,20 @@ func (p TrackEffectConfig) canTakeSidechain() bool {
 
 func (p TrackEffectConfig) validateExtra(rate int) error {
 	switch p.Kind {
+	case TrackEffectDrive:
+		if p.DriveStudio != nil {
+			if err := p.DriveStudio.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+		}
+		return nil
+	case TrackEffectComp:
+		if p.CompStudio != nil {
+			if err := p.CompStudio.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+		}
+		return nil
 	case TrackEffectEQ:
 		for i := range p.EQBands {
 			if !p.EQBands[i].Enabled {
@@ -194,11 +242,43 @@ func (p TrackEffectConfig) validateExtra(rate int) error {
 				return engineError("track dynamic EQ attack, release or key filter is out of range")
 			}
 		}
+		if p.EQStudio != nil {
+			if err := p.EQStudio.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+			if !p.EQStudio.IsLegacy() {
+				if p.EQChannel != pro.EQChannelStereo {
+					return engineError("track EQ studio character cannot combine with mid or side channel")
+				}
+				if p.DynamicEQ != nil {
+					return engineError("track EQ studio character cannot combine with a dynamic band")
+				}
+			}
+		}
+		return nil
+	case TrackEffectAmpCab:
+		if p.AmpCabStudio != nil {
+			if err := p.AmpCabStudio.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+		}
+		return nil
+	case TrackEffectChorus:
+		if p.ChorusStudio != nil {
+			if err := p.ChorusStudio.Validate(); err != nil {
+				return engineError(err.Error())
+			}
+		}
 		return nil
 	case TrackEffectDelay:
 		if p.Delay != nil {
 			if err := p.Delay.Validate(); err != nil {
 				return engineError(err.Error())
+			}
+			if p.DelayStudio != nil {
+				if err := p.DelayStudio.Validate(); err != nil {
+					return engineError(err.Error())
+				}
 			}
 			return nil
 		}
@@ -227,6 +307,11 @@ func (p TrackEffectConfig) validateExtra(rate int) error {
 		if p.Phaser != nil {
 			if err := p.Phaser.Validate(); err != nil {
 				return engineError(err.Error())
+			}
+			if p.PhaserStudio != nil {
+				if err := p.PhaserStudio.Validate(); err != nil {
+					return engineError(err.Error())
+				}
 			}
 			return nil
 		}
@@ -294,7 +379,13 @@ func (s *trackEffectStage) initExtraStage(p TrackEffectConfig, rate int, bpmMill
 		if err != nil {
 			return err
 		}
-		return s.delay.SetParams(*p.Delay)
+		if err := s.delay.SetParams(*p.Delay); err != nil {
+			return err
+		}
+		if p.DelayStudio != nil && !p.DelayStudio.IsLegacy() {
+			return s.delay.SetStudio(*p.DelayStudio)
+		}
+		return nil
 	case TrackEffectTape:
 		s.tape, err = tape.New(rate, bpmMilli)
 		if err != nil {
@@ -312,6 +403,9 @@ func (s *trackEffectStage) initExtraStage(p TrackEffectConfig, rate int, bpmMill
 		return err
 	case TrackEffectPhaser:
 		s.phaser, err = pro.NewPhaser(rate, *p.Phaser)
+		if err == nil && p.PhaserStudio != nil && !p.PhaserStudio.IsLegacy() {
+			err = s.phaser.SetStudio(*p.PhaserStudio)
+		}
 		return err
 	case TrackEffectGate:
 		s.gate, err = pro.NewGate(rate, *p.Gate)
@@ -491,6 +585,47 @@ func (e *Engine) setChainTempo(bpmMilli int64) error {
 		}
 	}
 	return nil
+}
+
+// initDriveStudio applies optional native studio analog drive parameters.
+func (s *trackEffectStage) initDriveStudio(p TrackEffectConfig) error {
+	if s.drive == nil || p.DriveStudio == nil || p.DriveStudio.IsLegacy() {
+		return nil
+	}
+	return s.drive.SetStudio(*p.DriveStudio)
+}
+
+// initCompStudio applies optional native studio analog compressor parameters.
+func (s *trackEffectStage) initCompStudio(p TrackEffectConfig) error {
+	if s.comp == nil || p.CompStudio == nil || p.CompStudio.IsLegacy() {
+		return nil
+	}
+	return s.comp.SetStudio(*p.CompStudio)
+}
+
+// initChorusStudio applies optional native studio analog chorus/flanger parameters.
+func (s *trackEffectStage) initChorusStudio(p TrackEffectConfig) error {
+	if s.chorus == nil || p.ChorusStudio == nil || p.ChorusStudio.IsLegacy() {
+		return nil
+	}
+	return s.chorus.SetStudio(*p.ChorusStudio)
+}
+
+// initAmpCabStudio applies optional native studio guitar/bass amp, cabinet mic,
+// and spring reverb parameters.
+func (s *trackEffectStage) initAmpCabStudio(p TrackEffectConfig) error {
+	if s.amp == nil || p.AmpCabStudio == nil || p.AmpCabStudio.IsLegacy() {
+		return nil
+	}
+	return s.amp.SetStudio(*p.AmpCabStudio)
+}
+
+// initEQStudio applies optional native studio analog EQ character parameters.
+func (s *trackEffectStage) initEQStudio(p TrackEffectConfig) error {
+	if s.eq == nil || p.EQStudio == nil || p.EQStudio.IsLegacy() {
+		return nil
+	}
+	return s.eq.SetStudio(*p.EQStudio)
 }
 
 // initCompKey builds the key filter of a compressor stage. A key filter needs

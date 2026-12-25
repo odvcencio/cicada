@@ -2,6 +2,7 @@ package project
 
 import (
 	"fmt"
+	"math"
 
 	"m31labs.dev/cicada/kernel/fx"
 )
@@ -61,6 +62,10 @@ func DelayParamsFromValues(values map[string]Value) (fx.DelayParams, error) {
 				return params, err
 			}
 			params.HighpassHz = hz
+		case "mode", "mod", "duck", "drive":
+			if _, err := DelayStudioFromValues(map[string]Value{name: value}); err != nil {
+				return params, err
+			}
 		default:
 			return params, fmt.Errorf("unknown delay parameter %s", name)
 		}
@@ -69,6 +74,68 @@ func DelayParamsFromValues(values map[string]Value) (fx.DelayParams, error) {
 		return params, err
 	}
 	return params, nil
+}
+
+// DelayStudioFromValues lowers optional native studio delay settings.
+// It returns nil when no studio-only options (mode, mod, duck, drive) are active,
+// preserving exact legacy bit-identity and portable image compatibility when only
+// legacy parameters such as width are authored.
+func DelayStudioFromValues(values map[string]Value) (*fx.DelayStudioParams, error) {
+	studio := fx.DefaultDelayStudioParams()
+	hasStudioOption := false
+	for _, name := range sortedKeys(values) {
+		value := values[name]
+		switch name {
+		case "mode":
+			if value.Unit != "enum" || value.Number != nil {
+				return nil, fmt.Errorf("delay mode requires legacy, tape, bbd, duck or shimmer")
+			}
+			mode, ok := fx.ParseDelayMode(value.Text)
+			if !ok {
+				return nil, fmt.Errorf("delay mode %s is not one of legacy, tape, bbd, duck, shimmer", value.Text)
+			}
+			studio.Mode = mode
+			if mode != fx.DelayLegacy {
+				hasStudioOption = true
+			}
+		case "mod":
+			if value.Unit != "unit" || value.Number == nil || math.IsNaN(*value.Number) || math.IsInf(*value.Number, 0) {
+				return nil, fmt.Errorf("delay mod requires a unitless value")
+			}
+			studio.Mod = *value.Number
+			if *value.Number != 0 {
+				hasStudioOption = true
+			}
+		case "duck":
+			if value.Unit != "unit" || value.Number == nil || math.IsNaN(*value.Number) || math.IsInf(*value.Number, 0) {
+				return nil, fmt.Errorf("delay duck requires a unitless value")
+			}
+			studio.Duck = *value.Number
+			if *value.Number != 0 {
+				hasStudioOption = true
+			}
+		case "drive":
+			if value.Unit != "unit" || value.Number == nil || math.IsNaN(*value.Number) || math.IsInf(*value.Number, 0) {
+				return nil, fmt.Errorf("delay drive requires a unitless value")
+			}
+			studio.Drive = *value.Number
+			if *value.Number != 0 {
+				hasStudioOption = true
+			}
+		case "width":
+			if value.Unit != "unit" || value.Number == nil || math.IsNaN(*value.Number) || math.IsInf(*value.Number, 0) {
+				return nil, fmt.Errorf("delay width requires a unitless value")
+			}
+			studio.Width = *value.Number
+		}
+	}
+	if err := studio.Validate(); err != nil {
+		return nil, err
+	}
+	if !hasStudioOption || studio.IsLegacy() {
+		return nil, nil
+	}
+	return &studio, nil
 }
 
 // echoHighpassValue reads the highpass of a delay or tape: a frequency in Hz,

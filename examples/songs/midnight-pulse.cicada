@@ -1,0 +1,516 @@
+// Midnight Pulse — Synthpop & French House Club showcase for Cicada's native studio engine.
+// Club 909 kit, octave Moog bass, Juno-chorused Prophet stabs, stereo Juno pad,
+// muted funk guitar, and Hammond B3 rotary stabs through tape ducking delay and VCA console glue.
+// Form (20 bars, 122 BPM): Intro (4) -> Verse (4) -> Chorus (4) -> Breakdown (2) -> Peak Drop (4) -> Outro (2).
+cicada 2
+
+title "Midnight Pulse"
+
+tempo 122
+
+key g minor
+
+seed 108
+
+// --- Insert & aux effects: Juno BBD chorus, ducked tape echo, plate and hall ---
+
+fx juno_ch chorus {
+  mode = juno
+  rate = 0.62Hz
+  depth = 3.2ms
+  spread = 0.86
+  warmth = 0.42
+  mix = 0.52
+}
+
+fx echo delay {
+  mode = tape
+  time = 3/16
+  feedback = 0.40
+  damp = 5400Hz
+  mod = 0.28
+  duck = 0.50
+  drive = 0.24
+  width = 0.82
+  mix = 1
+}
+
+fx plate reverb {
+  mode = plate
+  decay = 1.4s
+  predelay = 14ms
+  damp = 8600Hz
+  highpass = 240Hz
+  early = 0.34
+  diffusion = 0.86
+  mod = 0.26
+  bass_decay = 0.65
+  width = 1.15
+  mix = 1
+}
+
+fx hall reverb {
+  mode = hall
+  decay = 2.2s
+  size = 1.10
+  predelay = 24ms
+  damp = 7400Hz
+  highpass = 220Hz
+  early = 0.44
+  diffusion = 0.84
+  mod = 0.30
+  bass_decay = 0.68
+  width = 1.18
+  mix = 1
+}
+
+// --- Groove bus: punchy VCA compression with 110 Hz sidechain HPF and console warmth ---
+
+fx groove_vca comp {
+  character = vca
+  threshold = -13dB
+  ratio = 3.0
+  knee = 4dB
+  attack = 10ms
+  release = 95ms
+  sc_highpass = 110Hz
+  warmth = 0.28
+  makeup = auto
+}
+
+fx groove_console drive {
+  mode = console
+  gain = 2.8dB
+  tone = 15500Hz
+  bias = 0.18
+  air = 0.60
+  mix = 0.50
+}
+
+bus groove {
+  level = 0dB
+  insert = groove_vca -> groove_console
+}
+
+// --- Master chain: sub-cleanse, VCA glue, console air, mono-safe width, limiter ---
+
+fx low_cut eq {
+  type = highpass
+  frequency = 30Hz
+  q = 0.707
+}
+
+fx master_vca comp {
+  character = vca
+  threshold = -15dB
+  ratio = 2.2
+  knee = 5dB
+  attack = 14ms
+  release = 110ms
+  sc_highpass = 110Hz
+  warmth = 0.20
+  makeup = 2.2dB
+}
+
+fx master_console drive {
+  mode = console
+  gain = 2.0dB
+  tone = 16000Hz
+  bias = 0.15
+  air = 0.62
+  mix = 0.46
+}
+
+fx stereo width {
+  amount = 1.16
+  bass_mono = 150Hz
+}
+
+fx ceiling limiter {
+  ceiling = -1dBTP
+  lookahead = 3ms
+  release = 100ms
+}
+
+master {
+  insert = low_cut -> master_vca -> master_console -> stereo -> ceiling
+}
+
+// --- Tracks ---
+
+// Club 909 kit tuned to G1 (49 Hz) to lock with the key of G minor.
+track kit drums {
+  level = -4.5dB
+  send plate = -20dB
+  out = groove
+  kit = club
+  bd_tune = 49Hz
+  room = 0.18
+  punch = 0.58
+  width = 0.74
+  tightness = 0.64
+  tone = 0.58
+}
+
+track moog analog {
+  level = -3.0dB
+  out = groove
+  model = moog
+  tone = 0.46
+  res = 0.26
+  warmth = 0.54
+  chorus = 0.0
+  attack = 5ms
+  release = 140ms
+  width = 0.12
+  glide = 36ms
+  octave = 2
+}
+
+track prophet analog {
+  level = -4.0dB
+  pan = -0.22
+  insert = juno_ch
+  send echo = -12dB
+  send plate = -13dB
+  model = prophet
+  tone = 0.62
+  res = 0.22
+  warmth = 0.46
+  chorus = 0.30
+  attack = 10ms
+  release = 280ms
+  width = 0.74
+}
+
+track juno analog {
+  level = -5.5dB
+  pan = 0.22
+  send hall = -12dB
+  model = juno
+  tone = 0.54
+  res = 0.18
+  warmth = 0.48
+  chorus = 0.60
+  attack = 120ms
+  release = 420ms
+  width = 0.80
+}
+
+track funk pluck {
+  level = -2.0dB
+  pan = 0.46
+  send echo = -14dB
+  send plate = -15dB
+  out = groove
+  model = muted
+  tone = 0.68
+  body = 0.40
+  pluck = 0.74
+  damping = 0.62
+  fret_noise = 0.36
+  width = 0.44
+}
+
+track organ analog {
+  level = -3.5dB
+  pan = -0.40
+  send plate = -14dB
+  model = b3
+  tone = 0.62
+  res = 0.16
+  warmth = 0.50
+  chorus = 0.70
+  attack = 4ms
+  release = 140ms
+  width = 0.72
+}
+
+// --- Drum patterns ---
+
+pattern kit_intro drums {
+  bd: x8... x8... x8... x8...
+  ch: ..x5. ..x5. ..x5. ..x5.
+  cp: .... x7... .... x7...
+}
+
+pattern kit_club drums {
+  bd: X... X... X... X...
+  sd: .... x9... .... x9...
+  cp: .... x8... .... x8...
+  ch: x5x3.. x5x3.. x5x3.. x5x3..
+  oh: ..x6. ..x6. ..x6. ..x6.
+}
+
+pattern kit_break drums {
+  cp: .... x6... .... x6...
+  ch: x4x3x4x3 x4x3x4x3 x4x3x4x3 x4x3x4x3
+  oh: ..x4. ..x4. ..x4. ..x5.
+}
+
+pattern kit_build drums {
+  bd: x7... .... x7... ....
+  sd: .... x7... ..x6. x7x8x9X
+  cp: .... x8... .... x8...
+  ch: x5x3x5x3 x5x3x5x3 x5x4x5x4 x6x6x7x8
+}
+
+// --- Moog octave bass patterns (Gm -> Eb / Cm -> Dm) ---
+
+pattern moog_a notes steps = 16 {
+  gate = 78%
+  g1 . g2 g1 . g1 f1~ g1 eb1 . eb2 eb1 . eb1 f1~ g1
+  velocity: 96 . 82 86 . 84 78 88 94 . 82 86 . 84 78 88
+}
+
+pattern moog_b notes steps = 16 {
+  gate = 78%
+  c2 . c3 c2 . c2 bb1~ c2 d2 . d3 d2 . c2 bb1~ a1
+  velocity: 96 . 82 86 . 84 78 88 96 . 84 88 . 84 80 86
+}
+
+pattern moog_outro notes steps = 16 {
+  gate = 94%
+  g1 - - - - - - - - - - - - - - .
+  velocity: 84 . . . . . . . . . . . . . . .
+}
+
+// --- Prophet syncopated chord stabs ---
+
+pattern prophet_a notes steps = 16 {
+  gate = 88%
+  [g3 bb3 d4] - - . . [g3 bb3 d4] - . [g3 bb3 eb4] - - . . [g3 bb3 eb4] - .
+  velocity: 88 . . . . 78 . . 86 . . . . 78 . .
+  pressure: 0.25 0.35 0.42 0.30 0.25 0.40 0.48 0.35 0.28 0.38 0.46 0.32 0.25 0.42 0.50 0.36
+}
+
+pattern prophet_b notes steps = 16 {
+  gate = 88%
+  [g3 c4 eb4] - - . . [g3 c4 eb4] - . [f3 a3 d4] - - . . [f3 a3 d4] - .
+  velocity: 88 . . . . 78 . . 90 . . . . 80 . .
+  pressure: 0.28 0.38 0.46 0.34 0.28 0.42 0.50 0.38 0.30 0.42 0.52 0.38 0.30 0.44 0.54 0.40
+}
+
+pattern prophet_outro notes steps = 16 {
+  gate = 96%
+  [g3 bb3 d4] - - - - - - - - - - - - - - .
+  velocity: 78 . . . . . . . . . . . . . . .
+}
+
+// --- Juno wide analog pad ---
+
+pattern juno_a notes steps = 16 {
+  gate = 96%
+  [d4 g4 bb4] - - - - - - . [eb4 g4 bb4] - - - - - - .
+  velocity: 74 . . . . . . . 74 . . . . . . .
+  pressure: 0.20 0.30 0.42 0.54 0.62 0.68 0.60 0.48 0.22 0.34 0.46 0.58 0.66 0.72 0.62 0.48
+}
+
+pattern juno_b notes steps = 16 {
+  gate = 96%
+  [eb4 g4 c5] - - - - - - . [d4 f4 a4] - - - - - - .
+  velocity: 74 . . . . . . . 76 . . . . . . .
+  pressure: 0.22 0.34 0.46 0.58 0.68 0.74 0.64 0.50 0.24 0.38 0.50 0.62 0.70 0.76 0.66 0.52
+}
+
+pattern juno_outro notes steps = 16 {
+  gate = 98%
+  [d4 g4 bb4] - - - - - - - - - - - - - - .
+  velocity: 70 . . . . . . . . . . . . . . .
+}
+
+// --- Muted funk guitar syncopation ---
+
+pattern funk_a notes steps = 16 {
+  gate = 46%
+  . . [g4 bb4 d5] . . [g4 bb4 d5] . . . . [g4 bb4 eb5] . . [g4 bb4 eb5] . .
+  velocity: . . 86 . . 78 . . . . 84 . . 78 . .
+}
+
+pattern funk_b notes steps = 16 {
+  gate = 46%
+  . . [g4 c5 eb5] . . [g4 c5 eb5] . . . . [f4 a4 d5] . . [f4 a4 d5] . .
+  velocity: . . 86 . . 78 . . . . 88 . . 80 . .
+}
+
+// --- Hammond B3 rotary stabs (main hook & peak drop answer) ---
+
+pattern organ_a notes steps = 16 {
+  gate = 72%
+  . . . [d4 g4 bb4] - - . . . . . [eb4 g4 bb4] - - . .
+  velocity: . . . 90 . . . . . . . 88 . . . .
+  pressure: 0.20 0.20 0.20 0.65 0.58 0.45 0.20 0.20 0.20 0.20 0.20 0.68 0.60 0.45 0.20 0.20
+}
+
+pattern organ_b notes steps = 16 {
+  gate = 72%
+  . . . [eb4 g4 c5] - - . . . . . [d4 f4 a4] - - . .
+  velocity: . . . 90 . . . . . . . 92 . . . .
+  pressure: 0.20 0.20 0.20 0.68 0.60 0.45 0.20 0.20 0.20 0.20 0.20 0.74 0.64 0.48 0.20 0.20
+}
+
+pattern organ_peak_a notes steps = 16 {
+  gate = 72%
+  . . [d4 g4 bb4] . . [d4 g4 bb4] - . . . [eb4 g4 bb4] . . [eb4 g4 bb4] - .
+  velocity: . . 86 . . 92 . . . . 86 . . 92 . .
+  pressure: 0.20 0.20 0.58 0.30 0.20 0.68 0.58 0.30 0.20 0.20 0.60 0.30 0.20 0.70 0.60 0.30
+}
+
+pattern organ_peak_b notes steps = 16 {
+  gate = 72%
+  . . [eb4 g4 c5] . . [eb4 g4 c5] - . . . [d4 f4 a4] . . [f4 a4 d5] - .
+  velocity: . . 88 . . 92 . . . . 88 . . 96 . .
+  pressure: 0.20 0.20 0.60 0.30 0.20 0.70 0.60 0.30 0.20 0.20 0.64 0.32 0.20 0.76 0.66 0.34
+}
+
+// --- Scenes ---
+
+scene intro_a {
+  kit = kit_intro
+  moog = moog_a
+  prophet = prophet_a
+  juno = stop
+  funk = stop
+  organ = stop
+}
+
+scene intro_b {
+  kit = kit_intro
+  moog = moog_b
+  prophet = prophet_b
+  juno = stop
+  funk = stop
+  organ = stop
+}
+
+scene intro_lift_a {
+  kit = kit_intro
+  moog = moog_a
+  prophet = prophet_a
+  juno = stop
+  funk = funk_a
+  organ = stop
+}
+
+scene intro_lift_b {
+  kit = kit_intro
+  moog = moog_b
+  prophet = prophet_b
+  juno = stop
+  funk = funk_b
+  organ = stop
+}
+
+scene verse_a {
+  kit = kit_club
+  moog = moog_a
+  prophet = prophet_a
+  juno = juno_a
+  funk = funk_a
+  organ = stop
+}
+
+scene verse_b {
+  kit = kit_club
+  moog = moog_b
+  prophet = prophet_b
+  juno = juno_b
+  funk = funk_b
+  organ = stop
+}
+
+scene chorus_a {
+  kit = kit_club
+  moog = moog_a
+  prophet = prophet_a
+  juno = juno_a
+  funk = funk_a
+  organ = organ_a
+}
+
+scene chorus_b {
+  kit = kit_club
+  moog = moog_b
+  prophet = prophet_b
+  juno = juno_b
+  funk = funk_b
+  organ = organ_b
+}
+
+scene break_a {
+  kit = kit_break
+  moog = moog_a
+  prophet = prophet_a
+  juno = juno_a
+  funk = funk_a
+  organ = stop
+}
+
+scene break_b {
+  kit = kit_build
+  moog = moog_b
+  prophet = prophet_b
+  juno = juno_b
+  funk = funk_b
+  organ = stop
+}
+
+scene drop_a {
+  kit = kit_club
+  moog = moog_a
+  prophet = prophet_a
+  juno = juno_a
+  funk = funk_a
+  organ = organ_peak_a
+}
+
+scene drop_b {
+  kit = kit_club
+  moog = moog_b
+  prophet = prophet_b
+  juno = juno_b
+  funk = funk_b
+  organ = organ_peak_b
+}
+
+scene outro_a {
+  kit = stop
+  moog = moog_outro
+  prophet = prophet_outro
+  juno = juno_outro
+  funk = stop
+  organ = stop
+}
+
+scene outro_tail {
+  kit = stop
+  moog = stop
+  prophet = stop
+  juno = stop
+  funk = stop
+  organ = stop
+}
+
+// 20 bars (~39 seconds at 122 BPM): Intro -> Verse -> Chorus -> Breakdown -> Peak Drop -> Outro.
+song {
+  intro_a
+  intro_b
+  intro_lift_a
+  intro_lift_b
+  verse_a
+  verse_b
+  verse_a
+  verse_b
+  chorus_a
+  chorus_b
+  chorus_a
+  chorus_b
+  break_a
+  break_b
+  drop_a
+  drop_b
+  chorus_a
+  chorus_b
+  outro_a
+  outro_tail
+}

@@ -57,6 +57,9 @@ func newTrackEffectChainAtTempo(rate int, bpmMilli int64, specs []TrackEffectCon
 			if err == nil {
 				err = s.drive.SetParams(*p.Drive)
 			}
+			if err == nil && proVoicesEnabled {
+				err = s.initDriveStudio(p)
+			}
 			c.latency += fx.DriveLatencyFrames
 		case TrackEffectEQ:
 			if p.usesExtraEQ() {
@@ -67,12 +70,18 @@ func newTrackEffectChainAtTempo(rate int, bpmMilli int64, specs []TrackEffectCon
 					s.eqBand = *p.EQ
 					err = s.initExtraStage(p, rate, bpmMilli)
 				}
+				if err == nil && proVoicesEnabled {
+					err = s.initEQStudio(p)
+				}
 			}
 		case TrackEffectComp:
 			s.comp, err = fx.NewCompressor(rate)
 			if err == nil {
 				err = s.comp.SetParams(*p.Comp)
 				s.sidechainTrack = p.SidechainTrack
+				if err == nil && proVoicesEnabled {
+					err = s.initCompStudio(p)
+				}
 				if err == nil {
 					err = s.initCompKey(p, rate)
 				}
@@ -81,10 +90,16 @@ func newTrackEffectChainAtTempo(rate int, bpmMilli int64, specs []TrackEffectCon
 			s.deesser, err = fx.NewDeesser(rate, *p.Deesser)
 		case TrackEffectAmpCab:
 			s.amp, err = ampcab.New(rate, *p.AmpCab)
+			if err == nil && proVoicesEnabled {
+				err = s.initAmpCabStudio(p)
+			}
 			c.latency += ampcab.Latency
 		case TrackEffectChorus:
 			if chorusEnabled {
 				s.chorus, err = chorus.New(rate, *p.Chorus)
+				if err == nil && proVoicesEnabled {
+					err = s.initChorusStudio(p)
+				}
 			}
 		case TrackEffectTransient:
 			s.transient, err = pro.NewTransient(rate, *p.Transient)

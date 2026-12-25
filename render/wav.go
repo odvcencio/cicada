@@ -658,15 +658,29 @@ func scheduledEngineReason(score *notation.Score, opts Options) string {
 	return ""
 }
 
-// hasNativeVoice reports whether a track plays a wavetable or granular voice,
-// either directly or through a preset. Only the engine renders them.
+// hasNativeVoice reports whether a track plays a native-only voice (wavetable,
+// granular, or built-in bass, pluck, choir, wind), either directly or through
+// a preset. Only the engine renders them.
 func hasNativeVoice(score *notation.Score) bool {
 	resolved, _ := notation.ResolvePresets(score)
 	if resolved == nil {
 		return false
 	}
+	declared := make(map[string]bool, len(resolved.Instruments)+len(resolved.Kits)+len(resolved.Samplers))
+	for _, inst := range resolved.Instruments {
+		declared[inst.Name] = true
+	}
+	for _, kit := range resolved.Kits {
+		declared[kit.Name] = true
+	}
+	for _, sampler := range resolved.Samplers {
+		declared[sampler.Name] = true
+	}
 	for _, track := range resolved.Tracks {
 		if track.Kind == "wavetable" || track.Kind == "granular" {
+			return true
+		}
+		if (track.Kind == "bass" || track.Kind == "pluck" || track.Kind == "choir" || track.Kind == "wind" || track.Kind == "orch" || track.Kind == "handperc" || track.Kind == "analog" || track.Kind == "solo") && !declared[track.Kind] {
 			return true
 		}
 	}
@@ -866,12 +880,21 @@ func renderWAV(score *notation.Score, opts Options, writer io.Writer, stemsDir s
 					if err != nil {
 						return report, err
 					}
+					delayStudio, err := project.DelayStudioFromValues(effect.Params)
+					if err != nil {
+						return report, err
+					}
 					delayA, err = fx.NewDelay(opts.SampleRate, score.TempoMilli)
 					if err != nil {
 						return report, err
 					}
 					if err := delayA.SetParams(params); err != nil {
 						return report, err
+					}
+					if delayStudio != nil {
+						if err := delayA.SetStudio(*delayStudio); err != nil {
+							return report, err
+						}
 					}
 					delayA.Reset()
 					break
@@ -921,12 +944,21 @@ func renderWAV(score *notation.Score, opts Options, writer io.Writer, stemsDir s
 			if err != nil {
 				return report, err
 			}
+			studio, err := project.CompStudioFromValues(effect.Params)
+			if err != nil {
+				return report, err
+			}
 			compMusic, err = fx.NewCompressor(opts.SampleRate)
 			if err != nil {
 				return report, err
 			}
 			if err := compMusic.SetParams(params); err != nil {
 				return report, err
+			}
+			if studio != nil {
+				if err := compMusic.SetStudio(*studio); err != nil {
+					return report, err
+				}
 			}
 			compMusic.Reset()
 			if sidechain == "sfx" {
@@ -1428,6 +1460,15 @@ func compileTracksAll(score *notation.Score, semantic *project.Project, sampleRa
 						return nil, err
 					}
 				}
+				studio, err := project.CompileDrumStudio(source)
+				if err != nil {
+					return nil, fmt.Errorf("track %s: %w", source.Name, err)
+				}
+				if studio != nil {
+					if err := kit.SetStudio(*studio); err != nil {
+						return nil, fmt.Errorf("track %s: %w", source.Name, err)
+					}
+				}
 			}
 			track := trackRuntime{name: source.Name, mixer: trackMix, drums: kit, drumPatterns: map[string][drum.LaneCount]*seq.Pattern{}}
 			for _, pattern := range score.Patterns {
@@ -1529,15 +1570,19 @@ func compileTracksAll(score *notation.Score, semantic *project.Project, sampleRa
 				}
 				voice, err = keyboard.NewCalibrated(sampleRate, &spec)
 			} else {
-				voice, err = piano.New(sampleRate)
+				sustain, pianoParams, e := project.CompilePianoParams(source)
+				if e != nil {
+					return nil, e
+				}
+				if pianoParams != nil {
+					voice, err = piano.NewWithParams(sampleRate, *pianoParams)
+				} else {
+					voice, err = piano.New(sampleRate)
+				}
 				if err == nil {
 					voice = trimmedVoice{voice, keyvoice.PianoLevelTrim}
 				}
 				if err == nil {
-					sustain, e := project.CompilePianoSustain(source)
-					if e != nil {
-						return nil, e
-					}
 					err = voice.SetSustain(sustain)
 				}
 			}
@@ -1714,12 +1759,21 @@ func compileTracksAll(score *notation.Score, semantic *project.Project, sampleRa
 			if err != nil {
 				return nil, err
 			}
+			studio, err := project.DriveStudioFromValues(effect.Params)
+			if err != nil {
+				return nil, err
+			}
 			insert, err := fx.NewDrive(sampleRate)
 			if err != nil {
 				return nil, err
 			}
 			if err := insert.SetParams(params); err != nil {
 				return nil, err
+			}
+			if studio != nil {
+				if err := insert.SetStudio(*studio); err != nil {
+					return nil, err
+				}
 			}
 			insert.Reset()
 			tracks[i].insert = insert
@@ -2465,7 +2519,17 @@ func hasBandSubstrate(score *notation.Score) bool {
 			}
 		}
 	}
+	declaredOther := make(map[string]bool, len(score.Kits)+len(score.Samplers))
+	for _, kit := range score.Kits {
+		declaredOther[kit.Name] = true
+	}
+	for _, sampler := range score.Samplers {
+		declaredOther[sampler.Name] = true
+	}
 	for _, track := range score.Tracks {
+		if (track.Kind == "bowed" || track.Kind == "brass") && !declaredInst[track.Kind] && !declaredOther[track.Kind] {
+			return true
+		}
 		for _, p := range track.Params {
 			if isBandSubstrateParam(p.Name) {
 				return true

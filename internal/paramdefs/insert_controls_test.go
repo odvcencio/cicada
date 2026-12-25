@@ -80,8 +80,8 @@ func TestGeneratedTablesHoleTheInsertSlots(t *testing.T) {
 				body = append(body, t)
 			}
 		}
-		if len(body) != len(Registry) {
-			t.Fatalf("%s: %d rows, want %d", name, len(body), len(Registry))
+		if len(body) != nativeStudioSplit() {
+			t.Fatalf("%s: %d rows, want %d", name, len(body), nativeStudioSplit())
 		}
 		for i := 254; i < 254+2*InsertSlotStages*InsertSlotControls; i++ {
 			if body[i] != "{}," {

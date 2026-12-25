@@ -18,7 +18,7 @@ import "strings"
 // and the model_ voices that play a bar or a plate are included by
 // pitchedByName.
 var pitchedBuiltinVoices = map[string]bool{
-	"piano": true, "acid": true, "guitar": true, "wavetable": true, "granular": true,
+	"piano": true, "bowed": true, "brass": true, "bass": true, "pluck": true, "choir": true, "wind": true, "orch": true, "analog": true, "solo": true, "acid": true, "guitar": true, "wavetable": true, "granular": true,
 	"model_steelpan": true, "model_marimba": true, "model_vibraphone": true,
 }
 
@@ -31,7 +31,7 @@ var unpitchedBuiltinVoices = map[string]bool{
 
 // unmeasuredByKind are the built-in voices that pitchedKind already leaves out:
 // the drum machine and an audio clip.
-var unmeasuredByKind = map[string]bool{"drums": true, "audio": true}
+var unmeasuredByKind = map[string]bool{"drums": true, "handperc": true, "audio": true}
 
 // unpitchedTransitionVoices are the voices of std/transitions: risers, falls,
 // impacts and drops. pitchedTransitionVoices holds those that are notes.

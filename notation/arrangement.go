@@ -286,6 +286,16 @@ func ValidateArrangement(s *Score) []Diagnostic {
 		for _, kit := range s.Kits {
 			isDrum = isDrum || kit.Name == track.Kind
 		}
+		if !isDrum && track.Kind == "handperc" {
+			declaredNonKit := scoreHasSampler(s, track.Kind)
+			for _, inst := range s.Instruments {
+				if inst.Name == track.Kind {
+					declaredNonKit = true
+					break
+				}
+			}
+			isDrum = !declaredNonKit
+		}
 		if isDrum != (pattern.Kind == "drums") || track.Kind != "acid" && !isDrum && pattern.Kind == "acid" {
 			add("CICADA-ARRANGEMENT", "placement pattern kind differs from track", p.Position)
 		}

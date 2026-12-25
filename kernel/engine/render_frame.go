@@ -154,6 +154,14 @@ func (e *Engine) nextRawTrackWithTap(track int, tap func(int) (float32, float32)
 		left, right = v.legacyPoly.NextStereo()
 	case VoicePrepared:
 		left, right = v.prepared.NextStereo()
+	default:
+		if proVoicesEnabled && isProVoiceKind(v.kind) {
+			var proFault uint16
+			left, right, proFault = e.renderProVoice(v)
+			if proFault != 0 {
+				return 0, 0, proFault
+			}
+		}
 	}
 	if stripEnabled && v.stripInOn() {
 		left, right = v.stripIn(left, right)
