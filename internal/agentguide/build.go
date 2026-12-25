@@ -263,7 +263,7 @@ func BuildReference(in ReferenceInputs) string {
 	page.WriteString("- `orch { model = harp|celesta|timpani|kalimba|glockenspiel }` (`tone`, `body`, `decay`, `width`)\n")
 	page.WriteString("- `handperc { kit = studio|latin|acoustic|cinematic }` (11-lane drum patterns; `room`, `tightness`, `tone`, `width`)\n")
 	page.WriteString("- `analog { model = prophet|juno|moog|rhodes|wurli|b3 }` (`tone`, `res`, `warmth`, `chorus`, `attack`, `release`, `width`, `glide`)\n")
-	page.WriteString("- `solo { model = violin|cello|erhu|mandolin|koto|oud|sitar }` (`tone`, `body`, `vibrato`, `expression`, `width`, `glide`; supports `~` slides, `pressure:`, `bend:`)\n")
+	page.WriteString("- `solo { model = violin|cello|erhu|mandolin|koto|oud|sitar }` (`tone`, `body`, `vibrato`, `expression`, `width`, `glide`, `pitch_bend` in semitones; supports `~` slides, `pressure:`, `bend:`)\n")
 	page.WriteString("- Live `automate` and `scene` overrides work on continuous controls of `analog`, `bass`, `pluck`, `choir`, `wind`, `orch`, `solo`, `wavetable`, and `granular`.\n\n")
 	page.WriteString("### Opt-in studio analog FX modes\n\n")
 	page.WriteString("- `reverb { mode = hall|plate|room|chamber|shimmer }` (`early`, `diffusion`, `mod`, `bass_decay`, `width`, `shimmer`)\n")

@@ -7492,5 +7492,41 @@
     "automatable": true,
     "persist": "source",
     "type": "number"
+  },
+  {
+    "id": "solo.pitch_bend",
+    "path": "pitch_bend",
+    "scope": "track",
+    "voices": ["solo"],
+    "source": "pitch_bend",
+    "unit": "semitone",
+    "min": -24,
+    "max": 24,
+    "default": 0,
+    "curve": "linear",
+    "display_step": 0.01,
+    "smoothing_ms": 6,
+    "live": true,
+    "automatable": true,
+    "persist": "source",
+    "type": "number"
+  },
+  {
+    "id": "solo.glide",
+    "path": "glide",
+    "scope": "track",
+    "voices": ["solo"],
+    "source": "glide",
+    "unit": "ms",
+    "min": 0,
+    "max": 400,
+    "default": 35,
+    "curve": "linear",
+    "display_step": 1,
+    "smoothing_ms": 0,
+    "live": true,
+    "automatable": true,
+    "persist": "source",
+    "type": "number"
   }
 ]

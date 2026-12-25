@@ -209,6 +209,11 @@ time to keep the intended character audible.
 
 ## FM keys controls
 
+For four active operators, import `"std/dx"` and use `track part dx.keys {}`,
+`dx.bells` or `dx.bass`. Pin the library with `cicada lib update`.
+The [routing table](../../project/std/dx/README.md) shows how to change
+each sound. Operators 5 and 6 start silent and disconnected.
+
 | Parameter | Range | Unit |
 | --- | --- | --- |
 | `sustain` | 0–1 | normalized |

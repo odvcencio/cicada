@@ -1244,3 +1244,69 @@ func TestWidthZeroClearsRoomDiffuserNoGhostBurst(t *testing.T) {
 		}
 	}
 }
+
+func TestScoredPitchBendCombinesWithWheel(t *testing.T) {
+	const sr = 48000
+	for _, model := range []Model{ModelViolin, ModelKoto} {
+		p := DefaultParams()
+		p.Model, p.Vibrato, p.Width, p.PitchBend = model, 0, 0, 3
+		s, err := New(sr, 31, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.NoteOn(62, 104, false, false)
+		s.SetPitchBend(-100)
+		renderMono(s, sr/8)
+		want := midiToHz(64)
+		got := estimatePitchDFT(renderMono(s, sr/8), sr, want)
+		if cents := 1200 * math.Log2(got/want); !(math.Abs(cents) < 3) {
+			t.Fatalf("%v combined bend error %.2f cents", model, cents)
+		}
+		p.PitchBend = 24
+		if err := s.SetParams(p); err != nil {
+			t.Fatal(err)
+		}
+		s.SetPitchBend(1200)
+		renderMono(s, sr/5)
+		if math.Abs(s.bendSmooth-2400) > 0.001 {
+			t.Fatalf("pitch limit %g", s.bendSmooth)
+		}
+		s.Reset()
+		if s.bendSmooth != 2400 || s.bendTarget != 0 {
+			t.Fatal("reset lost the score bend or retained the wheel")
+		}
+		for _, value := range []float64{24.01, -24.01, math.Inf(1), math.NaN()} {
+			p.PitchBend = value
+			if s.SetParams(p) == nil {
+				t.Fatalf("accepted pitch_bend %g", value)
+			}
+		}
+	}
+}
+
+func TestLiveGlideChangesAnActiveSlide(t *testing.T) {
+	for _, model := range []Model{ModelCello, ModelSitar} {
+		p := DefaultParams()
+		p.Model, p.GlideMs = model, 400
+		s, err := New(48000, 13, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.NoteOn(60, 95, false, false)
+		renderMono(s, 4800)
+		s.NoteOn(67, 95, true, false)
+		renderMono(s, 960)
+		v := &s.voices[0]
+		if !(v.currentMidi > 60 && v.currentMidi < 65) {
+			t.Fatalf("%v no glide: %g", model, v.currentMidi)
+		}
+		p.GlideMs = 8
+		if err := s.SetParams(p); err != nil {
+			t.Fatal(err)
+		}
+		renderMono(s, 960)
+		if math.Abs(v.currentMidi-67) > 0.01 {
+			t.Fatalf("%v live glide did not settle: %g", model, v.currentMidi)
+		}
+	}
+}

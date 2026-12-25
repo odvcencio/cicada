@@ -315,6 +315,7 @@ var meanings = map[string]string{
 	"solo.vibrato":    "delayed lyrical vibrato depth of the solo instrument; native only",
 	"solo.expression": "bow rosin bite or jawari/pick articulation strength; native only",
 	"solo.width":      "intimate chamber stereo room microphone width; native only",
+	"solo.pitch_bend": "pitch offset in semitones added to the played bend, clamped to two octaves either way (native only)",
 	"solo.glide":      "smooth legato portamento or meend pitch slide time in milliseconds; native only",
 
 	"guitar.bend":         "pitch bend in semitones",

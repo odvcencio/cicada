@@ -1106,7 +1106,7 @@ func validTrackParam(kind, name string, instruments map[string]Instrument, kits 
 	}
 	if kind == "solo" && instruments[kind].Name == "" && kits[kind].Name == "" {
 		switch name {
-		case "model", "tone", "body", "vibrato", "expression", "width", "glide", "octave":
+		case "model", "tone", "body", "vibrato", "expression", "width", "glide", "pitch_bend", "octave":
 			return true
 		}
 		return false

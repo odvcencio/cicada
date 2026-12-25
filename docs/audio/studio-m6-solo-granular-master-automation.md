@@ -16,7 +16,17 @@ The built-in `solo` track kind (voice budget `4`, yields to any declared `instru
 | `oud` | Plucked | Fretless pear-bowl lute with intimate wooden warmth and meend glides |
 | `sitar` | Plucked | Gourd resonator with bandlimited jawari bridge shimmer and pitch slides |
 
-Continuous parameters `tone` (0..1, default 0.55), `body` (0..1, default 0.55), `vibrato` (0..1, default 0.45), `expression` (0..1, default 0.5), and `width` (0..1, default 0.35) are live and automatable. `model` and `glide` (0ms..400ms, default 35ms) are compiled with the score.
+Continuous parameters `tone` (0..1, default 0.55), `body` (0..1, default 0.55), `vibrato` (0..1, default 0.45), `expression` (0..1, default 0.5), and `width` (0..1, default 0.35) are live and automatable. `model` is fixed at compile time.
+
+Use `pitch_bend` for an offset in semitones (−24 to 24, default 0). It adds to the played bend in cents, with a combined limit of two octaves in either direction. `glide` (0ms to 400ms, default 35ms) changes the slide time, including during an active legato slide. The engine keeps a 4ms minimum on slides to avoid a pitch jump.
+
+For example, these lines bend a `lead` solo track up two semitones while shortening the next slide and bringing out the bow or pick attack. All three controls accept scene overrides, automation, and live edits. Set `lead.pitch_bend` back to zero to leave only the played bend.
+
+```cicada
+automate lead.pitch_bend { @1.1.1 0 @1.3.1 2 @2.1.1 0 }
+automate lead.glide { @1.1.1 180ms @1.3.1 30ms }
+automate lead.expression { @1.1.1 0.3 @1.3.1 0.8 }
+```
 
 ## Studio `granular` ambient clouds
 
@@ -36,7 +46,7 @@ Continuous controls across Cicada's native studio voices now support smooth `aut
 - `choir`: `breath`, `vibrato`, `warmth`, `spread`
 - `wind`: `breath`, `vibrato`, `brightness`, `spread`
 - `orch`: `tone`, `body`, `decay`, `width`
-- `solo`: `tone`, `body`, `vibrato`, `expression`, `width`
+- `solo`: `tone`, `body`, `vibrato`, `expression`, `width`, `pitch_bend`, `glide`
 - `granular`: `shimmer`, `warmth`, `width` (in addition to `density`, `grain_ms`, `position`, `spray`, `pitch`, `spread`, `gain`)
 
 ### Example: Solo cello, koto, granular cloud, and analog master limiter

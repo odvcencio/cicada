@@ -108,6 +108,7 @@ type Params struct {
 	Vibrato    float64 `json:",omitempty"` // 0..1 delayed human vibrato depth
 	Expression float64 `json:",omitempty"` // 0..1 bow bite/rosin or jawari/pick articulation strength
 	Width      float64 `json:",omitempty"` // 0..1 intimate stereo chamber mic/room air
+	PitchBend  float64 `json:",omitempty"` // -24..24 semitones, additive with played bend
 	GlideMs    float64 `json:",omitempty"` // 0..400 ms smooth legato/meend/portamento slide time
 }
 
@@ -133,6 +134,9 @@ func (p Params) Validate() error {
 		if math.IsNaN(x) || math.IsInf(x, 0) || x < 0 || x > 1 {
 			return validationError("solo parameter must be finite and between 0 and 1")
 		}
+	}
+	if !(p.PitchBend >= -24 && p.PitchBend <= 24) {
+		return validationError("solo pitch_bend must be between -24 and 24 semitones")
 	}
 	if math.IsNaN(p.GlideMs) || math.IsInf(p.GlideMs, 0) || p.GlideMs < 0 || p.GlideMs > 400 {
 		return validationError("solo glide_ms must be finite and between 0 and 400")
@@ -830,12 +834,16 @@ func (s *Synth) SetParams(p Params) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
+	glideChanged := p.GlideMs != s.params.GlideMs
 	modelChanged := p.Model != s.params.Model
 	s.params = p
 	s.applyDerivedParams(modelChanged)
 	for i := range s.voices {
 		v := &s.voices[i]
 		if v.active {
+			if glideChanged {
+				v.glideAlpha = s.effectiveSlideAlpha()
+			}
 			s.configureVoicePan(v, i, false)
 			v.tickRem = 0
 		}
@@ -905,7 +913,7 @@ func (s *Synth) Reset() {
 	s.pressTarget = defaultPressure
 	s.pressSmooth = defaultPressure
 	s.bendTarget = 0
-	s.bendSmooth = 0
+	s.bendSmooth = float64(100 * s.params.PitchBend)
 
 	for i := range bodyModeCount {
 		s.bodyL[i].reset()
@@ -1437,7 +1445,9 @@ func (s *Synth) NextStereo() (float32, float32) {
 	s.exprSmooth += float64(pa * (s.params.Expression - s.exprSmooth))
 	s.widthSmooth += float64(pa * (s.params.Width - s.widthSmooth))
 	s.pressSmooth += float64(s.pressAlpha * (s.pressTarget - s.pressSmooth))
-	s.bendSmooth += float64(s.bendAlpha * (s.bendTarget - s.bendSmooth))
+	// Keep the scored offset independent of per-note and live wheel resets.
+	bend := clampRange(s.bendTarget+float64(100*s.params.PitchBend), -2400, 2400)
+	s.bendSmooth += float64(s.bendAlpha * (bend - s.bendSmooth))
 
 	if s.frames&(controlInterval-1) == 0 {
 		s.updateOutLPAlpha()

@@ -71,6 +71,7 @@ type Params struct {
 	Vibrato    float64 `json:",omitempty"`
 	Expression float64 `json:",omitempty"`
 	Width      float64 `json:",omitempty"`
+	PitchBend  float64 `json:",omitempty"` // -24..24 semitones, additive with played bend
 	GlideMs    float64 `json:",omitempty"`
 }
 

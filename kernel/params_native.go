@@ -426,6 +426,8 @@ var paramsKeys = [...]ParamSpec{
 	{398, "solo.vibrato", "vibrato", "track", "vibrato", "ratio", "linear", "source", 0, 1, 0.45, 0.01, 12, true, true, false},
 	{399, "solo.expression", "expression", "track", "expression", "ratio", "linear", "source", 0, 1, 0.5, 0.01, 12, true, true, false},
 	{400, "solo.width", "width", "track", "width", "ratio", "linear", "source", 0, 1, 0.35, 0.01, 12, true, true, false},
+	{401, "solo.pitch_bend", "pitch_bend", "track", "pitch_bend", "semitone", "linear", "source", -24, 24, 0, 0.01, 6, true, true, false},
+	{402, "solo.glide", "glide", "track", "glide", "ms", "linear", "source", 0, 400, 35, 1, 0, true, true, false},
 }
 
 // Params lists every registry row in ParamID order.

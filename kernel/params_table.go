@@ -405,7 +405,9 @@ const (
 	ParamSoloVibrato            ParamID = 398
 	ParamSoloExpression         ParamID = 399
 	ParamSoloWidth              ParamID = 400
-	ParamCount                          = 401
+	ParamSoloPitchBend          ParamID = 401
+	ParamSoloGlide              ParamID = 402
+	ParamCount                          = 403
 )
 
 // IsInteger reports whether a live parameter takes whole numbers only.

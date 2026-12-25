@@ -143,7 +143,7 @@ func isWavetableParam(id kernel.ParamID) bool {
 }
 
 func isStudioVoiceLiveParam(id kernel.ParamID) bool {
-	return id >= kernel.ParamGranularShimmer && id <= kernel.ParamSoloWidth
+	return id >= kernel.ParamGranularShimmer && id <= kernel.ParamSoloGlide
 }
 
 func isProVoiceParam(id kernel.ParamID) bool {
@@ -847,7 +847,7 @@ func (e *Engine) setProVoiceParam(v *voiceSlot, id kernel.ParamID, value float32
 		v.orchTarget = p
 		return true
 	}
-	if id >= kernel.ParamSoloTone && id <= kernel.ParamSoloWidth {
+	if id >= kernel.ParamSoloTone && id <= kernel.ParamSoloGlide {
 		if v.kind != VoiceSolo || v.solo == nil {
 			return false
 		}
@@ -861,6 +861,10 @@ func (e *Engine) setProVoiceParam(v *voiceSlot, id kernel.ParamID, value float32
 			p.Vibrato = float64(value)
 		case kernel.ParamSoloExpression:
 			p.Expression = float64(value)
+		case kernel.ParamSoloPitchBend:
+			p.PitchBend = float64(value)
+		case kernel.ParamSoloGlide:
+			p.GlideMs = float64(value)
 		case kernel.ParamSoloWidth:
 			p.Width = float64(value)
 		default:
@@ -1067,6 +1071,10 @@ func (e *Engine) authoredProVoiceValue(p *sceneTrackParameters, id kernel.ParamI
 		return float32(p.solo.Expression), true
 	case kernel.ParamSoloWidth:
 		return float32(p.solo.Width), true
+	case kernel.ParamSoloPitchBend:
+		return float32(p.solo.PitchBend), true
+	case kernel.ParamSoloGlide:
+		return float32(p.solo.GlideMs), true
 	default:
 		return 0, false
 	}
@@ -1115,7 +1123,7 @@ func (e *Engine) proVoiceRouteValid(track uint8, id kernel.ParamID) error {
 		}
 		return nil
 	}
-	if id >= kernel.ParamSoloTone && id <= kernel.ParamSoloWidth {
+	if id >= kernel.ParamSoloTone && id <= kernel.ParamSoloGlide {
 		if e.voices[track].kind != VoiceSolo {
 			return engineError("solo route on a track without the solo voice")
 		}
@@ -1232,6 +1240,10 @@ func (e *Engine) proVoiceRouteBase(v *voiceSlot, id kernel.ParamID) (float32, bo
 		return float32(v.soloTarget.Expression), false
 	case kernel.ParamSoloWidth:
 		return float32(v.soloTarget.Width), false
+	case kernel.ParamSoloPitchBend:
+		return float32(v.soloTarget.PitchBend), false
+	case kernel.ParamSoloGlide:
+		return float32(v.soloTarget.GlideMs), false
 	default:
 		return 0, false
 	}

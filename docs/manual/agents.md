@@ -192,6 +192,12 @@ start time, new track and pattern. Apply phrase edits to the copy.
 Conducting uses `setarrangementtempo` and `setautomationpoint`. Stage uses
 `addeffect` and `setparam` for the room, sends, levels and pan.
 
+Use `rhythmfx` for [ducking and synced movement](modulation.md#rhythmic-effects)
+and `masterpolish` for [three native master inserts](../audio/mix-chain.md#master-polish).
+On `solo` tracks, automate `pitch_bend` in semitones, `glide` in ms and
+`expression` from 0 to 1. For four-operator FM patches, run
+`cicada lib show std/dx --json`.
+
 To follow a recorded phrase called `pocket`, put this intent in an edit
 envelope. Preview it with `apply` or `studio_propose` before writing.
 

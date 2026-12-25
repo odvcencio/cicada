@@ -57,6 +57,11 @@ func SoloParamsFromValues(values map[string]Value) (solo.Params, error) {
 				return params, fmt.Errorf("solo width requires a unitless value")
 			}
 			params.Width = *value.Number
+		case "pitch_bend":
+			if value.Unit != "unit" || value.Number == nil {
+				return params, fmt.Errorf("solo pitch_bend requires a number of semitones")
+			}
+			params.PitchBend = *value.Number
 		case "glide":
 			if value.Unit != "ms" || value.Number == nil || math.IsNaN(*value.Number) || math.IsInf(*value.Number, 0) {
 				return params, fmt.Errorf("solo glide requires milliseconds")

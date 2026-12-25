@@ -121,7 +121,6 @@ var HostOnly = []Descriptor{
 	{ID: "analog.release", Path: "release", Source: "release", Scope: "track", Voices: []string{"studio_analog"}, Unit: "ms", Min: 10, Max: 4000, Default: 260, Curve: "linear", DisplayStep: 1},
 	{ID: "analog.glide", Path: "glide", Source: "glide", Scope: "track", Voices: []string{"studio_analog"}, Unit: "ms", Min: 0, Max: 500, Default: 0, Curve: "linear", DisplayStep: 1},
 	{ID: "solo.model", Path: "model", Source: "model", Scope: "track", Voices: []string{"solo"}, Min: 0, Max: 6, Default: 0, Curve: "enum", Values: []string{"violin", "cello", "erhu", "mandolin", "koto", "oud", "sitar"}},
-	{ID: "solo.glide", Path: "glide", Source: "glide", Scope: "track", Voices: []string{"solo"}, Unit: "ms", Min: 0, Max: 400, Default: 35, Curve: "linear", DisplayStep: 1},
 	{ID: "fx.ampcab.model", Path: "ampcab.model", Source: "model", Scope: "global", Min: 0, Max: 5, Default: 0, Curve: "enum", Values: []string{"legacy", "twin", "tweed", "british", "modern", "svt"}},
 	{ID: "fx.ampcab.presence", Path: "ampcab.presence", Source: "presence", Scope: "global", Unit: "ratio", Min: 0, Max: 1, Default: 0.5, Curve: "linear", DisplayStep: 0.01},
 	{ID: "fx.ampcab.spring", Path: "ampcab.spring", Source: "spring", Scope: "global", Unit: "ratio", Min: 0, Max: 1, Default: 0, Curve: "linear", DisplayStep: 0.01},

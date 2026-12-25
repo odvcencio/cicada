@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/cicada/kernel"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/fx"
 	"m31labs.dev/cicada/kernel/fx/ampcab"
@@ -196,5 +197,22 @@ func TestEncodeRefusesStudioReverbAndStudioPiano(t *testing.T) {
 	limiterCfg.Track[0] = engine.TrackConfig{Kind: engine.VoiceAcid}
 	if _, err := Encode(limiterCfg); err == nil || !strings.Contains(err.Error(), "legacy limiter") {
 		t.Fatalf("expected studio limiter refusal, got: %v", err)
+	}
+}
+
+func TestEncodeRefusesStudioExciterAndSoloControls(t *testing.T) {
+	for _, id := range []kernel.ParamID{kernel.ParamSoloPitchBend, kernel.ParamSoloGlide} {
+		if !strings.Contains(PortableControlRefusal(id), "natively") {
+			t.Fatalf("no native playback guidance for parameter %d", id)
+		}
+	}
+	drive := fx.DefaultDriveParams()
+	studio := fx.DefaultDriveStudioParams()
+	studio.Mode = fx.DriveExciter
+	cfg := engine.Config{SampleRate: 48000, MaxBlock: 128, Tracks: 1, MaxVoices: 8, BPMMilli: 120000}
+	cfg.Track[0] = engine.TrackConfig{Kind: engine.VoiceAcid, InsertDrive: &drive}
+	cfg.Track[0].DriveStudio = &studio
+	if _, err := Encode(cfg); err == nil || !strings.Contains(err.Error(), "legacy drive") {
+		t.Fatalf("exciter was not refused: %v", err)
 	}
 }
