@@ -4,11 +4,24 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestWingbeatInStudioShell(t *testing.T) {
+	// GoSX leaves page scripts out of an app that is not built, so name a root with a built page runtime.
+	root := t.TempDir()
+	for _, dir := range []string{"app", "build"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "build", "bootstrap.js"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOSX_APP_ROOT", root)
 	address, client, _ := testApp(t)
 	body := getPage(t, client, address+"/studio")
 	for _, s := range []string{`aria-controls="wingbeat"`, `id="wb-frame"`, `id="wb-full"`, `id="wb-position"`, `id="wb-input"`, `id="wb-gain"`, `id="wb-record"`, `id="wb-export"`, `id="wb-separate"`, `id="wb-routing"`, `id="wb-lane-apply"`, `id="wb-punch-from"`, `id="wb-route-left"`, `id="wb-route-right"`, `id="wb-audio"`, `id="wb-recovery"`, `id="wb-recover-audio"`, `id="wb-files"`, `src="/wingbeat.js"`, `href="/wingbeat.css"`} {
