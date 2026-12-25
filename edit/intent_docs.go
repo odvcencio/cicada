@@ -531,6 +531,16 @@ var intentDocs = map[string]typeDoc{
 			"UpdateExisting": "update the named sampler for every track that uses it",
 		},
 	},
+	"MasterPolish": {
+		Meaning: "inserts gentle three-band compression, parallel high-band excitation and M/S width with mono bass before the first master limiter",
+		Notes:   "It adds three editable inserts in one step. The exciter needs the native engine.",
+		Examples: []string{
+			"{\"kind\":\"masterpolish\",\"name\":\"finish\"}",
+		},
+		Fields: map[string]string{
+			"Name": "prefix for the new _bands, _exciter and _width effects, up to 56 characters",
+		},
+	},
 	"ModulationRoute": {
 		Meaning: "adds, changes the depth of, or removes one identified route",
 		Notes:   "Source, target and mode identify a route even when a pair has both modes.",

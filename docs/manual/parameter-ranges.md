@@ -190,7 +190,7 @@ the range. Mixer settings (`level`, `pan`, sends) are described in the
 |`gain`|dB|0dB|36dB||
 |`tone`|Hz|1000Hz|20000Hz||
 |`mix`|unitless|0|1||
-|`mode`|word|-|-|`legacy`, `tape`, `console`, `tube`|
+|`mode`|word|-|-|`legacy`, `tape`, `console`, `tube`, `exciter`|
 |`head_bump`|unitless|0|1||
 |`bias`|unitless|0|1||
 |`air`|unitless|0|1||

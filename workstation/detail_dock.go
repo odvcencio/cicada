@@ -140,6 +140,9 @@ func (s *studioApp) deviceDock(ctx *server.Context, v workspace, csrf string) go
 			inserts = s.stripInsertChain(v, csrf, channel)
 		}
 		inserts = append(inserts, s.addInsert(v, csrf, channel))
+		if channel.Kind == "master" && channel.Strip.Fields["insert"].Supported && v.Edition == 2 {
+			inserts = append(inserts, s.masterPolishControls(v, csrf, channel))
+		}
 		if channel.Kind == "track" {
 			inserts = append(inserts, s.rhythmControls(v, csrf, channel, mixer), ampAutomationLinks(ctx, v.Project, channel.ID))
 		}

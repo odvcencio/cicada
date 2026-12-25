@@ -349,6 +349,7 @@ func (s *studioApp) actions() map[string]action.Handler {
 		"placement-selection": s.editPlacementSelection,
 		"timeline-time":       s.editTimelineTime,
 		"add-effect":          s.addEffect,
+		"master-polish":       s.addMasterPolish,
 		"rhythm-fx":           s.addRhythmFX,
 		"midi-learn":          s.learnPortableMIDI,
 		"midi-bind":           s.bindPortableMIDI,

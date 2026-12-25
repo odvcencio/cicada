@@ -268,7 +268,7 @@ func BuildReference(in ReferenceInputs) string {
 	page.WriteString("### Opt-in studio analog FX modes\n\n")
 	page.WriteString("- `reverb { mode = hall|plate|room|chamber|shimmer }` (`early`, `diffusion`, `mod`, `bass_decay`, `width`, `shimmer`)\n")
 	page.WriteString("- `comp { character = vca|opto|fet, sc_highpass, warmth }`\n")
-	page.WriteString("- `drive { mode = tape|console|tube, head_bump, bias, air }`\n")
+	page.WriteString("- `drive { mode = tape|console|tube|exciter, head_bump, bias, air }`\n")
 	page.WriteString("- `delay { mode = tape|bbd|duck|shimmer, mod, duck, drive, width }`\n")
 	page.WriteString("- `chorus { mode = juno|dimension|ensemble|flanger, warmth, feedback }`\n")
 	page.WriteString("- `ampcab { model = twin|tweed|british|modern|svt, presence, spring, mic }`\n")

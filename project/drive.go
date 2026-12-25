@@ -68,11 +68,11 @@ func DriveStudioFromValues(values map[string]Value) (*fx.DriveStudioParams, erro
 		switch name {
 		case "mode":
 			if value.Unit != "enum" || value.Number != nil {
-				return nil, fmt.Errorf("drive mode requires legacy, tape, console or tube")
+				return nil, fmt.Errorf("drive mode requires legacy, tape, console, tube or exciter")
 			}
 			mode, ok := fx.ParseDriveMode(value.Text)
 			if !ok {
-				return nil, fmt.Errorf("drive mode %s is not one of legacy, tape, console, tube", value.Text)
+				return nil, fmt.Errorf("drive mode %s is not one of legacy, tape, console, tube, exciter", value.Text)
 			}
 			studio.Mode = mode
 		case "head_bump":

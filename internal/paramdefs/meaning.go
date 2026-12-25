@@ -103,7 +103,7 @@ var meanings = map[string]string{
 	"fx.drive.gain":      "gain into the saturator; more gain drives it harder for more distortion",
 	"fx.drive.tone":      "cutoff of the low-pass filter after the saturator; lower values darken the distortion",
 	"fx.drive.mix":       "balance between driven (1) and dry (0) signal",
-	"fx.drive.mode":      "analog saturation topology: legacy, tape, console or tube; native only",
+	"fx.drive.mode":      "native drive mode: legacy, tape, console, tube or exciter (adds harmonics above 3 kHz)",
 	"fx.drive.head_bump": "low-end 85 Hz tape head-bump warmth boost; native only",
 	"fx.drive.bias":      "asymmetric even-harmonic bias color with DC blocking; native only",
 	"fx.drive.air":       "high-frequency analog sheen and tape rolloff balance around 6.5 kHz; native only",

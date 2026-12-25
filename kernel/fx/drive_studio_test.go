@@ -187,6 +187,7 @@ func TestDriveStudioBypassesStaticFastPath(t *testing.T) {
 
 func TestDriveStudioModesFiniteAllocFreeLatencyAndResetDeterminism(t *testing.T) {
 	configs := []DriveStudioParams{
+		{Mode: DriveExciter, Bias: 0.2, Air: 0.5},
 		{Mode: DriveTape, HeadBump: 0.5, Bias: 0.3, Air: 0.4},
 		{Mode: DriveConsole, HeadBump: 0.2, Bias: 0.2, Air: 0.65},
 		{Mode: DriveTube, HeadBump: 0.3, Bias: 0.5, Air: 0.5},
@@ -604,5 +605,51 @@ func TestDriveStudioAirAndControlsNeverSubnormal(t *testing.T) {
 	}
 	if d.studio.air != 0 {
 		t.Fatalf("studio.air did not settle to exact 0 after Air->0 automation: %g", d.studio.air)
+	}
+}
+
+func TestDriveExciterHarmonics(t *testing.T) {
+	// A single test tone isolates new harmonics from the latency-aligned dry signal.
+	const rate = 48000
+	measure := func(hz int, mix float64) (float64, float64) {
+		t.Helper()
+		d, err := NewDrive(rate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := DefaultDriveParams()
+		p.GainDB, p.ToneHz, p.Mix = 15, 18000, mix
+		if err = d.SetParamsImmediate(p); err != nil {
+			t.Fatal(err)
+		}
+		if err = d.SetStudio(DriveStudioParams{Mode: DriveExciter, Air: 0.5}); err != nil {
+			t.Fatal(err)
+		}
+		var bins [2]complex128
+		input := func(i int) float32 { return float32(0.2 * math.Sin(2*math.Pi*float64(hz*i)/rate)) }
+		for i := 0; i < rate/2; i++ {
+			l, r := d.Process(input(i), 0)
+			if r != 0 || d.Fault() {
+				t.Fatal("channel leak or fault")
+			}
+			if i < rate/4 {
+				continue
+			}
+			delta := float64(l) - float64(input(i-DriveLatencyFrames))
+			if mix == 0 && delta != 0 {
+				t.Fatalf("dry changed at frame %d", i)
+			}
+			for k := range bins {
+				bins[k] += complex(delta, 0) * cmplx.Rect(1, -2*math.Pi*float64((k+1)*hz*i)/rate)
+			}
+		}
+		return 8 * cmplx.Abs(bins[0]) / rate, 8 * cmplx.Abs(bins[1]) / rate
+	}
+	measure(4000, 0)
+	fundamental, harmonic := measure(4000, 1)
+	_, bass := measure(100, 1)
+	t.Logf("4 kHz residual %.7f, 8 kHz harmonic %.7f, 200 Hz harmonic %.7f", fundamental, harmonic, bass)
+	if !(harmonic > 0.005 && fundamental < 0.0001 && bass < 0.00001) {
+		t.Fatal("expected isolated high-band excitation")
 	}
 }

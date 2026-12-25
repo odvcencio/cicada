@@ -14,11 +14,12 @@ const (
 	DriveTape
 	DriveConsole
 	DriveTube
+	DriveExciter
 	DriveModeCount
 )
 
 // DriveModeNames maps each DriveMode value to its canonical score name.
-var DriveModeNames = [DriveModeCount]string{"legacy", "tape", "console", "tube"}
+var DriveModeNames = [DriveModeCount]string{"legacy", "tape", "console", "tube", "exciter"}
 
 // ParseDriveMode parses a studio drive mode name.
 func ParseDriveMode(name string) (DriveMode, bool) {

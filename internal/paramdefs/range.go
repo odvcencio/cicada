@@ -88,7 +88,7 @@ var HostOnly = []Descriptor{
 	{ID: "fx.comp.character", Path: "comp.character", Source: "character", Scope: "global", Min: 0, Max: 3, Default: 0, Curve: "enum", Values: []string{"clean", "vca", "opto", "fet"}},
 	{ID: "fx.comp.sc_highpass", Path: "comp.sc_highpass", Source: "sc_highpass", Scope: "global", Unit: "Hz", Min: 0, Max: 300, Default: 0, Curve: "linear", DisplayStep: 1},
 	{ID: "fx.comp.warmth", Path: "comp.warmth", Source: "warmth", Scope: "global", Unit: "ratio", Min: 0, Max: 1, Default: 0, Curve: "linear", DisplayStep: 0.01},
-	{ID: "fx.drive.mode", Path: "drive.mode", Source: "mode", Scope: "global", Min: 0, Max: 3, Default: 0, Curve: "enum", Values: []string{"legacy", "tape", "console", "tube"}},
+	{ID: "fx.drive.mode", Path: "drive.mode", Source: "mode", Scope: "global", Min: 0, Max: 4, Default: 0, Curve: "enum", Values: []string{"legacy", "tape", "console", "tube", "exciter"}},
 	{ID: "fx.drive.head_bump", Path: "drive.head_bump", Source: "head_bump", Scope: "global", Unit: "ratio", Min: 0, Max: 1, Default: 0, Curve: "linear", DisplayStep: 0.01},
 	{ID: "fx.drive.bias", Path: "drive.bias", Source: "bias", Scope: "global", Unit: "ratio", Min: 0, Max: 1, Default: 0, Curve: "linear", DisplayStep: 0.01},
 	{ID: "fx.drive.air", Path: "drive.air", Source: "air", Scope: "global", Unit: "ratio", Min: 0, Max: 1, Default: 0.5, Curve: "linear", DisplayStep: 0.01},

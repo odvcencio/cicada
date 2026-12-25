@@ -23,11 +23,12 @@ const (
 	DriveTape
 	DriveConsole
 	DriveTube
+	DriveExciter
 	DriveModeCount
 )
 
 // DriveModeNames maps each DriveMode value to its canonical score name.
-var DriveModeNames = [DriveModeCount]string{"legacy", "tape", "console", "tube"}
+var DriveModeNames = [DriveModeCount]string{"legacy", "tape", "console", "tube", "exciter"}
 
 // ParseDriveMode parses a studio drive mode name.
 func ParseDriveMode(name string) (DriveMode, bool) {
@@ -115,6 +116,16 @@ func designHeadBumpBPF(rate float64) driveBiquad {
 	}
 }
 
+// The exciter isolates the upper band before rectification and rejects
+// intermodulation products below the crossover before adding it to dry audio.
+func exciterHighpass(rate float64) driveBiquad {
+	s, c := detmath.Sincos(2 * math.Pi * 3000 / rate)
+	alpha := s / math.Sqrt2
+	a0 := 1 + alpha
+	b := (1 + c) / (2 * a0)
+	return driveBiquad{b0: b, b1: -2 * b, b2: b, a1: -2 * c / a0, a2: (1 - alpha) / a0}
+}
+
 func (f *driveBiquad) process(x float64, ch int) float64 {
 	y := float64(f.b0*x) + f.z1[ch]
 	f.z1[ch] = float64(f.b1*x) - float64(f.a1*y) + f.z2[ch]
@@ -141,6 +152,8 @@ func (f *driveBiquad) silent() bool {
 type driveStudio struct {
 	active bool
 	params DriveStudioParams
+
+	exciteIn, exciteOut driveBiquad
 
 	// Dedicated 2x oversampled downsamplers preserving exact 21-frame latency.
 	downLeft, downRight halfband.FIR
@@ -226,6 +239,13 @@ func shapeStudioSample(mode DriveMode, legacyShape DriveShape, x, pre, bias floa
 		return shapeTape(x, pre, bias)
 	case DriveConsole:
 		return shapeConsole(x, pre, bias)
+	case DriveExciter:
+		// Soft full-wave rectification makes even harmonics at zero bias.
+		// Bias adds a bounded odd component. No gain is applied to the dry path.
+		v := float64(x * pre)
+		square := float64(v * v)
+		even := square / (1 + square)
+		return float64(0.2*even) * (1 + float64(bias*float64(v/math.Sqrt(1+square))))
 	case DriveTube:
 		return shapeTube(x, pre, bias)
 	default: // DriveLegacy with analog color controls
@@ -250,6 +270,8 @@ func (d *Drive) initStudio(sampleRate int) {
 	s.tapeSoftHot = 1 - detmath.Exp(-2*math.Pi*4_200/sr)
 	s.dcCoeff = detmath.Exp(-2 * math.Pi * 15 / sr)
 	s.bumpBPF = designHeadBumpBPF(sr)
+	s.exciteIn = exciterHighpass(sr)
+	s.exciteOut = s.exciteIn
 	s.airCoeff = 1 - detmath.Exp(-2*math.Pi*6_500/sr)
 	d.buildStudioTables()
 }
@@ -262,7 +284,7 @@ func (d *Drive) buildStudioTables() {
 		sine[i] = float64(amplitude * detmath.Sin(2*math.Pi*float64(i)/1024))
 	}
 	s := &d.studio
-	for mode := DriveTape; mode < DriveModeCount; mode++ {
+	for mode := DriveTape; mode < DriveExciter; mode++ {
 		for idx := range s.table[mode] {
 			pre := detmath.Pow(10, float64(idx)*36/(32*20))
 			var mean, power float64
@@ -316,6 +338,8 @@ func (d *Drive) SetStudio(p DriveStudioParams) error {
 	s.active = true
 	s.params = p
 	if prevMode != p.Mode {
+		s.exciteIn.reset()
+		s.exciteOut.reset()
 		s.tapeEnv = stereo{}
 		s.tapeHFState = stereo{}
 	}
@@ -331,6 +355,10 @@ func (d *Drive) SetStudio(p DriveStudioParams) error {
 }
 
 func (d *Drive) studioPostForGain(mode DriveMode, gainDB float64) float64 {
+	// Excitation is an additive return, not a replacement for the input.
+	if mode == DriveExciter {
+		return 1
+	}
 	if mode == DriveLegacy {
 		return d.targetPost[d.params.Shape]
 	}
@@ -376,6 +404,8 @@ func (d *Drive) clearStudioState() {
 	s.dcIn = stereo{}
 	s.dcOut = stereo{}
 	s.bumpBPF.reset()
+	s.exciteIn.reset()
+	s.exciteOut.reset()
 	s.airLP = stereo{}
 	s.toneState = stereo{}
 	s.headBump, s.targetHeadBump = 0, 0
@@ -394,6 +424,8 @@ func (d *Drive) resetStudio() {
 	s.dcIn = stereo{}
 	s.dcOut = stereo{}
 	s.bumpBPF.reset()
+	s.exciteIn.reset()
+	s.exciteOut.reset()
 	s.airLP = stereo{}
 	s.toneState = stereo{}
 	if s.active {
@@ -417,7 +449,7 @@ func (d *Drive) studioSilent() bool {
 		s.tapeEnv == (stereo{}) &&
 		s.tapeHFState == (stereo{}) &&
 		s.airLP == (stereo{}) &&
-		s.bumpBPF.silent()
+		s.bumpBPF.silent() && s.exciteIn.silent() && s.exciteOut.silent()
 }
 
 func (d *Drive) flushStudioSubnormals() {
@@ -435,6 +467,8 @@ func (d *Drive) flushStudioSubnormals() {
 	s.dcOut.left = subnormal.Flush64(s.dcOut.left)
 	s.dcOut.right = subnormal.Flush64(s.dcOut.right)
 	s.bumpBPF.flush()
+	s.exciteIn.flush()
+	s.exciteOut.flush()
 	s.airLP.left = subnormal.Flush64(s.airLP.left)
 	s.airLP.right = subnormal.Flush64(s.airLP.right)
 	s.toneState.left = subnormal.Flush64(s.toneState.left)
@@ -476,12 +510,17 @@ func (d *Drive) processStudio(left, right float32) (float32, float32) {
 		d.position = 0
 	}
 
+	excite := s.params.Mode == DriveExciter
+	if excite {
+		x.left = s.exciteIn.process(x.left, 0)
+		x.right = s.exciteIn.process(x.right, 1)
+	}
 	var sig stereo
-	if left == 0 && right == 0 && d.zeroFrames >= halfband.Taps {
+	if x == (stereo{}) && d.zeroFrames >= halfband.Taps {
 		// FIR histories are provably zero; keep post-saturation filter tails decaying naturally.
 		sig = stereo{}
 	} else {
-		if left == 0 && right == 0 {
+		if x == (stereo{}) {
 			d.zeroFrames++
 		} else {
 			d.zeroFrames = 0
@@ -505,6 +544,10 @@ func (d *Drive) processStudio(left, right float32) (float32, float32) {
 		}
 	}
 
+	if excite {
+		sig.left = s.exciteOut.process(sig.left, 0)
+		sig.right = s.exciteOut.process(sig.right, 1)
+	}
 	// 15 Hz DC blocker removes any DC offset from asymmetric bias/triode stages.
 	dcL := sig.left - s.dcIn.left + float64(s.dcCoeff*s.dcOut.left)
 	s.dcIn.left, s.dcOut.left = sig.left, dcL
@@ -566,6 +609,10 @@ func (d *Drive) processStudio(left, right float32) (float32, float32) {
 
 	outL := float64(dry.left*(1-d.mix)) + float64(s.toneState.left*d.mix)
 	outR := float64(dry.right*(1-d.mix)) + float64(s.toneState.right*d.mix)
+	if excite {
+		outL = dry.left + float64(s.toneState.left*d.mix)
+		outR = dry.right + float64(s.toneState.right*d.mix)
+	}
 	if !finite(outL) || !finite(outR) || math.Abs(outL) > math.MaxFloat32 || math.Abs(outR) > math.MaxFloat32 {
 		d.fault = true
 		return 0, 0

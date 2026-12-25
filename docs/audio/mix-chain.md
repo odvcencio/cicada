@@ -242,6 +242,27 @@ score playback needs the companion modules connected by its host; that wiring
 is separate from native playback and Studio's saved-chain display. The master companion remains separate from core track processing.
 
 
+## Master polish
+
+Select **Master → Device → Master polish** in Studio, or pass
+`{"kind":"masterpolish","name":"finish"}` to `cicada apply`. The edit adds
+three native inserts before the first master limiter, or at the end if you
+have no limiter. Each remains editable. Undo removes all three together.
+
+- `finish_bands` compresses three bands at 1.5:1, with crossovers at 120 Hz
+  and 3 kHz, a 25 ms attack, 150 ms release and no upward compression.
+- `finish_exciter` adds a parallel harmonic signal at 15% mix. A 3 kHz
+  high-pass feeds a 2× oversampled soft rectifier. Another high-pass
+  rejects low-frequency products. The original signal stays at unity.
+- `finish_width` widens the side signal by 8%, centers bass below 120 Hz
+  and sets the mono guard to 3 dB.
+
+To use just the exciter, insert `fx shine drive { mode = exciter gain = 12dB tone = 18000Hz mix = 0.15 }`.
+`gain` drives the harmonics, `bias` adds odd harmonics, and `tone` rolls
+off the return. At zero mix you hear the dry signal with the drive’s usual
+21-frame delay. Check peak levels after adding harmonics. The chain does
+not add a limiter or set a loudness target.
+
 ## Track inserts
 
 Track inserts accept up to eight distinct named stages in authored order.

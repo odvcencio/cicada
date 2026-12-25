@@ -236,3 +236,23 @@ func (s *studioApp) addReturn(v workspace, csrf string, mixer mixerState) gosx.N
 	}
 	return gosx.El("div", gosx.Attrs(gosx.Attr("class", "mixer-add-return")), gosx.El("strong", gosx.Text("Send return")), gosx.Fragment(notes...))
 }
+
+func (s *studioApp) addMasterPolish(ctx *action.Context) error {
+	if err := actionValues(ctx); err != nil {
+		return err
+	}
+	if ctx.FormData["revision"] == "" || ctx.FormData["source_revision"] == "" {
+		return action.Error(http.StatusConflict, "Refresh Studio before changing the master.")
+	}
+	return s.submitEffect(ctx, &edit.MasterPolish{Name: strings.TrimSpace(ctx.FormData["name"])})
+}
+
+func (s *studioApp) masterPolishControls(v workspace, csrf string, channel mixerChannel) gosx.Node {
+	if len(channel.Strip.Inserts) > 13 {
+		return gosx.El("p", gosx.Text("Master polish needs three free insert slots."))
+	}
+	return gosx.El("details", gosx.El("summary", gosx.Text("Master polish")),
+		gosx.El("p", gosx.Text("Add three-band compression, a high-band exciter and M/S width with mono bass below 120 Hz. Uses the native engine. Inserts before the first limiter.")),
+		s.form(v, csrf, "mixer", "master-polish", hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
+			field("Effect name prefix", textInput("name", "finish")), submit("", "", "Add three inserts")))
+}

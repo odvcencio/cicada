@@ -157,6 +157,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"setplacementaudio":       &edits.SetPlacementAudio{Entity: "placement:foreign", Offset: func() *int64 { n := int64(0); return &n }()},
 		"addaudiotrack":           &edits.AddAudioTrack{Name: "vox"},
 		"setparam":                &edits.SetParam{Entity: "param:lead.level", Value: json.RawMessage(`-3`)},
+		"masterpolish":            &edits.MasterPolish{Name: "finish"},
 		"addeffect":               &edits.AddEffect{Name: "grit", EffectKind: "drive"},
 		"removeeffect":            &edits.RemoveEffect{Name: "grit"},
 		"addbus":                  &edits.AddBus{Name: "submix"},
@@ -405,6 +406,11 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 					case "setautomationpoint", "spliceautomationlane":
 						if err != nil || result == nil || !bytes.HasPrefix(result.Source, main) || len(result.Files) != 0 || !bytes.Contains(result.Source, []byte("automate lead.level")) {
 							t.Fatalf("new entry automation changed a referenced declaration: %v %v", result != nil, err)
+						}
+					case "masterpolish":
+						header, comments, _ := bytes.Cut(main, []byte(newline))
+						if err != nil || result == nil || len(result.Files) != 0 || !bytes.HasPrefix(result.Source, header) || !bytes.Contains(result.Source, bytes.TrimSpace(comments)) || !bytes.Contains(result.Source, []byte("finish_bands -> finish_exciter -> finish_width")) {
+							t.Fatalf("master chain changed another file: %v %v", result != nil, err)
 						}
 					case "addmodulator", "rhythmfx":
 						if err != nil || result == nil || !bytes.HasPrefix(result.Source, main) || len(result.Files) != 0 || !bytes.Contains(result.Source, []byte("lfo drift")) {

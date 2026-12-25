@@ -247,3 +247,13 @@ func TestRhythmControls(t *testing.T) {
 		t.Error("self sidechain offered")
 	}
 }
+
+func TestMasterPolishControls(t *testing.T) {
+	s := new(studioApp)
+	html := gosx.RenderHTML(s.masterPolishControls(workspace{Edition: 2}, "csrf", mixerChannel{}))
+	for _, want := range []string{"/__actions/master-polish", "native engine", "three inserts", `name="name" value="finish"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %q in %s", want, html)
+		}
+	}
+}
