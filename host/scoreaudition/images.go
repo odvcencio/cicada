@@ -69,6 +69,9 @@ func (a *Analysis) Images() (map[string][]byte, error) {
 // full resolution, each at most maxWidth wide. A maxWidth of zero or less
 // keeps one full-resolution strip of each.
 func (a *Analysis) Pictures(maxWidth int) (map[string][]byte, []Picture, error) {
+	if len(a.specRows) == 0 {
+		return nil, nil, fmt.Errorf("spectrogram rows were not retained; analyze with pictures enabled")
+	}
 	out := map[string][]byte{}
 	var list []Picture
 	add := func(name, kind string, img *image.NRGBA, b0, b1 int, scaled bool) error {

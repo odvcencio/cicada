@@ -7,7 +7,7 @@
  *   (or: node workstation/browser/placements.test.cjs --write-fixture <new-score>)
  * ./build/cicada studio <new-score> --audio null --listen 127.0.0.1:8190 > <startup-log>
  * CICADA_STUDIO_URL=http://127.0.0.1:8190 CICADA_STUDIO_STARTUP_LOG=<startup-log> \
- *   node workstation/browser/edit-undo-benchmark.cjs
+ *   node workstation/browser/edit-undo-benchmark.cts
  *
  * A Studio accepts one owner claim (owner-session.cjs), and the run edits the
  * score, so start a fresh Studio on a fresh fixture for each run.
@@ -64,6 +64,11 @@ function installActionProbe() {
   const probe = {result: null, navTimes: [], longTasks: []};
   let armed = null;
   let sample = null;
+  // A selector can also match a copy in a closed dock or dialog. Use the
+  // visible copy for both the initial revision and subsequent confirmation.
+  const visibleMatch = selector => selector
+    ? [...document.querySelectorAll(selector)].find(el => el.checkVisibility({checkVisibilityCSS: true}) && el.getClientRects().length) ?? null
+    : null;
   try { performance.setResourceTimingBufferSize(2000); } catch {}
   try {
     new PerformanceObserver(list => {
@@ -84,7 +89,7 @@ function installActionProbe() {
       probe.mutations.push(at);
       // The first mutation batch after which the confirm check holds: the DOM
       // carries the saved state here, before the next frame can show it.
-      if (sample && probe.domConfirmed == null && isConfirmed(sample.selector ? document.querySelector(sample.selector) : null)) probe.domConfirmed = at;
+      if (sample && probe.domConfirmed == null && isConfirmed(visibleMatch(sample.selector))) probe.domConfirmed = at;
     })
       .observe(document, {subtree: true, childList: true, attributes: true});
   } catch {}
@@ -189,7 +194,7 @@ function installActionProbe() {
     sample.last = now;
     for (const key of Object.keys(sample.obs)) if (!(key in sample.pub)) sample.pub[key] = now;
     if ('confirm' in sample.pub) return finish();
-    const el = sample.selector ? document.querySelector(sample.selector) : null;
+    const el = visibleMatch(sample.selector);
     if (!('pending' in sample.obs)) {
       const marker = pendingMarker(el, sample.base);
       if (marker) { sample.obs.pending = now; sample.cb.pending = performance.now(); sample.pendingName = marker; }
@@ -204,7 +209,7 @@ function installActionProbe() {
 
   function begin(event, spec) {
     armed = null;
-    const el = spec.selector ? document.querySelector(spec.selector) : null;
+    const el = visibleMatch(spec.selector);
     sample = {
       kind: spec.kind, selector: spec.selector, pendingSelector: spec.pendingSelector, active: spec.active, param: spec.param, key: spec.key,
       start: event.timeStamp || performance.now(), last: null, frames: [], obs: {}, pub: {}, cb: {},
@@ -295,7 +300,7 @@ async function useDraw(page) {
 async function selectNote(page) {
   const selector = await page.evaluate(panel => {
     const cells = [...document.querySelectorAll(`${panel} .roll-row .roll-cell[data-active="false"]`)];
-    const visible = cells.filter(cell => cell.getClientRects().length);
+    const visible = cells.filter(cell => cell.checkVisibility({checkVisibilityCSS: true}) && cell.getClientRects().length);
     const cell = visible.find(candidate => {
       const box = candidate.getBoundingClientRect();
       const grid = candidate.closest('.piano-roll')?.getBoundingClientRect();
@@ -319,7 +324,7 @@ const chord = {type: 'keydown', code: 'KeyZ', ctrlOrMeta: true};
 // (the scene fixture), fall back to the Clip dock's pattern list and say so.
 async function selectionTargets(page) {
   return page.evaluate(() => {
-    const visible = el => el.getClientRects().length > 0;
+    const visible = el => el.checkVisibility({checkVisibilityCSS: true}) && el.getClientRects().length > 0;
     const find = (selector, param, label) => {
       const seen = new Map();
       for (const a of document.querySelectorAll(selector)) {
@@ -333,8 +338,10 @@ async function selectionTargets(page) {
       ...find('#view-panel-arrange a.placement-select', 'placement', 'arrange placement'),
       ...find('#view-panel-arrange a.timeline-clip', 'pattern', 'arrange clip'),
     ];
-    if (arrange.length >= 2) return arrange.slice(0, 2);
-    return find('a.pattern-choice', 'pattern', 'clip-dock pattern').slice(0, 2);
+    const targets = arrange.length >= 2 ? arrange : find('a.pattern-choice', 'pattern', 'clip-dock pattern');
+    // Start with a different selection so the first click performs navigation.
+    const current = new URL(location.href).searchParams;
+    return targets.slice(0, 2).sort((a, b) => Number(current.get(a.param) === a.key) - Number(current.get(b.param) === b.key));
   });
 }
 
@@ -403,7 +410,7 @@ async function run() {
       const edit = (kind, active, input, route, interact, pendingSelector) =>
         measure(page, {kind: 'edit', selector, pendingSelector, active: String(active), input, route}, interact);
 
-      const drawn = await edit('draw', true, {type: 'pointerdown'}, '/__actions/pattern', () => page.locator(selector).click());
+      const drawn = await edit('draw', true, {type: 'pointerdown'}, '/__actions/pattern', () => page.locator(selector + ':visible').first().click());
       const edited = await json(page, origin, '/api/state');
       assert.notEqual(edited.source, original.source, 'Draw did not change saved source');
       assert.ok(edited.revision && edited.revision !== restored.revision, 'Draw did not change revision');
@@ -458,7 +465,7 @@ async function run() {
       for (let index = 0; index < warmups + trials; index++) {
         const target = targets[index % 2];
         const picked = await measure(page, {kind: 'select', selector: target.selector, param: target.param, key: target.key,
-          input: {type: 'pointerdown'}}, () => page.locator(target.selector).first().click());
+          input: {type: 'pointerdown'}}, () => page.locator(target.selector + ':visible').first().click());
         assert.deepEqual(errors, []);
         if (index >= warmups) selections.push(picked);
       }

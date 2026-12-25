@@ -137,7 +137,7 @@ func setMIDIMapping(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = stageProjectSource(ctx, path, before, after), nil
+	ctx.Source = stageProjectSource(ctx, path, before, after)
 	ctx.SetLabel("MIDI · learned " + in.Port)
 	return nil
 }

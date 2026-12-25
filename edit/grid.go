@@ -171,7 +171,7 @@ func editGrid(ctx *Context, intent Intent) error {
 		return err
 	}
 	if !bytes.Equal(source, ctx.Source) {
-		ctx.Source, ctx.plan = source, nil
+		ctx.Source = source
 	}
 	var updated []byte
 	what := "toggled"
@@ -197,7 +197,7 @@ func editGrid(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	if lane != "" {
 		ctx.SetLabel(fmt.Sprintf("Grid · %s / %s step %d %s", pattern, lane, index+1, what))
 	} else {

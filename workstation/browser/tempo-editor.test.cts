@@ -29,11 +29,19 @@ test('tempo forms move, change and remove steps with history, source conflicts, 
   for(const [name,value]of Object.entries(values))await form.locator(`[name="${name}"]`).fill(value);
   await ready();
   // Undo can finish before the shell schedules its idle read. That read also
-  // blocks tempo edits. Wait for its regions, excluding the Code pane and
-  // remounts which refresh only on reveal (shellRegions, regionsStale).
-  await page.waitForFunction(()=>!document.querySelector(
-   '#studio-shell[aria-busy=true],#studio-shell [data-region-stale]:not([data-region-reload]):not([data-update-region="code"])'
-  ));
+  // blocks tempo edits. Wait for the visible regions requested by shellRegions
+  // in regionsVisibleStale mode. Hidden panes keep their old revisions until
+  // opened. Match shellVisible by checking the parent, as wrappers have no box.
+  await page.waitForFunction(()=>{
+   if(document.querySelector('#studio-shell[aria-busy=true]'))return false;
+   const stale=document.querySelectorAll('#studio-shell [data-update-region][data-region-stale]:not([data-region-reload])');
+   return !Array.from(stale).some(region=>{
+    for(let parent=region.parentElement;parent;parent=parent.parentElement){
+     if(parent.hidden || (parent instanceof HTMLDetailsElement && !parent.open))return false;
+    }
+    return !!region.parentElement?.getClientRects().length;
+   });
+  });
   const reply=page.waitForResponse(r=>new URL(r.url()).pathname==='/__actions/arrange'&&r.request().method()==='POST');
   const action=form.getByRole('button',{name:label,exact:true});
   if(label==='Save tempo step')await action.press('Enter');else await action.click();

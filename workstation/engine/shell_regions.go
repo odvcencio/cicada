@@ -45,3 +45,49 @@ var shellPatchOrder = []string{
 	"browser-instruments", "browser-generate", "browser-takes", "browser-sampler",
 	"code", "dialog-history", "dialog-audio", "dialog-export",
 }
+
+// During a stream of note edits, confirm the clip and the controls needed for
+// the next gesture first. Other views remain explicitly stale under rule R1.
+// The normal idle read coalesces their refreshes and a submit from a stale
+// region still has to refresh before it can write.
+var clipPatchOrder = []string{"dock-clip", "actions", "dock-header", "status", "transport", "tempo", "project"}
+
+// Only the most recent known note change and its matching Undo/Redo can use
+// the short list. Undoing further back can change arbitrary parts of the song.
+type clipHistory struct {
+	before, after string
+}
+
+func (h clipHistory) matches(target, action, revision string) bool {
+	switch target {
+	case "/__actions/pattern":
+		switch action {
+		case "pitch", "toggle", "step", "chord", "performed-gesture", "performed-gesture-batch":
+			return true
+		}
+	case "/__actions/undo":
+		return h.after != "" && h.after == revision
+	case "/__actions/redo":
+		return h.before != "" && h.before == revision
+	}
+	return false
+}
+
+func (h clipHistory) recorded(target, action, before, after string) clipHistory {
+	if before == "" || after == "" || before == after || !h.matches(target, action, before) {
+		return clipHistory{}
+	}
+	switch target {
+	case "/__actions/pattern":
+		return clipHistory{before: before, after: after}
+	case "/__actions/undo":
+		if after == h.before {
+			return h
+		}
+	case "/__actions/redo":
+		if after == h.after {
+			return h
+		}
+	}
+	return clipHistory{}
+}

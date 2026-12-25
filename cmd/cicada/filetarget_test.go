@@ -7,6 +7,35 @@ import (
 	"testing"
 )
 
+func TestStudioAuxiliaryUndoDistinguishesEmptyAndAbsent(t *testing.T) {
+	isolateState(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cicada.sum")
+	create := studioAuxiliaryFile{Path: path, After: []byte{}, Mode: 0600}
+	if err := studioWriteAuxiliaryFile(create); err != nil {
+		t.Fatal(err)
+	}
+	if err := studioWriteAuxiliaryFile(create); err == nil {
+		t.Fatal("an empty file is not an absent file")
+	}
+	undo := studioAuxiliaryFile{Path: path, Before: []byte{}, Mode: 0600}
+	if err := studioWriteAuxiliaryFile(undo); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("undo left auxiliary or recovery files in the project: %v %v", entries, err)
+	}
+	if err := os.WriteFile(path, []byte("outside edit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := studioWriteAuxiliaryFile(undo); err == nil {
+		t.Fatal("undo removed a newer version")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "outside edit" {
+		t.Fatalf("newer version was lost: %q %v", data, err)
+	}
+}
+
 func TestScoreWritersPreserveSymlinkTargets(t *testing.T) {
 	before, after := []byte("before\n"), []byte("after\n")
 	writers := map[string]func(string) error{

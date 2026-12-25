@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"m31labs.dev/cicada/render"
 )
@@ -32,14 +33,21 @@ func compareSetCommand(args []string, stdout, stderr io.Writer) int {
 	lufs := fs.Float64("lufs", -14, "integrated loudness target (LUFS)")
 	ceiling := fs.Float64("true-peak", -1, "true-peak ceiling (dBTP)")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
+	// Also accept a leading score as other commands do. flag stops at a positional
+	// argument, so take that score out before parsing any trailing flags.
+	var path string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		path, args = args[0], args[1:]
+	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 1 {
+	if path == "" && fs.NArg() == 1 {
+		path = fs.Arg(0)
+	} else if path == "" || fs.NArg() != 0 {
 		fmt.Fprintln(stderr, "usage: cicada compare-set [-o dir] [-json] <score>")
 		return 2
 	}
-	path := fs.Arg(0)
 	dir := *outDir
 	if dir == "" {
 		dir = *outDirLong

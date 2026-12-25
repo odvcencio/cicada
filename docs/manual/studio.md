@@ -245,13 +245,15 @@ supports Undo. The **Placement list** shows exact starts and exclusive ends;
 sub-sixteenth boundaries retain their exact ticks. Content links open the
 pattern or clip editor. Returning from Score reads the current saved project.
 
-For a named placement of a step pattern with a complete pattern boundary
-inside it, open **Split placement** in its inspector. Choose a position at a pattern-length boundary strictly between its
-start and end. For long placements the picker shows the first 128 boundaries.
-Studio compares the original and split renders before saving and refuses the
-edit if the sound would change. Audio clips and performed-note patterns are not
-split by this control. A successful split is one Undo step; a changed project
-or placement must be refreshed before retrying.
+Open **Split placement** in the placement inspector. For step and performed-note
+patterns, choose a pattern-length boundary strictly between the start and end.
+The picker shows the first 128 boundaries. Studio compares the original and
+split renders before saving and refuses the edit if the sound would change.
+For an audio clip, enter a whole tick inside the placement. Studio refuses cuts
+inside the fade-in or beyond the recording. The split is continuous within one
+source frame and is exact when the render rate matches the recording rate.
+A successful split is one Undo step. Refresh a changed project or placement
+before retrying.
 
 With a placement inspected in Arrange, **Command-D** on Mac (**Control-D**
 elsewhere) duplicates it after the existing placements on its track.
@@ -512,6 +514,14 @@ acid, or drum pattern type, including a custom kit's lanes. Choose a scene to
 create and assign together in one Undo step, or **Library only** to leave the
 arrangement unchanged. The new grid opens immediately for editing. An authored
 instrument's card also offers **Create pattern** for that track.
+
+**Generate pattern** uses the song's key, scale, and meter. Choose **New idea**
+for a fresh pattern, **Keep source rhythm** to reuse the onsets and velocities
+of a sixteenth-note source, or **Add a final-beat fill** to replace the last
+beat. Pitches are generated in the song's key. **New variation** changes the
+seed. Preview or loop the idea before keeping it. Keeping creates an editable
+pattern and leaves existing patterns unchanged. Source rhythms are copied into
+the preview, so later source edits do not change the generated idea.
 
 **Start with** keeps the grid empty or fills it with an editable idea: a
 **Pulse**, an **Arpeggio**, **Held chords** for a polyphonic instrument, or a
@@ -1279,6 +1289,14 @@ number of takes, up to 16. Keep the same seed and controls to reproduce
 a take. Variation at zero makes every take identical. See the
 [batch commands](agents.md#game-sound-banks) to regenerate a bank.
 
+To put a sound on the timeline, choose a placement name, an audio track
+and a start such as `@3.1.1` under **Place in arrangement**. Choose
+**Keep in song**. Studio saves the selected take as a stereo WAV in
+`audio/prints` with a copy of its settings. A scene song converts to an
+arrangement in the same edit. **Undo** restores the score. The WAV stays
+available for **Redo**. To retrieve the settings, select the print in
+**Recover recipe from a local WAV** and choose **Recover settings**.
+
 **Download crowd vocal template** opens up a separate recording project.
 Save the score, open it in Studio and choose **Record & comp vocals**.
 Use the two synthesized vowel tracks as timing guides. Record the caller,
@@ -1368,8 +1386,15 @@ of the instrument or rack. By default the desk uses the track name.
 | **Change voice** | Attaches a local copy of the instrument and sets its four tone controls. Keeps the existing mixer and patterns. |
 | **Append effects** | Adds the inserts after existing effects and creates independent returns for enabled sends. Keeps the existing voice, level and pan. |
 
-The audition notes, tempo and master chain stay out of your session. On
-the review screen, inspect the score changes. Confirm any settings that
+By default the desk leaves the phrase and mastering chain behind. Select
+**Keep the two-bar audition phrase** to add editable notes at the end of the
+song. The phrase's timing is scaled to fit two bars of the song's meter,
+with pitches and velocities preserved. In an arrangement the phrase starts on
+a bar boundary after the last clip. The song keeps its tempo. For a patch
+with mastering enabled, you can also append the desk's mastering chain
+after the current master inserts. This affects the whole mix.
+
+On the review screen, inspect the score changes. Confirm any settings that
 must be removed or changes to how the notes play. **Keep editing** takes
 you back without writing. **Apply to session** saves one edit and opens
 the destination in Device. **Undo** restores the previous score.
@@ -1391,8 +1416,11 @@ They leave the saved score and audio unchanged.
 
 #### Compare a mix with a reference
 
-Open **Master check** and select your stereo WAV. Optionally select a
-reference. Studio sends the files to the current Studio server for analysis.
+Open **Master check** and select your stereo WAV, or choose **Analyze
+latest export** to check a completed Studio mix. If the saved song has
+changed since that export, render it again first. Either way, you can
+add a reference WAV. Studio sends uploaded files to the current Studio
+server for analysis.
 Each file can be up to 64 MiB at 44.1, 48 or 96 kHz. The two files can
 have different lengths or sample rates.
 
@@ -1434,9 +1462,11 @@ time windows to find abrupt level changes. For larger WAV files use the
    recordings beside it. To reopen, select the JSON and WAV files together.
    To replace a performance, substitute a WAV with the same filename.
 
-Vocal Studio works separately from the open song. Files go to the Studio
-server for rendering. To map several pitches and intensities to a single voice,
-see [vocal sessions](agents.md#vocal-sessions).
+Preview sends the files to the Studio server for rendering and leaves the
+song untouched. **Keep in song** places the stereo mix in the arrangement
+with its session JSON inside the WAV. Use **Recover settings** to retrieve
+the session. Keep the source takes so you can edit it again. For several
+pitches and intensities per voice, see [vocal sessions](agents.md#vocal-sessions).
 
 ### Sing through the vocoder
 
@@ -1458,9 +1488,10 @@ Live monitoring needs the native audio engine with input support. For a
 take you already recorded, select it in **Takes** and choose **Vocode
 whole take**. Change the settings and choose **Update preview** to
 compare both players. **Save processed WAV** uses the current controls
-and leaves the original take intact. To use the effect in your song, save
-the WAV in your project and choose **Takes → Place a stereo WAV** on a
-new audio track. The take preview limit is 8,388,608
+and leaves the original take intact. **Keep in song** places the last
+updated preview with its settings. Update the preview after adjusting
+controls so the saved effect matches what you hear. The take preview
+limit is 8,388,608
 frames, about 175 seconds at 48 kHz.
 
 For a file or a layered arrangement, open **Vocal Studio**. Select the
@@ -1841,7 +1872,7 @@ History changes also check the disk revision.
 Open **Takes → Place a stereo WAV** to add a project-relative WAV to the
 timeline. Choose an audio track name and the start position. Studio pins
 the file by SHA-256 and sets the clip length using the song's tempo changes.
-Use this for a [frozen CLAP instrument](exporting.md#freeze-a-clap-instrument)
+Use this for a [standalone plugin render](exporting.md#freeze-a-clap-or-vst3-plugin)
 or other rendered stems alongside their editable parts.
 
 **Audio** names the selected microphone and playback output and explains missing

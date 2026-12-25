@@ -216,9 +216,10 @@ func ToSource(p *Project) ([]byte, error) {
 			slots[*id] = index
 		}
 	}
+	acidOnly := acidOnlyPatterns(p)
 	for _, pattern := range p.Patterns {
 		slot, assigned := slots[pattern.ID]
-		source, err := patternSource(pattern, slot, assigned && !automatic[pattern.ID], projectPatternUsedOnlyByAcid(p, pattern.ID), p.Seed)
+		source, err := patternSource(pattern, slot, assigned && !automatic[pattern.ID], acidOnly[pattern.ID], p.Seed)
 		if err != nil {
 			return nil, err
 		}
@@ -1124,8 +1125,9 @@ func normalizeProjectMeaning(source *Project) Project {
 		m.panSet, m.muteSet, m.soloSet, m.wireV2 = false, false, false, true
 	}
 	p.Patterns = append([]Pattern(nil), source.Patterns...)
+	acidOnly := acidOnlyPatterns(source)
 	for i := range p.Patterns {
-		if p.Patterns[i].Kind == "notes" && projectPatternUsedOnlyByAcid(source, p.Patterns[i].ID) {
+		if p.Patterns[i].Kind == "notes" && acidOnly[p.Patterns[i].ID] {
 			p.Patterns[i].Kind = "acid"
 		}
 	}

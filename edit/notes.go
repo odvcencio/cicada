@@ -646,7 +646,7 @@ func editGridNotes(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(notesLabel(ctx.MeterMap(), id, in, count))
 	return nil
 }

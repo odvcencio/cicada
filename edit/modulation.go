@@ -237,7 +237,7 @@ func editModulator(ctx *Context, intent Intent) error {
 			if err != nil {
 				return err
 			}
-			ctx.Source, ctx.plan = stageProjectSource(ctx, path, before, after), nil
+			ctx.Source = stageProjectSource(ctx, path, before, after)
 			ctx.SetLabel("Modulation · " + in.Operation + " " + in.Source)
 			return nil
 		}
@@ -294,7 +294,6 @@ func addModulator(ctx *Context, intent Intent) error {
 	}
 	nl := Newline(ctx.Source)
 	ctx.Source = append(append([]byte(nil), ctx.Source...), []byte(nl+text+nl)...)
-	ctx.plan = nil
 	ctx.SetLabel("Modulation · added " + in.Name)
 	return nil
 }
@@ -323,7 +322,6 @@ func editModulationRoute(ctx *Context, intent Intent) error {
 		}
 		nl := Newline(ctx.Source)
 		ctx.Source = append(append([]byte(nil), ctx.Source...), []byte(nl+text+nl)...)
-		ctx.plan = nil
 		ctx.SetLabel("Modulation · added route")
 		return nil
 	}
@@ -391,7 +389,7 @@ func editModulationRoute(ctx *Context, intent Intent) error {
 			if err != nil {
 				return err
 			}
-			ctx.Source, ctx.plan = stageProjectSource(ctx, path, before, after), nil
+			ctx.Source = stageProjectSource(ctx, path, before, after)
 			ctx.SetLabel("Modulation · " + in.Operation + " route")
 			return nil
 		}

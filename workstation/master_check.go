@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"net/http"
@@ -18,9 +19,8 @@ const (
 	masterCheckMaxRequestBytes = 2*masterCheckMaxFileBytes + (1 << 20)
 )
 
-// masterCheckPage analyzes only the uploaded WAVs. It does not read a path
-// from the server or change the score, mix, or exported files. The route is
-// protected by Studio's session and CSRF middleware.
+// Master Check accepts uploaded WAVs or a delivery from the private export
+// service. A posted delivery ID is never interpreted as a filesystem path.
 func (s *studioApp) masterCheckPage(ctx *server.Context) gosx.Node {
 	ctx.NoStore()
 	ctx.SetLanguage("en")
@@ -33,64 +33,54 @@ func (s *studioApp) masterCheckPage(ctx *server.Context) gosx.Node {
 	target, ceiling := "-14", "-1"
 	var report, reference *mastercheck.Report
 	var name, refName string
+	var latestExport *exportView
+	if s.backend != nil {
+		if status, err := s.currentExport(r.Context()); err == nil {
+			latestExport = &status
+		}
+	}
 	var problem gosx.Node
 	if r.Method == http.MethodPost {
 		fail := func(status int, message string) {
 			ctx.SetStatus(status)
 			problem = toolStatus(message)
 		}
-		switch {
-		case r.ContentLength > masterCheckMaxRequestBytes:
-			fail(http.StatusRequestEntityTooLarge, "Choose a stereo WAV up to 64 MiB.")
-		default:
-			if r.MultipartForm == nil {
-				fail(http.StatusBadRequest, "Could not read the upload. Choose a stereo WAV up to 64 MiB.")
-				break
-			}
-			target, ceiling = r.PostFormValue("target_lufs"), r.PostFormValue("ceiling_dbtp")
-			if len(target) > 32 || len(ceiling) > 32 {
-				target, ceiling = "-14", "-1"
-				fail(http.StatusUnprocessableEntity, "Enter a finite loudness target and peak ceiling.")
-				break
-			}
+		export := r.PostFormValue("analyze_export") == "latest"
+		target, ceiling = r.PostFormValue("target_lufs"), r.PostFormValue("ceiling_dbtp")
+		if len(target) > 32 || len(ceiling) > 32 {
+			target, ceiling = "-14", "-1"
+			fail(http.StatusUnprocessableEntity, "Enter a finite loudness target and peak ceiling.")
+		} else {
 			t, errT := strconv.ParseFloat(target, 64)
 			c, errC := strconv.ParseFloat(ceiling, 64)
-			if errT != nil || errC != nil || math.IsNaN(t) || math.IsInf(t, 0) || math.IsNaN(c) || math.IsInf(c, 0) ||
-				t < -120 || t > 0 || c < -120 || c > 0 {
+			switch {
+			case r.ContentLength > masterCheckMaxRequestBytes:
+				fail(http.StatusRequestEntityTooLarge, "Choose a stereo WAV up to 64 MiB.")
+			case r.MultipartForm == nil:
+				fail(http.StatusBadRequest, "Could not read the upload. Choose a stereo WAV up to 64 MiB.")
+			case errT != nil || errC != nil || math.IsNaN(t) || math.IsInf(t, 0) || math.IsNaN(c) || math.IsInf(c, 0) || t < -120 || t > 0 || c < -120 || c > 0:
 				fail(http.StatusUnprocessableEntity, "Enter a loudness target and peak ceiling between -120 and 0.")
-				break
-			}
-			uploads := r.MultipartForm.File
-			if len(uploads["wav"]) != 1 || len(uploads["reference"]) > 1 {
+			case len(r.MultipartForm.File["reference"]) > 1 || !export && len(r.MultipartForm.File["wav"]) != 1:
 				fail(http.StatusUnprocessableEntity, "Choose a stereo WAV and at most one reference WAV.")
-				break
-			}
-			read := func(key string) (*mastercheck.Report, string, error) {
-				header := uploads[key][0]
-				if header.Size > masterCheckMaxFileBytes {
-					return nil, "", fmt.Errorf("choose a stereo WAV up to 64 MiB")
+			default:
+				var err error
+				if export {
+					var code int
+					report, name, code, err = s.analyzeExport(r, latestExport, t, c)
+					if err != nil {
+						fail(code, err.Error())
+					}
+				} else {
+					report, name, err = analyzeMasterUpload(r, "wav", t, c)
+					if err != nil {
+						fail(http.StatusUnprocessableEntity, err.Error())
+					}
 				}
-				file, err := header.Open()
-				if err != nil {
-					return nil, "", fmt.Errorf("could not open the uploaded WAV")
-				}
-				defer file.Close()
-				result, err := mastercheck.Analyze(r.Context(), file, t, c)
-				if err != nil {
-					return nil, "", err
-				}
-				return &result, header.Filename, nil
-			}
-			var err error
-			report, name, err = read("wav")
-			if err != nil {
-				fail(http.StatusUnprocessableEntity, err.Error())
-				break
-			}
-			if len(uploads["reference"]) == 1 {
-				reference, refName, err = read("reference")
-				if err != nil {
-					fail(http.StatusUnprocessableEntity, "Reference WAV rejected. "+err.Error())
+				if err == nil && len(r.MultipartForm.File["reference"]) == 1 {
+					reference, refName, err = analyzeMasterUpload(r, "reference", t, c)
+					if err != nil {
+						fail(http.StatusUnprocessableEntity, "Reference WAV rejected. "+err.Error())
+					}
 				}
 			}
 		}
@@ -110,11 +100,89 @@ func (s *studioApp) masterCheckPage(ctx *server.Context) gosx.Node {
 	if report != nil {
 		results = masterCheckResults(*report, name, reference, refName)
 	}
+	var latestForm gosx.Node
+	if latestExport != nil {
+		latestForm = masterCheckExportForm(r, *latestExport)
+	}
 	return studioToolPage("Master check", studioToolBack(r),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "master-check")),
 			gosx.El("p", gosx.Text("Check your mix or compare it with a reference. Use stereo WAVs up to 64 MiB each at 44.1, 48 or 96 kHz. Studio leaves the files and session unchanged.")),
-			problem, form, results,
+			problem, latestForm, form, results,
 			gosx.El("a", gosx.Attrs(gosx.Attr("href", productionPath)), gosx.Text("Return to Sound desk"))))
+}
+
+func analyzeMasterUpload(r *http.Request, key string, target, ceiling float64) (*mastercheck.Report, string, error) {
+	header := r.MultipartForm.File[key][0]
+	if header.Size > masterCheckMaxFileBytes {
+		return nil, "", fmt.Errorf("choose a stereo WAV up to 64 MiB")
+	}
+	file, err := header.Open()
+	if err != nil {
+		return nil, "", fmt.Errorf("could not open the uploaded WAV")
+	}
+	defer file.Close()
+	result, err := mastercheck.Analyze(r.Context(), file, target, ceiling)
+	if err != nil {
+		return nil, "", err
+	}
+	return &result, header.Filename, nil
+}
+
+func (s *studioApp) analyzeExport(r *http.Request, status *exportView, target, ceiling float64) (*mastercheck.Report, string, int, error) {
+	if status == nil {
+		return nil, "", http.StatusBadGateway, fmt.Errorf("could not check the latest Studio export")
+	}
+	id := exportArtifactID(*status)
+	switch {
+	case id == "" || status.Revision == "" || status.SourceRevision == "" || status.CurrentSourceRevision == "" || !exportArtifactAvailable(*status):
+		return nil, "", http.StatusNotFound, fmt.Errorf("there is no verifiable Studio export to analyze yet")
+	case r.PostFormValue("artifact_id") != id || r.PostFormValue("artifact_revision") != status.Revision || r.PostFormValue("artifact_source_revision") != status.SourceRevision:
+		return nil, "", http.StatusConflict, fmt.Errorf("the export changed. Refresh Master check and analyze the latest export again")
+	case status.SourceRevision != status.CurrentSourceRevision:
+		return nil, "", http.StatusConflict, fmt.Errorf("this export is from an earlier saved score. Render the latest score first")
+	}
+	data, code, err := s.exportAudioBytes(r.Context(), id)
+	if err != nil {
+		return nil, "", code, err
+	}
+	result, err := mastercheck.Analyze(r.Context(), bytes.NewReader(data), target, ceiling)
+	if err != nil {
+		return nil, "", http.StatusUnprocessableEntity, err
+	}
+	name := status.FileName
+	if name == "" {
+		name = "Studio export.wav"
+	}
+	return &result, name, http.StatusOK, nil
+}
+
+func masterCheckExportForm(r *http.Request, status exportView) gosx.Node {
+	id := exportArtifactID(status)
+	if id == "" || status.SourceRevision == "" {
+		return gosx.Fragment()
+	}
+	stale := status.SourceRevision != status.CurrentSourceRevision
+	message := "Analyze the latest completed Studio export. Optionally compare it with a reference WAV."
+	if stale {
+		message = "This export belongs to an earlier saved score. Render the latest score before analyzing it as current."
+	} else if !exportArtifactAvailable(status) {
+		message = "The latest Studio export is not ready to analyze."
+	}
+	button := gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("disabled", stale || !exportArtifactAvailable(status))), gosx.Text("Analyze latest export"))
+	return gosx.El("section", gosx.Attrs(gosx.Attr("class", "master-check-export")),
+		gosx.El("h2", gosx.Text("Studio export")),
+		gosx.El("p", gosx.Text(message)),
+		gosx.El("p", gosx.Attrs(gosx.Attr("class", "master-file")), gosx.Text(id+" · score revision "+status.SourceRevision)),
+		gosx.El("form", gosx.Attrs(gosx.Attr("method", "post"), gosx.Attr("action", masterCheckPath), gosx.Attr("enctype", "multipart/form-data"), gosx.Attr("class", "master-check-form"), gosx.BoolAttr("data-gosx-native")),
+			hidden("csrf_token", session.Token(r)),
+			hidden("analyze_export", "latest"),
+			hidden("artifact_id", id),
+			hidden("artifact_revision", status.Revision),
+			hidden("artifact_source_revision", status.SourceRevision),
+			field("Reference WAV (optional)", gosx.El("input", gosx.Attrs(gosx.Attr("type", "file"), gosx.Attr("name", "reference"), gosx.Attr("accept", ".wav,audio/wav,audio/x-wav")))),
+			field("Target loudness (LUFS)", numberInput("target_lufs", "-14", "-120", "0")),
+			field("True peak ceiling (dBTP)", numberInput("ceiling_dbtp", "-1", "-120", "0")),
+			button))
 }
 
 func masterCheckNumber(v *float64, unit string) string {

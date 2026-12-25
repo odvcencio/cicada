@@ -281,7 +281,7 @@ CICADA_BENCH_REPORT ?= build/studio-latency.json
 export CICADA_BENCH_REPORT
 test-studio-latency:
 	mkdir -p $(dir $(CICADA_BENCH_REPORT))
-	CICADA_BENCH_GATES=$${CICADA_BENCH_GATES:-report} node workstation/browser/edit-undo-benchmark.cjs > /dev/null
+	CICADA_BENCH_GATES=$${CICADA_BENCH_GATES:-report} node workstation/browser/edit-undo-benchmark.cts > /dev/null
 
 .PHONY: test-studio-modulation-source
 # Requires a fresh Studio process, disposable score, and proof directory.

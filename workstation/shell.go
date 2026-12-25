@@ -88,10 +88,21 @@ type shellPage struct {
 // so its source matches the saved project. When ok is false the node explains
 // why the app is unavailable.
 func (s *studioApp) loadShell(ctx *server.Context) (*shellPage, gosx.Node, bool) {
-	return s.loadShellWithCode(ctx, true)
+	return s.loadShellWithCode(ctx, true, true)
 }
 
-func (s *studioApp) loadShellWithCode(ctx *server.Context, includeCode bool) (*shellPage, gosx.Node, bool) {
+func (s *studioApp) loadShellWithCode(ctx *server.Context, includeCode, includeStatus bool) (*shellPage, gosx.Node, bool) {
+	// The audio status and playhead do not depend on the workspace snapshot.
+	// Start their single read alongside the workspace only when requested.
+	requestCtx := ctx.Request.Context()
+	readTransport := sync.OnceValue(func() transport {
+		var state transport
+		_ = s.backend.call(requestCtx, http.MethodGet, "/api/transport", nil, &state)
+		return state
+	})
+	if includeStatus && s.backend != nil {
+		go readTransport()
+	}
 	var view workspace
 	panel := ""
 	if includeCode {
@@ -115,11 +126,7 @@ func (s *studioApp) loadShellWithCode(ctx *server.Context, includeCode bool) (*s
 	query := ctx.Request.URL.Query()
 	page := &shellPage{s: s, ctx: ctx, view: view, codeView: codeView, props: props, csrf: session.Token(ctx.Request), returnTo: ctx.Request.URL.RequestURI(), query: query,
 		tab: oneOf(query.Get("tab"), shellTabs), dock: oneOf(query.Get("dock"), shellDocks)}
-	page.transport = sync.OnceValue(func() transport {
-		var state transport
-		_ = s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/transport", nil, &state)
-		return state
-	})
+	page.transport = readTransport
 	return page, gosx.Fragment(), true
 }
 
@@ -540,6 +547,10 @@ var shellLinkPattern = regexp.MustCompile(`href="(/\?[^"]*)"`)
 // selection and file from "from". A Mixer destination also keeps the channel
 // Device shows. Other targets are returned unchanged.
 func shellDestination(from *url.URL, target string, needPanel bool) string {
+	return shellDestinationFrom(from.Query(), target, needPanel)
+}
+
+func shellDestinationFrom(current url.Values, target string, needPanel bool) string {
 	parsed, err := url.Parse(target)
 	if err != nil || parsed.IsAbs() || parsed.Host != "" || parsed.Path != "/" {
 		return target
@@ -556,7 +567,7 @@ func shellDestination(from *url.URL, target string, needPanel bool) string {
 	}
 	query.Del("panel")
 	for _, name := range kept {
-		if value := from.Query().Get(name); value != "" && query.Get(name) == "" {
+		if value := current.Get(name); value != "" && query.Get(name) == "" {
 			query.Set(name, value)
 		}
 	}
@@ -599,22 +610,39 @@ func shellLinks(current *url.URL, node gosx.Node) gosx.Node {
 
 func shellPanelLinks(current *url.URL, node gosx.Node, arrange bool) gosx.Node {
 	rendered := gosx.RenderHTML(node)
-	if !strings.Contains(rendered, `href="/?`) && !shellGetForm.MatchString(rendered) {
+	const placementReturn = `name="__gosx_return_to" value="/?panel=session&amp;placement=`
+	hasPlacementReturns := arrange && strings.Contains(rendered, placementReturn)
+	hasGet := strings.Contains(rendered, `method="get"`) && shellGetForm.MatchString(rendered)
+	if !hasPlacementReturns && !strings.Contains(rendered, `href="/?`) && !hasGet {
 		return node
 	}
-	rendered = shellGetForm.ReplaceAllStringFunc(rendered, func(match string) string {
-		parts := shellGetForm.FindStringSubmatch(match)
+	query := current.Query()
+	if hasPlacementReturns {
+		// A local dock change updates /studio targets in place. Give every
+		// placement form that target up front, including forms in a patch.
+		// Only the encoded placement ID varies across the inspector forms.
+		base := shellDestinationFrom(query, "/?panel=session", true)
+		sep := "?"
+		if strings.Contains(base, "?") {
+			sep = "&"
+		}
+		rendered = strings.ReplaceAll(rendered, placementReturn, `name="__gosx_return_to" value="`+html.EscapeString(base+sep+"placement="))
+	}
+	if hasGet {
 		var fields strings.Builder
 		for _, name := range shellKept {
-			if value := current.Query().Get(name); value != "" {
+			if value := query.Get(name); value != "" {
 				fields.WriteString(`<input type="hidden" name="` + name + `" value="` + html.EscapeString(value) + `">`)
 			}
 		}
-		return `<form` + parts[1] + `action="/studio"` + parts[2] + `>` + fields.String() + shellPanelName.ReplaceAllString(parts[3], "") + `</form>`
-	})
+		rendered = shellGetForm.ReplaceAllStringFunc(rendered, func(match string) string {
+			parts := shellGetForm.FindStringSubmatch(match)
+			return `<form` + parts[1] + `action="/studio"` + parts[2] + `>` + fields.String() + shellPanelName.ReplaceAllString(parts[3], "") + `</form>`
+		})
+	}
 	return gosx.RawHTML(shellLinkPattern.ReplaceAllStringFunc(rendered, func(match string) string {
 		target := html.UnescapeString(shellLinkPattern.FindStringSubmatch(match)[1])
-		destination := shellDestination(current, target, true)
+		destination := shellDestinationFrom(query, target, true)
 		if arrange {
 			legacy, err := url.Parse(target)
 			if err == nil {

@@ -55,6 +55,18 @@ func compile(t *testing.T, source string) *project.Project {
 	return p
 }
 
+func TestValidateKeepsProjectRefusalsWithoutAudio(t *testing.T) {
+	p := compile(t, "tempo 120\ntrack bass acid {}\npattern riff acid steps=1 { 1 }\nscene main { bass=riff }\nsong { main }\n")
+	p.TempoMilli = 0
+	for _, candidate := range []*project.Project{nil, {}, p} {
+		want := project.ValidateProject(candidate)
+		got := rules.Validate(candidate, 48000, 128, nil)
+		if want == nil || got == nil || got.Error() != want.Error() {
+			t.Fatalf("schedule refused with %v, project refused with %v", got, want)
+		}
+	}
+}
+
 func TestValidateChecksEachPackFromItsManifest(t *testing.T) {
 	pin := strings.Repeat("ab", 32)
 	p := compile(t, "cicada 2\ntempo 120\n"+

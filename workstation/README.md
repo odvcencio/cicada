@@ -203,7 +203,13 @@ private tab storage and merge on reconnect. Studio stores the shared draft in a
 private `.collaboration` file beside the score, including invalid drafts. **Save
 shared score** validates the current synchronized draft and checks the disk
 revision before changing the score. File changes from another editor produce a
-conflict and retain the shared draft. Access remains loopback-only. Desktop
+conflict and retain the shared draft. Compare the current saved score and shared
+draft in the conflict panel. Edit the shared draft to combine changes, then save
+again. If you intend to replace the current score, select **I reviewed both
+versions — save shared draft**. Another change to either version requires a
+fresh comparison. Older drafts without complete revision information also
+require review. If storing edits fails, **Retry sync** resends the retained
+operations. Access remains loopback-only. Desktop
 membership and private note performances persist in the local profile across
 restarts; checkpoint recovery opens a review copy and keeps the score unchanged.
 Applied and dismissed performances remain available in Live's history.
@@ -273,7 +279,7 @@ The browser continuity gate runs against a disposable, marked score. It refuses
 to edit an ordinary user score. With Playwright and Chrome available:
 
 ```sh
-node workstation/browser/continuity.test.cjs --write-fixture /tmp/cicada-continuity.cicada
+node workstation/browser/continuity.test.cts --write-fixture /tmp/cicada-continuity.cicada
 ./build/cicada studio /tmp/cicada-continuity.cicada --audio null --listen 127.0.0.1:8190
 # In another terminal:
 CICADA_STUDIO_URL=http://127.0.0.1:8190 make test-studio-continuity

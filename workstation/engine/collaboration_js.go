@@ -20,9 +20,15 @@ import (
 )
 
 type sharedSnapshot struct {
-	ID       string           `json:"id"`
-	Revision string           `json:"revision"`
-	Document *collab.Document `json:"document"`
+	ID                 string           `json:"id"`
+	Revision           string           `json:"revision,omitempty"`
+	SourceRevision     string           `json:"source_revision,omitempty"`
+	Generation         string           `json:"generation,omitempty"`
+	Reviewed           bool             `json:"reviewed,omitempty"`
+	ReviewedRevision   string           `json:"reviewed_revision,omitempty"`
+	ReviewedSource     string           `json:"reviewed_source_revision,omitempty"`
+	ReviewedGeneration string           `json:"reviewed_generation,omitempty"`
+	Document           *collab.Document `json:"document"`
 }
 type sharedRecovery struct {
 	ID      string          `json:"id"`
@@ -69,15 +75,41 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 		return node
 	}
 	undo, redo, save := button("Undo my edit"), button("Redo my edit"), button("Save shared score")
+	retry := button("Retry sync")
+	retry.Set("hidden", true)
 	undo.Set("disabled", true)
 	redo.Set("disabled", true)
 	save.Set("disabled", true)
-	mount.Call("replaceChildren", status, presence, label, actions)
+	comparison := makeNode("section", "")
+	comparison.Set("hidden", true)
+	comparison.Set("className", "field")
+	comparisonLabel := makeNode("p", "The saved score changed. Review both versions; recovery saves the shared draft only if neither version changes again.")
+	currentLabel := makeNode("label", "Current saved score")
+	currentText := makeNode("textarea", "")
+	currentText.Set("readOnly", true)
+	currentText.Set("rows", 12)
+	currentLabel.Call("appendChild", currentText)
+	draftLabel := makeNode("label", "Shared draft (including uncommitted text)")
+	draftText := makeNode("textarea", "")
+	draftText.Set("readOnly", true)
+	draftText.Set("rows", 12)
+	draftLabel.Call("appendChild", draftText)
+	comparisonAction := makeNode("button", "I reviewed both versions — save shared draft")
+	comparisonAction.Set("type", "button")
+	comparison.Call("appendChild", comparisonLabel)
+	comparison.Call("appendChild", currentLabel)
+	comparison.Call("appendChild", draftLabel)
+	comparison.Call("appendChild", comparisonAction)
+	mount.Call("replaceChildren", status, presence, label, actions, comparison)
 	ctx, cancel := context.WithCancel(context.Background())
 	var mu sync.Mutex
 	closed, composing := false, false
 	var deferred *sharedSnapshot
 	var recovery sharedRecovery
+	var review *struct {
+		revision, sourceRevision, generation string
+		document                             string
+	}
 	var events []workspaceEvent
 	listen := func(target js.Value, name string, fn func(js.Value)) {
 		callback := js.FuncOf(func(this js.Value, args []js.Value) any {
@@ -113,6 +145,7 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 	canWrite := props.Role == "owner" || props.Role == "editor"
 	var connection *hubclient.Client
 	stopped := false
+	syncFailure := ""
 	networkOffline := !js.Global().Get("navigator").Get("onLine").Bool()
 	keep := func() {
 		data, _ := json.Marshal(recovery)
@@ -132,9 +165,13 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 		undo.Set("disabled", !canWrite || stopped || len(recovery.Replica.UndoStack) == 0)
 		redo.Set("disabled", !canWrite || stopped || len(recovery.Replica.RedoStack) == 0)
 		save.Set("disabled", !canWrite || stopped || networkOffline || len(recovery.Replica.Pending) > 0 || connection.State() != hubclient.StateConnected)
+		retry.Set("hidden", syncFailure == "")
+		retry.Set("disabled", stopped || networkOffline || connection.State() != hubclient.StateConnected)
 		if !stopped {
 			message := "Synced · " + props.Role
-			if networkOffline || connection.State() != hubclient.StateConnected {
+			if syncFailure != "" {
+				message = syncFailure
+			} else if networkOffline || connection.State() != hubclient.StateConnected {
 				message = "Offline · edits stay in this tab"
 			} else if len(recovery.Replica.Pending) > 0 {
 				message = fmt.Sprintf("Syncing %d edits…", len(recovery.Replica.Pending))
@@ -143,7 +180,7 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 		}
 	}
 	flush := func() {
-		if recovery.Replica == nil || stopped || networkOffline {
+		if recovery.Replica == nil || stopped || networkOffline || syncFailure != "" {
 			return
 		}
 		ops := recovery.Replica.Pending
@@ -193,6 +230,16 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 			status.Set("textContent", err.Error())
 			update()
 			return
+		}
+		if len(recovery.Replica.Pending) == 0 {
+			syncFailure = ""
+		}
+		if review != nil {
+			data, _ := json.Marshal(recovery.Replica.Document)
+			if string(data) != review.document {
+				review = nil
+				comparison.Set("hidden", true)
+			}
 		}
 		update()
 		text, nextIDs := recovery.Replica.Document.Visible()
@@ -256,6 +303,25 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 			status.Set("textContent", message)
 		}
 	})
+	connection.On("sync-retry", func(data json.RawMessage) {
+		var message string
+		_ = json.Unmarshal(data, &message)
+		mu.Lock()
+		defer mu.Unlock()
+		if !closed && recovery.Replica != nil && len(recovery.Replica.Pending) > 0 {
+			syncFailure = message
+			update()
+		}
+	})
+	listen(retry, "click", func(event js.Value) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !closed && !stopped && syncFailure != "" {
+			syncFailure = ""
+			update()
+			flush()
+		}
+	})
 	connection.On("presence", func(data json.RawMessage) {
 		var members []struct {
 			Actor  string    `json:"actor"`
@@ -307,6 +373,13 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 			}
 		}
 		*recovery.Replica = candidate
+		if review != nil {
+			data, _ := json.Marshal(recovery.Replica.Document)
+			if string(data) != review.document {
+				review = nil
+				comparison.Set("hidden", true)
+			}
+		}
 		update()
 		keep()
 		flush()
@@ -345,6 +418,13 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 		if err != nil {
 			status.Set("textContent", err.Error())
 			return
+		}
+		if review != nil {
+			data, _ := json.Marshal(recovery.Replica.Document)
+			if string(data) != review.document {
+				review = nil
+				comparison.Set("hidden", true)
+			}
 		}
 		update()
 		keep()
@@ -402,7 +482,7 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 	request := func(path string, payload any, done func([]byte, error)) {
 		go func() {
 			data, _ := json.Marshal(payload)
-			response, err := nativeRequest{Method: methodPost, Path: path, Body: data, Timeout: 20 * time.Second, Limit: 64 << 10, Headers: map[string]string{
+			response, err := nativeRequest{Method: methodPost, Path: path, Body: data, Timeout: 20 * time.Second, Limit: 16 << 20, Headers: map[string]string{
 				"Content-Type": "application/json", "X-CSRF-Token": props.CSRF,
 			}}.do(ctx)
 			if err != nil {
@@ -422,19 +502,87 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 		if closed || recovery.Replica == nil || len(recovery.Replica.Pending) > 0 || !canWrite {
 			return
 		}
+		savedDocument := recovery.Replica.Document.Clone()
+		savedData, _ := json.Marshal(savedDocument)
 		save.Set("disabled", true)
 		status.Set("textContent", "Saving shared score…")
-		request("/api/collaboration/save", sharedSnapshot{ID: recovery.ID, Document: recovery.Replica.Document.Clone()}, func(data []byte, err error) {
+		request("/api/collaboration/save", sharedSnapshot{ID: recovery.ID, Document: savedDocument}, func(data []byte, err error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if closed {
 				return
 			}
+			if err != nil {
+				update()
+				var conflict struct {
+					Current struct {
+						Source         string `json:"source"`
+						Revision       string `json:"revision"`
+						SourceRevision string `json:"source_revision"`
+						Generation     string `json:"generation"`
+					} `json:"current"`
+					Draft struct {
+						Source string `json:"source"`
+					} `json:"draft"`
+				}
+				if json.Unmarshal(data, &conflict) == nil && conflict.Current.Revision != "" && conflict.Current.SourceRevision != "" && conflict.Current.Generation != "" && recovery.Replica != nil {
+					currentDocument, _ := json.Marshal(recovery.Replica.Document)
+					if string(currentDocument) == string(savedData) {
+						review = &struct {
+							revision, sourceRevision, generation string
+							document                             string
+						}{conflict.Current.Revision, conflict.Current.SourceRevision, conflict.Current.Generation, string(savedData)}
+						currentText.Set("value", conflict.Current.Source)
+						draftText.Set("value", conflict.Draft.Source)
+						comparison.Set("hidden", false)
+						status.Set("textContent", "Saved score changed. Compare the versions below; nothing was overwritten.")
+					} else {
+						status.Set("textContent", "The shared draft changed during save. Your uncommitted text is retained; sync before saving again.")
+					}
+				} else {
+					status.Set("textContent", err.Error())
+				}
+			} else {
+				update()
+				review = nil
+				comparison.Set("hidden", true)
+				status.Set("textContent", "Shared score saved.")
+			}
+		})
+	})
+	listen(comparisonAction, "click", func(event js.Value) {
+		mu.Lock()
+		defer mu.Unlock()
+		if closed || stopped || !canWrite || review == nil || recovery.Replica == nil || len(recovery.Replica.Pending) > 0 {
+			return
+		}
+		currentDocument, _ := json.Marshal(recovery.Replica.Document)
+		if string(currentDocument) != review.document {
+			review = nil
+			comparison.Set("hidden", true)
+			status.Set("textContent", "The shared draft changed. Review a fresh comparison before recovery.")
+			return
+		}
+		comparisonAction.Set("disabled", true)
+		request("/api/collaboration/save", sharedSnapshot{
+			ID: recovery.ID, Document: recovery.Replica.Document.Clone(), Reviewed: true,
+			ReviewedRevision: review.revision, ReviewedSource: review.sourceRevision, ReviewedGeneration: review.generation,
+		}, func(data []byte, err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if closed {
+				return
+			}
+			comparisonAction.Set("disabled", false)
 			update()
 			if err != nil {
-				status.Set("textContent", err.Error())
+				review = nil
+				comparison.Set("hidden", true)
+				status.Set("textContent", "Recovery was not applied. The saved score or shared draft changed; save again to review current versions.")
 			} else {
-				status.Set("textContent", "Shared score saved.")
+				review = nil
+				comparison.Set("hidden", true)
+				status.Set("textContent", "Reviewed shared draft recovery saved.")
 			}
 		})
 	})

@@ -65,7 +65,7 @@ func varyPlacement(ctx *Context, intent Intent) error {
 		if !same {
 			return &RefusalError{Intent: "VaryPlacement", Cause: "making this variation changes the rendered song"}
 		}
-		ctx.Source, ctx.plan = updated, nil
+		ctx.Source = updated
 	} else {
 		// Compare in two stages, each changing one owned buffer. This keeps the
 		// render snapshots sound: the old arrangement cannot point at a clone
@@ -77,7 +77,7 @@ func varyPlacement(ctx *Context, intent Intent) error {
 		if !same {
 			return &RefusalError{Intent: "VaryPlacement", Cause: "adding the independent pattern changes the rendered song"}
 		}
-		ctx.Source, ctx.plan = copied, nil
+		ctx.Source = copied
 		updated, err := arrangementSource(ctx.MeterMap(), before, file, op)
 		if err != nil {
 			return err
@@ -89,7 +89,7 @@ func varyPlacement(ctx *Context, intent Intent) error {
 		if !same {
 			return &RefusalError{Intent: "VaryPlacement", Cause: "making this variation changes the rendered song"}
 		}
-		ctx.Source, ctx.plan = stageProjectSource(ctx, file, before, updated), nil
+		ctx.Source = stageProjectSource(ctx, file, before, updated)
 	}
 	ctx.SetLabel(fmt.Sprintf("Placement %s now uses its own pattern %s", placement.ID, in.Name))
 	return nil

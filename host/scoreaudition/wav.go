@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 )
 
 // stereo is a pair of channels of equal length. Analysis keeps the channels
@@ -18,48 +19,131 @@ func (s stereo) Slice(lo, hi int) stereo { return stereo{s.L[lo:hi], s.R[lo:hi]}
 
 // readFloatWAV reads a float32 WAV. A mono file reads as two equal channels;
 // more than two channels keep the first two.
-func readFloatWAV(path string) (sig stereo, rate int, err error) {
-	data, err := os.ReadFile(path)
+func readFloatWAV(path string) (stereo, int, error) {
+	var r stemReader
+	s, err := r.read(path)
+	return s, r.rate, err
+}
+
+// stemReader reuses one stereo buffer across tracks. A returned signal is
+// valid until the next read. The WAV is read in chunks so the encoded file
+// never occupies a second song-sized buffer.
+type stemReader struct {
+	dir  string
+	rate int
+	sig  stereo
+	buf  []byte
+}
+
+func (r *stemReader) track(index int, id string) (stereo, error) {
+	return r.read(filepath.Join(r.dir, fmt.Sprintf("%02d-%s.wav", index+1, id)))
+}
+
+func (r *stemReader) read(path string) (stereo, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return sig, 0, err
+		return stereo{}, err
 	}
-	if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
-		return sig, 0, fmt.Errorf("%s: not a WAV file", path)
+	defer f.Close()
+	w, err := floatWAVHeader(f, path)
+	if err != nil {
+		return stereo{}, err
+	}
+	r.rate = int(w.rate)
+	stride, frames := w.stride(), w.frames()
+	if cap(r.sig.L) < frames {
+		r.sig.L = make([]float32, frames)
+	} else {
+		r.sig.L = r.sig.L[:frames]
+	}
+	if cap(r.sig.R) < frames {
+		r.sig.R = make([]float32, frames)
+	} else {
+		r.sig.R = r.sig.R[:frames]
+	}
+	chunkFrames := min(8192, max(1, 65536/stride))
+	if cap(r.buf) < chunkFrames*stride {
+		r.buf = make([]byte, chunkFrames*stride)
+	}
+	for at := 0; at < frames; {
+		count := min(chunkFrames, frames-at)
+		buf := r.buf[:count*stride]
+		if _, err := f.ReadAt(buf, w.dataAt+int64(at)*int64(stride)); err != nil {
+			return stereo{}, err
+		}
+		for j := 0; j < count; j++ {
+			l := math.Float32frombits(binary.LittleEndian.Uint32(buf[j*stride:]))
+			r.sig.L[at+j], r.sig.R[at+j] = l, l
+			if w.channels > 1 {
+				r.sig.R[at+j] = math.Float32frombits(binary.LittleEndian.Uint32(buf[j*stride+4:]))
+			}
+		}
+		at += count
+	}
+	return r.sig, nil
+}
+
+type floatWAVInfo struct {
+	channels     uint16
+	rate         uint32
+	dataAt, size int64
+}
+
+func (w floatWAVInfo) stride() int { return int(w.channels) * 4 }
+func (w floatWAVInfo) frames() int { return int(w.size / int64(w.stride())) }
+
+// floatWAVHeader validates the same header for size inspection and reading.
+func floatWAVHeader(f *os.File, path string) (floatWAVInfo, error) {
+	var w floatWAVInfo
+	var head [12]byte
+	if _, err := io.ReadFull(f, head[:]); err != nil || string(head[:4]) != "RIFF" || string(head[8:]) != "WAVE" {
+		return w, fmt.Errorf("%s: not a WAV file", path)
 	}
 	var tag, channels, bits uint16
-	var raw []byte
-	for pos := 12; pos+8 <= len(data); {
-		id, size := string(data[pos:pos+4]), int(binary.LittleEndian.Uint32(data[pos+4:pos+8]))
-		body := data[pos+8 : min(len(data), pos+8+size)]
-		switch id {
+	var rate uint32
+	var dataAt, size int64
+	for pos := int64(12); dataAt == 0; {
+		var chunk [8]byte
+		if _, err := f.ReadAt(chunk[:], pos); err != nil {
+			return w, fmt.Errorf("%s: no data chunk", path)
+		}
+		n := int64(binary.LittleEndian.Uint32(chunk[4:]))
+		switch string(chunk[:4]) {
 		case "fmt ":
-			if len(body) < 16 {
-				return sig, 0, fmt.Errorf("%s: short fmt chunk", path)
+			var body [16]byte
+			if n < 16 {
+				return w, fmt.Errorf("%s: short fmt chunk", path)
 			}
-			tag = binary.LittleEndian.Uint16(body[0:2])
-			channels = binary.LittleEndian.Uint16(body[2:4])
-			rate = int(binary.LittleEndian.Uint32(body[4:8]))
-			bits = binary.LittleEndian.Uint16(body[14:16])
+			if _, err := f.ReadAt(body[:], pos+8); err != nil {
+				return w, err
+			}
+			tag, channels = binary.LittleEndian.Uint16(body[:2]), binary.LittleEndian.Uint16(body[2:4])
+			rate, bits = binary.LittleEndian.Uint32(body[4:8]), binary.LittleEndian.Uint16(body[14:16])
 		case "data":
-			raw = body
+			dataAt, size = pos+8, n
 		}
-		pos += 8 + size + size&1
+		pos += 8 + n + n&1
 	}
-	if tag != 3 || bits != 32 || channels < 1 || rate <= 0 {
-		return sig, 0, fmt.Errorf("%s: expected float32 WAV", path)
+	if tag != 3 || bits != 32 || channels == 0 || rate == 0 {
+		return w, fmt.Errorf("%s: expected float32 WAV", path)
 	}
-	n := int(channels)
-	frames := len(raw) / (4 * n)
-	sig = stereo{L: make([]float32, frames), R: make([]float32, frames)}
-	for i := 0; i < frames; i++ {
-		sig.L[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[i*n*4:]))
-		if n > 1 {
-			sig.R[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[(i*n+1)*4:]))
-		} else {
-			sig.R[i] = sig.L[i]
-		}
+	info, err := f.Stat()
+	if err != nil {
+		return w, err
 	}
-	return sig, rate, nil
+	if dataAt+size > info.Size() {
+		return w, fmt.Errorf("%s: truncated data chunk", path)
+	}
+	return floatWAVInfo{channels: channels, rate: rate, dataAt: dataAt, size: size}, nil
+}
+
+func inspectFloatWAV(path string) (floatWAVInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return floatWAVInfo{}, err
+	}
+	defer f.Close()
+	return floatWAVHeader(f, path)
 }
 
 // readFloatWAVFrames reads a float32 WAV's samples at a few frames without
@@ -103,19 +187,47 @@ func readFloatWAVFrames(path string, frames []int) ([][2]float64, error) {
 	}
 	stride := int64(channels) * 4
 	out := make([][2]float64, len(frames))
-	buf := make([]byte, stride)
+	if len(frames) == 0 {
+		return out, nil
+	}
+	// Peak frames tend to be close together. Read a bounded block around each
+	// requested frame and reuse it while the subsequent requests stay nearby,
+	// reducing ReadAt calls without retaining audio-sized data.
+	const readBlockBytes = 64 << 10
+	blockFrames := int64(max(1, readBlockBytes/int(stride)))
+	buf := make([]byte, max(readBlockBytes, int(stride)))
+	var blockStart int64 = -1
+	var blockN int
+	var blockErr error
+	frameCount := dataSize / stride
 	for i, frame := range frames {
-		at := int64(frame) * stride
-		if frame < 0 || at+stride > dataSize {
+		if frame < 0 {
 			continue
 		}
-		if _, err := f.ReadAt(buf, dataAt+at); err != nil {
-			return nil, err
+		frame64 := int64(frame)
+		if frame64 >= frameCount {
+			continue
 		}
-		out[i][0] = float64(math.Float32frombits(binary.LittleEndian.Uint32(buf[0:4])))
+		at := frame64 * stride
+		startFrame := frame64 / blockFrames * blockFrames
+		if startFrame != blockStart {
+			blockStart = startFrame
+			blockAt := startFrame * stride
+			blockSize := min(int64(len(buf)), dataSize-blockAt)
+			blockN, blockErr = f.ReadAt(buf[:int(blockSize)], dataAt+blockAt)
+		}
+		off := int(at - blockStart*stride)
+		if off+int(stride) > blockN {
+			if blockErr != nil {
+				return nil, blockErr
+			}
+			return nil, io.ErrUnexpectedEOF
+		}
+		sample := buf[off : off+int(stride)]
+		out[i][0] = float64(math.Float32frombits(binary.LittleEndian.Uint32(sample[0:4])))
 		out[i][1] = out[i][0]
 		if channels > 1 {
-			out[i][1] = float64(math.Float32frombits(binary.LittleEndian.Uint32(buf[4:8])))
+			out[i][1] = float64(math.Float32frombits(binary.LittleEndian.Uint32(sample[4:8])))
 		}
 	}
 	return out, nil

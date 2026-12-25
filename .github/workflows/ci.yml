@@ -1973,8 +1973,8 @@ jobs:
           python3 desktop/smoke.py --app 'build/macos/Cicada Studio.app' --output build/macos-smoke/performance-pitch --mode normal --timeout 240 --project-fixture build/native-performance-pitch/main.cicada --workflow desktop/testdata/native-performance-pitch-workflow.js
           node workstation/browser/performance-sources.test.cjs --write-fixture build/native-performance-sources > build/native-performance-sources-fixture.json
           python3 desktop/smoke.py --app 'build/macos/Cicada Studio.app' --output build/macos-smoke/performance-sources --mode normal --timeout 300 --project-fixture build/native-performance-sources/main.cicada --workflow desktop/testdata/native-performance-sources-workflow.js
-          node workstation/browser/recording-sources.test.cjs --write-fixture build/native-recording-sources > build/native-recording-sources-fixture.json
-          python3 desktop/smoke.py --app 'build/macos/Cicada Studio.app' --output build/macos-smoke/recording-sources --mode normal --timeout 300 --project-fixture build/native-recording-sources/main.cicada --workflow desktop/testdata/native-recording-sources-workflow.js
+          node workstation/browser/recording-sources.test.cts --write-fixture build/native-recording-sources > build/native-recording-sources-fixture.json
+          python3 desktop/smoke.py --app 'build/macos/Cicada Studio.app' --output build/macos-smoke/recording-sources --mode normal --timeout 300 --project-fixture build/native-recording-sources/main.cicada --workflow desktop/testdata/native-recording-sources-workflow.ts
           node workstation/browser/grid-sources.test.cjs --write-fixture build/native-grid-sources > build/native-grid-sources-fixture.json
           python3 desktop/smoke.py --app 'build/macos/Cicada Studio.app' --output build/macos-smoke/grid-sources --mode normal --timeout 300 --project-fixture build/native-grid-sources/main.cicada --workflow desktop/testdata/native-grid-sources-workflow.js
           go -C workstation run ./browser/testdata/print-sources --sampler-bank > build/native-print-sources-fixture.json

@@ -498,7 +498,13 @@ of a duplicate. `expected` and `found`, when the checker knows them, are the
 value it wanted and the value it found, as short text such as `MIDI 24 to 82`
 and `MIDI 119`. `hint` is the advice `cicada check` prints. With
 `--profile browser`, `browser_profile` lists the voices each track reserves
-against the portable limits. A score with sampler packs lists each pack that
+and the kernel the browser needs. For an instrument export, use
+`cicada check --profile wam2 --midi-track bass --json main.cicada`.
+The optional `wam2_profile` gives the track count in `tracks`, the selected
+track ID in `midi_track` and encoded byte counts in `images`, keyed by sample
+rate in Hz. Omit `--midi-track` to select the first eligible track. A band
+score can play in the browser and still exceed WAM2 limits. The check
+requires no SDK or kernel files. A score with sampler packs lists each pack that
 loaded in `packs`: its `sampler`, its `manifest` path and the `velocity_law` it
 plays by, `recorded` or `velocity/127` (see
 [how velocity sets the level](../sampler/packs.md#how-velocity-sets-the-level)).
@@ -1073,6 +1079,9 @@ document says what the render chose and what happened:
 - `jobs`: the job count is 1: no `--jobs`, `--jobs 1`, or `--jobs auto` on a machine with three CPUs or fewer.
 - `one_track`: the song has one track; lanes split tracks.
 - `graph_lfo`: a graph LFO shares the scheduled renderer's serial frame clock.
+- `track_external_sidechain` indicates that a track needs another track’s signal in order.
+- `pre_align_bus_send` indicates that a send taps audio before track alignment.
+- `parallel_disabled` indicates a build without parallel rendering.
 - `replay`: the render replayed a stored mix and synthesized nothing.
 - `no_processor`: lanes were set up but no processor was free for them.
 - `light`: every segment had too little work to pay for waking a lane.
@@ -2079,7 +2088,11 @@ The tool creates new files only. Use one output flag per invocation.
   a new empty track with its sound and mix, `-mode voice` to replace an
   existing instrument or `-mode rack` to append the inserts and sends.
   All three require `-track NAME`. Optionally supply `-prefix NAME` for
-  the new declarations. They do not import audition notes or master effects.
+  the new declarations. By default the patch leaves out the audition phrase
+  and master effects. Pass `-score main.cicada` with `-keepphrase` to include
+  editable notes over two bars in the session meter. Use `-keepmaster` with
+  `-score` to append the mastering chain.
+  Preview the resulting envelope against the same score before writing.
 - `check` returns `master` with schema `cicada.mastercheck.v1`. It measures
   stereo PCM at 16, 24 or 32 bits or 32-bit float at 44.1, 48 or 96 kHz.
   `integrated_lufs`, `true_peak_dbtp`, `mono_loss_db` and `safe_gain_db`
@@ -2210,6 +2223,13 @@ fields as query parameters. Choose `format=manifest` for the JSON recipe,
 or `format=score`, `format=wav` or `format=preview` with `take=1` through
 `take=16` for one sound. The default family is cleat. Invalid settings
 return HTTP 400. Retry HTTP 503 after a render slot becomes free.
+
+Studio stores sounds kept in the song in `audio/prints`. The WAV’s `cicr`
+chunk holds JSON with `schema` set to `cicada.recipe.v1`, `kind` set to
+`foley` or `vocoder`, and a `settings` object. Read it with
+`audioasset.ReadRecipe`. An owner or editor can also POST a single
+`print` file (up to 66 MiB) and the session’s `csrf_token` as multipart
+form data to `/media/song-recipe/v1` to download just the settings.
 
 ## Vocal sessions
 
@@ -3090,7 +3110,7 @@ URI is error -32602 (-32002 after `initialize`).
 | Tool | Arguments | Returns, as the command line prints it |
 | --- | --- | --- |
 | `song` | `score`, `include` | `cicada.song.v1` (`song --json`) |
-| `check` | `score`, `profile` | `cicada.check.v1` (`check --json`) |
+| `check` | `score`, `profile`, `midi_track` (wam2 only) | `cicada.check.v1` (`check --json`) |
 | `intents` | `kinds`, up to 8 | `cicada.intents_index.v1` without kinds (`intents --json --index`), `cicada.intents.v1` with them |
 | `explain` | `diagnostic` or `construct` | `cicada.diagnostics.v1` (`diagnostics --json`) or `cicada.explain.v1` (`explain --json`) |
 | `library` | `path` | `cicada.library.v1` (`lib list --json`, `lib show --json`) |

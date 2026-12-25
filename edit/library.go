@@ -55,7 +55,6 @@ func init() {
 			return fmt.Errorf("preset name already exists")
 		}
 		ctx.Source = append(bytes.Clone(ctx.Source), in.Declaration...)
-		ctx.plan = nil
 		ctx.SetLabel("Preset: save " + in.Name + " from " + in.Track)
 		return nil
 	})
@@ -133,7 +132,7 @@ func insertLibraryItem(ctx *Context, intent Intent) error {
 			return err
 		}
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel("Library: insert " + in.Reference + " on " + in.Track)
 	return nil
 }
@@ -198,7 +197,7 @@ func checkLibraryVoice(ctx *Context, updated []byte, in *InsertLibraryItem, befo
 	// the project as the edit leaves it, through the host's loader, when the
 	// host can resolve the import yet.
 	working := *ctx
-	working.Source, working.plan = updated, nil
+	working.Source = updated
 	if candidate, _, err := working.ParseProject(); err == nil && candidate != nil {
 		score = candidate
 	}

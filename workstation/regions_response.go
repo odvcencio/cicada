@@ -75,15 +75,13 @@ func (s *studioApp) shellRegions(r *http.Request, location string, requested []r
 	request.Method, request.Body = http.MethodGet, nil
 	ctx := &server.Context{Request: request, PageState: *server.NewPageStateForRequest(request)}
 	totalStart := time.Now()
-	wantCode := false
+	wantCode, wantStatus := false, false
 	for _, want := range requested {
-		if want.id == "code" {
-			wantCode = true
-			break
-		}
+		wantCode = wantCode || want.id == "code"
+		wantStatus = wantStatus || want.id == "status"
 	}
 	loadStart := time.Now()
-	page, _, ok := s.loadShellWithCode(ctx, wantCode)
+	page, _, ok := s.loadShellWithCode(ctx, wantCode, wantStatus)
 	loadMS := float64(time.Since(loadStart).Microseconds()) / 1000.0
 	if !ok || page.view.Revision == "" {
 		return workspaceProjection{}, fmt.Errorf("saved workspace is unavailable; refresh saved state to reconnect")

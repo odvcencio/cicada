@@ -525,9 +525,10 @@ floored at -120; null means the method cannot give a value.
 `loudness.short_term_per_beat_lufs`. [Audition measures](audition-measures.md#detail-fields)
 describes each.
 
-The default report on the 181-second, twelve-track reference song
-`examples/songs/anywhere-you-are.cicada` is 63.8 KB (63,790 bytes); `--detail` makes it
-439 KB. The fields that were there before these measures are about 49 KB of it.
+The default JSON uses indentation when the result fits within 65,536 bytes.
+Larger reports use compact encoding. Use `--detail` for the expanded, indented
+report. The `audition-size:large` benchmark checks the default report on the
+whole 181-second reference song against the same limit.
 
 A position (`at`, `start`, `end`) has `text` (`bar.beat.sixteenth`, as an
 `@` placement position), `bar`, `beat` and `sixteenth` (one-based song

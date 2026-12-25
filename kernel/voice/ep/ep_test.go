@@ -53,7 +53,7 @@ func TestVelocityTimbreAndDecay(t *testing.T) {
 	}
 }
 func TestElectricPianoControlsAndAllocations(t *testing.T) {
-	for _, name := range []string{"tine_ep", "tine_bell", "tine_bark", "tine_tremolo", "reed_ep", "reed_tremolo"} {
+	for _, name := range []string{"tine_ep", "tine_ep_expressive", "reed_ep", "reed_ep_expressive", "tine_bell", "tine_bark", "tine_tremolo", "reed_tremolo"} {
 		p, _ := Patch(name)
 		i, err := New(48000, p)
 		if err != nil {
@@ -106,6 +106,10 @@ func TestElectricPianoValidation(t *testing.T) {
 	i, _ := New(48000, p)
 	if i.NoteOn(20, 100) == nil || i.NoteOn(60, 0) == nil || i.SetSustain(float32(math.NaN())) == nil {
 		t.Fatal("invalid event accepted")
+	}
+	p.VelocityResponse = VelocityResponse(255)
+	if _, err := New(48000, p); err == nil {
+		t.Fatal("invalid velocity response accepted")
 	}
 }
 func TestElectricPianoGolden(t *testing.T) {

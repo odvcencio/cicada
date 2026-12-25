@@ -1,7 +1,6 @@
 package scoreaudition
 
 import (
-	"fmt"
 	"math"
 	"path/filepath"
 	"sort"
@@ -303,7 +302,7 @@ const minBusEnergyGain = 1e-12
 //
 // The ratio is one number for the whole range, so it describes level changes
 // and averaged compression; it is not a per-bar gain.
-func trackPathGains(dir string, p *project.Project, stems []stereo, read []bool) (gain []float64, routed []bool, err error) {
+func trackPathGains(dir string, p *project.Project, reader *stemReader) (gain []float64, routed []bool, err error) {
 	busIndex := map[string]int{}
 	var buses []project.Bus
 	for _, b := range p.Buses {
@@ -357,11 +356,7 @@ func trackPathGains(dir string, p *project.Project, stems []stereo, read []bool)
 			if track.Mixer.Bus != bus.ID {
 				continue
 			}
-			if read[ti] {
-				add(stems[ti])
-				continue
-			}
-			s, _, err := readFloatWAV(filepath.Join(dir, fmt.Sprintf("%02d-%s.wav", ti+1, track.ID)))
+			s, err := reader.track(ti, track.ID)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -416,11 +411,7 @@ func trackPathGains(dir string, p *project.Project, stems []stereo, read []bool)
 					preSend = true
 					continue
 				}
-				if read[ti] {
-					addScaled(stems[ti], sendGain(send)*stemScale(bus.ID)/stemScale(track.Mixer.Bus))
-					continue
-				}
-				s, _, err := readFloatWAV(filepath.Join(dir, fmt.Sprintf("%02d-%s.wav", ti+1, track.ID)))
+				s, err := reader.track(ti, track.ID)
 				if err != nil {
 					return nil, nil, err
 				}

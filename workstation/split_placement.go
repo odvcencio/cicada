@@ -72,14 +72,28 @@ func (s *studioApp) validateSplitTarget(ctx *action.Context, at int64) error {
 			return action.Error(http.StatusConflict, "This placement changed. Refresh Studio before splitting it.")
 		}
 		stepTrack := false
+		audioTrack := false
 		for _, track := range p.Tracks {
-			if track.ID == place.Track && track.Kind != "audio" {
-				stepTrack = true
+			if track.ID == place.Track {
+				audioTrack = track.Kind == "audio"
+				stepTrack = track.Kind != "audio"
 				break
 			}
 		}
+		if audioTrack {
+			for _, clip := range p.Clips {
+				if clip.Name != place.Content {
+					continue
+				}
+				if at <= place.AtTick || at >= place.AtTick+place.LengthTicks {
+					return action.Validation("Choose a whole tick strictly inside the audio placement.", nil, f)
+				}
+				return nil
+			}
+			return action.Validation("Only placements of audio clips can be split on an audio track.", nil, f)
+		}
 		for _, pattern := range p.Patterns {
-			if !stepTrack || pattern.ID != place.Content || pattern.Performance != nil {
+			if !stepTrack || pattern.ID != place.Content {
 				continue
 			}
 			step := int64(pattern.StepTicks)
@@ -87,12 +101,15 @@ func (s *studioApp) validateSplitTarget(ctx *action.Context, at int64) error {
 				step = seq.TicksPerStep
 			}
 			length := int64(pattern.Steps) * step
-			if length <= 0 || at <= place.AtTick || at >= place.AtTick+place.LengthTicks || (at-place.AtTick)%length != 0 || at%seq.TicksPerStep != 0 {
+			if pattern.Performance != nil {
+				length = pattern.Performance.LengthTicks
+			}
+			if length <= 0 || at <= place.AtTick || at >= place.AtTick+place.LengthTicks || (at-place.AtTick)%length != 0 {
 				return action.Validation("Choose a pattern-length boundary strictly inside the placement.", nil, f)
 			}
 			return nil
 		}
-		return action.Validation("Only step-pattern placements can be split here.", nil, f)
+		return action.Validation("Only audio-clip or pattern placements can be split here.", nil, f)
 	}
 	return action.Error(http.StatusConflict, "This placement is no longer in the arrangement. Refresh Studio.")
 }

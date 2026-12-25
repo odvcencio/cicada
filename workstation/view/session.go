@@ -20,13 +20,18 @@ func SceneLaunchMatrix(p *project.Project, revision, csrf string) gosx.Node {
 	form := func(children ...gosx.Node) gosx.Node {
 		return ui.Form(ui.FormProps{Action: "/__actions/transport", CSRF: csrf, Revision: revision, ReturnTo: "/?panel=session", Class: "action-form"}, children...)
 	}
-	heads := []gosx.Node{gosx.El("th", gosx.Text("Track"))}
+	heads := make([]gosx.Node, 1, len(p.Scenes)+1)
+	heads[0] = gosx.El("th", gosx.Text("Track"))
 	for _, scene := range p.Scenes {
 		heads = append(heads, gosx.El("th", form(hidden("scene", scene.ID), submit("launch", scene.ID))))
 	}
 	var rows []gosx.Node
+	if len(p.Tracks) > 0 {
+		rows = make([]gosx.Node, 0, len(p.Tracks))
+	}
 	for _, track := range p.Tracks {
-		cells := []gosx.Node{gosx.El("th", gosx.Text(track.ID))}
+		cells := make([]gosx.Node, 1, len(p.Scenes)+1)
+		cells[0] = gosx.El("th", gosx.Text(track.ID))
 		for _, scene := range p.Scenes {
 			binding := scene.Bindings[track.ID]
 			if binding == "" || binding == "keep" {

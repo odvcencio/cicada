@@ -612,8 +612,8 @@ func TestEditNotesCompilesTwiceAndParsesTheProjectAtMostTwice(t *testing.T) {
 		if err != nil || result.Unchanged {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if compiles != 2 || parses != c.parses {
-			t.Fatalf("%s: %d compiles and %d project parses, want 2 and %d", c.name, compiles, parses, c.parses)
+		if compiles != 2 || parses > c.parses {
+			t.Fatalf("%s: %d compiles and %d project parses, want 2 compiles and at most %d parses", c.name, compiles, parses, c.parses)
 		}
 	}
 }

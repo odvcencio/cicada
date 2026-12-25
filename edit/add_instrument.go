@@ -66,6 +66,5 @@ func declareInstrument(ctx *Context, declaration string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx.plan = nil
 	return name, nil
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"net/http"
 	"os"
@@ -35,8 +34,9 @@ func (s *studio) workspace(w http.ResponseWriter, r *http.Request) {
 	snap := s.compiledSnapshot(source, true)
 	compileDur := time.Since(compileStart)
 
+	revision := studioRevision(source)
 	gen := readGenerationBestEffort(s.path)
-	etag := fmt.Sprintf("\"%s-%s-%s\"", studioRevision(source), snap.sourceRevision, gen)
+	etag := fmt.Sprintf("\"%s-%s-%s\"", revision, snap.sourceRevision, gen)
 	snap.workspaceETag = etag
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "no-store")
@@ -57,7 +57,7 @@ func (s *studio) workspace(w http.ResponseWriter, r *http.Request) {
 		}
 		encoded, err := marshalStudioJSON(map[string]any{
 			"files": snap.files, "projectRevision": fmt.Sprintf("%x", snap.projectHash),
-			"source": string(source), "revision": studioRevision(source),
+			"source": string(source), "revision": revision,
 			"source_revision": snap.sourceRevision, "generation": gen,
 			"project": s.lastGoodProject, "valid": snap.parseErr == nil,
 			"packArticulations": studioPackArticulations(s.path, s.lastGoodProject),
@@ -76,7 +76,7 @@ func (s *studio) workspace(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Server-Timing", fmt.Sprintf("compile;dur=%.3f, serialize;dur=%.3f, total;dur=%.3f",
 		timingMillis(compileDur), timingMillis(serializeDur), timingMillis(time.Since(start))))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(bytes.Clone(body))
+	_, _ = w.Write(body)
 }
 
 // Read the small manifest once per sampler on a workspace cache miss.

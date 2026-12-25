@@ -25,6 +25,7 @@ type studioStemsExportRequest struct {
 	Revision       string `json:"revision"`
 	SourceRevision string `json:"source_revision"`
 	Rate           int    `json:"rate"`
+	Jobs           int    `json:"-"`
 }
 
 // Artifact fields describe the last successful delivery, even while a new
@@ -139,6 +140,7 @@ func (s *studio) startStemsExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Revision = studioRevision(inspection.source)
+	input.Jobs = studioExportJobs(s)
 	if !s.stemsExport.start(inspection.score, s.path, input, len(inspection.semantic.Tracks)) {
 		studioJSON(w, http.StatusConflict, map[string]string{"error": "Stems are already being exported. Wait for the current job to finish."})
 		return
@@ -219,7 +221,7 @@ func (c *studioStemsExportController) deliver(score *notation.Score, scorePath s
 	dir := filepath.Join(stage, "stems")
 	// Tracks and returns retain their authored processing and levels. There is
 	// no independent normalization, dither, or loudness targeting per stem.
-	options := render.Options{AssetRoot: root, AssetDir: root, SampleRate: request.Rate, Bits: 32, TailSec: studioStemsTailSeconds}
+	options := render.Options{AssetRoot: root, AssetDir: root, SampleRate: request.Rate, Bits: 32, TailSec: studioStemsTailSeconds, Jobs: request.Jobs}
 	report, err = runner(score, options, dir)
 	if err != nil {
 		return "", report, studioStemsDelivery{}, err

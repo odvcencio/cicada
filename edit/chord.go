@@ -147,7 +147,7 @@ func setChord(ctx *Context, intent Intent) error {
 		if err != nil {
 			return err
 		}
-		ctx.Source, ctx.plan = updated, nil
+		ctx.Source = updated
 		ctx.SetLabel(fmt.Sprintf("Pattern · %s step %d chord · %d steps", id, index+1, in.Hold))
 		return nil
 	}

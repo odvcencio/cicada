@@ -139,7 +139,7 @@ func editAutomationPoint(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	action := "set"
 	if remove {
 		action = "removed"
@@ -335,7 +335,7 @@ func editSpliceAutomationLane(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(fmt.Sprintf("Automation \u00b7 %s lane spliced", in.Entity.Name()))
 	return nil
 }

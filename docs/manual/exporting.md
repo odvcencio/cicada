@@ -216,6 +216,11 @@ attention at the source.
 
 ## Stems
 
+Studio chooses a bounded worker count for WAV and stems exports when idle.
+If playback, monitoring or recording is active at the start of an export,
+Studio uses one render lane. The command line still uses one lane unless
+you pass `--jobs`.
+
 Stems are stereo float32 WAV files rendered in one pass. In Studio, open
 **Export → Individual tracks (stems)**, choose a sample rate, and select
 **Render stems**. **Download stems ZIP** delivers the whole saved song with a

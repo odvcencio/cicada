@@ -51,6 +51,7 @@ func Parameters(name string) []Parameter {
 	switch {
 	case id <= 6:
 		add([]string{"pickup_position", "pickup_distance", "hammer_felt", "decay", "release", "drive", "tremolo", "tremolo_rate", "auto_pan", "gain", "oversample"}, []float32{0, .2, 0, .3, .02, 0, 0, .1, 0, 0, 2}, []float32{1, 2, 1, 20, 2, 1, 1, 12, 1, 2, 4}, map[int]string{4: "s", 5: "s", 8: "hz"}, map[int]bool{11: true})
+		p = append(p, param("velocity_response", 12, 0, 1, "", true))
 	case id <= 9:
 		add([]string{"pickup", "string_mute", "tangent", "click", "drive", "gain"}, []float32{0, 0, .05, 0, 0, 0}, []float32{3, 1, .45, 1, 1, 2}, nil, map[int]bool{1: true})
 	case id <= 13:

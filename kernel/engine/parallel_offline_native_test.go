@@ -159,6 +159,41 @@ func TestOfflineParallelSetup(t *testing.T) {
 	if err := withLFO.EnableOfflineParallel(4); err != nil || withLFO.parallel != nil {
 		t.Fatal("graph LFOs must keep the serial render")
 	}
+	if got := withLFO.ParallelSerialReason(); got != "graph_lfo" {
+		t.Fatalf("graph LFO serial reason %q", got)
+	}
+
+	// Track external sidechains and keyed gates have distinct serial reasons
+	// from the graph LFO decision, though both retain the serial renderer.
+	sidechain := cfg
+	comp := fx.DefaultCompParams()
+	sidechain.Track[0].InsertChain = []TrackEffectConfig{{Kind: TrackEffectComp, Comp: &comp, SidechainTrack: 2}}
+	withSidechain, err := New(sidechain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer withSidechain.Close()
+	if err := withSidechain.EnableOfflineParallel(4); err != nil || withSidechain.parallel != nil {
+		t.Fatal("track sidechain must keep the serial render")
+	}
+	if got := withSidechain.ParallelSerialReason(); got != "track_external_sidechain" {
+		t.Fatalf("track sidechain serial reason %q", got)
+	}
+
+	preAlign := cfg
+	preAlign.GroupBuses = []GroupBusConfig{{Name: "latent", GainDB: 0, GainSet: true, OutMaster: true, InsertChain: []TrackEffectConfig{openLookaheadGateStage(5)}}}
+	preAlign.Routing = &RoutingConfig{TrackBusSends: [][]BusSendConfig{{{Bus: 1, Gain: 1, Pre: true}}}}
+	withPreAlign, err := New(preAlign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer withPreAlign.Close()
+	if err := withPreAlign.EnableOfflineParallel(4); err != nil || withPreAlign.parallel != nil {
+		t.Fatal("pre-align bus send must keep the serial render")
+	}
+	if got := withPreAlign.ParallelSerialReason(); got != "pre_align_bus_send" {
+		t.Fatalf("pre-align bus send serial reason %q", got)
+	}
 }
 
 // A raw fault inside a lane reaches the output at the frame where the serial

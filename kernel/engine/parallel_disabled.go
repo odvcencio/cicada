@@ -29,7 +29,10 @@ func (e *Engine) EnableOfflineParallel(lanes int) error {
 	return nil
 }
 
-// OfflineLaneStats is zero: browser kernels have no lanes.
+// ParallelSerialReason reports why the engine cannot use track-parallel
+// rendering in this build. Browser kernels never enable parallel rendering.
+func (e *Engine) ParallelSerialReason() string { return "parallel_disabled" }
+
 func (e *Engine) OfflineLaneStats() OfflineLaneCounts                   { return OfflineLaneCounts{} }
 func (e *Engine) parallelAvailable() bool                               { return false }
 func (e *Engine) ParallelWorkers() int                                  { return 1 }

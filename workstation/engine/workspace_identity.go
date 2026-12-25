@@ -4,11 +4,11 @@ import "encoding/json"
 
 // workspaceFormIdentityFields are the hidden fields that distinguish one
 // semantic form from another with the same visual container. The order is
-// part of the identity string: formatFormIdentity must produce byte-for-byte
-// the same key the former per-field querySelector loop produced.
-var workspaceFormIdentityFields = [17]string{
+// part of the identity string: the HTML snapshots and live DOM must use
+// the same key, including for take and timeline forms.
+var workspaceFormIdentityFields = [19]string{
 	"action", "name", "pattern", "lane", "step", "track", "scene", "slot",
-	"newName", "path", "index", "placement", "mode", "loop", "entry", "pad", "file",
+	"newName", "path", "index", "placement", "mode", "loop", "entry", "pad", "takeId", "timeline", "file",
 }
 
 // formatFormIdentity builds base + "/form:" + action followed by

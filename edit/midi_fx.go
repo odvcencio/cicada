@@ -52,7 +52,7 @@ func editPatternMIDIFX(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(fmt.Sprintf("Pattern · %s MIDI FX updated", id))
 	return nil
 }

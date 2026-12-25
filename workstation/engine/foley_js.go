@@ -17,12 +17,27 @@ func mountFoley(host enginewasm.Context) (enginewasm.Handle, error) {
 		return nil, fmt.Errorf("missing SFX designer")
 	}
 	get := func(selector string) js.Value { return form.Call("querySelector", selector) }
+	keepForm := host.Mount().Call("querySelector", ".foley-keep")
+	if !workspacePresent(keepForm) {
+		return nil, fmt.Errorf("missing Keep in song form")
+	}
+	getKeep := func(selector string) js.Value { return keepForm.Call("querySelector", selector) }
 	player, status, next, take := get("audio"), get("[role=status]"), get("button[type=button]"), get("[name=take]")
 	var events eventBinder
 	var generation int
 	ctx, cancel := context.WithCancel(context.Background())
+	syncKeep := func() {
+		data := js.Global().Get("FormData").New(form)
+		for _, name := range []string{"family", "material", "seed", "pitch", "length", "texture", "spread", "take", "count"} {
+			field := getKeep(`[name="` + name + `"]`)
+			if workspacePresent(field) {
+				field.Set("value", data.Call("get", name).String())
+			}
+		}
+	}
 	update := func() {
 		generation++
+		syncKeep()
 		q := js.Global().Get("URLSearchParams").New(js.Global().Get("FormData").New(form))
 		q.Call("delete", "back")
 		q.Call("set", "format", "preview")
@@ -45,9 +60,18 @@ func mountFoley(host enginewasm.Context) (enginewasm.Handle, error) {
 		if el.Get("type").String() == "range" {
 			el.Get("nextElementSibling").Set("textContent", el.Get("value"))
 		}
-		if el.Get("name").String() != "count" {
+		if el.Get("name").String() == "count" {
+			syncKeep()
+		} else {
 			update()
 		}
+	})
+	events.on(keepForm, "submit", func(e js.Value) {
+		if !form.Call("reportValidity").Bool() {
+			e.Call("preventDefault")
+			return
+		}
+		syncKeep()
 	})
 	events.on(form, "submit", func(e js.Value) {
 		btn := e.Get("submitter")

@@ -69,10 +69,11 @@ func (c lspCompiler) Compile(source []byte, files map[string][]byte) (*edits.Pla
 		overrides[path] = data
 	}
 	overrides[path] = source
-	score, ds, err := project.LoadScore(path, overrides)
+	sources, err := project.ReadSources(path, overrides)
 	if err != nil {
 		return nil, err
 	}
+	score, ds := sources.Parse()
 	for _, d := range ds {
 		if d.Severity == "error" {
 			return nil, fmt.Errorf("%d:%d %s: %s", d.Position.Line, d.Position.Column, d.Code, d.Message)
@@ -88,10 +89,6 @@ func (c lspCompiler) Compile(source []byte, files map[string][]byte) (*edits.Pla
 		return nil, fmt.Errorf("score did not compile")
 	}
 	if err := project.ValidateProject(p); err != nil {
-		return nil, err
-	}
-	sources, err := project.ReadSources(path, overrides)
-	if err != nil {
 		return nil, err
 	}
 	return project.EditPlan(p, source, sources.Files...), nil

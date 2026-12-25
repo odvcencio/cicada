@@ -200,6 +200,8 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 		{"song", `{"score":"../outside.cicada"}`},
 		{"check", `{}`},
 		{"check", `{"score":"main.cicada","profile":"browser"}`},
+		{"check", `{"score":"main.cicada","profile":"wam2"}`},
+		{"check", `{"score":"main.cicada","profile":"wam2","midi_track":"missing"}`},
 		{"check", `{"score":"broken.cicada"}`},
 		{"check", `{"score":"-x.cicada"}`},
 		{"intents", `{}`},

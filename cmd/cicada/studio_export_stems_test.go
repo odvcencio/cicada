@@ -20,6 +20,52 @@ import (
 	"m31labs.dev/cicada/render"
 )
 
+func TestStudioStemsExportPassesAutomaticJobsToRunner(t *testing.T) {
+	_, path := studioTestHandler(t)
+	s, err := newStudio(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.transport.close()
+	inspection, err := inspectScore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := studioExportJobs(s)
+	request := studioStemsExportRequest{Rate: 48000, Jobs: jobs}
+	var gotJobs int
+	runner := func(_ *notation.Score, options render.Options, dir string) (render.Report, error) {
+		gotJobs = options.Jobs
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return render.Report{}, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"tracks":[]}`), 0600); err != nil {
+			return render.Report{}, err
+		}
+		return render.Report{SampleRate: options.SampleRate, Frames: 1}, nil
+	}
+	archive, _, _, err := s.stemsExport.deliver(inspection.score, path, request, runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(archive)
+	if gotJobs != render.AutoJobs {
+		t.Fatalf("stems runner Jobs = %d, want AutoJobs (%d)", gotJobs, render.AutoJobs)
+	}
+	s.transport.mu.Lock()
+	s.transport.playing = true
+	s.transport.mu.Unlock()
+	request.Jobs = studioExportJobs(s)
+	archive, _, _, err = s.stemsExport.deliver(inspection.score, path, request, runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(archive)
+	if gotJobs != 0 {
+		t.Fatalf("playing stems runner Jobs = %d, want serial (0)", gotJobs)
+	}
+}
+
 func TestStudioStemsExportDeliversAlignedFloatAudio(t *testing.T) {
 	source, err := os.ReadFile("../../testdata/edition1/examples/sfx-bus.cicada")
 	if err != nil {

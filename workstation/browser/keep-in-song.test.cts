@@ -1,0 +1,63 @@
+// Run against the disposable placements fixture with the owner-session harness.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+
+test('SFX and Vocal Studio keep the selected sound in the arrangement', {timeout: 90000}, async t => {
+  const origin = new URL(process.env.CICADA_STUDIO_URL);
+  assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname));
+  require('./owner-session.cjs');
+  const {chromium} = require(process.env.CICADA_PLAYWRIGHT_MODULE || 'playwright');
+  const browser = await chromium.launch({executablePath: process.env.CICADA_CHROME_PATH, args: ['--mute-audio']});
+  t.after(() => browser.close());
+  const context = await browser.newContext({baseURL: origin.origin});
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(12000);
+  const score = async () => (await (await context.request.get('/api/state')).json()).source;
+  const before = await score();
+  assert.match(before, /^\/\/ cicada-placement-test: disposable fixture$/m, 'use the disposable placements test fixture');
+
+  await page.goto('/studio/sfx?family=horn');
+  const form = page.locator('.foley-form');
+  const keep = page.locator('.foley-keep');
+  const next = form.getByRole('button', {name: /Next take/});
+  await next.waitFor();
+  await next.click();
+  assert.equal(await keep.locator('[name=take]').inputValue(), '2');
+  await form.locator('[name=seed]').fill('6432');
+  assert.equal(await keep.locator('[name=seed]').inputValue(), '6432');
+  assert.equal(await form.locator('[name=csrf_token]').count(), 0);
+  const saving = page.waitForEvent('download');
+  await form.getByRole('button', {name: 'Save WAV'}).click();
+  const take = await fs.readFile(await (await saving).path());
+  const placed = page.waitForResponse(r => r.url().endsWith('/media/sfx/v1/keep') && r.request().method() === 'POST');
+  await keep.getByRole('button', {name: 'Keep in song'}).click();
+  const placement = await placed;
+  assert.equal(placement.status(), 303, placement.status() >= 400 ? await placement.text() : '');
+  await page.waitForURL(/tab=arrange/);
+  const after = await score();
+  assert.match(after, /foley-part/);
+  assert.match(after, /audio\/prints\/[a-f0-9]{64}\.wav/);
+
+  await page.goto('/studio/vocal-studio');
+  const vocal = page.locator('.vocal-director');
+  await vocal.locator('[name=vocoderEnabled]:disabled').waitFor();
+  await vocal.locator('[name=takes]').setInputFiles({name: 'horn.wav', mimeType: 'audio/wav', buffer: take});
+  await vocal.locator('[name=vocoderEnabled]:enabled').waitFor();
+  await vocal.getByRole('button', {name: 'Render preview'}).click();
+  await vocal.locator('a[download="performance.wav"]').waitFor();
+  await vocal.locator('[name=keep_at]').fill('@2.1.1');
+  assert.ok(await vocal.locator('a[download="performance.wav"]').isVisible(), 'moving the clip does not invalidate the audio preview');
+  assert.equal(await score(), after, 'preview must not change the song');
+  const posted = page.waitForResponse(r => r.url().endsWith('/media/vocals/v1') && r.request().method() === 'POST');
+  await vocal.getByRole('button', {name: 'Keep in song'}).click();
+  const response = await posted;
+  assert.equal(response.status(), 200, await response.text());
+  await vocal.locator('[data-vocal-arrangement]').waitFor();
+  const final = await score();
+  assert.match(final, /vocals-part/);
+  assert.match(final, /foley-part/);
+  assert.deepEqual(errors, []);
+});

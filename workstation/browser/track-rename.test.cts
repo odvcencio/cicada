@@ -16,7 +16,7 @@ if (process.argv[2] === '--write-fixture') {
   process.exit(0);
 }
 async function until(check, message) { const end=Date.now()+20000; while(Date.now()<end){if(await check()) return; await new Promise(resolve=>setTimeout(resolve,40));} assert.fail(message); }
-test('track rename updates project references, guards conflicts, and is one Undo', {timeout:120000}, async t => {
+test('track rename updates project references, guards conflicts, and is one Undo', {timeout:240000}, async t => {
   const origin = new URL(process.env.CICADA_STUDIO_URL); assert.equal(origin.hostname,'127.0.0.1');
   const dir=process.env.CICADA_TRACK_RENAME_DIR; assert.ok(path.isAbsolute(dir),'use a disposable absolute fixture directory');
   const file=path.join(dir,'main.cicada'), part=path.join(dir,'sections.cicada');

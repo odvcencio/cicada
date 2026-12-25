@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -113,29 +114,81 @@ func (s *studio) compiledSnapshot(source []byte, fileDiagnostics bool) *studioCo
 // disk and compared byte-for-byte, so an imported-file edit cannot serve a
 // stale compile. The file count check guards the snapshot's own shape.
 func (c *studioCompileCache) matches(s *studio, source []byte, fileDiagnostics bool) bool {
-	if c.entryPath != s.path || !bytes.Equal(c.entrySource, source) {
+	// A failed source read may be missing a dependency from extraFiles. A
+	// restored include must be noticed even when the entry did not change.
+	if c.sources == nil || c.entryPath != s.path || !bytes.Equal(c.entrySource, source) {
 		return false
 	}
 	if fileDiagnostics && !c.fileDiagnostics {
 		return false
 	}
 	if c.manifestPath != "" {
-		mbytes, merr := os.ReadFile(c.manifestPath)
+		matches, err := fileBytesEqual(c.manifestPath, c.manifestBytes)
 		if c.hasManifest {
-			if merr != nil || !bytes.Equal(mbytes, c.manifestBytes) {
+			if err != nil || !matches {
 				return false
 			}
-		} else if !os.IsNotExist(merr) {
+		} else if !os.IsNotExist(err) {
 			return false
 		}
 	}
 	for path, want := range c.extraFiles {
-		data, err := os.ReadFile(path)
-		if err != nil || !bytes.Equal(data, want) {
+		matches, err := fileBytesEqual(path, want)
+		if err != nil || !matches {
 			return false
 		}
 	}
 	return true
+}
+
+// stateRevision validates the score without changing the playing revision.
+// A warm, source-only workspace can answer a poll after checking every file.
+// Other projects still resolve library pins and validate media on each poll.
+// The caller holds s.mu.
+func (s *studio) stateRevision(source []byte) (string, error) {
+	if c := s.compileCache; c != nil && c.parseErr == nil && c.project != nil &&
+		len(c.project.Assets) == 0 && len(c.project.Samplers) == 0 &&
+		c.sources != nil && len(c.sources.Libraries) == 0 && c.matches(s, source, false) {
+		return c.sourceRevision, nil
+	}
+	_, sources, err := compileStudioSourceSnapshot(s.path, source, nil)
+	if sources != nil {
+		return sources.ScoreRevision(), err
+	}
+	// Invalid media can fail full resolution even when the text is readable.
+	revision, _ := capturedScoreRevision(s.path, source)
+	return revision, err
+}
+
+// fileBytesEqual checks a disk file against its captured bytes without
+// allocating a second buffer proportional to the file size. It still checks
+// every byte and propagates open/read errors to the cache validator.
+func fileBytesEqual(path string, want []byte) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+
+	// Calling File.Read directly keeps this buffer on the stack, even on
+	// the hot path that checks a small manifest on every poll.
+	var buf [32 * 1024]byte
+	for {
+		n, err := f.Read(buf[:])
+		if err != nil && err != io.EOF {
+			return false, err
+		}
+		if n > len(want) || !bytes.Equal(buf[:n], want[:n]) {
+			return false, nil
+		}
+		want = want[n:]
+		if err == io.EOF {
+			return len(want) == 0, nil
+		}
+		if n == 0 {
+			return false, io.ErrNoProgress
+		}
+	}
 }
 
 // invalidateCompileCache drops the cached compile. The next compiledSnapshot

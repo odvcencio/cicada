@@ -186,7 +186,7 @@ func editPattern(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(label)
 	return nil
 }
@@ -214,7 +214,7 @@ func sourceContext(ctx *Context, source []byte) *Context {
 		return ctx
 	}
 	working := *ctx
-	working.Source, working.plan = source, nil
+	working.Source = source
 	working.files = append([]File(nil), ctx.files...)
 	working.fileIndex = maps.Clone(ctx.fileIndex)
 	return &working

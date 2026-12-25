@@ -65,21 +65,44 @@ func placementTicks(block js.Value, name string) int64 {
 
 func selectPlacement(root, block js.Value) {
 	id := workspaceAttr(block, "data-placement-block")
-	location, _ := url.Parse(workspaceLocation())
-	query := location.Query()
-	query.Set("placement", id)
-	location.RawQuery = query.Encode()
-	js.Global().Get("history").Call("replaceState", js.Null(), "", location.RequestURI())
-	blocks := root.Call("querySelectorAll", "[data-placement-block]")
+	location := shellCurrentURL()
+	if location.Get("searchParams").Call("get", "placement").String() != id {
+		location.Get("searchParams").Call("set", "placement", id)
+		history := js.Global().Get("history")
+		history.Call("replaceState", history.Get("state"), "", location.Get("href"))
+	}
+	// Only the old selection and the new one can change. Rewriting every
+	// block triggers the command observer once per gesture on large songs.
+	blocks := root.Call("querySelectorAll", "[data-placement-block][data-placement-selected=true]")
 	for i := 0; i < blocks.Length(); i++ {
 		node := blocks.Index(i)
-		node.Call("setAttribute", "data-placement-selected", strconv.FormatBool(node.Equal(block)))
+		if !node.Equal(block) {
+			node.Call("setAttribute", "data-placement-selected", "false")
+		}
 	}
-	inspectors := root.Call("querySelectorAll", "[data-placement-inspector]")
+	if workspaceAttr(block, "data-placement-selected") != "true" {
+		block.Call("setAttribute", "data-placement-selected", "true")
+	}
+	selected := placementInspector(root, id)
+	inspectors := root.Call("querySelectorAll", "[data-placement-inspector][open]")
 	for i := 0; i < inspectors.Length(); i++ {
 		node := inspectors.Index(i)
-		node.Set("open", workspaceAttr(node, "data-placement-inspector") == id)
+		if !workspacePresent(selected) || !node.Equal(selected) {
+			node.Set("open", false)
+		}
 	}
+	if workspacePresent(selected) && !selected.Get("open").Bool() {
+		selected.Set("open", true)
+	}
+}
+
+// Placement inspector IDs are rendered from the authored placement ID.
+func placementInspector(root js.Value, id string) js.Value {
+	inspector := js.Global().Get("document").Call("getElementById", "placement-"+id)
+	if workspacePresent(inspector) && root.Call("contains", inspector).Bool() && workspaceAttr(inspector, "data-placement-inspector") == id {
+		return inspector
+	}
+	return js.Undefined()
 }
 
 func (u *placementEditorUI) placementPointerDown(event js.Value) {
@@ -375,13 +398,10 @@ func placementSnap(block js.Value) int64 {
 }
 
 func placementCopyForm(root, block js.Value) (form, button js.Value, name string) {
-	inspectors := root.Call("querySelectorAll", "[data-placement-inspector]")
-	for i := 0; i < inspectors.Length(); i++ {
-		if inspector := inspectors.Index(i); workspaceAttr(inspector, "data-placement-inspector") == workspaceAttr(block, "data-placement-block") {
-			button = inspector.Call("querySelector", "[data-placement-command=duplicate]")
-			if workspacePresent(button) {
-				return button.Call("closest", "form"), button, workspaceAttr(button, "data-placement-copy-name")
-			}
+	if inspector := placementInspector(root, workspaceAttr(block, "data-placement-block")); workspacePresent(inspector) {
+		button = inspector.Call("querySelector", "[data-placement-command=duplicate]")
+		if workspacePresent(button) {
+			return button.Call("closest", "form"), button, workspaceAttr(button, "data-placement-copy-name")
 		}
 	}
 	return js.Undefined(), js.Undefined(), ""

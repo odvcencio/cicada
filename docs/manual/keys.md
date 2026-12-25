@@ -149,6 +149,11 @@ about 13 dB louder than before.
 | `auto_pan` | 0–1 | normalized | Widens left/right motion when tremolo is enabled. |
 | `gain` | 0–2 | normalized | Raises output level after pickup shaping. |
 | `oversample` | 2 or 4 | integer | Four internal substeps reduce aliasing at greater CPU cost. |
+| `velocity_response` | 0–1 | integer | The default of 0 keeps the legacy velocity curve. Set it to 1 for stronger upper partials on hard strikes. |
+
+Try `track keys tine_ep { velocity_response = 1 }` and play the same note
+softly and then hard. The setting also works on the Reed EP. It stays
+fixed during playback.
 
 Harder strikes increase the pickup's harmonic bark as well as level. The Tine
 presets use a short bending transient over the longer fundamental. `tine_ep`

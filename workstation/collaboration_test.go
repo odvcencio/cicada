@@ -464,7 +464,7 @@ func TestCollaborationDurableRestartAndDiskConflict(t *testing.T) {
 	sharedSend(t, conn, "sync", map[string]any{"id": snapshot.ID, "operations": r.Pending})
 	for {
 		event, data := sharedRead(t, conn)
-		if event == "error" {
+		if event == "sync-retry" {
 			if !strings.Contains(string(data), "retained") {
 				t.Fatal(string(data))
 			}
@@ -512,6 +512,108 @@ func TestCollaborationDurableRestartAndDiskConflict(t *testing.T) {
 			}
 			break
 		}
+	}
+}
+
+func TestCollaborationReviewedDiskConflictRecovery(t *testing.T) {
+	state := &sharedTestBackend{source: sharedTestScore, revision: "initial"}
+	address := sharedTestApp(t, state)
+	client, csrf := sharedClient(t, address)
+	conn, snapshot, actor := sharedDial(t, client, address, "0000000000000006")
+	replica := &collab.Replica{Actor: actor, Document: snapshot.Document.Clone()}
+	draftSource := sharedTestScore + "// uncommitted collaboration text\n"
+	if err := replica.Edit(draftSource); err != nil {
+		t.Fatal(err)
+	}
+	sharedSync(t, conn, snapshot.ID, replica)
+	currentSource := strings.Replace(sharedTestScore, "// shared:", "// changed on disk:", 1)
+	state.mu.Lock()
+	state.source, state.revision = currentSource, "external-1"
+	state.mu.Unlock()
+
+	status, body := sharedPost(t, client, address, csrf, "/api/collaboration/save", collaborationSnapshot{ID: snapshot.ID, Document: replica.Document})
+	if status != http.StatusConflict {
+		t.Fatalf("conflicting save: %d %s", status, body)
+	}
+	var conflict struct {
+		Current struct {
+			Source         string `json:"source"`
+			Revision       string `json:"revision"`
+			SourceRevision string `json:"source_revision"`
+			Generation     string `json:"generation"`
+		} `json:"current"`
+		Draft struct {
+			Source string `json:"source"`
+		} `json:"draft"`
+	}
+	if err := json.Unmarshal(body, &conflict); err != nil || conflict.Current.Source != currentSource || conflict.Draft.Source != draftSource {
+		t.Fatalf("comparison did not present both versions: %+v err=%v body=%s", conflict, err, body)
+	}
+
+	// Any subsequent disk edit invalidates the reviewed version; recovery must
+	// not refresh its preconditions invisibly or overwrite the newer text.
+	state.mu.Lock()
+	state.source, state.revision = sharedTestScore, "external-2"
+	state.mu.Unlock()
+	status, body = sharedPost(t, client, address, csrf, "/api/collaboration/save", map[string]any{
+		"id": snapshot.ID, "document": replica.Document,
+		"reviewed": true, "reviewed_revision": conflict.Current.Revision,
+		"reviewed_source_revision": conflict.Current.SourceRevision, "reviewed_generation": conflict.Current.Generation,
+	})
+	if status != http.StatusConflict || !strings.Contains(string(body), "current") {
+		t.Fatalf("stale review was not rejected with a fresh comparison: %d %s", status, body)
+	}
+	state.mu.Lock()
+	writes := state.writes
+	state.mu.Unlock()
+	if writes != 0 {
+		t.Fatal("stale reviewed recovery reached the source writer")
+	}
+	if err := json.Unmarshal(body, &conflict); err != nil || conflict.Current.Revision != "external-2" {
+		t.Fatalf("fresh comparison missing: %+v err=%v", conflict, err)
+	}
+
+	status, body = sharedPost(t, client, address, csrf, "/api/collaboration/save", map[string]any{
+		"id": snapshot.ID, "document": replica.Document,
+		"reviewed": true, "reviewed_revision": conflict.Current.Revision,
+		"reviewed_source_revision": conflict.Current.SourceRevision, "reviewed_generation": conflict.Current.Generation,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("reviewed recovery: %d %s", status, body)
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.source != draftSource || state.writes != 1 {
+		t.Fatalf("recovery changed wrong source or wrote unexpectedly: writes=%d source retained=%v", state.writes, state.source == draftSource)
+	}
+}
+
+func TestCollaborationLegacySnapshotRequiresReview(t *testing.T) {
+	doc, err := collab.New(sharedTestScore + "// old shared draft\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := collaborationSnapshot{ID: "legacy", Revision: "initial", Document: doc}
+	stored, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := sharedTestScore + "// newer saved score\n"
+	state := &sharedTestBackend{source: current, revision: "external", stored: stored}
+	address := sharedTestApp(t, state)
+	client, csrf := sharedClient(t, address)
+	_, snapshot, _ := sharedDial(t, client, address, "0000000000000007")
+	if snapshot.SourceRevision != "" || snapshot.Generation != "" {
+		t.Fatal("legacy draft received write preconditions without review")
+	}
+	status, body := sharedPost(t, client, address, csrf, "/api/collaboration/save", collaborationSnapshot{ID: snapshot.ID, Document: snapshot.Document})
+	if status != http.StatusConflict || !strings.Contains(string(body), "newer saved score") || !strings.Contains(string(body), "old shared draft") {
+		t.Fatalf("legacy conflict: %d %s", status, body)
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.writes != 0 || state.source != current {
+		t.Fatal("legacy draft overwrote the saved score")
 	}
 }
 

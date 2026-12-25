@@ -86,33 +86,19 @@ func Export(p *project.Project, root, output string, o Options) error {
 		}
 	}
 	hash := sha256.New()
-	for _, rate := range []int{44100, 48000, 96000} {
-		cfg, err := schedule.CompileResident(p, root, rate, 128)
+	for _, rate := range SampleRates() {
+		cfg, image, err := CompileImage(p, root, rate)
 		if err != nil {
 			return err
 		}
 		if rate == 48000 {
-			for i, t := range p.Tracks {
-				kind := cfg.Track[i].Kind
-				eligible := cfg.Track[i].Polyphony == 0 && kind != engine.VoiceAudio
-				if o.MIDITrack != "" && t.ID == o.MIDITrack {
-					if !eligible {
-						return fmt.Errorf("MIDI track requires a live-note voice without graph polyphony")
-					}
-					m.MIDITrack, m.MIDIPiano, m.MIDIDrums = i, kind == engine.VoicePiano, kind == engine.VoiceDrums
-					break
-				}
-				if o.MIDITrack == "" && m.MIDITrack < 0 && eligible {
-					m.MIDITrack, m.MIDIPiano, m.MIDIDrums = i, kind == engine.VoicePiano, kind == engine.VoiceDrums
-				}
+			track, err := SelectMIDITrack(p, cfg, o.MIDITrack)
+			if err != nil {
+				return err
 			}
-			if m.MIDITrack < 0 {
-				return fmt.Errorf("select a MIDI track with a live-note voice")
-			}
-		}
-		image, err := kernelimage.Encode(cfg)
-		if err != nil {
-			return err
+			m.MIDITrack = track
+			m.MIDIPiano = cfg.Track[track].Kind == engine.VoicePiano
+			m.MIDIDrums = cfg.Track[track].Kind == engine.VoiceDrums
 		}
 		if _, selected := files["kernel.wasm"]; !selected {
 			path, target := o.KernelPath, "build-kernel-wasm"
@@ -190,6 +176,47 @@ func Export(p *project.Project, root, output string, o Options) error {
 		}
 	}
 	return os.Rename(temp, output)
+}
+
+// SampleRates are the image sample rates included in each WAM2 export.
+func SampleRates() []int { return []int{44100, 48000, 96000} }
+
+// CompileImage is the common WAM2 image preflight and encoder. Keeping the
+// resident schedule and portable encoder here makes check --profile wam2 and
+// Export reject the same per-rate score.
+func CompileImage(p *project.Project, root string, rate int) (*engine.Config, []byte, error) {
+	cfg, err := schedule.CompileResident(p, root, rate, 128)
+	if err != nil {
+		return nil, nil, err
+	}
+	image, err := kernelimage.Encode(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &cfg, image, nil
+}
+
+// SelectMIDITrack chooses the first eligible MIDI track, or validates the
+// requested one. It mirrors the WAM2 manifest's live-note input selection.
+func SelectMIDITrack(p *project.Project, cfg *engine.Config, requested string) (int, error) {
+	selected := -1
+	for i, track := range p.Tracks {
+		kind := cfg.Track[i].Kind
+		eligible := cfg.Track[i].Polyphony == 0 && kind != engine.VoiceAudio
+		if requested != "" && track.ID == requested {
+			if !eligible {
+				return -1, fmt.Errorf("MIDI track requires a live-note voice without graph polyphony")
+			}
+			return i, nil
+		}
+		if requested == "" && selected < 0 && eligible {
+			selected = i
+		}
+	}
+	if selected < 0 {
+		return -1, fmt.Errorf("select a MIDI track with a live-note voice")
+	}
+	return selected, nil
 }
 
 func optionalKernelPath(core, explicit, name string) string {

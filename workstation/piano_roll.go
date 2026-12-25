@@ -133,9 +133,11 @@ func performedRoll(v workspace, csrf string, p project.Pattern, selected int, tr
 		low, high = min(low, pitch), max(high, pitch)
 		ref := edit.NoteRef{At: note.Tick, Pitch: int(note.Note), Length: note.EndTick - note.Tick, Velocity: int(note.Velocity)}
 		raw := rollNoteJSON(ref)
+		left := rollPosition(note.Tick, length)
+		width := rollPosition(ref.Length, length)
 		label := fmt.Sprintf("%s · %s · velocity %d", performancePitch(pitch), performancePosition(meter, note.Tick), note.Velocity)
 		attrs := gosx.Attrs(gosx.Attr("class", "performed-roll-note"), gosx.Attr("href", noteURL(i)), gosx.Attr("aria-label", label),
-			gosx.Attr("title", label), gosx.Attr("draggable", "false"), gosx.Attr("style", "left:"+rollPosition(note.Tick, length)+";width:"+rollPosition(ref.Length, length)),
+			gosx.Attr("title", label), gosx.Attr("draggable", "false"), gosx.Attr("style", "left:"+left+";width:"+width),
 			gosx.Attr("data-roll-note", raw), gosx.Attr("data-roll-end", "true"), gosx.Attr("data-pitch", pitch))
 		if selected == i {
 			attrs = append(attrs, gosx.Attr("aria-current", "true"))
@@ -144,7 +146,7 @@ func performedRoll(v workspace, csrf string, p project.Pattern, selected int, tr
 		for _, lane := range []string{"bend", "pressure", "timbre"} {
 			exprAttrs := gosx.Attrs(
 				gosx.Attr("class", "played-expr-note"),
-				gosx.Attr("style", "left:"+rollPosition(note.Tick, length)+";width:"+rollPosition(ref.Length, length)),
+				gosx.Attr("style", "left:"+left+";width:"+width),
 				gosx.Attr("data-note-index", i),
 				gosx.Attr("data-note-start", note.Tick),
 				gosx.Attr("data-note-end", note.EndTick),
@@ -168,7 +170,7 @@ func performedRoll(v workspace, csrf string, p project.Pattern, selected int, tr
 		slider := gosx.El("input", gosx.Attrs(gosx.Attr("type", "range"), gosx.Attr("name", "velocity"), gosx.Attr("min", "1"), gosx.Attr("max", "127"),
 			gosx.Attr("value", note.Velocity), gosx.Attr("aria-label", "Velocity for "+label), gosx.Attr("aria-orientation", "vertical"), gosx.Attr("data-commit", "settle")))
 		velocity = append(velocity, gosx.El("div", gosx.Attrs(gosx.Attr("class", "velocity-cell performed-velocity"), gosx.Attr("data-selected", selected == i),
-			gosx.Attr("style", "left:"+rollPosition(note.Tick, length)+";--velocity:"+strconv.Itoa(int(note.Velocity))),
+			gosx.Attr("style", "left:"+left+";--velocity:"+strconv.Itoa(int(note.Velocity))),
 			gosx.Attr("data-value", note.Velocity), gosx.Attr("data-velocity-note", raw), gosx.Attr("data-note-index", i)), ui.Form(ui.FormProps{Action: "/__actions/notes", CSRF: csrf, Revision: v.Revision, ReturnTo: noteURL(i), Class: "action-form"},
 			hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("pattern", p.ID), hidden("op", "velocity"), hidden("note", raw), slider)))
 	}

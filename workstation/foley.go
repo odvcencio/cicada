@@ -13,10 +13,12 @@ import (
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/server"
+	"m31labs.dev/gosx/session"
 )
 
 const foleyPagePath = "/studio/sfx"
 const foleyMediaPath = "/media/sfx/v1"
+const foleyKeepPath = foleyMediaPath + "/keep"
 
 func foleyLink(r *http.Request) gosx.Node {
 	return gosx.El("a", gosx.Attrs(gosx.Attr("class", "design-link"), gosx.Attr("href", foleyPagePath+"?back="+url.QueryEscape(r.URL.RequestURI())), gosx.BoolAttr("data-gosx-native")), gosx.Text("SFX designer"))
@@ -55,10 +57,14 @@ func parseFoley(q url.Values) (foleyRequest, error) {
 	return a, a.Validate()
 }
 
-func foleyPage(ctx *server.Context) gosx.Node {
+func (s *studioApp) foleyPage(ctx *server.Context) gosx.Node {
 	ctx.SetLanguage("en")
 	ctx.AddHead(server.Stylesheet("/studio.css"))
 	r := ctx.Request
+	v, _, problem, ok := s.loadWorkspace(ctx, "", nil)
+	if !ok {
+		return problem
+	}
 	back := studioToolBack(r)
 	a, err := parseFoley(r.URL.Query())
 	if err != nil {
@@ -88,8 +94,42 @@ func foleyPage(ctx *server.Context) gosx.Node {
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "foley-pair")), download("wav", "Save WAV"), download("score", "Save score")),
 			field("Batch · takes 1 through", numberInput("count", strconv.Itoa(a.count), "1", "16")), download("zip", "Export family ZIP"),
 			gosx.El("a", gosx.Attrs(gosx.Attr("href", foleyMediaPath+"?format=terraces"), gosx.BoolAttr("download"), gosx.BoolAttr("data-gosx-native")), gosx.Text("Download crowd vocal template")), vocalLink(back)))
-	mount := meterEngine(ctx, engine.Config{Name: "CicadaFoley", Kind: engine.KindSurface, MountID: "cicada-foley", Runtime: engine.RuntimeGoWASM, RequiredCapabilities: []engine.Capability{engine.CapWASM}}, form)
-	return studioToolPage("SFX designer", back, gosx.El("div", gosx.Attrs(gosx.Attr("class", "foley-desk")), gosx.El("nav", gosx.Attrs(gosx.Attr("aria-label", "IFF game day")), gosx.El("h2", gosx.Text("IFF  /  Game day")), gosx.Fragment(pads...)), mount))
+	keep := gosx.El("form", gosx.Attrs(gosx.Attr("class", "foley-keep"), gosx.Attr("method", "post"), gosx.Attr("action", foleyKeepPath), gosx.BoolAttr("data-gosx-native")),
+		hidden("csrf_token", session.Token(r)), hidden("family", a.Family), hidden("material", a.Material),
+		hidden("seed", strconv.Itoa(a.Seed)), hidden("pitch", strconv.Itoa(a.Pitch)), hidden("length", strconv.Itoa(a.Length)), hidden("texture", strconv.Itoa(a.Texture)), hidden("spread", strconv.Itoa(a.Spread)), hidden("take", strconv.Itoa(a.take)), hidden("count", strconv.Itoa(a.count)),
+		keepSongFields(v, "foley"), gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit")), gosx.Text("Keep in song")))
+	mount := meterEngine(ctx, engine.Config{Name: "CicadaFoley", Kind: engine.KindSurface, MountID: "cicada-foley", Runtime: engine.RuntimeGoWASM, RequiredCapabilities: []engine.Capability{engine.CapWASM}}, gosx.Fragment(form, keep))
+	return studioToolPage("SFX designer", back, gosx.El("div", gosx.Attrs(gosx.Attr("class", "foley-desk")), gosx.El("nav", gosx.Attrs(gosx.Attr("aria-label", "IFF game day")), gosx.El("h2", gosx.Text("IFF  /  Game day")), gosx.Fragment(pads...)), mount), recoverSongRecipeForm(r))
+}
+
+func (s *studioApp) keepFoley(w http.ResponseWriter, r *http.Request) {
+	_, role := s.collaboration.member(r, false)
+	if role != "owner" && role != "editor" {
+		http.Error(w, "Editing access is required.", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Could not read SFX design controls.", http.StatusBadRequest)
+		return
+	}
+	a, err := parseFoley(r.PostForm)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	select {
+	case foleySlots <- struct{}{}:
+		defer func() { <-foleySlots }()
+	default:
+		http.Error(w, "Both render slots busy. Try again.", http.StatusServiceUnavailable)
+		return
+	}
+	data, err := a.WAV(a.take)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	s.keepSongAudio(w, r, "foley", data, map[string]any{"design": a.Design, "take": a.take})
 }
 
 var foleySlots = make(chan struct{}, 2)

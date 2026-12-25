@@ -19,7 +19,7 @@ import (
 // receipt, project revision, file contents or unrecognized input into a URL.
 func deskValues(input url.Values) url.Values {
 	q := url.Values{}
-	for _, key := range []string{"preset", "patch", "phrase", "instrument", "chain", "colour", "motion", "level", "pan", "plate", "delay", "attack", "release", "title", "id", "back", "destination", "prefix", "new_track"} {
+	for _, key := range []string{"preset", "patch", "phrase", "instrument", "chain", "colour", "motion", "level", "pan", "plate", "delay", "attack", "release", "title", "id", "back", "destination", "prefix", "new_track", "keepphrase", "keepmaster"} {
 		if input.Has(key) {
 			q.Set(key, input.Get(key))
 		}
@@ -106,10 +106,25 @@ func deskDestinations(v workspace, editor bool, q url.Values, p production.Patch
 	if q.Get("destination") != "" {
 		attrs = append(attrs, gosx.BoolAttr("open"))
 	}
+	phraseAttrs := as(a("type", "checkbox"), a("name", "keepphrase"), a("value", "yes"))
+	if q.Get("keepphrase") == "yes" {
+		phraseAttrs = append(phraseAttrs, gosx.BoolAttr("checked"))
+	}
+	masterOption := gosx.Fragment()
+	if len(p.Effects()) > 0 {
+		masterAttrs := as(a("type", "checkbox"), a("name", "keepmaster"), a("value", "yes"))
+		if q.Get("keepmaster") == "yes" {
+			masterAttrs = append(masterAttrs, gosx.BoolAttr("checked"))
+		}
+		masterOption = el("label", el("input", masterAttrs), txt("Append Sound desk’s mastering chain after existing master inserts"))
+	}
 	return el("details", attrs,
 		el("summary", txt("Use in this session")),
 		hidden("revision", v.Revision), hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation),
-		el("p", txt("Review the score changes first. The two-bar phrase and master chain stay in Sound desk.")),
+		el("p", txt("Review the score changes first. Phrase and master processing are optional.")),
+		el("label", el("input", phraseAttrs), txt("Keep the two-bar audition phrase as editable notes in the song")),
+		el("p", txt("Phrase timing fits two bars of the session meter. Pitches and velocities stay the same.")),
+		masterOption,
 		el("div", as(a("class", "desk-target-grid")),
 			el("div", field("New track", textInput("new_track", name)), submit("action", "new", "Add instrument"), el("p", txt("Copy the sound and its mix to an empty track. Play it live or add notes."))),
 			existing),
@@ -151,7 +166,10 @@ func (s *studioApp) reviewDeskEdit(ctx *server.Context, back string, v workspace
 	if !d.current(v) || v.Project == nil || !v.Valid {
 		return fail(http.StatusConflict, deskExpired)
 	}
-	d.Target = production.Target{Mode: r.PostFormValue("action"), Track: q.Get("destination"), Prefix: strings.TrimSpace(q.Get("prefix"))}
+	d.Target = production.Target{Mode: r.PostFormValue("action"), Track: q.Get("destination"), Prefix: strings.TrimSpace(q.Get("prefix")), KeepPhrase: r.PostFormValue("keepphrase") == "yes", KeepMaster: r.PostFormValue("keepmaster") == "yes"}
+	if d.Target.KeepPhrase {
+		d.Target.SetSessionProject(v.Project)
+	}
 	oldVoice := ""
 	if d.Target.Mode == "new" {
 		d.Target.Track = strings.TrimSpace(q.Get("new_track"))
@@ -233,6 +251,12 @@ func (s *studioApp) reviewDeskEdit(ctx *server.Context, back string, v workspace
 		"voice": "Replace " + oldVoice + " with " + p.Instrument + ". Keep the mixer settings.",
 		"rack":  "Append the patch’s effects. Keep " + oldVoice + " and the existing inserts.",
 	}[d.Target.Mode]
+	if d.Target.KeepPhrase {
+		what += " Add the two-bar audition phrase to the song."
+	}
+	if d.Target.KeepMaster {
+		what += " Append the Sound desk mastering chain to the master."
+	}
 	var monitor gosx.Node
 	if d.Target.Mode != "new" {
 		monitor = deskMonitorPanel(ctx, id)

@@ -303,7 +303,7 @@ func removeEffect(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel("Mix: effect " + in.Name + " removed")
 	return nil
 }

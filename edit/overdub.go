@@ -130,7 +130,6 @@ func recordOverdub(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.plan = nil
 	err = editArrangement(ctx, &AddPlacement{Name: in.Name, Settings: &PlacementSettings{
 		At: strconv.FormatInt(in.StartTick, 10) + "ticks", Length: strconv.FormatInt(in.LengthTicks, 10) + "ticks",
 		Track: in.Name, Content: in.Name,

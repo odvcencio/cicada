@@ -2,7 +2,7 @@
 // costs (spec studio-local-first revision 1, section E.1):
 //
 //   - REF-S, the scene fixture of Studio's edit benchmark
-//     (workstation/browser/edit-undo-benchmark.cjs): 567 bytes, one track, two
+//     (workstation/browser/edit-undo-benchmark.cts): 567 bytes, one track, two
 //     64-step patterns, two scenes and a song.
 //   - REF-P, its placement fixture: examples/songs/tidal-glass.cicada under the
 //     benchmark's marker line, 2,596 bytes, four tracks and nine placements.

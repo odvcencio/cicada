@@ -63,6 +63,8 @@ type Options struct {
 	// the tracks' band levels), which takes about an eighth of an audition's
 	// CPU time.
 	NoBands bool
+	// NoPictures skips spectrogram rows used only by Pictures.
+	NoPictures bool
 	// Jobs is the most render lanes the stem render may use, as
 	// render.Options.Jobs: zero, the default, renders serially, and
 	// render.AutoJobs picks the automatic count. Every value gives the same
@@ -497,10 +499,13 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		return nil, err
 	}
 	endMeasure := stagetime.Start("analyze.measure")
-	mix, _, err := readFloatWAV(filepath.Join(stemDir, "master.wav"))
+	masterPath := filepath.Join(stemDir, "master.wav")
+	masterInfo, err := inspectFloatWAV(masterPath)
 	if err != nil {
 		return nil, err
 	}
+	// Reuse this backing for the master after measuring the pitched sum.
+	mix := stereo{L: make([]float32, masterInfo.frames()), R: make([]float32, masterInfo.frames())}
 
 	// The renderer's own tempo map: bars after a scene tempo change land on
 	// the samples the renderer wrote them to.
@@ -541,21 +546,30 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		r.Score.Meter, r.Score.TicksPerBar = meterText(p), meterMap.BarTicks(0)
 	}
 
-	// Read the stems and sum the pitched ones: the heard harmony comes from
-	// them, so drums and their pitched noise do not decide the chord.
-	stems := make([]stereo, len(p.Tracks))
+	// Read one stem at a time. Keep the pitched sum for harmony and the
+	// per-bar activity flags, which do not require retaining the stems.
+	reader := &stemReader{dir: stemDir}
 	pitched := make([]bool, len(p.Tracks))
-	pitchedMix := stereo{L: make([]float32, mix.Len()), R: make([]float32, mix.Len())}
+	pitchedMix := mix
+	barSounding := make([][]bool, len(p.Tracks))
+	played := notes.hasEvents(len(p.Tracks))
 	for ti, track := range p.Tracks {
+		barSounding[ti] = make([]bool, bars)
 		if !selected[ti] {
 			continue // no stem: the track counts as silent and is left out
 		}
-		s, _, err := readFloatWAV(filepath.Join(stemDir, fmt.Sprintf("%02d-%s.wav", ti+1, track.ID)))
+		pitched[ti] = ti < len(cfg.Track) && pitchedKind(cfg.Track[ti].Kind)
+		s, err := reader.track(ti, track.ID)
 		if err != nil {
 			return nil, err
 		}
-		stems[ti] = s
-		pitched[ti] = ti < len(cfg.Track) && pitchedKind(cfg.Track[ti].Kind)
+		for b := 0; b < bars; b++ {
+			lo, hi := min(barSample(b), s.Len()), min(barSample(b+1), s.Len())
+			if played[ti] {
+				lo = graceEnd(lo, hi, rate/2)
+			}
+			barSounding[ti][b] = hi > lo && rmsDB(s.Slice(lo, hi)) >= silentDB
+		}
 		if pitched[ti] && !keyOnly[ti] { // a key only is not heard, so it adds no harmony
 			for i := 0; i < mix.Len() && i < s.Len(); i++ {
 				pitchedMix.L[i] += s.L[i]
@@ -566,7 +580,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 
 	// Where each track sits in the mix: the gain of the group buses on its
 	// out path. The stems are taken before the buses.
-	pathGain, routed, err := trackPathGains(stemDir, p, stems, selected)
+	pathGain, routed, err := trackPathGains(stemDir, p, reader)
 	if err != nil {
 		return nil, err
 	}
@@ -611,6 +625,20 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 		})
 		return chroma, band
 	}
+	// Finish every use of the pitched sum before loading the master into the
+	// same backing. No slices into the sum may be retained across the read.
+	var pitchedBand []float64
+	a.chroma, pitchedBand = chromaOf(pitchedMix)
+	pitchedRMS := make([]float64, bars)
+	for b := range pitchedRMS {
+		lo, hi := min(barSample(b), pitchedMix.Len()), min(barSample(b+1), pitchedMix.Len())
+		pitchedRMS[b] = rmsDB(pitchedMix.Slice(lo, hi))
+	}
+	masterReader := stemReader{sig: pitchedMix}
+	mix, err = masterReader.read(masterPath)
+	if err != nil {
+		return nil, err
+	}
 	// trackBand is the 125 Hz-2 kHz energy of sig over the frames of the bars
 	// in on, and mixBandOn the mix's over the same frames.
 	trackBand := func(sig stereo, on []bool) float64 {
@@ -643,8 +671,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	if !opts.NoBands {
 		mixBandFrames = bandPower(mix, chromaPlan, binBand, layout)
 	}
-	var mixBand, pitchedBand []float64
-	a.chroma, pitchedBand = chromaOf(pitchedMix)
+	var mixBand []float64
 	var mixChroma [][12]float64
 	mixChroma, mixBand = chromaOf(mix)
 	sumChroma := func(c [][12]float64) (t [12]float64) {
@@ -683,7 +710,6 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 			bm += mixBand[b*framesPerBar+f]
 		}
 		lo, hi := min(barSample(b), mix.Len()), min(barSample(b+1), mix.Len())
-		pitchedRMS := rmsDB(pitchedMix.Slice(lo, hi))
 		heard := bestChord(v)
 		name, wm, count := writtenChord(sets[b])
 		aud := bandDB(bp, bm)
@@ -699,7 +725,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 			}
 		}
 		switch {
-		case pitchedRMS < silentDB:
+		case pitchedRMS[b] < silentDB:
 			// Written notes but no sound is its own state, not a wrong chord.
 			br.Heard, br.HeardFit, br.Match = "", 0, "silent"
 			if count == 0 {
@@ -718,7 +744,9 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	// Mix spectrogram.
 	specPlan := newPlan(specFFT)
 	nSpec := mix.Len()/specHopSize + 1
-	a.specRows = make([][]float32, nSpec)
+	if !opts.NoPictures {
+		a.specRows = make([][]float32, nSpec)
+	}
 	rowLo := make([]int, specRows)
 	rowHi := make([]int, specRows)
 	rowFrac := make([]float64, specRows)
@@ -737,20 +765,22 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	centNum := make([]float64, nSpec)
 	centDen := make([]float64, nSpec)
 	magFrames(mix, specPlan, nSpec, func(i int) int { return i*specHopSize - specFFT/2 }, func(i int, mag []float64) {
-		row := make([]float32, specRows)
-		for j := 0; j < specRows; j++ {
-			var v float64
-			if rowHi[j] < 0 {
-				v = mag[rowLo[j]]*(1-rowFrac[j]) + mag[min(rowLo[j]+1, len(mag)-1)]*rowFrac[j]
-			} else {
-				for k := rowLo[j]; k < rowHi[j] && k < len(mag); k++ {
-					v += mag[k]
+		if !opts.NoPictures {
+			row := make([]float32, specRows)
+			for j := 0; j < specRows; j++ {
+				var v float64
+				if rowHi[j] < 0 {
+					v = mag[rowLo[j]]*(1-rowFrac[j]) + mag[min(rowLo[j]+1, len(mag)-1)]*rowFrac[j]
+				} else {
+					for k := rowLo[j]; k < rowHi[j] && k < len(mag); k++ {
+						v += mag[k]
+					}
+					v /= float64(rowHi[j] - rowLo[j])
 				}
-				v /= float64(rowHi[j] - rowLo[j])
+				row[j] = float32(20 * math.Log10(v+1e-9))
 			}
-			row[j] = float32(20 * math.Log10(v+1e-9))
+			a.specRows[i] = row
 		}
-		a.specRows[i] = row
 		for k, m := range mag {
 			centNum[i] += m * float64(k) * binHz
 			centDen[i] += m
@@ -770,36 +800,104 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	onsetPlan := newPlan(onsetFFT)
 	// Per-bar stem energy; with note activity it decides where a track is
 	// active (a clip has no notes, a tail outlives its note).
-	barSounding := make([][]bool, len(p.Tracks))
 	sustain := make([]bool, len(p.Tracks))
-	played := notes.hasEvents(len(p.Tracks))
 	// A track that plays notes gets a grace period at the start of each bar
 	// for the release tail of a note that ended in the bar before; its stem
 	// counts as sounding only if sound remains after the grace.
 	graceSamples := rate / 2
 	for ti := range p.Tracks {
 		sustain[ti] = pitched[ti]
-		barSounding[ti] = make([]bool, bars)
-		for b := 0; b < bars; b++ {
-			lo, hi := min(barSample(b), stems[ti].Len()), min(barSample(b+1), stems[ti].Len())
-			if played[ti] {
-				lo = graceEnd(lo, hi, graceSamples)
-			}
-			barSounding[ti][b] = hi > lo && rmsDB(stems[ti].Slice(lo, hi)) >= silentDB
-		}
 	}
 	acts := notes.activity(cfg, len(p.Tracks), fromTick, bars, sustain, barSounding)
+	// Sections. Boundaries stay in ticks: a marker may sit inside a bar, and
+	// rounding it to a bar would merge or drop sections.
+	type span struct {
+		name     string
+		from, to int64 // absolute ticks, to exclusive
+	}
+	var spans []span
+	if p.Arrange == nil {
+		at := int64(0)
+		for _, e := range p.Song {
+			spans = append(spans, span{e.Scene, at, at + meterMap.BarsTicks(at, int64(e.Bars))})
+			at += meterMap.BarsTicks(at, int64(e.Bars))
+		}
+	} else {
+		ms := append([]project.Marker(nil), p.Arrange.Markers...)
+		sort.SliceStable(ms, func(i, j int) bool { return ms[i].AtTick < ms[j].AtTick })
+		if len(ms) == 0 || ms[0].AtTick > 0 {
+			ms = append([]project.Marker{{ID: "start"}}, ms...)
+		}
+		for i, m := range ms {
+			to := meterMap.BarStart(int64(songBars))
+			if i+1 < len(ms) {
+				to = ms[i+1].AtTick
+			}
+			spans = append(spans, span{m.ID, m.AtTick, to})
+		}
+	}
+	rangeEnd := fromTick + meterMap.BarsTicks(fromTick, int64(bars))
+	sampleAt := func(tick int64) int {
+		return min(max(int(clock.SampleAtTick(tick)-baseSample), 0), mix.Len())
+	}
+	var kept []sectionSpan
+	for _, sp := range spans {
+		lo, hi := max(sp.from, fromTick), min(sp.to, rangeEnd)
+		if hi <= lo {
+			continue
+		}
+		s0, s1 := sampleAt(lo), sampleAt(hi)
+		kept = append(kept, sectionSpan{lo, hi, s0, s1})
+		fromBar, _ := meterMap.BarAt(lo)
+		toBar, _ := meterMap.BarAt(hi - 1)
+		sec := SectionReport{Name: sp.name, FromBar: int(fromBar) + 1, ToBar: int(toBar) + 1,
+			TempoBPM: float64(clock.ClockAtTick(lo).BPMMilli) / 1000, FromTick: lo, ToTick: hi, RMSdBFS: round(rmsDB(mix.Slice(s0, s1)), 1), Tracks: []string{}}
+		var num, den float64
+		for i := 0; i < nSpec; i++ {
+			if c := i * specHopSize; c >= s0 && c < s1 {
+				num += centNum[i]
+				den += centDen[i]
+			}
+		}
+		if den > 0 {
+			sec.CentroidHz = round(num/den, 0)
+		}
+		r.Sections = append(r.Sections, sec)
+	}
+
 	// The bars that masking is measured over are exactly the bars of the
 	// track's sounding_spans: the same levels and the same test as measure.go.
 	maskBars := make([][]bool, len(p.Tracks))
-	for ti := range p.Tracks {
-		full, test := barLevels(stems[ti], barSample, bars, int(tailGraceS*float64(rate)), played[ti], acts[ti].played)
-		_, maskBars[ti] = sounding(full, test)
-	}
+	levelFull, levelTest := make([][]float64, len(p.Tracks)), make([][]float64, len(p.Tracks))
 	var maxEnergy float64
 	for ti, track := range p.Tracks {
 		tr := TrackReport{ID: track.ID, Rhythm: make([]float64, framesPerBar), KeyOnly: keyOnly[ti]}
-		s := stems[ti]
+		var s stereo
+		if selected[ti] {
+			s, err = reader.track(ti, track.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		// Count clip audio without note events while the track's samples
+		// are in the reusable buffer. No third read of the stems is needed.
+		if selected[ti] && !keyOnly[ti] {
+			for si, sp := range kept {
+				if notes.overlaps(ti, sp.lo, sp.hi, sustain, rangeEnd) {
+					r.Sections[si].Tracks = append(r.Sections[si].Tracks, track.ID)
+					continue
+				}
+				lo, hi := min(sp.s0, s.Len()), min(sp.s1, s.Len())
+				if played[ti] {
+					lo = min(lo+graceSamples, hi)
+				}
+				if hi > lo && rmsDB(s.Slice(lo, hi)) >= silentDB {
+					r.Sections[si].Tracks = append(r.Sections[si].Tracks, track.ID)
+				}
+			}
+		}
+		levelFull[ti], levelTest[ti] = barLevels(s, barSample, bars, int(tailGraceS*float64(rate)), played[ti], acts[ti].played)
+		_, maskBars[ti] = sounding(levelFull[ti], levelTest[ti])
 		var energy float64
 		for i := range s.L {
 			energy += float64(s.L[i])*float64(s.L[i]) + float64(s.R[i])*float64(s.R[i])
@@ -815,15 +913,16 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 			energy = 0
 		}
 		work[ti].energy = energy
-		tr.RMSdBFS = round(rmsDB(s), 1)
+		trackRMS := rmsDB(s)
+		tr.RMSdBFS = round(trackRMS, 1)
 		tr.InMixRMSdBFS = tr.RMSdBFS
 		if routed != nil && routed[ti] {
 			busDB := 10 * math.Log10(g)
 			tr.BusGainDB = new(float64)
 			*tr.BusGainDB = round(busDB, 1)
-			tr.InMixRMSdBFS = round(math.Max(-120, rmsDB(s)+busDB), 1)
+			tr.InMixRMSdBFS = round(math.Max(-120, trackRMS+busDB), 1)
 		}
-		if rmsDB(s) < silentDB {
+		if trackRMS < silentDB {
 			tr.Silent = true
 			r.Tracks = append(r.Tracks, tr)
 			continue
@@ -970,59 +1069,8 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 	}
 	sort.Slice(r.Score.Swing, func(i, j int) bool { return r.Score.Swing[i].SwingPercent < r.Score.Swing[j].SwingPercent })
 
-	// Sections. Boundaries stay in ticks: a marker may sit inside a bar, and
-	// rounding it to a bar would merge or drop sections.
-	type span struct {
-		name     string
-		from, to int64 // absolute ticks, to exclusive
-	}
-	var spans []span
-	if p.Arrange == nil {
-		at := int64(0)
-		for _, e := range p.Song {
-			spans = append(spans, span{e.Scene, at, at + meterMap.BarsTicks(at, int64(e.Bars))})
-			at += meterMap.BarsTicks(at, int64(e.Bars))
-		}
-	} else {
-		ms := append([]project.Marker(nil), p.Arrange.Markers...)
-		sort.SliceStable(ms, func(i, j int) bool { return ms[i].AtTick < ms[j].AtTick })
-		if len(ms) == 0 || ms[0].AtTick > 0 {
-			ms = append([]project.Marker{{ID: "start"}}, ms...)
-		}
-		for i, m := range ms {
-			to := meterMap.BarStart(int64(songBars))
-			if i+1 < len(ms) {
-				to = ms[i+1].AtTick
-			}
-			spans = append(spans, span{m.ID, m.AtTick, to})
-		}
-	}
-	rangeEnd := fromTick + meterMap.BarsTicks(fromTick, int64(bars))
-	sampleAt := func(tick int64) int {
-		return min(max(int(clock.SampleAtTick(tick)-baseSample), 0), mix.Len())
-	}
-	var kept []sectionSpan
-	for _, sp := range spans {
-		lo, hi := max(sp.from, fromTick), min(sp.to, rangeEnd)
-		if hi <= lo {
-			continue
-		}
-		s0, s1 := sampleAt(lo), sampleAt(hi)
-		kept = append(kept, sectionSpan{lo, hi, s0, s1})
-		fromBar, _ := meterMap.BarAt(lo)
-		toBar, _ := meterMap.BarAt(hi - 1)
-		sec := SectionReport{Name: sp.name, FromBar: int(fromBar) + 1, ToBar: int(toBar) + 1,
-			TempoBPM: float64(clock.ClockAtTick(lo).BPMMilli) / 1000, FromTick: lo, ToTick: hi, RMSdBFS: round(rmsDB(mix.Slice(s0, s1)), 1), Tracks: []string{}}
-		var num, den float64
-		for i := 0; i < nSpec; i++ {
-			if c := i * specHopSize; c >= s0 && c < s1 {
-				num += centNum[i]
-				den += centDen[i]
-			}
-		}
-		if den > 0 {
-			sec.CentroidHz = round(num/den, 0)
-		}
+	// Onsets are available once all track reports are complete.
+	for si, sp := range kept {
 		count := 0
 		for ti := range p.Tracks {
 			if !selected[ti] {
@@ -1032,31 +1080,15 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 				continue // not in the mix: not a section's track, and no onsets of its own
 			}
 			for _, o := range work[ti].onsets {
-				if o >= s0 && o < s1 {
+				if o >= sp.s0 && o < sp.s1 {
 					count++
 				}
 			}
-			// A track belongs to a section when its stem sounds there or it
-			// played notes there. As for bars, a track that plays notes gets
-			// a grace period after the section start for the release tail of
-			// a note that ended before it.
-			if notes.overlaps(ti, lo, hi, sustain, rangeEnd) {
-				sec.Tracks = append(sec.Tracks, p.Tracks[ti].ID)
-				continue
-			}
-			g0, g1 := min(s0, stems[ti].Len()), min(s1, stems[ti].Len())
-			if played[ti] {
-				g0 = min(g0+graceSamples, g1)
-			}
-			if g1 > g0 && rmsDB(stems[ti].Slice(g0, g1)) >= silentDB {
-				sec.Tracks = append(sec.Tracks, p.Tracks[ti].ID)
-			}
 		}
-		sec.OnsetsPerBar = round(float64(count)/(float64(hi-lo)/float64(meterMap.BarTicks(0))), 2)
-		r.Sections = append(r.Sections, sec)
+		r.Sections[si].OnsetsPerBar = round(float64(count)/(float64(sp.hi-sp.lo)/float64(meterMap.BarTicks(0))), 2)
 	}
 	err = a.measureMix(mixInput{
-		mix: mix, stems: stems, ids: ids, selected: selected, rate: rate, clock: clock, meter: meterMap, base: baseSample,
+		mix: mix, levelFull: levelFull, levelTest: levelTest, ids: ids, selected: selected, rate: rate, clock: clock, meter: meterMap, base: baseSample,
 		fromTick: fromTick, bars: bars, barSample: barSample, notes: &notes, acts: acts, played: played,
 		keyOnly: keyOnly, bandFrames: bandFrames, layout: layout, sections: kept, peaks: opts.Peaks, noBands: opts.NoBands, stemDir: stemDir,
 	})
@@ -1099,7 +1131,7 @@ func Analyze(score *notation.Score, opts Options) (*Analysis, error) {
 			kinds[ti] = track.Kind
 			drums[ti] = ti < len(cfg.Track) && cfg.Track[ti].Kind == engine.VoiceDrums
 		}
-		measured, err := measurePitch(pitchInput{opts: *opts.Pitch, ids: ids, kinds: kinds, pitched: pitched, drums: drums, keyOnly: keyOnly, selected: selected, muted: muted, stems: stems,
+		measured, err := measurePitch(pitchInput{opts: *opts.Pitch, ids: ids, kinds: kinds, pitched: pitched, drums: drums, keyOnly: keyOnly, selected: selected, muted: muted, reader: reader,
 			notes: &notes, clock: clock, meter: meterMap, base: baseSample, fromTick: fromTick, rangeEnd: rangeEnd, rate: rate, jobs: opts.Jobs, sustain: sustain})
 		if err != nil {
 			return nil, err
@@ -1225,15 +1257,47 @@ func trackCentroid(s stereo, rate int) float64 {
 // reports the gap as a lower bound; the flag is true when the median note is
 // such a lower bound.
 func noteShape(s stereo, peaks []int, rate int) (attackMs, decayMs float64, lowerBound bool) {
+	if len(peaks) == 0 {
+		return 0, 0, false
+	}
 	// 5 ms centered RMS envelope.
 	blk := int(float64(rate) * 0.005)
-	prefix := make([]float64, s.Len()+1)
+	// Keep global cumulative sums at block boundaries. Reconstruct only the
+	// window around each attack, with the same addition order as a full-song
+	// prefix. This preserves the subtraction and its rounding exactly.
+	const block = 4096
+	energy := func(i int) float64 {
+		return (float64(s.L[i])*float64(s.L[i]) + float64(s.R[i])*float64(s.R[i])) / 2
+	}
+	checkpoints := make([]float64, s.Len()/block+1)
+	var total float64
 	for i := range s.L {
-		prefix[i+1] = prefix[i] + (float64(s.L[i])*float64(s.L[i])+float64(s.R[i])*float64(s.R[i]))/2
+		total += energy(i)
+		if (i+1)%block == 0 {
+			checkpoints[(i+1)/block] = total
+		}
+	}
+	// No note window exceeds 2 seconds plus the centered RMS margins. Reuse
+	// this buffer across attacks to keep allocation independent of note count.
+	prefix := make([]float64, 0, min(s.Len()+1, 2*rate+blk+2))
+	var prefixStart int
+	fillWindow := func(lo, hi int) {
+		prefixStart = lo
+		prefix = prefix[:hi-lo+1]
+		base := lo / block * block
+		v := checkpoints[lo/block]
+		for i := base; i < lo; i++ {
+			v += energy(i)
+		}
+		prefix[0] = v
+		for i := lo; i < hi; i++ {
+			v += energy(i)
+			prefix[i-lo+1] = v
+		}
 	}
 	env := func(i int) float64 {
 		lo, hi := max(0, i-blk/2), min(s.Len(), i+blk/2+1)
-		return math.Sqrt(math.Max(0, prefix[hi]-prefix[lo])/float64(hi-lo) + 1e-12)
+		return math.Sqrt(math.Max(0, prefix[hi-prefixStart]-prefix[lo-prefixStart])/float64(hi-lo) + 1e-12)
 	}
 	type dec struct {
 		ms    float64
@@ -1254,6 +1318,7 @@ func noteShape(s stereo, peaks []int, rate int) (attackMs, decayMs float64, lowe
 		if t1-t0 < blk*2 {
 			continue
 		}
+		fillWindow(max(0, t0-blk/2), min(s.Len(), t1+blk/2+1))
 		window := min(t1-t0, int(float64(rate)*0.15))
 		pk, pv := 0, 0.0
 		for i := 0; i < window; i++ {

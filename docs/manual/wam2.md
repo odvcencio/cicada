@@ -4,6 +4,7 @@ Export a score as a Web Audio Modules 2 instrument, then load its `index.js`
 in a WAM2 host:
 
 ```sh
+cicada check --profile wam2 --midi-track bass examples/live-intensity.cicada
 make build-wam2
 cicada wam2 examples/live-intensity.cicada -o build/live-wam --midi-track bass
 python3 -m http.server 8000 --directory build/live-wam
@@ -60,16 +61,20 @@ Run `make test-wam2` for packaging and worklet checks. Run
 `go test -tags browser ./cmd/cicada -run '^TestBrowserWAM2$' -count=1`
 for Chrome verification with the SDK reference host.
 
-## Check the browser limits
+## Check the export limits
 
-A browser image holds at most 16 tracks, 32 allocated voices and 2 MiB, and it
+A portable WAM2 image holds at most 16 tracks, 32 allocated voices and 2 MiB, and it
 cannot carry a `master` insert. The default `cicada check` applies the desktop
 limits of 64 tracks and 256 voices, so a score can pass it and still be refused
 by `cicada wam2`, whose error names the limit but not the tracks that use it.
 
-Run `cicada check --profile browser` first. It builds the images the export
-writes, lists the voices each track reserves, and fails with the same reason
-`cicada wam2` gives when a limit is exceeded. It needs no SDK or kernel file.
+Run `cicada check --profile wam2` with the same score and MIDI selection
+you plan to export. It checks the images at 44.1, 48 and 96 kHz and the
+MIDI input without writing a plugin or requiring an SDK or kernel file.
+Add `--json` to read the image sizes and selected track in `wam2_profile`.
+
+To see how many voices each track reserves, use `--profile browser`. The
+browser can also load band images that the WAM2 exporter cannot use.
 
 ```text
 $ cicada check --profile browser band.cicada

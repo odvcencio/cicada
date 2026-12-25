@@ -7,15 +7,15 @@ import (
 )
 
 func TestWorkspaceFormIdentityFields(t *testing.T) {
-	want := [17]string{
+	want := [19]string{
 		"action", "name", "pattern", "lane", "step", "track", "scene", "slot",
-		"newName", "path", "index", "placement", "mode", "loop", "entry", "pad", "file",
+		"newName", "path", "index", "placement", "mode", "loop", "entry", "pad", "takeId", "timeline", "file",
 	}
 	if workspaceFormIdentityFields != want {
 		t.Fatalf("fields = %v, want %v", workspaceFormIdentityFields, want)
 	}
-	if len(workspaceFormIdentityFields) != 17 {
-		t.Fatalf("len = %d, want 17", len(workspaceFormIdentityFields))
+	if len(workspaceFormIdentityFields) != 19 {
+		t.Fatalf("len = %d, want 19", len(workspaceFormIdentityFields))
 	}
 }
 
@@ -46,13 +46,13 @@ func TestFormatFormIdentity(t *testing.T) {
 			base:   "key:row",
 			action: "/__actions/step",
 			hidden: map[string]string{
-				"file": "f.cicada", "pad": "p", "entry": "e", "loop": "l",
+				"file": "f.cicada", "timeline": "bars", "takeId": "two", "pad": "p", "entry": "e", "loop": "l",
 				"mode": "m", "placement": "pl", "index": "7", "path": "/x",
 				"newName": "n", "slot": "3", "scene": "s", "track": "t",
 				"step": "2", "lane": "lane1", "pattern": "pat", "name": "nm",
 				"action": "act",
 			},
-			want: "key:row/form:/__actions/step/action:act/name:nm/pattern:pat/lane:lane1/step:2/track:t/scene:s/slot:3/newName:n/path:/x/index:7/placement:pl/mode:m/loop:l/entry:e/pad:p/file:f.cicada",
+			want: "key:row/form:/__actions/step/action:act/name:nm/pattern:pat/lane:lane1/step:2/track:t/scene:s/slot:3/newName:n/path:/x/index:7/placement:pl/mode:m/loop:l/entry:e/pad:p/takeId:two/timeline:bars/file:f.cicada",
 		},
 		{
 			name:   "missing fields are skipped",

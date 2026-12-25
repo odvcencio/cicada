@@ -74,7 +74,7 @@ func publishRecorded(ctx *Context, intent Intent) error {
 	}
 	updated = append(updated, []byte(fmt.Sprintf("\n%s\ntrack %s %s { level = %s }\npattern %s { %s . . . %s . . . }\n", declaration, track, name, in.Level, pattern, in.Note, in.Note))...)
 	if in.ScenePath == "" || in.ScenePath == ctx.Options.Path {
-		ctx.Source, ctx.plan = updated, nil
+		ctx.Source = updated
 		updated, err = bindPatternSource(ctx, scene, track, pattern)
 	} else {
 		before, found := ctx.FileSource(in.ScenePath)
@@ -90,7 +90,7 @@ func publishRecorded(ctx *Context, intent Intent) error {
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel("Recorded instrument added · " + name)
 	ctx.Respond("instrument", name)
 	ctx.Respond("track", track)

@@ -422,9 +422,12 @@ func lanesNoteOf(log *runlog.Log, doc runlog.SlowDoc) string {
 // serial_reason code of the render document. "jobs" needs no words: one lane
 // was asked for.
 var serialReasonText = map[string]string{
-	"one_track": "one track",
-	"graph_lfo": "a graph LFO keeps the render serial",
-	"replay":    "it replayed a stored mix",
+	"one_track":                "one track",
+	"graph_lfo":                "a graph LFO keeps the render serial",
+	"track_external_sidechain": "an external sidechain depends on track order",
+	"pre_align_bus_send":       "a bus send needs samples before track alignment",
+	"parallel_disabled":        "this build has no parallel renderer",
+	"replay":                   "it replayed a stored mix",
 }
 
 // runAskedForOneLane reports whether the arguments of a render leave --jobs

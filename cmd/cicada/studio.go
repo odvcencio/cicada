@@ -429,7 +429,7 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("GET /api/instrument-pack/preview", s.samplePackPreview)
 	mux.HandleFunc("POST /api/instrument-pack/import-sfz", s.importSFZPack)
 	mux.HandleFunc("POST /api/instrument-pack/prepare-acoustic", s.prepareAcousticPack)
-	mux.HandleFunc("POST /api/arrange/place-audio", s.admitStudioWrite("place-audio", s.placeAudioFile))
+	mux.HandleFunc("POST /api/arrange/place-audio", s.placeSongAudio)
 	mux.HandleFunc("POST /api/undo", s.admitStudioWrite("undo", s.undo))
 	mux.HandleFunc("POST /api/redo", s.admitStudioWrite("redo", s.redo))
 	mux.HandleFunc("POST /api/history/{id}/revert", s.admitStudioWrite("revert", s.revertHistory))
@@ -600,8 +600,7 @@ func (s *studio) state(w http.ResponseWriter, r *http.Request) {
 		studioJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	_, parseErr := compileStudioSource(s.path, source)
-	sourceRevision, _ := capturedScoreRevision(s.path, source)
+	sourceRevision, parseErr := s.stateRevision(source)
 	response := map[string]any{"revision": studioRevision(source), "source": string(source), "valid": parseErr == nil, "source_revision": sourceRevision, "generation": readGenerationBestEffort(s.path)}
 	if parseErr != nil {
 		response["error"] = parseErr.Error()

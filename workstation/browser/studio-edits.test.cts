@@ -6,7 +6,7 @@
  *
  * node workstation/browser/continuity.test.cts --write-fixture <new-score>
  * ./build/cicada studio <new-score> --audio null --listen 127.0.0.1:8190
- * CICADA_STUDIO_URL=http://127.0.0.1:8190 node --test workstation/browser/studio-edits.test.cjs
+ * CICADA_STUDIO_URL=http://127.0.0.1:8190 node --test workstation/browser/studio-edits.test.cts
  *
  * The suite edits the score: run it only against a fresh disposable fixture on
  * a fresh Studio process, as CI does, because the first browser session to
@@ -129,21 +129,24 @@ async function studio() {
       return false;
     }, message);
   };
-  // After a step refused reads: wait until the idle read (its wait doubles
-  // after each failure, up to 8 s) has brought every region up to date.
-  // A hidden region whose engines changed waits, stale, for a page load
-  // until it shows; the idle read skips it.
-  const lagging = () => page.evaluate(() => [...document.querySelectorAll('[data-update-region][data-region-stale]:not(#update-code):not([data-region-reload])')].map(node => node.dataset.updateRegion));
+  // Hidden regions keep their revision until revealed. Wait for visible
+  // regions here and check hidden-region refresh separately on reveal.
+  const lagging = () => page.evaluate(() => [...document.querySelectorAll('[data-update-region][data-region-stale]:not(#update-code):not([data-region-reload])')].filter(node => {
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      if (parent.hidden || parent.tagName === 'DETAILS' && !parent.open) return false;
+    }
+    return node.parentElement?.getClientRects().length > 0;
+  }).map(node => node.dataset.updateRegion));
   const caughtUp = async () => until(async () => (await lagging()).length === 0, 'the page did not catch up with the saved song', 30_000)
     .catch(async error => { throw new Error(`${error.message}: ${(await lagging()).join(', ')}; status: ${await status()}`); });
   // How many POSTs this page has sent to a path, of any kind.
   const sent = pathname => sentPosts.filter(sentPath => sentPath === pathname).length;
-  // Region reads go through only when every region they name is in allow
-  // (or allow, a function, accepts the list of names); the rest fail, as if
-  // the network dropped them, and the regions stay stale.
-  const readOnly = allow => page.route('**/__studio/regions**', route => {
+  // Fail reads naming a protected region until allow includes it. Other
+  // visible regions can catch up normally. A predicate can inspect the full
+  // request when a test needs a narrower rule.
+  const readOnly = (allow, protectedRegions) => page.route('**/__studio/regions**', route => {
     const ids = (new URL(route.request().url()).searchParams.get('ids') || '').split(',').filter(Boolean).map(entry => entry.split(':')[0]);
-    const allowed = typeof allow === 'function' ? allow(ids) : ids.every(id => allow.has(id));
+    const allowed = typeof allow === 'function' ? allow(ids) : ids.every(id => !protectedRegions.includes(id) || allow.has(id));
     return ids.length && allowed ? route.continue() : route.abort();
   });
   const state = async endpoint => {
@@ -251,6 +254,7 @@ test('a piano-roll draw paints at once and is confirmed without a navigation', a
     assert.equal(await grid.evaluate(node => node.isConnected && node === document.querySelector('#detail-panel-clip .piano-roll')), true, 'the piano roll was replaced instead of patched');
     // Rule R1: every region the response confirmed carries the new revision in
     // its forms; a hidden region the response did not render keeps its own.
+    await page.waitForFunction(() => !document.querySelector('#studio-shell').hasAttribute('aria-busy'));
     const fields = await page.evaluate(() => [...document.querySelectorAll('[data-update-region]')].map(wrapper => ({
       id: wrapper.dataset.updateRegion, stale: wrapper.hasAttribute('data-region-stale'), revision: wrapper.dataset.regionRevision,
       inputs: [...wrapper.querySelectorAll('input[type=hidden][name=revision]')].map(input => input.value),
@@ -1324,9 +1328,9 @@ test('Quantize from a stale Clip tab is sent only after the tab is read, with th
     await page.locator('#undo-form button').click();
     await settled(start + 1);
     saved = await state('/api/state');
-    await until(() => held.length > 0, 'the write was not followed by a read');
     await page.locator('#detail-tab-clip').click();
     await page.locator('#detail-tab-clip[aria-selected="true"]').waitFor();
+    await until(() => held.length > 0, 'the revealed Clip tab was not read');
     assert.notEqual(await region('dock-clip').getAttribute('data-region-stale'), null, 'the Clip tab was not stale');
     await quantize.click();
     await page.waitForTimeout(300);
@@ -1360,12 +1364,21 @@ test('Quantize from a stale Clip tab is sent only after the tab is read, with th
 // panel and a notice, and submits again if they still want to.
 const anotherChange = /Another change to the song was saved, so this was not sent/;
 
+// Center tabs and the Detail dock are independent. Earlier tests may leave
+// Device selected, so explicitly reveal Clip before interacting with its cells.
+async function showClip(page) {
+  const tab = page.locator('#detail-tab-clip');
+  if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
+  await page.locator('#detail-tab-clip[aria-selected="true"]').waitFor();
+}
+
 test('Undo after another client saved is not sent, and that save survives', async () => {
   const {caughtUp, page, state, posts, readOnly, cell, settled, region, status} = await studio();
+  await showClip(page);
   await page.keyboard.press('Alt+Shift+Digit1');
   await page.locator('#view-tab-arrange[aria-selected="true"]').waitFor();
   const allow = new Set();
-  await readOnly(allow);
+  await readOnly(allow, ['center-mixer', 'actions']);
   try {
     // A draw here leaves the hidden Mixer stale; its idle read fails.
     let start = posts.length;
@@ -1406,6 +1419,7 @@ test('Undo after another client saved is not sent, and that save survives', asyn
 
 test('Remove block after another client inserted a block earlier is not sent', async () => {
   const {caughtUp, page, state, posts, refused, refusedRead, sent, readOnly, cell, settled, region, status} = await studio();
+  await showClip(page);
   const blocks = source => (source.match(/song\s*\{([^}]*)\}/)?.[1] || '').trim().split(/\s+/);
   // Two blocks to choose from: main, then alternate.
   await page.keyboard.press('Alt+Shift+Digit1');
@@ -1422,7 +1436,7 @@ test('Remove block after another client inserted a block earlier is not sent', a
   await page.keyboard.press('Alt+Shift+Digit3');
   await page.locator('#view-tab-mixer[aria-selected="true"]').waitFor();
   const allow = new Set();
-  await readOnly(allow);
+  await readOnly(allow, ['center-arrange']);
   let staleSection;
   try {
     const start = posts.length;
@@ -1473,10 +1487,11 @@ test('Remove block after another client inserted a block earlier is not sent', a
 
 test('a piano-roll click on a cell another client just filled is not sent', async () => {
   const {caughtUp, page, state, posts, readOnly, cell, settled, region, status} = await studio();
+  await showClip(page);
   await page.keyboard.press('Alt+Shift+Digit1');
   await page.locator('#view-tab-arrange[aria-selected="true"]').waitFor();
   const allow = new Set();
-  await readOnly(allow);
+  await readOnly(allow, ['center-mixer', 'dock-clip']);
   try {
     let start = posts.length;
     await page.locator(cell(43)).click();
@@ -1524,7 +1539,7 @@ test('a held form whose own values changed after the read is not sent', async ()
   await page.keyboard.press('Alt+Shift+Digit1');
   await page.locator('#view-tab-arrange[aria-selected="true"]').waitFor();
   const allow = new Set();
-  await readOnly(allow);
+  await readOnly(allow, ['center-mixer']);
   try {
     const start = posts.length;
     await page.locator('#undo-form button[type=submit]').click();
@@ -1554,6 +1569,7 @@ test('a held form whose own values changed after the read is not sent', async ()
 
 test('a click in a panel still showing the song from before another save waits for a second click, even after an own edit', async () => {
   const {caughtUp, page, state, posts, sent, readOnly, refused, refusedRead, cell, settled, region, status} = await studio();
+  await showClip(page);
   const mute = () => page.locator('#view-panel-mixer button[data-toggle=mute]').first();
   const mixerPosts = () => sent('/__actions/mixer') + sent('/__actions/toggle');
   await page.keyboard.press('Alt+Shift+Digit1');
@@ -1617,6 +1633,7 @@ test('a click in a panel still showing the song from before another save waits f
 
 test('a held Undo is dropped after a refused edit', async () => {
   const {page, posts, cell, rewrites, hold, settled, status} = await studio();
+  await showClip(page);
   const undo = page.locator('#undo-form button[type=submit]');
   const start = posts.length;
   rewrites.push(payload => { payload.step = '99'; });
@@ -1642,6 +1659,7 @@ test('a held Undo is dropped after a refused edit', async () => {
 // dropped when a read finds another client's save.
 test('Play in the shell starts while a read that finds another save is held', async () => {
   const {caughtUp, page, state, posts, cell, settled} = await studio();
+  await showClip(page);
   const held = [];
   await page.route('**/__studio/regions**', route => { held.push(route); });
   try {
@@ -1722,6 +1740,7 @@ test('Play in the panel view is not dropped by a refresh that finds another save
   // The suite's page has not seen the other client's save. A step link (a
   // GoSX navigation) renders it again at the saved revision.
   const {page} = await studio();
+  await showClip(page);
   await page.locator('#detail-panel-clip .piano-roll .step-number').nth(1).click();
   await page.waitForFunction(() => new URL(location.href).searchParams.get('step') === '2');
   await page.locator('#studio-shell[data-shell-edits="ready"]').waitFor();
@@ -1801,6 +1820,7 @@ test('a transport reply does not restore the previous panel selection', async ()
 
 test('closing the shell while a write is in flight leaves no error and the next edit works', async () => {
   const {page, state, posts, cell, hold, settled} = await studio();
+  await showClip(page);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.keyboard.press('Alt+Shift+Digit1');
@@ -1830,6 +1850,7 @@ test('closing the shell while a write is in flight leaves no error and the next 
 
 test('a region that needs a reload is not read again while a draft blocks the reload', async () => {
   const {page, posts, reads, cell, settled, region} = await studio();
+  await showClip(page);
   // An unsaved Code draft means the shell must not reload. Then make the Clip
   // region's engine look changed, so its next patch needs a reload.
   const editor = page.locator('#score textarea').first();
@@ -1863,21 +1884,42 @@ test('an idle page reads no region once every region it reads is current', async
   try {
     await page.goto(new URL('/studio?tab=arrange&dock=clip&pattern=continuity&step=1', base).href);
     await page.locator('#studio-shell[data-shell-edits="ready"]').waitFor({timeout: 30_000});
-    const stale = () => page.locator('[data-update-region][data-region-stale]:not(#update-code):not([data-region-reload])').count();
+    const visibleStale = () => page.evaluate(() => [...document.querySelectorAll('[data-update-region][data-region-stale]:not(#update-code)')].filter(node => {
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        if (parent.hidden || parent.tagName === 'DETAILS' && !parent.open) return false;
+      }
+      return node.parentElement?.getClientRects().length > 0;
+    }).map(node => node.dataset.updateRegion));
+    // Record hidden regions before the edit. The edit should refresh visible
+    // regions only, and a reveal should then refresh its own stale region.
+    const hidden = new Set(await page.evaluate(() => [...document.querySelectorAll('[data-update-region]')].filter(node => {
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        if (parent.hidden || parent.tagName === 'DETAILS' && !parent.open) return true;
+      }
+      return !node.parentElement?.getClientRects().length;
+    }).map(node => node.dataset.updateRegion)));
     const before = await page.locator(cell(46)).getAttribute('data-active');
     await page.locator(cell(46)).click();
     await page.waitForFunction(([selector, before]) => {
       const el = document.querySelector(selector);
       return el && el.getAttribute('data-active') !== before && !el.hasAttribute('data-workspace-pending');
     }, [cell(46), before]);
-    // The hidden regions go stale, and the idle read refreshes them once (the
-    // Code lens is read only when it shows, and a region waiting for a page
-    // load is not read).
-    await until(async () => await stale() > 0, 'the draw left no hidden region stale');
-    await until(async () => await stale() === 0, 'stale regions stayed after the idle read');
+    await until(async () => (await visibleStale()).length === 0 && await page.locator('#studio-shell').getAttribute('aria-busy') === null, 'visible regions stayed stale');
+    const sessionRegion = page.locator('#update-center-session');
+    assert.notEqual(await sessionRegion.getAttribute('data-region-stale'), null, 'the hidden Session view did not go stale');
+    const unsolicited = reads.flatMap(target => (target.searchParams.get('ids') || '').split(',').map(entry => entry.split(':')[0])).filter(id => hidden.has(id));
+    assert.deepEqual(unsolicited, [], 'hidden regions were read without a reveal');
     const count = reads.length;
     await page.waitForTimeout(3000);
     assert.equal(reads.length - count, 0, `region reads in 3 s on an idle page: ${reads.slice(count).map(target => target.searchParams.get('ids')).join(' | ')}`);
+    const revision = await page.locator('#update-dock-clip').getAttribute('data-region-revision');
+    await page.keyboard.press('Alt+Shift+Digit2');
+    await page.locator('#view-tab-session[aria-selected="true"]').waitFor();
+    await until(async () => await sessionRegion.getAttribute('data-region-stale') === null && await sessionRegion.getAttribute('data-region-revision') === revision, 'the revealed Session view did not catch up');
+    assert.ok(reads.slice(count).some(target => /(^|,)center-session:/.test(target.searchParams.get('ids') || '')), 'the revealed Session view was not read');
+    const revealedCount = reads.length;
+    await page.waitForTimeout(3000);
+    assert.equal(reads.length, revealedCount, 'region reads continued after the reveal caught up');
   } finally {
     await page.close();
   }

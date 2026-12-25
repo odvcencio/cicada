@@ -424,6 +424,6 @@ func replaceProjectPerformance(ctx *Context, id string, performance *seq.Perform
 	if err != nil {
 		return err
 	}
-	ctx.Source, ctx.plan = stageProjectSource(ctx, file, before, after), nil
+	ctx.Source = stageProjectSource(ctx, file, before, after)
 	return nil
 }

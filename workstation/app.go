@@ -158,6 +158,9 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 				(r.URL.Path == midiImportPath && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")) {
 				limit = 65 << 20
 			}
+			if r.URL.Path == songRecipePath {
+				limit = maxSongRecipeBytes + (1 << 20)
+			}
 			if r.URL.Path == masterCheckPath {
 				limit = masterCheckMaxRequestBytes
 			}
@@ -182,16 +185,20 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 					_ = r.MultipartForm.RemoveAll()
 				}
 			}()
-			// Spool large masters once so CSRF can read the posted token
+			// Spool large WAV files once so CSRF can read the posted token
 			// without buffering a second copy of the entire stereo file.
-			if r.URL.Path == masterCheckPath && r.Method == http.MethodPost {
+			if (r.URL.Path == masterCheckPath || r.URL.Path == songRecipePath) && r.Method == http.MethodPost {
 				if err := r.ParseMultipartForm(1 << 20); err != nil {
 					status := http.StatusBadRequest
 					var limitErr *http.MaxBytesError
 					if errors.As(err, &limitErr) {
 						status = http.StatusRequestEntityTooLarge
 					}
-					http.Error(w, "Choose a stereo WAV up to 64 MiB.", status)
+					message := "Choose a stereo WAV up to 64 MiB."
+					if r.URL.Path == songRecipePath {
+						message = "Choose a WAV file up to 66 MiB."
+					}
+					http.Error(w, message, status)
 					return
 				}
 			}
@@ -223,14 +230,17 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	app.Mount("GET "+productionMediaPath, http.HandlerFunc(s.productionMedia))
 	app.Mount("POST "+productionMediaPath, http.HandlerFunc(s.productionMedia))
 	app.Mount("POST "+productionMonitorPath, http.HandlerFunc(s.deskMonitor))
+	app.Mount("POST "+songRecipePath, http.HandlerFunc(s.recoverSongRecipe))
 	app.Page("GET "+masterCheckPath, s.masterCheckPage)
 	app.Page("POST "+masterCheckPath, s.masterCheckPage)
 	app.Page("GET "+vocalPath, s.vocalStudio)
 	app.Page("GET "+vocoderPath, s.vocoderPage)
+	app.Mount("POST "+vocoderKeepPath, http.HandlerFunc(s.keepVocoder))
 	app.Mount("GET "+vocoderMediaPath, http.HandlerFunc(s.vocoderAudio))
 	app.Mount("POST "+speechPath, http.HandlerFunc(s.vocalSpeech))
 	app.Mount("POST "+vocalRenderPath, http.HandlerFunc(s.vocalRender))
-	app.Page("GET "+foleyPagePath, foleyPage)
+	app.Page("GET "+foleyPagePath, s.foleyPage)
+	app.Mount("POST "+foleyKeepPath, http.HandlerFunc(s.keepFoley))
 	app.Mount("GET "+foleyMediaPath, http.HandlerFunc(foleyMedia))
 	app.Page("GET "+instrumentBuilderPath, s.buildInstrumentPage)
 	app.Page("POST "+instrumentBuilderPath, s.buildInstrumentPage)

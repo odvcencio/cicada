@@ -46,7 +46,7 @@ func init() {
 		if err != nil {
 			return err
 		}
-		ctx.Source, ctx.plan = updated, nil
+		ctx.Source = updated
 		if in.PreserveEdges {
 			ctx.SetLabel("Place audio · " + in.Name)
 		} else {

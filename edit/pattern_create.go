@@ -20,10 +20,10 @@ import (
 type CreatePattern struct {
 	Name    string                 `json:"name" cicada:"required"`                                             // the new pattern's name
 	Track   string                 `json:"track" cicada:"required"`                                            // the track whose instrument the grid is for
-	Steps   int                    `json:"steps" cicada:"required"`                                            // the number of steps, 1–64; a machine recipe needs 16 per bar
+	Steps   int                    `json:"steps" cicada:"required"`                                            // 1–64 steps. For machine v1 use bars × 16. For v2 use bars × beats × 16 / unit.
 	Scene   string                 `json:"scene,omitempty"`                                                    // a scene that plays the new pattern on the track
 	Starter string                 `json:"starter,omitempty" values:"starter" cicada:"selects" when:"machine"` // what the grid starts with; chords needs a notes pattern and backbeat a drum track
-	Machine *patternmachine.Recipe `json:"machine,omitempty" when:"starter=machine"`                           // a pattern-machine recipe, for starter machine
+	Machine *patternmachine.Recipe `json:"machine,omitempty" when:"starter=machine"`                           // for starter machine. Version 2 needs variation with the song meter and mode new, rhythm or fill. For rhythm or fill, supply source velocities (0–127) or drum lanes (0–9).
 }
 
 func (CreatePattern) Kind() string { return "createpattern" }
@@ -106,8 +106,20 @@ func createPattern(ctx *Context, intent Intent) error {
 	var rows map[string]string
 	var velocities string
 	if in.Machine != nil {
-		if in.Starter != "machine" || in.Steps != in.Machine.Bars*16 {
+		if in.Starter != "machine" || in.Steps != in.Machine.Steps() {
 			return fmt.Errorf("generated pattern length must match its recipe")
+		}
+		if in.Machine.Version == 2 {
+			if err := in.Machine.Validate(); err != nil {
+				return err
+			}
+			beats, unit := 4, 4
+			if meter := score.SongMeter(); meter != nil {
+				beats, unit = int(meter.Beats), int(meter.Unit)
+			}
+			if in.Machine.Variation.Beats != beats || in.Machine.Variation.Unit != unit {
+				return fmt.Errorf("pattern machine meter must match the song's %d/%d meter", beats, unit)
+			}
 		}
 		generated, err := patternmachine.Generate(*in.Machine, kind, lanes)
 		if err != nil {
@@ -144,13 +156,13 @@ func createPattern(ctx *Context, intent Intent) error {
 	// byte intact. Cicada declarations may appear after the song or arrangement.
 	updated := append(bytes.Clone(ctx.Source), []byte(newline+newline+body.String())...)
 	if in.Scene != "" {
-		ctx.Source, ctx.plan = updated, nil
+		ctx.Source = updated
 		updated, err = bindPatternSource(ctx, in.Scene, in.Track, in.Name)
 		if err != nil {
 			return err
 		}
 	}
-	ctx.Source, ctx.plan = updated, nil
+	ctx.Source = updated
 	ctx.SetLabel(fmt.Sprintf("Pattern · %s created for %s", in.Name, in.Track))
 	return nil
 }

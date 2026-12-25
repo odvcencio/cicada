@@ -22,7 +22,7 @@ func (s *studioApp) takeAudio(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "root note must be 0 to 127", 400)
 		return
 	}
-	body := s.openTakeAudio(w, r, r.PathValue("id"), note, root, r.URL.Query().Get("loop") == "on")
+	body := s.openTakeAudio(w, r, r.PathValue("id"), r.URL.Query().Get("revision"), note, root, r.URL.Query().Get("loop") == "on")
 	if body == nil {
 		return
 	}
@@ -37,12 +37,12 @@ const maxTakeWAV = (64 << 20) + 44
 
 // openTakeAudio shares the private audition path with the take vocoder.
 // The caller closes a successful response. Errors are written directly to w.
-func (s *studioApp) openTakeAudio(w http.ResponseWriter, r *http.Request, id string, note, root int, loop bool) io.ReadCloser {
-	if id == "" || r.URL.Query().Get("revision") == "" {
+func (s *studioApp) openTakeAudio(w http.ResponseWriter, r *http.Request, id, revision string, note, root int, loop bool) io.ReadCloser {
+	if id == "" || revision == "" {
 		http.Error(w, "take and revision are required", 400)
 		return nil
 	}
-	response, err := s.backend.request(r.Context(), http.MethodPost, "/api/takes", map[string]any{"action": "audition", "takeId": id, "revision": r.URL.Query().Get("revision"), "sample": map[string]any{"root": root, "note": note, "loop": loop}})
+	response, err := s.backend.request(r.Context(), http.MethodPost, "/api/takes", map[string]any{"action": "audition", "takeId": id, "revision": revision, "sample": map[string]any{"root": root, "note": note, "loop": loop}})
 	if err != nil {
 		http.Error(w, err.Error(), 503)
 		return nil

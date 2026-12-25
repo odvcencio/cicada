@@ -29,6 +29,7 @@ type studioExportRequest struct {
 	Tolerance      float64 `json:"tolerance"`
 	Rate           int     `json:"rate"`
 	Bits           int     `json:"bits"`
+	Jobs           int     `json:"-"`
 }
 
 type studioExportStatus struct {
@@ -173,7 +174,7 @@ func (c *studioExportController) start(score *notation.Score, path string, reque
 	runner := c.render
 	c.mu.Unlock()
 
-	options := render.Options{AssetRoot: request.ProjectDir, AssetDir: request.ProjectDir, SampleRate: request.Rate, Bits: request.Bits, TailSec: 3}
+	options := render.Options{AssetRoot: request.ProjectDir, AssetDir: request.ProjectDir, SampleRate: request.Rate, Bits: request.Bits, TailSec: 3, Jobs: request.Jobs}
 	target := renderTargetOptions{LoudnessTarget: request.TargetLUFS, TruePeakMaxDBTP: request.TruePeakMax, Tolerance: request.Tolerance}
 	go func() {
 		c.update(sequence, func(status *studioExportStatus) { status.State = "rendering" })
@@ -382,6 +383,7 @@ func (s *studio) startExport(w http.ResponseWriter, r *http.Request) {
 	input.Revision = studioRevision(inspection.source)
 	input.SourceRevision = sourceRevision
 	input.ProjectDir = inspection.root(s.path)
+	input.Jobs = studioExportJobs(s)
 	targetText := studioTargetFilename(input.TargetLUFS)
 	scoreName := strings.TrimSuffix(filepath.Base(s.path), filepath.Ext(s.path))
 	path := filepath.Join(filepath.Dir(s.path), "exports", scoreName+"-"+targetText+"LUFS.wav")
@@ -390,6 +392,29 @@ func (s *studio) startExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	studioJSON(w, http.StatusAccepted, s.exportSnapshot())
+}
+
+func studioExportJobs(s *studio) int {
+	if s == nil {
+		return 0
+	}
+	transportBusy := false
+	if s.transport != nil {
+		t := s.transport
+		t.mu.Lock()
+		transportBusy = t.playing || t.browserPlaying || t.monitorWrite || t.audio != nil && t.audio.Armed()
+		t.mu.Unlock()
+	}
+	s.mu.Lock()
+	captureBusy := s.captureID != "" || s.captureInstrument || s.automationRecording != nil || s.vocalLoop != nil
+	if s.captureRecorder != nil {
+		captureBusy = captureBusy || s.captureRecorder.Snapshot().Recording
+	}
+	s.mu.Unlock()
+	if transportBusy || captureBusy {
+		return 0
+	}
+	return render.AutoJobs
 }
 
 func studioTargetFilename(target float64) string {

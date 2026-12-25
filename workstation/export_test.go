@@ -163,6 +163,29 @@ func TestStudioFaviconProbeDoesNotReportAMissingResource(t *testing.T) {
 	}
 }
 
+func TestExportArtifactIdentitySelection(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		view      exportView
+		wantID    string
+		available bool
+	}{
+		{"completed current job", exportView{ID: "job", State: "succeeded"}, "job", true},
+		{"completed artifact while replacement renders", exportView{ID: "new-job", ArtifactID: "delivered-artifact", State: "rendering", Downloadable: true}, "delivered-artifact", true},
+		{"unsafe artifact identity", exportView{ID: "../outside.wav", State: "succeeded"}, "", false},
+		{"idle job has no artifact", exportView{ID: "job", State: "idle"}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if id := exportArtifactID(tc.view); id != tc.wantID {
+				t.Fatalf("artifact id %q, want %q", id, tc.wantID)
+			}
+			if available := exportArtifactAvailable(tc.view); available != tc.available {
+				t.Fatalf("artifact available %t, want %t", available, tc.available)
+			}
+		})
+	}
+}
+
 func TestExportProjectionAndDownloadStayOnThePrivateBackend(t *testing.T) {
 	t.Setenv("CICADA_BACKEND_TOKEN", "private-render-token")
 	completed := true

@@ -2,6 +2,7 @@ package scoreaudition
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -19,29 +20,29 @@ type sectionSpan struct {
 	s0, s1 int
 }
 
-// mixInput is what Analyze already holds when it adds the energy, band,
-// activity and peak measures: no new render and no new stems.
+// mixInput holds the measurements needed to add energy, band, activity and
+// peak measures. Peak attribution reads a few frames from the rendered stems.
 type mixInput struct {
-	mix        stereo
-	stems      []stereo
-	ids        []string
-	selected   []bool
-	keyOnly    []bool // tracks that are not in the mix (keyOnlyTracks)
-	rate       int
-	clock      *project.TempoMap
-	meter      seq.MeterMap // the song's bar and beat lines
-	base       int64
-	fromTick   int64
-	bars       int
-	barSample  func(int) int
-	notes      *noteLog
-	acts       []barActivity
-	played     []bool
-	bandFrames [][][numBands]float64 // per track, bandPower frames (nil when silent)
-	layout     bandLayout
-	sections   []sectionSpan // aligned with Report.Sections
-	peaks      int
-	noBands    bool
+	mix                  stereo
+	levelFull, levelTest [][]float64
+	ids                  []string
+	selected             []bool
+	keyOnly              []bool // tracks that are not in the mix (keyOnlyTracks)
+	rate                 int
+	clock                *project.TempoMap
+	meter                seq.MeterMap // the song's bar and beat lines
+	base                 int64
+	fromTick             int64
+	bars                 int
+	barSample            func(int) int
+	notes                *noteLog
+	acts                 []barActivity
+	played               []bool
+	bandFrames           [][][numBands]float64 // per track, bandPower frames (nil when silent)
+	layout               bandLayout
+	sections             []sectionSpan // aligned with Report.Sections
+	peaks                int
+	noBands              bool
 	// stemDir holds the render's stem files.
 	stemDir string
 }
@@ -130,7 +131,6 @@ func (a *Analysis) measureMix(in mixInput) error {
 	}
 
 	// Activity.
-	grace := int(tailGraceS * float64(rate))
 	barTracks := make([][]string, len(r.Bars))
 	for b := range barTracks {
 		barTracks[b] = []string{}
@@ -139,11 +139,7 @@ func (a *Analysis) measureMix(in mixInput) error {
 	repeat := in.notes.barRepeats(len(in.ids), in.fromTick, bars)
 	for ti := range r.Tracks {
 		tr := &r.Tracks[ti]
-		var starts []bool
-		if ti < len(in.acts) {
-			starts = in.acts[ti].played
-		}
-		full, test := barLevels(in.stems[ti], in.barSample, bars, grace, in.played[ti], starts)
+		full, test := in.levelFull[ti], in.levelTest[ti]
 		tr.BarLevelDB, tr.Sounding = sounding(full, test)
 		tr.SoundingSpans = spansOf(tr.Sounding, r.Score.FromBar)
 		if !in.selected[ti] {
@@ -177,6 +173,7 @@ func (a *Analysis) measureMix(in mixInput) error {
 		return err
 	}
 	frames := make([]int, len(cands))
+	trackSamples := make([][][2]float64, len(in.ids))
 	for i, c := range cands {
 		frames[i] = c.sample
 	}
@@ -187,6 +184,15 @@ func (a *Analysis) measureMix(in mixInput) error {
 			return nil, nil
 		}
 		return readFloatWAVFrames(filepath.Join(in.stemDir, name), frames)
+	}
+	for ti, id := range in.ids {
+		if !in.selected[ti] || in.keyOnly[ti] {
+			continue
+		}
+		trackSamples[ti], err = read(fmt.Sprintf("%02d-%s.wav", ti+1, id))
+		if err != nil {
+			return err
+		}
 	}
 	returnA, err := read("return-a.wav")
 	if err != nil {
@@ -225,11 +231,11 @@ func (a *Analysis) measureMix(in mixInput) error {
 	for i, c := range cands {
 		ch := peakChannel(in.mix, c.sample)
 		var values []stemSample
-		for ti, s := range in.stems {
+		for ti := range in.ids {
 			if !in.selected[ti] || in.keyOnly[ti] { // a key only adds nothing to the sum
 				continue
 			}
-			v := sampleAt(s, c.sample, ch)
+			v := trackSamples[ti][i][ch]
 			values = append(values, stemSample{id: in.ids[ti], kind: "track", v: v})
 		}
 		values = append(values, stemSample{id: "return-a", kind: "return", v: returnA[i][ch]}, stemSample{id: "return-b", kind: "return", v: returnB[i][ch]})
@@ -286,17 +292,23 @@ func (a *Analysis) measureBands(in mixInput, use []bool) {
 		}
 	}
 	// energy[b][band][track], summed over the bar's frames.
+	// Keep each bar/band's track values contiguous: separate track slices
+	// would allocate once per bar and band.
+	barEnergy := make([]float64, bars*numBands*tracks)
 	energy := make([][numBands][]float64, bars)
 	for b := range energy {
 		for k := range energy[b] {
-			energy[b][k] = make([]float64, tracks)
+			start := (b*numBands + k) * tracks
+			energy[b][k] = barEnergy[start : start+tracks]
 		}
 	}
 	whole := make([][numBands]float64, tracks)
+	sectionEnergy := make([]float64, len(in.sections)*numBands*tracks)
 	secEnergy := make([][numBands][]float64, len(in.sections))
 	for si := range secEnergy {
 		for k := range secEnergy[si] {
-			secEnergy[si][k] = make([]float64, tracks)
+			start := (si*numBands + k) * tracks
+			secEnergy[si][k] = sectionEnergy[start : start+tracks]
 		}
 	}
 	for ti, fr := range in.bandFrames {

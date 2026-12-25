@@ -127,7 +127,7 @@ func inspectSources(path string, sources *project.Sources) (scoreInspection, err
 }
 
 // checkUsage is the usage line of the check command.
-const checkUsage = "usage: cicada check [--profile desktop|browser] [--max-resident-pcm <size>] [--json] [score.cicada]"
+const checkUsage = "usage: cicada check [--profile desktop|browser|wam2] [--max-resident-pcm <size>] [--midi-track <id>] [--json] [score.cicada]"
 
 // parseCheckArgs reads the optional profile, the optional cap on decoded
 // sampler-pack PCM (zero selects the default), the JSON switch and the score
@@ -140,7 +140,8 @@ func parseCheckArgs(args []string) (options checkOptions, path string, err error
 	}
 	flags := flag.NewFlagSet("check", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	name := flags.String("profile", profileDesktop, "limits to check: desktop or browser")
+	name := flags.String("profile", profileDesktop, "limits to check: desktop, browser or wam2")
+	midiTrack := flags.String("midi-track", "", "WAM2 MIDI input track (defaults to the first eligible track)")
 	asJSON := flags.Bool("json", false, "write the result as JSON")
 	var scores []string
 	rest := args
@@ -154,13 +155,16 @@ func parseCheckArgs(args []string) (options checkOptions, path string, err error
 	if len(scores) > 1 || len(scores) == 1 && filepath.Ext(scores[0]) != ".cicada" {
 		return checkOptions{}, "", errUsage
 	}
-	if *name != profileDesktop && *name != profileBrowser {
-		return checkOptions{}, "", fmt.Errorf("unknown profile %q (valid: desktop, browser)", *name)
+	if *name != profileDesktop && *name != profileBrowser && *name != profileWAM2 {
+		return checkOptions{}, "", fmt.Errorf("unknown profile %q (valid: desktop, browser, wam2)", *name)
+	}
+	if *midiTrack != "" && *name != profileWAM2 {
+		return checkOptions{}, "", fmt.Errorf("--midi-track requires --profile wam2")
 	}
 	if len(scores) == 1 {
 		path = scores[0]
 	}
-	return checkOptions{profile: *name, maxResidentPCM: limit, json: *asJSON}, path, nil
+	return checkOptions{profile: *name, maxResidentPCM: limit, midiTrack: *midiTrack, json: *asJSON}, path, nil
 }
 
 func checkCommand(args []string, stdout, stderr io.Writer) error {
@@ -249,6 +253,7 @@ func nearestManifest() string {
 type checkOptions struct {
 	profile        string
 	maxResidentPCM int64
+	midiTrack      string
 	json           bool
 }
 
@@ -301,6 +306,10 @@ func checkPathsWith(paths []string, options checkOptions, stdout, stderr io.Writ
 		}
 		if options.profile == profileBrowser {
 			failed += checkBrowserScore(path, inspection, stdout, stderr)
+			continue
+		}
+		if options.profile == profileWAM2 {
+			failed += checkWAM2Score(path, inspection, options.midiTrack, stdout, stderr)
 			continue
 		}
 		fmt.Fprintln(stdout, path)
@@ -358,6 +367,12 @@ func checkSuggestion(d notation.Diagnostic) string {
 		return "use a declared pattern name in this scene"
 	case d.Code == "CICADA-PARAM" && strings.Contains(d.Message, "steps attribute must equal"):
 		return "remove steps= to infer the length from the cells"
+	case d.Code == "CICADA-LIMIT" && strings.Contains(d.Message, "MIDI track requires"):
+		return "choose a track with a live-note voice; remove graph polyphony from the selected track"
+	case d.Code == "CICADA-LIMIT" && strings.Contains(d.Message, "select a MIDI track"):
+		return "add a live-note voice track, or select one explicitly with --midi-track <id>"
+	case d.Code == "CICADA-LIMIT" && strings.Contains(d.Message, "WAM2 profile"):
+		return "fix the reported WAM2 compile or image-encoding refusal; check --profile browser tests different browser kernel capabilities"
 	case d.Code == "CICADA-LIMIT" && strings.Contains(d.Message, "allocated voices"):
 		return "remove tracks or lower voices on the tracks listed below"
 	case d.Code == "CICADA-LIMIT" && strings.Contains(d.Message, "master processor"):
