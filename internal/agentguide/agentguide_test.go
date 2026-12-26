@@ -106,3 +106,15 @@ func TestCompactManualExamples(t *testing.T) {
 		t.Fatalf("changed content or missed an example: %q", got)
 	}
 }
+
+func TestCompactPagePreservesMeaning(t *testing.T) {
+	const directive = "<!-- agent-example-file: edit.json -->\n"
+	const table = "| Title | Value |\n| :--- | ---: |\n| `two  spaces` | 1.00 |\n"
+	const packed = "|Title|Value|\n|:---|---:|\n|`two  spaces`|1.00|\n"
+	const literal = "| `left\\|right` | 2 |\n\n<!-- human note -->\n\n```text\n" + table + directive + "```\n"
+	const example = "```json\n{ \"x\": 1.00 }\n```\n"
+	const result = "```json\n{\"x\":1.00}\n```\n"
+	if got := compactPage(directive + table + literal + example); got != packed+literal+result {
+		t.Fatalf("compacted page: %q", got)
+	}
+}

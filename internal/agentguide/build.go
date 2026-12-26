@@ -374,10 +374,55 @@ func BuildFull(root string) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			fmt.Fprintf(&full, "\n# %s\n\n%s", page.path, compactExamples(rebaseLinks(string(data), path.Dir(page.path), ".")))
+			fmt.Fprintf(&full, "\n# %s\n\n%s", page.path, compactPage(rebaseLinks(string(data), path.Dir(page.path), ".")))
 		}
 	}
 	return []byte(full.String()), nil
+}
+
+// The source pages keep readable table padding and directives for the
+// documentation tests. The concatenated manual needs neither. Preserve
+// all prose, links, examples and other HTML comments.
+var manualDirective = regexp.MustCompile(`^<!-- (agent-example(-file|-folder)?|theory-run|gen-run): [^\n]* -->$`)
+
+func compactPage(page string) string {
+	lines := strings.Split(compactExamples(page), "\n")
+	out := lines[:0]
+	fence := ""
+	table := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if fence != "" {
+			if trimmed == fence {
+				fence = ""
+			}
+		} else if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fence = trimmed[:3]
+			table = false
+		} else if manualDirective.MatchString(line) {
+			continue
+		} else if strings.HasPrefix(line, "|") && strings.HasSuffix(line, "|") {
+			if !table && i+1 < len(lines) {
+				divider := lines[i+1]
+				table = strings.HasPrefix(divider, "|") && strings.Contains(divider, "-") && strings.Trim(divider, " |-:") == ""
+			}
+			if table && !strings.Contains(line, `\|`) {
+				// A pipe inside a code span is not cell padding.
+				cells := strings.Split(line, "|")
+				for j, cell := range cells {
+					if strings.Count(cell, "`")%2 != 0 {
+						break
+					}
+					cells[j] = strings.TrimSpace(cell)
+				}
+				line = strings.Join(cells, "|")
+			}
+		} else {
+			table = false
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }
 
 // Preserve the manual and every example in llms-full.txt. Omit only
