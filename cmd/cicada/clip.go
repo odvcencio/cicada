@@ -58,6 +58,9 @@ type clipNormalizeOptions struct {
 // clipCommand runs the clip subcommands. It returns 0 on success, 1 when the
 // measurement or the edit is refused, and 2 for a usage error.
 func clipCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "preview" {
+		return clipPreviewCommand(args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "transients" {
 		return clipTransientsCommand(args[1:], stdout, stderr)
 	}
@@ -72,7 +75,7 @@ func clipCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if len(args) == 0 || args[0] != "normalize" {
-		return usage("clip needs a subcommand: normalize or transients")
+		return usage("clip needs a subcommand: normalize, transients or preview")
 	}
 	opts, err := parseClipNormalizeArgs(args[1:])
 	if err != nil {

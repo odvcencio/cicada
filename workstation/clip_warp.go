@@ -144,5 +144,9 @@ func (s *studioApp) clipWarpEditor(ctx *server.Context, v workspace, csrf string
 			field("Strength (%)", wholeInput("warpStrength", 100, 0, 100)), button("snap", "Preview snap"),
 			field("Beats", numberInput("warpBeats", strconv.FormatFloat(beats, 'f', -1, 64), "0.0000001", "1000000")), button("stretch", "Fit length")),
 		gosx.El("output", gosx.Attrs(gosx.Attr("role", "status"), gosx.BoolAttr("data-warp-status")), gosx.Text(fmt.Sprintf("%.3f seconds · Changes affect all uses of this clip.", float64(m.Duration())/float64(data.Rate)))),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "warp-tools warp-listen")),
+			field("From (s)", numberInput("warpFrom", "0", "0", strconv.FormatFloat(float64(frames-1)/float64(data.Rate), 'f', 7, 64))),
+			button("original", "Hear original"), button("listen", "Hear draft"),
+			gosx.El("audio", gosx.Attrs(gosx.BoolAttr("controls"), gosx.BoolAttr("hidden"), gosx.Attr("aria-label", "Clip preview")))),
 		form(field("Source → target frames", textInput("warpMap", m.String())), submit("", "", "Save warp")), reset, cutsForm)
 }

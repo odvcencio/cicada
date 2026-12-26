@@ -348,7 +348,9 @@ func (s *studioApp) visualSamplerMedia(w http.ResponseWriter, r *http.Request, p
 		}
 	}
 	limit := int64(2 << 20)
-	if path == "/api/visual-sampler/export" {
+	if path == "/api/clip/preview" {
+		limit = 44 + 8*192000*8 // eight seconds of stereo float at the highest supported source rate
+	} else if path == "/api/visual-sampler/export" {
 		limit = recording.VisualSoundpackLimit
 	} else if path == "/api/soundpack-library/audition" {
 		limit = 4 << 20 // eight seconds of stereo 48 kHz float PCM
@@ -372,7 +374,7 @@ func (s *studioApp) visualSamplerRequest(r *http.Request, path string) (*http.Re
 	request.Header.Set("Content-Type", r.Header.Get("Content-Type"))
 	request.Header.Set("Authorization", "Bearer "+s.backend.token)
 	client := *s.backend.client
-	if path == "/api/visual-sampler/export" || path == "/api/visual-sampler/import" || path == "/api/soundpack-library/save" || path == "/api/soundpack-library/audition" {
+	if path == "/api/clip/preview" || path == "/api/visual-sampler/export" || path == "/api/visual-sampler/import" || path == "/api/soundpack-library/save" || path == "/api/soundpack-library/audition" {
 		client.Timeout = 2 * time.Minute
 	}
 	if path == "/api/visual-sampler/rerender-graph" || path == "/api/visual-sampler/extend-graph" {

@@ -412,6 +412,7 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("POST /api/pattern", s.admitStudioWrite("pattern", s.editPattern))
 	mux.HandleFunc("POST /api/project", s.admitStudioWrite("project", s.editProject))
 	mux.HandleFunc("GET /api/clip/transients", s.clipTransients)
+	mux.HandleFunc("POST /api/clip/preview", s.clipPreview)
 	mux.HandleFunc("POST /api/clip", s.admitStudioWrite("clip", s.editClip))
 	mux.HandleFunc("GET /api/sampler", s.samplerState)
 	mux.HandleFunc("POST /api/sampler", s.admitStudioWrite("sampler", s.samplerCommand))

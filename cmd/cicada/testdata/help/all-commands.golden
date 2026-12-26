@@ -426,10 +426,13 @@ Reads the sample rate, frame count, channel count and SHA-256 from the file, so 
 ### clip
 cicada clip normalize <score.cicada> <clip> (--true-peak <dBTP> | --lufs <LUFS>) [flags]
        cicada clip transients <score.cicada> <clip> [flags]
+       cicada clip preview <score.cicada> <clip> -o <new.wav> [flags]
 
 measure clip transients, suggest a warp or normalize gain
 
 Flags:
+  --map <pairs|off>   preview frame pairs or original (default saved)
+  --from-frame <N>    preview up to 8 seconds from this source frame
   --placement <id>    use placement timing and suggest splits at attacks
   --grid <division>   grid 1/1 to 1/64, e.g. 1/8t or 1/8. (default 1/8)
   --strength <0..100> percent toward the grid (default 100)

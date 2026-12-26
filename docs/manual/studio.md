@@ -175,10 +175,14 @@ every Studio surface.
    This scales the whole map, including pins. In Arrange the beat count
    starts at the placement start and excludes the skipped frames. For
    exact edits, enter [frame pairs](agents.md#warp-a-clip-without-rewriting-its-audio).
-5. Choose **Save warp**. One Undo restores the previous map. The recording
+5. Compare **Hear original** and **Hear draft** before saving. Both play
+   up to eight seconds from the same source position, before gain, fades
+   and effects. Set **From (s)** to listen later in a long take. The
+   preview stops when you change the draft.
+6. Choose **Save warp**. One Undo restores the previous map. The recording
    stays untouched. Every use of this clip shares the new timing. A longer
    clip may need a longer placement. Use **Reset warp** before trimming.
-6. To slice a saved placement, choose an attack and **Split at attack**.
+7. To slice a saved placement, choose an attack and **Split at attack**.
    The split uses the last whole tick at or before the attack. The picker
    shows how many frames early it falls. Save timing changes before slicing.
 

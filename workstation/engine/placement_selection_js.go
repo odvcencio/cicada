@@ -101,7 +101,7 @@ func bindPlacementSelection(root js.Value) func() {
 	}
 
 	var eb eventBinder
-	bindClipWarp(&eb, document)
+	stopClipWarp := bindClipWarp(&eb, document)
 	eb.on(document, "change", func(event js.Value) {
 		target := event.Get("target")
 		if elMatches(target, "[data-time-section]") {
@@ -204,6 +204,7 @@ func bindPlacementSelection(root js.Value) func() {
 	refresh(initial, true)
 	return func() {
 		removeUpdated()
+		stopClipWarp()
 		eb.releaseAll()
 	}
 }

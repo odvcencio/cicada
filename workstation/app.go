@@ -250,6 +250,9 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	app.Mount("POST "+visualSampleUpload, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.visualSamplerMedia(w, r, "/api/visual-sampler/sample")
 	}))
+	app.Mount("POST /__clip/preview", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.visualSamplerMedia(w, r, "/api/clip/preview")
+	}))
 	app.Mount("POST "+visualSampleAudition, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.visualSamplerMedia(w, r, "/api/visual-sampler/audition")
 	}))

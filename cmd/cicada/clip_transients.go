@@ -47,6 +47,40 @@ type clipAnalysis struct {
 	Request        *edits.Envelope        `json:"request,omitempty"`
 }
 
+type inspectedClip struct {
+	inspection               scoreInspection
+	clip                     project.Clip
+	asset                    project.Asset
+	revision, sourceRevision string
+}
+
+func inspectClip(path, name string) (inspectedClip, *clipNormalizeError) {
+	ins, err := inspectScore(path)
+	if err != nil {
+		return inspectedClip{}, &clipNormalizeError{Code: "read", Message: err.Error()}
+	}
+	for _, diag := range ins.diagnostics {
+		if diag.Severity == "error" {
+			return inspectedClip{}, &clipNormalizeError{Code: "invalid_score", Message: diag.Code + ": " + diag.Message}
+		}
+	}
+	if ins.semantic == nil {
+		return inspectedClip{}, &clipNormalizeError{Code: "invalid_score", Message: "check the score before opening a clip"}
+	}
+	for _, clip := range ins.semantic.Clips {
+		if clip.Name != name {
+			continue
+		}
+		for _, asset := range ins.semantic.Assets {
+			if asset.Name == clip.Asset {
+				return inspectedClip{ins, clip, asset, edits.Revision(ins.source), ins.sources.ScoreRevision()}, nil
+			}
+		}
+		return inspectedClip{}, &clipNormalizeError{Code: "unknown_asset", Message: fmt.Sprintf("no asset named %q", clip.Asset)}
+	}
+	return inspectedClip{}, &clipNormalizeError{Code: "unknown_clip", Message: fmt.Sprintf("no clip named %q", name)}
+}
+
 func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions, waveform bool) clipAnalysis {
 	grid, strength, placement := opts.Grid, opts.Strength, opts.Placement
 	if grid == "" {
@@ -79,37 +113,13 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 		}
 		d.Grid, d.Strength = "", 0
 	}
-	ins, err := inspectScore(path)
-	if err != nil {
-		return refuse("read", err)
+	src, problem := inspectClip(path, name)
+	if problem != nil {
+		d.Error = problem
+		return d
 	}
-	for _, diag := range ins.diagnostics {
-		if diag.Severity == "error" {
-			return refuse("invalid_score", fmt.Errorf("%s: %s", diag.Code, diag.Message))
-		}
-	}
-	if ins.semantic == nil {
-		return refuse("invalid_score", fmt.Errorf("check the score before analyzing a clip"))
-	}
-	d.Revision = edits.Revision(ins.source)
-	d.SourceRevision = ins.sources.ScoreRevision()
-	var c project.Clip
-	for _, clip := range ins.semantic.Clips {
-		if clip.Name == name {
-			c = clip
-			break
-		}
-	}
-	if c.Name == "" {
-		return refuse("unknown_clip", fmt.Errorf("no clip named %q", name))
-	}
-	var a project.Asset
-	for _, asset := range ins.semantic.Assets {
-		if asset.Name == c.Asset {
-			a = asset
-			break
-		}
-	}
+	d.Revision, d.SourceRevision = src.revision, src.sourceRevision
+	ins, c, a := src.inspection, src.clip, src.asset
 	d.Frames = c.EndFrame - c.StartFrame
 	d.Rate = a.RateHz
 	m, err := warp.Parse(c.Warp, d.Frames)

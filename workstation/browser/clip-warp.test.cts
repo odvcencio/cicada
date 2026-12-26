@@ -93,6 +93,37 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await button('Fit length').click();
     const proposed='10400:15000,24200:30000,34000:45000,48000:60000';
     assert.equal(await map.inputValue(),proposed);
+    const preview=async(name:string,frames:number)=>{
+      const response=page.waitForResponse((r:any)=>new URL(r.url()).pathname==='/__clip/preview');
+      await button(name).click();
+      const res=await response;
+      assert.equal(res.status(),200,res.ok()?'':await res.text());
+      assert.equal(res.headers()['content-type'],'audio/wav');
+      // The player consumes a blob. Read the same bytes the decoder gets.
+      assert.equal(Number(res.headers()['content-length']),44+8*frames);
+      const player=panel.locator('audio');
+      await player.waitFor({state:'visible'});
+      await page.waitForFunction((n:number)=>{
+        const p=document.querySelector<HTMLAudioElement>('#clip-warp audio');
+        return p && p.readyState>=2 && Math.abs(p.duration-n/48000)<.001;
+      },frames);
+      const info=await player.evaluate(async(el:HTMLAudioElement)=>{
+        const buffer=await (await fetch(el.currentSrc)).arrayBuffer();
+        const bytes=new DataView(buffer);
+        return {length:buffer.byteLength,magic:bytes.getUint32(0),dry:bytes.getFloat32(44+10400*8,true),moved:bytes.getFloat32(44+15000*8,true)};
+      });
+      assert.equal(info.length,44+8*frames);
+      assert.equal(info.magic,0x52494646);
+      return info;
+    };
+    const draft=await preview('Hear draft',60000);
+    await capture('draft',panel);
+    const source=await preview('Hear original',48000);
+    assert.ok(source.dry>0.9);
+    assert.equal(source.dry,draft.moved);
+    await panel.locator('[name=warpFrom]').fill('0.5');
+    assert.ok(await panel.locator('audio').isHidden());
+    await preview('Hear original',24000);
     assert.equal(read(),original);
     await button('Save warp').click();
     const waitForSource=async (done:(s:string)=>boolean)=>{

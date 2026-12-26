@@ -17,7 +17,7 @@ import (
 )
 
 // All gestures edit the same draft field. Only Save warp submits a revision.
-func bindClipWarp(eb *eventBinder, document js.Value) {
+func bindClipWarp(eb *eventBinder, document js.Value) func() {
 	var pin js.Value
 	var pointer int
 	var origin float64
@@ -46,6 +46,7 @@ func bindClipWarp(eb *eventBinder, document js.Value) {
 		v := panel.Call("querySelector", "[name=warpGrid]").Get("value").String()
 		panel.Call("querySelector", ".warp-ruler").Call("setAttribute", "d", warpview.Ruler(g, duration, v))
 	}
+	preview := bindWarpPreview(eb, document, status)
 	newPin := func(wave js.Value, src int64) js.Value {
 		key := strconv.FormatInt(src, 10)
 		node := createEl(document, "button", "")
@@ -62,6 +63,7 @@ func bindClipWarp(eb *eventBinder, document js.Value) {
 			status(panel, err.Error())
 			return
 		}
+		preview.stop()
 		field(panel).Set("value", text)
 		rate := placementTicks(panel, "data-rate")
 		duration := float64(m.Duration()) / float64(rate)
@@ -325,4 +327,5 @@ func bindClipWarp(eb *eventBinder, document js.Value) {
 		}
 		update(panel, proposal, fmt.Sprintf("%d moved · %d skipped · Save warp to apply", moved, skipped))
 	})
+	return preview.close
 }
