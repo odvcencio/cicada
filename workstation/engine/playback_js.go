@@ -36,14 +36,20 @@ func wakePlayback() {
 // surfaces are mounted. Hidden views do not need transport polling.
 var playbackPublisher = &sharedLoop{start: func(ctx context.Context) { go publishPlayback(ctx) }}
 
+// Full-width Code hides the arrangement and mixer. Their refresh loops
+// must not force layout or scan thousands of hidden clips on each tick.
+// Split keeps the song visible, so it continues to follow playback.
+func songViewsHidden(document js.Value) bool {
+	if document.Get("hidden").Bool() {
+		return true
+	}
+	shell := document.Call("getElementById", "studio-shell")
+	return workspacePresent(shell) && workspaceAttr(shell, "data-score-focused") == "true"
+}
+
 func playbackVisible() bool {
 	document := js.Global().Get("document")
-	if document.Get("hidden").Bool() {
-		return false
-	}
-	// Full-width Code hides all transport followers. Avoid forcing layout
-	// of the hidden arrangement during text edits and syntax painting.
-	if shell := document.Call("getElementById", "studio-shell"); workspacePresent(shell) && workspaceAttr(shell, "data-score-focused") == "true" {
+	if songViewsHidden(document) {
 		return false
 	}
 	nodes := document.Call("querySelectorAll", ".placement-scroll, [data-scene-navigation] .timeline, [data-vocal-scroll], [data-capture-loop], #detail-panel-clip .clip-pitched-roll")

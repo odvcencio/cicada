@@ -106,7 +106,7 @@ func (v *placementView) remember() {
 
 func (v *placementView) find() bool {
 	document := js.Global().Get("document")
-	if shell := document.Call("getElementById", "studio-shell"); workspacePresent(shell) && workspaceAttr(shell, "data-score-focused") == "true" {
+	if songViewsHidden(document) {
 		return false
 	}
 	root := document.Call("querySelector", "[data-placement-navigation], [data-scene-navigation]")

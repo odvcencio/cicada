@@ -12,7 +12,56 @@ import (
 	"testing"
 
 	"m31labs.dev/cicada/language"
+	"m31labs.dev/cicada/notation"
 )
+
+// Studio resolves its own Go module graph. A UI dependency update must
+// keep the same score syntax and pitch boundaries as the CLI.
+func TestScoreParserCompatibility(t *testing.T) {
+	src := []byte(`cicada 2
+kit bells {
+  ht = std.drums.ht-808
+  cb = std.drums.cb-808
+  c2 = std.drums.bd-808
+}
+pattern chime notes { c6 . [e6 g6 c7] . [e6 g6 c6'] . }
+`)
+	spans, err := language.Highlight(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range spans {
+		if s.Capture == language.ErrorCapture {
+			t.Errorf("unexpected syntax error at %d..%d", s.Start, s.End)
+		}
+	}
+	score, diagnostics := notation.Parse(src)
+	if score == nil || len(score.Kits) != 1 || len(score.Patterns) != 1 {
+		t.Fatalf("expected one kit and one pattern: %v", diagnostics)
+	}
+	var lanes []string
+	for _, binding := range score.Kits[0].Bindings {
+		lanes = append(lanes, binding.Lane)
+	}
+	if !slices.Equal(lanes, []string{"ht", "cb", "c2"}) {
+		t.Fatalf("kit lanes %v, diagnostics %v", lanes, diagnostics)
+	}
+	steps := score.Patterns[0].Steps
+	if len(steps) != 6 {
+		t.Fatalf("got %d steps: %v", len(steps), diagnostics)
+	}
+	// In a chord, c7 has historically parsed as two adjacent pitches.
+	// c6 with an octave shift is a single pitch.
+	for index, want := range map[int][]string{2: {"e6", "g6", "c", "7"}, 4: {"e6", "g6", "c6'"}} {
+		var pitches []string
+		for _, pitch := range steps[index].ChordPitches {
+			pitches = append(pitches, pitch.Text)
+		}
+		if !slices.Equal(pitches, want) {
+			t.Errorf("step %d pitches %q, want %q", index+1, pitches, want)
+		}
+	}
+}
 
 func TestScoreHighlightsMatchTheInitialEditor(t *testing.T) {
 	// The parser emits the outer span first. The editor gives priority

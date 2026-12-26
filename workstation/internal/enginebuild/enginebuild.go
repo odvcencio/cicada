@@ -10,11 +10,10 @@ import (
 // Package is the engine's main package, relative to the workstation module.
 const Package = "./engine"
 
-// Tags are the build tags of every engine build. GoSX's gosx_runtime_core
-// tag leaves out client/vm's canvas-board adapter, the only client/vm file
-// that imports render/bundle and so the JPEG, PNG and GIF decoders; the engine
-// uses client/vm only for ReconcileTrees. In the engine's dependency graph
-// the tag changes nothing else (TestEngineBuildTagsLeaveOutOnlyTheCanvasBoard).
+// Tags select the DOM-only GoSX VM for every UI engine build. Studio uses
+// its tree reconciliation. Canvas-board and Scene3D rendering (including
+// image decoders) stay out of the UI engine. The engine boundary test
+// checks exactly which VM files this changes.
 const Tags = "gosx_runtime_core"
 
 // ReleaseLDFlags strips the symbol and name sections from the shipped file.

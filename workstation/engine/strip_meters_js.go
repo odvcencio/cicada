@@ -59,8 +59,11 @@ func mountStripMeters() enginewasm.Handle {
 	document.Call("addEventListener", "click", onReset)
 	go func() {
 		for {
-			mixerVisible := stripMetersVisible(document)
-			eqVisible := eqSpectrumVisible(document)
+			var mixerVisible, eqVisible bool
+			if !songViewsHidden(document) {
+				mixerVisible = stripMetersVisible(document)
+				eqVisible = eqSpectrumVisible(document)
+			}
 			visible := mixerVisible || eqVisible
 			wait := 250 * time.Millisecond
 			if visible {
@@ -127,12 +130,8 @@ func mountStripMeters() enginewasm.Handle {
 	})
 }
 
-// stripMetersVisible reports whether the Mixer view is on screen in a visible
-// document. A hidden tab panel or region has no client rects.
+// A hidden Mixer tab or region has no client rects.
 func stripMetersVisible(document js.Value) bool {
-	if document.Get("hidden").Bool() {
-		return false
-	}
 	panel := document.Call("getElementById", "view-panel-mixer")
 	return !panel.IsNull() && panel.Call("getClientRects").Get("length").Int() > 0
 }

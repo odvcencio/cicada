@@ -170,7 +170,7 @@ data. Desktop `--data-dir` isolates this setup along with the host state;
 setup never starts transport or capture, and monitoring starts muted. A save
 failure is returned to the form instead of acknowledging an unsaved change.
 
-GoSX `v0.61.0` provides canvas, fetch, signals, Go/WASM, and the `game/audio/worklet`
+GoSX (pinned in `go.mod`) provides canvas, fetch, signals, Go/WASM, and the `game/audio/worklet`
 (`gosx-wasm-audio`) processor and `game/audio/host` browser AudioWorklet host.
 Studio is pure GoSX (`0` application JS files, keeping only the 80-line
 pre-WASM watchdog `studio-startup.js`) and uses the supported

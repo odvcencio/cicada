@@ -78,7 +78,7 @@ func TestCanonicalToolUsesTheWorkstationSDKWithoutAppCompressors(t *testing.T) {
 			compressor = dep.Version
 		}
 	}
-	if compressor != "v1.2.1" {
+	if compressor != "v1.2.7" {
 		t.Fatal("canonical Brotli pin changed", compressor)
 	}
 	for _, r := range tool.Replace {

@@ -14,9 +14,6 @@ type eqSpectrumState struct {
 }
 
 func eqSpectrumVisible(document js.Value) bool {
-	if document.Get("hidden").Bool() {
-		return false
-	}
 	canvases := document.Call("querySelectorAll", "[data-eq-spectrum]")
 	for i := range canvases.Get("length").Int() {
 		if canvases.Index(i).Call("getClientRects").Get("length").Int() > 0 {

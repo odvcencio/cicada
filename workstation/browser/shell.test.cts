@@ -152,25 +152,38 @@ test('Code opens across the workbench and keeps one editable buffer when split',
       await page.screenshot({path:path.join(process.env.CICADA_SCORE_EVIDENCE,name+'.png')});
   };
   try {
-    // Chromium can lay out descendants of a closed details element at
-    // the width of its summary. That used to create one gutter row per
-    // character while Code was hidden, before any editing took place.
-    await page.waitForFunction(()=>document.querySelector('#editor-line-numbers span'));
+    // Mount the editor, but defer measuring and drawing the gutter until
+    // there is space for the text. The rail width is not a wrapping width.
+    await page.waitForFunction(()=>document.querySelector('#editor-content')?.closest('form')?.hasAttribute('data-undo-depth'));
     const hidden=await code.evaluate(el=>({
       rows:el.querySelector('#editor-line-numbers')!.childElementCount,
       lines:el.querySelector<HTMLTextAreaElement>('#score textarea')!.value.split('\n').length,
       width:el.querySelector<HTMLTextAreaElement>('#score textarea')!.clientWidth,
     }));
     assert.equal(hidden.width,0,'closed Code still measured the hidden score');
-    assert.equal(hidden.rows,hidden.lines,'closed Code wrapped the score at the rail width');
+    assert.equal(hidden.rows,0,'closed Code populated the gutter before it was visible');
     const before=await center.boundingBox();
     const revision=await page.locator('[data-region-revision]').first().getAttribute('data-region-revision');
     await show.click();
     await field.waitFor();
     const editor=await field.elementHandle();
     const source=await field.inputValue();
-    // Replacing a label's children wakes the workbench layout observer.
+    await page.waitForFunction(()=>document.querySelector('#editor-line-numbers span'));
+    const numbers=await code.locator('#editor-line-numbers span:not(.editor-line-continuation)').allTextContents();
+    assert.deepEqual(numbers,Array.from({length:hidden.lines},(_,i)=>String(i+1)));
     // Watch two recording polls, including the intervening transport polls.
+    // Hidden mixer widgets must not force a layout every 250 ms.
+    const meterReads=await page.evaluateHandle(()=>{
+      const mixer=document.getElementById('view-panel-mixer')!;
+      const rects=mixer.getClientRects, query=document.querySelectorAll;
+      const reads:string[]=[];
+      mixer.getClientRects=function(){reads.push('mixer');return rects.call(this);};
+      document.querySelectorAll=function(selector:string){
+        if(selector.includes('data-eq-spectrum')) reads.push('eq');
+        return query.call(this,selector);
+      } as typeof query;
+      return ()=>{mixer.getClientRects=rects;document.querySelectorAll=query;return reads;};
+    });
     const launch=page.locator('[data-live-launch-status]').first();
     await page.waitForFunction(()=>document.querySelector('[data-live-launch-status]')?.textContent==='Transport stopped.');
     const observer=await launch.evaluateHandle(label=>{
@@ -185,6 +198,9 @@ test('Code opens across the workbench and keeps one editable buffer when split',
       requests.slice(idle).filter(x=>x==='GET /api/transport').length>=2,'idle Code kept receiving device and live transport state');
     const changes=await observer.evaluate(({observer,changed})=>{observer.disconnect();return changed;});
     await observer.dispose();
+    const hiddenReads=await meterReads.evaluate(finish=>finish());
+    await meterReads.dispose();
+    assert.deepEqual(hiddenReads,[],'Code inspected hidden mixer controls');
     assert.deepEqual(changes,[],'idle playback rewrote controls while editing Code');
     const navCount=requests.filter(x=>x==='GET /studio').length;
     for(const [width,height] of [[1440,900],[1024,700],[800,640]]) {

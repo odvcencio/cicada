@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,41 +107,46 @@ func TestBrowserEngineStandardLibraryIsKnown(t *testing.T) {
 	}
 }
 
-// The engine is built with enginebuild.Tags to leave GoSX's canvas-board
-// adapter (and with it the image decoders) out. If a GoSX update makes the tag
-// change anything else in the engine's graph, this fails, so the tag cannot
-// silently remove code the engine uses.
-func TestEngineBuildTagsLeaveOutOnlyTheCanvasBoard(t *testing.T) {
-	files := func(tags string) map[string]string {
-		out := map[string]string{}
+// The UI engine uses the VM for DOM reconciliation. Keep an exact check on
+// the files its core build excludes and on the Scene3D stub that replaces them.
+func TestEngineBuildTagsOnlyChangeCanvasAndSceneAdapters(t *testing.T) {
+	files := func(tags string) map[string][]string {
+		out := map[string][]string{}
 		for _, pkg := range engineGraph(t, tags) {
-			out[pkg.path] = strings.Join(pkg.files, ",")
+			out[pkg.path] = pkg.files
 		}
 		return out
 	}
 	plain, tagged := files(""), files(enginebuild.Tags)
-	removed := map[string]bool{"canvas_board_adapter.go": true, "canvas_board_server.go": true}
+	const vm = "m31labs.dev/gosx/client/vm"
 	for path, list := range tagged {
 		before, ok := plain[path]
 		if !ok {
 			t.Errorf("the build tags add package %s to the engine", path)
-			continue
-		}
-		if list == before {
-			continue
-		}
-		var kept []string
-		for _, name := range strings.Split(before, ",") {
-			if !removed[name] {
-				kept = append(kept, name)
-			}
-		}
-		if path != "m31labs.dev/gosx/client/vm" || strings.Join(kept, ",") != list {
-			t.Errorf("the build tags change the files of %s:\n without: %s\n with:    %s", path, before, list)
+		} else if path != vm && !slices.Equal(list, before) {
+			t.Errorf("the build tags change the files of %s:\n without: %v\n with:    %v", path, before, list)
 		}
 	}
-	if strings.Contains(tagged["m31labs.dev/gosx/client/vm"], "canvas_board_adapter.go") {
-		t.Error("the build tags no longer leave out client/vm's canvas-board adapter")
+	difference := func(a, b []string) []string {
+		var only []string
+		for _, name := range a {
+			if !slices.Contains(b, name) {
+				only = append(only, name)
+			}
+		}
+		slices.Sort(only)
+		return only
+	}
+	removed := []string{
+		"canvas_board_adapter.go", "canvas_board_server.go", "clip_motion.go",
+		"scene_adapter.go", "scene_group_spin.go", "scene_material_motion.go",
+		"scene_motion.go", "scene_render_bundle.go", "scene_resolver.go",
+	}
+	if got := difference(plain[vm], tagged[vm]); !slices.Equal(got, removed) {
+		t.Errorf("core VM excludes %v, want %v", got, removed)
+	}
+	if got := difference(tagged[vm], plain[vm]); !slices.Equal(got, []string{"scene_adapter_core.go"}) {
+		t.Errorf("core VM adds %v, want only the Scene3D stub", got)
 	}
 	for _, gone := range []string{"m31labs.dev/gosx/render/bundle", "image/jpeg", "image/png", "image/gif"} {
 		if _, ok := tagged[gone]; ok {
