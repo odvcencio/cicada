@@ -1512,16 +1512,19 @@ var intentDocs = map[string]typeDoc{
 	},
 	"WarpClip": {
 		Meaning: "replaces a clip's timing map in one edit",
-		Notes:   "Give a source:target pair for each marker and the exclusive end, relative to the trimmed, optionally reversed region. Frame zero is implicit. Keep each coordinate increasing up to 1073741824 playback frames. A clip target changes all uses. A placement target copies the clip settings and changes only that placement. Both clips read the same audio file. Use off to reset.",
+		Notes:   "Give a source:target pair for each marker and the exclusive end, relative to the trimmed, optionally reversed region. Frame zero is implicit. Keep each coordinate increasing up to 1073741824 playback frames. A clip target changes all uses. A placement target copies the clip settings and changes only that placement. Both clips read the same audio file. List other names of the same kind in link to share timing and phase. The target guides the group. Editing any member updates the shared map. Use unlink to keep the map on each clip with independent timing, or off to reset the entire group.",
 		Examples: []string{
 			"{\"kind\":\"warpclip\",\"entity\":\"clip:loop\",\"map\":\"4800:6000\"}",
 			"{\"kind\":\"warpclip\",\"entity\":\"clip:loop\",\"map\":\"1180:1200,4800:4800\"}",
 			"{\"kind\":\"warpclip\",\"entity\":\"clip:loop\",\"map\":\"off\"}",
 			"{\"kind\":\"warpclip\",\"entity\":\"placement:take\",\"map\":\"4800:6000\"}",
+			"{\"kind\":\"warpclip\",\"entity\":\"clip:close\",\"link\":[\"room\"],\"map\":\"4800:6000\"}",
+			"{\"kind\":\"warpclip\",\"entity\":\"clip:close\",\"map\":\"unlink\"}",
 		},
 		Fields: map[string]string{
 			"Entity": "clip:<name> for all uses or placement:<id> for an independent copy",
-			"Map":    "comma-separated source:target frame pairs ending with region length:output length, or off",
+			"Link":   "other clip names, or aligned placement IDs for independent copies",
+			"Map":    "comma-separated source:target frame pairs ending with region length:output length, off or unlink",
 		},
 	},
 }

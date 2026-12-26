@@ -1515,10 +1515,17 @@ Recheck the placement's clip name after writing. Use `"map":"off"` to reset. Gai
 placement offsets survive the edit. Offsets and fades count playback
 frames at the source rate. A placement still ends at its own boundary.
 
-To lock microphone phase, set `warp_guide = "close"` on 2 to 64 clips,
-including `close`. Only `close` declares `warp`. Use the same rate, trimmed
-frame count and direction. Line up placement starts and offsets. All
-recordings contribute attacks. They share the guide's grain positions
+For phase-locked edits, pass the other clip names in `link`. To change
+only aligned placements, target `placement:take` and list the other
+placement IDs. Their starts and offsets must match. For example, use
+`{"kind":"warpclip","entity":"clip:close","link":["room"],"map":"48000:60000"}`.
+The target guides the group. Editing any member changes all linked clips.
+`"map":"unlink"` keeps the pins and restores independent alignment, which
+can change phase. `"map":"off"` removes the group and its timing.
+
+A score sets `warp_guide = "close"` on 2 to 64 clips, including `close`.
+Only `close` declares `warp`. Use the same rate, trimmed frame count and
+direction. All recordings contribute attacks. They share grain positions
 and keep their own gain and fades.
 
 Preview audio without writing the score with
