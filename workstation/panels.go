@@ -157,6 +157,9 @@ func (s *studioApp) code(ctx *server.Context, v workspace, csrf string) gosx.Nod
 		status = gosx.El("p", gosx.Attrs(gosx.BoolAttr("data-source-recovery-status"), gosx.Attr("role", "status"), gosx.Attr("class", "muted")), gosx.Text("Code edits can be kept as private recovery copies. Use Save file to apply them to the song."))
 	}
 	surface := e.Render()
+	colorStatus := gosx.El("p", gosx.Attrs(gosx.Attr("id", "score-color-status"), gosx.Attr("class", "source-draft-note"), gosx.Attr("role", "status"), gosx.BoolAttr("hidden")),
+		gosx.Text("Syntax colors are unavailable. "),
+		gosx.El("button", gosx.Attrs(gosx.Attr("type", "button")), gosx.Text("Retry colors")))
 	if studio {
 		status = gosx.El("div", gosx.Attrs(gosx.Attr("class", "score-footer")), status, codeClipLink(v, ctx.Request.URL.Query()))
 		if changedOnDisk {
@@ -169,7 +172,7 @@ func (s *studioApp) code(ctx *server.Context, v workspace, csrf string) gosx.Nod
 		gosx.El("nav", gosx.Attrs(gosx.Attr("class", "toolbar"), gosx.Attr("aria-label", "Project files")), gosx.Fragment(fileLinks...)),
 		issues, conflict, recovery, copies,
 		gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("class", "error")), gosx.Text(v.RecoveryError)),
-		status, surface)
+		colorStatus, status, surface)
 }
 
 // Map parser byte positions to the editor's UTF-16 positions in one pass.

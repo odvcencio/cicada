@@ -426,6 +426,45 @@ test('Code opens at the same caret through reflow, view changes and the phone br
   }
 });
 
+test('Code opens native text for a large edit and restores aligned colors after a failed analysis', {timeout:60_000}, async () => {
+  const {page,errors,requests}=await openShell('?region=code',{width:1280,height:800},undefined,{codeOpen:null});
+  const field=page.locator('#score textarea');
+  const overlay=page.locator('#score .editor-highlight-layer');
+  try {
+    await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('#editor-content')?.form?.dataset.codeIntelligenceLane==='server');
+    await page.locator('#editor-highlight-content span').first().waitFor();
+    const saved=await field.inputValue();
+    const lastPaint=await overlay.textContent();
+    await page.route('**/__code/analysis*', route=>route.fulfill({status:503,body:'Retry'}), {times:1});
+    const added='\n'+'// 🎛 input\n'.repeat(1600)+'// pending';
+    await field.focus();
+    await field.evaluate((node:HTMLTextAreaElement)=>node.setSelectionRange(node.value.length,node.value.length));
+    await page.keyboard.insertText(added);
+    const retry=page.getByRole('button',{name:'Retry colors'});
+    await retry.waitFor();
+    assert.ok(await overlay.isHidden());
+    assert.equal(await overlay.textContent(),lastPaint,'pending edits rewrote the hidden document');
+    assert.equal(await field.inputValue(),saved+added);
+    const ink=await field.evaluate((node:HTMLTextAreaElement)=>{
+      const style=getComputedStyle(node);
+      return [style.color,style.webkitTextFillColor];
+    });
+    for(const color of ink) assert.notEqual(color,'rgba(0, 0, 0, 0)','analysis failure made the edit invisible');
+    await retry.click();
+    await page.waitForFunction(()=>{
+      const text=document.querySelector<HTMLTextAreaElement>('#editor-content')!;
+      const layer=document.querySelector<HTMLElement>('#score .editor-highlight-layer')!;
+      return !layer.hidden && text.scrollTop>0 && Math.abs(layer.scrollTop-text.scrollTop)<1 &&
+        layer.textContent===text.value+'\n' && Array.from(layer.querySelectorAll('.syntax-comment')).some(n=>n.textContent?.endsWith('pending'));
+    });
+    assert.equal(await field.inputValue(),saved+added);
+    assert.ok(await retry.isHidden());
+    assert.ok(await field.evaluate(node=>document.activeElement===node));
+    assert.deepEqual(actionPosts(requests),[]);
+    assert.deepEqual(errors,[]);
+  } finally {await page.close();}
+});
+
 test('Code opens a large Unicode score and colors the visible rows without reanalyzing on scroll', {timeout:60_000}, async t => {
   const {page,errors,requests}=await openShell('', {width:1440,height:900}, undefined, {codeOpen:null});
   const field=page.locator('#score textarea');

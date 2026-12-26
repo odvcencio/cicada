@@ -42,10 +42,7 @@ function paintLayer(target:HTMLElement, text:string, analysis:ScoreRanges, start
 // gutter window still contains thousands of tokens, bisect their actual
 // positions on an uncolored text node. Tabs, emoji and soft wrapping make
 // any fixed characters-per-line estimate unreliable.
-function wrappedWindow(layer:HTMLElement, text:string, ranges:number[], from:number, to:number, top:number, bottom:number) {
-  if(layer.childNodes.length!==1 || layer.firstChild?.nodeType!==Node.TEXT_NODE || layer.textContent!==text+'\n'){
-    layer.textContent=text+'\n';
-  }
+function wrappedWindow(layer:HTMLElement, ranges:number[], from:number, to:number, top:number, bottom:number, length:number) {
   const point=document.createRange();
   const offset=(y:number)=>{
     let lo=from/3, hi=to/3;
@@ -56,7 +53,7 @@ function wrappedWindow(layer:HTMLElement, text:string, ranges:number[], from:num
       if(point.getBoundingClientRect().top<y) lo=mid+1;
       else hi=mid;
     }
-    return ranges[3*lo] ?? text.length;
+    return ranges[3*lo] ?? length;
   };
   const start=offset(top);
   // Keep the preceding token in case it crosses the first visible row.
@@ -76,6 +73,17 @@ function mountScore(form:HTMLFormElement, input:HTMLTextAreaElement, layer:HTMLE
   let painted:ChildNode | null=null;
   const lifetime=new AbortController();
   const options={signal:lifetime.signal};
+  const overlay=layer.closest<HTMLElement>('.editor-highlight-layer');
+  const colorStatus=()=>document.getElementById('score-color-status');
+
+  // The external layer does no layout while hidden. Restore the scroll
+  // position from the live field after it has the correct document height.
+  function showOverlay(){
+    if(!overlay?.hidden) return;
+    overlay.hidden=false;
+    overlay.scrollTop=input.scrollTop;
+    overlay.scrollLeft=input.scrollLeft;
+  }
 
   // The gutter maps visual rows to authored lines even with soft wraps,
   // wide glyphs and tabs. Only consult it when a viewport leaves the cache.
@@ -108,11 +116,17 @@ function mountScore(form:HTMLFormElement, input:HTMLTextAreaElement, layer:HTMLE
         first=Math.max(0,top-6);
         last=Math.min(gutter.length,bottom+6);
         const bounds=input.getBoundingClientRect();
-        [start,end]=wrappedWindow(layer,text,analysis.ranges,from,to,bounds.top-8*height,bounds.bottom+8*height);
+        // Range geometry requires the current text at the actual viewport.
+        if(layer.childNodes.length!==1 || layer.firstChild?.nodeType!==Node.TEXT_NODE || layer.textContent!==text+'\n'){
+          layer.textContent=text+'\n';
+        }
+        showOverlay();
+        [start,end]=wrappedWindow(layer,analysis.ranges,from,to,bounds.top-8*height,bounds.bottom+8*height,text.length);
       }
       paintLayer(layer,text,analysis,start,end);
     }
     painted=layer.lastChild;
+    showOverlay();
   }
 
   function schedulePaint() {
@@ -126,7 +140,6 @@ function mountScore(form:HTMLFormElement, input:HTMLTextAreaElement, layer:HTMLE
     const active=new AbortController();
     request=active;
     const current=()=>!active.signal.aborted && seq===generation && input.isConnected && input.value===captured;
-    const diagnostics=form.querySelector<HTMLElement>('#editor-diagnostics');
     try {
       const response=await fetch(endpoint,{
         method:'POST',credentials:'same-origin',signal:active.signal,
@@ -150,10 +163,12 @@ function mountScore(form:HTMLFormElement, input:HTMLTextAreaElement, layer:HTMLE
       painted=null;
       form.dataset.codeIntelligenceLane='server';
       form.dataset.highlightSpanCount=String(result.ranges.length/3);
-      if(diagnostics) diagnostics.textContent=result.hasErrors?'Syntax tree contains an error node.':'';
+      const status=colorStatus();
+      if(status) status.hidden=true;
       schedulePaint();
     } catch {
-      if(current() && diagnostics) diagnostics.textContent='Syntax colors unavailable. Edit or reopen Code to retry.';
+      const status=colorStatus();
+      if(current() && status) status.hidden=false;
     } finally {
       if(request===active) request=undefined;
     }
@@ -167,11 +182,20 @@ function mountScore(form:HTMLFormElement, input:HTMLTextAreaElement, layer:HTMLE
     request=undefined;
     analysis=undefined;
     painted=null;
+    // Leave typing and IME composition to the textarea. Reflowing the
+    // entire syntax layer as plain text per key dominates large edits.
+    if(overlay && !overlay.hidden && text.length>8192) overlay.hidden=true;
     clearTimeout(timer);
     timer=0;
     if(visible && !composing) timer=window.setTimeout(analyze,text.length>8192 ? 145 : 45);
   }
 
+  colorStatus()?.addEventListener('click',event=>{
+    if(!(event.target instanceof HTMLButtonElement)) return;
+    input.focus({preventScroll:true});
+    clearTimeout(timer);
+    void analyze();
+  },options);
   input.addEventListener('input',change,options);
   input.addEventListener('gosx:remote-input',change,options);
   input.addEventListener('compositionstart',()=>{composing=true},options);
@@ -183,12 +207,15 @@ function mountScore(form:HTMLFormElement, input:HTMLTextAreaElement, layer:HTMLE
   input.addEventListener('scroll',schedulePaint,{...options,passive:true});
   const size=new ResizeObserver(entries=>{
     const rect=entries[0].contentRect;
+    const wasVisible=visible;
     visible=rect.width>0 && rect.height>0;
     if(!visible) return;
     painted=null;
     change();
     if(analysis) schedulePaint();
-    else if(!timer) void analyze();
+    // Showing a failure message changes the available height. Retrying
+    // on that resize would immediately dismiss it or repeat the failure.
+    else if(!wasVisible && !timer) void analyze();
   });
   size.observe(input);
   return {
