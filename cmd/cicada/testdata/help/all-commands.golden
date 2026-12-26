@@ -432,7 +432,9 @@ measure clip transients, suggest a warp or normalize gain
 
 Flags:
   --map <pairs|off>   preview frame pairs or original (default saved)
-  --from-frame <N>    preview up to 8 seconds from this source frame
+  --from-frame <N>    preview from this source frame to the end
+  --from-playback-frame <N>  start at an exact output frame instead
+  --frames <N>        preview at most N output frames
   --placement <id>    use placement timing and suggest splits at attacks
   --independent       give only this placement a copy of the clip settings
   --grid <division>   grid 1/1 to 1/64, e.g. 1/8t or 1/8. (default 1/8)

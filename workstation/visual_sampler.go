@@ -21,6 +21,7 @@ import (
 	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/host/instrumentpack"
 	"m31labs.dev/cicada/host/recording"
+	"m31labs.dev/cicada/internal/warp"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/gosx"
@@ -349,7 +350,8 @@ func (s *studioApp) visualSamplerMedia(w http.ResponseWriter, r *http.Request, p
 	}
 	limit := int64(2 << 20)
 	if path == "/api/clip/preview" {
-		limit = 44 + 8*192000*8 // eight seconds of stereo float at the highest supported source rate
+		w.Header().Set("Cache-Control", "no-store")
+		limit = 80 + 8*int64(warp.MaxFrames) // RF64 header and stereo float PCM
 	} else if path == "/api/visual-sampler/export" {
 		limit = recording.VisualSoundpackLimit
 	} else if path == "/api/soundpack-library/audition" {
@@ -374,7 +376,10 @@ func (s *studioApp) visualSamplerRequest(r *http.Request, path string) (*http.Re
 	request.Header.Set("Content-Type", r.Header.Get("Content-Type"))
 	request.Header.Set("Authorization", "Bearer "+s.backend.token)
 	client := *s.backend.client
-	if path == "/api/clip/preview" || path == "/api/visual-sampler/export" || path == "/api/visual-sampler/import" || path == "/api/soundpack-library/save" || path == "/api/soundpack-library/audition" {
+	if path == "/api/clip/preview" {
+		// Backpressure follows the player. Closing a preview cancels its request.
+		client.Timeout = 0
+	} else if path == "/api/visual-sampler/export" || path == "/api/visual-sampler/import" || path == "/api/soundpack-library/save" || path == "/api/soundpack-library/audition" {
 		client.Timeout = 2 * time.Minute
 	}
 	if path == "/api/visual-sampler/rerender-graph" || path == "/api/visual-sampler/extend-graph" {

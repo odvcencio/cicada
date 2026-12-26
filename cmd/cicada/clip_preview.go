@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"m31labs.dev/cicada/host/audition"
+	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/host/elastic"
 	"m31labs.dev/cicada/host/sampleasset"
 	"m31labs.dev/cicada/internal/warp"
@@ -19,11 +19,13 @@ import (
 const clipPreviewSchema = "cicada.clip_preview.v1"
 
 type clipPreviewInput struct {
-	Clip           string `json:"clip"`
-	Revision       string `json:"revision"`
-	SourceRevision string `json:"source_revision"`
-	Map            string `json:"map"`
-	FromFrame      int64  `json:"from_frame"`
+	Clip              string `json:"clip"`
+	Revision          string `json:"revision"`
+	SourceRevision    string `json:"source_revision"`
+	Map               string `json:"map"`
+	FromFrame         int64  `json:"from_frame"`
+	FromPlaybackFrame *int64 `json:"from_playback_frame,omitempty"`
+	Frames            *int64 `json:"frames,omitempty"`
 }
 
 type clipPreviewDocument struct {
@@ -40,13 +42,21 @@ type clipPreviewDocument struct {
 	Error          *clipNormalizeError `json:"error,omitempty"`
 }
 
+type clipPreview struct {
+	doc    clipPreviewDocument
+	header []byte
+	points warp.Map
+	stream *sampleasset.WAVSource
+	read   elastic.StereoReader
+}
+
 // A preview is dry, before fades, gain and mixer effects. Both versions start
 // at the same source position, even when moving an attack changes its time.
-func previewClip(ctx context.Context, path string, in clipPreviewInput) (clipPreviewDocument, audition.Audio) {
+func previewClip(ctx context.Context, path string, in clipPreviewInput) (clipPreviewDocument, *clipPreview) {
 	d := clipPreviewDocument{Schema: clipPreviewSchema, Clip: in.Clip, SourceFrame: in.FromFrame}
-	fail := func(code, message string) (clipPreviewDocument, audition.Audio) {
+	fail := func(code, message string) (clipPreviewDocument, *clipPreview) {
 		d.Error = &clipNormalizeError{Code: code, Message: message}
-		return d, audition.Audio{}
+		return d, nil
 	}
 	src, problem := inspectClip(path, in.Clip)
 	if problem != nil {
@@ -73,29 +83,88 @@ func previewClip(ctx context.Context, path string, in clipPreviewInput) (clipPre
 	}
 	d.PlaybackFrame = m.Frame(in.FromFrame)
 	d.Rate = a.RateHz
-	d.Frames = min(int64(d.Rate*8), m.Duration()-d.PlaybackFrame)
+	if in.FromPlaybackFrame != nil {
+		if in.FromFrame != 0 || *in.FromPlaybackFrame < 0 || *in.FromPlaybackFrame >= m.Duration() {
+			return fail("position", "choose one start inside the clip, in source or playback frames")
+		}
+		d.PlaybackFrame = *in.FromPlaybackFrame
+		d.SourceFrame = min(frames-1, m.Source(d.PlaybackFrame))
+	}
+	if m.Duration() > warp.MaxFrames {
+		return fail("region_too_long", "the clip exceeds the maximum playback length")
+	}
+	d.Frames = m.Duration() - d.PlaybackFrame
+	if in.Frames != nil {
+		if *in.Frames <= 0 {
+			return fail("frames", "preview length must be a positive number of playback frames")
+		}
+		d.Frames = min(d.Frames, *in.Frames)
+	}
 	if d.Frames <= 0 {
 		return fail("position", "the selected frame maps to the end of the clip")
 	}
 	if d.Rate < 8000 || d.Rate > 192000 {
 		return fail("rate", "clip previews support 8 to 192 kHz")
 	}
+	header, err := audioasset.FloatWAVHeader(d.Rate, 2, d.Frames)
+	if err != nil {
+		return fail("frames", err.Error())
+	}
+	if err = ctx.Err(); err != nil {
+		return fail("canceled", err.Error())
+	}
 	stream, err := sampleasset.OpenStream(src.inspection.root(path), a)
 	if err != nil {
 		return fail("asset", err.Error())
 	}
-	defer stream.Close()
-	out := audition.Audio{Rate: d.Rate, Left: make([]float32, d.Frames), Right: make([]float32, d.Frames)}
-	err = elastic.WarpWindow(ctx, d.Rate, m, d.PlaybackFrame, d.PlaybackFrame+d.Frames, stream.RegionReader(c), func(_ context.Context, at int64, l, r []float32) error {
-		copy(out.Left[at-d.PlaybackFrame:], l)
-		copy(out.Right[at-d.PlaybackFrame:], r)
-		return nil
+	d.OK = true
+	return d, &clipPreview{doc: d, points: m, stream: stream, header: header, read: stream.RegionReader(c)}
+}
+
+// Delay the header until there is actual audio. A read failure before the
+// first block can still return a structured error. After that Content-Length
+// lets the client distinguish a failed stream from a complete preview.
+type previewSink struct {
+	dst     io.Writer
+	header  []byte
+	started bool
+	err     error
+}
+
+func (w *previewSink) Write(p []byte) (int, error) {
+	if !w.started {
+		w.started = true
+		n, err := w.dst.Write(w.header)
+		if err == nil && n != len(w.header) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			w.err = err
+			return 0, err
+		}
+	}
+	n, err := w.dst.Write(p)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	w.err = err
+	return n, err
+}
+
+func (p *clipPreview) writeWAV(ctx context.Context, dst *previewSink) error {
+	dst.header = p.header
+	out := audioasset.NewFloatWriter(dst)
+	d := p.doc
+	err := elastic.WarpWindow(ctx, d.Rate, p.points, d.PlaybackFrame, d.PlaybackFrame+d.Frames, p.read, func(_ context.Context, _ int64, l, r []float32) error {
+		return out.WriteFrames(l, r)
 	})
 	if err != nil {
-		return fail("render", err.Error())
+		return err
 	}
-	d.OK = true
-	return d, out
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return out.Flush()
 }
 
 func (s *studio) clipPreview(w http.ResponseWriter, r *http.Request) {
@@ -116,10 +185,16 @@ func (s *studio) clipPreview(w http.ResponseWriter, r *http.Request) {
 		browserCommandError(w, status, doc.Error.Code, doc.Error.Message)
 		return
 	}
+	defer audio.stream.Close()
 	w.Header().Set("Content-Type", "audio/wav")
-	w.Header().Set("Content-Length", strconv.FormatInt(44+8*doc.Frames, 10))
+	w.Header().Set("Content-Length", strconv.FormatInt(int64(len(audio.header))+8*doc.Frames, 10))
 	w.Header().Set("Cache-Control", "no-store")
-	_ = audio.WriteWAV(w)
+	dst := &previewSink{dst: w}
+	if err := audio.writeWAV(r.Context(), dst); err != nil && !dst.started && r.Context().Err() == nil {
+		w.Header().Del("Content-Length")
+		w.Header().Del("Content-Type")
+		browserCommandError(w, http.StatusUnprocessableEntity, "render", err.Error())
+	}
 }
 
 func clipPreviewCommand(args []string, stdout, stderr io.Writer) int {
@@ -142,15 +217,25 @@ func clipPreviewCommand(args []string, stdout, stderr io.Writer) int {
 	usage := func(message string) int {
 		return report(clipPreviewDocument{Schema: clipPreviewSchema, Error: &clipNormalizeError{Code: "usage", Message: message}}, 2)
 	}
+	seen := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		key, value, eq := strings.Cut(arg, "=")
+		if key == "-o" {
+			key = "--output"
+		}
+		if strings.HasPrefix(key, "-") {
+			if seen[key] {
+				return usage(key + " given more than once")
+			}
+			seen[key] = true
+		}
 		switch key {
 		case "--json":
 			if eq {
 				return usage("--json takes no value")
 			}
-		case "--map", "--from-frame", "-o", "--output":
+		case "--map", "--from-frame", "--from-playback-frame", "--frames", "--output":
 			if !eq {
 				i++
 				if i >= len(args) {
@@ -164,12 +249,22 @@ func clipPreviewCommand(args []string, stdout, stderr io.Writer) int {
 			switch key {
 			case "--map":
 				in.Map = value
-			case "--from-frame":
+			case "--from-frame", "--from-playback-frame", "--frames":
 				n, err := strconv.ParseInt(value, 10, 64)
 				if err != nil || n < 0 {
-					return usage("from-frame must be a nonnegative integer")
+					return usage(key + " must be a nonnegative integer")
 				}
-				in.FromFrame = n
+				switch key {
+				case "--frames":
+					if n == 0 {
+						return usage("--frames must be positive")
+					}
+					in.Frames = &n
+				case "--from-playback-frame":
+					in.FromPlaybackFrame = &n
+				default:
+					in.FromFrame = n
+				}
 			default:
 				output = value
 			}
@@ -180,17 +275,26 @@ func clipPreviewCommand(args []string, stdout, stderr io.Writer) int {
 			names = append(names, arg)
 		}
 	}
+	if seen["--from-frame"] && seen["--from-playback-frame"] {
+		return usage("choose --from-frame or --from-playback-frame")
+	}
 	if len(names) != 2 || !strings.EqualFold(filepath.Ext(output), ".wav") {
-		return usage("usage: cicada clip preview <score.cicada> <clip> -o <new.wav> [--map pairs|off] [--from-frame N] [--json]")
+		return usage("usage: cicada clip preview <score.cicada> <clip> -o <new.wav> [--map pairs|off] [--from-frame N | --from-playback-frame N] [--frames N] [--json]")
 	}
 	in.Clip = names[1]
 	doc, audio := previewClip(context.Background(), names[0], in)
 	if !doc.OK {
 		return report(doc, 1)
 	}
+	defer audio.stream.Close()
+	failure := "output"
 	file, err := os.OpenFile(output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err == nil {
-		err = audio.WriteWAV(file)
+		dst := &previewSink{dst: file}
+		err = audio.writeWAV(context.Background(), dst)
+		if err != nil && dst.err == nil {
+			failure = "render"
+		}
 		if closeErr := file.Close(); err == nil {
 			err = closeErr
 		}
@@ -200,7 +304,7 @@ func clipPreviewCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		doc.OK = false
-		doc.Error = &clipNormalizeError{Code: "output", Message: err.Error()}
+		doc.Error = &clipNormalizeError{Code: failure, Message: err.Error()}
 		return report(doc, 1)
 	}
 	doc.Output = output

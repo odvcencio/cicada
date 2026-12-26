@@ -1518,13 +1518,16 @@ frames at the source rate. A placement still ends at its own boundary.
 Preview audio without writing the score with
 `cicada clip preview main.cicada loop --map 11800:12000,48000:60000 -o draft.wav --json`.
 Use `--map off` to hear the original and omit `--map` for the saved timing.
-`--from-frame N` starts at source frame N in playback order. The
-`cicada.clip_preview.v1` reply gives the mapped `playback_frame`, sample
-rate and output frame count. The stereo float WAV contains up to eight
-seconds before fades, gain and effects. Choose a new path for each file.
+Start at a source frame in playback order with `--from-frame N` or at an
+exact output frame with `--from-playback-frame N`. The default streams to
+the end. Use `--frames N` for at most N output frames. The
+`cicada.clip_preview.v1` reply gives `playback_frame`, sample rate and frame
+count. Choose a new file. You get dry stereo float WAV before gain, fades
+and effects. Files too large for RIFF use RF64.
 
 Studio's `POST /api/clip/preview` takes a JSON object with `clip`, `revision`,
-`source_revision` and optional `map` and `from_frame`. It returns the same
+`source_revision` and optional `map`, `frames` and either `from_frame` or
+`from_playback_frame`. It returns the same
 WAV or a JSON error. A stale revision returns HTTP 409.
 
 ## measure --json and version --json
