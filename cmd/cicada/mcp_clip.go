@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strconv"
 
 	"m31labs.dev/cicada/internal/mcpwire"
@@ -43,12 +42,15 @@ func clipTimingTool() mcpTool {
 		"strength": map[string]any{"type": "integer"}, "beats": map[string]any{"type": "number"},
 		"offset": map[string]any{"type": "integer"}, "independent": map[string]any{"type": "boolean"},
 	}
+	// Share the verified source index across pages in this MCP server.
+	// Each call still reloads the score, revisions and generation.
+	cache := new(clipTimingCache)
 	return mcpTool{mcpwire.Tool{Name: "clip_timing", Title: "Clip timing", Description: "Snap, fit, link or split clips." + mcpCapNote,
 		InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, clipTimingDocument{Schema: clipTimingSchema}), Annotations: readOnly()},
-		mcpClipTiming, clipTimingSchema, "choose a shorter clip"}
+		cache.mcpClipTiming, clipTimingSchema, "choose a shorter clip"}
 }
 
-func mcpClipTiming(arguments json.RawMessage) (any, bool) {
+func (cache *clipTimingCache) mcpClipTiming(arguments json.RawMessage) (any, bool) {
 	var in struct {
 		Link        []string `json:"link"`
 		Score       string   `json:"score"`
@@ -70,7 +72,7 @@ func mcpClipTiming(arguments json.RawMessage) (any, bool) {
 	if err := mcpPath(in.Score, ".cicada"); err != nil {
 		return mcpRefusal(clipTimingSchema, "path_outside_root", err)
 	}
-	opts := clipTimingOptions{Link: in.Link, Placement: in.Placement, Grid: in.Grid, Independent: in.Independent, SplitGroup: in.SplitGroup}
+	opts := clipTimingOptions{cache: cache, hitOffset: &in.Offset, Link: in.Link, Placement: in.Placement, Grid: in.Grid, Independent: in.Independent, SplitGroup: in.SplitGroup}
 	if in.Strength != nil {
 		opts.Strength = strconv.Itoa(*in.Strength)
 	}
@@ -81,18 +83,9 @@ func mcpClipTiming(arguments json.RawMessage) (any, bool) {
 	if !a.OK {
 		return mcpRefusal(clipTimingSchema, a.Error.Code, fmt.Errorf("%s", a.Error.Message))
 	}
-	if in.Offset > len(a.Hits) {
-		return mcpRefusal(clipTimingSchema, "usage", fmt.Errorf("hit offset exceeds %d attacks", len(a.Hits)))
-	}
-	// Keep the complete warp proposal independent of the analysis page.
-	// Only split attacks on this page, in descending order like the CLI.
-	end := min(len(a.Hits), in.Offset+256)
 	d := clipTimingDocument{
 		SplitPlacements: a.SplitPlacements, Members: a.Members, Linkable: a.Linkable, Schema: clipTimingSchema, Revision: a.Revision, SourceRevision: a.SourceRevision, Generation: a.Generation,
-		PlacementCount: a.PlacementCount, Rate: a.Rate, Duration: a.Duration, Proposed: a.ProposedFrames, Map: a.Map, Hits: a.Hits[in.Offset:end],
-	}
-	if end < len(a.Hits) {
-		d.Next = end
+		PlacementCount: a.PlacementCount, Rate: a.Rate, Duration: a.Duration, Proposed: a.ProposedFrames, Map: a.Map, Hits: a.Hits, Cuts: a.Cuts, Next: a.nextHit,
 	}
 	if a.Request != nil {
 		raw, err := a.Request.RawIntents()
@@ -101,14 +94,8 @@ func mcpClipTiming(arguments json.RawMessage) (any, bool) {
 		}
 		d.Intents = raw
 	}
-	if a.SplitRequest != nil && len(d.Hits) > 0 {
-		lo, hi := d.Hits[0].Source, d.Hits[len(d.Hits)-1].Source
-		start := sort.Search(len(a.Cuts), func(i int) bool { return a.Cuts[i].Source >= lo })
-		stop := sort.Search(len(a.Cuts), func(i int) bool { return a.Cuts[i].Source > hi })
-		d.Cuts = a.Cuts[start:stop]
-		page := *a.SplitRequest
-		page.Intents = page.Intents[len(a.Cuts)-stop : len(a.Cuts)-start]
-		raw, err := page.RawIntents()
+	if a.SplitRequest != nil {
+		raw, err := a.SplitRequest.RawIntents()
 		if err != nil {
 			return mcpRefusal(clipTimingSchema, "intents", err)
 		}

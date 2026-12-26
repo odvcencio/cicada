@@ -19,12 +19,14 @@ const transientsSchema = "cicada.transients.v1"
 
 type clipTimingOptions struct {
 	cache                                     *clipTimingCache
+	hitOffset                                 *int
 	Grid, Strength, Placement, Beats          string
 	Detail, Independent, Overview, SplitGroup bool
 	Link                                      []string
 }
 
 type clipAnalysis struct {
+	nextHit         int
 	attackFrames    []int64                // Used only by the compact Studio overview.
 	Members         []string               `json:"members,omitempty"`
 	Linkable        []string               `json:"linkable,omitempty"`
@@ -216,21 +218,31 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 		d.attackFrames, d.OK = hits, true
 		return d
 	}
+	first, end := 0, len(hits)
+	if opts.hitOffset != nil {
+		first = *opts.hitOffset
+		if first < 0 || first > len(hits) {
+			return refuse("usage", fmt.Errorf("hit offset exceeds %d attacks", len(hits)))
+		}
+		end = min(first+256, len(hits))
+		if end < len(hits) {
+			d.nextHit = end
+		}
+	}
 	changed := false
 	if d.Beats > 0 {
 		changed = proposed.Duration() != m.Duration()
-		d.Hits = make([]warp.Hit, 0, len(hits))
-		for _, src := range hits {
+		d.Hits = make([]warp.Hit, 0, end-first)
+		for _, src := range hits[first:end] {
 			d.Hits = append(d.Hits, warp.Hit{Source: src, Current: m.Frame(src), Target: proposed.Frame(src), Status: "scaled"})
 		}
 	} else {
-		proposed, d.Hits, err = timing.Snap(m, hits, grid, d.Strength)
+		var stats warp.SnapStats
+		proposed, d.Hits, stats, err = timing.SnapWindow(m, hits, grid, d.Strength, first, end)
 		if err != nil {
 			return refuse("grid", err)
 		}
-		for _, h := range d.Hits {
-			changed = changed || h.Status == "moved"
-		}
+		changed = stats.Moved != 0
 	}
 	request := func(intents []edits.Intent) (*edits.Envelope, error) {
 		id, err := freshRequestID()
@@ -242,11 +254,19 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 	if placement != "" {
 		d.Placement = placement
 		d.Cuts = project.CutsOnGrid(cutGrid, d.Hits)
+		if first > 0 && len(d.Cuts) > 0 {
+			// Many compressed attacks can land on a single tick. The
+			// preceding page already offered the first cut on that tick.
+			if tick, _, ok := cutGrid.Cut(m.Frame(hits[first-1])); ok && d.Cuts[0].Tick == tick {
+				d.Cuts = d.Cuts[1:]
+			}
+		}
 		if len(d.Cuts) > 0 {
 			// Work backwards so the original placement always owns the next cut.
-			var intents []edits.Intent
+			intents := make([]edits.Intent, 0, len(d.Cuts))
+			target := edits.EntityID("placement:" + placement)
 			for i := len(d.Cuts) - 1; i >= 0; i-- {
-				intents = append(intents, &edits.SplitClip{Entity: edits.EntityID("placement:" + placement), AtTick: d.Cuts[i].Tick, Linked: opts.SplitGroup})
+				intents = append(intents, &edits.SplitClip{Entity: target, AtTick: d.Cuts[i].Tick, Linked: opts.SplitGroup})
 			}
 			d.SplitRequest, err = request(intents)
 			if err != nil {

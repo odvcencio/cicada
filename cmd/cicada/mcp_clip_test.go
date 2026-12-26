@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -252,5 +254,94 @@ func TestMCPClipGroupInOpenStudio(t *testing.T) {
 	undo()
 	if b, _ := os.ReadFile(score); !bytes.Equal(b, before) {
 		t.Fatal("one Undo did not restore both placements")
+	}
+}
+
+func TestMCPClipTimingCompressedPages(t *testing.T) {
+	dir, score := clipProject(t)
+	wav := testwav.Bytes(48000, 1, 16, 648000, 1)
+	clear(wav[44:])
+	for i := range 260 {
+		binary.LittleEndian.PutUint16(wav[44+2*(1180+2400*i):], 30000)
+	}
+	file := filepath.Join(dir, "audio", "tone.wav")
+	if err := os.WriteFile(file, wav, 0600); err != nil {
+		t.Fatal(err)
+	}
+	song := []byte("cicada 2\ntempo 120\n" + strings.Replace(clipAssetLine(wav), "frames = 96000", "frames = 648000", 1) + `
+clip verse tone { end = 648000frames warp = "648000:1620" }
+track mic audio {}
+arrange { place take mic verse { at = 0ticks length = 8bars } }
+`)
+	if err := os.WriteFile(score, song, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	tool := clipTimingTool()
+	page := func(offset int) clipTimingDocument {
+		t.Helper()
+		out, failed := tool.run(json.RawMessage(fmt.Sprintf(`{"score":"main.cicada","clip":"verse","placement":"take","beats":1,"offset":%d}`, offset)))
+		if failed {
+			t.Fatalf("page %d: %s", offset, mustMarshal(out))
+		}
+		return out.(clipTimingDocument)
+	}
+	first, second := page(0), page(256)
+	all := analyzeClip(t.Context(), score, "verse", clipTimingOptions{Placement: "take", Beats: "1"}, false)
+	if !all.OK || len(all.Hits) != 260 || len(all.Cuts) < 20 || first.Next != 256 || second.Next != 0 {
+		t.Fatal(len(all.Hits), len(all.Cuts), all.Error)
+	}
+	if !slices.Equal(slices.Concat(first.Hits, second.Hits), all.Hits) || !slices.Equal(slices.Concat(first.Cuts, second.Cuts), all.Cuts) {
+		t.Fatal("paging added or lost a compressed cut")
+	}
+	if len(page(260).Hits) != 0 || len(first.Intents) != 1 || !bytes.Equal(mustMarshal(first.Intents), mustMarshal(second.Intents)) {
+		t.Fatal("inconsistent proposal")
+	}
+	if _, failed := tool.run(json.RawMessage(`{"score":"main.cicada","clip":"verse","offset":261}`)); !failed {
+		t.Fatal("accepted offset past end")
+	}
+	if err := os.WriteFile(score, bytes.ReplaceAll(song, []byte(":1620"), []byte(":3240")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if revised := page(256); revised.Revision == second.Revision || revised.Hits[0].Current == second.Hits[0].Current {
+		t.Fatal("stale score after reusing analysis")
+	}
+	wav[len(wav)-1] ^= 1
+	if err := os.WriteFile(file, wav, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, failed := tool.run(json.RawMessage(`{"score":"main.cicada","clip":"verse","offset":256}`)); !failed {
+		t.Fatal("reused analysis after WAV changed")
+	}
+}
+
+// A long, linked take typically needs several clip_timing calls. Measure a
+// subsequent page through the actual tool, including marshaling its result.
+func BenchmarkMCPClipPage(b *testing.B) {
+	s := seekProject(b, 80, true)
+	song, err := os.ReadFile(s.path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := os.WriteFile(s.path, bytes.ReplaceAll(song, []byte("32bars"), []byte("128bars")), 0600); err != nil {
+		b.Fatal(err)
+	}
+	b.Chdir(filepath.Dir(s.path))
+	tool := clipTimingTool()
+	first := json.RawMessage(`{"score":"main.cicada","clip":"close","placement":"take","split_group":true,"grid":"1/16"}`)
+	last := json.RawMessage(`{"score":"main.cicada","clip":"close","placement":"take","split_group":true,"grid":"1/16","offset":256}`)
+	doc, failed := tool.run(first)
+	if failed || doc.(clipTimingDocument).Next != 256 {
+		b.Fatalf("first page: %.240s", mustMarshal(doc))
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		doc, failed := tool.run(last)
+		if failed || len(doc.(clipTimingDocument).Hits) != 64 || len(doc.(clipTimingDocument).SplitIntents) != 64 {
+			b.Fatalf("last page: %.240s", mustMarshal(doc))
+		}
+		if buf, err := json.Marshal(doc); err != nil || len(buf) > mcpResultCap {
+			b.Fatal(len(buf), err)
+		}
 	}
 }
