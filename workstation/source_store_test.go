@@ -51,10 +51,8 @@ func TestSourceCopiesSurviveRestartAndKeepOtherWriters(t *testing.T) {
 	if err != nil || len(copies) != 1 || copies[0].Source != parent.Source {
 		t.Fatal("saving a fork discarded another writer's changes", copies, err)
 	}
-	info, err := os.Stat(filepath.Join(dir, sourcePath("owner", parent.ID)))
-	if err != nil || info.Mode().Perm()&0077 != 0 {
-		t.Fatal("source recovery was not private", err)
-	}
+	assertPrivateNoteFile(t, filepath.Join(dir, sourcePath("owner", parent.ID)))
+	assertPrivateNoteFile(t, filepath.Join(dir, "session.key"))
 }
 
 func TestSourceCopiesRejectOlderWritesAndRetainCorruptData(t *testing.T) {

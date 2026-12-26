@@ -101,7 +101,7 @@ func readNoteFile(root *os.Root, path string, limit int64) ([]byte, error) {
 
 func writeNoteFile(root *os.Root, path string, data []byte) error {
 	temp := path + "." + rand.Text() + ".tmp"
-	f, err := root.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, err := createNoteTemp(root, temp)
 	if err != nil {
 		return err
 	}
