@@ -759,8 +759,74 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
    width of the Code rail. Opening it measures the real writing area. */
 .shell #studio-code > details:not([open]) > .shell-scroll { display:none; }
 .shell #studio-code #score { display:flex; flex-direction:column; height:100%; min-height:340px; }
-.shell #studio-code #score > :not(.editor-surface-code) { flex-shrink:0; }
+.shell #studio-code #score > :not(.editor-surface-code, .score-comparison) { flex-shrink:0; }
 .shell #studio-code #score > ul:empty { display:none; }
+/* A failed command cannot displace the editor or the transport. The
+   diagnostic navigator below has its own keyboard-accessible list. */
+.shell > .notices:not(:empty) {
+	max-height:min(18dvh, 108px); overflow:auto; overscroll-behavior:contain;
+	margin:0; padding:3px 12px; border-bottom:1px solid var(--border);
+}
+.shell > .notices .gosx-toast { display:flex; align-items:baseline; gap:8px; }
+.shell > .notices .gosx-toast__message { flex:1; overflow-wrap:anywhere; }
+.shell > .notices .gosx-toast__dismiss { position:sticky; top:0; min-height:26px; }
+.shell #studio-code #score > details {
+	max-height:min(19dvh, 9rem); overflow:auto; overscroll-behavior:contain; background:var(--panel);
+}
+.shell #studio-code #score > details summary { position:sticky; top:0; padding:7px 12px; background:var(--chrome); color:var(--amber); }
+.shell #studio-code #score > details :is(p, li) { margin:6px 12px; overflow-wrap:anywhere; }
+.shell #studio-code #score > .error { max-height:15dvh; overflow:auto; overflow-wrap:anywhere; }
+.shell #studio-code .score-comparison {
+	display:flex; flex-direction:column; flex:1 1 0; min-height:220px; min-width:0;
+}
+.shell #studio-code .score-comparison > details {
+	flex:none; background:var(--chrome); min-width:0; border-bottom:1px solid var(--border);
+}
+.shell #studio-code .score-comparison > details > summary {
+	padding:9px 12px; color:var(--mint); line-height:20px; font-weight:600; cursor:pointer;
+}
+.shell #studio-code .score-comparison > details > pre {
+	box-sizing:border-box; margin:0; padding:8px 12px; max-height:19dvh; overflow:auto;
+	overscroll-behavior:contain; color:var(--muted); line-height:1.5; tab-size:2;
+}
+@media (min-width:1024px) {
+	.shell:not([data-code-split=true]) #studio-code .score-comparison:has(details[open]) {
+		display:grid; grid-template-columns:minmax(0, 35fr) minmax(0, 65fr); grid-template-rows:minmax(0,1fr);
+		> details { position:relative; border-right:1px solid var(--border); border-bottom:0; min-height:0; }
+		> details > pre { position:absolute; inset:38px 0 0; max-height:none; font-size:14px; }
+	}
+}
+.shell #studio-code .score-issues:not([hidden]) {
+	display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px;
+	position:relative; padding:4px 10px; background:var(--panel); border-bottom:1px solid var(--border);
+	box-shadow:inset 3px 0 var(--amber); font-size:13px;
+}
+.shell #studio-code .score-issues[data-severity="error"] { box-shadow:inset 3px 0 #ff9582; }
+.shell #studio-code #score:has(.score-issues:not([hidden])) .score-saved-issues { display:none; }
+.shell #studio-code .score-issue-controls { display:flex; align-items:center; gap:6px; }
+.shell #studio-code .score-issue-controls button { min-width:28px; padding:0; font-size:20px; line-height:20px; }
+.shell #studio-code [data-issue-count] { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.shell #studio-code [data-issue-jump], .shell #studio-code [data-issue-list] button {
+	display:block; width:100%; text-align:left; border:0; padding:5px 8px;
+	background:transparent; border-radius:3px; color:var(--text); font:inherit; overflow-wrap:anywhere;
+}
+.shell #studio-code [data-issue-jump] { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.shell #studio-code [data-issue-position] { color:var(--amber); margin-right:12px; font-family:monospace; }
+.shell #studio-code .score-issues summary { color:var(--mint); cursor:pointer; padding:5px; }
+.shell #studio-code [data-issue-list] {
+	position:absolute; z-index:7; top:100%; left:0; right:0; padding:5px;
+	background:var(--chrome); border-bottom:1px solid var(--border); max-height:min(35dvh, 330px);
+	overflow:auto; overscroll-behavior:contain; box-shadow:0 8px 12px #0005;
+}
+.shell #studio-code [data-issue-list] button[aria-current] { color:var(--amber); background:var(--panel); }
+.shell #studio-code [data-issue-list] button[data-issue-page] { color:var(--mint); }
+.shell #studio-code [data-issue-jump]:hover, .shell #studio-code [data-issue-list] button:hover { background:var(--raised); }
+@media (max-width:799px) {
+	.shell #studio-code .score-issues:not([hidden]) { padding:3px 6px; gap:3px; }
+	.shell #studio-code .score-issue-controls { gap:3px; }
+	.shell #studio-code [data-issue-jump] { padding:2px; }
+	.shell #studio-code [data-issue-position] { display:block; overflow:hidden; text-overflow:ellipsis; }
+}
 /* A single file is already named in the editor. Keep recovery feedback compact
    so status messages leave room to read and edit the source. */
 .shell #studio-code #score > p:empty,

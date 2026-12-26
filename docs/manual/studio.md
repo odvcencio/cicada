@@ -1871,22 +1871,23 @@ Navigation never saves or changes the score.
 
 Jump controls and validation also fit the [Code pane on a phone](screenshots/studio-code-navigation-390.png).
 
-A project with several source files opens from any listed score, and the Code
-lens lists every file. Select a project file, edit it, then use **Check file**
-to review diagnostics without saving or **Save file** (**Command-S** /
-**Control-S**) to validate and write that file. Other score files retain their
-exact bytes. External changes refresh clean editors and project views; unsaved
-drafts remain available for an explicit merge. Saved revision files live in app
-data, with late writes from other editors retained. Checking or rejecting a file
-retains its draft across reload and navigation, independently of drafts in other
-project files. These recovery drafts expire after thirty minutes or when Studio
-closes.
+Open any score in a project and choose the file to edit in **Code**.
+**Check file** tests your draft with the other files saved on disk. If a check
+finds issues, click the message to go to its line or open **Issues** to pick
+one. With the cursor in the editor, **F8** moves forward through the issues
+and **Shift-F8** moves back. A message for another file shows its name.
+Select that file and check it before editing. Editing the text clears the list.
 
-A successful **Check file** says **File check passed. Draft is not saved.**
-It clears validation failure feedback while leaving your song on disk unchanged.
-Reloading a retained draft shows **Recovered draft. Not saved to disk.**
-The editor shows **Unsaved** as you type, including after a successful check.
-**Save file** writes the draft and clears that recovery status.
+A successful check says **File check passed. Draft is not saved.**
+The editor still shows **Unsaved**. Use **Save file** (**Command-S** on Mac,
+**Control-S** elsewhere) to validate and write just that file. Other files
+keep their exact bytes. Studio keeps saved revisions in the app data folder.
+
+If another window saves while you have a draft, open **Current file** to
+review the saved text beside your draft. On a phone or in Split view, it
+appears above the draft. Scroll either version separately. Click the heading
+again to give the draft the whole editor. Copy in the changes you want to keep
+and choose **Save combined draft**.
 
 ![Recovered draft with Unsaved status and compact Code controls.](screenshots/studio-code-recovery-1280.png)
 

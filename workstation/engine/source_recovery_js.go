@@ -29,6 +29,7 @@ func bindSourceRecovery(ctx context.Context, root js.Value, csrf string) func() 
 	document := js.Global().Get("document")
 	u.listen(document, "input", u.sourceInput)
 	u.listen(document, "submit", u.sourceSubmitted)
+	u.bindScoreIssues(document)
 	go u.checkpointSources()
 	return func() {
 		u.closed.Store(true)

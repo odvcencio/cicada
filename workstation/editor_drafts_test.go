@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"m31labs.dev/cicada/internal/studiohttp"
 	"m31labs.dev/cicada/project"
 	"m31labs.dev/gosx/action"
 )
@@ -33,21 +34,23 @@ func TestEditorDraftRecoveryIsIndependentForEachFile(t *testing.T) {
 				},
 				Project: &project.Project{Title: "Draft recovery", TempoMilli: 110000, Key: project.Key{Scale: "minor"}},
 			})
+		case r.URL.Path == "/api/files/check" && r.Method == http.MethodPost:
+			var in studiohttp.FileCheck
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Version != 1 || in.Source == nil || files[in.File] == "" {
+				t.Errorf("invalid file check: %v", err)
+			}
+			_ = json.NewEncoder(w).Encode(studiohttp.FileCheckResult{Schema: studiohttp.FileCheckSchema, File: in.File, Valid: true, Issues: []studiohttp.FileIssue{}})
 		case r.URL.Path == "/api/files" && r.Method == http.MethodPost:
 			var edit struct {
-				File, Revision, Source, Action string
-				SourceRevision                 string `json:"source_revision"`
-				RequestID                      string `json:"request_id"`
+				File, Revision, Source string
+				SourceRevision         string `json:"source_revision"`
+				RequestID              string `json:"request_id"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&edit); err != nil {
 				t.Error(err)
 			}
 			if edit.SourceRevision != "all-sources-current" {
 				t.Errorf("Code save lost project revision: %q", edit.SourceRevision)
-			}
-			if edit.Action == "check" {
-				_ = json.NewEncoder(w).Encode(map[string]any{"valid": true})
-				return
 			}
 			if edit.Revision == "stale" {
 				w.WriteHeader(http.StatusConflict)
@@ -184,10 +187,18 @@ func TestEditorDraftRecoveryIsIndependentForEachFile(t *testing.T) {
 		}
 		return result
 	}
+	for _, malformed := range []map[string]string{
+		{"intent": "check", "content": "// no file"},
+		{"intent": "check", "file": "main.cicada"},
+	} {
+		if got := applyJSON(malformed); got.OK || !strings.Contains(got.Message, "Choose a project file") {
+			t.Fatalf("incomplete check reached a write: %+v", got)
+		}
+	}
 	checked := applyJSON(map[string]string{
-		"file": "parts/lead.cicada", "fileRevision": "lead-current", "intent": "check", "content": "// JSON checked lead\n",
+		"file": "parts/lead.cicada", "fileRevision": "lead-current", "intent": "check", "content": "// JSON checked lead\r\n",
 	})
-	if !checked.OK || checked.Message != "File check passed. Draft is not saved." {
+	if !checked.OK || checked.Values["content"] != "// JSON checked lead\n" || checked.Message != "File check passed. Draft is not saved." {
 		t.Fatalf("JSON check: %+v", checked)
 	}
 	assertDraft("parts/lead.cicada", "JSON checked lead", true)

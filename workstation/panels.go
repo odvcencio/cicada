@@ -85,15 +85,33 @@ func (s *studioApp) code(ctx *server.Context, v workspace, csrf string) gosx.Nod
 			diagnostics = append(diagnostics, gosx.El("li", gosx.Text(fmt.Sprintf("%s:%d:%d %s: %s", file.Name, d.Position.Line, d.Position.Column, d.Code, d.Message))))
 		}
 	}
+	issues := gosx.El("ul", gosx.Fragment(diagnostics...))
+	studio := ctx.Request.URL.Path == "/studio"
+	if studio {
+		issues = gosx.Fragment()
+		if len(diagnostics) > 0 {
+			issues = gosx.El("details", gosx.Attrs(gosx.Attr("class", "score-saved-issues")),
+				gosx.El("summary", gosx.Text(fmt.Sprintf("Saved score issues (%d)", len(diagnostics)))),
+				gosx.El("ul", gosx.Fragment(diagnostics...)))
+		}
+	}
 	var conflict gosx.Node = gosx.Fragment()
 	var recovery gosx.Node = gosx.Fragment()
-	if v.HasDraft && fileRevision != v.DiskRevision {
+	changedOnDisk := v.HasDraft && fileRevision != v.DiskRevision
+	if changedOnDisk {
 		buttons = []editor.FormButton{{Name: "intent", Value: "merge", Label: "Save combined draft", Class: "primary"}}
-		conflict = gosx.El("details", gosx.Attrs(gosx.BoolAttr("open")), gosx.El("summary", gosx.Text("Current file: combine its changes with your draft below")), gosx.El("pre", gosx.Attrs(gosx.Attr("class", "history-diff")), gosx.Text(v.DiskSource)))
+		conflict = gosx.El("details", gosx.Attrs(gosx.BoolAttr("open")),
+			gosx.El("summary", gosx.Text("Current file: review saved changes")),
+			gosx.El("pre", gosx.Attrs(gosx.Attr("class", "history-diff"), gosx.Attr("role", "region"),
+				gosx.Attr("aria-label", "Current file on disk"), gosx.Attr("tabindex", "0")), gosx.Text(v.DiskSource)))
 	}
 	if v.HasDraft {
 		buttons = append(buttons, editor.FormButton{Name: "intent", Value: "discard", Label: "Discard draft"})
-		recovery = gosx.El("p", gosx.Attrs(gosx.Attr("class", "source-draft-note"), gosx.Attr("role", "status")), gosx.Text("Recovered draft. The score file is unchanged."))
+		message := "Recovered draft. The score file is unchanged."
+		if studio && changedOnDisk {
+			message = "File changed on disk. Combine the changes in your draft before saving."
+		}
+		recovery = gosx.El("p", gosx.Attrs(gosx.Attr("class", "source-draft-note"), gosx.Attr("role", "status")), gosx.Text(message))
 	}
 	var copies gosx.Node = gosx.Fragment()
 	if len(v.SourceCopies) > 1 || len(v.SourceCopies) == 1 && v.SourceCopies[0].ID != v.SourceDraft.ID {
@@ -138,10 +156,20 @@ func (s *studioApp) code(ctx *server.Context, v workspace, csrf string) gosx.Nod
 	if s.notes != nil {
 		status = gosx.El("p", gosx.Attrs(gosx.BoolAttr("data-source-recovery-status"), gosx.Attr("role", "status"), gosx.Attr("class", "muted")), gosx.Text("Code edits can be kept as private recovery copies. Use Save file to apply them to the song."))
 	}
-	if ctx.Request.URL.Path == "/studio" {
+	surface := e.Render()
+	if studio {
 		status = gosx.El("div", gosx.Attrs(gosx.Attr("class", "score-footer")), status, codeClipLink(v, ctx.Request.URL.Query()))
+		if changedOnDisk {
+			surface = gosx.El("div", gosx.Attrs(gosx.Attr("class", "score-comparison")), conflict, surface)
+			conflict = gosx.Fragment()
+		}
+		issues = gosx.Fragment(issues, scoreIssueBar())
 	}
-	return ui.Panel(ui.PanelProps{ID: "score", Title: "Score", Description: "Check or save your score."}, gosx.El("nav", gosx.Attrs(gosx.Attr("class", "toolbar"), gosx.Attr("aria-label", "Project files")), gosx.Fragment(fileLinks...)), gosx.El("ul", gosx.Fragment(diagnostics...)), conflict, recovery, copies, gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("class", "error")), gosx.Text(v.RecoveryError)), status, e.Render())
+	return ui.Panel(ui.PanelProps{ID: "score", Title: "Score", Description: "Check or save your score."},
+		gosx.El("nav", gosx.Attrs(gosx.Attr("class", "toolbar"), gosx.Attr("aria-label", "Project files")), gosx.Fragment(fileLinks...)),
+		issues, conflict, recovery, copies,
+		gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("class", "error")), gosx.Text(v.RecoveryError)),
+		status, surface)
 }
 
 // Map parser byte positions to the editor's UTF-16 positions in one pass.

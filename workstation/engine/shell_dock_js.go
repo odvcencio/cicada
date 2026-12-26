@@ -76,6 +76,11 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 	// resizing the window. Ask the mounted GoSX editor to remeasure once
 	// per width change, preserving history, draft, selection and scroll.
 	score := workbench.Call("querySelector", "#studio-code > details > .shell-scroll")
+	// Expanding the on-disk comparison can narrow just the editor.
+	scoreViewport := workbench.Call("querySelector", "#score .editor-surface-code")
+	if !workspacePresent(scoreViewport) {
+		scoreViewport = score
+	}
 	editorKey := window.Get("Symbol").Call("for", "gosx.editor.native")
 	document := window.Get("document")
 	skip := root.Call("querySelector", "a.skip")
@@ -120,7 +125,7 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 			crossing := phone != narrow
 			phone = narrow
 			syncWorkspace()
-			width := score.Get("clientWidth").Int()
+			width := scoreViewport.Get("clientWidth").Int()
 			if width > 0 && width != lastWidth {
 				if refresh := window.Get("Reflect").Call("get", window, editorKey); refresh.Type() == js.TypeFunction {
 					refresh.Invoke()
@@ -208,7 +213,7 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 		observer = constructor.New(changed)
 		observer.Call("observe", workbench)
 		observer.Call("observe", top)
-		observer.Call("observe", score)
+		observer.Call("observe", scoreViewport)
 	}
 	window.Call("addEventListener", "resize", changed)
 	release := func() {

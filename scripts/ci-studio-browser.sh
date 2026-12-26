@@ -35,7 +35,7 @@ shard_count=4
 # shard_segments SHARD prints the segments the shard runs, in order.
 shard_segments() {
 	case "$1" in
-	1) echo "print_sources structure_controls placements dense_placements performance_pitch performance_sources placement_commands keep_in_song track_rename split_placement code_recovery source_close pattern_machine portable_midi macro_controls preset_save" ;;
+	1) echo "print_sources structure_controls placements dense_placements performance_pitch performance_sources placement_commands keep_in_song track_rename split_placement code_recovery source_close source_review pattern_machine portable_midi macro_controls preset_save" ;;
 	2) echo "pattern_song precision first_song silent_scene_create gestures portable_song sound_context continuity modulation_source collaboration columns midi_pickup shared_capture vocals vocal_levels vocal_studio dock_fit" ;;
 	3) echo "owner_session chrome_gpu_raster page_stall scene_launch_keys pattern_grid tempo_editor recording_sources autoscroll arrangement_sources solo_clock mixer_strips navigation sampler_waveform export_sources library_recording midi_binding studio_edits recording_setup recording_levels meter_performance performance production amp_automation" ;;
 	4) echo "shutdown_proof live_write grid_sources shell direct_variation placement_variation editor performance_time startup scene_blocks wingbeat tempo_clock export_stems chorus add_insert clip_warp observation_clock note_editor engine_requests" ;;
@@ -45,7 +45,7 @@ shard_segments() {
 
 # Segments require an explicit portability decision.
 portable_segments=(
-	print_sources structure_controls placements dense_placements performance_pitch performance_sources split_placement code_recovery source_close
+	print_sources structure_controls placements dense_placements performance_pitch performance_sources split_placement code_recovery source_close source_review
 	keep_in_song pattern_machine macro_controls preset_save pattern_song precision
 	first_song silent_scene_create gestures portable_song sound_context continuity
 	modulation_source collaboration columns shared_capture vocals
@@ -111,6 +111,7 @@ segment_runs() {
 	silent_scene_create) echo silent-scene-create ;;
 	portable_song) echo portable-song@select portable-song@reopen ;;
 	source_close) echo source-close ;;
+	source_review) echo source-review ;;
 	code_recovery) echo code-recovery@capture code-recovery@recover code-recovery@verify ;;
 	export_sources) echo export-sources ;;
 	export_stems) echo export-stems ;;
@@ -612,6 +613,13 @@ seg_source_close() {
 	continuity_fixture source-close
 	start_studio "$browser_root/source-close/continuity.cicada" build/studio-source-close-server.log /
 	run_suite source-close node --test workstation/browser/source-close.test.cts | tee build/studio-source-close-report.txt
+	stop_studio
+}
+
+seg_source_review() {
+	continuity_fixture source-review
+	start_studio "$browser_root/source-review/continuity.cicada" build/studio-source-review-server.log /
+	run_suite source-review node --test workstation/browser/source-review.test.cts | tee build/studio-source-review-report.txt
 	stop_studio
 }
 

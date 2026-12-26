@@ -114,17 +114,14 @@ func newRecoveryHarness(t *testing.T, name, text string) *recoveryHarness {
 				w.(http.Flusher).Flush()
 				after()
 			}
+		case r.URL.Path == "/api/files/check" && r.Method == http.MethodPost:
+			_ = json.NewEncoder(w).Encode(map[string]any{"schema": "cicada.studio_check_file.v1", "file": disk.name, "valid": true, "issues": []any{}})
 		case (r.URL.Path == "/api/source" || r.URL.Path == "/api/files") && r.Method == http.MethodPost:
 			var body struct {
-				Action    string `json:"action"`
 				Source    string `json:"source"`
 				RequestID string `json:"request_id"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body.Action == "check" {
-				_ = json.NewEncoder(w).Encode(map[string]any{"valid": true})
-				return
-			}
 			written := body.Source
 			if disk.rewriteSave != nil {
 				written = disk.rewriteSave(written)

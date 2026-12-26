@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"m31labs.dev/cicada/edit"
-	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/workstation/control"
 	"m31labs.dev/gosx/action"
 	"m31labs.dev/gosx/session"
@@ -78,26 +77,6 @@ func (s *studioApp) mutation(path string, payload func(map[string]string) (any, 
 			if handled, err := s.rackTransferResponse(ctx, response); handled {
 				return err
 			}
-		}
-		if path == "/api/files" && ctx.FormData["intent"] == "check" {
-			var checked struct {
-				Valid       bool                  `json:"valid"`
-				Diagnostics []notation.Diagnostic `json:"diagnostics"`
-				Error       string                `json:"error"`
-			}
-			_ = json.Unmarshal(response, &checked)
-			values := s.preserveDraft(ctx)
-			if checked.Valid {
-				ctx.SetResult(action.Result{OK: true, Message: "File check passed. Draft is not saved.", Values: values})
-				return nil
-			}
-			message := checked.Error
-			for _, d := range checked.Diagnostics {
-				if d.Severity == "error" {
-					message += fmt.Sprintf(" %d:%d %s: %s", d.Position.Line, d.Position.Column, d.Code, d.Message)
-				}
-			}
-			return action.Validation(message, nil, values)
 		}
 		// Explicit redirect gives native and enhanced forms the same refreshed
 		// projection. Never put full score text into a cookie-backed flash.
@@ -213,6 +192,9 @@ func (s *studioApp) saveSource(ctx *action.Context) error {
 	// File selection and intent routing use the same fields for HTML forms
 	// and JSON callers. Do not decode again after choosing the merge revision.
 	ctx.Payload = nil
+	if ctx.FormData["intent"] == "check" {
+		return s.checkSource(ctx)
+	}
 	if ctx.FormData["intent"] == "discard" {
 		if err := s.clearSourceDraft(ctx.Request, ctx.FormData["file"], ctx.FormData); err != nil {
 			return action.Error(503, "The recovery copy could not be discarded. It is retained: "+err.Error())
@@ -238,9 +220,6 @@ func (s *studioApp) saveSource(ctx *action.Context) error {
 		payload := map[string]any{"revision": revision, "source_revision": f["source_revision"], "source": f["content"]}
 		if path == "/api/files" {
 			payload["file"] = f["file"]
-			if f["intent"] == "check" {
-				payload["action"] = "check"
-			}
 		}
 		return payload, nil
 	})(ctx)
