@@ -241,6 +241,7 @@ func mountWorkspace(host enginewasm.Context) (enginewasm.Handle, error) {
 		seenRefresh = requested
 		u.queue(workspaceJob{method: methodGet, current: true, form: js.Undefined()})
 	})
+	u.listen(document, "submit", u.sourceSubmitted)
 	u.listen(document, "submit", u.submit)
 	u.listen(document, "click", u.click)
 	u.listen(document, "dblclick", u.doubleClick)

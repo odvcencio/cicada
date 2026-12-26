@@ -18,7 +18,7 @@ type sourceRecovery struct {
 	id, base, file, parent, parentHash string
 	content                            js.Value // Immutable browser string. Copy into Go only for a checkpoint.
 	sequence                           uint64
-	clean, dirty                       bool
+	clean, dirty, submitted            bool
 	control                            js.Value
 	lastAttempt                        time.Time
 }
@@ -26,19 +26,31 @@ type sourceRecovery struct {
 func bindSourceRecovery(ctx context.Context, root js.Value, csrf string) func() {
 	u := &workspaceUI{root: root, ctx: ctx, props: workspaceProps{CSRF: csrf}, editors: map[string]workspaceEditorBaseline{}}
 	u.seedEditorBaseline()
-	input := js.FuncOf(func(_ js.Value, args []js.Value) any {
-		if len(args) > 0 && !u.closed.Load() {
-			u.sourceInput(args[0])
-		}
-		return nil
-	})
 	document := js.Global().Get("document")
-	document.Call("addEventListener", "input", input, true)
+	u.listen(document, "input", u.sourceInput)
+	u.listen(document, "submit", u.sourceSubmitted)
 	go u.checkpointSources()
 	return func() {
 		u.closed.Store(true)
-		document.Call("removeEventListener", "input", input, true)
-		input.Release()
+		for _, event := range u.events {
+			event.target.Call("removeEventListener", event.name, event.callback, true)
+			event.callback.Release()
+		}
+	}
+}
+
+// Check file and rejected saves also preserve a private copy. A submit
+// and Undo can both happen before the first periodic checkpoint.
+func (u *workspaceUI) sourceSubmitted(event js.Value) {
+	if len(u.sources) == 0 {
+		return
+	}
+	form := event.Get("target")
+	if !u.owned(form) || !form.Call("matches", "#score form").Bool() {
+		return
+	}
+	if copy := u.sources[workspaceFieldValue(form, "file")]; copy != nil && copy.id == workspaceFieldValue(form, "recoveryId") {
+		copy.submitted = true
 	}
 }
 
@@ -101,7 +113,7 @@ func (u *workspaceUI) captureSource(control js.Value) {
 		if clean {
 			// Undo before the first checkpoint leaves nothing to close.
 			// Avoid a network round trip and a permanent on-disk receipt.
-			if copy.lastAttempt.IsZero() && copy.parent == "" {
+			if copy.lastAttempt.IsZero() && !copy.submitted && copy.parent == "" {
 				delete(u.sources, file)
 				u.sourceClean()
 				return

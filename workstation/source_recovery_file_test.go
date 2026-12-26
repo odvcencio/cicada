@@ -116,10 +116,15 @@ func newRecoveryHarness(t *testing.T, name, text string) *recoveryHarness {
 			}
 		case (r.URL.Path == "/api/source" || r.URL.Path == "/api/files") && r.Method == http.MethodPost:
 			var body struct {
+				Action    string `json:"action"`
 				Source    string `json:"source"`
 				RequestID string `json:"request_id"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Action == "check" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"valid": true})
+				return
+			}
 			written := body.Source
 			if disk.rewriteSave != nil {
 				written = disk.rewriteSave(written)
@@ -211,6 +216,31 @@ func (h *recoveryHarness) action(id string, fields map[string]string) int {
 		h.t.Logf("action: %d %s", r.StatusCode, data)
 	}
 	return r.StatusCode
+}
+
+func TestSourceLateCheckDoesNotReviveSupersededDraft(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		h := newRecoveryHarness(t, "main.cicada", "// saved")
+		if got := h.checkpoint("a", 2, "// newer"); got.status != http.StatusOK {
+			t.Fatal(got)
+		}
+		if closed {
+			r := noteJSONPost(t, h.client, h.url, "/__actions/source-checkpoint", h.csrf, map[string]string{
+				"file": h.disk.name, "intent": "clear", "recoveryId": strings.Repeat("a", 32), "recoverySequence": "3",
+			})
+			r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("close: %d", r.StatusCode)
+			}
+		}
+		if status := h.action("a", map[string]string{"intent": "check", "content": "// obsolete"}); status != http.StatusOK {
+			t.Fatalf("check: %d", status)
+		}
+		view := h.view()
+		if view.unsaved == closed || view.otherCopies || strings.Contains(view.page, "// obsolete") || !closed && !strings.Contains(view.page, "// newer") {
+			t.Errorf("late check replaced newer text or undid a close (closed %t)", closed)
+		}
+	}
 }
 
 type recoveryView struct {

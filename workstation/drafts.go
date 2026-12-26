@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
@@ -61,6 +62,14 @@ func (s *studioApp) preserveDraft(ctx *action.Context) map[string]string {
 		_, err = s.notes.saveSource(workspaceOwner(ctx.Request), savedSource{ID: key, Sequence: sequence, File: ctx.FormData["file"], Revision: revision, Source: source, ParentID: ctx.FormData["recoveryParentId"], ParentHash: ctx.FormData["recoveryParentHash"]})
 	} else {
 		key, err = s.storeFileDraft(source, revision, workspaceOwner(ctx.Request), "source", ctx.FormData["file"])
+	}
+	if errors.Is(err, errSourceCheckpoint) {
+		// This submission finished after an explicit Undo or a newer
+		// checkpoint. A fallback draft would resurrect superseded text.
+		if action.WantsJSON(ctx.Request) {
+			return ctx.FormData
+		}
+		return nil
 	}
 	if err != nil {
 		// Disk failure must not turn a rejected save into a lost browser

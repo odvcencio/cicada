@@ -136,6 +136,35 @@ test('Undo and close forgets only this window’s draft, even across late checkp
   await final.clean();
   assert.equal(await final.p.locator('#score [name=recoveryId]').inputValue(),'');
   assert.deepEqual(unnecessary,[]);
+  // A file check can be submitted and undone before the first checkpoint.
+  // Hold it until the server has already closed that recovery ID.
+  let finishCheck:()=>void;
+  const checkURL = new URL('/__actions/source',base).href;
+  const checking = new Promise<void>(resolve => finishCheck=resolve);
+  await final.p.route(checkURL, async route => {
+    await checking;
+    await route.continue();
+  });
+  const checked = final.p.waitForResponse(checkURL);
+  const closed = final.p.waitForResponse(r => r.url() === checkpoint && r.request().postDataJSON().intent === 'clear');
+  try {
+    await final.editor.evaluate(el => {
+      const saved = el.value;
+      el.value = saved + '// hold this check\n';
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      el.form.requestSubmit(el.form.querySelector('button[value=check]'));
+      el.value = saved;
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    assert.equal((await closed).status(),200);
+  } finally {
+    finishCheck();
+  }
+  assert.equal((await checked).status(),200);
+  await final.clean();
+  const afterCheck = await open();
+  await afterCheck.alone(saved);
+  assert.equal(await afterCheck.p.locator('#score [data-code-unsaved]').count(),0);
   const after = await state();
   assert.equal(after.revision,before.revision);
   assert.equal(after.source,before.source);
