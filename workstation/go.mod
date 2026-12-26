@@ -14,7 +14,7 @@ require (
 	golang.org/x/sys v0.50.0
 	m31labs.dev/cicada v0.0.0-00010101000000-000000000000
 	m31labs.dev/gosx v0.70.1-0.20261226100101-c898685e08e5
-	m31labs.dev/gosx/editor v0.19.12-0.20261226105716-295201900a58
+	m31labs.dev/gosx/editor v0.19.12-0.20261226111613-64c5fe9772ae
 )
 
 require (
