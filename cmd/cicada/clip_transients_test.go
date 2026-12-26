@@ -1,0 +1,80 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	edits "m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/internal/testwav"
+)
+
+func TestClipTransientProposal(t *testing.T) {
+	dir, score := clipProject(t)
+	data := testwav.Bytes(48000, 1, 16, clipToneFrames, 1)
+	clear(data[44:])
+	for _, at := range []int{9800, 22000, 33500} {
+		binary.LittleEndian.PutUint16(data[44+2*at:], 24000)
+	}
+	path := filepath.Join(dir, "audio", "tone.wav")
+	before := []byte("cicada 2\ntempo 120\n" + clipAssetLine(data) + `
+clip beat tone { start = 1000frames end = 49000frames gain = -2dB }
+track vox audio {}
+arrange { place one vox beat { at = @1.1.1 length = 1bar } }
+`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(score, before, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := clipCommand([]string{"transients", score, "beat", "--grid", "1/8", "--strength=50", "--json"}, &out, &out); code != 0 {
+		t.Fatal(code, out.String())
+	}
+	var d clipAnalysis
+	if err := json.Unmarshal(out.Bytes(), &d); err != nil || !d.OK || len(d.Hits) != 3 || d.Hits[0].Source != 8800 || d.Hits[0].Target != 10400 || d.Request == nil {
+		t.Fatal(err, out.String())
+	}
+	w := httptest.NewRecorder()
+	(&studio{path: score}).clipTransients(w, httptest.NewRequest("GET", "/api/clip/transients?clip=beat&grid=1%2F8&strength=50", nil))
+	var httpDoc clipAnalysis
+	if err := json.Unmarshal(w.Body.Bytes(), &httpDoc); err != nil || w.Code != 200 || len(httpDoc.Peaks) != 512 || httpDoc.Hits[0] != d.Hits[0] {
+		t.Fatal(err, w.Body.String())
+	}
+	req := filepath.Join(dir, "request.json")
+	payload, err := json.Marshal(d.Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(req, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runApply(score, req, false, "", "", requestPreconditions{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(score); !bytes.Equal(got, before) {
+		t.Fatal("preview changed score")
+	}
+	for range 2 {
+		if _, err := runApply(score, req, true, "", "", requestPreconditions{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := os.ReadFile(score)
+	if !strings.Contains(string(got), d.Request.Intents[0].(*edits.WarpClip).Map) || bytes.Count(got, []byte("warp =")) != 1 {
+		t.Fatal(string(got))
+	}
+	if asset, _ := os.ReadFile(path); !bytes.Equal(asset, data) {
+		t.Fatal("warp changed recording")
+	}
+	out.Reset()
+	if code := clipCommand([]string{"transients", score, "beat", "--grid", "1/3", "--json"}, &out, &out); code != 2 || !strings.Contains(out.String(), "usage") {
+		t.Fatal(code, out.String())
+	}
+}

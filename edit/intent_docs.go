@@ -1510,4 +1510,17 @@ var intentDocs = map[string]typeDoc{
 			"OffsetMS": "Positive offset reads later source frames at the same song position. Raw take coordinates remain immutable; trimming either side keeps this mapping.",
 		},
 	},
+	"WarpClip": {
+		Meaning: "replaces a clip's timing map in one edit",
+		Notes:   "Give a source:target pair for each marker and the exclusive end, relative to the trimmed, optionally reversed region. Frame zero is implicit. Each interval can last 0.5 to 2 times its original duration. All placements share the change. Use off to reset.",
+		Examples: []string{
+			"{\"kind\":\"warpclip\",\"entity\":\"clip:loop\",\"map\":\"4800:6000\"}",
+			"{\"kind\":\"warpclip\",\"entity\":\"clip:loop\",\"map\":\"1180:1200,4800:4800\"}",
+			"{\"kind\":\"warpclip\",\"entity\":\"clip:loop\",\"map\":\"off\"}",
+		},
+		Fields: map[string]string{
+			"Entity": "clip:<name>",
+			"Map":    "comma-separated source:target frame pairs ending with region length:output length, or off",
+		},
+	},
 }

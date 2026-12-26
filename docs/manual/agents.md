@@ -1444,6 +1444,36 @@ the target, so nothing was written. Its error codes are `usage` (exit 2), and `r
 `region_too_short`, `silent_region` and the apply codes such as
 `intent_refused` and `revision_mismatch` (exit 1).
 
+### Warp a clip without rewriting its audio
+
+Run `cicada clip transients main.cicada loop --grid 1/8 --strength 75 --json`.
+The `cicada.transients.v1` reply gives the trimmed region length, playback
+length, sample rate and `hits` in playback order. Each hit reports `source`,
+`current` and proposed `target` frames. `pinned` preserves an existing marker.
+`skipped` means the grid point would violate a timing or marker limit. The
+hit still follows the line between nearby markers. Positions start at zero
+after trimming and reversal. The grid starts there, using the initial tempo.
+
+If `request` is present, save that object as `edit.json`. Preview it with
+`cicada apply main.cicada edit.json --json`, then repeat with `--write`.
+No request means no detected attack needs a legal move. Analysis never
+writes the score. Studio exposes the same analysis plus waveform peaks at
+`GET /api/clip/transients?clip=loop&grid=1%2F8&strength=75`.
+
+To set timing directly, pass one `warpclip` intent in a checked envelope.
+
+```json
+{"kind":"warpclip","entity":"clip:loop","map":"11800:12000,48000:60000"}
+```
+
+This moves frame 11800 to 12000 and stretches the 48000-frame region to
+60000 frames. Keep pairs increasing, with each interval between half and
+twice its original duration. The final pair is required. Omit interior
+pairs for a uniform stretch. Use `"map":"off"` to reset. Gain, fades and
+placement offsets survive the edit. Offsets and fades count playback
+frames at the source rate. A placement still ends at its own boundary.
+All placements of the clip share the change.
+
 ## measure --json and version --json
 
 `cicada measure <file>... [--json] [--lufs T] [--lufs-tolerance 0.5]

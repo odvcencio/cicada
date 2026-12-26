@@ -425,17 +425,20 @@ Reads the sample rate, frame count, channel count and SHA-256 from the file, so 
 
 ### clip
 cicada clip normalize <score.cicada> <clip> (--true-peak <dBTP> | --lufs <LUFS>) [flags]
+       cicada clip transients <score.cicada> <clip> [flags]
 
-set a clip's gain so its region reaches a target level
+measure clip transients, suggest a warp or normalize gain
 
 Flags:
+  --grid <division>   clip-relative grid from 1/1 to 1/32 (default 1/8)
+  --strength <0..100> percent toward the grid (default 100)
   --true-peak <dBTP>  target true peak, in dBTP
   --lufs <LUFS>       target integrated loudness, in LUFS (the region must be at least 400 ms)
   --write             write the edit (default: print a diff only)
-  --json              write one cicada.clipnormalize.v1 document
+  --json              write cicada.clipnormalize.v1 or cicada.transients.v1
   --help              show this help
 
-Measures the clip's region of its source file at unity gain, then applies the normalizeclip intent with that level as one revision-checked edit and one Undo step. The clip's gain becomes target minus measured, rounded to 0.01 dB, and the old clip gain is replaced; a placement gain still adds to it. Fades and reverse do not enter the measurement. A gain outside -60 to +24 dB is refused (reason gain_out_of_range). A silent region fails with silent_region and a region under 400 ms with region_too_short. Exit 0 ok, 1 refused, 2 usage.
+Transients reads the trimmed region in playback order and suggests a warpclip request at the score’s initial BPM. Existing pins stay fixed. Preview request with apply before writing. Normalize measures the clip's region of its source file at unity gain, then applies the normalizeclip intent with that level as one revision-checked edit and one Undo step. The clip's gain becomes target minus measured, rounded to 0.01 dB, and the old clip gain is replaced; a placement gain still adds to it. Fades and reverse do not enter the measurement. A gain outside -60 to +24 dB is refused (reason gain_out_of_range). A silent region fails with silent_region and a region under 400 ms with region_too_short. Exit 0 ok, 1 refused, 2 usage.
 
 ### measure
 cicada measure <file>... [flags]

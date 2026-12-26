@@ -48,6 +48,11 @@ func catalogProject(t *testing.T, kind string) string {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	if kind == "warpclip" {
+		// Start with a pin so replacing it and resetting it are both real edits.
+		source = bytes.Replace(source, []byte("clip vocal-a vocal {"), []byte(`clip loop vocal { start = 0frames end = 4800frames warp = "4800:5000" }
+clip vocal-a vocal {`), 1)
+	}
 	if kind == "setsectionsize" {
 		pin := copyCatalogPack(t, dir, "grand")
 		source = []byte(strings.Replace(string(source), "track keys piano {}", fmt.Sprintf("sampler grand { pack=\"packs/grand/manifest.json\" sha256=%q root=c4 voices=8 }\ntrack keys grand {}", pin), 1))

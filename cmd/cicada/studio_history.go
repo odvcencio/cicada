@@ -404,6 +404,9 @@ func studioEditLabel(edit studioEdit) string {
 	if edit.Action == "audio-track" {
 		return "Audio track added · " + edit.NewName
 	}
+	if edit.Action == "warp-clip" {
+		return "Warp clip · " + edit.Pattern
+	}
 	if edit.Action == "clip-settings" {
 		return "Audio region edited · " + edit.Pattern
 	}

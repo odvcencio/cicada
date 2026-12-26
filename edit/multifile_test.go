@@ -153,6 +153,7 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 		"setscenesetting":         &edits.SetSceneSetting{Entity: "setting:main/lead.cutoff", Value: json.RawMessage(`900`)},
 		"removescenesetting":      &edits.RemoveSceneSetting{Entity: "setting:main/lead.cutoff"},
 		"setclipsettings":         &edits.SetClipSettings{Entity: "clip:hit", Start: 10, End: 400, GainDB: -2},
+		"warpclip":                &edits.WarpClip{Entity: "clip:hit", Map: "480:600"},
 		"normalizeclip":           &edits.NormalizeClip{Entity: "clip:hit", Mode: "truepeak", Target: floatPtr(-1), Measured: floatPtr(-7.42)},
 		"setplacementaudio":       &edits.SetPlacementAudio{Entity: "placement:foreign", Offset: func() *int64 { n := int64(0); return &n }()},
 		"addaudiotrack":           &edits.AddAudioTrack{Name: "vox"},

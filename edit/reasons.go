@@ -24,6 +24,7 @@ func init() {
 	declareReasons("insertlibraryitem", "revision_required", "voice_change_invalid", "voice_changes_sound", "voice_input_unmodeled", "voice_params_unsupported")
 	declareReasons("installsamplepack", "instrument_without_preset", "invalid_name", "name_taken", "reseeds_random_choices", "result_invalid", "revision_required", "score_invalid", "soundpack_pin_changed", "track_limit", "unknown_preset", "unknown_track", "voice_and_preset", "voice_change_invalid", "voice_changes_sound", "voice_input_unmodeled", "voice_invalid", "voice_params_unsupported", "voice_unchanged")
 	declareReasons("masterpolish", "convolution_needs_asset", "declared_in_other_file", "edition_upgrade_needed", "effect_needs_insert", "effect_route", "effect_single_instance", "insert_anchor_ambiguous", "insert_chain_full", "insert_position_conflict", "invalid_name", "invalid_value", "music_insert_taken", "name_taken", "settings_invalid", "sidechain_unavailable", "unknown_asset", "unknown_effect_kind", "unknown_insert_anchor", "unknown_insert_target", "unknown_setting", "unknown_sidechain_track", "value_out_of_range")
+	declareReasons("warpclip", "empty_name", "invalid_value")
 	declareReasons("normalizeclip", "empty_name", "gain_out_of_range", "invalid_value")
 	declareReasons("pickchords", "empty_name")
 	declareReasons("placevocalcomp", "invalid_value", "value_out_of_range")

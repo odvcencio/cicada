@@ -28,7 +28,7 @@ func (s *studio) editClip(w http.ResponseWriter, r *http.Request) {
 		studioJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "Audio tracks require edition 2. Use the Mixer upgrade option first."})
 		return
 	}
-	if edit.Action != "audio-track" && edit.Action != "clip-settings" && edit.Action != "clip-bind" {
+	if edit.Action != "audio-track" && edit.Action != "clip-settings" && edit.Action != "clip-bind" && edit.Action != "warp-clip" {
 		studioJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown audio clip action"})
 		return
 	}
@@ -36,6 +36,8 @@ func (s *studio) editClip(w http.ResponseWriter, r *http.Request) {
 	switch edit.Action {
 	case "audio-track":
 		intent = &edits.AddAudioTrack{Name: edit.NewName}
+	case "warp-clip":
+		intent = &edits.WarpClip{Entity: edits.EntityID("clip:" + edit.Pattern), Map: edit.WarpMap}
 	case "clip-settings":
 		settings := &edits.SetClipSettings{Entity: edits.EntityID("clip:" + edit.Pattern)}
 		if original := edit.ClipSettings; original != nil {
