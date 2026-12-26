@@ -20,7 +20,8 @@ var update = flag.Bool("update", false, "rewrite golden span listings")
 // the renderer does not support yet.
 func fixtures(t *testing.T) map[string][]byte {
 	t.Helper()
-	paths, err := filepath.Glob("../examples/*.cicada")
+	// Require a basename so the local .cicada state directory never matches.
+	paths, err := filepath.Glob("../examples/?*.cicada")
 	if err != nil {
 		t.Fatal(err)
 	}
