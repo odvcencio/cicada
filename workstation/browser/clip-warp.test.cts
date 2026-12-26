@@ -49,7 +49,7 @@ asset raw "test.wav" { sha256 = "`+hash(wav)+`" format = wav frames = 48000 rate
 asset longraw "long.wav" { sha256 = "`+hash(long)+`" format = wav frames = 648000 rate = 48000Hz channels = 2 }
 clip dense longraw { start = 0frames end = 648000frames fade_out = 27000frames fade_out_shape = smooth }
 asset ambience "room.wav" { sha256 = "`+hash(room)+`" format = wav frames = 48000 rate = 48000Hz channels = 2 }
-clip dry raw { start = 0frames end = 47999frames }
+clip dry raw { start = 0frames end = 47999frames fade_in = 30000frames }
 clip room ambience { start = 0frames end = 47999frames }
 clip pulse raw { start = 0frames end = 48000frames }
 track mic audio {}
@@ -468,6 +468,23 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     const savedMix=await groupPreview('',false);
     assert.equal(hash(mix),hash(savedMix));
     await capture('group-saved',panel);
+    const splitScope=panel.locator('[name=linked]');
+    assert.equal(await splitScope.inputValue(),'1');
+    const earlyCut=cuts.locator('[data-cut-source="10400"]');
+    assert.equal(await earlyCut.count(),0,'cut would restart the guide fade');
+    await splitScope.selectOption('');
+    assert.equal(await earlyCut.count(),1);
+    await cuts.selectOption('29216');
+    await splitScope.selectOption('1');
+    assert.equal(await earlyCut.count(),0);
+    assert.equal(await cuts.inputValue(),'29768');
+    const slicedGroup=await edit(split,'split-placement');
+    assert.ok(slicedGroup.includes('place ambient-2 far room-2 '));
+    assert.ok(slicedGroup.includes('place closeup-2 mic dry-2 '));
+    assert.equal(slicedGroup.split('offset = 48400frames').length,3);
+    await openGroup('ambient');
+    assert.equal(await undo(),linked);
+    await openGroup('ambient');
     await extra.press('Shift+ArrowLeft');
     const modified=await map.inputValue();
     assert.equal(modified,'44201:88401,47999:95998');

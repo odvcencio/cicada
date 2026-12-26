@@ -29,10 +29,13 @@ func (s *studioApp) splitPlacement(ctx *action.Context) error {
 	if err != nil || at < 0 {
 		return action.Validation("Enter a nonnegative whole tick position.", nil, f)
 	}
+	if f["linked"] != "" && f["linked"] != "1" {
+		return action.Validation("Choose one placement or the linked group.", nil, f)
+	}
 	if err := s.validateSplitTarget(ctx, at); err != nil {
 		return err
 	}
-	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edit.Intent{&edit.SplitClip{Entity: edit.EntityID("placement:" + f["name"]), AtTick: at}}}
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edit.Intent{&edit.SplitClip{Entity: edit.EntityID("placement:" + f["name"]), AtTick: at, Linked: f["linked"] == "1"}}}
 	request := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
 	request = context.WithValue(request, renderCompareTimeoutKey{}, true)
 	var result any
@@ -48,7 +51,11 @@ func (s *studioApp) splitPlacement(ctx *action.Context) error {
 		return unknown
 	}
 	ctx.FormData = nil
-	ctx.RedirectBackWithMessage(shellRedirect(ctx.Request, placementURL(f["name"])), "Placement split.")
+	message := "Placement split."
+	if f["linked"] == "1" {
+		message = "Linked placements split."
+	}
+	ctx.RedirectBackWithMessage(shellRedirect(ctx.Request, placementURL(f["name"])), message)
 	return nil
 }
 

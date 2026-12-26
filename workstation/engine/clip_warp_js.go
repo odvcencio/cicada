@@ -124,7 +124,14 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		if warpField(panel, "warpLink") != "" {
 			return // Only saved placements may be split.
 		}
-		key := fmt.Sprintf("%d:%d", w.Start, w.End)
+		group := panel.Call("querySelector", "[name=linked]")
+		linked := workspacePresent(group) && group.Get("value").String() == "1"
+		if linked {
+			g.FirstCut = placementTicks(group, "data-cut-first")
+			g.LastCut = placementTicks(group, "data-cut-last")
+			g.EndTick = placementTicks(group, "data-cut-end")
+		}
+		key := fmt.Sprintf("%d:%d:%t", w.Start, w.End, linked)
 		if workspaceAttr(sel, "data-window") == key {
 			return
 		}
@@ -381,6 +388,18 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		input := e.Get("target")
 		if elMatches(input, ".clip-warp [name=warpView],.clip-warp [name=warpFrom]") {
 			navigate(elClosest(input, ".clip-warp"), 0)
+			return
+		}
+		if elMatches(input, ".clip-warp [name=linked]") {
+			panel := elClosest(input, ".clip-warp")
+			g, ok := timing(panel)
+			if !ok {
+				return
+			}
+			if m, ok := load(panel); ok {
+				envelope(panel)
+				drawCuts(panel, view(panel, m.Duration()), g)
+			}
 			return
 		}
 		if elMatches(input, ".clip-warp [name=warpGrid]") {
