@@ -51,6 +51,8 @@ func catalogProject(t *testing.T, kind string) string {
 	if kind == "warpclip" {
 		// Start with a pin so replacing it and resetting it are both real edits.
 		source = bytes.Replace(source, []byte("clip vocal-a vocal {"), []byte(`clip loop vocal { start = 0frames end = 4800frames warp = "4800:5000" }
+clip close vocal { start = 0frames end = 4800frames }
+clip room vocal { start = 0frames end = 4800frames }
 clip vocal-a vocal {`), 1)
 	}
 	if kind == "setsectionsize" {
@@ -94,6 +96,33 @@ clip vocal-a vocal {`), 1)
 		if err := os.WriteFile(pins.Path, pins.After, 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	return score
+}
+
+// Linking needs independent clips, while unlinking and cutting together need
+// a saved group. Keep each example's starting state for its field checks too.
+func catalogExampleProject(t *testing.T, kind, base string, example json.RawMessage) string {
+	t.Helper()
+	if kind != "warpclip" && kind != "splitclip" {
+		return base
+	}
+	var op struct {
+		Map    string `json:"map"`
+		Linked bool   `json:"linked"`
+	}
+	if err := json.Unmarshal(example, &op); err != nil {
+		t.Fatal(err)
+	}
+	if op.Map != "unlink" && !op.Linked {
+		return base
+	}
+	_, score, source := phaseProject(t)
+	source = bytes.ReplaceAll(source, []byte("dry"), []byte("close"))
+	source = bytes.Replace(source, []byte("clip close tone {"), []byte(`clip close tone { warp_guide = "close" warp = "48000:60000"`), 1)
+	source = bytes.Replace(source, []byte("clip room tone {"), []byte(`clip room tone { warp_guide = "close"`), 1)
+	if err := os.WriteFile(score, source, 0600); err != nil {
+		t.Fatal(err)
 	}
 	return score
 }
@@ -148,8 +177,9 @@ func applyCatalogPayload(t *testing.T, score string, intent []byte) (string, err
 func TestIntentCatalogExamplesApply(t *testing.T) {
 	for _, info := range edits.Catalog() {
 		t.Run(info.Kind, func(t *testing.T) {
-			score := catalogProject(t, info.Kind)
+			base := catalogProject(t, info.Kind)
 			for _, example := range info.Examples {
+				score := catalogExampleProject(t, info.Kind, base, example)
 				diff, err := applyCatalogPayload(t, score, example)
 				if err != nil {
 					t.Errorf("example %s does not apply to %s: %v", example, catalogFixture(info.Kind), err)
@@ -311,8 +341,9 @@ func editedExample(t *testing.T, raw json.RawMessage, path []any, replace any) [
 func TestIntentCatalogFieldsAreTrue(t *testing.T) {
 	for _, info := range edits.Catalog() {
 		t.Run(info.Kind, func(t *testing.T) {
-			score := catalogProject(t, info.Kind)
+			base := catalogProject(t, info.Kind)
 			for _, example := range info.Examples {
+				score := catalogExampleProject(t, info.Kind, base, example)
 				checkCatalogExample(t, info, score, example)
 			}
 		})
