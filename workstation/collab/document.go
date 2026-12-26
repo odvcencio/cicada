@@ -3,9 +3,9 @@
 package collab
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"unicode/utf8"
 )
@@ -124,8 +124,7 @@ func (d *Document) Merge(incoming []Operation) error {
 		}
 		return a.Seq < b.Seq
 	})
-	text, _ := candidate.Visible()
-	if len(text) > MaxText {
+	if bytes > MaxText && candidate.View().bytes > MaxText {
 		return fmt.Errorf("shared score exceeds 1 MiB")
 	}
 	// Own incoming slices: callers must not be able to mutate committed edits.
@@ -134,68 +133,6 @@ func (d *Document) Merge(incoming []Operation) error {
 	}
 	d.Operations = candidate.Operations
 	return nil
-}
-
-// Visible returns text and stable rune identities. Tombstoned parents remain
-// in the traversal, preserving concurrent insertions anchored to deleted text.
-func (d *Document) Visible() (string, []ID) {
-	active := map[ID]bool{}
-	for _, op := range d.Operations {
-		if op.Target == 0 {
-			active[key(op.Actor, op.Seq)] = true
-		} else {
-			active[key(op.Actor, op.Target)] = !op.Undo
-		}
-	}
-	type node struct {
-		id    ID
-		char  rune
-		clock uint64
-	}
-	children := map[ID][]node{}
-	deleted := map[ID]bool{}
-	for _, op := range d.Operations {
-		if active[key(op.Actor, op.Seq)] {
-			for _, id := range op.Delete {
-				deleted[id] = true
-			}
-		}
-		after := op.After
-		for i, r := range []rune(op.Insert) {
-			id := ID{Actor: op.Actor, Seq: op.Seq, Offset: i}
-			children[after] = append(children[after], node{id, r, op.Clock})
-			after = id
-		}
-	}
-	for id := range children {
-		sort.Slice(children[id], func(i, j int) bool {
-			a, b := children[id][i], children[id][j]
-			if a.clock != b.clock {
-				return a.clock > b.clock
-			}
-			return a.id.Actor > b.id.Actor
-		})
-	}
-	var text []rune
-	var ids []ID
-	// Iterative traversal also bounds stack use for long scores.
-	stack := append([]node(nil), children[ID{}]...)
-	for i, j := 0, len(stack)-1; i < j; i, j = i+1, j-1 {
-		stack[i], stack[j] = stack[j], stack[i]
-	}
-	for len(stack) > 0 {
-		n := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if active[key(n.id.Actor, n.id.Seq)] && !deleted[n.id] {
-			text = append(text, n.char)
-			ids = append(ids, n.id)
-		}
-		kids := children[n.id]
-		for i := len(kids) - 1; i >= 0; i-- {
-			stack = append(stack, kids[i])
-		}
-	}
-	return string(text), ids
 }
 
 func (d *Document) next(actor string) Operation {
@@ -212,33 +149,46 @@ func (d *Document) next(actor string) Operation {
 }
 
 func (d *Document) Splice(actor string, index, count int, insert string) (Operation, error) {
-	_, ids := d.Visible()
-	if index < 0 || count < 0 || index > len(ids) || count > len(ids)-index {
+	return d.splice(d.View(), actor, index, count, insert)
+}
+
+func (d *Document) splice(v View, actor string, index, count int, insert string) (Operation, error) {
+	if index < 0 || count < 0 || index > v.length || count > v.length-index {
 		return Operation{}, fmt.Errorf("score edit is out of range")
 	}
 	op := d.next(actor)
-	if index > 0 {
-		op.After = ids[index-1]
-	}
+	op.After = v.IDAt(index - 1)
 	op.Insert = insert
-	op.Delete = append([]ID(nil), ids[index:index+count]...)
+	op.Delete = v.ids(index, count)
 	return op, d.Merge([]Operation{op})
 }
 
 // Replace computes one contiguous rune splice, preserving Unicode and anchors.
 func (d *Document) Replace(actor, value string) (Operation, error) {
-	old, _ := d.Visible()
-	a, b := []rune(old), []rune(value)
+	v := d.View()
+	return d.replace(v, actor, v.Text(), value)
+}
+
+func (d *Document) replace(v View, actor, old, value string) (Operation, error) {
+	// Compare the unchanged bytes without materializing two rune arrays.
+	// A byte match may end inside a multi-byte rune at either boundary.
 	start := 0
-	for start < len(a) && start < len(b) && a[start] == b[start] {
+	for start < len(old) && start < len(value) && old[start] == value[start] {
 		start++
 	}
-	endA, endB := len(a), len(b)
-	for endA > start && endB > start && a[endA-1] == b[endB-1] {
-		endA--
-		endB--
+	for start > 0 && start < len(old) && !utf8.RuneStart(old[start]) {
+		start--
 	}
-	return d.Splice(actor, start, endA-start, string(b[start:endB]))
+	a, b := len(old), len(value)
+	for a > start && b > start && old[a-1] == value[b-1] {
+		a--
+		b--
+	}
+	for a < len(old) && !utf8.RuneStart(old[a]) {
+		a++
+		b++
+	}
+	return d.splice(v, actor, utf8.RuneCountInString(old[:start]), utf8.RuneCountInString(old[start:a]), value[start:b])
 }
 
 func (d *Document) Toggle(actor string, target uint64, undo bool) (Operation, error) {
@@ -249,8 +199,9 @@ func (d *Document) Toggle(actor string, target uint64, undo bool) (Operation, er
 }
 
 func (d *Document) Clone() *Document {
-	data, _ := json.Marshal(d)
-	var out Document
-	_ = json.Unmarshal(data, &out)
-	return &out
+	out := &Document{Operations: slices.Clone(d.Operations)}
+	for i := range out.Operations {
+		out.Operations[i].Delete = slices.Clone(out.Operations[i].Delete)
+	}
+	return out
 }

@@ -88,18 +88,8 @@ func newCollaboration(b *backend) *collaboration {
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if cursor != (collab.ID{}) {
-			_, ids := c.snapshot.Document.Visible()
-			found := false
-			for _, id := range ids {
-				if id == cursor {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return
-			}
+		if cursor != (collab.ID{}) && c.snapshot.Document.View().Index(cursor) < 0 {
+			return
 		}
 		member := c.presence[ctx.Client.ID]
 		member.Cursor = cursor
@@ -417,7 +407,7 @@ func (c *collaboration) save(w http.ResponseWriter, r *http.Request) {
 		}
 		pre.Revision, pre.SourceRevision, pre.Generation = view.Revision, view.SourceRevision, view.Generation
 	}
-	source, _ := c.snapshot.Document.Visible()
+	source := c.snapshot.Document.View().Text()
 	var receipt struct {
 		Revision            string `json:"revision"`
 		SourceRevisionAfter string `json:"source_revision_after"`
@@ -462,7 +452,7 @@ func (c *collaboration) save(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeConflictComparison(w http.ResponseWriter, status int, current workspace, shared collaborationSnapshot) {
-	sharedSource, _ := shared.Document.Visible()
+	sharedSource := shared.Document.View().Text()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{

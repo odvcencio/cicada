@@ -10,11 +10,12 @@ type Replica struct {
 }
 
 func (r *Replica) Edit(value string) error {
-	old, _ := r.Document.Visible()
+	v := r.Document.View()
+	old := v.Text()
 	if old == value {
 		return nil
 	}
-	op, err := r.Document.Replace(r.Actor, value)
+	op, err := r.Document.replace(v, r.Actor, old, value)
 	if err != nil {
 		return err
 	}

@@ -153,11 +153,12 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 			status.Set("textContent", "Local recovery storage is unavailable. Keep this tab open to retain offline edits.")
 		}
 	}
-	update := func() {
+	update := func() (collab.View, string) {
 		if recovery.Replica == nil {
-			return
+			return collab.View{}, ""
 		}
-		text, _ := recovery.Replica.Document.Visible()
+		view := recovery.Replica.Document.View()
+		text := view.Text()
 		if editor.Get("value").String() != text {
 			editor.Set("value", text)
 		}
@@ -178,6 +179,7 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 			}
 			syncLabel(status, message)
 		}
+		return view, text
 	}
 	flush := func() {
 		if recovery.Replica == nil || stopped || networkOffline || syncFailure != "" {
@@ -214,17 +216,17 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 			update()
 			return
 		}
-		old, ids := recovery.Replica.Document.Visible()
 		restoreSelection := document.Get("activeElement").Equal(editor)
-		start := runePosition(old, editor.Get("selectionStart").Int())
-		end := runePosition(old, editor.Get("selectionEnd").Int())
-		anchor := func(index int) collab.ID {
-			if index > 0 && index <= len(ids) {
-				return ids[index-1]
-			}
-			return collab.ID{}
+		var old string
+		var start, end int
+		var startID, endID collab.ID
+		if restoreSelection {
+			before := recovery.Replica.Document.View()
+			old = before.Text()
+			start = runePosition(old, editor.Get("selectionStart").Int())
+			end = runePosition(old, editor.Get("selectionEnd").Int())
+			startID, endID = before.IDAt(start-1), before.IDAt(end-1)
 		}
-		startID, endID := anchor(start), anchor(end)
 		if err := recovery.Replica.Receive(snapshot.Document.Operations); err != nil {
 			stopped = true
 			status.Set("textContent", err.Error())
@@ -241,19 +243,13 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 				comparison.Set("hidden", true)
 			}
 		}
-		update()
-		text, nextIDs := recovery.Replica.Document.Visible()
+		view, text := update()
 		position := func(id collab.ID, fallback int) int {
 			if id == (collab.ID{}) {
 				return 0
 			}
-			for i, other := range nextIDs {
-				if id == other {
-					return i + 1
-				}
-			}
-			if fallback > len(nextIDs) {
-				return len(nextIDs)
+			if index := view.Index(id); index >= 0 {
+				return index + 1
 			}
 			return fallback
 		}
@@ -337,15 +333,27 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 			return
 		}
 		var names []string
+		var view collab.View
+		var text string
 		for _, member := range members {
 			name := "User " + member.Actor[:min(6, len(member.Actor))] + " · " + member.Role
 			if recovery.Replica != nil && member.Cursor != (collab.ID{}) {
-				text, ids := recovery.Replica.Document.Visible()
-				for i, id := range ids {
-					if id == member.Cursor {
-						name += fmt.Sprintf(" · line %d", strings.Count(string([]rune(text)[:i+1]), "\n")+1)
-						break
+				if text == "" {
+					view = recovery.Replica.Document.View()
+					text = view.Text()
+				}
+				if index := view.Index(member.Cursor); index >= 0 {
+					line := 1
+					for _, r := range text {
+						if r == '\n' {
+							line++
+						}
+						if index == 0 {
+							break
+						}
+						index--
 					}
+					name += fmt.Sprintf(" · line %d", line)
 				}
 			}
 			names = append(names, name)
@@ -471,12 +479,8 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 		if recovery.Replica == nil || closed {
 			return
 		}
-		text, ids := recovery.Replica.Document.Visible()
-		index := runePosition(text, editor.Get("selectionStart").Int())
-		id := collab.ID{}
-		if index > 0 && index <= len(ids) {
-			id = ids[index-1]
-		}
+		view := recovery.Replica.Document.View()
+		id := view.IDAt(runePosition(view.Text(), editor.Get("selectionStart").Int()) - 1)
 		_ = connection.Send("cursor", id)
 	})
 	request := func(path string, payload any, done func([]byte, error)) {
@@ -706,23 +710,25 @@ func safeStorageSet(storage js.Value, key, value string) (ok bool) {
 	return true
 }
 func runePosition(text string, units int) int {
-	used := 0
-	for i, r := range []rune(text) {
-		width := 1
-		if r > 0xffff {
-			width = 2
+	n := 0
+	for _, r := range text {
+		units -= utf16.RuneLen(r)
+		if units < 0 {
+			break
 		}
-		if used+width > units {
-			return i
-		}
-		used += width
+		n++
 	}
-	return len([]rune(text))
+	return n
 }
+
 func utf16Position(text string, index int) int {
-	runes := []rune(text)
-	if index > len(runes) {
-		index = len(runes)
+	units := 0
+	for _, r := range text {
+		if index <= 0 {
+			break
+		}
+		units += utf16.RuneLen(r)
+		index--
 	}
-	return len(utf16.Encode(runes[:index]))
+	return units
 }
