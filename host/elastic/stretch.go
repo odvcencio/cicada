@@ -52,13 +52,23 @@ func Render(ctx context.Context, c Config, read Reader, write Writer) error {
 	if read == nil || write == nil {
 		return fmt.Errorf("elastic audio needs PCM readers and writers")
 	}
-	return render(ctx, c, func(ctx context.Context, i int64, l, r []float32) error { return read(ctx, i, l) }, func(ctx context.Context, i int64, l, r []float32) error { return write(ctx, i, l) }, nil, false)
+	return render(ctx, c, func(ctx context.Context, i int64, l, r []float32) error { return read(ctx, i, l) }, func(ctx context.Context, i int64, l, r []float32) error { return write(ctx, i, l) }, nil, false, 0, c.TargetFrames)
 }
 
 // Warp uses a single grain position for both channels, preserving the stereo
 // image. Attack boundaries restart overlap/add at their mapped sample. Grains
 // before a boundary never read the attack early, even under compression.
 func Warp(ctx context.Context, rate int, points warp.Map, read StereoReader, write StereoWriter) error {
+	if len(points) < 2 {
+		return fmt.Errorf("warp needs a complete map")
+	}
+	return WarpWindow(ctx, rate, points, 0, points.Duration(), read, write)
+}
+
+// WarpWindow emits [from,to) at absolute playback offsets. It restarts at the
+// preceding attack, where the full render resets its grain accumulators, so a
+// preview from the middle matches a slice of the full render.
+func WarpWindow(ctx context.Context, rate int, points warp.Map, from, to int64, read StereoReader, write StereoWriter) error {
 	if len(points) < 2 || len(points) > warp.MaxPoints || read == nil || write == nil {
 		return fmt.Errorf("warp needs a complete map and PCM input and output")
 	}
@@ -71,34 +81,56 @@ func Warp(ctx context.Context, rate int, points warp.Map, read StereoReader, wri
 	if err := c.validate(); err != nil {
 		return err
 	}
+	if from < 0 || to <= from || to > c.TargetFrames {
+		return fmt.Errorf("choose a preview window inside the warped clip")
+	}
+	start := from
 	var attacks []Anchor
 	if !identity {
-		hits, err := Detect(ctx, rate, c.SourceFrames, read, 1<<17)
+		start = 0
+		// Include all possible reads of the last grain (10 ms search,
+		// 40 ms window) and a complete peak window beyond it.
+		through := min(c.SourceFrames, points.Source(to)+int64(rate/16))
+		hits, err := Detect(ctx, rate, through, read, 1<<17)
 		if err != nil {
 			return err
 		}
 		for _, hit := range hits {
 			dst := points.Frame(hit)
 			if hit > 0 && dst > 0 && dst < c.TargetFrames {
+				if dst <= from {
+					start = dst
+					attacks = attacks[:0]
+				}
 				attacks = append(attacks, Anchor{hit, dst})
 			}
 		}
 	}
-	return render(ctx, c, read, write, attacks, true)
+	if start < from {
+		sink := write
+		write = func(ctx context.Context, at int64, l, r []float32) error {
+			skip := max(int64(0), from-at)
+			if skip >= int64(len(l)) {
+				return nil
+			}
+			return sink(ctx, at+skip, l[skip:], r[skip:])
+		}
+	}
+	return render(ctx, c, read, write, attacks, true, start, to)
 }
 
-func render(ctx context.Context, c Config, read StereoReader, write StereoWriter, attacks []Anchor, stereo bool) error {
+func render(ctx context.Context, c Config, read StereoReader, write StereoWriter, attacks []Anchor, stereo bool, first, limit int64) error {
 	identity := true
 	for _, a := range c.Anchors {
 		identity = identity && a.Source == a.Target
 	}
 	if identity {
 		block, right := make([]float32, 4096), make([]float32, 4096)
-		for at := int64(0); at < c.TargetFrames; {
+		for at := first; at < limit; {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			n := min(int64(len(block)), c.TargetFrames-at)
+			n := min(int64(len(block)), limit-at)
 			if err := read(ctx, at, block[:n], right[:n]); err != nil {
 				return err
 			}
@@ -127,7 +159,7 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 	}
 	anchor := 1
 	boundary := Anchor{}
-	for at := int64(0); at < c.TargetFrames; {
+	for at := first; at < limit; {
 		if len(attacks) > 0 && at == attacks[0].Target {
 			boundary, attacks = attacks[0], attacks[1:]
 			clear(acc)
@@ -218,7 +250,7 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 			accR[j] += float64(float64(cacheR[best+j]) * w)
 			weight[j] += w
 		}
-		n := int(min(int64(hop), end.Target-at))
+		n := int(min(int64(hop), end.Target-at, limit-at))
 		for j := 0; j < n; j++ {
 			output[j] = float32(acc[j] / weight[j])
 			outputR[j] = float32(accR[j] / weight[j])

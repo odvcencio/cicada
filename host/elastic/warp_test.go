@@ -101,3 +101,60 @@ func TestWarpStereoPitch(t *testing.T) {
 		t.Logf("%s: %.2f Hz", text, hz)
 	}
 }
+
+func TestWarpWindowMatchesCompleteRender(t *testing.T) {
+	const rate = 48000
+	source := make([]float32, rate*2)
+	for i := range source {
+		source[i] = float32(.025 * math.Sin(float64(i)*.13))
+	}
+	for _, attack := range []int{0, 4560, 22000, 34560, 71801, 82000, 93212} {
+		source[attack] = 1
+	}
+	through := int64(0)
+	read := func(_ context.Context, at int64, l, r []float32) error {
+		through = max(through, at+int64(len(l)))
+		for i, v := range source[at : at+int64(len(l))] {
+			l[i] = v
+			r[i] = -v
+		}
+		return nil
+	}
+	for _, spec := range []string{"", "96000:48000", "96000:192000", "22000:25678,41000:37412,96000:101111"} {
+		m, err := warp.Parse(spec, int64(len(source)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all []float32
+		err = Warp(t.Context(), rate, m, read, func(_ context.Context, at int64, l, r []float32) error { all = append(all, l...); return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, span := range [][2]int64{{0, 5178}, {1223, 4801}, {m.Frame(22000), m.Frame(23000)}, {23891, 42108}, {m.Duration() - 37, m.Duration()}} {
+			through = 0
+			from, to := span[0], span[1]
+			n := from
+			err = WarpWindow(t.Context(), rate, m, from, to, read, func(_ context.Context, at int64, l, r []float32) error {
+				if at != n || !slices.Equal(l, all[n:n+int64(len(l))]) {
+					t.Fatalf("%s at %d: different left", spec, at)
+				}
+				for i, v := range l {
+					if r[i] != -v {
+						t.Fatal("lost stereo alignment")
+					}
+				}
+				n += int64(len(l))
+				return nil
+			})
+			if err != nil || n != to {
+				t.Fatal(span, n, err)
+			}
+			if from == 0 && through > m.Source(to)+rate/10 {
+				t.Fatal("scanned past preview", through)
+			}
+		}
+		if WarpWindow(t.Context(), rate, m, 1, 1, read, func(context.Context, int64, []float32, []float32) error { return nil }) == nil {
+			t.Fatal("invalid preview window")
+		}
+	}
+}
