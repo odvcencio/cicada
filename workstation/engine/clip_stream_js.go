@@ -13,8 +13,8 @@ import (
 	"m31labs.dev/cicada/audioasset"
 )
 
-// A long preview uses a single Web Audio clock. Schedule quarter-second
-// buffers at absolute frame positions. Never decode an entire take into
+// A long preview uses a single Web Audio clock. Schedule buffers at
+// absolute frame positions. Never decode an entire take into
 // browser memory. A paused player stops consuming the HTTP stream.
 type warpStream struct {
 	ctx                                            context.Context
@@ -130,6 +130,11 @@ func (s *warpStream) play(headers map[string]string, request []byte, offset int6
 		return fmt.Errorf("The preview does not match the requested timing.")
 	}
 	block := s.rate / 4
+	// Start once the first stereo FloatWriter block arrives at 44.1/48 kHz.
+	// Queue at least 1/16 s per buffer at higher rates. Switch to larger
+	// buffers once there is a quarter second of audio on the clock.
+	const packet = 32768 / 8
+	startup := min(block, (s.rate/16+packet-1)/packet*packet)
 	data := make([]byte, 8*block)
 	plane := make([]byte, 4*block)
 	ticks := time.NewTicker(100 * time.Millisecond)
@@ -161,6 +166,9 @@ func (s *warpStream) play(headers map[string]string, request []byte, offset int6
 			}
 		}
 		n := min(block, int(s.total-queued))
+		if queued-offset < int64(block) {
+			n = min(n, startup)
+		}
 		if _, err := io.ReadFull(&body, data[:8*n]); err != nil {
 			return fmt.Errorf("Preview interrupted after %d frames. %w", queued-offset, err)
 		}
@@ -169,7 +177,10 @@ func (s *warpStream) play(headers map[string]string, request []byte, offset int6
 		}
 		src := s.source(data[:8*n], plane[:4*n])
 		now = s.audio.Get("currentTime").Float()
-		if queued == offset || next < now {
+		if queued == offset {
+			next = now + .020
+			first = next
+		} else if next < now {
 			// A slow source can exhaust the queue. Resume from the next frame
 			// with a fresh lead time. Never drop a block to catch up.
 			next = now + .1
