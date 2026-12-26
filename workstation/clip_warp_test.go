@@ -58,7 +58,8 @@ func TestWarpEditorRevisions(t *testing.T) {
 	if !strings.Contains(render("take"), "Refresh Studio") {
 		t.Fatal("stale analysis accepted")
 	}
-	env, ok := buildClipHandleEnvelope(v.Project, project.Placement{}, clip, 48000)
+	v.Project.Clips = []project.Clip{clip}
+	env, ok := newTimelineAudio(v.Project).envelope(project.Placement{Content: clip.Name})
 	if !ok || env.RegionFrames != 60000 || env.StartFrame != 1000 || env.EndFrame != 49000 {
 		t.Fatalf("warp envelope %+v", env)
 	}

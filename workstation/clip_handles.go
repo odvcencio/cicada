@@ -88,19 +88,53 @@ func findProjectClip(p *project.Project, name string) (project.Clip, int, bool) 
 	return project.Clip{}, 0, false
 }
 
-// buildClipHandleEnvelope computes normalized timeline SVG coordinates for an
-// audio placement's clip fades and gain using the project's MeterMap and TempoMap.
-func buildClipHandleEnvelope(p *project.Project, placement project.Placement, clip project.Clip, rateHz int) (clipHandleEnvelope, bool) {
+// A timeline is a single snapshot. A linked cut may add thousands of
+// placements, but it rarely adds a new sample rate. Resolve the clips
+// once and share a tempo map per rate only within this projection.
+type timelineAudio struct {
+	project *project.Project
+	clips   map[string]*project.Clip
+	rates   map[string]int
+	clocks  map[int]*project.TempoMap
+}
+
+func newTimelineAudio(p *project.Project) *timelineAudio {
+	a := &timelineAudio{project: p, clips: make(map[string]*project.Clip, len(p.Clips)), rates: make(map[string]int, len(p.Assets)), clocks: make(map[int]*project.TempoMap)}
+	for i := range p.Clips {
+		c := &p.Clips[i]
+		if a.clips[c.Name] == nil {
+			a.clips[c.Name] = c
+		}
+	}
+	for _, asset := range p.Assets {
+		if asset.RateHz > 0 && a.rates[asset.Name] == 0 {
+			a.rates[asset.Name] = asset.RateHz
+		}
+	}
+	return a
+}
+
+func (a *timelineAudio) envelope(placement project.Placement) (clipHandleEnvelope, bool) {
+	clip := a.clips[placement.Content]
+	if clip == nil {
+		return clipHandleEnvelope{}, false
+	}
+	rateHz := a.rates[clip.Asset]
 	regionFrames := clip.PlaybackFrames()
-	if p == nil || regionFrames <= 0 {
+	if regionFrames <= 0 {
 		return clipHandleEnvelope{}, false
 	}
 	if rateHz <= 0 {
 		rateHz = 48000
 	}
 	placementFrames := regionFrames
-	meterMap := p.MeterMap()
-	if clock, err := project.NewTempoMap(meterMap, rateHz, int64(p.TempoMilli), project.SongTempoChanges(p)); err == nil && placement.LengthTicks > 0 {
+	clock, loaded := a.clocks[rateHz]
+	if !loaded {
+		p := a.project
+		clock, _ = project.NewTempoMap(p.MeterMap(), rateHz, int64(p.TempoMilli), project.SongTempoChanges(p))
+		a.clocks[rateHz] = clock
+	}
+	if clock != nil && placement.LengthTicks > 0 {
 		startSample := clock.SampleAtTick(placement.AtTick)
 		endSample := clock.SampleAtTick(placement.AtTick + placement.LengthTicks)
 		if endSample > startSample {
@@ -194,12 +228,8 @@ func clipGainLabel(db float64) string {
 	return fmt.Sprintf("%+.1f dB", db)
 }
 
-func clipHandlesOverlay(p *project.Project, placement project.Placement) (gosx.Node, gosx.AttrList) {
-	clip, rateHz, ok := findProjectClip(p, placement.Content)
-	if !ok {
-		return gosx.Fragment(), nil
-	}
-	env, ok := buildClipHandleEnvelope(p, placement, clip, rateHz)
+func (a *timelineAudio) overlay(placement project.Placement) (gosx.Node, gosx.AttrList) {
+	env, ok := a.envelope(placement)
 	if !ok {
 		return gosx.Fragment(), nil
 	}

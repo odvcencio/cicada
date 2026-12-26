@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -84,6 +83,16 @@ func (s *studioApp) placementTimeline(v workspace, csrf string, placements []pro
 	// cell is a grid whose first column is the 6 px colour bar, and bare text
 	// would be laid out in that column, one letter to a line.
 	rows := []gosx.Node{gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-row")), gosx.El("span", gosx.Attrs(gosx.Attr("class", "placement-track placement-ruler-label")), gosx.El("small", gosx.Text("Tracks"))), gosx.El("div", gosx.Attrs(gosx.Attr("class", "placement-ruler"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Bars")), gosx.Fragment(ruler...)))}
+	byTrack := make(map[string][]int, len(p.Tracks))
+	for i := range placements {
+		name := placements[i].Track
+		byTrack[name] = append(byTrack[name], i)
+	}
+	marked := make(map[string]bool, len(selection))
+	for _, id := range selection {
+		marked[id] = true
+	}
+	var audio *timelineAudio
 	for trackIndex, track := range p.Tracks {
 		placementHint := "Select this pattern placement to edit it. Drag to move; Option/Alt-drag copies. Shift-drag moves freely. Arrow keys use Snap step; Shift changes one bar. Escape cancels."
 		placementAction := "pattern"
@@ -91,12 +100,11 @@ func (s *studioApp) placementTimeline(v workspace, csrf string, placements []pro
 			placementHint = "Select this audio placement to edit it. Drag to move; Option/Alt-drag copies. Shift-drag moves freely. Arrow keys use Snap step; Shift changes one bar. Escape cancels."
 			placementAction = "audio clip"
 		}
-		var blocks []gosx.Node
+		members := byTrack[track.ID]
+		blocks := make([]gosx.Node, 0, len(members))
 		var laneEnds []int64
-		for _, placement := range placements {
-			if placement.Track != track.ID {
-				continue
-			}
+		for _, i := range members {
+			placement := placements[i]
 			lane := 0
 			for lane < len(laneEnds) && laneEnds[lane] > placement.AtTick {
 				lane++
@@ -118,11 +126,14 @@ func (s *studioApp) placementTimeline(v workspace, csrf string, placements []pro
 				gosx.Attr("style", fmt.Sprintf("left:%s;width:%s;top:%dpx", position(placement.AtTick), position(placement.LengthTicks), 8+lane*68)))
 			if track.Kind == "audio" {
 				var extraAttrs gosx.AttrList
-				overlay, extraAttrs = clipHandlesOverlay(p, placement)
+				if audio == nil {
+					audio = newTimelineAudio(p)
+				}
+				overlay, extraAttrs = audio.overlay(placement)
 				blockAttrs = append(blockAttrs, extraAttrs...)
 			}
 			blocks = append(blocks, gosx.El("div", blockAttrs,
-				placementSelectionItem(placement.ID, track.ID, slices.Contains(selection, placement.ID)),
+				placementSelectionItem(placement.ID, track.ID, marked[placement.ID]),
 				gosx.El("a", gosx.Attrs(gosx.Attr("class", "placement-select"), gosx.Attr("href", placementURL(placement.ID)), gosx.Attr("draggable", "false"), gosx.Attr("title", placementHint), gosx.Attr("aria-label", "Edit placement "+placement.ID+": "+placementAction+" "+placement.Content)), gosx.El("strong", gosx.Text(placement.ID)), gosx.El("span", gosx.Text(placement.Content)), clipPreview(p, placement.Content, phase, placement.LengthTicks)),
 				overlay,
 				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("data-placement-resize"), gosx.Attr("aria-label", "Resize placement "+placement.ID), gosx.Attr("title", "Drag or use arrow keys to resize")), gosx.El("span", gosx.Attrs(gosx.Attr("aria-hidden", "true")), gosx.Text("⋮")))))

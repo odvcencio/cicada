@@ -64,7 +64,7 @@ func TestClipHandleEnvelopeUsesMeterMapForNonFourFour(t *testing.T) {
 			}},
 		},
 	}
-	env, ok := buildClipHandleEnvelope(p, p.Arrange.Placements[0], p.Clips[0], 48000)
+	env, ok := newTimelineAudio(p).envelope(p.Arrange.Placements[0])
 	if !ok {
 		t.Fatal("expected valid envelope")
 	}
@@ -111,19 +111,46 @@ func TestClipHandleEnvelopeUsesMeterMapForNonFourFour(t *testing.T) {
 	}
 }
 
+func TestTimelineAudioKeepsEachRecordingRateAcrossTempoSteps(t *testing.T) {
+	p := &project.Project{TempoMilli: 120000, Arrange: &project.Arrangement{Tempos: []project.TempoChange{{Bar: 1, BPMMilli: 60000}}},
+		Assets: []project.Asset{{Name: "slow", RateHz: 44100}, {Name: "fast", RateHz: 96000}},
+		Clips:  []project.Clip{{Name: "a", Asset: "fast", EndFrame: 96000}, {Name: "b", Asset: "slow", EndFrame: 44100}, {Name: "c", Asset: "missing", EndFrame: 48000}},
+	}
+	a := newTimelineAudio(p)
+	for range 4 {
+		for id, rate := range map[string]int{"a": 96000, "b": 44100, "c": 48000} {
+			env, ok := a.envelope(project.Placement{Content: id, AtTick: 2880, LengthTicks: 1920})
+			if !ok || env.RateHz != rate || env.PlacementFrames != int64(rate*3/2) || env.ClipName != id {
+				t.Fatalf("clip %s: %+v", id, env)
+			}
+		}
+	}
+	if len(a.clocks) != 3 {
+		t.Fatalf("built %d clocks for three sample rates", len(a.clocks))
+	}
+	if _, ok := a.envelope(project.Placement{Content: "absent"}); ok {
+		t.Fatal("synthesized an envelope for a missing clip")
+	}
+	p.Arrange.Tempos = nil
+	env, ok := newTimelineAudio(p).envelope(project.Placement{Content: "a", AtTick: 2880, LengthTicks: 1920})
+	if !ok || env.PlacementFrames != 96000 {
+		t.Fatal("tempo changes leaked into a later projection", env)
+	}
+}
+
 func TestClipHandleActionCommitsWithRevisionAndRejectsStale(t *testing.T) {
 	address, client, edits := testApp(t)
 	csrf := tokenFromPage(t, getPage(t, client, address+"/?panel=code"))
 	form := url.Values{
-		"csrf_token":      {csrf},
-		"revision":        {"current"},
-		"action":          {"clip-settings"},
-		"pattern":         {"vox_clip"},
-		"start":           {"0"},
-		"end":             {"72000"},
-		"gainDB":          {"-4.5"},
-		"fadeIn":          {"2400"},
-		"fadeOut":         {"4800"},
+		"csrf_token":       {csrf},
+		"revision":         {"current"},
+		"action":           {"clip-settings"},
+		"pattern":          {"vox_clip"},
+		"start":            {"0"},
+		"end":              {"72000"},
+		"gainDB":           {"-4.5"},
+		"fadeIn":           {"2400"},
+		"fadeOut":          {"4800"},
 		"__gosx_return_to": {"/?panel=session&placement=vox-p1"},
 	}
 	res := post(t, client, address+"/__actions/clip", form, false, address)
