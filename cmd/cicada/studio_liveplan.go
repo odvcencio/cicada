@@ -110,7 +110,11 @@ type planDelta struct {
 }
 
 func buildLivePlan(path string, source []byte, sampleRate int) (*livePlan, error) {
-	p, err := compileStudioSource(path, source)
+	return buildLivePlanFrom(path, source, sampleRate, nil)
+}
+
+func buildLivePlanFrom(path string, source []byte, sampleRate int, previous *project.State) (*livePlan, error) {
+	p, _, _, err := recompileStudioSource(path, source, nil, false, previous)
 	if err != nil {
 		return nil, err
 	}
@@ -141,13 +145,17 @@ func buildLivePlan(path string, source []byte, sampleRate int) (*livePlan, error
 		plan.scenes[scene.ID] = uint16(i)
 	}
 	if p.Arrange != nil {
-		for index, placement := range p.Arrange.Placements {
-			id := uint32(index + 1)
-			for _, event := range cfg.Schedule {
-				if event.ID == id && (event.Kind == engine.SchedulePattern || event.Kind == engine.ScheduleClip) {
-					plan.placements[placement.ID] = placementRef{id: id, index: index, event: event}
-					break
-				}
+		// Events use the one-based placement index. A loop can
+		// schedule a placement many times. Keep its first event.
+		for _, event := range cfg.Schedule {
+			if event.Kind != engine.SchedulePattern && event.Kind != engine.ScheduleClip ||
+				event.ID == 0 || event.ID > uint32(len(p.Arrange.Placements)) {
+				continue
+			}
+			index := int(event.ID - 1)
+			name := p.Arrange.Placements[index].ID
+			if _, exists := plan.placements[name]; !exists {
+				plan.placements[name] = placementRef{id: event.ID, index: index, event: event}
 			}
 		}
 	}

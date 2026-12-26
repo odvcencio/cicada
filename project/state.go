@@ -2,6 +2,7 @@ package project
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -71,6 +72,7 @@ type State struct {
 	sourcesErr error
 
 	parseDone bool
+	notation  *NotationSnapshot
 	parsed    notation.Parsed
 
 	compiled    bool
@@ -171,6 +173,36 @@ func (s *State) readSources() (*Sources, error) {
 // shared and must not be changed.
 func (s *State) Sources() (*Sources, error) { return s.readSources() }
 
+// NotationSnapshot retains the source and its lowered score, without
+// the parser tree, engine plan, external diagnostics or undo chain.
+type NotationSnapshot struct {
+	path    string
+	source  []byte
+	sources *Sources
+	lowered notation.Parsed
+}
+
+// Notation returns a shareable snapshot after the first parse, or nil.
+func (s *State) Notation() *NotationSnapshot {
+	if s == nil || !s.parseDone {
+		return nil
+	}
+	return s.notation
+}
+
+// ReuseNotation avoids parsing the same text when a fresh compile must
+// recheck media, library pins and host rules. It requires identical entry
+// bytes and all notation inputs, including other files, bindings and the
+// manifest. It shares no compiled project, plan, tree or external checks.
+func (s *State) ReuseNotation(previous *NotationSnapshot) bool {
+	if previous == nil || s.parseDone || s.absolute != previous.path ||
+		!bytes.Equal(s.source, previous.source) || !s.SameSources(previous.sources) {
+		return false
+	}
+	s.notation = previous
+	return true
+}
+
 func (s *State) parse() (*notation.Parsed, error) {
 	sources, err := s.readSources()
 	if err != nil {
@@ -178,7 +210,10 @@ func (s *State) parse() (*notation.Parsed, error) {
 	}
 	if !s.parseDone {
 		s.parseDone = true
-		s.parsed = sources.parseDetailed()
+		if s.notation == nil {
+			s.notation = &NotationSnapshot{path: s.absolute, source: s.source, sources: sources, lowered: sources.lowerNotation()}
+		}
+		s.parsed = sources.checkNotation(context.Background(), s.notation.lowered, nil)
 	}
 	return &s.parsed, nil
 }

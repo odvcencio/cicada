@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	edits "m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/project"
 )
 
 // Studio keeps one large linked-split diff with the snapshot that produced
@@ -13,6 +14,7 @@ import (
 type studioSplitReview struct {
 	request          [32]byte
 	generation, diff string
+	notation         *project.NotationSnapshot
 }
 
 // Call with s.mu held after the usual project, revision and capture checks.

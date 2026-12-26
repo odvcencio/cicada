@@ -1275,24 +1275,24 @@ func (t *studioTransport) poll() {
 // It reads the committed entry and its sources through playbackFingerprint, so
 // a secondary-file session activates against the same state poll hashes. It
 // returns that fingerprint and whether it could be computed.
-func (t *studioTransport) activateLocked() ([32]byte, bool) {
+func (t *studioTransport) activateLocked(previous *project.State) ([32]byte, bool) {
 	source, fingerprint, err := t.playbackFingerprint()
 	if err != nil {
 		return fingerprint, false
 	}
 	path := t.path
-	t.activatePlanLocked(path, source, fingerprint)
+	t.activatePlanLocked(path, source, fingerprint, previous)
 	return fingerprint, true
 }
 
-func (t *studioTransport) activatePlanLocked(path string, source []byte, fingerprint [32]byte) {
+func (t *studioTransport) activatePlanLocked(path string, source []byte, fingerprint [32]byte, previous *project.State) {
 	t.mu.Lock()
 	rate := t.sampleRate
 	t.mu.Unlock()
 	if rate <= 0 {
 		rate = liveSampleRate
 	}
-	next, err := buildLivePlan(path, source, rate)
+	next, err := buildLivePlanFrom(path, source, rate, previous)
 	if err != nil {
 		return
 	}

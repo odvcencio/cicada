@@ -720,6 +720,7 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 	if p == nil {
 		var err error
 		state = newStudioState(s.path, updated, overrides)
+		state.ReuseNotation(hook.state.Notation())
 		if p, err = studioCompile(state); err != nil {
 			return fail(http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
 		}
@@ -787,7 +788,7 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 			func() {
 				s.transport.pollMu.Lock()
 				defer s.transport.pollMu.Unlock()
-				s.transport.activateLocked()
+				s.transport.activateLocked(state)
 			}()
 		}
 		s.lastGoodSource, s.lastGoodProject = bytes.Clone(current), p
@@ -988,7 +989,7 @@ func (s *studio) commitMutationLocked(edit studioEdit, current []byte, mutation 
 	s.lastGoodSource, s.lastGoodProject = bytes.Clone(updated), p
 	s.keep(state)
 	if s.transport != nil {
-		if fingerprint, ok := s.transport.activateLocked(); ok {
+		if fingerprint, ok := s.transport.activateLocked(state); ok {
 			// The write has landed and pollMu is held, so poll cannot see this
 			// content before the handoff is armed. A patch already made the
 			// content current, so no offer will follow it.

@@ -848,6 +848,10 @@ func (e *scoreDiagnosticError) Error() string {
 // schedule rules on the host's files. overrides gains the entry, as it always
 // has.
 func compileStudioSourceDetailed(path string, source []byte, overrides map[string][]byte, fileDiagnostics bool) (*project.Project, *project.Sources, []notation.Diagnostic, error) {
+	return recompileStudioSource(path, source, overrides, fileDiagnostics, nil)
+}
+
+func recompileStudioSource(path string, source []byte, overrides map[string][]byte, fileDiagnostics bool, previous *project.State) (*project.Project, *project.Sources, []notation.Diagnostic, error) {
 	if !utf8.Valid(source) {
 		return nil, nil, nil, fmt.Errorf("score is not UTF-8")
 	}
@@ -859,7 +863,9 @@ func compileStudioSourceDetailed(path string, source []byte, overrides map[strin
 		return nil, nil, nil, err
 	}
 	overrides[absolute] = source
-	return studioDetailed(newStudioState(path, source, overrides), fileDiagnostics)
+	state := newStudioState(path, source, overrides)
+	state.ReuseNotation(previous.Notation())
+	return studioDetailed(state, fileDiagnostics)
 }
 
 // studioStateOptions are the options of every state the edit service builds:

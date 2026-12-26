@@ -266,18 +266,26 @@ func (s *Sources) ParseForPreview(ctx context.Context, pins *audioasset.PreviewP
 }
 
 func (s *Sources) parseWithPins(ctx context.Context, pins *audioasset.PreviewPins) notation.Parsed {
-	var parsed notation.Parsed
+	return s.checkNotation(ctx, s.lowerNotation(), pins)
+}
+
+// Only notation depends exclusively on the source inputs. Libraries and
+// recordings can change while a score stays byte for byte identical.
+func (s *Sources) lowerNotation() notation.Parsed {
 	if s.ManifestPath == "" && len(s.Libraries) == 0 {
-		parsed = notation.ParseSourceDetailed(s.Files[0])
-	} else {
-		parsed = notation.ParseFilesDetailed(s.Files, s.sourceEdition())
+		return notation.ParseSourceDetailed(s.Files[0])
 	}
-	score, diagnostics := parsed.Score, parsed.Diagnostics
+	return notation.ParseFilesDetailed(s.Files, s.sourceEdition())
+}
+
+func (s *Sources) checkNotation(ctx context.Context, parsed notation.Parsed, pins *audioasset.PreviewPins) notation.Parsed {
+	// Keep external diagnostics out of the reusable syntax result.
+	score, diagnostics := parsed.Score, clip(parsed.Diagnostics)
 	diagnostics = append(diagnostics, s.verifyLibraries()...)
 	if s.VerifiesAssets() {
 		diagnostics = append(diagnostics, verifyAssets(ctx, score, s.Root, pins)...)
 	}
-	if score != nil {
+	if score != nil && s.Root != "" {
 		for i := range score.Assets {
 			if score.Assets[i].Root == "" {
 				score.Assets[i].Root = s.Root

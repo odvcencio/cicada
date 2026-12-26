@@ -164,6 +164,12 @@ func TestMCPClipWideProposal(t *testing.T) {
 		t.Fatal("linked edit is incomplete", err)
 	}
 	current := status()
+	s.mu.Lock()
+	committed := s.kept.Notation()
+	s.mu.Unlock()
+	if saved.notation == nil || committed != saved.notation {
+		t.Fatal("the approved placement text was parsed again")
+	}
 	call("studio_apply", map[string]any{"studio_url": server.URL, "revision": current["revision"], "source_revision": current["source_revision"], "generation": current["generation"], "request_id": cic24c1ID(t), "history": "undo"})
 	if restored, err := os.ReadFile(path); err != nil || !bytes.Equal(restored, original) {
 		t.Fatal("undo did not restore the whole group", err)

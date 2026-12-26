@@ -44,6 +44,7 @@ type studioCompiler struct {
 	files           map[string][]byte
 	project         *project.Project
 	state           *project.State
+	review          *project.NotationSnapshot
 }
 
 func (c *studioCompiler) Compile(source []byte, files map[string][]byte) (*edits.Plan, error) {
@@ -74,14 +75,18 @@ func (c *studioCompiler) compiled(source []byte, files []edits.File) *project.Pr
 
 // compiledState is compiled, with the state the project came from.
 func (c *studioCompiler) compiledState(source []byte, files []edits.File) (*project.Project, *project.State) {
-	// A matching score cannot prove that samples or pack manifests still match.
-	if c.project == nil || len(c.project.Assets) != 0 || len(c.project.Samplers) != 0 || !bytes.Equal(c.source, source) || len(c.files) != len(files) {
+	if c.project == nil || !bytes.Equal(c.source, source) || len(c.files) != len(files) {
 		return nil, nil
 	}
 	for _, file := range files {
 		if data, ok := c.files[file.Path]; !ok || !bytes.Equal(data, file.After) {
 			return nil, nil
 		}
+	}
+	// A matching score cannot prove that samples or pack manifests
+	// still match. Only the notation can be shared with a fresh compile.
+	if len(c.project.Assets) != 0 || len(c.project.Samplers) != 0 {
+		return nil, c.state
 	}
 	return c.project, c.state
 }
@@ -114,7 +119,11 @@ func (s studioState) With(files map[string][]byte) (edits.State, error) {
 	if err != nil {
 		return nil, err
 	}
-	return studioState{State: next.(*project.State), compiler: s.compiler}, nil
+	state := next.(*project.State)
+	if s.compiler != nil {
+		state.ReuseNotation(s.compiler.review)
+	}
+	return studioState{State: state, compiler: s.compiler}, nil
 }
 
 func (s studioState) Rollback() (edits.State, error) {
@@ -134,7 +143,11 @@ func (s *studio) keptState(source []byte, sources *project.Sources) *project.Sta
 	if kept := s.kept; kept != nil && len(kept.Files()) == 0 && bytes.Equal(kept.Source(), source) && kept.SameSources(sources) && kept.SelfContained() {
 		return kept
 	}
-	s.kept = project.NewStateFromSources(s.path, source, sources, studioStateOptions)
+	next := project.NewStateFromSources(s.path, source, sources, studioStateOptions)
+	if next != nil {
+		next.ReuseNotation(s.kept.Notation())
+	}
+	s.kept = next
 	return s.kept
 }
 
@@ -147,7 +160,11 @@ func (s *studio) keptEditOptions(source []byte) (edits.Options, error) {
 		return opts, err
 	}
 	if kept := s.keptState(source, sources); kept != nil {
-		opts.Base = studioState{State: kept, compiler: opts.Compiler.(*studioCompiler)}
+		compiler := opts.Compiler.(*studioCompiler)
+		if snap := s.compileCache; snap != nil && snap.splitReview != nil {
+			compiler.review = snap.splitReview.notation
+		}
+		opts.Base = studioState{State: kept, compiler: compiler}
 	}
 	return opts, nil
 }
@@ -648,6 +665,11 @@ func (s *studio) applyPreparedIntents(w http.ResponseWriter, edit studioEdit, en
 		response := studioReviewResponse(current, capturedSourceRevision, gen, diff, opts)
 		if review != nil && !result.RenderChecked && review.generation == gen && len(diff) >= mcpResultCap/2 && len(diff) <= 4<<20 {
 			review.diff = diff
+			// A later apply still runs the intents and every external
+			// check. Only reuse the parse if they produce identical text.
+			if len(result.Source) <= 4<<20 {
+				review.notation = compiler.state.Notation()
+			}
 			s.compileCache.splitReview = review
 		}
 		if envelopeConverts(env) {
