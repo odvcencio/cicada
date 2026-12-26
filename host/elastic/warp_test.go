@@ -67,6 +67,7 @@ func TestWarpLocksStereoAttacks(t *testing.T) {
 	}
 }
 
+// Count all crossings, including the beginning and end of the clip.
 func TestWarpStereoPitch(t *testing.T) {
 	const rate = 44100
 	read := func(_ context.Context, at int64, l, r []float32) error {
@@ -99,6 +100,93 @@ func TestWarpStereoPitch(t *testing.T) {
 			t.Fatalf("%s: %v, pitch %g", text, err, hz)
 		}
 		t.Logf("%s: %.2f Hz", text, hz)
+	}
+}
+
+// TestWarpSteadyPitch measures settled tuning and energy independently.
+func TestWarpSteadyPitch(t *testing.T) {
+	const rate = 44100
+	for _, tone := range []float64{20, 31, 41.2034, 55, 440} {
+		read := func(_ context.Context, at int64, l, r []float32) error {
+			for i := range l {
+				r[i] = float32(.4 * math.Sin(2*math.Pi*tone*float64(at+int64(i))/rate))
+			}
+			return nil
+		}
+		for _, text := range []string{"44100:22050", "22050:18000,44100:55000", "44100:66150", "44100:88200"} {
+			m, err := warp.Parse(text, rate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Interpolate crossing times in the settled interior. Counting a
+			// partial cycle as a whole one can hide drift or invent detuning.
+			var prev, first, last, power float64
+			crossings, n := 0, 0
+			err = Warp(t.Context(), rate, m, read, func(_ context.Context, at int64, l, r []float32) error {
+				for i, v := range r {
+					if l[i] != 0 {
+						t.Fatal("stereo leak")
+					}
+					pos := at + int64(i)
+					if pos >= rate/16 && pos < m.Duration()-rate/16 {
+						if prev <= 0 && v > 0 {
+							last = float64(pos-1) - prev/(float64(v)-prev)
+							if crossings == 0 {
+								first = last
+							}
+							crossings++
+						}
+						power += float64(v) * float64(v)
+						n++
+					}
+					prev = float64(v)
+				}
+				return nil
+			})
+			if err != nil || crossings < 2 {
+				t.Fatalf("%g Hz, %s: %d crossings, %v", tone, text, crossings, err)
+			}
+			hz := float64(crossings-1) * rate / (last - first)
+			cents := 1200 * math.Log2(hz/tone)
+			rms := math.Sqrt(power / float64(n))
+			if math.Abs(cents) > 3 || rms < .26 || rms > .31 {
+				t.Errorf("%g Hz, %s: %g Hz (%+.2f cents), RMS %.3f", tone, text, hz, cents, rms)
+			}
+			t.Logf("%g Hz, %s: %.3f Hz (%+.2f cents), RMS %.3f", tone, text, hz, cents, rms)
+		}
+	}
+}
+
+func BenchmarkWarpStereo(b *testing.B) {
+	const rate = 48000
+	m, err := warp.Parse("48000:72000", rate)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		hz   float64
+	}{{"bass", 31}, {"mid", 440}} {
+		b.Run(test.name, func(b *testing.B) {
+			input := make([]float32, rate)
+			for i := range input {
+				input[i] = float32(.4 * math.Sin(2*math.Pi*test.hz*float64(i)/rate))
+			}
+			read := func(_ context.Context, at int64, l, r []float32) error {
+				copy(l, input[at:])
+				copy(r, input[at:])
+				return nil
+			}
+			write := func(context.Context, int64, []float32, []float32) error { return nil }
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				if err := Warp(b.Context(), rate, m, read, write); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(b.N)*1.5/b.Elapsed().Seconds(), "x-realtime")
+		})
 	}
 }
 
