@@ -37,13 +37,17 @@ import (
 // The caller sees at most limit+1 body bytes; a body longer than limit means
 // the response was larger (see readBody). A limit of zero or less reads the
 // whole body.
-func nativeFetch(ctx context.Context, request browser.FetchRequest, limit int) (response browser.FetchResponse, err error) {
+func nativeFetch(ctx context.Context, request browser.FetchRequest, limit int) (browser.FetchResponse, error) {
+	return readNativeFetch(ctx, request, limit, false)
+}
+
+func readNativeFetch(ctx context.Context, request browser.FetchRequest, limit int, keepalive bool) (response browser.FetchResponse, err error) {
 	defer func() {
 		if value := recover(); value != nil {
 			err = fmt.Errorf("browser: fetch: %v", value)
 		}
 	}()
-	call, err := startNativeFetch(ctx, request)
+	call, err := beginNativeFetch(ctx, request, keepalive)
 	if err != nil {
 		return response, err
 	}
@@ -73,6 +77,10 @@ type fetchCall struct {
 
 // startNativeFetch sends the request and waits for the response headers.
 func startNativeFetch(ctx context.Context, request browser.FetchRequest) (*fetchCall, error) {
+	return beginNativeFetch(ctx, request, false)
+}
+
+func beginNativeFetch(ctx context.Context, request browser.FetchRequest, keepalive bool) (*fetchCall, error) {
 	if ctx == nil {
 		return nil, errors.New("browser: fetch context required")
 	}
@@ -100,6 +108,9 @@ func startNativeFetch(ctx context.Context, request browser.FetchRequest) (*fetch
 	}
 	call := &fetchCall{ctx: ctx, controller: controllerType.New()}
 	options := map[string]any{"method": method, "signal": call.controller.Get("signal")}
+	if keepalive {
+		options["keepalive"] = true
+	}
 	if len(headers) > 0 {
 		options["headers"] = headers
 	}
@@ -326,6 +337,15 @@ func consoleWarn(what string, err error) {
 // r.Limit+1 bytes of the body.
 func (r nativeRequest) do(ctx context.Context) (browser.FetchResponse, error) {
 	return r.send(ctx, nativeFetch, js.Global().Get("location").Get("origin").String())
+}
+
+// sendClosingReceipt lets the browser finish a small, idempotent recovery
+// receipt when its editor goes away. Keep the usual per-request timeout,
+// even if the shell cancels its other work during navigation.
+func (r nativeRequest) sendClosingReceipt(ctx context.Context) (browser.FetchResponse, error) {
+	return r.send(context.WithoutCancel(ctx), func(ctx context.Context, req browser.FetchRequest, limit int) (browser.FetchResponse, error) {
+		return readNativeFetch(ctx, req, limit, true)
+	}, js.Global().Get("location").Get("origin").String())
 }
 
 // stream sends a request to this page's origin and returns the status and
