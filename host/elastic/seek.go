@@ -3,9 +3,11 @@ package elastic
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"m31labs.dev/cicada/internal/warp"
 )
@@ -40,6 +42,7 @@ type WarpPlan struct {
 	interval int64
 	mu       sync.Mutex
 	slots    []checkpoint
+	choices  []atomic.Uint64
 }
 
 // With a four-hop window exactly three grains still contribute at a hop
@@ -66,8 +69,33 @@ func (a *AttackIndex) Prepare(points warp.Map) (*WarpPlan, error) {
 		hop := int64(c.Rate / 100)
 		p.interval = max(25, c.TargetFrames/hop/maxSlots+1) * hop
 		p.slots = make([]checkpoint, c.TargetFrames/p.interval)
+		// Retain the alignment of a little over 21 minutes of audio at
+		// 100 hops per second, at most 1 MiB per plan across all mics.
+		// Longer coordinates keep the sparse checkpoints alone.
+		if c.TargetFrames <= math.MaxUint32 && c.SourceFrames <= math.MaxUint32 {
+			p.choices = make([]atomic.Uint64, min(1<<17, (c.TargetFrames-1)/hop))
+		}
 	}
 	return p, nil
+}
+
+// Only hops after the first grain of an attack need a search. These are
+// at least one hop apart, even when an attack resets the clock. Tag each
+// position with its absolute playback frame in one atomic word so readers
+// racing a wrap or another preview either get an exact match or recompute.
+// A zero word is empty as a searched hop always starts after frame zero.
+func (p *WarpPlan) choice(at, hop int64) (int64, bool) {
+	if p == nil || len(p.choices) == 0 {
+		return 0, false
+	}
+	entry := p.choices[(at/hop)%int64(len(p.choices))].Load()
+	return int64(uint32(entry)), entry != 0 && int64(entry>>32) == at
+}
+
+func (p *WarpPlan) rememberChoice(at, hop, pos int64) {
+	if p != nil && len(p.choices) != 0 {
+		p.choices[(at/hop)%int64(len(p.choices))].Store(uint64(at)<<32 | uint64(pos))
+	}
 }
 
 // Render writes [from,to) in absolute playback frames.

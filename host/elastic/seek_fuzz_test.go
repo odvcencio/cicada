@@ -39,6 +39,10 @@ func FuzzWarpSeek(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Exercise a changing mix of cached and recomputed alignments.
+		if len(p.choices) > 0 && a%2 == 0 {
+			p.choices = p.choices[:1+int(b)%len(p.choices)]
+		}
 		for phase := range 5 {
 			start, end := from, to
 			if phase == 1 {

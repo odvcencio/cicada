@@ -105,6 +105,7 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 		}
 	}
 	at := boundary.Target
+	var plan *WarpPlan
 	var resume checkpoint
 	var group grainGroup
 	group.init(tracks, window, buf, bufR, solo)
@@ -113,7 +114,8 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 		firstTrack, endTrack = solo, solo+1
 	}
 	if stereo && cursor.plan != nil {
-		resume = cursor.plan.resume(at, from)
+		plan = cursor.plan
+		resume = plan.resume(at, from)
 		if resume.at > 0 {
 			at = resume.at - 3*int64(hop)
 		}
@@ -143,104 +145,32 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 			}
 		}
 		group.first, group.end = boundary.Source, end.Source
-		guide, err := group.guide(ctx)
-		if err != nil {
-			return err
-		}
-		acc, accR := group.sums[guide].left, group.sums[guide].right
 		for anchor < len(c.Anchors)-1 && at >= c.Anchors[anchor].Target {
 			anchor++
 		}
 		a, b := c.Anchors[anchor-1], c.Anchors[anchor]
-		expected := a.Source + int64(math.Round(float64(at-a.Target)*float64(b.Source-a.Source)/float64(b.Target-a.Target)))
-		if at == boundary.Target {
-			expected = boundary.Source
-		}
-		search := hop
+		// Known positions need neither the guide nor its search buffer.
+		// On a solo replay we read only the audible microphone. A cache
+		// miss can still restore any guide from the three previous hops.
+		guide := -1
+		var pos int64
 		if at < resume.at {
-			expected = resume.last[3-(resume.at-at)/int64(hop)]
-			search = 0
-		} else if stereo && at > boundary.Target && bassOverlap(c.Rate, acc[:grain-hop], accR, weight) {
-			search = maxSearch
-		}
-		// At slow playback rates a search centered on the last few
-		// samples can see mostly zero padding for hundreds of output
-		// milliseconds. Keep a complete phase search within this note.
-		// Always copy its first attack from the original position.
-		if search > 0 && at > boundary.Target && b.Target-a.Target > 2*(b.Source-a.Source) {
-			low, high := boundary.Source+1+int64(search), end.Source-int64(grain+search)
-			if low <= high {
-				expected = max(low, min(high, expected))
-			}
-		}
-		cache, cacheR := buf[:grain+2*search], bufR[:grain+2*search]
-		base := expected - int64(search)
-		clear(cacheR)
-		clear(cache)
-		lo, hi := max(boundary.Source, base), min(end.Source, base+int64(len(cache)))
-		if hi > lo {
-			if err := tracks[guide].Read(ctx, lo, cache[lo-base:hi-base], cacheR[lo-base:hi-base]); err != nil {
+			pos = resume.last[3-(resume.at-at)/int64(hop)]
+		} else if plan != nil && at == boundary.Target {
+			pos = boundary.Source
+		} else if cached, ok := plan.choice(at, int64(hop)); ok {
+			pos = cached
+		} else {
+			var err error
+			pos, guide, err = group.align(ctx, c.Rate, stereo, at, a, b, boundary, end, weight)
+			if err != nil {
 				return err
 			}
+			plan.rememberChoice(at, int64(hop), pos)
 		}
-		if err := finite(cacheR); err != nil {
-			return err
-		}
-		if err := finite(cache); err != nil {
-			return err
-		}
-		best, bestScore := search, math.Inf(-1)
-		minimum := boundary.Source
-		if stereo {
-			minimum++
-		}
-		if search > 0 && at > boundary.Target {
-			// The last hop holds the previous output. Reuse it for the
-			// normalized reference until overlap emits the next block.
-			ref := prepareReference(acc, accR, weight, hop, stereo)
-			scan := func(lo, hi, step int) {
-				start := max(0, lo)
-				last := int(min(int64(min(2*search, hi)), max(-1, end.Source-base-1)))
-				for start <= last && base+int64(start) < minimum {
-					start += step
-				}
-				if stereo && ref.power != 0 {
-					for start+3*step <= last {
-						scores := ref.scores4(cache, cacheR, start, step, search)
-						for _, v := range scores {
-							if v > bestScore {
-								best, bestScore = start, v
-							}
-							start += step
-						}
-					}
-				}
-				for ; start <= last; start += step {
-					if v := ref.score(cache, cacheR, start, search); v > bestScore {
-						best, bestScore = start, v
-					}
-				}
-			}
-			step := max(1, c.Rate/3000)
-			if search > hop {
-				// The wider search needs the same number of coarse probes.
-				scan(0, 2*search, bassRadius*step)
-				scan(best-bassRadius*step, best+bassRadius*step, step)
-			} else {
-				scan(0, 2*search, step)
-			}
-			scan(best-step, best+step, 1)
-		}
-		// Only the guide needs a search. Each follower reads exactly
-		// the chosen grain with the same zero padding at both ends.
-		if !overlap(acc, cache[best:], window) || !overlap(accR, cacheR[best:], window) {
-			return fmt.Errorf("elastic source contains non-finite PCM")
-		}
-		group.sums[guide].done++
 		for j, w := range window {
 			weight[j] += w
 		}
-		pos := base + int64(best)
 		n := int(min(int64(hop), end.Target-at, limit-at))
 		skip := int(min(int64(n), max(0, from-at)))
 		if skip < n {
@@ -273,14 +203,109 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 		if n == hop {
 			group.steps++
 			group.last[0], group.last[1], group.last[2] = group.last[1], group.last[2], pos
-			if stereo && cursor.plan != nil && (at-boundary.Target)%cursor.plan.interval == 0 {
-				cursor.plan.remember(at, group.last)
+			if plan != nil && (at-boundary.Target)%plan.interval == 0 {
+				plan.remember(at, group.last)
 			}
 		}
 		copy(weight, weight[hop:])
 		clear(weight[grain-hop:])
 	}
 	return nil
+}
+
+// align searches the active guide and accumulates its winning grain
+// directly from the search buffer, so the source is read only once.
+func (group *grainGroup) align(ctx context.Context, rate int, stereo bool, at int64, a, b, boundary, end Anchor, weight []float64) (int64, int, error) {
+	grain := len(group.window)
+	hop, maxSearch := grain/4, (len(group.l)-grain)/2
+	guide, err := group.guide(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	acc, accR := group.sums[guide].left, group.sums[guide].right
+	expected := a.Source + int64(math.Round(float64(at-a.Target)*float64(b.Source-a.Source)/float64(b.Target-a.Target)))
+	if at == boundary.Target {
+		expected = boundary.Source
+	}
+	search := hop
+	if stereo && at > boundary.Target && bassOverlap(rate, acc[:grain-hop], accR, weight) {
+		search = maxSearch
+	}
+	// At slow playback rates a search centered on the last few
+	// samples can see mostly zero padding for hundreds of output
+	// milliseconds. Keep a complete phase search within this note.
+	// Always copy its first attack from the original position.
+	if at > boundary.Target && b.Target-a.Target > 2*(b.Source-a.Source) {
+		low, high := boundary.Source+1+int64(search), end.Source-int64(grain+search)
+		if low <= high {
+			expected = max(low, min(high, expected))
+		}
+	}
+	cache, cacheR := group.l[:grain+2*search], group.r[:grain+2*search]
+	base := expected - int64(search)
+	clear(cacheR)
+	clear(cache)
+	lo, hi := max(boundary.Source, base), min(end.Source, base+int64(len(cache)))
+	if hi > lo {
+		if err := group.tracks[guide].Read(ctx, lo, cache[lo-base:hi-base], cacheR[lo-base:hi-base]); err != nil {
+			return 0, 0, err
+		}
+	}
+	if err := finite(cacheR); err != nil {
+		return 0, 0, err
+	}
+	if err := finite(cache); err != nil {
+		return 0, 0, err
+	}
+	best, bestScore := search, math.Inf(-1)
+	minimum := boundary.Source
+	if stereo {
+		minimum++
+	}
+	if at > boundary.Target {
+		// The last hop holds the previous output. Reuse it for the
+		// normalized reference until overlap emits the next block.
+		ref := prepareReference(acc, accR, weight, hop, stereo)
+		scan := func(lo, hi, step int) {
+			start := max(0, lo)
+			last := int(min(int64(min(2*search, hi)), max(-1, end.Source-base-1)))
+			for start <= last && base+int64(start) < minimum {
+				start += step
+			}
+			if stereo && ref.power != 0 {
+				for start+3*step <= last {
+					scores := ref.scores4(cache, cacheR, start, step, search)
+					for _, v := range scores {
+						if v > bestScore {
+							best, bestScore = start, v
+						}
+						start += step
+					}
+				}
+			}
+			for ; start <= last; start += step {
+				if v := ref.score(cache, cacheR, start, search); v > bestScore {
+					best, bestScore = start, v
+				}
+			}
+		}
+		step := max(1, rate/3000)
+		if search > hop {
+			// The wider search needs the same number of coarse probes.
+			scan(0, 2*search, bassRadius*step)
+			scan(best-bassRadius*step, best+bassRadius*step, step)
+		} else {
+			scan(0, 2*search, step)
+		}
+		scan(best-step, best+step, 1)
+	}
+	// Only the guide needs a search. Each follower reads exactly
+	// the chosen grain with the same zero padding at both ends.
+	if !overlap(acc, cache[best:], group.window) || !overlap(accR, cacheR[best:], group.window) {
+		return 0, 0, fmt.Errorf("elastic source contains non-finite PCM")
+	}
+	group.sums[guide].done++
+	return base + int64(best), guide, nil
 }
 
 // At 20 Hz the nearest phase match can be 25 ms away. Give slow waves

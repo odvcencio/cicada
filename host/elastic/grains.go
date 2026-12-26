@@ -30,7 +30,7 @@ type grainGroup struct {
 func (g *grainGroup) init(tracks []Track, window []float64, l, r []float32, solo int) {
 	g.tracks, g.window = tracks, window
 	n := len(window)
-	g.l, g.r = l[:n], r[:n]
+	g.l, g.r = l, r
 	if solo < 0 {
 		// One allocation, including both planes, for a full render.
 		data := make([]float64, 2*n*len(tracks))
@@ -55,7 +55,7 @@ func (g *grainGroup) add(ctx context.Context, i int, pos int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	l, r := g.l, g.r
+	l, r := g.l[:len(g.window)], g.r[:len(g.window)]
 	end := pos + int64(len(l))
 	lo, hi := max(g.first, pos), min(g.end, end)
 	if lo > pos || hi < end {

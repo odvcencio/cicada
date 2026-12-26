@@ -117,6 +117,16 @@ func TestWarpSoloReads(t *testing.T) {
 	}
 	t.Logf("indexed solo reads per microphone %v", reads)
 	clear(reads)
+	if err = p.RenderSolo(t.Context(), 0, m.Duration(), tracks, solo); err != nil {
+		t.Fatal(err)
+	}
+	for i, n := range reads {
+		if (i == solo) != (n > 0) {
+			t.Fatalf("warm solo read outside the selected microphone: %v", reads)
+		}
+	}
+	t.Logf("replayed solo reads per microphone %v", reads)
+	clear(reads)
 	if err = WarpSoloWindow(t.Context(), rate, warp.Map{{}, {Source: n, Target: n}}, 33, n-19, tracks, solo); err != nil {
 		t.Fatal(err)
 	}

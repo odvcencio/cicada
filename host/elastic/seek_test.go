@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"m31labs.dev/cicada/internal/warp"
@@ -171,10 +172,38 @@ func TestWarpPlanBounds(t *testing.T) {
 	if err != nil || len(large.slots) > 16384 {
 		t.Fatal("unbounded checkpoints", err)
 	}
+	if len(large.choices) != 1<<17 {
+		t.Fatalf("alignment budget for longest clip: %d slots", len(large.choices))
+	}
+	for _, end := range []warp.Point{{Source: 1 << 32, Target: rate}, {Source: rate, Target: 1 << 32}} {
+		index := AttackIndex{rate: rate, frames: end.Source}
+		huge, err := index.Prepare(warp.Map{{}, end})
+		if err != nil || len(huge.choices) != 0 || len(huge.slots) > 16384 {
+			t.Fatal("long coordinates must use only sparse checkpoints", end, err)
+		}
+	}
 	if len(p.slots) == 0 {
 		t.Fatal("missing sustained checkpoints")
 	}
 	t.Logf("late sustained seek reads from %d of %d, %d slots at playback limit", first, frames, len(large.slots))
+}
+
+func TestWarpPlanChoiceWrap(t *testing.T) {
+	const hop = 80
+	p := &WarpPlan{choices: make([]atomic.Uint64, 3)}
+	if _, ok := p.choice(0, hop); ok {
+		t.Fatal("uninitialized choice")
+	}
+	p.rememberChoice(hop+17, hop, 19)
+	p.rememberChoice(hop*4+31, hop, 0)
+	for _, at := range []int64{hop + 17, hop*4 + 30, hop*4 + 32} {
+		if _, ok := p.choice(at, hop); ok {
+			t.Fatalf("stale alignment at %d", at)
+		}
+	}
+	if pos, ok := p.choice(hop*4+31, hop); !ok || pos != 0 {
+		t.Fatalf("lost wrapped position %d %v", pos, ok)
+	}
 }
 
 func TestWarpPlanConcurrent(t *testing.T) {
@@ -188,6 +217,7 @@ func TestWarpPlanConcurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.choices = p.choices[:13] // Force eviction while other readers are searching.
 	var wg sync.WaitGroup
 	for i := range 6 {
 		wg.Go(func() {
