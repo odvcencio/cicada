@@ -573,27 +573,36 @@ func registerShell(ctx *server.Context, tab, dock, libraryTab string, browserOpe
 // stale pattern step or lane never survives an explicit choice.
 var shellKept = []string{"tab", "dock", "library", "region", "file"}
 
-var shellLinkPattern = regexp.MustCompile(`href="(/\?[^"]*)"`)
-
 // shellDestination turns a legacy panel destination ("/?panel=<name>&<state>")
 // into the matching /studio URL: the destination's own state plus the shell
 // selection and file from "from". A Mixer destination also keeps the channel
 // Device shows. Other targets are returned unchanged.
 func shellDestination(from *url.URL, target string, needPanel bool) string {
-	return shellDestinationFrom(from.Query(), target, needPanel)
+	return shellDestinationFrom(from.Query(), target, needPanel, false)
 }
 
-func shellDestinationFrom(current url.Values, target string, needPanel bool) string {
+func shellDestinationFrom(current url.Values, target string, needPanel, arrange bool) string {
 	parsed, err := url.Parse(target)
 	if err != nil || parsed.IsAbs() || parsed.Host != "" || parsed.Path != "/" {
 		return target
 	}
 	query := parsed.Query()
-	if needPanel && query.Get("panel") == "" {
+	panel := query.Get("panel")
+	if needPanel && panel == "" {
 		return target
 	}
+	fragment := ""
+	if arrange {
+		if panel == "session" && parsed.Fragment == "placement-"+query.Get("placement") {
+			fragment = "#" + parsed.EscapedFragment()
+		}
+		if (panel == "sampler" && query.Get("placement") != "") || (panel == "takes" && query.Get("clip") != "") {
+			query.Set("reveal", panel)
+			query.Set("region", "browser")
+		}
+	}
 	kept := shellKept
-	if query.Get("panel") == "mixer" {
+	if panel == "mixer" {
 		// A Mixer strip's save comes back with the channel Device shows, so a
 		// fader move does not send Device to another channel.
 		kept = append(kept[:len(kept):len(kept)], "deviceTrack", "placement")
@@ -608,7 +617,7 @@ func shellDestinationFrom(current url.Values, target string, needPanel bool) str
 	if encoded := query.Encode(); encoded != "" {
 		rewritten += "?" + encoded
 	}
-	return rewritten
+	return rewritten + fragment
 }
 
 // shellOrigin reports the /studio page a request was submitted from, by Referer.
@@ -650,16 +659,17 @@ func shellPanelLinks(current *url.URL, node gosx.Node, arrange bool) gosx.Node {
 		return node
 	}
 	query := current.Query()
+	var returnTo string
 	if hasPlacementReturns {
 		// A local dock change updates /studio targets in place. Give every
 		// placement form that target up front, including forms in a patch.
 		// Only the encoded placement ID varies across the inspector forms.
-		base := shellDestinationFrom(query, "/?panel=session", true)
+		base := shellDestinationFrom(query, "/?panel=session", true, false)
 		sep := "?"
 		if strings.Contains(base, "?") {
 			sep = "&"
 		}
-		rendered = strings.ReplaceAll(rendered, placementReturn, `name="__gosx_return_to" value="`+html.EscapeString(base+sep+"placement="))
+		returnTo = `name="__gosx_return_to" value="` + html.EscapeString(base+sep+"placement=")
 	}
 	if hasGet {
 		var fields strings.Builder
@@ -673,29 +683,44 @@ func shellPanelLinks(current *url.URL, node gosx.Node, arrange bool) gosx.Node {
 			return `<form` + parts[1] + `action="/studio"` + parts[2] + `>` + fields.String() + shellPanelName.ReplaceAllString(parts[3], "") + `</form>`
 		})
 	}
-	return gosx.RawHTML(shellLinkPattern.ReplaceAllStringFunc(rendered, func(match string) string {
-		target := html.UnescapeString(shellLinkPattern.FindStringSubmatch(match)[1])
-		destination := shellDestinationFrom(query, target, true)
-		if arrange {
-			legacy, err := url.Parse(target)
-			if err == nil {
-				q := legacy.Query()
-				panel := q.Get("panel")
-				if panel == "session" && legacy.Fragment == "placement-"+q.Get("placement") {
-					destination += "#" + legacy.EscapedFragment()
+	// GoSX emits escaped, double-quoted attributes. Copy the untouched
+	// spans directly. A large arrangement can be many MiB, so avoid a
+	// growing byte slice and a second copy per substitution pass.
+	var out strings.Builder
+	out.Grow(len(rendered))
+	write := func(span string) {
+		if returnTo != "" {
+			for {
+				before, rest, found := strings.Cut(span, placementReturn)
+				if !found {
+					break
 				}
-				if (panel == "sampler" && q.Get("placement") != "") || (panel == "takes" && q.Get("clip") != "") {
-					resolved, _ := url.Parse(destination)
-					query := resolved.Query()
-					query.Set("reveal", panel)
-					query.Set("region", "browser")
-					resolved.RawQuery = query.Encode()
-					destination = resolved.String()
-				}
+				out.WriteString(before)
+				out.WriteString(returnTo)
+				span = rest
 			}
 		}
-		return `href="` + html.EscapeString(destination) + `"`
-	}))
+		out.WriteString(span)
+	}
+	const href = `href="`
+	for {
+		at := strings.Index(rendered, href+"/?")
+		if at < 0 {
+			break
+		}
+		at += len(href)
+		encoded, rest, closed := strings.Cut(rendered[at:], `"`)
+		if !closed {
+			break
+		}
+		write(rendered[:at])
+		destination := shellDestinationFrom(query, html.UnescapeString(encoded), true, arrange)
+		out.WriteString(html.EscapeString(destination))
+		out.WriteByte('"')
+		rendered = rest
+	}
+	write(rendered)
+	return gosx.RawHTML(out.String())
 }
 
 // shellReturn keeps a mounted panel's form in the shell. Panels name their own

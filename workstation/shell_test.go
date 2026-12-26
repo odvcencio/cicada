@@ -38,6 +38,24 @@ func TestShellPlacementReturnsRetainDockAndFile(t *testing.T) {
 	}
 }
 
+func TestShellMixedLinksKeepLocationAndEscaping(t *testing.T) {
+	current, _ := url.Parse("/studio?tab=arrange&file=one%26two.cicada&step=42")
+	const before = `<a href="/?panel=session&amp;placement=one#placement-one">Go</a>` +
+		`<input name="__gosx_return_to" value="/?panel=session&amp;placement=one">` +
+		`<a href="/?panel=takes&amp;clip=a%2Bb%22%3C">Take</a>` +
+		`<form method="get" action="/"><input name="panel" value="patterns"><input name="q"></form>` +
+		`<a href="/?panel=session&amp;placement=two#placement-one">Go</a>`
+	const after = `<a href="/studio?file=one%26two.cicada&amp;placement=one&amp;tab=arrange#placement-one">Go</a>` +
+		`<input name="__gosx_return_to" value="/studio?file=one%26two.cicada&amp;tab=arrange&amp;placement=one">` +
+		`<a href="/studio?clip=a%2Bb%22%3C&amp;file=one%26two.cicada&amp;region=browser&amp;reveal=takes&amp;tab=arrange">Take</a>` +
+		`<form method="get" action="/studio"><input type="hidden" name="tab" value="arrange"><input type="hidden" name="file" value="one&amp;two.cicada"><input name="q"></form>` +
+		`<a href="/studio?file=one%26two.cicada&amp;placement=two&amp;tab=arrange">Go</a>`
+	const unchanged = `<a href="/?other">Other</a><a href="./song">Local</a><a href="/?incomplete`
+	if got := gosx.RenderHTML(shellPanelLinks(current, gosx.RawHTML(before+unchanged), true)); got != after+unchanged {
+		t.Fatalf("got %s\nwant %s", got, after+unchanged)
+	}
+}
+
 func TestShellRouteAndRegions(t *testing.T) {
 	address, client, _ := testApp(t)
 	response, err := client.Get(address + "/studio")
