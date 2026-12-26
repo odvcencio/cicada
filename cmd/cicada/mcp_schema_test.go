@@ -49,17 +49,21 @@ func expandToolSchema(t *testing.T, root map[string]any) map[string]any {
 // required, items, anyOf) and returns each mismatch, with its path.
 func validateSchema(schema map[string]any, value any, at string) []string {
 	if branches, ok := schema["anyOf"].([]any); ok {
+		matched := false
 		var first []string
 		for i, branch := range branches {
 			problems := validateSchema(branch.(map[string]any), value, at)
 			if len(problems) == 0 {
-				return nil
+				matched = true
+				break
 			}
 			if i == 0 {
 				first = problems
 			}
 		}
-		return append([]string{at + ": matches no branch of anyOf; the first says:"}, first...)
+		if !matched {
+			return append([]string{at + ": matches no branch of anyOf; the first says:"}, first...)
+		}
 	}
 	if want, ok := schema["const"]; ok && fmt.Sprint(want) != fmt.Sprint(value) {
 		return []string{fmt.Sprintf("%s: %v, want %v", at, value, want)}
@@ -106,6 +110,40 @@ func validateSchema(schema map[string]any, value any, at string) []string {
 		}
 	}
 	return problems
+}
+
+func TestMCPOutputAlternatives(t *testing.T) {
+	type byName struct {
+		Schema string `json:"schema"`
+		Name   string `json:"name"`
+	}
+	type byID struct {
+		Schema string `json:"schema"`
+		ID     int    `json:"id"`
+	}
+	raw := mcpOutputSchema(nil, byName{Schema: "name.v1"}, byID{Schema: "id.v1"})
+	var schema map[string]any
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	schema = expandToolSchema(t, schema)
+	for input, valid := range map[string]bool{
+		`{"schema":"name.v1","name":"kick"}`:                                   true,
+		`{"schema":"id.v1","id":5}`:                                            true,
+		`{"schema":"id.v1","error":{"code":"missing","message":"Unknown ID"}}`: true,
+		`{"schema":"name.v1","id":5}`:                                          false,
+		`{"schema":"id.v1","id":1.5}`:                                          false,
+		`{"schema":"id.v2","id":5}`:                                            false,
+		`{"id":5}`:                                                             false, `{}`: false, `null`: false, `[]`: false, `true`: false,
+	} {
+		var value any
+		if err := json.Unmarshal([]byte(input), &value); err != nil {
+			t.Fatal(err)
+		}
+		if problems := validateSchema(schema, value, "$"); (len(problems) == 0) != valid {
+			t.Errorf("%s valid=%t, got %v", input, valid, problems)
+		}
+	}
 }
 
 func jsonTypeIn(value any, allowed []string) bool {

@@ -31,13 +31,18 @@ func mcpOutputSchema(notes map[string]string, documents ...any) json.RawMessage 
 		if _, ok := properties["error"]; !ok {
 			properties["error"] = schemaOfType(reflect.TypeOf(jsonError{}), "error", notes, map[reflect.Type]bool{})
 		}
-		root["required"] = []string{"schema"}
+		// Every result is an object. Keep the type and required tag at
+		// the root so clients pay for them only once per tool.
+		if len(documents) > 1 {
+			delete(root, "type")
+		}
 		branches = append(branches, root)
 	}
 	schema := branches[0]
 	if len(branches) > 1 {
 		schema = map[string]any{"type": "object", "anyOf": branches}
 	}
+	schema["required"] = []string{"schema"}
 	shareSchemaObjects(schema)
 	data, _ := json.Marshal(schema)
 	return data
