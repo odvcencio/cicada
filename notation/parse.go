@@ -36,9 +36,11 @@ var syntaxParsers = sync.OnceValues(func() (*gts.ParserPool, error) {
 	return gts.NewParserPool(lang), nil
 })
 
-// parseSyntax gives callers that lower or inspect a tree immediately the
-// handle they need to return its arena to the parser's pool.
-func parseSyntax(src []byte) (*gts.Tree, *walk.Walker, error) {
+// ParseSyntaxTree returns the lossless syntax tree and its walker. Call
+// tree.Release after inspecting the tree, including on a syntax error with
+// a partial tree. Keep src unchanged until then. Nodes must not be used
+// after release. Use ParseTree for nodes that escape the caller.
+func ParseSyntaxTree(src []byte) (*gts.Tree, *walk.Walker, error) {
 	parsers, err := syntaxParsers()
 	if err != nil {
 		return nil, nil, err
@@ -61,7 +63,7 @@ func parseSyntax(src []byte) (*gts.Tree, *walk.Walker, error) {
 // ParseTree returns the lossless gotreesitter CST for editor and query tools.
 // It returns a partial tree alongside syntax errors where possible.
 func ParseTree(src []byte) (*gts.Node, *walk.Walker, error) {
-	tree, w, err := parseSyntax(src)
+	tree, w, err := ParseSyntaxTree(src)
 	return tree.RootNode(), w, err
 }
 
@@ -205,7 +207,7 @@ func parseFilesDetailed(files []SourceFile, edition int) (parsed Parsed) {
 		libraryDeclarations[strings.ReplaceAll(library, "/", ".")] = DeclarationNames(sources)
 	}
 	for _, file := range files {
-		tree, walker, err := parseSyntax(file.Source)
+		tree, walker, err := ParseSyntaxTree(file.Source)
 		root := tree.RootNode()
 		if err != nil {
 			syntaxFailed = true

@@ -16,7 +16,7 @@ package applycount
 // Counts is one reading of every counter.
 type Counts struct {
 	// SyntaxParses counts full parses of source text into a syntax tree
-	// (notation's parseSyntax: lowering, declaration names, imports, documents).
+	// (notation's ParseSyntaxTree: lowering, declaration names, imports, documents).
 	SyntaxParses int64
 	// BytesParsed is the source bytes handed to those parses.
 	BytesParsed int64

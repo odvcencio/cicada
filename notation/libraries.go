@@ -19,7 +19,7 @@ type Origin struct {
 // ReadImports inspects source without requiring a complete song or resolving
 // declarations. Imports are collected across a scope before lowering it.
 func ReadImports(file SourceFile) []Import {
-	tree, walker, _ := parseSyntax(file.Source)
+	tree, walker, _ := ParseSyntaxTree(file.Source)
 	defer tree.Release()
 	root := tree.RootNode()
 	if root == nil || walker == nil {
@@ -39,7 +39,7 @@ func ReadImports(file SourceFile) []Import {
 
 // SourceEdition reads the optional edition marker of a loose score.
 func SourceEdition(file SourceFile) int {
-	tree, w, _ := parseSyntax(file.Source)
+	tree, w, _ := ParseSyntaxTree(file.Source)
 	defer tree.Release()
 	root := tree.RootNode()
 	if root != nil && w != nil {
@@ -56,7 +56,7 @@ func SourceEdition(file SourceFile) int {
 
 // CheckLibrary rejects score-only declarations and asset paths outside audio/.
 func CheckLibrary(file SourceFile) []Diagnostic {
-	tree, walker, err := parseSyntax(file.Source)
+	tree, walker, err := ParseSyntaxTree(file.Source)
 	defer tree.Release()
 	root := tree.RootNode()
 	if err != nil {
@@ -163,7 +163,7 @@ func (w *loweringWalker) referenceText(name string, position Position) string {
 func DeclarationNames(files []SourceFile) map[string]bool {
 	names := map[string]bool{}
 	for _, file := range files {
-		tree, w, _ := parseSyntax(file.Source)
+		tree, w, _ := ParseSyntaxTree(file.Source)
 		if root := tree.RootNode(); root != nil && w != nil {
 			for i := 0; i < root.NamedChildCount(); i++ {
 				if name := w.Field(root.NamedChild(i), "name"); name != nil {
@@ -180,7 +180,7 @@ func DeclarationNames(files []SourceFile) map[string]bool {
 // both sets to reserve names, so they can share a single syntax tree.
 func SourceSymbols(file SourceFile) (map[string]bool, []Import) {
 	names := make(map[string]bool)
-	tree, walker, _ := parseSyntax(file.Source)
+	tree, walker, _ := ParseSyntaxTree(file.Source)
 	if tree == nil {
 		return names, nil
 	}

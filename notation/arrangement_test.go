@@ -136,18 +136,41 @@ func TestSetPlacementFieldAcceptsBareFileUnderManifestEdition(t *testing.T) {
 func BenchmarkParseArrangement(b *testing.B) {
 	for _, count := range []int{256, 4096, 16384} {
 		b.Run(fmt.Sprint(count), func(b *testing.B) {
-			var src bytes.Buffer
-			src.WriteString("cicada 2\ntrack bass acid {}\npattern hits { c3 . c4 . }\narrange {\n  marker chorus { at = @1.1.1 }\n")
-			for i := range count {
-				fmt.Fprintf(&src, "  place cut%d bass hits { at = %dticks length = 240ticks } // keep\n", i, i*240)
-			}
-			src.WriteString("}\n")
+			src := benchmarkArrangementScore(count)
 			b.ReportAllocs()
 			b.SetBytes(int64(src.Len()))
 			for b.Loop() {
 				s, ds := Parse(src.Bytes())
 				if parseHasErrors(ds) || s.Arrange == nil || len(s.Arrange.Placements) != count || len(s.Arrange.Markers) != 1 || s.Arrange.Placements[count-1].AtTick != int64((count-1)*240) {
 					b.Fatalf("incomplete arrangement with %d placements: %.260v", count, ds[:min(2, len(ds))])
+				}
+			}
+		})
+	}
+}
+
+func benchmarkArrangementScore(count int) *bytes.Buffer {
+	var src bytes.Buffer
+	src.WriteString("cicada 2\ntrack bass acid {}\npattern hits { c3 . c4 . }\narrange {\n  marker chorus { at = @1.1.1 }\n")
+	for i := range count {
+		fmt.Fprintf(&src, "  place cut%d bass hits { at = %dticks length = 240ticks } // keep\n", i, i*240)
+	}
+	src.WriteString("}\n")
+	return &src
+}
+
+// An edit to the last cut must traverse the comments and all of its siblings.
+func BenchmarkSetLastPlacementField(b *testing.B) {
+	for _, count := range []int{256, 4096, 16384} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			src := benchmarkArrangementScore(count)
+			last := fmt.Sprintf("cut%d", count-1)
+			b.ReportAllocs()
+			b.SetBytes(int64(src.Len()))
+			for b.Loop() {
+				body, err := SetPlacementField(seq.MeterMap{}, src.Bytes(), last, "length", "480ticks")
+				if err != nil || !bytes.HasSuffix(body, []byte("length = 480ticks } // keep\n}\n")) {
+					b.Fatalf("last placement edit: %v", err)
 				}
 			}
 		})

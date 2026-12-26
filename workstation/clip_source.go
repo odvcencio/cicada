@@ -58,7 +58,12 @@ func (v workspace) savedClipPatterns(source string) []clipSourcePattern {
 // the score never masquerade as the selected note. A phrase use resolves to
 // its declaration until the musician explicitly edits the expanded pattern.
 func clipSourcePatterns(source string) []clipSourcePattern {
-	root, walker, err := notation.ParseTree([]byte(source))
+	tree, walker, err := notation.ParseSyntaxTree([]byte(source))
+	if tree == nil {
+		return nil
+	}
+	defer tree.Release()
+	root := tree.RootNode()
 	if err != nil || root == nil {
 		return nil
 	}

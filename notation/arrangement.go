@@ -361,41 +361,57 @@ func SetPlacementField(meterMap seq.MeterMap, source []byte, name, field, value 
 	if _, err := MusicalTicks(meterMap, value, field == "at"); err != nil {
 		return nil, err
 	}
-	doc, err := ParseDocument(source)
+	start, end, err := placementFieldBounds(source, name, field)
 	if err != nil {
 		return nil, err
 	}
-	w := doc.Walker
-	for i := 0; i < doc.Root.NamedChildCount(); i++ {
-		a := doc.Root.NamedChild(i)
+	result := make([]byte, 0, len(source)+len(value)-(end-start))
+	result = append(result, source[:start]...)
+	result = append(result, value...)
+	result = append(result, source[end:]...)
+	// Check syntax only. References and edition rules depend on the
+	// whole project (peer files, manifest), so the host's project-aware
+	// compile validates the candidate.
+	tree, _, err := ParseSyntaxTree(result)
+	if tree != nil {
+		tree.Release()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// Release the old tree before checking the new bytes. Use raw child indices
+// because looking up each named child scans all of its preceding siblings.
+func placementFieldBounds(source []byte, name, field string) (int, int, error) {
+	tree, w, err := ParseSyntaxTree(source)
+	if tree != nil {
+		defer tree.Release()
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	root := tree.RootNode()
+	for i := range root.ChildCount() {
+		a := root.Child(i)
 		if w.Type(a) != "arrange_decl" {
 			continue
 		}
-		for j := 0; j < a.NamedChildCount(); j++ {
-			p := a.NamedChild(j)
+		for j := range a.ChildCount() {
+			p := a.Child(j)
 			if w.Type(p) != "place_decl" || w.Text(w.Field(p, "name")) != name {
 				continue
 			}
-			for k := 0; k < p.NamedChildCount(); k++ {
-				f := p.NamedChild(k)
+			for k := range p.ChildCount() {
+				f := p.Child(k)
 				if w.Type(f) != "param_decl" || w.Text(w.Field(f, "name")) != field {
 					continue
 				}
 				v := w.Field(f, "value")
-				start, end := int(v.StartByte()), int(v.EndByte())
-				result := make([]byte, 0, len(source)+len(value)-(end-start))
-				result = append(result, source[:start]...)
-				result = append(result, value...)
-				result = append(result, source[end:]...)
-				// Check syntax only. References and edition rules depend on the
-				// whole project (peer files, manifest), so the host's project-aware
-				// compile validates the candidate.
-				if _, _, err := ParseTree(result); err != nil {
-					return nil, err
-				}
-				return result, nil
+				return int(v.StartByte()), int(v.EndByte()), nil
 			}
 		}
 	}
-	return nil, fmt.Errorf("placement %q has no %s field", name, field)
+	return 0, 0, fmt.Errorf("placement %q has no %s field", name, field)
 }
