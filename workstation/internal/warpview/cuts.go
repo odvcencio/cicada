@@ -3,6 +3,8 @@ package warpview
 import (
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 
 	"m31labs.dev/cicada/internal/warp"
 	"m31labs.dev/cicada/kernel/seq"
@@ -11,6 +13,22 @@ import (
 type Cut struct {
 	Source, Tick int64
 	Label        string
+}
+
+// SplitList is the exact set shown in the picker, in increasing order.
+// A short window with fewer than two cuts only needs the single-cut action.
+func SplitList(cuts []Cut) (label, value string) {
+	if len(cuts) < 2 {
+		return "", ""
+	}
+	var ticks strings.Builder
+	for i, cut := range cuts {
+		if i > 0 {
+			ticks.WriteByte(',')
+		}
+		ticks.WriteString(strconv.FormatInt(cut.Tick, 10))
+	}
+	return fmt.Sprintf("Split at %d listed attacks", len(cuts)), ticks.String()
 }
 
 // Cuts returns one bounded menu of saved attacks. Find the first usable

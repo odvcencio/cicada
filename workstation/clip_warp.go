@@ -149,10 +149,16 @@ func (s *studioApp) clipWarpEditor(ctx *server.Context, v workspace, csrf string
 				if place.ID != placement {
 					continue
 				}
+				label, ticks := warpview.SplitList(cuts)
+				batch := gosx.Attrs(gosx.Attr("type", "submit"), gosx.Attr("name", "attack_ticks"), gosx.Attr("value", ticks), gosx.BoolAttr("formnovalidate"))
+				if ticks == "" {
+					batch = append(batch, gosx.BoolAttr("hidden"), gosx.BoolAttr("disabled"))
+				}
 				cutsForm = ui.Form(ui.FormProps{Action: "/__actions/split-placement", CSRF: csrf, Revision: v.Revision, ReturnTo: target, Class: "action-form warp-form"},
 					hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("name", place.ID), targetField(placementTargetKey(place)), cutScope,
 					field("Attack in saved placement", gosx.El("select", gosx.Attrs(gosx.Attr("name", "at_tick"), gosx.BoolAttr("required")), gosx.Fragment(options...))),
 					gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.BoolAttr("data-warp-split")), gosx.Text("Split at attack")),
+					gosx.El("button", batch, gosx.Text(label)),
 					gosx.El("span", gosx.Attrs(gosx.BoolAttr("hidden"), gosx.BoolAttr("data-warp-unsaved")), gosx.Text("Save or revert before splitting.")))
 				break
 			}

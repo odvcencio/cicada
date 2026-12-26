@@ -116,6 +116,7 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     assert.equal(await map.inputValue(),'24200:24201,48000:48000');
     const cuts=panel.locator('[name=at_tick]');
     const split=button('Split at attack');
+    const splitList=panel.locator('button[name=attack_ticks]');
     const revert=button('Revert draft');
     assert.equal(await cuts.inputValue(),'968');
     assert.ok(await split.isDisabled());
@@ -233,6 +234,13 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     assert.equal(await undo(),original);
     await open('&warp=pulse');
     assert.equal(await panel.locator('[name=at_tick]').inputValue(),'416');
+    assert.equal(await splitList.textContent(),'Split at 3 listed attacks');
+    const slicedAll=await edit(splitList,'split-placement');
+    for (const offset of [10400,24200,34000]) assert.ok(slicedAll.includes('offset = '+offset+'frames'));
+    assert.equal((slicedAll.match(/place take-\d+ mic pulse /g)||[]).length,3);
+    await open('&warp=pulse');
+    assert.equal(await undo(),original);
+    await open('&warp=pulse');
     const sliced=await edit(button('Split at attack'),'split-placement');
     assert.ok(sliced.includes('416ticks') && sliced.includes('10400frames'));
     await open('');
@@ -378,6 +386,7 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     assert.equal(read(),original);
     const choices=cuts.locator('option[data-cut-source]');
     assert.equal(await choices.count(),256);
+    assert.equal(await splitList.textContent(),'Split at 256 listed attacks');
     const late=panel.locator('[data-warp-pin="620380"]');
     assert.equal(await late.count(),0);
     await from.fill('12.75');
@@ -387,11 +396,13 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     // The final attack can move, but slicing it would restart a fade.
     assert.equal(await handles.count(),5);
     assert.equal(await choices.count(),4);
+    assert.equal(await splitList.textContent(),'Split at 4 listed attacks');
     assert.equal(await cuts.locator('[data-cut-source="622780"]').count(),0);
     await late.press('Shift+ArrowRight');
     assert.equal(await map.inputValue(),'620380:620381,648000:648000');
     assert.equal(await cuts.inputValue(),'24407');
     assert.ok(await split.isDisabled());
+    assert.ok(await splitList.isDisabled());
     await capture('zoom',panel);
     await view.selectOption('Full clip');
     assert.equal(await handles.count(),256);
@@ -402,6 +413,7 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await from.fill('13.3');
     await from.press('Tab');
     assert.equal(await choices.count(),0);
+    assert.ok(await splitList.isHidden());
     assert.ok(await split.isDisabled());
     assert.equal(read(),original);
 
@@ -521,6 +533,16 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await splitScope.selectOption('1');
     assert.equal(await earlyCut.count(),0);
     assert.equal(await cuts.inputValue(),'29768');
+    const groupCount=await choices.count();
+    assert.ok(groupCount>=2);
+    assert.equal(await splitList.textContent(),'Split at '+groupCount+' listed attacks');
+    const linkedSlices=await edit(splitList,'split-placement');
+    for (const place of ['ambient','closeup']) {
+      assert.equal(linkedSlices.split('place '+place+'-').length-1,groupCount);
+    }
+    await openGroup('ambient');
+    assert.equal(await undo(),linked);
+    await openGroup('ambient');
     const slicedGroup=await edit(split,'split-placement');
     assert.ok(slicedGroup.includes('place ambient-2 far room-2 '));
     assert.ok(slicedGroup.includes('place closeup-2 mic dry-2 '));

@@ -1477,8 +1477,9 @@ recording. Without that flag, saving a warp changes every use of the clip.
 The Studio query takes `placement=take&independent=true`. Hits outside that
 placement report `outside` and do not add pins. Each `cuts` entry
 gives an `at_tick` and its `lead_frames` before the attack. The optional
-`split_request` lists `splitclip` edits from last to first. It uses the saved
-timing and skips fades. Choose either request. Analyze again after a write.
+`split_request` lists `splitclip` edits from last to first. Keep that order
+to cut the saved timing in one pass with one Undo. Cuts skip fades.
+Choose either request. Analyze again after a write.
 
 To cut a saved group, add `--split-group` with `--placement`
 (`split_group=true` in Studio or MCP). Check `split_placements` before

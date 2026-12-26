@@ -86,6 +86,9 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		if split := panel.Call("querySelector", "[data-warp-split]"); workspacePresent(split) {
 			sel := panel.Call("querySelector", "[name=at_tick]")
 			split.Set("disabled", dirty || sel.Get("value").String() == "")
+			if batch := panel.Call("querySelector", "[name=attack_ticks]"); workspacePresent(batch) {
+				batch.Set("disabled", dirty || batch.Get("hidden").Bool())
+			}
 			panel.Call("querySelector", "[data-warp-unsaved]").Set("hidden", !dirty)
 		}
 	}
@@ -141,6 +144,12 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 			return
 		}
 		cuts := w.Cuts(g, saved, hits)
+		if batch := panel.Call("querySelector", "[name=attack_ticks]"); workspacePresent(batch) {
+			label, value := warpview.SplitList(cuts)
+			batch.Set("textContent", label)
+			batch.Set("value", value)
+			batch.Set("hidden", value == "")
+		}
 		selected := sel.Get("value").String()
 		sel.Set("length", 1)
 		placeholder := sel.Get("options").Index(0)

@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/kernel/seq"
+	"m31labs.dev/cicada/workstation/internal/warpview"
 	"m31labs.dev/gosx/action"
 )
 
@@ -22,20 +25,44 @@ func (s *studioApp) splitPlacement(ctx *action.Context) error {
 	if f["name"] == "" {
 		return action.Validation("Choose a placement.", nil, f)
 	}
-	if f["at_tick"] == "" {
-		return action.Validation("Choose a split position.", nil, f)
-	}
-	at, err := strconv.ParseInt(f["at_tick"], 10, 64)
-	if err != nil || at < 0 {
-		return action.Validation("Enter a nonnegative whole tick position.", nil, f)
+	var ticks []int64
+	if list, batch := f["attack_ticks"]; batch {
+		// Bound the submitted menu before allocating. Refuse malformed
+		// lists as a whole, never fall back to the single selected attack.
+		n := strings.Count(list, ",") + 1
+		if n < 2 || n > warpview.MaxHandles || len(list) > 20*n {
+			return action.Validation("Choose a list of attacks in the current view.", nil, f)
+		}
+		ticks = make([]int64, 0, n)
+		for raw := range strings.SplitSeq(list, ",") {
+			at, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || at <= 0 || len(ticks) > 0 && at <= ticks[len(ticks)-1] {
+				return action.Validation("Choose distinct attacks in increasing time order.", nil, f)
+			}
+			ticks = append(ticks, at)
+		}
+	} else {
+		if f["at_tick"] == "" {
+			return action.Validation("Choose a split position.", nil, f)
+		}
+		at, err := strconv.ParseInt(f["at_tick"], 10, 64)
+		if err != nil || at < 0 {
+			return action.Validation("Enter a nonnegative whole tick position.", nil, f)
+		}
+		ticks = []int64{at}
 	}
 	if f["linked"] != "" && f["linked"] != "1" {
 		return action.Validation("Choose one placement or the linked group.", nil, f)
 	}
-	if err := s.validateSplitTarget(ctx, at); err != nil {
+	if err := s.validateSplitTarget(ctx, ticks); err != nil {
 		return err
 	}
-	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: []edit.Intent{&edit.SplitClip{Entity: edit.EntityID("placement:" + f["name"]), AtTick: at, Linked: f["linked"] == "1"}}}
+	env := edit.Envelope{Version: edit.EnvelopeVersion, Revision: f["revision"], SourceRevision: f["source_revision"], Generation: f["generation"], Intents: make([]edit.Intent, len(ticks))}
+	// Cutting from the right keeps the original placement under the next
+	// cut. One checked envelope gives the whole selection one Undo.
+	for i, at := range ticks {
+		env.Intents[len(ticks)-1-i] = &edit.SplitClip{Entity: edit.EntityID("placement:" + f["name"]), AtTick: at, Linked: f["linked"] == "1"}
+	}
 	request := context.WithValue(ctx.Request.Context(), expectedProjectSourcesKey{}, f["source_revision"])
 	request = context.WithValue(request, renderCompareTimeoutKey{}, true)
 	var result any
@@ -55,13 +82,16 @@ func (s *studioApp) splitPlacement(ctx *action.Context) error {
 	if f["linked"] == "1" {
 		message = "Linked placements split."
 	}
+	if len(ticks) > 1 {
+		message = fmt.Sprintf("Split at %d attacks. Undo restores the whole edit.", len(ticks))
+	}
 	ctx.RedirectBackWithMessage(shellRedirect(ctx.Request, placementURL(f["name"])), message)
 	return nil
 }
 
 // Recheck both the shown project and target before sending the intent. The
 // backend verifies the same source receipt again at publication.
-func (s *studioApp) validateSplitTarget(ctx *action.Context, at int64) error {
+func (s *studioApp) validateSplitTarget(ctx *action.Context, ticks []int64) error {
 	f := ctx.FormData
 	var saved workspace
 	if err := s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/workspace", nil, &saved); err != nil {
@@ -87,17 +117,21 @@ func (s *studioApp) validateSplitTarget(ctx *action.Context, at int64) error {
 				break
 			}
 		}
+		at := ticks[0]
 		if audioTrack {
 			for _, clip := range p.Clips {
 				if clip.Name != place.Content {
 					continue
 				}
-				if at <= place.AtTick || at >= place.AtTick+place.LengthTicks {
+				if at <= place.AtTick || ticks[len(ticks)-1] >= place.AtTick+place.LengthTicks {
 					return action.Validation("Choose a whole tick strictly inside the audio placement.", nil, f)
 				}
 				return nil
 			}
 			return action.Validation("Only placements of audio clips can be split on an audio track.", nil, f)
+		}
+		if len(ticks) > 1 {
+			return action.Validation("Choose an audio placement to split at several attacks.", nil, f)
 		}
 		for _, pattern := range p.Patterns {
 			if !stepTrack || pattern.ID != place.Content {

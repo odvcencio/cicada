@@ -154,6 +154,42 @@ func TestSplitPlacementUsesShownTargetAndSourceReceipt(t *testing.T) {
 	if response.StatusCode >= 400 || calls != 4 {
 		t.Fatalf("performed pattern boundary status=%d calls=%d", response.StatusCode, calls)
 	}
+	form.Set("attack_ticks", "960,1920")
+	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
+	if response.StatusCode != 422 || calls != 4 {
+		t.Fatalf("accepted audio batch on a pattern: %d calls=%d", response.StatusCode, calls)
+	}
+	score.Tracks[0].Kind = "audio"
+	score.Clips = []project.Clip{{Name: "pulse"}}
+	for _, bad := range []string{"", "960", "0,100", "100,100", "960,100", "100,7680", "1,,2", "1.5,2", strings.Repeat("1,", 256) + "2"} {
+		form.Set("attack_ticks", bad)
+		response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
+		if response.StatusCode != 422 || calls != 4 {
+			t.Fatalf("invalid split list %q: %d calls=%d", bad, response.StatusCode, calls)
+		}
+	}
+	form.Set("attack_ticks", "100,505,6900")
+	form.Set("linked", "1")
+	form.Set("revision", "stale")
+	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
+	if response.StatusCode != 409 || calls != 4 {
+		t.Fatal("accepted a stale batch")
+	}
+	form.Set("revision", "current")
+	response = post(t, client, server.URL+"/__actions/split-placement", form, true, server.URL)
+	if response.StatusCode >= 400 || calls != 5 || receipt != "all-sources" {
+		t.Fatalf("batch: %d calls=%d", response.StatusCode, calls)
+	}
+	items := intent["intents"].([]any)
+	if len(items) != 3 {
+		t.Fatal(intent)
+	}
+	for i, at := range []float64{6900, 505, 100} {
+		entry := items[i].(map[string]any)
+		if entry["linked"] != true || entry["entity"] != "placement:verse" || entry["attick"] != at || entry["kind"] != "splitclip" {
+			t.Fatal(items)
+		}
+	}
 }
 
 func TestSplitControlOffersAudioAndPerformedPatterns(t *testing.T) {

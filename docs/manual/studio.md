@@ -187,11 +187,11 @@ every Studio surface.
    Takes edits the shared clip. **Reset warp** follows the same choice.
    One Undo reverses the edit. A longer clip may need a longer placement.
    Reset the warp before trimming.
-7. To slice a saved placement, click an attack marker or choose it in
-   **Attack in saved placement**, then choose **Split at attack**. The split
-   uses the last whole tick at or before the attack. The picker shows how
-   many frames early it falls and skips cuts inside either fade to preserve
-   the level. Save or revert timing changes before slicing.
+7. Save or revert timing changes before slicing. Click a marker or choose
+   **Attack in saved placement**, then **Split at attack**. To cut at every
+   attack in the menu, choose **Split at N listed attacks**. One Undo restores
+   all tracks. Each cut uses the last whole tick at or before the attack.
+   The picker shows how early it falls and skips cuts inside fades.
 
 Stretch or compress each interval to any positive number of frames. Keep the
 total length within 1,073,741,824 playback frames at up to 192 kHz. Extreme
@@ -199,13 +199,11 @@ ratios can repeat textures or merge attacks. Compare the draft before saving.
 Native playback prepares long warps in private temporary storage before starting. Portable images keep the audio
 in their existing resident budget.
 
-For a dense take, change **View** from **Full clip** to a shorter range.
-Set **From (s)** in the original clip or step through half a window at a
-time with **Earlier** and **Later**. The range above the waveform shows
-playback time. Each view shows up to 256 handles, with pins first.
-The split menu lists up to 256 attacks in that window. Zooming does
-not change the score. **Preview snap** and **Fit length** still work
-across the full clip.
+For a dense take, choose a shorter **View**. Set **From (s)** in the original
+clip or step half a window with **Earlier** and **Later**. The waveform shows
+playback time and up to 256 handles, pins first. The menu lists up to 256
+attacks in view. Zoom to narrow the list. **Preview snap** and **Fit length**
+still cover the full clip.
 
 ### Clip fades and gain
 
