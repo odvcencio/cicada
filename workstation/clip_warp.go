@@ -1,0 +1,136 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"m31labs.dev/cicada/internal/warp"
+	"m31labs.dev/cicada/project"
+	"m31labs.dev/cicada/workstation/ui"
+	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/server"
+)
+
+// Fetch audio only when the user opens one editor. Revisions must match the
+// form, even if a collaborator changed another file while analysis was running.
+func (s *studioApp) clipWarpEditor(ctx *server.Context, v workspace, csrf string, c project.Clip, placement string) gosx.Node {
+	target := "/?panel=takes&clip=" + url.QueryEscape(c.Name)
+	if placement != "" {
+		target = placementURL(placement)
+	}
+	var q url.Values
+	if ctx != nil && ctx.Request != nil {
+		q = ctx.Request.URL.Query()
+	}
+	label := "Warp audio"
+	if c.Warp != "" {
+		label = "Edit warp"
+	}
+	path := target + "&warp=" + url.QueryEscape(c.Name)
+	if q.Get("warp") != c.Name || q.Get("placement") != placement {
+		return gosx.El("a", gosx.Attrs(gosx.Attr("href", path+"#clip-warp"), gosx.Attr("class", "button-link")), gosx.Text(label))
+	}
+	var data struct {
+		Revision       string
+		SourceRevision string `json:"source_revision"`
+		Rate           int    `json:"rate_hz"`
+		Hits           []warp.Hit
+		Map            string
+		Peaks          []float32
+	}
+	args := url.Values{"clip": {c.Name}, "grid": {"1/8"}, "strength": {"100"}}
+	err := s.backend.call(ctx.Request.Context(), http.MethodGet, "/api/clip/transients?"+args.Encode(), nil, &data)
+	if err != nil {
+		return gosx.El("p", gosx.Attrs(gosx.Attr("role", "alert")), gosx.Text("Could not analyze "+c.Name+". "+err.Error()))
+	}
+	frames := c.EndFrame - c.StartFrame
+	m, err := warp.Parse(data.Map, frames)
+	if err != nil || data.Revision != v.Revision || data.SourceRevision != v.SourceRevision || data.Rate <= 0 {
+		return gosx.El("p", gosx.Text("Refresh Studio to analyze the saved region."))
+	}
+	tempo := int(v.Project.TempoMilli)
+	beats := float64(m.Duration()) * float64(tempo) / (float64(data.Rate) * 60000)
+	format := func(n int64) string { return strconv.FormatInt(n, 10) }
+	var sources []int64
+	var detected []string
+	for _, h := range data.Hits {
+		detected = append(detected, format(h.Source))
+		if h.Source > 0 {
+			sources = append(sources, h.Source)
+		}
+	}
+	for _, point := range m[1 : len(m)-1] {
+		sources = append(sources, point.Source)
+	}
+	slices.Sort(sources)
+	sources = slices.Compact(sources)
+	var peakPath strings.Builder
+	for i, p := range data.Peaks {
+		size := max(0.5, min(37.0, float64(p)*41))
+		x := float64(i) * 1000 / float64(len(data.Peaks))
+		fmt.Fprintf(&peakPath, "M%.2f %.2fv%.2f", x, 50-size, 2*size)
+	}
+	nodes := []gosx.Node{gosx.El("svg", gosx.Attrs(gosx.Attr("viewBox", "0 0 1000 100"), gosx.Attr("preserveAspectRatio", "none"), gosx.Attr("aria-hidden", "true")), gosx.El("path", gosx.Attrs(gosx.Attr("d", peakPath.String()))))}
+	// The precise map remains editable when many attacks share a screen pixel.
+	for i, src := range sources {
+		if i >= 256 {
+			break
+		}
+		pos := m.Frame(src)
+		_, pinned := slices.BinarySearchFunc(m, src, func(p warp.Point, n int64) int { return int(p.Source - n) })
+		nodes = append(nodes, gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("class", "warp-pin"), gosx.Attr("style", fmt.Sprintf("left:%.6f%%", 100*float64(pos)/float64(m.Duration()))), gosx.Attr("aria-label", "Move frame "+format(src)), gosx.Attr("aria-pressed", strconv.FormatBool(pinned)), gosx.Attr("data-warp-pin", format(src)), gosx.Attr("title", fmt.Sprintf("Frame %d → %d", src, pos)))))
+	}
+	info := fmt.Sprintf("%d attacks · %g BPM · %d Hz", len(data.Hits), float64(tempo)/1000, data.Rate)
+	if len(sources) > 256 {
+		info += " · first 256 handles shown"
+	}
+	form := func(children ...gosx.Node) gosx.Node {
+		fields := []gosx.Node{hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("pattern", c.Name), hidden("action", "warp-clip")}
+		return ui.Form(ui.FormProps{Action: "/__actions/clip", CSRF: csrf, Revision: v.Revision, ReturnTo: path, Class: "action-form warp-form"}, append(fields, children...)...)
+	}
+	cutsForm := gosx.Fragment()
+	if placement != "" && v.Project.Arrange != nil {
+		cuts, err := project.TransientCuts(v.Project, c, placement, data.Rate, data.Hits)
+		if err == nil && len(cuts) > 0 {
+			var options []gosx.Node
+			for i, cut := range cuts {
+				label := fmt.Sprintf("%s · %d frames before hit", placementPosition(v.Project.MeterMap(), cut.Tick), cut.LeadFrames)
+				if cut.LeadFrames == 0 {
+					label = placementPosition(v.Project.MeterMap(), cut.Tick) + " · on hit"
+				}
+				options = append(options, gosx.El("option", gosx.Attrs(gosx.Attr("value", format(cut.Tick))), gosx.Text(fmt.Sprintf("%d · %s", i+1, label))))
+			}
+			for _, place := range v.Project.Arrange.Placements {
+				if place.ID != placement {
+					continue
+				}
+				cutsForm = ui.Form(ui.FormProps{Action: "/__actions/split-placement", CSRF: csrf, Revision: v.Revision, ReturnTo: target, Class: "action-form warp-form"},
+					hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("name", place.ID), targetField(placementTargetKey(place)),
+					field("Attack in saved placement", gosx.El("select", gosx.Attrs(gosx.Attr("name", "at_tick")), gosx.Fragment(options...))),
+					submit("", "", "Split at attack"))
+				break
+			}
+		}
+	}
+	reset := gosx.Fragment()
+	if c.Warp != "" {
+		reset = form(hidden("warpMap", "off"), submit("", "", "Reset warp"))
+	}
+	button := func(name, label string) gosx.Node {
+		return gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("data-warp-"+name)), gosx.Text(label))
+	}
+	return gosx.El("section", gosx.Attrs(gosx.Attr("id", "clip-warp"), gosx.Attr("class", "clip-warp"), gosx.Attr("data-frames", format(frames)), gosx.Attr("data-rate", strconv.Itoa(data.Rate)), gosx.Attr("data-tempo", strconv.Itoa(tempo)), gosx.Attr("data-hits", strings.Join(detected, ","))),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "warp-heading")), gosx.El("strong", gosx.Text("Warp · "+c.Name)), gosx.El("span", gosx.Text(info)), gosx.El("a", gosx.Attrs(gosx.Attr("href", target)), gosx.Text("Close"))),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "warp-wave")), gosx.Fragment(nodes...)),
+		gosx.El("p", gosx.Text("Drag a marker or use ← → to move it by 1 ms. Delete releases a pin. The waveform shows the original region.")),
+		gosx.El("div", gosx.Attrs(gosx.Attr("class", "warp-tools")),
+			field("Grid", selectInput("warpGrid", "1/8", []string{"1/1", "1/2", "1/4", "1/8", "1/16", "1/32"})),
+			field("Strength (%)", wholeInput("warpStrength", 100, 0, 100)), button("snap", "Preview snap"),
+			field("Beats", numberInput("warpBeats", strconv.FormatFloat(beats, 'f', 5, 64), "0.00001", "1000000")), button("stretch", "Fit length")),
+		gosx.El("output", gosx.Attrs(gosx.Attr("role", "status"), gosx.BoolAttr("data-warp-status")), gosx.Text(fmt.Sprintf("%.3f seconds · Changes affect all uses of this clip.", float64(m.Duration())/float64(data.Rate)))),
+		form(field("Source → target frames", textInput("warpMap", m.String())), submit("", "", "Save warp")), reset, cutsForm)
+}

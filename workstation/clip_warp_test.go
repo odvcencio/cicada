@@ -1,0 +1,65 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"m31labs.dev/cicada/project"
+	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/server"
+)
+
+func TestWarpEditorRevisions(t *testing.T) {
+	calls := 0
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/api/clip/transients" || r.URL.Query().Get("clip") != "pulse" {
+			t.Error(r.URL)
+		}
+		w.Write([]byte(`{"revision":"a","source_revision":"b","rate_hz":48000,"hits":[{"source":10500}],"map":"10500:12000,48000:60000","peaks":[0.1,0.5,0.2]}`))
+	}))
+	defer backend.Close()
+	b, err := newBackend(backend.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &studioApp{backend: b}
+	v := workspace{Project: &project.Project{TempoMilli: 120000}, Revision: "a", SourceRevision: "b", Generation: "1"}
+	clip := project.Clip{Name: "pulse", StartFrame: 1000, EndFrame: 49000, Warp: "10500:12000,48000:60000"}
+	ctx := &server.Context{Request: httptest.NewRequest("GET", "/studio?placement=take&warp=pulse", nil)}
+	render := func(id string) string { return gosx.RenderHTML(s.clipWarpEditor(ctx, v, "csrf", clip, id)) }
+	if !strings.Contains(render("another"), "Edit warp") || calls != 0 {
+		t.Fatal("analyzed collapsed clip")
+	}
+	html := render("take")
+	for _, want := range []string{`data-warp-pin="10500"`, `left:20.000000%`, "Reset warp", `value="10500:12000,48000:60000"`} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("missing %q in %s", want, html)
+		}
+	}
+	v.SourceRevision = "stale"
+	if !strings.Contains(render("take"), "Refresh Studio") {
+		t.Fatal("stale analysis accepted")
+	}
+	env, ok := buildClipHandleEnvelope(v.Project, project.Placement{}, clip, 48000)
+	if !ok || env.RegionFrames != 60000 || env.StartFrame != 1000 || env.EndFrame != 49000 {
+		t.Fatalf("warp envelope %+v", env)
+	}
+}
+
+func TestWarpAction(t *testing.T) {
+	address, client, edits := testApp(t)
+	csrf := tokenFromPage(t, getPage(t, client, address+"/?panel=code"))
+	form := url.Values{"csrf_token": {csrf}, "revision": {"current"}, "generation": {"0"}, "action": {"warp-clip"}, "pattern": {"pulse"}, "warpMap": {" 48000:60000 "}, "__gosx_return_to": {"/?panel=takes&clip=pulse"}}
+	response := post(t, client, address+"/__actions/clip", form, false, address)
+	if response.StatusCode != 303 || len(*edits) != 1 || (*edits)[0]["warpMap"] != "48000:60000" || (*edits)[0]["pattern"] != "pulse" {
+		t.Fatal(response.StatusCode, *edits)
+	}
+	form.Set("revision", "old")
+	if post(t, client, address+"/__actions/clip", form, true, address).StatusCode != 409 {
+		t.Fatal("stale warp accepted")
+	}
+}

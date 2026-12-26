@@ -1,0 +1,103 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const hash = (input: Buffer | string) => crypto.createHash('sha256').update(input).digest('hex');
+
+if (process.argv[2] === '--write-fixture') {
+  const file = process.argv[3];
+  const wav = Buffer.alloc(44 + 48000 * 4);
+  wav.write('RIFF'); wav.writeUInt32LE(wav.length-8, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(2,22);
+  wav.writeUInt32LE(48000,24); wav.writeUInt32LE(192000,28);
+  wav.writeUInt16LE(4,32); wav.writeUInt16LE(16,34); wav.write('data',36); wav.writeUInt32LE(wav.length-44,40);
+  for (const at of [0,10400,24200,34000]) {
+    for (let i=0;i<7100;i++) {
+      const v = Math.round(31000 * Math.exp(-i/1870) * Math.cos(i*.09));
+      wav.writeInt16LE(v,44+(at+i)*4);
+      wav.writeInt16LE(-v,46+(at+i)*4);
+    }
+  }
+  fs.writeFileSync(path.join(path.dirname(file),'test.wav'),wav,{flag:'wx'});
+  fs.writeFileSync(file,`cicada 2
+tempo 120
+asset raw "test.wav" { sha256 = "`+hash(wav)+`" format = wav frames = 48000 rate = 48000Hz channels = 2 }
+clip pulse raw { start = 0frames end = 48000frames }
+track mic audio {}
+arrange { place take mic pulse { at = 0ticks length = 3840ticks } }
+`,{flag:'wx'});
+  process.exit(0);
+}
+
+test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, async t => {
+  const base=process.env.CICADA_STUDIO_URL, file=process.env.CICADA_WARP_SCORE;
+  assert.equal(new URL(base).hostname,'127.0.0.1'); assert(path.isAbsolute(file));
+  const {chromium}=require(process.env.CICADA_PLAYWRIGHT_MODULE || 'playwright');
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CICADA_CHROME_PATH,args:['--no-sandbox','--mute-audio']});
+  t.after(()=>browser.close(),{timeout:10000});
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  page.setDefaultTimeout(13000);
+  const evidence=process.env.CICADA_WARP_EVIDENCE;
+  const read=()=>fs.readFileSync(file,'utf8'), original=read();
+  const capture=async (name:string,node:any)=>{
+    if(evidence) await node.screenshot({path:path.join(evidence,name+'.png'),animations:'disabled'});
+  };
+  const open=async (query:string)=>{
+    await page.goto(new URL('/studio?tab=arrange&placement=take'+query,base).href);
+    await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
+  };
+  try {
+    await open('');
+    await page.locator('#placement-take').getByRole('link',{name:'Warp audio'}).click();
+    const panel=page.locator('#clip-warp');
+    await panel.waitFor();
+    const map=panel.locator('input[name=warpMap]').first();
+    const marker=panel.locator('[data-warp-pin="10400"]');
+    const button=(name:string)=>panel.getByRole('button',{name,exact:true});
+    assert.equal(await map.inputValue(),'48000:48000');
+    await marker.press('ArrowRight');
+    assert.equal(await map.inputValue(),'10400:10448,48000:48000');
+    await marker.press('Delete');
+    assert.equal(await map.inputValue(),'48000:48000');
+    const box=await marker.boundingBox();
+    await page.mouse.move(box.x+7,box.y+22);
+    await page.mouse.down(); await page.mouse.move(box.x+32,box.y+22,{steps:4});await page.mouse.up();
+    assert.match(await map.inputValue(),/^10400:1\d{4},/);
+    await marker.press('Delete');
+    await button('Preview snap').click();
+    assert.equal(await map.inputValue(),'10400:12000,24200:24000,34000:36000,48000:48000');
+    await capture('snap',panel);
+    await panel.locator('[name=warpBeats]').fill('2.5');
+    await button('Fit length').click();
+    const proposed='10400:15000,24200:30000,34000:45000,48000:60000';
+    assert.equal(await map.inputValue(),proposed);
+    assert.equal(read(),original);
+    await button('Save warp').click();
+    const waitForSource=async (done:(s:string)=>boolean)=>{
+      const end=Date.now()+12000;
+      while(Date.now()<end){if(done(read())) return;await page.waitForTimeout(60);}
+      assert.fail('expected score change, got '+read());
+    };
+    await waitForSource(s=>s.includes('warp = "'+proposed+'"'));
+    await open('&warp=pulse');
+    assert.equal(await map.inputValue(),proposed);
+    await page.setViewportSize({width:1040,height:820});
+    await capture('saved',panel);
+    assert.ok(await panel.evaluate((el:HTMLElement)=>el.scrollWidth<=el.clientWidth+1));
+    await page.locator('#undo-form button').click();
+    await waitForSource(s=>s===original);
+    await open('&warp=pulse');
+    assert.equal(await panel.locator('[name=at_tick]').inputValue(),'416');
+    await button('Split at attack').click();
+    await waitForSource(s=>s.includes('416ticks') && s.includes('10400frames'));
+    await open('');
+    await page.locator('#undo-form button').click();
+    await waitForSource(s=>s===original);
+  } catch (err) {
+    console.log(page.url(),(await page.locator('body').innerText()).split('\n').filter((line:string)=>/warp|error|refus|invalid|failed/i.test(line)).slice(0,16));
+    await capture('failure',page);
+    throw err;
+  }
+});

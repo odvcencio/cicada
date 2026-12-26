@@ -91,7 +91,7 @@ func findProjectClip(p *project.Project, name string) (project.Clip, int, bool) 
 // buildClipHandleEnvelope computes normalized timeline SVG coordinates for an
 // audio placement's clip fades and gain using the project's MeterMap and TempoMap.
 func buildClipHandleEnvelope(p *project.Project, placement project.Placement, clip project.Clip, rateHz int) (clipHandleEnvelope, bool) {
-	regionFrames := clip.EndFrame - clip.StartFrame
+	regionFrames := clip.PlaybackFrames()
 	if p == nil || regionFrames <= 0 {
 		return clipHandleEnvelope{}, false
 	}

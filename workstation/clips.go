@@ -50,7 +50,7 @@ func (s *studioApp) audioClips(ctx *server.Context, v workspace, csrf string) go
 		}
 		length := fmt.Sprintf("%d source frames", clip.EndFrame-clip.StartFrame)
 		if rate > 0 {
-			length = fmt.Sprintf("%.3f seconds · %d Hz", float64(clip.EndFrame-clip.StartFrame)/float64(rate), rate)
+			length = fmt.Sprintf("%.3f seconds · %d Hz", float64(clip.PlaybackFrames())/float64(rate), rate)
 		}
 		form := func(children ...gosx.Node) gosx.Node {
 			return ui.Form(ui.FormProps{Action: "/__actions/clip", CSRF: csrf, Revision: v.Revision, ReturnTo: "/?panel=takes&clip=" + url.QueryEscape(clip.Name), Class: "action-form"}, append([]gosx.Node{hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("pattern", clip.Name)}, children...)...)
@@ -63,7 +63,7 @@ func (s *studioApp) audioClips(ctx *server.Context, v workspace, csrf string) go
 		if len(tracks) > 0 && len(scenes) > 0 {
 			assign = form(hidden("action", "clip-bind"), field("Scene", selectInput("scene", "", scenes)), field("Audio track", selectInput("track", "", tracks)), submit("", "", "Place clip in scene"))
 		}
-		rows = append(rows, gosx.El("details", gosx.Attrs(gosx.Attr("class", "arrangement-block"), gosx.Attr("open", ctx.Request.URL.Query().Get("clip") == clip.Name)), gosx.El("summary", gosx.Text(clip.Name+" · "+length)), gosx.El("p", gosx.Text("Asset: "+clip.Asset+". Region edits preserve the recorded file. Undo restores the previous region.")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields")), settings, assign)))
+		rows = append(rows, gosx.El("details", gosx.Attrs(gosx.Attr("class", "arrangement-block"), gosx.Attr("open", ctx.Request.URL.Query().Get("clip") == clip.Name)), gosx.El("summary", gosx.Text(clip.Name+" · "+length)), gosx.El("p", gosx.Text("Asset: "+clip.Asset+". Region edits preserve the recorded file. Undo restores the previous region.")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields")), settings, assign), s.clipWarpEditor(ctx, v, csrf, clip, "")))
 	}
 	return ui.Panel(ui.PanelProps{ID: "audio-clips", Title: "Audio tracks and clips", Description: "Recorded takes play through the native mixer and Tymbal. Clips play once from their source region; keep continues playback and off releases it."}, gosx.Fragment(rows...))
 }

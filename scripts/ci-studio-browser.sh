@@ -38,7 +38,7 @@ shard_segments() {
 	1) echo "print_sources structure_controls placements performance_pitch performance_sources placement_commands keep_in_song track_rename split_placement code_recovery pattern_machine portable_midi macro_controls preset_save" ;;
 	2) echo "pattern_song precision first_song silent_scene_create gestures portable_song sound_context continuity modulation_source collaboration columns midi_pickup shared_capture vocals vocal_levels vocal_studio dock_fit" ;;
 	3) echo "owner_session chrome_gpu_raster page_stall scene_launch_keys pattern_grid tempo_editor recording_sources autoscroll arrangement_sources solo_clock mixer_strips navigation sampler_waveform export_sources library_recording midi_binding studio_edits recording_setup recording_levels meter_performance performance production amp_automation" ;;
-	4) echo "shutdown_proof live_write grid_sources shell direct_variation placement_variation editor performance_time startup scene_blocks wingbeat tempo_clock export_stems chorus add_insert observation_clock note_editor engine_requests" ;;
+	4) echo "shutdown_proof live_write grid_sources shell direct_variation placement_variation editor performance_time startup scene_blocks wingbeat tempo_clock export_stems chorus add_insert clip_warp observation_clock note_editor engine_requests" ;;
 	*) echo "unknown shard: $1" >&2; return 1 ;;
 	esac
 }
@@ -54,7 +54,7 @@ portable_segments=(
 	mixer_strips navigation sampler_waveform export_sources library_recording
 	recording_setup recording_levels meter_performance performance production amp_automation shutdown_proof
 	live_write grid_sources shell direct_variation placement_variation editor performance_time
-	startup wingbeat tempo_clock export_stems chorus add_insert observation_clock
+	startup wingbeat tempo_clock export_stems chorus add_insert clip_warp observation_clock
 	engine_requests
 )
 linux_only_segments=(
@@ -99,6 +99,7 @@ segment_runs() {
 	modulation_source) echo modulation-source ;;
 	chorus) echo chorus ;;
 	add_insert) echo add-insert ;;
+	clip_warp) echo clip-warp ;;
 	pattern_machine) echo pattern-machine ;;
 	shell) echo shell ;;
 	mixer_strips) echo mixer-strips ;;
@@ -466,6 +467,15 @@ seg_modulation_source() { # 5 s
 	node workstation/browser/modulation-source.test.cjs --write-fixture "$CICADA_MODULATION_SCORE"
 	start_studio "$CICADA_MODULATION_SCORE" build/studio-modulation-server.log /
 	run_suite modulation-source make test-studio-modulation-source | tee build/studio-modulation-report.txt
+	stop_studio
+}
+
+seg_clip_warp() {
+	mkdir -p "$browser_root/clip-warp"
+	export CICADA_WARP_SCORE="$browser_root/clip-warp/main.cicada"
+	node workstation/browser/clip-warp.test.cts --write-fixture "$CICADA_WARP_SCORE"
+	start_studio "$CICADA_WARP_SCORE" build/studio-clip-warp-server.log /
+	run_suite clip-warp node --test workstation/browser/clip-warp.test.cts | tee build/studio-clip-warp-report.txt
 	stop_studio
 }
 

@@ -455,6 +455,9 @@ func (s *studioApp) actions() map[string]action.Handler {
 		},
 		"clip": s.mutation("/api/clip", func(f map[string]string) (any, error) {
 			payload := map[string]any{"revision": f["revision"], "action": f["action"], "pattern": f["pattern"], "newName": f["newName"], "scene": f["scene"], "track": f["track"]}
+			if f["action"] == "warp-clip" {
+				payload["warpMap"] = strings.TrimSpace(f["warpMap"])
+			}
 			if f["action"] == "clip-settings" {
 				settings := map[string]any{}
 				for _, name := range []string{"start", "end", "fadeIn", "fadeOut"} {

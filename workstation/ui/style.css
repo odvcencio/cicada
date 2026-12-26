@@ -1261,6 +1261,26 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .placement-clip-settings { margin:8px 0; }
 .placement-clip-settings > summary { cursor:pointer; color:var(--mint); font-size:13px; padding:5px 0; }
 
+/* Clip timing. The waveform stays in source time as the handles move. */
+.clip-warp { display:grid; gap:9px; min-width:0; padding:14px; margin:10px 0; border:1px solid var(--border); border-radius:6px; background:var(--panel); }
+.clip-warp .warp-heading,.clip-warp .warp-tools,.clip-warp .warp-form { display:flex; align-items:end; gap:8px 12px; flex-wrap:wrap; min-width:0; }
+.clip-warp .warp-heading { align-items:center; }
+.clip-warp .warp-heading strong { color:var(--mint); font-size:14px; }
+.clip-warp .warp-heading a { margin-left:auto; }
+.clip-warp .warp-heading span,.clip-warp output { font:12px ui-monospace,monospace; font-variant-numeric:tabular-nums; }
+.clip-warp output { color:var(--amber); }
+.clip-warp p,.clip-warp .warp-heading span { font-size:12px; color:var(--muted); margin:0; }
+.clip-warp .warp-wave { position:relative; height:114px; margin:4px 5px; background:linear-gradient(transparent 49%,var(--border) 50%,transparent 51%),repeating-linear-gradient(90deg,var(--border) 0 1px,transparent 1px 12.5%),var(--bg); }
+.clip-warp .warp-wave svg { display:block; width:100%; height:100%; stroke:var(--mint); stroke-width:1.7; opacity:.84; }
+.clip-warp .warp-wave .warp-pin { position:absolute; top:0; bottom:0; width:14px; min-width:0; min-height:0; padding:0; margin:0; border:none; transform:translateX(-50%); background:transparent; color:var(--text); cursor:ew-resize; touch-action:none; }
+.clip-warp .warp-pin::before { content:""; position:absolute; inset:0 auto 0 50%; width:1px; background:currentColor; }
+.clip-warp .warp-pin::after { content:""; position:absolute; inset:0 1px auto; height:11px; background:currentColor; clip-path:polygon(0 0,100% 0,100% 55%,50% 100%,0 55%); }
+.clip-warp .warp-pin[aria-pressed=true],.clip-warp .warp-pin:hover,.clip-warp .warp-pin:focus-visible { color:var(--amber); z-index:1; }
+.clip-warp .warp-pin:focus-visible { outline:2px solid var(--amber); outline-offset:1px; }
+.clip-warp .warp-tools .field { min-width:0; width:105px; }
+.clip-warp .warp-form .field { min-width:0; flex:1 1 175px; }
+.clip-warp .warp-form input { width:100%; min-width:0; font:12px ui-monospace,monospace; }
+
 /* Clip dock: the pattern list, one tool row, then the grid. The dock bar
    already names the pattern, so the panel's own heading is for screen readers. */
 .shell #detail-panel-clip #patterns { margin:0; padding:0; border:0; border-radius:0; background:none; }

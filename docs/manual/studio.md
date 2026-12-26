@@ -157,6 +157,34 @@ transcription follow the score's `MeterMap` directly, so non-4/4 meters such as
 `3/4`, `5/4`, `6/8`, and `7/8` keep exact bar lengths and grid positions across
 every Studio surface.
 
+### Warp audio and split at attacks
+
+1. In Arrange, open an audio placement and choose **Warp audio**. For an
+   unplaced clip, open **Audio tracks and clips** in Takes. Analysis reads
+   the trimmed region in playback order, including reverse.
+2. Drag an attack marker, or focus it and press Left or Right to move it
+   by 1 ms. Hold Shift for one frame. Delete releases a pin. The original
+   waveform stays in place so you can see how far each marker moved.
+3. To align several hits, set **Grid** and **Strength** and choose
+   **Preview snap**. The grid starts at the clip start and uses the initial
+   song tempo. Pinned markers stay put. A skipped hit follows the line
+   between neighboring pins. To change the duration, enter **Beats** and
+   choose **Fit length**. For exact edits, enter [frame pairs](agents.md#warp-a-clip-without-rewriting-its-audio).
+4. Choose **Save warp**. One Undo restores the previous map. The recording
+   stays untouched. Every use of this clip shares the new timing. A longer
+   clip may need a longer placement. Use **Reset warp** before trimming.
+5. To slice a saved placement, choose an attack and **Split at attack**.
+   The split uses the last whole tick at or before the attack. The picker
+   shows how many frames early it falls. Save timing changes before slicing.
+
+Each interval can last half to twice its source duration. Warping uses the
+asset sample rate up to 192 kHz. Native playback prepares long warps in
+private temporary storage before starting. Portable images keep the audio
+in their existing resident budget. The first 256 handles appear on the
+waveform. The exact map and grid controls cover the full clip.
+
+### Clip fades and gain
+
 Audio clip blocks on the Arrange timeline render SVG fade-in and fade-out
 envelope curves alongside a horizontal unity-referenced clip-gain bar. Drag the
 top-left or top-right corner fade handles, or drag the clip-gain bar vertically

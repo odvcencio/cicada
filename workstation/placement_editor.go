@@ -281,6 +281,9 @@ func (s *studioApp) placementEditors(ctx *server.Context, v workspace, csrf stri
 		var clipSettings gosx.Node = gosx.Fragment()
 		if !patternPlacement {
 			clipSettings = placementClipSettingsEditor(p, v, csrf, placement)
+			if clip, _, ok := findProjectClip(p, placement.Content); ok {
+				clipSettings = gosx.Fragment(clipSettings, s.clipWarpEditor(ctx, v, csrf, clip, placement.ID))
+			}
 		}
 		editors = append(editors, gosx.El("details", attrs, gosx.El("summary", gosx.El("strong", gosx.Text(placement.ID)), gosx.El("span", gosx.Text(fmt.Sprintf("%s · %s → %s", placement.Track, placementPosition(v.Project.MeterMap(), placement.AtTick), placementPosition(v.Project.MeterMap(), placement.AtTick+placement.LengthTicks))))),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields")), update),
