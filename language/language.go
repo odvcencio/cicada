@@ -30,7 +30,9 @@ var (
 
 type compiled struct {
 	lang       *gts.Language
+	parsers    *gts.ParserPool
 	highlights *gts.Query
+	indexed    highlightQuery
 	locals     *gts.Query
 }
 
@@ -48,10 +50,12 @@ func load() (*compiled, error) {
 		if compileErr != nil {
 			return
 		}
+		queries.parsers = gts.NewParserPool(queries.lang)
 		if queries.highlights, compileErr = gts.NewQuery(HighlightsQuery, queries.lang); compileErr != nil {
 			compileErr = fmt.Errorf("highlights.scm: %w", compileErr)
 			return
 		}
+		queries.indexed = indexHighlights(queries.highlights, HighlightsQuery, queries.lang)
 		if queries.locals, compileErr = gts.NewQuery(LocalsQuery, queries.lang); compileErr != nil {
 			compileErr = fmt.Errorf("locals.scm: %w", compileErr)
 		}
@@ -84,7 +88,7 @@ func parse(src []byte) (*gts.Tree, *compiled, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	tree, err := gts.NewParser(q.lang).Parse(src)
+	tree, err := q.parsers.Parse(src)
 	if err != nil {
 		tree.Release()
 		return nil, nil, err
