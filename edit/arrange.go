@@ -125,7 +125,7 @@ func editClipPlacement(ctx *Context, intent Intent) error {
 			return err
 		}
 		position := FormatPosition(ctx.MeterMap(), in.AtTick)
-		if updated, err = notation.SetPlacementField(ctx.MeterMap(), source, placement.ID, "at", position); err != nil {
+		if updated, err = setClipTime(ctx, source, file, placement.ID, "at", position); err != nil {
 			return err
 		}
 		label = fmt.Sprintf("Clip %s moved to %s", placement.ID, position)
@@ -135,7 +135,7 @@ func editClipPlacement(ctx *Context, intent Intent) error {
 			return err
 		}
 		length := FormatLength(ctx.MeterMap(), placement.AtTick, in.LengthTicks)
-		if updated, err = notation.SetPlacementField(ctx.MeterMap(), source, placement.ID, "length", length); err != nil {
+		if updated, err = setClipTime(ctx, source, file, placement.ID, "length", length); err != nil {
 			return err
 		}
 		label = fmt.Sprintf("Clip %s resized to %s", placement.ID, length)
