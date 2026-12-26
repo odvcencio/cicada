@@ -88,9 +88,9 @@ func WarpWindow(ctx context.Context, rate int, points warp.Map, from, to int64, 
 	var attacks []Anchor
 	if !identity {
 		start = 0
-		// Include all possible reads of the last grain (10 ms search,
-		// 40 ms window) and a complete peak window beyond it.
-		through := min(c.SourceFrames, points.Source(to)+int64(rate/16))
+		// Include the last grain's entire search, window and one extra
+		// 2 ms peak window, even for the widest bass search.
+		through := min(c.SourceFrames, points.Source(to)+int64(rate*(bassRadius+4)/100+rate/500+2))
 		hits, err := Detect(ctx, rate, through, read, 1<<17)
 		if err != nil {
 			return err
@@ -148,10 +148,13 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 		return nil
 	}
 	hop := max(32, c.Rate/100)
-	grain, search := 4*hop, hop
+	grain, maxSearch := 4*hop, hop
+	if stereo {
+		maxSearch = bassRadius * hop
+	}
 	acc, weight := make([]float64, grain), make([]float64, grain)
-	window, cache := make([]float64, grain), make([]float32, grain+2*search)
-	accR, cacheR := make([]float64, grain), make([]float32, len(cache))
+	window, buf := make([]float64, grain), make([]float32, grain+2*maxSearch)
+	accR, bufR := make([]float64, grain), make([]float32, len(buf))
 	output, outputR := make([]float32, hop), make([]float32, hop)
 	for i := range window {
 		s := detmath.Sin(math.Pi * (float64(i) + .5) / float64(grain))
@@ -181,6 +184,11 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 		if at == boundary.Target {
 			expected = boundary.Source
 		}
+		search := hop
+		if stereo && at > boundary.Target && bassOverlap(c.Rate, acc[:grain-hop], accR, weight) {
+			search = maxSearch
+		}
+		cache, cacheR := buf[:grain+2*search], bufR[:grain+2*search]
 		base := expected - int64(search)
 		clear(cacheR)
 		clear(cache)
@@ -226,24 +234,25 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 			minimum++
 		}
 		if at > boundary.Target {
+			scan := func(lo, hi, step int) {
+				for start := max(0, lo); start <= min(2*search, hi); start += step {
+					if base+int64(start) < minimum || base+int64(start) >= end.Source {
+						continue
+					}
+					if v := score(start); v > bestScore {
+						best, bestScore = start, v
+					}
+				}
+			}
 			step := max(1, c.Rate/3000)
-			for start := 0; start <= 2*search; start += step {
-				if base+int64(start) < minimum || base+int64(start) >= end.Source {
-					continue
-				}
-				if v := score(start); v > bestScore {
-					best, bestScore = start, v
-				}
+			if search > hop {
+				// The wider search needs the same number of coarse probes.
+				scan(0, 2*search, bassRadius*step)
+				scan(best-bassRadius*step, best+bassRadius*step, step)
+			} else {
+				scan(0, 2*search, step)
 			}
-			center := best
-			for start := max(0, center-step); start <= min(2*search, center+step); start++ {
-				if base+int64(start) < minimum || base+int64(start) >= end.Source {
-					continue
-				}
-				if v := score(start); v > bestScore {
-					best, bestScore = start, v
-				}
-			}
+			scan(best-step, best+step, 1)
 		}
 		for j, w := range window {
 			acc[j] += float64(float64(cache[best+j]) * w)
@@ -267,6 +276,29 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 		clear(weight[grain-hop:])
 	}
 	return nil
+}
+
+// At 20 Hz the nearest phase match can be 25 ms away. Give slow waves
+// three 10 ms hops on each side, keeping the short search for sharp attacks.
+const bassRadius = 3
+
+// Compare the derivative energy with the signal energy in the overlap.
+// A sinusoid has an RMS slope of about 2πf times its RMS amplitude. Taking
+// adjacent differences, even at sparse positions, avoids aliasing a bright
+// sustained tone into the bass range.
+func bassOverlap(rate int, left, right, weight []float64) bool {
+	var power, slope float64
+	for j := 1; j < len(left); j += max(1, rate/6000) {
+		if min(weight[j], weight[j-1]) < 1e-6 {
+			continue
+		}
+		l, r := left[j]/weight[j], right[j]/weight[j]
+		dl, dr := l-left[j-1]/weight[j-1], r-right[j-1]/weight[j-1]
+		power += float64(l*l) + float64(r*r)
+		slope += float64(dl*dl) + float64(dr*dr)
+	}
+	cutoff := 2 * math.Pi * 110 / float64(rate)
+	return power > 1e-12 && slope < float64(cutoff*cutoff)*power
 }
 
 func finite(values []float32) error {
