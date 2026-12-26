@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"sync"
 
 	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/host/elastic"
@@ -19,9 +20,9 @@ func (s *WAVSource) RegionReader(c project.Clip) elastic.StereoReader {
 	frames := c.EndFrame - c.StartFrame
 	read := func(ctx context.Context, at int64, l, r []float32) error {
 		if !c.Reverse {
-			return s.ReadFrames(ctx, c.StartFrame+at, l, r)
+			return s.readWarpPage(ctx, c.StartFrame+at, l, r)
 		}
-		if err := s.ReadFrames(ctx, c.EndFrame-at-int64(len(l)), l, r); err != nil {
+		if err := s.readWarpPage(ctx, c.EndFrame-at-int64(len(l)), l, r); err != nil {
 			return err
 		}
 		slices.Reverse(l)
@@ -31,29 +32,46 @@ func (s *WAVSource) RegionReader(c project.Clip) elastic.StereoReader {
 	return cacheRegion(s.header.RateHz, frames, read)
 }
 
+// A group reads one microphone at a time. Borrow a larger decode
+// buffer only for a page miss, leaving the smaller fixed buffer of each
+// playback worker alone. One read covers a full page even for stereo floats.
+const maxWarpPage = 4096
+
+var warpScratch = sync.Pool{New: func() any { return new([maxWarpPage * 8]byte) }}
+
+func (s *WAVSource) readWarpPage(ctx context.Context, first int64, l, r []float32) error {
+	if len(l)*s.header.Channels*(s.header.BitDepth/8) <= len(s.buffer) {
+		return s.ReadFrames(ctx, first, l, r)
+	}
+	raw := warpScratch.Get().(*[maxWarpPage * 8]byte)
+	err := s.readFrames(ctx, first, l, r, raw[:])
+	warpScratch.Put(raw)
+	return err
+}
+
 // Analysis runs ahead of the grain search, which revisits most of the
 // previous window. Retain a quarter second of decoded PCM per track.
 // A page tag is published only after a successful decode. Readers are
 // owned by one render, so no lock is needed on hits or eviction.
 func cacheRegion(rate int, frames int64, read elastic.StereoReader) elastic.StereoReader {
-	const size = regionPage
-	count := max(1, min(int64((rate/4+size-1)/size), 1+(frames-1)/size))
-	c := &regionCache{frames: frames, count: count, read: read}
+	// Match the detector's 32 two-millisecond windows so its read-ahead
+	// and a backward search usually share four pages. Bound each read at
+	// high rates and allocate only the trim for a clip shorter than a page.
+	size := min(int64(maxWarpPage), max(1, int64(rate/500)*32), max(1, frames))
+	count := max(1, min((int64(rate/4)+size-1)/size, 1+(frames-1)/size))
+	c := &regionCache{frames: frames, count: count, size: size, read: read}
 	return c.readFrames
 }
 
-const regionPage = 1024
-
 type regionCache struct {
-	frames, count int64
-	read          elastic.StereoReader
-	tags          []int64
-	pcm           []float32
+	frames, count, size int64
+	read                elastic.StereoReader
+	tags                []int64
+	pcm                 []float32
 }
 
 func (c *regionCache) readFrames(ctx context.Context, at int64, l, r []float32) error {
-	const size = regionPage
-	frames, count := c.frames, c.count
+	frames, count, size := c.frames, c.count, c.size
 	if len(l) != len(r) || at < 0 || at > frames || int64(len(l)) > frames-at {
 		return fmt.Errorf("read outside clip region")
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -107,13 +108,13 @@ func BenchmarkWarpAudition(b *testing.B) {
 			if err := p.Render(b.Context(), 0, m.Duration(), tracks); err != nil {
 				b.Fatal(err)
 			}
-			for _, mode := range []string{"fresh-solo", "repeat-solo", "seek-solo", "repeat-all"} {
+			for _, mode := range []string{"fresh-solo", "repeat-solo", "seek-solo", "fresh-all", "repeat-all"} {
 				b.Run(mode, func(b *testing.B) {
 					b.ReportAllocs()
 					for b.Loop() {
 						reset()
 						plan, from := p, int64(0)
-						if mode == "fresh-solo" {
+						if mode == "fresh-solo" || mode == "fresh-all" {
 							plan, err = index.Prepare(m)
 							if err != nil {
 								b.Fatal(err)
@@ -121,7 +122,7 @@ func BenchmarkWarpAudition(b *testing.B) {
 						} else if mode == "seek-solo" {
 							from = m.Duration() - 4096
 						}
-						if mode == "repeat-all" {
+						if mode == "repeat-all" || mode == "fresh-all" {
 							err = plan.Render(b.Context(), from, m.Duration(), tracks)
 						} else {
 							err = plan.RenderSolo(b.Context(), from, m.Duration(), tracks, count-1)
@@ -173,6 +174,9 @@ func TestWarpRegionDecodeCache(t *testing.T) {
 		}
 		check(max(0, i-1440), 4800)
 	}
+	if calls > (frames+3071)/3072 {
+		t.Fatalf("48 kHz needs at most one read per 3,072 frames, got %d reads for %d frames", calls, frames)
+	}
 	if decoded != frames {
 		t.Fatalf("%d decode calls read %d frames, want %d", calls, decoded, frames)
 	}
@@ -185,6 +189,80 @@ func TestWarpRegionDecodeCache(t *testing.T) {
 	cancel()
 	if err := cached(ctx, frames-1, l[:1], r[:1]); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestWarpPageLookahead(t *testing.T) {
+	for _, rate := range []int{8000, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 192000} {
+		frames := int64(rate + 17)
+		hop, page := int64(rate/100), int64(rate/500*32)
+		decoded := int64(0)
+		read := cacheRegion(rate, frames, func(_ context.Context, at int64, l, r []float32) error {
+			if len(l) != len(r) || at != decoded || len(l) > maxWarpPage || at+int64(len(l)) > frames {
+				t.Fatalf("%d Hz: unexpected decode at %d of %d frames, next unread frame %d", rate, at, len(l), decoded)
+			}
+			decoded += int64(len(l))
+			return nil
+		})
+		l, r := make([]float32, 10*hop), make([]float32, 10*hop)
+		check := func(start, n int64) {
+			n = min(n, frames-start)
+			if err := read(t.Context(), start, l[:n], r[:n]); err != nil {
+				t.Fatal(rate, err)
+			}
+		}
+		var through int64
+		for pos := int64(0); pos < frames; pos += hop {
+			for through < min(frames, pos+int64(rate/10+rate/500+2)) {
+				check(through, page)
+				through += page
+			}
+			check(max(0, pos-3*hop), 10*hop)
+		}
+		if decoded != frames {
+			t.Fatalf("%d Hz: decoded %d frames, want %d", rate, decoded, frames)
+		}
+	}
+}
+
+type countedWarpReads struct {
+	io.ReaderAt
+	calls int
+}
+
+func (r *countedWarpReads) ReadAt(dst []byte, at int64) (int, error) {
+	r.calls++
+	return r.ReaderAt.ReadAt(dst, at)
+}
+
+func TestWarpPageReads(t *testing.T) {
+	const frames = 48000
+	for _, format := range [][2]int{{16, 1}, {24, 1}, {32, 1}, {32, 3}} {
+		s := decodeFixture(t, 2, format[0], format[1], frames)
+		want := make([]float32, frames*2)
+		if err := s.ReadFrames(t.Context(), 0, want[:frames], want[frames:]); err != nil {
+			t.Fatal(err)
+		}
+		reader := &countedWarpReads{ReaderAt: s.reader}
+		s.reader = reader
+		dst := make([]float32, frames*2)
+		for _, reverse := range []bool{false, true} {
+			reader.calls = 0
+			read := s.RegionReader(project.Clip{EndFrame: frames, Reverse: reverse})
+			if err := read(t.Context(), 0, dst[:frames], dst[frames:]); err != nil {
+				t.Fatal(err)
+			}
+			if reverse {
+				slices.Reverse(want[:frames])
+				slices.Reverse(want[frames:])
+			}
+			if !slices.Equal(dst, want) {
+				t.Fatalf("%v reverse %v: page output differs from direct decode", format, reverse)
+			}
+			if reader.calls != 16 {
+				t.Fatalf("%v reverse %v: %d reads for a second, want 16", format, reverse, reader.calls)
+			}
+		}
 	}
 }
 

@@ -90,6 +90,10 @@ func (s *WAVSource) Close() error {
 // ReadFrames decodes bounded chunks with cancellation checks between reads.
 // OS reads cannot always be interrupted; the render owner never waits on them.
 func (s *WAVSource) ReadFrames(ctx context.Context, first int64, left, right []float32) error {
+	return s.readFrames(ctx, first, left, right, s.buffer[:])
+}
+
+func (s *WAVSource) readFrames(ctx context.Context, first int64, left, right []float32, buffer []byte) error {
 	if len(left) != len(right) || first < 0 || first > s.header.Frames || int64(len(left)) > s.header.Frames-first {
 		return fmt.Errorf("invalid streamed PCM bounds")
 	}
@@ -99,16 +103,16 @@ func (s *WAVSource) ReadFrames(ctx context.Context, first int64, left, right []f
 	}
 	bytesPerSample := s.header.BitDepth / 8
 	stride := bytesPerSample * s.header.Channels
-	if stride == 0 {
+	if stride <= 0 || stride > len(buffer) {
 		return fmt.Errorf("invalid streamed PCM format")
 	}
-	blockFrames := len(s.buffer) / stride
+	blockFrames := len(buffer) / stride
 	for base := 0; base < len(left); {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		count := min(blockFrames, len(left)-base)
-		data := s.buffer[:count*stride]
+		data := buffer[:count*stride]
 		if _, err := reader.ReadAt(data, s.header.DataOffset+(first+int64(base))*int64(stride)); err != nil {
 			return err
 		}
