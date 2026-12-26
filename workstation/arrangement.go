@@ -349,8 +349,8 @@ func (s *studioApp) placementArrangement(ctx *server.Context, v workspace, csrf,
 			gosx.El("th", gosx.Attrs(gosx.Attr("scope", "row")), gosx.Text(placement.ID)),
 			gosx.El("td", gosx.Text(placement.Track)),
 			gosx.El("td", gosx.El("a", gosx.Attrs(gosx.Attr("href", href)), gosx.Text(placement.Content))),
-			gosx.El("td", gosx.Text(placementPosition(v.Project.MeterMap(), placement.AtTick))),
-			gosx.El("td", gosx.Text(placementPosition(v.Project.MeterMap(), placement.AtTick+placement.LengthTicks))),
+			gosx.El("td", gosx.Text(placementPosition(meterMap, placement.AtTick))),
+			gosx.El("td", gosx.Text(placementPosition(meterMap, placement.AtTick+placement.LengthTicks))),
 			gosx.El("td", gosx.Text(length))))
 	}
 	var headers []gosx.Node
@@ -360,7 +360,7 @@ func (s *studioApp) placementArrangement(ctx *server.Context, v workspace, csrf,
 	sections := p.Arrange.Sections(end)
 	var labels []string
 	for _, marker := range sections {
-		labels = append(labels, marker.ID+" "+placementPosition(v.Project.MeterMap(), marker.AtTick))
+		labels = append(labels, marker.ID+" "+placementPosition(meterMap, marker.AtTick))
 	}
 	var markerList gosx.Node
 	if len(labels) > 0 {

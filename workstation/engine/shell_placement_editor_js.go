@@ -13,7 +13,7 @@ import (
 // Studio gestures submit the same forms as the placement inspector. GoSX owns
 // pending/error state and managed returns; no second save queue or polling
 // workspace engine is mounted in the shell.
-func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
+func bindShellPlacementEditor(host enginewasm.Context, root js.Value, fields *placementFields) func() {
 	document := js.Global().Get("document")
 	status := func(message string) {
 		node := root.Call("querySelector", "[data-placement-edit-status]")
@@ -25,7 +25,7 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
 		reason := ""
 		arrange := root.Call("querySelector", "#view-panel-arrange")
 		switch {
-		case !root.Get("isConnected").Bool(), !workspacePresent(arrange), arrange.Get("hidden").Bool():
+		case !root.Get("isConnected").Bool(), workspaceAttr(root, "data-score-focused") == "true", !workspacePresent(arrange), arrange.Get("hidden").Bool():
 			return true
 		case nativeCapture.Get().State.Active != "":
 			reason = "Finish recording before changing or opening placements."
@@ -102,87 +102,93 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
 	}
 	u.open = func(block js.Value) bool { return openPlacement(block, false) }
 	u.placementEdit = func(block js.Value, field string, value int64) {
-		if blocked() {
-			return
-		}
-		id := workspaceAttr(block, "data-placement-block")
-		if inspector := placementInspector(root, id); workspacePresent(inspector) {
-			form := inspector.Call("querySelector", "form")
-			control := workspaceField(form, field)
-			submit := form.Call("querySelector", "button[type=submit]")
-			if !workspacePresent(control) || !workspacePresent(submit) {
+		fields.withBlock(block, func() {
+			if blocked() {
 				return
 			}
-			// A prior rejected form may retain its fields. Read untouched
-			// values from the canonical block, not that rejected draft.
+			id := workspaceAttr(block, "data-placement-block")
+			if inspector := placementInspector(root, id); workspacePresent(inspector) {
+				form := inspector.Call("querySelector", "form")
+				control := workspaceField(form, field)
+				submit := form.Call("querySelector", "button[type=submit]")
+				if !workspacePresent(control) || !workspacePresent(submit) {
+					return
+				}
+				// A prior rejected form may retain its fields. Read untouched
+				// values from the canonical block, not that rejected draft.
+				for name, canonical := range map[string]string{
+					"track":   workspaceAttr(block, "data-placement-track"),
+					"content": workspaceAttr(block, "data-placement-content"),
+					"at":      workspaceAttr(block, "data-placement-at") + "ticks",
+					"length":  workspaceAttr(block, "data-placement-length") + "ticks",
+				} {
+					if input := workspaceField(form, name); workspacePresent(input) {
+						input.Set("value", canonical)
+					}
+				}
+				control.Set("value", strconv.FormatInt(value, 10)+"ticks")
+				focusControl := ".placement-select"
+				if active := document.Get("activeElement"); workspacePresent(active) && active.Call("hasAttribute", "data-placement-resize").Bool() {
+					focusControl = "[data-placement-resize]"
+				}
+				js.Global().Set(placementFocusKey, map[string]any{"id": id, "control": focusControl, "field": "data-placement-" + field, "value": strconv.FormatInt(value, 10)})
+				status("Saving " + id + "…")
+				form.Call("requestSubmit", submit)
+				return
+			}
+		})
+	}
+	u.placementCopy = func(block js.Value, at int64) {
+		fields.withBlock(block, func() {
+			if blocked() {
+				return
+			}
+			form, button, name := placementCopyForm(root, block)
+			if name == "" {
+				return
+			}
+			workspaceField(form, "newName").Set("value", name)
+			workspaceField(form, "at").Set("value", strconv.FormatInt(at, 10)+"ticks")
+			workspaceField(form, "__gosx_return_to").Set("value", placementCopyReturn(name))
+			js.Global().Set(placementFocusKey, map[string]any{"id": name, "control": ".placement-select", "field": "data-placement-at", "value": strconv.FormatInt(at, 10)})
+			status("Saving copy of " + workspaceAttr(block, "data-placement-block") + "…")
+			form.Call("requestSubmit", button)
+		})
+	}
+	u.placementClipEdit = func(block js.Value, fadeIn, fadeOut int64, gainDB float64) {
+		fields.withBlock(block, func() {
+			if blocked() {
+				return
+			}
+			form := findClipSettingsForm(root, block)
+			if !workspacePresent(form) {
+				return
+			}
+			submit := form.Call("querySelector", "button[type=submit]")
+			if !workspacePresent(submit) {
+				return
+			}
 			for name, canonical := range map[string]string{
-				"track":   workspaceAttr(block, "data-placement-track"),
-				"content": workspaceAttr(block, "data-placement-content"),
-				"at":      workspaceAttr(block, "data-placement-at") + "ticks",
-				"length":  workspaceAttr(block, "data-placement-length") + "ticks",
+				"start":   workspaceAttr(block, "data-clip-start"),
+				"end":     workspaceAttr(block, "data-clip-end"),
+				"fadeIn":  strconv.FormatInt(fadeIn, 10),
+				"fadeOut": strconv.FormatInt(fadeOut, 10),
+				"gainDB":  strconv.FormatFloat(gainDB, 'f', -1, 64),
 			} {
 				if input := workspaceField(form, name); workspacePresent(input) {
 					input.Set("value", canonical)
 				}
 			}
-			control.Set("value", strconv.FormatInt(value, 10)+"ticks")
+			id := workspaceAttr(block, "data-placement-block")
+			clipName := workspaceAttr(block, "data-clip-name")
 			focusControl := ".placement-select"
-			if active := document.Get("activeElement"); workspacePresent(active) && active.Call("hasAttribute", "data-placement-resize").Bool() {
-				focusControl = "[data-placement-resize]"
+			if active := document.Get("activeElement"); workspacePresent(active) && active.Call("hasAttribute", "data-clip-handle").Bool() {
+				focusControl = `[data-clip-handle="` + workspaceAttr(active, "data-clip-handle") + `"]`
 			}
-			js.Global().Set(placementFocusKey, map[string]any{"id": id, "control": focusControl, "field": "data-placement-" + field, "value": strconv.FormatInt(value, 10)})
-			status("Saving " + id + "…")
+			js.Global().Set(placementFocusKey, map[string]any{"id": id, "control": focusControl, "field": "data-clip-name", "value": clipName})
+			status("Saving " + clipName + "…")
 			form.Call("requestSubmit", submit)
-			return
-		}
-	}
-	u.placementCopy = func(block js.Value, at int64) {
-		if blocked() {
-			return
-		}
-		form, button, name := placementCopyForm(root, block)
-		if name == "" {
-			return
-		}
-		workspaceField(form, "newName").Set("value", name)
-		workspaceField(form, "at").Set("value", strconv.FormatInt(at, 10)+"ticks")
-		workspaceField(form, "__gosx_return_to").Set("value", placementCopyReturn(name))
-		js.Global().Set(placementFocusKey, map[string]any{"id": name, "control": ".placement-select", "field": "data-placement-at", "value": strconv.FormatInt(at, 10)})
-		status("Saving copy of " + workspaceAttr(block, "data-placement-block") + "…")
-		form.Call("requestSubmit", button)
-	}
-	u.placementClipEdit = func(block js.Value, fadeIn, fadeOut int64, gainDB float64) {
-		if blocked() {
-			return
-		}
-		form := findClipSettingsForm(root, block)
-		if !workspacePresent(form) {
-			return
-		}
-		submit := form.Call("querySelector", "button[type=submit]")
-		if !workspacePresent(submit) {
-			return
-		}
-		for name, canonical := range map[string]string{
-			"start":   workspaceAttr(block, "data-clip-start"),
-			"end":     workspaceAttr(block, "data-clip-end"),
-			"fadeIn":  strconv.FormatInt(fadeIn, 10),
-			"fadeOut": strconv.FormatInt(fadeOut, 10),
-			"gainDB":  strconv.FormatFloat(gainDB, 'f', -1, 64),
-		} {
-			if input := workspaceField(form, name); workspacePresent(input) {
-				input.Set("value", canonical)
-			}
-		}
-		id := workspaceAttr(block, "data-placement-block")
-		clipName := workspaceAttr(block, "data-clip-name")
-		focusControl := ".placement-select"
-		if active := document.Get("activeElement"); workspacePresent(active) && active.Call("hasAttribute", "data-clip-handle").Bool() {
-			focusControl = `[data-clip-handle="` + workspaceAttr(active, "data-clip-handle") + `"]`
-		}
-		js.Global().Set(placementFocusKey, map[string]any{"id": id, "control": focusControl, "field": "data-clip-name", "value": clipName})
-		status("Saving " + clipName + "…")
-		form.Call("requestSubmit", submit)
+		})
 	}
 	var bindings []workspaceEvent
 	listenTo := func(target js.Value, name string, fn func(js.Value)) {
@@ -196,7 +202,14 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
 		bindings = append(bindings, workspaceEvent{target, name, callback})
 	}
 	listen := func(name string, fn func(js.Value)) { listenTo(document, name, fn) }
+	listen("toggle", func(event js.Value) {
+		inspector := event.Get("target")
+		if workspaceAttr(inspector, "data-placement-inspector") != "" && inspector.Get("open").Bool() && u.owned(inspector) && workspacePresent(deferredPlacement(inspector)) {
+			go fields.load(inspector)
+		}
+	})
 	listen("pointerdown", func(event js.Value) {
+		fields.intent.Add(1)
 		// A later pointer action belongs to the user, even while a save waits.
 		js.Global().Set(placementFocusKey, js.Undefined())
 		u.placementPointerDown(event)
@@ -207,6 +220,7 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
 	listen("pointercancel", u.placementPointerCancel)
 	listen("lostpointercapture", u.placementPointerCancel)
 	listen("keydown", func(event js.Value) {
+		fields.intent.Add(1)
 		if event.Get("key").String() == "Tab" {
 			js.Global().Set(placementFocusKey, js.Undefined())
 		}
@@ -259,9 +273,13 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value) func() {
 	})
 	listen("change", u.placementViewChanged)
 	listen("visibilitychange", u.placementViewportChanged)
-	listenTo(js.Global(), "blur", u.placementViewportChanged)
+	listenTo(js.Global(), "blur", func(event js.Value) {
+		fields.intent.Add(1)
+		u.placementViewportChanged(event)
+	})
 	listenTo(js.Global(), "resize", u.placementViewportChanged)
 	listen("gosx:navigate", func(js.Value) {
+		fields.intent.Add(1)
 		u.clearPlacementDrag()
 		restorePlacementFocus(root)
 	})

@@ -17,6 +17,10 @@ import (
 // maxRegionRequest bounds the region list a request may name.
 const maxRegionRequest = 32
 
+// A closed placement inspector is a read-only fragment within center-arrange.
+// Never accept it as an edit region or advance it by a digest claim.
+const placementFieldsRegion = "placement-inspector"
+
 type regionRequest struct{ id, digest string }
 
 // parseRegionRequest reads "id:digest,id:digest". Every id must be a shell
@@ -115,7 +119,14 @@ func (s *studioApp) shellRegions(r *http.Request, location string, requested []r
 // stale regions, revealed regions and "Refresh saved state".
 func (s *studioApp) serveShellRegions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	requested, err := parseRegionRequest(r.URL.Query().Get("ids"))
+	raw := r.URL.Query().Get("ids")
+	var requested []regionRequest
+	var err error
+	if r.Method == http.MethodGet && raw == placementFieldsRegion+":" {
+		requested = []regionRequest{{id: placementFieldsRegion}}
+	} else {
+		requested, err = parseRegionRequest(raw)
+	}
 	if err != nil || len(requested) == 0 {
 		http.Error(w, "name the update regions to refresh", http.StatusBadRequest)
 		return

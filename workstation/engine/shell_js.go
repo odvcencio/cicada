@@ -50,7 +50,8 @@ func mountShell(host enginewasm.Context) (enginewasm.Handle, error) {
 	}
 	releaseDetailsDiscard := bindDetailsDiscard(root)
 	releaseDesktopLayouts := bindDesktopLayouts(ctx, host, root, recoveryProps.CSRF)
-	releasePlacementEditor := bindShellPlacementEditor(host, root)
+	fields := &placementFields{ctx: ctx, root: root}
+	releasePlacementEditor := bindShellPlacementEditor(host, root, fields)
 	releasePlacementSelection := bindPlacementSelection(root)
 	releaseClipToolbar := bindClipToolbar(root)
 	releaseClipSource := bindClipSource(host, root)
@@ -88,7 +89,7 @@ func mountShell(host enginewasm.Context) (enginewasm.Handle, error) {
 		go func() {
 			defer busy.Store(false)
 			if id == "transport.loop" || id == "edit.duplicate" || id == "edit.split" || id == "edit.delete" {
-				if message := submitPlacementCommand(ctx, root, id); message != "" {
+				if message := submitPlacementCommand(ctx, root, fields, id); message != "" {
 					shellSay(message)
 				}
 				return

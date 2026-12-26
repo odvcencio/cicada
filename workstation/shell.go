@@ -164,6 +164,20 @@ func (p *shellPage) regionContent(id string) (gosx.Node, bool) {
 		return gosx.Fragment(ui.HiddenField(ui.HiddenFieldProps{Name: "file", Value: p.view.File}), ui.HiddenField(ui.HiddenFieldProps{Name: "fileRevision", Value: p.view.FileRevision}), ui.ActionButton(ui.ActionButtonProps{Label: name, Text: glyph, Class: "transport-glyph"}))
 	}
 	switch id {
+	case placementFieldsRegion:
+		// Loading a disclosure must not analyze media or silently choose
+		// another placement after an edit removed the requested one.
+		name := p.query.Get("placement")
+		if name == "" || len(p.query["placement"]) != 1 || p.query.Get("warp") != "" || p.view.Project == nil || !p.view.Valid {
+			return gosx.Fragment(), false
+		}
+		place := arrangementSelection(p.view.Project, name)
+		if place == nil {
+			return gosx.Fragment(), false
+		}
+		fields := p.s.placementFields(p.ctx, p.view, p.csrf, *place, newPlacementCatalog(p.view.Project))
+		body := gosx.El("div", gosx.Attrs(gosx.Attr("data-placement-fields", name)), fields)
+		return shellPanelLinks(p.ctx.Request.URL, body, true), true
 	case "project":
 		return ui.ScoreTitle(ui.ScoreTitleProps{Title: p.props.Title, Filename: p.props.Filename}), true
 	case "transport":
@@ -659,6 +673,9 @@ func shellPanelLinks(current *url.URL, node gosx.Node, arrange bool) gosx.Node {
 			if err == nil {
 				q := legacy.Query()
 				panel := q.Get("panel")
+				if panel == "session" && legacy.Fragment == "placement-"+q.Get("placement") {
+					destination += "#" + legacy.EscapedFragment()
+				}
 				if (panel == "sampler" && q.Get("placement") != "") || (panel == "takes" && q.Get("clip") != "") {
 					resolved, _ := url.Parse(destination)
 					query := resolved.Query()

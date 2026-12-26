@@ -35,7 +35,7 @@ shard_count=4
 # shard_segments SHARD prints the segments the shard runs, in order.
 shard_segments() {
 	case "$1" in
-	1) echo "print_sources structure_controls placements performance_pitch performance_sources placement_commands keep_in_song track_rename split_placement code_recovery pattern_machine portable_midi macro_controls preset_save" ;;
+	1) echo "print_sources structure_controls placements dense_placements performance_pitch performance_sources placement_commands keep_in_song track_rename split_placement code_recovery pattern_machine portable_midi macro_controls preset_save" ;;
 	2) echo "pattern_song precision first_song silent_scene_create gestures portable_song sound_context continuity modulation_source collaboration columns midi_pickup shared_capture vocals vocal_levels vocal_studio dock_fit" ;;
 	3) echo "owner_session chrome_gpu_raster page_stall scene_launch_keys pattern_grid tempo_editor recording_sources autoscroll arrangement_sources solo_clock mixer_strips navigation sampler_waveform export_sources library_recording midi_binding studio_edits recording_setup recording_levels meter_performance performance production amp_automation" ;;
 	4) echo "shutdown_proof live_write grid_sources shell direct_variation placement_variation editor performance_time startup scene_blocks wingbeat tempo_clock export_stems chorus add_insert clip_warp observation_clock note_editor engine_requests" ;;
@@ -45,7 +45,7 @@ shard_segments() {
 
 # Segments require an explicit portability decision.
 portable_segments=(
-	print_sources structure_controls placements performance_pitch performance_sources split_placement code_recovery
+	print_sources structure_controls placements dense_placements performance_pitch performance_sources split_placement code_recovery
 	keep_in_song pattern_machine macro_controls preset_save pattern_song precision
 	first_song silent_scene_create gestures portable_song sound_context continuity
 	modulation_source collaboration columns shared_capture vocals
@@ -115,6 +115,7 @@ segment_runs() {
 	export_stems) echo export-stems ;;
 	collaboration) echo collaboration ;;
 	placements) echo placements ;;
+	dense_placements) echo dense-placements ;;
 	navigation) echo arrangement-navigation ;;
 	gestures) echo placement-gestures ;;
 	precision) echo placement-precision ;;
@@ -663,6 +664,15 @@ master { insert = safety }
 SCORE
 	start_studio "$score" build/studio-production-server.log
 	run_suite production env CICADA_DESK_FIXTURE="$score" node --test workstation/browser/production.test.cts | tee build/studio-production-report.txt
+	stop_studio
+}
+
+seg_dense_placements() {
+	mkdir -p "$browser_root/dense-placements"
+	local score="$browser_root/dense-placements/main.cicada"
+	node workstation/browser/dense-placements.test.cts --write-fixture "$score"
+	start_studio "$score" build/studio-dense-placements-server.log
+	run_suite dense-placements node --test workstation/browser/dense-placements.test.cts | tee build/studio-dense-placements-report.txt
 	stop_studio
 }
 

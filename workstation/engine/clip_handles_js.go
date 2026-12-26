@@ -405,15 +405,9 @@ func (u *placementEditorUI) clipHandleKeyDown(event js.Value) bool {
 func findClipSettingsForm(root, block js.Value) js.Value {
 	id := workspaceAttr(block, "data-placement-block")
 	clipName := workspaceAttr(block, "data-clip-name")
-	inspectors := root.Call("querySelectorAll", "[data-placement-inspector]")
-	for i := 0; i < inspectors.Length(); i++ {
-		inspector := inspectors.Index(i)
-		if workspaceAttr(inspector, "data-placement-inspector") == id {
-			if box := inspector.Call("querySelector", `[data-clip-settings-box="`+clipName+`"]`); workspacePresent(box) {
-				if form := box.Call("querySelector", "form"); workspacePresent(form) {
-					return form
-				}
-			}
+	if inspector := placementInspector(root, id); workspacePresent(inspector) {
+		if form := inspector.Call("querySelector", `[data-clip-settings-box="`+clipName+`"] form`); workspacePresent(form) {
+			return form
 		}
 	}
 	return root.Call("querySelector", `[data-clip-settings-box="`+clipName+`"] form`)

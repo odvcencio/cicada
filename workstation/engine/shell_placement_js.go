@@ -12,7 +12,7 @@ import (
 // Focused editors and other engines retain their keys, including Delete in
 // the piano roll.
 func placementCommandArrange(root js.Value) js.Value {
-	if !workspacePresent(root) || !root.Get("isConnected").Bool() || nativeCapture.Get().State.Active != "" {
+	if !workspacePresent(root) || !root.Get("isConnected").Bool() || workspaceAttr(root, "data-score-focused") == "true" || nativeCapture.Get().State.Active != "" {
 		return js.Undefined()
 	}
 	arrange := root.Call("querySelector", "#view-panel-arrange")
@@ -86,10 +86,19 @@ const placementNeeded = "This command needs one selected placement in the Arrang
 
 // submitPlacementCommand runs a keyboard command on the selected placement.
 // A command that cannot run returns why, for the shell's status line.
-func submitPlacementCommand(ctx context.Context, root js.Value, id string) string {
+func submitPlacementCommand(ctx context.Context, root js.Value, fields *placementFields, id string) string {
 	inspector := selectedPlacementInspector(placementCommandArrange(root))
 	if !workspacePresent(inspector) {
 		return placementNeeded
+	}
+	if workspacePresent(deferredPlacement(inspector)) {
+		intent := fields.intent.Load()
+		if message := fields.load(inspector); message != "" {
+			return message
+		}
+		if fields.intent.Load() != intent || !selectedPlacementInspector(placementCommandArrange(root)).Equal(inspector) {
+			return "Placement command canceled because the selection or focus changed."
+		}
 	}
 	var button js.Value
 	switch id {

@@ -358,16 +358,11 @@ func (u *workspaceUI) placementEdit(block js.Value, field string, value int64) {
 	values["action"], values["name"], values[field] = "update", id, strconv.FormatInt(value, 10)+"ticks"
 	var form js.Value = js.Undefined()
 	var controls []workspaceControl
-	inspectors := u.root.Call("querySelectorAll", "[data-placement-inspector]")
-	for i := 0; i < inspectors.Length(); i++ {
-		inspector := inspectors.Index(i)
-		if workspaceAttr(inspector, "data-placement-inspector") == id {
-			form = inspector.Call("querySelector", "form")
-			control := workspaceField(form, field)
-			if workspacePresent(control) {
-				controls = append(controls, workspaceControl{control, workspaceControlSignature(control)})
-			}
-			break
+	if inspector := placementInspector(u.root, id); workspacePresent(inspector) {
+		form = inspector.Call("querySelector", "form")
+		control := workspaceField(form, field)
+		if workspacePresent(control) {
+			controls = append(controls, workspaceControl{control, workspaceControlSignature(control)})
 		}
 	}
 	u.queue(workspaceJob{method: methodPost, target: "/__actions/arrange", values: values, confirmed: u.revision.Get(), form: form, controls: controls, pendingCell: block})
