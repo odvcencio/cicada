@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // StereoReader fills both planes. Mono sources duplicate the left channel.
@@ -16,79 +17,152 @@ type StereoWriter func(context.Context, int64, []float32, []float32) error
 // The second envelope catches a quiet attack over a louder sustained tone.
 // Localize it within the window, then suppress retriggers for 25 ms.
 func Detect(ctx context.Context, rate int, frames int64, read StereoReader, limit int) ([]int64, error) {
-	if read == nil || rate < 8000 || rate > 192000 || frames < 1 || limit < 1 {
+	return DetectGroup(ctx, rate, frames, []Track{{Read: read}}, limit)
+}
+
+// DetectGroup scans every track independently, merging close microphone
+// arrivals at the earliest onset. Canceling polarities cannot hide a hit.
+// Analysis and rendering use the same detector and merge rule.
+func DetectGroup(ctx context.Context, rate int, frames int64, tracks []Track, limit int) ([]int64, error) {
+	if err := validateTracks(tracks, false); err != nil {
+		return nil, err
+	}
+	if rate < 8000 || rate > 192000 || frames < 1 || limit < 1 {
 		return nil, fmt.Errorf("invalid transient analysis input")
 	}
-	size := rate / 500
-	left, right := make([]float32, 32*size), make([]float32, 32*size)
+	d := newDetector(rate, frames, tracks)
 	hits := []int64{}
-	next := int64(0)
-	var env, edgeEnv float64
-	var lastL, lastR float64
-	edges := make([]float64, size)
-	for base := int64(0); base < frames; {
-		if err := ctx.Err(); err != nil {
+	for {
+		frame, ok, err := d.next(ctx, frames)
+		if err != nil {
 			return nil, err
 		}
-		n := int(min(int64(len(left)), frames-base))
-		if err := read(ctx, base, left[:n], right[:n]); err != nil {
-			return nil, err
+		if !ok {
+			return hits, nil
 		}
-		if base == 0 {
-			// A trimmed region need not start at zero. Its leading level
-			// already counts as an onset, not a jump from a silent sample.
-			lastL, lastR = float64(left[0]), float64(right[0])
+		if len(hits) >= limit {
+			return nil, fmt.Errorf("more than %d transients, select a shorter region", limit)
 		}
-		for start := 0; start < n; start += size {
-			peak, edge := 0.0, 0.0
-			end := min(n, start+size)
-			amp := func(i int) float64 { return max(math.Abs(float64(left[i])), math.Abs(float64(right[i]))) }
-			for i := start; i < end; i++ {
-				level := amp(i)
-				peak = max(peak, level)
-				l, r := float64(left[i]), float64(right[i])
-				edges[i-start] = max(math.Abs(l-lastL), math.Abs(r-lastR))
-				// A decay cut to silence has a large derivative. Test the
-				// landing sample, since this window can still contain its tail.
-				if level <= .001 {
-					edges[i-start] = 0
-				}
-				edge = max(edge, edges[i-start])
-				lastL, lastR = l, r
-			}
-			if math.IsInf(peak, 0) || math.IsNaN(peak) {
-				return nil, fmt.Errorf("non-finite transient input")
-			}
-			rise := peak > max(.001, env*2.5)
-			// Require an audible edge and a local increase in high-frequency
-			// content. Ignore a cut to silence and tiny recording noise.
-			sharp := edge > max(.006, edgeEnv*3, env*.08) && peak > env*.2
-			if (rise || sharp) && base+int64(end) > next {
-				i := start
-				if rise {
-					threshold := max(peak*.12, env*1.5)
-					for i < end && amp(i) < threshold {
-						i++
-					}
-				} else {
-					threshold := max(edge*.2, edgeEnv*1.75, env*.05)
-					for i < end && edges[i-start] < threshold {
-						i++
-					}
-				}
-				frame := base + int64(i)
-				if frame >= next && i < end {
-					if len(hits) >= limit {
-						return nil, fmt.Errorf("more than %d transients, select a shorter region", limit)
-					}
-					hits = append(hits, frame)
-					next = frame + int64(rate/40)
-				}
-			}
-			env = max(peak, float64(env*.94))
-			edgeEnv = max(edge, float64(edgeEnv*.94))
-		}
-		base += int64(n)
+		hits = append(hits, frame)
 	}
-	return hits, nil
+}
+
+type onsetState struct {
+	next                       int64
+	env, edgeEnv, lastL, lastR float64
+}
+
+// detector holds just one 64 ms block and one envelope per input. A long
+// render can begin before the last attack in the recording has been read.
+type detector struct {
+	tracks              []Track
+	states              []onsetState
+	rate                int
+	base, frames, allow int64
+	left, right         []float32
+	edges               []float64
+	hits                []int64
+	index               int
+}
+
+func newDetector(rate int, frames int64, tracks []Track) *detector {
+	size := rate / 500
+	planes := make([]float32, 64*size)
+	return &detector{tracks: tracks, states: make([]onsetState, len(tracks)), rate: rate, frames: frames, left: planes[:32*size], right: planes[32*size:], edges: make([]float64, size), hits: make([]int64, 0, 3*len(tracks))}
+}
+
+func (d *detector) next(ctx context.Context, through int64) (int64, bool, error) {
+	for {
+		for d.index < len(d.hits) {
+			frame := d.hits[d.index]
+			d.index++
+			if frame >= d.allow {
+				d.allow = frame + int64(d.rate/80)
+				return frame, true, nil
+			}
+		}
+		if d.base >= min(through, d.frames) {
+			return 0, false, nil
+		}
+		d.index = 0
+		d.hits = d.hits[:0]
+		n := int(min(int64(len(d.left)), d.frames-d.base))
+		for i := range d.tracks {
+			if err := ctx.Err(); err != nil {
+				return 0, false, err
+			}
+			if err := d.scan(ctx, i, n); err != nil {
+				return 0, false, err
+			}
+		}
+		if len(d.tracks) > 1 {
+			slices.Sort(d.hits)
+		}
+		d.base += int64(n)
+	}
+}
+
+func (d *detector) scan(ctx context.Context, i, n int) error {
+	base, rate := d.base, d.rate
+	left, right, edges := d.left[:n], d.right[:n], d.edges
+	size := len(edges)
+	if err := d.tracks[i].Read(ctx, base, left, right); err != nil {
+		return err
+	}
+	s := &d.states[i]
+	next, env, edgeEnv, lastL, lastR := s.next, s.env, s.edgeEnv, s.lastL, s.lastR
+	if base == 0 {
+		// A trimmed region need not start at zero. Its leading level
+		// already counts as an onset, not a jump from a silent sample.
+		lastL, lastR = float64(left[0]), float64(right[0])
+	}
+	for start := 0; start < n; start += size {
+		peak, edge := 0.0, 0.0
+		end := min(n, start+size)
+		amp := func(i int) float64 { return max(math.Abs(float64(left[i])), math.Abs(float64(right[i]))) }
+		for i := start; i < end; i++ {
+			level := amp(i)
+			peak = max(peak, level)
+			l, r := float64(left[i]), float64(right[i])
+			edges[i-start] = max(math.Abs(l-lastL), math.Abs(r-lastR))
+			// A decay cut to silence has a large derivative. Test the
+			// landing sample, since this window can still contain its tail.
+			if level <= .001 {
+				edges[i-start] = 0
+			}
+			edge = max(edge, edges[i-start])
+			lastL, lastR = l, r
+		}
+		if math.IsInf(peak, 0) || math.IsNaN(peak) {
+			return fmt.Errorf("non-finite transient input")
+		}
+		rise := peak > max(.001, env*2.5)
+		// Require an audible edge and a local increase in high-frequency
+		// content. Ignore a cut to silence and tiny recording noise.
+		sharp := edge > max(.006, edgeEnv*3, env*.08) && peak > env*.2
+		if (rise || sharp) && base+int64(end) > next {
+			i := start
+			if rise {
+				threshold := max(peak*.12, env*1.5)
+				for i < end && amp(i) < threshold {
+					i++
+				}
+			} else {
+				threshold := max(edge*.2, edgeEnv*1.75, env*.05)
+				for i < end && edges[i-start] < threshold {
+					i++
+				}
+			}
+			frame := base + int64(i)
+			if frame >= next && i < end {
+				d.hits = append(d.hits, frame)
+				next = frame + int64(rate/40)
+			}
+		}
+		env = max(peak, float64(env*.94))
+		edgeEnv = max(edge, float64(edgeEnv*.94))
+	}
+
+	*s = onsetState{next, env, edgeEnv, lastL, lastR}
+	return nil
 }

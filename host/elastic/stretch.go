@@ -51,7 +51,16 @@ func Render(ctx context.Context, c Config, read Reader, write Writer) error {
 	if read == nil || write == nil {
 		return fmt.Errorf("elastic audio needs PCM readers and writers")
 	}
-	return render(ctx, c, func(ctx context.Context, i int64, l, r []float32) error { return read(ctx, i, l) }, func(ctx context.Context, i int64, l, r []float32) error { return write(ctx, i, l) }, nil, false, 0, c.TargetFrames)
+	tracks := []Track{{
+		Read:  func(ctx context.Context, at int64, l, r []float32) error { return read(ctx, at, l) },
+		Write: func(ctx context.Context, at int64, l, r []float32) error { return write(ctx, at, l) },
+	}}
+	for _, a := range c.Anchors {
+		if a.Source != a.Target {
+			return render(ctx, c, tracks, nil, 0, c.TargetFrames)
+		}
+	}
+	return copyTracks(ctx, tracks, 0, c.TargetFrames)
 }
 
 // Warp uses a single grain position for both channels, preserving the stereo
@@ -68,102 +77,19 @@ func Warp(ctx context.Context, rate int, points warp.Map, read StereoReader, wri
 // preceding attack, where the full render resets its grain accumulators, so a
 // preview from the middle matches a slice of the full render.
 func WarpWindow(ctx context.Context, rate int, points warp.Map, from, to int64, read StereoReader, write StereoWriter) error {
-	if len(points) < 2 || len(points) > warp.MaxPoints || read == nil || write == nil {
-		return fmt.Errorf("warp needs a complete map and PCM input and output")
-	}
-	c := Config{Rate: rate, SourceFrames: points[len(points)-1].Source, TargetFrames: points.Duration()}
-	identity := true
-	for _, p := range points {
-		c.Anchors = append(c.Anchors, Anchor(p))
-		identity = identity && p.Source == p.Target
-	}
-	if err := c.validate(); err != nil {
-		return err
-	}
-	if from < 0 || to <= from || to > c.TargetFrames {
-		return fmt.Errorf("choose a preview window inside the warped clip")
-	}
-	start := from
-	var attacks []Anchor
-	if !identity {
-		start = 0
-		// Include the last grain's entire search, window and one extra
-		// 2 ms peak window, even for the widest bass search.
-		radius := bassRadius + 4
-		for i := 1; i < len(points); i++ {
-			a, b := points[i-1], points[i]
-			if b.Target-a.Target > 2*(b.Source-a.Source) {
-				radius += bassRadius
-				break
-			}
-		}
-		through := min(c.SourceFrames, points.Source(to)+int64(rate*radius/100+rate/500+2))
-		hits, err := Detect(ctx, rate, through, read, 1<<17)
-		if err != nil {
-			return err
-		}
-		for _, hit := range hits {
-			dst := points.Frame(hit)
-			// During extreme compression several hits can round to a
-			// single output sample. Lock the first, never emit empty blocks.
-			if hit > 0 && dst > 0 && dst < c.TargetFrames && (len(attacks) == 0 || dst > attacks[len(attacks)-1].Target) {
-				if dst <= from {
-					start = dst
-					attacks = attacks[:0]
-				}
-				attacks = append(attacks, Anchor{hit, dst})
-			}
-		}
-	}
-	if start < from {
-		sink := write
-		write = func(ctx context.Context, at int64, l, r []float32) error {
-			skip := max(int64(0), from-at)
-			if skip >= int64(len(l)) {
-				return nil
-			}
-			return sink(ctx, at+skip, l[skip:], r[skip:])
-		}
-	}
-	return render(ctx, c, read, write, attacks, true, start, to)
+	return WarpGroupWindow(ctx, rate, points, from, to, []Track{{Read: read, Write: write}})
 }
 
-func render(ctx context.Context, c Config, read StereoReader, write StereoWriter, attacks []Anchor, stereo bool, first, limit int64) error {
-	identity := true
-	for _, a := range c.Anchors {
-		identity = identity && a.Source == a.Target
-	}
-	if identity {
-		block, right := make([]float32, 4096), make([]float32, 4096)
-		for at := first; at < limit; {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			n := min(int64(len(block)), limit-at)
-			if err := read(ctx, at, block[:n], right[:n]); err != nil {
-				return err
-			}
-			if err := finite(right[:n]); err != nil {
-				return err
-			}
-			if err := finite(block[:n]); err != nil {
-				return err
-			}
-			if err := write(ctx, at, block[:n], right[:n]); err != nil {
-				return err
-			}
-			at += n
-		}
-		return nil
-	}
+func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor, from, limit int64) error {
+	stereo := cursor != nil
 	hop := max(32, c.Rate/100)
 	grain, maxSearch := 4*hop, hop
 	if stereo {
 		maxSearch = bassRadius * hop
 	}
-	acc, weight := make([]float64, grain), make([]float64, grain)
+	samples, weight := make([]float64, 2*grain*len(tracks)), make([]float64, grain)
 	window, buf := make([]float64, grain), make([]float32, grain+2*maxSearch)
-	accR, bufR := make([]float64, grain), make([]float32, len(buf))
+	bufR := make([]float32, len(buf))
 	output, outputR := make([]float32, hop), make([]float32, hop)
 	for i := range window {
 		s := detmath.Sin(math.Pi * (float64(i) + .5) / float64(grain))
@@ -171,20 +97,40 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 	}
 	anchor := 1
 	boundary := Anchor{}
-	for at := first; at < limit; {
-		if len(attacks) > 0 && at == attacks[0].Target {
-			boundary, attacks = attacks[0], attacks[1:]
-			clear(acc)
-			clear(accR)
-			clear(weight)
+	if stereo {
+		var err error
+		boundary, err = cursor.seek(ctx, from)
+		if err != nil {
+			return err
 		}
-		end := Anchor{c.SourceFrames, c.TargetFrames}
-		if len(attacks) > 0 {
-			end = attacks[0]
-		}
+	}
+	for at := boundary.Target; at < limit; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		end := Anchor{c.SourceFrames, c.TargetFrames}
+		if stereo {
+			// A compressed hop can cross more than an entire search window.
+			// Resolve any attacks in that interval before choosing the grain.
+			through := max(cursor.points.Source(at)+cursor.ahead, cursor.points.Source(min(at+int64(hop), limit))+1)
+			for {
+				var err error
+				end, err = cursor.peek(ctx, through)
+				if err != nil {
+					return err
+				}
+				if end.Target > at {
+					break
+				}
+				boundary = end
+				cursor.held = Anchor{}
+				clear(samples)
+				clear(weight)
+			}
+		}
+		guide := guideIndex(samples, grain, len(tracks))
+		acc := samples[guide*grain*2:][:grain]
+		accR := samples[(guide*2+1)*grain:][:grain]
 		for anchor < len(c.Anchors)-1 && at >= c.Anchors[anchor].Target {
 			anchor++
 		}
@@ -213,7 +159,7 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 		clear(cache)
 		lo, hi := max(boundary.Source, base), min(end.Source, base+int64(len(cache)))
 		if hi > lo {
-			if err := read(ctx, lo, cache[lo-base:hi-base], cacheR[lo-base:hi-base]); err != nil {
+			if err := tracks[guide].Read(ctx, lo, cache[lo-base:hi-base], cacheR[lo-base:hi-base]); err != nil {
 				return err
 			}
 		}
@@ -255,28 +201,72 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 			clear(ref.l)
 			clear(ref.r)
 		}
+		// Only the guide needs a search. Each follower reads exactly
+		// the chosen grain with the same zero padding at both ends.
+		addGrain(acc, accR, cache[best:], cacheR[best:], window)
 		for j, w := range window {
-			acc[j] += float64(float64(cache[best+j]) * w)
-			accR[j] += float64(float64(cacheR[best+j]) * w)
 			weight[j] += w
 		}
-		n := int(min(int64(hop), end.Target-at, limit-at))
-		for j := 0; j < n; j++ {
-			output[j] = float32(acc[j] / weight[j])
-			outputR[j] = float32(accR[j] / weight[j])
+		pos := base + int64(best)
+		for i, t := range tracks {
+			if i == guide {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			l, r := buf[:grain], bufR[:grain]
+			lo, hi := max(boundary.Source, pos), min(end.Source, pos+int64(grain))
+			if lo > pos || hi < pos+int64(grain) {
+				clear(l)
+				clear(r)
+			}
+			if hi > lo {
+				if err := t.Read(ctx, lo, l[lo-pos:hi-pos], r[lo-pos:hi-pos]); err != nil {
+					return err
+				}
+				if err := finite(l); err != nil {
+					return err
+				}
+				if err := finite(r); err != nil {
+					return err
+				}
+			}
+			addGrain(samples[i*2*grain:][:grain], samples[(i*2+1)*grain:][:grain], l, r, window)
 		}
-		if err := write(ctx, at, output[:n], outputR[:n]); err != nil {
-			return err
+		n := int(min(int64(hop), end.Target-at, limit-at))
+		skip := int(min(int64(n), max(0, from-at)))
+		for i, t := range tracks {
+			l, r := samples[i*2*grain:][:grain], samples[(i*2+1)*grain:][:grain]
+			if skip < n {
+				for j := skip; j < n; j++ {
+					output[j] = float32(l[j] / weight[j])
+					outputR[j] = float32(r[j] / weight[j])
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := t.Write(ctx, at+int64(skip), output[skip:n], outputR[skip:n]); err != nil {
+					return err
+				}
+			}
+			copy(l, l[hop:])
+			clear(l[grain-hop:])
+			copy(r, r[hop:])
+			clear(r[grain-hop:])
 		}
 		at += int64(n)
-		copy(accR, accR[hop:])
-		clear(accR[grain-hop:])
-		copy(acc, acc[hop:])
-		clear(acc[grain-hop:])
 		copy(weight, weight[hop:])
 		clear(weight[grain-hop:])
 	}
 	return nil
+}
+
+func addGrain(acc, accR []float64, l, r []float32, window []float64) {
+	for j, w := range window {
+		acc[j] += float64(float64(l[j]) * w)
+		accR[j] += float64(float64(r[j]) * w)
+	}
 }
 
 // At 20 Hz the nearest phase match can be 25 ms away. Give slow waves
