@@ -177,9 +177,10 @@ every Studio surface.
    starts at the placement start and excludes the skipped frames. For
    exact edits, enter [frame pairs](agents.md#warp-a-clip-without-rewriting-its-audio).
 5. Compare **Hear original** and **Hear draft** before saving. Both play
-   up to eight seconds from the same source position, before gain, fades
-   and effects. Set **From (s)** to listen later in a long take. The
-   preview stops when you change the draft.
+   from the same source position to the end, before gain, fades and
+   effects. Set **From (s)** to listen later in a take. Long previews
+   stream as you listen. Pause, seek or stop with the controls next
+   to the preview buttons. Editing the draft stops playback.
 6. Choose **Save warp**. If the clip repeats in Arrange, **Apply to**
    defaults to **This placement**. Cicada copies its settings and keeps
    the same recording. Choose **All uses** to change the repeats together.

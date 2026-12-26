@@ -256,6 +256,68 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await page.goto(new URL('/studio?tab=arrange&placement=bridge&warp=dense',base).href);
     await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
     assert.equal(await handles.count(),256);
+    // Observe the actual audio node scheduling and stereo planes through
+    // the old eight-second boundary, not just the length of the response.
+    await page.evaluate(()=>{
+      const proto=AudioBufferSourceNode.prototype, start=proto.start;
+      const blocks:any[]=[];
+      (window as any).previewBlocks=blocks;
+      proto.start=function(when=0,offset=0,duration?:number){
+        const buf=this.buffer;
+        if(buf && buf.numberOfChannels===2){
+          const l=buf.getChannelData(0),r=buf.getChannelData(1);
+          let peak=0,residual=0;
+          for(let j=0;j<l.length;j++){
+            peak=Math.max(peak,Math.abs(l[j]));
+            residual=Math.max(residual,Math.abs(l[j]+r[j]));
+          }
+          blocks.push({when,ahead:when-this.context.currentTime,frames:l.length,rate:buf.sampleRate,peak,residual});
+        }
+        if(duration===undefined)return start.call(this,when,offset);
+        return start.call(this,when,offset,duration);
+      };
+    });
+    const stream=panel.locator('[data-warp-stream]');
+    const seek=stream.locator('[data-warp-seek]');
+    const elapsed=(n:number)=>page.waitForFunction((n:number)=>{
+      const el=document.querySelector<HTMLInputElement>('#clip-warp [data-warp-seek]');
+      return el && el.valueAsNumber>=n;
+    },n);
+    const res=page.waitForResponse((r:any)=>new URL(r.url()).pathname==='/__clip/preview');
+    await button('Hear draft').click();
+    assert.equal(Number((await res).headers()['content-length']),44+8*648000);
+    await stream.waitFor({state:'visible'});
+    await elapsed(12000);
+    assert.ok(await panel.locator('audio').isHidden());
+    await button('Pause').click();
+    await button('Resume').waitFor();
+    // Two update intervals allow the audio clock to settle after suspend.
+    await page.waitForTimeout(250);
+    const paused=await seek.inputValue();
+    await page.waitForTimeout(260);
+    assert.equal(await seek.inputValue(),paused);
+    await capture('stream',panel);
+    await button('Resume').click();
+    await elapsed(400000);
+    const blocks=await page.evaluate(()=>(window as any).previewBlocks);
+    assert.ok(blocks.length>=34);
+    assert.ok(blocks.every((b:any)=>b.rate===48000 && b.frames===12000 && b.residual===0 && b.peak>.91));
+    assert.ok(Math.max(...blocks.map((b:any)=>b.ahead))<1.1);
+    for(let i=1;i<blocks.length;i++)assert.ok(Math.abs(blocks[i].when-blocks[i-1].when-.25)<1e-6,'preview clock gap');
+    const afterSeek=page.waitForResponse((r:any)=>new URL(r.url()).pathname==='/__clip/preview');
+    await seek.fill('555123');
+    const reply=await afterSeek;
+    assert.equal(reply.request().postDataJSON().from_playback_frame,555123);
+    assert.equal(Number(reply.headers()['content-length']),44+8*(648000-555123));
+    await elapsed(570000);
+    await button('Stop').click();
+    await stream.waitFor({state:'hidden'});
+    await button('Hear original').click();
+    await stream.waitFor({state:'visible'});
+    await from.fill('1.5');
+    await stream.waitFor({state:'hidden'});
+    await from.fill('0');
+    assert.equal(read(),original);
     const choices=cuts.locator('option[data-cut-source]');
     assert.equal(await choices.count(),256);
     const late=panel.locator('[data-warp-pin="620380"]');

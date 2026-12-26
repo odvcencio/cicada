@@ -264,6 +264,11 @@
 .clip-warp .warp-tools .field { min-width:0; width:105px; }
 .clip-warp .warp-zoom [data-warp-range] { margin-left:auto; color:var(--muted); font:12px/30px ui-monospace,monospace; }
 .clip-warp .warp-listen audio { flex:1 1 230px; min-width:0; max-width:100%; height:32px; }
+.clip-warp [data-warp-stream]:not([hidden]) { display:flex; flex:1 1 375px; min-width:0; align-items:center; gap:6px; flex-wrap:wrap; }
+.clip-warp [data-warp-stream] input { min-width:0; padding:0; accent-color:var(--mint); }
+.clip-warp [data-warp-seek] { flex:1 1 90px; width:90px; }
+.clip-warp [data-warp-clock] { color:var(--text); font:12px var(--mono); font-variant-numeric:tabular-nums; }
+.clip-warp [data-warp-volume] { width:72px; }
 .clip-warp .warp-form .field { min-width:0; flex:1 1 175px; }
 .clip-warp .warp-form .field:has([name=warpPlacement]) { flex:0 1 154px; }
 .clip-warp .warp-form input { width:100%; min-width:0; font:12px ui-monospace,monospace; }

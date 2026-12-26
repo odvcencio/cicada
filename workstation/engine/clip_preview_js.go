@@ -14,6 +14,7 @@ import (
 
 type warpPreview struct {
 	player        js.Value
+	stream        *warpStream
 	cancel        context.CancelFunc
 	url           string
 	removeUpdated func()
@@ -23,6 +24,10 @@ func (p *warpPreview) stop() {
 	if p.cancel != nil {
 		p.cancel()
 		p.cancel = nil
+	}
+	if p.stream != nil {
+		p.stream.close()
+		p.stream = nil
 	}
 	if workspacePresent(p.player) {
 		p.player.Call("pause")
@@ -51,11 +56,40 @@ func bindWarpPreview(eb *eventBinder, document js.Value, status func(js.Value, s
 	p.removeUpdated = workspaceUpdated.add(detached)
 	eb.on(document, "gosx:navigate", func(js.Value) { p.stop() })
 	eb.on(document, "input", func(e js.Value) {
+		if s := p.stream; s != nil {
+			t := e.Get("target")
+			if elMatches(t, "[data-warp-volume]") {
+				s.level.Get("gain").Set("value", t.Get("valueAsNumber"))
+				p.player.Set("volume", t.Get("valueAsNumber"))
+			}
+			if elMatches(t, "[data-warp-seek]") {
+				s.scrubbing = true
+				s.progress(int64(t.Get("valueAsNumber").Float()))
+			}
+		}
 		if elMatches(e.Get("target"), ".clip-warp [name=warpFrom],.clip-warp [name=warpMap]") {
 			p.stop()
 		}
 	})
+	eb.on(document, "change", func(e js.Value) {
+		t := e.Get("target")
+		if s := p.stream; s != nil && elMatches(t, "[data-warp-seek]") {
+			s.seek(int64(t.Get("valueAsNumber").Float()))
+		}
+	})
 	eb.on(document, "click", func(e js.Value) {
+		if s := p.stream; s != nil {
+			t := e.Get("target")
+			if elMatches(t, "[data-warp-stop]") {
+				p.stop()
+				status(elClosest(t, ".clip-warp"), "Preview stopped.")
+				return
+			}
+			if elMatches(t, "[data-warp-pause]") {
+				s.toggle()
+				return
+			}
+		}
 		button := elClosest(e.Get("target"), "[data-warp-listen],[data-warp-original]")
 		if !workspacePresent(button) {
 			return
@@ -71,6 +105,7 @@ func bindWarpPreview(eb *eventBinder, document js.Value, status func(js.Value, s
 		}
 		from := min(frames-1, int64(math.Round(seconds*float64(rate))))
 		text, label := "off", "Original"
+		start, total := from, frames-from
 		if elMatches(button, "[data-warp-listen]") {
 			m, err := warp.Parse(get("warpMap"), frames)
 			if err != nil {
@@ -78,22 +113,65 @@ func bindWarpPreview(eb *eventBinder, document js.Value, status func(js.Value, s
 				return
 			}
 			text, label = m.String(), "Draft"
+			start = m.Frame(from)
+			total = m.Duration() - start
 		}
-		body, _ := json.Marshal(map[string]any{"revision": get("revision"), "source_revision": get("source_revision"), "clip": get("pattern"), "map": text, "from_frame": from})
+		input := map[string]any{"revision": get("revision"), "source_revision": get("source_revision"), "clip": get("pattern"), "map": text, "from_frame": from}
+		headers := map[string]string{"Content-Type": "application/json", "X-CSRF-Token": get("csrf_token")}
+		player := panel.Call("querySelector", "audio")
+		if !player.Call("hasAttribute", "data-level").Bool() {
+			player.Set("volume", .3)
+			player.Call("setAttribute", "data-level", "set")
+		}
+		if total > rate*3 {
+			var play func(int64)
+			play = func(offset int64) {
+				p.stop()
+				p.player = player
+				delete(input, "from_frame")
+				input["from_playback_frame"] = start + offset
+				body, _ := json.Marshal(input)
+				ctx, cancel := context.WithCancel(context.Background())
+				p.cancel = cancel
+				stream, err := openWarpStream(ctx, panel, player, int(rate), total, play)
+				if err != nil {
+					p.stop()
+					status(panel, err.Error())
+					return
+				}
+				p.stream = stream
+				status(panel, "Preparing "+label+"…")
+				go func() {
+					err := stream.play(headers, body, offset, func() { status(panel, label+" · Dry clip preview") })
+					if ctx.Err() != nil || p.stream != stream {
+						return
+					}
+					p.stop()
+					if player.Get("isConnected").Bool() {
+						if err != nil {
+							status(panel, err.Error())
+						} else {
+							status(panel, label+" · Preview finished.")
+						}
+					}
+				}()
+			}
+			play(0)
+			return
+		}
+		body, _ := json.Marshal(input)
 		ctx, cancel := context.WithCancel(context.Background())
 		p.cancel = cancel
-		player := panel.Call("querySelector", "audio")
 		p.player = player
 		status(panel, "Preparing "+label+"…")
-		headers := map[string]string{"Content-Type": "application/json", "X-CSRF-Token": get("csrf_token")}
 		go func() {
-			resp, _, err := fetchJS(ctx, "/__clip/preview", methodPost, headers, string(body))
+			resp, call, err := fetchJS(ctx, "/__clip/preview", methodPost, headers, string(body))
 			if err == nil {
 				err = checkResponseOKJS(ctx, resp)
 			}
 			var blob js.Value
 			if err == nil {
-				blob, err = awaitPromiseJS(ctx, resp.Call("blob"))
+				blob, err = call.await(resp.Call("blob"))
 			}
 			if ctx.Err() != nil || !player.Get("isConnected").Bool() {
 				return
@@ -105,11 +183,7 @@ func bindWarpPreview(eb *eventBinder, document js.Value, status func(js.Value, s
 			p.url = js.Global().Get("URL").Call("createObjectURL", blob).String()
 			player.Set("src", p.url)
 			player.Set("hidden", false)
-			if !player.Call("hasAttribute", "data-level").Bool() {
-				player.Set("volume", .3)
-				player.Call("setAttribute", "data-level", "set")
-			}
-			status(panel, label+" · Dry clip preview, up to 8 seconds")
+			status(panel, label+" · Dry clip preview")
 			if _, err := awaitPromiseJS(ctx, player.Call("play")); err != nil && ctx.Err() == nil {
 				status(panel, "Press Play on the clip preview.")
 			}
