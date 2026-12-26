@@ -58,6 +58,11 @@ func TestWarpAction(t *testing.T) {
 	if response.StatusCode != 303 || len(*edits) != 1 || (*edits)[0]["warpMap"] != "48000:60000" || (*edits)[0]["pattern"] != "pulse" {
 		t.Fatal(response.StatusCode, *edits)
 	}
+	form.Set("warpPlacement", "take")
+	form.Set("warpReset", "1")
+	if post(t, client, address+"/__actions/clip", form, false, address).StatusCode != 303 || len(*edits) != 2 || (*edits)[1]["warpMap"] != "off" || (*edits)[1]["warpPlacement"] != "take" {
+		t.Fatal("placement reset", *edits)
+	}
 	form.Set("revision", "old")
 	if post(t, client, address+"/__actions/clip", form, true, address).StatusCode != 409 {
 		t.Fatal("stale warp accepted")

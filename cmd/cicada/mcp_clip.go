@@ -33,7 +33,7 @@ func clipTimingTool() mcpTool {
 		"score": mcpScoreProperty, "clip": map[string]any{"type": "string"},
 		"placement": map[string]any{"type": "string"}, "grid": map[string]any{"type": "string"},
 		"strength": map[string]any{"type": "integer"}, "beats": map[string]any{"type": "number"},
-		"offset": map[string]any{"type": "integer"},
+		"offset": map[string]any{"type": "integer"}, "independent": map[string]any{"type": "boolean"},
 	}
 	return mcpTool{mcpwire.Tool{Name: "clip_timing", Title: "Analyze clip attacks", Description: "Snap or fit beats. Preview with apply." + mcpCapNote,
 		InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, clipTimingDocument{Schema: clipTimingSchema}), Annotations: readOnly()},
@@ -42,13 +42,14 @@ func clipTimingTool() mcpTool {
 
 func mcpClipTiming(arguments json.RawMessage) (any, bool) {
 	var in struct {
-		Score     string   `json:"score"`
-		Clip      string   `json:"clip"`
-		Placement string   `json:"placement"`
-		Grid      string   `json:"grid"`
-		Strength  *int     `json:"strength"`
-		Beats     *float64 `json:"beats"`
-		Offset    int      `json:"offset"`
+		Score       string   `json:"score"`
+		Clip        string   `json:"clip"`
+		Placement   string   `json:"placement"`
+		Grid        string   `json:"grid"`
+		Strength    *int     `json:"strength"`
+		Beats       *float64 `json:"beats"`
+		Offset      int      `json:"offset"`
+		Independent bool     `json:"independent"`
 	}
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(clipTimingSchema, "usage", err)
@@ -59,7 +60,7 @@ func mcpClipTiming(arguments json.RawMessage) (any, bool) {
 	if err := mcpPath(in.Score, ".cicada"); err != nil {
 		return mcpRefusal(clipTimingSchema, "path_outside_root", err)
 	}
-	opts := clipTimingOptions{Placement: in.Placement, Grid: in.Grid}
+	opts := clipTimingOptions{Placement: in.Placement, Grid: in.Grid, Independent: in.Independent}
 	if in.Strength != nil {
 		opts.Strength = strconv.Itoa(*in.Strength)
 	}

@@ -69,6 +69,24 @@ arrange { place one vox beat { at = @1.1.1 length = 1bar } }
 	if err := json.Unmarshal(zoom.Body.Bytes(), &detail); err != nil || zoom.Code != 200 || len(detail.Peaks) != 2000 || detail.Peaks[8800/24] < .7 || !slices.Equal(detail.Hits, httpDoc.Hits) {
 		t.Fatalf("detail response %d: %v, %d peaks, hits %v", zoom.Code, err, len(detail.Peaks), detail.Hits)
 	}
+	out.Reset()
+	if code := clipCommand([]string{"transients", score, "beat", "--placement", "one", "--independent", "--strength", "50", "--json"}, &out, &out); code != 0 {
+		t.Fatal(code, out.String())
+	}
+	var isolated clipAnalysis
+	if err := json.Unmarshal(out.Bytes(), &isolated); err != nil || !isolated.OK || !isolated.Independent || isolated.Request == nil || isolated.Request.Intents[0].(*edits.WarpClip).Entity != "placement:one" || !slices.Equal(isolated.Hits, d.Hits) {
+		t.Fatal(err, out.String())
+	}
+	if _, err := runApplyEnvelope(score, *isolated.Request, false, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	for arg, want := range map[string]int{"true": 200, "1": 200, "invalid": 400, "0&independent=1": 400} {
+		w := httptest.NewRecorder()
+		(&studio{path: score}).clipTransients(w, httptest.NewRequest("GET", "/api/clip/transients?clip=beat&placement=one&independent="+arg, nil))
+		if w.Code != want || want == 200 && !strings.Contains(w.Body.String(), `"entity":"placement:one"`) {
+			t.Errorf("independent=%s returned %d", arg, w.Code)
+		}
+	}
 	req := filepath.Join(dir, "request.json")
 	payload, err := json.Marshal(d.Request)
 	if err != nil {
@@ -115,7 +133,7 @@ arrange { place one vox beat { at = @1.1.1 length = 1bar } }
 	if _, err := runApplyEnvelope(score, *fitted.Request, false, "", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, flags := range [][]string{{"--beats", "NaN"}, {"--beats", "-2"}, {"--beats", "2", "--strength", "30"}, {"--beats="}} {
+	for _, flags := range [][]string{{"--independent"}, {"--independent=false"}, {"--beats", "NaN"}, {"--beats", "-2"}, {"--beats", "2", "--strength", "30"}, {"--beats="}} {
 		out.Reset()
 		if code := clipCommand(append([]string{"transients", score, "beat", "--json"}, flags...), &out, &out); code != 2 || !strings.Contains(out.String(), "usage") {
 			t.Fatal(flags, code, out.String())

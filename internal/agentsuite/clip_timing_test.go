@@ -27,7 +27,10 @@ tempo 120
 asset raw "clicks.wav" { sha256 = "%x" format = wav frames = 48000 rate = 48000Hz channels = 1 }
 clip pulse raw { start = 0frames end = 48000frames }
 track mic audio {}
-arrange { place take mic pulse { at = 0ticks length = 1bar } }
+arrange {
+  place take mic pulse { at = 0ticks length = 1bar }
+  place reprise mic pulse { at = @2.1.1 length = 1bar }
+}
 `, sha256.Sum256(wav)))
 	for name, data := range map[string][]byte{score: src, "clicks.wav": wav} {
 		if err := os.WriteFile(filepath.Join(root, name), data, 0600); err != nil {
@@ -42,10 +45,10 @@ arrange { place take mic pulse { at = 0ticks length = 1bar } }
 		}
 		return doc
 	}
-	data, code := cicada(t, bin, root, "clip", "transients", score, "pulse", "--placement", "take", "--grid", "1/8", "--json")
+	data, code := cicada(t, bin, root, "clip", "transients", score, "pulse", "--placement", "take", "--independent", "--grid", "1/8", "--json")
 	var cli map[string]any
 	decode(t, "clip transients", data, &cli)
-	timing := call("clip_timing", map[string]any{"score": score, "clip": "pulse", "placement": "take", "grid": "1/8"})
+	timing := call("clip_timing", map[string]any{"score": score, "clip": "pulse", "placement": "take", "independent": true, "grid": "1/8"})
 	if code != 0 || cli["schema"] != "cicada.transients.v1" || timing["schema"] != "cicada.clip_timing.v1" || mustJSONString(cli["hits"]) != mustJSONString(timing["hits"]) || mustJSONString(cli["cuts"]) != mustJSONString(timing["cuts"]) {
 		t.Fatalf("clip analysis disagrees: %s / %v", data, timing)
 	}
@@ -61,8 +64,14 @@ arrange { place take mic pulse { at = 0ticks length = 1bar } }
 	if doc := call("apply", args); doc["outcome"] != "committed" {
 		t.Fatal(doc)
 	}
-	if b, err := os.ReadFile(filepath.Join(root, score)); err != nil || !bytes.Contains(b, []byte(`warp = "10240:12000,24300:24000,48000:48000"`)) {
-		t.Fatalf("saved map: %s (%v)", b, err)
+	saved, err := os.ReadFile(filepath.Join(root, score))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`clip pulse raw { start = 0frames end = 48000frames }`, `clip pulse-2 raw { warp = "10240:12000,24300:24000,48000:48000"`, "place take mic pulse-2 {", "place reprise mic pulse {"} {
+		if !bytes.Contains(saved, []byte(want)) {
+			t.Fatalf("placement warp missing %q in %s", want, saved)
+		}
 	}
 	if b, err := os.ReadFile(filepath.Join(root, "clicks.wav")); err != nil || !bytes.Equal(b, wav) {
 		t.Fatal("warp changed audio", err)

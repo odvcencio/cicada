@@ -180,9 +180,12 @@ every Studio surface.
    up to eight seconds from the same source position, before gain, fades
    and effects. Set **From (s)** to listen later in a long take. The
    preview stops when you change the draft.
-6. Choose **Save warp**. One Undo restores the previous map. The recording
-   stays untouched. Every use of this clip shares the new timing. A longer
-   clip may need a longer placement. Use **Reset warp** before trimming.
+6. Choose **Save warp**. If the clip repeats in Arrange, **Apply to**
+   defaults to **This placement**. Cicada copies its settings and keeps
+   the same recording. Choose **All uses** to change the repeats together.
+   Takes edits the shared clip. **Reset warp** follows the same choice.
+   One Undo reverses the edit. A longer clip may need a longer placement.
+   Reset the warp before trimming.
 7. To slice a saved placement, click an attack marker or choose it in
    **Attack in saved placement**, then choose **Split at attack**. The split uses the last whole tick at or before the attack. The picker
    shows how many frames early it falls. Save or revert timing changes before slicing.

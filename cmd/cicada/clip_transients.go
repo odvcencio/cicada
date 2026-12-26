@@ -21,13 +21,14 @@ const transientsSchema = "cicada.transients.v1"
 
 type clipTimingOptions struct {
 	Grid, Strength, Placement, Beats string
-	Detail                           bool
+	Detail, Independent              bool
 }
 
 type clipAnalysis struct {
 	Beats          float64                `json:"beats,omitempty"`
 	ProposedFrames int64                  `json:"proposed_frames,omitempty"`
 	Placement      string                 `json:"placement,omitempty"`
+	Independent    bool                   `json:"independent,omitempty"`
 	Cuts           []project.TransientCut `json:"cuts,omitempty"`
 	SplitRequest   *edits.Envelope        `json:"split_request,omitempty"`
 	Schema         string                 `json:"schema"`
@@ -95,6 +96,10 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 		d.Error = &clipNormalizeError{Code: code, Message: err.Error()}
 		return d
 	}
+	if opts.Independent && placement == "" {
+		return refuse("usage", fmt.Errorf("independent timing needs a placement"))
+	}
+	d.Independent = opts.Independent
 	err := warp.ValidateDivision(grid)
 	if err != nil {
 		return refuse("usage", err)
@@ -224,7 +229,11 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 	}
 	d.ProposedFrames = proposed.Duration()
 	if changed {
-		d.Request, err = request([]edits.Intent{&edits.WarpClip{Entity: edits.EntityID("clip:" + name), Map: proposed.String()}})
+		entity := edits.EntityID("clip:" + name)
+		if opts.Independent {
+			entity = edits.EntityID("placement:" + placement)
+		}
+		d.Request, err = request([]edits.Intent{&edits.WarpClip{Entity: entity, Map: proposed.String()}})
 		if err != nil {
 			return refuse("request", err)
 		}
@@ -245,6 +254,11 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 			if eq {
 				problem = "--json takes no value"
 			}
+		case "--independent":
+			if eq {
+				problem = "--independent takes no value"
+			}
+			opts.Independent = true
 		case "--grid", "--strength", "--placement", "--beats":
 			if !eq {
 				i++
@@ -277,7 +291,7 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(positional) != 2 {
-		problem = "usage: cicada clip transients <score.cicada> <clip> [--grid 1/8 --strength 100 | --beats N] [--placement id] [--json]"
+		problem = "usage: cicada clip transients <score.cicada> <clip> [--grid 1/8 --strength 100 | --beats N] [--placement id [--independent]] [--json]"
 	}
 	d := clipAnalysis{Schema: transientsSchema}
 	if problem != "" {
@@ -305,6 +319,11 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "Split %s at %d ticks (%d frames before attack %d)\n", d.Placement, cut.Tick, cut.LeadFrames, cut.Source)
 		}
 		if d.Request != nil {
+			if d.Independent {
+				fmt.Fprintf(stdout, "Only placement %s will use a separate clip.\n", d.Placement)
+			} else {
+				fmt.Fprintf(stdout, "Timing applies to every use of clip %s.\n", d.Clip)
+			}
 			fmt.Fprintln(stdout, "Use --json for a warpclip request. Preview with cicada apply before writing.")
 		}
 	}
@@ -319,7 +338,16 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 
 func (s *studio) clipTransients(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	d := analyzeClip(r.Context(), s.path, q.Get("clip"), clipTimingOptions{Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"), Beats: q.Get("beats"), Detail: q.Get("detail") == "1"}, true)
+	independent := false
+	if q.Has("independent") {
+		var err error
+		independent, err = strconv.ParseBool(q.Get("independent"))
+		if err != nil || len(q["independent"]) != 1 {
+			studioJSON(w, http.StatusBadRequest, clipAnalysis{Schema: transientsSchema, Error: &clipNormalizeError{Code: "usage", Message: "independent must be true or false"}})
+			return
+		}
+	}
+	d := analyzeClip(r.Context(), s.path, q.Get("clip"), clipTimingOptions{Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"), Beats: q.Get("beats"), Detail: q.Get("detail") == "1", Independent: independent}, true)
 	status := http.StatusOK
 	if !d.OK {
 		status = http.StatusUnprocessableEntity

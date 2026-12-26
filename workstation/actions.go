@@ -457,6 +457,12 @@ func (s *studioApp) actions() map[string]action.Handler {
 			payload := map[string]any{"revision": f["revision"], "action": f["action"], "pattern": f["pattern"], "newName": f["newName"], "scene": f["scene"], "track": f["track"]}
 			if f["action"] == "warp-clip" {
 				payload["warpMap"] = strings.TrimSpace(f["warpMap"])
+				if f["warpReset"] == "1" {
+					payload["warpMap"] = "off"
+				}
+				if f["warpPlacement"] != "" {
+					payload["warpPlacement"] = f["warpPlacement"]
+				}
 			}
 			if f["action"] == "clip-settings" {
 				settings := map[string]any{}

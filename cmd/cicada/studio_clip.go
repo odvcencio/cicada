@@ -37,7 +37,11 @@ func (s *studio) editClip(w http.ResponseWriter, r *http.Request) {
 	case "audio-track":
 		intent = &edits.AddAudioTrack{Name: edit.NewName}
 	case "warp-clip":
-		intent = &edits.WarpClip{Entity: edits.EntityID("clip:" + edit.Pattern), Map: edit.WarpMap}
+		entity := edits.EntityID("clip:" + edit.Pattern)
+		if edit.WarpPlacement != "" {
+			entity = edits.EntityID("placement:" + edit.WarpPlacement)
+		}
+		intent = &edits.WarpClip{Entity: entity, Map: edit.WarpMap}
 	case "clip-settings":
 		settings := &edits.SetClipSettings{Entity: edits.EntityID("clip:" + edit.Pattern)}
 		if original := edit.ClipSettings; original != nil {

@@ -53,6 +53,11 @@ arrange { place take mic verse { at = 0ticks length = 8bars } }
 	call(`{"score":"main.cicada","clip":"verse","offset":-1}`, "usage")
 	call(`{"score":"main.cicada","clip":"verse","placement":"lost"}`, "placement")
 	const base = `{"score":"main.cicada","clip":"verse","placement":"take","beats":28`
+	call(`{"score":"main.cicada","clip":"verse","independent":true}`, "usage")
+	local := call(base+`,"independent":true}`, "")
+	if local["intents"].([]any)[0].(map[string]any)["entity"] != "placement:take" {
+		t.Fatal(local["intents"])
+	}
 	first := call(base+"}", "")
 	last := call(base+`,"offset":256}`, "")
 	if first["next"] != float64(256) || last["next"] != nil || len(first["hits"].([]any)) != 256 || len(last["hits"].([]any)) != 4 {

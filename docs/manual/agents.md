@@ -1466,7 +1466,10 @@ Add `&detail=1` for a denser waveform of up to 131072 peaks. The timing
 and proposed edits stay the same.
 
 Add `--placement take` to snap against the arrangement where `take` plays.
-This uses its offset and the song's tempo steps. Hits outside that
+This uses its offset and the song's tempo steps. Add `--independent` to
+give just `take` a copy of the clip settings. Both clips use the same
+recording. Without that flag, saving a warp changes every use of the clip.
+The Studio query takes `placement=take&independent=true`. Hits outside that
 placement report `outside` and do not add pins. Each `cuts` entry
 gives an `at_tick` and its `lead_frames` before the attack. The optional
 `split_request` contains `splitclip` edits in reverse order so they all target
@@ -1484,6 +1487,7 @@ The equivalent Studio query is `?clip=loop&placement=take&beats=2.5`.
 The read-only MCP tool `clip_timing` accepts `score`, `clip` and optional
 `placement`, `grid`, `strength` or `beats`. For example, run
 `cicada mcp --call clip_timing '{"score":"main.cicada","clip":"loop","beats":2.5}'`.
+For one placement, include `"placement":"take","independent":true`.
 The `cicada.clip_timing.v1` reply lists up to 256 hits. Pass `next` as
 `offset` for the next page. Copy `intents` to preview the whole warp,
 or use `split_intents` for just this page of attacks. Call `apply` with
@@ -1501,10 +1505,11 @@ To set timing directly, pass one `warpclip` intent in a checked envelope.
 This moves frame 11800 to 12000 and stretches the 48000-frame region to
 60000 frames. Keep pairs increasing, with each interval between half and
 twice its original duration. The final pair is required. Omit interior
-pairs for a uniform stretch. Use `"map":"off"` to reset. Gain, fades and
+pairs for a uniform stretch. To copy the clip settings and change only
+one placement, replace `"entity":"clip:loop"` with `"entity":"placement:take"`.
+Recheck the placement's clip name after writing. Use `"map":"off"` to reset. Gain, fades and
 placement offsets survive the edit. Offsets and fades count playback
 frames at the source rate. A placement still ends at its own boundary.
-All placements of the clip share the change.
 
 Preview audio without writing the score with
 `cicada clip preview main.cicada loop --map 11800:12000,48000:60000 -o draft.wav --json`.
