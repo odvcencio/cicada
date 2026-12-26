@@ -65,3 +65,35 @@ func TestClipGridFollowsPlacement(t *testing.T) {
 		t.Fatal("unrelated placement")
 	}
 }
+
+func TestLinkedCutGrid(t *testing.T) {
+	guide := Clip{Name: "near", EndFrame: 48000, WarpGuide: "near", Warp: "48000:72000", FadeInFrames: 410}
+	room := Clip{Name: "room", EndFrame: 48000, WarpGuide: "near", Warp: guide.Warp, FadeOutFrames: 12000}
+	p := &Project{TempoMilli: 120000, Clips: []Clip{room, guide}, Arrange: &Arrangement{Placements: []Placement{
+		{ID: "ambient", Content: "room", AtTick: 500, LengthTicks: 2880},
+		{ID: "take", Content: "near", AtTick: 500, LengthTicks: 2600},
+		{ID: "repeat", Content: "near", AtTick: 4000, LengthTicks: 2600},
+	}}}
+	g, err := ClipGrid(p, room, "ambient", 48000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, names, err := LinkedCutGrid(p, room, "ambient", g)
+	if err != nil || !slices.Equal(names, []string{"take", "ambient"}) || group.FirstCut != 410 || group.LastCut != 60000 || group.EndTick != 3100 || g.EndTick != 3380 {
+		t.Fatal(group, names, err)
+	}
+	hits := []warp.Hit{{Current: 400}, {Current: 433}, {Current: 60024}, {Current: 60025}, {Current: 66101}}
+	cuts := CutsOnGrid(group, hits)
+	if len(cuts) != 2 || cuts[0].Tick != 517 || cuts[0].LeadFrames != 8 || cuts[1].Tick != 2900 || cuts[1].LeadFrames != 24 {
+		t.Fatal(cuts)
+	}
+	p.Arrange.Placements[1].OffsetFrames = 500
+	if _, _, err := LinkedCutGrid(p, room, "ambient", g); err == nil {
+		t.Fatal("unmatched offset")
+	}
+	p.Arrange.Placements[1].OffsetFrames = 0
+	p.Arrange.Placements[2].AtTick = 500
+	if _, _, err := LinkedCutGrid(p, room, "ambient", g); err == nil {
+		t.Fatal("ambiguous group")
+	}
+}

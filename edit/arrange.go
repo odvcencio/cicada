@@ -40,12 +40,16 @@ func (ResizeClip) Kind() string { return "resizeclip" }
 // left half ends. At equal asset and render rates the cut is exact. At other
 // rates it is continuous to within one source frame. Choose a tick at or after the
 // fade-in ends and at or before the fade-out starts. Cuts inside either fade
-// or at or past the audio end are refused.
+// or at or past the audio end are refused. Set linked to cut one aligned
+// placement of every clip in the saved warp group. Each needs the same
+// start and offset. An ambiguous or missing match refuses the whole edit.
 //
+// Example: {"kind":"splitclip","entity":"placement:take","attick":1920,"linked":true}
 // Example: {"kind":"splitclip","entity":"placement:intro","attick":3840}
 type SplitClip struct {
 	Entity EntityID `json:"entity" cicada:"required"`              // the placement, as placement:<name>
 	AtTick int64    `json:"attick" unit:"ticks" cicada:"required"` // where to cut, from the start of the arrangement
+	Linked bool     `json:"linked,omitempty"`                      // also cut aligned placements in this saved warp group
 }
 
 func (SplitClip) Kind() string { return "splitclip" }
@@ -265,11 +269,14 @@ func splitClip(ctx *Context, in *SplitClip, source []byte, file string) ([]byte,
 		if score, _, err := ctx.ParseProject(); err == nil && score != nil {
 			for _, clip := range score.Clips {
 				if clip.Name == placement.Content {
-					return splitAudioPlacement(ctx, plan, placement, in.AtTick, source, file)
+					return splitAudioPlacement(ctx, plan, placement, in, source, file)
 				}
 			}
 		}
 		return nil, "", &RefusalError{Intent: "SplitClip", Cause: "only step pattern and audio clip placements can be split"}
+	}
+	if in.Linked {
+		return nil, "", refuse("invalid_value", "linked", "a linked split needs a placement of a phase-locked audio group")
 	}
 	if in.AtTick <= placement.AtTick || in.AtTick >= placement.AtTick+placement.LengthTicks {
 		return nil, "", &RefusalError{Intent: "SplitClip", Cause: "split point is outside the placement"}

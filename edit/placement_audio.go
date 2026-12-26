@@ -9,6 +9,7 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/taproot/walk"
 	"m31labs.dev/cicada/internal/warp"
+	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/notation"
 )
 
@@ -176,7 +177,8 @@ func placementParamSpans(source []byte, file string, decl *gts.Node, walker *wal
 // The right half keeps the gain. The split is continuous to within one source
 // frame; it is not bit-identical to the unsplit placement, so no render
 // comparison guards it.
-func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, atTick int64, source []byte, file string) ([]byte, string, error) {
+func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, in *SplitClip, source []byte, file string) ([]byte, string, error) {
+	atTick := in.AtTick
 	if atTick <= placement.AtTick || atTick >= placement.AtTick+placement.LengthTicks {
 		return nil, "", &RefusalError{Intent: "SplitClip", Cause: "split point is outside the placement"}
 	}
@@ -184,29 +186,33 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, atTick i
 	if err != nil {
 		return nil, "", err
 	}
-	var p *notation.Placement
-	for i := range score.Arrange.Placements {
-		if score.Arrange.Placements[i].Name == placement.ID {
-			p = &score.Arrange.Placements[i]
+	index := indexWarps(score, true)
+	primary, err := index.lookup(placement.ID)
+	if err != nil {
+		return nil, "", err
+	}
+	group := []*notation.Placement{primary.Placement}
+	if in.Linked {
+		members, err := ResolveWarpMembers(score, EntityID("clip:"+primary.Clip.Name), nil)
+		if err != nil {
+			return nil, "", err
+		}
+		clips := make([]string, len(members))
+		for i, m := range members {
+			clips[i] = m.Clip.Name
+		}
+		group, err = warp.AlignedPlacements(clips, placement.ID, score.Arrange.Placements, func(p *notation.Placement) (string, string, int64, int64) {
+			return p.Name, p.Content, p.AtTick, p.OffsetFrames
+		})
+		if err != nil {
+			return nil, "", refuse("invalid_value", "linked", "%s", err)
 		}
 	}
-	var clip *notation.Clip
-	for i := range score.Clips {
-		if score.Clips[i].Name == placement.Content {
-			clip = &score.Clips[i]
-		}
-	}
-	if p == nil || clip == nil {
-		return nil, "", fmt.Errorf("cannot find the clip of placement %s", placement.ID)
-	}
-	rate := 0
-	for _, a := range score.Assets {
-		if a.Name == clip.Asset {
-			rate = a.RateHz
-		}
-	}
+	// Group admission guarantees the same rate, start and offset. Compute
+	// the cut once, then patch every declaration in one parsed arrange block.
+	rate := index.rates[primary.Clip.Asset]
 	if rate == 0 {
-		return nil, "", fmt.Errorf("cannot find the sample rate of %s for splitting %s", clip.Asset, placement.ID)
+		return nil, "", fmt.Errorf("cannot find the sample rate of %s for splitting %s", primary.Clip.Asset, placement.ID)
 	}
 	meter := ctx.MeterMap()
 	from, err := timelineSample(plan, meter, rate, placement.AtTick)
@@ -217,23 +223,65 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, atTick i
 	if err != nil {
 		return nil, "", err
 	}
-	offset := p.OffsetFrames + (cut - from)
-	duration := clip.PlaybackFrames()
-	if offset >= duration {
-		return nil, "", refuse("clip_boundary", "attick", "%s crosses %s after the audio of %s ends. Trim its placement to the recording before splitting", placement.ID, FormatPosition(meter, atTick), clip.Name)
-	}
-	if offset > 0 && offset < clip.FadeInFrames {
-		return nil, "", refuse("clip_boundary", "attick", "the split at %s lands inside the fade-in of %s", FormatPosition(meter, atTick), clip.Name)
-	}
-	if offset > warp.LastCut(duration, clip.FadeOutFrames) {
-		return nil, "", refuse("clip_boundary", "attick", "the split at %s would restart the fade-out of %s. Choose a tick at or before the fade-out starts", FormatPosition(meter, atTick), clip.Name)
-	}
-	decl, _, walker, err := placementDecl(source, placement.ID)
+	offset := primary.Placement.OffsetFrames + (cut - from)
+	decl, arrange, walker, err := placementDecl(source, placement.ID)
 	if err != nil {
 		return nil, "", err
 	}
+	decls := map[string]*gts.Node{placement.ID: decl}
+	if in.Linked {
+		for i := 0; i < arrange.NamedChildCount(); i++ {
+			node := arrange.NamedChild(i)
+			if walker.Type(node) == "place_decl" {
+				decls[walker.Text(walker.Field(node, "name"))] = node
+			}
+		}
+	}
+	created := make(map[string]string, len(group))
+	reserved := make(map[string]bool, len(group))
+	spans := make([]Span, 0, len(group)*2)
+	nl := Newline(source)
+	for _, p := range group {
+		if atTick >= p.AtTick+p.LengthTicks {
+			return nil, "", refuse("clip_boundary", "attick", "split point is outside placement %s", p.Name)
+		}
+		if decls[p.Name] == nil {
+			return nil, "", fmt.Errorf("placement %s is not in the arrange block", p.Name)
+		}
+		name := boundedName(p.Name, func(n string) bool { return reserved[n] || plan.Names[n] || bytes.Contains(source, []byte(n)) })
+		changes, err := splitAudioSpans(source, file, nl, walker, decls[p.Name], p, index.clips[p.Content], name, meter, atTick, offset)
+		if err != nil {
+			return nil, "", err
+		}
+		reserved[name] = true
+		created[p.Name] = name
+		spans = append(spans, changes...)
+	}
+	updated, err := PatchSpans(source, file, spans)
+	if err != nil {
+		return nil, "", err
+	}
+	label := fmt.Sprintf("Clip %s split at %s", placement.ID, FormatPosition(meter, atTick))
+	if in.Linked {
+		ctx.Respond("split_placements", created)
+		label = fmt.Sprintf("Split %d phase-locked placements at %s", len(group), FormatPosition(meter, atTick))
+	}
+	label += fmt.Sprintf(" (the asset is %d Hz; the split is exact only when the render rate is the same)", rate)
+	return updated, label, nil
+}
+
+func splitAudioSpans(source []byte, file, nl string, walker *walk.Walker, decl *gts.Node, placement *notation.Placement, clip *notation.Clip, name string, meter seq.MeterMap, atTick, offset int64) ([]Span, error) {
+	duration := clip.PlaybackFrames()
+	if offset >= duration {
+		return nil, refuse("clip_boundary", "attick", "%s crosses %s after the audio of %s ends. Trim its placement to the recording before splitting", placement.Name, FormatPosition(meter, atTick), clip.Name)
+	}
+	if offset > 0 && offset < clip.FadeInFrames {
+		return nil, refuse("clip_boundary", "attick", "the split at %s lands inside the fade-in of %s", FormatPosition(meter, atTick), clip.Name)
+	}
+	if offset > warp.LastCut(duration, clip.FadeOutFrames) {
+		return nil, refuse("clip_boundary", "attick", "the split at %s would restart the fade-out of %s. Choose a tick at or before the fade-out starts", FormatPosition(meter, atTick), clip.Name)
+	}
 	start := int(decl.StartByte())
-	name := freePlacementName(plan, source, placement.ID)
 	// The right half is a copy of the declaration with its own name, start,
 	// length and offset.
 	var rel []Span
@@ -255,18 +303,15 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, atTick i
 		}
 	}
 	if lengthSpan == nil {
-		return nil, "", fmt.Errorf("placement %q has no length field", placement.ID)
+		return nil, fmt.Errorf("placement %q has no length field", placement.Name)
 	}
 	for _, s := range placementParamSpans(source, "", decl, walker, []placementParam{{"offset", strconv.FormatInt(offset, 10) + "frames", false}}) {
 		rel = append(rel, Span{s.Start - start, s.End - start, s.Text, ""})
 	}
 	copyText, err := PatchSpans(source[start:decl.EndByte()], "", rel)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	at := int(decl.EndByte())
-	updated, err := PatchSpans(source, file, []Span{*lengthSpan, {at, at, Newline(source) + lineIndent(source, start) + string(copyText), file}})
-	label := fmt.Sprintf("Clip %s split at %s", placement.ID, FormatPosition(meter, atTick))
-	label += fmt.Sprintf(" (the asset is %d Hz; the split is exact only when the render rate is the same)", rate)
-	return updated, label, err
+	return []Span{*lengthSpan, {at, at, nl + lineIndent(source, start) + string(copyText), file}}, nil
 }

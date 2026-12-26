@@ -1376,13 +1376,15 @@ var intentDocs = map[string]typeDoc{
 	},
 	"SplitClip": {
 		Meaning: "cuts a placement in two",
-		Notes:   "A pattern placement is cut at a pattern-length boundary, and the cut is refused when it changes the render. On an audio placement, the right half keeps the gain and starts where the left half ends. At equal asset and render rates the cut is exact. At other rates it is continuous to within one source frame. Choose a tick at or after the fade-in ends and at or before the fade-out starts. Cuts inside either fade or at or past the audio end are refused.",
+		Notes:   "A pattern placement is cut at a pattern-length boundary, and the cut is refused when it changes the render. On an audio placement, the right half keeps the gain and starts where the left half ends. At equal asset and render rates the cut is exact. At other rates it is continuous to within one source frame. Choose a tick at or after the fade-in ends and at or before the fade-out starts. Cuts inside either fade or at or past the audio end are refused. Set linked to cut one aligned placement of every clip in the saved warp group. Each needs the same start and offset. An ambiguous or missing match refuses the whole edit.",
 		Examples: []string{
+			"{\"kind\":\"splitclip\",\"entity\":\"placement:take\",\"attick\":1920,\"linked\":true}",
 			"{\"kind\":\"splitclip\",\"entity\":\"placement:intro\",\"attick\":3840}",
 		},
 		Fields: map[string]string{
 			"AtTick": "where to cut, from the start of the arrangement",
 			"Entity": "the placement, as placement:<name>",
+			"Linked": "also cut aligned placements in this saved warp group",
 		},
 	},
 	"TakeAsset": {
