@@ -999,9 +999,9 @@ var intentDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"End":          "the frame after the last, at most the asset's frame count",
 			"Entity":       "the clip, as clip:<name>",
-			"FadeIn":       "at most the region length",
+			"FadeIn":       "at most the clip playback length after warping",
 			"FadeInShape":  "linear, power or smooth; omitted keeps the score's shape",
-			"FadeOut":      "at most the region length",
+			"FadeOut":      "at most the clip playback length after warping",
 			"FadeOutShape": "linear, power or smooth; omitted keeps the score's shape",
 			"GainDB":       "−60 to +24",
 			"Reverse":      "play the region backwards; omitted keeps the score's setting",

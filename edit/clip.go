@@ -32,8 +32,8 @@ type SetClipSettings struct {
 	Start   int64    `json:"start" unit:"frames"`                 // first source frame
 	End     int64    `json:"end" unit:"frames" cicada:"required"` // the frame after the last, at most the asset's frame count
 	GainDB  float64  `json:"gaindb" unit:"dB"`                    // −60 to +24
-	FadeIn  int64    `json:"fadein" unit:"frames"`                // at most the region length
-	FadeOut int64    `json:"fadeout" unit:"frames"`               // at most the region length
+	FadeIn  int64    `json:"fadein" unit:"frames"`                // at most the clip playback length after warping
+	FadeOut int64    `json:"fadeout" unit:"frames"`               // at most the clip playback length after warping
 
 	FadeInShape  *string `json:"fadeinshape,omitempty"`  // linear, power or smooth; omitted keeps the score's shape
 	FadeOutShape *string `json:"fadeoutshape,omitempty"` // linear, power or smooth; omitted keeps the score's shape
@@ -160,9 +160,10 @@ func newAudioTrackSource(ctx *Context, name string) ([]byte, error) {
 }
 
 func clipSettingsSource(ctx *Context, id string, settings *SetClipSettings) ([]byte, error) {
+	const invalidSettings = "choose a valid source region, fades no longer than the region, and gain −60 to +24 dB"
 	source := ctx.Source
 	if settings == nil || settings.Start < 0 || settings.End <= settings.Start || settings.FadeIn < 0 || settings.FadeOut < 0 || math.IsNaN(settings.GainDB) || math.IsInf(settings.GainDB, 0) || settings.GainDB < -60 || settings.GainDB > 24 {
-		return nil, fmt.Errorf("choose a valid source region, fades no longer than the region, and gain −60 to +24 dB")
+		return nil, fmt.Errorf(invalidSettings)
 	}
 	for _, shape := range []struct {
 		field string
@@ -194,6 +195,9 @@ func clipSettingsSource(ctx *Context, id string, settings *SetClipSettings) ([]b
 		duration = original.PlaybackFrames()
 	}
 	if settings.FadeIn > duration || settings.FadeOut > duration {
+		if original.Warp == "" {
+			return nil, fmt.Errorf(invalidSettings)
+		}
 		return nil, fmt.Errorf("choose fades no longer than the playback region")
 	}
 	for _, asset := range score.Assets {

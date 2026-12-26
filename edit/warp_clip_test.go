@@ -103,3 +103,25 @@ func TestWarpClipPlacementWithSeparateSources(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestWarpClipFadeLimitsUsePlaybackLength(t *testing.T) {
+	src := audioIntentSource("at = @1.1.1 length = 6bars")
+	stretch := func(s string) string { return strings.Replace(src, "gain=-2dB", `gain=-2dB warp="475200:`+s+`"`, 1) }
+	const settings = `{"kind":"setclipsettings","entity":"clip:voice","start":4800,"end":480000,"gaindb":-2,"fadein":240,"fadeout":500000}`
+	long := stretch("530000")
+	updated, err := applyMeterIntent(t, long, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timelineSourceHas(t, updated.Source, `warp="475200:530000"`, "fade_out=500000frames")
+	assertOneUndo(t, long, updated)
+	if _, err := applyMeterIntent(t, string(updated.Source), `{"kind":"warpclip","entity":"clip:voice","map":"off"}`); err == nil {
+		t.Fatal("reset discarded the extended fade")
+	}
+	if _, err := applyMeterIntent(t, stretch("360000"), strings.Replace(settings, "500000", "400000", 1)); err == nil || !strings.Contains(err.Error(), "playback region") {
+		t.Fatal("fade crossed shortened clip", err)
+	}
+	if _, err := applyMeterIntent(t, long, strings.Replace(settings, "4800,", "4801,", 1)); err == nil {
+		t.Fatal("trimmed the warped clip")
+	}
+}
