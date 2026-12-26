@@ -95,50 +95,64 @@ func (s *WAVSource) ReadFrames(ctx context.Context, first int64, left, right []f
 	}
 	reader := s.reader
 	if reader == nil {
-		reader = s.file
-	} // private prepared warp files
+		reader = s.file // private prepared warp files
+	}
 	bytesPerSample := s.header.BitDepth / 8
 	stride := bytesPerSample * s.header.Channels
+	if stride == 0 {
+		return fmt.Errorf("invalid streamed PCM format")
+	}
+	blockFrames := len(s.buffer) / stride
 	for base := 0; base < len(left); {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		count := min(1024, len(left)-base)
+		count := min(blockFrames, len(left)-base)
 		data := s.buffer[:count*stride]
 		if _, err := reader.ReadAt(data, s.header.DataOffset+(first+int64(base))*int64(stride)); err != nil {
 			return err
 		}
-		for frame := 0; frame < count; frame++ {
-			var l, r float32
-			for ch := 0; ch < s.header.Channels; ch++ {
-				b := data[(frame*s.header.Channels+ch)*bytesPerSample:]
-				var value float32
-				switch {
-				case s.header.Encoding == "float":
-					value = math.Float32frombits(binary.LittleEndian.Uint32(b))
-				case s.header.BitDepth == 16:
-					value = float32(int16(binary.LittleEndian.Uint16(b))) / 32768
-				case s.header.BitDepth == 24:
-					integer := int32(b[0]) | int32(b[1])<<8 | int32(b[2])<<16
-					value = float32(integer<<8>>8) / 8388608
-				default:
-					value = float32(float64(int32(binary.LittleEndian.Uint32(b))) / 2147483648)
-				}
-				if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
-					return fmt.Errorf("non-finite streamed PCM at frame %d", first+int64(base+frame))
-				}
-				if ch == 0 {
-					l = value
-				} else {
-					r = value
-				}
-			}
-			if s.header.Channels == 1 {
-				r = l
-			}
-			left[base+frame], right[base+frame] = l, r
+		l, r := left[base:base+count], right[base:base+count]
+		valid := decodePlane(l, data, stride, bytesPerSample, s.header.Encoding == "float")
+		if s.header.Channels == 1 {
+			copy(r[:valid], l)
+		} else {
+			valid = decodePlane(r[:valid], data[bytesPerSample:], stride, bytesPerSample, s.header.Encoding == "float")
+		}
+		if valid < count {
+			return fmt.Errorf("non-finite streamed PCM at frame %d", first+int64(base+valid))
 		}
 		base += count
 	}
 	return ctx.Err()
+}
+
+// Select the decoder once for a whole plane of interleaved PCM. Integer
+// formats are always finite. Float files stop before the first bad sample.
+func decodePlane(dst []float32, data []byte, stride, width int, floating bool) int {
+	switch {
+	case floating:
+		for i := range dst {
+			raw := binary.LittleEndian.Uint32(data[i*stride:])
+			if raw&0x7f800000 == 0x7f800000 {
+				return i
+			}
+			dst[i] = math.Float32frombits(raw)
+		}
+	case width == 2:
+		for i := range dst {
+			dst[i] = float32(int16(binary.LittleEndian.Uint16(data[i*stride:]))) / 32768
+		}
+	case width == 3:
+		for i := range dst {
+			b := data[i*stride:]
+			v := int32(int8(b[2]))<<16 | int32(b[1])<<8 | int32(b[0])
+			dst[i] = float32(v) / 8388608
+		}
+	default:
+		for i := range dst {
+			dst[i] = float32(int32(binary.LittleEndian.Uint32(data[i*stride:]))) / 2147483648
+		}
+	}
+	return len(dst)
 }
