@@ -36,12 +36,15 @@ func (m Map) Pin(source, target int64, release bool) (Map, error) {
 // Fit changes the duration of a map proportionally, preserving source anchors.
 // Reject an impossible stretch before changing any point.
 func (m Map) Fit(frames int64) (Map, error) {
-	if len(m) < 2 || frames <= 0 || frames > MaxFrames {
+	if !m.ordered() || frames <= 0 || frames > MaxFrames {
 		return nil, fmt.Errorf("choose a length between 1 and %d playback frames", MaxFrames)
 	}
 	out := slices.Clone(m)
 	for i, p := range m {
 		out[i].Target = scale(p.Target, frames, m.Duration())
+		if i > 0 && out[i].Target <= out[i-1].Target {
+			return nil, fmt.Errorf("warp marker %d needs increasing source:target frames inside the clip", i)
+		}
 	}
-	return Parse(out.String(), out[len(out)-1].Source)
+	return out, nil
 }

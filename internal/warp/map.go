@@ -26,7 +26,7 @@ func Parse(text string, frames int64) (Map, error) {
 	if text == "" {
 		return Map{{}, {frames, frames}}, nil
 	}
-	points := Map{{}}
+	points := make(Map, 1, min(MaxPoints, 2+strings.Count(text, ",")))
 	for item := range strings.SplitSeq(text, ",") {
 		if len(points) >= MaxPoints {
 			return nil, fmt.Errorf("too many warp markers")
@@ -49,13 +49,38 @@ func Parse(text string, frames int64) (Map, error) {
 	return points, nil
 }
 
+// ordered checks in-memory maps supplied by a caller, including the
+// implicit origin. Fitting can compress a long, unwarped source into range.
+func (m Map) ordered() bool {
+	if len(m) < 2 || len(m) > MaxPoints || m[0] != (Point{}) || m[len(m)-1].Source > 1<<52 {
+		return false
+	}
+	for i := 1; i < len(m); i++ {
+		if m[i].Source <= m[i-1].Source || m[i].Target <= m[i-1].Target {
+			return false
+		}
+	}
+	return true
+}
+
 func (m Map) String() string {
+	if len(m) < 2 {
+		return ""
+	}
 	var b strings.Builder
+	// The final marker has the widest coordinates. Reserve once, even
+	// for a full grid, and append integers without boxing each frame.
+	var buf [42]byte
+	last := m[len(m)-1]
+	width := len(strconv.AppendInt(buf[:0], last.Source, 10)) + len(strconv.AppendInt(buf[:0], last.Target, 10)) + 2
+	b.Grow(width * (len(m) - 1))
 	for i, p := range m[1:] {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		fmt.Fprintf(&b, "%d:%d", p.Source, p.Target)
+		pair := strconv.AppendInt(buf[:0], p.Source, 10)
+		pair = append(pair, ':')
+		b.Write(strconv.AppendInt(pair, p.Target, 10))
 	}
 	return b.String()
 }
