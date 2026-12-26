@@ -1477,7 +1477,8 @@ placement report `outside` and do not add pins. Each `cuts` entry
 gives an `at_tick` and its `lead_frames` before the attack. The optional
 `split_request` contains `splitclip` edits in reverse order so they all target
 the original placement. It uses the saved timing, including the placement
-offset and tempo changes. Choose either request. Run analysis again after a
+offset and tempo changes. Cuts inside a fade are omitted because a new
+placement would restart the envelope. Choose either request. Run analysis again after a
 write to get positions and revisions for the new score.
 
 To fit a duration, use `--beats 2.5` in place of `--grid` and `--strength`.

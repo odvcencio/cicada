@@ -38,6 +38,8 @@ func ClipGrid(p *Project, clip Clip, id string, rate int) (warp.Grid, error) {
 				continue
 			}
 			g.StartTick, g.EndTick, g.Offset = place.AtTick, place.AtTick+place.LengthTicks, place.OffsetFrames
+			g.FirstCut = clip.FadeInFrames
+			g.LastCut = warp.LastCut(clip.PlaybackFrames(), clip.FadeOutFrames)
 			meter := p.MeterMap()
 			for _, step := range SongTempoChanges(p) {
 				next, err := clock.Reanchor(meter.BarStart(int64(step.Bar)), int64(step.BPMMilli))
@@ -55,7 +57,7 @@ func ClipGrid(p *Project, clip Clip, id string, rate int) (warp.Grid, error) {
 
 // TransientCuts uses the saved warp and placement offset, never a preview.
 // A split can land on a whole tick only. Round down so the right clip keeps
-// the attack. Ignore hits outside the placement or within the fade-in.
+// the attack. Skip cuts outside the placement or inside either fade.
 func TransientCuts(p *Project, clip Clip, id string, rate int, hits []warp.Hit) ([]TransientCut, error) {
 	g, err := ClipGrid(p, clip, id, rate)
 	if err != nil {
@@ -68,7 +70,7 @@ func TransientCuts(p *Project, clip Clip, id string, rate int, hits []warp.Hit) 
 		if hit.Current >= end {
 			break
 		}
-		tick, lead, ok := g.Cut(hit.Current, clip.FadeInFrames)
+		tick, lead, ok := g.Cut(hit.Current)
 		if !ok || tick <= last {
 			continue
 		}

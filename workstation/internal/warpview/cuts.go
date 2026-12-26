@@ -15,12 +15,13 @@ type Cut struct {
 
 // Cuts returns one bounded menu of saved attacks. Find the first usable
 // source by binary search even if the placement skips most of the clip.
-func (w Window) Cuts(g warp.Grid, saved warp.Map, hits []int64, fadeIn int64) []Cut {
-	if g.EndTick <= g.StartTick || len(hits) == 0 {
+func (w Window) Cuts(g warp.Grid, saved warp.Map, hits []int64) []Cut {
+	if g.EndTick <= g.StartTick || len(hits) == 0 || g.LastCut < g.Offset {
 		return nil
 	}
-	start := max(w.Start, fadeIn, g.FrameAtTick(g.StartTick+1))
-	stop := min(w.End, g.FrameAtTick(g.EndTick)-1)
+	start := max(w.Start, g.FirstCut, g.FrameAtTick(g.StartTick+1))
+	// Include hits up to the next tick after the last legal cut.
+	stop := min(w.End, g.FrameAtTick(min(g.EndTick, g.TickAtFrame(g.LastCut)+1))-1)
 	if start > stop {
 		return nil
 	}
@@ -36,7 +37,7 @@ func (w Window) Cuts(g warp.Grid, saved warp.Map, hits []int64, fadeIn int64) []
 		if pos > stop {
 			break
 		}
-		tick, lead, ok := g.Cut(pos, fadeIn)
+		tick, lead, ok := g.Cut(pos)
 		if !ok || tick <= last {
 			continue
 		}

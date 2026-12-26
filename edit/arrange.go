@@ -36,11 +36,11 @@ func (ResizeClip) Kind() string { return "resizeclip" }
 
 // SplitClip cuts a placement in two. A pattern placement is cut at a
 // pattern-length boundary, and the cut is refused when it changes the render.
-// An audio placement is cut at any tick: the right half gets an offset that
-// continues the audio where the left half ends, and keeps the gain. That cut is
-// continuous to within one source frame and is not bit-identical to the unsplit
-// placement; it is exact only when the asset's sample rate equals the render rate. A cut inside the clip's fade-in or past the end of its audio is
-// refused.
+// On an audio placement, the right half keeps the gain and starts where the
+// left half ends. At equal asset and render rates the cut is exact. At other
+// rates it is continuous to within one source frame. Choose a tick at or after the
+// fade-in ends and at or before the fade-out starts. Cuts inside either fade
+// or at or past the audio end are refused.
 //
 // Example: {"kind":"splitclip","entity":"placement:intro","attick":3840}
 type SplitClip struct {

@@ -117,7 +117,7 @@ func (s *studioApp) clipWarpEditor(ctx *server.Context, v workspace, csrf string
 	}
 	cutsForm := gosx.Fragment()
 	if placement != "" && v.Project.Arrange != nil {
-		cuts := window.Cuts(timing, m, hits, c.FadeInFrames)
+		cuts := window.Cuts(timing, m, hits)
 		if len(cuts) > 0 {
 			options := []gosx.Node{gosx.El("option", gosx.Attrs(gosx.Attr("value", ""), gosx.BoolAttr("disabled")), gosx.Text("Choose an attack"))}
 			for _, cut := range cuts {
@@ -129,7 +129,7 @@ func (s *studioApp) clipWarpEditor(ctx *server.Context, v workspace, csrf string
 				}
 				cutsForm = ui.Form(ui.FormProps{Action: "/__actions/split-placement", CSRF: csrf, Revision: v.Revision, ReturnTo: target, Class: "action-form warp-form"},
 					hidden("source_revision", v.SourceRevision), hidden("generation", v.Generation), hidden("name", place.ID), targetField(placementTargetKey(place)),
-					field("Attack in saved placement", gosx.El("select", gosx.Attrs(gosx.Attr("name", "at_tick"), gosx.BoolAttr("required"), gosx.Attr("data-warp-fade", format(c.FadeInFrames))), gosx.Fragment(options...))),
+					field("Attack in saved placement", gosx.El("select", gosx.Attrs(gosx.Attr("name", "at_tick"), gosx.BoolAttr("required")), gosx.Fragment(options...))),
 					gosx.El("button", gosx.Attrs(gosx.Attr("type", "submit"), gosx.BoolAttr("data-warp-split")), gosx.Text("Split at attack")),
 					gosx.El("span", gosx.Attrs(gosx.BoolAttr("hidden"), gosx.BoolAttr("data-warp-unsaved")), gosx.Text("Save or revert before splitting.")))
 				break

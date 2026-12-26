@@ -82,19 +82,30 @@ func TestWarpViewBoundedCutMenu(t *testing.T) {
 	for i := range hits {
 		hits[i] = int64(2400*i) + 1180
 	}
-	g := warp.Grid{Clocks: []seq.Clock{{BPMMilli: 120000, SampleRate: 48000}}, Meter: seq.Meter{Beats: 4, Unit: 4}, EndTick: n * 96}
+	g := warp.Grid{Clocks: []seq.Clock{{BPMMilli: 120000, SampleRate: 48000}}, Meter: seq.Meter{Beats: 4, Unit: 4}, EndTick: n * 96, FirstCut: 1200, LastCut: n*2400 - 1}
 	m, _ := warp.Parse("", n*2400)
-	cuts := View(m.Duration(), 0, 0).Cuts(g, m, hits, 1200)
+	cuts := View(m.Duration(), 0, 0).Cuts(g, m, hits)
 	if len(cuts) != MaxHandles || cuts[0].Source != hits[1] {
 		t.Fatal("initial cuts", len(cuts))
 	}
 	tail := View(m.Duration(), m.Duration()-2400, 2400)
-	last := tail.Cuts(g, m, hits, 0)
+	last := tail.Cuts(g, m, hits)
 	if len(last) != 1 || last[0].Source != hits[n-1] || last[0].Tick != 96*(n-1)+47 || !strings.Contains(last[0].Label, "5 frames before hit") {
 		t.Fatal(last)
 	}
+	// The last hit is five frames after a tick. The tick itself may
+	// start a fade, but it must never restart one that's already playing.
+	g.LastCut = hits[n-1] - 5
+	if options := tail.Cuts(g, m, hits); len(options) != 1 {
+		t.Fatal("cut at fade boundary missing", options)
+	}
+	g.LastCut--
+	if options := tail.Cuts(g, m, hits); len(options) != 0 {
+		t.Fatal("cut would restart fade-out", options)
+	}
+	g.LastCut = m.Duration() - 1
 	g.EndTick = last[0].Tick
-	if options := tail.Cuts(g, m, hits, 0); len(options) != 0 {
+	if options := tail.Cuts(g, m, hits); len(options) != 0 {
 		t.Fatal("cut past placement end", options)
 	}
 }

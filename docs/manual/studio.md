@@ -187,8 +187,10 @@ every Studio surface.
    One Undo reverses the edit. A longer clip may need a longer placement.
    Reset the warp before trimming.
 7. To slice a saved placement, click an attack marker or choose it in
-   **Attack in saved placement**, then choose **Split at attack**. The split uses the last whole tick at or before the attack. The picker
-   shows how many frames early it falls. Save or revert timing changes before slicing.
+   **Attack in saved placement**, then choose **Split at attack**. The split
+   uses the last whole tick at or before the attack. The picker shows how
+   many frames early it falls and skips cuts inside either fade to preserve
+   the level. Save or revert timing changes before slicing.
 
 Each interval can last half to twice its source duration. Warping uses the
 asset sample rate up to 192 kHz. Native playback prepares long warps in

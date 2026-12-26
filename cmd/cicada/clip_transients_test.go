@@ -165,3 +165,37 @@ arrange { place one vox beat { at = @1.1.1 length = 1bar } }
 		t.Fatal(code, out.String())
 	}
 }
+
+// A split inside a fade-out would shorten it and restore full gain on the
+// right. Exercise a hit just after the fade starts and another late in it.
+func TestClipTransientProposalKeepsWarpedFade(t *testing.T) {
+	dir, score := clipProject(t)
+	data := testwav.Bytes(48000, 1, 16, clipToneFrames, 1)
+	clear(data[44:])
+	for _, at := range []int{12000, 24004, 36000} {
+		binary.LittleEndian.PutUint16(data[44+2*at:], 24000)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "audio", "tone.wav"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	body := "cicada 2\ntempo 120\n" + clipAssetLine(data) + `
+clip beat tone { start = 0frames end = 48000frames warp = "48000:60000" fade_out = 30000frames fade_out_shape = smooth }
+track vox audio {}
+arrange { place one vox beat { at = @1.1.1 length = 1bar } }
+`
+	if err := os.WriteFile(score, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := analyzeClip(t.Context(), score, "beat", clipTimingOptions{Placement: "one"}, false)
+	if !a.OK || a.SplitRequest == nil || len(a.Hits) != 3 || len(a.Cuts) != 2 || a.Cuts[1].Tick != 1200 || a.Cuts[1].LeadFrames != 5 {
+		t.Fatal(a.Error, a.Hits, a.Cuts)
+	}
+	before := renderedSamples(t, renderClipScore(t, dir, score))
+	if _, err := runApplyEnvelope(score, *a.SplitRequest, true, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	after := renderedSamples(t, renderClipScore(t, dir, score))
+	if !slices.Equal(before, after) || math.Abs(float64(before[2*45000])) < .01 {
+		t.Fatal("split changed the fade or lost the final attack")
+	}
+}

@@ -40,7 +40,7 @@ if (process.argv[2] === '--write-fixture') {
 tempo 120
 asset raw "test.wav" { sha256 = "`+hash(wav)+`" format = wav frames = 48000 rate = 48000Hz channels = 2 }
 asset longraw "long.wav" { sha256 = "`+hash(long)+`" format = wav frames = 648000 rate = 48000Hz channels = 2 }
-clip dense longraw { start = 0frames end = 648000frames }
+clip dense longraw { start = 0frames end = 648000frames fade_out = 27000frames fade_out_shape = smooth }
 clip pulse raw { start = 0frames end = 48000frames }
 track mic audio {}
 arrange {
@@ -262,7 +262,10 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await from.press('Tab');
     await view.selectOption('0.5 s');
     assert.equal(await range.textContent(),'12.750 – 13.250 s');
-    assert.equal(await choices.count(),5);
+    // The final attack can move, but slicing it would restart a fade.
+    assert.equal(await handles.count(),5);
+    assert.equal(await choices.count(),4);
+    assert.equal(await cuts.locator('[data-cut-source="622780"]').count(),0);
     await late.press('Shift+ArrowRight');
     assert.equal(await map.inputValue(),'620380:620381,648000:648000');
     assert.equal(await cuts.inputValue(),'24407');

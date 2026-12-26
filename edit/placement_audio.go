@@ -8,6 +8,7 @@ import (
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/taproot/walk"
+	"m31labs.dev/cicada/internal/warp"
 	"m31labs.dev/cicada/notation"
 )
 
@@ -217,11 +218,15 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, atTick i
 		return nil, "", err
 	}
 	offset := p.OffsetFrames + (cut - from)
-	if offset >= clip.PlaybackFrames() {
+	duration := clip.PlaybackFrames()
+	if offset >= duration {
 		return nil, "", refuse("clip_boundary", "attick", "%s crosses %s after the audio of %s ends. Trim its placement to the recording before splitting", placement.ID, FormatPosition(meter, atTick), clip.Name)
 	}
 	if offset > 0 && offset < clip.FadeInFrames {
 		return nil, "", refuse("clip_boundary", "attick", "the split at %s lands inside the fade-in of %s", FormatPosition(meter, atTick), clip.Name)
+	}
+	if offset > warp.LastCut(duration, clip.FadeOutFrames) {
+		return nil, "", refuse("clip_boundary", "attick", "the split at %s would restart the fade-out of %s. Choose a tick at or before the fade-out starts", FormatPosition(meter, atTick), clip.Name)
 	}
 	decl, _, walker, err := placementDecl(source, placement.ID)
 	if err != nil {

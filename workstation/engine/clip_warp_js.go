@@ -130,7 +130,7 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		if err != nil {
 			return
 		}
-		cuts := w.Cuts(g, saved, hits, placementTicks(sel, "data-warp-fade"))
+		cuts := w.Cuts(g, saved, hits)
 		selected := sel.Get("value").String()
 		sel.Set("length", 1)
 		placeholder := sel.Get("options").Index(0)

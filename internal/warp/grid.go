@@ -36,6 +36,7 @@ type Grid struct {
 	Clocks                     []seq.Clock
 	Meter                      seq.Meter
 	StartTick, EndTick, Offset int64
+	FirstCut, LastCut          int64 // inclusive playback frame bounds for a saved placement
 }
 
 func (g Grid) Valid() bool {
@@ -101,16 +102,22 @@ func (g Grid) contains(frame int64) bool {
 	return frame >= g.Offset && (g.EndTick == 0 || frame < g.FrameAtTick(g.EndTick))
 }
 
+// LastCut is the latest safe playback frame to start a second placement.
+// Offsetting into a fade-out would shorten it and restore full gain at the cut.
+func LastCut(duration, fadeOut int64) int64 {
+	return duration - max(1, fadeOut)
+}
+
 // Cut finds the last whole tick at or before a saved playback frame.
-// Keep the attack on the right of the split, clear of the placement start
-// and any fade-in. Both Studio and the agent use the same rounding.
-func (g Grid) Cut(frame, fadeIn int64) (tick, lead int64, ok bool) {
+// Keep the attack on the right of the split. Test the rounded tick against
+// both fades, since an attack can fall just after the fade-out starts.
+func (g Grid) Cut(frame int64) (tick, lead int64, ok bool) {
 	if g.EndTick == 0 || !g.contains(frame) || frame == g.Offset {
 		return 0, 0, false
 	}
 	tick = g.TickAtFrame(frame)
 	start := g.FrameAtTick(tick)
-	if tick <= g.StartTick || start < fadeIn {
+	if tick <= g.StartTick || start < g.FirstCut || start > g.LastCut {
 		return 0, 0, false
 	}
 	return tick, frame - start, true

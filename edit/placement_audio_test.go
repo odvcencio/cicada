@@ -185,6 +185,19 @@ func TestSplitClipOnAnAudioPlacement(t *testing.T) {
 	if r := reasonOf(t, err); r.Reason != "clip_boundary" {
 		t.Fatalf("reason %+v", r)
 	}
+	// A warp stretches the region to 500000 playback frames. The last
+	// legal tick lands exactly at the start of the 20000-frame fade.
+	tail := strings.Replace(audioIntentSource("at = @1.1.1 length = 6bars offset = 2400frames"),
+		"fade_out=480frames", `fade_out=20000frames fade_out_shape=smooth warp="475200:500000"`, 1)
+	end, err := applyMeterIntent(t, tail, `{"kind":"splitclip","entity":"placement:take","attick":19104}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timelineSourceHas(t, end.Source, "offset = 480000frames")
+	_, err = applyMeterIntent(t, tail, `{"kind":"splitclip","entity":"placement:take","attick":19105}`)
+	if r := reasonOf(t, err); r.Reason != "clip_boundary" || r.Field != "attick" || !strings.Contains(err.Error(), "fade-out") {
+		t.Fatalf("split restarted a fade-out: %v", err)
+	}
 	late := audioIntentSource("at = @1.1.1 length = 3bars offset = 400000frames")
 	_, err = applyMeterIntent(t, late, `{"kind":"splitclip","entity":"placement:take","attick":3840}`)
 	if r := reasonOf(t, err); r.Reason != "clip_boundary" {
