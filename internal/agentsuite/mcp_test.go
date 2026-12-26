@@ -174,7 +174,7 @@ func driveMCPServer(t *testing.T, bin string) {
 		t.Fatalf("server/discover: %v", discover)
 	}
 	tools := c.modern("tools/list", nil)["result"].(map[string]any)["tools"].([]any)
-	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true, "prove": true, "studio_status": true, "studio_health": true, "studio_propose": true}
+	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true, "prove": true, "clip_timing": true, "studio_status": true, "studio_health": true, "studio_propose": true}
 	var names []string
 	for _, tool := range tools {
 		tool := tool.(map[string]any)
@@ -185,9 +185,11 @@ func driveMCPServer(t *testing.T, bin string) {
 			t.Fatalf("tool %v lacks a schema or expected readOnlyHint (%v)", name, ann["readOnlyHint"])
 		}
 	}
-	if mustJSONString(names) != `["song","check","intents","explain","library","params","new_song","apply","undo","redo","render","audition","prove","studio_status","studio_propose","studio_apply","studio_health","studio_transport","studio_sound"]` {
+	if mustJSONString(names) != `["song","check","intents","explain","library","params","new_song","apply","undo","redo","render","audition","prove","clip_timing","studio_status","studio_propose","studio_apply","studio_health","studio_transport","studio_sound"]` {
 		t.Fatalf("tools/list: %v", names)
 	}
+
+	driveClipTiming(t, bin, root, c)
 
 	// Every tool returns, by value, the document its command prints in the
 	// root; check is also timed.
