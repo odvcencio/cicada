@@ -533,9 +533,17 @@ func registerShell(ctx *server.Context, tab, dock, libraryTab string, browserOpe
 		return controller.Output{Name: name, Signal: "$layout." + name, Initial: initial}
 	}
 	var save, load []controller.StorageSlot
+	// A source link explicitly opens Code. Loading a saved "closed" value
+	// would collapse it between the initial render and engine startup, or
+	// after startup if the storage controller mounted last. Still save
+	// subsequent changes so Back to song survives a reload.
+	revealCode := ctx.Request.URL.Query().Get("region") == "code"
 	for _, name := range []string{"browserWidth", "codeWidth", "dockHeight", "browserOpen", "codeOpen", "codeSplit", "detailOpen", "instrumentsOpen", "presetSaveOpen", "instrumentRecordOpen", "generateOpen", "takesOpen", "samplerOpen"} {
 		slot := controller.StorageSlot{Key: name, Signal: "$layout." + name}
-		save, load = append(save, slot), append(load, slot)
+		save = append(save, slot)
+		if name != "codeOpen" || !revealCode {
+			load = append(load, slot)
+		}
 	}
 	runtime.Controller(controller.Config{
 		Name: "studio-shell",

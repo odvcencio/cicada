@@ -41,6 +41,11 @@ func playbackVisible() bool {
 	if document.Get("hidden").Bool() {
 		return false
 	}
+	// Full-width Code hides all transport followers. Avoid forcing layout
+	// of the hidden arrangement during text edits and syntax painting.
+	if shell := document.Call("getElementById", "studio-shell"); workspacePresent(shell) && workspaceAttr(shell, "data-score-focused") == "true" {
+		return false
+	}
 	nodes := document.Call("querySelectorAll", ".placement-scroll, [data-scene-navigation] .timeline, [data-vocal-scroll], [data-capture-loop], #detail-panel-clip .clip-pitched-roll")
 	for i := 0; i < nodes.Length(); i++ {
 		if nodes.Index(i).Call("getClientRects").Length() > 0 {

@@ -343,6 +343,9 @@ func newConfiguredApp(b *backend, options workspaceOptions) (*workspaceHandler, 
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		_, _ = w.Write(ui.CSS)
 	}))
+	// GoSX loads this companion for CodeIntelligence forms. Studio only
+	// serves Cicada scores and supplies its own viewport-aware provider.
+	app.Mount("GET /editor/code-intelligence.js", http.HandlerFunc(serveScoreHighlights))
 	app.Mount("/editor/", http.StripPrefix("/editor/", editor.AssetHandler()))
 	app.Mount("GET "+StudioWorkletPrefix, http.StripPrefix(StudioWorkletPrefix, worklet.Handler()))
 	app.Mount("GET "+StudioKernelWASMURL, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

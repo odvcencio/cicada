@@ -1,0 +1,96 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"m31labs.dev/cicada/language"
+)
+
+func TestScoreHighlightsMatchTheInitialEditor(t *testing.T) {
+	// The parser emits the outer span first. The editor gives priority
+	// to a narrower span starting at the same character.
+	got := scoreRanges("🎧éx 1!", []language.Span{
+		{Start: 0, End: 7, Capture: "wide"},
+		{Start: 0, End: 4, Capture: "narrow"},
+		{Start: 4, End: 6, Capture: language.ErrorCapture},
+		{Start: 8, End: 9, Capture: "narrow"},
+		{Start: 9, End: 10, Capture: "wide"},
+	})
+	if !got.HasErrors || !slices.Equal(got.Captures, []string{"narrow", "wide"}) ||
+		!slices.Equal(got.Ranges, []int{0, 2, 0, 2, 4, 1, 5, 6, 0, 6, 7, 1}) {
+		t.Fatalf("nested Unicode ranges: %+v", got)
+	}
+}
+
+func TestScoreHighlightsMissingTokenPreservesUnicodeOffsets(t *testing.T) {
+	for i := 0; i < 4; i++ {
+		missing := language.Span{Start: i, End: i + 1, Capture: language.ErrorCapture}
+		text := "🎧x"
+		if start, end := scoreSpanBounds(text, missing); text[start:end] != "🎧" {
+			t.Fatalf("missing byte %d split a character at %d..%d", i, start, end)
+		}
+		got := scoreRanges(text, []language.Span{missing, {Start: 4, End: 5, Capture: "variable"}})
+		if !slices.Equal(got.Ranges, []int{0, 2, 0, 2, 3, 1}) {
+			t.Errorf("byte %d shifted the next token: %+v", i, got)
+		}
+	}
+}
+
+func TestScoreHighlightsLargeUnsavedBuffer(t *testing.T) {
+	original := "cicada 2\n" + strings.Repeat("// 🎧 vocal\n", 1200)
+	address, client, edits := testAppWorkspace(t, &workspace{
+		Source: original, Revision: "r", SourceRevision: "s", Generation: "1",
+		Files: []projectFile{{Name: "main.cicada", Source: original, Revision: "r"}},
+	})
+	page := getPage(t, client, address+"/studio")
+	if !strings.Contains(page, "🎧 vocal") || strings.Contains(page, `class="syntax-comment"`) {
+		t.Fatal("large score did not start as plain text")
+	}
+	res, err := client.Get(address + "/editor/code-intelligence.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || err != nil || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/javascript") || !bytes.Contains(script, []byte("utf16-v1")) {
+		t.Fatal("Studio did not load its score provider")
+	}
+
+	draft := original + "pattern pulse { 1 . . . }\n"
+	data, _ := json.Marshal(map[string]string{"content": draft})
+	request, _ := http.NewRequest(http.MethodPost, address+"/__code/analysis?format=utf16-v1", bytes.NewReader(data))
+	request.Header.Set("X-CSRF-Token", tokenFromPage(t, page))
+	request.Header.Set("Content-Type", "application/json")
+	r, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	var analysis scoreHighlights
+	if r.StatusCode != 200 || !strings.Contains(r.Header.Get("Cache-Control"), "no-store") || json.NewDecoder(r.Body).Decode(&analysis) != nil || len(analysis.Ranges)%3 != 0 || len(analysis.Ranges) < 3600 {
+		t.Fatalf("invalid highlight response (HTTP %d, %d ranges)", r.StatusCode, len(analysis.Ranges)/3)
+	}
+	units := utf16Offsets(draft)
+	first := strings.LastIndex(draft, "pattern")
+	found := false
+	last := 0
+	for i := 0; i < len(analysis.Ranges); i += 3 {
+		a, b, c := analysis.Ranges[i], analysis.Ranges[i+1], analysis.Ranges[i+2]
+		if a < last || a >= b || b > units[len(draft)] || c < 0 || c >= len(analysis.Captures) {
+			t.Fatalf("invalid range %d, %d, %d", a, b, c)
+		}
+		last = b
+		if a == units[first] && b == units[first+7] && analysis.Captures[c] == "keyword.function" {
+			found = true
+		}
+	}
+	if !found || len(*edits) != 0 {
+		t.Fatalf("keyword found %v, writes %d", found, len(*edits))
+	}
+}

@@ -7,9 +7,12 @@ import (
 	"m31labs.dev/cicada/language"
 )
 
+// A small score can include syntax colors in the initial HTML.
+const initialHighlightBytes = 8192
+
 // Analysis decorates the submitted buffer, including incomplete notation. It
-// never compiles, saves or changes the active song. The editor owns request
-// ordering and converts these parser byte ranges to browser UTF-16 positions.
+// never compiles, saves or changes the active song. The default response
+// carries parser byte ranges. Studio can opt into compact UTF-16 ranges.
 func codeAnalysis(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Path    string `json:"path"`
@@ -26,6 +29,15 @@ func codeAnalysis(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Score highlighting unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	if r.Context().Err() != nil {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Query().Get("format") == "utf16-v1" {
+		_ = json.NewEncoder(w).Encode(scoreRanges(input.Content, spans))
+		return
+	}
 	type highlight struct {
 		StartByte int    `json:"startByte"`
 		EndByte   int    `json:"endByte"`
@@ -39,7 +51,5 @@ func codeAnalysis(w http.ResponseWriter, r *http.Request) {
 		result.Highlights = append(result.Highlights, highlight{span.Start, span.End, span.Capture})
 		result.HasErrors = result.HasErrors || span.Capture == language.ErrorCapture
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(result)
 }

@@ -71,6 +71,16 @@ async function openShell(search = '', viewport, platform, {codeOpen = true} = {}
       // the preferences Studio actually saved in this tab.
       if (sessionStorage.getItem('cicada:test:shell:seed')) return;
       sessionStorage.setItem('cicada:test:shell:seed','yes');
+      // An explicit source link must stay open through the storage and
+      // engine mounts, even when the last saved layout had Code closed.
+      if (new URL(location.href).searchParams.get('region') === 'code') {
+        document.addEventListener('toggle', event => {
+          const pane = event.target as HTMLDetailsElement;
+          if (pane.matches('#studio-code > details') && !pane.open) {
+            sessionStorage.setItem('cicada:test:code-collapsed','yes');
+          }
+        },true);
+      }
       localStorage.setItem('studio:layout:codeOpen', JSON.stringify(open === null ? false : open));
       localStorage.setItem('studio:layout:codeSplit', JSON.stringify(open !== null));
     } catch {}
@@ -357,11 +367,91 @@ test('Code opens at the same caret through reflow, view changes and the phone br
   }
 });
 
+test('Code opens a large Unicode score and colors the visible rows without reanalyzing on scroll', {timeout:60_000}, async t => {
+  const {page,errors,requests}=await openShell('', {width:1440,height:900}, undefined, {codeOpen:null});
+  const field=page.locator('#score textarea');
+  const code=page.locator('#studio-code');
+  try {
+    await page.locator('.shell-pane-toggle[data-pane=code][data-pane-action=show]').click();
+    await field.waitFor();
+    const saved=await field.inputValue();
+    const prefix=Array.from({length:800},(_,i)=>'pattern grid'+i+' { 1 . 5 . } // 🎧 café row-'+i+'-end').join('\n')+'\n';
+    await field.focus();
+    await field.evaluate((node:HTMLTextAreaElement)=>node.setSelectionRange(0,0));
+    await page.keyboard.insertText(prefix);
+    const check=async(row:number)=>{
+      await page.waitForFunction(row=>{
+        const layer=document.querySelector<HTMLElement>('#editor-highlight-content')!;
+        const value=document.querySelector<HTMLTextAreaElement>('#score textarea')!.value;
+        return layer.textContent===value+'\n' &&
+          Array.from(layer.querySelectorAll('.syntax-comment')).some(n=>n.textContent.includes('🎧 café row-'+row+'-end'));
+      },row);
+      const count=await page.locator('#editor-highlight-content span').count();
+      assert.ok(count>0 && count<1600,'unexpected number of colored tokens '+count);
+      assert.equal(await field.inputValue(),prefix+saved);
+      return count;
+    };
+    await field.evaluate((node:HTMLTextAreaElement)=>{node.scrollTop=0});
+    const first=await check(0);
+    const reads=()=>requests.filter(name=>name==='POST /__code/analysis').length;
+    const before=reads();
+    assert.ok(before>0);
+    const goto=async(line:number)=>{
+      await code.getByRole('button',{name:'Go to line',exact:true}).click();
+      const jump=code.getByRole('textbox',{name:'Line and column',exact:true});
+      await jump.fill(String(line));
+      await jump.press('Enter');
+    };
+    await goto(410);
+    const middle=await check(409);
+    await code.getByRole('button',{name:'Split view',exact:true}).click();
+    await page.locator('#studio-center').waitFor();
+    await goto(796);
+    const end=await check(795);
+    assert.equal(reads(),before,'viewport changes reparsed the score');
+    assert.deepEqual(actionPosts(requests),[]);
+    await field.press('ControlOrMeta+z');
+    assert.equal(await field.inputValue(),saved,'painting the score lost text Undo');
+    assert.deepEqual(errors,[]);
+    t.diagnostic('Syntax spans at start, middle and end '+[first,middle,end].join(', '));
+
+    // A single wrapped line must also be bounded. The seventh degree is
+    // deliberately unique so we can check its actual paint position.
+    const left='pattern wrapped { '+('1 . '.repeat(2400));
+    const giant=left+'7 . '+('1 . '.repeat(2400))+'}\n';
+    await field.evaluate((node:HTMLTextAreaElement)=>node.setSelectionRange(0,0));
+    await page.keyboard.insertText(giant);
+    await code.getByRole('button',{name:'Go to line',exact:true}).click();
+    const jump=code.getByRole('textbox',{name:'Line and column',exact:true});
+    await jump.fill('1:'+(left.length+1));
+    await jump.press('Enter');
+    await page.waitForFunction(offset=>{
+      const source=document.querySelector<HTMLTextAreaElement>('#score textarea')!;
+      const layer=document.querySelector<HTMLElement>('#editor-highlight-content')!;
+      const bounds=source.getBoundingClientRect();
+      return source.selectionStart===offset && layer.textContent===source.value+'\n' &&
+        Array.from(layer.querySelectorAll('.syntax-constant-pitch-degree')).some(el=>{
+          if(el.textContent!=='7') return false;
+          const pos=el.getBoundingClientRect();
+          return pos.top>=bounds.top && pos.bottom<=bounds.bottom+1;
+        });
+    },left.length);
+    const wrapped=await page.locator('#editor-highlight-content span').count();
+    assert.ok(wrapped<2100,'colored a whole long line: '+wrapped);
+    t.diagnostic('Syntax spans in a wrapped line '+wrapped);
+    await field.press('ControlOrMeta+z');
+    assert.equal(await field.inputValue(),saved);
+    assert.deepEqual(actionPosts(requests),[]);
+    assert.deepEqual(errors,[]);
+  } finally {await page.close();}
+});
+
 test('Code opens from a source link and Back to song clears the reveal on reload', async () => {
   const {page,errors}=await openShell('?tab=mixer&region=code', {width:1280,height:800}, undefined, {codeOpen:null});
   try {
     const field=page.locator('#score textarea').first();
     await field.waitFor();
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem('cicada:test:code-collapsed')),null);
     await page.locator('#studio-code > details > summary').click();
     await page.locator('#view-tab-mixer[aria-current="page"]').waitFor();
     assert.equal(new URL(page.url()).searchParams.has('region'),false);

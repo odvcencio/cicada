@@ -107,10 +107,17 @@ func (s *studioApp) code(ctx *server.Context, v workspace, csrf string) gosx.Nod
 		copies = gosx.El("details", gosx.El("summary", gosx.Text("Other recovery copies")), gosx.El("p", gosx.Text("Another window or an earlier draft may contain different changes. Open a copy to review it before saving.")), gosx.El("ul", gosx.Fragment(links...)))
 	}
 	var highlights []editor.HighlightSpan
-	if spans, err := language.Highlight([]byte(v.Source)); err == nil {
-		offsets := utf16Offsets(v.Source)
-		for _, span := range spans {
-			highlights = append(highlights, editor.HighlightSpan{StartByte: span.Start, EndByte: span.End, StartUTF16: offsets[span.Start], EndUTF16: offsets[span.End], Capture: span.Capture})
+	// Parsing a long score and shipping markup for thousands of offscreen
+	// tokens on every Arrange edit delays both surfaces. GoSX displays the
+	// plain buffer until the live provider has the visible ranges.
+	if len(v.Source) <= initialHighlightBytes {
+		if spans, err := language.Highlight([]byte(v.Source)); err == nil {
+			highlights = make([]editor.HighlightSpan, 0, len(spans))
+			offsets := utf16Offsets(v.Source)
+			for _, span := range spans {
+				span.Start, span.End = scoreSpanBounds(v.Source, span)
+				highlights = append(highlights, editor.HighlightSpan{StartByte: span.Start, EndByte: span.End, StartUTF16: offsets[span.Start], EndUTF16: offsets[span.End], Capture: span.Capture})
+			}
 		}
 	}
 	id := "source-editor"
