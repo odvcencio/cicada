@@ -14,6 +14,43 @@ import (
 	"m31labs.dev/cicada/project"
 )
 
+// The agent only needs names, musical context and live controls. Keep
+// this shape compatible with a full workspace from an older Studio.
+type workspaceName struct {
+	ID string `json:"id"`
+}
+
+type workspaceOverview struct {
+	Title      string          `json:"title"`
+	TempoMilli int             `json:"tempo_milli"`
+	Key        project.Key     `json:"key"`
+	Tracks     []workspaceName `json:"tracks"`
+	Patterns   []workspaceName `json:"patterns"`
+	Scenes     []workspaceName `json:"scenes"`
+	Live       *project.Live   `json:"live,omitempty"`
+}
+
+func workspaceNames(p *project.Project) *workspaceOverview {
+	if p == nil {
+		return nil
+	}
+	out := &workspaceOverview{Title: p.Title, TempoMilli: p.TempoMilli, Key: p.Key,
+		Tracks: make([]workspaceName, len(p.Tracks)), Patterns: make([]workspaceName, len(p.Patterns)), Scenes: make([]workspaceName, len(p.Scenes))}
+	for i := range p.Tracks {
+		out.Tracks[i].ID = p.Tracks[i].ID
+	}
+	for i := range p.Patterns {
+		out.Patterns[i].ID = p.Patterns[i].ID
+	}
+	for i := range p.Scenes {
+		out.Scenes[i].ID = p.Scenes[i].ID
+	}
+	if p.Live != nil {
+		out.Live = &project.Live{Macros: p.Live.Macros}
+	}
+	return out
+}
+
 // workspace is the atomic score snapshot consumed by the GoSX workstation.
 // Mutations pass through the intent commit tail and its revision/file checks.
 // The compile is revision-keyed (see compiledSnapshot): repeat reads of an
@@ -37,7 +74,12 @@ func (s *studio) workspace(w http.ResponseWriter, r *http.Request) {
 	revision := studioRevision(source)
 	gen := readGenerationBestEffort(s.path)
 	etag := fmt.Sprintf("\"%s-%s-%s\"", revision, snap.sourceRevision, gen)
-	snap.workspaceETag = etag
+	statusOnly := r.URL.Query().Get("view") == "status"
+	if statusOnly {
+		etag = `"status-` + etag[1:]
+	} else {
+		snap.workspaceETag = etag
+	}
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "no-store")
 
@@ -48,13 +90,24 @@ func (s *studio) workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	message := ""
+	if snap.parseErr != nil {
+		message = snap.parseErr.Error()
+	}
+	// A large arrangement can exceed the local bridge limit. Never
+	// serialize the score or replace the full workspace cache for status.
+	if statusOnly {
+		studioJSON(w, http.StatusOK, map[string]any{
+			"revision": revision, "source_revision": snap.sourceRevision, "generation": gen,
+			"valid": snap.parseErr == nil, "error": message, "filename": filepath.Base(s.path),
+			"project": workspaceNames(s.lastGoodProject),
+		})
+		return
+	}
+
 	serializeStart := time.Now()
 	body := snap.workspaceJSON
 	if snap.workspaceGen != gen || len(body) == 0 {
-		message := ""
-		if snap.parseErr != nil {
-			message = snap.parseErr.Error()
-		}
 		encoded, err := marshalStudioJSON(map[string]any{
 			"files": snap.files, "projectRevision": fmt.Sprintf("%x", snap.projectHash),
 			"source": string(source), "revision": revision,

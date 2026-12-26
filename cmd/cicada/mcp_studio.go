@@ -13,7 +13,6 @@ import (
 	"time"
 
 	edits "m31labs.dev/cicada/edit"
-	"m31labs.dev/cicada/project"
 )
 
 const (
@@ -105,6 +104,8 @@ type studioProposeDocument struct {
 	SourceRevision string `json:"source_revision,omitempty"`
 	Generation     string `json:"generation,omitempty"`
 	Diff           string `json:"diff"`
+	DiffBytes      int    `json:"diff_bytes,omitempty"`
+	NextDiff       string `json:"next_diff,omitempty"`
 	Convertible    *bool  `json:"convertible,omitempty"`
 	Cause          string `json:"cause,omitempty"`
 	RefusalReason  string `json:"refusal_reason,omitempty"`
@@ -261,7 +262,7 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 	if err != nil {
 		return mcpRefusal(studioStatusSchema, code, err)
 	}
-	status, _, data, err := studioBridgeDo(http.MethodGet, base, "/api/workspace", "", nil)
+	status, _, data, err := studioBridgeDo(http.MethodGet, base, "/api/workspace?view=status", "", nil)
 	if err != nil {
 		return mcpRefusal(studioStatusSchema, "studio_unreachable", err)
 	}
@@ -269,30 +270,13 @@ func mcpStudioStatus(arguments json.RawMessage) (any, bool) {
 		return studioBridgeError(studioStatusSchema, status, data)
 	}
 	var ws struct {
-		Filename       string `json:"filename"`
-		Revision       string `json:"revision"`
-		SourceRevision string `json:"source_revision"`
-		Generation     string `json:"generation"`
-		Valid          bool   `json:"valid"`
-		Error          string `json:"error"`
-		Project        *struct {
-			Title      string `json:"title"`
-			TempoMilli int    `json:"tempo_milli"`
-			Key        struct {
-				Root  uint8  `json:"root"`
-				Scale string `json:"scale"`
-			} `json:"key"`
-			Tracks []struct {
-				ID string `json:"id"`
-			} `json:"tracks"`
-			Patterns []struct {
-				ID string `json:"id"`
-			} `json:"patterns"`
-			Scenes []struct {
-				ID string `json:"id"`
-			} `json:"scenes"`
-			Live *project.Live `json:"live"`
-		} `json:"project"`
+		Filename       string             `json:"filename"`
+		Revision       string             `json:"revision"`
+		SourceRevision string             `json:"source_revision"`
+		Generation     string             `json:"generation"`
+		Valid          bool               `json:"valid"`
+		Error          string             `json:"error"`
+		Project        *workspaceOverview `json:"project"`
 	}
 	if err := json.Unmarshal(data, &ws); err != nil {
 		return mcpRefusal(studioStatusSchema, "invalid_response", err)
@@ -422,6 +406,7 @@ func mcpStudioPropose(arguments json.RawMessage) (any, bool) {
 		Intents        []json.RawMessage `json:"intents"`
 		Author         string            `json:"author"`
 		Session        string            `json:"session"`
+		DiffPage       string            `json:"diff_page"`
 	}
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(studioProposeSchema, "usage", err)
@@ -472,7 +457,7 @@ func mcpStudioPropose(arguments json.RawMessage) (any, bool) {
 	if srcRev == "" {
 		srcRev = in.SourceRevision
 	}
-	return studioProposeDocument{
+	proposal := studioProposeDocument{
 		Schema:         studioProposeSchema,
 		URL:            base.publicURL(),
 		OK:             ok,
@@ -483,7 +468,13 @@ func mcpStudioPropose(arguments json.RawMessage) (any, bool) {
 		Diff:           resp.Diff,
 		Convertible:    resp.Convertible,
 		Cause:          resp.Cause,
-	}, false
+	}
+	if in.DiffPage != "" {
+		if err := proposal.pageDiff(in.DiffPage); err != nil {
+			return mcpRefusal(studioProposeSchema, "conflict", err)
+		}
+	}
+	return proposal, false
 }
 
 var createActionParams = map[string]map[string]bool{

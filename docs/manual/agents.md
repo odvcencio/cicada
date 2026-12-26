@@ -3256,7 +3256,7 @@ URI is error -32602 (-32002 after `initialize`).
 | `audition` | `score`, `from`, `bars`, `tracks`, `against`, `macros`, `state`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness, true peaks, and optional reference WAV comparison (`--against`) |
 | `studio_status` | `score`, `studio_url` | `cicada.studio_status.v1` — reads current revision, tracks, patterns, and transport status from a running loopback Studio instance |
 | `studio_health` | `score`, `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
-| `studio_propose` | `score`, `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session` | `cicada.studio_propose.v1` — dry-runs revision-checked intents on a running loopback Studio instance via `POST /api/intents` (`dryRun: true`) |
+| `studio_propose` | `score`, `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session`, `diff_page` | `cicada.studio_propose.v1` — previews checked edits via `POST /api/intents` (`dryRun: true`) |
 | `studio_apply` | `score`, `studio_url`, `request_id`, `revision`, `source_revision`, `generation`, `intents`, `create_action`, `history`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents, a Create Mode action (`starter`, `shape`, `progression`, `polish`), or a history action (`undo`, `redo`). All writes require the four preconditions. An identical retry replays the receipt. |
 | `studio_sound` | `score`, `studio_url`, `action`, `revision`, `source_revision`, `generation`, `request_id`, `macro`, `take_id`, `replace`, `track`, `preset_a`, `preset_b`, `position`, `smooth_ms`, `slot_generation`, `insert_id`, `binding_id`, `rack_id`, `resume`, `query`, `plugin_key`, `plugin_id`, `mode`, `profile_id`, `input`, `input_gain`, `preset`, `step`, `bypass`, `value`, `param_id`, `from`, `to`, `curve` | `cicada.studio_sound.v1` — create controls, morph between presets, record passes, manage local racks, map running plugins, calibrate audio and record Wingbeat visuals |
 | `studio_transport` | `score`, `studio_url`, `action`, `revision`, `scene`, `track`, `pattern`, `start`, `end`, `macro`, `value` | `cicada.studio_transport.v1` — controls playback and live macros and reports the playhead, active and pending launches, and engine status |
@@ -3282,8 +3282,10 @@ absolute, contains `..`, leaves the root through a symbolic link or does not
 end in `.cicada` is refused with `path_outside_root`; a field a tool does not
 take, or a value that starts with `-`, with `usage`. A result over 256 KiB
 (262,144 bytes of JSON) is refused with `too_large`, in the tool's own format,
-and the message says how to narrow the request. An unknown tool, or arguments
-that are not an object, is a JSON-RPC error (-32602).
+with a hint. For a large `studio_propose` diff, set `diff_page` to `"first"`,
+then to `next_diff` until absent. Keep other inputs fixed. Join `diff` parts
+in order (`diff_bytes` total). Restart on conflict. An unknown tool or non-object
+arguments give JSON-RPC error -32602.
 
 Malformed input does not stop the server. A line that is not JSON gets -32700;
 JSON that is not a request object, an `id` that is not a string or a number,
