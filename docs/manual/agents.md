@@ -2587,8 +2587,8 @@ error -32022, which lists the supported ones.
 
 **Call one tool from the shell**
 
-From the project folder, use `--call` to run a tool once and print its JSON
-document. This works with the same tools and project limits as the MCP server.
+In the project folder, `--call` prints one tool’s JSON without the JSON-RPC
+wrapper. MCP tools and project limits apply.
 
 ```sh
 cicada mcp --call studio_status
@@ -2596,20 +2596,18 @@ cicada mcp --call studio_transport '{"action":"play"}'
 printf '%s\n' '{"action":"stop"}' | cicada mcp --call studio_transport -
 ```
 
-Pass `--root` and other options before `--call`. The arguments default to
-`{}`. Give `-` to read one JSON object of up to 4 MiB from standard input.
-Exit 0 means success, 1 means the tool failed, and 2 means the root,
-tool name or argument document was invalid. A tool refusal includes
-`error.code`. The single call prints the document without a JSON-RPC wrapper.
+Put options before `--call`. Arguments default to `{}`. Pass `-` for one JSON
+object on stdin (4 MiB maximum). Exit 0 means success, 1 a tool failure
+(see `error.code`), 2 an invalid root, tool or argument document.
 
 **Edit the song open in Studio**
 
-1. Start `cicada studio main.cicada` in the song folder. For silent editing,
-   add `--audio null`. Run `cicada mcp --root /path/to/song` from the agent
-   host on the same machine, under the same user profile.
-2. Call `studio_status` with `{}`. Studio finds the project entry or
-   `main.cicada`. For another score, pass `{"score":"verse.cicada"}` on
-   each Studio call. The returned revisions describe the saved song.
+1. Run `cicada studio main.cicada` in the song folder. Add `--audio null`
+   for silent editing. Run `cicada mcp --root /path/to/song` as the same
+   user on that machine.
+2. Call `studio_status` with `{}` for saved revisions. It finds the project
+   entry or `main.cicada`. For another score, pass `{"score":"verse.cicada"}`
+   on each call.
 3. Call `studio_propose` with `revision`, `source_revision` and your
    `intents`. Review the diff. A successful preview includes the generation.
 4. Send the same intents to `studio_apply`, with the two revisions and
@@ -3255,19 +3253,17 @@ URI is error -32602 (-32002 after `initialize`).
 | `prove` | `score`, `from`, `bars`, `pitch_detail` (one track name), `unpitched`, `unmeasured` and `require_measured` (arrays of track names), `strict`, `cents` | [`cicada.prove.v1`](#prove---json) with per-note evidence on request |
 | `audition` | `score`, `from`, `bars`, `tracks`, `against`, `macros`, `state`, `peaks`, `detail`, `no_bands` | `cicada.audition.v1` (`audition --json`) — analyzes key, harmony, masking, loudness, true peaks, and optional reference WAV comparison (`--against`) |
 | `studio_status` | `score`, `studio_url` | `cicada.studio_status.v1` — reads current revision, tracks, patterns, and transport status from a running loopback Studio instance |
+| `studio_check_file` | `score`, `studio_url`, `file`, `source`, `page` | `cicada.studio_check_file.v1` checks a [draft](editors.md#check-a-studio-draft) without saving. Read `valid` and `issues`. Repeat with `page` set to `next_page` until absent. |
 | `studio_health` | `score`, `studio_url` | `cicada.studio_health.v1`, the document of `GET /api/health`: engine load, overloads, late commands, dropouts and recent glitches of a running Studio |
 | `studio_propose` | `score`, `studio_url`, `revision`, `source_revision`, `intents`, `author`, `session`, `diff_page` | `cicada.studio_propose.v1` — previews checked edits via `POST /api/intents` (`dryRun: true`) |
 | `studio_apply` | `score`, `studio_url`, `request_id`, `revision`, `source_revision`, `generation`, `intents`, `create_action`, `history`, `params`, `author`, `session` | `cicada.studio_apply.v1` — applies intents, a Create Mode action (`starter`, `shape`, `progression`, `polish`), or a history action (`undo`, `redo`). All writes require the four preconditions. An identical retry replays the receipt. |
 | `studio_sound` | `score`, `studio_url`, `action`, `revision`, `source_revision`, `generation`, `request_id`, `macro`, `take_id`, `replace`, `track`, `preset_a`, `preset_b`, `position`, `smooth_ms`, `slot_generation`, `insert_id`, `binding_id`, `rack_id`, `resume`, `query`, `plugin_key`, `plugin_id`, `mode`, `profile_id`, `input`, `input_gain`, `preset`, `step`, `bypass`, `value`, `param_id`, `from`, `to`, `curve` | `cicada.studio_sound.v1` — create controls, morph between presets, record passes, manage local racks, map running plugins, calibrate audio and record Wingbeat visuals |
 | `studio_transport` | `score`, `studio_url`, `action`, `revision`, `scene`, `track`, `pattern`, `start`, `end`, `macro`, `value` | `cicada.studio_transport.v1` — controls playback and live macros and reports the playhead, active and pending launches, and engine status |
 
-A tool returns
-its document in `structuredContent` and the same JSON as the one text block.
-Each tool's `outputSchema` names every field its documents can hold, with its
-JSON type, and describes the units the names do not give (a position's `line`
-counts from 1, `offset` counts bytes); the server builds it from the same Go
-types that print the documents. Repeated objects use local JSON Schema
-`$ref` entries pointing into that tool's `$defs`.
+Tools return identical JSON in `structuredContent` and one text block.
+The server derives each `outputSchema` from the result’s Go types. It lists
+fields, types and units (lines start at 1, offsets count bytes). Repeated
+objects use local `$ref` entries into that tool’s `$defs`.
 
 For example, inspect the bass in a project that uses a noise shaker.
 

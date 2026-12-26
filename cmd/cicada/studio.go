@@ -352,6 +352,7 @@ func (s *studio) studioRoutes(qualification bool) http.Handler {
 	mux.HandleFunc("GET /api/midi/ports", s.midiPorts)
 	mux.HandleFunc("POST /api/midi/ports", s.setMIDIPort)
 	mux.HandleFunc("GET /api/files", s.projectFiles)
+	mux.HandleFunc("POST /api/files/check", s.checkDraft)
 	mux.HandleFunc("GET /api/files/revision", s.fileRevision)
 	mux.HandleFunc("GET /api/revision", s.projectRevision)
 	mux.HandleFunc("POST /api/files", s.admitStudioWrite("files", s.editFile))

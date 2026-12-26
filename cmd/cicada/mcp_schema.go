@@ -10,6 +10,7 @@ import (
 
 	"m31labs.dev/cicada/host/scoreaudition"
 	"m31labs.dev/cicada/instrument"
+	"m31labs.dev/cicada/internal/studiohttp"
 	"m31labs.dev/cicada/project"
 )
 
@@ -182,50 +183,25 @@ func addFields(t reflect.Type, path string, notes map[string]string, open map[re
 	}
 }
 
-// The notes of each tool's documents: units, ranges and meanings that the
-// field names do not carry.
+// Keep field-specific notes here. MCP's initialization instructions give
+// the shared units, revision semantics and intent vocabulary once for all
+// tools, without repeating them in every alternative in tools/list.
 var (
 	mcpPositionNotes = map[string]string{
 		"line": "from 1", "column": "from 1, in Unicode characters", "offset": "bytes from the start of the file, from 0",
 	}
 	mcpCheckNotes = withPositions(map[string]string{
-		"errors":                                 "errors in all scores",
-		"scores.revision":                        "score SHA-256 (hex) for apply",
-		"scores.source_revision":                 "hash of scores, manifest and library definitions, excluding samples. Send to apply to detect changes.",
-		"scores.file_revisions.path":             "project-relative source or manifest",
-		"scores.file_revisions.revision":         "file SHA-256 (hex). Send file_revisions to apply as revisions",
-		"scores.diagnostics.severity":            "error or warning",
-		"scores.diagnostics.hint":                "advice in words",
-		"scores.diagnostics.fix":                 "a repair proven on the score at fix.revision",
-		"scores.wam2_profile.midi_track":         "live MIDI track ID",
-		"scores.wam2_profile.images":             "image bytes by rate (Hz)",
-		"scores.browser_profile.image_bytes":     "bytes",
-		"scores.browser_profile.max_image_bytes": "bytes",
-		"scores.packs.velocity_law":              "recorded or velocity/127",
+		"scores.revision":                "score SHA-256 (hex) for apply",
+		"scores.source_revision":         "scores, manifest and libraries, excluding samples",
+		"scores.file_revisions.revision": "file SHA-256 (hex)",
+		"scores.file_revisions.path":     "project-relative",
+		"scores.diagnostics.fix":         "verified at fix.revision",
+		"scores.wam2_profile.midi_track": "live MIDI track ID",
+		"scores.wam2_profile.images":     "image bytes by rate (Hz)",
+		"scores.packs.velocity_law":      "recorded or velocity/127",
 	}, "scores.diagnostics.start", "scores.diagnostics.end", "scores.diagnostics.related")
-	mcpSongNotes = map[string]string{
-		"revision":        "score SHA-256 (hex)",
-		"scores.revision": "score SHA-256 (hex)",
-		"symbols.line":    "from 1",
-		"symbols.column":  "from 1",
-		"structure":       "compiled score JSON",
-	}
-	mcpIntentsNotes = map[string]string{
-		"envelope_version":      "apply version",
-		"intents.fields.unit":   "e.g. dB or Hz",
-		"intents.fields.values": "allowed values",
-		"intents.reasons":       "refusal codes",
-	}
-	mcpExplainNotes = map[string]string{
-		"diagnostics.severities": "error, warning or both",
-		"diagnostics.scopes":     "score, command, studio or edit",
-		"unit":                   "value unit",
-		"fields.unit":            "value unit",
-	}
-	mcpLibraryNotes = map[string]string{
-		"library.root":   "relative to root, empty for user library",
-		"library.sha256": "library SHA-256",
-	}
+	mcpSongNotes    = map[string]string{"structure": "compiled score JSON", "symbols.line": "from 1", "symbols.column": "from 1"}
+	mcpLibraryNotes = map[string]string{"library.root": "root-relative, empty for user library"}
 )
 
 // withPositions adds the position notes under each prefix.
@@ -271,11 +247,11 @@ func mcpCheckSchema() json.RawMessage {
 }
 
 func mcpIntentsSchema() json.RawMessage {
-	return mcpOutputSchema(mcpIntentsNotes, intentsIndexDocument{Schema: intentsIndexSchema}, intentsDocument{Schema: intentsSchema})
+	return mcpOutputSchema(nil, intentsIndexDocument{Schema: intentsIndexSchema}, intentsDocument{Schema: intentsSchema})
 }
 
 func mcpExplainSchema() json.RawMessage {
-	return mcpOutputSchema(mcpExplainNotes, diagnosticsDocument{Schema: diagnosticsSchema}, mcpExplainOperation{Schema: explainSchema}, mcpExplainField{Schema: explainSchema}, mcpExplainConstruct{Schema: explainSchema})
+	return mcpOutputSchema(nil, diagnosticsDocument{Schema: diagnosticsSchema}, mcpExplainOperation{Schema: explainSchema}, mcpExplainField{Schema: explainSchema}, mcpExplainConstruct{Schema: explainSchema})
 }
 
 func mcpLibrarySchema() json.RawMessage {
@@ -296,6 +272,13 @@ func mcpRenderSchema() json.RawMessage {
 
 func mcpAuditionSchema() json.RawMessage {
 	return mcpOutputSchema(nil, scoreaudition.Report{Schema: scoreaudition.Schema})
+}
+
+func mcpStudioCheckSchema() json.RawMessage {
+	return mcpOutputSchema(map[string]string{
+		"issues.line": "from 1", "issues.column": "from 1, in Unicode characters",
+		"next_page": "repeat with this page and the same file and source",
+	}, studioCheckDocument{FileCheckResult: studiohttp.FileCheckResult{Schema: studiohttp.FileCheckSchema}})
 }
 
 func mcpStudioStatusSchema() json.RawMessage {

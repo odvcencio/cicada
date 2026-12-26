@@ -174,7 +174,7 @@ func driveMCPServer(t *testing.T, bin string) {
 		t.Fatalf("server/discover: %v", discover)
 	}
 	tools := c.modern("tools/list", nil)["result"].(map[string]any)["tools"].([]any)
-	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true, "prove": true, "clip_timing": true, "studio_status": true, "studio_health": true, "studio_propose": true}
+	readOnlySet := map[string]bool{"song": true, "check": true, "intents": true, "explain": true, "library": true, "params": true, "audition": true, "prove": true, "clip_timing": true, "studio_status": true, "studio_check_file": true, "studio_health": true, "studio_propose": true}
 	var names []string
 	for _, tool := range tools {
 		tool := tool.(map[string]any)
@@ -185,7 +185,7 @@ func driveMCPServer(t *testing.T, bin string) {
 			t.Fatalf("tool %v lacks a schema or expected readOnlyHint (%v)", name, ann["readOnlyHint"])
 		}
 	}
-	if mustJSONString(names) != `["song","check","intents","explain","library","params","new_song","apply","undo","redo","render","audition","prove","clip_timing","studio_status","studio_propose","studio_apply","studio_health","studio_transport","studio_sound"]` {
+	if mustJSONString(names) != `["song","check","intents","explain","library","params","new_song","apply","undo","redo","render","audition","prove","clip_timing","studio_status","studio_check_file","studio_propose","studio_apply","studio_health","studio_transport","studio_sound"]` {
 		t.Fatalf("tools/list: %v", names)
 	}
 
@@ -214,6 +214,14 @@ func driveMCPServer(t *testing.T, bin string) {
 	}
 	if err := json.Unmarshal(detached, &refusal); err != nil || exit != 1 || refusal.Error.Code != "studio_unreachable" {
 		t.Fatalf("studio_status without an open window (exit %d): %s", exit, detached)
+	}
+	draft, exit := cicada(t, bin, root, "mcp", "--call", "studio_check_file", `{"file":"main.cicada","source":"// draft"}`)
+	var draftRefusal struct {
+		Schema string
+		Error  struct{ Code string }
+	}
+	if err := json.Unmarshal(draft, &draftRefusal); err != nil || exit != 1 || draftRefusal.Schema != "cicada.studio_check_file.v1" || draftRefusal.Error.Code != "studio_unreachable" {
+		t.Fatalf("studio_check_file without an open window (exit %d): %s", exit, draft)
 	}
 	for _, tc := range []struct {
 		tool      string

@@ -274,6 +274,7 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 		{"prove", `{"score":"sketch.cicada","pitch_detail":"missing"}`},
 		{"prove", `{"score":"../outside.cicada"}`},
 		{"studio_status", `{"studio_url":"http://example.com"}`},
+		{"studio_check_file", `{"file":"main.cicada"}`},
 		{"studio_health", `{"studio_url":"http://example.com"}`},
 		{"studio_transport", `{"action":"launch"}`},
 		{"studio_propose", `{"studio_url":"http://example.com","revision":"abc","intents":[{"kind":"setparam"}]}`},
@@ -284,6 +285,7 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 	rev, _ := stDoc["revision"].(string)
 	calls = append(calls,
 		struct{ tool, arguments string }{"studio_status", `{"studio_url":` + string(mustMarshal(studioURL)) + `}`},
+		struct{ tool, arguments string }{"studio_check_file", `{"studio_url":` + string(mustMarshal(studioURL)) + `,"file":"main.cicada","source":"cicada 2\ntrack one drums {}\ntrack one drums {}\n"}`},
 		struct{ tool, arguments string }{"studio_health", `{"studio_url":` + string(mustMarshal(studioURL)) + `}`},
 		struct{ tool, arguments string }{"studio_transport", `{"studio_url":` + string(mustMarshal(studioURL)) + `,"action":"stop"}`},
 		struct{ tool, arguments string }{"studio_propose", `{"studio_url":` + string(mustMarshal(studioURL)) + `,"revision":` + string(mustMarshal(rev)) + `,"intents":[{"kind":"setparam","entity":"param:bass.level","value":"-3dB"}]}`},
@@ -295,7 +297,7 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 			t.Errorf("%s %s: %s", call.tool, call.arguments, problem)
 		}
 	}
-	for tool, notes := range map[string]map[string]string{"song": mcpSongNotes, "check": mcpCheckNotes, "intents": mcpIntentsNotes, "explain": mcpExplainNotes, "library": mcpLibraryNotes} {
+	for tool, notes := range map[string]map[string]string{"song": mcpSongNotes, "check": mcpCheckNotes, "library": mcpLibraryNotes} {
 		paths := map[string]bool{}
 		schemaPaths(schemas[tool], "", paths)
 		for path := range notes {

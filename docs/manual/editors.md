@@ -398,6 +398,31 @@ and `curve`. `placesamplerprint` and `placevocalcomp` record the two Studio
 actions that print audio first (resampled pads and comped vocal takes); they
 name the audio file Studio already wrote, so use them for replay, not to print.
 
+## Check a Studio draft
+
+With Studio running in the project, check a part before saving it.
+
+```sh
+cicada mcp --call studio_check_file '{"file":"parts/patterns.cicada","source":"pattern riff { 1 . 5 . }\n"}'
+```
+
+Send a project-relative `file` and the complete replacement `source` (up to
+2 MiB). Studio checks that text against the other saved files, including
+imports. The tool cannot read an editor’s private draft. Checking leaves
+playback, the score files and history unchanged.
+
+The result has `schema` set to `cicada.studio_check_file.v1`. A check that
+finds mistakes succeeds with `valid` set to `false`. Read `issues` for
+`severity`, `code`, `message` and positions. A position gives a project
+`file`, a one-based `line` and a one-based `column` in Unicode characters.
+Some issues also give a `related` position, `expected` or `found`. Locations
+can point into another file. Issues without a location omit those fields.
+
+`issue_count` counts distinct issues across all pages. Repeat the same
+request with `page` set to `next_page` until it disappears. Each page
+contains up to 100 issues. If the text or findings change, start again
+without `page`. An unknown file or stale page returns a refusal.
+
 ## Highlighting and navigation
 
 `highlight` draws source in the terminal, writes a standalone HTML page, or

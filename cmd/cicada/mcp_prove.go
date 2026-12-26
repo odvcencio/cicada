@@ -14,10 +14,10 @@ import (
 func mcpProveTool() mcpTool {
 	tracks := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 	tool := mcpwire.Tool{
-		Name: "prove", Title: "Prove a score", Description: "Verify rhythm, melody and pitch." + mcpCapNote,
+		Name: "prove", Title: "Prove a score", Description: "Rhythm, melody and pitch." + mcpCapNote,
 		InputSchema: inputSchema(map[string]any{
 			"score": mcpScoreProperty, "from": map[string]any{"type": "integer"}, "bars": map[string]any{"type": "integer"},
-			"pitch_detail": map[string]any{"type": "string", "description": "track name"},
+			"pitch_detail": map[string]any{"type": "string"},
 			"unpitched":    tracks, "unmeasured": tracks, "require_measured": tracks, "strict": map[string]any{"type": "boolean"}, "cents": map[string]any{"type": "number"},
 		}),
 		OutputSchema: mcpOutputSchema(nil, proveDocument{Schema: proveSchema}),
