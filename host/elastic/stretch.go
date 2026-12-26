@@ -224,41 +224,21 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 			return err
 		}
 		best, bestScore := search, math.Inf(-1)
-		// Coarse correlation followed by a frame-accurate search avoids an
-		// O(window*search) pass for every grain of a long recording.
-		score := func(start int) float64 {
-			var dot, x2, y2 float64
-			for j := 0; j < grain-hop; j += 4 {
-				if weight[j] < 1e-9 {
-					continue
-				}
-				x, y := acc[j]/weight[j], float64(cache[start+j])
-				dot += float64(x * y)
-				x2 += float64(x * x)
-				y2 += float64(y * y)
-				if stereo {
-					x, y = accR[j]/weight[j], float64(cacheR[start+j])
-					dot += float64(x * y)
-					x2 += float64(x * x)
-					y2 += float64(y * y)
-				}
-			}
-			if x2*y2 < 1e-18 {
-				return -math.Abs(float64(start-search)) / float64(search)
-			}
-			return dot/math.Sqrt(x2*y2) - .001*math.Abs(float64(start-search))/float64(search)
-		}
 		minimum := boundary.Source
 		if stereo {
 			minimum++
 		}
 		if at > boundary.Target {
+			// Normalize once per grain. The last hop of each accumulator is
+			// empty after the shift, so it can hold the strided reference
+			// without a second buffer. Clear it again before overlap-add.
+			ref := prepareReference(acc, accR, weight, hop, stereo)
 			scan := func(lo, hi, step int) {
 				for start := max(0, lo); start <= min(2*search, hi); start += step {
 					if base+int64(start) < minimum || base+int64(start) >= end.Source {
 						continue
 					}
-					if v := score(start); v > bestScore {
+					if v := ref.score(cache, cacheR, start, search); v > bestScore {
 						best, bestScore = start, v
 					}
 				}
@@ -272,6 +252,8 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 				scan(0, 2*search, step)
 			}
 			scan(best-step, best+step, 1)
+			clear(ref.l)
+			clear(ref.r)
 		}
 		for j, w := range window {
 			acc[j] += float64(float64(cache[best+j]) * w)
@@ -322,9 +304,68 @@ func bassOverlap(rate int, left, right, weight []float64) bool {
 
 func finite(values []float32) error {
 	for _, v := range values {
-		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+		if math.Float32bits(v)&0x7f800000 == 0x7f800000 {
 			return fmt.Errorf("elastic source contains non-finite PCM")
 		}
 	}
 	return nil
+}
+
+// correlationReference shares the normalized overlap and its energy across
+// all candidates. Keep left/right operations in sample order for bit parity.
+type correlationReference struct {
+	l, r  []float64
+	power float64
+}
+
+func prepareReference(l, r, weight []float64, hop int, stereo bool) correlationReference {
+	overlap := len(weight) - hop
+	samples := (overlap + 3) / 4
+	ref := correlationReference{l: l[overlap : overlap+samples]}
+	if stereo {
+		ref.r = r[overlap : overlap+samples]
+	}
+	for i := 0; i < samples; i++ {
+		j := i * 4
+		// Every compared sample has at least the previous hop's window.
+		x := l[j] / weight[j]
+		ref.l[i] = x
+		ref.power += float64(x * x)
+		if stereo {
+			x = r[j] / weight[j]
+			ref.r[i] = x
+			ref.power += float64(x * x)
+		}
+	}
+	return ref
+}
+
+func (ref correlationReference) score(left, right []float32, start, search int) float64 {
+	d := math.Abs(float64(start - search))
+	if ref.power == 0 {
+		return -d / float64(search)
+	}
+	var dot, y2 float64
+	l := left[start:]
+	if ref.r == nil {
+		for i, x := range ref.l {
+			y := float64(l[i*4])
+			dot += float64(x * y)
+			y2 += float64(y * y)
+		}
+	} else {
+		r := right[start:]
+		for i, x := range ref.l {
+			y := float64(l[i*4])
+			dot += float64(x * y)
+			y2 += float64(y * y)
+			z := float64(r[i*4])
+			dot += float64(ref.r[i] * z)
+			y2 += float64(z * z)
+		}
+	}
+	if ref.power*y2 < 1e-18 {
+		return -d / float64(search)
+	}
+	return dot/math.Sqrt(ref.power*y2) - .001*d/float64(search)
 }
