@@ -25,7 +25,7 @@ import (
 
 // Use the portable compiler's actual audio assets and derived clip table.
 // The two placements share a warped stereo source at different offsets.
-func warpSeekFixture(t *testing.T, rate int) engine.Config {
+func warpSeekFixture(t *testing.T, rate int, linked bool) engine.Config {
 	t.Helper()
 	root := t.TempDir()
 	wav := testwav.Bytes(48000, 2, 16, 36000, 1)
@@ -40,16 +40,26 @@ func warpSeekFixture(t *testing.T, rate int) engine.Config {
 	if err := os.WriteFile(filepath.Join(root, "probe.wav"), wav, 0600); err != nil {
 		t.Fatal(err)
 	}
+	guide, extra, plays := "", "", ""
+	if linked {
+		guide = ` warp_guide="pulse"`
+		extra = `clip room raw { start=0frames end=36000frames reverse=on warp_guide="pulse" gain=-4dB }
+track behind audio {}`
+		plays = `place near behind room { at=0ticks length=1440ticks }
+  place far behind room { at=1440ticks length=960ticks offset=12000frames }`
+	}
 	src := fmt.Sprintf(`cicada 2
 tempo 120
 asset raw "probe.wav" { sha256="%x" format=wav frames=36000 rate=48000Hz channels=2 }
-clip pulse raw { start=0frames end=36000frames reverse=on warp="12000:16000,31200:28800,36000:36000" fade_out=160frames }
+clip pulse raw { start=0frames end=36000frames reverse=on warp="12000:16000,31200:28800,36000:36000" fade_out=160frames%s }
 track mic audio {}
+%s
 arrange {
   place first mic pulse { at=0ticks length=1440ticks }
   place later mic pulse { at=1440ticks length=960ticks offset=12000frames }
+  %s
 }
-`, sha256.Sum256(wav))
+`, sha256.Sum256(wav), guide, extra, plays)
 	score, ds := notation.Parse([]byte(src))
 	p, more := project.FromScore(score)
 	if p == nil {
@@ -68,7 +78,7 @@ func TestAudioWASMScheduleClipsSeekParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rate := range []int{44100, 48000} {
-		for _, scenario := range []string{"placements", "non-step-loop", "leading-gap", "scene-clips", "warped-stereo"} {
+		for _, scenario := range []string{"placements", "non-step-loop", "leading-gap", "scene-clips", "warped-stereo", "warped-group"} {
 			t.Run(strconv.Itoa(rate)+"/"+scenario, func(t *testing.T) {
 				source := []byte("cicada 2\ntempo 120\ntrack bass acid {}\npattern hit { c3 }\narrange { place p bass hit { at = 0ticks length = 100ticks } }\n")
 				score, ds := notation.Parse([]byte("cicada 2\ntrack bass acid {}\npattern hits { c3 . c4~ c3 }\narrange { place bass-1 bass hits { at = @1.2.1 length = 1bar } place bass-2 bass hits { at = @3.1.1 length = 1bar } }\n"))
@@ -114,8 +124,8 @@ func TestAudioWASMScheduleClipsSeekParity(t *testing.T) {
 					}
 				} else if scenario == "leading-gap" {
 					cfg.Schedule = []engine.ScheduleEvent{{Tick: 240, EndTick: 960, Kind: engine.ScheduleClip, Track: 1, ID: 3}, {Tick: 960, EndTick: 960, Kind: engine.ScheduleClipEnd, Track: 1, ID: 3}}
-				} else if scenario == "warped-stereo" {
-					cfg = warpSeekFixture(t, rate)
+				} else if scenario == "warped-stereo" || scenario == "warped-group" {
+					cfg = warpSeekFixture(t, rate, scenario == "warped-group")
 				} else if scenario == "scene-clips" {
 					cfg.Schedule = nil
 					cfg.BPMMilli = 300000
@@ -213,7 +223,7 @@ func TestAudioWASMScheduleClipsSeekParity(t *testing.T) {
 						}
 					}
 				}
-				if scenario == "warped-stereo" && !audible {
+				if (scenario == "warped-stereo" || scenario == "warped-group") && !audible {
 					t.Fatal("silent warp")
 				}
 				if module.Memory().Size() != initial {

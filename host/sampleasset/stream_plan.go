@@ -46,6 +46,10 @@ func (p *StreamPlan) New(readers, outputRate, maxBlock int) (engine.StreamingRun
 	var assets []stream.Asset
 	sources := map[uint32]PageSource{}
 	maxRate := 0
+	var pinned map[project.Asset]*WAVSource
+	if len(p.warps) > 0 {
+		pinned = make(map[project.Asset]*WAVSource, len(p.assets))
+	}
 	for i, asset := range p.assets {
 		source, err := OpenStream(p.root, asset)
 		if err != nil {
@@ -55,18 +59,24 @@ func (p *StreamPlan) New(readers, outputRate, maxBlock int) (engine.StreamingRun
 		runtime.sources = append(runtime.sources, source)
 		assets = append(assets, source.Asset(p.ids[i]))
 		sources[p.ids[i]] = source
+		if pinned != nil {
+			pinned[asset] = source
+		}
 		maxRate = max(maxRate, asset.RateHz)
 	}
 	for _, w := range p.warps {
-		source, err := w.open(p.root)
+		group, err := w.open(p.root, pinned)
 		if err != nil {
 			runtime.Close()
 			return nil, err
 		}
-		runtime.sources = append(runtime.sources, source)
-		assets = append(assets, source.Asset(w.id))
-		sources[w.id] = source
-		maxRate = max(maxRate, w.asset.RateHz)
+		runtime.sources = append(runtime.sources, group...)
+		for i, source := range group {
+			id := w.ids[i]
+			assets = append(assets, source.Asset(id))
+			sources[id] = source
+			maxRate = max(maxRate, w.inputs[i].Asset.RateHz)
+		}
 	}
 	// A quarter second of source frames plus enough for the largest admitted
 	// callback. PCM arena admission remains bounded independently of song length.

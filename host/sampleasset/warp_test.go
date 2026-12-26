@@ -172,3 +172,78 @@ func TestWarpRegionReadAlignment(t *testing.T) {
 		}
 	}
 }
+
+func TestWarpGroupFileOwnership(t *testing.T) {
+	dir := t.TempDir()
+	a := makeWarpFixture(t, dir, 48000, 48000)
+	input := WarpInput{a, project.Clip{Name: "close", EndFrame: a.Frames, Warp: "48000:90000"}}
+	other := input
+	other.Clip.Name = "room"
+	inputs := []WarpInput{input, other}
+	g, err := OpenWarpGroup(t.Context(), dir, inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Tracks) != 2 || len(g.opened) != 1 {
+		t.Fatal("verified the same source more than once")
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := OpenStream(dir, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pinned.Close()
+	// A borrowed handle comes from the streaming plan before the worker starts.
+	borrowed, err := openWarpGroup(t.Context(), dir, inputs, map[project.Asset]*WAVSource{a: pinned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(borrowed.opened) != 0 {
+		t.Fatal("reopened a pinned asset")
+	}
+	if err := borrowed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := pinned.ReadFrames(t.Context(), 0, make([]float32, 1), make([]float32, 1)); err != nil {
+		t.Fatal("borrower closed the engine source", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := OpenWarpGroup(ctx, dir, inputs); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := openStream(ctx, dir, a); !errors.Is(err, context.Canceled) {
+		t.Fatal("verification missed cancellation", err)
+	}
+	inputs[1].Clip.Reverse = true
+	if _, err := OpenWarpGroup(t.Context(), dir, inputs); err == nil {
+		t.Fatal("unaligned group")
+	}
+}
+
+func TestWarpGroupRejectsBadFileWithoutLeaking(t *testing.T) {
+	dir := t.TempDir()
+	temp := t.TempDir()
+	for _, name := range []string{"TMPDIR", "TEMP", "TMP"} {
+		t.Setenv(name, temp)
+	}
+	a := makeWarpFixture(t, dir, 48000, 48000)
+	input := WarpInput{a, project.Clip{Name: "one", EndFrame: a.Frames, Warp: "48000:72000"}}
+	bad := input
+	bad.Clip.Name = "missing"
+	bad.Asset.Path = "missing.wav"
+	plan := NewStreamPlan(dir)
+	plan.AddWarpGroup([]uint32{1, 2}, []WarpInput{input, bad})
+	if runtime, err := plan.New(2, 48000, 128); err == nil {
+		runtime.Close()
+		t.Fatal("invalid recording accepted")
+	}
+	if matches, err := filepath.Glob(filepath.Join(temp, "cicada-warp-*")); err != nil || len(matches) != 0 {
+		t.Fatal("left partial audio", matches, err)
+	}
+	if err := os.Rename(filepath.Join(dir, a.Path), filepath.Join(dir, "moved.wav")); err != nil {
+		t.Fatal("input handle left open", err)
+	}
+}

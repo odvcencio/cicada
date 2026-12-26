@@ -1184,6 +1184,20 @@
       "layer": "semantic"
     },
     {
+      "construct": "clip",
+      "name": "warp_guide",
+      "required": false,
+      "type": "string",
+      "unit": null,
+      "range": null,
+      "default": null,
+      "meaning": "Guide clip for phase-locked warping, including on the guide itself",
+      "order": 12,
+      "introduced": "cicada.project/2",
+      "profile": "M0",
+      "layer": "semantic"
+    },
+    {
       "construct": "sampler",
       "name": "pack",
       "required": false,

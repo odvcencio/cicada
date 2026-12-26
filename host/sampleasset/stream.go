@@ -24,6 +24,23 @@ type WAVSource struct {
 }
 
 func OpenStream(dir string, asset project.Asset) (*WAVSource, error) {
+	return openStream(context.Background(), dir, asset)
+}
+
+// Check for a canceled audition between hash blocks as well as PCM pages.
+type pinnedReader struct {
+	ctx  context.Context
+	file *os.File
+}
+
+func (r pinnedReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.file.Read(p)
+}
+
+func openStream(ctx context.Context, dir string, asset project.Asset) (*WAVSource, error) {
 	if !notation.ValidAssetPath(asset.Path) || asset.Format != "wav" {
 		return nil, fmt.Errorf("invalid streamed asset path or format")
 	}
@@ -49,7 +66,7 @@ func OpenStream(dir string, asset project.Asset) (*WAVSource, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("streamed asset must be a regular file")
 	}
-	hash, err := audioasset.SHA256(f)
+	hash, err := audioasset.SHA256(pinnedReader{ctx, f})
 	if err != nil {
 		return nil, err
 	}

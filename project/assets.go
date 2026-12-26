@@ -37,6 +37,28 @@ type Clip struct {
 	FadeOutShape string `json:"fade_out_shape,omitempty" cicada:"Fade-out shape: power or smooth; linear when absent" introduced:"cicada.project/2"`
 	Reverse      bool   `json:"reverse,omitempty" cicada:"Play the region backwards" introduced:"cicada.project/2"`
 	Warp         string `json:"warp,omitempty" cicada:"Clip-relative source:target frame pairs including the exclusive end" introduced:"cicada.project/2"`
+	WarpGuide    string `json:"warp_guide,omitempty" cicada:"Guide clip for phase-locked warping, including on the guide itself" introduced:"cicada.project/2"`
+}
+
+// ClipWarpGroup returns the guide first, then the other aligned recordings
+// in score order. A standalone clip forms a single-track render group.
+func ClipWarpGroup(p *Project, c Clip) []Clip {
+	if c.WarpGuide == "" {
+		return []Clip{c}
+	}
+	var out []Clip
+	for _, candidate := range p.Clips {
+		if candidate.Name == c.WarpGuide {
+			out = append(out, candidate)
+			break
+		}
+	}
+	for _, candidate := range p.Clips {
+		if candidate.WarpGuide == c.WarpGuide && candidate.Name != c.WarpGuide {
+			out = append(out, candidate)
+		}
+	}
+	return out
 }
 
 // PlaybackFrames returns the clip duration at the asset rate, after warping.
@@ -186,7 +208,7 @@ func lowerAudio(p *Project, s *notation.Score) {
 		p.Assets = append(p.Assets, Asset{root: a.Root, Name: a.Name, Path: a.Path, SHA256: a.SHA256, Format: a.Format, Frames: a.Frames, RateHz: a.RateHz, Channels: a.Channels, Source: a.Source})
 	}
 	for _, c := range s.Clips {
-		p.Clips = append(p.Clips, Clip{Name: c.Name, Asset: c.Asset, StartFrame: c.StartFrame, EndFrame: c.EndFrame, GainDB: c.GainDB, FadeInFrames: c.FadeInFrames, FadeOutFrames: c.FadeOutFrames, FadeInShape: c.FadeInShape, FadeOutShape: c.FadeOutShape, Reverse: c.Reverse, Warp: c.Warp})
+		p.Clips = append(p.Clips, Clip{Name: c.Name, Asset: c.Asset, StartFrame: c.StartFrame, EndFrame: c.EndFrame, GainDB: c.GainDB, FadeInFrames: c.FadeInFrames, FadeOutFrames: c.FadeOutFrames, FadeInShape: c.FadeInShape, FadeOutShape: c.FadeOutShape, Reverse: c.Reverse, Warp: c.Warp, WarpGuide: c.WarpGuide})
 	}
 	for _, v := range s.Samplers {
 		p.Samplers = append(p.Samplers, Sampler{Name: v.Name, Asset: v.Asset, RootMIDI: v.RootMIDI, Mode: v.Mode, Voices: v.Voices, Players: v.Players, PressureDepth: v.PressureDepth, Independence: v.Independence, Breath: v.Breath, Pack: v.Pack, SHA256: v.SHA256, AttackMS: v.AttackMS, DecayMS: v.DecayMS, Sustain: v.Sustain, ReleaseMS: v.ReleaseMS})
@@ -207,7 +229,7 @@ func validateAudioProject(p *Project) error {
 		if !validID(c.Name) {
 			return fmt.Errorf("invalid clip name %q", c.Name)
 		}
-		s.Clips = append(s.Clips, notation.Clip{Name: c.Name, Asset: c.Asset, StartFrame: c.StartFrame, EndFrame: c.EndFrame, GainDB: c.GainDB, FadeInFrames: c.FadeInFrames, FadeOutFrames: c.FadeOutFrames, FadeInShape: c.FadeInShape, FadeOutShape: c.FadeOutShape, Reverse: c.Reverse, Warp: c.Warp})
+		s.Clips = append(s.Clips, notation.Clip{Name: c.Name, Asset: c.Asset, StartFrame: c.StartFrame, EndFrame: c.EndFrame, GainDB: c.GainDB, FadeInFrames: c.FadeInFrames, FadeOutFrames: c.FadeOutFrames, FadeInShape: c.FadeInShape, FadeOutShape: c.FadeOutShape, Reverse: c.Reverse, Warp: c.Warp, WarpGuide: c.WarpGuide})
 	}
 	for _, v := range p.Samplers {
 		if !validID(v.Name) {
@@ -259,7 +281,10 @@ func audioSource(p *Project) []string {
 		if c.FadeOutShape != "" {
 			extra += "\n  fade_out_shape = " + c.FadeOutShape
 		}
-		if c.Warp != "" {
+		if c.WarpGuide != "" {
+			extra += "\n  warp_guide = " + strconv.Quote(c.WarpGuide)
+		}
+		if c.Warp != "" && (c.WarpGuide == "" || c.WarpGuide == c.Name) {
 			extra += "\n  warp = " + strconv.Quote(c.Warp)
 		}
 		if c.Reverse {

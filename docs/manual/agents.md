@@ -1515,6 +1515,12 @@ Recheck the placement's clip name after writing. Use `"map":"off"` to reset. Gai
 placement offsets survive the edit. Offsets and fades count playback
 frames at the source rate. A placement still ends at its own boundary.
 
+To lock microphone phase, set `warp_guide = "close"` on 2 to 64 clips,
+including `close`. Only `close` declares `warp`. Use the same rate, trimmed
+frame count and direction. Line up placement starts and offsets. All
+recordings contribute attacks. They share the guide's grain positions
+and keep their own gain and fades.
+
 Preview audio without writing the score with
 `cicada clip preview main.cicada loop --map 11800:12000,48000:60000 -o draft.wav --json`.
 Use `--map off` to hear the original and omit `--map` for the saved timing.

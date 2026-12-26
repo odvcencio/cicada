@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"m31labs.dev/cicada/internal/warp"
+	"m31labs.dev/cicada/kernel/limits"
 	"m31labs.dev/cicada/kernel/voice/modal"
 )
 
@@ -33,10 +34,11 @@ type Clip struct {
 	// FadeInShape and FadeOutShape are "" (linear), "power" or "smooth".
 	FadeInShape, FadeOutShape string
 	// Reverse plays the region backwards.
-	Reverse  bool
-	Warp     string // clip-relative source:target frame pairs, including the exclusive end
-	Params   []Param
-	Position Position
+	Reverse   bool
+	Warp      string // clip-relative source:target frame pairs, including the exclusive end
+	WarpGuide string // all members, including the guide, name the same clip
+	Params    []Param
+	Position  Position
 }
 
 // PlaybackFrames returns the region length after warping. Fades and
@@ -143,6 +145,65 @@ func ValidAssetPath(path string) bool {
 func ValidSHA256(hash string) bool {
 	bytes, err := hex.DecodeString(hash)
 	return err == nil && len(bytes) == 32 && hash == strings.ToLower(hash)
+}
+
+// Resolve the guide once, after every clip has its trim and direction.
+// Only the guide stores pins in a score. The semantic project carries the
+// resulting map on every member so offset and fade validation stay local.
+func resolveWarpGroups(clips []Clip, assets map[string]Asset, add func(string, string, string, Position)) {
+	type group struct {
+		guide *Clip
+		size  int
+	}
+	var groups map[string]group
+	for i := range clips {
+		c := &clips[i]
+		if c.WarpGuide == "" {
+			continue
+		}
+		if groups == nil {
+			groups = make(map[string]group)
+		}
+		g := groups[c.WarpGuide]
+		g.size++
+		if c.Name == c.WarpGuide {
+			g.guide = c
+		}
+		groups[c.WarpGuide] = g
+	}
+	if len(groups) == 0 {
+		return
+	}
+	for i := range clips {
+		c := &clips[i]
+		if c.WarpGuide == "" {
+			continue
+		}
+		g := groups[c.WarpGuide]
+		guide := g.guide
+		pos := audioFieldPosition(c.Params, "warp_guide", c.Position)
+		switch {
+		case guide == nil:
+			add("CICADA-CLIP-RANGE", "a guide clip that names itself in warp_guide", c.WarpGuide, pos)
+		case c == guide:
+			if g.size < 2 || g.size > limits.NativeMaxTracks {
+				add("CICADA-CLIP-RANGE", fmt.Sprintf("2 to %d aligned clips sharing a warp guide", limits.NativeMaxTracks), fmt.Sprintf("%s has %d", c.Name, g.size), pos)
+			}
+			if c.Warp == "" {
+				add("CICADA-CLIP-RANGE", "a warp map on the guide", c.Name, pos)
+			}
+		case c.EndFrame-c.StartFrame != guide.EndFrame-guide.StartFrame:
+			add("CICADA-CLIP-RANGE", "the same trimmed length as warp guide "+guide.Name, c.Name, pos)
+		case c.Reverse != guide.Reverse:
+			add("CICADA-CLIP-RANGE", "the same playback direction as warp guide "+guide.Name, c.Name, pos)
+		case assets[c.Asset].RateHz != assets[guide.Asset].RateHz:
+			add("CICADA-CLIP-RANGE", "the same sample rate as warp guide "+guide.Name, c.Name, pos)
+		case c.Warp != "" && (c.Params != nil || c.Warp != guide.Warp):
+			add("CICADA-CLIP-RANGE", "one shared map on warp guide "+guide.Name, c.Name, audioFieldPosition(c.Params, "warp", pos))
+		default:
+			c.Warp = guide.Warp
+		}
+	}
 }
 
 func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
@@ -257,7 +318,7 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 		}
 		a, ok := reference(c.Asset, c.Position)
 		if c.Params != nil {
-			f := fields(c.Params, nil, []string{"start", "end", "gain", "fade_in", "fade_out", "fade_in_shape", "fade_out_shape", "reverse", "warp"}, "CICADA-CLIP-RANGE", c.Position)
+			f := fields(c.Params, nil, []string{"start", "end", "gain", "fade_in", "fade_out", "fade_in_shape", "fade_out_shape", "reverse", "warp", "warp_guide"}, "CICADA-CLIP-RANGE", c.Position)
 			c.EndFrame = a.Frames
 			for _, field := range []struct {
 				name   string
@@ -292,7 +353,15 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 					}
 				}
 			}
-			c.Warp = ""
+			c.Warp, c.WarpGuide = "", ""
+			if p, exists := f["warp_guide"]; exists {
+				text, err := strconv.Unquote(p.Value)
+				if err != nil || text == "" {
+					add("CICADA-CLIP-RANGE", "a quoted warp guide clip name", p.Value, p.ValuePosition)
+				} else {
+					c.WarpGuide = text
+				}
+			}
 			if p, exists := f["warp"]; exists {
 				text, err := strconv.Unquote(p.Value)
 				if err != nil || text == "" {
@@ -311,6 +380,11 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 				}
 			}
 		}
+		clips = append(clips, c)
+	}
+	resolveWarpGroups(clips, table, add)
+	for _, c := range clips {
+		a, ok := table[c.Asset]
 		duration := c.EndFrame - c.StartFrame
 		if ok && c.Warp != "" {
 			if m, err := warp.Parse(c.Warp, duration); err != nil {
@@ -329,7 +403,6 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 				add("CICADA-CLIP-RANGE", "fade shape linear, power, or smooth", strconv.Quote(shape), c.Position)
 			}
 		}
-		clips = append(clips, c)
 	}
 	var samplers []Sampler
 	for _, sampler := range s.Samplers {
@@ -537,7 +610,7 @@ func ValidateAudio(s *Score) []Diagnostic {
 	}
 	for i, c := range s.Clips {
 		v := clips[i]
-		if c.StartFrame != v.StartFrame || c.EndFrame != v.EndFrame || c.GainDB != v.GainDB || c.FadeInFrames != v.FadeInFrames || c.FadeOutFrames != v.FadeOutFrames || c.FadeInShape != v.FadeInShape || c.FadeOutShape != v.FadeOutShape || c.Reverse != v.Reverse || c.Warp != v.Warp {
+		if c.StartFrame != v.StartFrame || c.EndFrame != v.EndFrame || c.GainDB != v.GainDB || c.FadeInFrames != v.FadeInFrames || c.FadeOutFrames != v.FadeOutFrames || c.FadeInShape != v.FadeInShape || c.FadeOutShape != v.FadeOutShape || c.Reverse != v.Reverse || c.Warp != v.Warp || c.WarpGuide != v.WarpGuide {
 			ds = append(ds, audioDiagnostic("CICADA-CLIP-RANGE", fmt.Sprintf("source region [%d,%d) fades=%d,%d gain=%gdB shapes=%q,%q reverse=%t", v.StartFrame, v.EndFrame, v.FadeInFrames, v.FadeOutFrames, v.GainDB, v.FadeInShape, v.FadeOutShape, v.Reverse), fmt.Sprintf("typed region [%d,%d) fades=%d,%d gain=%gdB shapes=%q,%q reverse=%t", c.StartFrame, c.EndFrame, c.FadeInFrames, c.FadeOutFrames, c.GainDB, c.FadeInShape, c.FadeOutShape, c.Reverse), c.Position))
 		}
 	}

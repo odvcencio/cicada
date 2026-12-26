@@ -2,15 +2,15 @@ package sampleasset
 
 import (
 	"context"
-	"encoding/binary"
+	"errors"
 	"fmt"
-	"math"
 	"os"
 	"slices"
 
 	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/host/elastic"
 	"m31labs.dev/cicada/internal/warp"
+	"m31labs.dev/cicada/kernel/limits"
 	"m31labs.dev/cicada/project"
 )
 
@@ -69,64 +69,159 @@ func cacheRegion(rate int, frames int64, read elastic.StereoReader) elastic.Ster
 	}
 }
 
+// WarpInput identifies an immutable recording and its playback region.
+type WarpInput struct {
+	Asset project.Asset
+	Clip  project.Clip
+}
+
+// WarpGroup owns the verified file handles and the region caches used by
+// analysis, preview and rendering. Assign each track a writer before rendering.
+type WarpGroup struct {
+	Tracks []elastic.Track
+	opened []*WAVSource
+}
+
+func (g *WarpGroup) Close() error {
+	var err error
+	for _, s := range g.opened {
+		err = errors.Join(err, s.Close())
+	}
+	g.opened = nil
+	return err
+}
+
+func OpenWarpGroup(ctx context.Context, root string, inputs []WarpInput) (*WarpGroup, error) {
+	return openWarpGroup(ctx, root, inputs, nil)
+}
+
+func openWarpGroup(ctx context.Context, root string, inputs []WarpInput, pinned map[project.Asset]*WAVSource) (*WarpGroup, error) {
+	if len(inputs) == 0 || len(inputs) > limits.NativeMaxTracks {
+		return nil, fmt.Errorf("choose 1 to %d aligned recordings", limits.NativeMaxTracks)
+	}
+	guide := inputs[0]
+	length := guide.Clip.EndFrame - guide.Clip.StartFrame
+	for _, v := range inputs {
+		if v.Asset.RateHz != guide.Asset.RateHz || v.Clip.Reverse != guide.Clip.Reverse || v.Clip.EndFrame-v.Clip.StartFrame != length || length < 1 || v.Clip.StartFrame < 0 || v.Clip.EndFrame > v.Asset.Frames {
+			return nil, fmt.Errorf("warp clip %s needs the same sample rate, trimmed length and direction as %s", v.Clip.Name, guide.Clip.Name)
+		}
+	}
+	g := &WarpGroup{Tracks: make([]elastic.Track, len(inputs))}
+	local := make(map[project.Asset]*WAVSource)
+	for i, v := range inputs {
+		if err := ctx.Err(); err != nil {
+			g.Close()
+			return nil, err
+		}
+		source := pinned[v.Asset]
+		if source == nil {
+			source = local[v.Asset]
+		}
+		if source == nil {
+			var err error
+			source, err = openStream(ctx, root, v.Asset)
+			if err != nil {
+				g.Close()
+				return nil, fmt.Errorf("warp clip %s: %w", v.Clip.Name, err)
+			}
+			local[v.Asset] = source
+			g.opened = append(g.opened, source)
+		}
+		g.Tracks[i].Read = source.RegionReader(v.Clip)
+	}
+	return g, nil
+}
+
 // RenderWarp reads only the selected source region, in bounded blocks.
 func RenderWarp(root string, a project.Asset, c project.Clip, write elastic.StereoWriter) error {
-	points, err := warp.Parse(c.Warp, c.EndFrame-c.StartFrame)
+	return RenderWarpGroup(root, []WarpInput{{a, c}}, []elastic.StereoWriter{write})
+}
+
+// RenderWarpGroup prepares all aligned recordings in one pass.
+func RenderWarpGroup(root string, in []WarpInput, writers []elastic.StereoWriter) error {
+	return renderWarpGroup(root, in, writers, nil)
+}
+
+func renderWarpGroup(root string, in []WarpInput, writers []elastic.StereoWriter, pinned map[project.Asset]*WAVSource) error {
+	if len(in) == 0 || len(in) != len(writers) {
+		return fmt.Errorf("each warp track needs one writer")
+	}
+	guide := in[0].Clip
+	points, err := warp.Parse(guide.Warp, guide.EndFrame-guide.StartFrame)
 	if err != nil {
 		return err
 	}
-	source, err := OpenStream(root, a)
+	for _, v := range in[1:] {
+		if v.Clip.Warp != guide.Warp {
+			return fmt.Errorf("warp clip %s disagrees with the guide map", v.Clip.Name)
+		}
+	}
+	ctx := context.Background()
+	group, err := openWarpGroup(ctx, root, in, pinned)
 	if err != nil {
 		return err
 	}
-	defer source.Close()
-	return elastic.Warp(context.Background(), a.RateHz, points, source.RegionReader(c), write)
+	defer group.Close()
+	for i, write := range writers {
+		group.Tracks[i].Write = write
+	}
+	return elastic.WarpGroupWindow(ctx, in[0].Asset.RateHz, points, 0, points.Duration(), group.Tracks)
 }
 
 type streamedWarp struct {
-	id    uint32
-	asset project.Asset
-	clip  project.Clip
+	ids    []uint32
+	inputs []WarpInput
 }
 
-// AddWarp records the recipe only. Each engine owns its own decoded stream.
 func (p *StreamPlan) AddWarp(id uint32, a project.Asset, c project.Clip) {
-	p.warps = append(p.warps, streamedWarp{id, a, c})
+	p.AddWarpGroup([]uint32{id}, []WarpInput{{a, c}})
 }
 
-// Large warped regions page from a private float file. It has no header and
-// uses the same bounded decoder as a float WAV. The engine owns its lifetime.
-func (w streamedWarp) open(root string) (*WAVSource, error) {
-	f, err := os.CreateTemp("", "cicada-warp-*")
-	if err != nil {
-		return nil, err
+// AddWarpGroup records only the recipe. Each engine owns its PCM files.
+func (p *StreamPlan) AddWarpGroup(ids []uint32, inputs []WarpInput) {
+	p.warps = append(p.warps, streamedWarp{slices.Clone(ids), slices.Clone(inputs)})
+}
+
+// Large warped regions page from private float files. Reuse already pinned
+// sources during preparation, before the streaming worker starts reading.
+func (w streamedWarp) open(root string, pinned map[project.Asset]*WAVSource) ([]*WAVSource, error) {
+	if len(w.ids) != len(w.inputs) || len(w.ids) == 0 || len(w.ids) > limits.NativeMaxTracks {
+		return nil, fmt.Errorf("invalid warp stream plan")
 	}
-	channels := w.asset.Channels
-	s := &WAVSource{file: f, temporary: true, header: audioasset.WAVHeader{RateHz: w.asset.RateHz, Channels: channels, BitDepth: 32, Frames: w.clip.PlaybackFrames(), Encoding: "float"}}
-	// Unlink early where possible so even an interrupted render leaves no PCM.
-	if os.Remove(f.Name()) == nil {
-		s.temporary = false
-	}
-	data := make([]byte, 4096*channels*4)
-	err = RenderWarp(root, w.asset, w.clip, func(_ context.Context, at int64, l, r []float32) error {
-		for len(l) > 0 {
-			n := min(len(l), 4096)
-			for i, v := range l[:n] {
-				binary.LittleEndian.PutUint32(data[i*channels*4:], math.Float32bits(v))
-				if channels == 2 {
-					binary.LittleEndian.PutUint32(data[i*8+4:], math.Float32bits(r[i]))
-				}
-			}
-			if _, err := f.Write(data[:n*channels*4]); err != nil {
-				return err
-			}
-			l, r = l[n:], r[n:]
+	var sources []*WAVSource
+	fail := func(err error) ([]*WAVSource, error) {
+		for _, source := range sources {
+			source.Close()
 		}
-		return nil
-	})
-	if err != nil {
-		s.Close()
-		return nil, fmt.Errorf("warp clip %s: %w", w.clip.Name, err)
+		return nil, fmt.Errorf("warp group %s: %w", w.inputs[0].Clip.Name, err)
 	}
-	return s, nil
+	buffers := make([]*audioasset.FloatWriter, len(w.inputs))
+	writers := make([]elastic.StereoWriter, len(w.inputs))
+	frames := w.inputs[0].Clip.PlaybackFrames()
+	for i, v := range w.inputs {
+		f, err := os.CreateTemp("", "cicada-warp-*")
+		if err != nil {
+			return fail(err)
+		}
+		channels := v.Asset.Channels
+		// Unlink early where possible so an interrupted render leaves no PCM.
+		s := &WAVSource{file: f, temporary: os.Remove(f.Name()) != nil, header: audioasset.WAVHeader{RateHz: v.Asset.RateHz, Channels: channels, BitDepth: 32, Frames: frames, Encoding: "float"}}
+		sources = append(sources, s)
+		buffers[i] = audioasset.NewFloatWriter(f)
+		writers[i] = func(_ context.Context, _ int64, l, r []float32) error {
+			if channels == 1 {
+				r = nil
+			}
+			return buffers[i].WriteFrames(l, r)
+		}
+	}
+	if err := renderWarpGroup(root, w.inputs, writers, pinned); err != nil {
+		return fail(err)
+	}
+	for _, out := range buffers {
+		if err := out.Flush(); err != nil {
+			return fail(err)
+		}
+	}
+	return sources, nil
 }
