@@ -24,8 +24,7 @@ type sourceRecovery struct {
 }
 
 func bindSourceRecovery(ctx context.Context, root js.Value, csrf string) func() {
-	u := &workspaceUI{root: root, ctx: ctx, props: workspaceProps{CSRF: csrf}, editors: map[string]workspaceEditorBaseline{}}
-	u.seedEditorBaseline()
+	u := &workspaceUI{root: root, ctx: ctx, props: workspaceProps{CSRF: csrf}}
 	document := js.Global().Get("document")
 	u.listen(document, "input", u.sourceInput)
 	u.listen(document, "submit", u.sourceSubmitted)
@@ -167,8 +166,7 @@ func (u *workspaceUI) checkpointSources() {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	if control := u.root.Call("querySelector", "#score textarea"); workspacePresent(control) {
-		value, baseline := control.Get("value").String(), control.Get("defaultValue").String()
-		if value != baseline && value != workspaceEditorNormalized(baseline) {
+		if !control.Get("value").Equal(control.Get("defaultValue")) {
 			u.captureSource(control)
 		}
 	}

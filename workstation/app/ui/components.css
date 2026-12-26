@@ -51,7 +51,7 @@ main { padding:24px 28px; }
 .panel-heading p { margin:0; }
 .panel-heading h2 { flex-shrink:0; }
 .panel-heading p { max-width:60ch; text-align:right; color:var(--muted); font-size:12px; }
-.source-draft-note { margin:0 0 8px; color:var(--amber); font-size:13px; }
+.source-draft-note, #score-color-status { margin:0 0 8px; color:var(--amber); font-size:13px; }
 .actions .action-form { align-items:center; flex-wrap:wrap; }
 .actions .action-form .field { min-width:100px; }
 .grid-scroll { overflow-x:auto; }

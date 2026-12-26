@@ -123,7 +123,6 @@ type workspaceUI struct {
 	tool             *signal.Signal[string]
 	drafts           map[string]workspaceDraft
 	scrolls          []workspaceScroll
-	editors          map[string]workspaceEditorBaseline
 	placements       *placementEditorUI
 	sources          map[string]*sourceRecovery
 	sourceStatusText string // the last recovery status shown, put back after a patch renders its node again
@@ -155,10 +154,6 @@ type workspaceUI struct {
 	transportMu   sync.Mutex
 	transportBusy bool
 	transportNext []workspaceTransport
-}
-
-type workspaceEditorBaseline struct {
-	raw, rendered string
 }
 
 type workspaceDraft struct {
@@ -216,9 +211,8 @@ func mountWorkspace(host enginewasm.Context) (enginewasm.Handle, error) {
 		return nil, fmt.Errorf("GoSX DOM patch receiver is unavailable")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	u := &workspaceUI{root: root, patch: patch, props: props, ctx: ctx, cancel: cancel, jobs: make(chan workspaceJob, 128), revision: signal.New(props.Revision), sourceRevision: props.SourceRevision, generation: props.Generation, status: signal.New(""), transportError: signal.New(""), tool: signal.New("select"), drafts: map[string]workspaceDraft{}, editors: map[string]workspaceEditorBaseline{}}
+	u := &workspaceUI{root: root, patch: patch, props: props, ctx: ctx, cancel: cancel, jobs: make(chan workspaceJob, 128), revision: signal.New(props.Revision), sourceRevision: props.SourceRevision, generation: props.Generation, status: signal.New(""), transportError: signal.New(""), tool: signal.New("select"), drafts: map[string]workspaceDraft{}}
 	u.projectRevision.Store(props.ProjectRevision)
-	u.seedEditorBaseline()
 	releaseExportBusy := watchExportBusy(root)
 	watch := signal.Watch(func() {
 		if u.closed.Load() {
@@ -1662,36 +1656,10 @@ type workspaceScroll struct {
 
 type workspaceEditorUpdate struct {
 	node       js.Value
-	key, raw   string
 	value      string
 	start, end int
 	direction  string
 	changed    bool
-}
-
-// The first-party editor normalizes whitespace-only LF lines on initial mount.
-// Recognize exactly that rendering change; any other buffer difference remains
-// a genuine draft. This mirrors native-editor.js's whitespace-only-line rule.
-func workspaceEditorNormalized(raw string) string {
-	lines := strings.Split(raw, "\n")
-	for i, line := range lines {
-		if strings.Trim(line, " \t") == "" {
-			lines[i] = ""
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (u *workspaceUI) seedEditorBaseline() {
-	editor := u.root.Call("querySelector", "textarea#editor-content")
-	if !workspacePresent(editor) {
-		return
-	}
-	raw, rendered := workspaceString(editor, "defaultValue"), workspaceString(editor, "value")
-	if rendered == raw || rendered == workspaceEditorNormalized(raw) {
-		u.editors[workspaceDraftKey(editor)] = workspaceEditorBaseline{raw, rendered}
-		editor.Set("defaultValue", rendered)
-	}
 }
 
 func (u *workspaceUI) scrolled(event js.Value) {
@@ -2387,13 +2355,6 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 		control := controls.Index(i)
 		key := workspaceDraftKey(control)
 		canonical, canonicalExists := defaults[key]
-		canonicalRaw := canonical.value
-		if workspaceAttr(control, "id") == "editor-content" && canonicalExists {
-			if baseline, exists := u.editors[key]; exists && baseline.raw == canonicalRaw {
-				canonical.value = baseline.rendered
-				defaults[key] = canonical
-			}
-		}
 		draft := workspaceReadDraft(control)
 		if node := previousControls[key]; node != nil {
 			workspaceHTMLSetControl(node, draft)
@@ -2403,7 +2364,7 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 		} else if workspaceAttr(control, "id") == "editor-content" {
 			if canonicalExists {
 				canonicalEditors[key] = canonical
-				editorUpdates = append(editorUpdates, workspaceEditorUpdate{node: control, key: key, raw: canonicalRaw, value: canonical.value, start: control.Get("selectionStart").Int(), end: control.Get("selectionEnd").Int(), direction: workspaceString(control, "selectionDirection"), changed: draft.value != canonical.value})
+				editorUpdates = append(editorUpdates, workspaceEditorUpdate{node: control, value: canonical.value, start: control.Get("selectionStart").Int(), end: control.Get("selectionEnd").Int(), direction: workspaceString(control, "selectionDirection"), changed: draft.value != canonical.value})
 			}
 		}
 	}
@@ -2462,20 +2423,19 @@ func (u *workspaceUI) applyTree(current js.Value, patchID, markup string, job wo
 			// update as a draft.
 			editor.node.Set("defaultValue", editor.value)
 			editor.node.Call("setSelectionRange", editor.start, editor.end, editor.direction)
-			// Let the editor's own renderer normalize and rehighlight its buffer.
+			// Let the editor rehighlight its buffer.
 			// This is synchronous; a real in-flight draft was excluded above.
 			editor.node.Call("dispatchEvent", js.Global().Get("Event").New("input", map[string]any{"bubbles": true}))
 		}
-		// Keep raw source separate from the editor's rendered clean baseline.
-		// Reapplying the same canonical source must not create a false draft or
-		// rewrite a normalized buffer. Unchanged saves preserve the exact caret.
-		rendered := workspaceString(editor.node, "value")
-		editor.node.Set("defaultValue", rendered)
+		// A save can acknowledge exactly the displayed text. Advance its
+		// baseline without rewriting the buffer or moving the caret.
+		if !editor.changed {
+			editor.node.Set("defaultValue", editor.value)
+		}
 		if editor.node.Call("hasAttribute", "data-baseline").Bool() {
-			editor.node.Call("setAttribute", "data-baseline", rendered)
+			editor.node.Call("setAttribute", "data-baseline", editor.value)
 		}
 		editor.node.Call("removeAttribute", "data-edited")
-		u.editors[editor.key] = workspaceEditorBaseline{editor.raw, rendered}
 	}
 	return len(nextTree.Nodes), len(ops), nil
 }

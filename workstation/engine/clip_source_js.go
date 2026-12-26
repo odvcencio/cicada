@@ -30,7 +30,7 @@ func bindClipSource(host enginewasm.Context, root js.Value) func() {
 			return
 		}
 		selectedURL = location
-		if codeClipDirty(editor) {
+		if scoreHasDraft(editor) {
 			shellSay("Save the Code draft to reveal its note source.")
 			return
 		}
@@ -76,7 +76,7 @@ func bindClipSource(host enginewasm.Context, root js.Value) func() {
 			return
 		}
 		editor := root.Call("querySelector", "#score textarea")
-		if !workspacePresent(editor) || codeClipDirty(editor) {
+		if !workspacePresent(editor) || scoreHasDraft(editor) {
 			workspaceStop(event)
 			shellSay("Save Code before opening a clip from the edited text.")
 			return
@@ -163,7 +163,9 @@ func bindClipSource(host enginewasm.Context, root js.Value) func() {
 	}
 }
 
-func codeClipDirty(editor js.Value) bool {
-	value, baseline := editor.Get("value").String(), editor.Get("defaultValue").String()
-	return value != baseline && value != workspaceEditorNormalized(baseline)
+// Code preserves indentation even on otherwise blank lines. Compare the
+// browser strings in place. Any change can invalidate saved source ranges.
+func scoreHasDraft(editor js.Value) bool {
+	return !editor.Get("value").Equal(editor.Get("defaultValue")) ||
+		workspacePresent(domCall(editor, "closest", "[data-code-unsaved]"))
 }

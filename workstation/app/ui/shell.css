@@ -266,7 +266,7 @@ html:has(> body > .shell), body:has(> .shell) { height:100%; overflow:hidden; }
 	#studio-code > details > .shell-scroll { padding:0; }
 	#score { padding:0; border:0; margin:0; border-radius:0; background:var(--bg); }
 	#score > .panel-heading { display:none; }
-	#score > .source-draft-note, #score > .error { padding:5px 14px; margin:0; }
+	#score > .source-draft-note, #score > #score-color-status, #score > .error { padding:5px 14px; margin:0; }
 	#score > nav[aria-label="Project files"] { gap:0; padding:0 8px; margin:0; overflow-x:auto; flex-wrap:nowrap; background:var(--chrome); }
 	#score > nav[aria-label="Project files"] a { white-space:nowrap; padding:8px 12px; text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; }
 	#score > nav[aria-label="Project files"] a[aria-current="page"] { border-bottom-color:var(--amber); color:var(--text); background:var(--panel); }

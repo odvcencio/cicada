@@ -46,8 +46,7 @@ func bindShellEdits(ctx context.Context, root js.Value, props workspaceProps) fu
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	u := &workspaceUI{root: root, patch: patch, props: props, ctx: ctx, cancel: cancel, jobs: make(chan workspaceJob, 128), revision: signal.New(props.Revision), sourceRevision: props.SourceRevision, generation: props.Generation, status: signal.New(""), transportError: signal.New(""), drafts: map[string]workspaceDraft{}, editors: map[string]workspaceEditorBaseline{}, shell: true, own: workspaceVersion{Revision: props.Revision, SourceRevision: props.SourceRevision, Generation: props.Generation}}
-	u.seedEditorBaseline()
+	u := &workspaceUI{root: root, patch: patch, props: props, ctx: ctx, cancel: cancel, jobs: make(chan workspaceJob, 128), revision: signal.New(props.Revision), sourceRevision: props.SourceRevision, generation: props.Generation, status: signal.New(""), transportError: signal.New(""), drafts: map[string]workspaceDraft{}, shell: true, own: workspaceVersion{Revision: props.Revision, SourceRevision: props.SourceRevision, Generation: props.Generation}}
 	// A page that replaced the old one in place can keep the old lock.
 	u.syncHistoryLock()
 	// A page reload ends the old queue. A notice it left for the user shows
@@ -277,8 +276,7 @@ func shellHeld(wrapper js.Value) bool {
 	if !workspacePresent(editor) {
 		return false
 	}
-	value, baseline := workspaceString(editor, "value"), workspaceString(editor, "defaultValue")
-	return workspacePresent(domCall(editor, "closest", "[data-code-unsaved]")) || value != baseline && value != workspaceEditorNormalized(baseline)
+	return scoreHasDraft(editor)
 }
 
 // shellVisible reports a region the user can see: no hidden ancestor, no

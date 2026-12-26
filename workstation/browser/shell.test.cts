@@ -300,8 +300,8 @@ test('Code opens across the workbench and keeps one editable buffer when split',
     assert.equal(await field.inputValue(),source,'native text undo must survive layout switches');
     assert.deepEqual(actionPosts(requests),[],'text undo must not undo a song revision');
     await code.locator('summary').first().click();
-    assert.equal(await page.locator('#studio-shell > .skip').getAttribute('href'),'#studio-center');
     await center.waitFor();
+    assert.equal(await page.locator('#studio-shell > .skip').getAttribute('href'),'#studio-center');
     await page.locator('[data-desktop-layouts] > summary').click();
     await page.locator('[data-layout-id=code]').click();
     await field.waitFor();
@@ -460,6 +460,10 @@ test('Code opens native text for a large edit and restores aligned colors after 
     assert.equal(await field.inputValue(),saved+added);
     assert.ok(await retry.isHidden());
     assert.ok(await field.evaluate(node=>document.activeElement===node));
+    // This suite shares one Studio session. Clear the checkpoint before
+    // later tests exercise refresh and their own recovery copies.
+    await field.fill(saved);
+    await page.getByText('No unsaved Code edits.',{exact:true}).waitFor();
     assert.deepEqual(actionPosts(requests),[]);
     assert.deepEqual(errors,[]);
   } finally {await page.close();}
@@ -542,6 +546,55 @@ test('Code opens a large Unicode score and colors the visible rows without reana
     assert.deepEqual(actionPosts(requests),[]);
     assert.deepEqual(errors,[]);
   } finally {await page.close();}
+});
+
+test('Code opens the exact clip step after a blank line with indentation', async () => {
+  const {page,errors}=await openShell('?region=code&pattern=continuity&codePattern=continuity&step=1', {width:1280,height:800},undefined,{codeOpen:null});
+  try {
+    const editor=page.locator('#editor-content');
+    await page.waitForFunction(()=>{
+      const node=document.querySelector<HTMLTextAreaElement>('#editor-content');
+      return node && node.selectionEnd>node.selectionStart;
+    });
+    const cursor=await editor.evaluate((node:HTMLTextAreaElement)=>({
+      start:node.selectionStart, token:node.value.slice(node.selectionStart,node.selectionEnd),
+      expected:node.value.indexOf('1 . .',node.value.indexOf('pattern continuity')),
+    }));
+    assert.ok(cursor.expected>0,'the continuity fixture lost its first note');
+    assert.deepEqual([cursor.start,cursor.token],[cursor.expected,'1']);
+    assert.deepEqual(errors,[]);
+  } finally {await page.close();}
+});
+
+test('Code protects a whitespace-only edit from saved clip links and refresh', async () => {
+  const {page,errors,requests}=await openShell('?region=code&pattern=continuity',{width:1280,height:800},undefined,{codeOpen:null});
+  const editor=page.locator('#editor-content');
+  const source=await editor.inputValue();
+  try {
+    const edited=source.replace('\n  \n','\n\n');
+    assert.notEqual(edited,source,'fixture needs an indentation-only line');
+    await editor.fill(edited);
+    const link=page.locator('#score [data-code-show-clip]');
+    await editor.evaluate((node:HTMLTextAreaElement)=>{
+      const at=node.value.indexOf('1 . .',node.value.indexOf('pattern continuity'));
+      node.setSelectionRange(at,at+1);
+    });
+    // A saved range is unsafe as soon as even a single space moves.
+    const cancelled=await link.evaluate(node=>!node.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true})));
+    assert.ok(cancelled);
+    await page.getByText('Save Code before opening a clip from the edited text.',{exact:true}).first().waitFor({state:'attached'});
+    await page.evaluate(()=>document.dispatchEvent(new Event('cicada:shell-refresh')));
+    await page.locator('#studio-refresh-notice').waitFor({state:'visible'});
+    assert.equal(await editor.inputValue(),edited);
+    assert.deepEqual(actionPosts(requests),[]);
+    assert.deepEqual(errors,[]);
+  } finally {
+    if(await editor.isVisible()){
+      await editor.fill(source);
+      await page.getByText('No unsaved Code edits.',{exact:true}).waitFor();
+    }
+    await page.close();
+  }
 });
 
 test('Code opens from a source link and Back to song clears the reveal on reload', async () => {

@@ -106,13 +106,8 @@ func codeClipLink(v workspace, q url.Values) gosx.Node {
 	if v.HasDraft || v.Project == nil || len(v.Project.Patterns) == 0 {
 		return gosx.Fragment()
 	}
-	lines := strings.Split(v.Source, "\n")
-	for i, line := range lines {
-		if strings.Trim(line, " \t") == "" {
-			lines[i] = ""
-		}
-	}
-	patterns := clipSourcePatterns(strings.Join(lines, "\n"), false)
+	// Offsets must describe the actual textarea, including indentation.
+	patterns := clipSourcePatterns(v.Source, false)
 	if len(patterns) == 0 {
 		return gosx.Fragment()
 	}
