@@ -227,8 +227,8 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, in *Spli
 	}
 	decls := map[string]*gts.Node{placement.ID: decl}
 	if in.Linked {
-		for i := 0; i < arrange.NamedChildCount(); i++ {
-			node := arrange.NamedChild(i)
+		for i := range arrange.ChildCount() {
+			node := arrange.Child(i)
 			if walker.Type(node) == "place_decl" {
 				decls[walker.Text(walker.Field(node, "name"))] = node
 			}
@@ -246,7 +246,7 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, in *Spli
 	parts := make([]pieces, len(group))
 	created := make(map[string]string, len(group))
 	reserved := make(map[string]bool, len(group))
-	var addedNames strings.Builder
+	addedNames := make(splitNameIndex)
 	nl := Newline(source)
 	var label string
 	var previousTick int64
@@ -267,7 +267,7 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, in *Spli
 				return nil, "", fmt.Errorf("placement %s is not in the arrange block", p.Name)
 			}
 			name, nextName := boundedNameFrom(p.Name, parts[i].nextName, func(n string) bool {
-				return reserved[n] || plan.Names[n] || bytes.Contains(source, []byte(n)) || strings.Contains(addedNames.String(), n)
+				return reserved[n] || plan.Names[n] || bytes.Contains(source, []byte(n)) || addedNames.contains(n)
 			})
 			// Only the declaration's right edge moves on the next cut.
 			left := *p
@@ -301,8 +301,7 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, in *Spli
 		// Subsequent cuts must reject a name even if it's a substring
 		// of an identifier inserted by a previous cut.
 		for _, p := range group {
-			addedNames.WriteString(created[p.Name])
-			addedNames.WriteByte('\n')
+			addedNames.add(created[p.Name])
 		}
 		ctx.priorLabels = append(ctx.priorLabels, label)
 		previousTick, atTick = atTick, follow.AtTick
@@ -321,6 +320,30 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, in *Spli
 		ctx.Respond("split_placements", created)
 	}
 	return updated, label, nil
+}
+
+// A generated placement is the original base (possibly shortened) and
+// a decimal suffix. The source check already covers every substring in
+// the base. A new collision must therefore end in a prefix of the suffix:
+// "room-20" also reserves "om-2". Index those endings once per cut instead
+// of rescanning all the previous names for every microphone.
+type splitNameIndex map[string][]string
+
+func (idx splitNameIndex) add(name string) {
+	start := strings.LastIndexByte(name, '-') + 1
+	for end := start + 1; end <= len(name); end++ {
+		key := name[start:end]
+		idx[key] = append(idx[key], name[:end])
+	}
+}
+
+func (idx splitNameIndex) contains(name string) bool {
+	for _, prefix := range idx[name[strings.LastIndexByte(name, '-')+1:]] {
+		if strings.HasSuffix(prefix, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func splitAudioSpans(source []byte, file, nl string, walker *walk.Walker, decl *gts.Node, placement *notation.Placement, clip *notation.Clip, name string, meter seq.MeterMap, atTick, offset int64) ([]Span, error) {

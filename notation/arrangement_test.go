@@ -2,6 +2,7 @@ package notation
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	"m31labs.dev/cicada/kernel/seq"
@@ -127,5 +128,28 @@ func TestSetPlacementFieldAcceptsBareFileUnderManifestEdition(t *testing.T) {
 	got, err := SetPlacementField(seq.MeterMap{}, source, "a", "at", "@1.1.1")
 	if err != nil || !bytes.Contains(got, []byte("at = @1.1.1 length")) {
 		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+// Include comments, marker metadata and enough siblings to catch a
+// per-placement restart at the beginning of the arrange block.
+func BenchmarkParseArrangement(b *testing.B) {
+	for _, count := range []int{256, 4096, 16384} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			var src bytes.Buffer
+			src.WriteString("cicada 2\ntrack bass acid {}\npattern hits { c3 . c4 . }\narrange {\n  marker chorus { at = @1.1.1 }\n")
+			for i := range count {
+				fmt.Fprintf(&src, "  place cut%d bass hits { at = %dticks length = 240ticks } // keep\n", i, i*240)
+			}
+			src.WriteString("}\n")
+			b.ReportAllocs()
+			b.SetBytes(int64(src.Len()))
+			for b.Loop() {
+				s, ds := Parse(src.Bytes())
+				if parseHasErrors(ds) || s.Arrange == nil || len(s.Arrange.Placements) != count || len(s.Arrange.Markers) != 1 || s.Arrange.Placements[count-1].AtTick != int64((count-1)*240) {
+					b.Fatalf("incomplete arrangement with %d placements: %.260v", count, ds[:min(2, len(ds))])
+				}
+			}
+		})
 	}
 }

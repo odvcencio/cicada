@@ -160,13 +160,13 @@ func placementDecl(source []byte, name string) (decl, arrange *gts.Node, walker 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	for i := 0; i < root.NamedChildCount(); i++ {
-		a := root.NamedChild(i)
+	for i := range root.ChildCount() {
+		a := root.Child(i)
 		if walker.Type(a) != "arrange_decl" {
 			continue
 		}
-		for j := 0; j < a.NamedChildCount(); j++ {
-			p := a.NamedChild(j)
+		for j := range a.ChildCount() {
+			p := a.Child(j)
 			if walker.Type(p) == "place_decl" && walker.Text(walker.Field(p, "name")) == name {
 				return p, a, walker, nil
 			}

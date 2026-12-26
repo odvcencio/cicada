@@ -59,8 +59,13 @@ func MusicalTicks(meterMap seq.MeterMap, value string, position bool) (int64, er
 // every declaration in every file has been read.
 func parseArrangement(w *loweringWalker, n *gts.Node) *Arrangement {
 	a := &Arrangement{Position: w.position(n)}
-	for i := 0; i < n.NamedChildCount(); i++ {
-		c := n.NamedChild(i)
+	// NamedChild indexes by ordinal and walks from the beginning for
+	// each lookup. Visit each sibling once, even after a dense split.
+	for i := range n.ChildCount() {
+		c := n.Child(i)
+		if !c.IsNamed() {
+			continue
+		}
 		params := audioParams(w, c)
 		switch w.Type(c) {
 		case "arrangement_tempo":

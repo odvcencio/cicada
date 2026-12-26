@@ -479,3 +479,23 @@ func TestRenderIdentityIsTakenFromTheWorkingSource(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitNameIndexMatchesInsertedSource(t *testing.T) {
+	// An inserted name may contain another member's candidate, even
+	// when both its base and number are shorter.
+	idx := make(splitNameIndex)
+	const source = "room-kick rack-room-kick-21 scène-4"
+	names := "room-kick-20\nrack-room-kick-21-330\nscène-4-123\n"
+	for _, name := range strings.Fields(names) {
+		idx.add(name)
+	}
+	for _, base := range []string{"kick", "room-kick", "ick-21", "scène", "scène-4", "ène-4", "overheads"} {
+		for i := 2; i <= 400; i++ {
+			candidate := base + "-" + strconv.Itoa(i)
+			got := strings.Contains(source, candidate) || idx.contains(candidate)
+			if want := strings.Contains(source+"\n"+names, candidate); got != want {
+				t.Fatalf("candidate %s: collision %t, want %t", candidate, got, want)
+			}
+		}
+	}
+}

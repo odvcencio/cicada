@@ -221,8 +221,11 @@ func parseFilesDetailed(files []SourceFile, edition int) (parsed Parsed) {
 		}
 		headerEdition := 0
 		outline := Outline{Path: file.Path}
-		for i := 0; i < root.NamedChildCount(); i++ {
-			n := root.NamedChild(i)
+		for i := range root.ChildCount() {
+			n := root.Child(i)
+			if !n.IsNamed() {
+				continue
+			}
 			kind := w.Type(n)
 			if applycount.Enabled && kind != "comment" && kind != "integer" {
 				applycount.ItemsLowered(1)
@@ -1031,8 +1034,8 @@ func parseMilli(s string) int64 {
 
 func audioParams(w *loweringWalker, n *gts.Node) []Param {
 	params := []Param{}
-	for i := 0; i < n.NamedChildCount(); i++ {
-		if child := n.NamedChild(i); w.Type(child) == "param_decl" {
+	for i := range n.ChildCount() {
+		if child := n.Child(i); w.Type(child) == "param_decl" {
 			params = append(params, parseParam(w, child))
 		}
 	}
