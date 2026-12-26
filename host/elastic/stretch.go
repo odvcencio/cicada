@@ -98,24 +98,37 @@ func (c Config) hop() int {
 	return int(max(int64(c.Rate/500), min(c.SourceFrames/12, int64(c.Rate/100))))
 }
 
+// Indexed previews share this read-only window. The phase depends only on
+// hop size, so seeking never needs to evaluate the sine table again.
+func grainWindow(hop int) []float64 {
+	window := make([]float64, 4*hop)
+	for i := range window {
+		s := detmath.Sin(math.Pi * (float64(i) + .5) / float64(len(window)))
+		window[i] = s * s
+	}
+	return window
+}
+
 func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor, from, limit int64, solo int) error {
 	hop, maxSearch := c.hop(), bassRadius*(c.Rate/100)
 	grain := 4 * hop
 	weight := make([]float64, grain)
-	window, buf := make([]float64, grain), make([]float32, grain+2*maxSearch)
+	plan := cursor.plan
+	var window []float64
+	if plan != nil {
+		window = plan.window
+	} else {
+		window = grainWindow(hop)
+	}
+	buf := make([]float32, grain+2*maxSearch)
 	bufR := make([]float32, len(buf))
 	output, outputR := make([]float32, hop), make([]float32, hop)
-	for i := range window {
-		s := detmath.Sin(math.Pi * (float64(i) + .5) / float64(grain))
-		window[i] = s * s
-	}
 	anchor := 1
 	boundary, err := cursor.seek(ctx, from)
 	if err != nil {
 		return err
 	}
 	at := boundary.Target
-	plan := cursor.plan
 	var resume checkpoint
 	var group grainGroup
 	var release releaseCurve
@@ -134,13 +147,16 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// A compressed hop can cross more than an entire search window.
-		// Finish measuring the release before any part of this hop needs
-		// it, even when the detector has not reached the last block yet.
-		next := cursor.points.Source(min(at+int64(hop), limit))
-		through := max(cursor.points.Source(at)+cursor.ahead, next+1)
-		if c.SourceFrames-next <= int64(releaseBins*(c.Rate/500))+1 {
-			through = c.SourceFrames
+		var through int64
+		if plan == nil {
+			// A compressed hop can cross more than an entire search window.
+			// Finish measuring the release before any part of this hop needs
+			// it, even when the detector has not reached the last block yet.
+			next := cursor.points.Source(min(at+int64(hop), limit))
+			through = max(cursor.points.Source(at)+cursor.ahead, next+1)
+			if c.SourceFrames-next <= int64(releaseBins*(c.Rate/500))+1 {
+				through = c.SourceFrames
+			}
 		}
 		end, err := cursor.peek(ctx, through)
 		for err == nil && end.Target <= at {
@@ -165,7 +181,7 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 		var pos int64
 		if at < resume.at {
 			pos = resume.last[3-(resume.at-at)/int64(hop)]
-		} else if plan != nil && at == boundary.Target {
+		} else if at == boundary.Target {
 			pos = boundary.Source
 		} else if cached, ok := plan.choice(at, int64(hop)); ok {
 			pos = cached
@@ -250,32 +266,24 @@ func (group *grainGroup) align(ctx context.Context, rate int, at int64, a, b, bo
 	}
 	acc, accR := group.sums[guide].left, group.sums[guide].right
 	expected := a.Source + int64(math.Round(float64(at-a.Target)*float64(b.Source-a.Source)/float64(b.Target-a.Target)))
-	if at == boundary.Target {
-		expected = boundary.Source
-	}
 	search := rate / 100
-	if at > boundary.Target && bassOverlap(rate, acc[:grain-hop], accR, weight) {
+	if bassOverlap(rate, acc[:grain-hop], accR, weight) {
 		search = maxSearch
 	}
 	// At slow playback rates a search centered on the last few
 	// samples can see mostly zero padding for hundreds of output
 	// milliseconds. Keep a complete phase search within this note.
-	// Always copy its first attack from the original position.
-	if at > boundary.Target && b.Target-a.Target > 2*(b.Source-a.Source) {
+	if b.Target-a.Target > 2*(b.Source-a.Source) {
 		low, high := boundary.Source+1+int64(search), end.Source-int64(grain+search)
 		if low <= high {
 			expected = max(low, min(high, expected))
 		}
 	}
-	latest := end.Source - 1
-	if at > boundary.Target {
-		// Keep a hop for the current output and another for the
-		// transition to the next grain.
-		available := end.Source - boundary.Source - 1
-		need := min(int64(2*hop), available)
-		latest = end.Source - need
-		expected = min(expected, max(boundary.Source+1, latest-int64(search)))
-	}
+	// Keep a hop for the current output and another for the
+	// transition to the next grain.
+	need := min(int64(2*hop), end.Source-boundary.Source-1)
+	latest := end.Source - need
+	expected = min(expected, max(boundary.Source+1, latest-int64(search)))
 	cache, cacheR := group.l[:grain+2*search], group.r[:grain+2*search]
 	base := expected - int64(search)
 	clear(cacheR)
@@ -294,46 +302,44 @@ func (group *grainGroup) align(ctx context.Context, rate int, at int64, a, b, bo
 	}
 	best, bestScore := search, math.Inf(-1)
 	minimum := boundary.Source + 1
-	if at > boundary.Target {
-		// The last hop holds the previous output. Reuse it for the
-		// normalized reference until overlap emits the next block.
-		// Compare the same number of real samples for every candidate.
-		// Including the padding biases pitch on short notes.
-		available := end.Source - min(latest, base+int64(2*search))
-		ref := prepareReference(acc, accR, weight[:min(int64(len(weight)), available)], hop)
-		scan := func(lo, hi, step int) {
-			start := max(0, lo)
-			last := int(min(int64(min(2*search, hi)), max(-1, latest-base)))
-			for start <= last && base+int64(start) < minimum {
-				start += step
-			}
-			if ref.power != 0 {
-				for start+3*step <= last {
-					scores := ref.scores4(cache, cacheR, start, step, search)
-					for _, v := range scores {
-						if v > bestScore {
-							best, bestScore = start, v
-						}
-						start += step
+	// The last hop holds the previous output. Reuse it for the
+	// normalized reference until overlap emits the next block.
+	// Compare the same number of real samples for every candidate.
+	// Including the padding biases pitch on short notes.
+	available := end.Source - min(latest, base+int64(2*search))
+	ref := prepareReference(acc, accR, weight[:min(int64(len(weight)), available)], hop)
+	scan := func(lo, hi, step int) {
+		start := max(0, lo)
+		last := int(min(int64(min(2*search, hi)), max(-1, latest-base)))
+		for start <= last && base+int64(start) < minimum {
+			start += step
+		}
+		if ref.power != 0 {
+			for start+3*step <= last {
+				scores := ref.scores4(cache, cacheR, start, step, search)
+				for _, v := range scores {
+					if v > bestScore {
+						best, bestScore = start, v
 					}
-				}
-			}
-			for ; start <= last; start += step {
-				if v := ref.score(cache, cacheR, start, search); v > bestScore {
-					best, bestScore = start, v
+					start += step
 				}
 			}
 		}
-		step := max(1, rate/3000)
-		if search > rate/100 {
-			// The wider search needs the same number of coarse probes.
-			scan(0, 2*search, bassRadius*step)
-			scan(best-bassRadius*step, best+bassRadius*step, step)
-		} else {
-			scan(0, 2*search, step)
+		for ; start <= last; start += step {
+			if v := ref.score(cache, cacheR, start, search); v > bestScore {
+				best, bestScore = start, v
+			}
 		}
-		scan(best-step, best+step, 1)
 	}
+	step := max(1, rate/3000)
+	if search > rate/100 {
+		// The wider search needs the same number of coarse probes.
+		scan(0, 2*search, bassRadius*step)
+		scan(best-bassRadius*step, best+bassRadius*step, step)
+	} else {
+		scan(0, 2*search, step)
+	}
+	scan(best-step, best+step, 1)
 	// Only the guide needs a search. Each follower reads exactly
 	// the chosen grain with the same zero padding at both ends.
 	w := group.weights(group.size(base + int64(best)))

@@ -60,6 +60,7 @@ type WarpPlan struct {
 	mu       sync.Mutex
 	slots    []checkpoint
 	choices  []atomic.Uint64
+	window   []float64
 }
 
 // With a four-hop window exactly three grains still contribute at a hop
@@ -84,6 +85,7 @@ func (a *AttackIndex) Prepare(points warp.Map) (*WarpPlan, error) {
 		// hours-long plan under 512 KiB of checkpoints, shared by all mics.
 		const maxSlots = 16384
 		hop := int64(c.hop())
+		p.window = grainWindow(int(hop))
 		p.interval = max(25, c.TargetFrames/hop/maxSlots+1) * hop
 		p.slots = make([]checkpoint, c.TargetFrames/p.interval)
 		// Retain the alignment of a little over 21 minutes of audio at
@@ -170,6 +172,23 @@ func (c *attackCursor) seekIndex(from int64) Anchor {
 // hop clock. A seek may race an earlier preview or find a partially filled
 // table after cancellation. Only resume inside the current attack.
 func (p *WarpPlan) resume(start, from int64) checkpoint {
+	// A repeated scrub usually still has all three contributions to the
+	// requested hop. A tag miss or a concurrent eviction falls through
+	// to the sparse checkpoints, never to a partial overlap.
+	hop := int64(len(p.window) / 4)
+	if from-start >= 4*hop && len(p.choices) > 0 {
+		c := checkpoint{at: from - (from-start)%hop}
+		for i := range c.last {
+			pos, ok := p.choice(c.at-int64(3-i)*hop, hop)
+			if !ok {
+				break
+			}
+			c.last[i] = pos
+			if i == len(c.last)-1 {
+				return c
+			}
+		}
+	}
 	if from-start < p.interval {
 		return checkpoint{}
 	}

@@ -116,6 +116,24 @@ func TestWarpReleaseAndSoloSeek(t *testing.T) {
 	}
 }
 
+func TestTruncatedWindow(t *testing.T) {
+	for _, hop := range []int{16, 31, 199, 441, 480, 1920} {
+		g := grainGroup{window: grainWindow(hop)}
+		for size := len(g.window); size >= hop; size -= max(1, hop/64) {
+			w := g.weights(size)
+			for i, v := range w {
+				want := 0.
+				if i < size {
+					want = g.window[(2*i+1)*len(g.window)/(2*size)]
+				}
+				if v != want {
+					t.Fatalf("hop %d, size %d, index %d: %g, want %g", hop, size, i, v, want)
+				}
+			}
+		}
+	}
+}
+
 // Pinned input uses only integer arithmetic. Exercise a short analysis
 // window, fractional hops, a silent guide and the very last fade samples.
 func TestWarpTailReference(t *testing.T) {

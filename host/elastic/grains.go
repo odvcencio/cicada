@@ -72,8 +72,19 @@ func (g *grainGroup) weights(size int) []float64 {
 		if g.tail == nil {
 			g.tail = make([]float64, len(g.window))
 		}
+		// Sample the center of each bin, floor((i+1/2)*n/size).
+		// Carry the integer remainder to avoid a divide per sample.
+		n := len(g.window)
+		step, rem := n/size, n%size
+		at, fraction := (n/2)/size, (n/2)%size
 		for i := range size {
-			g.tail[i] = g.window[(2*i+1)*len(g.window)/(2*size)]
+			g.tail[i] = g.window[at]
+			at += step
+			fraction += rem
+			if fraction >= size {
+				at++
+				fraction -= size
+			}
 		}
 		clear(g.tail[size:])
 		g.tailSize = size

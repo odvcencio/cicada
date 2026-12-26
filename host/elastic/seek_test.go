@@ -206,6 +206,28 @@ func TestWarpPlanChoiceWrap(t *testing.T) {
 	}
 }
 
+func TestWarpPlanResumesAtWarmHop(t *testing.T) {
+	const hop, start = 80, 39 // attack off the hop grid
+	p := &WarpPlan{choices: make([]atomic.Uint64, 6), window: grainWindow(hop), interval: 25 * hop}
+	at := int64(start + 15*hop)
+	want := checkpoint{at, [3]int64{1340, 1413, 1500}}
+	for i, pos := range want.last {
+		p.rememberChoice(at-int64(3-i)*hop, hop, pos)
+	}
+	for _, distance := range []int64{0, 1, hop - 1} {
+		if got := p.resume(start, at+distance); got != want {
+			t.Fatalf("resume at offset %d: %+v, want %+v", distance, got, want)
+		}
+	}
+	if got := p.resume(at-hop, at+17); got.at != 0 {
+		t.Fatal("used contributions from before an attack", got)
+	}
+	p.rememberChoice(at+4*hop, hop, 1) // evict the middle contribution
+	if got := p.resume(start, at+17); got.at != 0 {
+		t.Fatal("used an incomplete overlap", got)
+	}
+}
+
 func TestWarpPlanConcurrent(t *testing.T) {
 	const rate, frames = 8000, 16000
 	tracks := seekSignals(rate, false)
