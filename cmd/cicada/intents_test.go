@@ -26,7 +26,7 @@ func catalogFixture(kind string) string {
 		"placesamplerprint", "recordoverdub", "removearrangementtempo", "removemarker", "removeplacement", "resizeclip",
 		"setarrangementtempo", "setmarker", "splitclip", "updateplacement", "varyplacement":
 		return "arrange.cicada"
-	case "setplacementaudio":
+	case "setplacementaudio", "warpclip":
 		// It needs a placement of an audio clip.
 		return "arrange-audio.cicada"
 	case "convertsongtoarrange":

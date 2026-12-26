@@ -280,6 +280,11 @@ func TestEveryIntentRespectsMultiFileOwnership(t *testing.T) {
 						t.Fatal("intent mutated a supplied source buffer")
 					}
 					switch kind {
+					case "warpclip":
+						want := bytes.Replace(other, []byte("clip hit wave {"), []byte(`clip hit wave { warp = "480:600" `), 1)
+						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 || result.Files[0].Path != "part.cicada" || !bytes.Equal(result.Files[0].Before, other) || !bytes.Equal(result.Files[0].After, want) {
+							t.Fatalf("warp changed more than the clip in its owning file: %v", err)
+						}
 					case "edittimelinetime":
 						want := bytes.Replace(other, []byte("at = 0ticks"), []byte("at = @2.1.1"), 1)
 						if err != nil || result == nil || !bytes.Equal(result.Source, main) || len(result.Files) != 1 ||

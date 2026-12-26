@@ -1,9 +1,13 @@
 package edit_test
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
+
+	edits "m31labs.dev/cicada/edit"
+	"m31labs.dev/cicada/notation"
 )
 
 func TestWarpClip(t *testing.T) {
@@ -39,4 +43,63 @@ func TestWarpClip(t *testing.T) {
 		t.Fatal(err)
 	}
 	timelineSourceHas(t, split.Source, "offset = 480000frames")
+}
+
+func TestWarpClipPlacementCopiesOnlyTiming(t *testing.T) {
+	s := audioIntentSource("at = @1.1.1 length = 1bar")
+	s = strings.Replace(s, "gain=-2dB", `gain=-2dB reverse=on warp="475200:500000"`, 1)
+	s = strings.Replace(s, "  place line", "  place tail vox voice { at = @2.1.1 length = 1bar offset = 450000frames }\n  place line", 1)
+	s = strings.Replace(s, "track vox", "clip voice-2 raw { start=0frames end=200frames }\ntrack vox", 1)
+	// The other occurrence reaches into the tail past the proposed end.
+	if _, err := applyMeterIntent(t, s, `{"kind":"warpclip","entity":"clip:voice","map":"475200:350000"}`); err == nil {
+		t.Fatal("truncated a shared offset")
+	}
+	for _, entity := range []string{"placement:take", "placement:line", "placement:missing", "placement:tail"} {
+		result, err := applyMeterIntent(t, s, fmt.Sprintf(`{"kind":"warpclip","entity":%q,"map":"475200:350000"}`, entity))
+		if entity != "placement:take" {
+			if err == nil || result != nil {
+				t.Fatalf("accepted %s", entity)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertOneUndo(t, s, result)
+		if result.Response["clip"] != "voice-3" {
+			t.Fatal(result.Response)
+		}
+		prefix := strings.Replace(s, "place take vox voice ", "place take vox voice-3 ", 1)
+		if !strings.HasPrefix(string(result.Source), prefix) {
+			t.Fatal(string(result.Source))
+		}
+		timelineSourceHas(t, result.Source, `clip voice-3 raw { start=4800frames end=480000frames gain=-2dB reverse=on warp="475200:350000" fade_in=240frames fade_out=480frames }`)
+	}
+	reset, err := applyMeterIntent(t, s, `{"kind":"warpclip","entity":"placement:take","map":"off"}`)
+	if err != nil || strings.Count(string(reset.Source), "warp=") != 1 {
+		t.Fatal(err)
+	}
+	assertOneUndo(t, s, reset)
+}
+
+func TestWarpClipPlacementWithSeparateSources(t *testing.T) {
+	s := audioIntentSource("at = @1.1.1 length = 1bar")
+	before, tail, _ := strings.Cut(s, "arrange {")
+	entry := []byte(before)
+	part := []byte(strings.ReplaceAll("arrange {"+tail, "\n", "\r\n"))
+	files := []notation.SourceFile{{Path: "main.cicada", Source: entry}, {Path: "timeline.cicada", Source: part}}
+	compiler := multiFileCompiler{path: files[0].Path, files: files}
+	env := edits.Envelope{Version: edits.EnvelopeVersion, Intents: []edits.Intent{&edits.WarpClip{Entity: "placement:take", Map: "475200:500000"}}}
+	r, err := edits.Apply(entry, env, edits.Options{Compiler: compiler, Path: files[0].Path, Edition: 2, Sources: files, ParseProject: compiler.parse})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(r.Source, entry) || len(r.Files) != 1 || r.Files[0].Path != "timeline.cicada" || !bytes.Equal(r.Files[0].Before, part) {
+		t.Fatal("wrong file changed", r.Files)
+	}
+	want := strings.Replace(string(part), "place take vox voice ", "place take vox voice-2 ", 1)
+	got := string(r.Files[0].After)
+	if !strings.HasPrefix(got, want) || !strings.Contains(got, "\r\nclip voice-2 raw { warp = \"475200:500000\"") || strings.Contains(strings.ReplaceAll(got, "\r\n", ""), "\n") {
+		t.Fatal(got)
+	}
 }
