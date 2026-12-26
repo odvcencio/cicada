@@ -432,6 +432,9 @@ measure clip transients, suggest a warp or normalize gain
 
 Flags:
   --map <pairs|off>   preview frame pairs or original (default saved)
+  --link <names>      phase-lock other comma-separated clips or independent placements
+  --mix               preview the linked group at equal levels
+  --solo <name>       preview one member (default the selected clip)
   --from-frame <N>    preview from this source frame to the end
   --from-playback-frame <N>  start at an exact output frame instead
   --frames <N>        preview at most N output frames

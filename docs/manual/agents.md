@@ -1515,7 +1515,16 @@ Recheck the placement's clip name after writing. Use `"map":"off"` to reset. Gai
 placement offsets survive the edit. Offsets and fades count playback
 frames at the source rate. A placement still ends at its own boundary.
 
-For phase-locked edits, pass the other clip names in `link`. To change
+For a phase-locked group, start with `clip transients`. Choose other
+clips from `linkable` and pass `--link room,overhead`, or use
+`"link":["room","overhead"]` with `clip_timing`. With `--placement take
+--independent`, choose placement IDs instead. Studio accepts `&link=room`
+and returns `aligned` placement choices when inspecting a shared clip
+at a placement. `members` lists the selected or saved group, guide first.
+All microphones contribute attacks. They share grain positions and keep
+their own gain and fades.
+
+In `warpclip`, pass the other clip names in `link`. To change
 only aligned placements, target `placement:take` and list the other
 placement IDs. Their starts and offsets must match. For example, use
 `{"kind":"warpclip","entity":"clip:close","link":["room"],"map":"48000:60000"}`.
@@ -1525,8 +1534,7 @@ can change phase. `"map":"off"` removes the group and its timing.
 
 A score sets `warp_guide = "close"` on 2 to 64 clips, including `close`.
 Only `close` declares `warp`. Use the same rate, trimmed frame count and
-direction. All recordings contribute attacks. They share grain positions
-and keep their own gain and fades.
+direction.
 
 Preview audio without writing the score with
 `cicada clip preview main.cicada loop --map 11800:12000,48000:60000 -o draft.wav --json`.
@@ -1538,10 +1546,15 @@ the end. Use `--frames N` for at most N output frames. The
 count. Choose a new file. You get dry stereo float WAV before gain, fades
 and effects. Files too large for RIFF use RF64.
 
-Studio's `POST /api/clip/preview` takes a JSON object with `clip`, `revision`,
-`source_revision` and optional `map`, `frames` and either `from_frame` or
-`from_playback_frame`. It returns the same
-WAV or a JSON error. A stale revision returns HTTP 409.
+Preview a saved group from any member. For a new group, use the same
+`--link` options as analysis. For placement IDs include both `--placement`
+and `--independent`. The selected recording plays by default. Use `--solo room`
+to hear another member or `--mix` for their average.
+
+Studio's `POST /api/clip/preview` takes `clip`, `revision`, `source_revision`
+and optional `map`, `frames`, `from_frame` or `from_playback_frame`, `link`
+(array), `placement`, `independent`, `mix` or `solo`. It returns WAV or
+a JSON error. A stale revision returns HTTP 409.
 
 ## measure --json and version --json
 

@@ -162,3 +162,66 @@ func TestMCPClipTimingInOpenStudio(t *testing.T) {
 		t.Fatal("Studio undo did not restore original placements", err)
 	}
 }
+
+func TestMCPClipGroupInOpenStudio(t *testing.T) {
+	dir, score, before := phaseProject(t)
+	s, err := newStudio(score)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.shutdown() })
+	server := httptest.NewServer(s.studioRoutes(false))
+	defer server.Close()
+	startMCPIn(t, dir, false)
+	call := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		doc, fail := mcpDocument(t, name, string(mustMarshal(args)))
+		if fail {
+			t.Fatal(name, doc)
+		}
+		return doc
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(clipTimingTool().tool.OutputSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	schema = expandToolSchema(t, schema)
+	args := map[string]any{"score": "main.cicada", "clip": "dry", "placement": "take", "independent": true, "beats": 4.5}
+	found := call("clip_timing", args)
+	if string(mustMarshal(found["linkable"])) != `["ambient"]` {
+		t.Fatal(found)
+	}
+	args["link"] = []string{"other"}
+	if bad, fail := mcpDocument(t, "clip_timing", string(mustMarshal(args))); !fail || documentError(bad) != "link" {
+		t.Fatal(bad)
+	}
+	args["link"] = found["linkable"]
+	timing := call("clip_timing", args)
+	if errors := validateSchema(schema, timing, "clip_timing"); len(errors) > 0 {
+		t.Fatal(errors)
+	}
+	if string(mustMarshal(timing["members"])) != `["take","ambient"]` || len(timing["hits"].([]any)) != 2 {
+		t.Fatal(timing)
+	}
+	req := map[string]any{"studio_url": server.URL, "revision": timing["revision"], "source_revision": timing["source_revision"], "intents": timing["intents"]}
+	preview := call("studio_propose", req)
+	if preview["dry_run"] != true || !strings.Contains(preview["diff"].(string), "warp_guide") {
+		t.Fatal(preview)
+	}
+	if b, _ := os.ReadFile(score); !bytes.Equal(b, before) {
+		t.Fatal("group proposal changed score")
+	}
+	req["request_id"], req["generation"] = cic24c1ID(t), timing["generation"]
+	call("studio_apply", req)
+	if b, _ := os.ReadFile(score); !bytes.Contains(b, []byte("place take mic dry-2 ")) || !bytes.Contains(b, []byte("place ambient far room-2 ")) || bytes.Count(b, []byte(`warp_guide = "dry-2"`)) != 2 || !bytes.Contains(b, []byte("place other mic dry ")) {
+		t.Fatal(string(b))
+	}
+	after := call("clip_timing", map[string]any{"score": "main.cicada", "clip": "room-2", "beats": 4.5})
+	if string(mustMarshal(after["members"])) != `["dry-2","room-2"]` || after["playback_frames"] != float64(108000) {
+		t.Fatal(after)
+	}
+	call("studio_apply", map[string]any{"studio_url": server.URL, "revision": after["revision"], "source_revision": after["source_revision"], "generation": after["generation"], "request_id": cic24c1ID(t), "history": "undo"})
+	if b, _ := os.ReadFile(score); !bytes.Equal(b, before) {
+		t.Fatal("one Undo did not restore both placements")
+	}
+}

@@ -15,6 +15,8 @@ import (
 const clipTimingSchema = "cicada.clip_timing.v1"
 
 type clipTimingDocument struct {
+	Members        []string               `json:"members,omitempty"`
+	Linkable       []string               `json:"linkable,omitempty"`
 	PlacementCount int                    `json:"placement_count"`
 	Duration       int64                  `json:"playback_frames"`
 	Proposed       int64                  `json:"proposed_frames"`
@@ -33,18 +35,20 @@ type clipTimingDocument struct {
 
 func clipTimingTool() mcpTool {
 	fields := map[string]any{
+		"link":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 		"score": mcpScoreProperty, "clip": map[string]any{"type": "string"},
 		"placement": map[string]any{"type": "string"}, "grid": map[string]any{"type": "string"},
 		"strength": map[string]any{"type": "integer"}, "beats": map[string]any{"type": "number"},
 		"offset": map[string]any{"type": "integer"}, "independent": map[string]any{"type": "boolean"},
 	}
-	return mcpTool{mcpwire.Tool{Name: "clip_timing", Title: "Analyze clip attacks", Description: "Snap or fit beats. Preview with apply." + mcpCapNote,
+	return mcpTool{mcpwire.Tool{Name: "clip_timing", Title: "Clip timing", Description: "Snap, fit or phase-link clips." + mcpCapNote,
 		InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, clipTimingDocument{Schema: clipTimingSchema}), Annotations: readOnly()},
 		mcpClipTiming, clipTimingSchema, "choose a shorter clip"}
 }
 
 func mcpClipTiming(arguments json.RawMessage) (any, bool) {
 	var in struct {
+		Link        []string `json:"link"`
 		Score       string   `json:"score"`
 		Clip        string   `json:"clip"`
 		Placement   string   `json:"placement"`
@@ -63,7 +67,7 @@ func mcpClipTiming(arguments json.RawMessage) (any, bool) {
 	if err := mcpPath(in.Score, ".cicada"); err != nil {
 		return mcpRefusal(clipTimingSchema, "path_outside_root", err)
 	}
-	opts := clipTimingOptions{Placement: in.Placement, Grid: in.Grid, Independent: in.Independent}
+	opts := clipTimingOptions{Link: in.Link, Placement: in.Placement, Grid: in.Grid, Independent: in.Independent}
 	if in.Strength != nil {
 		opts.Strength = strconv.Itoa(*in.Strength)
 	}
@@ -81,7 +85,7 @@ func mcpClipTiming(arguments json.RawMessage) (any, bool) {
 	// Only split attacks on this page, in descending order like the CLI.
 	end := min(len(a.Hits), in.Offset+256)
 	d := clipTimingDocument{
-		Schema: clipTimingSchema, Revision: a.Revision, SourceRevision: a.SourceRevision, Generation: a.Generation,
+		Members: a.Members, Linkable: a.Linkable, Schema: clipTimingSchema, Revision: a.Revision, SourceRevision: a.SourceRevision, Generation: a.Generation,
 		PlacementCount: a.PlacementCount, Rate: a.Rate, Duration: a.Duration, Proposed: a.ProposedFrames, Map: a.Map, Hits: a.Hits[in.Offset:end],
 	}
 	if end < len(a.Hits) {

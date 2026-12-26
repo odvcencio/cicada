@@ -164,7 +164,7 @@ func TestClipPreviewRF64Cancellation(t *testing.T) {
 		t.Fatal(err, w.Len())
 	}
 	t.Logf("RF64 declared %d bytes and stopped at %d", binary.LittleEndian.Uint64(w.Bytes()[28:]), w.Len())
-	plan.read = func(context.Context, int64, []float32, []float32) error { return io.ErrUnexpectedEOF }
+	plan.stream.Tracks[0].Read = func(context.Context, int64, []float32, []float32) error { return io.ErrUnexpectedEOF }
 	dst := &previewSink{dst: io.Discard}
 	if err := plan.writeWAV(t.Context(), dst); !errors.Is(err, io.ErrUnexpectedEOF) || dst.started {
 		t.Fatal("failed preview sent a WAV header", err)

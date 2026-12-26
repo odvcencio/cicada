@@ -19,16 +19,24 @@ import (
 const clipPreviewSchema = "cicada.clip_preview.v1"
 
 type clipPreviewInput struct {
-	Clip              string `json:"clip"`
-	Revision          string `json:"revision"`
-	SourceRevision    string `json:"source_revision"`
-	Map               string `json:"map"`
-	FromFrame         int64  `json:"from_frame"`
-	FromPlaybackFrame *int64 `json:"from_playback_frame,omitempty"`
-	Frames            *int64 `json:"frames,omitempty"`
+	Link              []string `json:"link,omitempty"`
+	Placement         string   `json:"placement,omitempty"`
+	Independent       bool     `json:"independent,omitempty"`
+	Solo              string   `json:"solo,omitempty"`
+	Mix               bool     `json:"mix,omitempty"`
+	Clip              string   `json:"clip"`
+	Revision          string   `json:"revision"`
+	SourceRevision    string   `json:"source_revision"`
+	Map               string   `json:"map"`
+	FromFrame         int64    `json:"from_frame"`
+	FromPlaybackFrame *int64   `json:"from_playback_frame,omitempty"`
+	Frames            *int64   `json:"frames,omitempty"`
 }
 
 type clipPreviewDocument struct {
+	Members        []string            `json:"members,omitempty"`
+	Solo           string              `json:"solo,omitempty"`
+	Mix            bool                `json:"mix,omitempty"`
 	Schema         string              `json:"schema"`
 	OK             bool                `json:"ok"`
 	Clip           string              `json:"clip"`
@@ -46,8 +54,8 @@ type clipPreview struct {
 	doc    clipPreviewDocument
 	header []byte
 	points warp.Map
-	stream *sampleasset.WAVSource
-	read   elastic.StereoReader
+	stream *sampleasset.WarpGroup
+	solo   int
 }
 
 // A preview is dry, before fades, gain and mixer effects. Both versions start
@@ -113,12 +121,30 @@ func previewClip(ctx context.Context, path string, in clipPreviewInput) (clipPre
 	if err = ctx.Err(); err != nil {
 		return fail("canceled", err.Error())
 	}
-	stream, err := sampleasset.OpenStream(src.inspection.root(path), a)
+	sel, err := src.selectGroup(in.Placement, in.Independent, in.Link)
+	if err != nil {
+		return fail("link", err.Error())
+	}
+	if in.Independent != (in.Placement != "") {
+		return fail("link", "use placement and independent together for a placement group")
+	}
+	if in.Mix && (in.Solo != "" || len(sel.names) < 2) {
+		return fail("listen", "choose a linked mix or a solo recording")
+	}
+	solo, err := sel.solo(in.Solo)
+	if err != nil {
+		return fail("listen", err.Error())
+	}
+	d.Members, d.Mix = sel.names, in.Mix
+	if !d.Mix && len(sel.names) > 0 {
+		d.Solo = sel.names[solo]
+	}
+	stream, err := sampleasset.OpenWarpGroup(ctx, src.inspection.root(path), sel.inputs)
 	if err != nil {
 		return fail("asset", err.Error())
 	}
 	d.OK = true
-	return d, &clipPreview{doc: d, points: m, stream: stream, header: header, read: stream.RegionReader(c)}
+	return d, &clipPreview{doc: d, points: m, stream: stream, header: header, solo: solo}
 }
 
 // Delay the header until there is actual audio. A read failure before the
@@ -155,9 +181,16 @@ func (p *clipPreview) writeWAV(ctx context.Context, dst *previewSink) error {
 	dst.header = p.header
 	out := audioasset.NewFloatWriter(dst)
 	d := p.doc
-	err := elastic.WarpWindow(ctx, d.Rate, p.points, d.PlaybackFrame, d.PlaybackFrame+d.Frames, p.read, func(_ context.Context, _ int64, l, r []float32) error {
-		return out.WriteFrames(l, r)
-	})
+	tracks := p.stream.Tracks
+	if d.Mix {
+		previewMix(tracks, out)
+	} else {
+		for i := range tracks {
+			tracks[i].Write = func(context.Context, int64, []float32, []float32) error { return nil }
+		}
+		tracks[p.solo].Write = func(_ context.Context, _ int64, l, r []float32) error { return out.WriteFrames(l, r) }
+	}
+	err := elastic.WarpGroupWindow(ctx, d.Rate, p.points, d.PlaybackFrame, d.PlaybackFrame+d.Frames, tracks)
 	if err != nil {
 		return err
 	}
@@ -165,6 +198,38 @@ func (p *clipPreview) writeWAV(ctx context.Context, dst *previewSink) error {
 		return err
 	}
 	return out.Flush()
+}
+
+// Writers receive the same frame range in track order. Sum each block in
+// float64 and average before conversion to avoid clipping full-scale inputs.
+func previewMix(tracks []elastic.Track, out *audioasset.FloatWriter) {
+	var sum []float64
+	for i := range tracks {
+		tracks[i].Write = func(_ context.Context, _ int64, l, r []float32) error {
+			if i == 0 {
+				if len(sum) < len(l)*2 {
+					sum = make([]float64, len(l)*2)
+				}
+				for j, v := range l {
+					sum[2*j] = float64(v)
+					sum[2*j+1] = float64(r[j])
+				}
+				return nil
+			}
+			if i == len(tracks)-1 {
+				for j, v := range l {
+					l[j] = float32((sum[2*j] + float64(v)) / float64(len(tracks)))
+					r[j] = float32((sum[2*j+1] + float64(r[j])) / float64(len(tracks)))
+				}
+				return out.WriteFrames(l, r)
+			}
+			for j, v := range l {
+				sum[2*j] += float64(v)
+				sum[2*j+1] += float64(r[j])
+			}
+			return nil
+		}
+	}
 }
 
 func (s *studio) clipPreview(w http.ResponseWriter, r *http.Request) {
@@ -225,17 +290,23 @@ func clipPreviewCommand(args []string, stdout, stderr io.Writer) int {
 			key = "--output"
 		}
 		if strings.HasPrefix(key, "-") {
-			if seen[key] {
+			if seen[key] && key != "--link" {
 				return usage(key + " given more than once")
 			}
 			seen[key] = true
 		}
 		switch key {
-		case "--json":
+		case "--json", "--mix", "--independent":
 			if eq {
-				return usage("--json takes no value")
+				return usage(key + " takes no value")
 			}
-		case "--map", "--from-frame", "--from-playback-frame", "--frames", "--output":
+			if key == "--mix" {
+				in.Mix = true
+			}
+			if key == "--independent" {
+				in.Independent = true
+			}
+		case "--link", "--placement", "--solo", "--map", "--from-frame", "--from-playback-frame", "--frames", "--output":
 			if !eq {
 				i++
 				if i >= len(args) {
@@ -247,6 +318,12 @@ func clipPreviewCommand(args []string, stdout, stderr io.Writer) int {
 				return usage(key + " needs a value")
 			}
 			switch key {
+			case "--link":
+				in.Link = append(in.Link, clipLinks(value)...)
+			case "--placement":
+				in.Placement = value
+			case "--solo":
+				in.Solo = value
 			case "--map":
 				in.Map = value
 			case "--from-frame", "--from-playback-frame", "--frames":
@@ -275,11 +352,17 @@ func clipPreviewCommand(args []string, stdout, stderr io.Writer) int {
 			names = append(names, arg)
 		}
 	}
+	if in.Mix && in.Solo != "" {
+		return usage("choose --mix or --solo")
+	}
+	if in.Independent != (in.Placement != "") {
+		return usage("use --placement id and --independent together for a placement group")
+	}
 	if seen["--from-frame"] && seen["--from-playback-frame"] {
 		return usage("choose --from-frame or --from-playback-frame")
 	}
 	if len(names) != 2 || !strings.EqualFold(filepath.Ext(output), ".wav") {
-		return usage("usage: cicada clip preview <score.cicada> <clip> -o <new.wav> [--map pairs|off] [--from-frame N | --from-playback-frame N] [--frames N] [--json]")
+		return usage("usage: cicada clip preview <score.cicada> <clip> -o <new.wav> [--map pairs|off] [--from-frame N | --from-playback-frame N] [--frames N] [--link names] [--placement id --independent] [--mix | --solo name] [--json]")
 	}
 	in.Clip = names[1]
 	doc, audio := previewClip(context.Background(), names[0], in)

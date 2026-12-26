@@ -117,7 +117,11 @@ func schemaOfType(t reflect.Type, path string, notes map[string]string, open map
 				elem["type"] = []string{kind, "null"}
 			}
 		}
-		schema["items"] = elem
+		// An array of raw JSON values has no item constraints. JSON
+		// Schema gives an absent items keyword exactly the meaning of {}.
+		if len(elem) != 0 {
+			schema["items"] = elem
+		}
 	case t.Kind() == reflect.Map:
 		schema["type"] = "object"
 	case t.Kind() == reflect.Struct && open[t]:

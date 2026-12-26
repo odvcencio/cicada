@@ -22,9 +22,13 @@ const transientsSchema = "cicada.transients.v1"
 type clipTimingOptions struct {
 	Grid, Strength, Placement, Beats string
 	Detail, Independent              bool
+	Link                             []string
 }
 
 type clipAnalysis struct {
+	Members        []string               `json:"members,omitempty"`
+	Linkable       []string               `json:"linkable,omitempty"`
+	Aligned        []string               `json:"aligned,omitempty"`
 	Generation     string                 `json:"generation,omitempty"`
 	PlacementCount int                    `json:"placement_count"`
 	Beats          float64                `json:"beats,omitempty"`
@@ -165,12 +169,20 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 			return refuse("stretch", err)
 		}
 	}
-	stream, err := sampleasset.OpenStream(ins.root(path), a)
+	sel, err := src.selectGroup(placement, opts.Independent, opts.Link)
+	if err != nil {
+		return refuse("link", err)
+	}
+	d.Members = sel.names
+	d.Linkable = src.linkable(sel.entity)
+	if waveform && placement != "" && !opts.Independent {
+		d.Aligned = src.linkable(edits.EntityID("placement:" + placement))
+	}
+	stream, err := sampleasset.OpenWarpGroup(ctx, ins.root(path), sel.inputs)
 	if err != nil {
 		return refuse("asset", err)
 	}
 	defer stream.Close()
-	read := stream.RegionReader(c)
 	if waveform {
 		bins := int64(512)
 		if opts.Detail {
@@ -179,19 +191,22 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 			bins = max(bins, min(1<<17, d.Frames*2000/int64(d.Rate)))
 		}
 		d.Peaks = make([]float32, min(bins, d.Frames))
-		region := read
-		read = func(ctx context.Context, at int64, l, r []float32) error {
-			if err := region(ctx, at, l, r); err != nil {
-				return err
+		// Draw the loudest mic in each bin, without summing polarities.
+		for i := range stream.Tracks {
+			region := stream.Tracks[i].Read
+			stream.Tracks[i].Read = func(ctx context.Context, at int64, l, r []float32) error {
+				if err := region(ctx, at, l, r); err != nil {
+					return err
+				}
+				for i, v := range l {
+					k := (at + int64(i)) * int64(len(d.Peaks)) / d.Frames
+					d.Peaks[k] = max(d.Peaks[k], float32(math.Abs(float64(v))), float32(math.Abs(float64(r[i]))))
+				}
+				return nil
 			}
-			for i, v := range l {
-				k := (at + int64(i)) * int64(len(d.Peaks)) / d.Frames
-				d.Peaks[k] = max(d.Peaks[k], float32(math.Abs(float64(v))), float32(math.Abs(float64(r[i]))))
-			}
-			return nil
 		}
 	}
-	hits, err := elastic.Detect(ctx, d.Rate, d.Frames, read, 1<<17)
+	hits, err := elastic.DetectGroup(ctx, d.Rate, d.Frames, stream.Tracks, 1<<17)
 	if err != nil {
 		return refuse("analysis", err)
 	}
@@ -237,12 +252,8 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 		}
 	}
 	d.ProposedFrames = proposed.Duration()
-	if changed {
-		entity := edits.EntityID("clip:" + name)
-		if opts.Independent {
-			entity = edits.EntityID("placement:" + placement)
-		}
-		d.Request, err = request([]edits.Intent{&edits.WarpClip{Entity: entity, Map: proposed.String()}})
+	if changed || len(opts.Link) > 0 {
+		d.Request, err = request([]edits.Intent{&edits.WarpClip{Entity: sel.entity, Map: proposed.String(), Link: opts.Link}})
 		if err != nil {
 			return refuse("request", err)
 		}
@@ -268,7 +279,7 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 				problem = "--independent takes no value"
 			}
 			opts.Independent = true
-		case "--grid", "--strength", "--placement", "--beats":
+		case "--grid", "--strength", "--placement", "--beats", "--link":
 			if !eq {
 				i++
 				if i >= len(args) {
@@ -282,6 +293,8 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 				break
 			}
 			switch key {
+			case "--link":
+				opts.Link = append(opts.Link, clipLinks(v)...)
 			case "--placement":
 				opts.Placement = v
 			case "--grid":
@@ -300,7 +313,7 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(positional) != 2 {
-		problem = "usage: cicada clip transients <score.cicada> <clip> [--grid 1/8 --strength 100 | --beats N] [--placement id [--independent]] [--json]"
+		problem = "usage: cicada clip transients <score.cicada> <clip> [--grid 1/8 --strength 100 | --beats N] [--placement id [--independent]] [--link name,...] [--json]"
 	}
 	d := clipAnalysis{Schema: transientsSchema}
 	if problem != "" {
@@ -327,9 +340,16 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 		for _, cut := range d.Cuts {
 			fmt.Fprintf(stdout, "Split %s at %d ticks (%d frames before attack %d)\n", d.Placement, cut.Tick, cut.LeadFrames, cut.Source)
 		}
+		if len(d.Members) > 1 {
+			fmt.Fprintf(stdout, "Phase-locked group · %s guides · %s\n", d.Members[0], strings.Join(d.Members, ", "))
+		}
 		if d.Request != nil {
-			if d.Independent {
+			if d.Independent && len(d.Members) > 1 {
+				fmt.Fprintln(stdout, "Only the selected placements will use separate clips.")
+			} else if d.Independent {
 				fmt.Fprintf(stdout, "Only placement %s will use a separate clip.\n", d.Placement)
+			} else if len(d.Members) > 1 {
+				fmt.Fprintln(stdout, "Timing applies to every use of the linked clips.")
 			} else {
 				fmt.Fprintf(stdout, "Timing applies to every use of clip %s.\n", d.Clip)
 			}
@@ -356,7 +376,11 @@ func (s *studio) clipTransients(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	d := analyzeClip(r.Context(), s.path, q.Get("clip"), clipTimingOptions{Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"), Beats: q.Get("beats"), Detail: q.Get("detail") == "1", Independent: independent}, true)
+	var links []string
+	for _, names := range q["link"] {
+		links = append(links, clipLinks(names)...)
+	}
+	d := analyzeClip(r.Context(), s.path, q.Get("clip"), clipTimingOptions{Link: links, Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"), Beats: q.Get("beats"), Detail: q.Get("detail") == "1", Independent: independent}, true)
 	status := http.StatusOK
 	if !d.OK {
 		status = http.StatusUnprocessableEntity

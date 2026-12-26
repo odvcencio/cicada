@@ -148,6 +148,14 @@ unless `--lane` says otherwise. The output needs no seed. Paste the line into
 a drum pattern and set the pattern's `step` to fit N (`step = 1/8t` for 12
 steps). `cicada theory --timelines` lists the timeline ids.
 
+## Clip timing and preview
+
+`cicada clip transients main.cicada close --grid 1/8 --link room --json`
+proposes one edit for both recordings. Use `cicada clip preview main.cicada
+close --link room --mix --map 48000:60000 -o draft.wav` to hear a stretch
+before saving. See [clip timing](manual/agents.md#warp-a-clip-without-rewriting-its-audio)
+for placement edits, dry solos and exact preview ranges.
+
 ## Clip normalize
 
 `cicada clip normalize <score.cicada> <clip> (--true-peak <dBTP> | --lufs <LUFS>) [--write] [--json]`

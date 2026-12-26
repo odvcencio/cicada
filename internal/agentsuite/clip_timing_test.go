@@ -26,10 +26,13 @@ func driveClipTiming(t *testing.T, bin, root string, c *mcpClient) {
 tempo 120
 asset raw "clicks.wav" { sha256 = "%x" format = wav frames = 48000 rate = 48000Hz channels = 1 }
 clip pulse raw { start = 0frames end = 48000frames }
+clip room raw { start = 0frames end = 48000frames }
+track far audio {}
 track mic audio {}
 arrange {
   place take mic pulse { at = 0ticks length = 1bar }
   place reprise mic pulse { at = @2.1.1 length = 1bar }
+  place ambient far room { at = @2.1.1 length = 1bar }
 }
 `, sha256.Sum256(wav)))
 	for name, data := range map[string][]byte{score: src, "clicks.wav": wav} {
@@ -72,6 +75,37 @@ arrange {
 		if !bytes.Contains(saved, []byte(want)) {
 			t.Fatalf("placement warp missing %q in %s", want, saved)
 		}
+	}
+	// Discover the aligned mic, link just these two occurrences, and
+	// reopen on the follower through the same stdio MCP connection.
+	groupArgs := map[string]any{"score": score, "clip": "pulse", "placement": "reprise", "independent": true, "beats": 5}
+	discovery := call("clip_timing", groupArgs)
+	if mustJSONString(discovery["linkable"]) != `["ambient"]` {
+		t.Fatal(discovery)
+	}
+	groupArgs["link"] = discovery["linkable"]
+	group := call("clip_timing", groupArgs)
+	if mustJSONString(group["members"]) != `["reprise","ambient"]` {
+		t.Fatal(group)
+	}
+	data, code = cicada(t, bin, root, "clip", "preview", score, "pulse", "--placement", "reprise", "--independent", "--link", "ambient", "--mix", "--map=48000:120000", "--frames=4096", "-o", "phase.wav", "--json")
+	var preview map[string]any
+	decode(t, "linked preview", data, &preview)
+	if code != 0 || preview["frames"] != float64(4096) || preview["mix"] != true || mustJSONString(preview["members"]) != mustJSONString(group["members"]) {
+		t.Fatalf("agent group preview: %s", data)
+	}
+	req := map[string]any{"score": score, "intents": group["intents"], "revision": group["revision"], "source_revision": group["source_revision"], "generation": group["generation"], "request_id": cic24dID(t)}
+	call("apply", req)
+	if b, _ := os.ReadFile(filepath.Join(root, score)); !bytes.Equal(b, saved) {
+		t.Fatal("group preview changed the score")
+	}
+	req["write"] = true
+	if doc := call("apply", req); doc["outcome"] != "committed" {
+		t.Fatal(doc)
+	}
+	opened := call("clip_timing", map[string]any{"score": score, "clip": "room-2", "beats": 5})
+	if mustJSONString(opened["members"]) != `["pulse-3","room-2"]` || opened["playback_frames"] != float64(120000) {
+		t.Fatal(opened)
 	}
 	if b, err := os.ReadFile(filepath.Join(root, "clicks.wav")); err != nil || !bytes.Equal(b, wav) {
 		t.Fatal("warp changed audio", err)
