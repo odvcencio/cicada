@@ -439,6 +439,7 @@ Flags:
   --from-playback-frame <N>  start at an exact output frame instead
   --frames <N>        preview at most N output frames
   --placement <id>    use placement timing and suggest splits at attacks
+  --split-group       suggest cuts across the aligned placements of a saved warp group
   --independent       give only this placement a copy of the clip settings
   --grid <division>   grid 1/1 to 1/64, e.g. 1/8t or 1/8. (default 1/8)
   --strength <0..100> percent toward the grid (default 100)

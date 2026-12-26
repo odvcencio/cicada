@@ -56,6 +56,13 @@ func TestClipGroupDiscovery(t *testing.T) {
 		}
 		return d
 	}
+	call(2, "--split-group")
+	call(2, "--split-group=maybe")
+	call(2, "--split-group", "--placement=take", "--independent")
+	call(2, "--split-group", "--placement=take", "--link=room")
+	if failed := call(1, "--split-group", "--placement=take"); failed.Error == nil || failed.Error.Code != "split_group" {
+		t.Fatal(failed)
+	}
 	d := call(0, "--grid=1/8")
 	if !slices.Equal(d.Linkable, []string{"room"}) || len(d.Hits) != 1 || d.Hits[0].Source != 10640 {
 		t.Fatal(d)

@@ -216,11 +216,40 @@ func TestMCPClipGroupInOpenStudio(t *testing.T) {
 	if b, _ := os.ReadFile(score); !bytes.Contains(b, []byte("place take mic dry-2 ")) || !bytes.Contains(b, []byte("place ambient far room-2 ")) || bytes.Count(b, []byte(`warp_guide = "dry-2"`)) != 2 || !bytes.Contains(b, []byte("place other mic dry ")) {
 		t.Fatal(string(b))
 	}
-	after := call("clip_timing", map[string]any{"score": "main.cicada", "clip": "room-2", "beats": 4.5})
+	splitArgs := map[string]any{"score": "main.cicada", "clip": "room-2", "placement": "ambient", "beats": 4.5, "split_group": true}
+	after := call("clip_timing", splitArgs)
 	if string(mustMarshal(after["members"])) != `["dry-2","room-2"]` || after["playback_frames"] != float64(108000) {
 		t.Fatal(after)
 	}
-	call("studio_apply", map[string]any{"studio_url": server.URL, "revision": after["revision"], "source_revision": after["source_revision"], "generation": after["generation"], "request_id": cic24c1ID(t), "history": "undo"})
+	if string(mustMarshal(after["split_placements"])) != `["take","ambient"]` || len(after["split_intents"].([]any)) != 2 {
+		t.Fatal(after)
+	}
+	if problems := validateSchema(schema, after, "clip_timing"); len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	saved, _ := os.ReadFile(score)
+	split := map[string]any{"studio_url": server.URL, "revision": after["revision"], "source_revision": after["source_revision"], "intents": after["split_intents"]}
+	proposal := call("studio_propose", split)
+	if proposal["dry_run"] != true || !strings.Contains(proposal["diff"].(string), "place ambient-2") || !strings.Contains(proposal["diff"].(string), "place take-2") {
+		t.Fatal(proposal)
+	}
+	if b, _ := os.ReadFile(score); !bytes.Equal(b, saved) {
+		t.Fatal("split preview wrote to disk")
+	}
+	split["generation"], split["request_id"] = after["generation"], cic24c1ID(t)
+	call("studio_apply", split)
+	if b, _ := os.ReadFile(score); bytes.Count(b, []byte("offset = 23925frames")) != 2 || bytes.Count(b, []byte("offset = 64825frames")) != 2 {
+		t.Fatal(string(b))
+	}
+	undo := func() {
+		current := call("studio_status", map[string]any{"studio_url": server.URL})
+		call("studio_apply", map[string]any{"studio_url": server.URL, "revision": current["revision"], "source_revision": current["source_revision"], "generation": current["generation"], "request_id": cic24c1ID(t), "history": "undo"})
+	}
+	undo()
+	if b, _ := os.ReadFile(score); !bytes.Equal(b, saved) {
+		t.Fatal("one Undo did not restore the uncut group")
+	}
+	undo()
 	if b, _ := os.ReadFile(score); !bytes.Equal(b, before) {
 		t.Fatal("one Undo did not restore both placements")
 	}

@@ -20,40 +20,41 @@ import (
 const transientsSchema = "cicada.transients.v1"
 
 type clipTimingOptions struct {
-	Grid, Strength, Placement, Beats string
-	Detail, Independent, Overview    bool
-	Link                             []string
+	Grid, Strength, Placement, Beats          string
+	Detail, Independent, Overview, SplitGroup bool
+	Link                                      []string
 }
 
 type clipAnalysis struct {
-	attackFrames   []int64                // Used only by the compact Studio overview.
-	Members        []string               `json:"members,omitempty"`
-	Linkable       []string               `json:"linkable,omitempty"`
-	Aligned        []string               `json:"aligned,omitempty"`
-	Generation     string                 `json:"generation,omitempty"`
-	PlacementCount int                    `json:"placement_count"`
-	Beats          float64                `json:"beats,omitempty"`
-	ProposedFrames int64                  `json:"proposed_frames,omitempty"`
-	Placement      string                 `json:"placement,omitempty"`
-	Independent    bool                   `json:"independent,omitempty"`
-	Cuts           []project.TransientCut `json:"cuts,omitempty"`
-	SplitRequest   *edits.Envelope        `json:"split_request,omitempty"`
-	Schema         string                 `json:"schema"`
-	OK             bool                   `json:"ok"`
-	Error          *clipNormalizeError    `json:"error,omitempty"`
-	Clip           string                 `json:"clip"`
-	Revision       string                 `json:"revision,omitempty"`
-	SourceRevision string                 `json:"source_revision,omitempty"`
-	Rate           int                    `json:"rate_hz"`
-	Frames         int64                  `json:"source_frames"`
-	Duration       int64                  `json:"playback_frames"`
-	Map            string                 `json:"map,omitempty"`
-	Grid           string                 `json:"grid"`
-	Strength       int                    `json:"strength"`
-	TempoMilli     int                    `json:"tempo_milli"`
-	Hits           []warp.Hit             `json:"hits"`
-	Peaks          []float32              `json:"peaks,omitempty"`
-	Request        *edits.Envelope        `json:"request,omitempty"`
+	attackFrames    []int64                // Used only by the compact Studio overview.
+	Members         []string               `json:"members,omitempty"`
+	Linkable        []string               `json:"linkable,omitempty"`
+	Aligned         []string               `json:"aligned,omitempty"`
+	Generation      string                 `json:"generation,omitempty"`
+	PlacementCount  int                    `json:"placement_count"`
+	Beats           float64                `json:"beats,omitempty"`
+	ProposedFrames  int64                  `json:"proposed_frames,omitempty"`
+	Placement       string                 `json:"placement,omitempty"`
+	Independent     bool                   `json:"independent,omitempty"`
+	Cuts            []project.TransientCut `json:"cuts,omitempty"`
+	SplitPlacements []string               `json:"split_placements,omitempty"`
+	SplitRequest    *edits.Envelope        `json:"split_request,omitempty"`
+	Schema          string                 `json:"schema"`
+	OK              bool                   `json:"ok"`
+	Error           *clipNormalizeError    `json:"error,omitempty"`
+	Clip            string                 `json:"clip"`
+	Revision        string                 `json:"revision,omitempty"`
+	SourceRevision  string                 `json:"source_revision,omitempty"`
+	Rate            int                    `json:"rate_hz"`
+	Frames          int64                  `json:"source_frames"`
+	Duration        int64                  `json:"playback_frames"`
+	Map             string                 `json:"map,omitempty"`
+	Grid            string                 `json:"grid"`
+	Strength        int                    `json:"strength"`
+	TempoMilli      int                    `json:"tempo_milli"`
+	Hits            []warp.Hit             `json:"hits"`
+	Peaks           []float32              `json:"peaks,omitempty"`
+	Request         *edits.Envelope        `json:"request,omitempty"`
 }
 
 type inspectedClip struct {
@@ -106,6 +107,9 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 	if opts.Independent && placement == "" {
 		return refuse("usage", fmt.Errorf("independent timing needs a placement"))
 	}
+	if opts.SplitGroup && (placement == "" || opts.Independent || len(opts.Link) > 0 || opts.Overview) {
+		return refuse("usage", fmt.Errorf("split_group needs a placement of a saved group and cannot be combined with independent, link or overview"))
+	}
 	d.Independent = opts.Independent
 	err := warp.ValidateDivision(grid)
 	if err != nil {
@@ -157,6 +161,13 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 	timing, err := project.ClipGrid(ins.semantic, c, placement, d.Rate)
 	if err != nil {
 		return refuse("placement", err)
+	}
+	cutGrid := timing
+	if opts.SplitGroup {
+		cutGrid, d.SplitPlacements, err = project.LinkedCutGrid(ins.semantic, c, placement, timing)
+		if err != nil {
+			return refuse("split_group", err)
+		}
 	}
 	d.TempoMilli = int(timing.Tempo())
 	var proposed warp.Map
@@ -240,15 +251,12 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 	}
 	if placement != "" {
 		d.Placement = placement
-		d.Cuts, err = project.TransientCuts(ins.semantic, c, placement, d.Rate, d.Hits)
-		if err != nil {
-			return refuse("placement", err)
-		}
+		d.Cuts = project.CutsOnGrid(cutGrid, d.Hits)
 		if len(d.Cuts) > 0 {
 			// Work backwards so the original placement always owns the next cut.
 			var intents []edits.Intent
 			for i := len(d.Cuts) - 1; i >= 0; i-- {
-				intents = append(intents, &edits.SplitClip{Entity: edits.EntityID("placement:" + placement), AtTick: d.Cuts[i].Tick})
+				intents = append(intents, &edits.SplitClip{Entity: edits.EntityID("placement:" + placement), AtTick: d.Cuts[i].Tick, Linked: opts.SplitGroup})
 			}
 			d.SplitRequest, err = request(intents)
 			if err != nil {
@@ -279,6 +287,11 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 			if eq {
 				problem = "--json takes no value"
 			}
+		case "--split-group":
+			if eq {
+				problem = "--split-group takes no value"
+			}
+			opts.SplitGroup = true
 		case "--independent":
 			if eq {
 				problem = "--independent takes no value"
@@ -318,7 +331,7 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(positional) != 2 {
-		problem = "usage: cicada clip transients <score.cicada> <clip> [--grid 1/8 --strength 100 | --beats N] [--placement id [--independent]] [--link name,...] [--json]"
+		problem = "usage: cicada clip transients <score.cicada> <clip> [--grid 1/8 --strength 100 | --beats N] [--placement id [--independent | --split-group]] [--link name,...] [--json]"
 	}
 	d := clipAnalysis{Schema: transientsSchema}
 	if problem != "" {
@@ -342,8 +355,12 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 		for _, h := range d.Hits {
 			fmt.Fprintf(stdout, "%d  %d → %d  %s\n", h.Source, h.Current, h.Target, h.Status)
 		}
+		target := d.Placement
+		if len(d.SplitPlacements) > 0 {
+			target = strings.Join(d.SplitPlacements, ", ")
+		}
 		for _, cut := range d.Cuts {
-			fmt.Fprintf(stdout, "Split %s at %d ticks (%d frames before attack %d)\n", d.Placement, cut.Tick, cut.LeadFrames, cut.Source)
+			fmt.Fprintf(stdout, "Split %s at %d ticks (%d frames before attack %d)\n", target, cut.Tick, cut.LeadFrames, cut.Source)
 		}
 		if len(d.Members) > 1 {
 			fmt.Fprintf(stdout, "Phase-locked group · %s guides · %s\n", d.Members[0], strings.Join(d.Members, ", "))
@@ -372,13 +389,20 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 
 func (s *studio) clipTransients(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	independent := false
-	if q.Has("independent") {
-		var err error
-		independent, err = strconv.ParseBool(q.Get("independent"))
-		if err != nil || len(q["independent"]) != 1 {
-			studioJSON(w, http.StatusBadRequest, clipAnalysis{Schema: transientsSchema, Error: &clipNormalizeError{Code: "usage", Message: "independent must be true or false"}})
+	var independent, splitGroup bool
+	for _, key := range []string{"independent", "split_group"} {
+		if !q.Has(key) {
+			continue
+		}
+		v, err := strconv.ParseBool(q.Get(key))
+		if err != nil || len(q[key]) != 1 {
+			studioJSON(w, http.StatusBadRequest, clipAnalysis{Schema: transientsSchema, Error: &clipNormalizeError{Code: "usage", Message: key + " must be true or false"}})
 			return
+		}
+		if key == "independent" {
+			independent = v
+		} else {
+			splitGroup = v
 		}
 	}
 	var links []string
@@ -388,7 +412,7 @@ func (s *studio) clipTransients(w http.ResponseWriter, r *http.Request) {
 	overview := q.Get("overview") == "1"
 	d := analyzeClip(r.Context(), s.path, q.Get("clip"), clipTimingOptions{
 		Link: links, Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"),
-		Beats: q.Get("beats"), Detail: overview || q.Get("detail") == "1", Independent: independent, Overview: overview,
+		Beats: q.Get("beats"), Detail: overview || q.Get("detail") == "1", Independent: independent, Overview: overview, SplitGroup: splitGroup,
 	}, true)
 	if d.OK && overview {
 		studioJSON(w, http.StatusOK, warp.Overview{

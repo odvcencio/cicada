@@ -107,6 +107,17 @@ arrange {
 	if mustJSONString(opened["members"]) != `["pulse-3","room-2"]` || opened["playback_frames"] != float64(120000) {
 		t.Fatal(opened)
 	}
+	cuts := call("clip_timing", map[string]any{"score": score, "clip": "room-2", "placement": "ambient", "split_group": true})
+	data, code = cicada(t, bin, root, "clip", "transients", score, "room-2", "--placement", "ambient", "--split-group", "--json")
+	var linked map[string]any
+	decode(t, "group cuts", data, &linked)
+	if code != 0 || mustJSONString(cuts["split_placements"]) != `["reprise","ambient"]` || mustJSONString(cuts["split_intents"]) != mustJSONString(linked["split_request"].(map[string]any)["intents"]) {
+		t.Fatal(string(data), cuts)
+	}
+	call("apply", map[string]any{"score": score, "intents": cuts["split_intents"], "revision": cuts["revision"], "source_revision": cuts["source_revision"], "generation": cuts["generation"], "request_id": cic24dID(t), "write": true})
+	if b, _ := os.ReadFile(filepath.Join(root, score)); bytes.Count(b, []byte("offset = 25600frames")) != 2 || bytes.Count(b, []byte("offset = 60750frames")) != 2 {
+		t.Fatal("linked cuts differ", string(b))
+	}
 	if b, err := os.ReadFile(filepath.Join(root, "clicks.wav")); err != nil || !bytes.Equal(b, wav) {
 		t.Fatal("warp changed audio", err)
 	}

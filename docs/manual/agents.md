@@ -1477,11 +1477,14 @@ recording. Without that flag, saving a warp changes every use of the clip.
 The Studio query takes `placement=take&independent=true`. Hits outside that
 placement report `outside` and do not add pins. Each `cuts` entry
 gives an `at_tick` and its `lead_frames` before the attack. The optional
-`split_request` contains `splitclip` edits in reverse order so they all target
-the original placement. It uses the saved timing, including the placement
-offset and tempo changes. Cuts inside a fade are omitted because a new
-placement would restart the envelope. Choose either request. Run analysis again after a
-write to get positions and revisions for the new score.
+`split_request` lists `splitclip` edits from last to first. It uses the saved
+timing and skips fades. Choose either request. Analyze again after a write.
+
+To cut a saved group, add `--split-group` with `--placement`
+(`split_group=true` in Studio or MCP). Check `split_placements` before
+applying. Each `splitclip` has `"linked":true` and cuts all listed
+placements at one tick. Every other clip needs one match with the same
+start and offset. Only cuts outside all fades qualify.
 
 To fit a duration, use `--beats 2.5` in place of `--grid` and `--strength`.
 One beat is a quarter note. With `--placement`, counting starts at the
