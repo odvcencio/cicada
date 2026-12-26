@@ -257,6 +257,59 @@ func TestMCPClipGroupInOpenStudio(t *testing.T) {
 	}
 }
 
+func TestMCPClipDenseSplits(t *testing.T) {
+	path := seekProject(t, 65, true).path
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original = bytes.ReplaceAll(original, []byte("32bars"), []byte("64bars"))
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := newStudio(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.shutdown() })
+	server := httptest.NewServer(s.studioRoutes(false))
+	defer server.Close()
+	startMCPIn(t, filepath.Dir(path), false)
+	call := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		doc, fail := mcpDocument(t, name, string(mustMarshal(args)))
+		if fail {
+			t.Fatalf("%s: %.450s", name, mustMarshal(doc))
+		}
+		return doc
+	}
+	found := call("clip_timing", map[string]any{"score": "main.cicada", "clip": "close", "placement": "take", "split_group": true, "grid": "1/16"})
+	cuts, ok := found["split_intents"].([]any)
+	if !ok || len(cuts) != 256 {
+		t.Fatalf("got %d cuts, want a full page", len(cuts))
+	}
+	args := map[string]any{"studio_url": server.URL, "revision": found["revision"], "source_revision": found["source_revision"], "intents": cuts}
+	preview := call("studio_propose", args)
+	if preview["dry_run"] != true || !strings.Contains(preview["diff"].(string), "place ambient-") {
+		t.Fatalf("incomplete proposal: %.300s", mustMarshal(preview))
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, original) {
+		t.Fatal("proposal wrote to disk", err)
+	}
+	args["generation"], args["request_id"] = found["generation"], cic24c1ID(t)
+	call("studio_apply", args)
+	call("studio_apply", args) // Retrying the same write must not duplicate the cuts.
+	after, err := os.ReadFile(path)
+	if err != nil || bytes.Count(after, []byte("place take-")) != 256 || bytes.Count(after, []byte("place ambient-")) != 256 {
+		t.Fatalf("did not get 256 new aligned pairs: %d declarations, %v", bytes.Count(after, []byte("place ")), err)
+	}
+	current := call("studio_status", map[string]any{"studio_url": server.URL})
+	call("studio_apply", map[string]any{"studio_url": server.URL, "revision": current["revision"], "source_revision": current["source_revision"], "generation": current["generation"], "request_id": cic24c1ID(t), "history": "undo"})
+	if restored, err := os.ReadFile(path); err != nil || !bytes.Equal(restored, original) {
+		t.Fatal("Undo did not restore the original linked pair", err)
+	}
+}
+
 func TestMCPClipTimingCompressedPages(t *testing.T) {
 	dir, score := clipProject(t)
 	wav := testwav.Bytes(48000, 1, 16, 648000, 1)

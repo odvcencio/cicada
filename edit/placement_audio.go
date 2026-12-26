@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
+	"strings"
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/taproot/walk"
@@ -219,11 +221,6 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, in *Spli
 	if err != nil {
 		return nil, "", err
 	}
-	cut, err := timelineSample(plan, meter, rate, atTick)
-	if err != nil {
-		return nil, "", err
-	}
-	offset := primary.Placement.OffsetFrames + (cut - from)
 	decl, arrange, walker, err := placementDecl(source, placement.ID)
 	if err != nil {
 		return nil, "", err
@@ -237,36 +234,92 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, in *Spli
 			}
 		}
 	}
+	// A transient proposal cuts the same left-hand placement from right
+	// to left. Each cut changes only its length and inserts one right-hand
+	// copy. Work against a single tree, then append the copies in time order.
+	// Stop at any other operation, placement, link mode or cut direction.
+	type pieces struct {
+		length, insert Span
+		copies         []string
+		nextName       int
+	}
+	parts := make([]pieces, len(group))
 	created := make(map[string]string, len(group))
 	reserved := make(map[string]bool, len(group))
-	spans := make([]Span, 0, len(group)*2)
+	var addedNames strings.Builder
 	nl := Newline(source)
-	for _, p := range group {
-		if atTick >= p.AtTick+p.LengthTicks {
-			return nil, "", refuse("clip_boundary", "attick", "split point is outside placement %s", p.Name)
+	var label string
+	var previousTick int64
+	for {
+		if atTick <= placement.AtTick {
+			return nil, "", &RefusalError{Intent: "SplitClip", Cause: "split point is outside the placement"}
 		}
-		if decls[p.Name] == nil {
-			return nil, "", fmt.Errorf("placement %s is not in the arrange block", p.Name)
-		}
-		name := boundedName(p.Name, func(n string) bool { return reserved[n] || plan.Names[n] || bytes.Contains(source, []byte(n)) })
-		changes, err := splitAudioSpans(source, file, nl, walker, decls[p.Name], p, index.clips[p.Content], name, meter, atTick, offset)
+		cut, err := timelineSample(plan, meter, rate, atTick)
 		if err != nil {
 			return nil, "", err
 		}
-		reserved[name] = true
-		created[p.Name] = name
-		spans = append(spans, changes...)
+		offset := primary.Placement.OffsetFrames + (cut - from)
+		for i, p := range group {
+			if atTick >= p.AtTick+p.LengthTicks {
+				return nil, "", refuse("clip_boundary", "attick", "split point is outside placement %s", p.Name)
+			}
+			if decls[p.Name] == nil {
+				return nil, "", fmt.Errorf("placement %s is not in the arrange block", p.Name)
+			}
+			name, nextName := boundedNameFrom(p.Name, parts[i].nextName, func(n string) bool {
+				return reserved[n] || plan.Names[n] || bytes.Contains(source, []byte(n)) || strings.Contains(addedNames.String(), n)
+			})
+			// Only the declaration's right edge moves on the next cut.
+			left := *p
+			if previousTick != 0 {
+				left.LengthTicks = previousTick - p.AtTick
+			}
+			changes, err := splitAudioSpans(source, file, nl, walker, decls[p.Name], &left, index.clips[p.Content], name, meter, atTick, offset)
+			if err != nil {
+				return nil, "", err
+			}
+			reserved[name] = true
+			created[p.Name] = name
+			parts[i].nextName = nextName
+			parts[i].length, parts[i].insert = changes[0], changes[1]
+			parts[i].copies = append(parts[i].copies, changes[1].Text)
+		}
+		if in.Linked {
+			label = fmt.Sprintf("Split %d phase-locked placements at %s", len(group), FormatPosition(meter, atTick))
+		} else {
+			label = fmt.Sprintf("Clip %s split at %s", placement.ID, FormatPosition(meter, atTick))
+		}
+		label += fmt.Sprintf(" (the asset is %d Hz; the split is exact only when the render rate is the same)", rate)
+		next := ctx.running + len(ctx.priorLabels) + 1
+		if next >= len(ctx.Envelope.Intents) {
+			break
+		}
+		follow, ok := ctx.Envelope.Intents[next].(*SplitClip)
+		if !ok || follow.Entity != in.Entity || follow.Linked != in.Linked || follow.AtTick >= atTick {
+			break
+		}
+		// Subsequent cuts must reject a name even if it's a substring
+		// of an identifier inserted by a previous cut.
+		for _, p := range group {
+			addedNames.WriteString(created[p.Name])
+			addedNames.WriteByte('\n')
+		}
+		ctx.priorLabels = append(ctx.priorLabels, label)
+		previousTick, atTick = atTick, follow.AtTick
+	}
+	spans := make([]Span, 0, len(group)*2)
+	for _, part := range parts {
+		slices.Reverse(part.copies)
+		part.insert.Text = strings.Join(part.copies, "")
+		spans = append(spans, part.length, part.insert)
 	}
 	updated, err := PatchSpans(source, file, spans)
 	if err != nil {
 		return nil, "", err
 	}
-	label := fmt.Sprintf("Clip %s split at %s", placement.ID, FormatPosition(meter, atTick))
 	if in.Linked {
 		ctx.Respond("split_placements", created)
-		label = fmt.Sprintf("Split %d phase-locked placements at %s", len(group), FormatPosition(meter, atTick))
 	}
-	label += fmt.Sprintf(" (the asset is %d Hz; the split is exact only when the render rate is the same)", rate)
 	return updated, label, nil
 }
 

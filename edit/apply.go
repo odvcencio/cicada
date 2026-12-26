@@ -83,6 +83,9 @@ type Context struct {
 	final        []finalCheck // checks that run after the last intent
 	warnings     []string     // what the running intent changed that its label does not say
 	meters       meterCache
+	// A handler can finish adjacent intents of the same kind together.
+	// Keep the labels of earlier steps. The last uses SetLabel as usual.
+	priorLabels []string
 	// states is the compiled state of the bytes last read, shared by every
 	// copy of this context; nil when the compiler keeps no states.
 	states *stateChain
@@ -381,14 +384,22 @@ func Apply(source []byte, env Envelope, opts Options) (result *Result, err error
 	ctx := &Context{Source: bytes.Clone(source), Options: opts, Envelope: env, states: states}
 	labels := make([]string, 0, len(env.Intents))
 	warnings := make([][]string, 0, len(env.Intents))
-	for index, intent := range env.Intents {
+	for index := 0; index < len(env.Intents); index++ {
+		intent := env.Intents[index]
 		handler := handlers[intent.Kind()]
 		if handler == nil {
 			return nil, intentError(index, intent.Kind(), fmt.Errorf("no handler for intent kind %q", intent.Kind()))
 		}
 		ctx.labelSet, ctx.running, ctx.warnings = false, index, nil
-		if err := runHandler(handler, ctx, intent); err != nil {
+		ctx.priorLabels = nil
+		err := runHandler(handler, ctx, intent)
+		index += len(ctx.priorLabels)
+		if err != nil {
 			return nil, intentError(index, intent.Kind(), err)
+		}
+		for _, label := range ctx.priorLabels {
+			labels = append(labels, label)
+			warnings = append(warnings, nil)
 		}
 		if ctx.labelSet {
 			labels = append(labels, ctx.label)

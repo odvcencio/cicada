@@ -212,7 +212,14 @@ const maxPlacementName = 64
 // that fits maxPlacementName: it reserves room for the suffix and truncates the
 // base (on a rune boundary), so the result stays readable and deterministic.
 func boundedName(base string, taken func(string) bool) string {
-	for n := 2; ; n++ {
+	name, _ := boundedNameFrom(base, 2, taken)
+	return name
+}
+
+// Repeated splits of the same placement only add names. Resume after the
+// previous choice instead of checking every lower suffix for each cut.
+func boundedNameFrom(base string, first int, taken func(string) bool) (string, int) {
+	for n := max(2, first); ; n++ {
 		suffix := "-" + strconv.Itoa(n)
 		room := maxPlacementName - len(suffix)
 		trimmed := base
@@ -221,7 +228,7 @@ func boundedName(base string, taken func(string) bool) string {
 			trimmed = trimmed[:len(trimmed)-size]
 		}
 		if name := trimmed + suffix; !taken(name) {
-			return name
+			return name, n + 1
 		}
 	}
 }
