@@ -142,6 +142,17 @@ test('Code opens across the workbench and keeps one editable buffer when split',
       await page.screenshot({path:path.join(process.env.CICADA_SCORE_EVIDENCE,name+'.png')});
   };
   try {
+    // Chromium can lay out descendants of a closed details element at
+    // the width of its summary. That used to create one gutter row per
+    // character while Code was hidden, before any editing took place.
+    await page.waitForFunction(()=>document.querySelector('#editor-line-numbers span'));
+    const hidden=await code.evaluate(el=>({
+      rows:el.querySelector('#editor-line-numbers')!.childElementCount,
+      lines:el.querySelector<HTMLTextAreaElement>('#score textarea')!.value.split('\n').length,
+      width:el.querySelector<HTMLTextAreaElement>('#score textarea')!.clientWidth,
+    }));
+    assert.equal(hidden.width,0,'closed Code still measured the hidden score');
+    assert.equal(hidden.rows,hidden.lines,'closed Code wrapped the score at the rail width');
     const before=await center.boundingBox();
     const revision=await page.locator('[data-region-revision]').first().getAttribute('data-region-revision');
     await show.click();

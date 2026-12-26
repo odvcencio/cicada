@@ -754,6 +754,10 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
    headers in place and every sound or source line remains reachable. */
 .shell :is(#studio-browser, #studio-code) .shell-collapsible { position:relative; }
 .shell :is(#studio-browser, #studio-code) .shell-collapsible > .shell-scroll { position:absolute; inset:36px 0 0; }
+/* A closed details element can still lay out JavaScript measurements.
+   Keep the hidden editor out of layout so its gutter never wraps at the
+   width of the Code rail. Opening it measures the real writing area. */
+.shell #studio-code > details:not([open]) > .shell-scroll { display:none; }
 .shell #studio-code #score { display:flex; flex-direction:column; height:100%; min-height:340px; }
 .shell #studio-code #score > :not(.editor-surface-code) { flex-shrink:0; }
 .shell #studio-code #score > ul:empty { display:none; }
