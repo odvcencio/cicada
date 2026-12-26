@@ -237,7 +237,11 @@ func ValidateArrangement(s *Score) []Diagnostic {
 		}
 	}
 	audioAssets, audioClips, _, _ := resolveAudio(s)
-	for _, p := range a.Placements {
+	var conflicts []bool
+	if len(s.Patterns) > 0 {
+		conflicts = placementOverlaps(a.Placements)
+	}
+	for i, p := range a.Placements {
 		fields(p.Name, p.Params, p.AtTick, p.LengthTicks, true, p.Position)
 		if p.AtTick < 0 || p.LengthTicks <= 0 || p.AtTick > 1<<53-1-p.LengthTicks {
 			add("CICADA-ARRANGEMENT", "placement time is out of range", p.Position)
@@ -307,11 +311,8 @@ func ValidateArrangement(s *Score) []Diagnostic {
 		if p.AtTick%seq.TicksPerStep != 0 {
 			add("CICADA-ARRANGEMENT", "step pattern placement must start on a step", p.Position)
 		}
-		for _, prior := range a.Placements {
-			if prior.Name != p.Name && prior.Track == p.Track && prior.AtTick < p.AtTick+p.LengthTicks && p.AtTick < prior.AtTick+prior.LengthTicks {
-				add("CICADA-UNSUPPORTED", "overlapping step patterns on track "+p.Track, p.Position)
-				break
-			}
+		if conflicts != nil && conflicts[i] {
+			add("CICADA-UNSUPPORTED", "overlapping step patterns on track "+p.Track, p.Position)
 		}
 	}
 	for _, m := range a.Markers {
