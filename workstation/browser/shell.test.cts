@@ -141,6 +141,38 @@ test('shell renders every region without a page scrollbar', async () => {
   await page.close();
 });
 
+test('Code opens from the native rail before the layout engine mounts', async () => {
+  const {browser,context}=await sharedBrowser();
+  const origin=new URL(process.env.CICADA_STUDIO_URL!).origin;
+  const bare=await browser.newContext({
+    javaScriptEnabled:false, storageState:await context.storageState(), viewport:{width:1280,height:800},
+  });
+  try {
+    await bare.addCookies([{name:'cicada_panes',value:'1010',url:origin}]);
+    const page=await bare.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.goto(origin+'/studio');
+    const code=page.locator('#studio-code');
+    const rail=code.locator(':scope > details > summary');
+    const center=page.locator('#studio-center');
+    const library=page.locator('#studio-browser > details > summary');
+    await center.waitFor();
+    assert.equal(await page.locator('#studio-shell').getAttribute('data-code-open'),null);
+    assert.equal(Math.round((await code.boundingBox()).width),36);
+    await rail.click();
+    assert.ok(await code.locator('#editor-content').isVisible());
+    assert.equal(await center.isVisible(),false);
+    assert.ok((await code.boundingBox()).width>=1278);
+    await rail.press('Enter');
+    assert.ok(await center.isVisible());
+    await library.click();
+    assert.equal(Math.round((await page.locator('#studio-browser').boundingBox()).width),36);
+    assert.ok(await page.locator('.shell-pane-toggle[data-pane=library][data-pane-action=show]').isVisible());
+  } finally {
+    await bare.close();
+  }
+});
+
 test('Code opens across the workbench and keeps one editable buffer when split', async t => {
   const {page, requests, errors} = await openShell('?tab=session', {width:1440,height:900}, undefined, {codeOpen:null});
   const code = page.locator('#studio-code');
@@ -162,10 +194,19 @@ test('Code opens across the workbench and keeps one editable buffer when split',
     }));
     assert.equal(hidden.width,0,'closed Code still measured the hidden score');
     assert.equal(hidden.rows,0,'closed Code populated the gutter before it was visible');
+    const paneState=async (open:boolean,focused:boolean)=>{
+      const states=await page.evaluate(()=>{
+        const shell=document.getElementById('studio-shell')!, dock=document.getElementById('studio-workbench')!;
+        return [shell.dataset.codeOpen,shell.dataset.browserOpen,shell.dataset.scoreFocused,dock.dataset.scoreFocused];
+      });
+      assert.deepEqual(states,[String(open),'true',String(focused),String(focused)]);
+    };
+    await paneState(false,false);
     const before=await center.boundingBox();
     const revision=await page.locator('[data-region-revision]').first().getAttribute('data-region-revision');
     await show.click();
     await field.waitFor();
+    await paneState(true,true);
     const editor=await field.elementHandle();
     const source=await field.inputValue();
     await page.waitForFunction(()=>document.querySelector('#editor-line-numbers span'));
@@ -237,6 +278,7 @@ test('Code opens across the workbench and keeps one editable buffer when split',
     await field.evaluate((node:HTMLTextAreaElement)=>node.setSelectionRange(2,7));
     await code.getByRole('button',{name:'Split view'}).click();
     await center.waitFor();
+    await paneState(true,false);
     await proof('score-split');
     assert.ok((await code.boundingBox()).width<800);
     assert.ok(await code.getByRole('separator',{name:'Resize Code lens'}).isVisible());
@@ -245,6 +287,7 @@ test('Code opens across the workbench and keeps one editable buffer when split',
     assert.deepEqual(await field.evaluate((node:HTMLTextAreaElement)=>[node.selectionStart,node.selectionEnd]),[2,7]);
     await code.locator('summary').first().press('Enter');
     await center.waitFor();
+    await paneState(false,false);
     assert.deepEqual(await center.boundingBox(),before);
     assert.ok(await page.locator('#view-tab-session[aria-current="page"]').isVisible());
     await show.click();

@@ -606,7 +606,7 @@ footer { padding:20px 28px; color:var(--muted); border-top:1px solid var(--borde
 /* Studio shell. Every rule is scoped to .shell or a gsx- recipe class, so the
    panel application served at / keeps its own layout. */
 .shell [data-selection-pending] { outline:2px solid var(--amber); outline-offset:-2px; cursor:progress; }
-html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
+html:has(> body > .shell), body:has(> .shell) { height:100%; overflow:hidden; }
 .shell {
 	--bg:#11151b;
 	--chrome:#161c24;
@@ -672,8 +672,8 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 @media (min-width:800px) {
 	.shell #sampler-expand-control { display:inline-flex; align-items:center; gap:8px; margin:0 0 12px; cursor:pointer; }
 	.shell #sampler-expand-control input { margin:0; }
-	.shell:has(#studio-browser .shell-collapsible[open] #library-panel-samples:not([hidden]) #browser-sampler #sampler-expand:checked) .gsx-dock { --studio-browser-column:min(640px,calc(100vw - 480px)); }
-	.shell:has(#studio-browser .shell-collapsible[open] #library-panel-samples:not([hidden]) #browser-sampler #sampler-expand:checked) #studio-browser > .gsx-split__handle { display:none; }
+	.shell:not([data-score-focused=true]):has(#studio-browser .shell-collapsible[open] #library-panel-samples:not([hidden]) #browser-sampler #sampler-expand:checked) .gsx-dock { --studio-browser-column:min(640px,calc(100vw - 480px)); }
+	.shell:not([data-score-focused=true]):has(#studio-browser .shell-collapsible[open] #library-panel-samples:not([hidden]) #browser-sampler #sampler-expand:checked) #studio-browser > .gsx-split__handle { display:none; }
 }
 
 /* Top bar: project identity, transport, position and tempo, then the
@@ -709,11 +709,13 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .shell-tempo b { color:var(--text); font:600 15px var(--mono); }
 .shell-tempo small { grid-column:1/-1; font:10px var(--mono); }
 .shell-transport .transport-capture-hint { margin:0; }
-/* Library and Code toggles: the button that changes the pane's state shows. */
-.shell:has(#studio-browser .shell-collapsible[open]) .shell-pane-toggle[data-pane=library][data-pane-action=show],
-.shell:has(#studio-browser .shell-collapsible:not([open])) .shell-pane-toggle[data-pane=library][data-pane-action=hide],
-.shell:has(#studio-code .shell-collapsible[open]) .shell-pane-toggle[data-pane=code][data-pane-action=show],
-.shell:has(#studio-code .shell-collapsible:not([open])) .shell-pane-toggle[data-pane=code][data-pane-action=hide],
+/* Once mounted, the layout signals tell us which button to show. Before
+   that, follow the native details. A text edit must not search the whole
+   workbench for an open pane. */
+.shell:is([data-browser-open=true], :not([data-browser-open]):has(> .gsx-dock > #studio-browser > details[open])) .shell-pane-toggle[data-pane=library][data-pane-action=show],
+.shell:is([data-browser-open=false], :not([data-browser-open]):has(> .gsx-dock > #studio-browser > details:not([open]))) .shell-pane-toggle[data-pane=library][data-pane-action=hide],
+.shell:is([data-code-open=true], :not([data-code-open]):has(> .gsx-dock > #studio-code > details[open])) .shell-pane-toggle[data-pane=code][data-pane-action=show],
+.shell:is([data-code-open=false], :not([data-code-open]):has(> .gsx-dock > #studio-code > details:not([open]))) .shell-pane-toggle[data-pane=code][data-pane-action=hide],
 .shell:not([data-detail-collapsed=true]) .shell-pane-toggle[data-pane=detail][data-pane-action=show],
 .shell[data-detail-collapsed=true] .shell-pane-toggle[data-pane=detail][data-pane-action=hide] { display:none; }
 
@@ -851,7 +853,7 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 	.shell:not([data-code-split=true]) .code-layout [data-gosx-command="layout.code.focus"] { display:none; }
 	/* The same editor stays mounted across layouts. Leave the song's
 	   splitter values alone, so returning to the song restores the panes. */
-	.shell:not([data-code-split=true]):has(#studio-code > details[open]) {
+	.shell:is([data-code-open=true], :not([data-code-open]):has(> .gsx-dock > #studio-code > details[open])):not([data-code-split=true]) {
 		.gsx-dock { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; grid-template-areas:"top" "right" "status"; }
 		#studio-browser, #studio-center, #studio-detail, #studio-code > .gsx-split__handle,
 		.shell-pane-toggle:is([data-pane=library],[data-pane=detail]), .code-rail-label { display:none; }
@@ -964,9 +966,9 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 @media (min-width:800px) {
 	.shell[data-detail-collapsed=true] .gsx-dock { --studio-detail-row:auto; }
 	.shell[data-detail-collapsed=true] #studio-detail :is(.gsx-split__handle,#detail-tabs > .shell-scroll) { display:none; }
-	.shell .gsx-dock:has(#studio-browser .shell-collapsible:not([open])) { --studio-browser-column:36px; }
-	.shell .gsx-dock:has(#studio-code .shell-collapsible:not([open])) { --studio-code-column:36px; }
-	.shell :is(#studio-browser,#studio-code):has(.shell-collapsible:not([open])) .gsx-split__handle { display:none; }
+	.shell:is([data-browser-open=false], :not([data-browser-open]):has(> .gsx-dock > #studio-browser > details:not([open]))) .gsx-dock { --studio-browser-column:36px; }
+	.shell:is([data-code-open=false], :not([data-code-open]):has(> .gsx-dock > #studio-code > details:not([open]))) .gsx-dock { --studio-code-column:36px; }
+	.shell :is(#studio-browser,#studio-code):has(> .shell-collapsible:not([open])) .gsx-split__handle { display:none; }
 	.shell :is(#studio-browser,#studio-code) .shell-collapsible:not([open]) > summary { writing-mode:vertical-rl; padding:10px 8px; min-width:36px; min-height:90px; }
 }
 
@@ -1072,7 +1074,7 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .machine-keep .field { margin:0; }
 .machine-open:focus-visible,.machine-vary:focus-visible,.machine-controls :focus-visible,.machine-keep :focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
 @media (min-width:800px) {
-  .shell .gsx-dock:has([data-machine-preview]) { grid-template-rows:auto minmax(140px,1fr) minmax(200px,65vh); }
+  .shell .gsx-dock:not([data-score-focused=true]):has([data-machine-preview]) { grid-template-rows:auto minmax(140px,1fr) minmax(200px,65vh); }
 }
 @media (max-width:600px) {
   .machine-lane { grid-template-columns:32px repeat(16,minmax(15px,1fr)); min-width:304px; }
@@ -1110,7 +1112,8 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 .shell #detail-tabs .shell-dock-selection strong { color:var(--amber); font-size:14px; font-weight:650; }
 .shell #detail-tabs .shell-dock-selection span { color:var(--muted); font:11px var(--mono); }
 /* An empty label keeps its box, so the header's bottom border still runs to the edge. */
-.shell #detail-tabs .shell-dock-selection:has(> strong:empty) > * { visibility:hidden; }
+.shell #detail-tabs .shell-dock-selection > strong:empty,
+.shell #detail-tabs .shell-dock-selection > strong:empty + span { visibility:hidden; }
 .shell #detail-tabs:not(:has(#detail-tab-clip[aria-current="page"])) [data-dock-selection=clip],
 .shell #detail-tabs:has(#detail-tab-clip[aria-current="page"]) [data-dock-selection=track],
 .shell #detail-tabs:has(#detail-tab-takes[aria-current="page"]) [data-dock-selection=track],
@@ -1627,13 +1630,13 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 [data-clip-pass] .note-preview { margin:4px 0; }
 [data-clip-pass] .note-preview > .action-form { margin:4px 0; }
 @media (min-width:800px) {
-  .shell .gsx-dock:has(#detail-panel-clip:not([hidden]) [data-clip-pass]) {
+  .shell .gsx-dock:not([data-score-focused=true]):has(#detail-panel-clip:not([hidden]) [data-clip-pass]) {
     --studio-center-min:120px;
     --studio-dock-min:min(58dvh,420px);
   }
 }
 @media (max-width:799px) {
-  .shell .gsx-dock:has(#detail-panel-clip:not([hidden]) .clip-pitched-roll) { grid-template-rows:auto minmax(0,1fr) auto; }
+  .shell .gsx-dock:not([data-score-focused=true]):has(#detail-panel-clip:not([hidden]) .clip-pitched-roll) { grid-template-rows:auto minmax(0,1fr) auto; }
   .shell #detail-tabs:has(#detail-tab-clip[aria-current="page"]) { grid-template-columns:minmax(0,1fr); }
   .shell #detail-tabs:has(#detail-tab-clip[aria-current="page"]) .shell-dock-selection { display:none; }
   .shell #detail-panel-clip .piano-roll.clip-pitched-roll { --roll-row:19px; max-height:clamp(160px,44dvh,420px); }
@@ -1747,7 +1750,7 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 [data-clip-pass] .note-preview { margin:4px 0; }
 [data-clip-pass] .note-preview > .action-form { margin:4px 0; }
 @media (min-width:800px) {
-  .shell .gsx-dock:has(#detail-panel-clip:not([hidden]) [data-clip-pass]) {
+  .shell .gsx-dock:not([data-score-focused=true]):has(#detail-panel-clip:not([hidden]) [data-clip-pass]) {
     --studio-center-min:120px;
     --studio-dock-min:min(58dvh,420px);
   }

@@ -99,7 +99,10 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 			return
 		}
 		current = region
-		domSet(root, "data-score-focused", strconv.FormatBool(region == "code"))
+		focused := strconv.FormatBool(region == "code")
+		domSet(root, "data-score-focused", focused)
+		// The hidden clip inspector cannot affect the workbench grid.
+		domSet(workbench, "data-score-focused", focused)
 		_ = host.SetSignal("$scoreFocused", region == "code")
 		target := "#studio-" + region
 		if region == "code" {
@@ -171,6 +174,8 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 			focusFrom = document.Get("activeElement")
 		}
 		code, split = open, beside
+		domSet(root, "data-browser-open", strconv.FormatBool(library))
+		domSet(root, "data-code-open", strconv.FormatBool(code))
 		domSet(root, "data-detail-collapsed", strconv.FormatBool(!detail))
 		domSet(root, "data-code-split", strconv.FormatBool(split))
 		if !code && workspaceAttr(root, "data-phone-region") == "code" {
