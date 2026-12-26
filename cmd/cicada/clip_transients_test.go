@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"math"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -34,12 +35,26 @@ arrange { place one vox beat { at = @1.1.1 length = 1bar } }
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if code := clipCommand([]string{"transients", score, "beat", "--grid", "1/8", "--strength=50", "--json"}, &out, &out); code != 0 {
+	if code := clipCommand([]string{"transients", score, "beat", "--grid", "1/8", "--strength=50", "--placement", "one", "--json"}, &out, &out); code != 0 {
 		t.Fatal(code, out.String())
 	}
 	var d clipAnalysis
 	if err := json.Unmarshal(out.Bytes(), &d); err != nil || !d.OK || len(d.Hits) != 3 || d.Hits[0].Source != 8800 || d.Hits[0].Target != 10400 || d.Request == nil {
 		t.Fatal(err, out.String())
+	}
+	if len(d.Cuts) != 3 || d.Cuts[0].Tick != 352 || d.SplitRequest == nil || len(d.SplitRequest.Intents) != 3 {
+		t.Fatal("missing cuts", out.String())
+	}
+	splitPath := filepath.Join(dir, "split.json")
+	split, err := json.Marshal(d.SplitRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(splitPath, split, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runApply(score, splitPath, false, "", "", requestPreconditions{}, nil); err != nil {
+		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
 	(&studio{path: score}).clipTransients(w, httptest.NewRequest("GET", "/api/clip/transients?clip=beat&grid=1%2F8&strength=50", nil))
@@ -73,6 +88,35 @@ arrange { place one vox beat { at = @1.1.1 length = 1bar } }
 	if asset, _ := os.ReadFile(path); !bytes.Equal(asset, data) {
 		t.Fatal("warp changed recording")
 	}
+	// Re-analyze the saved map. The original split proposal must now be stale.
+	if _, err := runApply(score, splitPath, true, "", "", requestPreconditions{}, nil); err == nil {
+		t.Fatal("pre-warp split request was accepted")
+	}
+	fresh := analyzeClip(t.Context(), score, "beat", "1/8", "50", "one", false)
+	if !fresh.OK || fresh.SplitRequest == nil || len(fresh.Cuts) != 3 || fresh.Cuts[0].Tick != 416 {
+		t.Fatal("warped cuts", fresh.Error, fresh.Cuts)
+	}
+	whole := renderedSamples(t, renderClipScore(t, dir, score))
+	if _, err := runApplyEnvelope(score, *fresh.SplitRequest, true, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	sliced := renderedSamples(t, renderClipScore(t, dir, score))
+	if len(whole) != len(sliced) {
+		t.Fatal("splitting changed duration")
+	}
+	worst := 0.0
+	for i, v := range whole {
+		worst = max(worst, math.Abs(float64(v-sliced[i])))
+	}
+	for _, at := range []int{10400, 22500, 34250} {
+		if math.Abs(float64(whole[2*at])) < 0.01 || math.Abs(float64(sliced[2*at])) < 0.01 {
+			t.Errorf("lost hit at frame %d: %g → %g", at, whole[2*at], sliced[2*at])
+		}
+	}
+	if worst > 1e-3 {
+		t.Errorf("split changed waveform by %g", worst)
+	}
+	t.Logf("3 warped attacks, %d output samples, largest split error %.9f", len(whole), worst)
 	out.Reset()
 	if code := clipCommand([]string{"transients", score, "beat", "--grid", "1/3", "--json"}, &out, &out); code != 2 || !strings.Contains(out.String(), "usage") {
 		t.Fatal(code, out.String())

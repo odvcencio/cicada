@@ -430,6 +430,7 @@ cicada clip normalize <score.cicada> <clip> (--true-peak <dBTP> | --lufs <LUFS>)
 measure clip transients, suggest a warp or normalize gain
 
 Flags:
+  --placement <id>    suggest splits before attacks in this placement
   --grid <division>   clip-relative grid from 1/1 to 1/32 (default 1/8)
   --strength <0..100> percent toward the grid (default 100)
   --true-peak <dBTP>  target true peak, in dBTP

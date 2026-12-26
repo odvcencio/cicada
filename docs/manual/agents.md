@@ -1460,6 +1460,13 @@ No request means no detected attack needs a legal move. Analysis never
 writes the score. Studio exposes the same analysis plus waveform peaks at
 `GET /api/clip/transients?clip=loop&grid=1%2F8&strength=75`.
 
+Add `--placement take` to analyze a placement called `take`. Each `cuts` entry
+gives an `at_tick` and its `lead_frames` before the attack. The optional
+`split_request` contains `splitclip` edits in reverse order so they all target
+the original placement. It uses the saved timing, including the placement
+offset and tempo changes. Choose either request. Run analysis again after a
+write to get positions and revisions for the new score.
+
 To set timing directly, pass one `warpclip` intent in a checked envelope.
 
 ```json

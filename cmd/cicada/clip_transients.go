@@ -20,25 +20,28 @@ import (
 const transientsSchema = "cicada.transients.v1"
 
 type clipAnalysis struct {
-	Schema         string              `json:"schema"`
-	OK             bool                `json:"ok"`
-	Error          *clipNormalizeError `json:"error,omitempty"`
-	Clip           string              `json:"clip"`
-	Revision       string              `json:"revision,omitempty"`
-	SourceRevision string              `json:"source_revision,omitempty"`
-	Rate           int                 `json:"rate_hz"`
-	Frames         int64               `json:"source_frames"`
-	Duration       int64               `json:"playback_frames"`
-	Map            string              `json:"map,omitempty"`
-	Grid           string              `json:"grid"`
-	Strength       int                 `json:"strength"`
-	TempoMilli     int                 `json:"tempo_milli"`
-	Hits           []warp.Hit          `json:"hits"`
-	Peaks          []float32           `json:"peaks,omitempty"`
-	Request        *edits.Envelope     `json:"request,omitempty"`
+	Placement      string                 `json:"placement,omitempty"`
+	Cuts           []project.TransientCut `json:"cuts,omitempty"`
+	SplitRequest   *edits.Envelope        `json:"split_request,omitempty"`
+	Schema         string                 `json:"schema"`
+	OK             bool                   `json:"ok"`
+	Error          *clipNormalizeError    `json:"error,omitempty"`
+	Clip           string                 `json:"clip"`
+	Revision       string                 `json:"revision,omitempty"`
+	SourceRevision string                 `json:"source_revision,omitempty"`
+	Rate           int                    `json:"rate_hz"`
+	Frames         int64                  `json:"source_frames"`
+	Duration       int64                  `json:"playback_frames"`
+	Map            string                 `json:"map,omitempty"`
+	Grid           string                 `json:"grid"`
+	Strength       int                    `json:"strength"`
+	TempoMilli     int                    `json:"tempo_milli"`
+	Hits           []warp.Hit             `json:"hits"`
+	Peaks          []float32              `json:"peaks,omitempty"`
+	Request        *edits.Envelope        `json:"request,omitempty"`
 }
 
-func analyzeClip(ctx context.Context, path, name, grid, strength string, waveform bool) clipAnalysis {
+func analyzeClip(ctx context.Context, path, name, grid, strength, placement string, waveform bool) clipAnalysis {
 	d := clipAnalysis{Schema: transientsSchema, Clip: name, Grid: grid}
 	refuse := func(code string, err error) clipAnalysis {
 		d.Error = &clipNormalizeError{Code: code, Message: err.Error()}
@@ -123,19 +126,43 @@ func analyzeClip(ctx context.Context, path, name, grid, strength string, wavefor
 		return refuse("grid", err)
 	}
 	d.Hits = details
+	request := func(intents []edits.Intent) (*edits.Envelope, error) {
+		generation, err := editlog.ReadGeneration(path)
+		if err != nil {
+			return nil, err
+		}
+		id, err := freshRequestID()
+		if err != nil {
+			return nil, err
+		}
+		return &edits.Envelope{Version: edits.EnvelopeVersion, Revision: d.Revision, SourceRevision: d.SourceRevision, RequestID: id, Generation: generation, Intents: intents}, nil
+	}
+	if placement != "" {
+		d.Placement = placement
+		d.Cuts, err = project.TransientCuts(ins.semantic, c, placement, d.Rate, details)
+		if err != nil {
+			return refuse("placement", err)
+		}
+		if len(d.Cuts) > 0 {
+			// Work backwards so the original placement always owns the next cut.
+			var intents []edits.Intent
+			for i := len(d.Cuts) - 1; i >= 0; i-- {
+				intents = append(intents, &edits.SplitClip{Entity: edits.EntityID("placement:" + placement), AtTick: d.Cuts[i].Tick})
+			}
+			d.SplitRequest, err = request(intents)
+			if err != nil {
+				return refuse("request", err)
+			}
+		}
+	}
 	for _, h := range details {
 		if h.Status != "moved" {
 			continue
 		}
-		generation, err := editlog.ReadGeneration(path)
-		if err != nil {
-			return refuse("generation", err)
-		}
-		id, err := freshRequestID()
+		d.Request, err = request([]edits.Intent{&edits.WarpClip{Entity: edits.EntityID("clip:" + name), Map: proposed.String()}})
 		if err != nil {
 			return refuse("request", err)
 		}
-		d.Request = &edits.Envelope{Version: edits.EnvelopeVersion, Revision: d.Revision, SourceRevision: d.SourceRevision, RequestID: id, Generation: generation, Intents: []edits.Intent{&edits.WarpClip{Entity: edits.EntityID("clip:" + name), Map: proposed.String()}}}
 		break
 	}
 	d.OK = true
@@ -144,6 +171,7 @@ func analyzeClip(ctx context.Context, path, name, grid, strength string, wavefor
 
 func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 	grid, strength := "1/8", "100"
+	var placement string
 	var positional []string
 	var problem string
 	for i := 0; i < len(args); i++ {
@@ -154,7 +182,7 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 			if eq {
 				problem = "--json takes no value"
 			}
-		case "--grid", "--strength":
+		case "--grid", "--strength", "--placement":
 			if !eq {
 				i++
 				if i >= len(args) {
@@ -163,7 +191,12 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 				}
 				v = args[i]
 			}
-			if key == "--grid" {
+			if key == "--placement" {
+				placement = v
+				if placement == "" {
+					problem = "choose a placement"
+				}
+			} else if key == "--grid" {
 				grid = v
 			} else {
 				strength = v
@@ -177,13 +210,13 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(positional) != 2 {
-		problem = "usage: cicada clip transients <score.cicada> <clip> [--grid 1/8] [--strength 100] [--json]"
+		problem = "usage: cicada clip transients <score.cicada> <clip> [--grid 1/8] [--strength 100] [--placement id] [--json]"
 	}
 	d := clipAnalysis{Schema: transientsSchema}
 	if problem != "" {
 		d.Error = &clipNormalizeError{Code: "usage", Message: problem}
 	} else {
-		d = analyzeClip(context.Background(), positional[0], positional[1], grid, strength, false)
+		d = analyzeClip(context.Background(), positional[0], positional[1], grid, strength, placement, false)
 	}
 	if hasJSONFlag(args) {
 		if err := writeAgentJSON(stdout, d); err != nil {
@@ -196,6 +229,9 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s · %d Hz · %s at %g BPM · %d%%\n", d.Clip, d.Rate, d.Grid, float64(d.TempoMilli)/1000, d.Strength)
 		for _, h := range d.Hits {
 			fmt.Fprintf(stdout, "%d  %d → %d  %s\n", h.Source, h.Current, h.Target, h.Status)
+		}
+		for _, cut := range d.Cuts {
+			fmt.Fprintf(stdout, "Split %s at %d ticks (%d frames before attack %d)\n", d.Placement, cut.Tick, cut.LeadFrames, cut.Source)
 		}
 		if d.Request != nil {
 			fmt.Fprintln(stdout, "Use --json for a warpclip request. Preview with cicada apply before writing.")
@@ -212,7 +248,7 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 
 func (s *studio) clipTransients(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	d := analyzeClip(r.Context(), s.path, q.Get("clip"), q.Get("grid"), q.Get("strength"), true)
+	d := analyzeClip(r.Context(), s.path, q.Get("clip"), q.Get("grid"), q.Get("strength"), q.Get("placement"), true)
 	status := http.StatusOK
 	if !d.OK {
 		status = http.StatusUnprocessableEntity
