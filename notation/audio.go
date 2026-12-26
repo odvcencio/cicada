@@ -315,8 +315,6 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 		if ok && c.Warp != "" {
 			if m, err := warp.Parse(c.Warp, duration); err != nil {
 				add("CICADA-CLIP-RANGE", err.Error(), c.Name, audioFieldPosition(c.Params, "warp", c.Position))
-			} else if m.Duration() > 1<<30 {
-				add("CICADA-CLIP-RANGE", "warp duration up to 1073741824 frames", c.Name, c.Position)
 			} else if a.RateHz > 192000 {
 				add("CICADA-CLIP-RANGE", "warp rate up to 192000Hz", c.Name, c.Position)
 			} else {

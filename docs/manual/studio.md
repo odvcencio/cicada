@@ -192,9 +192,10 @@ every Studio surface.
    many frames early it falls and skips cuts inside either fade to preserve
    the level. Save or revert timing changes before slicing.
 
-Each interval can last half to twice its source duration. Warping uses the
-asset sample rate up to 192 kHz. Native playback prepares long warps in
-private temporary storage before starting. Portable images keep the audio
+Stretch or compress each interval to any positive number of frames. Keep the
+total length within 1,073,741,824 playback frames at up to 192 kHz. Extreme
+ratios can repeat textures or merge attacks. Compare the draft before saving.
+Native playback prepares long warps in private temporary storage before starting. Portable images keep the audio
 in their existing resident budget.
 
 For a dense take, change **View** from **Full clip** to a shorter range.
@@ -2166,7 +2167,7 @@ The tempo and replacement vocal print save as one edit and undo together.
 You can enable it on an existing chosen vocal in its phrase controls. With it
 disabled, restore the recording's tempo map before combining mismatched takes.
 Elastic processing runs outside the audio callback and supports mono vocal
-prints at 8–192 kHz and half to double duration within the same frame limit as ordinary comps. It is intended
+prints at 8–192 kHz within the same frame limit as ordinary comps. It is intended
 for vocal timing; extreme stretching, dense polyphonic material, and transient
 percussion need listening checks. For manual timing changes, open
 [Warp audio](#warp-audio-and-split-at-attacks) on the printed clip. The

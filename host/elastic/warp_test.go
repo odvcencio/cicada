@@ -208,7 +208,7 @@ func TestWarpWindowMatchesCompleteRender(t *testing.T) {
 		}
 		return nil
 	}
-	for _, spec := range []string{"", "96000:48000", "96000:192000", "22000:25678,41000:37412,96000:101111"} {
+	for _, spec := range []string{"", "96000:12000", "96000:48000", "96000:192000", "96000:768000", "22000:25678,41000:37412,96000:101111", "22000:100000,41000:100017,96000:102000"} {
 		m, err := warp.Parse(spec, int64(len(source)))
 		if err != nil {
 			t.Fatal(err)
@@ -220,7 +220,10 @@ func TestWarpWindowMatchesCompleteRender(t *testing.T) {
 		}
 		for _, span := range [][2]int64{{0, 5178}, {1223, 4801}, {m.Frame(22000), m.Frame(23000)}, {23891, 42108}, {m.Duration() - 37, m.Duration()}} {
 			through = 0
-			from, to := span[0], span[1]
+			from, to := span[0], min(span[1], m.Duration())
+			if from >= to {
+				continue
+			}
 			n := from
 			err = WarpWindow(t.Context(), rate, m, from, to, read, func(_ context.Context, at int64, l, r []float32) error {
 				if at != n || !slices.Equal(l, all[n:n+int64(len(l))]) {
@@ -237,7 +240,7 @@ func TestWarpWindowMatchesCompleteRender(t *testing.T) {
 			if err != nil || n != to {
 				t.Fatal(span, n, err)
 			}
-			if from == 0 && through > m.Source(to)+rate/10 {
+			if from == 0 && through > m.Source(to)+rate/10+rate/500+2 {
 				t.Fatal("scanned past preview", through)
 			}
 		}

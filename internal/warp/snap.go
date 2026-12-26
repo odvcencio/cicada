@@ -26,8 +26,7 @@ func (g Grid) Snap(m Map, hits []int64, division string, strength int) (Map, []H
 	info := make([]Hit, 0, len(hits))
 	idx := 1
 	valid := func(a, b Point) bool {
-		s, t := b.Source-a.Source, b.Target-a.Target
-		return s > 0 && 2*t >= s && t <= 2*s
+		return b.Source > a.Source && b.Target > a.Target
 	}
 	for i, s := range hits {
 		if s < 0 || s >= m[len(m)-1].Source || i > 0 && s <= hits[i-1] {

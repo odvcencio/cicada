@@ -1507,8 +1507,8 @@ To set timing directly, pass one `warpclip` intent in a checked envelope.
 ```
 
 This moves frame 11800 to 12000 and stretches the 48000-frame region to
-60000 frames. Keep pairs increasing, with each interval between half and
-twice its original duration. The final pair is required. Omit interior
+60000 frames. Both coordinates must increase by at least one frame per
+marker. The playback end can reach 1073741824 frames. Omit interior
 pairs for a uniform stretch. To copy the clip settings and change only
 one placement, replace `"entity":"clip:loop"` with `"entity":"placement:take"`.
 Recheck the placement's clip name after writing. Use `"map":"off"` to reset. Gain, fades and

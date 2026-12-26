@@ -32,9 +32,14 @@ func TestWarpClip(t *testing.T) {
 	if err != nil || strings.Contains(string(off.Source), "warp") {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"off", "480000:400000", "12:60,475200:475200", "300:300,100:100,475200:475200", "475200:90000"} {
+	for _, bad := range []string{"off", "480000:400000", "12:60,475200:60", "300:300,100:100,475200:475200", "475200:1073741825"} {
 		if _, err := applyMeterIntent(t, src, req(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
+		}
+	}
+	for _, extreme := range []string{"12:60,475200:475200", "475200:90000", "475200:4752000"} {
+		if _, err := applyMeterIntent(t, src, req(extreme)); err != nil {
+			t.Fatal(extreme, err)
 		}
 	}
 	// A split in the stretched tail shares the original warp and skips output frames.

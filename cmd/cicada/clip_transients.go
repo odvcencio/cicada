@@ -146,7 +146,7 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 		return refuse("invalid_map", err)
 	}
 	d.Duration, d.Map = m.Duration(), m.String()
-	if d.Duration > 1<<30 {
+	if d.Duration > warp.MaxFrames {
 		return refuse("region_too_long", fmt.Errorf("select a shorter clip region"))
 	}
 	timing, err := project.ClipGrid(ins.semantic, c, placement, d.Rate)

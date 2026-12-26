@@ -20,7 +20,7 @@ func TestSnap(t *testing.T) {
 		if strength == 50 {
 			want = (m.Frame(11800) + 12000 + 1) / 2
 		}
-		if hits[1].Target != want || hits[0].Status != "pinned" || hits[2].Status != "skipped" || hits[3].Target != 25500 || hits[3].Status != "pinned" || out.Duration() != 48000 {
+		if hits[1].Target != want || hits[0].Status != "pinned" || (strength == 100 && hits[2].Status != "skipped") || (strength == 50 && hits[2].Status != "moved") || hits[3].Target != 25500 || hits[3].Status != "pinned" || out.Duration() != 48000 {
 			t.Fatal(hits, out)
 		}
 	}

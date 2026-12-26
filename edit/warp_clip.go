@@ -11,8 +11,8 @@ import (
 
 // WarpClip replaces a clip's timing map in one edit. Give a source:target pair
 // for each marker and the exclusive end, relative to the trimmed, optionally
-// reversed region. Frame zero is implicit. Each interval can last 0.5 to 2
-// times its original duration. A clip target changes all uses. A placement
+// reversed region. Frame zero is implicit. Keep each coordinate increasing
+// up to 1073741824 playback frames. A clip target changes all uses. A placement
 // target copies the clip settings and changes only that placement. Both clips
 // read the same audio file. Use off to reset.
 //

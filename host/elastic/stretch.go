@@ -34,9 +34,8 @@ func (c Config) validate() error {
 	}
 	for i := 1; i < len(c.Anchors); i++ {
 		a, b := c.Anchors[i-1], c.Anchors[i]
-		s, t := b.Source-a.Source, b.Target-a.Target
-		if s <= 0 || t <= 0 || float64(t)/float64(s) < .5 || float64(t)/float64(s) > 2 {
-			return fmt.Errorf("elastic anchors must increase; each stretch must be between half and double duration")
+		if b.Source <= a.Source || b.Target <= a.Target || b.Source > c.SourceFrames || b.Target > c.TargetFrames {
+			return fmt.Errorf("elastic anchor %d needs increasing source and playback frames", i)
 		}
 	}
 	return nil
@@ -90,14 +89,24 @@ func WarpWindow(ctx context.Context, rate int, points warp.Map, from, to int64, 
 		start = 0
 		// Include the last grain's entire search, window and one extra
 		// 2 ms peak window, even for the widest bass search.
-		through := min(c.SourceFrames, points.Source(to)+int64(rate*(bassRadius+4)/100+rate/500+2))
+		radius := bassRadius + 4
+		for i := 1; i < len(points); i++ {
+			a, b := points[i-1], points[i]
+			if b.Target-a.Target > 2*(b.Source-a.Source) {
+				radius += bassRadius
+				break
+			}
+		}
+		through := min(c.SourceFrames, points.Source(to)+int64(rate*radius/100+rate/500+2))
 		hits, err := Detect(ctx, rate, through, read, 1<<17)
 		if err != nil {
 			return err
 		}
 		for _, hit := range hits {
 			dst := points.Frame(hit)
-			if hit > 0 && dst > 0 && dst < c.TargetFrames {
+			// During extreme compression several hits can round to a
+			// single output sample. Lock the first, never emit empty blocks.
+			if hit > 0 && dst > 0 && dst < c.TargetFrames && (len(attacks) == 0 || dst > attacks[len(attacks)-1].Target) {
 				if dst <= from {
 					start = dst
 					attacks = attacks[:0]
@@ -187,6 +196,16 @@ func render(ctx context.Context, c Config, read StereoReader, write StereoWriter
 		search := hop
 		if stereo && at > boundary.Target && bassOverlap(c.Rate, acc[:grain-hop], accR, weight) {
 			search = maxSearch
+		}
+		// At slow playback rates a search centered on the last few
+		// samples can see mostly zero padding for hundreds of output
+		// milliseconds. Keep a complete phase search within this note.
+		// Always copy its first attack from the original position.
+		if at > boundary.Target && b.Target-a.Target > 2*(b.Source-a.Source) {
+			low, high := boundary.Source+1+int64(search), end.Source-int64(grain+search)
+			if low <= high {
+				expected = max(low, min(high, expected))
+			}
 		}
 		cache, cacheR := buf[:grain+2*search], bufR[:grain+2*search]
 		base := expected - int64(search)

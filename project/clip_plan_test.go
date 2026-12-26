@@ -159,7 +159,7 @@ func TestClipPlanRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, clip, places, code, text string
 	}{
-		{"warp stretch", `clip c a { warp = "48000:120000" }`, " place one vox c { at = 0ticks length = 480ticks }", "CICADA-CLIP-RANGE", "source:target"},
+		{"warp playback limit", `clip c a { warp = "48000:1073741825" }`, " place one vox c { at = 0ticks length = 480ticks }", "CICADA-CLIP-RANGE", "playback limit"},
 		{"warp incomplete", `clip c a { warp = "1000:1000" }`, " place one vox c { at = 0ticks length = 480ticks }", "CICADA-CLIP-RANGE", "last warp marker"},
 		{"fade beyond warp", `clip c a { warp = "48000:24000" fade_out = 28000frames }`, " place one vox c { at = 0ticks length = 480ticks }", "CICADA-CLIP-RANGE", "fades"},
 		{"offset at warped end", `clip c a { warp = "48000:24000" }`, " place one vox c { at = 0ticks length = 480ticks offset = 24000frames }", "CICADA-CLIP-RANGE", "0..23999"},

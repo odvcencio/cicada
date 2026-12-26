@@ -16,11 +16,11 @@ func TestMovePin(t *testing.T) {
 		}
 	}
 	n, err := m.Pin(24000, -1, false)
-	if err != nil || n.Frame(24000) != 22000 {
+	if err != nil || n.Frame(24000) != 16001 {
 		t.Fatal(n, err)
 	}
 	n, err = n.Pin(24000, 48000, false)
-	if err != nil || n.Frame(24000) != 36000 {
+	if err != nil || n.Frame(24000) != 47999 {
 		t.Fatal(n, err)
 	}
 	n, err = n.Pin(24000, 0, true)
@@ -35,7 +35,12 @@ func TestFit(t *testing.T) {
 	if err != nil || n.String() != "12000:20000,48000:60000" {
 		t.Fatal(n, err)
 	}
-	for _, frames := range []int64{-1, 0, 24000, 96000, 96001} {
+	for _, frames := range []int64{3, 3000, 24000, 96000, 480000, MaxFrames} {
+		if n, err := m.Fit(frames); err != nil || n.Duration() != frames {
+			t.Fatal(frames, n, err)
+		}
+	}
+	for _, frames := range []int64{-1, 0, 1, MaxFrames + 1} {
 		if _, err := m.Fit(frames); err == nil {
 			t.Fatal(frames)
 		}

@@ -26,8 +26,7 @@ func (m Map) Pin(source, target int64, release bool) (Map, error) {
 		return nil, fmt.Errorf("release a pin before adding another")
 	}
 	a, b := out[i-1], out[i]
-	lo := max(a.Target+(source-a.Source+1)/2, b.Target-2*(b.Source-source))
-	hi := min(a.Target+2*(source-a.Source), b.Target-(b.Source-source+1)/2)
+	lo, hi := a.Target+1, b.Target-1
 	if lo > hi {
 		return nil, fmt.Errorf("no room between adjacent pins")
 	}
@@ -37,8 +36,8 @@ func (m Map) Pin(source, target int64, release bool) (Map, error) {
 // Fit changes the duration of a map proportionally, preserving source anchors.
 // Reject an impossible stretch before changing any point.
 func (m Map) Fit(frames int64) (Map, error) {
-	if len(m) < 2 || frames <= 0 || frames > 2*m[len(m)-1].Source {
-		return nil, fmt.Errorf("choose a length between half and twice the original duration")
+	if len(m) < 2 || frames <= 0 || frames > MaxFrames {
+		return nil, fmt.Errorf("choose a length between 1 and %d playback frames", MaxFrames)
 	}
 	out := slices.Clone(m)
 	for i, p := range m {

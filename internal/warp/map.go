@@ -13,6 +13,10 @@ type Map []Point
 
 const MaxPoints = 4096
 
+// MaxFrames is the engine clip table's playback length limit. No ratio
+// restriction applies between pins, including on very short intervals.
+const MaxFrames = 1 << 30
+
 // Parse reads source:target pairs, including the exclusive end. Frame zero
 // is implicit. Integer arithmetic keeps validation identical on every host.
 func Parse(text string, frames int64) (Map, error) {
@@ -31,12 +35,11 @@ func Parse(text string, frames int64) (Map, error) {
 		s, e1 := strconv.ParseInt(x, 10, 64)
 		t, e2 := strconv.ParseInt(y, 10, 64)
 		prev := points[len(points)-1]
-		if !ok || e1 != nil || e2 != nil || s <= prev.Source || t <= prev.Target || s > frames || t > 2*frames {
+		if !ok || e1 != nil || e2 != nil || s <= prev.Source || t <= prev.Target || s > frames {
 			return nil, fmt.Errorf("warp marker %d needs increasing source:target frames inside the clip", len(points))
 		}
-		ds, dt := s-prev.Source, t-prev.Target
-		if dt*2 < ds || dt > 2*ds {
-			return nil, fmt.Errorf("warp marker %d needs a duration between half and twice the source interval", len(points))
+		if t > MaxFrames {
+			return nil, fmt.Errorf("warp marker %d exceeds the playback limit of %d frames", len(points), MaxFrames)
 		}
 		points = append(points, Point{s, t})
 	}

@@ -55,7 +55,7 @@ func TestClipPreview(t *testing.T) {
 	if w := request(in, 200); w.Body.Len() != 36000*8+44 {
 		t.Fatal("original length", w.Body.Len())
 	}
-	in.Map = "48000:1"
+	in.Map = "48000:0"
 	request(in, 422)
 	in.Map, in.FromFrame = "", 48000
 	request(in, 422)
