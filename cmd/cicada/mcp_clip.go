@@ -15,6 +15,9 @@ import (
 const clipTimingSchema = "cicada.clip_timing.v1"
 
 type clipTimingDocument struct {
+	PlacementCount int                    `json:"placement_count"`
+	Duration       int64                  `json:"playback_frames"`
+	Proposed       int64                  `json:"proposed_frames"`
 	Schema         string                 `json:"schema"`
 	Revision       string                 `json:"revision"`
 	SourceRevision string                 `json:"source_revision"`
@@ -77,12 +80,14 @@ func mcpClipTiming(arguments json.RawMessage) (any, bool) {
 	// Keep the complete warp proposal independent of the analysis page.
 	// Only split attacks on this page, in descending order like the CLI.
 	end := min(len(a.Hits), in.Offset+256)
-	d := clipTimingDocument{Schema: clipTimingSchema, Revision: a.Revision, SourceRevision: a.SourceRevision, Rate: a.Rate, Map: a.Map, Hits: a.Hits[in.Offset:end]}
+	d := clipTimingDocument{
+		Schema: clipTimingSchema, Revision: a.Revision, SourceRevision: a.SourceRevision, Generation: a.Generation,
+		PlacementCount: a.PlacementCount, Rate: a.Rate, Duration: a.Duration, Proposed: a.ProposedFrames, Map: a.Map, Hits: a.Hits[in.Offset:end],
+	}
 	if end < len(a.Hits) {
 		d.Next = end
 	}
 	if a.Request != nil {
-		d.Generation = a.Request.Generation
 		raw, err := a.Request.RawIntents()
 		if err != nil {
 			return mcpRefusal(clipTimingSchema, "intents", err)
@@ -90,7 +95,6 @@ func mcpClipTiming(arguments json.RawMessage) (any, bool) {
 		d.Intents = raw
 	}
 	if a.SplitRequest != nil && len(d.Hits) > 0 {
-		d.Generation = a.SplitRequest.Generation
 		lo, hi := d.Hits[0].Source, d.Hits[len(d.Hits)-1].Source
 		start := sort.Search(len(a.Cuts), func(i int) bool { return a.Cuts[i].Source >= lo })
 		stop := sort.Search(len(a.Cuts), func(i int) bool { return a.Cuts[i].Source > hi })

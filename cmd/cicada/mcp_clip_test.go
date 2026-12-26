@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,5 +89,76 @@ arrange { place take mic verse { at = 0ticks length = 8bars } }
 	}
 	if b, _ := os.ReadFile(file); !bytes.Equal(wav, b) {
 		t.Fatal("source overwritten")
+	}
+}
+
+func TestMCPClipTimingInOpenStudio(t *testing.T) {
+	dir, score := clipProject(t)
+	before, err := os.ReadFile(score)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before = bytes.Replace(before, []byte("arrange {"), []byte("arrange {\n  place reprise vox quiet { at = @3.1.1 length = 1bar }"), 1)
+	if err := os.WriteFile(score, before, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := newStudio(score)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.shutdown() })
+	server := httptest.NewServer(s.studioRoutes(false))
+	defer server.Close()
+	startMCPIn(t, dir, false)
+	call := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		doc, fail := mcpDocument(t, name, string(mustMarshal(args)))
+		if fail {
+			t.Fatal(name, doc)
+		}
+		return doc
+	}
+	// A manual map needs revision guards even if there are no proposed edits.
+	args := map[string]any{"score": "main.cicada", "clip": "quiet", "beats": 2}
+	plain := call("clip_timing", args)
+	if plain["intents"] != nil || plain["generation"] != "0" || plain["placement_count"] != float64(2) {
+		t.Fatal(plain)
+	}
+	args["placement"], args["independent"], args["beats"] = "one", true, 2.5
+	timing := call("clip_timing", args)
+	if timing["playback_frames"] != float64(48000) || timing["proposed_frames"] != float64(60000) {
+		t.Fatal(timing)
+	}
+	status := call("studio_status", map[string]any{"studio_url": server.URL})
+	for _, key := range []string{"revision", "source_revision", "generation"} {
+		if timing[key] != status[key] {
+			t.Fatalf("%s differs between Studio and analysis: %v / %v", key, status[key], timing[key])
+		}
+	}
+	request := map[string]any{"studio_url": server.URL, "revision": status["revision"], "source_revision": status["source_revision"], "intents": timing["intents"]}
+	pending := call("studio_propose", request)
+	if pending["dry_run"] != true || !strings.Contains(pending["diff"].(string), "quiet-2") {
+		t.Fatal(pending)
+	}
+	if b, err := os.ReadFile(score); err != nil || !bytes.Equal(b, before) {
+		t.Fatal("proposal wrote score", err)
+	}
+	request["generation"], request["request_id"] = status["generation"], cic24c1ID(t)
+	saved := call("studio_apply", request)
+	if saved["ok"] != true {
+		t.Fatal(saved)
+	}
+	if b, err := os.ReadFile(score); err != nil || !bytes.Contains(b, []byte("place one vox quiet-2 ")) || !bytes.Contains(b, []byte("place reprise vox quiet ")) || bytes.Count(b, []byte(`warp = "48000:60000"`)) != 1 {
+		t.Fatalf("saved score %s (%v)", b, err)
+	}
+	request["request_id"] = cic24c1ID(t)
+	if _, failed := mcpDocument(t, "studio_apply", string(mustMarshal(request))); !failed {
+		t.Fatal("accepted stale placement warp")
+	}
+	current := call("studio_status", map[string]any{"studio_url": server.URL})
+	undo := map[string]any{"studio_url": server.URL, "revision": current["revision"], "source_revision": current["source_revision"], "generation": current["generation"], "request_id": cic24c1ID(t), "history": "undo"}
+	call("studio_apply", undo)
+	if b, err := os.ReadFile(score); err != nil || !bytes.Equal(b, before) {
+		t.Fatal("Studio undo did not restore original placements", err)
 	}
 }

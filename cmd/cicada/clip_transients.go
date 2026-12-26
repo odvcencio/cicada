@@ -25,6 +25,8 @@ type clipTimingOptions struct {
 }
 
 type clipAnalysis struct {
+	Generation     string                 `json:"generation,omitempty"`
+	PlacementCount int                    `json:"placement_count"`
 	Beats          float64                `json:"beats,omitempty"`
 	ProposedFrames int64                  `json:"proposed_frames,omitempty"`
 	Placement      string                 `json:"placement,omitempty"`
@@ -125,7 +127,18 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 		return d
 	}
 	d.Revision, d.SourceRevision = src.revision, src.sourceRevision
+	d.Generation, err = editlog.ReadGeneration(path)
+	if err != nil {
+		return refuse("request", err)
+	}
 	ins, c, a := src.inspection, src.clip, src.asset
+	if ins.semantic.Arrange != nil {
+		for _, p := range ins.semantic.Arrange.Placements {
+			if p.Content == name {
+				d.PlacementCount++
+			}
+		}
+	}
 	d.Frames = c.EndFrame - c.StartFrame
 	d.Rate = a.RateHz
 	m, err := warp.Parse(c.Warp, d.Frames)
@@ -199,15 +212,11 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 		}
 	}
 	request := func(intents []edits.Intent) (*edits.Envelope, error) {
-		generation, err := editlog.ReadGeneration(path)
-		if err != nil {
-			return nil, err
-		}
 		id, err := freshRequestID()
 		if err != nil {
 			return nil, err
 		}
-		return &edits.Envelope{Version: edits.EnvelopeVersion, Revision: d.Revision, SourceRevision: d.SourceRevision, RequestID: id, Generation: generation, Intents: intents}, nil
+		return &edits.Envelope{Version: edits.EnvelopeVersion, Revision: d.Revision, SourceRevision: d.SourceRevision, RequestID: id, Generation: d.Generation, Intents: intents}, nil
 	}
 	if placement != "" {
 		d.Placement = placement

@@ -1448,7 +1448,10 @@ the target, so nothing was written. Its error codes are `usage` (exit 2), and `r
 
 Run `cicada clip transients main.cicada loop --grid 1/8 --strength 75 --json`.
 The `cicada.transients.v1` reply gives the trimmed region length, playback
-length, sample rate and `hits` in playback order. Each hit reports `source`,
+length, sample rate and `hits` in playback order. `placement_count` tells
+you how many arrangement placements reference this clip. Both analysis
+interfaces return the revisions and `generation` even when the clip is
+already on the grid. Each hit reports `source`,
 `current` and proposed `target` frames. `pinned` preserves an existing marker.
 `skipped` means the grid point would violate a timing or marker limit. The
 hit still follows the line between nearby markers. Positions start at zero
