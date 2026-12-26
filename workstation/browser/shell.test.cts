@@ -67,6 +67,10 @@ async function openShell(search = '', viewport, platform, {codeOpen = true} = {}
   const page = await context.newPage();
   await page.addInitScript(open => {
     try {
+      // Start each page in the requested layout. Reloads should exercise
+      // the preferences Studio actually saved in this tab.
+      if (sessionStorage.getItem('cicada:test:shell:seed')) return;
+      sessionStorage.setItem('cicada:test:shell:seed','yes');
       localStorage.setItem('studio:layout:codeOpen', JSON.stringify(open === null ? false : open));
       localStorage.setItem('studio:layout:codeSplit', JSON.stringify(open !== null));
     } catch {}
@@ -228,6 +232,97 @@ test('Code opens across the workbench and keeps one editable buffer when split',
     assert.ok((await code.boundingBox()).width>=389);
     assert.ok(await code.getByRole('button',{name:'Split view'}).isHidden());
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.deepEqual(errors,[]);
+  } finally {
+    await page.close();
+  }
+});
+
+test('Code opens at the same caret through reflow, view changes and the phone breakpoint', {timeout:60_000}, async () => {
+  const {page,errors,requests}=await openShell('', {width:1440,height:900}, undefined, {codeOpen:null});
+  const code=page.locator('#studio-code');
+  const field=code.getByRole('textbox',{name:'Cicada score',exact:true});
+  const skip=page.locator('#studio-shell > .skip');
+  const ready=()=>page.locator('#studio-shell[data-shell-actions="ready"]').waitFor();
+  const split=()=>code.getByRole('button',{name:'Split view',exact:true}).click();
+  const expand=()=>code.getByRole('button',{name:'Full width',exact:true}).click();
+  try {
+    await page.locator('.shell-pane-toggle[data-pane=code][data-pane-action=show]').click();
+    await page.waitForFunction(()=>document.activeElement===document.querySelector('#score textarea'));
+    const source=await field.inputValue();
+    const lines=Array.from({length:105},(_,i)=>'// '+i+' '+('long row '.repeat(i===61?240:20)));
+    lines[61]='// 🌙 '+lines[61];
+    const prefix=lines.slice(0,61).join('\n')+'\n';
+    const column=1801;
+    const offset=prefix.length+Array.from(lines[61]).slice(0,column-1).join('').length;
+    const draft=lines.join('\n')+'\n'+source;
+    await field.evaluate((node:HTMLTextAreaElement)=>node.setSelectionRange(0,0));
+    await page.keyboard.insertText(draft.slice(0,draft.length-source.length));
+    await code.getByRole('button',{name:'Go to line',exact:true}).click();
+    const jump=code.getByRole('textbox',{name:'Line and column',exact:true});
+    await jump.fill('62:'+column);
+    await jump.press('Enter');
+    const atCaret=async()=>{
+      // Check the actual painted character, independently of how the
+      // editor finds it. Logical line 62 can fill several viewports.
+      await page.waitForFunction(offset=>{
+        const field=document.querySelector<HTMLTextAreaElement>('#score textarea');
+        const text=document.querySelector('#editor-highlight-content');
+        if (!field || !text || field.selectionStart!==offset || field.selectionEnd!==offset) return false;
+        const bounds=field.getBoundingClientRect();
+        if (bounds.height<=0) return false;
+        const walker=document.createTreeWalker(text,NodeFilter.SHOW_TEXT);
+        for (let node=walker.nextNode();node;node=walker.nextNode()) {
+          const units=node.textContent!.length;
+          if (offset>=units) { offset-=units; continue; }
+          const range=document.createRange();
+          range.setStart(node,offset);range.setEnd(node,offset+1);
+          const rect=range.getBoundingClientRect();
+          return rect.height>0 && rect.top>=bounds.top && rect.bottom<=bounds.bottom &&
+            Math.abs(field.scrollTop-document.querySelector('#editor-line-numbers')!.scrollTop)<=1;
+        }
+        return false;
+      },offset);
+      assert.equal(await field.inputValue(),draft);
+    };
+    await atCaret();
+    await split();
+    await page.locator('#studio-center').waitFor();
+    await atCaret();
+    await expand();
+    await page.locator('#studio-center').waitFor({state:'hidden'});
+    await atCaret();
+    for(const [width,height] of [[800,640],[390,844],[1440,900]]) {
+      await page.setViewportSize({width,height});
+      await atCaret();
+      assert.equal(await skip.getAttribute('href'),'#score');
+    }
+    await field.press('ControlOrMeta+Alt+Digit4');
+    await page.locator('#studio-center').waitFor();
+    assert.ok(await field.isHidden());
+    await page.keyboard.press('ControlOrMeta+Alt+Digit4');
+    await field.waitFor();
+    await atCaret();
+    await field.press('ControlOrMeta+z');
+    assert.equal(await field.inputValue(),source,'a layout switch broke native Undo');
+    assert.deepEqual(actionPosts(requests),[],'reflow wrote the score');
+    await split();
+    await page.waitForFunction(()=>localStorage.getItem('studio:layout:codeSplit')==='true');
+    await page.reload();await ready();await field.waitFor();
+    await page.locator('#studio-center').waitFor();
+    assert.ok((await code.boundingBox()).width<800);
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('.shell-phone-nav [data-shell-region=code]').click();
+    await page.locator('.skip[href="#score"]').waitFor({state:'attached'});
+    await field.waitFor();
+    await page.locator('.shell-phone-nav [data-shell-region=detail]').click();
+    await page.locator('.skip[href="#studio-detail"]').waitFor({state:'attached'});
+    await page.locator('#studio-detail').waitFor();
+    await page.setViewportSize({width:1440,height:900});
+    await expand();
+    await page.waitForFunction(()=>localStorage.getItem('studio:layout:codeSplit')==='false');
+    await page.reload();await ready();await field.waitFor();
+    assert.ok((await code.boundingBox()).width>=1438);
     assert.deepEqual(errors,[]);
   } finally {
     await page.close();

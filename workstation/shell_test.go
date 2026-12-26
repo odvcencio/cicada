@@ -185,6 +185,7 @@ func TestShellRegistersEveryCommandInTheTable(t *testing.T) {
 	}
 	for id, keys := range map[string]string{
 		"transport.toggle": "Space", "transport.home": "Home", "view.arrange": "Alt+Shift+1", "view.session": "Alt+Shift+2", "view.mixer": "Alt+Shift+3", "dock.clip": "Alt+Shift+4", "dock.device": "Alt+Shift+5", "dock.automation": "Alt+Shift+6",
+		"layout.recall.code": "Mod+Alt+4", "layout.code.back": "Mod+Alt+4",
 		"edit.undo": "Mod+Z", "edit.redo": "Mod+Shift+Z", "palette.open": "Mod+K,?,Shift+/", "arrange.consolidate": "Mod+J",
 		"live.scene.1": "F1", "live.scene.8": "F8", "transport.record": "F9,Mod+Shift+R", "tool.draw": "B", "select.left": "ArrowLeft", "edit.save": "Mod+S",
 	} {

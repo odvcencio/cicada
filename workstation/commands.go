@@ -83,8 +83,20 @@ func shellCommands() []command.Command {
 		{ID: "notes.quantize.elsewhere", Title: "Quantize notes", Group: "Arrange", Keys: []string{"Mod+U"}, Reserved: true},
 	}
 	for _, preset := range studiolayout.Presets {
-		cmds = append(cmds, command.Command{ID: "layout.recall." + preset.ID, Title: "Recall " + preset.Name + " layout", Group: "Layouts",
-			Keys: []string{preset.Shortcut}, AllowEditable: true, Action: command.Action{Signal: "$layout.recall", Value: preset.ID}})
+		recall := command.Command{ID: "layout.recall." + preset.ID, Title: "Recall " + preset.Name + " layout", Group: "Layouts",
+			Keys: []string{preset.Shortcut}, AllowEditable: true, Action: command.Action{Signal: "$layout.recall", Value: preset.ID}}
+		if preset.ID == "code" {
+			// Code covers the song. The same shortcut takes you back to the
+			// existing layout, including while the textarea owns focus.
+			recall.Title = "Switch between Code and song"
+			recall.When = map[string]any{"$scoreFocused": false}
+			back := recall
+			back.ID = "layout.code.back"
+			back.When = map[string]any{"$scoreFocused": true}
+			back.Action = command.Action{Signal: "$layout.codeOpen", Value: false}
+			cmds = append(cmds, back)
+		}
+		cmds = append(cmds, recall)
 	}
 	// Arrow keys move the selection only while a grid cell or clip is selected;
 	// otherwise they keep scrolling and focus movement. The Clip view (S4) sets
@@ -144,6 +156,7 @@ var shellToggleMirrors = map[string]bool{
 	"layout.code.hide":              true,
 	"layout.code.split":             true,
 	"layout.code.focus":             true,
+	"layout.code.back":              true,
 	"layout.detail.show":            true,
 	"layout.detail.hide":            true,
 	"edit.split.elsewhere":          true,

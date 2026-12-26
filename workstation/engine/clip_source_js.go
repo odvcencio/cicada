@@ -5,7 +5,6 @@ package main
 import (
 	"encoding/json"
 	"strconv"
-	"strings"
 	"syscall/js"
 	"time"
 
@@ -39,23 +38,7 @@ func bindClipSource(host enginewasm.Context, root js.Value) func() {
 		end := rollNumber(link, "data-code-jump-end")
 		editor.Call("focus", map[string]any{"preventScroll": true})
 		editor.Call("setSelectionRange", float64(start), float64(end))
-		value := editor.Get("value").String()
-		line, offset := 0, int64(0)
-		for _, r := range value {
-			if offset >= start {
-				break
-			}
-			if r == '\n' {
-				line++
-			}
-			offset++
-			if r > 0xffff {
-				offset++
-			}
-		}
-		style := js.Global().Call("getComputedStyle", editor)
-		height, _ := strconv.ParseFloat(strings.TrimSuffix(style.Get("lineHeight").String(), "px"), 64)
-		editor.Set("scrollTop", max(0, height*float64(line-2)))
+		revealScorePosition(root, editor, int(start))
 		editor.Call("dispatchEvent", js.Global().Get("Event").New("select", map[string]any{"bubbles": true}))
 	}
 	scheduleSelection := func() {

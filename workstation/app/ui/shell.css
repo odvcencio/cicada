@@ -190,7 +190,7 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
 }
 /* Keep the editor and its native controls flush with the workbench.
    A phone already devotes its entire region to a single editor. */
-.shell:not([data-code-split=true]), .shell[data-phone-region=code]:has(.shell-phone-nav [aria-current=page][data-shell-region=code]) {
+.shell:not([data-code-split=true]), .shell[data-score-focused=true] {
 	#studio-code > details > .shell-scroll { padding:0; }
 	#score { padding:0; border:0; margin:0; border-radius:0; background:var(--bg); }
 	#score > .panel-heading { display:none; }

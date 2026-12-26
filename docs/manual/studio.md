@@ -27,7 +27,8 @@ The Library and its Generate section keep their open/closed state through saves,
 **Code** opens across the workbench. The transport stays visible. Choose
 **Back to song** to return to your previous view. **Split view** puts the
 score beside the song. Drag the divider to resize it or choose **Full width**
-to expand it again. Switching views keeps your draft and text selection.
+to expand it again. Studio remembers your choice. Switch views without
+losing your draft, text selection or Undo history.
 
 Click a panel header to collapse it or its rail to reopen it. Below 800 px,
 choose **Code** in the bottom bar. Each region fills the screen.
@@ -42,8 +43,8 @@ Open **Layouts** in the desktop toolbar.
 - **Code** opens the full-width score editor.
 
 Recall these layouts with **Ctrl+Alt+1** through **Ctrl+Alt+4**. On Mac, use
-**Command+Option+1** through **Command+Option+4**. Use **Detail** or click a
-detail tab to open the folded dock.
+**Command+Option+1** through **Command+Option+4**. Repeat the Code shortcut
+to return to the song. Use **Detail** or click a detail tab to reopen the dock.
 
 Set the panes, tabs, and splitter sizes you want, then give the layout a
 name and choose **Save current layout**. Named layouts are available in

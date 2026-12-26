@@ -77,15 +77,67 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 	// per width change, preserving history, draft, selection and scroll.
 	score := workbench.Call("querySelector", "#studio-code > details > .shell-scroll")
 	editorKey := window.Get("Symbol").Call("for", "gosx.editor.native")
+	document := window.Get("document")
+	skip := root.Call("querySelector", "a.skip")
+	phone := window.Get("innerWidth").Int() < 800
+	code, split, current := false, false, ""
+	// On a phone the visible region owns the keyboard, even if the user
+	// has a split layout saved for the desktop.
+	syncWorkspace := func() {
+		region := "center"
+		if phone {
+			region = workspaceAttr(root, "data-phone-region")
+		} else if code && !split {
+			region = "code"
+		}
+		if region == current {
+			return
+		}
+		current = region
+		domSet(root, "data-score-focused", strconv.FormatBool(region == "code"))
+		_ = host.SetSignal("$scoreFocused", region == "code")
+		target := "#studio-" + region
+		if region == "code" {
+			target = "#score"
+		}
+		domSet(skip, "href", target)
+	}
 	lastWidth := 0
+	var focusFrom js.Value
+	var reflow scoreReflow
 	frameFn := js.FuncOf(func(js.Value, []js.Value) any {
 		queued = false
 		if !disposed && score.Get("isConnected").Bool() {
+			narrow := window.Get("innerWidth").Int() < 800
+			if narrow && !phone && code && !split && workspaceAttr(root, "data-phone-region") != "code" {
+				// Keep the document in front when a full editor crosses the
+				// phone breakpoint. A split desktop still defaults to the song.
+				domSet(root, "data-phone-region", "code")
+				url := shellCurrentURL()
+				url.Get("searchParams").Call("set", "region", "code")
+				syncShellLocation(root, url)
+			}
+			crossing := phone != narrow
+			phone = narrow
+			syncWorkspace()
 			width := score.Get("clientWidth").Int()
 			if width > 0 && width != lastWidth {
 				if refresh := window.Get("Reflect").Call("get", window, editorKey); refresh.Type() == js.TypeFunction {
 					refresh.Invoke()
 				}
+				reflow.schedule(document, score, crossing)
+			}
+			if workspacePresent(focusFrom) {
+				// Moving a button out of the layout drops browser focus.
+				// Native focus also scrolls the actual caret into view after
+				// wrapping. Leave a subsequent click or touch keyboard alone.
+				active := document.Get("activeElement")
+				if !phone && width > 0 && (active.Equal(focusFrom) || active.Equal(document.Get("body"))) {
+					if editor := score.Call("querySelector", "#score textarea"); workspacePresent(editor) {
+						editor.Call("focus")
+					}
+				}
+				focusFrom = js.Undefined()
 			}
 			lastWidth = width
 		}
@@ -101,19 +153,21 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 		queued = true
 		frame = window.Call("requestAnimationFrame", frameFn).Int()
 	}
-	skip := root.Call("querySelector", "a.skip")
 	// Paint the same pane state on the server when the shell next loads.
 	rememberPanes := func() {
 		library, libraryErr := enginewasm.ReadSignal[bool](host, "$layout.browserOpen")
-		code, codeErr := enginewasm.ReadSignal[bool](host, "$layout.codeOpen")
+		open, codeErr := enginewasm.ReadSignal[bool](host, "$layout.codeOpen")
 		detail, detailErr := enginewasm.ReadSignal[bool](host, "$layout.detailOpen")
-		split, splitErr := enginewasm.ReadSignal[bool](host, "$layout.codeSplit")
+		beside, splitErr := enginewasm.ReadSignal[bool](host, "$layout.codeSplit")
 		if libraryErr != nil || codeErr != nil || detailErr != nil || splitErr != nil {
 			return
 		}
+		if current != "" && open && (!code || split != beside) && !phone && !domHas(root, "data-layout-recalling") {
+			focusFrom = document.Get("activeElement")
+		}
+		code, split = open, beside
 		domSet(root, "data-detail-collapsed", strconv.FormatBool(!detail))
 		domSet(root, "data-code-split", strconv.FormatBool(split))
-		_ = host.SetSignal("$scoreFocused", code && !split)
 		if !code && workspaceAttr(root, "data-phone-region") == "code" {
 			domSet(root, "data-phone-region", "center")
 			url := shellCurrentURL()
@@ -123,11 +177,7 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 			query.Call("delete", "codeDraft")
 			syncShellLocation(root, url)
 		}
-		if code && !split {
-			domSet(skip, "href", "#score")
-		} else {
-			domSet(skip, "href", "#studio-center")
-		}
+		syncWorkspace()
 		value := map[bool]string{true: "1", false: "0"}
 		js.Global().Get("document").Set("cookie", "cicada_panes="+value[library]+value[code]+value[detail]+value[split]+"; Path=/; Max-Age=31536000; SameSite=Strict")
 	}
@@ -151,6 +201,8 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 		releaseSignals = append(releaseSignals, release)
 	}
 	changed := js.FuncOf(func(js.Value, []js.Value) any { schedule(); return nil })
+	regions := window.Get("MutationObserver").New(changed)
+	regions.Call("observe", root, map[string]any{"attributeFilter": []any{"data-phone-region"}})
 	observer := js.Undefined()
 	if constructor := window.Get("ResizeObserver"); constructor.Type() == js.TypeFunction {
 		observer = constructor.New(changed)
@@ -161,6 +213,8 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 	window.Call("addEventListener", "resize", changed)
 	release := func() {
 		disposed = true
+		regions.Call("disconnect")
+		reflow.cancel()
 		for _, release := range releaseSignals {
 			release()
 		}
