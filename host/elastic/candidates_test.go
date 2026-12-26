@@ -17,7 +17,7 @@ func makeComparison(h int) (correlationReference, []float32, []float32) {
 		b[i] = float64(r[i+151])
 		w[i] = float64(1+i%113) / 115
 	}
-	return prepareReference(a, b, w, h, true), l, r
+	return prepareReference(a, b, w, h), l, r
 }
 
 func TestCandidateParity(t *testing.T) {

@@ -44,7 +44,9 @@ func TestWarpStereoReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sum.Sum(nil))
-	if got != "e7d8e6a1ff72e57bdfca0239100ab64b3c977e5256b5f61349fa4c35b8e10b8a" {
+	// This reference includes the corrected attack and end overlaps.
+	// Counting zero padding as signal used to drop the level at a cut.
+	if got != "7756cd0bc4fd916f7260884e27fb20e457cb0bc1541dfaad54220da6b326b5fe" {
 		t.Fatalf("stereo alignment changed: %s", got)
 	}
 }

@@ -69,6 +69,11 @@ func warpWindow(ctx context.Context, rate int, points warp.Map, from, to int64, 
 	if identity {
 		return copyTracks(ctx, tracks, from, to, solo)
 	}
+	return streamGroup(ctx, c, points, from, to, tracks, solo)
+}
+
+func streamGroup(ctx context.Context, c Config, points warp.Map, from, to int64, tracks []Track, solo int) error {
+	rate := c.Rate
 	// Include the full search on both sides when a high ratio shifts
 	// the center away from an edge, plus one detector window for rounding.
 	lookahead := int64((2*bassRadius+4)*rate/100 + rate/500 + 2)

@@ -19,14 +19,31 @@ type AttackIndex struct {
 	rate, tracks int
 	frames       int64
 	hits         []int64
+	release      releasePeaks
 }
 
 func IndexGroup(ctx context.Context, rate int, frames int64, tracks []Track, limit int) (*AttackIndex, error) {
-	hits, err := DetectGroup(ctx, rate, frames, tracks, limit)
-	if err != nil {
+	if err := validateTracks(tracks, false); err != nil {
 		return nil, err
 	}
-	return &AttackIndex{rate, len(tracks), frames, hits}, nil
+	if rate < 8000 || rate > 192000 || frames < 1 || limit < 1 {
+		return nil, fmt.Errorf("invalid transient analysis input")
+	}
+	d := newDetector(rate, frames, tracks)
+	hits := []int64{}
+	for {
+		frame, ok, err := d.next(ctx, frames)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return &AttackIndex{rate: rate, tracks: len(tracks), frames: frames, hits: hits, release: d.release}, nil
+		}
+		if len(hits) >= limit {
+			return nil, fmt.Errorf("more than %d transients, select a shorter region", limit)
+		}
+		hits = append(hits, frame)
+	}
 }
 
 // Attacks returns a copy in source-frame order.
@@ -66,7 +83,7 @@ func (a *AttackIndex) Prepare(points warp.Map) (*WarpPlan, error) {
 		// One slot per quarter second for ordinary takes. Keep even an
 		// hours-long plan under 512 KiB of checkpoints, shared by all mics.
 		const maxSlots = 16384
-		hop := int64(c.Rate / 100)
+		hop := int64(c.hop())
 		p.interval = max(25, c.TargetFrames/hop/maxSlots+1) * hop
 		p.slots = make([]checkpoint, c.TargetFrames/p.interval)
 		// Retain the alignment of a little over 21 minutes of audio at

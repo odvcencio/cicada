@@ -24,27 +24,11 @@ func Detect(ctx context.Context, rate int, frames int64, read StereoReader, limi
 // arrivals at the earliest onset. Canceling polarities cannot hide a hit.
 // Analysis and rendering use the same detector and merge rule.
 func DetectGroup(ctx context.Context, rate int, frames int64, tracks []Track, limit int) ([]int64, error) {
-	if err := validateTracks(tracks, false); err != nil {
+	index, err := IndexGroup(ctx, rate, frames, tracks, limit)
+	if err != nil {
 		return nil, err
 	}
-	if rate < 8000 || rate > 192000 || frames < 1 || limit < 1 {
-		return nil, fmt.Errorf("invalid transient analysis input")
-	}
-	d := newDetector(rate, frames, tracks)
-	hits := []int64{}
-	for {
-		frame, ok, err := d.next(ctx, frames)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return hits, nil
-		}
-		if len(hits) >= limit {
-			return nil, fmt.Errorf("more than %d transients, select a shorter region", limit)
-		}
-		hits = append(hits, frame)
-	}
+	return index.hits, nil
 }
 
 type onsetState struct {
@@ -62,6 +46,7 @@ type detector struct {
 	left, right         []float32
 	edges               []float64
 	hits                []int64
+	release             releasePeaks
 	index               int
 }
 
@@ -109,6 +94,7 @@ func (d *detector) scan(ctx context.Context, i, n int) error {
 	if err := d.tracks[i].Read(ctx, base, left, right); err != nil {
 		return err
 	}
+	d.release.observe(size, d.frames-base-int64(n), left, right)
 	s := &d.states[i]
 	next, env, edgeEnv, lastL, lastR := s.next, s.env, s.edgeEnv, s.lastL, s.lastR
 	if base == 0 {
@@ -146,6 +132,15 @@ func (d *detector) scan(ctx context.Context, i, n int) error {
 				threshold := max(peak*.12, env*1.5)
 				for i < end && amp(i) < threshold {
 					i++
+				}
+				// A smooth wave can start at a zero crossing, reaching
+				// the threshold several samples into the first window.
+				// Splitting there would stretch that prefix into a gap.
+				// Retain an actual leading silence or a sharp first hit.
+				if base == 0 && start == 0 && i > 0 && i+1 < end &&
+					max(amp(0), amp(1)) > peak*.001 && amp(i+1) > amp(i) &&
+					math.Abs(edges[i+1]-edges[i]) < threshold && float64(i)*edges[i] <= 2*amp(i) {
+					i = 0
 				}
 			} else {
 				threshold := max(edge*.2, edgeEnv*1.75, env*.05)

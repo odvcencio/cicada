@@ -3,6 +3,7 @@ package elastic
 import (
 	"context"
 	"math"
+	"slices"
 	"testing"
 
 	"m31labs.dev/cicada/internal/warp"
@@ -29,8 +30,16 @@ func FuzzWarpSeek(f *testing.F) {
 		hits := make([]float32, n)
 		hits[a%n], hits[b%n] = .8, -.7
 		hits[min(n-1, int(a%n)+18)] = .2
-		want := groupAudio(t, rate, m, 0, m.Duration(), tone, hits)
-		tracks := []Track{{Read: groupSamples(tone)}, {Read: groupSamples(hits)}}
+		wave := tone
+		if x%2 == 0 {
+			wave = slices.Clone(tone)
+			release := 40 + int(z%920)
+			for i := 1; i <= release; i++ {
+				wave[n-i] *= float32(i) / float32(release)
+			}
+		}
+		want := groupAudio(t, rate, m, 0, m.Duration(), wave, hits)
+		tracks := []Track{{Read: groupSamples(wave)}, {Read: groupSamples(hits)}}
 		index, err := IndexGroup(t.Context(), rate, n, tracks, 100)
 		if err != nil {
 			t.Fatal(err)

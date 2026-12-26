@@ -21,6 +21,9 @@ type grainGroup struct {
 	tracks     []Track
 	sums       [limits.NativeMaxTracks]grainSum
 	window     []float64
+	lastSize   [3]int
+	tail       []float64
+	tailSize   int
 	l, r       []float32
 	first, end int64
 	last       [3]int64
@@ -51,7 +54,34 @@ func (g *grainGroup) reset() {
 	}
 }
 
-func (g *grainGroup) add(ctx context.Context, i int, pos int64) error {
+func (g *grainGroup) size(pos int64) int {
+	n := len(g.window)
+	if g.end-pos >= int64(n) {
+		return n
+	}
+	return max(n/4, int(g.end-pos))
+}
+
+// Scale the smooth window to the samples that actually exist. Merely
+// truncating it can drop a large contribution on a single frame.
+func (g *grainGroup) weights(size int) []float64 {
+	if size == len(g.window) {
+		return g.window
+	}
+	if g.tailSize != size {
+		if g.tail == nil {
+			g.tail = make([]float64, len(g.window))
+		}
+		for i := range size {
+			g.tail[i] = g.window[(2*i+1)*len(g.window)/(2*size)]
+		}
+		clear(g.tail[size:])
+		g.tailSize = size
+	}
+	return g.tail
+}
+
+func (g *grainGroup) add(ctx context.Context, i int, pos int64, size int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -68,7 +98,8 @@ func (g *grainGroup) add(ctx context.Context, i int, pos int64) error {
 		}
 	}
 	s := &g.sums[i]
-	if !overlap(s.left, l, g.window) || !overlap(s.right, r, g.window) {
+	w := g.weights(size)
+	if !overlap(s.left, l, w) || !overlap(s.right, r, w) {
 		return fmt.Errorf("elastic source contains non-finite PCM")
 	}
 	s.done++
@@ -85,8 +116,8 @@ func (g *grainGroup) restore(ctx context.Context, i int) error {
 	if s.done < g.steps {
 		missing := min(g.steps-s.done, int64(len(g.last)))
 		s.done = g.steps - missing
-		for _, pos := range g.last[int64(len(g.last))-missing:] {
-			if err := g.add(ctx, i, pos); err != nil {
+		for j := len(g.last) - int(missing); j < len(g.last); j++ {
+			if err := g.add(ctx, i, g.last[j], g.lastSize[j]); err != nil {
 				return err
 			}
 		}

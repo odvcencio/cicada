@@ -51,13 +51,25 @@ func Render(ctx context.Context, c Config, read Reader, write Writer) error {
 	if read == nil || write == nil {
 		return fmt.Errorf("elastic audio needs PCM readers and writers")
 	}
+	// Use the same onset and phase decisions for a vocal print as for
+	// the same recording placed on a mono track in Studio.
 	tracks := []Track{{
-		Read:  func(ctx context.Context, at int64, l, r []float32) error { return read(ctx, at, l) },
-		Write: func(ctx context.Context, at int64, l, r []float32) error { return write(ctx, at, l) },
+		Read: func(ctx context.Context, at int64, l, r []float32) error {
+			if err := read(ctx, at, l); err != nil {
+				return err
+			}
+			copy(r, l)
+			return nil
+		},
+		Write: func(ctx context.Context, at int64, l, _ []float32) error { return write(ctx, at, l) },
 	}}
 	for _, a := range c.Anchors {
 		if a.Source != a.Target {
-			return render(ctx, c, tracks, nil, 0, c.TargetFrames, -1)
+			points := make(warp.Map, len(c.Anchors))
+			for i, p := range c.Anchors {
+				points[i] = warp.Point(p)
+			}
+			return streamGroup(ctx, c, points, 0, c.TargetFrames, tracks, -1)
 		}
 	}
 	return copyTracks(ctx, tracks, 0, c.TargetFrames, -1)
@@ -80,13 +92,15 @@ func WarpWindow(ctx context.Context, rate int, points warp.Map, from, to int64, 
 	return WarpGroupWindow(ctx, rate, points, from, to, []Track{{Read: read, Write: write}})
 }
 
+// Leave room for a complete phase search on short sustained notes.
+// A pair of 10 ms hops would consume most of a 30 ms bass sample.
+func (c Config) hop() int {
+	return int(max(int64(c.Rate/500), min(c.SourceFrames/12, int64(c.Rate/100))))
+}
+
 func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor, from, limit int64, solo int) error {
-	stereo := cursor != nil
-	hop := max(32, c.Rate/100)
-	grain, maxSearch := 4*hop, hop
-	if stereo {
-		maxSearch = bassRadius * hop
-	}
+	hop, maxSearch := c.hop(), bassRadius*(c.Rate/100)
+	grain := 4 * hop
 	weight := make([]float64, grain)
 	window, buf := make([]float64, grain), make([]float32, grain+2*maxSearch)
 	bufR := make([]float32, len(buf))
@@ -96,25 +110,21 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 		window[i] = s * s
 	}
 	anchor := 1
-	boundary := Anchor{}
-	if stereo {
-		var err error
-		boundary, err = cursor.seek(ctx, from)
-		if err != nil {
-			return err
-		}
+	boundary, err := cursor.seek(ctx, from)
+	if err != nil {
+		return err
 	}
 	at := boundary.Target
-	var plan *WarpPlan
+	plan := cursor.plan
 	var resume checkpoint
 	var group grainGroup
+	var release releaseCurve
 	group.init(tracks, window, buf, bufR, solo)
 	firstTrack, endTrack := 0, len(tracks)
 	if solo >= 0 {
 		firstTrack, endTrack = solo, solo+1
 	}
-	if stereo && cursor.plan != nil {
-		plan = cursor.plan
+	if plan != nil {
 		resume = plan.resume(at, from)
 		if resume.at > 0 {
 			at = resume.at - 3*int64(hop)
@@ -124,25 +134,24 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		end := Anchor{c.SourceFrames, c.TargetFrames}
-		if stereo {
-			// A compressed hop can cross more than an entire search window.
-			// Resolve any attacks in that interval before choosing the grain.
-			through := max(cursor.points.Source(at)+cursor.ahead, cursor.points.Source(min(at+int64(hop), limit))+1)
-			for {
-				var err error
-				end, err = cursor.peek(ctx, through)
-				if err != nil {
-					return err
-				}
-				if end.Target > at {
-					break
-				}
-				boundary = end
-				cursor.held = Anchor{}
-				group.reset()
-				clear(weight)
-			}
+		// A compressed hop can cross more than an entire search window.
+		// Finish measuring the release before any part of this hop needs
+		// it, even when the detector has not reached the last block yet.
+		next := cursor.points.Source(min(at+int64(hop), limit))
+		through := max(cursor.points.Source(at)+cursor.ahead, next+1)
+		if c.SourceFrames-next <= int64(releaseBins*(c.Rate/500))+1 {
+			through = c.SourceFrames
+		}
+		end, err := cursor.peek(ctx, through)
+		for err == nil && end.Target <= at {
+			boundary = end
+			cursor.held = Anchor{}
+			group.reset()
+			clear(weight)
+			end, err = cursor.peek(ctx, through)
+		}
+		if err != nil {
+			return err
 		}
 		group.first, group.end = boundary.Source, end.Source
 		for anchor < len(c.Anchors)-1 && at >= c.Anchors[anchor].Target {
@@ -162,13 +171,14 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 			pos = cached
 		} else {
 			var err error
-			pos, guide, err = group.align(ctx, c.Rate, stereo, at, a, b, boundary, end, weight)
+			pos, guide, err = group.align(ctx, c.Rate, at, a, b, boundary, end, weight)
 			if err != nil {
 				return err
 			}
 			plan.rememberChoice(at, int64(hop), pos)
 		}
-		for j, w := range window {
+		size := group.size(pos)
+		for j, w := range group.weights(size) {
 			weight[j] += w
 		}
 		n := int(min(int64(hop), end.Target-at, limit-at))
@@ -179,8 +189,26 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 					if err := group.restore(ctx, i); err != nil {
 						return err
 					}
-					if err := group.add(ctx, i, pos); err != nil {
+					if err := group.add(ctx, i, pos, size); err != nil {
 						return err
+					}
+				}
+			}
+			if end.Target == c.TargetFrames && b.Target == end.Target {
+				left := end.Target - at
+				scale := float64(b.Source-a.Source) / float64(b.Target-a.Target)
+				if float64(left-int64(n))*scale < float64(releaseBins*(c.Rate/500)) {
+					if !release.checked {
+						var peaks *releasePeaks
+						if plan != nil {
+							peaks = &plan.index.release
+						} else {
+							peaks = &cursor.detector.release
+						}
+						release.prepare(peaks, end.Source-max(boundary.Source, a.Source), c.Rate, hop)
+					}
+					if release.sum != nil {
+						release.apply(&group, pos, left, scale, weight[:n])
 					}
 				}
 			}
@@ -200,6 +228,7 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 		if n == hop {
 			group.steps++
 			group.last[0], group.last[1], group.last[2] = group.last[1], group.last[2], pos
+			group.lastSize[0], group.lastSize[1], group.lastSize[2] = group.lastSize[1], group.lastSize[2], size
 			if plan != nil && (at-boundary.Target)%plan.interval == 0 {
 				plan.remember(at, group.last)
 			}
@@ -212,7 +241,7 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 
 // align searches the active guide and accumulates its winning grain
 // directly from the search buffer, so the source is read only once.
-func (group *grainGroup) align(ctx context.Context, rate int, stereo bool, at int64, a, b, boundary, end Anchor, weight []float64) (int64, int, error) {
+func (group *grainGroup) align(ctx context.Context, rate int, at int64, a, b, boundary, end Anchor, weight []float64) (int64, int, error) {
 	grain := len(group.window)
 	hop, maxSearch := grain/4, (len(group.l)-grain)/2
 	guide, err := group.guide(ctx)
@@ -224,8 +253,8 @@ func (group *grainGroup) align(ctx context.Context, rate int, stereo bool, at in
 	if at == boundary.Target {
 		expected = boundary.Source
 	}
-	search := hop
-	if stereo && at > boundary.Target && bassOverlap(rate, acc[:grain-hop], accR, weight) {
+	search := rate / 100
+	if at > boundary.Target && bassOverlap(rate, acc[:grain-hop], accR, weight) {
 		search = maxSearch
 	}
 	// At slow playback rates a search centered on the last few
@@ -237,6 +266,15 @@ func (group *grainGroup) align(ctx context.Context, rate int, stereo bool, at in
 		if low <= high {
 			expected = max(low, min(high, expected))
 		}
+	}
+	latest := end.Source - 1
+	if at > boundary.Target {
+		// Keep a hop for the current output and another for the
+		// transition to the next grain.
+		available := end.Source - boundary.Source - 1
+		need := min(int64(2*hop), available)
+		latest = end.Source - need
+		expected = min(expected, max(boundary.Source+1, latest-int64(search)))
 	}
 	cache, cacheR := group.l[:grain+2*search], group.r[:grain+2*search]
 	base := expected - int64(search)
@@ -255,21 +293,21 @@ func (group *grainGroup) align(ctx context.Context, rate int, stereo bool, at in
 		return 0, 0, err
 	}
 	best, bestScore := search, math.Inf(-1)
-	minimum := boundary.Source
-	if stereo {
-		minimum++
-	}
+	minimum := boundary.Source + 1
 	if at > boundary.Target {
 		// The last hop holds the previous output. Reuse it for the
 		// normalized reference until overlap emits the next block.
-		ref := prepareReference(acc, accR, weight, hop, stereo)
+		// Compare the same number of real samples for every candidate.
+		// Including the padding biases pitch on short notes.
+		available := end.Source - min(latest, base+int64(2*search))
+		ref := prepareReference(acc, accR, weight[:min(int64(len(weight)), available)], hop)
 		scan := func(lo, hi, step int) {
 			start := max(0, lo)
-			last := int(min(int64(min(2*search, hi)), max(-1, end.Source-base-1)))
+			last := int(min(int64(min(2*search, hi)), max(-1, latest-base)))
 			for start <= last && base+int64(start) < minimum {
 				start += step
 			}
-			if stereo && ref.power != 0 {
+			if ref.power != 0 {
 				for start+3*step <= last {
 					scores := ref.scores4(cache, cacheR, start, step, search)
 					for _, v := range scores {
@@ -287,7 +325,7 @@ func (group *grainGroup) align(ctx context.Context, rate int, stereo bool, at in
 			}
 		}
 		step := max(1, rate/3000)
-		if search > hop {
+		if search > rate/100 {
 			// The wider search needs the same number of coarse probes.
 			scan(0, 2*search, bassRadius*step)
 			scan(best-bassRadius*step, best+bassRadius*step, step)
@@ -298,7 +336,8 @@ func (group *grainGroup) align(ctx context.Context, rate int, stereo bool, at in
 	}
 	// Only the guide needs a search. Each follower reads exactly
 	// the chosen grain with the same zero padding at both ends.
-	if !overlap(acc, cache[best:], group.window) || !overlap(accR, cacheR[best:], group.window) {
+	w := group.weights(group.size(base + int64(best)))
+	if !overlap(acc, cache[best:], w) || !overlap(accR, cacheR[best:], w) {
 		return 0, 0, fmt.Errorf("elastic source contains non-finite PCM")
 	}
 	group.sums[guide].done++

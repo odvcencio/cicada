@@ -9,24 +9,25 @@ type correlationReference struct {
 	power float64
 }
 
-func prepareReference(l, r, weight []float64, hop int, stereo bool) correlationReference {
-	overlap := len(weight) - hop
-	samples := (overlap + 3) / 4
+func prepareReference(l, r, weight []float64, hop int) correlationReference {
+	overlap := len(l) - hop
+	samples := (min(overlap, len(weight)) + 3) / 4
 	ref := correlationReference{l: l[overlap : overlap+samples]}
-	if stereo {
-		ref.r = r[overlap : overlap+samples]
-	}
+	ref.r = r[overlap : overlap+samples]
 	for i := 0; i < samples; i++ {
 		j := i * 4
-		// Every compared sample has at least the previous hop's window.
+		// A grain ending at an attack may not cover the full overlap.
+		if weight[j] == 0 {
+			ref.l = ref.l[:i]
+			ref.r = ref.r[:i]
+			break
+		}
 		x := l[j] / weight[j]
 		ref.l[i] = x
 		ref.power += float64(x * x)
-		if stereo {
-			x = r[j] / weight[j]
-			ref.r[i] = x
-			ref.power += float64(x * x)
-		}
+		x = r[j] / weight[j]
+		ref.r[i] = x
+		ref.power += float64(x * x)
 	}
 	return ref
 }
@@ -37,22 +38,9 @@ func (ref correlationReference) score(left, right []float32, start, search int) 
 	}
 	var dot, y2 float64
 	l := left[start:]
-	if ref.r == nil {
-		for i, x := range ref.l {
-			y := float64(l[i*4])
-			dot += float64(x * y)
-			y2 += float64(y * y)
-		}
-	} else {
-		r := right[start:]
-		for i, x := range ref.l {
-			y := float64(l[i*4])
-			dot += float64(x * y)
-			y2 += float64(y * y)
-			z := float64(r[i*4])
-			dot += float64(ref.r[i] * z)
-			y2 += float64(z * z)
-		}
+	r := right[start:]
+	for i, x := range ref.l {
+		dot, y2 = addStereo(dot, y2, x, ref.r[i], l[i*4], r[i*4])
 	}
 	return ref.match(dot, y2, start, search)
 }
