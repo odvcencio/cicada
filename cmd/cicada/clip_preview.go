@@ -195,16 +195,19 @@ func (p *clipPreview) writeWAV(ctx context.Context, dst *previewSink) error {
 	if d.Mix {
 		previewMix(tracks, out)
 	} else {
-		for i := range tracks {
-			tracks[i].Write = func(context.Context, int64, []float32, []float32) error { return nil }
-		}
 		tracks[p.solo].Write = func(_ context.Context, _ int64, l, r []float32) error { return out.WriteFrames(l, r) }
 	}
 	var err error
-	if p.plan != nil {
-		err = p.plan.Render(ctx, d.PlaybackFrame, d.PlaybackFrame+d.Frames, tracks)
-	} else {
-		err = elastic.WarpGroupWindow(ctx, d.Rate, p.points, d.PlaybackFrame, d.PlaybackFrame+d.Frames, tracks)
+	from, to := d.PlaybackFrame, d.PlaybackFrame+d.Frames
+	switch {
+	case p.plan != nil && d.Mix:
+		err = p.plan.Render(ctx, from, to, tracks)
+	case p.plan != nil:
+		err = p.plan.RenderSolo(ctx, from, to, tracks, p.solo)
+	case d.Mix:
+		err = elastic.WarpGroupWindow(ctx, d.Rate, p.points, from, to, tracks)
+	default:
+		err = elastic.WarpSoloWindow(ctx, d.Rate, p.points, from, to, tracks, p.solo)
 	}
 	if err != nil {
 		return err

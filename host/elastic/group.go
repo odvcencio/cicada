@@ -3,7 +3,6 @@ package elastic
 import (
 	"context"
 	"fmt"
-	"math"
 
 	"m31labs.dev/cicada/internal/warp"
 	"m31labs.dev/cicada/kernel/limits"
@@ -34,7 +33,30 @@ func validateTracks(tracks []Track, output bool) error {
 // offset, one window, and one set of transient boundaries. Only the overlap
 // and the input samples depend on the track count.
 func WarpGroupWindow(ctx context.Context, rate int, points warp.Map, from, to int64, tracks []Track) error {
-	if err := validateTracks(tracks, true); err != nil {
+	return warpWindow(ctx, rate, points, from, to, tracks, -1)
+}
+
+// WarpSoloWindow emits just one member of a phase-locked group. The other
+// tracks need readers, but no writers. Detection still spans all inputs.
+func WarpSoloWindow(ctx context.Context, rate int, points warp.Map, from, to int64, tracks []Track, solo int) error {
+	if solo < 0 {
+		return fmt.Errorf("choose a recording in the group")
+	}
+	return warpWindow(ctx, rate, points, from, to, tracks, solo)
+}
+
+func validateOutput(tracks []Track, solo int) error {
+	if err := validateTracks(tracks, solo < 0); err != nil {
+		return err
+	}
+	if solo >= 0 && (solo >= len(tracks) || tracks[solo].Write == nil) {
+		return fmt.Errorf("choose a recording in the group with a PCM writer")
+	}
+	return nil
+}
+
+func warpWindow(ctx context.Context, rate int, points warp.Map, from, to int64, tracks []Track, solo int) error {
+	if err := validateOutput(tracks, solo); err != nil {
 		return err
 	}
 	c, identity, err := warpConfig(rate, points)
@@ -45,14 +67,14 @@ func WarpGroupWindow(ctx context.Context, rate int, points warp.Map, from, to in
 		return fmt.Errorf("choose a preview window inside the warped clip")
 	}
 	if identity {
-		return copyTracks(ctx, tracks, from, to)
+		return copyTracks(ctx, tracks, from, to, solo)
 	}
 	// Include the full search on both sides when a high ratio shifts
 	// the center away from an edge, plus one detector window for rounding.
 	lookahead := int64((2*bassRadius+4)*rate/100 + rate/500 + 2)
 	through := min(c.SourceFrames, points.Source(to)+lookahead)
 	cursor := attackCursor{detector: newDetector(rate, through, tracks), points: points, ahead: lookahead}
-	return render(ctx, c, tracks, &cursor, from, to)
+	return render(ctx, c, tracks, &cursor, from, to, solo)
 }
 
 func warpConfig(rate int, points warp.Map) (Config, bool, error) {
@@ -71,7 +93,10 @@ func warpConfig(rate int, points warp.Map) (Config, bool, error) {
 	return c, identity, nil
 }
 
-func copyTracks(ctx context.Context, tracks []Track, from, to int64) error {
+func copyTracks(ctx context.Context, tracks []Track, from, to int64, solo int) error {
+	if solo >= 0 {
+		tracks = tracks[solo : solo+1]
+	}
 	block := make([]float32, 8192)
 	for at := from; at < to; {
 		n := min(4096, to-at)
@@ -157,29 +182,4 @@ func (c *attackCursor) seek(ctx context.Context, from int64) (Anchor, error) {
 		boundary = end
 		c.held = Anchor{}
 	}
-}
-
-// guideIndex uses the chosen track when it is audible. If it goes silent
-// (for example between drum hits), the strongest remaining microphone
-// provides a phase reference for the same shared grain.
-func guideIndex(samples []float64, grain, tracks int) int {
-	if tracks == 1 {
-		return 0
-	}
-	best, level := 0, 0.0
-	for i := range tracks {
-		l := samples[i*2*grain:][:grain]
-		r := samples[(i*2+1)*grain:][:grain]
-		peak := 0.0
-		for j := 0; j < grain*3/4; j += max(1, grain/128) {
-			peak = max(peak, math.Abs(l[j]), math.Abs(r[j]))
-		}
-		if i == 0 && peak > 1e-4 {
-			return 0
-		}
-		if peak > level {
-			level, best = peak, i
-		}
-	}
-	return best
 }

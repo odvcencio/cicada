@@ -36,37 +36,54 @@ func (s *WAVSource) RegionReader(c project.Clip) elastic.StereoReader {
 // A page tag is published only after a successful decode. Readers are
 // owned by one render, so no lock is needed on hits or eviction.
 func cacheRegion(rate int, frames int64, read elastic.StereoReader) elastic.StereoReader {
-	const size = 1024
+	const size = regionPage
 	count := max(1, min(int64((rate/4+size-1)/size), 1+(frames-1)/size))
-	tags := make([]int64, count)
-	pcm := make([]float32, count*2*size)
-	return func(ctx context.Context, at int64, l, r []float32) error {
-		if len(l) != len(r) || at < 0 || at > frames || int64(len(l)) > frames-at {
-			return fmt.Errorf("read outside clip region")
+	c := &regionCache{frames: frames, count: count, read: read}
+	return c.readFrames
+}
+
+const regionPage = 1024
+
+type regionCache struct {
+	frames, count int64
+	read          elastic.StereoReader
+	tags          []int64
+	pcm           []float32
+}
+
+func (c *regionCache) readFrames(ctx context.Context, at int64, l, r []float32) error {
+	const size = regionPage
+	frames, count := c.frames, c.count
+	if len(l) != len(r) || at < 0 || at > frames || int64(len(l)) > frames-at {
+		return fmt.Errorf("read outside clip region")
+	}
+	// A solo preview can leave most microphones idle.
+	if c.pcm == nil && len(l) > 0 {
+		c.tags = make([]int64, count)
+		c.pcm = make([]float32, count*2*size)
+	}
+	for len(l) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		for len(l) > 0 {
-			if err := ctx.Err(); err != nil {
+		page, off := at/size, at%size
+		index := page % count
+		n := min(size, frames-page*size)
+		block := c.pcm[index*2*size:]
+		left, right := block[:n], block[size:size+n]
+		if c.tags[index] != page+1 {
+			c.tags[index] = 0
+			if err := c.read(ctx, page*size, left, right); err != nil {
 				return err
 			}
-			page, off := at/size, at%size
-			index := page % count
-			n := min(size, frames-page*size)
-			block := pcm[index*2*size:]
-			left, right := block[:n], block[size:size+n]
-			if tags[index] != page+1 {
-				tags[index] = 0
-				if err := read(ctx, page*size, left, right); err != nil {
-					return err
-				}
-				tags[index] = page + 1
-			}
-			take := copy(l, left[off:])
-			copy(r, right[off:])
-			l, r = l[take:], r[take:]
-			at += int64(take)
+			c.tags[index] = page + 1
 		}
-		return ctx.Err()
+		take := copy(l, left[off:])
+		copy(r, right[off:])
+		l, r = l[take:], r[take:]
+		at += int64(take)
 	}
+	return ctx.Err()
 }
 
 // WarpInput identifies an immutable recording and its playback region.

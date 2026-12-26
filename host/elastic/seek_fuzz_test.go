@@ -39,7 +39,7 @@ func FuzzWarpSeek(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for phase := range 3 {
+		for phase := range 5 {
 			start, end := from, to
 			if phase == 1 {
 				start, end = 0, m.Duration()
@@ -59,9 +59,17 @@ func FuzzWarpSeek(f *testing.F) {
 					return nil
 				}
 			}
-			if phase == 0 {
+			switch phase {
+			case 0:
 				err = WarpGroupWindow(t.Context(), rate, m, start, end, tracks)
-			} else {
+			case 3, 4:
+				solo := phase - 3
+				err = p.RenderSolo(t.Context(), start, end, tracks, solo)
+				if written[1-solo] != start {
+					t.Fatalf("unselected microphone received samples")
+				}
+				written[1-solo] = end
+			default:
 				err = p.Render(t.Context(), start, end, tracks)
 			}
 			if err != nil || written[0] != end || written[1] != end {

@@ -57,10 +57,10 @@ func Render(ctx context.Context, c Config, read Reader, write Writer) error {
 	}}
 	for _, a := range c.Anchors {
 		if a.Source != a.Target {
-			return render(ctx, c, tracks, nil, 0, c.TargetFrames)
+			return render(ctx, c, tracks, nil, 0, c.TargetFrames, -1)
 		}
 	}
-	return copyTracks(ctx, tracks, 0, c.TargetFrames)
+	return copyTracks(ctx, tracks, 0, c.TargetFrames, -1)
 }
 
 // Warp uses a single grain position for both channels, preserving the stereo
@@ -80,14 +80,14 @@ func WarpWindow(ctx context.Context, rate int, points warp.Map, from, to int64, 
 	return WarpGroupWindow(ctx, rate, points, from, to, []Track{{Read: read, Write: write}})
 }
 
-func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor, from, limit int64) error {
+func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor, from, limit int64, solo int) error {
 	stereo := cursor != nil
 	hop := max(32, c.Rate/100)
 	grain, maxSearch := 4*hop, hop
 	if stereo {
 		maxSearch = bassRadius * hop
 	}
-	samples, weight := make([]float64, 2*grain*len(tracks)), make([]float64, grain)
+	weight := make([]float64, grain)
 	window, buf := make([]float64, grain), make([]float32, grain+2*maxSearch)
 	bufR := make([]float32, len(buf))
 	output, outputR := make([]float32, hop), make([]float32, hop)
@@ -106,7 +106,12 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 	}
 	at := boundary.Target
 	var resume checkpoint
-	var last [3]int64
+	var group grainGroup
+	group.init(tracks, window, buf, bufR, solo)
+	firstTrack, endTrack := 0, len(tracks)
+	if solo >= 0 {
+		firstTrack, endTrack = solo, solo+1
+	}
 	if stereo && cursor.plan != nil {
 		resume = cursor.plan.resume(at, from)
 		if resume.at > 0 {
@@ -133,13 +138,16 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 				}
 				boundary = end
 				cursor.held = Anchor{}
-				clear(samples)
+				group.reset()
 				clear(weight)
 			}
 		}
-		guide := guideIndex(samples, grain, len(tracks))
-		acc := samples[guide*grain*2:][:grain]
-		accR := samples[(guide*2+1)*grain:][:grain]
+		group.first, group.end = boundary.Source, end.Source
+		guide, err := group.guide(ctx)
+		if err != nil {
+			return err
+		}
+		acc, accR := group.sums[guide].left, group.sums[guide].right
 		for anchor < len(c.Anchors)-1 && at >= c.Anchors[anchor].Target {
 			anchor++
 		}
@@ -228,37 +236,27 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 		if !overlap(acc, cache[best:], window) || !overlap(accR, cacheR[best:], window) {
 			return fmt.Errorf("elastic source contains non-finite PCM")
 		}
+		group.sums[guide].done++
 		for j, w := range window {
 			weight[j] += w
 		}
 		pos := base + int64(best)
-		for i, t := range tracks {
-			if i == guide {
-				continue
-			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			l, r := buf[:grain], bufR[:grain]
-			lo, hi := max(boundary.Source, pos), min(end.Source, pos+int64(grain))
-			if lo > pos || hi < pos+int64(grain) {
-				clear(l)
-				clear(r)
-			}
-			if hi > lo {
-				if err := t.Read(ctx, lo, l[lo-pos:hi-pos], r[lo-pos:hi-pos]); err != nil {
-					return err
-				}
-			}
-			if !overlap(samples[i*2*grain:][:grain], l, window) || !overlap(samples[(i*2+1)*grain:][:grain], r, window) {
-				return fmt.Errorf("elastic source contains non-finite PCM")
-			}
-		}
 		n := int(min(int64(hop), end.Target-at, limit-at))
 		skip := int(min(int64(n), max(0, from-at)))
-		for i, t := range tracks {
-			l, r := samples[(i*2+1)*grain-hop:][:hop], samples[(i*2+2)*grain-hop:][:hop]
-			if skip < n {
+		if skip < n {
+			for i := firstTrack; i < endTrack; i++ {
+				if i != guide {
+					if err := group.restore(ctx, i); err != nil {
+						return err
+					}
+					if err := group.add(ctx, i, pos); err != nil {
+						return err
+					}
+				}
+			}
+			for i := firstTrack; i < endTrack; i++ {
+				s := &group.sums[i]
+				l, r := s.left[grain-hop:], s.right[grain-hop:]
 				for j := skip; j < n; j++ {
 					output[j] = float32(l[j] / weight[j])
 					outputR[j] = float32(r[j] / weight[j])
@@ -266,16 +264,17 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if err := t.Write(ctx, at+int64(skip), output[skip:n], outputR[skip:n]); err != nil {
+				if err := tracks[i].Write(ctx, at+int64(skip), output[skip:n], outputR[skip:n]); err != nil {
 					return err
 				}
 			}
 		}
 		at += int64(n)
-		if stereo && cursor.plan != nil && n == hop {
-			last[0], last[1], last[2] = last[1], last[2], pos
-			if (at-boundary.Target)%cursor.plan.interval == 0 {
-				cursor.plan.remember(at, last)
+		if n == hop {
+			group.steps++
+			group.last[0], group.last[1], group.last[2] = group.last[1], group.last[2], pos
+			if stereo && cursor.plan != nil && (at-boundary.Target)%cursor.plan.interval == 0 {
+				cursor.plan.remember(at, group.last)
 			}
 		}
 		copy(weight, weight[hop:])

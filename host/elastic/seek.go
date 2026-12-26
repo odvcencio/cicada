@@ -72,7 +72,20 @@ func (a *AttackIndex) Prepare(points warp.Map) (*WarpPlan, error) {
 
 // Render writes [from,to) in absolute playback frames.
 func (p *WarpPlan) Render(ctx context.Context, from, to int64, tracks []Track) error {
-	if err := validateTracks(tracks, true); err != nil {
+	return p.render(ctx, from, to, tracks, -1)
+}
+
+// RenderSolo uses the group's analysis and grain choices but writes only
+// the selected zero-based track. Pass the original readers in index order.
+func (p *WarpPlan) RenderSolo(ctx context.Context, from, to int64, tracks []Track, solo int) error {
+	if solo < 0 {
+		return fmt.Errorf("choose a recording in the group")
+	}
+	return p.render(ctx, from, to, tracks, solo)
+}
+
+func (p *WarpPlan) render(ctx context.Context, from, to int64, tracks []Track, solo int) error {
+	if err := validateOutput(tracks, solo); err != nil {
 		return err
 	}
 	if len(tracks) != p.index.tracks {
@@ -85,10 +98,10 @@ func (p *WarpPlan) Render(ctx context.Context, from, to int64, tracks []Track) e
 		return err
 	}
 	if p.identity {
-		return copyTracks(ctx, tracks, from, to)
+		return copyTracks(ctx, tracks, from, to, solo)
 	}
 	cursor := attackCursor{plan: p, points: p.points}
-	return render(ctx, p.config, tracks, &cursor, from, to)
+	return render(ctx, p.config, tracks, &cursor, from, to, solo)
 }
 
 // The first hit mapped to each playback frame owns it. Skip all its

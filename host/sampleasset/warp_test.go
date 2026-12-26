@@ -69,6 +69,73 @@ func BenchmarkWarpFiles(b *testing.B) {
 	}
 }
 
+// Benchmark a group after Studio has analyzed it. Keep the verified handles,
+// but start each request with empty PCM caches. The guide is a continuous
+// tone, and the last microphone is selected for solo playback.
+func BenchmarkWarpAudition(b *testing.B) {
+	const rate = 48000
+	dir := b.TempDir()
+	asset := makeWarpFixture(b, dir, rate, rate+2000)
+	m := warp.Map{{}, {Source: rate, Target: rate * 3 / 2}}
+	for _, count := range []int{2, 8, 32, 64} {
+		b.Run(fmt.Sprintf("%d", count), func(b *testing.B) {
+			tracks := make([]elastic.Track, count)
+			sources := make([]*WAVSource, count)
+			for i := range sources {
+				s, err := OpenStream(dir, asset)
+				if err != nil {
+					b.Fatal(err)
+				}
+				defer s.Close()
+				sources[i] = s
+				tracks[i].Write = func(context.Context, int64, []float32, []float32) error { return nil }
+			}
+			reset := func() {
+				for i, s := range sources {
+					tracks[i].Read = s.RegionReader(project.Clip{StartFrame: 413, EndFrame: 413 + rate})
+				}
+			}
+			reset()
+			index, err := elastic.IndexGroup(b.Context(), rate, rate, tracks, 1000)
+			if err != nil {
+				b.Fatal(err)
+			}
+			p, err := index.Prepare(m)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if err := p.Render(b.Context(), 0, m.Duration(), tracks); err != nil {
+				b.Fatal(err)
+			}
+			for _, mode := range []string{"fresh-solo", "repeat-solo", "seek-solo", "repeat-all"} {
+				b.Run(mode, func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						reset()
+						plan, from := p, int64(0)
+						if mode == "fresh-solo" {
+							plan, err = index.Prepare(m)
+							if err != nil {
+								b.Fatal(err)
+							}
+						} else if mode == "seek-solo" {
+							from = m.Duration() - 4096
+						}
+						if mode == "repeat-all" {
+							err = plan.Render(b.Context(), from, m.Duration(), tracks)
+						} else {
+							err = plan.RenderSolo(b.Context(), from, m.Duration(), tracks, count-1)
+						}
+						if err != nil {
+							b.Fatal(err)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestWarpRegionDecodeCache(t *testing.T) {
 	const rate = 48000
 	const frames = rate*3 + 37

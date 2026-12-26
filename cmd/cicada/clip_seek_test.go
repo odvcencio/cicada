@@ -102,6 +102,16 @@ func TestClipSeekIndex(t *testing.T) {
 	if b := renderSeek(t, s, crop); !bytes.Equal(b[44:], want[44+8*at:44+8*(at+n)]) {
 		t.Fatal("late preview diverged")
 	}
+	// The same grain plan must survive switching from a mix to either
+	// microphone, even when the request starts in the middle of a grain.
+	for _, name := range []string{"room", "close"} {
+		solo := crop
+		solo.Mix, solo.Solo = false, name
+		reference := renderSeek(t, &studio{path: s.path}, solo)
+		if b := renderSeek(t, s, solo); initial.plan != plan || !bytes.Equal(b, reference) {
+			t.Fatalf("solo %s diverged from the playback slice", name)
+		}
+	}
 	full.Map = "off"
 	renderSeek(t, s, full)
 	if initial.plan != plan {
@@ -154,6 +164,12 @@ func TestClipSeekIndex(t *testing.T) {
 	if w.Code != 422 || !bytes.Contains(w.Body.Bytes(), []byte("CICADA-ASSET-HASH")) {
 		t.Fatalf("changed preview %d %.140s", w.Code, w.Body.Bytes())
 	}
+	crop.Mix, crop.Solo = false, "room"
+	w = httptest.NewRecorder()
+	s.clipPreview(w, httptest.NewRequest("POST", "/api/clip/preview", bytes.NewReader(mustMarshal(crop))))
+	if w.Code != 422 || !bytes.Contains(w.Body.Bytes(), []byte("CICADA-ASSET-HASH")) {
+		t.Fatalf("ignored changed guide during solo %d %.140s", w.Code, w.Body.Bytes())
+	}
 	w = httptest.NewRecorder()
 	s.clipTransients(w, httptest.NewRequest("GET", "/api/clip/transients?clip=room&overview=1", nil))
 	if w.Code != 422 || !bytes.Contains(w.Body.Bytes(), []byte("CICADA-ASSET-HASH")) {
@@ -168,7 +184,7 @@ func TestClipSeekConcurrent(t *testing.T) {
 	for i := range 4 {
 		wg.Go(func() {
 			at := int64(30000 + i*151)
-			in := clipPreviewInput{Clip: "close", Mix: true, Revision: d.Revision, SourceRevision: d.SourceRevision, FromPlaybackFrame: &at}
+			in := clipPreviewInput{Clip: "close", Mix: i < 2, Revision: d.Revision, SourceRevision: d.SourceRevision, FromPlaybackFrame: &at}
 			if i%2 == 0 {
 				in.Map = "48000:82000"
 			}
