@@ -167,14 +167,18 @@ every Studio surface.
    Shift for one frame. Delete releases a pin. The green waveform follows
    the draft timing. The gray waveform shows the original region.
 3. To align several hits, set **Grid** and **Strength** and choose
-   **Preview snap**. The grid starts at the clip start and uses the initial
-   song tempo. Pinned markers stay put. A skipped hit follows the line
-   between neighboring pins. To change the duration, enter **Beats** and
-   choose **Fit length**. For exact edits, enter [frame pairs](agents.md#warp-a-clip-without-rewriting-its-audio).
-4. Choose **Save warp**. One Undo restores the previous map. The recording
+   **Preview snap**. Arrange follows the selected placement's offset, bar
+   lines and tempo steps. In Takes the grid starts at the clip start, using
+   the initial tempo. Pinned markers stay put. A skipped hit follows the
+   line between neighboring pins.
+4. To resize, enter **Beats** in quarter notes and choose **Fit length**.
+   This scales the whole map, including pins. In Arrange the beat count
+   starts at the placement start and excludes the skipped frames. For
+   exact edits, enter [frame pairs](agents.md#warp-a-clip-without-rewriting-its-audio).
+5. Choose **Save warp**. One Undo restores the previous map. The recording
    stays untouched. Every use of this clip shares the new timing. A longer
    clip may need a longer placement. Use **Reset warp** before trimming.
-5. To slice a saved placement, choose an attack and **Split at attack**.
+6. To slice a saved placement, choose an attack and **Split at attack**.
    The split uses the last whole tick at or before the attack. The picker
    shows how many frames early it falls. Save timing changes before slicing.
 

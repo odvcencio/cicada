@@ -92,9 +92,27 @@ arrange { place one vox beat { at = @1.1.1 length = 1bar } }
 	if _, err := runApply(score, splitPath, true, "", "", requestPreconditions{}, nil); err == nil {
 		t.Fatal("pre-warp split request was accepted")
 	}
-	fresh := analyzeClip(t.Context(), score, "beat", "1/8", "50", "one", false)
+	fresh := analyzeClip(t.Context(), score, "beat", clipTimingOptions{Grid: "1/8", Strength: "50", Placement: "one"}, false)
 	if !fresh.OK || fresh.SplitRequest == nil || len(fresh.Cuts) != 3 || fresh.Cuts[0].Tick != 416 {
 		t.Fatal("warped cuts", fresh.Error, fresh.Cuts)
+	}
+	// Fitting is a separate preview. It scales the saved interior pins too.
+	var fitted clipAnalysis
+	out.Reset()
+	if code := clipCommand([]string{"transients", score, "beat", "--placement=one", "--beats", "2.5", "--json"}, &out, &out); code != 0 {
+		t.Fatal(out.String())
+	}
+	if err := json.Unmarshal(out.Bytes(), &fitted); err != nil || fitted.Request == nil || fitted.ProposedFrames != 60000 || fitted.Hits[0].Target != 13000 || fitted.Hits[0].Status != "scaled" {
+		t.Fatal(err, out.String())
+	}
+	if _, err := runApplyEnvelope(score, *fitted.Request, false, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range [][]string{{"--beats", "NaN"}, {"--beats", "-2"}, {"--beats", "2", "--strength", "30"}, {"--beats="}} {
+		out.Reset()
+		if code := clipCommand(append([]string{"transients", score, "beat", "--json"}, flags...), &out, &out); code != 2 || !strings.Contains(out.String(), "usage") {
+			t.Fatal(flags, code, out.String())
+		}
 	}
 	whole := renderedSamples(t, renderClipScore(t, dir, score))
 	if _, err := runApplyEnvelope(score, *fresh.SplitRequest, true, "", "", nil); err != nil {

@@ -4,6 +4,7 @@ package main
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -33,6 +34,18 @@ func bindClipWarp(eb *eventBinder, document js.Value) {
 		}
 		return m, true
 	}
+	timing := func(panel js.Value) (warp.Grid, bool) {
+		var g warp.Grid
+		if err := json.Unmarshal([]byte(workspaceAttr(panel, "data-timing")), &g); err != nil || !g.Valid() {
+			status(panel, "Refresh Studio to reload the tempo grid.")
+			return g, false
+		}
+		return g, true
+	}
+	drawRuler := func(panel js.Value, g warp.Grid, duration int64) {
+		v := panel.Call("querySelector", "[name=warpGrid]").Get("value").String()
+		panel.Call("querySelector", ".warp-ruler").Call("setAttribute", "d", warpview.Ruler(g, duration, v))
+	}
 	newPin := func(wave js.Value, src int64) js.Value {
 		key := strconv.FormatInt(src, 10)
 		node := createEl(document, "button", "")
@@ -52,8 +65,12 @@ func bindClipWarp(eb *eventBinder, document js.Value) {
 		field(panel).Set("value", text)
 		rate := placementTicks(panel, "data-rate")
 		duration := float64(m.Duration()) / float64(rate)
-		beats := duration * float64(placementTicks(panel, "data-tempo")) / 60000
-		panel.Call("querySelector", "[name=warpBeats]").Set("value", strconv.FormatFloat(beats, 'f', 5, 64))
+		g, ok := timing(panel)
+		if !ok {
+			return
+		}
+		drawRuler(panel, g, m.Duration())
+		panel.Call("querySelector", "[name=warpBeats]").Set("value", strconv.FormatFloat(g.Beats(m.Duration()), 'f', 7, 64))
 		wave := panel.Call("querySelector", ".warp-wave")
 		svg := wave.Call("querySelector", "[data-envelope]")
 		svg.Call("querySelector", ".warp-draft").Call("setAttribute", "d", warpview.Path(workspaceAttr(svg, "data-envelope"), m))
@@ -212,6 +229,17 @@ func bindClipWarp(eb *eventBinder, document js.Value) {
 	})
 	eb.on(document, "change", func(e js.Value) {
 		input := e.Get("target")
+		if elMatches(input, ".clip-warp [name=warpGrid]") {
+			panel := elClosest(input, ".clip-warp")
+			g, ok := timing(panel)
+			if !ok {
+				return
+			}
+			if m, ok := load(panel); ok {
+				drawRuler(panel, g, m.Duration())
+			}
+			return
+		}
 		if !elMatches(input, ".clip-warp input[name=warpMap]") {
 			return
 		}
@@ -232,14 +260,21 @@ func bindClipWarp(eb *eventBinder, document js.Value) {
 			return
 		}
 		get := func(name string) string { return panel.Call("querySelector", "[name="+name+"]").Get("value").String() }
-		tempo, rate := int(placementTicks(panel, "data-tempo")), int(placementTicks(panel, "data-rate"))
+		g, ok := timing(panel)
+		if !ok {
+			return
+		}
 		if elMatches(node, "[data-warp-stretch]") {
 			beats, err := strconv.ParseFloat(get("warpBeats"), 64)
 			if err != nil || !(beats > 0 && beats <= 1000000) {
 				status(panel, "Enter a positive length in beats.")
 				return
 			}
-			end := int64(math.Round(beats * 60000 * float64(rate) / float64(tempo)))
+			end, err := g.Frames(beats)
+			if err != nil {
+				status(panel, err.Error())
+				return
+			}
 			m, err = m.Fit(end)
 			if err != nil {
 				status(panel, err.Error())
@@ -250,7 +285,12 @@ func bindClipWarp(eb *eventBinder, document js.Value) {
 			return
 		}
 		if before := workspaceAttr(panel, "data-before-snap"); before != "" {
-			m, _ = warp.Parse(before, placementTicks(panel, "data-frames"))
+			previous, err := warp.Parse(before, placementTicks(panel, "data-frames"))
+			if err != nil {
+				status(panel, err.Error())
+				return
+			}
+			m = previous
 		} else {
 			panel.Call("setAttribute", "data-before-snap", m.String())
 		}
@@ -260,13 +300,13 @@ func bindClipWarp(eb *eventBinder, document js.Value) {
 				hits = append(hits, v)
 			}
 		}
-		division, _ := strconv.Atoi(strings.TrimPrefix(get("warpGrid"), "1/"))
+		division := get("warpGrid")
 		strength, err := strconv.Atoi(get("warpStrength"))
 		if err != nil {
 			status(panel, "Enter a strength from 0 to 100.")
 			return
 		}
-		proposal, details, err := m.Snap(hits, rate, tempo, division, strength)
+		proposal, details, err := g.Snap(m, hits, division, strength)
 		if err != nil {
 			status(panel, err.Error())
 			return

@@ -26,7 +26,11 @@ tempo 120
 asset raw "test.wav" { sha256 = "`+hash(wav)+`" format = wav frames = 48000 rate = 48000Hz channels = 2 }
 clip pulse raw { start = 0frames end = 48000frames }
 track mic audio {}
-arrange { place take mic pulse { at = 0ticks length = 3840ticks } }
+arrange {
+  tempo @3.1.1 60
+  place take mic pulse { at = 0ticks length = 3840ticks }
+  place late mic pulse { at = 6720ticks length = 1920ticks offset = 1200frames }
+}
 `,{flag:'wx'});
   process.exit(0);
 }
@@ -112,6 +116,23 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await open('');
     await page.locator('#undo-form button').click();
     await waitForSource(s=>s===original);
+
+    await page.setViewportSize({width:1440,height:1080});
+    await page.goto(new URL('/studio?tab=arrange&placement=late&warp=pulse',base).href);
+    await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
+    assert.equal(Number(await panel.locator('[name=warpBeats]').inputValue()),1.475);
+    const ruler=()=>panel.locator('.warp-ruler').getAttribute('d');
+    assert.equal(await ruler(),'M25.00 0v100M275.00 0v100M525.00 0v100');
+    await panel.locator('[name=warpGrid]').selectOption('1/16');
+    assert.ok((await ruler()).includes('M775.00'));
+    await panel.locator('[name=warpGrid]').selectOption('1/8');
+    await button('Preview snap').click();
+    assert.equal(await map.inputValue(),'10400:13200,24200:25200,48000:48000');
+    await capture('placement',panel);
+    await panel.locator('[name=warpBeats]').fill('1.5');
+    await button('Fit length').click();
+    assert.equal(await map.inputValue(),'10400:13530,24200:25830,48000:49200');
+    assert.equal(read(),original);
   } catch (err) {
     console.log(page.url(),(await page.locator('body').innerText()).split('\n').filter((line:string)=>/warp|error|refus|invalid|failed/i.test(line)).slice(0,16));
     await capture('failure',page);

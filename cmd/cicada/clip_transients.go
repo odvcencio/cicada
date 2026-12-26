@@ -19,7 +19,13 @@ import (
 
 const transientsSchema = "cicada.transients.v1"
 
+type clipTimingOptions struct {
+	Grid, Strength, Placement, Beats string
+}
+
 type clipAnalysis struct {
+	Beats          float64                `json:"beats,omitempty"`
+	ProposedFrames int64                  `json:"proposed_frames,omitempty"`
 	Placement      string                 `json:"placement,omitempty"`
 	Cuts           []project.TransientCut `json:"cuts,omitempty"`
 	SplitRequest   *edits.Envelope        `json:"split_request,omitempty"`
@@ -41,19 +47,37 @@ type clipAnalysis struct {
 	Request        *edits.Envelope        `json:"request,omitempty"`
 }
 
-func analyzeClip(ctx context.Context, path, name, grid, strength, placement string, waveform bool) clipAnalysis {
+func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions, waveform bool) clipAnalysis {
+	grid, strength, placement := opts.Grid, opts.Strength, opts.Placement
+	if grid == "" {
+		grid = "1/8"
+	}
+	if strength == "" {
+		strength = "100"
+	}
 	d := clipAnalysis{Schema: transientsSchema, Clip: name, Grid: grid}
 	refuse := func(code string, err error) clipAnalysis {
 		d.Error = &clipNormalizeError{Code: code, Message: err.Error()}
 		return d
 	}
-	div, err := strconv.Atoi(strings.TrimPrefix(grid, "1/"))
-	if err != nil || grid != "1/"+strconv.Itoa(div) || div < 1 || div > 32 || div&(div-1) != 0 {
-		return refuse("usage", fmt.Errorf("grid must be 1/1, 1/2, 1/4, 1/8, 1/16 or 1/32"))
+	err := warp.ValidateDivision(grid)
+	if err != nil {
+		return refuse("usage", err)
 	}
 	d.Strength, err = strconv.Atoi(strength)
 	if err != nil || d.Strength < 0 || d.Strength > 100 {
 		return refuse("usage", fmt.Errorf("strength must be 0 to 100 percent"))
+	}
+	if opts.Beats != "" {
+		if opts.Strength != "" || opts.Grid != "" {
+			return refuse("usage", fmt.Errorf("choose --beats or grid snapping"))
+		}
+		d.Beats, err = strconv.ParseFloat(opts.Beats, 64)
+		if err != nil || !(d.Beats > 0 && d.Beats <= 1000000) {
+			d.Beats = 0
+			return refuse("usage", fmt.Errorf("beats must be a positive number up to 1000000"))
+		}
+		d.Grid, d.Strength = "", 0
 	}
 	ins, err := inspectScore(path)
 	if err != nil {
@@ -69,7 +93,6 @@ func analyzeClip(ctx context.Context, path, name, grid, strength, placement stri
 	}
 	d.Revision = edits.Revision(ins.source)
 	d.SourceRevision = ins.sources.ScoreRevision()
-	d.TempoMilli = int(ins.semantic.TempoMilli)
 	var c project.Clip
 	for _, clip := range ins.semantic.Clips {
 		if clip.Name == name {
@@ -97,6 +120,22 @@ func analyzeClip(ctx context.Context, path, name, grid, strength, placement stri
 	if d.Duration > 1<<30 {
 		return refuse("region_too_long", fmt.Errorf("select a shorter clip region"))
 	}
+	timing, err := project.ClipGrid(ins.semantic, c, placement, d.Rate)
+	if err != nil {
+		return refuse("placement", err)
+	}
+	d.TempoMilli = int(timing.Tempo())
+	var proposed warp.Map
+	if d.Beats > 0 {
+		end, err := timing.Frames(d.Beats)
+		if err != nil {
+			return refuse("beats", err)
+		}
+		proposed, err = m.Fit(end)
+		if err != nil {
+			return refuse("stretch", err)
+		}
+	}
 	stream, err := sampleasset.OpenStream(ins.root(path), a)
 	if err != nil {
 		return refuse("asset", err)
@@ -121,11 +160,22 @@ func analyzeClip(ctx context.Context, path, name, grid, strength, placement stri
 	if err != nil {
 		return refuse("analysis", err)
 	}
-	proposed, details, err := m.Snap(hits, d.Rate, d.TempoMilli, div, d.Strength)
-	if err != nil {
-		return refuse("grid", err)
+	changed := false
+	if d.Beats > 0 {
+		changed = proposed.Duration() != m.Duration()
+		d.Hits = make([]warp.Hit, 0, len(hits))
+		for _, src := range hits {
+			d.Hits = append(d.Hits, warp.Hit{Source: src, Current: m.Frame(src), Target: proposed.Frame(src), Status: "scaled"})
+		}
+	} else {
+		proposed, d.Hits, err = timing.Snap(m, hits, grid, d.Strength)
+		if err != nil {
+			return refuse("grid", err)
+		}
+		for _, h := range d.Hits {
+			changed = changed || h.Status == "moved"
+		}
 	}
-	d.Hits = details
 	request := func(intents []edits.Intent) (*edits.Envelope, error) {
 		generation, err := editlog.ReadGeneration(path)
 		if err != nil {
@@ -139,7 +189,7 @@ func analyzeClip(ctx context.Context, path, name, grid, strength, placement stri
 	}
 	if placement != "" {
 		d.Placement = placement
-		d.Cuts, err = project.TransientCuts(ins.semantic, c, placement, d.Rate, details)
+		d.Cuts, err = project.TransientCuts(ins.semantic, c, placement, d.Rate, d.Hits)
 		if err != nil {
 			return refuse("placement", err)
 		}
@@ -155,23 +205,19 @@ func analyzeClip(ctx context.Context, path, name, grid, strength, placement stri
 			}
 		}
 	}
-	for _, h := range details {
-		if h.Status != "moved" {
-			continue
-		}
+	d.ProposedFrames = proposed.Duration()
+	if changed {
 		d.Request, err = request([]edits.Intent{&edits.WarpClip{Entity: edits.EntityID("clip:" + name), Map: proposed.String()}})
 		if err != nil {
 			return refuse("request", err)
 		}
-		break
 	}
 	d.OK = true
 	return d
 }
 
 func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
-	grid, strength := "1/8", "100"
-	var placement string
+	var opts clipTimingOptions
 	var positional []string
 	var problem string
 	for i := 0; i < len(args); i++ {
@@ -182,7 +228,7 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 			if eq {
 				problem = "--json takes no value"
 			}
-		case "--grid", "--strength", "--placement":
+		case "--grid", "--strength", "--placement", "--beats":
 			if !eq {
 				i++
 				if i >= len(args) {
@@ -191,15 +237,19 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 				}
 				v = args[i]
 			}
-			if key == "--placement" {
-				placement = v
-				if placement == "" {
-					problem = "choose a placement"
-				}
-			} else if key == "--grid" {
-				grid = v
-			} else {
-				strength = v
+			if v == "" {
+				problem = key + " needs a value"
+				break
+			}
+			switch key {
+			case "--placement":
+				opts.Placement = v
+			case "--grid":
+				opts.Grid = v
+			case "--strength":
+				opts.Strength = v
+			case "--beats":
+				opts.Beats = v
 			}
 		default:
 			if strings.HasPrefix(arg, "--") {
@@ -210,13 +260,13 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(positional) != 2 {
-		problem = "usage: cicada clip transients <score.cicada> <clip> [--grid 1/8] [--strength 100] [--placement id] [--json]"
+		problem = "usage: cicada clip transients <score.cicada> <clip> [--grid 1/8 --strength 100 | --beats N] [--placement id] [--json]"
 	}
 	d := clipAnalysis{Schema: transientsSchema}
 	if problem != "" {
 		d.Error = &clipNormalizeError{Code: "usage", Message: problem}
 	} else {
-		d = analyzeClip(context.Background(), positional[0], positional[1], grid, strength, placement, false)
+		d = analyzeClip(context.Background(), positional[0], positional[1], opts, false)
 	}
 	if hasJSONFlag(args) {
 		if err := writeAgentJSON(stdout, d); err != nil {
@@ -226,7 +276,11 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 	} else if d.Error != nil {
 		fmt.Fprintln(stderr, d.Error.Message)
 	} else {
-		fmt.Fprintf(stdout, "%s · %d Hz · %s at %g BPM · %d%%\n", d.Clip, d.Rate, d.Grid, float64(d.TempoMilli)/1000, d.Strength)
+		if d.Beats > 0 {
+			fmt.Fprintf(stdout, "%s · %d Hz · %g beats · %d → %d frames\n", d.Clip, d.Rate, d.Beats, d.Duration, d.ProposedFrames)
+		} else {
+			fmt.Fprintf(stdout, "%s · %d Hz · %s at %g BPM · %d%%\n", d.Clip, d.Rate, d.Grid, float64(d.TempoMilli)/1000, d.Strength)
+		}
 		for _, h := range d.Hits {
 			fmt.Fprintf(stdout, "%d  %d → %d  %s\n", h.Source, h.Current, h.Target, h.Status)
 		}
@@ -248,7 +302,7 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 
 func (s *studio) clipTransients(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	d := analyzeClip(r.Context(), s.path, q.Get("clip"), q.Get("grid"), q.Get("strength"), q.Get("placement"), true)
+	d := analyzeClip(r.Context(), s.path, q.Get("clip"), clipTimingOptions{Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"), Beats: q.Get("beats")}, true)
 	status := http.StatusOK
 	if !d.OK {
 		status = http.StatusUnprocessableEntity

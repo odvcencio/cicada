@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -53,8 +54,13 @@ func (s *studioApp) clipWarpEditor(ctx *server.Context, v workspace, csrf string
 	if err != nil || data.Revision != v.Revision || data.SourceRevision != v.SourceRevision || data.Rate <= 0 {
 		return gosx.El("p", gosx.Text("Refresh Studio to analyze the saved region."))
 	}
-	tempo := int(v.Project.TempoMilli)
-	beats := float64(m.Duration()) * float64(tempo) / (float64(data.Rate) * 60000)
+	timing, err := project.ClipGrid(v.Project, c, placement, data.Rate)
+	if err != nil {
+		return gosx.El("p", gosx.Attrs(gosx.Attr("role", "alert")), gosx.Text(err.Error()))
+	}
+	timingData, _ := json.Marshal(timing)
+	tempo := timing.Tempo()
+	beats := timing.Beats(m.Duration())
 	format := func(n int64) string { return strconv.FormatInt(n, 10) }
 	var sources []int64
 	var detected []string
@@ -72,6 +78,7 @@ func (s *studioApp) clipWarpEditor(ctx *server.Context, v workspace, csrf string
 	peaks := warpview.Peaks(data.Peaks)
 	original, _ := warp.Parse("", frames)
 	nodes := []gosx.Node{gosx.El("svg", gosx.Attrs(gosx.Attr("viewBox", "0 0 1000 100"), gosx.Attr("preserveAspectRatio", "none"), gosx.Attr("aria-hidden", "true"), gosx.Attr("data-envelope", peaks)),
+		gosx.El("path", gosx.Attrs(gosx.Attr("class", "warp-ruler"), gosx.Attr("d", warpview.Ruler(timing, m.Duration(), "1/8")))),
 		gosx.El("path", gosx.Attrs(gosx.Attr("class", "warp-original"), gosx.Attr("d", warpview.Path(peaks, original)))),
 		gosx.El("path", gosx.Attrs(gosx.Attr("class", "warp-draft"), gosx.Attr("d", warpview.Path(peaks, m)))))}
 	// The precise map remains editable when many attacks share a screen pixel.
@@ -84,6 +91,12 @@ func (s *studioApp) clipWarpEditor(ctx *server.Context, v workspace, csrf string
 		nodes = append(nodes, gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("class", "warp-pin"), gosx.Attr("style", fmt.Sprintf("left:%.6f%%", 100*float64(pos)/float64(m.Duration()))), gosx.Attr("aria-label", "Move frame "+format(src)), gosx.Attr("aria-pressed", strconv.FormatBool(pinned)), gosx.Attr("data-warp-pin", format(src)), gosx.Attr("title", fmt.Sprintf("Frame %d → %d", src, pos)))))
 	}
 	info := fmt.Sprintf("%d attacks · %g BPM · %d Hz", len(data.Hits), float64(tempo)/1000, data.Rate)
+	if placement != "" {
+		info += " · Placement grid"
+		if len(timing.Clocks) > 1 {
+			info += " · Tempo steps"
+		}
+	}
 	if len(sources) > 256 {
 		info += " · first 256 handles shown"
 	}
@@ -122,14 +135,14 @@ func (s *studioApp) clipWarpEditor(ctx *server.Context, v workspace, csrf string
 	button := func(name, label string) gosx.Node {
 		return gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.BoolAttr("data-warp-"+name)), gosx.Text(label))
 	}
-	return gosx.El("section", gosx.Attrs(gosx.Attr("id", "clip-warp"), gosx.Attr("class", "clip-warp"), gosx.Attr("data-frames", format(frames)), gosx.Attr("data-rate", strconv.Itoa(data.Rate)), gosx.Attr("data-tempo", strconv.Itoa(tempo)), gosx.Attr("data-hits", strings.Join(detected, ","))),
+	return gosx.El("section", gosx.Attrs(gosx.Attr("id", "clip-warp"), gosx.Attr("class", "clip-warp"), gosx.Attr("data-frames", format(frames)), gosx.Attr("data-rate", strconv.Itoa(data.Rate)), gosx.Attr("data-timing", string(timingData)), gosx.Attr("data-hits", strings.Join(detected, ","))),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "warp-heading")), gosx.El("strong", gosx.Text("Warp · "+c.Name)), gosx.El("span", gosx.Text(info)), gosx.El("a", gosx.Attrs(gosx.Attr("href", target)), gosx.Text("Close"))),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "warp-wave")), gosx.Fragment(nodes...)),
 		gosx.El("p", gosx.Text("Double-click to pin. Drag or use ← → to move 1 ms. Shift moves one frame. Delete releases a pin. Gray shows the original.")),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "warp-tools")),
-			field("Grid", selectInput("warpGrid", "1/8", []string{"1/1", "1/2", "1/4", "1/8", "1/16", "1/32"})),
+			field("Grid", selectInput("warpGrid", "1/8", warp.Divisions)),
 			field("Strength (%)", wholeInput("warpStrength", 100, 0, 100)), button("snap", "Preview snap"),
-			field("Beats", numberInput("warpBeats", strconv.FormatFloat(beats, 'f', 5, 64), "0.00001", "1000000")), button("stretch", "Fit length")),
+			field("Beats", numberInput("warpBeats", strconv.FormatFloat(beats, 'f', -1, 64), "0.0000001", "1000000")), button("stretch", "Fit length")),
 		gosx.El("output", gosx.Attrs(gosx.Attr("role", "status"), gosx.BoolAttr("data-warp-status")), gosx.Text(fmt.Sprintf("%.3f seconds · Changes affect all uses of this clip.", float64(m.Duration())/float64(data.Rate)))),
 		form(field("Source → target frames", textInput("warpMap", m.String())), submit("", "", "Save warp")), reset, cutsForm)
 }

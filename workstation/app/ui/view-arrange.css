@@ -252,7 +252,8 @@
 .clip-warp .warp-heading span,.clip-warp output { font:12px ui-monospace,monospace; font-variant-numeric:tabular-nums; }
 .clip-warp output { color:var(--amber); }
 .clip-warp p,.clip-warp .warp-heading span { font-size:12px; color:var(--muted); margin:0; }
-.clip-warp .warp-wave { position:relative; height:114px; margin:4px 5px; background:linear-gradient(transparent 49%,var(--border) 50%,transparent 51%),repeating-linear-gradient(90deg,var(--border) 0 1px,transparent 1px 12.5%),var(--bg); }
+.clip-warp .warp-wave { position:relative; height:114px; margin:4px 5px; background:linear-gradient(transparent 49%,var(--border) 50%,transparent 51%),var(--bg); }
+.clip-warp .warp-wave .warp-ruler { stroke:var(--border); stroke-width:1; vector-effect:non-scaling-stroke; }
 .clip-warp .warp-wave .warp-original { stroke:var(--muted); opacity:.55; }
 .clip-warp .warp-wave svg { display:block; cursor:crosshair; width:100%; height:100%; stroke:var(--mint); stroke-width:1.7; opacity:.84; }
 .clip-warp .warp-wave .warp-pin { position:absolute; top:0; bottom:0; width:14px; min-width:0; min-height:0; padding:0; margin:0; border:none; transform:translateX(-50%); background:transparent; color:var(--text); cursor:ew-resize; touch-action:none; }

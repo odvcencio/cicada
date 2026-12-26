@@ -1452,20 +1452,32 @@ length, sample rate and `hits` in playback order. Each hit reports `source`,
 `current` and proposed `target` frames. `pinned` preserves an existing marker.
 `skipped` means the grid point would violate a timing or marker limit. The
 hit still follows the line between nearby markers. Positions start at zero
-after trimming and reversal. The grid starts there, using the initial tempo.
+after trimming and reversal. Without a placement, the grid starts there
+using the initial tempo. Each bar starts a new grid, including in odd meters.
+Use `1/1` through `1/64`, or add `t` for triplets and `.` for dotted values
+from `1/2` through `1/32`. For example, `--grid 1/8t` snaps to eighth-note triplets.
 
 If `request` is present, save that object as `edit.json`. Preview it with
 `cicada apply main.cicada edit.json --json`, then repeat with `--write`.
-No request means no detected attack needs a legal move. Analysis never
+No request means no timing change was proposed. Analysis never
 writes the score. Studio exposes the same analysis plus waveform peaks at
 `GET /api/clip/transients?clip=loop&grid=1%2F8&strength=75`.
 
-Add `--placement take` to analyze a placement called `take`. Each `cuts` entry
+Add `--placement take` to snap against the arrangement where `take` plays.
+This uses its offset and the song's tempo steps. Hits outside that
+placement report `outside` and do not add pins. Each `cuts` entry
 gives an `at_tick` and its `lead_frames` before the attack. The optional
 `split_request` contains `splitclip` edits in reverse order so they all target
 the original placement. It uses the saved timing, including the placement
 offset and tempo changes. Choose either request. Run analysis again after a
 write to get positions and revisions for the new score.
+
+To fit a duration, use `--beats 2.5` in place of `--grid` and `--strength`.
+One beat is a quarter note. With `--placement`, counting starts at the
+placement start and the offset is added back to `proposed_frames`. A fit
+scales the whole map, including existing pins. Hits report `scaled`.
+The reply can include a request even for audio with no detected attacks.
+The equivalent Studio query is `?clip=loop&placement=take&beats=2.5`.
 
 To set timing directly, pass one `warpclip` intent in a checked envelope.
 

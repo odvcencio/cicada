@@ -35,3 +35,14 @@ func Path(peaks string, m warp.Map) string {
 	}
 	return out.String()
 }
+
+// Ruler draws the same subdivisions used by the agent and Studio snap.
+func Ruler(g warp.Grid, duration int64, division string) string {
+	var out strings.Builder
+	for _, f := range g.Lines(duration, division) {
+		out.WriteByte('M')
+		out.WriteString(strconv.FormatFloat(1000*float64(f)/float64(duration), 'f', 2, 64))
+		out.WriteString(" 0v100")
+	}
+	return out.String()
+}

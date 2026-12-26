@@ -27,7 +27,7 @@ func TestWarpEditorRevisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &studioApp{backend: b}
-	v := workspace{Project: &project.Project{TempoMilli: 120000}, Revision: "a", SourceRevision: "b", Generation: "1"}
+	v := workspace{Project: &project.Project{TempoMilli: 120000, Arrange: &project.Arrangement{Placements: []project.Placement{{ID: "take", Content: "pulse", LengthTicks: 3840}}}}, Revision: "a", SourceRevision: "b", Generation: "1"}
 	clip := project.Clip{Name: "pulse", StartFrame: 1000, EndFrame: 49000, Warp: "10500:12000,48000:60000"}
 	ctx := &server.Context{Request: httptest.NewRequest("GET", "/studio?placement=take&warp=pulse", nil)}
 	render := func(id string) string { return gosx.RenderHTML(s.clipWarpEditor(ctx, v, "csrf", clip, id)) }
