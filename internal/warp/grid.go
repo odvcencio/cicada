@@ -101,6 +101,21 @@ func (g Grid) contains(frame int64) bool {
 	return frame >= g.Offset && (g.EndTick == 0 || frame < g.FrameAtTick(g.EndTick))
 }
 
+// Cut finds the last whole tick at or before a saved playback frame.
+// Keep the attack on the right of the split, clear of the placement start
+// and any fade-in. Both Studio and the agent use the same rounding.
+func (g Grid) Cut(frame, fadeIn int64) (tick, lead int64, ok bool) {
+	if g.EndTick == 0 || !g.contains(frame) || frame == g.Offset {
+		return 0, 0, false
+	}
+	tick = g.TickAtFrame(frame)
+	start := g.FrameAtTick(tick)
+	if tick <= g.StartTick || start < fadeIn {
+		return 0, 0, false
+	}
+	return tick, frame - start, true
+}
+
 func (g Grid) meterMap() seq.MeterMap {
 	m, _ := seq.NewMeterMap([]seq.MeterChange{{Meter: g.Meter}})
 	return m

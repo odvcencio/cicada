@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"m31labs.dev/cicada/internal/warp"
+	"m31labs.dev/cicada/kernel/seq"
 )
 
 func TestWarpViewRetainsPinsAndReachesLateHits(t *testing.T) {
@@ -71,5 +72,29 @@ func TestWarpViewOriginalUsesSeconds(t *testing.T) {
 	}
 	if Decimal(0) != "0" || Decimal(2.5) != "2.5" || Decimal(.0000001) != "0.0000001" {
 		t.Fatal("unreadable frame precision")
+	}
+}
+
+func TestWarpViewBoundedCutMenu(t *testing.T) {
+	// Exercise the full detector limit without allocating an hour of audio.
+	const n = 1 << 17
+	hits := make([]int64, n)
+	for i := range hits {
+		hits[i] = int64(2400*i) + 1180
+	}
+	g := warp.Grid{Clocks: []seq.Clock{{BPMMilli: 120000, SampleRate: 48000}}, Meter: seq.Meter{Beats: 4, Unit: 4}, EndTick: n * 96}
+	m, _ := warp.Parse("", n*2400)
+	cuts := View(m.Duration(), 0, 0).Cuts(g, m, hits, 1200)
+	if len(cuts) != MaxHandles || cuts[0].Source != hits[1] {
+		t.Fatal("initial cuts", len(cuts))
+	}
+	tail := View(m.Duration(), m.Duration()-2400, 2400)
+	last := tail.Cuts(g, m, hits, 0)
+	if len(last) != 1 || last[0].Source != hits[n-1] || last[0].Tick != 96*(n-1)+47 || !strings.Contains(last[0].Label, "5 frames before hit") {
+		t.Fatal(last)
+	}
+	g.EndTick = last[0].Tick
+	if options := tail.Cuts(g, m, hits, 0); len(options) != 0 {
+		t.Fatal("cut past placement end", options)
 	}
 }

@@ -223,6 +223,11 @@ func backendResponseLimit(path string) int64 {
 	if path == "/api/workspace" || path == "/api/intents" || path == "/api/record" {
 		limit = 32 << 20
 	}
+	// A detailed analysis can contain 131072 hit records and as many
+	// peaks. The clip editor requests no per-placement split envelopes.
+	if strings.HasPrefix(path, "/api/clip/transients?") {
+		limit = 16 << 20
+	}
 	if strings.HasPrefix(path, "/api/visual-sampler/map?") {
 		limit = recording.VisualMapRequestLimit
 	}

@@ -65,18 +65,14 @@ func TransientCuts(p *Project, clip Clip, id string, rate int, hits []warp.Hit) 
 	last := g.StartTick
 	var cuts []TransientCut
 	for _, hit := range hits {
-		if hit.Current <= g.Offset {
-			continue
-		}
 		if hit.Current >= end {
 			break
 		}
-		tick := g.TickAtFrame(hit.Current)
-		frame := g.FrameAtTick(tick)
-		if tick <= last || frame < clip.FadeInFrames {
+		tick, lead, ok := g.Cut(hit.Current, clip.FadeInFrames)
+		if !ok || tick <= last {
 			continue
 		}
-		cuts = append(cuts, TransientCut{hit.Source, tick, hit.Current - frame})
+		cuts = append(cuts, TransientCut{hit.Source, tick, lead})
 		last = tick
 	}
 	return cuts, nil

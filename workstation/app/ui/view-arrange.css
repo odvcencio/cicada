@@ -265,4 +265,5 @@
 .clip-warp .warp-zoom [data-warp-range] { margin-left:auto; color:var(--muted); font:12px/30px ui-monospace,monospace; }
 .clip-warp .warp-listen audio { flex:1 1 230px; min-width:0; max-width:100%; height:32px; }
 .clip-warp .warp-form .field { min-width:0; flex:1 1 175px; }
+.clip-warp .warp-form .field:has([name=warpPlacement]) { flex:0 1 154px; }
 .clip-warp .warp-form input { width:100%; min-width:0; font:12px ui-monospace,monospace; }

@@ -254,12 +254,15 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await page.goto(new URL('/studio?tab=arrange&placement=bridge&warp=dense',base).href);
     await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
     assert.equal(await handles.count(),256);
+    const choices=cuts.locator('option[data-cut-source]');
+    assert.equal(await choices.count(),256);
     const late=panel.locator('[data-warp-pin="620380"]');
     assert.equal(await late.count(),0);
     await from.fill('12.75');
     await from.press('Tab');
     await view.selectOption('0.5 s');
     assert.equal(await range.textContent(),'12.750 – 13.250 s');
+    assert.equal(await choices.count(),5);
     await late.press('Shift+ArrowRight');
     assert.equal(await map.inputValue(),'620380:620381,648000:648000');
     assert.equal(await cuts.inputValue(),'24407');
@@ -270,6 +273,11 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     assert.equal(await late.getAttribute('aria-pressed'),'true');
     await late.press('Delete');
     assert.equal(await map.inputValue(),'648000:648000');
+    await view.selectOption('0.1 s');
+    await from.fill('13.3');
+    await from.press('Tab');
+    assert.equal(await choices.count(),0);
+    assert.ok(await split.isDisabled());
     assert.equal(read(),original);
   } catch (err) {
     console.log(page.url(),(await page.locator('body').innerText()).split('\n').filter((line:string)=>/warp|error|refus|invalid|failed/i.test(line)).slice(0,16));

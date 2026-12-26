@@ -85,7 +85,7 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		panel.Call("querySelector", "[data-warp-revert]").Set("disabled", !dirty)
 		if split := panel.Call("querySelector", "[data-warp-split]"); workspacePresent(split) {
 			sel := panel.Call("querySelector", "[name=at_tick]")
-			split.Set("disabled", dirty || sel.Get("selectedIndex").Int() < 0)
+			split.Set("disabled", dirty || sel.Get("value").String() == "")
 			panel.Call("querySelector", "[data-warp-unsaved]").Set("hidden", !dirty)
 		}
 	}
@@ -110,10 +110,48 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		if workspacePresent(cut) {
 			sel.Set("selectedIndex", cut.Get("index"))
 		} else {
-			sel.Set("selectedIndex", -1)
+			sel.Set("selectedIndex", 0)
 		}
 		syncDraft(panel)
 	})
+	// The attack picker follows the visible window. Rebuild only when the
+	// range changes. Its tick values always refer to the saved timing.
+	drawCuts := func(panel js.Value, w warpview.Window, g warp.Grid) {
+		sel := panel.Call("querySelector", "[name=at_tick]")
+		if !workspacePresent(sel) {
+			return
+		}
+		key := fmt.Sprintf("%d:%d", w.Start, w.End)
+		if workspaceAttr(sel, "data-window") == key {
+			return
+		}
+		sel.Call("setAttribute", "data-window", key)
+		saved, err := warp.Parse(field(panel).Get("defaultValue").String(), placementTicks(panel, "data-frames"))
+		if err != nil {
+			return
+		}
+		cuts := w.Cuts(g, saved, hits, placementTicks(sel, "data-warp-fade"))
+		selected := sel.Get("value").String()
+		sel.Set("length", 1)
+		placeholder := sel.Get("options").Index(0)
+		placeholder.Set("textContent", "Choose an attack")
+		if len(cuts) == 0 {
+			placeholder.Set("textContent", "No attack in view")
+		}
+		which := min(1, len(cuts))
+		for i, cut := range cuts {
+			opt := createEl(document, "option", cut.Label)
+			tick := strconv.FormatInt(cut.Tick, 10)
+			opt.Set("value", tick)
+			opt.Call("setAttribute", "data-cut-source", strconv.FormatInt(cut.Source, 10))
+			sel.Call("appendChild", opt)
+			if selected == tick {
+				which = i + 1
+			}
+		}
+		sel.Set("selectedIndex", which)
+		syncDraft(panel)
+	}
 	update := func(panel js.Value, m warp.Map, message string) {
 		text := m.String()
 		if _, err := warp.Parse(text, placementTicks(panel, "data-frames")); err != nil {
@@ -138,6 +176,7 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		wave := panel.Call("querySelector", ".warp-wave")
 		svg := envelope(panel)
 		w := view(panel, m.Duration())
+		drawCuts(panel, w, g)
 		svg.Call("querySelector", ".warp-original").Call("setAttribute", "d", w.Original(peaks, m[len(m)-1].Source))
 		svg.Call("querySelector", ".warp-draft").Call("setAttribute", "d", w.Path(peaks, m))
 		panel.Call("querySelector", "[data-warp-earlier]").Set("disabled", w.Start == 0)
