@@ -1,11 +1,12 @@
 package language
 
 import (
-	"fmt"
+	"bufio"
 	"io"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	gts "github.com/odvcencio/gotreesitter"
 )
@@ -161,11 +162,22 @@ func errorSpans(root *gts.Node, lang *gts.Language, size int) []Span {
 // WriteSpans lists spans one per line as line:column, capture, and quoted
 // text. Columns count Unicode scalars from one, like Cicada diagnostics.
 func WriteSpans(w io.Writer, src []byte, spans []Span) error {
-	var b strings.Builder
+	out := bufio.NewWriter(w)
+	positions := sourcePositions{src: src}
+	// Left-align the position and capture in widths 8 and 28, followed by a space.
+	const padding = "                                "
 	for _, span := range spans {
-		line, column := position(src, span.Start)
-		fmt.Fprintf(&b, "%-8s %-28s %s\n", strconv.Itoa(line)+":"+strconv.Itoa(column), span.Capture, strconv.Quote(string(src[span.Start:span.End])))
+		line, column := positions.at(span.Start)
+		row := strconv.AppendInt(out.AvailableBuffer(), int64(line), 10)
+		row = append(row, ':')
+		row = strconv.AppendInt(row, int64(column), 10)
+		row = append(row, padding[:max(1, 9-len(row))]...)
+		row = append(row, span.Capture...)
+		row = append(row, padding[:max(1, 29-utf8.RuneCountInString(span.Capture))]...)
+		row = strconv.AppendQuote(row, string(src[span.Start:span.End]))
+		if _, err := out.Write(append(row, '\n')); err != nil {
+			return err
+		}
 	}
-	_, err := io.WriteString(w, b.String())
-	return err
+	return out.Flush()
 }

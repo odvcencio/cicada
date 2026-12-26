@@ -37,25 +37,41 @@ func Symbols(src []byte) ([]Symbol, error) {
 	kits := make(map[string]bool)
 	samplers := make(map[string]bool)
 	clips := make(map[string]bool)
+	effects := make(map[string]bool)
 	for _, tag := range tags {
-		if tag.Kind == "definition.sampler" {
+		switch tag.Kind {
+		case "definition.sampler":
 			samplers[tag.Name] = true
-		}
-		if tag.Kind == "definition.clip" {
+		case "definition.clip":
 			clips[tag.Name] = true
-		}
-	}
-	for _, tag := range tags {
-		if tag.Kind == "definition.kit" {
+		case "definition.kit":
 			kits[tag.Name] = true
+		case "definition.effect":
+			effects[tag.Name] = true
 		}
 	}
+	positions := sourcePositions{src: src}
+	// Tags are in source order. Track the most recent binding of each name.
+	// A reference can see it only if it belongs to the current scope.
+	bindings := make(map[string]int)
+	var scopes []gts.Range
 	symbols := make([]Symbol, 0, len(tags))
 	for i, tag := range tags {
+		at := tag.NameRange.StartByte
+		for len(scopes) > 0 && scopes[len(scopes)-1].EndByte <= at {
+			scopes = scopes[:len(scopes)-1]
+		}
 		role, kind, _ := strings.Cut(tag.Kind, ".")
-		if tag.Kind == "reference.binding" {
-			kind = resolveBinding(tags, i)
-		} else if tag.Kind == "reference.voice" {
+		switch tag.Kind {
+		case "definition.instrument", "definition.pattern":
+			scopes = append(scopes, tag.Range)
+		case "definition.parameter", "definition.binding":
+			bindings[tag.Name] = i
+		case "reference.binding":
+			if j, ok := bindings[tag.Name]; ok && (len(scopes) == 0 || tags[j].NameRange.StartByte >= scopes[len(scopes)-1].StartByte) {
+				kind = strings.TrimPrefix(tags[j].Kind, "definition.")
+			}
+		case "reference.voice":
 			kind = "instrument"
 			if samplers[tag.Name] {
 				kind = "sampler"
@@ -63,54 +79,53 @@ func Symbols(src []byte) ([]Symbol, error) {
 			if kits[tag.Name] {
 				kind = "kit"
 			}
-		} else if tag.Kind == "reference.pattern" && clips[tag.Name] {
-			kind = "clip"
-		} else if tag.Kind == "reference.mixer" {
+		case "reference.pattern":
+			if clips[tag.Name] {
+				kind = "clip"
+			}
+		case "reference.mixer":
 			kind = "bus"
-			for _, candidate := range tags {
-				if candidate.Kind == "definition.effect" && candidate.Name == tag.Name {
-					kind = "effect"
-					break
-				}
+			if effects[tag.Name] {
+				kind = "effect"
 			}
 		}
-		line, column := position(src, int(tag.NameRange.StartByte))
+		line, column := positions.at(int(at))
 		symbols = append(symbols, Symbol{Role: role, Kind: kind, Name: tag.Name, Position: notation.Position{Line: line, Column: column}})
 	}
 	return symbols, nil
 }
 
-// resolveBinding names what an expression reference points at: the last
-// parameter or let of that name before it in the same instrument, as in
-// locals.scm. An unresolved name stays a binding; validation reports it.
-func resolveBinding(tags []gts.Tag, ref int) string {
-	at := tags[ref].NameRange.StartByte
-	var within gts.Range
-	for _, tag := range tags[:ref] {
-		if (tag.Kind == "definition.instrument" || tag.Kind == "definition.pattern") && tag.Range.StartByte <= at && at < tag.Range.EndByte {
-			within = tag.Range
-		}
-	}
-	for i := ref - 1; i >= 0 && tags[i].NameRange.StartByte >= within.StartByte; i-- {
-		tag := tags[i]
-		if tag.Name == tags[ref].Name && (tag.Kind == "definition.parameter" || tag.Kind == "definition.binding") {
-			return strings.TrimPrefix(tag.Kind, "definition.")
-		}
-	}
-	return "binding"
+// sourcePositions follows sorted byte offsets in one pass, counting lines
+// and Unicode scalars from one. Stop before a split rune so the next
+// token still starts at the correct position.
+type sourcePositions struct {
+	src                  []byte
+	offset, line, column int
 }
 
-// position converts a byte offset to a one-based line and Unicode scalar
-// column.
-func position(src []byte, offset int) (line, column int) {
-	offset = min(max(offset, 0), len(src))
-	start := 0
-	line = 1
-	for i := 0; i < offset; i++ {
-		if src[i] == '\n' {
-			line++
-			start = i + 1
+func (p *sourcePositions) at(offset int) (int, int) {
+	offset = min(max(offset, 0), len(p.src))
+	if offset < p.offset {
+		p.offset, p.line, p.column = 0, 0, 0
+	}
+	for p.offset < offset {
+		r := p.src[p.offset]
+		width := 1
+		if r >= utf8.RuneSelf {
+			_, width = utf8.DecodeRune(p.src[p.offset:])
+			if p.offset+width > offset {
+				// Each byte of an incomplete UTF-8 prefix counts as one
+				// replacement character in utf8.RuneCount.
+				return p.line + 1, p.column + 1 + (offset - p.offset)
+			}
+		}
+		p.offset += width
+		if r == '\n' {
+			p.line++
+			p.column = 0
+		} else {
+			p.column++
 		}
 	}
-	return line, utf8.RuneCount(src[start:offset]) + 1
+	return p.line + 1, p.column + 1
 }
