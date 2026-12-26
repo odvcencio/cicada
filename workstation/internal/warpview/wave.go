@@ -85,6 +85,9 @@ func (w Window) Path(peaks string, m warp.Map) string {
 	}
 	a := bin(0)
 	for i := range columns {
+		if w.Start+i*w.Span()/columns >= m.Duration() {
+			break
+		}
 		b := bin(i + 1)
 		var peak byte
 		for j := min(a, int64(len(peaks)-1)); j < max(b, a+1) && j < int64(len(peaks)); j++ {
@@ -100,6 +103,17 @@ func (w Window) Path(peaks string, m warp.Map) string {
 		out.WriteString(strconv.Itoa(max(1, h*2)))
 	}
 	return out.String()
+}
+
+// Original shares the playback time axis with the draft. A longer draft
+// leaves the right edge of this trace empty after the source runs out.
+func (w Window) Original(peaks string, frames int64) string {
+	return w.Path(peaks, warp.Map{{}, {Source: frames, Target: frames}})
+}
+
+// Decimal retains enough precision for a single frame at 192 kHz.
+func Decimal(n float64) string {
+	return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(n, 'f', 7, 64), "0"), ".")
 }
 
 func (w Window) Ruler(g warp.Grid, division string) string {

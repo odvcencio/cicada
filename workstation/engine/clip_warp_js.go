@@ -77,6 +77,43 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		wave.Call("appendChild", node)
 		return node
 	}
+	// Splits use saved source offsets. Keep the draft intact until it has
+	// been applied or explicitly reverted, even if the map field is invalid.
+	syncDraft := func(panel js.Value) {
+		input := field(panel)
+		dirty := input.Get("value").String() != input.Get("defaultValue").String()
+		panel.Call("querySelector", "[data-warp-revert]").Set("disabled", !dirty)
+		if split := panel.Call("querySelector", "[data-warp-split]"); workspacePresent(split) {
+			sel := panel.Call("querySelector", "[name=at_tick]")
+			split.Set("disabled", dirty || sel.Get("selectedIndex").Int() < 0)
+			panel.Call("querySelector", "[data-warp-unsaved]").Set("hidden", !dirty)
+		}
+	}
+	eb.on(document, "input", func(e js.Value) {
+		input := e.Get("target")
+		if elMatches(input, ".clip-warp input[name=warpMap],.clip-warp select[name=at_tick]") {
+			syncDraft(elClosest(input, ".clip-warp"))
+		}
+	})
+	eb.on(document, "focusin", func(e js.Value) {
+		input := e.Get("target")
+		if !elMatches(input, ".warp-pin") {
+			return
+		}
+		panel := elClosest(input, ".clip-warp")
+		sel := panel.Call("querySelector", "[name=at_tick]")
+		if !workspacePresent(sel) {
+			return
+		}
+		source := placementTicks(input, "data-warp-pin")
+		cut := sel.Call("querySelector", fmt.Sprintf(`[data-cut-source="%d"]`, source))
+		if workspacePresent(cut) {
+			sel.Set("selectedIndex", cut.Get("index"))
+		} else {
+			sel.Set("selectedIndex", -1)
+		}
+		syncDraft(panel)
+	})
 	update := func(panel js.Value, m warp.Map, message string) {
 		text := m.String()
 		if _, err := warp.Parse(text, placementTicks(panel, "data-frames")); err != nil {
@@ -86,6 +123,7 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		preview.stop()
 		if message != "" {
 			field(panel).Set("value", text)
+			syncDraft(panel)
 		}
 		rate := placementTicks(panel, "data-rate")
 		duration := float64(m.Duration()) / float64(rate)
@@ -95,13 +133,12 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		}
 		drawRuler(panel, g, m.Duration())
 		if message != "" {
-			panel.Call("querySelector", "[name=warpBeats]").Set("value", strconv.FormatFloat(g.Beats(m.Duration()), 'f', 7, 64))
+			panel.Call("querySelector", "[name=warpBeats]").Set("value", warpview.Decimal(g.Beats(m.Duration())))
 		}
 		wave := panel.Call("querySelector", ".warp-wave")
 		svg := envelope(panel)
 		w := view(panel, m.Duration())
-		original := warp.Map{{}, {Source: m[len(m)-1].Source, Target: m.Duration()}}
-		svg.Call("querySelector", ".warp-original").Call("setAttribute", "d", w.Path(peaks, original))
+		svg.Call("querySelector", ".warp-original").Call("setAttribute", "d", w.Original(peaks, m[len(m)-1].Source))
 		svg.Call("querySelector", ".warp-draft").Call("setAttribute", "d", w.Path(peaks, m))
 		panel.Call("querySelector", "[data-warp-earlier]").Set("disabled", w.Start == 0)
 		panel.Call("querySelector", "[data-warp-later]").Set("disabled", w.End >= m.Duration())
@@ -112,7 +149,11 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 			node := nodes.Index(i)
 			reuse[placementTicks(node, "data-warp-pin")] = node
 		}
-		for _, src := range w.Handles(m, hits) {
+		handles := w.Handles(m, hits)
+		if hint := panel.Call("querySelector", "[data-warp-hint]"); workspacePresent(hint) {
+			hint.Set("hidden", len(handles) < warpview.MaxHandles)
+		}
+		for _, src := range handles {
 			node, exists := reuse[src]
 			if exists {
 				delete(reuse, src)
@@ -152,7 +193,7 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		if delta != 0 {
 			current := view(panel, m.Duration())
 			first = warpview.View(m.Duration(), current.Start+delta*max(1, current.Span()/2), width).Start
-			input.Set("value", strconv.FormatFloat(float64(m.Source(first))/rate, 'f', 7, 64))
+			input.Set("value", warpview.Decimal(float64(m.Source(first))/rate))
 		}
 		panel.Call("setAttribute", "data-view-start", strconv.FormatInt(first, 10))
 		panel.Call("setAttribute", "data-view-width", strconv.FormatInt(width, 10))
@@ -306,6 +347,17 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		}
 	})
 	eb.on(document, "click", func(e js.Value) {
+		if revert := elClosest(e.Get("target"), "[data-warp-revert]"); workspacePresent(revert) {
+			panel := elClosest(revert, ".clip-warp")
+			m, err := warp.Parse(field(panel).Get("defaultValue").String(), placementTicks(panel, "data-frames"))
+			if err != nil {
+				status(panel, err.Error())
+				return
+			}
+			panel.Call("removeAttribute", "data-before-snap")
+			update(panel, m, "Draft reverted")
+			return
+		}
 		if nav := elClosest(e.Get("target"), "[data-warp-earlier],[data-warp-later]"); workspacePresent(nav) {
 			delta := int64(1)
 			if elMatches(nav, "[data-warp-earlier]") {

@@ -97,7 +97,20 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     const middle=panel.locator('[data-warp-pin="24200"]');
     await middle.press('Shift+ArrowRight');
     assert.equal(await map.inputValue(),'24200:24201,48000:48000');
-    await middle.press('Delete');
+    const cuts=panel.locator('[name=at_tick]');
+    const split=button('Split at attack');
+    const revert=button('Revert draft');
+    assert.equal(await cuts.inputValue(),'968');
+    assert.ok(await split.isDisabled());
+    await revert.click();
+    assert.equal(await map.inputValue(),'48000:48000');
+    assert.ok(await split.isEnabled());
+    await map.fill('10400:1');
+    assert.ok(await split.isDisabled());
+    await revert.click();
+    assert.ok(await revert.isDisabled());
+    assert.equal(await map.inputValue(),'48000:48000');
+    assert.equal(read(),original);
     await button('Earlier').click();
     assert.equal(Number(await from.inputValue()),0);
     await view.selectOption('Full clip');
@@ -131,6 +144,9 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await button('Fit length').click();
     const proposed='10400:15000,24200:30000,34000:45000,48000:60000';
     assert.equal(await map.inputValue(),proposed);
+    assert.ok(await split.isDisabled());
+    // The unwarped reference ends at one second on the same 1.25-second axis.
+    assert.equal((await shape('.warp-original')).split('M').length-1,410);
     const preview=async(name:string,frames:number)=>{
       const response=page.waitForResponse((r:any)=>new URL(r.url()).pathname==='/__clip/preview');
       await button(name).click();
@@ -214,6 +230,8 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     assert.equal(await range.textContent(),'12.750 – 13.250 s');
     await late.press('Shift+ArrowRight');
     assert.equal(await map.inputValue(),'620380:620381,648000:648000');
+    assert.equal(await cuts.inputValue(),'24407');
+    assert.ok(await split.isDisabled());
     await capture('zoom',panel);
     await view.selectOption('Full clip');
     assert.equal(await handles.count(),256);

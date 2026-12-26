@@ -165,7 +165,8 @@ every Studio surface.
 2. Drag an attack marker or double-click the waveform to add your own.
    With a marker selected, press Left or Right to move it by 1 ms. Hold
    Shift for one frame. Delete releases a pin. The green waveform follows
-   the draft timing. The gray waveform shows the original region.
+   the draft timing. The gray waveform shows the original on the same time
+   axis. **Revert draft** drops unsaved changes without editing the score.
 3. To align several hits, set **Grid** and **Strength** and choose
    **Preview snap**. Arrange follows the selected placement's offset, bar
    lines and tempo steps. In Takes the grid starts at the clip start, using
@@ -182,9 +183,9 @@ every Studio surface.
 6. Choose **Save warp**. One Undo restores the previous map. The recording
    stays untouched. Every use of this clip shares the new timing. A longer
    clip may need a longer placement. Use **Reset warp** before trimming.
-7. To slice a saved placement, choose an attack and **Split at attack**.
-   The split uses the last whole tick at or before the attack. The picker
-   shows how many frames early it falls. Save timing changes before slicing.
+7. To slice a saved placement, click an attack marker or choose it in
+   **Attack in saved placement**, then choose **Split at attack**. The split uses the last whole tick at or before the attack. The picker
+   shows how many frames early it falls. Save or revert timing changes before slicing.
 
 Each interval can last half to twice its source duration. Warping uses the
 asset sample rate up to 192 kHz. Native playback prepares long warps in

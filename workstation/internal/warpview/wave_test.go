@@ -60,3 +60,16 @@ func TestWarpViewProjectsPeaks(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestWarpViewOriginalUsesSeconds(t *testing.T) {
+	peaks := Peaks([]float32{.25, .5, 1})
+	if path := View(6, 0, 6).Original(peaks, 3); path != "M0.00 40v20M166.67 29v42M333.33 13v74" {
+		t.Fatal(path)
+	}
+	if path := View(6, 3, 3).Original(peaks, 3); path != "" {
+		t.Fatal("dry trace repeated after end", path)
+	}
+	if Decimal(0) != "0" || Decimal(2.5) != "2.5" || Decimal(.0000001) != "0.0000001" {
+		t.Fatal("unreadable frame precision")
+	}
+}

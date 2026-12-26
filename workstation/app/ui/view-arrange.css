@@ -250,7 +250,7 @@
 .clip-warp .warp-heading strong { color:var(--mint); font-size:14px; }
 .clip-warp .warp-heading a { margin-left:auto; }
 .clip-warp .warp-heading span,.clip-warp output { font:12px ui-monospace,monospace; font-variant-numeric:tabular-nums; }
-.clip-warp output { color:var(--amber); }
+.clip-warp output,.clip-warp [data-warp-unsaved] { color:var(--amber); font-size:12px; }
 .clip-warp p,.clip-warp .warp-heading span { font-size:12px; color:var(--muted); margin:0; }
 .clip-warp .warp-wave { position:relative; height:114px; margin:4px 5px; background:linear-gradient(transparent 49%,var(--border) 50%,transparent 51%),var(--bg); }
 .clip-warp .warp-wave .warp-ruler { stroke:var(--border); stroke-width:1; vector-effect:non-scaling-stroke; }
