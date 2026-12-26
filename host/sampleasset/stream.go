@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"os"
 
@@ -18,6 +19,7 @@ import (
 // open, as with pinned sample regions. Hashing/admission happen before playback.
 type WAVSource struct {
 	file      *os.File
+	reader    io.ReaderAt
 	temporary bool
 	header    audioasset.WAVHeader
 	buffer    [1024 * 8]byte
@@ -27,20 +29,11 @@ func OpenStream(dir string, asset project.Asset) (*WAVSource, error) {
 	return openStream(context.Background(), dir, asset)
 }
 
-// Check for a canceled audition between hash blocks as well as PCM pages.
-type pinnedReader struct {
-	ctx  context.Context
-	file *os.File
-}
-
-func (r pinnedReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.file.Read(p)
-}
-
 func openStream(ctx context.Context, dir string, asset project.Asset) (*WAVSource, error) {
+	return openWAV(ctx, dir, asset, nil)
+}
+
+func openWAV(ctx context.Context, dir string, asset project.Asset, pins *audioasset.PreviewPins) (*WAVSource, error) {
 	if !notation.ValidAssetPath(asset.Path) || asset.Format != "wav" {
 		return nil, fmt.Errorf("invalid streamed asset path or format")
 	}
@@ -66,14 +59,11 @@ func openStream(ctx context.Context, dir string, asset project.Asset) (*WAVSourc
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("streamed asset must be a regular file")
 	}
-	hash, err := audioasset.SHA256(pinnedReader{ctx, f})
-	if err != nil {
-		return nil, err
+	wav, err := pins.Inspect(ctx, f, info, asset.SHA256)
+	if wav.SHA256 != "" && wav.SHA256 != asset.SHA256 {
+		return nil, fmt.Errorf("streamed asset hash: expected %s; actual %s", asset.SHA256, wav.SHA256)
 	}
-	if hash != asset.SHA256 {
-		return nil, fmt.Errorf("streamed asset hash: expected %s; actual %s", asset.SHA256, hash)
-	}
-	h, err := audioasset.ReadWAVHeader(f)
+	h := wav.Header
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +71,7 @@ func openStream(ctx context.Context, dir string, asset project.Asset) (*WAVSourc
 		return nil, fmt.Errorf("streamed asset dimensions differ or source rate is unsupported")
 	}
 	valid = true
-	return &WAVSource{file: f, header: h}, nil
+	return &WAVSource{file: f, reader: wav.Reader, header: h}, nil
 }
 
 func (s *WAVSource) Asset(id uint32) stream.Asset {
@@ -103,6 +93,10 @@ func (s *WAVSource) ReadFrames(ctx context.Context, first int64, left, right []f
 	if len(left) != len(right) || first < 0 || first > s.header.Frames || int64(len(left)) > s.header.Frames-first {
 		return fmt.Errorf("invalid streamed PCM bounds")
 	}
+	reader := s.reader
+	if reader == nil {
+		reader = s.file
+	} // private prepared warp files
 	bytesPerSample := s.header.BitDepth / 8
 	stride := bytesPerSample * s.header.Channels
 	for base := 0; base < len(left); {
@@ -111,7 +105,7 @@ func (s *WAVSource) ReadFrames(ctx context.Context, first int64, left, right []f
 		}
 		count := min(1024, len(left)-base)
 		data := s.buffer[:count*stride]
-		if _, err := s.file.ReadAt(data, s.header.DataOffset+(first+int64(base))*int64(stride)); err != nil {
+		if _, err := reader.ReadAt(data, s.header.DataOffset+(first+int64(base))*int64(stride)); err != nil {
 			return err
 		}
 		for frame := 0; frame < count; frame++ {

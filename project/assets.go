@@ -1,8 +1,8 @@
 package project
 
 import (
+	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -112,6 +112,10 @@ func sourceHasAudio(score *notation.Score) bool {
 // confines both relative paths and symlink traversal to the project directory.
 // The same open file is hashed and inspected; no decoder or engine is involved.
 func VerifyAssets(score *notation.Score, projectDir string) []notation.Diagnostic {
+	return verifyAssets(context.Background(), score, projectDir, nil)
+}
+
+func verifyAssets(ctx context.Context, score *notation.Score, projectDir string, pins *audioasset.PreviewPins) []notation.Diagnostic {
 	if score == nil || len(score.Assets) == 0 {
 		return nil
 	}
@@ -134,6 +138,10 @@ func VerifyAssets(score *notation.Score, projectDir string) []notation.Diagnosti
 	}
 	defer root.Close()
 	for _, a := range score.Assets {
+		if err := ctx.Err(); err != nil {
+			add(a, "", "CICADA-ASSET-MISSING", "readable bytes", err.Error())
+			break
+		}
 		if !notation.ValidAssetPath(a.Path) {
 			add(a, "", "CICADA-ASSET-PATH", "path inside project", strconv.Quote(a.Path))
 			continue
@@ -169,23 +177,19 @@ func VerifyAssets(score *notation.Score, projectDir string) []notation.Diagnosti
 				add(a, "", "CICADA-ASSET-FORMAT", "regular WAV file", a.Path)
 				return
 			}
-			hash, err := audioasset.SHA256(file)
-			if err != nil {
+			wav, err := pins.Inspect(ctx, file, stat, a.SHA256)
+			if err != nil && wav.SHA256 == "" {
 				add(a, "", "CICADA-ASSET-MISSING", "readable bytes", err.Error())
 				return
 			}
-			if hash != a.SHA256 {
-				add(a, "sha256", "CICADA-ASSET-HASH", a.SHA256, hash)
+			if wav.SHA256 != a.SHA256 {
+				add(a, "sha256", "CICADA-ASSET-HASH", a.SHA256, wav.SHA256)
 			}
 			if a.Format != "wav" {
 				add(a, "format", "CICADA-ASSET-FORMAT", "wav", a.Format)
 				return
 			}
-			if _, err = file.Seek(0, io.SeekStart); err != nil {
-				add(a, "", "CICADA-ASSET-FORMAT", "seekable WAV", err.Error())
-				return
-			}
-			h, err := audioasset.ReadWAVHeader(file)
+			h := wav.Header
 			if err != nil {
 				add(a, "format", "CICADA-ASSET-FORMAT", "PCM 16/24/32 or float32 mono/stereo WAV", err.Error())
 				return

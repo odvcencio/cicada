@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/edition"
 	"m31labs.dev/cicada/internal/stagetime"
 	"m31labs.dev/cicada/notation"
@@ -43,6 +45,13 @@ func inspectScore(path string) (scoreInspection, error) {
 // inspectScoreWith inspects a score with some source files replaced by the
 // given bytes, keyed by absolute path, as a candidate edit would leave them.
 func inspectScoreWith(path string, overrides map[string][]byte) (scoreInspection, error) {
+	return inspectWithPins(context.Background(), path, overrides, nil)
+}
+
+func inspectWithPins(ctx context.Context, path string, overrides map[string][]byte, pins *audioasset.PreviewPins) (scoreInspection, error) {
+	if err := ctx.Err(); err != nil {
+		return scoreInspection{}, err
+	}
 	defer stagetime.Start("inspect")()
 	endRead := stagetime.Start("inspect.read")
 	sources, err := project.ReadSources(path, overrides)
@@ -50,7 +59,7 @@ func inspectScoreWith(path string, overrides map[string][]byte) (scoreInspection
 	if err != nil {
 		return scoreInspection{}, err
 	}
-	return inspectSources(path, sources)
+	return inspectSourcesWithPins(ctx, path, sources, pins)
 }
 
 // inspectScorePinned inspects a score as if its project manifest were at
@@ -67,6 +76,10 @@ func inspectScorePinned(path string, overrides map[string][]byte, manifestPath s
 }
 
 func inspectSources(path string, sources *project.Sources) (scoreInspection, error) {
+	return inspectSourcesWithPins(context.Background(), path, sources, nil)
+}
+
+func inspectSourcesWithPins(ctx context.Context, path string, sources *project.Sources, pins *audioasset.PreviewPins) (scoreInspection, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return scoreInspection{}, err
@@ -85,8 +98,11 @@ func inspectSources(path string, sources *project.Sources) (scoreInspection, err
 		forcedPanic()
 	}
 	endParse := stagetime.Start("inspect.parse")
-	score, diagnostics := sources.Parse()
+	score, diagnostics := sources.ParseForPreview(ctx, pins)
 	endParse()
+	if err := ctx.Err(); err != nil {
+		return scoreInspection{}, err
+	}
 	var semantic *project.Project
 	if !hasDiagnosticErrors(diagnostics) {
 		var projectDiagnostics []notation.Diagnostic

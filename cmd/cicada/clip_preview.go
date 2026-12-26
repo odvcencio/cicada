@@ -71,7 +71,7 @@ func previewWithIndex(ctx context.Context, path string, in clipPreviewInput, cac
 		d.Error = &clipNormalizeError{Code: code, Message: message}
 		return d, nil
 	}
-	src, problem := inspectClip(path, in.Clip)
+	src, problem := inspectClip(ctx, path, in.Clip, cache)
 	if problem != nil {
 		return fail(problem.Code, problem.Message)
 	}
@@ -144,7 +144,7 @@ func previewWithIndex(ctx context.Context, path string, in clipPreviewInput, cac
 	if !d.Mix && len(sel.names) > 0 {
 		d.Solo = sel.names[solo]
 	}
-	stream, err := sampleasset.OpenWarpGroup(ctx, src.inspection.root(path), sel.inputs)
+	stream, err := sampleasset.OpenPreviewGroup(ctx, src.inspection.root(path), sel.inputs, cache.pins())
 	if err != nil {
 		return fail("asset", err.Error())
 	}

@@ -115,7 +115,7 @@ func TestClipSeekIndex(t *testing.T) {
 	if initial.plan == plan || !bytes.Equal(draft, renderSeek(t, &studio{path: s.path}, crop)) {
 		t.Fatal("reused obsolete map")
 	}
-	src, err := inspectClip(s.path, "room")
+	src, err := inspectClip(t.Context(), s.path, "room", &s.clipTiming)
 	if err != nil {
 		t.Fatal(err)
 	}

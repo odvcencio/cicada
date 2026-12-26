@@ -1,11 +1,13 @@
 package project
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/edition"
 	"m31labs.dev/cicada/notation"
 )
@@ -253,6 +255,17 @@ func (s *Sources) Parse() (*notation.Score, []notation.Diagnostic) {
 // parseDetailed is Parse, also returning what the parse saw
 // (notation.Parsed): Parse's diagnostics are parsed.Diagnostics.
 func (s *Sources) parseDetailed() notation.Parsed {
+	return s.parseWithPins(context.Background(), nil)
+}
+
+// ParseForPreview checks an interactive read against the session's verified
+// audio pins. The regular Parse and edit paths always check complete files.
+func (s *Sources) ParseForPreview(ctx context.Context, pins *audioasset.PreviewPins) (*notation.Score, []notation.Diagnostic) {
+	parsed := s.parseWithPins(ctx, pins)
+	return parsed.Score, parsed.Diagnostics
+}
+
+func (s *Sources) parseWithPins(ctx context.Context, pins *audioasset.PreviewPins) notation.Parsed {
 	var parsed notation.Parsed
 	if s.ManifestPath == "" && len(s.Libraries) == 0 {
 		parsed = notation.ParseSourceDetailed(s.Files[0])
@@ -262,7 +275,7 @@ func (s *Sources) parseDetailed() notation.Parsed {
 	score, diagnostics := parsed.Score, parsed.Diagnostics
 	diagnostics = append(diagnostics, s.verifyLibraries()...)
 	if s.VerifiesAssets() {
-		diagnostics = append(diagnostics, VerifyAssets(score, s.Root)...)
+		diagnostics = append(diagnostics, verifyAssets(ctx, score, s.Root, pins)...)
 	}
 	if score != nil {
 		for i := range score.Assets {

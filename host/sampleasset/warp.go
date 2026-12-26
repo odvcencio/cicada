@@ -95,7 +95,17 @@ func OpenWarpGroup(ctx context.Context, root string, inputs []WarpInput) (*WarpG
 	return openWarpGroup(ctx, root, inputs, nil)
 }
 
+// OpenPreviewGroup shares a session's pin checks with score inspection.
+// Each open owns independent decoders and verified page readers.
+func OpenPreviewGroup(ctx context.Context, root string, inputs []WarpInput, pins *audioasset.PreviewPins) (*WarpGroup, error) {
+	return openGroup(ctx, root, inputs, nil, pins)
+}
+
 func openWarpGroup(ctx context.Context, root string, inputs []WarpInput, pinned map[project.Asset]*WAVSource) (*WarpGroup, error) {
+	return openGroup(ctx, root, inputs, pinned, nil)
+}
+
+func openGroup(ctx context.Context, root string, inputs []WarpInput, pinned map[project.Asset]*WAVSource, pins *audioasset.PreviewPins) (*WarpGroup, error) {
 	if len(inputs) == 0 || len(inputs) > limits.NativeMaxTracks {
 		return nil, fmt.Errorf("choose 1 to %d aligned recordings", limits.NativeMaxTracks)
 	}
@@ -119,7 +129,7 @@ func openWarpGroup(ctx context.Context, root string, inputs []WarpInput, pinned 
 		}
 		if source == nil {
 			var err error
-			source, err = openStream(ctx, root, v.Asset)
+			source, err = openWAV(ctx, root, v.Asset, pins)
 			if err != nil {
 				g.Close()
 				return nil, fmt.Errorf("warp clip %s: %w", v.Clip.Name, err)

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"m31labs.dev/cicada/audioasset"
 	"m31labs.dev/cicada/host/elastic"
 	"m31labs.dev/cicada/host/sampleasset"
 	"m31labs.dev/cicada/internal/warp"
@@ -16,8 +17,16 @@ import (
 // them. Reopen and verify the WAVs before using any cached data. Never
 // hold the cache lock while scanning audio, rendering or writing a response.
 type clipTimingCache struct {
-	mu     sync.Mutex
-	recent [2]*clipIndex
+	verified audioasset.PreviewPins
+	mu       sync.Mutex
+	recent   [2]*clipIndex
+}
+
+func (c *clipTimingCache) pins() *audioasset.PreviewPins {
+	if c == nil {
+		return nil
+	}
+	return &c.verified
 }
 
 type clipRegion struct {

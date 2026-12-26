@@ -63,8 +63,11 @@ type inspectedClip struct {
 	revision, sourceRevision string
 }
 
-func inspectClip(path, name string) (inspectedClip, *clipNormalizeError) {
-	ins, err := inspectScore(path)
+func inspectClip(ctx context.Context, path, name string, cache *clipTimingCache) (inspectedClip, *clipNormalizeError) {
+	ins, err := inspectWithPins(ctx, path, nil, cache.pins())
+	if ctx.Err() != nil {
+		return inspectedClip{}, &clipNormalizeError{Code: "canceled", Message: ctx.Err().Error()}
+	}
 	if err != nil {
 		return inspectedClip{}, &clipNormalizeError{Code: "read", Message: err.Error()}
 	}
@@ -129,7 +132,7 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 		}
 		d.Grid, d.Strength = "", 0
 	}
-	src, problem := inspectClip(path, name)
+	src, problem := inspectClip(ctx, path, name, opts.cache)
 	if problem != nil {
 		d.Error = problem
 		return d
@@ -189,7 +192,7 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 	if waveform && placement != "" && !opts.Independent {
 		d.Aligned = src.linkable(edits.EntityID("placement:" + placement))
 	}
-	stream, err := sampleasset.OpenWarpGroup(ctx, ins.root(path), sel.inputs)
+	stream, err := sampleasset.OpenPreviewGroup(ctx, ins.root(path), sel.inputs, opts.cache.pins())
 	if err != nil {
 		return refuse("asset", err)
 	}
