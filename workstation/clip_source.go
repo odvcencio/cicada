@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
@@ -25,18 +27,42 @@ type clipSourcePattern struct {
 	Track     string            `json:"track,omitempty"`
 }
 
+// A file can supply both the clip editor and Code in one response. Keep
+// just the immutable syntax ranges, never a parse tree or a private draft.
+// Separate files can be parsed in parallel.
+type clipSourceCache struct {
+	mu    sync.Mutex
+	files map[string]func() []clipSourcePattern
+}
+
+func (v workspace) savedClipPatterns(source string) []clipSourcePattern {
+	source = strings.ReplaceAll(source, "\r\n", "\n")
+	cache := v.clipSources
+	if cache == nil || v.HasDraft {
+		return clipSourcePatterns(source)
+	}
+	cache.mu.Lock()
+	read := cache.files[source]
+	if read == nil {
+		if cache.files == nil {
+			cache.files = make(map[string]func() []clipSourcePattern)
+		}
+		read = sync.OnceValue(func() []clipSourcePattern { return clipSourcePatterns(source) })
+		cache.files[source] = read
+	}
+	cache.mu.Unlock()
+	return read()
+}
+
 // Use CST spans, so names in comments and identical pitches elsewhere in
 // the score never masquerade as the selected note. A phrase use resolves to
 // its declaration until the musician explicitly edits the expanded pattern.
-func clipSourcePatterns(source string, namesOnly bool) []clipSourcePattern {
+func clipSourcePatterns(source string) []clipSourcePattern {
 	root, walker, err := notation.ParseTree([]byte(source))
 	if err != nil || root == nil {
 		return nil
 	}
-	var offsets []int
-	if !namesOnly {
-		offsets = utf16Offsets(source)
-	}
+	cursor := utf16Cursor{source: source}
 	var result []clipSourcePattern
 	// Indexed access to named children scans the siblings for each index.
 	// Raw child indices keep this walk linear even in comment-heavy scores.
@@ -49,19 +75,15 @@ func clipSourcePatterns(source string, namesOnly bool) []clipSourcePattern {
 			continue
 		}
 		pattern := clipSourcePattern{Name: walker.Text(walker.Field(node, "name")), Played: kind == "performance_pattern"}
-		if namesOnly {
-			result = append(result, pattern)
-			continue
-		}
-		pattern.clipSourceRange = clipSourceRange{Start: offsets[node.StartByte()], End: offsets[node.EndByte()]}
+		pattern.Start = cursor.advance(int(node.StartByte()))
 		for j := range node.ChildCount() {
 			child := node.Child(j)
 			switch walker.Type(child) {
 			case "phrase_use":
 				pattern.Notes = nil
 			case "acid_step", "performed_note":
-				if walker.Text(child) != "|" {
-					pattern.Notes = append(pattern.Notes, clipSourceRange{Start: offsets[child.StartByte()], End: offsets[child.EndByte()]})
+				if source[child.StartByte():child.EndByte()] != "|" {
+					pattern.Notes = append(pattern.Notes, clipSourceRange{Start: cursor.advance(int(child.StartByte())), End: cursor.advance(int(child.EndByte()))})
 				}
 				continue
 			default:
@@ -69,6 +91,7 @@ func clipSourcePatterns(source string, namesOnly bool) []clipSourcePattern {
 			}
 			break
 		}
+		pattern.End = cursor.advance(int(node.EndByte()))
 		result = append(result, pattern)
 	}
 	return result
@@ -86,7 +109,7 @@ func clipCodeLink(v workspace, q url.Values, p project.Pattern) gosx.Node {
 		if !strings.Contains(file.Source, "pattern") || !strings.Contains(file.Source, p.ID) {
 			continue
 		}
-		for _, pattern := range clipSourcePatterns(file.Source, true) {
+		for _, pattern := range v.savedClipPatterns(file.Source) {
 			if pattern.Name != p.ID {
 				continue
 			}
@@ -107,22 +130,34 @@ func codeClipLink(v workspace, q url.Values) gosx.Node {
 		return gosx.Fragment()
 	}
 	// Offsets must describe the actual textarea, including indentation.
-	patterns := clipSourcePatterns(v.Source, false)
+	patterns := v.savedClipPatterns(v.Source)
 	if len(patterns) == 0 {
 		return gosx.Fragment()
 	}
 	if v.Project.Arrange != nil {
-		unique := make(map[string]project.Placement)
-		for _, place := range v.Project.Arrange.Placements {
-			if _, seen := unique[place.Content]; seen {
-				unique[place.Content] = project.Placement{}
-			} else {
-				unique[place.Content] = place
+		// Placement targets depend on the arrangement, not the source spans.
+		// Store one-based indices only for this file, with -1 for ambiguous.
+		patterns = slices.Clone(patterns)
+		unique := make(map[string]int, len(patterns))
+		for i := range patterns {
+			unique[patterns[i].Name] = 0
+		}
+		places := v.Project.Arrange.Placements
+		for i := range places {
+			name := places[i].Content
+			if index, ok := unique[name]; ok && index >= 0 {
+				if index == 0 {
+					unique[name] = i + 1
+				} else {
+					unique[name] = -1
+				}
 			}
 		}
 		for i := range patterns {
-			place := unique[patterns[i].Name]
-			patterns[i].Placement, patterns[i].Track = place.ID, place.Track
+			if index := unique[patterns[i].Name]; index > 0 {
+				place := &places[index-1]
+				patterns[i].Placement, patterns[i].Track = place.ID, place.Track
+			}
 		}
 	}
 	data, _ := json.Marshal(patterns)

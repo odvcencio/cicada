@@ -667,6 +667,7 @@ func (b *backend) callWorkspace(ctx context.Context, out *workspace) error {
 	if out.Generation == "" {
 		out.Generation = "0"
 	}
+	out.clipSources = &clipSourceCache{}
 	if respETag := response.Header.Get("ETag"); respETag != "" {
 		b.wsMu.Lock()
 		b.wsETag = respETag
@@ -774,6 +775,9 @@ type workspace struct {
 	// mixer reads /api/mixer at most once per request. loadWorkspace sets it;
 	// copies of the workspace made later share the same read.
 	mixer func() (mixerState, error)
+	// Only saved files from this workspace share source ranges. A new
+	// workspace response replaces the cache, a 304 reuses it.
+	clipSources *clipSourceCache
 }
 
 type transport struct {

@@ -65,6 +65,24 @@ func scoreSpanBounds(text string, span language.Span) (int, int) {
 	return start, end
 }
 
+// A forward scan maps ordered byte boundaries to textarea offsets without
+// allocating a position for every byte in a large score.
+type utf16Cursor struct {
+	source     string
+	pos, units int
+}
+
+func (c *utf16Cursor) advance(to int) int {
+	for _, r := range c.source[c.pos:to] {
+		c.units++
+		if r > 0xffff {
+			c.units++
+		}
+	}
+	c.pos = to
+	return c.units
+}
+
 // scoreRanges consumes a fresh parser result. Resolve nesting like the GoSX
 // initial renderer (shortest first at equal starts, then skip covered text).
 // This makes ranges disjoint and searchable. Advance once through the string
@@ -72,17 +90,7 @@ func scoreSpanBounds(text string, span language.Span) (int, int) {
 func scoreRanges(source string, spans []language.Span) scoreHighlights {
 	out := scoreHighlights{Captures: []string{}, Ranges: make([]int, 0, 3*len(spans))}
 	byName := make(map[string]int)
-	pos, units := 0, 0
-	advance := func(to int) int {
-		for _, r := range source[pos:to] {
-			units++
-			if r > 0xffff {
-				units++
-			}
-		}
-		pos = to
-		return units
-	}
+	cursor := utf16Cursor{source: source}
 	for len(spans) > 0 {
 		n := 1
 		for n < len(spans) && spans[n].Start == spans[0].Start {
@@ -94,7 +102,7 @@ func scoreRanges(source string, spans []language.Span) scoreHighlights {
 		for _, span := range spans[:n] {
 			out.HasErrors = out.HasErrors || span.Capture == language.ErrorCapture
 			span.Start, span.End = scoreSpanBounds(source, span)
-			if span.End <= pos {
+			if span.End <= cursor.pos {
 				continue
 			}
 			idx, ok := byName[span.Capture]
@@ -103,8 +111,8 @@ func scoreRanges(source string, spans []language.Span) scoreHighlights {
 				out.Captures = append(out.Captures, span.Capture)
 				byName[span.Capture] = idx
 			}
-			start := advance(max(pos, span.Start))
-			end := advance(span.End)
+			start := cursor.advance(max(cursor.pos, span.Start))
+			end := cursor.advance(span.End)
 			out.Ranges = append(out.Ranges, start, end, idx)
 		}
 		spans = spans[n:]
