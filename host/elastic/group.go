@@ -37,16 +37,8 @@ func WarpGroupWindow(ctx context.Context, rate int, points warp.Map, from, to in
 	if err := validateTracks(tracks, true); err != nil {
 		return err
 	}
-	if len(points) < 2 || len(points) > warp.MaxPoints {
-		return fmt.Errorf("warp needs a complete map")
-	}
-	c := Config{Rate: rate, SourceFrames: points[len(points)-1].Source, TargetFrames: points.Duration(), Anchors: make([]Anchor, len(points))}
-	identity := true
-	for i, p := range points {
-		c.Anchors[i] = Anchor(p)
-		identity = identity && p.Source == p.Target
-	}
-	if err := c.validate(); err != nil {
+	c, identity, err := warpConfig(rate, points)
+	if err != nil {
 		return err
 	}
 	if from < 0 || to <= from || to > c.TargetFrames {
@@ -61,6 +53,22 @@ func WarpGroupWindow(ctx context.Context, rate int, points warp.Map, from, to in
 	through := min(c.SourceFrames, points.Source(to)+lookahead)
 	cursor := attackCursor{detector: newDetector(rate, through, tracks), points: points, ahead: lookahead}
 	return render(ctx, c, tracks, &cursor, from, to)
+}
+
+func warpConfig(rate int, points warp.Map) (Config, bool, error) {
+	if len(points) < 2 || len(points) > warp.MaxPoints {
+		return Config{}, false, fmt.Errorf("warp needs a complete map")
+	}
+	c := Config{Rate: rate, SourceFrames: points[len(points)-1].Source, TargetFrames: points.Duration(), Anchors: make([]Anchor, len(points))}
+	identity := true
+	for i, p := range points {
+		c.Anchors[i] = Anchor(p)
+		identity = identity && p.Source == p.Target
+	}
+	if err := c.validate(); err != nil {
+		return Config{}, false, err
+	}
+	return c, identity, nil
 }
 
 func copyTracks(ctx context.Context, tracks []Track, from, to int64) error {
@@ -93,6 +101,8 @@ func copyTracks(ctx context.Context, tracks []Track, from, to int64) error {
 // Keep one future attack. At extreme compression multiple arrivals may map
 // to a single output frame. Only the earliest can start a new grain there.
 type attackCursor struct {
+	plan            *WarpPlan
+	next            int
 	detector        *detector
 	points          warp.Map
 	held            Anchor
@@ -101,12 +111,23 @@ type attackCursor struct {
 
 func (c *attackCursor) peek(ctx context.Context, through int64) (Anchor, error) {
 	for c.held.Target == 0 {
-		hit, ok, err := c.detector.next(ctx, through)
-		if err != nil {
-			return Anchor{}, err
-		}
-		if !ok {
-			return Anchor(c.points[len(c.points)-1]), nil
+		var hit int64
+		if c.plan != nil {
+			if c.next == len(c.plan.index.hits) {
+				return Anchor(c.points[len(c.points)-1]), nil
+			}
+			hit = c.plan.index.hits[c.next]
+			c.next++
+		} else {
+			var ok bool
+			var err error
+			hit, ok, err = c.detector.next(ctx, through)
+			if err != nil {
+				return Anchor{}, err
+			}
+			if !ok {
+				return Anchor(c.points[len(c.points)-1]), nil
+			}
 		}
 		dst := c.points.Frame(hit)
 		if dst > c.previous && dst < c.points.Duration() {
@@ -123,6 +144,9 @@ func (c *attackCursor) seek(ctx context.Context, from int64) (Anchor, error) {
 	var boundary Anchor
 	if from == 0 {
 		return boundary, nil
+	}
+	if c.plan != nil {
+		return c.seekIndex(from), ctx.Err()
 	}
 	through := c.points.Source(from+1) + 1
 	for {

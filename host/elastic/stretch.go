@@ -104,7 +104,16 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 			return err
 		}
 	}
-	for at := boundary.Target; at < limit; {
+	at := boundary.Target
+	var resume checkpoint
+	var last [3]int64
+	if stereo && cursor.plan != nil {
+		resume = cursor.plan.resume(at, from)
+		if resume.at > 0 {
+			at = resume.at - 3*int64(hop)
+		}
+	}
+	for at < limit {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -140,14 +149,17 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 			expected = boundary.Source
 		}
 		search := hop
-		if stereo && at > boundary.Target && bassOverlap(c.Rate, acc[:grain-hop], accR, weight) {
+		if at < resume.at {
+			expected = resume.last[3-(resume.at-at)/int64(hop)]
+			search = 0
+		} else if stereo && at > boundary.Target && bassOverlap(c.Rate, acc[:grain-hop], accR, weight) {
 			search = maxSearch
 		}
 		// At slow playback rates a search centered on the last few
 		// samples can see mostly zero padding for hundreds of output
 		// milliseconds. Keep a complete phase search within this note.
 		// Always copy its first attack from the original position.
-		if at > boundary.Target && b.Target-a.Target > 2*(b.Source-a.Source) {
+		if search > 0 && at > boundary.Target && b.Target-a.Target > 2*(b.Source-a.Source) {
 			low, high := boundary.Source+1+int64(search), end.Source-int64(grain+search)
 			if low <= high {
 				expected = max(low, min(high, expected))
@@ -174,7 +186,7 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 		if stereo {
 			minimum++
 		}
-		if at > boundary.Target {
+		if search > 0 && at > boundary.Target {
 			// The last hop holds the previous output. Reuse it for the
 			// normalized reference until overlap emits the next block.
 			ref := prepareReference(acc, accR, weight, hop, stereo)
@@ -260,6 +272,12 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 			}
 		}
 		at += int64(n)
+		if stereo && cursor.plan != nil && n == hop {
+			last[0], last[1], last[2] = last[1], last[2], pos
+			if (at-boundary.Target)%cursor.plan.interval == 0 {
+				cursor.plan.remember(at, last)
+			}
+		}
 		copy(weight, weight[hop:])
 		clear(weight[grain-hop:])
 	}
