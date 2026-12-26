@@ -161,7 +161,7 @@ func newAudioTrackSource(ctx *Context, name string) ([]byte, error) {
 
 func clipSettingsSource(ctx *Context, id string, settings *SetClipSettings) ([]byte, error) {
 	source := ctx.Source
-	if settings == nil || settings.Start < 0 || settings.End <= settings.Start || settings.FadeIn < 0 || settings.FadeOut < 0 || settings.FadeIn > settings.End-settings.Start || settings.FadeOut > settings.End-settings.Start || math.IsNaN(settings.GainDB) || math.IsInf(settings.GainDB, 0) || settings.GainDB < -60 || settings.GainDB > 24 {
+	if settings == nil || settings.Start < 0 || settings.End <= settings.Start || settings.FadeIn < 0 || settings.FadeOut < 0 || math.IsNaN(settings.GainDB) || math.IsInf(settings.GainDB, 0) || settings.GainDB < -60 || settings.GainDB > 24 {
 		return nil, fmt.Errorf("choose a valid source region, fades no longer than the region, and gain −60 to +24 dB")
 	}
 	for _, shape := range []struct {
@@ -185,6 +185,16 @@ func clipSettingsSource(ctx *Context, id string, settings *SetClipSettings) ([]b
 	}
 	if original == nil {
 		return nil, fmt.Errorf("unknown clip %s", id)
+	}
+	if original.Warp != "" && (original.StartFrame != settings.Start || original.EndFrame != settings.End) {
+		return nil, refuse("invalid_value", "start", "reset the clip warp before changing its source region")
+	}
+	duration := settings.End - settings.Start
+	if original.Warp != "" {
+		duration = original.PlaybackFrames()
+	}
+	if settings.FadeIn > duration || settings.FadeOut > duration {
+		return nil, fmt.Errorf("choose fades no longer than the playback region")
 	}
 	for _, asset := range score.Assets {
 		if asset.Name == original.Asset && settings.End > asset.Frames {

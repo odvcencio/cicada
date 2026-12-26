@@ -1170,6 +1170,20 @@
       "layer": "semantic"
     },
     {
+      "construct": "clip",
+      "name": "warp",
+      "required": false,
+      "type": "string",
+      "unit": null,
+      "range": null,
+      "default": null,
+      "meaning": "Clip-relative source:target frame pairs including the exclusive end",
+      "order": 11,
+      "introduced": "cicada.project/2",
+      "profile": "M0",
+      "layer": "semantic"
+    },
+    {
       "construct": "sampler",
       "name": "pack",
       "required": false,

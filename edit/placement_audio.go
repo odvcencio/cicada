@@ -74,7 +74,7 @@ func editPlacementAudio(ctx *Context, intent Intent) error {
 	if clip == nil {
 		return refuse("not_audio_placement", "entity", "%s plays the pattern %s; gain and offset need a placement of an audio clip", in.Entity, placement.Content)
 	}
-	region := clip.EndFrame - clip.StartFrame
+	region := clip.PlaybackFrames()
 	if in.GainDB != nil && *in.GainDB != 0 && (clip.GainDB+*in.GainDB < -60 || clip.GainDB+*in.GainDB > 24) {
 		return refuse("value_out_of_range", "gaindb", "clip gain %g dB plus placement gain %g dB is not in -60 to +24 dB", clip.GainDB, *in.GainDB)
 	}
@@ -217,7 +217,7 @@ func splitAudioPlacement(ctx *Context, plan *Plan, placement Placement, atTick i
 		return nil, "", err
 	}
 	offset := p.OffsetFrames + (cut - from)
-	if offset >= clip.EndFrame-clip.StartFrame {
+	if offset >= clip.PlaybackFrames() {
 		return nil, "", refuse("clip_boundary", "attick", "%s crosses %s after the audio of %s ends. Trim its placement to the recording before splitting", placement.ID, FormatPosition(meter, atTick), clip.Name)
 	}
 	if offset > 0 && offset < clip.FadeInFrames {

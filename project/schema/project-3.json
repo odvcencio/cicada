@@ -1966,6 +1966,10 @@
             "smooth"
           ]
         },
+        "warp": {
+          "type": "string",
+          "minLength": 3
+        },
         "reverse": {
           "type": "boolean"
         }

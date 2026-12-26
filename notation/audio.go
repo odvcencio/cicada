@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"m31labs.dev/cicada/internal/warp"
 	"m31labs.dev/cicada/kernel/voice/modal"
 )
 
@@ -33,8 +34,21 @@ type Clip struct {
 	FadeInShape, FadeOutShape string
 	// Reverse plays the region backwards.
 	Reverse  bool
+	Warp     string // clip-relative source:target frame pairs, including the exclusive end
 	Params   []Param
 	Position Position
+}
+
+// PlaybackFrames returns the region length after warping. Fades and
+// placement offsets live on this clock, at the source sample rate.
+func (c Clip) PlaybackFrames() int64 {
+	frames := c.EndFrame - c.StartFrame
+	if c.Warp != "" {
+		if m, err := warp.Parse(c.Warp, frames); err == nil {
+			return m.Duration()
+		}
+	}
+	return frames
 }
 
 type Sampler struct {
@@ -243,7 +257,7 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 		}
 		a, ok := reference(c.Asset, c.Position)
 		if c.Params != nil {
-			f := fields(c.Params, nil, []string{"start", "end", "gain", "fade_in", "fade_out", "fade_in_shape", "fade_out_shape", "reverse"}, "CICADA-CLIP-RANGE", c.Position)
+			f := fields(c.Params, nil, []string{"start", "end", "gain", "fade_in", "fade_out", "fade_in_shape", "fade_out_shape", "reverse", "warp"}, "CICADA-CLIP-RANGE", c.Position)
 			c.EndFrame = a.Frames
 			for _, field := range []struct {
 				name   string
@@ -278,6 +292,15 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 					}
 				}
 			}
+			c.Warp = ""
+			if p, exists := f["warp"]; exists {
+				text, err := strconv.Unquote(p.Value)
+				if err != nil || text == "" {
+					add("CICADA-CLIP-RANGE", "a quoted warp map such as \"48000:60000\"", p.Value, p.ValuePosition)
+				} else {
+					c.Warp = text
+				}
+			}
 			if p, exists := f["reverse"]; exists {
 				switch p.Value {
 				case "on":
@@ -288,7 +311,19 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 				}
 			}
 		}
-		if ok && (c.StartFrame < 0 || c.EndFrame <= c.StartFrame || c.EndFrame > a.Frames || c.FadeInFrames < 0 || c.FadeOutFrames < 0 || c.FadeInFrames > c.EndFrame-c.StartFrame || c.FadeOutFrames > c.EndFrame-c.StartFrame || !finiteMixerNumber(c.GainDB) || c.GainDB < -60 || c.GainDB > 24) {
+		duration := c.EndFrame - c.StartFrame
+		if ok && c.Warp != "" {
+			if m, err := warp.Parse(c.Warp, duration); err != nil {
+				add("CICADA-CLIP-RANGE", err.Error(), c.Name, audioFieldPosition(c.Params, "warp", c.Position))
+			} else if m.Duration() > 1<<30 {
+				add("CICADA-CLIP-RANGE", "warp duration up to 1073741824 frames", c.Name, c.Position)
+			} else if a.RateHz > 192000 {
+				add("CICADA-CLIP-RANGE", "warp rate up to 192000Hz", c.Name, c.Position)
+			} else {
+				duration = m.Duration()
+			}
+		}
+		if ok && (c.StartFrame < 0 || c.EndFrame <= c.StartFrame || c.EndFrame > a.Frames || c.FadeInFrames < 0 || c.FadeOutFrames < 0 || c.FadeInFrames > duration || c.FadeOutFrames > duration || !finiteMixerNumber(c.GainDB) || c.GainDB < -60 || c.GainDB > 24) {
 			add("CICADA-CLIP-RANGE", fmt.Sprintf("0 <= start < end <= %dframes; fades <= region; gain -60..24dB", a.Frames), fmt.Sprintf("[%d,%d) fades=%d,%d gain=%gdB", c.StartFrame, c.EndFrame, c.FadeInFrames, c.FadeOutFrames, c.GainDB), c.Position)
 		}
 		for _, shape := range []string{c.FadeInShape, c.FadeOutShape} {
@@ -504,7 +539,7 @@ func ValidateAudio(s *Score) []Diagnostic {
 	}
 	for i, c := range s.Clips {
 		v := clips[i]
-		if c.StartFrame != v.StartFrame || c.EndFrame != v.EndFrame || c.GainDB != v.GainDB || c.FadeInFrames != v.FadeInFrames || c.FadeOutFrames != v.FadeOutFrames || c.FadeInShape != v.FadeInShape || c.FadeOutShape != v.FadeOutShape || c.Reverse != v.Reverse {
+		if c.StartFrame != v.StartFrame || c.EndFrame != v.EndFrame || c.GainDB != v.GainDB || c.FadeInFrames != v.FadeInFrames || c.FadeOutFrames != v.FadeOutFrames || c.FadeInShape != v.FadeInShape || c.FadeOutShape != v.FadeOutShape || c.Reverse != v.Reverse || c.Warp != v.Warp {
 			ds = append(ds, audioDiagnostic("CICADA-CLIP-RANGE", fmt.Sprintf("source region [%d,%d) fades=%d,%d gain=%gdB shapes=%q,%q reverse=%t", v.StartFrame, v.EndFrame, v.FadeInFrames, v.FadeOutFrames, v.GainDB, v.FadeInShape, v.FadeOutShape, v.Reverse), fmt.Sprintf("typed region [%d,%d) fades=%d,%d gain=%gdB shapes=%q,%q reverse=%t", c.StartFrame, c.EndFrame, c.FadeInFrames, c.FadeOutFrames, c.GainDB, c.FadeInShape, c.FadeOutShape, c.Reverse), c.Position))
 		}
 	}

@@ -37,6 +37,9 @@ func timelineClipWindow(score *notation.Score, plan *Plan, meter seq.MeterMap, p
 }
 
 func sliceTimelineAudio(score *notation.Score, plan *Plan, meter seq.MeterMap, p notation.Placement, clip notation.Clip, start int64, name func(string) string) (string, string, error) {
+	if clip.Warp != "" {
+		return "", "", refuse("clip_boundary", "", "%s is warped. Split the placement at the cut to keep its timing map", clip.Name)
+	}
 	rate := 0
 	for _, a := range score.Assets {
 		if a.Name == clip.Asset {

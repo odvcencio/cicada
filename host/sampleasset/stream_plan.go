@@ -17,7 +17,11 @@ type StreamPlan struct {
 	root   string
 	assets []project.Asset
 	ids    []uint32
+	warps  []streamedWarp
 }
+
+// NewStreamPlan starts a plan containing only generated streams.
+func NewStreamPlan(root string) *StreamPlan { return &StreamPlan{root: root} }
 
 func PrepareStreamPlan(root string, assets []project.Asset, ids []uint32) (*StreamPlan, error) {
 	if len(assets) == 0 || len(assets) != len(ids) {
@@ -52,6 +56,17 @@ func (p *StreamPlan) New(readers, outputRate, maxBlock int) (engine.StreamingRun
 		assets = append(assets, source.Asset(p.ids[i]))
 		sources[p.ids[i]] = source
 		maxRate = max(maxRate, asset.RateHz)
+	}
+	for _, w := range p.warps {
+		source, err := w.open(p.root)
+		if err != nil {
+			runtime.Close()
+			return nil, err
+		}
+		runtime.sources = append(runtime.sources, source)
+		assets = append(assets, source.Asset(w.id))
+		sources[w.id] = source
+		maxRate = max(maxRate, w.asset.RateHz)
 	}
 	// A quarter second of source frames plus enough for the largest admitted
 	// callback. PCM arena admission remains bounded independently of song length.

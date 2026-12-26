@@ -165,7 +165,7 @@ func placementAudio(params []Param, content string, clips []Clip, assets []Asset
 			}
 		} else if v, err := SourceFrames(f.Value, asset.RateHz); err != nil {
 			issues = append(issues, placementAudioIssue{"CICADA-CLIP-RANGE", "placement offset " + strconv.Quote(f.Value) + " is not an exact number of source frames in frames, s, or ms", f.ValuePosition})
-		} else if length := clip.EndFrame - clip.StartFrame; v < 0 || v >= length {
+		} else if length := clip.PlaybackFrames(); v < 0 || v >= length {
 			issues = append(issues, placementAudioIssue{"CICADA-CLIP-RANGE", fmt.Sprintf("placement offset %d frames is not in 0..%d, one frame less than the length of clip %s", v, length-1, clip.Name), f.ValuePosition})
 		} else if v > 0 && v < clip.FadeInFrames {
 			issues = append(issues, placementAudioIssue{"CICADA-CLIP-RANGE", fmt.Sprintf("placement offset %d frames is inside the %d-frame fade-in of clip %s, which a placement with an offset does not play; use an offset of 0 or at least %d frames", v, clip.FadeInFrames, clip.Name, clip.FadeInFrames), f.ValuePosition})

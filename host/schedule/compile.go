@@ -316,6 +316,10 @@ func compile(p *project.Project, root, packRoot string, rate, block int, mode co
 		voices += project.TrackVoices(&cfg.Track[ti])
 	}
 	cfg.MaxVoices = max(cfg.MaxVoices, voices)
+	resident, err = prepareWarps(&cfg, p, root, resident, forceResident)
+	if err != nil {
+		return engine.Config{}, err
+	}
 	if err := reverseClips(&cfg, p, root, resident); err != nil {
 		return engine.Config{}, err
 	}

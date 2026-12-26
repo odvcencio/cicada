@@ -40,6 +40,8 @@ type PlannedClip struct {
 func UsesClipSettings(p *Project) string {
 	for _, c := range p.Clips {
 		switch {
+		case c.Warp != "":
+			return "warp of clip " + c.Name
 		case c.FadeInShape != "":
 			return "fade_in_shape of clip " + c.Name
 		case c.FadeOutShape != "":
@@ -96,7 +98,12 @@ func clipPlan(p *Project) ([]PlannedClip, []uint16, error) {
 			FadeInShape: clipShapeIndex(c.FadeInShape), FadeOutShape: clipShapeIndex(c.FadeOutShape),
 			Reverse: c.Reverse, RegionStart: c.StartFrame,
 		}
-		if c.Reverse {
+		if c.Warp != "" {
+			// The schedule prepares the warped region (including reversal)
+			// once and shares it across derived placement offsets.
+			entry.Reverse = false
+			entry.StartFrame, entry.EndFrame = 0, c.PlaybackFrames()
+		} else if c.Reverse {
 			entry.StartFrame, entry.EndFrame = 0, c.EndFrame-c.StartFrame
 		}
 		plan = append(plan, entry)
@@ -132,7 +139,7 @@ func clipPlan(p *Project) ([]PlannedClip, []uint16, error) {
 			if v.OffsetFrames > 0 {
 				// The placement starts after the clip's fade-in.
 				entry.FadeInFrames = 0
-				if c.Reverse {
+				if c.Reverse || c.Warp != "" {
 					entry.StartFrame = v.OffsetFrames
 				} else {
 					entry.StartFrame = c.StartFrame + v.OffsetFrames

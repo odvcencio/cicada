@@ -149,7 +149,7 @@ func validateArrangementProject(p *Project) error {
 		s.Assets = append(s.Assets, notation.Asset{Name: v.Name, Path: v.Path, SHA256: v.SHA256, Format: v.Format, Source: v.Source, Frames: v.Frames, RateHz: v.RateHz, Channels: v.Channels})
 	}
 	for _, v := range p.Clips {
-		s.Clips = append(s.Clips, notation.Clip{Name: v.Name, Asset: v.Asset, StartFrame: v.StartFrame, EndFrame: v.EndFrame, GainDB: v.GainDB, FadeInFrames: v.FadeInFrames, FadeOutFrames: v.FadeOutFrames, FadeInShape: v.FadeInShape, FadeOutShape: v.FadeOutShape, Reverse: v.Reverse})
+		s.Clips = append(s.Clips, notation.Clip{Name: v.Name, Asset: v.Asset, StartFrame: v.StartFrame, EndFrame: v.EndFrame, GainDB: v.GainDB, FadeInFrames: v.FadeInFrames, FadeOutFrames: v.FadeOutFrames, FadeInShape: v.FadeInShape, FadeOutShape: v.FadeOutShape, Reverse: v.Reverse, Warp: v.Warp})
 	}
 	for _, v := range p.Kits {
 		s.Kits = append(s.Kits, notation.Kit{Name: v.ID})

@@ -17,9 +17,10 @@ import (
 // One worker owns ReadFrames and Close. The file must remain immutable while
 // open, as with pinned sample regions. Hashing/admission happen before playback.
 type WAVSource struct {
-	file   *os.File
-	header audioasset.WAVHeader
-	buffer [1024 * 8]byte
+	file      *os.File
+	temporary bool
+	header    audioasset.WAVHeader
+	buffer    [1024 * 8]byte
 }
 
 func OpenStream(dir string, asset project.Asset) (*WAVSource, error) {
@@ -69,7 +70,15 @@ func OpenStream(dir string, asset project.Asset) (*WAVSource, error) {
 func (s *WAVSource) Asset(id uint32) stream.Asset {
 	return stream.Asset{ID: id, Frames: s.header.Frames, RateHz: s.header.RateHz, Channels: s.header.Channels}
 }
-func (s *WAVSource) Close() error { return s.file.Close() }
+func (s *WAVSource) Close() error {
+	err := s.file.Close()
+	if s.temporary {
+		if removeErr := os.Remove(s.file.Name()); err == nil {
+			err = removeErr
+		}
+	}
+	return err
+}
 
 // ReadFrames decodes bounded chunks with cancellation checks between reads.
 // OS reads cannot always be interrupted; the render owner never waits on them.
