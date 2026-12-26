@@ -42,6 +42,7 @@ func makeSpool(t *testing.T, purpose string, channels int, blocks []spoolBlockSp
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, store)
 	layout := capture.LayoutMono
 	if channels == 2 {
 		layout = capture.LayoutStereo

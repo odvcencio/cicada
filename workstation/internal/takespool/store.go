@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"m31labs.dev/cicada/host/capture"
+	"m31labs.dev/cicada/host/takejournal"
 )
 
 // The two strict recording limits from Design §2, matching the existing
@@ -350,6 +351,12 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
+// Close releases the spool directory without discarding any recording.
+// Call it after stopping all workers that use the store.
+func (s *Store) Close() error {
+	return s.root.Close()
+}
+
 // entrySummary is the small per-entry record the running spool totals and
 // the sealed-entry metadata are served from, without loading or hashing
 // the entry's PCM. rawFrames is the raw cursor for an open entry and the
@@ -583,7 +590,9 @@ func (s *Store) syncDirLockedErr(name string) error {
 		return err
 	}
 	defer f.Close()
-	return f.Sync()
+	// Use the same directory durability policy as native recording.
+	// File and timing log syncs above remain mandatory on every platform.
+	return takejournal.SyncRecordingDirectory(f)
 }
 
 func (s *Store) writeAt(f *os.File, b []byte, off int64) (int, error) {

@@ -145,6 +145,7 @@ func newRecoveryHarness(t *testing.T, name, text string) *recoveryHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, handler)
 	app := httptest.NewServer(handler)
 	t.Cleanup(app.Close)
 	jar, _ := cookiejar.New(nil)

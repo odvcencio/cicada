@@ -52,10 +52,8 @@ func browserSpoolApp(t *testing.T, dir string) (*httptest.Server, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startup := ""
-	if h, ok := handler.(interface{ StartupPath() string }); ok {
-		startup = h.StartupPath()
-	}
+	closeAfterTest(t, handler)
+	startup := handler.StartupPath()
 	app := httptest.NewServer(handler)
 	t.Cleanup(app.Close)
 	return app, startup
@@ -770,6 +768,7 @@ func TestBrowserSpoolFailedRecoverDoesNotResurrectDeletedWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, st)
 	s := &studioApp{spool: st, spoolWriters: map[string]browserSpoolWriter{}}
 	caller := takespool.Caller{Project: "demo-song", Owner: "alice"}
 	m, err := st.Create(takespool.Spec{Project: caller.Project, Owner: caller.Owner, Purpose: "voice-take", Revision: "r", SourceRevision: "src", Track: "vocal", Rate: 48000, Channels: 1})
@@ -815,6 +814,7 @@ func spoolRaceApp(t *testing.T) (*studioApp, *takespool.Store, takespool.Caller,
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, st)
 	s := &studioApp{spool: st, spoolWriters: map[string]browserSpoolWriter{}}
 	caller := takespool.Caller{Project: "demo-song", Owner: "alice"}
 	m, err := st.Create(takespool.Spec{Project: caller.Project, Owner: caller.Owner, Purpose: "voice-take", Revision: "r", SourceRevision: "src", Track: "vocal", Rate: 48000, Channels: 1})
@@ -1020,6 +1020,7 @@ func TestBrowserSpoolWriterlessSealRetryUsesSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, st)
 	s := &studioApp{spool: st, spoolWriters: map[string]browserSpoolWriter{}}
 	caller := takespool.Caller{Project: "demo-song", Owner: "alice"}
 	m, err := st.Create(takespool.Spec{Project: caller.Project, Owner: caller.Owner, Purpose: "voice-take", Revision: "r", SourceRevision: "src", Track: "vocal", Rate: 48000, Channels: 1})
@@ -1074,6 +1075,7 @@ func TestBrowserSpoolOpenPassesPublishLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, st)
 	s := &studioApp{spool: st, spoolWriters: map[string]browserSpoolWriter{}}
 	caller := takespool.Caller{Project: "demo-song", Owner: "alice"}
 	for _, tc := range []struct {
@@ -1255,6 +1257,7 @@ func TestReviewListUnsealNeverReserves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, st)
 	s := &studioApp{spool: st, spoolDir: dir, spoolWriters: map[string]browserSpoolWriter{}}
 	caller := takespool.Caller{Project: "demo-song", Owner: "bob"}
 	m, err := st.Create(takespool.Spec{Project: caller.Project, Owner: caller.Owner, Purpose: "voice-take", Revision: "r", SourceRevision: "src", Track: "vocal", Rate: 48000, Channels: 1})
@@ -1358,6 +1361,7 @@ func TestIdleWritersExpireWhenFull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, st)
 	s := &studioApp{spool: st, spoolWriters: map[string]browserSpoolWriter{}}
 	ids := make([]string, 0, 32)
 	tokens := map[string]string{}
@@ -1453,6 +1457,7 @@ func TestReviewListUnsealedNeverLoadsPCM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, st)
 	caller := takespool.Caller{Project: "demo-song", Owner: "bob"}
 	m, err := st.Create(takespool.Spec{Project: caller.Project, Owner: caller.Owner, Purpose: "voice-take", Revision: "r", SourceRevision: "src", Track: "vocal", Rate: 48000, Channels: 1})
 	if err != nil {
@@ -1469,6 +1474,7 @@ func TestReviewListUnsealedNeverLoadsPCM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, fresh)
 	pcmPath := filepath.Join(dir, m.ID, "pcm.bin")
 	raw, err := os.ReadFile(pcmPath)
 	if err != nil || len(raw) == 0 {
@@ -1498,6 +1504,7 @@ func TestBrowserSpoolDiscardDeletesReviewState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, st)
 	caller := takespool.Caller{Project: "demo-song", Owner: "bob"}
 	mkSealed := func() string {
 		m, err := st.Create(takespool.Spec{Project: caller.Project, Owner: caller.Owner, Purpose: "transcription", Revision: "r", SourceRevision: "src", Track: "vocal", Rate: 48000, Channels: 1})

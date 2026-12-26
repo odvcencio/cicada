@@ -53,6 +53,16 @@ type workspaceOptions struct {
 type workspaceHandler struct {
 	http.Handler
 	startupPath string
+	spool       *takespool.Store
+}
+
+// Close releases the directory handle after the server stops accepting
+// capture requests. Recovery files remain available on the next launch.
+func (h *workspaceHandler) Close() error {
+	if h.spool != nil {
+		return h.spool.Close()
+	}
+	return nil
 }
 
 func (h *workspaceHandler) StartupPath() string { return h.startupPath }
@@ -61,11 +71,11 @@ func newApp(b *backend) (http.Handler, error) {
 	return newAppWithState(b, "")
 }
 
-func newAppWithState(b *backend, stateDir string) (http.Handler, error) {
+func newAppWithState(b *backend, stateDir string) (*workspaceHandler, error) {
 	return newConfiguredApp(b, workspaceOptions{StateDir: stateDir})
 }
 
-func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error) {
+func newConfiguredApp(b *backend, options workspaceOptions) (*workspaceHandler, error) {
 	stateDir := options.StateDir
 	var key [32]byte
 	if _, err := rand.Read(key[:]); err != nil {
@@ -94,16 +104,6 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 		return nil, err
 	}
 	s := &studioApp{backend: b, collaboration: newCollaboration(b), notes: notes, spoolWriters: map[string]browserSpoolWriter{}, reviews: map[string]*browserReviewState{}}
-	if stateDir != "" {
-		// The private capture spool lives beside the note recovery store;
-		// without a state directory the __capture routes refuse by name.
-		s.spoolDir = filepath.Join(stateDir, "capture-spool")
-		spool, err := takespool.Open(s.spoolDir)
-		if err != nil {
-			return nil, fmt.Errorf("open private capture spool: %w", err)
-		}
-		s.spool = spool
-	}
 	s.collaboration.access = notes
 	// Hosts parse the printed address and accept only "/" or the one-use
 	// "/__local/<token>" path (desktop/session.go, editors/vscode/extension.js,
@@ -115,6 +115,16 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 		}
 		s.bootstrapToken = rand.Text()
 		startupPath = "/__local/" + s.bootstrapToken
+	}
+	if stateDir != "" {
+		// The private capture spool lives beside the note recovery store;
+		// without a state directory the __capture routes refuse by name.
+		s.spoolDir = filepath.Join(stateDir, "capture-spool")
+		spool, err := takespool.Open(s.spoolDir)
+		if err != nil {
+			return nil, fmt.Errorf("open private capture spool: %w", err)
+		}
+		s.spool = spool
 	}
 	app := server.New()
 	root := runtimeRoot()
@@ -219,7 +229,7 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 	app.Mount("POST /__capture/publish", http.HandlerFunc(s.serveBrowserPublish))
 	app.Mount("POST /__capture/{op}", http.HandlerFunc(s.serveBrowserSpool))
 	if b == nil {
-		return &workspaceHandler{Handler: app.Build(), startupPath: startupPath}, nil
+		return &workspaceHandler{Handler: app.Build(), startupPath: startupPath, spool: s.spool}, nil
 	}
 	app.Page("GET /studio/libraries", s.projectLibraryPage)
 	app.Page("POST /studio/libraries", s.projectLibraryPage)
@@ -379,7 +389,7 @@ func newConfiguredApp(b *backend, options workspaceOptions) (http.Handler, error
 			_, _ = w.Write(data)
 		}))
 	}
-	return &workspaceHandler{Handler: app.Build(), startupPath: startupPath}, nil
+	return &workspaceHandler{Handler: app.Build(), startupPath: startupPath, spool: s.spool}, nil
 }
 
 func (s *studioApp) page(ctx *server.Context) gosx.Node {

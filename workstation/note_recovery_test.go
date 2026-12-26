@@ -48,6 +48,7 @@ func configuredNoteRecoveryApp(t *testing.T, dir string, local bool) *httptest.S
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, handler)
 	app := httptest.NewServer(handler)
 	t.Cleanup(app.Close)
 	return app

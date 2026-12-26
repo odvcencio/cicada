@@ -140,6 +140,7 @@ func TestHistoryProtectsIdentitiesWhenSavedNotesCannotLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, handler)
 	app := httptest.NewServer(handler)
 	defer app.Close()
 	jar, _ := cookiejar.New(nil)

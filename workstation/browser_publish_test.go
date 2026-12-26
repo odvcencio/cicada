@@ -179,10 +179,8 @@ func publishSetup(t *testing.T, core *fakePublishCore) (string, *http.Client, st
 	if err != nil {
 		t.Fatal(err)
 	}
-	startup := ""
-	if h, ok := handler.(interface{ StartupPath() string }); ok {
-		startup = h.StartupPath()
-	}
+	closeAfterTest(t, handler)
+	startup := handler.StartupPath()
 	app := httptest.NewServer(handler)
 	t.Cleanup(app.Close)
 	owner := browserSpoolClient(t)
@@ -590,6 +588,7 @@ func TestPublishBudgetRealisticShapeStopsAndPublishes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, st)
 	caller := takespool.Caller{Project: browserSpoolProject, Owner: "alice"}
 	webjs := func(frames int, raw uint64) capture.Block {
 		return capture.Block{

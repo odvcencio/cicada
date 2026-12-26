@@ -49,6 +49,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	defer handler.Close()
 	listener, err := net.Listen("tcp", *address)
 	if err != nil {
 		return err
@@ -65,10 +66,7 @@ func run(args []string) error {
 	// Hosts parse the printed address and accept only "/" or the one-use
 	// "/__local/<token>" path (desktop/session.go, editors/vscode/extension.js,
 	// desktop/smoke.py), then open /studio themselves.
-	startupPath := "/"
-	if local, ok := handler.(interface{ StartupPath() string }); ok {
-		startupPath = local.StartupPath()
-	}
+	startupPath := handler.StartupPath()
 	fmt.Printf("Cicada Studio: http://%s%s\n", listener.Addr().String(), startupPath)
 	select {
 	case err := <-finished:

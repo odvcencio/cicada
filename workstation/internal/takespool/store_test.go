@@ -64,7 +64,31 @@ func openStore(t *testing.T, dir string) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	return s
+}
+
+func TestCloseReleasesDirectoryAndKeepsRecovery(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := create(t, store, 1)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.root.Stat("."); err == nil {
+		t.Fatal("directory handle still open")
+	}
+	reopened := openStore(t, dir)
+	if reopened.summaries[m.ID] == nil {
+		t.Fatal("closing lost an open take")
+	}
 }
 
 func create(t *testing.T, s *Store, channels int) Manifest {

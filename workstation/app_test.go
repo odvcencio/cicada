@@ -15,6 +15,16 @@ import (
 	"m31labs.dev/cicada/project"
 )
 
+// Register before the server's own cleanup so requests finish first.
+func closeAfterTest(t testing.TB, c io.Closer) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := c.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 func testApp(t *testing.T) (string, *http.Client, *[]map[string]any) {
 	t.Helper()
 	return testAppWorkspace(t, nil)

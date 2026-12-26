@@ -324,10 +324,8 @@ func reviewSetupAt(t *testing.T, core *fakeReviewCore, stateDir string) (string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	startup := ""
-	if h, ok := handler.(interface{ StartupPath() string }); ok {
-		startup = h.StartupPath()
-	}
+	closeAfterTest(t, handler)
+	startup := handler.StartupPath()
 	app := httptest.NewServer(handler)
 	t.Cleanup(app.Close)
 	owner := browserSpoolClient(t)
