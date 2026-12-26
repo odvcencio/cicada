@@ -67,6 +67,7 @@ function wrappedWindow(layer:HTMLElement, text:string, ranges:number[], from:num
 function mountScore(form:HTMLFormElement, input:HTMLTextAreaElement, layer:HTMLElement) {
   const endpoint=new URL(form.dataset.codeIntelligenceServer!,location.href);
   endpoint.searchParams.set('format','utf16-v1');
+  endpoint.searchParams.set('offsets','relative');
   let text=input.value, generation=0, timer=0, frame=0;
   let request:AbortController | undefined;
   let analysis:ScoreRanges | undefined;
@@ -133,8 +134,17 @@ function mountScore(form:HTMLFormElement, input:HTMLTextAreaElement, layer:HTMLE
         body:JSON.stringify({content:captured}),
       });
       if(!response.ok) throw new Error('Score analysis unavailable');
-      const result:ScoreRanges=await response.json();
+      const result:ScoreRanges & {relative?:boolean}=await response.json();
       if(!current()) return;
+      if(result.relative){
+        const {ranges}=result;
+        let end=0;
+        for(let i=0;i<ranges.length;i+=3){
+          ranges[i]+=end;
+          ranges[i+1]+=ranges[i];
+          end=ranges[i+1];
+        }
+      }
       analysis=result;
       starts=result.ranges.length>=2400 ? lineStarts(captured) : [];
       painted=null;

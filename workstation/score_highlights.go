@@ -31,9 +31,24 @@ func serveScoreHighlights(w http.ResponseWriter, r *http.Request) {
 
 type scoreHighlights struct {
 	Captures []string `json:"captures"`
-	// Triples of start, exclusive end (UTF-16 code units), and capture index.
+	// UTF-16 start, exclusive end, capture index. Relative triples hold
+	// the gap from the preceding end, length and the same capture index.
 	Ranges    []int `json:"ranges"`
 	HasErrors bool  `json:"hasErrors"`
+	Relative  bool  `json:"relative,omitempty"`
+}
+
+// The parser already gives us disjoint, ordered ranges. Small gaps and
+// lengths let HTTP compression reuse the same bytes across repeated phrases.
+// Convert only the fresh result owned by this request.
+func (s *scoreHighlights) relativeOffsets() {
+	end := 0
+	for i := 0; i < len(s.Ranges); i += 3 {
+		start, next := s.Ranges[i], s.Ranges[i+1]
+		s.Ranges[i], s.Ranges[i+1] = start-end, next-start
+		end = next
+	}
+	s.Relative = true
 }
 
 // A missing grammar token is marked with one byte, which can fall inside

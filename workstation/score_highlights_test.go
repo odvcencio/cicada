@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -93,4 +95,46 @@ func TestScoreHighlightsLargeUnsavedBuffer(t *testing.T) {
 	if !found || len(*edits) != 0 {
 		t.Fatalf("keyword found %v, writes %d", found, len(*edits))
 	}
+}
+
+func TestScoreHighlightRelativeOffsets(t *testing.T) {
+	source := "cicada 2\ntempo 120\n" + strings.Repeat("// 🎧 a very long comment with accents é\n", 4096) +
+		"pattern pulse { 1 . . . }\n* invalid"
+	body, err := json.Marshal(map[string]string{"content": source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(query string) (scoreHighlights, int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		codeAnalysis(w, httptest.NewRequest(http.MethodPost, "/__code/analysis?format=utf16-v1"+query, bytes.NewReader(body)))
+		var result scoreHighlights
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatalf("analysis status %d (%d bytes)", w.Code, w.Body.Len())
+		}
+		return result, w.Body.Len()
+	}
+	full, initial := read("")
+	compact, final := read("&offsets=relative")
+	if full.Relative || !compact.Relative || !compact.HasErrors || len(compact.Ranges) < 3*4096 || len(compact.Ranges)%3 != 0 {
+		t.Fatalf("bad response: %d values, relative %t, errors %t", len(compact.Ranges), compact.Relative, compact.HasErrors)
+	}
+	// Reconstruct like the editor: advance by the gap, then by the length.
+	end := 0
+	for i := 0; i < len(compact.Ranges); i += 3 {
+		if compact.Ranges[i] < 0 || compact.Ranges[i+1] <= 0 {
+			t.Fatalf("negative gap or empty token at %d", i)
+		}
+		compact.Ranges[i] += end
+		compact.Ranges[i+1] += compact.Ranges[i]
+		end = compact.Ranges[i+1]
+	}
+	compact.Relative = false
+	if !reflect.DeepEqual(full, compact) {
+		t.Fatal("relative offsets changed highlights or diagnostics")
+	}
+	if final*2 >= initial {
+		t.Fatalf("relative response %d bytes vs %d absolute", final, initial)
+	}
+	t.Logf("%d ranges: %d absolute bytes, %d relative bytes", len(full.Ranges)/3, initial, final)
 }

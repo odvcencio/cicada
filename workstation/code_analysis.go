@@ -24,6 +24,9 @@ func codeAnalysis(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid score analysis request", http.StatusBadRequest)
 		return
 	}
+	if r.Context().Err() != nil {
+		return
+	}
 	spans, err := language.Highlight([]byte(input.Content))
 	if err != nil {
 		http.Error(w, "Score highlighting unavailable", http.StatusServiceUnavailable)
@@ -34,8 +37,13 @@ func codeAnalysis(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	if r.URL.Query().Get("format") == "utf16-v1" {
-		_ = json.NewEncoder(w).Encode(scoreRanges(input.Content, spans))
+	query := r.URL.Query()
+	if query.Get("format") == "utf16-v1" {
+		result := scoreRanges(input.Content, spans)
+		if query.Get("offsets") == "relative" {
+			result.relativeOffsets()
+		}
+		_ = json.NewEncoder(w).Encode(result)
 		return
 	}
 	type highlight struct {
