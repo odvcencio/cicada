@@ -104,7 +104,32 @@ func shellCommands() []command.Command {
 			Action: command.Action{Signal: "$command", Value: map[string]any{"op": "transport", "action": "launch", "scene": scene - 1}},
 		})
 	}
+	// Selection signals survive a trip into Code so Back to song can
+	// restore the workspace. Ignore shortcuts targeting invisible clips,
+	// even while the user has focus on the editor's toolbar.
+	for i := range cmds {
+		c := &cmds[i]
+		if c.Reserved || !targetsSongPane(*c) {
+			continue
+		}
+		if c.When == nil {
+			c.When = make(map[string]any)
+		}
+		c.When["$scoreFocused"] = false
+	}
 	return cmds
+}
+
+func targetsSongPane(c command.Command) bool {
+	switch c.Group {
+	case "Tools", "Arrange", "Selection":
+		return true
+	}
+	switch c.ID {
+	case "transport.loop", "edit.duplicate", "edit.duplicate-selection", "edit.split", "edit.rename", "edit.delete":
+		return true
+	}
+	return false
 }
 
 // shellToggleMirrors names the second command of each toggle pair, the

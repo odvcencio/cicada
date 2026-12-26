@@ -101,6 +101,7 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 		queued = true
 		frame = window.Call("requestAnimationFrame", frameFn).Int()
 	}
+	skip := root.Call("querySelector", "a.skip")
 	// Paint the same pane state on the server when the shell next loads.
 	rememberPanes := func() {
 		library, libraryErr := enginewasm.ReadSignal[bool](host, "$layout.browserOpen")
@@ -112,6 +113,21 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 		}
 		domSet(root, "data-detail-collapsed", strconv.FormatBool(!detail))
 		domSet(root, "data-code-split", strconv.FormatBool(split))
+		_ = host.SetSignal("$scoreFocused", code && !split)
+		if !code && workspaceAttr(root, "data-phone-region") == "code" {
+			domSet(root, "data-phone-region", "center")
+			url := shellCurrentURL()
+			query := url.Get("searchParams")
+			query.Call("delete", "region")
+			query.Call("delete", "codePattern")
+			query.Call("delete", "codeDraft")
+			syncShellLocation(root, url)
+		}
+		if code && !split {
+			domSet(skip, "href", "#score")
+		} else {
+			domSet(skip, "href", "#studio-center")
+		}
 		value := map[bool]string{true: "1", false: "0"}
 		js.Global().Get("document").Set("cookie", "cicada_panes="+value[library]+value[code]+value[detail]+value[split]+"; Path=/; Max-Age=31536000; SameSite=Strict")
 	}

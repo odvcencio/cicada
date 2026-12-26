@@ -530,6 +530,7 @@ func registerShell(ctx *server.Context, tab, dock, libraryTab string, browserOpe
 			{Name: "view", Signal: "$view", Initial: tab},
 			{Name: "dock", Signal: "$dock", Initial: dock},
 			{Name: "tool", Signal: "$tool", Initial: "select"},
+			{Name: "scoreFocused", Signal: "$scoreFocused", Initial: codeOpen && !codeSplit},
 			{Name: "selectionActive", Signal: "$selectionActive", Initial: false},
 			{Name: "placementSelectionActive", Signal: "$placementSelectionActive", Initial: false},
 			{Name: "placementGroupActive", Signal: "$placementGroupActive", Initial: false},

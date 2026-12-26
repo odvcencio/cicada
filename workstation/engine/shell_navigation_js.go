@@ -136,6 +136,14 @@ func checkArrangeSection(root js.Value) {
 	}
 }
 
+// A command that targets a song pane must reveal it, even if it
+// reselects the current tab. An explicitly split editor stays beside it.
+func showSongPane(host enginewasm.Context, root js.Value) {
+	if workspaceAttr(root, "data-code-split") != "true" {
+		_ = host.SetSignal("$layout.codeOpen", false)
+	}
+}
+
 // Tab recipes own visibility and keyboard focus. Their shared selections also
 // belong in the URL so saved forms, refreshes and modified clicks keep context.
 func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error) {
@@ -240,6 +248,11 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 	})
 	document.Call("addEventListener", "submit", historyPending, true)
 	restorePendingShellChoice(host, root)
+	// A direct link to a clip's source takes precedence over the saved
+	// closed state. Closing Code clears the region so refresh respects it.
+	if workspaceAttr(root, "data-phone-region") == "code" {
+		_ = host.SetSignal("$layout.codeOpen", true)
+	}
 	revealShellBrowserDestination(host, root)
 	restoreArrangeSection(root)
 	removeArrangeUpdated := workspaceUpdated.add(func() {
@@ -402,6 +415,10 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 		for _, allowed := range []string{"browser", "center", "detail", "code"} {
 			if region == allowed {
 				event.Call("preventDefault")
+				root.Call("setAttribute", "data-phone-region", region)
+				if region != "code" {
+					showSongPane(host, root)
+				}
 				if region == "browser" {
 					_ = host.SetSignal("$layout.browserOpen", true)
 				}
@@ -411,7 +428,6 @@ func bindShellNavigation(host enginewasm.Context, root js.Value) (func(), error)
 				if region == "detail" {
 					_ = host.SetSignal("$layout.detailOpen", true)
 				}
-				root.Call("setAttribute", "data-phone-region", region)
 				url := shellCurrentURL()
 				if region != "browser" {
 					url.Get("searchParams").Call("delete", "reveal")
@@ -501,6 +517,7 @@ func revealShellBrowserDestination(host enginewasm.Context, root js.Value) {
 	}
 	activation := js.Global().Get("__cicadaRevealActivation")
 	js.Global().Set("__cicadaRevealActivation", js.Undefined())
+	showSongPane(host, root)
 	_ = host.SetSignal("$layout.browserOpen", true)
 	libraryTab := panel.String()
 	if libraryTab == "sampler" {

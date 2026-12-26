@@ -30,8 +30,6 @@ func desktopPreset(id string, root js.Value) studiolayout.Layout {
 		layout.DetailHeight = min(640, max(304, int(rect.Get("height").Float()*.62)))
 	case "mix":
 		layout.View, layout.Dock, layout.LibraryOpen = "mixer", "device", false
-	case "code":
-		layout.CodeOpen = true
 	}
 	return layout
 }
@@ -153,7 +151,15 @@ func bindDesktopLayouts(ctx context.Context, host enginewasm.Context, root js.Va
 		if ctx.Err() != nil || js.Global().Get("innerWidth").Float() < 800 {
 			return
 		}
-		if err := recallDesktopLayout(host, root, entry.Layout); err != nil {
+		var err error
+		if entry.ID == "code" {
+			// Code covers the current song layout. Keep the underlying tabs,
+			// pane sizes, and expanded piano roll intact for Back to song.
+			err = host.SetSignals(map[string]any{"$layout.codeSplit": false, "$layout.codeOpen": true})
+		} else {
+			err = recallDesktopLayout(host, root, entry.Layout)
+		}
+		if err != nil {
 			say("Could not recall this layout.", true)
 			return
 		}
@@ -302,8 +308,14 @@ func bindDesktopLayouts(ctx context.Context, host enginewasm.Context, root js.Va
 	document.Call("addEventListener", "keydown", key, true)
 	command := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		id := workspaceString(args[0].Get("detail"), "id")
-		if strings.HasPrefix(id, "dock.") {
+		switch {
+		case strings.HasPrefix(id, "dock."), id == "layout.detail.show":
+			showSongPane(host, root)
 			_ = host.SetSignal("$layout.detailOpen", true)
+		case strings.HasPrefix(id, "view."), id == "layout.library.show":
+			showSongPane(host, root)
+		case id == "layout.code.split", id == "layout.code.focus":
+			_ = host.SetSignal("$layout.codeOpen", true)
 		}
 		for _, preset := range studiolayout.Presets {
 			if id == "layout.recall."+preset.ID {

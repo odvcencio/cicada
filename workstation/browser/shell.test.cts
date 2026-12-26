@@ -171,7 +171,11 @@ test('Code opens across the workbench and keeps one editable buffer when split',
     }
     await page.setViewportSize({width:1440,height:900});
     const draft=source+'// working draft '+('long line '.repeat(15))+'\n';
-    await field.fill(draft);
+    await field.focus();
+    await field.evaluate((node:HTMLTextAreaElement)=>node.setSelectionRange(node.value.length,node.value.length));
+    await page.keyboard.insertText(draft.slice(source.length));
+    assert.equal(await field.inputValue(),draft);
+    assert.equal(await page.locator('#studio-shell > .skip').getAttribute('href'),'#score');
     await field.evaluate((node:HTMLTextAreaElement)=>node.setSelectionRange(2,7));
     await code.getByRole('button',{name:'Split view'}).click();
     await center.waitFor();
@@ -191,14 +195,32 @@ test('Code opens across the workbench and keeps one editable buffer when split',
     assert.equal(await field.inputValue(),draft);
     assert.equal(await page.locator('[data-region-revision]').first().getAttribute('data-region-revision'),revision);
     assert.equal(requests.filter(x=>x==='GET /studio').length,navCount,'layout switch navigated');
-    await field.fill(source);
+    await field.press('ControlOrMeta+z');
+    assert.equal(await field.inputValue(),source,'native text undo must survive layout switches');
+    assert.deepEqual(actionPosts(requests),[],'text undo must not undo a song revision');
     await code.locator('summary').first().click();
+    assert.equal(await page.locator('#studio-shell > .skip').getAttribute('href'),'#studio-center');
     await center.waitFor();
     await page.locator('[data-desktop-layouts] > summary').click();
     await page.locator('[data-layout-id=code]').click();
     await field.waitFor();
     await center.waitFor({state:'hidden'});
     assert.ok((await field.boundingBox()).width>=1438,'Code layout constrained the score');
+    await code.locator('summary').first().click();
+    await page.locator('#view-tab-session[aria-current="page"]').waitFor();
+    assert.deepEqual(await center.boundingBox(),before,'Code preset changed song layout');
+    await page.keyboard.press('ControlOrMeta+Alt+Digit4');
+    await field.waitFor();
+    await focusWorkspace(page);
+    await page.keyboard.press('Alt+Shift+Digit3');
+    await page.locator('#view-tab-mixer[aria-current="page"]').waitFor();
+    assert.ok(await field.isHidden(),'Mixer shortcut stayed behind the editor');
+    await show.click();
+    await field.waitFor();
+    await focusWorkspace(page);
+    await page.keyboard.press('Alt+Shift+Digit5');
+    await page.locator('#detail-tab-device[aria-current="page"]').waitFor();
+    assert.ok(await field.isHidden(),'Device shortcut stayed behind the editor');
     await page.setViewportSize({width:390,height:844});
     await page.locator('.shell-phone-nav [data-shell-region=code]').click();
     await field.waitFor();
@@ -206,6 +228,24 @@ test('Code opens across the workbench and keeps one editable buffer when split',
     assert.ok((await code.boundingBox()).width>=389);
     assert.ok(await code.getByRole('button',{name:'Split view'}).isHidden());
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.deepEqual(errors,[]);
+  } finally {
+    await page.close();
+  }
+});
+
+test('Code opens from a source link and Back to song clears the reveal on reload', async () => {
+  const {page,errors}=await openShell('?tab=mixer&region=code', {width:1280,height:800}, undefined, {codeOpen:null});
+  try {
+    const field=page.locator('#score textarea').first();
+    await field.waitFor();
+    await page.locator('#studio-code > details > summary').click();
+    await page.locator('#view-tab-mixer[aria-current="page"]').waitFor();
+    assert.equal(new URL(page.url()).searchParams.has('region'),false);
+    await page.reload();
+    await page.locator('#studio-shell[data-shell-actions="ready"]').waitFor();
+    assert.ok(await field.isHidden());
+    assert.ok(await page.locator('#view-tab-mixer[aria-current="page"]').isVisible());
     assert.deepEqual(errors,[]);
   } finally {
     await page.close();

@@ -530,6 +530,21 @@ test('Studio views, Record entry and Mac placement commands retain drafts and Un
     await visit('?placement=one');
 
     const before = (await state()).revision;
+    // A selection survives a trip into the score editor. The same
+    // shortcuts must not edit it while its placement is hidden.
+    await page.keyboard.press('Meta+Alt+Digit4');
+    await page.locator('#studio-code > details[open] textarea').first().waitFor();
+    await page.locator('#studio-center').waitFor({state:'hidden'});
+    const back=page.locator('#studio-code > details > summary');
+    await noPost(()=>back.focus(),['Meta+d','Delete','Backspace','Meta+e']);
+    assert.equal(await page.evaluate(()=>window.__gosx.commands.available('edit.duplicate')),false);
+    assert.equal((await state()).revision,before);
+    await back.press('Enter');
+    await block('one').waitFor();
+    assert.equal(await block('one').getAttribute('data-placement-selected'),'true');
+    await page.locator('.shell-pane-toggle[data-pane=code][data-pane-action=show]').click();
+    await page.getByRole('button',{name:'Split view',exact:true}).click();
+    await block('one').waitFor();
     const beforeDuplicatePosts=posts.length;
     await key('Meta+d'); await block('one-copy').waitFor(); await ready();
     assert.equal(await block('one-copy').getAttribute('data-placement-at'),'15360','duplicate appends after the last placement on its track');

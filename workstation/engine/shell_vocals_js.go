@@ -20,6 +20,7 @@ func revealVocalWorkspace(ctx context.Context, host enginewasm.Context, root js.
 	if !workspacePresent(vocals) || !workspacePresent(arrange) {
 		return false
 	}
+	showSongPane(host, root)
 	if err := host.SetSignal("$layout.detailOpen", true); err != nil {
 		return false
 	}
