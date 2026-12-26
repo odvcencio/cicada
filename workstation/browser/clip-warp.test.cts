@@ -183,42 +183,45 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     assert.equal(read(),original);
     await scope.selectOption({label:'All 2 uses'});
     assert.equal(await scope.inputValue(),'');
-    await button('Save warp').click();
-    const waitForSource=async (done:(s:string)=>boolean)=>{
-      const end=Date.now()+12000;
-      while(Date.now()<end){if(done(read())) return;await page.waitForTimeout(60);}
-      assert.fail('expected score change, got '+read());
+    // A click can return while Windows is replacing the score. Observe
+    // the actual save, split or Undo response before reading the file.
+    const edit=async (control:any,action:string)=>{
+      const [response]=await Promise.all([
+        page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/__actions/'+action),
+        control.click()
+      ]);
+      assert.ok(response.ok() || response.status()===303,action+' returned HTTP '+response.status());
+      return read();
     };
-    await waitForSource(s=>s.includes('warp = "'+proposed+'"'));
+    const undo=()=>edit(page.locator('#undo-form button'),'undo');
+    const shared=await edit(button('Save warp'),'clip');
+    assert.ok(shared.includes('warp = "'+proposed+'"'));
     await open('&warp=pulse');
     assert.equal(await map.inputValue(),proposed);
     assert.equal(await scope.inputValue(),'take');
     await capture('reopened',panel);
-    const shared=read();
+    assert.equal(read(),shared);
     assert.ok(!shared.includes('pulse-2'));
     // A reset can also be local. Keep the map that the later repeat uses.
-    await button('Reset warp').click();
-    await waitForSource(s=>s.includes('place take mic pulse-2 '));
+    const reset=await edit(button('Reset warp'),'clip');
+    assert.ok(reset.includes('place take mic pulse-2 '));
     assert.ok(read().includes('place late mic pulse {'));
     assert.ok(read().includes('warp = "'+proposed+'"'));
     await open('&warp=pulse-2');
     assert.equal(await map.inputValue(),'48000:48000');
     assert.equal(await scope.count(),0);
-    await page.locator('#undo-form button').click();
-    await waitForSource(s=>s===shared);
+    assert.equal(await undo(),shared);
     await open('&warp=pulse');
     await page.setViewportSize({width:1040,height:820});
     await capture('saved',panel);
     assert.ok(await panel.evaluate((el:HTMLElement)=>el.scrollWidth<=el.clientWidth+1));
-    await page.locator('#undo-form button').click();
-    await waitForSource(s=>s===original);
+    assert.equal(await undo(),original);
     await open('&warp=pulse');
     assert.equal(await panel.locator('[name=at_tick]').inputValue(),'416');
-    await button('Split at attack').click();
-    await waitForSource(s=>s.includes('416ticks') && s.includes('10400frames'));
+    const sliced=await edit(button('Split at attack'),'split-placement');
+    assert.ok(sliced.includes('416ticks') && sliced.includes('10400frames'));
     await open('');
-    await page.locator('#undo-form button').click();
-    await waitForSource(s=>s===original);
+    assert.equal(await undo(),original);
 
     await page.setViewportSize({width:1440,height:1170});
     await page.goto(new URL('/studio?tab=arrange&placement=late&warp=pulse',base).href);
@@ -238,8 +241,8 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     assert.equal(await map.inputValue(),independent);
     assert.equal(read(),original);
     assert.equal(await scope.inputValue(),'late');
-    await button('Save warp').click();
-    await waitForSource(s=>s.includes('place late mic pulse-2 '));
+    const placed=await edit(button('Save warp'),'clip');
+    assert.ok(placed.includes('place late mic pulse-2 '));
     assert.ok(read().includes('place take mic pulse {'));
     assert.ok(read().includes('clip pulse raw { start = 0frames end = 48000frames }'));
     assert.ok(read().includes('clip pulse-2 raw { warp = "'+independent+'"'));
@@ -248,8 +251,7 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
     assert.equal(await map.inputValue(),independent);
     assert.equal(await scope.count(),0);
-    await page.locator('#undo-form button').click();
-    await waitForSource(s=>s===original);
+    assert.equal(await undo(),original);
 
     await page.goto(new URL('/studio?tab=arrange&placement=bridge&warp=dense',base).href);
     await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
