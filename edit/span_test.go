@@ -1,6 +1,9 @@
 package edit
 
 import (
+	"bytes"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,5 +64,51 @@ func TestSourceCoordinatesRefuseForeignFiles(t *testing.T) {
 func TestNewlinePrefersCRLF(t *testing.T) {
 	if Newline([]byte("a\r\nb\r\n")) != "\r\n" || Newline([]byte("a\nb\n")) != "\n" {
 		t.Fatal("newline detection")
+	}
+}
+
+func TestPatchSpansMixedEdits(t *testing.T) {
+	source := []byte("abc def\r\nghi")
+	spans := []Span{
+		{9, 12, "降", "main"}, {3, 3, "1", "main"}, {3, 3, "2", "main"},
+		{4, 7, "", "main"}, {0, 3, "音", "main"}, {12, 12, "!", "main"},
+	}
+	original := slices.Clone(spans)
+	got, err := PatchSpans(source, "main", spans)
+	if err != nil || string(got) != "音21 \r\n降!" {
+		t.Fatalf("mixed edits: %q %v", got, err)
+	}
+	if !slices.Equal(spans, original) || string(source) != "abc def\r\nghi" {
+		t.Fatal("edited caller's inputs")
+	}
+	for _, edits := range [][]Span{nil, {{1, 1, "", "main"}}, spans} {
+		copied, err := PatchSpans(source, "main", edits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied[0] = 'x'
+		if source[0] != 'a' {
+			t.Fatal("returned an alias of the score")
+		}
+	}
+}
+
+func BenchmarkPatchSpans(b *testing.B) {
+	source := bytes.Repeat([]byte("place take track clip { at = 0ticks length = 3840ticks }\r\n"), 4096)
+	for _, n := range []int{1, 8, 64, 128} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			spans := make([]Span, n)
+			for i := range spans {
+				pos := i * len(source) / n
+				spans[i] = Span{pos, pos + 5, "changed", "main"}
+			}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(source)))
+			for b.Loop() {
+				if out, err := PatchSpans(source, "main", spans); err != nil || len(out) != len(source)+2*n {
+					b.Fatal(err, len(out))
+				}
+			}
+		})
 	}
 }

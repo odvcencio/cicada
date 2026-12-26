@@ -41,31 +41,42 @@ type Span struct {
 	File       string
 }
 
-// PatchSpans applies disjoint spans from the end so offsets refer to the
-// original source throughout. Everything outside the spans stays
-// byte-identical. Ports patchStudioSpans.
+// PatchSpans validates disjoint spans in the original right-to-left order,
+// then writes the result once. Multiple insertions at one offset keep the
+// same order as successively applying ReplaceSpan to the original source.
 func PatchSpans(source []byte, targetFile string, spans []Span) ([]byte, error) {
+	if len(spans) == 0 {
+		return bytes.Clone(source), nil
+	}
 	for _, span := range spans {
 		if span.File != targetFile {
 			return nil, fmt.Errorf("source span belongs to another source file; edit its owning file")
 		}
 	}
-	spans = append([]Span(nil), spans...)
-	sort.Slice(spans, func(i, j int) bool { return spans[i].Start > spans[j].Start })
-	updated := bytes.Clone(source)
-	limit := len(source)
+	if len(spans) > 1 {
+		spans = append([]Span(nil), spans...)
+		sort.Slice(spans, func(i, j int) bool { return spans[i].Start > spans[j].Start })
+	}
+	limit, size := len(source), len(source)
 	for _, span := range spans {
 		if span.Start < 0 || span.End < span.Start || span.End > limit {
 			return nil, fmt.Errorf("overlapping or invalid source patches")
 		}
-		var err error
-		updated, err = ReplaceSpan(updated, targetFile, span)
-		if err != nil {
-			return nil, err
+		size += len(span.Text) - (span.End - span.Start)
+		if size < 0 {
+			return nil, fmt.Errorf("patched source is too large")
 		}
 		limit = span.Start
 	}
-	return updated, nil
+	updated := make([]byte, 0, size)
+	pos := 0
+	for i := len(spans) - 1; i >= 0; i-- {
+		span := spans[i]
+		updated = append(updated, source[pos:span.Start]...)
+		updated = append(updated, span.Text...)
+		pos = span.End
+	}
+	return append(updated, source[pos:]...), nil
 }
 
 // ReplaceSpan ports replaceSongSpan; the error text is kept verbatim for parity.
