@@ -14,7 +14,7 @@ Takes tabs. Search and select a sound to audition it or add it to the song;
 project instruments, preset saving, recording, and Generate are below the sounds.
 Samples opens the sampler. The detail dock's **Clip** tab edits patterns, **Device**
 edits the selected track's sound and processing, and **Automation** contains
-curve and scene-point editors. **Takes** contains vocal recording and comping. The **Code** lens shows the score. Older
+curve and scene-point editors. **Takes** contains vocal recording and comping. Open **Code** to edit the score. Older
 screenshots show these tools as standalone panels.
 
 Studio shows **Opening Studio controls…** while its interactive controls load.
@@ -24,13 +24,13 @@ during startup remains protected when arranging controls become ready.
 
 The Library and its Generate section keep their open/closed state through saves, navigation, and reopening Studio.
 
-Switching Arrange, Session, or Mixer, changing detail tabs, or choosing a
-workspace region on a phone keeps your unsaved **Code** text in place.
-Drag the Browser and Code separators to resize the side panels. Their sizes
-fit the current window so the song workspace remains visible. Select either
-panel heading to collapse it into a narrow rail; select the rail to reopen it.
-Below 800 pixels wide, the region bar shows one full-width workspace at a time.
-These view choices preserve your score and unsaved text.
+**Code** opens across the workbench. The transport stays visible. Choose
+**Back to song** to return to your previous view. **Split view** puts the
+score beside the song. Drag the divider to resize it or choose **Full width**
+to expand it again. Switching views keeps your draft and text selection.
+
+Click a panel header to collapse it or its rail to reopen it. Below 800 px,
+choose **Code** in the bottom bar. Each region fills the screen.
 
 ### Save and recall desktop layouts
 
@@ -39,7 +39,7 @@ Open **Layouts** in the desktop toolbar.
 - **Arrange** gives the timeline the main workspace with Library at the side.
 - **Piano Roll** opens a large Clip editor below the arrangement.
 - **Mix** gives the Mixer the main workspace and folds the detail dock.
-- **Code** widens the score editor beside the arrangement.
+- **Code** opens the full-width score editor.
 
 Recall these layouts with **Ctrl+Alt+1** through **Ctrl+Alt+4**. On Mac, use
 **Command+Option+1** through **Command+Option+4**. Use **Detail** or click a
@@ -1842,7 +1842,7 @@ versions kept by another window. Saving or discarding the selected copy does
 not erase a different window's changes. If the saved file changed, review the
 current file before choosing **Save combined draft**.
 
-The **Code** lens opens a score editor with live syntax highlighting, a gutter,
+The **Code** editor provides live syntax highlighting, a gutter,
 and two-space indentation. **Tab** indents and **Shift-Tab** unindents the current
 line or selected lines. **Enter** carries indentation into the new line and
 indents inside braces. Editing incomplete notation keeps the text visible;
@@ -1868,7 +1868,7 @@ end of a line land at its end. An invalid line stays in the jump field with an
 explanation; **Escape** returns to the previous selection and scroll position.
 Navigation never saves or changes the score.
 
-![Go to line beside the arrangement, using a disposable eight-bar score.](screenshots/studio-code-navigation-1280.png)
+![Go to line in split view.](screenshots/studio-code-navigation-1280.png)
 
 Jump controls and validation also fit the [Code pane on a phone](screenshots/studio-code-navigation-390.png).
 
@@ -1893,7 +1893,7 @@ The editor shows **Unsaved** as you type, including after a successful check.
 
 Recovery and editing controls also fit the [Code pane on a phone](screenshots/studio-code-recovery-390.png).
 
-![Code editing beside the arrangement, with Save and Check inside the dock.](screenshots/studio-code-editor-1280.png)
+![Code in split view with Save and Check.](screenshots/studio-code-editor-1280.png)
 
 Find and Replace also fit the [Code pane on a phone](screenshots/studio-code-editor-390.png).
 

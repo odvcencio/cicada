@@ -2475,6 +2475,14 @@ with a `session` JSON text field and repeated `takes` WAV files, up to
 48 kHz, 24-bit WAV. Malformed sessions return 400, unavailable files or
 unrenderable cues return 422, and occupied render slots return 503.
 
+## Studio layouts
+
+`GET /api/studio-layouts` lists the owner's named layouts. To save one, POST
+`version` 1, `name` and a copy of an entry's `layout` to the same service.
+Set `code_open` to true and `code_split` to false for full width or true
+for split view. Reusing a name requires `"replace":true` or you get 409.
+Recall the saved profile setting from **Layouts**.
+
 ## Studio history requests
 
 Studio's local HTTP service accepts version-1 intent envelopes at
@@ -2487,7 +2495,7 @@ the same guard. These service refusals include `"code":"track_identity_busy"`.
 The Studio shell's rename action uses its action response's `data.code` for
 `retained_take_pending` and `saved_notes_unreadable` refusals.
 
-Every Studio mutation route (`POST /api/intents` writes, undo/redo/revert,
+Every Studio song edit (`POST /api/intents` writes, undo/redo/revert,
 the grid and mixer routes, Create Mode commits and `studio_apply` through
 the MCP bridge) is a write under the same contract: it carries `request_id`,
 `revision`, `source_revision` and `generation`, follows the outcome table

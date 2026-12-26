@@ -19,6 +19,7 @@ type Layout struct {
 	LibraryTab   string `json:"library_tab"`
 	LibraryOpen  bool   `json:"library_open"`
 	CodeOpen     bool   `json:"code_open"`
+	CodeSplit    bool   `json:"code_split,omitempty"`
 	DetailOpen   bool   `json:"detail_open"`
 	LibraryWidth int    `json:"library_width"`
 	CodeWidth    int    `json:"code_width"`
@@ -26,7 +27,7 @@ type Layout struct {
 }
 
 func (layout Layout) Validate() error {
-	if !slices.Contains([]string{"arrange", "session", "mixer"}, layout.View) ||
+	if !slices.Contains([]string{"arrange", "session", "mixer", "create"}, layout.View) ||
 		!slices.Contains([]string{"clip", "device", "automation", "takes"}, layout.Dock) ||
 		!slices.Contains([]string{"sounds", "samples", "takes"}, layout.LibraryTab) {
 		return fmt.Errorf("choose valid Studio views for the layout")
@@ -64,7 +65,7 @@ var Presets = []Preset{
 	{"arrange", "Arrange", "Timeline and Library", "Mod+Alt+1"},
 	{"piano-roll", "Piano Roll", "Large Clip editor", "Mod+Alt+2"},
 	{"mix", "Mix", "Full-height Mixer", "Mod+Alt+3"},
-	{"code", "Code", "Wide score editor with timeline", "Mod+Alt+4"},
+	{"code", "Code", "Full-width score editor", "Mod+Alt+4"},
 }
 
 func (save Save) Entry() (Entry, error) {

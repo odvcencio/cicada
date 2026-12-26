@@ -31,8 +31,7 @@ func desktopPreset(id string, root js.Value) studiolayout.Layout {
 	case "mix":
 		layout.View, layout.Dock, layout.LibraryOpen = "mixer", "device", false
 	case "code":
-		layout.LibraryOpen, layout.CodeOpen = false, true
-		layout.CodeWidth = min(720, max(416, int(rect.Get("width").Float()*.44)))
+		layout.CodeOpen = true
 	}
 	return layout
 }
@@ -45,7 +44,7 @@ func visibleDesktopLayout(host enginewasm.Context) (studiolayout.Layout, error) 
 		target any
 	}{
 		{"$view", &layout.View}, {"$dock", &layout.Dock}, {"$layout.libraryTab", &layout.LibraryTab},
-		{"$layout.browserOpen", &layout.LibraryOpen}, {"$layout.codeOpen", &layout.CodeOpen}, {"$layout.detailOpen", &layout.DetailOpen},
+		{"$layout.browserOpen", &layout.LibraryOpen}, {"$layout.codeOpen", &layout.CodeOpen}, {"$layout.codeSplit", &layout.CodeSplit}, {"$layout.detailOpen", &layout.DetailOpen},
 		{"$layout.browserWidth", &libraryWidth}, {"$layout.codeWidth", &codeWidth}, {"$layout.dockHeight", &detailHeight},
 	} {
 		raw, err := host.SignalJSON(field.signal)
@@ -71,7 +70,7 @@ func recallDesktopLayout(host enginewasm.Context, root js.Value, layout studiola
 	domSet(root, "data-layout-recalling", "")
 	err := host.SetSignals(map[string]any{
 		"$view": layout.View, "$dock": layout.Dock, "$layout.libraryTab": layout.LibraryTab,
-		"$layout.browserOpen": layout.LibraryOpen, "$layout.codeOpen": layout.CodeOpen, "$layout.detailOpen": layout.DetailOpen,
+		"$layout.browserOpen": layout.LibraryOpen, "$layout.codeOpen": layout.CodeOpen, "$layout.codeSplit": layout.CodeSplit, "$layout.detailOpen": layout.DetailOpen,
 		"$layout.browserWidth": layout.LibraryWidth, "$layout.codeWidth": layout.CodeWidth, "$layout.dockHeight": layout.DetailHeight,
 	})
 	domDrop(root, "data-layout-recalling")

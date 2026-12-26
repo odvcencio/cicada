@@ -166,6 +166,9 @@ func bindClipSource(host enginewasm.Context, root js.Value) func() {
 		q.Call("set", "pattern", p.Name)
 		q.Call("set", "dock", "clip")
 		q.Call("set", "region", "detail")
+		if workspaceAttr(root, "data-code-split") != "true" {
+			_ = host.SetSignal("$layout.codeOpen", false)
+		}
 		domSet(link, "href", dest.Get("pathname").String()+dest.Get("search").String())
 		_ = host.SetSignal("$dock", "clip")
 		domSet(root, "data-phone-region", "detail")

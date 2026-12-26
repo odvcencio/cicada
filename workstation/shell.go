@@ -257,6 +257,10 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 	state := p.transport()
 	browserOpen, codeOpen := shellPanes(ctx.Request)
 	detailOpen := shellDetailOpen(ctx.Request)
+	codeSplit := shellCodeSplit(ctx.Request)
+	if region == "code" {
+		codeOpen = true
+	}
 	if query.Get("reveal") == "sampler" || query.Get("reveal") == "takes" || query.Get("reveal") == "sounds" {
 		browserOpen = true
 	}
@@ -268,7 +272,7 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 	} else if query.Get("reveal") == "sounds" {
 		libraryTab = "sounds"
 	}
-	registerShell(ctx, tab, dock, libraryTab, browserOpen, codeOpen, detailOpen)
+	registerShell(ctx, tab, dock, libraryTab, browserOpen, codeOpen, detailOpen, codeSplit)
 	registerArrangementTempos(ctx)
 
 	keys := func(id string) string {
@@ -371,7 +375,7 @@ func (s *studioApp) shellContent(ctx *server.Context) (gosx.Node, workspace, boo
 		ID: "studio-workbench", LeftSignal: "$layout.browserWidth", RightSignal: "$layout.codeWidth", BottomSignal: "$layout.dockHeight",
 		Left: strconv.Itoa(shellBrowserWidth), Right: strconv.Itoa(shellCodeWidth), Bottom: strconv.Itoa(shellDockHeight),
 	}, top, browser, center, code, detail, status)
-	return ui.ShellFrame(ui.ShellFrameProps{Region: region, Message: message, HasMessage: hasMessage, Href: ctx.Request.URL.RequestURI(), DetailCollapsed: !detailOpen}, workbench, phone, dialogs, ui.EditFeedback()), view, true
+	return ui.ShellFrame(ui.ShellFrameProps{Region: region, Message: message, HasMessage: hasMessage, Href: ctx.Request.URL.RequestURI(), DetailCollapsed: !detailOpen, CodeSplit: codeSplit}, workbench, phone, dialogs, ui.EditFeedback()), view, true
 }
 
 type dockClip struct{ name, detail string }
@@ -479,7 +483,8 @@ func shortcuts() gosx.Node {
 }
 
 // shellPanes is whether Library and Code open, from the cookie the shell engine
-// writes on pane changes: Library, Code, then Detail, "1" for open.
+// writes on pane changes. The first three flags open Library, Code and
+// Detail. The fourth selects split view. Old layouts default to full width.
 // Without it Library opens and Code stays one gesture away.
 func shellPanes(r *http.Request) (library, code bool) {
 	library, code = true, false
@@ -491,25 +496,30 @@ func shellPanes(r *http.Request) (library, code bool) {
 
 func shellDetailOpen(r *http.Request) bool {
 	panes := shellPaneCookie(r)
-	return len(panes) != 3 || panes[2] == '1'
+	return len(panes) < 3 || panes[2] == '1'
+}
+
+func shellCodeSplit(r *http.Request) bool {
+	panes := shellPaneCookie(r)
+	return len(panes) == 4 && panes[3] == '1'
 }
 
 func shellPaneCookie(r *http.Request) string {
 	cookie, err := r.Cookie("cicada_panes")
-	if err != nil || len(cookie.Value) != 2 && len(cookie.Value) != 3 || strings.Trim(cookie.Value, "01") != "" {
+	if err != nil || len(cookie.Value) < 2 || len(cookie.Value) > 4 || strings.Trim(cookie.Value, "01") != "" {
 		return ""
 	}
 	return cookie.Value
 }
 
 // registerShell declares the shell's shared signals, persisted layout and commands.
-func registerShell(ctx *server.Context, tab, dock, libraryTab string, browserOpen, codeOpen, detailOpen bool) {
+func registerShell(ctx *server.Context, tab, dock, libraryTab string, browserOpen, codeOpen, detailOpen, codeSplit bool) {
 	runtime := ctx.Runtime()
 	layout := func(name string, initial any) controller.Output {
 		return controller.Output{Name: name, Signal: "$layout." + name, Initial: initial}
 	}
 	var save, load []controller.StorageSlot
-	for _, name := range []string{"browserWidth", "codeWidth", "dockHeight", "browserOpen", "codeOpen", "detailOpen", "instrumentsOpen", "presetSaveOpen", "instrumentRecordOpen", "generateOpen", "takesOpen", "samplerOpen"} {
+	for _, name := range []string{"browserWidth", "codeWidth", "dockHeight", "browserOpen", "codeOpen", "codeSplit", "detailOpen", "instrumentsOpen", "presetSaveOpen", "instrumentRecordOpen", "generateOpen", "takesOpen", "samplerOpen"} {
 		slot := controller.StorageSlot{Key: name, Signal: "$layout." + name}
 		save, load = append(save, slot), append(load, slot)
 	}
@@ -524,7 +534,7 @@ func registerShell(ctx *server.Context, tab, dock, libraryTab string, browserOpe
 			{Name: "placementSelectionActive", Signal: "$placementSelectionActive", Initial: false},
 			{Name: "placementGroupActive", Signal: "$placementGroupActive", Initial: false},
 			layout("browserWidth", shellBrowserWidth), layout("codeWidth", shellCodeWidth), layout("dockHeight", shellDockHeight),
-			layout("browserOpen", browserOpen), layout("codeOpen", codeOpen), layout("detailOpen", detailOpen), layout("libraryTab", libraryTab),
+			layout("browserOpen", browserOpen), layout("codeOpen", codeOpen), layout("codeSplit", codeSplit), layout("detailOpen", detailOpen), layout("libraryTab", libraryTab),
 			layout("instrumentsOpen", false), layout("presetSaveOpen", false), layout("instrumentRecordOpen", false), layout("generateOpen", false), layout("takesOpen", false), layout("samplerOpen", false),
 		},
 		Storage: &controller.Storage{Area: "local", Namespace: "studio:layout", Load: load, Save: save},

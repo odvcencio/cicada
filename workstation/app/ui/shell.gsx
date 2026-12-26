@@ -21,10 +21,11 @@ type ShellFrameProps struct {
 	HasMessage      bool
 	Href            string
 	DetailCollapsed bool
+	CodeSplit bool
 }
 
 component ShellFrame(props: ShellFrameProps) {
-	return <div id="studio-shell" class="shell" data-phone-region={props.Region} data-detail-collapsed={props.DetailCollapsed}>
+	return <div id="studio-shell" class="shell" data-phone-region={props.Region} data-detail-collapsed={props.DetailCollapsed} data-code-split={props.CodeSplit}>
 		<a class="skip" href="#studio-center">Skip to workspace</a>
 		<div class="studio-startup" data-studio-startup-status role="status" aria-live="polite" hidden>
 			<span data-studio-startup-message>Opening Studio controls…</span>
@@ -456,7 +457,11 @@ component CodeLens(props: CodeLensProps) {
 	return <aside id="studio-code" class="gsx-dock__right shell-region" aria-label="Code lens">
 		<SplitHandleXReverse Signal="$layout.codeWidth" Label="Resize Code lens" Min="240" Max="720" Value={props.Width} />
 		<details class="gsx-collapsible shell-collapsible" data-gosx-collapsible="$layout.codeOpen" open={props.Open}>
-			<summary>Code</summary>
+			<summary><span class="code-rail-label">Code</span><span class="code-back-label">← Back to song</span></summary>
+			<div class="code-layout" role="group" aria-label="Score layout">
+				<button type="button" data-gosx-command="layout.code.split" aria-controls="studio-code">Split view</button>
+				<button type="button" data-gosx-command="layout.code.focus" aria-controls="studio-code">Full width</button>
+			</div>
 			<div class="shell-scroll">{children}</div>
 		</details>
 	</aside>

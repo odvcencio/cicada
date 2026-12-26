@@ -761,8 +761,60 @@ html:has(.shell), body:has(.shell) { height:100%; overflow:hidden; }
    so status messages leave room to read and edit the source. */
 .shell #studio-code #score > p:empty,
 .shell #studio-code #score > nav[aria-label="Project files"]:has(> a:only-child) { display:none; }
-.shell #studio-code #score > [data-source-recovery-status] { margin:0 0 8px; }
+.shell #studio-code .score-footer { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 16px; padding:5px 12px; color:var(--muted); background:var(--panel); font-size:12px; }
+.shell #studio-code .score-footer:empty { display:none; }
+.shell #studio-code .score-footer p { margin:0; }
+.shell #studio-code .score-footer a { white-space:nowrap; margin-left:auto; }
+.shell #studio-code .editor-source-shell { --editor-source-side-pad:var(--editor-source-pad-inline); }
 .shell #studio-code .editor-surface-code { flex:1 1 0; min-height:160px; height:auto; }
+.shell .code-layout, .shell .code-back-label { display:none; }
+.shell #studio-code .code-layout button { padding:3px 10px; min-height:26px; font-size:12px; line-height:16px; }
+@media (min-width:800px) {
+	.shell #studio-code details[open] > .code-layout { display:flex; position:absolute; inset:5px 10px auto auto; }
+	.shell[data-code-split=true] .code-layout [data-gosx-command="layout.code.split"],
+	.shell:not([data-code-split=true]) .code-layout [data-gosx-command="layout.code.focus"] { display:none; }
+	/* The same editor stays mounted across layouts. Leave the song's
+	   splitter values alone, so returning to the song restores the panes. */
+	.shell:not([data-code-split=true]):has(#studio-code > details[open]) {
+		.gsx-dock { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; grid-template-areas:"top" "right" "status"; }
+		#studio-browser, #studio-center, #studio-detail, #studio-code > .gsx-split__handle,
+		.shell-pane-toggle:is([data-pane=library],[data-pane=detail]), .code-rail-label { display:none; }
+		#studio-code { grid-template-columns:minmax(0,1fr); }
+		#studio-code > details > summary { display:flex; align-items:center; color:var(--text); background:var(--panel); list-style:none; }
+		#studio-code > details > summary::-webkit-details-marker { display:none; }
+		.code-back-label { display:inline; font-size:13px; font-weight:500; }
+		#score .editor-source-shell { --editor-source-pad-inline:16px; --editor-gutter-width:3.25rem; }
+		#score .editor-source, #score .editor-highlight-layer { padding-right:24px; }
+	}
+}
+/* Keep the editor and its native controls flush with the workbench.
+   A phone already devotes its entire region to a single editor. */
+.shell:not([data-code-split=true]), .shell[data-phone-region=code]:has(.shell-phone-nav [aria-current=page][data-shell-region=code]) {
+	#studio-code > details > .shell-scroll { padding:0; }
+	#score { padding:0; border:0; margin:0; border-radius:0; background:var(--bg); }
+	#score > .panel-heading { display:none; }
+	#score > .source-draft-note, #score > .error { padding:5px 14px; margin:0; }
+	#score > nav[aria-label="Project files"] { gap:0; padding:0 8px; margin:0; overflow-x:auto; flex-wrap:nowrap; background:var(--chrome); }
+	#score > nav[aria-label="Project files"] a { white-space:nowrap; padding:8px 12px; text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; }
+	#score > nav[aria-label="Project files"] a[aria-current="page"] { border-bottom-color:var(--amber); color:var(--text); background:var(--panel); }
+	#score .score-footer { order:1; border-top:1px solid var(--border); }
+	#score .editor-code-topbar { flex-direction:row; align-items:center; min-height:44px; padding:5px 12px; border-color:var(--border); background:var(--chrome); }
+	#score .editor-code-identity { flex:1 1 auto; padding:0; }
+	#score .editor-native-actions { justify-content:flex-end; gap:6px; }
+	#score .editor-save-status { position:static; margin-right:8px; }
+	#score .editor-native-actions button { min-height:30px; padding:4px 10px; }
+	#score .editor-code-toolbar { padding:3px 8px; gap:8px; border-color:var(--border); }
+	#score .editor-code-toolbar button { min-height:28px; }
+}
+@media (max-width:799px) {
+	.shell #studio-code > details[open] > summary { display:none; }
+	.shell #studio-code > details[open] > .shell-scroll { top:0; }
+	.shell #studio-code #score .editor-code-topbar { flex-wrap:wrap; padding:5px 8px; }
+	.shell #studio-code #score .editor-native-actions { max-width:100%; flex-wrap:wrap; }
+	.shell #studio-code #score .editor-native-actions button { min-height:36px; padding:4px 6px; }
+	.shell #studio-code #score .editor-code-identity { min-width:80px; }
+	.shell #studio-code #score .editor-code-toolbar { gap:3px; padding:3px 5px; }
+}
 .shell-section { border-bottom:1px solid var(--border); }
 .shell-section > summary { cursor:pointer; padding:4px 0; color:var(--amber); }
 .shell #view-tabs > .shell-scroll:has(> :is(#view-panel-arrange,#view-panel-session,#view-panel-mixer):not([hidden])), .shell :is(#view-panel-arrange,#view-panel-session,#view-panel-mixer) { padding:0; }

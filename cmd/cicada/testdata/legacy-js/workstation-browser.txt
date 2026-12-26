@@ -27,7 +27,6 @@ workstation/browser/mixer-strips.test.cjs
 workstation/browser/modulation-source.test.cjs
 workstation/browser/note-editor.test.cjs
 workstation/browser/observation-clock.test.cjs
-workstation/browser/owner-session.cjs
 workstation/browser/owner-session.test.cjs
 workstation/browser/page-stall.cjs
 workstation/browser/page-stall.test.cjs

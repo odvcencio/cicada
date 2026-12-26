@@ -131,11 +131,10 @@ func (s *studioApp) code(ctx *server.Context, v workspace, csrf string) gosx.Nod
 	if s.notes != nil {
 		status = gosx.El("p", gosx.Attrs(gosx.BoolAttr("data-source-recovery-status"), gosx.Attr("role", "status"), gosx.Attr("class", "muted")), gosx.Text("Code edits can be kept as private recovery copies. Use Save file to apply them to the song."))
 	}
-	var clipLink gosx.Node = gosx.Fragment()
 	if ctx.Request.URL.Path == "/studio" {
-		clipLink = codeClipLink(v, ctx.Request.URL.Query())
+		status = gosx.El("div", gosx.Attrs(gosx.Attr("class", "score-footer")), status, codeClipLink(v, ctx.Request.URL.Query()))
 	}
-	return ui.Panel(ui.PanelProps{ID: "score", Title: "Score", Description: "Check or save your score."}, gosx.El("nav", gosx.Attrs(gosx.Attr("class", "toolbar"), gosx.Attr("aria-label", "Project files")), gosx.Fragment(fileLinks...)), gosx.El("ul", gosx.Fragment(diagnostics...)), conflict, recovery, copies, gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("class", "error")), gosx.Text(v.RecoveryError)), status, clipLink, e.Render())
+	return ui.Panel(ui.PanelProps{ID: "score", Title: "Score", Description: "Check or save your score."}, gosx.El("nav", gosx.Attrs(gosx.Attr("class", "toolbar"), gosx.Attr("aria-label", "Project files")), gosx.Fragment(fileLinks...)), gosx.El("ul", gosx.Fragment(diagnostics...)), conflict, recovery, copies, gosx.El("p", gosx.Attrs(gosx.Attr("role", "status"), gosx.Attr("class", "error")), gosx.Text(v.RecoveryError)), status, e.Render())
 }
 
 // Map parser byte positions to the editor's UTF-16 positions in one pass.

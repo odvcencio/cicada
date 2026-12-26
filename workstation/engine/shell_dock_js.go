@@ -26,6 +26,9 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 		if disposed || !root.Get("isConnected").Bool() || window.Get("innerWidth").Float() < 800 {
 			return nil // Phone regions fill the window; preserve the desktop preference.
 		}
+		if workspaceAttr(root, "data-code-split") != "true" && workbench.Call("querySelector", "#studio-code > details").Get("open").Bool() {
+			return nil // Keep the song's pane sizes while its editor fills the workbench.
+		}
 		if err := fitShellColumns(host, workbench); err != nil {
 			return err
 		}
@@ -68,8 +71,24 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 		}
 		return nil
 	}
+	// The editor measures wrapped rows when mounted. Opening a hidden
+	// document or moving its splitter changes the content width without
+	// resizing the window. Ask the mounted GoSX editor to remeasure once
+	// per width change, preserving history, draft, selection and scroll.
+	score := workbench.Call("querySelector", "#studio-code > details > .shell-scroll")
+	editorKey := window.Get("Symbol").Call("for", "gosx.editor.native")
+	lastWidth := 0
 	frameFn := js.FuncOf(func(js.Value, []js.Value) any {
 		queued = false
+		if !disposed && score.Get("isConnected").Bool() {
+			width := score.Get("clientWidth").Int()
+			if width > 0 && width != lastWidth {
+				if refresh := window.Get("Reflect").Call("get", window, editorKey); refresh.Type() == js.TypeFunction {
+					refresh.Invoke()
+				}
+			}
+			lastWidth = width
+		}
 		if err := fit(); err != nil && !disposed {
 			root.Call("setAttribute", "data-shell-layout", "error")
 		}
@@ -87,17 +106,19 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 		library, libraryErr := enginewasm.ReadSignal[bool](host, "$layout.browserOpen")
 		code, codeErr := enginewasm.ReadSignal[bool](host, "$layout.codeOpen")
 		detail, detailErr := enginewasm.ReadSignal[bool](host, "$layout.detailOpen")
-		if libraryErr != nil || codeErr != nil || detailErr != nil {
+		split, splitErr := enginewasm.ReadSignal[bool](host, "$layout.codeSplit")
+		if libraryErr != nil || codeErr != nil || detailErr != nil || splitErr != nil {
 			return
 		}
 		domSet(root, "data-detail-collapsed", strconv.FormatBool(!detail))
+		domSet(root, "data-code-split", strconv.FormatBool(split))
 		value := map[bool]string{true: "1", false: "0"}
-		js.Global().Get("document").Set("cookie", "cicada_panes="+value[library]+value[code]+value[detail]+"; Path=/; Max-Age=31536000; SameSite=Strict")
+		js.Global().Get("document").Set("cookie", "cicada_panes="+value[library]+value[code]+value[detail]+value[split]+"; Path=/; Max-Age=31536000; SameSite=Strict")
 	}
 	rememberPanes()
 	var releaseSignals []enginewasm.HandleFunc
-	for _, name := range []string{"dockHeight", "browserWidth", "codeWidth", "browserOpen", "codeOpen", "detailOpen"} {
-		pane := name == "browserOpen" || name == "codeOpen" || name == "detailOpen"
+	for _, name := range []string{"dockHeight", "browserWidth", "codeWidth", "browserOpen", "codeOpen", "codeSplit", "detailOpen"} {
+		pane := name == "browserOpen" || name == "codeOpen" || name == "codeSplit" || name == "detailOpen"
 		release, err := host.SubscribeSignal("$layout."+name, func(json.RawMessage) {
 			if pane {
 				rememberPanes()
@@ -119,6 +140,7 @@ func bindShellLayoutFit(host enginewasm.Context, root js.Value) (func(), error) 
 		observer = constructor.New(changed)
 		observer.Call("observe", workbench)
 		observer.Call("observe", top)
+		observer.Call("observe", score)
 	}
 	window.Call("addEventListener", "resize", changed)
 	release := func() {

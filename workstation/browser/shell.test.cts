@@ -68,10 +68,11 @@ async function openShell(search = '', viewport, platform, {codeOpen = true} = {}
   await page.addInitScript(open => {
     try {
       localStorage.setItem('studio:layout:codeOpen', JSON.stringify(open === null ? false : open));
+      localStorage.setItem('studio:layout:codeSplit', JSON.stringify(open !== null));
     } catch {}
   }, codeOpen);
   // The server renders the panes from this cookie, as the shell engine writes it.
-  await context.addCookies([{name: 'cicada_panes', value: codeOpen ? '11' : '10', url: base.origin}]);
+  await context.addCookies([{name: 'cicada_panes', value: codeOpen === null ? '10' : (codeOpen ? '1111' : '1011'), url: base.origin}]);
   if (platform) await page.addInitScript(value => {
     Object.defineProperty(navigator, 'platform', {get: () => value});
     Object.defineProperty(navigator, 'userAgentData', {get: () => ({platform: value})});
@@ -118,12 +119,97 @@ test('shell renders every region without a page scrollbar', async () => {
   // Code starts closed, giving its width to the song; the top bar opens it.
   assert.equal(await page.locator('#studio-code > details').evaluate(node => node.open), false, 'Code starts closed');
   await page.locator('.shell-pane-toggle[data-pane=code][data-pane-action=show]').click();
-  await waitUntil(() => page.locator('#studio-code').isVisible(), 'the Code button opens the Code pane');
+  await page.locator('#studio-code > details[open] textarea').first().waitFor();
   assert.ok(await page.locator('[role="toolbar"][aria-label="Transport"]').isVisible());
   const size = await page.evaluate(() => ({scroll: document.documentElement.scrollHeight, client: document.documentElement.clientHeight}));
   assert.equal(size.scroll, size.client, 'the page never scrolls; regions scroll inside');
   assert.deepEqual(errors, []);
   await page.close();
+});
+
+test('Code opens across the workbench and keeps one editable buffer when split', async t => {
+  const {page, requests, errors} = await openShell('?tab=session', {width:1440,height:900}, undefined, {codeOpen:null});
+  const code = page.locator('#studio-code');
+  const center = page.locator('#studio-center');
+  const field = code.getByRole('textbox',{name:'Cicada score',exact:true});
+  const show = page.locator('.shell-pane-toggle[data-pane=code][data-pane-action=show]');
+  const proof = async (name:string) => {
+    if (process.env.CICADA_SCORE_EVIDENCE)
+      await page.screenshot({path:path.join(process.env.CICADA_SCORE_EVIDENCE,name+'.png')});
+  };
+  try {
+    const before=await center.boundingBox();
+    const revision=await page.locator('[data-region-revision]').first().getAttribute('data-region-revision');
+    await show.click();
+    await field.waitFor();
+    const editor=await field.elementHandle();
+    const source=await field.inputValue();
+    const navCount=requests.filter(x=>x==='GET /studio').length;
+    for(const [width,height] of [[1440,900],[1024,700],[800,640]]) {
+      await page.setViewportSize({width,height});
+      await center.waitFor({state:'hidden'});
+      await page.waitForFunction(()=>{
+        const first=document.querySelector('#editor-line-numbers span');
+        // The fixture starts with two short lines. After reflow, both
+        // should occupy exactly one visual row.
+        return first && first.nextElementSibling?.textContent==='2';
+      });
+      await proof('score-'+width);
+      const size=await field.evaluate((el:HTMLTextAreaElement)=>{
+        const css=getComputedStyle(el), rect=el.getBoundingClientRect();
+        return {usable:el.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight),
+          width:rect.width,height:rect.height,rows:Math.floor(rect.height/parseFloat(css.lineHeight))};
+      });
+      t.diagnostic('Code at '+width+' px '+JSON.stringify(size));
+      assert.ok(size.usable>=width-112 && size.height>=height*.55,'editor did not fill the workspace');
+      assert.ok((await code.boundingBox()).width>=width-2,'Code constrained by old sidebar dimensions');
+      assert.ok(await page.locator('[role="toolbar"][aria-label="Transport"]').isVisible());
+      assert.ok(await code.getByRole('button',{name:'Save file'}).isVisible());
+      assert.ok(await code.getByRole('button',{name:'Check file'}).isVisible());
+      assert.equal(await code.getByRole('separator').count(),0);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.setViewportSize({width:1440,height:900});
+    const draft=source+'// working draft '+('long line '.repeat(15))+'\n';
+    await field.fill(draft);
+    await field.evaluate((node:HTMLTextAreaElement)=>node.setSelectionRange(2,7));
+    await code.getByRole('button',{name:'Split view'}).click();
+    await center.waitFor();
+    await proof('score-split');
+    assert.ok((await code.boundingBox()).width<800);
+    assert.ok(await code.getByRole('separator',{name:'Resize Code lens'}).isVisible());
+    await code.getByRole('button',{name:'Full width'}).click();
+    await center.waitFor({state:'hidden'});
+    assert.deepEqual(await field.evaluate((node:HTMLTextAreaElement)=>[node.selectionStart,node.selectionEnd]),[2,7]);
+    await code.locator('summary').first().press('Enter');
+    await center.waitFor();
+    assert.deepEqual(await center.boundingBox(),before);
+    assert.ok(await page.locator('#view-tab-session[aria-current="page"]').isVisible());
+    await show.click();
+    await field.waitFor();
+    assert.equal(await editor.evaluate(node=>node===document.querySelector('#score textarea')),true,'score node was replaced');
+    assert.equal(await field.inputValue(),draft);
+    assert.equal(await page.locator('[data-region-revision]').first().getAttribute('data-region-revision'),revision);
+    assert.equal(requests.filter(x=>x==='GET /studio').length,navCount,'layout switch navigated');
+    await field.fill(source);
+    await code.locator('summary').first().click();
+    await center.waitFor();
+    await page.locator('[data-desktop-layouts] > summary').click();
+    await page.locator('[data-layout-id=code]').click();
+    await field.waitFor();
+    await center.waitFor({state:'hidden'});
+    assert.ok((await field.boundingBox()).width>=1438,'Code layout constrained the score');
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('.shell-phone-nav [data-shell-region=code]').click();
+    await field.waitFor();
+    await proof('score-390');
+    assert.ok((await code.boundingBox()).width>=389);
+    assert.ok(await code.getByRole('button',{name:'Split view'}).isHidden());
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.deepEqual(errors,[]);
+  } finally {
+    await page.close();
+  }
 });
 
 test('shell keyboard: a reserved chord does nothing and retired commands are live', {timeout: 45_000}, async () => {
