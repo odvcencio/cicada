@@ -44,7 +44,7 @@ func mcpOutputSchema(notes map[string]string, documents ...any) json.RawMessage 
 }
 
 // shareSchemaObjects keeps the tool list small without dropping fields.
-// Compare entire objects (including descriptions and nullability) before
+// Compare entire objects and arrays (including descriptions and nullability) before
 // walking children. On the second use, move the first to a local definition.
 // Sorted traversal keeps the reference names stable across processes.
 func shareSchemaObjects(root map[string]any) {
@@ -52,16 +52,14 @@ func shareSchemaObjects(root map[string]any) {
 	defs := map[string]any{}
 	var visit func(map[string]any)
 	visit = func(s map[string]any) {
-		if items, ok := s["items"].(map[string]any); ok {
-			visit(items)
-		}
 		if branches, ok := s["anyOf"].([]map[string]any); ok {
 			for _, branch := range branches {
 				visit(branch)
 			}
 		}
-		fields, ok := s["properties"].(map[string]any)
-		if !ok {
+		items, _ := s["items"].(map[string]any)
+		fields, _ := s["properties"].(map[string]any)
+		if fields == nil && items == nil {
 			return
 		}
 		raw, _ := json.Marshal(s)
@@ -78,6 +76,9 @@ func shareSchemaObjects(root map[string]any) {
 			return
 		}
 		first[key] = s
+		if items != nil {
+			visit(items)
+		}
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
 			visit(fields[name].(map[string]any))
 		}
@@ -179,42 +180,42 @@ var (
 		"line": "from 1", "column": "from 1, in Unicode characters", "offset": "bytes from the start of the file, from 0",
 	}
 	mcpCheckNotes = withPositions(map[string]string{
-		"errors":                                 "error diagnostics across the scores",
-		"scores.revision":                        "SHA-256 of the score's bytes in hex; the revision cicada apply checks",
-		"scores.source_revision":                 "project revision over the score files, manifest and imported library definitions (sample payloads excluded); send it as source_revision to apply to refuse a changed project",
-		"scores.file_revisions.path":             "project source file (or the manifest), relative to the project folder",
-		"scores.file_revisions.revision":         "SHA-256 of that file's bytes in hex; send file_revisions back as revisions to apply",
+		"errors":                                 "errors in all scores",
+		"scores.revision":                        "score SHA-256 (hex) for apply",
+		"scores.source_revision":                 "hash of scores, manifest and library definitions, excluding samples. Send to apply to detect changes.",
+		"scores.file_revisions.path":             "project-relative source or manifest",
+		"scores.file_revisions.revision":         "file SHA-256 (hex). Send file_revisions to apply as revisions",
 		"scores.diagnostics.severity":            "error or warning",
 		"scores.diagnostics.hint":                "advice in words",
 		"scores.diagnostics.fix":                 "a repair proven on the score at fix.revision",
-		"scores.wam2_profile.midi_track":         "ID of the track selected for live MIDI notes",
-		"scores.wam2_profile.images":             "encoded bytes per image, keyed by sample rate in Hz",
+		"scores.wam2_profile.midi_track":         "live MIDI track ID",
+		"scores.wam2_profile.images":             "image bytes by rate (Hz)",
 		"scores.browser_profile.image_bytes":     "bytes",
 		"scores.browser_profile.max_image_bytes": "bytes",
 		"scores.packs.velocity_law":              "recorded or velocity/127",
 	}, "scores.diagnostics.start", "scores.diagnostics.end", "scores.diagnostics.related")
 	mcpSongNotes = map[string]string{
-		"revision":        "SHA-256 of the score's bytes in hex",
-		"scores.revision": "SHA-256 of the score's bytes in hex",
+		"revision":        "score SHA-256 (hex)",
+		"scores.revision": "score SHA-256 (hex)",
 		"symbols.line":    "from 1",
 		"symbols.column":  "from 1",
-		"structure":       "the compiled meaning as semantic JSON",
+		"structure":       "compiled score JSON",
 	}
 	mcpIntentsNotes = map[string]string{
-		"envelope_version":      "the version field of an apply envelope",
-		"intents.fields.unit":   "the unit of a number, such as dB or Hz",
-		"intents.fields.values": "the values the field takes",
-		"intents.reasons":       "reason codes of this intent's refusals",
+		"envelope_version":      "apply version",
+		"intents.fields.unit":   "e.g. dB or Hz",
+		"intents.fields.values": "allowed values",
+		"intents.reasons":       "refusal codes",
 	}
 	mcpExplainNotes = map[string]string{
 		"diagnostics.severities": "error, warning or both",
-		"diagnostics.scopes":     "where the code is reported: score, command, studio or edit",
-		"unit":                   "the unit of the field's value",
-		"fields.unit":            "the unit of the field's value",
+		"diagnostics.scopes":     "score, command, studio or edit",
+		"unit":                   "value unit",
+		"fields.unit":            "value unit",
 	}
 	mcpLibraryNotes = map[string]string{
-		"library.root":   "where the library resolves, relative to the root; empty for the user library",
-		"library.sha256": "SHA-256 of the library's content",
+		"library.root":   "relative to root, empty for user library",
+		"library.sha256": "library SHA-256",
 	}
 )
 

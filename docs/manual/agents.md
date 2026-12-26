@@ -1479,6 +1479,17 @@ scales the whole map, including existing pins. Hits report `scaled`.
 The reply can include a request even for audio with no detected attacks.
 The equivalent Studio query is `?clip=loop&placement=take&beats=2.5`.
 
+The read-only MCP tool `clip_timing` accepts `score`, `clip` and optional
+`placement`, `grid`, `strength` or `beats`. For example, run
+`cicada mcp --call clip_timing '{"score":"main.cicada","clip":"loop","beats":2.5}'`.
+The `cicada.clip_timing.v1` reply lists up to 256 hits. Pass `next` as
+`offset` for the next page. Copy `intents` to preview the whole warp,
+or use `split_intents` for just this page of attacks. Call `apply` with
+the score, chosen intents, returned revisions and generation and a fresh
+request ID. Set `write` to true only after preview. For an open session,
+send those intents to `studio_propose` and `studio_apply` with matching
+Studio revisions.
+
 To set timing directly, pass one `warpclip` intent in a checked envelope.
 
 ```json

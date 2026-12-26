@@ -1,0 +1,106 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strconv"
+
+	"m31labs.dev/cicada/internal/mcpwire"
+	"m31labs.dev/cicada/internal/warp"
+	"m31labs.dev/cicada/project"
+)
+
+const clipTimingSchema = "cicada.clip_timing.v1"
+
+type clipTimingDocument struct {
+	Schema         string                 `json:"schema"`
+	Revision       string                 `json:"revision"`
+	SourceRevision string                 `json:"source_revision"`
+	Generation     string                 `json:"generation,omitempty"`
+	Rate           int                    `json:"rate_hz"`
+	Map            string                 `json:"map"`
+	Hits           []warp.Hit             `json:"hits"`
+	Cuts           []project.TransientCut `json:"cuts,omitempty"`
+	Next           int                    `json:"next,omitempty"`
+	Intents        []json.RawMessage      `json:"intents,omitempty"`
+	SplitIntents   []json.RawMessage      `json:"split_intents,omitempty"`
+}
+
+func clipTimingTool() mcpTool {
+	fields := map[string]any{
+		"score": mcpScoreProperty, "clip": map[string]any{"type": "string"},
+		"placement": map[string]any{"type": "string"}, "grid": map[string]any{"type": "string"},
+		"strength": map[string]any{"type": "integer"}, "beats": map[string]any{"type": "number"},
+		"offset": map[string]any{"type": "integer"},
+	}
+	return mcpTool{mcpwire.Tool{Name: "clip_timing", Title: "Analyze clip attacks", Description: "Snap or fit beats. Preview with apply." + mcpCapNote,
+		InputSchema: inputSchema(fields), OutputSchema: mcpOutputSchema(nil, clipTimingDocument{Schema: clipTimingSchema}), Annotations: readOnly()},
+		mcpClipTiming, clipTimingSchema, "choose a shorter clip"}
+}
+
+func mcpClipTiming(arguments json.RawMessage) (any, bool) {
+	var in struct {
+		Score     string   `json:"score"`
+		Clip      string   `json:"clip"`
+		Placement string   `json:"placement"`
+		Grid      string   `json:"grid"`
+		Strength  *int     `json:"strength"`
+		Beats     *float64 `json:"beats"`
+		Offset    int      `json:"offset"`
+	}
+	if err := mcpArguments(arguments, &in); err != nil {
+		return mcpRefusal(clipTimingSchema, "usage", err)
+	}
+	if in.Clip == "" || in.Offset < 0 {
+		return mcpRefusal(clipTimingSchema, "usage", fmt.Errorf("give a clip name and a nonnegative hit offset"))
+	}
+	if err := mcpPath(in.Score, ".cicada"); err != nil {
+		return mcpRefusal(clipTimingSchema, "path_outside_root", err)
+	}
+	opts := clipTimingOptions{Placement: in.Placement, Grid: in.Grid}
+	if in.Strength != nil {
+		opts.Strength = strconv.Itoa(*in.Strength)
+	}
+	if in.Beats != nil {
+		opts.Beats = strconv.FormatFloat(*in.Beats, 'g', -1, 64)
+	}
+	a := analyzeClip(context.Background(), in.Score, in.Clip, opts, false)
+	if !a.OK {
+		return mcpRefusal(clipTimingSchema, a.Error.Code, fmt.Errorf("%s", a.Error.Message))
+	}
+	if in.Offset > len(a.Hits) {
+		return mcpRefusal(clipTimingSchema, "usage", fmt.Errorf("hit offset exceeds %d attacks", len(a.Hits)))
+	}
+	// Keep the complete warp proposal independent of the analysis page.
+	// Only split attacks on this page, in descending order like the CLI.
+	end := min(len(a.Hits), in.Offset+256)
+	d := clipTimingDocument{Schema: clipTimingSchema, Revision: a.Revision, SourceRevision: a.SourceRevision, Rate: a.Rate, Map: a.Map, Hits: a.Hits[in.Offset:end]}
+	if end < len(a.Hits) {
+		d.Next = end
+	}
+	if a.Request != nil {
+		d.Generation = a.Request.Generation
+		raw, err := a.Request.RawIntents()
+		if err != nil {
+			return mcpRefusal(clipTimingSchema, "intents", err)
+		}
+		d.Intents = raw
+	}
+	if a.SplitRequest != nil && len(d.Hits) > 0 {
+		d.Generation = a.SplitRequest.Generation
+		lo, hi := d.Hits[0].Source, d.Hits[len(d.Hits)-1].Source
+		start := sort.Search(len(a.Cuts), func(i int) bool { return a.Cuts[i].Source >= lo })
+		stop := sort.Search(len(a.Cuts), func(i int) bool { return a.Cuts[i].Source > hi })
+		d.Cuts = a.Cuts[start:stop]
+		page := *a.SplitRequest
+		page.Intents = page.Intents[len(a.Cuts)-stop : len(a.Cuts)-start]
+		raw, err := page.RawIntents()
+		if err != nil {
+			return mcpRefusal(clipTimingSchema, "intents", err)
+		}
+		d.SplitIntents = raw
+	}
+	return d, false
+}

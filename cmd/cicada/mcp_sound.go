@@ -22,8 +22,8 @@ func soundTool() mcpTool {
 	fields["resolve"] = map[string]any{"type": "object"}
 	fields["library"] = map[string]any{"type": "boolean"}
 	fields["resume"] = map[string]any{"type": "boolean"}
-	fields["revision"], fields["source_revision"] = mcpRevisionProperty, mcpSourceRevisionProperty
-	fields["request_id"], fields["generation"] = mcpRequestIDProperty, mcpGenerationProperty
+	fields["revision"], fields["source_revision"] = mcpWriteString, mcpWriteString
+	fields["request_id"], fields["generation"] = mcpWriteString, mcpWriteString
 	for _, name := range []string{"profile_id", "score", "studio_url", "plan_id", "macro", "rack_id", "binding_id", "plugin_key", "plugin_id", "mode", "query", "preset", "take_id", "track", "preset_a", "preset_b"} {
 		fields[name] = map[string]any{"type": "string"}
 	}
