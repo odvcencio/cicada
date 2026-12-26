@@ -1466,7 +1466,9 @@ No request means no timing change was proposed. Analysis never
 writes the score. Studio exposes the same analysis plus waveform peaks at
 `GET /api/clip/transients?clip=loop&grid=1%2F8&strength=75`.
 Add `&detail=1` for a denser waveform of up to 131072 peaks. The timing
-and proposed edits stay the same.
+and proposed edits stay the same. For display alone, `&overview=1` returns
+`cicada.clip_overview.v1` with `attack_frames`, the map, revisions, group
+choices and `envelope` (one character per peak, ASCII 48 to 85).
 
 Add `--placement take` to snap against the arrangement where `take` plays.
 This uses its offset and the song's tempo steps. Add `--independent` to

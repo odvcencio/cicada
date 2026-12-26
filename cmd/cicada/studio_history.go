@@ -405,6 +405,18 @@ func studioEditLabel(edit studioEdit) string {
 		return "Audio track added · " + edit.NewName
 	}
 	if edit.Action == "warp-clip" {
+		name := edit.Pattern
+		if edit.WarpPlacement != "" {
+			name = edit.WarpPlacement
+		}
+		switch {
+		case edit.WarpMap == "unlink":
+			return "Unlink warp group · " + name
+		case edit.WarpMap == "off":
+			return "Reset warp · " + name
+		case len(edit.WarpLink) != 0:
+			return fmt.Sprintf("Link and warp %d recordings · %s", len(edit.WarpLink)+1, name)
+		}
 		if edit.WarpPlacement != "" {
 			return "Warp placement · " + edit.WarpPlacement
 		}

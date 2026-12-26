@@ -244,7 +244,7 @@
 .placement-clip-settings > summary { cursor:pointer; color:var(--mint); font-size:13px; padding:5px 0; }
 
 /* Clip timing. The waveform stays in source time as the handles move. */
-.clip-warp { display:grid; gap:9px; min-width:0; padding:14px; margin:10px 0; border:1px solid var(--border); border-radius:6px; background:var(--panel); }
+.clip-warp { scroll-margin-top:132px; display:grid; gap:9px; min-width:0; padding:14px; margin:10px 0; border:1px solid var(--border); border-radius:6px; background:var(--panel); }
 .clip-warp .warp-heading,.clip-warp .warp-tools,.clip-warp .warp-form { display:flex; align-items:end; gap:8px 12px; flex-wrap:wrap; min-width:0; }
 .clip-warp .warp-heading { align-items:center; }
 .clip-warp .warp-heading strong { color:var(--mint); font-size:14px; }
@@ -252,6 +252,16 @@
 .clip-warp .warp-heading span,.clip-warp output { font:12px ui-monospace,monospace; font-variant-numeric:tabular-nums; }
 .clip-warp output,.clip-warp [data-warp-unsaved] { color:var(--amber); font-size:12px; }
 .clip-warp p,.clip-warp .warp-heading span { font-size:12px; color:var(--muted); margin:0; }
+.clip-warp .warp-group { min-width:0; font-size:12px; line-height:1.5; color:var(--text); overflow-wrap:anywhere; }
+.clip-warp .warp-group div[data-warp-peers]:not([hidden]),.clip-warp [data-warp-saved],.clip-warp .warp-choices { display:flex; align-items:center; gap:5px 14px; flex-wrap:wrap; }
+.clip-warp .warp-group strong,.clip-warp .warp-group summary { color:var(--mint); font-weight:600; }
+.clip-warp .warp-group summary { cursor:pointer; }
+.clip-warp .warp-choices { max-height:112px; overflow-y:auto; padding:3px 1px; }
+.clip-warp .warp-choices label { display:inline-flex; gap:6px; align-items:center; cursor:pointer; min-height:24px; }
+.clip-warp .warp-choices input { margin:0; padding:0; accent-color:var(--mint); height:15px; width:15px; min-height:0; }
+.clip-warp .warp-choices label:has(:checked) { color:var(--mint); }
+.clip-warp [data-warp-monitor] { max-width:100%; min-width:0; }
+.clip-warp [hidden] { display:none; }
 .clip-warp .warp-wave { position:relative; height:114px; margin:4px 5px; background:linear-gradient(transparent 49%,var(--border) 50%,transparent 51%),var(--bg); }
 .clip-warp .warp-wave .warp-ruler { stroke:var(--border); stroke-width:1; vector-effect:non-scaling-stroke; }
 .clip-warp .warp-wave .warp-original { stroke:var(--muted); opacity:.55; }

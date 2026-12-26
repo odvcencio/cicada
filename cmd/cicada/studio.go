@@ -665,6 +665,7 @@ type studioEdit struct {
 	Revisions                 []edits.FileRevision           `json:"revisions,omitempty"` // the other files' revisions the request was made against
 	WarpMap                   string                         `json:"warpMap,omitempty"`
 	WarpPlacement             string                         `json:"warpPlacement,omitempty"`
+	WarpLink                  []string                       `json:"warpLink,omitempty"`
 	ClipSettings              *studioClipSettings            `json:"clipSettings,omitempty"`
 	Placement                 *studioPlaceSettings           `json:"placement,omitempty"`
 	Tempo                     *edits.SetArrangementTempo     `json:"tempo,omitempty"`

@@ -457,8 +457,13 @@ func (s *studioApp) actions() map[string]action.Handler {
 			payload := map[string]any{"revision": f["revision"], "action": f["action"], "pattern": f["pattern"], "newName": f["newName"], "scene": f["scene"], "track": f["track"]}
 			if f["action"] == "warp-clip" {
 				payload["warpMap"] = strings.TrimSpace(f["warpMap"])
-				if f["warpReset"] == "1" {
+				switch {
+				case f["warpReset"] == "1":
 					payload["warpMap"] = "off"
+				case f["warpUnlink"] == "1":
+					payload["warpMap"] = "unlink"
+				case f["warpLink"] != "":
+					payload["warpLink"] = strings.Split(f["warpLink"], ",")
 				}
 				if f["warpPlacement"] != "" {
 					payload["warpPlacement"] = f["warpPlacement"]

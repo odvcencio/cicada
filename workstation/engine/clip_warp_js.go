@@ -81,7 +81,7 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 	// been applied or explicitly reverted, even if the map field is invalid.
 	syncDraft := func(panel js.Value) {
 		input := field(panel)
-		dirty := input.Get("value").String() != input.Get("defaultValue").String()
+		dirty := input.Get("value").String() != input.Get("defaultValue").String() || warpField(panel, "warpLink") != ""
 		panel.Call("querySelector", "[data-warp-revert]").Set("disabled", !dirty)
 		if split := panel.Call("querySelector", "[data-warp-split]"); workspacePresent(split) {
 			sel := panel.Call("querySelector", "[name=at_tick]")
@@ -120,6 +120,9 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		sel := panel.Call("querySelector", "[name=at_tick]")
 		if !workspacePresent(sel) {
 			return
+		}
+		if warpField(panel, "warpLink") != "" {
+			return // Only saved placements may be split.
 		}
 		key := fmt.Sprintf("%d:%d", w.Start, w.End)
 		if workspaceAttr(sel, "data-window") == key {
@@ -212,6 +215,21 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 			status(panel, fmt.Sprintf("%.3f seconds · %s", duration, message))
 		}
 	}
+	redraw := func(panel js.Value, data *warp.Overview) {
+		// Keep the saved waveform in the DOM for a synchronous revert.
+		if data == nil {
+			lastSVG = js.Undefined()
+			envelope(panel)
+		} else {
+			lastSVG = panel.Call("querySelector", "[data-envelope]")
+			hits, peaks = data.Attacks, data.Envelope
+		}
+		panel.Call("querySelector", "[data-warp-count]").Set("textContent", fmt.Sprintf("%d attacks", len(hits)))
+		if m, ok := load(panel); ok {
+			update(panel, m, "")
+		}
+	}
+	resetGroup, closeGroup := bindWarpGroup(eb, document, preview.stop, syncDraft, redraw, status)
 	// A fixed playback viewport keeps the cursor under the pin during drags.
 	navigate := func(panel js.Value, delta int64) {
 		m, ok := load(panel)
@@ -394,6 +412,7 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 				return
 			}
 			panel.Call("removeAttribute", "data-before-snap")
+			resetGroup(panel)
 			update(panel, m, "Draft reverted")
 			return
 		}
@@ -475,5 +494,5 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		}
 		update(panel, proposal, fmt.Sprintf("%d moved · %d skipped · Save warp to apply", moved, skipped))
 	})
-	return preview.close
+	return func() { closeGroup(); preview.close() }
 }

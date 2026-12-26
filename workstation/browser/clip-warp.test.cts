@@ -21,6 +21,13 @@ if (process.argv[2] === '--write-fixture') {
     }
   }
   fs.writeFileSync(path.join(path.dirname(file),'test.wav'),wav,{flag:'wx'});
+  // The room mic is delayed by 137 frames and hears one extra attack.
+  const room=Buffer.from(wav);
+  room.fill(0,44);
+  wav.copy(room,44+137*4,44,wav.length-137*4);
+  room.writeInt16LE(29900,44+44201*4);
+  room.writeInt16LE(-29900,46+44201*4);
+  fs.writeFileSync(path.join(path.dirname(file),'room.wav'),room,{flag:'wx'});
   // Fit more attacks than Studio draws at once. The last ones should
   // remain editable without sending or saving a partial map.
   const long=Buffer.alloc(44 + 648000 * 4);
@@ -41,13 +48,19 @@ tempo 120
 asset raw "test.wav" { sha256 = "`+hash(wav)+`" format = wav frames = 48000 rate = 48000Hz channels = 2 }
 asset longraw "long.wav" { sha256 = "`+hash(long)+`" format = wav frames = 648000 rate = 48000Hz channels = 2 }
 clip dense longraw { start = 0frames end = 648000frames fade_out = 27000frames fade_out_shape = smooth }
+asset ambience "room.wav" { sha256 = "`+hash(room)+`" format = wav frames = 48000 rate = 48000Hz channels = 2 }
+clip dry raw { start = 0frames end = 47999frames }
+clip room ambience { start = 0frames end = 47999frames }
 clip pulse raw { start = 0frames end = 48000frames }
 track mic audio {}
+track far audio {}
 arrange {
   tempo @3.1.1 60
   place take mic pulse { at = 0ticks length = 3840ticks }
   place late mic pulse { at = 6720ticks length = 1920ticks offset = 1200frames }
   place bridge mic dense { at = 12000ticks length = 15360ticks }
+  place closeup mic dry { at = 28800ticks length = 3840ticks }
+  place ambient far room { at = 28800ticks length = 3840ticks }
 }
 `,{flag:'wx'});
   process.exit(0);
@@ -64,7 +77,9 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
   const evidence=process.env.CICADA_WARP_EVIDENCE;
   const read=()=>fs.readFileSync(file,'utf8'), original=read();
   const capture=async (name:string,node:any)=>{
-    if(evidence) await node.screenshot({path:path.join(evidence,name+'.png'),animations:'disabled'});
+    if(!evidence) return;
+    if(node!==page) await node.evaluate((el:HTMLElement)=>el.scrollIntoView({block:'center'}));
+    await node.screenshot({path:path.join(evidence,name+'.png'),animations:'disabled'});
   };
   const open=async (query:string)=>{
     await page.goto(new URL('/studio?tab=arrange&placement=take'+query,base).href);
@@ -346,6 +361,129 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     assert.equal(await choices.count(),0);
     assert.ok(await split.isDisabled());
     assert.equal(read(),original);
+
+    // Each mic has its own placement and source. A canceled group must
+    // leave the original waveform, editor scope and score intact.
+    const openGroup=async (id:string)=>{
+      await page.goto(new URL('/studio?tab=arrange&placement='+id+'&warp=placement%3A'+id,base).href);
+      await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
+      await panel.waitFor();
+    };
+    await openGroup('closeup');
+    const monitor=panel.locator('[data-warp-monitor]');
+    const peer=(name:string)=>panel.locator('[data-warp-peer][value="'+name+'"]');
+    const extra=panel.locator('[data-warp-pin="44201"]');
+    const dryWave=await shape('.warp-original');
+    assert.equal(await scope.inputValue(),'closeup');
+    assert.equal(await extra.count(),0);
+    await peer('ambient').check();
+    await scope.selectOption('');
+    assert.ok(await peer('room').isVisible());
+    assert.ok(!await peer('ambient').isChecked());
+    await peer('room').check();
+    await extra.waitFor();
+    assert.notEqual(await shape('.warp-original'),dryWave);
+    assert.equal(await panel.locator('[name=warpLink]').inputValue(),'room');
+    await revert.click();
+    assert.equal(await shape('.warp-original'),dryWave);
+    assert.equal(await extra.count(),0);
+    assert.ok(await monitor.isHidden());
+    await scope.selectOption('closeup');
+    await page.route('**/__clip/overview?*',async (route:any)=>{
+      const response=await route.fetch();
+      const data=await response.json();
+      await route.fulfill({response,json:{...data,revision:'stale'}});
+    },{times:1});
+    await peer('ambient').check();
+    await panel.getByText(/Refresh Studio to use the saved recordings/).waitFor();
+    assert.ok(!await peer('ambient').isChecked());
+    assert.equal(await panel.locator('[name=warpLink]').inputValue(),'');
+    assert.equal(await extra.count(),0);
+    await peer('ambient').check();
+    await extra.waitFor();
+    assert.ok(await split.isDisabled());
+    assert.equal(await monitor.inputValue(),'');
+    await panel.locator('[name=warpGrid]').selectOption('1/32');
+    await button('Preview snap').click();
+    assert.match(await map.inputValue(),/44201:42000/);
+    await map.fill('47999:95998');
+    await map.press('Tab');
+    const groupPreview=async (solo:string,privateDraft:boolean)=>{
+      await monitor.selectOption(solo);
+      const [response]=await Promise.all([
+        page.waitForResponse((r:any)=>new URL(r.url()).pathname==='/__clip/preview'),
+        button('Hear draft').click()
+      ]);
+      const input=response.request().postDataJSON();
+      assert.equal(response.status(),200,response.ok()?'':await response.text());
+      if(privateDraft){
+        assert.equal(input.placement,'closeup');
+        assert.deepEqual(input.link,['ambient']);
+        assert.ok(input.independent);
+      }else{
+        assert.ok(!input.independent && !input.link);
+      }
+      if(solo) assert.equal(input.solo,solo); else assert.equal(input.mix,true);
+      // Chrome can drop a fetch body after the player takes the blob.
+      // Inspect the source the audio element actually opened.
+      const player=panel.locator('audio');
+      await player.waitFor({state:'visible'});
+      await page.waitForFunction(()=>{
+        const p=document.querySelector<HTMLAudioElement>('#clip-warp audio');
+        return p && p.currentSrc===p.src && p.readyState>=2 && Math.abs(p.duration-95998/48000)<.001;
+      });
+      const data=await player.evaluate(async (el:HTMLAudioElement)=>{
+        const blob=await (await fetch(el.currentSrc)).blob();
+        return new Promise<string>((resolve,reject)=>{
+          const reader=new FileReader();
+          reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+          reader.onerror=()=>reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
+      });
+      const bytes=Buffer.from(data,'base64');
+      assert.equal(bytes.length,44+95998*8);
+      return bytes;
+    };
+    const a=await groupPreview('closeup',true);
+    const b=await groupPreview('ambient',true);
+    const mix=await groupPreview('',true);
+    for(let i=44;i<mix.length;i+=4){
+      assert.equal(mix.readFloatLE(i),Math.fround((a.readFloatLE(i)+b.readFloatLE(i))*.5));
+    }
+    assert.ok(a.readFloatLE(44+20800*8)>.9);
+    assert.ok(b.readFloatLE(44+20937*8)>.9);
+    assert.ok(b.readFloatLE(44+88402*8)>.9);
+    assert.equal(read(),original);
+    await capture('group-draft',panel);
+    const linked=await edit(button('Link and save'),'clip');
+    assert.ok(linked.includes('place closeup mic dry-2 '));
+    assert.ok(linked.includes('place ambient far room-2 '));
+    assert.equal(linked.split('warp_guide = "dry-2"').length,3);
+    assert.equal(linked.split('warp = "47999:95998"').length,2);
+    await openGroup('ambient');
+    assert.equal(await scope.count(),0);
+    assert.equal(await map.inputValue(),'47999:95998');
+    assert.ok((await panel.locator('[data-warp-saved]').innerText()).includes('dry-2'));
+    const savedMix=await groupPreview('',false);
+    assert.equal(hash(mix),hash(savedMix));
+    await capture('group-saved',panel);
+    await extra.press('Shift+ArrowLeft');
+    const modified=await map.inputValue();
+    assert.equal(modified,'44201:88401,47999:95998');
+    const updated=await edit(button('Save group'),'clip');
+    assert.equal(updated.split('warp = "'+modified+'"').length,2);
+    await openGroup('closeup');
+    assert.equal(await map.inputValue(),modified);
+    const unlinked=await edit(button('Unlink'),'clip');
+    assert.ok(!unlinked.includes('warp_guide'));
+    assert.equal(unlinked.split('warp = "'+modified+'"').length,3);
+    await openGroup('ambient');
+    assert.equal(await undo(),updated);
+    await openGroup('closeup');
+    assert.equal(await undo(),linked);
+    await openGroup('ambient');
+    assert.equal(await undo(),original);
   } catch (err) {
     console.log(page.url(),(await page.locator('body').innerText()).split('\n').filter((line:string)=>/warp|error|refus|invalid|failed/i.test(line)).slice(0,16));
     await capture('failure',page);

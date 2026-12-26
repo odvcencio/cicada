@@ -512,6 +512,13 @@ func (b *backend) requestBytes(ctx context.Context, method, path string, data []
 		req.Header.Set("Authorization", "Bearer "+b.token)
 	}
 	client := b.client
+	if method == http.MethodGet && u.Path == "/api/clip/transients" {
+		// Long recordings can take more than 15 seconds. The editor's
+		// request context cancels the scan on navigation or reselection.
+		copy := *client
+		copy.Timeout = 0
+		client = &copy
+	}
 	if method == http.MethodPost && (path == "/api/record" || path == "/api/intents") {
 		copy := *client
 		copy.Timeout = 30 * time.Second // large retained gesture takes compile before acknowledgment

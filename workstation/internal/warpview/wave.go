@@ -59,15 +59,6 @@ func (w Window) Handles(m warp.Map, hits []int64) []int64 {
 	return out
 }
 
-// The waveform stays compact in both server HTML and the WASM draft editor.
-func Peaks(peaks []float32) string {
-	out := make([]byte, len(peaks))
-	for i, p := range peaks {
-		out[i] = byte(48 + int(min(37, max(0, p*41))+.5))
-	}
-	return string(out)
-}
-
 // Path reads at most the visible peaks and draws 512 columns. Each column
 // spans its own interval in the inverse map so narrow attacks stay visible
 // even where a warp compresses a long source region.

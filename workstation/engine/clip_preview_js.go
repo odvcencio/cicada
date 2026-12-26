@@ -117,6 +117,7 @@ func bindWarpPreview(eb *eventBinder, document js.Value, status func(js.Value, s
 			total = m.Duration() - start
 		}
 		input := map[string]any{"revision": get("revision"), "source_revision": get("source_revision"), "clip": get("pattern"), "map": text, "from_frame": from}
+		warpListenInput(panel, input)
 		headers := map[string]string{"Content-Type": "application/json", "X-CSRF-Token": get("csrf_token")}
 		player := panel.Call("querySelector", "audio")
 		if !player.Call("hasAttribute", "data-level").Bool() {

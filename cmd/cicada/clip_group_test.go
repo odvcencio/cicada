@@ -14,6 +14,7 @@ import (
 
 	edits "m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/internal/testwav"
+	"m31labs.dev/cicada/internal/warp"
 )
 
 func phaseProject(t *testing.T) (string, string, []byte) {
@@ -83,6 +84,17 @@ func TestClipGroupDiscovery(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &doc) != nil || !slices.Equal(doc.Aligned, []string{"ambient"}) || len(doc.Hits) != 2 || len(doc.Peaks) != 2000 || doc.Peaks[28820/24] < .7 {
 		t.Fatal(w.Code, doc.Error)
 	}
+	full := w.Body.Len()
+	w = httptest.NewRecorder()
+	s.clipTransients(w, httptest.NewRequest("GET", "/api/clip/transients?clip=dry&placement=take&link=ambient&independent=true&overview=1", nil))
+	var overview warp.Overview
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &overview) != nil || overview.Schema != warp.OverviewSchema ||
+		!slices.Equal(overview.Members, []string{"take", "ambient"}) || !slices.Equal(overview.Attacks, []int64{10640, 28820}) ||
+		overview.Envelope != warp.Peaks(doc.Peaks) || overview.Map != doc.Map || overview.Revision != doc.Revision ||
+		overview.SourceRevision != doc.SourceRevision || w.Body.Len() >= full || strings.Contains(w.Body.String(), "request") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	t.Logf("full timing analysis %d bytes, editor overview %d", full, w.Body.Len())
 	if got, _ := os.ReadFile(score); !bytes.Equal(got, original) {
 		t.Fatal("analysis changed score")
 	}

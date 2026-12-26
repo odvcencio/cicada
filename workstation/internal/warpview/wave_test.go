@@ -50,7 +50,7 @@ func TestWarpViewProjectsPeaks(t *testing.T) {
 	}
 	peaks := make([]float32, 4000)
 	peaks[1501] = 1
-	wave := Peaks(peaks)
+	wave := warp.Peaks(peaks)
 	// A one-frame spike at 1501 compresses into a single column near 750.
 	left := View(m.Duration(), 0, 1000).Path(wave, m)
 	right := View(m.Duration(), 1000, 1000).Path(wave, m)
@@ -63,7 +63,7 @@ func TestWarpViewProjectsPeaks(t *testing.T) {
 }
 
 func TestWarpViewOriginalUsesSeconds(t *testing.T) {
-	peaks := Peaks([]float32{.25, .5, 1})
+	peaks := warp.Peaks([]float32{.25, .5, 1})
 	if path := View(6, 0, 6).Original(peaks, 3); path != "M0.00 40v20M166.67 29v42M333.33 13v74" {
 		t.Fatal(path)
 	}

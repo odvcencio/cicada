@@ -41,7 +41,7 @@ func (s *studio) editClip(w http.ResponseWriter, r *http.Request) {
 		if edit.WarpPlacement != "" {
 			entity = edits.EntityID("placement:" + edit.WarpPlacement)
 		}
-		intent = &edits.WarpClip{Entity: entity, Map: edit.WarpMap}
+		intent = &edits.WarpClip{Entity: entity, Map: edit.WarpMap, Link: edit.WarpLink}
 	case "clip-settings":
 		settings := &edits.SetClipSettings{Entity: edits.EntityID("clip:" + edit.Pattern)}
 		if original := edit.ClipSettings; original != nil {

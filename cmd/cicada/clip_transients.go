@@ -21,11 +21,12 @@ const transientsSchema = "cicada.transients.v1"
 
 type clipTimingOptions struct {
 	Grid, Strength, Placement, Beats string
-	Detail, Independent              bool
+	Detail, Independent, Overview    bool
 	Link                             []string
 }
 
 type clipAnalysis struct {
+	attackFrames   []int64                // Used only by the compact Studio overview.
 	Members        []string               `json:"members,omitempty"`
 	Linkable       []string               `json:"linkable,omitempty"`
 	Aligned        []string               `json:"aligned,omitempty"`
@@ -210,6 +211,10 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 	if err != nil {
 		return refuse("analysis", err)
 	}
+	if opts.Overview {
+		d.attackFrames, d.OK = hits, true
+		return d
+	}
 	changed := false
 	if d.Beats > 0 {
 		changed = proposed.Duration() != m.Duration()
@@ -380,7 +385,19 @@ func (s *studio) clipTransients(w http.ResponseWriter, r *http.Request) {
 	for _, names := range q["link"] {
 		links = append(links, clipLinks(names)...)
 	}
-	d := analyzeClip(r.Context(), s.path, q.Get("clip"), clipTimingOptions{Link: links, Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"), Beats: q.Get("beats"), Detail: q.Get("detail") == "1", Independent: independent}, true)
+	overview := q.Get("overview") == "1"
+	d := analyzeClip(r.Context(), s.path, q.Get("clip"), clipTimingOptions{
+		Link: links, Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"),
+		Beats: q.Get("beats"), Detail: overview || q.Get("detail") == "1", Independent: independent, Overview: overview,
+	}, true)
+	if d.OK && overview {
+		studioJSON(w, http.StatusOK, warp.Overview{
+			Schema: warp.OverviewSchema, Revision: d.Revision, SourceRevision: d.SourceRevision,
+			Rate: d.Rate, Map: d.Map, Members: d.Members, Linkable: d.Linkable, Aligned: d.Aligned,
+			Attacks: d.attackFrames, Envelope: warp.Peaks(d.Peaks),
+		})
+		return
+	}
 	status := http.StatusOK
 	if !d.OK {
 		status = http.StatusUnprocessableEntity
