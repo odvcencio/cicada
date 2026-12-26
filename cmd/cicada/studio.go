@@ -56,6 +56,7 @@ type studio struct {
 	captureRecorder       *capture.Recorder
 	vocalLoop             *vocalLoopCapture
 	vocalWaveforms        vocalWaveformCache
+	clipTiming            clipTimingCache
 	fileSessions          map[string]*studio
 	path                  string
 	mu                    sync.Mutex

@@ -4,14 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
 
 	edits "m31labs.dev/cicada/edit"
 	"m31labs.dev/cicada/edit/editlog"
-	"m31labs.dev/cicada/host/elastic"
 	"m31labs.dev/cicada/host/sampleasset"
 	"m31labs.dev/cicada/internal/warp"
 	"m31labs.dev/cicada/project"
@@ -20,6 +18,7 @@ import (
 const transientsSchema = "cicada.transients.v1"
 
 type clipTimingOptions struct {
+	cache                                     *clipTimingCache
 	Grid, Strength, Placement, Beats          string
 	Detail, Independent, Overview, SplitGroup bool
 	Link                                      []string
@@ -195,30 +194,18 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 		return refuse("asset", err)
 	}
 	defer stream.Close()
+	var bins int64
 	if waveform {
-		bins := int64(512)
+		bins = 512
 		if opts.Detail {
 			// Keep sub-millisecond detail for short takes and a bounded
 			// overview for long sessions. Zooming does not reread the file.
 			bins = max(bins, min(1<<17, d.Frames*2000/int64(d.Rate)))
 		}
-		d.Peaks = make([]float32, min(bins, d.Frames))
-		// Draw the loudest mic in each bin, without summing polarities.
-		for i := range stream.Tracks {
-			region := stream.Tracks[i].Read
-			stream.Tracks[i].Read = func(ctx context.Context, at int64, l, r []float32) error {
-				if err := region(ctx, at, l, r); err != nil {
-					return err
-				}
-				for i, v := range l {
-					k := (at + int64(i)) * int64(len(d.Peaks)) / d.Frames
-					d.Peaks[k] = max(d.Peaks[k], float32(math.Abs(float64(v))), float32(math.Abs(float64(r[i]))))
-				}
-				return nil
-			}
-		}
+		bins = min(bins, d.Frames)
 	}
-	hits, err := elastic.DetectGroup(ctx, d.Rate, d.Frames, stream.Tracks, 1<<17)
+	var hits []int64
+	hits, d.Peaks, err = opts.cache.analyze(ctx, sel.inputs, stream.Tracks, int(bins))
 	if err != nil {
 		return refuse("analysis", err)
 	}
@@ -411,7 +398,7 @@ func (s *studio) clipTransients(w http.ResponseWriter, r *http.Request) {
 	}
 	overview := q.Get("overview") == "1"
 	d := analyzeClip(r.Context(), s.path, q.Get("clip"), clipTimingOptions{
-		Link: links, Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"),
+		cache: &s.clipTiming, Link: links, Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"),
 		Beats: q.Get("beats"), Detail: overview || q.Get("detail") == "1", Independent: independent, Overview: overview, SplitGroup: splitGroup,
 	}, true)
 	if d.OK && overview {

@@ -55,12 +55,17 @@ type clipPreview struct {
 	header []byte
 	points warp.Map
 	stream *sampleasset.WarpGroup
+	plan   *elastic.WarpPlan
 	solo   int
 }
 
 // A preview is dry, before fades, gain and mixer effects. Both versions start
 // at the same source position, even when moving an attack changes its time.
 func previewClip(ctx context.Context, path string, in clipPreviewInput) (clipPreviewDocument, *clipPreview) {
+	return previewWithIndex(ctx, path, in, nil)
+}
+
+func previewWithIndex(ctx context.Context, path string, in clipPreviewInput, cache *clipTimingCache) (clipPreviewDocument, *clipPreview) {
 	d := clipPreviewDocument{Schema: clipPreviewSchema, Clip: in.Clip, SourceFrame: in.FromFrame}
 	fail := func(code, message string) (clipPreviewDocument, *clipPreview) {
 		d.Error = &clipNormalizeError{Code: code, Message: message}
@@ -143,8 +148,13 @@ func previewClip(ctx context.Context, path string, in clipPreviewInput) (clipPre
 	if err != nil {
 		return fail("asset", err.Error())
 	}
+	plan, err := cache.prepare(sel.inputs, m)
+	if err != nil {
+		stream.Close()
+		return fail("invalid_map", err.Error())
+	}
 	d.OK = true
-	return d, &clipPreview{doc: d, points: m, stream: stream, header: header, solo: solo}
+	return d, &clipPreview{doc: d, plan: plan, points: m, stream: stream, header: header, solo: solo}
 }
 
 // Delay the header until there is actual audio. A read failure before the
@@ -190,7 +200,12 @@ func (p *clipPreview) writeWAV(ctx context.Context, dst *previewSink) error {
 		}
 		tracks[p.solo].Write = func(_ context.Context, _ int64, l, r []float32) error { return out.WriteFrames(l, r) }
 	}
-	err := elastic.WarpGroupWindow(ctx, d.Rate, p.points, d.PlaybackFrame, d.PlaybackFrame+d.Frames, tracks)
+	var err error
+	if p.plan != nil {
+		err = p.plan.Render(ctx, d.PlaybackFrame, d.PlaybackFrame+d.Frames, tracks)
+	} else {
+		err = elastic.WarpGroupWindow(ctx, d.Rate, p.points, d.PlaybackFrame, d.PlaybackFrame+d.Frames, tracks)
+	}
 	if err != nil {
 		return err
 	}
@@ -241,7 +256,7 @@ func (s *studio) clipPreview(w http.ResponseWriter, r *http.Request) {
 		browserCommandError(w, http.StatusBadRequest, "missing_revision", "Preview needs the score and project revisions.")
 		return
 	}
-	doc, audio := previewClip(r.Context(), s.path, in)
+	doc, audio := previewWithIndex(r.Context(), s.path, in, &s.clipTiming)
 	if !doc.OK {
 		status := http.StatusUnprocessableEntity
 		if doc.Error.Code == "revision_mismatch" {
