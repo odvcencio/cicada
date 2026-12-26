@@ -1,6 +1,7 @@
 package warp
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -23,6 +24,20 @@ func TestSnap(t *testing.T) {
 		}
 		if hits[1].Target != want || hits[0].Status != "pinned" || (strength == 100 && hits[2].Status != "skipped") || (strength == 50 && hits[2].Status != "moved") || hits[3].Target != 25500 || hits[3].Status != "pinned" || out.Duration() != 48000 {
 			t.Fatal(hits, out)
+		}
+	}
+}
+
+func TestWarpGridHalfFrame(t *testing.T) {
+	g := Grid{Clocks: []seq.Clock{{SampleRate: 48000, BPMMilli: 120000}}, Meter: seq.Meter{Beats: 4, Unit: 4}}
+	// At 25 frames per tick, one beat and half a tick is 24,012.5 frames.
+	mid := 960.5 / float64(seq.PPQ)
+	for _, tc := range []struct {
+		beats float64
+		want  int64
+	}{{math.Nextafter(mid, 0), 24012}, {mid, 24013}, {math.Nextafter(mid, 2), 24013}} {
+		if got, err := g.Frames(tc.beats); err != nil || got != tc.want {
+			t.Fatalf("Frames(%.17g) = %d, %v, want %d", tc.beats, got, err, tc.want)
 		}
 	}
 }

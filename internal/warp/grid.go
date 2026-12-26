@@ -92,7 +92,10 @@ func (g Grid) Frames(beats float64) (int64, error) {
 	if !(beats > 0 && beats <= 1000000) {
 		return 0, fmt.Errorf("enter a positive length up to 1000000 quarter notes")
 	}
-	whole, fraction := math.Modf(beats * float64(seq.PPQ))
+	// Round to a tick position before Modf subtracts the whole ticks.
+	// Fusing those operations can move a half-frame edit by one sample.
+	ticks := float64(beats * float64(seq.PPQ))
+	whole, fraction := math.Modf(ticks)
 	tick := g.StartTick + int64(whole)
 	a, b := g.FrameAtTick(tick), g.FrameAtTick(tick+1)
 	return a + int64(math.Round(fraction*float64(b-a))), nil
