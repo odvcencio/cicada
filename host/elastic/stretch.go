@@ -179,10 +179,23 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 			// normalized reference until overlap emits the next block.
 			ref := prepareReference(acc, accR, weight, hop, stereo)
 			scan := func(lo, hi, step int) {
-				for start := max(0, lo); start <= min(2*search, hi); start += step {
-					if base+int64(start) < minimum || base+int64(start) >= end.Source {
-						continue
+				start := max(0, lo)
+				last := int(min(int64(min(2*search, hi)), max(-1, end.Source-base-1)))
+				for start <= last && base+int64(start) < minimum {
+					start += step
+				}
+				if stereo && ref.power != 0 {
+					for start+3*step <= last {
+						scores := ref.scores4(cache, cacheR, start, step, search)
+						for _, v := range scores {
+							if v > bestScore {
+								best, bestScore = start, v
+							}
+							start += step
+						}
 					}
+				}
+				for ; start <= last; start += step {
 					if v := ref.score(cache, cacheR, start, search); v > bestScore {
 						best, bestScore = start, v
 					}
@@ -283,63 +296,4 @@ func finite(values []float32) error {
 		}
 	}
 	return nil
-}
-
-// correlationReference shares the normalized overlap and its energy across
-// all candidates. Keep left/right operations in sample order for bit parity.
-type correlationReference struct {
-	l, r  []float64
-	power float64
-}
-
-func prepareReference(l, r, weight []float64, hop int, stereo bool) correlationReference {
-	overlap := len(weight) - hop
-	samples := (overlap + 3) / 4
-	ref := correlationReference{l: l[overlap : overlap+samples]}
-	if stereo {
-		ref.r = r[overlap : overlap+samples]
-	}
-	for i := 0; i < samples; i++ {
-		j := i * 4
-		// Every compared sample has at least the previous hop's window.
-		x := l[j] / weight[j]
-		ref.l[i] = x
-		ref.power += float64(x * x)
-		if stereo {
-			x = r[j] / weight[j]
-			ref.r[i] = x
-			ref.power += float64(x * x)
-		}
-	}
-	return ref
-}
-
-func (ref correlationReference) score(left, right []float32, start, search int) float64 {
-	d := math.Abs(float64(start - search))
-	if ref.power == 0 {
-		return -d / float64(search)
-	}
-	var dot, y2 float64
-	l := left[start:]
-	if ref.r == nil {
-		for i, x := range ref.l {
-			y := float64(l[i*4])
-			dot += float64(x * y)
-			y2 += float64(y * y)
-		}
-	} else {
-		r := right[start:]
-		for i, x := range ref.l {
-			y := float64(l[i*4])
-			dot += float64(x * y)
-			y2 += float64(y * y)
-			z := float64(r[i*4])
-			dot += float64(ref.r[i] * z)
-			y2 += float64(z * z)
-		}
-	}
-	if ref.power*y2 < 1e-18 {
-		return -d / float64(search)
-	}
-	return dot/math.Sqrt(ref.power*y2) - .001*d/float64(search)
 }
