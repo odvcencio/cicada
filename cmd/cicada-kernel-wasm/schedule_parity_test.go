@@ -4,16 +4,63 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+
 	"github.com/tetratelabs/wazero"
 	"m31labs.dev/cicada/host/kernelimage"
+	"m31labs.dev/cicada/host/schedule"
+	"m31labs.dev/cicada/internal/testwav"
 	"m31labs.dev/cicada/kernel/cmd"
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
-	"os"
-	"strconv"
-	"testing"
 )
+
+// Use the portable compiler's actual audio assets and derived clip table.
+// The two placements share a warped stereo source at different offsets.
+func warpSeekFixture(t *testing.T, rate int) engine.Config {
+	t.Helper()
+	root := t.TempDir()
+	wav := testwav.Bytes(48000, 2, 16, 36000, 1)
+	for i := range 36000 {
+		v := int16((i%113 - 56) * 200)
+		if i == 4799 || i == 23999 {
+			v = 30000
+		}
+		binary.LittleEndian.PutUint16(wav[44+4*i:], uint16(v))
+		binary.LittleEndian.PutUint16(wav[46+4*i:], uint16(-v/2))
+	}
+	if err := os.WriteFile(filepath.Join(root, "probe.wav"), wav, 0600); err != nil {
+		t.Fatal(err)
+	}
+	src := fmt.Sprintf(`cicada 2
+tempo 120
+asset raw "probe.wav" { sha256="%x" format=wav frames=36000 rate=48000Hz channels=2 }
+clip pulse raw { start=0frames end=36000frames reverse=on warp="12000:16000,31200:28800,36000:36000" fade_out=160frames }
+track mic audio {}
+arrange {
+  place first mic pulse { at=0ticks length=1440ticks }
+  place later mic pulse { at=1440ticks length=960ticks offset=12000frames }
+}
+`, sha256.Sum256(wav))
+	score, ds := notation.Parse([]byte(src))
+	p, more := project.FromScore(score)
+	if p == nil {
+		t.Fatal(ds, more)
+	}
+	cfg, err := schedule.CompileResident(p, root, rate, 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
 
 func TestAudioWASMScheduleClipsSeekParity(t *testing.T) {
 	wasm, err := os.ReadFile(wasmModulePath())
@@ -21,7 +68,7 @@ func TestAudioWASMScheduleClipsSeekParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rate := range []int{44100, 48000} {
-		for _, scenario := range []string{"placements", "non-step-loop", "leading-gap", "scene-clips"} {
+		for _, scenario := range []string{"placements", "non-step-loop", "leading-gap", "scene-clips", "warped-stereo"} {
 			t.Run(strconv.Itoa(rate)+"/"+scenario, func(t *testing.T) {
 				source := []byte("cicada 2\ntempo 120\ntrack bass acid {}\npattern hit { c3 }\narrange { place p bass hit { at = 0ticks length = 100ticks } }\n")
 				score, ds := notation.Parse([]byte("cicada 2\ntrack bass acid {}\npattern hits { c3 . c4~ c3 }\narrange { place bass-1 bass hits { at = @1.2.1 length = 1bar } place bass-2 bass hits { at = @3.1.1 length = 1bar } }\n"))
@@ -67,6 +114,8 @@ func TestAudioWASMScheduleClipsSeekParity(t *testing.T) {
 					}
 				} else if scenario == "leading-gap" {
 					cfg.Schedule = []engine.ScheduleEvent{{Tick: 240, EndTick: 960, Kind: engine.ScheduleClip, Track: 1, ID: 3}, {Tick: 960, EndTick: 960, Kind: engine.ScheduleClipEnd, Track: 1, ID: 3}}
+				} else if scenario == "warped-stereo" {
+					cfg = warpSeekFixture(t, rate)
 				} else if scenario == "scene-clips" {
 					cfg.Schedule = nil
 					cfg.BPMMilli = 300000
@@ -103,13 +152,16 @@ func TestAudioWASMScheduleClipsSeekParity(t *testing.T) {
 				if !module.Memory().Write(ptr, data) {
 					t.Fatal("image write")
 				}
-				if result := call("gosx_audio_init", uint64(rate), 128, uint64(cfg.Tracks)); result != 0 {
+				// The worklet has stereo output even for a one-track score.
+				if result := call("gosx_audio_init", uint64(rate), 128, 2); result != 0 {
 					t.Fatal("image init", result)
 				}
 				native, err := engine.New(cfg)
 				if err != nil {
 					t.Fatal(err)
 				}
+				defer native.Close()
+				audible := false
 				push := func(c cmd.Command) {
 					t.Helper()
 					record, err := cmd.EncodeCommand(c, uint8(cfg.Tracks))
@@ -135,7 +187,8 @@ func TestAudioWASMScheduleClipsSeekParity(t *testing.T) {
 					for channel, data := range [2][128]float32{left, right} {
 						for i, want := range data {
 							got, ok := module.Memory().ReadFloat32Le(output + uint32((channel*128+i)*4))
-							if !ok || got != want {
+							audible = audible || want != 0
+							if !ok || math.Float32bits(got) != math.Float32bits(want) {
 								t.Fatalf("rate %d block %d channel %d frame %d: wasm=%g native=%g", rate, block, channel, i, got, want)
 							}
 						}
@@ -159,6 +212,9 @@ func TestAudioWASMScheduleClipsSeekParity(t *testing.T) {
 							t.Fatal(m, err)
 						}
 					}
+				}
+				if scenario == "warped-stereo" && !audible {
+					t.Fatal("silent warp")
 				}
 				if module.Memory().Size() != initial {
 					t.Fatal("WASM memory grew while rendering schedule")
