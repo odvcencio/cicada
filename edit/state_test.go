@@ -2,6 +2,8 @@ package edit_test
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -10,7 +12,8 @@ import (
 	"m31labs.dev/cicada/project"
 )
 
-const stateScorePath = "/song/main.cicada"
+// MemoryFiles requires a native absolute path, including a volume on Windows.
+var stateScorePath = filepath.Join(os.TempDir(), "song", "main.cicada")
 
 const stateScore = "title \"State\"\ntempo 120\ntrack bass acid {}\npattern pulse acid steps=4 { 1 . 5 . }\nscene main { bass=pulse }\nsong { main }\n"
 
