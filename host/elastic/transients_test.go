@@ -65,6 +65,30 @@ func TestAttacksOverSustainedBass(t *testing.T) {
 	}
 }
 
+// A decay can end abruptly inside a detector window. The peak from
+// before the cut must not turn the falling edge into another attack.
+func TestDetectIgnoresCutToSilence(t *testing.T) {
+	for _, tail := range []float32{0, .0002} {
+		read := func(_ context.Context, at int64, l, r []float32) error {
+			for i := range l {
+				f := at + int64(i)
+				l[i], r[i] = tail, -tail
+				for _, onset := range []int64{0, 10400, 24200, 34000} {
+					if d := float64(f - onset); d >= 0 && d < 7100 {
+						v := float32(.94 * math.Exp(-d/1870) * math.Cos(.09*d))
+						l[i], r[i] = v, -v
+					}
+				}
+			}
+			return nil
+		}
+		got, err := Detect(t.Context(), 48000, 48000, read, 20)
+		if err != nil || !slices.Equal(got, []int64{0, 10400, 24200, 34000}) {
+			t.Errorf("tail %g: %v (%v)", tail, got, err)
+		}
+	}
+}
+
 func TestDetectRejectsInvalidInput(t *testing.T) {
 	bad := func(_ context.Context, at int64, l, r []float32) error { r[0] = float32(math.NaN()); return nil }
 	if _, err := Detect(t.Context(), 48000, 64, bad, 1); err == nil {

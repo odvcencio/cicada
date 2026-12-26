@@ -44,9 +44,15 @@ func Detect(ctx context.Context, rate int, frames int64, read StereoReader, limi
 			end := min(n, start+size)
 			amp := func(i int) float64 { return max(math.Abs(float64(left[i])), math.Abs(float64(right[i]))) }
 			for i := start; i < end; i++ {
-				peak = max(peak, amp(i))
+				level := amp(i)
+				peak = max(peak, level)
 				l, r := float64(left[i]), float64(right[i])
 				edges[i-start] = max(math.Abs(l-lastL), math.Abs(r-lastR))
+				// A decay cut to silence has a large derivative. Test the
+				// landing sample, since this window can still contain its tail.
+				if level <= .001 {
+					edges[i-start] = 0
+				}
 				edge = max(edge, edges[i-start])
 				lastL, lastR = l, r
 			}
