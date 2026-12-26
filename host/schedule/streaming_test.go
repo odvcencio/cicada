@@ -337,3 +337,60 @@ func TestStreamedExportReportsPageErrorsAndAbortsStems(t *testing.T) {
 		t.Fatalf("failed stems were published: %v", err)
 	}
 }
+
+// This source fits in the portable budget, but the stretched take alone
+// exceeds it. Seek into the second half, which has no raw source offsets.
+func TestWarpStreamsBeyondResidentBudget(t *testing.T) {
+	const input = 180 * 48000
+	root, p, _ := streamingFixture(t, input, 48000, 1)
+	clip := &p.Clips[0]
+	frames := clip.EndFrame - clip.StartFrame
+	clip.Warp = fmt.Sprintf("%d:%d", frames, 2*frames)
+	p.Arrange.Placements[0].OffsetFrames = frames
+	if _, err := schedule.CompileResident(p, root, 48000, 128); err == nil || !strings.Contains(err.Error(), "64 MiB") {
+		t.Fatalf("portable limit: %v", err)
+	}
+	cfg, err := schedule.Compile(p, root, 48000, 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Assets) != 2 || cfg.Assets[1].Frames != 2*frames || cfg.Assets[1].Frames*4 <= 64<<20 {
+		t.Fatal("wrong warp duration")
+	}
+	for _, a := range cfg.Assets {
+		if a.StreamID == 0 || len(a.Left) != 0 || len(a.Right) != 0 {
+			t.Fatal("resident audio in long warp")
+		}
+	}
+	e, err := engine.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := e.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	var l, r [128]float32
+	for _, bar := range []uint32{0, 89, 2, 44} {
+		e.Push(cmd.Command{Op: cmd.OpSeek, Track: 255, Arg0: bar})
+		e.Push(cmd.Command{Op: cmd.OpPlay, Track: 255})
+		peak := 0.0
+		for range 12 {
+			n := prepare(t, e, len(l))
+			e.Render(l[:n], r[:n])
+			drain(t, e)
+			for _, v := range l[:n] {
+				peak = max(peak, math.Abs(float64(v)))
+			}
+		}
+		if peak < .001 {
+			t.Fatalf("silent warped take at bar %d", bar)
+		}
+	}
+	stats := e.StreamStats()
+	if stats.MissingFrames != 0 || stats.ReadErrors != 0 || stats.ArenaBytes >= 64<<20 {
+		t.Fatalf("stream stats %+v", stats)
+	}
+	t.Logf("stretched PCM %d bytes, stream arena %d bytes, missing frames %d", frames*8, stats.ArenaBytes, stats.MissingFrames)
+}

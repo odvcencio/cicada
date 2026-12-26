@@ -63,7 +63,7 @@ func TestClipPlanWithoutNewFieldsIsTheDeclaredClips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"fade_in_shape", "fade_out_shape", "reverse", "gain_db\":", "offset_frames"} {
+	for _, key := range []string{"warp", "fade_in_shape", "fade_out_shape", "reverse", "gain_db\":", "offset_frames"} {
 		if key == "gain_db\":" {
 			// A clip's own gain_db stays; a placement has none.
 			if strings.Count(string(data), key) != 2 {
@@ -119,7 +119,7 @@ func TestClipPlanDerivedEntries(t *testing.T) {
 
 func TestClipPlanSourceRoundTrip(t *testing.T) {
 	p, ds := clipPlanProject(t, clipPlanSource(
-		"clip c a { start = 0frames end = 9000frames fade_in = 100frames fade_in_shape = smooth fade_out_shape = power reverse = on }",
+		"clip c a { start = 0frames end = 9000frames fade_in = 100frames fade_in_shape = smooth fade_out_shape = power reverse = on warp = \"4200:4400,9000:10000\" }",
 		" place one vox c { at = 0ticks length = 480ticks gain = -4.5dB offset = 250frames }"))
 	if p == nil {
 		t.Fatal(ds)
@@ -131,7 +131,7 @@ func TestClipPlanSourceRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"fade_in_shape = smooth", "fade_out_shape = power", "reverse = on", "gain = -4.5dB", "offset = 250frames"} {
+	for _, want := range []string{`warp = "4200:4400,9000:10000"`, "fade_in_shape = smooth", "fade_out_shape = power", "reverse = on", "gain = -4.5dB", "offset = 250frames"} {
 		if !strings.Contains(string(source), want) {
 			t.Fatalf("source lacks %q:\n%s", want, source)
 		}
@@ -159,6 +159,10 @@ func TestClipPlanRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, clip, places, code, text string
 	}{
+		{"warp stretch", `clip c a { warp = "48000:120000" }`, " place one vox c { at = 0ticks length = 480ticks }", "CICADA-CLIP-RANGE", "source:target"},
+		{"warp incomplete", `clip c a { warp = "1000:1000" }`, " place one vox c { at = 0ticks length = 480ticks }", "CICADA-CLIP-RANGE", "last warp marker"},
+		{"fade beyond warp", `clip c a { warp = "48000:24000" fade_out = 28000frames }`, " place one vox c { at = 0ticks length = 480ticks }", "CICADA-CLIP-RANGE", "fades"},
+		{"offset at warped end", `clip c a { warp = "48000:24000" }`, " place one vox c { at = 0ticks length = 480ticks offset = 24000frames }", "CICADA-CLIP-RANGE", "0..23999"},
 		{"unknown shape", "clip c a { start = 0frames end = 1000frames fade_in_shape = cosine }", " place one vox c { at = 0ticks length = 480ticks }", "CICADA-CLIP-RANGE", "linear, power, or smooth"},
 		{"bad reverse", "clip c a { start = 0frames end = 1000frames reverse = yes }", " place one vox c { at = 0ticks length = 480ticks }", "CICADA-CLIP-RANGE", "reverse on or off"},
 		{"gain too high", clip, " place one vox c { at = 0ticks length = 480ticks gain = 25dB }", "CICADA-CLIP-RANGE", "not in -60..24dB"},
