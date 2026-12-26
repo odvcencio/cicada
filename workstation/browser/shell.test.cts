@@ -159,6 +159,23 @@ test('Code opens across the workbench and keeps one editable buffer when split',
     await field.waitFor();
     const editor=await field.elementHandle();
     const source=await field.inputValue();
+    // Replacing a label's children wakes the workbench layout observer.
+    // Watch two recording polls, including the intervening transport polls.
+    const launch=page.locator('[data-live-launch-status]').first();
+    await page.waitForFunction(()=>document.querySelector('[data-live-launch-status]')?.textContent==='Transport stopped.');
+    const observer=await launch.evaluateHandle(label=>{
+      const changed:string[]=[];
+      const observer=new MutationObserver(records=>changed.push(...records.map(r=>(r.target as Element).outerHTML.slice(0,120))));
+      observer.observe(label,{childList:true});
+      for(const button of document.querySelectorAll('[data-automation-record-command]')) observer.observe(button,{childList:true});
+      return {observer,changed};
+    });
+    const idle=requests.length;
+    await waitUntil(()=>requests.slice(idle).filter(x=>x==='GET /api/capture').length>=2 &&
+      requests.slice(idle).filter(x=>x==='GET /api/transport').length>=2,'idle Code kept receiving device and live transport state');
+    const changes=await observer.evaluate(({observer,changed})=>{observer.disconnect();return changed;});
+    await observer.dispose();
+    assert.deepEqual(changes,[],'idle playback rewrote controls while editing Code');
     const navCount=requests.filter(x=>x==='GET /studio').length;
     for(const [width,height] of [[1440,900],[1024,700],[800,640]]) {
       await page.setViewportSize({width,height});

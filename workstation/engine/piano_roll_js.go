@@ -451,7 +451,7 @@ func bindPianoRoll(u *workspaceUI) func() {
 				return
 			case <-ticker.C:
 			}
-			if document.Get("hidden").Bool() {
+			if document.Get("hidden").Bool() || workspaceAttr(root, "data-score-focused") == "true" {
 				continue
 			}
 			grid := root.Call("querySelector", gridSelector)

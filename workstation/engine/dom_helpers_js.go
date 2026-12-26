@@ -21,6 +21,22 @@ func pitchName(note int) string {
 	return fmt.Sprintf("%s%d", pitchNames[m], oct-1)
 }
 
+// These labels are plain text. Replacing textContent detaches the existing
+// node and wakes the workbench's child-list observer, even for an identical
+// string. Update the current text node without rebuilding the tab bindings.
+//
+//go:noinline
+func syncLabel(node js.Value, text string) {
+	if node.Get("textContent").Equal(js.ValueOf(text)) {
+		return
+	}
+	if child := node.Get("firstChild"); workspacePresent(child) && child.Get("nodeType").Int() == 3 && child.Equal(node.Get("lastChild")) {
+		child.Set("data", text)
+		return
+	}
+	node.Set("textContent", text)
+}
+
 type domBinding struct {
 	target  js.Value
 	event   string

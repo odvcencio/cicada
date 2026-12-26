@@ -44,7 +44,7 @@ func mountTakes(host enginewasm.Context) (enginewasm.Handle, error) {
 	status := signal.New("Refreshing native capture…")
 	watch := signal.Watch(func() {
 		if !closed.Load() {
-			root.Call("querySelector", "[data-capture-status]").Set("textContent", status.Get())
+			syncLabel(root.Call("querySelector", "[data-capture-status]"), status.Get())
 		}
 	})
 	fullSong := js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -200,7 +200,7 @@ func mountTakes(host enginewasm.Context) (enginewasm.Handle, error) {
 			return
 		}
 		paint()
-		root.Call("querySelector", "[data-capture-status]").Set("textContent", status.Get())
+		syncLabel(root.Call("querySelector", "[data-capture-status]"), status.Get())
 	})
 	return enginewasm.HandleFunc(func() {
 		if closed.Swap(true) {

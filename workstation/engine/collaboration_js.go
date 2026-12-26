@@ -176,7 +176,7 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 			} else if len(recovery.Replica.Pending) > 0 {
 				message = fmt.Sprintf("Syncing %d edits…", len(recovery.Replica.Pending))
 			}
-			status.Set("textContent", message)
+			syncLabel(status, message)
 		}
 	}
 	flush := func() {
@@ -300,7 +300,7 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 		if !closed {
 			stopped = true
 			update()
-			status.Set("textContent", message)
+			syncLabel(status, message)
 		}
 	})
 	connection.On("sync-retry", func(data json.RawMessage) {
@@ -350,7 +350,7 @@ func mountCollaboration(host enginewasm.Context) (enginewasm.Handle, error) {
 			}
 			names = append(names, name)
 		}
-		presence.Set("textContent", strings.Join(names, "   |   "))
+		syncLabel(presence, strings.Join(names, "   |   "))
 	})
 	edit := func() {
 		if recovery.Replica == nil || !canWrite || stopped {

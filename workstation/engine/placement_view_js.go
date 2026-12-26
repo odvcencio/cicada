@@ -105,7 +105,11 @@ func (v *placementView) remember() {
 }
 
 func (v *placementView) find() bool {
-	root := js.Global().Get("document").Call("querySelector", "[data-placement-navigation], [data-scene-navigation]")
+	document := js.Global().Get("document")
+	if shell := document.Call("getElementById", "studio-shell"); workspacePresent(shell) && workspaceAttr(shell, "data-score-focused") == "true" {
+		return false
+	}
+	root := document.Call("querySelector", "[data-placement-navigation], [data-scene-navigation]")
 	if !workspacePresent(root) || root.Call("getClientRects").Length() == 0 {
 		return false
 	}
@@ -442,7 +446,9 @@ func (v *placementView) draw() {
 	measureDue := !v.hasDrawn || worldChanged || v.lastMeasure.IsZero() || time.Since(v.lastMeasure) >= time.Second
 	changed := !v.hasDrawn || ready != v.lastReady || head.Playing != v.lastPlaying || worldChanged || measureDue
 	v.showLoop(head.Range, ready)
-	line.Set("hidden", !ready)
+	if line.Get("hidden").Bool() == ready {
+		line.Set("hidden", !ready)
+	}
 	if !ready {
 		status := v.root.Call("querySelector", "[data-placement-playback-status]")
 		if changed {

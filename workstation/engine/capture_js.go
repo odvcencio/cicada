@@ -48,8 +48,13 @@ func publishCapture(ctx context.Context) {
 	ticker := time.NewTicker(300 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		state := nativeCapture.Get().State
+		// Decode into a fresh state. A previous snapshot can contain pointers
+		// still observed by the UI, and absent fields must clear on stop.
+		var state control.CaptureState
 		err := readNativeJSON(ctx, "/api/capture", 2*time.Second, 16<<10, &state)
+		if err != nil {
+			state = nativeCapture.Get().State
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -94,9 +99,24 @@ func actionForms(root js.Value, selector, path string) []js.Value {
 
 func syncCaptureControls(root js.Value, state control.CaptureState, busy bool) {
 	locked := state.Active != "" && state.Capture != nil && (state.Capture.Recording || state.Capture.Completed)
-	root.Call("setAttribute", "data-recording-transport-locked", fmt.Sprint(locked))
+	// An idle transport has no locks to apply. Avoid crossing the WASM
+	// bridge once per form on every poll. A pending unlock must survive
+	// an in-flight save, even if the next poll has the same capture state.
+	const lockAttr = "data-recording-transport-locked"
+	const pending = "data-capture-unlock-pending"
+	if !locked && workspaceAttr(root, lockAttr) == "false" && !domHas(root, pending) {
+		return
+	}
+	if v := fmt.Sprint(locked); workspaceAttr(root, lockAttr) != v {
+		domSet(root, lockAttr, v)
+	}
+	if !locked && busy {
+		domSet(root, pending, "")
+	} else {
+		domDrop(root, pending)
+	}
 	var buttons []js.Value
-	for _, form := range actionForms(root, "form", "/__actions/transport") {
+	for _, form := range actionForms(root, `form[action*="__actions/transport"]`, "/__actions/transport") {
 		list := form.Call("querySelectorAll", "button")
 		for i := 0; i < list.Length(); i++ {
 			buttons = append(buttons, list.Index(i))
@@ -114,7 +134,7 @@ func syncCaptureControls(root js.Value, state control.CaptureState, busy bool) {
 				if !button.Call("hasAttribute", "data-capture-stop-label").Bool() {
 					button.Call("setAttribute", "data-capture-stop-label", button.Get("textContent").String())
 				}
-				button.Set("textContent", "Stop & save take")
+				syncLabel(button, "Stop & save take")
 			} else if button.Call("hasAttribute", "data-capture-stop-label").Bool() {
 				button.Set("textContent", workspaceAttr(button, "data-capture-stop-label"))
 				button.Call("removeAttribute", "data-capture-stop-label")
@@ -125,14 +145,18 @@ func syncCaptureControls(root js.Value, state control.CaptureState, busy bool) {
 			if !button.Call("hasAttribute", "data-capture-transport-lock").Bool() {
 				button.Call("setAttribute", "data-capture-transport-lock", fmt.Sprint(button.Get("disabled").Bool()))
 			}
-			button.Set("disabled", true)
+			if !button.Get("disabled").Bool() {
+				button.Set("disabled", true)
+			}
 		} else if !busy && button.Call("hasAttribute", "data-capture-transport-lock").Bool() {
 			button.Set("disabled", workspaceAttr(button, "data-capture-transport-lock") == "true")
 			button.Call("removeAttribute", "data-capture-transport-lock")
 		}
 	}
 	if hint := root.Call("querySelector", "[data-transport-capture-hint]"); workspacePresent(hint) {
-		hint.Set("hidden", !locked)
+		if hint.Get("hidden").Bool() == locked {
+			hint.Set("hidden", !locked)
+		}
 	}
 }
 
@@ -149,17 +173,17 @@ func renderInputMeter(root js.Value, update captureUpdate) {
 	}
 	node.Call("setAttribute", "data-input-active", fmt.Sprint(m.Active))
 	node.Call("setAttribute", "data-input-clipped", fmt.Sprint(m.Clipped))
-	node.Call("querySelector", "[data-input-status]").Set("textContent", status)
-	node.Call("querySelector", "[data-input-hint]").Set("textContent", hint)
+	syncLabel(node.Call("querySelector", "[data-input-status]"), status)
+	syncLabel(node.Call("querySelector", "[data-input-hint]"), hint)
 	peak := "Peak —"
 	if max(m.HeldPeakL, m.HeldPeakR) > 0 {
 		peak = "Peak " + control.MeterText(max(m.HeldPeakL, m.HeldPeakR))
 	}
-	node.Call("querySelector", "[data-input-peak]").Set("textContent", peak)
+	syncLabel(node.Call("querySelector", "[data-input-peak]"), peak)
 	for _, channel := range []string{"L", "R"} {
 		row := node.Call("querySelector", "[data-input-channel="+channel+"]")
 		row.Set("hidden", channel == "R" && m.Channels < 2)
-		row.Call("querySelector", "[data-input-label]").Set("textContent", map[bool]string{true: channel, false: "Input"}[m.Channels >= 2])
+		syncLabel(row.Call("querySelector", "[data-input-label]"), map[bool]string{true: channel, false: "Input"}[m.Channels >= 2])
 		level, held := m.PeakL, m.HeldPeakL
 		if channel == "R" {
 			level, held = m.PeakR, m.HeldPeakR

@@ -55,7 +55,8 @@ func (u *workspaceUI) captureSource(control js.Value) {
 	if base == "" {
 		base = workspaceFieldValue(form, "revision")
 	}
-	clean := control.Get("value").String() == control.Get("defaultValue").String() && !form.Call("hasAttribute", "data-code-unsaved").Bool()
+	value := control.Get("value")
+	clean := value.Equal(control.Get("defaultValue")) && !form.Call("hasAttribute", "data-code-unsaved").Bool()
 	if u.sources == nil {
 		u.sources = make(map[string]*sourceRecovery)
 	}
@@ -79,7 +80,7 @@ func (u *workspaceUI) captureSource(control js.Value) {
 	// new sequence would let a checkpoint sent during the burst differ from
 	// its own retry. The form's recovery fields and the status line are
 	// written either way, because a patch may have rendered them again.
-	text := control.Get("value").String()
+	text := value.String()
 	changed := copy.sequence == 0 || copy.content != text || copy.clean != clean
 	if changed {
 		copy.sequence++
@@ -101,7 +102,7 @@ func (u *workspaceUI) captureSource(control js.Value) {
 func (u *workspaceUI) sourceStatus(text string) {
 	u.sourceStatusText = text
 	if node := u.root.Call("querySelector", "[data-source-recovery-status]"); workspacePresent(node) {
-		node.Set("textContent", text)
+		syncLabel(node, text)
 	}
 }
 

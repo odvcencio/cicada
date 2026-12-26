@@ -503,7 +503,7 @@ func (u *liveUI) poll() {
 			}
 			launchStatus := panel.Call("querySelector", "[data-live-launch-status]")
 			if !launchStatus.IsNull() && !launchStatus.IsUndefined() {
-				launchStatus.Set("textContent", launch)
+				syncLabel(launchStatus, launch)
 			}
 			pads := panel.Call("querySelectorAll", "[data-live-slot]")
 			for i := 0; i < pads.Length(); i++ {
@@ -517,7 +517,9 @@ func (u *liveUI) poll() {
 				if t.PendingSlots[track] == pattern {
 					state = "queued"
 				}
-				pad.Call("setAttribute", "data-state", state)
+				if workspaceAttr(pad, "data-state") != state {
+					domSet(pad, "data-state", state)
+				}
 			}
 			if !t.Playing {
 				u.recording = false

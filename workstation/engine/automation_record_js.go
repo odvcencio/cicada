@@ -365,13 +365,15 @@ func (r *curveRecordingUI) draw() {
 		case "archive-recovery":
 			disabled = disabled || !damaged
 		}
-		button.Set("disabled", disabled)
+		if button.Get("disabled").Bool() != disabled {
+			button.Set("disabled", disabled)
+		}
 		if command == "start" {
 			label := "Record movements"
 			if monitor := workspaceField(r.form, "monitor"); workspacePresent(monitor) && monitor.Get("checked").Bool() {
 				label = "Prepare linked recording"
 			}
-			button.Set("textContent", label)
+			syncLabel(button, label)
 		}
 		if command == "discard" {
 			label := "Discard pass"
@@ -380,7 +382,7 @@ func (r *curveRecordingUI) draw() {
 			} else if r.take != nil && r.take.Prepared {
 				label = "Cancel preparation"
 			}
-			button.Set("textContent", label)
+			syncLabel(button, label)
 		}
 	}
 	message := "Ready. Start playback, then record a movement."
