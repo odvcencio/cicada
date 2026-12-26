@@ -114,7 +114,7 @@ func writeStudioLayout(dir string, entry studiolayout.Entry, replace bool) error
 		return fmt.Errorf("save desktop layout: %w", err)
 	}
 	if replace {
-		return os.Rename(file.Name(), dest)
+		return replaceLayoutFile(file.Name(), dest)
 	}
 	// Publish the complete record only if this name does not already exist.
 	return os.Link(file.Name(), dest)

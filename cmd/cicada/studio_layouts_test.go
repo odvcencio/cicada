@@ -47,6 +47,8 @@ func TestStudioDesktopLayoutsArePrivateProfilePreferences(t *testing.T) {
 		t.Fatalf("saved layout should be visible to a different song: %+v", library)
 	}
 	save.Name, save.Layout.DetailHeight = " night EDIT ", 560
+	save.Layout.CodeSplit = true
+	save.Layout.View = "create"
 	if r := studioCall(t, second, "/api/studio-layouts", save); r.Code != 409 {
 		t.Fatalf("duplicate layout name: %d %s", r.Code, r.Body)
 	}
@@ -58,7 +60,7 @@ func TestStudioDesktopLayoutsArePrivateProfilePreferences(t *testing.T) {
 		t.Fatalf("update layout: %d %s", r.Code, r.Body)
 	}
 	if stored := list(first).Entries[0]; stored.ID != created.ID || stored.Layout != save.Layout {
-		t.Fatalf("update changed layout identity or lost the new height: %+v", stored)
+		t.Fatalf("update changed layout identity or lost pane settings: %+v", stored)
 	}
 	if r := studioCall(t, first, "/api/studio-layouts", map[string]any{"version": 1, "name": "Other", "layout": save.Layout, "playhead": 200}); r.Code != 400 {
 		t.Fatalf("layout accepted transport fields: %d %s", r.Code, r.Body)
