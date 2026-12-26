@@ -187,10 +187,7 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 			for i := firstTrack; i < endTrack; i++ {
 				s := &group.sums[i]
 				l, r := s.left[grain-hop:], s.right[grain-hop:]
-				for j := skip; j < n; j++ {
-					output[j] = float32(l[j] / weight[j])
-					outputR[j] = float32(r[j] / weight[j])
-				}
+				normalizeHop(l[skip:], r[skip:], weight[skip:], output[skip:n], outputR[skip:n])
 				if err := ctx.Err(); err != nil {
 					return err
 				}
