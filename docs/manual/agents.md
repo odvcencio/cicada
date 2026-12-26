@@ -612,13 +612,15 @@ step:
 
 ## song --json
 
-`cicada song --json` lists every score of the project with its `revision`.
-`cicada song --json <score>` gives the score's `revision` and, as `--include`
-asks (a comma-separated list), its `source` text (the default), the names it
-defines as `symbols` (each `kind`, `name`, `line` and `column`), and its
-compiled meaning as semantic JSON in `structure`. A score that cannot be read
-is refused with `unreadable_score`, and one that does not compile, when
-`symbols` or `structure` is asked for, with `invalid_score`.
+`cicada song --json` lists scores and revisions. With a score, `--include`
+selects comma-separated parts alongside its `revision`. Choose `source`
+(default), `symbols` (kind, name, line and column), `structure` (compiled JSON)
+or `placements`. Errors include `unreadable_score` and `invalid_score`.
+
+`song --json --include placements --match bass main.cicada` searches names,
+tracks and sources. Read `placements.items` in time order. Each `end_tick` is
+exclusive. Repeat with `--page` set to `placements.next_page` until absent.
+Keep the filter and score fixed. Restart on `stale_page`.
 
 <!-- agent-example: song --json --include symbols song.cicada -->
 
@@ -3239,7 +3241,7 @@ URI is error -32602 (-32002 after `initialize`).
 
 | Tool | Arguments | Returns, as the command line prints it |
 | --- | --- | --- |
-| `song` | `score`, `include` | `cicada.song.v1` (`song --json`) |
+| `song` | `score`, `include`, `match`, `page` | `cicada.song.v1` (`song --json`) |
 | `check` | `score`, `profile`, `midi_track` (wam2 only) | `cicada.check.v1` (`check --json`) |
 | `intents` | `kinds`, up to 8 | `cicada.intents_index.v1` without kinds (`intents --json --index`), `cicada.intents.v1` with them |
 | `explain` | `diagnostic` or `construct` | `cicada.diagnostics.v1` (`diagnostics --json`) or `cicada.explain.v1` (`explain --json`) |

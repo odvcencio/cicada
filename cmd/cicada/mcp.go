@@ -200,7 +200,7 @@ func cicadaVersion() string {
 	return buildinfo.Current().Version
 }
 
-const mcpInstructions = "Cicada turns a text score into audio. Only send listed arguments. Unknown fields are refused. output and against are root-relative WAV paths. template is a starter ID or genre. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition, prove, clip_timing), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. For clip_timing give score, clip and optional placement. Use grid (1/8 by default) and strength (0-100) or beats (quarter notes). With placement set independent=true for placement copies. Pass other linkable names in link to phase-lock clips or independent placements. members lists the guide first. Use warpclip map=unlink to separate them. With a saved group and placement, split_group=true cuts all split_placements at each shared tick. Copy intents for a warp or split_intents for the current page into apply. Continue at offset=next and reanalyze after any write. Use prove with pitch_detail set to a track name for individual notes. A completed proof can return proved=false with witnesses. For large Studio diffs set diff_page to first and continue with next_diff. For writes send a fresh 32-hex request_id, the score hash as revision, the project hash as source_revision and the edit version as generation. Score and file revisions are hex SHA-256. source_revision covers scores, manifest and libraries, excluding samples. Pass file_revisions as revisions. Lines and Unicode columns start at 1. Diagnostic severity is error or warning, scope is score, command, studio or edit. Intent envelope_version is the apply version, values list allowed choices and reasons list refusal codes. For an open song call studio_status with its score path (default project entry), studio_check_file with file (project path) and source (draft text) to check without saving, studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. Use studio_apply with history for Studio undo or redo. Use studio_transport for playback and live macro moves, studio_sound for macros and presets (action plugins finds modules, rack lists loaded and saved devices, calibration status reports device profiles and drift without a probe, wingbeat lists input channels, routing and performance modes. Use route with track and input like 3 or 5+6, then arm with track and multitrack with source_revision. Pass routing.revision as revision for these. On finish, finish_audio, recover or recover_audio, part_seconds splits multitrack WAVs in half-second steps. For synced takes, lanes lists groups, part_frames and ordered track files. Use place with take_id and plan_id, then comp with take_id, from and to ticks. Both use the four write fields), and studio_health for dropouts. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
+const mcpInstructions = "Cicada turns a text score into audio. Only send listed arguments. Unknown fields are refused. output and against are root-relative WAV paths. template is a starter ID or genre. Call song with include=[\"placements\"] to list in time order. Filter by name, track or source with match. Reuse match with page=placements.next_page until absent. Read " + mcpQuickStartURI + " first, and " + mcpReferenceURI + " for commands, intents, diagnostics and routes. Tools cover inspection (song, check, intents, explain, library, params, audition, prove, clip_timing), closed-loop authoring inside --root (new_song, apply, undo, redo, render), and live Studio editing. For clip_timing give score, clip and optional placement. Use grid (1/8 by default) and strength (0-100) or beats (quarter notes). With placement set independent=true for placement copies. Pass other linkable names in link to phase-lock clips or independent placements. members lists the guide first. Use warpclip map=unlink to separate them. With a saved group and placement, split_group=true cuts all split_placements at each shared tick. Copy intents for a warp or split_intents for the current page into apply. Continue at offset=next and reanalyze after any write. Use prove with pitch_detail set to a track name for individual notes. A completed proof can return proved=false with witnesses. For large Studio diffs set diff_page to first and continue with next_diff. For writes send a fresh 32-hex request_id, the score hash as revision, the project hash as source_revision and the edit version as generation. Score and file revisions are hex SHA-256. source_revision covers scores, manifest and libraries, excluding samples. Pass file_revisions as revisions. Lines and Unicode columns start at 1. Diagnostic severity is error or warning, scope is score, command, studio or edit. Intent envelope_version is the apply version, values list allowed choices and reasons list refusal codes. For an open song call studio_status with its score path (default project entry), studio_check_file with file (project path) and source (draft text) to check without saving (follow next_page with page), studio_propose to preview, then studio_apply with the status revisions, generation and a new request_id. Use studio_apply with history for Studio undo or redo. Use studio_transport for playback and live macro moves, studio_sound for macros and presets (action plugins finds modules, rack lists loaded and saved devices, calibration status reports device profiles and drift without a probe, wingbeat lists input channels, routing and performance modes. Use route with track and input like 3 or 5+6, then arm with track and multitrack with source_revision. Pass routing.revision as revision for these. On finish, finish_audio, recover or recover_audio, part_seconds splits multitrack WAVs in half-second steps. For synced takes, lanes lists groups, part_frames and ordered track files. Use place with take_id and plan_id, then comp with take_id, from and to ticks. Both use the four write fields), and studio_health for dropouts. Each tool returns one JSON document in structuredContent and as text; isError is true on refusal, and error.code says why. A result over 256 KiB is refused with too_large."
 
 // mcpCapNote ends every tool's description.
 const mcpCapNote = " >256 KiB=too_large"
@@ -215,7 +215,7 @@ type mcpTool struct {
 }
 
 func readOnly() *mcpwire.Annotations {
-	return &mcpwire.Annotations{ReadOnlyHint: true, IdempotentHint: true}
+	return &mcpwire.Annotations{ReadOnlyHint: true}
 }
 
 func readWrite() *mcpwire.Annotations {
@@ -243,15 +243,15 @@ func inputSchema(properties map[string]any) json.RawMessage {
 var mcpToolTable = sync.OnceValue(func() []mcpTool {
 	return []mcpTool{
 		{mcpwire.Tool{Name: "song", Title: "Read a score", Description: "Score or revisions." + mcpCapNote,
-			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "include": map[string]any{"type": "array", "items": map[string]any{"enum": songIncludes}}}), OutputSchema: mcpSongSchema(), Annotations: readOnly()}, mcpSong, songSchema,
-			"ask for one score, and include only what you need (symbols is the smallest)"},
-		{mcpwire.Tool{Name: "check", Title: "Check a score", Description: "Check and suggest fixes." + mcpCapNote,
+			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "include": map[string]any{"type": "array", "items": map[string]any{"enum": songIncludes}}, "match": map[string]any{"type": "string"}, "page": map[string]any{"type": "string"}}), OutputSchema: mcpSongSchema(), Annotations: readOnly()}, mcpSong, songSchema,
+			"ask for one score and include only what you need. Use placements for a paged timeline"},
+		{mcpwire.Tool{Name: "check", Title: "Check a score", Description: "Check with fixes." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": mcpScoreProperty, "profile": map[string]any{"enum": []string{profileDesktop, profileBrowser, profileWAM2}}, "midi_track": map[string]any{"type": "string"}}), OutputSchema: mcpCheckSchema(), Annotations: readOnly()}, mcpCheck, checkSchema,
 			"check one score at a time"},
-		{mcpwire.Tool{Name: "intents", Title: "Edit intents", Description: "List or describe up to 8." + mcpCapNote,
+		{mcpwire.Tool{Name: "intents", Title: "Edit intents", Description: "List or show 1–8." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"kinds": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": mcpMaxKinds}}), OutputSchema: mcpIntentsSchema(), Annotations: readOnly()}, mcpIntents, intentsSchema,
 			"ask for fewer kinds"},
-		{mcpwire.Tool{Name: "explain", Title: "Explain notation", Description: "Diagnostic or syntax." + mcpCapNote,
+		{mcpwire.Tool{Name: "explain", Title: "Explain notation", Description: "Errors or syntax." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"diagnostic": map[string]any{"type": "string"}, "construct": map[string]any{"type": "string"}}), OutputSchema: mcpExplainSchema(), Annotations: readOnly()}, mcpExplain, explainSchema,
 			"ask for one field, such as track.mixer"},
 		{mcpwire.Tool{Name: "library", Title: "Libraries", Description: "List or show." + mcpCapNote,
@@ -280,10 +280,10 @@ var mcpToolTable = sync.OnceValue(func() []mcpTool {
 			"omit detail, set no_bands:true, or analyze fewer bars/tracks"},
 		mcpProveTool(),
 		clipTimingTool(),
-		{mcpwire.Tool{Name: "studio_status", Title: "Studio status", Description: "By score or URL." + mcpCapNote,
+		{mcpwire.Tool{Name: "studio_status", Title: "Studio status", Description: "Score or URL." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}}), OutputSchema: mcpStudioStatusSchema(), Annotations: readOnly()}, mcpStudioStatus, studioStatusSchema,
 			"target a loopback Studio instance"},
-		{mcpwire.Tool{Name: "studio_check_file", Title: "Studio file check", Description: "Check draft. Follow next_page." + mcpCapNote,
+		{mcpwire.Tool{Name: "studio_check_file", Title: "Studio file check", Description: "Page draft issues." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}, "file": map[string]any{"type": "string"}, "source": map[string]any{"type": "string"}, "page": map[string]any{"type": "string"}}), OutputSchema: mcpStudioCheckSchema(), Annotations: readOnly()}, mcpStudioCheckFile, studiohttp.FileCheckSchema,
 			"pass a project file and its full draft text to a running Studio"},
 		{mcpwire.Tool{Name: "studio_propose", Title: "Preview in Studio", Description: "Preview edits." + mcpCapNote,
@@ -292,7 +292,7 @@ var mcpToolTable = sync.OnceValue(func() []mcpTool {
 		{mcpwire.Tool{Name: "studio_apply", Title: "Edit in Studio", Description: "Edit or undo." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}, "request_id": mcpWriteString, "generation": mcpWriteString, "revision": mcpWriteString, "source_revision": mcpWriteString, "intents": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "history": map[string]any{"enum": []string{"undo", "redo"}}, "create_action": map[string]any{"enum": []string{"starter", "shape", "progression", "polish"}}, "params": map[string]any{"type": "object"}, "author": map[string]any{"type": "string"}, "session": map[string]any{"type": "string"}}), OutputSchema: mcpStudioApplySchema(), Annotations: readWrite()}, mcpStudioApply, studioApplySchema,
 			"apply fewer intents per call"},
-		{mcpwire.Tool{Name: "studio_health", Title: "Studio health", Description: "Playback health." + mcpCapNote,
+		{mcpwire.Tool{Name: "studio_health", Title: "Studio health", Description: "Dropouts." + mcpCapNote,
 			InputSchema: inputSchema(map[string]any{"score": map[string]any{"type": "string"}, "studio_url": map[string]any{"type": "string"}}), OutputSchema: mcpStudioHealthSchema(), Annotations: readOnly()}, mcpStudioHealth, studioHealthSchema,
 			"target a loopback Studio instance"},
 		{mcpwire.Tool{Name: "studio_transport", Title: "Studio transport", Description: "Revision for launch/slot/loop/macro." + mcpCapNote,
@@ -421,6 +421,8 @@ func mcpSong(arguments json.RawMessage) (any, bool) {
 	var in struct {
 		Score   string   `json:"score"`
 		Include []string `json:"include"`
+		Match   string   `json:"match"`
+		Page    string   `json:"page"`
 	}
 	if err := mcpArguments(arguments, &in); err != nil {
 		return mcpRefusal(songSchema, "usage", err)
@@ -430,7 +432,7 @@ func mcpSong(arguments json.RawMessage) (any, bool) {
 			return mcpRefusal(songSchema, "path_outside_root", err)
 		}
 	}
-	document, code, err := songJSON(songOptions{score: in.Score, include: in.Include})
+	document, code, err := songJSON(songOptions{score: in.Score, include: in.Include, match: in.Match, page: in.Page})
 	if err != nil {
 		return mcpRefusal(songSchema, code, err)
 	}

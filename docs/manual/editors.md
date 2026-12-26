@@ -398,6 +398,34 @@ and `curve`. `placesamplerprint` and `placevocalcomp` record the two Studio
 actions that print audio first (resampled pads and comped vocal takes); they
 name the audio file Studio already wrote, so use them for replay, not to print.
 
+## Find a placement
+
+To find a clip or pattern in a large arrangement, search the saved project
+before opening an inspector or preparing an edit.
+
+```sh
+cicada song --json --include placements --match bass main.cicada
+```
+
+The `song` tool accepts the same request over MCP.
+
+```json
+{"score":"main.cicada","include":["placements"],"match":"bass"}
+```
+
+Omit `match` for the whole timeline. It finds a case-insensitive substring
+in the placement name, track or content. `placements.total` counts all matches.
+Read `placements.items` in start order. Ties keep source order. Each row
+identifies a `clip` or `pattern` and gives its start (`at_tick`) and exclusive
+end (`end_tick`). Use the row's `id` as `placement` with `clip_timing` for an
+audio clip, or as `placement:<id>` in an `updateplacement` intent.
+
+Each page holds up to 128 rows. If `placements.next_page` is present, pass
+it as `--page` or `page` with the same score and filter. On `stale_page`,
+start again without the token. Editing another project source can change
+the arrangement too. The lookup reads saved files and leaves Studio drafts
+alone.
+
 ## Check a Studio draft
 
 With Studio running in the project, check a part before saving it.

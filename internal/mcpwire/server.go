@@ -60,8 +60,9 @@ type Tool struct {
 type Annotations struct {
 	ReadOnlyHint    bool `json:"readOnlyHint"`
 	DestructiveHint bool `json:"destructiveHint"`
-	IdempotentHint  bool `json:"idempotentHint"`
-	OpenWorldHint   bool `json:"openWorldHint"`
+	// Only meaningful for writes and false by default in the MCP schema.
+	IdempotentHint bool `json:"idempotentHint,omitempty"`
+	OpenWorldHint  bool `json:"openWorldHint"`
 }
 
 // Resource is one resource the server lists, in the order it lists them.

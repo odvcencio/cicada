@@ -18,21 +18,24 @@ import (
 // songSchema names the format of cicada song --json.
 const songSchema = "cicada.song.v1"
 
-const songUsage = "usage: cicada song [--json] [--include source,symbols,structure] [score.cicada]"
+const songHelp = "cicada song [--json] [--include source,symbols,structure,placements] [--match text] [--page token] [score.cicada]"
+const songUsage = "usage: " + songHelp
 
 // songDocument is cicada song --json. Without a score it lists the project's
 // scores, each with its revision. With one, it gives the score's revision and
 // what --include asks for: its source text (the default), the names it
 // defines (symbols), and its compiled meaning as semantic JSON (structure).
 type songDocument struct {
-	Schema    string           `json:"schema"`
-	Scores    []songScoreJSON  `json:"scores,omitempty"`
-	File      string           `json:"file,omitempty"`
-	Revision  string           `json:"revision,omitempty"`
-	Source    *string          `json:"source,omitempty"`
-	Symbols   []songSymbolJSON `json:"symbols,omitempty"`
-	Structure json.RawMessage  `json:"structure,omitempty"`
-	Error     *jsonError       `json:"error,omitempty"`
+	Schema         string             `json:"schema"`
+	Scores         []songScoreJSON    `json:"scores,omitempty"`
+	File           string             `json:"file,omitempty"`
+	Revision       string             `json:"revision,omitempty"`
+	Source         *string            `json:"source,omitempty"`
+	Symbols        []songSymbolJSON   `json:"symbols,omitempty"`
+	SourceRevision string             `json:"source_revision,omitempty"`
+	Placements     *songPlacementPage `json:"placements,omitempty"`
+	Structure      json.RawMessage    `json:"structure,omitempty"`
+	Error          *jsonError         `json:"error,omitempty"`
 }
 
 type songScoreJSON struct {
@@ -51,11 +54,12 @@ type songSymbolJSON struct {
 
 // songOptions are what cicada song reads.
 type songOptions struct {
-	score   string
-	include []string
+	score       string
+	include     []string
+	match, page string
 }
 
-var songIncludes = []string{"source", "symbols", "structure"}
+var songIncludes = []string{"source", "symbols", "structure", "placements"}
 
 // songCommand prints a score or the project's scores: as text, or with
 // --json as one cicada.song.v1 document.
@@ -68,6 +72,12 @@ func songCommand(args []string, stdout io.Writer) error {
 		case arg == "--include" && i+1 < len(args):
 			i++
 			options.include = strings.Split(args[i], ",")
+		case arg == "--match" && i+1 < len(args):
+			i++
+			options.match = args[i]
+		case arg == "--page" && i+1 < len(args):
+			i++
+			options.page = args[i]
 		case !strings.HasPrefix(arg, "-") && options.score == "":
 			options.score = arg
 		default:
@@ -90,6 +100,9 @@ func songCommand(args []string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "%s\t%s\n", document.Revision, document.File)
 	if document.Source != nil {
 		_, err = io.WriteString(stdout, *document.Source)
+	}
+	if err == nil && document.Placements != nil {
+		return document.Placements.writeText(stdout)
 	}
 	return err
 }
@@ -114,6 +127,9 @@ func songJSON(options songOptions) (songDocument, string, error) {
 			return document, "usage", fmt.Errorf("unknown --include %q; one of %s", name, strings.Join(songIncludes, ", "))
 		}
 		include[name] = true
+	}
+	if !include["placements"] && (options.match != "" || options.page != "") {
+		return document, "usage", errors.New("match and page require --include placements")
 	}
 	if len(include) == 0 {
 		include["source"] = true
@@ -162,10 +178,28 @@ func songJSON(options songOptions) (songDocument, string, error) {
 			}
 		}
 	}
-	if include["structure"] {
-		semantic, err := loadProject(options.score)
+	var semantic *project.Project
+	if include["placements"] {
+		state := project.NewState(options.score, data, nil, project.StateOptions{})
+		semantic, err = state.Project()
 		if err != nil {
 			return document, "invalid_score", err
+		}
+		sources, err := state.Sources()
+		if err != nil {
+			return document, "unreadable_score", err
+		}
+		document.SourceRevision = sources.ScoreRevision()
+		if code, err := document.readPlacements(semantic, options.match, options.page); err != nil {
+			return document, code, err
+		}
+	}
+	if include["structure"] {
+		if semantic == nil {
+			semantic, err = loadProject(options.score)
+			if err != nil {
+				return document, "invalid_score", err
+			}
 		}
 		structure, err := project.CanonicalJSON(semantic)
 		if err != nil {

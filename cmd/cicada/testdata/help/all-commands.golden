@@ -270,16 +270,18 @@ Flags:
   --help    show this help
 
 ### song
-cicada song [--json] [--include source,symbols,structure] [score.cicada]
+cicada song [--json] [--include source,symbols,structure,placements] [--match text] [--page token] [score.cicada]
 
 read a score or list the project's scores
 
 Flags:
   --json             write the result as JSON (schema cicada.song.v1)
-  --include <parts>  what to give of the score: source (default), symbols, structure
+  --include <parts>  source (default), symbols, structure or placements
+  --match <text>     filter placements by name, track or source
+  --page <token>     follow next_page with the same filter
   --help             show this help
 
-Without a score, lists every score of the project with its revision. With one, gives its revision (the form cicada apply checks) and its source text, the names it defines, or its compiled meaning as semantic JSON.
+Without a score, lists every score of the project with its revision. With one, gives its revision (the form cicada apply checks) and its source text, the names it defines, its compiled meaning as semantic JSON, or placements in timeline order with exclusive end ticks.
 
 ### symbols
 cicada symbols [--refs] [--json] <score.cicada>

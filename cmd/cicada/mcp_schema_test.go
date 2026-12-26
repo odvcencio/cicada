@@ -235,6 +235,7 @@ func TestMCPOutputSchemasDescribeTheResults(t *testing.T) {
 	calls := []struct{ tool, arguments string }{
 		{"song", `{}`},
 		{"song", `{"score":"main.cicada","include":["source","symbols","structure"]}`},
+		{"song", `{"score":"main.cicada","include":["placements"],"match":"lead"}`},
 		{"song", `{"score":"../outside.cicada"}`},
 		{"check", `{}`},
 		{"check", `{"score":"main.cicada","profile":"browser"}`},
