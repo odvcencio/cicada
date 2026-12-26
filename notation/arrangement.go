@@ -99,16 +99,15 @@ func resolveArrangementTicks(s *Score) {
 		}
 		return at, length
 	}
-	var clips []Clip
-	var assets []Asset
+	var media *placementMedia
 	for i := range s.Arrange.Placements {
 		p := &s.Arrange.Placements[i]
 		p.AtTick, p.LengthTicks = ticks(p.Params)
 		if _, ok := findParam(p.Params, "gain"); ok || hasParam(p.Params, "offset") {
-			if clips == nil {
-				assets, clips, _, _ = resolveAudio(s)
+			if media == nil {
+				media = indexPlacementMedia(s.Assets, s.Clips)
 			}
-			p.GainDB, p.OffsetFrames, _ = placementAudio(p.Params, p.Content, clips, assets)
+			p.GainDB, p.OffsetFrames, _ = media.placementAudio(p.Params, p.Content)
 		}
 	}
 	for i := range s.Arrange.Markers {
@@ -128,28 +127,38 @@ type placementAudioIssue struct {
 	Position      Position
 }
 
+// Keep the first match, including in partially edited scores with duplicate
+// names. The source order of diagnostics must not depend on map iteration.
+func firstDeclarations[T any](items []T, name func(*T) string) map[string]*T {
+	index := make(map[string]*T, len(items))
+	for i := len(items) - 1; i >= 0; i-- {
+		index[name(&items[i])] = &items[i]
+	}
+	return index
+}
+
+type placementMedia struct {
+	assets map[string]*Asset
+	clips  map[string]*Clip
+}
+
+func indexPlacementMedia(assets []Asset, clips []Clip) *placementMedia {
+	return &placementMedia{
+		assets: firstDeclarations(assets, func(a *Asset) string { return a.Name }),
+		clips:  firstDeclarations(clips, func(c *Clip) string { return c.Name }),
+	}
+}
+
 // placementAudio reads the gain and offset fields of a placement of the
-// named clip. clips and assets are the resolved audio of the score. It returns
-// the values it could read and one issue for each field it refuses.
-func placementAudio(params []Param, content string, clips []Clip, assets []Asset) (*float64, int64, []placementAudioIssue) {
+// named clip. It returns the values it could read and a diagnostic per error.
+func (media *placementMedia) placementAudio(params []Param, content string) (*float64, int64, []placementAudioIssue) {
 	var gain *float64
 	var offset int64
 	var issues []placementAudioIssue
-	var clip *Clip
-	for i := range clips {
-		if clips[i].Name == content {
-			clip = &clips[i]
-			break
-		}
-	}
+	clip := media.clips[content]
 	var asset *Asset
 	if clip != nil {
-		for i := range assets {
-			if assets[i].Name == clip.Asset {
-				asset = &assets[i]
-				break
-			}
-		}
+		asset = media.assets[clip.Asset]
 	}
 	if f, ok := findParam(params, "gain"); ok {
 		v, err := strconv.ParseFloat(strings.TrimSuffix(f.Value, "dB"), 64)
@@ -185,6 +194,14 @@ func ValidateArrangement(s *Score) []Diagnostic {
 	if s.Arrange == nil {
 		return nil
 	}
+	assets, clips, _, _ := resolveAudio(s)
+	return validateArrangement(s, assets, clips)
+}
+
+func validateArrangement(s *Score, assets []Asset, clips []Clip) []Diagnostic {
+	if s.Arrange == nil {
+		return nil
+	}
 	var ds []Diagnostic
 	add := func(code, message string, p Position) {
 		ds = append(ds, Diagnostic{Code: code, Severity: "error", Message: message, Position: p})
@@ -200,7 +217,7 @@ func ValidateArrangement(s *Score) []Diagnostic {
 	if len(a.Placements) == 0 {
 		add("CICADA-ARRANGEMENT", "arrange needs at least one placement", a.Position)
 	}
-	names := map[string]bool{}
+	names := make(map[string]bool, len(a.Placements)+len(a.Markers))
 	fields := func(name string, params []Param, at, length int64, placement bool, p Position) {
 		if len(name) == 0 || len(name) > 64 || names[name] {
 			add("CICADA-DUPLICATE", "invalid or duplicate arrangement name "+name, p)
@@ -236,7 +253,22 @@ func ValidateArrangement(s *Score) []Diagnostic {
 			add("CICADA-ARRANGEMENT", "expected at and placement length fields", p)
 		}
 	}
-	audioAssets, audioClips, _, _ := resolveAudio(s)
+	tracks := firstDeclarations(s.Tracks, func(t *Track) string { return t.Name })
+	patterns := firstDeclarations(s.Patterns, func(p *Pattern) string { return p.Name })
+	drums := map[string]bool{"drums": true}
+	for i := range s.Kits {
+		drums[s.Kits[i].Name] = true
+	}
+	if !drums["handperc"] && !scoreHasSampler(s, "handperc") {
+		drums["handperc"] = true
+		for i := range s.Instruments {
+			if s.Instruments[i].Name == "handperc" {
+				drums["handperc"] = false
+				break
+			}
+		}
+	}
+	var media *placementMedia
 	var conflicts []bool
 	if len(s.Patterns) > 0 {
 		conflicts = placementOverlaps(a.Placements)
@@ -246,13 +278,7 @@ func ValidateArrangement(s *Score) []Diagnostic {
 		if p.AtTick < 0 || p.LengthTicks <= 0 || p.AtTick > 1<<53-1-p.LengthTicks {
 			add("CICADA-ARRANGEMENT", "placement time is out of range", p.Position)
 		}
-		var track *Track
-		for i := range s.Tracks {
-			if s.Tracks[i].Name == p.Track {
-				track = &s.Tracks[i]
-				break
-			}
-		}
+		track := tracks[p.Track]
 		if track == nil {
 			add("CICADA-REFERENCE", "unknown placement track "+p.Track, p.Position)
 			continue
@@ -265,7 +291,10 @@ func ValidateArrangement(s *Score) []Diagnostic {
 			}
 		}
 		if track.Kind == "audio" {
-			gain, offset, issues := placementAudio(p.Params, p.Content, audioClips, audioAssets)
+			if media == nil {
+				media = indexPlacementMedia(assets, clips)
+			}
+			gain, offset, issues := media.placementAudio(p.Params, p.Content)
 			for _, issue := range issues {
 				add(issue.Code, issue.Message, issue.Position)
 			}
@@ -275,36 +304,17 @@ func ValidateArrangement(s *Score) []Diagnostic {
 			if _, ok := findParam(p.Params, "phase"); ok {
 				add("CICADA-ARRANGEMENT", "phase requires a pattern placement", p.Position)
 			}
-			if !scoreHasClip(s, p.Content) {
+			if media.clips[p.Content] == nil {
 				add("CICADA-REFERENCE", "unknown placement clip "+p.Content, p.Position)
 			}
 			continue
 		}
-		var pattern *Pattern
-		for i := range s.Patterns {
-			if s.Patterns[i].Name == p.Content {
-				pattern = &s.Patterns[i]
-				break
-			}
-		}
+		pattern := patterns[p.Content]
 		if pattern == nil {
 			add("CICADA-REFERENCE", "unknown placement pattern "+p.Content, p.Position)
 			continue
 		}
-		isDrum := track.Kind == "drums"
-		for _, kit := range s.Kits {
-			isDrum = isDrum || kit.Name == track.Kind
-		}
-		if !isDrum && track.Kind == "handperc" {
-			declaredNonKit := scoreHasSampler(s, track.Kind)
-			for _, inst := range s.Instruments {
-				if inst.Name == track.Kind {
-					declaredNonKit = true
-					break
-				}
-			}
-			isDrum = !declaredNonKit
-		}
+		isDrum := drums[track.Kind]
 		if isDrum != (pattern.Kind == "drums") || track.Kind != "acid" && !isDrum && pattern.Kind == "acid" {
 			add("CICADA-ARRANGEMENT", "placement pattern kind differs from track", p.Position)
 		}

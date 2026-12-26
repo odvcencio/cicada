@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -241,10 +242,11 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 		}
 		return value
 	}
-	var assets []Asset
-	table := map[string]Asset{}
-	names := []string{}
-	seen := map[string]bool{}
+	assets := slices.Grow([]Asset(nil), len(s.Assets))
+	table := make(map[string]Asset, len(s.Assets))
+	names := make([]string, 0, len(s.Assets))
+	type declarationName struct{ kind, name string }
+	seen := make(map[declarationName]bool, len(s.Assets)+len(s.Clips)+len(s.Samplers))
 	declaration := func(kind, name string, p Position) {
 		if s.Version != 2 {
 			add("CICADA-VERSION", "edition 2 for "+kind, strconv.Itoa(s.Version), p)
@@ -252,7 +254,7 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 		if len(name) == 0 || len(name) > 64 {
 			add("CICADA-LIMIT", "identifier 1..64 bytes", strconv.Quote(name), p)
 		}
-		key := kind + ":" + name
+		key := declarationName{kind, name}
 		if seen[key] {
 			add("CICADA-DUPLICATE", "unique "+kind+" name", strconv.Quote(name), p)
 		}
@@ -305,16 +307,23 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 		}
 		return a, ok
 	}
-	var clips []Clip
+	// Duplicates in an unfinished score still produce one diagnostic per
+	// matching pattern, in the same order as the clip declarations.
+	var patternCounts map[string]int
+	if len(s.Clips) > 0 && len(s.Patterns) > 0 {
+		patternCounts = make(map[string]int, len(s.Patterns))
+		for i := range s.Patterns {
+			patternCounts[s.Patterns[i].Name]++
+		}
+	}
+	clips := slices.Grow([]Clip(nil), len(s.Clips))
 	for _, c := range s.Clips {
 		declaration("clip", c.Name, c.Position)
 		if c.Name == "off" || c.Name == "keep" || c.Name == "stop" {
 			add("CICADA-DUPLICATE", "unreserved clip name", c.Name, c.Position)
 		}
-		for _, pattern := range s.Patterns {
-			if pattern.Name == c.Name {
-				add("CICADA-DUPLICATE", "distinct clip and pattern names", c.Name, c.Position)
-			}
+		for range patternCounts[c.Name] {
+			add("CICADA-DUPLICATE", "distinct clip and pattern names", c.Name, c.Position)
 		}
 		a, ok := reference(c.Asset, c.Position)
 		if c.Params != nil {
@@ -404,7 +413,7 @@ func resolveAudio(s *Score) ([]Asset, []Clip, []Sampler, []Diagnostic) {
 			}
 		}
 	}
-	var samplers []Sampler
+	samplers := slices.Grow([]Sampler(nil), len(s.Samplers))
 	for _, sampler := range s.Samplers {
 		declaration("sampler", sampler.Name, sampler.Position)
 		if sampler.Params != nil {
@@ -601,6 +610,13 @@ func ValidateAudio(s *Score) []Diagnostic {
 	if s == nil {
 		return nil
 	}
+	_, _, ds := validateAudio(s)
+	return ds
+}
+
+// Keep resolved declarations for the placement checks in Validate. Their
+// gain, offset and warp calculations must use exactly the same source data.
+func validateAudio(s *Score) ([]Asset, []Clip, []Diagnostic) {
 	assets, clips, samplers, ds := resolveAudio(s)
 	for i, a := range s.Assets {
 		v := assets[i]
@@ -620,5 +636,5 @@ func ValidateAudio(s *Score) []Diagnostic {
 			ds = append(ds, audioDiagnostic("CICADA-SAMPLER-PARAM", fmt.Sprintf("source asset=%s root=%d mode=%s voices=%d", resolved.Asset, resolved.RootMIDI, resolved.Mode, resolved.Voices), fmt.Sprintf("typed asset=%s root=%d mode=%s voices=%d", v.Asset, v.RootMIDI, v.Mode, v.Voices), v.Position))
 		}
 	}
-	return ds
+	return assets, clips, ds
 }

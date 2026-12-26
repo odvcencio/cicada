@@ -80,6 +80,82 @@ func TestPlacementOverlapDiagnosticsStayInSourceOrder(t *testing.T) {
 	}
 }
 
+// Name collisions are common in unfinished source. Placements keep using
+// the first declaration until the user resolves the duplicate diagnostics.
+func TestPlacementMediaFirstDeclaration(t *testing.T) {
+	s := &Score{Version: 2,
+		Assets: []Asset{{Name: "mic", RateHz: 48000}, {Name: "mic", RateHz: 44100}},
+		Clips:  []Clip{{Name: "cut", Asset: "mic", GainDB: 23, EndFrame: 480}, {Name: "cut", Asset: "mic", EndFrame: 1}},
+		Tracks: []Track{{Name: "vox", Kind: "audio"}, {Name: "vox", Kind: "acid"}},
+		Arrange: &Arrangement{Placements: []Placement{{
+			Name: "chorus", Track: "vox", Content: "cut",
+			Params: []Param{{Name: "at", Value: "0ticks"}, {Name: "length", Value: "1/4"},
+				{Name: "gain", Value: "2dB", ValuePosition: Position{Line: 21}},
+				{Name: "offset", Value: "1ms"}},
+		}}},
+	}
+	resolveArrangementTicks(s)
+	p := &s.Arrange.Placements[0]
+	if p.GainDB != nil || p.OffsetFrames != 48 {
+		t.Fatalf("first clip and sample rate did not win: %+v", p)
+	}
+	ds := ValidateArrangement(s)
+	if len(ds) != 1 || ds[0].Code != "CICADA-CLIP-RANGE" || ds[0].Position.Line != 21 ||
+		ds[0].Message != "clip gain 23dB plus placement gain 2dB is not in -60..24dB" {
+		t.Fatalf("wrong gain error: %+v", ds)
+	}
+	// Editing the first declaration must immediately change the result.
+	s.Clips[0].GainDB = 1
+	s.Assets[0].RateHz = 96000
+	resolveArrangementTicks(s)
+	if p.GainDB == nil || *p.GainDB != 2 || p.OffsetFrames != 96 {
+		t.Fatalf("stale media after edit: %+v", p)
+	}
+	if ds := ValidateArrangement(s); len(ds) != 0 {
+		t.Fatalf("stale diagnostics: %+v", ds)
+	}
+}
+
+func TestPlacementPatternKinds(t *testing.T) {
+	s := &Score{Version: 2,
+		Tracks:   []Track{{Name: "t", Kind: "handperc"}},
+		Patterns: []Pattern{{Name: "hits", Kind: "drums"}, {Name: "hits", Kind: "acid"}},
+		Arrange: &Arrangement{Placements: []Placement{{
+			Name: "intro", Track: "t", Content: "hits",
+			Params: []Param{{Name: "at", Value: "0ticks"}, {Name: "length", Value: "1bar"}},
+		}}},
+	}
+	resolveArrangementTicks(s)
+	check := func(wantDrums bool) {
+		t.Helper()
+		ds := ValidateArrangement(s)
+		if wantDrums && len(ds) != 0 || !wantDrums && (len(ds) != 1 || ds[0].Message != "placement pattern kind differs from track") {
+			t.Fatalf("want drums=%t, got %+v", wantDrums, ds)
+		}
+	}
+	check(true)
+	s.Samplers = []Sampler{{Name: "handperc"}}
+	check(false)
+	s.Samplers = nil
+	s.Instruments = []Instrument{{Name: "handperc"}}
+	check(false)
+	s.Kits = []Kit{{Name: "handperc"}, {Name: "custom"}}
+	check(true)
+	s.Tracks[0].Kind = "custom"
+	check(true)
+
+	s.Clips = []Clip{{Name: "hits", Position: Position{Line: 51}}}
+	var conflicts []int
+	for _, d := range ValidateAudio(s) {
+		if d.Code == "CICADA-DUPLICATE" && d.Expected == "distinct clip and pattern names" {
+			conflicts = append(conflicts, d.Position.Line)
+		}
+	}
+	if !reflect.DeepEqual(conflicts, []int{51, 51}) {
+		t.Fatalf("missing duplicate diagnostics: %v", conflicts)
+	}
+}
+
 func BenchmarkValidateArrangement(b *testing.B) {
 	for _, n := range []int{8, 1024, 4096, 16384} {
 		for _, kind := range []string{"acid", "audio"} {

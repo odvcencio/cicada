@@ -402,8 +402,8 @@ func parseFilesDetailed(files []SourceFile, edition int) (parsed Parsed) {
 		return Parsed{Diagnostics: diagnostics}
 	}
 	resolveMeter(s)
-	resolveArrangementTicks(s)
 	s.Assets, s.Clips, s.Samplers, _ = resolveAudio(s)
+	resolveArrangementTicks(s)
 	diagnostics = append(diagnostics, expandPhrases(s)...)
 	validation := Validate(s)
 	diagnostics = append(diagnostics, validation...)

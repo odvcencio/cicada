@@ -151,8 +151,9 @@ func Validate(s *Score) (ds []Diagnostic) {
 	}()
 	sourceEffects := s.Effects
 	s, ds = ResolvePresets(s)
-	ds = append(ds, ValidateAudio(s)...)
-	ds = append(ds, ValidateArrangement(s)...)
+	assets, clips, audioIssues := validateAudio(s)
+	ds = append(ds, audioIssues...)
+	ds = append(ds, validateArrangement(s, assets, clips)...)
 	ds = append(ds, ValidateModulators(s)...)
 	ds = append(ds, ValidateLive(s.Live, s.Tracks)...)
 	ds = append(ds, validateMappedMacros(s)...)
