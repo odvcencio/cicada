@@ -3,6 +3,7 @@ package warpview
 
 import (
 	"cmp"
+	"math/bits"
 	"slices"
 	"sort"
 	"strconv"
@@ -72,8 +73,11 @@ func (w Window) Path(peaks string, m warp.Map) string {
 	out.Grow(int(columns) * len("M999.99 13v74"))
 	bin := func(i int64) int64 {
 		pos := m.Source(w.Start + i*w.Span()/columns)
-		return pos * int64(len(peaks)) / frames
+		hi, lo := bits.Mul64(uint64(pos), uint64(len(peaks)))
+		q, _ := bits.Div64(hi, lo, uint64(frames))
+		return int64(q)
 	}
+	var scratch [32]byte
 	a := bin(0)
 	for i := range columns {
 		if w.Start+i*w.Span()/columns >= m.Duration() {
@@ -87,7 +91,7 @@ func (w Window) Path(peaks string, m warp.Map) string {
 		a = b
 		h := int(peak) - 48
 		out.WriteByte('M')
-		out.WriteString(strconv.FormatFloat(float64(i)*1000/float64(columns), 'f', 2, 64))
+		out.Write(strconv.AppendFloat(scratch[:0], float64(i)*1000/float64(columns), 'f', 2, 64))
 		out.WriteByte(' ')
 		out.WriteString(strconv.Itoa(50 - h))
 		out.WriteByte('v')
@@ -109,9 +113,10 @@ func Decimal(n float64) string {
 
 func (w Window) Ruler(g warp.Grid, division string) string {
 	var out strings.Builder
+	var scratch [32]byte
 	for _, f := range g.Lines(w.Start, w.End, division) {
 		out.WriteByte('M')
-		out.WriteString(strconv.FormatFloat(w.Fraction(f)*1000, 'f', 2, 64))
+		out.Write(strconv.AppendFloat(scratch[:0], w.Fraction(f)*1000, 'f', 2, 64))
 		out.WriteString(" 0v100")
 	}
 	return out.String()

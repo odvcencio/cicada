@@ -109,3 +109,12 @@ func TestWarpViewBoundedCutMenu(t *testing.T) {
 		t.Fatal("cut past placement end", options)
 	}
 }
+
+func TestWarpViewLargeRegion(t *testing.T) {
+	peaks := strings.Repeat("0", 1<<17-1) + "U"
+	m := warp.Map{{}, {Source: 1 << 52, Target: warp.MaxFrames}}
+	path := View(warp.MaxFrames, warp.MaxFrames-1, 1).Path(peaks, m)
+	if path != "M0.00 13v74" {
+		t.Fatal("final peak lost", path)
+	}
+}

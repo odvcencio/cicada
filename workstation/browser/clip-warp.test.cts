@@ -271,12 +271,49 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await page.goto(new URL('/studio?tab=arrange&placement=bridge&warp=dense',base).href);
     await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
     assert.equal(await handles.count(),256);
+    // Exercise a densely pinned take without a Playwright round trip per
+    // nudge. Count touched controls separately from wall-clock timing.
+    const dense=await panel.evaluate((root:HTMLElement)=>{
+      const field=root.querySelector<HTMLInputElement>('input[name=warpMap]')!;
+      const pins=Array.from({length:256},(_,i)=>1180+i*2400);
+      field.value=pins.map(v=>v+':'+v).join(',')+',648000:648000';
+      field.dispatchEvent(new Event('change',{bubbles:true}));
+      const source=pins[127], node=root.querySelector<HTMLElement>('[data-warp-pin="'+source+'"]')!;
+      node.focus();
+      const observer=new MutationObserver(()=>{});
+      observer.observe(root,{subtree:true,attributes:true,attributeFilter:['title','style','aria-pressed']});
+      const times:number[]=[];
+      let otherPins=0;
+      for(let i=0;i<24;i++){
+        const start=performance.now();
+        node.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,shiftKey:true,key:i%2?'ArrowLeft':'ArrowRight'}));
+        times.push(performance.now()-start);
+        const pos=source+(i%2?0:1);
+        if(!field.value.includes(source+':'+pos+',')||!node.title.includes('→ '+pos)||document.activeElement!==node)
+          throw Error('The dense marker lost its mapped frame or focus');
+        for(const m of observer.takeRecords()) {
+          if(m.target!==node && (m.target as HTMLElement).hasAttribute('data-warp-pin'))otherPins++;
+        }
+      }
+      observer.disconnect();
+      times.sort((a,b)=>a-b);
+      return {median:times[12],p95:times[22],otherPins};
+    });
+    t.diagnostic('256 markers, 24 nudges in the browser '+JSON.stringify(dense));
+    assert.equal(dense.otherPins,0,'a nudge rewrote unchanged markers');
+    await revert.click();
+    assert.equal(await map.inputValue(),'648000:648000');
+    assert.equal(read(),original);
     // Observe the actual audio node scheduling and stereo planes through
     // the old eight-second boundary, not just the length of the response.
     await page.evaluate(()=>{
       const proto=AudioBufferSourceNode.prototype, start=proto.start;
       const blocks:any[]=[];
       (window as any).previewBlocks=blocks;
+      let clicked=performance.now();
+      document.addEventListener('click',(ev:MouseEvent)=>{
+        if((ev.target as HTMLElement)?.closest('[data-warp-listen],[data-warp-original]'))clicked=performance.now();
+      },true);
       proto.start=function(when=0,offset=0,duration?:number){
         const buf=this.buffer;
         if(buf && buf.numberOfChannels===2){
@@ -286,7 +323,7 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
             peak=Math.max(peak,Math.abs(l[j]));
             residual=Math.max(residual,Math.abs(l[j]+r[j]));
           }
-          blocks.push({when,ahead:when-this.context.currentTime,frames:l.length,rate:buf.sampleRate,peak,residual});
+          blocks.push({when,startMs:performance.now()-clicked,ahead:when-this.context.currentTime,frames:l.length,rate:buf.sampleRate,peak,residual});
         }
         if(duration===undefined)return start.call(this,when,offset);
         return start.call(this,when,offset,duration);
@@ -316,6 +353,7 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await elapsed(400000);
     const blocks=await page.evaluate(()=>(window as any).previewBlocks);
     assert.ok(blocks.length>=34);
+    t.diagnostic('first preview block '+JSON.stringify({frames:blocks[0].frames,issuedMs:blocks[0].startMs,leadMs:1000*blocks[0].ahead}));
     assert.ok(blocks.every((b:any)=>b.rate===48000 && b.frames===12000 && b.residual===0 && b.peak>.91));
     assert.ok(Math.max(...blocks.map((b:any)=>b.ahead))<1.1);
     for(let i=1;i<blocks.length;i++)assert.ok(Math.abs(blocks[i].when-blocks[i-1].when-.25)<1e-6,'preview clock gap');

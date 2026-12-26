@@ -162,15 +162,21 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		sel.Set("selectedIndex", which)
 		syncDraft(panel)
 	}
+	type marker struct {
+		el            js.Value
+		window        warpview.Window
+		position      int64
+		pressed, keep bool
+	}
+	var lastWave, originalSVG js.Value
+	var originalWindow warpview.Window
+	markers := make(map[int64]*marker)
 	update := func(panel js.Value, m warp.Map, message string) {
-		text := m.String()
-		if _, err := warp.Parse(text, placementTicks(panel, "data-frames")); err != nil {
-			status(panel, err.Error())
-			return
-		}
+		// Only validated maps from load, Pin, Fit or SnapWindow reach here.
+		// Navigating a view does not need another round trip through text.
 		preview.stop()
 		if message != "" {
-			field(panel).Set("value", text)
+			field(panel).Set("value", m.String())
 			syncDraft(panel)
 		}
 		rate := placementTicks(panel, "data-rate")
@@ -187,42 +193,61 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		svg := envelope(panel)
 		w := view(panel, m.Duration())
 		drawCuts(panel, w, g)
-		svg.Call("querySelector", ".warp-original").Call("setAttribute", "d", w.Original(peaks, m[len(m)-1].Source))
+		if !originalSVG.Equal(svg) || w != originalWindow {
+			svg.Call("querySelector", ".warp-original").Call("setAttribute", "d", w.Original(peaks, m[len(m)-1].Source))
+			originalSVG, originalWindow = svg, w
+		}
 		svg.Call("querySelector", ".warp-draft").Call("setAttribute", "d", w.Path(peaks, m))
 		panel.Call("querySelector", "[data-warp-earlier]").Set("disabled", w.Start == 0)
 		panel.Call("querySelector", "[data-warp-later]").Set("disabled", w.End >= m.Duration())
 		panel.Call("querySelector", "[data-warp-range]").Set("textContent", fmt.Sprintf("%.3f – %.3f s", float64(w.Start)/float64(rate), float64(w.End)/float64(rate)))
-		nodes := panel.Call("querySelectorAll", "[data-warp-pin]")
-		reuse := make(map[int64]js.Value, nodes.Length())
-		for i := 0; i < nodes.Length(); i++ {
-			node := nodes.Index(i)
-			reuse[placementTicks(node, "data-warp-pin")] = node
+		// Keep the projected state beside each control. A one-frame
+		// nudge often leaves all the other markers unchanged.
+		if !wave.Equal(lastWave) {
+			clear(markers)
+			lastWave = wave
+			nodes := wave.Call("querySelectorAll", "[data-warp-pin]")
+			for i, n := 0, nodes.Length(); i < n; i++ {
+				node := nodes.Index(i)
+				markers[placementTicks(node, "data-warp-pin")] = &marker{el: node}
+			}
 		}
 		handles := w.Handles(m, hits)
 		if hint := panel.Call("querySelector", "[data-warp-hint]"); workspacePresent(hint) {
 			hint.Set("hidden", len(handles) < warpview.MaxHandles)
 		}
 		for _, src := range handles {
-			node, exists := reuse[src]
-			if exists {
-				delete(reuse, src)
-			} else {
-				node = newPin(wave, src)
+			item := markers[src]
+			if item == nil {
+				item = &marker{el: newPin(wave, src)}
+				markers[src] = item
 			}
 			pos := m.Frame(src)
 			_, pinned := slices.BinarySearchFunc(m, src, func(p warp.Point, n int64) int { return cmp.Compare(p.Source, n) })
-			node.Call("setAttribute", "aria-pressed", strconv.FormatBool(pinned))
-			node.Set("title", fmt.Sprintf("Frame %d → %d", src, pos))
-			node.Get("style").Set("left", fmt.Sprintf("%.6f%%", 100*w.Fraction(pos)))
+			if item.window.Span() == 0 || item.pressed != pinned {
+				item.el.Call("setAttribute", "aria-pressed", strconv.FormatBool(pinned))
+			}
+			if item.window.Span() == 0 || item.position != pos {
+				item.el.Set("title", fmt.Sprintf("Frame %d → %d", src, pos))
+			}
+			if item.window != w || item.position != pos {
+				item.el.Get("style").Set("left", fmt.Sprintf("%.6f%%", 100*w.Fraction(pos)))
+			}
+			item.window, item.position, item.pressed, item.keep = w, pos, pinned, true
 		}
-		for _, node := range reuse {
-			node.Call("remove")
+		for src, item := range markers {
+			if !item.keep {
+				item.el.Call("remove")
+				delete(markers, src)
+			}
+			item.keep = false
 		}
 		if message != "" {
 			status(panel, fmt.Sprintf("%.3f seconds · %s", duration, message))
 		}
 	}
 	redraw := func(panel js.Value, data *warp.Overview) {
+		originalSVG = js.Undefined()
 		// Keep the saved waveform in the DOM for a synchronous revert.
 		if data == nil {
 			lastSVG = js.Undefined()
@@ -263,12 +288,8 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		panel.Call("setAttribute", "data-view-width", strconv.FormatInt(width, 10))
 		update(panel, m, "")
 	}
-	move := func(node js.Value, target int64, remove bool) {
+	move := func(node js.Value, m warp.Map, target int64, remove bool) {
 		panel := elClosest(node, ".clip-warp")
-		m, ok := load(panel)
-		if !ok {
-			return
-		}
 		panel.Call("removeAttribute", "data-before-snap")
 		source := placementTicks(node, "data-warp-pin")
 		m, err := m.Pin(source, target, remove)
@@ -345,7 +366,7 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		if width > 0 {
 			w := view(elClosest(pin, ".clip-warp"), m.Duration())
 			pos := start + int64(math.Round((e.Get("clientX").Float()-origin)*float64(w.Span())/width))
-			move(pin, max(w.Start, min(w.End, pos)), false)
+			move(pin, m, max(w.Start, min(w.End, pos)), false)
 		}
 	})
 	for _, name := range []string{"pointerup", "lostpointercapture", "pointercancel"} {
@@ -376,13 +397,13 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		case "ArrowRight":
 		case "Delete", "Backspace":
 			workspaceStop(e)
-			move(node, 0, true)
+			move(node, m, 0, true)
 			return
 		default:
 			return
 		}
 		workspaceStop(e)
-		move(node, m.Frame(placementTicks(node, "data-warp-pin"))+step, false)
+		move(node, m, m.Frame(placementTicks(node, "data-warp-pin"))+step, false)
 	})
 	eb.on(document, "change", func(e js.Value) {
 		input := e.Get("target")
@@ -494,24 +515,15 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 			status(panel, "Enter a strength from 0 to 100.")
 			return
 		}
-		proposal, details, err := g.Snap(m, hits, division, strength)
+		proposal, _, stats, err := g.SnapWindow(m, hits, division, strength, 0, 0)
 		if err != nil {
 			status(panel, err.Error())
 			return
 		}
-		moved, skipped := 0, 0
-		for _, h := range details {
-			if h.Status == "moved" {
-				moved++
-			}
-			if h.Status == "skipped" {
-				skipped++
-			}
-		}
-		if moved == 0 {
+		if stats.Moved == 0 {
 			proposal = m
 		}
-		update(panel, proposal, fmt.Sprintf("%d moved · %d skipped · Save warp to apply", moved, skipped))
+		update(panel, proposal, fmt.Sprintf("%d moved · %d skipped · Save warp to apply", stats.Moved, stats.Skipped))
 	})
 	return func() { closeGroup(); preview.close() }
 }
