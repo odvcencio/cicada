@@ -107,6 +107,44 @@ func TestFormatMusicalTime(t *testing.T) {
 	}
 }
 
+func TestFormatLengthRoundTripsAcrossMeterChanges(t *testing.T) {
+	m, err := seq.NewMeterMap([]seq.MeterChange{
+		{Bar: 0, Meter: seq.Meter{Beats: 3, Unit: 4}},
+		{Bar: 1, Meter: seq.Meter{Beats: 4, Unit: 4}},
+		{Bar: 4, Meter: seq.Meter{Beats: 7, Unit: 8}},
+		{Bar: 6, Meter: seq.Meter{Beats: 3, Unit: 4}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		from, ticks int64
+		want        string
+	}{
+		{0, 2880, "1bar"},
+		{0, 6720, "6720ticks"},
+		{2880, 3840, "3840ticks"},
+		{m.BarStart(4), 6720, "6720ticks"},
+		{m.BarStart(6), 5760, "2bars"},
+	} {
+		if got := FormatLength(m, tc.from, tc.ticks); got != tc.want {
+			t.Errorf("%d ticks from %d: got %q, want %q", tc.ticks, tc.from, got, tc.want)
+		}
+	}
+	for bar := range int64(8) {
+		for _, offset := range []int64{0, 1, seq.TicksPerStep} {
+			start := m.BarStart(bar) + offset
+			for n := int64(1); n <= 8; n++ {
+				ticks := m.BarsTicks(start, n)
+				text := FormatLength(m, start, ticks)
+				if got, err := notation.MusicalTicks(m, text, false); err != nil || got != ticks {
+					t.Fatalf("%d ticks from %d became %s = %d, %v", ticks, start, text, got, err)
+				}
+			}
+		}
+	}
+}
+
 func TestMoveClipChangesOnlyAt(t *testing.T) {
 	source := namedScore(t)
 	got, err := applyArrange(source, `{"kind":"moveclip","entity":"placement:intro","attick":19200}`, Options{})

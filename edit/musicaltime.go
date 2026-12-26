@@ -17,16 +17,17 @@ func FormatPosition(meterMap seq.MeterMap, tick int64) string {
 	return fmt.Sprintf("@%d.%d.%d", bar, beat, step)
 }
 
-// FormatLength spells a length that covers whole bars of the meter map, from
-// the bar holding from, as "1bar" or "<n>bars", and any other length as
-// "<n>ticks".
+// FormatLength prefers whole bars only when the literal reads back as the
+// requested duration. A bar literal uses the opening meter even after a
+// meter change, so some whole-bar selections need an exact tick count.
 func FormatLength(meterMap seq.MeterMap, from, ticks int64) string {
 	bars, whole := meterMap.WholeBars(from, ticks)
-	switch {
-	case ticks > 0 && whole && bars == 1:
-		return "1bar"
-	case ticks > 0 && whole:
-		return fmt.Sprintf("%dbars", bars)
+	first := meterMap.BarTicks(0)
+	if ticks <= 0 || !whole || ticks%first != 0 || ticks/first != bars {
+		return fmt.Sprintf("%dticks", ticks)
 	}
-	return fmt.Sprintf("%dticks", ticks)
+	if bars == 1 {
+		return "1bar"
+	}
+	return fmt.Sprintf("%dbars", bars)
 }

@@ -80,10 +80,9 @@ func TestMusicalTicksFollowsTheMeterMap(t *testing.T) {
 	}
 }
 
-// Phase 3 decides what Nbars means across a meter change. Today a bar count is
-// N times the first bar's length. In a 3/4-then-4/4 map the two bars from bar 1
-// last 2880 + 3840 = 6720 ticks, and FormatLength spells that as 2bars (the map
-// says it is two whole bars), but 2bars parses back to 2 × 2880 = 5760.
+// A bar literal uses the opening meter. In a 3/4-then-4/4 map the two
+// bars from bar 1 last 2880 + 3840 = 6720 ticks, but the literal 2bars
+// means 2 × 2880 = 5760. Edits must preserve this distinction.
 func TestPhase3BarCountsUseTheFirstBarLength(t *testing.T) {
 	m, err := seq.NewMeterMap([]seq.MeterChange{{Bar: 0, Meter: seq.Meter{Beats: 3, Unit: 4}}, {Bar: 1, Meter: seq.Meter{Beats: 4, Unit: 4}}})
 	if err != nil {
