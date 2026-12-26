@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 
+	"m31labs.dev/cicada/internal/warp"
 	"m31labs.dev/cicada/kernel/dsp/detmath"
 )
 
@@ -51,24 +52,63 @@ func Render(ctx context.Context, c Config, read Reader, write Writer) error {
 	if read == nil || write == nil {
 		return fmt.Errorf("elastic audio needs PCM readers and writers")
 	}
+	return render(ctx, c, func(ctx context.Context, i int64, l, r []float32) error { return read(ctx, i, l) }, func(ctx context.Context, i int64, l, r []float32) error { return write(ctx, i, l) }, nil, false)
+}
+
+// Warp uses a single grain position for both channels, preserving the stereo
+// image. Attack boundaries restart overlap/add at their mapped sample. Grains
+// before a boundary never read the attack early, even under compression.
+func Warp(ctx context.Context, rate int, points warp.Map, read StereoReader, write StereoWriter) error {
+	if len(points) < 2 || len(points) > warp.MaxPoints || read == nil || write == nil {
+		return fmt.Errorf("warp needs a complete map and PCM input and output")
+	}
+	c := Config{Rate: rate, SourceFrames: points[len(points)-1].Source, TargetFrames: points.Duration()}
+	identity := true
+	for _, p := range points {
+		c.Anchors = append(c.Anchors, Anchor(p))
+		identity = identity && p.Source == p.Target
+	}
+	if err := c.validate(); err != nil {
+		return err
+	}
+	var attacks []Anchor
+	if !identity {
+		hits, err := Detect(ctx, rate, c.SourceFrames, read, 1<<17)
+		if err != nil {
+			return err
+		}
+		for _, hit := range hits {
+			dst := points.Frame(hit)
+			if hit > 0 && dst > 0 && dst < c.TargetFrames {
+				attacks = append(attacks, Anchor{hit, dst})
+			}
+		}
+	}
+	return render(ctx, c, read, write, attacks, true)
+}
+
+func render(ctx context.Context, c Config, read StereoReader, write StereoWriter, attacks []Anchor, stereo bool) error {
 	identity := true
 	for _, a := range c.Anchors {
 		identity = identity && a.Source == a.Target
 	}
 	if identity {
-		block := make([]float32, 4096)
+		block, right := make([]float32, 4096), make([]float32, 4096)
 		for at := int64(0); at < c.TargetFrames; {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			n := min(int64(len(block)), c.TargetFrames-at)
-			if err := read(ctx, at, block[:n]); err != nil {
+			if err := read(ctx, at, block[:n], right[:n]); err != nil {
+				return err
+			}
+			if err := finite(right[:n]); err != nil {
 				return err
 			}
 			if err := finite(block[:n]); err != nil {
 				return err
 			}
-			if err := write(ctx, at, block[:n]); err != nil {
+			if err := write(ctx, at, block[:n], right[:n]); err != nil {
 				return err
 			}
 			at += n
@@ -79,13 +119,25 @@ func Render(ctx context.Context, c Config, read Reader, write Writer) error {
 	grain, search := 4*hop, hop
 	acc, weight := make([]float64, grain), make([]float64, grain)
 	window, cache := make([]float64, grain), make([]float32, grain+2*search)
-	output := make([]float32, hop)
+	accR, cacheR := make([]float64, grain), make([]float32, len(cache))
+	output, outputR := make([]float32, hop), make([]float32, hop)
 	for i := range window {
 		s := detmath.Sin(math.Pi * (float64(i) + .5) / float64(grain))
 		window[i] = s * s
 	}
 	anchor := 1
-	for at := int64(0); at < c.TargetFrames; at += int64(hop) {
+	boundary := Anchor{}
+	for at := int64(0); at < c.TargetFrames; {
+		if len(attacks) > 0 && at == attacks[0].Target {
+			boundary, attacks = attacks[0], attacks[1:]
+			clear(acc)
+			clear(accR)
+			clear(weight)
+		}
+		end := Anchor{c.SourceFrames, c.TargetFrames}
+		if len(attacks) > 0 {
+			end = attacks[0]
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -94,13 +146,20 @@ func Render(ctx context.Context, c Config, read Reader, write Writer) error {
 		}
 		a, b := c.Anchors[anchor-1], c.Anchors[anchor]
 		expected := a.Source + int64(math.Round(float64(at-a.Target)*float64(b.Source-a.Source)/float64(b.Target-a.Target)))
+		if at == boundary.Target {
+			expected = boundary.Source
+		}
 		base := expected - int64(search)
+		clear(cacheR)
 		clear(cache)
-		lo, hi := max(int64(0), base), min(c.SourceFrames, base+int64(len(cache)))
+		lo, hi := max(boundary.Source, base), min(end.Source, base+int64(len(cache)))
 		if hi > lo {
-			if err := read(ctx, lo, cache[lo-base:hi-base]); err != nil {
+			if err := read(ctx, lo, cache[lo-base:hi-base], cacheR[lo-base:hi-base]); err != nil {
 				return err
 			}
+		}
+		if err := finite(cacheR); err != nil {
+			return err
 		}
 		if err := finite(cache); err != nil {
 			return err
@@ -118,16 +177,26 @@ func Render(ctx context.Context, c Config, read Reader, write Writer) error {
 				dot += float64(x * y)
 				x2 += float64(x * x)
 				y2 += float64(y * y)
+				if stereo {
+					x, y = accR[j]/weight[j], float64(cacheR[start+j])
+					dot += float64(x * y)
+					x2 += float64(x * x)
+					y2 += float64(y * y)
+				}
 			}
 			if x2*y2 < 1e-18 {
 				return -math.Abs(float64(start-search)) / float64(search)
 			}
 			return dot/math.Sqrt(x2*y2) - .001*math.Abs(float64(start-search))/float64(search)
 		}
-		if at > 0 {
+		minimum := boundary.Source
+		if stereo {
+			minimum++
+		}
+		if at > boundary.Target {
 			step := max(1, c.Rate/3000)
 			for start := 0; start <= 2*search; start += step {
-				if base+int64(start) < 0 || base+int64(start) >= c.SourceFrames {
+				if base+int64(start) < minimum || base+int64(start) >= end.Source {
 					continue
 				}
 				if v := score(start); v > bestScore {
@@ -136,7 +205,7 @@ func Render(ctx context.Context, c Config, read Reader, write Writer) error {
 			}
 			center := best
 			for start := max(0, center-step); start <= min(2*search, center+step); start++ {
-				if base+int64(start) < 0 || base+int64(start) >= c.SourceFrames {
+				if base+int64(start) < minimum || base+int64(start) >= end.Source {
 					continue
 				}
 				if v := score(start); v > bestScore {
@@ -146,15 +215,20 @@ func Render(ctx context.Context, c Config, read Reader, write Writer) error {
 		}
 		for j, w := range window {
 			acc[j] += float64(float64(cache[best+j]) * w)
+			accR[j] += float64(float64(cacheR[best+j]) * w)
 			weight[j] += w
 		}
-		n := int(min(int64(hop), c.TargetFrames-at))
+		n := int(min(int64(hop), end.Target-at))
 		for j := 0; j < n; j++ {
 			output[j] = float32(acc[j] / weight[j])
+			outputR[j] = float32(accR[j] / weight[j])
 		}
-		if err := write(ctx, at, output[:n]); err != nil {
+		if err := write(ctx, at, output[:n], outputR[:n]); err != nil {
 			return err
 		}
+		at += int64(n)
+		copy(accR, accR[hop:])
+		clear(accR[grain-hop:])
 		copy(acc, acc[hop:])
 		clear(acc[grain-hop:])
 		copy(weight, weight[hop:])
