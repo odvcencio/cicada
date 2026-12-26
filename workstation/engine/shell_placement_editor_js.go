@@ -21,7 +21,9 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value, fields *pl
 			node.Set("textContent", message)
 		}
 	}
-	blocked := func() bool {
+	// Browsing from the list never replaces a placement form. Leave
+	// other editor drafts, pending actions and performance guards intact.
+	placementBlocked := func(browsing bool) bool {
 		reason := ""
 		arrange := root.Call("querySelector", "#view-panel-arrange")
 		switch {
@@ -33,7 +35,8 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value, fields *pl
 			reason = "Saving changes. Wait before editing another placement."
 		case workspaceAttr(document.Get("documentElement"), "data-gosx-navigation-state") == "pending":
 			reason = "Opening the workspace. Wait before editing a placement."
-		case hasUnsavedWork():
+		case hasEngineUnsavedWork(), !browsing && controlsDirty(),
+			browsing && editedControlsDiffer(root, "[data-edited]:not([data-placement-compact] [data-placement-inspector] *)"):
 			reason = "Save or discard unsaved edits before changing or opening placements."
 			heldLiveNotes.Range(func(_, check any) bool {
 				if check.(func() bool)() {
@@ -49,6 +52,7 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value, fields *pl
 		}
 		return false
 	}
+	blocked := func() bool { return placementBlocked(false) }
 	// Both surfaces select by the same authored placement identity.
 	u := &placementEditorUI{status: status, blocked: blocked, selectPlacement: func(block js.Value) { selectPlacement(root, block) }}
 	u.owned = func(node js.Value) bool {
@@ -202,8 +206,18 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value, fields *pl
 		bindings = append(bindings, workspaceEvent{target, name, callback})
 	}
 	listen := func(name string, fn func(js.Value)) { listenTo(document, name, fn) }
+	var browser placementBrowser
+	listen("input", func(event js.Value) {
+		target := event.Get("target")
+		if u.owned(target) && domHas(target, "data-placement-filter") {
+			browser.show(target.Call("closest", ".placement-list"), 0)
+		}
+	})
 	listen("toggle", func(event js.Value) {
 		inspector := event.Get("target")
+		if u.owned(inspector) && inspector.Get("open").Truthy() && inspector.Call("matches", ".placement-list").Bool() {
+			browser.show(inspector, 0)
+		}
 		if workspaceAttr(inspector, "data-placement-inspector") != "" && inspector.Get("open").Bool() && u.owned(inspector) && workspacePresent(deferredPlacement(inspector)) {
 			go fields.load(inspector)
 		}
@@ -265,6 +279,32 @@ func bindShellPlacementEditor(host enginewasm.Context, root js.Value, fields *pl
 	listen("click", func(event js.Value) {
 		u.placementViewChanged(event)
 		target := event.Get("target")
+		if u.owned(target) {
+			if step := workspaceAttr(target, "data-placement-page"); step != "" {
+				workspaceStop(event)
+				direction := 1
+				if step == "previous" {
+					direction = -1
+				}
+				browser.show(target.Call("closest", ".placement-list"), direction)
+				return
+			}
+			if id := workspaceAttr(target, "data-placement-choose"); id != "" {
+				workspaceStop(event)
+				if block := placementBlockFor(root, id); workspacePresent(block) && !placementBlocked(true) {
+					selectPlacement(root, block)
+					inspector := placementInspector(root, id)
+					if !workspacePresent(inspector) {
+						status(missingPlacement)
+						return
+					}
+					summary := inspector.Call("querySelector", "summary")
+					summary.Call("focus", map[string]any{"preventScroll": true})
+					summary.Call("scrollIntoView", map[string]any{"block": "start", "inline": "nearest"})
+				}
+				return
+			}
+		}
 		if u.dragClick && workspacePresent(target) && target.Get("closest").Type() == js.TypeFunction && workspacePresent(target.Call("closest", "[data-placement-block]")) {
 			u.dragClick = false
 			workspaceStop(event)

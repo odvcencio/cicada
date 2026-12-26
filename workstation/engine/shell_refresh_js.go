@@ -125,7 +125,11 @@ func controlsDirty() bool {
 	if root.IsNull() {
 		return false
 	}
-	controls := root.Call("querySelectorAll", "[data-edited]")
+	return editedControlsDiffer(root, "[data-edited]")
+}
+
+func editedControlsDiffer(root js.Value, selector string) bool {
+	controls := root.Call("querySelectorAll", selector)
 	for i := 0; i < controls.Length(); i++ {
 		if control := controls.Index(i); controlValue(control) != baselineValue(control) {
 			return true

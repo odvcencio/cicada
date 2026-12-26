@@ -167,6 +167,12 @@ main { padding:24px 28px; }
 .placement-block [data-placement-resize] { position:absolute; right:0; top:0; width:16px; height:100%; padding:0; min-height:0; border:0; border-left:1px solid var(--clip-edge); border-radius:0 4px 4px 0; background:transparent; color:var(--mint); cursor:ew-resize; touch-action:none; }
 #cicada-workspace:not([data-workspace-reactive=ready]) [data-placement-resize] { display:none; }
 .placement-editors { margin:16px 0; }
+.placement-search { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0; }
+.placement-search input { flex:1 0 180px; max-width:100%; }
+.placement-search [role=status] { font-variant-numeric:tabular-nums; padding:0 4px; color:var(--muted); }
+.placement-search + .grid-scroll { max-height:min(45dvh,32rem); overscroll-behavior:contain; }
+.placement-search + .grid-scroll thead { position:sticky; top:0; background:var(--raised); z-index:1; }
+.placement-list [data-placement-choose] { padding:2px 4px; background:transparent; color:var(--mint); border-color:transparent; text-align:left; }
 .placement-inspector { border-top:1px solid var(--border); padding:9px 0; }
 .placement-inspector > summary { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px 20px; cursor:pointer; font-size:13px; }
 .placement-inspector > summary strong { color:var(--mint); }

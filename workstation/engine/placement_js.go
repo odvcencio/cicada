@@ -94,6 +94,7 @@ func selectPlacement(root, block js.Value) {
 	if workspacePresent(selected) && !selected.Get("open").Bool() {
 		selected.Set("open", true)
 	}
+	trimPlacementInspectors(selected)
 }
 
 // Placement inspector IDs are rendered from the authored placement ID.
@@ -102,7 +103,7 @@ func placementInspector(root js.Value, id string) js.Value {
 	if workspacePresent(inspector) && root.Call("contains", inspector).Bool() && workspaceAttr(inspector, "data-placement-inspector") == id {
 		return inspector
 	}
-	return js.Undefined()
+	return mountPlacementInspector(root, id)
 }
 
 func (u *placementEditorUI) placementPointerDown(event js.Value) {

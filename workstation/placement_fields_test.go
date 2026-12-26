@@ -3,12 +3,14 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 
 	"m31labs.dev/cicada/project"
+	"m31labs.dev/cicada/workstation/internal/placementlist"
 )
 
 func TestShellPlacementFieldsLoadOneInspectorAtTheCurrentRevision(t *testing.T) {
@@ -86,5 +88,51 @@ func TestShellPlacementFieldsLoadOneInspectorAtTheCurrentRevision(t *testing.T) 
 	}
 	if len(*edits) != 0 {
 		t.Fatal("loading an inspector wrote a score edit")
+	}
+}
+
+func TestCompactPlacementIndexUsesTheTimelineOrderAndProjectLinks(t *testing.T) {
+	v := benchmarkArrangement(2, 64, false)
+	p := v.Project
+	p.Tracks[1].Kind = "audio"
+	p.Clips = []project.Clip{{Name: "take", EndFrame: 48000}}
+	for i := 64; i < 128; i++ {
+		p.Arrange.Placements[i].Content = "take"
+	}
+	address, client, edits := testAppWorkspace(t, &v)
+	body := getPage(t, client, address+"/studio?tab=arrange&placement=place1-49")
+	if strings.Count(body, "data-placement-inspector=") != 1 || !strings.Contains(body, `data-placement-inspector="place1-49"`) || strings.Contains(body, "data-placement-deferred") || strings.Contains(body, "data-placement-id=") {
+		t.Fatal("expected only the current inspector and no closed table rows")
+	}
+	_, after, ok := strings.Cut(body, "<template data-placement-rows")
+	if !ok {
+		t.Fatal("no placement index")
+	}
+	_, after, _ = strings.Cut(after, ">")
+	encoded, _, _ := strings.Cut(after, "</template>")
+	var rows []placementlist.Row
+	if err := json.Unmarshal([]byte(html.UnescapeString(encoded)), &rows); err != nil || len(rows) != 128 {
+		t.Fatalf("rows %d: %v", len(rows), err)
+	}
+	for i, row := range rows {
+		name := fmt.Sprintf("place%d-%d", i%2, i/2)
+		if row[placementlist.ID] != name || row[placementlist.Length] != "240 ticks" || !strings.Contains(body, fmt.Sprintf(`id="studio-placement-block-%s" data-placement-index="%d"`, name, i)) {
+			t.Fatalf("row %d = %#v", i, row)
+		}
+		dest, err := url.Parse(row[placementlist.Source])
+		if err != nil || dest.Path != "/studio" || dest.Query().Get("tab") != "arrange" {
+			t.Fatalf("wrong shell link at %s: %+v", name, row)
+		}
+		if i%2 == 0 {
+			edit, err := url.Parse(row[placementlist.Pattern])
+			if err != nil || edit.Query().Get("placement") != name || edit.Query().Get("track") != "track0" {
+				t.Fatalf("lost pattern context: %#v", row)
+			}
+		} else if row[placementlist.Pattern] != "" || dest.Query().Get("reveal") != "takes" || dest.Query().Get("clip") != "take" {
+			t.Fatalf("wrong audio context: %#v", row)
+		}
+	}
+	if len(*edits) != 0 {
+		t.Fatal("listing placements edited the project")
 	}
 }

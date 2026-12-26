@@ -329,33 +329,9 @@ func (s *studioApp) placementArrangement(ctx *server.Context, v workspace, csrf,
 			}
 		}
 	}
-	tracks := map[string]string{}
-	for _, track := range p.Tracks {
-		tracks[track.ID] = track.Kind
-	}
 	var end int64
-	var rows []gosx.Node
 	for _, placement := range placements {
 		end = max(end, placement.AtTick+placement.LengthTicks)
-		href := patternURL(placement.Content, 1, "", "")
-		if tracks[placement.Track] == "audio" {
-			href = "/?panel=takes&clip=" + url.QueryEscape(placement.Content)
-		}
-		length := fmt.Sprintf("%d ticks", placement.LengthTicks)
-		if bars, whole := meterMap.WholeBars(placement.AtTick, placement.LengthTicks); whole {
-			length = fmt.Sprintf("%d bars", bars)
-		}
-		rows = append(rows, gosx.El("tr", gosx.Attrs(gosx.Attr("data-placement-id", placement.ID)),
-			gosx.El("th", gosx.Attrs(gosx.Attr("scope", "row")), gosx.Text(placement.ID)),
-			gosx.El("td", gosx.Text(placement.Track)),
-			gosx.El("td", gosx.El("a", gosx.Attrs(gosx.Attr("href", href)), gosx.Text(placement.Content))),
-			gosx.El("td", gosx.Text(placementPosition(meterMap, placement.AtTick))),
-			gosx.El("td", gosx.Text(placementPosition(meterMap, placement.AtTick+placement.LengthTicks))),
-			gosx.El("td", gosx.Text(length))))
-	}
-	var headers []gosx.Node
-	for _, label := range []string{"Placement", "Track", "Pattern or clip", "Start", "End", "Length"} {
-		headers = append(headers, gosx.El("th", gosx.Attrs(gosx.Attr("scope", "col")), gosx.Text(label)))
 	}
 	sections := p.Arrange.Sections(end)
 	var labels []string
@@ -383,7 +359,7 @@ func (s *studioApp) placementArrangement(ctx *server.Context, v workspace, csrf,
 		s.sessionListening(v, csrf, selected, end, sections),
 		gosx.El("p", gosx.Attrs(gosx.Attr("class", "muted")), gosx.Text("Select a block to edit it. Drag to move or drag its right edge to resize. Arrow keys use the selected snap step. End is exclusive.")),
 		s.placementEditors(ctx, v, csrf, placements, selected, end),
-		gosx.El("details", gosx.Attrs(gosx.Attr("class", "placement-list")), gosx.El("summary", gosx.Text("Placement list")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "grid-scroll")), gosx.El("table", gosx.Attrs(gosx.Attr("aria-label", "Named placement timeline")), gosx.El("thead", gosx.El("tr", gosx.Fragment(headers...))), gosx.El("tbody", gosx.Fragment(rows...))))),
+		placementList(ctx, p, placements),
 		gosx.El("details", gosx.Attrs(gosx.Attr("class", "pattern-management")), gosx.El("summary", gosx.Text("Project settings")), gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-fields")), settings)))
 }
 

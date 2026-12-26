@@ -32,7 +32,7 @@ ${rows.join('\n')}
   process.exit(0);
 }
 
-test('closed inspectors load once, keep drafts, and never submit stale or canceled gestures', {timeout:100000},async t=>{
+test('closed inspectors load once, keep drafts, and never submit stale or canceled gestures', {timeout:150000},async t=>{
   const base=process.env.CICADA_STUDIO_URL;
   assert.equal(new URL(base).hostname,'127.0.0.1');
   const {chromium}=require(process.env.CICADA_PLAYWRIGHT_MODULE || 'playwright');
@@ -85,10 +85,10 @@ test('closed inspectors load once, keep drafts, and never submit stale or cancel
   await open();
   const original=(await state()).source;
   assert.ok(original.startsWith(marker));
-  const undo=async()=>{
+  const undo=async(expected=original)=>{
     const before=await revision();
     await page.locator('#undo-form button').click();
-    assert.equal(await changed(before),original,'one Undo must restore the exact score');
+    assert.equal(await changed(before),expected,'one Undo must restore the exact score');
   };
   assert.equal(await page.locator('[data-placement-deferred]').count(),40);
   assert.equal(await page.locator('[data-placement-command=duplicate]').count(),1);
@@ -167,4 +167,74 @@ test('closed inspectors load once, keep drafts, and never submit stale or cancel
   await undo();
   assert.deepEqual(errors,[]);
   t.diagnostic('Inspector reads '+reads.join(', ')+'. Saved actions '+writes.join(', '));
+
+  await t.test('find a distant clip, preserve dirty controls and edit once on a compact timeline', async()=>{
+    const more=Array.from({length:216},(_,i)=>'  place cut'+(i+40)+' bass pulse { at = '+(i+40)*1920+'ticks length = 960ticks }');
+    const large=original.replace('  place mic',more.join('\n')+'\n  place mic');
+    const current=await state();
+    assert.equal(current.source,original);
+    const saved=await page.request.post(new URL('/__actions/source',base).href,{
+      form:{csrf_token:await page.locator('input[name=csrf_token]').first().inputValue(),
+        revision:current.revision,generation:await page.locator('#undo-form input[name=generation]').inputValue(),
+        source_revision:await page.locator('#undo-form input[name=source_revision]').inputValue(),
+        content:large,__gosx_return_to:'/studio?tab=arrange'},
+      maxRedirects:0
+    });
+    assert.equal(saved.status(),303);
+    await open();
+    assert.equal((await state()).source,large);
+    reads.length=0;
+    writes.length=0;
+    const list=page.locator('#arrangement .placement-list');
+    assert.equal(await page.locator('[data-placement-block]').count(),257);
+    assert.equal(await page.locator('[data-placement-inspector]').count(),1);
+    assert.equal(await list.locator('tbody tr').count(),0);
+    await list.locator('summary').click();
+    const search=list.getByRole('searchbox',{name:'Filter placements'});
+    await list.locator('tbody tr').first().waitFor();
+    const count=list.locator('[data-placement-count]');
+    assert.equal(await count.textContent(),'1–32 of 257');
+    await list.getByRole('button',{name:'Next',exact:true}).click();
+    assert.equal(await count.textContent(),'33–64 of 257');
+    assert.equal(await list.locator('tbody tr').count(),32);
+    await search.fill('VOICE');
+    assert.equal(await count.textContent(),'1–1 of 1');
+    assert.equal(new URL(await list.getByRole('link',{name:'recording'}).getAttribute('href'),base).searchParams.get('reveal'),'takes');
+    await search.fill('pulse');
+    assert.equal(await count.textContent(),'1–32 of 256');
+    await search.fill('absent');
+    assert.equal(await count.textContent(),'No matching placements');
+    await search.fill('cut24');
+    assert.equal(await search.getAttribute('data-edited'),null,'search cannot block the edit queue');
+    assert.deepEqual(reads,[]);
+    const pick=async(id:string)=>{
+      await list.getByRole('button',{name:id,exact:true}).click();
+      await details(id).locator('select[name=track]').waitFor();
+      assert.equal(await block(id).getAttribute('data-placement-selected'),'true');
+      assert.equal(new URL(page.url()).searchParams.get('placement'),id);
+    };
+    await pick('cut240');
+    const length=details('cut240').locator('form').first().locator('[name=length]');
+    await length.fill('700ticks');
+    for(let n=241;n<=247;n++)await pick('cut'+n);
+    assert.ok(await page.locator('[data-placement-inspector]').count()<=4,'inspector cache is bounded');
+    assert.ok(await details('cut240').locator(':scope > summary').isVisible(),'draft stays reachable');
+    await pick('cut240');
+    assert.equal(await length.inputValue(),'700ticks','pinned inspector kept its draft');
+    assert.equal(reads.filter(id=>id==='cut240').length,1);
+    assert.deepEqual(writes,[]);
+    await length.fill(await length.evaluate(el=>el.defaultValue));
+    const prev=await revision();
+    await block('cut255').locator('.placement-select').press('ArrowRight');
+    assert.notEqual(await changed(prev),large);
+    assert.equal(await block('cut255').getAttribute('data-placement-at'),String(255*1920+240));
+    assert.deepEqual(writes,['/__actions/arrange']);
+    await undo(large);
+    const start=await revision();
+    await block('mic').locator('[data-clip-handle=gainDB]').press('ArrowDown');
+    assert.notEqual(await changed(start),large);
+    assert.ok(Number(await block('mic').getAttribute('data-clip-gain-db'))<0);
+    await undo(large);
+    assert.deepEqual(errors,[]);
+  });
 });

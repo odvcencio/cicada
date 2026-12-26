@@ -8,6 +8,7 @@ import (
 
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/project"
+	"m31labs.dev/cicada/workstation/internal/placementlist"
 	"m31labs.dev/cicada/workstation/ui"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/server"
@@ -124,6 +125,9 @@ func (s *studioApp) placementTimeline(v workspace, csrf string, placements []pro
 				gosx.Attr("data-placement-kind", track.Kind), gosx.Attr("data-placement-track", placement.Track), gosx.Attr("data-placement-content", placement.Content), gosx.Attr("data-placement-length", strconv.FormatInt(placement.LengthTicks, 10)),
 				gosx.Attr("data-placement-selected", strconv.FormatBool(placement.ID == selected)),
 				gosx.Attr("style", fmt.Sprintf("left:%s;width:%s;top:%dpx", position(placement.AtTick), position(placement.LengthTicks), 8+lane*68)))
+			if len(placements) > placementlist.MaxInline {
+				blockAttrs = append(blockAttrs, gosx.Attr("id", "studio-placement-block-"+placement.ID), gosx.Attr("data-placement-index", strconv.Itoa(i)))
+			}
 			if track.Kind == "audio" {
 				var extraAttrs gosx.AttrList
 				if audio == nil {
@@ -204,9 +208,13 @@ func (c placementCatalog) newName(base string) string {
 	return name
 }
 
-func (c placementCatalog) openLink(placement project.Placement) gosx.Node {
+func placementPatternLink(placement project.Placement) string {
 	contentURL := patternContextURL(patternURL(placement.Content, 1, "", ""), placement.Track, "")
-	contentURL += "&placement=" + url.QueryEscape(placement.ID)
+	return contentURL + "&placement=" + url.QueryEscape(placement.ID)
+}
+
+func (c placementCatalog) openLink(placement project.Placement) gosx.Node {
+	contentURL := placementPatternLink(placement)
 	attrs := gosx.Attrs(gosx.Attr("href", contentURL), gosx.BoolAttr("data-placement-open"))
 	if c.kinds[placement.Track] == "audio" {
 		attrs = gosx.Attrs(gosx.Attr("href", "/?panel=takes&clip="+url.QueryEscape(placement.Content)))
@@ -321,8 +329,17 @@ func (s *studioApp) placementEditors(ctx *server.Context, v workspace, csrf stri
 		// a fresh inspector if its source or a project dependency changes.
 		list = append(list, gosx.Attr("data-placement-source", v.SourceRevision), gosx.Attr("data-placement-project", v.ProjectRevision))
 	}
-	editors := make([]gosx.Node, 0, len(placements))
+	compact := deferred && len(placements) > placementlist.MaxInline
+	count := len(placements)
+	if compact {
+		count = 1
+		list = append(list, gosx.BoolAttr("data-placement-compact"))
+	}
+	editors := make([]gosx.Node, 0, count)
 	for _, placement := range placements {
+		if compact && placement.ID != selected {
+			continue
+		}
 		attrs := gosx.Attrs(gosx.Attr("class", "placement-inspector"), gosx.Attr("data-placement-inspector", placement.ID), gosx.Attr("id", "placement-"+placement.ID))
 		if placement.ID == selected {
 			attrs = append(attrs, gosx.BoolAttr("open"))

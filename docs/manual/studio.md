@@ -292,9 +292,15 @@ bars, note divisions, or ticks, such as `4bars`, `1/8`, or `320ticks`.
 keep arrangement work in Arrange. At least one placement must remain.
 Overlapping pattern placements, incompatible content, and stale writes are
 rejected without changing the score; audio placements may overlap. Every edit
-supports Undo. The **Placement list** shows exact starts and exclusive ends;
-sub-sixteenth boundaries retain their exact ticks. Content links open the
-pattern or clip editor. Returning from Score reads the current saved project.
+supports Undo.
+
+Open **Placement list** to see exact starts and exclusive ends. Boundaries
+between sixteenth notes show their exact ticks. In arrangements with more
+than 96 placements, filter by placement name, track, pattern or clip. Use
+**Previous** and **Next** to move through 32 results at a time. Choose a
+placement name to bring its controls into view. A placement with an unsaved
+field stays available while you inspect another one. Choose a pattern or
+clip name to open its editor. Returning from Code reads the saved project.
 
 Open **Split placement** in the placement inspector. For step and performed-note
 patterns, choose a pattern-length boundary strictly between the start and end.
