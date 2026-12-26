@@ -162,9 +162,10 @@ every Studio surface.
 1. In Arrange, open an audio placement and choose **Warp audio**. For an
    unplaced clip, open **Audio tracks and clips** in Takes. Analysis reads
    the trimmed region in playback order, including reverse.
-2. Drag an attack marker, or focus it and press Left or Right to move it
-   by 1 ms. Hold Shift for one frame. Delete releases a pin. The original
-   waveform stays in place so you can see how far each marker moved.
+2. Drag an attack marker or double-click the waveform to add your own.
+   With a marker selected, press Left or Right to move it by 1 ms. Hold
+   Shift for one frame. Delete releases a pin. The green waveform follows
+   the draft timing. The gray waveform shows the original region.
 3. To align several hits, set **Grid** and **Strength** and choose
    **Preview snap**. The grid starts at the clip start and uses the initial
    song tempo. Pinned markers stay put. A skipped hit follows the line
@@ -2146,8 +2147,9 @@ disabled, restore the recording's tempo map before combining mismatched takes.
 Elastic processing runs outside the audio callback and supports mono vocal
 prints at 8–192 kHz and half to double duration within the same frame limit as ordinary comps. It is intended
 for vocal timing; extreme stretching, dense polyphonic material, and transient
-percussion need listening checks. Per-syllable warp markers and pitch correction
-are not included.
+percussion need listening checks. For manual timing changes, open
+[Warp audio](#warp-audio-and-split-at-attacks) on the printed clip. The
+warp map controls timing only. It does not correct pitch.
 
 A scene-based song becomes ordinary arrangement placements on its first vocal
 selection. Explicit part starts and **Keep** continuity carry over, and block

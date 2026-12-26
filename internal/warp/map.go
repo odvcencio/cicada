@@ -60,17 +60,29 @@ func (m Map) String() string {
 func (m Map) Duration() int64 { return m[len(m)-1].Target }
 
 // Frame rounds to the nearest output frame.
-func (m Map) Frame(source int64) int64 {
+func (m Map) Frame(source int64) int64 { return m.interpolate(source, false) }
+
+// Source rounds an output position to the nearest source frame.
+func (m Map) Source(target int64) int64 { return m.interpolate(target, true) }
+
+func (m Map) interpolate(source int64, inverse bool) int64 {
+	point := func(i int) Point {
+		p := m[i]
+		if inverse {
+			return Point{p.Target, p.Source}
+		}
+		return p
+	}
 	lo, hi := 0, len(m)-1
 	for hi-lo > 1 {
 		i := (lo + hi) / 2
-		if source < m[i].Source {
+		if source < point(i).Source {
 			hi = i
 		} else {
 			lo = i
 		}
 	}
-	a, b := m[lo], m[hi]
+	a, b := point(lo), point(hi)
 	ds, dt := b.Source-a.Source, b.Target-a.Target
 	if source <= a.Source {
 		return a.Target
@@ -78,9 +90,14 @@ func (m Map) Frame(source int64) int64 {
 	if source >= b.Source {
 		return b.Target
 	}
+	return a.Target + scale(source-a.Source, dt, ds)
+}
+
+// scale rounds position * target / length to the nearest frame.
+func scale(position, target, length int64) int64 {
 	// A long source interval can overflow int64 on multiplication.
-	high, low := bits.Mul64(uint64(source-a.Source), uint64(dt))
-	low, carry := bits.Add64(low, uint64(ds/2), 0)
-	delta, _ := bits.Div64(high+carry, low, uint64(ds))
-	return a.Target + int64(delta)
+	high, low := bits.Mul64(uint64(position), uint64(target))
+	low, carry := bits.Add64(low, uint64(length/2), 0)
+	delta, _ := bits.Div64(high+carry, low, uint64(length))
+	return int64(delta)
 }

@@ -10,6 +10,7 @@ import (
 
 	"m31labs.dev/cicada/internal/warp"
 	"m31labs.dev/cicada/project"
+	"m31labs.dev/cicada/workstation/internal/warpview"
 	"m31labs.dev/cicada/workstation/ui"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/server"
@@ -68,13 +69,11 @@ func (s *studioApp) clipWarpEditor(ctx *server.Context, v workspace, csrf string
 	}
 	slices.Sort(sources)
 	sources = slices.Compact(sources)
-	var peakPath strings.Builder
-	for i, p := range data.Peaks {
-		size := max(0.5, min(37.0, float64(p)*41))
-		x := float64(i) * 1000 / float64(len(data.Peaks))
-		fmt.Fprintf(&peakPath, "M%.2f %.2fv%.2f", x, 50-size, 2*size)
-	}
-	nodes := []gosx.Node{gosx.El("svg", gosx.Attrs(gosx.Attr("viewBox", "0 0 1000 100"), gosx.Attr("preserveAspectRatio", "none"), gosx.Attr("aria-hidden", "true")), gosx.El("path", gosx.Attrs(gosx.Attr("d", peakPath.String()))))}
+	peaks := warpview.Peaks(data.Peaks)
+	original, _ := warp.Parse("", frames)
+	nodes := []gosx.Node{gosx.El("svg", gosx.Attrs(gosx.Attr("viewBox", "0 0 1000 100"), gosx.Attr("preserveAspectRatio", "none"), gosx.Attr("aria-hidden", "true"), gosx.Attr("data-envelope", peaks)),
+		gosx.El("path", gosx.Attrs(gosx.Attr("class", "warp-original"), gosx.Attr("d", warpview.Path(peaks, original)))),
+		gosx.El("path", gosx.Attrs(gosx.Attr("class", "warp-draft"), gosx.Attr("d", warpview.Path(peaks, m)))))}
 	// The precise map remains editable when many attacks share a screen pixel.
 	for i, src := range sources {
 		if i >= 256 {
@@ -126,7 +125,7 @@ func (s *studioApp) clipWarpEditor(ctx *server.Context, v workspace, csrf string
 	return gosx.El("section", gosx.Attrs(gosx.Attr("id", "clip-warp"), gosx.Attr("class", "clip-warp"), gosx.Attr("data-frames", format(frames)), gosx.Attr("data-rate", strconv.Itoa(data.Rate)), gosx.Attr("data-tempo", strconv.Itoa(tempo)), gosx.Attr("data-hits", strings.Join(detected, ","))),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "warp-heading")), gosx.El("strong", gosx.Text("Warp · "+c.Name)), gosx.El("span", gosx.Text(info)), gosx.El("a", gosx.Attrs(gosx.Attr("href", target)), gosx.Text("Close"))),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "warp-wave")), gosx.Fragment(nodes...)),
-		gosx.El("p", gosx.Text("Drag a marker or use ← → to move it by 1 ms. Delete releases a pin. The waveform shows the original region.")),
+		gosx.El("p", gosx.Text("Double-click to pin. Drag or use ← → to move 1 ms. Shift moves one frame. Delete releases a pin. Gray shows the original.")),
 		gosx.El("div", gosx.Attrs(gosx.Attr("class", "warp-tools")),
 			field("Grid", selectInput("warpGrid", "1/8", []string{"1/1", "1/2", "1/4", "1/8", "1/16", "1/32"})),
 			field("Strength (%)", wholeInput("warpStrength", 100, 0, 100)), button("snap", "Preview snap"),

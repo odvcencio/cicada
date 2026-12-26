@@ -68,7 +68,23 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await marker.press('Delete');
     await button('Preview snap').click();
     assert.equal(await map.inputValue(),'10400:12000,24200:24000,34000:36000,48000:48000');
+    const wave=panel.locator('.warp-wave');
+    const shape=(kind:string)=>wave.locator(kind).getAttribute('d');
+    assert.notEqual(await shape('.warp-draft'),await shape('.warp-original'));
     await capture('snap',panel);
+    // Double-click at target 18000 after stretching. The source is halfway
+    // between pins 10400 and 24200, so the new marker belongs near 17300.
+    const box2=await wave.boundingBox();
+    await wave.dblclick({position:{x:box2.width*.375,y:58}});
+    const pin=wave.locator('.warp-pin:focus');
+    const manual=Number(await pin.getAttribute('data-warp-pin'));
+    assert.ok(Math.abs(manual-17300)<120);
+    const target=Number((await map.inputValue()).split(',')[1].split(':')[1]);
+    await pin.press('Shift+ArrowRight');
+    assert.ok((await map.inputValue()).includes(manual+':'+(target+1)+','));
+    await pin.press('Delete');
+    assert.equal(await wave.locator('[data-warp-pin]').count(),3);
+    assert.equal(await map.inputValue(),'10400:12000,24200:24000,34000:36000,48000:48000');
     await panel.locator('[name=warpBeats]').fill('2.5');
     await button('Fit length').click();
     const proposed='10400:15000,24200:30000,34000:45000,48000:60000';
@@ -83,6 +99,7 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await waitForSource(s=>s.includes('warp = "'+proposed+'"'));
     await open('&warp=pulse');
     assert.equal(await map.inputValue(),proposed);
+    await capture('reopened',panel);
     await page.setViewportSize({width:1040,height:820});
     await capture('saved',panel);
     assert.ok(await panel.evaluate((el:HTMLElement)=>el.scrollWidth<=el.clientWidth+1));
