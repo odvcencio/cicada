@@ -1,0 +1,52 @@
+package elastic
+
+import (
+	"math"
+	"testing"
+)
+
+func TestOverlapKeepsOrder(t *testing.T) {
+	for _, h := range []int{80, 441, 480, 1920} {
+		window := make([]float64, 4*h)
+		ref := make([]float64, 4*h)
+		got := make([]float64, 4*h)
+		in := make([]float32, 4*h)
+		for i := range window {
+			window[i] = float64((i*71)%1400) / 1400
+		}
+		for k := range 7 {
+			for i := range in {
+				in[i] = float32(((i+941*k)*93)%911-455) / 400
+				if i%71 == 0 {
+					in[i] = math.Float32frombits(1 << 31)
+				}
+				if i%37 == 0 {
+					in[i] = math.MaxFloat32
+				}
+				ref[i] += float64(float64(in[i]) * window[i])
+			}
+			for i := range got[3*h:] {
+				got[3*h+i] = math.NaN()
+			}
+			if !overlap(got, in, window) {
+				t.Fatal("finite input refused")
+			}
+			for i, v := range ref {
+				if math.Float64bits(v) != math.Float64bits(got[(i+3*h)%(4*h)]) {
+					t.Fatalf("hop %d, grain %d, frame %d: %.17g, want %.17g", h, k, i, got[(i+3*h)%(4*h)], v)
+				}
+			}
+			copy(ref, ref[h:])
+			clear(ref[3*h:])
+		}
+		for _, v := range []float64{math.Inf(1), math.Inf(-1), math.NaN()} {
+			for _, i := range []int{0, h - 1, h, 2 * h, 3 * h, len(in) - 1} {
+				in[i] = float32(v)
+				if overlap(got, in, window) {
+					t.Fatalf("accepted %v at %d", v, i)
+				}
+				in[i] = 0
+			}
+		}
+	}
+}

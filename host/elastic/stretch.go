@@ -175,9 +175,8 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 			minimum++
 		}
 		if at > boundary.Target {
-			// Normalize once per grain. The last hop of each accumulator is
-			// empty after the shift, so it can hold the strided reference
-			// without a second buffer. Clear it again before overlap-add.
+			// The last hop holds the previous output. Reuse it for the
+			// normalized reference until overlap emits the next block.
 			ref := prepareReference(acc, accR, weight, hop, stereo)
 			scan := func(lo, hi, step int) {
 				for start := max(0, lo); start <= min(2*search, hi); start += step {
@@ -198,12 +197,12 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 				scan(0, 2*search, step)
 			}
 			scan(best-step, best+step, 1)
-			clear(ref.l)
-			clear(ref.r)
 		}
 		// Only the guide needs a search. Each follower reads exactly
 		// the chosen grain with the same zero padding at both ends.
-		addGrain(acc, accR, cache[best:], cacheR[best:], window)
+		if !overlap(acc, cache[best:], window) || !overlap(accR, cacheR[best:], window) {
+			return fmt.Errorf("elastic source contains non-finite PCM")
+		}
 		for j, w := range window {
 			weight[j] += w
 		}
@@ -225,19 +224,15 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 				if err := t.Read(ctx, lo, l[lo-pos:hi-pos], r[lo-pos:hi-pos]); err != nil {
 					return err
 				}
-				if err := finite(l); err != nil {
-					return err
-				}
-				if err := finite(r); err != nil {
-					return err
-				}
 			}
-			addGrain(samples[i*2*grain:][:grain], samples[(i*2+1)*grain:][:grain], l, r, window)
+			if !overlap(samples[i*2*grain:][:grain], l, window) || !overlap(samples[(i*2+1)*grain:][:grain], r, window) {
+				return fmt.Errorf("elastic source contains non-finite PCM")
+			}
 		}
 		n := int(min(int64(hop), end.Target-at, limit-at))
 		skip := int(min(int64(n), max(0, from-at)))
 		for i, t := range tracks {
-			l, r := samples[i*2*grain:][:grain], samples[(i*2+1)*grain:][:grain]
+			l, r := samples[(i*2+1)*grain-hop:][:hop], samples[(i*2+2)*grain-hop:][:hop]
 			if skip < n {
 				for j := skip; j < n; j++ {
 					output[j] = float32(l[j] / weight[j])
@@ -250,23 +245,12 @@ func render(ctx context.Context, c Config, tracks []Track, cursor *attackCursor,
 					return err
 				}
 			}
-			copy(l, l[hop:])
-			clear(l[grain-hop:])
-			copy(r, r[hop:])
-			clear(r[grain-hop:])
 		}
 		at += int64(n)
 		copy(weight, weight[hop:])
 		clear(weight[grain-hop:])
 	}
 	return nil
-}
-
-func addGrain(acc, accR []float64, l, r []float32, window []float64) {
-	for j, w := range window {
-		acc[j] += float64(float64(l[j]) * w)
-		accR[j] += float64(float64(r[j]) * w)
-	}
 }
 
 // At 20 Hz the nearest phase match can be 25 ms away. Give slow waves
