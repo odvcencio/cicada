@@ -568,6 +568,21 @@ func (s *studio) applyPreparedIntents(w http.ResponseWriter, edit studioEdit, en
 	if env.Session == "" {
 		env.Session = edit.Session
 	}
+	// Only the read-only, linked audio split path can reuse a large
+	// review. Writes always prepare the real edit again.
+	var review *studioSplitReview
+	if env.DryRun && writer == edits.ParamWriterAuto && prepare == nil && opts.Base != nil {
+		review = s.splitReview(current, capturedSourceRevision, env)
+		if review != nil && review.diff != "" {
+			// Audio and sampler pins are outside the text revision. Check
+			// the original project on every page, including its media.
+			if _, err := opts.Base.Plan(); err == nil {
+				studioJSON(w, http.StatusOK, studioReviewResponse(current, capturedSourceRevision, review.generation, review.diff, opts))
+				return
+			}
+			review = nil
+		}
+	}
 	compiler := opts.Compiler.(*studioCompiler)
 	result, err := edits.Apply(current, env, opts)
 	if errors.Is(err, errMixerDuringCapture) {
@@ -628,7 +643,13 @@ func (s *studio) applyPreparedIntents(w http.ResponseWriter, edit studioEdit, en
 		}
 	}
 	if env.DryRun {
-		response := map[string]any{"diff": intentDiff(current, result, "score.cicada", filepath.Dir(s.path)), "revision": studioRevision(current), "source_revision": capturedSourceRevision, "generation": readGenerationBestEffort(s.path), "file_revisions": fileRevisions(opts), "valid": true, "dryRun": true}
+		diff := intentDiff(current, result, "score.cicada", filepath.Dir(s.path))
+		gen := readGenerationBestEffort(s.path)
+		response := studioReviewResponse(current, capturedSourceRevision, gen, diff, opts)
+		if review != nil && !result.RenderChecked && review.generation == gen && len(diff) >= mcpResultCap/2 && len(diff) <= 4<<20 {
+			review.diff = diff
+			s.compileCache.splitReview = review
+		}
 		if envelopeConverts(env) {
 			response["convertible"] = true
 		}

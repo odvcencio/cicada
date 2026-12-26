@@ -100,6 +100,28 @@ func TestMCPClipWideProposal(t *testing.T) {
 	if !failed || documentError(refused) != "too_large" || !bytes.Contains(mustMarshal(refused), []byte("diff_page")) {
 		t.Fatalf("unpaged review did not report the cap and paging hint: %.400s", mustMarshal(refused))
 	}
+	s.mu.Lock()
+	saved := s.compileCache.splitReview
+	s.mu.Unlock()
+	if saved == nil || saved.diff == "" {
+		t.Fatal("Studio did not keep the large review with its compile snapshot")
+	}
+
+	// An unchanged score revision does not guarantee unchanged media.
+	// A cached page must revalidate the audio, like a new proposal.
+	mic := filepath.Join(filepath.Dir(path), "audio", "room.wav")
+	missing := mic + ".missing"
+	if err := os.Rename(mic, missing); err != nil {
+		t.Fatal(err)
+	}
+	args["diff_page"] = "first"
+	if doc, failed := mcpDocument(t, "studio_propose", string(mustMarshal(args))); !failed || doc["ok"] == true || documentError(doc) == "too_large" {
+		t.Fatalf("used a cached review with missing media: %.240s", mustMarshal(doc))
+	}
+	if err := os.Rename(missing, mic); err != nil {
+		t.Fatal(err)
+	}
+
 	var result strings.Builder
 	total, pages := 0, 0
 	for page := "first"; page != ""; {
@@ -116,6 +138,9 @@ func TestMCPClipWideProposal(t *testing.T) {
 			t.Fatal("preview made no progress")
 		}
 	}
+	if result.String() != saved.diff {
+		t.Fatal("reassembled diff differs from the original review")
+	}
 	if pages < 2 || total != result.Len() || strings.Count(result.String(), "place recording15-") != cuts ||
 		strings.Count(result.String(), "place take-") != cuts {
 		t.Fatalf("incomplete review: %d pages, %d of %d bytes", pages, result.Len(), total)
@@ -124,6 +149,13 @@ func TestMCPClipWideProposal(t *testing.T) {
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
 		t.Fatal("dry run changed the score", err)
 	}
+	// An envelope with a different cut must still run validation.
+	intents[0]["attick"] = -1
+	args["diff_page"] = "first"
+	if doc, failed := mcpDocument(t, "studio_propose", string(mustMarshal(args))); !failed || doc["ok"] == true {
+		t.Fatal("reused a review after a cut changed")
+	}
+	intents[0]["attick"] = 16 * cuts
 	delete(args, "diff_page")
 	args["generation"], args["request_id"] = initial["generation"], cic24c1ID(t)
 	call("studio_apply", args)

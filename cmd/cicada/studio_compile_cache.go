@@ -37,6 +37,7 @@ type studioCompileCache struct {
 	workspaceETag   string
 	workspaceJSON   []byte
 	mixerView       *studioMixerView
+	splitReview     *studioSplitReview
 }
 
 // studioCompiledSnapshot is the cached compile entry returned by
