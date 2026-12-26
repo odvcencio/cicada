@@ -16,10 +16,8 @@ import (
 
 // RegionReader exposes the clip in playback order, before its warp and fades.
 func (s *WAVSource) RegionReader(c project.Clip) elastic.StereoReader {
-	return func(ctx context.Context, at int64, l, r []float32) error {
-		if at < 0 || at > c.EndFrame-c.StartFrame-int64(len(l)) {
-			return fmt.Errorf("read outside clip %s", c.Name)
-		}
+	frames := c.EndFrame - c.StartFrame
+	read := func(ctx context.Context, at int64, l, r []float32) error {
 		if !c.Reverse {
 			return s.ReadFrames(ctx, c.StartFrame+at, l, r)
 		}
@@ -29,6 +27,45 @@ func (s *WAVSource) RegionReader(c project.Clip) elastic.StereoReader {
 		slices.Reverse(l)
 		slices.Reverse(r)
 		return nil
+	}
+	return cacheRegion(s.header.RateHz, frames, read)
+}
+
+// Analysis runs ahead of the grain search, which revisits most of the
+// previous window. Retain a quarter second of decoded PCM per track.
+// A page tag is published only after a successful decode. Readers are
+// owned by one render, so no lock is needed on hits or eviction.
+func cacheRegion(rate int, frames int64, read elastic.StereoReader) elastic.StereoReader {
+	const size = 1024
+	count := max(1, min(int64((rate/4+size-1)/size), 1+(frames-1)/size))
+	tags := make([]int64, count)
+	pcm := make([]float32, count*2*size)
+	return func(ctx context.Context, at int64, l, r []float32) error {
+		if len(l) != len(r) || at < 0 || at > frames || int64(len(l)) > frames-at {
+			return fmt.Errorf("read outside clip region")
+		}
+		for len(l) > 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			page, off := at/size, at%size
+			index := page % count
+			n := min(size, frames-page*size)
+			block := pcm[index*2*size:]
+			left, right := block[:n], block[size:size+n]
+			if tags[index] != page+1 {
+				tags[index] = 0
+				if err := read(ctx, page*size, left, right); err != nil {
+					return err
+				}
+				tags[index] = page + 1
+			}
+			take := copy(l, left[off:])
+			copy(r, right[off:])
+			l, r = l[take:], r[take:]
+			at += int64(take)
+		}
+		return ctx.Err()
 	}
 }
 

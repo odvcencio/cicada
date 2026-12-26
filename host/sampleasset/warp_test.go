@@ -1,0 +1,174 @@
+package sampleasset
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"m31labs.dev/cicada/host/elastic"
+	"m31labs.dev/cicada/internal/testwav"
+	"m31labs.dev/cicada/internal/warp"
+	"m31labs.dev/cicada/project"
+)
+
+func makeWarpFixture(t testing.TB, dir string, rate, frames int) project.Asset {
+	t.Helper()
+	data := testwav.Bytes(rate, 2, 24, frames, 1)
+	for i := range frames {
+		for ch := range 2 {
+			v := int32(3800000 * math.Sin(float64(i)*float64(ch+1)*.0175))
+			b := data[44+(i*2+ch)*3:]
+			b[0], b[1], b[2] = byte(v), byte(v>>8), byte(v>>16)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "take.wav"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return project.Asset{Path: "take.wav", RateHz: rate, Channels: 2, Frames: int64(frames), SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), Format: "wav"}
+}
+
+// Include file access, region reversal, 24-bit decoding, transient
+// detection and WSOLA. Each recording has an independent file reader.
+func BenchmarkWarpFiles(b *testing.B) {
+	const rate = 48000
+	dir := b.TempDir()
+	asset := makeWarpFixture(b, dir, rate, rate+2000)
+	for _, count := range []int{1, 8, 32} {
+		b.Run(fmt.Sprintf("%d", count), func(b *testing.B) {
+			tracks := make([]elastic.Track, count)
+			sources := make([]*WAVSource, count)
+			for i := range sources {
+				s, err := OpenStream(dir, asset)
+				if err != nil {
+					b.Fatal(err)
+				}
+				defer s.Close()
+				sources[i] = s
+				tracks[i].Write = func(context.Context, int64, []float32, []float32) error { return nil }
+			}
+			m := warp.Map{{}, {Source: rate, Target: rate * 3 / 2}}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				for i, s := range sources {
+					c := project.Clip{StartFrame: 413, EndFrame: 413 + rate, Reverse: i%2 == 1}
+					tracks[i].Read = s.RegionReader(c)
+				}
+				if err := elastic.WarpGroupWindow(b.Context(), rate, m, 0, m.Duration(), tracks); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(b.N)*1.5/b.Elapsed().Seconds(), "x-realtime")
+		})
+	}
+}
+
+func TestWarpRegionDecodeCache(t *testing.T) {
+	const rate = 48000
+	const frames = rate*3 + 37
+	calls, decoded := 0, 0
+	read := func(_ context.Context, at int64, l, r []float32) error {
+		if at < 0 || at+int64(len(l)) > frames {
+			t.Fatal("read past the trim", at, len(l))
+		}
+		for i := range l {
+			l[i] = float32(at + int64(i))
+			r[i] = -l[i]
+		}
+		calls++
+		decoded += len(l)
+		return nil
+	}
+	cached := cacheRegion(rate, frames, read)
+	// Simulate a detector up to 160 ms ahead with overlapping, backwards
+	// grain reads. Each source frame should need exactly one decode.
+	var l, r [4800]float32
+	check := func(i, n int) {
+		n = min(n, frames-i)
+		if err := cached(t.Context(), int64(i), l[:n], r[:n]); err != nil {
+			t.Fatal(err)
+		}
+		for j, v := range l[:n] {
+			if v != float32(i+j) || r[j] != -v {
+				t.Fatalf("point %d differs at %d", i, j)
+			}
+		}
+	}
+	for i := 0; i < frames; i += 480 {
+		if i+4800 < frames {
+			check(i+4800, 3072)
+		}
+		check(max(0, i-1440), 4800)
+	}
+	if decoded != frames {
+		t.Fatalf("%d decode calls read %d frames, want %d", calls, decoded, frames)
+	}
+	check(2, 4800)
+	check(frames-2, 2)
+	if err := cached(t.Context(), frames, l[:1], r[:1]); err == nil {
+		t.Fatal("read after clip")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := cached(ctx, frames-1, l[:1], r[:1]); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestWarpRegionCacheEvictionError(t *testing.T) {
+	fail := errors.New("bad page")
+	cached := cacheRegion(8000, 5000, func(_ context.Context, at int64, l, r []float32) error {
+		l[0] = float32(at)
+		if at == 2048 {
+			return fail
+		}
+		return nil
+	})
+	var l, r [2]float32
+	for _, i := range []int64{0, 2048, 0} {
+		err := cached(t.Context(), i, l[:], r[:])
+		if i == 2048 {
+			if !errors.Is(err, fail) {
+				t.Fatal(err)
+			}
+		} else if err != nil || l[0] != 0 {
+			t.Fatal("poisoned cache", err, l[0])
+		}
+	}
+}
+
+func TestWarpRegionReadAlignment(t *testing.T) {
+	dir := t.TempDir()
+	a := makeWarpFixture(t, dir, 44100, 21345)
+	s, err := OpenStream(dir, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := project.Clip{StartFrame: 1023, EndFrame: 21135}
+	l, r := make([]float32, c.EndFrame-c.StartFrame), make([]float32, c.EndFrame-c.StartFrame)
+	if err := s.ReadFrames(t.Context(), c.StartFrame, l, r); err != nil {
+		t.Fatal(err)
+	}
+	for _, rev := range []bool{false, true} {
+		c.Reverse = rev
+		if rev {
+			slices.Reverse(l)
+			slices.Reverse(r)
+		}
+		read := s.RegionReader(c)
+		for _, at := range []int{0, 1025, 19401, 10365, 62, 20111} {
+			n := min(2799, len(l)-at)
+			a, b := make([]float32, n), make([]float32, n)
+			if err := read(t.Context(), int64(at), a, b); err != nil || !slices.Equal(a, l[at:at+n]) || !slices.Equal(b, r[at:at+n]) {
+				t.Fatal(rev, at, err)
+			}
+		}
+	}
+}
