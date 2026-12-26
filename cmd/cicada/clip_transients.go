@@ -21,6 +21,7 @@ const transientsSchema = "cicada.transients.v1"
 
 type clipTimingOptions struct {
 	Grid, Strength, Placement, Beats string
+	Detail                           bool
 }
 
 type clipAnalysis struct {
@@ -153,7 +154,13 @@ func analyzeClip(ctx context.Context, path, name string, opts clipTimingOptions,
 	defer stream.Close()
 	read := stream.RegionReader(c)
 	if waveform {
-		d.Peaks = make([]float32, min(512, d.Frames))
+		bins := int64(512)
+		if opts.Detail {
+			// Keep sub-millisecond detail for short takes and a bounded
+			// overview for long sessions. Zooming does not reread the file.
+			bins = max(bins, min(1<<17, d.Frames*2000/int64(d.Rate)))
+		}
+		d.Peaks = make([]float32, min(bins, d.Frames))
 		region := read
 		read = func(ctx context.Context, at int64, l, r []float32) error {
 			if err := region(ctx, at, l, r); err != nil {
@@ -312,7 +319,7 @@ func clipTransientsCommand(args []string, stdout, stderr io.Writer) int {
 
 func (s *studio) clipTransients(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	d := analyzeClip(r.Context(), s.path, q.Get("clip"), clipTimingOptions{Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"), Beats: q.Get("beats")}, true)
+	d := analyzeClip(r.Context(), s.path, q.Get("clip"), clipTimingOptions{Grid: q.Get("grid"), Strength: q.Get("strength"), Placement: q.Get("placement"), Beats: q.Get("beats"), Detail: q.Get("detail") == "1"}, true)
 	status := http.StatusOK
 	if !d.OK {
 		status = http.StatusUnprocessableEntity

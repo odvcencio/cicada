@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,6 +62,12 @@ arrange { place one vox beat { at = @1.1.1 length = 1bar } }
 	var httpDoc clipAnalysis
 	if err := json.Unmarshal(w.Body.Bytes(), &httpDoc); err != nil || w.Code != 200 || len(httpDoc.Peaks) != 512 || httpDoc.Hits[0] != d.Hits[0] {
 		t.Fatal(err, w.Body.String())
+	}
+	zoom := httptest.NewRecorder()
+	(&studio{path: score}).clipTransients(zoom, httptest.NewRequest("GET", "/api/clip/transients?clip=beat&grid=1%2F8&strength=50&detail=1", nil))
+	var detail clipAnalysis
+	if err := json.Unmarshal(zoom.Body.Bytes(), &detail); err != nil || zoom.Code != 200 || len(detail.Peaks) != 2000 || detail.Peaks[8800/24] < .7 || !slices.Equal(detail.Hits, httpDoc.Hits) {
+		t.Fatalf("detail response %d: %v, %d peaks, hits %v", zoom.Code, err, len(detail.Peaks), detail.Hits)
 	}
 	req := filepath.Join(dir, "request.json")
 	payload, err := json.Marshal(d.Request)

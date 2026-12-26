@@ -42,9 +42,29 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		}
 		return g, true
 	}
+	view := func(panel js.Value, duration int64) warpview.Window {
+		return warpview.View(duration, placementTicks(panel, "data-view-start"), placementTicks(panel, "data-view-width"))
+	}
+	var lastSVG js.Value
+	var peaks string
+	var hits []int64
+	envelope := func(panel js.Value) js.Value {
+		svg := panel.Call("querySelector", "[data-envelope]")
+		if !svg.Equal(lastSVG) {
+			lastSVG = svg
+			peaks = workspaceAttr(svg, "data-envelope")
+			hits = nil
+			for raw := range strings.SplitSeq(workspaceAttr(panel, "data-hits"), ",") {
+				if v, err := strconv.ParseInt(raw, 10, 64); err == nil {
+					hits = append(hits, v)
+				}
+			}
+		}
+		return svg
+	}
 	drawRuler := func(panel js.Value, g warp.Grid, duration int64) {
 		v := panel.Call("querySelector", "[name=warpGrid]").Get("value").String()
-		panel.Call("querySelector", ".warp-ruler").Call("setAttribute", "d", warpview.Ruler(g, duration, v))
+		panel.Call("querySelector", ".warp-ruler").Call("setAttribute", "d", view(panel, duration).Ruler(g, v))
 	}
 	preview := bindWarpPreview(eb, document, status)
 	newPin := func(wave js.Value, src int64) js.Value {
@@ -64,7 +84,9 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 			return
 		}
 		preview.stop()
-		field(panel).Set("value", text)
+		if message != "" {
+			field(panel).Set("value", text)
+		}
 		rate := placementTicks(panel, "data-rate")
 		duration := float64(m.Duration()) / float64(rate)
 		g, ok := timing(panel)
@@ -72,44 +94,69 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 			return
 		}
 		drawRuler(panel, g, m.Duration())
-		panel.Call("querySelector", "[name=warpBeats]").Set("value", strconv.FormatFloat(g.Beats(m.Duration()), 'f', 7, 64))
+		if message != "" {
+			panel.Call("querySelector", "[name=warpBeats]").Set("value", strconv.FormatFloat(g.Beats(m.Duration()), 'f', 7, 64))
+		}
 		wave := panel.Call("querySelector", ".warp-wave")
-		svg := wave.Call("querySelector", "[data-envelope]")
-		svg.Call("querySelector", ".warp-draft").Call("setAttribute", "d", warpview.Path(workspaceAttr(svg, "data-envelope"), m))
-		detected := make(map[int64]bool)
-		for raw := range strings.SplitSeq(workspaceAttr(panel, "data-hits"), ",") {
-			if v, err := strconv.ParseInt(raw, 10, 64); err == nil {
-				detected[v] = true
-			}
-		}
-		visible := make(map[int64]bool)
-		show := func(node js.Value, src int64, pinned bool) {
-			pos := m.Frame(src)
-			node.Call("setAttribute", "aria-pressed", strconv.FormatBool(pinned))
-			node.Set("title", fmt.Sprintf("Frame %d → %d", src, pos))
-			node.Get("style").Set("left", fmt.Sprintf("%.6f%%", 100*float64(pos)/float64(m.Duration())))
-			visible[src] = true
-		}
+		svg := envelope(panel)
+		w := view(panel, m.Duration())
+		original := warp.Map{{}, {Source: m[len(m)-1].Source, Target: m.Duration()}}
+		svg.Call("querySelector", ".warp-original").Call("setAttribute", "d", w.Path(peaks, original))
+		svg.Call("querySelector", ".warp-draft").Call("setAttribute", "d", w.Path(peaks, m))
+		panel.Call("querySelector", "[data-warp-earlier]").Set("disabled", w.Start == 0)
+		panel.Call("querySelector", "[data-warp-later]").Set("disabled", w.End >= m.Duration())
+		panel.Call("querySelector", "[data-warp-range]").Set("textContent", fmt.Sprintf("%.3f – %.3f s", float64(w.Start)/float64(rate), float64(w.End)/float64(rate)))
 		nodes := panel.Call("querySelectorAll", "[data-warp-pin]")
+		reuse := make(map[int64]js.Value, nodes.Length())
 		for i := 0; i < nodes.Length(); i++ {
 			node := nodes.Index(i)
-			src := placementTicks(node, "data-warp-pin")
-			_, found := slices.BinarySearchFunc(m, src, func(p warp.Point, n int64) int { return cmp.Compare(p.Source, n) })
-			if !found && !detected[src] {
-				node.Call("remove")
-				continue
-			}
-			show(node, src, found)
+			reuse[placementTicks(node, "data-warp-pin")] = node
 		}
-		for _, p := range m[1 : len(m)-1] {
-			if len(visible) >= 256 {
-				break
+		for _, src := range w.Handles(m, hits) {
+			node, exists := reuse[src]
+			if exists {
+				delete(reuse, src)
+			} else {
+				node = newPin(wave, src)
 			}
-			if !visible[p.Source] {
-				show(newPin(wave, p.Source), p.Source, true)
-			}
+			pos := m.Frame(src)
+			_, pinned := slices.BinarySearchFunc(m, src, func(p warp.Point, n int64) int { return cmp.Compare(p.Source, n) })
+			node.Call("setAttribute", "aria-pressed", strconv.FormatBool(pinned))
+			node.Set("title", fmt.Sprintf("Frame %d → %d", src, pos))
+			node.Get("style").Set("left", fmt.Sprintf("%.6f%%", 100*w.Fraction(pos)))
 		}
-		status(panel, fmt.Sprintf("%.3f seconds · %s", duration, message))
+		for _, node := range reuse {
+			node.Call("remove")
+		}
+		if message != "" {
+			status(panel, fmt.Sprintf("%.3f seconds · %s", duration, message))
+		}
+	}
+	// A fixed playback viewport keeps the cursor under the pin during drags.
+	navigate := func(panel js.Value, delta int64) {
+		m, ok := load(panel)
+		if !ok {
+			return
+		}
+		rate := float64(placementTicks(panel, "data-rate"))
+		viewField := panel.Call("querySelector", "[name=warpView]")
+		widthSec, _ := strconv.ParseFloat(strings.TrimSuffix(viewField.Get("value").String(), " s"), 64)
+		width := int64(math.Round(widthSec * rate))
+		input := panel.Call("querySelector", "[name=warpFrom]")
+		seconds, err := strconv.ParseFloat(input.Get("value").String(), 64)
+		if err != nil || !(seconds >= 0 && seconds < float64(m[len(m)-1].Source)/rate) {
+			status(panel, "Choose a start inside the original clip.")
+			return
+		}
+		first := m.Frame(int64(math.Round(seconds * rate)))
+		if delta != 0 {
+			current := view(panel, m.Duration())
+			first = warpview.View(m.Duration(), current.Start+delta*max(1, current.Span()/2), width).Start
+			input.Set("value", strconv.FormatFloat(float64(m.Source(first))/rate, 'f', 7, 64))
+		}
+		panel.Call("setAttribute", "data-view-start", strconv.FormatInt(first, 10))
+		panel.Call("setAttribute", "data-view-width", strconv.FormatInt(width, 10))
+		update(panel, m, "")
 	}
 	move := func(node js.Value, target int64, remove bool) {
 		panel := elClosest(node, ".clip-warp")
@@ -146,15 +193,16 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		if width <= 0 {
 			return
 		}
-		target := int64(math.Round((e.Get("clientX").Float() - rect.Get("left").Float()) * float64(m.Duration()) / width))
+		w := view(panel, m.Duration())
+		target := w.Start + int64(math.Round((e.Get("clientX").Float()-rect.Get("left").Float())*float64(w.Span())/width))
 		source := m.Source(target)
 		m, err := m.Pin(source, target, false)
 		if err != nil {
 			status(panel, err.Error())
 			return
 		}
-		if wave.Call("querySelectorAll", "[data-warp-pin]").Length() >= 256 {
-			status(panel, "All 256 handles are visible. Use the frame pairs to add pins.")
+		if wave.Call("querySelectorAll", "[data-warp-pin]").Length() >= warpview.MaxHandles {
+			status(panel, "Zoom in or use the frame pairs to add pins.")
 			return
 		}
 		panel.Call("removeAttribute", "data-before-snap")
@@ -190,7 +238,9 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		}
 		width := pin.Get("parentElement").Call("getBoundingClientRect").Get("width").Float()
 		if width > 0 {
-			move(pin, start+int64(math.Round((e.Get("clientX").Float()-origin)*float64(m.Duration())/width)), false)
+			w := view(elClosest(pin, ".clip-warp"), m.Duration())
+			pos := start + int64(math.Round((e.Get("clientX").Float()-origin)*float64(w.Span())/width))
+			move(pin, max(w.Start, min(w.End, pos)), false)
 		}
 	})
 	for _, name := range []string{"pointerup", "lostpointercapture", "pointercancel"} {
@@ -231,6 +281,10 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 	})
 	eb.on(document, "change", func(e js.Value) {
 		input := e.Get("target")
+		if elMatches(input, ".clip-warp [name=warpView],.clip-warp [name=warpFrom]") {
+			navigate(elClosest(input, ".clip-warp"), 0)
+			return
+		}
 		if elMatches(input, ".clip-warp [name=warpGrid]") {
 			panel := elClosest(input, ".clip-warp")
 			g, ok := timing(panel)
@@ -252,6 +306,14 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		}
 	})
 	eb.on(document, "click", func(e js.Value) {
+		if nav := elClosest(e.Get("target"), "[data-warp-earlier],[data-warp-later]"); workspacePresent(nav) {
+			delta := int64(1)
+			if elMatches(nav, "[data-warp-earlier]") {
+				delta = -1
+			}
+			navigate(elClosest(nav, ".clip-warp"), delta)
+			return
+		}
 		node := elClosest(e.Get("target"), "[data-warp-snap],[data-warp-stretch]")
 		if !workspacePresent(node) {
 			return
@@ -296,12 +358,7 @@ func bindClipWarp(eb *eventBinder, document js.Value) func() {
 		} else {
 			panel.Call("setAttribute", "data-before-snap", m.String())
 		}
-		var hits []int64
-		for raw := range strings.SplitSeq(workspaceAttr(panel, "data-hits"), ",") {
-			if v, err := strconv.ParseInt(raw, 10, 64); err == nil {
-				hits = append(hits, v)
-			}
-		}
+		envelope(panel)
 		division := get("warpGrid")
 		strength, err := strconv.Atoi(get("warpStrength"))
 		if err != nil {

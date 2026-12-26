@@ -36,8 +36,14 @@ func TestClipGridFollowsPlacement(t *testing.T) {
 	if err != nil || out.String() != "11600:12100,24011:24100,47000:48100,100000:100000" || hits[0].Status != "outside" || hits[4].Status != "outside" {
 		t.Fatal(out, hits, err)
 	}
-	if lines := g.Lines(100000, "1/8"); !slices.Equal(lines, []int64{100, 12100, 24100, 48100, 72100}) {
+	if lines := g.Lines(0, 100000, "1/8"); !slices.Equal(lines, []int64{100, 12100, 24100, 48100, 72100}) {
 		t.Fatal(lines)
+	}
+	if lines := g.Lines(12101, 48100, "1/8"); !slices.Equal(lines, []int64{24100, 48100}) {
+		t.Fatalf("zoomed across tempo step: %v", lines)
+	}
+	if lines := g.Lines(72101, 100000, "1/8"); len(lines) != 0 {
+		t.Fatal("beyond placement", lines)
 	}
 	if end, err := g.Frames(2); err != nil || end != 72100 || g.Beats(end) != 2 {
 		t.Fatal(end, err)

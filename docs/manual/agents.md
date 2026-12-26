@@ -1462,6 +1462,8 @@ If `request` is present, save that object as `edit.json`. Preview it with
 No request means no timing change was proposed. Analysis never
 writes the score. Studio exposes the same analysis plus waveform peaks at
 `GET /api/clip/transients?clip=loop&grid=1%2F8&strength=75`.
+Add `&detail=1` for a denser waveform of up to 131072 peaks. The timing
+and proposed edits stay the same.
 
 Add `--placement take` to snap against the arrangement where `take` plays.
 This uses its offset and the song's tempo steps. Hits outside that

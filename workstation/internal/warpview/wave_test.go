@@ -1,0 +1,62 @@
+package warpview
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"m31labs.dev/cicada/internal/warp"
+)
+
+func TestWarpViewRetainsPinsAndReachesLateHits(t *testing.T) {
+	m, err := warp.Parse("40000:60000,99000:109000,100000:110000", 100000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits := make([]int64, 1000)
+	for i := range hits {
+		hits[i] = int64(100 * i)
+	}
+	full := View(m.Duration(), 90000, 0)
+	if full != (Window{0, 110000}) {
+		t.Fatal(full)
+	}
+	got := full.Handles(m, hits)
+	if len(got) != MaxHandles || !slices.Equal(got[MaxHandles-2:], []int64{40000, 99000}) || got[0] != 100 {
+		t.Fatalf("overview %v", got)
+	}
+	// At the right edge retain the requested width, in target frames.
+	end := View(m.Duration(), 109990, 500)
+	if end != (Window{109500, 110000}) || end.Fraction(109750) != .5 {
+		t.Fatal(end)
+	}
+	if got := end.Handles(m, hits); !slices.Equal(got, []int64{99500, 99600, 99700, 99800, 99900}) {
+		t.Fatal(got)
+	}
+	w := View(m.Duration(), 59900, 200)
+	if got := w.Handles(m, hits); !slices.Equal(got, []int64{40000, 40100}) {
+		t.Fatal(got)
+	}
+	if w := View(m.Duration(), -100, 100); w.Start != 0 || w.End != 100 {
+		t.Fatal(w)
+	}
+}
+
+func TestWarpViewProjectsPeaks(t *testing.T) {
+	m, err := warp.Parse("2000:1000,4000:4000", 4000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peaks := make([]float32, 4000)
+	peaks[1501] = 1
+	wave := Peaks(peaks)
+	// A one-frame spike at 1501 compresses into a single column near 750.
+	left := View(m.Duration(), 0, 1000).Path(wave, m)
+	right := View(m.Duration(), 1000, 1000).Path(wave, m)
+	if strings.Count(left, "M") != 512 || !strings.Contains(left, "M750.00 13v74") || strings.Contains(right, "13v74") {
+		t.Fatal("lost or duplicated short attack")
+	}
+	if got := View(m.Duration(), 0, 1).Path(wave, m); got != "M0.00 50v1" {
+		t.Fatal(got)
+	}
+}

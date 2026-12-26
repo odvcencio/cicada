@@ -21,15 +21,33 @@ if (process.argv[2] === '--write-fixture') {
     }
   }
   fs.writeFileSync(path.join(path.dirname(file),'test.wav'),wav,{flag:'wx'});
+  // Fit more attacks than Studio draws at once. The last ones should
+  // remain editable without sending or saving a partial map.
+  const long=Buffer.alloc(44 + 648000 * 4);
+  wav.copy(long,0,0,44);
+  long.writeUInt32LE(long.length-8,4);
+  long.writeUInt32LE(long.length-44,40);
+  for(let i=0;i<260;i++){
+    const at=1180+i*2400;
+    for(let j=0;j<1000;j++){
+      const v=Math.round(30000*Math.exp(-j/275)*Math.cos(j*.08));
+      long.writeInt16LE(v,44+(at+j)*4);
+      long.writeInt16LE(-v,46+(at+j)*4);
+    }
+  }
+  fs.writeFileSync(path.join(path.dirname(file),'long.wav'),long,{flag:'wx'});
   fs.writeFileSync(file,`cicada 2
 tempo 120
 asset raw "test.wav" { sha256 = "`+hash(wav)+`" format = wav frames = 48000 rate = 48000Hz channels = 2 }
+asset longraw "long.wav" { sha256 = "`+hash(long)+`" format = wav frames = 648000 rate = 48000Hz channels = 2 }
+clip dense longraw { start = 0frames end = 648000frames }
 clip pulse raw { start = 0frames end = 48000frames }
 track mic audio {}
 arrange {
   tempo @3.1.1 60
   place take mic pulse { at = 0ticks length = 3840ticks }
   place late mic pulse { at = 6720ticks length = 1920ticks offset = 1200frames }
+  place bridge mic dense { at = 12000ticks length = 15360ticks }
 }
 `,{flag:'wx'});
   process.exit(0);
@@ -41,7 +59,7 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
   const {chromium}=require(process.env.CICADA_PLAYWRIGHT_MODULE || 'playwright');
   const browser=await chromium.launch({headless:true,executablePath:process.env.CICADA_CHROME_PATH,args:['--no-sandbox','--mute-audio']});
   t.after(()=>browser.close(),{timeout:10000});
-  const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  const page=await browser.newPage({viewport:{width:1440,height:1250}});
   page.setDefaultTimeout(13000);
   const evidence=process.env.CICADA_WARP_EVIDENCE;
   const read=()=>fs.readFileSync(file,'utf8'), original=read();
@@ -64,6 +82,26 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await marker.press('ArrowRight');
     assert.equal(await map.inputValue(),'10400:10448,48000:48000');
     await marker.press('Delete');
+    assert.equal(await map.inputValue(),'48000:48000');
+    const view=panel.locator('[name=warpView]');
+    const from=panel.locator('[name=warpFrom]');
+    const range=panel.locator('[data-warp-range]');
+    const handles=panel.locator('[data-warp-pin]');
+    await view.selectOption('0.5 s');
+    assert.equal(await handles.count(),1);
+    assert.ok(await button('Earlier').isDisabled());
+    await button('Later').click();
+    assert.equal(Number(await from.inputValue()),.25);
+    assert.equal(await range.textContent(),'0.250 – 0.750 s');
+    assert.equal(await handles.count(),2);
+    const middle=panel.locator('[data-warp-pin="24200"]');
+    await middle.press('Shift+ArrowRight');
+    assert.equal(await map.inputValue(),'24200:24201,48000:48000');
+    await middle.press('Delete');
+    await button('Earlier').click();
+    assert.equal(Number(await from.inputValue()),0);
+    await view.selectOption('Full clip');
+    assert.equal(await handles.count(),3);
     assert.equal(await map.inputValue(),'48000:48000');
     const box=await marker.boundingBox();
     await page.mouse.move(box.x+7,box.y+22);
@@ -148,7 +186,7 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await page.locator('#undo-form button').click();
     await waitForSource(s=>s===original);
 
-    await page.setViewportSize({width:1440,height:1080});
+    await page.setViewportSize({width:1440,height:1170});
     await page.goto(new URL('/studio?tab=arrange&placement=late&warp=pulse',base).href);
     await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
     assert.equal(Number(await panel.locator('[name=warpBeats]').inputValue()),1.475);
@@ -163,6 +201,25 @@ test('warp stereo hits, fit beats, save, reopen and undo', {timeout:90000}, asyn
     await panel.locator('[name=warpBeats]').fill('1.5');
     await button('Fit length').click();
     assert.equal(await map.inputValue(),'10400:13530,24200:25830,48000:49200');
+    assert.equal(read(),original);
+
+    await page.goto(new URL('/studio?tab=arrange&placement=bridge&warp=dense',base).href);
+    await page.locator('#studio-shell[data-shell-actions=ready]').waitFor();
+    assert.equal(await handles.count(),256);
+    const late=panel.locator('[data-warp-pin="620380"]');
+    assert.equal(await late.count(),0);
+    await from.fill('12.75');
+    await from.press('Tab');
+    await view.selectOption('0.5 s');
+    assert.equal(await range.textContent(),'12.750 – 13.250 s');
+    await late.press('Shift+ArrowRight');
+    assert.equal(await map.inputValue(),'620380:620381,648000:648000');
+    await capture('zoom',panel);
+    await view.selectOption('Full clip');
+    assert.equal(await handles.count(),256);
+    assert.equal(await late.getAttribute('aria-pressed'),'true');
+    await late.press('Delete');
+    assert.equal(await map.inputValue(),'648000:648000');
     assert.equal(read(),original);
   } catch (err) {
     console.log(page.url(),(await page.locator('body').innerText()).split('\n').filter((line:string)=>/warp|error|refus|invalid|failed/i.test(line)).slice(0,16));

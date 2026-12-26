@@ -16,7 +16,7 @@ func TestWarpEditorRevisions(t *testing.T) {
 	calls := 0
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.URL.Path != "/api/clip/transients" || r.URL.Query().Get("clip") != "pulse" {
+		if r.URL.Path != "/api/clip/transients" || r.URL.Query().Get("clip") != "pulse" || r.URL.Query().Get("detail") != "1" {
 			t.Error(r.URL)
 		}
 		w.Write([]byte(`{"revision":"a","source_revision":"b","rate_hz":48000,"hits":[{"source":10500}],"map":"10500:12000,48000:60000","peaks":[0.1,0.5,0.2]}`))

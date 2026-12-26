@@ -121,26 +121,30 @@ func (g Grid) nearest(meter seq.MeterMap, frame, step int64) int64 {
 
 // Lines returns an overview of the audible grid. Thin dense subdivisions
 // first, then show every Nth bar. Quantization always uses the full grid.
-func (g Grid) Lines(duration int64, division string) []int64 {
+func (g Grid) Lines(from, duration int64, division string) []int64 {
 	meter := g.meterMap()
 	step, err := gridStep(meter, division)
-	if err != nil || duration <= g.Offset {
+	if err != nil || duration <= max(from, g.Offset) {
 		return nil
 	}
 	end := g.TickAtFrame(duration)
 	if g.EndTick != 0 {
 		end = min(end, g.EndTick)
 	}
-	bar, _ := meter.BarAt(g.StartTick)
+	start := max(g.StartTick, g.TickAtFrame(from))
+	if start > end {
+		return nil
+	}
+	bar, _ := meter.BarAt(start)
 	last, _ := meter.BarAt(end)
-	for step < meter.BarTicks(bar) && (end-g.StartTick)/step > 48 {
+	for step < meter.BarTicks(bar) && (end-start)/step > 48 {
 		step *= 2
 	}
 	stride := 1 + (last-bar)/48
 	var lines []int64
 	for ; bar <= last; bar += stride {
 		for tick, stop := meter.BarStart(bar), meter.BarStart(bar+1); tick < stop && tick <= end; tick += step {
-			if tick >= g.StartTick {
+			if tick >= start && g.FrameAtTick(tick) >= from {
 				lines = append(lines, g.FrameAtTick(tick))
 			}
 		}

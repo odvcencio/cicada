@@ -189,8 +189,14 @@ every Studio surface.
 Each interval can last half to twice its source duration. Warping uses the
 asset sample rate up to 192 kHz. Native playback prepares long warps in
 private temporary storage before starting. Portable images keep the audio
-in their existing resident budget. The first 256 handles appear on the
-waveform. The exact map and grid controls cover the full clip.
+in their existing resident budget.
+
+For a dense take, change **View** from **Full clip** to a shorter range.
+Set **From (s)** in the original clip or step through half a window at a
+time with **Earlier** and **Later**. The range above the waveform shows
+playback time. Each view shows up to 256 handles, with pins first. Zooming
+does not change the score. **Preview snap** and **Fit length** still work
+across the full clip.
 
 ### Clip fades and gain
 
