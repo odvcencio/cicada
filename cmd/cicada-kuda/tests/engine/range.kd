@@ -1,0 +1,190 @@
+pkg enginetest
+
+import (
+    cicada.engine
+    cicada.schedule
+)
+
+// Compare every byte, including partial PCM frames. The two guard bytes
+// and the unfilled suffix detect writes outside the returned range.
+func read_window(options: &engine.Options, size: usize, offset: usize, length: usize) -> bool {
+    var want = 0usize
+    if offset < size {
+        want = size - offset
+        if want > length {
+            want = length
+        }
+    }
+    if length > excerpt.len - 2 {
+        return false
+    }
+    excerpt[0] = 101
+    for i in want..length + 1 {
+        excerpt[i + 1] = 217
+    }
+    let n = engine.ReadRange(options, offset, excerpt[1..length + 1])
+    if n != want || excerpt[0] != 101 {
+        return false
+    }
+    for i in 0..n {
+        if excerpt[1 + i] != buffer[offset + i] {
+            return false
+        }
+    }
+    for i in want..length + 1 {
+        if excerpt[i + 1] != 217 {
+            return false
+        }
+    }
+    return true
+}
+
+func range_pages_match(opts: &engine.Options) -> bool {
+    let size = engine.Layout(opts)
+    if size == 0 || engine.Render(buffer[..], opts) != size {
+        return false
+    }
+    // Format probes and metadata-only suffix requests can precede
+    // playback. Follow with a full read in uneven, unaligned pieces.
+    if !read_window(opts, size, 0, 2) || !read_window(opts, size, 42, 2) || !read_window(opts, size, size - 24, 100) {
+        return false
+    }
+    let spans: [6]usize = [43, 1, 5, 8191, 157903, 553029]
+    var at = 0usize
+    var j = 0usize
+    while at < size {
+        if !read_window(opts, size, at, spans[j]) {
+            return false
+        }
+        at += spans[j]
+        j = (j + 1) % spans.len
+    }
+    if !read_window(opts, size, size - 26, 31) || !read_window(opts, size, 17, 44) {
+        return false
+    }
+    // The gate has 10 ms of lookahead and the limiter has 1.5 ms.
+    // Seek behind the rolling cache, cross a page boundary, and repeat.
+    let first = 44 + (65536 - 480 - 72) * ((opts.Bits as usize) / 4)
+    if !read_window(opts, size, first + 27, 1003) || !read_window(opts, size, first - 1, 39) || !read_window(opts, size, first - 1, 39) || !read_window(opts, size, 0, 0) {
+        return false
+    }
+    return read_window(opts, size, size, 41) && read_window(opts, size, 0xffffffffffffffffu64 as usize, 2)
+}
+
+func range_formats() -> bool {
+    let data = b"tempo 120\nfx g gate { lookahead = 10ms }\ninstrument tone { voice mono { out = sine(pitch) * velocity * 4 } }\ntrack lead tone { insert = g }\npattern hold { a4 - - - - - - - - - - - - - - - }\nscene a { lead = hold }\nsong { a*4 }"
+    if !compile_probe(data, 48000) {
+        return false
+    }
+    var opts = engine.Defaults()
+    // Six complete input pages make the final output page *larger*
+    // than 65536 frames when the limiter and gate drain.
+    opts.Tail = 9216
+    opts.Bits = 32
+    if engine.Layout(&opts) != 68 + 6 * 65536 * 8 || !range_pages_match(&opts) {
+        return false
+    }
+    opts.Bits = 24
+    if !range_pages_match(&opts) {
+        return false
+    }
+    opts.Bits = 16
+    opts.From = 1
+    opts.Tail = 79
+    if !range_pages_match(&opts) {
+        return false
+    }
+    // Same byte layout but a different dither stream must invalidate
+    // the cached samples without an explicit reset.
+    var undithered = opts
+    undithered.Dither = false
+    let size = engine.Layout(&opts)
+    if engine.ReadRange(&undithered, 44, excerpt[..4097]) != 4097 {
+        return false
+    }
+    var changed = false
+    for i in 0..4097 {
+        changed = changed || excerpt[i] != buffer[44 + i]
+    }
+    if !changed || !read_window(&opts, size, 44, 4097) {
+        return false
+    }
+    if engine.Render(buffer[..], &opts) != size || !read_window(&opts, size, 262139, 113) {
+        return false
+    }
+    opts.Bits = 12
+    return read_window(&opts, 0, 0, 78)
+}
+
+func range_metadata() -> bool {
+    // One 3/4 bar at 120 BPM, followed by two at 90 BPM.
+    let data = b"tempo 120 meter 3/4 track t acid {} scene a { t = off } scene b { t = off tempo = 90 } song { a b*2 }"
+    if !compile_probe(data, 44100) {
+        return false
+    }
+    var opts = engine.Defaults()
+    opts.Rate = 44100
+    opts.Bits = 16
+    opts.Tail = 0
+    let end = 44 + (66150 + 2 * 88200) * 4
+    var chunk: [36]u8
+    engine.ResetRange()
+    if engine.Layout(&opts) != end + 36 || engine.ReadRange(&opts, end, chunk[..]) != 36 {
+        return false
+    }
+    if chunk[..4].as_str() != "cica" || little(chunk[..], 4, 4) != 28 || little(chunk[..], 8, 4) != 3 || little(chunk[..], 12, 4) != 120000 || little(chunk[..], 16, 4) != 3 || little(chunk[..], 20, 4) != 0 || little(chunk[..], 24, 4) != 1027 || little(chunk[..], 28, 4) != 1 || little(chunk[..], 32, 4) != 90000 {
+        return false
+    }
+    if engine.Render(buffer[..], &opts) != end + 36 || !read_window(&opts, end + 36, end - 3, 89) {
+        return false
+    }
+    opts.From = 2
+    if engine.ReadRange(&opts, 44 + 88200 * 4, chunk[..]) != 36 {
+        return false
+    }
+    return little(chunk[..], 16, 4) == 1 && little(chunk[..], 28, 4) == 2
+}
+
+// The data alone is 153,600,000 bytes. Check the duration, encoding,
+// partial samples and cica fields without a file-sized destination.
+func range_long() -> bool {
+    if !compile_probe(b"tempo 120 track t acid {} scene a { t = off } song { a*200 }", 48000) {
+        return false
+    }
+    var opts = engine.Defaults()
+    opts.Bits = 32
+    opts.Tail = 0
+    engine.ResetRange()
+    let size = engine.Layout(&opts)
+    if size != 153600068 {
+        return false
+    }
+    var head: [53]u8
+    var tail: [24]u8
+    if engine.ReadRange(&opts, size - 24, tail[..]) != 24 || tail[..4].as_str() != "cica" || little(tail[..], 16, 4) != 200 {
+        return false
+    }
+    if engine.ReadRange(&opts, 0, head[..]) != 53 || little(head[..], 4, 4) != size - 8 || little(head[..], 20, 2) != 3 || little(head[..], 40, 4) != 153600000 {
+        return false
+    }
+    for i in 44..53 {
+        if head[i] != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+func ranges() -> i32 {
+    if !range_formats() {
+        return 51
+    }
+    if !range_metadata() {
+        return 52
+    }
+    if !range_long() {
+        return 53
+    }
+    engine.ResetRange()
+    return 0
+}

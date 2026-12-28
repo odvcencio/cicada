@@ -479,6 +479,7 @@ func Render(dst: []mut u8, opts: &Options) -> usize {
     if !wav.HeaderFrames(dst[..size], 2, opts.Rate, opts.Bits as u16, frames - schedule.BarFrame(opts.From)) {
         return 0
     }
+    ResetRange()
     var at = lead_in(opts)
     if opts.From != 0 && at == 0 {
         return 0
@@ -532,6 +533,7 @@ func Stream(path: str, scratch: []mut u8, opts: &Options) -> usize uses /fs:rw {
         return 0
     }
     defer fs.close(fd)
+    ResetRange()
     var at = lead_in(opts)
     if opts.From != 0 && at == 0 {
         return 0

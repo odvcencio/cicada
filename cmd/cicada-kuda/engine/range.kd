@@ -1,0 +1,153 @@
+// Byte ranges share the renderer's single instrument and bus state.
+// Keep the opening page for format probes, the final page for suffix
+// requests and the two most recent middle pages for overlapping reads.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    shimu.audio.wav
+)
+
+struct EncodedPage {
+    offset: usize,
+    size: usize,
+    // At most mix_l.len stereo float frames, including the latency drain.
+    bytes: [533120]u8,
+}
+
+struct RangeCursor {
+    options: Options,
+    size: usize,
+    frame: usize,
+    pos: usize,
+    recent: usize,
+}
+
+var range_pages: [4]EncodedPage
+
+var reader: RangeCursor
+
+// Call after replacing the score or its sample banks, even if the new
+// score has the same duration. Invalidate spans without copying audio.
+func ResetRange() {
+    reader = RangeCursor.{  }
+    for i in 0..range_pages.len {
+        range_pages[i].size = 0
+    }
+}
+
+func same_options(opts: &Options) -> bool {
+    let o = &reader.options
+    return opts.Rate == o.Rate && opts.Bits == o.Bits && opts.Tail == o.Tail && opts.From == o.From && opts.Dither == o.Dither
+}
+
+// Return a page index, or range_pages.len on failure. Input frame and
+// output byte positions advance independently: the first page skips
+// lookahead and the last drains it. A cached read never moves the DSP.
+func find_page(opts: &Options, offset: usize, size: usize, end: usize) -> usize {
+    if size != reader.size || !same_options(opts) {
+        ResetRange()
+        reader.options = *opts
+        reader.size = size
+    }
+    for i in 0..range_pages.len {
+        let p = &range_pages[i]
+        if offset >= p.offset && offset - p.offset < p.size {
+            return i
+        }
+    }
+    // Only an uncached backward seek needs to restart the instruments.
+    if reader.pos == 0 || offset < reader.pos {
+        reader.frame = lead_in(opts)
+        if opts.From != 0 && reader.frame == 0 {
+            return range_pages.len
+        }
+        reader.pos = wav.HeaderBytes
+    }
+    let frames = schedule.Frames() + opts.Tail
+    while reader.frame < frames {
+        var n = frames - reader.frame
+        if n > PageFrames {
+            n = PageFrames
+        }
+        let last = reader.frame + n == frames
+        var slot = 0usize
+        if reader.pos != wav.HeaderBytes {
+            if last {
+                slot = 3
+            } else {
+                slot = 1 + reader.recent
+                reader.recent = 1 - reader.recent
+            }
+        }
+        let p = &mut range_pages[slot]
+        let wrote = page(p.bytes[..], opts, reader.frame, n, last)
+        if wrote == 0 || wrote > end - reader.pos || last != (wrote == end - reader.pos) {
+            return range_pages.len
+        }
+        p.offset = reader.pos
+        p.size = wrote
+        reader.pos += wrote
+        reader.frame += n
+        if offset < reader.pos {
+            return slot
+        }
+    }
+    return range_pages.len
+}
+
+func range_copy(dst: []mut u8, src: []u8) -> usize {
+    var n = dst.len
+    if n > src.len {
+        n = src.len
+    }
+    for i in 0..n {
+        dst[i] = src[i]
+    }
+    return n
+}
+
+// Read WAV bytes at any offset, including a partial sample or metadata.
+// The result is clipped to EOF. Zero indicates EOF, an empty destination,
+// or a failure; discard the destination if rendering fails.
+func ReadRange(opts: &Options, offset: usize, dst: []mut u8) -> usize {
+    let size = Layout(opts)
+    if offset >= size || dst.len == 0 {
+        return 0
+    }
+    let frames = schedule.Frames() + opts.Tail - schedule.BarFrame(opts.From)
+    let end = wav.HeaderBytes + frames * ((opts.Bits as usize) / 4)
+    var n = dst.len
+    if n > size - offset {
+        n = size - offset
+    }
+    var used = 0usize
+    if offset < wav.HeaderBytes {
+        var head: [44]u8
+        if !wav.StreamHeader(head[..], size, 2, opts.Rate, opts.Bits as u16, frames) {
+            return 0
+        }
+        used = range_copy(dst[..n], head[offset..])
+    }
+    while used < n && offset + used < end {
+        let pos = offset + used
+        let slot = find_page(opts, pos, size, end)
+        if slot >= range_pages.len {
+            ResetRange()
+            return 0
+        }
+        let p = &range_pages[slot]
+        used += range_copy(dst[used..n], p.bytes[pos - p.offset..p.size])
+    }
+    if used < n {
+        // The lead-in scratch is idle between pages. Reuse it for the
+        // variable-length cica chunk, including any tempo and meter data.
+        if size - end > discarded.len {
+            return 0
+        }
+        let trailer = discarded[..size - end]
+        metadata(trailer, opts)
+        used += range_copy(dst[used..n], trailer[offset + used - end..])
+    }
+    return used
+}
