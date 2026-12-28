@@ -140,6 +140,16 @@ func check_revision(expected: u64) -> bool {
     return true
 }
 
+// Mixer edits invalidate revisioned audio and measurements. They never
+// move the source cursor, discard a redo branch or become undo entries.
+func ReviseMix(expected: u64) -> bool {
+    if pending || revision == 0 || revision != expected || revision == 0xffffffffffffffffu64 {
+        return false
+    }
+    revision += 1
+    return true
+}
+
 func stage(position: usize) -> bool {
     if position != cursor && revision == 0xffffffffffffffffu64 {
         return reject("revision limit reached")

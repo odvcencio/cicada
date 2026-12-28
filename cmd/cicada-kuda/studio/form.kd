@@ -11,6 +11,8 @@ struct Action {
     Status: usize,
     Revision: u64,
     Size: usize,
+    Track: usize,
+    Window: Selection,
     Op: u32,
     JSON: bool,
 }
@@ -75,6 +77,7 @@ func source_error(value: []u8, capacity: usize) -> usize {
 func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
     var pos = 0usize
     var source = false
+    var have_track = false
     var key: [8]u8
     var digits: [20]u8
     while pos < data.len {
@@ -88,7 +91,15 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
             return 400
         }
         let value = data[eq + 1..end]
-        if text.Equal(key[..k], b"source") {
+        if text.Equal(key[..k], b"window") {
+            // A browser mixer submission returns to the same selection.
+            if action.JSON || action.Window.Stop != 0 { return 400 }
+            var window: [64]u8
+            let n = text.FormDecode(value, window[..])
+            if n > window.len || !select_frames(window[..n], 0xffffffffusize, true, &mut action.Window) {
+                return 400
+            }
+        } else if text.Equal(key[..k], b"source") {
             if source {
                 return 400
             }
@@ -118,9 +129,15 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                 if text.Equal(digits[..n], b"format") {
                     action.Op = 5
                 }
+                if action.Op == 0 { action.Op = mix_op(digits[..n].as_str()) }
                 if action.Op == 0 {
                     return 400
                 }
+            } else if text.Equal(key[..k], b"track") && !have_track {
+                let track = text.ParseU64(digits[..n])
+                if track.is_none() || track.val.val >= 32 { return 400 }
+                action.Track = track.val.val as usize
+                have_track = true
             } else if text.Equal(key[..k], b"revision") && action.Revision == 0 {
                 let revision = text.ParseU64(digits[..n])
                 if revision.is_none() { return 400 }
@@ -134,6 +151,9 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
             }
         }
         pos = end + 1
+    }
+    if have_track != (IsMixAction(action.Op) && action.Op != reset_mix) || (action.Window.Stop != 0 && !IsMixAction(action.Op)) {
+        return 400
     }
     if action.Op == 0 || action.Revision == 0 || source != (action.Op == 1 || action.Op == 5) {
         return 400

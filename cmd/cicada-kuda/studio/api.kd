@@ -3,6 +3,7 @@ pkg cicada.studio
 import (
     cicada.editor
     cicada.engine
+    cicada.schedule
     std.json
     std.text
     x.web
@@ -34,6 +35,16 @@ func ScoreState(fd: i32, file: &ScoreFile, code: usize, error: str) -> bool uses
     json.U64Val(&mut w, out[..], file.Rate as u64)
     json.Key(&mut w, out[..], b"wav_bytes")
     json.U64Val(&mut w, out[..], file.Size as u64)
+    json.Key(&mut w, out[..], b"mixer")
+    json.ArrBegin(&mut w, out[..])
+    if file.Size > 0 {
+        for track in 0..schedule.Tracks() {
+            json.ObjBegin(&mut w, out[..])
+            mix_fields(&mut w, out[..], track)
+            json.ObjEnd(&mut w, out[..])
+        }
+    }
+    json.ArrEnd(&mut w, out[..])
     json.Key(&mut w, out[..], b"reason")
     json.StrVal(&mut w, out[..], file.Reason.bytes())
     json.Key(&mut w, out[..], b"error")

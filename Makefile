@@ -433,6 +433,9 @@ test-kuda-studio: build-kuda
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
 	"$(KUDA)" run cmd/cicada-kuda/tests/session -- "$(STUDIO_TEST_PORT)"; \
 	stop_studio; \
+	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
+	"$(KUDA)" run cmd/cicada-kuda/tests/mixer -- "$(STUDIO_TEST_PORT)"; \
+	stop_studio; \
 	cp examples/first-song/main.cicada "$$tmp/main.cicada"; \
 	start_studio ./build/cicada-kuda "$$tmp/main.cicada" --write; \
 	"$(KUDA)" run cmd/cicada-kuda/tests/session -- "$(STUDIO_TEST_PORT)" "$$tmp/main.cicada"; \
@@ -497,6 +500,7 @@ endif
 	"$(KUDA)" run cmd/cicada-kuda/tests/clip
 	"$(KUDA)" run cmd/cicada-kuda/tests/server
 	"$(KUDA)" run cmd/cicada-kuda/tests/editor
+	"$(KUDA)" run cmd/cicada-kuda/tests/mixer
 	"$(KUDA)" run cmd/cicada-kuda/tests/format
 	"$(KUDA)" run cmd/cicada-kuda/tests/symbols
 	"$(KUDA)" run cmd/cicada-kuda/tests/loudness

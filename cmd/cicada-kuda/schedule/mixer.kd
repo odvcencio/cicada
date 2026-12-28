@@ -1,0 +1,30 @@
+// A session mix applies to one compiled track order. Keep it separate from
+// authored mutes so editing, exporting the score and resetting stay lossless.
+pkg cicada.schedule
+
+struct Mix {
+    Mutes: u32,
+    Solos: u32,
+}
+
+var session_mix: Mix
+
+func CurrentMix() -> Mix {
+    return session_mix
+}
+
+func SetMix(value: Mix) {
+    session_mix = value
+}
+
+func ScoreMuted(track: usize) -> bool {
+    return track < Tracks() && tracks[track].Muted
+}
+
+func MixMuted(track: usize) -> bool {
+    return track < Tracks() && (session_mix.Mutes & (1u32 << (track as u32))) != 0
+}
+
+func Soloed(track: usize) -> bool {
+    return track < Tracks() && (session_mix.Solos & (1u32 << (track as u32))) != 0
+}

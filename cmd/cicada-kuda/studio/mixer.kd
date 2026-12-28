@@ -1,0 +1,226 @@
+// The mixer is a revisioned audition of the current score. Its controls
+// change all Studio audio reads, never the score or the source undo stack.
+pkg cicada.studio
+
+import (
+    cicada.editor
+    cicada.engine
+    cicada.schedule
+    std.http
+    std.json
+    std.text
+    x.web
+)
+
+const mute_track: u32 = 6
+
+const unmute_track: u32 = 7
+
+const solo_track: u32 = 8
+
+const unsolo_track: u32 = 9
+
+const reset_mix: u32 = 10
+
+func mix_op(name: str) -> u32 {
+    if name == "mute" {
+        return mute_track
+    }
+    if name == "unmute" {
+        return unmute_track
+    }
+    if name == "solo" {
+        return solo_track
+    }
+    if name == "unsolo" {
+        return unsolo_track
+    }
+    if name == "reset_mix" {
+        return reset_mix
+    }
+    return 0
+}
+
+func IsMixAction(op: u32) -> bool {
+    return op >= mute_track && op <= reset_mix
+}
+
+func mix_fields(w: &mut json.JsonBuf, mut out: []mut u8, track: usize) {
+    json.Key(w, out, b"muted")
+    json.BoolVal(w, out, schedule.Muted(track))
+    json.Key(w, out, b"score_muted")
+    json.BoolVal(w, out, schedule.ScoreMuted(track))
+    json.Key(w, out, b"mix_muted")
+    json.BoolVal(w, out, schedule.MixMuted(track))
+    json.Key(w, out, b"solo")
+    json.BoolVal(w, out, schedule.Soloed(track))
+}
+
+// Check the revision before interpreting a track index. An idempotent
+// request keeps both the revision and the renderer's cached pages.
+func ApplyMix(action: &Action, file: &ScoreFile) -> usize {
+    if action.Status != 200 || !IsMixAction(action.Op) {
+        return 400
+    }
+    if action.Revision != editor.Revision() || action.Revision == 0 {
+        return 409
+    }
+    if action.Window.Stop > file.Frames {
+        return 400
+    }
+    if file.Size == 0 {
+        return 422
+    }
+    let previous = schedule.CurrentMix()
+    var next = previous
+    if action.Op == reset_mix {
+        next = schedule.Mix.{  }
+    } else {
+        let track = action.Track
+        if track >= schedule.Tracks() || schedule.ScoreMuted(track) {
+            return 422
+        }
+        let bit = 1u32 << (track as u32)
+        let keep = 0xffffffffu32 ^ bit
+        if action.Op == mute_track {
+            next.Mutes |= bit
+        }
+        if action.Op == unmute_track {
+            next.Mutes = previous.Mutes & keep
+        }
+        if action.Op == solo_track {
+            next.Solos |= bit
+        }
+        if action.Op == unsolo_track {
+            next.Solos = previous.Solos & keep
+        }
+    }
+    if previous.Mutes == next.Mutes && previous.Solos == next.Solos {
+        return 200
+    }
+    if !editor.ReviseMix(action.Revision) {
+        return 409
+    }
+    schedule.SetMix(next)
+    engine.ResetRange()
+    return 200
+}
+
+func MixResponse(fd: i32, action: &Action, file: &ScoreFile) -> bool uses /net:rw {
+    let status = ApplyMix(action, file)
+    var reason = ""
+    if status == 409 {
+        reason = "The mix has changed. Reload the score and try again."
+    }
+    if status == 400 {
+        reason = "Invalid playback selection."
+    }
+    if status == 422 {
+        reason = "Choose a playable track that is not muted in the score."
+    }
+    if action.JSON {
+        return ScoreState(fd, file, status, reason)
+    }
+    if status != 200 {
+        return Problem(fd, status, reason.bytes())
+    }
+    // Rebuild the location from checked integers. Keep this tab's selection
+    // and loop while refreshing all player, export and mix report URLs.
+    var head: [768]u8
+    var at = responseHead(head[..], 303)
+    at = text.Put(head[..], at, b"Location: /")
+    if action.Window.Stop != 0 {
+        at = text.Put(head[..], at, b"?r=")
+        at = web.Format(head[..], at, editor.Revision() as usize, 10)
+        at = text.Put(head[..], at, b"&start=")
+        at = web.Format(head[..], at, action.Window.Start, 10)
+        at = text.Put(head[..], at, b"&end=")
+        at = web.Format(head[..], at, action.Window.Stop, 10)
+        if action.Window.Loop {
+            at = text.Put(head[..], at, b"&loop=1")
+        }
+    }
+    at = text.Put(head[..], at, b"#mixer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    return at <= head.len && Send(fd, head[..at])
+}
+
+func mix_form(w: &mut http.ChunkWriter, window: &Selection) uses /net:rw {
+    w.Write(b"<form method='post' action='/edit'>")
+    revision_field(w)
+    if window.Stop != 0 {
+        w.Write(b"<input type='hidden' name='window' value='start=")
+        w.WriteU64(window.Start as u64)
+        w.Write(b"&amp;end=")
+        w.WriteU64(window.Stop as u64)
+        if window.Loop {
+            w.Write(b"&amp;loop=1")
+        }
+        w.Write(b"'>")
+    }
+}
+
+func mix_button(w: &mut http.ChunkWriter, name: str, op: str, label: str, pressed: bool) uses /net:rw {
+    w.Write(b"<button name='action' value='")
+    if pressed {
+        w.Write(b"un")
+    }
+    w.Write(op.bytes())
+    w.Write(b"' aria-label='")
+    w.Write(label.bytes())
+    w.WriteByte(32)
+    w.WriteEsc(name.bytes())
+    w.Write(b"' aria-pressed='")
+    if pressed {
+        w.Write(b"true")
+    } else {
+        w.Write(b"false")
+    }
+    w.Write(b"'>")
+    w.Write(label.bytes())
+    w.Write(b"</button>")
+}
+
+func mixer_panel(w: &mut http.ChunkWriter, window: &Selection) uses /net:rw {
+    let mix = schedule.CurrentMix()
+    w.Write(b"<section class='monitor mixer' id='mixer' tabindex='-1' aria-labelledby='mix-heading'><div class='bar'><h2 id='mix-heading'>Track mixer</h2>")
+    mix_form(w, window)
+    w.Write(b"<button name='action' value='reset_mix'")
+    if mix.Mutes == 0 && mix.Solos == 0 {
+        w.Write(b" disabled")
+    }
+    w.Write(b">Reset mix</button></form></div>")
+    w.Write(b"<p>Solo one or more tracks. Mute always wins. Playback, WAV exports and measurements follow this mix.</p>")
+    w.Write(b"<p>These controls leave the score and its undo history unchanged. Changing the score, Undo or Redo resets the mix.</p>")
+    for track in 0..schedule.Tracks() {
+        let name = schedule.Name(track)
+        mix_form(w, window)
+        w.Write(b"<strong>")
+        w.WriteEsc(name.bytes())
+        w.Write(b"</strong><small>")
+        if schedule.ScoreMuted(track) {
+            w.Write(b"Muted in score</small></form>")
+            continue
+        }
+        if schedule.MixMuted(track) {
+            w.Write(b"Muted")
+        } else if schedule.Muted(track) {
+            w.Write(b"Outside solo")
+        } else if schedule.Soloed(track) {
+            w.Write(b"Solo")
+        } else {
+            w.Write(b"In mix")
+        }
+        w.Write(b"</small><input type='hidden' name='track' value='")
+        w.WriteU64(track as u64)
+        w.Write(b"'>")
+        mix_button(w, name, "mute", "Mute", schedule.MixMuted(track))
+        mix_button(w, name, "solo", "Solo", schedule.Soloed(track))
+        w.Write(b"</form>")
+    }
+    w.Write(b"</section>")
+}
+
+func mixer_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".mixer{margin-bottom:20px;scroll-margin:12px}.mixer p{margin:0 24px 8px;color:var(--dim);font-size:14px}.mixer form{padding:0;border:0}.mixer>form{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 110px 74px 74px;gap:8px;padding:10px 24px;border-radius:0;border-top:1px solid var(--line);background:transparent}.mixer strong{overflow-wrap:anywhere}.mixer small{color:var(--dim)}\n")
+    w.Write(b".mixer button{padding:8px 12px;min-height:42px;font-size:14px;border:1px solid #526759;color:var(--ink);background:#101813}.mixer button[aria-pressed=true]{background:var(--mint);color:#0d2119}.mixer button[value=unmute]{background:var(--amber)}.mixer button:disabled{opacity:.55;cursor:default}@media(max-width:650px){.mixer p{margin-inline:15px}.mixer>form{padding:10px 15px;grid-template-columns:minmax(0,1fr) 62px 62px;gap:4px 6px}.mixer small{grid-column:1;grid-row:2}.mixer>form button{grid-row:1/3;padding:8px}.mixer .bar form{display:block}}\n")
+}

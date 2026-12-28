@@ -177,6 +177,13 @@ then press Play. **Export selection** saves those 96,000 stereo frames.
 It leaves the score and undo history unchanged. The browser handles
 repetition, so it can pause briefly between loops.
 
+Use **Track mixer** to audition one or more tracks with **Solo**. **Mute**
+wins even on a soloed track. Tracks muted in the score stay muted.
+Playback, measurements and WAV exports use this mix across the session.
+**Reset mix** restores the authored mix. Changing the score, Undo and Redo
+also reset the mix. Mixer changes leave the score and its undo history
+intact and preserve the selected range and loop.
+
 Edits live in memory by default. Download the applied score before closing
 Studio or open one original file with `"$app" studio main.cicada --write`.
 After applying an edit, choose **Save to disk** on the score page. Studio
@@ -223,6 +230,13 @@ draft returns 422. Oversized source returns 413. Read the current revision
 before retrying. Pin downloads and playback to that revision with `?r=N`
 on `/score.cicada`, `/preview.wav` or `/export.wav`. The preview accepts a
 single HTTP byte range. Requests without a revision use the active score.
+
+The `mixer` array follows timeline order. Each track reports `score_muted`,
+`mix_muted`, `solo` and the effective `muted` flag. Send `action=solo`,
+`unsolo`, `mute` or `unmute` with `revision` and a zero-based `track`.
+Send `action=reset_mix` with just the revision to clear the mixer.
+A change advances the revision. Repeating an active setting keeps it.
+Missing tracks and tracks muted in the score return 422.
 
 The browser plays `/play.wav?r=N`. It places the `cica` timing chunk before
 the audio so Chromium can start without seeking to the end. The samples and

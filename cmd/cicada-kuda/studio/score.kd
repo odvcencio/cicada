@@ -241,6 +241,7 @@ func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str, window: &Select
     w.Write(b"</div>")
     if file.Size > 0 {
         selection_controls(&mut w, window, file.Frames)
+        mixer_panel(&mut w, window)
     }
     w.Write(b"<div class='score-grid'>")
     score_index(&mut w, src, file)
@@ -283,6 +284,7 @@ func Describe(src: []u8, blob: []u8, root: u32, size: usize, reason: str) -> Sco
 func ScoreStyles(w: &mut http.ChunkWriter) uses /net:rw {
     editor_styles(w)
     selection_styles(w)
+    mixer_styles(w)
     w.Write(
         b".transport{display:flex;gap:14px;align-items:center;max-width:100%;flex:0 1 480px}.transport audio{min-width:0;width:100%;margin:0}.notice{color:var(--amber);font-size:14px;overflow-wrap:anywhere}@media(max-width:650px){.transport{flex-direction:column;gap:10px;flex-basis:100%}}\n",
     )

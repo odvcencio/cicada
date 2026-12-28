@@ -6,6 +6,7 @@ import (
     cicada.editor
     cicada.engine
     cicada.format
+    cicada.schedule
     cicada.studio
     kudac
     request
@@ -111,6 +112,7 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
         }
     } else {
         if editor.Changed() {
+            let mix = schedule.CurrentMix()
             let candidate = activate(editor.Candidate(), session.Path, true)
             // Undo may restore an initially broken score after a repair.
             // Only a newly submitted draft has to pass playback checks.
@@ -125,6 +127,7 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
                 status = 422
                 editor.Cancel()
                 session.File = activate(editor.Source(), session.Path, false)
+                schedule.SetMix(mix)
             } else {
                 session.File = candidate
             }
@@ -169,6 +172,10 @@ func score_request(fd: i32, origin: []u8, session: &mut Session) uses /net:rw, /
             } else {
                 studio.Problem(fd, action.Status, b"Invalid edit request\n")
             }
+            return
+        }
+        if studio.IsMixAction(action.Op) {
+            studio.MixResponse(fd, &action, &session.File)
             return
         }
         if action.Op == 4 {

@@ -1,0 +1,123 @@
+pkg mixertest
+
+import (
+    cicada.studio
+    std.text
+    x.web
+)
+
+var reply: [32768]u8
+
+var decoded: [32768]u8
+
+var message: web.Message
+
+var used: usize
+
+func send(path: []u8, form: []u8, status: usize) -> bool uses /net:rw {
+    let socket = net.dial_timeout(host[..host_len].as_str(), 2000)
+    if socket.err != 0 {
+        return false
+    }
+    defer net.close(socket.val)
+    let n = encode(path, form)
+    if n > req.len || !studio.Send(socket.val, req[..n]) {
+        return false
+    }
+    var have = 0usize
+    while have < reply.len {
+        let got = net.read_timeout(socket.val, reply[have..], 15000)
+        if got.err != 0 || got.val == 0 {
+            return false
+        }
+        have += got.val
+        message = web.Parse(reply[..have], false)
+        if message.state == 0 {
+            continue
+        }
+        if message.state != 1 || message.status != status || message.used != have {
+            return false
+        }
+        let payload = reply[message.body..have]
+        if message.chunked {
+            used = web.Unchunk(payload, decoded[..])
+        } else {
+            used = text.Put(decoded[..], 0, payload)
+        }
+        return used <= decoded.len
+    }
+    return false
+}
+
+func contains(value: str) -> bool {
+    return decoded[..used].as_str().contains(value)
+}
+
+func post(form: []u8, status: usize) -> bool uses /net:rw {
+    return send(b"/api/v1/score", form, status)
+}
+
+func wave(path: []u8) -> bool uses /net:rw {
+    return send(path, b"", 200) && used == 6188 && decoded[36..40].as_str() == "data"
+}
+
+// Digital silence with PCM24 dither is within one quantization step.
+func quiet() -> bool {
+    for i in 0..2048 {
+        let pos = 44 + 3 * i
+        let v = (decoded[pos] as u32) | ((decoded[pos + 1] as u32) << 8) | ((decoded[pos + 2] as u32) << 16)
+        if v > 1 && v != 0xffffff {
+            return false
+        }
+    }
+    return true
+}
+
+func session() -> i32 uses /net:rw {
+    var full: [6188]u8
+    var drums: [6188]u8
+    if !wave(b"/play.wav?r=1&start=1024&end=2048") || quiet() || text.Put(full[..], 0, decoded[..used]) != full.len {
+        return 20
+    }
+    if !send(b"/measure?r=1", b"", 200) || !contains(" LUFS") {
+        return 21
+    }
+    let solo = b"revision=1&action=solo&track=0&window=start%3D1024%26end%3D2048%26loop%3D1"
+    if !send(b"/edit", solo, 303) || web.Header(reply[..message.used], message.headers, b"Location").as_str() != "/?r=2&start=1024&end=2048&loop=1#mixer" {
+        return 22
+    }
+    if !send(b"/?r=2", b"", 200) || !contains("aria-label='Solo drums' aria-pressed='true'") || !contains("Outside solo") || !contains("value='reset_mix'") {
+        return 23
+    }
+    if !send(b"/api/v1/timeline?r=2", b"", 200) || !contains("\"name\":\"bass\",\"muted\":true") || !contains("\"solo\":true") {
+        return 24
+    }
+    if !wave(b"/play.wav?r=2&start=1024&end=2048") || quiet() || text.Equal(full[..], decoded[..used]) || text.Put(drums[..], 0, decoded[..used]) != drums.len {
+        return 25
+    }
+    if !post(b"revision=1&action=reset_mix", 409) || !send(b"/measure?r=1", b"", 409) || !send(b"/export.wav?r=1&start=1024&end=2048", b"", 409) {
+        return 26
+    }
+    // A failed source transaction rebuilds the old schedule. Its mix survives.
+    if !post(b"revision=2&action=apply&source=tempo+999", 422) || !contains("\"solo\":true") || !contains("\"can_undo\":false") || !wave(b"/preview.wav?r=2&start=1024&end=2048") || !text.Equal(drums[..], decoded[..used]) {
+        return 27
+    }
+    if !wave(b"/export.wav?r=2&start=1024&end=2048") || !text.Equal(drums[..], decoded[..used]) {
+        return 28
+    }
+    if !post(b"revision=2&action=mute&track=0", 200) || !contains("\"mix_muted\":true") || !wave(b"/export.wav?r=3&start=1024&end=2048") || !quiet() {
+        return 29
+    }
+    if !send(b"/measure?r=3", b"", 200) || !contains("Below the integrated loudness gate") {
+        return 30
+    }
+    if !post(b"revision=3&action=reset_mix", 200) || !wave(b"/play.wav?r=4&start=1024&end=2048") || !text.Equal(full[..], decoded[..used]) {
+        return 31
+    }
+    // Undo and Redo apply to score text. Each installed score gets a fresh mix.
+    let replace = b"revision=4&action=apply&source=track+t+drums+%7B+mute+%3D+on+%7D+scene+a+%7B+t+%3D+off+%7D+song+%7B+a+%7D"
+    if !post(replace, 200) || !contains("\"score_muted\":true") || !post(b"revision=5&action=undo", 200) || !post(b"revision=6&action=solo&track=2", 200) || !contains("\"can_redo\":true") || !post(b"revision=7&action=redo", 200) || contains("\"solo\":true") || !contains("\"score_muted\":true") {
+        return 32
+    }
+    return 0
+}

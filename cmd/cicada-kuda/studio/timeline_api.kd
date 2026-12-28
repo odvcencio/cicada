@@ -33,12 +33,14 @@ func timeline_string(w: &mut http.ChunkWriter, value: str) -> bool uses /net:rw 
 func timeline_track(w: &mut http.ChunkWriter, track: usize) -> bool uses /net:rw {
     w.Write(b"{\"name\":")
     if !timeline_string(w, schedule.Name(track)) { return false }
-    w.Write(b",\"muted\":")
-    if schedule.Muted(track) {
-        w.Write(b"true")
-    } else {
-        w.Write(b"false")
-    }
+    var fields: [128]u8
+    var mix = json.JsonInit(fields.len)
+    json.ObjBegin(&mut mix, fields[..])
+    mix_fields(&mut mix, fields[..], track)
+    json.ObjEnd(&mut mix, fields[..])
+    if mix.overflow || mix.pos < 2 { return false }
+    w.WriteByte(44)
+    w.Write(fields[1..mix.pos - 1])
     w.Write(b",\"notes\":[")
     var comma = false
     for i in 0..schedule.Count(track) {

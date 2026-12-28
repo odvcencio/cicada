@@ -1,0 +1,107 @@
+// Without arguments, exercise the same-origin form parser and revision
+// changes in memory. An optional port targets a fresh First Song session.
+pkg mixertest
+
+import (
+    cicada.editor
+    cicada.schedule
+    cicada.studio
+    kudac
+    request
+    std.text
+    x.web
+)
+
+var host: [32]u8
+
+var host_len: usize
+
+var req: [1024]u8
+
+func encode(path: []u8, form: []u8) -> usize {
+    let addr = host[..host_len]
+    var n = 0usize
+    if form.len == 0 {
+        n = text.Put(req[..], n, b"GET ")
+    } else {
+        n = text.Put(req[..], n, b"POST ")
+    }
+    n = text.Put(req[..], n, path)
+    n = text.Put(req[..], n, b" HTTP/1.1\r\nHost: ")
+    n = text.Put(req[..], n, addr)
+    if form.len == 0 {
+        return text.Put(req[..], n, b"\r\n\r\n")
+    }
+    n = text.Put(req[..], n, b"\r\nOrigin: http://")
+    n = text.Put(req[..], n, addr)
+    n = text.Put(req[..], n, b"\r\n")
+    n = web.Body(req[..], n, b"application/x-www-form-urlencoded", form.len, false, false)
+    return text.Put(req[..], n, form)
+}
+
+func change(form: []u8) -> usize {
+    let n = encode(b"/api/v1/score", form)
+    let msg = request.Inspect(req[..n], req.len)
+    var dst: [64]u8
+    let action = studio.ParseAction(req[..n], &msg, b"http://127.0.0.1:12345", dst[..])
+    if action.Status != 200 {
+        return action.Status
+    }
+    let file = studio.ScoreFile.{ Size: 1 }
+    return studio.ApplyMix(&action, &file)
+}
+
+func controls() -> i32 {
+    host_len = text.Put(host[..], 0, b"127.0.0.1:12345")
+    let src = b"track a drums {}\ntrack b drums {}\ntrack c drums { mute = on }\nscene x { a = off b = off c = off }\nsong { x }\n"
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    if root == 0 || !schedule.Compile(src, tables, root, 48000) || schedule.Tracks() != 3 || !editor.Begin(src) {
+        return 2
+    }
+    if change(b"revision=1&action=solo") != 400 || change(b"revision=1&action=solo&track=1&%74rack=2") != 400 || change(b"revision=1&action=solo&track=-1") != 400 || change(b"revision=1&action=solo&track=32") != 400 || change(b"revision=1&action=mute&track=0&source=bad") != 400 || change(b"revision=1&action=reset_mix&track=0") != 400 || change(b"revision=1&action=undo&track=0") != 400 || change(b"revision=1&action=solo&track=3") != 422 {
+        return 3
+    }
+    if !schedule.ScoreMuted(2) || change(b"revision=1&action=unmute&track=2") != 422 || change(b"revision=1&action=solo&track=2") != 422 || !schedule.Muted(2) || editor.Revision() != 1 {
+        return 4
+    }
+    if change(b"revision=1&action=solo&track=1") != 200 || editor.Revision() != 2 || !schedule.Soloed(1) || !schedule.Muted(0) || schedule.MixMuted(0) || schedule.Muted(1) {
+        return 5
+    }
+    if change(b"revision=1&action=reset_mix") != 409 || change(b"track=1&action=solo&revision=2") != 200 || editor.Revision() != 2 || !schedule.Soloed(1) {
+        return 6
+    }
+    if change(b"revision=2&action=solo&track=0") != 200 || schedule.Muted(0) || schedule.Muted(1) || change(b"revision=3&action=mute&track=1") != 200 || !schedule.Soloed(1) || !schedule.Muted(1) {
+        return 7
+    }
+    if change(b"revision=4&action=unsolo&track=0") != 200 || !schedule.Muted(0) || !schedule.Muted(1) || change(b"revision=5&action=unmute&track=1") != 200 || schedule.Muted(1) {
+        return 8
+    }
+    if change(b"revision=6&action=reset_mix") != 200 || schedule.Soloed(1) || schedule.Muted(0) || !schedule.Muted(2) || editor.CanUndo() || !text.Equal(editor.Source(), src) {
+        return 9
+    }
+    // An audition must not fork the source history after Undo.
+    if !editor.Replace(7, b"// changed") || !editor.Commit() || !editor.Undo(8) || !editor.Commit() || change(b"revision=9&action=mute&track=0") != 200 || !editor.CanRedo() || !editor.Redo(10) || !editor.Commit() || editor.Source().as_str() != "// changed" {
+        return 10
+    }
+    if !schedule.Compile(src, tables, root, 48000) || schedule.Muted(0) || !schedule.Muted(2) {
+        return 11
+    }
+    return 0
+}
+
+func main() -> i32 uses /net:rw {
+    if os.argc() == 1 {
+        return controls()
+    }
+    if os.argc() != 2 {
+        return 1
+    }
+    let port = text.ParseUint(os.argv(1).bytes()) ?? 0
+    if port < 1024 || port > 65535 {
+        return 1
+    }
+    let n = text.Put(host[..], 0, b"127.0.0.1:")
+    host_len = web.Format(host[..], n, port as usize, 10)
+    return session()
+}
