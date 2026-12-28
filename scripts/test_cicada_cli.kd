@@ -24,8 +24,8 @@ func expect(args: []str, code: i32, message: str) -> bool uses /proc:exec, /io/s
 
 // The final bar allowed by the CLI is outside the eight-bar fixture.
 // Reaching bar_range proves parsing succeeded without rendering a file.
-func render(from: str, tail: str, valid: bool) -> bool uses /proc:exec, /io/stderr:wo {
-    let args: [9]str = ["render", Score, "--from", from, "--tail", tail, "-o", "main.cicada/unused.wav", "--json"]
+func render(from: str, bars: str, tail: str, valid: bool) -> bool uses /proc:exec, /io/stderr:wo {
+    let args: [11]str = ["render", Score, "--from", from, "--bars", bars, "--tail", tail, "-o", "main.cicada/unused.wav", "--json"]
     if valid {
         return expect(args[..], 1, "\"code\":\"bar_range\"")
     }
@@ -41,16 +41,25 @@ func main() -> i32 uses /proc:exec, /io/stdout:wo, /io/stderr:wo {
     if !expect(check[..], 2, Usage) {
         return 2
     }
-    if !render("255744", "0s", true) || !render("255744", "60000ms", true) || !render("255744", "6e1s", true) {
+    if !render("255744", "1", "0s", true) || !render("1", "255744", "60000ms", true) || !render("255744", "1", "6e1s", true) {
         return 3
     }
-    let invalid: [6]str = ["ms", "1xs", "-0.1ms", "60000.01ms", "60.01s", "1e9999s"]
+    // A negative sign is invalid even when parsing or scaling rounds to zero.
+    let invalid: [16]str = ["ms", "1xs", "1e+s", "1msx", "-0.1ms", "NaNs", "Infms", "-Infinitys", "60000.01ms", "60.01s", "60.00000000000001s", "1e9999s", "-0s", "-0.0ms", "-1e-999s", "-1e-322ms"]
     for tail in invalid {
-        if !render("255744", tail, false) {
+        if !render("255744", "1", tail, false) {
             return 4
         }
     }
-    if !render("0", "0s", false) || !render("255745", "0s", false) || !render("18446744073709551616", "0s", false) {
+    // Include numbers that would wrap to one. An overflow to zero alone
+    // could still pass the rejection test because --from is one-based.
+    let badBars: [6]str = ["-1", "9x", "255745", "4294967297", "18446744073709551616", "18446744073709551617"]
+    for value in badBars {
+        if !render(value, "255744", "0s", false) || !render("255744", value, "0s", false) {
+            return 5
+        }
+    }
+    if !render("0", "255744", "0s", false) {
         return 5
     }
     let ports: [3]str = ["1023", "65536", "8461x"]

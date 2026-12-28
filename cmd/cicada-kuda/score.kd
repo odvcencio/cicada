@@ -65,7 +65,8 @@ func bind_pack(dir: str, pack: schedule.SamplerSpec, track: usize, lane: usize) 
 }
 
 func score_duration(value: str) -> f64 {
-    if !value.ends_with("s") || value.len < 2 {
+    // Reject the sign before parsing or scaling can round a negative tail to zero.
+    if value.len < 2 || value.starts_with("-") || !value.ends_with("s") {
         return -1.0
     }
     var end = value.len - 1

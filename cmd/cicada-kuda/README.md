@@ -270,6 +270,8 @@ uses its own schemas for the supported command set.
 Choose 44100, 48000 or 96000 Hz and 16-bit or 24-bit PCM or 32-bit float.
 Defaults are 48000 Hz, 24-bit PCM, deterministic dither and a three-second
 tail. Use seconds or milliseconds for tails from zero to 60 seconds.
+A leading minus sign is invalid, including in `-0s`. Use `--tail 0s` to
+end the render at the last bar.
 `--from` starts at bar 1 by default. `--bars 0` runs through the song end.
 An excerpt processes earlier bars to preserve instrument, limiter and
 dither state. The WAV includes the `cica` timing chunk.
