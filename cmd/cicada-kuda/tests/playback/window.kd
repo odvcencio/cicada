@@ -1,0 +1,167 @@
+// Keep short PCM excerpts from one continuous pass. Reading them in a
+// different order forces the window reader to seek and recover DSP state.
+pkg playback
+
+import cicada.engine
+
+struct Probe {
+    Start: usize,
+    Frames: usize,
+    Data: [2048]u8,
+}
+
+func capture(opts: &engine.Options, frames: usize, probes: []mut Probe) -> bool {
+    let stride = (opts.Bits as usize) / 4
+    engine.ResetRange()
+    var at = 0usize
+    while at < frames {
+        var count = pcm.len / stride
+        if count > frames - at {
+            count = frames - at
+        }
+        let size = count * stride
+        if engine.ReadRange(opts, 44 + at * stride, pcm[..size]) != size {
+            return false
+        }
+        for i in 0..probes.len {
+            let p = &mut probes[i]
+            var first = p.Start
+            var last = first + p.Frames
+            if first < at { first = at }
+            if last > at + count { last = at + count }
+            if first >= last { continue }
+            let src = (first - at) * stride
+            let dst = (first - p.Start) * stride
+            for j in 0..(last - first) * stride {
+                p.Data[dst + j] = pcm[src + j]
+            }
+        }
+        at += count
+    }
+    return true
+}
+
+func riff(opts: &engine.Options, head: []u8, bytes: usize) -> bool {
+    let stride = (opts.Bits as usize) / 4
+    var encoding = 1usize
+    if opts.Bits == 32 { encoding = 3 }
+    return head[..4].as_str() == "RIFF" && little(head, 4, 4) == 36 + bytes &&
+        head[8..16].as_str() == "WAVEfmt " && little(head, 16, 4) == 16 &&
+        little(head, 20, 2) == encoding && little(head, 22, 2) == 2 &&
+        little(head, 24, 4) == 48000 && little(head, 28, 4) == 48000 * stride &&
+        little(head, 32, 2) == stride && little(head, 34, 2) == opts.Bits as usize &&
+        head[36..40].as_str() == "data" && little(head, 40, 4) == bytes
+}
+
+func window_matches(opts: &engine.Options, p: &Probe) -> bool {
+    let stride = (opts.Bits as usize) / 4
+    let end = p.Start + p.Frames
+    let bytes = p.Frames * stride
+    let size = engine.WindowLayout(opts, p.Start, end)
+    if size != 44 + bytes { return false }
+    var head: [44]u8
+    if engine.ReadWindow(opts, p.Start, end, 0, head[..]) != 44 || !riff(opts, head[..], bytes) {
+        return false
+    }
+    // Split RIFF fields, the header/data boundary, channels and samples.
+    // Ask for more than remains at EOF and check both guard bytes.
+    let spans: [7]usize = [1, 35, 3, 4, 2, 13, 251]
+    var part = 0usize
+    var at = 0usize
+    var buf: [253]u8
+    while at < size {
+        let want = spans[part]
+        var n = want
+        if n > size - at { n = size - at }
+        buf[0] = 183
+        buf[n + 1] = 227
+        if engine.ReadWindow(opts, p.Start, end, at, buf[1..want + 1]) != n || buf[0] != 183 || buf[n + 1] != 227 {
+            return false
+        }
+        for i in 0..n {
+            if at + i < 44 {
+                if buf[1 + i] != head[at + i] { return false }
+            } else if buf[1 + i] != p.Data[at + i - 44] {
+                return false
+            }
+        }
+        at += n
+        part = (part + 1) % spans.len
+    }
+    if engine.ReadWindow(opts, p.Start, end, size, buf[..]) != 0 { return false }
+    // Interleave a full export and Chromium playback, whose data chunk
+    // follows the variable-length cica metadata.
+    let offset = p.Start * stride
+    if engine.ReadRange(opts, 44 + offset, pcm[..bytes]) != bytes { return false }
+    let data = engine.Layout(opts) - engine.OutputFrames(opts) * stride
+    if engine.ReadPlayback(opts, data + offset, pcm[bytes..2 * bytes]) != bytes { return false }
+    for i in 0..bytes {
+        if pcm[i] != p.Data[i] || pcm[i + bytes] != p.Data[i] { return false }
+    }
+    // The probes arrive out of order. Seek within one long selection too,
+    // starting a byte into each sample and leaving the final frame intact.
+    if p.Start > 0 {
+        let seek = 45 + (p.Start - 1) * stride
+        if engine.ReadWindow(opts, 1, engine.OutputFrames(opts), seek, pcm[..bytes - 1]) != bytes - 1 {
+            return false
+        }
+        for i in 1..bytes {
+            if pcm[i - 1] != p.Data[i] { return false }
+        }
+    }
+    return true
+}
+
+func invalid_windows(opts: &engine.Options, frames: usize) -> bool {
+    let maximum = 0xffffffffffffffffu64 as usize
+    let starts: [4]usize = [1, 4, 0, frames - 1]
+    let ends: [4]usize = [1, 3, frames + 1, maximum]
+    var guard: [3]u8 = [71, 132, 247]
+    for i in 0..starts.len {
+        if engine.WindowLayout(opts, starts[i], ends[i]) != 0 ||
+            engine.ReadWindow(opts, starts[i], ends[i], 0, guard[..]) != 0 {
+            return false
+        }
+    }
+    if engine.ReadWindow(opts, 0, frames, maximum, guard[..]) != 0 ||
+        engine.ReadWindow(opts, 0, frames, 1, guard[..0]) != 0 {
+        return false
+    }
+    var bad = *opts
+    bad.Bits = 8
+    return engine.OutputFrames(&bad) == 0 && engine.WindowLayout(&bad, 0, 1) == 0 &&
+        engine.ReadWindow(&bad, 0, 1, 0, guard[..]) == 0 &&
+        guard[0] == 71 && guard[1] == 132 && guard[2] == 247
+}
+
+func window_checks(opts: &engine.Options, frames: usize) -> bool {
+    if frames < 144000 || engine.OutputFrames(opts) != frames || !invalid_windows(opts, frames) {
+        return false
+    }
+    // The second excerpt straddles both a nominal page boundary and
+    // the first page shortened by the limiter's 72 frames at 48 kHz.
+    var probes: [5]Probe
+    probes[0] = Probe.{ Start: 0, Frames: 1 }
+    probes[1] = Probe.{ Start: Page - 128, Frames: 256 }
+    probes[2] = Probe.{ Start: Page + 29, Frames: 117 }
+    probes[3] = Probe.{ Start: 2 * Page - 47, Frames: 179 }
+    probes[4] = Probe.{ Start: frames - 1, Frames: 1 }
+    if !capture(opts, frames, probes[..]) { return false }
+    engine.ResetRange()
+    let visits: [7]usize = [4, 1, 3, 0, 2, 1, 4]
+    for i in 0..visits.len {
+        if !window_matches(opts, &probes[visits[i]]) { return false }
+    }
+    return true
+}
+
+func window_formats() -> bool {
+    var opts = engine.Defaults()
+    if !window_checks(&opts, 336000) { return false }
+    opts.Bits = 16
+    opts.From = 1
+    if !window_checks(&opts, 240000) { return false }
+    opts.Bits = 32
+    opts.From = 0
+    return window_checks(&opts, 336000)
+}

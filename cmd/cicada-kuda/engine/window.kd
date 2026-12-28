@@ -1,0 +1,60 @@
+// A frame selection is a standalone stereo WAV. Its header describes
+// only the selected samples. The whole score's cica chunk would give
+// misleading bar and tempo offsets for an arbitrary cut.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    shimu.audio.wav
+)
+
+// OutputFrames counts playable frames relative to the render's From
+// boundary, including the tail. Zero means there is no valid render.
+func OutputFrames(opts: &Options) -> usize {
+    if Layout(opts) == 0 {
+        return 0
+    }
+    return schedule.Frames() + opts.Tail - schedule.BarFrame(opts.From)
+}
+
+// WindowLayout returns the byte length of [start, end), or zero for an
+// empty or out-of-bounds selection. Layout already bounds the full RIFF.
+func WindowLayout(opts: &Options, start: usize, end: usize) -> usize {
+    if start >= end || end > OutputFrames(opts) {
+        return 0
+    }
+    return wav.HeaderBytes + (end - start) * ((opts.Bits as usize) / 4)
+}
+
+// ReadWindow accepts byte offsets in the selected WAV, including partial
+// headers and samples. Borrow the continuous render's byte stream so that
+// seeks retain the exact instrument, insert, limiter and dither history.
+// As with ReadRange, reset the cursor when replacing the score or samples.
+@assert_fact(allocates == none)
+func ReadWindow(opts: &Options, start: usize, end: usize, offset: usize, dst: []mut u8) -> usize {
+    let size = WindowLayout(opts, start, end)
+    if offset >= size || dst.len == 0 {
+        return 0
+    }
+    var count = dst.len
+    if count > size - offset {
+        count = size - offset
+    }
+    var used = 0usize
+    if offset < wav.HeaderBytes {
+        var head: [44]u8
+        if !wav.StreamHeader(head[..], size, 2, opts.Rate, opts.Bits as u16, end - start) {
+            return 0
+        }
+        used = range_copy(dst[..count], head[offset..])
+    }
+    if used < count {
+        // Both headers are 44 bytes. Translating a payload byte therefore
+        // needs only the number of bytes before the first selected frame.
+        let pos = offset + used + start * ((opts.Bits as usize) / 4)
+        if ReadRange(opts, pos, dst[used..count]) != count - used {
+            return 0
+        }
+    }
+    return count
+}

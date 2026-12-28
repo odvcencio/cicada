@@ -2,6 +2,7 @@
 // oscillator, or pass a self-contained score after the argument separator.
 // kuda run cmd/cicada-kuda/tests/playback -- examples/first-song/main.cicada
 //
+// Pass --windows before the score to check sample-accurate seeks instead.
 // This times PCM production only. No device, network or audio file is used.
 pkg playback
 
@@ -16,6 +17,8 @@ const Score: u32 = 0
 const Silent: u32 = 1
 
 const Tone: u32 = 2
+
+const Windows: u32 = 3
 
 func self_contained() -> bool {
     for track in 0..schedule.Tracks() {
@@ -53,6 +56,15 @@ func run(src: []u8, label: str, probe: u32) -> i32 uses /clock:ro, /io/stdout:wo
     opts.Rate = 48000
     opts.Bits = 24
     opts.Tail = 144000
+    if probe == Windows {
+        let frames = schedule.Frames() + opts.Tail
+        if !window_checks(&opts, frames) {
+            eprintln("playback: window differs from continuous render")
+            return 1
+        }
+        println("window checks passed for {} frames", frames)
+        return 0
+    }
     opts.Dither = probe == Score
     // Both synthetic probes have two bars at 120 BPM, then three
     // seconds for the tail. Their 336000 frames end in a short page.
@@ -67,6 +79,10 @@ func run(src: []u8, label: str, probe: u32) -> i32 uses /clock:ro, /io/stdout:wo
         return 1
     }
     report(label, &stats)
+    if probe == Tone && !window_formats() {
+        eprintln("playback: unexpected WAV window or seek result")
+        return 1
+    }
     return 0
 }
 
@@ -82,16 +98,19 @@ func main() -> i32 uses /fs:ro, /clock:ro, /io/stdout:wo, /io/stderr:wo {
         let signal = b"tempo 120\ninstrument tone { voice mono { out = sine(pitch) * velocity * 0.2 } }\ntrack lead tone {}\npattern hold { a4 - - - - - - - - - - - - - - - }\nscene a { lead = hold }\nsong { a*2 }"
         return run(signal, "tone", Tone)
     }
-    if os.argc() != 2 {
-        eprintln("usage: playback [score.cicada]")
+    var probe = Score
+    if os.argc() == 3 && os.argv(1) == "--windows" {
+        probe = Windows
+    } else if os.argc() != 2 {
+        eprintln("usage: playback [[--windows] score.cicada]")
         return 2
     }
-    let path = os.argv(1)
+    let path = os.argv(os.argc() - 1)
     let src = fs.mmap_ro(path) ?? b""
     if src.len == 0 {
         eprintln("playback: cannot read a nonempty score")
         return 2
     }
     defer fs.munmap(src)
-    return run(src, path, Score)
+    return run(src, path, probe)
 }
