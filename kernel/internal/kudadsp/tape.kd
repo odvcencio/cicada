@@ -1,0 +1,239 @@
+// Tape echo advances the glide, wow and flutter even during silence.
+// The caller owns the stereo ring and the Q30 half-wave table.
+pkg tapedsp
+
+import std.math
+
+@repr(c)
+struct TapeParams {
+    Target: f64
+    MaxDelay: f64
+    MaxSlew: f64
+    Smooth: f64
+    Feedback: f64
+    Damp: f64
+    Saturation: f64
+    Wow: f64
+    Flutter: f64
+    WowFrames: f64
+    FlutterFrames: f64
+    Coef: f64
+    Amount: f64
+    WowWeight: [2]f64
+    FlutterGain: [2]f64
+    WowStep: [2]u32
+    FlutterStep: [2]u32
+    Dry: f64
+    Flush: bool
+}
+
+@repr(c)
+struct TapeState {
+    Head: f64
+    Feedback: f64
+    Damp: f64
+    Saturation: f64
+    Wow: f64
+    Flutter: f64
+    LowL: f64
+    LowR: f64
+    Coef: f64
+    Amount: f64
+    FilterL: f64
+    FilterR: f64
+    WowPhase: [2]u32
+    FlutterPhase: [2]u32
+    Index: u32
+    Frames: u32
+    Excited: bool
+    Highpass: bool
+}
+
+// Reflect the sign after interpolation. An arithmetic right shift on
+// the descending quadrant gives the same floor as the mirrored lookup.
+func sine(table: []i32, phase: u32) -> f64 {
+    let i = (phase >> 20) & 2047
+    let f = phase & 1048575
+    let a = table[i] as i64
+    let b = table[i+1] as i64
+    let v = a + (((b-a)*(f as i64)) >> 20)
+    if phase >= 2147483648 { return (-v) as f64 }
+    return v as f64
+}
+
+func fits_output(x: f64) -> bool {
+    return math.abs(x) <= 3.4028234663852886e38
+}
+
+// Advance the transport on silent frames too. A negative position means
+// that the line has yet to receive its first nonzero input.
+func tape_position(s: &mut TapeState, p: &TapeParams, table: []i32, size: usize, quiet: bool) -> f64 {
+    s.Feedback = s.Feedback + (p.Feedback-s.Feedback)*p.Smooth
+    s.Damp = s.Damp + (p.Damp-s.Damp)*p.Smooth
+    s.Wow = s.Wow + (p.Wow-s.Wow)*p.Smooth
+    s.Flutter = s.Flutter + (p.Flutter-s.Flutter)*p.Smooth
+    s.Saturation = s.Saturation + (p.Saturation-s.Saturation)*p.Smooth
+    if s.Highpass {
+        s.Coef = s.Coef + (p.Coef-s.Coef)*p.Smooth
+        s.Amount = s.Amount + (p.Amount-s.Amount)*p.Smooth
+        if p.Amount == 0.0 && s.Amount < 1.0e-9 {
+            s.Amount = 0.0
+            s.FilterL = 0.0
+            s.FilterR = 0.0
+            s.Highpass = false
+        }
+    }
+    s.Frames = s.Frames + 1
+    if p.Flush && (s.Frames & 255) == 0 {
+        s.Feedback = math.FlushSubnormalF64(s.Feedback)
+        s.Wow = math.FlushSubnormalF64(s.Wow)
+        s.Flutter = math.FlushSubnormalF64(s.Flutter)
+        s.Saturation = math.FlushSubnormalF64(s.Saturation)
+        s.FilterL = math.FlushSubnormalF64(s.FilterL)
+        s.FilterR = math.FlushSubnormalF64(s.FilterR)
+    }
+    let step = p.Target - s.Head
+    if step > p.MaxSlew {
+        s.Head = s.Head + p.MaxSlew
+    } else if step < -p.MaxSlew {
+        s.Head = s.Head - p.MaxSlew
+    } else {
+        s.Head = p.Target
+    }
+    var delay = s.Head
+    if !quiet && (s.Wow != 0.0 || s.Flutter != 0.0) {
+        // The power-of-two Q30 scale is exact before or after
+        // adding the two weighted components.
+        let w = p.WowWeight[0]*sine(table, s.WowPhase[0]) + p.WowWeight[1]*sine(table, s.WowPhase[1])
+        let f = p.FlutterGain[0]*sine(table, s.FlutterPhase[0]) + p.FlutterGain[1]*sine(table, s.FlutterPhase[1])
+        delay = delay + (s.Wow*p.WowFrames*(w/1073741824.0) + s.Flutter*p.FlutterFrames*(f/1073741824.0))
+    }
+    for j in 0..2 {
+        s.WowPhase[j] = s.WowPhase[j] + p.WowStep[j]
+        s.FlutterPhase[j] = s.FlutterPhase[j] + p.FlutterStep[j]
+    }
+    let index = s.Index as usize
+    s.Index = s.Index + 1
+    if (s.Index as usize) == size { s.Index = 0 }
+    if quiet { return -1.0 }
+
+    s.Excited = true
+    // A tiny negative fractional read position can wrap to size.
+    var pos = (index as f64) - math.ClampF64(delay, 1.0, p.MaxDelay)
+    if pos < 0.0 {
+        pos = pos + (size as f64)
+        if pos >= (size as f64) { pos = 0.0 }
+    }
+    return pos
+}
+
+struct TapeFrame {
+    WriteL: f64
+    WriteR: f64
+    Left: f32
+    Right: f32
+    Valid: bool
+}
+
+func tape_feedback(s: &mut TapeState, p: &TapeParams, x: f64, y: f64, wet_l: f64, wet_r: f64) -> TapeFrame {
+    s.LowL = s.LowL + (wet_l-s.LowL)*s.Damp
+    s.LowR = s.LowR + (wet_r-s.LowR)*s.Damp
+    let drive = 1.0 + 3.0*s.Saturation
+    var l = x + math.TanhPadeF64(s.LowL*s.Feedback*drive)/drive
+    var r = y + math.TanhPadeF64(s.LowR*s.Feedback*drive)/drive
+    if s.Highpass {
+        s.FilterL = s.FilterL + (l-s.FilterL)*s.Coef
+        s.FilterR = s.FilterR + (r-s.FilterR)*s.Coef
+        l = l - s.FilterL*s.Amount
+        r = r - s.FilterR*s.Amount
+    }
+
+    let mid = (wet_l+wet_r)*0.5
+    let side = (wet_l-wet_r)*0.5
+    let out_l = mid+side
+    let out_r = mid-side
+    var result = TapeFrame.{ WriteL: l, WriteR: r }
+    if !fits_output(out_l) || !fits_output(out_r) { return result }
+    result.Valid = true
+    // Round the return before mixing it with the input. The same
+    // wet sample must reach an insert and a separate return bus.
+    let wl = out_l as f32
+    let wr = out_r as f32
+    if p.Dry == 0.0 {
+        result.Left = wl
+        result.Right = wr
+    } else {
+        let wet = 1.0 - p.Dry
+        result.Left = (x*p.Dry + (wl as f64)*wet) as f32
+        result.Right = (y*p.Dry + (wr as f64)*wet) as f32
+    }
+    return result
+}
+
+// An input fault stops before advancing the controls. Output overflow
+// occurs after the ring write. In both cases return the valid prefix.
+@assert_fact(allocates == none)
+@export("tape_block")
+func TapeBlock(left: []mut f32, right: []mut f32, ring: []mut [2]f64,
+               s: &mut TapeState, p: &TapeParams, table: &[2049]i32) -> usize {
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+        let x = left[i] as f64
+        let y = right[i] as f64
+        let index = s.Index as usize
+        let pos = tape_position(s, p, table[..], ring.len, !s.Excited && x == 0.0 && y == 0.0)
+        if pos < 0.0 {
+            left[i] = 0.0
+            right[i] = 0.0
+            continue
+        }
+        let a = pos as usize
+        var b = a + 1
+        if b == ring.len { b = 0 }
+        let frac = pos - (a as f64)
+        let wet_l = ring[a][0] + (ring[b][0]-ring[a][0])*frac
+        let wet_r = ring[a][1] + (ring[b][1]-ring[a][1])*frac
+        let result = tape_feedback(s, p, x, y, wet_l, wet_r)
+        ring[index][0] = result.WriteL
+        ring[index][1] = result.WriteR
+        if !result.Valid { return i }
+        left[i] = result.Left
+        right[i] = result.Right
+    }
+    return left.len
+}
+
+// For flat stereo banks, offsets are frames and samples alternate L/R.
+@assert_fact(allocates == none)
+@export("tape_interleaved")
+func TapeInterleaved(left: []mut f32, right: []mut f32, ring: []mut f64,
+               s: &mut TapeState, p: &TapeParams, table: []i32) -> usize {
+    let frames = ring.len / 2
+    guard ring.len % 2 == 0 && (s.Index as usize) < frames && table.len >= 2049 else { return 0 }
+    guard left.len == right.len && p.MaxDelay >= 1.0 && p.MaxDelay <= (frames as f64) else { return 0 }
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+        let x = left[i] as f64
+        let y = right[i] as f64
+        let index = s.Index as usize
+        let pos = tape_position(s, p, table, frames, !s.Excited && x == 0.0 && y == 0.0)
+        if pos < 0.0 {
+            left[i] = 0.0
+            right[i] = 0.0
+            continue
+        }
+        let a = pos as usize
+        var b = a + 1
+        if b == frames { b = 0 }
+        let frac = pos - (a as f64)
+        let wet_l = ring[2*a] + (ring[2*b]-ring[2*a])*frac
+        let wet_r = ring[2*a+1] + (ring[2*b+1]-ring[2*a+1])*frac
+        let result = tape_feedback(s, p, x, y, wet_l, wet_r)
+        ring[2*index] = result.WriteL
+        ring[2*index+1] = result.WriteR
+        if !result.Valid { return i }
+        left[i] = result.Left
+        right[i] = result.Right
+    }
+    return left.len
+}

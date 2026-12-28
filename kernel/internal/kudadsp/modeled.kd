@@ -1,0 +1,322 @@
+// A lane has one strike and a short fade of its predecessor. The host
+// prepares modal coefficients on hits, then commits each span atomically.
+pkg modeleddsp
+
+import std.math
+
+@repr(c)
+struct Resonance {
+    X: f64
+    Y: f64
+    C: f64
+    S: f64
+    TargetC: f64
+    TargetS: f64
+}
+
+@repr(c)
+struct Strike {
+    Modes: [16]Resonance
+    LowA: f64
+    HighA: f64
+    Low1: f64
+    Low2: f64
+    High1: f64
+    High2: f64
+    Age: i64
+    Contact: i64
+    Remaining: i64
+    Hold: i64
+    NoiseAmp: f64
+    NoisePole: f64
+    BendAlpha: f64
+    Coupling: f64
+    Follower: f64
+    FollowerA: f64
+    Stroke: Resonance
+    Swell: f64
+    Noise: u32
+    Count: u32
+    Active: bool
+}
+
+@repr(c)
+struct ModeledHit {
+    Current: Strike
+    Old: Strike
+    FadeLeft: u32
+    FadeFrames: u32
+    ChokeLeft: u32
+    ChokeFrames: u32
+    Accent: f64
+    Bend: bool
+}
+
+func render_strike(s: &mut Strike, dst: []mut f64, bend: bool) {
+    let count = s.Count as usize
+    if count > 16 || s.Contact <= 0 { return }
+    var follower = s.Follower
+    var amplitude = s.NoiseAmp
+    var seed = s.Noise
+    var lo1 = s.Low1
+    var lo2 = s.Low2
+    var hi1 = s.High1
+    var hi2 = s.High2
+    var used: usize = 0
+    for i in 0..dst.len {
+        var body = 0.0
+        var energy = 0.0
+        for j in 0..count {
+            let m = &mut s.Modes[j]
+            let x = m.X
+            let y = m.Y
+            if x == 0.0 && y == 0.0 { continue }
+            var c = m.C
+            var sn = m.S
+            if bend {
+                c = c + s.BendAlpha*(m.TargetC-c)
+                sn = sn + s.BendAlpha*(m.TargetS-sn)
+                m.C = c
+                m.S = sn
+            }
+            let a = c*x - sn*y
+            let b = sn*x + c*y
+            let size = math.abs(a) + math.abs(b)
+            if size < 1.0e-9 {
+                m.X = 0.0
+                m.Y = 0.0
+                continue
+            }
+            m.X = a
+            m.Y = b
+            body = body + b
+            energy = energy + size
+        }
+
+        follower = follower + s.FollowerA*(math.abs(body)-follower)
+        var level = amplitude + s.Coupling*follower
+        if s.Swell != 0.0 {
+            let x = s.Stroke.C*s.Stroke.X - s.Stroke.S*s.Stroke.Y
+            s.Stroke.Y = s.Stroke.S*s.Stroke.X + s.Stroke.C*s.Stroke.Y
+            s.Stroke.X = x
+            level = level*(1.0 + s.Swell*s.Stroke.Y)
+        }
+        var input = 0.0
+        if level > 1.0e-9 {
+            if seed == 0 { seed = 0x6d2b79f5 }
+            seed = seed ^ (seed << 13)
+            seed = seed ^ (seed >> 17)
+            seed = seed ^ (seed << 5)
+            input = (((seed as i32) as f64)/2147483648.0)*level
+            if s.Hold > 0 {
+                s.Hold = s.Hold - 1
+            } else {
+                amplitude = amplitude*s.NoisePole
+            }
+        }
+        lo1 = lo1 + s.LowA*(input-lo1)
+        lo2 = lo2 + s.LowA*(lo1-lo2)
+        hi1 = hi1 + s.HighA*(lo2-hi1)
+        let high = lo2 - hi1
+        hi2 = hi2 + s.HighA*(high-hi2)
+        let noise = high - hi2
+        var attack = 1.0
+        if s.Age < s.Contact { attack = (s.Age as f64)/(s.Contact as f64) }
+        dst[i] = (body+noise)*attack
+        used = i+1
+        s.Age = s.Age + 1
+        s.Remaining = s.Remaining - 1
+        if s.Remaining <= 0 || (energy+level+math.abs(noise) < 1.0e-9 && s.Age > s.Contact) {
+            s.Active = false
+            break
+        }
+    }
+    for i in used..dst.len { dst[i] = 0.0 }
+    s.Follower = follower
+    s.NoiseAmp = amplitude
+    s.Noise = seed
+    s.Low1 = lo1
+    s.Low2 = lo2
+    s.High1 = hi1
+    s.High2 = hi2
+}
+
+// Round once at the mono output, before the accent, level and pan stages.
+@assert_fact(allocates == none)
+@export("modeled_block")
+func ModeledBlock(p: &mut ModeledHit, dst: []mut f64, old: []mut f64) {
+    var n = dst.len
+    if p.ChokeLeft != 0 && (p.ChokeLeft as usize) < n { n = p.ChokeLeft as usize }
+    var fade = p.FadeLeft as usize
+    if fade > n { fade = n }
+    if old.len < fade || p.FadeFrames == 0 || p.ChokeFrames == 0 { return }
+    if p.Current.Active {
+        render_strike(&mut p.Current, dst[0..n], p.Bend)
+    } else {
+        for i in 0..n { dst[i] = 0.0 }
+    }
+    if fade != 0 {
+        if p.Old.Active {
+            render_strike(&mut p.Old, old[0..fade], p.Bend)
+        } else {
+            for i in 0..fade { old[i] = 0.0 }
+        }
+    }
+    for i in 0..n {
+        var x = dst[i]
+        if i < fade {
+            x = x + old[i]*(p.FadeLeft as f64)/(p.FadeFrames as f64)
+            p.FadeLeft = p.FadeLeft - 1
+            if p.FadeLeft == 0 { p.Old.Active = false }
+        }
+        if p.ChokeLeft != 0 {
+            x = x*((p.ChokeLeft as f64)/(p.ChokeFrames as f64))
+            p.ChokeLeft = p.ChokeLeft - 1
+            if p.ChokeLeft == 0 {
+                p.Current.Active = false
+                p.Old.Active = false
+                p.FadeLeft = 0
+            }
+        }
+        dst[i] = ((x as f32) as f64)*p.Accent
+    }
+    for i in n..dst.len { dst[i] = 0.0 }
+}
+
+// A battery membrane keeps ringing between contacts. The host splits the
+// stream at contact times and owns the separate press-roll and plate models.
+@repr(c)
+struct BatteryMode {
+    Re: f32
+    Im: f32
+    Cos: f32
+    Sin: f32
+    Omega: f32
+    Radius: f32
+    Weight: f32
+    Bend: f32
+    Gain: f32
+    Quad: f32
+}
+
+@repr(c)
+struct Battery {
+    Tension: f32
+    Decay: f32
+    Pitch: f32
+    Force: f32
+    Position: u32
+    Duration: u32
+    ContactSeed: u32
+    NoiseSeed: u32
+    Level: f32
+    Noise: f32
+    Threshold: f32
+    WireEnv: f32
+    WireLP: f32
+    WireLP2: f32
+    WireHP: f32
+    WireLow: f32
+    WireHigh: f32
+    Attack: f32
+    Release: f32
+    PrevModal: f32
+    PrevX: f32
+    PrevY: f32
+    DC: f32
+    StickEnv: f32
+    StickDecay: f32
+    StickLP: f32
+    StickHP: f32
+    StickLow: f32
+    StickHigh: f32
+    StickGain: f32
+    HeadScale: f32
+    WireScale: f32
+    StickScale: f32
+    Flush: bool
+}
+
+func battery_noise(seed: u32) -> u32 {
+    var x = seed
+    if x == 0 { x = 0x9e3779b9 }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    return x ^ (x << 5)
+}
+
+// Each filter rounds its increment before adding it to the previous sample.
+func pole(value: f32, target: f32, alpha: f32) -> f32 {
+    return value + (((alpha as f64)*((target as f64)-(value as f64))) as f32)
+}
+
+@assert_fact(allocates == none)
+@export("battery_block")
+func BatteryBlock(b: &mut Battery, modes: []mut BatteryMode, dst: []mut f32) {
+    for i in 0..dst.len {
+        b.Tension = b.Tension*b.Decay
+        if b.Flush { b.Tension = math.FlushSubnormalF32(b.Tension) }
+        var pulse: f32 = 0.0
+        if b.Position < b.Duration && b.Duration > 0 {
+            let u = (b.Position as f64)/(b.Duration as f64)
+            let env = ((1.0-u)*(1.0-u)) as f32
+            b.ContactSeed = battery_noise(b.ContactSeed)
+            let noise = (((b.ContactSeed as i32) as f64)/2147483648.0) as f32
+            pulse = ((b.Force as f64)*(env as f64)*(0.85 + 0.30*(noise as f64))) as f32
+            b.Position = b.Position + 1
+        }
+        var modal = 0.0
+        for j in 0..modes.len {
+            let m = &mut modes[j]
+            let d = ((m.Bend as f64)*(b.Tension as f64) + (b.Pitch as f64)*(m.Omega as f64)) as f32
+            let bc = (1.0 - ((d*d) as f64)*0.5) as f32
+            let c = m.Cos*bc - m.Sin*d
+            let s = m.Sin*bc + m.Cos*d
+            let re = c*m.Re - s*m.Im
+            let im = s*m.Re + c*m.Im
+            let excite = pulse*m.Gain
+            m.Re = m.Radius*re + excite
+            m.Im = m.Radius*im + excite*m.Quad
+            if b.Flush {
+                m.Re = math.FlushSubnormalF32(m.Re)
+                m.Im = math.FlushSubnormalF32(m.Im)
+            }
+            modal = modal + ((m.Weight*m.Re) as f64)
+        }
+        let head = modal as f32
+        var delta = head - b.PrevModal
+        if delta < 0.0 { delta = -delta }
+        b.PrevModal = head
+        var target = (delta - b.Threshold)*28.0
+        if target < 0.0 { target = 0.0 }
+        if target > 0.95 { target = 0.95 }
+        var alpha = b.Release
+        if target > b.WireEnv { alpha = b.Attack }
+        b.WireEnv = pole(b.WireEnv, target, alpha)
+        if b.Flush { b.WireEnv = math.FlushSubnormalF32(b.WireEnv) }
+        b.NoiseSeed = battery_noise(b.NoiseSeed)
+        let white = (((b.NoiseSeed as i32) as f64)/2147483648.0) as f32
+        b.WireLP = pole(b.WireLP, white, b.WireLow)
+        b.WireLP2 = pole(b.WireLP2, b.WireLP, b.WireLow)
+        b.WireHP = pole(b.WireHP, b.WireLP2, b.WireHigh)
+        let wire = b.WireLP2 - b.WireHP
+        var out = ((head as f64)*(b.Level as f64)*(b.HeadScale as f64)) as f32
+        out = out + wire*b.WireEnv*b.Noise*1.15*b.WireScale
+        if b.StickEnv != 0.0 {
+            b.StickLP = pole(b.StickLP, white, b.StickLow)
+            b.StickHP = pole(b.StickHP, b.StickLP, b.StickHigh)
+            out = out + (b.StickLP-b.StickHP)*b.StickEnv*b.StickGain*b.StickScale
+            b.StickEnv = b.StickEnv*b.StickDecay
+            if b.StickEnv < 1.0e-4 { b.StickEnv = 0.0 }
+        }
+        out = (0.58*math.TanhF64((out as f64)*1.50)) as f32
+        let dc = (out-b.PrevX) + b.DC*b.PrevY
+        b.PrevX = out
+        b.PrevY = dc
+        if b.Flush {
+            dst[i] = math.FlushSubnormalF32(dc)
+        } else {
+            dst[i] = dc
+        }
+    }
+}
