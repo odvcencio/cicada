@@ -1,0 +1,640 @@
+// Kuda kernels for Cicada inserts. State is kept in caller-owned buffers.
+// Keep float64 intermediates until the output conversion to stereo float32.
+pkg effectsdsp
+
+import std.math
+import std.sci
+
+func clean_tail(x: f64) -> f64 {
+    if x > -1.0e-30 && x < 1.0e-30 { return 0.0 }
+    return x
+}
+
+@assert_fact(allocates == none)
+@export("width")
+func Width(left: []mut f32, right: []mut f32, amount: f64, bass: bool,
+               state: []mut f64, b0: f64, b1: f64, b2: f64, a1: f64, a2: f64) {
+    var z1 = state[0]
+    var z2 = state[1]
+    for i in 0..left.len {
+        let l = left[i] as f64
+        let r = right[i] as f64
+        let mid = (l + r) * 0.5
+        var side = (l - r) * 0.5
+        if bass {
+            let y = b0 * side + z1
+            z1 = clean_tail(b1 * side - a1 * y + z2)
+            z2 = clean_tail(b2 * side - a2 * y)
+            side = y
+        }
+        side = side * amount
+        left[i] = (mid + side) as f32
+        right[i] = (mid - side) as f32
+    }
+    state[0] = z1
+    state[1] = z2
+}
+
+// The stereo level detector receives finite samples only.
+func linked_level(l: f64, r: f64) -> f64 {
+    return math.max(math.abs(l), math.abs(r))
+}
+
+// The lookahead ring has one extra frame. Read the next slot after writing.
+@assert_fact(allocates == none)
+@export("transient")
+func Transient(left: []mut f32, right: []mut f32, history_l: []mut f32,
+                   history_r: []mut f32, write: usize, state: []mut f64,
+                   fast_attack: f64, slow_attack: f64, release: f64,
+                   attack_gain: f64, sustain_gain: f64, smoothing: f64) -> usize {
+    var fast = state[0]
+    var slow = state[1]
+    var gain = state[2]
+    var cursor = write
+    for i in 0..left.len {
+        let level = linked_level(left[i] as f64, right[i] as f64)
+        var fc = release
+        var sc = release
+        if level > fast { fc = fast_attack }
+        if level > slow { sc = slow_attack }
+        fast = clean_tail(fast + (level - fast) * fc)
+        slow = clean_tail(slow + (level - slow) * sc)
+        var attack = 0.0
+        if fast > 1.0e-12 {
+            attack = (fast - slow) / fast
+            if attack < 0.0 { attack = 0.0 }
+            if attack > 1.0 { attack = 1.0 }
+        }
+        let target = sustain_gain + attack * (attack_gain - sustain_gain)
+        gain = gain + (target - gain) * smoothing
+        history_l[cursor] = left[i]
+        history_r[cursor] = right[i]
+        cursor = cursor + 1
+        if cursor == history_l.len { cursor = 0 }
+        left[i] = ((history_l[cursor] as f64) * gain) as f32
+        right[i] = ((history_r[cursor] as f64) * gain) as f32
+    }
+    state[0] = fast
+    state[1] = slow
+    state[2] = gain
+    return cursor
+}
+
+// Cicada's dynamics curves use fixed approximations. Keep the operation
+// order and the exact integral case identical to dsp/fastmath.
+func level_db(level: f64) -> f64 {
+    return 6.020599913279624 * math.Log2SeriesF64(level)
+}
+
+func db_gain(db: f64) -> f64 {
+    return math.Exp2ChebyshevF64(db*0.16609640474436813)
+}
+
+func output_fits(x: f64) -> bool {
+    return math.abs(x) <= 3.4028234663852886e38
+}
+
+// Controls are fixed for a call. The live parameter values glide toward
+// them in state. Both structs use fixed-width fields on all hosts.
+@repr(c)
+struct CompParams {
+    Threshold: f64,
+    Ratio: f64,
+    Knee: f64,
+    Attack: f64,
+    Release: f64,
+    KneeFloor: f64,
+    Makeup: f64,
+    Mix: f64,
+    Smooth: f64,
+    SideAlpha: f64,
+    HoldFrames: u32,
+    Sweep: u32,
+}
+
+@repr(c)
+struct CompState {
+    Threshold: f64,
+    Ratio: f64,
+    Knee: f64,
+    Attack: f64,
+    Release: f64,
+    KneeFloor: f64,
+    Makeup: f64,
+    Mix: f64,
+    SideL: f64,
+    SideR: f64,
+    Peak: f64,
+    RmsSum: f64,
+    LastLevel: f64,
+    LastTarget: f64,
+    Reduction: f64,
+    RmsIndex: u32,
+    PeakHold: u32,
+    Frames: u32,
+}
+
+func compression(level: f64, threshold: f64, ratio: f64, knee: f64, floor: f64) -> f64 {
+    if level <= floor || ratio == 1.0 { return 0.0 }
+    let over = level_db(level) - threshold
+    let slope = 1.0 - 1.0/ratio
+    if knee == 0.0 || over >= knee/2.0 { return math.max(0.0, over) * slope }
+    if over <= -knee/2.0 { return 0.0 }
+    let x = over + knee/2.0
+    return slope*x*x / (2.0*knee)
+}
+
+func advance_controls(s: &mut CompState, p: &CompParams) -> bool {
+    var changed = false
+    if s.Threshold != p.Threshold {
+        s.Threshold = s.Threshold + (p.Threshold-s.Threshold)*p.Smooth
+        s.KneeFloor = s.KneeFloor + (p.KneeFloor-s.KneeFloor)*p.Smooth
+        changed = true
+    }
+    if s.Ratio != p.Ratio {
+        s.Ratio = s.Ratio + (p.Ratio-s.Ratio)*p.Smooth
+        changed = true
+    }
+    if s.Knee != p.Knee {
+        s.Knee = s.Knee + (p.Knee-s.Knee)*p.Smooth
+        changed = true
+    }
+    if s.Attack != p.Attack {
+        s.Attack = s.Attack + (p.Attack-s.Attack)*p.Smooth
+        changed = true
+    }
+    if s.Release != p.Release {
+        s.Release = s.Release + (p.Release-s.Release)*p.Smooth
+        changed = true
+    }
+    return changed
+}
+
+func detect_level(dl: f64, dr: f64, rms: []mut f64, s: &mut CompState, p: &CompParams) -> f64 {
+    let window = rms.len as f64
+    var level = s.Peak
+    if rms.len != 0 {
+        let energy = (dl*dl + dr*dr)*0.5
+        let cursor = s.RmsIndex as usize
+        s.RmsSum = s.RmsSum + (energy - rms[cursor])
+        rms[cursor] = energy
+        s.RmsIndex = s.RmsIndex + 1
+        if (s.RmsIndex as usize) == rms.len { s.RmsIndex = 0 }
+        if s.RmsSum <= 0.0 {
+            level = 0.0
+        } else {
+            level = math.sqrt(s.RmsSum/window)
+        }
+    } else {
+        let instant = linked_level(dl, dr)
+        if instant >= level || s.PeakHold == 0 {
+            level = instant
+            s.Peak = instant
+            s.PeakHold = p.HoldFrames
+        } else {
+            s.PeakHold = s.PeakHold - 1
+        }
+    }
+    return level
+}
+
+func sweep_controls(s: &mut CompState) {
+    s.Threshold = math.FlushSubnormalF64(s.Threshold)
+    s.Knee = math.FlushSubnormalF64(s.Knee)
+    s.Mix = math.FlushSubnormalF64(s.Mix)
+    s.SideL = math.FlushSubnormalF64(s.SideL)
+    s.SideR = math.FlushSubnormalF64(s.SideR)
+}
+
+// Empty sidechain slices select the input signal. An empty RMS ring
+// selects peak hold. Return the first faulting frame without advancing
+// the detector on a non-finite input. An optional reduction output records
+// the gain reduction in dB for each accepted frame.
+@assert_fact(allocates == none)
+@export("compress")
+func Compress(left: []mut f32, right: []mut f32, side_l: []f32, side_r: []f32,
+              rms: []mut f64, reduction: []mut f32, s: &mut CompState, p: &CompParams) -> usize {
+    // Targets are fixed for the span. Once all ramps have settled, only
+    // a subnormal sweep can change a control before the next call.
+    var moving = true
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+        let l = left[i] as f64
+        let r = right[i] as f64
+        var dl = l
+        var dr = r
+        if side_l.len != 0 {
+            if !math.IsFiniteF32(side_l[i]) || !math.IsFiniteF32(side_r[i]) { return i }
+            s.SideL = s.SideL + ((side_l[i] as f64) - s.SideL)*p.SideAlpha
+            s.SideR = s.SideR + ((side_r[i] as f64) - s.SideR)*p.SideAlpha
+            dl = (side_l[i] as f64) - s.SideL
+            dr = (side_r[i] as f64) - s.SideR
+        }
+
+        var changed = false
+        if moving {
+            changed = advance_controls(s, p)
+            moving = changed
+        }
+
+        let level = detect_level(dl, dr, rms, s, p)
+        if changed || level != s.LastLevel {
+            s.LastLevel = level
+            s.LastTarget = compression(level, s.Threshold, s.Ratio, s.Knee, s.KneeFloor)
+        }
+        var coeff = s.Release
+        if s.LastTarget > s.Reduction { coeff = s.Attack }
+        let current = s.Reduction + (s.LastTarget - s.Reduction)*coeff
+        s.Reduction = current
+        s.Makeup = s.Makeup + (p.Makeup-s.Makeup)*p.Smooth
+        s.Mix = s.Mix + (p.Mix-s.Mix)*p.Smooth
+        s.Frames = s.Frames + 1
+        if p.Sweep != 0 && s.Frames % p.Sweep == 0 {
+            sweep_controls(s)
+            moving = true
+        }
+        if l == 0.0 && r == 0.0 {
+            left[i] = 0.0
+            right[i] = 0.0
+        } else {
+            let gain = db_gain(s.Makeup - current)
+            let a = l*(1.0-s.Mix) + l*gain*s.Mix
+            let b = r*(1.0-s.Mix) + r*gain*s.Mix
+            if !output_fits(a) || !output_fits(b) { return i }
+            left[i] = a as f32
+            right[i] = b as f32
+        }
+        if reduction.len != 0 { reduction[i] = current as f32 }
+    }
+    return left.len
+}
+
+// Studio dynamics. The host provides target coefficients when the
+// character or sample rate changes. History survives block boundaries.
+@repr(c)
+struct StudioParams {
+    CharAttack: f64,
+    CharSlowAtk: f64,
+    CharRelFast: f64,
+    CharRelSlow: f64,
+    EffKnee: f64,
+    EffKneeFloor: f64,
+    Warmth: f64,
+    HPMix: f64,
+    HP: sci.BiquadCoeffsF64,
+    OptoDetectCoeff: f64,
+    FetSlowCoeff: f64,
+    DCCoeff: f64,
+    Character: u32,
+}
+
+@repr(c)
+struct StudioState {
+    CharAttack: f64,
+    CharSlowAtk: f64,
+    CharRelFast: f64,
+    CharRelSlow: f64,
+    EffKnee: f64,
+    EffKneeFloor: f64,
+    Warmth: f64,
+    HPMix: f64,
+    HP: sci.BiquadCoeffsF64,
+    History: [2]sci.BiquadStateF64,
+    OptoLevel: f64,
+    FetSlowLevel: f64,
+    EnvFast: f64,
+    EnvSlow: f64,
+    DCIn: [2]f64,
+    DCOut: [2]f64,
+}
+
+const VCA: u32 = 1
+const Opto: u32 = 2
+const FET: u32 = 3
+
+func follow(x: f64, target: f64, attack: f64, release: f64) -> f64 {
+    if target > x { return x + (target - x)*attack }
+    return x + (target - x)*release
+}
+
+func studio_envelope(s: &mut CompState, t: &mut StudioState, kind: u32, target: f64) {
+    let env = s.Reduction
+    if kind == VCA {
+        t.EnvSlow = follow(t.EnvSlow, target, t.CharSlowAtk, t.CharRelSlow)
+        if target > env {
+            s.Reduction = env + (target-env)*t.CharAttack
+        } else {
+            s.Reduction = env + (math.max(target,t.EnvSlow)-env)*t.CharRelFast
+        }
+    } else if kind == Opto {
+        t.EnvFast = follow(t.EnvFast, target*0.52, t.CharAttack, t.CharRelFast)
+        t.EnvSlow = follow(t.EnvSlow, target*0.48, t.CharSlowAtk, t.CharRelSlow)
+        s.Reduction = t.EnvFast + t.EnvSlow
+    } else if kind == FET {
+        if target > env {
+            s.Reduction = env + (target-env)*t.CharAttack
+        } else {
+            let boost = 1.0 + 0.35*math.min(1.0,env/12.0)
+            let release = math.min(0.99,t.CharRelFast*boost)
+            s.Reduction = env + (target-env)*release
+        }
+    } else {
+        s.Reduction = follow(env, target, s.Attack, s.Release)
+    }
+}
+
+func sweep_studio(s: &mut CompState, t: &mut StudioState) {
+    sweep_controls(s)
+    s.Reduction = math.FlushSubnormalF64(s.Reduction)
+    s.Makeup = math.FlushSubnormalF64(s.Makeup)
+    t.HPMix = math.FlushSubnormalF64(t.HPMix)
+    t.Warmth = math.FlushSubnormalF64(t.Warmth)
+    t.EffKnee = math.FlushSubnormalF64(t.EffKnee)
+    t.OptoLevel = math.FlushSubnormalF64(t.OptoLevel)
+    t.FetSlowLevel = math.FlushSubnormalF64(t.FetSlowLevel)
+    t.EnvFast = math.FlushSubnormalF64(t.EnvFast)
+    t.EnvSlow = math.FlushSubnormalF64(t.EnvSlow)
+    for i in 0..2 {
+        t.History[i].Z1 = math.FlushSubnormalF64(t.History[i].Z1)
+        t.History[i].Z2 = math.FlushSubnormalF64(t.History[i].Z2)
+        t.DCIn[i] = math.FlushSubnormalF64(t.DCIn[i])
+        t.DCOut[i] = math.FlushSubnormalF64(t.DCOut[i])
+    }
+}
+
+@assert_fact(allocates == none)
+@export("studio_compress")
+func StudioCompress(left: []mut f32, right: []mut f32, side_l: []f32, side_r: []f32,
+                    rms: []mut f64, reduction: []mut f32, s: &mut CompState, p: &CompParams,
+                    t: &mut StudioState, q: &StudioParams) -> usize {
+    let kind = q.Character
+    // For fixed warmth, compute the offset and normalization once per span.
+    var last_warm = -1.0
+    var drive = 0.0
+    var bias = 0.0
+    var offset = 0.0
+    var norm = 1.0
+    var moving = true
+    // Check once per span. Always take the first step for signed zeros.
+    // A subnormal sweep can move a control off target, so resume then.
+    var gliding = s.Makeup != p.Makeup || s.Mix != p.Mix ||
+        t.CharAttack != q.CharAttack || t.CharSlowAtk != q.CharSlowAtk ||
+        t.CharRelFast != q.CharRelFast || t.CharRelSlow != q.CharRelSlow ||
+        t.EffKnee != q.EffKnee || t.EffKneeFloor != q.EffKneeFloor ||
+        t.Warmth != q.Warmth || t.HPMix != q.HPMix ||
+        t.HP.B0 != q.HP.B0 || t.HP.B1 != q.HP.B1 ||
+        t.HP.B2 != q.HP.B2 || t.HP.A1 != q.HP.A1 ||
+        t.HP.A2 != q.HP.A2
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+        let l = left[i] as f64
+        let r = right[i] as f64
+        var dl = l
+        var dr = r
+        if side_l.len != 0 {
+            if !math.IsFiniteF32(side_l[i]) || !math.IsFiniteF32(side_r[i]) { return i }
+            dl = side_l[i] as f64
+            dr = side_r[i] as f64
+        }
+        if moving { moving = advance_controls(s,p) }
+        if gliding || i == 0 {
+            s.Makeup = sci.LerpF64(s.Makeup, p.Makeup, p.Smooth)
+            s.Mix = sci.LerpF64(s.Mix, p.Mix, p.Smooth)
+            t.CharAttack = sci.LerpF64(t.CharAttack, q.CharAttack, p.Smooth)
+            t.CharSlowAtk = sci.LerpF64(t.CharSlowAtk, q.CharSlowAtk, p.Smooth)
+            t.CharRelFast = sci.LerpF64(t.CharRelFast, q.CharRelFast, p.Smooth)
+            t.CharRelSlow = sci.LerpF64(t.CharRelSlow, q.CharRelSlow, p.Smooth)
+            t.EffKnee = sci.LerpF64(t.EffKnee, q.EffKnee, p.Smooth)
+            t.EffKneeFloor = sci.LerpF64(t.EffKneeFloor, q.EffKneeFloor, p.Smooth)
+            t.Warmth = sci.LerpF64(t.Warmth, q.Warmth, p.Smooth)
+        }
+        if t.HPMix > 0.0 || q.HPMix > 0.0 {
+            if gliding || i == 0 {
+                t.HPMix = sci.LerpF64(t.HPMix, q.HPMix, p.Smooth)
+                t.HP.B0 = sci.LerpF64(t.HP.B0, q.HP.B0, p.Smooth)
+                t.HP.B1 = sci.LerpF64(t.HP.B1, q.HP.B1, p.Smooth)
+                t.HP.B2 = sci.LerpF64(t.HP.B2, q.HP.B2, p.Smooth)
+                t.HP.A1 = sci.LerpF64(t.HP.A1, q.HP.A1, p.Smooth)
+                t.HP.A2 = sci.LerpF64(t.HP.A2, q.HP.A2, p.Smooth)
+            }
+            let a = sci.BiquadStepF64(dl, &t.HP, &mut t.History[0])
+            let b = sci.BiquadStepF64(dr, &t.HP, &mut t.History[1])
+            dl = dl*(1.0-t.HPMix) + a*t.HPMix
+            dr = dr*(1.0-t.HPMix) + b*t.HPMix
+            if q.HPMix == 0.0 && t.HPMix < 1.0e-9 {
+                t.HPMix = 0.0
+                t.History[0].Z1 = 0.0
+                t.History[1].Z1 = 0.0
+                t.History[0].Z2 = 0.0
+                t.History[1].Z2 = 0.0
+            }
+        } else if side_l.len != 0 {
+            s.SideL = s.SideL + (dl-s.SideL)*p.SideAlpha
+            s.SideR = s.SideR + (dr-s.SideR)*p.SideAlpha
+            dl = dl - s.SideL
+            dr = dr - s.SideR
+        }
+        var level = detect_level(dl,dr,rms,s,p)
+        if kind == Opto {
+            t.OptoLevel = t.OptoLevel + (level-t.OptoLevel)*q.OptoDetectCoeff
+            level = t.OptoLevel
+        } else if kind == FET {
+            let instant = linked_level(dl,dr)
+            t.FetSlowLevel = t.FetSlowLevel + (instant-t.FetSlowLevel)*q.FetSlowCoeff
+            let snap = math.max(0.0, instant-t.FetSlowLevel)
+            level = math.max(instant+snap*0.25, level*0.85)
+        }
+        let target = compression(level, s.Threshold, s.Ratio, t.EffKnee, t.EffKneeFloor)
+        s.LastLevel = level
+        s.LastTarget = target
+        studio_envelope(s,t,kind,target)
+        s.Frames = s.Frames + 1
+        if p.Sweep != 0 && s.Frames % p.Sweep == 0 {
+            sweep_studio(s,t)
+            moving = true
+            gliding = true
+        }
+        var base = 0.0
+        var ratio = 0.25
+        if kind == VCA {
+            base = 0.06
+            ratio = 0.14
+        } else if kind == Opto {
+            base = 0.16
+            ratio = 0.44
+        } else if kind == FET {
+            base = 0.20 + math.min(1.0,s.Reduction/12.0)*0.12
+            ratio = 0.30
+        }
+        let warm = math.min(1.25,base+t.Warmth*0.95)
+        if l == 0.0 && r == 0.0 && warm == 0.0 && t.DCOut[0] == 0.0 && t.DCOut[1] == 0.0 {
+            left[i] = 0.0
+            right[i] = 0.0
+        } else {
+            let gain = math.Exp10F64((s.Makeup-s.Reduction)*0.05)
+            var x = l*gain
+            var y = r*gain
+            if warm > 0.0 {
+                if warm != last_warm {
+                    drive = 1.0 + warm*0.75
+                    bias = warm*(ratio*0.38)
+                    offset = math.TanhPadeF64(bias*drive)
+                    norm = drive*(1.0-offset*offset)
+                    last_warm = warm
+                }
+                x = (math.TanhPadeF64((x+bias)*drive)-offset)/norm
+                y = (math.TanhPadeF64((y+bias)*drive)-offset)/norm
+            }
+            if warm > 0.0 || t.DCIn[0] != 0.0 || t.DCIn[1] != 0.0 || t.DCOut[0] != 0.0 || t.DCOut[1] != 0.0 {
+                let hp_l = x-t.DCIn[0] + q.DCCoeff*t.DCOut[0]
+                let hp_r = y-t.DCIn[1] + q.DCCoeff*t.DCOut[1]
+                t.DCIn[0] = x
+                t.DCOut[0] = hp_l
+                t.DCIn[1] = y
+                t.DCOut[1] = hp_r
+                x = hp_l
+                y = hp_r
+            }
+            let a = l*(1.0-s.Mix) + x*s.Mix
+            let b = r*(1.0-s.Mix) + y*s.Mix
+            if !output_fits(a) || !output_fits(b) { return i }
+            if p.Sweep != 0 {
+                left[i] = math.FlushSubnormalF32(a as f32)
+                right[i] = math.FlushSubnormalF32(b as f32)
+            } else {
+                left[i] = a as f32
+                right[i] = b as f32
+            }
+        }
+        if reduction.len != 0 { reduction[i] = s.Reduction as f32 }
+    }
+    return left.len
+}
+
+@repr(c)
+struct DeessParams {
+    B0: f64,
+    B1: f64,
+    B2: f64,
+    A1: f64,
+    A2: f64,
+    DetectorAttack: f64,
+    DetectorRelease: f64,
+    Threshold: f64,
+    Range: f64,
+    Slope: f64,
+    Attack: f64,
+    Release: f64,
+    Mix: f64,
+    Sweep: u32,
+}
+
+@repr(c)
+struct DeessState {
+    Z1L: f64,
+    Z1R: f64,
+    Z2L: f64,
+    Z2R: f64,
+    Envelope: f64,
+    Reduction: f64,
+    Frames: u32,
+}
+
+// The bypass path preserves signed zero. Active silence can skip a
+// frame only after both the crossover and the envelope have settled.
+@assert_fact(allocates == none)
+@export("deess")
+func Deess(left: []mut f32, right: []mut f32, s: &mut DeessState, p: &DeessParams) -> usize {
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+        if p.Mix == 0.0 || p.Range == 0.0 || p.Slope == 0.0 { continue }
+        let l = left[i] as f64
+        let r = right[i] as f64
+        if l == 0.0 && r == 0.0 && s.Z1L == 0.0 && s.Z1R == 0.0 && s.Z2L == 0.0 && s.Z2R == 0.0 && s.Envelope == 0.0 && s.Reduction == 0.0 {
+            left[i] = 0.0
+            right[i] = 0.0
+            continue
+        }
+        let x = p.B0*l + s.Z1L
+        let y = p.B0*r + s.Z1R
+        s.Z1L = clean_tail(p.B1*l - p.A1*x + s.Z2L)
+        s.Z1R = clean_tail(p.B1*r - p.A1*y + s.Z2R)
+        s.Z2L = clean_tail(p.B2*l - p.A2*x)
+        s.Z2R = clean_tail(p.B2*r - p.A2*y)
+        let peak = linked_level(x, y)
+        var detector = p.DetectorRelease
+        if peak > s.Envelope { detector = p.DetectorAttack }
+        s.Envelope = s.Envelope + (peak-s.Envelope)*detector
+        var target = 0.0
+        if s.Envelope > 0.0 {
+            let over = level_db(s.Envelope) - p.Threshold
+            target = math.min(p.Range, math.max(0.0, over)*p.Slope)
+        }
+        var coeff = p.Release
+        if target > s.Reduction { coeff = p.Attack }
+        s.Reduction = s.Reduction + (target-s.Reduction)*coeff
+        s.Frames = s.Frames + 1
+        if p.Sweep != 0 && s.Frames % p.Sweep == 0 {
+            s.Envelope = math.FlushSubnormalF64(s.Envelope)
+        }
+        if l == 0.0 && r == 0.0 && x == 0.0 && y == 0.0 {
+            left[i] = 0.0
+            right[i] = 0.0
+        } else {
+            let atten = (1.0-db_gain(-s.Reduction))*p.Mix
+            let a = l - x*atten
+            let b = r - y*atten
+            if !output_fits(a) || !output_fits(b) { return i }
+            left[i] = a as f32
+            right[i] = b as f32
+        }
+    }
+    return left.len
+}
+
+// The low-frequency blocker precedes both 2x interpolation stages.
+// Keep the matched dry path on the same sample clock as the input.
+@repr(c)
+struct AmpInputState {
+    Previous: f64
+    DC: f64
+    Position: u32
+}
+
+@assert_fact(allocates == none)
+@export("amp_input")
+func AmpInput(s: &mut AmpInputState, dry: []mut f64, samples: []mut f32,
+              filtered: []mut f64, alpha: f64) {
+    var pos = s.Position as usize
+    guard pos < dry.len && filtered.len >= samples.len else { return }
+    var previous = s.Previous
+    var dc = s.DC
+    for i in 0..samples.len {
+        var x = samples[i] as f64
+        if !math.IsFiniteF64(x) { x = 0.0 }
+        samples[i] = dry[pos] as f32
+        dry[pos] = x
+        pos = pos + 1
+        if pos == dry.len { pos = 0 }
+        dc = alpha * (dc + x - previous)
+        previous = x
+        filtered[i] = dc
+    }
+    s.Position = pos as u32
+    s.Previous = previous
+    s.DC = dc
+}
+
+// Shape the 4x stream, delaying it by one oversampled sample to align
+// the retained decimator phase. The normalizer uses full precision.
+@assert_fact(allocates == none)
+@export("amp_saturate")
+func AmpSaturate(signal: []mut f64, gain: f64, norm: f64, initial: f64) -> f64 {
+    var phase = initial
+    for i in 0..signal.len {
+        let value = math.TanhNearF64(signal[i]*gain)*norm
+        signal[i] = phase
+        phase = value
+    }
+    return phase
+}

@@ -1,0 +1,604 @@
+// Graph operators work on caller-owned spans and power-of-two delay rings.
+pkg graphdsp
+
+import std.core
+import std.math
+
+@assert_fact(allocates == none)
+@export("add")
+func Add(a: []f32, b: []f32, dst: []mut f32) {
+    for i in 0..dst.len { dst[i] = a[i] + b[i] }
+}
+
+@assert_fact(allocates == none)
+@export("subtract")
+func Subtract(a: []f32, b: []f32, dst: []mut f32) {
+    for i in 0..dst.len { dst[i] = a[i] - b[i] }
+}
+
+@assert_fact(allocates == none)
+@export("divide")
+func Divide(a: []f32, b: []f32, dst: []mut f32, period: bool) {
+    let millis: f32 = 1000.0
+    for i in 0..dst.len {
+        var x: f32 = 0.0
+        if b[i] != 0.0 {
+            x = a[i] / b[i]
+            if period { x = x * millis }
+        }
+        dst[i] = x
+    }
+}
+
+@assert_fact(allocates == none)
+@export("clamp")
+func Clamp(src: []f32, lo: []f32, hi: []f32, dst: []mut f32) {
+    for i in 0..dst.len {
+        dst[i] = core.ClampF32(src[i], lo[i], hi[i])
+    }
+}
+
+@assert_fact(allocates == none)
+@export("noise")
+func Noise(dst: []mut f32, seed: u32) -> u32 {
+    var x = seed
+    let scale: f32 = 2147483648.0
+    for i in 0..dst.len {
+        x = x ^ (x << 13)
+        x = x ^ (x >> 17)
+        x = x ^ (x << 5)
+        dst[i] = ((x as i32) as f32) / scale
+    }
+    return x
+}
+
+func finite_bound(x: f32, lo: f32, hi: f32) -> f32 {
+    if !math.IsFiniteF32(x) { return lo }
+    return core.ClampF32(x, lo, hi)
+}
+
+// Read before writing, including when the delay equals the ring length.
+@assert_fact(allocates == none)
+@export("delay")
+func Delay(src: []f32, time_ms: []f32, dst: []mut f32, ring: []mut f32,
+           start: usize, rate: f32) -> usize {
+    var pos = start
+    let mask = ring.len - 1
+    for i in 0..dst.len {
+        let samples = finite_bound(time_ms[i]*rate/1000.0, 1.0, ring.len as f32)
+        let whole = samples as usize
+        let f = samples - (whole as f32)
+        let tap = pos + ring.len - whole
+        let a = ring[tap & mask]
+        let b = ring[(tap + mask) & mask]
+        dst[i] = a + f * (b - a)
+        ring[pos] = src[i]
+        pos = (pos + 1) & mask
+    }
+    return pos
+}
+
+@repr(c)
+struct CombState {
+    Write: u32
+    Integer: u32
+    Previous: f32
+    Allpass: f32
+    Damped: f32
+    Period: f32
+    Damping: f32
+    Coefficient: f32
+}
+
+// Account for the damping filter's phase before tuning the allpass.
+// The fractional delay stays between half and one and a half samples.
+func tune_comb(s: &mut CombState, period: f32, damping: f32) {
+    let w = 6.28318530717958623 / (period as f64)
+    let d = damping as f64
+    let slope = (d*math.SinRadiansF64(w)) / (1.0-d*math.CosRadiansF64(w))
+    let phase_delay = math.AtanRadiansF64(slope) / w
+    let delay = core.MaxF64(2.0, (period as f64) - phase_delay)
+    let lag = (delay - 0.5) as u32
+    let fraction = delay - (lag as f64)
+    let ratio = math.TanRadiansF64(w*fraction*0.5) / math.TanRadiansF64(w*0.5)
+    s.Coefficient = ((1.0-ratio)/(1.0+ratio)) as f32
+    s.Integer = lag
+    s.Period = period
+    s.Damping = damping
+}
+
+@assert_fact(allocates == none)
+@export("comb")
+func Comb(src: []f32, time_ms: []f32, feedback: []f32, damping: []f32,
+          dst: []mut f32, ring: []mut f32, s: &mut CombState, rate: f32) {
+    var pos = s.Write as usize
+    let mask = ring.len - 1
+    var previous = s.Previous
+    var allpass = s.Allpass
+    var damped = s.Damped
+    for i in 0..dst.len {
+        let period = finite_bound(time_ms[i]*rate/1000.0, 4.0, ring.len as f32)
+        let damp = finite_bound(damping[i], 0.0, 0.99999994)
+        let gain = finite_bound(feedback[i], 0.0, 0.99999994)
+        if period != s.Period || damp != s.Damping {
+            tune_comb(s, period, damp)
+        }
+        let x = ring[(pos + ring.len - (s.Integer as usize)) & mask]
+        let y = s.Coefficient*x + previous - s.Coefficient*allpass
+        previous = x
+        allpass = y
+        damped = (1.0 - damp)*y + damp*damped
+        ring[pos] = src[i] + gain*damped
+        dst[i] = y
+        pos = (pos + 1) & mask
+    }
+    s.Write = pos as u32
+    s.Previous = previous
+    s.Allpass = allpass
+    s.Damped = damped
+}
+
+// Frequencies select two adjacent band-limited tables. Interpolate samples
+// within each table first, then blend the two results at the authored pitch.
+@assert_fact(allocates == none)
+func read_wave(low: []f32, high: []f32, blend: f64, phase: f64) -> f64 {
+    let index = phase * 4096.0
+    let left = index as usize
+    let fraction = index - (left as f64)
+    let lo = left & 4095
+    let hi = (left + 1) & 4095
+    let a = low[lo] as f64
+    let b = low[hi] as f64
+    let c = high[lo] as f64
+    let d = high[hi] as f64
+    let v = a + (b - a) * fraction
+    let w = c + (d - c) * fraction
+    return v + (w - v) * blend
+}
+
+func wave_sample(low: []f32, high: []f32, blend: f64, phase: f64,
+                 pulse: bool, width: []f32, i: usize) -> f32 {
+    let lower: f32 = 0.02
+    let upper: f32 = 0.98
+    var y = read_wave(low, high, blend, phase)
+    if pulse {
+        var w = 0.5
+        if width.len != 0 {
+            var duty = width[i]
+            if duty != duty { return duty }
+            if duty < lower { duty = lower }
+            if duty > upper { duty = upper }
+            w = duty as f64
+        }
+        var shifted = phase - w
+        if shifted < 0.0 { shifted = shifted + 1.0 }
+        let other = read_wave(low, high, blend, shifted)
+        y = (other - y + 2.0*w - 1.0) - (2.0*w - 1.0)
+    }
+    return y as f32
+}
+
+@assert_fact(allocates == none)
+@export("table_wave")
+func TableWave(low: []f32, high: []f32, blend: f64, initial: f64,
+                    step: f64, pulse: bool, width: []f32, dst: []mut f32) -> f64 {
+    var phase = initial
+    for i in 0..dst.len {
+        dst[i] = wave_sample(low, high, blend, phase, pulse, width, i)
+        phase = phase + step
+        if phase >= 1.0 { phase = phase - 1.0 }
+    }
+    return phase
+}
+
+// A node's pitch can feed several oscillators. Compute each table pair,
+// crossfade and phase step once. A negative band denotes silence.
+@repr(c)
+struct WavePoint {
+    Blend: f64
+    Step: f64
+    Band: i32
+}
+
+@assert_fact(allocates == none)
+@export("wave_points")
+func WavePoints(hz: []f32, out: []mut WavePoint, rate: f64, limit: f64,
+                first_log: f64, bands: i32) {
+    guard out.len >= hz.len && rate > 0.0 && bands >= 2 else { return }
+    for i in 0..hz.len {
+        // Oversampled control lanes hold one pitch for consecutive points.
+        if i > 0 {
+            if hz[i] == hz[i-1] {
+                out[i] = out[i-1]
+                continue
+            }
+        }
+        let f = hz[i] as f64
+        if !(f > 0.0 && f < limit) {
+            out[i].Band = -1
+            out[i].Step = 0.0
+            out[i].Blend = 0.0
+            continue
+        }
+        let pos = (math.Log2F64(f)-first_log)*12.0
+        var index = pos as i32
+        var blend = pos - (index as f64)
+        if pos < 0.0 {
+            index = 0
+            blend = 0.0
+        } else if index >= bands-1 {
+            index = bands-2
+            blend = 1.0
+        }
+        out[i].Band = index
+        out[i].Blend = blend
+        out[i].Step = f/rate
+    }
+}
+
+// Render one run of adjacent frequencies within the same table pair.
+@assert_fact(allocates == none)
+@export("table_curve")
+func TableCurve(low: []f32, high: []f32, curve: []WavePoint, initial: f64,
+                pulse: bool, width: []f32, dst: []mut f32) -> f64 {
+    guard curve.len >= dst.len && low.len >= 4096 && high.len >= 4096 else { return initial }
+    guard width.len == 0 || width.len >= dst.len else { return initial }
+    var phase = initial
+    for i in 0..dst.len {
+        dst[i] = wave_sample(low, high, curve[i].Blend, phase, pulse, width, i)
+        phase = phase + curve[i].Step
+        if phase >= 1.0 { phase = phase-1.0 }
+    }
+    return phase
+}
+
+// Reflect a Q32 phase into the first quarter. Linear interpolation
+// stays in integers until the point where each consumer needs a float.
+func quarter(table: []i32, x: u64) -> i64 {
+    let k = (x >> 20) as usize
+    let a = table[k] as i64
+    if k >= 1024 { return a }
+    let b = table[k+1] as i64
+    let f = (x & 1048575) as i64
+    return a + (((b-a)*f) >> 20)
+}
+
+// Evaluate the two independent modulation phases together.
+func chorus_offset(table: []i32, slow: u32, fast: u32, depth: f64) -> f64 {
+    var x = slow & 1073741823
+    var y = fast & 1073741823
+    if (slow & 1073741824) != 0 { x = 1073741824 - x }
+    if (fast & 1073741824) != 0 { y = 1073741824 - y }
+    var a = quarter(table, x as u64)
+    var b = quarter(table, y as u64)
+    if slow >= 2147483648 { a = -a }
+    if fast >= 2147483648 { b = -b }
+    return depth*((a as f64)/1073741824.0) + 0.65*((b as f64)/1073741824.0)
+}
+
+// An exact Q32 step has both an integer part and a remainder. Carry the
+// remainder across frames to reproduce floor(sample * rate * 2^32 / den)
+// without dividing a 128-bit numerator for every frame.
+@assert_fact(allocates == none)
+@export("lfo")
+func Lfo(dst: []mut f32, table: []i32, wave: u32,
+             initial: u64, residual: u64, step: u64, advance: u64, den: u64) {
+    var phase = initial
+    var rem = residual
+    let scale: f32 = 1073741824.0
+    let one: i64 = 1073741824
+    for i in 0..dst.len {
+        var value = one
+        if wave != 2 {
+            var x = phase & 1073741823
+            if (phase & 1073741824) != 0 { x = 1073741824 - x }
+            value = x as i64
+            if wave == 0 {
+                value = quarter(table, x)
+            }
+        }
+        if phase >= 2147483648 { value = -value }
+        dst[i] = (value as f32) / scale
+        rem = rem + advance
+        phase = phase + step
+        if rem >= den {
+            rem = rem - den
+            phase = phase + 1
+        }
+        phase = phase & 4294967295
+    }
+}
+
+// The acid voice keeps full precision until the final amplifier. Oscillator
+// A blends saw and pulse. The detuned and sub oscillators add a scaled pulse.
+@assert_fact(allocates == none)
+@export("acid_wave")
+func AcidWave(low: []f32, high: []f32, blend: f64, start: f64, step: f64,
+                   width: f64, wave: f64, add: f64, dst: []mut f64) -> f64 {
+    var phase = start
+    for i in 0..dst.len {
+        let saw = read_wave(low, high, blend, phase)
+        if add != 0.0 || wave != 0.0 {
+            var shifted = phase - width
+            if shifted < 0.0 { shifted = shifted + 1.0 }
+            let pulse = read_wave(low, high, blend, shifted) - saw + 2.0*width - 1.0
+            if add != 0.0 {
+                dst[i] = dst[i] + add * pulse
+            } else {
+                dst[i] = saw * (1.0 - wave) + pulse * wave
+            }
+        } else {
+            dst[i] = saw
+        }
+        phase = phase + step
+        if phase >= 1.0 { phase = phase - 1.0 }
+    }
+    return phase
+}
+
+// Each ring element is one stereo frame, identical to the host layout.
+// Phase lanes hold the three slow phases, three fast phases, then fast steps.
+// The host stops at a subnormal sweep or a nonfinite input.
+@assert_fact(allocates == none)
+@export("chorus")
+func Chorus(left: []mut f32, right: []mut f32, ring: []mut [2]f32,
+                table: []i32, phases: []mut u32, state: []mut f64, target: []f64,
+                voices: usize, start: usize, rate: f64, smooth: f64, pole: f64) -> usize {
+    var at = start
+    var speed = state[0]
+    var depth = state[1]
+    var spread = state[2]
+    var mix = state[3]
+    var low_l = state[4]
+    var low_r = state[5]
+    let scale = 4294967296.0 / rate
+    let fixed = speed == target[0] && depth == target[1] && spread == target[2] && mix == target[3]
+    let a = (speed*scale+0.5) as u32
+    let b = (speed*1.205*scale+0.5) as u32
+    let c = (speed*1.410*scale+0.5) as u32
+    for i in 0..left.len {
+        if !fixed {
+            speed = speed + (target[0]-speed)*smooth
+            depth = depth + (target[1]-depth)*smooth
+            spread = spread + (target[2]-spread)*smooth
+            mix = mix + (target[3]-mix)*smooth
+            if target[3] == 0.0 && mix < 0.000001 { mix = 0.0 }
+        }
+        let l = left[i] as f64
+        let r = right[i] as f64
+        low_l = low_l + (l - low_l)*pole
+        low_r = low_r + (r - low_r)*pole
+        ring[at][0] = low_l as f32
+        ring[at][1] = low_r as f32
+        var wet_l: f64 = 0.0
+        var wet_r: f64 = 0.0
+        for j in 0..voices {
+            var base = 16.0
+            var step = a
+            if j == 1 { base = 17.3; step = b }
+            if j == 2 { base = 18.6; step = c }
+            if !fixed {
+                var ratio = 1.0
+                if j == 1 { ratio = 1.205 }
+                if j == 2 { ratio = 1.410 }
+                step = (speed*ratio*scale + 0.5) as u32
+            }
+            if mix != 0.0 {
+                let offset = chorus_offset(table, phases[j], phases[j+3], depth)
+                let dl = (base+offset)*rate/1000.0
+                let dr = (base-offset)*rate/1000.0
+                let nl = dl as i32 as usize
+                let nr = dr as i32 as usize
+                var il = at + ring.len - nl
+                var ir = at + ring.len - nr
+                if il >= ring.len { il = il - ring.len }
+                if ir >= ring.len { ir = ir - ring.len }
+                let x = ring[il][0] as f64
+                let y = ring[ir][1] as f64
+                if il == 0 { il = ring.len }
+                if ir == 0 { ir = ring.len }
+                wet_l = wet_l + (x + ((ring[il-1][0] as f64)-x)*(dl-(nl as f64)))
+                wet_r = wet_r + (y + ((ring[ir-1][1] as f64)-y)*(dr-(nr as f64)))
+            }
+            phases[j] = phases[j] + step
+            phases[j+3] = phases[j+3] + phases[j+6]
+        }
+        at = at + 1
+        if at == ring.len { at = 0 }
+        if mix != 0.0 {
+            wet_l = wet_l / (voices as f64)
+            wet_r = wet_r / (voices as f64)
+            let mid = (wet_l + wet_r)*0.5
+            left[i] = ((1.0-mix)*l + mix*((1.0-spread)*mid + spread*wet_l)) as f32
+            right[i] = ((1.0-mix)*r + mix*((1.0-spread)*mid + spread*wet_r)) as f32
+        }
+    }
+    state[0] = speed
+    state[1] = depth
+    state[2] = spread
+    state[3] = mix
+    state[4] = low_l
+    state[5] = low_r
+    return at
+}
+
+// A 30-second segment fits a signed 32-bit count at all processing rates.
+@repr(c)
+struct AdsrState {
+    Level: f64
+    Start: f64
+    Target: f64
+    Progress: f64
+    Coefficient: f64
+    Remaining: i32
+    Stage: u8
+    Held: bool
+}
+
+const env_off: u8 = 0
+const env_attack: u8 = 1
+const env_decay: u8 = 2
+const env_sustain: u8 = 3
+const env_release: u8 = 4
+const env_floor: f64 = 0.006737946999085467
+
+func adsr_segment(s: &mut AdsrState, stage: u8, target: f64, ms: f32, rate: f32) {
+    s.Stage = stage
+    s.Start = s.Level
+    s.Target = target
+    s.Progress = 1.0
+    let time = core.ClampF32(ms, 0.0, 30000.0) as f64
+    s.Remaining = (time*(rate as f64)/1000.0 + 0.5) as i32
+    if s.Remaining > 0 {
+        s.Coefficient = math.ExpF64(-5.0/(s.Remaining as f64))
+    }
+}
+
+func adsr_decay(s: &mut AdsrState, ms: f32, sustain: f32, rate: f32) {
+    adsr_segment(s, env_decay, core.ClampF32(sustain, 0.0, 1.0) as f64, ms, rate)
+}
+
+@assert_fact(allocates == none)
+@export("quality_adsr")
+func QualityAdsr(gate: []f32, attack: []f32, decay: []f32, sustain: []f32,
+                 release: []f32, dst: []mut f32, s: &mut AdsrState, rate: f32) {
+    var i: usize = 0
+    while i < dst.len {
+        let held = gate[i] > 0.0
+        if held != s.Held {
+            if held { adsr_segment(s, env_attack, 1.0, attack[i], rate) }
+            else { adsr_segment(s, env_release, 0.0, release[i], rate) }
+            s.Held = held
+        }
+        // An instantaneous attack starts decay on this same sample.
+        if s.Stage == env_attack && s.Remaining == 0 {
+            s.Level = s.Target
+            adsr_decay(s, decay[i], sustain[i], rate)
+        }
+        if s.Remaining > 1 {
+            // Stop before the target sample or the next gate edge.
+            let first = i
+            var end = i + ((s.Remaining-1) as usize)
+            if end > dst.len { end = dst.len }
+            var progress = s.Progress
+            var level = s.Level
+            while i < end && (gate[i] > 0.0) == held {
+                progress = progress*s.Coefficient
+                level = s.Target + (s.Start-s.Target)*(progress-env_floor)/(1.0-env_floor)
+                dst[i] = level as f32
+                i = i+1
+            }
+            s.Progress = progress
+            s.Level = level
+            s.Remaining = s.Remaining - ((i-first) as i32)
+        } else {
+            if s.Stage == env_sustain {
+                s.Level = core.ClampF32(sustain[i], 0.0, 1.0) as f64
+            } else if s.Stage != env_off {
+                if s.Remaining == 1 {
+                    s.Progress = s.Progress*s.Coefficient
+                    s.Remaining = 0
+                }
+                s.Level = s.Target
+                if s.Stage == env_attack {
+                    adsr_decay(s, decay[i], sustain[i], rate)
+                } else if s.Stage == env_decay {
+                    s.Stage = env_sustain
+                } else {
+                    s.Stage = env_off
+                    s.Level = 0.0
+                }
+            }
+            dst[i] = s.Level as f32
+            i = i+1
+        }
+    }
+}
+
+@repr(c)
+struct SvfState {
+    Ic1: f64
+    Ic2: f64
+    A1: f64
+    A2: f64
+    A3: f64
+    Cutoff: f64
+    Resonance: f64
+    Ready: bool
+}
+
+func svf_coeff(s: &mut SvfState, f: f64, r: f64, rate: f32) {
+    let g = math.TanRadiansF64(3.14159265358979312*f/(rate as f64))
+    let k = 2.0 - 1.9*r
+    s.A1 = 1.0/(1.0+g*(g+k))
+    s.A2 = g*s.A1
+    s.A3 = g*s.A2
+    s.Cutoff = f
+    s.Resonance = r
+    s.Ready = true
+}
+
+// Cache the coefficients until the clamped controls change. Preserve
+// both integrators between spans.
+@assert_fact(allocates == none)
+@export("quality_svf")
+func QualitySvf(src: []f32, cutoff: []f32, resonance: []f32, dst: []mut f32,
+                s: &mut SvfState, rate: f32, base_rate: f32) {
+    let ceiling = base_rate*0.45
+    var ic1 = s.Ic1
+    var ic2 = s.Ic2
+    for i in 0..dst.len {
+        let f = core.ClampF32(cutoff[i], 20.0, ceiling) as f64
+        let r = core.ClampF32(resonance[i], 0.0, 1.0) as f64
+        if !s.Ready || f != s.Cutoff || r != s.Resonance {
+            svf_coeff(s, f, r, rate)
+        }
+        let v3 = (src[i] as f64)-ic2
+        let v1 = s.A1*ic1 + s.A2*v3
+        let v2 = (ic2+s.A2*ic1) + s.A3*v3
+        ic1 = 2.0*v1-ic1
+        ic2 = 2.0*v2-ic2
+        if math.abs(ic1) < 1.0e-20 { ic1 = 0.0 }
+        if math.abs(ic2) < 1.0e-20 { ic2 = 0.0 }
+        dst[i] = v2 as f32
+    }
+    s.Ic1 = ic1
+    s.Ic2 = ic2
+}
+
+// Advance the glide in log-frequency space before applying expression.
+// The underlying pitch is stored separately from the modulated output.
+@repr(c)
+struct PitchState {
+    Log: f64
+    Target: f64
+    Alpha: f64
+    Base: f32
+    Gliding: bool
+}
+
+@assert_fact(allocates == none)
+@export("graph_pitch")
+func GraphPitch(s: &mut PitchState, cents: []f64, ratio: f64, dst: []mut f32) {
+    guard cents.len == 0 || cents.len >= dst.len else { return }
+    if !s.Gliding && cents.len == 0 {
+        let hold = s.Base * (ratio as f32)
+        for i in 0..dst.len { dst[i] = hold }
+        return
+    }
+    var pitch = s.Base
+    var pos = s.Log
+    for i in 0..dst.len {
+        if s.Gliding {
+            pos = pos + (s.Target-pos)*s.Alpha
+            pitch = math.Exp2ChebyshevF64(pos) as f32
+        }
+        var scale = ratio
+        if cents.len != 0 {
+            scale = math.Exp2ChebyshevF64(cents[i]/1200.0)
+        }
+        dst[i] = pitch * (scale as f32)
+    }
+    s.Log = pos
+    s.Base = pitch
+}

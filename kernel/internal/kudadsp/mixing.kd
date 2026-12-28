@@ -1,0 +1,578 @@
+// The host splits at every command, event and control grid point.
+pkg mixingdsp
+
+import std.math
+import std.sci
+
+// A live instrument slot settles exactly when the sample loop would snap it.
+@assert_fact(allocates == none)
+@export("glide")
+func Glide(dst: []mut f32, initial: f32, target: f32, alpha: f32) -> f32 {
+    var magnitude = target as f64
+    if magnitude < 0.0 { magnitude = -magnitude }
+    if magnitude < 1.0 { magnitude = 1.0 }
+    let threshold = 1.0e-6 * magnitude
+    var value = initial
+    for i in 0..dst.len {
+        if value != target {
+            let next = value + (target - value) * alpha
+            var delta = (next - target) as f64
+            if delta < 0.0 { delta = -delta }
+            if delta <= threshold || next == value {
+                value = target
+            } else {
+                value = next
+            }
+        }
+        dst[i] = value
+    }
+    return value
+}
+
+// Trim and polarity precede the inserts. Stereo routing follows them.
+@assert_fact(allocates == none)
+@export("trim_input")
+func TrimInput(left: []mut f32, right: []mut f32, gain: f32) {
+    for i in 0..left.len {
+        left[i] = left[i] * gain
+        right[i] = right[i] * gain
+    }
+}
+
+@assert_fact(allocates == none)
+@export("stereo")
+func Stereo(left: []mut f32, right: []mut f32, mono: bool,
+                ll: f32, lr: f32, rl: f32, rr: f32) {
+    for i in 0..left.len {
+        let l = left[i]
+        let r = right[i]
+        if mono {
+            let m = (l + r) * 0.5
+            left[i] = m
+            right[i] = m
+        } else {
+            left[i] = l*ll + r*rl
+            right[i] = l*lr + r*rr
+        }
+    }
+}
+
+// PostFader renders a sidechain or monitor signal without advancing the
+// mixer's own fader. Its gain and mute ramps must match MixTrack exactly.
+@repr(c)
+struct Fader {
+    Left: f32
+    Right: f32
+    Mute: f32
+    TargetLeft: f32
+    TargetRight: f32
+    TargetMute: f32
+    Smooth: f32
+    Step: f32
+    Director: f32
+}
+
+func advance_mute(mute: f32, target: f32, step: f32) -> f32 {
+    if mute < target {
+        let next = mute + step
+        if next > target { return target }
+        return next
+    }
+    if mute > target {
+        let next = mute - step
+        if next < target { return target }
+        return next
+    }
+    return mute
+}
+
+@assert_fact(allocates == none)
+@export("post_fader")
+func PostFader(left: []f32, right: []f32, dst_l: []mut f32, dst_r: []mut f32, f: &Fader) {
+    var l = f.Left
+    var r = f.Right
+    var mute = f.Mute
+    for i in 0..left.len {
+        l = l + (f.TargetLeft - l)*f.Smooth
+        r = r + (f.TargetRight - r)*f.Smooth
+        mute = advance_mute(mute, f.TargetMute, f.Step)
+        dst_l[i] = (left[i]*f.Director) * (l*mute)
+        dst_r[i] = (right[i]*f.Director) * (r*mute)
+    }
+}
+
+// A and B have independent pre/post switches and the same smoothing time.
+// A muted source still advances its send levels to preserve automation.
+@repr(c)
+struct Sends {
+    A: f32
+    B: f32
+    TargetA: f32
+    TargetB: f32
+    Smooth: f32
+    PreA: bool
+    PreB: bool
+    SourceOff: bool
+}
+
+// As in PostFader, the ordinary mixer advances the fader once. A pre send
+// rounds the send product before mute. A post send applies the channel
+// gain and then mute before the send. Reusing the dry product changes bits.
+@assert_fact(allocates == none)
+@export("send_pair")
+func SendPair(left: []f32, right: []f32, al: []mut f32, ar: []mut f32,
+              bl: []mut f32, br: []mut f32, f: &Fader, sends: &mut Sends) {
+    var l = f.Left
+    var r = f.Right
+    var mute = f.Mute
+    var a = sends.A
+    var b = sends.B
+    for i in 0..left.len {
+        l = l + (f.TargetLeft - l)*f.Smooth
+        r = r + (f.TargetRight - r)*f.Smooth
+        a = a + (sends.TargetA - a)*sends.Smooth
+        b = b + (sends.TargetB - b)*sends.Smooth
+        mute = advance_mute(mute, f.TargetMute, f.Step)
+        if mute > 0.0 && !sends.SourceOff {
+            let x = left[i] * f.Director
+            let y = right[i] * f.Director
+            let post_l = (x*l)*mute
+            let post_r = (y*r)*mute
+            if a > 0.0 {
+                if sends.PreA {
+                    al[i] = al[i] + (x*a)*mute
+                    ar[i] = ar[i] + (y*a)*mute
+                } else {
+                    al[i] = al[i] + post_l*a
+                    ar[i] = ar[i] + post_r*a
+                }
+            }
+            if b > 0.0 {
+                if sends.PreB {
+                    bl[i] = bl[i] + (x*b)*mute
+                    br[i] = br[i] + (y*b)*mute
+                } else {
+                    bl[i] = bl[i] + post_l*b
+                    br[i] = br[i] + post_r*b
+                }
+            }
+        }
+    }
+    sends.A = a
+    sends.B = b
+}
+
+// After sends and sidechain receivers have read the raw track, use its
+// storage for the post-fader samples. The host publishes them in order
+// as each frame reaches the master, including when a later stage fails.
+@assert_fact(allocates == none)
+@export("mix_tapped")
+func MixTapped(left: []mut f32, right: []mut f32, bus_l: []mut f32, bus_r: []mut f32, f: &mut Fader) {
+    var l = f.Left
+    var r = f.Right
+    var mute = f.Mute
+    for i in 0..left.len {
+        l = l + (f.TargetLeft - l)*f.Smooth
+        r = r + (f.TargetRight - r)*f.Smooth
+        mute = advance_mute(mute, f.TargetMute, f.Step)
+        let a = (left[i]*f.Director) * (l*mute)
+        let b = (right[i]*f.Director) * (r*mute)
+        left[i] = a
+        right[i] = b
+        bus_l[i] = bus_l[i] + a
+        bus_r[i] = bus_r[i] + b
+    }
+    f.Left = l
+    f.Right = r
+    f.Mute = mute
+}
+
+// The caller visits tracks in mixer order. Powers accumulate in frame order.
+// gain holds left/right pan gain and mute gain, followed by their targets.
+// meters holds joint/left/right peaks, then the three accumulated powers.
+@assert_fact(allocates == none)
+@export("mix_track")
+func MixTrack(left: []f32, right: []f32, bus_l: []mut f32, bus_r: []mut f32,
+                   gain: []mut f32, meters: []mut f64, smooth: f32, step: f32, director: f32) {
+    var l = gain[0]
+    var r = gain[1]
+    var mute = gain[2]
+    let tl = gain[3]
+    let tr = gain[4]
+    let tm = gain[5]
+    var peak_l = meters[1]
+    var peak_r = meters[2]
+    var power = meters[3]
+    var power_l = meters[4]
+    var power_r = meters[5]
+    for i in 0..left.len {
+        l = l + (tl - l)*smooth
+        r = r + (tr - r)*smooth
+        mute = advance_mute(mute, tm, step)
+        let a = (left[i]*director) * (l*mute)
+        let b = (right[i]*director) * (r*mute)
+        bus_l[i] = bus_l[i] + a
+        bus_r[i] = bus_r[i] + b
+        let x = a as f64
+        let y = b as f64
+        if x > peak_l { peak_l = x }
+        if -x > peak_l { peak_l = -x }
+        if y > peak_r { peak_r = y }
+        if -y > peak_r { peak_r = -y }
+        let xx = x*x
+        let yy = y*y
+        power = power + (xx+yy)*0.5
+        power_l = power_l + xx
+        power_r = power_r + yy
+    }
+    gain[0] = l
+    gain[1] = r
+    gain[2] = mute
+    if peak_l > meters[0] { meters[0] = peak_l }
+    if peak_r > meters[0] { meters[0] = peak_r }
+    meters[1] = peak_l
+    meters[2] = peak_r
+    meters[3] = power
+    meters[4] = power_l
+    meters[5] = power_r
+}
+
+// Sum resident clips in ascending slot order. For curved fades the caller
+// supplies exact gains from Cicada's deterministic sine and smoothstep laws.
+@assert_fact(allocates == none)
+@export("clip_mix")
+func ClipMix(left: []f32, right: []f32, sum_l: []mut f64, sum_r: []mut f64,
+                  start: f64, ratio: f64, length: f64, fade_in: f64, fade_out: f64,
+                  curved: []f64) -> f64 {
+    var position = start
+    for i in 0..left.len {
+        var gain: f64 = 1.0
+        if curved.len != 0 {
+            gain = curved[i]
+        } else {
+            if fade_in > 0.0 && position < fade_in {
+                gain = position / fade_in
+            }
+            if fade_out > 0.0 {
+                let tail = (length - position) / fade_out
+                if tail < gain { gain = tail }
+            }
+        }
+        if gain < 0.0 { gain = 0.0 }
+        sum_l[i] = sum_l[i] + (left[i] as f64) * gain
+        sum_r[i] = sum_r[i] + (right[i] as f64) * gain
+        position = position + ratio
+    }
+    return position
+}
+
+// The delay and peak deque share one capacity, the lookahead plus one.
+// Position counts input frames across blocks, including the initial delay.
+// Gain stays positive, so zero ReductionBits denotes an empty meter cache.
+@repr(c)
+struct LimiterState {
+    Position: i64,
+    Head: u32,
+    Length: u32,
+    Gain: f64,
+    Release: f64,
+    Ceiling: f64,
+    ReductionBits: u64,
+    Reduction: f64,
+    PeakReduction: f64,
+}
+
+// Return the first nonfinite frame without modifying either channel or
+// the limiter. Otherwise commit the entire span and return its length.
+// Pass one reduction slot per frame, or an empty slice for peak only.
+@assert_fact(allocates == none)
+@export("limit")
+func Limit(left: []mut f32, right: []mut f32, ring_l: []mut f32, ring_r: []mut f32,
+           times: []mut i64, peaks: []mut f64, state: &mut LimiterState, readings: []mut f64) -> usize {
+    if left.len == 0 || (readings.len != 0 && readings.len != left.len) { return 0 }
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+    }
+    let size = ring_l.len
+    let delay = (size - 1) as i64
+    var frame = state.Position
+    var head = state.Head as usize
+    var count = state.Length as usize
+    var write = (frame % (size as i64)) as usize
+    let ceiling = state.Ceiling
+    let release = state.Release
+    var gain = state.Gain
+    var minimum: f64 = 1.0
+    var last = state.ReductionBits
+    var reduction = state.Reduction
+    for i in 0..left.len {
+        let x = left[i]
+        let y = right[i]
+        ring_l[write] = x
+        ring_r[write] = y
+        write = write + 1
+        if write == size { write = 0 }
+
+        // Expire the oldest peak before replacing equal values.
+        let cutoff = frame - delay
+        while count > 0 {
+            if times[head] >= cutoff { break }
+            head = head + 1
+            if head == size { head = 0 }
+            count = count - 1
+        }
+        var peak = math.abs(x as f64)
+        let r = math.abs(y as f64)
+        if r > peak { peak = r }
+        while count > 0 {
+            var last = head + count - 1
+            if last >= size { last = last - size }
+            if peaks[last] > peak { break }
+            count = count - 1
+        }
+        var next = head + count
+        if next >= size { next = next - size }
+        peaks[next] = peak
+        times[next] = frame
+        count = count + 1
+        if frame < delay {
+            left[i] = 0.0
+            right[i] = 0.0
+        } else {
+            var target: f64 = 1.0
+            if peaks[head] > ceiling { target = ceiling / peaks[head] }
+            if target <= gain {
+                gain = target
+            } else {
+                gain = gain + (target - gain) * release
+            }
+            let a = (ring_l[write] as f64) * gain
+            let b = (ring_r[write] as f64) * gain
+            left[i] = math.ClampF64(a, -ceiling, ceiling) as f32
+            right[i] = math.ClampF64(b, -ceiling, ceiling) as f32
+        }
+        if readings.len != 0 {
+            let current = math.f64_bits(gain)
+            if current != last {
+                reduction = -20.0 * math.Log10F64(gain)
+                last = current
+            }
+            readings[i] = reduction
+        }
+        if gain < minimum { minimum = gain }
+        frame = frame + 1
+    }
+    state.Position = frame
+    state.Head = head as u32
+    state.Length = count as u32
+    state.Gain = gain
+
+    // Reduction increases as gain falls. Keep the final meter cache
+    // distinct from the largest reduction observed during the block.
+    let bits = math.f64_bits(gain)
+    if bits != last {
+        reduction = -20.0 * math.Log10F64(gain)
+    }
+    var peak_reduction = reduction
+    if minimum < gain {
+        peak_reduction = -20.0 * math.Log10F64(minimum)
+    }
+    if peak_reduction == 0.0 { peak_reduction = 0.0 }
+    state.ReductionBits = bits
+    state.Reduction = reduction
+    state.PeakReduction = peak_reduction
+    return left.len
+}
+
+// Exchange complete frames with a caller-owned compensation line.
+@assert_fact(allocates == none)
+@export("align")
+func Align(left: []mut f32, right: []mut f32, line: []mut [2]f32, pos: usize) -> usize {
+    return sci.DelayStereoF32(left, right, line, pos)
+}
+
+// Both delay lines advance during a mute. Pre-fader sends apply mute at
+// delivery. Post-fader sends include the mute level when sampled.
+@assert_fact(allocates == none)
+@export("return_inputs")
+func ReturnInputs(left: []f32, right: []f32, pre_l: []mut f32, pre_r: []mut f32,
+                  post_l: []mut f32, post_r: []mut f32, levels: []mut f32, f: &Fader, off: bool) {
+    var l = f.Left
+    var r = f.Right
+    var mute = f.Mute
+    for i in 0..left.len {
+        l = l + (f.TargetLeft - l)*f.Smooth
+        r = r + (f.TargetRight - r)*f.Smooth
+        mute = advance_mute(mute, f.TargetMute, f.Step)
+        if !off && mute > 0.0 {
+            let x = left[i]*f.Director
+            let y = right[i]*f.Director
+            pre_l[i] = x
+            pre_r[i] = y
+            post_l[i] = (x*l)*mute
+            post_r[i] = (y*r)*mute
+            levels[i] = mute
+        } else {
+            pre_l[i] = 0.0
+            pre_r[i] = 0.0
+            post_l[i] = 0.0
+            post_r[i] = 0.0
+            levels[i] = 0.0
+        }
+    }
+}
+
+@assert_fact(allocates == none)
+@export("return_send")
+func ReturnSend(left: []f32, right: []f32, dst_l: []mut f32, dst_r: []mut f32,
+                levels: []f32, pre: bool, initial: f32, target: f32, smooth: f32) -> f32 {
+    var send = initial
+    for i in 0..left.len {
+        send = send + (target - send)*smooth
+        let mute = levels[i]
+        if send > 0.0 && mute > 0.0 {
+            var x = left[i]*send
+            var y = right[i]*send
+            if pre {
+                x = x*mute
+                y = y*mute
+            }
+            dst_l[i] = dst_l[i] + x
+            dst_r[i] = dst_r[i] + y
+        }
+    }
+    return send
+}
+
+@assert_fact(allocates == none)
+@export("bus_fader")
+func BusFader(left: []f32, right: []f32, dst_l: []mut f32, dst_r: []mut f32,
+              gains: []mut f32, smooth: f32, muted: bool) {
+    var l = gains[0]
+    var r = gains[1]
+    let target_l = gains[2]
+    let target_r = gains[3]
+    for i in 0..left.len {
+        if l != target_l || r != target_r {
+            l = l + (target_l - l)*smooth
+            r = r + (target_r - r)*smooth
+        }
+        if muted {
+            dst_l[i] = 0.0
+            dst_r[i] = 0.0
+        } else {
+            dst_l[i] = left[i]*l
+            dst_r[i] = right[i]*r
+        }
+    }
+    gains[0] = l
+    gains[1] = r
+}
+
+@assert_fact(allocates == none)
+@export("accumulate")
+func Accumulate(dst_l: []mut f32, dst_r: []mut f32, left: []f32, right: []f32, gain: f32) {
+    for i in 0..left.len {
+        dst_l[i] = dst_l[i] + left[i]*gain
+        dst_r[i] = dst_r[i] + right[i]*gain
+    }
+}
+
+@repr(c)
+struct MasterParams {
+    MusicGain: f32
+    Initial: f32
+    Target: f32
+    Smooth: f32
+    BiasL: f32
+    BiasR: f32
+    MusicMuted: bool
+    MasterMuted: bool
+}
+
+// The cached input has already passed through all buses and mutes.
+@assert_fact(allocates == none)
+@export("replay_gain")
+func ReplayGain(left: []mut f32, right: []mut f32, initial: f32, target: f32, smooth: f32) -> f32 {
+    return sci.SmoothStereoGainF32(left, right, initial, target, smooth)
+}
+
+// Keep the frame mixer's addition order. Track the music meter before
+// mute. Effects and buses sent directly to master bypass the music fader.
+@assert_fact(allocates == none)
+@export("master")
+func Master(left: []mut f32, right: []mut f32, music_l: []mut f32, music_r: []mut f32,
+            fx_l: []f32, fx_r: []f32, bypass_l: []f32, bypass_r: []f32, p: &MasterParams) -> f32 {
+    var gain = p.Initial
+    for i in 0..left.len {
+        var a = left[i] * p.MusicGain
+        var b = right[i] * p.MusicGain
+        music_l[i] = a
+        music_r[i] = b
+        if p.MusicMuted {
+            a = 0.0
+            b = 0.0
+        }
+        var x: f32 = 0.0
+        var y: f32 = 0.0
+        if i < fx_l.len {
+            x = fx_l[i]
+            y = fx_r[i]
+        }
+        a = a + x
+        b = b + y
+        if i < bypass_l.len {
+            a = a + bypass_l[i]
+            b = b + bypass_r[i]
+        }
+        if p.MasterMuted {
+            a = 0.0
+            b = 0.0
+        }
+        if gain != p.Target {
+            gain = gain + (p.Target - gain) * p.Smooth
+        }
+        a = a * gain
+        b = b * gain
+        if p.BiasL != 0.0 || p.BiasR != 0.0 {
+            a = a + p.BiasL
+            b = b + p.BiasR
+        }
+        left[i] = a
+        right[i] = b
+    }
+    return gain
+}
+
+// Peaks and powers use the same order as the track mixer. Keep the
+// segment peak separate from the peak since the last meter message.
+@assert_fact(allocates == none)
+@export("meter")
+func Meter(left: []f32, right: []f32, state: []mut f64) -> f32 {
+    var l: f64 = 0.0
+    var r: f64 = 0.0
+    var power = state[3]
+    var power_l = state[4]
+    var power_r = state[5]
+    for i in 0..left.len {
+        let a = left[i] as f64
+        let b = right[i] as f64
+        if a > l { l = a }
+        if -a > l { l = -a }
+        if b > r { r = b }
+        if -b > r { r = -b }
+        let x = a*a
+        let y = b*b
+        power = power + (x+y)*0.5
+        power_l = power_l + x
+        power_r = power_r + y
+    }
+    if l > state[1] { state[1] = l }
+    if r > state[2] { state[2] = r }
+    if r > l { l = r }
+    if l > state[0] { state[0] = l }
+    state[3] = power
+    state[4] = power_l
+    state[5] = power_r
+    return l as f32
+}

@@ -1,0 +1,1086 @@
+// All samples use the same arithmetic order as the scalar Cicada reference.
+// Mutable slices belong to the caller. Scratch storage is bounded and local.
+pkg kudadsp
+
+import std.math
+import std.sci
+
+// 43 taps, 22 non-zero side coefficients and a centre coefficient. The
+// caller supplies a contiguous window of the mirrored ring, oldest first.
+@assert_fact(allocates == none)
+@export("fir43")
+func Fir43(coeff: []f64, window: []f64) -> f64 {
+    var sum: f64 = 0.0
+    for i in 0..11 {
+        sum = sum + coeff[2*i] * window[42-2*i]
+    }
+    sum = sum + coeff[21] * window[21]
+    for i in 11..22 {
+        sum = sum + coeff[2*i] * window[42-2*i]
+    }
+    return sum
+}
+
+// Both channels advance together. Each half of the circular history is a
+// contiguous run. Interleaving L/R keeps the accumulation order in each ear.
+@assert_fact(allocates == none)
+@export("cabinet")
+func Cabinet(coeff: []f64, left: []f64, right: []f64, pos: u32, wet: []mut f64) {
+    var l: f64 = 0.0
+    var r: f64 = 0.0
+    let n = pos as usize + 1
+    for i in 0..n {
+        let j = n - 1 - i
+        l = l + coeff[i] * left[j]
+        r = r + coeff[i] * right[j]
+    }
+    for i in n..96 {
+        let j = n + 95 - i
+        l = l + coeff[i] * left[j]
+        r = r + coeff[i] * right[j]
+    }
+    wet[0] = l
+    wet[1] = r
+}
+
+// Four independent frames at once. Samples start with 96 frames of history,
+// followed by the oversampled amp output. The recursive tone stage and dry
+// mix run in time order. The return value carries tone across block boundaries.
+@assert_fact(allocates == none)
+@export("cabinet_block")
+func CabinetBlock(coeff: []f64, samples: []f64, dry: []mut f32,
+                       tone: f64, start: f64, level: f64, bypass: f64) -> f64 {
+    var prev = start
+    let groups = dry.len / 4
+    for group in 0..groups {
+        let i = group * 4
+        var a: f64 = 0.0
+        var b: f64 = 0.0
+        var c: f64 = 0.0
+        var d: f64 = 0.0
+        for tap in 0..96 {
+            let j = i + 96 - tap
+            let h = coeff[tap]
+            a = a + h * samples[j]
+            b = b + h * samples[j + 1]
+            c = c + h * samples[j + 2]
+            d = d + h * samples[j + 3]
+        }
+        prev = prev + tone * (a - prev)
+        dry[i + 0] = ((1.0 - bypass) * prev * level + bypass * (dry[i + 0] as f64)) as f32
+        prev = prev + tone * (b - prev)
+        dry[i + 1] = ((1.0 - bypass) * prev * level + bypass * (dry[i + 1] as f64)) as f32
+        prev = prev + tone * (c - prev)
+        dry[i + 2] = ((1.0 - bypass) * prev * level + bypass * (dry[i + 2] as f64)) as f32
+        prev = prev + tone * (d - prev)
+        dry[i + 3] = ((1.0 - bypass) * prev * level + bypass * (dry[i + 3] as f64)) as f32
+    }
+    let tail = groups * 4
+    for i in tail..dry.len {
+        var z: f64 = 0.0
+        for tap in 0..96 {
+            z = z + coeff[tap] * samples[i + 96 - tap]
+        }
+        prev = prev + tone * (z - prev)
+        dry[i] = ((1.0 - bypass) * prev * level + bypass * (dry[i] as f64)) as f32
+    }
+    return prev
+}
+
+// Same rational saturator as dsp/fastmath.Tanh, including its NaN policy.
+@assert_fact(allocates == none)
+@export("saturate")
+func Saturate(input: f64) -> f64 {
+    return math.TanhPadeF64(input)
+}
+
+func feedback(x: f64, savage: f64) -> f64 {
+    let normal = Saturate(x)
+    if savage == 0.0 { return normal }
+    let driven = Saturate(1.6 * x + 0.15) - Saturate(0.15)
+    return normal * (1.0 - savage) + driven * savage
+}
+
+func flush(x: f64) -> f64 {
+    if x > -1.1754943508222875e-38 && x < 1.1754943508222875e-38 { return 0.0 }
+    return x
+}
+
+// Each call advances exactly one of the two oversampled phases. The host
+// computes common coefficients once per pair and owns the four integrators.
+@assert_fact(allocates == none)
+@export("diode")
+func Diode(state: []mut f64, input: f64, g: f64, k: f64, savage: f64,
+               inv: f64, a3: f64, a2: f64, inv3: f64, inv2: f64,
+               first: f64, refined: f64) -> f64 {
+    let s1 = state[0] * inv
+    let s2 = state[1] * inv
+    let s3 = state[2] * inv
+    let s4 = state[3] * inv
+    let half = g / 2.0
+    let b3 = (half * s4 + s3) * inv3
+    let b2 = (half * b3 + s2) * inv2
+    let d = g * (a3 * b2 + b3) + s4
+    var y1 = (half * (input - k * d + b2) + s1) * first
+    var y2 = a2 * y1 + b2
+    var y3 = a3 * y2 + b3
+    var y4 = g * y3 + s4
+    let u = input - k * feedback(y4, savage)
+    y1 = (half * (u + b2) + s1) * refined
+    y2 = a2 * y1 + b2
+    y3 = a3 * y2 + b3
+    y4 = g * y3 + s4
+    state[0] = flush(2.0 * y1 - state[0])
+    state[1] = flush(2.0 * y2 - state[1])
+    state[2] = flush(2.0 * y3 - state[2])
+    state[3] = flush(2.0 * y4 - state[3])
+    return y4
+}
+
+@assert_fact(allocates == none)
+@export("ladder")
+func Ladder(state: []mut f64, last: f64, input: f64, g: f64, base: f64, k: f64, savage: f64) -> f64 {
+    let inv = 1.0 / (1.0 + base)
+    let s1 = state[0] * inv
+    let s2 = state[1] * inv
+    let s3 = state[2] * inv
+    let s4 = state[3] * inv
+    let den = 1.0 + k * (g * g * g * g)
+    var u = Saturate((input - k * feedback(last, savage)) / den)
+    var y1 = g * u + s1
+    var y2 = g * y1 + s2
+    var y3 = g * y2 + s3
+    var y4 = g * y3 + s4
+    u = Saturate((input - k * feedback(y4, savage)) / den)
+    y1 = g * u + s1
+    y2 = g * y1 + s2
+    y3 = g * y2 + s3
+    y4 = g * y3 + s4
+    state[0] = flush(2.0 * y1 - state[0])
+    state[1] = flush(2.0 * y2 - state[1])
+    state[2] = flush(2.0 * y3 - state[2])
+    state[3] = flush(2.0 * y4 - state[3])
+    return y4
+}
+
+// One resonant mode of a struck instrument, over a control-stable span.
+// Return the number of frames through retirement, or zero while still ringing.
+// xycs contains the two quadrature states and the two rotating pole coefficients.
+@assert_fact(allocates == none)
+@export("resonator")
+func Resonator(xycs: []mut f64, drive: []f64, mix: []mut f64,
+                   gain: f64, dc: f64, ds: f64, glide: usize, contact: usize) -> usize {
+    var x = xycs[0]
+    var y = xycs[1]
+    var c = xycs[2]
+    var s = xycs[3]
+    var stopped: usize = 0
+    for i in 0..mix.len {
+        if i < glide {
+            c = c + dc
+            s = s + ds
+        }
+        let nx = (c * x - s * y) + drive[i] * gain
+        y = s * x + c * y
+        x = nx
+        if i >= contact && x*x + y*y < 1.0e-19 {
+            var ax = x
+            var ay = y
+            if ax < 0.0 { ax = -ax }
+            if ay < 0.0 { ay = -ay }
+            if ax + ay < 1.0e-10 {
+                x = 0.0
+                y = 0.0
+                stopped = i + 1
+                break
+            }
+        }
+        mix[i] = mix[i] + y
+    }
+    xycs[0] = x
+    xycs[1] = y
+    xycs[2] = c
+    xycs[3] = s
+    return stopped
+}
+
+// Rounding and discontinuities match the sample interpreter. Phase is in cycles.
+func blep(p: f32, d: f32) -> f32 {
+    if p < d {
+        let t = p / d
+        return t + t - t * t - 1.0
+    }
+    if p > 1.0 - d {
+        let t = (p - 1.0) / d
+        return t * t + t + t + 1.0
+    }
+    return 0.0 as f32
+}
+
+@assert_fact(allocates == none)
+@export("oscillator")
+func Oscillator(freq: []f32, dst: []mut f32, rate: f32, initial: f32, square: bool) -> f32 {
+    var phase = initial
+    let limit = rate * (0.49 as f32)
+    for i in 0..dst.len {
+        var hz = freq[i]
+        if hz > limit { hz = limit }
+        let dt = hz / rate
+        var v: f32 = 0.0
+        if dt > 0.0 {
+            if square {
+                v = 1.0
+                if phase >= 0.5 { v = -1.0 }
+                var shifted = phase + 0.5
+                if shifted >= 1.0 { shifted = shifted - 1.0 }
+                v = v + (blep(phase, dt) - blep(shifted, dt))
+            } else {
+                v = phase + phase - 1.0 - blep(phase, dt)
+            }
+            phase = phase + dt
+            if phase >= 1.0 { phase = phase - 1.0 }
+        }
+        dst[i] = v
+    }
+    return phase
+}
+
+@assert_fact(allocates == none)
+@export("product")
+func Product(a: []f32, b: []f32, dst: []mut f32) {
+    for i in 0..dst.len {
+        dst[i] = a[i] * b[i]
+    }
+}
+
+@assert_fact(allocates == none)
+@export("blend")
+func Blend(a: []f32, b: []f32, control: []f32, dst: []mut f32) {
+    for i in 0..dst.len {
+        var f = control[i]
+        if f < 0.0 { f = 0.0 }
+        if f > 1.0 { f = 1.0 }
+        dst[i] = a[i] * (1.0 - f) + b[i] * f
+    }
+}
+
+// EQ bands keep double precision until the last active band. A subnormal
+// filter tail must become positive zero at the same frame as the scalar path.
+func clean_tail(x: f64) -> f64 {
+    if x > -1.0e-30 && x < 1.0e-30 { return 0.0 }
+    return x
+}
+
+@assert_fact(allocates == none)
+@export("biquad")
+func Biquad(samples: []mut f64, state: []mut f64,
+                b0: f64, b1: f64, b2: f64, a1: f64, a2: f64) {
+    var x1 = state[0]
+    var x2 = state[1]
+    for i in 0..samples.len {
+        let x = samples[i]
+        let y = b0 * x + x1
+        x1 = clean_tail(b1 * x - a1 * y + x2)
+        x2 = clean_tail(b2 * x - a2 * y)
+        samples[i] = y
+    }
+    state[0] = x1
+    state[1] = x2
+}
+
+func quantize(x: f32, scale: f32) -> f32 {
+    var v = x * scale
+    if v < -scale { v = -scale }
+    if v > scale - 1.0 { v = scale - 1.0 }
+    var code: i32 = 0
+    if v >= 0.0 {
+        code = ((v as f64) + 0.5) as i32
+    } else {
+        code = -((0.5 - (v as f64)) as i32)
+    }
+    return (code as f32) / scale
+}
+
+// The hold phase is in millihertz, including at fractional sample rates.
+@assert_fact(allocates == none)
+@export("crush")
+func Crush(left: []mut f32, right: []mut f32, held: []mut f32,
+              clock: u64, full: u64, step: u64, scale: f32, amount: f32) -> u64 {
+    var phase = clock
+    var l = held[0]
+    var r = held[1]
+    for i in 0..left.len {
+        if phase >= full {
+            phase = phase - full
+            l = quantize(left[i], scale)
+            r = quantize(right[i], scale)
+        }
+        phase = phase + step
+        if amount == 1.0 {
+            left[i] = l
+            right[i] = r
+        } else if amount != 0.0 {
+            left[i] = left[i] + amount * (l - left[i])
+            right[i] = right[i] + amount * (r - right[i])
+        }
+    }
+    held[0] = l
+    held[1] = r
+    return phase
+}
+
+// Two freely decaying modes can advance independently. Stop before a
+// possible retirement and let resonator handle that suffix. The squared
+// length test is conservative: |x| + |y| < 1.0e-10 implies x²+y² < 1.0e-20.
+@assert_fact(allocates == none)
+@export("ring_pair")
+func RingPair(state: []mut f64, mix: []mut f64) -> usize {
+    var x = state[0]
+    var y = state[1]
+    let c = state[2]
+    let s = state[3]
+    var u = state[4]
+    var v = state[5]
+    let a = state[6]
+    let b = state[7]
+    var count: usize = mix.len
+    for i in 0..mix.len {
+        let nx = c*x - s*y + 0.0
+        let ny = s*x + c*y
+        let nu = a*u - b*v + 0.0
+        let nv = b*u + a*v
+        if nx*nx + ny*ny < 1.0e-19 || nu*nu + nv*nv < 1.0e-19 {
+            count = i
+            break
+        }
+        mix[i] = mix[i] + ny + nv
+        x = nx
+        y = ny
+        u = nu
+        v = nv
+    }
+    state[0] = x
+    state[1] = y
+    state[4] = u
+    state[5] = v
+    return count
+}
+
+// The first phase of a 2x decimator is discarded. Preserve both copies of
+// the FIR history for the next call, even if it uses per-sample processing.
+@assert_fact(allocates == none)
+@export("decimate")
+func Decimate(coeff: []f64, history: []mut f64, start: usize,
+                  input: []f32, dst: []mut f32) -> usize {
+    var pos = start
+    for i in 0..dst.len {
+        let first = input[i*2] as f64
+        history[pos] = first
+        history[pos + 43] = first
+        pos = pos + 1
+        if pos == 43 { pos = 0 }
+        let second = input[i*2 + 1] as f64
+        history[pos] = second
+        history[pos + 43] = second
+        dst[i] = Fir43(coeff, history[pos+1..pos+44]) as f32
+        pos = pos + 1
+        if pos == 43 { pos = 0 }
+    }
+    return pos
+}
+
+// Insert zeroes between source frames. In the second phase only the
+// centre tap can reach a source sample. Keep the two mirrored rings live.
+@assert_fact(allocates == none)
+@export("upsample_pre")
+func UpsamplePre(coeff: []f64, history: []mut f64, start: usize,
+                      src: []f32, pre: []f64, dst: []mut f64) -> usize {
+    var pos = start
+    for i in 0..src.len {
+        let x = src[i] as f64
+        history[pos] = x
+        history[pos+43] = x
+        dst[2*i] = (2.0 * Fir43(coeff, history[pos+1..pos+44])) * pre[i]
+        pos = pos + 1
+        if pos == 43 { pos = 0 }
+        history[pos] = 0.0
+        history[pos+43] = 0.0
+        dst[2*i+1] = (2.0 * (0.0 + coeff[21]*history[pos+22])) * pre[i]
+        pos = pos + 1
+        if pos == 43 { pos = 0 }
+    }
+    return pos
+}
+
+// The drive and acid chains keep full precision up to the final mix.
+@assert_fact(allocates == none)
+@export("decimate64")
+func Decimate64(coeff: []f64, history: []mut f64, start: usize,
+                    src: []f64, dst: []mut f64) -> usize {
+    var pos = start
+    for i in 0..dst.len {
+        let a = src[2*i]
+        history[pos] = a
+        history[pos+43] = a
+        pos = pos + 1
+        if pos == 43 { pos = 0 }
+        let b = src[2*i+1]
+        history[pos] = b
+        history[pos+43] = b
+        dst[i] = Fir43(coeff, history[pos+1..pos+44])
+        pos = pos + 1
+        if pos == 43 { pos = 0 }
+    }
+    return pos
+}
+
+@assert_fact(allocates == none)
+@export("drive_ramp")
+func DriveRamp(dst: []mut f64, initial: f64, target: f64, alpha: f64) -> f64 {
+    var x = initial
+    for i in 0..dst.len {
+        x = x + (target - x)*alpha
+        dst[i] = x
+    }
+    return x
+}
+
+// The legacy and studio paths use the same shaper at the oversampled rate.
+func drive_sample(x: f64, shape: u32) -> f64 {
+    if shape == 1 { return math.max(-1.0, math.min(1.0, x)) }
+    if shape == 2 { return math.SinPiNearF64(0.5*x) }
+    if shape == 3 && x <= 0.0 { return Saturate(x*0.7) }
+    return Saturate(x)
+}
+
+@assert_fact(allocates == none)
+@export("drive_shape")
+func DriveShape(src: []f64, dst: []mut f64, shape: u32) {
+    for i in 0..src.len {
+        dst[i] = drive_sample(src[i], shape)
+    }
+}
+
+@assert_fact(allocates == none)
+@export("drive_tone")
+func DriveTone(src: []f64, tone: []f64, post: []f64, weight: []f64,
+                    wet: []mut f64, initial: f64) -> f64 {
+    var z = initial
+    for i in 0..src.len {
+        z = z + (src[i]*post[i] - z) * tone[i]
+        wet[i] = wet[i] + z * weight[i]
+    }
+    return z
+}
+
+// Double precision 2x interpolation for oscillators. The centre-only second
+// phase uses the same zero-stuffed history as the scalar FIR.
+@assert_fact(allocates == none)
+@export("upsample64")
+func Upsample64(coeff: []f64, history: []mut f64, start: usize,
+                    src: []f64, dst: []mut f64) -> usize {
+    var pos = start
+    for i in 0..src.len {
+        let x = src[i]
+        history[pos] = x
+        history[pos+43] = x
+        dst[2*i] = 2.0 * Fir43(coeff, history[pos+1..pos+44])
+        pos = pos + 1
+        if pos == 43 { pos = 0 }
+        history[pos] = 0.0
+        history[pos+43] = 0.0
+        dst[2*i+1] = 2.0 * (0.0 + coeff[21]*history[pos+22])
+        pos = pos + 1
+        if pos == 43 { pos = 0 }
+    }
+    return pos
+}
+
+// While the filter switch moves, the reference solver divides each term
+// directly. A precomputed reciprocal would change the integrators by an ulp.
+func diode_switch(state: []mut f64, x: f64, g: f64, base: f64, k: f64, savage: f64) -> f64 {
+    let inv = 1.0 / (1.0 + base)
+    let s1 = state[0] * inv
+    let s2 = state[1] * inv
+    let s3 = state[2] * inv
+    let s4 = state[3] * inv
+    let half = g / 2.0
+    let a3 = half / (1.0 - g*g/2.0)
+    let b3 = (half*s4 + s3) / (1.0 - g*g/2.0)
+    let a2 = half / (1.0 - g*a3/2.0)
+    let b2 = (half*b3 + s2) / (1.0 - g*a3/2.0)
+    let c = g*a3*a2
+    let d = g*(a3*b2 + b3) + s4
+    var y1 = (half*(x - k*d + b2) + s1) / (1.0 - g*a2/2.0 + g*k*c/2.0)
+    var y2 = a2*y1 + b2
+    var y3 = a3*y2 + b3
+    var y4 = g*y3 + s4
+    let u = x - k*feedback(y4, savage)
+    y1 = (half*(u + b2) + s1) / (1.0 - g*a2/2.0)
+    y2 = a2*y1 + b2
+    y3 = a3*y2 + b3
+    y4 = g*y3 + s4
+    state[0] = flush(2.0*y1 - state[0])
+    state[1] = flush(2.0*y2 - state[1])
+    state[2] = flush(2.0*y3 - state[2])
+    state[3] = flush(2.0*y4 - state[3])
+    return y4
+}
+
+// Two adjacent samples share one control frame. Integrators 0..3 and
+// feedback sample 4 survive both the control span and the filter switch.
+@assert_fact(allocates == none)
+@export("acid_filter")
+func AcidFilter(samples: []mut f64, ds: []mut f64, ls: []mut f64, cutoff: []f64,
+                     resonance: []f64, model: []f64, drive: []f64, pre: f64, post: f64) {
+    for i in 0..cutoff.len {
+        let a = Saturate(pre * samples[2*i]) * post
+        let b = Saturate(pre * samples[2*i+1]) * post
+        let mix = model[i]
+        let savage = drive[i]
+        let res = resonance[i]
+        let shape = 1.0 + 0.25*savage
+        let kd = 17.0 * res * shape
+        let dg = 1.0 + 0.35*res*(1.0-savage)
+        let base = cutoff[i] / 0.07467815580279147
+        let g = base / (1.0 + base)
+        if mix == 0.0 {
+            let inv3 = 1.0 / (1.0 - g*g/2.0)
+            let a3 = (g/2.0)*inv3
+            let inv2 = 1.0 / (1.0 - g*a3/2.0)
+            let a2 = (g/2.0)*inv2
+            let c = g*a3*a2
+            let inv = 1.0 / (1.0 + base)
+            let first = 1.0 / (1.0 - g*a2/2.0 + g*kd*c/2.0)
+            let refined = 1.0 / (1.0 - g*a2/2.0)
+            let d1 = Diode(ds, a, g, kd, savage, inv, a3, a2, inv3, inv2, first, refined)
+            let d2 = Diode(ds, b, g, kd, savage, inv, a3, a2, inv3, inv2, first, refined)
+            ds[4] = flush(d2)
+            samples[2*i] = d1*dg
+            samples[2*i+1] = d2*dg
+        } else {
+            let bl = cutoff[i] / 0.43497944204608224
+            let gl = bl / (1.0 + bl)
+            let kl = 4.0 * res * shape
+            let lg = 1.0 + 0.5*kl*(1.0-savage)
+            let l1 = Ladder(ls, ls[4], a, gl, bl, kl, savage)
+            let l2 = Ladder(ls, flush(l1), b, gl, bl, kl, savage)
+            ls[4] = flush(l2)
+            if mix == 1.0 {
+                samples[2*i] = l1*lg
+                samples[2*i+1] = l2*lg
+            } else {
+                let d1 = diode_switch(ds, a, g, base, kd, savage)
+                let d2 = diode_switch(ds, b, g, base, kd, savage)
+                ds[4] = flush(d2)
+                samples[2*i] = d1*dg*(1.0-mix) + l1*lg*mix
+                samples[2*i+1] = d2*dg*(1.0-mix) + l2*lg*mix
+            }
+        }
+    }
+}
+
+@assert_fact(allocates == none)
+@export("acid_output")
+func AcidOutput(src: []f64, gains: []f64, drive: []f64, dst: []mut f32) -> usize {
+    for i in 0..dst.len {
+        var y = src[i]*gains[i]
+        let mix = drive[i]
+        if mix > 0.0 {
+            let aggressive = Saturate(2.0*y)*0.5
+            y = y*(1.0-mix) + aggressive*mix
+        }
+        if y != y || y-y != 0.0 { return i }
+        if y > 4.0 { y = 4.0 }
+        if y < -4.0 { y = -4.0 }
+        dst[i] = y as f32
+    }
+    return dst.len
+}
+
+// Each expression target stays fixed over a span. The string and amp
+// share sample-accurate smoothed controls across consecutive calls.
+@repr(c)
+struct GuitarParams {
+    Rate: f64
+    Smooth: f64
+    Target: f64
+    Pickup: f64
+    Brightness: f64
+    Vibrato: f64
+    Damping: f64
+    Drive: f64
+    Alpha: f64
+    Released: bool
+}
+
+@repr(c)
+struct GuitarState {
+    Hz: f64
+    Phase: f64
+    Pickup: f64
+    Brightness: f64
+    Vibrato: f64
+    Damping: f64
+    Drive: f64
+    GainArg: f64
+    Gain: f64
+    Loss1: f64
+    Loss2: f64
+    DcIn: f64
+    DcOut: f64
+    Previous: [2]f64
+    LogCosh: [2]f64
+    AmpIn: f64
+    AmpOut: f64
+    Low: f64
+    Pos: u32
+    Up1: u32
+    Up2: u32
+    Down1: u32
+    Down2: u32
+}
+
+func guitar_read(ring: []f64, pos: usize, delay: f64) -> f64 {
+    let size = ring.len
+    let n = math.max(1.0, math.min((size - 2) as f64, delay))
+    var at = (pos as f64) - n
+    if at < 0.0 { at = at + (size as f64) }
+    let i = at as usize
+    let f = at - (i as f64)
+    var j = i + 1
+    if j == size { j = 0 }
+    return ring[i] * (1.0-f) + ring[j]*f
+}
+
+// Each clipper depends only on its preceding sample and its own cache.
+// Finish one stage before starting the next to keep these streams separate.
+func guitar_stage(s: &mut GuitarState, x: []mut f64, drive: []f64, stage: usize, amount: f64) {
+    var prev = s.Previous[stage]
+    var cached = s.LogCosh[stage]
+    for i in 0..x.len {
+        let v = x[i] * (1.0 + amount * drive[i/4])
+        let a = math.abs(v)
+        let lx = a + math.Log1pF64(math.ExpF64(-2.0*a)) - 0.6931471805599453
+        let delta = v - prev
+        if math.abs(delta) < 1.0e-6 {
+            x[i] = math.TanhF64((v + prev)*0.5)
+        } else {
+            x[i] = (lx - cached) / delta
+        }
+        prev = v
+        cached = lx
+    }
+    s.Previous[stage] = prev
+    s.LogCosh[stage] = cached
+}
+
+func guitar_string(s: &mut GuitarState, p: &GuitarParams, ring: []mut f64,
+                   audio: []mut f64, drive: []mut f64) {
+    var pos = s.Pos as usize
+    let alpha = p.Smooth
+    let step = 5.0 / p.Rate
+    for i in 0..audio.len {
+        s.Pickup = s.Pickup + alpha * (p.Pickup - s.Pickup)
+        s.Brightness = s.Brightness + alpha * (p.Brightness - s.Brightness)
+        s.Vibrato = s.Vibrato + alpha * (p.Vibrato - s.Vibrato)
+        s.Damping = s.Damping + alpha * (p.Damping - s.Damping)
+        s.Drive = s.Drive + alpha * (p.Drive - s.Drive)
+        s.Hz = s.Hz + (p.Target - s.Hz)*alpha
+        s.Phase = s.Phase + step
+        if s.Phase >= 1.0 { s.Phase = s.Phase - 1.0 }
+        var f = s.Hz
+        if s.Vibrato != 0.0 {
+            let vib = s.Vibrato * math.SinRadiansF64(6.283185307179586*s.Phase)
+            f = s.Hz * math.Exp2F64(vib/1200.0)
+        }
+        let period = p.Rate / f
+        let x = guitar_read(ring, pos, period-1.0)
+        var t60 = 4.5 / (1.0 + 35.0*s.Damping)
+        if p.Released { t60 = 0.12 }
+        let arg = -6.907755 / (f*t60)
+        if arg != s.GainArg {
+            s.GainArg = arg
+            s.Gain = math.ExpF64(arg)
+        }
+        let a = s.Gain * (1.0-s.Brightness) / 4.0
+        let b = s.Gain * (1.0+s.Brightness) / 2.0
+        ring[pos] = (a*x + b*s.Loss1) + a*s.Loss2
+        s.Loss2 = s.Loss1
+        s.Loss1 = x
+        pos = pos + 1
+        if pos == ring.len { pos = 0 }
+        let pickup = math.max(0.05, math.min(0.45, s.Pickup))
+        let sample = x - 0.72 * guitar_read(ring, pos, period*pickup)
+        let hp = (sample - s.DcIn) + 0.995*s.DcOut
+        s.DcIn = sample
+        s.DcOut = hp
+
+        audio[i] = hp*0.7
+        drive[i] = math.max(0.0, math.min(1.0, s.Drive))
+    }
+    s.Pos = pos as u32
+}
+
+// The caller owns the string delay and all four mirrored FIR rings.
+// Coefficients are identical for the four stages.
+@assert_fact(allocates == none)
+@export("guitar_block")
+func GuitarBlock(s: &mut GuitarState, p: &GuitarParams, ring: []mut f64, coeff: []f64,
+                 up1: []mut f64, up2: []mut f64, down1: []mut f64, down2: []mut f64,
+                 dst: []mut f32) {
+    var u1 = s.Up1 as usize
+    var u2 = s.Up2 as usize
+    var d1 = s.Down1 as usize
+    var d2 = s.Down2 as usize
+    // Bounded 2 KiB scratch, independent of the caller's span length.
+    var x: [32]f64
+    var drive: [32]f64
+    var twice: [64]f64
+    var four: [128]f64
+    var start: usize = 0
+    while start < dst.len {
+        var n = dst.len - start
+        if n > 32 { n = 32 }
+        guitar_string(s, p, ring, x[0..n], drive[0..n])
+        u1 = Upsample64(coeff, up1, u1, x[0..n], twice[0..n*2])
+        u2 = Upsample64(coeff, up2, u2, twice[0..n*2], four[0..n*4])
+        guitar_stage(s, four[0..n*4], drive[0..n], 0, 18.0)
+        guitar_stage(s, four[0..n*4], drive[0..n], 1, 3.0)
+        d2 = Decimate64(coeff, down2, d2, four[0..n*4], twice[0..n*2])
+        d1 = Decimate64(coeff, down1, d1, twice[0..n*2], x[0..n])
+        for i in 0..n {
+            let y = x[i]
+            s.AmpOut = (y - s.AmpIn) + 0.995*s.AmpOut
+            s.AmpIn = y
+            s.Low = s.Low + p.Alpha * (s.AmpOut - s.Low)
+            dst[start+i] = (0.7*s.Low) as f32
+        }
+        start = start + n
+    }
+    s.Up1 = u1 as u32
+    s.Up2 = u2 as u32
+    s.Down1 = d1 as u32
+    s.Down2 = d2 as u32
+}
+
+// The host supplies four distinct mirrored 43-tap histories. Each channel
+// keeps the phase of both FIRs, three biquads and the analog filter tails.
+@repr(c)
+struct DriveChannel {
+    Up: u32,
+    Down: u32,
+    ExciteIn: sci.BiquadStateF64,
+    ExciteOut: sci.BiquadStateF64,
+    Bump: sci.BiquadStateF64,
+    DCIn: f64,
+    DCOut: f64,
+    TapeEnv: f64,
+    TapeHF: f64,
+    AirLP: f64,
+    ToneState: f64,
+}
+
+@repr(c)
+struct DriveControls {
+    Pre: f64,
+    Tone: f64,
+    Mix: f64,
+    Post: f64,
+    HeadBump: f64,
+    Bias: f64,
+    Air: f64,
+    Sheen: f64,
+    LegacyPost: [4]f64,
+    Weights: [4]f64,
+}
+
+@repr(c)
+struct DriveParams {
+    Target: DriveControls,
+    ExciteIn: sci.BiquadCoeffsF64,
+    ExciteOut: sci.BiquadCoeffsF64,
+    Bump: sci.BiquadCoeffsF64,
+    Smooth: f64,
+    TapeAtk: f64,
+    TapeRel: f64,
+    TapeOpen: f64,
+    TapeHot: f64,
+    DCCoeff: f64,
+    AirCoeff: f64,
+    Mode: u32,
+    Shape: u32,
+    Sweep: u32,
+}
+
+@repr(c)
+struct DriveState {
+    Control: DriveControls,
+    L: DriveChannel,
+    R: DriveChannel,
+    Dry: [21][2]f64,
+    LegacyTone: [4][2]f64,
+    Frames: u32,
+    Zeros: u32,
+    Cursor: u32,
+    DownUsed: u32,
+}
+
+const Tape: u32 = 1
+const Console: u32 = 2
+const Tube: u32 = 3
+const Exciter: u32 = 4
+
+func drive_smooth(c: &mut DriveControls, target: &DriveControls, alpha: f64) {
+    c.Pre = sci.LerpF64(c.Pre, target.Pre, alpha)
+    c.Tone = sci.LerpF64(c.Tone, target.Tone, alpha)
+    c.Mix = sci.LerpF64(c.Mix, target.Mix, alpha)
+    c.Post = sci.LerpF64(c.Post, target.Post, alpha)
+    c.HeadBump = sci.LerpF64(c.HeadBump, target.HeadBump, alpha)
+    c.Bias = sci.LerpF64(c.Bias, target.Bias, alpha)
+    c.Air = sci.LerpF64(c.Air, target.Air, alpha)
+    c.Sheen = sci.LerpF64(c.Sheen, target.Sheen, alpha)
+    for i in 0..4 {
+        c.LegacyPost[i] = sci.LerpF64(c.LegacyPost[i], target.LegacyPost[i], alpha)
+        c.Weights[i] = sci.LerpF64(c.Weights[i], target.Weights[i], alpha)
+    }
+}
+
+func drive_sweep_channel(c: &mut DriveChannel) {
+    c.ExciteIn.Z1 = math.FlushSubnormalF64(c.ExciteIn.Z1)
+    c.ExciteIn.Z2 = math.FlushSubnormalF64(c.ExciteIn.Z2)
+    c.ExciteOut.Z1 = math.FlushSubnormalF64(c.ExciteOut.Z1)
+    c.ExciteOut.Z2 = math.FlushSubnormalF64(c.ExciteOut.Z2)
+    c.Bump.Z1 = math.FlushSubnormalF64(c.Bump.Z1)
+    c.Bump.Z2 = math.FlushSubnormalF64(c.Bump.Z2)
+    c.TapeEnv = math.FlushSubnormalF64(c.TapeEnv)
+    c.TapeHF = math.FlushSubnormalF64(c.TapeHF)
+    c.DCIn = math.FlushSubnormalF64(c.DCIn)
+    c.DCOut = math.FlushSubnormalF64(c.DCOut)
+    c.AirLP = math.FlushSubnormalF64(c.AirLP)
+    c.ToneState = math.FlushSubnormalF64(c.ToneState)
+}
+
+func drive_sweep(s: &mut DriveState) {
+    s.Control.Mix = math.FlushSubnormalF64(s.Control.Mix)
+    s.Control.HeadBump = math.FlushSubnormalF64(s.Control.HeadBump)
+    s.Control.Bias = math.FlushSubnormalF64(s.Control.Bias)
+    s.Control.Air = math.FlushSubnormalF64(s.Control.Air)
+    s.Control.Sheen = math.FlushSubnormalF64(s.Control.Sheen)
+    for i in 0..4 {
+        s.Control.Weights[i] = math.FlushSubnormalF64(s.Control.Weights[i])
+        s.LegacyTone[i][0] = math.FlushSubnormalF64(s.LegacyTone[i][0])
+        s.LegacyTone[i][1] = math.FlushSubnormalF64(s.LegacyTone[i][1])
+    }
+    drive_sweep_channel(&mut s.L)
+    drive_sweep_channel(&mut s.R)
+}
+
+// A glide can reach a fixed point a few ULPs short of its target. Compare
+// the result of an actual update instead of rounding controls to a tolerance.
+func drive_settled(c: &DriveControls, before: &DriveControls) -> bool {
+    if c.Pre != before.Pre || c.Tone != before.Tone || c.Mix != before.Mix || c.Post != before.Post ||
+       c.HeadBump != before.HeadBump || c.Bias != before.Bias || c.Air != before.Air || c.Sheen != before.Sheen {
+        return false
+    }
+    for i in 0..4 {
+        if c.LegacyPost[i] != before.LegacyPost[i] || c.Weights[i] != before.Weights[i] { return false }
+    }
+    return true
+}
+
+// Both channels and both phases share the offset and slope of a curve.
+// Refresh them only when the smoothed bias changes.
+struct drive_curve {
+    Offset: f64,
+    Slope: f64,
+    Bias: f64,
+}
+
+func drive_bias(c: &mut drive_curve, mode: u32, shape: u32, bias: f64) {
+    c.Bias = bias
+    c.Offset = 0.0
+    c.Slope = 1.0
+    if mode == Tape {
+        c.Bias = bias * 0.42
+        if c.Bias != 0.0 {
+            let b = c.Bias
+            let tb = Saturate(b)
+            let b2 = 1.0 + 0.5*(b*b)
+            let root = math.sqrt(b2)
+            c.Offset = 0.65*tb + 0.35*(b/root)
+            c.Slope = 0.65*(1.0-tb*tb) + 0.35/(b2*root)
+        }
+    } else if mode == Console || mode == Tube {
+        if mode == Console { c.Bias = 0.18 + bias*0.34 }
+        else { c.Bias = 0.48 + bias*0.24 }
+        c.Offset = Saturate(c.Bias)
+        c.Slope = 1.0 - c.Offset*c.Offset
+    } else if mode != Exciter && bias != 0.0 {
+        c.Bias = bias*0.35
+        c.Offset = drive_sample(c.Bias, shape)
+    }
+}
+
+func drive_shape_phase(x: f64, pre: f64, c: &drive_curve, mode: u32, shape: u32) -> f64 {
+    if mode == Tape {
+        let v = x*(pre*1.25) + c.Bias
+        let sv = v/math.sqrt(1.0 + 0.5*(v*v))
+        let y = 0.65*Saturate(v) + 0.35*sv
+        if c.Bias == 0.0 { return y }
+        return (y-c.Offset)/c.Slope
+    }
+    if mode == Console {
+        let u = x*(pre*0.52)
+        let sat = (Saturate(u+c.Bias)-c.Offset)/c.Slope
+        let clean = u/(1.0 + 0.16*math.abs(u))
+        return 0.68*sat + 0.32*clean
+    }
+    if mode == Tube { return (Saturate(x*(pre*1.05)+c.Bias)-c.Offset)/c.Slope }
+    let v = x*pre
+    if mode == Exciter {
+        let square = v*v
+        let even = square/(1.0+square)
+        return 0.2*even * (1.0+c.Bias*(v/math.sqrt(1.0+square)))
+    }
+    if c.Bias == 0.0 { return drive_sample(v, shape) }
+    return drive_sample(v+c.Bias, shape) - c.Offset
+}
+
+// Interpolate with zero stuffing, then retain the second filtered phase.
+// Read the circular histories through their mirrored contiguous windows.
+func drive_oversample(x: f64, c: &mut DriveChannel, pre: f64, curve: &drive_curve, p: &DriveParams,
+                      coeff: []f64, up: []mut f64, down: []mut f64) -> f64 {
+    var u = c.Up as usize
+    var d = c.Down as usize
+    up[u] = x
+    up[u+43] = x
+    let first = 2.0*Fir43(coeff, up[u+1..u+44])
+    u = u + 1
+    if u == 43 { u = 0 }
+    up[u] = 0.0
+    up[u+43] = 0.0
+    let second = 2.0*(0.0 + coeff[21]*up[u+22])
+    u = u + 1
+    if u == 43 { u = 0 }
+    c.Up = u as u32
+
+    let a = drive_shape_phase(first, pre, curve, p.Mode, p.Shape)
+    let b = drive_shape_phase(second, pre, curve, p.Mode, p.Shape)
+    down[d] = a
+    down[d+43] = a
+    d = d + 1
+    if d == 43 { d = 0 }
+    down[d] = b
+    down[d+43] = b
+    let value = Fir43(coeff, down[d+1..d+44])
+    d = d + 1
+    if d == 43 { d = 0 }
+    c.Down = d as u32
+    return value
+}
+
+func drive_output(sig: f64, x: f64, dry: f64, c: &mut DriveChannel, a: &DriveControls,
+                  p: &DriveParams, bump: bool, shelf: f64, air: bool) -> f64 {
+    var v = sig
+    if p.Mode == Exciter { v = sci.BiquadStepF64(v, &p.ExciteOut, &mut c.ExciteOut) }
+    var wet = v - c.DCIn + p.DCCoeff*c.DCOut
+    c.DCIn = v
+    c.DCOut = wet
+    if p.Mode == Tape {
+        let peak = math.abs(x*a.Pre)
+        var rate = p.TapeRel
+        if peak > c.TapeEnv { rate = p.TapeAtk }
+        c.TapeEnv = sci.LerpF64(c.TapeEnv, peak, rate)
+        let hot = math.min(1.0, math.max(0.0, (c.TapeEnv-0.35)*0.65))
+        let coeff = sci.LerpF64(p.TapeOpen, p.TapeHot, hot)
+        c.TapeHF = sci.LerpF64(c.TapeHF, wet, coeff)
+        wet = c.TapeHF
+    }
+    if bump {
+        let b = sci.BiquadStepF64(wet, &p.Bump, &mut c.Bump)
+        wet = wet + b*(a.HeadBump*0.85)
+    }
+    if air {
+        c.AirLP = sci.LerpF64(c.AirLP, wet, p.AirCoeff)
+        wet = wet + (wet-c.AirLP)*shelf
+    }
+    c.ToneState = sci.LerpF64(c.ToneState, wet, a.Tone)
+    if p.Mode == Exciter { return dry + c.ToneState*a.Mix }
+    return dry*(1.0-a.Mix) + c.ToneState*a.Mix
+}
+
+// Return the number of valid frames. Invalid input stops before the state
+// advances. Output overflow consumes the frame just as the sample path does.
+@assert_fact(allocates == none)
+@export("studio_drive")
+func StudioDrive(s: &mut DriveState, p: &DriveParams, coeff: []f64, up_l: []mut f64,
+                 up_r: []mut f64, down_l: []mut f64, down_r: []mut f64,
+                 left: []mut f32, right: []mut f32) -> usize {
+    var curve: drive_curve
+    var last_bias = -1.0
+    var first = true
+    var gliding = true
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+        if first {
+            let before = s.Control
+            drive_smooth(&mut s.Control, &p.Target, p.Smooth)
+            gliding = !drive_settled(&s.Control, &before)
+            first = false
+        } else if gliding {
+            drive_smooth(&mut s.Control, &p.Target, p.Smooth)
+        }
+        s.Frames = s.Frames + 1
+        if p.Sweep != 0 && s.Frames % p.Sweep == 0 {
+            drive_sweep(s)
+            first = true
+        }
+
+        let pos = s.Cursor as usize
+        let dry_l = s.Dry[pos][0]
+        let dry_r = s.Dry[pos][1]
+        var l = left[i] as f64
+        var r = right[i] as f64
+        s.Dry[pos][0] = l
+        s.Dry[pos][1] = r
+        s.Cursor = s.Cursor + 1
+        if s.Cursor == 21 { s.Cursor = 0 }
+
+        if p.Mode == Exciter {
+            l = sci.BiquadStepF64(l, &p.ExciteIn, &mut s.L.ExciteIn)
+            r = sci.BiquadStepF64(r, &p.ExciteIn, &mut s.R.ExciteIn)
+        }
+        var sig_l = 0.0
+        var sig_r = 0.0
+        // Do not advance a drained FIR, but let the post filters decay.
+        if l != 0.0 || r != 0.0 || s.Zeros < 43 {
+            if l == 0.0 && r == 0.0 { s.Zeros = s.Zeros + 1 }
+            else { s.Zeros = 0 }
+            if s.Control.Bias != last_bias {
+                drive_bias(&mut curve, p.Mode, p.Shape, s.Control.Bias)
+                last_bias = s.Control.Bias
+            }
+            sig_l = drive_oversample(l, &mut s.L, s.Control.Pre, &curve, p, coeff, up_l, down_l)*s.Control.Post
+            sig_r = drive_oversample(r, &mut s.R, s.Control.Pre, &curve, p, coeff, up_r, down_r)*s.Control.Post
+            s.DownUsed = 1
+        }
+        let bump = s.Control.HeadBump > 0.0 || s.L.Bump.Z1 != 0.0 || s.L.Bump.Z2 != 0.0 ||
+                   s.R.Bump.Z1 != 0.0 || s.R.Bump.Z2 != 0.0
+        let tilt = s.Control.Air - 0.5
+        var shelf = tilt*1.5 + s.Control.Sheen
+        if tilt < 0.0 { shelf = tilt*1.3 + s.Control.Sheen }
+        let air = shelf != 0.0 || s.L.AirLP != 0.0 || s.R.AirLP != 0.0
+        let a = drive_output(sig_l, l, dry_l, &mut s.L, &s.Control, p, bump, shelf, air)
+        let b = drive_output(sig_r, r, dry_r, &mut s.R, &s.Control, p, bump, shelf, air)
+        if !math.IsFiniteF64(a) || !math.IsFiniteF64(b) || math.abs(a) > 3.4028234663852886e38 || math.abs(b) > 3.4028234663852886e38 { return i }
+        if p.Sweep != 0 {
+            left[i] = math.FlushSubnormalF32(a as f32)
+            right[i] = math.FlushSubnormalF32(b as f32)
+        } else {
+            left[i] = a as f32
+            right[i] = b as f32
+        }
+    }
+    return left.len
+}

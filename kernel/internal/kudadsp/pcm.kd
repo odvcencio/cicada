@@ -1,0 +1,95 @@
+// Encode a planar master into interleaved WAV sample bytes. The caller
+// owns the header, frame range, and two independently seeded streams.
+pkg pcmdsp
+
+import std.media
+
+@repr(c)
+struct PCMState {
+    Left: u64,
+    Right: u64,
+    Clipped: i64,
+    AtCeiling: i64,
+    Ceiling: f64,
+    Peak: f32,
+    Gain: f32,
+}
+
+@assert_fact(allocates == none)
+@export("encode_pcm")
+func EncodePCM(dst: []mut u8, left: []f32, right: []f32, bits: u32, dither: bool, skip: u64, s: &mut PCMState) -> bool {
+    if bits != 16 && bits != 24 && bits != 32 { return false }
+    let n = left.len
+    let stride = (bits >> 2) as usize
+    if n != right.len || n > dst.len / stride { return false }
+
+    var dl = media.DitherState.{ state: s.Left }
+    var dr = media.DitherState.{ state: s.Right }
+    let noise = dither && bits != 32
+    if noise && skip != 0 {
+        media.SkipTPDF(&mut dl, skip)
+        media.SkipTPDF(&mut dr, skip)
+    }
+    let gain = s.Gain
+    let threshold = s.Ceiling - 1.0e-7
+    var clipped = s.Clipped
+    var limited = s.AtCeiling
+    var peak = s.Peak
+    for i in 0..n {
+        let l = left[i] * gain
+        let r = right[i] * gain
+        let la = math.abs(l)
+        let ra = math.abs(r)
+        if la > peak { peak = la }
+        if ra > peak { peak = ra }
+        if (la as f64) >= threshold { limited = limited + 1 }
+        if (ra as f64) >= threshold { limited = limited + 1 }
+        if la > 1.0 { clipped = clipped + 1 }
+        if ra > 1.0 { clipped = clipped + 1 }
+        let j = i * stride
+        if bits == 32 {
+            var a = math.f32_bits(l)
+            var b = math.f32_bits(r)
+            if l == 0.0 { a = 0 }
+            if r == 0.0 { b = 0 }
+            dst[j] = a as u8
+            dst[j+1] = (a >> 8) as u8
+            dst[j+2] = (a >> 16) as u8
+            dst[j+3] = (a >> 24) as u8
+            dst[j+4] = b as u8
+            dst[j+5] = (b >> 8) as u8
+            dst[j+6] = (b >> 16) as u8
+            dst[j+7] = (b >> 24) as u8
+        } else {
+            var u: f64
+            var v: f64
+            if noise {
+                u = media.NextTPDF(&mut dl)
+                v = media.NextTPDF(&mut dr)
+            }
+            if bits == 16 {
+                let a = media.QuantizePCM16(l, u) as u16
+                let b = media.QuantizePCM16(r, v) as u16
+                dst[j] = a as u8
+                dst[j+1] = (a >> 8) as u8
+                dst[j+2] = b as u8
+                dst[j+3] = (b >> 8) as u8
+            } else {
+                let a = media.QuantizePCM24(l, u) as u32
+                let b = media.QuantizePCM24(r, v) as u32
+                dst[j] = a as u8
+                dst[j+1] = (a >> 8) as u8
+                dst[j+2] = (a >> 16) as u8
+                dst[j+3] = b as u8
+                dst[j+4] = (b >> 8) as u8
+                dst[j+5] = (b >> 16) as u8
+            }
+        }
+    }
+    s.Left = dl.state
+    s.Right = dr.state
+    s.Clipped = clipped
+    s.AtCeiling = limited
+    s.Peak = peak
+    return true
+}

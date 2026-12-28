@@ -1,0 +1,542 @@
+// A continuously ringing 88-key harp and twelve soundboard resonances
+// are shared by both acoustic models. A control event ends a block.
+pkg pianodsp
+
+import std.math
+
+@repr(c)
+struct PianoRotation {
+    Q: f32
+    P: f32
+}
+
+@repr(c)
+struct PianoResonator {
+    C: f32
+    S: f32
+    Decay: f32
+    Damped: f32
+    Gain: f32
+    Q: f32
+    P: f32
+}
+
+@repr(c)
+struct PianoParams {
+    Rate: u32
+    PedalAlpha: f32
+    DamperAlpha: f32
+    HammerStep: f32
+    DcPole: f32
+    LowAlpha: f32
+    TailDecay: f32
+    Flush: bool
+}
+
+@repr(c)
+struct PianoState {
+    Harp: [88]PianoResonator
+    Board: [12]PianoResonator
+    Held: [88]u8
+    Pedal: f32
+    PedalTarget: f32
+    DcInL: f32
+    DcInR: f32
+    DcOutL: f32
+    DcOutR: f32
+    LowL: f32
+    LowR: f32
+    TailL: f32
+    TailR: f32
+    TailFrames: u32
+    Frames: u32
+    Excited: bool
+}
+
+@repr(c)
+struct PianoMode {
+    C: f32
+    S: f32
+    Decay: f32
+    SubC: f32
+    SubS: f32
+    SubDecay: f32
+    Strike: f32
+    Impulse: f32
+    Bridge: f32
+}
+
+@repr(c)
+struct PianoKey {
+    Modes: [48]PianoMode
+    Count: u32
+    InverseHammerMass: f32
+    Stiffness: f32
+    Pan: f32
+    Damper: f32
+    Compliance: f32
+    Lifetime: u32
+}
+
+@repr(c)
+struct PianoVoice {
+    State: [48]PianoRotation
+    Age: u32
+    HammerPosition: f32
+    HammerVelocity: f32
+    Damping: f32
+    Last: f32
+    Note: u8
+    Active: bool
+    Held: bool
+    Contact: bool
+    Touched: bool
+}
+
+@repr(c)
+struct StudioMode {
+    C: f32
+    S: f32
+    Decay: f32
+    Bridge: f32
+}
+
+@repr(c)
+struct StudioKey {
+    Modes: [48]StudioMode
+    Count: u32
+    PanL: f32
+    PanR: f32
+    Damper: f32
+    DamperAlpha: f32
+    Lifetime: u32
+}
+
+@repr(c)
+struct StudioVoice {
+    State: [48]PianoRotation
+    Age: u32
+    Damping: f32
+    Attack: f32
+    AttackStep: f32
+    LastL: f32
+    LastR: f32
+    ThumpQ: f32
+    ThumpP: f32
+    ThumpC: f32
+    ThumpS: f32
+    ThumpR: f32
+    FeltEnv: f32
+    FeltR: f32
+    FeltLP: f32
+    Rng: u32
+    Note: u8
+    Active: bool
+    Held: bool
+}
+
+@repr(c)
+struct StudioParams {
+    LPAlpha: f32
+    DampR: f32
+    FeltLPAlpha: f32
+    BodyGain: f32
+    SympGain: f32
+    DryMix: f32
+    OutTrim: f32
+    SatDrive: f32
+    SatNorm: f32
+}
+
+@repr(c)
+struct StudioState {
+    LP1L: f32
+    LP1R: f32
+    LP2L: f32
+    LP2R: f32
+    DampEnv: f32
+    DampLP: f32
+    DampRng: u32
+}
+
+func piano_resonate(r: &mut PianoResonator, input: f32, damping: f32) -> f32 {
+    let velocity = r.P+input*r.Gain
+    let q = r.C*r.Q+r.S*velocity
+    let a = r.C*velocity-r.S*r.Q
+    r.Q = q*damping
+    r.P = a*damping
+    return r.Q
+}
+
+func piano_damping(s: &PianoState, i: usize) -> f32 {
+    var lift = s.Pedal
+    if s.Held[i] != 0 || i >= 68 { lift = 1.0 }
+    let r = &s.Harp[i]
+    return r.Damped+(r.Decay-r.Damped)*lift
+}
+
+// No key changes occur inside a block. A settled pedal keeps every
+// damper fixed until the next command, except on a subnormal sweep.
+func piano_dampers(s: &PianoState, p: &PianoParams, fixed: []mut f32) -> usize {
+    if math.FlushSubnormalF32(s.Pedal) != s.Pedal || s.Pedal+(s.PedalTarget-s.Pedal)*p.PedalAlpha != s.Pedal { return 0 }
+    for i in 0..88 { fixed[i] = piano_damping(s,i) }
+    return 88
+}
+
+func piano_harp(s: &mut PianoState, input: f32, fixed: []f32) -> f32 {
+    var output: f32 = 0.0
+    if fixed.len > 0 {
+        for i in 0..88 {
+            output = output+piano_resonate(&mut s.Harp[i],input,fixed[i])
+        }
+    } else {
+        for i in 0..88 {
+            let damping = piano_damping(s,i)
+            output = output+piano_resonate(&mut s.Harp[i],input,damping)
+        }
+    }
+    return output
+}
+
+func piano_tail(s: &mut PianoState, p: &PianoParams) {
+    s.TailL = s.TailL*p.TailDecay
+    s.TailR = s.TailR*p.TailDecay
+    s.TailFrames = s.TailFrames-1
+}
+
+func piano_dc(s: &mut PianoState, p: &PianoParams, l: f32, r: f32) {
+    s.DcOutL = (l-s.DcInL)+p.DcPole*s.DcOutL
+    s.DcOutR = (r-s.DcInR)+p.DcPole*s.DcOutR
+    s.DcInL = l
+    s.DcInR = r
+    s.Frames = s.Frames+1
+}
+
+func piano_flush(s: &mut PianoState) {
+    s.Pedal = math.FlushSubnormalF32(s.Pedal)
+    for i in 0..88 {
+        s.Harp[i].Q = math.FlushSubnormalF32(s.Harp[i].Q)
+        s.Harp[i].P = math.FlushSubnormalF32(s.Harp[i].P)
+    }
+    for i in 0..12 {
+        s.Board[i].Q = math.FlushSubnormalF32(s.Board[i].Q)
+        s.Board[i].P = math.FlushSubnormalF32(s.Board[i].P)
+    }
+    s.TailL = math.FlushSubnormalF32(s.TailL)
+    s.TailR = math.FlushSubnormalF32(s.TailR)
+    s.LowL = math.FlushSubnormalF32(s.LowL)
+    s.LowR = math.FlushSubnormalF32(s.LowR)
+    s.DcInL = math.FlushSubnormalF32(s.DcInL)
+    s.DcInR = math.FlushSubnormalF32(s.DcInR)
+    s.DcOutL = math.FlushSubnormalF32(s.DcOutL)
+    s.DcOutR = math.FlushSubnormalF32(s.DcOutR)
+}
+
+func piano_strings(state: []mut PianoRotation) {
+    for j in 0..state.len {
+        state[j].Q = math.FlushSubnormalF32(state[j].Q)
+        state[j].P = math.FlushSubnormalF32(state[j].P)
+    }
+}
+
+// Before the first strike the pedal still moves. Once excited, the
+// instrument renders its plate and sympathetic tails even with no keys.
+func piano_quiet(s: &mut PianoState, p: &PianoParams, trim: f32, left: []mut f32, right: []mut f32) {
+    if left.len == 0 { return }
+    let initial = s.Pedal
+    s.Pedal = initial+(s.PedalTarget-initial)*p.PedalAlpha
+    if s.Pedal != initial {
+        for i in 1..left.len {
+            s.Pedal = s.Pedal+(s.PedalTarget-s.Pedal)*p.PedalAlpha
+        }
+    }
+    for i in 0..left.len {
+        left[i] = 0.0*trim
+        right[i] = 0.0*trim
+    }
+}
+
+// The one-sided felt spring takes four implicit substeps. Evaluate both
+// passes over the same ordered string modes, with eight Newton iterations.
+func piano_hammer(v: &mut PianoVoice, k: &PianoKey, p: &PianoParams) {
+    let count = k.Count as usize
+    let step = p.HammerStep
+    let z = k.Stiffness*k.Compliance
+    let zero: f32 = 0.0
+    for sub in 0..4 {
+        var displacement: f32 = 0.0
+        for j in 0..count {
+            let m = &k.Modes[j]
+            let r = &v.State[j]
+            let free = (m.SubC*r.Q+m.SubS*r.P)*m.SubDecay
+            displacement = displacement+free*m.Strike
+        }
+        let hammer = v.HammerPosition+v.HammerVelocity*step
+        let compression = math.max(zero, hammer-displacement)
+        var c = compression
+        for iteration in 0..8 {
+            let u = z*(c*c)
+            c = c-(c+u*c-compression)/(1.0+3.0*u)
+        }
+        let force = math.min((k.Stiffness*(c*c))*c, compression/k.Compliance)
+        if compression > 0.0 { v.Touched = true }
+        let delta = (force*k.InverseHammerMass)*step
+        v.HammerVelocity = v.HammerVelocity-delta
+        v.HammerPosition = hammer-delta*step
+        for j in 0..count {
+            let m = &k.Modes[j]
+            let r = &mut v.State[j]
+            let momentum = r.P+force*m.Impulse
+            let q = m.SubC*r.Q+m.SubS*momentum
+            let a = m.SubC*momentum-m.SubS*r.Q
+            r.Q = q*m.SubDecay
+            r.P = a*m.SubDecay
+        }
+    }
+    if (v.Touched && v.HammerVelocity < 0.0 && v.HammerPosition < 0.0) || v.Age > p.Rate/40 {
+        v.Contact = false
+    }
+}
+
+func piano_strike(v: &mut PianoVoice, k: &PianoKey, p: &PianoParams, pedal: f32) -> f32 {
+    let count = k.Count as usize
+    var bridge: f32 = 0.0
+    if v.Contact {
+        piano_hammer(v, k, p)
+        for j in 0..count { bridge = bridge+v.State[j].Q*k.Modes[j].Bridge }
+    } else {
+        let damping = v.Damping
+        for j in 0..count {
+            let m = &k.Modes[j]
+            let r = &mut v.State[j]
+            let q = m.C*r.Q+m.S*r.P
+            let a = m.C*r.P-m.S*r.Q
+            let rho = m.Decay*damping
+            r.Q = q*rho
+            r.P = a*rho
+            bridge = bridge+r.Q*m.Bridge
+        }
+    }
+    var target: f32 = 1.0
+    let lowered = !v.Held && v.Note < 89
+    if lowered { target = k.Damper+(1.0-k.Damper)*pedal }
+    v.Damping = v.Damping+(target-v.Damping)*p.DamperAlpha
+    v.Last = bridge
+    v.Age = v.Age+1
+    if v.Age > k.Lifetime || (lowered && pedal < 0.001 && v.Age > p.Rate && math.abs(bridge) < 1.0e-7) {
+        if p.Flush { piano_strings(v.State[0..count]) }
+        v.Active = false
+    }
+    return bridge
+}
+
+@assert_fact(allocates == none)
+@export("piano_block")
+func PianoBlock(voices: []mut PianoVoice, keys: []PianoKey, s: &mut PianoState, p: &PianoParams,
+                trim: f32, left: []mut f32, right: []mut f32) {
+    if !s.Excited {
+        piano_quiet(s,p,trim,left,right)
+        return
+    }
+    var damping: [88]f32
+    let nfixed = piano_dampers(s,p,damping[0..88])
+    let fixed = damping[0..nfixed]
+    for i in 0..left.len {
+        s.Pedal = s.Pedal+(s.PedalTarget-s.Pedal)*p.PedalAlpha
+        var l: f32 = 0.0
+        var r: f32 = 0.0
+        for j in 0..voices.len {
+            if voices[j].Active {
+                let k = &keys[(voices[j].Note as usize)-21]
+                let bridge = piano_strike(&mut voices[j], k, p, s.Pedal)
+                l = l+bridge*(1.0-k.Pan)
+                r = r+bridge*(1.0+k.Pan)
+            }
+        }
+        if s.TailFrames > 0 {
+            l = l+s.TailL
+            r = r+s.TailR
+            piano_tail(s,p)
+        }
+        let input = (l+r)*0.5
+        let resonance = piano_harp(s,input,fixed)
+        l = l+resonance*0.055
+        r = r+resonance*0.06
+        for j in 0..12 {
+            let plate = piano_resonate(&mut s.Board[j], input, s.Board[j].Decay)
+            if (j & 1) == 0 {
+                l = l+plate*0.16
+                r = r+plate*0.11
+            } else {
+                l = l+plate*0.11
+                r = r+plate*0.16
+            }
+        }
+        s.LowL = s.LowL+(l-s.LowL)*p.LowAlpha
+        s.LowR = s.LowR+(r-s.LowR)*p.LowAlpha
+        piano_dc(s,p,s.LowL,s.LowR)
+        left[i] = s.DcOutL*trim
+        right[i] = s.DcOutR*trim
+        if (s.Frames & 255) == 0 && p.Flush {
+            piano_flush(s)
+            for j in 0..voices.len {
+                if voices[j].Active {
+                    let n = keys[(voices[j].Note as usize)-21].Count as usize
+                    piano_strings(voices[j].State[0..n])
+                }
+            }
+        }
+    }
+}
+
+func studio_bits(seed: u32) -> u32 {
+    var x = seed
+    if x == 0 { x = 0x6d2b79f5 }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    return x ^ (x << 5)
+}
+
+func studio_strike(v: &mut StudioVoice, k: &StudioKey, p: &StudioParams, pedal: f32, rate: u32) {
+    var bridge: f32 = 0.0
+    let damping = v.Damping
+    let count = k.Count as usize
+    for j in 0..count {
+        let m = &k.Modes[j]
+        let r = &mut v.State[j]
+        let q = m.C*r.Q+m.S*r.P
+        let a = m.C*r.P-m.S*r.Q
+        let rho = m.Decay*damping
+        r.Q = q*rho
+        r.P = a*rho
+        bridge = bridge+r.Q*m.Bridge
+    }
+    var cue: f32 = 0.0
+    if v.ThumpP != 0.0 || v.ThumpQ != 0.0 {
+        let q = v.ThumpC*v.ThumpQ+v.ThumpS*v.ThumpP
+        let a = v.ThumpC*v.ThumpP-v.ThumpS*v.ThumpQ
+        v.ThumpQ = q*v.ThumpR
+        v.ThumpP = a*v.ThumpR
+        if math.abs(v.ThumpQ as f64)+math.abs(v.ThumpP as f64) < 1.0e-6 {
+            v.ThumpQ = 0.0
+            v.ThumpP = 0.0
+        }
+        cue = cue+v.ThumpQ
+    }
+    if v.FeltEnv > 1.0e-6 {
+        v.Rng = studio_bits(v.Rng)
+        let noise = (((v.Rng as i32) as f32)/2147483648.0)*v.FeltEnv
+        v.FeltLP = v.FeltLP+p.FeltLPAlpha*(noise-v.FeltLP)
+        cue = cue+v.FeltLP
+        v.FeltEnv = v.FeltEnv*v.FeltR
+    } else {
+        v.FeltEnv = 0.0
+        v.FeltLP = v.FeltLP*0.9
+    }
+    if v.Attack < 1.0 {
+        v.Attack = v.Attack+v.AttackStep
+        if v.Attack > 1.0 { v.Attack = 1.0 }
+    }
+    let output = bridge*v.Attack+cue
+    v.LastL = output*k.PanL
+    v.LastR = output*k.PanR
+    var target: f32 = 1.0
+    let lowered = !v.Held && v.Note < 89
+    if lowered { target = k.Damper+(1.0-k.Damper)*pedal }
+    v.Damping = v.Damping+(target-v.Damping)*k.DamperAlpha
+    v.Age = v.Age+1
+    if v.Age > k.Lifetime || (lowered && pedal < 0.001 && v.Age > rate/2 && math.abs(bridge) < 1.0e-6) {
+        for j in 0..count {
+            v.State[j].Q = 0.0
+            v.State[j].P = 0.0
+        }
+        v.Active = false
+    }
+}
+
+func studio_flush(voices: []mut StudioVoice, keys: []StudioKey, t: &mut StudioState) {
+    for j in 0..voices.len {
+        if voices[j].Active {
+            let v = &mut voices[j]
+            let n = keys[(v.Note as usize)-21].Count as usize
+            piano_strings(v.State[0..n])
+            v.ThumpQ = math.FlushSubnormalF32(v.ThumpQ)
+            v.ThumpP = math.FlushSubnormalF32(v.ThumpP)
+            v.FeltEnv = math.FlushSubnormalF32(v.FeltEnv)
+            v.FeltLP = math.FlushSubnormalF32(v.FeltLP)
+        }
+    }
+    t.LP1L = math.FlushSubnormalF32(t.LP1L)
+    t.LP2L = math.FlushSubnormalF32(t.LP2L)
+    t.LP1R = math.FlushSubnormalF32(t.LP1R)
+    t.LP2R = math.FlushSubnormalF32(t.LP2R)
+    t.DampEnv = math.FlushSubnormalF32(t.DampEnv)
+    t.DampLP = math.FlushSubnormalF32(t.DampLP)
+}
+
+func studio_output(x: f32, q: &StudioParams) -> f32 {
+    let drive = (x*q.OutTrim)*q.SatDrive
+    return (math.TanhPadeF64(drive as f64)*(q.SatNorm as f64)) as f32
+}
+
+@assert_fact(allocates == none)
+@export("piano_studio_block")
+func PianoStudioBlock(voices: []mut StudioVoice, keys: []StudioKey, s: &mut PianoState, p: &PianoParams,
+                      t: &mut StudioState, q: &StudioParams, trim: f32, left: []mut f32, right: []mut f32) {
+    if !s.Excited {
+        piano_quiet(s,p,trim,left,right)
+        return
+    }
+    var damping: [88]f32
+    let nfixed = piano_dampers(s,p,damping[0..88])
+    let fixed = damping[0..nfixed]
+    for i in 0..left.len {
+        s.Pedal = s.Pedal+(s.PedalTarget-s.Pedal)*p.PedalAlpha
+        var dry_l: f32 = 0.0
+        var dry_r: f32 = 0.0
+        for j in 0..voices.len {
+            if voices[j].Active {
+                let k = &keys[(voices[j].Note as usize)-21]
+                studio_strike(&mut voices[j], k, q, s.Pedal, p.Rate)
+                dry_l = dry_l+voices[j].LastL
+                dry_r = dry_r+voices[j].LastR
+            }
+        }
+        if s.TailFrames > 0 {
+            dry_l = dry_l+s.TailL
+            dry_r = dry_r+s.TailR
+            piano_tail(s,p)
+        }
+        let resonance = piano_harp(s,(dry_l+dry_r)*0.5,fixed)
+        var plate_l: f32 = 0.0
+        var plate_r: f32 = 0.0
+        for j in 0..6 {
+            plate_l = plate_l+piano_resonate(&mut s.Board[j], dry_l, s.Board[j].Decay)
+            plate_r = plate_r+piano_resonate(&mut s.Board[j+6], dry_r, s.Board[j+6].Decay)
+        }
+        var damp: f32 = 0.0
+        if t.DampEnv > 1.0e-6 {
+            t.DampRng = studio_bits(t.DampRng)
+            let noise = (((t.DampRng as i32) as f32)/2147483648.0)*t.DampEnv
+            t.DampLP = t.DampLP+q.FeltLPAlpha*(noise-t.DampLP)
+            damp = t.DampLP
+            t.DampEnv = t.DampEnv*q.DampR
+        } else {
+            t.DampEnv = 0.0
+            t.DampLP = t.DampLP*0.9
+        }
+        let l = dry_l*q.DryMix+plate_l*q.BodyGain+resonance*q.SympGain+damp
+        let r = dry_r*q.DryMix+plate_r*q.BodyGain+resonance*(q.SympGain*1.08)+damp
+        t.LP1L = t.LP1L+q.LPAlpha*(l-t.LP1L)
+        t.LP2L = t.LP2L+q.LPAlpha*(t.LP1L-t.LP2L)
+        t.LP1R = t.LP1R+q.LPAlpha*(r-t.LP1R)
+        t.LP2R = t.LP2R+q.LPAlpha*(t.LP1R-t.LP2R)
+        piano_dc(s,p,studio_output(t.LP2L,q),studio_output(t.LP2R,q))
+        left[i] = s.DcOutL*trim
+        right[i] = s.DcOutR*trim
+        if (s.Frames & 255) == 0 && p.Flush {
+            piano_flush(s)
+            studio_flush(voices,keys,t)
+        }
+    }
+}

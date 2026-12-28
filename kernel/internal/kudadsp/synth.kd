@@ -1,0 +1,623 @@
+// Graph oscillators, filters and drums. The state and stereo accumulators
+// are caller-owned. Preserve the scalar order, including retrigger fades.
+pkg synthdsp
+
+import std.core
+import std.math
+
+// Bulk phase and envelope operations use the same math as each hit.
+@assert_fact(allocates == none)
+@export("exp_decay")
+func ExpDecay(times: []f64, dst: []mut f64) {
+    for i in 0..times.len { dst[i] = math.ExpF64(times[i]) }
+}
+
+@assert_fact(allocates == none)
+@export("sin_cycles")
+func SinCycles(phases: []f64, dst: []mut f64) {
+    for i in 0..phases.len { dst[i] = math.SinTurnsF64(phases[i]) }
+}
+
+@repr(c)
+struct DrumControl {
+    Tune: f64
+    Decay: f64
+    Level: f64
+    PanL: f64
+    PanR: f64
+    AmpDecay: f64
+}
+
+@repr(c)
+struct DrumParams {
+    Tune: f64
+    Decay: f64
+    Sweep: f64
+    Click: f64
+    Drive: f64
+    Snappy: f64
+    Mix: f64
+    Spread: f64
+    Metal: bool
+}
+
+@repr(c)
+struct DrumFilter {
+    A1: f64
+    A2: f64
+    A3: f64
+    K: f64
+    Ic1: f64
+    Ic2: f64
+}
+
+@repr(c)
+struct DrumState {
+    Phase: [6]f64
+    Amp: f64
+    Sweep: f64
+    Click: f64
+    Velocity: f64
+    NoiseVelocity: f64
+    AccentGain: f64
+    SweepDecay: f64
+    AmpDecay: f64
+    ClickDecay: f64
+    Band: DrumFilter
+    High: DrumFilter
+    Noise: u32
+    Choke: u32
+    Active: bool
+}
+
+// The deterministic generator advances once for every noise-consuming frame.
+func random_step(seed: u32) -> u32 {
+    var x = seed
+    if x == 0 { x = 1831565813 }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    return x ^ (x << 5)
+}
+
+func wrap(x: f64) -> f64 {
+    if x >= 1.0 { return x - 1.0 }
+    return x
+}
+
+func pole(s: &mut DrumFilter, input: f64, high: bool) -> f64 {
+    let v3 = input - s.Ic2
+    let v1 = s.A1*s.Ic1 + s.A2*v3
+    let v2 = s.Ic2 + s.A2*s.Ic1 + s.A3*v3
+    s.Ic1 = 2.0*v1 - s.Ic1
+    s.Ic2 = 2.0*v2 - s.Ic2
+    if high { return input - s.K*v1 - v2 }
+    return v1
+}
+
+// A moving lane interpolates tune, decay, level and pan before each hit.
+// Both sides of a retrigger share this row and the same bass decay.
+@assert_fact(allocates == none)
+@export("drum_controls")
+func DrumControls(rows: []mut DrumControl, current: &DrumControl, goal: &DrumControl, alpha: f64,
+                  rate: f64, kick: bool) {
+    var tune = current.Tune
+    var length = current.Decay
+    var level = current.Level
+    var l = current.PanL
+    var r = current.PanR
+    var amp = current.AmpDecay
+    for i in 0..rows.len {
+        tune = tune + (goal.Tune-tune)*alpha
+        let before = length
+        length = length + (goal.Decay-length)*alpha
+        if kick && length != before {
+            amp = math.ExpF64(-1.0/(length*rate))
+        }
+        level = level + (goal.Level-level)*alpha
+        l = l + (goal.PanL-l)*alpha
+        r = r + (goal.PanR-r)*alpha
+        rows[i].Tune = tune
+        rows[i].Decay = length
+        rows[i].Level = level
+        rows[i].PanL = l
+        rows[i].PanR = r
+        rows[i].AmpDecay = amp
+    }
+}
+
+// Each oscillator keeps its own phase. The cymbal bank is tuned higher.
+const hat_hz: [6]f64 = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0]
+
+func retirement(recipe: u32, length: f64, params: &DrumParams) -> f64 {
+    var end = 12.0*length
+    if recipe == 1 {
+        if length < params.Snappy { end = 12.0*params.Snappy }
+        if end < 12.0*0.06 { end = 12.0*0.06 }
+    }
+    if recipe == 4 { end = end + 3.0*params.Spread }
+    return end
+}
+
+// Render one active hit up to its exact retirement frame. In a retrigger
+// fade the host calls this for both hits, each with its own generator,
+// filter history and sample age. The caller clears any retired suffix.
+@assert_fact(allocates == none)
+@export("drum_hit")
+func DrumHit(dst: []mut f64, recipe: u32, rate: f64, first: usize,
+             state: &mut DrumState, params: &DrumParams, controls: []DrumControl) -> usize {
+    var seed = state.Noise
+    var choke = state.Choke
+    var amp = state.Amp
+    var sweep = state.Sweep
+    var click = state.Click
+    let velocity = state.Velocity
+    let noise_gain = state.NoiseVelocity
+    let accent = state.AccentGain
+    var tune = params.Tune
+    var length = params.Decay
+    var amp_decay = state.AmpDecay
+    var end = retirement(recipe, length, params)
+    var steps: [6]f64
+    if recipe == 10 || (!params.Metal && (recipe == 2 || recipe == 3)) {
+        for j in 0..6 {
+            var hz = hat_hz[j]
+            if recipe == 10 { hz = hz*1.3 }
+            if controls.len == 0 { hz = hz*tune/rate }
+            steps[j] = hz
+        }
+    }
+    let depth = params.Sweep
+    var used: usize = 0
+    for i in 0..dst.len {
+        if controls.len != 0 {
+            tune = controls[i].Tune
+            length = controls[i].Decay
+            amp_decay = controls[i].AmpDecay
+            end = retirement(recipe, length, params)
+        }
+        let age = ((first+i) as f64)/rate
+        var out: f64 = 0.0
+        if recipe == 0 {
+            let hz = tune*(1.0+depth*sweep)
+            state.Phase[0] = wrap(state.Phase[0]+hz/rate)
+            let body = math.SinTurnsF64(state.Phase[0])*amp*velocity
+            seed = random_step(seed)
+            let sample = ((seed as i32) as f64)/2147483648.0
+            let hit = sample*click*params.Click*noise_gain
+            let drive = params.Drive
+            out = math.TanhPadeF64((body+hit)*(1.0+drive*3.0))/(1.0+drive*0.7)
+            sweep = sweep*state.SweepDecay
+            amp = amp*amp_decay
+            click = click*state.ClickDecay
+        } else if recipe == 1 {
+            let bend = 1.0 + math.ExpF64(-age/0.008)
+            state.Phase[0] = wrap(state.Phase[0]+180.0*tune*bend/rate)
+            state.Phase[1] = wrap(state.Phase[1]+330.0*tune*bend/rate)
+            let a = math.SinTurnsF64(state.Phase[0])*math.ExpF64(-age/length)
+            let b = 0.6*math.SinTurnsF64(state.Phase[1])*math.ExpF64(-age/0.06)
+            let body = (a+b)*velocity
+            seed = random_step(seed)
+            let noise = pole(&mut state.Band, ((seed as i32) as f64)/2147483648.0, false)
+            let wire = noise*math.ExpF64(-age/params.Snappy)*noise_gain
+            let mix = params.Mix
+            out = math.TanhPadeF64(body*(1.0-mix) + wire*mix*1.6)
+        } else if params.Metal && (recipe == 2 || recipe == 3) {
+            state.Phase[1] = wrap(state.Phase[1]+8400.0*tune/rate)
+            state.Phase[0] = wrap(state.Phase[0]+6000.0*tune/rate)
+            let angle = 6.28318530717958623*state.Phase[0] + 8.0*math.SinTurnsF64(state.Phase[1])
+            let bank = math.SinRadiansF64(angle)
+            let a = pole(&mut state.Band, bank, false)
+            out = pole(&mut state.High, a, true)*math.ExpF64(-age/length)*velocity
+        } else if recipe == 2 || recipe == 3 || recipe == 10 {
+            var bank: f64 = 0.0
+            for j in 0..6 {
+                var delta = steps[j]
+                if controls.len != 0 { delta = delta*tune/rate }
+                state.Phase[j] = wrap(state.Phase[j]+delta)
+                if state.Phase[j] < 0.5 { bank = bank+1.0 } else { bank = bank-1.0 }
+            }
+            bank = bank/6.0
+            let a = pole(&mut state.Band, bank, false)
+            if recipe == 10 {
+                let b = pole(&mut state.High, bank, false)
+                out = (a+b*(0.5+math.ExpF64(-age/0.06)))*math.ExpF64(-age/length)*velocity
+            } else {
+                out = pole(&mut state.High, a, true)*math.ExpF64(-age/length)*velocity
+            }
+        } else if recipe == 4 {
+            seed = random_step(seed)
+            let noise = pole(&mut state.Band, ((seed as i32) as f64)/2147483648.0, false)
+            let spread = params.Spread
+            var bursts: f64 = 0.0
+            for j in 0..4 {
+                let delta = age - (j as f64)*spread
+                if delta >= 0.0 { bursts = bursts + math.ExpF64(-delta/0.006) }
+            }
+            var tail: f64 = 0.0
+            if age >= 3.0*spread {
+                tail = 0.3981071705534972*math.ExpF64(-(age-3.0*spread)/length)
+            }
+            out = noise*(bursts+tail)*noise_gain*0.4
+        } else if recipe == 5 {
+            state.Phase[0] = wrap(state.Phase[0]+1700.0*tune/rate)
+            state.Phase[1] = wrap(state.Phase[1]+440.0*tune/rate)
+            var triangle = state.Phase[0]-0.5
+            if triangle < 0.0 { triangle = -triangle }
+            triangle = 4.0*triangle - 1.0
+            seed = random_step(seed)
+            let noise = pole(&mut state.High, ((seed as i32) as f64)/2147483648.0, true)
+            let a = triangle*math.ExpF64(-age/0.004)
+            let b = math.SinTurnsF64(state.Phase[1])*math.ExpF64(-age/length)
+            out = ((a+b)*velocity + noise*math.ExpF64(-age/0.001)*noise_gain)*0.45
+        } else if recipe <= 8 {
+            var base = 90.0
+            if recipe == 7 { base = 130.0 }
+            if recipe == 8 { base = 190.0 }
+            let hz = base*tune*(1.0+depth*math.ExpF64(-age/0.04))
+            state.Phase[0] = wrap(state.Phase[0]+hz/rate)
+            let body = math.SinTurnsF64(state.Phase[0])*math.ExpF64(-age/length)*velocity
+            seed = random_step(seed)
+            let noise = pole(&mut state.Band, ((seed as i32) as f64)/2147483648.0, false)
+            out = body + noise*math.ExpF64(-age/0.005)*noise_gain*0.3
+        } else {
+            state.Phase[0] = wrap(state.Phase[0]+540.0*tune/rate)
+            state.Phase[1] = wrap(state.Phase[1]+800.0*tune/rate)
+            var bank = -1.0
+            if state.Phase[0] < 0.5 { bank = bank+1.0 }
+            if state.Phase[1] < 0.5 { bank = bank+1.0 }
+            let tone = pole(&mut state.Band, bank, false)
+            let attack = 1.0 - math.ExpF64(-age/0.002)
+            out = tone*attack*math.ExpF64(-age/length)*velocity
+        }
+        var retire = age > end || (recipe == 0 && amp < 1.0e-6)
+        if choke != 0 {
+            out = out*((choke as f64)/(rate*0.005))
+            choke = choke - 1
+            if choke == 0 { retire = true }
+        }
+        dst[i] = out*accent
+        used = i+1
+        if retire {
+            state.Active = false
+            break
+        }
+    }
+    state.Noise = seed
+    state.Choke = choke
+    state.Amp = amp
+    state.Sweep = sweep
+    state.Click = click
+    return used
+}
+
+// Add lanes in their authored order. Keep sums in f64 through the kit DC
+// blocker. The previous voice is present only for the retrigger prefix.
+@assert_fact(allocates == none)
+@export("drum_mix")
+func DrumMix(left: []mut f64, right: []mut f64, src: []f64, old: []f64,
+             fade: usize, span: f64, trim: f64, level: f64, pan_l: f64, pan_r: f64,
+             controls: []DrumControl) {
+    var gain = trim*level
+    var l = pan_l
+    var r = pan_r
+    for i in 0..src.len {
+        if controls.len != 0 {
+            gain = trim*controls[i].Level
+            l = controls[i].PanL
+            r = controls[i].PanR
+        }
+        var x = src[i]
+        if i < old.len { x = x + old[i]*((fade-i) as f64)/span }
+        x = x*gain
+        left[i] = left[i] + x*l
+        right[i] = right[i] + x*r
+    }
+}
+
+// The carrier phase advances in f32. Reduce the phase modulation in f64
+// before adding it to the carrier. An invalid offset mutes a sample without stopping the carrier.
+@assert_fact(allocates == none)
+@export("sines")
+func Sines(hz: []f32, modulation: []f32, depth: []f32, dst: []mut f32, rate: f32, start: f32) -> f32 {
+    var phase = start
+    let limit = rate*0.49
+    for i in 0..dst.len {
+        var f = hz[i]
+        if modulation.len != 0 && !math.IsFiniteF32(f) { f = 0.0 }
+        if f > limit { f = limit }
+        let step = f/rate
+        dst[i] = 0.0
+        if step > 0.0 {
+            var offset: f64 = 0.0
+            if modulation.len != 0 {
+                let x = (modulation[i] as f64)*(depth[i] as f64)/6.28318530717958623
+                offset = x - math.FloorF64(x)
+            }
+            if offset == offset { dst[i] = math.SinTurnsF32((phase as f64)+offset) }
+            phase = phase+step
+            if phase >= 1.0 { phase = phase-1.0 }
+        }
+    }
+    return phase
+}
+
+// In a quality graph the oscillator uses double precision and suppresses
+// partials outside the output-rate passband before downsampling.
+@assert_fact(allocates == none)
+@export("sines64")
+func Sines64(hz: []f32, dst: []mut f32, rate: f64, limit: f64, start: f64) -> f64 {
+    var phase = start
+    for i in 0..dst.len {
+        let f = hz[i] as f64
+        dst[i] = 0.0
+        if f > 0.0 && f < limit {
+            dst[i] = math.SinTurnsF32(phase)
+            phase = wrap(phase+f/rate)
+        }
+    }
+    return phase
+}
+
+@repr(c)
+struct BandpassState {
+    History: [4]f32
+    B0: f32
+    A1: f32
+    A2: f32
+    Freq: f32
+    Q: f32
+}
+
+@repr(c)
+struct CrowdVoiceState {
+    Phase: f32
+    SylPhase: f32
+    SlowPhase: f32
+    Gain: f32
+    Detune: f32
+    SylRate: f32
+    SlowRate: f32
+    SylAlpha: f32
+    Noise: u32
+}
+
+func finite_bound(x: f32, lo: f32, hi: f32) -> f32 {
+    if !math.IsFiniteF32(x) { return lo }
+    return core.ClampF32(x, lo, hi)
+}
+
+// Carry the four sample delays and the filter design cache independently.
+// The ratio is rounded to f32 before computing the two trigonometric terms.
+@assert_fact(allocates == none)
+@export("bandpass")
+func Bandpass(input: []f32, hz: []f32, resonance: []f32, dst: []mut f32,
+              rate: f32, state: &mut BandpassState) {
+    var b0 = state.B0
+    var a1 = state.A1
+    var a2 = state.A2
+    var prev = state.Freq
+    var last = state.Q
+    var x1 = state.History[0]
+    var x2 = state.History[1]
+    var y1 = state.History[2]
+    var y2 = state.History[3]
+    for i in 0..dst.len {
+        let f = finite_bound(hz[i],20.0,rate*0.45)
+        let q = finite_bound(resonance[i],0.5,40.0)
+        if f != prev || q != last {
+            let u = (f/rate) as f64
+            let alpha = (math.SinTurnsF64(u)/(2.0*(q as f64))) as f32
+            let cosine = math.SinTurnsF32(u+0.25)
+            let a0 = 1.0+alpha
+            b0 = alpha/a0
+            a1 = -2.0*cosine/a0
+            a2 = (1.0-alpha)/a0
+            prev = f
+            last = q
+        }
+        let x = input[i]
+        let y = b0*(x-x2) - a1*y1 - a2*y2
+        x2 = x1
+        x1 = x
+        y2 = y1
+        y1 = y
+        dst[i] = y
+    }
+    state.History[0] = x1
+    state.History[1] = x2
+    state.History[2] = y1
+    state.History[3] = y2
+    state.B0 = b0
+    state.A1 = a1
+    state.A2 = a2
+    state.Freq = prev
+    state.Q = last
+}
+
+func advance(phase: f32, step: f32) -> f32 {
+    let y = phase + step
+    if y >= 1.0 { return y-1.0 }
+    return y
+}
+
+func bump(phase: f32) -> f32 {
+    let d = 2.0 * phase - 1.0
+    if d < 0.0 { return 1.0 + d }
+    return 1.0 - d
+}
+
+// All voices consume the same control frame. Muted voices advance their
+// clocks without drawing noise. Sum in member order before applying gain.
+@assert_fact(allocates == none)
+@export("crowd")
+func Crowd(hz: []f32, size: []f32, effort: []f32, voices: []mut CrowdVoiceState,
+           rate: f32, dst: []mut f32) {
+    let count = voices.len as f32
+    if voices.len == 0 || rate <= 0.0 {
+        for i in 0..dst.len { dst[i] = 0.0 }
+        return
+    }
+    var last: f32 = -1.0
+    var norm: f32 = 1.0
+    for i in 0..dst.len {
+        let fundamental = finite_bound(hz[i], 20.0, rate*0.45)
+        let amount = finite_bound(size[i], 0.0, 1.0)*count
+        let control = finite_bound(effort[i], 0.0, 1.0)
+        let drive = 1.1 + 2.4*control
+        if last != control {
+            norm = math.TanhF32(drive)
+            last = control
+        }
+        let continuity = 0.30*control
+        let air = 0.22 - 0.14*control
+        var sum: f32 = 0.0
+        for j in 0..voices.len {
+            let f = finite_bound(fundamental*voices[j].Detune, 20.0, rate*0.45)
+            let phase = advance(voices[j].Phase, f/rate)
+            let syl = advance(voices[j].SylPhase, voices[j].SylRate/rate)
+            let slow = advance(voices[j].SlowPhase, voices[j].SlowRate/rate)
+            let peak = bump(syl)
+            let active = peak*peak
+            let base = (0.15 + 0.85*active)*(0.30 + 0.70*bump(slow))
+            let target = base*(1.0-continuity) + continuity
+            let before = voices[j].Gain
+            let gain = before + voices[j].SylAlpha*(target-before)
+            voices[j].Phase = phase
+            voices[j].SylPhase = syl
+            voices[j].SlowPhase = slow
+            voices[j].Gain = gain
+            let weight = finite_bound(amount-(j as f32), 0.0, 1.0)
+            if weight == 0.0 { continue }
+            let carrier = math.SinTurnsF32(phase as f64)
+            let overtone = math.SinTurnsF32(2.0*(phase as f64))
+            let shape = math.TanhF32((carrier+(0.08+continuity)*overtone)*drive)/norm
+            var noise = voices[j].Noise
+            noise = noise ^ (noise << 13)
+            noise = noise ^ (noise >> 17)
+            noise = noise ^ (noise << 5)
+            voices[j].Noise = noise
+            let breath = (((noise as i32) as f32)/2147483648.0)*air*(0.4+0.6*active)
+            sum = sum + weight*gain*(shape+breath)
+        }
+        dst[i] = sum*(0.30+0.70*control)/count
+    }
+}
+
+@assert_fact(allocates == none)
+@export("tanh_block")
+func Tanh(input: []f32, dst: []mut f32) {
+    for i in 0..dst.len { dst[i] = math.TanhF32(input[i]) }
+}
+
+// The most recent control value and its coefficient travel with the
+// integrator. Reusing this state across blocks also handles retriggers.
+@repr(c)
+struct CurveState {
+    Level: f32
+    Coefficient: f32
+    Input: f32
+}
+
+@repr(c)
+struct LadderState {
+    Filter: [4]f32
+    Coefficient: f32
+    Input: f32
+}
+
+@assert_fact(allocates == none)
+@export("exp2_block")
+func PitchScale(input: []f32, dst: []mut f32) {
+    for i in 0..dst.len { dst[i] = math.Exp2F32(core.ClampF32(input[i], -8, 8)) }
+}
+
+// A pair of single control values holds for the entire block. The envelope
+// emits its level before advancing. Release shortens a nonacoustic tail.
+@assert_fact(allocates == none)
+@export("sweep_envelope")
+func SweepEnvelope(gate: []f32, time_ms: []f32, dst: []mut f32, rate: f32,
+                   acoustic: bool, state: &mut CurveState) {
+    var last = state.Input
+    var coef = state.Coefficient
+    var level = state.Level
+    let fixed = gate.len == 1 && time_ms.len == 1
+    for i in 0..dst.len {
+        if !fixed || i == 0 {
+            var ms = core.ClampF32(time_ms[i], 1, 30000)
+            if gate[i] <= 0 && ms > 30 && !acoustic { ms = 30 }
+            if ms != last {
+                coef = math.ExpToF32(-4600.0 / ((ms*rate) as f64))
+                last = ms
+            }
+        }
+        dst[i] = level
+        level = level * coef
+    }
+    state.Level = level
+    state.Coefficient = coef
+    state.Input = last
+}
+
+@assert_fact(allocates == none)
+@export("sweep_pole")
+func SweepPole(input: []f32, hz: []f32, dst: []mut f32, rate: f32,
+               high: bool, state: &mut CurveState) {
+    var last = state.Input
+    var coef = state.Coefficient
+    var level = state.Level
+    for i in 0..dst.len {
+        if hz.len != 1 || i == 0 {
+            let freq = core.ClampF32(hz[i], 20, rate*0.45)
+            if freq != last {
+                let u = (freq / rate) as f64
+                coef = math.OneMinusExpToF32(-6.28318530717958623*u)
+                last = freq
+            }
+        }
+        let x = input[i]
+        level = level + coef * (x - level)
+        if high { dst[i] = x - level } else { dst[i] = level }
+    }
+    state.Level = level
+    state.Coefficient = coef
+    state.Input = last
+}
+
+// Keep the binary32 evaluation order of the four cascaded integrators,
+// including the feedback estimate before saturation.
+@assert_fact(allocates == none)
+@export("ladder_block")
+func LadderBlock(input: []f32, hz: []f32, resonance: []f32, dst: []mut f32,
+            rate: f32, diode: bool, state: &mut LadderState) {
+    var last = state.Input
+    var coef = state.Coefficient
+    var gain: f32 = 3.2
+    if diode { gain = 2.8 }
+    for i in 0..dst.len {
+        let freq = core.ClampF32(hz[i], 20, rate*0.45)
+        if freq != last {
+            let u = (freq/rate) as f64
+            let g = math.TanRadiansToF32(3.14159265358979312*u)
+            coef = g / (1 + g)
+            last = freq
+        }
+        let feedback = gain*core.ClampF32(resonance[i], 0, 1)
+        let x = core.ClampF32(input[i], -10000, 10000)
+        let rest = 1 - coef
+        let g2 = coef * coef
+        let g3 = g2 * coef
+        let g4 = g3 * coef
+        let sum = (g3*rest)*state.Filter[0] + (g2*rest)*state.Filter[1] +
+                  (coef*rest)*state.Filter[2] + rest*state.Filter[3]
+        let estimate = (g4*x + sum) / (1 + feedback*g4)
+        var value = math.TanhF32(x - feedback*estimate)
+        for stage in 0..4 {
+            let step = coef * (value - state.Filter[stage])
+            value = step + state.Filter[stage]
+            state.Filter[stage] = value + step
+        }
+        dst[i] = value
+    }
+    state.Coefficient = coef
+    state.Input = last
+}
